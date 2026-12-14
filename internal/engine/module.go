@@ -1625,10 +1625,19 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			for _, p := range parents {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
-				if inList[p] || p.hasError {
+				if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
 					continue
 				}
 				if c := p.scc.find(); c != nil && c.hasError {
+					p.pendingAsyncDeps--
+					if p.pendingAsyncDeps == 0 {
+						p.asyncOrder = asyncOrderDone
+						p.evalEnv = jobEnvelope{}
+						if p.evalStack == nil {
+							p.status = moduleEvaluated
+						}
+						work = append(work, p)
+					}
 					continue
 				}
 				// A reentrant importer can receive its order before its dependency.

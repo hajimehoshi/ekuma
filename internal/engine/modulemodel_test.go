@@ -881,9 +881,327 @@ func FuzzModuleModel(f *testing.F) {
 	f.Add([]byte{1, 5, 1, 1, 2, 0, 2, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0})
 	f.Add([]byte{2, 2, 0, 2, 1, 2, 2, 3, 4, 1, 1, 0, 0, 0, 1, 2, 5, 0})
 	f.Add([]byte("1A02002010000200000020000100001"))
+	f.Add([]byte("22028090C000020000A01"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g := decodeModelGraph(data)
 		runModelGraph(t, g)
+	})
+}
+
+type failedSCCFixture struct {
+	t     *testing.T
+	cx    *engine.ExecutionContext
+	mods  map[string]*engine.Module
+	gates map[string]*engine.PromiseCapability
+	logs  []string
+}
+
+func newFailedSCCFixture(t *testing.T, sources map[string]string) *failedSCCFixture {
+	t.Helper()
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	f := &failedSCCFixture{
+		t:     t,
+		cx:    cx,
+		mods:  make(map[string]*engine.Module, len(sources)),
+		gates: make(map[string]*engine.PromiseCapability),
+	}
+	for name, src := range sources {
+		m, err := cx.ParseModule(nil, name, src, nil)
+		if err != nil {
+			t.Fatalf("ParseModule(%s) failed: %v", name, err)
+		}
+		f.mods[name] = m
+	}
+	engine.SetModuleLoaderForTest(cx, func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		name := strings.TrimPrefix(string(req.Specifier), "./")
+		if m, ok := f.mods[name]; ok {
+			return m, nil
+		}
+		return nil, errors.New("unknown module: " + string(req.Specifier))
+	})
+	install := func(name string, fn engine.NativeFunc) {
+		cx.Run(func() {
+			fnVal := cx.NewFunction(name, fn)
+			cx.Set(cx.GlobalObject().RawObject(), storage.NamedKey(cx.Intern(wtf8.String(name))), fnVal)
+		})
+	}
+	install("__log", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+		if len(args) > 0 {
+			f.logs = append(f.logs, string(cx.ToString(args[0])))
+		}
+		return storage.Undefined
+	})
+	install("__gate", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+		key := string(cx.ToString(args[0]))
+		if cap, ok := f.gates[key]; ok {
+			return cap.Promise()
+		}
+		cap := cx.NewPromiseCapability(storage.RawObjectValue(cx.Intrinsic(storage.IntrinsicPromise)))
+		f.gates[key] = cap
+		return cap.Promise()
+	})
+	return f
+}
+
+func (f *failedSCCFixture) drain() {
+	f.t.Helper()
+	for {
+		ran, err := f.cx.RunJobs()
+		if err != nil {
+			f.t.Fatalf("RunJobs failed: %v", err)
+		}
+		if !ran {
+			return
+		}
+	}
+}
+
+func (f *failedSCCFixture) resolveGate(name string) {
+	f.t.Helper()
+	cap, ok := f.gates[name]
+	if !ok {
+		f.t.Fatalf("gate %q was not created", name)
+	}
+	delete(f.gates, name)
+	f.cx.Run(func() {
+		f.cx.ResolveCapability(cap, storage.Undefined)
+	})
+	f.drain()
+}
+
+func (f *failedSCCFixture) evalScript(src string) storage.Value {
+	f.t.Helper()
+	u, err := engine.ParseUnboundScript(nil, "test.js", src)
+	if err != nil {
+		f.t.Fatalf("ParseUnboundScript failed: %v", err)
+	}
+	v, _, err := f.cx.BindScript(u).ScriptEvaluation()
+	if err != nil {
+		f.t.Fatalf("ScriptEvaluation(%s) failed: %v", src, err)
+	}
+	f.drain()
+	return v
+}
+
+func (f *failedSCCFixture) evalModule(name, src string) storage.Value {
+	f.t.Helper()
+	m, err := f.cx.ParseModule(nil, name, src, nil)
+	if err != nil {
+		f.t.Fatalf("ParseModule(%s) failed: %v", name, err)
+	}
+	f.mods[name] = m
+	p, err := m.Evaluate()
+	if err != nil {
+		f.t.Fatalf("Evaluate(%s) failed: %v", name, err)
+	}
+	f.drain()
+	return p
+}
+
+func (f *failedSCCFixture) checkAllEvaluated(names ...string) {
+	f.t.Helper()
+	for _, name := range names {
+		m := f.mods[name]
+		if !engine.IsModuleEvaluated(m) {
+			f.t.Errorf("module %s is not evaluated", name)
+		}
+		if diag := engine.CheckModuleEvaluatedInvariants(m); diag != "" {
+			f.t.Errorf("module %s violated invariant: %s", name, diag)
+		}
+	}
+}
+
+func sameObject(a, b storage.Value) bool {
+	return a.IsObject() && b.IsObject() && a.RawObject() == b.RawObject()
+}
+
+func TestModuleFailedSCCRetiresUnstartedMember(t *testing.T) {
+	f := newFailedSCCFixture(t, map[string]string{
+		"m0.mjs": `import "./m1.mjs"; import "./m2.mjs"; await Promise.resolve(); __log("m0");`,
+		"m1.mjs": `await __gate("m1"); throw globalThis.__err1;`,
+		"m2.mjs": `import "./m3.mjs"; __log("m2"); export const val = 2;`,
+		"m3.mjs": `import "./m0.mjs"; await __gate("m3"); __log("m3");`,
+	})
+	err1 := f.evalScript(`globalThis.__err1 = new Error("async:1"); globalThis.__err1;`)
+
+	p0, err := f.mods["m0.mjs"].Evaluate()
+	if err != nil {
+		t.Fatalf("Evaluate(m0) failed: %v", err)
+	}
+	f.drain()
+
+	f.resolveGate("m1")
+	f.resolveGate("m3")
+
+	if state, reason := engine.PromiseStateOf(p0); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("m0 promise = (%v, %v), want rejected with err1", state, reason)
+	}
+	for _, entry := range f.logs {
+		if entry == "m2" {
+			t.Error("unstarted module m2 executed after its SCC failed")
+		}
+	}
+	f.checkAllEvaluated("m0.mjs", "m1.mjs", "m2.mjs", "m3.mjs")
+
+	p2, err := f.mods["m2.mjs"].Evaluate()
+	if err != nil {
+		t.Fatalf("repeated Evaluate(m2) failed: %v", err)
+	}
+	f.drain()
+	if state, reason := engine.PromiseStateOf(p2); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("m2.Evaluate() = (%v, %v), want rejected with err1", state, reason)
+	}
+
+	pDyn := f.evalScript(`import("./m2.mjs")`)
+	if state, reason := engine.PromiseStateOf(pDyn); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("import(m2) = (%v, %v), want rejected with err1", state, reason)
+	}
+
+	pDefer := f.evalScript(`import.defer("./m2.mjs")`)
+	state, ns := engine.PromiseStateOf(pDefer)
+	if state != engine.PromiseFulfilled {
+		t.Errorf("import.defer(m2) state = %v, want fulfilled", state)
+	} else {
+		f.cx.Run(func() {
+			f.cx.Set(f.cx.GlobalObject().RawObject(), storage.NamedKey(f.cx.Intern("__ns")), ns)
+		})
+		caught := f.evalScript(`(() => { try { void globalThis.__ns.val; return null; } catch (e) { return e; } })()`)
+		if !sameObject(caught, err1) {
+			t.Errorf("reading deferred m2.val threw %v, want err1", caught)
+		}
+	}
+}
+
+func TestModuleFailedSCCRetiresMultiHopUnstartedChain(t *testing.T) {
+	f := newFailedSCCFixture(t, map[string]string{
+		"m0.mjs":  `import "./m1.mjs"; import "./m2a.mjs"; await Promise.resolve(); __log("m0");`,
+		"m1.mjs":  `await __gate("m1"); throw globalThis.__err1;`,
+		"m2a.mjs": `import "./m2b.mjs"; __log("m2a"); export const val = 21;`,
+		"m2b.mjs": `import "./m3.mjs"; await Promise.resolve(); __log("m2b"); export const val = 22;`,
+		"m3.mjs":  `import "./m0.mjs"; await __gate("m3"); __log("m3");`,
+	})
+	err1 := f.evalScript(`globalThis.__err1 = new Error("async:1"); globalThis.__err1;`)
+
+	p0, err := f.mods["m0.mjs"].Evaluate()
+	if err != nil {
+		t.Fatalf("Evaluate(m0) failed: %v", err)
+	}
+	f.drain()
+
+	f.resolveGate("m1")
+	f.resolveGate("m3")
+
+	if state, reason := engine.PromiseStateOf(p0); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("m0 promise = (%v, %v), want rejected with err1", state, reason)
+	}
+	for _, entry := range f.logs {
+		if entry == "m2a" || entry == "m2b" {
+			t.Errorf("unstarted module %s executed after its SCC failed", entry)
+		}
+	}
+	f.checkAllEvaluated("m0.mjs", "m1.mjs", "m2a.mjs", "m2b.mjs", "m3.mjs")
+}
+
+func TestModuleFailedSCCMultiAsyncDepsDefer(t *testing.T) {
+	t.Run("SecondDepRejects", func(t *testing.T) {
+		f := newFailedSCCFixture(t, map[string]string{
+			"m0.mjs":  `import "./m1.mjs"; import "./m2.mjs"; await Promise.resolve();`,
+			"m1.mjs":  `await __gate("m1"); throw globalThis.__err1;`,
+			"m2.mjs":  `import "./m3a.mjs"; import "./m3b.mjs"; await Promise.resolve(); __log("m2"); export const val = 2;`,
+			"m3a.mjs": `import "./m0.mjs"; await __gate("m3a");`,
+			"m3b.mjs": `import "./m0.mjs"; await __gate("m3b"); throw globalThis.__err3b;`,
+		})
+		err1 := f.evalScript(`globalThis.__err1 = new Error("err1"); globalThis.__err1;`)
+		err3b := f.evalScript(`globalThis.__err3b = new Error("err3b"); globalThis.__err3b;`)
+
+		p0, err := f.mods["m0.mjs"].Evaluate()
+		if err != nil {
+			t.Fatalf("Evaluate(m0) failed: %v", err)
+		}
+		f.drain()
+
+		f.resolveGate("m1")
+		f.resolveGate("m3a")
+		f.resolveGate("m3b")
+
+		if state, reason := engine.PromiseStateOf(p0); state != engine.PromiseRejected || !sameObject(reason, err1) {
+			t.Errorf("m0 promise = (%v, %v), want rejected with err1", state, reason)
+		}
+		for _, entry := range f.logs {
+			if entry == "m2" {
+				t.Error("unstarted module m2 executed after its SCC failed")
+			}
+		}
+		f.checkAllEvaluated("m0.mjs", "m1.mjs", "m2.mjs", "m3a.mjs", "m3b.mjs")
+
+		// Static import defer observes m2's own evaluation error (err3b) per PR #97.
+		pStaticDefer := f.evalModule("staticdefer.mjs", `import defer * as ns from "./m2.mjs"; export { ns };`)
+		if state, reason := engine.PromiseStateOf(pStaticDefer); state != engine.PromiseRejected || !sameObject(reason, err3b) {
+			t.Errorf("static import defer m2 = (%v, %v), want rejected with err3b", state, reason)
+		}
+
+		// Dynamic import.defer evaluates m2 (because m2.HasTLA && m2.hasError),
+		// which redirects to m2's cycle root m0 and rejects with err1.
+		pDynDefer := f.evalScript(`import.defer("./m2.mjs")`)
+		if state, reason := engine.PromiseStateOf(pDynDefer); state != engine.PromiseRejected || !sameObject(reason, err1) {
+			t.Errorf("import.defer(m2) = (%v, %v), want rejected with err1", state, reason)
+		}
+	})
+
+	t.Run("BothDepsFulfill", func(t *testing.T) {
+		f := newFailedSCCFixture(t, map[string]string{
+			"m0.mjs":  `import "./m1.mjs"; import "./m2.mjs"; await Promise.resolve();`,
+			"m1.mjs":  `await __gate("m1"); throw globalThis.__err1;`,
+			"m2.mjs":  `import "./m3a.mjs"; import "./m3b.mjs"; await Promise.resolve(); __log("m2"); export const val = 2;`,
+			"m3a.mjs": `import "./m0.mjs"; await __gate("m3a");`,
+			"m3b.mjs": `import "./m0.mjs"; await __gate("m3b");`,
+		})
+		err1 := f.evalScript(`globalThis.__err1 = new Error("err1"); globalThis.__err1;`)
+
+		p0, err := f.mods["m0.mjs"].Evaluate()
+		if err != nil {
+			t.Fatalf("Evaluate(m0) failed: %v", err)
+		}
+		f.drain()
+
+		f.resolveGate("m1")
+		f.resolveGate("m3a")
+		f.resolveGate("m3b")
+
+		if state, reason := engine.PromiseStateOf(p0); state != engine.PromiseRejected || !sameObject(reason, err1) {
+			t.Errorf("m0 promise = (%v, %v), want rejected with err1", state, reason)
+		}
+		for _, entry := range f.logs {
+			if entry == "m2" {
+				t.Error("unstarted module m2 executed after its SCC failed")
+			}
+		}
+		f.checkAllEvaluated("m0.mjs", "m1.mjs", "m2.mjs", "m3a.mjs", "m3b.mjs")
+
+		pStaticDefer := f.evalModule("staticdefer.mjs", `import defer * as ns from "./m2.mjs"; globalThis.__staticNS = ns;`)
+		if state, _ := engine.PromiseStateOf(pStaticDefer); state != engine.PromiseFulfilled {
+			t.Errorf("static import defer m2 state = %v, want fulfilled", state)
+		} else {
+			caught := f.evalScript(`(() => { try { void globalThis.__staticNS.val; return null; } catch (e) { return e; } })()`)
+			if !sameObject(caught, err1) {
+				t.Errorf("reading static deferred m2.val threw %v, want err1", caught)
+			}
+		}
+
+		pDynDefer := f.evalScript(`import.defer("./m2.mjs")`)
+		state, ns := engine.PromiseStateOf(pDynDefer)
+		if state != engine.PromiseFulfilled {
+			t.Errorf("import.defer(m2) state = %v, want fulfilled", state)
+		} else {
+			f.cx.Run(func() {
+				f.cx.Set(f.cx.GlobalObject().RawObject(), storage.NamedKey(f.cx.Intern("__dynNS")), ns)
+			})
+			caught := f.evalScript(`(() => { try { void globalThis.__dynNS.val; return null; } catch (e) { return e; } })()`)
+			if !sameObject(caught, err1) {
+				t.Errorf("reading dynamic deferred m2.val threw %v, want err1", caught)
+			}
+		}
 	})
 }
 
