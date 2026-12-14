@@ -471,7 +471,7 @@ func (p *scanner) annotationHasKey() bool {
 }
 
 // parseAnnotatedDateTime reads AnnotatedDateTime[Zoned, TimeRequired], or TemporalInstantString
-// when instant is true. poll is as for [ParseISODateTime].
+// when instant is true. poller is as for [ParseISODateTime].
 func parseAnnotatedDateTime(poller poll.Poller, s string, zoned, timeRequired, instant bool) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
@@ -508,7 +508,7 @@ func parseAnnotatedDateTime(poller poll.Poller, s string, zoned, timeRequired, i
 	return r, true, nil
 }
 
-// parseAnnotatedTime reads AnnotatedTime. poll is as for [ParseISODateTime].
+// parseAnnotatedTime reads AnnotatedTime. poller is as for [ParseISODateTime].
 func parseAnnotatedTime(poller poll.Poller, s string) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
@@ -594,7 +594,7 @@ func (p *scanner) yearMonthSpec() (int, int, bool) {
 	return y, m, true
 }
 
-// parseGoal parses s as goal. It reports false when s is not of the goal. poll is as for
+// parseGoal parses s as goal. It reports false when s is not of the goal. poller is as for
 // [ParseISODateTime].
 func parseGoal(poller poll.Poller, s string, goal goal) (parseResult, bool, error) {
 	switch goal {
@@ -656,7 +656,7 @@ func parseGoal(poller poll.Poller, s string, goal goal) (parseResult, bool, erro
 	return parseResult{}, false, nil
 }
 
-// ParseISODateTime implements ParseISODateTime. poll, which may be nil, is called now and then
+// ParseISODateTime implements ParseISODateTime. poller, which may be nil, is called now and then
 // over a long s and may stop the parsing by panicking.
 func ParseISODateTime(poller poll.Poller, s string, goals ...goal) (parseResult, error) {
 	for _, g := range goals {
@@ -671,7 +671,7 @@ func ParseISODateTime(poller poll.Poller, s string, goals ...goal) (parseResult,
 	return parseResult{}, rangeErrorf("invalid ISO 8601 string: %s", s)
 }
 
-// ParseTimeZoneIdentifier implements ParseTimeZoneIdentifier. poll is as for
+// ParseTimeZoneIdentifier implements ParseTimeZoneIdentifier. poller is as for
 // [ParseISODateTime].
 func ParseTimeZoneIdentifier(poller poll.Poller, s string) (name string, offsetMinutes int, isOffset bool, err error) {
 	p := scanner{
@@ -691,7 +691,7 @@ func ParseTimeZoneIdentifier(poller poll.Poller, s string) (name string, offsetM
 	return "", 0, false, rangeErrorf("invalid time zone identifier: %s", s)
 }
 
-// ParseTemporalTimeZoneString implements ParseTemporalTimeZoneString. poll is as for
+// ParseTemporalTimeZoneString implements ParseTemporalTimeZoneString. poller is as for
 // [ParseISODateTime].
 func ParseTemporalTimeZoneString(poller poll.Poller, s string) (name string, offsetMinutes int, isOffset bool, err error) {
 	if name, off, isOff, err := ParseTimeZoneIdentifier(poller, s); err == nil {
@@ -734,7 +734,7 @@ func IsOffsetWithoutSubMinutes(s string) bool {
 	return ok && p.eof()
 }
 
-// IsAnnotationValue reports whether s is an AnnotationValue. poll is as for [ParseISODateTime].
+// IsAnnotationValue reports whether s is an AnnotationValue. poller is as for [ParseISODateTime].
 func IsAnnotationValue(poller poll.Poller, s string) bool {
 	p := scanner{
 		poll: poller,
@@ -754,7 +754,7 @@ func IsAnnotationValue(poller poll.Poller, s string) bool {
 }
 
 // ParseTemporalDurationString implements ParseTemporalDurationString, without the creation of
-// the Temporal.Duration. The fields still have to be validated with IsValidDuration. poll is as
+// the Temporal.Duration. The fields still have to be validated with IsValidDuration. poller is as
 // for [ParseISODateTime].
 func ParseTemporalDurationString(poller poll.Poller, s string) (Duration, error) {
 	var d Duration

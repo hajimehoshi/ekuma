@@ -15,7 +15,7 @@ import (
 const MaxBigIntBits = 1 << 30
 
 // BigIntDigitsTooLarge reports whether the integer of the valid digits s in the radix, which is
-// from 2 to 36, has more than MaxBigIntBits bits. poll, which may be nil, is called between the
+// from 2 to 36, has more than MaxBigIntBits bits. poller, which may be nil, is called between the
 // steps of a long check and may stop it by panicking.
 func BigIntDigitsTooLarge(poller poll.Poller, s string, radix int) bool {
 	s = s[skipZeros(poller, s, 0):]
@@ -56,7 +56,7 @@ func pow2BitLenExceeds(n, k, lead, maxBits int) bool {
 // by, an integer in one step of math/big.
 var arithLeafWords = (1 << 20) / bits.UintSize
 
-// MulBigInt returns x × y. poll, which may be nil, is called between the steps of a long
+// MulBigInt returns x × y. poller, which may be nil, is called between the steps of a long
 // multiplication and may stop it by panicking.
 func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
@@ -70,7 +70,7 @@ func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 }
 
 // QuoRemBigInt returns the quotient truncated toward zero and the remainder of x / y as
-// [big.Int.QuoRem] does, for y that is not zero. poll, which may be nil, is called between
+// [big.Int.QuoRem] does, for y that is not zero. poller, which may be nil, is called between
 // the steps of a long division and may stop it by panicking.
 func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
 	if len(x.Bits()) <= 2*arithLeafWords {
@@ -115,7 +115,7 @@ func PowBitLen(a *big.Int, n int64) int64 {
 	}
 }
 
-// ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poll, which may be
+// ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poller, which may be
 // nil, is called between the steps of a long exponentiation and may stop it by panicking.
 func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 	if k := a.TrailingZeroBits(); a.BitLen() == int(k)+1 {

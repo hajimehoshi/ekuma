@@ -198,7 +198,7 @@ var maxCollationParentKeyLen = sync.OnceValue(func() int {
 })
 
 // CollationsOf implements CollationsOfLocale of ECMA-402 for t, which is in canonical form,
-// calling poll periodically for tags with many variants.
+// calling poller periodically for tags with many variants.
 func CollationsOf(poller poll.Poller, t Tag) []string {
 	if v, ok := t.Keyword("co"); ok {
 		return []string{v}
@@ -287,7 +287,7 @@ func NumberingSystemOf(l CLDR) string {
 }
 
 // NumberingSystemsOf implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
-// canonical form, calling poll periodically for tags with many variants.
+// canonical form, calling poller periodically for tags with many variants.
 func NumberingSystemsOf(poller poll.Poller, t Tag) []string {
 	if v, ok := t.Keyword("nu"); ok {
 		return []string{v}

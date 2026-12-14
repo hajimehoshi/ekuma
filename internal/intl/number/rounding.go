@@ -35,7 +35,7 @@ type Digits struct {
 	StripIfInteger bool
 }
 
-// FormatToString implements FormatNumericToString for the finite x, calling poll
+// FormatToString implements FormatNumericToString for the finite x, calling poller
 // periodically for large numbers.
 func (d *Digits) FormatToString(poller poll.Poller, x Decimal) (string, Decimal) {
 	neg := x.neg

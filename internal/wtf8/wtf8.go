@@ -165,7 +165,7 @@ func IsASCII(s String) bool {
 }
 
 // IndexByte returns the index of the first instance of c in s, or -1,
-// calling poll periodically over long strings.
+// calling poller periodically over long strings.
 func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
 	for i := 0; i < len(s); i += pollChunk {
 		if poller != nil && i > 0 {
@@ -180,7 +180,7 @@ func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
 }
 
 // ToLowerASCII lowercases the ASCII letters of s, preserving all other bytes,
-// and calls poll periodically over long strings.
+// and calls poller periodically over long strings.
 func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 	var b strings.Builder
 	var start int
@@ -568,7 +568,7 @@ func compareUnits(a, b String) int {
 	return 0
 }
 
-// IsWellFormed reports whether s contains no lone surrogate, calling poll periodically over long strings.
+// IsWellFormed reports whether s contains no lone surrogate, calling poller periodically over long strings.
 func IsWellFormed(poller poll.Poller, s String) bool {
 	return loneSurrogateIndex(poller, s) == len(s)
 }
@@ -587,7 +587,7 @@ func DisplayUTF8(s String) string {
 	return ToValidUTF8(nil, s)
 }
 
-// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poll periodically over long strings.
+// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.
 func ToValidUTF8(poller poll.Poller, s String) string {
 	i := loneSurrogateIndex(poller, s)
 	if i == len(s) {
@@ -627,7 +627,7 @@ func fromValidUTF8(s string) String {
 const pollChunkSize = 64 * 1024
 
 // FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD
-// and calling poll periodically on large inputs.
+// and calling poller periodically on large inputs.
 func FromValidUTF8(poller poll.Poller, s string) String {
 	if poller == nil || len(s) <= pollChunkSize {
 		return fromValidUTF8(s)
@@ -914,7 +914,7 @@ func (b *LimitedBuffer) TryWriteStringBytes(p []byte) bool {
 }
 
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
-// not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
+// not exceed b.Limit, calling poller periodically on large repetitions when poller is non-nil.
 func (b *LimitedBuffer) TryWriteRepeated(poller poll.Poller, s String, count int) bool {
 	if count <= 0 || len(s) == 0 {
 		return true
@@ -1111,7 +1111,7 @@ func (b *LimitedBuilder) Grow(n int) {
 }
 
 // TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit,
-// calling poll periodically during large writes.
+// calling poller periodically during large writes.
 func (b *LimitedBuilder) TryWriteString(poller poll.Poller, s String) bool {
 	if !b.fitsString(s) {
 		return false
@@ -1163,7 +1163,7 @@ func (b *LimitedBuilder) TryWriteStringBytes(p []byte) bool {
 }
 
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
-// not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
+// not exceed b.Limit, calling poller periodically on large repetitions when poller is non-nil.
 func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count int) bool {
 	if count <= 0 || len(s) == 0 {
 		return true

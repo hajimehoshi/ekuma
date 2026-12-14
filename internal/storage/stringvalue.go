@@ -821,7 +821,7 @@ func (v Value) StringByteLength() int {
 }
 
 // UnitIndexOf returns the first UTF-16 index of sub at or after from, or -1.
-// Both values must be strings, and from must be nonnegative. poll, which may be nil, is called
+// Both values must be strings, and from must be nonnegative. poller, which may be nil, is called
 // now and then during a long search.
 func (v Value) UnitIndexOf(poller poll.Poller, sub Value, from int) int {
 	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&objInterned != 0) {
@@ -831,7 +831,7 @@ func (v Value) UnitIndexOf(poller poll.Poller, sub Value, from int) int {
 }
 
 // UnitLastIndexOf returns the last UTF-16 index of sub at or before from, or -1.
-// Both values must be strings, and from must be nonnegative. poll is as for [Value.UnitIndexOf].
+// Both values must be strings, and from must be nonnegative. poller is as for [Value.UnitIndexOf].
 func (v Value) UnitLastIndexOf(poller poll.Poller, sub Value, from int) int {
 	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&objInterned != 0) {
 		return v.o.unitLastIndexOf(poller, sub.o.String(), from)

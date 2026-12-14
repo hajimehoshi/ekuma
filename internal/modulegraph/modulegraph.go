@@ -139,7 +139,7 @@ type Resolution[M comparable] struct {
 	Kind   resolutionKind
 	Module M
 
-	// Binding is the index into [bytecode.Module.Bindings] or [Node.SyntheticExportNames], or
+	// Binding is the index into [bytecode.Module.Bindings] or [Node.syntheticExportNames], or
 	// [BindingNamespace], [BindingSource], or [BindingDeferredNamespace].
 	Binding int
 }

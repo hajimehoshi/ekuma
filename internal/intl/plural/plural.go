@@ -289,7 +289,7 @@ func (c orCondition) matches(poller poll.Poller, o operands) bool {
 	return false
 }
 
-// Select returns the plural category of the number s in the CLDR locale l, calling poll
+// Select returns the plural category of the number s in the CLDR locale l, calling poller
 // periodically for long inputs.
 func Select(poller poll.Poller, l locale.CLDR, ordinal bool, s string, e int) string {
 	o := newOperands(poller, s, e)

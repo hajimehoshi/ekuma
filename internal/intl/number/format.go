@@ -317,7 +317,7 @@ func (f *Formatter) exponentForMagnitude(mag int) (int, int) {
 
 // format formats x into its layers. approximately adds the approximately sign. joined makes
 // the integer digits and their group separators one part, for a formatted string. maxBytes and
-// maxParts bound the formatted output. poll, which may be nil, is called now and then during a
+// maxParts bound the formatted output. poller, which may be nil, is called now and then during a
 // long number.
 func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined bool, maxBytes, maxParts int) *formatted {
 	r := &formatted{
@@ -694,7 +694,7 @@ func DigitsOf(nu string) []string {
 	return digits
 }
 
-// Transliterate replaces the ASCII digits of s with digits from [DigitsOf], calling poll
+// Transliterate replaces the ASCII digits of s with digits from [DigitsOf], calling poller
 // periodically for long strings.
 func Transliterate(poller poll.Poller, digits []string, s string) string {
 	if digits == nil {
@@ -735,7 +735,7 @@ const pollGroups = 1 << 14
 
 // digitParts returns the parts of the formatted string s of ASCII digits and a full stop. joined
 // makes the integer digits and their group separators one part. maxBytes and maxParts bound the
-// output size and part count. poll, which may be nil, is called now and then during a long number.
+// output size and part count. poller, which may be nil, is called now and then during a long number.
 func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxBytes, maxParts int) ([]Part, bool) {
 	intDigits, frac, hasFrac := strings.Cut(s, ".")
 	var parts []Part
@@ -943,7 +943,7 @@ func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 	return out
 }
 
-// Format implements PartitionNumberPattern. poll, which may be nil, is called now and then
+// Format implements PartitionNumberPattern. poller, which may be nil, is called now and then
 // during a long number, and may stop the formatting by panicking.
 func (f *Formatter) Format(poller poll.Poller, x Decimal) []Part {
 	parts, _ := f.FormatLimited(poller, x, math.MaxInt, math.MaxInt)
@@ -1007,7 +1007,7 @@ func (f *Formatter) FormatWithOptions(poller poll.Poller, o *Options, x Decimal)
 }
 
 // formatToString implements FormatNumeric: it returns the string of the parts of
-// [Formatter.Format]. poll is as for [Formatter.Format].
+// [Formatter.Format]. poller is as for [Formatter.Format].
 func (f *Formatter) formatToString(poller poll.Poller, x Decimal) string {
 	s, _ := f.FormatToStringLimited(poller, x, math.MaxInt)
 	return s
@@ -1026,7 +1026,7 @@ func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxByte
 	return stringLimited(poller, f.parts(poller, r), maxBytes)
 }
 
-// partsString returns the concatenation of the values of parts, calling poll periodically over
+// partsString returns the concatenation of the values of parts, calling poller periodically over
 // long part slices.
 func partsString(poller poll.Poller, parts []Part) string {
 	s, _ := stringLimited(poller, parts, math.MaxInt)

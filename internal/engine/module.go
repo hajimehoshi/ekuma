@@ -212,7 +212,7 @@ type UnboundModule struct {
 
 // ParseModule implements ParseModule for the source text src. file names the module in error
 // messages and stack traces, and hostDefined is the [[HostDefined]]. The error is a [*SyntaxError]
-// when src is not a valid module. poll is called now and then during a long parse, and may stop
+// when src is not a valid module. poller is called now and then during a long parse, and may stop
 // it by panicking. While JavaScript is running, an interruption also stops the parse.
 func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, hostDefined any) (*Module, error) {
 	p := cx.parsePoll(poller)
@@ -223,7 +223,7 @@ func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, ho
 	return cx.newSourceTextModule(p, u, hostDefined, true), nil
 }
 
-// ParseUnboundModule parses src as a source text module for no particular agent. poll, when not
+// ParseUnboundModule parses src as a source text module for no particular agent. poller, when not
 // nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, error) {
 	u, err := compileModuleCode(poller, file, src)
@@ -239,7 +239,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 }
 
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
-// is not a valid module. poll, when not nil, is called now and then during a long parse or
+// is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
 	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{

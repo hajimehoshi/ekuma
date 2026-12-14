@@ -79,7 +79,7 @@ func CollationParent(l CLDR) (CLDR, bool) {
 }
 
 // BestAvailableLocale implements BestAvailableLocale of ECMA-402 for the canonical language
-// tag s and the available locales, calling poll periodically for long tags.
+// tag s and the available locales, calling poller periodically for long tags.
 func BestAvailableLocale(poller poll.Poller, s string) (string, bool) {
 	return allLocales.bestAvailableLocale(poller, s)
 }
@@ -393,7 +393,7 @@ const lookupDistance = cldr.DefaultScriptDistance - 1
 // one position down the requested locale list.
 var requestDemotion = cldr.RegionDistance("en", "Latn", "US", "GB")
 
-// Match returns the selected locale and corresponding canonical request, calling poll
+// Match returns the selected locale and corresponding canonical request, calling poller
 // periodically over long lists or tags.
 func (m matcher) Match(poller poll.Poller, requested []string, defaultLocale string, bestFit bool) (string, Tag) {
 	var best string
@@ -433,7 +433,7 @@ func (m matcher) Match(poller poll.Poller, requested []string, defaultLocale str
 }
 
 // SupportedLocales returns the canonical requested tags that have an available match,
-// calling poll periodically over long lists or tags.
+// calling poller periodically over long lists or tags.
 func SupportedLocales(poller poll.Poller, requested []string, bestFit bool) []string {
 	var out []string
 	for i, r := range requested {

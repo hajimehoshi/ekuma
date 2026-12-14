@@ -23,7 +23,7 @@ func isSpace(c byte) bool {
 }
 
 // skipSpace returns the index of the first byte at or after i that is not whitespace.
-// poll is as for [scanNumber].
+// poller is as for [scanNumber].
 func skipSpace(poller poll.Poller, s wtf8.String, i int) int {
 	for {
 		end := min(len(s), i+scanStep)
@@ -54,7 +54,7 @@ func isDigit(c byte) bool {
 	return c >= '0' && c <= '9'
 }
 
-// scanNumber scans a number at i and returns its value. poll, which may be nil, is called now and
+// scanNumber scans a number at i and returns its value. poller, which may be nil, is called now and
 // then while a long number is scanned, and may stop the scan by panicking.
 func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 	start := i
@@ -150,7 +150,7 @@ func skipNumber(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 // between two calls of its poll function.
 const scanStep = 1 << 16
 
-// skipDigits returns the end of the run of digits in s from i, calling poll between the steps of
+// skipDigits returns the end of the run of digits in s from i, calling poller between the steps of
 // a long run.
 func skipDigits(poller poll.Poller, s wtf8.String, i int) int {
 	for {
@@ -170,7 +170,7 @@ func skipDigits(poller poll.Poller, s wtf8.String, i int) int {
 // scanString scans a string whose opening quote is at i and returns its contents.
 // The contents of a string without escapes are a substring of s, and sliced is true.
 // Otherwise they are built in b, which [scanString] resets first, and sliced is false.
-// poll is as for [scanNumber].
+// poller is as for [scanNumber].
 func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.String, int, bool, bool) {
 	start := i + 1
 	i = start
@@ -299,7 +299,7 @@ func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 }
 
 // valid reports whether s is a single JSON primitive value. When it is not, it also returns the
-// index at which the grammar fails. poll, which may be nil, is called now and then during a long
+// index at which the grammar fails. poller, which may be nil, is called now and then during a long
 // scan and may stop it by panicking.
 func valid(poller poll.Poller, s wtf8.String) (int, bool) {
 	if len(s) == 0 {

@@ -100,7 +100,7 @@ func FromFloat(f float64) Decimal {
 
 // FromInteger returns the Intl mathematical value of the integer whose decimal digits are s,
 // FromInteger returns the decimal value of the base-10 integer string s, which may start
-// with a minus sign, calling poll periodically for long inputs.
+// with a minus sign, calling poller periodically for long inputs.
 func FromInteger(poller poll.Poller, s string) Decimal {
 	neg := strings.HasPrefix(s, "-")
 	return newDecimal(poller, neg, strings.TrimPrefix(s, "-"), 0)
@@ -175,7 +175,7 @@ func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 
 // Parse returns the Intl mathematical value of the String s as ToIntlMathematicalValue
 // converts it: the exact value of a StringNumericLiteral, not-a-number for any other string,
-// and an infinity or zero for a value that rounds to one as a Number. poll, which may be nil,
+// and an infinity or zero for a value that rounds to one as a Number. poller, which may be nil,
 // is called now and then during a long string, and may stop it by panicking.
 func Parse(poller poll.Poller, s string) Decimal {
 	t := string(trimWhiteSpace(poller, wtf8.String(s), true, true))

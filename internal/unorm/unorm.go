@@ -21,7 +21,7 @@ const chunk = 1 << 16
 // pollRunes is the number of characters between two calls of the poll function.
 const pollRunes = 1 << 14
 
-// String returns the well-formed string s in the normalization form. poll, which may be nil, is
+// String returns the well-formed string s in the normalization form. poller, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
 func String(poller poll.Poller, form Form, s string) string {
 	out, _ := StringLimited(poller, form, s, math.MaxInt)

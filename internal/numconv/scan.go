@@ -16,14 +16,14 @@ import (
 // its poll function.
 const scanStep = 1 << 16
 
-// callPoll calls poll unless it is nil.
+// callPoll calls poller unless it is nil.
 func callPoll(poller poll.Poller) {
 	if poller != nil {
 		poller.Poll()
 	}
 }
 
-// skipRadixDigits returns the end of the run of digits of the radix in s from i, calling poll
+// skipRadixDigits returns the end of the run of digits of the radix in s from i, calling poller
 // between the steps of a long run.
 func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	for {
@@ -38,7 +38,7 @@ func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	}
 }
 
-// skipZeros returns the end of the run of zeros in s from i, calling poll between the steps of a
+// skipZeros returns the end of the run of zeros in s from i, calling poller between the steps of a
 // long run.
 func skipZeros(poller poll.Poller, s string, i int) int {
 	for {
@@ -53,7 +53,7 @@ func skipZeros(poller poll.Poller, s string, i int) int {
 	}
 }
 
-// trimWhiteSpace is [xstrings.TrimWhiteSpace], calling poll over long runs of white space.
+// trimWhiteSpace is [xstrings.TrimWhiteSpace], calling poller over long runs of white space.
 func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.String {
 	return xstrings.TrimWhiteSpace(poller, s, start, end)
 }
@@ -65,7 +65,7 @@ func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 const maxDecimalDigits = 780
 
 // ParseDecimal returns the value of s, a StrDecimalLiteral other than Infinity, rounded to the
-// nearest number. poll is as for [StringToNumber].
+// nearest number. poller is as for [StringToNumber].
 func ParseDecimal(poller poll.Poller, s string) float64 {
 	if len(s) <= maxDecimalDigits {
 		// ParseFloat rounds correctly and returns an infinity when the value is out of range.

@@ -254,7 +254,7 @@ func (pf *PluralFormatter) formatWithIdentity(x Decimal) (string, int, PluralIde
 }
 
 // FormatWithIdentity is [PluralFormatter.formatWithIdentity] with periodic cancellation
-// checks via poll.
+// checks via poller.
 func (pf *PluralFormatter) FormatWithIdentity(poller poll.Poller, x Decimal) (string, int, PluralIdentity) {
 	if pf.o.Notation == "" || pf.o.Notation == "standard" {
 		s, _ := pf.o.Digits.FormatToString(poller, x)

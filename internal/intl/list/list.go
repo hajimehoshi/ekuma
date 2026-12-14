@@ -81,7 +81,7 @@ func initialPartsCap(n int) int {
 	return 2*n - 1
 }
 
-// Format implements CreatePartsFromList, calling poll periodically over long lists.
+// Format implements CreatePartsFromList, calling poller periodically over long lists.
 func (f *Formatter) Format(poller poll.Poller, list []wtf8.String) []part {
 	parts, _ := f.FormatLimited(poller, list, math.MaxInt)
 	return parts

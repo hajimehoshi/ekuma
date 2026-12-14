@@ -17,7 +17,7 @@ import (
 // CompileEval compiles the program prog as the eval code of a direct eval at the call site
 // that scope describes, or of an indirect eval when scope describes no variables. The returned
 // function reaches the variables of the call site as its upvalues and returns the completion
-// value of the code. poll, when not nil, is called now and then during a long compilation, and
+// value of the code. poller, when not nil, is called now and then during a long compilation, and
 // may stop it by panicking.
 func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *bytecode.EvalScope) (f *bytecode.Func, err error) {
 	c := newCompiler(prog, file)

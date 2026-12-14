@@ -387,7 +387,7 @@ func (f *Func) ClearFrom() int {
 // on any path from function entry. It returns f.NumClear for generators, async functions,
 // functions whose NumClear exceeds 64, and functions that use eval or with or that materialize
 // the arguments object.
-// poll, when not nil, is called periodically during long runs.
+// poller, when not nil, is called periodically during long runs.
 func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	nclear := f.NumClear
 	code := f.Code

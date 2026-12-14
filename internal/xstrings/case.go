@@ -46,7 +46,7 @@ func ToUpperCase(poller poll.Poller, s string) string {
 
 // ToLowerCase maps s[start:end] to full default lowercase in the context of s.
 // s must be valid UTF-8 and both offsets must be rune boundaries.
-// A non-nil poll may interrupt a long mapping.
+// A non-nil poller may interrupt a long mapping.
 func ToLowerCase(poller poll.Poller, s string, start, end int) string {
 	return mapCase(poller, s, start, end, false)
 }
@@ -114,14 +114,14 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 }
 
 // isFinalSigma reports whether the character at byte offset i of s satisfies the Final_Sigma
-// casing context. poll is as for [ToLowerCase].
+// casing context. poller is as for [ToLowerCase].
 func isFinalSigma(poller poll.Poller, s string, i int) bool {
 	_, size := utf8.DecodeRuneInString(s[i:])
 	return EndsWithCasedLetter(poller, s[:i]) && !StartsWithCasedLetter(poller, s[i+size:])
 }
 
 // EndsWithCasedLetter reports whether s ends in a cased letter after ignoring trailing
-// case-ignorable characters. poll is as for [ToLowerCase].
+// case-ignorable characters. poller is as for [ToLowerCase].
 func EndsWithCasedLetter(poller poll.Poller, s string) bool {
 	// A character that is both cased and case-ignorable counts as case-ignorable.
 	var n int
@@ -140,7 +140,7 @@ func EndsWithCasedLetter(poller poll.Poller, s string) bool {
 }
 
 // StartsWithCasedLetter reports whether s starts with a cased letter after ignoring leading
-// case-ignorable characters. poll is as for [ToLowerCase].
+// case-ignorable characters. poller is as for [ToLowerCase].
 func StartsWithCasedLetter(poller poll.Poller, s string) bool {
 	var n int
 	for _, r := range s {

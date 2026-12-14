@@ -618,7 +618,7 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 }
 
 // RecordStack records the stack trace of the new error object e, whose message is msg in WTF-8,
-// as what [storage.ErrorStack] returns. The running native function constructs e for newTarget:
+// as what [storage.RealmPart.ErrorStack] returns. The running native function constructs e for newTarget:
 // the trace leaves out that function, and the frames up to the call of newTarget when newTarget
 // is running.
 func (ag *agent) RecordStack(e *storage.Object, msg wtf8.String, newTarget *storage.Object) {

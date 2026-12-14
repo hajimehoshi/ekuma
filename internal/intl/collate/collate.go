@@ -475,7 +475,7 @@ var buffers = sync.Pool{
 // maxPooledBufferCap is the largest slice capacity retained in the collate buffer pool.
 const maxPooledBufferCap = 4096
 
-// Compare returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poll
+// Compare returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poller
 // periodically during a long comparison. A lone surrogate sorts as an unassigned code point.
 func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 	if a == b {

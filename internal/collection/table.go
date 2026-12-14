@@ -1076,7 +1076,7 @@ func (t *Table) Clear() {
 	}
 }
 
-// Keys returns the live keys in insertion order. poll, which may be nil, is called now and then
+// Keys returns the live keys in insertion order. poller, which may be nil, is called now and then
 // over many entries.
 func (t *Table) Keys(poller poll.Poller) []storage.Value {
 	if t.live == 0 {
@@ -1094,7 +1094,7 @@ func (t *Table) Keys(poller poll.Poller) []storage.Value {
 	return keys
 }
 
-// Clone returns a new table with the same entries. poll is as for [Table.copyFrom].
+// Clone returns a new table with the same entries. poller is as for [Table.copyFrom].
 func (t *Table) Clone(poller poll.Poller) *Table {
 	c := &Table{}
 	c.copyFrom(poller, t)
@@ -1102,7 +1102,7 @@ func (t *Table) Clone(poller poll.Poller) *Table {
 }
 
 // copyFrom copies the entries of src into the empty table t in order.
-// If poll panics, t is unchanged.
+// If poller panics, t is unchanged.
 func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 	var dst Table
 	dst.copyLive(poller, src, src.live, nil)
@@ -1177,7 +1177,7 @@ func (t *Table) Start() Cursor {
 }
 
 // NextDirect returns the next entry at c in O(1) when c is at the current generation and the table
-// has no deleted entries. It reports fast=false when callers must fall back to [Table.NextPolled].
+// has no deleted entries. It reports fast=false when callers must fall back to [Table.Next].
 func (t *Table) NextDirect(c *Cursor) (key, value storage.Value, ok, fast bool) {
 	if c.gen != t.gen || t.n != t.live {
 		return storage.Undefined, storage.Undefined, false, false
@@ -1192,7 +1192,7 @@ func (t *Table) NextDirect(c *Cursor) (key, value storage.Value, ok, fast bool) 
 }
 
 // Next returns the entry at the cursor c, which must have been created by [Table.Start] of t,
-// and moves c past it, calling poll periodically when traversing long generation chains or runs of
+// and moves c past it, calling poller periodically when traversing long generation chains or runs of
 // deleted entries. It reports false when there is no entry left.
 func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value storage.Value, ok bool) {
 	if c.gen == t.gen && t.n == t.live {

@@ -473,7 +473,7 @@ const caseChunk = 1 << 16
 
 // mapAtStarters applies f to the runs of s without lone surrogates, in parts that end before a
 // character of the canonical combining class 0, checking for an interruption between the parts
-// of a long string. f looks at no character beyond such a part, and calls poll now and then
+// of a long string. f looks at no character beyond such a part, and calls poller now and then
 // over a long part.
 func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(poller poll.Poller, s string) string) wtf8.String {
 	out, ok := wtf8.MapWellFormedLimited(cx, s, maxStringLength, func(poller poll.Poller, s string, rem int) (string, bool) {
@@ -527,7 +527,7 @@ func lastStarter(s string) int {
 }
 
 // nextStarter returns the offset of the first character of the combining class 0 in s at or
-// after the offset i, or len(s). poll is called now and then.
+// after the offset i, or len(s). poller is called now and then.
 func nextStarter(poller poll.Poller, s string, i int) int {
 	for k := 0; i < len(s); k++ {
 		if k%pollRunes == 0 {

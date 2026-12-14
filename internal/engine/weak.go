@@ -355,7 +355,7 @@ func (r *FinalizationRegistry) Register(poller poll.Poller, target, held, token 
 }
 
 // Unregister removes the cells whose unregister token is token and reports whether there was any.
-// token must be a value for which CanBeHeldWeakly holds. poll, which may be nil, is called now
+// token must be a value for which CanBeHeldWeakly holds. poller, which may be nil, is called now
 // and then over many cells and may stop the removal by panicking, leaving the cells that were
 // not removed yet.
 func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Value) bool {

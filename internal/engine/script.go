@@ -59,7 +59,7 @@ type Script struct {
 }
 
 // ParseScript implements ParseScript for the current realm. file names the script in error
-// messages. The error is a [*SyntaxError] when src is not a valid script. poll is called now and
+// messages. The error is a [*SyntaxError] when src is not a valid script. poller is called now and
 // then during a long parse, and may stop it by panicking. While JavaScript is running, an
 // interruption also stops the parse.
 func (cx *ExecutionContext) ParseScript(poller poll.Poller, file string, src wtf8.String) (*Script, error) {
@@ -118,7 +118,7 @@ func (s *Script) CallScript() storage.Value {
 }
 
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
-// not a valid script. poll, when not nil, is called now and then during a long parse or
+// not a valid script. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileScriptCode(poller poll.Poller, file string, src wtf8.String) (*bytecode.Func, error) {
 	prog, err := parser.ParseScript(src, parser.Options{
@@ -143,7 +143,7 @@ type UnboundScript struct {
 
 // ParseUnboundScript parses src as the source text of a script for no particular agent. file names
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
-// poll, when not nil, is called now and then during a long parse, and may stop it by panicking.
+// poller, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
 	bc, err := compileScriptCode(poller, file, wtf8.FromValidUTF8(poller, src))
 	if err != nil {

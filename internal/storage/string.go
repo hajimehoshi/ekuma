@@ -68,7 +68,7 @@ func (o *Object) IsASCII() bool {
 	return o.flags&objASCII != 0
 }
 
-// CacheASCII records whether o is ASCII, calling poll during long scans when it is non-nil.
+// CacheASCII records whether o is ASCII, calling poller during long scans when it is non-nil.
 // It stays out of line so that IsASCII can be inlined.
 //
 //go:noinline
@@ -318,7 +318,7 @@ func (o *Object) substring(start, end int) wtf8.String {
 }
 
 // unitIndexOf returns the index in code units of the first occurrence of sub in the string o
-// at or after from, or -1. poll, which may be nil, is called now and then during a long search.
+// at or after from, or -1. poller, which may be nil, is called now and then during a long search.
 func (o *Object) unitIndexOf(poller poll.Poller, sub wtf8.String, from int) int {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitIndexOf on non-string or short-string placeholder")
@@ -354,7 +354,7 @@ func (o *Object) unitIndexOf(poller poll.Poller, sub wtf8.String, from int) int 
 }
 
 // unitLastIndexOf returns the index in code units of the last occurrence of sub in the string o
-// that starts at or before from, or -1. poll is as for [Object.unitIndexOf].
+// that starts at or before from, or -1. poller is as for [Object.unitIndexOf].
 func (o *Object) unitLastIndexOf(poller poll.Poller, sub wtf8.String, from int) int {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitLastIndexOf on non-string or short-string placeholder")

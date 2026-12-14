@@ -193,7 +193,7 @@ supplies `isWordLike` for matching spans. ICU’s `emoji-test.txt` adds 3,210
 inputs that must each form a single grapheme and word segment, including
 non-fully-qualified emoji. Exclusions cover line and title breaking, sentence
 suppression, and custom rules. One POSIX English row differs on word
-boundaries around punctuation. [Known results](testdata/icu-failures.txt) · [Ekuma dictionary and surrogate regressions](../../intl/intl_test.go#L228-L242) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
+boundaries around punctuation. [Known results](testdata/icu-failures.txt) · [Ekuma dictionary and surrogate regressions](../../intl/intl_test.go#L241-L255) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
 
 ## Regular expression captures
 

@@ -21,7 +21,7 @@ const parseLeafDigits = 1 << 13
 const formatLeafBits = 1 << 15
 
 // ParseBigInt returns the integer that the digits s denote in the radix, which is from 2 to 36.
-// It reports false when s is empty or has a character other than such a digit. poll, which may
+// It reports false when s is empty or has a character other than such a digit. poller, which may
 // be nil, is called between the steps of a long conversion and may stop it by panicking.
 func ParseBigInt(poller poll.Poller, s string, radix int) (*big.Int, bool) {
 	if !validDigits(poller, s, radix) {
@@ -49,7 +49,7 @@ func ParseBigInt(poller poll.Poller, s string, radix int) (*big.Int, bool) {
 	return parseBigDigits(poller, s, radix, &pows), true
 }
 
-// validDigits reports whether s is a non-empty string of the digits of the radix. poll, which
+// validDigits reports whether s is a non-empty string of the digits of the radix. poller, which
 // may be nil, is called now and then over a long s.
 func validDigits(poller poll.Poller, s string, radix int) bool {
 	if s == "" {
@@ -156,7 +156,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 }
 
 // FormatBigInt returns the digits of x in the radix, which is from 2 to 36, as
-// [big.Int.Text] does. poll, which may be nil, is called between the steps of a long conversion
+// [big.Int.Text] does. poller, which may be nil, is called between the steps of a long conversion
 // and may stop it by panicking.
 func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 	if x.BitLen() <= formatLeafBits {

@@ -183,7 +183,7 @@ func SafeBreak(g Granularity, prev, next rune) bool {
 
 // Boundaries returns the segment boundaries for locale from 0 to len(rs),
 // which must be less than 2^31. An empty locale uses the default rules. An empty
-// input has no boundaries. A non-nil poll may interrupt the operation by panicking.
+// input has no boundaries. A non-nil poller may interrupt the operation by panicking.
 func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []Boundary {
 	if len(rs) == 0 {
 		return nil

@@ -16,8 +16,8 @@ emoji-sequences.txt	runEmojiTest (regexp.go:63)	1441 rows executed / 2339 sequen
 emoji-zwj-sequences.txt	runEmojiTest (regexp.go:63)	1614 rows executed / 1614 sequences checked against all 7 properties	0	0 reported
 NormalizationTest.txt	runNormalizationTest (normalization.go:40)	20034 rows	0	0 reported
 NormalizationTest-3.2.0.txt	runNormalizationTest (normalization.go:40)	246 rows	0	16746 duplicate rows
-CollationTest_NON_IGNORABLE_SHORT.txt	runOrderedCollation (collation.go:67)	206298 input rows, 206297 comparisons executed (pairs)	0	0 reported
-CollationTest_SHIFTED_SHORT.txt	runOrderedCollation (collation.go:67)	227809 input rows, 227808 comparisons executed (pairs)	0	0 reported
+CollationTest_NON_IGNORABLE_SHORT.txt	runOrderedCollation (collation.go:68)	206298 input rows, 206297 comparisons executed (pairs)	0	0 reported
+CollationTest_SHIFTED_SHORT.txt	runOrderedCollation (collation.go:68)	227809 input rows, 227808 comparisons executed (pairs)	0	0 reported
 locale-collation/regcoll.cpp	regressions (localecollation.go:96)	7 cases executed	0	0 reported
 locale-collation/frcoll.cpp	french (localecollation.go:122)	682 cases executed	0	0 reported
 locale-collation/ficoll.cpp	pairTables (localecollation.go:142)	5 cases executed	0	0 reported
@@ -28,7 +28,7 @@ locale-collation/lcukocol.cpp	pairTables (localecollation.go:142)	1 cases execut
 locale-collation/riwords.txt	thaiDictionary (localecollation.go:177)	32894 cases executed	0	0 reported
 locale-collation/cmsccoll.c	longNumbers (localecollation.go:192)	45 cases executed	0	0 reported
 locale-collation/CollationMiscTest.java	javaCases (localecollation.go:231)	1121 cases executed	0	0 reported
-collationtest.txt	runCollationTest (collationcase.go:274)	1457 input rows, 475 comparisons executed (pairs)	0	6 Ekuma shifts through punctuation; ICU maxVariable=currency also shifts symbols and currency | 3 ICU locale keywords select backwards secondary and shift through currency | 8 ICU shifts only spaces and disables normalization with this locale's keywords | 6 ICU shifts only spaces; Ekuma also shifts punctuation | 912 custom ICU tailoring requires a run-time rule builder | 47 explicit ICU script reordering is unavailable
+collationtest.txt	runCollationTest (collationcase.go:276)	1457 input rows, 475 comparisons executed (pairs)	0	6 Ekuma shifts through punctuation; ICU maxVariable=currency also shifts symbols and currency | 3 ICU locale keywords select backwards secondary and shift through currency | 8 ICU shifts only spaces and disables normalization with this locale's keywords | 6 ICU shifts only spaces; Ekuma also shifts punctuation | 912 custom ICU tailoring requires a run-time rule builder | 47 explicit ICU script reordering is unavailable
 numberpermutationtest.txt	runNumberPermutations (numberpermutation.go:135)	2484 cases executed	0	747 Intl cannot force a decimal separator after an integer | 990 Intl cannot pad or force the sign of the exponent | 873 Intl cannot truncate the integer part to four digits | 756 furlong is not an ECMA-402 sanctioned unit
 unumberformattertst.c	runIncrementTrailingZeros (numberprecision.go:28)	3 cases executed	0	0 reported
 NumberFormatterApiTest.java	runNumberFormatterPrecision (numberprecision.go:39)	45 cases executed	0	42 matching ICU4C formatter case
@@ -59,7 +59,7 @@ transitions/caltest.cpp	calendarWallTimes (transitionwall.go:76)	104 cases execu
 transitions/tztest.cpp	historicalOffsets (transitionboundary.go:146)	12 cases executed	0	0 reported
 transitions/TimeZoneBoundaryTest.java	javaStepwise (transitionboundary.go:136)	1 cases executed	0	0 reported
 locale-info/icu4c/source/data/misc/keyTypeData.txt	runLocaleInfo (localeinfo.go:17)	1 cases executed	0	2 observational Islamic calendar outside the Intl.Era-monthcode calendar table
-locale-info/icu4c/source/data/misc/supplementalData.txt	checkWeekInfo (localeinfo.go:134), checkLanguageHourCycles (localeinfo.go:178), checkCalendarPreferences (localeinfo.go:109)	241 cases executed	0	33 regional preference for an observational Islamic calendar
+locale-info/icu4c/source/data/misc/supplementalData.txt	checkWeekInfo (localeinfo.go:141), checkLanguageHourCycles (localeinfo.go:185), checkCalendarPreferences (localeinfo.go:109)	241 cases executed	0	33 regional preference for an observational Islamic calendar
 locale-info/icu4c/source/data/coll/root.txt	checkCollationResources (supportedvalue.go:30)	7 cases executed	0	3 private ICU tailoring | 123 reserved collation type
 locale-info/icu4c/source/data/misc/numberingSystems.txt	checkNumberingSystemValues (supportedvalue.go:13)	1 cases executed	0	19 algorithmic numbering system without a simple digit mapping
 locale-info/icu4c/source/data/locales/ar_EG.txt	runLocaleInfo (localeinfo.go:17)	1 cases executed	0	0 reported
@@ -69,8 +69,8 @@ locale-info/icu4c/source/data/curr/en.txt	runLocaleInfo (localeinfo.go:17)	1 cas
 locale-info/icu4c/source/data/unit/en.txt	checkUnitValues (supportedvalue.go:69)	1 cases executed	0	230 ICU unit or pattern outside the sanctioned single-unit table
 locale-info/icu4c/source/data/misc/timezoneTypes.txt	checkZoneValues (supportedvalue.go:90)	251 cases executed	0	1 ICU unknown-zone sentinel
 locale-info/icu4c/source/test/cintltst/udatpg_test.c	runLocaleInfo (localeinfo.go:17)	13 cases executed	0	0 reported
-locale-info/icu4j/main/core/src/test/java/com/ibm/icu/dev/test/format/DateTimeGeneratorTest.java	checkHourCycleOverrides (localeinfo.go:201)	4 cases executed	0	0 reported
-locale-info/icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/util/ULocaleTest.java	checkTextDirection (localeinfo.go:225)	9 cases executed	0	0 reported
+locale-info/icu4j/main/core/src/test/java/com/ibm/icu/dev/test/format/DateTimeGeneratorTest.java	checkHourCycleOverrides (localeinfo.go:208)	4 cases executed	0	0 reported
+locale-info/icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/util/ULocaleTest.java	checkTextDirection (localeinfo.go:232)	9 cases executed	0	0 reported
 calendar-arithmetic/OrdinalMonthTest.java	checkOrdinalMonths (calendarmonth.go:102)	366 cases executed	0	1 TestAdd compares two ICU add fields without an expected date | 1 TestRoll wraps one field without carrying | 18 calendar-wide field limits have no Temporal property | 8 observational Islamic calendar has no matching Temporal calendar
 calendar-arithmetic/InTemporalLeapYearTest.java	checkCalendarLeapYears (calendarleap.go:17)	3748 cases executed	0	2 observational Islamic calendar has no matching Temporal calendar
 calendar-arithmetic/TemporalMonthCodeTest.java	checkTemporalMonthCodes (calendarmonth.go:165)	242 cases executed	0	0 reported

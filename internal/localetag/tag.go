@@ -189,7 +189,7 @@ func IsVariantSubtag(s string) bool {
 }
 
 // IsType reports whether s, in lower case, matches the type production of a Unicode locale
-// identifier, calling poll periodically for long inputs.
+// identifier, calling poller periodically for long inputs.
 func IsType(poller poll.Poller, s string) bool {
 	if s == "" {
 		return false
@@ -328,7 +328,7 @@ func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 // Parse parses s as a structurally valid language tag in the sense of ECMA-402: a Unicode
 // BCP 47 locale identifier without duplicate variants or singletons. It keeps the order of
 // the subtags.
-// Parse parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
+// Parse parses a Unicode BCP 47 locale identifier, calling poller periodically for long inputs.
 func Parse(poller poll.Poller, s string) (Tag, bool) {
 	var t Tag
 	sc := newSubtagScanner(poller, s)
@@ -457,7 +457,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 	return t, true
 }
 
-// String returns id as a language tag, calling poll periodically for long variant lists.
+// String returns id as a language tag, calling poller periodically for long variant lists.
 func (id LanguageID) String(poller poll.Poller) string {
 	var b strings.Builder
 	var p poll.Pacer
@@ -552,7 +552,7 @@ func (t Tag) stringLen(poller poll.Poller, p *poll.Pacer) int {
 }
 
 // String returns t as a language tag, with the extensions in alphabetical order of their
-// singletons, calling poll periodically for large tags.
+// singletons, calling poller periodically for large tags.
 func (t Tag) String(poller poll.Poller) string {
 	var p poll.Pacer
 	var b strings.Builder
@@ -701,7 +701,7 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	return t
 }
 
-// BaseName returns the unicode_language_id of t as a language tag, calling poll periodically
+// BaseName returns the unicode_language_id of t as a language tag, calling poller periodically
 // for long variant lists.
 func (t Tag) BaseName(poller poll.Poller) string {
 	return t.LanguageID.String(poller)

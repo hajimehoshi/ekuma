@@ -493,7 +493,7 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 }
 
 // index returns the index of the first lit in s, or -1, in time linear in the lengths of s and lit.
-// key is the offset in lit of the byte that the search looks for first. poll is as for
+// key is the offset in lit of the byte that the search looks for first. poller is as for
 // [xstrings.Index].
 func index(poller poll.Poller, s, lit wtf8.String, key int) int {
 	n := len(lit)

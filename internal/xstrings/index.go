@@ -19,7 +19,7 @@ const shortSub = 32
 const searchChunk = 1 << 20
 
 // Index returns the index of the first instance of sub in s, or -1, in time linear in the lengths
-// of s and sub. poll, which may be nil, is called now and then during a long search, and may stop
+// of s and sub. poller, which may be nil, is called now and then during a long search, and may stop
 // the search by panicking.
 func Index(poller poll.Poller, s, sub wtf8.String) int {
 	n := len(sub)
@@ -75,7 +75,7 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 }
 
 // LastIndex returns the index of the last instance of sub in s, or -1, in time linear in the
-// lengths of s and sub. poll is as for [Index].
+// lengths of s and sub. poller is as for [Index].
 func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 	n := len(sub)
 	if n > len(s) {
@@ -129,7 +129,7 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 	return -1
 }
 
-// indexByte is strings.IndexByte, calling poll between the chunks of a long s.
+// indexByte is strings.IndexByte, calling poller between the chunks of a long s.
 func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	for i := 0; i < len(s); i += searchChunk {
 		if i > 0 && poller != nil {
@@ -142,7 +142,7 @@ func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	return -1
 }
 
-// lastIndexByte is strings.LastIndexByte, calling poll between the chunks of a long s.
+// lastIndexByte is strings.LastIndexByte, calling poller between the chunks of a long s.
 func lastIndexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	for end := len(s); end > 0; end -= searchChunk {
 		if end < len(s) && poller != nil {

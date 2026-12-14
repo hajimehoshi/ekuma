@@ -66,7 +66,7 @@ func DigitValue(c byte) int {
 }
 
 // ParseRadixDigits returns the value of s, which consists of digits of the given radix,
-// rounded to the nearest number. ok is false when s is empty or has another character. poll is
+// rounded to the nearest number. ok is false when s is empty or has another character. poller is
 // as for [StringToNumber].
 func ParseRadixDigits(poller poll.Poller, s string, radix int) (f float64, ok bool) {
 	if s == "" {
@@ -104,7 +104,7 @@ func ParseRadixDigits(poller poll.Poller, s string, radix int) (f float64, ok bo
 }
 
 // isDecimalLiteral reports whether s matches StrUnsignedDecimalLiteral, other than Infinity.
-// poll is called between the steps of a long s.
+// poller is called between the steps of a long s.
 func isDecimalLiteral(poller poll.Poller, s string) bool {
 	i := skipRadixDigits(poller, s, 0, 10)
 	digits := i
@@ -257,7 +257,7 @@ func parseClingerFast(str wtf8.String) (float64, bool) {
 	return f, true
 }
 
-// StringToNumber implements StringToNumber. poll, which may be nil, is called now and then during
+// StringToNumber implements StringToNumber. poller, which may be nil, is called now and then during
 // the conversion of a long string, and may stop it by panicking.
 func StringToNumber(poller poll.Poller, str wtf8.String) float64 {
 	if len(str) == 0 {
@@ -821,7 +821,7 @@ func CompareBigIntString(poller poll.Poller, x *big.Int, str wtf8.String, maxBit
 
 // StringToBigInt implements StringToBigInt. It returns [ErrNotBigInt] when str is not a BigInt
 // literal, and -1 or 1, the sign of the value, with [ErrBigIntTooLarge] when the value has more
-// than maxBits bits. poll, which may be nil, is called between the steps of a long conversion
+// than maxBits bits. poller, which may be nil, is called between the steps of a long conversion
 // and may stop it by panicking.
 func StringToBigInt(poller poll.Poller, str wtf8.String, maxBits int) (*big.Int, error) {
 	s, radix, neg := bigIntDigits(poller, str)
@@ -851,7 +851,7 @@ func StringToBigInt(poller poll.Poller, str wtf8.String, maxBits int) (*big.Int,
 	return i, nil
 }
 
-// ParseFloat implements parseFloat: the longest prefix of str that is a decimal literal. poll is
+// ParseFloat implements parseFloat: the longest prefix of str that is a decimal literal. poller is
 // as for [StringToNumber].
 func ParseFloat(poller poll.Poller, str wtf8.String) float64 {
 	s := string(trimWhiteSpace(poller, str, true, false))
@@ -892,7 +892,7 @@ func ParseFloat(poller poll.Poller, str wtf8.String) float64 {
 
 // ParseValidatedDecimal returns the value of s, a validated StrDecimalLiteral other than
 // Infinity, rounded to the nearest number. It tries the fast exact conversion before falling
-// back to [ParseDecimal]. poll is as for [StringToNumber].
+// back to [ParseDecimal]. poller is as for [StringToNumber].
 func ParseValidatedDecimal(poller poll.Poller, s string) float64 {
 	if f, ok := parseClingerFast(wtf8.String(s)); ok {
 		return f
@@ -900,7 +900,7 @@ func ParseValidatedDecimal(poller poll.Poller, s string) float64 {
 	return ParseDecimal(poller, s)
 }
 
-// ParseInt implements parseInt. poll is as for [StringToNumber].
+// ParseInt implements parseInt. poller is as for [StringToNumber].
 func ParseInt(poller poll.Poller, str wtf8.String, radix int) float64 {
 	s := string(trimWhiteSpace(poller, str, true, false))
 	neg := false
