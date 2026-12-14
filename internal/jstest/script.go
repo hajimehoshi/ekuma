@@ -49,6 +49,7 @@ func (h *harness) runScripts(t *testing.T, scriptsDir string, run func(*test262T
 			return nil
 		}
 		t.Run(path, func(t *testing.T) {
+			t.Parallel()
 			test, err := readTest(filepath.Join(scriptsDir, filepath.FromSlash(path)))
 			if err != nil {
 				t.Fatal(err)

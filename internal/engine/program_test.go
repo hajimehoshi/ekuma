@@ -44,6 +44,21 @@ const (
 // forwards to.
 var enginePackages = []string{enginePath, quietPath, storagePath}
 
+// testOnlyPackages are test-only harness packages excluded from cross-target AST checks.
+var testOnlyPackages = []string{
+	modulePath + "/internal/icutest",
+	modulePath + "/internal/jstest",
+}
+
+func isTestOnlyPackage(importPath string) bool {
+	for _, prefix := range testOnlyPackages {
+		if importPath == prefix || strings.HasPrefix(importPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // checkedPackage is a type-checked package.
 type checkedPackage struct {
 	path  string
@@ -177,12 +192,37 @@ func (i *sourceImporter) Import(path string) (*types.Package, error) {
 }
 
 func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, error) {
+	// Resolve patterns first so test-only harness packages are excluded before go list -export
+	// compiles and type-checks across every target.
+	listArgs := []string{"list"}
+	if engine.ValidateExec {
+		listArgs = append(listArgs, "-tags=ekumavalidate")
+	}
+	listCmd := exec.Command(goTool, append(listArgs, patterns...)...)
+	listCmd.Env = targetEnv(bt)
+	var listStderr bytes.Buffer
+	listCmd.Stderr = &listStderr
+	listOut, err := listCmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(listStderr.String()); msg != "" {
+			return nil, fmt.Errorf("go list (%s): %w: %s", bt, err, msg)
+		}
+		return nil, fmt.Errorf("go list (%s): %w", bt, err)
+	}
+	var targetPkgs []string
+	for pkg := range strings.SplitSeq(strings.TrimSpace(string(listOut)), "\n") {
+		if pkg == "" || isTestOnlyPackage(pkg) {
+			continue
+		}
+		targetPkgs = append(targetPkgs, pkg)
+	}
+
 	// Use the same build constraints and export data as the packages under test.
 	args := []string{"list", "-deps", "-export", "-json=Dir,ImportPath,GoFiles,Export,DepOnly,Deps"}
 	if engine.ValidateExec {
 		args = append(args, "-tags=ekumavalidate")
 	}
-	cmd := exec.Command(goTool, append(args, patterns...)...)
+	cmd := exec.Command(goTool, append(args, targetPkgs...)...)
 	cmd.Env = targetEnv(bt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -219,6 +259,16 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 		var sp sourcePackage
 		if err := dec.Decode(&sp); err != nil {
 			return nil, err
+		}
+		if isTestOnlyPackage(sp.ImportPath) {
+			continue
+		}
+		if !sp.DepOnly {
+			for _, dep := range sp.Deps {
+				if isTestOnlyPackage(dep) {
+					return nil, fmt.Errorf("non-test package %s imports test-only package %s", sp.ImportPath, dep)
+				}
+			}
 		}
 		exports[sp.ImportPath] = sp.Export
 		// The export data of a package would bring its own copy of a checked package.
