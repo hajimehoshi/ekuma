@@ -48,6 +48,20 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: go vet (cross-target)
+        if: runner.os == 'Linux'
+        run: |
+          env GOOS=wasip1 GOARCH=wasm go vet ./...
+          env GOOS=linux GOARCH=arm64 go vet ./...
+
+      - name: go test (_bench)
+        if: runner.os == 'Linux'
+        run: (cd _bench && go test ./cmd/... ./internal/...)
+
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: go test -race -short ./...
+
       - name: go test
         run: &native-tests |
           # Only the root package's tests use the suite flags.
@@ -88,7 +102,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install Chrome
-        uses: browser-actions/setup-chrome@latest
+        uses: browser-actions/setup-chrome@v2
 
       - name: Install wasmbrowsertest
         run: |

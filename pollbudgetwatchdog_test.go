@@ -100,7 +100,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 				if polls < tc.minPolls {
 					t.Errorf("polls = %d, want >= %d", polls, tc.minPolls)
 				}
-				if maxGap > tc.maxGap {
+				if !raceEnabled && maxGap > tc.maxGap {
 					t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tc.maxGap>>20)
 				}
 			})
@@ -122,7 +122,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 10 {
 				t.Errorf("polls = %d, want >= 10", polls)
 			}
-			if maxGap > tightMaxGap {
+			if !raceEnabled && maxGap > tightMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
 			}
 		})
@@ -143,7 +143,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 2 {
 				t.Errorf("polls = %d, want >= 2", polls)
 			}
-			if maxGap > defaultMaxGap {
+			if !raceEnabled && maxGap > defaultMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
 			}
 		})
@@ -162,7 +162,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 1 {
 				t.Errorf("polls = %d, want >= 1", polls)
 			}
-			if maxGap > defaultMaxGap {
+			if !raceEnabled && maxGap > defaultMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
 			}
 		})
@@ -193,7 +193,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 5 {
 				t.Errorf("polls = %d, want >= 5", polls)
 			}
-			if maxGap > tightMaxGap {
+			if !raceEnabled && maxGap > tightMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
 			}
 		})
@@ -246,7 +246,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < minPolls {
 				t.Errorf("polls = %d, want >= %d", polls, minPolls)
 			}
-			if gap > maxGap {
+			if !raceEnabled && gap > maxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxGap>>20)
 			}
 		})

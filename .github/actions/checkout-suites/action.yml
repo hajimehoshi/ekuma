@@ -68,7 +68,13 @@ runs:
 
     - name: Fetch pinned zoneinfo for the ICU transition tests
       shell: bash
-      run: curl --fail --location --retry 3 --output "$EKUMA_ICU_ZONEINFO" https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip
+      run: |
+        curl --fail --location --retry 3 --output "$EKUMA_ICU_ZONEINFO" https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779  $EKUMA_ICU_ZONEINFO" | sha256sum -c -
+        else
+          echo "b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779  $EKUMA_ICU_ZONEINFO" | shasum -a 256 -c -
+        fi
 
     - name: Checkout test262
       uses: actions/checkout@v4

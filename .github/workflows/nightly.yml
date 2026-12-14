@@ -66,8 +66,14 @@ jobs:
       - name: Find the corpus and its cache key
         id: corpus
         run: |
+          if [ "$PACKAGE" = "." ]; then
+            pkg_key="root"
+          else
+            pkg_key="${PACKAGE//\//-}"
+          fi
           echo "path=$(go env GOCACHE)/fuzz/$(go list -m)/$PACKAGE/$FUNC" >> "$GITHUB_OUTPUT"
-          echo "key=fuzz-${PACKAGE//\//-}-$FUNC-" >> "$GITHUB_OUTPUT"
+          echo "key=fuzz-$pkg_key-$FUNC-" >> "$GITHUB_OUTPUT"
+          echo "artifact=fuzz-$pkg_key-$FUNC" >> "$GITHUB_OUTPUT"
 
       - name: Restore the corpus
         uses: actions/cache/restore@v4
@@ -87,6 +93,15 @@ jobs:
             -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
             env HOME="$HOME" PATH="$PATH" go test -run='^$' -fuzz="^$FUNC\$" -fuzztime="$FUZZTIME" "./$PACKAGE"
 
+      - name: Build (bytecode validation)
+        run: go test -tags=ekumavalidate -c -o /dev/null "./$PACKAGE"
+
+      - name: Fuzz (bytecode validation)
+        run: |
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
+            env HOME="$HOME" PATH="$PATH" go test -tags=ekumavalidate -run='^$' -fuzz="^$FUNC\$" -fuzztime="1m" "./$PACKAGE"
+
       - name: Save the corpus
         if: always() && steps.corpus.outcome == 'success'
         uses: actions/cache/save@v4
@@ -98,7 +113,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.func }}
+          name: ${{ steps.corpus.outputs.artifact }}
           path: ${{ matrix.package }}/testdata/fuzz/
           if-no-files-found: ignore
 
@@ -122,6 +137,14 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Verify ICU inventory
+        run: go run internal/icutest/verifyinventory.go "$EKUMA_ICU" "$EKUMA_ICU_CLDR"
+
+      - name: Differential Intl tests against Node.js
+        env:
+          EKUMA_NODE_DIFF: "1"
+        run: go test -count=1 ./intl -run '^TestIntlDiff'
 
       - name: go test
         env:
