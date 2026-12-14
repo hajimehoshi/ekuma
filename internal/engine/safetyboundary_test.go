@@ -2362,9 +2362,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 	// internal/srcpos
 	"srcpos.Table.SourceLine": "line trimmed of line terminators from canonical WTF-8 source",
 
-	// internal/bytecode
-	"bytecode.BigIntConst": "validated ASCII BigInt decimal bytes",
-
 	// internal/modulegraph
 	"modulegraph.Node.Exports": "module export names from validated UTF-8/WTF-8 AST",
 

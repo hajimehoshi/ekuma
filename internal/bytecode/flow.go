@@ -229,7 +229,7 @@ func canUnrollIncGetIndex(seq []Instr) bool {
 
 func fusionPair(first, second Instr, pc int) bool {
 	switch first.Op {
-	case OpGetGlobal, OpGetGlobalStrict, OpGetGlobalOrUndef, OpGetGlobalOrUndefStrict,
+	case OpGetGlobal, OpGetGlobalOrUndef,
 		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
 		OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
@@ -240,18 +240,18 @@ func fusionPair(first, second Instr, pc int) bool {
 		return second.Op == OpGetIndex && second.C == first.A && second.B != first.A
 	case OpMul:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
-			((second.Op == OpSetIndex || second.Op == OpSetIndexStrict) && second.C == first.A)
+			(second.Op == OpSetIndex && second.C == first.A)
 	case OpGetIndex:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
 			((second.Op == OpBitAndK || second.Op == OpShrK) && second.B == first.A)
 	case OpBitAndK:
 		return (second.Op == OpShlK && second.B == first.A) ||
-			((second.Op == OpSetIndex || second.Op == OpSetIndexStrict) && second.C == first.A && second.A != first.A && second.B != first.A) ||
+			(second.Op == OpSetIndex && second.C == first.A && second.A != first.A && second.B != first.A) ||
 			(second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A))
 	case OpInc, OpDec, OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
-		return (second.Op == OpJump || second.Op >= OpLoopIf && second.Op <= OpLoopGeK) && int(second.A) <= pc
-	case OpSetIndexInt, OpSetIndexIntStrict:
-		return (second.Op == OpSetIndexInt || second.Op == OpSetIndexIntStrict) && second.A == first.A
+		return (second.Op == OpJump || second.Op.IsLoopBack()) && int(second.A) <= pc
+	case OpSetIndexInt:
+		return second.Op == OpSetIndexInt && second.A == first.A
 	case OpNewObject:
 		return second.Op == OpCopyProps && second.A == first.A && second.B != first.A
 	}
@@ -277,11 +277,11 @@ func fusionTriple(seq []Instr) bool {
 	case OpGetIndex:
 		return isCompoundIndexStep(first, second) &&
 			!MayWriteRange(seq, 0, 2, int(first.B)) && !MayWriteRange(seq, 0, 2, int(first.C)) &&
-			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+			third.Op == OpSetIndex && third.A == first.B && third.B == first.C && third.C == second.A
 	case OpGetIndexInt:
 		return isCompoundIndexStep(first, second) &&
 			!MayWriteRange(seq, 0, 2, int(first.B)) &&
-			(third.Op == OpSetIndexInt || third.Op == OpSetIndexIntStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+			third.Op == OpSetIndexInt && third.A == first.B && third.B == first.C && third.C == second.A
 	case OpInc:
 		return second.Op == OpGetUpval && (third.Op == OpLoopLt || third.Op == OpLoopLe) &&
 			third.B == first.A && third.C == second.A && !MayWriteRange(seq, 1, 2, int(first.A))
@@ -291,7 +291,7 @@ func fusionTriple(seq []Instr) bool {
 	case OpPostInc:
 		return first.A != first.B &&
 			second.Op == OpBitAndK && !MayWriteRange(seq, 1, 2, int(first.A)) && !mayReadRange(seq, 1, 2, int(first.A)) &&
-			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) &&
+			third.Op == OpSetIndex &&
 			third.B == first.A && third.C == second.A &&
 			third.A != first.A && third.A != second.A
 	case OpPostIncGetIndex:
@@ -301,17 +301,85 @@ func fusionTriple(seq []Instr) bool {
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	case OpMulAdd:
 		return second.Op == OpAdd &&
-			((third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A ||
+			(third.Op == OpSetIndex && third.C == second.A ||
 				third.Op == OpMul && (third.B == second.A) != (third.C == second.A))
 	case OpMulSub:
 		return second.Op == OpSub && second.C == first.A && second.B != first.A &&
-			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A
+			third.Op == OpSetIndex && third.C == second.A
 	case OpShrK:
 		return second.Op == OpShrK && second.B != first.A && second.A != first.A &&
 			third.Op == OpAdd &&
 			(third.B == first.A && third.C == second.A || third.B == second.A && third.C == first.A)
 	}
 	return false
+}
+
+// CanFusePair reports whether the interpreter may execute code[pc] and the instruction
+// after it in one step.
+func CanFusePair(code []Instr, pc int) bool {
+	second := NextPC(code, pc)
+	if second >= len(code) {
+		return false
+	}
+	first, next := code[pc], code[second]
+	if second == pc+1 && fusionPair(first, next, pc) {
+		return true
+	}
+	switch first.Op {
+	case OpCopyPropToGlobal, OpResolveGlobal:
+		return next.Op == OpGetProp
+	case OpGetPropChain:
+		return (next.Op == OpGetProp || next.Op == OpGetPropChain) && next.B == first.A
+	case OpIncGetIndex, OpPostIncGetIndex:
+		return next.Op == OpGetIndex && next.C == first.A
+	case OpMulAdd:
+		return next.Op == OpAdd && (next.B == first.A) != (next.C == first.A)
+	case OpGetMethod:
+		return next.Op == OpCall && next.B == first.A
+	case OpIterNextPair:
+		return next.Op == OpIterNext && next.B == first.B
+	case OpInstanceof:
+		return (next.Op == OpJumpIf || next.Op == OpJumpIfNot) && next.B == first.A
+	}
+	return false
+}
+
+// CanFuseTriple reports whether the interpreter may execute code[pc] and the two
+// instructions after it in one step.
+func CanFuseTriple(code []Instr, pc int) bool {
+	second := NextPC(code, pc)
+	if second >= len(code) {
+		return false
+	}
+	third := NextPC(code, second)
+	if third >= len(code) {
+		return false
+	}
+	if second != pc+1 || third != pc+2 {
+		return false
+	}
+	if fusionTriple(code[pc : pc+3]) {
+		return true
+	}
+	first, mid, last := code[pc], code[second], code[third]
+	return first.Op == OpGetPropAdd && isCompoundAddStep(first, mid) &&
+		last.Op == OpSetProp && last.A == first.B && last.C == mid.A
+}
+
+// ClearFrom returns the first register from [Func.NumParams] on that a new frame must clear.
+func (f *Func) ClearFrom() int {
+	clearFrom := f.NumParams
+	for _, instr := range f.Code {
+		switch instr.Op {
+		case OpLoadThis, OpLoadThisSloppy, OpLoadNewTarget, OpLoadHome, OpLoadCallee, OpLoadTDZ:
+			if int(instr.A) == clearFrom {
+				clearFrom++
+				continue
+			}
+		}
+		break
+	}
+	return clearFrom
 }
 
 // TrimClear returns the smallest prefix end in [clearFrom, f.NumClear] such that every register
@@ -464,7 +532,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 // clearedDef returns the mask of the register below limit that the instruction in always
 // overwrites, or 0.
 func clearedDef(in Instr, limit int) uint64 {
-	if !in.Discard() && unconditionalDefA(in.Op) && in.A >= 0 && int(in.A) < limit {
+	if !in.Discard() && in.Op.UnconditionalDefA() && in.A >= 0 && int(in.A) < limit {
 		return 1 << uint(in.A)
 	}
 	return 0
@@ -502,27 +570,4 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 		}
 	}
 	return mask
-}
-
-func unconditionalDefA(op Opcode) bool {
-	switch op {
-	case OpLoadK, OpLoadInt, OpLoadUndef, OpLoadNull, OpLoadTrue, OpLoadFalse, OpLoadTDZ,
-		OpMove,
-		OpGetGlobal, OpGetGlobalStrict, OpGetGlobalOrUndef, OpGetGlobalOrUndefStrict,
-		OpGetUpval,
-		OpGetProp, OpGetPropChain, OpGetPropAdd, OpGetMethod, OpGetLength,
-		OpGetIndex, OpGetIndexInt, OpGetArgsLength, OpGetArgsIndex, OpGetArgsIndexInt,
-		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpExp,
-		OpAddK, OpSubK, OpMulK, OpDivK, OpModK,
-		OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr,
-		OpBitAndK, OpBitOrK, OpShlK, OpShrK, OpUShrK,
-		OpNeg, OpNot, OpBitNot, OpPlus, OpTypeof,
-		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe,
-		OpInstanceof, OpIn,
-		OpNew, OpNewObject, OpNewObjectLit, OpNewArray, OpNewArrayK,
-		OpCall, OpCallUndef, OpCallCall, OpCallSpread,
-		OpClosure, OpRegExp, OpConcat, OpToString, OpToAddString:
-		return true
-	}
-	return false
 }

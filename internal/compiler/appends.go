@@ -973,20 +973,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 }
 
 func readsBigIntWithoutEscape(op bytecode.Opcode) bool {
-	// Addition and subtraction can return a zero operand's counterpart. The engine
-	// seals it when the destination does not own that reference.
-	switch {
-	case op >= bytecode.OpAdd && op <= bytecode.OpUShrK,
-		op >= bytecode.OpLt && op <= bytecode.OpStrictNe,
-		op >= bytecode.OpJumpIf && op <= bytecode.OpLoopNotNullish:
-		return true
-	}
-	switch op {
-	case bytecode.OpMulAdd, bytecode.OpMulSub, bytecode.OpNeg, bytecode.OpNot, bytecode.OpBitNot, bytecode.OpTypeof,
-		bytecode.OpToString, bytecode.OpToAddString, bytecode.OpInc, bytecode.OpDec, bytecode.OpCheckTDZ:
-		return true
-	}
-	return false
+	return op.ReadsBigIntWithoutEscape()
 }
 
 func hasCoupledPredecessor(code []bytecode.Instr, pc int) bool {
@@ -994,10 +981,10 @@ func hasCoupledPredecessor(code []bytecode.Instr, pc int) bool {
 		return false
 	}
 	prev := code[pc-1].Op
-	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal || prev == bytecode.OpMulAdd || prev == bytecode.OpMulSub {
+	if prev.IsCoupledHead() {
 		return true
 	}
-	return pc >= 2 && prev == bytecode.OpExtra && code[pc-2].Op == bytecode.OpIterNextPair
+	return pc >= 2 && prev == bytecode.OpExtra && code[pc-2].Op.IsCoupledHead()
 }
 
 func canInsertSeal(code []bytecode.Instr, pc int) bool {

@@ -1140,11 +1140,7 @@ func (f *fn) delete(n *ast.UnaryExpr, dst int32) {
 			f.emit(bytecode.OpLoadK, key, f.constStr(wtf8.String(arg.Property.(*ast.Identifier).Name)), 0)
 		}
 		f.setPos(arg.Property.Start())
-		op := bytecode.OpDeleteProp
-		if f.strict() {
-			op = bytecode.OpDeletePropStrict
-		}
-		f.emit(op, dst, obj, key)
+		f.emitStrict(bytecode.OpDeleteProp, dst, obj, key)
 	case *ast.OptionalChain:
 		// delete a?.b: the result is true when the chain short-circuits.
 		f.chains = append(f.chains, nil)
@@ -1427,33 +1423,17 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 		if !t.superBase {
 			panic("compiler: store to a super property without its super base")
 		}
-		op := bytecode.OpSetSuper
-		if f.strict() {
-			op = bytecode.OpSetSuperStrict
-		}
-		f.emit(op, t.this, t.key, src)
+		f.emitStrict(bytecode.OpSetSuper, t.this, t.key, src)
 		f.emit(bytecode.OpExtra, t.home, 0, 0)
 	case t.literal:
-		op := bytecode.OpSetIndexInt
-		if f.strict() {
-			op = bytecode.OpSetIndexIntStrict
-		}
-		f.emit(op, t.obj, t.index, src)
+		f.emitStrict(bytecode.OpSetIndexInt, t.obj, t.index, src)
 	case t.key < 0:
 		name := n.Property.(*ast.Identifier).Name
-		op := bytecode.OpSetProp
-		if f.strict() {
-			op = bytecode.OpSetPropStrict
-		}
-		f.emit(op, t.obj, f.site(wtf8.String(name)), src)
+		f.emitStrict(bytecode.OpSetProp, t.obj, f.site(wtf8.String(name)), src)
 	case !n.Computed:
 		f.emit(bytecode.OpSetPrivate, t.obj, t.key, src)
 	default:
-		op := bytecode.OpSetIndex
-		if f.strict() {
-			op = bytecode.OpSetIndexStrict
-		}
-		setPC := f.emit(op, t.obj, t.key, src)
+		setPC := f.emitStrict(bytecode.OpSetIndex, t.obj, t.key, src)
 		if t.postIncKeyPC >= 0 && t.postIncKeyPC+2 == setPC {
 			if second := f.f.Code[t.postIncKeyPC+1]; second.Op == bytecode.OpBitAndK &&
 				second.A != t.key && second.B != t.key &&
@@ -1850,7 +1830,7 @@ func (f *fn) callReference(callee ast.Expr, base int32) bool {
 		mark := f.top
 		if scope := f.resolveName(id.Name); scope >= 0 {
 			skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-			f.emit(f.getScopedOp(), base, scope, f.key(wtf8.String(id.Name)))
+			f.emitStrict(bytecode.OpGetScoped, base, scope, f.key(wtf8.String(id.Name)))
 			if f.evalScopesAround() {
 				f.emit(bytecode.OpScopeThis, base+1, scope, 0)
 			} else {
@@ -2667,7 +2647,7 @@ func (f *fn) presizeNewObjects() {
 			f.c.step()
 			store := code[next]
 			switch store.Op {
-			case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+			case bytecode.OpSetProp:
 				if store.A != reg {
 					break scan
 				}
@@ -2697,7 +2677,7 @@ func (f *fn) presizeNewObjects() {
 		for k := next; k < limit; k++ {
 			st := code[k]
 			switch st.Op {
-			case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+			case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
 				if st.A == reg {
 					in.B = 1
 					k = limit

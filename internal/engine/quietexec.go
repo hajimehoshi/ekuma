@@ -73,7 +73,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !src.IsObject() || !regs[i.A].RawObject().TakeDataProperties(src.RawObject()) {
 				goto retry
 			}
-		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
+		case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
 			c := &fp.Globals()[i.C]
 			if c.Holder() == nil || c.Holder().Shape() != c.Shape() {
 				goto retry
@@ -82,7 +82,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				cx.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
 			}
 			regs[i.A] = *c.Ref()
-		case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict, bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
+		case bytecode.OpSetGlobal, bytecode.OpPutGlobal:
 			c := &fp.Globals()[i.C]
 			if c.Holder() == nil || c.Holder().Shape() != c.Shape() {
 				goto retry
@@ -225,9 +225,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			goto retry
-		case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+		case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
 			j := int64(i.B)
-			if i.Op == bytecode.OpSetIndex || i.Op == bytecode.OpSetIndexStrict {
+			if i.Op == bytecode.OpSetIndex {
 				k := regs[i.B]
 				if !k.IsNumber() {
 					goto retry
@@ -707,7 +707,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				regs[b+1] = this
 			}
 			regs[i.A] = result
-		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
+		case bytecode.OpDeleteProp:
 			ov := regs[i.B]
 			if !ov.IsObject() || ov.RawObject().IsExotic() {
 				goto retry
@@ -727,7 +727,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !k.IsUndefined() && k.RawObject().Kind() == storage.KindString && k.RawObject().IsInterned() {
 				if _, isIdx := k.RawObject().ArrayIndex(); !isIdx {
 					if deleted, handled := ag.DeletePlainNamed(o, k.RawObject()); handled {
-						if !deleted && i.Op == bytecode.OpDeletePropStrict {
+						if !deleted && i.Strict() {
 							goto retry
 						}
 						regs[i.A] = storage.Bool(deleted)

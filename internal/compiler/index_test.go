@@ -123,9 +123,10 @@ func TestLiteralIndexStore(t *testing.T) {
 		name string
 		src  string
 
-		wantOp bytecode.Opcode
+		wantOp     bytecode.Opcode
+		wantStrict bool
 
-		// wantIndex is the index that the store holds, for an OpSetIndexInt or OpSetIndexIntStrict.
+		// wantIndex is the index that the store holds, for an OpSetIndexInt.
 		wantIndex int32
 	}{
 		{
@@ -135,10 +136,11 @@ func TestLiteralIndexStore(t *testing.T) {
 			wantIndex: 3,
 		},
 		{
-			name:      "strict assignment",
-			src:       `"use strict"; o[3] = v;`,
-			wantOp:    bytecode.OpSetIndexIntStrict,
-			wantIndex: 3,
+			name:       "strict assignment",
+			src:        `"use strict"; o[3] = v;`,
+			wantOp:     bytecode.OpSetIndexInt,
+			wantStrict: true,
+			wantIndex:  3,
 		},
 		{
 			name:      "compound assignment",
@@ -165,7 +167,7 @@ func TestLiteralIndexStore(t *testing.T) {
 			var store *bytecode.Instr
 			for k, i := range f.Code {
 				switch i.Op {
-				case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+				case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
 					store = &f.Code[k]
 				}
 			}
@@ -175,7 +177,10 @@ func TestLiteralIndexStore(t *testing.T) {
 			if store.Op != tc.wantOp {
 				t.Errorf("got %s, want %s", store.Op, tc.wantOp)
 			}
-			if tc.wantOp == bytecode.OpSetIndexInt || tc.wantOp == bytecode.OpSetIndexIntStrict {
+			if store.Strict() != tc.wantStrict {
+				t.Errorf("strict: got %t, want %t", store.Strict(), tc.wantStrict)
+			}
+			if tc.wantOp == bytecode.OpSetIndexInt {
 				if store.B != tc.wantIndex {
 					t.Errorf("got the index %d, want %d", store.B, tc.wantIndex)
 				}

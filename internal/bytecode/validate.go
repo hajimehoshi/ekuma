@@ -410,9 +410,12 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex
+	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex | FlagStrict
 	if in.Flags&^knownFlags != 0 {
 		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
+	}
+	if in.Strict() && !in.Op.SupportsStrict() {
+		return v.errorf(pc, errValue, "strict flag is not allowed on %s", in.Op)
 	}
 	code := v.f.Code
 	if in.Accumulate() && !canAccumulate(in) {
@@ -476,7 +479,7 @@ func (v *validator) special(pc int, in Instr) error {
 		second, third := code[pc+1], code[pc+2]
 		if !isCompoundAddStep(in, second) ||
 			MayWriteRange(code, pc, pc+2, int(in.B)) ||
-			(third.Op != OpSetProp && third.Op != OpSetPropStrict) || third.A != in.B || third.C != second.A {
+			third.Op != OpSetProp || third.A != in.B || third.C != second.A {
 			return v.errorf(pc, errSequence, "not followed by an OpAdd and OpSetProp on b")
 		}
 	case OpCopyPropToGlobal:
@@ -485,7 +488,7 @@ func (v *validator) special(pc int, in Instr) error {
 		}
 		get, set := code[pc+1], code[in.C-1]
 		if in.A == in.B || get.Op != OpGetProp || get.A != in.A+1 || get.B != in.B ||
-			(set.Op != OpSetGlobal && set.Op != OpSetGlobalStrict) || set.A != get.A {
+			set.Op != OpSetGlobal || set.A != get.A {
 			return v.errorf(pc, errSequence, "fallback must read the source property and store it to the global")
 		}
 	case OpIterRest:

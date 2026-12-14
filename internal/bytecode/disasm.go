@@ -147,7 +147,11 @@ func (d *disassembler) code() {
 			posIndex++
 		}
 		posWidth = max(posWidth, len(posLabels[pc]))
-		nameWidth = max(nameWidth, len(f.Code[pc].Op.String()))
+		name := f.Code[pc].Op.String()
+		if f.Code[pc].Strict() {
+			name += "Strict"
+		}
+		nameWidth = max(nameWidth, len(name))
 	}
 	pcWidth := max(4, len(strconv.Itoa(len(f.Code)-1)))
 
@@ -157,6 +161,9 @@ func (d *disassembler) code() {
 			d.b = fmt.Appendf(d.b, "%-*s  ", posWidth, posLabels[pc])
 		}
 		name := f.Code[pc].Op.String()
+		if f.Code[pc].Strict() {
+			name += "Strict"
+		}
 		d.b = fmt.Appendf(d.b, "%-*s  ", nameWidth, name)
 		end := len(d.b)
 		d.operands(pc)

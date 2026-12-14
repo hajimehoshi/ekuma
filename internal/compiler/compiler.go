@@ -5,6 +5,7 @@
 package compiler
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"slices"
@@ -282,7 +283,7 @@ type fn struct {
 	// in f.Keys during compilation and appended after sites in finish.
 	numConsts     map[uint64]int32
 	strConsts     map[wtf8.String]int32
-	bigConsts     map[wtf8.String]int32
+	bigConsts     map[string]int32
 	keys          map[wtf8.String]int32
 	plainKeys     []wtf8.String
 	control       []*ctl
@@ -761,7 +762,7 @@ func (c *compiler) takeFn() *fn {
 		f = &fn{
 			numConsts: map[uint64]int32{},
 			strConsts: map[wtf8.String]int32{},
-			bigConsts: map[wtf8.String]int32{},
+			bigConsts: map[string]int32{},
 			keys:      map[wtf8.String]int32{},
 			mutated:   map[string]bool{},
 			scope:     &scope{},
@@ -870,12 +871,13 @@ func (f *fn) finish() *bytecode.Func {
 			(second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
 				(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
 			second.A != first.B && first.A != first.B &&
-			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) && third.A == first.B && third.C == second.A {
+			third.Op == bytecode.OpSetProp && third.A == first.B && third.C == second.A {
 			rewriteInstr(first, bytecode.OpGetPropAdd, first.A, first.B, first.C, 0)
 		}
 	}
 
 	b.MarkFusions()
+	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom())
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {
@@ -1195,6 +1197,9 @@ func sameConst(a, b bytecode.Const) bool {
 	if a.Kind == bytecode.ConstNumber {
 		return math.Float64bits(a.Num) == math.Float64bits(b.Num)
 	}
+	if a.Kind == bytecode.ConstBigInt {
+		return bytes.Equal(a.Bytes, b.Bytes)
+	}
 	return a.Str == b.Str
 }
 
@@ -1208,7 +1213,7 @@ func (f *fn) mappedConst(c bytecode.Const) (int32, bool) {
 	case bytecode.ConstString:
 		i, ok = f.strConsts[c.Str]
 	default:
-		i, ok = f.bigConsts[c.Str]
+		i, ok = f.bigConsts[string(c.Bytes)]
 	}
 	return i, ok
 }
@@ -1221,7 +1226,7 @@ func (f *fn) mapConst(c bytecode.Const, i int32) {
 	case bytecode.ConstString:
 		f.strConsts[c.Str] = i
 	default:
-		f.bigConsts[c.Str] = i
+		f.bigConsts[string(c.Bytes)] = i
 	}
 }
 
@@ -1678,12 +1683,13 @@ func (f *fn) loadVarRef(name string, r ref, dst int32, orUndef bool) {
 	f.free(mark)
 }
 
-// getScopedOp returns the opcode that reads a variable of a dynamic scope in the code being compiled.
-func (f *fn) getScopedOp() bytecode.Opcode {
+// emitStrict emits op and sets [bytecode.FlagStrict] when compiling strict code.
+func (f *fn) emitStrict(op bytecode.Opcode, a, b, c int32) int {
+	pc := f.emit(op, a, b, c)
 	if f.strict() {
-		return bytecode.OpGetScopedStrict
+		f.f.Code[pc].Flags |= bytecode.FlagStrict
 	}
-	return bytecode.OpGetScoped
+	return pc
 }
 
 // loadVarFrom is loadVarRef for the variable whose dynamic scope resolveName put in the register
@@ -1692,7 +1698,7 @@ func (f *fn) loadVarFrom(name string, r ref, dst int32, orUndef bool, scope int3
 	end := -1
 	if scope >= 0 {
 		skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-		f.emit(f.getScopedOp(), dst, scope, f.key(wtf8.String(name)))
+		f.emitStrict(bytecode.OpGetScoped, dst, scope, f.key(wtf8.String(name)))
 		end = f.jump()
 		f.patch(skip)
 	}
@@ -1731,15 +1737,10 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 		}
 	case refGlobal:
 		op := bytecode.OpGetGlobal
-		switch {
-		case orUndef && f.strict():
-			op = bytecode.OpGetGlobalOrUndefStrict
-		case orUndef:
+		if orUndef {
 			op = bytecode.OpGetGlobalOrUndef
-		case f.strict():
-			op = bytecode.OpGetGlobalStrict
 		}
-		f.emit(op, dst, f.key(wtf8.String(name)), f.globalCache())
+		f.emitStrict(op, dst, f.key(wtf8.String(name)), f.globalCache())
 	}
 }
 
@@ -1801,21 +1802,13 @@ func (f *fn) storeVarTo(n ast.Node, name string, src int32, init bool, scope int
 		f.setRefPos(n, name, r)
 	}
 	if scope == storeResolves {
-		op := bytecode.OpPutGlobal
-		if f.strict() {
-			op = bytecode.OpPutGlobalStrict
-		}
-		f.emit(op, src, f.key(wtf8.String(name)), f.globalCache())
+		f.emitStrict(bytecode.OpPutGlobal, src, f.key(wtf8.String(name)), f.globalCache())
 		return
 	}
 	end := -1
 	if scope >= 0 {
 		skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-		op := bytecode.OpSetScoped
-		if f.strict() {
-			op = bytecode.OpSetScopedStrict
-		}
-		f.emit(op, src, scope, f.key(wtf8.String(name)))
+		f.emitStrict(bytecode.OpSetScoped, src, scope, f.key(wtf8.String(name)))
 		end = f.jump()
 		f.patch(skip)
 	}
@@ -1855,13 +1848,10 @@ func (f *fn) storeStatic(n ast.Node, name string, r ref, src int32, init bool) {
 	case refUpval:
 		f.emit(bytecode.OpSetUpval, src, r.index, 0)
 	case refGlobal:
-		switch {
-		case init && f.isScript && f.c.globalLexical(name):
+		if init && f.isScript && f.c.globalLexical(name) {
 			f.emit(bytecode.OpInitGlobalLex, src, f.key(wtf8.String(name)), 0)
-		case f.strict():
-			f.emit(bytecode.OpSetGlobalStrict, src, f.key(wtf8.String(name)), f.globalCache())
-		default:
-			f.emit(bytecode.OpSetGlobal, src, f.key(wtf8.String(name)), f.globalCache())
+		} else {
+			f.emitStrict(bytecode.OpSetGlobal, src, f.key(wtf8.String(name)), f.globalCache())
 		}
 	}
 }

@@ -335,7 +335,7 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 		return
 	}
 	if second := bytecode.NextPC(code, s.pc); second < len(code) {
-		if canFuse(code[s.pc], code[second]) {
+		if bytecode.CanFusePair(code, s.pc) {
 			b, r := ag.fits(s, regs, pc, s.pc, second)
 			if r && b < 0 {
 				return
@@ -344,7 +344,7 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 				bad, reached = b, r
 			}
 		}
-		if third := bytecode.NextPC(code, second); third < len(code) && canFuse3(code[s.pc], code[second], code[third]) {
+		if third := bytecode.NextPC(code, second); third < len(code) && bytecode.CanFuseTriple(code, s.pc) {
 			b, r := ag.fits3(s, regs, pc, s.pc, second, third)
 			if r && b < 0 {
 				return
@@ -371,92 +371,6 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 	default:
 		panic(validationFailure(s.fp, s.pc, fmt.Sprintf("changed the register %d and continued at %d", bad, pc)))
 	}
-}
-
-// canFuse reports whether the interpreter can consume both instructions without checking their
-// intermediate state.
-func canFuse(first, second bytecode.Instr) bool {
-	switch first.Op {
-	case bytecode.OpCopyPropToGlobal, bytecode.OpResolveGlobal:
-		return second.Op == bytecode.OpGetProp
-	case bytecode.OpGetPropChain:
-		return (second.Op == bytecode.OpGetProp || second.Op == bytecode.OpGetPropChain) && second.B == first.A
-	case bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex:
-		return second.Op == bytecode.OpGetIndex && second.C == first.A
-	case bytecode.OpMulAdd:
-		return second.Op == bytecode.OpAdd && (second.B == first.A) != (second.C == first.A)
-	case bytecode.OpMulSub:
-		return second.Op == bytecode.OpSub && second.C == first.A && second.B != first.A
-	case bytecode.OpAdd:
-		return second.Op == bytecode.OpGetIndex && second.C == first.A && second.B != first.A
-	case bytecode.OpGetMethod:
-		return second.Op == bytecode.OpCall && second.B == first.A
-	case bytecode.OpIterNextPair:
-		return second.Op == bytecode.OpIterNext && second.B == first.B
-	case bytecode.OpNewObject:
-		return first.FuseNext && second.Op == bytecode.OpCopyProps && second.A == first.A && second.B != first.A
-	case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
-		return (second.Op == bytecode.OpSetIndexInt || second.Op == bytecode.OpSetIndexIntStrict) && second.A == first.A
-	case bytecode.OpGetIndex:
-		return (second.Op == bytecode.OpBitAndK || second.Op == bytecode.OpShrK) && second.B == first.A
-	case bytecode.OpBitAndK:
-		return (second.Op == bytecode.OpShlK && second.B == first.A) ||
-			((second.Op == bytecode.OpSetIndex || second.Op == bytecode.OpSetIndexStrict) && second.C == first.A && second.A != first.A && second.B != first.A)
-	case bytecode.OpInstanceof:
-		return (second.Op == bytecode.OpJumpIf || second.Op == bytecode.OpJumpIfNot) && second.B == first.A
-	}
-	return false
-}
-
-// canFuse3 reports whether the interpreter can consume three consecutive instructions as a
-// compound update without checking their intermediate state.
-func canFuse3(first, second, third bytecode.Instr) bool {
-	if first.Op == bytecode.OpInc {
-		return second.Op == bytecode.OpGetUpval && (third.Op == bytecode.OpLoopLt || third.Op == bytecode.OpLoopLe) &&
-			third.B == first.A && third.C == second.A && second.A != first.A
-	}
-	if first.Op == bytecode.OpIncGetIndex {
-		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
-			third.Op == bytecode.OpAdd && (third.B == second.A) != (third.C == second.A)
-	}
-	if first.Op == bytecode.OpPostInc {
-		return first.A != first.B &&
-			second.Op == bytecode.OpBitAndK && second.A != first.A && second.B != first.A &&
-			(third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
-			third.B == first.A && third.C == second.A &&
-			third.A != first.A && third.A != second.A
-	}
-	if first.Op == bytecode.OpPostIncGetIndex {
-		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
-			(third.Op == bytecode.OpShrK || third.Op == bytecode.OpBitAndK) && third.B == second.A
-	}
-	isAddStep := second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
-		(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A
-	isIndexStep := isAddStep ||
-		second.Op == bytecode.OpSub && second.B == first.A && second.C != first.A ||
-		second.Op == bytecode.OpSubK && second.B == first.A
-	switch first.Op {
-	case bytecode.OpGetIndexInt:
-		return isIndexStep &&
-			(third.Op == bytecode.OpSetIndexInt || third.Op == bytecode.OpSetIndexIntStrict) &&
-			third.A == first.B && third.B == first.C && third.C == second.A
-	case bytecode.OpGetIndex:
-		return isIndexStep &&
-			(third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
-			third.A == first.B && third.B == first.C && third.C == second.A
-	case bytecode.OpGetPropAdd:
-		return isAddStep &&
-			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
-			third.A == first.B && third.C == second.A
-	case bytecode.OpMulAdd:
-		return second.Op == bytecode.OpAdd && (second.B == first.A) != (second.C == first.A) &&
-			third.Op == bytecode.OpMul && (third.B == second.A) != (third.C == second.A)
-	case bytecode.OpShrK:
-		return second.Op == bytecode.OpShrK && second.B != first.A && second.A != first.A &&
-			third.Op == bytecode.OpAdd &&
-			(third.B == first.A && third.C == second.A || third.B == second.A && third.C == first.A)
-	}
-	return false
 }
 
 func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, third int) (bad int, reached bool) {

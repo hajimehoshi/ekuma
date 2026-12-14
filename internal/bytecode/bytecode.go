@@ -6,7 +6,6 @@ package bytecode
 
 import (
 	"math/big"
-	"math/bits"
 	"sort"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -32,9 +31,8 @@ type Opcode uint8
 //     such as the variable of [OpPostInc] and the iterator of [OpIterNext].
 //   - A property read takes the object and the key in b and c, and a property store takes the
 //     object, the key and the value in a, b and c. A variable store takes the value in a.
-//   - An instruction that behaves differently in strict code has a variant for strict code,
-//     whose name ends in Strict. [OpLoadThisSloppy] is the other way around: the variant of
-//     [OpLoadThis] for non-strict functions.
+//   - An instruction that behaves differently in strict code sets [FlagStrict] in [Instr.Flags].
+//     [OpLoadThisSloppy] is a separate opcode for non-strict functions.
 //   - An instruction whose operands do not fit in a, b and c is followed by an [OpExtra] with
 //     the rest, written x.a and x.b.
 //   - Some instructions work together with the next instruction. [OpResolveGlobal] and
@@ -43,7 +41,7 @@ type Opcode uint8
 //     [OpPostIncGetIndex] may run the following [OpGetIndex]. [OpMulAdd] may run the
 //     following [OpAdd], [OpMulSub] may run the following [OpSub], and [OpGetPropAdd] may run
 //     the following [OpAdd], [OpAddK], [OpInc]
-//     or [OpDec] and its following [OpSetProp] or [OpSetPropStrict]. [OpIterNextPair]
+//     or [OpDec] and its following [OpSetProp]. [OpIterNextPair]
 //     may supply the value of the following [OpIterNext]. [OpRegExpArg] and [OpSpreadArgs]
 //     prepare the call that follows them.
 const (
@@ -64,22 +62,18 @@ const (
 	OpThrowError       // throw an error of the Throw kind a with the message Consts[b]
 
 	// Global variables.
-	OpGetGlobal              // a = the global variable Keys[b]; c is a global cache
-	OpGetGlobalStrict        // like [OpGetGlobal], in strict code
-	OpGetGlobalOrUndef       // like [OpGetGlobal], but undefined when the global does not exist
-	OpGetGlobalOrUndefStrict // like [OpGetGlobalOrUndef], in strict code
-	OpSetGlobal              // the global variable Keys[b] = a, creating it when it does not exist; c is a global cache
-	OpSetGlobalStrict        // like [OpSetGlobal], but a ReferenceError when the global does not exist
-	OpPutGlobal              // like [OpSetGlobal] for a reference to Keys[b] that is resolved at the store
-	OpPutGlobalStrict        // like [OpPutGlobal], but a ReferenceError when the global does not exist
-	OpResolveGlobal          // a = undefined if the global variable Keys[b] exists, null otherwise; c is a global cache
-	OpCopyPropToGlobal       // a = resolution of the global store at c-1. Cached data slots copy the following named read of b through a+1 to the global and jump to c
-	OpDeleteName             // a = delete the global variable Keys[b]
-	OpDeclareGlobalVar       // declare the global variable Keys[a]; b is a set of GlobalVar flags, and c holds the function with GlobalVarFunc and is -1 otherwise
-	OpDeclareGlobalLex       // declare the global lexical binding Keys[a], constant with the flag b
-	OpInitGlobalLex          // initialize the global lexical binding Keys[b] with a
-	OpCheckGlobalDecl        // throw when declaring Keys[a] at the top level would conflict; b is one of the Decl kinds
-	OpDeclareAnnexB          // a = whether the global variable Keys[b] of a block-level function is declared; c is a set of GlobalVar flags
+	OpGetGlobal        // a = the global variable Keys[b]; c is a global cache
+	OpGetGlobalOrUndef // like [OpGetGlobal], but undefined when the global does not exist
+	OpSetGlobal        // the global variable Keys[b] = a, creating it when it does not exist; c is a global cache
+	OpPutGlobal        // like [OpSetGlobal] for a reference to Keys[b] that is resolved at the store
+	OpResolveGlobal    // a = undefined if the global variable Keys[b] exists, null otherwise; c is a global cache
+	OpCopyPropToGlobal // a = resolution of the global store at c-1. Cached data slots copy the following named read of b through a+1 to the global and jump to c
+	OpDeleteName       // a = delete the global variable Keys[b]
+	OpDeclareGlobalVar // declare the global variable Keys[a]; b is a set of GlobalVar flags, and c holds the function with GlobalVarFunc and is -1 otherwise
+	OpDeclareGlobalLex // declare the global lexical binding Keys[a], constant with the flag b
+	OpInitGlobalLex    // initialize the global lexical binding Keys[b] with a
+	OpCheckGlobalDecl  // throw when declaring Keys[a] at the top level would conflict; b is one of the Decl kinds
+	OpDeclareAnnexB    // a = whether the global variable Keys[b] of a block-level function is declared; c is a set of GlobalVar flags
 
 	// Upvalues and closures.
 	OpGetUpval        // a = upvalue b
@@ -103,29 +97,24 @@ const (
 	OpGetArgsIndexInt // a = arguments[the integer c]. b holds the arguments object once materialized
 
 	// Properties.
-	OpGetProp           // a = b.Keys[c]; c is a site
-	OpGetPropChain      // like [OpGetProp], followed by an [OpGetProp] or [OpGetPropChain] of a, which it may run too
-	OpGetMethod         // a, a+1 = b.Keys[c], b; c is a site
-	OpGetLength         // a = b.length; c is a site
-	OpGetIndex          // a = b[c]
-	OpGetIndexInt       // a = b[the integer c]
-	OpSetProp           // a.Keys[b] = c; b is a site
-	OpSetPropStrict     // like [OpSetProp], in strict code
-	OpSetIndex          // a[b] = c
-	OpSetIndexStrict    // like [OpSetIndex], in strict code
-	OpSetIndexInt       // a[the integer b] = c
-	OpSetIndexIntStrict // like [OpSetIndexInt], in strict code
-	OpDeleteProp        // a = delete b[c]
-	OpDeletePropStrict  // like [OpDeleteProp], in strict code
-	OpIn                // a = c in b
-	OpInstanceof        // a = b instanceof c; x.a is a site for the prototype property of c
-	OpToPropertyKey     // a = b converted to a property key. c is -1, or the object of a compound assignment to its property b: then a key that is an integer from 0 to 2^32-1 stays a number, and a key that needs converting first throws a TypeError when c is undefined or null
+	OpGetProp       // a = b.Keys[c]; c is a site
+	OpGetPropChain  // like [OpGetProp], followed by an [OpGetProp] or [OpGetPropChain] of a, which it may run too
+	OpGetMethod     // a, a+1 = b.Keys[c], b; c is a site
+	OpGetLength     // a = b.length; c is a site
+	OpGetIndex      // a = b[c]
+	OpGetIndexInt   // a = b[the integer c]
+	OpSetProp       // a.Keys[b] = c; b is a site
+	OpSetIndex      // a[b] = c
+	OpSetIndexInt   // a[the integer b] = c
+	OpDeleteProp    // a = delete b[c]
+	OpIn            // a = c in b
+	OpInstanceof    // a = b instanceof c; x.a is a site for the prototype property of c
+	OpToPropertyKey // a = b converted to a property key. c is -1, or the object of a compound assignment to its property b: then a key that is an integer from 0 to 2^32-1 stays a number, and a key that needs converting first throws a TypeError when c is undefined or null
 
 	// Super properties.
-	OpSuperBase      // a = the super base of the home object b, which is its prototype
-	OpGetSuper       // a = super[c] with the this value b; x.a is the home object, or with the flag x.b the super base, and then c is converted to a property key in place
-	OpSetSuper       // super[b] = c with the this value a; x.a is the super base
-	OpSetSuperStrict // like [OpSetSuper], in strict code
+	OpSuperBase // a = the super base of the home object b, which is its prototype
+	OpGetSuper  // a = super[c] with the this value b; x.a is the home object, or with the flag x.b the super base, and then c is converted to a property key in place
+	OpSetSuper  // super[b] = c with the this value a; x.a is the super base
 
 	// Private names.
 	OpHasPrivate // a = the private name c is in b
@@ -349,18 +338,16 @@ const (
 	OpDisposeEnd   // end disposing the capability a and throw its completion when it is a throw; a becomes undefined
 
 	// Dynamic scopes, which with statements and direct evals open.
-	OpWith            // push the object a as a with scope
-	OpPopScope        // pop the innermost dynamic scope
-	OpResolveName     // a = the innermost of the c innermost dynamic scopes that has the variable Keys[b], or undefined
-	OpGetScoped       // a = the variable Keys[c] of the dynamic scope b
-	OpGetScopedStrict // like [OpGetScoped], in strict code
-	OpSetScoped       // assign a to Keys[c] of dynamic scope b, or to an unresolvable name if b is null
-	OpSetScopedStrict // like [OpSetScoped], in strict code
-	OpDeleteScoped    // a = delete the variable Keys[c] of the dynamic scope b
-	OpCaptureScopes   // the closure a sees the dynamic scopes that are open
-	OpEvalScope       // push a new scope for the variables that direct evals declare
-	OpScopeThis       // a = the this value of a call of a function found in the dynamic scope b
-	OpDeclareEvalVar  // declare the variable Keys[a] in the b-th innermost dynamic scope, a scope of [OpEvalScope]; it is a function when c is not -1, and c holds it
+	OpWith           // push the object a as a with scope
+	OpPopScope       // pop the innermost dynamic scope
+	OpResolveName    // a = the innermost of the c innermost dynamic scopes that has the variable Keys[b], or undefined
+	OpGetScoped      // a = the variable Keys[c] of the dynamic scope b
+	OpSetScoped      // assign a to Keys[c] of dynamic scope b, or to an unresolvable name if b is null
+	OpDeleteScoped   // a = delete the variable Keys[c] of the dynamic scope b
+	OpCaptureScopes  // the closure a sees the dynamic scopes that are open
+	OpEvalScope      // push a new scope for the variables that direct evals declare
+	OpScopeThis      // a = the this value of a call of a function found in the dynamic scope b
+	OpDeclareEvalVar // declare the variable Keys[a] in the b-th innermost dynamic scope, a scope of [OpEvalScope]; it is a function when c is not -1, and c holds it
 
 	// Modules.
 	OpImport     // a = the promise of a dynamic import of b with the options c in the [Phase] c+1, an integer
@@ -372,7 +359,7 @@ const (
 
 	OpMulAdd     // like [OpMul], followed by an [OpAdd] whose only use of the temporary a is one operand
 	OpMulSub     // like [OpMul], followed by an [OpSub] whose only use of the temporary a is the right operand
-	OpGetPropAdd // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] or [OpSetPropStrict] on b, which it may run too
+	OpGetPropAdd // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] on b, which it may run too
 
 	// Others.
 	OpExtra // the operands of the instruction before it that do not fit in it; it is never executed
@@ -493,6 +480,9 @@ const (
 	// immediately following OpIncGetIndex + OpGetIndex + OpAdd triples on the same array
 	// in one unrolled fast path.
 	FlagUnrollIncGetIndex
+
+	// FlagStrict selects strict-mode semantics on opcodes where [Opcode.SupportsStrict] is true.
+	FlagStrict
 )
 
 // Instr is one instruction.
@@ -518,6 +508,11 @@ func (i Instr) Accumulate() bool {
 // Discard reports whether FlagDiscard is set on i.
 func (i Instr) Discard() bool {
 	return i.Flags&FlagDiscard != 0
+}
+
+// Strict reports whether FlagStrict is set on i.
+func (i Instr) Strict() bool {
+	return i.Flags&FlagStrict != 0
 }
 
 // Handler is a region of code whose exceptions are caught.
@@ -568,40 +563,27 @@ const (
 	ConstBigInt
 )
 
-// Const is a constant of a function. A string is in [Const.Str], and so is the magnitude of a
-// BigInt, which [BigIntConst] and [Const.BigInt] convert. The kinds before [ConstNumber] have no
-// other fields.
+// Const is a constant of a function. A string is in [Const.Str], and the magnitude of a
+// BigInt is in [Const.Bytes], which [BigIntConst] and [Const.BigInt] convert. The kinds before
+// [ConstNumber] have no other fields.
 type Const struct {
-	Kind ConstKind
-	Num  float64
-	Str  wtf8.String
+	Kind  ConstKind
+	Num   float64
+	Str   wtf8.String
+	Bytes []byte
 }
 
 // BigIntConst returns the constant of the BigInt x, which is not negative.
 func BigIntConst(x *big.Int) Const {
-	// The magnitude is kept as its big-endian bytes, which convert to and from words in
-	// linear time.
 	return Const{
-		Kind: ConstBigInt,
-		Str:  wtf8.String(x.Bytes()),
+		Kind:  ConstBigInt,
+		Bytes: x.Bytes(),
 	}
 }
 
 // BigInt returns the value of c, a constant of [BigIntConst]. The result is a new integer.
 func (c Const) BigInt() *big.Int {
-	const wordBytes = bits.UintSize / 8
-	s := c.Str
-	words := make([]big.Word, (len(s)+wordBytes-1)/wordBytes)
-	for i := range words {
-		// The word i holds the bytes that end wordBytes*i bytes before the end of s.
-		end := len(s) - wordBytes*i
-		var w big.Word
-		for j := max(end-wordBytes, 0); j < end; j++ {
-			w = w<<8 | big.Word(s[j])
-		}
-		words[i] = w
-	}
-	return new(big.Int).SetBits(words)
+	return new(big.Int).SetBytes(c.Bytes)
 }
 
 // Template is the site of a tagged template. A cooked string is absent where [Template.HasCooked]

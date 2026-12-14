@@ -35,7 +35,6 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	}
 	p := storage.NewFuncProto(poller, f, cx.realmPart)
 	p.SetScript(script)
-	p.SetNclear(bytecode.TrimClear(poller, f, p.ClearFrom()))
 	consts := p.Consts()
 	for i, c := range f.Consts {
 		if poller != nil && i&1023 == 1023 {

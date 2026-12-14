@@ -7,10 +7,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 )
@@ -192,29 +192,34 @@ func TestResultConvention(t *testing.T) {
 	}
 }
 
-// TestStrictConvention tests that every opcode for strict code has an opcode for other code with
-// the same operands, and that no opcode is named for sloppy code.
+// TestStrictConvention tests that strict variants use FlagStrict rather than duplicate opcodes,
+// that no unexpected opcode is named for sloppy code, and that opcode metadata is consistent.
 func TestStrictConvention(t *testing.T) {
 	// sloppy are the opcodes for non-strict code whose strict variant has no Strict in its name.
 	sloppy := map[string]bool{
 		"OpLoadThisSloppy": true,
 	}
 	names := opcodeNames(t)
+	if got := unsafe.Sizeof(bytecode.Instr{}); got != 16 {
+		t.Errorf("sizeof(Instr) = %d, want 16", got)
+	}
+	const minFreeOpcodes = 6
+	if free := 256 - len(names); free < minFreeOpcodes {
+		t.Errorf("only %d free opcode slots (%d/256 used), want at least %d", free, len(names), minFreeOpcodes)
+	}
 	for i, name := range names {
+		op := bytecode.Opcode(i)
 		if strings.HasSuffix(name, "Sloppy") != sloppy[name] {
 			t.Errorf("%s: an opcode for sloppy code: %t, want %t", name, !sloppy[name], sloppy[name])
 		}
-		base, ok := strings.CutSuffix(name, "Strict")
-		if !ok {
-			continue
+		if strings.HasSuffix(name, "Strict") {
+			t.Errorf("%s: strict variant should use FlagStrict instead of a separate opcode", name)
 		}
-		j := slices.Index(names, base)
-		if j < 0 {
-			t.Errorf("%s: no %s", name, base)
-			continue
+		if op.UnconditionalDefA() && !writesA(op.Operands()) {
+			t.Errorf("%s: UnconditionalDefA is true, but operands do not write register a", name)
 		}
-		if got, want := bytecode.Opcode(i).Operands(), bytecode.Opcode(j).Operands(); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: the operands %+v differ from those of %s, %+v", name, got, base, want)
+		if op.IsLoopBack() && op.Operands().A != bytecode.OperandTarget {
+			t.Errorf("%s: IsLoopBack is true, but operand a is not a jump target", name)
 		}
 	}
 }

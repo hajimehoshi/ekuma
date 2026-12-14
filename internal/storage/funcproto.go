@@ -523,7 +523,7 @@ func (p *FuncProto) detectSimpleCtor() *simpleCtor {
 			if !ok {
 				return nil
 			}
-			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != tmp {
+			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != tmp {
 				return nil
 			}
 			key := p.keys[set.B]
@@ -564,7 +564,7 @@ func (p *FuncProto) detectSimpleCtor() *simpleCtor {
 			if !ok {
 				return nil
 			}
-			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != tmp {
+			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != tmp {
 				return nil
 			}
 			key := p.keys[set.B]
@@ -577,7 +577,7 @@ func (p *FuncProto) detectSimpleCtor() *simpleCtor {
 				return nil
 			}
 			pc += 5
-		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+		case bytecode.OpSetProp:
 			if in.A != thisReg || in.C < 0 || int(in.C) >= p.nparams || in.C == thisReg || len(fields) >= MaxInlineObjectValues {
 				return nil
 			}
@@ -600,7 +600,7 @@ func (p *FuncProto) detectSimpleCtor() *simpleCtor {
 				return nil
 			}
 			set := code[pc+1]
-			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != in.A {
+			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != in.A {
 				return nil
 			}
 			key := p.keys[set.B]
@@ -683,15 +683,15 @@ func (p *FuncProto) prepareLeaf() {
 					}
 				}
 			}
-			if (get.Op == bytecode.OpGetGlobal || get.Op == bytecode.OpGetGlobalStrict) && get.A != p.thisReg &&
-				(second.Op == bytecode.OpSetProp || second.Op == bytecode.OpSetPropStrict) &&
+			if get.Op == bytecode.OpGetGlobal && get.A != p.thisReg &&
+				second.Op == bytecode.OpSetProp &&
 				second.A == p.thisReg && second.C == get.A &&
 				ret.Op == bytecode.OpReturnUndef {
 				p.leafKind, p.leafGlobal, p.leafCache = LeafThisPropSetGlobal, &p.globals[get.C], &p.caches[second.B]
 				return
 			}
 			if val, ok := p.loadConstValue(get); ok && get.A != p.thisReg &&
-				(second.Op == bytecode.OpSetProp || second.Op == bytecode.OpSetPropStrict) &&
+				second.Op == bytecode.OpSetProp &&
 				second.A == p.thisReg && second.C == get.A &&
 				ret.Op == bytecode.OpReturnUndef {
 				p.leafKind, p.leafValue, p.leafCache = LeafThisPropSetConst, val, &p.caches[second.B]
@@ -701,10 +701,10 @@ func (p *FuncProto) prepareLeaf() {
 		if len(p.code) >= 6 {
 			get, g, bit, set, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5]
 			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && get.A != p.thisReg &&
-				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A && g.A != p.thisReg &&
+				g.Op == bytecode.OpGetGlobal && g.A != get.A && g.A != p.thisReg &&
 				(bit.Op == bytecode.OpBitAnd || bit.Op == bytecode.OpBitOr || bit.Op == bytecode.OpBitXor) &&
 				((bit.B == get.A && bit.C == g.A) || (bit.B == g.A && bit.C == get.A)) && bit.A != p.thisReg &&
-				(set.Op == bytecode.OpSetProp || set.Op == bytecode.OpSetPropStrict) &&
+				set.Op == bytecode.OpSetProp &&
 				set.A == p.thisReg && set.C == bit.A &&
 				ret.Op == bytecode.OpReturnUndef {
 				p.leafKind = LeafThisPropBitGlobal
@@ -715,7 +715,7 @@ func (p *FuncProto) prepareLeaf() {
 				return
 			}
 			if get.Op == bytecode.OpGetProp && get.B == p.thisReg &&
-				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A &&
+				g.Op == bytecode.OpGetGlobal && g.A != get.A &&
 				bit.Op == bytecode.OpGetProp && bit.B == g.A && bit.A != get.A &&
 				(set.Op == bytecode.OpEq || set.Op == bytecode.OpNe || set.Op == bytecode.OpStrictEq || set.Op == bytecode.OpStrictNe) &&
 				((set.B == get.A && set.C == bit.A) || (set.B == bit.A && set.C == get.A)) &&
@@ -731,7 +731,7 @@ func (p *FuncProto) prepareLeaf() {
 		if len(p.code) >= 9 {
 			get, g, gp, jmp, p1, jend, p2, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5], p.code[6], p.code[7], p.code[8]
 			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && get.A != p.thisReg &&
-				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A && g.A != p.thisReg &&
+				g.Op == bytecode.OpGetGlobal && g.A != get.A && g.A != p.thisReg &&
 				gp.Op == bytecode.OpGetProp && gp.B == g.A && gp.A != get.A && gp.A != p.thisReg &&
 				(jmp.Op == bytecode.OpJumpNotEq || jmp.Op == bytecode.OpJumpNotSEq) && jmp.A == 7 &&
 				((jmp.B == get.A && jmp.C == gp.A) || (jmp.B == gp.A && jmp.C == get.A)) &&
@@ -751,7 +751,7 @@ func (p *FuncProto) prepareLeaf() {
 		if len(p.code) >= 11 {
 			get1, g1, bit, zero, ne, jif, get2, g2, eq, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5], p.code[6], p.code[7], p.code[8], p.code[9], p.code[10]
 			if get1.Op == bytecode.OpGetProp && get1.B == p.thisReg && get1.A != p.thisReg &&
-				(g1.Op == bytecode.OpGetGlobal || g1.Op == bytecode.OpGetGlobalStrict) && g1.A != get1.A && g1.A != p.thisReg &&
+				g1.Op == bytecode.OpGetGlobal && g1.A != get1.A && g1.A != p.thisReg &&
 				bit.Op == bytecode.OpBitAnd &&
 				((bit.B == get1.A && bit.C == g1.A) || (bit.B == g1.A && bit.C == get1.A)) && bit.A != p.thisReg &&
 				zero.Op == bytecode.OpLoadInt && zero.B == 0 && zero.A != bit.A && zero.A != p.thisReg &&
@@ -759,7 +759,7 @@ func (p *FuncProto) prepareLeaf() {
 				((ne.B == bit.A && ne.C == zero.A) || (ne.B == zero.A && ne.C == bit.A)) && ne.A != p.thisReg &&
 				jif.Op == bytecode.OpJumpIf && jif.A == 10 && jif.B == ne.A &&
 				get2.Op == bytecode.OpGetProp && get2.B == p.thisReg && p.keys[get2.C] == p.keys[get1.C] &&
-				(g2.Op == bytecode.OpGetGlobal || g2.Op == bytecode.OpGetGlobalStrict) && g2.A != get2.A &&
+				g2.Op == bytecode.OpGetGlobal && g2.A != get2.A &&
 				(eq.Op == bytecode.OpEq || eq.Op == bytecode.OpStrictEq) && eq.A == ne.A &&
 				((eq.B == get2.A && eq.C == g2.A) || (eq.B == g2.A && eq.C == get2.A)) &&
 				ret.Op == bytecode.OpReturn && ret.A == ne.A {
@@ -785,7 +785,7 @@ func (p *FuncProto) prepareLeaf() {
 	}
 	if len(p.code) >= 4 {
 		g, inst, extra, ret := p.code[0], p.code[1], p.code[2], p.code[3]
-		if (g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) &&
+		if g.Op == bytecode.OpGetGlobal &&
 			inst.Op == bytecode.OpInstanceof && !inst.FuseCompound &&
 			uint(inst.B) < uint(p.nparams) && g.A != inst.B && inst.C == g.A &&
 			extra.Op == bytecode.OpExtra &&
@@ -852,7 +852,7 @@ func (p *FuncProto) detectSimpleNewWrapper() *simpleNewWrapper {
 		return nil
 	}
 	g := p.code[0]
-	if g.Op != bytecode.OpGetGlobal && g.Op != bytecode.OpGetGlobalStrict {
+	if g.Op != bytecode.OpGetGlobal {
 		return nil
 	}
 	// The shortcut takes the arguments from the call, so the callee and the arguments of OpNew

@@ -49,7 +49,7 @@ func TestPutGlobal(t *testing.T) {
 		{
 			name: "strict",
 			src:  `"use strict"; function f() { g = 1; }`,
-			op:   bytecode.OpPutGlobalStrict,
+			op:   bytecode.OpPutGlobal,
 			put:  1,
 		},
 		{

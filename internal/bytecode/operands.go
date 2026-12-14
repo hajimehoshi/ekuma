@@ -420,11 +420,57 @@ var (
 	}
 )
 
-// opcodes holds the name, the operands and the flow of every opcode.
+// opcodeMeta holds order-independent boolean metadata for an opcode.
+type opcodeMeta uint8
+
+const (
+	// metaStrict says the opcode accepts [FlagStrict] for strict-mode semantics.
+	metaStrict opcodeMeta = 1 << iota
+
+	// metaLoopBack says the opcode is a loop-back branch that can fuse with a preceding counter update.
+	metaLoopBack
+
+	// metaNoBigIntEscape says the opcode may read a BigInt operand without letting it escape.
+	metaNoBigIntEscape
+
+	// metaUnconditionalDefA says the opcode always overwrites register a on normal completion.
+	metaUnconditionalDefA
+
+	// metaCoupledHead says the opcode is structurally coupled with the instruction that follows it.
+	metaCoupledHead
+)
+
+// SupportsStrict reports whether op accepts [FlagStrict].
+func (op Opcode) SupportsStrict() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaStrict != 0
+}
+
+// IsLoopBack reports whether op is a loop-back branch that can fuse with a preceding counter update.
+func (op Opcode) IsLoopBack() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaLoopBack != 0
+}
+
+// ReadsBigIntWithoutEscape reports whether op reads BigInt operands without allowing them to escape.
+func (op Opcode) ReadsBigIntWithoutEscape() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaNoBigIntEscape != 0
+}
+
+// UnconditionalDefA reports whether op always overwrites register a on normal completion.
+func (op Opcode) UnconditionalDefA() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaUnconditionalDefA != 0
+}
+
+// IsCoupledHead reports whether op is structurally coupled with the instruction immediately following it.
+func (op Opcode) IsCoupledHead() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaCoupledHead != 0
+}
+
+// opcodes holds the name, the operands, the flow, and the metadata of every opcode.
 var opcodes = [...]struct {
 	name     string
 	operands operands
 	flow     Flow
+	meta     opcodeMeta
 }{
 	OpLoadK: {
 		name: "OpLoadK",
@@ -510,18 +556,8 @@ var opcodes = [...]struct {
 		operands: getGlobalOperands,
 		flow:     flowNext,
 	},
-	OpGetGlobalStrict: {
-		name:     "OpGetGlobalStrict",
-		operands: getGlobalOperands,
-		flow:     flowNext,
-	},
 	OpGetGlobalOrUndef: {
 		name:     "OpGetGlobalOrUndef",
-		operands: getGlobalOperands,
-		flow:     flowNext,
-	},
-	OpGetGlobalOrUndefStrict: {
-		name:     "OpGetGlobalOrUndefStrict",
 		operands: getGlobalOperands,
 		flow:     flowNext,
 	},
@@ -530,18 +566,8 @@ var opcodes = [...]struct {
 		operands: setGlobalOperands,
 		flow:     flowNext,
 	},
-	OpSetGlobalStrict: {
-		name:     "OpSetGlobalStrict",
-		operands: setGlobalOperands,
-		flow:     flowNext,
-	},
 	OpPutGlobal: {
 		name:     "OpPutGlobal",
-		operands: setGlobalOperands,
-		flow:     flowNext,
-	},
-	OpPutGlobalStrict: {
-		name:     "OpPutGlobalStrict",
 		operands: setGlobalOperands,
 		flow:     flowNext,
 	},
@@ -807,18 +833,8 @@ var opcodes = [...]struct {
 		operands: setPropOperands,
 		flow:     flowNext,
 	},
-	OpSetPropStrict: {
-		name:     "OpSetPropStrict",
-		operands: setPropOperands,
-		flow:     flowNext,
-	},
 	OpSetIndex: {
 		name:     "OpSetIndex",
-		operands: storeOperands,
-		flow:     flowNext,
-	},
-	OpSetIndexStrict: {
-		name:     "OpSetIndexStrict",
 		operands: storeOperands,
 		flow:     flowNext,
 	},
@@ -827,18 +843,8 @@ var opcodes = [...]struct {
 		operands: storeIntOperands,
 		flow:     flowNext,
 	},
-	OpSetIndexIntStrict: {
-		name:     "OpSetIndexIntStrict",
-		operands: storeIntOperands,
-		flow:     flowNext,
-	},
 	OpDeleteProp: {
 		name:     "OpDeleteProp",
-		operands: binaryOperands,
-		flow:     flowNext,
-	},
-	OpDeletePropStrict: {
-		name:     "OpDeletePropStrict",
 		operands: binaryOperands,
 		flow:     flowNext,
 	},
@@ -893,11 +899,6 @@ var opcodes = [...]struct {
 	},
 	OpSetSuper: {
 		name:     "OpSetSuper",
-		operands: superStoreOperands,
-		flow:     flowNext,
-	},
-	OpSetSuperStrict: {
-		name:     "OpSetSuperStrict",
 		operands: superStoreOperands,
 		flow:     flowNext,
 	},
@@ -2054,18 +2055,8 @@ var opcodes = [...]struct {
 		operands: getScopedOperands,
 		flow:     flowNext,
 	},
-	OpGetScopedStrict: {
-		name:     "OpGetScopedStrict",
-		operands: getScopedOperands,
-		flow:     flowNext,
-	},
 	OpSetScoped: {
 		name:     "OpSetScoped",
-		operands: setScopedOperands,
-		flow:     flowNext,
-	},
-	OpSetScopedStrict: {
-		name:     "OpSetScopedStrict",
 		operands: setScopedOperands,
 		flow:     flowNext,
 	},
@@ -2120,4 +2111,72 @@ var opcodes = [...]struct {
 		name: "OpExtra",
 		flow: flowNext,
 	},
+}
+
+func init() {
+	setMeta := func(flag opcodeMeta, ops ...Opcode) {
+		for _, op := range ops {
+			opcodes[op].meta |= flag
+		}
+	}
+	setMeta(metaStrict,
+		OpGetGlobal, OpGetGlobalOrUndef, OpSetGlobal, OpPutGlobal,
+		OpSetProp, OpSetIndex, OpSetIndexInt, OpDeleteProp,
+		OpSetSuper, OpGetScoped, OpSetScoped,
+	)
+	setMeta(metaLoopBack,
+		OpLoopIf,
+		OpLoopLt, OpLoopLe, OpLoopGt, OpLoopGe,
+		OpLoopLtK, OpLoopLeK, OpLoopGtK, OpLoopGeK,
+	)
+	setMeta(metaNoBigIntEscape,
+		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpExp,
+		OpBitOr, OpBitAnd, OpBitXor, OpShl, OpShr, OpUShr,
+		OpAddK, OpSubK, OpMulK, OpDivK, OpModK,
+		OpBitOrK, OpBitAndK, OpShlK, OpShrK, OpUShrK,
+		OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpStrictEq, OpStrictNe,
+		OpJumpIf, OpJumpIfNot, OpJumpIfNullish, OpJumpIfNotNullish,
+		OpJumpIfUndef, OpJumpIfNotUndef, OpJumpIfInt,
+		OpJumpNotLt, OpJumpNotLe, OpJumpNotGt, OpJumpNotGe,
+		OpJumpNotEq, OpJumpNotNe, OpJumpNotSEq, OpJumpNotSNe,
+		OpJumpNotLtK, OpJumpNotLeK, OpJumpNotGtK, OpJumpNotGeK,
+		OpJumpNotSEqK, OpJumpNotSNeK, OpJumpNotSEqP, OpJumpNotSNeP,
+		OpLoopIf, OpLoopLt, OpLoopLe, OpLoopGt, OpLoopGe,
+		OpLoopLtK, OpLoopLeK, OpLoopGtK, OpLoopGeK,
+		OpLoopSEqP, OpLoopSNeP, OpLoopNullish, OpLoopNotNullish,
+		OpMulAdd, OpMulSub, OpNeg, OpNot, OpBitNot, OpTypeof,
+		OpToString, OpToAddString, OpInc, OpDec, OpCheckTDZ,
+	)
+	setMeta(metaUnconditionalDefA,
+		OpLoadK, OpLoadInt, OpLoadUndef, OpLoadNull, OpLoadTrue, OpLoadFalse, OpLoadTDZ,
+		OpMove,
+		OpGetGlobal, OpGetGlobalOrUndef, OpResolveGlobal, OpDeleteName, OpDeclareAnnexB,
+		OpGetUpval, OpGetUpvalChecked,
+		OpLoadThis, OpLoadThisSloppy, OpLoadCallee, OpLoadNewTarget, OpLoadHome, OpRestArgs,
+		OpGetProp, OpGetPropChain, OpGetPropAdd, OpGetMethod, OpGetLength,
+		OpGetIndex, OpGetIndexInt, OpGetArgsLength, OpGetArgsIndex, OpGetArgsIndexInt,
+		OpDeleteProp, OpToPropertyKey, OpSuperBase, OpGetSuper, OpHasPrivate, OpGetPrivate,
+		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpExp,
+		OpAddK, OpSubK, OpMulK, OpDivK, OpModK,
+		OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr,
+		OpBitAndK, OpBitOrK, OpShlK, OpShrK, OpUShrK,
+		OpMulAdd, OpMulSub,
+		OpNeg, OpNot, OpBitNot, OpPlus, OpTypeof,
+		OpInc, OpDec, OpToNumeric, OpPostInc, OpPostDec, OpIncGetIndex, OpPostIncGetIndex,
+		OpConcat, OpConcatK, OpToString, OpToAddString,
+		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe,
+		OpInstanceof, OpIn,
+		OpNew, OpNewSpread, OpSuperCall, OpSuperSpread,
+		OpNewObject, OpNewObjectLit, OpNewArray, OpNewArrayK,
+		OpCopyPropsExcept, OpTemplate, OpRegExp, OpRegExpArg, OpRegExpMethod,
+		OpCall, OpCallUndef, OpCallCall, OpApplyFwd, OpCallFwd, OpCallSpread, OpSpreadArgs,
+		OpClosure, OpClass, OpPrivateName, OpAutoAccessor, OpDecorateBegin, OpDecorateApply,
+		OpForIn, OpGetIterator, OpIterNext, OpIterRest, OpIterCall, OpIterReturn,
+		OpResolveName, OpGetScoped, OpDeleteScoped, OpScopeThis,
+		OpImport, OpImportMeta,
+	)
+	setMeta(metaCoupledHead,
+		OpGetPropChain, OpIncGetIndex, OpPostIncGetIndex,
+		OpCopyPropToGlobal, OpMulAdd, OpMulSub, OpIterNextPair, OpGetPropAdd,
+	)
 }

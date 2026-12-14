@@ -617,7 +617,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				regs[i.A] = v
 				continue
 			}
-		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
+		case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
 			c := &fp.Globals()[i.C]
 			if h := c.Holder(); h != nil && h.Shape() == c.Shape() {
 				if validateExec {
@@ -629,7 +629,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				continue
 			}
-		case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict, bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
+		case bytecode.OpSetGlobal, bytecode.OpPutGlobal:
 			// Only setGlobal fills the cache of an assignment. A cached binding also resolves
 			// the reference of OpPutGlobal.
 			c := &fp.Globals()[i.C]
@@ -841,7 +841,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto getPropChain
 				}
 			}
-		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+		case bytecode.OpSetProp:
 			if keyIdx, rhsReg, o := i.B, i.C, regs[i.A].RawObject(); o != nil {
 				c := &fp.Caches()[keyIdx]
 				e := c.First()
@@ -1348,7 +1348,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 			}
-		case bytecode.OpSetIndex, bytecode.OpSetIndexStrict:
+		case bytecode.OpSetIndex:
 			// OpSetIndexInt's case below has these fast paths for the key in the instruction, and
 			// its Int32Array, Uint32Array and Float64Array stores also do a fused store of the next
 			// instruction; a change to a shared one belongs in both.
@@ -1707,7 +1707,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if fuse {
 					n := &code[pc]
-					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
+					if n.Op == bytecode.OpSetIndex {
 						if ao, ak := regs[n.A].RawObject(), regs[n.B]; ao != nil && ak.IsNumber() {
 							if j := int(ak.Number()); float64(j) == ak.Number() && ao.Raw().HasWritableNums() {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -1764,7 +1764,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								storage.SetNumber(&regs[n2.A], prod2)
 								if n2.FuseNext {
 									n3 := &code[pc+2]
-									if n3.Op == bytecode.OpSetIndex || n3.Op == bytecode.OpSetIndexStrict {
+									if n3.Op == bytecode.OpSetIndex {
 										if ao, ak := regs[n3.A].RawObject(), regs[n3.B]; ao != nil && ak.IsNumber() {
 											if j := int(ak.Number()); float64(j) == ak.Number() && ao.Raw().HasWritableNums() {
 												if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -2094,7 +2094,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					} else {
 						storage.SetNumber(&regs[a], float64(v))
 					}
-					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
+					if n.Op == bytecode.OpSetIndex {
 						if ao, ak := regs[n.A].RawObject(), regs[n.B]; ao != nil && ak.IsNumber() {
 							if j := int(ak.Number()); float64(j) == ak.Number() {
 								if ao.Raw().IsPacked() {
@@ -3759,7 +3759,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 			}
-		case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+		case bytecode.OpSetIndexInt:
 			// The fast paths of OpSetIndex's case, in the same order, for the key b. The stores to
 			// typed arrays of Int32, Uint32 and Float64 elements also do a fused store of the next
 			// instruction.
@@ -4337,9 +4337,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// Error text is an interned constant.
 			ag.active.throwError(thrownErrorKinds[i.A], wtf8.DisplayUTF8(fp.Consts()[i.B].RawObject().RawString()))
 
-		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
+		case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
 			goto readProperty
-		case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict, bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
+		case bytecode.OpSetGlobal, bytecode.OpPutGlobal:
 			rhs = regs[i.A]
 			goto writeProperty
 		case bytecode.OpCopyPropToGlobal, bytecode.OpResolveGlobal:
@@ -4490,7 +4490,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			receiver, name, site = v, fp.Keys()[i.C], c
 			goto readProperty
-		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+		case bytecode.OpSetProp:
 			v := regs[i.A]
 			c := &fp.Caches()[i.B]
 			if o := v.RawObject(); o != nil {
@@ -4546,10 +4546,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpGetIndexInt:
 			receiver = regs[i.B]
 			goto readProperty
-		case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
-			// OpSetIndexInt and OpSetIndexIntStrict follow OpSetIndex and OpSetIndexStrict.
+		case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
 			v, k := regs[i.A], storage.Value{}
-			if i.Op < bytecode.OpSetIndexInt {
+			if i.Op == bytecode.OpSetIndex {
 				k = regs[i.B]
 			} else {
 				k = storage.Number(float64(i.B))
@@ -4598,15 +4597,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.C] = ag.active.KeyValue(key)
 			regs[i.A] = v
-		case bytecode.OpSetSuper, bytecode.OpSetSuperStrict:
+		case bytecode.OpSetSuper:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
 			superBase := regs[fp.Code()[pc].A]
 			pc++
-			ag.active.setSuper(superBase, regs[i.B], regs[i.C], regs[i.A], i.Op == bytecode.OpSetSuperStrict)
+			ag.active.setSuper(superBase, regs[i.B], regs[i.C], regs[i.A], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
-		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
+		case bytecode.OpDeleteProp:
 			ag.frames[len(ag.frames)-1].pc = pc
-			v := ag.active.deleteValue(regs[i.B], regs[i.C], i.Op == bytecode.OpDeletePropStrict)
+			v := ag.active.deleteValue(regs[i.B], regs[i.C], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 			if !fp.HeapRegs() {
@@ -6318,14 +6317,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			} else {
 				regs[i.A] = storage.Undefined
 			}
-		case bytecode.OpGetScoped, bytecode.OpGetScopedStrict:
+		case bytecode.OpGetScoped:
 			ag.frames[len(ag.frames)-1].pc = pc
-			v := ag.active.getScoped(regs[i.B].RawObject(), fp.Keys()[i.C], i.Op == bytecode.OpGetScopedStrict)
+			v := ag.active.getScoped(regs[i.B].RawObject(), fp.Keys()[i.C], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
-		case bytecode.OpSetScoped, bytecode.OpSetScopedStrict:
+		case bytecode.OpSetScoped:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.setScoped(regs[i.B].RawObject(), fp.Keys()[i.C], regs[i.A], i.Op == bytecode.OpSetScopedStrict)
+			ag.active.setScoped(regs[i.B].RawObject(), fp.Keys()[i.C], regs[i.A], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeleteScoped:
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -6418,10 +6417,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				val = ag.active.resolveGlobal(fp.Keys()[fp.Code()[i.C-1].B], nil)
 			case bytecode.OpResolveGlobal:
 				val = ag.active.resolveGlobal(fp.Keys()[i.B], &fp.Globals()[i.C])
-			case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
-				orUndef := i.Op == bytecode.OpGetGlobalOrUndef || i.Op == bytecode.OpGetGlobalOrUndefStrict
-				strict := i.Op == bytecode.OpGetGlobalStrict || i.Op == bytecode.OpGetGlobalOrUndefStrict
-				val = ag.active.getGlobal(fp.Keys()[i.B], &fp.Globals()[i.C], orUndef, strict)
+			case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
+				val = ag.active.getGlobal(fp.Keys()[i.B], &fp.Globals()[i.C], i.Op == bytecode.OpGetGlobalOrUndef, i.Strict())
 			default:
 				panic("engine: unexpected property read opcode: " + i.Op.String())
 			}
@@ -6439,24 +6436,24 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			fr := &ag.frames[len(ag.frames)-1]
 			base := fr.base
 			switch i.Op {
-			case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+			case bytecode.OpSetProp:
 				if setter == nil {
 					fr.pc = pc
 					var ok bool
 					setter, ok = ag.active.setNamed(receiver, name, rhs, site)
-					if !ok && i.Op == bytecode.OpSetPropStrict {
+					if !ok && i.Strict() {
 						ag.active.throwReadOnly(receiver, storage.NamedKey(name))
 					}
 				}
-			case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict:
+			case bytecode.OpSetGlobal:
 				fr.pc = pc
-				ag.active.setGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Op == bytecode.OpSetGlobalStrict)
-			case bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
+				ag.active.setGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Strict())
+			case bytecode.OpPutGlobal:
 				fr.pc = pc
-				ag.active.putGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Op == bytecode.OpPutGlobalStrict)
-			case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+				ag.active.putGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Strict())
+			case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
 				fr.pc = pc
-				setter = ag.active.setValue(receiver, key, rhs, i.Op == bytecode.OpSetIndexStrict || i.Op == bytecode.OpSetIndexIntStrict)
+				setter = ag.active.setValue(receiver, key, rhs, i.Strict())
 			default:
 				panic("engine: unexpected property write opcode: " + i.Op.String())
 			}
