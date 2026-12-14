@@ -369,23 +369,28 @@ func abs64(x int64) int64 {
 }
 
 // nudgeToZonedTime implements NudgeToZonedTime.
-func nudgeToZonedTime(sign int, d InternalDuration, dt ISODateTime, cal string, tz TimeZone, increment int64, unit Unit, mode RoundingMode) (nudgeResult, error) {
+func nudgeToZonedTime(sign int, d InternalDuration, originEpochNs Int128, dt ISODateTime, cal string, tz TimeZone, increment int64, unit Unit, mode RoundingMode) (nudgeResult, error) {
 	start, err := CalendarDateAdd(cal, dt.Date, d.Date, OverflowConstrain)
 	if err != nil {
 		return nudgeResult{}, err
-	}
-	startDT := ISODateTime{
-		Date: start,
-		Time: dt.Time,
 	}
 	dayStep := int64(sign)
 	endDT := ISODateTime{
 		Date: AddDaysToISODate(start, dayStep),
 		Time: dt.Time,
 	}
-	startNs, err := tz.EpochNanosecondsFor(startDT, DisambiguationCompatible)
-	if err != nil {
-		return nudgeResult{}, err
+	var startNs Int128
+	if dateDurationSign(d.Date) == 0 {
+		startNs = originEpochNs
+	} else {
+		startDT := ISODateTime{
+			Date: start,
+			Time: dt.Time,
+		}
+		startNs, err = tz.EpochNanosecondsFor(startDT, DisambiguationCompatible)
+		if err != nil {
+			return nudgeResult{}, err
+		}
 	}
 	endNs, err := tz.EpochNanosecondsFor(endDT, DisambiguationCompatible)
 	if err != nil {
@@ -534,7 +539,7 @@ func RoundRelativeDuration(d InternalDuration, originEpochNs, destEpochNs Int128
 	case irregular:
 		r, _, err = nudgeToCalendarUnit(sign, d, originEpochNs, destEpochNs, dt, cal, tz, increment, smallestUnit, mode)
 	case tz != nil:
-		r, err = nudgeToZonedTime(sign, d, dt, cal, *tz, increment, smallestUnit, mode)
+		r, err = nudgeToZonedTime(sign, d, originEpochNs, dt, cal, *tz, increment, smallestUnit, mode)
 	default:
 		r, err = nudgeToDayOrTime(d, destEpochNs, largestUnit, increment, smallestUnit, mode)
 	}

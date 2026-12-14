@@ -434,12 +434,16 @@ func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []
 		check(cx, err)
 		end, err := s.tz.StartOfDay(temporal.AddDaysToISODate(dt.Date, 1))
 		check(cx, err)
+		if end.Cmp(start) <= 0 {
+			cx.ThrowRangeError("the day has non-positive length")
+		}
+		dayLengthNs := end.Sub(start)
 		thisNs := s.ns
 		if thisNs.Cmp(end) >= 0 {
 			thisNs = end.Sub(temporal.I128(1))
 		}
 		progress := thisNs.Sub(start)
-		rounded := temporal.RoundInt128ToIncrement(progress, end.Sub(start), mode)
+		rounded := temporal.RoundInt128ToIncrement(progress, dayLengthNs, mode)
 		epochNs = start.Add(rounded)
 	} else {
 		rdt := temporal.RoundISODateTime(dt, increment, unit, mode)

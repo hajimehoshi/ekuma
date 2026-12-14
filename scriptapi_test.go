@@ -1838,6 +1838,106 @@ func TestTemporalTimeZone(t *testing.T) {
 	}
 }
 
+func TestTemporalZonedFallbackNudge(t *testing.T) {
+	if _, err := time.LoadLocation("America/New_York"); err != nil {
+		t.Skipf("no time zone database: %v", err)
+	}
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "until",
+			src: `
+				const zdt1 = Temporal.ZonedDateTime.from("2020-11-01T01:30:00-05:00[America/New_York]");
+				const zdt2 = Temporal.ZonedDateTime.from("2020-11-02T01:29:00-05:00[America/New_York]");
+				zdt1.until(zdt2, { largestUnit: "day", smallestUnit: "hour", roundingMode: "halfExpand" }).toString();
+			`,
+			want: "P1D",
+		},
+		{
+			name: "since",
+			src: `
+				const zdt1 = Temporal.ZonedDateTime.from("2020-11-01T01:30:00-05:00[America/New_York]");
+				const zdt2 = Temporal.ZonedDateTime.from("2020-10-31T01:31:00-04:00[America/New_York]");
+				zdt1.since(zdt2, { largestUnit: "day", smallestUnit: "hour", roundingMode: "halfExpand" }).toString();
+			`,
+			want: "P1D",
+		},
+		{
+			name: "duration round",
+			src: `
+				const d = Temporal.Duration.from({ hours: 23, minutes: 59 });
+				d.round({
+					relativeTo: "2020-11-01T01:30:00-05:00[America/New_York]",
+					largestUnit: "day",
+					smallestUnit: "hour",
+					roundingMode: "halfExpand",
+				}).toString();
+			`,
+			want: "P1D",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			v, err := runScript(t.Context(), &vm, tc.name, tc.src)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := toString(t, &vm, v); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTemporalZonedRoundNonPositiveDayLength(t *testing.T) {
+	const hour = 3600
+	tests := []struct {
+		name string
+		loc  *time.Location
+		now  time.Time
+	}{
+		{
+			// Transition at t=12h jumps 25h forward (-12h -> +13h), skipping both 1970-01-01T00:00
+			// and 1970-01-02T00:00. Transition at t=13h jumps back to -11h (1970-01-01T02:00) so
+			// dt.Date is 1970-01-01, and transition at t=14h jumps back to +13h (1970-01-02T03:00)
+			// so 1970-01-02T00:00 never occurs and both StartOfDay calls resolve to t=12h.
+			name: "zero day length",
+			loc:  offsetLocation(t, []int64{12 * hour, 13 * hour, 14 * hour}, -12*hour, 13*hour, -11*hour, 13*hour),
+			now:  time.Unix(13*hour, 0).UTC(),
+		},
+		{
+			// Transition at t=0 jumps -12h -> +13h (skipping 1970-01-01T00:00); 1970-01-02T00:00
+			// occurs at t=39600 (11h). Transition at t=39601 jumps +13h -> -12h so 1970-01-01T00:00
+			// occurs later at t=43200 (12h), giving StartOfDay(1970-01-02) < StartOfDay(1970-01-01).
+			name: "negative day length",
+			loc:  offsetLocation(t, []int64{0, 11*hour + 1}, -12*hour, 13*hour, -12*hour),
+			now:  time.Unix(13*hour, 0).UTC(),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(tc.loc)
+			vm.SetClock(func() time.Time { return tc.now })
+			_, err := runScript(t.Context(), &vm, "round", `Temporal.Now.zonedDateTimeISO().round({ smallestUnit: "day" })`)
+			if _, ok := errors.AsType[*ekuma.ScriptError](err); !ok {
+				t.Fatalf("got error %v, want *ScriptError", err)
+			}
+			v, err := runScript(t.Context(), &vm, "check", `(() => { try { Temporal.Now.zonedDateTimeISO().round({ smallestUnit: "day" }); return false; } catch (e) { return e instanceof RangeError; } })()`)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := toString(t, &vm, v); got != "true" {
+				t.Errorf("got %q, want %q", got, "true")
+			}
+		})
+	}
+}
+
 // TestShadowRealmCancel checks that an interruption in a ShadowRealm bypasses
 // JavaScript exception handlers and makes the VM unusable.
 func TestShadowRealmCancel(t *testing.T) {
