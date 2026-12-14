@@ -208,6 +208,7 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 	}
 	config := types.Config{
 		Importer: imp,
+		Sizes:    types.SizesFor("gc", bt.goarch),
 	}
 	prog := program{
 		goos:   bt.goos,

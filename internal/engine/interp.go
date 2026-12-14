@@ -8,7 +8,9 @@ import (
 	"math/bits"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/element"
@@ -57,12 +59,22 @@ type frame struct {
 	// gen is the generator that the frame is an activation of.
 	gen *generator
 
+	_ framePad
+
 	// scopes are the dynamic scopes that with statements open and those that hold the variables
 	// of non-strict direct evals, innermost last.
 	scopes []*storage.Object
-
-	_ framePad
 }
+
+// framePad pads frame to 128 bytes on 64-bit builds so frame indexing compiles to a shift.
+type framePad [16 * (strconv.IntSize / 64)]byte
+
+// frame must stay a power of two in size: 128 bytes on 64-bit builds and 64 bytes on 32-bit builds.
+const (
+	expectedFrameSize = 64 * (strconv.IntSize / 32)
+	_                 = uint(int(unsafe.Sizeof(frame{})) - expectedFrameSize)
+	_                 = uint(expectedFrameSize - int(unsafe.Sizeof(frame{})))
+)
 
 // pushScope pushes a dynamic scope onto fr and disables plain returns so frame cleanup
 // always clears the scope before reuse.
