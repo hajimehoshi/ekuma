@@ -282,8 +282,8 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   proposal defines it, so a class without decorators inherits `null` unless its superclass has
   metadata
 - `Error.prototype.stack` is an accessor, as the Error Stack Accessor proposal defines it. Its
-  setter throws a TypeError for a value that is not a string, whereas V8, SpiderMonkey and
-  JavaScriptCore store any value
+  setter accepts and stores any value, matching V8, SpiderMonkey, and JavaScriptCore rather than
+  throwing a TypeError for non-strings as in the Stage 1 proposal draft
 - The `caller` and `arguments` properties of sloppy functions, a legacy extension that the
   specification leaves to implementations, are accessors of each function. Browsers instead
   change the accessors of `Function.prototype`, which the specification defines to throw. As in

@@ -1136,14 +1136,7 @@ func errorStackGetter(cx *engine.ExecutionContext, this storage.Value, args []st
 }
 
 func errorStackSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	if !this.IsObject() {
-		cx.ThrowTypeError("Error.prototype.stack setter called on non-object")
-	}
-	v := arg(args, 0)
-	if !v.IsString() {
-		cx.ThrowTypeError("Error.prototype.stack setter requires a string")
-	}
-	setterThatIgnoresPrototypeProperties(cx, this, cx.Intrinsic(storage.IntrinsicErrorPrototype), storage.NamedKey(cx.Key(storage.KeyStack)), v, "Error.prototype.stack setter")
+	setterThatIgnoresPrototypeProperties(cx, this, cx.Intrinsic(storage.IntrinsicErrorPrototype), storage.NamedKey(cx.Key(storage.KeyStack)), arg(args, 0), "Error.prototype.stack setter")
 	return storage.Undefined
 }
 
