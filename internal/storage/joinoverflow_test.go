@@ -34,7 +34,7 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 		content := buf.String()
 
 		var rb storage.ReversedBuilder
-		rb.WriteReversed(content)
+		rb.WriteReversed(nil, content)
 		rev := r.NewHeadString(&rb, false)
 		arr := r.NewArray([]storage.Value{rev})
 

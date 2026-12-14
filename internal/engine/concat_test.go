@@ -94,10 +94,10 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	t.Cleanup(runtime.GC)
 	cx := newTestContext(t)
 	sb := new(storage.StringBuf)
-	sb.Grow(storage.MaxStringLength)
+	sb.Grow(nil, storage.MaxStringLength)
 	chunk := strings.Repeat("a", 1<<20)
 	for n := storage.MaxStringLength - 4; sb.Len() < n; {
-		sb.WriteString(chunk[:min(len(chunk), n-sb.Len())])
+		sb.WriteString(nil, chunk[:min(len(chunk), n-sb.Len())])
 	}
 	tail := cx.NewTailString(sb, true)
 	appendTo := cx.NewFunction("appendTo", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {

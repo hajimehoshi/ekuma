@@ -78,10 +78,17 @@ func (b *StringBuf) CanRewriteTail(n int) bool {
 
 // WriteJoinedPair replaces the trailing high surrogate in b with the combined supplementary code
 // point formed with the leading low surrogate of y, and appends the rest of y.
-func (b *StringBuf) WriteJoinedPair(y wtf8.String) {
+func (b *StringBuf) WriteJoinedPair(p *Poller, y wtf8.String) {
 	need := len(y) - 2
-	if need > cap(b.buf)-len(b.buf) && cap(b.buf) < maxDoubleCap {
-		b.growDouble(need)
+	if need > cap(b.buf)-len(b.buf) {
+		if cap(b.buf) < maxDoubleCap {
+			if p != nil && len(b.buf)+need > PollChunk {
+				p.Poll()
+			}
+			b.growDouble(need)
+		} else {
+			b.Grow(p, need)
+		}
 	}
 	b.buf = wtf8.AppendJoinedPair(b.buf, y)
 }
@@ -99,10 +106,25 @@ func (b *StringBuf) Extend(n int) []byte {
 	return b.buf
 }
 
-func (b *StringBuf) Grow(n int) {
-	if cap(b.buf)-len(b.buf) < n {
-		b.buf = slices.Grow(b.buf, n)
+func (b *StringBuf) Grow(p *Poller, n int) {
+	if cap(b.buf)-len(b.buf) >= n {
+		return
 	}
+	if p != nil && len(b.buf)+n > PollChunk {
+		p.Poll()
+	}
+	if len(b.buf) <= PollChunk {
+		b.buf = slices.Grow(b.buf, n)
+		return
+	}
+	newCap := max(cap(b.buf)+cap(b.buf)/2, len(b.buf)+n)
+	if newCap > MaxStringLength && len(b.buf)+n <= MaxStringLength {
+		newCap = MaxStringLength
+	}
+	nb := make([]byte, len(b.buf), newCap)
+	Copy(p, nb, b.buf)
+	b.buf = nb
+	b.sharedLen = 0
 }
 
 // maxDoubleCap is the capacity limit below which StringBuf doubles on growth.
@@ -119,18 +141,44 @@ func (b *StringBuf) growDouble(need int) {
 	b.sharedLen = 0
 }
 
-func (b *StringBuf) WriteString(s string) {
-	if len(s) > cap(b.buf)-len(b.buf) && cap(b.buf) < maxDoubleCap {
-		b.growDouble(len(s))
+func (b *StringBuf) WriteString(p *Poller, s string) {
+	if len(s) <= PollChunk && cap(b.buf)-len(b.buf) >= len(s) {
+		b.buf = append(b.buf, s...)
+		return
 	}
-	b.buf = append(b.buf, s...)
+	if len(s) > cap(b.buf)-len(b.buf) {
+		if cap(b.buf) < maxDoubleCap {
+			if p != nil && len(b.buf)+len(s) > PollChunk {
+				p.Poll()
+			}
+			b.growDouble(len(s))
+		} else {
+			b.Grow(p, len(s))
+		}
+	}
+	oldLen := len(b.buf)
+	b.buf = b.buf[:oldLen+len(s)]
+	copyStringPolled(p, b.buf[oldLen:], s)
 }
 
-func (b *StringBuf) Write(p []byte) {
-	if len(p) > cap(b.buf)-len(b.buf) && cap(b.buf) < maxDoubleCap {
-		b.growDouble(len(p))
+func (b *StringBuf) Write(poller *Poller, p []byte) {
+	if len(p) <= PollChunk && cap(b.buf)-len(b.buf) >= len(p) {
+		b.buf = append(b.buf, p...)
+		return
 	}
-	b.buf = append(b.buf, p...)
+	if len(p) > cap(b.buf)-len(b.buf) {
+		if cap(b.buf) < maxDoubleCap {
+			if poller != nil && len(b.buf)+len(p) > PollChunk {
+				poller.Poll()
+			}
+			b.growDouble(len(p))
+		} else {
+			b.Grow(poller, len(p))
+		}
+	}
+	oldLen := len(b.buf)
+	b.buf = b.buf[:oldLen+len(p)]
+	Copy(poller, b.buf[oldLen:], p)
 }
 
 func (b *StringBuf) writeByte(c byte) error {
@@ -150,14 +198,12 @@ type ReversedBuilder struct {
 	sb StringBuf
 }
 
-func (b *ReversedBuilder) Grow(n int)             { b.sb.Grow(n) }
-func (b *ReversedBuilder) WriteString(s string)   { b.sb.WriteString(s) }
-func (b *ReversedBuilder) Write(p []byte)         { b.sb.Write(p) }
-func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.writeByte(c) }
-func (b *ReversedBuilder) String() string         { return b.sb.String() }
-func (b *ReversedBuilder) WriteReversed(s wtf8.String) {
-	writeReversed(&b.sb, s)
-}
+func (b *ReversedBuilder) Grow(p *Poller, n int)                  { b.sb.Grow(p, n) }
+func (b *ReversedBuilder) WriteString(p *Poller, s string)        { b.sb.WriteString(p, s) }
+func (b *ReversedBuilder) Write(poller *Poller, p []byte)         { b.sb.Write(poller, p) }
+func (b *ReversedBuilder) WriteByte(c byte) error                 { return b.sb.writeByte(c) }
+func (b *ReversedBuilder) String() string                         { return b.sb.String() }
+func (b *ReversedBuilder) WriteReversed(p *Poller, s wtf8.String) { writeReversed(p, &b.sb, s) }
 
 // CanRewriteHead reports whether the last n reversed bytes of b (the logical head) are not
 // referenced by any shared string.
@@ -167,10 +213,17 @@ func (b *ReversedBuilder) CanRewriteHead(n int) bool {
 
 // WriteJoinedPair replaces the trailing reversed low surrogate in b with the reversed supplementary
 // code point formed with the high surrogate at the logical end of y, and writes the rest of y.
-func (b *ReversedBuilder) WriteJoinedPair(y wtf8.String, reversed bool) {
+func (b *ReversedBuilder) WriteJoinedPair(p *Poller, y wtf8.String, reversed bool) {
 	need := len(y) - 2
-	if need > cap(b.sb.buf)-len(b.sb.buf) && cap(b.sb.buf) < maxDoubleCap {
-		b.sb.growDouble(need)
+	if need > cap(b.sb.buf)-len(b.sb.buf) {
+		if cap(b.sb.buf) < maxDoubleCap {
+			if p != nil && len(b.sb.buf)+need > PollChunk {
+				p.Poll()
+			}
+			b.sb.growDouble(need)
+		} else {
+			b.sb.Grow(p, need)
+		}
 	}
 	n := len(b.sb.buf)
 	lo := [3]byte{b.sb.buf[n-1], b.sb.buf[n-2], b.sb.buf[n-3]}
@@ -184,9 +237,9 @@ func (b *ReversedBuilder) WriteJoinedPair(y wtf8.String, reversed bool) {
 	wtf8.JoinPairBytes(&enc, hi, lo)
 	b.sb.buf = append(b.sb.buf[:n-3], enc[3], enc[2], enc[1], enc[0])
 	if reversed {
-		b.sb.WriteString(string(y[3:]))
+		b.sb.WriteString(p, string(y[3:]))
 	} else {
-		writeReversed(&b.sb, y[:len(y)-3])
+		writeReversed(p, &b.sb, y[:len(y)-3])
 	}
 }
 
@@ -349,12 +402,29 @@ func (o *Object) Unreverse() {
 	o.ClearBuilder()
 }
 
+// UnreversePolled makes the reversed string o hold its contents in order, polling p on large strings.
+func (o *Object) UnreversePolled(p *Poller) {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: UnreversePolled on non-string or short-string placeholder")
+	}
+	raw := o.RawString()
+	if p != nil && len(raw) > PollChunk {
+		p.Poll()
+	}
+	var sb StringBuf
+	sb.Grow(p, len(raw))
+	writeReversed(p, &sb, raw)
+	o.setRawString(wtf8.String(sb.String()))
+	o.flags &^= objReversed
+	o.ClearBuilder()
+}
+
 // readReversedString returns the contents of the reversed string o in order without mutating o.
 func (o *Object) readReversedString() wtf8.String {
-	var sb StringBuf
-	sb.Grow(len(o.RawString()))
-	writeReversed(&sb, o.RawString())
-	return wtf8.String(sb.String())
+	raw := o.RawString()
+	buf := make([]byte, len(raw))
+	reverseBytes(buf, raw)
+	return wtf8.String(unsafe.String(unsafe.SliceData(buf), len(buf)))
 }
 
 // sameStrings reports whether the strings a and b have the same contents.
@@ -387,15 +457,34 @@ func JoinsPair(x wtf8.String, xr bool, y wtf8.String, yr bool) bool {
 	return wtf8.JoinsPair(wtf8.String(end[:]), wtf8.String(start[:]))
 }
 
-// writeReversed appends the bytes of s to sb in reverse order.
-func writeReversed(sb *StringBuf, s wtf8.String) {
+// writeReversed appends the bytes of s to sb in reverse order, polling p periodically.
+func writeReversed(p *Poller, sb *StringBuf, s wtf8.String) {
 	var buf [256]byte
+	var done int
 	for len(s) > 0 {
 		n := min(len(s), len(buf))
 		reverseBytes(buf[:n], s[len(s)-n:])
-		sb.Write(buf[:n])
+		sb.Write(p, buf[:n])
 		s = s[:len(s)-n]
+		done += n
+		if done >= PollChunk {
+			done = 0
+			if p != nil {
+				p.Poll()
+			}
+		}
 	}
+}
+
+func copyStringPolled[S ~string](p *Poller, dst []byte, src S) {
+	for len(src) > PollChunk && len(dst) > PollChunk {
+		copy(dst, src[:PollChunk])
+		dst, src = dst[PollChunk:], src[PollChunk:]
+		if p != nil {
+			p.Poll()
+		}
+	}
+	copy(dst, src)
 }
 
 // reverseBytes sets dst to the bytes of src in reverse order. dst and src have the same length.
@@ -526,13 +615,13 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 			sb.buf = dst
 		} else {
 			bytes := shortstrings.Bytes(data)
-			sb.Write(bytes[:bLen])
+			sb.Write(&r.Space.Poller, bytes[:bLen])
 		}
 	default:
 		if bo.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
 			return Value{}, false
 		}
-		sb.WriteString(string(bo.RawString()))
+		sb.WriteString(&r.Space.Poller, string(bo.RawString()))
 	}
 	if exclusive && a.flags&objExclusive != 0 {
 		if sb.Room() >= minDetachParentBytes {
@@ -757,10 +846,14 @@ type dequeBuf struct {
 	end   int
 }
 
-// NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack.
-func NewDequeBuf(initialLen int) *dequeBuf {
+// NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack,
+// polling p before allocating large buffers.
+func NewDequeBuf(p *Poller, initialLen int) *dequeBuf {
 	slack := max(initialLen/4, 64)
 	c := min(max(64, initialLen+slack), MaxStringLength)
+	if p != nil && c > PollChunk {
+		p.Poll()
+	}
 	start := (c - initialLen) / 2
 	return &dequeBuf{
 		buf:   make([]byte, c),
@@ -776,53 +869,56 @@ func (d *dequeBuf) stringValue() wtf8.String {
 	return wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
-func (d *dequeBuf) grow(pre, suf int) {
+func (d *dequeBuf) grow(p *Poller, pre, suf int) {
 	live := d.end - d.start
 	total := pre + live + suf
 	newCap := max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
 	if newCap > MaxStringLength {
 		newCap = max(total, MaxStringLength)
 	}
+	if p != nil && newCap > PollChunk {
+		p.Poll()
+	}
 	nb := make([]byte, newCap)
 	newStart := (newCap - total) / 2
-	copy(nb[newStart+pre:], d.buf[d.start:d.end])
+	Copy(p, nb[newStart+pre:], d.buf[d.start:d.end])
 	d.buf = nb
 	d.start = newStart + pre
 	d.end = d.start + live
 }
 
-func (d *dequeBuf) Prepend(s wtf8.String) {
+func (d *dequeBuf) Prepend(p *Poller, s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
 	if len(s) > d.start {
-		d.grow(len(s), 0)
+		d.grow(p, len(s), 0)
 	}
 	d.start -= len(s)
-	copy(d.buf[d.start:], s)
+	copyStringPolled(p, d.buf[d.start:], s)
 }
 
-func (d *dequeBuf) Append(s wtf8.String) {
+func (d *dequeBuf) Append(p *Poller, s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
 	if d.end+len(s) > len(d.buf) {
-		d.grow(0, len(s))
+		d.grow(p, 0, len(s))
 	}
-	copy(d.buf[d.end:], s)
+	copyStringPolled(p, d.buf[d.end:], s)
 	d.end += len(s)
 }
 
-func (d *dequeBuf) Wrap(pre, suf wtf8.String) {
+func (d *dequeBuf) Wrap(p *Poller, pre, suf wtf8.String) {
 	if len(pre) > d.start || d.end+len(suf) > len(d.buf) {
-		d.grow(len(pre), len(suf))
+		d.grow(p, len(pre), len(suf))
 	}
 	if len(pre) > 0 {
 		d.start -= len(pre)
-		copy(d.buf[d.start:], pre)
+		copyStringPolled(p, d.buf[d.start:], pre)
 	}
 	if len(suf) > 0 {
-		copy(d.buf[d.end:], suf)
+		copyStringPolled(p, d.buf[d.end:], suf)
 		d.end += len(suf)
 	}
 }

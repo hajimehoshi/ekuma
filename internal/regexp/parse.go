@@ -67,11 +67,12 @@ type tree struct {
 	hasDuplicateNames bool
 }
 
-type groupPath []pathStep
-
-type pathStep struct {
-	disj int
-	alt  int
+// pathNode is a node in the parent-pointer tree of disjunction alternatives for named groups.
+type pathNode struct {
+	parent int32
+	disj   int32
+	alt    int32
+	depth  int32
 }
 
 type parser struct {
@@ -84,21 +85,23 @@ type parser struct {
 	unicode     bool // u or v: the pattern is a sequence of code points
 	unicodeSets bool // v
 	named       bool // the NamedCaptureGroups parameter of the grammar
+	hasNames    bool // at least one named capture group appeared in the prescan
 
 	// validateOnly makes the parser check the pattern without building nodes or character sets.
 	validateOnly bool
 
-	groupCount  int // the total, from the prescan
-	nextGroup   int
-	groupNames  []wtf8.String // by group index, or nil before the first named group
-	groupPaths  []groupPath   // by group index, for the named groups
-	path        groupPath
-	disjCounter int
-	namedRefs   []namedRef
-	depth       int
-	nodes       int
-	insts       int
-	behind      bool
+	groupCount    int // the total, from the prescan
+	nextGroup     int
+	groupNames    []wtf8.String // by group index, or nil before the first named group
+	groupPathNode []int32       // by group index, index into pathNodes for named groups
+	pathNodes     []pathNode
+	curPath       int32
+	disjCounter   int32
+	namedRefs     []namedRef
+	depth         int
+	nodes         int
+	insts         int
+	behind        bool
 
 	// spare is a node of a character that a literal took over, for the next character.
 	spare *node
@@ -148,9 +151,11 @@ func (p *parser) init(source wtf8.String, flags Flags) {
 	p.flags = flags
 	p.unicode = flags&(FlagUnicode|FlagUnicodeSets) != 0
 	p.unicodeSets = flags&FlagUnicodeSets != 0
+	p.curPath = -1
 	p.readSource(source)
 	count, hasNames := p.prescan()
 	p.groupCount = count
+	p.hasNames = hasNames
 	p.named = p.unicode || hasNames
 }
 
@@ -323,26 +328,17 @@ func (p *parser) parsePattern() (t *tree, err error) {
 			r.node.refs = refs
 		}
 	}
-	// Two of the paths of a name might both participate exactly when two that are adjacent in
-	// the lexicographic order might: a path between two such paths shares their common prefix,
-	// and it might participate with one of the two.
-	var paths []groupPath
+	// Group indices are in preorder of the parse tree, so two occurrences of a name can both
+	// participate if and only if two adjacent occurrences in list can both participate.
 	hasDuplicateNames := false
 	for _, list := range byName {
 		if len(list) < 2 {
 			continue
 		}
 		hasDuplicateNames = true
-		p.step(len(list))
-		paths = paths[:0]
-		for _, g := range list {
+		for i := 1; i < len(list); i++ {
 			p.step(1)
-			paths = append(paths, p.groupPaths[g])
-		}
-		slices.SortFunc(paths, comparePaths)
-		for i := 1; i < len(paths); i++ {
-			p.step(1)
-			if mightBothParticipate(paths[i-1], paths[i]) {
+			if p.mightBothParticipate(p.groupPathNode[list[i-1]], p.groupPathNode[list[i]]) {
 				p.fail("duplicate capture group name")
 			}
 		}
@@ -364,33 +360,53 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	}, nil
 }
 
-// nameGroup records the name of the capturing group idx and the path to it.
+// nameGroup records the name of the capturing group idx and its path node.
 func (p *parser) nameGroup(idx int, name wtf8.String) {
 	if p.groupNames == nil {
 		p.groupNames = make([]wtf8.String, p.groupCount+1)
-		p.groupPaths = make([]groupPath, p.groupCount+1)
+		p.groupPathNode = make([]int32, p.groupCount+1)
 	}
 	p.groupNames[idx] = name
-	p.groupPaths[idx] = slices.Clone(p.path)
+	p.groupPathNode[idx] = p.curPath
 }
 
-// mightBothParticipate reports whether the groups at the paths a and b are not in different
+// mightBothParticipate reports whether the groups at path nodes a and b are not in different
 // alternatives of one disjunction.
-func mightBothParticipate(a, b groupPath) bool {
-	for i := 0; i < len(a) && i < len(b); i++ {
-		if a[i] == b[i] {
-			continue
+func (p *parser) mightBothParticipate(a, b int32) bool {
+	if a == b || a < 0 || b < 0 {
+		return true
+	}
+	na, nb := p.pathNodes[a], p.pathNodes[b]
+	for na.depth > nb.depth {
+		p.step(1)
+		a = na.parent
+		if a == b || a < 0 {
+			return true
 		}
-		return a[i].disj != b[i].disj
+		na = p.pathNodes[a]
+	}
+	for nb.depth > na.depth {
+		p.step(1)
+		b = nb.parent
+		if a == b || b < 0 {
+			return true
+		}
+		nb = p.pathNodes[b]
+	}
+	for a != b {
+		p.step(1)
+		if na.disj == nb.disj {
+			return false
+		}
+		a = na.parent
+		b = nb.parent
+		if a < 0 || b < 0 {
+			return true
+		}
+		na = p.pathNodes[a]
+		nb = p.pathNodes[b]
 	}
 	return true
-}
-
-// comparePaths compares the paths a and b lexicographically, by the disjunctions first.
-func comparePaths(a, b groupPath) int {
-	return slices.CompareFunc(a, b, func(x, y pathStep) int {
-		return cmp.Or(cmp.Compare(x.disj, y.disj), cmp.Compare(x.alt, y.alt))
-	})
 }
 
 func (p *parser) charge(nodes, insts int) {
@@ -420,13 +436,29 @@ func (p *parser) leave() {
 func (p *parser) parseDisjunction() *node {
 	p.enter()
 	defer p.leave()
-	id := p.disjCounter
-	p.disjCounter++
-	p.path = append(p.path, pathStep{disj: id})
+	var parent int32
+	var disj int32
+	if p.hasNames {
+		parent = p.curPath
+		disj = p.disjCounter
+		p.disjCounter++
+	}
 	var alts []*node
 	for i := 0; ; i++ {
 		p.step(1)
-		p.path[len(p.path)-1].alt = i
+		if p.hasNames {
+			p.curPath = int32(len(p.pathNodes))
+			var depth int32
+			if parent >= 0 {
+				depth = p.pathNodes[parent].depth + 1
+			}
+			p.pathNodes = append(p.pathNodes, pathNode{
+				parent: parent,
+				disj:   disj,
+				alt:    int32(i),
+				depth:  depth,
+			})
+		}
 		alt := p.parseAlternative()
 		if !p.validateOnly {
 			alts = append(alts, alt)
@@ -441,7 +473,9 @@ func (p *parser) parseDisjunction() *node {
 		}
 		p.pos++
 	}
-	p.path = p.path[:len(p.path)-1]
+	if p.hasNames {
+		p.curPath = parent
+	}
 	if p.validateOnly {
 		return nil
 	}

@@ -16,11 +16,11 @@ import (
 func TestStringBufDoublingGrowth(t *testing.T) {
 	t.Run("WriteString", func(t *testing.T) {
 		var sb storage.StringBuf
-		sb.Grow(64)
+		sb.Grow(nil, 64)
 		prevCap := sb.Room()
 		var growths int
 		for range 20000 {
-			sb.WriteString("abcdef")
+			sb.WriteString(nil, "abcdef")
 			if c := sb.Room(); c != prevCap {
 				if c < prevCap*2 {
 					t.Errorf("growth %d: cap = %d, want at least %d (2x %d)", growths+1, c, prevCap*2, prevCap)
@@ -39,10 +39,10 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 
 	t.Run("Write", func(t *testing.T) {
 		var sb storage.StringBuf
-		sb.Grow(512)
-		sb.Write(bytes.Repeat([]byte{'a'}, 512))
+		sb.Grow(nil, 512)
+		sb.Write(nil, bytes.Repeat([]byte{'a'}, 512))
 		prevCap := sb.Room()
-		sb.Write([]byte("bc"))
+		sb.Write(nil, []byte("bc"))
 		if got := sb.Room(); got < prevCap*2 {
 			t.Errorf("Write after full 512-byte buffer: cap = %d, want at least %d", got, prevCap*2)
 		}
@@ -53,8 +53,8 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 
 	t.Run("WriteByte", func(t *testing.T) {
 		var sb storage.StringBuf
-		sb.Grow(512)
-		sb.WriteString(strings.Repeat("a", 512))
+		sb.Grow(nil, 512)
+		sb.WriteString(nil, strings.Repeat("a", 512))
 		prevCap := sb.Room()
 		if err := sb.WriteByte('z'); err != nil {
 			t.Fatalf("WriteByte: %v", err)
@@ -77,13 +77,13 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 			{
 				name: "WriteString",
 				write: func(sb *storage.StringBuf) {
-					sb.WriteString("bc")
+					sb.WriteString(nil, "bc")
 				},
 			},
 			{
 				name: "Write",
 				write: func(sb *storage.StringBuf) {
-					sb.Write([]byte("bc"))
+					sb.Write(nil, []byte("bc"))
 				},
 			},
 			{
@@ -98,14 +98,14 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				var sb storage.StringBuf
-				sb.Grow(limit)
-				sb.Write(fill)
+				sb.Grow(nil, limit)
+				sb.Write(nil, fill)
 				prevCap := sb.Room()
 				if prevCap < limit {
 					t.Fatalf("Room() = %d, want >= %d", prevCap, limit)
 				}
 				if slack := prevCap - sb.Len(); slack > 0 {
-					sb.Write(make([]byte, slack))
+					sb.Write(nil, make([]byte, slack))
 				}
 				tc.write(&sb)
 				if got := sb.Room(); got <= prevCap || got >= prevCap*2 {
@@ -137,20 +137,20 @@ func TestStringBufSurrogateSeam(t *testing.T) {
 	// an earlier shared snapshot ending at a high surrogate cannot be rewritten in place,
 	// while an exclusive tail past sharedLen can be rewritten without mutating the snapshot.
 	var sb storage.StringBuf
-	sb.Grow(64)
-	sb.WriteString("prefix")
-	sb.WriteString(string(hi))
+	sb.Grow(nil, 64)
+	sb.WriteString(nil, "prefix")
+	sb.WriteString(nil, string(hi))
 	snap := sb.String()
 	sb.MarkShared(len(snap))
 	if sb.CanRewriteTail(3) {
 		t.Error("CanRewriteTail(3) = true immediately after MarkShared, want false")
 	}
-	sb.WriteString("mid")
-	sb.WriteString(string(hi))
+	sb.WriteString(nil, "mid")
+	sb.WriteString(nil, string(hi))
 	if !sb.CanRewriteTail(3) {
 		t.Error("CanRewriteTail(3) = false after extending past sharedLen, want true")
 	}
-	sb.WriteJoinedPair(lo + "end")
+	sb.WriteJoinedPair(nil, lo+"end")
 	if snap != "prefix"+string(hi) {
 		t.Errorf("shared snapshot mutated: got %x, want %x", snap, "prefix"+string(hi))
 	}
@@ -160,19 +160,19 @@ func TestStringBufSurrogateSeam(t *testing.T) {
 
 	// Test ReversedBuilder.MarkShared, CanRewriteHead, WriteJoinedPair.
 	var rb storage.ReversedBuilder
-	rb.Grow(64)
-	rb.WriteReversed("suffix")
-	rb.WriteReversed(lo)
+	rb.Grow(nil, 64)
+	rb.WriteReversed(nil, "suffix")
+	rb.WriteReversed(nil, lo)
 	storage.MarkReversedShared(&rb, rb.Len())
 	if rb.CanRewriteHead(3) {
 		t.Error("CanRewriteHead(3) = true immediately after MarkShared, want false")
 	}
-	rb.WriteReversed("mid")
-	rb.WriteReversed(lo)
+	rb.WriteReversed(nil, "mid")
+	rb.WriteReversed(nil, lo)
 	if !rb.CanRewriteHead(3) {
 		t.Error("CanRewriteHead(3) = false after extending past sharedLen, want true")
 	}
-	rb.WriteJoinedPair("start"+hi, false)
+	rb.WriteJoinedPair(nil, "start"+hi, false)
 	raw := rb.String()
 	rev := make([]byte, len(raw))
 	for i := range len(raw) {

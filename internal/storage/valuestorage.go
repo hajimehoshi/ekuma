@@ -283,7 +283,13 @@ func (o *Object) ownElems() {
 //
 //go:noinline
 func (o *Object) copySharedElems() {
-	o.ownTail().elems = slices.Clone(o.elems)
+	src := o.elems
+	if len(src) > PollChunk {
+		o.shape.space.Poll()
+	}
+	dst := make([]Value, len(src))
+	Copy(&o.shape.space.Poller, dst, src)
+	o.ownTail().elems = dst
 	o.pinned &^= sharedElems
 }
 
@@ -300,7 +306,13 @@ func (o *Object) ownNums() {
 //
 //go:noinline
 func (o *Object) copySharedNums() {
-	o.setSharedNums(slices.Clone(*o.nums()))
+	src := *o.nums()
+	if len(src) > PollChunk {
+		o.shape.space.Poll()
+	}
+	dst := make([]float64, len(src))
+	Copy(&o.shape.space.Poller, dst, src)
+	o.setSharedNums(dst)
 }
 
 func (o *Object) setSharedNums(nums []float64) {

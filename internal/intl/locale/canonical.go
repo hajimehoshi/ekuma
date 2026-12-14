@@ -40,15 +40,16 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 	if rule.Region != "" || id.Region == "" {
 		id.Region = repl.Region
 	}
-	vs := slices.DeleteFunc(slices.Clone(id.Variants), func(v string) bool {
-		return slices.Contains(rule.Variants, v)
-	})
+	vs := filterVariantsPolled(poller, id.Variants, rule.Variants)
+	origLen := len(vs)
 	for _, v := range repl.Variants {
-		if !slices.Contains(vs, v) {
+		if _, found := slices.BinarySearch(vs[:origLen], v); !found && !slices.Contains(vs[origLen:], v) {
 			vs = append(vs, v)
 		}
 	}
-	sortPolled(poller, vs)
+	if len(vs) != origLen {
+		sortPolled(poller, vs)
+	}
 	id.Variants = vs
 }
 
@@ -139,11 +140,19 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 				break
 			}
 			if r, ok := cldr.VariantAliases.Lookup(v); ok {
-				vs := slices.Delete(slices.Clone(id.Variants), i, i+1)
-				if !slices.Contains(vs, r) {
-					vs = append(vs, r)
+				for j := i; j+1 < len(id.Variants); j += sortChunk {
+					if poller != nil && j > i {
+						poller.Poll()
+					}
+					end := min(j+sortChunk, len(id.Variants)-1)
+					copy(id.Variants[j:end], id.Variants[j+1:end+1])
 				}
-				sortPolled(poller, vs)
+				id.Variants[len(id.Variants)-1] = ""
+				vs := id.Variants[:len(id.Variants)-1]
+				if _, found := slices.BinarySearch(vs, r); !found {
+					vs = append(vs, r)
+					sortPolled(poller, vs)
+				}
 				id.Variants = vs
 				changed = true
 				break
@@ -258,10 +267,32 @@ func Canonicalize(poller poll.Poller, s string) (string, bool) {
 	return t.Canonicalize(poller).String(poller), true
 }
 
+// filterVariantsPolled returns a slice containing the elements of vs not in remove, preserving
+// order and polling periodically on long slices.
+func filterVariantsPolled(poller poll.Poller, vs, remove []string) []string {
+	if len(remove) == 0 {
+		return vs
+	}
+	var out int
+	for i, v := range vs {
+		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+			poller.Poll()
+		}
+		if !slices.Contains(remove, v) {
+			vs[out] = v
+			out++
+		}
+	}
+	return vs[:out]
+}
+
 // cloneStringsPolled copies s while polling periodically on long slices.
 func cloneStringsPolled(poller poll.Poller, s []string) []string {
 	if len(s) == 0 {
 		return nil
+	}
+	if poller != nil && len(s) > sortChunk {
+		poller.Poll()
 	}
 	out := make([]string, len(s))
 	for i := 0; i < len(s); i += sortChunk {

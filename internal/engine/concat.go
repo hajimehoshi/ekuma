@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -52,7 +53,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 			if len(y) > storage.MaxStringLength-len(a.RawObject().RawString()) {
 				cx.ThrowRangeError("invalid string length")
 			}
-			sb.WriteString(string(y))
+			sb.WriteString(&cx.Poller, string(y))
 			return cx.ExtendTailString(a.RawObject(), sb, true)
 		}
 		if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
@@ -66,7 +67,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 				return storage.Undefined
 			}
 			bytes := shortstrings.Bytes(data)
-			sb.Write(bytes[:n])
+			sb.Write(&cx.Poller, bytes[:n])
 			return cx.ExtendTailString(a.RawObject(), sb, true)
 		}
 	}
@@ -138,20 +139,23 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		if sb := storage.TailBuilder(a.RawObject()); sb != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
 				nsb := new(storage.StringBuf)
-				nsb.Grow(n - 2)
-				nsb.WriteString(string(x))
-				nsb.WriteJoinedPair(y)
+				nsb.Grow(&cx.Poller, n-2)
+				nsb.WriteString(&cx.Poller, string(x))
+				nsb.WriteJoinedPair(&cx.Poller, y)
 				return cx.NewTailString(nsb, false)
 			}
-			sb.WriteString(string(y))
+			sb.WriteString(&cx.Poller, string(y))
 			return cx.ExtendTailString(a.RawObject(), sb, storage.IsASCII(b, y))
 		}
 		if d := storage.DequeBuilder(a.RawObject()); d != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
+				if n > poll.Chunk {
+					cx.Poll()
+				}
 				return cx.NewOwnedString(wtf8.Concat(x, y))
 			}
 			a.RawObject().SetExtState(nil)
-			d.Append(y)
+			d.Append(&cx.Poller, y)
 			return cx.NewDequeString(d, a.RawObject().IsASCII() && storage.IsASCII(b, y))
 		}
 		if a.RawObject().IsReversed() {
@@ -162,10 +166,13 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	if b.IsString() {
 		if d := storage.DequeBuilder(b.RawObject()); d != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
+				if n > poll.Chunk {
+					cx.Poll()
+				}
 				return cx.NewOwnedString(wtf8.Concat(x, y))
 			}
 			b.RawObject().SetExtState(nil)
-			d.Prepend(x)
+			d.Prepend(&cx.Poller, x)
 			return cx.NewDequeString(d, storage.IsASCII(a, x) && b.RawObject().IsASCII())
 		}
 		if storage.TailBuilder(b.RawObject()) != nil {
@@ -178,40 +185,43 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		if n-2 >= storage.MinBufferedLength {
 			if ca.Appends() >= storage.BufferAfter {
 				sb := new(storage.StringBuf)
-				sb.Grow(n - 2)
-				sb.WriteString(string(x))
-				sb.WriteJoinedPair(y)
+				sb.Grow(&cx.Poller, n-2)
+				sb.WriteString(&cx.Poller, string(x))
+				sb.WriteJoinedPair(&cx.Poller, y)
 				return cx.NewTailString(sb, false)
 			}
 			if cb.Prepends() >= storage.BufferAfter {
 				rb := new(storage.ReversedBuilder)
-				rb.Grow(n - 2)
-				rb.WriteReversed(y)
-				rb.WriteJoinedPair(x, false)
+				rb.Grow(&cx.Poller, n-2)
+				rb.WriteReversed(&cx.Poller, y)
+				rb.WriteJoinedPair(&cx.Poller, x, false)
 				return cx.NewHeadString(rb, false)
 			}
+		}
+		if n > poll.Chunk {
+			cx.Poll()
 		}
 		return cx.concatenated(wtf8.Concat(x, y), storage.NextCount(ca, cb))
 	}
 	if n >= storage.MinBufferedLength {
 		if ca.Appends() >= storage.BufferAfter {
 			sb := new(storage.StringBuf)
-			sb.Grow(n)
-			sb.WriteString(string(x))
-			sb.WriteString(string(y))
+			sb.Grow(&cx.Poller, n)
+			sb.WriteString(&cx.Poller, string(x))
+			sb.WriteString(&cx.Poller, string(y))
 			return cx.NewTailString(sb, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
 		if cb.Prepends() >= storage.BufferAfter {
 			rb := new(storage.ReversedBuilder)
-			rb.Grow(n)
-			rb.WriteReversed(y)
-			rb.WriteReversed(x)
+			rb.Grow(&cx.Poller, n)
+			rb.WriteReversed(&cx.Poller, y)
+			rb.WriteReversed(&cx.Poller, x)
 			return cx.NewHeadString(rb, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
 		if ca.Both() >= storage.BufferAfter || cb.Both() >= storage.BufferAfter {
-			d := storage.NewDequeBuf(n)
-			d.Append(x)
-			d.Append(y)
+			d := storage.NewDequeBuf(&cx.Poller, n)
+			d.Append(&cx.Poller, x)
+			d.Append(&cx.Poller, y)
 			return cx.NewDequeString(d, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
 	}
@@ -226,6 +236,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		copy(buf[copy(buf[:], x):], y)
 		return cx.memoizedConcat(&buf, n, storage.NextCount(ca, cb))
 	}
+	if n > poll.Chunk {
+		cx.Poll()
+		var sb storage.StringBuf
+		sb.Grow(&cx.Poller, n)
+		sb.WriteString(&cx.Poller, string(x))
+		sb.WriteString(&cx.Poller, string(y))
+		return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(ca, cb))
+	}
 	return cx.concatenated(x+y, storage.NextCount(ca, cb))
 }
 
@@ -239,28 +257,28 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) st
 	n := aN + len(y)
 	// A tail is never reversed.
 	if sb := storage.TailBuilder(a.RawObject()); sb != nil {
-		sb.Write(y)
+		sb.Write(&cx.Poller, y)
 		return cx.ExtendTailString(a.RawObject(), sb, true)
 	}
 	if a.RawObject().IsReversed() {
 		// Only a prepend keeps the result reversed.
-		a.RawObject().Unreverse()
+		a.RawObject().UnreversePolled(&cx.Poller)
 	}
 	ca := a.RawObject().ExtConcatCount()
 	if n >= storage.MinBufferedLength && ca.Appends() >= storage.BufferAfter {
 		sb := new(storage.StringBuf)
-		sb.Grow(n)
+		sb.Grow(&cx.Poller, n)
 		var ascii bool
 		if aN <= shortstrings.MaxBytes {
 			data := a.ShortStringBits()
 			ascii = shortstrings.IsASCII(data)
 			ab := shortstrings.Bytes(data)
-			sb.Write(ab[:aN])
+			sb.Write(&cx.Poller, ab[:aN])
 		} else {
 			ascii = a.RawObject().IsASCII()
-			sb.WriteString(string(a.RawObject().RawString()))
+			sb.WriteString(&cx.Poller, string(a.RawObject().RawString()))
 		}
-		sb.Write(y)
+		sb.Write(&cx.Poller, y)
 		return cx.NewTailString(sb, ascii)
 	}
 	if n <= shortstrings.MaxBytes {
@@ -280,6 +298,19 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) st
 		}
 		copy(buf[aN:], y)
 		return cx.memoizedConcat(&buf, n, storage.NextCount(ca, 0))
+	}
+	if n > poll.Chunk {
+		cx.Poll()
+		var sb storage.StringBuf
+		sb.Grow(&cx.Poller, n)
+		if aN <= shortstrings.MaxBytes {
+			ab := shortstrings.Bytes(a.ShortStringBits())
+			sb.Write(&cx.Poller, ab[:aN])
+		} else {
+			sb.WriteString(&cx.Poller, string(a.RawObject().RawString()))
+		}
+		sb.Write(&cx.Poller, y)
+		return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(ca, 0))
 	}
 	var sb strings.Builder
 	sb.Grow(n)
@@ -305,8 +336,8 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 		rb := storage.HeadBuilder(b.RawObject())
 		if rb == nil {
 			rb = new(storage.ReversedBuilder)
-			rb.Grow(n)
-			rb.WriteString(string(b.RawObject().RawString()))
+			rb.Grow(&cx.Poller, n)
+			rb.WriteString(&cx.Poller, string(b.RawObject().RawString()))
 		}
 		writeReversedASCIIBytes(rb, x)
 		return cx.ExtendHeadString(b.RawObject(), rb, true)
@@ -314,7 +345,7 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 	cb := b.RawObject().ExtConcatCount()
 	if n >= storage.MinBufferedLength && cb.Prepends() >= storage.BufferAfter {
 		rb := new(storage.ReversedBuilder)
-		rb.Grow(n)
+		rb.Grow(&cx.Poller, n)
 		var ascii bool
 		if bN <= shortstrings.MaxBytes {
 			data := b.ShortStringBits()
@@ -323,11 +354,11 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 				bb := shortstrings.Bytes(data)
 				writeReversedASCIIBytes(rb, bb[:bN])
 			} else {
-				rb.WriteReversed(b.RawString())
+				rb.WriteReversed(&cx.Poller, b.RawString())
 			}
 		} else {
 			ascii = b.RawObject().IsASCII()
-			rb.WriteReversed(b.RawObject().RawString())
+			rb.WriteReversed(&cx.Poller, b.RawObject().RawString())
 		}
 		writeReversedASCIIBytes(rb, x)
 		return cx.NewHeadString(rb, ascii)
@@ -349,6 +380,19 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 			copy(buf[len(x):], b.RawObject().RawString())
 		}
 		return cx.memoizedConcat(&buf, n, storage.NextCount(0, cb))
+	}
+	if n > poll.Chunk {
+		cx.Poll()
+		var sb storage.StringBuf
+		sb.Grow(&cx.Poller, n)
+		sb.Write(&cx.Poller, x)
+		if bN <= shortstrings.MaxBytes {
+			bb := shortstrings.Bytes(b.ShortStringBits())
+			sb.Write(&cx.Poller, bb[:bN])
+		} else {
+			sb.WriteString(&cx.Poller, string(b.RawObject().RawString()))
+		}
+		return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(0, cb))
 	}
 	var sb strings.Builder
 	sb.Grow(n)
@@ -376,27 +420,28 @@ func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b sto
 	if !br {
 		// Only a prepend keeps the result reversed.
 		if ar {
-			x = a.String()
+			a.RawObject().UnreversePolled(&cx.Poller)
+			x = a.RawObject().RawString()
 		}
 		return cx.concat(a, x, b, y)
 	}
 	if !asciiX && !b.RawObject().IsASCII() && storage.JoinsPair(x, ar, y, true) {
 		rb := new(storage.ReversedBuilder)
-		rb.Grow(len(x) + len(y) - 2)
-		rb.WriteString(string(y))
-		rb.WriteJoinedPair(x, ar)
+		rb.Grow(&cx.Poller, len(x)+len(y)-2)
+		rb.WriteString(&cx.Poller, string(y))
+		rb.WriteJoinedPair(&cx.Poller, x, ar)
 		return cx.NewHeadString(rb, false)
 	}
 	rb := storage.HeadBuilder(b.RawObject())
 	if rb == nil {
 		rb = new(storage.ReversedBuilder)
-		rb.Grow(len(x) + len(y))
-		rb.WriteString(string(y))
+		rb.Grow(&cx.Poller, len(x)+len(y))
+		rb.WriteString(&cx.Poller, string(y))
 	}
 	if ar {
-		rb.WriteString(string(x))
+		rb.WriteString(&cx.Poller, string(x))
 	} else {
-		rb.WriteReversed(x)
+		rb.WriteReversed(&cx.Poller, x)
 	}
 	return cx.ExtendHeadString(b.RawObject(), rb, asciiX)
 }
@@ -509,7 +554,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 		ascii := true
 		for _, p := range parts[1:] {
 			s := p.RawString()
-			sb.WriteString(string(s))
+			sb.WriteString(&cx.Poller, string(s))
 			ascii = ascii && storage.IsASCII(p, s)
 		}
 		return cx.ExtendTailString(first, sb, ascii)
@@ -520,7 +565,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			pre := parts[0].RawString()
 			suf := parts[2].RawString()
 			mid.SetExtState(nil)
-			d.Wrap(pre, suf)
+			d.Wrap(&cx.Poller, pre, suf)
 			return cx.NewDequeString(d, storage.IsASCII(parts[0], pre) && mid.IsASCII() && storage.IsASCII(parts[2], suf))
 		}
 	}
@@ -531,13 +576,13 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 		mid := parts[1].RawObject()
 		cm := mid.ExtConcatCount()
 		if n >= storage.MinBufferedLength && cm.Both() >= storage.BufferAfter {
-			d := storage.NewDequeBuf(n)
+			d := storage.NewDequeBuf(&cx.Poller, n)
 			pre := parts[0].RawString()
 			m := parts[1].RawString()
 			suf := parts[2].RawString()
-			d.Append(pre)
-			d.Append(m)
-			d.Append(suf)
+			d.Append(&cx.Poller, pre)
+			d.Append(&cx.Poller, m)
+			d.Append(&cx.Poller, suf)
 			return cx.NewDequeString(d, storage.IsASCII(parts[0], pre) && storage.IsASCII(parts[1], m) && storage.IsASCII(parts[2], suf))
 		}
 		count = storage.NextWrapCount(ca, cm, cb)
@@ -547,6 +592,15 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 	if n < storage.MinBufferedLength || ca.Appends() < storage.BufferAfter && cb.Prepends() < storage.BufferAfter {
 		if n <= storage.MaxStackConcatBytes {
 			return cx.concatSmall(parts, n, count, needsUnpacking)
+		}
+		if n > poll.Chunk {
+			cx.Poll()
+			var sb storage.StringBuf
+			sb.Grow(&cx.Poller, n)
+			for _, p := range parts {
+				sb.WriteString(&cx.Poller, string(p.RawString()))
+			}
+			return cx.concatenated(wtf8.String(sb.String()), count)
 		}
 		var sb strings.Builder
 		sb.Grow(n)
@@ -639,7 +693,7 @@ func (cx *ExecutionContext) concatSmall(parts []storage.Value, n int, count stor
 func (cx *ExecutionContext) concatReversedStrings(parts []storage.Value) storage.Value {
 	for _, p := range parts[:len(parts)-1] {
 		if p.RawObject().IsReversed() {
-			p.RawObject().Unreverse()
+			p.RawObject().UnreversePolled(&cx.Poller)
 		}
 	}
 	// Every part before the last one is in order now, so a reversed last part is not also one of
@@ -650,7 +704,7 @@ func (cx *ExecutionContext) concatReversedStrings(parts []storage.Value) storage
 				return v
 			}
 		}
-		end.Unreverse()
+		end.UnreversePolled(&cx.Poller)
 	}
 	return cx.ConcatStrings(parts)
 }
@@ -662,19 +716,19 @@ func (cx *ExecutionContext) newBuffered(parts []storage.Value, n int, tail bool)
 	ascii := true
 	if tail {
 		sb := new(storage.StringBuf)
-		sb.Grow(n)
+		sb.Grow(&cx.Poller, n)
 		for _, p := range parts {
 			s := p.RawString()
-			sb.WriteString(string(s))
+			sb.WriteString(&cx.Poller, string(s))
 			ascii = ascii && storage.IsASCII(p, s)
 		}
 		return cx.NewTailString(sb, ascii)
 	}
 	rb := new(storage.ReversedBuilder)
-	rb.Grow(n)
+	rb.Grow(&cx.Poller, n)
 	for _, p := range slices.Backward(parts) {
 		s := p.RawString()
-		rb.WriteReversed(s)
+		rb.WriteReversed(&cx.Poller, s)
 		ascii = ascii && storage.IsASCII(p, s)
 	}
 	return cx.NewHeadString(rb, ascii)
@@ -707,7 +761,7 @@ func (cx *ExecutionContext) prependStrings(parts []storage.Value, b *storage.Obj
 		return storage.RawObjectValue(b), true
 	}
 	for _, part := range slices.Backward(parts) {
-		rb.WriteReversed(part.RawString())
+		rb.WriteReversed(&cx.Poller, part.RawString())
 	}
 	return cx.ExtendHeadString(b, rb, ascii), true
 }
@@ -729,9 +783,9 @@ func (cx *ExecutionContext) appendString(a, b storage.Value) storage.Value {
 		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
 			!b.RawObject().IsReversed() && a.IsASCII() && b.IsASCII() {
 			sb := new(storage.StringBuf)
-			sb.Grow(max(minExclusiveCapacity, aLen+bLen))
-			sb.WriteString(string(a.RawObject().RawString()))
-			sb.WriteString(string(b.String()))
+			sb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
+			sb.WriteString(&cx.Poller, string(a.RawObject().RawString()))
+			sb.WriteString(&cx.Poller, string(b.RawString()))
 			v := cx.NewTailString(sb, true)
 			v.RawObject().MarkExclusive()
 			return v
@@ -760,7 +814,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
-		sb.WriteString(string(y))
+		sb.WriteString(&cx.Poller, string(y))
 		a.RawObject().ExtendExclusive(sb, true)
 		return true
 	}
@@ -770,7 +824,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 			return false
 		}
 		bytes := shortstrings.Bytes(data)
-		sb.Write(bytes[:n])
+		sb.Write(&cx.Poller, bytes[:n])
 		a.RawObject().ExtendExclusive(sb, true)
 		return true
 	}
@@ -786,7 +840,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
-		sb.WriteJoinedPair(y)
+		sb.WriteJoinedPair(&cx.Poller, y)
 		a.RawObject().ExtendExclusiveJoined(sb, len(x), y)
 		return true
 	}
@@ -794,7 +848,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		cx.ThrowRangeError("invalid string length")
 		return false
 	}
-	sb.WriteString(string(y))
+	sb.WriteString(&cx.Poller, string(y))
 	a.RawObject().ExtendExclusive(sb, storage.IsASCII(b, y))
 	return true
 }
@@ -806,9 +860,9 @@ func (cx *ExecutionContext) prependString(a, b storage.Value) storage.Value {
 		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
 			!b.RawObject().IsReversed() && a.IsASCII() && b.IsASCII() {
 			rb := new(storage.ReversedBuilder)
-			rb.Grow(max(minExclusiveCapacity, aLen+bLen))
-			rb.WriteReversed(a.RawObject().RawString())
-			rb.WriteReversed(b.String())
+			rb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
+			rb.WriteReversed(&cx.Poller, a.RawObject().RawString())
+			rb.WriteReversed(&cx.Poller, b.RawString())
 			v := cx.NewHeadString(rb, true)
 			v.RawObject().MarkExclusive()
 			return v
@@ -845,7 +899,7 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
-		rb.WriteJoinedPair(y, reversed)
+		rb.WriteJoinedPair(&cx.Poller, y, reversed)
 		a.RawObject().ExtendHeadExclusiveJoined(rb, b.StringLength())
 		return true
 	}
@@ -854,9 +908,9 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 	}
 	ascii := storage.IsASCII(b, y)
 	if reversed {
-		rb.WriteString(string(y))
+		rb.WriteString(&cx.Poller, string(y))
 	} else {
-		rb.WriteReversed(y)
+		rb.WriteReversed(&cx.Poller, y)
 	}
 	a.RawObject().ExtendHeadExclusive(rb, ascii)
 	return true
@@ -878,7 +932,7 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 			cx.ThrowRangeError("invalid string length")
 		}
 		bytes := shortstrings.Bytes(bits.ReverseBytes64(data))
-		rb.Write(bytes[shortstrings.MaxBytes-n:])
+		rb.Write(&cx.Poller, bytes[shortstrings.MaxBytes-n:])
 		return n, true
 	}
 	if !prefix.RawObject().IsKnownForwardASCII() {
@@ -887,6 +941,6 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 	if n > storage.MaxStringLength-oldLen {
 		cx.ThrowRangeError("invalid string length")
 	}
-	rb.WriteReversed(prefix.RawObject().RawString())
+	rb.WriteReversed(&cx.Poller, prefix.RawObject().RawString())
 	return n, true
 }

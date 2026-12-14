@@ -259,8 +259,8 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
 	r := storage.NewTestArrayRealm()
 	sb := new(storage.StringBuf)
-	sb.Grow(2048)
-	sb.WriteString(strings.Repeat("a", 2048))
+	sb.Grow(nil, 2048)
+	sb.WriteString(nil, strings.Repeat("a", 2048))
 	tail := r.NewTailString(sb, true)
 	tail.RawObject().MarkExclusive()
 	if !storage.HasOwnedText(tail) {
