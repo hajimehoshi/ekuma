@@ -1,5 +1,5 @@
 # Known differences between Ekuma (CLDR 49 / ECMA-402) and reference JS engines
-# (such as Node/V8) when running EKUMA_INTL_REF_JS=node go test -run TestIntlDiff ./intl.
+# (such as Node/V8) when running EKUMA_NODE_DIFF=1 go test -run '^TestIntlDiff$' ./intl.
 # Format: <case-id><TAB><reason>
 
 # Ekuma uses canonical IANA zone.tab names (America/Indiana/Indianapolis, America/Kentucky/Louisville);

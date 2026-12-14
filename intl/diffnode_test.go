@@ -3151,26 +3151,7 @@ func TestIntlDiffNode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping TestIntlDiffNode in -short mode")
 	}
-	envDiff := strings.TrimSpace(os.Getenv("EKUMA_NODE_DIFF"))
-	envNode := strings.TrimSpace(os.Getenv("EKUMA_NODE"))
-	if (envDiff == "" || envDiff == "0") && envNode == "" {
-		t.Skip("set EKUMA_NODE_DIFF=1 or EKUMA_NODE=/path/to/node to run differential Intl fuzzing against Node.js")
-	}
-
-	var nodeBin string
-	if envNode != "" {
-		var err error
-		nodeBin, err = exec.LookPath(envNode)
-		if err != nil {
-			t.Fatalf("EKUMA_NODE=%q is not executable: %v", envNode, err)
-		}
-	} else {
-		var err error
-		nodeBin, err = exec.LookPath("node")
-		if err != nil {
-			t.Fatalf("EKUMA_NODE_DIFF is set, but node was not found in PATH (set EKUMA_NODE to override): %v", err)
-		}
-	}
+	nodeBin := resolveIntlDiffNode(t)
 
 	if *flagIntlDiffCases <= 0 {
 		t.Fatalf("-intl.diff.cases must be > 0, got %d", *flagIntlDiffCases)

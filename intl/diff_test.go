@@ -257,11 +257,38 @@ func parseDiffLines(t *testing.T, raw string) (map[string]string, []string) {
 	return res, order
 }
 
-func TestIntlDiff(t *testing.T) {
-	refBin := os.Getenv("EKUMA_INTL_REF_JS")
-	if refBin == "" {
-		t.Skip("set EKUMA_INTL_REF_JS (e.g. node) to run differential Intl checks")
+func resolveIntlDiffNode(t *testing.T) string {
+	t.Helper()
+	envNode := strings.TrimSpace(os.Getenv("EKUMA_NODE"))
+	envDiff := strings.TrimSpace(os.Getenv("EKUMA_NODE_DIFF"))
+	envRef := strings.TrimSpace(os.Getenv("EKUMA_INTL_REF_JS"))
+	if envNode != "" {
+		bin, err := exec.LookPath(envNode)
+		if err != nil {
+			t.Fatalf("EKUMA_NODE=%q is not executable: %v", envNode, err)
+		}
+		return bin
 	}
+	if envDiff != "" && envDiff != "0" {
+		bin, err := exec.LookPath("node")
+		if err != nil {
+			t.Fatalf("EKUMA_NODE_DIFF is set, but node was not found in PATH (set EKUMA_NODE to override): %v", err)
+		}
+		return bin
+	}
+	if envRef != "" {
+		bin, err := exec.LookPath(envRef)
+		if err != nil {
+			t.Fatalf("EKUMA_INTL_REF_JS=%q is not executable: %v", envRef, err)
+		}
+		return bin
+	}
+	t.Skip("set EKUMA_NODE_DIFF=1 or EKUMA_NODE=/path/to/node to run differential Intl tests against Node.js")
+	return ""
+}
+
+func TestIntlDiff(t *testing.T) {
+	refBin := resolveIntlDiffNode(t)
 
 	var vm ekuma.VM
 	if err := vm.SetLocale("en-US"); err != nil {
