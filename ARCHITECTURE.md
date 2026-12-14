@@ -130,10 +130,10 @@ Source text flows through `srcpos` -> `parser` -> `ast` -> `compiler` -> `byteco
 ### Module loading, linking, and evaluation
 
 Source text, JSON, and synthetic modules are tracked through `internal/modulegraph` and
-`internal/engine/module.go`. Loading invokes the host's synchronous module loader across static
-dependencies and dynamic `import()`; linking resolves exports and binds module environments;
-evaluation implements cyclic module graphs, top-level `await`, and deferred module namespaces
-(`import defer`).
+`internal/engine/module.go`, `moduleeval.go`, and `moduleimport.go`. Loading invokes the host's
+synchronous module loader across static dependencies and dynamic `import()`; linking resolves
+exports and binds module environments; evaluation implements cyclic module graphs, top-level
+`await`, and deferred module namespaces (`import defer`).
 
 ## Cooperative cancellation and VM lifecycle
 
@@ -161,8 +161,9 @@ tests in `internal/engine/`:
   only cross host and dispatch boundaries through audited paths.
 - `storageborder_test.go`: Verifies that packages above `internal/engine` only reference `storage`
   members listed in `internal/engine/testdata/storagemembers.txt`.
-- `safetyboundary_test.go`: Enforces frame invariants, polling coverage on unbounded loops and
-  bulk operations, recursion depth guards, allocation bounds, and string/value ownership rules.
+- `safetyboundary_test.go`, `safetypoll_test.go`, `safetyalloc_test.go`, `safetyconv_test.go`:
+  Enforces frame invariants, polling coverage on unbounded loops and bulk operations, recursion
+  depth guards, allocation bounds, numeric conversion boundaries, and string/value ownership rules.
 - `intlboundary_test.go`: Enforces `Intl` isolation and audited locale/region access patterns across
   `internal/intl/*` and `internal/builtin/intl`.
 

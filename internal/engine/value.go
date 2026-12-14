@@ -13,7 +13,7 @@
 //   - Context cancellation, internal errors, or panics/runtime.Goexit from host callbacks unwind
 //     to the outermost host boundary and permanently poison the agent so execution cannot resume
 //     on inconsistent state.
-//   - Static AST and type-checker tests (safetyboundary_test.go, quietboundary_test.go,
+//   - Static AST and type-checker tests (safety*_test.go, quietboundary_test.go,
 //     contextboundary_test.go, storageborder_test.go, intlboundary_test.go) enforce effect,
 //     polling, context, and storage-visibility boundaries across the engine and built-ins.
 package engine
