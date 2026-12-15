@@ -105,12 +105,7 @@ func parseTZif(name string, data []byte) (*tzifZone, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v1End+44 > len(data) || string(data[v1End:v1End+4]) != "TZif" {
-		return nil, ErrInvalidTZif
-	}
-	switch data[v1End+4] {
-	case '2', '3', '4':
-	default:
+	if v1End+44 > len(data) || string(data[v1End:v1End+4]) != "TZif" || data[v1End+4] != version {
 		return nil, ErrInvalidTZif
 	}
 	z, err := parseTZifBlock(data[v1End:], true)
@@ -197,6 +192,9 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !is64 && blockEnd != len(data) {
+		return nil, ErrInvalidTZif
+	}
 	// Reject absurdly large type tables (indices are uint8).
 	if typecnt > 256 {
 		return nil, ErrInvalidTZif
@@ -240,13 +238,24 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	types := make([]tzifZoneType, typecnt)
 	for i := range types {
 		off := ttinfoStart + i*6
-		rawOff := int(int32(be.Uint32(data[off : off+4])))
-		isDST := data[off+4] != 0
+		rawOff32 := int32(be.Uint32(data[off : off+4]))
+		if rawOff32 == math.MinInt32 {
+			return nil, ErrInvalidTZif
+		}
+		rawOff := int(rawOff32)
+		dstByte := data[off+4]
+		if dstByte > 1 {
+			return nil, ErrInvalidTZif
+		}
+		isDST := dstByte != 0
 		desigIdx := int(data[off+5])
 		if desigIdx >= len(abbrev) {
 			return nil, ErrInvalidTZif
 		}
-		name := readCString(abbrev[desigIdx:])
+		name, ok := readCString(abbrev[desigIdx:])
+		if !ok {
+			return nil, ErrInvalidTZif
+		}
 		exact, valid := NewExactOffsetSec(rawOff)
 		if !valid {
 			name = "UTC"
@@ -264,15 +273,18 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	_ = isutcnt
 
 	var extend *posixTZ
-	if is64 && blockEnd < len(data) {
+	if is64 {
 		footer := data[blockEnd:]
 		if len(footer) < 2 || footer[0] != '\n' || footer[len(footer)-1] != '\n' {
 			return nil, ErrInvalidTZif
 		}
-		tzStr := string(footer[1 : len(footer)-1])
-		if tzStr != "" {
+		body := footer[1 : len(footer)-1]
+		if _, hasNUL := readCString(body); hasNUL {
+			return nil, ErrInvalidTZif
+		}
+		if len(body) > 0 {
 			var err error
-			extend, err = parsePOSIXTZ(tzStr, data[4])
+			extend, err = parsePOSIXTZ(string(body), data[4])
 			if err != nil {
 				return nil, err
 			}
@@ -286,13 +298,13 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	}, nil
 }
 
-func readCString(b []byte) string {
+func readCString(b []byte) (string, bool) {
 	for i, c := range b {
 		if c == 0 {
-			return string(b[:i])
+			return string(b[:i]), true
 		}
 	}
-	return string(b)
+	return "", false
 }
 
 func parsePOSIXTZ(s string, version byte) (*posixTZ, error) {
@@ -301,7 +313,7 @@ func parsePOSIXTZ(s string, version byte) (*posixTZ, error) {
 	if !ok {
 		return nil, ErrInvalidTZif
 	}
-	rawStdOff, rest, ok := parsePOSIXOffset(rest, v3)
+	rawStdOff, rest, ok := parsePOSIXOffset(rest)
 	if !ok {
 		return nil, ErrInvalidTZif
 	}
@@ -326,7 +338,7 @@ func parsePOSIXTZ(s string, version byte) (*posixTZ, error) {
 	}
 	rawDstOff := rawStdOff + 3600
 	if rest != "" && rest[0] != ',' {
-		rawDstOff, rest, ok = parsePOSIXOffset(rest, v3)
+		rawDstOff, rest, ok = parsePOSIXOffset(rest)
 		if !ok {
 			return nil, ErrInvalidTZif
 		}
@@ -407,9 +419,9 @@ func parsePOSIXName(s string) (name, rest string, ok bool) {
 	return s[:i], s[i:], true
 }
 
-// parsePOSIXOffset parses a POSIX TZ offset [+-]h[:mm[:ss]] and returns east-of-UTC seconds.
-// RFC 9636 v3+ allows 1-3 hour digits in 0..167; v2 allows 1-2 digits in 0..24.
-func parsePOSIXOffset(s string, v3 bool) (eastSec int, rest string, ok bool) {
+// parsePOSIXOffset parses a POSIX TZ offset [+-]h[:mm[:ss]] (magnitude at most 24:00:00)
+// and returns east-of-UTC seconds.
+func parsePOSIXOffset(s string) (eastSec int, rest string, ok bool) {
 	// POSIX TZ sign is inverted: '+' is west of UTC (negative east-of-UTC), '-' is east.
 	sign := -1
 	if s != "" {
@@ -421,14 +433,8 @@ func parsePOSIXOffset(s string, v3 bool) (eastSec int, rest string, ok bool) {
 			s = s[1:]
 		}
 	}
-	maxDigits := 2
-	maxHours := 24
-	if v3 {
-		maxDigits = 3
-		maxHours = 167
-	}
-	h, rest, ok := parsePOSIXInt(s, 1, maxDigits)
-	if !ok || h > maxHours || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
+	h, rest, ok := parsePOSIXInt(s, 1, 2)
+	if !ok || h > 24 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 		return 0, "", false
 	}
 	sec := h * 3600
@@ -447,6 +453,9 @@ func parsePOSIXOffset(s string, v3 bool) (eastSec int, rest string, ok bool) {
 			}
 			sec += sc
 		}
+	}
+	if sec > 24*3600 {
+		return 0, "", false
 	}
 	return sign * sec, rest, true
 }

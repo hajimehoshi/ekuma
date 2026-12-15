@@ -6,6 +6,7 @@ package datetime_test
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
@@ -139,5 +140,119 @@ func TestParseTZifRuleTimeBounds(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func buildTZifV1(utoff int32, isDST byte, abbrev []byte) []byte {
+	be := binary.BigEndian
+	var b []byte
+	b = append(b, 'T', 'Z', 'i', 'f', 0)
+	b = append(b, make([]byte, 15+3*4)...)
+	b = be.AppendUint32(b, 0)                   // tzh_timecnt
+	b = be.AppendUint32(b, 1)                   // tzh_typecnt
+	b = be.AppendUint32(b, uint32(len(abbrev))) // tzh_charcnt
+	b = be.AppendUint32(b, uint32(utoff))       // tt_utoff
+	b = append(b, isDST, 0)                     // tt_isdst, tt_desigidx
+	b = append(b, abbrev...)
+	return b
+}
+
+func buildTZifTwoBlock(v1, v2 byte, utoff int32, isDST byte, abbrev []byte, footer []byte) []byte {
+	be := binary.BigEndian
+	var b []byte
+	for _, ver := range []byte{v1, v2} {
+		b = append(b, 'T', 'Z', 'i', 'f', ver)
+		b = append(b, make([]byte, 15+3*4)...)
+		b = be.AppendUint32(b, 0)                   // tzh_timecnt
+		b = be.AppendUint32(b, 1)                   // tzh_typecnt
+		b = be.AppendUint32(b, uint32(len(abbrev))) // tzh_charcnt
+		b = be.AppendUint32(b, uint32(utoff))       // tt_utoff
+		b = append(b, isDST, 0)                     // tt_isdst, tt_desigidx
+		b = append(b, abbrev...)
+	}
+	b = append(b, footer...)
+	return b
+}
+
+func TestParseTZifRFC9636Validation(t *testing.T) {
+	tests := []struct {
+		name   string
+		data   []byte
+		wantOK bool
+	}{
+		{
+			name:   "valid v1 exact length",
+			data:   buildTZifV1(0, 0, []byte("UTC\x00")),
+			wantOK: true,
+		},
+		{
+			name:   "valid v2 empty footer",
+			data:   buildTZifTwoBlock('2', '2', 0, 0, []byte("UTC\x00"), []byte("\n\n")),
+			wantOK: true,
+		},
+		{
+			name:   "v3 stdoffset > 24h",
+			data:   buildTZifWithFooter('3', "<+25>-25"),
+			wantOK: false,
+		},
+		{
+			name:   "v3 stdoffset 24:00:01",
+			data:   buildTZifWithFooter('3', "<+24>-24:00:01"),
+			wantOK: false,
+		},
+		{
+			name:   "v3 dstoffset > 24h",
+			data:   buildTZifWithFooter('3', "EST5EDT-25,M3.2.0,M11.1.0"),
+			wantOK: false,
+		},
+		{
+			name:   "v1 trailing bytes",
+			data:   append(buildTZifV1(0, 0, []byte("UTC\x00")), 0),
+			wantOK: false,
+		},
+		{
+			name:   "v2 missing footer",
+			data:   buildTZifTwoBlock('2', '2', 0, 0, []byte("UTC\x00"), nil),
+			wantOK: false,
+		},
+		{
+			name:   "v1/v2+ version mismatch",
+			data:   buildTZifTwoBlock('2', '3', 0, 0, []byte("UTC\x00"), []byte("\nUTC0\n")),
+			wantOK: false,
+		},
+		{
+			name:   "utoff == MinInt32",
+			data:   buildTZifTwoBlock('2', '2', math.MinInt32, 0, []byte("UTC\x00"), []byte("\nUTC0\n")),
+			wantOK: false,
+		},
+		{
+			name:   "isdst > 1",
+			data:   buildTZifTwoBlock('2', '2', 0, 2, []byte("UTC\x00"), []byte("\nUTC0\n")),
+			wantOK: false,
+		},
+		{
+			name:   "unterminated designation string",
+			data:   buildTZifTwoBlock('2', '2', 0, 0, []byte("UTC"), []byte("\nUTC0\n")),
+			wantOK: false,
+		},
+		{
+			name:   "NUL inside footer",
+			data:   buildTZifTwoBlock('2', '2', 0, 0, []byte("UTC\x00"), []byte("\nUTC0\x00\n")),
+			wantOK: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := datetime.ParseTZif(tc.data)
+			if tc.wantOK {
+				if err != nil {
+					t.Errorf("ParseTZif failed: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, datetime.ErrInvalidTZif) {
+				t.Errorf("ParseTZif err = %v, want ErrInvalidTZif", err)
+			}
+		})
 	}
 }
