@@ -36,6 +36,7 @@ var (
 	RegExpEscape            = regExpEscape
 	TypedArrayJoinOverflows = typedArrayJoinOverflows
 	JoinSeparatorsOverflow  = joinSeparatorsOverflow
+	LockedRuns              = lockedRuns
 )
 
 // RegExpStringIteratorRefs returns the matcher and input string objects held by a RegExp String

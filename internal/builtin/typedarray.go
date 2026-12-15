@@ -72,17 +72,23 @@ func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArr
 // run first when backward is set. It checks for an interruption between runs, and stops when f
 // reports false.
 func lockedRuns(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, backward bool, f func(b []byte, i, j int) bool) {
-	for k := start; k < end; k += poll.Interval {
-		if k > start {
+	for off := 0; off < end-start; {
+		if off > 0 {
 			cx.Poll()
 		}
-		i, j := k, min(k+poll.Interval, end)
+		step := min(end-start-off, poll.Interval)
+		var i, j int
 		if backward {
-			i, j = start+end-j, start+end-k
+			j = end - off
+			i = j - step
+		} else {
+			i = start + off
+			j = i + step
 		}
 		if !lockedRun(t, i, j, f) {
 			return
 		}
+		off += step
 	}
 }
 
@@ -372,11 +378,13 @@ func searchRange(cx *engine.ExecutionContext, t *storage.TypedArray, x storage.V
 // copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
 // the first on. dstBuf and srcBuf either share a data block or are both non-shared.
 func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
-	for i := 0; i < n; i += poll.Interval {
+	for i := 0; i < n; {
 		if i > 0 {
 			cx.Poll()
 		}
-		copyBytesForwardRun(dstBuf, dstOff+i, srcBuf, srcOff+i, min(poll.Interval, n-i))
+		step := min(n-i, poll.Interval)
+		copyBytesForwardRun(dstBuf, dstOff+i, srcBuf, srcOff+i, step)
+		i += step
 	}
 }
 
