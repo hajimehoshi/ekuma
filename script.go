@@ -62,7 +62,14 @@ func (s *Script) Evaluate(ctx context.Context) (Value, error) {
 	return v, err
 }
 
+func (s *Script) checkInit() {
+	if s == nil || s.vm == nil || s.realm == nil || s.realm.cx == nil || s.s == nil {
+		panic("ekuma: uninitialized Script")
+	}
+}
+
 func (s *Script) evaluate(ctx context.Context) (Value, bool, error) {
+	s.checkInit()
 	var completed bool
 	v, err := s.vm.enterRun(ctx, s.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		value, done, err := s.s.ScriptEvaluation()

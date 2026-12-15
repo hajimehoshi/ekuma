@@ -595,3 +595,257 @@ func TestNilUnboundProgramGuards(t *testing.T) {
 		checkUnusable(t, func() { r.BindModule(nil) })
 	})
 }
+
+func TestUninitializedReceiversAndCrossVMPoisoning(t *testing.T) {
+	ctx := t.Context()
+	canceled, cancel := context.WithCancelCause(ctx)
+	cancel(errors.New("pre-canceled"))
+
+	t.Run("UninitializedRealm", func(t *testing.T) {
+		var zero ekuma.Realm
+		for _, rCase := range []struct {
+			name string
+			r    *ekuma.Realm
+		}{
+			{
+				name: "nil",
+				r:    nil,
+			},
+			{
+				name: "zero",
+				r:    &zero,
+			},
+		} {
+			r := rCase.r
+			for _, tc := range []struct {
+				name string
+				fn   func()
+			}{
+				{
+					name: "Global",
+					fn:   func() { _ = r.Global() },
+				},
+				{
+					name: "ValueOf",
+					fn:   func() { _ = r.ValueOf(1) },
+				},
+				{
+					name: "FuncOf",
+					fn: func() {
+						_ = r.FuncOf("f", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) { return nil, nil })
+					},
+				},
+				{
+					name: "NewArrayBuffer",
+					fn:   func() { _ = r.NewArrayBuffer(nil) },
+				},
+				{
+					name: "NewPromise",
+					fn:   func() { _, _ = r.NewPromise() },
+				},
+				{
+					name: "ParseScript",
+					fn:   func() { _, _ = r.ParseScript(ctx, "a.js", "1") },
+				},
+				{
+					name: "ParseScriptCanceled",
+					fn:   func() { _, _ = r.ParseScript(canceled, "a.js", "1") },
+				},
+				{
+					name: "BindScript",
+					fn:   func() { _ = r.BindScript(nil) },
+				},
+				{
+					name: "ParseModule",
+					fn:   func() { _, _ = r.ParseModule(ctx, "a.mjs", "export default 1;") },
+				},
+				{
+					name: "ParseModuleCanceled",
+					fn:   func() { _, _ = r.ParseModule(canceled, "a.mjs", "export default 1;") },
+				},
+				{
+					name: "BindModule",
+					fn:   func() { _ = r.BindModule(nil) },
+				},
+				{
+					name: "ParseJSONModule",
+					fn:   func() { _, _ = r.ParseJSONModule(ctx, "a.json", "1") },
+				},
+				{
+					name: "ParseJSONModuleCanceled",
+					fn:   func() { _, _ = r.ParseJSONModule(canceled, "a.json", "1") },
+				},
+				{
+					name: "NewSyntheticModule",
+					fn:   func() { _ = r.NewSyntheticModule("m", nil) },
+				},
+				{
+					name: "NewDefaultExportSyntheticModule",
+					fn:   func() { _ = r.NewDefaultExportSyntheticModule("m", ekuma.Undefined) },
+				},
+			} {
+				p := recoverHostPanic(tc.fn)
+				if p != "ekuma: uninitialized Realm" {
+					t.Errorf("(%s Realm).%s panicked with %T(%v), want %q", rCase.name, tc.name, p, p, "ekuma: uninitialized Realm")
+				}
+			}
+		}
+	})
+
+	t.Run("UninitializedPromiseResolver", func(t *testing.T) {
+		var zero ekuma.PromiseResolver
+		for _, rCase := range []struct {
+			name string
+			r    *ekuma.PromiseResolver
+		}{
+			{
+				name: "nil",
+				r:    nil,
+			},
+			{
+				name: "zero",
+				r:    &zero,
+			},
+		} {
+			r := rCase.r
+			for _, tc := range []struct {
+				name string
+				fn   func()
+			}{
+				{
+					name: "Resolve",
+					fn:   func() { _ = r.Resolve(ctx, 1) },
+				},
+				{
+					name: "ResolveCanceled",
+					fn:   func() { _ = r.Resolve(canceled, 1) },
+				},
+				{
+					name: "Reject",
+					fn:   func() { _ = r.Reject(ctx, 1) },
+				},
+				{
+					name: "RejectCanceled",
+					fn:   func() { _ = r.Reject(canceled, 1) },
+				},
+			} {
+				p := recoverHostPanic(tc.fn)
+				if p != "ekuma: uninitialized PromiseResolver" {
+					t.Errorf("(%s PromiseResolver).%s panicked with %T(%v), want %q", rCase.name, tc.name, p, p, "ekuma: uninitialized PromiseResolver")
+				}
+			}
+		}
+	})
+
+	t.Run("UninitializedScript", func(t *testing.T) {
+		var zero ekuma.Script
+		for _, sCase := range []struct {
+			name string
+			s    *ekuma.Script
+		}{
+			{
+				name: "nil",
+				s:    nil,
+			},
+			{
+				name: "zero",
+				s:    &zero,
+			},
+		} {
+			s := sCase.s
+			for _, tc := range []struct {
+				name string
+				fn   func()
+			}{
+				{
+					name: "Evaluate",
+					fn:   func() { _, _ = s.Evaluate(ctx) },
+				},
+				{
+					name: "EvaluateCanceled",
+					fn:   func() { _, _ = s.Evaluate(canceled) },
+				},
+			} {
+				p := recoverHostPanic(tc.fn)
+				if p != "ekuma: uninitialized Script" {
+					t.Errorf("(%s Script).%s panicked with %T(%v), want %q", sCase.name, tc.name, p, p, "ekuma: uninitialized Script")
+				}
+			}
+		}
+	})
+
+	t.Run("CrossVMPoisoningFromRunningCallback", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			want string
+			call func(ctx context.Context, v2 ekuma.Value)
+		}{
+			{
+				name: "ZeroRealmValueOfDirect",
+				want: "ekuma: uninitialized Realm",
+				call: func(_ context.Context, v2 ekuma.Value) {
+					(&ekuma.Realm{}).ValueOf(v2)
+				},
+			},
+			{
+				name: "NilRealmValueOfSlice",
+				want: "ekuma: uninitialized Realm",
+				call: func(_ context.Context, v2 ekuma.Value) {
+					(*ekuma.Realm)(nil).ValueOf([]any{v2})
+				},
+			},
+			{
+				name: "ZeroRealmValueOfMap",
+				want: "ekuma: uninitialized Realm",
+				call: func(_ context.Context, v2 ekuma.Value) {
+					(&ekuma.Realm{}).ValueOf(map[string]any{"a": v2})
+				},
+			},
+			{
+				name: "ZeroRealmNewSyntheticModule",
+				want: "ekuma: uninitialized Realm",
+				call: func(_ context.Context, v2 ekuma.Value) {
+					(&ekuma.Realm{}).NewSyntheticModule("m", map[string]ekuma.Value{"a": v2})
+				},
+			},
+			{
+				name: "ZeroRealmNewDefaultExportSyntheticModule",
+				want: "ekuma: uninitialized Realm",
+				call: func(_ context.Context, v2 ekuma.Value) {
+					(&ekuma.Realm{}).NewDefaultExportSyntheticModule("m", v2)
+				},
+			},
+			{
+				name: "ZeroPromiseResolverResolve",
+				want: "ekuma: uninitialized PromiseResolver",
+				call: func(ctx context.Context, v2 ekuma.Value) {
+					_ = (&ekuma.PromiseResolver{}).Resolve(ctx, v2)
+				},
+			},
+			{
+				name: "NilPromiseResolverRejectNested",
+				want: "ekuma: uninitialized PromiseResolver",
+				call: func(ctx context.Context, v2 ekuma.Value) {
+					_ = (*ekuma.PromiseResolver)(nil).Reject(ctx, []any{v2})
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm2 ekuma.VM
+				cb := vm2.FuncOf("cb", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					p := recoverHostPanic(func() { tc.call(ctx, v2) })
+					if p != tc.want {
+						t.Errorf("recovered panic = %T(%v), want %q", p, p, tc.want)
+					}
+					return 1, nil
+				})
+				if err := vm2.Global().Set(ctx, "cb", cb); err != nil {
+					t.Fatal(err)
+				}
+				checkUnusable(t, func() { runScript(ctx, &vm2, "test.js", `cb() + 1`) })
+				checkUnusable(t, func() { vm2.Global() })
+			})
+		}
+	})
+}

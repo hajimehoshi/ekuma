@@ -56,12 +56,19 @@ func (vm *VM) realmOf(cx *engine.ExecutionContext) *Realm {
 	return pr
 }
 
+func (r *Realm) checkInit() {
+	if r == nil || r.vm == nil || r.cx == nil {
+		panic("ekuma: uninitialized Realm")
+	}
+}
+
 // in runs f with r as the current realm of its VM.
 func (r *Realm) in(f func()) {
 	r.context().Run(f)
 }
 
 func (r *Realm) context() *engine.ExecutionContext {
+	r.checkInit()
 	r.vm.initIfNeeded()
 	return r.cx
 }
@@ -73,6 +80,10 @@ func (r *Realm) Global() Value {
 
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
+	if r == nil || r.vm == nil || r.cx == nil {
+		(*VM)(nil).poisonRunningForeignAny(x)
+		panic("ekuma: uninitialized Realm")
+	}
 	if r.vm.e != nil && r.vm.e.Unusable() {
 		r.vm.poisonRunningForeignAny(x)
 	}
@@ -113,6 +124,7 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing or binding, the VM becomes unusable.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
+	r.checkInit()
 	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
 		return r.cx.ParseUTF8Script(poller, name, src)
 	})
@@ -127,6 +139,7 @@ func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, err
 }
 
 func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
+	r.checkInit()
 	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
 		return r.cx.ParseScript(poller, name, src)
 	})
@@ -161,6 +174,7 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
+	r.checkInit()
 	m := r.newModule(name)
 	em, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Module, error) {
 		return r.cx.ParseModule(poller, name, src, m)
@@ -189,6 +203,7 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 // when src is not valid JSON, or a RangeError when src exceeds the maximum string length.
 // If ctx stops parsing or its jobs, the VM becomes unusable.
 func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
+	r.checkInit()
 	m := r.newModule(name)
 	var em *engine.Module
 	_, err := r.vm.enterRun(ctx, r.cx, Undefined, nil, func() (storage.Value, error) {
@@ -208,6 +223,12 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 // It panics if an export name is invalid UTF-8 or exceeds the maximum string length,
 // or if an exported value belongs to another VM.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
+	if r == nil || r.vm == nil || r.cx == nil {
+		for _, v := range exports {
+			(*VM)(nil).poisonRunningForeign(v)
+		}
+		panic("ekuma: uninitialized Realm")
+	}
 	names := make([]string, 0, len(exports))
 	for exportName := range exports {
 		names = append(names, exportName)
@@ -241,6 +262,10 @@ func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Modul
 // NewDefaultExportSyntheticModule returns a module of r whose only export is default, with the value v.
 // It panics if v belongs to another VM.
 func (r *Realm) NewDefaultExportSyntheticModule(name string, v Value) *Module {
+	if r == nil || r.vm == nil || r.cx == nil {
+		(*VM)(nil).poisonRunningForeign(v)
+		panic("ekuma: uninitialized Realm")
+	}
 	r.vm.enterSync(v)
 	m := r.newModule(name)
 	m.m = r.cx.CreateDefaultExportSyntheticModule(v.value, m)
