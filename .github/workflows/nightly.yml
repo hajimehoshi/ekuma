@@ -141,11 +141,6 @@ jobs:
       - name: Verify ICU inventory
         run: go run internal/icutest/verifyinventory.go "$EKUMA_ICU" "$EKUMA_ICU_CLDR"
 
-      - name: Differential Intl tests against Node.js
-        env:
-          EKUMA_NODE_DIFF: "1"
-        run: go test -count=1 ./intl -run '^TestIntlDiff'
-
       - name: go test
         env:
           GOFLAGS: -tags=ekumavalidate
@@ -153,3 +148,31 @@ jobs:
           # Only the root package's tests use the suite flags.
           go test -v -shuffle=on -timeout 60m . -test262.shuffle=on -v8.shuffle=on
           go test -v -shuffle=on -timeout 60m $(go list ./... | grep -vx github.com/hajimehoshi/ekuma)
+
+  intl-diff:
+    name: Differential Intl tests against Node.js
+    # The schedule is for this repository only, not for its forks.
+    if: github.event_name != 'schedule' || github.repository == 'hajimehoshi/ekuma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Differential Intl tests against Node.js
+        env:
+          EKUMA_NODE_DIFF: "1"
+        run: go test -count=1 ./intl -run '^TestIntlDiff'
