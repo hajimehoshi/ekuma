@@ -1351,11 +1351,16 @@ func offsetLocation(t *testing.T, transitions []int64, offsets ...int32) *time.L
 
 func locationWithFooter(t *testing.T, footer string, transitions []int64, offsets ...int32) *time.Location {
 	t.Helper()
+	return locationWithVersionedFooter(t, '2', footer, transitions, offsets...)
+}
+
+func locationWithVersionedFooter(t *testing.T, version byte, footer string, transitions []int64, offsets ...int32) *time.Location {
+	t.Helper()
 	be := binary.BigEndian
 	var b []byte
-	// TZif v2 has a legacy block followed by one with 64-bit transition times.
+	// TZif v2/v3 has a legacy block followed by one with 64-bit transition times.
 	for _, n := range []int{0, len(transitions)} {
-		b = append(b, "TZif2"...)
+		b = append(b, 'T', 'Z', 'i', 'f', version)
 		b = append(b, make([]byte, 15+3*4)...)
 		b = be.AppendUint32(b, uint32(n))
 		b = be.AppendUint32(b, uint32(n+1))
@@ -1529,7 +1534,7 @@ func TestFooterTimeZoneTransitionSymmetry(t *testing.T) {
 func TestYearSpanningFooterTimeZone(t *testing.T) {
 	t.Run("negative offset EST5EDT", func(t *testing.T) {
 		var vm ekuma.VM
-		vm.SetTimeZone(locationWithFooter(t, "EST5EDT,0/0,J365/25", nil, 0))
+		vm.SetTimeZone(locationWithVersionedFooter(t, '3', "EST5EDT,0/0,J365/25", nil, 0))
 		vm.SetClock(func() time.Time { return time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC) })
 		got := run(t, &vm, `
 			const tz = Temporal.Now.zonedDateTimeISO();
@@ -1584,7 +1589,7 @@ func TestYearSpanningFooterTimeZone(t *testing.T) {
 
 	t.Run("positive offset +14/+15", func(t *testing.T) {
 		var vm ekuma.VM
-		vm.SetTimeZone(locationWithFooter(t, "<+14>-14<+15>,0/0,J365/25", nil, 0))
+		vm.SetTimeZone(locationWithVersionedFooter(t, '3', "<+14>-14<+15>,0/0,J365/25", nil, 0))
 		vm.SetClock(func() time.Time { return time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC) })
 		got := run(t, &vm, `
 			const tz = Temporal.Now.zonedDateTimeISO();
@@ -1938,11 +1943,6 @@ func TestTemporalZonedRoundNonPositiveDayLength(t *testing.T) {
 	}
 }
 
-// TestShadowRealmCancel checks that an interruption in a ShadowRealm bypasses
-// JavaScript exception handlers and makes the VM unusable.
-func TestShadowRealmCancel(t *testing.T) {
-	tests := []struct {
-		name string
 func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
 	const hour = 3600
 	tests := []struct {
@@ -1995,6 +1995,11 @@ func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
 	}
 }
 
+// TestShadowRealmCancel checks that an interruption in a ShadowRealm bypasses
+// JavaScript exception handlers and makes the VM unusable.
+func TestShadowRealmCancel(t *testing.T) {
+	tests := []struct {
+		name string
 		src  string
 	}{
 		{

@@ -364,11 +364,11 @@ func parsePOSIXTZ(s string, version byte) (*posixTZ, error) {
 	if rest[0] != ',' {
 		return nil, ErrInvalidTZif
 	}
-	startRule, rest, ok := parsePOSIXRuleDate(rest[1:])
+	startRule, rest, ok := parsePOSIXRuleDate(rest[1:], v3)
 	if !ok || rest == "" || rest[0] != ',' {
 		return nil, ErrInvalidTZif
 	}
-	endRule, rest, ok := parsePOSIXRuleDate(rest[1:])
+	endRule, rest, ok := parsePOSIXRuleDate(rest[1:], v3)
 	if !ok || rest != "" {
 		return nil, ErrInvalidTZif
 	}
@@ -451,9 +451,9 @@ func parsePOSIXOffset(s string, v3 bool) (eastSec int, rest string, ok bool) {
 	return sign * sec, rest, true
 }
 
-func parsePOSIXRuleTime(s string) (sec int, rest string, ok bool) {
+func parsePOSIXRuleTime(s string, v3 bool) (sec int, rest string, ok bool) {
 	sign := 1
-	if s != "" {
+	if v3 && s != "" {
 		switch s[0] {
 		case '+':
 			s = s[1:]
@@ -462,22 +462,28 @@ func parsePOSIXRuleTime(s string) (sec int, rest string, ok bool) {
 			s = s[1:]
 		}
 	}
-	h, rest, ok := parsePOSIXInt(s, 1, 3)
-	if !ok || h > 167 {
+	maxDigits := 2
+	maxHours := 24
+	if v3 {
+		maxDigits = 3
+		maxHours = 167
+	}
+	h, rest, ok := parsePOSIXInt(s, 1, maxDigits)
+	if !ok || h > maxHours || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 		return 0, "", false
 	}
 	total := h * 3600
 	if rest != "" && rest[0] == ':' {
 		var m int
 		m, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-		if !ok || m >= 60 {
+		if !ok || m >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 			return 0, "", false
 		}
 		total += m * 60
 		if rest != "" && rest[0] == ':' {
 			var sc int
 			sc, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-			if !ok || sc >= 60 {
+			if !ok || sc >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 				return 0, "", false
 			}
 			total += sc
@@ -486,7 +492,7 @@ func parsePOSIXRuleTime(s string) (sec int, rest string, ok bool) {
 	return sign * total, rest, true
 }
 
-func parsePOSIXRuleDate(s string) (r posixRuleDate, rest string, ok bool) {
+func parsePOSIXRuleDate(s string, v3 bool) (r posixRuleDate, rest string, ok bool) {
 	if s == "" {
 		return posixRuleDate{}, "", false
 	}
@@ -534,7 +540,7 @@ func parsePOSIXRuleDate(s string) (r posixRuleDate, rest string, ok bool) {
 	}
 
 	if rest != "" && rest[0] == '/' {
-		t, rem, ok := parsePOSIXRuleTime(rest[1:])
+		t, rem, ok := parsePOSIXRuleTime(rest[1:], v3)
 		if !ok {
 			return posixRuleDate{}, "", false
 		}
