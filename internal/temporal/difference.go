@@ -304,13 +304,25 @@ func nudgeToCalendarUnit(sign int, d InternalDuration, originEpochNs, destEpochN
 	if err != nil {
 		return nudgeResult{}, 0, err
 	}
-	inside := between(w.startEpochNs, destEpochNs, w.endEpochNs)
-	if sign == -1 {
-		inside = between(w.endEpochNs, destEpochNs, w.startEpochNs)
+	inWindow := func(w nudgeWindow) bool {
+		if sign == -1 {
+			return between(w.endEpochNs, destEpochNs, w.startEpochNs)
+		}
+		return between(w.startEpochNs, destEpochNs, w.endEpochNs)
 	}
-	if !inside {
+	if !inWindow(w) {
+		if (unit == UnitDay || unit == UnitWeek) && w.endEpochNs.Sub(w.startEpochNs).sign() != sign {
+			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
+		}
+		prevStart := w.startEpochNs
 		if w, err = computeNudgeWindow(sign, d, originEpochNs, dt, cal, tz, increment, unit, true); err != nil {
 			return nudgeResult{}, 0, err
+		}
+		if (unit == UnitDay || unit == UnitWeek) && w.startEpochNs.Sub(prevStart).sign() != sign {
+			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
+		}
+		if !inWindow(w) {
+			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
 		}
 		didExpand = true
 	}
@@ -325,7 +337,7 @@ func nudgeToCalendarUnit(sign int, d InternalDuration, originEpochNs, destEpochN
 			total = float64(w.r1)
 		}
 	} else {
-		if denominator.IsZero() {
+		if denominator.sign() != sign {
 			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
 		}
 		cmp := numerator.Add(numerator).abs().Cmp(denominator.abs())

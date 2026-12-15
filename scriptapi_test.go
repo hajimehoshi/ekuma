@@ -1943,6 +1943,58 @@ func TestTemporalZonedRoundNonPositiveDayLength(t *testing.T) {
 func TestShadowRealmCancel(t *testing.T) {
 	tests := []struct {
 		name string
+func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
+	const hour = 3600
+	tests := []struct {
+		name string
+		loc  *time.Location
+		now  time.Time
+		dur  string
+	}{
+		{
+			// 24h forward jump at t=12h (-12h -> +12h) skips 1970-01-01 completely.
+			// At t=24h (1970-01-02T12:00+12:00), -1 day (1970-01-01T12:00) disambiguates to 1970-01-02T12:00+12:00.
+			name: "zero-length skipped day",
+			loc:  offsetLocation(t, []int64{12 * hour}, -12*hour, 12*hour),
+			now:  time.Unix(24*hour, 0).UTC(),
+			dur:  `{ hours: -1 }`,
+		},
+		{
+			// At t=0, offset jumps -12h -> +13h so 1970-01-02T00:00 occurs at t=11h.
+			// At t=11h+1, offset drops back to -12h so 1970-01-01T00:00 occurs at t=12h > t=11h (inverted day).
+			name: "inverted day window",
+			loc:  offsetLocation(t, []int64{0, 11*hour + 1}, -12*hour, 13*hour, -12*hour),
+			now:  time.Unix(12*hour, 0).UTC(),
+			dur:  `{ hours: 1 }`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(tc.loc)
+			vm.SetClock(func() time.Time { return tc.now })
+			src := `(() => {
+				const rel = Temporal.Now.zonedDateTimeISO();
+				const d = Temporal.Duration.from(` + tc.dur + `);
+				const throwsRange = (fn) => {
+					try { fn(); return false; } catch (e) { return e instanceof RangeError; }
+				};
+				return [
+					throwsRange(() => d.total({ unit: "day", relativeTo: rel })),
+					throwsRange(() => d.round({ smallestUnit: "day", relativeTo: rel, roundingMode: "trunc" })),
+				].join(",");
+			})()`
+			v, err := runScript(t.Context(), &vm, "check", src)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := toString(t, &vm, v); got != "true,true" {
+				t.Errorf("got %q, want %q", got, "true,true")
+			}
+		})
+	}
+}
+
 		src  string
 	}{
 		{
