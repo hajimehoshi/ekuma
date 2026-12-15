@@ -4382,17 +4382,20 @@ func TestImportDeferActiveSyncAncestor(t *testing.T) {
 		}
 
 		pMain := l.evaluate(t, "./main.mjs")
-		if st, _ := pMain.PromiseState(); st != ekuma.PromiseRejected {
-			t.Errorf("main.mjs promise = %v, want rejected", st)
+		stMain, reasonMain := pMain.PromiseState()
+		if stMain != ekuma.PromiseRejected {
+			t.Errorf("main.mjs promise = %v, want rejected", stMain)
 		}
 		wantLogs := []string{"a", "main"}
 		if !slices.Equal(logs, wantLogs) {
 			t.Errorf("logs = %v, want %v", logs, wantLogs)
 		}
-		// a.mjs had no eager path to main.mjs and must not be poisoned by main.mjs's error.
+		// Per GatherAsynchronousTransitiveDependencies step 7, a.mjs stops at evaluating
+		// main.mjs and includes it in its evaluation list, joining main.mjs's SCC and
+		// sharing its [[EvaluationError]].
 		pA := l.evaluate(t, "./a.mjs")
-		if st, r := pA.PromiseState(); st != ekuma.PromiseFulfilled {
-			t.Errorf("a.mjs promise = %v (%v), want fulfilled", st, r)
+		if st, r := pA.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(reasonMain) {
+			t.Errorf("a.mjs promise = %v (%v), want rejected with main.mjs error %v", st, r, reasonMain)
 		}
 	})
 
@@ -4416,7 +4419,37 @@ func TestImportDeferActiveSyncAncestor(t *testing.T) {
 		if st, r := pMain.PromiseState(); st != ekuma.PromiseFulfilled {
 			t.Fatalf("main.mjs promise = %v (%v), want fulfilled", st, r)
 		}
-		wantLogs := []string{"tla-start", "tla-end", "a", "main"}
+		wantLogs := []string{"a", "tla-start", "tla-end", "main"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+
+	t.Run("CacheInvalidatedWhenLinkedBecomesEvaluating", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./main.mjs": `import defer * as d from "./d.mjs"; import "./x.mjs"; log("main");`,
+			"./x.mjs":    `import "./c.mjs"; import "./tla.mjs"; log("x");`,
+			"./c.mjs":    `import defer * as d from "./d.mjs"; log("c");`,
+			"./d.mjs":    `import "./x.mjs"; log("d");`,
+			"./tla.mjs":  `log("tla-start"); await 0; log("tla-end");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pMain := l.evaluate(t, "./main.mjs")
+		if st, r := pMain.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("main.mjs promise = %v (%v), want fulfilled", st, r)
+		}
+		// main.mjs collects tla.mjs through d -> x -> tla before x enters, so tla starts
+		// first; once x is evaluating, c's deferred import of d must stop at x instead of
+		// reusing the stale cache entry for d.
+		wantLogs := []string{"tla-start", "c", "tla-end", "x", "main"}
 		if !slices.Equal(logs, wantLogs) {
 			t.Errorf("logs = %v, want %v", logs, wantLogs)
 		}

@@ -327,7 +327,7 @@ func (e *moduleEvaluations) activeCycleRoot(cx *ExecutionContext, m, importer *M
 		work = work[:len(work)-1]
 		list := s.evalList
 		if s.status == moduleLinked {
-			list = s.evaluationList(cx, e.nestedModules, rootIndex, cache)
+			list = s.evaluationList(cx, e.nestedModules, m.evalStack, rootIndex, cache)
 		}
 		for _, d := range list {
 			cx.PollStep()
@@ -444,6 +444,11 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return storage.Undefined, true, false
 		}
 		m.status = moduleEvaluating
+		if cx.moduleEvaluations.asyncDeps != nil {
+			if _, stale := cx.moduleEvaluations.asyncDeps.entries[m]; stale {
+				cx.moduleEvaluations.asyncDeps = nil
+			}
+		}
 		m.dfsIndex = cx.moduleEvaluations.dfsIndex
 		m.dfsAncestorIndex = m.dfsIndex
 		cx.moduleEvaluations.dfsIndex++
@@ -463,7 +468,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				entries:   map[*Module][]*Module{},
 			}
 		}
-		m.evalList = m.evaluationList(cx, cx.moduleEvaluations.nestedModules, root.dfsIndex, cx.moduleEvaluations.asyncDeps)
+		m.evalList = m.evaluationList(cx, cx.moduleEvaluations.nestedModules, stack, root.dfsIndex, cx.moduleEvaluations.asyncDeps)
 		frames = append(frames, moduleEvaluationFrame{
 			m: m,
 		})
@@ -592,7 +597,7 @@ const minListedSet = 16
 // evaluationList returns the modules that the evaluation of m evaluates first: those that it
 // requests, except that a source-phase import contributes none and a deferred import
 // contributes only the asynchronous transitive dependencies of the deferred module.
-func (m *Module) evaluationList(cx *ExecutionContext, nestedModules map[*Module]bool, rootIndex int, cache *asyncDepsCache) []*Module {
+func (m *Module) evaluationList(cx *ExecutionContext, nestedModules map[*Module]bool, stack *[]*Module, rootIndex int, cache *asyncDepsCache) []*Module {
 	var list []*Module
 	// listed holds the modules of list once it is long.
 	var listed map[*Module]bool
@@ -621,7 +626,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, nestedModules map[*Module]
 		dep := m.node.Requested()[i].Module()
 		switch r.Phase {
 		case bytecode.PhaseDefer:
-			for _, d := range dep.asyncTransitiveDependencies(cx, nestedModules, rootIndex, cache) {
+			for _, d := range dep.asyncTransitiveDependencies(cx, nestedModules, stack, rootIndex, cache) {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				add(d)
@@ -644,23 +649,24 @@ func (m *Module) isSCCEvaluated() bool {
 
 // isAsyncActive reports whether an unevaluated cyclic module m should be collected directly
 // as an asynchronous dependency during GatherAsynchronousTransitiveDependencies.
-func (m *Module) isAsyncActive(nestedModules map[*Module]bool) bool {
+func (m *Module) isAsyncActive(nestedModules map[*Module]bool, stack *[]*Module) bool {
 	if m.node.Code().HasTLA {
 		return true
 	}
-	// A non-TLA module entered during a reentrant evaluation may be waiting on an
-	// active synchronous outer evaluation. Follow its requested modules instead of
-	// collecting it directly so reentry cannot form a wait cycle, while still
-	// collecting any transitive TLA or pre-existing async dependency.
-	if nestedModules[m] {
+	// A non-TLA module entered during a reentrant evaluation on another stack may be
+	// waiting on an active synchronous outer evaluation. Follow its requested modules
+	// instead of collecting it directly so reentry cannot form a wait cycle, while
+	// still collecting same-stack synchronous ancestors and any transitive TLA or
+	// pre-existing async dependency.
+	if nestedModules[m] && (stack == nil || m.evalStack != stack) {
 		return false
 	}
-	return m.status == moduleEvaluatingAsync || m.status == moduleEvaluated || m.asyncOrder > 0
+	return m.status == moduleEvaluating || m.status == moduleEvaluatingAsync || m.status == moduleEvaluated || m.asyncOrder > 0
 }
 
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
-func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedModules map[*Module]bool, rootIndex int, cache *asyncDepsCache) []*Module {
+func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedModules map[*Module]bool, stack *[]*Module, rootIndex int, cache *asyncDepsCache) []*Module {
 	if !m.isCyclic() {
 		return nil
 	}
@@ -672,7 +678,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedModules
 		}
 		return nil
 	}
-	if m.isAsyncActive(nestedModules) {
+	if m.isAsyncActive(nestedModules, stack) {
 		return []*Module{m}
 	}
 	if cache != nil && cache.rootIndex == rootIndex {
@@ -756,7 +762,10 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedModules
 				}
 				continue
 			}
-			if dep.isAsyncActive(nestedModules) {
+			if dep.isAsyncActive(nestedModules, stack) {
+				if dep.status == moduleEvaluating {
+					top.noCache = true
+				}
 				appendUnique(top, dep)
 				continue
 			}
