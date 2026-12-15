@@ -4863,7 +4863,11 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			assertRangeError("spread properties", () => ({...bytes}));
 			assertRangeError("assign", () => Object.assign({}, bytes));
 			assertRangeError("ownKeys trap length", () => Reflect.ownKeys(new Proxy({}, {
-				ownKeys() { return {length: 141}; }
+				ownKeys() {
+					return new Proxy({length: 141}, {
+						get(t, k) { return k === "length" ? 141 : "k" + String(k); },
+					});
+				}
 			})));
 			Object.preventExtensions(bytes);
 			assertRangeError("isFrozen", () => Object.isFrozen(bytes));
@@ -5279,4 +5283,96 @@ func TestCreateListFromArrayLikeIndexZeroBeforeLimit(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
+}
+
+func TestProxyOwnKeysElementZeroBeforeSliceLimit(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("GetterAndTypeErrorBeforeLimit", func(t *testing.T) {
+		var vm ekuma.VM
+		_, err := runScript(ctx, &vm, "proxy_ownkeys_order.js", `
+			"use strict";
+
+			function assertThrows(name, errCtor, fn) {
+				let caught = null;
+				try {
+					fn();
+				} catch (e) {
+					caught = e;
+				}
+				if (!(caught instanceof errCtor)) {
+					throw new Error(name + ": expected " + errCtor.name + ", got " + caught);
+				}
+			}
+
+			for (const len of [2 ** 27, 2 ** 32]) {
+				const pGetter = new Proxy({}, {
+					ownKeys() {
+						return {
+							length: len,
+							get 0() { throw new URIError("trap0"); },
+						};
+					},
+				});
+				assertThrows("getter len=" + len + " Reflect.ownKeys", URIError, () => Reflect.ownKeys(pGetter));
+				assertThrows("getter len=" + len + " Object.keys", URIError, () => Object.keys(pGetter));
+
+				const pNum = new Proxy({}, {
+					ownKeys() {
+						return { length: len, 0: 123 };
+					},
+				});
+				assertThrows("number len=" + len, TypeError, () => Reflect.ownKeys(pNum));
+
+				const pEmpty = new Proxy({}, {
+					ownKeys() {
+						return { length: len };
+					},
+				});
+				assertThrows("empty len=" + len, TypeError, () => Reflect.ownKeys(pEmpty));
+			}
+		`)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("SmallSliceLimitReadsPrecedingIndices", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(3)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		v, err := runScript(ctx, &vm, "proxy_ownkeys_small_limit.js", `
+			"use strict";
+			const seen = [];
+			const p = new Proxy({}, {
+				ownKeys() {
+					return {
+						length: 5,
+						get 0() { seen.push(0); return "a"; },
+						get 1() { seen.push(1); return "b"; },
+						get 2() { seen.push(2); return "c"; },
+						get 3() { seen.push(3); return "d"; },
+						get 4() { seen.push(4); return "e"; },
+					};
+				},
+			});
+			let caught = null;
+			try {
+				Reflect.ownKeys(p);
+			} catch (e) {
+				caught = e;
+			}
+			if (!(caught instanceof RangeError)) {
+				throw new Error("expected RangeError, got " + caught);
+			}
+			seen.join(",");
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := v.String(), "0,1,2,3"; got != want {
+			t.Errorf("seen indices = %q, want %q", got, want)
+		}
+	})
 }

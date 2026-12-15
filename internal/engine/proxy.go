@@ -4,6 +4,9 @@
 package engine
 
 import (
+	"math"
+	"strconv"
+
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -506,13 +509,15 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := cx.LengthOfArrayLike(v.RawObject())
-	if n > storage.MaxValueSliceLen() {
-		cx.ThrowRangeError("invalid array length")
-	}
-	keys := make([]storage.PropKey, 0, InitialArrayLikeCap(n))
+	keys := make([]storage.PropKey, 0, InitialArrayLikeCap(min(n, storage.MaxValueSliceLen())))
 	for i := range n {
 		cx.PollStep()
-		k := storage.IndexKey(uint32(i))
+		var k storage.PropKey
+		if i < math.MaxUint32 {
+			k = storage.IndexKey(uint32(i))
+		} else {
+			k = cx.KeyOfString(wtf8.FromValidUTF8(cx, strconv.FormatInt(i, 10)))
+		}
 		e := cx.getProp(v.RawObject(), k, v)
 		if !e.IsString() && !e.IsSymbol() {
 			cx.ThrowTypeError(cx.DisplayString(e) + " is not a valid property name")

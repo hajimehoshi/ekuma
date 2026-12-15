@@ -473,6 +473,11 @@ test/mjsunit/es6/iterator-prototype.js
 # trap.
 test/mjsunit/es6/proxies-for.js
 
+# CreateListFromArrayLike reads elements in ascending index order and throws
+# TypeError on non-String/Symbol values. V8 throws RangeError upfront for
+# length 2**33 before reading index 3 (undefined).
+test/mjsunit/es6/proxies-ownkeys.js
+
 # HasBinding and GetBindingValue each check the with object's property. V8
 # expects a single has trap before get.
 test/mjsunit/es6/proxies-with-unscopables.js
