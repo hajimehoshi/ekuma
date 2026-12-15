@@ -114,7 +114,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 		}
 		var p storage.Value
 		if phase == bytecode.PhaseDefer {
-			deps := m.asyncTransitiveDependencies(cx, nil, nil, 0, nil)
+			deps := m.asyncTransitiveDependencies(cx, nil, 0, nil)
 			if len(deps) == 0 {
 				var ns *storage.Object
 				if !cx.protect(func() {

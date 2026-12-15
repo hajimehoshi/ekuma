@@ -744,6 +744,64 @@ func TestModuleModelDeterministic(t *testing.T) {
 				loaderReenterOn: -1,
 			},
 		},
+		{
+			name: "ReentrantDeferSharedDeferredImporter",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+							{
+								to:    1,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    3,
+								phase: edgeDeferNoRead,
+							},
+						},
+					},
+					{
+						behavior:     modReentrantEval,
+						reenterIndex: 3,
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    4,
+								phase: edgeEager,
+							},
+							{
+								to:    1,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    0,
+								phase: edgeEager,
+							},
+						},
+					},
+				},
+				entry:           0,
+				gateOrder:       []int{0, 1, 2, 3, 4},
+				loaderReenterOn: -1,
+			},
+		},
 	}
 
 	for _, tc := range curated {
@@ -882,6 +940,7 @@ func FuzzModuleModel(f *testing.F) {
 	f.Add([]byte{2, 2, 0, 2, 1, 2, 2, 3, 4, 1, 1, 0, 0, 0, 1, 2, 5, 0})
 	f.Add([]byte("1A02002010000200000020000100001"))
 	f.Add([]byte("22028090C000020000A01"))
+	f.Add([]byte("200290800020110Y000020010Y01"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g := decodeModelGraph(data)
 		runModelGraph(t, g)
