@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "A region override takes the calendars, week data and hour cycles of its region; without data of its own, it takes the calendars and week data of the world when the world contains it, and those of the region of the locale otherwise"
+description: "A region override takes the calendars, week data and hour cycles of its region; without data of its own, it takes those of the world when the world contains it, and those of the region of the locale otherwise"
 ---*/
 
 function assertArray(actual, expected, message) {
@@ -22,16 +22,15 @@ assertArray(uganda.weekend, [7]);
 const antarctica = new Intl.Locale("en-US-u-rg-aqzzzz");
 assert.sameValue(antarctica.getWeekInfo().firstDay, 1);
 assertArray(antarctica.getWeekInfo().weekend, [6, 7]);
-assertArray(antarctica.getHourCycles(), ["h12"]);
+assertArray(antarctica.getHourCycles(), ["h23"]);
 
-// The world contains Outlying Oceania, a macroregion without data of its own. Hour cycles come
-// from the region of the locale.
+// The world contains Outlying Oceania, a macroregion without data of its own.
 const qoSuffix = "-u-rg-qozzzz";
 assertArray(new Intl.Locale("th-TH" + qoSuffix).getCalendars(), ["gregory"]);
 const qoWeek = new Intl.Locale("ar-SA" + qoSuffix).getWeekInfo();
 assert.sameValue(qoWeek.firstDay, 1);
 assertArray(qoWeek.weekend, [6, 7]);
-assertArray(new Intl.Locale("en-US" + qoSuffix).getHourCycles(), ["h12"]);
+assertArray(new Intl.Locale("en-US" + qoSuffix).getHourCycles(), ["h23"]);
 
 // The world contains neither the unknown region, a private use code nor an unassigned code.
 for (const rg of ["zz", "aa", "ab", "999"]) {

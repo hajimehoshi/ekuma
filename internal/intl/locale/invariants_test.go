@@ -157,6 +157,68 @@ func TestLocaleKeywordEditingPreservesOtherExtensions(t *testing.T) {
 	}
 }
 
+func TestLocaleHourCyclesRGOverride(t *testing.T) {
+	cases := []struct {
+		raw        string
+		wantCycles []string
+		wantRegion string
+	}{
+		{
+			raw:        "en-US-u-rg-aqzzzz",
+			wantCycles: []string{"h23"},
+			wantRegion: "AQ",
+		},
+		{
+			raw:        "ar-EG-u-rg-aqzzzz",
+			wantCycles: []string{"h23"},
+			wantRegion: "AQ",
+		},
+		{
+			raw:        "en-001",
+			wantCycles: []string{"h12"},
+			wantRegion: "001",
+		},
+		{
+			raw:        "en-GB-u-rg-001zzzz",
+			wantCycles: []string{"h12"},
+			wantRegion: "001",
+		},
+		{
+			raw:        "en-US-u-rg-gbzzzz",
+			wantCycles: []string{"h23"},
+			wantRegion: "GB",
+		},
+		{
+			raw:        "en-GB-u-rg-uszzzz",
+			wantCycles: []string{"h12"},
+			wantRegion: "US",
+		},
+		{
+			raw:        "en-US-u-rg-xzzzzz",
+			wantCycles: []string{"h12"},
+			wantRegion: "US",
+		},
+		{
+			raw:        "en-US-u-rg-zzzzzz",
+			wantCycles: []string{"h12"},
+			wantRegion: "US",
+		},
+	}
+	for _, tc := range cases {
+		tag, ok := locale.Parse(nil, tc.raw)
+		if !ok {
+			t.Fatalf("Parse(%q) failed", tc.raw)
+		}
+		tag = tag.Canonicalize(nil)
+		if got := locale.HourCyclesOf(tag); !slices.Equal(got, tc.wantCycles) {
+			t.Errorf("HourCyclesOf(%q) = %v, want %v", tc.raw, got, tc.wantCycles)
+		}
+		if got := tag.EffectiveRegion(); got != tc.wantRegion {
+			t.Errorf("EffectiveRegion(%q) = %q, want %q", tc.raw, got, tc.wantRegion)
+		}
+	}
+}
+
 func FuzzLocaleCanonicalize(f *testing.F) {
 	seeds := []string{
 		"en-US",

@@ -92,7 +92,7 @@ func (t Tag) regionPreference() (region, override string) {
 // canonical form: the region override of [Tag.regionPreference] if any, or else the region.
 func (t Tag) EffectiveRegion() string {
 	region, override := t.regionPreference()
-	if override != "" {
+	if override != "" && worldContains(override) {
 		return override
 	}
 	return region
@@ -252,6 +252,9 @@ func HourCyclesOf(t Tag) []string {
 	var ok bool
 	if override != "" {
 		h, ok = preferredHours(t.Language, override)
+		if !ok && worldContains(override) {
+			h, ok = cldr.PreferredHours.Lookup("001")
+		}
 	}
 	if !ok {
 		h, ok = preferredHours(t.Language, region)

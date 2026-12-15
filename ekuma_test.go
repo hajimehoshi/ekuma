@@ -5376,3 +5376,29 @@ func TestProxyOwnKeysElementZeroBeforeSliceLimit(t *testing.T) {
 		}
 	})
 }
+
+func TestIntlLocaleGetHourCyclesRGOverride(t *testing.T) {
+	var vm ekuma.VM
+	_, err := runScript(t.Context(), &vm, "intl_locale_hour_cycles.js", `
+		"use strict";
+		const cases = [
+			["en-US-u-rg-aqzzzz", "h23"],
+			["ar-EG-u-rg-aqzzzz", "h23"],
+			["en-001", "h12"],
+			["en-GB-u-rg-001zzzz", "h12"],
+			["en-US-u-rg-gbzzzz", "h23"],
+			["en-GB-u-rg-uszzzz", "h12"],
+			["en-US-u-rg-xzzzzz", "h12"],
+			["en-US-u-rg-zzzzzz", "h12"],
+		];
+		for (const [tag, want] of cases) {
+			const got = new Intl.Locale(tag).getHourCycles().join(",");
+			if (got !== want) {
+				throw new Error(tag + ": got " + got + ", want " + want);
+			}
+		}
+	`)
+	if err != nil {
+		t.Error(err)
+	}
+}
