@@ -1587,6 +1587,7 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 var unpolledLoopAllowlist = map[string]string{
 	// ekuma
 	"ekuma.Realm.NewSyntheticModule":        "context-free public Go API for host module setup",
+	"ekuma.VM.NewSyntheticModule":           "context-free public Go API for host module setup",
 	"ekuma.Value.enter":                     "pre-execution host Go API receiver and operand validation before vm.run",
 	"ekuma.VM.objectOfUnpolled":             "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
 	"ekuma.VM.poisonRunningForeignAnyRec":   "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",

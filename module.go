@@ -209,12 +209,20 @@ func (vm *VM) ParseJSONModule(ctx context.Context, name, src string) (*Module, e
 
 // NewSyntheticModule is [Realm.NewSyntheticModule] of the initial realm.
 func (vm *VM) NewSyntheticModule(name string, exports map[string]Value) *Module {
+	if vm.e != nil && vm.e.Unusable() {
+		for _, v := range exports {
+			vm.poisonRunningForeign(v)
+		}
+	}
 	vm.initIfNeeded()
 	return vm.initialRealm.NewSyntheticModule(name, exports)
 }
 
 // NewDefaultExportSyntheticModule is [Realm.NewDefaultExportSyntheticModule] of the initial realm.
 func (vm *VM) NewDefaultExportSyntheticModule(name string, v Value) *Module {
+	if vm.e != nil && vm.e.Unusable() {
+		vm.poisonRunningForeign(v)
+	}
 	vm.initIfNeeded()
 	return vm.initialRealm.NewDefaultExportSyntheticModule(name, v)
 }

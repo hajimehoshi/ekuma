@@ -597,19 +597,47 @@ func TestEntryMatrixDirectForeignOperand(t *testing.T) {
 	})
 
 	t.Run("RunningOperandPassedToIdleUnusableOtherVM", func(t *testing.T) {
-		f := newEntryMatrixFixture(t)
-		var other ekuma.VM
-		poisonVM(t, &other)
+		for _, tc := range []struct {
+			name string
+			call func(other *ekuma.VM, v ekuma.Value)
+		}{
+			{
+				name: "VM.ValueOf",
+				call: func(other *ekuma.VM, v ekuma.Value) {
+					other.ValueOf(v)
+				},
+			},
+			{
+				name: "VM.NewSyntheticModule",
+				call: func(other *ekuma.VM, v ekuma.Value) {
+					other.NewSyntheticModule("m", map[string]ekuma.Value{
+						"x": v,
+					})
+				},
+			},
+			{
+				name: "VM.NewDefaultExportSyntheticModule",
+				call: func(other *ekuma.VM, v ekuma.Value) {
+					other.NewDefaultExportSyntheticModule("m", v)
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				poisonVM(t, &other)
 
-		outer := f.vm.FuncOf("outer", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-			checkUnusable(t, func() { other.ValueOf(f.obj) })
-			return 42, nil
-		})
-		if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
-			t.Fatalf("Set outer: %v", err)
+				outer := f.vm.FuncOf("outer", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					checkUnusable(t, func() { tc.call(&other, f.obj) })
+					return 42, nil
+				})
+				if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { f.vm.Global() })
+			})
 		}
-		checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
-		checkUnusable(t, func() { f.vm.Global() })
 	})
 }
 
