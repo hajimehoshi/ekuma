@@ -391,21 +391,3 @@ func (v Value) Accessor() *accessorPair {
 
 func (a *accessorPair) Getter() *Object { return a.getter }
 func (a *accessorPair) Setter() *Object { return a.setter }
-
-// AddGetter makes f the getter of a, and reports false when a has a getter.
-func (a *accessorPair) AddGetter(f *Object) bool {
-	if a.getter != nil {
-		return false
-	}
-	a.getter = f
-	return true
-}
-
-// AddSetter makes f the setter of a, and reports false when a has a setter.
-func (a *accessorPair) AddSetter(f *Object) bool {
-	if a.setter != nil {
-		return false
-	}
-	a.setter = f
-	return true
-}

@@ -1833,10 +1833,11 @@ var opcodes = [...]struct {
 		operands: operands{
 			A:     operandReg,
 			B:     operandReg,
-			C:     operandReg,
+			C:     operandOptReg,
 			Extra: true,
 			XA:    operandElem,
-			Reads: regABC,
+			XB:    operandOptReg,
+			Reads: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 1}, {At: FieldC, Len: 1}, {At: FieldXB, Len: 1}},
 		},
 		flow: flowNext,
 	},

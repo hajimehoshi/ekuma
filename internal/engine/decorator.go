@@ -262,7 +262,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if !e.static {
-			fields = e.appendElements(fields)
+			fields = e.appendElements(cx, fields)
 		}
 	}
 	if fields != nil {
@@ -271,18 +271,17 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 
 	// Step 33: InitializePrivateMethods(F, staticPrivateMethods) runs on the original
 	// constructor F before class decorators can inspect or replace it.
-	fVal := storage.RawObjectValue(f)
+	var staticPrivate []storage.ClassElement
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
-		if !e.static {
-			continue
+		if e.static {
+			staticPrivate = e.appendPrivateElements(cx, staticPrivate)
 		}
-		for j, c := range e.appendElements(nil) {
-			cx.PollAt(int64(j))
-			if c.Kind != bytecode.ElemField {
-				cx.defineClassElement(fVal, &c)
-			}
-		}
+	}
+	fVal := storage.RawObjectValue(f)
+	for i := range staticPrivate {
+		cx.PollAt(int64(i))
+		cx.defineClassElement(fVal, &staticPrivate[i])
 	}
 
 	newF := cx.applyDecoratorsToClassDefinition(st, fVal)
@@ -290,31 +289,35 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	return newF
 }
 
+// appendPrivateElements appends the private methods and accessors that the element e adds to
+// elems, combining private getter/setter halves at the first position.
+func (e *elementDef) appendPrivateElements(cx *ExecutionContext, elems []storage.ClassElement) []storage.ClassElement {
+	if e.key.IsUndefined() || e.key.RawObject().Class() != storage.ClassPrivateName {
+		return elems
+	}
+	switch e.kind {
+	case bytecode.ElemMethod:
+		elems = append(elems, storage.ClassElement{
+			Kind: bytecode.ElemMethod,
+			Key:  e.key,
+			Val:  e.value,
+		})
+	case bytecode.ElemGetter:
+		elems = cx.appendPrivateAccessor(elems, e.key, e.value, nil)
+	case bytecode.ElemSetter:
+		elems = cx.appendPrivateAccessor(elems, e.key, nil, e.value)
+	case bytecode.ElemAccessor:
+		elems = cx.appendPrivateAccessor(elems, e.key, e.getter, e.setter)
+	}
+	return elems
+}
+
 // appendElements appends the elements that the element e adds to an object to elems: the
 // private methods and accessors and the fields, including the backing storage of an auto-accessor.
-func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.ClassElement {
-	private := !e.key.IsUndefined() && e.key.RawObject().Class() == storage.ClassPrivateName
+func (e *elementDef) appendElements(cx *ExecutionContext, elems []storage.ClassElement) []storage.ClassElement {
+	elems = e.appendPrivateElements(cx, elems)
 	switch e.kind {
-	case bytecode.ElemMethod, bytecode.ElemGetter, bytecode.ElemSetter:
-		if private {
-			elems = append(elems, storage.ClassElement{
-				Kind: e.kind,
-				Key:  e.key,
-				Val:  e.value,
-			})
-		}
 	case bytecode.ElemAccessor:
-		if private {
-			elems = append(elems, storage.ClassElement{
-				Kind: bytecode.ElemGetter,
-				Key:  e.key,
-				Val:  e.getter,
-			}, storage.ClassElement{
-				Kind: bytecode.ElemSetter,
-				Key:  e.key,
-				Val:  e.setter,
-			})
-		}
 		elems = append(elems, storage.ClassElement{
 			Kind: bytecode.ElemField,
 			Key:  storage.RawObjectValue(e.storage),
@@ -464,7 +467,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 		}
 		switch e.kind {
 		case bytecode.ElemField, bytecode.ElemAccessor:
-			for j, c := range e.appendElements(nil) {
+			for j, c := range e.appendElements(cx, nil) {
 				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {
 					cx.defineClassElement(f, &c)

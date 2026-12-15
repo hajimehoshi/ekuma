@@ -9,6 +9,9 @@ type ClassElement struct {
 	Key  Value
 	Val  *Object
 
+	// Setter is the setter function of a private accessor element, or nil when absent.
+	Setter *Object
+
 	// Init is the initial value of a field without an initializer function.
 	Init Value
 

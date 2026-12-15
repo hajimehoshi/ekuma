@@ -11,7 +11,6 @@ ExecutionContext.HasOwnProperty shape.lookup:read
 ExecutionContext.QueryOwnProperty shape.lookup:read
 ExecutionContext.checkGlobalDecl shape.lookup:read
 ExecutionContext.declareGlobalAnnexB shape.lookup:read
-ExecutionContext.defineClassElement Value.accessor:read shape.lookup:read
 ExecutionContext.defineFieldK shape.lookup:read
 ExecutionContext.defineMappedArgument shape.lookup:read
 ExecutionContext.definePrivate shape.lookup:read

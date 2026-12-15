@@ -184,6 +184,16 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		return
 	}
 
+	// Static private methods and accessors are installed after all members are evaluated,
+	// combining getter/setter pairs at the first position.
+	type staticPrivate struct {
+		key            int32
+		getter, setter int32
+		elem           int32
+	}
+	var staticPrivates []staticPrivate
+	var staticPrivateAccessors map[string]int
+
 	// The static fields and blocks run after everything else is defined.
 	type static struct {
 		key, value int32
@@ -221,22 +231,70 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				f.free(elemMark)
 				break
 			}
-			k := f.propertyKey(m.Key, false)
-			v := f.newReg()
-			fname := wtf8.String("#" + m.Key.(*ast.PrivateName).Name)
+			pname := m.Key.(*ast.PrivateName).Name
+			fname := wtf8.String("#" + pname)
 			switch m.Kind {
 			case ast.MemberGetter:
 				fname = "get " + fname
 			case ast.MemberSetter:
 				fname = "set " + fname
 			}
+			if m.Static {
+				if m.Kind == ast.MemberGetter || m.Kind == ast.MemberSetter {
+					if idx, ok := staticPrivateAccessors[pname]; ok {
+						v := f.newReg()
+						f.closure(m.Value, v, fname)
+						f.emit(bytecode.OpSetHome, v, obj, 0)
+						if m.Kind == ast.MemberGetter {
+							staticPrivates[idx].getter = v
+						} else {
+							staticPrivates[idx].setter = v
+						}
+						f.assertTop(elemMark+1, "after static private accessor half")
+						break
+					}
+					k := f.propertyKey(m.Key, false)
+					v := f.newReg()
+					f.closure(m.Value, v, fname)
+					f.emit(bytecode.OpSetHome, v, obj, 0)
+					g, s := int32(-1), int32(-1)
+					if m.Kind == ast.MemberGetter {
+						g = v
+					} else {
+						s = v
+					}
+					if staticPrivateAccessors == nil {
+						staticPrivateAccessors = map[string]int{}
+					}
+					staticPrivateAccessors[pname] = len(staticPrivates)
+					staticPrivates = append(staticPrivates, staticPrivate{
+						key:    k,
+						getter: g,
+						setter: s,
+						elem:   bytecode.ElemAccessor,
+					})
+					f.assertTop(elemMark+2, "after static private accessor")
+					break
+				}
+				k := f.propertyKey(m.Key, false)
+				v := f.newReg()
+				f.closure(m.Value, v, fname)
+				f.emit(bytecode.OpSetHome, v, obj, 0)
+				staticPrivates = append(staticPrivates, staticPrivate{
+					key:    k,
+					getter: v,
+					setter: -1,
+					elem:   bytecode.ElemMethod,
+				})
+				f.assertTop(elemMark+2, "after static private method")
+				break
+			}
+			k := f.propertyKey(m.Key, false)
+			v := f.newReg()
 			f.closure(m.Value, v, fname)
 			f.emit(bytecode.OpSetHome, v, obj, 0)
-			if m.Static {
-				elem |= bytecode.ElemStatic
-			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
-			f.emit(bytecode.OpExtra, elem, 0, 0)
+			f.emit(bytecode.OpExtra, elem, -1, 0)
 			f.assertTop(elemMark+2, "before freeing private class method")
 			f.free(elemMark)
 		case ast.MemberField:
@@ -259,7 +317,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				break
 			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
-			f.emit(bytecode.OpExtra, elem, 0, 0)
+			f.emit(bytecode.OpExtra, elem, -1, 0)
 			f.free(elemMark)
 		case ast.MemberAccessor:
 			k := f.propertyKey(m.Key, m.Computed)
@@ -273,14 +331,17 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				fieldElem |= bytecode.ElemValue
 			}
 			if private {
-				elem := int32(0)
 				if m.Static {
-					elem = bytecode.ElemStatic
+					staticPrivates = append(staticPrivates, staticPrivate{
+						key:    k,
+						getter: acc + 1,
+						setter: acc + 2,
+						elem:   bytecode.ElemAccessor,
+					})
+				} else {
+					f.emit(bytecode.OpAddField, ctor, k, acc+1)
+					f.emit(bytecode.OpExtra, bytecode.ElemAccessor, acc+2, 0)
 				}
-				f.emit(bytecode.OpAddField, ctor, k, acc+1)
-				f.emit(bytecode.OpExtra, bytecode.ElemGetter|elem, 0, 0)
-				f.emit(bytecode.OpAddField, ctor, k, acc+2)
-				f.emit(bytecode.OpExtra, bytecode.ElemSetter|elem, 0, 0)
 			} else {
 				f.emit(bytecode.OpDefineAccessor, obj, k, acc+1)
 				f.emit(bytecode.OpExtra, 0, 0, 0)
@@ -298,7 +359,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				break
 			}
 			f.emit(bytecode.OpAddField, ctor, acc, v)
-			f.emit(bytecode.OpExtra, fieldElem, 0, 0)
+			f.emit(bytecode.OpExtra, fieldElem, -1, 0)
 			f.free(elemMark)
 		case ast.MemberStaticBlock:
 			v := f.newReg()
@@ -310,9 +371,17 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			})
 			f.assertTop(elemMark+1, "after class static block")
 		}
-		if !m.Static || (m.Kind != ast.MemberField && m.Kind != ast.MemberAccessor && m.Kind != ast.MemberStaticBlock) {
+		if !m.Static || (!private && m.Kind != ast.MemberField && m.Kind != ast.MemberAccessor && m.Kind != ast.MemberStaticBlock) {
 			f.assertTop(elemMark, "after class element")
 		}
+	}
+
+	for _, sp := range staticPrivates {
+		f.c.step()
+		sm := f.top
+		f.emit(bytecode.OpAddField, ctor, sp.key, sp.getter)
+		f.emit(bytecode.OpExtra, sp.elem|bytecode.ElemStatic, sp.setter, 0)
+		f.assertTop(sm, "after class static private method init")
 	}
 
 	if inner != nil {
@@ -333,7 +402,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			continue
 		}
 		f.emit(bytecode.OpAddField, ctor, s.key, s.value)
-		f.emit(bytecode.OpExtra, s.elem|bytecode.ElemStatic, 0, 0)
+		f.emit(bytecode.OpExtra, s.elem|bytecode.ElemStatic, -1, 0)
 		f.assertTop(sm, "after class static field init")
 	}
 

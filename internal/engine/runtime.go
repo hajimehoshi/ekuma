@@ -823,22 +823,99 @@ func (cx *ExecutionContext) step(x storage.Value, d int64) storage.Value {
 	return cx.addBigInts(x, storage.BigIntFromInt64(d))
 }
 
+// appendPrivateAccessor merges a private getter/setter half into an existing [bytecode.ElemAccessor]
+// entry with the same private name at its first position, or appends a new entry.
+func (cx *ExecutionContext) appendPrivateAccessor(elems []storage.ClassElement, key storage.Value, getter, setter *storage.Object) []storage.ClassElement {
+	pk := key.RawObject()
+	for i := range elems {
+		cx.PollAt(int64(i))
+		if elems[i].Kind == bytecode.ElemAccessor && elems[i].Key.RawObject() == pk {
+			if getter != nil {
+				elems[i].Val = getter
+			}
+			if setter != nil {
+				elems[i].Setter = setter
+			}
+			return elems
+		}
+	}
+	return append(elems, storage.ClassElement{
+		Kind:   bytecode.ElemAccessor,
+		Key:    key,
+		Val:    getter,
+		Setter: setter,
+	})
+}
+
+// addClassElementOp performs the [bytecode.OpAddField] instruction i with its [bytecode.OpExtra] x.
+func (cx *ExecutionContext) addClassElementOp(regs []storage.Value, i, x *bytecode.Instr) {
+	var v, v2 storage.Value
+	if i.C >= 0 {
+		v = regs[i.C]
+	}
+	if x.B >= 0 {
+		v2 = regs[x.B]
+	}
+	cx.addClassElement(regs[i.A].RawObject(), regs[i.B], v, v2, int(x.A))
+}
+
 // addClassElement registers an instance element of the class ctor, or defines a static element at once.
 // For a field, v is the function that computes the initial value, or with [bytecode.ElemValue]
-// in kind, the initial value itself.
-func (cx *ExecutionContext) addClassElement(ctor *storage.Object, key storage.Value, v storage.Value, kind int) {
-	e := storage.ClassElement{
-		Kind: kind &^ (bytecode.ElemStatic | bytecode.ElemValue),
-		Key:  key,
-	}
-	if kind&bytecode.ElemValue != 0 {
-		e.Init = v
-	} else {
-		e.Val = v.RawObject()
+// in kind, the initial value itself. For an accessor, v is the getter and v2 is the setter (either
+// may be undefined).
+func (cx *ExecutionContext) addClassElement(ctor *storage.Object, key, v, v2 storage.Value, kind int) {
+	base := kind &^ (bytecode.ElemStatic | bytecode.ElemValue)
+	var e storage.ClassElement
+	switch base {
+	case bytecode.ElemGetter:
+		e = storage.ClassElement{
+			Kind: bytecode.ElemAccessor,
+			Key:  key,
+			Val:  v.RawObject(),
+		}
+	case bytecode.ElemSetter:
+		e = storage.ClassElement{
+			Kind:   bytecode.ElemAccessor,
+			Key:    key,
+			Setter: v.RawObject(),
+		}
+	case bytecode.ElemAccessor:
+		e = storage.ClassElement{
+			Kind:   bytecode.ElemAccessor,
+			Key:    key,
+			Val:    v.RawObject(),
+			Setter: v2.RawObject(),
+		}
+	default:
+		e = storage.ClassElement{
+			Kind: base,
+			Key:  key,
+		}
+		if kind&bytecode.ElemValue != 0 {
+			e.Init = v
+		} else {
+			e.Val = v.RawObject()
+		}
 	}
 	if kind&bytecode.ElemStatic != 0 {
 		cx.defineClassElement(storage.RawObjectValue(ctor), &e)
 		return
+	}
+	if e.Kind == bytecode.ElemAccessor {
+		pk := e.Key.RawObject()
+		fields := ctor.OwnFunction().Fields()
+		for i := range fields {
+			cx.PollAt(int64(i))
+			if fields[i].Kind == bytecode.ElemAccessor && fields[i].Key.RawObject() == pk {
+				if e.Val != nil {
+					fields[i].Val = e.Val
+				}
+				if e.Setter != nil {
+					fields[i].Setter = e.Setter
+				}
+				return
+			}
+		}
 	}
 	ctor.OwnFunction().AddField(e)
 }
@@ -889,24 +966,8 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 		}
 	case bytecode.ElemMethod:
 		cx.definePrivate(this, e.Key.RawObject(), storage.RawObjectValue(e.Val))
-	case bytecode.ElemGetter, bytecode.ElemSetter:
-		if this.IsObject() {
-			o := cx.privateStorage(this.RawObject())
-			if p, ok := o.Shape().Lookup(e.Key.RawObject()); ok && p.Flags()&storage.FlagAccessor != 0 {
-				a := o.SlotValue(p).Accessor()
-				if e.Kind == bytecode.ElemGetter && a.AddGetter(e.Val) {
-					return
-				}
-				if e.Kind == bytecode.ElemSetter && a.AddSetter(e.Val) {
-					return
-				}
-			}
-		}
-		if e.Kind == bytecode.ElemGetter {
-			cx.definePrivate(this, e.Key.RawObject(), storage.NewAccessor(e.Val, nil))
-		} else {
-			cx.definePrivate(this, e.Key.RawObject(), storage.NewAccessor(nil, e.Val))
-		}
+	case bytecode.ElemAccessor:
+		cx.definePrivate(this, e.Key.RawObject(), storage.NewAccessor(e.Val, e.Setter))
 	}
 }
 

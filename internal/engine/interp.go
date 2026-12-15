@@ -1922,9 +1922,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpAddField:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
-			kind := int(fp.Code()[pc].A)
 			pc++
-			ag.active.addClassElement(regs[i.A].RawObject(), regs[i.B], regs[i.C], kind)
+			ag.active.addClassElementOp(slices.Clip(regs), i, &fp.Code()[pc-1])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpCheckThisUninit:
 			if regs[i.A].RawObject() != tdzObject {

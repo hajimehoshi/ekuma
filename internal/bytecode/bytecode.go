@@ -316,7 +316,7 @@ const (
 	OpClass          // a = the prototype of the function b, which becomes a class constructor with the parent c, or with no extends clause when c is -1
 	OpPrivateName    // a = a new private name described by Keys[b]; the flag c says whether it names a method
 	OpInitFields     // define the instance elements of the class a on the instance b
-	OpAddField       // add the class element with the key b and the value, initializer or initial value in c to the class a; x.a is an Elem kind
+	OpAddField       // add the class element with the key b and the value, initializer, initial value or getter in c (and setter in x.b for ElemAccessor) to the class a; x.a is an Elem kind
 	OpAutoAccessor   // a, a+1, a+2 = the backing private name, the getter and the setter of an auto-accessor with the key b
 
 	// The steps of evaluating a class with decorators, which share the state of the evaluation.
@@ -440,8 +440,8 @@ const (
 	NamePrefixSet  // "set "
 )
 
-// The kinds of class element that [OpAddField] adds. [ElemStatic] may be combined with any of the
-// others, and [ElemValue] with [ElemField].
+// The kinds of class element that [OpAddField] and [OpDecorateElement] add. [ElemStatic] may be
+// combined with any of the others, and [ElemValue] with [ElemField].
 const (
 	ElemField = iota
 	ElemMethod
@@ -452,7 +452,7 @@ const (
 	ElemValue = 16
 )
 
-// The kinds of class element that only classes with decorators add with [OpDecorateElement].
+// Additional kinds of class element.
 const (
 	ElemAccessor = ElemSetter + 1 + iota
 	ElemStaticBlock
