@@ -236,15 +236,10 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		t.TLang = canonicalizeLanguageID(poller, t.TLang)
 	}
 	var tfs []Keyword
-	keys, seen = keys[:0], nil
 	for i, k := range t.TFields {
 		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
 			poller.Poll()
 		}
-		if localetag.HasDuplicate(&seen, keys, k.Key) {
-			continue
-		}
-		keys = append(keys, k.Key)
 		k.Value = canonicalValue(k.Key, k.Value)
 		tfs = append(tfs, k)
 	}
@@ -324,9 +319,12 @@ func compactStrings(poller poll.Poller, s []string) []string {
 	return s[:k]
 }
 
-// compareKeyword compares two keywords by Key.
+// compareKeyword compares two keywords by Key and then Value.
 func compareKeyword(a, b Keyword) int {
-	return cmp.Compare(a.Key, b.Key)
+	if c := cmp.Compare(a.Key, b.Key); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Value, b.Value)
 }
 
 // sortChunk is the number of elements processed between two polls.
