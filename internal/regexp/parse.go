@@ -1992,7 +1992,20 @@ func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 		if len(a) != len(b) {
 			return len(b) - len(a)
 		}
-		return slices.Compare(a, b)
+		for off := 0; off < len(a); {
+			chunk := min(len(a)-off, pollSteps-cmpSteps)
+			c := slices.Compare(a[off:off+chunk], b[off:off+chunk])
+			cmpSteps += chunk
+			if cmpSteps >= pollSteps {
+				cmpSteps = 0
+				p.poll()
+			}
+			if c != 0 {
+				return c
+			}
+			off += chunk
+		}
+		return 0
 	})
 	return p.stringsNodeSorted(strs, set)
 }

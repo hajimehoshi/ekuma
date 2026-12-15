@@ -3,8 +3,20 @@
 
 package regexp
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 var ErrSyntax = errSyntax
 
 type Error = syntaxError
 
-const MaxDepth = maxDepth
+const (
+	MaxDepth  = maxDepth
+	PollSteps = pollSteps
+)
+
+func SortStringsNodeForTest(poller poll.Poller, strs [][]rune) {
+	p := parser{
+		poller: poller,
+	}
+	p.stringsNode(strs, nil)
+}

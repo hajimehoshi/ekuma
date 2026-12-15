@@ -423,6 +423,115 @@ func TestCompilePoll(t *testing.T) {
 	}
 }
 
+// TestStringsNodeSortPoll checks that sorting equal-length v-mode class strings polls
+// during long shared-prefix comparisons and across many shorter comparisons, rather than
+// waiting for later node generation.
+func TestStringsNodeSortPoll(t *testing.T) {
+	makeShared := func(prefixLen int, suffixes []rune) [][]rune {
+		strs := make([][]rune, len(suffixes))
+		for i, suf := range suffixes {
+			s := make([]rune, prefixLen+1)
+			for j := range prefixLen {
+				s[j] = 'a'
+			}
+			s[prefixLen] = suf
+			strs[i] = s
+		}
+		return strs
+	}
+	isSorted := func(strs [][]rune) bool {
+		for i := 1; i < len(strs); i++ {
+			a, b := strs[i-1], strs[i]
+			if len(a) < len(b) {
+				return false
+			}
+			if len(a) == len(b) && a[len(a)-1] > b[len(b)-1] {
+				return false
+			}
+		}
+		return true
+	}
+
+	t.Run("SingleLongComparison", func(t *testing.T) {
+		// Two unsorted equal-length strings whose shared prefix exceeds PollSteps.
+		strs := makeShared(regexp.PollSteps+1, []rune{'b', 'a'})
+		p := &countPoller{}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(stop); !ok {
+						panic(r)
+					}
+				}
+			}()
+			regexp.SortStringsNodeForTest(p, strs)
+		}()
+		if p.n != 1 {
+			t.Errorf("Poll was called %d times, want 1", p.n)
+		}
+		if isSorted(strs) {
+			t.Error("strings were fully sorted before Poll fired; expected poll during comparison")
+		}
+	})
+
+	t.Run("ManyShorterComparisons", func(t *testing.T) {
+		// 64 reverse-ordered strings of length 2048: few comparisons, but total runes
+		// compared during sorting far exceed PollSteps.
+		const count = 64
+		suffixes := make([]rune, count)
+		for i := range count {
+			suffixes[i] = rune('a' + count - 1 - i)
+		}
+		strs := makeShared(2047, suffixes)
+		p := &countPoller{}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(stop); !ok {
+						panic(r)
+					}
+				}
+			}()
+			regexp.SortStringsNodeForTest(p, strs)
+		}()
+		if p.n != 1 {
+			t.Errorf("Poll was called %d times, want 1", p.n)
+		}
+		if isSorted(strs) {
+			t.Error("strings were fully sorted before Poll fired; expected poll during sorting")
+		}
+	})
+
+	t.Run("OrderingAndAlternatives", func(t *testing.T) {
+		re := mustCompile(t, `^[\q{|a|b|ab|aa|abc|aba}]`, "v")
+		for _, tc := range []struct {
+			input string
+			want  string
+		}{
+			{input: "abcd", want: "abc"},
+			{input: "abad", want: "aba"},
+			{input: "abd", want: "ab"},
+			{input: "aad", want: "aa"},
+			{input: "ad", want: "a"},
+			{input: "bd", want: "b"},
+			{input: "z", want: ""},
+		} {
+			var m regexp.Matcher
+			caps, err := re.Match(nil, &m, wtf8.String(tc.input), 0)
+			if err != nil {
+				t.Fatalf("Match(%q): %v", tc.input, err)
+			}
+			if caps == nil {
+				t.Errorf("Match(%q) = nil, want match", tc.input)
+				continue
+			}
+			if got := tc.input[caps[0]:caps[1]]; got != tc.want {
+				t.Errorf("Match(%q) captured %q, want %q", tc.input, got, tc.want)
+			}
+		}
+	})
+}
+
 // TestPoll checks that a catastrophic pattern can be stopped.
 func TestPoll(t *testing.T) {
 	re := mustCompile(t, "^(a+)+$", "")
