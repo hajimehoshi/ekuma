@@ -1665,6 +1665,31 @@ func TestSkippedMidnightAfterTransition(t *testing.T) {
 	}
 }
 
+func TestZonedDateTimeRoundDayBeforeStartOfDay(t *testing.T) {
+	const hour = 3600
+	var vm ekuma.VM
+	// At 22:00Z on 1970-01-01, offset jumps from +00:00 to +03:00 (local 1970-01-02T01:00:00),
+	// then at 23:00Z falls back to +00:00 (local 1970-01-01T23:00:00). StartOfDay(1970-01-02)
+	// is 24:00Z, so 22:30Z has local date 1970-01-02 while its instant is before StartOfDay.
+	vm.SetTimeZone(offsetLocation(t, []int64{22 * hour, 23 * hour}, 0, 3*hour, 0))
+	vm.SetClock(func() time.Time { return time.Unix(22*hour+1800, 0) })
+	got := run(t, &vm, `
+		const z = Temporal.Now.zonedDateTimeISO();
+		const start = z.startOfDay().epochNanoseconds;
+		const modes = [
+			"ceil", "floor", "expand", "trunc",
+			"halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven",
+		];
+		const bad = modes.filter(roundingMode =>
+			z.round({ smallestUnit: "day", roundingMode }).epochNanoseconds !== start
+		);
+		[z.toPlainDate().toString(), z.epochNanoseconds < start, bad.join(",")].join("|")
+	`)
+	if want := "1970-01-02|true|"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestTimeZoneGapAtEpochLimits(t *testing.T) {
 	const limit = 8640000000000
 	for _, tc := range []struct {

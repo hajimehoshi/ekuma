@@ -439,7 +439,9 @@ func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []
 		}
 		dayLengthNs := end.Sub(start)
 		thisNs := s.ns
-		if thisNs.Cmp(end) >= 0 {
+		if thisNs.Cmp(start) < 0 {
+			thisNs = start
+		} else if thisNs.Cmp(end) >= 0 {
 			thisNs = end.Sub(temporal.I128(1))
 		}
 		progress := thisNs.Sub(start)
