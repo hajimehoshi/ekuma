@@ -71,6 +71,7 @@ DataView.ByteOffset
 DataView.Lock
 DataView.Unlock
 Error.Error
+Error.GoError
 Error.Value
 LegacyRegExpMatch.Group
 LegacyRegExpMatch.HasMatch

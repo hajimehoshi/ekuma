@@ -483,9 +483,46 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 		t.Fatalf("got %T (%v), want *ekuma.ScriptError", objErr, objErr)
 	}
 
+	sentinel := errors.New("sentinel host error")
+	failFn := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		return nil, sentinel
+	})
+	if err := vm.Global().Set(ctx, "fail", failFn); err != nil {
+		t.Fatalf("Set fail: %v", err)
+	}
+
+	_, goErr := runScript(ctx, &vm, "throwgoerr.js", `
+		try {
+			fail();
+		} catch (e) {
+			globalThis.goErr = e;
+			throw e;
+		}
+	`)
+	goSE, ok := errors.AsType[*ekuma.ScriptError](goErr)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", goErr, goErr)
+	}
+
+	_, customStackErr := runScript(ctx, &vm, "throwcustomstack.js", `
+		try {
+			fail();
+		} catch (e) {
+			e.stack = "custom-stack";
+			globalThis.customStackGoErr = e;
+			throw e;
+		}
+	`)
+	customStackSE, ok := errors.AsType[*ekuma.ScriptError](customStackErr)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", customStackErr, customStackErr)
+	}
+
 	const goroutines = 8
 	var errMsgs [goroutines]string
 	var objMsgs [goroutines]string
+	var goErrMsgs [goroutines]string
+	var customStackMsgs [goroutines]string
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
@@ -496,13 +533,33 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 			for range 20 {
 				errMsgs[idx] = se.Error()
 				objMsgs[idx] = objSE.Error()
+				goErrMsgs[idx] = goSE.Error()
+				customStackMsgs[idx] = customStackSE.Error()
+				if se.Unwrap() != nil {
+					t.Errorf("se.Unwrap() = %v, want nil", se.Unwrap())
+				}
+				if !errors.Is(goSE, sentinel) || goSE.Unwrap() != sentinel {
+					t.Errorf("goSE.Unwrap() = %v, want %v", goSE.Unwrap(), sentinel)
+				}
+				if !errors.Is(customStackSE, sentinel) || customStackSE.Unwrap() != sentinel {
+					t.Errorf("customStackSE.Unwrap() = %v, want %v", customStackSE.Unwrap(), sentinel)
+				}
 			}
 		}(i)
 	}
 
 	close(start)
-	// Mutate the thrown objects on the VM goroutine while background goroutines call Error().
+	// Promote o.ext to *objectMeta and mutate the thrown objects on the VM goroutine while
+	// background goroutines call Error() and Unwrap().
+	customStackSE.Value.SetHostData("host-data")
 	if _, err := runScript(ctx, &vm, "mutate.js", `
+		const wm = new WeakMap();
+		wm.set(globalThis.thrownErr, 1);
+		wm.set(globalThis.goErr, 1);
+		wm.set(globalThis.customStackGoErr, 1);
+		Object.create(globalThis.thrownErr);
+		Object.create(globalThis.goErr);
+		Object.create(globalThis.customStackGoErr);
 		for (let i = 0; i < 64; i++) {
 			globalThis.thrownErr.stack = "overwritten-" + i;
 			globalThis.thrownErr.message = "mutated-" + i;
@@ -510,10 +567,16 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 			globalThis.thrownObj.stack = "obj-stack-" + i;
 			globalThis.thrownObj.message = "obj-mutated-" + i;
 			globalThis.thrownObj["extra" + i] = i;
+			globalThis.goErr.stack = "goerr-stack-" + i;
+			globalThis.goErr.message = "goerr-mutated-" + i;
+			globalThis.goErr["extra" + i] = i;
+			globalThis.customStackGoErr.stack = "custom-overwritten-" + i;
+			globalThis.customStackGoErr["extra" + i] = i;
 		}
 	`); err != nil {
 		t.Fatalf("mutate: %v", err)
 	}
+	goSE.Value.SetHostData("host-data")
 	wg.Wait()
 
 	if errMsgs[0] == "" {
@@ -522,6 +585,12 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 	if objMsgs[0] != "plain-original" {
 		t.Errorf("objSE.Error() = %q, want %q", objMsgs[0], "plain-original")
 	}
+	if goErrMsgs[0] == "" {
+		t.Error("goSE.Error() returned empty string")
+	}
+	if customStackMsgs[0] == "" {
+		t.Error("customStackSE.Error() returned empty string")
+	}
 	for i := 1; i < goroutines; i++ {
 		if errMsgs[i] != errMsgs[0] {
 			t.Errorf("se.Error() goroutine %d = %q, want %q", i, errMsgs[i], errMsgs[0])
@@ -529,6 +598,20 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 		if objMsgs[i] != objMsgs[0] {
 			t.Errorf("objSE.Error() goroutine %d = %q, want %q", i, objMsgs[i], objMsgs[0])
 		}
+		if goErrMsgs[i] != goErrMsgs[0] {
+			t.Errorf("goSE.Error() goroutine %d = %q, want %q", i, goErrMsgs[i], goErrMsgs[0])
+		}
+		if customStackMsgs[i] != customStackMsgs[0] {
+			t.Errorf("customStackSE.Error() goroutine %d = %q, want %q", i, customStackMsgs[i], customStackMsgs[0])
+		}
+	}
+
+	// User-constructed ScriptError literals continue to unwrap Go errors.
+	userGoSE := &ekuma.ScriptError{
+		Value: goSE.Value,
+	}
+	if !errors.Is(userGoSE, sentinel) {
+		t.Errorf("user-constructed ScriptError.Unwrap() = %v, want %v", userGoSE.Unwrap(), sentinel)
 	}
 
 	// Copying a ScriptError value shares the cached error safely.

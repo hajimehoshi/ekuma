@@ -28,11 +28,12 @@ type Error struct {
 	// Value is the thrown value.
 	Value Value
 
-	kind errorKind
-	raw  wtf8.String
-	data *ErrorData
-	once sync.Once
-	msg  string
+	kind  errorKind
+	raw   wtf8.String
+	data  *ErrorData
+	goErr error
+	once  sync.Once
+	msg   string
 }
 
 func (e *Error) Error() string {
@@ -53,6 +54,11 @@ func (e *Error) Error() string {
 	return e.msg
 }
 
+// GoError returns the Go error that the thrown value was made from, or nil when it was not.
+func (e *Error) GoError() error {
+	return e.goErr
+}
+
 // ErrorOf returns the Go error for the thrown value v.
 func (sp *Space) ErrorOf(v Value) *Error {
 	e := &Error{
@@ -60,10 +66,14 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	}
 	switch {
 	case v.IsObject():
+		d, hasData := errorData(v)
+		if hasData {
+			e.goErr = d.goErr
+		}
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
 			e.kind = errorKindWTF8
 			e.raw = s.ReadString()
-		} else if d, ok := errorData(v); ok {
+		} else if hasData {
 			e.kind = errorKindErrorData
 			e.data = d
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {

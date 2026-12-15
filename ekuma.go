@@ -129,6 +129,9 @@ func (e *ScriptError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
+	if e.err != nil {
+		return publicInternalError(e.err.GoError())
+	}
 	return publicInternalError(storage.GoError(e.Value.value))
 }
 
