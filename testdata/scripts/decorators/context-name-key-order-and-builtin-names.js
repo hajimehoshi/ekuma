@@ -24,7 +24,7 @@ let unnamedInfo;
 assert.sameValue(unnamedInfo.type, "undefined");
 assert.sameValue(unnamedInfo.val, undefined);
 assertArray(unnamedInfo.keys, ["kind", "name", "addInitializer", "metadata"]);
-assert.sameValue(unnamedInfo.addInitName, "");
+assert.sameValue(unnamedInfo.addInitName, "addInitializer");
 
 // An anonymous class named after an empty-string property key gets ctx.name === "".
 let emptyKeyName;
@@ -68,8 +68,8 @@ void C;
 const memberCtxKeys = ["kind", "name", "static", "private", "access", "addInitializer", "metadata"];
 assertArray(seen.field.ctxKeys, memberCtxKeys);
 assertArray(seen.field.accessKeys, ["has", "get", "set"]);
-assert.sameValue(seen.field.addInitName, "");
-assert.sameValue(seen.field.hasName, "");
+assert.sameValue(seen.field.addInitName, "addInitializer");
+assert.sameValue(seen.field.hasName, "has");
 assert.sameValue(seen.field.getName, "");
 assert.sameValue(seen.field.setName, "");
 

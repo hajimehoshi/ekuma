@@ -269,7 +269,23 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		f.OwnFunction().SetFields(&fields)
 	}
 
-	newF := cx.applyDecoratorsToClassDefinition(st, storage.RawObjectValue(f))
+	// Step 33: InitializePrivateMethods(F, staticPrivateMethods) runs on the original
+	// constructor F before class decorators can inspect or replace it.
+	fVal := storage.RawObjectValue(f)
+	for i, e := range st.elements {
+		cx.PollAt(int64(i))
+		if !e.static {
+			continue
+		}
+		for j, c := range e.appendElements(nil) {
+			cx.PollAt(int64(j))
+			if c.Kind != bytecode.ElemField {
+				cx.defineClassElement(fVal, &c)
+			}
+		}
+	}
+
+	newF := cx.applyDecoratorsToClassDefinition(st, fVal)
 	cx.DefinePropertyOrThrow(newF.RawObject(), storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)), storage.DataDesc(storage.RawObjectValue(st.metadata), storage.FlagsHidden))
 	return newF
 }
@@ -433,22 +449,10 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 	return classDef
 }
 
-// finishClass performs the last steps of ClassDefinitionEvaluation for the class f: installing
-// static private methods and accessors, the initializers of the static methods, the static
-// elements, and the initializers of the class.
+// finishClass performs the last steps of ClassDefinitionEvaluation for the class f: running the
+// initializers of the static methods, the static fields and blocks, and the initializers of the
+// class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
-	for i, e := range st.elements {
-		cx.PollAt(int64(i))
-		if !e.static {
-			continue
-		}
-		for j, c := range e.appendElements(nil) {
-			cx.PollAt(int64(j))
-			if c.Kind != bytecode.ElemField {
-				cx.defineClassElement(f, &c)
-			}
-		}
-	}
 	for i, init := range st.staticMethodInitializers {
 		cx.PollAt(int64(i))
 		cx.Call(init, f)
@@ -516,7 +520,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	} else {
 		def("name", name)
 	}
-	def("addInitializer", storage.RawObjectValue(cx.NewNativeWithState("", 1, nativeAddInitializerFunction, &addInitializerState{
+	def("addInitializer", storage.RawObjectValue(cx.NewNativeWithState("addInitializer", 1, nativeAddInitializerFunction, &addInitializerState{
 		initializers: initializers,
 		decoration:   state,
 	})))
@@ -551,7 +555,7 @@ func (cx *ExecutionContext) createDecoratorAccessObject(kind int, name storage.V
 	st := &decoratorAccess{
 		name: name,
 	}
-	has := cx.NewNativeWithState("", 1, nativeDecoratorAccessHas, st)
+	has := cx.NewNativeWithState("has", 1, nativeDecoratorAccessHas, st)
 	cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Intern("has")), storage.RawObjectValue(has))
 	if kind != bytecode.ElemSetter {
 		getter := cx.NewNativeWithState("", 1, nativeDecoratorAccessGetter, st)

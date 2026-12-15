@@ -162,7 +162,8 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(reentered, true);
 }
 
-// 4. Decorated class with static private methods/accessors checks IsExtensible per distinct PrivateElement.
+// 4. Decorated class static private methods/accessors install on original F (not P),
+// while static private fields install on replacement P and check IsExtensible per field.
 {
 	let calls = 0;
 	class R { static [Symbol.metadata] = null; }
@@ -178,6 +179,8 @@ function assertThrows(Ctor, fn) {
 		static get #a() { return 2; }
 		static set #a(v) {}
 		static #m2() { return 3; }
+		static #f1 = 10;
+		static #f2 = 20;
 	}
-	assert.sameValue(calls, 3);
+	assert.sameValue(calls, 2);
 }
