@@ -246,15 +246,6 @@ func (v Value) HostData() any {
 	return v.value.Object().HostData()
 }
 
-// owner checks the lifetime of the VM that owns v, if any.
-func (v Value) owner() *VM {
-	vm, _ := v.value.HostDefined().(*VM)
-	if vm != nil {
-		vm.e.ResumeInterruption()
-	}
-	return vm
-}
-
 type valueReceiverKind uint8
 
 const (
@@ -267,11 +258,23 @@ const (
 func (v Value) enter(method string, kind valueReceiverKind, operand Value, args ...any) (*VM, error) {
 	host, _ := v.value.HostDefined().(*VM)
 	if host == nil {
-		operand.owner()
-		for _, arg := range args {
-			if a, ok := arg.(Value); ok {
-				a.owner()
+		firstOwner, _ := operand.value.HostDefined().(*VM)
+		if firstOwner == nil {
+			for _, arg := range args {
+				if a, ok := arg.(Value); ok {
+					if owner, _ := a.value.HostDefined().(*VM); owner != nil {
+						firstOwner = owner
+						break
+					}
+				}
 			}
+		}
+		if firstOwner != nil {
+			if firstOwner.e.Unusable() {
+				firstOwner.poisonRunningForeignOperands(operand, args...)
+				firstOwner.e.ResumeInterruption()
+			}
+			firstOwner.acceptDirectOperands(operand, args...)
 		}
 		return nil, &ValueError{
 			Method: method,
