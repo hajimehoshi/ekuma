@@ -5,13 +5,12 @@ package ekuma
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
-
-const maxErrorPoisonSteps = 1024
 
 func (v Value) owner() *VM {
 	owner, _ := v.value.HostDefined().(*VM)
@@ -20,6 +19,13 @@ func (v Value) owner() *VM {
 
 func (vm *VM) isEngineUnwind(r any) bool {
 	return vm != nil && vm.e != nil && vm.e.IsEngineUnwind(r)
+}
+
+func (vm *VM) isEngineThrow(r any) bool {
+	if _, ok := r.(*storage.InterruptSignal); ok {
+		return false
+	}
+	return vm.isEngineUnwind(r)
 }
 
 func (vm *VM) poisonRunningForeign(v Value) {
@@ -40,19 +46,19 @@ const (
 )
 
 type anyValueVisitor struct {
-	path       []containerID
 	seen       map[visitedContainer]int
-	steps      int64
 	sortedMaps bool
+	boundDepth bool
 }
 
-func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
+func visitAnyValues(x any, sortedMaps, boundDepth bool, fn func(Value) bool) bool {
 	switch x := x.(type) {
 	case Value:
 		return fn(x)
 	case []any, map[string]any:
 		state := anyValueVisitor{
 			sortedMaps: sortedMaps,
+			boundDepth: boundDepth,
 		}
 		ok, _ := visitAnyValuesRec(x, &state, 0, fn)
 		return ok
@@ -64,16 +70,66 @@ func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
 func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) bool) (ok, truncated bool) {
 	switch x := x.(type) {
 	case Value:
-		if depth >= maxValueDepth {
+		if state.boundDepth && depth > maxValueDepth {
 			return true, true
 		}
 		return fn(x), false
 	case []any:
-		state.steps++
-		if state.steps > maxValueElements {
-			return false, false
-		}
 		if len(x) == 0 {
+			return true, false
+		}
+		if !state.boundDepth && depth >= maxValueDepth {
+			if state.seen == nil {
+				state.seen = map[visitedContainer]int{}
+			}
+			work := []any{x}
+			for len(work) > 0 {
+				n := len(work) - 1
+				cur := work[n]
+				work[n] = nil
+				work = work[:n]
+				switch cur := cur.(type) {
+				case Value:
+					if !fn(cur) {
+						return false, false
+					}
+				case []any:
+					if len(cur) == 0 {
+						continue
+					}
+					key := visitedContainer{
+						sliceFirst: &cur[0],
+						sliceLen:   len(cur),
+					}
+					if _, seen := state.seen[key]; seen {
+						continue
+					}
+					state.seen[key] = visitStateCompleted
+					for _, c := range slices.Backward(cur) {
+						switch c.(type) {
+						case Value, []any, map[string]any:
+							work = append(work, c)
+						}
+					}
+				case map[string]any:
+					if len(cur) == 0 {
+						continue
+					}
+					key := visitedContainer{
+						mapPtr: mapContainerID(cur).mapPtr,
+					}
+					if _, seen := state.seen[key]; seen {
+						continue
+					}
+					state.seen[key] = visitStateCompleted
+					for _, v := range cur {
+						switch v.(type) {
+						case Value, []any, map[string]any:
+							work = append(work, v)
+						}
+					}
+				}
+			}
 			return true, false
 		}
 		key := visitedContainer{
@@ -83,28 +139,24 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
 			return true, prevDepth >= 0
 		}
-		if hasSliceCycleInPath(state.path, x) {
-			return true, false
-		}
-		if depth >= maxValueDepth {
+		if state.boundDepth && depth >= maxValueDepth {
 			return true, true
 		}
 		if state.seen == nil {
 			state.seen = map[visitedContainer]int{}
 		}
-		state.seen[key] = visitStateActive
-		idx := len(state.path)
-		state.path = append(state.path, containerID{})
-		defer func() {
-			state.path[idx] = containerID{}
-			state.path = state.path[:idx]
-		}()
-		for i := range x {
-			state.steps++
-			if state.steps > maxValueElements {
-				return false, false
+		if !state.boundDepth {
+			state.seen[key] = visitStateCompleted
+			for i := range x {
+				childOK, _ := visitAnyValuesRec(x[i], state, depth+1, fn)
+				if !childOK {
+					return false, false
+				}
 			}
-			state.path[idx].elem = &x[i]
+			return true, false
+		}
+		state.seen[key] = visitStateActive
+		for i := range x {
 			childOK, childTruncated := visitAnyValuesRec(x[i], state, depth+1, fn)
 			if !childOK {
 				return false, false
@@ -119,11 +171,61 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 			state.seen[key] = visitStateCompleted
 		}
 	case map[string]any:
-		state.steps++
-		if state.steps > maxValueElements {
-			return false, false
-		}
 		if len(x) == 0 {
+			return true, false
+		}
+		if !state.boundDepth && depth >= maxValueDepth {
+			if state.seen == nil {
+				state.seen = map[visitedContainer]int{}
+			}
+			work := []any{x}
+			for len(work) > 0 {
+				n := len(work) - 1
+				cur := work[n]
+				work[n] = nil
+				work = work[:n]
+				switch cur := cur.(type) {
+				case Value:
+					if !fn(cur) {
+						return false, false
+					}
+				case []any:
+					if len(cur) == 0 {
+						continue
+					}
+					key := visitedContainer{
+						sliceFirst: &cur[0],
+						sliceLen:   len(cur),
+					}
+					if _, seen := state.seen[key]; seen {
+						continue
+					}
+					state.seen[key] = visitStateCompleted
+					for _, c := range slices.Backward(cur) {
+						switch c.(type) {
+						case Value, []any, map[string]any:
+							work = append(work, c)
+						}
+					}
+				case map[string]any:
+					if len(cur) == 0 {
+						continue
+					}
+					key := visitedContainer{
+						mapPtr: mapContainerID(cur).mapPtr,
+					}
+					if _, seen := state.seen[key]; seen {
+						continue
+					}
+					state.seen[key] = visitStateCompleted
+					for _, v := range cur {
+						switch v.(type) {
+						case Value, []any, map[string]any:
+							work = append(work, v)
+						}
+					}
+				}
+			}
 			return true, false
 		}
 		key := visitedContainer{
@@ -132,24 +234,30 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
 			return true, prevDepth >= 0
 		}
-		if depth >= maxValueDepth {
+		if state.boundDepth && depth >= maxValueDepth {
 			return true, true
 		}
 		if state.seen == nil {
 			state.seen = map[visitedContainer]int{}
 		}
+		if !state.boundDepth {
+			state.seen[key] = visitStateCompleted
+			for _, v := range x {
+				childOK, _ := visitAnyValuesRec(v, state, depth+1, fn)
+				if !childOK {
+					return false, false
+				}
+			}
+			return true, false
+		}
 		state.seen[key] = visitStateActive
-		if state.sortedMaps && len(x) > 1 && int64(len(x)) <= maxValueElements-state.steps {
+		if state.sortedMaps && len(x) > 1 {
 			keys := make([]string, 0, len(x))
 			for k := range x {
 				keys = append(keys, k)
 			}
 			slices.Sort(keys)
 			for _, k := range keys {
-				state.steps++
-				if state.steps > maxValueElements {
-					return false, false
-				}
 				childOK, childTruncated := visitAnyValuesRec(x[k], state, depth+1, fn)
 				if !childOK {
 					return false, false
@@ -160,10 +268,6 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 			}
 		} else {
 			for _, v := range x {
-				state.steps++
-				if state.steps > maxValueElements {
-					return false, false
-				}
 				childOK, childTruncated := visitAnyValuesRec(v, state, depth+1, fn)
 				if !childOK {
 					return false, false
@@ -183,7 +287,7 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 }
 
 func (vm *VM) poisonRunningForeignAny(x any) {
-	visitAnyValues(x, false, func(v Value) bool {
+	visitAnyValues(x, false, false, func(v Value) bool {
 		vm.poisonRunningForeign(v)
 		return true
 	})
@@ -195,13 +299,60 @@ func (vm *VM) poisonRunningForeignModule(m *Module) {
 	}
 }
 
-func (vm *VM) poisonRunningForeignError(err error) {
+type uncomparableErrorKey struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
+
+func errorNodeKey(err error) (any, bool) {
+	rt := reflect.TypeOf(err)
+	if rt.Comparable() {
+		return err, true
+	}
+	rv := reflect.ValueOf(err)
+	switch rv.Kind() {
+	case reflect.Slice:
+		return uncomparableErrorKey{
+			typ:    rt,
+			ptr:    rv.Pointer(),
+			length: rv.Len(),
+		}, true
+	case reflect.Map, reflect.Func:
+		return uncomparableErrorKey{
+			typ: rt,
+			ptr: rv.Pointer(),
+		}, true
+	default:
+		return nil, false
+	}
+}
+
+func visitErrorTree(err error, fn func(error)) {
 	if err == nil {
 		return
 	}
 	var buf [16]error
 	work := append(buf[:0], err)
-	for steps := 0; len(work) > 0 && steps < maxErrorPoisonSteps; steps++ {
+	var seen map[any]struct{}
+	markSeen := func(e error) bool {
+		key, ok := errorNodeKey(e)
+		if !ok {
+			return true
+		}
+		if _, dup := seen[key]; dup {
+			return false
+		}
+		seen[key] = struct{}{}
+		return true
+	}
+	ensureSeen := func() {
+		if seen == nil {
+			seen = map[any]struct{}{}
+			markSeen(err)
+		}
+	}
+	for len(work) > 0 {
 		n := len(work) - 1
 		cur := work[n]
 		work[n] = nil
@@ -209,30 +360,62 @@ func (vm *VM) poisonRunningForeignError(err error) {
 		if cur == nil {
 			continue
 		}
-		if se, ok := cur.(*ScriptError); ok && se != nil {
-			vm.poisonRunningForeign(se.Value)
-		} else if as, ok := cur.(interface{ As(any) bool }); ok {
-			var se *ScriptError
-			if as.As(&se) && se != nil {
-				vm.poisonRunningForeign(se.Value)
-			}
+		if seen != nil && !markSeen(cur) {
+			continue
 		}
+		fn(cur)
 		switch u := cur.(type) {
 		case interface{ Unwrap() error }:
 			if next := u.Unwrap(); next != nil {
+				ensureSeen()
 				work = append(work, next)
 			}
 		case interface{ Unwrap() []error }:
-			for _, next := range u.Unwrap() {
-				if len(work) >= maxErrorPoisonSteps {
-					break
-				}
-				if next != nil {
-					work = append(work, next)
+			children := u.Unwrap()
+			if len(children) > 0 {
+				ensureSeen()
+				for _, next := range slices.Backward(children) {
+					if next != nil {
+						work = append(work, next)
+					}
 				}
 			}
 		}
 	}
+}
+
+func scriptErrorOf(err error) *ScriptError {
+	if se, ok := err.(*ScriptError); ok {
+		return se
+	}
+	if as, ok := err.(interface{ As(any) bool }); ok {
+		var se *ScriptError
+		if as.As(&se) {
+			return se
+		}
+	}
+	return nil
+}
+
+func syntaxErrorOf(err error) *SyntaxError {
+	if se, ok := err.(*SyntaxError); ok {
+		return se
+	}
+	if as, ok := err.(interface{ As(any) bool }); ok {
+		var se *SyntaxError
+		if as.As(&se) {
+			return se
+		}
+	}
+	return nil
+}
+
+func (vm *VM) poisonRunningForeignError(err error) {
+	visitErrorTree(err, func(cur error) {
+		if se := scriptErrorOf(cur); se != nil {
+			vm.poisonRunningForeign(se.Value)
+		}
+	})
 }
 
 type hostOperands struct {
@@ -274,22 +457,22 @@ func variadicOperands(direct Value, args []any) hostOperands {
 	}
 }
 
-func (op hostOperands) visitValues(sortedMaps bool, fn func(Value) bool) {
+func (op hostOperands) visitValues(sortedMaps, boundDepth bool, fn func(Value) bool) {
 	if !fn(op.direct) {
 		return
 	}
-	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, fn) {
+	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, boundDepth, fn) {
 		return
 	}
 	for _, arg := range op.rest {
-		if !visitAnyValues(arg, sortedMaps, fn) {
+		if !visitAnyValues(arg, sortedMaps, boundDepth, fn) {
 			return
 		}
 	}
 }
 
 func (op hostOperands) poisonRunningForeign(target *VM) {
-	op.visitValues(false, func(v Value) bool {
+	op.visitValues(false, false, func(v Value) bool {
 		target.poisonRunningForeign(v)
 		return true
 	})
@@ -297,7 +480,7 @@ func (op hostOperands) poisonRunningForeign(target *VM) {
 
 func (op hostOperands) firstDirectOwner() *VM {
 	var found *VM
-	op.visitValues(true, func(v Value) bool {
+	op.visitValues(true, true, func(v Value) bool {
 		if owner := v.owner(); owner != nil {
 			found = owner
 			return false
@@ -330,7 +513,7 @@ func (vm *VM) checkDirectForeign(v Value) {
 func (vm *VM) acceptDirect(op hostOperands) {
 	var firstForeign Value
 	var hasForeign bool
-	op.visitValues(true, func(v Value) bool {
+	op.visitValues(true, true, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		if !hasForeign {
 			if owner := v.owner(); owner != nil && owner != vm {
@@ -512,17 +695,16 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 			Type:   v.Type(),
 		}
 	}
-	if host.e.Unusable() {
-		host.e.ResumeInterruption()
-	}
-	host.resume()
-	host.acceptDirect(op)
+	host.e.ResumeInterruption()
 	if v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
+		host.acceptDirect(op)
 		return Undefined, &ValueError{
 			Method: method,
 			Type:   v.Type(),
 		}
 	}
+	host.resume()
+	host.acceptDirect(op)
 	cx := host.hostContext()
 	return host.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
 		return f(host, cx)
@@ -534,64 +716,134 @@ func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (
 	return vm.run(ctx, cx, f)
 }
 
-func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
-	defer func() {
-		if p := recover(); p != nil {
-			if !vm.isEngineUnwind(p) {
-				vm.poisonRunningForeignError(err)
-				vm.poisonRunningForeignAny(res)
-			}
-			panic(p)
+func (vm *VM) recoverHostResult(res *any, err *error) {
+	if p := recover(); p != nil {
+		if !vm.isEngineThrow(p) {
+			vm.poisonRunningForeignError(*err)
+			vm.poisonRunningForeignAny(*res)
 		}
-	}()
+		panic(p)
+	}
+}
+
+func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
+	var firstScript *ScriptError
+	var firstForeign Value
+	var hasForeign bool
+	recordForeign := func(v Value) {
+		if !hasForeign {
+			if owner := v.owner(); owner != nil && owner != vm {
+				firstForeign = v
+				hasForeign = true
+			}
+		}
+	}
 	if err != nil {
-		cx.Throw(vm.thrownValue(cx, err))
+		visitErrorTree(err, func(cur error) {
+			if se := scriptErrorOf(cur); se != nil {
+				if firstScript == nil {
+					firstScript = se
+				}
+				vm.checkDirectUsable(se.Value)
+				recordForeign(se.Value)
+			}
+		})
+	}
+	singleOperand(res).visitValues(true, true, func(v Value) bool {
+		vm.checkDirectUsable(v)
+		recordForeign(v)
+		return true
+	})
+	if hasForeign {
+		vm.checkDirectForeign(firstForeign)
+	}
+	if err != nil {
+		cx.Throw(vm.thrownValue(cx, firstScript, err))
 	}
 	return vm.valueOfWith(cx, res, true)
 }
 
-func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
-	defer func() {
-		if p := recover(); p != nil {
-			if !vm.isEngineUnwind(p) {
-				vm.poisonRunningForeignError(err)
-				vm.poisonRunningForeignModule(m)
-			}
-			panic(p)
+func (vm *VM) recoverLoadedModule(m **Module, err *error) {
+	if p := recover(); p != nil {
+		if !vm.isEngineThrow(p) {
+			vm.poisonRunningForeignError(*err)
+			vm.poisonRunningForeignModule(*m)
 		}
-	}()
+		panic(p)
+	}
+}
+
+func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
+	var firstScript *ScriptError
+	var firstSyntax *SyntaxError
+	var firstForeign Value
+	var hasForeign bool
 	if err != nil {
-		return nil, vm.engineError(err)
+		visitErrorTree(err, func(cur error) {
+			if se := scriptErrorOf(cur); se != nil {
+				if firstScript == nil {
+					firstScript = se
+				}
+				vm.checkDirectUsable(se.Value)
+				if !hasForeign {
+					if owner := se.Value.owner(); owner != nil && owner != vm {
+						firstForeign = se.Value
+						hasForeign = true
+					}
+				}
+			}
+			if firstSyntax == nil {
+				if sy := syntaxErrorOf(cur); sy != nil {
+					firstSyntax = sy
+				}
+			}
+		})
+	}
+	if m != nil && m.vm != nil && m.vm.e != nil && m.vm.e.Unusable() {
+		if m.vm != vm && vm.e.Running() {
+			vm.e.Discard()
+		}
+		m.vm.e.ResumeInterruption()
+	}
+	if hasForeign {
+		vm.checkDirectForeign(firstForeign)
+	}
+	if m != nil {
+		if m.vm == nil || m.m == nil {
+			if vm.e.Running() {
+				vm.e.Discard()
+			}
+			panic("ekuma: module loader returned an uninitialized Module")
+		}
+		if m.vm != vm {
+			if vm.e.Running() {
+				vm.e.Discard()
+			}
+			m.vm.initIfNeeded()
+			panic("ekuma: module loader returned a Module of another VM")
+		}
+	}
+	if err != nil {
+		return nil, vm.engineError(firstScript, firstSyntax, err)
 	}
 	if m == nil {
 		return nil, nil
-	}
-	if m.vm == nil || m.m == nil {
-		if vm.e.Running() {
-			vm.e.Discard()
-		}
-		panic("ekuma: module loader returned an uninitialized Module")
-	}
-	if m.vm != vm {
-		if vm.e.Running() {
-			vm.e.Discard()
-		}
-		m.vm.initIfNeeded()
-		panic("ekuma: module loader returned a Module of another VM")
 	}
 	m.vm.initIfNeeded()
 	return m.m, nil
 }
 
-func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]storage.PropKey, []storage.Value) {
-	defer func() {
-		if p := recover(); p != nil {
-			if !vm.isEngineUnwind(p) {
-				vm.poisonRunningForeignAny(props)
-			}
-			panic(p)
+func (vm *VM) recoverImportMeta(props *map[string]any) {
+	if p := recover(); p != nil {
+		if !vm.isEngineThrow(p) {
+			vm.poisonRunningForeignAny(*props)
 		}
-	}()
+		panic(p)
+	}
+}
+
+func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]storage.PropKey, []storage.Value) {
+	vm.acceptDirect(singleOperand(props))
 	var state valueOfState
 	return vm.mapProperties(cx, props, &state)
 }

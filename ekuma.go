@@ -249,9 +249,9 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 }
 
 // thrownValue returns the JavaScript value that the error of a [Func] throws.
-func (vm *VM) thrownValue(cx *engine.ExecutionContext, err error) storage.Value {
-	if ex, ok := errors.AsType[*ScriptError](err); ok && ex != nil {
-		return vm.acceptResult(ex.Value)
+func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error) storage.Value {
+	if se != nil {
+		return vm.acceptResult(se.Value)
 	}
 	return cx.NewGoError(err)
 }

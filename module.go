@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"errors"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -115,6 +114,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		}
 		var m *Module
 		var err error
+		defer vm.recoverLoadedModule(&m, &err)
 		vm.callHost(func(ctx context.Context) {
 			m, err = f(ctx, r)
 		})
@@ -123,16 +123,16 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 }
 
 // engineError converts an error of the host to the error types of the engine.
-func (vm *VM) engineError(err error) error {
-	if ex, ok := errors.AsType[*ScriptError](err); ok && ex != nil {
-		return &storage.Error{Value: vm.acceptResult(ex.Value)}
+func (vm *VM) engineError(se *ScriptError, sy *SyntaxError, err error) error {
+	if se != nil {
+		return &storage.Error{Value: vm.acceptResult(se.Value)}
 	}
-	if se, ok := errors.AsType[*SyntaxError](err); ok && se != nil {
+	if sy != nil {
 		return &engine.SyntaxError{
-			File:    se.File,
-			Line:    se.Line,
-			Column:  se.Column,
-			Message: se.Message,
+			File:    sy.File,
+			Line:    sy.Line,
+			Column:  sy.Column,
+			Message: sy.Message,
 		}
 	}
 	return err
@@ -158,6 +158,7 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
 		pm := m.HostDefined().(*Module)
 		var props map[string]any
+		defer vm.recoverImportMeta(&props)
 		vm.callHost(func(ctx context.Context) {
 			props = f(ctx, pm)
 		})

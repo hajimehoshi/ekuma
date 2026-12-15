@@ -581,6 +581,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	var res any
 	var err error
+	defer vm.recoverHostResult(&res, &err)
 	vm.callHost(func(ctx context.Context) {
 		res, err = f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	})

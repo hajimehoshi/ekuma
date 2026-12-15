@@ -1627,9 +1627,8 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 		tooLargeBigInt := new(big.Int).Lsh(big.NewInt(1), 1<<30)
 
 		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-			v3 := vm3.Global()
 			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				return []any{tooLargeBigInt, v3}, nil
+				return []any{tooLargeBigInt, vm1.Global()}, nil
 			})
 			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
 				t.Errorf("Set: %v", err)
@@ -1658,5 +1657,34 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 		}
 		assertVMUsable(t, &vm1)
 		assertVMUsable(t, &vm3)
+	})
+
+	t.Run("FuncForeignNotMaskedByRangeError", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm3 ekuma.VM
+		tooLargeBigInt := new(big.Int).Lsh(big.NewInt(1), 1<<30)
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return []any{tooLargeBigInt, v3}, nil
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `try { fn1(); } catch (e) { "caught"; }`)
+			})
+			assertForeignPanic(t, p)
+			return 42, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
 	})
 }
