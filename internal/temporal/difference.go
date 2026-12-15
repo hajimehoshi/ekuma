@@ -409,10 +409,11 @@ func nudgeToZonedTime(sign int, d InternalDuration, originEpochNs Int128, dt ISO
 		return nudgeResult{}, err
 	}
 	daySpan := endNs.Sub(startNs)
-	if daySpan.IsZero() {
-		// A 24-hour forward UTC shift (e.g. Pacific/Apia skipping 2011-12-30) can cause
-		// start + sign to disambiguate back to startNs. Step past the skipped calendar day.
-		dayStep = int64(2 * sign)
+	for step := int64(2); daySpan.sign() != sign && step <= 3; step++ {
+		// A forward UTC shift of >=24 hours (e.g. Pacific/Apia skipping 2011-12-30, or
+		// a >24h jump skipping up to two calendar days) can cause start + sign to
+		// disambiguate back to or past startNs. Step past the skipped calendar days.
+		dayStep = step * int64(sign)
 		endDT.Date = AddDaysToISODate(start, dayStep)
 		endNs, err = tz.EpochNanosecondsFor(endDT, DisambiguationCompatible)
 		if err != nil {

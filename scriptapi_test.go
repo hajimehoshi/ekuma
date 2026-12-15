@@ -1690,6 +1690,63 @@ func TestZonedDateTimeRoundDayBeforeStartOfDay(t *testing.T) {
 	}
 }
 
+func TestZonedDateTimeDifferenceAcrossLargeForwardJump(t *testing.T) {
+	const (
+		hour   = 3600
+		minute = 60
+	)
+	tests := []struct {
+		name       string
+		transition int64
+		beforeOff  int32
+		afterOff   int32
+		z1Sec      int64
+		want       string
+	}{
+		{
+			name:       "+25h jump",
+			transition: 12 * hour,
+			beforeOff:  -12 * hour,
+			afterOff:   13 * hour,
+			z1Sec:      13 * hour,
+			want:       "PT1H,-PT1H,-PT1H,PT1H,PT1H,-PT1H",
+		},
+		{
+			name:       "+47h jump",
+			transition: 23 * hour,
+			beforeOff:  -(23*hour + 30*minute),
+			afterOff:   23*hour + 30*minute,
+			z1Sec:      24 * hour,
+			// Stepping back 2 calendar days across a +47h jump spans exactly 1 hour,
+			// so rounding -40m with halfExpand to 1h carries into -P2D.
+			want: "PT1H,-P2D,-PT1H,P2D,PT1H,-P2D",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(offsetLocation(t, []int64{tc.transition}, tc.beforeOff, tc.afterOff))
+			vm.SetClock(func() time.Time { return time.Unix(tc.z1Sec, 0) })
+			got := run(t, &vm, `
+				const z1 = Temporal.Now.zonedDateTimeISO();
+				const z2 = z1.add({ minutes: 40 });
+				const opts = { largestUnit: "day", smallestUnit: "hour", roundingMode: "halfExpand" };
+				[
+					z1.until(z2, opts).toString(),
+					z2.until(z1, opts).toString(),
+					z1.since(z2, opts).toString(),
+					z2.since(z1, opts).toString(),
+					Temporal.Duration.from({ minutes: 40 }).round({ ...opts, relativeTo: z1 }).toString(),
+					Temporal.Duration.from({ minutes: -40 }).round({ ...opts, relativeTo: z2 }).toString(),
+				].join(",")
+			`)
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTimeZoneGapAtEpochLimits(t *testing.T) {
 	const limit = 8640000000000
 	for _, tc := range []struct {
