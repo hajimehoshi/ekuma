@@ -13,31 +13,41 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+type errorKind uint8
+
+const (
+	errorKindUncaught errorKind = iota
+	errorKindWTF8
+	errorKindErrorData
+	errorKindString
+	errorKindPrimitive
+)
+
 // Error is a JavaScript exception that reached Go.
 type Error struct {
 	// Value is the thrown value.
 	Value Value
 
-	sp   *Space
+	kind errorKind
+	raw  wtf8.String
+	data *ErrorData
 	once sync.Once
 	msg  string
 }
 
 func (e *Error) Error() string {
 	e.once.Do(func() {
-		v := e.Value
-		if v.IsObject() {
-			if s, ok := DiagnosticDataProperty(v.o, e.sp.Key(KeyStack)); ok && s.IsString() {
-				e.msg = wtf8.ToValidUTF8(nil, s.ReadString())
-			} else if s, ok := errorStack(v); ok {
-				e.msg = wtf8.ToValidUTF8(nil, s)
-			} else if s, ok := DiagnosticDataProperty(v.o, e.sp.Key(KeyMessage)); ok && s.IsString() {
-				e.msg = wtf8.ToValidUTF8(nil, s.ReadString())
-			} else {
-				e.msg = "uncaught exception"
-			}
-		} else {
-			e.msg = "uncaught " + DisplayString(v)
+		switch e.kind {
+		case errorKindWTF8:
+			e.msg = wtf8.ToValidUTF8(nil, e.raw)
+		case errorKindErrorData:
+			e.msg = wtf8.ToValidUTF8(nil, e.data.stackStringUnpolled())
+		case errorKindString:
+			e.msg = "uncaught " + wtf8.DisplayUTF8(e.raw)
+		case errorKindPrimitive:
+			e.msg = "uncaught " + DisplayString(e.Value)
+		default:
+			e.msg = "uncaught exception"
 		}
 	})
 	return e.msg
@@ -45,10 +55,28 @@ func (e *Error) Error() string {
 
 // ErrorOf returns the Go error for the thrown value v.
 func (sp *Space) ErrorOf(v Value) *Error {
-	return &Error{
+	e := &Error{
 		Value: v,
-		sp:    sp,
 	}
+	switch {
+	case v.IsObject():
+		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
+			e.kind = errorKindWTF8
+			e.raw = s.ReadString()
+		} else if d, ok := errorData(v); ok {
+			e.kind = errorKindErrorData
+			e.data = d
+		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
+			e.kind = errorKindWTF8
+			e.raw = s.ReadString()
+		}
+	case v.IsString():
+		e.kind = errorKindString
+		e.raw = v.ReadString()
+	default:
+		e.kind = errorKindPrimitive
+	}
+	return e
 }
 
 // ErrorData is the internal state of an error object that has a recorded stack trace.
@@ -111,17 +139,13 @@ func (d *ErrorData) stackStringUnpolled() wtf8.String {
 	return d.stack
 }
 
-// errorStack returns the stack trace that agent.RecordStack recorded for the error object v.
-// It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
-func errorStack(v Value) (wtf8.String, bool) {
+// errorData returns the ErrorData internal state of v when v is an error object with one.
+func errorData(v Value) (*ErrorData, bool) {
 	if !IsError(v) {
-		return "", false
+		return nil, false
 	}
 	d, ok := v.o.ExtState().(*ErrorData)
-	if !ok {
-		return "", false
-	}
-	return d.stackStringUnpolled(), true
+	return d, ok
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,

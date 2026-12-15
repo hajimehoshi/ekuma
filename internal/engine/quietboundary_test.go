@@ -54,7 +54,7 @@ func TestQuietContextBoundary(t *testing.T) {
 		storageLookups := map[string][]string{
 			"diagnosticDataProperty": {
 				"ExecutionContext.ExceptionDescription",
-				"Error.Error",
+				"Space.ErrorOf",
 				"agent.newErrorData",
 				"agent.typeName",
 			},

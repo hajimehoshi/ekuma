@@ -460,3 +460,87 @@ func TestConcurrentValueStringAndScriptError(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	_, err := runScript(ctx, &vm, "throw.js", `
+		globalThis.thrownErr = new Error("original");
+		throw globalThis.thrownErr;
+	`)
+	se, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+	}
+
+	_, objErr := runScript(ctx, &vm, "throwobj.js", `
+		globalThis.thrownObj = { message: "plain-original" };
+		throw globalThis.thrownObj;
+	`)
+	objSE, ok := errors.AsType[*ekuma.ScriptError](objErr)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", objErr, objErr)
+	}
+
+	const goroutines = 8
+	var errMsgs [goroutines]string
+	var objMsgs [goroutines]string
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := range goroutines {
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			for range 20 {
+				errMsgs[idx] = se.Error()
+				objMsgs[idx] = objSE.Error()
+			}
+		}(i)
+	}
+
+	close(start)
+	// Mutate the thrown objects on the VM goroutine while background goroutines call Error().
+	if _, err := runScript(ctx, &vm, "mutate.js", `
+		for (let i = 0; i < 64; i++) {
+			globalThis.thrownErr.stack = "overwritten-" + i;
+			globalThis.thrownErr.message = "mutated-" + i;
+			globalThis.thrownErr["extra" + i] = i;
+			globalThis.thrownObj.stack = "obj-stack-" + i;
+			globalThis.thrownObj.message = "obj-mutated-" + i;
+			globalThis.thrownObj["extra" + i] = i;
+		}
+	`); err != nil {
+		t.Fatalf("mutate: %v", err)
+	}
+	wg.Wait()
+
+	if errMsgs[0] == "" {
+		t.Error("se.Error() returned empty string")
+	}
+	if objMsgs[0] != "plain-original" {
+		t.Errorf("objSE.Error() = %q, want %q", objMsgs[0], "plain-original")
+	}
+	for i := 1; i < goroutines; i++ {
+		if errMsgs[i] != errMsgs[0] {
+			t.Errorf("se.Error() goroutine %d = %q, want %q", i, errMsgs[i], errMsgs[0])
+		}
+		if objMsgs[i] != objMsgs[0] {
+			t.Errorf("objSE.Error() goroutine %d = %q, want %q", i, objMsgs[i], objMsgs[0])
+		}
+	}
+
+	// Copying a ScriptError value shares the cached error safely.
+	seCopy := *se
+	if got := seCopy.Error(); got != errMsgs[0] {
+		t.Errorf("seCopy.Error() = %q, want %q", got, errMsgs[0])
+	}
+
+	// Repeated Error() calls return the cached string without allocating.
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = se.Error()
+	}); allocs != 0 {
+		t.Errorf("cached ScriptError.Error() allocs = %v, want 0", allocs)
+	}
+}
