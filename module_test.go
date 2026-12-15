@@ -4755,3 +4755,180 @@ func TestReentrantImportDeferNoDeadlock(t *testing.T) {
 		}
 	})
 }
+
+func TestReentrantImportDeferIndependentDeps(t *testing.T) {
+	ctx := t.Context()
+
+	installLog := func(t *testing.T, vm *ekuma.VM, logs *[]string) {
+		t.Helper()
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			*logs = append(*logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("EvaluatingAsyncRejectionMatchesPreStarted", func(t *testing.T) {
+		runCase := func(t *testing.T, reentrant bool) {
+			t.Helper()
+			var vm ekuma.VM
+			var logs []string
+			gate, gateResolver := vm.NewPromise()
+			marker := vm.ValueOf(map[string]any{"marker": true})
+
+			aSrc := `log("a");`
+			if reentrant {
+				aSrc = `log("a"); evalR();`
+			}
+			l := newMemoryModules(&vm, map[string]string{
+				"main.mjs": `import "a.mjs"; import "x.mjs"; log("main");`,
+				"a.mjs":    aSrc,
+				"r.mjs":    `import "t.mjs"; log("r"); throw marker;`,
+				"t.mjs":    `await gate; log("t");`,
+				"x.mjs":    `import defer * as r from "r.mjs"; log("x");`,
+			})
+			installLog(t, &vm, &logs)
+			if err := vm.Global().Set(ctx, "gate", gate); err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "marker", marker); err != nil {
+				t.Fatal(err)
+			}
+
+			var pR ekuma.Value
+			if reentrant {
+				if err := vm.Global().Set(ctx, "evalR", vm.FuncOf("evalR", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "r.mjs"})
+					if err != nil {
+						return nil, err
+					}
+					pR, err = m.Evaluate(ctx)
+					return nil, err
+				})); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				modR, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "r.mjs"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				pR, err = modR.Evaluate(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			pMain := l.evaluate(t, "main.mjs")
+			if st, _ := pMain.PromiseState(); st != ekuma.PromisePending {
+				t.Errorf("before gate: main promise = %v, want pending", st)
+			}
+			if st, _ := pR.PromiseState(); st != ekuma.PromisePending {
+				t.Errorf("before gate: r promise = %v, want pending", st)
+			}
+
+			if err := gateResolver.Resolve(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			if st, reason := pR.PromiseState(); st != ekuma.PromiseRejected || !reason.Equal(marker) {
+				t.Errorf("r promise = %v (%v), want rejected with marker", st, reason)
+			}
+			if st, reason := pMain.PromiseState(); st != ekuma.PromiseRejected || !reason.Equal(marker) {
+				t.Errorf("main promise = %v (%v), want rejected with marker", st, reason)
+			}
+			wantLogs := []string{"a", "t", "r"}
+			if !slices.Equal(logs, wantLogs) {
+				t.Errorf("logs = %v, want %v", logs, wantLogs)
+			}
+		}
+
+		t.Run("PreStarted", func(t *testing.T) {
+			runCase(t, false)
+		})
+		t.Run("Reentrant", func(t *testing.T) {
+			runCase(t, true)
+		})
+	})
+
+	t.Run("ActiveEvaluatingBeforeSuspension", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		gate, gateResolver := vm.NewPromise()
+
+		l := newMemoryModules(&vm, map[string]string{
+			"main.mjs": `import "a.mjs"; log("main");`,
+			"a.mjs":    `log("a"); evalR();`,
+			"r.mjs":    `import "t.mjs"; log("r"); export const v = 42;`,
+			"t.mjs":    `log("t-before"); evalX(); await gate; log("t-after");`,
+			"x.mjs":    `import defer * as r from "r.mjs"; log("x:" + r.v); export const got = r.v;`,
+		})
+		installLog(t, &vm, &logs)
+		if err := vm.Global().Set(ctx, "gate", gate); err != nil {
+			t.Fatal(err)
+		}
+
+		var pR, pX ekuma.Value
+		if err := vm.Global().Set(ctx, "evalR", vm.FuncOf("evalR", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "r.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pR, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "evalX", vm.FuncOf("evalX", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "x.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pX, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pMain := l.evaluate(t, "main.mjs")
+		if st, r := pMain.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("main promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, _ := pR.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("before gate: r promise = %v, want pending", st)
+		}
+		if st, _ := pX.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("before gate: x promise = %v, want pending", st)
+		}
+
+		if err := gateResolver.Resolve(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		if st, r := pR.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("r promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := pX.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("x promise = %v (%v), want fulfilled", st, r)
+		}
+		modX, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "x.mjs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nsX, err := modX.Namespace(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := nsX.Get(ctx, "got")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Float() != 42 {
+			t.Errorf("x.got = %v, want 42", got)
+		}
+		wantLogs := []string{"a", "t-before", "main", "t-after", "r", "x:42"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+}
