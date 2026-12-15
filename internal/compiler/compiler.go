@@ -153,7 +153,7 @@ type scope struct {
 	// used is set once a using declaration of the scope was compiled.
 	used bool
 
-	// sortedBindsCache caches binds sorted by name while len(sortedBindsCache) == len(binds).
+	// sortedBindsCache caches binds sorted by name until binds is mutated.
 	sortedBindsCache []*binding
 
 	// evalSiteIdx caches the EvalScopes index for sibling direct eval calls in this scope.
@@ -887,7 +887,7 @@ func (f *fn) finish() *bytecode.Func {
 	}
 
 	b.MarkFusions()
-	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom())
+	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom(f.c.poll))
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {
@@ -1328,6 +1328,8 @@ func (s *scope) bind(sym *symbol, b *binding) {
 		s.binds = s.inline[:0]
 	}
 	s.binds = append(s.binds, b)
+	s.sortedBindsCache = nil
+	s.evalSiteValid = false
 }
 
 // unbind removes the binding b from s.
@@ -1339,6 +1341,8 @@ func (s *scope) unbind(b *binding) {
 		i--
 	}
 	s.binds = slices.Delete(s.binds, i, i+1)
+	s.sortedBindsCache = nil
+	s.evalSiteValid = false
 }
 
 // unlink removes the binding b from the bindings of its name.
@@ -1388,7 +1392,10 @@ func (s *scope) lookup(name string) *binding {
 
 // sortedBinds returns the bindings of s sorted by name.
 func (s *scope) sortedBinds() []*binding {
-	if len(s.sortedBindsCache) == len(s.binds) {
+	if len(s.binds) == 0 {
+		return nil
+	}
+	if s.sortedBindsCache != nil {
 		return s.sortedBindsCache
 	}
 	bs := slices.Clone(s.binds)

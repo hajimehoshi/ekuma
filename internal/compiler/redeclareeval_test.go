@@ -171,3 +171,21 @@ func TestDirectEvalScopeSharing(t *testing.T) {
 		t.Errorf("len(EvalScopes) = %d, want 2 (one per distinct lexical scope)", got)
 	}
 }
+
+func TestDeclareAtInvalidatesSortedBindsCache(t *testing.T) {
+	before, after := compiler.DeclareAtEvalScopesForTest()
+	findIndex := func(es bytecode.EvalScope, name string) (int32, bool) {
+		for _, v := range es.Vars {
+			if v.Name == name {
+				return v.Index, true
+			}
+		}
+		return -1, false
+	}
+	if idx, ok := findIndex(before, "a"); !ok || idx != 0 {
+		t.Errorf("before eval scope: a = (%d, %v), want (0, true)", idx, ok)
+	}
+	if idx, ok := findIndex(after, "a"); !ok || idx != 2 {
+		t.Errorf("after declareAt eval scope: a = (%d, %v), want (2, true)", idx, ok)
+	}
+}

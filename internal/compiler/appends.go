@@ -850,9 +850,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			return true
 		}
 		if in.Op == bytecode.OpBitAndK {
-			return !(pc+2 < len(code) && code[pc+1].Op == bytecode.OpShlK &&
-				code[pc+1].A == in.A && code[pc+1].B == in.A && code[pc+1].Discard() &&
-				code[pc+2].Op == bytecode.OpAdd)
+			return !bytecode.IsBitAndShlAdd(code, pc)
 		}
 		return false
 	}

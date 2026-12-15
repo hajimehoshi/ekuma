@@ -275,19 +275,8 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 			p.thisReg, p.thisSloppy = i.A, true
 		}
 	}
-	p.clearFrom = f.NumParams
+	p.clearFrom = f.ClearFrom(poller)
 	var pacer poll.Pacer
-	for _, instr := range f.Code {
-		pacer.Step(poller)
-		switch instr.Op {
-		case bytecode.OpLoadThis, bytecode.OpLoadThisSloppy, bytecode.OpLoadNewTarget, bytecode.OpLoadHome, bytecode.OpLoadCallee, bytecode.OpLoadTDZ:
-			if int(instr.A) == p.clearFrom {
-				p.clearFrom++
-				continue
-			}
-		}
-		break
-	}
 	for _, d := range f.Upvals {
 		pacer.Step(poller)
 		if d.ByValue {
@@ -310,9 +299,7 @@ func (p *FuncProto) ObjectLitShapes() []*Shape           { return p.objectLitSha
 func (p *FuncProto) Length() int                         { return p.length }
 func (p *FuncProto) Nparams() int                        { return p.nparams }
 func (p *FuncProto) Nclear() int                         { return p.nclear }
-func (p *FuncProto) SetNclear(n int)                     { p.nclear = n }
 func (p *FuncProto) Nregs() int                          { return p.nregs }
-func (p *FuncProto) ClearFrom() int                      { return p.clearFrom }
 func (p *FuncProto) Strict() bool                        { return p.strict }
 func (p *FuncProto) IsGenerator() bool                   { return p.isGenerator }
 func (p *FuncProto) IsAsync() bool                       { return p.isAsync }

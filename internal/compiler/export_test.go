@@ -78,3 +78,22 @@ func ExclusiveReadsForTest(code []bytecode.Instr, regs []int32, bigint bool) (re
 	}
 	return f.exclusiveReads(regs, bigint)
 }
+
+// DeclareAtEvalScopesForTest declares bindings in a scope, records an eval site, replaces one
+// binding via declareAt (preserving len(scope.binds)), and records a second eval site.
+func DeclareAtEvalScopesForTest() (before, after bytecode.EvalScope) {
+	c := newCompiler(&ast.Program{}, "test.js")
+	defer putScratch(c.scratch)
+	f := &fn{
+		c:        c,
+		f:        &bytecode.Func{},
+		isScript: true,
+	}
+	f.scope = &scope{fn: f}
+	f.declareAt("a", bindVar, 0).initialized = true
+	f.declareAt("b", bindVar, 1).initialized = true
+	i1 := f.evalSite()
+	f.declareAt("a", bindVar, 2).initialized = true
+	i2 := f.evalSite()
+	return f.f.EvalScopes[i1], f.f.EvalScopes[i2]
+}

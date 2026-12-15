@@ -366,10 +366,25 @@ func CanFuseTriple(code []Instr, pc int) bool {
 		last.Op == OpSetProp && last.A == first.B && last.C == mid.A
 }
 
+// IsBitAndShlAdd reports whether code[pc] is an [OpBitAndK] fused with a following
+// [OpShlK] with [FlagDiscard] and [OpAdd].
+func IsBitAndShlAdd(code []Instr, pc int) bool {
+	if pc < 0 || pc+2 >= len(code) {
+		return false
+	}
+	in := code[pc]
+	return in.Op == OpBitAndK && code[pc+1].Op == OpShlK &&
+		code[pc+1].A == in.A && code[pc+1].B == in.A && code[pc+1].Discard() &&
+		code[pc+2].Op == OpAdd
+}
+
 // ClearFrom returns the first register from [Func.NumParams] on that a new frame must clear.
-func (f *Func) ClearFrom() int {
+// poller, when not nil, is called periodically during long scans.
+func (f *Func) ClearFrom(poller poll.Poller) int {
 	clearFrom := f.NumParams
+	var pacer poll.Pacer
 	for _, instr := range f.Code {
+		pacer.Step(poller)
 		switch instr.Op {
 		case OpLoadThis, OpLoadThisSloppy, OpLoadNewTarget, OpLoadHome, OpLoadCallee, OpLoadTDZ:
 			if int(instr.A) == clearFrom {
@@ -516,9 +531,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 				if !in.Discard() && in.A >= 0 && int(in.A) < nclear {
 					defA = 1 << uint(in.A)
 				}
-				if next+1 < len(code) && code[next].Op == OpShlK &&
-					code[next].A == in.A && code[next].B == in.A && code[next].Discard() &&
-					code[next+1].Op == OpAdd {
+				if IsBitAndShlAdd(code, pc) {
 					// OpBitAndK fused with OpShlK(FlagDiscard) + OpAdd either writes in.A and
 					// runs next (unfused), or skips writing in.A and executes code[next+1] directly.
 					out |= live[next] &^ defA
