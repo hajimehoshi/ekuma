@@ -920,14 +920,14 @@ func (t *Table) oversized() bool {
 func (t *Table) compact(poller poll.Poller) {
 	// A compaction that can poll in entry copying, reindexing, or slot clearing must keep the
 	// current entries, index, and cursor generations intact until their replacements are ready.
-	if t.n >= poll.Interval || t.longKeys || (t.indexed && (slotCount(t.capacity()) >= poll.Interval || slotCount(t.capacity()) > poll.Chunk)) {
+	room := t.capacity()
+	if t.oversized() {
+		room = max(2*t.live, 1)
+	}
+	if t.n >= poll.Interval || t.longKeys || (t.indexed && slotCount(room) > poll.Chunk) {
 		var removed []int32
 		if t.gen != nil && t.live > 0 {
 			removed = make([]int32, 0, t.n-t.live)
-		}
-		room := t.capacity()
-		if t.oversized() {
-			room = max(2*t.live, 1)
 		}
 		var dst Table
 		removed = dst.copyLive(poller, t, room, removed)
