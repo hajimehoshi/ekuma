@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package temporal implements The abstract operations of the Temporal built-in objects:
+// Package temporal implements the abstract operations of the Temporal built-in objects:
 // the ISO 8601 calendar, epoch nanoseconds, durations and their rounding, time zones, and
 // the RFC 9557 string format.
 package temporal

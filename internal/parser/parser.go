@@ -6,7 +6,7 @@
 // Key invariants:
 //   - Supports scripts, ES modules, direct and indirect eval, and dynamic function bodies,
 //     including strict-mode validation, cover-grammar reinterpretation, Annex B extensions, and
-//     UTF-16 source position tracking via internal/srcpos.
+//     source position tracking via internal/srcpos.
 //   - Enforces early errors specified by ECMAScript during parsing so invalid programs fail
 //     before compilation.
 //   - Long parses accept a [poll.Poller] for cooperative cancellation and bound recursion depth

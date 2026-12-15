@@ -12,7 +12,7 @@
 //     disassembly, and validation.
 //   - [TrimClear] computes the minimal register prefix that must be cleared on frame entry to
 //     prevent observing stale registers from reused call windows.
-//   - Static bytecode verification ([Validate]) is exercised under the ekumavalidate build tag.
+//   - Static bytecode verification ([Func.Validate]) is exercised under the ekumavalidate build tag.
 package bytecode
 
 import (

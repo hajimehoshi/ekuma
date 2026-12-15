@@ -22,7 +22,8 @@ Supporting packages follow the same direction:
 - **Leaf primitives**: `internal/poll` defines cooperative interruption polling; `internal/wtf8`
   implements WTF-8 strings; `internal/shortstrings` packs short strings into a 64-bit word;
   `internal/numconv` implements ECMAScript number parsing and formatting; `internal/srcpos` maps
-  UTF-8 source offsets to UTF-16 line and column positions.
+  UTF-8 source offsets to 1-based lines and either code-point columns (`Position`, used for
+  `SyntaxError` and stack frames) or UTF-16 code-unit columns (`SourceLine`).
 - **Data layer (`internal/storage`)**: Defines `Value`, `Object`, `Shape`, inline caches, packed
   arrays, and string/BigInt representations. Nothing in `storage` can execute JavaScript or host
   code. To prevent packages above `engine` from reaching into low-level object representation,
@@ -39,7 +40,9 @@ Supporting packages follow the same direction:
   top of `engine`, `quiet`, and the allowlisted `storage` surface.
 - **Optional `Intl` (`intl`, `internal/intl/*`, `internal/builtin/intl`)**: `intl` registers
   ECMA-402 and locale-aware hooks at init time. Importing `ekuma` without `intl` keeps CLDR and ICU
-  data tables out of the binary; `internal/nointl` provides the lightweight fallback.
+  data tables out of the binary, using the non-`intl` fallbacks in `internal/builtin`,
+  `internal/temporal`, and `internal/engine` (`internal/nointl` is a test-only package verifying
+  non-`intl` behavior).
 
 ## Value, object, and string representation
 

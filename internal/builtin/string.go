@@ -1117,7 +1117,7 @@ func unitStrings(cx *engine.ExecutionContext, out []storage.Value, s storage.Val
 // stringMapping is a mapping of the well-formed strings.
 type stringMapping struct {
 	// f maps s[start:end], which begins and ends at boundaries, in the context of the rest of s.
-	// poll is called now and then while f maps a long part.
+	// poller is called now and then while f maps a long part.
 	f func(poller poll.Poller, s string, start, end int) string
 
 	// fLimited is like f, bounded to at most limit output bytes.

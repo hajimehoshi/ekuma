@@ -370,7 +370,7 @@ EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiff' ./intl -intl.diff.see
 Ekuma's code is licensed under [0BSD](LICENSE). The data tables Ekuma generates
 from Unicode, CLDR, and ICU releases are licensed under the [Unicode License v3](internal/unicode/LICENSE).
 The projected [Chinese](internal/intl/calendar/NOTICE-lunar-go) and historical [Chinese](internal/intl/calendar/NOTICE-lunarsolar) and [Korean](internal/intl/calendar/NOTICE-dotnet) calendar tables are licensed under the MIT License.
-The [purego](internal/intl/locale/NOTICE-purego) dependency used by `intl` on `GOOS=darwin` and Cgo-enabled `GOOS=android` builds is licensed under the Apache License 2.0 (with Go-derived headers under a BSD-3-Clause notice).
+The [purego](internal/intl/locale/NOTICE-purego) dependency used by `intl` on `GOOS=darwin`, `GOOS=ios`, and Cgo-enabled `GOOS=android` builds is licensed under the Apache License 2.0 (with Go-derived headers under a BSD-3-Clause notice).
 
 Every build includes Unicode character and emoji data, so all distributions must
 include the Unicode copyright and permission notice.
@@ -384,7 +384,7 @@ include the Unicode copyright and permission notice.
   - [Projected Chinese calendar data from lunar-go (MIT)](internal/intl/calendar/NOTICE-lunar-go)
   - [Historical Chinese calendar data from Lunar-Solar-Calendar-Converter (MIT)](internal/intl/calendar/NOTICE-lunarsolar)
   - [Historical Korean calendar data from .NET (MIT)](internal/intl/calendar/NOTICE-dotnet)
-  - [purego](https://github.com/ebitengine/purego) ([Apache License 2.0](internal/intl/locale/NOTICE-purego); linked on `GOOS=darwin`, and on `GOOS=android` when Cgo is enabled, for system locale detection)
+  - [purego](https://github.com/ebitengine/purego) ([Apache License 2.0](internal/intl/locale/NOTICE-purego); linked on `GOOS=darwin` and `GOOS=ios`, and on `GOOS=android` when Cgo is enabled, for system locale detection)
   - ICU4C word break dictionaries
     - [Thai](internal/unicode/wordbreak/NOTICE-thai)
     - [Khmer](internal/unicode/wordbreak/NOTICE-khmer)
