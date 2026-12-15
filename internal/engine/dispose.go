@@ -144,7 +144,6 @@ func (cx *ExecutionContext) disposeStep(dc *DisposeCapability) (storage.Value, b
 		r := dc.stack[len(dc.stack)-1]
 		if r.hint == SyncDispose && dc.needsAwait && !dc.hasAwaited {
 			dc.needsAwait = false
-			dc.hasAwaited = true
 			return storage.Undefined, true
 		}
 		dc.stack = storage.WithoutLast(dc.stack)

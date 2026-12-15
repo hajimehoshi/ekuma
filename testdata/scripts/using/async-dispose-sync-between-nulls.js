@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "DisposeResources sets hasAwaited on synthetic Await(undefined) before sync-dispose"
+description: "DisposeResources synthetic Await(undefined) before sync-dispose leaves hasAwaited false"
 flags: [async]
 ---*/
 
@@ -17,6 +17,22 @@ async function withUsing() {
 	};
 	await using c = null;
 	log.push("body-end");
+}
+
+async function withTwoSyncAfterNulls() {
+	using d = {
+		[Symbol.dispose]() {
+			log.push("d");
+		},
+	};
+	await using c = null;
+	using b = {
+		[Symbol.dispose]() {
+			log.push("b");
+		},
+	};
+	await using a = null;
+	log.push("body");
 }
 
 function tickCounter(prefix) {
@@ -35,8 +51,9 @@ var p1 = withUsing().then(() => {
 var t1 = tickCounter("t1");
 
 Promise.all([p1, t1]).then(() => {
-	// c triggers 1 synthetic Await(undefined) before b; a must not trigger a second one.
-	assert.sameValue(log.join(","), "body-end,sync-dispose,t1:1,using-done,t1:2,t1:3");
+	// c triggers a synthetic Await(undefined) before b without setting hasAwaited,
+	// so a triggers the final Await(undefined).
+	assert.sameValue(log.join(","), "body-end,sync-dispose,t1:1,t1:2,using-done,t1:3");
 
 	log = [];
 	var stack = new AsyncDisposableStack();
@@ -54,4 +71,21 @@ Promise.all([p1, t1]).then(() => {
 	return Promise.all([p2, t2]);
 }).then(() => {
 	assert.sameValue(log.join(","), "stack-sync,t2:1,stack-done,t2:2,t2:3");
+
+	log = [];
+	var p3 = withTwoSyncAfterNulls().then(() => {
+		log.push("done");
+	});
+	var t3 = Promise.resolve().then(() => {
+		log.push("t1");
+	}).then(() => {
+		log.push("t2");
+	}).then(() => {
+		log.push("t3");
+	});
+	return Promise.all([p3, t3]);
+}).then(() => {
+	// a triggers a synthetic Await(undefined) before b without setting hasAwaited,
+	// so c triggers a second synthetic Await(undefined) before d.
+	assert.sameValue(log.join(","), "body,b,t1,d,t2,done,t3");
 }).then(() => $DONE(), $DONE);
