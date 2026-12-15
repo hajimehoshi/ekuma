@@ -746,9 +746,14 @@ func TestEntryMatrixNestedForeignOperand(t *testing.T) {
 			t.Run("IdleHealthyForeign/"+wv.name+"/"+tc.name, func(t *testing.T) {
 				f := newEntryMatrixFixture(t)
 				var other ekuma.VM
-				p := recoverHostPanic(func() { tc.call(t.Context(), f, wv.wrap(other.Global())) })
+				// Pass a pre-canceled ctx to confirm nested foreign-VM check precedes ctx.Err().
+				canceled, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				p := recoverHostPanic(func() { tc.call(canceled, f, wv.wrap(other.Global())) })
 				assertForeignPanic(t, p)
 				assertVMUsable(t, f.vm)
+				assertVMUsable(t, &other)
 			})
 
 			t.Run("IdleUnusableForeign/"+wv.name+"/"+tc.name, func(t *testing.T) {
@@ -756,7 +761,10 @@ func TestEntryMatrixNestedForeignOperand(t *testing.T) {
 				var other ekuma.VM
 				foreign := other.Global()
 				poisonVM(t, &other)
-				checkUnusable(t, func() { tc.call(t.Context(), f, wv.wrap(foreign)) })
+				canceled, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				checkUnusable(t, func() { tc.call(canceled, f, wv.wrap(foreign)) })
 				assertVMUsable(t, f.vm)
 			})
 
@@ -774,6 +782,27 @@ func TestEntryMatrixNestedForeignOperand(t *testing.T) {
 				}
 				checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
 				checkUnusable(t, func() { f.vm.Global() })
+				assertVMUsable(t, &other)
+			})
+
+			t.Run("PreCanceledRunningForeignOperandPoisonsForeignVM/"+wv.name+"/"+tc.name, func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+				canceled, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				outer := other.FuncOf("outer", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					p := recoverHostPanic(func() { tc.call(canceled, f, wv.wrap(foreign)) })
+					assertForeignPanic(t, p)
+					return 42, nil
+				})
+				if err := other.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), &other, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { other.Global() })
+				assertVMUsable(t, f.vm)
 			})
 		}
 	}
@@ -1413,5 +1442,166 @@ func TestEntryMatrixReceiverlessValueOperands(t *testing.T) {
 				assertVMUsable(t, &vm)
 			})
 		}
+	})
+}
+
+func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
+	wrapVariants := []struct {
+		name string
+		wrap func(v ekuma.Value) any
+	}{
+		{
+			name: "Slice",
+			wrap: func(v ekuma.Value) any {
+				return []any{v}
+			},
+		},
+		{
+			name: "Map",
+			wrap: func(v ekuma.Value) any {
+				return map[string]any{
+					"k": v,
+				}
+			},
+		},
+	}
+
+	hostedUnsupported := []struct {
+		name string
+		call func(ctx context.Context, f *entryMatrixFixture, container any)
+	}{
+		{
+			name: "Symbol.Set",
+			call: func(ctx context.Context, f *entryMatrixFixture, container any) {
+				_ = f.sym.Set(ctx, "k", container)
+			},
+		},
+		{
+			name: "Object.Invoke",
+			call: func(ctx context.Context, f *entryMatrixFixture, container any) {
+				_, _ = f.obj.Invoke(ctx, container)
+			},
+		},
+	}
+
+	for _, wv := range wrapVariants {
+		for _, tc := range hostedUnsupported {
+			t.Run(tc.name+"/"+wv.name+"/IdleReceiverRunningForeign", func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+
+				outer := other.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					p := recoverHostPanic(func() { tc.call(ctx, f, wv.wrap(foreign)) })
+					assertForeignPanic(t, p)
+					return 1, nil
+				})
+				if err := other.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), &other, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { other.Global() })
+				assertVMUsable(t, f.vm)
+			})
+
+			t.Run(tc.name+"/"+wv.name+"/RunningReceiverIdleForeign", func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+
+				outer := f.vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					p := recoverHostPanic(func() { tc.call(ctx, f, wv.wrap(foreign)) })
+					assertForeignPanic(t, p)
+					return 1, nil
+				})
+				if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { f.vm.Global() })
+				assertVMUsable(t, &other)
+			})
+
+			t.Run(tc.name+"/"+wv.name+"/UnusableForeign", func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+				poisonVM(t, &other)
+
+				checkUnusable(t, func() { tc.call(t.Context(), f, wv.wrap(foreign)) })
+				assertVMUsable(t, f.vm)
+			})
+		}
+
+		t.Run("Undefined.Set/"+wv.name+"/UnusableOperand", func(t *testing.T) {
+			var other ekuma.VM
+			foreign := other.Global()
+			poisonVM(t, &other)
+
+			checkUnusable(t, func() { _ = ekuma.Undefined.Set(t.Context(), "k", wv.wrap(foreign)) })
+		})
+
+		t.Run("Undefined.Call/"+wv.name+"/MixedVMSecondRunning", func(t *testing.T) {
+			var vm1, vm2 ekuma.VM
+			v1 := vm1.Global()
+			v2 := vm2.Global()
+
+			outer := vm2.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				p := recoverHostPanic(func() {
+					_, _ = ekuma.Undefined.Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
+				})
+				assertForeignPanic(t, p)
+				return 1, nil
+			})
+			if err := vm2.Global().Set(t.Context(), "outer", outer); err != nil {
+				t.Fatalf("Set outer: %v", err)
+			}
+			checkUnusable(t, func() { _, _ = runScript(t.Context(), &vm2, "call.js", `outer() + 1`) })
+			checkUnusable(t, func() { vm2.Global() })
+			assertVMUsable(t, &vm1)
+		})
+
+		t.Run("Undefined.Call/"+wv.name+"/MixedVMFirstRunning", func(t *testing.T) {
+			var vm1, vm2 ekuma.VM
+			v1 := vm1.Global()
+			v2 := vm2.Global()
+
+			outer := vm1.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				p := recoverHostPanic(func() {
+					_, _ = ekuma.Undefined.Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
+				})
+				assertForeignPanic(t, p)
+				return 1, nil
+			})
+			if err := vm1.Global().Set(t.Context(), "outer", outer); err != nil {
+				t.Fatalf("Set outer: %v", err)
+			}
+			checkUnusable(t, func() { _, _ = runScript(t.Context(), &vm1, "call.js", `outer() + 1`) })
+			checkUnusable(t, func() { vm1.Global() })
+			assertVMUsable(t, &vm2)
+		})
+	}
+
+	t.Run("Undefined.Set/SingleMapMixedVM", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		v1 := vm1.Global()
+		v2 := vm2.Global()
+
+		outer := vm2.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			p := recoverHostPanic(func() {
+				_ = ekuma.Undefined.Set(ctx, "k", map[string]any{
+					"a": v1,
+					"b": v2,
+				})
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "outer", outer); err != nil {
+			t.Fatalf("Set outer: %v", err)
+		}
+		checkUnusable(t, func() { _, _ = runScript(t.Context(), &vm2, "call.js", `outer() + 1`) })
+		checkUnusable(t, func() { vm2.Global() })
+		assertVMUsable(t, &vm1)
 	})
 }

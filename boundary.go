@@ -28,26 +28,36 @@ func (vm *VM) poisonRunningForeign(v Value) {
 	}
 }
 
-func (vm *VM) poisonRunningForeignAny(x any) {
-	var path []containerID
-	var steps int64
-	vm.poisonRunningForeignAnyRec(x, &path, &steps, 0)
+func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
+	switch x := x.(type) {
+	case Value:
+		return fn(x)
+	case []any, map[string]any:
+		var path []containerID
+		var steps int64
+		return visitAnyValuesRec(x, &path, &steps, 0, sortedMaps, fn)
+	default:
+		return true
+	}
 }
 
-func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int64, depth int) {
+func visitAnyValuesRec(x any, path *[]containerID, steps *int64, depth int, sortedMaps bool, fn func(Value) bool) bool {
 	if depth >= maxValueDepth {
-		return
+		return true
 	}
 	switch x := x.(type) {
 	case Value:
-		vm.poisonRunningForeign(x)
+		return fn(x)
 	case []any:
 		*steps++
-		if *steps > maxValueElements || len(x) == 0 {
-			return
+		if *steps > maxValueElements {
+			return false
+		}
+		if len(x) == 0 {
+			return true
 		}
 		if hasSliceCycleInPath(*path, x) {
-			return
+			return true
 		}
 		idx := len(*path)
 		*path = append(*path, containerID{})
@@ -58,19 +68,24 @@ func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int6
 		for i := range x {
 			*steps++
 			if *steps > maxValueElements {
-				return
+				return false
 			}
 			(*path)[idx].elem = &x[i]
-			vm.poisonRunningForeignAnyRec(x[i], path, steps, depth+1)
+			if !visitAnyValuesRec(x[i], path, steps, depth+1, sortedMaps, fn) {
+				return false
+			}
 		}
 	case map[string]any:
 		*steps++
-		if *steps > maxValueElements || len(x) == 0 {
-			return
+		if *steps > maxValueElements {
+			return false
+		}
+		if len(x) == 0 {
+			return true
 		}
 		id := mapContainerID(x)
 		if slices.Contains(*path, id) {
-			return
+			return true
 		}
 		idx := len(*path)
 		*path = append(*path, id)
@@ -78,14 +93,41 @@ func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int6
 			(*path)[idx] = containerID{}
 			*path = (*path)[:idx]
 		}()
+		if sortedMaps && len(x) > 1 && int64(len(x)) <= maxValueElements-*steps {
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				*steps++
+				if *steps > maxValueElements {
+					return false
+				}
+				if !visitAnyValuesRec(x[k], path, steps, depth+1, sortedMaps, fn) {
+					return false
+				}
+			}
+			return true
+		}
 		for _, v := range x {
 			*steps++
 			if *steps > maxValueElements {
-				return
+				return false
 			}
-			vm.poisonRunningForeignAnyRec(v, path, steps, depth+1)
+			if !visitAnyValuesRec(v, path, steps, depth+1, sortedMaps, fn) {
+				return false
+			}
 		}
 	}
+	return true
+}
+
+func (vm *VM) poisonRunningForeignAny(x any) {
+	visitAnyValues(x, false, func(v Value) bool {
+		vm.poisonRunningForeign(v)
+		return true
+	})
 }
 
 func (vm *VM) poisonRunningForeignModule(m *Module) {
@@ -168,35 +210,37 @@ func variadicOperands(direct Value, args []any) hostOperands {
 	}
 }
 
-func (op hostOperands) poisonRunningForeign(target *VM) {
-	target.poisonRunningForeign(op.direct)
-	if op.hasSingle {
-		target.poisonRunningForeignAny(op.single)
+func (op hostOperands) visitValues(sortedMaps bool, fn func(Value) bool) {
+	if !fn(op.direct) {
+		return
+	}
+	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, fn) {
+		return
 	}
 	for _, arg := range op.rest {
-		target.poisonRunningForeignAny(arg)
+		if !visitAnyValues(arg, sortedMaps, fn) {
+			return
+		}
 	}
 }
 
+func (op hostOperands) poisonRunningForeign(target *VM) {
+	op.visitValues(false, func(v Value) bool {
+		target.poisonRunningForeign(v)
+		return true
+	})
+}
+
 func (op hostOperands) firstDirectOwner() *VM {
-	if owner := op.direct.owner(); owner != nil {
-		return owner
-	}
-	if op.hasSingle {
-		if a, ok := op.single.(Value); ok {
-			if owner := a.owner(); owner != nil {
-				return owner
-			}
+	var found *VM
+	op.visitValues(true, func(v Value) bool {
+		if owner := v.owner(); owner != nil {
+			found = owner
+			return false
 		}
-	}
-	for _, arg := range op.rest {
-		if a, ok := arg.(Value); ok {
-			if owner := a.owner(); owner != nil {
-				return owner
-			}
-		}
-	}
-	return nil
+		return true
+	})
+	return found
 }
 
 func (vm *VM) checkDirectUsable(v Value) {
@@ -217,29 +261,23 @@ func (vm *VM) checkDirectForeign(v Value) {
 	}
 }
 
-// acceptDirect validates direct Value operands in deterministic two-pass order.
+// acceptDirect validates direct and container-nested Value operands in deterministic two-pass
+// order: all unusable-VM checks precede all foreign-VM checks.
 func (vm *VM) acceptDirect(op hostOperands) {
-	vm.checkDirectUsable(op.direct)
-	if op.hasSingle {
-		if a, ok := op.single.(Value); ok {
-			vm.checkDirectUsable(a)
+	var firstForeign Value
+	var hasForeign bool
+	op.visitValues(true, func(v Value) bool {
+		vm.checkDirectUsable(v)
+		if !hasForeign {
+			if owner := v.owner(); owner != nil && owner != vm {
+				firstForeign = v
+				hasForeign = true
+			}
 		}
-	}
-	for _, arg := range op.rest {
-		if a, ok := arg.(Value); ok {
-			vm.checkDirectUsable(a)
-		}
-	}
-	vm.checkDirectForeign(op.direct)
-	if op.hasSingle {
-		if a, ok := op.single.(Value); ok {
-			vm.checkDirectForeign(a)
-		}
-	}
-	for _, arg := range op.rest {
-		if a, ok := arg.(Value); ok {
-			vm.checkDirectForeign(a)
-		}
+		return true
+	})
+	if hasForeign {
+		vm.checkDirectForeign(firstForeign)
 	}
 }
 
@@ -379,6 +417,7 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, f func(v
 	}
 	target = r.realm.vm
 	target.initIfNeeded()
+	target.resume()
 	target.acceptDirect(singleOperand(x))
 	_, err := target.run(ctx, r.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, f(target, r.realm.cx)
@@ -411,6 +450,7 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 	if host.e.Unusable() {
 		host.e.ResumeInterruption()
 	}
+	host.resume()
 	host.acceptDirect(op)
 	if v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
 		return Undefined, &ValueError{

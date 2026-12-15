@@ -179,12 +179,12 @@ func TestLimitedWTF8Builders(t *testing.T) {
 // or capped chunks.
 var boundedBulkStdlibAllowlist = map[string]string{
 	// ekuma
-	"ekuma.enterSyncValueMap":             "host-supplied synthetic module export names",
-	"ekuma.Realm.newSyntheticModule":      "host-supplied synthetic module export names",
-	"ekuma.VM.objectOfUnpolled":           "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.mapProperties":              "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.checkContainerCycle":        "bounded by maxValueDepth container nesting stack",
-	"ekuma.VM.poisonRunningForeignAnyRec": "bounded by maxValueDepth container nesting stack",
+	"ekuma.enterSyncValueMap":        "host-supplied synthetic module export names",
+	"ekuma.Realm.newSyntheticModule": "host-supplied synthetic module export names",
+	"ekuma.VM.objectOfUnpolled":      "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.mapProperties":         "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.checkContainerCycle":   "bounded by maxValueDepth container nesting stack",
+	"ekuma.visitAnyValuesRec":        "bounded by maxValueDepth container nesting stack and maxValueElements",
 
 	// internal/storage
 	"storage.ComparisonBudget.SameValueZero":         "compares at most poll.Interval bytes per call to slices.Equal",
