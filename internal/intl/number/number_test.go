@@ -1328,10 +1328,18 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 		want           string
 	}{
 		{
-			name:           "ru short collapses across magnitudes with same divisor",
+			name:           "ru short does not collapse compact affix",
 			locale:         "ru",
 			compactDisplay: "short",
 			x:              "44344.84",
+			y:              "100000",
+			want:           "44\u00a0тыс. – 100\u00a0тыс.",
+		},
+		{
+			name:           "ru short stays distinct from uncompacted start",
+			locale:         "ru",
+			compactDisplay: "short",
+			x:              "44",
 			y:              "100000",
 			want:           "44–100\u00a0тыс.",
 		},
@@ -1344,12 +1352,12 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 			want:           "1 тысяча – 100 тысяч",
 		},
 		{
-			name:           "ru long collapses matching plural affixes across magnitudes",
+			name:           "ru long does not collapse matching plural affixes",
 			locale:         "ru",
 			compactDisplay: "long",
 			x:              "5000",
 			y:              "100000",
-			want:           "5–100 тысяч",
+			want:           "5 тысяч – 100 тысяч",
 		},
 	}
 	for _, tc := range cases {

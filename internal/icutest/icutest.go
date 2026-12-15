@@ -160,7 +160,7 @@ func Run(t *testing.T) {
 		t.Run("number-parts", func(t *testing.T) {
 			runNumberParts(t, cldrDir)
 		})
-		runNumberRanges(t, cldrDir)
+		runNumberRanges(t, cldrDir, fixtures)
 		runListFormats(t, cldrDir)
 		t.Run("duration", func(t *testing.T) {
 			runDurationFormats(t, cldrDir)
@@ -237,7 +237,8 @@ func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
 			switch fixture {
 			case "cmsccoll.c", "cdateintervalformattest.c", "dtifmtts.cpp", "dtptngts.cpp", "udatpg_test.c", "DateTimeGeneratorTest.java",
 				"dtfmttst.cpp", "tztest.cpp", "TimeZoneFormatTest.java",
-				"OrdinalMonthTest.java", "caltest.cpp", "incaltst.cpp", "supplementalData.txt":
+				"OrdinalMonthTest.java", "caltest.cpp", "incaltst.cpp", "supplementalData.txt",
+				"NumberRangeFormatterTest.java":
 				entries = map[int]string{}
 				fixtures[name] = entries
 				ok = true

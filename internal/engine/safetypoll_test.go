@@ -2029,6 +2029,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/number.parseAffix":                    "parses a fixed CLDR number affix string",
 	"intl/number.pattern.affix":                 "processes tokens of a fixed CLDR number pattern affix",
 	"intl/number.codePoints":                    "counts runes in fixed CLDR middle/outer affix parts (not digit parts)",
+	"intl/number.hasNonSignAffix":               "scans fixed CLDR middle affix parts (not digit parts)",
 
 	// intl/date
 	"intl/date.newLocaleData":                      "walks resolved CLDR locale parent chain (at most ~4 steps)",

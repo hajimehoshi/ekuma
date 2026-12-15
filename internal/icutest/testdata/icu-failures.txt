@@ -131,3 +131,10 @@ localeDisplayName.txt 1116,1188,1302,1568,1684,1685,1758,1800,1838,1871,1872,191
 localeDisplayName.txt 1986,2028,2142,2442,2480,2522,2744,2745,2859,3086,3124,3164 base-parens
 localeDisplayName.txt 3202,3240,3314,3580,3581,3586,3658,3696,3848,3890,3924,4118 base-parens
 localeDisplayName.txt 4156,4188,4189,4226,4227,4264,4302,4303,4304,4456,4494,4532,4574 base-parens
+
+# Per ECMA-402 §16.5.20 (CollapseNumberRange) and UTS #35 Part 3, compact
+# notation affixes are never collapsed so ranges like [3, 5000] and [3000, 5000]
+# stay distinct. ICU 79.1's UNUM_RANGE_COLLAPSE_AUTO collapses "Tausend" on
+# [3000, 5000] in de-CH ("3–5 Tausend"), colliding with [3, 5000]. Recheck if
+# ICU stops collapsing compact affixes under UNUM_RANGE_COLLAPSE_AUTO.
+NumberRangeFormatterTest.java/formatRange 459 "3 Tausend – 5 Tausend"

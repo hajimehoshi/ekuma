@@ -18,7 +18,7 @@ type numberRangeSuite struct {
 	format ekuma.Value
 }
 
-func runNumberRanges(t *testing.T, root string) {
+func runNumberRanges(t *testing.T, root string, failures map[string]map[int]string) {
 	const java = "icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/"
 	for _, file := range []struct {
 		path string
@@ -45,6 +45,7 @@ func runNumberRanges(t *testing.T, root string) {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(root, file.path)
 			f := newFormatFixture(t, path)
+			f.trackOperations(failures)
 			s := &numberRangeSuite{
 				formatFixture: f,
 				format: f.function(`(op, locale, options, start, end) => {

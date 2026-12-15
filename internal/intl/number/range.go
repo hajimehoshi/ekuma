@@ -36,11 +36,29 @@ func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
 	return out
 }
 
+func hasNonSignAffix(parts ...[]Part) bool {
+	for _, ps := range parts {
+		for _, p := range ps {
+			switch p.Type {
+			case "minusSign", "plusSign", "literal":
+				continue
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func codePoints(parts ...[]Part) int {
 	n := 0
 	for _, ps := range parts {
 		for _, p := range ps {
-			n += utf8.RuneCountInString(p.Value)
+			for _, r := range p.Value {
+				if !isBidiControl(r) {
+					n++
+				}
+			}
 		}
 	}
 	return n
@@ -116,9 +134,15 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 
 	// The unit or currency name is the same on both sides, so it is shown once.
 	collapseOuter := true
-	// A compact literal that supplies the entire number belongs to its endpoint.
-	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 && xf.middleKey == yf.middleKey &&
-		partsString(poller, xf.middlePrefix)+partsString(poller, xf.middleSuffix) != "" &&
+	// Compact affixes and sign-only affixes are never collapsed: collapsing a
+	// compact suffix collides ranges such as [3, 5000] and [3000, 5000], and
+	// collapsing a sign-only affix collides negative ranges such as [-10, -5]
+	// with [-10, 5] (ECMA-402 §16.5.20, UTS #35 Part 3). A compact literal that
+	// supplies the entire number also belongs to its endpoint.
+	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 &&
+		xf.compactMag < 0 && yf.compactMag < 0 &&
+		hasNonSignAffix(xf.middlePrefix, xf.middleSuffix) &&
+		xf.middleKey == yf.middleKey &&
 		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
 		partsString(poller, xf.middlePrefix) == partsString(poller, yf.middlePrefix) &&
 		partsString(poller, xf.middleSuffix) == partsString(poller, yf.middleSuffix)

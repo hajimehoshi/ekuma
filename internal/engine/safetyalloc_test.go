@@ -355,7 +355,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/number.Formatter.digitParts":         "Grow capped to scanStep (64 KiB)",
 	"intl/number.parsePattern":                 "scans short CLDR number pattern",
 	"intl/number.parseAffix":                   "scans short CLDR number affix",
-	"intl/number.codePoints":                   "counts runes in short CLDR affix parts",
 	"intl/number.Formatter.formatRangeParts":   "checks short CLDR range pattern",
 	"intl/number.Digits.FormatToString":        "pads bounded fraction digits (<= 100)",
 

@@ -2518,6 +2518,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			numberFormatOuterPluralOnlyDiff(c.Method, ekumaRes, nodeRes) {
 			return "icu-compact-outer-plural-bug"
 		}
+		// ECMA-402 §16.5.20 (CollapseNumberRange) and UTS #35 Part 3 forbid collapsing
+		// compact-notation affixes and single-code-point affixes (ignoring Bidi_Control),
+		// whereas ICU's UNUM_RANGE_COLLAPSE_AUTO collapses compact affixes (e.g. "3–5 thousand")
+		// and counts Bidi_Control marks as code points (collapsing "\u061c-", "\u200e-", "\u200e¥", "٪\u061c").
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			icuNumberRangeCollapseDiff(c.Method, opts, ekumaRes, nodeRes) {
+			return "icu-formatRange-ambiguous-collapse (README.md)"
+		}
 		// ICU NumberRangeFormatter swaps leading collapsed unit+RLM and LRM+sign on Hebrew narrow unit ranges.
 		if hasHebrewPrefix(locales) && opts["style"] == "unit" &&
 			(c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
@@ -4235,6 +4243,78 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	if got := classifyDocumentedDiff(flexDayPeriod, okJSON("in the afternoon – in the evening"), okJSON("in the morning"), meta49); got != "" {
 		t.Errorf("flexible dayPeriod wrong period: expected no allowlist match, got %q", got)
 	}
+
+	compactRange := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "en-US",
+		Options: map[string]any{
+			"notation":       "compact",
+			"compactDisplay": "long",
+		},
+	}
+	if got := classifyDocumentedDiff(compactRange, okJSON("3 thousand – 5 thousand"), okJSON("3–5 thousand"), meta49); got == "" {
+		t.Errorf("compact range collapse: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(compactRange, okJSON("3 thousand – 6 thousand"), okJSON("3–5 thousand"), meta49); got != "" {
+		t.Errorf("compact range wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	bidiSignRange := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "he-IL",
+		Options: map[string]any{
+			"style": "decimal",
+		},
+	}
+	if got := classifyDocumentedDiff(bidiSignRange, okJSON("\u200e-10 – \u200e-5"), okJSON("\u200e-10–5"), meta49); got == "" {
+		t.Errorf("bidi sign range collapse: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(bidiSignRange, okJSON("\u200e-10 – \u200e-5"), okJSON("\u200e-10–6"), meta49); got != "" {
+		t.Errorf("bidi sign range wrong digit: expected no allowlist match, got %q", got)
+	}
+	if got := classifyDocumentedDiff(bidiSignRange, okJSON("-10 – -5"), okJSON("-10–5"), meta49); got != "" {
+		t.Errorf("non-bidi sign range collapse: expected no allowlist match, got %q", got)
+	}
+
+	bidiSignRangeParts := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRangeToParts",
+		Locales: "he-IL",
+		Options: map[string]any{
+			"style": "decimal",
+		},
+	}
+	ekumaBidiParts := []map[string]any{
+		{"source": "startRange", "type": "literal", "value": "\u200e"},
+		{"source": "startRange", "type": "minusSign", "value": "-"},
+		{"source": "startRange", "type": "integer", "value": "10"},
+		{"source": "shared", "type": "literal", "value": " – "},
+		{"source": "endRange", "type": "literal", "value": "\u200e"},
+		{"source": "endRange", "type": "minusSign", "value": "-"},
+		{"source": "endRange", "type": "integer", "value": "5"},
+	}
+	nodeBidiParts := []map[string]any{
+		{"source": "shared", "type": "literal", "value": "\u200e"},
+		{"source": "shared", "type": "minusSign", "value": "-"},
+		{"source": "startRange", "type": "integer", "value": "10"},
+		{"source": "shared", "type": "literal", "value": "–"},
+		{"source": "endRange", "type": "integer", "value": "5"},
+	}
+	nodeBidiPartsWrongDigit := []map[string]any{
+		{"source": "shared", "type": "literal", "value": "\u200e"},
+		{"source": "shared", "type": "minusSign", "value": "-"},
+		{"source": "startRange", "type": "integer", "value": "10"},
+		{"source": "shared", "type": "literal", "value": "–"},
+		{"source": "endRange", "type": "integer", "value": "6"},
+	}
+	if got := classifyDocumentedDiff(bidiSignRangeParts, okJSON(ekumaBidiParts), okJSON(nodeBidiParts), meta49); got == "" {
+		t.Errorf("bidi sign range parts collapse: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(bidiSignRangeParts, okJSON(ekumaBidiParts), okJSON(nodeBidiPartsWrongDigit), meta49); got != "" {
+		t.Errorf("bidi sign range parts wrong digit: expected no allowlist match, got %q", got)
+	}
 }
 
 func icuAccountingApproximatelySignDropped(method string, ekumaRes, nodeRes diffNodeResult) bool {
@@ -4327,6 +4407,229 @@ func icuFormatRangeCollapsedToFirstEndpoint(method string, ekumaRes, nodeRes dif
 			}
 		}
 		return hasStart && hasEnd
+	}
+	return false
+}
+
+func icuNumberRangeCollapseDiff(method string, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	isBidiCtrl := func(r rune) bool {
+		return unicode.Is(unicode.Bidi_Control, r)
+	}
+	hasBidiCtrl := func(s string) bool {
+		for _, r := range s {
+			if isBidiCtrl(r) {
+				return true
+			}
+		}
+		return false
+	}
+	nonBidiRunes := func(s string) int {
+		n := 0
+		for _, r := range s {
+			if !isBidiCtrl(r) {
+				n++
+			}
+		}
+		return n
+	}
+	hasDigit := func(s string) bool {
+		for _, r := range s {
+			if unicode.IsDigit(r) {
+				return true
+			}
+		}
+		return false
+	}
+	allowedAffix := func(affix string) bool {
+		if affix == "" || hasDigit(affix) {
+			return false
+		}
+		if opts["notation"] == "compact" && nonBidiRunes(affix) > 1 {
+			return true
+		}
+		return hasBidiCtrl(affix) && nonBidiRunes(affix) == 1
+	}
+
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
+			return false
+		}
+		if es == ns {
+			return false
+		}
+		er, nr := []rune(es), []rune(ns)
+		lcp := 0
+		for lcp < len(er) && lcp < len(nr) && er[lcp] == nr[lcp] {
+			lcp++
+		}
+		lcs := 0
+		for lcp+lcs < len(er) && lcp+lcs < len(nr) && er[len(er)-1-lcs] == nr[len(nr)-1-lcs] {
+			lcs++
+		}
+		ePre := string(er[:lcp])
+		eMid := string(er[lcp : len(er)-lcs])
+		eSuf := string(er[len(er)-lcs:])
+		nMid := string(nr[lcp : len(nr)-lcs])
+		if nMid == "" {
+			if !allowedAffix(eMid) {
+				return false
+			}
+			return strings.Contains(ePre, eMid) || strings.Contains(eSuf, eMid)
+		}
+		if hasDigit(nMid) {
+			return false
+		}
+		before, after, ok := strings.Cut(eMid, nMid)
+		if !ok {
+			return false
+		}
+		suf := strings.TrimSuffix(before, " ")
+		pre := strings.TrimPrefix(after, " ")
+		if pre == "" && suf == "" {
+			return false
+		}
+		if pre != "" && !strings.Contains(ePre, pre) {
+			return false
+		}
+		if suf != "" && !strings.Contains(eSuf, suf) {
+			return false
+		}
+		return allowedAffix(pre + suf)
+
+	case "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		}
+		var ep, np []part
+		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
+			return false
+		}
+		splitRange := func(ps []part) (pre, start, end, suf []part, sep string, ok bool) {
+			i := 0
+			for i < len(ps) && ps[i].Source == "shared" {
+				i++
+			}
+			pre = ps[:i]
+			startBegin := i
+			for i < len(ps) && ps[i].Source == "startRange" {
+				i++
+			}
+			start = ps[startBegin:i]
+			if len(start) == 0 || i >= len(ps) || ps[i].Source != "shared" || ps[i].Type != "literal" {
+				return nil, nil, nil, nil, "", false
+			}
+			sep = ps[i].Value
+			i++
+			endBegin := i
+			for i < len(ps) && ps[i].Source == "endRange" {
+				i++
+			}
+			end = ps[endBegin:i]
+			if len(end) == 0 {
+				return nil, nil, nil, nil, "", false
+			}
+			for j := i; j < len(ps); j++ {
+				if ps[j].Source != "shared" {
+					return nil, nil, nil, nil, "", false
+				}
+			}
+			suf = ps[i:]
+			return pre, start, end, suf, sep, true
+		}
+		ePre, eStart, eEnd, eSuf, eSep, eOK := splitRange(ep)
+		nPre, nStart, nEnd, nSuf, nSep, nOK := splitRange(np)
+		if !eOK || !nOK {
+			return false
+		}
+		if eSep != nSep && eSep != " "+nSep+" " && eSep != " "+nSep && eSep != nSep+" " {
+			return false
+		}
+		sameTypeVal := func(a, b []part) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i].Type != b[i].Type || a[i].Value != b[i].Value {
+					return false
+				}
+			}
+			return true
+		}
+		mergeSharedLiterals := func(ps []part) []part {
+			var out []part
+			for _, p := range ps {
+				if p.Value == "" {
+					continue
+				}
+				if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" {
+					out[n-1].Value += p.Value
+					continue
+				}
+				out = append(out, part{
+					Type:   p.Type,
+					Value:  p.Value,
+					Source: "shared",
+				})
+			}
+			return out
+		}
+		if len(eStart) < len(nStart) || len(eEnd) < len(nEnd) {
+			return false
+		}
+		// Locate nStart inside eStart to extract repeated prefix P and suffix S.
+		matched := false
+		var collapsedPre, collapsedSuf []part
+		for pLen := 0; pLen <= len(eStart)-len(nStart); pLen++ {
+			sLen := len(eStart) - len(nStart) - pLen
+			if pLen == 0 && sLen == 0 {
+				continue
+			}
+			if !sameTypeVal(eStart[pLen:pLen+len(nStart)], nStart) {
+				continue
+			}
+			if len(eEnd) != pLen+len(nEnd)+sLen {
+				continue
+			}
+			if !sameTypeVal(eEnd[pLen:pLen+len(nEnd)], nEnd) {
+				continue
+			}
+			pParts := eStart[:pLen]
+			sParts := eStart[len(eStart)-sLen:]
+			if !sameTypeVal(pParts, eEnd[:pLen]) || !sameTypeVal(sParts, eEnd[len(eEnd)-sLen:]) {
+				continue
+			}
+			wantNPre := mergeSharedLiterals(append(slices.Clone(ePre), pParts...))
+			wantNSuf := mergeSharedLiterals(append(slices.Clone(sParts), eSuf...))
+			if !sameTypeVal(wantNPre, mergeSharedLiterals(nPre)) || !sameTypeVal(wantNSuf, mergeSharedLiterals(nSuf)) {
+				continue
+			}
+			collapsedPre = pParts
+			collapsedSuf = sParts
+			matched = true
+			break
+		}
+		if !matched {
+			return false
+		}
+		var b strings.Builder
+		hasCompactPart := false
+		for _, ps := range [][]part{collapsedPre, collapsedSuf} {
+			for _, p := range ps {
+				b.WriteString(p.Value)
+				if p.Type == "compact" {
+					hasCompactPart = true
+				}
+			}
+		}
+		affix := b.String()
+		if opts["notation"] == "compact" && hasCompactPart && nonBidiRunes(affix) > 1 {
+			return true
+		}
+		return hasBidiCtrl(affix) && nonBidiRunes(affix) == 1
 	}
 	return false
 }

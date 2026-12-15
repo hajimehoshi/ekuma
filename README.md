@@ -269,7 +269,8 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   of collapsing to `"shared"`, and distinguishes flexible `dayPeriod` values within the same
   AM/PM half
 - `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
-  `accounting` currency ranges (such as `~($1.00)`), where ICU omits it
+  `accounting` currency ranges (such as `~($1.00)`), where ICU omits it, and keeps compact affixes
+  and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
