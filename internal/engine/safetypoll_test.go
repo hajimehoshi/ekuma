@@ -1586,18 +1586,18 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 // a cancellation poller directly.
 var unpolledLoopAllowlist = map[string]string{
 	// ekuma
-	"ekuma.Realm.NewSyntheticModule":        "context-free public Go API for host module setup",
-	"ekuma.VM.NewSyntheticModule":           "context-free public Go API for host module setup",
-	"ekuma.Value.enter":                     "pre-execution host Go API receiver and operand validation before vm.run",
-	"ekuma.VM.objectOfUnpolled":             "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
-	"ekuma.VM.poisonRunningForeignAnyRec":   "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",
-	"ekuma.hasSliceCycleInPath":             "iterates container path bounded by container nesting depth limit",
-	"ekuma.VM.enterSync":                    "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.poisonRunningForeignOperands": "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.acceptValues":                 "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.acceptDirectOperands":         "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.dropArgs":                     "guarded by len(dropped) <= 4",
-	"ekuma.VM.AwaitJobs":                    "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
+	"ekuma.Realm.newSyntheticModule":          "context-free public Go API for host module setup",
+	"ekuma.enterSyncValueMap":                 "context-free public Go API for host module setup",
+	"ekuma.VM.objectOfUnpolled":               "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
+	"ekuma.VM.poisonRunningForeignAnyRec":     "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",
+	"ekuma.VM.poisonRunningForeignError":      "bounded by maxErrorPoisonSteps error unwrap traversal on panic unwind",
+	"ekuma.hasSliceCycleInPath":               "iterates container path bounded by container nesting depth limit",
+	"ekuma.hostOperands.poisonRunningForeign": "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.hostOperands.firstDirectOwner":     "pre-execution host Go API receiver and operand validation before vm.run",
+	"ekuma.VM.acceptValues":                   "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.acceptDirect":                   "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.dropArgs":                       "guarded by len(dropped) <= 4",
+	"ekuma.VM.AwaitJobs":                      "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
 
 	// internal/srcpos
 	"srcpos.NewTable":   "backs up over at most 3 UTF-8/WTF-8 continuation bytes",

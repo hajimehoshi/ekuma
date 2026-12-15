@@ -249,6 +249,18 @@ func (ag *agent) discardStack() {
 	ag.ReleaseTransCache()
 }
 
+// IsEngineUnwind reports whether r is an internal engine exception unwind or
+// an interruption signal owned by ag.
+func (ag *agent) IsEngineUnwind(r any) bool {
+	if r == any(errThrow) {
+		return true
+	}
+	if sig, ok := r.(*storage.InterruptSignal); ok {
+		return ag.OwnsInterrupt(sig)
+	}
+	return false
+}
+
 // RecoverInterrupt returns the failure of an outermost call and propagates other panics.
 func (ag *agent) RecoverInterrupt(r any) error {
 	switch v := r.(type) {

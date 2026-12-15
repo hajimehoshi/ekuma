@@ -118,30 +118,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		vm.callHost(func(ctx context.Context) {
 			m, err = f(ctx, r)
 		})
-		if err != nil {
-			return nil, vm.engineError(err)
-		}
-		if m == nil {
-			return nil, nil
-		}
-		if m.vm == nil || m.m == nil {
-			if vm.e.Running() {
-				vm.e.Discard()
-			}
-			panic("ekuma: module loader returned an uninitialized Module")
-		}
-		if m.vm != vm {
-			if vm.e.Running() {
-				vm.e.Discard()
-			}
-			m.vm.initIfNeeded()
-			if m.vm.e.Running() {
-				m.vm.e.Discard()
-			}
-			panic("ekuma: module loader returned a Module of another VM")
-		}
-		m.vm.initIfNeeded()
-		return m.m, nil
+		return vm.acceptLoadedModule(m, err)
 	})
 }
 
@@ -184,14 +161,7 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		vm.callHost(func(ctx context.Context) {
 			props = f(ctx, pm)
 		})
-		defer func() {
-			if r := recover(); r != nil {
-				vm.poisonRunningForeignAny(props)
-				panic(r)
-			}
-		}()
-		var state valueOfState
-		return vm.mapProperties(pm.realm.cx, props, &state)
+		return vm.acceptImportMeta(pm.realm.cx, props)
 	})
 }
 
@@ -215,22 +185,14 @@ func (vm *VM) ParseJSONModule(ctx context.Context, name, src string) (*Module, e
 
 // NewSyntheticModule is [Realm.NewSyntheticModule] of the initial realm.
 func (vm *VM) NewSyntheticModule(name string, exports map[string]Value) *Module {
-	if vm.e != nil && vm.e.Unusable() {
-		for _, v := range exports {
-			vm.poisonRunningForeign(v)
-		}
-	}
-	vm.initIfNeeded()
-	return vm.initialRealm.NewSyntheticModule(name, exports)
+	r, names, vals := enterSyncValueMap(vm, nil, false, exports)
+	return r.newSyntheticModule(name, names, vals)
 }
 
 // NewDefaultExportSyntheticModule is [Realm.NewDefaultExportSyntheticModule] of the initial realm.
 func (vm *VM) NewDefaultExportSyntheticModule(name string, v Value) *Module {
-	if vm.e != nil && vm.e.Unusable() {
-		vm.poisonRunningForeign(v)
-	}
-	vm.initIfNeeded()
-	return vm.initialRealm.NewDefaultExportSyntheticModule(name, v)
+	r := enterSyncValue(vm, nil, false, v)
+	return r.newDefaultExportSyntheticModule(name, v)
 }
 
 func (m *Module) checkInit() {
@@ -252,7 +214,7 @@ func (m *Module) Name() string {
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
+	_, err := m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, m.m.LoadRequestedModules()
 	})
 	return err
@@ -265,7 +227,7 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
+	_, err := m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, m.m.Link()
 	})
 	return err
@@ -278,7 +240,7 @@ func (m *Module) Link(ctx context.Context) error {
 // The error is the error of [Module.Link].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	m.checkInit()
-	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
+	return m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
 		return m.m.Evaluate()
 	})
 }
@@ -288,7 +250,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // initialized yet throws a ReferenceError.
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.checkInit()
-	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
+	return m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
 		return m.m.GetModuleNamespace()
 	})
 }

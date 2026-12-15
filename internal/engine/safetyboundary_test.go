@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -1074,5 +1075,414 @@ func TestCompilerImportBoundary(t *testing.T) {
 			}
 		}
 		walk(compilerPkg)
+	})
+}
+
+// TestHostEntryPoisonBoundary checks that foreign-VM poisoning and Host.Discard calls in
+// package ekuma stay confined to boundary.go (plus explicit VM lifecycle helpers), that every
+// exported entry point that can receive foreign VM values routes through a boundary.go entry
+// gate, and that every host callback returning values that can carry a foreign VM routes
+// through a callback-return gate.
+func TestHostEntryPoisonBoundary(t *testing.T) {
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var ekumaPkg *checkedPackage
+		for i := range prog.pkgs {
+			if prog.pkgs[i].path == modulePath {
+				ekumaPkg = &prog.pkgs[i]
+				break
+			}
+		}
+		if ekumaPkg == nil {
+			t.Fatal("package ekuma not found")
+		}
+
+		exprObj := func(expr ast.Expr) types.Object {
+			switch e := ast.Unparen(expr).(type) {
+			case *ast.Ident:
+				return ekumaPkg.info.Uses[e]
+			case *ast.SelectorExpr:
+				return ekumaPkg.info.Uses[e.Sel]
+			}
+			return nil
+		}
+
+		fileBase := func(pos token.Pos) string {
+			return filepath.Base(ekumaPkg.fset.Position(pos).Filename)
+		}
+
+		lookupNamed := func(name string) *types.Named {
+			tn, ok := ekumaPkg.pkg.Scope().Lookup(name).(*types.TypeName)
+			if !ok {
+				t.Fatalf("ekuma.%s not found", name)
+			}
+			named, ok := tn.Type().(*types.Named)
+			if !ok {
+				t.Fatalf("ekuma.%s is not a named type", name)
+			}
+			return named
+		}
+		lookupFunc := func(name string) *types.Func {
+			fn, ok := ekumaPkg.pkg.Scope().Lookup(name).(*types.Func)
+			if !ok {
+				t.Fatalf("ekuma.%s not found", name)
+			}
+			return fn.Origin()
+		}
+		lookupMethod := func(named *types.Named, name string) *types.Func {
+			for m := range named.Methods() {
+				if m.Name() == name {
+					return m.Origin()
+				}
+			}
+			t.Fatalf("ekuma.%s.%s not found", named.Obj().Name(), name)
+			return nil
+		}
+
+		vmNamed := lookupNamed("VM")
+		valueNamed := lookupNamed("Value")
+		moduleNamed := lookupNamed("Module")
+		errorType := types.Universe.Lookup("error").Type()
+
+		callHostFn := lookupMethod(vmNamed, "callHost")
+		discardFuncs := prog.function(t, "agent.Discard")
+
+		entryGates := map[*types.Func]bool{
+			lookupFunc("enterValueOf"):        true,
+			lookupFunc("enterSyncValue"):      true,
+			lookupFunc("enterSyncValueMap"):   true,
+			lookupFunc("enterPromiseSettle"):  true,
+			lookupMethod(valueNamed, "runOp"): true,
+		}
+		returnGates := map[*types.Func]bool{
+			lookupMethod(vmNamed, "acceptHostResult"):   true,
+			lookupMethod(vmNamed, "acceptLoadedModule"): true,
+			lookupMethod(vmNamed, "acceptImportMeta"):   true,
+		}
+
+		// Collect non-test declarations and build package-local call graph.
+		funcDecls := map[*types.Func]*ast.FuncDecl{}
+		funcFiles := map[*types.Func]string{}
+		callGraph := map[*types.Func][]*types.Func{}
+
+		for _, file := range ekumaPkg.files {
+			if strings.HasSuffix(ekumaPkg.fset.Position(file.Pos()).Filename, "_test.go") {
+				continue
+			}
+			base := fileBase(file.Pos())
+			for _, decl := range file.Decls {
+				fd, ok := decl.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				fObj, ok := ekumaPkg.info.Defs[fd.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				orig := fObj.Origin()
+				funcDecls[orig] = fd
+				funcFiles[orig] = base
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if callee, ok := used(exprObj(call.Fun)).(*types.Func); ok && callee.Pkg() == ekumaPkg.pkg {
+						callGraph[orig] = append(callGraph[orig], callee.Origin())
+					}
+					return true
+				})
+			}
+		}
+
+		for gate := range entryGates {
+			if funcFiles[gate] != "boundary.go" {
+				t.Errorf("entry gate %s must be declared in boundary.go, found in %q", gate.FullName(), funcFiles[gate])
+			}
+		}
+		for gate := range returnGates {
+			if funcFiles[gate] != "boundary.go" {
+				t.Errorf("return gate %s must be declared in boundary.go, found in %q", gate.FullName(), funcFiles[gate])
+			}
+		}
+
+		// 1. Poisoning & Discard confinement in package ekuma.
+		discardAllow := map[string]bool{
+			"ekuma.VM.poisonRunningForeign":       true,
+			"ekuma.VM.poisonRunningForeignModule": true,
+			"ekuma.VM.checkDirectUsable":          true,
+			"ekuma.VM.checkDirectForeign":         true,
+			"ekuma.VM.checkValueOwner":            true,
+			"ekuma.VM.acceptLoadedModule":         true,
+			"ekuma.VM.initIfNeeded":               true,
+			"ekuma.VM.cancel":                     true,
+			"ekuma.VM.operationError":             true,
+		}
+		nonBoundaryDiscardAllow := map[string]bool{
+			"ekuma.VM.initIfNeeded":   true,
+			"ekuma.VM.cancel":         true,
+			"ekuma.VM.operationError": true,
+		}
+		usedDiscard := map[string]bool{}
+
+		for orig, fd := range funcDecls {
+			owner := shortOwner(ekumaPkg, fd)
+			inBoundary := funcFiles[orig] == "boundary.go"
+
+			if strings.HasPrefix(orig.Name(), "poisonRunningForeign") && !inBoundary {
+				t.Errorf("%v: %s must be declared in boundary.go", ekumaPkg.fset.Position(fd.Pos()), owner)
+			}
+
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				callee, ok := used(exprObj(call.Fun)).(*types.Func)
+				if !ok {
+					return true
+				}
+				if callee.Pkg() == ekumaPkg.pkg && strings.HasPrefix(callee.Name(), "poisonRunningForeign") && !inBoundary {
+					t.Errorf("%v: %s calls %s outside boundary.go", ekumaPkg.fset.Position(call.Pos()), owner, callee.Name())
+				}
+				if slices.Contains(discardFuncs, types.Object(callee)) {
+					if discardAllow[owner] {
+						usedDiscard[owner] = true
+						if !inBoundary && !nonBoundaryDiscardAllow[owner] {
+							t.Errorf("%v: %s calls Discard outside boundary.go", ekumaPkg.fset.Position(call.Pos()), owner)
+						}
+					} else {
+						t.Errorf("%v: %s calls Host.Discard outside the allowlist", ekumaPkg.fset.Position(call.Pos()), owner)
+					}
+				}
+				return true
+			})
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(discardAllow)) {
+			if !usedDiscard[name] {
+				t.Errorf("%s needs no Host.Discard allowlist entry", name)
+			}
+		}
+
+		// Type predicate for values that can carry a foreign VM handle.
+		var canCarryForeignVM func(t types.Type, seen map[types.Type]bool) bool
+		canCarryForeignVM = func(t types.Type, seen map[types.Type]bool) bool {
+			if t == nil {
+				return false
+			}
+			if types.Identical(t, errorType) {
+				return true
+			}
+			if named := namedType(t); named != nil {
+				if named == valueNamed || named == moduleNamed {
+					return true
+				}
+			}
+			switch u := t.Underlying().(type) {
+			case *types.Interface:
+				return u.NumMethods() == 0
+			case *types.Pointer:
+				return canCarryForeignVM(u.Elem(), seen)
+			case *types.Slice:
+				return canCarryForeignVM(u.Elem(), seen)
+			case *types.Array:
+				return canCarryForeignVM(u.Elem(), seen)
+			case *types.Map:
+				return canCarryForeignVM(u.Key(), seen) || canCarryForeignVM(u.Elem(), seen)
+			case *types.Struct:
+				if named, ok := t.(*types.Named); ok && named.Obj().Pkg() != ekumaPkg.pkg {
+					return false
+				}
+				if seen[t] {
+					return false
+				}
+				seen[t] = true
+				for f := range u.Fields() {
+					if canCarryForeignVM(f.Type(), seen) {
+						return true
+					}
+				}
+				return false
+			case *types.Signature:
+				return false
+			}
+			return false
+		}
+
+		isContextType := func(t types.Type) bool {
+			named := namedType(t)
+			return named != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" && named.Obj().Name() == "Context"
+		}
+
+		reachesAnyGate := func(start *types.Func, gates map[*types.Func]bool) bool {
+			visited := map[*types.Func]bool{start: true}
+			queue := []*types.Func{start}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				if gates[cur] {
+					return true
+				}
+				for _, next := range callGraph[cur] {
+					if !visited[next] {
+						visited[next] = true
+						queue = append(queue, next)
+					}
+				}
+			}
+			return false
+		}
+
+		// 2. Exported host entry-point gate coverage.
+		entryAllow := map[string]bool{
+			"ekuma.Value.Equal":             true,
+			"ekuma.Value.SetHostData":       true,
+			"ekuma.CopyBytesToGo":           true,
+			"ekuma.CopyBytesToJS":           true,
+			"ekuma.VM.WithContinuationData": true,
+		}
+		usedEntryAllow := map[string]bool{}
+		var verifiedEntries int
+
+		for orig, fd := range funcDecls {
+			if !orig.Exported() {
+				continue
+			}
+			sig := orig.Signature()
+			var recvIsValue bool
+			if recv := sig.Recv(); recv != nil {
+				rn := namedType(recv.Type())
+				if rn == nil || !rn.Obj().Exported() {
+					continue
+				}
+				recvIsValue = rn == valueNamed
+			}
+
+			needsGate := false
+			for p := range sig.Params().Variables() {
+				if canCarryForeignVM(p.Type(), map[types.Type]bool{}) {
+					needsGate = true
+					break
+				}
+				if recvIsValue && isContextType(p.Type()) {
+					needsGate = true
+					break
+				}
+			}
+			if !needsGate {
+				continue
+			}
+
+			owner := shortOwner(ekumaPkg, fd)
+			if entryAllow[owner] {
+				usedEntryAllow[owner] = true
+				continue
+			}
+			if !reachesAnyGate(orig, entryGates) {
+				t.Errorf("%v: exported entry point %s does not reach a boundary.go entry gate", ekumaPkg.fset.Position(fd.Pos()), owner)
+				continue
+			}
+			verifiedEntries++
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(entryAllow)) {
+			if !usedEntryAllow[name] {
+				t.Errorf("%s needs no entry-gate allowlist entry", name)
+			}
+		}
+		if verifiedEntries < 20 {
+			t.Errorf("verified %d gated exported entry points, want at least 20", verifiedEntries)
+		}
+
+		// 3. Host callback return gate coverage.
+		bodyCallsReturnGate := func(body *ast.BlockStmt) bool {
+			found := false
+			ast.Inspect(body, func(n ast.Node) bool {
+				if found {
+					return false
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if fn, ok := used(exprObj(call.Fun)).(*types.Func); ok && returnGates[fn.Origin()] {
+					found = true
+					return false
+				}
+				return true
+			})
+			return found
+		}
+
+		var checkedCallHostSites int
+		var gatedCallHostSites int
+
+		for _, fd := range funcDecls {
+			owner := shortOwner(ekumaPkg, fd)
+			var inspectBlock func(body *ast.BlockStmt)
+			inspectBlock = func(body *ast.BlockStmt) {
+				ast.Inspect(body, func(n ast.Node) bool {
+					if lit, ok := n.(*ast.FuncLit); ok {
+						inspectBlock(lit.Body)
+						return false
+					}
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					fn, ok := used(exprObj(call.Fun)).(*types.Func)
+					if !ok || fn.Origin() != callHostFn {
+						return true
+					}
+					checkedCallHostSites++
+					if len(call.Args) != 1 {
+						return true
+					}
+					hostLit, ok := ast.Unparen(call.Args[0]).(*ast.FuncLit)
+					if !ok {
+						t.Errorf("%v: %s callHost argument must be a function literal", ekumaPkg.fset.Position(call.Pos()), owner)
+						return false
+					}
+					var returnsForeignCapable bool
+					ast.Inspect(hostLit.Body, func(hn ast.Node) bool {
+						innerCall, ok := hn.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						// Ignore package-internal helper calls (such as fromEngineIn / engine.CreationContext).
+						if innerFn, ok := used(exprObj(innerCall.Fun)).(*types.Func); ok && innerFn.Pkg() != nil {
+							if innerFn.Pkg() == ekumaPkg.pkg || strings.HasPrefix(innerFn.Pkg().Path(), modulePath+"/internal/") {
+								return true
+							}
+						}
+						if funType := ekumaPkg.info.TypeOf(innerCall.Fun); funType != nil {
+							if innerSig, ok := funType.Underlying().(*types.Signature); ok {
+								for r := range innerSig.Results().Variables() {
+									if canCarryForeignVM(r.Type(), map[types.Type]bool{}) {
+										returnsForeignCapable = true
+									}
+								}
+							}
+						}
+						return true
+					})
+					if returnsForeignCapable {
+						gatedCallHostSites++
+						if !bodyCallsReturnGate(body) {
+							t.Errorf("%v: %s calls a host callback returning foreign-capable values without routing through a callback-return gate", ekumaPkg.fset.Position(call.Pos()), owner)
+						}
+					}
+					return false
+				})
+			}
+			inspectBlock(fd.Body)
+		}
+
+		if checkedCallHostSites < 6 {
+			t.Errorf("checked %d callHost sites, want at least 6", checkedCallHostSites)
+		}
+		if gatedCallHostSites < 3 {
+			t.Errorf("verified %d gated callHost return sites, want at least 3", gatedCallHostSites)
+		}
 	})
 }

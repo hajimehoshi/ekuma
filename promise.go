@@ -7,7 +7,6 @@ import (
 	"context"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
 // PromiseResolver resolves or rejects the promise that [Realm.NewPromise] returns with it, as
@@ -43,18 +42,11 @@ func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
 
 // settle implements [PromiseResolver.Resolve] and [PromiseResolver.Reject].
 func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error {
-	if r == nil || r.realm == nil || r.realm.vm == nil || r.realm.cx == nil || r.c == nil {
-		(*VM)(nil).poisonRunningForeignAny(x)
-		panic("ekuma: uninitialized PromiseResolver")
-	}
-	vm := r.realm.vm
-	cx := r.realm.cx
-	_, err := vm.enterRun(ctx, cx, Undefined, []any{x}, func() (storage.Value, error) {
+	return enterPromiseSettle(ctx, r, x, func(vm *VM, cx *engine.ExecutionContext) error {
 		v := vm.valueOf(cx, x)
 		if reject {
-			return storage.Undefined, cx.HostReject(r.c, v)
+			return cx.HostReject(r.c, v)
 		}
-		return storage.Undefined, cx.HostResolve(r.c, v)
+		return cx.HostResolve(r.c, v)
 	})
-	return err
 }

@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -80,15 +79,7 @@ func (r *Realm) Global() Value {
 
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
-	if r == nil || r.vm == nil || r.cx == nil {
-		(*VM)(nil).poisonRunningForeignAny(x)
-		panic("ekuma: uninitialized Realm")
-	}
-	if r.vm.e != nil && r.vm.e.Unusable() {
-		r.vm.poisonRunningForeignAny(x)
-	}
-	cx := r.context()
-	return fromEngineIn(cx, r.vm.valueOfUnpolled(cx, x))
+	return enterValueOf(nil, r, true, x)
 }
 
 // FuncOf is like [VM.FuncOf], but the function belongs to and runs in r.
@@ -206,7 +197,7 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 	r.checkInit()
 	m := r.newModule(name)
 	var em *engine.Module
-	_, err := r.vm.enterRun(ctx, r.cx, Undefined, nil, func() (storage.Value, error) {
+	_, err := r.vm.runIn(ctx, r.cx, func() (storage.Value, error) {
 		var err error
 		em, err = r.cx.ParseJSONModule(src, m)
 		return storage.Undefined, err
@@ -223,22 +214,11 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 // It panics if an export name is invalid UTF-8 or exceeds the maximum string length,
 // or if an exported value belongs to another VM.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
-	if r == nil || r.vm == nil || r.cx == nil {
-		for _, v := range exports {
-			(*VM)(nil).poisonRunningForeign(v)
-		}
-		panic("ekuma: uninitialized Realm")
-	}
-	names := make([]string, 0, len(exports))
-	for exportName := range exports {
-		names = append(names, exportName)
-	}
-	slices.Sort(names)
-	vals := make([]Value, len(names))
-	for i, exportName := range names {
-		vals[i] = exports[exportName]
-	}
-	r.vm.enterSync(vals...)
+	realm, names, vals := enterSyncValueMap(nil, r, true, exports)
+	return realm.newSyntheticModule(name, names, vals)
+}
+
+func (r *Realm) newSyntheticModule(name string, names []string, vals []Value) *Module {
 	for _, exportName := range names {
 		if len(exportName) > storage.MaxStringLength {
 			panic("ekuma: NewSyntheticModule: export name too long")
@@ -262,11 +242,11 @@ func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Modul
 // NewDefaultExportSyntheticModule returns a module of r whose only export is default, with the value v.
 // It panics if v belongs to another VM.
 func (r *Realm) NewDefaultExportSyntheticModule(name string, v Value) *Module {
-	if r == nil || r.vm == nil || r.cx == nil {
-		(*VM)(nil).poisonRunningForeign(v)
-		panic("ekuma: uninitialized Realm")
-	}
-	r.vm.enterSync(v)
+	realm := enterSyncValue(nil, r, true, v)
+	return realm.newDefaultExportSyntheticModule(name, v)
+}
+
+func (r *Realm) newDefaultExportSyntheticModule(name string, v Value) *Module {
 	m := r.newModule(name)
 	m.m = r.cx.CreateDefaultExportSyntheticModule(v.value, m)
 	return m

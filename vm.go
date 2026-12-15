@@ -116,6 +116,9 @@ func (vm *VM) hostContext() *engine.ExecutionContext {
 
 // initIfNeeded initializes vm or checks that it can still be used.
 func (vm *VM) initIfNeeded() {
+	if vm == nil {
+		panic("ekuma: nil VM")
+	}
 	if vm.e == nil {
 		cx, host := engine.NewExecutionContext(vm)
 		vm.e = host
@@ -126,6 +129,9 @@ func (vm *VM) initIfNeeded() {
 	}
 	vm.e.ResumeInterruption()
 	if vm.e.HostDefined() != any(vm) {
+		if vm.e.Running() {
+			vm.e.Discard()
+		}
 		panic("ekuma: VM used through a copy")
 	}
 }
@@ -158,11 +164,7 @@ func (vm *VM) initIfNeeded() {
 //
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
-	if vm.e != nil && vm.e.Unusable() {
-		vm.poisonRunningForeignAny(x)
-	}
-	vm.initIfNeeded()
-	return fromEngineIn(vm.initialRealm.cx, vm.valueOfUnpolled(vm.initialRealm.cx, x))
+	return enterValueOf(vm, nil, false, x)
 }
 
 // valueOf converts x into a JavaScript value in cx inside an interrupt-protected execution boundary.
@@ -208,15 +210,6 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
 func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
-	}
-	switch x.(type) {
-	case []any, map[string]any:
-		defer func() {
-			if r := recover(); r != nil {
-				vm.poisonRunningForeignAny(x)
-				panic(r)
-			}
-		}()
 	}
 	var steps int64
 	return vm.valueOfUnpolledRec(cx, x, &steps)
@@ -415,15 +408,6 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bo
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
-	switch x.(type) {
-	case []any, map[string]any:
-		defer func() {
-			if r := recover(); r != nil {
-				vm.poisonRunningForeignAny(x)
-				panic(r)
-			}
-		}()
-	}
 	state := valueOfState{
 		throwRangeError: throwRangeError,
 	}
@@ -451,201 +435,6 @@ func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState
 		return vm.objectOf(cx, x, state)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
-}
-
-// enterSync checks receiver VM lifetime and validates direct Value operands in deterministic order
-// without polling.
-func (vm *VM) enterSync(vals ...Value) {
-	if vm.e != nil && vm.e.Unusable() {
-		for _, v := range vals {
-			vm.poisonRunningForeign(v)
-		}
-	}
-	vm.initIfNeeded()
-	vm.acceptValues(vals...)
-}
-
-// enterRun checks receiver VM lifetime, validates direct Value operands, and runs f inside
-// an interrupt-protected execution boundary.
-func (vm *VM) enterRun(ctx context.Context, cx *engine.ExecutionContext, operand Value, args []any, f func() (storage.Value, error)) (Value, error) {
-	if vm.e != nil && vm.e.Unusable() {
-		vm.poisonRunningForeignOperands(operand, args...)
-	}
-	vm.initIfNeeded()
-	vm.acceptDirectOperands(operand, args...)
-	return vm.run(ctx, cx, f)
-}
-
-func (vm *VM) poisonRunningForeign(v Value) {
-	if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm && owner.e.Running() {
-		owner.e.Discard()
-	}
-}
-
-func (vm *VM) poisonRunningForeignAny(x any) {
-	var path []containerID
-	var steps int64
-	vm.poisonRunningForeignAnyRec(x, &path, &steps, 0)
-}
-
-func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int64, depth int) {
-	if depth >= maxValueDepth {
-		return
-	}
-	switch x := x.(type) {
-	case Value:
-		vm.poisonRunningForeign(x)
-	case []any:
-		*steps++
-		if *steps > maxValueElements || len(x) == 0 {
-			return
-		}
-		if hasSliceCycleInPath(*path, x) {
-			return
-		}
-		idx := len(*path)
-		*path = append(*path, containerID{})
-		defer func() {
-			(*path)[idx] = containerID{}
-			*path = (*path)[:idx]
-		}()
-		for i := range x {
-			*steps++
-			if *steps > maxValueElements {
-				return
-			}
-			(*path)[idx].elem = &x[i]
-			vm.poisonRunningForeignAnyRec(x[i], path, steps, depth+1)
-		}
-	case map[string]any:
-		*steps++
-		if *steps > maxValueElements || len(x) == 0 {
-			return
-		}
-		id := mapContainerID(x)
-		if slices.Contains(*path, id) {
-			return
-		}
-		idx := len(*path)
-		*path = append(*path, id)
-		defer func() {
-			(*path)[idx] = containerID{}
-			*path = (*path)[:idx]
-		}()
-		for _, v := range x {
-			*steps++
-			if *steps > maxValueElements {
-				return
-			}
-			vm.poisonRunningForeignAnyRec(v, path, steps, depth+1)
-		}
-	}
-}
-
-func (vm *VM) poisonRunningForeignOperands(operand Value, args ...any) {
-	vm.poisonRunningForeign(operand)
-	for _, arg := range args {
-		vm.poisonRunningForeignAny(arg)
-	}
-}
-
-// checkValueOwner checks the lifetime of v's owning VM, poisoning any running VM involved
-// when v belongs to another VM.
-func (vm *VM) checkValueOwner(v Value) *VM {
-	owner, _ := v.value.HostDefined().(*VM)
-	if owner != nil {
-		if owner != vm && vm.e.Running() {
-			vm.e.Discard()
-		}
-		owner.e.ResumeInterruption()
-		if owner != vm && owner.e.Running() {
-			owner.e.Discard()
-		}
-	}
-	return owner
-}
-
-// acceptValues validates direct Value operands in deterministic two-pass order.
-func (vm *VM) acceptValues(vals ...Value) {
-	for _, v := range vals {
-		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
-			if owner != vm && vm.e.Running() {
-				vm.e.Discard()
-			}
-			for _, w := range vals {
-				vm.poisonRunningForeign(w)
-			}
-			owner.e.ResumeInterruption()
-		}
-	}
-	for _, v := range vals {
-		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm {
-			if vm.e.Running() {
-				vm.e.Discard()
-			}
-			for _, w := range vals {
-				vm.poisonRunningForeign(w)
-			}
-			panic("ekuma: value belongs to another VM: " + v.String())
-		}
-	}
-}
-
-// acceptDirectOperands validates operand and any direct Value elements of args in deterministic
-// two-pass order.
-func (vm *VM) acceptDirectOperands(operand Value, args ...any) {
-	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
-		if owner != vm && vm.e.Running() {
-			vm.e.Discard()
-		}
-		vm.poisonRunningForeignOperands(operand, args...)
-		owner.e.ResumeInterruption()
-	}
-	for _, arg := range args {
-		if a, ok := arg.(Value); ok {
-			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
-				if owner != vm && vm.e.Running() {
-					vm.e.Discard()
-				}
-				vm.poisonRunningForeignOperands(operand, args...)
-				owner.e.ResumeInterruption()
-			}
-		}
-	}
-	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner != vm {
-		if vm.e.Running() {
-			vm.e.Discard()
-		}
-		vm.poisonRunningForeignOperands(operand, args...)
-		panic("ekuma: value belongs to another VM: " + operand.String())
-	}
-	for _, arg := range args {
-		if a, ok := arg.(Value); ok {
-			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner != vm {
-				if vm.e.Running() {
-					vm.e.Discard()
-				}
-				vm.poisonRunningForeignOperands(operand, args...)
-				panic("ekuma: value belongs to another VM: " + a.String())
-			}
-		}
-	}
-}
-
-// acceptValue checks ownership before passing v to the engine.
-func (vm *VM) acceptValue(v Value) storage.Value {
-	if owner := vm.checkValueOwner(v); owner != nil && owner != vm {
-		panic("ekuma: value belongs to another VM: " + v.String())
-	}
-	return v.value
-}
-
-// acceptResult checks a host result inside an interrupt-protected call.
-func (vm *VM) acceptResult(v Value) storage.Value {
-	if !vm.e.OwnsValue(v.value) {
-		return vm.acceptValue(v)
-	}
-	return v.value
 }
 
 // objectOf converts a host container value into an object of the execution realm inside an
@@ -795,10 +584,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	vm.callHost(func(ctx context.Context) {
 		res, err = f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	})
-	if err != nil {
-		cx.Throw(vm.thrownValue(cx, err))
-	}
-	return vm.valueOfWith(cx, res, true)
+	return vm.acceptHostResult(cx, res, err)
 }
 
 // maxIdleArgs is the maximum capacity retained by VM.args and VM.callArgs when idle at top level.
@@ -825,8 +611,6 @@ func (vm *VM) dropArgs(n int) {
 // withArgs converts the arguments of a call with [VM.ValueOf] and passes them to f.
 func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
 	n := len(vm.callArgs)
-	var converting bool
-	var nextIdx int
 	defer func() {
 		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
 			vm.callArgs = nil
@@ -834,22 +618,10 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 			clear(vm.callArgs[n:])
 			vm.callArgs = vm.callArgs[:n]
 		}
-		if converting {
-			if r := recover(); r != nil {
-				vm.poisonRunningForeignOperands(Undefined, args[nextIdx:]...)
-				panic(r)
-			}
-		}
 	}()
-	if len(args) > 0 {
-		converting = true
-		for i, a := range args {
-			nextIdx = i
-			vm.initialRealm.cx.PollAt(int64(i))
-			nextIdx = i + 1
-			vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
-		}
-		converting = false
+	for i, a := range args {
+		vm.initialRealm.cx.PollAt(int64(i))
+		vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
 	}
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])
 }

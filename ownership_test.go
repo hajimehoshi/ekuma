@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"runtime"
 	"strings"
 	"testing"
@@ -1048,4 +1049,525 @@ func TestThreeVMRunningForeignPoisoning(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCopiedAndNilVMForeignPoisoning(t *testing.T) {
+	t.Run("CopiedIdleVM", func(t *testing.T) {
+		type copiedCase struct {
+			name string
+			call func(vmCopy *ekuma.VM, v2, buf2 ekuma.Value)
+		}
+		cases := []copiedCase{
+			{
+				name: "ValueOfDirect",
+				call: func(vmCopy *ekuma.VM, v2, _ ekuma.Value) {
+					_ = vmCopy.ValueOf(v2)
+				},
+			},
+			{
+				name: "ValueOfNested",
+				call: func(vmCopy *ekuma.VM, v2, _ ekuma.Value) {
+					_ = vmCopy.ValueOf([]any{v2})
+				},
+			},
+			{
+				name: "DetachArrayBuffer",
+				call: func(vmCopy *ekuma.VM, _, buf2 ekuma.Value) {
+					vmCopy.DetachArrayBuffer(buf2)
+				},
+			},
+			{
+				name: "NewSyntheticModule",
+				call: func(vmCopy *ekuma.VM, v2, _ ekuma.Value) {
+					_ = vmCopy.NewSyntheticModule("m", map[string]ekuma.Value{
+						"a": v2,
+					})
+				},
+			},
+			{
+				name: "NewDefaultExportSyntheticModule",
+				call: func(vmCopy *ekuma.VM, v2, _ ekuma.Value) {
+					_ = vmCopy.NewDefaultExportSyntheticModule("m", v2)
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				var vm1, vm2 ekuma.VM
+				_ = vm1.Global()
+				vmCopy := vm1
+				buf2 := vm2.NewArrayBuffer([]byte{1})
+
+				cb := vm2.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					p := recoverHostPanic(func() {
+						tc.call(&vmCopy, v2, buf2)
+					})
+					if p != "ekuma: VM used through a copy" {
+						t.Errorf("panic = %T(%v), want %q", p, p, "ekuma: VM used through a copy")
+					}
+					return 1, nil
+				})
+				if err := vm2.Global().Set(ctx, "cb", cb); err != nil {
+					t.Fatal(err)
+				}
+
+				checkUnusable(t, func() { runScript(ctx, &vm2, "test.js", `cb() + 1`) })
+				checkUnusable(t, func() { vm2.Global() })
+				assertVMUsable(t, &vm1)
+			})
+		}
+	})
+
+	t.Run("CopiedRunningVM", func(t *testing.T) {
+		ctx := t.Context()
+		var vmRunning ekuma.VM
+		cb := vmRunning.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			vmCopy := vmRunning
+			p := recoverHostPanic(func() {
+				_ = vmCopy.ValueOf(1)
+			})
+			if p != "ekuma: VM used through a copy" {
+				t.Errorf("panic = %T(%v), want %q", p, p, "ekuma: VM used through a copy")
+			}
+			return 1, nil
+		})
+		if err := vmRunning.Global().Set(ctx, "cb", cb); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vmRunning, "test.js", `cb() + 1`) })
+		checkUnusable(t, func() { vmRunning.Global() })
+	})
+
+	t.Run("NilVM", func(t *testing.T) {
+		type nilCase struct {
+			name string
+			call func(nilVM *ekuma.VM, v2, buf2 ekuma.Value)
+		}
+		cases := []nilCase{
+			{
+				name: "ValueOfDirect",
+				call: func(nilVM *ekuma.VM, v2, _ ekuma.Value) {
+					_ = nilVM.ValueOf(v2)
+				},
+			},
+			{
+				name: "ValueOfNested",
+				call: func(nilVM *ekuma.VM, v2, _ ekuma.Value) {
+					_ = nilVM.ValueOf([]any{v2})
+				},
+			},
+			{
+				name: "DetachArrayBuffer",
+				call: func(nilVM *ekuma.VM, _, buf2 ekuma.Value) {
+					nilVM.DetachArrayBuffer(buf2)
+				},
+			},
+			{
+				name: "NewSyntheticModule",
+				call: func(nilVM *ekuma.VM, v2, _ ekuma.Value) {
+					_ = nilVM.NewSyntheticModule("m", map[string]ekuma.Value{
+						"a": v2,
+					})
+				},
+			},
+			{
+				name: "NewDefaultExportSyntheticModule",
+				call: func(nilVM *ekuma.VM, v2, _ ekuma.Value) {
+					_ = nilVM.NewDefaultExportSyntheticModule("m", v2)
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				var vm2 ekuma.VM
+				buf2 := vm2.NewArrayBuffer([]byte{1})
+
+				cb := vm2.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					p := recoverHostPanic(func() {
+						tc.call(nil, v2, buf2)
+					})
+					if p != "ekuma: nil VM" {
+						t.Errorf("panic = %T(%v), want %q", p, p, "ekuma: nil VM")
+					}
+					return 1, nil
+				})
+				if err := vm2.Global().Set(ctx, "cb", cb); err != nil {
+					t.Fatal(err)
+				}
+
+				checkUnusable(t, func() { runScript(ctx, &vm2, "test.js", `cb() + 1`) })
+				checkUnusable(t, func() { vm2.Global() })
+			})
+		}
+	})
+}
+
+func TestPreRunPanicContainerForeignPoisoning(t *testing.T) {
+	t.Run("NilContext", func(t *testing.T) {
+		type nilCtxCase struct {
+			name string
+			call func(v1, fn1 ekuma.Value, resolver1 *ekuma.PromiseResolver, vRunning ekuma.Value)
+		}
+		cases := []nilCtxCase{
+			{
+				name: "ValueSet",
+				call: func(v1, _ ekuma.Value, _ *ekuma.PromiseResolver, vRunning ekuma.Value) {
+					var nilCtx context.Context
+					_ = v1.Set(nilCtx, "k", []any{vRunning})
+				},
+			},
+			{
+				name: "ValueCall",
+				call: func(v1, _ ekuma.Value, _ *ekuma.PromiseResolver, vRunning ekuma.Value) {
+					var nilCtx context.Context
+					_, _ = v1.Call(nilCtx, "m", []any{vRunning})
+				},
+			},
+			{
+				name: "ValueInvoke",
+				call: func(_, fn1 ekuma.Value, _ *ekuma.PromiseResolver, vRunning ekuma.Value) {
+					var nilCtx context.Context
+					_, _ = fn1.Invoke(nilCtx, []any{vRunning})
+				},
+			},
+			{
+				name: "PromiseResolverResolve",
+				call: func(_, _ ekuma.Value, resolver1 *ekuma.PromiseResolver, vRunning ekuma.Value) {
+					var nilCtx context.Context
+					_ = resolver1.Resolve(nilCtx, []any{vRunning})
+				},
+			},
+			{
+				name: "PromiseResolverReject",
+				call: func(_, _ ekuma.Value, resolver1 *ekuma.PromiseResolver, vRunning ekuma.Value) {
+					var nilCtx context.Context
+					_ = resolver1.Reject(nilCtx, []any{vRunning})
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				var vm1, vmRunning ekuma.VM
+				v1, err := runScript(ctx, &vm1, "init.js", `({ m() {} })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fn1, err := runScript(ctx, &vm1, "fn.js", `(function() {})`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, resolver1 := vm1.NewPromise()
+
+				cb := vmRunning.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					vRunning := vmRunning.Global()
+					p := recoverHostPanic(func() {
+						tc.call(v1, fn1, resolver1, vRunning)
+					})
+					if p == nil {
+						t.Error("expected panic on nil context")
+					}
+					return 1, nil
+				})
+				if err := vmRunning.Global().Set(ctx, "cb", cb); err != nil {
+					t.Fatal(err)
+				}
+
+				checkUnusable(t, func() { runScript(ctx, &vmRunning, "test.js", `cb() + 1`) })
+				checkUnusable(t, func() { vmRunning.Global() })
+				assertVMUsable(t, &vm1)
+			})
+		}
+	})
+
+	t.Run("ReentrantOuterLateContextCanceled", func(t *testing.T) {
+		type lateCtxCase struct {
+			name string
+			call func(v1 ekuma.Value, resolver1 *ekuma.PromiseResolver, v2 ekuma.Value)
+		}
+		cases := []lateCtxCase{
+			{
+				name: "ValueSet",
+				call: func(v1 ekuma.Value, _ *ekuma.PromiseResolver, v2 ekuma.Value) {
+					_ = v1.Set(context.Background(), "k", []any{v2})
+				},
+			},
+			{
+				name: "ValueCall",
+				call: func(v1 ekuma.Value, _ *ekuma.PromiseResolver, v2 ekuma.Value) {
+					_, _ = v1.Call(context.Background(), "m", []any{v2})
+				},
+			},
+			{
+				name: "PromiseResolverResolve",
+				call: func(_ ekuma.Value, resolver1 *ekuma.PromiseResolver, v2 ekuma.Value) {
+					_ = resolver1.Resolve(context.Background(), []any{v2})
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				var vm1, vm2 ekuma.VM
+				v1, err := runScript(ctx, &vm1, "init.js", `({ m() {} })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, resolver1 := vm1.NewPromise()
+
+				lateCtx, cancel := newLateContext(ctx)
+				stopCause := errors.New("outer stop")
+
+				cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					cancel(stopCause)
+					p := recoverHostPanic(func() {
+						tc.call(v1, resolver1, v2)
+					})
+					if p == nil {
+						t.Error("expected vm1 interruption unwind panic")
+					}
+					return 1, nil
+				})
+				if err := vm2.Global().Set(ctx, "cb2", cb2); err != nil {
+					t.Fatal(err)
+				}
+
+				cb1 := vm1.FuncOf("cb1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					checkUnusable(t, func() { runScript(ctx, &vm2, "vm2.js", `cb2() + 1`) })
+					return 1, nil
+				})
+				if err := vm1.Global().Set(ctx, "cb1", cb1); err != nil {
+					t.Fatal(err)
+				}
+
+				_, err = runScript(lateCtx, &vm1, "vm1.js", `cb1()`)
+				if !errors.Is(err, stopCause) {
+					t.Errorf("vm1 error = %v, want %v", err, stopCause)
+				}
+				checkUnusable(t, func() { vm1.Global() })
+				checkUnusable(t, func() { vm2.Global() })
+			})
+		}
+	})
+}
+
+func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
+	t.Run("FuncMultiValueAndScriptError", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return v3, &ekuma.ScriptError{Value: v2}
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("FuncJoinedScriptErrors", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, errors.Join(&ekuma.ScriptError{Value: v2}, &ekuma.ScriptError{Value: v3})
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("ModuleLoaderModuleAndScriptError", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+		mod3, err := vm3.ParseModule(ctx, "mod3.mjs", `export const x = 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return mod3, &ekuma.ScriptError{Value: v2}
+			})
+			m1, err := vm1.ParseModule(ctx, "main.mjs", `import "dep";`)
+			if err != nil {
+				t.Errorf("ParseModule: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = m1.Evaluate(ctx)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("ModuleLoaderJoinedScriptErrors", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, errors.Join(&ekuma.ScriptError{Value: v2}, &ekuma.ScriptError{Value: v3})
+			})
+			m1, err := vm1.ParseModule(ctx, "main.mjs", `import "dep";`)
+			if err != nil {
+				t.Errorf("ParseModule: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = m1.Evaluate(ctx)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("ModuleLoaderPendingInterruptedForeignModule", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm3 ekuma.VM
+		mod3, err := vm3.ParseModule(ctx, "mod3.mjs", `export const x = 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		lateCtx, cancel := newLateContext(ctx)
+		stopCause := errors.New("vm3 stop")
+
+		cb3 := vm3.FuncOf("cb3", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			cancel(stopCause)
+			// Trigger and recover vm3's interruption so vm3 stays running with a pending interruption.
+			_ = recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm3, "inner.js", `1`)
+			})
+			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return mod3, nil
+			})
+			m1, err := vm1.ParseModule(ctx, "main.mjs", `import "dep";`)
+			if err != nil {
+				t.Errorf("ParseModule: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = m1.Evaluate(ctx)
+			})
+			if p == nil {
+				t.Error("expected pending interruption panic from foreign module")
+			}
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = runScript(lateCtx, &vm3, "vm3.js", `cb3() + 1`)
+		if !errors.Is(err, stopCause) {
+			t.Errorf("vm3 error = %v, want %v", err, stopCause)
+		}
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+	})
+
+	t.Run("FuncCatchableRangeErrorNoFalsePoison", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm3 ekuma.VM
+		tooLargeBigInt := new(big.Int).Lsh(big.NewInt(1), 1<<30)
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return []any{tooLargeBigInt, v3}, nil
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			res, err := runScript(ctx, &vm1, "vm1.js", `try { fn1(); } catch (e) { e instanceof RangeError ? "caught" : String(e); }`)
+			if err != nil {
+				t.Errorf("vm1 runScript: %v", err)
+				return nil, nil
+			}
+			if got := res.String(); got != "caught" {
+				t.Errorf("vm1 result = %q, want %q", got, "caught")
+			}
+			return 42, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := runScript(ctx, &vm3, "vm3.js", `cb3() + 1`)
+		if err != nil {
+			t.Fatalf("vm3 runScript: %v", err)
+		}
+		if got := res.Int(); got != 43 {
+			t.Errorf("vm3 result = %d, want 43", got)
+		}
+		assertVMUsable(t, &vm1)
+		assertVMUsable(t, &vm3)
+	})
 }
