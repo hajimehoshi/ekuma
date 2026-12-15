@@ -386,3 +386,6 @@ func CallArgsCap(vm *VM) int {
 func ArrayBufferBytes(v Value) []byte {
 	return storage.ArrayBufferData(v.value).Bytes()
 }
+
+// MaxValueDepth is the limit of container nesting depth in [VM.ValueOf].
+const MaxValueDepth = maxValueDepth

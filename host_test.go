@@ -1315,16 +1315,12 @@ func TestValueOfSubSliceCycles(t *testing.T) {
 		}
 	})
 
-	depth := 3000
-	if runtime.GOARCH == "wasm" {
-		depth = 400
-	}
 	makeDeepChain := func() []any {
-		s := make([]any, depth+1)
-		for i := range depth - 1 {
+		s := make([]any, ekuma.MaxValueDepth+1)
+		for i := range ekuma.MaxValueDepth - 1 {
 			s[i] = s[i+1:]
 		}
-		s[depth-1] = s
+		s[ekuma.MaxValueDepth-1] = s
 		return s
 	}
 	makePrefixCycle := func() []any {

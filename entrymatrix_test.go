@@ -1604,4 +1604,23 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 		checkUnusable(t, func() { vm2.Global() })
 		assertVMUsable(t, &vm1)
 	})
+
+	t.Run("SharedContainerAfterDepthTruncation", func(t *testing.T) {
+		f := newEntryMatrixFixture(t)
+		var other ekuma.VM
+		foreign := other.Global()
+
+		leaf := []any{foreign}
+		deep := leaf
+		for range ekuma.MaxValueDepth - 2 {
+			deep = []any{deep}
+		}
+		// leaf is first reached at maxValueDepth-1 (truncating leaf[0]), then again at depth 1.
+		root := []any{deep, leaf}
+
+		p := recoverHostPanic(func() { _ = f.sym.Set(t.Context(), "k", root) })
+		assertForeignPanic(t, p)
+		assertVMUsable(t, f.vm)
+		assertVMUsable(t, &other)
+	})
 }

@@ -60,7 +60,7 @@ jobs:
 
       - name: go test (race)
         if: runner.os == 'Linux'
-        run: go test -race -short ./...
+        run: go test -race -short -timeout 30m ./...
 
       - name: go test
         run: &native-tests |

@@ -28,99 +28,158 @@ func (vm *VM) poisonRunningForeign(v Value) {
 	}
 }
 
+type visitedContainer struct {
+	sliceFirst *any
+	sliceLen   int
+	mapPtr     uintptr
+}
+
+const (
+	visitStateActive    = -2
+	visitStateCompleted = -1
+)
+
+type anyValueVisitor struct {
+	path       []containerID
+	seen       map[visitedContainer]int
+	steps      int64
+	sortedMaps bool
+}
+
 func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
 	switch x := x.(type) {
 	case Value:
 		return fn(x)
 	case []any, map[string]any:
-		var path []containerID
-		var steps int64
-		return visitAnyValuesRec(x, &path, &steps, 0, sortedMaps, fn)
+		state := anyValueVisitor{
+			sortedMaps: sortedMaps,
+		}
+		ok, _ := visitAnyValuesRec(x, &state, 0, fn)
+		return ok
 	default:
 		return true
 	}
 }
 
-func visitAnyValuesRec(x any, path *[]containerID, steps *int64, depth int, sortedMaps bool, fn func(Value) bool) bool {
-	if depth >= maxValueDepth {
-		return true
-	}
+func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) bool) (ok, truncated bool) {
 	switch x := x.(type) {
 	case Value:
-		return fn(x)
+		if depth >= maxValueDepth {
+			return true, true
+		}
+		return fn(x), false
 	case []any:
-		*steps++
-		if *steps > maxValueElements {
-			return false
+		state.steps++
+		if state.steps > maxValueElements {
+			return false, false
 		}
 		if len(x) == 0 {
-			return true
+			return true, false
 		}
-		if hasSliceCycleInPath(*path, x) {
-			return true
+		key := visitedContainer{
+			sliceFirst: &x[0],
+			sliceLen:   len(x),
 		}
-		idx := len(*path)
-		*path = append(*path, containerID{})
+		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
+			return true, prevDepth >= 0
+		}
+		if hasSliceCycleInPath(state.path, x) {
+			return true, false
+		}
+		if depth >= maxValueDepth {
+			return true, true
+		}
+		if state.seen == nil {
+			state.seen = map[visitedContainer]int{}
+		}
+		state.seen[key] = visitStateActive
+		idx := len(state.path)
+		state.path = append(state.path, containerID{})
 		defer func() {
-			(*path)[idx] = containerID{}
-			*path = (*path)[:idx]
+			state.path[idx] = containerID{}
+			state.path = state.path[:idx]
 		}()
 		for i := range x {
-			*steps++
-			if *steps > maxValueElements {
-				return false
+			state.steps++
+			if state.steps > maxValueElements {
+				return false, false
 			}
-			(*path)[idx].elem = &x[i]
-			if !visitAnyValuesRec(x[i], path, steps, depth+1, sortedMaps, fn) {
-				return false
+			state.path[idx].elem = &x[i]
+			childOK, childTruncated := visitAnyValuesRec(x[i], state, depth+1, fn)
+			if !childOK {
+				return false, false
 			}
+			if childTruncated {
+				truncated = true
+			}
+		}
+		if truncated {
+			state.seen[key] = depth
+		} else {
+			state.seen[key] = visitStateCompleted
 		}
 	case map[string]any:
-		*steps++
-		if *steps > maxValueElements {
-			return false
+		state.steps++
+		if state.steps > maxValueElements {
+			return false, false
 		}
 		if len(x) == 0 {
-			return true
+			return true, false
 		}
-		id := mapContainerID(x)
-		if slices.Contains(*path, id) {
-			return true
+		key := visitedContainer{
+			mapPtr: mapContainerID(x).mapPtr,
 		}
-		idx := len(*path)
-		*path = append(*path, id)
-		defer func() {
-			(*path)[idx] = containerID{}
-			*path = (*path)[:idx]
-		}()
-		if sortedMaps && len(x) > 1 && int64(len(x)) <= maxValueElements-*steps {
+		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
+			return true, prevDepth >= 0
+		}
+		if depth >= maxValueDepth {
+			return true, true
+		}
+		if state.seen == nil {
+			state.seen = map[visitedContainer]int{}
+		}
+		state.seen[key] = visitStateActive
+		if state.sortedMaps && len(x) > 1 && int64(len(x)) <= maxValueElements-state.steps {
 			keys := make([]string, 0, len(x))
 			for k := range x {
 				keys = append(keys, k)
 			}
 			slices.Sort(keys)
 			for _, k := range keys {
-				*steps++
-				if *steps > maxValueElements {
-					return false
+				state.steps++
+				if state.steps > maxValueElements {
+					return false, false
 				}
-				if !visitAnyValuesRec(x[k], path, steps, depth+1, sortedMaps, fn) {
-					return false
+				childOK, childTruncated := visitAnyValuesRec(x[k], state, depth+1, fn)
+				if !childOK {
+					return false, false
+				}
+				if childTruncated {
+					truncated = true
 				}
 			}
-			return true
+		} else {
+			for _, v := range x {
+				state.steps++
+				if state.steps > maxValueElements {
+					return false, false
+				}
+				childOK, childTruncated := visitAnyValuesRec(v, state, depth+1, fn)
+				if !childOK {
+					return false, false
+				}
+				if childTruncated {
+					truncated = true
+				}
+			}
 		}
-		for _, v := range x {
-			*steps++
-			if *steps > maxValueElements {
-				return false
-			}
-			if !visitAnyValuesRec(v, path, steps, depth+1, sortedMaps, fn) {
-				return false
-			}
+		if truncated {
+			state.seen[key] = depth
+		} else {
+			state.seen[key] = visitStateCompleted
 		}
 	}
-	return true
+	return true, truncated
 }
 
 func (vm *VM) poisonRunningForeignAny(x any) {
