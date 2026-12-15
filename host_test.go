@@ -543,6 +543,57 @@ func TestClockAtomicsWaitAsync(t *testing.T) {
 	})
 }
 
+// TestClockAtomicsWaitAsyncLongFiniteTimeout checks that finite asynchronous timeouts longer
+// than one Go time.Duration remain finite, respect ordering, and do not expire early at the
+// maximum VM clock time.
+func TestClockAtomicsWaitAsyncLongFiniteTimeout(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+
+	var vm ekuma.VM
+	vm.SetClock(func() time.Time {
+		return now
+	})
+
+	run(t, &vm, `
+		var ia = new Int32Array(new SharedArrayBuffer(4));
+		var results = { long: "", short: "", beyondReachable: "", beyondMaxSpan: "", inf: "" };
+		Atomics.waitAsync(ia, 0, 0, 1e13).value.then(r => { results.long = r; });
+		Atomics.waitAsync(ia, 0, 0, 1e12).value.then(r => { results.short = r; });
+		Atomics.waitAsync(ia, 0, 0, 1e16).value.then(r => { results.beyondReachable = r; });
+		Atomics.waitAsync(ia, 0, 0, 1e20).value.then(r => { results.beyondMaxSpan = r; });
+		Atomics.waitAsync(ia, 0, 0, Infinity).value.then(r => { results.inf = r; });
+	`)
+
+	// After 100 years: 1e12 ms (~31.7 years) expired; 1e13 ms (~316.9 years) is still pending.
+	now = start.AddDate(100, 0, 0)
+	if ok, err := vm.AwaitJobs(t.Context()); err != nil || !ok {
+		t.Errorf("AwaitJobs after 100 years: got %t, %v, want true, nil", ok, err)
+	}
+	if got, want := run(t, &vm, `[results.short, results.long, results.beyondReachable, results.beyondMaxSpan, results.inf].join(",")`), "timed-out,,,,"; got != want {
+		t.Errorf("after 100 years: got %q, want %q", got, want)
+	}
+
+	// After 500 years: both 1e12 ms and 1e13 ms have expired.
+	now = start.AddDate(500, 0, 0)
+	if ok, err := vm.AwaitJobs(t.Context()); err != nil || !ok {
+		t.Errorf("AwaitJobs after 500 years: got %t, %v, want true, nil", ok, err)
+	}
+	if got, want := run(t, &vm, `[results.short, results.long, results.beyondReachable, results.beyondMaxSpan, results.inf].join(",")`), "timed-out,timed-out,,,"; got != want {
+		t.Errorf("after 500 years: got %q, want %q", got, want)
+	}
+
+	// At (and clamped from beyond) the maximum supported VM clock: deadlines beyond it must not expire early.
+	now = time.Unix(9e12, 0)
+	run(t, &vm, ``)
+	if got, want := run(t, &vm, `[results.beyondReachable, results.beyondMaxSpan, results.inf].join(",")`), ",,"; got != want {
+		t.Errorf("at max VM clock: got %q, want %q", got, want)
+	}
+	if got, want := run(t, &vm, `ia.length`), "1"; got != want {
+		t.Errorf("ia.length = %q, want %q", got, want)
+	}
+}
+
 // TestClockBackwardAwaitJobs checks that a clock that moves backward between waking
 // and expiring waiters does not make [ekuma.VM.AwaitJobs] return true without running
 // a job.

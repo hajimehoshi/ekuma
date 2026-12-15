@@ -1090,44 +1090,63 @@ func TestWaitAsyncPreservesLiveAliasAndCrossVMNotification(t *testing.T) {
 }
 
 func TestWaitAsyncFiniteTimeoutAfterBlockCollection(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	for _, tc := range []struct {
+		name      string
+		timeoutJS string
+		advance   func(time.Time) time.Time
+	}{
+		{
+			name:      "Short",
+			timeoutJS: "50",
+			advance:   func(t time.Time) time.Time { return t.Add(time.Second) },
+		},
+		{
+			name:      "LongBeyondDuration",
+			timeoutJS: "1e13",
+			advance:   func(t time.Time) time.Time { return t.AddDate(500, 0, 0) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
 
-	var vm ekuma.VM
-	now := time.Unix(1_000_000, 0)
-	vm.SetClock(func() time.Time { return now })
+			var vm ekuma.VM
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			vm.SetClock(func() time.Time { return now })
 
-	if _, err := runScript(ctx, &vm, "setup.js", `
-		var results = [];
-		Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50).value.then(v => {
-			results.push(v);
-		});
-	`); err != nil {
-		t.Fatal(err)
-	}
+			if _, err := runScript(ctx, &vm, "setup.js", fmt.Sprintf(`
+				var results = [];
+				Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, %s).value.then(v => {
+					results.push(v);
+				});
+			`, tc.timeoutJS)); err != nil {
+				t.Fatal(err)
+			}
 
-	// Trigger GC before the deadline so the backing SharedDataBlock can be collected.
-	for range 5 {
-		runtime.GC()
-		if _, err := runScript(ctx, &vm, "tick.js", `0`); err != nil {
-			t.Fatal(err)
-		}
-	}
+			// Trigger GC before the deadline so the backing SharedDataBlock can be collected.
+			for range 5 {
+				runtime.GC()
+				if _, err := runScript(ctx, &vm, "tick.js", `0`); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	now = now.Add(time.Second)
-	ran, err := vm.AwaitJobs(ctx)
-	if err != nil {
-		t.Fatalf("AwaitJobs: %v", err)
-	}
-	if !ran {
-		t.Error("AwaitJobs = false, want true")
-	}
-	res, err := runScript(ctx, &vm, "check.js", `results.join(",")`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.String(); got != "timed-out" {
-		t.Errorf("results = %q, want %q", got, "timed-out")
+			now = tc.advance(now)
+			ran, err := vm.AwaitJobs(ctx)
+			if err != nil {
+				t.Fatalf("AwaitJobs: %v", err)
+			}
+			if !ran {
+				t.Error("AwaitJobs = false, want true")
+			}
+			res, err := runScript(ctx, &vm, "check.js", `results.join(",")`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.String(); got != "timed-out" {
+				t.Errorf("results = %q, want %q", got, "timed-out")
+			}
+		})
 	}
 }
 

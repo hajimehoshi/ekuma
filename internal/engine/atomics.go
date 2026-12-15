@@ -14,7 +14,9 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -291,10 +293,17 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	byteIndex := t.ByteOffset() + i*t.ElementType().Size()
 	var waitDuration time.Duration
 	var hasDeadline bool
-	// A timeout that a time.Duration cannot hold, about 292 years, never expires.
-	if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-		waitDuration = time.Duration(ns)
-		hasDeadline = true
+	if async {
+		// A finite timeout beyond the full supported clock span can never expire.
+		if !math.IsInf(timeout, 1) && timeout <= quiet.MaxClockSpanMillis {
+			hasDeadline = true
+		}
+	} else {
+		// A synchronous timeout that a time.Duration cannot hold, about 292 years, never expires.
+		if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
+			waitDuration = time.Duration(ns)
+			hasDeadline = true
+		}
 	}
 	w := &waiter{
 		Data: waiterData{
@@ -348,7 +357,11 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 			now = cx.Now()
 			ok = true
 		}()
-		deadline = now.Add(waitDuration)
+		if async {
+			deadline = addAsyncTimeout(now, timeout)
+		} else {
+			deadline = now.Add(waitDuration)
+		}
 	}
 	if !async {
 		return cx.suspend(blk, w, deadline, waitDuration, hasDeadline), false
@@ -359,6 +372,20 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	}
 	runtime.KeepAlive(blk)
 	return storage.RawObjectValue(w.Data.promise), true
+}
+
+// addAsyncTimeout advances now by a finite non-negative millisecond timeout within
+// [0, quiet.MaxClockSpanMillis].
+func addAsyncTimeout(now time.Time, timeout float64) time.Time {
+	if ns, ok := numconv.TruncInt64(timeout * float64(time.Millisecond)); ok {
+		return now.Add(time.Duration(ns))
+	}
+	wholeMs, fracMs := math.Modf(timeout)
+	ms, _ := numconv.TruncInt64(wholeMs)
+	fracNs, _ := numconv.TruncInt64(fracMs * float64(time.Millisecond))
+	addSec := ms / 1000
+	addNsec := (ms%1000)*int64(time.Millisecond) + fracNs
+	return time.Unix(now.Unix()+addSec, int64(now.Nanosecond())+addNsec).UTC()
 }
 
 // compareAndAdd reports whether the element of the type t at byteIndex of blk has the encoding v,

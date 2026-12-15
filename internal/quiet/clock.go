@@ -22,7 +22,12 @@ func ClampSystemTime(t time.Time) time.Time {
 	return t
 }
 
-const maxTimeMillis = 8.64e15
+const (
+	maxTimeMillis = 8.64e15
+
+	// MaxClockSpanMillis is the millisecond span across the supported system clock range.
+	MaxClockSpanMillis = 2 * maxTimeMillis
+)
 
 // NowEpochMilliseconds returns the current system time clamped to the range of time values,
 // in milliseconds since the Unix epoch.
