@@ -918,29 +918,46 @@ func (t *Table) oversized() bool {
 
 // compact removes the deleted entries.
 func (t *Table) compact(poller poll.Poller) {
-	var removed []int32
-	if t.gen != nil && t.live > 0 {
-		removed = make([]int32, 0, t.n-t.live)
-	}
-	// A long compaction can be interrupted. Keep the current entries and cursor
-	// generation intact until their replacements are ready.
-	if t.n >= poll.Interval || t.longKeys {
+	// A compaction that can poll in entry copying, reindexing, or slot clearing must keep the
+	// current entries, index, and cursor generations intact until their replacements are ready.
+	if t.n >= poll.Interval || t.longKeys || (t.indexed && (slotCount(t.capacity()) >= poll.Interval || slotCount(t.capacity()) > poll.Chunk)) {
+		var removed []int32
+		if t.gen != nil && t.live > 0 {
+			removed = make([]int32, 0, t.n-t.live)
+		}
 		room := t.capacity()
 		if t.oversized() {
 			room = max(2*t.live, 1)
 		}
 		var dst Table
 		removed = dst.copyLive(poller, t, room, removed)
+		plan := t.prepareCompaction(poller, removed)
 		dst.gen, dst.prevGen = t.gen, t.prevGen
 		*t = dst
-		t.finishCompaction(poller, removed)
+		t.commitCompaction(plan)
 		return
+	}
+	var removed []int32
+	var plan compactionPlan
+	mergePrev := t.gen != nil && t.live > 0 && !t.gen.observed && t.prevGen != nil && !t.prevGen.cleared
+	if mergePrev {
+		// Merging into prevGen can poll when prevGen.removed is long, so compute the merged
+		// generation state before mutating any entries in place.
+		removed = make([]int32, 0, t.n-t.live)
+		for i := range t.n {
+			if t.at(i).deleted() {
+				removed = append(removed, int32(i))
+			}
+		}
+		plan = t.prepareCompaction(poller, removed)
+	} else if t.gen != nil && t.live > 0 {
+		removed = make([]int32, 0, t.n-t.live)
 	}
 	var n int
 	for i := range t.n {
 		e := t.at(i)
 		if e.deleted() {
-			if removed != nil {
+			if !mergePrev && removed != nil {
 				removed = append(removed, int32(i))
 			}
 			continue
@@ -956,32 +973,49 @@ func (t *Table) compact(poller poll.Poller) {
 	t.n = n
 	t.head = 0
 	// The maps keep their room until they are rebuilt.
-	shrink := t.oversized()
-	if shrink {
+	if t.oversized() {
 		t.shrink(poller)
 	}
-	t.finishCompaction(poller, removed)
+	if mergePrev {
+		t.commitCompaction(plan)
+	} else {
+		t.commitCompaction(t.prepareCompaction(poller, removed))
+	}
 	if t.indexed {
 		t.reindex(poller, len(t.strs), len(t.objs))
 	}
 }
 
-func (t *Table) finishCompaction(poller poll.Poller, removed []int32) {
-	if t.live == 0 {
-		t.advanceGenerationCleared()
-	} else {
-		t.advanceGenerationCompacted(poller, removed, t.live)
-	}
+type compactionPlan struct {
+	kind        uint8
+	prevCleared bool
+	prevLive    int32
+	prevRemoved []int32
+	removed     []int32
 }
 
-func (t *Table) advanceGenerationCompacted(poller poll.Poller, removed []int32, n int) {
+const (
+	compactionNone uint8 = iota
+	compactionClear
+	compactionMergePrev
+	compactionNewGen
+)
+
+// prepareCompaction computes the generation update for a compaction without mutating t or its
+// generations, so a poll panic leaves all cursor state intact.
+func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactionPlan {
 	if t.gen == nil {
-		return
+		return compactionPlan{}
+	}
+	if t.live == 0 {
+		return compactionPlan{
+			kind: compactionClear,
+		}
 	}
 	if !t.gen.observed && t.prevGen != nil {
 		prev := t.prevGen
 		if prev.cleared {
-			return
+			return compactionPlan{}
 		}
 		// Only deletions at positions below prev.live affect cursors that were positioned in prev.
 		var count int
@@ -991,13 +1025,13 @@ func (t *Table) advanceGenerationCompacted(poller poll.Poller, removed []int32, 
 			count++
 		}
 		if count == 0 {
-			return
+			return compactionPlan{}
 		}
 		if prev.live-int32(count) == 0 {
-			prev.live = 0
-			prev.cleared = true
-			prev.removed = nil
-			return
+			return compactionPlan{
+				kind:        compactionMergePrev,
+				prevCleared: true,
+			}
 		}
 		merged := make([]int32, 0, len(prev.removed)+count)
 		var i int
@@ -1011,16 +1045,39 @@ func (t *Table) advanceGenerationCompacted(poller poll.Poller, removed []int32, 
 			merged = append(merged, r2+int32(i))
 		}
 		merged = append(merged, prev.removed[i:]...)
-		prev.live -= int32(count)
-		prev.removed = merged
-		return
+		return compactionPlan{
+			kind:        compactionMergePrev,
+			prevLive:    prev.live - int32(count),
+			prevRemoved: merged,
+		}
 	}
-	next := &generation{}
-	t.gen.removed = removed
-	t.gen.live = int32(n)
-	t.gen.next = next
-	t.prevGen = t.gen
-	t.gen = next
+	return compactionPlan{
+		kind:    compactionNewGen,
+		removed: removed,
+	}
+}
+
+func (t *Table) commitCompaction(plan compactionPlan) {
+	switch plan.kind {
+	case compactionClear:
+		t.advanceGenerationCleared()
+	case compactionMergePrev:
+		if plan.prevCleared {
+			t.prevGen.live = 0
+			t.prevGen.cleared = true
+			t.prevGen.removed = nil
+		} else {
+			t.prevGen.live = plan.prevLive
+			t.prevGen.removed = plan.prevRemoved
+		}
+	case compactionNewGen:
+		next := &generation{}
+		t.gen.removed = plan.removed
+		t.gen.live = int32(t.live)
+		t.gen.next = next
+		t.prevGen = t.gen
+		t.gen = next
+	}
 }
 
 func (t *Table) advanceGenerationCleared() {
