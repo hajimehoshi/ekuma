@@ -118,6 +118,192 @@ func TestShortIdentifierSourceLifetime(t *testing.T) {
 	runtime.KeepAlive(&vm)
 }
 
+func TestEvalAndFunctionCacheCallerLifetime(t *testing.T) {
+	ctx := t.Context()
+
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{
+			name: "control",
+			code: `other.ref = new other.WeakRef(globalThis);`,
+		},
+		{
+			name: "cross-realm indirect eval",
+			code: `other.ref = new other.WeakRef(globalThis); other.eval("1+1");`,
+		},
+		{
+			name: "cross-realm Function",
+			code: `other.ref = new other.WeakRef(globalThis); other.Function("return 1")();`,
+		},
+		{
+			name: "cross-realm direct eval via Function",
+			code: `other.ref = new other.WeakRef(globalThis); other.Function("return eval('1+1')")();`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			initial := vm.InitialRealm()
+			wRealm := func() weak.Pointer[ekuma.Realm] {
+				r := vm.NewRealm()
+				if err := r.Global().Set(ctx, "other", initial.Global()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScriptInRealm(ctx, r, "temp.js", tc.code); err != nil {
+					t.Fatal(err)
+				}
+				return weak.Make(r)
+			}()
+			for range 5 {
+				runtime.GC()
+			}
+			ref, err := initial.Global().Get(ctx, "ref")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deref, err := ref.Call(ctx, "deref")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !deref.IsUndefined() {
+				t.Errorf("%s: JS WeakRef retained temporary realm global", tc.name)
+			}
+			if wRealm.Value() != nil {
+				t.Errorf("%s: Go weak.Pointer retained temporary realm", tc.name)
+			}
+			runtime.KeepAlive(&vm)
+		})
+	}
+
+	t.Run("same-realm direct eval IIFE", func(t *testing.T) {
+		var vm ekuma.VM
+		wSrc := func() weak.Pointer[byte] {
+			src := strings.Repeat("// pad\n", 4000) + `(function() { let x = 40; return eval("x + 2"); })()`
+			sc, err := vm.ParseScript(ctx, "direct.js", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := sc.Evaluate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.Int(); got != 42 {
+				t.Errorf("direct eval result = %d, want 42", got)
+			}
+			return weak.Make(unsafe.StringData(src))
+		}()
+		for range 5 {
+			runtime.GC()
+		}
+		if wSrc.Value() != nil {
+			t.Error("same-realm direct eval retained enclosing script source")
+		}
+		runtime.KeepAlive(&vm)
+	})
+
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "module indirect eval",
+			src:  `(0, eval)("1+1");`,
+		},
+		{
+			name: "module direct eval",
+			src:  `const x = 1; eval("x + 1");`,
+		},
+		{
+			name: "module Function",
+			src:  `new Function("return 1")();`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			wMod := func() weak.Pointer[ekuma.Module] {
+				m, err := vm.ParseModule(ctx, "temp.mjs", tc.src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := m.Evaluate(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := vm.AwaitJobs(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if state, res := p.PromiseState(); state != ekuma.PromiseFulfilled {
+					t.Fatalf("module did not fulfill: %v, %v", state, res)
+				}
+				return weak.Make(m)
+			}()
+			for range 5 {
+				runtime.GC()
+			}
+			if wMod.Value() != nil {
+				t.Errorf("%s: cache retained temporary module", tc.name)
+			}
+			runtime.KeepAlive(&vm)
+		})
+	}
+
+	t.Run("eval and Function semantics", func(t *testing.T) {
+		var vm ekuma.VM
+		dep, err := vm.ParseModule(ctx, "dep.mjs", `export const answer = 42;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var referrers []string
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			referrers = append(referrers, req.ReferrerName)
+			return dep, nil
+		})
+		sc, err := vm.ParseScript(ctx, "caller.js", `
+			class Box {
+				#x = 10;
+				read(s) { return eval(s); }
+				second(s) { const y = 5; return eval(s); }
+			}
+			const b = new Box();
+			const r1 = b.read("this.#x + 1");
+			const r2 = b.second("this.#x + y");
+			const tag = (s) => s;
+			const tpl = "tag" + String.fromCharCode(96) + "a" + String.fromCharCode(96);
+			const t1 = (0, eval)(tpl);
+			const t2 = (0, eval)(tpl);
+			const f1 = new Function("tag", "return " + tpl);
+			const f2 = new Function("tag", "return " + tpl);
+			const ft1 = f1(tag);
+			const ft2 = f2(tag);
+			Promise.all([
+				(0, eval)("import('dep.mjs')").then(m => m.answer),
+				new Function("return import('dep.mjs')")().then(m => m.answer),
+			]).then(vals => [r1, r2, t1 !== t2, ft1 !== ft2, vals[0], vals[1]].join(","));
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sc.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := vm.AwaitJobs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		state, res := p.PromiseState()
+		if state != ekuma.PromiseFulfilled {
+			t.Fatalf("semantics promise did not fulfill: %v, %v", state, res)
+		}
+		if got, want := res.String(), "11,15,true,true,42,42"; got != want {
+			t.Errorf("semantics result = %q, want %q", got, want)
+		}
+		if len(referrers) == 0 || referrers[0] != "caller.js" {
+			t.Errorf("dynamic import referrers = %v, want caller.js", referrers)
+		}
+	})
+}
+
 func TestForeignUnusableOperands(t *testing.T) {
 	var vm, other ekuma.VM
 	buf := other.NewArrayBuffer(nil)

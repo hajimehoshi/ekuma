@@ -114,18 +114,14 @@ func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
 	c.cache.add(k, p, len(k.params)+len(k.body), maxFuncCache, maxFuncCacheBytes)
 }
 
-// evalKey identifies the eval code of a source text at a call site of a direct eval, or of
-// an indirect eval or ShadowRealm.prototype.evaluate whose referrer is script.
+// evalKey identifies the eval code of an indirect eval or ShadowRealm.prototype.evaluate
+// whose referrer is script.
 type evalKey struct {
-	fp     *storage.FuncProto
-	site   int
 	src    wtf8.String
 	script *scriptOrModule
 }
 
-// evalCache holds the compiled code of direct and indirect evals and of
-// ShadowRealm.prototype.evaluate. The code depends only on its evalKey, because the call site of
-// a direct eval fixes the scope that the code sees, and the other code sees the global scope.
+// evalCache holds the compiled code of indirect evals and of ShadowRealm.prototype.evaluate.
 type evalCache struct {
 	cache sizedCache[evalKey, *storage.FuncProto]
 }
@@ -137,6 +133,56 @@ func (c *evalCache) get(k evalKey) *storage.FuncProto {
 
 func (c *evalCache) add(k evalKey, p *storage.FuncProto) {
 	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
+}
+
+// directEvalKey identifies the eval code of a source text at a call site of a direct eval
+// inside its enclosing FuncProto.
+type directEvalKey struct {
+	site int
+	src  wtf8.String
+}
+
+type directEvalCache struct {
+	cache sizedCache[directEvalKey, *storage.FuncProto]
+}
+
+func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
+	p, _ := c.cache.get(k)
+	return p
+}
+
+func (c *directEvalCache) add(k directEvalKey, p *storage.FuncProto) {
+	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
+}
+
+// evalCacheFor returns the indirect-eval cache for script, or nil when caching would
+// retain a foreign realm or dynamically loaded modules of a script.
+func (cx *ExecutionContext) evalCacheFor(script *scriptOrModule) *evalCache {
+	if script.realm != cx.realm {
+		return nil
+	}
+	if script.module != nil {
+		return &script.module.evals
+	}
+	if script != cx.realm.referrer && len(script.loaded) > 0 {
+		return nil
+	}
+	return &cx.realm.evals
+}
+
+// funcCacheFor returns the dynamic-function cache for script, or nil when caching would
+// retain a foreign realm or dynamically loaded modules of a script.
+func (cx *ExecutionContext) funcCacheFor(script *scriptOrModule) *funcCache {
+	if script.realm != cx.realm {
+		return nil
+	}
+	if script.module != nil {
+		return &script.module.funcs
+	}
+	if script != cx.realm.referrer && len(script.loaded) > 0 {
+		return nil
+	}
+	return &cx.realm.funcs
 }
 
 // evalArg returns the first argument of a direct eval: args holds the argc arguments, or the
@@ -236,22 +282,48 @@ var indirectEvalScope bytecode.EvalScope
 func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.String) *storage.FuncProto {
 	// The eval code has the ScriptOrModule of the code that calls eval: the caller of a direct
 	// eval, and the active one for an indirect eval.
-	var script *scriptOrModule
 	if fp != nil {
-		script = scriptOrModuleOf(fp)
-	} else {
-		script = cx.activeScriptOrModule()
+		script := scriptOrModuleOf(fp)
+		cacheable := len(src) <= maxEvalCacheSource
+		var k directEvalKey
+		if cacheable {
+			k = directEvalKey{
+				site: site,
+				src:  src,
+			}
+			if dc, ok := fp.DirectEvals().(*directEvalCache); ok {
+				if p := dc.get(k); p != nil {
+					return p
+				}
+			}
+			// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
+			// larger backing string.
+			src = wtf8.Clone(src)
+			k.src = src
+		}
+		bc := cx.compileEval(fp, site, src)
+		p := cx.link(cx, bc, script)
+		// Every evaluation of a tagged template in new eval code has template objects of its own.
+		if cacheable && !hasTemplates(bc) {
+			dc, ok := fp.DirectEvals().(*directEvalCache)
+			if !ok {
+				dc = &directEvalCache{}
+				fp.SetDirectEvals(dc)
+			}
+			dc.add(k, p)
+		}
+		return p
 	}
-	cacheable := len(src) <= maxEvalCacheSource
+	script := cx.activeScriptOrModule()
+	cache := cx.evalCacheFor(script)
+	cacheable := cache != nil && len(src) <= maxEvalCacheSource
 	var k evalKey
 	if cacheable {
 		k = evalKey{
-			fp:     fp,
-			site:   site,
 			src:    src,
 			script: script,
 		}
-		if p := cx.realm.evals.get(k); p != nil {
+		if p := cache.get(k); p != nil {
 			return p
 		}
 		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
@@ -259,11 +331,11 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		src = wtf8.Clone(src)
 		k.src = src
 	}
-	bc := cx.compileEval(fp, site, src)
+	bc := cx.compileEval(nil, 0, src)
 	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !hasTemplates(bc) {
-		cx.realm.evals.add(k, p)
+		cache.add(k, p)
 	}
 	return p
 }
@@ -405,16 +477,18 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 		fallback = storage.IntrinsicAsyncGeneratorFunctionPrototype
 	}
 	var fp *storage.FuncProto
-	cacheable := len(params)+len(body) <= maxFuncCacheSource
+	script := cx.activeScriptOrModule()
+	cache := cx.funcCacheFor(script)
+	cacheable := cache != nil && len(params)+len(body) <= maxFuncCacheSource
 	var k funcKey
 	if cacheable {
 		k = funcKey{
 			kind:   kind,
 			params: params,
 			body:   body,
-			script: cx.activeScriptOrModule(),
+			script: script,
 		}
-		fp = cx.realm.funcs.get(k)
+		fp = cache.get(k)
 	}
 	if fp != nil {
 		if cx.Interrupted() {
@@ -422,12 +496,12 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 		}
 	} else {
 		var err error
-		fp, err = cx.compileFunction("<anonymous>", params, body, pkind)
+		fp, err = cx.compileFunction("<anonymous>", params, body, pkind, script)
 		if err != nil {
 			cx.throwCompileError("<anonymous>", err)
 		}
 		if cacheable && !funcProtoHasTemplates(fp) {
-			cx.realm.funcs.add(k, fp)
+			cache.add(k, fp)
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)

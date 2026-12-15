@@ -159,6 +159,11 @@ type Module struct {
 
 	// source is the [[ModuleSource]], or nil when m has none.
 	source *storage.Object
+
+	// evals and funcs cache compiled indirect eval and dynamic function code whose
+	// referrer is this module, so the realm cache does not retain the module.
+	evals evalCache
+	funcs funcCache
 }
 
 // HostDefined returns the [[HostDefined]] of m.

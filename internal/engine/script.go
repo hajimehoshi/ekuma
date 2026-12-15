@@ -167,8 +167,8 @@ func (cx *ExecutionContext) BindScript(u *UnboundScript) *Script {
 }
 
 // compileFunction compiles the function of [parser.ParseFunction] into a script that evaluates
-// to it.
-func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind) (*storage.FuncProto, error) {
+// to it, linked with script as its [[ScriptOrModule]].
+func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind, script *scriptOrModule) (*storage.FuncProto, error) {
 	prog, err := parser.ParseFunction(params, body, kind, parser.Options{
 		Poll: cx,
 	})
@@ -180,7 +180,7 @@ func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.Strin
 		return nil, toSyntaxError(file, err)
 	}
 	// The function has the active ScriptOrModule of its creation.
-	return cx.link(cx, bc, cx.activeScriptOrModule()), nil
+	return cx.link(cx, bc, script), nil
 }
 
 // toSyntaxError converts an error of the parser or the compiler for the source file to a

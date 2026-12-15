@@ -234,6 +234,9 @@ type FuncProto struct {
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
 	plainFunction *Function
+
+	// directEvals caches compiled direct-eval code keyed by call site and source.
+	directEvals any
 }
 
 // NewFuncProto returns a linked function prototype initialized from f for realm.
@@ -307,6 +310,8 @@ func (p *FuncProto) NeedsExtra() bool                    { return p.needsExtra }
 func (p *FuncProto) LegacyCallerArguments() bool         { return p.legacyCallerArguments }
 func (p *FuncProto) Script() any                         { return p.script }
 func (p *FuncProto) SetScript(script any)                { p.script = script }
+func (p *FuncProto) DirectEvals() any                    { return p.directEvals }
+func (p *FuncProto) SetDirectEvals(v any)                { p.directEvals = v }
 func (p *FuncProto) Realm() *RealmPart                   { return p.realm }
 func (p *FuncProto) ThisReg() int32                      { return p.thisReg }
 func (p *FuncProto) ThisSloppy() bool                    { return p.thisSloppy }
