@@ -1713,6 +1713,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "calls cx.CallValue on every iteration which polls when interrupted",
 	"engine.ExecutionContext.applyDecoratorsToClassDefinition":   "calls cx.CallValue on every iteration which polls when interrupted",
 	"engine.agent.Discard":                                       "host-side agent teardown with no execution context",
+	"engine.removeWaiters":                                       "bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock",
 	"engine.sweepAgentBlocks":                                    "GC cleanup goroutine with no execution context",
 	"engine.sizedCache.add":                                      "evicts FIFO cache bounded by maxEntries (256)",
 	"engine.generator.closeUpvals":                               "detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind",

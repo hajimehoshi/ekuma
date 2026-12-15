@@ -902,3 +902,289 @@ func TestSharedDataBlockWaiterListReclaimedOnVMGC(t *testing.T) {
 	}
 	runtime.KeepAlive(owner)
 }
+
+func TestWaitAsyncUnreachableBlockReleasesRealm(t *testing.T) {
+	runProbe := func(t *testing.T, withWait bool) {
+		t.Helper()
+		ctx := t.Context()
+		var vm ekuma.VM
+
+		// Run the setup in a helper function so the temporary realm and script leave the stack.
+		func() {
+			realm := vm.NewRealm()
+			if err := realm.Global().Set(ctx, "other", vm.Global()); err != nil {
+				t.Fatal(err)
+			}
+			src := `other.ref = new other.WeakRef(globalThis);`
+			if withWait {
+				src += ` Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`
+			}
+			script, err := realm.ParseScript(ctx, "probe.js", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := script.Evaluate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		// Cross a job boundary and poll for eventual collection.
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			runtime.GC()
+			v, err := runScript(ctx, &vm, "check.js", `ref.deref() === undefined`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Bool() {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("temporary realm was not collected (withWait=%t)", withWait)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	t.Run("ControlNoWait", func(t *testing.T) {
+		runProbe(t, false)
+	})
+	t.Run("IndefiniteWaitAsync", func(t *testing.T) {
+		runProbe(t, true)
+	})
+}
+
+func TestWaitAsyncUnreachableBlockWakesAwaitJobs(t *testing.T) {
+	var vm ekuma.VM
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		var settled = false;
+		var p = Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0).value;
+		p.then(() => { settled = true; }, () => { settled = true; });
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	stopGC := make(chan struct{})
+	gcDone := make(chan struct{})
+	go func() {
+		defer close(gcDone)
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			runtime.GC()
+			select {
+			case <-stopGC:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		close(stopGC)
+		<-gcDone
+	}()
+
+	ran, err := vm.AwaitJobs(ctx)
+	if err != nil {
+		t.Fatalf("AwaitJobs: %v", err)
+	}
+	if ran {
+		t.Error("AwaitJobs = true, want false after orphan waiter release")
+	}
+	settled, err := vm.Global().Get(ctx, "settled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled.Bool() {
+		t.Error("orphan waitAsync promise settled, want still pending")
+	}
+}
+
+func TestWaitAsyncPreservesLiveAliasAndCrossVMNotification(t *testing.T) {
+	t.Run("LiveAliasDroppedPromise", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			var sab = new SharedArrayBuffer(4);
+			var results = [];
+			Atomics.waitAsync(new Int32Array(sab), 0, 0).value.then(v => { results.push(v); });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			runtime.GC()
+			if _, err := runScript(ctx, &vm, "tick.js", `0`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		v, err := runScript(ctx, &vm, "notify.js", `
+			const n = Atomics.notify(new Int32Array(sab), 0, 1);
+			n;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.Int(); got != 1 {
+			t.Errorf("Atomics.notify = %d, want 1", got)
+		}
+		res, err := runScript(ctx, &vm, "check.js", `results.join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.String(); got != "ok" {
+			t.Errorf("results = %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("CrossVMDroppedSABAndPromise", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		var waiter, notifier ekuma.VM
+
+		sabVal, err := runScript(ctx, &notifier, "sab.js", `var sab = new SharedArrayBuffer(4); sab`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk := sabVal.SharedDataBlock()
+		if err := waiter.Global().Set(ctx, "tmpSab", blk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &waiter, "wait.js", `
+			var results = [];
+			Atomics.waitAsync(new Int32Array(tmpSab), 0, 0).value.then(v => { results.push(v); });
+			tmpSab = null;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			runtime.GC()
+			if _, err := runScript(ctx, &waiter, "tick.js", `0`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n, err := runScript(ctx, &notifier, "notify.js", `Atomics.notify(new Int32Array(sab), 0, 1)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := n.Int(); got != 1 {
+			t.Errorf("Atomics.notify = %d, want 1", got)
+		}
+		ran, err := waiter.AwaitJobs(ctx)
+		if err != nil {
+			t.Fatalf("AwaitJobs: %v", err)
+		}
+		if !ran {
+			t.Error("AwaitJobs = false, want true")
+		}
+		res, err := runScript(ctx, &waiter, "check.js", `results.join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.String(); got != "ok" {
+			t.Errorf("results = %q, want %q", got, "ok")
+		}
+	})
+}
+
+func TestWaitAsyncFiniteTimeoutAfterBlockCollection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var vm ekuma.VM
+	now := time.Unix(1_000_000, 0)
+	vm.SetClock(func() time.Time { return now })
+
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		var results = [];
+		Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50).value.then(v => {
+			results.push(v);
+		});
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger GC before the deadline so the backing SharedDataBlock can be collected.
+	for range 5 {
+		runtime.GC()
+		if _, err := runScript(ctx, &vm, "tick.js", `0`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now = now.Add(time.Second)
+	ran, err := vm.AwaitJobs(ctx)
+	if err != nil {
+		t.Fatalf("AwaitJobs: %v", err)
+	}
+	if !ran {
+		t.Error("AwaitJobs = false, want true")
+	}
+	res, err := runScript(ctx, &vm, "check.js", `results.join(",")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.String(); got != "timed-out" {
+		t.Errorf("results = %q, want %q", got, "timed-out")
+	}
+}
+
+func TestWaitAsyncClaimedNotificationWinsOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var waiter, notifier ekuma.VM
+	now := time.Unix(1_000_000, 0)
+	waiter.SetClock(func() time.Time { return now })
+
+	func() {
+		sabVal, err := runScript(ctx, &notifier, "sab.js", `new SharedArrayBuffer(4)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk := sabVal.SharedDataBlock()
+		if err := waiter.Global().Set(ctx, "tmpSab", blk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &waiter, "wait.js", `
+			var results = [];
+			Atomics.waitAsync(new Int32Array(tmpSab), 0, 0, 50).value.then(v => { results.push(v); });
+			tmpSab = null;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		if err := notifier.Global().Set(ctx, "tmpSab", blk); err != nil {
+			t.Fatal(err)
+		}
+		n, err := runScript(ctx, &notifier, "notify.js", `
+			const n = Atomics.notify(new Int32Array(tmpSab), 0, 1);
+			tmpSab = null;
+			n;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := n.Int(); got != 1 {
+			t.Errorf("Atomics.notify = %d, want 1", got)
+		}
+	}()
+
+	runtime.GC()
+	now = now.Add(time.Second)
+	ran, err := waiter.AwaitJobs(ctx)
+	if err != nil {
+		t.Fatalf("AwaitJobs: %v", err)
+	}
+	if !ran {
+		t.Error("AwaitJobs = false, want true")
+	}
+	res, err := runScript(ctx, &waiter, "check.js", `results.join(",")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.String(); got != "ok" {
+		t.Errorf("results = %q, want %q", got, "ok")
+	}
+}

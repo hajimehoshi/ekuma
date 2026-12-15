@@ -667,8 +667,9 @@ const (
 
 // BeginNotify removes waiters and returns the delivery step of NotifyWaiters.
 func BeginNotify(cx *ExecutionContext, b *storage.ArrayBuffer, count float64) func() int {
-	ws := removeWaiters(b.SharedDataBlock(), 0, count)
-	return func() int { return cx.notifyWaiters(ws) }
+	blk := b.SharedDataBlock()
+	ws := removeWaiters(blk, 0, count)
+	return func() int { return cx.notifyWaiters(blk, ws) }
 }
 
 // WaitForSyncSuspend waits until cx has entered suspend on a synchronous wait.

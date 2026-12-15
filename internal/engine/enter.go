@@ -297,11 +297,20 @@ func (ag *agent) Discard() {
 	}
 	for w := ag.mailbox.close(); w != nil; {
 		next := w.Data.mailboxNext
+		blk := w.Data.mailboxBlock
 		w.Data.mailboxPrev = nil
 		w.Data.mailboxNext = nil
+		w.Data.mailboxBlock = nil
 		w.Data.inMailbox = false
-		forwardNotification(nil, w)
+		if blk != nil {
+			forwardNotification(nil, blk, w)
+		}
 		w = next
+	}
+	if ag.asyncWaiters.blocks != nil {
+		for _, c := range ag.asyncWaiters.blocks.blockCleanups {
+			c.Stop()
+		}
 	}
 	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}

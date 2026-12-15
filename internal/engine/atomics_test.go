@@ -6,6 +6,8 @@ package engine_test
 import (
 	"errors"
 	"math"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,4 +230,55 @@ func TestAsyncWaitersShrinkAfterBurst(t *testing.T) {
 				allLen, allPeak, hasAllMap, timedLen, timedCap)
 		}
 	})
+}
+
+func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
+	cx := newTestContext(t)
+	notifier := newTestContext(t)
+
+	const rounds = 32
+	notifyCh := make(chan *storage.SharedDataBlock, rounds)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for blk := range notifyCh {
+			nb := notifier.NewSharedArrayBufferObject(nil, blk).ExtState().(*storage.ArrayBuffer)
+			notifier.NotifyWaiters(nb, 0, 1)
+		}
+	})
+
+	for i := range rounds {
+		blk := storage.NewSharedDataBlock(4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, blk)
+		ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
+		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("waitAsync did not register an indefinite waiter")
+		}
+		if i%2 == 0 {
+			notifyCh <- blk
+		}
+		if i%4 == 0 {
+			runtime.GC()
+			if _, err := cx.RunJobs(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	close(notifyCh)
+	wg.Wait()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		runtime.GC()
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+		allLen, _, _, _, _ := engine.AsyncWaitersStats(cx)
+		if allLen == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("asyncWaiters not drained after orphan/notify race: allLen = %d, want 0", allLen)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
