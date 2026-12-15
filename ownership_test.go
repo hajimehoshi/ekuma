@@ -849,3 +849,203 @@ func TestUninitializedReceiversAndCrossVMPoisoning(t *testing.T) {
 		}
 	})
 }
+
+func TestThreeVMRunningForeignPoisoning(t *testing.T) {
+	type threeVMCase struct {
+		name        string
+		unusableVM2 bool
+		vm1Poisoned bool
+		checkPanic  func(t *testing.T, p any)
+		call        func(ctx context.Context, vm1 *ekuma.VM, r1 *ekuma.Realm, v1 ekuma.Value, resolver1 *ekuma.PromiseResolver, v2, v3 ekuma.Value)
+	}
+
+	assertUnusablePanic := func(t *testing.T, p any) {
+		t.Helper()
+		if p != "ekuma: VM is unusable" {
+			t.Errorf("recovered panic = %T(%v), want %q", p, p, "ekuma: VM is unusable")
+		}
+	}
+	assertInvalidValuePanic := func(t *testing.T, p any) {
+		t.Helper()
+		s, ok := p.(string)
+		if !ok || !strings.HasPrefix(s, "ekuma: ValueOf: invalid value of type") {
+			t.Errorf("recovered panic = %T(%v), want string with prefix %q", p, p, "ekuma: ValueOf: invalid value of type")
+		}
+	}
+
+	cases := []threeVMCase{
+		{
+			name:       "SetWithValueKeyHealthyVM2",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = v1.SetWithValueKey(ctx, v2, v3)
+			},
+		},
+		{
+			name:        "SetWithValueKeyUnusableVM2",
+			unusableVM2: true,
+			checkPanic:  assertUnusablePanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = v1.SetWithValueKey(ctx, v2, v3)
+			},
+		},
+		{
+			name:       "CallDirectArgs",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = v1.Call(ctx, "m", v2, v3)
+			},
+		},
+		{
+			name:       "CallDirectAndNestedArg",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = v1.Call(ctx, "m", v2, []any{v3})
+			},
+		},
+		{
+			name:       "NewSyntheticModuleHealthyVM2",
+			checkPanic: assertForeignPanic,
+			call: func(_ context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = vm1.NewSyntheticModule("m", map[string]ekuma.Value{
+					"a": v2,
+					"b": v3,
+				})
+			},
+		},
+		{
+			name:        "NewSyntheticModuleUnusableVM2",
+			unusableVM2: true,
+			checkPanic:  assertUnusablePanic,
+			call: func(_ context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = vm1.NewSyntheticModule("m", map[string]ekuma.Value{
+					"a": v2,
+					"b": v3,
+				})
+			},
+		},
+		{
+			name:       "UndefinedCallDirectArgs",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, v3)
+			},
+		},
+		{
+			name:       "UndefinedCallDirectAndNestedArg",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, []any{v3})
+			},
+		},
+		{
+			name:        "UndefinedCallUnusableVM2",
+			unusableVM2: true,
+			checkPanic:  assertUnusablePanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, []any{v3})
+			},
+		},
+		{
+			name:       "VMValueOfSliceForeign",
+			checkPanic: assertForeignPanic,
+			call: func(_ context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = vm1.ValueOf([]any{v2, v3})
+			},
+		},
+		{
+			name:       "VMValueOfSliceInvalid",
+			checkPanic: assertInvalidValuePanic,
+			call: func(_ context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, _, v3 ekuma.Value) {
+				_ = vm1.ValueOf([]any{struct{}{}, v3})
+			},
+		},
+		{
+			name:       "RealmValueOfMapForeign",
+			checkPanic: assertForeignPanic,
+			call: func(_ context.Context, _ *ekuma.VM, r1 *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = r1.ValueOf(map[string]any{
+					"a": v2,
+					"b": v3,
+				})
+			},
+		},
+		{
+			name:       "ValueSetSliceForeign",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = v1.Set(ctx, "k", []any{v2, v3})
+			},
+		},
+		{
+			name:       "PromiseResolverResolveSliceForeign",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, resolver1 *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_ = resolver1.Resolve(ctx, []any{v2, v3})
+			},
+		},
+		{
+			name:       "ValueCallVariadicSlicesForeign",
+			checkPanic: assertForeignPanic,
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				_, _ = v1.Call(ctx, "m", []any{v2}, []any{v3})
+			},
+		},
+		{
+			name:        "SetImportMetaMapForeign",
+			vm1Poisoned: true,
+			checkPanic:  assertForeignPanic,
+			call: func(ctx context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
+				vm1.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+					return map[string]any{
+						"a": v2,
+						"b": v3,
+					}
+				})
+				m, err := vm1.ParseModule(ctx, "meta.mjs", `void import.meta;`)
+				if err != nil {
+					t.Errorf("ParseModule: %v", err)
+					return
+				}
+				_, _ = m.Evaluate(ctx)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var vm1, vm2, vm3 ekuma.VM
+			r1 := vm1.NewRealm()
+			v1 := vm1.Global()
+			_, resolver1 := r1.NewPromise()
+			v2 := vm2.Global()
+			if tc.unusableVM2 {
+				poisonVM(t, &vm2)
+			}
+
+			cb := vm3.FuncOf("cb", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				v3 := vm3.Global()
+				p := recoverHostPanic(func() {
+					tc.call(ctx, &vm1, r1, v1, resolver1, v2, v3)
+				})
+				tc.checkPanic(t, p)
+				return 1, nil
+			})
+			if err := vm3.Global().Set(ctx, "cb", cb); err != nil {
+				t.Fatal(err)
+			}
+
+			checkUnusable(t, func() { runScript(ctx, &vm3, "test.js", `cb() + 1`) })
+			checkUnusable(t, func() { vm3.Global() })
+			if tc.vm1Poisoned {
+				checkUnusable(t, func() { vm1.Global() })
+			} else {
+				assertVMUsable(t, &vm1)
+			}
+			if !tc.unusableVM2 {
+				assertVMUsable(t, &vm2)
+			}
+		})
+	}
+}

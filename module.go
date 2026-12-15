@@ -184,6 +184,12 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		vm.callHost(func(ctx context.Context) {
 			props = f(ctx, pm)
 		})
+		defer func() {
+			if r := recover(); r != nil {
+				vm.poisonRunningForeignAny(props)
+				panic(r)
+			}
+		}()
 		var state valueOfState
 		return vm.mapProperties(pm.realm.cx, props, &state)
 	})

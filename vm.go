@@ -206,6 +206,18 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
 // exceptions. It is kept separate from valueOfWith so APIs without a context.Context (VM.ValueOf
 // and Realm.ValueOf) remain statically isolated from polling paths.
 func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value {
+	if v, ok := valueOfPrimitive(x); ok {
+		return v
+	}
+	switch x.(type) {
+	case []any, map[string]any:
+		defer func() {
+			if r := recover(); r != nil {
+				vm.poisonRunningForeignAny(x)
+				panic(r)
+			}
+		}()
+	}
 	var steps int64
 	return vm.valueOfUnpolledRec(cx, x, &steps)
 }
@@ -400,6 +412,18 @@ func (vm *VM) enterContainerUnpolled(id containerID) int {
 // boundary. When throwRangeError is true, an oversized *big.Int, string, or excessive container
 // size/nesting anywhere in x throws a JavaScript RangeError on cx instead of panicking.
 func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
+	if v, ok := valueOfPrimitive(x); ok {
+		return v
+	}
+	switch x.(type) {
+	case []any, map[string]any:
+		defer func() {
+			if r := recover(); r != nil {
+				vm.poisonRunningForeignAny(x)
+				panic(r)
+			}
+		}()
+	}
 	state := valueOfState{
 		throwRangeError: throwRangeError,
 	}
@@ -525,18 +549,6 @@ func (vm *VM) poisonRunningForeignOperands(operand Value, args ...any) {
 	}
 }
 
-// checkValueOwnerLifetime checks the lifetime of v's owning VM, poisoning vm if vm is running
-// and v belongs to another VM.
-func (vm *VM) checkValueOwnerLifetime(v Value) {
-	owner, _ := v.value.HostDefined().(*VM)
-	if owner != nil {
-		if owner != vm && vm.e.Running() {
-			vm.e.Discard()
-		}
-		owner.e.ResumeInterruption()
-	}
-}
-
 // checkValueOwner checks the lifetime of v's owning VM, poisoning any running VM involved
 // when v belongs to another VM.
 func (vm *VM) checkValueOwner(v Value) *VM {
@@ -556,12 +568,23 @@ func (vm *VM) checkValueOwner(v Value) *VM {
 // acceptValues validates direct Value operands in deterministic two-pass order.
 func (vm *VM) acceptValues(vals ...Value) {
 	for _, v := range vals {
-		vm.checkValueOwnerLifetime(v)
+		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
+			if owner != vm && vm.e.Running() {
+				vm.e.Discard()
+			}
+			for _, w := range vals {
+				vm.poisonRunningForeign(w)
+			}
+			owner.e.ResumeInterruption()
+		}
 	}
 	for _, v := range vals {
 		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm {
-			if owner.e.Running() {
-				owner.e.Discard()
+			if vm.e.Running() {
+				vm.e.Discard()
+			}
+			for _, w := range vals {
+				vm.poisonRunningForeign(w)
 			}
 			panic("ekuma: value belongs to another VM: " + v.String())
 		}
@@ -571,24 +594,38 @@ func (vm *VM) acceptValues(vals ...Value) {
 // acceptDirectOperands validates operand and any direct Value elements of args in deterministic
 // two-pass order.
 func (vm *VM) acceptDirectOperands(operand Value, args ...any) {
-	vm.checkValueOwnerLifetime(operand)
+	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
+		if owner != vm && vm.e.Running() {
+			vm.e.Discard()
+		}
+		vm.poisonRunningForeignOperands(operand, args...)
+		owner.e.ResumeInterruption()
+	}
 	for _, arg := range args {
 		if a, ok := arg.(Value); ok {
-			vm.checkValueOwnerLifetime(a)
+			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner.e.Unusable() {
+				if owner != vm && vm.e.Running() {
+					vm.e.Discard()
+				}
+				vm.poisonRunningForeignOperands(operand, args...)
+				owner.e.ResumeInterruption()
+			}
 		}
 	}
 	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner != vm {
-		if owner.e.Running() {
-			owner.e.Discard()
+		if vm.e.Running() {
+			vm.e.Discard()
 		}
+		vm.poisonRunningForeignOperands(operand, args...)
 		panic("ekuma: value belongs to another VM: " + operand.String())
 	}
 	for _, arg := range args {
 		if a, ok := arg.(Value); ok {
 			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner != vm {
-				if owner.e.Running() {
-					owner.e.Discard()
+				if vm.e.Running() {
+					vm.e.Discard()
 				}
+				vm.poisonRunningForeignOperands(operand, args...)
 				panic("ekuma: value belongs to another VM: " + a.String())
 			}
 		}
@@ -788,17 +825,31 @@ func (vm *VM) dropArgs(n int) {
 // withArgs converts the arguments of a call with [VM.ValueOf] and passes them to f.
 func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
 	n := len(vm.callArgs)
+	var converting bool
+	var nextIdx int
 	defer func() {
 		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
 			vm.callArgs = nil
-			return
+		} else {
+			clear(vm.callArgs[n:])
+			vm.callArgs = vm.callArgs[:n]
 		}
-		clear(vm.callArgs[n:])
-		vm.callArgs = vm.callArgs[:n]
+		if converting {
+			if r := recover(); r != nil {
+				vm.poisonRunningForeignOperands(Undefined, args[nextIdx:]...)
+				panic(r)
+			}
+		}
 	}()
-	for i, a := range args {
-		vm.initialRealm.cx.PollAt(int64(i))
-		vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
+	if len(args) > 0 {
+		converting = true
+		for i, a := range args {
+			nextIdx = i
+			vm.initialRealm.cx.PollAt(int64(i))
+			nextIdx = i + 1
+			vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
+		}
+		converting = false
 	}
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])
 }
