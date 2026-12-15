@@ -5,6 +5,8 @@ package ekuma
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"reflect"
 	"slices"
 
@@ -40,254 +42,162 @@ type visitedContainer struct {
 	mapPtr     uintptr
 }
 
-const (
-	visitStateActive    = -2
-	visitStateCompleted = -1
-)
-
 type anyValueVisitor struct {
-	seen       map[visitedContainer]int
+	seen       map[visitedContainer]struct{}
 	sortedMaps bool
-	boundDepth bool
 }
 
-func visitAnyValues(x any, sortedMaps, boundDepth bool, fn func(Value) bool) bool {
+func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
 	switch x := x.(type) {
 	case Value:
 		return fn(x)
 	case []any, map[string]any:
 		state := anyValueVisitor{
 			sortedMaps: sortedMaps,
-			boundDepth: boundDepth,
 		}
-		ok, _ := visitAnyValuesRec(x, &state, 0, fn)
-		return ok
+		return visitAnyValuesRec(x, &state, 0, fn)
 	default:
 		return true
 	}
 }
 
-func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) bool) (ok, truncated bool) {
+func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) bool) bool {
 	switch x := x.(type) {
 	case Value:
-		if state.boundDepth && depth > maxValueDepth {
-			return true, true
-		}
-		return fn(x), false
+		return fn(x)
 	case []any:
 		if len(x) == 0 {
-			return true, false
+			return true
 		}
-		if !state.boundDepth && depth >= maxValueDepth {
+		if depth < maxValueDepth {
+			key := visitedContainer{
+				sliceFirst: &x[0],
+				sliceLen:   len(x),
+			}
+			if _, seen := state.seen[key]; seen {
+				return true
+			}
 			if state.seen == nil {
-				state.seen = map[visitedContainer]int{}
+				state.seen = map[visitedContainer]struct{}{}
 			}
-			work := []any{x}
-			for len(work) > 0 {
-				n := len(work) - 1
-				cur := work[n]
-				work[n] = nil
-				work = work[:n]
-				switch cur := cur.(type) {
-				case Value:
-					if !fn(cur) {
-						return false, false
-					}
-				case []any:
-					if len(cur) == 0 {
-						continue
-					}
-					key := visitedContainer{
-						sliceFirst: &cur[0],
-						sliceLen:   len(cur),
-					}
-					if _, seen := state.seen[key]; seen {
-						continue
-					}
-					state.seen[key] = visitStateCompleted
-					for _, c := range slices.Backward(cur) {
-						switch c.(type) {
-						case Value, []any, map[string]any:
-							work = append(work, c)
-						}
-					}
-				case map[string]any:
-					if len(cur) == 0 {
-						continue
-					}
-					key := visitedContainer{
-						mapPtr: mapContainerID(cur).mapPtr,
-					}
-					if _, seen := state.seen[key]; seen {
-						continue
-					}
-					state.seen[key] = visitStateCompleted
-					for _, v := range cur {
-						switch v.(type) {
-						case Value, []any, map[string]any:
-							work = append(work, v)
-						}
-					}
-				}
-			}
-			return true, false
-		}
-		key := visitedContainer{
-			sliceFirst: &x[0],
-			sliceLen:   len(x),
-		}
-		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
-			return true, prevDepth >= 0
-		}
-		if state.boundDepth && depth >= maxValueDepth {
-			return true, true
-		}
-		if state.seen == nil {
-			state.seen = map[visitedContainer]int{}
-		}
-		if !state.boundDepth {
-			state.seen[key] = visitStateCompleted
+			state.seen[key] = struct{}{}
 			for i := range x {
-				childOK, _ := visitAnyValuesRec(x[i], state, depth+1, fn)
-				if !childOK {
-					return false, false
+				if !visitAnyValuesRec(x[i], state, depth+1, fn) {
+					return false
 				}
 			}
-			return true, false
-		}
-		state.seen[key] = visitStateActive
-		for i := range x {
-			childOK, childTruncated := visitAnyValuesRec(x[i], state, depth+1, fn)
-			if !childOK {
-				return false, false
-			}
-			if childTruncated {
-				truncated = true
-			}
-		}
-		if truncated {
-			state.seen[key] = depth
-		} else {
-			state.seen[key] = visitStateCompleted
+			return true
 		}
 	case map[string]any:
 		if len(x) == 0 {
-			return true, false
+			return true
 		}
-		if !state.boundDepth && depth >= maxValueDepth {
+		if depth < maxValueDepth {
+			key := visitedContainer{
+				mapPtr: mapContainerID(x).mapPtr,
+			}
+			if _, seen := state.seen[key]; seen {
+				return true
+			}
 			if state.seen == nil {
-				state.seen = map[visitedContainer]int{}
+				state.seen = map[visitedContainer]struct{}{}
 			}
-			work := []any{x}
-			for len(work) > 0 {
-				n := len(work) - 1
-				cur := work[n]
-				work[n] = nil
-				work = work[:n]
-				switch cur := cur.(type) {
-				case Value:
-					if !fn(cur) {
-						return false, false
+			state.seen[key] = struct{}{}
+			if state.sortedMaps && len(x) > 1 {
+				keys := make([]string, 0, len(x))
+				for k := range x {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				for _, k := range keys {
+					if !visitAnyValuesRec(x[k], state, depth+1, fn) {
+						return false
 					}
-				case []any:
-					if len(cur) == 0 {
-						continue
-					}
-					key := visitedContainer{
-						sliceFirst: &cur[0],
-						sliceLen:   len(cur),
-					}
-					if _, seen := state.seen[key]; seen {
-						continue
-					}
-					state.seen[key] = visitStateCompleted
-					for _, c := range slices.Backward(cur) {
-						switch c.(type) {
-						case Value, []any, map[string]any:
-							work = append(work, c)
-						}
-					}
-				case map[string]any:
-					if len(cur) == 0 {
-						continue
-					}
-					key := visitedContainer{
-						mapPtr: mapContainerID(cur).mapPtr,
-					}
-					if _, seen := state.seen[key]; seen {
-						continue
-					}
-					state.seen[key] = visitStateCompleted
-					for _, v := range cur {
-						switch v.(type) {
-						case Value, []any, map[string]any:
-							work = append(work, v)
-						}
+				}
+			} else {
+				for _, v := range x {
+					if !visitAnyValuesRec(v, state, depth+1, fn) {
+						return false
 					}
 				}
 			}
-			return true, false
+			return true
 		}
-		key := visitedContainer{
-			mapPtr: mapContainerID(x).mapPtr,
-		}
-		if prevDepth, seen := state.seen[key]; seen && prevDepth <= depth {
-			return true, prevDepth >= 0
-		}
-		if state.boundDepth && depth >= maxValueDepth {
-			return true, true
-		}
-		if state.seen == nil {
-			state.seen = map[visitedContainer]int{}
-		}
-		if !state.boundDepth {
-			state.seen[key] = visitStateCompleted
-			for _, v := range x {
-				childOK, _ := visitAnyValuesRec(v, state, depth+1, fn)
-				if !childOK {
-					return false, false
+	default:
+		return true
+	}
+
+	if state.seen == nil {
+		state.seen = map[visitedContainer]struct{}{}
+	}
+	work := []any{x}
+	for len(work) > 0 {
+		n := len(work) - 1
+		cur := work[n]
+		work[n] = nil
+		work = work[:n]
+		switch cur := cur.(type) {
+		case Value:
+			if !fn(cur) {
+				return false
+			}
+		case []any:
+			if len(cur) == 0 {
+				continue
+			}
+			key := visitedContainer{
+				sliceFirst: &cur[0],
+				sliceLen:   len(cur),
+			}
+			if _, seen := state.seen[key]; seen {
+				continue
+			}
+			state.seen[key] = struct{}{}
+			for _, c := range slices.Backward(cur) {
+				switch c.(type) {
+				case Value, []any, map[string]any:
+					work = append(work, c)
 				}
 			}
-			return true, false
-		}
-		state.seen[key] = visitStateActive
-		if state.sortedMaps && len(x) > 1 {
-			keys := make([]string, 0, len(x))
-			for k := range x {
-				keys = append(keys, k)
+		case map[string]any:
+			if len(cur) == 0 {
+				continue
 			}
-			slices.Sort(keys)
-			for _, k := range keys {
-				childOK, childTruncated := visitAnyValuesRec(x[k], state, depth+1, fn)
-				if !childOK {
-					return false, false
+			key := visitedContainer{
+				mapPtr: mapContainerID(cur).mapPtr,
+			}
+			if _, seen := state.seen[key]; seen {
+				continue
+			}
+			state.seen[key] = struct{}{}
+			if state.sortedMaps && len(cur) > 1 {
+				keys := make([]string, 0, len(cur))
+				for k := range cur {
+					keys = append(keys, k)
 				}
-				if childTruncated {
-					truncated = true
+				slices.Sort(keys)
+				for _, k := range slices.Backward(keys) {
+					v := cur[k]
+					switch v.(type) {
+					case Value, []any, map[string]any:
+						work = append(work, v)
+					}
+				}
+			} else {
+				for _, v := range cur {
+					switch v.(type) {
+					case Value, []any, map[string]any:
+						work = append(work, v)
+					}
 				}
 			}
-		} else {
-			for _, v := range x {
-				childOK, childTruncated := visitAnyValuesRec(v, state, depth+1, fn)
-				if !childOK {
-					return false, false
-				}
-				if childTruncated {
-					truncated = true
-				}
-			}
-		}
-		if truncated {
-			state.seen[key] = depth
-		} else {
-			state.seen[key] = visitStateCompleted
 		}
 	}
-	return true, truncated
+	return true
 }
 
 func (vm *VM) poisonRunningForeignAny(x any) {
-	visitAnyValues(x, false, false, func(v Value) bool {
+	visitAnyValues(x, false, func(v Value) bool {
 		vm.poisonRunningForeign(v)
 		return true
 	})
@@ -303,29 +213,98 @@ type uncomparableErrorKey struct {
 	typ    reflect.Type
 	ptr    uintptr
 	length int
+	cap    int
 }
 
+type compositeErrorKey string
+
 func errorNodeKey(err error) (any, bool) {
-	rt := reflect.TypeOf(err)
-	if rt.Comparable() {
-		return err, true
-	}
 	rv := reflect.ValueOf(err)
 	switch rv.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan:
+		return err, true
 	case reflect.Slice:
 		return uncomparableErrorKey{
-			typ:    rt,
+			typ:    rv.Type(),
 			ptr:    rv.Pointer(),
 			length: rv.Len(),
+			cap:    rv.Cap(),
 		}, true
 	case reflect.Map, reflect.Func:
 		return uncomparableErrorKey{
-			typ: rt,
+			typ: rv.Type(),
 			ptr: rv.Pointer(),
 		}, true
-	default:
-		return nil, false
 	}
+	if rv.Comparable() && err == err {
+		return err, true
+	}
+	var stackBuf [16]reflect.Value
+	stack := append(stackBuf[:0], rv)
+	var keyBuf [64]byte
+	buf := keyBuf[:0]
+	for len(stack) > 0 {
+		n := len(stack) - 1
+		cur := stack[n]
+		stack[n] = reflect.Value{}
+		stack = stack[:n]
+		if !cur.IsValid() {
+			buf = append(buf, 0)
+			continue
+		}
+		buf = append(buf, byte(cur.Kind()))
+		if tv := reflect.ValueOf(cur.Type()); tv.Kind() == reflect.Pointer {
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(tv.Pointer()))
+		}
+		switch cur.Kind() {
+		case reflect.Bool:
+			if cur.Bool() {
+				buf = append(buf, 1)
+			} else {
+				buf = append(buf, 0)
+			}
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Int()))
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			buf = binary.LittleEndian.AppendUint64(buf, cur.Uint())
+		case reflect.Float32, reflect.Float64:
+			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(cur.Float()))
+		case reflect.Complex64, reflect.Complex128:
+			c := cur.Complex()
+			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(real(c)))
+			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(imag(c)))
+		case reflect.String:
+			s := cur.String()
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(len(s)))
+			buf = append(buf, s...)
+		case reflect.Slice:
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Len()))
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Cap()))
+		case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.UnsafePointer:
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
+		case reflect.Interface:
+			if cur.IsNil() {
+				buf = append(buf, 0)
+			} else {
+				buf = append(buf, 1)
+				stack = append(stack, cur.Elem())
+			}
+		case reflect.Struct:
+			nf := cur.NumField()
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(nf))
+			for i := nf - 1; i >= 0; i-- {
+				stack = append(stack, cur.Field(i))
+			}
+		case reflect.Array:
+			nl := cur.Len()
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(nl))
+			for i := nl - 1; i >= 0; i-- {
+				stack = append(stack, cur.Index(i))
+			}
+		}
+	}
+	return compositeErrorKey(buf), true
 }
 
 func visitErrorTree(err error, fn func(error)) {
@@ -457,22 +436,22 @@ func variadicOperands(direct Value, args []any) hostOperands {
 	}
 }
 
-func (op hostOperands) visitValues(sortedMaps, boundDepth bool, fn func(Value) bool) {
+func (op hostOperands) visitValues(sortedMaps bool, fn func(Value) bool) {
 	if !fn(op.direct) {
 		return
 	}
-	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, boundDepth, fn) {
+	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, fn) {
 		return
 	}
 	for _, arg := range op.rest {
-		if !visitAnyValues(arg, sortedMaps, boundDepth, fn) {
+		if !visitAnyValues(arg, sortedMaps, fn) {
 			return
 		}
 	}
 }
 
 func (op hostOperands) poisonRunningForeign(target *VM) {
-	op.visitValues(false, false, func(v Value) bool {
+	op.visitValues(false, func(v Value) bool {
 		target.poisonRunningForeign(v)
 		return true
 	})
@@ -480,7 +459,7 @@ func (op hostOperands) poisonRunningForeign(target *VM) {
 
 func (op hostOperands) firstDirectOwner() *VM {
 	var found *VM
-	op.visitValues(true, true, func(v Value) bool {
+	op.visitValues(true, func(v Value) bool {
 		if owner := v.owner(); owner != nil {
 			found = owner
 			return false
@@ -513,7 +492,7 @@ func (vm *VM) checkDirectForeign(v Value) {
 func (vm *VM) acceptDirect(op hostOperands) {
 	var firstForeign Value
 	var hasForeign bool
-	op.visitValues(true, true, func(v Value) bool {
+	op.visitValues(true, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		if !hasForeign {
 			if owner := v.owner(); owner != nil && owner != vm {
@@ -749,7 +728,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 			}
 		})
 	}
-	singleOperand(res).visitValues(true, true, func(v Value) bool {
+	singleOperand(res).visitValues(true, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		recordForeign(v)
 		return true

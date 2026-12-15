@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"math"
 	"math/big"
 	"testing"
 	"testing/synctest"
@@ -40,6 +41,44 @@ func (e *cyclicError) As(target any) bool {
 		return true
 	}
 	return false
+}
+
+type valueMultiErr struct {
+	errs []error
+}
+
+func (e valueMultiErr) Error() string {
+	return "value-multi"
+}
+
+func (e valueMultiErr) Unwrap() []error {
+	return e.errs
+}
+
+type valueAnnotatedErr struct {
+	meta any
+	err  error
+}
+
+func (e valueAnnotatedErr) Error() string {
+	return "value-annotated"
+}
+
+func (e valueAnnotatedErr) Unwrap() error {
+	return e.err
+}
+
+type valueNaNCyclicErr struct {
+	tag  float64
+	errs []error
+}
+
+func (e valueNaNCyclicErr) Error() string {
+	return "value-nan-cyclic"
+}
+
+func (e valueNaNCyclicErr) Unwrap() []error {
+	return e.errs
 }
 
 func TestErrorTreeValidation(t *testing.T) {
@@ -247,6 +286,99 @@ func TestErrorTreeValidation(t *testing.T) {
 			bigErr := errors.Join(errs...)
 			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				return nil, bigErr
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("CyclicValueStructSliceErrorWithForeignScriptError", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			errs := make([]error, 2)
+			e := valueMultiErr{
+				errs: errs,
+			}
+			errs[0] = e
+			errs[1] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, e
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("ValueStructUncomparableInterfaceField", func(t *testing.T) {
+		var vm ekuma.VM
+		fn := vm.FuncOf("fn", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			annotated := valueAnnotatedErr{
+				meta: []string{"x"},
+				err:  errors.New("inner"),
+			}
+			return nil, errors.Join(
+				annotated,
+				&ekuma.ScriptError{
+					Value: vm.ValueOf("ok-error"),
+				},
+			)
+		})
+		if err := vm.Global().Set(t.Context(), "fn", fn); err != nil {
+			t.Fatal(err)
+		}
+		v, err := runScript(t.Context(), &vm, "test.js", `try { fn(); } catch (e) { e; }`)
+		if err != nil {
+			t.Fatalf("runScript: %v", err)
+		}
+		if got := v.String(); got != "ok-error" {
+			t.Errorf("caught = %q, want %q", got, "ok-error")
+		}
+	})
+
+	t.Run("CyclicValueStructNaNFieldWithForeignScriptError", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			errs := make([]error, 2)
+			e := valueNaNCyclicErr{
+				tag:  math.NaN(),
+				errs: errs,
+			}
+			errs[0] = e
+			errs[1] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, e
 			})
 			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
 				t.Errorf("Set: %v", err)
@@ -503,25 +635,23 @@ func TestCallbackCancelUnwindPoisoning(t *testing.T) {
 		checkUnusable(t, func() { vm2.Global() })
 	})
 
-	t.Run("MidValueOfInterruptPoisonsForeignInHostResult", func(t *testing.T) {
+	t.Run("CallHostFuncCancelPoisonsDeepForeign", func(t *testing.T) {
 		var vm1, vm2 ekuma.VM
-		cause := errors.New("mid-conversion interrupt")
+		cause := errors.New("vm1 deep canceled")
+		ctx1, cancel1 := context.WithCancelCause(t.Context())
+		defer cancel1(nil)
 
-		cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 			v2 := vm2.Global()
-			big := make([]any, 20000)
-			for i := range big {
-				big[i] = i
-			}
 			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				ekuma.InterruptVM(&vm1, cause)
-				return []any{big, nestSlice(3001, v2)}, nil
+				cancel1(cause)
+				return nestSlice(3001, v2), nil
 			})
-			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+			if err := vm1.Global().Set(t.Context(), "fn1", fn1); err != nil {
 				t.Errorf("Set: %v", err)
 				return nil, nil
 			}
-			_, err := runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			_, err := runScript(ctx1, &vm1, "vm1.js", `fn1()`)
 			if !errors.Is(err, cause) {
 				t.Errorf("vm1 err = %v, want %v", err, cause)
 			}
@@ -572,9 +702,7 @@ func TestContainerDepthAndMemoization(t *testing.T) {
 			p := recoverHostPanic(func() {
 				_ = vm1.ValueOf(nestSlice(3001, v2))
 			})
-			if p == nil {
-				t.Error("expected nesting depth panic")
-			}
+			assertForeignPanic(t, p)
 			return 1, nil
 		})
 		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
@@ -582,6 +710,155 @@ func TestContainerDepthAndMemoization(t *testing.T) {
 		}
 		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
 		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("Depth3001FuncReturnForeignNotSwallowed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "NilErr",
+			},
+			{
+				name: "NonNilErr",
+				err:  errors.New("boom"),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm1, vm2 ekuma.VM
+				cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return nestSlice(3001, v2), tc.err
+					})
+					if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+						t.Errorf("Set: %v", err)
+						return nil, nil
+					}
+					p := recoverHostPanic(func() {
+						_, _ = runScript(ctx, &vm1, "vm1.js", `try { fn1(); } catch (e) { "caught"; }`)
+					})
+					assertForeignPanic(t, p)
+					return 1, nil
+				})
+				if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+					t.Fatal(err)
+				}
+				checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+				checkUnusable(t, func() { vm1.Global() })
+				checkUnusable(t, func() { vm2.Global() })
+			})
+		}
+	})
+
+	t.Run("Depth3001RunOpEarlyValueErrorPaths", func(t *testing.T) {
+		t.Run("UndefinedSetUnusable", func(t *testing.T) {
+			var vm ekuma.VM
+			v := vm.Global()
+			poisonVM(t, &vm)
+			checkUnusable(t, func() {
+				_ = ekuma.Undefined.Set(t.Context(), "k", nestSlice(3001, v))
+			})
+		})
+
+		t.Run("SymbolSetForeign", func(t *testing.T) {
+			var vm1, vm2 ekuma.VM
+			sym1, err := runScript(t.Context(), &vm1, "sym.js", `Symbol("s")`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				v2 := vm2.Global()
+				fn1 := vm1.FuncOf("fn1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					_ = sym1.Set(ctx, "k", nestSlice(3001, v2))
+					return nil, nil
+				})
+				if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+					t.Errorf("Set: %v", err)
+					return nil, nil
+				}
+				p := recoverHostPanic(func() {
+					_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+				})
+				assertForeignPanic(t, p)
+				return 1, nil
+			})
+			if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+				t.Fatal(err)
+			}
+			checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+			checkUnusable(t, func() { vm1.Global() })
+			checkUnusable(t, func() { vm2.Global() })
+		})
+
+		t.Run("NonFunctionInvokeForeign", func(t *testing.T) {
+			var vm1, vm2 ekuma.VM
+			obj1, err := runScript(t.Context(), &vm1, "obj.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				v2 := vm2.Global()
+				fn1 := vm1.FuncOf("fn1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					_, _ = obj1.Invoke(ctx, nestSlice(3001, v2))
+					return nil, nil
+				})
+				if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+					t.Errorf("Set: %v", err)
+					return nil, nil
+				}
+				p := recoverHostPanic(func() {
+					_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+				})
+				assertForeignPanic(t, p)
+				return 1, nil
+			})
+			if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+				t.Fatal(err)
+			}
+			checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+			checkUnusable(t, func() { vm1.Global() })
+			checkUnusable(t, func() { vm2.Global() })
+		})
+	})
+
+	t.Run("Depth3001Precedence", func(t *testing.T) {
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+		v3 := vm3.Global()
+		poisonVM(t, &vm3)
+
+		checkUnusable(t, func() {
+			_ = vm1.ValueOf([]any{v2, nestSlice(3001, v3)})
+		})
+		checkUnusable(t, func() {
+			_ = vm1.ValueOf(nestSlice(3001, v3))
+		})
+		checkUnusable(t, func() {
+			_ = vm1.ValueOf(nestSlice(3001, map[string]any{
+				"a": v2,
+				"b": v3,
+			}))
+		})
+	})
+
+	t.Run("CycleDeepPathThenShallowPath", func(t *testing.T) {
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+		v3 := vm3.Global()
+		poisonVM(t, &vm3)
+
+		b := make([]any, 1)
+		a := []any{b, nestSlice(2, v3)}
+		b[0] = a
+
+		checkUnusable(t, func() {
+			_ = vm1.ValueOf([]any{v2, nestSlice(2997, a), b})
+		})
+		checkUnusable(t, func() {
+			_ = ekuma.Undefined.Set(t.Context(), "k", []any{nestSlice(2997, a), b})
+		})
 	})
 
 	t.Run("OverlappingSubSliceCycleMemoization", func(t *testing.T) {
@@ -718,6 +995,53 @@ func TestImportMetaPreValidation(t *testing.T) {
 		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
 		checkUnusable(t, func() { vm1.Global() })
 		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("Depth3001ForeignBeforeOversizedBigInt", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		tooLargeBigInt := new(big.Int).Lsh(big.NewInt(1), 1<<30)
+		v2 := vm2.Global()
+
+		vm1.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+			return map[string]any{
+				"a": tooLargeBigInt,
+				"b": nestSlice(3001, v2),
+			}
+		})
+		m1, err := vm1.ParseModule(t.Context(), "main.mjs", `export const x = import.meta.a;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := recoverHostPanic(func() {
+			_, _ = m1.Evaluate(t.Context())
+		})
+		assertForeignPanic(t, p)
+		checkUnusable(t, func() { vm1.Global() })
+	})
+
+	t.Run("Depth3001SortedMapUnusableBeforeForeign", func(t *testing.T) {
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+		v3 := vm3.Global()
+		poisonVM(t, &vm3)
+
+		vm1.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+			return map[string]any{
+				"a": v2,
+				"b": nestSlice(3001, map[string]any{
+					"a": v2,
+					"b": v3,
+				}),
+			}
+		})
+		m1, err := vm1.ParseModule(t.Context(), "main.mjs", `export const x = import.meta.a;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() {
+			_, _ = m1.Evaluate(t.Context())
+		})
+		checkUnusable(t, func() { vm1.Global() })
 	})
 }
 
