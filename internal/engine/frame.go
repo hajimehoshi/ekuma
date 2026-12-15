@@ -727,12 +727,6 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					if !a.IsObject() {
 						return cx, f, this, argBase, argc
 					}
-					if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
-						rcx := cx.contextOf(r)
-						rcx.Run(func() {
-							rcx.ThrowRangeError("too many arguments")
-						})
-					}
 					hasList = true
 				}
 			}
@@ -744,10 +738,19 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			extra := tailCalleeRegs(f)
 			if !hasList {
 				argc = 0
-			} else if a.RawObject().ElementsPlain() {
-				argc = a.RawObject().ElemCount()
+			} else if o := a.RawObject(); o.ElementsPlain() {
+				argc = o.ElemCount()
+				if argc > MaxCallArgs {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				}
 				cx.ensureStack(argBase + argc + extra)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], o)
+			} else if !o.IsSparse() && o.HolesAreAbsent() && o.Length() > MaxCallArgs {
+				cx.Run(func() {
+					cx.ThrowRangeError("too many arguments")
+				})
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
@@ -766,22 +769,25 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if !target.IsCallable() || !a.IsObject() {
 				return cx, f, this, argBase, argc
 			}
-			if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
-				rcx := cx.contextOf(r)
-				rcx.Run(func() {
-					rcx.ThrowRangeError("too many arguments")
-				})
-			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
 			f, this = target.RawObject(), thisArg
 			argBase = cx.sp
 			extra := tailCalleeRegs(f)
-			if a.RawObject().ElementsPlain() {
-				argc = a.RawObject().ElemCount()
+			if o := a.RawObject(); o.ElementsPlain() {
+				argc = o.ElemCount()
+				if argc > MaxCallArgs {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				}
 				cx.ensureStack(argBase + argc + extra)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], o)
+			} else if !o.IsSparse() && o.HolesAreAbsent() && o.Length() > MaxCallArgs {
+				cx.Run(func() {
+					cx.ThrowRangeError("too many arguments")
+				})
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
@@ -849,36 +855,36 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value,
 		defer prev.activate()
 	}
 	n := numconv.ToLength(rcx.ToNumber(rcx.GetV(v, rcx.Key(storage.KeyLength))))
-	if n > MaxCallArgs {
-		rcx.ThrowRangeError("too many arguments")
-	}
 	if n == 0 {
 		return 0
 	}
-	total := int(n)
+	limit := int(min(n, int64(MaxCallArgs)))
 	prevSP := cx.sp
 	defer func() {
 		cx.sp = prevSP
 	}()
 	reserved := InitialArrayLikeCap(n)
 	if ta, ok := v.RawObject().TypedArrayState(); ok {
-		if taLen, ok := ta.Length(); ok && total <= taLen {
-			reserved = total
+		if taLen, ok := ta.Length(); ok && n <= int64(MaxCallArgs) && limit <= taLen {
+			reserved = limit
 		}
 	}
 	cx.ensureStack(dstBase + reserved + extra)
 	cx.sp = dstBase + reserved
-	for i := range total {
+	for i := range limit {
 		rcx.PollStep()
 		if i == reserved {
-			reserved = min(reserved*2, total)
+			reserved = min(reserved*2, limit)
 			cx.ensureStack(dstBase + reserved + extra)
 			cx.sp = dstBase + reserved
 		}
 		val := rcx.Index(v, uint32(i))
 		cx.stack[dstBase+i] = val
 	}
-	return total
+	if n > int64(MaxCallArgs) {
+		rcx.ThrowRangeError("too many arguments")
+	}
+	return limit
 }
 
 // replaceFrame pushes a frame of f at start for the argc arguments at argBase on the stack,

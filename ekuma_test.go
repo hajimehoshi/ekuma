@@ -5192,3 +5192,91 @@ func TestRegExpLiteralOversizedEarlyError(t *testing.T) {
 		t.Errorf("ParseUnboundScript error = %T (%v), want *ekuma.SyntaxError", err, err)
 	}
 }
+
+func TestCreateListFromArrayLikeIndexZeroBeforeLimit(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	other := vm.NewRealm()
+	if err := vm.Global().Set(ctx, "other", other.Global()); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := runScript(ctx, &vm, "create_list_order.js", `
+		"use strict";
+
+		function assertThrows(name, errCtor, fn) {
+			let caught = null;
+			try {
+				fn();
+			} catch (e) {
+				caught = e;
+			}
+			if (!(caught instanceof errCtor)) {
+				throw new Error(name + ": expected " + errCtor.name + ", got " + caught);
+			}
+		}
+
+		function id() { return arguments.length; }
+		class Ctor { constructor() {} }
+
+		function tailApply(fn, argList) {
+			return fn.apply(null, argList);
+		}
+		function tailReflectApply(fn, argList) {
+			return Reflect.apply(fn, null, argList);
+		}
+		function tailCrossApply(fn, argList) {
+			return other.Function.prototype.apply.call(fn, null, argList);
+		}
+		function tailCrossReflectApply(fn, argList) {
+			return other.Reflect.apply(fn, null, argList);
+		}
+
+		function checkAll(label, makeList, errCtor) {
+			assertThrows(label + " Function.prototype.apply", errCtor, () => id.apply(null, makeList()));
+			assertThrows(label + " Reflect.apply", errCtor, () => Reflect.apply(id, null, makeList()));
+			assertThrows(label + " Reflect.construct", errCtor, () => Reflect.construct(Ctor, makeList()));
+			assertThrows(label + " tail Function.prototype.apply", errCtor, () => tailApply(id, makeList()));
+			assertThrows(label + " tail Reflect.apply", errCtor, () => tailReflectApply(id, makeList()));
+			assertThrows(label + " cross-realm tail Function.prototype.apply", errCtor, () => tailCrossApply(id, makeList()));
+			assertThrows(label + " cross-realm tail Reflect.apply", errCtor, () => tailCrossReflectApply(id, makeList()));
+		}
+
+		// 1. Plain array-like objects with length > MaxCallArgs and throwing getter at 0.
+		for (const len of [(1 << 24) + 1, 2 ** 40]) {
+			checkAll("array-like len=" + len, () => ({
+				length: len,
+				get 0() { throw new TypeError("getter 0"); },
+			}), TypeError);
+		}
+
+		// 2. Sparse Array with length > MaxCallArgs and own throwing getter at 0.
+		checkAll("array own getter 0", () => {
+			const a = new Array((1 << 24) + 1);
+			Object.defineProperty(a, 0, {
+				get() { throw new TypeError("own getter 0"); },
+				configurable: true,
+			});
+			return a;
+		}, TypeError);
+
+		// 3. Sparse Array with length > MaxCallArgs and throwing getter on Array.prototype[0].
+		Object.defineProperty(Array.prototype, 0, {
+			get() { throw new TypeError("proto getter 0"); },
+			configurable: true,
+		});
+		try {
+			checkAll("Array.prototype[0] getter", () => new Array((1 << 24) + 1), TypeError);
+		} finally {
+			delete Array.prototype[0];
+		}
+
+		// Cross-realm RangeError prototype for unmodified holey array > MaxCallArgs.
+		const bigHoley = new Array((1 << 24) + 1);
+		assertThrows("cross-realm tail apply RangeError", other.RangeError, () => tailCrossApply(id, bigHoley));
+		assertThrows("cross-realm tail Reflect.apply RangeError", other.RangeError, () => tailCrossReflectApply(id, bigHoley));
+	`)
+	if err != nil {
+		t.Error(err)
+	}
+}

@@ -1117,6 +1117,25 @@ func (cx *ExecutionContext) Call(f *storage.Object, this storage.Value, args ...
 	return cx.callOnStack(f, this, args)
 }
 
+// CallElementList returns a copy of the elements of arr if they can all be read directly,
+// throwing RangeError when a provably side-effect-free array exceeds MaxCallArgs.
+func (cx *ExecutionContext) CallElementList(arr storage.Value) ([]storage.Value, bool) {
+	if !arr.IsObject() {
+		return nil, false
+	}
+	o := arr.RawObject()
+	if o.ElementsPlain() {
+		if o.ElemCount() > MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
+		return o.ElementList()
+	}
+	if !o.IsSparse() && o.HolesAreAbsent() && o.Length() > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
+	return nil, false
+}
+
 // CallWithArray calls f with a snapshot of the elements of arr if they can all be read directly.
 func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.Value) (storage.Value, bool) {
 	if !arr.IsObject() {
@@ -1145,15 +1164,19 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 			cx.Poll()
 		}
 	} else {
-		if arr.RawObject().Kind() == storage.KindArray && arr.RawObject().Length() > MaxCallArgs {
-			cx.ThrowRangeError("too many arguments")
-		}
-		if !arr.RawObject().ElementsPlain() {
+		o := arr.RawObject()
+		if o.ElementsPlain() {
+			n = o.ElemCount()
+			if n > MaxCallArgs {
+				cx.ThrowRangeError("too many arguments")
+			}
+		} else if !o.IsSparse() && o.HolesAreAbsent() {
+			if o.Length() > MaxCallArgs {
+				cx.ThrowRangeError("too many arguments")
+			}
 			return storage.Undefined, false
-		}
-		n = arr.RawObject().ElemCount()
-		if n > MaxCallArgs {
-			cx.ThrowRangeError("too many arguments")
+		} else {
+			return storage.Undefined, false
 		}
 	}
 	base := cx.sp

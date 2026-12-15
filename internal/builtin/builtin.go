@@ -878,13 +878,8 @@ func objectHasOwn(cx *engine.ExecutionContext, this storage.Value, args []storag
 
 // listFromArrayLike implements CreateListFromArrayLike.
 func listFromArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value {
-	if v.IsObject() {
-		if storage.ElementCount(v) > engine.MaxCallArgs {
-			cx.ThrowRangeError("too many arguments")
-		}
-		if list, ok := v.Object().ElementList(); ok {
-			return list
-		}
+	if list, ok := cx.CallElementList(v); ok {
+		return list
 	}
 	return readArrayLike(cx, v)
 }
@@ -897,12 +892,12 @@ func readArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(storage.KeyLength))))
-	if n > engine.MaxCallArgs || n > storage.MaxValueSliceLen() {
-		cx.ThrowRangeError("too many arguments")
-	}
 	list := engine.MakeValuesInitialCap(n)
 	for i := range n {
 		cx.PollStep()
+		if i >= engine.MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
 		list = cx.AppendListValue(list, cx.Index(v, uint32(i)))
 	}
 	return list

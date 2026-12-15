@@ -188,7 +188,7 @@ var narrowingIntAllowlist = map[string]string{
 	"engine.ExecutionContext.getIndex":             "guarded by uint(i) < uint(StringLength()) (an int)",
 	"engine.ExecutionContext.getOwnProperty":       "guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)",
 	"engine.ExecutionContext.indexString":          "guarded by i < indexStringCount",
-	"engine.ExecutionContext.tailArrayLike":        "checked n <= MaxCallArgs (1<<24)",
+	"engine.ExecutionContext.tailArrayLike":        "clamped to MaxCallArgs (1<<24)",
 	"engine.ExecutionContext.typedArraySet":        "guarded by uint(i) < uint(t.FixedLength()) (an int)",
 	"engine.ExecutionContext.typedArraySetElement": "guarded by uint64(i) <= math.MaxInt",
 	"engine.InitialArrayLikeCap":                   "clamped to [0, 1024]",
