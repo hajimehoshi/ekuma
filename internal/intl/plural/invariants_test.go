@@ -34,7 +34,7 @@ func TestPluralInvariants(t *testing.T) {
 		"1" + strings.Repeat("0", 500),
 		strings.Repeat("9", 200) + ".5",
 	}
-	exponents := []int{0, 3, 6, 9, 20, 25, 308, 100000}
+	exponents := []int{-100, -6, -1, 0, 3, 6, 9, 20, 25, 308, 100000}
 
 	for _, loc := range locales {
 		for _, ordinal := range []bool{false, true} {

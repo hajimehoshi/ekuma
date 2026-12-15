@@ -64,6 +64,25 @@ func TestSelect(t *testing.T) {
 			e:      6,
 			want:   "many",
 		},
+		// Negative compact exponent must not collapse to 0 in e = 0 or e != 0..5.
+		{
+			locale: "fr",
+			s:      "2",
+			e:      -6,
+			want:   "many",
+		},
+		{
+			locale: "fr",
+			s:      "2",
+			e:      -1,
+			want:   "many",
+		},
+		{
+			locale: "fr",
+			s:      "1000000",
+			e:      -6,
+			want:   "many",
+		},
 		{
 			locale:  "en",
 			ordinal: true,
@@ -89,6 +108,59 @@ func TestSelect(t *testing.T) {
 	} {
 		if got := plural.Select(nil, tc.locale, tc.ordinal, tc.s, tc.e); got != tc.want {
 			t.Errorf("Select(%q, %t, %q, %d): got %q, want %q", tc.locale, tc.ordinal, tc.s, tc.e, got, tc.want)
+		}
+	}
+}
+
+func TestNegativeExponentRelations(t *testing.T) {
+	for _, tc := range []struct {
+		rel  string
+		e    int
+		want bool
+	}{
+		{
+			rel:  "e = 0",
+			e:    -6,
+			want: false,
+		},
+		{
+			rel:  "e != 0..5",
+			e:    -6,
+			want: true,
+		},
+		{
+			rel:  "c = 0",
+			e:    -1,
+			want: false,
+		},
+		{
+			rel:  "c != 0..5",
+			e:    -1,
+			want: true,
+		},
+		{
+			rel:  "e % 10 = 0",
+			e:    -6,
+			want: false,
+		},
+		{
+			rel:  "e % 10 = 0",
+			e:    -10,
+			want: true,
+		},
+		{
+			rel:  "e % 10 != 0..9",
+			e:    -6,
+			want: true,
+		},
+		{
+			rel:  "e % 6 = 0",
+			e:    -6,
+			want: true,
+		},
+	} {
+		if got := plural.MatchRelation(tc.rel, "1", tc.e); got != tc.want {
+			t.Errorf("MatchRelation(%q, \"1\", %d): got %v, want %v", tc.rel, tc.e, got, tc.want)
 		}
 	}
 }

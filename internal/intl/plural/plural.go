@@ -217,48 +217,54 @@ func (o operands) value(poller poll.Poller, op byte) (string, bool) {
 		return o.f, false
 	case 't':
 		return trimRightZeros(poller, o.f), false
-	case 'c', 'e':
-		return strconv.Itoa(o.e), false
 	}
 	return "0", false
 }
 
 func (r relation) matches(poller poll.Poller, o operands) bool {
-	digits, frac := o.value(poller, r.operand)
 	var v int64
-	huge := false
-	if r.mod > 0 {
-		d := digits
-		switch r.mod {
-		case 10:
-			if len(d) > 1 {
-				d = d[len(d)-1:]
-			}
-		case 100:
-			if len(d) > 2 {
-				d = d[len(d)-2:]
-			}
-		case 1000:
-			if len(d) > 3 {
-				d = d[len(d)-3:]
-			}
-		case 1000000:
-			if len(d) > 6 {
-				d = d[len(d)-6:]
-			}
-		}
-		for i := range len(d) {
-			if poller != nil && i&(pollStep-1) == pollStep-1 {
-				poller.Poll()
-			}
-			v = (v*10 + int64(d[i]-'0')) % r.mod
+	var frac, huge bool
+	if r.operand == 'c' || r.operand == 'e' {
+		v = int64(o.e)
+		if r.mod > 0 {
+			v %= r.mod
 		}
 	} else {
-		digits = trimLeftZeros(poller, digits)
-		if len(digits) > 18 {
-			huge = true
+		var digits string
+		digits, frac = o.value(poller, r.operand)
+		if r.mod > 0 {
+			d := digits
+			switch r.mod {
+			case 10:
+				if len(d) > 1 {
+					d = d[len(d)-1:]
+				}
+			case 100:
+				if len(d) > 2 {
+					d = d[len(d)-2:]
+				}
+			case 1000:
+				if len(d) > 3 {
+					d = d[len(d)-3:]
+				}
+			case 1000000:
+				if len(d) > 6 {
+					d = d[len(d)-6:]
+				}
+			}
+			for i := range len(d) {
+				if poller != nil && i&(pollStep-1) == pollStep-1 {
+					poller.Poll()
+				}
+				v = (v*10 + int64(d[i]-'0')) % r.mod
+			}
 		} else {
-			v, _ = strconv.ParseInt("0"+digits, 10, 64)
+			digits = trimLeftZeros(poller, digits)
+			if len(digits) > 18 {
+				huge = true
+			} else {
+				v, _ = strconv.ParseInt("0"+digits, 10, 64)
+			}
 		}
 	}
 	in := false
