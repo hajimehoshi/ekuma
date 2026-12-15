@@ -1,7 +1,7 @@
 TestICU subtest	Go selector for runnable sections	Executed (adapter units)	Known differences	Excluded (counts and reasons)
-GraphemeBreakTest.txt	runBreakTest (icutest.go:294)	766 cases	0	0 reported
-WordBreakTest.txt	runBreakTest (icutest.go:294)	1944 cases	0	0 reported
-SentenceBreakTest.txt	runBreakTest (icutest.go:294)	512 cases	0	0 reported
+GraphemeBreakTest.txt	runBreakTest (icutest.go:296)	766 cases	0	0 reported
+WordBreakTest.txt	runBreakTest (icutest.go:296)	1944 cases	0	0 reported
+SentenceBreakTest.txt	runBreakTest (icutest.go:296)	512 cases	0	0 reported
 emoji-test.txt	runEmojiBreakTest (rbbi.go:23)	3210 inputs in each of grapheme and word modes	0	167 single-code-unit rows | line breaking has no Intl.Segmenter granularity
 casing.txt	runCasingTest (casing.go:17)	3 lower and 3 upper cases executed	0	15 titlecasing rows | 2 casefolding rows
 strcase.cpp	runArmenianUpper (casing.go:141)	3 uppercase checks	0	3 titlecasing checks (no corresponding String method)
@@ -104,8 +104,8 @@ number-parts/numfmtst.cpp	formatAttributes (numberpartcase.go:128)	2 cases execu
 number-parts/NumberFormatTest.java	accounting (numberpartcase.go:152)	11 cases executed	0	14 locale currency preference repeats explicit accounting style
 NumberRangeFormatterTest.java	javaNumberRanges (numberrangecase.go:181)	204 cases executed	0	21 different endpoint formatters | 4 equal Slovenian endpoints with forced range | 2 equal endpoints with forced range in locale() | 35 explicit ICU collapse changes the range | 14 explicit ICU identity fallback changes the range | 10 kelvin is not a sanctioned unit | 134 repeats mapped formatter expectation
 PluralRangesTest.java	pluralFormatting (numberrangecase.go:233)	16 cases executed	0	0 reported
-numbertest_range.cpp	cppNumberRanges (numberrange.go:102)	19 cases executed	0	4 NaN endpoint raises RangeError in JS
-unumberrangeformattertst.c	cNumberRanges (numberrange.go:162)	4 cases executed	0	0 reported
+numbertest_range.cpp	cppNumberRanges (numberrange.go:103)	19 cases executed	0	4 NaN endpoint raises RangeError in JS
+unumberrangeformattertst.c	cNumberRanges (numberrange.go:163)	4 cases executed	0	0 reported
 listformattertest.cpp	cppLists (list.go:113)	568 cases executed	0	1 ICU input-too-long error | 4 ICU root locale | 4 custom ICU list patterns
 ulistfmttest.c	cLists (list.go:262)	18 cases executed	0	16 null C input or output buffer | 16 repeated C string length conventions
 ListFormatterTest.java	javaLists (list.go:222)	42 cases executed	0	6 ICU root locale | 12 custom ICU list patterns

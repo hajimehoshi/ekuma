@@ -11,12 +11,17 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log"
 	"maps"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +56,72 @@ func readTSV(name string) []map[string]string {
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+var selectorRef = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*) \(([^():]+\.go):([0-9]+)\)$`)
+
+func sourceDir() string {
+	if _, file, _, ok := runtime.Caller(0); ok {
+		return filepath.Dir(file)
+	}
+	return "."
+}
+
+func parseFuncLines(path string) (map[string][]int, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	funcs := map[string][]int{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		line := fset.Position(fn.Pos()).Line
+		funcs[fn.Name.Name] = append(funcs[fn.Name.Name], line)
+	}
+	return funcs, nil
+}
+
+func checkSelectors(dir string) error {
+	parsed := map[string]map[string][]int{}
+	var problems []error
+	for _, row := range readTSV("upstream-adapters.tsv") {
+		subtest := row["TestICU subtest"]
+		for entry := range strings.SplitSeq(row["Go selector for runnable sections"], ", ") {
+			m := selectorRef.FindStringSubmatch(entry)
+			if m == nil {
+				problems = append(problems, fmt.Errorf("%s: invalid selector %q", subtest, entry))
+				continue
+			}
+			funcName, fileName := m[1], m[2]
+			wantLine, err := strconv.Atoi(m[3])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s: %s: %w", subtest, entry, err))
+				continue
+			}
+			funcs, ok := parsed[fileName]
+			if !ok {
+				funcs, err = parseFuncLines(filepath.Join(dir, fileName))
+				if err != nil {
+					problems = append(problems, fmt.Errorf("%s: %s: %w", subtest, entry, err))
+					continue
+				}
+				parsed[fileName] = funcs
+			}
+			lines, exists := funcs[funcName]
+			if !exists {
+				problems = append(problems, fmt.Errorf("%s: %s: function %s not found in %s", subtest, entry, funcName, fileName))
+				continue
+			}
+			if !slices.Contains(lines, wantLine) {
+				problems = append(problems, fmt.Errorf("%s: %s: %s starts at line %v, not %d", subtest, entry, funcName, lines, wantLine))
+			}
+		}
+	}
+	return errors.Join(problems...)
 }
 
 func checkSubtests(rows []map[string]string) error {
@@ -198,7 +269,7 @@ func main() {
 		log.Fatal("usage: go run verifyinventory.go ICU_REPO ICU_CLDR_REPO")
 	}
 	rows := readTSV("upstream-paths.tsv")
-	if err := checkSubtests(rows); err != nil {
+	if err := errors.Join(checkSubtests(rows), checkSelectors(sourceDir())); err != nil {
 		log.Fatal(err)
 	}
 	err := errors.Join(
