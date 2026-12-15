@@ -2318,9 +2318,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		{
 			ag.frames[len(ag.frames)-1].pc = pc
 			var rhs storage.Value
-			if i.Op >= bytecode.OpBitOrK {
+			switch i.Op {
+			case bytecode.OpBitOrK, bytecode.OpBitAndK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 				rhs = storage.Number(float64(i.C))
-			} else {
+			default:
 				rhs = fp.Consts()[i.C]
 			}
 			v := ag.active.arith(i.Op.RegOperand(), regs[i.B], rhs)

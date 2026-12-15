@@ -595,7 +595,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						}
 						if i.FuseNext {
 							n := &code[pc]
-							if bytecode.OpLoopLt <= n.Op && n.Op <= bytecode.OpLoopGeK {
+							switch n.Op {
+							case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
+								bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 								if validateExec {
 									ag.checkStep(fp, pc, slices.Clip(regs))
 								}
@@ -625,7 +627,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if i.FuseNext {
 				n := &code[pc]
-				if bytecode.OpLoopLt <= n.Op && n.Op <= bytecode.OpLoopGeK {
+				switch n.Op {
+				case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
+					bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 					if validateExec {
 						ag.checkStep(fp, pc, slices.Clip(regs))
 					}
@@ -875,35 +879,39 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		{
 			x := regs[i.B]
 			if !x.IsNumber() {
-				if x.IsBigInt64() && i.Op < bytecode.OpLoopLtK {
-					if v := regs[i.C]; v.IsBigInt64() {
-						cmp := storage.CompareInt64s(x.BigInt64Value(), v.BigInt64Value())
-						var taken bool
-						switch i.Op {
-						case bytecode.OpLoopLt:
-							taken = cmp == storage.CmpLess
-						case bytecode.OpLoopLe:
-							taken = cmp != storage.CmpGreater
-						case bytecode.OpLoopGt:
-							taken = cmp == storage.CmpGreater
-						case bytecode.OpLoopGe:
-							taken = cmp != storage.CmpLess
-						}
-						if taken {
-							if ag.Interrupted() {
-								goto retry
+				if x.IsBigInt64() {
+					switch i.Op {
+					case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe:
+						if v := regs[i.C]; v.IsBigInt64() {
+							cmp := storage.CompareInt64s(x.BigInt64Value(), v.BigInt64Value())
+							var taken bool
+							switch i.Op {
+							case bytecode.OpLoopLt:
+								taken = cmp == storage.CmpLess
+							case bytecode.OpLoopLe:
+								taken = cmp != storage.CmpGreater
+							case bytecode.OpLoopGt:
+								taken = cmp == storage.CmpGreater
+							case bytecode.OpLoopGe:
+								taken = cmp != storage.CmpLess
 							}
-							pc = int(i.A)
+							if taken {
+								if ag.Interrupted() {
+									goto retry
+								}
+								pc = int(i.A)
+							}
+							continue
 						}
-						continue
 					}
 				}
 				goto retry
 			}
 			var y float64
-			if i.Op >= bytecode.OpLoopLtK {
+			switch i.Op {
+			case bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 				y = fp.Consts()[i.C].Number()
-			} else {
+			default:
 				v := regs[i.C]
 				if !v.IsNumber() {
 					goto retry

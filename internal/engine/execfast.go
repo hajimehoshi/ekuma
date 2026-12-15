@@ -3715,9 +3715,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				continue
 			}
 			var y float64
-			if n.Op >= bytecode.OpLoopLtK {
+			switch n.Op {
+			case bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 				y = fp.Consts()[n.C].Number()
-			} else {
+			default:
 				v := regs[n.C]
 				if !v.IsNumber() {
 					continue
