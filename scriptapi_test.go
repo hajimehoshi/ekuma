@@ -1967,6 +1967,12 @@ func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
 			now:  time.Unix(12*hour, 0).UTC(),
 			dur:  `{ hours: 1 }`,
 		},
+		{
+			name: "inverted day window with zero duration",
+			loc:  offsetLocation(t, []int64{0, 11*hour + 1}, -12*hour, 13*hour, -12*hour),
+			now:  time.Unix(12*hour, 0).UTC(),
+			dur:  `"PT0S"`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1981,6 +1987,7 @@ func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
 				};
 				return [
 					throwsRange(() => d.total({ unit: "day", relativeTo: rel })),
+					throwsRange(() => d.round({ smallestUnit: "day", relativeTo: rel })),
 					throwsRange(() => d.round({ smallestUnit: "day", relativeTo: rel, roundingMode: "trunc" })),
 				].join(",");
 			})()`
@@ -1988,8 +1995,8 @@ func TestTemporalDurationNudgeNonPositiveUnit(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got := toString(t, &vm, v); got != "true,true" {
-				t.Errorf("got %q, want %q", got, "true,true")
+			if got := toString(t, &vm, v); got != "true,true,true" {
+				t.Errorf("got %q, want %q", got, "true,true,true")
 			}
 		})
 	}
