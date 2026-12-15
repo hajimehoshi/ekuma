@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,12 +25,26 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		tightMaxGap = 8 << 20
 	)
 
+	shortRace := testing.Short() && raceEnabled
+	pickSize := func(full, scaled int) int {
+		if shortRace {
+			return scaled
+		}
+		return full
+	}
+	scalePolls := func(n uint64) uint64 {
+		if !shortRace || n == 0 {
+			return n
+		}
+		return max(1, n/8)
+	}
+
 	ctx := context.Background()
 
 	t.Run("ParseAndCompile", func(t *testing.T) {
-		deepClobberSrc := "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", 20000) + strings.Repeat(")", 400) + ";"
-		binaryChainSrc := "let a = 1" + strings.Repeat(" + 1", 30000) + ";"
-		logicalChainSrc := "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", 25000) + ";"
+		deepClobberSrc := "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", pickSize(20000, 8000)) + strings.Repeat(")", 400) + ";"
+		binaryChainSrc := "let a = 1" + strings.Repeat(" + 1", pickSize(30000, 12000)) + ";"
+		logicalChainSrc := "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", pickSize(25000, 10000)) + ";"
 		if runtime.GOARCH == "wasm" {
 			// Split chains across statements to stay within the wasm parser's depth and
 			// chain length limits while still exercising parser and compiler polling.
@@ -49,37 +64,37 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			{
 				name:     "deep_clobber_check_expr",
 				src:      deepClobberSrc,
-				minPolls: 2,
+				minPolls: scalePolls(2),
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "long_left_skewed_binary_chain",
 				src:      binaryChainSrc,
-				minPolls: 2,
+				minPolls: scalePolls(2),
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "long_logical_and_member_chain",
 				src:      logicalChainSrc,
-				minPolls: 2,
+				minPolls: scalePolls(2),
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "large_string_literal",
-				src:      `let s = "` + strings.Repeat("a", 4<<20) + `";`,
-				minPolls: 10,
+				src:      `let s = "` + strings.Repeat("a", pickSize(4<<20, 512<<10)) + `";`,
+				minPolls: scalePolls(10),
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "large_bigint_literal",
-				src:      "let b = 0x" + strings.Repeat("f", 200000) + "n;",
-				minPolls: 5,
+				src:      "let b = 0x" + strings.Repeat("f", pickSize(200000, 64000)) + "n;",
+				minPolls: scalePolls(5),
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "long_line_syntax_error_position",
-				src:      "let a = " + strings.Repeat(" ", 4<<20) + "1 + @;",
-				minPolls: 10,
+				src:      "let a = " + strings.Repeat(" ", pickSize(4<<20, 512<<10)) + "1 + @;",
+				minPolls: scalePolls(10),
 				maxGap:   tightMaxGap,
 				wantErr:  true,
 			},
@@ -108,7 +123,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 
 		t.Run("error_stack_long_line_position", func(t *testing.T) {
 			vm := new(ekuma.VM)
-			src := "function f() { " + strings.Repeat(" ", 4<<20) + "return new Error('boom').stack; } f();"
+			src := "function f() { " + strings.Repeat(" ", pickSize(4<<20, 512<<10)) + "return new Error('boom').stack; } f();"
 			script, err := vm.ParseScript(ctx, "longline.js", src)
 			if err != nil {
 				t.Fatalf("ParseScript: %v", err)
@@ -119,8 +134,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if err != nil {
 				t.Errorf("Evaluate: %v", err)
 			}
-			if polls < 10 {
-				t.Errorf("polls = %d, want >= 10", polls)
+			wantPolls := scalePolls(10)
+			if polls < wantPolls {
+				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
 			if !raceEnabled && maxGap > tightMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
@@ -131,7 +147,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	t.Run("GoToJSValueOf", func(t *testing.T) {
 		t.Run("wide_slice", func(t *testing.T) {
 			vm := new(ekuma.VM)
-			wide := make([]any, 200000)
+			wide := make([]any, pickSize(200000, 70000))
 			for i := range wide {
 				wide[i] = i
 			}
@@ -140,8 +156,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 					t.Errorf("Set: %v", err)
 				}
 			})
-			if polls < 2 {
-				t.Errorf("polls = %d, want >= 2", polls)
+			wantPolls := scalePolls(2)
+			if polls < wantPolls {
+				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
 			if !raceEnabled && maxGap > defaultMaxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
@@ -150,8 +167,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 
 		t.Run("wide_map", func(t *testing.T) {
 			vm := new(ekuma.VM)
-			m := make(map[string]any, 100000)
-			for i := range 100000 {
+			n := pickSize(100000, 70000)
+			m := make(map[string]any, n)
+			for i := range n {
 				m["k"+strconv.Itoa(i)] = i
 			}
 			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
@@ -211,24 +229,38 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			t.Fatalf("Evaluate %s: %v", name, err)
 		}
 	}
-	setupScript := `
-		const S_ASCII = "a".repeat(4 << 20);
-		const S_ASCII_UPPER = "A".repeat(4 << 20);
-		const S_HANGUL = "한".repeat(2 << 20); // ~6 MiB, 0xED-heavy
-		const S_SURROGATE = "\uD800".repeat(2 << 20); // ~6 MiB of lone surrogates
-		const S_WS = "\u3000".repeat(2 << 20) + "x"; // ~6 MiB non-ASCII whitespace
-		const S_WS_END = "x" + "\u3000".repeat(2 << 20); // ~6 MiB trailing non-ASCII whitespace
-		const S_COMBINING = "a" + "\u0344".repeat(512 << 10); // combining non-starters
-		const S_NFKC = "\uFDFA".repeat(200000); // NFKC-expanding
-		const S_PERCENT = "a".repeat(4 << 20);
-		const S_ENCODE = "a".repeat(4 << 20) + " ";
-		const S_ESCAPE_BIG = "a".repeat(4 << 20);
-		const S_QUOTE = "a".repeat(4 << 20) + '"';
-	`
+	setupScript := fmt.Sprintf(`
+		const S_ASCII = "a".repeat(%d);
+		const S_ASCII_UPPER = "A".repeat(%d);
+		const S_HANGUL = "한".repeat(%d);
+		const S_SURROGATE = "\uD800".repeat(%d);
+		const S_WS = "\u3000".repeat(%d) + "x";
+		const S_WS_END = "x" + "\u3000".repeat(%d);
+		const S_COMBINING = "a" + "\u0344".repeat(%d);
+		const S_NFKC = "\uFDFA".repeat(%d);
+		const S_PERCENT = "a".repeat(%d);
+		const S_ENCODE = "a".repeat(%d) + " ";
+		const S_ESCAPE_BIG = "a".repeat(%d);
+		const S_QUOTE = "a".repeat(%d) + '"';
+	`,
+		pickSize(4<<20, 1536<<10),
+		pickSize(4<<20, 512<<10),
+		pickSize(2<<20, 512<<10),
+		pickSize(2<<20, 256<<10),
+		pickSize(2<<20, 256<<10),
+		pickSize(2<<20, 256<<10),
+		pickSize(512<<10, 64<<10),
+		pickSize(200000, 32000),
+		pickSize(4<<20, 512<<10),
+		pickSize(4<<20, 512<<10),
+		pickSize(4<<20, 512<<10),
+		pickSize(4<<20, 512<<10),
+	)
 	evalSetup("setup.js", setupScript)
 
 	runJS := func(t *testing.T, name, code string, minPolls, maxGap uint64, wantErr bool) {
 		t.Helper()
+		wantPolls := scalePolls(minPolls)
 		t.Run(name, func(t *testing.T) {
 			script, err := vm.ParseScript(ctx, name+".js", code)
 			if err != nil {
@@ -243,8 +275,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			} else if !tcWantErr && evalErr != nil {
 				t.Errorf("unexpected error: %v", evalErr)
 			}
-			if polls < minPolls {
-				t.Errorf("polls = %d, want >= %d", polls, minPolls)
+			if polls < wantPolls {
+				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
 			if !raceEnabled && gap > maxGap {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxGap>>20)
@@ -253,17 +285,17 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	}
 
 	t.Run("LongScans", func(t *testing.T) {
-		evalSetup("scans.js", `
+		evalSetup("scans.js", fmt.Sprintf(`
 			const suffix = S_ASCII.slice(1);
 			S_ASCII.length + suffix.length;
-			const unicode = "😀".repeat(1 << 19);
-			const malformed = '"' + "é".repeat(1 << 19) + '"!';
+			const unicode = "😀".repeat(%d);
+			const malformed = '"' + "é".repeat(%d) + '"!';
 			const captures = new RegExp("()".repeat(400), "g");
 			const input = "x".repeat(4096);
 			input.length;
-		`)
+		`, pickSize(1<<19, 1<<16), pickSize(1<<19, 1<<16)))
 		runJS(t, "length", "unicode.length", 20, tightMaxGap, false)
-		runJS(t, "checkpoints", "unicode.charCodeAt(500001)", 20, tightMaxGap, false)
+		runJS(t, "checkpoints", fmt.Sprintf("unicode.charCodeAt(%d)", pickSize(500001, 100001)), 20, tightMaxGap, false)
 		runJS(t, "prefix", "S_ASCII.startsWith(suffix)", 40, tightMaxGap, false)
 		runJS(t, "suffix", "S_ASCII.endsWith(suffix)", 40, tightMaxGap, false)
 		runJS(t, "replace_tail", "S_ASCII.replace('a','b')", 40, defaultMaxGap, false)
@@ -277,19 +309,19 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	})
 
 	t.Run("KeyComparisons", func(t *testing.T) {
-		evalSetup("keys.js", `
-			const prefix = "x".repeat(1 << 20);
+		evalSetup("keys.js", fmt.Sprintf(`
+			const prefix = "x".repeat(%d);
 			const aKey = prefix + "a", bKey = prefix + "b";
 			const words = Array(8).fill(aKey);
 			const block = prefix.slice(0, 4096);
-			const medium = Array(256).fill(block + "a");
+			const medium = Array(%d).fill(block + "a");
 			const near = block + "b";
-			const high = 1n << 2097152n;
+			const high = 1n << %dn;
 			const middle = Array.from({length: 8}, (_, i) => high + (BigInt(i + 1) << 1024n));
 			const keys = new Set(middle), other = new Set(middle.map(k => k + (1n << 512n)));
 			const mapping = new Map(middle.map(k => [k, 1]));
 			mapping.set(aKey, 2);
-		`)
+		`, pickSize(1<<20, 1<<17), pickSize(256, 64), pickSize(2097152, 524288)))
 		runJS(t, "map_key", "mapping.has(bKey)", 12, tightMaxGap, false)
 		runJS(t, "map_bigint", "mapping.get(middle[4]+0n)", 3, tightMaxGap, false)
 		runJS(t, "set_middle_words", "keys.isDisjointFrom(other)", 24, tightMaxGap, false)
@@ -340,18 +372,26 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	})
 
 	t.Run("ArraysTypedArraysBigInts", func(t *testing.T) {
-		setupColl := `
-			const ARR = new Array(200000);
+		asBits := pickSize(4500000, 1200000)
+		setupColl := fmt.Sprintf(`
+			const ARR = new Array(%d);
 			for (let i = 0; i < ARR.length; i++) ARR[i] = i;
-			const ARR_NESTED = new Array(100000);
+			const ARR_NESTED = new Array(%d);
 			for (let i = 0; i < ARR_NESTED.length; i++) ARR_NESTED[i] = [i];
-			const TA = new Int32Array(400000);
+			const TA = new Int32Array(%d);
 			for (let i = 0; i < TA.length; i++) TA[i] = TA.length - i;
-			const TA_APPLY = new Uint8Array(300000);
+			const TA_APPLY = new Uint8Array(%d);
 			TA_APPLY.fill(65);
-			const BIG = (1n << 500000n) + 12345n;
-			const BIG_5M = (1n << 5000000n) + 12345n;
-		`
+			const BIG = (1n << %dn) + 12345n;
+			const BIG_5M = (1n << %dn) + 12345n;
+		`,
+			pickSize(200000, 70000),
+			pickSize(100000, 40000),
+			pickSize(400000, 140000),
+			pickSize(300000, 70000),
+			pickSize(500000, 150000),
+			pickSize(5000000, 1500000),
+		)
 		evalSetup("setup_coll.js", setupColl)
 
 		runJS(t, "Array_join", "ARR.join(',').length", 2, defaultMaxGap, false)
@@ -366,8 +406,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "apply_Math_hypot", "Math.hypot.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
 		runJS(t, "apply_Math_max", "Math.max.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
 		runJS(t, "apply_String_fromCharCode", "String.fromCharCode.apply(null, TA_APPLY).length", 2, defaultMaxGap, false)
-		runJS(t, "BigInt_asIntN", "BigInt.asIntN(4500000, BIG_5M) > 0n", 1, tightMaxGap, false)
-		runJS(t, "BigInt_asUintN", "BigInt.asUintN(4500000, BIG_5M) > 0n", 1, tightMaxGap, false)
+		runJS(t, "BigInt_asIntN", fmt.Sprintf("BigInt.asIntN(%d, BIG_5M) > 0n", asBits), 1, tightMaxGap, false)
+		runJS(t, "BigInt_asUintN", fmt.Sprintf("BigInt.asUintN(%d, BIG_5M) > 0n", asBits), 1, tightMaxGap, false)
 		runJS(t, "BigInt_toString", "BIG.toString(10).length", 2, defaultMaxGap, false)
 		runJS(t, "BigInt_arith", "(BIG ** 8n) > 0n", 1, defaultMaxGap, false)
 		runJS(t, "NumberFormat_format_BigInt", "new Intl.NumberFormat('en').format(BIG).length", 2, defaultMaxGap, false)
@@ -377,7 +417,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	})
 
 	t.Run("IntlAndTemporal", func(t *testing.T) {
-		setupIntl := `
+		setupIntl := fmt.Sprintf(`
 			let vars = [];
 			for (let i = 0; i < 70000; i++) {
 				vars.push("v" + String(i).padStart(5, "0"));
@@ -385,12 +425,19 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const LOC_STR = "en-" + vars.join("-");
 			const LOC = new Intl.Locale(LOC_STR);
 			const LOC_LIST = new Array(70000).fill("en-US");
-			const LIST_ITEMS = new Array(100000).fill("a");
-			const LIST_LARGE_STR = new Array(8).fill("a".repeat(1 << 20));
-			const LONG_ZEROS = "0".repeat(500000) + "1";
-			const LONG_RU = "а".repeat(500000);
-			const SEG_STR = "a".repeat(1 << 20);
-		`
+			const LIST_ITEMS = new Array(%d).fill("a");
+			const LIST_LARGE_STR = new Array(%d).fill("a".repeat(%d));
+			const LONG_ZEROS = "0".repeat(%d) + "1";
+			const LONG_RU = "а".repeat(%d);
+			const SEG_STR = "a".repeat(%d);
+		`,
+			pickSize(100000, 70000),
+			pickSize(8, 4),
+			pickSize(1<<20, 256<<10),
+			pickSize(500000, 100000),
+			pickSize(500000, 100000),
+			pickSize(1<<20, 128<<10),
+		)
 		evalSetup("setup_intl.js", setupIntl)
 
 		runJS(t, "Locale_baseName", "LOC.baseName.length", 2, defaultMaxGap, false)
@@ -398,7 +445,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "Locale_getCollations", "LOC.getCollations().length", 0, tightMaxGap, false)
 		runJS(t, "Locale_getNumberingSystems", "LOC.getNumberingSystems().length", 2, tightMaxGap, false)
 		runJS(t, "NumberFormat_supportedLocalesOf", "Intl.NumberFormat.supportedLocalesOf(LOC_LIST).length", 1, defaultMaxGap, false)
-		runJS(t, "DisplayNames_of_long_calendar", "new Intl.DisplayNames('en', {type:'calendar'}).of('a'.repeat(1 << 20))", 5, tightMaxGap, true)
+		runJS(t, "DisplayNames_of_long_calendar", fmt.Sprintf("new Intl.DisplayNames('en', {type:'calendar'}).of('a'.repeat(%d))", pickSize(1<<20, 256<<10)), 5, tightMaxGap, true)
 		runJS(t, "ListFormat_format", "new Intl.ListFormat('en').format(LIST_ITEMS).length", 5, defaultMaxGap, false)
 		runJS(t, "ListFormat_format_large_strings", "new Intl.ListFormat('en').format(LIST_LARGE_STR).length", 5, defaultMaxGap, false)
 		runJS(t, "ListFormat_formatToParts", "new Intl.ListFormat('en').formatToParts(LIST_ITEMS).length", 5, defaultMaxGap, false)
@@ -414,49 +461,56 @@ func TestPollBudgetWatchdog(t *testing.T) {
 
 func TestFirstPollBudget(t *testing.T) {
 	ctx := t.Context()
+	shortRace := testing.Short() && raceEnabled
+	pickSize := func(full, scaled int) int {
+		if shortRace {
+			return scaled
+		}
+		return full
+	}
 	for _, tc := range []struct {
 		setup string
 		code  string
 	}{
 		{
-			setup: `const text = "x".repeat(1 << 20); text.length`,
+			setup: fmt.Sprintf(`const text = "x".repeat(%d); text.length`, pickSize(1<<20, 256<<10)),
 			code:  `text.split("")`,
 		},
 		{
-			setup: `const big = 1n << 16777216n`,
+			setup: fmt.Sprintf(`const big = 1n << %dn`, pickSize(16777216, 2097152)),
 			code:  `big.toString(2)`,
 		},
 		{
-			setup: `const data = new Uint8Array(8 << 20)`,
+			setup: fmt.Sprintf(`const data = new Uint8Array(%d)`, pickSize(8<<20, 2<<20)),
 			code:  `data.toHex()`,
 		},
 		{
-			setup: `const data = new Uint8Array(8 << 20)`,
+			setup: fmt.Sprintf(`const data = new Uint8Array(%d)`, pickSize(8<<20, 2<<20)),
 			code:  `data.toBase64()`,
 		},
 		{
-			code: `"x".padStart(16 << 20)`,
+			code: fmt.Sprintf(`"x".padStart(%d)`, pickSize(16<<20, 2<<20)),
 		},
 		{
-			code: `"x".padEnd(8 << 20, "é")`,
+			code: fmt.Sprintf(`"x".padEnd(%d, "é")`, pickSize(8<<20, 2<<20)),
 		},
 		{
-			code: `"x".repeat(16 << 20)`,
+			code: fmt.Sprintf(`"x".repeat(%d)`, pickSize(16<<20, 2<<20)),
 		},
 		{
-			setup: `const composed = "é".repeat(4 << 20)`,
+			setup: fmt.Sprintf(`const composed = "é".repeat(%d)`, pickSize(4<<20, 512<<10)),
 			code:  `composed.normalize("NFD")`,
 		},
 		{
-			setup: `const text = "x".repeat(1 << 18), groups = new RegExp("()".repeat(400), "g"); text.length`,
+			setup: fmt.Sprintf(`const text = "x".repeat(%d), groups = new RegExp("()".repeat(400), "g"); text.length`, pickSize(1<<18, 1<<16)),
 			code:  `text.replace(groups, () => "")`,
 		},
 		{
-			setup: `const text = "x".repeat(1 << 20); text.length`,
+			setup: fmt.Sprintf(`const text = "x".repeat(%d); text.length`, pickSize(1<<20, 256<<10)),
 			code:  `text.replaceAll("", () => "")`,
 		},
 		{
-			setup: `const buf = new ArrayBuffer(32 << 20)`,
+			setup: fmt.Sprintf(`const buf = new ArrayBuffer(%d)`, pickSize(32<<20, 2<<20)),
 			code:  `buf.slice()`,
 		},
 	} {
@@ -482,6 +536,18 @@ func TestFirstPollBudget(t *testing.T) {
 
 func TestBufferCopyPolls(t *testing.T) {
 	ctx := t.Context()
+	bufSize := 32 << 20
+	var minPolls uint64 = 31
+	if testing.Short() && raceEnabled {
+		bufSize = 4 << 20
+		minPolls = 3
+	}
+	setup := fmt.Sprintf(`
+		const n = %d;
+		const buf = new ArrayBuffer(n), a = new Uint8Array(buf);
+		const shared = new SharedArrayBuffer(n);
+		a[n - (1 << 20) - 1] = 7;
+	`, bufSize)
 	for _, code := range []string{
 		"buf.slice()", "shared.slice()", "a.slice()", "a.with(0, 42)", `a.copyWithin(1, 0); if (a[n - (1 << 20)] !== 7) throw new Error("overlap")`,
 		"buf.transfer(n+1)", "buf.transferToFixedLength(n+1)", "buf.transferToImmutable(n+1)",
@@ -489,12 +555,7 @@ func TestBufferCopyPolls(t *testing.T) {
 	} {
 		t.Run(code, func(t *testing.T) {
 			var vm ekuma.VM
-			if _, err := runScript(ctx, &vm, "setup", `
-				const n = 32 << 20;
-				const buf = new ArrayBuffer(n), a = new Uint8Array(buf);
-				const shared = new SharedArrayBuffer(n);
-				a[n - (1 << 20) - 1] = 7;
-			`); err != nil {
+			if _, err := runScript(ctx, &vm, "setup", setup); err != nil {
 				t.Fatal(err)
 			}
 			script, err := vm.ParseScript(ctx, "copy", code)
@@ -505,8 +566,8 @@ func TestBufferCopyPolls(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			if polls < 31 {
-				t.Errorf("polls = %d, want >= 31", polls)
+			if polls < minPolls {
+				t.Errorf("polls = %d, want >= %d", polls, minPolls)
 			}
 		})
 	}
