@@ -4573,3 +4573,152 @@ func TestGetActiveScriptOrModuleHostAndShadowRealmBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestReentrantImportDeferNoDeadlock(t *testing.T) {
+	ctx := t.Context()
+
+	installLog := func(t *testing.T, vm *ekuma.VM, logs *[]string) {
+		t.Helper()
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			*logs = append(*logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("SingleReentrySyncGraph", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./m0.mjs": `import "./m2.mjs"; import "./m3.mjs"; log("m0");`,
+			"./m1.mjs": `import "./m4.mjs"; import "./m3.mjs"; log("m1");`,
+			"./m2.mjs": `log("m2-before"); reenter(); log("m2-after");`,
+			"./m3.mjs": `import defer * as d4 from "./m4.mjs"; log("m3");`,
+			"./m4.mjs": `import "./m0.mjs"; log("m4");`,
+		})
+		installLog(t, &vm, &logs)
+		var p1 ekuma.Value
+		l.installReentry(t, vm.InitialRealm(), "./m1.mjs", &p1)
+
+		p0 := l.evaluate(t, "./m0.mjs")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := p1.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m1 promise = %v (%v), want fulfilled", st, r)
+		}
+		wantLogs := []string{"m2-before", "m3", "m2-after", "m0", "m4", "m1"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+
+	t.Run("SingleReentryM4Throws", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./m0.mjs": `import "./m2.mjs"; import "./m3.mjs"; log("m0");`,
+			"./m1.mjs": `import "./m4.mjs"; import "./m3.mjs"; log("m1");`,
+			"./m2.mjs": `log("m2-before"); reenter(); log("m2-after");`,
+			"./m3.mjs": `import defer * as d4 from "./m4.mjs"; log("m3");`,
+			"./m4.mjs": `import "./m0.mjs"; log("m4"); throw "m4_boom";`,
+		})
+		installLog(t, &vm, &logs)
+		var p1 ekuma.Value
+		l.installReentry(t, vm.InitialRealm(), "./m1.mjs", &p1)
+
+		p0 := l.evaluate(t, "./m0.mjs")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		p3 := l.evaluate(t, "./m3.mjs")
+		if st, r := p3.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m3 promise = %v (%v), want fulfilled", st, r)
+		}
+		p4 := l.evaluate(t, "./m4.mjs")
+		if st, r := p4.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(vm.ValueOf("m4_boom")) {
+			t.Errorf("m4 promise = %v (%v), want rejected with m4_boom", st, r)
+		}
+		if st, r := p1.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(vm.ValueOf("m4_boom")) {
+			t.Errorf("m1 promise = %v (%v), want rejected with m4_boom", st, r)
+		}
+	})
+
+	t.Run("TwoReentries", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./m0.mjs": `import "./m2.mjs"; import "./m3.mjs"; log("m0");`,
+			"./m1.mjs": `import "./m4.mjs"; log("m1");`,
+			"./m2.mjs": `log("m2-before"); reenter1(); reenter2(); log("m2-after");`,
+			"./m3.mjs": `import defer * as d4 from "./m4.mjs"; log("m3");`,
+			"./m4.mjs": `import "./m0.mjs"; log("m4");`,
+		})
+		installLog(t, &vm, &logs)
+		var p1, p3 ekuma.Value
+		if err := vm.Global().Set(ctx, "reenter1", vm.FuncOf("reenter1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./m1.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			p1, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter2", vm.FuncOf("reenter2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./m3.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			p3, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		p0 := l.evaluate(t, "./m0.mjs")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := p1.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m1 promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := p3.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m3 promise = %v (%v), want fulfilled", st, r)
+		}
+		wantLogs := []string{"m2-before", "m3", "m2-after", "m0", "m4", "m1"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+
+	t.Run("TransitiveTLA", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./m0.mjs":  `import "./m2.mjs"; import "./m3.mjs"; log("m0");`,
+			"./m1.mjs":  `import "./m4.mjs"; import "./m3.mjs"; log("m1");`,
+			"./m2.mjs":  `log("m2-before"); reenter(); log("m2-after");`,
+			"./m3.mjs":  `import defer * as d4 from "./m4.mjs"; log("m3");`,
+			"./m4.mjs":  `import "./m0.mjs"; import "./tla.mjs"; log("m4");`,
+			"./tla.mjs": `log("tla-start"); await 0; log("tla-end");`,
+		})
+		installLog(t, &vm, &logs)
+		var p1 ekuma.Value
+		l.installReentry(t, vm.InitialRealm(), "./m1.mjs", &p1)
+
+		p0 := l.evaluate(t, "./m0.mjs")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := p1.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m1 promise = %v (%v), want fulfilled", st, r)
+		}
+		wantLogs := []string{"m2-before", "tla-start", "m2-after", "tla-end", "m3", "m0", "m4", "m1"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+}

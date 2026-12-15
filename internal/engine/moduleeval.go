@@ -24,9 +24,9 @@ type moduleEvaluations struct {
 	// Nested evaluations share the discovery order until the outermost one returns.
 	dfsIndex int
 
-	// nestedRoots records the discovery index of the traversal that entered
-	// each module during reentry, even after it has left the stack.
-	nestedRoots map[*Module]int
+	// nestedModules records modules entered during a reentrant evaluation
+	// while an outer evaluation is still active.
+	nestedModules map[*Module]bool
 
 	// joinedAsync maps members of a joined component to its async entry.
 	joinedAsync map[*Module]*Module
@@ -249,7 +249,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	defer func() {
 		if outermost {
 			cx.moduleEvaluations.dfsIndex = 0
-			cx.moduleEvaluations.nestedRoots = nil
+			cx.moduleEvaluations.nestedModules = nil
 			cx.moduleEvaluations.joinedAsync = nil
 			cx.moduleEvaluations.asyncDeps = nil
 		}
@@ -327,7 +327,7 @@ func (e *moduleEvaluations) activeCycleRoot(cx *ExecutionContext, m, importer *M
 		work = work[:len(work)-1]
 		list := s.evalList
 		if s.status == moduleLinked {
-			list = s.evaluationList(cx, e.nestedRoots, rootIndex, cache)
+			list = s.evaluationList(cx, e.nestedModules, rootIndex, cache)
 		}
 		for _, d := range list {
 			cx.PollStep()
@@ -448,10 +448,10 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.dfsAncestorIndex = m.dfsIndex
 		cx.moduleEvaluations.dfsIndex++
 		if root.dfsIndex != 0 {
-			if cx.moduleEvaluations.nestedRoots == nil {
-				cx.moduleEvaluations.nestedRoots = make(map[*Module]int)
+			if cx.moduleEvaluations.nestedModules == nil {
+				cx.moduleEvaluations.nestedModules = make(map[*Module]bool)
 			}
-			cx.moduleEvaluations.nestedRoots[m] = root.dfsIndex
+			cx.moduleEvaluations.nestedModules[m] = true
 		}
 		m.pendingAsyncDeps = 0
 		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
@@ -463,7 +463,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				entries:   map[*Module][]*Module{},
 			}
 		}
-		m.evalList = m.evaluationList(cx, cx.moduleEvaluations.nestedRoots, root.dfsIndex, cx.moduleEvaluations.asyncDeps)
+		m.evalList = m.evaluationList(cx, cx.moduleEvaluations.nestedModules, root.dfsIndex, cx.moduleEvaluations.asyncDeps)
 		frames = append(frames, moduleEvaluationFrame{
 			m: m,
 		})
@@ -592,7 +592,7 @@ const minListedSet = 16
 // evaluationList returns the modules that the evaluation of m evaluates first: those that it
 // requests, except that a source-phase import contributes none and a deferred import
 // contributes only the asynchronous transitive dependencies of the deferred module.
-func (m *Module) evaluationList(cx *ExecutionContext, nestedRoots map[*Module]int, rootIndex int, cache *asyncDepsCache) []*Module {
+func (m *Module) evaluationList(cx *ExecutionContext, nestedModules map[*Module]bool, rootIndex int, cache *asyncDepsCache) []*Module {
 	var list []*Module
 	// listed holds the modules of list once it is long.
 	var listed map[*Module]bool
@@ -621,7 +621,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, nestedRoots map[*Module]in
 		dep := m.node.Requested()[i].Module()
 		switch r.Phase {
 		case bytecode.PhaseDefer:
-			for _, d := range dep.asyncTransitiveDependencies(cx, nestedRoots, rootIndex, cache) {
+			for _, d := range dep.asyncTransitiveDependencies(cx, nestedModules, rootIndex, cache) {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				add(d)
@@ -644,14 +644,15 @@ func (m *Module) isSCCEvaluated() bool {
 
 // isAsyncActive reports whether an unevaluated cyclic module m should be collected directly
 // as an asynchronous dependency during GatherAsynchronousTransitiveDependencies.
-func (m *Module) isAsyncActive(nestedRoots map[*Module]int, rootIndex int) bool {
+func (m *Module) isAsyncActive(nestedModules map[*Module]bool) bool {
 	if m.node.Code().HasTLA {
 		return true
 	}
-	// A nested traversal may itself be waiting for this traversal. Follow
-	// its synchronous modules as linked so reentry cannot create a new
-	// eager edge back to the importer. Still collect any transitive TLA.
-	if nestedRoots[m] > rootIndex {
+	// A non-TLA module entered during a reentrant evaluation may be waiting on an
+	// active synchronous outer evaluation. Follow its requested modules instead of
+	// collecting it directly so reentry cannot form a wait cycle, while still
+	// collecting any transitive TLA or pre-existing async dependency.
+	if nestedModules[m] {
 		return false
 	}
 	return m.status == moduleEvaluatingAsync || m.status == moduleEvaluated || m.asyncOrder > 0
@@ -659,7 +660,7 @@ func (m *Module) isAsyncActive(nestedRoots map[*Module]int, rootIndex int) bool 
 
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
-func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots map[*Module]int, rootIndex int, cache *asyncDepsCache) []*Module {
+func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedModules map[*Module]bool, rootIndex int, cache *asyncDepsCache) []*Module {
 	if !m.isCyclic() {
 		return nil
 	}
@@ -671,7 +672,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 		}
 		return nil
 	}
-	if m.isAsyncActive(nestedRoots, rootIndex) {
+	if m.isAsyncActive(nestedModules) {
 		return []*Module{m}
 	}
 	if cache != nil && cache.rootIndex == rootIndex {
@@ -755,7 +756,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 				}
 				continue
 			}
-			if dep.isAsyncActive(nestedRoots, rootIndex) {
+			if dep.isAsyncActive(nestedModules) {
 				appendUnique(top, dep)
 				continue
 			}
