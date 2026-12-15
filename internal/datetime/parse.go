@@ -50,6 +50,7 @@ func Parse(p poll.Poller, s string, tz TimeZone) float64 {
 type fields struct {
 	year, month, day                  float64
 	hour, minute, second, millisecond float64
+	subMsNonZero                      bool
 
 	// offset is the offset from UTC in milliseconds when hasOffset is set.
 	offset    float64
@@ -179,14 +180,16 @@ func (sc *scanner) timeField(relaxed bool) (float64, bool) {
 	return v, n >= 1 && n <= 2
 }
 
-// fraction reads the digits after a decimal point as milliseconds, truncated.
-func (sc *scanner) fraction() (float64, bool) {
-	var ms float64
+// fraction reads the digits after a decimal point as milliseconds, truncated,
+// and reports whether any discarded digit beyond the third was non-zero.
+func (sc *scanner) fraction() (ms float64, subMsNonZero bool, ok bool) {
 	n := 0
 	for !sc.done() && isDigit(sc.s[sc.pos]) {
 		sc.step()
 		if n < 3 {
 			ms = ms*10 + float64(sc.s[sc.pos]-'0')
+		} else if sc.s[sc.pos] != '0' {
+			subMsNonZero = true
 		}
 		n++
 		sc.pos++
@@ -197,7 +200,7 @@ func (sc *scanner) fraction() (float64, bool) {
 	case 2:
 		ms *= 10
 	}
-	return ms, n > 0
+	return ms, subMsNonZero, n > 0
 }
 
 // daysInMonth returns the number of days in the month m (1 to 12) of the year y.
@@ -211,7 +214,7 @@ func daysInMonth(y, m float64) float64 {
 // validTime reports whether the time of day in f is in range. 24:00 is the end of the day.
 func (f *fields) validTime() bool {
 	if f.hour == 24 {
-		return f.minute == 0 && f.second == 0 && f.millisecond == 0
+		return f.minute == 0 && f.second == 0 && f.millisecond == 0 && !f.subMsNonZero
 	}
 	return f.hour <= 23 && f.minute <= 59 && f.second <= 59
 }
@@ -315,7 +318,7 @@ func parseDateTime(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 			return 0, false
 		}
 		if sc.accept('.') {
-			if f.millisecond, ok = sc.fraction(); !ok {
+			if f.millisecond, f.subMsNonZero, ok = sc.fraction(); !ok {
 				return 0, false
 			}
 		}
@@ -580,7 +583,7 @@ func (sc *scanner) legacyTime(f *fields) bool {
 			return false
 		}
 		if sc.accept('.') {
-			f.millisecond, ok = sc.fraction()
+			f.millisecond, f.subMsNonZero, ok = sc.fraction()
 			return ok
 		}
 	}
