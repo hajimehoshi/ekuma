@@ -636,10 +636,11 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 	vm.e.EnterPoll()
 	vm.ctxs = append(vm.ctxs, ctx)
 	var stop func() bool
-	var req interruptRequest
+	var req *interruptRequest
 	if ctx.Done() != nil {
+		req = &interruptRequest{}
 		stop = context.AfterFunc(ctx, func() {
-			vm.interrupts.request(vm.e, &req, context.Cause(ctx))
+			vm.interrupts.request(vm.e, req, context.Cause(ctx))
 		})
 	}
 	var finished bool
@@ -649,7 +650,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 		vm.ctxs[n] = nil
 		vm.ctxs = vm.ctxs[:n]
 		if stop != nil && !stop() {
-			vm.interrupts.release(vm.e, &req)
+			vm.interrupts.release(vm.e, req)
 		}
 		if r := recover(); r != nil {
 			res, err = Undefined, vm.operationError(cx, vm.e.RecoverInterrupt(r))

@@ -986,8 +986,8 @@ func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 		t.Fatal("mutating returned heap *big.Int affected Value")
 	}
 
-	// Single-operand Value.Set and PromiseResolver.Resolve do not allocate a []any wrapper slice
-	// (only interruptRequest in VM.run allocates).
+	// Single-operand Value.Get, Value.Set, and PromiseResolver.Resolve with an uncancelable context
+	// do not allocate.
 	ctx := context.Background()
 	obj, err := runScript(ctx, &vm, "obj", `({ x: 0 })`)
 	if err != nil {
@@ -998,8 +998,15 @@ func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 		if err := obj.Set(ctx, "x", boxedNum); err != nil {
 			t.Fatal(err)
 		}
-	}); allocs > 1 {
-		t.Errorf("Value.Set single operand allocs = %v, want <= 1", allocs)
+	}); allocs != 0 {
+		t.Errorf("Value.Set single operand allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if _, err := obj.Get(ctx, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}); allocs != 0 {
+		t.Errorf("Value.Get allocs = %v, want 0", allocs)
 	}
 	_, resolver := vm.NewPromise()
 	if err := resolver.Resolve(ctx, boxedNum); err != nil {
@@ -1009,8 +1016,8 @@ func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 		if err := resolver.Resolve(ctx, boxedNum); err != nil {
 			t.Fatal(err)
 		}
-	}); allocs > 1 {
-		t.Errorf("PromiseResolver.Resolve single operand allocs = %v, want <= 1", allocs)
+	}); allocs != 0 {
+		t.Errorf("PromiseResolver.Resolve single operand allocs = %v, want 0", allocs)
 	}
 }
 
