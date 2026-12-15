@@ -129,10 +129,12 @@ func disposableStackDispose(cx *engine.ExecutionContext, this storage.Value, arg
 	if s.disposed {
 		return storage.Undefined
 	}
+	dc := s.dc
+	s.dc = nil
 	s.disposed = true
 	var result storage.Value
 	var failed bool
-	cx.DisposeResources(s.dc, storage.Undefined, false, func(cx *engine.ExecutionContext, v storage.Value, thrown bool) {
+	cx.DisposeResources(dc, storage.Undefined, false, func(cx *engine.ExecutionContext, v storage.Value, thrown bool) {
 		result, failed = v, thrown
 	})
 	if failed {
@@ -176,8 +178,10 @@ func asyncDisposableStackDisposeAsync(cx *engine.ExecutionContext, this storage.
 	case s.disposed:
 		cx.ResolveCapability(pc, storage.Undefined)
 	default:
+		dc := s.dc
+		s.dc = nil
 		s.disposed = true
-		cx.DisposeResources(s.dc, storage.Undefined, false, func(cx *engine.ExecutionContext, v storage.Value, thrown bool) {
+		cx.DisposeResources(dc, storage.Undefined, false, func(cx *engine.ExecutionContext, v storage.Value, thrown bool) {
 			if thrown {
 				cx.RejectCapability(pc, v)
 				return
@@ -253,7 +257,7 @@ func disposableStackMoveNative(hint engine.DisposeHint) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPendingDisposableStack(cx, hint, this, "move")
 		moved := newDisposableStack(cx, hint, cx.Intrinsic(disposableStackPrototype(hint)), s.dc)
-		s.dc = engine.NewDisposeCapability()
+		s.dc = nil
 		s.disposed = true
 		return moved
 	}

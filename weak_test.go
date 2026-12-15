@@ -1188,3 +1188,208 @@ func TestWaitAsyncClaimedNotificationWinsOnce(t *testing.T) {
 		t.Errorf("results = %q, want %q", got, "ok")
 	}
 }
+
+func TestDisposableStackReentrantDisposeReleasesResource(t *testing.T) {
+	t.Run("Sync", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			var s = new DisposableStack();
+			var priorDisposed = 0;
+			s.defer(() => { priorDisposed++; });
+			var wr;
+			var sameRef = false;
+			(function() {
+				var r = {
+					get [Symbol.dispose]() {
+						s.dispose();
+						return function() {};
+					},
+				};
+				wr = new WeakRef(r);
+				sameRef = (s.use(r) === r);
+			})();
+			s.dispose();
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		v, err := runScript(ctx, &vm, "state.js", `[sameRef, s.disposed, priorDisposed].join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := v.String(), "true,true,1"; got != want {
+			t.Errorf("state = %q, want %q", got, want)
+		}
+
+		var collected bool
+		for range 20 {
+			runtime.GC()
+			v, err := runScript(ctx, &vm, "deref.js", `wr.deref() === undefined`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Bool() {
+				collected = true
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if !collected {
+			t.Error("resource r was not collected while disposed DisposableStack stayed reachable")
+		}
+		v, err = runScript(ctx, &vm, "keep.js", `s.disposed`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Bool() {
+			t.Error("s.disposed = false, want true")
+		}
+	})
+
+	t.Run("Async", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			var s = new AsyncDisposableStack();
+			var wr;
+			var sameRef = false;
+			var disposedDone = false;
+			var secondDone = false;
+			var rDisposed = 0;
+			(function() {
+				var r = {
+					get [Symbol.asyncDispose]() {
+						s.disposeAsync().then(v => {
+							disposedDone = (v === undefined);
+						});
+						return function() { rDisposed++; };
+					},
+				};
+				wr = new WeakRef(r);
+				sameRef = (s.use(r) === r);
+			})();
+			s.disposeAsync().then(v => {
+				secondDone = (v === undefined);
+			});
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		v, err := runScript(ctx, &vm, "state.js", `[sameRef, s.disposed, rDisposed, disposedDone, secondDone].join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := v.String(), "true,true,0,true,true"; got != want {
+			t.Errorf("state = %q, want %q", got, want)
+		}
+
+		var collected bool
+		for range 20 {
+			runtime.GC()
+			v, err := runScript(ctx, &vm, "deref.js", `wr.deref() === undefined`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Bool() {
+				collected = true
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if !collected {
+			t.Error("resource r was not collected while disposed AsyncDisposableStack stayed reachable")
+		}
+		v, err = runScript(ctx, &vm, "keep.js", `s.disposed`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Bool() {
+			t.Error("s.disposed = false, want true")
+		}
+	})
+
+	t.Run("ReentrantMove", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "move.js", `
+			var syncMoved;
+			var syncCalled = 0;
+			var s = new DisposableStack();
+			var r = {
+				get [Symbol.dispose]() {
+					syncMoved = s.move();
+					return function() { syncCalled++; };
+				},
+			};
+			var syncSame = (s.use(r) === r);
+			syncMoved.dispose();
+
+			var asyncMoved;
+			var asyncCalled = 0;
+			var a = new AsyncDisposableStack();
+			var ar = {
+				get [Symbol.asyncDispose]() {
+					asyncMoved = a.move();
+					return function() { asyncCalled++; };
+				},
+			};
+			var asyncSame = (a.use(ar) === ar);
+			var asyncDone = false;
+			asyncMoved.disposeAsync().then(() => { asyncDone = true; });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		v, err := runScript(ctx, &vm, "check.js", `[syncSame, s.disposed, syncMoved.disposed, syncCalled, asyncSame, a.disposed, asyncMoved.disposed, asyncCalled, asyncDone].join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := v.String(), "true,true,true,1,true,true,true,1,true"; got != want {
+			t.Errorf("reentrant move = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ErrorPropagation", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "err.js", `
+			var s = new DisposableStack();
+			var syncErr = new Error("sync-boom");
+			s.defer(() => { throw syncErr; });
+			var caughtSync = null;
+			try {
+				s.use({
+					get [Symbol.dispose]() {
+						s.dispose();
+						return function() {};
+					},
+				});
+			} catch (e) {
+				caughtSync = e;
+			}
+			var syncSecondOk = (s.dispose() === undefined);
+
+			var a = new AsyncDisposableStack();
+			var asyncErr = new Error("async-boom");
+			a.defer(() => { throw asyncErr; });
+			var caughtAsync = null;
+			var asyncSecondOk = false;
+			a.use({
+				get [Symbol.asyncDispose]() {
+					a.disposeAsync().catch(e => { caughtAsync = e; });
+					return function() {};
+				},
+			});
+			a.disposeAsync().then(v => { asyncSecondOk = (v === undefined); });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		v, err := runScript(ctx, &vm, "check.js", `[caughtSync === syncErr, s.disposed, syncSecondOk, caughtAsync === asyncErr, a.disposed, asyncSecondOk].join(",")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := v.String(), "true,true,true,true,true,true"; got != want {
+			t.Errorf("error propagation = %q, want %q", got, want)
+		}
+	})
+}
