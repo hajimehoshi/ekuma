@@ -406,6 +406,7 @@ func enterValueOf(vm *VM, r *Realm, useRealm bool, x any) Value {
 		vm.initIfNeeded()
 		cx = vm.initialRealm.cx
 	}
+	target.acceptDirect(singleOperand(x))
 	return fromEngineIn(cx, target.valueOfUnpolled(cx, x))
 }
 

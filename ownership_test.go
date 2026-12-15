@@ -866,13 +866,6 @@ func TestThreeVMRunningForeignPoisoning(t *testing.T) {
 			t.Errorf("recovered panic = %T(%v), want %q", p, p, "ekuma: VM is unusable")
 		}
 	}
-	assertInvalidValuePanic := func(t *testing.T, p any) {
-		t.Helper()
-		s, ok := p.(string)
-		if !ok || !strings.HasPrefix(s, "ekuma: ValueOf: invalid value of type") {
-			t.Errorf("recovered panic = %T(%v), want string with prefix %q", p, p, "ekuma: ValueOf: invalid value of type")
-		}
-	}
 
 	cases := []threeVMCase{
 		{
@@ -956,7 +949,7 @@ func TestThreeVMRunningForeignPoisoning(t *testing.T) {
 		},
 		{
 			name:       "VMValueOfSliceInvalid",
-			checkPanic: assertInvalidValuePanic,
+			checkPanic: assertForeignPanic,
 			call: func(_ context.Context, vm1 *ekuma.VM, _ *ekuma.Realm, _ ekuma.Value, _ *ekuma.PromiseResolver, _, v3 ekuma.Value) {
 				_ = vm1.ValueOf([]any{struct{}{}, v3})
 			},

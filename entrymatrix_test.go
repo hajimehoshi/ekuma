@@ -1624,3 +1624,98 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 		assertVMUsable(t, &other)
 	})
 }
+
+func TestEntryMatrixValueOfNestedContainerOrder(t *testing.T) {
+	containers := []struct {
+		name string
+		make func(v ekuma.Value) any
+	}{
+		{
+			name: "SliceBadFirst",
+			make: func(v ekuma.Value) any {
+				return []any{struct{}{}, v}
+			},
+		},
+		{
+			name: "SliceForeignFirst",
+			make: func(v ekuma.Value) any {
+				return []any{v, struct{}{}}
+			},
+		},
+		{
+			name: "MapBadFirst",
+			make: func(v ekuma.Value) any {
+				return map[string]any{
+					"a": struct{}{},
+					"b": v,
+				}
+			},
+		},
+		{
+			name: "MapForeignFirst",
+			make: func(v ekuma.Value) any {
+				return map[string]any{
+					"a": v,
+					"b": struct{}{},
+				}
+			},
+		},
+	}
+
+	targets := []struct {
+		name string
+		call func(f *entryMatrixFixture, x any)
+	}{
+		{
+			name: "VM.ValueOf",
+			call: func(f *entryMatrixFixture, x any) {
+				_ = f.vm.ValueOf(x)
+			},
+		},
+		{
+			name: "Realm.ValueOf",
+			call: func(f *entryMatrixFixture, x any) {
+				_ = f.realm.ValueOf(x)
+			},
+		},
+	}
+
+	for _, tgt := range targets {
+		for _, ctr := range containers {
+			t.Run(tgt.name+"/"+ctr.name+"/RunningTargetIdleForeign", func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+
+				outer := f.vm.FuncOf("outer", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					p := recoverHostPanic(func() { tgt.call(f, ctr.make(foreign)) })
+					assertForeignPanic(t, p)
+					return 1, nil
+				})
+				if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { f.vm.Global() })
+				assertVMUsable(t, &other)
+			})
+
+			t.Run(tgt.name+"/"+ctr.name+"/RunningTargetUnusableForeign", func(t *testing.T) {
+				f := newEntryMatrixFixture(t)
+				var other ekuma.VM
+				foreign := other.Global()
+				poisonVM(t, &other)
+
+				outer := f.vm.FuncOf("outer", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					checkUnusable(t, func() { tgt.call(f, ctr.make(foreign)) })
+					return 1, nil
+				})
+				if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+					t.Fatalf("Set outer: %v", err)
+				}
+				checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+				checkUnusable(t, func() { f.vm.Global() })
+			})
+		}
+	}
+}
