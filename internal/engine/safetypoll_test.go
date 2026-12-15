@@ -2060,6 +2060,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/date.replaceUnquotedFields":              "checks 4 fixed letter replacements and updates a fixed CLDR interval pattern",
 	"intl/date.newRangeFormat":                     "iterates over fixed 3- or 4-element calendar field lists",
 	"intl/date.isFieldIgnored":                     "scans items of a fixed CLDR date pattern",
+	"intl/date.fractionalSecondDiffers":            "scans items of a fixed CLDR date pattern",
 	"intl/date.Formatter.flexibleDayPeriodDiffers": "scans items of a fixed CLDR date pattern",
 	"intl/date.Formatter.timeZoneDiffers":          "scans items of a fixed CLDR date pattern",
 	"intl/date.fallbackReversed":                   "scans fixed CLDR interval fallback message pattern",

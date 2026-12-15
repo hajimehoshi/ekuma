@@ -627,6 +627,32 @@ type fieldPart struct {
 	letter byte
 }
 
+// fractionalSecondDiffers reports whether p contains a sub-second field whose formatted
+// value differs between a and b.
+func fractionalSecondDiffers(p pattern, a, b localTime) bool {
+	var width int
+	for _, it := range p {
+		switch it.ch {
+		case 'A':
+			return a.millisecond != b.millisecond
+		case 'S':
+			if it.n > width {
+				width = it.n
+			}
+		}
+	}
+	switch {
+	case width >= 3:
+		return a.millisecond != b.millisecond
+	case width == 2:
+		return a.millisecond/10 != b.millisecond/10
+	case width == 1:
+		return a.millisecond/100 != b.millisecond/100
+	default:
+		return false
+	}
+}
+
 // flexibleDayPeriodDiffers reports whether p contains a flexible day period field whose
 // formatted value differs between a and b.
 func (fm *Formatter) flexibleDayPeriodDiffers(p pattern, a, b localTime) bool {
@@ -695,6 +721,9 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 	ax := fm.localTime(x + zx.offset)
 	ay := fm.localTime(y + zy.offset)
 	field := largestDifference(ax, ay)
+	if field == calMillisecond && !fractionalSecondDiffers(r.full, ax, ay) {
+		field = calCount
+	}
 	if field > calAmPm && fm.flexibleDayPeriodDiffers(r.full, ax, ay) {
 		field = calAmPm
 	}
