@@ -199,6 +199,8 @@ func (p *Poller) ResizeBuffer(b *ArrayBuffer, n int) {
 // length, which another agent may have grown.
 func (p *Poller) GrowBuffer(b *ArrayBuffer, n int) bool {
 	blk := b.block
+	blk.growMu.Lock()
+	defer blk.growMu.Unlock()
 	ok, newCap := blk.tryGrowInPlace(n, b.max)
 	if newCap == 0 {
 		return ok

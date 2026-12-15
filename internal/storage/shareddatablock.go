@@ -11,6 +11,10 @@ import (
 // SharedDataBlock is a Shared Data Block: the bytes of a SharedArrayBuffer, which the agents of an
 // agent cluster share. Its methods may be called from any goroutine.
 type SharedDataBlock struct {
+	// growMu serializes GrowBuffer operations so concurrent grows do not allocate duplicate
+	// backing slices. When both growMu and mu are held, growMu is always acquired first.
+	growMu sync.Mutex
+
 	// mu guards data and WaiterLists. Every access to the bytes holds it.
 	mu sync.Mutex
 
