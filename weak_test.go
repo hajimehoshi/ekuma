@@ -1412,3 +1412,93 @@ func TestDisposableStackReentrantDisposeReleasesResource(t *testing.T) {
 		}
 	})
 }
+
+// TestBranchingTransitionReleasesDeadSymbolKey verifies that an idle live parent shape's
+// branching transition table does not retain a dead unregistered Symbol key after the child
+// shape and symbol become unreachable, both on promotion from only to rest and on later inserts.
+func TestBranchingTransitionReleasesDeadSymbolKey(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		const wm = new WeakMap();
+		const witnesses = [];
+
+		// Case 1: ephemeral Symbol is the sole transition, then promoted into rest by an anchor child.
+		const parent1 = Object.create(null);
+		let anchor1;
+		(() => {
+			const sym = Symbol("promoted");
+			const w = {};
+			wm.set(sym, w);
+			witnesses.push(new WeakRef(w));
+			const child = Object.create(parent1);
+			child[sym] = 1;
+			anchor1 = Object.create(parent1);
+			anchor1.anchor = 10;
+		})();
+
+		// Case 2: anchor child is the sole transition, then ephemeral Symbol triggers promotion to rest,
+		// and a second ephemeral Symbol is inserted directly into rest.
+		const parent2 = Object.create(null);
+		const anchor2 = Object.create(parent2);
+		anchor2.anchor = 20;
+		(() => {
+			for (const label of ["second", "third"]) {
+				const sym = Symbol(label);
+				const w = {};
+				wm.set(sym, w);
+				witnesses.push(new WeakRef(w));
+				const child = Object.create(parent2);
+				child[sym] = 2;
+			}
+		})();
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "true,true,true"
+	var got string
+	for range 20 {
+		runtime.GC()
+		v, err := runScript(ctx, &vm, "check.js", `witnesses.map(r => r.deref() === undefined).join()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = v.String()
+		if got == want {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got != want {
+		t.Errorf("dead symbol witnesses collected (promoted, second, third): got %s, want %s", got, want)
+	}
+
+	// Verify live transitions, flag distinctions, and deletion still work on the idle parents.
+	v, err := runScript(ctx, &vm, "verify.js", `
+		const liveSym = Symbol("live");
+		const a = Object.create(parent2);
+		a[liveSym] = 1;
+		const b = Object.create(parent2);
+		Object.defineProperty(b, liveSym, { value: 2, enumerable: false, writable: true, configurable: true });
+		const d = Object.create(parent2);
+		d.anchor = 3;
+		d[liveSym] = 4;
+		delete d.anchor;
+		[
+			anchor1.anchor === 10,
+			anchor2.anchor === 20,
+			a[liveSym] === 1,
+			Object.getOwnPropertyDescriptor(a, liveSym).enumerable === true,
+			b[liveSym] === 2,
+			Object.getOwnPropertyDescriptor(b, liveSym).enumerable === false,
+			!("anchor" in d) && d[liveSym] === 4,
+		].every(Boolean);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Bool() {
+		t.Error("live transitions, property flag distinctions, or deletion failed after dead key collection")
+	}
+}

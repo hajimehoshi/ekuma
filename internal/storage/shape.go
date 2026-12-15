@@ -25,6 +25,12 @@ type shapeKey struct {
 	flags uint8
 }
 
+// transitionKey identifies a transition in [transitionTable.rest] without keeping the key alive.
+type transitionKey struct {
+	key   weak.Pointer[Object]
+	flags uint8
+}
+
 // PrivateShapeThreshold is the number of properties above which an object stops sharing its shape.
 const PrivateShapeThreshold = 128
 
@@ -206,18 +212,24 @@ type transitionTable struct {
 	only weak.Pointer[Shape]
 
 	// rest holds the transitions once there is more than one.
-	rest sweptTable[shapeKey, Shape]
+	rest sweptTable[transitionKey, Shape]
 }
 
-// get returns the shape under k, or nil.
-func (t *transitionTable) get(k shapeKey) *Shape {
+// get returns the shape under key and flags, or nil.
+func (t *transitionTable) get(key *Object, flags uint8) *Shape {
 	if s := t.only.Value(); s != nil {
-		if s.key == k.key && s.flags == k.flags {
+		if s.key == key && s.flags == flags {
 			return s
 		}
 		return nil
 	}
-	return t.rest.get(k)
+	if t.rest.entries == nil {
+		return nil
+	}
+	return t.rest.get(transitionKey{
+		key:   weak.Make(key),
+		flags: flags,
+	})
 }
 
 // put adds s under the key that s adds to its parent, which the table must not have.
@@ -229,16 +241,16 @@ func (t *transitionTable) put(s *Shape) {
 			return
 		}
 		t.only = weak.Pointer[Shape]{}
-		t.rest.put(shapeKey{
-			key:   only.key,
+		t.rest.put(transitionKey{
+			key:   weak.Make(only.key),
 			flags: only.flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
 	if len(s.key.RawString()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
 		t.rest.sweep(nil)
 	}
-	t.rest.put(shapeKey{
-		key:   s.key,
+	t.rest.put(transitionKey{
+		key:   weak.Make(s.key),
 		flags: s.flags,
 	}, s, transitionsMinSweep, true, nil)
 }
@@ -423,11 +435,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 			}
 		}
 	}
-	k := shapeKey{
-		key:   key,
-		flags: flags,
-	}
-	if t := s.transitions.get(k); t != nil {
+	if t := s.transitions.get(key, flags); t != nil {
 		if sp != nil {
 			sp.putTransCache(s, key, t, flags)
 		}

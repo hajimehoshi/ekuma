@@ -176,10 +176,7 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 		}
 		// A transition exists only for a key that the shape does not have.
 		if s := o.shape; !s.private {
-			if t := s.transitions.get(shapeKey{
-				key:   k.key,
-				flags: FlagsData,
-			}); t != nil {
+			if t := s.transitions.get(k.key, FlagsData); t != nil {
 				o.shape = t
 				o.appendSlot(v)
 				continue
@@ -228,10 +225,7 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 			continue
 		}
 		if s := o.shape; !s.private {
-			if t := s.transitions.get(shapeKey{
-				key:   k.key,
-				flags: FlagsData,
-			}); t != nil {
+			if t := s.transitions.get(k.key, FlagsData); t != nil {
 				o.shape = t
 				o.appendSlot(v)
 				continue
