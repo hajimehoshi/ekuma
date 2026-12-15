@@ -465,7 +465,13 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		return "day", fm.num(int64(lt.day), n)
 	case 'E', 'c', 'e':
 		if it.ch != 'E' && n <= 2 {
-			return "weekday", fm.num(int64(lt.weekday+1), n)
+			firstDay, _ := locale.WeekRules(fm.f.tag)
+			d := (lt.weekday-firstDay+7)%7 + 1
+			w := n
+			if it.ch == 'c' {
+				w = 1
+			}
+			return "weekday", fm.num(int64(d), w)
 		}
 		ctx := "f"
 		if it.ch == 'c' {

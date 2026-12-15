@@ -819,6 +819,62 @@ func TestLocaleTimeZones(t *testing.T) {
 	}
 }
 
+func TestDateTimeFormatRangeMixedFieldLetters(t *testing.T) {
+	var vm ekuma.VM
+	realm := vm.InitialRealm()
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "fa-IR persian yMMMM formatRange",
+			src:  `new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "long", timeZone: "UTC" }).formatRange(Date.UTC(2024, 2, 20), Date.UTC(2024, 4, 21))`,
+			want: "فروردین تا خرداد ۱۴۰۳",
+		},
+		{
+			name: "fa-IR persian yMMM formatRange",
+			src:  `new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "short", timeZone: "UTC" }).formatRange(Date.UTC(2024, 2, 20), Date.UTC(2024, 4, 21))`,
+			want: "فروردین تا خرداد ۱۴۰۳",
+		},
+		{
+			name: "fa-IR persian yMMMM formatRangeToParts month sources",
+			src:  `new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "long", timeZone: "UTC" }).formatRangeToParts(Date.UTC(2024, 2, 20), Date.UTC(2024, 4, 21)).filter(p => p.type === "month").map(p => p.source + ":" + p.value).join(",")`,
+			want: "startRange:فروردین,endRange:خرداد",
+		},
+		{
+			name: "fa-IR persian yMMMd formatRangeToParts month sources",
+			src:  `new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).formatRangeToParts(Date.UTC(2024, 2, 20), Date.UTC(2024, 4, 25)).filter(p => p.type === "month").map(p => p.source + ":" + p.value).join(",")`,
+			want: "startRange:فروردین,endRange:خرداد",
+		},
+		{
+			name: "fa-u-ca-gregory yMMMM formatRange",
+			src:  `new Intl.DateTimeFormat("fa-u-ca-gregory", { year: "numeric", month: "long", timeZone: "UTC" }).formatRange(Date.UTC(2024, 0, 10), Date.UTC(2024, 2, 15))`,
+			want: "ژانویه تا مارس ۲۰۲۴",
+		},
+		{
+			name: "fa-u-ca-islamic yMMMM formatRange",
+			src:  `new Intl.DateTimeFormat("fa-u-ca-islamic", { year: "numeric", month: "long", timeZone: "UTC" }).formatRange(Date.UTC(2024, 0, 10), Date.UTC(2024, 2, 15))`,
+			want: "جمادی\u200cالثانی تا رمضان ۱۴۴۵ ه‍.ق.",
+		},
+		{
+			name: "kek-u-ca-buddhist IMMMEd formatRange",
+			src:  `new Intl.DateTimeFormat("kek-u-ca-buddhist", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).formatRange(Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 4))`,
+			want: "2, 1 Xbʼeen Po - ROʼ,4 Xbʼeen Po",
+		},
+		{
+			name: "kek-u-ca-buddhist IMMMEd formatRangeToParts weekday sources",
+			src:  `new Intl.DateTimeFormat("kek-u-ca-buddhist", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).formatRangeToParts(Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 4)).filter(p => p.type === "weekday").map(p => p.source + ":" + p.value).join(",")`,
+			want: "startRange:2,endRange:ROʼ",
+		},
+	} {
+		if got := evalLocale(t, realm, tc.src); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestArrayToLocaleStringCancel(t *testing.T) {
 	var vm ekuma.VM
 	ctx, cancel := context.WithCancel(t.Context())

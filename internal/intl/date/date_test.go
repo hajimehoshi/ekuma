@@ -4,6 +4,7 @@
 package date_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -910,6 +911,195 @@ func TestJapanesePreMeijiYear(t *testing.T) {
 		}
 		if year != tc.wantYear {
 			t.Errorf("t=%d year: got %q, want %q", tc.t, year, tc.wantYear)
+		}
+	}
+}
+
+func TestFormatRangeMixedFieldLetters(t *testing.T) {
+	day := func(y, m, d int) int64 {
+		return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
+	}
+	joinRange := func(parts []date.RangePart) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	findSources := func(parts []date.RangePart, typ string) []string {
+		var out []string
+		for _, p := range parts {
+			if p.Type == typ {
+				out = append(out, p.Source)
+			}
+		}
+		return out
+	}
+
+	// Persian / Gregorian / Islamic "fa" interval patterns mix stand-alone L and format M.
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		cal       string
+		nu        string
+		c         date.Components
+		x, y      int64
+		want      string
+		wantMonth []string
+	}{
+		{
+			name:      "fa-IR persian yMMMM",
+			locale:    "fa-IR",
+			cal:       "persian",
+			nu:        "arabext",
+			c:         date.Components{Year: "numeric", Month: "long"},
+			x:         day(2024, 3, 20),
+			y:         day(2024, 5, 21),
+			want:      "فروردین تا خرداد ۱۴۰۳",
+			wantMonth: []string{"startRange", "endRange"},
+		},
+		{
+			name:      "fa-IR persian yMMM",
+			locale:    "fa-IR",
+			cal:       "persian",
+			nu:        "arabext",
+			c:         date.Components{Year: "numeric", Month: "short"},
+			x:         day(2024, 3, 20),
+			y:         day(2024, 5, 21),
+			want:      "فروردین تا خرداد ۱۴۰۳",
+			wantMonth: []string{"startRange", "endRange"},
+		},
+		{
+			name:      "fa-IR persian yMMMd",
+			locale:    "fa-IR",
+			cal:       "persian",
+			nu:        "arabext",
+			c:         date.Components{Year: "numeric", Month: "short", Day: "numeric"},
+			x:         day(2024, 3, 20),
+			y:         day(2024, 5, 25),
+			want:      "۱ فروردین تا ۵ خرداد ۱۴۰۳",
+			wantMonth: []string{"startRange", "endRange"},
+		},
+		{
+			name:      "fa gregory yMMMM",
+			locale:    "fa",
+			cal:       "gregory",
+			nu:        "arabext",
+			c:         date.Components{Year: "numeric", Month: "long"},
+			x:         day(2024, 1, 10),
+			y:         day(2024, 3, 15),
+			want:      "ژانویه تا مارس ۲۰۲۴",
+			wantMonth: []string{"startRange", "endRange"},
+		},
+		{
+			name:      "fa islamic-civil yMMMM",
+			locale:    "fa",
+			cal:       "islamic-civil",
+			nu:        "arabext",
+			c:         date.Components{Year: "numeric", Month: "long"},
+			x:         day(2024, 1, 10),
+			y:         day(2024, 3, 15),
+			want:      "جمادی\u200cالثانی تا رمضان ۱۴۴۵ ه‍.ق.",
+			wantMonth: []string{"startRange", "endRange"},
+		},
+	} {
+		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.nu, tc.c)
+		parts := date.NewFormatter(f, tc.nu, temporal.UTC).FormatRange(tc.x, tc.y, false)
+		if got := joinRange(parts); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+		if got := findSources(parts, "month"); !slices.Equal(got, tc.wantMonth) {
+			t.Errorf("%s month sources: got %v, want %v (parts=%+v)", tc.name, got, tc.wantMonth, parts)
+		}
+	}
+
+	// generic[kek] IMMMEd/d = "e, d MMM - E,d MMM" mixes numeric local weekday 'e' and 'E'.
+	// 2024-01-01 is Monday, 2024-01-04 is Thursday.
+	mon := day(2024, 1, 1)
+	thu := day(2024, 1, 4)
+	for _, tc := range []struct {
+		locale string
+		want   string
+	}{
+		{
+			locale: "kek-u-ca-buddhist",
+			want:   "2, 1 Xbʼeen Po - ROʼ,4 Xbʼeen Po",
+		},
+		{
+			locale: "kek-u-ca-buddhist-fw-mon",
+			want:   "1, 1 Xbʼeen Po - ROʼ,4 Xbʼeen Po",
+		},
+		{
+			locale: "kek-DE-u-ca-buddhist",
+			want:   "1, 1 Xbʼeen Po - ROʼ,4 Xbʼeen Po",
+		},
+	} {
+		f := date.NewFormat(tc.locale, "buddhist", "h23", "latn", date.Components{
+			Weekday: "short",
+			Month:   "short",
+			Day:     "numeric",
+		})
+		parts := date.NewFormatter(f, "latn", temporal.UTC).FormatRange(mon, thu, false)
+		if got := joinRange(parts); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.locale, got, tc.want)
+		}
+		if got, want := findSources(parts, "weekday"), []string{"startRange", "endRange"}; !slices.Equal(got, want) {
+			t.Errorf("%s weekday sources: got %v, want %v", tc.locale, got, want)
+		}
+	}
+}
+
+func TestNumericLocalWeekdayFirstDay(t *testing.T) {
+	// 2024-01-01 is Monday (lt.weekday = 1).
+	mon := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for _, tc := range []struct {
+		locale   string
+		skeleton string
+		want     string
+	}{
+		{
+			locale:   "en-US",
+			skeleton: "e",
+			want:     "2",
+		},
+		{
+			locale:   "en-US",
+			skeleton: "ee",
+			want:     "02",
+		},
+		{
+			locale:   "de-DE",
+			skeleton: "e",
+			want:     "1",
+		},
+		{
+			locale:   "de-DE",
+			skeleton: "ee",
+			want:     "01",
+		},
+		{
+			locale:   "en-US-u-fw-mon",
+			skeleton: "e",
+			want:     "1",
+		},
+		{
+			locale:   "ar-EG",
+			skeleton: "e",
+			want:     "3",
+		},
+		{
+			locale:   "de-DE",
+			skeleton: "c",
+			want:     "1",
+		},
+		{
+			locale:   "de-DE",
+			skeleton: "cc",
+			want:     "1",
+		},
+	} {
+		if got := date.FormatPattern(tc.locale, "gregory", "latn", tc.skeleton, temporal.UTC, mon); got != tc.want {
+			t.Errorf("FormatPattern(%q, %q): got %q, want %q", tc.locale, tc.skeleton, got, tc.want)
 		}
 	}
 }

@@ -344,20 +344,38 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 	return d.String(), nd.String(), t.String(), nt.String()
 }
 
-// splitInterval splits the interval pattern p at the first field whose letter repeats.
+// intervalField maps pattern letters that represent the same calendar field in interval
+// patterns (such as stand-alone and format variants) to a canonical letter.
+func intervalField(c byte) byte {
+	switch c {
+	case 'L':
+		return 'M'
+	case 'c', 'e':
+		return 'E'
+	case 'q':
+		return 'Q'
+	case 'Y', 'u':
+		return 'y'
+	}
+	return c
+}
+
+// splitInterval splits the interval pattern p at the first field whose semantic calendar
+// field repeats.
 func splitInterval(p pattern) intervalPattern {
 	var seen [128]bool
 	for i, it := range p {
 		if it.ch == 0 {
 			continue
 		}
-		if seen[it.ch] {
+		f := intervalField(it.ch)
+		if seen[f] {
 			return intervalPattern{
 				first:  p[:i],
 				second: p[i:],
 			}
 		}
-		seen[it.ch] = true
+		seen[f] = true
 	}
 	return intervalPattern{
 		first: p,
@@ -865,8 +883,9 @@ func withSources(parts []fieldPart, reversed bool) []RangePart {
 		if p.letter == 0 {
 			continue
 		}
+		pf := intervalField(p.letter)
 		for j := i + 1; j < len(parts); j++ {
-			if parts[j].letter != p.letter {
+			if intervalField(parts[j].letter) != pf {
 				continue
 			}
 			s1a = min(s1a, i)
