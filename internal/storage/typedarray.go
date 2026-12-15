@@ -335,9 +335,9 @@ func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 
 // StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
 // reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
-// as far as they reach, and returns how many it stored.
+// as far as they reach, and returns how many it stored. It returns 0 when src is a typed array.
 func (r *RealmPart) StoreTypedArrayNumbers(t *TypedArray, offset int, src *Object, n int) int {
-	if t.elemType.IsBigInt() || n <= 0 {
+	if t.elemType.IsBigInt() || n <= 0 || src.class == ClassTypedArray {
 		return 0
 	}
 	var stored int
@@ -385,24 +385,12 @@ func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) 
 		}
 		return max(end-i, 0), end == j
 	}
-	if src.class != ClassTypedArray {
-		elems := src.elems
-		end := min(limit, len(elems))
-		var wrote int
-		for k := i; k < end; k++ {
-			e := elems[k]
-			if e.IsHole() || !e.IsNumber() {
-				return wrote, false
-			}
-			element.StoreNumber(dst[wrote*size:], typ, e.n)
-			wrote++
-		}
-		return wrote, i+wrote == j
-	}
+	elems := src.elems
+	end := min(limit, len(elems))
 	var wrote int
-	for k := i; k < limit; k++ {
-		e, ok := Element(src, int64(k))
-		if !ok || !e.IsNumber() {
+	for k := i; k < end; k++ {
+		e := elems[k]
+		if e.IsHole() || !e.IsNumber() {
 			return wrote, false
 		}
 		element.StoreNumber(dst[wrote*size:], typ, e.n)
