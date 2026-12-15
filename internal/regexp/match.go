@@ -333,11 +333,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		}
 	} else {
 		for pos < len(s) && !t[s[pos]] {
-			if m.ascii {
-				pos++
-			} else {
-				pos = m.advance(pos, prog.unicode)
-			}
+			pos = m.advance(pos, prog.unicode)
 		}
 	}
 	if pos >= len(s) {
@@ -474,11 +470,7 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 			}
 		} else {
 			for pos < stop && !t[s[pos]] {
-				if m.ascii {
-					pos++
-				} else {
-					pos = m.advance(pos, prog.unicode)
-				}
+				pos = m.advance(pos, prog.unicode)
 			}
 		}
 		if pos >= len(s) {

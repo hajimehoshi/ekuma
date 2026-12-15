@@ -229,12 +229,14 @@ func findZoneInZip(zipPath, name string) (Zone, bool) {
 		var err error
 		f, err = os.Open(zipPath)
 		if err != nil {
-			storeZipIndex(zipPath, nil)
 			return nil, false
 		}
 		defer f.Close()
 		info, err := f.Stat()
-		if err != nil || info.IsDir() {
+		if err != nil {
+			return nil, false
+		}
+		if info.IsDir() {
 			storeZipIndex(zipPath, nil)
 			return nil, false
 		}

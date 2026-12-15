@@ -93,7 +93,7 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 		}
 		i := start + k
 		if b.Cap() == 0 {
-			b.Grow(end - start)
+			b.Grow(min(end-start, pollRunes))
 		}
 		b.WriteString(s[copied:i])
 		switch {

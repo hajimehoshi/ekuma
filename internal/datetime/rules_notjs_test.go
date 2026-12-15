@@ -434,3 +434,37 @@ func TestLocationZoneFixedFooterLongBackward(t *testing.T) {
 		t.Errorf("Transition(3500-01-01, true) = (%d, true), want (_, false)", tr)
 	}
 }
+
+func TestFindZoneInZipCreatedLater(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "late-zoneinfo.zip")
+	if _, ok := datetime.FindZoneInZip(zipPath, "Asia/Tokyo"); ok {
+		t.Fatal("FindZoneInZip succeeded for missing file")
+	}
+
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, err := w.CreateHeader(&zip.FileHeader{
+		Name:   "Asia/Tokyo",
+		Method: zip.Store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(makeFixedTZif(9 * 3600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zipPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	z, ok := datetime.FindZoneInZip(zipPath, "Asia/Tokyo")
+	if !ok {
+		t.Fatal("FindZoneInZip did not pick up newly created zip file")
+	}
+	if got := z.OffsetSeconds(0); got != 9*3600 {
+		t.Errorf("OffsetSeconds(0) = %d, want %d", got, 9*3600)
+	}
+}
