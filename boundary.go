@@ -152,6 +152,11 @@ func (vm *VM) poisonRunningForeignError(err error) {
 		}
 		if se, ok := cur.(*ScriptError); ok && se != nil {
 			vm.poisonRunningForeign(se.Value)
+		} else if as, ok := cur.(interface{ As(any) bool }); ok {
+			var se *ScriptError
+			if as.As(&se) && se != nil {
+				vm.poisonRunningForeign(se.Value)
+			}
 		}
 		switch u := cur.(type) {
 		case interface{ Unwrap() error }:

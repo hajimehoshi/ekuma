@@ -1361,6 +1361,23 @@ func TestPreRunPanicContainerForeignPoisoning(t *testing.T) {
 	})
 }
 
+type asScriptError struct {
+	se *ekuma.ScriptError
+}
+
+func (e asScriptError) Error() string {
+	return "wrapped script error"
+}
+
+func (e asScriptError) As(target any) bool {
+	dst, ok := target.(**ekuma.ScriptError)
+	if !ok {
+		return false
+	}
+	*dst = e.se
+	return true
+}
+
 func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 	t.Run("FuncMultiValueAndScriptError", func(t *testing.T) {
 		ctx := t.Context()
@@ -1401,6 +1418,45 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 			v3 := vm3.Global()
 			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				return nil, errors.Join(&ekuma.ScriptError{Value: v2}, &ekuma.ScriptError{Value: v3})
+			})
+			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("FuncJoinedAsScriptErrors", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, errors.Join(
+					&ekuma.ScriptError{
+						Value: v2,
+					},
+					asScriptError{
+						se: &ekuma.ScriptError{
+							Value: v3,
+						},
+					},
+				)
 			})
 			if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
 				t.Errorf("Set: %v", err)
@@ -1465,6 +1521,46 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 			v3 := vm3.Global()
 			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
 				return nil, errors.Join(&ekuma.ScriptError{Value: v2}, &ekuma.ScriptError{Value: v3})
+			})
+			m1, err := vm1.ParseModule(ctx, "main.mjs", `import "dep";`)
+			if err != nil {
+				t.Errorf("ParseModule: %v", err)
+				return nil, nil
+			}
+			p := recoverHostPanic(func() {
+				_, _ = m1.Evaluate(ctx)
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm3.Global().Set(ctx, "cb3", cb3); err != nil {
+			t.Fatal(err)
+		}
+
+		checkUnusable(t, func() { runScript(ctx, &vm3, "vm3.js", `cb3() + 1`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm3.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("ModuleLoaderJoinedAsScriptErrors", func(t *testing.T) {
+		ctx := t.Context()
+		var vm1, vm2, vm3 ekuma.VM
+		v2 := vm2.Global()
+
+		cb3 := vm3.FuncOf("cb3", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v3 := vm3.Global()
+			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, errors.Join(
+					&ekuma.ScriptError{
+						Value: v2,
+					},
+					asScriptError{
+						se: &ekuma.ScriptError{
+							Value: v3,
+						},
+					},
+				)
 			})
 			m1, err := vm1.ParseModule(ctx, "main.mjs", `import "dep";`)
 			if err != nil {
