@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"unsafe"
 	"weak"
@@ -301,6 +302,189 @@ func TestEvalAndFunctionCacheCallerLifetime(t *testing.T) {
 		if len(referrers) == 0 || referrers[0] != "caller.js" {
 			t.Errorf("dynamic import referrers = %v, want caller.js", referrers)
 		}
+	})
+}
+
+func TestClosureClassAndUnreadErrorSourceLifetime(t *testing.T) {
+	ctx := t.Context()
+	padPlain := strings.Repeat("// pad line\r\n", 3000)
+	padOversized := strings.Repeat("// oversized eval pad line\n", 5200) // > 128 KiB
+
+	for _, tc := range []struct {
+		name     string
+		evalMode bool
+		expr     string
+		verify   func(t *testing.T, vm *ekuma.VM, v ekuma.Value)
+	}{
+		{
+			name: "plain closure",
+			expr: `function smallFn() { const s = "😀"; return new Error("boom"); } smallFn`,
+			verify: func(t *testing.T, vm *ekuma.VM, v ekuma.Value) {
+				ts, err := v.Call(ctx, "toString")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantSrc := `function smallFn() { const s = "😀"; return new Error("boom"); }`
+				if got := ts.String(); got != wantSrc {
+					t.Errorf("Function.prototype.toString = %q, want %q", got, wantSrc)
+				}
+				errObj, err := v.Invoke(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stackVal, err := errObj.Get(ctx, "stack")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := stackVal.String(); !strings.Contains(got, "plain.js:3001:44") {
+					t.Errorf("closure stack = %q, want plain.js:3001:44", got)
+				}
+			},
+		},
+		{
+			name: "plain class with private accessor",
+			expr: `(class Box { #v = 1; get #x() { return this.#v; } set #x(n) { this.#v = n; } bump() { this.#x += 2; return this.#x; } })`,
+			verify: func(t *testing.T, vm *ekuma.VM, v ekuma.Value) {
+				ts, err := v.Call(ctx, "toString")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantSrc := `class Box { #v = 1; get #x() { return this.#v; } set #x(n) { this.#v = n; } bump() { this.#x += 2; return this.#x; } }`
+				if got := ts.String(); got != wantSrc {
+					t.Errorf("class toString = %q, want %q", got, wantSrc)
+				}
+				inst, err := v.New(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := inst.Call(ctx, "bump")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := res.Int(); got != 3 {
+					t.Errorf("class private accessor bump() = %d, want 3", got)
+				}
+			},
+		},
+		{
+			name: "plain unread error",
+			expr: `new Error("boom")`,
+			verify: func(t *testing.T, vm *ekuma.VM, v ekuma.Value) {
+				stackVal, err := v.Get(ctx, "stack")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := stackVal.String(); !strings.Contains(got, "plain.js:3001:1") {
+					t.Errorf("unread error stack = %q, want plain.js:3001:1", got)
+				}
+			},
+		},
+		{
+			name:     "oversized eval closure",
+			evalMode: true,
+			expr:     `(() => 7)`,
+			verify: func(t *testing.T, vm *ekuma.VM, v ekuma.Value) {
+				res, err := v.Invoke(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := res.Int(); got != 7 {
+					t.Errorf("eval closure result = %d, want 7", got)
+				}
+			},
+		},
+		{
+			name:     "oversized eval unread error",
+			evalMode: true,
+			expr:     `new Error("eval-boom")`,
+			verify: func(t *testing.T, vm *ekuma.VM, v ekuma.Value) {
+				stackVal, err := v.Get(ctx, "stack")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := stackVal.String(); !strings.Contains(got, "<eval>:5201:1") {
+					t.Errorf("eval unread error stack = %q, want <eval>:5201:1", got)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			var kept ekuma.Value
+			wSrc := func() weak.Pointer[byte] {
+				if !tc.evalMode {
+					src := padPlain + tc.expr
+					sc, err := vm.ParseScript(ctx, "plain.js", src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					v, err := sc.Evaluate(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					kept = v
+					return weak.Make(unsafe.StringData(src))
+				}
+				evalSrc := padOversized + tc.expr
+				if err := vm.Global().Set(ctx, "evalSrc", vm.ValueOf(evalSrc)); err != nil {
+					t.Fatal(err)
+				}
+				sc, err := vm.ParseScript(ctx, "runner.js", `(() => { const r = (0, eval)(evalSrc); delete globalThis.evalSrc; return r; })()`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v, err := sc.Evaluate(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept = v
+				return weak.Make(unsafe.StringData(evalSrc))
+			}()
+			for range 5 {
+				runtime.GC()
+			}
+			if wSrc.Value() != nil {
+				t.Errorf("%s: retained outer script source", tc.name)
+			}
+			tc.verify(t, &vm, kept)
+			runtime.KeepAlive(&vm)
+		})
+	}
+
+	t.Run("concurrent unbound script reuse", func(t *testing.T) {
+		src := padPlain + `function fail() { const s = "😀"; throw new Error("boom"); } fail`
+		unbound, err := ekuma.ParseUnboundScript(ctx, "unbound.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				var vm ekuma.VM
+				sc := vm.BindScript(unbound)
+				fn, err := sc.Evaluate(ctx)
+				if err != nil {
+					t.Errorf("Evaluate: %v", err)
+					return
+				}
+				_, err = fn.Invoke(ctx)
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Errorf("Invoke err = %T (%v), want *ScriptError", err, err)
+					return
+				}
+				stackVal, err := se.Value.Get(ctx, "stack")
+				if err != nil {
+					t.Errorf("Get(stack): %v", err)
+					return
+				}
+				if got := stackVal.String(); !strings.Contains(got, "unbound.js:3001:40") {
+					t.Errorf("stack = %q, want unbound.js:3001:40", got)
+				}
+				_ = se.Error()
+			})
+		}
+		wg.Wait()
 	})
 }
 

@@ -654,6 +654,10 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 	if n := min(frames+natives, maxStackFrames); n > 0 {
 		calls = make([]storage.StackCall, 0, n)
 	}
+	var poller poll.Poller
+	if ag.entered > 0 {
+		poller = ag
+	}
 	globalThis := e.CreationRealm().GlobalThis()
 	j := natives - 1
 	for i := frames - 1; len(calls) < maxStackFrames; i-- {
@@ -674,15 +678,18 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 		}
 		fr := &ag.frames[i]
 		c := storage.StackCall{
-			Fp:    fr.fp,
-			Name:  fr.fp.Name(),
-			Pc:    fr.pc,
-			IsNew: fr.newTarget != nil,
+			File:     fr.fp.File,
+			Name:     wtf8.Clone(fr.fp.Name()),
+			IsScript: true,
+			IsNew:    fr.newTarget != nil,
+		}
+		if fr.fp.File != "" {
+			c.Line, c.Column = fr.fp.Position(poller, max(fr.pc-1, 0))
 		}
 		if fr.fp.IsEval {
 			c.Name = "eval"
 		} else {
-			c.Recv = ag.receiverName(globalThis, c.IsNew, fr.this)
+			c.Recv = wtf8.Clone(ag.receiverName(globalThis, c.IsNew, fr.this))
 		}
 		calls = append(calls, c)
 	}

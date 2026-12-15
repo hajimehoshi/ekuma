@@ -397,6 +397,10 @@ type compiler struct {
 	// errors.
 	lines *srcpos.Table
 
+	// detachedBytes tracks the total source bytes copied into detached sub-tables and sources
+	// during this compilation so total copying stays linear in len(prog.Source).
+	detachedBytes int
+
 	// isExpression holds the named function expressions, whose names are bound inside them.
 	isExpression map[*ast.Function]bool
 
@@ -783,6 +787,82 @@ func (c *compiler) takeFn() *fn {
 	f.c = c
 	f.completion = -1
 	return f
+}
+
+// detachMinParent is the minimum backing source size before nested functions or classes detach
+// their own line-aligned source window from their parent table.
+const detachMinParent = 4096
+
+// attachSource sets b.Source (and b.Lines when b.Lines is non-nil) for the AST span, detaching
+// a line-aligned copy from parent's source table when the span is significantly smaller than the
+// parent backing source and fits within the linear copy budget. It reports whether b was detached
+// from the parent table.
+func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) bool {
+	parentTable := c.lines
+	if parent != nil && parent.f.Lines != nil {
+		parentTable = parent.f.Lines
+	}
+	start, end := span.Start(), span.End()
+	spanLen := int(end - start)
+	parentLen := parentTable.SourceLen()
+	budget := len(c.prog.Source) - c.detachedBytes
+	if parentLen >= detachMinParent && spanLen <= parentLen/2 && spanLen <= budget {
+		if b.Lines == nil {
+			b.Source = wtf8.Clone(parentTable.Slice(start, end))
+			c.detachedBytes += len(b.Source)
+			c.detachFuncStrings(b)
+			return true
+		}
+		if sub, subSrc, ok := parentTable.SubTable(c.poll, start, end, min(parentLen/2, budget)); ok {
+			c.detachedBytes += sub.SourceLen()
+			b.Lines = sub
+			b.Source = subSrc
+			return true
+		}
+	}
+	if b.Lines != nil {
+		b.Lines = parentTable
+	}
+	b.Source = parentTable.Slice(start, end)
+	return false
+}
+
+// detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
+// pin the parent program's backing source buffer.
+func (c *compiler) detachFuncStrings(b *bytecode.Func) {
+	b.Name = wtf8.Clone(b.Name)
+	var pacer poll.Pacer
+	for i := range b.Consts {
+		pacer.Step(c.poll)
+		if b.Consts[i].Kind == bytecode.ConstString {
+			b.Consts[i].Str = wtf8.Clone(b.Consts[i].Str)
+		}
+	}
+	for i := range b.Keys {
+		pacer.Step(c.poll)
+		b.Keys[i] = wtf8.Clone(b.Keys[i])
+	}
+	for i := range b.RegExps {
+		pacer.Step(c.poll)
+		b.RegExps[i].Pattern = wtf8.Clone(b.RegExps[i].Pattern)
+		b.RegExps[i].Flags = wtf8.Clone(b.RegExps[i].Flags)
+	}
+	for i := range b.Templates {
+		for j := range b.Templates[i].Cooked {
+			pacer.Step(c.poll)
+			b.Templates[i].Cooked[j] = wtf8.Clone(b.Templates[i].Cooked[j])
+		}
+		for j := range b.Templates[i].Raw {
+			pacer.Step(c.poll)
+			b.Templates[i].Raw[j] = wtf8.Clone(b.Templates[i].Raw[j])
+		}
+	}
+	for i := range b.EvalScopes {
+		for j := range b.EvalScopes[i].Vars {
+			pacer.Step(c.poll)
+			b.EvalScopes[i].Vars[j].Name = strings.Clone(b.EvalScopes[i].Vars[j].Name)
+		}
+	}
 }
 
 func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {

@@ -184,8 +184,8 @@ func GoError(v Value) error {
 
 // StackCall is a line of a stack trace.
 type StackCall struct {
-	// Fp is the function that runs, or nil for a native function.
-	Fp *FuncProto
+	// File is the source file name for a script frame, or empty.
+	File string
 
 	// Name is the name of the function.
 	Name wtf8.String
@@ -193,8 +193,12 @@ type StackCall struct {
 	// Recv is the type name of the receiver of a method call, or empty.
 	Recv wtf8.String
 
-	// Pc is past the instruction of Fp that is running.
-	Pc int
+	// Line and Column are the 1-based source line and code-point column, or zero when unknown.
+	Line   int
+	Column int
+
+	// IsScript reports whether the frame is a JavaScript function rather than a native function.
+	IsScript bool
 
 	IsNew bool
 }
@@ -278,7 +282,7 @@ func (c *StackCall) writeHeader(b *stackText) (more, parens bool) {
 	}
 	if name != "" {
 		b.add(string(name))
-		if c.Fp != nil && c.Fp.File == "" {
+		if c.IsScript && c.File == "" {
 			return false, false
 		}
 		b.add(" (")
@@ -315,9 +319,8 @@ func (c *StackCall) write(poller poll.Poller, b *stackText) {
 	if !more || b.remaining == 0 {
 		return
 	}
-	if fp := c.Fp; fp != nil && fp.File != "" {
-		line, column := fp.Position(poller, max(c.Pc-1, 0))
-		writeLocation(poller, b, fp.File, line, column, parens)
+	if c.IsScript && c.File != "" {
+		writeLocation(poller, b, c.File, c.Line, c.Column, parens)
 		return
 	}
 	writeLocation(poller, b, "", 0, 0, parens)

@@ -21,6 +21,11 @@ import (
 type Table struct {
 	src wtf8.String
 
+	// baseOffset and baseLine locate src within a larger parent source when this Table covers
+	// a line-aligned slice of that parent. Both are zero for a full-source Table.
+	baseOffset int32
+	baseLine   int32
+
 	linesMu    sync.Mutex
 	linesDone  atomic.Bool
 	lineStarts []int32
@@ -90,18 +95,77 @@ func (t *Table) locate(poller poll.Poller, offset int32) (index int, at int32) {
 	if !t.linesDone.Load() {
 		t.initLines(poller)
 	}
-	at = min(max(offset, 0), int32(len(t.src)))
+	at = min(max(offset-t.baseOffset, 0), int32(len(t.src)))
 	index = sort.Search(len(t.lineStarts), func(i int) bool {
 		return t.lineStarts[i] > at
 	}) - 1
 	return index, at
 }
 
+// SourceLen returns the byte length of the source text held by t.
+func (t *Table) SourceLen() int {
+	return len(t.src)
+}
+
+// Slice returns the substring of t's source covering the parent byte range [start, end).
+func (t *Table) Slice(start, end int32) wtf8.String {
+	s := min(max(start-t.baseOffset, 0), int32(len(t.src)))
+	e := min(max(end-t.baseOffset, s), int32(len(t.src)))
+	return t.src[s:e]
+}
+
+// SubTable returns a detached Table covering the line-aligned window of [start, end) and the
+// slice of that window corresponding to [start, end), when the window is strictly smaller than
+// t's source and at most maxLen bytes. It reports false otherwise.
+func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub *Table, slice wtf8.String, ok bool) {
+	if !t.linesDone.Load() {
+		t.initLines(poller)
+	}
+	lStart := min(max(start-t.baseOffset, 0), int32(len(t.src)))
+	lEnd := min(max(end-t.baseOffset, lStart), int32(len(t.src)))
+	i := sort.Search(len(t.lineStarts), func(k int) bool {
+		return t.lineStarts[k] > lStart
+	}) - 1
+	j := i
+	if lEnd > lStart {
+		last := lEnd - 1
+		j = sort.Search(len(t.lineStarts), func(k int) bool {
+			return t.lineStarts[k] > last
+		}) - 1
+	}
+	winStart := t.lineStarts[i]
+	winEnd := int32(len(t.src))
+	if j+1 < len(t.lineStarts) {
+		winEnd = t.lineStarts[j+1]
+	}
+	winLen := int(winEnd - winStart)
+	if winLen > maxLen || winLen >= len(t.src) {
+		return nil, "", false
+	}
+	win := wtf8.Clone(t.src[winStart:winEnd])
+	n := j - i + 1
+	subStarts := make([]int32, n)
+	var pacer poll.Pacer
+	for k := range n {
+		pacer.Step(poller)
+		subStarts[k] = t.lineStarts[i+k] - winStart
+	}
+	sub = &Table{
+		src:        win,
+		baseOffset: t.baseOffset + winStart,
+		baseLine:   t.baseLine + int32(i),
+		lineStarts: subStarts,
+		ascii:      t.ascii,
+	}
+	sub.linesDone.Store(true)
+	return sub, win[lStart-winStart : lEnd-winStart], true
+}
+
 // Position converts a byte offset into a 1-based line and a 1-based column counted in code points,
 // calling a non-nil poller periodically during long scans.
 func (t *Table) Position(poller poll.Poller, offset int32) (line, column int) {
 	i, at := t.locate(poller, offset)
-	return i + 1, t.column(poller, t.lineStarts[i], at, t.ascii)
+	return int(t.baseLine) + i + 1, t.column(poller, t.lineStarts[i], at, t.ascii)
 }
 
 // SourceLine returns the line containing offset and its 1-based line and UTF-16 column numbers,
@@ -116,7 +180,7 @@ func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.String, 
 	if !t.ascii {
 		column = utf16Len(poller, t.src[start:at]) + 1
 	}
-	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), i + 1, column
+	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), int(t.baseLine) + i + 1, column
 }
 
 // column returns the 1-based column of offset on the line starting at lineStart. ascii reports

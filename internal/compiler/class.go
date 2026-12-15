@@ -154,12 +154,13 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	ctor := f.newRegs(2)
 	var code *bytecode.Func
 	if n.Constructor != nil {
-		code = f.c.compileFunction(f, n.Constructor, name)
+		// The source text of a class constructor is the whole class.
+		code = f.c.compileFunction(f, n.Constructor, name, n)
 	} else {
 		code = f.c.defaultConstructor(name, n.Super != nil)
+		// The source text of a class constructor is the whole class.
+		f.c.attachSource(code, f, n)
 	}
-	// The source text of a class constructor is the whole class.
-	code.Source = f.c.prog.Text(n)
 	f.f.Protos = append(f.f.Protos, code)
 	f.emit(bytecode.OpClosure, ctor, int32(len(f.f.Protos)-1), 0)
 	f.captureScopes(ctor)

@@ -14,7 +14,7 @@ import (
 // closure compiles the function node and emits the creation of its closure into dst.
 // name is the value of the name property.
 func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) {
-	p := f.c.compileFunction(f, node, name)
+	p := f.c.compileFunction(f, node, name, nil)
 	f.f.Protos = append(f.f.Protos, p)
 	f.emit(bytecode.OpClosure, dst, int32(len(f.f.Protos)-1), 0)
 	f.captureScopes(dst)
@@ -224,7 +224,10 @@ func isSuperCallee(e ast.Expr) bool {
 	return ok
 }
 
-func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String) *bytecode.Func {
+func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String, sourceNode ast.Node) *bytecode.Func {
+	if sourceNode == nil {
+		sourceNode = node
+	}
 	f := c.newFn(parent, node, name)
 	b := f.f
 	b.Strict = node.Strict
@@ -237,7 +240,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	b.IsConstructor = node.ClassConstructor ||
 		!(node.Arrow || node.Generator || node.Async || node.Method || node.Getter || node.Setter || node.FieldInit || node.StaticBlock)
 	b.Length = node.Length
-	b.Source = c.prog.Text(node)
+	detached := c.attachSource(b, parent, sourceNode)
 	f.setPos(node.Start())
 
 	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, f.c.patternHasExpr) || !bodyDeclaresArguments(c, node)
@@ -639,7 +642,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			f.emit(bytecode.OpReturnUndef, 0, 0, 0)
 		}
 	}
-	return f.finish()
+	out := f.finish()
+	if detached {
+		c.detachFuncStrings(out)
+	}
+	return out
 }
 
 // paramNodes returns the parameters params as nodes.

@@ -4,8 +4,11 @@
 package srcpos_test
 
 import (
+	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
@@ -221,6 +224,65 @@ func TestPositionPoll(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubTablePositionsAndSourceLine(t *testing.T) {
+	prefix := strings.Repeat("// pad line\r\n", 400)
+	middle := "const α = '😀';\r\nfunction f() { return '😀' + x; }\u2028const β = 2;\u2029"
+	suffix := strings.Repeat("// tail line\n", 400)
+	full := wtf8.String(prefix + middle + suffix)
+	start := int32(len(prefix) + len("const α = '😀';\r\n"))
+	end := start + int32(len("function f() { return '😀' + x; }"))
+
+	parent := srcpos.NewTable(full)
+	sub, slice, ok := parent.SubTable(nil, start, end, len(full)/2)
+	if !ok {
+		t.Fatal("SubTable returned ok=false, want true")
+	}
+	if got, want := slice, full[start:end]; got != want {
+		t.Errorf("SubTable slice = %q, want %q", got, want)
+	}
+	for off := start; off <= end; off++ {
+		if off < int32(len(full)) && (full[off]&0xc0) == 0x80 {
+			continue
+		}
+		gotLine, gotCol := sub.Position(nil, off)
+		wantLine, wantCol := parent.Position(nil, off)
+		if gotLine != wantLine || gotCol != wantCol {
+			t.Errorf("Position(%d) = (%d, %d), want (%d, %d)", off, gotLine, gotCol, wantLine, wantCol)
+		}
+		gotText, gotSLine, gotSCol := sub.SourceLine(nil, off)
+		wantText, wantSLine, wantSCol := parent.SourceLine(nil, off)
+		if gotText != wantText || gotSLine != wantSLine || gotSCol != wantSCol {
+			t.Errorf("SourceLine(%d) = (%q, %d, %d), want (%q, %d, %d)", off, gotText, gotSLine, gotSCol, wantText, wantSLine, wantSCol)
+		}
+	}
+
+	// Verify maxLen rejects oversized windows.
+	if _, _, ok := parent.SubTable(nil, start, end, 4); ok {
+		t.Error("SubTable succeeded despite maxLen=4")
+	}
+
+	// Verify the detached table does not retain the parent source string.
+	var kept *srcpos.Table
+	wParent := func() weak.Pointer[byte] {
+		s := strings.Repeat("// pad\n", 1000) + "function g() { return 1; }\n" + strings.Repeat("// tail\n", 1000)
+		p := srcpos.NewTable(wtf8.String(s))
+		off := int32(strings.Index(s, "function g"))
+		subTable, _, ok := p.SubTable(nil, off, off+int32(len("function g() { return 1; }")), len(s)/2)
+		if !ok {
+			t.Fatal("SubTable returned ok=false")
+		}
+		kept = subTable
+		return weak.Make(unsafe.StringData(s))
+	}()
+	for range 5 {
+		runtime.GC()
+	}
+	if wParent.Value() != nil {
+		t.Error("detached srcpos.Table retained the parent source")
+	}
+	runtime.KeepAlive(kept)
 }
 
 func BenchmarkTableLocateASCII(b *testing.B) {
