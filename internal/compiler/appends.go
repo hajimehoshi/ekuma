@@ -841,12 +841,27 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		return m
 	}
+	unconditionalDefA := func(pc int) bool {
+		in := code[pc]
+		if in.Discard() {
+			return false
+		}
+		if in.Op.UnconditionalDefA() {
+			return true
+		}
+		if in.Op == bytecode.OpBitAndK {
+			return !(pc+2 < len(code) && code[pc+1].Op == bytecode.OpShlK &&
+				code[pc+1].A == in.A && code[pc+1].B == in.A && code[pc+1].Discard() &&
+				code[pc+2].Op == bytecode.OpAdd)
+		}
+		return false
+	}
 	writeMask := func(pc int, fl *opFlow) uint64 {
 		if fl.targets != 0 {
 			return 0
 		}
 		if fl.headA && len(fl.rest) == 0 {
-			if code[pc].Discard() || !code[pc].Op.UnconditionalDefA() {
+			if !unconditionalDefA(pc) {
 				return 0
 			}
 			return bitOf(code[pc].A)
@@ -857,7 +872,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				continue
 			}
 			if w.At == bytecode.FieldA && w.Offset == 0 && w.Len == 1 && !w.Counted &&
-				(code[pc].Discard() || !code[pc].Op.UnconditionalDefA()) {
+				!unconditionalDefA(pc) {
 				continue
 			}
 			m |= runMask(pc, fl, w)

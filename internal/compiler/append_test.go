@@ -1162,6 +1162,16 @@ func TestExclusiveReadsPreservedAcrossFusedSkip(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 3},
 			},
 		},
+		{
+			name: "OpBitAndK + OpShlK(FlagDiscard) + OpAdd reuses exclusive register",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
+				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
+				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

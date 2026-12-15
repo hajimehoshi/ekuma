@@ -493,6 +493,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 			in, x, ops := instrAt(code, pc)
 			var out uint64
+			def := clearedDef(in, nclear)
 			if in.Op == OpMulAdd || in.Op == OpMulSub {
 				// OpMulAdd and OpMulSub either write in.A and run next (unfused), or skip
 				// writing in.A and execute next directly (fused).
@@ -508,6 +509,30 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 						fused = live[skip] &^ clearedDef(nin, nclear)
 					}
 					out |= fused | (nops.readMask(nin, nx, nclear) &^ defA)
+				}
+			} else if in.Op == OpBitAndK {
+				next := NextPC(code, pc)
+				var defA uint64
+				if !in.Discard() && in.A >= 0 && int(in.A) < nclear {
+					defA = 1 << uint(in.A)
+				}
+				if next+1 < len(code) && code[next].Op == OpShlK &&
+					code[next].A == in.A && code[next].B == in.A && code[next].Discard() &&
+					code[next+1].Op == OpAdd {
+					// OpBitAndK fused with OpShlK(FlagDiscard) + OpAdd either writes in.A and
+					// runs next (unfused), or skips writing in.A and executes code[next+1] directly.
+					out |= live[next] &^ defA
+					n2, n2x, n2ops := instrAt(code, next+1)
+					var fused uint64
+					if skip := NextPC(code, next+1); skip < len(code) {
+						fused = live[skip] &^ clearedDef(n2, nclear)
+					}
+					out |= fused | (n2ops.readMask(n2, n2x, nclear) &^ defA)
+				} else {
+					if next < len(code) {
+						out |= live[next]
+					}
+					def = defA
 				}
 			} else if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
@@ -528,7 +553,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 				}
 			}
 			use := ops.readMask(in, x, nclear)
-			inLive := ((out &^ clearedDef(in, nclear)) | activeMask | use) & cand
+			inLive := ((out &^ def) | activeMask | use) & cand
 			if inLive != live[pc] {
 				live[pc] = inLive
 				changed = true
