@@ -78,3 +78,54 @@ func TestMethodCallAfterRead(t *testing.T) {
 		t.Errorf("method reads: got %d, want 1", reads)
 	}
 }
+
+// TestFieldInitNoTailCall tests that class field and auto-accessor initializers with
+// computed keys never emit tail-call opcodes.
+func TestFieldInitNoTailCall(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "instance field",
+			src:  `function f(k, g) { class C { [k] = g(); } return C; }`,
+		},
+		{
+			name: "static field",
+			src:  `function f(k, g) { class C { static [k] = g(); } return C; }`,
+		},
+		{
+			name: "instance accessor",
+			src:  `function f(k, g) { class C { accessor [k] = g(); } return C; }`,
+		},
+		{
+			name: "static accessor",
+			src:  `function f(k, g) { class C { static accessor [k] = g(); } return C; }`,
+		},
+	}
+
+	var checkProto func(t *testing.T, p *bytecode.Func)
+	checkProto = func(t *testing.T, p *bytecode.Func) {
+		for _, ins := range p.Code {
+			switch ins.Op {
+			case bytecode.OpTailCall,
+				bytecode.OpTailCallUndef,
+				bytecode.OpTailCallSpread,
+				bytecode.OpTailCallEval,
+				bytecode.OpTailCallEvalSpread,
+				bytecode.OpTailApplyFwd,
+				bytecode.OpTailCallFwd:
+				t.Errorf("unexpected tail call opcode %v in %q", ins.Op, p.Name)
+			}
+		}
+		for _, child := range p.Protos {
+			checkProto(t, child)
+		}
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkProto(t, compileF(t, tc.src))
+		})
+	}
+}

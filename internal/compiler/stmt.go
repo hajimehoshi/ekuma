@@ -1346,7 +1346,7 @@ func (f *fn) try(s *ast.TryStmt) {
 // canTailCall reports whether a call that ends a return statement or the body of an arrow
 // function at the current point is in tail position, as IsInTailPosition defines it.
 func (f *fn) canTailCall() bool {
-	if !f.f.Strict || f.f.IsGenerator || f.f.IsAsync || f.node == nil || f.node.ClassConstructor || f.catchDepth > 0 {
+	if !f.f.Strict || f.f.IsGenerator || f.f.IsAsync || f.node == nil || f.node.ClassConstructor || f.node.FieldInit || f.catchDepth > 0 {
 		return false
 	}
 	for _, c := range f.control {
