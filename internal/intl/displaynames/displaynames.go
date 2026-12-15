@@ -136,7 +136,6 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 		}
 		name = v
 	}
-	name = nameBrackets.Replace(name)
 	var qualifiers []string
 	if hasScript {
 		v, ok := n.Script(id.Script)

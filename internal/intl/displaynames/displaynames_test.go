@@ -4,7 +4,6 @@
 package displaynames_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/displaynames"
@@ -56,12 +55,68 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 	if !ok {
 		t.Fatal("Parse(en-zzzzzzzz) failed")
 	}
-	if v, ok := n.Language(badTag.Canonicalize(nil).LanguageID, false); ok {
-		t.Errorf("Language(en-zzzzzzzz) unexpectedly succeeded with %q", v)
+	if badV, ok := n.Language(badTag.Canonicalize(nil).LanguageID, false); ok {
+		t.Errorf("Language(en-zzzzzzzz) unexpectedly succeeded with %q", badV)
 	}
-	// Nested parentheses in localized language names should be bracket-escaped.
-	if strings.Contains(v, "((") {
-		t.Errorf("unexpected unescaped nested parentheses in %q", v)
+	if v != "Slovenian (Resian)" {
+		t.Errorf("Language(sl-rozaj) = %q, want %q", v, "Slovenian (Resian)")
+	}
+}
+
+func TestDisplayNamesLanguageBrackets(t *testing.T) {
+	cases := []struct {
+		locale  locale.CLDR
+		code    string
+		dialect bool
+		want    string
+	}{
+		{
+			locale:  "fr",
+			code:    "lu",
+			dialect: false,
+			want:    "luba-katanga (kiluba)",
+		},
+		{
+			locale:  "ja",
+			code:    "pt-PT",
+			dialect: true,
+			want:    "ポルトガル語 (イベリア半島)",
+		},
+		{
+			locale:  "en",
+			code:    "sl-rozaj",
+			dialect: true,
+			want:    "Slovenian (Resian)",
+		},
+		{
+			locale:  "fr",
+			code:    "lu-CD",
+			dialect: false,
+			want:    "luba-katanga (kiluba) (Congo-Kinshasa)",
+		},
+		{
+			locale:  "ja",
+			code:    "pt-PT-valencia",
+			dialect: true,
+			want:    "ポルトガル語 (イベリア半島) (バレンシア方言)",
+		},
+		{
+			locale:  "en",
+			code:    "en-MM",
+			dialect: false,
+			want:    "English (Myanmar [Burma])",
+		},
+	}
+	for _, tc := range cases {
+		n := displaynames.New(tc.locale, false)
+		tag, ok := locale.Parse(nil, tc.code)
+		if !ok {
+			t.Fatalf("Parse(%q) failed", tc.code)
+		}
+		got, ok := n.Language(tag.Canonicalize(nil).LanguageID, tc.dialect)
+		if !ok || got != tc.want {
+			t.Errorf("DisplayNames(%q).Language(%q, dialect=%v) = (%q, %v), want (%q, true)", tc.locale, tc.code, tc.dialect, got, ok, tc.want)
+		}
 	}
 }
 

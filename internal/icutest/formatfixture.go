@@ -92,13 +92,18 @@ func (f *formatFixture) check(line int, op string, fn ekuma.Value, want string, 
 	f.checkValue(line, op, got.String(), want, args...)
 }
 
+var baseParensReplacer = strings.NewReplacer("[", "(", "]", ")", "［", "（", "］", "）")
+
 func (f *formatFixture) checkValue(line int, op, actual, want string, args ...any) {
 	f.t.Helper()
 	f.executed++
 	known, listed := f.failures[op][line]
 	delete(f.failures[op], line)
-	if known == "web-spaces" {
+	switch known {
+	case "web-spaces":
 		known = strings.ReplaceAll(want, "\u202f", " ")
+	case "base-parens":
+		known = baseParensReplacer.Replace(want)
 	}
 	switch {
 	case listed && actual == want:

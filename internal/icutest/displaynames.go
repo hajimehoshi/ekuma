@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-func runDisplayNames(t *testing.T, path string) {
+func runDisplayNames(t *testing.T, path string, failures map[int]string) {
 	f := newFormatFixture(t, path)
+	f.track("Intl.DisplayNames.of", failures)
 	of := f.function(`(locale, languageDisplay, code) => new Intl.DisplayNames(locale, {type:"language", languageDisplay}).of(code)`)
 	var locale, mode string
 	fixtureLines(t, path, func(line int, row string) {

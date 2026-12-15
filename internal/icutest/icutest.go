@@ -134,7 +134,7 @@ func Run(t *testing.T) {
 			runNumberCases(t, filepath.Join(javaFormat, "NumberFormatTestCases.txt"))
 		})
 		t.Run("localeDisplayName.txt", func(t *testing.T) {
-			runDisplayNames(t, filepath.Join(localeDir, "localeDisplayName.txt"))
+			runDisplayNames(t, filepath.Join(localeDir, "localeDisplayName.txt"), fixtures["localeDisplayName.txt"])
 		})
 		t.Run("display-names", func(t *testing.T) {
 			runDisplayNameComponents(t, cldrDir)
@@ -195,6 +195,7 @@ func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
 		"Intl.getCanonicalLocales": {},
 	}
 	fixtures := map[string]map[int]string{
+		"localeDisplayName.txt":                 {},
 		"localeMatcherTest.txt":                 {},
 		"rbbitst.txt":                           {},
 		"format.txt":                            {},

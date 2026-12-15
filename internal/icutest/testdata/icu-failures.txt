@@ -121,3 +121,13 @@ localeMatcherTest.txt 1393 sr
 # lookup match, where ICU returns the default.
 localeMatcherTest.txt 1396 nl
 localeMatcherTest.txt 1910 he
+
+# Per UTS #35 Part 2 and V8/ICU4C, nested bracket replacement applies only
+# inside {1} (qualifiers) of <localePattern>, leaving parentheses in the base
+# language or dialect name ({0}) intact. ICU 79.1's CLDR localeDisplayName.txt
+# fixture replaces parentheses in {0} for these dialect rows.
+localeDisplayName.txt 390,430,431,580,618,660,698,732,774,812,926,1074,1078 base-parens
+localeDisplayName.txt 1116,1188,1302,1568,1684,1685,1758,1800,1838,1871,1872,1910 base-parens
+localeDisplayName.txt 1986,2028,2142,2442,2480,2522,2744,2745,2859,3086,3124,3164 base-parens
+localeDisplayName.txt 3202,3240,3314,3580,3581,3586,3658,3696,3848,3890,3924,4118 base-parens
+localeDisplayName.txt 4156,4188,4189,4226,4227,4264,4302,4303,4304,4456,4494,4532,4574 base-parens
