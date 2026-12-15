@@ -161,7 +161,7 @@ func (sp *Space) InitMissHolder(s *Shape) {
 
 // InternedStringCount returns the number of entries in the interned string table of sp.
 func (sp *Space) InternedStringCount() int {
-	return len(sp.strings.interned.entries)
+	return sp.strings.count()
 }
 
 // BuiltinHolders returns a copy of the objects that received a private shape during built-in

@@ -36,16 +36,20 @@ type sweptRef[V any] struct {
 	weak   weak.Pointer[V]
 }
 
+func (r sweptRef[V]) value() *V {
+	if r.strong != nil {
+		return r.strong
+	}
+	return r.weak.Value()
+}
+
 // get returns the value under key, or nil.
 func (t *sweptTable[K, V]) get(key K) *V {
 	r, ok := t.entries[key]
 	if !ok {
 		return nil
 	}
-	if r.strong != nil {
-		return r.strong
-	}
-	return r.weak.Value()
+	return r.value()
 }
 
 // put sets the value under key to v, which must not be nil. It does not sweep a table that has

@@ -170,6 +170,57 @@ func InternedIsStrongForTest(r *RealmPart, s wtf8.String) bool {
 // SyncStringTableEpochForTest sweeps r's string table once to align its epoch with the current GC epoch.
 func SyncStringTableEpochForTest(r *RealmPart) {
 	r.strings.interned.sweep(isKept)
+	r.strings.large.sweep()
+}
+
+// LargeStringTableForTest wraps largeStringTable for deterministic hash-collision tests.
+type LargeStringTableForTest struct {
+	t largeStringTable
+}
+
+func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
+	return l.t.lookupHash(h, s)
+}
+
+func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {
+	l.t.addHash(h, o)
+}
+
+func (l *LargeStringTableForTest) Sweep() {
+	l.t.sweep()
+}
+
+func (l *LargeStringTableForTest) Count() int {
+	return l.t.count
+}
+
+func (l *LargeStringTableForTest) BucketCount() int {
+	return len(l.t.entries)
+}
+
+// NewLargeInternedObjectForTest creates an interned string object with cloned text for table tests.
+func NewLargeInternedObjectForTest(r *RealmPart, s wtf8.String, kept bool) *Object {
+	flags := objInterned
+	if kept {
+		flags |= objKept
+	}
+	return newText(&textObject{
+		kind:       KindString,
+		flags:      flags,
+		shape:      r.strings.shape,
+		text:       wtf8.Clone(s),
+		objectTail: &zeroTail,
+	})
+}
+
+// LookupInternedForTest looks up s in r's interned string tables without inserting.
+func LookupInternedForTest(r *RealmPart, s wtf8.String) *Object {
+	return r.lookupInterned(s)
+}
+
+// WeakStringBackingForTest returns a weak pointer to the first byte of o's string backing array.
+func WeakStringBackingForTest(o *Object) weak.Pointer[byte] {
+	return weak.Make(unsafe.StringData(string(o.RawString())))
 }
 
 // SweptTableForTest wraps sweptTable[int, int] for testing periodic sweep scaling.

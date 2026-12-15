@@ -278,3 +278,76 @@ func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
 		t.Error("short slice of 4096-cap tail unexpectedly shared backing")
 	}
 }
+
+// TestBranchingTransitionReleasesLargeStringBacking verifies that an ephemeral large string key
+// used in a branching shape transition releases both its string object and backing bytes when
+// the parent stays live and idle, while live keys and subsequent re-interning continue to work.
+func TestBranchingTransitionReleasesLargeStringBacking(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	parent := r.NewShape(nil, r, storage.OrdinaryRoot)
+
+	anchorKey := r.Intern("anchor")
+	anchorChild := parent.With(anchorKey, storage.FlagsData)
+
+	liveText := wtf8.String("live_" + strings.Repeat("L", 4096))
+	liveKey := r.Intern(liveText)
+	liveChild := parent.With(liveKey, storage.FlagsData)
+
+	var wShape weak.Pointer[storage.Shape]
+	var wKey weak.Pointer[storage.Object]
+	var wBacking weak.Pointer[byte]
+	func() {
+		ephemText := wtf8.String("ephem_" + strings.Repeat("E", 4096))
+		ephemKey := r.Intern(ephemText)
+		ephemChild := parent.With(ephemKey, storage.FlagsData)
+		wShape = weak.Make(ephemChild)
+		wKey = weak.Make(ephemKey)
+		wBacking = storage.WeakStringBackingForTest(ephemKey)
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if wShape.Value() == nil && wKey.Value() == nil && wBacking.Value() == nil {
+			break
+		}
+	}
+	if wShape.Value() != nil {
+		t.Error("dead branching child shape was not collected")
+	}
+	if wKey.Value() != nil {
+		t.Error("dead large string key object was not collected")
+	}
+	if wBacking.Value() != nil {
+		t.Error("dead large string backing bytes were not released while idle")
+	}
+
+	// Live branching transition still finds the same shape and respects flag distinctions.
+	if got := parent.With(liveKey, storage.FlagsData); got != liveChild {
+		t.Error("live large key did not reuse its existing shape transition")
+	}
+	if got := parent.With(liveKey, storage.FlagWritable); got == liveChild {
+		t.Error("different flags unexpectedly reused the FlagsData transition")
+	}
+	if got := parent.With(anchorKey, storage.FlagsData); got != anchorChild {
+		t.Error("anchor key did not reuse its existing shape transition")
+	}
+
+	// Reusing the collected large string's text works after collection.
+	reusedText := wtf8.String("ephem_" + strings.Repeat("E", 4096))
+	if got := storage.LookupInternedForTest(r, reusedText); got != nil {
+		t.Error("lookup before re-interning returned non-nil for collected key")
+	}
+	reusedKey := r.Intern(reusedText)
+	reusedChild := parent.With(reusedKey, storage.FlagsData)
+	if got := parent.With(reusedKey, storage.FlagsData); got != reusedChild {
+		t.Error("re-interned large key did not reuse its new shape transition")
+	}
+	if got := r.Intern(wtf8.String("ephem_" + strings.Repeat("E", 4096))); got != reusedKey {
+		t.Error("re-interned large key did not preserve canonical identity")
+	}
+
+	runtime.KeepAlive(parent)
+	runtime.KeepAlive(anchorChild)
+	runtime.KeepAlive(liveChild)
+	runtime.KeepAlive(reusedChild)
+}

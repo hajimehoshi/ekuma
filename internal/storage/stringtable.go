@@ -4,6 +4,10 @@
 package storage
 
 import (
+	"hash/maphash"
+	"maps"
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -12,15 +16,183 @@ import (
 type stringTable struct {
 	shape *Shape
 
-	// interned maps a string to its property key.
+	// interned maps a string of at most largeInternedBytes bytes to its property key.
 	interned sweptTable[wtf8.String, Object]
 
-	// addedBytes tracks key bytes added since the last byte-triggered sweep.
-	addedBytes int
+	// large indexes interned strings longer than largeInternedBytes bytes by content hash.
+	large largeStringTable
 
 	// keepNew is set while the agent and its built-in objects are created. The strings interned
 	// meanwhile are kept alive with the agent.
 	keepNew bool
+}
+
+var largeStringSeed = maphash.MakeSeed()
+
+// largeStringBucket holds the entries of [largeStringTable] that share a content hash.
+type largeStringBucket struct {
+	only  sweptRef[Object]
+	extra []sweptRef[Object]
+}
+
+// largeStringTable indexes large interned strings by content hash with weak targets so that
+// collecting a string object releases its backing bytes without waiting for a sweep.
+type largeStringTable struct {
+	entries    map[uint64]largeStringBucket
+	count      int
+	sweepAt    int
+	addedBytes int
+	inserts    uint32
+	epoch      uint32
+}
+
+func (t *largeStringTable) lookup(s wtf8.String) *Object {
+	if len(t.entries) == 0 {
+		return nil
+	}
+	return t.lookupHash(maphash.String(largeStringSeed, string(s)), s)
+}
+
+func (t *largeStringTable) lookupHash(h uint64, s wtf8.String) *Object {
+	b, ok := t.entries[h]
+	if !ok {
+		return nil
+	}
+	if o := b.only.value(); o != nil && o.RawString() == s {
+		return o
+	}
+	for _, r := range b.extra {
+		if o := r.value(); o != nil && o.RawString() == s {
+			return o
+		}
+	}
+	return nil
+}
+
+func (t *largeStringTable) add(o *Object) bool {
+	return t.addHash(maphash.String(largeStringSeed, string(o.RawString())), o)
+}
+
+func (t *largeStringTable) addHash(h uint64, o *Object) bool {
+	var byteSwept bool
+	t.addedBytes += len(o.RawString())
+	if t.addedBytes >= internedBytesMinSweep {
+		t.addedBytes = 0
+		if currentGCEpoch() != t.epoch {
+			t.sweep()
+			byteSwept = true
+		}
+	} else if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
+		t.sweep()
+	} else if len(t.entries) >= largeInternedMinSweep {
+		t.inserts++
+		if int64(t.inserts) >= int64(max(256, len(t.entries)/4)) {
+			t.inserts = 0
+			if ep := currentGCEpoch(); ep != t.epoch {
+				t.sweep()
+			}
+		}
+	}
+	if t.entries == nil {
+		t.entries = map[uint64]largeStringBucket{}
+	}
+	var ref sweptRef[Object]
+	if isKept(o) {
+		ref = sweptRef[Object]{
+			strong: o,
+		}
+	} else {
+		ref = sweptRef[Object]{
+			weak: weak.Make(o),
+		}
+	}
+	b, ok := t.entries[h]
+	if !ok {
+		t.entries[h] = largeStringBucket{
+			only: ref,
+		}
+		t.count++
+		return byteSwept
+	}
+	if b.only.value() == nil {
+		b.only = ref
+		t.entries[h] = b
+		return byteSwept
+	}
+	for i, r := range b.extra {
+		if r.value() == nil {
+			b.extra[i] = ref
+			t.entries[h] = b
+			return byteSwept
+		}
+	}
+	b.extra = append(b.extra, ref)
+	t.entries[h] = b
+	t.count++
+	return byteSwept
+}
+
+func (t *largeStringTable) sweep() {
+	n := len(t.entries)
+	var liveCount int
+	for h, b := range t.entries {
+		changed := false
+		if len(b.extra) > 0 {
+			var w int
+			for i, r := range b.extra {
+				if r.value() != nil {
+					if w != i {
+						b.extra[w] = r
+						b.extra[i] = sweptRef[Object]{}
+					}
+					w++
+				} else {
+					b.extra[i] = sweptRef[Object]{}
+				}
+			}
+			if w < len(b.extra) {
+				if w == 0 {
+					b.extra = nil
+				} else {
+					b.extra = b.extra[:w]
+				}
+				changed = true
+			}
+		}
+		if b.only.value() == nil {
+			if len(b.extra) == 0 {
+				delete(t.entries, h)
+				continue
+			}
+			last := len(b.extra) - 1
+			b.only = b.extra[last]
+			b.extra[last] = sweptRef[Object]{}
+			if last == 0 {
+				b.extra = nil
+			} else {
+				b.extra = b.extra[:last]
+			}
+			changed = true
+		}
+		if changed {
+			t.entries[h] = b
+		}
+		liveCount += 1 + len(b.extra)
+	}
+	if len(t.entries) < n/2 {
+		if len(t.entries) == 0 {
+			t.entries = nil
+		} else {
+			m := make(map[uint64]largeStringBucket, len(t.entries))
+			maps.Copy(m, t.entries)
+			t.entries = m
+		}
+	}
+	n = len(t.entries)
+	t.count = liveCount
+	t.sweepAt = n + n/2
+	t.inserts = 0
+	t.epoch = currentGCEpoch()
 }
 
 // sharedStringTable holds the interned strings that every agent has. They are shared by all agents
@@ -234,6 +406,9 @@ func EmptyString() Value {
 
 // lookup returns the property key of the string s, or nil if s is not interned.
 func (t *stringTable) lookup(s wtf8.String) *Object {
+	if len(s) > largeInternedBytes {
+		return t.large.lookup(s)
+	}
 	return t.interned.get(s)
 }
 
@@ -254,24 +429,34 @@ func (t *stringTable) add(s wtf8.String) *Object {
 	if t.keepNew {
 		o.flags |= objKept
 	}
-	t.addedBytes += len(s)
-	if t.addedBytes >= internedBytesMinSweep {
-		t.addedBytes = 0
-		if currentGCEpoch() != t.interned.epoch {
+	if len(s) > largeInternedBytes {
+		if t.large.add(o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
 			t.interned.sweep(isKept)
 		}
+		return o
 	}
-	t.interned.put(s, o, internedMinSweep, len(s) > 1024, isKept)
+	t.interned.put(s, o, internedMinSweep, false, isKept)
 	return o
 }
 
+func (t *stringTable) count() int {
+	return len(t.interned.entries) + t.large.count
+}
+
 const (
-	// internedMinSweep is the minSweep with which strings are put into the table. Below it, the
-	// table is swept only when internedBytesMinSweep bytes of strings were added.
+	// largeInternedBytes is the byte length above which interned strings are indexed in
+	// [stringTable.large] by content hash.
+	largeInternedBytes = 1024
+
+	// largeInternedMinSweep is the minimum number of buckets in [largeStringTable] before
+	// count-based sweeping runs.
+	largeInternedMinSweep = 64
+
+	// internedMinSweep is the minSweep with which strings are put into the table.
 	internedMinSweep = 1 << 10
 
 	// internedBytesMinSweep is the accumulated key byte budget that triggers a sweep of dead
-	// interned strings even when the entry count is below internedMinSweep.
+	// large interned strings even when the bucket count is below largeInternedMinSweep.
 	internedBytesMinSweep = 4 << 20
 )
 

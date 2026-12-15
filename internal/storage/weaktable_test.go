@@ -208,3 +208,162 @@ func TestSweptTableScalesPeriodicCheckInterval(t *testing.T) {
 	}
 	runtime.KeepAlive(vals)
 }
+
+// TestLargeInternedKeyReleasesBackingBytesWhenIdle verifies that a large interned string
+// releases its cloned backing bytes once unreachable without further insertions, while kept
+// large strings remain reachable and lookup without insertion does not populate the table.
+func TestLargeInternedKeyReleasesBackingBytesWhenIdle(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+
+	// Kept large string stays alive across GC.
+	r.StartBuiltins()
+	keptText := wtf8.String("kept_" + strings.Repeat("K", 4096))
+	keptObj := r.Intern(keptText)
+	r.FinishBuiltins()
+	keptWeak := weak.Make(keptObj)
+	keptObj = nil
+
+	var wObj weak.Pointer[storage.Object]
+	var wBacking weak.Pointer[byte]
+	func() {
+		dyn := wtf8.String("idle_" + strings.Repeat("Z", 4096))
+		o := r.Intern(dyn)
+		wObj = weak.Make(o)
+		wBacking = storage.WeakStringBackingForTest(o)
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if wObj.Value() == nil && wBacking.Value() == nil {
+			break
+		}
+	}
+	if wObj.Value() != nil {
+		t.Error("large interned string object was not collected while idle")
+	}
+	if wBacking.Value() != nil {
+		t.Error("large interned string backing bytes were not released while idle")
+	}
+	if keptWeak.Value() == nil {
+		t.Error("kept large interned string was collected")
+	}
+	if got := storage.LookupInternedForTest(r, keptText); got != keptWeak.Value() {
+		t.Error("lookup did not return the kept large string")
+	}
+
+	probe := wtf8.String("idle_" + strings.Repeat("Z", 4096))
+	if got := storage.LookupInternedForTest(r, probe); got != nil {
+		t.Error("lookup of collected large string returned non-nil")
+	}
+	// Lookup without insertion must not add an entry.
+	missing := wtf8.String("missing_" + strings.Repeat("M", 4096))
+	if got := storage.LookupInternedForTest(r, missing); got != nil {
+		t.Error("lookup of absent large string returned non-nil")
+	}
+	reinterned := r.Intern(probe)
+	if got := r.Intern(wtf8.String("idle_" + strings.Repeat("Z", 4096))); got != reinterned {
+		t.Error("re-interned large string did not preserve canonical identity")
+	}
+	runtime.KeepAlive(reinterned)
+	runtime.KeepAlive(r)
+}
+
+// TestLargeStringTableCollisionsAndReplacement verifies full WTF-8 content checks on hash
+// collisions, replacement of dead entries in place, and bucket cleanup on sweep.
+func TestLargeStringTableCollisionsAndReplacement(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	var tbl storage.LargeStringTableForTest
+	const h = 0x123456789abcdef0
+
+	// Two distinct WTF-8 strings (including lone-surrogate bytes \xed\xa0\x80 vs \xed\xa0\x81) under one hash.
+	s1 := wtf8.String(strings.Repeat("a", 2048) + "\xed\xa0\x80")
+	s2 := wtf8.String(strings.Repeat("a", 2048) + "\xed\xa0\x81")
+	s3 := wtf8.String(strings.Repeat("a", 2048) + "\xed\xa0\x82")
+
+	o2 := storage.NewLargeInternedObjectForTest(r, s2, false)
+	var w1 weak.Pointer[storage.Object]
+	var w1Backing weak.Pointer[byte]
+	func() {
+		o1 := storage.NewLargeInternedObjectForTest(r, s1, false)
+		w1 = weak.Make(o1)
+		w1Backing = storage.WeakStringBackingForTest(o1)
+		tbl.AddHash(h, o1)
+		tbl.AddHash(h, o2)
+
+		if got := tbl.LookupHash(h, s1); got != o1 {
+			t.Error("LookupHash(s1) did not return o1 on hash collision")
+		}
+		if got := tbl.LookupHash(h, s2); got != o2 {
+			t.Error("LookupHash(s2) did not return o2 on hash collision")
+		}
+		if got := tbl.LookupHash(h, s3); got != nil {
+			t.Error("LookupHash(s3) returned non-nil for absent colliding string")
+		}
+		if got := tbl.Count(); got != 2 {
+			t.Errorf("Count() = %d, want 2", got)
+		}
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if w1.Value() == nil && w1Backing.Value() == nil {
+			break
+		}
+	}
+	if w1.Value() != nil || w1Backing.Value() != nil {
+		t.Fatal("colliding dead entry did not release object and backing bytes")
+	}
+	if got := tbl.LookupHash(h, s1); got != nil {
+		t.Error("LookupHash(s1) returned non-nil after o1 died")
+	}
+	if got := tbl.LookupHash(h, s2); got != o2 {
+		t.Error("LookupHash(s2) lost live sibling after o1 died")
+	}
+
+	// Re-inserting s1 reuses the dead slot in place without growing count.
+	o1b := storage.NewLargeInternedObjectForTest(r, s1, false)
+	tbl.AddHash(h, o1b)
+	if got := tbl.Count(); got != 2 {
+		t.Errorf("Count() after in-place replacement = %d, want 2", got)
+	}
+	if got := tbl.LookupHash(h, s1); got != o1b {
+		t.Error("LookupHash(s1) did not return replacement o1b")
+	}
+	if got := tbl.LookupHash(h, s2); got != o2 {
+		t.Error("LookupHash(s2) did not return o2 after replacement")
+	}
+
+	// Dropping o1b and sweeping promotes o2 to only and shrinks count to 1.
+	w1b := weak.Make(o1b)
+	o1b = nil
+	for range 20 {
+		runtime.GC()
+		if w1b.Value() == nil {
+			break
+		}
+	}
+	tbl.Sweep()
+	if got := tbl.Count(); got != 1 {
+		t.Errorf("Count() after sweeping o1b = %d, want 1", got)
+	}
+	if got := tbl.LookupHash(h, s2); got != o2 {
+		t.Error("LookupHash(s2) failed after sweep promoted o2")
+	}
+
+	// Dropping o2 and sweeping deletes the empty bucket.
+	w2 := weak.Make(o2)
+	o2 = nil
+	for range 20 {
+		runtime.GC()
+		if w2.Value() == nil {
+			break
+		}
+	}
+	tbl.Sweep()
+	if got := tbl.Count(); got != 0 {
+		t.Errorf("Count() after sweeping all entries = %d, want 0", got)
+	}
+	if got := tbl.BucketCount(); got != 0 {
+		t.Errorf("BucketCount() after sweeping all entries = %d, want 0", got)
+	}
+}
