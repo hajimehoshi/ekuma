@@ -256,8 +256,10 @@ func (t *stringTable) add(s wtf8.String) *Object {
 	}
 	t.addedBytes += len(s)
 	if t.addedBytes >= internedBytesMinSweep {
-		t.interned.sweep(isKept)
 		t.addedBytes = 0
+		if currentGCEpoch() != t.interned.epoch {
+			t.interned.sweep(isKept)
+		}
 	}
 	t.interned.put(s, o, internedMinSweep, len(s) > 1024, isKept)
 	return o

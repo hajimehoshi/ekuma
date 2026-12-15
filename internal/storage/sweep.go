@@ -23,8 +23,8 @@ type sweptTable[K comparable, V any] struct {
 	sweepAt int
 
 	// inserts counts the insertions into a table of at least that minimum and fewer than sweepAt
-	// entries. Every 256th of them sweeps the table if a GC cycle ended since epoch, the GC
-	// epoch at the last sweep.
+	// entries. Once inserts reaches max(256, len(entries)/4), the table is swept if a GC cycle
+	// ended since epoch, the GC epoch at the last sweep.
 	inserts uint32
 	epoch   uint32
 }
@@ -60,7 +60,8 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep f
 		t.sweep(keep)
 	} else if len(t.entries) >= minSweep {
 		t.inserts++
-		if t.inserts&255 == 0 {
+		if int64(t.inserts) >= int64(max(256, len(t.entries)/4)) {
+			t.inserts = 0
 			if ep := currentGCEpoch(); ep != t.epoch {
 				t.sweep(keep)
 			}
@@ -98,5 +99,6 @@ func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 	}
 	n = len(t.entries)
 	t.sweepAt = n + n/2
+	t.inserts = 0
 	t.epoch = currentGCEpoch()
 }

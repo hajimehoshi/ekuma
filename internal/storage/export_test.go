@@ -160,3 +160,32 @@ func (d *ErrorData) Pending() bool {
 func NewErrorObjectForTest(r *RealmPart, d *ErrorData) Value {
 	return ObjectValue(NewObjectWithState(r.shapes.object, ClassError, d))
 }
+
+// InternedIsStrongForTest reports whether s is currently held by a strong reference in r's string table.
+func InternedIsStrongForTest(r *RealmPart, s wtf8.String) bool {
+	ref, ok := r.strings.interned.entries[s]
+	return ok && ref.strong != nil
+}
+
+// SyncStringTableEpochForTest sweeps r's string table once to align its epoch with the current GC epoch.
+func SyncStringTableEpochForTest(r *RealmPart) {
+	r.strings.interned.sweep(isKept)
+}
+
+// SweptTableForTest wraps sweptTable[int, int] for testing periodic sweep scaling.
+type SweptTableForTest struct {
+	t sweptTable[int, int]
+}
+
+func (s *SweptTableForTest) Put(key int, v *int, minSweep int, storeWeak bool) {
+	s.t.put(key, v, minSweep, storeWeak, nil)
+}
+
+func (s *SweptTableForTest) Sweep() {
+	s.t.sweep(nil)
+}
+
+func (s *SweptTableForTest) IsStrong(key int) bool {
+	ref, ok := s.t.entries[key]
+	return ok && ref.strong != nil
+}

@@ -4,11 +4,15 @@
 package storage_test
 
 import (
+	"fmt"
 	"runtime"
+	"runtime/debug"
+	"strings"
 	"testing"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func newKeys(n int) []storage.Value {
@@ -133,4 +137,74 @@ func TestWeakTableShrinkKeepsValueCleanup(t *testing.T) {
 		t.Error("the values of a collected table are still reachable")
 	}
 	runtime.KeepAlive(keys)
+}
+
+// TestStringTableSkipsSameEpochByteSweep verifies that interning many megabytes of large strings
+// without a GC cycle does not repeatedly sweep the table on every byte budget threshold.
+func TestStringTableSkipsSameEpochByteSweep(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	// Align the string table epoch with the current GC epoch before disabling GC.
+	storage.SyncStringTableEpochForTest(r)
+
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+
+	probe := wtf8.String("probe_short_interned_key")
+	probeObj := r.Intern(probe)
+	if !storage.InternedIsStrongForTest(r, probe) {
+		t.Fatal("freshly interned short string should start strong")
+	}
+
+	// Intern > 2x internedBytesMinSweep (4 MiB) of large strings in the same GC epoch.
+	pad := strings.Repeat("x", 512*1024)
+	kept := make([]*storage.Object, 20)
+	for i := range kept {
+		s := wtf8.String(fmt.Sprintf("%04d%s", i, pad))
+		kept[i] = r.Intern(s)
+	}
+	if !storage.InternedIsStrongForTest(r, probe) {
+		t.Error("string table swept redundantly in the same GC epoch")
+	}
+	runtime.KeepAlive(probeObj)
+	runtime.KeepAlive(kept)
+}
+
+// TestSweptTableScalesPeriodicCheckInterval verifies that large live tables scale their periodic
+// GC-epoch sweep interval proportionally to len(entries) rather than sweeping every 256 inserts.
+func TestSweptTableScalesPeriodicCheckInterval(t *testing.T) {
+	const base = 4096
+	var tbl storage.SweptTableForTest
+	vals := make([]int, base+2000)
+	for i := range base {
+		vals[i] = i
+		tbl.Put(i, &vals[i], 1024, false)
+	}
+	// Sweep once so inserts is 0 and sweepAt is 1.5*base (6144).
+	tbl.Sweep()
+	// Insert a strong probe entry, advance GC epoch, and insert 512 entries (>= 256, < len/4).
+	probeKey := base
+	vals[probeKey] = probeKey
+	tbl.Put(probeKey, &vals[probeKey], 1024, false)
+	if !tbl.IsStrong(probeKey) {
+		t.Fatal("probe entry should start strong")
+	}
+	runtime.GC()
+	for i := 1; i <= 512; i++ {
+		k := base + i
+		vals[k] = k
+		tbl.Put(k, &vals[k], 1024, false)
+	}
+	if !tbl.IsStrong(probeKey) {
+		t.Error("large sweptTable swept prematurely after 512 inserts (< len/4)")
+	}
+	// Continuing past len/4 inserts after a GC cycle should trigger the scaled periodic sweep.
+	for i := 513; i <= 1500; i++ {
+		k := base + i
+		vals[k] = k
+		tbl.Put(k, &vals[k], 1024, false)
+	}
+	if tbl.IsStrong(probeKey) {
+		t.Error("large sweptTable did not sweep after exceeding scaled periodic interval")
+	}
+	runtime.KeepAlive(vals)
 }
