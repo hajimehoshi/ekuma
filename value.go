@@ -221,7 +221,7 @@ func (v Value) String() string {
 
 // Equal reports whether v and w are equal according to the JavaScript === operator.
 func (v Value) Equal(w Value) bool {
-	return storage.IsStrictlyEqual(v.value, w.value)
+	return storage.IsStrictlyEqualUnpolled(v.value, w.value)
 }
 
 // SetHostData associates data with the object or function v, replacing any previous host data.

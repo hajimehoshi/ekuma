@@ -19,6 +19,7 @@ IndexKey
 IntlData
 IsError
 IsStrictlyEqual
+IsStrictlyEqualUnpolled
 IteratorState
 MaxCollectionEntries
 MaxValueSliceLen

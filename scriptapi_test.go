@@ -3184,3 +3184,142 @@ func TestScriptErrorConcurrentError(t *testing.T) {
 		}
 	}
 }
+
+func TestValueEqualReversedString(t *testing.T) {
+	const makePrependedJS = `
+		function makePrepended(chunk, count) {
+			let s = "tail0123456789";
+			for (let i = 0; i < count; i++) {
+				s = chunk + s;
+			}
+			return s;
+		}
+	`
+
+	t.Run("concurrent", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup.js", makePrependedJS); err != nil {
+			t.Fatal(err)
+		}
+		medPrep, err := runScript(t.Context(), &vm, "med.js", `makePrepended("ab", 10)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		medPrep2, err := runScript(t.Context(), &vm, "med2.js", `makePrepended("ab", 10)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		largePrep, err := runScript(t.Context(), &vm, "large.js", `makePrepended("0123456789abcdef".repeat(64), 1030)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		medNormal := vm.ValueOf(strings.Repeat("ab", 10) + "tail0123456789")
+		medDiff := vm.ValueOf(strings.Repeat("ab", 10) + "tail012345678X")
+		largeStr := strings.Repeat(strings.Repeat("0123456789abcdef", 64), 1030) + "tail0123456789"
+		largeNormal := vm.ValueOf(largeStr)
+		largeDiff := vm.ValueOf(largeStr[:len(largeStr)-1] + "X")
+
+		const goroutines = 8
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for range goroutines {
+			go func() {
+				defer wg.Done()
+				if !medPrep.Equal(medNormal) || !medNormal.Equal(medPrep) {
+					t.Error("medium prepended string did not equal matching normal string")
+				}
+				if !medPrep.Equal(medPrep2) {
+					t.Error("medium prepended string did not equal matching prepended string")
+				}
+				if medPrep.Equal(medDiff) || medDiff.Equal(medPrep) {
+					t.Error("medium prepended string unexpectedly equaled different normal string")
+				}
+				if !largePrep.Equal(largeNormal) || !largeNormal.Equal(largePrep) {
+					t.Error("large prepended string did not equal matching normal string")
+				}
+				if largePrep.Equal(largeDiff) || largeDiff.Equal(largePrep) {
+					t.Error("large prepended string unexpectedly equaled different normal string")
+				}
+			}()
+		}
+		wg.Wait()
+	})
+
+	t.Run("canceled_callback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(t.Context(), &vm, "setup.js", makePrependedJS); err != nil {
+				t.Fatal(err)
+			}
+			largeStr := strings.Repeat(strings.Repeat("0123456789abcdef", 64), 1030) + "tail0123456789"
+			largeNormal := vm.ValueOf(largeStr)
+			largeDiff := vm.ValueOf(largeStr[:len(largeStr)-1] + "X")
+
+			cause := errors.New("canceled in Func")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			var panicked any
+			var eqMatch, eqDiff bool
+			var afterEqual bool
+			fn := vm.FuncOf("check", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+				defer func() {
+					panicked = recover()
+				}()
+				cancel(cause)
+				synctest.Wait()
+				eqMatch = args[0].Equal(largeNormal)
+				eqDiff = args[0].Equal(largeDiff)
+				afterEqual = true
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "check", fn); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runScript(ctx, &vm, "run.js", `check(makePrepended("0123456789abcdef".repeat(64), 1030))`)
+			if panicked != nil {
+				t.Fatalf("Value.Equal panicked inside canceled callback: %v", panicked)
+			}
+			if !afterEqual {
+				t.Error("callback did not complete past Value.Equal")
+			}
+			if !eqMatch {
+				t.Error("Value.Equal(largeNormal) = false, want true")
+			}
+			if eqDiff {
+				t.Error("Value.Equal(largeDiff) = true, want false")
+			}
+			if !errors.Is(err, cause) {
+				t.Errorf("Evaluate error = %v, want cause %v", err, cause)
+			}
+		})
+	})
+
+	t.Run("unusable_vm", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup.js", makePrependedJS); err != nil {
+			t.Fatal(err)
+		}
+		largePrep, err := runScript(t.Context(), &vm, "large.js", `makePrepended("0123456789abcdef".repeat(64), 1030)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		largeStr := strings.Repeat(strings.Repeat("0123456789abcdef", 64), 1030) + "tail0123456789"
+		largeNormal := vm.ValueOf(largeStr)
+		largeDiff := vm.ValueOf(largeStr[:len(largeStr)-1] + "X")
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := runScript(canceled, &vm, "cancel.js", `1`); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Evaluate with canceled context: got %v, want context.Canceled", err)
+		}
+
+		if !largePrep.Equal(largeNormal) {
+			t.Error("Value.Equal(largeNormal) on unusable VM = false, want true")
+		}
+		if largePrep.Equal(largeDiff) {
+			t.Error("Value.Equal(largeDiff) on unusable VM = true, want false")
+		}
+	})
+}

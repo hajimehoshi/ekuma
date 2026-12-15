@@ -37,6 +37,30 @@ func IsStrictlyEqual(a, b Value) bool {
 	return false
 }
 
+// IsStrictlyEqualUnpolled implements IsStrictlyEqual without mutating or polling strings.
+func IsStrictlyEqualUnpolled(a, b Value) bool {
+	if a.o == numberObject || b.o == numberObject {
+		return a.o == b.o && a.n == b.n
+	}
+	if a.IsShortString() || b.IsShortString() {
+		return a.IsString() && b.IsString() && len(a.o.RawString()) == len(b.o.RawString()) && math.Float64bits(a.n) == math.Float64bits(b.n)
+	}
+	if a.o == b.o {
+		return a.o != bigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
+	}
+	if a.o == nil || b.o == nil || a.o.kind != b.o.kind {
+		return false
+	}
+	switch a.o.kind {
+	case KindString:
+		return sameStringsUnpolled(a.o, b.o)
+	case KindBigInt:
+		// A BigInt that fits in an int64 never equals one that does not.
+		return a.o != bigInt64Object && b.o != bigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
+	}
+	return false
+}
+
 // SameValueZero implements SameValueZero.
 func SameValueZero(a, b Value) bool {
 	if a.o == numberObject && b.o == numberObject {

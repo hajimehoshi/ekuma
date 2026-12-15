@@ -50,6 +50,7 @@ var nilPollAllowlist = map[string]string{
 	"intl/locale.regionOfSubdivision":                "bounded subdivision identifier",
 	"intl/number.FromFloat":                          "bounded float decimal value",
 	"storage.Object.shareShape":                      "FinishBuiltins realm initialization on bounded built-in shapes",
+	"storage.ErrorData.stackStringUnpolled":          "context-free public Go API (Error.Error)",
 	"intl/number.PluralFormatter.formatWithIdentity": "bounded plural number format",
 	"intl/number.Formatter.exponentParts":            "bounded int exponent string",
 	"intl/date.NewFormatter":                         "bounded resolved CLDR locale tag",
@@ -1263,6 +1264,14 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 
 		usedStoredSinks := map[string]bool{}
 
+		isPollerIface := func(t types.Type) bool {
+			if pollerIfaceObj == nil || t == nil {
+				return false
+			}
+			named, ok := types.Unalias(t).(*types.Named)
+			return ok && named.Obj() == pollerIfaceObj
+		}
+
 		for i := range prog.pkgs {
 			p := &prog.pkgs[i]
 			if !strings.HasPrefix(p.path, modulePath) {
@@ -1286,10 +1295,34 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 					if nd == nil {
 						continue
 					}
-					var walk func(node ast.Node)
-					walk = func(node ast.Node) {
+					addPollerType := func(t types.Type) {
+						if t == nil || isPollerIface(t) {
+							return
+						}
+						if obj, _, _ := types.LookupFieldOrMethod(t, true, p.pkg, "Poll"); obj != nil {
+							if fn, ok := used(obj).(*types.Func); ok && fn != pollerPollMethod {
+								addEdge(nd, fn)
+							}
+						}
+					}
+					addPollerExpr := func(expr ast.Expr) {
+						if expr == nil {
+							return
+						}
+						tv := p.info.Types[expr]
+						if tv.IsNil() || tv.Type == nil {
+							return
+						}
+						addPollerType(tv.Type)
+					}
+					var walk func(node ast.Node, curSig *types.Signature)
+					walk = func(node ast.Node, curSig *types.Signature) {
 						ast.Inspect(node, func(n ast.Node) bool {
 							switch n := n.(type) {
+							case *ast.FuncLit:
+								sig, _ := p.info.TypeOf(n).Underlying().(*types.Signature)
+								walk(n.Body, sig)
+								return false
 							case *ast.CallExpr:
 								if id := calleeIdent(n.Fun); id != nil {
 									if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
@@ -1297,29 +1330,152 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 											usedStoredSinks[sinkName] = true
 											addEdge(nd, callee)
 											// Inspect the receiver/callee expression but skip stored callback arguments.
-											walk(n.Fun)
+											walk(n.Fun, curSig)
 											return false
 										}
 									}
 								}
-								// Passing a concrete non-nil value to a poll.Poller parameter can invoke its Poll method.
-								if pollerIfaceObj != nil && !p.info.Types[n.Fun].IsType() {
-									if sig, ok := p.info.TypeOf(n.Fun).Underlying().(*types.Signature); ok {
-										for idx := range min(sig.Params().Len(), len(n.Args)) {
-											named, ok := types.Unalias(sig.Params().At(idx).Type()).(*types.Named)
-											if !ok || named.Obj() != pollerIfaceObj {
-												continue
+								// Widening a concrete non-nil value to poll.Poller (via conversion or call argument)
+								// can invoke its Poll method.
+								if pollerIfaceObj != nil {
+									if p.info.Types[n.Fun].IsType() {
+										if isPollerIface(p.info.TypeOf(n.Fun)) && len(n.Args) == 1 {
+											addPollerExpr(n.Args[0])
+										}
+									} else if sig, ok := p.info.TypeOf(n.Fun).Underlying().(*types.Signature); ok {
+										params := sig.Params()
+										if len(n.Args) == 1 && params.Len() > 1 {
+											if tup, ok := p.info.TypeOf(n.Args[0]).(*types.Tuple); ok {
+												for idx := range min(params.Len(), tup.Len()) {
+													if isPollerIface(params.At(idx).Type()) {
+														addPollerType(tup.At(idx).Type())
+													}
+												}
 											}
-											argTV := p.info.Types[n.Args[idx]]
-											if argTV.IsNil() || argTV.Type == nil {
-												continue
-											}
-											if obj, _, _ := types.LookupFieldOrMethod(argTV.Type, true, p.pkg, "Poll"); obj != nil {
-												if fn, ok := used(obj).(*types.Func); ok && fn != pollerPollMethod {
-													addEdge(nd, fn)
+										} else {
+											for idx, arg := range n.Args {
+												var pt types.Type
+												if sig.Variadic() && idx >= params.Len()-1 {
+													if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
+														pt = sl.Elem()
+													}
+												} else if idx < params.Len() {
+													pt = params.At(idx).Type()
+												}
+												if isPollerIface(pt) {
+													addPollerExpr(arg)
 												}
 											}
 										}
+									}
+								}
+							case *ast.AssignStmt:
+								if pollerIfaceObj != nil {
+									if len(n.Lhs) == len(n.Rhs) {
+										for idx := range n.Lhs {
+											if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
+												addPollerExpr(n.Rhs[idx])
+											}
+										}
+									} else if len(n.Rhs) == 1 {
+										if tup, ok := p.info.TypeOf(n.Rhs[0]).(*types.Tuple); ok {
+											for idx := range min(len(n.Lhs), tup.Len()) {
+												if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
+													addPollerType(tup.At(idx).Type())
+												}
+											}
+										}
+									}
+								}
+							case *ast.ValueSpec:
+								if pollerIfaceObj != nil && n.Type != nil && isPollerIface(p.info.TypeOf(n.Type)) {
+									if len(n.Names) == len(n.Values) {
+										for _, val := range n.Values {
+											addPollerExpr(val)
+										}
+									} else if len(n.Values) == 1 {
+										if tup, ok := p.info.TypeOf(n.Values[0]).(*types.Tuple); ok {
+											for idx := range min(len(n.Names), tup.Len()) {
+												addPollerType(tup.At(idx).Type())
+											}
+										}
+									}
+								}
+							case *ast.ReturnStmt:
+								if pollerIfaceObj != nil && curSig != nil {
+									res := curSig.Results()
+									if len(n.Results) == res.Len() {
+										for idx, expr := range n.Results {
+											if isPollerIface(res.At(idx).Type()) {
+												addPollerExpr(expr)
+											}
+										}
+									} else if len(n.Results) == 1 && res.Len() > 1 {
+										if tup, ok := p.info.TypeOf(n.Results[0]).(*types.Tuple); ok {
+											for idx := range min(res.Len(), tup.Len()) {
+												if isPollerIface(res.At(idx).Type()) {
+													addPollerType(tup.At(idx).Type())
+												}
+											}
+										}
+									}
+								}
+							case *ast.CompositeLit:
+								if pollerIfaceObj != nil {
+									if typ := p.info.TypeOf(n); typ != nil {
+										switch ut := typ.Underlying().(type) {
+										case *types.Struct:
+											for idx, elt := range n.Elts {
+												if kv, ok := elt.(*ast.KeyValueExpr); ok {
+													if isPollerIface(p.info.TypeOf(kv.Key)) {
+														addPollerExpr(kv.Value)
+													}
+												} else if idx < ut.NumFields() && isPollerIface(ut.Field(idx).Type()) {
+													addPollerExpr(elt)
+												}
+											}
+										case *types.Slice:
+											if isPollerIface(ut.Elem()) {
+												for _, elt := range n.Elts {
+													if kv, ok := elt.(*ast.KeyValueExpr); ok {
+														addPollerExpr(kv.Value)
+													} else {
+														addPollerExpr(elt)
+													}
+												}
+											}
+										case *types.Array:
+											if isPollerIface(ut.Elem()) {
+												for _, elt := range n.Elts {
+													if kv, ok := elt.(*ast.KeyValueExpr); ok {
+														addPollerExpr(kv.Value)
+													} else {
+														addPollerExpr(elt)
+													}
+												}
+											}
+										case *types.Map:
+											keyPoller := isPollerIface(ut.Key())
+											valPoller := isPollerIface(ut.Elem())
+											if keyPoller || valPoller {
+												for _, elt := range n.Elts {
+													if kv, ok := elt.(*ast.KeyValueExpr); ok {
+														if keyPoller {
+															addPollerExpr(kv.Key)
+														}
+														if valPoller {
+															addPollerExpr(kv.Value)
+														}
+													}
+												}
+											}
+										}
+									}
+								}
+							case *ast.SendStmt:
+								if pollerIfaceObj != nil {
+									if ch, ok := p.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok && isPollerIface(ch.Elem()) {
+										addPollerExpr(n.Value)
 									}
 								}
 							case *ast.Ident:
@@ -1341,7 +1497,7 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 							return true
 						})
 					}
-					walk(fn.Body)
+					walk(fn.Body, fobj.Signature())
 				}
 			}
 		}
@@ -1464,6 +1620,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"storage.RealmPart.SkipHoles":                       "bounded by poll.Interval per call; caller polls between calls",
 	"storage.RealmPart.SkipHolesBackward":               "bounded by poll.Interval per call; caller polls between calls",
 	"storage.RealmPart.NewObjectFromPropertiesUnpolled": "context-free unpolled variant used only by host Go API (VM.ValueOf)",
+	"storage.sameStringsUnpolled":                       "context-free unpolled variant used only by host Go API (Value.Equal)",
 	"storage.ArithBigInt64":                             "int64 exponentiation by squaring, at most 63 iterations",
 	"storage.sweptTable.sweep":                          "reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth",
 	"storage.reverseBytes":                              "called from writeReversed with a 256-byte scratch buffer and from context-free Object.readReversedString",

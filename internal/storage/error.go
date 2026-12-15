@@ -100,6 +100,17 @@ func (d *ErrorData) stackString(r *RealmPart) wtf8.String {
 	return d.stack
 }
 
+func (d *ErrorData) stackStringUnpolled() wtf8.String {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pending {
+		d.stack = formatStack(nil, d.name, d.msg, d.calls, MaxStringLength)
+		d.pending = false
+		d.name, d.msg, d.calls = "", "", nil
+	}
+	return d.stack
+}
+
 // errorStack returns the stack trace that agent.RecordStack recorded for the error object v.
 // It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
 func errorStack(v Value) (wtf8.String, bool) {
@@ -110,7 +121,7 @@ func errorStack(v Value) (wtf8.String, bool) {
 	if !ok {
 		return "", false
 	}
-	return d.stackString(nil), true
+	return d.stackStringUnpolled(), true
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,

@@ -436,6 +436,25 @@ func sameStrings(a, b *Object) bool {
 	return a.String() == b.String()
 }
 
+// sameStringsUnpolled reports whether the strings a and b have the same contents without
+// mutating or polling reversed strings.
+func sameStringsUnpolled(a, b *Object) bool {
+	rawA, rawB := a.RawString(), b.RawString()
+	if len(rawA) != len(rawB) {
+		return false
+	}
+	if (a.flags^b.flags)&objReversed == 0 {
+		return rawA == rawB
+	}
+	n := len(rawA)
+	for i := range n {
+		if rawA[i] != rawB[n-1-i] {
+			return false
+		}
+	}
+	return true
+}
+
 // JoinsPair reports whether the contents of two strings form a surrogate pair where they meet,
 // so that their bytes do not simply concatenate. x and y are the [Value.RawString] of the strings,
 // and xr and yr report whether they are reversed.

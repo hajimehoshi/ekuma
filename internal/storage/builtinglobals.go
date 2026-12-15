@@ -145,7 +145,10 @@ func (r *RealmPart) PendingBuiltinGlobal(key *Object) (builtinGlobalSpec, uint8,
 	if key == nil || key.kind != KindString {
 		return builtinGlobalSpec{}, 0, false
 	}
-	return r.pendingBuiltinGlobalName(key.String())
+	if ValidateExec && key.flags&objReversed != 0 {
+		panic("storage: PendingBuiltinGlobal on reversed key")
+	}
+	return r.pendingBuiltinGlobalName(key.RawString())
 }
 
 func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (builtinGlobalSpec, uint8, bool) {
