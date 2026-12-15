@@ -72,9 +72,10 @@ type nodeBatchOutput struct {
 }
 
 type nodeVersionMeta struct {
-	Node string `json:"node"`
-	ICU  string `json:"icu"`
-	CLDR string `json:"cldr"`
+	Node                  string `json:"node"`
+	ICU                   string `json:"icu"`
+	CLDR                  string `json:"cldr"`
+	PluralRulesNoNotation bool   `json:"pluralRulesNoNotation,omitempty"`
 }
 
 // Lossless JSON-tagged value constructors revived by the shared JS runner.
@@ -1544,6 +1545,15 @@ func hasExtremeTimestamp(args []any) bool {
 	return false
 }
 
+func hasBigIntArg(args []any) bool {
+	for _, a := range args {
+		if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
+			return true
+		}
+	}
+	return false
+}
+
 func hasHugeBigInt(args []any) bool {
 	for _, a := range args {
 		if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
@@ -2390,12 +2400,28 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 	if ekumaRes.OK && !nodeRes.OK && nodeRes.ErrorName == "NodeV8FatalCrash" {
 		return "v8-fatal-crash (Node V8_Fatal)"
 	}
+	opts := caseOptionsMap(c.Options)
+	if c.API == "PluralRules" {
+		// Ekuma follows ECMA-402 PR #1026 (ToIntlMathematicalValue in PluralRules.select /
+		// selectRange), which accepts BigInt inputs; V8 still uses ToNumber and throws TypeError.
+		if (c.Method == "select" || c.Method == "selectRange") &&
+			hasBigIntArg(c.Args) &&
+			!nodeRes.OK && nodeRes.ErrorName == "TypeError" &&
+			(ekumaRes.OK || ekumaRes.ErrorName == "RangeError") {
+			return "v8-pluralrules-bigint-typeerror"
+		}
+		// Older Node/V8 (e.g. Node 24) does not support Intl.PluralRules notation/compactDisplay
+		// and ignores invalid notation values instead of throwing RangeError.
+		if meta.PluralRulesNoNotation && opts["notation"] == "bogus" &&
+			!ekumaRes.OK && ekumaRes.ErrorName == "RangeError" && nodeRes.OK {
+			return "node-pluralrules-no-notation"
+		}
+	}
 	// Only classify normal-value differences (both engines succeeded) for documented rules.
 	if !ekumaRes.OK || !nodeRes.OK {
 		return ""
 	}
 	locales := caseLocaleStrings(c.Locales)
-	opts := caseOptionsMap(c.Options)
 	nodeOlderThanCLDR49 := isNodeCLDROlderThan49(meta)
 
 	// Rule 7 (README.md): Best-fit locale matching keeps the lookup match of a request whose
@@ -2555,6 +2581,12 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 
 	case "PluralRules":
+		// Older Node/V8 (e.g. Node 24) does not support Intl.PluralRules notation/compactDisplay
+		// and formats compact/scientific/engineering as standard.
+		if meta.PluralRulesNoNotation && (c.Method == "select" || c.Method == "selectRange") &&
+			(opts["notation"] == "compact" || opts["notation"] == "scientific" || opts["notation"] == "engineering") {
+			return "node-pluralrules-no-notation"
+		}
 		// Rule 1 (internal/builtin/intl/pluralrules.go): selectRange on equal-magnitude inputs
 		// (e.g. -1 vs 1, -0 vs 0, or 21 vs 21) or subnormal inputs that both round to "0"
 		// (e.g. 0 vs 5e-324, or 5e-324 vs 1e-308) follows ECMA-402 ResolvePluralRange step 8
@@ -2609,8 +2641,26 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					opts["notation"] == "compact" && eHas && !nHas && ev == float64(0) {
 					return true
 				}
+				if meta.PluralRulesNoNotation {
+					if k == "notation" && eHas && !nHas {
+						return true
+					}
+					if opts["notation"] == "compact" {
+						switch k {
+						case "compactDisplay", "minimumSignificantDigits", "maximumSignificantDigits":
+							return eHas && !nHas
+						case "maximumFractionDigits":
+							return eHas && nHas && ev == float64(0) && nv == float64(3)
+						case "roundingPriority":
+							return eHas && nHas && ev == "morePrecision" && nv == "auto"
+						}
+					}
+				}
 				return false
 			}) {
+				if meta.PluralRulesNoNotation {
+					return "pluralrules-resolvedOptions-locale-or-node-no-notation"
+				}
 				return "pluralrules-resolvedOptions-locale-or-v8-compact-digits"
 			}
 		}
@@ -3105,6 +3155,7 @@ process.stdout.write(JSON.stringify({
 		node: process.version || "",
 		icu: (process.versions && process.versions.icu) || "",
 		cldr: (process.versions && process.versions.cldr) || "",
+		pluralRulesNoNotation: typeof new Intl.PluralRules("en").resolvedOptions().notation === "undefined",
 	},
 	results,
 }));
@@ -4314,6 +4365,100 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	}
 	if got := classifyDocumentedDiff(bidiSignRangeParts, okJSON(ekumaBidiParts), okJSON(nodeBidiPartsWrongDigit), meta49); got != "" {
 		t.Errorf("bidi sign range parts wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	errType := diffNodeResult{
+		OK:        false,
+		ErrorName: "TypeError",
+	}
+	errRange := diffNodeResult{
+		OK:        false,
+		ErrorName: "RangeError",
+	}
+	prBigInt := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "select",
+		Locales: "en-US",
+		Args:    []any{jsBigInt("1")},
+	}
+	if got := classifyDocumentedDiff(prBigInt, okJSON("one"), errType, meta48); got == "" {
+		t.Errorf("PluralRules select BigInt TypeError: expected allowlist match")
+	}
+	prNonBigInt := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "select",
+		Locales: "en-US",
+		Args:    []any{1},
+	}
+	if got := classifyDocumentedDiff(prNonBigInt, okJSON("one"), errType, meta48); got != "" {
+		t.Errorf("PluralRules select non-BigInt TypeError: expected no allowlist match, got %q", got)
+	}
+
+	metaNoNotation := nodeVersionMeta{
+		Node:                  "v24.22.3",
+		ICU:                   "78.3",
+		CLDR:                  "48.0",
+		PluralRulesNoNotation: true,
+	}
+	prBogusNotation := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "resolvedOptions",
+		Locales: "sv-SE",
+		Options: map[string]any{
+			"notation": "bogus",
+		},
+	}
+	if got := classifyDocumentedDiff(prBogusNotation, errRange, okJSON(map[string]any{"locale": "sv"}), metaNoNotation); got == "" {
+		t.Errorf("PluralRules bogus notation without notation support: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(prBogusNotation, errRange, okJSON(map[string]any{"locale": "sv"}), meta48); got != "" {
+		t.Errorf("PluralRules bogus notation with notation support: expected no allowlist match, got %q", got)
+	}
+
+	prCompactResolved := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "resolvedOptions",
+		Locales: "es-ES",
+		Options: map[string]any{
+			"notation": "compact",
+		},
+	}
+	ekumaCompact := okJSON(map[string]any{
+		"compactDisplay":           "short",
+		"locale":                   "es-ES",
+		"maximumFractionDigits":    0,
+		"maximumSignificantDigits": 2,
+		"minimumFractionDigits":    0,
+		"minimumIntegerDigits":     1,
+		"minimumSignificantDigits": 1,
+		"notation":                 "compact",
+		"roundingPriority":         "morePrecision",
+		"type":                     "cardinal",
+	})
+	nodeCompactNoNotation := okJSON(map[string]any{
+		"locale":                "es",
+		"maximumFractionDigits": 3,
+		"minimumFractionDigits": 0,
+		"minimumIntegerDigits":  1,
+		"roundingPriority":      "auto",
+		"type":                  "cardinal",
+	})
+	nodeCompactWrongType := okJSON(map[string]any{
+		"locale":                "es",
+		"maximumFractionDigits": 3,
+		"minimumFractionDigits": 0,
+		"minimumIntegerDigits":  1,
+		"roundingPriority":      "auto",
+		"type":                  "ordinal",
+	})
+	if got := classifyDocumentedDiff(prCompactResolved, ekumaCompact, nodeCompactNoNotation, metaNoNotation); got == "" {
+		t.Errorf("PluralRules compact resolvedOptions without notation support: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(prCompactResolved, ekumaCompact, nodeCompactNoNotation, meta48); got != "" {
+		t.Errorf("PluralRules compact resolvedOptions with notation support: expected no allowlist match, got %q", got)
+	}
+	if got := classifyDocumentedDiff(prCompactResolved, ekumaCompact, nodeCompactWrongType, metaNoNotation); got != "" {
+		t.Errorf("PluralRules compact resolvedOptions wrong type: expected no allowlist match, got %q", got)
 	}
 }
 

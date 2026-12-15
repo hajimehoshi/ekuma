@@ -18,6 +18,11 @@ locale.core:en-u-rg-ukzzzz	canonicalizes legacy region alias uk -> GB in -u-rg-
 # ICU switches to the Julian calendar before 1582-10-15.
 dtf:ar-neg-year-buddhist	proleptic Gregorian Buddhist calendar vs ICU Julian cutover before 1582
 
+# Ekuma defaults missing CLDR plural range pairs (e.g. French one..many) and all ordinal
+# ranges (e.g. English ordinal 0..23) to the end category per UTS #35; ICU/Node returns "other".
+pr.select:fr-compact-long	missing CLDR plural range pair defaults to end category (UTS #35) vs ICU "other"
+pr.select:en-ordinal	ordinal plural ranges default to end category (UTS #35) vs ICU "other"
+
 # Formatted Arabic percentage range text is identical; Ekuma attributes adjacent U+061C ALM
 # bidi controls to their endpoints while ICU merges them into the shared separator part.
 nf.rp:ar-percent	U+061C bidi control source attribution on range separator
