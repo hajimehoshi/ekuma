@@ -430,6 +430,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 	lastClobberMin := top + 1
 	end := int32(len(code))
 	for pc := len(code) - 1; pc >= first; pc-- {
+		pacer.Step(poller)
 		// The instructions that do not need the rest of the loop take the inner loop, which
 		// calls nothing.
 		for ; pc >= first; pc-- {

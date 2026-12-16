@@ -4,7 +4,9 @@
 package segment
 
 func ClearTrieMRU() {
-	clearTrieMRU()
+	trieMRUMu.Lock()
+	defer trieMRUMu.Unlock()
+	clear(trieMRU[:])
 }
 
 func TrieCached(name string) bool {

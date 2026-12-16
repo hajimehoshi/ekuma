@@ -311,6 +311,9 @@ func orderCanonically(poller poll.Poller, chars []normChar) {
 			countingSortBlock(run[off:end], scratch[:end-off])
 		}
 		for width := block; width < len(run); width *= 2 {
+			if poller != nil {
+				poller.Poll()
+			}
 			for a := 0; a+width < len(run); a += 2 * width {
 				if poller != nil {
 					poller.Poll()

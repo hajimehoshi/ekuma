@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutionContextBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		executionContext := prog.typ(t, "ExecutionContext")
 		host, realm, agent := prog.typ(t, "Host"), prog.typ(t, "realm"), prog.typ(t, "agent")
@@ -134,6 +135,7 @@ func TestExecutionContextBoundary(t *testing.T) {
 // TestFrameRegisterBoundary confines raw register storage to frame operations,
 // interpreter fast paths, call setup and the independent runtime checks.
 func TestFrameRegisterBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		prog.checkUses(t,
 			useRule{

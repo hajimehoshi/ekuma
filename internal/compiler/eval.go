@@ -316,7 +316,9 @@ func (f *fn) evalSite() int32 {
 	}
 	inner := true
 	for g := f; g != nil; g = g.parent {
+		f.c.step()
 		for s := g.scope; s != nil; s = s.parent {
+			f.c.step()
 			if g == f {
 				s.captured = true
 			}

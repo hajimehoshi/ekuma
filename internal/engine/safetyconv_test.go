@@ -54,6 +54,7 @@ var floatToInt64Allowlist = map[string]string{
 // TestFloatToInt64Conversions checks that raw int64(<float64>) conversions outside
 // internal/numconv are explicitly audited, preventing arm64 2**63 saturation bugs.
 func TestFloatToInt64Conversions(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -277,6 +278,7 @@ var narrowingIntAllowlist = map[string]string{
 // uint(int64|uint64) conversions across all non-test runtime packages in the module are audited
 // against 32-bit truncation and sign-wrap bugs.
 func TestNarrowingIntConversions(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -335,6 +337,7 @@ func TestNarrowingIntConversions(t *testing.T) {
 // are constructed only through their limit-validating make*Slots constructors, preventing new
 // conversion paths from bypassing range checks.
 func TestTemporalSlotConstructors(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var builtinPkg *checkedPackage
 		for i := range prog.pkgs {
@@ -469,6 +472,7 @@ var bigIntConstructorUsers = map[string]string{
 // constructors outside internal/storage are confined to an explicit allowlist, so new BigInt
 // fast paths or built-ins cannot silently bypass MaxBigIntResultBits (including sub-64-bit limits).
 func TestBigIntConstructorBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var storagePkg *types.Package
 		for _, p := range prog.engine {

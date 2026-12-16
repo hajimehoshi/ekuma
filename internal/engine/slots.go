@@ -126,6 +126,18 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 	if len(tag) > storage.MaxStringLength-9 {
 		cx.ThrowRangeError("invalid string length")
 	}
+	if len(tag) > storage.PollChunk {
+		b := wtf8.LimitedBuilder{
+			Limit: storage.MaxStringLength,
+		}
+		b.Grow(len(tag) + 9)
+		b.WriteString("[object ")
+		if !b.TryWriteString(cx, tag) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		b.WriteByte(']')
+		return cx.NewBuilderString(&b.Builder)
+	}
 	s := "[object " + tag + "]"
 	v := cx.NewString(s)
 	if len(tag) <= objectTagMaxLen && len(m) < objectTagStringsLimit {

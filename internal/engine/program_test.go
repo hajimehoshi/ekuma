@@ -802,3 +802,92 @@ func (prog *program) checkUseCounts(t *testing.T, what string, objs []types.Obje
 	}
 	return users
 }
+
+// useCountCheck describes one declaration-use count check for checkUseCountsBatch.
+type useCountCheck struct {
+	what string
+	objs []types.Object
+	want useCounts
+}
+
+// checkUseCountsBatch runs multiple use-count checks in a single AST pass across prog.
+// Packages for which skipPkg returns true are skipped.
+func (prog *program) checkUseCountsBatch(t *testing.T, checks []useCountCheck, skipPkg func(*checkedPackage) bool) {
+	t.Helper()
+	type checkState struct {
+		what   string
+		counts map[string]int
+		names  []string
+		got    map[string][]token.Position
+	}
+	states := make([]*checkState, len(checks))
+	byObj := map[types.Object][]*checkState{}
+	for i, c := range checks {
+		counts := map[string]int{}
+		for _, group := range c.want {
+			for name, n := range group {
+				prog.checkUnique(t, name)
+				if _, ok := counts[name]; ok {
+					t.Errorf("%s: two entries for %s", c.what, name)
+				}
+				counts[name] = n
+			}
+		}
+		st := &checkState{
+			what:   c.what,
+			counts: counts,
+			names:  slices.Sorted(maps.Keys(counts)),
+			got:    map[string][]token.Position{},
+		}
+		states[i] = st
+		for _, obj := range c.objs {
+			if !slices.Contains(byObj[obj], st) {
+				byObj[obj] = append(byObj[obj], st)
+			}
+		}
+	}
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if skipPkg != nil && skipPkg(p) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				ast.Inspect(decl, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					matched := byObj[used(p.info.Uses[id])]
+					if len(matched) == 0 {
+						return true
+					}
+					pos := p.fset.Position(id.Pos())
+					for _, st := range matched {
+						name := strings.TrimPrefix(prog.owner(p, decl, st.names), modulePath+"/internal/")
+						if name == "" {
+							name = "the declaration of a variable"
+						}
+						st.got[name] = append(st.got[name], pos)
+					}
+					return true
+				})
+			}
+		}
+	}
+	for _, st := range states {
+		for _, name := range slices.Sorted(maps.Keys(st.got)) {
+			if ps, n := st.got[name], st.counts[name]; len(ps) != n {
+				t.Errorf("%v: %s: got %d in %s, want %d", ps[0], st.what, len(ps), name, n)
+			}
+		}
+		for _, name := range st.names {
+			if st.got[name] == nil {
+				t.Errorf("%s: none in %s: remove it from the list", st.what, name)
+			}
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -978,7 +979,9 @@ func (sp *Space) Remove(o, key *Object) {
 		private: true,
 	}
 	slots := make([]Value, 0, o.SlotCount())
+	var pacer poll.Pacer
 	for _, k := range old.Keys() {
+		pacer.Step(&sp.Poller)
 		if k == key {
 			continue
 		}

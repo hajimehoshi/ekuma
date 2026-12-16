@@ -212,12 +212,6 @@ func pinTailoring(t *tailoring) {
 	tailoringMRU[0] = t
 }
 
-func clearTailoringMRU() {
-	tailoringMRUMu.Lock()
-	defer tailoringMRUMu.Unlock()
-	clear(tailoringMRU[:])
-}
-
 type tailoringEntry struct {
 	mu sync.RWMutex
 	wp weak.Pointer[tailoring]
@@ -760,6 +754,7 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 	var weights []uint32
 	var afterVariable bool
 	for _, e := range root.appendCEs(nil, &buf, s, &p) {
+		p.Steps(nil, pollWeight)
 		if e.primary() != 0 {
 			afterVariable = e.variable()
 		}

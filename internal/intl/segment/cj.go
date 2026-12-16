@@ -17,6 +17,7 @@ func normalizeCJ(poller poll.Poller, rs []rune, p *poll.Pacer) ([]rune, []int32)
 	var normalized []rune
 	var source []int32
 	for i := 0; i < len(rs); {
+		p.Steps(poller, pollWeight)
 		j := i + 1
 		for j < len(rs) && !unorm.BoundaryBefore(unorm.NFKC, rs[j]) {
 			p.Steps(poller, pollWeight)

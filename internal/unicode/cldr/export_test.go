@@ -25,7 +25,9 @@ func BrokenMap() Map {
 }
 
 func ClearBlockMRU() {
-	clearBlockMRU()
+	blockMu.Lock()
+	defer blockMu.Unlock()
+	clear(blockMRU[:])
 }
 
 func BlockCached(m Map, key string) bool {

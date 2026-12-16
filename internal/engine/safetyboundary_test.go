@@ -75,7 +75,7 @@ func pollPacerMethods(t *testing.T, prog *program) []*types.Func {
 }
 
 func isLoopPollingTargetPkg(path string) bool {
-	if path == modulePath {
+	if path == modulePath || path == modulePath+"/intl" {
 		return true
 	}
 	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
@@ -84,8 +84,9 @@ func isLoopPollingTargetPkg(path string) bool {
 	}
 	switch rel {
 	case "storage", "collection", "quiet", "engine", "builtin", "builtin/intl",
+		"bytecode", "wtf8", "xstrings", "waiterlist",
 		"json", "regexp", "unorm", "numconv", "modulegraph",
-		"parser", "compiler", "srcpos", "localetag", "temporal", "datetime", "intl":
+		"parser", "compiler", "srcpos", "localetag", "temporal", "datetime":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
@@ -95,6 +96,7 @@ func isLoopPollingTargetPkg(path string) bool {
 // the frame methods that clear plainReturn, so fast returns never leave stale state on reused
 // frame slots.
 func TestFrameInvariantBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		scopesField := prog.field(t, "frame", "scopes")
 		genField := prog.field(t, "frame", "gen")
@@ -150,6 +152,7 @@ func TestFrameInvariantBoundary(t *testing.T) {
 // hasDetachedGlobal checks inside internal/engine stay confined to the unified jobEnvelope
 // entry points and explicitly allowlisted boundaries.
 func TestHostContextBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		hostFields := map[types.Object]string{
 			prog.field(t, "hostContext", "continuationData"): "hostContext.continuationData",
@@ -268,6 +271,7 @@ var pinnedGlobalSlotsUsers = map[string]string{
 
 // TestObjectExoticGuardBoundary restricts HasGlobalSlots to pending-global resolution.
 func TestObjectExoticGuardBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		globalSlots := prog.function(t, "Object.HasGlobalSlots")
 		usedAllow := map[string]bool{}
@@ -310,6 +314,7 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 // (which only updates holder and next on CacheOwn) and FuncProto.CorruptCaches, and that
 // every *CacheEntry / *GlobalCache dereference write assigns a complete composite literal.
 func TestCompleteCacheMutations(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		cacheEntryType := prog.typ(t, "CacheEntry")
 		globalCacheType := prog.typ(t, "GlobalCache")
@@ -397,6 +402,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 // internal/bytecode never mutates bytecode.Instr.Op directly, requiring whole-struct
 // replacement so Flags, FuseNext, and FuseCompound cannot be left stale.
 func TestBytecodeInstrRewriteBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var instrOpField *types.Var
 		for _, p := range prog.pkgs {
@@ -460,6 +466,7 @@ func TestBytecodeInstrRewriteBoundary(t *testing.T) {
 // transition helpers, with tight per-flag allowlists for objIsProto, objNotExtensible,
 // and pinnedGlobalSlots.
 func TestObjectFlagShapeBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		flagsField := prog.field(t, "Object", "flags")
 		pinnedField := prog.field(t, "Object", "pinned")
@@ -642,6 +649,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 }
 
 func TestHostCallbackTrampolineBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		var ekumaPkg *checkedPackage
@@ -846,6 +854,7 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 // are only written by their owning helpers and are always constructed in the owning module's own
 // realm (ref.realm.context), never an arbitrary caller ExecutionContext.
 func TestModuleRealmOwnershipBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		executionContext := prog.typ(t, "ExecutionContext")
 		realmContextField := prog.field(t, "realm", "context")
@@ -1045,6 +1054,7 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 // TestCompilerImportBoundary enforces that internal/compiler does not depend (directly or
 // transitively) on internal/storage or internal/engine.
 func TestCompilerImportBoundary(t *testing.T) {
+	t.Parallel()
 	const compilerPath = modulePath + "/internal/compiler"
 	forbidden := map[string]bool{
 		storagePath: true,
@@ -1085,6 +1095,7 @@ func TestCompilerImportBoundary(t *testing.T) {
 // gate, and that every host callback returning values that can carry a foreign VM routes
 // through a callback-return gate.
 func TestHostEntryPoisonBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var ekumaPkg *checkedPackage
 		for i := range prog.pkgs {
@@ -1486,6 +1497,62 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 		}
 		if gatedCallHostSites < 3 {
 			t.Errorf("verified %d gated callHost return sites, want at least 3", gatedCallHostSites)
+		}
+	})
+}
+
+// TestUnsafeBoundary restricts import "unsafe" outside internal/storage and internal/poll
+// to the audited set of files.
+func TestUnsafeBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		allowedFiles := map[string]string{
+			"vm.go":                    "tracks host Value slice element addresses for cycle detection",
+			"internal/engine/frame.go": "compile-time frame struct size assertion",
+		}
+		if prog.goos == "windows" {
+			allowedFiles["internal/intl/locale/system_windows.go"] = "Windows GetUserDefaultLocaleName UTF-16 buffer pointer"
+		}
+		repoRoot, err := filepath.Abs("../..")
+		if err != nil {
+			t.Fatal(err)
+		}
+		usedAllow := map[string]bool{}
+		for _, p := range prog.pkgs {
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			if p.path == storagePath || p.path == modulePath+"/internal/poll" {
+				continue
+			}
+			for _, file := range p.files {
+				hasUnsafe := false
+				for _, imp := range file.Imports {
+					if imp.Path != nil && imp.Path.Value == `"unsafe"` {
+						hasUnsafe = true
+						break
+					}
+				}
+				if !hasUnsafe {
+					continue
+				}
+				filename := p.fset.Position(file.Pos()).Filename
+				rel, err := filepath.Rel(repoRoot, filename)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rel = filepath.ToSlash(rel)
+				if allowedFiles[rel] != "" {
+					usedAllow[rel] = true
+				} else {
+					t.Errorf("%s imports \"unsafe\" outside internal/storage, internal/poll, and audited files", rel)
+				}
+			}
+		}
+		for _, rel := range slices.Sorted(maps.Keys(allowedFiles)) {
+			if !usedAllow[rel] {
+				t.Errorf("%s no longer imports \"unsafe\"; remove it from TestUnsafeBoundary allowlist", rel)
+			}
 		}
 	})
 }

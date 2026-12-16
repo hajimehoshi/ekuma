@@ -21,6 +21,7 @@ IsError
 IsStrictlyEqual
 IsStrictlyEqualUnpolled
 IteratorState
+ListLimit
 MaxCollectionEntries
 MaxValueSliceLen
 NamedKey

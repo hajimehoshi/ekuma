@@ -52,6 +52,7 @@ func rawWTF8BuilderType(t types.Type, rawBuf, rawBld types.Object) (string, bool
 // internal/json do not instantiate raw wtf8.Buffer or wtf8.Builder outside an explicit
 // allowlist, ensuring bounded JS string construction uses LimitedBuffer or LimitedBuilder.
 func TestLimitedWTF8Builders(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var rawBuf, rawBld types.Object
 		for _, p := range prog.pkgs {
@@ -396,6 +397,95 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/segment.Boundaries":      "clones small stack buffer (len < 32)",
 	"intl/segment.isTrieHot":       "scans fixed-size MRU hot prefix (trieMRUHot = 4)",
 	"intl/segment.propertiesTable": "runs once via sync.Once to inflate fixed embedded properties table",
+
+	// internal/storage
+	"storage.Shape.With":             "reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize",
+	"storage.hashLargeString":        "unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller",
+	"storage.largeStringTable.sweep": "reachable from context-free VM.ValueOf; compacts shrunk weak string table",
+	"storage.sweptTable.sweep":       "reachable from context-free VM.ValueOf; compacts shrunk weak table",
+	"storage.shrunk":                 "compacts shrunk WeakMap/WeakSet table after entries drop below 1/4 capacity",
+
+	// internal/engine (map shrinkage under mutex or GC cleanup)
+	"engine.asyncWaiters.shrinkIndefiniteBlocks": "compacts shrunk Atomics waiter map under mutex lock",
+	"engine.asyncWaiters.shrinkAll":              "compacts shrunk Atomics waiter map under mutex lock",
+	"engine.finalizationQueue.collectRegistry":   "runs in Go runtime.AddCleanup goroutine; cannot poll",
+	"engine.FinalizationRegistry.shrinkCells":    "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
+	"engine.FinalizationRegistry.shrinkTokens":   "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
+
+	// internal/waiterlist
+	"waiterlist.Lists.compact": "compacts shrunk waiter map under Atomics mutex lock",
+
+	// internal/wtf8
+	"wtf8.loneSurrogateIndex":              "scans a single chunk bounded by pollChunk",
+	"wtf8.Clone":                           "clones chunks bounded by pollChunk inside polled loop",
+	"wtf8.CloneUnpolled":                   "explicit unpolled clone for context-free host APIs and bounded strings",
+	"wtf8.IndexByte":                       "scans chunks bounded by pollChunk inside polled loop",
+	"wtf8.ToLowerASCII":                    "pre-allocates builder for input already bounded by caller",
+	"wtf8.ToValidUTF8":                     "pre-allocates builder for chunked polled conversion",
+	"wtf8.ToClonedValidUTF8":               "pre-allocates builder for chunked polled conversion",
+	"wtf8.fromValidUTF8":                   "converts bounded or context-free Go string to WTF-8",
+	"wtf8.FromValidUTF8":                   "converts bounded or context-free Go string to WTF-8",
+	"wtf8.Builder.grow":                    "internal builder growth; LimitedBuilder caps growth to Limit",
+	"wtf8.Builder.OwnString":               "clones small builder string (<= 4096 bytes) to detach backing buffer",
+	"wtf8.LimitedBuilder.TryWriteRepeated": "builds repeated chunk bounded by pollChunk",
+
+	// internal/xstrings
+	"xstrings.mapCase":       "pre-allocates builder capped by MaxStringLength inside polled loop",
+	"xstrings.Index":         "searches chunks bounded by pollChunk inside polled loop",
+	"xstrings.LastIndex":     "searches chunks bounded by pollChunk inside polled loop",
+	"xstrings.indexByte":     "searches chunks bounded by pollChunk inside polled loop",
+	"xstrings.lastIndexByte": "searches chunks bounded by pollChunk inside polled loop",
+
+	// internal/srcpos
+	"srcpos.Table.SourceLine": "trims CR/LF from diagnostic source line",
+	"srcpos.hasByte":          "scans chunks bounded by pollChunk inside polled loop",
+	"srcpos.lineStarts":       "scans chunks bounded by pollChunk inside polled loop",
+	"srcpos.hasLineSeparator": "scans chunks bounded by pollChunk inside polled loop",
+
+	// internal/bytecode
+	"bytecode.validator.handlers": "ekumavalidate-only bytecode verifier",
+
+	// internal/regexp
+	"regexp.charSet.normalize":              "sorts Unicode range slices bounded by Unicode code point ranges",
+	"regexp.buildFolds":                     "runs once via sync.Once to build static Unicode case-fold table",
+	"regexp.foldClosure":                    "clones small Unicode case-fold equivalence class (<= 4 runes)",
+	"regexp.Matcher.skip":                   "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.indexByte2":                     "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.indexFoldASCII":                 "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.Matcher.skipLong":               "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.index":                          "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.starASCIIScan":                  "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.Matcher.runASCII":               "scans chunks bounded by pollChunk inside polled matcher loop",
+	"regexp.parser.parseAlternative":        "grows alternative slice proportionally to parsed pattern tokens",
+	"regexp.parser.parseClassSetExpression": "clones character class set/strings after calling p.step",
+	"regexp.parser.stringsNode":             "sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table",
+	"regexp.putCachedProperty":              "clones short Unicode property name key for bounded cache",
+	"regexp.putCachedRawStringProperty":     "clones short Unicode property name key for bounded cache",
+	"regexp.putCachedStringPropertyData":    "clones short Unicode property name key for bounded cache",
+	"regexp.lookupStringPropertyData":       "sorts and deduplicates static Unicode property-of-strings table",
+	"regexp.ParseFlags":                     "checks fixed 8-byte flag string",
+	"regexp.Regexp.WholeLiteral":            "checks UTF-8 validity of compiled regexp literal",
+
+	// internal/compiler
+	"compiler.fn.appends":         "checks small slice of candidate registers in single basic block",
+	"compiler.fn.canAccumulate":   "checks small slice of candidate registers in single basic block",
+	"compiler.newCompiler":        "clones filename string for stack traces",
+	"compiler.sameConst":          "compares constant pool payloads",
+	"compiler.scope.sortedBinds":  "clones local scope binding slice for deterministic eval-scope emission",
+	"compiler.declaredFunctions":  "reverses hoisted function list once per scope",
+	"compiler.moduleRequests.add": "sorts and compares module import attributes per import declaration",
+	"compiler.fn.findTarget":      "checks label slice on enclosing statement stack",
+	"compiler.fn.isTail":          "checks small tail-position expression list",
+
+	// internal/parser
+	"parser.alloc":                       "grows AST arena slab bounded by parsed source size",
+	"parser.listStack.alloc":             "grows AST arena slab bounded by parsed source size",
+	"parser.parser.scanBlockComment":     "scans chunks bounded by pollBytes inside polled loop",
+	"parser.parser.stripUnderscores":     "bounded by pollBytes or chunks large numeric literals with polling",
+	"parser.parser.normalizeTemplateRaw": "pre-allocates builder bounded by template literal length inside polled loop",
+	"parser.ParseFunction":               "pre-allocates builder bounded by parsed function source length",
+	"parser.validateWTF8":                "validates chunks bounded by pollBytes inside polled loop",
+	"parser.parser.hasEvalPrivateName":   "checks private names in enclosing class stack",
 }
 
 var boundedBulkStdlibAllowlistNotJS = map[string]string{
@@ -407,7 +497,7 @@ var boundedBulkStdlibAllowlistJS = map[string]string{
 }
 
 func isBulkStdlibTargetPkg(path string) bool {
-	if path == modulePath {
+	if path == modulePath || path == modulePath+"/intl" {
 		return true
 	}
 	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
@@ -415,7 +505,10 @@ func isBulkStdlibTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "datetime", "intl", "modulegraph":
+	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl",
+		"bytecode", "wtf8", "xstrings", "waiterlist", "srcpos",
+		"parser", "compiler", "regexp",
+		"json", "temporal", "datetime", "modulegraph":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
@@ -424,6 +517,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 // TestBoundedBulkStdlibCalls checks that JS-input-facing runtime packages do not call unbounded
 // O(N) stdlib functions or pre-allocating Grow methods directly without an audited bound.
 func TestBoundedBulkStdlibCalls(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		flaggedFuncs := map[string]map[string]bool{
@@ -444,6 +538,12 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			"slices": {
 				"Clone": true, "Grow": true, "Reverse": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
 				"Equal": true, "Compare": true, "Contains": true,
+			},
+			"maps": {
+				"Copy": true, "Clone": true,
+			},
+			"hash/maphash": {
+				"String": true, "Bytes": true,
 			},
 		}
 		flaggedMethods := map[string]map[string]bool{
@@ -572,47 +672,48 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"parser.parser.scanEscape":            "canonical WTF-8 source slice at code-point boundary",
 
 	// internal/compiler
-	"compiler.compiler.compileEval":       "validated JS identifier UTF-8",
-	"compiler.compiler.compileFunction":   "validated JS identifier UTF-8",
-	"compiler.compiler.compileModule":     "validated JS identifier UTF-8",
-	"compiler.compiler.compileScript":     "validated JS identifier UTF-8",
-	"compiler.compiler.detachFuncStrings": "validated JS identifier UTF-8",
-	"compiler.fn.assign":                  "validated JS identifier UTF-8",
-	"compiler.fn.assignmentScope":         "validated JS identifier UTF-8",
-	"compiler.fn.callReference":           "validated JS identifier UTF-8",
-	"compiler.fn.callSingle":              "validated JS identifier UTF-8",
-	"compiler.fn.checkGlobalVars":         "validated JS identifier UTF-8",
-	"compiler.fn.checkTDZ":                "validated JS identifier UTF-8",
-	"compiler.fn.class":                   "validated JS identifier / private name UTF-8",
-	"compiler.fn.declareAnnexBGlobal":     "validated JS identifier UTF-8",
-	"compiler.fn.declareLexical":          "validated JS identifier UTF-8",
-	"compiler.fn.decoratedMembers":        "validated JS private name UTF-8",
-	"compiler.fn.delete":                  "validated JS identifier UTF-8",
-	"compiler.fn.destructure":             "validated JS identifier UTF-8",
-	"compiler.fn.exprInto":                "validated JS identifier UTF-8",
-	"compiler.fn.fieldInit":               "validated JS private name UTF-8",
-	"compiler.fn.hoistLoopUpvals":         "validated JS identifier UTF-8",
-	"compiler.fn.loadStatic":              "validated JS identifier UTF-8",
-	"compiler.fn.loadVarFrom":             "validated JS identifier UTF-8",
-	"compiler.fn.loadTarget":              "validated JS identifier UTF-8",
-	"compiler.fn.memberSingle":            "validated JS identifier UTF-8",
-	"compiler.fn.memberStep":              "validated JS identifier UTF-8",
-	"compiler.fn.method":                  "validated JS private name UTF-8",
-	"compiler.fn.methodProperty":          "validated JS identifier UTF-8",
-	"compiler.fn.methodReference":         "validated JS identifier UTF-8",
-	"compiler.fn.propertyKey":             "validated JS identifier UTF-8",
-	"compiler.fn.resolveName":             "validated JS identifier UTF-8",
-	"compiler.fn.setAnnexBGlobal":         "validated JS identifier UTF-8",
-	"compiler.fn.stmt":                    "validated JS identifier UTF-8",
-	"compiler.fn.storeElement":            "validated JS identifier UTF-8",
-	"compiler.fn.storeEvalVar":            "validated JS identifier UTF-8",
-	"compiler.fn.storeStatic":             "validated JS identifier UTF-8",
-	"compiler.fn.storeTarget":             "validated JS identifier UTF-8",
-	"compiler.fn.storeVarTo":              "validated JS identifier UTF-8",
-	"compiler.fn.targetBefore":            "validated JS identifier UTF-8",
-	"compiler.fn.update":                  "validated JS identifier UTF-8",
-	"compiler.fn.varDecl":                 "validated JS identifier UTF-8",
-	"compiler.keyName":                    "validated JS identifier UTF-8",
+	"compiler.compiler.compileEval":         "validated JS identifier UTF-8",
+	"compiler.compiler.compileFunction":     "validated JS identifier UTF-8",
+	"compiler.compiler.compileModule":       "validated JS identifier UTF-8",
+	"compiler.compiler.compileScript":       "validated JS identifier UTF-8",
+	"compiler.compiler.detachFuncStrings":   "validated JS identifier UTF-8",
+	"compiler.compiler.detachModuleStrings": "validated JS identifier UTF-8",
+	"compiler.fn.assign":                    "validated JS identifier UTF-8",
+	"compiler.fn.assignmentScope":           "validated JS identifier UTF-8",
+	"compiler.fn.callReference":             "validated JS identifier UTF-8",
+	"compiler.fn.callSingle":                "validated JS identifier UTF-8",
+	"compiler.fn.checkGlobalVars":           "validated JS identifier UTF-8",
+	"compiler.fn.checkTDZ":                  "validated JS identifier UTF-8",
+	"compiler.fn.class":                     "validated JS identifier / private name UTF-8",
+	"compiler.fn.declareAnnexBGlobal":       "validated JS identifier UTF-8",
+	"compiler.fn.declareLexical":            "validated JS identifier UTF-8",
+	"compiler.fn.decoratedMembers":          "validated JS private name UTF-8",
+	"compiler.fn.delete":                    "validated JS identifier UTF-8",
+	"compiler.fn.destructure":               "validated JS identifier UTF-8",
+	"compiler.fn.exprInto":                  "validated JS identifier UTF-8",
+	"compiler.fn.fieldInit":                 "validated JS private name UTF-8",
+	"compiler.fn.hoistLoopUpvals":           "validated JS identifier UTF-8",
+	"compiler.fn.loadStatic":                "validated JS identifier UTF-8",
+	"compiler.fn.loadVarFrom":               "validated JS identifier UTF-8",
+	"compiler.fn.loadTarget":                "validated JS identifier UTF-8",
+	"compiler.fn.memberSingle":              "validated JS identifier UTF-8",
+	"compiler.fn.memberStep":                "validated JS identifier UTF-8",
+	"compiler.fn.method":                    "validated JS private name UTF-8",
+	"compiler.fn.methodProperty":            "validated JS identifier UTF-8",
+	"compiler.fn.methodReference":           "validated JS identifier UTF-8",
+	"compiler.fn.propertyKey":               "validated JS identifier UTF-8",
+	"compiler.fn.resolveName":               "validated JS identifier UTF-8",
+	"compiler.fn.setAnnexBGlobal":           "validated JS identifier UTF-8",
+	"compiler.fn.stmt":                      "validated JS identifier UTF-8",
+	"compiler.fn.storeElement":              "validated JS identifier UTF-8",
+	"compiler.fn.storeEvalVar":              "validated JS identifier UTF-8",
+	"compiler.fn.storeStatic":               "validated JS identifier UTF-8",
+	"compiler.fn.storeTarget":               "validated JS identifier UTF-8",
+	"compiler.fn.storeVarTo":                "validated JS identifier UTF-8",
+	"compiler.fn.targetBefore":              "validated JS identifier UTF-8",
+	"compiler.fn.update":                    "validated JS identifier UTF-8",
+	"compiler.fn.varDecl":                   "validated JS identifier UTF-8",
+	"compiler.keyName":                      "validated JS identifier UTF-8",
 
 	// internal/regexp
 	"regexp.compiler.analyze":           "single code point from wtf8.AppendRune",
@@ -758,6 +859,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 // internal/wtf8 either use safe wtf8 constructors or are explicitly allowlisted with an
 // invariant justification. Compile-time constant strings that are valid UTF-8 are always allowed.
 func TestWTF8StringConversions(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var wtf8StringObj types.Object
 		for _, p := range prog.pkgs {
@@ -849,6 +951,7 @@ var unboundedFormatterAllowlist = map[string]string{
 // calls *Limited formatter/normalizer variants rather than their unbounded twins unless
 // explicitly allowlisted with a documented input bound.
 func TestLimitedFormattersAndNormalizers(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		pkgByPath := map[string]*checkedPackage{}
 		for i := range prog.pkgs {
@@ -904,11 +1007,7 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 				case *ast.Ident:
 					obj = p.info.Uses[fun]
 				case *ast.SelectorExpr:
-					if sel := p.info.Selections[fun]; sel != nil {
-						obj = sel.Obj()
-					} else {
-						obj = p.info.Uses[fun.Sel]
-					}
+					obj = p.info.Uses[fun.Sel]
 				}
 				what := unboundedTargets[used(obj)]
 				if what == "" {
@@ -1007,11 +1106,7 @@ func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types
 	case *ast.Ident:
 		obj = p.info.Uses[fun]
 	case *ast.SelectorExpr:
-		if sel := p.info.Selections[fun]; sel != nil {
-			obj = sel.Obj()
-		} else {
-			obj = p.info.Uses[fun.Sel]
-		}
+		obj = p.info.Uses[fun.Sel]
 	}
 	fn, ok := used(obj).(*types.Func)
 	if !ok || fn.Name() != "String" {
@@ -1047,6 +1142,7 @@ func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types
 // NewString / NewASCIIString / NewOwnedString / newOwnedASCIIString; callers must use
 // NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString.
 func TestOwnedStringBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		pkgByPath := map[string]*checkedPackage{}
 		for i := range prog.pkgs {
@@ -1185,11 +1281,7 @@ func TestOwnedStringBoundary(t *testing.T) {
 						case *ast.Ident:
 							obj = p.info.Uses[fun]
 						case *ast.SelectorExpr:
-							if sel := p.info.Selections[fun]; sel != nil {
-								obj = sel.Obj()
-							} else {
-								obj = p.info.Uses[fun.Sel]
-							}
+							obj = p.info.Uses[fun.Sel]
 						}
 						callee := used(obj)
 						if what := ownedTargets[callee]; what != "" {
@@ -1362,6 +1454,15 @@ var bulkBuiltinAllowlist = map[string]string{
 	"intl/date.genCache.clear":       "clears fixed-size cache map generations",
 	"builtin/intl.createCollator":    "clears fixed-size realm cache map (maxCachedCollators)",
 	"builtin/intl.asciiLower":        "guarded by len(s) <= chunk",
+
+	// internal/wtf8
+	"wtf8.copyStringChunks":   "copies one chunk at a time (<= pollChunk) in a polled loop",
+	"wtf8.Buffer.Grow":        "low-level unpolled WTF-8 buffer growth; callers enforce size limits",
+	"wtf8.LimitedBuffer.Grow": "copies existing buffer capped by LimitedBuffer.Limit",
+
+	// internal/waiterlist
+	"waiterlist.Lists.removeFirst": "clears removed waiter slots under mutex lock during Atomics.notify",
+	"waiterlist.list.sweep":        "compacts live waiters under mutex lock during waiterlist sweep",
 }
 
 // TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:
@@ -1372,6 +1473,7 @@ var bulkBuiltinAllowlist = map[string]string{
 //     arrays, small constant slices, chunked slices (<= storage.PollChunk), or are explicitly
 //     audited in bulkBuiltinAllowlist.
 func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		var storageValueObj types.Object
@@ -1437,20 +1539,40 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 					if hi, ok := constInt(p, se.High); ok && hi <= maxSmall {
 						return true
 					}
-					// Check min(i+PollChunk, ...) or min(..., poll.Interval)
+					// Check min(lo+K, ...) where lo matches se.Low and 0 <= K <= maxSmall,
+					// or min(K, ...) when se.Low == nil (or 0) and 0 <= K <= maxSmall.
+					var lowVar *types.Var
+					if se.Low != nil {
+						if lowID, ok := ast.Unparen(se.Low).(*ast.Ident); ok {
+							lowVar, _ = p.info.Uses[lowID].(*types.Var)
+						}
+					}
+					matchesLow := func(side ast.Expr) bool {
+						if lowVar == nil {
+							return false
+						}
+						if sid, ok := ast.Unparen(side).(*ast.Ident); ok {
+							return p.info.Uses[sid] == lowVar
+						}
+						return false
+					}
 					if call, ok := ast.Unparen(se.High).(*ast.CallExpr); ok {
 						if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 							if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "min" {
 								for _, arg := range call.Args {
-									if v, ok := constInt(p, arg); ok && v <= maxSmall {
+									if v, ok := constInt(p, arg); ok && v >= 0 && v <= maxSmall {
 										return true
 									}
 									if bin, ok := ast.Unparen(arg).(*ast.BinaryExpr); ok && bin.Op == token.ADD {
-										if v, ok := constInt(p, bin.X); ok && v <= maxSmall {
-											return true
+										if matchesLow(bin.X) {
+											if v, ok := constInt(p, bin.Y); ok && v >= 0 && v <= maxSmall {
+												return true
+											}
 										}
-										if v, ok := constInt(p, bin.Y); ok && v <= maxSmall {
-											return true
+										if matchesLow(bin.Y) {
+											if v, ok := constInt(p, bin.X); ok && v >= 0 && v <= maxSmall {
+												return true
+											}
 										}
 									}
 								}

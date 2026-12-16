@@ -1977,7 +1977,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			}
 			return
 		}
-		if int64(len(vals)) > listLimit[keyedValue]() {
+		if int64(len(vals)) > storage.ListLimit[keyedValue]() {
 			cx.ThrowRangeError("invalid array length")
 		}
 		keyed := make([]keyedValue, len(vals))

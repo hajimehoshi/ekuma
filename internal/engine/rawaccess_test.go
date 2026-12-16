@@ -4,8 +4,6 @@
 package engine_test
 
 import (
-	"go/ast"
-	"go/types"
 	"maps"
 	"slices"
 	"testing"
@@ -59,7 +57,6 @@ var unguardedUses = map[string]map[string]int{
 	"Object.AppendElem": {
 		"agent.exec": 2,
 	},
-	"Object.appendSlot": {},
 	"Object.FreezeLength": {
 		"ExecutionContext.defineArrayLength": 1,
 		"agent.exec":                         1,
@@ -119,31 +116,28 @@ var unguardedUses = map[string]map[string]int{
 // unguardedUses are those listed there. It does not see a function value made from an operation
 // in storage.
 func TestUnguardedOperations(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		inStorage := func(_ *types.Info, file *ast.File) map[*ast.Ident]bool {
-			ids := map[*ast.Ident]bool{}
-			if file.Name.Name != "storage" {
-				return ids
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok {
-					ids[id] = true
-				}
-				return true
-			})
-			return ids
-		}
+		var checks []useCountCheck
 		for _, name := range slices.Sorted(maps.Keys(unguardedUses)) {
-			prog.checkUseCounts(t, "use of "+name, prog.function(t, name), useCounts{
-				"": unguardedUses[name],
-			}, inStorage)
+			checks = append(checks, useCountCheck{
+				what: "use of " + name,
+				objs: prog.function(t, name),
+				want: useCounts{
+					"": unguardedUses[name],
+				},
+			})
 		}
+		prog.checkUseCountsBatch(t, checks, func(p *checkedPackage) bool {
+			return p.path == storagePath
+		})
 	})
 }
 
 // TestRawAccess tests that only the interpreter uses storage.Raw, apart from the files that check the
 // others in the ekumavalidate build, and how often it stores through it.
 func TestRawAccess(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		prog.checkUses(t, useRule{
 			what:         "raw access to an object",
@@ -155,11 +149,18 @@ func TestRawAccess(t *testing.T) {
 		for m := range prog.typ(t, "Raw").Methods() {
 			methods[m.Name()] = true
 		}
-		for name, owners := range rawStoreCalls {
-			want := useCounts{"fast or slow interpreter": owners}
-			prog.checkUseCounts(t, "call of Raw."+name, prog.function(t, "Raw."+name), want, nil)
+		var checks []useCountCheck
+		for _, name := range slices.Sorted(maps.Keys(rawStoreCalls)) {
+			checks = append(checks, useCountCheck{
+				what: "call of Raw." + name,
+				objs: prog.function(t, "Raw."+name),
+				want: useCounts{
+					"fast or slow interpreter": rawStoreCalls[name],
+				},
+			})
 			delete(methods, name)
 		}
+		prog.checkUseCountsBatch(t, checks, nil)
 		for _, name := range rawLoadMethods {
 			delete(methods, name)
 		}

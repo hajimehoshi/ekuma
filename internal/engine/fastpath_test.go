@@ -15,6 +15,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,45 +45,40 @@ var quietExecSource string
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
 // conversions that compile to plain instructions, and helpers that the compiler inlines there.
 var fastPathCalls = map[string]bool{
-	"len":                    true,
-	"cap":                    true,
-	"min":                    true,
-	"max":                    true,
-	"byte":                   true,
-	"float32":                true,
-	"float64":                true,
-	"int":                    true,
-	"int8":                   true,
-	"int16":                  true,
-	"int32":                  true,
-	"int64":                  true,
-	"uint":                   true,
-	"uint16":                 true,
-	"uint32":                 true,
-	"uint64":                 true,
-	"storage.SamePayload":    true,
-	"storage.Number":         true,
-	"storage.Bool":           true,
-	"storage.RawObjectValue": true,
-	"site.Entry":             true,
-	"this.IsObject":          true,
-	"clearFrameRegs":         true,
-	"storage.SetNumber":      true,
-	"storage.SetBigInt64":    true,
-	"storage.Add64":          true,
-	"storage.Sub64":          true,
-	"storage.HasElem4":       true,
-	"storage.HasElem8":       true,
-	"bits.Mul64":             true,
-	"bits.ReverseBytes64":    true,
-	"numconv.InInt64Range":   true,
-	"shortstrings.IsASCII":   true,
-	"ag.Interrupted":         true,
-	"math.Float32frombits":   true,
-	"math.Float32bits":       true,
-	"math.Float64frombits":   true,
-	"math.Float64bits":       true,
-	"pushSample":             true,
+	"len":                  true,
+	"cap":                  true,
+	"min":                  true,
+	"max":                  true,
+	"byte":                 true,
+	"float32":              true,
+	"float64":              true,
+	"int":                  true,
+	"int8":                 true,
+	"int16":                true,
+	"int32":                true,
+	"int64":                true,
+	"uint":                 true,
+	"uint16":               true,
+	"uint32":               true,
+	"uint64":               true,
+	"storage.SamePayload":  true,
+	"storage.Bool":         true,
+	"storage.SetNumber":    true,
+	"storage.SetBigInt64":  true,
+	"storage.Add64":        true,
+	"storage.Sub64":        true,
+	"storage.HasElem4":     true,
+	"storage.HasElem8":     true,
+	"bits.Mul64":           true,
+	"bits.ReverseBytes64":  true,
+	"numconv.InInt64Range": true,
+	"shortstrings.IsASCII": true,
+	"ag.Interrupted":       true,
+	"math.Float32frombits": true,
+	"math.Float32bits":     true,
+	"math.Float64frombits": true,
+	"math.Float64bits":     true,
+	"pushSample":           true,
 
 	// Packed numeric array truncation.
 	"ag.Key":                        true,
@@ -117,7 +113,6 @@ var fastPathMethods = map[string]bool{
 	"UpdateNumber":      true,
 	"IsNumber":          true,
 	"IsUndefined":       true,
-	"IsNull":            true,
 	"IsObject":          true,
 	"IsHole":            true,
 	"IsBigInt64":        true,
@@ -235,7 +230,6 @@ var fastPathMethods = map[string]bool{
 	"SetNum":       true,
 	"ExtendNums":   true,
 	"Ints":         true,
-	"Int":          true,
 	"SetInt":       true,
 	"ExtendInts":   true,
 
@@ -254,6 +248,7 @@ var fastPathMethods = map[string]bool{
 
 // TestExecFastPathsCallNothing tests that the fast interpreter calls no function and allocates nothing.
 func TestExecFastPathsCallNothing(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "execfast.go", execFastSource, 0)
 	if err != nil {
@@ -264,8 +259,20 @@ func TestExecFastPathsCallNothing(t *testing.T) {
 		t.Fatal("no body of (*agent).execFast")
 	}
 	t.Run("source", func(t *testing.T) {
+		usedCalls := map[string]bool{}
+		usedMethods := map[string]bool{}
 		for _, s := range fast {
-			testFastPathSource(t, fset, s)
+			testFastPathSource(t, fset, s, usedCalls, usedMethods)
+		}
+		for _, name := range slices.Sorted(maps.Keys(fastPathCalls)) {
+			if !usedCalls[name] {
+				t.Errorf("fastPathCalls[%q] is unused; remove it", name)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(fastPathMethods)) {
+			if !usedMethods[name] {
+				t.Errorf("fastPathMethods[%q] is unused; remove it", name)
+			}
 		}
 	})
 	t.Run("compiled", func(t *testing.T) {
@@ -275,7 +282,7 @@ func TestExecFastPathsCallNothing(t *testing.T) {
 
 // testFastPathSource tests that the fast path s calls only the functions that fastPathCalls and
 // fastPathMethods list, apart from the checks of builds with the build tag ekumavalidate.
-func testFastPathSource(t *testing.T, fset *token.FileSet, s ast.Stmt) {
+func testFastPathSource(t *testing.T, fset *token.FileSet, s ast.Stmt, usedCalls, usedMethods map[string]bool) {
 	// An assertion to a pointer type that reports its success compiles to a comparison of the
 	// type word.
 	commaOK := map[*ast.TypeAssertExpr]bool{}
@@ -301,9 +308,12 @@ func testFastPathSource(t *testing.T, fset *token.FileSet, s ast.Stmt) {
 		case *ast.CallExpr:
 			name := types.ExprString(n.Fun)
 			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && fastPathMethods[sel.Sel.Name] {
+				usedMethods[sel.Sel.Name] = true
 				return true
 			}
-			if !fastPathCalls[name] {
+			if fastPathCalls[name] {
+				usedCalls[name] = true
+			} else {
 				t.Errorf("%v: call of %s", fset.Position(n.Pos()), name)
 			}
 		case *ast.FuncLit, *ast.GoStmt, *ast.DeferStmt, *ast.SendStmt, *ast.SelectStmt:
@@ -562,6 +572,7 @@ func fastPath(f *ast.File) []ast.Stmt {
 // TestNoUnallowlistedNegatedValidateExec enforces that interpreter fast paths never hide behind
 // !validateExec (or validateExec == false) to bypass runtime validation.
 func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
+	t.Parallel()
 	sources := []struct {
 		name string
 		src  string

@@ -16,6 +16,7 @@ import (
 // TestNativeRegistrations checks that native functions are registered only by the declarations of
 // package-level variables and by init functions, which run once per process.
 func TestNativeRegistrations(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		native := prog.typ(t, "Native")
 		isRegistration := func(o types.Object) bool {

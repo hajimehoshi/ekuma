@@ -43,6 +43,7 @@ var signatureExceptions = map[string]string{
 // interface value holds, except that it rejects assertions to the types. TestQuietContextBoundary
 // sees the calls of both.
 func TestQuietSignatures(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		quietContext := prog.typ(t, "Context")
 		var forbidden []*types.Named

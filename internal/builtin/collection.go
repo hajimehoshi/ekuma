@@ -692,7 +692,7 @@ var nativeObjectGroupBy = engine.RegisterNative(objectGroupBy)
 func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var keys []storage.PropKey
 	groups := map[storage.PropKey]*storage.Object{}
-	limit := min(int64(collection.MaxEntries()), listLimit[storage.PropKey]())
+	limit := min(int64(collection.MaxEntries()), storage.ListLimit[storage.PropKey]())
 	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v storage.Value) {
 		pk := cx.ToPropertyKey(k)
 		g, ok := groups[pk]

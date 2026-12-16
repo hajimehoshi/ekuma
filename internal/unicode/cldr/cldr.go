@@ -156,12 +156,6 @@ func pinBlock(s *string) {
 	pinBlockLocked(s)
 }
 
-func clearBlockMRU() {
-	blockMu.Lock()
-	defer blockMu.Unlock()
-	clear(blockMRU[:])
-}
-
 type inflatedBlock struct {
 	wp weak.Pointer[string]
 }

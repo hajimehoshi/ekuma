@@ -856,6 +856,7 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 		b.RegExps[i].Flags = clone(b.RegExps[i].Flags)
 	}
 	for i := range b.Templates {
+		pacer.Step(c.poll)
 		for j := range b.Templates[i].Cooked {
 			pacer.Step(c.poll)
 			b.Templates[i].Cooked[j] = clone(b.Templates[i].Cooked[j])
@@ -866,6 +867,7 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 		}
 	}
 	for i := range b.EvalScopes {
+		pacer.Step(c.poll)
 		for j := range b.EvalScopes[i].Vars {
 			pacer.Step(c.poll)
 			b.EvalScopes[i].Vars[j].Name = string(clone(wtf8.String(b.EvalScopes[i].Vars[j].Name)))

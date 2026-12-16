@@ -4,9 +4,6 @@
 package engine
 
 import (
-	"math"
-	"unsafe"
-
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -42,18 +39,8 @@ func NewDisposeCapability() *DisposeCapability {
 	return &DisposeCapability{}
 }
 
-func disposableResourceLimit() int64 {
-	limit := storage.MaxValueSliceLen()
-	if storage.SmallAddressSpace {
-		// Round up to an eight-byte boundary even on targets with four-byte alignment.
-		size := (int64(unsafe.Sizeof(disposableResource{})) + 7) &^ 7
-		limit = min(limit, math.MaxInt32/size)
-	}
-	return limit
-}
-
 func (cx *ExecutionContext) pushDisposableResource(dc *DisposeCapability, r disposableResource) {
-	limit := disposableResourceLimit()
+	limit := storage.ListLimit[disposableResource]()
 	if len(dc.stack) == cap(dc.stack) || int64(len(dc.stack)) >= limit {
 		dc.stack = GrowList(cx, dc.stack, limit)
 	}

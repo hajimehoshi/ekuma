@@ -332,6 +332,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	// participate if and only if two adjacent occurrences in list can both participate.
 	hasDuplicateNames := false
 	for _, list := range byName {
+		p.step(1)
 		if len(list) < 2 {
 			continue
 		}

@@ -69,9 +69,25 @@ var nilPollAllowlist = map[string]string{
 	"intl/collate.rootShiftedQuaternaries":           "used only by ICU conformance harness",
 }
 
-// TestNoNilPoll checks that non-test code does not pass literal nil to a poll.Poller
-// parameter unless explicitly allowlisted, preventing uninterruptible loops on large inputs.
+// packageLocalPollStepNames lists package-local polling helpers recognized by static
+// polling checks. Every listed symbol must exist in the checked program.
+var packageLocalPollStepNames = map[string]bool{
+	"parser.parser.step":      true,
+	"parser.parser.enter":     true,
+	"compiler.compiler.step":  true,
+	"intl/number.callPoll":    true,
+	"numconv.callPoll":        true,
+	"regexp.compiler.step":    true,
+	"regexp.parser.step":      true,
+	"regexp.Matcher.poll":     true,
+	"datetime.scanner.step":   true,
+	"ekuma.valueOfState.step": true,
+}
+
+// TestNoNilPoll checks that non-test code does not pass literal nil or poll.Func(nil) to a
+// poll.Poller parameter unless explicitly allowlisted, preventing uninterruptible loops on large inputs.
 func TestNoNilPoll(t *testing.T) {
+	t.Parallel()
 	for name, reason := range nilPollAllowlist {
 		lower := strings.ToLower(reason)
 		if strings.Contains(lower, "wrapper") || strings.Contains(lower, "convenience") {
@@ -79,15 +95,32 @@ func TestNoNilPoll(t *testing.T) {
 		}
 	}
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		var pollerObj types.Object
+		var pollerObj, pollFuncObj types.Object
 		for _, p := range prog.pkgs {
 			if p.path == modulePath+"/internal/poll" {
 				pollerObj = p.pkg.Scope().Lookup("Poller")
+				pollFuncObj = p.pkg.Scope().Lookup("Func")
 				break
 			}
 		}
-		if pollerObj == nil {
-			t.Fatal("poll.Poller not found")
+		if pollerObj == nil || pollFuncObj == nil {
+			t.Fatal("poll.Poller or poll.Func not found")
+		}
+		isNilPollerExpr := func(p *checkedPackage, expr ast.Expr) bool {
+			expr = ast.Unparen(expr)
+			if p.info.Types[expr].IsNil() {
+				return true
+			}
+			// Detect poll.Func(nil) typed-nil conversion.
+			conv, ok := expr.(*ast.CallExpr)
+			if !ok || len(conv.Args) != 1 || !p.info.Types[conv.Fun].IsType() {
+				return false
+			}
+			named, ok := types.Unalias(p.info.TypeOf(conv.Fun)).(*types.Named)
+			if !ok || named.Obj() != pollFuncObj {
+				return false
+			}
+			return p.info.Types[ast.Unparen(conv.Args[0])].IsNil()
 		}
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -116,7 +149,7 @@ func TestNoNilPoll(t *testing.T) {
 							if !ok || named.Obj() != pollerObj {
 								continue
 							}
-							if p.info.Types[call.Args[i]].IsNil() {
+							if isNilPollerExpr(&p, call.Args[i]) {
 								if nilPollAllowlist[owner] != "" {
 									usedAllow[owner] = true
 								} else {
@@ -151,6 +184,7 @@ var unpolledChainWalkAllowlist = map[string]string{
 // Shape.Proto, or ExecutionContext.ProtoOf invoke a cancellation polling method unless
 // explicitly allowlisted with a documented bound.
 func TestChainWalkPolling(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		chainTargets := map[types.Object]string{
 			prog.field(t, "Shape", "proto"): "Shape.proto",
@@ -305,6 +339,7 @@ var recursivePollAllowlist = map[string]string{
 // in the module, finds all recursive strongly connected components (Tarjan's SCC), and verifies
 // that each recursive SCC either polls for cancellation or is allowlisted with a documented bound.
 func TestRecursiveFunctionPolling(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		pollFuncs := map[types.Object]bool{}
@@ -338,24 +373,7 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 				break
 			}
 		}
-		// Also recognize parser/compiler/intl step/poll helpers.
-		pollNames := map[string]bool{
-			"parser.parser.step":      true,
-			"parser.parser.enter":     true,
-			"compiler.compiler.step":  true,
-			"localetag.pacer.step":    true,
-			"intl/collate.pacer.step": true,
-			"intl/number.callPoll":    true,
-			"numconv.callPoll":        true,
-			"json.Parser.step":        true,
-			"json.writer.step":        true,
-			"regexp.compiler.step":    true,
-			"regexp.parser.step":      true,
-			"regexp.Matcher.poll":     true,
-			"regexp.Matcher.step":     true,
-			"datetime.scanner.step":   true,
-			"ekuma.valueOfState.step": true,
-		}
+		seenPollNames := map[string]bool{}
 
 		type funcNode struct {
 			obj   *types.Func
@@ -385,8 +403,9 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 						continue
 					}
 					owner := shortOwner(&p, fn)
-					if pollNames[owner] {
+					if packageLocalPollStepNames[owner] {
 						pollFuncs[fobj] = true
+						seenPollNames[owner] = true
 					}
 					nodes[fobj] = &funcNode{
 						obj:   fobj,
@@ -395,6 +414,11 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 					}
 					order = append(order, fobj)
 				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(packageLocalPollStepNames)) {
+			if !seenPollNames[name] {
+				t.Errorf("packageLocalPollStepNames[%q] does not match any symbol", name)
 			}
 		}
 
@@ -768,6 +792,7 @@ var verifiedBoundedRecursion = map[string]string{
 // component across non-test runtime packages either passes through an explicit recursion-depth
 // guard or is listed in verifiedBoundedRecursion with a documented Go-stack depth bound.
 func TestRecursiveFunctionDepthBound(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		// Functions that directly enforce an explicit recursion-depth counter on entry.
@@ -1029,6 +1054,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 // functions and methods without a context.Context parameter cannot synchronously poll for
 // cancellation, throw a JavaScript exception, or enter JavaScript execution.
 func TestContextFreeAPINoPoll(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		pkgByPath := map[string]*checkedPackage{}
@@ -1633,7 +1659,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"storage.NewSimpleInstance":                         "iterates simpleCtor fields bounded by MaxInlineObjectValues",
 	"storage.RealmPart.mergePlainData":                  "operates only on shared shapes bounded by PrivateShapeThreshold (128)",
 	"storage.DiagnosticDataProperty":                    "bounded by maxDiagnosticProtoDepth (1024); runs outside script interrupt recovery",
-	"storage.ResolveSimpleCtor":                         "iterates simpleCtor fields bounded by MaxInlineObjectValues",
 	"storage.forwardCtor.Resolve":                       "scans fixed-size forwardCtor.entries array",
 	"storage.forwardCtor.resolveSlow":                   "scans fixed-size forwardCtor.entries array",
 	"storage.AppendIndexRun":                            "chunk helper called only with runs bounded by poll.Interval",
@@ -1647,11 +1672,12 @@ var unpolledLoopAllowlist = map[string]string{
 	"storage.Shape.StringKeys":                          "private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
 	"storage.Shape.sharedHasEnumerableString":           "shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)",
 	"storage.Shape.With":                                "iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors",
+	"storage.ResolveSimpleCtor":                         "iterates simpleCtor fields bounded by MaxInlineObjectValues",
+	"storage.Space.rebuildShape":                        "unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
 	"storage.Shape.recordSamplePeak":                    "walks <= maxInstanceSlots ancestor shapes",
 	"storage.Shape.without":                             "bounded by maxReadded (16)",
 	"storage.Shape.privateCopyBuilt":                    "shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)",
 	"storage.Object.SealOrFreezePlain":                  "guarded by s.count <= poll.Interval",
-	"storage.Space.rebuildShape":                        "unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
 	"storage.Space.FinishBuiltins":                      "realm initialization over fixed set of built-in objects",
 	"storage.Object.shareShape":                         "guarded by s.count <= smallShapeSize (8) during FinishBuiltins",
 	"storage.sparseIndexCache.list":                     "unpolled loop runs on addedKeys bounded by maxSparseIndexInserts (16); full rebuild polls",
@@ -2003,7 +2029,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/plural.trimLeftZeros":    "inner loop scans at most pollStep bytes per poll in outer loop",
 	"intl/plural.trimRightZeros":   "inner loop scans at most pollStep bytes per poll in outer loop",
 	"intl/plural.relation.matches": "checks fixed CLDR plural relation ranges for a single rule",
-	"intl/plural.Select":           "evaluates <= 5 CLDR plural rules for a locale; operand loops poll",
 	"intl/plural.Categories":       "iterates over 6 fixed plural categories and <= 5 locale rules",
 	"intl/plural.rangeTable":       "parses fixed CLDR plural range table (<= 36 entries, cached)",
 
@@ -2163,6 +2188,46 @@ var unpolledLoopAllowlist = map[string]string{
 	"datetime.UTC":                      "advances across transitions in a fixed 48-hour window",
 	"datetime.nextOffsetChange":         "samples a fixed 48-hour window in 1-hour steps (<= 48 iterations)",
 	"datetime.offsetChange":             "binary-searches a 3600-second interval (<= 12 iterations)",
+
+	// internal/wtf8
+	"wtf8.isCanonical":          "ekumavalidate-only canonical WTF-8 assertion helper",
+	"wtf8.ChunkEnd":             "backs up at most 3 bytes to a UTF-8/WTF-8 code point boundary",
+	"wtf8.IsASCII":              "low-level byte scan primitive; callers chunk large strings",
+	"wtf8.lenChunk":             "measures UTF-16 length of a single chunk (<= pollChunk)",
+	"wtf8.CountCodePoints":      "low-level code point count primitive; callers chunk large strings",
+	"wtf8.Seek":                 "low-level UTF-16 offset seek primitive; callers chunk large strings",
+	"wtf8.compare":              "low-level string comparison primitive; ComparePoller chunks large strings",
+	"wtf8.compareUnits":         "low-level string comparison primitive; ComparePoller chunks large strings",
+	"wtf8.DisplayUTF8":          "bounded by caller-provided maxBytes diagnostic limit",
+	"wtf8.FromValidUTF8":        "converts bounded or context-free Go string to WTF-8",
+	"wtf8.Buffer.writeRepeated": "low-level unpolled buffer helper; polled callers use LimitedBuffer.TryWriteRepeated",
+	"wtf8.FromUTF16":            "low-level UTF-16 conversion primitive; callers chunk large slices",
+	"wtf8.AppendUTF16":          "low-level UTF-16 conversion primitive; callers chunk large slices",
+
+	// internal/bytecode
+	"bytecode.disassemble":           "diagnostic bytecode disassembler; not reachable from JS execution",
+	"bytecode.disassembler.function": "diagnostic bytecode disassembler; not reachable from JS execution",
+	"bytecode.disassembler.code":     "diagnostic bytecode disassembler; not reachable from JS execution",
+	"bytecode.disassembler.operand":  "diagnostic bytecode disassembler; not reachable from JS execution",
+	"bytecode.appendEscaped":         "diagnostic bytecode disassembler; not reachable from JS execution",
+	"bytecode.mayReadRange":          "operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)",
+	"bytecode.MayWriteRange":         "operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)",
+	"bytecode.operands.covers":       "operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)",
+	"bytecode.TrimClear":             "compiler basic-block clear trimming bounded by basic block length",
+	"bytecode.operands.readMask":     "operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)",
+	"bytecode.init":                  "package init validating static opcode operand table",
+	"bytecode.validate":              "ekumavalidate-only bytecode verifier",
+	"bytecode.validateFunc":          "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.funcFields":  "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.instr":       "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.special":     "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.handlers":    "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.positions":   "ekumavalidate-only bytecode verifier",
+
+	// internal/waiterlist
+	"waiterlist.Lists.removeFirst": "waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal",
+	"waiterlist.Lists.Sweep":       "waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal",
+	"waiterlist.list.sweep":        "waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal",
 }
 
 // unpolledLoopAllowlistDarwin lists darwin-only functions whose loops have been verified to be
@@ -2187,6 +2252,7 @@ var unpolledLoopAllowlistJS = map[string]string{
 // (or 1-hop polling helper), have a provably bounded iteration count in AST/types, or belong
 // to a function in unpolledLoopAllowlist with an explicit constant/structural bound.
 func TestRuntimeLoopPolling(t *testing.T) {
+	t.Parallel()
 	checkJustification := func(listName string, list map[string]string) {
 		for name, reason := range list {
 			lower := strings.ToLower(reason)
@@ -2255,25 +2321,6 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			break
 		}
 
-		// Package-local step/enter pollers.
-		pollStepNames := map[string]bool{
-			"parser.parser.step":      true,
-			"parser.parser.enter":     true,
-			"compiler.compiler.step":  true,
-			"localetag.pacer.step":    true,
-			"intl/collate.pacer.step": true,
-			"intl/number.callPoll":    true,
-			"numconv.callPoll":        true,
-			"json.Parser.step":        true,
-			"json.writer.step":        true,
-			"regexp.compiler.step":    true,
-			"regexp.parser.step":      true,
-			"regexp.Matcher.poll":     true,
-			"regexp.Matcher.step":     true,
-			"datetime.scanner.step":   true,
-			"ekuma.valueOfState.step": true,
-		}
-
 		calleeIdent := func(expr ast.Expr) *ast.Ident {
 			switch fun := ast.Unparen(expr).(type) {
 			case *ast.Ident:
@@ -2335,7 +2382,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 					if !ok {
 						continue
 					}
-					if pollStepNames[shortOwner(p, fn)] {
+					if packageLocalPollStepNames[shortOwner(p, fn)] {
 						corePollFuncs[used(fobj)] = true
 					}
 				}
@@ -2570,6 +2617,71 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			return []ast.Expr{e}
 		}
 
+		// mutatedVars collects variables mutated or having their address taken within root.
+		mutatedVars := func(p *checkedPackage, root ast.Node) map[*types.Var]bool {
+			if root == nil {
+				return nil
+			}
+			var mutated map[*types.Var]bool
+			mark := func(v *types.Var) {
+				if v == nil {
+					return
+				}
+				if mutated == nil {
+					mutated = map[*types.Var]bool{}
+				}
+				mutated[v] = true
+			}
+			markIdent := func(expr ast.Expr) {
+				if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+					if v, ok := p.info.Uses[id].(*types.Var); ok {
+						mark(v)
+					}
+				}
+			}
+			ast.Inspect(root, func(n ast.Node) bool {
+				switch s := n.(type) {
+				case *ast.AssignStmt:
+					for _, lhs := range s.Lhs {
+						markIdent(lhs)
+					}
+				case *ast.IncDecStmt:
+					markIdent(s.X)
+				case *ast.RangeStmt:
+					if s.Tok == token.ASSIGN {
+						markIdent(s.Key)
+						markIdent(s.Value)
+					}
+				case *ast.UnaryExpr:
+					if s.Op == token.AND {
+						markIdent(s.X)
+					}
+				}
+				return true
+			})
+			return mutated
+		}
+
+		exprMentionsAnyVar := func(p *checkedPackage, expr ast.Expr, vars map[*types.Var]bool) bool {
+			if expr == nil || len(vars) == 0 {
+				return false
+			}
+			found := false
+			ast.Inspect(expr, func(n ast.Node) bool {
+				if found {
+					return false
+				}
+				if id, ok := n.(*ast.Ident); ok {
+					if v, ok := p.info.Uses[id].(*types.Var); ok && vars[v] {
+						found = true
+						return false
+					}
+				}
+				return true
+			})
+			return found
+		}
+
 		isProvablyBoundedLoop := func(p *checkedPackage, loop ast.Node, blockVars map[*types.Var]ast.Expr) bool {
 			const maxIter = int64(poll.Interval)
 			switch l := loop.(type) {
@@ -2589,7 +2701,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 					return false
 				}
 				initAssign, ok := l.Init.(*ast.AssignStmt)
-				if !ok || len(initAssign.Lhs) != 1 || len(initAssign.Rhs) != 1 {
+				if !ok || (initAssign.Tok != token.DEFINE && initAssign.Tok != token.ASSIGN) || len(initAssign.Lhs) != 1 || len(initAssign.Rhs) != 1 {
 					return false
 				}
 				initID, ok := ast.Unparen(initAssign.Lhs[0]).(*ast.Ident)
@@ -2605,6 +2717,13 @@ func TestRuntimeLoopPolling(t *testing.T) {
 				if loopVar == nil {
 					return false
 				}
+				bodyMutated := mutatedVars(p, l.Body)
+				if bodyMutated[loopVar] {
+					return false
+				}
+				postMutated := mutatedVars(p, l.Post)
+				delete(postMutated, loopVar)
+
 				initVal, initIsConst := constIntVal(p, initAssign.Rhs[0])
 
 				incOK := false
@@ -2633,6 +2752,9 @@ func TestRuntimeLoopPolling(t *testing.T) {
 					}
 					lhsID, ok := ast.Unparen(condBin.X).(*ast.Ident)
 					if !ok || p.info.Uses[lhsID] != loopVar {
+						continue
+					}
+					if exprMentionsAnyVar(p, condBin.Y, bodyMutated) || exprMentionsAnyVar(p, condBin.Y, postMutated) {
 						continue
 					}
 					switch condBin.Op {
@@ -2692,9 +2814,9 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			var roots []ast.Node
 			switch l := loop.(type) {
 			case *ast.ForStmt:
-				roots = []ast.Node{l.Init, l.Cond, l.Post, l.Body}
+				roots = []ast.Node{l.Cond, l.Post, l.Body}
 			case *ast.RangeStmt:
-				roots = []ast.Node{l.X, l.Body}
+				roots = []ast.Node{l.Body}
 			}
 			polled := false
 			for _, root := range roots {
@@ -2707,7 +2829,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 					}
 					if n != root {
 						switch n.(type) {
-						case *ast.FuncLit:
+						case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
 							return false
 						}
 					}
@@ -2741,25 +2863,62 @@ func TestRuntimeLoopPolling(t *testing.T) {
 					owner := shortOwner(p, fn)
 
 					var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr)
+					walkFuncLits := func(root ast.Node) {
+						if root == nil {
+							return
+						}
+						ast.Inspect(root, func(n ast.Node) bool {
+							if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
+								walkBlock(lit.Body.List, nil)
+								return false
+							}
+							return true
+						})
+					}
+					invalidate := func(blockVars map[*types.Var]ast.Expr, root ast.Node) {
+						for v := range mutatedVars(p, root) {
+							delete(blockVars, v)
+						}
+					}
 					walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr) {
 						blockVars := maps.Clone(parentVars)
 						if blockVars == nil {
 							blockVars = map[*types.Var]ast.Expr{}
 						}
 						for _, stmt := range stmts {
-							if as, ok := stmt.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
-								for j, lhs := range as.Lhs {
-									if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
-										if v, ok := p.info.Defs[id].(*types.Var); ok {
-											blockVars[v] = as.Rhs[j]
-										} else if v, ok := p.info.Uses[id].(*types.Var); ok {
-											blockVars[v] = as.Rhs[j]
+							if as, ok := stmt.(*ast.AssignStmt); ok {
+								for _, rhs := range as.Rhs {
+									walkFuncLits(rhs)
+									invalidate(blockVars, rhs)
+								}
+								if (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
+									for j, lhs := range as.Lhs {
+										if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+											var v *types.Var
+											if def, ok := p.info.Defs[id].(*types.Var); ok {
+												v = def
+											} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+												v = use
+											}
+											if v != nil {
+												if exprMentionsAnyVar(p, as.Rhs[j], map[*types.Var]bool{v: true}) {
+													delete(blockVars, v)
+												} else {
+													blockVars[v] = as.Rhs[j]
+												}
+											}
 										}
 									}
+								} else {
+									invalidate(blockVars, as)
 								}
+								continue
 							}
 							switch s := stmt.(type) {
 							case *ast.ForStmt:
+								walkFuncLits(s.Init)
+								walkFuncLits(s.Cond)
+								walkFuncLits(s.Post)
 								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
 									if allowlist[owner] != "" {
 										usedAllow[owner] = true
@@ -2769,7 +2928,9 @@ func TestRuntimeLoopPolling(t *testing.T) {
 									}
 								}
 								walkBlock(s.Body.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.RangeStmt:
+								walkFuncLits(s.X)
 								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
 									if allowlist[owner] != "" {
 										usedAllow[owner] = true
@@ -2779,34 +2940,51 @@ func TestRuntimeLoopPolling(t *testing.T) {
 									}
 								}
 								walkBlock(s.Body.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.BlockStmt:
 								walkBlock(s.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.IfStmt:
-								walkBlock(s.Body.List, blockVars)
-								if s.Else != nil {
-									walkBlock([]ast.Stmt{s.Else}, blockVars)
+								walkFuncLits(s.Init)
+								walkFuncLits(s.Cond)
+								ifVars := maps.Clone(blockVars)
+								if s.Init != nil {
+									invalidate(ifVars, s.Init)
 								}
+								walkBlock(s.Body.List, ifVars)
+								if s.Else != nil {
+									walkBlock([]ast.Stmt{s.Else}, ifVars)
+								}
+								invalidate(blockVars, s)
 							case *ast.SwitchStmt:
+								walkFuncLits(s.Init)
+								walkFuncLits(s.Tag)
 								walkBlock(s.Body.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.TypeSwitchStmt:
+								walkFuncLits(s.Init)
+								walkFuncLits(s.Assign)
 								walkBlock(s.Body.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.CaseClause:
+								for _, expr := range s.List {
+									walkFuncLits(expr)
+								}
 								walkBlock(s.Body, blockVars)
+								invalidate(blockVars, s)
 							case *ast.SelectStmt:
 								walkBlock(s.Body.List, blockVars)
+								invalidate(blockVars, s)
 							case *ast.CommClause:
+								walkFuncLits(s.Comm)
 								walkBlock(s.Body, blockVars)
+								invalidate(blockVars, s)
 							case *ast.LabeledStmt:
 								walkBlock([]ast.Stmt{s.Stmt}, blockVars)
+								invalidate(blockVars, s)
 							default:
-								// Also inspect FuncLits inside statements.
-								ast.Inspect(stmt, func(n ast.Node) bool {
-									if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
-										walkBlock(lit.Body.List, nil)
-										return false
-									}
-									return true
-								})
+								walkFuncLits(stmt)
+								invalidate(blockVars, stmt)
 							}
 						}
 					}
@@ -2843,6 +3021,7 @@ var pollingAPINamingAllowlist = map[string]string{
 // variants of operations. Polled behavior belongs on the default name, while statically poll-free
 // variants for context-free host APIs use the Unpolled suffix.
 func TestPollingAPINaming(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -2878,6 +3057,108 @@ func TestPollingAPINaming(t *testing.T) {
 		for _, name := range slices.Sorted(maps.Keys(pollingAPINamingAllowlist)) {
 			if !usedAllow[name] {
 				t.Errorf("%s needs no pollingAPINamingAllowlist entry", name)
+			}
+		}
+	})
+}
+
+// unpolledCallerAllowlist lists non-test functions outside root ekuma and builtin initialization
+// that may call *Unpolled helpers (context-free API paths, fixed-constant keys, or error formatting).
+var unpolledCallerAllowlist = map[string]string{
+	"storage.Error.Error":                         "context-free Go error string formatting",
+	"storage.RealmPart.FlushPendingGlobals":       "materializes fixed built-in global names",
+	"storage.RealmPart.AppendCanonicalGlobalKeys": "materializes fixed built-in global names",
+	"storage.RealmPart.IndexName":                 "clones canonical array-index decimal string (<= 10 bytes)",
+	"engine.ExecutionContext.FillBuiltinGlobal":   "builtin initialization with fixed name",
+	"engine.ExecutionContext.FillBinaryGlobal":    "builtin initialization with fixed name",
+	"engine.ExecutionContext.HostPropKeyValue":    "context-free host API string key conversion",
+	"engine.ExecutionContext.NewFunction":         "context-free host API function creation",
+	"builtin.method":                              "builtin initialization helper with constant name",
+	"builtin.methodWithState":                     "builtin initialization helper with constant name",
+	"builtin.constant":                            "builtin initialization helper with constant name",
+	"builtin.constructor":                         "builtin initialization helper with constant name",
+	"builtin.temporalConstructor":                 "builtin initialization helper with constant name",
+	"builtin/intl.InitStringLocale":               "builtin initialization with constant name",
+	"builtin/intl.constructor":                    "builtin initialization helper with constant name",
+	"builtin/intl.method":                         "builtin initialization helper with constant name",
+}
+
+// TestUnpolledCallerBoundary verifies that *Unpolled helpers are called only from other *Unpolled
+// functions, context-free API paths, builtin initialization, or explicitly allowlisted helpers.
+func TestUnpolledCallerBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		usedAllow := map[string]bool{}
+		isBuiltinInitPkg := func(path string) bool {
+			return path == modulePath+"/internal/builtin" || path == modulePath+"/internal/builtin/intl"
+		}
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			for _, file := range p.files {
+				if p.isValidationFile(file) {
+					continue
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil {
+						continue
+					}
+					if strings.HasSuffix(fn.Name.Name, "Unpolled") {
+						continue
+					}
+					owner := shortOwner(p, fn)
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						call, ok := n.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						var id *ast.Ident
+						switch fun := ast.Unparen(call.Fun).(type) {
+						case *ast.Ident:
+							id = fun
+						case *ast.SelectorExpr:
+							id = fun.Sel
+						}
+						if id == nil {
+							return true
+						}
+						callee, ok := used(p.info.Uses[id]).(*types.Func)
+						if !ok || callee.Pkg() == nil || !strings.HasPrefix(callee.Pkg().Path(), modulePath) {
+							return true
+						}
+						if !strings.HasSuffix(callee.Name(), "Unpolled") {
+							return true
+						}
+						if p.path == modulePath {
+							return true
+						}
+						// Builtin initialization may intern constant literal names via InternUnpolled.
+						if isBuiltinInitPkg(p.path) && callee.Name() == "InternUnpolled" && len(call.Args) == 1 {
+							if tv, ok := p.info.Types[call.Args[0]]; ok && tv.Value != nil {
+								return true
+							}
+							// Also allow small helper wrappers in builtin/builtin.go and builtin/intl/intl.go
+							// that only receive constant literal names from init* functions.
+							if strings.HasPrefix(fn.Name.Name, "init") || fn.Name.Name == "addMethod" || fn.Name.Name == "addMethodN" || fn.Name.Name == "addConst" || fn.Name.Name == "defineCtor" || fn.Name.Name == "defineAccessor" || fn.Name.Name == "defineMethod" || fn.Name.Name == "getter" {
+								return true
+							}
+						}
+						if unpolledCallerAllowlist[owner] != "" {
+							usedAllow[owner] = true
+						} else {
+							t.Errorf("%v: %s calls %s outside context-free API or builtin initialization", p.fset.Position(call.Pos()), owner, callee.Name())
+						}
+						return true
+					})
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(unpolledCallerAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no unpolledCallerAllowlist entry", name)
 			}
 		}
 	})

@@ -102,12 +102,6 @@ func pinTrie(t *wordTrie) {
 	trieMRU[0] = t
 }
 
-func clearTrieMRU() {
-	trieMRUMu.Lock()
-	defer trieMRUMu.Unlock()
-	clear(trieMRU[:])
-}
-
 type trieCache struct {
 	data string
 	mu   sync.RWMutex

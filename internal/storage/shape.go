@@ -607,6 +607,7 @@ func (s *Shape) refreshExtraSlots() {
 	var n uint8
 	var pacer poll.Pacer
 	for t := s; n < maxInstanceSlots; {
+		pacer.Step(&s.space.Poller)
 		next := t.transitions.only.Value()
 		if next != nil {
 			n++

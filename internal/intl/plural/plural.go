@@ -290,7 +290,10 @@ func (r relation) matches(poller poll.Poller, o operands) bool {
 }
 
 func (c orCondition) matches(poller poll.Poller, o operands) bool {
-	for _, and := range c {
+	for i, and := range c {
+		if poller != nil && i&(pollStep-1) == pollStep-1 {
+			poller.Poll()
+		}
 		ok := true
 		for _, r := range and {
 			if !r.matches(poller, o) {

@@ -127,6 +127,7 @@ var bufferExceptions = map[string]storageException{
 // (agent.clearStale clears those), composite literals of new objects, local copies of a slice,
 // and stores of single values.
 func TestValueStorageOwnership(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		object := map[types.Object]bool{
 			prog.field(t, "Object", "slots"):     true,
@@ -287,6 +288,7 @@ var sharedTailExceptions = map[string]storageException{
 // objects that need neither: through Object.ownTail, through the tail of an allocation that has one
 // of its own, or in sharedTailExceptions. The assignments of elems are in TestValueStorageOwnership.
 func TestSharedTailWrites(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		tail := prog.field(t, "Object", "objectTail")
 		watched := map[types.Object]bool{

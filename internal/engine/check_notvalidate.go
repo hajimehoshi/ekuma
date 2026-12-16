@@ -39,9 +39,6 @@ func (c *execChecks) forget(int) {}
 
 func (c *execChecks) observeSteps(func(*storage.FuncProto, int)) {}
 
-func (cx *ExecutionContext) checkReadHit(*storage.FuncProto, int, storage.Value, *storage.Object, *storage.Value) {
-}
-
 func (cx *ExecutionContext) checkEntryRead(*storage.FuncProto, int, storage.Value, *storage.Object, *storage.Object, *storage.CacheEntry) {
 }
 

@@ -106,6 +106,7 @@ var protoQueries = useCounts{
 // files, the files of the ekumavalidate build that check the others, and files that the build
 // constraints of the running test exclude.
 func TestPrototypeWalks(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		proto := prog.field(t, "shape", "proto")
 		protoObjs := append([]types.Object{proto}, prog.function(t, "Shape.Proto")...)

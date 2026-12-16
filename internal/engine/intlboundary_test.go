@@ -48,6 +48,7 @@ var directRegionReads = map[string]string{
 //   - LDML date-pattern quote scanning/escaping is confined to internal/intl/date/pattern.go.
 //   - Direct LanguageID.Region reads are explicitly audited so regional preferences go through EffectiveRegion.
 func TestIntlBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var (
 			localeParse    types.Object
@@ -173,6 +174,7 @@ func TestIntlBoundary(t *testing.T) {
 // the canonical datetime.ExactOffsetSec and datetime.MinuteOffset constructors in
 // internal/datetime/offset.go rather than ad-hoc division/multiplication arithmetic.
 func TestOffsetBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		isMinuteDivisor := func(e ast.Expr) bool {
 			switch x := ast.Unparen(e).(type) {

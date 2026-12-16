@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync/atomic"
+	"unsafe"
 )
 
 // ArrayBuilder collects the elements of a new array.
@@ -64,6 +65,22 @@ func init() {
 // MaxValueSliceLen returns the active maximum length for dense []Value slices.
 func MaxValueSliceLen() int64 {
 	return maxDenseValueSliceLen.Load()
+}
+
+// ListLimit returns the maximum length for a slice of T within the active address-space budget.
+func ListLimit[T any]() int64 {
+	limit := MaxValueSliceLen()
+	if SmallAddressSpace {
+		var item T
+		size := int64(unsafe.Sizeof(item))
+		if size == 0 {
+			return limit
+		}
+		// Round up to an eight-byte boundary even on targets with four-byte alignment.
+		size = (size + 7) &^ 7
+		limit = min(limit, math.MaxInt32/size)
+	}
+	return limit
 }
 
 // MaxCollectionEntries returns the maximum number of live entries in a keyed collection.

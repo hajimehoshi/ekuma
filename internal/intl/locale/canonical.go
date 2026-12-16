@@ -100,6 +100,9 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 		}
 	}
 	for i, v := range variants {
+		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+			poller.Poll()
+		}
 		for j, w := range variants[i+1:] {
 			if poller != nil && j&(sortChunk-1) == sortChunk-1 {
 				poller.Poll()

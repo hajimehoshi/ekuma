@@ -5,7 +5,6 @@ package compiler
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -368,20 +367,20 @@ func (c *compiler) detachModuleStrings(m *bytecode.Module) {
 	}
 	for i := range m.Bindings {
 		pacer.Step(c.poll)
-		m.Bindings[i].Name = strings.Clone(m.Bindings[i].Name)
+		m.Bindings[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.Bindings[i].Name)))
 	}
 	for i := range m.Imports {
 		pacer.Step(c.poll)
-		m.Imports[i].ImportName = strings.Clone(m.Imports[i].ImportName)
+		m.Imports[i].ImportName = string(wtf8.Clone(c.poll, wtf8.String(m.Imports[i].ImportName)))
 	}
 	for i := range m.LocalExports {
 		pacer.Step(c.poll)
-		m.LocalExports[i].Name = strings.Clone(m.LocalExports[i].Name)
+		m.LocalExports[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.LocalExports[i].Name)))
 	}
 	for i := range m.IndirectExports {
 		pacer.Step(c.poll)
-		m.IndirectExports[i].Name = strings.Clone(m.IndirectExports[i].Name)
-		m.IndirectExports[i].ImportName = strings.Clone(m.IndirectExports[i].ImportName)
+		m.IndirectExports[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.IndirectExports[i].Name)))
+		m.IndirectExports[i].ImportName = string(wtf8.Clone(c.poll, wtf8.String(m.IndirectExports[i].ImportName)))
 	}
 }
 

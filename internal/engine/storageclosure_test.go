@@ -53,6 +53,7 @@ var callableExceptions = map[string]string{
 // The test does not see the values of interfaces without methods, for whose assertions there is
 // TestQuietSignatures, nor what the types of the standard library hold.
 func TestQuietCallables(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		found := map[string]bool{}
 		seen := map[string]bool{}

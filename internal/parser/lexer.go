@@ -1126,11 +1126,7 @@ func (p *parser) scanEscape(buf []byte, template bool) ([]byte, escStatus) {
 			return buf, escInvalid
 		}
 		v := rune(c - '0')
-		limit := 2
-		if c >= '4' {
-			limit = 1
-		}
-		for i := 0; i < limit && p.pos < len(src) && src[p.pos] >= '0' && src[p.pos] <= '7'; i++ {
+		for i := 0; i < 2 && (c < '4' || i < 1) && p.pos < len(src) && src[p.pos] >= '0' && src[p.pos] <= '7'; i++ {
 			v = v*8 + rune(src[p.pos]-'0')
 			p.pos++
 		}

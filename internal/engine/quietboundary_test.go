@@ -16,6 +16,7 @@ import (
 // TestQuietContextBoundary checks that quiet operations cannot run script or host code
 // or use the property lookup reserved for diagnostics.
 func TestQuietContextBoundary(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		executionContext := prog.typ(t, "ExecutionContext")
 		quietContext := prog.typ(t, "Context")

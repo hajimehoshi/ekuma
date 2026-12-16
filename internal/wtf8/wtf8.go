@@ -1019,6 +1019,10 @@ func (b *LimitedBuffer) TryWriteRepeated(poller poll.Poller, s String, count int
 	if joins || len(s) > pollChunk {
 		var written int
 		for range count {
+			if written >= pollChunk && poller != nil {
+				poller.Poll()
+				written = 0
+			}
 			for rest := s; len(rest) > 0; {
 				if written >= pollChunk && poller != nil {
 					poller.Poll()
@@ -1268,6 +1272,10 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 	if joins || len(s) > pollChunk {
 		var written int
 		for range count {
+			if written >= pollChunk && poller != nil {
+				poller.Poll()
+				written = 0
+			}
 			for rest := s; len(rest) > 0; {
 				if written >= pollChunk && poller != nil {
 					poller.Poll()

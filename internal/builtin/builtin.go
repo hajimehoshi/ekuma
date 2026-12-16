@@ -7,7 +7,6 @@ package builtin
 import (
 	"math"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -403,18 +402,6 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 	return out
 }
 
-// listLimit bounds lists whose entries can be larger than a Value.
-func listLimit[T any]() int64 {
-	limit := storage.MaxValueSliceLen()
-	if storage.SmallAddressSpace {
-		var item T
-		// Round up to an eight-byte boundary even on targets with four-byte alignment.
-		size := (int64(unsafe.Sizeof(item)) + 7) &^ 7
-		limit = min(limit, math.MaxInt32/size)
-	}
-	return limit
-}
-
 func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, props storage.Value) {
 	src := cx.ToObject(props)
 	type entry struct {
@@ -422,7 +409,7 @@ func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, prop
 		d storage.PropDesc
 	}
 	ks := cx.OwnKeys(src)
-	limit := listLimit[entry]()
+	limit := storage.ListLimit[entry]()
 	list := make([]entry, 0, engine.InitialArrayLikeCap(min(int64(len(ks)), limit)))
 	for _, k := range ks {
 		cx.PollStep()

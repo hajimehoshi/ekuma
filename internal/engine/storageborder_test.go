@@ -24,6 +24,7 @@ const storageMembers = "storagemembers.txt"
 // The test does not see reflection, unsafe, composite literals without keys, test files, and files
 // that the build constraints of the running test exclude.
 func TestStorageBorder(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		b, err := os.ReadFile(filepath.Join("testdata", storageMembers))
 		if err != nil {

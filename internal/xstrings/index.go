@@ -196,20 +196,14 @@ func TwoWayIndex[T any](poller poll.Poller, n, m int, text, pattern T, read func
 	if m == 0 {
 		return 0
 	}
-	var steps int
-	step := func() {
-		steps++
-		if steps&0xffff == 0 && poller != nil {
-			poller.Poll()
-		}
-	}
+	var pacer poll.Pacer
 	// The later of the maximal suffixes under opposite orders gives a
 	// critical factorization. Use independent cursors for the two suffixes.
 	other := pattern
 	maxSuffix := func(reverse bool) (int, int) {
 		left, right, offset, period := 0, 1, 0, 1
 		for right+offset < m {
-			step()
+			pacer.Step(poller)
 			a, b := read(&pattern, left+offset), read(&other, right+offset)
 			switch {
 			case a == b:
@@ -238,7 +232,7 @@ func TwoWayIndex[T any](poller poll.Poller, n, m int, text, pattern T, read func
 	// period. Otherwise a mismatch on the left permits a larger shift.
 	overlap := m - period
 	for i := range cut {
-		step()
+		pacer.Step(poller)
 		if read(&pattern, i) != read(&other, i+period) {
 			period = max(cut, m-cut) + 1
 			overlap = 0
@@ -246,9 +240,10 @@ func TwoWayIndex[T any](poller poll.Poller, n, m int, text, pattern T, read func
 		}
 	}
 	for start, known := 0, 0; start <= n-m; {
+		pacer.Step(poller)
 		i := max(cut, known)
 		for i < m {
-			step()
+			pacer.Step(poller)
 			if read(&pattern, i) != read(&text, start+i) {
 				break
 			}
@@ -261,7 +256,7 @@ func TwoWayIndex[T any](poller poll.Poller, n, m int, text, pattern T, read func
 		}
 		i = cut
 		for i > known {
-			step()
+			pacer.Step(poller)
 			if read(&pattern, i-1) != read(&text, start+i-1) {
 				break
 			}

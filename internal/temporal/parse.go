@@ -423,6 +423,7 @@ func (p *scanner) annotations(r *parseResult, timeZone bool) (bool, error) {
 		}
 		start = p.i
 		for {
+			p.step()
 			n := p.i
 			for p.i < len(p.s) && (isAlpha(p.s[p.i]) || isDigit(p.s[p.i])) {
 				p.step()
@@ -740,6 +741,7 @@ func IsAnnotationValue(poller poll.Poller, s string) bool {
 		poll: poller,
 	}
 	for part := range strings.SplitSeq(s, "-") {
+		p.step()
 		if part == "" {
 			return false
 		}

@@ -231,7 +231,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	isMethod := func(e *elementDef) bool {
 		return e.kind != bytecode.ElemField && e.kind != bytecode.ElemStaticBlock
 	}
-	for _, static := range []bool{true, false} {
+	for _, static := range [2]bool{true, false} {
 		for i, e := range st.elements {
 			cx.PollAt(int64(i))
 			if e.static != static || !isMethod(e) {
@@ -252,7 +252,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 			cx.defineMethodProperty(home(e), e)
 		}
 	}
-	for _, static := range []bool{true, false} {
+	for _, static := range [2]bool{true, false} {
 		for i, e := range st.elements {
 			cx.PollAt(int64(i))
 			if e.static == static && e.kind == bytecode.ElemField {

@@ -133,6 +133,7 @@ const (
 // Moving a file in storageFiles or renaming something that the lists name fails the test until the
 // lists follow. Exporting a declaration or moving it to another of enginePackages does not.
 func TestRawStorage(t *testing.T) {
+	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		s := newRawStorage(t, prog)
 		got := s.collect(t)
