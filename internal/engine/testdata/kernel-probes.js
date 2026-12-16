@@ -241,7 +241,21 @@ var largeOperands = {
 };
 
 var large = {};
-for (var key in largeOperands) large[key] = largeOperands[key]();
+for (var key in largeOperands) {
+  (function (k) {
+    var ready = false, value;
+    Object.defineProperty(large, k, {
+      enumerable: true,
+      get() {
+        if (!ready) {
+          value = largeOperands[k]();
+          ready = true;
+        }
+        return value;
+      },
+    });
+  })(key);
+}
 
 function iterator(proto) {
   return Object.assign(Object.create(Iterator.prototype), proto);
