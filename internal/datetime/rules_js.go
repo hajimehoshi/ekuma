@@ -21,6 +21,14 @@ func (z intlZone) Offset(t float64) (float64, string) {
 	return off, ""
 }
 
+func isJSRecoverable(r any) bool {
+	switch r.(type) {
+	case js.Error, *js.ValueError:
+		return true
+	}
+	return false
+}
+
 // hostZoneID resolves name through Intl.DateTimeFormat, or the host's default zone if name is empty.
 func hostZoneID(name string) (id string) {
 	intl := js.Global().Get("Intl")
@@ -37,7 +45,10 @@ func hostZoneID(name string) (id string) {
 	}
 	// Intl.DateTimeFormat throws for an unrecognized identifier.
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			if !isJSRecoverable(r) {
+				panic(r)
+			}
 			id = ""
 		}
 	}()
@@ -88,7 +99,13 @@ func findZone(id string) loadedZone {
 // addPlatformZoneIDs adds the time zone identifiers reported by the JavaScript host's
 // Intl.supportedValuesOf("timeZone") to ids.
 func addPlatformZoneIDs(ids map[string]string) {
-	defer func() { recover() }()
+	defer func() {
+		if r := recover(); r != nil {
+			if !isJSRecoverable(r) {
+				panic(r)
+			}
+		}
+	}()
 	intl := js.Global().Get("Intl")
 	if intl.Type() != js.TypeObject {
 		return

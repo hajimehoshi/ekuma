@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package xerrors_test
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
+)
+
+func TestInternalErrorClaimConcurrent(t *testing.T) {
+	e := &xerrors.InternalError{
+		Op:  "test",
+		Err: errors.New("boom"),
+	}
+	const goroutines = 16
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range goroutines {
+		wg.Add(1)
+		go func(owner int) {
+			defer wg.Done()
+			<-start
+			if e.Claim(owner) {
+				winners.Add(1)
+				if !e.Claim(owner) {
+					t.Errorf("owner %d failed to re-claim", owner)
+				}
+			}
+		}(i + 1)
+	}
+	close(start)
+	wg.Wait()
+	if got := winners.Load(); got != 1 {
+		t.Errorf("winners = %d, want 1", got)
+	}
+}
+
+func TestInternalErrorNilSafety(t *testing.T) {
+	var nilErr *xerrors.InternalError
+	if nilErr.Claim(1) {
+		t.Error("nil InternalError.Claim returned true, want false")
+	}
+	if nilErr.Error() == "" {
+		t.Error("nil InternalError.Error returned empty string")
+	}
+	if nilErr.Unwrap() != nil {
+		t.Errorf("nil InternalError.Unwrap = %v, want nil", nilErr.Unwrap())
+	}
+
+	emptyErr := &xerrors.InternalError{}
+	if emptyErr.Error() == "" {
+		t.Error("empty InternalError.Error returned empty string")
+	}
+	opOnly := &xerrors.InternalError{
+		Op: "op",
+	}
+	if opOnly.Error() == "" {
+		t.Error("op-only InternalError.Error returned empty string")
+	}
+	if !opOnly.Claim(nil) {
+		t.Error("unclaimed InternalError.Claim(nil) returned false, want true")
+	}
+	if !opOnly.Claim("owner") {
+		t.Error("InternalError.Claim after nil claim returned false, want true")
+	}
+	if opOnly.Claim(nil) {
+		t.Error("claimed InternalError.Claim(nil) returned true, want false")
+	}
+}

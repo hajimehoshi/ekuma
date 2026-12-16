@@ -21,3 +21,7 @@ func TrieCached(name string) bool {
 		panic("unknown dictionary: " + name)
 	}
 }
+
+func LoadTrie(data string) {
+	_ = loadTrie(data)
+}

@@ -6,6 +6,7 @@ package segment
 import (
 	"compress/flate"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 type trieNode struct {
@@ -29,7 +31,16 @@ func loadTrie(data string) wordTrie {
 	defer r.Close()
 	b, err := io.ReadAll(r)
 	if err != nil {
-		panic(err)
+		panic(&xerrors.InternalError{
+			Op:  "segment",
+			Err: err,
+		})
+	}
+	if len(b) == 0 || len(b)%5 != 0 {
+		panic(&xerrors.InternalError{
+			Op:  "segment",
+			Err: fmt.Errorf("malformed dictionary trie length %d", len(b)),
+		})
 	}
 	// A sentinel delimits the last child range.
 	n := len(b) / 5
@@ -41,7 +52,14 @@ func loadTrie(data string) wordTrie {
 			label:      binary.LittleEndian.Uint16(b[2*i:]),
 			cost:       b[2*n+i],
 		}
-		first += uint32(binary.LittleEndian.Uint16(b[3*n+2*i:]))
+		childCount := uint32(binary.LittleEndian.Uint16(b[3*n+2*i:]))
+		if childCount > uint32(n)-first {
+			panic(&xerrors.InternalError{
+				Op:  "segment",
+				Err: fmt.Errorf("malformed dictionary trie child range [%d:%d] exceeds %d", first, uint64(first)+uint64(childCount), n),
+			})
+		}
+		first += childCount
 	}
 	nodes[n].firstChild = first
 	return nodes

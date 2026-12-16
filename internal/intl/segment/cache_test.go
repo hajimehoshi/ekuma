@@ -4,12 +4,16 @@
 package segment_test
 
 import (
+	"bytes"
+	"compress/flate"
+	"encoding/binary"
 	"runtime"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 func wordOffsets(s string) []int32 {
@@ -81,5 +85,60 @@ func TestDictionaryCacheGCReclaim(t *testing.T) {
 	}
 	if !segment.TrieCached("thai") {
 		t.Error("thai trie not re-cached after re-inflation")
+	}
+}
+
+func TestLoadTrieMalformedPanicsInternalError(t *testing.T) {
+	compress := func(raw []byte) string {
+		var buf bytes.Buffer
+		w, err := flate.NewWriter(&buf, flate.DefaultCompression)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	// Single node claiming 5 children (exceeds n=1).
+	badOffsets := make([]byte, 5)
+	binary.LittleEndian.PutUint16(badOffsets[3:5], 5)
+
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{
+			name: "truncated deflate",
+			data: "\xff",
+		},
+		{
+			name: "empty payload",
+			data: compress(nil),
+		},
+		{
+			name: "non-multiple of 5",
+			data: compress([]byte{1, 2, 3}),
+		},
+		{
+			name: "child offset out of bounds",
+			data: compress(badOffsets),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				r := recover()
+				ie, ok := r.(*xerrors.InternalError)
+				if !ok || ie.Op != "segment" || ie.Err == nil {
+					t.Errorf("LoadTrie panic = %#v, want *xerrors.InternalError with Op=segment", r)
+				}
+			}()
+			segment.LoadTrie(tc.data)
+			t.Error("LoadTrie did not panic")
+		})
 	}
 }
