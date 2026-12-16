@@ -5,6 +5,7 @@ package collection
 
 import (
 	"fmt"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -203,4 +204,14 @@ func SlotCount(n int) int {
 
 func (t *Table) CopyFrom(poller poll.Poller, src *Table) {
 	t.copyFrom(poller, src)
+}
+
+// WeakPrevGenRemoved returns a weak pointer to the first element of t.prevGen.removed,
+// or a zero weak pointer if prevGen or its removed slice is absent.
+func WeakPrevGenRemoved(t *Table) weak.Pointer[int32] {
+	prev := t.prevGen.Value()
+	if prev == nil || len(prev.removed) == 0 {
+		return weak.Pointer[int32]{}
+	}
+	return weak.Make(&prev.removed[0])
 }

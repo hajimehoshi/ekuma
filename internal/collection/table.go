@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sort"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -109,8 +110,9 @@ type Table struct {
 	// gen is the generation that cursors start in, or nil when no cursor was ever created.
 	gen *generation
 
-	// prevGen is the generation immediately preceding gen, or nil.
-	prevGen *generation
+	// prevGen is the generation immediately preceding gen, held weakly so its removed slice
+	// is reclaimed once no live cursor can traverse it.
+	prevGen weak.Pointer[generation]
 }
 
 // deletedEntry is what a deleted entry becomes.
@@ -939,7 +941,8 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 	var removed []int32
 	var plan compactionPlan
-	mergePrev := t.gen != nil && t.live > 0 && !t.gen.observed && t.prevGen != nil && !t.prevGen.cleared
+	prev := t.prevGen.Value()
+	mergePrev := t.gen != nil && t.live > 0 && !t.gen.observed && prev != nil && !prev.cleared
 	if mergePrev {
 		// Merging into prevGen can poll when prevGen.removed is long, so compute the merged
 		// generation state before mutating any entries in place.
@@ -989,6 +992,7 @@ func (t *Table) compact(poller poll.Poller) {
 type compactionPlan struct {
 	kind        uint8
 	prevCleared bool
+	prev        *generation
 	prevLive    int32
 	prevRemoved []int32
 	removed     []int32
@@ -1012,8 +1016,11 @@ func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactio
 			kind: compactionClear,
 		}
 	}
-	if !t.gen.observed && t.prevGen != nil {
-		prev := t.prevGen
+	if !t.gen.observed {
+		prev := t.prevGen.Value()
+		if prev == nil {
+			return compactionPlan{}
+		}
 		if prev.cleared {
 			return compactionPlan{}
 		}
@@ -1030,6 +1037,7 @@ func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactio
 		if prev.live-int32(count) == 0 {
 			return compactionPlan{
 				kind:        compactionMergePrev,
+				prev:        prev,
 				prevCleared: true,
 			}
 		}
@@ -1047,6 +1055,7 @@ func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactio
 		merged = append(merged, prev.removed[i:]...)
 		return compactionPlan{
 			kind:        compactionMergePrev,
+			prev:        prev,
 			prevLive:    prev.live - int32(count),
 			prevRemoved: merged,
 		}
@@ -1063,19 +1072,19 @@ func (t *Table) commitCompaction(plan compactionPlan) {
 		t.advanceGenerationCleared()
 	case compactionMergePrev:
 		if plan.prevCleared {
-			t.prevGen.live = 0
-			t.prevGen.cleared = true
-			t.prevGen.removed = nil
+			plan.prev.live = 0
+			plan.prev.cleared = true
+			plan.prev.removed = nil
 		} else {
-			t.prevGen.live = plan.prevLive
-			t.prevGen.removed = plan.prevRemoved
+			plan.prev.live = plan.prevLive
+			plan.prev.removed = plan.prevRemoved
 		}
 	case compactionNewGen:
 		next := &generation{}
 		t.gen.removed = plan.removed
 		t.gen.live = int32(t.live)
 		t.gen.next = next
-		t.prevGen = t.gen
+		t.prevGen = weak.Make(t.gen)
 		t.gen = next
 	}
 }
@@ -1084,16 +1093,18 @@ func (t *Table) advanceGenerationCleared() {
 	if t.gen == nil {
 		return
 	}
-	if !t.gen.observed && t.prevGen != nil {
-		t.prevGen.cleared = true
-		t.prevGen.removed = nil
-		t.prevGen.live = 0
+	if !t.gen.observed {
+		if prev := t.prevGen.Value(); prev != nil {
+			prev.cleared = true
+			prev.removed = nil
+			prev.live = 0
+		}
 		return
 	}
 	next := &generation{}
 	t.gen.cleared = true
 	t.gen.next = next
-	t.prevGen = t.gen
+	t.prevGen = weak.Make(t.gen)
 	t.gen = next
 }
 

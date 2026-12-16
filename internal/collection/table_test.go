@@ -6,9 +6,11 @@ package collection_test
 import (
 	"math"
 	"math/big"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -1085,4 +1087,47 @@ func TestInterruptedCompaction(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPrevGenCollectedAfterIteratorFinishes(t *testing.T) {
+	const n = 500000
+	var tab collection.Table
+	for i := range n {
+		tab.Set(nil, storage.Number(float64(i)), storage.Undefined)
+	}
+
+	var weakRemoved weak.Pointer[int32]
+	func() {
+		cur := tab.Start()
+		// Step once so cur observes gen, then delete most entries to force compaction
+		// that creates prevGen.removed.
+		if _, _, ok := tab.Next(nil, &cur); !ok {
+			t.Fatal("initial cursor step failed")
+		}
+		for i := 1; i < n-1; i++ {
+			tab.Delete(nil, storage.Number(float64(i)))
+		}
+		weakRemoved = collection.WeakPrevGenRemoved(&tab)
+		if weakRemoved.Value() == nil {
+			t.Fatal("expected prevGen.removed to be populated while cursor is alive")
+		}
+		// Exhaust the cursor and let it go out of scope.
+		for {
+			if _, _, ok := tab.Next(nil, &cur); !ok {
+				break
+			}
+		}
+	}()
+
+	// Without any further mutations on tab, GC must reclaim prevGen and its removed slice.
+	for range 20 {
+		runtime.GC()
+		if weakRemoved.Value() == nil {
+			break
+		}
+	}
+	if weakRemoved.Value() != nil {
+		t.Error("Table.prevGen.removed is still retained after all iterators finished")
+	}
+	runtime.KeepAlive(&tab)
 }
