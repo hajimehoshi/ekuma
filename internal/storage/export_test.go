@@ -18,6 +18,9 @@ const (
 
 	// KindFirstObject is the first kind of objects.
 	KindFirstObject = kindFirstObject
+
+	// PackedIntThreshold is the minimum length at which dense int32 arrays compact to []int32.
+	PackedIntThreshold = packedIntThreshold
 )
 
 // WeakPrimStorage returns weak pointers to the slots and the last block of the secondary

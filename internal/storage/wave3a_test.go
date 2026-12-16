@@ -82,14 +82,15 @@ func TestArrayPackingViaPushAndArrayWithRoom(t *testing.T) {
 	r.Space.InitPrimitiveShapes()
 	r.InitCorePrototypes(storage.Native{})
 
-	// Start with 3 boxed elements (non-threshold initial cap) and push integers past 2*packedIntThreshold
-	// so at least one slice growth occurs at or above packedIntThreshold regardless of architecture size classes.
+	// Start with 3 boxed elements (non-threshold initial cap) and push integers past 2*PackedIntThreshold
+	// so at least one slice growth occurs at or above PackedIntThreshold regardless of architecture size classes.
 	a := storage.NewArray(r.ArrayShape(), []storage.Value{
 		storage.Number(1),
 		storage.Number(2),
 		storage.Number(3),
 	})
-	for i := 3; i < 300; i++ {
+	pushLen := 2*storage.PackedIntThreshold + 1
+	for i := 3; i < pushLen; i++ {
 		if !a.AppendElem(storage.Number(float64(i))) {
 			t.Fatalf("AppendElem(%d) failed", i)
 		}
@@ -100,13 +101,14 @@ func TestArrayPackingViaPushAndArrayWithRoom(t *testing.T) {
 	}
 
 	// ArrayBuilder.ArrayWithRoom returns packed storage directly when length equals n.
-	b := r.NewArrayBuilder(200)
-	for i := range 200 {
+	n := storage.PackedIntThreshold
+	b := r.NewArrayBuilder(n)
+	for i := range n {
 		b.Append(storage.Number(float64(i)))
 	}
-	built := b.ArrayWithRoom(200)
+	built := b.ArrayWithRoom(uint32(n))
 	if !built.Raw().IsPackedInts() {
-		t.Errorf("ArrayBuilder.ArrayWithRoom(200): IsPackedInts() = false, want true")
+		t.Errorf("ArrayBuilder.ArrayWithRoom(%d): IsPackedInts() = false, want true", n)
 	}
 }
 
