@@ -149,15 +149,17 @@ func TestWriteRepeated(t *testing.T) {
 	for _, a := range samples {
 		for _, s := range samples {
 			for _, count := range []int{1, 5} {
-				var b wtf8.Buffer
+				b := wtf8.LimitedBuffer{Limit: wtf8.MaxBytes}
 				b.WriteString(wtf8.FromUTF16(a))
-				b.WriteRepeated(wtf8.FromUTF16(s), count)
+				if !b.TryWriteRepeated(nil, wtf8.FromUTF16(s), count) {
+					t.Fatalf("TryWriteRepeated(%x, %d) after %x returned false", s, count, a)
+				}
 				want := slices.Clone(a)
 				for range count {
 					want = append(want, s...)
 				}
 				if got := b.String(); got != wtf8.FromUTF16(want) {
-					t.Errorf("WriteRepeated(%x, %d) after %x = %x, want %x", s, count, a, got, wtf8.FromUTF16(want))
+					t.Errorf("TryWriteRepeated(%x, %d) after %x = %x, want %x", s, count, a, got, wtf8.FromUTF16(want))
 				}
 			}
 		}
@@ -286,27 +288,6 @@ func TestLimitedBuffer(t *testing.T) {
 	b4.Grow(1 << 20)
 	if b4.Cap() > b4.Limit {
 		t.Errorf("LimitedBuffer.Grow exceeded Limit: cap=%d, limit=%d", b4.Cap(), b4.Limit)
-	}
-
-	// TryWriteRune accounts for surrogate pair merging (3+3 -> 4, net +1 byte).
-	b5 := wtf8.LimitedBuffer{Limit: 4}
-	if !b5.TryWriteRune(0xD83D) {
-		t.Fatal("TryWriteRune high surrogate failed")
-	}
-	if b5.TryWriteRune('a') {
-		if b5.TryWriteRune('b') {
-			t.Fatal("TryWriteRune succeeded past limit")
-		}
-	}
-	b6 := wtf8.LimitedBuffer{Limit: 4}
-	if !b6.TryWriteRune(0xD83D) {
-		t.Fatal("TryWriteRune high surrogate failed")
-	}
-	if !b6.TryWriteRune(0xDE00) {
-		t.Fatal("TryWriteRune joining low surrogate failed at exact limit")
-	}
-	if got := b6.String(); got != "😀" {
-		t.Errorf("got %q, want %q", got, "😀")
 	}
 }
 

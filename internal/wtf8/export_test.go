@@ -12,14 +12,6 @@ func (b *Buffer) Cap() int {
 	return cap(b.buf)
 }
 
-func (b *Buffer) WriteRepeated(s String, count int) {
-	b.writeRepeated(s, count)
-}
-
-func (b *LimitedBuffer) TryWriteRune(r rune) bool {
-	return b.tryWriteRune(r)
-}
-
 func (b *Builder) Grow(n int) {
 	b.grow(n)
 }

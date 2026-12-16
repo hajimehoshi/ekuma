@@ -1,63 +1,29 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package json
+package json_test
 
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/json"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func assertZeroedCapacity[S ~[]E, E any](t *testing.T, name string, s S) {
+func assertParserClean(t *testing.T, p *json.Parser) {
 	t.Helper()
-	if len(s) != 0 {
-		t.Errorf("%s: len = %d, want 0", name, len(s))
-	}
-	full := s[:cap(s)]
-	for i := range full {
-		if !reflect.ValueOf(full[i]).IsZero() {
-			t.Errorf("%s[%d] (cap=%d) is non-zero: %#v", name, i, cap(s), full[i])
-			return
-		}
-	}
+	json.AssertParserClean(t, p)
 }
 
-func assertParserClean(t *testing.T, p *Parser) {
+func assertStringifierClean(t *testing.T, s *json.Stringifier) {
 	t.Helper()
-	if p.cx != nil {
-		t.Errorf("Parser.cx is non-nil")
-	}
-	if p.src != "" {
-		t.Errorf("Parser.src is non-empty")
-	}
-	if len(p.frames) != 0 {
-		t.Errorf("Parser.frames: len = %d, want 0", len(p.frames))
-	}
-	assertZeroedCapacity(t, "Parser.vals", p.vals)
-	assertZeroedCapacity(t, "Parser.keys", p.keys)
-	assertZeroedCapacity(t, "Parser.recs", p.recs)
-}
-
-func assertStringifierClean(t *testing.T, s *Stringifier) {
-	t.Helper()
-	if s.busy {
-		t.Errorf("Stringifier.busy is true")
-	}
-	if len(s.stackSet) != 0 {
-		t.Errorf("Stringifier.stackSet: len = %d, want 0", len(s.stackSet))
-	}
-	assertZeroedCapacity(t, "Stringifier.stack", s.stack)
-	assertZeroedCapacity(t, "Stringifier.keys", s.keys)
-	assertZeroedCapacity(t, "Stringifier.getCaches", s.getCaches)
-	assertZeroedCapacity(t, "Stringifier.toJSONCaches", s.toJSONCaches)
+	json.AssertStringifierClean(t, s)
 }
 
 func mustThrow(t *testing.T, name string, fn func()) {
@@ -78,20 +44,22 @@ func mustThrow(t *testing.T, name string, fn func()) {
 
 func TestParserScratchCleared(t *testing.T) {
 	cx, host := engine.NewExecutionContext(nil)
-	var p Parser
+	var p json.Parser
 
 	sample := wtf8.String(`{"a":1,"b":[2,{"c":"hello","d":[3,4,{"e":"world"}]}],"f":true,"g":null}`)
 
 	// Normal Parse.
 	_ = p.Parse(cx, sample)
-	if cap(p.vals) == 0 || cap(p.keys) == 0 {
-		t.Fatalf("expected Parser scratch slices to grow: cap(vals)=%d cap(keys)=%d", cap(p.vals), cap(p.keys))
+	valsCap, keysCap, _ := p.AllScratchCaps()
+	if valsCap == 0 || keysCap == 0 {
+		t.Fatalf("expected Parser scratch slices to grow: cap(vals)=%d cap(keys)=%d", valsCap, keysCap)
 	}
 	assertParserClean(t, &p)
 
 	// Normal ParseWithRecord + Revive.
 	v, rec := p.ParseWithRecord(cx, sample)
-	if cap(p.recs) == 0 {
+	_, _, recsCap := p.AllScratchCaps()
+	if recsCap == 0 {
 		t.Fatalf("expected Parser.recs to grow")
 	}
 	assertParserClean(t, &p)
@@ -101,7 +69,7 @@ func TestParserScratchCleared(t *testing.T) {
 		}
 		return args[1]
 	}).Object()
-	_ = Revive(cx, storage.Value{}, v, rec, reviver)
+	_ = json.Revive(cx, storage.Value{}, v, rec, reviver)
 	assertParserClean(t, &p)
 
 	// Throwing reviver after ParseWithRecord.
@@ -112,7 +80,7 @@ func TestParserScratchCleared(t *testing.T) {
 		return storage.Undefined
 	}).Object()
 	mustThrow(t, "throwing reviver", func() {
-		_ = Revive(cx, storage.Value{}, v, rec, throwingReviver)
+		_ = json.Revive(cx, storage.Value{}, v, rec, throwingReviver)
 	})
 	assertParserClean(t, &p)
 
@@ -151,15 +119,16 @@ func TestParserScratchCleared(t *testing.T) {
 	// Tiny parse after large retained capacity keeps capacity and leaves it zeroed.
 	cx2, _ := engine.NewExecutionContext(nil)
 	_ = p.Parse(cx2, "1")
-	if cap(p.vals) == 0 || cap(p.keys) == 0 || cap(p.recs) == 0 {
+	valsCap, keysCap, recsCap = p.AllScratchCaps()
+	if valsCap == 0 || keysCap == 0 || recsCap == 0 {
 		t.Fatalf("expected retained scratch capacity after tiny parse")
 	}
 	assertParserClean(t, &p)
 
-	// Oversized input (> maxRetainedValues) drops the backing arrays.
+	// Oversized input (> MaxRetainedValues) drops the backing arrays.
 	var sb strings.Builder
 	sb.WriteByte('[')
-	for i := range maxRetainedValues + 10 {
+	for i := range json.MaxRetainedValues + 10 {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
@@ -167,23 +136,25 @@ func TestParserScratchCleared(t *testing.T) {
 	}
 	sb.WriteByte(']')
 	_ = p.Parse(cx2, wtf8.String(sb.String()))
-	if p.vals != nil {
-		t.Errorf("expected Parser.vals to be dropped above maxRetainedValues, got cap=%d", cap(p.vals))
+	valsCap, _, _ = p.AllScratchCaps()
+	if valsCap != 0 {
+		t.Errorf("expected Parser.vals to be dropped above MaxRetainedValues, got cap=%d", valsCap)
 	}
 	assertParserClean(t, &p)
 }
 
 func TestStringifierScratchCleared(t *testing.T) {
 	cx, host := engine.NewExecutionContext(nil)
-	var p Parser
-	var s Stringifier
+	var p json.Parser
+	var s json.Stringifier
 
 	// Normal stringify of nested objects and arrays.
 	nested := p.Parse(cx, `{"a":1,"b":[2,{"c":"hello","d":{"e":3,"f":4}}],"g":"world"}`)
 	_ = s.Stringify(cx, nested, storage.Undefined, storage.Undefined)
-	if cap(s.stack) == 0 || cap(s.keys) == 0 || cap(s.getCaches) == 0 || cap(s.toJSONCaches) == 0 {
+	stackCap, keysCap, getCap, toJSONCap := s.AllScratchCaps()
+	if stackCap == 0 || keysCap == 0 || getCap == 0 || toJSONCap == 0 {
 		t.Fatalf("expected Stringifier scratch slices to grow: stack=%d keys=%d get=%d toJSON=%d",
-			cap(s.stack), cap(s.keys), cap(s.getCaches), cap(s.toJSONCaches))
+			stackCap, keysCap, getCap, toJSONCap)
 	}
 	assertStringifierClean(t, &s)
 
@@ -200,10 +171,10 @@ func TestStringifierScratchCleared(t *testing.T) {
 	}
 	assertStringifierClean(t, &s)
 
-	// Deep nesting (> stackSetThreshold) exercises stackSet clearing.
+	// Deep nesting (> StackSetThreshold) exercises stackSet clearing.
 	deepObj := cx.NewOrdinaryObject()
 	cur := deepObj
-	for range stackSetThreshold + 20 {
+	for range json.StackSetThreshold + 20 {
 		next := cx.NewOrdinaryObject()
 		cx.Define(cur, cx.Intern("next"), storage.ObjectValue(next), storage.FlagsData)
 		cur = next
@@ -296,8 +267,8 @@ func TestStringifierScratchCleared(t *testing.T) {
 
 	// Throwing Proxy getOwnPropertyDescriptor mid-EnumerableOwnKeys after earlier keys were appended
 	// directly into s.keys's retained backing array.
-	if cap(s.keys) < 3 {
-		t.Fatalf("expected retained cap(s.keys) >= 3 before proxy test, got %d", cap(s.keys))
+	if keysCap, _ := s.ScratchCaps(); keysCap < 3 {
+		t.Fatalf("expected retained cap(s.keys) >= 3 before proxy test, got %d", keysCap)
 	}
 	target := cx.NewOrdinaryObject()
 	cx.Define(target, cx.Intern("k1"), storage.Number(1), storage.FlagsData)
@@ -320,7 +291,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 	mustThrow(t, "throwing proxy EnumerableOwnKeys", func() {
 		_ = s.Stringify(cx, storage.ObjectValue(proxy), storage.Undefined, storage.Undefined)
 	})
-	if cap(s.keys) == 0 {
+	if keysCap, _ := s.ScratchCaps(); keysCap == 0 {
 		t.Fatalf("expected s.keys capacity to remain retained after proxy throw")
 	}
 	assertStringifierClean(t, &s)
@@ -330,7 +301,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 	if got != "1" {
 		t.Fatalf("tiny stringify = %q, want %q", got, "1")
 	}
-	if cap(s.keys) == 0 || cap(s.getCaches) == 0 {
+	if keysCap, getCap := s.ScratchCaps(); keysCap == 0 || getCap == 0 {
 		t.Fatalf("expected retained capacity after tiny stringify")
 	}
 	assertStringifierClean(t, &s)
@@ -343,14 +314,14 @@ func TestStringifierScratchCleared(t *testing.T) {
 	// Delete a property to force a private shape.
 	cx.DeleteProp(priv, storage.NamedKey(cx.Intern("p0")))
 	_ = s.Stringify(cx, storage.ObjectValue(priv), storage.Undefined, storage.Undefined)
-	if s.keys != nil || cap(s.getCaches) > maxRetainedCaches {
-		t.Errorf("expected keys dropped and getCaches bounded: keys=%d getCaches=%d", cap(s.keys), cap(s.getCaches))
+	if keysCap, getCap := s.ScratchCaps(); keysCap != 0 || getCap > json.MaxRetainedCaches {
+		t.Errorf("expected keys dropped and getCaches bounded: keys=%d getCaches=%d", keysCap, getCap)
 	}
 	assertStringifierClean(t, &s)
 
 	// Re-grow retained capacity below maxRetainedScratch, then interrupt mid-private EnumerableOwnKeys.
 	_ = s.Stringify(cx, nested, storage.Undefined, storage.Undefined)
-	if cap(s.keys) == 0 {
+	if keysCap, _ := s.ScratchCaps(); keysCap == 0 {
 		t.Fatalf("expected retained s.keys before interrupt test")
 	}
 	host.Interrupt(errors.New("stop stringify"))
@@ -376,10 +347,10 @@ func makeLargeJSONObject(n int) wtf8.String {
 
 func BenchmarkParseTinyAfterLarge(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
-	const largeSize = maxRetainedValues / 2
+	const largeSize = json.MaxRetainedValues / 2
 
 	b.Run("Fresh", func(b *testing.B) {
-		var p Parser
+		var p json.Parser
 		b.ReportAllocs()
 		for b.Loop() {
 			_ = p.Parse(cx, "1")
@@ -387,16 +358,17 @@ func BenchmarkParseTinyAfterLarge(b *testing.B) {
 	})
 
 	b.Run("AfterLarge", func(b *testing.B) {
-		var p Parser
+		var p json.Parser
 		_, _ = p.ParseWithRecord(cx, makeLargeJSONObject(largeSize))
-		if cap(p.vals) < largeSize || cap(p.vals) > maxRetainedValues {
-			b.Fatalf("unexpected cap(p.vals) = %d", cap(p.vals))
+		valsCap, keysCap, recsCap := p.AllScratchCaps()
+		if valsCap < largeSize || valsCap > json.MaxRetainedValues {
+			b.Fatalf("unexpected cap(p.vals) = %d", valsCap)
 		}
-		if cap(p.keys) < largeSize || cap(p.keys) > maxRetainedKeys {
-			b.Fatalf("unexpected cap(p.keys) = %d", cap(p.keys))
+		if keysCap < largeSize || keysCap > json.MaxRetainedKeys {
+			b.Fatalf("unexpected cap(p.keys) = %d", keysCap)
 		}
-		if cap(p.recs) < largeSize || cap(p.recs) > maxRetainedPtrs {
-			b.Fatalf("unexpected cap(p.recs) = %d", cap(p.recs))
+		if recsCap < largeSize || recsCap > json.MaxRetainedPtrs {
+			b.Fatalf("unexpected cap(p.recs) = %d", recsCap)
 		}
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -408,10 +380,10 @@ func BenchmarkParseTinyAfterLarge(b *testing.B) {
 
 func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
-	const largeSize = maxRetainedCaches / 2
+	const largeSize = json.MaxRetainedCaches / 2
 
 	b.Run("Fresh", func(b *testing.B) {
-		var s Stringifier
+		var s json.Stringifier
 		b.ReportAllocs()
 		for b.Loop() {
 			_ = s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined)
@@ -419,23 +391,24 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 	})
 
 	b.Run("AfterLarge", func(b *testing.B) {
-		var p Parser
+		var p json.Parser
 		deep := p.Parse(cx, wtf8.String(strings.Repeat(`{"a":`, 512)+`1`+strings.Repeat(`}`, 512)))
 		largeObj := p.Parse(cx, makeLargeJSONObject(largeSize))
-		var s Stringifier
+		var s json.Stringifier
 		_ = s.Stringify(cx, deep, storage.Undefined, storage.Undefined)
 		_ = s.Stringify(cx, largeObj, storage.Undefined, storage.Undefined)
-		if cap(s.stack) < 512 || cap(s.stack) > maxRetainedPtrs {
-			b.Fatalf("unexpected cap(s.stack) = %d", cap(s.stack))
+		stackCap, keysCap, getCap, toJSONCap := s.AllScratchCaps()
+		if stackCap < 512 || stackCap > json.MaxRetainedPtrs {
+			b.Fatalf("unexpected cap(s.stack) = %d", stackCap)
 		}
-		if cap(s.toJSONCaches) < 512 || cap(s.toJSONCaches) > maxRetainedCaches {
-			b.Fatalf("unexpected cap(s.toJSONCaches) = %d", cap(s.toJSONCaches))
+		if toJSONCap < 512 || toJSONCap > json.MaxRetainedCaches {
+			b.Fatalf("unexpected cap(s.toJSONCaches) = %d", toJSONCap)
 		}
-		if cap(s.keys) < largeSize || cap(s.keys) > maxRetainedKeys {
-			b.Fatalf("unexpected cap(s.keys) = %d", cap(s.keys))
+		if keysCap < largeSize || keysCap > json.MaxRetainedKeys {
+			b.Fatalf("unexpected cap(s.keys) = %d", keysCap)
 		}
-		if cap(s.getCaches) < largeSize || cap(s.getCaches) > maxRetainedCaches {
-			b.Fatalf("unexpected cap(s.getCaches) = %d", cap(s.getCaches))
+		if getCap < largeSize || getCap > json.MaxRetainedCaches {
+			b.Fatalf("unexpected cap(s.getCaches) = %d", getCap)
 		}
 		b.ReportAllocs()
 		b.ResetTimer()

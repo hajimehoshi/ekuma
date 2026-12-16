@@ -14,8 +14,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
+
+// MaxBytes is the largest length a JavaScript string may have, in bytes.
+const MaxBytes = limits.MaxStringLength
 
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string
@@ -881,30 +885,6 @@ func (b *Buffer) WriteStringBytes(s []byte) {
 	b.buf = append(b.buf, s...)
 }
 
-// writeRepeated appends the JavaScript string s count times.
-func (b *Buffer) writeRepeated(s String, count int) {
-	if count <= 0 {
-		return
-	}
-	if JoinsPair(s, s) {
-		for range count {
-			b.WriteString(s)
-		}
-		return
-	}
-	b.WriteString(s)
-	n := (count - 1) * len(s)
-	if n == 0 {
-		return
-	}
-	b.Grow(n)
-	start := len(b.buf)
-	b.buf = append(b.buf, s...)
-	for w := len(s); w < n; w = len(b.buf) - start {
-		b.buf = append(b.buf, b.buf[start:start+min(w, n-w)]...)
-	}
-}
-
 // String returns the built string.
 func (b *Buffer) String() String {
 	checkCanonicalBytes(b.buf)
@@ -954,20 +934,6 @@ func (b *LimitedBuffer) Grow(n int) {
 		copy(buf, b.buf)
 		b.buf = buf
 	}
-}
-
-// tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
-// exceed b.Limit.
-func (b *LimitedBuffer) tryWriteRune(r rune) bool {
-	add := runeLen(r)
-	if IsLowSurrogate(r) && endsWithHigh(b.buf) {
-		add = 1
-	}
-	if add > b.Limit-len(b.buf) {
-		return false
-	}
-	b.WriteRune(r)
-	return true
 }
 
 // TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.

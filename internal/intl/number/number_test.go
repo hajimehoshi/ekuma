@@ -4,6 +4,7 @@
 package number_test
 
 import (
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -13,6 +14,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
+
+func mustFormatToString(f *number.Formatter, poller poll.Poller, x number.Decimal) string {
+	s, _ := f.FormatToStringLimited(poller, x, math.MaxInt)
+	return s
+}
 
 func TestParse(t *testing.T) {
 	for _, tc := range []struct {
@@ -548,7 +554,7 @@ func TestFormat(t *testing.T) {
 	} {
 		f := number.NewFormatter(&tc.o)
 		x := number.Parse(nil, tc.in)
-		if got := f.FormatToString(nil, x); got != tc.want {
+		if got := mustFormatToString(f, nil, x); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 		if got := number.String(nil, f.Format(nil, x)); got != tc.want {
@@ -588,7 +594,7 @@ func TestCompactPatternSelection(t *testing.T) {
 			want: "1,1 millier",
 		},
 	} {
-		if got := f.FormatToString(nil, number.Parse(nil, tc.in)); got != tc.want {
+		if got := mustFormatToString(f, nil, number.Parse(nil, tc.in)); got != tc.want {
 			t.Errorf("formatting %s: got %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -695,7 +701,7 @@ func TestFormatPoll(t *testing.T) {
 			f := number.NewFormatter(&tc.opts)
 			for _, format := range []func(poll.Poller){
 				func(p poll.Poller) { f.Format(p, x) },
-				func(p poll.Poller) { f.FormatToString(p, x) },
+				func(p poll.Poller) { mustFormatToString(f, p, x) },
 			} {
 				func() {
 					defer func() {
@@ -790,7 +796,7 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		},
 	} {
 		f := number.NewFormatter(&tc.opts)
-		if got := f.FormatToString(nil, tc.x); got != tc.want {
+		if got := mustFormatToString(f, nil, tc.x); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -834,14 +840,14 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := number.NewFormatter(&tc.opts)
-			if got := f.FormatToString(nil, big); got != tc.want {
+			if got := mustFormatToString(f, nil, big); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 			const runs = 100
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			for range runs {
-				if got := f.FormatToString(nil, big); got != tc.want {
+				if got := mustFormatToString(f, nil, big); got != tc.want {
 					t.Fatalf("got %q, want %q", got, tc.want)
 				}
 			}
@@ -1000,8 +1006,8 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digitsInt,
 	})
-	zeroUnit := f.FormatToString(nil, number.Parse(nil, "0"))
-	negExpUnit := f.FormatToString(nil, number.Parse(nil, "0.1"))
+	zeroUnit := mustFormatToString(f, nil, number.Parse(nil, "0"))
+	negExpUnit := mustFormatToString(f, nil, number.Parse(nil, "0.1"))
 	// Both select the "many" unit form ("метров"), differing only in the exponent part.
 	if !strings.HasSuffix(zeroUnit, "метров") {
 		t.Fatalf("FormatToString(0) = %q, want suffix %q", zeroUnit, "метров")
@@ -1068,7 +1074,7 @@ func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
 			Digits:          digits,
 		})
 		x := number.Parse(nil, tc.in)
-		if got := f.FormatToString(nil, x); got != tc.wantFormat {
+		if got := mustFormatToString(f, nil, x); got != tc.wantFormat {
 			t.Errorf("Formatter(%s, %s).FormatToString(%s) = %q, want %q", tc.notation, tc.mode, tc.in, got, tc.wantFormat)
 		}
 		pf := number.NewPluralFormatter("en", tc.notation, false, digits)
@@ -1107,7 +1113,7 @@ func BenchmarkFormatScientificLargeExponent(b *testing.B) {
 			})
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = f.FormatToString(nil, x)
+				_ = mustFormatToString(f, nil, x)
 			}
 		})
 	}
@@ -1160,7 +1166,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(1234.56)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(nil, x)
+			_ = mustFormatToString(f, nil, x)
 		}
 	})
 	b.Run("NegativeDecimal", func(b *testing.B) {
@@ -1176,7 +1182,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(-1234.56)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(nil, x)
+			_ = mustFormatToString(f, nil, x)
 		}
 	})
 	b.Run("CompactShort", func(b *testing.B) {
@@ -1193,7 +1199,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(1234567)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(nil, x)
+			_ = mustFormatToString(f, nil, x)
 		}
 	})
 }
@@ -1221,7 +1227,7 @@ func TestCompactAutoGroupingUsesMin2(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digits,
 	})
-	if got, want := fAuto.FormatToString(nil, number.FromFloat(-9007199254740991)), "-9007TB"; got != want {
+	if got, want := mustFormatToString(fAuto, nil, number.FromFloat(-9007199254740991)), "-9007TB"; got != want {
 		t.Errorf("compact useGrouping=auto: got %q, want %q", got, want)
 	}
 	fAlways := number.NewFormatter(&number.Options{
@@ -1236,7 +1242,7 @@ func TestCompactAutoGroupingUsesMin2(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digits,
 	})
-	if got, want := fAlways.FormatToString(nil, number.FromFloat(-9007199254740991)), "-9,007TB"; got != want {
+	if got, want := mustFormatToString(fAlways, nil, number.FromFloat(-9007199254740991)), "-9,007TB"; got != want {
 		t.Errorf("compact useGrouping=always: got %q, want %q", got, want)
 	}
 }
@@ -1372,7 +1378,7 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 				SignDisplay:     "auto",
 				Digits:          digits,
 			})
-			parts := f.FormatRange(nil, number.Parse(nil, tc.x), number.Parse(nil, tc.y))
+			parts, _ := f.FormatRangeLimited(nil, number.Parse(nil, tc.x), number.Parse(nil, tc.y), math.MaxInt, math.MaxInt)
 			var b strings.Builder
 			for _, p := range parts {
 				b.WriteString(p.Value)
@@ -1435,10 +1441,10 @@ func TestFormatLimitedStrictBounds(t *testing.T) {
 	if got := number.String(nil, f.Format(nil, x)); got != "1,234.5" {
 		t.Errorf("String(Format(1234.5)) = %q, want %q", got, "1,234.5")
 	}
-	if got := f.FormatToString(nil, x); got != "1,234.5" {
+	if got := mustFormatToString(f, nil, x); got != "1,234.5" {
 		t.Errorf("FormatToString(1234.5) = %q, want %q", got, "1,234.5")
 	}
-	if got := f.FormatRange(nil, x, y); len(got) == 0 {
-		t.Errorf("FormatRange(1234.5, 6789.5) returned empty parts")
+	if got, _ := f.FormatRangeLimited(nil, x, y, math.MaxInt, math.MaxInt); len(got) == 0 {
+		t.Errorf("FormatRangeLimited(1234.5, 6789.5) returned empty parts")
 	}
 }

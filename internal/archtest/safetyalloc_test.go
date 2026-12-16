@@ -990,8 +990,6 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 			lookupFunc("internal/wtf8", "MapWellFormed"):                           "wtf8.MapWellFormed",
 			lookupMethod("internal/intl/number", "Formatter", "Format"):            "(*number.Formatter).Format",
 			lookupMethod("internal/intl/number", "Formatter", "FormatWithOptions"): "(*number.Formatter).FormatWithOptions",
-			lookupMethod("internal/intl/number", "Formatter", "formatToString"):    "(*number.Formatter).formatToString",
-			lookupMethod("internal/intl/number", "Formatter", "formatRange"):       "(*number.Formatter).formatRange",
 			lookupMethod("internal/intl/list", "Formatter", "Format"):              "(*list.Formatter).Format",
 		}
 
@@ -1377,7 +1375,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	"storage.StringBuf.growDouble":           "called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)",
 	"storage.PropCache.RememberRead":         "clears fixed-size inline cache map (len < 64)",
 	"storage.NewObjectLit":                   "copies at most maxInstanceSlots (16) slots",
-	"storage.Copy":                           "polled bulk copy helper itself; final copy has len <= PollChunk",
 	"storage.copyString":                     "polled bulk copy helper itself; final copy has len <= PollChunk",
 	"storage.copySliceWithin":                "polled bulk copySliceWithin helper itself; each copy has len <= PollChunk",
 	"storage.Object.TakeDataProperties":      "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
@@ -1391,7 +1388,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	"storage.Truncated":                      "generic slice tail-zeroing helper used across bounded callers",
 	"storage.Object.leaveSlots":              "reachable from context-free VM.ValueOf; clears detached slot storage",
 	"storage.Object.appendNum":               "guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy",
-	"storage.Clear":                          "chunked loop at PollChunk with p.Poll()",
 
 	// internal/collection
 	"collection.Table.resizeSmall":   "bounded by blockSize (128)",

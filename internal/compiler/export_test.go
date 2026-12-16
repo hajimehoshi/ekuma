@@ -17,7 +17,27 @@ const (
 	MaxSearches     = maxSearches
 
 	MaxLoopScanNodes = maxLoopScanNodes
+	MaxScanned       = maxScanned
 )
+
+// ConstPoolForTest wraps an unexported function constant pool for external tests.
+type ConstPoolForTest struct {
+	c *compiler
+	f *fn
+}
+
+// NewConstPoolForTest creates a fresh constant pool for testing.
+func NewConstPoolForTest() *ConstPoolForTest {
+	c := newCompiler(&ast.Program{}, "test.js")
+	return &ConstPoolForTest{
+		c: c,
+		f: c.newFn(nil, nil, "f"),
+	}
+}
+
+func (p *ConstPoolForTest) Release()                 { p.c.release() }
+func (p *ConstPoolForTest) ConstNum(v float64) int32 { return p.f.constNum(v) }
+func (p *ConstPoolForTest) Finish() *bytecode.Func   { return p.f.finish() }
 
 // KeptScratch compiles the scripts progs in turn with one scratch set and returns the total
 // capacity of the code buffers and counts of retained function states, symbol and binding

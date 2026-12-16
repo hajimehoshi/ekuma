@@ -9,6 +9,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
+// MaxStringLength is the largest length a string may have, in bytes.
+const MaxStringLength = wtf8.MaxBytes
+
 // stringPos is a [wtf8.Pos] in a string of at most MaxStringLength bytes.
 type stringPos struct {
 	unit int32

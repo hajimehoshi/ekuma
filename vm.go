@@ -19,6 +19,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -64,7 +65,10 @@ type VM struct {
 	valueSliceElems map[uintptr]struct{}
 }
 
-const valuePathLinearLimit = 32
+const (
+	valuePathLinearLimit = 32
+	maxValueDepth        = limits.MaxValueDepth
+)
 
 // containerID identifies a map by its pointer, or a slice by the element slot currently being converted.
 type containerID struct {

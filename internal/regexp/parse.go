@@ -9,8 +9,15 @@ import (
 	"math"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+const (
+	maxDepth = limits.MaxRegExpDepth
+	maxNodes = limits.MaxRegExpNodes
+	maxInsts = limits.MaxRegExpInsts
 )
 
 type nodeOp uint8

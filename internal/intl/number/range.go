@@ -64,15 +64,7 @@ func codePoints(parts ...[]Part) int {
 	return n
 }
 
-// formatRange implements PartitionNumberRangePattern for x and y, which are not
-// not-a-number. poller, which may be nil, is called now and then during a long number, and may
-// stop the formatting by panicking.
-func (f *Formatter) formatRange(poller poll.Poller, x, y Decimal) []rangePart {
-	parts, _ := f.FormatRangeLimited(poller, x, y, math.MaxInt, math.MaxInt)
-	return parts
-}
-
-// FormatRangeLimited is [Formatter.formatRange] bounded to at most maxBytes bytes and maxParts
+// FormatRangeLimited formats the range x..y bounded to at most maxBytes bytes and maxParts
 // parts. It reports false when either bound is exceeded.
 func (f *Formatter) FormatRangeLimited(poller poll.Poller, x, y Decimal, maxBytes, maxParts int) ([]rangePart, bool) {
 	if maxBytes <= 0 || maxParts <= 0 {

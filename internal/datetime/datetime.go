@@ -49,11 +49,6 @@ func dayNumber(t float64) float64 {
 	return math.Floor(t / msPerDay)
 }
 
-// timeWithinDay returns the milliseconds since midnight for the time value t.
-func timeWithinDay(t float64) float64 {
-	return modulo(t, msPerDay)
-}
-
 // clockFields returns the time of day for a finite time value.
 func clockFields(t float64) (hour, minute, second int, millisecond float64) {
 	if -maxExactInt <= t && t <= maxExactInt && t == math.Trunc(t) {

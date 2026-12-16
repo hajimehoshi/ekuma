@@ -3,6 +3,4 @@
 
 package datetime
 
-var TimeWithinDay = timeWithinDay
-
 var AddPlatformZoneIDs = addPlatformZoneIDs

@@ -31,3 +31,13 @@ const (
 	MaxIdleRegsForTest     = maxIdleRegs
 	MaxIdleLooksForTest    = maxIdleLooks
 )
+
+type CharSet = charSet
+
+var (
+	DigitSet           = digitSet
+	SpaceSet           = spaceSet
+	WordSet            = wordSet
+	WordSetUnicodeFold = wordSetUnicodeFold
+	FoldClosure        = foldClosure
+)

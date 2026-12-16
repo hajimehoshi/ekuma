@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -15,9 +16,14 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// maxArrayFromPresize is the largest number of elements that Array.from reserves for the values
-// of an iterator before it has them.
-const maxArrayFromPresize = 1 << 16
+const (
+	// maxArrayFromPresize is the largest number of elements that Array.from reserves for the values
+	// of an iterator before it has them.
+	maxArrayFromPresize = 1 << 16
+
+	// maxFlatDepth is the nesting depth at which Array.prototype.flat throws a RangeError.
+	maxFlatDepth = limits.MaxFlatDepth
+)
 
 // bigKey returns the property key for an integer index, which may be beyond the array indices.
 func bigKey(cx *engine.ExecutionContext, i int64) storage.PropKey {

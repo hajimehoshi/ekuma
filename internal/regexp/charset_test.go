@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package regexp
+package regexp_test
 
 import (
 	"slices"
 	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 )
 
 // TestBuiltInClassSetsFoldClosed verifies that the built-in class escape sets used without
@@ -13,18 +15,18 @@ import (
 func TestBuiltInClassSetsFoldClosed(t *testing.T) {
 	cases := []struct {
 		name        string
-		set         charSet
+		set         regexp.CharSet
 		unicodeMode bool
 	}{
-		{"digitSet/ucs2", digitSet, false},
-		{"digitSet/unicode", digitSet, true},
-		{"spaceSet/ucs2", spaceSet, false},
-		{"spaceSet/unicode", spaceSet, true},
-		{"wordSet/ucs2", wordSet, false},
-		{"wordSetUnicodeFold/unicode", wordSetUnicodeFold, true},
+		{"digitSet/ucs2", regexp.DigitSet, false},
+		{"digitSet/unicode", regexp.DigitSet, true},
+		{"spaceSet/ucs2", regexp.SpaceSet, false},
+		{"spaceSet/unicode", regexp.SpaceSet, true},
+		{"wordSet/ucs2", regexp.WordSet, false},
+		{"wordSetUnicodeFold/unicode", regexp.WordSetUnicodeFold, true},
 	}
 	for _, tc := range cases {
-		if got := foldClosure(tc.set, tc.unicodeMode); !slices.Equal(got, tc.set) {
+		if got := regexp.FoldClosure(tc.set, tc.unicodeMode); !slices.Equal(got, tc.set) {
 			t.Errorf("%s: foldClosure changed set: got %v, want %v", tc.name, got, tc.set)
 		}
 	}

@@ -12,11 +12,19 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
+)
+
+const (
+	maxDepth             = limits.MaxEngineDepth
+	maxNatives           = limits.MaxEngineNatives
+	defaultMaxStackSlots = limits.DefaultMaxStackSlots
+	MaxBufferLength      = limits.MaxBufferLength
 )
 
 // NativeFunc is a function implemented in Go.

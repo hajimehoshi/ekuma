@@ -8,12 +8,18 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
-const maxRetainedBuffer = 1 << 18
+const (
+	// maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
+	maxRetainedBuffer = 1 << 18
+
+	// maxDepth is the nesting depth at which Parse, Stringify, and [Revive] throw a RangeError.
+	maxDepth = limits.MaxJSONDepth
+)
 
 // record is a JSON Parse record: what a part of the text produced, for [Revive].
 type record struct {

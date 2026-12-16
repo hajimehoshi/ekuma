@@ -61,7 +61,8 @@ func TestRangeLimits(t *testing.T) {
 			t.Errorf("MsFromTime(%v): got %v, want %v", tc.tv, got, tc.ms)
 		}
 		day := datetime.MakeDay(tc.year, tc.month, tc.date)
-		if got := datetime.MakeDate(day, datetime.TimeWithinDay(tc.tv)); got != tc.tv {
+		timeOfDay := datetime.MakeTime(datetime.HourFromTime(tc.tv), datetime.MinFromTime(tc.tv), datetime.SecFromTime(tc.tv), datetime.MsFromTime(tc.tv))
+		if got := datetime.MakeDate(day, timeOfDay); got != tc.tv {
 			t.Errorf("MakeDate of the components of %v: got %v", tc.tv, got)
 		}
 	}

@@ -36,7 +36,8 @@ internal/srcpos + internal/parser -> internal/ast -> internal/compiler -> intern
 
 Supporting packages follow the same layering:
 
-- **Leaf primitives and utilities**: `internal/poll` defines cooperative interruption polling;
+- **Leaf primitives and utilities**: `internal/limits` defines target-dependent memory and recursion
+  ceilings; `internal/poll` defines cooperative interruption polling;
   `internal/wtf8` implements WTF-8 strings; `internal/shortstrings` packs short strings into a
   64-bit word; `internal/xstrings` holds string casing and search helpers; `internal/xmath` and
   `internal/numconv` implement ECMAScript math and number parsing/formatting; `internal/element`

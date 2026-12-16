@@ -420,27 +420,6 @@ func ParseDecimal(data uint64, n int) (uint32, bool) {
 	return foldDecimal(v), true
 }
 
-// parseSignedDecimal parses an optional leading '-' followed by ASCII decimal digits.
-func parseSignedDecimal(data uint64, n int) (int32, bool) {
-	if n <= 0 || n > MaxBytes {
-		return 0, false
-	}
-	neg := false
-	if byte(data) == '-' {
-		neg = true
-		data >>= 8
-		n--
-	}
-	u, ok := ParseDecimal(data, n)
-	if !ok {
-		return 0, false
-	}
-	if neg {
-		return -int32(u), true
-	}
-	return int32(u), true
-}
-
 // parseUnsignedFloat parses a packed unsigned decimal literal with an optional '.'.
 func parseUnsignedFloat(data uint64, n int) (float64, bool) {
 	if n <= 0 || n > MaxBytes {

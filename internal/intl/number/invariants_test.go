@@ -4,6 +4,7 @@
 package number_test
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 					if len(parts) == 0 {
 						t.Fatalf("%s/%s/%s (%s): empty parts", l, style, notation, in.name)
 					}
-					if got, want := fm.FormatToString(nil, x), number.String(nil, parts); got != want {
+					if got, want := mustFormatToString(fm, nil, x), number.String(nil, parts); got != want {
 						t.Errorf("%s/%s/%s (%s): FormatToString=%q != join(Format)=%q", l, style, notation, in.name, got, want)
 					}
 					// Bidi controls must be emitted as literal parts, never inside percentSign.
@@ -102,7 +103,7 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 				}
 				// Range invariants on finite pairs.
 				x, y := number.Parse(nil, "1"), number.Parse(nil, "1500")
-				rparts := fm.FormatRange(nil, x, y)
+				rparts, _ := fm.FormatRangeLimited(nil, x, y, math.MaxInt, math.MaxInt)
 				if len(rparts) == 0 {
 					t.Errorf("%s/%s/%s: empty FormatRange", l, style, notation)
 				}
@@ -453,11 +454,11 @@ func FuzzNumberFormat(f *testing.F) {
 		fm := number.NewFormatter(opts)
 		parts := fm.Format(nil, x)
 		joined := number.String(nil, parts)
-		if got := fm.FormatToString(nil, x); got != joined {
+		if got := mustFormatToString(fm, nil, x); got != joined {
 			t.Fatalf("FormatToString(%q) = %q != join(Format) = %q", raw, got, joined)
 		}
 		if !x.IsNaN() {
-			rparts := fm.FormatRange(nil, x, x)
+			rparts, _ := fm.FormatRangeLimited(nil, x, x, math.MaxInt, math.MaxInt)
 			var b strings.Builder
 			for _, p := range rparts {
 				b.WriteString(p.Value)

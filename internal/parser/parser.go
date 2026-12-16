@@ -21,9 +21,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+const (
+	maxDepth = limits.MaxParserDepth
+	maxLinks = limits.MaxParserLinks
 )
 
 // Options describes the context that source text is parsed in.

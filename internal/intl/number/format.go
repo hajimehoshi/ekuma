@@ -1010,14 +1010,7 @@ func (f *Formatter) FormatWithOptions(poller poll.Poller, o *Options, x Decimal)
 	return nf.Format(poller, x)
 }
 
-// formatToString implements FormatNumeric: it returns the string of the parts of
-// [Formatter.Format]. poller is as for [Formatter.Format].
-func (f *Formatter) formatToString(poller poll.Poller, x Decimal) string {
-	s, _ := f.FormatToStringLimited(poller, x, math.MaxInt)
-	return s
-}
-
-// FormatToStringLimited is [Formatter.formatToString] bounded to at most maxBytes bytes.
+// FormatToStringLimited formats x as a string bounded to at most maxBytes bytes.
 // It reports false when the formatted string would exceed maxBytes.
 func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxBytes int) (string, bool) {
 	if maxBytes <= 0 {

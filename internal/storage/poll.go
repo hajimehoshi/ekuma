@@ -146,7 +146,7 @@ func (p *Poller) ResumeInterruption() {
 
 // PollChunk is the number of elements that a bulk copy moves between two checks for an
 // interruption.
-const PollChunk = 1 << 20
+const PollChunk = poll.Chunk
 
 // compareBudget is the number of bytes that comparisons with one value read between two checks
 // for an interruption. A single comparison can read more.
@@ -202,15 +202,7 @@ func appendSlice[T any](p *Poller, dst, src []T) []T {
 // Copy is copy for slices that do not overlap, checking for an interruption while it
 // copies many elements.
 func Copy[T any](p *Poller, dst, src []T) int {
-	n := min(len(dst), len(src))
-	chunk := poll.ChunkFor[T]()
-	for len(src) > chunk && len(dst) > chunk {
-		copy(dst, src[:chunk])
-		dst, src = dst[chunk:], src[chunk:]
-		p.Poll()
-	}
-	copy(dst, src)
-	return n
+	return poll.Copy(p, dst, src)
 }
 
 // copySliceWithin copies count elements within s from from to to, handling overlap and
@@ -248,13 +240,5 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 
 // Clear is clear, checking for an interruption while it clears many elements.
 func Clear[T any](p *Poller, s []T) {
-	chunk := poll.ChunkFor[T]()
-	for i := 0; i < len(s); {
-		if i > 0 {
-			p.Poll()
-		}
-		end := i + min(chunk, len(s)-i)
-		clear(s[i:end])
-		i = end
-	}
+	poll.Clear(p, s)
 }

@@ -678,36 +678,6 @@ func TestRepeat(t *testing.T) {
 	}
 }
 
-func TestParseSignedDecimal(t *testing.T) {
-	for _, tc := range []struct {
-		in   wtf8.String
-		want int32
-		ok   bool
-	}{
-		{"", 0, false},
-		{"-", 0, false},
-		{"+", 0, false},
-		{"0", 0, true},
-		{"-0", 0, true},
-		{"5", 5, true},
-		{"-5", -5, true},
-		{"12345678", 12345678, true},
-		{"-1234567", -1234567, true},
-		{"+12", 0, false},
-		{" 12", 0, false},
-		{"12 ", 0, false},
-		{"1.2", 0, false},
-		{"0x10", 0, false},
-		{"\x80", 0, false},
-		{"1\x00", 0, false},
-	} {
-		got, ok := shortstrings.ParseSignedDecimal(shortstrings.Pack(tc.in), len(tc.in))
-		if ok != tc.ok || (ok && got != tc.want) {
-			t.Errorf("ParseSignedDecimal(%q) = (%d, %t), want (%d, %t)", tc.in, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
 func TestParseShortFloat(t *testing.T) {
 	for _, tc := range []struct {
 		in   wtf8.String
