@@ -729,7 +729,7 @@ func validated(f *bytecode.Func) *bytecode.Func {
 func newCompiler(prog *ast.Program, file string) *compiler {
 	return &compiler{
 		prog:    prog,
-		file:    file,
+		file:    strings.Clone(file),
 		lines:   srcpos.NewTable(prog.Source),
 		scratch: getScratch(),
 	}

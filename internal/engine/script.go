@@ -5,6 +5,7 @@ package engine
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
@@ -121,6 +122,7 @@ func (s *Script) CallScript() storage.Value {
 // not a valid script. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileScriptCode(poller poll.Poller, file string, src wtf8.String) (*bytecode.Func, error) {
+	file = strings.Clone(file)
 	prog, err := parser.ParseScript(src, parser.Options{
 		Poll: poller,
 	})
@@ -145,6 +147,7 @@ type UnboundScript struct {
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poller, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
+	file = strings.Clone(file)
 	bc, err := compileScriptCode(poller, file, wtf8.FromValidUTF8(poller, src))
 	if err != nil {
 		return nil, err

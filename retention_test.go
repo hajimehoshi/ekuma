@@ -4,11 +4,13 @@
 package ekuma_test
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma"
@@ -194,4 +196,141 @@ func TestMatchResultShapesNoRealmRetention(t *testing.T) {
 	}()
 	waitWeakCollected(t, wp, "RealmPart.matchResultShapes")
 	runtime.KeepAlive(&vm)
+}
+
+func TestModuleSourceAndHostNamesNoRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("EvaluatedModule", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return vm.NewSyntheticModule(req.Specifier, map[string]ekuma.Value{
+				"depVal": vm.ValueOf(1),
+			}), nil
+		})
+		var wp weak.Pointer[byte]
+		var exportedFn, ns ekuma.Value
+		func() {
+			src := `import { depVal } from "dep.mjs" with { type: "js" };
+export { depVal as reexported };
+export const x = depVal + 1;
+export function small() { return x; }
+// ` + strings.Repeat("a", 2<<20)
+			wp = weak.Make(unsafe.StringData(src))
+			m, err := vm.ParseModule(ctx, "big.mjs", src)
+			if err != nil {
+				t.Fatalf("ParseModule: %v", err)
+			}
+			if _, err := m.Evaluate(ctx); err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			var err2 error
+			ns, err2 = m.Namespace(ctx)
+			if err2 != nil {
+				t.Fatalf("Namespace: %v", err2)
+			}
+			exportedFn, err2 = ns.Get(ctx, "small")
+			if err2 != nil {
+				t.Fatalf("Get(small): %v", err2)
+			}
+		}()
+		waitWeakCollected(t, wp, "evaluated Module source buffer")
+		got, err := exportedFn.Invoke(ctx)
+		if err != nil || got.Int() != 2 {
+			t.Errorf("small() = (%v, %v), want (2, nil)", got, err)
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(ns)
+		runtime.KeepAlive(exportedFn)
+	})
+
+	t.Run("UnboundModule", func(t *testing.T) {
+		var vm ekuma.VM
+		var wp weak.Pointer[byte]
+		var ns ekuma.Value
+		func() {
+			src := `export const answer = 42;
+export function getAnswer() { return answer; }
+// ` + strings.Repeat("b", 2<<20)
+			wp = weak.Make(unsafe.StringData(src))
+			u, err := ekuma.ParseUnboundModule(ctx, "unbound.mjs", src)
+			if err != nil {
+				t.Fatalf("ParseUnboundModule: %v", err)
+			}
+			m := vm.BindModule(u)
+			if _, err := m.Evaluate(ctx); err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			ns, err = m.Namespace(ctx)
+			if err != nil {
+				t.Fatalf("Namespace: %v", err)
+			}
+		}()
+		waitWeakCollected(t, wp, "UnboundModule source buffer after evaluation")
+		got, err := ns.Get(ctx, "answer")
+		if err != nil || got.Int() != 42 {
+			t.Errorf("answer = (%v, %v), want (42, nil)", got, err)
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(ns)
+	})
+
+	t.Run("HostNames", func(t *testing.T) {
+		var vm ekuma.VM
+		var weaks []weak.Pointer[byte]
+		makeSlicedName := func(prefix string) string {
+			big := prefix + strings.Repeat("z", 64<<10)
+			weaks = append(weaks, weak.Make(unsafe.StringData(big)))
+			return big[:len(prefix)]
+		}
+
+		var keepScript *ekuma.Script
+		var keepUnboundScript *ekuma.UnboundScript
+		var keepMod, keepJSONMod, keepSynthMod, keepDefSynthMod *ekuma.Module
+		var keepUnboundMod *ekuma.UnboundModule
+		var keepFn ekuma.Value
+		func() {
+			var err error
+			keepScript, err = vm.ParseScript(ctx, makeSlicedName("script.js"), "1 + 1")
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			keepUnboundScript, err = ekuma.ParseUnboundScript(ctx, makeSlicedName("unbound.js"), "1 + 1")
+			if err != nil {
+				t.Fatalf("ParseUnboundScript: %v", err)
+			}
+			keepMod, err = vm.ParseModule(ctx, makeSlicedName("mod.mjs"), "export const v = 1;")
+			if err != nil {
+				t.Fatalf("ParseModule: %v", err)
+			}
+			keepUnboundMod, err = ekuma.ParseUnboundModule(ctx, makeSlicedName("umod.mjs"), "export const v = 1;")
+			if err != nil {
+				t.Fatalf("ParseUnboundModule: %v", err)
+			}
+			keepJSONMod, err = vm.ParseJSONModule(ctx, makeSlicedName("data.json"), `{"a":1}`)
+			if err != nil {
+				t.Fatalf("ParseJSONModule: %v", err)
+			}
+			keepSynthMod = vm.NewSyntheticModule(makeSlicedName("synth.mjs"), map[string]ekuma.Value{
+				makeSlicedName("exp"): vm.ValueOf(7),
+			})
+			keepDefSynthMod = vm.NewDefaultExportSyntheticModule(makeSlicedName("def.mjs"), vm.ValueOf(8))
+			keepFn = vm.FuncOf(makeSlicedName("myFn"), func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				return nil, nil
+			})
+		}()
+
+		for i, wp := range weaks {
+			waitWeakCollected(t, wp, fmt.Sprintf("host name buffer %d", i))
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(keepScript)
+		runtime.KeepAlive(keepUnboundScript)
+		runtime.KeepAlive(keepMod)
+		runtime.KeepAlive(keepUnboundMod)
+		runtime.KeepAlive(keepJSONMod)
+		runtime.KeepAlive(keepSynthMod)
+		runtime.KeepAlive(keepDefSynthMod)
+		runtime.KeepAlive(keepFn)
+	})
 }

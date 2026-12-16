@@ -5,6 +5,7 @@ package ekuma
 
 import (
 	"context"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -257,6 +258,6 @@ func (r *Realm) newModule(name string) *Module {
 	return &Module{
 		vm:    r.vm,
 		realm: r,
-		name:  name,
+		name:  strings.Clone(name),
 	}
 }

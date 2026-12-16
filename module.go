@@ -5,6 +5,7 @@ package ekuma
 
 import (
 	"context"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -41,6 +42,7 @@ type UnboundModule struct {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
+	name = strings.Clone(name)
 	m, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundModule, error) {
 		return engine.ParseUnboundModule(poller, name, src)
 	})

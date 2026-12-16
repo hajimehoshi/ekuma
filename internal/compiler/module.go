@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -349,7 +350,40 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	f.emit(bytecode.OpReturnUndef, 0, 0, 0)
 	bf := f.finish()
 	env.finish()
+	c.detachModuleStrings(m)
 	return bf, m
+}
+
+// detachModuleStrings clones string metadata on m so none of its strings pin the parent
+// program's backing source buffer.
+func (c *compiler) detachModuleStrings(m *bytecode.Module) {
+	var pacer poll.Pacer
+	for i := range m.Requests {
+		pacer.Step(c.poll)
+		m.Requests[i].Specifier = wtf8.Clone(c.poll, m.Requests[i].Specifier)
+		for j := range m.Requests[i].Attributes {
+			pacer.Step(c.poll)
+			m.Requests[i].Attributes[j].Key = wtf8.Clone(c.poll, m.Requests[i].Attributes[j].Key)
+			m.Requests[i].Attributes[j].Value = wtf8.Clone(c.poll, m.Requests[i].Attributes[j].Value)
+		}
+	}
+	for i := range m.Bindings {
+		pacer.Step(c.poll)
+		m.Bindings[i].Name = strings.Clone(m.Bindings[i].Name)
+	}
+	for i := range m.Imports {
+		pacer.Step(c.poll)
+		m.Imports[i].ImportName = strings.Clone(m.Imports[i].ImportName)
+	}
+	for i := range m.LocalExports {
+		pacer.Step(c.poll)
+		m.LocalExports[i].Name = strings.Clone(m.LocalExports[i].Name)
+	}
+	for i := range m.IndirectExports {
+		pacer.Step(c.poll)
+		m.IndirectExports[i].Name = strings.Clone(m.IndirectExports[i].Name)
+		m.IndirectExports[i].ImportName = strings.Clone(m.IndirectExports[i].ImportName)
+	}
 }
 
 // declaredNames returns the names that the declaration s binds.

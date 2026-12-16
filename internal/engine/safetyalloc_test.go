@@ -185,6 +185,8 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.VM.mapProperties":         "sorts Go map keys bounded by maxValueElements",
 	"ekuma.VM.checkContainerCycle":   "bounded by maxValueDepth container nesting stack",
 	"ekuma.visitAnyValues":           "sorts host-supplied Go map keys during container validation",
+	"ekuma.ParseUnboundModule":       "clones host-supplied module name",
+	"ekuma.Realm.newModule":          "clones host-supplied module name",
 
 	// internal/storage
 	"storage.ComparisonBudget.SameValueZero":         "compares at most poll.Interval bytes per call to slices.Equal",
@@ -236,6 +238,9 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"engine.ExecutionContext.arith":                              "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
 	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "reverses element decorator initializers (bounded by decorator syntax count)",
 	"engine.ExecutionContext.growNatives":                        "grows native call frame slice capped to maxNatives",
+	"engine.compileModuleCode":                                   "clones host-supplied module file name",
+	"engine.compileScriptCode":                                   "clones host-supplied script file name",
+	"engine.ParseUnboundScript":                                  "clones host-supplied script file name",
 
 	// internal/builtin
 	"builtin.stringOption":          "slices.Contains over small fixed option list",

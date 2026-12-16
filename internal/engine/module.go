@@ -214,6 +214,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
+	file = strings.Clone(file)
 	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{
 		Poll: poller,
 	})
@@ -269,7 +270,7 @@ func (cx *ExecutionContext) CreateSyntheticModule(exports []SyntheticExport, hos
 		return strings.Compare(a.Name, b.Name)
 	})
 	for binding, e := range exports {
-		exportNames[binding] = e.Name
+		exportNames[binding] = strings.Clone(e.Name)
 		m.env[binding] = newCell(e.Value)
 	}
 	m.node = modulegraph.NewSyntheticNode(m, exportNames)

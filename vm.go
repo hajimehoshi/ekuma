@@ -22,6 +22,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -557,7 +558,7 @@ func funcOf(cx *engine.ExecutionContext, name string, f Func) storage.Value {
 	if f == nil {
 		panic("ekuma: FuncOf: nil Func")
 	}
-	return storage.ObjectValue(cx.NewNativeWithState(engine.HostStringText(name), 0, nativeHostFunction, f))
+	return storage.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostStringText(name)), 0, nativeHostFunction, f))
 }
 
 // nativeHostFunction leads to the code that makes its function objects.
