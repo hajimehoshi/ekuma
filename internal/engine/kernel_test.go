@@ -80,6 +80,7 @@ func init() {
 type kernelTest struct {
 	cx        *engine.ExecutionContext
 	shortcuts []*engine.Shortcut
+	cleanup   func()
 
 	// subject is the shortcut under test, and events what its calls from site did during the
 	// last run.
@@ -95,6 +96,11 @@ var errKernelInterrupt = errors.New("interrupted in a shortcut")
 
 func newKernelTest(t *testing.T) *kernelTest {
 	t.Helper()
+	return newKernelTestFor(t, "")
+}
+
+func newKernelTestFor(t *testing.T, only string) *kernelTest {
+	t.Helper()
 	k := &kernelTest{}
 	var holders []*storage.Object
 	recordBuiltins = func(cx *engine.ExecutionContext) {
@@ -108,7 +114,7 @@ func newKernelTest(t *testing.T) *kernelTest {
 	if len(holders) == 0 {
 		t.Fatal("no holders of built-in functions")
 	}
-	k.shortcuts = engine.Shortcuts(t, k.cx, holders, func(s *engine.Shortcut, form, event string) {
+	observe := func(s *engine.Shortcut, form, event string) {
 		if s != k.subject || engine.RunningFunction(k.cx).Object() != k.site.Object() {
 			return
 		}
@@ -117,7 +123,14 @@ func newKernelTest(t *testing.T) *kernelTest {
 			k.raise = false
 			k.cx.Interrupt(errKernelInterrupt)
 		}
-	})
+	}
+	if only != "" {
+		var s *engine.Shortcut
+		s, k.cleanup = engine.ShortcutFor(t, k.cx, holders, only, observe)
+		k.shortcuts = []*engine.Shortcut{s}
+	} else {
+		k.shortcuts, k.cleanup = engine.Shortcuts(t, k.cx, holders, observe)
+	}
 	if len(k.shortcuts) == 0 {
 		t.Fatal("no shortcuts")
 	}
@@ -165,13 +178,32 @@ func (k *kernelTest) array(strs []string) storage.Value {
 	return k.cx.NewArrayOf(vals)
 }
 
+func (k *kernelTest) close() {
+	if k != nil && k.cleanup != nil {
+		k.cleanup()
+	}
+}
+
+func (k *kernelTest) shortcutByName(t *testing.T, name string) *engine.Shortcut {
+	t.Helper()
+	for _, s := range k.shortcuts {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("shortcut %q not found", name)
+	return nil
+}
+
 // run calls f with site, the function of s and args. It records what the calls of the function
 // from site do.
 func (k *kernelTest) run(s *engine.Shortcut, f, site storage.Value, args ...storage.Value) (storage.Value, error) {
 	k.subject, k.site, k.events = s, site, nil
 	defer func() {
 		k.subject, k.raise = nil, false
-		k.cx.ClearInterrupt()
+		if !k.cx.Unusable() {
+			k.cx.ClearInterrupt()
+		}
 	}()
 	return k.cx.HostCall(f, storage.Undefined, append([]storage.Value{site, s.Func}, args...))
 }
@@ -332,12 +364,13 @@ func (k *kernelTest) declined(form string) bool {
 func (k *kernelTest) testCalls(t *testing.T, s *engine.Shortcut, form string) {
 	argc := formArgs[form]
 	probe := k.eval(t, "probe")
-	shortcut := k.sites(t, shortcutSites)[argc]
-	generic := k.sites(t, genericSites)[argc]
+	shortcutSrc := shortcutSites
 	if form == "number2" && slices.Contains(s.Forms, "extremum") || strings.HasPrefix(form, "method") && slices.Contains(s.Forms, "intrinsic") {
 		// The interpreter runs the calls through call itself.
-		shortcut = k.sites(t, boundSites)[argc]
+		shortcutSrc = boundSites
 	}
+	shortcut := k.sites(t, shortcutSrc)[argc]
+	generic := k.sites(t, genericSites)[argc]
 
 	var taken, declined int
 	var first []string
@@ -388,7 +421,7 @@ func (k *kernelTest) testCalls(t *testing.T, s *engine.Shortcut, form string) {
 		t.Errorf("no operands make the %s kernel decline: add some to kernel-probes.js", form)
 	}
 	k.testPending(t, s, form, pendingSites, first)
-	k.testPace(t, s, form, shortcut, generic)
+	k.testPace(t, s, form, shortcutSrc, genericSites, argc)
 	k.withHostHooks(t, func() {
 		for _, keys := range lists {
 			if !slices.ContainsFunc(keys[1:], func(key string) bool { return key != "one" }) {
@@ -453,34 +486,55 @@ func (k *kernelTest) withHostHooks(t *testing.T, f func()) {
 // testPending tests that a call of a site of src that takes form for the operands keys honors an
 // interruption that was requested before it.
 func (k *kernelTest) testPending(t *testing.T, s *engine.Shortcut, form, src string, keys []string) {
-	site := k.sites(t, src)[len(keys)-1]
-	raise := k.cx.NewFunction("raise", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+	k2 := newKernelTestFor(t, s.Name)
+	defer k2.close()
+	s2 := k2.shortcutByName(t, s.Name)
+	site := k2.sites(t, src)[len(keys)-1]
+	raise := k2.cx.NewFunction("raise", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
 		cx.Interrupt(errKernelInterrupt)
 		return storage.Undefined
 	})
-	f := k.eval(t, "(site, f, keys, raise) => site(f, raise, ...keys.map(operand))")
-	if _, err := k.run(s, f, site, k.array(keys), raise); !errors.Is(err, errKernelInterrupt) {
+	f := k2.eval(t, "(site, f, keys, raise) => site(f, raise, ...keys.map(operand))")
+	if _, err := k2.run(s2, f, site, k2.array(keys), raise); !errors.Is(err, errKernelInterrupt) {
 		t.Errorf("%s%q: got error %v after a pending interruption, want %v", form, keys, err, errKernelInterrupt)
 	}
-	if len(k.events) > 0 {
-		t.Errorf("%s%q: the call started after a pending interruption: %v", form, keys, k.events)
+	if len(k2.events) > 0 {
+		t.Errorf("%s%q: the call started after a pending interruption: %v", form, keys, k2.events)
 	}
 }
 
 // testPace tests that the calls of s that take form honor an interruption that is requested while
 // they run wherever the generic calls do.
-func (k *kernelTest) testPace(t *testing.T, s *engine.Shortcut, form string, shortcut, generic storage.Value) {
+func (k *kernelTest) testPace(t *testing.T, s *engine.Shortcut, form string, shortcutSrc, genericSrc string, argc int) {
 	if form == "extremum" {
 		// It has no operands that take long, and nothing can interrupt it.
 		return
 	}
 	var polled bool
-	// Array.prototype.pop adds a length property to a RegExp receiver, so give each call a fresh RegExp.
-	f := k.eval(t, `(site, f, keys) => site(f, ...keys.map(k => k === "RegExp" ? largeOperands[k]() : large[k]))`)
+	var k2 *kernelTest
+	defer func() {
+		k2.close()
+	}()
+	var s2 *engine.Shortcut
+	var f, shortcut, generic storage.Value
+	ensureFresh := func() {
+		if k2 != nil && !k2.cx.Unusable() {
+			return
+		}
+		k2.close()
+		k2 = newKernelTestFor(t, s.Name)
+		s2 = k2.shortcutByName(t, s.Name)
+		shortcut = k2.sites(t, shortcutSrc)[argc]
+		generic = k2.sites(t, genericSrc)[argc]
+		// Array.prototype.pop adds a length property to a RegExp receiver, so give each call a fresh RegExp.
+		f = k2.eval(t, `(site, f, keys) => site(f, ...keys.map(k => k === "RegExp" ? largeOperands[k]() : large[k]))`)
+	}
 	for _, keys := range operandLists(k.keys(t, "large"), formArgs[form], strings.HasPrefix(form, "method")) {
-		got := k.interrupted(t, s, f, shortcut, k.array(keys))
-		started, left := slices.Contains(k.events, form+" start"), slices.Contains(k.events, form+" declined")
-		want := k.interrupted(t, s, f, generic, k.array(keys))
+		ensureFresh()
+		got := k2.interrupted(t, s2, f, shortcut, k2.array(keys))
+		started, left := slices.Contains(k2.events, form+" start"), slices.Contains(k2.events, form+" declined")
+		ensureFresh()
+		want := k2.interrupted(t, s2, f, generic, k2.array(keys))
 		if got != want {
 			t.Errorf("%s%q: the call was interrupted: %t, the generic call: %t", form, keys, got, want)
 		}
@@ -666,8 +720,13 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 		if !k.declined(form) || got != want {
 			t.Errorf("indexed array getter gave %s, generic call gave %s with %v", got, want, k.events)
 		}
-		if !k.interrupted(t, s, probe, site, storage.False) || !k.interrupted(t, s, probe, site, storage.True) {
-			t.Error("indexed array getter did not honor the interruption")
+		for _, generic := range []storage.Value{storage.False, storage.True} {
+			k2 := newKernelTestFor(t, s.Name)
+			s2 := k2.shortcutByName(t, s.Name)
+			if !k2.interrupted(t, s2, k2.eval(t, "probeIndexedArray"), k2.eval(t, "indexedArraySite"), generic) {
+				t.Error("indexed array getter did not honor the interruption")
+			}
+			k2.close()
 		}
 		return
 	case "step", "framedStep":
@@ -707,6 +766,26 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 	}
 
 	var polled bool
+	var k2 *kernelTest
+	defer func() {
+		k2.close()
+	}()
+	var s2 *engine.Shortcut
+	var f2, site2 storage.Value
+	siteExpr := "stepSite"
+	if form == "pairStep" {
+		siteExpr = "pairSite"
+	}
+	ensureFresh := func() {
+		if k2 != nil && !k2.cx.Unusable() {
+			return
+		}
+		k2.close()
+		k2 = newKernelTestFor(t, s.Name)
+		s2 = k2.shortcutByName(t, s.Name)
+		site2 = k2.eval(t, siteExpr)
+		f2 = k2.eval(t, "(site, next, key, generic) => site(stepped(largeIterators[key](), next, generic))")
+	}
 	f := k.eval(t, "(site, next, key, generic) => site(stepped(largeIterators[key](), next, generic))")
 	for _, key := range k.keys(t, "largeIterators") {
 		it := k.cx.StringFromGo(key)
@@ -714,10 +793,12 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 			// The iterator is not of the kind of next.
 			continue
 		}
-		got := k.interrupted(t, s, f, site, it, storage.False)
+		ensureFresh()
+		got := k2.interrupted(t, s2, f2, site2, k2.cx.StringFromGo(key), storage.False)
 		// The step that was interrupted did not end.
-		polled = polled || got && !slices.Contains(k.events, form+" taken") && !slices.Contains(k.events, form+" declined")
-		if want := k.interrupted(t, s, f, site, it, storage.True); got != want {
+		polled = polled || got && !slices.Contains(k2.events, form+" taken") && !slices.Contains(k2.events, form+" declined")
+		ensureFresh()
+		if want := k2.interrupted(t, s2, f2, site2, k2.cx.StringFromGo(key), storage.True); got != want {
 			t.Errorf("%s of %s was interrupted: %t, the call of next: %t", form, key, got, want)
 		}
 	}

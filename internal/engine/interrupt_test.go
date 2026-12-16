@@ -5,9 +5,12 @@ package engine_test
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -39,6 +42,7 @@ func TestInterruptBetweenNumericStepAndLoopBackedge(t *testing.T) {
 			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 				t.Fatal(err)
 			}
+			visitsKey := cx.Intern("visits")
 			src := `var visits = 0;
 				(function (limit) {
 					let i = 1;
@@ -50,12 +54,9 @@ func TestInterruptBetweenNumericStepAndLoopBackedge(t *testing.T) {
 			if _, err := runScript(cx, "loop", src); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
-			v, err := runScript(cx, "after interruption", "visits")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !v.IsNumber() || v.Number() != 1 {
-				t.Errorf("visits = %v, want 1", v)
+			v, ok := storage.DiagnosticDataProperty(cx.GlobalObject().Object(), visitsKey)
+			if !ok || !v.IsNumber() || v.Number() != 1 {
+				t.Errorf("visits = %v (ok=%v), want 1", v, ok)
 			}
 		})
 	}
@@ -71,6 +72,7 @@ func TestInterruptOnLongFunctionReturn(t *testing.T) {
 	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 		t.Fatal(err)
 	}
+	returnedKey := cx.Intern("returned")
 	src := `var returned = 0;
 		function f(n) {
 			var x = 0;
@@ -86,12 +88,9 @@ func TestInterruptOnLongFunctionReturn(t *testing.T) {
 	if _, err := runScript(cx, "return", src); !errors.Is(err, cause) {
 		t.Errorf("got %v, want %v", err, cause)
 	}
-	v, err := runScript(cx, "after interruption", "returned")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.IsNumber() || v.Number() != 1 {
-		t.Errorf("returned = %v, want 1", v)
+	v, ok := storage.DiagnosticDataProperty(cx.GlobalObject().Object(), returnedKey)
+	if !ok || !v.IsNumber() || v.Number() != 1 {
+		t.Errorf("returned = %v (ok=%v), want 1", v, ok)
 	}
 }
 
@@ -140,16 +139,14 @@ func TestInterruptOnExceptionUnwind(t *testing.T) {
 			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 				t.Fatal(err)
 			}
+			handlersKey := cx.Intern("handlers")
 			src := `var handlers = 0;` + tc.body + `try { f(3); } catch (e) {}`
 			if _, err := runScript(cx, tc.name, src); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
-			v, err := runScript(cx, "after interruption", "handlers")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !v.IsNumber() || v.Number() != 0 {
-				t.Errorf("handlers = %v, want 0", v)
+			v, ok := storage.DiagnosticDataProperty(cx.GlobalObject().Object(), handlersKey)
+			if !ok || !v.IsNumber() || v.Number() != 0 {
+				t.Errorf("handlers = %v (ok=%v), want 0", v, ok)
 			}
 		})
 	}
@@ -280,12 +277,13 @@ func TestArrayTruncationPolls(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The elements that remain keep the storage, so that the removed ones are cleared.
+	doneKey := cx.Intern("done")
 	const src = `var done = false, a = new Array(3 << 20).fill(0); stop(); a.length = 1 << 20; done = true;`
 	if _, err := runScript(cx, "truncation", src); !errors.Is(err, cause) {
 		t.Errorf("got %v, want %v", err, cause)
 	}
-	if done, err := runScript(cx, "done", `done`); err != nil || storage.ToBoolean(done) {
-		t.Errorf("the truncation was not interrupted (err: %v)", err)
+	if done, ok := storage.DiagnosticDataProperty(cx.GlobalObject().Object(), doneKey); !ok || storage.ToBoolean(done) {
+		t.Errorf("the truncation was not interrupted (done=%v, ok=%v)", done, ok)
 	}
 }
 
@@ -416,29 +414,32 @@ func TestIsArrayPollsOnDeepProxyChain(t *testing.T) {
 // TestPrototypeChainWalksPoll checks that property lookup, instanceof, InheritsHasInstance, and
 // SetPrototypeOf poll for interruptions on very deep plain-object prototype chains.
 func TestPrototypeChainWalksPoll(t *testing.T) {
-	cx := newTestContext(t)
-	var leaf, other, fnWithDeepProto, ctor *storage.Object
-	var missingKey *storage.Object
-	cx.Run(func() {
-		cur := cx.NewInstance(nil)
-		for range 2 * poll.Interval {
-			cur = cx.NewInstance(cur)
+	setup := func(t *testing.T) (cx *engine.ExecutionContext, leaf, other, fnWithDeepProto, ctor, missingKey *storage.Object) {
+		t.Helper()
+		cx = newTestContext(t)
+		cx.Run(func() {
+			cur := cx.NewInstance(nil)
+			for range 2 * poll.Interval {
+				cur = cx.NewInstance(cur)
+			}
+			leaf = cur
+			other = cx.NewOrdinaryObject()
+			missingKey = cx.Intern("missingProp")
+			fnWithDeepProto = cx.NewFunction("fn", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+				return storage.Undefined
+			}).Object()
+			cx.SetProto(fnWithDeepProto, leaf)
+		})
+		ctorVal, err := runScript(cx, "ctor", `(Function.prototype.call, function C() {})`)
+		if err != nil {
+			t.Fatal(err)
 		}
-		leaf = cur
-		other = cx.NewOrdinaryObject()
-		missingKey = cx.Intern("missingProp")
-		fnWithDeepProto = cx.NewFunction("fn", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
-			return storage.Undefined
-		}).Object()
-		cx.SetProto(fnWithDeepProto, leaf)
-	})
-	ctorVal, err := runScript(cx, "ctor", `(function C() {})`)
-	if err != nil {
-		t.Fatal(err)
+		ctor = ctorVal.Object()
+		return cx, leaf, other, fnWithDeepProto, ctor, missingKey
 	}
-	ctor = ctorVal.Object()
 
 	// DiagnosticDataProperty must remain bounded and must not panic with InterruptSignal.
+	cx, leaf, _, _, _, missingKey := setup(t)
 	cx.Interrupt(errors.New("diag-stop"))
 	if _, ok := storage.DiagnosticDataProperty(leaf, missingKey); ok {
 		t.Errorf("DiagnosticDataProperty(leaf, missingKey) = true, want false")
@@ -447,44 +448,45 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		walk func(cx *engine.ExecutionContext)
+		walk func(cx *engine.ExecutionContext, leaf, other, fnWithDeepProto, ctor, missingKey *storage.Object)
 	}{
 		{
 			name: "RealmPart.Lookup",
-			walk: func(cx *engine.ExecutionContext) {
+			walk: func(cx *engine.ExecutionContext, leaf, _, _, _, missingKey *storage.Object) {
 				cx.Lookup(leaf, missingKey)
 			},
 		},
 		{
 			name: "ExecutionContext.Get",
-			walk: func(cx *engine.ExecutionContext) {
+			walk: func(cx *engine.ExecutionContext, leaf, _, _, _, missingKey *storage.Object) {
 				cx.Get(leaf, storage.NamedKey(missingKey))
 			},
 		},
 		{
 			name: "OrdinaryHasInstance",
-			walk: func(cx *engine.ExecutionContext) {
+			walk: func(cx *engine.ExecutionContext, leaf, _, _, ctor, _ *storage.Object) {
 				cx.OrdinaryHasInstance(storage.ObjectValue(ctor), storage.ObjectValue(leaf))
 			},
 		},
 		{
 			name: "RealmPart.InheritsHasInstance",
-			walk: func(cx *engine.ExecutionContext) {
+			walk: func(cx *engine.ExecutionContext, _, _, fnWithDeepProto, _, _ *storage.Object) {
 				cx.InheritsHasInstance(fnWithDeepProto)
 			},
 		},
 		{
 			name: "SetPrototypeOf",
-			walk: func(cx *engine.ExecutionContext) {
+			walk: func(cx *engine.ExecutionContext, leaf, other, _, _, _ *storage.Object) {
 				cx.SetPrototypeOf(other, leaf)
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			cx, leaf, other, fnWithDeepProto, ctor, missingKey := setup(t)
 			cause := errors.New("stop-" + tc.name)
 			probe := cx.NewFunction("probe", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
 				cx.Interrupt(cause)
-				tc.walk(cx)
+				tc.walk(cx, leaf, other, fnWithDeepProto, ctor, missingKey)
 				t.Errorf("%s finished without noticing interruption", tc.name)
 				return storage.Undefined
 			})
@@ -496,6 +498,119 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecutionContextInterruptAndDeferredDiscard(t *testing.T) {
+	t.Run("InterruptPoisonsContext", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("stop")
+		stopFn := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			cx.Interrupt(cause)
+			return storage.Undefined
+		})
+		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stopFn); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(cx, "loop", `stop(); for (;;) {}`); !errors.Is(err, cause) {
+			t.Fatalf("got %v, want %v", err, cause)
+		}
+		if !cx.Unusable() {
+			t.Error("Unusable() = false after interruption, want true")
+		}
+		var panicked any
+		func() {
+			defer func() {
+				panicked = recover()
+			}()
+			_, _ = runScript(cx, "reuse", `1 + 1`)
+		}()
+		if panicked != "ekuma: VM is unusable" {
+			t.Errorf("re-entry after interruption: panic = %v, want %q", panicked, "ekuma: VM is unusable")
+		}
+	})
+
+	t.Run("DeferredDiscardFinalizesOnNormalExit", func(t *testing.T) {
+		cx := newTestContext(t)
+		live := newTestContext(t)
+		notifier := newTestContext(t)
+		block := storage.NewSharedDataBlock(4, -1)
+
+		discardDuringCall := cx.NewFunction("discardDuringCall", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			cx.Discard()
+			return storage.Undefined
+		})
+		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("discardDuringCall"), discardDuringCall); err != nil {
+			t.Fatal(err)
+		}
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
+		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("waitAsync did not register a waiter")
+		}
+		lb := live.NewSharedArrayBufferObject(nil, block)
+		lta := live.NewTypedArrayObject(nil, element.Int32, lb, 0, 1).ExtState().(*storage.TypedArray)
+		if _, ok := live.Wait(lta, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("live waitAsync did not register a waiter")
+		}
+
+		// Calling Discard inside a host callback marks cx unusable while Running() is true.
+		// When the outermost entry exits, Discard() must be finalized so cx's waiters are
+		// unlisted and subsequent entry panics.
+		var callPanic any
+		func() {
+			defer func() {
+				callPanic = recover()
+			}()
+			_, _ = cx.HostCall(discardDuringCall, storage.Undefined, nil)
+		}()
+		if callPanic != "ekuma: VM is unusable" {
+			t.Errorf("HostCall after Discard: panic = %v, want %q", callPanic, "ekuma: VM is unusable")
+		}
+		nb := notifier.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
+		if got := notifier.NotifyWaiters(nb, 0, 1); got != 1 {
+			t.Errorf("NotifyWaiters = %d, want 1", got)
+		}
+		if ran, err := live.RunJobs(); !ran || err != nil {
+			t.Errorf("live.RunJobs() = %v, %v, want true, nil", ran, err)
+		}
+		var panicked any
+		func() {
+			defer func() {
+				panicked = recover()
+			}()
+			_, _ = runScript(cx, "reuse", `1`)
+		}()
+		if panicked != "ekuma: VM is unusable" {
+			t.Errorf("re-entry after deferred Discard: panic = %v, want %q", panicked, "ekuma: VM is unusable")
+		}
+	})
+
+	t.Run("DiscardWakesAwaitJobs", func(t *testing.T) {
+		cx := newTestContext(t)
+		block := storage.NewSharedDataBlock(4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
+		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("waitAsync did not register a waiter")
+		}
+		done := make(chan any, 1)
+		go func() {
+			defer func() {
+				done <- recover()
+			}()
+			_, _ = cx.AwaitJobs()
+		}()
+		engine.WaitForSyncSuspend(cx)
+		cx.Discard()
+		select {
+		case got := <-done:
+			if got != "ekuma: VM is unusable" {
+				t.Errorf("AwaitJobs after Discard: panic = %v, want %q", got, "ekuma: VM is unusable")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("AwaitJobs did not wake after Discard")
+		}
+	})
 }
 
 func TestRegExpBacktrackStackLimit(t *testing.T) {
@@ -645,6 +760,7 @@ func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
 		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 			t.Fatal(err)
 		}
+		countKey := cx.Intern("count")
 		src := `
 			async function* ag() {}
 			const g = ag();
@@ -664,12 +780,9 @@ func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
 		if _, err := runScript(cx, "drain-interrupt", src); !errors.Is(err, cause) {
 			t.Errorf("got %v, want %v", err, cause)
 		}
-		v, err := runScript(cx, "after interruption", "count")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !v.IsNumber() || v.Number() != 5000 {
-			t.Errorf("count = %v, want 5000", v)
+		v, ok := storage.DiagnosticDataProperty(cx.GlobalObject().Object(), countKey)
+		if !ok || !v.IsNumber() || v.Number() != 5000 {
+			t.Errorf("count = %v (ok=%v), want 5000", v, ok)
 		}
 	})
 

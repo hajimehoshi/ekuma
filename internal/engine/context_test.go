@@ -104,12 +104,15 @@ func TestExecutionContextHostReentry(t *testing.T) {
 			}
 		})
 	}
-	v, err := runScript(a, "after interruption", "[]")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.ProtoOf(v.Object()) != a.Intrinsic(storage.IntrinsicArrayPrototype) {
-		t.Error("script after interruption produced an array outside A")
+	var unusablePanic any
+	func() {
+		defer func() {
+			unusablePanic = recover()
+		}()
+		_, _ = runScript(a, "after interruption", "[]")
+	}()
+	if unusablePanic != "ekuma: VM is unusable" {
+		t.Errorf("after interruption: panic = %v, want %q", unusablePanic, "ekuma: VM is unusable")
 	}
 }
 

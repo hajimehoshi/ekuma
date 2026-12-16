@@ -198,7 +198,6 @@ func TestUnregisteredShortcuts(t *testing.T) {
 // the interruption stopped it.
 func (r *probeRealm) interrupted(t *testing.T, f storage.Value, args ...storage.Value) bool {
 	t.Helper()
-	defer r.cx.ClearInterrupt()
 	_, err := r.cx.HostCall(f, storage.Undefined, args)
 	if _, ok := errors.AsType[*storage.Error](err); err != nil && !ok && !errors.Is(err, errKernelInterrupt) {
 		t.Fatal(err)
@@ -210,35 +209,40 @@ func (r *probeRealm) interrupted(t *testing.T, f storage.Value, args ...storage.
 // functions without a registered shortcut honor interruptions where the calls do.
 func TestUnregisteredShortcutInterruption(t *testing.T) {
 	for _, generic := range []bool{false, true} {
-		r := newProbeRealm(t, generic)
-		var raising bool
-		raise := r.cx.NewFunction("raise", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
-			cx.Interrupt(errKernelInterrupt)
-			return storage.Undefined
-		})
-		for _, key := range r.keys(t, "pending") {
+		listRealm := newProbeRealm(t, generic)
+		pendingKeys := listRealm.keys(t, "pending")
+		longKeys := listRealm.keys(t, "long")
+		for _, key := range pendingKeys {
+			r := newProbeRealm(t, generic)
+			raise := r.cx.NewFunction("raise", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(errKernelInterrupt)
+				return storage.Undefined
+			})
+			startedKey := r.cx.Intern("started")
 			r.eval(t, "started = false")
 			if !r.interrupted(t, r.eval(t, "pending["+strconv.Quote(key)+"]"), raise) {
 				t.Errorf("generic=%t: %s was not interrupted", generic, key)
 			}
-			if storage.ToBoolean(r.eval(t, "started")) {
+			if v, ok := storage.DiagnosticDataProperty(r.cx.GlobalObject().Object(), startedKey); ok && storage.ToBoolean(v) {
 				t.Errorf("generic=%t: %s started a function after an interruption", generic, key)
 			}
 		}
-		observed := map[*storage.Object]bool{}
-		for _, key := range r.keys(t, "long") {
+		for _, key := range longKeys {
+			r := newProbeRealm(t, generic)
+			var raising bool
+			raise := r.cx.NewFunction("raise", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(errKernelInterrupt)
+				return storage.Undefined
+			})
 			op := "long[" + strconv.Quote(key) + "]"
 			if f := r.eval(t, "("+op+".start || (() => undefined))()"); f.IsObject() {
 				f = r.eval(t, "((f) => originals.get(f) || f)("+op+".start())")
-				if !observed[f.Object()] {
-					observed[f.Object()] = true
-					engine.ObserveNative(f, func() {
-						if raising {
-							raising = false
-							r.cx.Interrupt(errKernelInterrupt)
-						}
-					})
-				}
+				engine.ObserveNative(f, func() {
+					if raising {
+						raising = false
+						r.cx.Interrupt(errKernelInterrupt)
+					}
+				})
 			}
 			source := r.eval(t, "("+op+".prepare || (v => v))("+op+".source())")
 			raising = true

@@ -510,8 +510,8 @@ func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteInde
 		cx.receiveNotifications()
 		for i, w := range sameAgent {
 			cx.PollAt(int64(i))
-			cx.resolveWaiter(w, "ok")
 			next = i + 1
+			cx.resolveWaiter(w, "ok")
 		}
 	}
 	return delivered
@@ -631,6 +631,9 @@ func forwardNotificationLocked(ag *agent, poller poll.Poller, blk *storage.Share
 
 // post reports whether ag accepted the notification of w. It may run on any goroutine.
 func (ag *agent) post(w *waiter, blk *storage.SharedDataBlock) bool {
+	if ag.Unusable() {
+		return false
+	}
 	if !ag.mailbox.add(w, blk) {
 		return false
 	}
@@ -686,6 +689,10 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 		ag.awaiting.Store(false)
 		if !completed {
 			err = ag.endFailure(recover())
+			return
+		}
+		if ag.unusable.Load() {
+			ag.Discard()
 		}
 	}()
 	waited = ag.waitForJobs()
@@ -1211,6 +1218,9 @@ func (s *asyncWaiters) clearCleanup() {
 	s.cleanup.Stop()
 	s.cleanup = runtime.Cleanup{}
 	s.cleanupToken = nil
+	for _, c := range s.blocks.blockCleanups {
+		c.Stop()
+	}
 	s.blocks.blockCleanups = nil
 	if s.blocks.dead != nil {
 		s.blocks.dead.close()

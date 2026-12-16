@@ -364,7 +364,21 @@ type Shortcut struct {
 // Shortcuts returns the native functions with forms that holders, the global object and the
 // intrinsics of cx lead to. It calls observe for what happens to them from then on: "start" when
 // a form or, as the form "native", the function starts, and "taken" or "declined" when a form ends.
-func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, observe func(s *Shortcut, form, event string)) []*Shortcut {
+func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, observe func(s *Shortcut, form, event string)) ([]*Shortcut, func()) {
+	return shortcutsMatching(t, cx, holders, "", observe)
+}
+
+// ShortcutFor returns the single shortcut named name in holders and wraps only it with observe.
+func ShortcutFor(t *testing.T, cx *ExecutionContext, holders []*storage.Object, name string, observe func(s *Shortcut, form, event string)) (*Shortcut, func()) {
+	list, cleanup := shortcutsMatching(t, cx, holders, name, observe)
+	if len(list) != 1 {
+		cleanup()
+		t.Fatalf("shortcut %q: found %d matches, want 1", name, len(list))
+	}
+	return list[0], cleanup
+}
+
+func shortcutsMatching(t *testing.T, cx *ExecutionContext, holders []*storage.Object, only string, observe func(s *Shortcut, form, event string)) ([]*Shortcut, func()) {
 	t.Helper()
 	var objects []*storage.Object
 	names := map[*storage.Object]string{}
@@ -400,10 +414,16 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		}
 	}
 	count := nativeTable.fastCount
-	t.Cleanup(func() {
+	var cleaned bool
+	cleanup := func() {
+		if cleaned {
+			return
+		}
+		cleaned = true
 		clear(nativeTable.fasts[count+1:])
 		nativeTable.fastCount = count
-	})
+	}
+	t.Cleanup(cleanup)
 	var shortcuts []*Shortcut
 	for _, o := range objects {
 		if o.Fn() == nil || o.Fn().Info() == nil || nativeFastOf(o.Fn().Info().Native()) == nil && o.Fn().Info().Extremum() == extremumNone {
@@ -417,6 +437,9 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		if s.Name == "" {
 			s.Name = string(o.Fn().NativeName())
 		}
+		if only != "" && s.Name != only {
+			continue
+		}
 		s.wrap(t, observe)
 		if o == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || o == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
 			// The interpreter runs calls of the function itself.
@@ -424,7 +447,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		}
 		shortcuts = append(shortcuts, s)
 	}
-	return shortcuts
+	return shortcuts, cleanup
 }
 
 // holderName returns the prefix for the names of the properties of the built-in object o.

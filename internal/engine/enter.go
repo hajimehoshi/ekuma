@@ -174,6 +174,9 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			cx.ReleaseTransCache()
 			cx.clearStale()
 			cx.releaseStack()
+			if cx.unusable.Load() {
+				cx.Discard()
+			}
 		}
 	}()
 	// A host callback that recovered an interruption runs no more JavaScript.
@@ -286,6 +289,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 		if ag.OwnsInterrupt(v) {
 			if !ag.Running() {
 				ag.ClearRaised()
+				ag.Discard()
 				return &InterruptedError{
 					Cause: v.Cause,
 				}
@@ -295,6 +299,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 		if v.Claim(ag) {
 			if !ag.Running() {
 				ag.failure.Store(nil)
+				ag.Discard()
 				return v
 			}
 			ag.failure.Store(v)
@@ -306,6 +311,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 // Discard permanently stops the agent and unregisters its asynchronous waiters.
 func (ag *agent) Discard() {
 	ag.unusable.Store(true)
+	ag.mailbox.poke()
 	if ag.Running() {
 		return
 	}
@@ -327,11 +333,6 @@ func (ag *agent) Discard() {
 			forwardNotification(nil, blk, w)
 		}
 		w = next
-	}
-	if ag.asyncWaiters.blocks != nil {
-		for _, c := range ag.asyncWaiters.blocks.blockCleanups {
-			c.Stop()
-		}
 	}
 	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}
