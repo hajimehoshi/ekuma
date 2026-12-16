@@ -12,7 +12,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Realm is a realm of a [VM]: a global object with its own standard built-in objects.
@@ -60,11 +59,6 @@ func (r *Realm) checkInit() {
 	if r == nil || r.vm == nil || r.cx == nil {
 		panic("ekuma: uninitialized Realm")
 	}
-}
-
-// in runs f with r as the current realm of its VM.
-func (r *Realm) in(f func()) {
-	r.context().Run(f)
 }
 
 func (r *Realm) context() *engine.ExecutionContext {
@@ -119,21 +113,6 @@ func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, err
 	r.checkInit()
 	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
 		return r.cx.ParseUTF8Script(poller, name, src)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &Script{
-		vm:    r.vm,
-		realm: r,
-		s:     es,
-	}, nil
-}
-
-func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
-	r.checkInit()
-	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
-		return r.cx.ParseScript(poller, name, src)
 	})
 	if err != nil {
 		return nil, err

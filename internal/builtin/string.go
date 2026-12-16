@@ -170,8 +170,8 @@ func initString(cx *engine.ExecutionContext) {
 	toLocaleUpper := method(cx, proto, "toLocaleUpperCase", 0, nativeStringToLocaleUpperCase)
 	toLocaleLower := method(cx, proto, "toLocaleLowerCase", 0, nativeStringToLocaleLowerCase)
 	method(cx, proto, "localeCompare", 1, nativeStringLocaleCompare)
-	if intlHooks.InitStringLocale != nil {
-		intlHooks.InitStringLocale(cx, proto, toLocaleUpper, toLocaleLower)
+	if h := intlHooksOf(cx); h.InitStringLocale != nil {
+		h.InitStringLocale(cx, proto, toLocaleUpper, toLocaleLower)
 	}
 	method(cx, proto, "normalize", 0, nativeStringNormalize)
 	method(cx, proto, "isWellFormed", 0, nativeStringIsWellFormed)

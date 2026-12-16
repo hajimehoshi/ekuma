@@ -3,7 +3,11 @@
 
 package temporal
 
-import "github.com/hajimehoshi/ekuma/internal/wtf8"
+import (
+	"sync/atomic"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
 
 // ISO8601 is the identifier of the ISO 8601 calendar.
 const ISO8601 = "iso8601"
@@ -36,12 +40,23 @@ type Calendars interface {
 }
 
 // calendars is the set of calendars other than ISO 8601, or nil.
-var calendars Calendars
+var calendars atomic.Pointer[Calendars]
 
 // SetCalendars makes the calendars of c available besides ISO 8601. It must be called before
 // any other function of this package, from an init function.
 func SetCalendars(c Calendars) {
-	calendars = c
+	if c == nil {
+		calendars.Store(nil)
+		return
+	}
+	calendars.Store(&c)
+}
+
+func registeredCalendars() Calendars {
+	if p := calendars.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 const maxCalendarIDLen = 32
@@ -55,8 +70,8 @@ func CanonicalizeCalendar(id string) (string, error) {
 	if l == ISO8601 {
 		return ISO8601, nil
 	}
-	if calendars != nil {
-		if c, ok := calendars.Canonicalize(l); ok {
+	if cals := registeredCalendars(); cals != nil {
+		if c, ok := cals.Canonicalize(l); ok {
 			return c, nil
 		}
 	}
@@ -65,10 +80,14 @@ func CanonicalizeCalendar(id string) (string, error) {
 
 // nonISO returns the calendar cal, or nil when cal is the ISO 8601 calendar.
 func nonISO(cal string) Calendar {
-	if cal == ISO8601 || calendars == nil {
+	if cal == ISO8601 {
 		return nil
 	}
-	return calendars.Lookup(cal)
+	cals := registeredCalendars()
+	if cals == nil {
+		return nil
+	}
+	return cals.Lookup(cal)
 }
 
 // CalendarDate is a Calendar Date Record. Era is empty for a calendar without eras, and

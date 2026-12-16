@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -345,11 +347,42 @@ func MeasureVMPoll(vm *VM, limit uint64, fn func()) (pollCount, maxAllocGap uint
 	return
 }
 
+// in runs f with r as the current realm of its VM.
+func (r *Realm) in(f func()) {
+	r.context().Run(f)
+}
+
+func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
+	r.checkInit()
+	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
+		return r.cx.ParseScript(poller, name, src)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Script{
+		vm:    r.vm,
+		realm: r,
+		s:     es,
+	}, nil
+}
+
+// CopyVMForTest returns a shallow value copy of vm for testing copy detection without triggering
+// go vet -copylocks.
+func CopyVMForTest(vm *VM) *VM {
+	dst := new(VM)
+	reflect.ValueOf(dst).Elem().Set(reflect.ValueOf(vm).Elem())
+	return dst
+}
+
 // SetParsePollHook installs a hook for each parse poll and returns a function that restores it.
 func SetParsePollHook(hook func()) func() {
-	prev := parsePollHook
-	parsePollHook = hook
-	return func() { parsePollHook = prev }
+	var next *func()
+	if hook != nil {
+		next = &hook
+	}
+	prev := parsePollHook.Swap(next)
+	return func() { parsePollHook.Store(prev) }
 }
 
 // MeasureParsePoll runs fn while recording parse/compile pollContext polls and maximum between-poll

@@ -36,6 +36,7 @@ import (
 	"errors"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -141,8 +142,11 @@ func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 	if err == nil {
 		return nil
 	}
-	if interrupted, ok := errors.AsType[*engine.InterruptedError](err); ok && interrupted.Cause != nil {
-		return interrupted.Cause
+	if interrupted, ok := errors.AsType[*engine.InterruptedError](err); ok {
+		if interrupted.Cause != nil {
+			return interrupted.Cause
+		}
+		return context.Canceled
 	}
 	if se, ok := errors.AsType[*engine.SyntaxError](err); ok {
 		return &SyntaxError{
@@ -167,7 +171,7 @@ func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 }
 
 func publicInternalError(err error) error {
-	if e, ok := err.(*xerrors.InternalError); ok {
+	if e, ok := errors.AsType[*xerrors.InternalError](err); ok {
 		return &InternalError{
 			Err: e,
 		}
@@ -176,7 +180,7 @@ func publicInternalError(err error) error {
 }
 
 // parsePollHook is an optional test-only hook invoked on each pollContext poll.
-var parsePollHook func()
+var parsePollHook atomic.Pointer[func()]
 
 // contextDone is what the poll function of [pollContext] panics with.
 type contextDone struct{}
@@ -218,9 +222,6 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		var zero T
 		if _, ok := r.(contextDone); ok {
 			result, err = zero, context.Cause(ctx)
-			if vm != nil {
-				err = vm.cancel(err)
-			}
 			return
 		}
 		if vm == nil {
@@ -229,8 +230,8 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		result, err = zero, vm.operationError(nil, vm.e.RecoverInterrupt(r))
 	}()
 	result, err = f(poll.Func(func() {
-		if parsePollHook != nil {
-			parsePollHook()
+		if h := parsePollHook.Load(); h != nil {
+			(*h)()
 		}
 		if runtime.GOARCH == "wasm" {
 			// The goroutine that makes ctx done runs only when this one yields.

@@ -745,8 +745,8 @@ func initTemporal(cx *engine.ExecutionContext) {
 		initTemporalPlainMonthDay(cx, ns)
 		initTemporalZonedDateTime(cx, ns)
 		initTemporalNow(cx, ns)
-		if intlHooks.InitTemporalLocale != nil {
-			intlHooks.InitTemporalLocale(cx, ns)
+		if h := intlHooksOf(cx); h.InitTemporalLocale != nil {
+			h.InitTemporalLocale(cx, ns)
 		}
 	})
 	cx.SetIntrinsic(storage.IntrinsicTemporal, ns)

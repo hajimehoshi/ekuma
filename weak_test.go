@@ -900,7 +900,7 @@ func TestSharedDataBlockWaiterListReclaimedOnVMGC(t *testing.T) {
 		runtime.GC()
 		time.Sleep(time.Millisecond)
 	}
-	runtime.KeepAlive(owner)
+	runtime.KeepAlive(&owner)
 }
 
 func TestWaitAsyncUnreachableBlockReleasesRealm(t *testing.T) {

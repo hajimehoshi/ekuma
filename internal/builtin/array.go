@@ -1636,8 +1636,8 @@ var (
 func initArrayAdditions(cx *engine.ExecutionContext, proto *storage.Object) {
 	method(cx, proto, "copyWithin", 2, nativeArrayCopyWithin)
 	toLocaleString := nativeArrayToLocaleString
-	if intlHooks.ArrayToLocaleString != (storage.Native{}) {
-		toLocaleString = intlHooks.ArrayToLocaleString
+	if h := intlHooksOf(cx); h.ArrayToLocaleString != (storage.Native{}) {
+		toLocaleString = h.ArrayToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toReversed", 0, nativeArrayToReversed)

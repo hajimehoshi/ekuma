@@ -5,17 +5,18 @@ package quiet
 
 import (
 	"math"
+	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-var hasDateTimeZoneNameHook bool
+var hasDateTimeZoneNameHook atomic.Bool
 
 // SetDateTimeZoneNameHook records whether Date formatting calls a name hook.
 func SetDateTimeZoneNameHook(present bool) {
-	hasDateTimeZoneNameHook = present
+	hasDateTimeZoneNameHook.Store(present)
 }
 
 func DateNowKernel(q Context, this storage.Value) (storage.Value, bool) {
@@ -74,7 +75,7 @@ func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
 		return q.newString("Invalid Date"), true
 	}
 	tz, ok := q.defaultTimeZone()
-	if !ok || hasDateTimeZoneNameHook {
+	if !ok || hasDateTimeZoneNameHook.Load() {
 		return storage.Undefined, false
 	}
 	offset, name := tz.Offset(t)

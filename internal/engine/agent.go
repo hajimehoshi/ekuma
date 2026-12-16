@@ -415,6 +415,19 @@ type agent struct {
 
 	// compiledCaches tracks the agent-wide byte budget for eval and Function caches.
 	compiledCaches compiledCacheBudget
+
+	// intlHooks holds the per-agent snapshot of ECMA-402 hooks captured at Install.
+	intlHooks any
+}
+
+// SetIntlHooks stores the per-agent ECMA-402 hook snapshot.
+func (ag *agent) SetIntlHooks(h any) {
+	ag.intlHooks = h
+}
+
+// IntlHooks returns the per-agent ECMA-402 hook snapshot, or nil if none was stored.
+func (ag *agent) IntlHooks() any {
+	return ag.intlHooks
 }
 
 const (

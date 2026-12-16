@@ -6,6 +6,7 @@ package builtin
 
 import (
 	"math"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
@@ -142,13 +143,27 @@ type IntlHooks struct {
 	InitTemporalLocale       func(*engine.ExecutionContext, *storage.Object)
 }
 
-var intlHooks IntlHooks
+var intlHooks atomic.Pointer[IntlHooks]
 
 // SetIntlHooks registers the ECMA-402 hooks used when built-in families initialize.
 // It must be called before any VM is created, typically from an init function.
 func SetIntlHooks(h IntlHooks) {
-	intlHooks = h
+	intlHooks.Store(&h)
 	quiet.SetDateTimeZoneNameHook(h.DateTimeZoneName != nil)
+}
+
+func currentIntlHooks() IntlHooks {
+	if p := intlHooks.Load(); p != nil {
+		return *p
+	}
+	return IntlHooks{}
+}
+
+func intlHooksOf(cx *engine.ExecutionContext) IntlHooks {
+	if h, ok := cx.IntlHooks().(IntlHooks); ok {
+		return h
+	}
+	return currentIntlHooks()
 }
 
 // extensions are the functions that [RegisterExtension] registers.
@@ -241,21 +256,24 @@ func initFamily(cx *engine.ExecutionContext, f storage.BuiltinFamily) {
 	case storage.FamilyGlobalFunctions:
 		initGlobalFunctions(cx)
 	case storage.FamilyIntl:
-		if intlHooks.InitNamespace != nil {
-			intlHooks.InitNamespace(cx)
+		if h := intlHooksOf(cx); h.InitNamespace != nil {
+			h.InitNamespace(cx)
 		}
 	}
 }
 
 // Install creates the standard built-in objects of the realm of cx, and those of the registered extensions.
 func Install(cx *engine.ExecutionContext) {
+	if cx.IntlHooks() == nil {
+		cx.SetIntlHooks(currentIntlHooks())
+	}
 	cx.SetBuiltinInitializer(initFamily)
 	cx.SetJSONParser(parseJSONText)
 
 	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
 	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
 	cx.MarkCorePrototypesLazy()
-	cx.EnableLazyGlobals(intlHooks.InitNamespace != nil)
+	cx.EnableLazyGlobals(intlHooksOf(cx).InitNamespace != nil)
 
 	if len(extensions) > 0 {
 		if cx.StartBuiltins() {

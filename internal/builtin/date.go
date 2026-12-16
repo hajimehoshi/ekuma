@@ -57,9 +57,9 @@ func makeDate(c *[dateComponentCount]float64) float64 {
 // dateStringOffset returns the local UTC offset and the display name for Date strings.
 func dateStringOffset(cx *engine.ExecutionContext, tz datetime.TimeZone, tv float64) (float64, string) {
 	offset, name := tz.Offset(tv)
-	if intlHooks.DateTimeZoneName != nil {
+	if h := intlHooksOf(cx); h.DateTimeZoneName != nil {
 		if tzOff, ok := datetime.MinuteOffsetFromMilliseconds(offset); ok {
-			if s := intlHooks.DateTimeZoneName(cx, tz, int64(tv), tzOff); s != "" {
+			if s := h.DateTimeZoneName(cx, tz, int64(tv), tzOff); s != "" {
 				name = s
 			}
 		}
@@ -171,17 +171,18 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "toTimeString", 0, nativeDateToTimeString)
 	toUTCString := method(cx, proto, "toUTCString", 0, nativeDateToUTCString)
 	cx.Define(proto, cx.InternUnpolled("toGMTString"), storage.ObjectValue(toUTCString), storage.FlagsHidden)
+	h := intlHooksOf(cx)
 	toLocaleString := nativeDateToLocaleString
-	if intlHooks.DateToLocaleString != (storage.Native{}) {
-		toLocaleString = intlHooks.DateToLocaleString
+	if h.DateToLocaleString != (storage.Native{}) {
+		toLocaleString = h.DateToLocaleString
 	}
 	toLocaleDateString := nativeDateToLocaleDateString
-	if intlHooks.DateToLocaleDateString != (storage.Native{}) {
-		toLocaleDateString = intlHooks.DateToLocaleDateString
+	if h.DateToLocaleDateString != (storage.Native{}) {
+		toLocaleDateString = h.DateToLocaleDateString
 	}
 	toLocaleTimeString := nativeDateToLocaleTimeString
-	if intlHooks.DateToLocaleTimeString != (storage.Native{}) {
-		toLocaleTimeString = intlHooks.DateToLocaleTimeString
+	if h.DateToLocaleTimeString != (storage.Native{}) {
+		toLocaleTimeString = h.DateToLocaleTimeString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toLocaleDateString", 0, toLocaleDateString)

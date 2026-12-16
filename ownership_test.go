@@ -1471,13 +1471,13 @@ func TestCopiedAndNilVMForeignPoisoning(t *testing.T) {
 				ctx := t.Context()
 				var vm1, vm2 ekuma.VM
 				_ = vm1.Global()
-				vmCopy := vm1
+				vmCopy := ekuma.CopyVMForTest(&vm1)
 				buf2 := vm2.NewArrayBuffer([]byte{1})
 
 				cb := vm2.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					v2 := vm2.Global()
 					p := recoverHostPanic(func() {
-						tc.call(&vmCopy, v2, buf2)
+						tc.call(vmCopy, v2, buf2)
 					})
 					if p != "ekuma: VM used through a copy" {
 						t.Errorf("panic = %T(%v), want %q", p, p, "ekuma: VM used through a copy")
@@ -1499,7 +1499,7 @@ func TestCopiedAndNilVMForeignPoisoning(t *testing.T) {
 		ctx := t.Context()
 		var vmRunning ekuma.VM
 		cb := vmRunning.FuncOf("cb", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-			vmCopy := vmRunning
+			vmCopy := ekuma.CopyVMForTest(&vmRunning)
 			p := recoverHostPanic(func() {
 				_ = vmCopy.ValueOf(1)
 			})

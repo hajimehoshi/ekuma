@@ -70,8 +70,8 @@ func initBigInt(cx *engine.ExecutionContext) {
 
 	method(cx, proto, "toString", 0, nativeBigIntToString)
 	toLocaleString := nativeBigIntToLocaleString
-	if intlHooks.BigIntToLocaleString != (storage.Native{}) {
-		toLocaleString = intlHooks.BigIntToLocaleString
+	if h := intlHooksOf(cx); h.BigIntToLocaleString != (storage.Native{}) {
+		toLocaleString = h.BigIntToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "valueOf", 0, nativeBigIntValueOf)

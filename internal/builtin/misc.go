@@ -96,8 +96,8 @@ func initNumber(cx *engine.ExecutionContext) {
 	method(cx, proto, "valueOf", 0, nativeNumberValueOf)
 	method(cx, proto, "toString", 1, nativeNumberToString)
 	toLocaleString := nativeNumberToLocaleString
-	if intlHooks.NumberToLocaleString != (storage.Native{}) {
-		toLocaleString = intlHooks.NumberToLocaleString
+	if h := intlHooksOf(cx); h.NumberToLocaleString != (storage.Native{}) {
+		toLocaleString = h.NumberToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toFixed", 1, nativeNumberToFixed)

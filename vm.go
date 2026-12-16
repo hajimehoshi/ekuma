@@ -31,7 +31,16 @@ import (
 // Discard the VM after a context stops a call, an [*InternalError], or a host
 // callback that panics or calls [runtime.Goexit]. Further calls panic.
 // A VM and its values and realms must not be used from more than one goroutine at a time.
+// noCopy may be added to structs which must not be copied after the first use.
+// See https://golang.org/issues/8005#issuecomment-190753527 for details.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
+
 type VM struct {
+	noCopy noCopy
+
 	e *engine.Host
 
 	initialRealm *Realm
@@ -128,13 +137,13 @@ func (vm *VM) initIfNeeded() {
 		vm.initialRealm = vm.realmOf(cx)
 		return
 	}
-	vm.e.ResumeInterruption()
 	if vm.e.HostDefined() != any(vm) {
 		if vm.e.Running() {
 			vm.e.Discard()
 		}
 		panic("ekuma: VM used through a copy")
 	}
+	vm.e.ResumeInterruption()
 }
 
 // ValueOf returns x as a JavaScript value:
@@ -703,8 +712,9 @@ func (vm *VM) cancel(cause error) error {
 }
 
 func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
-	switch err.(type) {
-	case *engine.InterruptedError, *xerrors.InternalError:
+	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
+		vm.e.Discard()
+	} else if _, ok := errors.AsType[*xerrors.InternalError](err); ok {
 		vm.e.Discard()
 	}
 	return publicErrorIn(cx, err)

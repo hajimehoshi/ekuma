@@ -15,6 +15,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func (v Value) owner() *VM {
@@ -696,12 +697,25 @@ func (vm *VM) checkDirectUsable(v Value) {
 	}
 }
 
+const maxForeignPanicStringBytes = 256
+
+func foreignValueSummary(v Value) string {
+	if v.value.IsString() {
+		s := v.value.String()
+		if len(s) > maxForeignPanicStringBytes {
+			return wtf8.DisplayUTF8(s[:maxForeignPanicStringBytes]) + "..."
+		}
+		return wtf8.DisplayUTF8(s)
+	}
+	return v.String()
+}
+
 func (vm *VM) checkDirectForeign(v Value) {
 	if owner := v.owner(); owner != nil && owner != vm {
 		if vm.e.Running() {
 			vm.e.Discard()
 		}
-		panic("ekuma: value belongs to another VM: " + v.String())
+		panic("ekuma: value belongs to another VM: " + foreignValueSummary(v))
 	}
 }
 
@@ -754,7 +768,7 @@ func (vm *VM) checkValueOwner(v Value) *VM {
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) storage.Value {
 	if owner := vm.checkValueOwner(v); owner != nil && owner != vm {
-		panic("ekuma: value belongs to another VM: " + v.String())
+		panic("ekuma: value belongs to another VM: " + foreignValueSummary(v))
 	}
 	return v.value
 }

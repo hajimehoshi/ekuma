@@ -933,8 +933,8 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 	method(cx, proto, "sort", 1, nativeTypedArraySort)
 	method(cx, proto, "subarray", 2, nativeTypedArraySubarray)
 	toLocaleString := nativeTypedArrayToLocaleString
-	if intlHooks.TypedArrayToLocaleString != (storage.Native{}) {
-		toLocaleString = intlHooks.TypedArrayToLocaleString
+	if h := intlHooksOf(cx); h.TypedArrayToLocaleString != (storage.Native{}) {
+		toLocaleString = h.TypedArrayToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toReversed", 0, nativeTypedArrayToReversed)

@@ -801,20 +801,37 @@ func TestVMCopy(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
 	// A copy of an unused VM is a VM of its own.
-	unused := vm
-	if _, err := runScript(ctx, &unused, "unused", "1"); err != nil {
+	unused := ekuma.CopyVMForTest(&vm)
+	if _, err := runScript(ctx, unused, "unused", "1"); err != nil {
 		t.Errorf("runScript on a copy of an unused VM: %v", err)
 	}
 	if _, err := runScript(ctx, &vm, "used", "1"); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
-	used := vm
-	defer func() {
-		if recover() == nil {
-			t.Errorf("runScript on a copy of a used VM did not panic")
-		}
+	used := ekuma.CopyVMForTest(&vm)
+	func() {
+		defer func() {
+			if p := recover(); p != "ekuma: VM used through a copy" {
+				t.Errorf("runScript on a copy of a used VM: panic = %v, want %q", p, "ekuma: VM used through a copy")
+			}
+		}()
+		_, _ = runScript(ctx, used, "copy", "1")
 	}()
-	_, _ = runScript(ctx, &used, "copy", "1")
+
+	// A copy of an unusable VM still reports copy misuse first.
+	var poisoned ekuma.VM
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, _ = runScript(canceled, &poisoned, "cancel", "1")
+	poisonedCopy := ekuma.CopyVMForTest(&poisoned)
+	func() {
+		defer func() {
+			if p := recover(); p != "ekuma: VM used through a copy" {
+				t.Errorf("copy of unusable VM: panic = %v, want %q", p, "ekuma: VM used through a copy")
+			}
+		}()
+		_, _ = runScript(ctx, poisonedCopy, "copy-unusable", "1")
+	}()
 }
 
 func TestValueString(t *testing.T) {
@@ -1340,7 +1357,7 @@ func TestDetachArrayBuffer(t *testing.T) {
 func TestDetachArrayBufferCopiedVM(t *testing.T) {
 	var vm ekuma.VM
 	buf := vm.NewArrayBuffer([]byte{1})
-	copied := vm
+	copied := ekuma.CopyVMForTest(&vm)
 	func() {
 		defer func() {
 			if recover() == nil {
