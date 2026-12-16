@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -244,6 +245,242 @@ func TestEvaluatedModuleReleasesBodyAndFn(t *testing.T) {
 				t.Errorf("f() = %v, want 42", got)
 			}
 			runtime.KeepAlive(m)
+		})
+	}
+}
+
+func TestSettledPromiseResolveFunctionReleasesPromiseAndResult(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	var weakBig weak.Pointer[storage.Object]
+	cx.Define(cx.Global(), cx.Intern("makeBig"), cx.NewFunction("makeBig", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		o := cx.NewPlainObject()
+		weakBig = weak.Make(o.Object())
+		return o
+	}), storage.FlagsData)
+
+	evalHelperTestScript(t, cx, "resolve_keep.js", `
+		var keep;
+		new Promise(r => {
+			keep = r;
+			r(makeBig());
+		});
+	`)
+	if weakBig.Value() == nil {
+		t.Fatal("makeBig did not run")
+	}
+
+	for range 20 {
+		runtime.GC()
+		if weakBig.Value() == nil {
+			break
+		}
+	}
+	if weakBig.Value() != nil {
+		t.Error("retained Promise resolve function still pins the settled Promise and its result")
+	}
+
+	// Calling keep again must remain a no-op.
+	evalHelperTestScript(t, cx, "resolve_again.js", `keep(123);`)
+	runtime.KeepAlive(cx)
+}
+
+func TestPromiseCombinatorShortCircuitReleasesValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Promise.all",
+			src: `
+				var never = new Promise(() => {});
+				Promise.all([Promise.resolve(makeBig()), never, Promise.reject("boom")]).catch(() => {});
+			`,
+		},
+		{
+			name: "Promise.allKeyed",
+			src: `
+				var never = new Promise(() => {});
+				Promise.allKeyed({ a: Promise.resolve(makeBig()), b: never, c: Promise.reject("boom") }).catch(() => {});
+			`,
+		},
+		{
+			name: "Promise.any",
+			src: `
+				var never = new Promise(() => {});
+				Promise.any([Promise.reject(makeBig()), never, Promise.resolve("ok")]);
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+
+			var weakBig weak.Pointer[storage.Object]
+			cx.Define(cx.Global(), cx.Intern("makeBig"), cx.NewFunction("makeBig", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				o := cx.NewPlainObject()
+				weakBig = weak.Make(o.Object())
+				return o
+			}), storage.FlagsData)
+
+			evalHelperTestScript(t, cx, "combinator.js", tc.src)
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+
+			for range 20 {
+				runtime.GC()
+				if weakBig.Value() == nil {
+					break
+				}
+			}
+			if weakBig.Value() != nil {
+				t.Errorf("%s short-circuit still retains settled element value via pending promise reaction", tc.name)
+			}
+			runtime.KeepAlive(cx)
+		})
+	}
+}
+
+func TestFinalizationQueueRegistriesShrink(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	cb := cx.NewFunction("cb", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		return storage.Undefined
+	})
+	const count = 128
+	func() {
+		regs := make([]*storage.Object, count)
+		for i := range regs {
+			regs[i] = cx.NewFinalizationRegistryObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), cb.Object())
+		}
+		if got := engine.FinalizationQueueActiveRegistries(cx); got != count {
+			t.Fatalf("active registries = %d, want %d", got, count)
+		}
+		runtime.KeepAlive(regs)
+	}()
+
+	for range 40 {
+		runtime.GC()
+		if engine.FinalizationQueueActiveRegistries(cx) == 0 && engine.FinalizationQueueRegistriesPeak(cx) == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+		t.Errorf("active registries after GC = %d, want 0", got)
+	}
+	if peak := engine.FinalizationQueueRegistriesPeak(cx); peak >= 64 {
+		t.Errorf("registriesPeak after GC = %d, want < 64", peak)
+	}
+}
+
+func TestInternedShortKeysReclaimedAfterGCAndIdleEval(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	evalHelperTestScript(t, cx, "keys.js", `
+		(() => {
+			const o = {};
+			for (let i = 0; i < 200000; i++) {
+				o["k" + i] = i;
+			}
+		})();
+	`)
+	weakKey := weak.Make(cx.Intern("k199999"))
+
+	// Two GC + top-level evaluation cycles: first demotes strong -> weak, second sweeps and shrinks.
+	for range 10 {
+		runtime.GC()
+		evalHelperTestScript(t, cx, "noop.js", `1 + 1`)
+		if weakKey.Value() == nil {
+			break
+		}
+	}
+	if weakKey.Value() != nil {
+		t.Error("interned short key was not demoted and reclaimed after GC + idle top-level eval")
+	}
+}
+
+func TestAtomicsWaitAsyncOrphanPrunedInLoops(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "syncLoop",
+			src: `
+				for (let i = 0; i < 200; i++) {
+					const sab = new SharedArrayBuffer(16);
+					Atomics.waitAsync(new Int32Array(sab), 0, 0);
+					if (i % 20 === 19) hostGC();
+				}
+			`,
+		},
+		{
+			name: "microtaskLoop",
+			src: `
+				let i = 0;
+				function step() {
+					if (i >= 200) return;
+					const sab = new SharedArrayBuffer(16);
+					Atomics.waitAsync(new Int32Array(sab), 0, 0);
+					i++;
+					if (i % 20 === 0) hostGC();
+					Promise.resolve().then(step);
+				}
+				Promise.resolve().then(step);
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+
+			var maxWaiters int
+			cx.Define(cx.Global(), cx.Intern("hostGC"), cx.NewFunction("hostGC", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				runtime.GC()
+				time.Sleep(time.Millisecond)
+				allLen, _, _, _, _ := engine.AsyncWaitersStats(cx)
+				if allLen > maxWaiters {
+					maxWaiters = allLen
+				}
+				return storage.Undefined
+			}), storage.FlagsData)
+
+			evalHelperTestScript(t, cx, "waiters.js", tc.src)
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+			// Final GC + RunJobs to confirm all orphan waiters are reclaimed.
+			for range 10 {
+				runtime.GC()
+				time.Sleep(time.Millisecond)
+				_, _ = cx.RunJobs()
+				allLen, _, _, _, _ := engine.AsyncWaitersStats(cx)
+				if allLen == 0 {
+					break
+				}
+			}
+			allLen, _, _, _, _ := engine.AsyncWaitersStats(cx)
+			if maxWaiters >= 150 {
+				t.Errorf("%s: peak waiters during loop = %d, want bounded (< 150)", tc.name, maxWaiters)
+			}
+			if allLen != 0 {
+				t.Errorf("%s: waiters remaining after loop and GC = %d, want 0", tc.name, allLen)
+			}
 		})
 	}
 }

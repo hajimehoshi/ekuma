@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -564,4 +566,60 @@ func BenchmarkPromiseRejectedThenHandledMany(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestPromiseResolverReleasesPromiseAfterSettle(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	var resolver *ekuma.PromiseResolver
+	var weakBuf weak.Pointer[byte]
+	func() {
+		var p ekuma.Value
+		p, resolver = vm.NewPromise()
+		buf := make([]byte, 2<<20)
+		weakBuf = weak.Make(&buf[0])
+		if err := resolver.Resolve(ctx, vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		_ = p
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if weakBuf.Value() == nil {
+			break
+		}
+	}
+	if weakBuf.Value() != nil {
+		t.Error("settled ekuma.PromiseResolver still retains resolved Promise and its value")
+	}
+
+	// Subsequent Resolve/Reject calls remain no-ops while preserving validation contracts.
+	if err := resolver.Resolve(ctx, 123); err != nil {
+		t.Errorf("second Resolve: got %v, want nil", err)
+	}
+	if err := resolver.Reject(ctx, "err"); err != nil {
+		t.Errorf("Reject after Resolve: got %v, want nil", err)
+	}
+
+	// Canceled context must still be reported after settlement.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := resolver.Resolve(canceled, 1); !errors.Is(err, context.Canceled) {
+		t.Errorf("Resolve with canceled ctx after settle: got %v, want context.Canceled", err)
+	}
+
+	// Foreign VM value must still panic after settlement.
+	var other ekuma.VM
+	foreign := other.ValueOf(map[string]any{"x": 1})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("Resolve with foreign Value after settle did not panic")
+			}
+		}()
+		_ = resolver.Resolve(ctx, foreign)
+	}()
+	runtime.KeepAlive(resolver)
 }

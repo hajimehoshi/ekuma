@@ -315,6 +315,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		},
 	}
 	if async {
+		cx.pruneOrphanWaiters()
 		w.Data.promise = cx.NewPromiseObject(cx.Intrinsic(storage.IntrinsicPromisePrototype))
 		w.Data.promiseContext = cx
 	} else {

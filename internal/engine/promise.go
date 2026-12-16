@@ -83,6 +83,31 @@ type reactionAction struct {
 // the awaited promise, or its rejection reason when rejected is set.
 type awaitHandler func(cx *ExecutionContext, v storage.Value, rejected bool)
 
+// promiseResolvingState holds the mutable state shared by an intrinsic promise's resolving
+// functions. Clearing promise, realm, and onSettle on settlement avoids retaining them through
+// a kept resolving function.
+type promiseResolvingState struct {
+	promise         *storage.Object
+	realm           *storage.RealmPart
+	onSettle        func()
+	alreadyResolved bool
+}
+
+func (s *promiseResolvingState) claim() (*storage.Object, *storage.RealmPart, bool) {
+	if s.alreadyResolved {
+		return nil, nil, false
+	}
+	s.alreadyResolved = true
+	p, realm, onSettle := s.promise, s.realm, s.onSettle
+	s.promise = nil
+	s.realm = nil
+	s.onSettle = nil
+	if onSettle != nil {
+		onSettle()
+	}
+	return p, realm, true
+}
+
 // PromiseCapability is a PromiseCapability Record.
 type PromiseCapability struct {
 	promise *storage.Object
@@ -91,10 +116,68 @@ type PromiseCapability struct {
 	// newIntrinsicCapability, they are nil until something asks for them.
 	resolve, reject *storage.Object
 
+	// state is the shared resolving state of an intrinsic capability once its resolving
+	// functions are created.
+	state *promiseResolvingState
+
+	// onSettle runs once when an intrinsic capability is first settled, if registered before
+	// state is allocated.
+	onSettle func()
+
 	// intrinsic is set when the agent created the promise and its resolving functions are
 	// the ones of CreateResolvingFunctions, which then share alreadyResolved.
 	intrinsic       bool
 	alreadyResolved bool
+}
+
+// SetOnSettle registers f to run once when c is first settled, if c uses intrinsic resolving
+// functions. If c is already settled, f runs immediately.
+func (c *PromiseCapability) SetOnSettle(f func()) {
+	if c.intrinsic {
+		if c.isAlreadyResolved() {
+			f()
+			return
+		}
+		if c.state != nil {
+			c.state.onSettle = f
+			return
+		}
+		c.onSettle = f
+		return
+	}
+	if c.resolve != nil {
+		if s, ok := c.resolve.ExtState().(*promiseResolvingState); ok {
+			if s.alreadyResolved {
+				f()
+				return
+			}
+			s.onSettle = f
+		}
+	}
+}
+
+func (c *PromiseCapability) isAlreadyResolved() bool {
+	return c.alreadyResolved || (c.state != nil && c.state.alreadyResolved)
+}
+
+func (c *PromiseCapability) markResolved() (*storage.Object, *storage.RealmPart, bool) {
+	if c.state != nil {
+		p, realm, ok := c.state.claim()
+		if ok {
+			c.alreadyResolved = true
+		}
+		return p, realm, ok
+	}
+	if c.alreadyResolved {
+		return nil, nil, false
+	}
+	c.alreadyResolved = true
+	onSettle := c.onSettle
+	c.onSettle = nil
+	if onSettle != nil {
+		onSettle()
+	}
+	return c.promise, c.promise.CreationRealm(), true
 }
 
 // Promise returns the [[Promise]] of c.
@@ -195,28 +278,36 @@ func (cx *ExecutionContext) CreateResolvingFunctions(p *storage.Object) *Promise
 }
 
 func (cx *ExecutionContext) createResolvingFunctions(c *PromiseCapability) {
-	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, c)
-	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, c)
+	s := &promiseResolvingState{
+		alreadyResolved: c.alreadyResolved,
+	}
+	if !c.alreadyResolved {
+		s.promise = c.promise
+		s.realm = cx.realmPart
+		s.onSettle = c.onSettle
+	}
+	c.onSettle = nil
+	c.state = s
+	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, s)
+	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, s)
 }
 
 // promiseResolveFunction is the code of the promise resolve functions. Their state is a
-// *PromiseCapability.
+// *promiseResolvingState.
 func promiseResolveFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	c := cx.ActiveNativeState().(*PromiseCapability)
-	if !c.alreadyResolved {
-		c.alreadyResolved = true
-		cx.resolvePromise(c.resolvingRealm(), c.promise, argAt(args, 0))
+	s := cx.ActiveNativeState().(*promiseResolvingState)
+	if p, realm, ok := s.claim(); ok {
+		cx.resolvePromise(realm, p, argAt(args, 0))
 	}
 	return storage.Undefined
 }
 
 // promiseRejectFunction is the code of the promise reject functions. Their state is a
-// *PromiseCapability.
+// *promiseResolvingState.
 func promiseRejectFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	c := cx.ActiveNativeState().(*PromiseCapability)
-	if !c.alreadyResolved {
-		c.alreadyResolved = true
-		cx.rejectPromise(c.promise, argAt(args, 0))
+	s := cx.ActiveNativeState().(*promiseResolvingState)
+	if p, _, ok := s.claim(); ok {
+		cx.rejectPromise(p, argAt(args, 0))
 	}
 	return storage.Undefined
 }
@@ -311,20 +402,23 @@ func (c *PromiseCapability) canSettleDirectly(cx *ExecutionContext) bool {
 // ResolveCapability calls the [[Resolve]] function of c with v and returns its result.
 func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v storage.Value) storage.Value {
 	if c.canSettleDirectly(cx) {
-		if !c.alreadyResolved {
-			c.alreadyResolved = true
-			cx.resolvePromise(c.resolvingRealm(), c.promise, v)
+		if p, realm, ok := c.markResolved(); ok {
+			cx.resolvePromise(realm, p, v)
 		}
 		return storage.Undefined
 	}
 	return cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
 }
 
+func (c *PromiseCapability) hasOnSettle() bool {
+	return c.onSettle != nil || (c.state != nil && c.state.onSettle != nil)
+}
+
 // CallCapabilityResolve calls the [[Resolve]] function of c with v and returns its result, as
 // [ExecutionContext.ResolveCapability] does, and shows the frame of the function where the call
 // can be observed.
 func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v storage.Value) storage.Value {
-	if cx.quietJobs().tryCallCapabilityResolve(c, v) {
+	if !c.hasOnSettle() && cx.quietJobs().tryCallCapabilityResolve(c, v) {
 		return storage.Undefined
 	}
 	return cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
@@ -334,7 +428,7 @@ func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v storage.Valu
 	if !c.canSettleDirectly(q.cx) {
 		return false
 	}
-	if c.alreadyResolved {
+	if c.isAlreadyResolved() {
 		return true
 	}
 	then, ok := q.cx.Quiet().ResolutionThen(c.promise, v)
@@ -342,6 +436,11 @@ func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v storage.Valu
 		return false
 	}
 	c.alreadyResolved = true
+	if c.state != nil {
+		c.state.alreadyResolved = true
+		c.state.promise = nil
+		c.state.realm = nil
+	}
 	q.cx.resolvePromiseWithThen(c.promise, v, then)
 	return true
 }
@@ -349,9 +448,8 @@ func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v storage.Valu
 // RejectCapability calls the [[Reject]] function of c with v and returns its result.
 func (cx *ExecutionContext) RejectCapability(c *PromiseCapability, v storage.Value) storage.Value {
 	if c.canSettleDirectly(cx) {
-		if !c.alreadyResolved {
-			c.alreadyResolved = true
-			cx.rejectPromise(c.promise, v)
+		if p, _, ok := c.markResolved(); ok {
+			cx.rejectPromise(p, v)
 		}
 		return storage.Undefined
 	}
@@ -1086,6 +1184,7 @@ func (cx *ExecutionContext) runJobs() {
 				// jobs keep queuing more. Notifications are taken before timeouts so an arrived
 				// notification is delivered before a later timeout.
 				cx.receiveNotifications()
+				cx.pruneOrphanWaiters()
 				if cx.asyncWaiters.hasDeadline() {
 					cx.expireWaiters()
 				}

@@ -862,7 +862,7 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, f func(v
 			panic(p)
 		}
 	}()
-	if r == nil || r.realm == nil || r.realm.vm == nil || r.realm.cx == nil || r.c == nil {
+	if r == nil || r.realm == nil || r.realm.vm == nil || r.realm.cx == nil || (!r.settled && r.c == nil) {
 		panic("ekuma: uninitialized PromiseResolver")
 	}
 	target = r.realm.vm

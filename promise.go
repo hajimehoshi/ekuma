@@ -14,8 +14,9 @@ import (
 // [PromiseResolver.Resolve] and [PromiseResolver.Reject] have no effect. A PromiseResolver
 // must not be used while its VM is used on another goroutine.
 type PromiseResolver struct {
-	realm *Realm
-	c     *engine.PromiseCapability
+	realm   *Realm
+	c       *engine.PromiseCapability
+	settled bool
 }
 
 // NewPromise is [Realm.NewPromise] of the initial realm.
@@ -44,9 +45,15 @@ func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
 func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error {
 	return enterPromiseSettle(ctx, r, x, func(vm *VM, cx *engine.ExecutionContext) error {
 		v := vm.valueOf(cx, x)
-		if reject {
-			return cx.HostReject(r.c, v)
+		if r.settled {
+			return nil
 		}
-		return cx.HostResolve(r.c, v)
+		c := r.c
+		r.settled = true
+		r.c = nil
+		if reject {
+			return cx.HostReject(c, v)
+		}
+		return cx.HostResolve(c, v)
 	})
 }
