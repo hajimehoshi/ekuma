@@ -275,6 +275,109 @@ func operandLists(operands []string, argc int, usesThis bool) [][]string {
 	return lists
 }
 
+// paceOperandLists returns the large-operand combinations tested by testPace.
+// Because an interruption discards the ExecutionContext and forces a fresh context and
+// freshly constructed large operands, it avoids cross-products of unrelated heavy operands
+// so unrelated large values are not repeatedly rebuilt across interruptions.
+func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
+	isHeavy := func(k string) bool {
+		switch k {
+		case "string", "string of other text", "array", "typed array", "bigint", "Map", "Set":
+			return true
+		}
+		return false
+	}
+	var heavy, light []string
+	for _, k := range operands {
+		if isHeavy(k) {
+			heavy = append(heavy, k)
+		} else {
+			light = append(light, k)
+		}
+	}
+	fewLight := []string{"absent string", "zero", "RegExp", "1e9"}
+	shortLight := []string{"absent string", "zero"}
+
+	var lists [][]string
+	switch argc {
+	case 0:
+		if !usesThis {
+			return [][]string{{light[0]}}
+		}
+		for _, this := range operands {
+			lists = append(lists, []string{this})
+		}
+	case 1:
+		if !usesThis {
+			for _, x := range operands {
+				lists = append(lists, []string{light[0], x})
+			}
+			return lists
+		}
+		for _, this := range light {
+			for _, x := range light {
+				lists = append(lists, []string{this, x})
+			}
+		}
+		for _, this := range heavy {
+			for _, x := range fewLight {
+				lists = append(lists, []string{this, x})
+			}
+			lists = append(lists, []string{this, this})
+		}
+		// Map.get/has and Set.has poll while hashing a large string key.
+		lists = append(lists, []string{"Map", "string"}, []string{"Set", "string"})
+		for _, this := range shortLight {
+			for _, x := range heavy {
+				lists = append(lists, []string{this, x})
+			}
+		}
+	case 2:
+		if !usesThis {
+			for _, x := range shortLight {
+				for _, y := range heavy {
+					lists = append(lists, []string{light[0], x, y})
+				}
+			}
+			for _, x := range heavy {
+				for _, y := range shortLight {
+					lists = append(lists, []string{light[0], x, y})
+				}
+			}
+			for _, x := range fewLight {
+				for _, y := range fewLight {
+					lists = append(lists, []string{light[0], x, y})
+				}
+			}
+			return lists
+		}
+		for _, this := range light {
+			for _, x := range fewLight {
+				for _, y := range shortLight {
+					lists = append(lists, []string{this, x, y})
+				}
+			}
+		}
+		for _, this := range heavy {
+			for _, x := range fewLight {
+				for _, y := range shortLight {
+					lists = append(lists, []string{this, x, y})
+				}
+			}
+			lists = append(lists, []string{this, "zero", "1e9"})
+		}
+		for _, this := range shortLight {
+			for _, x := range heavy {
+				lists = append(lists, []string{this, x, "zero"})
+			}
+			for _, y := range heavy {
+				lists = append(lists, []string{this, "zero", y})
+			}
+		}
+	}
+	return lists
+}
+
 // TestKernels tests the contracts of the shortcuts of the built-in functions, and compares what
 // they do with what the calls of the functions do.
 func TestKernels(t *testing.T) {
@@ -529,7 +632,7 @@ func (k *kernelTest) testPace(t *testing.T, s *engine.Shortcut, form string, sho
 		// Array.prototype.pop adds a length property to a RegExp receiver, so give each call a fresh RegExp.
 		f = k2.eval(t, `(site, f, keys) => site(f, ...keys.map(k => k === "RegExp" ? largeOperands[k]() : large[k]))`)
 	}
-	for _, keys := range operandLists(k.keys(t, "large"), formArgs[form], strings.HasPrefix(form, "method")) {
+	for _, keys := range paceOperandLists(k.keys(t, "large"), formArgs[form], strings.HasPrefix(form, "method")) {
 		ensureFresh()
 		got := k2.interrupted(t, s2, f, shortcut, k2.array(keys))
 		started, left := slices.Contains(k2.events, form+" start"), slices.Contains(k2.events, form+" declined")

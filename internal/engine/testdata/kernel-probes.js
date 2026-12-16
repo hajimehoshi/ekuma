@@ -232,8 +232,16 @@ var largeOperands = {
   "zero": () => 0,
   "RegExp": () => /(a+)+$/,
   // The next distinct key grows the index.
-  "Map": () => new Map(range(1 << 17).map(i => [i, i])),
-  "Set": () => new Set(range(1 << 17)),
+  "Map": () => {
+    var m = new Map();
+    for (var i = 0; i < 1 << 17; i++) m.set(i, i);
+    return m;
+  },
+  "Set": () => {
+    var s = new Set();
+    for (var i = 0; i < 1 << 17; i++) s.add(i);
+    return s;
+  },
   "absent long string": () => "a".repeat(40) + "b",
   "low surrogate": () => "\udf06",
   "1e9": () => 1e9,
