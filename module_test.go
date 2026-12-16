@@ -436,6 +436,115 @@ func TestShadowRealmImportValue(t *testing.T) {
 	}
 }
 
+func TestShadowRealmModuleRealmIsolation(t *testing.T) {
+	t.Run("OuterModuleInImportValue", func(t *testing.T) {
+		var vm ekuma.VM
+		outerMod, err := vm.ParseModule(t.Context(), "outer.mjs", `export const secret = 42;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls int
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			calls++
+			if calls == 1 {
+				return outerMod, nil
+			}
+			return req.Realm.ParseModule(ctx, req.Specifier, `export const secret = 99;`)
+		})
+		v, err := runScript(t.Context(), &vm, "main", `
+			var first, second;
+			const sr = new ShadowRealm();
+			sr.importValue("mod", "secret").then(
+				() => { first = "resolved"; },
+				e => { first = e.name; },
+			).then(() => sr.importValue("mod", "secret")).then(
+				v => { second = v; },
+				e => { second = e.name; },
+			);
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = v
+		got, err := runScript(t.Context(), &vm, "check", `first + ":" + second`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// First import rejects with TypeError and is not cached, so the second attempt succeeds.
+		if got.String() != "TypeError:99" {
+			t.Errorf("got %q, want %q", got.String(), "TypeError:99")
+		}
+	})
+
+	t.Run("OuterModuleInShadowDynamicImport", func(t *testing.T) {
+		var vm ekuma.VM
+		outerMod, err := vm.ParseModule(t.Context(), "outer.mjs", `export const x = 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			if req.Specifier == "outer" {
+				return outerMod, nil
+			}
+			return req.Realm.ParseModule(ctx, req.Specifier, `
+				export function run() {
+					return import("outer").then(() => "resolved", e => e.name);
+				}
+			`)
+		})
+		if _, err := runScript(t.Context(), &vm, "main", `
+			var result;
+			const sr = new ShadowRealm();
+			sr.importValue("entry", "run").then(fn => {
+				// fn returns a Promise (non-callable object) inside ShadowRealm, so unwrap via callback.
+				return sr.evaluate(`+"`(cb) => import('outer').then(() => cb('resolved'), e => cb(e.name))`"+`)((r) => { result = r; });
+			});
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runScript(t.Context(), &vm, "check", `result`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "TypeError" {
+			t.Errorf("got %q, want %q", got.String(), "TypeError")
+		}
+	})
+
+	t.Run("ShadowModuleInOuterImport", func(t *testing.T) {
+		var vm ekuma.VM
+		var shadowMod *ekuma.Module
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			if req.Specifier == "seed" {
+				m, err := req.Realm.ParseModule(ctx, "seed.mjs", `export const ok = 1;`)
+				if err != nil {
+					return nil, err
+				}
+				shadowMod = m
+				return m, nil
+			}
+			return shadowMod, nil
+		})
+		if _, err := runScript(t.Context(), &vm, "main", `
+			var result;
+			const sr = new ShadowRealm();
+			sr.importValue("seed", "ok").then(() => import("leak")).then(
+				() => { result = "resolved"; },
+				e => { result = e.name; },
+			);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runScript(t.Context(), &vm, "check", `result`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "TypeError" {
+			t.Errorf("got %q, want %q", got.String(), "TypeError")
+		}
+	})
+}
+
 func TestShadowRealmImportThenableNamespace(t *testing.T) {
 	var vm ekuma.VM
 	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {

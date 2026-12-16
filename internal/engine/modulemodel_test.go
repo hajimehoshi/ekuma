@@ -842,20 +842,52 @@ func TestModuleModelRealmAndShadowRealmGC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine.SetModuleLoaderForTest(cx, func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
-		switch string(req.Specifier) {
+	var tempRealm weak.Pointer[engine.ExecutionContext]
+	var shadowMods map[string]*engine.Module
+	engine.SetModuleLoaderForTest(cx, func(_ *engine.ExecutionContext, _ *engine.Module, _ string, refCx *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		if refCx == cx || refCx == tempRealm.Value() {
+			switch string(req.Specifier) {
+			case "a.mjs":
+				return mA, nil
+			case "b.mjs":
+				return mB, nil
+			default:
+				return nil, errors.New("not found")
+			}
+		}
+		spec := string(req.Specifier)
+		if m := shadowMods[spec]; m != nil {
+			return m, nil
+		}
+		var m *engine.Module
+		var err error
+		switch spec {
 		case "a.mjs":
-			return mA, nil
+			m, err = refCx.ParseModule(nil, "a.mjs", `
+				import * as b from "b.mjs";
+				void import.meta;
+				export const a = 1;
+			`, nil)
 		case "b.mjs":
-			return mB, nil
+			m, err = refCx.ParseModule(nil, "b.mjs", `
+				import * as a from "a.mjs";
+				await Promise.resolve();
+				export const b = 2;
+			`, nil)
 		default:
 			return nil, errors.New("not found")
 		}
+		if err != nil {
+			return nil, err
+		}
+		shadowMods[spec] = m
+		return m, nil
 	})
 
 	// 1. Temporary importer Realm importing and defer-importing modules owned by the primary realm.
 	tempRealmPtr := func() weak.Pointer[engine.ExecutionContext] {
 		r := cx.CreateRealm(builtin.Install)
+		tempRealm = weak.Make(r)
 		for _, src := range []string{`import.defer("a.mjs")`, `import("a.mjs")`, `import("b.mjs")`} {
 			u, err := engine.ParseUnboundScript(nil, "imp.js", src)
 			if err != nil {
@@ -882,8 +914,10 @@ func TestModuleModelRealmAndShadowRealmGC(t *testing.T) {
 		return weak.Make(r)
 	}()
 
-	// 2. Temporary ShadowRealm importing a module owned by the primary realm.
+	// 2. Temporary ShadowRealm importing a cyclic module graph in its own realm.
 	shadowPtr := func() weak.Pointer[storage.Object] {
+		shadowMods = map[string]*engine.Module{}
+		defer func() { shadowMods = nil }()
 		u, err := engine.ParseUnboundScript(nil, "sr.js", `
 			(function() {
 				const sr = new ShadowRealm();

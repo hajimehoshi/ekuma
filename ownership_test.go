@@ -74,11 +74,20 @@ func TestModuleEvaluationAndMetaRealm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
-		return m, nil
+	var importerRealm weak.Pointer[ekuma.Realm]
+	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		if req.Realm == importerRealm.Value() {
+			return m, nil
+		}
+		return req.Realm.ParseModule(ctx, req.Specifier, `
+			void import.meta;
+			await Promise.resolve();
+			export const v = 42;
+		`)
 	})
 	importer := func() weak.Pointer[ekuma.Realm] {
 		r := vm.NewRealm()
+		importerRealm = weak.Make(r)
 		p, err := runScriptInRealm(ctx, r, "imp", `
 			const sr = new ShadowRealm();
 			Promise.all([import("dep"), import.defer("dep"), sr.importValue("dep", "v")]);
