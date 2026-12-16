@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
 // PromiseResolver resolves or rejects the promise that [Realm.NewPromise] returns with it, as
@@ -34,17 +35,33 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 	return r.settle(ctx, v, false)
 }
 
-// Reject is like [PromiseResolver.Resolve], but rejects the promise with v. A rejected promise
-// without a handler is reported to the callback of [VM.SetUnhandledRejection] after the jobs ran,
-// unless ctx stops them.
+// Reject is like [PromiseResolver.Resolve], but rejects the promise with v.
+// When v is a non-nil error, Reject rejects with the value of the first [*ScriptError]
+// in v's error tree, or with a new Error object of the promise's realm whose
+// [ScriptError.Unwrap] returns v. It panics if v is a typed-nil error pointer or
+// holds a [*ScriptError] value from another VM.
+// A rejected promise without a handler is reported to the callback of
+// [VM.SetUnhandledRejection] after the jobs ran, unless ctx stops them.
 func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
 	return r.settle(ctx, v, true)
 }
 
 // settle implements [PromiseResolver.Resolve] and [PromiseResolver.Reject].
 func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error {
-	return enterPromiseSettle(ctx, r, x, func(vm *VM, cx *engine.ExecutionContext) error {
-		v := vm.valueOf(cx, x)
+	return enterPromiseSettle(ctx, r, x, reject, func(vm *VM, cx *engine.ExecutionContext, firstScript *ScriptError) error {
+		var v storage.Value
+		if reject {
+			if err, ok := x.(error); ok {
+				if r.settled {
+					return nil
+				}
+				v = vm.thrownValue(cx, firstScript, err)
+			} else {
+				v = vm.valueOf(cx, x)
+			}
+		} else {
+			v = vm.valueOf(cx, x)
+		}
 		if r.settled {
 			return nil
 		}

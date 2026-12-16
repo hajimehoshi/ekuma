@@ -85,6 +85,198 @@ var caught;
 	}
 }
 
+type typedNilPromiseError struct {
+	msg string
+}
+
+func (e *typedNilPromiseError) Error() string {
+	return e.msg
+}
+
+func TestPromiseResolverRejectError(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("GoErrorAndRealm", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.NewRealm()
+
+		var reportedReason ekuma.Value
+		vm.SetUnhandledRejection(func(_ context.Context, _ ekuma.Value, reason ekuma.Value) {
+			reportedReason = reason
+		})
+
+		sentinel := errors.New("boom")
+		wrapped := fmt.Errorf("outer: %w", sentinel)
+		p, res := r.NewPromise()
+		if err := res.Reject(ctx, wrapped); err != nil {
+			t.Fatalf("Reject: %v", err)
+		}
+
+		st, reason := p.PromiseState()
+		if st != ekuma.PromiseRejected {
+			t.Fatalf("PromiseState = %v, want %v", st, ekuma.PromiseRejected)
+		}
+		rErrorCtor, err := r.Global().Get(ctx, "Error")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := reason.InstanceOf(ctx, rErrorCtor); err != nil || !ok {
+			t.Errorf("reason instanceof r.Error = %v, %v, want true, nil", ok, err)
+		}
+		initialErrorCtor, err := vm.Global().Get(ctx, "Error")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := reason.InstanceOf(ctx, initialErrorCtor); err != nil || ok {
+			t.Errorf("reason instanceof vm.Error = %v, %v, want false, nil", ok, err)
+		}
+		msg, err := reason.Get(ctx, "message")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := msg.String(), wrapped.Error(); got != want {
+			t.Errorf("reason.message = %q, want %q", got, want)
+		}
+
+		se := &ekuma.ScriptError{
+			Value: reason,
+		}
+		if got := se.Unwrap(); got != wrapped {
+			t.Errorf("ScriptError.Unwrap() = %v, want %v", got, wrapped)
+		}
+		if !errors.Is(se, sentinel) {
+			t.Errorf("errors.Is(ScriptError, sentinel) = false, want true")
+		}
+		if !reportedReason.Equal(reason) {
+			t.Errorf("SetUnhandledRejection reason did not match rejected reason")
+		}
+		if !errors.Is(&ekuma.ScriptError{
+			Value: reportedReason,
+		}, sentinel) {
+			t.Errorf("errors.Is(unhandled rejection, sentinel) = false, want true")
+		}
+	})
+
+	t.Run("ScriptErrorDirectAndWrapped", func(t *testing.T) {
+		var vm ekuma.VM
+		val := vm.ValueOf(map[string]any{"code": 42})
+
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "Direct",
+				err: &ekuma.ScriptError{
+					Value: val,
+				},
+			},
+			{
+				name: "Wrapped",
+				err: fmt.Errorf("wrap: %w", &ekuma.ScriptError{
+					Value: val,
+				}),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p, res := vm.NewPromise()
+				pVal, err := runScript(ctx, &vm, "handle.js", `(p) => { p.catch(() => {}); }`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pVal.Invoke(ctx, p); err != nil {
+					t.Fatal(err)
+				}
+				if err := res.Reject(ctx, tc.err); err != nil {
+					t.Fatalf("Reject: %v", err)
+				}
+				st, reason := p.PromiseState()
+				if st != ekuma.PromiseRejected {
+					t.Fatalf("PromiseState = %v, want %v", st, ekuma.PromiseRejected)
+				}
+				if !reason.Equal(val) {
+					t.Errorf("rejected reason did not preserve ScriptError.Value")
+				}
+			})
+		}
+	})
+
+	t.Run("NilAndInvalidTypes", func(t *testing.T) {
+		var vm ekuma.VM
+		p, res := vm.NewPromise()
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {})
+		if err := res.Reject(ctx, nil); err != nil {
+			t.Fatalf("Reject(nil): %v", err)
+		}
+		st, reason := p.PromiseState()
+		if st != ekuma.PromiseRejected || !reason.IsNull() {
+			t.Errorf("Reject(nil) state=%v reason=%v, want rejected null", st, reason)
+		}
+
+		var nilSE *ekuma.ScriptError
+		var nilCustom *typedNilPromiseError
+		for _, tc := range []struct {
+			name string
+			fn   func()
+		}{
+			{
+				name: "TypedNilScriptError",
+				fn: func() {
+					_, r := vm.NewPromise()
+					_ = r.Reject(ctx, nilSE)
+				},
+			},
+			{
+				name: "TypedNilCustomError",
+				fn: func() {
+					_, r := vm.NewPromise()
+					_ = r.Reject(ctx, nilCustom)
+				},
+			},
+			{
+				name: "TypedNilAfterSettle",
+				fn: func() {
+					_ = res.Reject(ctx, nilCustom)
+				},
+			},
+			{
+				name: "ResolveRejectsError",
+				fn: func() {
+					_, r := vm.NewPromise()
+					_ = r.Resolve(ctx, errors.New("boom"))
+				},
+			},
+			{
+				name: "ValueOfRejectsError",
+				fn: func() {
+					vm.ValueOf(errors.New("boom"))
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if p := recoverHostPanic(tc.fn); p == nil {
+					t.Errorf("%s did not panic", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("CanceledContextDoneBeforeCall", func(t *testing.T) {
+		var vm ekuma.VM
+		errStop := errors.New("stop")
+		p, res := vm.NewPromise()
+		canceled, cancel := context.WithCancelCause(ctx)
+		cancel(errStop)
+		if err := res.Reject(canceled, errors.New("boom")); !errors.Is(err, errStop) {
+			t.Errorf("Reject: got %v, want %v", err, errStop)
+		}
+		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("got %v, want pending", st)
+		}
+		checkUnusable(t, func() { res.Reject(ctx, errors.New("after")) })
+	})
+}
+
 // TestPromiseResolverThenable checks that a thenable is adopted, and that the promise, once
 // resolved with it, ignores later calls while it is still pending.
 func TestPromiseResolverThenable(t *testing.T) {

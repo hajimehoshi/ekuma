@@ -510,9 +510,9 @@ func errorNodeKey(err error, poll func()) (any, bool) {
 	}, true
 }
 
-func visitErrorTree(err error, poll func(), fn func(error)) {
+func visitErrorTree(err error, poll func(), fn func(error)) bool {
 	if err == nil {
-		return
+		return true
 	}
 	var buf [16]error
 	work := append(buf[:0], err)
@@ -540,7 +540,7 @@ func visitErrorTree(err error, poll func(), fn func(error)) {
 				poll()
 			}
 		} else if visited > maxUnpolledErrorNodes {
-			return
+			return false
 		}
 		n := len(work) - 1
 		cur := work[n]
@@ -575,6 +575,7 @@ func visitErrorTree(err error, poll func(), fn func(error)) {
 			}
 		}
 	}
+	return true
 }
 
 func scriptErrorOf(err error) *ScriptError {
@@ -848,11 +849,60 @@ func enterSyncValueMap(vm *VM, r *Realm, useRealm bool, exports map[string]Value
 	return realm, names, vals
 }
 
-func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, f func(vm *VM, cx *engine.ExecutionContext) error) error {
+func isNilErrorPointer(err error) bool {
+	rv := reflect.ValueOf(err)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
+func (vm *VM) validateError(err error, poll func(), collectSyntax bool) (firstScript *ScriptError, firstSyntax *SyntaxError, firstForeign Value, hasForeign, completed bool) {
+	if err == nil {
+		return nil, nil, Value{}, false, true
+	}
+	completed = visitErrorTree(err, poll, func(cur error) {
+		if se := scriptErrorOf(cur); se != nil {
+			if firstScript == nil {
+				firstScript = se
+			}
+			vm.checkDirectUsable(se.Value)
+			if !hasForeign {
+				if owner := se.Value.owner(); owner != nil && owner != vm {
+					firstForeign = se.Value
+					hasForeign = true
+				}
+			}
+		}
+		if collectSyntax && firstSyntax == nil {
+			if sy := syntaxErrorOf(cur); sy != nil {
+				firstSyntax = sy
+			}
+		}
+	})
+	return firstScript, firstSyntax, firstForeign, hasForeign, completed
+}
+
+func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject bool, f func(vm *VM, cx *engine.ExecutionContext, firstScript *ScriptError) error) error {
 	var target *VM
+	var xErr error
+	var isErr bool
+	if reject {
+		xErr, isErr = x.(error)
+	}
+	var firstScript *ScriptError
+	var firstForeign Value
+	var hasForeign bool
+	completed := true
 	defer func() {
 		if p := recover(); p != nil {
-			target.poisonRunningForeignAny(x)
+			if isErr {
+				if hasForeign {
+					target.poisonRunningForeign(firstForeign)
+				}
+				if !isNilErrorPointer(xErr) {
+					target.poisonRunningForeignError(xErr)
+				}
+			} else {
+				target.poisonRunningForeignAny(x)
+			}
 			panic(p)
 		}
 	}()
@@ -862,10 +912,33 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, f func(v
 	target = r.realm.vm
 	target.initIfNeeded()
 	target.resume()
-	target.acceptDirect(singleOperand(x), nil)
+	if isErr {
+		if !isNilErrorPointer(xErr) {
+			firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, nil, false)
+			if completed && hasForeign {
+				target.checkDirectForeign(firstForeign)
+			}
+		}
+	} else {
+		target.acceptDirect(singleOperand(x), nil)
+	}
 	_, err := target.run(ctx, r.realm.cx, func() (storage.Value, error) {
-		return storage.Undefined, f(target, r.realm.cx)
+		if isErr {
+			if isNilErrorPointer(xErr) {
+				panic("ekuma: PromiseResolver.Reject: nil error")
+			}
+			if !completed {
+				firstScript, _, firstForeign, hasForeign, _ = target.validateError(xErr, target.pollInterrupt, false)
+				if hasForeign {
+					target.checkDirectForeign(firstForeign)
+				}
+			}
+		}
+		return storage.Undefined, f(target, r.realm.cx, firstScript)
 	})
+	if err != nil && isErr && !completed {
+		target.poisonRunningForeignError(xErr)
+	}
 	return err
 }
 
@@ -923,31 +996,15 @@ func (vm *VM) recoverHostResult(res *any, err *error) {
 }
 
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
-	var firstScript *ScriptError
-	var firstForeign Value
-	var hasForeign bool
-	recordForeign := func(v Value) {
+	firstScript, _, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false)
+	singleOperand(res).visitValues(true, vm.pollInterrupt, func(v Value) bool {
+		vm.checkDirectUsable(v)
 		if !hasForeign {
 			if owner := v.owner(); owner != nil && owner != vm {
 				firstForeign = v
 				hasForeign = true
 			}
 		}
-	}
-	if err != nil {
-		visitErrorTree(err, vm.pollInterrupt, func(cur error) {
-			if se := scriptErrorOf(cur); se != nil {
-				if firstScript == nil {
-					firstScript = se
-				}
-				vm.checkDirectUsable(se.Value)
-				recordForeign(se.Value)
-			}
-		})
-	}
-	singleOperand(res).visitValues(true, vm.pollInterrupt, func(v Value) bool {
-		vm.checkDirectUsable(v)
-		recordForeign(v)
 		return true
 	})
 	if hasForeign {
@@ -970,31 +1027,7 @@ func (vm *VM) recoverLoadedModule(m **Module, err *error) {
 }
 
 func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
-	var firstScript *ScriptError
-	var firstSyntax *SyntaxError
-	var firstForeign Value
-	var hasForeign bool
-	if err != nil {
-		visitErrorTree(err, vm.pollInterrupt, func(cur error) {
-			if se := scriptErrorOf(cur); se != nil {
-				if firstScript == nil {
-					firstScript = se
-				}
-				vm.checkDirectUsable(se.Value)
-				if !hasForeign {
-					if owner := se.Value.owner(); owner != nil && owner != vm {
-						firstForeign = se.Value
-						hasForeign = true
-					}
-				}
-			}
-			if firstSyntax == nil {
-				if sy := syntaxErrorOf(cur); sy != nil {
-					firstSyntax = sy
-				}
-			}
-		})
-	}
+	firstScript, firstSyntax, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, true)
 	if m != nil && m.vm != nil && m.vm.e != nil && m.vm.e.Unusable() {
 		if m.vm != vm && vm.e.Running() {
 			vm.e.Discard()

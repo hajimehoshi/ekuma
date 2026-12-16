@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"testing"
@@ -1180,6 +1181,176 @@ func TestArrayBufferNonNilBytes(t *testing.T) {
 		}
 		if len(b) != 0 {
 			t.Errorf("len(ArrayBufferBytes) = %d, want 0", len(b))
+		}
+	})
+}
+
+func TestPromiseResolverRejectErrorTreeBoundary(t *testing.T) {
+	t.Run("UnusableBeforeForeign", func(t *testing.T) {
+		var vm1, vm2, vm3 ekuma.VM
+		v3 := vm3.Global()
+		poisonVM(t, &vm3)
+
+		cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			_, res := vm1.NewPromise()
+			checkUnusable(t, func() {
+				_ = res.Reject(ctx, errors.Join(
+					&ekuma.ScriptError{
+						Value: v2,
+					},
+					&ekuma.ScriptError{
+						Value: v3,
+					},
+				))
+			})
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("ForeignPoisonsRunningVMs", func(t *testing.T) {
+		makeCyclic := func(v2 ekuma.Value) error {
+			e1 := &cyclicError{}
+			e2 := &cyclicError{
+				next: e1,
+				se: &ekuma.ScriptError{
+					Value: v2,
+				},
+			}
+			e1.next = e2
+			return e1
+		}
+		makeMulti := func(v2 ekuma.Value) error {
+			errs := make([]error, 2)
+			e := valueMultiErr{
+				errs: errs,
+			}
+			errs[0] = e
+			errs[1] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			return e
+		}
+		makeLarge := func(v2 ekuma.Value) error {
+			errs := make([]error, 10500)
+			for i := range 10499 {
+				errs[i] = errors.New("filler")
+			}
+			errs[10499] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			return errors.Join(errs...)
+		}
+
+		for _, tc := range []struct {
+			name    string
+			settled bool
+			makeErr func(ekuma.Value) error
+		}{
+			{
+				name: "Direct",
+				makeErr: func(v2 ekuma.Value) error {
+					return &ekuma.ScriptError{
+						Value: v2,
+					}
+				},
+			},
+			{
+				name: "Wrapped",
+				makeErr: func(v2 ekuma.Value) error {
+					return fmt.Errorf("wrap: %w", &ekuma.ScriptError{
+						Value: v2,
+					})
+				},
+			},
+			{
+				name:    "Cyclic",
+				makeErr: makeCyclic,
+			},
+			{
+				name:    "MultiError",
+				makeErr: makeMulti,
+			},
+			{
+				name:    "Beyond10000Nodes",
+				makeErr: makeLarge,
+			},
+			{
+				name:    "AfterSettleDirect",
+				settled: true,
+				makeErr: func(v2 ekuma.Value) error {
+					return &ekuma.ScriptError{
+						Value: v2,
+					}
+				},
+			},
+			{
+				name:    "AfterSettleBeyond10000Nodes",
+				settled: true,
+				makeErr: makeLarge,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm1, vm2 ekuma.VM
+				vm1.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {})
+				cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					v2 := vm2.Global()
+					_, res := vm1.NewPromise()
+					if tc.settled {
+						if err := res.Resolve(ctx, 1); err != nil {
+							t.Errorf("Resolve: %v", err)
+							return nil, nil
+						}
+					}
+					fn1 := vm1.FuncOf("fn1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						return nil, res.Reject(ctx, tc.makeErr(v2))
+					})
+					if err := vm1.Global().Set(ctx, "fn1", fn1); err != nil {
+						t.Errorf("Set: %v", err)
+						return nil, nil
+					}
+					p := recoverHostPanic(func() {
+						_, _ = runScript(ctx, &vm1, "vm1.js", `fn1()`)
+					})
+					assertForeignPanic(t, p)
+					return 1, nil
+				})
+				if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+					t.Fatal(err)
+				}
+				checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+				checkUnusable(t, func() { vm1.Global() })
+				checkUnusable(t, func() { vm2.Global() })
+			})
+		}
+	})
+
+	t.Run("Beyond10000NodesSameVM", func(t *testing.T) {
+		var vm ekuma.VM
+		val := vm.ValueOf("deep-script-error")
+		errs := make([]error, 10500)
+		for i := range 10499 {
+			errs[i] = errors.New("filler")
+		}
+		errs[10499] = &ekuma.ScriptError{
+			Value: val,
+		}
+		p, res := vm.NewPromise()
+		if _, err := runScript(t.Context(), &vm, "handle.js", `0`); err != nil {
+			t.Fatal(err)
+		}
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {})
+		if err := res.Reject(t.Context(), errors.Join(errs...)); err != nil {
+			t.Fatalf("Reject: %v", err)
+		}
+		st, reason := p.PromiseState()
+		if st != ekuma.PromiseRejected || !reason.Equal(val) {
+			t.Errorf("PromiseState = %v, %v, want rejected with %v", st, reason, val)
 		}
 	})
 }
