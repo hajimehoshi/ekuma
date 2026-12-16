@@ -274,7 +274,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			s.status = moduleEvaluated
+			s.markEvaluated()
 			s.evalError = e
 			s.hasError = true
 			s.evalEnv = jobEnvelope{}
@@ -579,7 +579,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 						// A synchronous root can have importers on a reentrant stack.
 						cx.asyncModuleExecutionFulfilled(s)
 					} else if s.asyncOrder <= 0 {
-						s.status = moduleEvaluated
+						s.markEvaluated()
 						s.evalEnv = jobEnvelope{}
 					} else {
 						s.status = moduleEvaluatingAsync
@@ -697,10 +697,9 @@ func (e *moduleEvaluations) reachesEnclosingEval(cx *ExecutionContext, m *Module
 		}
 		if dep.status == moduleEvaluating && dep.evalStack != nil {
 			if ownStack == nil {
-				if !dep.node.Code().HasTLA || dep.pendingAsyncDeps > 0 {
-					return true
-				}
-			} else if dep.evalStack != ownStack && (*dep.evalStack)[0].dfsIndex < ownRootIndex {
+				return true
+			}
+			if dep.evalStack != ownStack && (*dep.evalStack)[0].dfsIndex < ownRootIndex {
 				return true
 			}
 		}
@@ -958,7 +957,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		return
 	}
 	m.asyncOrder = asyncOrderDone
-	m.status = moduleEvaluated
+	m.markEvaluated()
 	m.evalEnv = jobEnvelope{}
 	if c := m.scc.find(); c != nil && c.root == m {
 		c.resolve(cx)
@@ -998,7 +997,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 						p.asyncOrder = asyncOrderDone
 						p.evalEnv = jobEnvelope{}
 						if p.evalStack == nil {
-							p.status = moduleEvaluated
+							p.markEvaluated()
 						}
 						work = append(work, p)
 					}
@@ -1051,7 +1050,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				p.asyncOrder = asyncOrderDone
 				p.evalEnv = jobEnvelope{}
 				if p.evalStack == nil {
-					p.status = moduleEvaluated
+					p.markEvaluated()
 					if c := p.scc.find(); c != nil && c.root == p {
 						c.resolve(cx)
 					}
@@ -1081,7 +1080,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		}
 		m.evalError = e
 		m.hasError = true
-		m.status = moduleEvaluated
+		m.markEvaluated()
 		m.asyncOrder = asyncOrderDone
 		m.evalEnv = jobEnvelope{}
 		// The promise of a module is rejected before those of the modules that wait for it.

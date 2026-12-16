@@ -5,9 +5,11 @@ package engine_test
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -168,4 +170,80 @@ func TestFinalizationRegistryDiscardStopsCleanups(t *testing.T) {
 		t.Errorf("FinalizationQueueDeadCap after discard and GC = %d, want 0", got)
 	}
 	runtime.KeepAlive(frObj)
+}
+
+func TestEvaluatedModuleReleasesBodyAndFn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Sync",
+			src:  `const _unused = "` + strings.Repeat("A", 1<<14) + `".length; export function f() { return 42; }`,
+		},
+		{
+			name: "TLA",
+			src:  `await Promise.resolve(); const _unused = "` + strings.Repeat("B", 1<<14) + `".length; export function f() { return 42; }`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+
+			m, err := cx.ParseModule(nil, "mod.mjs", tc.src, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Link(); err != nil {
+				t.Fatal(err)
+			}
+			bodyWeak, fnWeak := engine.WeakModuleBodyAndFn(m)
+			if bodyWeak.Value() == nil || fnWeak.Value() == nil {
+				t.Fatal("linked module missing body or fn before evaluation")
+			}
+
+			p, err := m.Evaluate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+			if st, _ := engine.PromiseStateOf(p); st != engine.PromiseFulfilled {
+				t.Fatalf("module promise state = %v, want fulfilled", st)
+			}
+
+			for range 20 {
+				runtime.GC()
+				if bodyWeak.Value() == nil && fnWeak.Value() == nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if bodyWeak.Value() != nil {
+				t.Error("evaluated module still retains m.body")
+			}
+			if fnWeak.Value() != nil {
+				t.Error("evaluated module still retains m.fn")
+			}
+
+			// Verify exported function still works after m.body and m.fn are cleared.
+			ns, err := m.GetModuleNamespace()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fnVal := cx.Get(ns.Object(), storage.NamedKey(cx.Intern("f")))
+			got := cx.Call(fnVal.Object(), storage.Undefined)
+			if got.Number() != 42 {
+				t.Errorf("f() = %v, want 42", got)
+			}
+			runtime.KeepAlive(m)
+		})
+	}
 }

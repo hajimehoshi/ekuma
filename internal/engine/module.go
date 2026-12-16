@@ -313,6 +313,12 @@ func (m *Module) isCyclic() bool {
 	return m.node.Code() != nil
 }
 
+func (m *Module) markEvaluated() {
+	m.status = moduleEvaluated
+	m.fn = nil
+	m.body = nil
+}
+
 // LoadRequestedModules implements LoadRequestedModules for a host whose loading completes
 // synchronously: it loads the modules that m and its dependencies request. Once it has
 // completed for m, it does nothing. A thrown exception is reported as an [*storage.Error].

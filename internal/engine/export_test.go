@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -783,6 +784,11 @@ func IsModuleEvaluated(m *Module) bool {
 // ModuleCycleRoot returns the canonical SCC root of m, or nil if m has no SCC.
 func ModuleCycleRoot(m *Module) *Module {
 	return m.cycleRoot()
+}
+
+// WeakModuleBodyAndFn returns weak pointers to m's top-level FuncProto and function object.
+func WeakModuleBodyAndFn(m *Module) (weak.Pointer[storage.FuncProto], weak.Pointer[storage.Object]) {
+	return weak.Make(m.body), weak.Make(m.fn)
 }
 
 // AddReaction attaches a native fulfillment/rejection callback to promise p.

@@ -4932,3 +4932,105 @@ func TestReentrantImportDeferIndependentDeps(t *testing.T) {
 		}
 	})
 }
+
+func TestReentrantImportDeferTLASyncPrefix(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("Direct", func(t *testing.T) {
+		var vm ekuma.VM
+		gate, gateResolver := vm.NewPromise()
+		l := newMemoryModules(&vm, map[string]string{
+			"./a.mjs": `reenter1(); reenter2(); await gate;`,
+			"./m.mjs": `import "./a.mjs"; throw "m_boom";`,
+			"./d.mjs": `import defer * as m from "./m.mjs"; export const ok = true;`,
+		})
+		if err := vm.Global().Set(ctx, "gate", gate); err != nil {
+			t.Fatal(err)
+		}
+		var pM, pD ekuma.Value
+		if err := vm.Global().Set(ctx, "reenter1", vm.FuncOf("reenter1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./m.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pM, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter2", vm.FuncOf("reenter2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./d.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pD, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pA := l.evaluate(t, "./a.mjs")
+		if err := gateResolver.Resolve(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		if st, r := pA.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("a promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := pM.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(vm.ValueOf("m_boom")) {
+			t.Errorf("m promise = %v (%v), want rejected with m_boom", st, r)
+		}
+		if st, r := pD.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("d promise = %v (%v), want fulfilled", st, r)
+		}
+	})
+
+	t.Run("TransitiveCycle", func(t *testing.T) {
+		var vm ekuma.VM
+		gate, gateResolver := vm.NewPromise()
+		l := newMemoryModules(&vm, map[string]string{
+			"./root.mjs": `import "./a.mjs"; import "./d.mjs";`,
+			"./a.mjs":    `reenter1(); reenter2(); await gate;`,
+			"./mid.mjs":  `import "./a.mjs";`,
+			"./m.mjs":    `import "./mid.mjs";`,
+			"./d.mjs":    `import defer * as m from "./m.mjs"; import "./root.mjs"; export const ok = 1;`,
+		})
+		if err := vm.Global().Set(ctx, "gate", gate); err != nil {
+			t.Fatal(err)
+		}
+		var pM, pD ekuma.Value
+		if err := vm.Global().Set(ctx, "reenter1", vm.FuncOf("reenter1", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./m.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pM, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter2", vm.FuncOf("reenter2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./d.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pD, err = m.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pRoot := l.evaluate(t, "./root.mjs")
+		if err := gateResolver.Resolve(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		if st, r := pRoot.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("root promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := pM.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := pD.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("d promise = %v (%v), want fulfilled", st, r)
+		}
+	})
+}
