@@ -648,3 +648,40 @@ func TestInternedShortKeysShrinkAfterGCAndSweepStale(t *testing.T) {
 		t.Errorf("interned count after GC + SweepStale = %d, want 0", got)
 	}
 }
+
+func TestSweptTablePutAfterFullSweep(t *testing.T) {
+	const minSweep = 4
+	var tbl storage.SweptTableForTest
+	func() {
+		// Allocate a slice larger than the tiny-allocator threshold so GC reliably collects it.
+		vals := make([]int, 16)
+		for i := range minSweep {
+			vals[i] = i
+			tbl.Put(i, &vals[i], minSweep, true)
+		}
+	}()
+	for range 20 {
+		runtime.GC()
+		allDead := true
+		for i := range minSweep {
+			if tbl.Get(i) != nil {
+				allDead = false
+				break
+			}
+		}
+		if allDead {
+			break
+		}
+	}
+	for i := range minSweep {
+		if tbl.Get(i) != nil {
+			t.Fatalf("entry %d was not collected before Put", i)
+		}
+	}
+	live := 42
+	tbl.Put(minSweep, &live, minSweep, true)
+	if got := tbl.Get(minSweep); got != &live {
+		t.Errorf("Get(%d) = %v, want %v", minSweep, got, &live)
+	}
+	runtime.KeepAlive(&live)
+}

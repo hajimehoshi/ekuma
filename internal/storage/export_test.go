@@ -250,6 +250,10 @@ type SweptTableForTest struct {
 	t sweptTable[int, int]
 }
 
+func (s *SweptTableForTest) Get(key int) *int {
+	return s.t.get(key)
+}
+
 func (s *SweptTableForTest) Put(key int, v *int, minSweep int, storeWeak bool) {
 	s.t.put(key, v, minSweep, storeWeak, nil)
 }

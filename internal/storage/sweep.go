@@ -59,20 +59,22 @@ func (t *sweptTable[K, V]) get(key K) *V {
 // stored weak immediately; otherwise they are stored strong until the next sweep. The values for
 // which keep reports true are kept alive by the table; keep may be nil.
 func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
+	if len(t.entries) > 0 {
+		if len(t.entries) >= max(t.sweepAt, minSweep) {
+			t.sweep(keep)
+		} else if len(t.entries) >= minSweep {
+			t.inserts++
+			if t.inserts >= sweptMinInserts {
+				t.inserts = 0
+				if ep := currentGCEpoch(); ep != t.epoch {
+					t.sweep(keep)
+				}
+			}
+		}
+	}
 	if t.entries == nil {
 		t.entries = map[K]sweptRef[V]{}
 		t.epoch = currentGCEpoch()
-	}
-	if len(t.entries) >= max(t.sweepAt, minSweep) {
-		t.sweep(keep)
-	} else if len(t.entries) >= minSweep {
-		t.inserts++
-		if t.inserts >= sweptMinInserts {
-			t.inserts = 0
-			if ep := currentGCEpoch(); ep != t.epoch {
-				t.sweep(keep)
-			}
-		}
 	}
 	if !storeWeak || (keep != nil && keep(v)) {
 		t.entries[key] = sweptRef[V]{strong: v}
