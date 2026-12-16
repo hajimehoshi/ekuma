@@ -159,14 +159,21 @@ jobs:
           # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
           echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
           # Large environment variables are removed since they are passed to the browser.
-          # Chrome sometimes fails to start in time ("websocket url timeout reached"), so the tests are retried.
+          # Chrome sometimes fails to start in time ("websocket url timeout reached"), so only that failure is retried.
           max_attempts=3
           for i in $(seq 1 $max_attempts); do
-            env GOOS=js GOARCH=wasm cleanenv -remove-prefix GITHUB_ -remove-prefix JAVA_ -remove-prefix PSModulePath -remove-prefix STATS_ -remove-prefix RUNNER_ -- go test -v -shuffle=on -timeout 30m ./... && break
+            log="$RUNNER_TEMP/wasm-test-$i.log"
+            set -o pipefail
+            if env GOOS=js GOARCH=wasm cleanenv -remove-prefix GITHUB_ -remove-prefix JAVA_ -remove-prefix PSModulePath -remove-prefix STATS_ -remove-prefix RUNNER_ -- go test -v -shuffle=on -timeout 30m ./... 2>&1 | tee "$log"; then
+              break
+            fi
+            if ! grep -q "websocket url timeout reached" "$log"; then
+              exit 1
+            fi
             if [ $i -eq $max_attempts ]; then
               echo "All $max_attempts attempts failed."
               exit 1
             fi
-            echo "Attempt $i failed. Retrying in 10 seconds..."
+            echo "Attempt $i failed with Chrome startup timeout. Retrying in 10 seconds..."
             sleep 10
           done
