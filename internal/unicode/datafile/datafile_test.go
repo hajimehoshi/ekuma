@@ -8,10 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"go/version"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
@@ -101,5 +106,26 @@ func TestReadURL(t *testing.T) {
 				t.Errorf("ReadURL(%s, %q) err = %v, want %v", tc.path, tc.hash, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestUnicodeVersion(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("go.mod unavailable on js/wasm")
+	}
+	goMod, err := os.ReadFile("../../../go.mod")
+	if err != nil {
+		t.Fatalf("read go.mod: %v", err)
+	}
+	match := regexp.MustCompile(`(?m)^[ \t]*go[ \t]+(\S+)`).FindSubmatch(goMod)
+	if match == nil {
+		t.Fatal("missing go directive in go.mod")
+	}
+	goRelease := version.Lang("go" + string(match[1]))
+	if version.Lang(runtime.Version()) != goRelease {
+		t.Skipf("go.mod specifies %s, running %s", goRelease, runtime.Version())
+	}
+	if got, want := datafile.UnicodeVersion, unicode.Version; got != want {
+		t.Errorf("datafile.UnicodeVersion = %q, want %q from %s", got, want, runtime.Version())
 	}
 }

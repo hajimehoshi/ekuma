@@ -24,26 +24,49 @@ func runScript(vm *ekuma.VM, src string) (ekuma.Value, error) {
 }
 
 func TestNoIntl(t *testing.T) {
+	t.Parallel()
 	var vm ekuma.VM
-	if err := vm.SetLocale("ja-JP"); err != nil {
+	// VM.SetLocale is a no-op without package intl and must accept valid and empty tags safely.
+	for _, tag := range []string{"ja-JP", "en-US", ""} {
+		if err := vm.SetLocale(tag); err != nil {
+			t.Fatalf("SetLocale(%q): %v", tag, err)
+		}
+	}
+	r := vm.NewRealm()
+	if err := vm.Global().Set(t.Context(), "otherRealm", r.Global()); err != nil {
 		t.Fatal(err)
 	}
-	v, err := runScript(&vm, `"Intl" in globalThis`)
+	v, err := runScript(&vm, `
+		[
+			"Intl" in globalThis,
+			"Intl" in otherRealm,
+			new ShadowRealm().evaluate('"Intl" in globalThis'),
+		].join(",")
+	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Bool() {
-		t.Error("Intl is defined without package intl")
+	if got, want := v.String(), "false,false,false"; got != want {
+		t.Errorf("Intl presence (initial, NewRealm, ShadowRealm) = %q, want %q", got, want)
 	}
 }
 
 func TestToLocaleStringWithoutIntl(t *testing.T) {
+	t.Parallel()
 	var vm ekuma.VM
-	v, err := runScript(&vm, `(1234.5).toLocaleString("de") + " " + (12345n).toLocaleString("de")`)
+	v, err := runScript(&vm, `
+		[
+			(1234.5).toLocaleString("de"),
+			(-0).toLocaleString("fr"),
+			NaN.toLocaleString("en"),
+			(12345n).toLocaleString("de"),
+			(-98765432101234567890n).toLocaleString("ja"),
+		].join("|")
+	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "1234.5 12345"; got != want {
+	if got, want := v.String(), "1234.5|0|NaN|12345|-98765432101234567890"; got != want {
 		t.Errorf("toLocaleString: got %q, want %q", got, want)
 	}
 }
@@ -93,26 +116,73 @@ func TestArrayToLocaleStringCallsJoinWithoutIntl(t *testing.T) {
 }
 
 func TestDateAndTemporalToLocaleStringWithoutIntl(t *testing.T) {
+	t.Parallel()
 	var vm ekuma.VM
 	vm.SetTimeZone(time.UTC)
-	v, err := runScript(&vm, `new Date(0).toLocaleString("de") + " " + new Temporal.PlainDate(2024, 3, 1).toLocaleString("de")`)
+	v, err := runScript(&vm, `
+		const d = new Date(0);
+		[
+			d.toString(),
+			d.toLocaleString("de"),
+			d.toLocaleDateString("de"),
+			d.toLocaleTimeString("de"),
+			new Temporal.PlainDate(2024, 3, 1).toLocaleString("de"),
+			new Temporal.PlainTime(14, 5, 9).toLocaleString("de"),
+			new Temporal.PlainDateTime(2024, 3, 1, 14, 5, 9).toLocaleString("de"),
+			Temporal.ZonedDateTime.from("2024-03-01T14:05:09Z[UTC]").toLocaleString("de"),
+			Temporal.Instant.from("2024-03-01T14:05:09Z").toLocaleString("de"),
+		].join("|")
+	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "1/1/1970, 12:00:00 AM 2024-03-01"; got != want {
-		t.Errorf("toLocaleString: got %q, want %q", got, want)
+	want := "Thu Jan 01 1970 00:00:00 GMT+0000 (UTC)|1/1/1970, 12:00:00 AM|1/1/1970|12:00:00 AM|2024-03-01|14:05:09|2024-03-01T14:05:09|2024-03-01T14:05:09+00:00[UTC]|2024-03-01T14:05:09Z"
+	if got := v.String(); got != want {
+		t.Errorf("Date/Temporal toLocaleString:\ngot  %q\nwant %q", got, want)
+	}
+
+	// Non-iso8601 calendars must throw RangeError when package intl is not imported.
+	calRes, err := runScript(&vm, `
+		const checks = [
+			() => new Temporal.PlainDate(2024, 3, 1, "gregory"),
+			() => Temporal.PlainDate.from({ year: 2024, month: 3, day: 1, calendar: "hebrew" }),
+			() => Temporal.ZonedDateTime.from("2024-03-01T00:00:00Z[UTC][u-ca=japanese]"),
+		];
+		checks.map(fn => {
+			try {
+				fn();
+				return "ok";
+			} catch (e) {
+				return e instanceof RangeError ? "RangeError" : e.name;
+			}
+		}).join(",")
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := calRes.String(), "RangeError,RangeError,RangeError"; got != want {
+		t.Errorf("non-iso8601 calendars: got %q, want %q", got, want)
 	}
 }
 
 func TestStringLocaleMethodsWithoutIntl(t *testing.T) {
+	t.Parallel()
 	var vm ekuma.VM
 	// Without Intl, localeCompare compares code units after NFC, and the case mappings
 	// ignore the locales.
-	v, err := runScript(&vm, `["a".localeCompare("B"), "ö".localeCompare("ö"), "i".toLocaleUpperCase("tr"), [1234.5].toLocaleString("de")].join(" ")`)
+	v, err := runScript(&vm, `
+		[
+			"a".localeCompare("B"),
+			"o\u0308".localeCompare("\u00f6"),
+			"i".toLocaleUpperCase("tr"),
+			"I".toLocaleLowerCase("tr"),
+			[1234.5].toLocaleString("de"),
+		].join(" ")
+	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "1 0 I 1234.5"; got != want {
+	if got, want := v.String(), "1 0 I i 1234.5"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

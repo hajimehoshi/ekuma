@@ -5,6 +5,7 @@ package intl_test
 
 import (
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/builtin/intl"
@@ -194,4 +195,30 @@ func TestListFormatElementLimit(t *testing.T) {
 			t.Errorf("got %s, want true", storage.DisplayString(v))
 		}
 	})
+}
+
+func TestListFormatSub4KOwned(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	src := `(() => { const s = new Intl.ListFormat('en').format(['a'.repeat(500), 'b'.repeat(500)]); return [s, s.slice(10, 160)]; })()`
+	script, err := cx.ParseScript(nil, "listformat_owned.js", wtf8.String(src))
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	var parent, child storage.Value
+	cx.Run(func() {
+		arr := v.Object()
+		parent = cx.Get(arr, storage.IndexKey(0))
+		child = cx.Get(arr, storage.IndexKey(1))
+	})
+	ps, cs := parent.String(), child.String()
+	pBase := uintptr(unsafe.Pointer(unsafe.StringData(string(ps))))
+	cBase := uintptr(unsafe.Pointer(unsafe.StringData(string(cs))))
+	if !(len(ps) > 0 && len(cs) > 0 && cBase >= pBase && cBase+uintptr(len(cs)) <= pBase+uintptr(len(ps))) {
+		t.Errorf("sub-4K ListFormat result did not share backing with slice (parent len=%d, child len=%d)", len(ps), len(cs))
+	}
 }

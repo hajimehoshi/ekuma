@@ -61,6 +61,9 @@ func BenchmarkTemporalPrepareCalendarFields(b *testing.B) {
 
 func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 	temporal.SetCalendars(calendar.Temporal)
+	t.Cleanup(func() {
+		temporal.SetCalendars(nil)
+	})
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	s, err := cx.ParseScript(nil, "order.js", wtf8.String(`

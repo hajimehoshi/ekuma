@@ -5,6 +5,7 @@ package calendar_test
 
 import (
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
@@ -828,7 +829,9 @@ func TestDateUntil(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	temporal.SetCalendars(calendar.Temporal)
-	m.Run()
+	code := m.Run()
+	temporal.SetCalendars(nil)
+	os.Exit(code)
 }
 
 func BenchmarkChineseCalendar(b *testing.B) {

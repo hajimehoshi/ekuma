@@ -15,7 +15,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
-	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
 func TestReplacementCapacity(t *testing.T) {
@@ -514,11 +513,6 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		{
 			name:      "String.prototype.bold sub-4K owned",
 			expr:      `('a'.repeat(1000)).bold()`,
-			wantShare: true,
-		},
-		{
-			name:      "Intl.ListFormat sub-4K owned",
-			expr:      `new Intl.ListFormat('en').format(['a'.repeat(500), 'b'.repeat(500)])`,
 			wantShare: true,
 		},
 		{
