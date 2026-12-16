@@ -5539,74 +5539,162 @@ func TestSparseArrayDroppedRealmCollected(t *testing.T) {
 }
 
 func TestPropCacheDoesNotRetainForeignRealms(t *testing.T) {
-	var vm ekuma.VM
-	ctx := t.Context()
-
-	if _, err := runScript(ctx, &vm, "setup.js", `
-		function read(o) { return o.x; }
-		function write(o, v) { o.x = v; }
-		function absent(o) { return o.missing; }
-	`); err != nil {
-		t.Fatal(err)
-	}
-	readFn, err := vm.Global().Get(ctx, "read")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFn, err := vm.Global().Get(ctx, "write")
-	if err != nil {
-		t.Fatal(err)
-	}
-	absentFn, err := vm.Global().Get(ctx, "absent")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	const numRealms = 8
-	weaks := make([]weak.Pointer[byte], numRealms)
-	func() {
-		for i := range numRealms {
-			r := vm.NewRealm()
-			buf := make([]byte, 64<<10)
-			weaks[i] = weak.Make(&buf[0])
-			if err := r.Global().Set(ctx, "sentinel", r.NewArrayBuffer(buf)); err != nil {
-				t.Fatal(err)
-			}
-			obj, err := runScriptInRealm(ctx, r, "obj.js", `({ x: 42 })`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := readFn.Invoke(ctx, obj)
-			if err != nil || got.Int() != 42 {
-				t.Fatalf("read(realm %d) = (%v, %v), want (42, nil)", i, got, err)
-			}
-			if _, err := writeFn.Invoke(ctx, obj, 99); err != nil {
-				t.Fatalf("write(realm %d): %v", i, err)
-			}
-			if _, err := absentFn.Invoke(ctx, obj); err != nil {
-				t.Fatalf("absent(realm %d): %v", i, err)
-			}
-		}
-	}()
 
-	var alive int
-	for range 30 {
-		runtime.GC()
-		alive = 0
-		for _, w := range weaks {
-			if w.Value() != nil {
-				alive++
+	assertNoRetained := func(t *testing.T, weaks []weak.Pointer[byte]) {
+		t.Helper()
+		var alive int
+		for range 30 {
+			runtime.GC()
+			alive = 0
+			for _, w := range weaks {
+				if w.Value() != nil {
+					alive++
+				}
+			}
+			if alive == 0 {
+				break
 			}
 		}
-		if alive == 0 {
-			break
+		if alive != 0 {
+			t.Errorf("PropCache retained %d of %d dropped foreign realms, want 0", alive, len(weaks))
 		}
 	}
-	if alive != 0 {
-		t.Errorf("PropCache retained %d of %d dropped foreign realms, want 0", alive, numRealms)
-	}
-	runtime.KeepAlive(&vm)
-	runtime.KeepAlive(readFn)
-	runtime.KeepAlive(writeFn)
-	runtime.KeepAlive(absentFn)
+
+	t.Run("DirectForeignObject", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function read(o) { return o.x; }
+			function write(o, v) { o.x = v; }
+			function absent(o) { return o.missing; }
+		`); err != nil {
+			t.Fatal(err)
+		}
+		readFn, err := vm.Global().Get(ctx, "read")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFn, err := vm.Global().Get(ctx, "write")
+		if err != nil {
+			t.Fatal(err)
+		}
+		absentFn, err := vm.Global().Get(ctx, "absent")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		weaks := make([]weak.Pointer[byte], numRealms)
+		func() {
+			for i := range numRealms {
+				r := vm.NewRealm()
+				buf := make([]byte, 64<<10)
+				weaks[i] = weak.Make(&buf[0])
+				if err := r.Global().Set(ctx, "sentinel", r.NewArrayBuffer(buf)); err != nil {
+					t.Fatal(err)
+				}
+				obj, err := runScriptInRealm(ctx, r, "obj.js", `({ x: 42 })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := readFn.Invoke(ctx, obj)
+				if err != nil || got.Int() != 42 {
+					t.Fatalf("read(realm %d) = (%v, %v), want (42, nil)", i, got, err)
+				}
+				if _, err := writeFn.Invoke(ctx, obj, 99); err != nil {
+					t.Fatalf("write(realm %d): %v", i, err)
+				}
+				if _, err := absentFn.Invoke(ctx, obj); err != nil {
+					t.Fatalf("absent(realm %d): %v", i, err)
+				}
+			}
+		}()
+
+		assertNoRetained(t, weaks)
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(readFn)
+		runtime.KeepAlive(writeFn)
+		runtime.KeepAlive(absentFn)
+	})
+
+	t.Run("ForeignPrototype", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function makeDerived(proto) {
+				var o = Object.create(proto);
+				o.x = 42;
+				return o;
+			}
+			function readOwn(o) { return o.x; }
+			function addProp(o, v) { o.y = v; }
+			function writeOwn(o, v) { o.x = v; }
+			function absent(o) { return o.missing; }
+		`); err != nil {
+			t.Fatal(err)
+		}
+		makeDerivedFn, err := vm.Global().Get(ctx, "makeDerived")
+		if err != nil {
+			t.Fatal(err)
+		}
+		readOwnFn, err := vm.Global().Get(ctx, "readOwn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addPropFn, err := vm.Global().Get(ctx, "addProp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeOwnFn, err := vm.Global().Get(ctx, "writeOwn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		absentFn, err := vm.Global().Get(ctx, "absent")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		weaks := make([]weak.Pointer[byte], numRealms)
+		func() {
+			for i := range numRealms {
+				r := vm.NewRealm()
+				buf := make([]byte, 64<<10)
+				weaks[i] = weak.Make(&buf[0])
+				if err := r.Global().Set(ctx, "sentinel", r.NewArrayBuffer(buf)); err != nil {
+					t.Fatal(err)
+				}
+				foreignObj, err := runScriptInRealm(ctx, r, "proto.js", `({ p: 1 })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				derived, err := makeDerivedFn.Invoke(ctx, foreignObj)
+				if err != nil {
+					t.Fatalf("makeDerived(realm %d): %v", i, err)
+				}
+				got, err := readOwnFn.Invoke(ctx, derived)
+				if err != nil || got.Int() != 42 {
+					t.Fatalf("readOwn(realm %d) = (%v, %v), want (42, nil)", i, got, err)
+				}
+				if _, err := addPropFn.Invoke(ctx, derived, 7); err != nil {
+					t.Fatalf("addProp(realm %d): %v", i, err)
+				}
+				if _, err := writeOwnFn.Invoke(ctx, derived, 99); err != nil {
+					t.Fatalf("writeOwn(realm %d): %v", i, err)
+				}
+				if _, err := absentFn.Invoke(ctx, derived); err != nil {
+					t.Fatalf("absent(realm %d): %v", i, err)
+				}
+			}
+		}()
+
+		assertNoRetained(t, weaks)
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(makeDerivedFn)
+		runtime.KeepAlive(readOwnFn)
+		runtime.KeepAlive(addPropFn)
+		runtime.KeepAlive(writeOwnFn)
+		runtime.KeepAlive(absentFn)
+	})
 }

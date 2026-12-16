@@ -3,6 +3,8 @@
 
 package storage
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 // Kinds of inline cache entries.
 const (
 	cacheNone uint8 = iota
@@ -142,7 +144,19 @@ func (e *CacheEntry) setInstanceShape(proto *Object, next *Shape) {
 // CanCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
 func (r *RealmPart) CanCacheShape(s *Shape) bool {
-	return s == nil || s.realm == nil || s.realm == r
+	var pacer poll.Pacer
+	for cur := s; cur != nil; {
+		if cur.realm != nil && cur.realm != r {
+			return false
+		}
+		p := cur.proto
+		if p == nil {
+			break
+		}
+		pacer.Step(&s.space.Poller)
+		cur = p.shape
+	}
+	return true
 }
 
 // CanCacheObject reports whether o may be referenced from an inline cache belonging to r without

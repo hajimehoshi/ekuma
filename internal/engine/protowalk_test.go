@@ -61,6 +61,7 @@ var protoReads = useCounts{
 		"diagnosticDataProperty": 1,
 	},
 	protoCopies: {
+		"realmPart.CanCacheShape": 1,
 		"realmPart.materialize":   1,
 		"realmPart.dateShape":     1,
 		"realmPart.regExpShape":   1,
