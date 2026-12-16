@@ -156,10 +156,10 @@ func TestParserScratchCleared(t *testing.T) {
 	}
 	assertParserClean(t, &p)
 
-	// Oversized input (> maxRetainedScratch) drops the backing arrays.
+	// Oversized input (> maxRetainedValues) drops the backing arrays.
 	var sb strings.Builder
 	sb.WriteByte('[')
-	for i := range maxRetainedScratch + 10 {
+	for i := range maxRetainedValues + 10 {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
@@ -168,7 +168,7 @@ func TestParserScratchCleared(t *testing.T) {
 	sb.WriteByte(']')
 	_ = p.Parse(cx2, wtf8.String(sb.String()))
 	if p.vals != nil {
-		t.Errorf("expected Parser.vals to be dropped above maxRetainedScratch, got cap=%d", cap(p.vals))
+		t.Errorf("expected Parser.vals to be dropped above maxRetainedValues, got cap=%d", cap(p.vals))
 	}
 	assertParserClean(t, &p)
 }
@@ -343,8 +343,8 @@ func TestStringifierScratchCleared(t *testing.T) {
 	// Delete a property to force a private shape.
 	cx.DeleteProp(priv, storage.NamedKey(cx.Intern("p0")))
 	_ = s.Stringify(cx, storage.ObjectValue(priv), storage.Undefined, storage.Undefined)
-	if s.keys != nil || s.getCaches != nil {
-		t.Errorf("expected keys/getCaches dropped above maxRetainedScratch: keys=%d getCaches=%d", cap(s.keys), cap(s.getCaches))
+	if s.keys != nil || cap(s.getCaches) > maxRetainedCaches {
+		t.Errorf("expected keys dropped and getCaches bounded: keys=%d getCaches=%d", cap(s.keys), cap(s.getCaches))
 	}
 	assertStringifierClean(t, &s)
 
@@ -376,7 +376,7 @@ func makeLargeJSONObject(n int) wtf8.String {
 
 func BenchmarkParseTinyAfterLarge(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
-	const largeSize = maxRetainedScratch / 2
+	const largeSize = maxRetainedValues / 2
 
 	b.Run("Fresh", func(b *testing.B) {
 		var p Parser
@@ -389,13 +389,13 @@ func BenchmarkParseTinyAfterLarge(b *testing.B) {
 	b.Run("AfterLarge", func(b *testing.B) {
 		var p Parser
 		_, _ = p.ParseWithRecord(cx, makeLargeJSONObject(largeSize))
-		if cap(p.vals) < largeSize || cap(p.vals) > maxRetainedScratch {
+		if cap(p.vals) < largeSize || cap(p.vals) > maxRetainedValues {
 			b.Fatalf("unexpected cap(p.vals) = %d", cap(p.vals))
 		}
-		if cap(p.keys) < largeSize || cap(p.keys) > maxRetainedScratch {
+		if cap(p.keys) < largeSize || cap(p.keys) > maxRetainedKeys {
 			b.Fatalf("unexpected cap(p.keys) = %d", cap(p.keys))
 		}
-		if cap(p.recs) < largeSize || cap(p.recs) > maxRetainedScratch {
+		if cap(p.recs) < largeSize || cap(p.recs) > maxRetainedPtrs {
 			b.Fatalf("unexpected cap(p.recs) = %d", cap(p.recs))
 		}
 		b.ReportAllocs()
@@ -408,7 +408,7 @@ func BenchmarkParseTinyAfterLarge(b *testing.B) {
 
 func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
-	const largeSize = maxRetainedScratch / 2
+	const largeSize = maxRetainedCaches / 2
 
 	b.Run("Fresh", func(b *testing.B) {
 		var s Stringifier
@@ -425,16 +425,16 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 		var s Stringifier
 		_ = s.Stringify(cx, deep, storage.Undefined, storage.Undefined)
 		_ = s.Stringify(cx, largeObj, storage.Undefined, storage.Undefined)
-		if cap(s.stack) < 512 || cap(s.stack) > maxRetainedScratch {
+		if cap(s.stack) < 512 || cap(s.stack) > maxRetainedPtrs {
 			b.Fatalf("unexpected cap(s.stack) = %d", cap(s.stack))
 		}
-		if cap(s.toJSONCaches) < 512 || cap(s.toJSONCaches) > maxRetainedScratch {
+		if cap(s.toJSONCaches) < 512 || cap(s.toJSONCaches) > maxRetainedCaches {
 			b.Fatalf("unexpected cap(s.toJSONCaches) = %d", cap(s.toJSONCaches))
 		}
-		if cap(s.keys) < largeSize || cap(s.keys) > maxRetainedScratch {
+		if cap(s.keys) < largeSize || cap(s.keys) > maxRetainedKeys {
 			b.Fatalf("unexpected cap(s.keys) = %d", cap(s.keys))
 		}
-		if cap(s.getCaches) < largeSize || cap(s.getCaches) > maxRetainedScratch {
+		if cap(s.getCaches) < largeSize || cap(s.getCaches) > maxRetainedCaches {
 			b.Fatalf("unexpected cap(s.getCaches) = %d", cap(s.getCaches))
 		}
 		b.ReportAllocs()

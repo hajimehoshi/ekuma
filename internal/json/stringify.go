@@ -115,8 +115,8 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 			} else {
 				s.out = nil
 			}
-			s.stack = releaseScratch(w.stack)
-			if s.stack == nil {
+			s.stack = releaseScratch(w.stack, maxRetainedPtrs)
+			if s.stack == nil || len(w.stackSet) > 256 {
 				s.stackSet = nil
 			} else {
 				if len(w.stackSet) > 0 {
@@ -127,9 +127,9 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 			if w.keysDirty {
 				w.keys = w.keys[:cap(w.keys)]
 			}
-			s.keys = releaseScratch(w.keys)
-			s.getCaches = releaseScratch(w.getCaches)
-			s.toJSONCaches = releaseScratch(w.toJSONCaches)
+			s.keys = releaseScratch(w.keys, maxRetainedKeys)
+			s.getCaches = releaseScratch(w.getCaches, maxRetainedCaches)
+			s.toJSONCaches = releaseScratch(w.toJSONCaches, maxRetainedCaches)
 			if cap(w.indent) <= maxRetainedBuffer {
 				s.indent = w.indent[:0]
 			} else {
@@ -257,11 +257,22 @@ const quoteChunk = storage.PollChunk / 8
 
 // appendQuote is [appendQuote] to the output.
 func (w *writer) appendQuote(s wtf8.String) {
-	// Even a sixfold expansion and slice growth fit in the remaining space.
-	if len(s) <= quoteChunk && cap(w.buf) < storage.MaxStringLength/2 && w.limit == storage.MaxStringLength {
-		w.buf = appendQuote(w.buf, s)
-		w.pollOutput()
-		return
+	if len(s) <= quoteChunk {
+		need := len(s)*6 + 2
+		if need <= cap(w.buf)-len(w.buf) {
+			w.buf = appendQuote(w.buf, s)
+			w.pollOutput()
+			return
+		}
+		if need <= w.limit-len(w.buf) {
+			w.grow(need)
+			w.buf = appendQuote(w.buf, s)
+			w.pollOutput()
+			return
+		}
+	}
+	if len(s)+2 > cap(w.buf)-len(w.buf) {
+		w.grow(len(s) + 2)
 	}
 	w.token("\"")
 	var scratch []byte
@@ -508,7 +519,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 			k = w.keys[cacheIdx]
 		}
 		var v storage.Value
-		if cacheIdx < maxRetainedScratch {
+		if cacheIdx < maxRetainedCaches {
 			v = cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, cacheIdx))
 		} else {
 			v = cx.Get(o, k)

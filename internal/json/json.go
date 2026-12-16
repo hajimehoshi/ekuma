@@ -181,7 +181,10 @@ func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.
 			if c == '"' {
 				return s[start:i], i + 1, true, true
 			}
-			if c == '\\' || c < 0x20 {
+			if c < 0x20 {
+				return "", i, false, false
+			}
+			if c == '\\' {
 				goto escaped
 			}
 			i++
@@ -190,11 +193,20 @@ func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.
 			poller.Poll()
 		}
 	}
+	return "", i, false, false
 
 escaped:
 	// The string has escapes. b joins the halves of a pair that an escape and the text around it form.
 	b.Reset()
-	b.WriteString(s[start:i])
+	writePolled := func(chunk wtf8.String) {
+		for off := 0; off < len(chunk); off += scanStep {
+			if off > 0 && poller != nil {
+				poller.Poll()
+			}
+			b.WriteString(chunk[off:min(len(chunk), off+scanStep)])
+		}
+	}
+	writePolled(s[start:i])
 	nextPoll := i + scanStep
 	for {
 		run := i
@@ -207,10 +219,10 @@ escaped:
 				nextPoll = i + scanStep
 			}
 		}
-		b.WriteString(s[run:i])
 		if i >= len(s) || s[i] < 0x20 {
 			return "", i, false, false
 		}
+		writePolled(s[run:i])
 		if s[i] == '"' {
 			return b.String(), i + 1, false, true
 		}

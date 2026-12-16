@@ -112,26 +112,33 @@ func (p *Parser) release() {
 	p.cx = nil
 	p.src = ""
 	p.srcVal = storage.Value{}
-	p.vals = releaseScratch(p.vals)
-	p.keys = releaseScratch(p.keys)
+	p.vals = releaseScratch(p.vals, maxRetainedValues)
+	p.keys = releaseScratch(p.keys, maxRetainedKeys)
 	if p.recs != nil {
-		p.recs = releaseScratch(p.recs)
+		p.recs = releaseScratch(p.recs, maxRetainedPtrs)
 	}
-	if cap(p.frames) > maxRetainedScratch {
+	if cap(p.frames) > maxRetainedFrames {
 		p.frames = nil
 	}
 	p.frames = p.frames[:0]
 	p.buf.Release(maxRetainedBuffer)
 }
 
-// maxRetainedScratch is the largest capacity, in elements, of a scratch slice that a [Parser] or [Stringifier] keeps between calls.
-const maxRetainedScratch = 1 << 16
+// Per-type scratch capacity limits derived from maxRetainedBuffer (256 KiB) so large element types
+// such as engine.PropertyCache do not pin megabytes per Realm.
+const (
+	maxRetainedPtrs   = maxRetainedBuffer / 8
+	maxRetainedValues = maxRetainedBuffer / 16
+	maxRetainedKeys   = maxRetainedBuffer / 16
+	maxRetainedFrames = maxRetainedBuffer / 24
+	maxRetainedCaches = maxRetainedBuffer / 128
+)
 
 // releaseScratch clears the active elements of s and returns s[:0], or nil when cap(s)
-// exceeds maxRetainedScratch. Callers must clear any elements dropped by reslicing s before
+// exceeds maxCap. Callers must clear any elements dropped by reslicing s before
 // calling releaseScratch so that s[len(s):cap(s)] is already zero.
-func releaseScratch[S ~[]E, E any](s S) S {
-	if cap(s) > maxRetainedScratch {
+func releaseScratch[S ~[]E, E any](s S, maxCap int) S {
+	if cap(s) > maxCap {
 		return nil
 	}
 	clear(s)
