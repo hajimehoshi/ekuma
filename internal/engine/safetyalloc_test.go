@@ -1302,11 +1302,12 @@ var bulkBuiltinAllowlist = map[string]string{
 	"collection.Table.trimBlocks":    "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)",
 
 	// internal/compiler
-	"compiler.trimChunks":      "defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks",
-	"compiler.scratch.trim":    "defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting",
-	"compiler.trimBufs":        "defer scratch cleanup in putScratch; buffer list bounded by function nesting depth",
-	"compiler.fn.promoteCands": "defer cleanup clearing s.runs on unwind",
-	"compiler.fn.finish":       "map clears guarded by keepMaps(n, f.mapsPeak)",
+	"compiler.copyScratch.trim": "defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands",
+	"compiler.trimChunks":       "defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks",
+	"compiler.scratch.trim":     "defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting",
+	"compiler.trimBufs":         "defer scratch cleanup in putScratch; buffer list bounded by function nesting depth",
+	"compiler.fn.promoteCands":  "defer cleanup clearing s.runs on unwind",
+	"compiler.fn.finish":        "map clears guarded by keepMaps(n, f.mapsPeak)",
 
 	// internal/parser
 	"parser.kept":       "guarded by cap(list) <= maxFreeList",

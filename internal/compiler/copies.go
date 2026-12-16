@@ -193,11 +193,19 @@ type copyScratch struct {
 func (s *copyScratch) trim() {
 	// Some buffers grow with the code or the registers, the others with the candidates or the
 	// closures.
-	code := max(cap(s.writes), cap(s.sites), cap(s.seen)*64, cap(s.stack), cap(s.innerHandlers), cap(s.innerFinals), cap(s.handlerNext))
-	cands := max(cap(s.states), cap(s.runs), cap(s.protoRuns))
+	code := max(cap(s.writes), cap(s.sites), cap(s.seen)*64, cap(s.stack), cap(s.innerHandlers), cap(s.innerFinals), cap(s.handlerNext), cap(s.checked), cap(s.nameOK), cap(s.wanted))
+	cands := max(cap(s.states), cap(s.runs), cap(s.protoRuns), cap(s.finals), cap(s.opens))
 	if code > maxFreeCode || cands > maxFreeCands {
 		*s = copyScratch{}
+		return
 	}
+	// Clear references and dirty state left behind if compilation panicked mid-pass.
+	clear(s.runs[:cap(s.runs)])
+	s.runs = s.runs[:0]
+	clear(s.checked[:cap(s.checked)])
+	s.checked = s.checked[:0]
+	clear(s.wanted[:cap(s.wanted)])
+	s.wanted = s.wanted[:0]
 }
 
 // promoteCopies makes the upvalues of f.copyCands copies of their variables when no write to

@@ -766,15 +766,37 @@ const maxHoistedUpvals = 8
 // hoistLoopUpvals loads provably loop-invariant upvalues into local registers before a loop
 // starts, returning the register mark and hoisted variable names for unhoistLoopUpvals.
 func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, testAtEntry bool) (int32, []string) {
-	if f.parent == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
+	if f.parent == nil || f.parent.node == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
 		return f.top, nil
 	}
 	var candidates []string
 	seen := map[string]bool{}
 	writes := map[string]bool{}
+	var shadowed map[string]int
 	hasDynamic := false
 
-	visit := func(m ast.Node) bool {
+	pushLexical := func(sc *ast.Scope) {
+		if shadowed == nil {
+			shadowed = map[string]int{}
+		}
+		for _, d := range sc.Decls {
+			f.c.step()
+			shadowed[d.Name]++
+		}
+	}
+	popLexical := func(sc *ast.Scope) {
+		for _, d := range sc.Decls {
+			f.c.step()
+			if n := shadowed[d.Name] - 1; n > 0 {
+				shadowed[d.Name] = n
+			} else {
+				delete(shadowed, d.Name)
+			}
+		}
+	}
+
+	var visit func(m ast.Node) bool
+	visit = func(m ast.Node) bool {
 		f.loopScan.nodes++
 		if hasDynamic || f.loopScan.nodes >= maxLoopScanNodes {
 			return false
@@ -791,15 +813,110 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 				hasDynamic = true
 				return false
 			}
+		case *ast.BlockStmt:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				pushLexical(m.Scope)
+				for _, s := range m.Body {
+					f.c.walk(s, visit)
+				}
+				popLexical(m.Scope)
+				return false
+			}
+		case *ast.ForStmt:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				pushLexical(m.Scope)
+				f.c.walk(m.Init, visit)
+				f.c.walk(m.Test, visit)
+				f.c.walk(m.Update, visit)
+				f.c.walk(m.Body, visit)
+				popLexical(m.Scope)
+				return false
+			}
+		case *ast.ForInStmt:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				pushLexical(m.Scope)
+				if m.Decl != nil {
+					f.c.walk(m.Decl, visit)
+				}
+				f.c.walk(m.Target, visit)
+				f.c.walk(m.Right, visit)
+				f.c.walk(m.Body, visit)
+				popLexical(m.Scope)
+				return false
+			}
+		case *ast.ForOfStmt:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				pushLexical(m.Scope)
+				if m.Decl != nil {
+					f.c.walk(m.Decl, visit)
+				}
+				f.c.walk(m.Target, visit)
+				f.c.walk(m.Right, visit)
+				f.c.walk(m.Body, visit)
+				popLexical(m.Scope)
+				return false
+			}
+		case *ast.SwitchStmt:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				f.c.walk(m.Discriminant, visit)
+				pushLexical(m.Scope)
+				for i := range m.Cases {
+					f.c.walk(m.Cases[i].Test, visit)
+					for _, s := range m.Cases[i].Body {
+						f.c.walk(s, visit)
+					}
+				}
+				popLexical(m.Scope)
+				return false
+			}
+		case *ast.TryStmt:
+			if m.CatchScope != nil && len(m.CatchScope.Decls) > 0 {
+				f.c.walk(m.Block, visit)
+				pushLexical(m.CatchScope)
+				f.c.walk(m.Param, visit)
+				if m.Handler != nil {
+					f.c.walk(m.Handler, visit)
+				}
+				popLexical(m.CatchScope)
+				if m.Finalizer != nil {
+					f.c.walk(m.Finalizer, visit)
+				}
+				return false
+			}
+		case *ast.Class:
+			if m.Scope != nil && len(m.Scope.Decls) > 0 {
+				for _, d := range m.Decorators {
+					f.c.walk(d, visit)
+				}
+				f.c.walk(m.Super, visit)
+				pushLexical(m.Scope)
+				for i := range m.Members {
+					f.c.step()
+					mem := &m.Members[i]
+					for _, d := range mem.Decorators {
+						f.c.walk(d, visit)
+					}
+					if mem.Computed {
+						f.c.walk(mem.Key, visit)
+					}
+					if mem.Value != nil {
+						f.c.walk(mem.Value, visit)
+					}
+				}
+				popLexical(m.Scope)
+				return false
+			}
 		case *ast.Identifier:
-			if !seen[m.Name] {
+			if shadowed[m.Name] == 0 && !seen[m.Name] {
 				seen[m.Name] = true
 				candidates = append(candidates, m.Name)
 			}
 		}
 		if p := assignTarget(m); p != nil {
 			f.c.patternNames(p, func(id *ast.Identifier) {
-				writes[id.Name] = true
+				if shadowed[id.Name] == 0 {
+					writes[id.Name] = true
+				}
 			})
 		}
 		return true
@@ -824,16 +941,24 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if _, ok := f.hoistedUpvals[name]; ok {
 			continue
 		}
+		// Check without side effects whether name resolves to a ByValue upvalue of f before
+		// calling f.resolve, which creates upvalue entries and marks outer scopes captured.
+		sym := f.c.symbol(name)
+		b := sym.top
+		if b == nil || b.scope.fn == f {
+			continue
+		}
+		if b.capFn == f {
+			if !f.f.Upvals[b.capIndex].ByValue {
+				continue
+			}
+		} else if b.scope.fn != f.parent || !f.parent.isFinal(b) {
+			continue
+		}
+		if (ref{kind: refUpval, b: b}).needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
+			continue
+		}
 		r := f.resolve(name)
-		if r.kind != refUpval {
-			continue
-		}
-		if !f.f.Upvals[r.index].ByValue {
-			continue
-		}
-		if r.needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
-			continue
-		}
 		reg := f.newReg()
 		if r.needsCheck() {
 			f.emit(bytecode.OpGetUpvalChecked, reg, r.index, f.key(wtf8.String(name)))

@@ -4,6 +4,8 @@
 package compiler_test
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -150,5 +152,111 @@ func TestMulSubAndAddGetIndexFusion(t *testing.T) {
 	}
 	if compoundCount != 3 {
 		t.Errorf("subAssignIndex: FuseCompound count = %d, want 3", compoundCount)
+	}
+}
+
+func TestHoistLoopUpvalsNoShadowOvercapture(t *testing.T) {
+	cases := []struct {
+		name       string
+		src        string
+		wantUpvals int
+	}{
+		{
+			name:       "block const shadows outer const",
+			src:        `function outer() { const x = 1; return function inner() { for (let i = 0; i < 10; i++) { { const x = 2; use(x); } } }; }`,
+			wantUpvals: 0,
+		},
+		{
+			name:       "block let shadows outer mutable let",
+			src:        `function outer() { let x = 1; x = 2; return function inner() { for (let i = 0; i < 10; i++) { { let x = 3; use(x); } } }; }`,
+			wantUpvals: 0,
+		},
+		{
+			name:       "catch param shadows outer const",
+			src:        `function outer() { const x = 1; return function inner() { for (let i = 0; i < 10; i++) { try { f(); } catch (x) { use(x); } } }; }`,
+			wantUpvals: 0,
+		},
+		{
+			name:       "switch block let shadows outer const",
+			src:        `function outer() { const x = 1; return function inner() { for (let i = 0; i < 10; i++) { switch (i) { case 0: let x = 2; use(x); } } }; }`,
+			wantUpvals: 0,
+		},
+		{
+			name:       "switch discriminant still captures outer const",
+			src:        `function outer() { const x = 1; return function inner() { for (let i = 0; i < 10; i++) { switch (x) { case 0: let x = 2; use(x); } } }; }`,
+			wantUpvals: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileScriptForTest(t, tc.src)
+			inner := findFunc(f, "inner")
+			if inner == nil {
+				t.Fatal("inner function not found")
+			}
+			if got := len(inner.Upvals); got != tc.wantUpvals {
+				t.Errorf("Upvals count = %d, want %d", got, tc.wantUpvals)
+			}
+		})
+	}
+}
+
+func TestCopyScratchCleanAfterCancelPanic(t *testing.T) {
+	// Build a function with many closures/candidates so copy elimination crosses poll steps.
+	var src strings.Builder
+	src.WriteString("function outer() {\n")
+	for i := range 200 {
+		src.WriteString("  let v")
+		src.WriteString(strconv.Itoa(i))
+		src.WriteString(" = ")
+		src.WriteString(strconv.Itoa(i))
+		src.WriteString("; v")
+		src.WriteString(strconv.Itoa(i))
+		src.WriteString(" = ")
+		src.WriteString(strconv.Itoa(i + 1))
+		src.WriteString(";\n")
+	}
+	src.WriteString("  let fns = [];\n")
+	for i := range 200 {
+		src.WriteString("  fns.push(() => v")
+		src.WriteString(strconv.Itoa(i))
+		src.WriteString(");\n")
+	}
+	src.WriteString("  return fns;\n}\n")
+
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	followUp, err := parser.ParseScript(`function g(a, b) { b = 2; return function inner() { return a + b; }; }`, parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript followUp: %v", err)
+	}
+
+	sawCancel := false
+	for limit := 1; limit <= 50; limit++ {
+		cancelled, checkedPtrs, runFuncs, followFn := compiler.CancelCompileScratch(prog, limit, followUp)
+		if checkedPtrs != 0 {
+			t.Errorf("limit=%d: copyScratch.checked retained %d pointers after unwind", limit, checkedPtrs)
+		}
+		if runFuncs != 0 {
+			t.Errorf("limit=%d: copyScratch.runs retained %d funcs after unwind", limit, runFuncs)
+		}
+		inner := findFunc(followFn, "inner")
+		if inner == nil || len(inner.Upvals) != 2 {
+			t.Fatalf("limit=%d: followUp inner upvals = %v, want 2", limit, inner)
+		}
+		if !inner.Upvals[0].ByValue || !inner.Upvals[1].ByValue {
+			t.Errorf("limit=%d: followUp ByValue = [%v, %v], want [true, true]", limit, inner.Upvals[0].ByValue, inner.Upvals[1].ByValue)
+		}
+		if cancelled {
+			sawCancel = true
+		} else {
+			break
+		}
+	}
+	if !sawCancel {
+		t.Errorf("expected at least one cancelled compilation")
 	}
 }
