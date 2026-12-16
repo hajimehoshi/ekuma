@@ -17,19 +17,22 @@ import (
 // categoryOrder are the plural categories in the order of ECMA-402.
 var categoryOrder = []string{"zero", "one", "two", "few", "many", "other"}
 
-// lookup returns the data of m for the CLDR locale l: that of l, one of its ancestors
-// other than the root locale, its language, or the root locale.
-func lookup(m cldr.Map, l locale.CLDR) (string, bool) {
+// lookupKey returns the matching locale key and data of m for the CLDR locale l: that of l,
+// one of its ancestors other than the root locale, its language, or the root locale.
+func lookupKey(m cldr.Map, l locale.CLDR) (locale.CLDR, string, bool) {
 	for p, ok := l, true; ok && p != "und"; p, ok = locale.Parent(p) {
 		if v, ok := m.Lookup(string(p)); ok {
-			return v, true
+			return p, v, true
 		}
 	}
 	lang, _, _ := strings.Cut(string(l), "-")
 	if v, ok := m.Lookup(lang); ok {
-		return v, true
+		return locale.CLDR(lang), v, true
 	}
-	return m.Lookup("und")
+	if v, ok := m.Lookup("und"); ok {
+		return "und", v, true
+	}
+	return "", "", false
 }
 
 // rule is the condition of a plural category.
@@ -58,30 +61,32 @@ var ruleCache sync.Map
 
 // rules returns the rules of the CLDR locale l.
 func rules(l locale.CLDR, ordinal bool) []rule {
+	m := cldr.PluralRules
+	if ordinal {
+		m = cldr.OrdinalRules
+	}
+	resolved, s, ok := lookupKey(m, l)
+	if !ok || s == "" {
+		return nil
+	}
 	k := ruleKey{
-		locale:  l,
+		locale:  resolved,
 		ordinal: ordinal,
 	}
 	if v, ok := ruleCache.Load(k); ok {
 		return v.([]rule)
 	}
-	m := cldr.PluralRules
-	if ordinal {
-		m = cldr.OrdinalRules
-	}
 	var rs []rule
-	if s, ok := lookup(m, l); ok && s != "" {
-		for r := range strings.SplitSeq(s, ";") {
-			c, cond, _ := strings.Cut(r, ":")
-			rs = append(rs, rule{
-				category: c,
-				cond:     parseCondition(cond),
-			})
-		}
+	for r := range strings.SplitSeq(s, ";") {
+		c, cond, _ := strings.Cut(r, ":")
+		rs = append(rs, rule{
+			category: c,
+			cond:     parseCondition(cond),
+		})
 	}
-	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
-	ruleCache.Store(k, rs)
-	return rs
+	k.locale = locale.CLDR(strings.Clone(string(resolved)))
+	actual, _ := ruleCache.LoadOrStore(k, rs)
+	return actual.([]rule)
 }
 
 // parseCondition parses a condition of the plural rule syntax of UTS 35.
@@ -355,30 +360,30 @@ func categoryIndex(c string) int {
 // rangeTable returns the cached plural range lookup table for the CLDR locale l, or nil if
 // the locale has no plural range data.
 func rangeTable(l locale.CLDR) *[6][6]string {
-	if v, ok := rangeCache.Load(l); ok {
+	resolved, s, ok := lookupKey(cldr.PluralRanges, l)
+	if !ok || s == "" {
+		return nil
+	}
+	if v, ok := rangeCache.Load(resolved); ok {
 		return v.(*[6][6]string)
 	}
-	var tbl *[6][6]string
-	if s, ok := lookup(cldr.PluralRanges, l); ok && s != "" {
-		t := new([6][6]string)
-		for r := range strings.SplitSeq(s, ";") {
-			a, rest, ok1 := strings.Cut(r, " ")
-			if !ok1 {
-				continue
-			}
-			b, val, ok2 := strings.Cut(rest, " ")
-			if !ok2 {
-				continue
-			}
-			ai, bi := categoryIndex(a), categoryIndex(b)
-			if ai >= 0 && bi >= 0 && t[ai][bi] == "" {
-				t[ai][bi] = val
-			}
+	t := new([6][6]string)
+	for r := range strings.SplitSeq(s, ";") {
+		a, rest, ok1 := strings.Cut(r, " ")
+		if !ok1 {
+			continue
 		}
-		tbl = t
+		b, val, ok2 := strings.Cut(rest, " ")
+		if !ok2 {
+			continue
+		}
+		ai, bi := categoryIndex(a), categoryIndex(b)
+		if ai >= 0 && bi >= 0 && t[ai][bi] == "" {
+			t[ai][bi] = val
+		}
 	}
-	rangeCache.Store(locale.CLDR(strings.Clone(string(l))), tbl)
-	return tbl
+	actual, _ := rangeCache.LoadOrStore(locale.CLDR(strings.Clone(string(resolved))), t)
+	return actual.(*[6][6]string)
 }
 
 // SelectRange returns the cardinal category of a range with categories start and end in l.

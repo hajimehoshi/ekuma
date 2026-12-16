@@ -6,7 +6,6 @@ package date
 import (
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -18,44 +17,67 @@ type localeData struct {
 	chain []locale.CLDR
 	// calendars are the tables of the calendar, the first one that has a field winning.
 	calendars []cldr.Map
-	iso8601   bool
+	// monthCalendars, when non-empty, replaces calendars for month-name (M*) lookups.
+	monthCalendars []cldr.Map
+	iso8601        bool
 }
 
+var (
+	gregorianTables       = []cldr.Map{cldr.GregorianData}
+	iso8601Tables         = []cldr.Map{cldr.ISO8601Patterns}
+	buddhistTables        = []cldr.Map{cldr.BuddhistData, cldr.GenericData, cldr.GregorianData}
+	buddhistMonthTables   = []cldr.Map{cldr.BuddhistData, cldr.GregorianData}
+	chineseTables         = []cldr.Map{cldr.ChineseData, cldr.GenericData, cldr.GregorianData}
+	copticTables          = []cldr.Map{cldr.CopticData, cldr.GenericData, cldr.GregorianData}
+	dangiTables           = []cldr.Map{cldr.DangiData, cldr.ChineseData, cldr.GenericData, cldr.GregorianData}
+	ethioaaTables         = []cldr.Map{cldr.EthioaaData, cldr.EthiopicData, cldr.GenericData, cldr.GregorianData}
+	ethiopicTables        = []cldr.Map{cldr.EthiopicData, cldr.GenericData, cldr.GregorianData}
+	hebrewTables          = []cldr.Map{cldr.HebrewData, cldr.GenericData, cldr.GregorianData}
+	indianTables          = []cldr.Map{cldr.IndianData, cldr.GenericData, cldr.GregorianData}
+	islamicCivilTables    = []cldr.Map{cldr.IslamicCivilData, cldr.IslamicData, cldr.GenericData, cldr.GregorianData}
+	islamicTblaTables     = []cldr.Map{cldr.IslamicTblaData, cldr.IslamicData, cldr.GenericData, cldr.GregorianData}
+	islamicUmalquraTables = []cldr.Map{cldr.IslamicUmalquraData, cldr.IslamicData, cldr.GenericData, cldr.GregorianData}
+	japaneseTables        = []cldr.Map{cldr.JapaneseData, cldr.GenericData, cldr.GregorianData}
+	japaneseMonthTables   = []cldr.Map{cldr.JapaneseData, cldr.GregorianData}
+	persianTables         = []cldr.Map{cldr.PersianData, cldr.GenericData, cldr.GregorianData}
+	rocTables             = []cldr.Map{cldr.ROCData, cldr.GenericData, cldr.GregorianData}
+	rocMonthTables        = []cldr.Map{cldr.ROCData, cldr.GregorianData}
+)
+
 // calendarTables returns the tables of the data of the calendar cal, each falling back to the
-// ones after it.
-func calendarTables(cal string) []cldr.Map {
-	common := []cldr.Map{cldr.GenericData, cldr.GregorianData}
+// ones after it, along with an optional override table list for month-name (M*) lookups.
+func calendarTables(cal string) (tables, monthTables []cldr.Map) {
 	switch cal {
 	case "buddhist":
-		return append([]cldr.Map{cldr.BuddhistData}, common...)
+		return buddhistTables, buddhistMonthTables
 	case "chinese":
-		return append([]cldr.Map{cldr.ChineseData}, common...)
+		return chineseTables, nil
 	case "coptic":
-		return append([]cldr.Map{cldr.CopticData}, common...)
+		return copticTables, nil
 	case "dangi":
-		return append([]cldr.Map{cldr.DangiData, cldr.ChineseData}, common...)
+		return dangiTables, nil
 	case "ethioaa":
-		return append([]cldr.Map{cldr.EthioaaData, cldr.EthiopicData}, common...)
+		return ethioaaTables, nil
 	case "ethiopic":
-		return append([]cldr.Map{cldr.EthiopicData}, common...)
+		return ethiopicTables, nil
 	case "hebrew":
-		return append([]cldr.Map{cldr.HebrewData}, common...)
+		return hebrewTables, nil
 	case "indian":
-		return append([]cldr.Map{cldr.IndianData}, common...)
+		return indianTables, nil
 	case "islamic-civil":
-		return append([]cldr.Map{cldr.IslamicCivilData, cldr.IslamicData}, common...)
+		return islamicCivilTables, nil
 	case "islamic-tbla":
-		return append([]cldr.Map{cldr.IslamicTblaData, cldr.IslamicData}, common...)
+		return islamicTblaTables, nil
 	case "islamic-umalqura":
-		return append([]cldr.Map{cldr.IslamicUmalquraData, cldr.IslamicData}, common...)
+		return islamicUmalquraTables, nil
 	case "japanese":
-		return append([]cldr.Map{cldr.JapaneseData}, common...)
+		return japaneseTables, japaneseMonthTables
 	case "persian":
-		return append([]cldr.Map{cldr.PersianData}, common...)
+		return persianTables, nil
 	case "roc":
-		return append([]cldr.Map{cldr.ROCData}, common...)
+		return rocTables, rocMonthTables
 	}
-	return []cldr.Map{cldr.GregorianData}
+	return gregorianTables, nil
 }
 
 type localeDataKey struct {
@@ -63,32 +85,16 @@ type localeDataKey struct {
 	calendar string
 }
 
-const maxLocaleDataCache = 256
+const maxLocaleDataCache = 128
 
 var (
-	localeDataMu    sync.RWMutex
-	localeDataCache = map[localeDataKey]*localeData{}
+	localeDataCache = genCache[localeDataKey, *localeData]{
+		max: maxLocaleDataCache,
+	}
+	localeChainCache = genCache[locale.CLDR, []locale.CLDR]{
+		max: maxLocaleDataCache,
+	}
 )
-
-func lookupLocaleData(k localeDataKey) (*localeData, bool) {
-	localeDataMu.RLock()
-	defer localeDataMu.RUnlock()
-	d, ok := localeDataCache[k]
-	return d, ok
-}
-
-func storeLocaleData(k localeDataKey, d *localeData) *localeData {
-	localeDataMu.Lock()
-	defer localeDataMu.Unlock()
-	if existing, ok := localeDataCache[k]; ok {
-		return existing
-	}
-	if len(localeDataCache) >= maxLocaleDataCache {
-		clear(localeDataCache)
-	}
-	localeDataCache[k] = d
-	return d
-}
 
 // localeDataFor returns the cached immutable data of the CLDR locale l for the calendar cal.
 func localeDataFor(l locale.CLDR, cal string) *localeData {
@@ -96,25 +102,35 @@ func localeDataFor(l locale.CLDR, cal string) *localeData {
 		locale:   l,
 		calendar: cal,
 	}
-	if d, ok := lookupLocaleData(k); ok {
+	if d, ok := localeDataCache.get(k); ok {
 		return d
 	}
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
 	k.calendar = strings.Clone(k.calendar)
-	return storeLocaleData(k, newLocaleData(k.locale, k.calendar))
+	return localeDataCache.store(k, newLocaleData(k.locale, k.calendar))
 }
 
 // newLocaleData returns the data of the CLDR locale l for the calendar cal.
 func newLocaleData(l locale.CLDR, cal string) *localeData {
+	cals, monthCals := calendarTables(cal)
+	return &localeData{
+		chain:          localeChainFor(l),
+		calendars:      cals,
+		monthCalendars: monthCals,
+		iso8601:        cal == "iso8601",
+	}
+}
+
+func localeChainFor(l locale.CLDR) []locale.CLDR {
+	if c, ok := localeChainCache.get(l); ok {
+		return c
+	}
+	key := locale.CLDR(strings.Clone(string(l)))
 	var chain []locale.CLDR
-	for c, ok := l, true; ok; c, ok = locale.Parent(c) {
+	for c, ok := key, true; ok; c, ok = locale.Parent(c) {
 		chain = append(chain, c)
 	}
-	return &localeData{
-		chain:     chain,
-		calendars: calendarTables(cal),
-		iso8601:   cal == "iso8601",
-	}
+	return localeChainCache.store(key, chain)
 }
 
 // lookupStatus returns the field key of the records in m for the locale and its three-state
@@ -142,7 +158,10 @@ func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
 func (d *localeData) tables(key string) []cldr.Map {
 	// ISO 8601 has its own patterns and inherits names and append items from Gregorian.
 	if d.iso8601 && strings.ContainsRune("FTCASIN", rune(key[0])) {
-		return []cldr.Map{cldr.ISO8601Patterns}
+		return iso8601Tables
+	}
+	if len(d.monthCalendars) > 0 && key[0] == 'M' {
+		return d.monthCalendars
 	}
 	return d.calendars
 }

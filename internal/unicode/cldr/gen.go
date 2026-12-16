@@ -353,6 +353,13 @@ func (f *file) records(doc, name string, m map[string]string) {
 	}
 
 	bin := strings.ToLower(name) + ".deflate"
+	if len(firstKeys) == 0 {
+		if err := os.Remove(bin); err != nil && !os.IsNotExist(err) {
+			log.Fatal(err)
+		}
+		fmt.Fprintf(&f.b, "\n// %s %s\nvar %s = Map{\n\tkeys: %s,\n\tvalues: %s,\n}\n", name, doc, name, stringsLiteral(keys), stringsLiteral(values))
+		return
+	}
 	if err := os.WriteFile(bin, data.Bytes(), 0o644); err != nil {
 		log.Fatal(err)
 	}
@@ -1036,40 +1043,48 @@ func main() {
 		return data
 	}
 	resolved := map[string]map[string]map[string]string{}
-	for _, c := range []struct {
-		file, name, calendar string
-	}{
-		{"gregorian.go", "GregorianData", "gregorian"},
-		{"generic.go", "GenericData", "generic"},
-	} {
-		data := calendarData(dates, c.calendar)
-		resolved[c.calendar] = data
-		f = newFile(c.file, datesSource)
-		f.records("maps locales to the names and patterns of the "+c.calendar+" calendar, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A record that a locale shares with its parent is left out.", c.name, tree.records(data))
-		f.write()
-	}
+	gregorianData := calendarData(dates, "gregorian")
+	resolved["gregorian"] = gregorianData
+	f = newFile("gregorian.go", datesSource)
+	f.records("maps locales to the names and patterns of the gregorian calendar, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A record that a locale shares with its parent is left out.", "GregorianData", tree.records(gregorianData))
+	f.write()
+
+	genericData := calendarData(dates, "generic")
+	resolved["generic"] = genericData
+	f = newFile("generic.go", datesSource)
+	f.records("maps locales to the names and patterns of the generic calendar that differ from the gregorian calendar, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].", "GenericData", tree.diffRecords(genericData, func(l, k string) (string, bool) {
+		v, ok := resolved["gregorian"][l][k]
+		return v, ok
+	}, func(l string) []string {
+		return slices.Collect(maps.Keys(resolved["gregorian"][l]))
+	}))
+	f.write()
+
 	packages := map[string]map[string][]byte{}
 	for _, c := range []struct {
 		file, name, calendar, pkg string
 		// fallback is the calendar that the table falls back to, or "" for generic and
 		// gregorian.
 		fallback string
+		// gregorianMonths reports whether month names (M*) inherit directly from gregorian,
+		// skipping generic.
+		gregorianMonths bool
 	}{
-		{"buddhist.go", "BuddhistData", "buddhist", "buddhist", ""},
-		{"chinese.go", "ChineseData", "chinese", "chinese", ""},
-		{"coptic.go", "CopticData", "coptic", "coptic", ""},
-		{"dangi.go", "DangiData", "dangi", "dangi", "chinese"},
-		{"ethiopic.go", "EthiopicData", "ethiopic", "ethiopic", ""},
-		{"ethioaa.go", "EthioaaData", "ethiopic-amete-alem", "ethiopic", "ethiopic"},
-		{"hebrew.go", "HebrewData", "hebrew", "hebrew", ""},
-		{"indian.go", "IndianData", "indian", "indian", ""},
-		{"islamic.go", "IslamicData", "islamic", "islamic", ""},
-		{"islamiccivil.go", "IslamicCivilData", "islamic-civil", "islamic", "islamic"},
-		{"islamictbla.go", "IslamicTblaData", "islamic-tbla", "islamic", "islamic"},
-		{"islamicumalqura.go", "IslamicUmalquraData", "islamic-umalqura", "islamic", "islamic"},
-		{"japanese.go", "JapaneseData", "japanese", "japanese", ""},
-		{"persian.go", "PersianData", "persian", "persian", ""},
-		{"roc.go", "ROCData", "roc", "roc", ""},
+		{"buddhist.go", "BuddhistData", "buddhist", "buddhist", "", true},
+		{"chinese.go", "ChineseData", "chinese", "chinese", "", false},
+		{"coptic.go", "CopticData", "coptic", "coptic", "", false},
+		{"dangi.go", "DangiData", "dangi", "dangi", "chinese", false},
+		{"ethiopic.go", "EthiopicData", "ethiopic", "ethiopic", "", false},
+		{"ethioaa.go", "EthioaaData", "ethiopic-amete-alem", "ethiopic", "ethiopic", false},
+		{"hebrew.go", "HebrewData", "hebrew", "hebrew", "", false},
+		{"indian.go", "IndianData", "indian", "indian", "", false},
+		{"islamic.go", "IslamicData", "islamic", "islamic", "", false},
+		{"islamiccivil.go", "IslamicCivilData", "islamic-civil", "islamic", "islamic", false},
+		{"islamictbla.go", "IslamicTblaData", "islamic-tbla", "islamic", "islamic", false},
+		{"islamicumalqura.go", "IslamicUmalquraData", "islamic-umalqura", "islamic", "islamic", false},
+		{"japanese.go", "JapaneseData", "japanese", "japanese", "", true},
+		{"persian.go", "PersianData", "persian", "persian", "", false},
+		{"roc.go", "ROCData", "roc", "roc", "", true},
 	} {
 		files, ok := packages[c.pkg]
 		if !ok {
@@ -1083,17 +1098,32 @@ func main() {
 				v, ok := resolved[c.fallback][l][k]
 				return v, ok
 			}
-			if v, ok := resolved["generic"][l][k]; ok {
-				return v, true
+			if c.gregorianMonths && strings.HasPrefix(k, "M") {
+				v, ok := resolved["gregorian"][l][k]
+				return v, ok
 			}
-			v, ok := resolved["gregorian"][l][k]
+			v, ok := resolved["generic"][l][k]
 			return v, ok
 		}
 		keys := func(l string) []string {
 			if c.fallback != "" {
 				return slices.Collect(maps.Keys(resolved[c.fallback][l]))
 			}
-			return append(slices.Collect(maps.Keys(resolved["generic"][l])), slices.Collect(maps.Keys(resolved["gregorian"][l]))...)
+			if c.gregorianMonths {
+				var ks []string
+				for k := range resolved["gregorian"][l] {
+					if strings.HasPrefix(k, "M") {
+						ks = append(ks, k)
+					}
+				}
+				for k := range resolved["generic"][l] {
+					if !strings.HasPrefix(k, "M") {
+						ks = append(ks, k)
+					}
+				}
+				return ks
+			}
+			return slices.Collect(maps.Keys(resolved["generic"][l]))
 		}
 		f = newFile(c.file, "cldr-json "+jsonVersion+" (cldr-cal-"+c.pkg+"-full)")
 		f.records("maps locales to the names and patterns of the "+c.calendar+" calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].", c.name, tree.diffRecords(data, fallback, keys))

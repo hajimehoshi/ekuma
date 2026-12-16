@@ -211,6 +211,9 @@ var narrowingIntAllowlist = map[string]string{
 	"temporal.scanner.timeSpec":               "sub-second ms/us/ns (< 1000)",
 	"temporal.timeFromNanosecondOfDay":        "time-of-day fields (hour/min/sec/ms/us/ns < 1000)",
 
+	// internal/unicode/cldr
+	"unicode/cldr.blocks.inflate": "guarded by size <= math.MaxInt32-bytes.MinRead",
+
 	// internal/intl/...
 	"intl/calendar.Calendar.Date":               "bounded calendar year/month/day range",
 	"intl/calendar.Calendar.balanceMonths":      "bounded calendar year/month range",

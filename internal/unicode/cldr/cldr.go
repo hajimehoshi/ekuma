@@ -17,6 +17,7 @@ import (
 	"compress/flate"
 	"io"
 	"iter"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -228,9 +229,24 @@ func (b *blocks) inflate(j int, dict string) (string, error) {
 	if j > 0 {
 		start = b.dataEnds[j-1]
 	}
+	endKey := uint32(len(b.valueEnds))
+	if j+1 < len(b.firstKeys) {
+		endKey = b.firstKeys[j+1]
+	}
+	firstKey := b.firstKeys[j]
+	var size uint32
+	for k := endKey; k > firstKey; k-- {
+		if b.valueEnds[k-1] > 0 {
+			size = b.valueEnds[k-1]
+			break
+		}
+	}
 	r := flate.NewReaderDict(strings.NewReader(b.data[start:b.dataEnds[j]]), []byte(dict))
 	defer r.Close()
 	var out bytes.Buffer
+	if size > 0 && size <= math.MaxInt32-bytes.MinRead {
+		out.Grow(int(size) + bytes.MinRead)
+	}
 	if _, err := io.Copy(&out, r); err != nil {
 		return "", &xerrors.InternalError{
 			Op:  "inflate CLDR block",

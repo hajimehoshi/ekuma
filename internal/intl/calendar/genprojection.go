@@ -3,12 +3,14 @@
 
 //go:build ignore
 
-// This program generates chinaprojection.bin from astronomical new moons and
+// This program generates chinaprojection.deflate from astronomical new moons and
 // principal solar terms (Jean Meeus, Astronomical Algorithms, 2nd ed.).
 // Run it with go generate in the calendar package.
 package main
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"log"
 	"math"
@@ -345,7 +347,18 @@ func main() {
 	if nextDay != julianDay(lastYear+1, time.February, 14) {
 		log.Fatalf("last projected year ends at unexpected Julian day %d (want %d)", nextDay, julianDay(lastYear+1, time.February, 14))
 	}
-	if err := os.WriteFile("chinaprojection.bin", data, 0o644); err != nil {
+	var compressed bytes.Buffer
+	w, err := flate.NewWriter(&compressed, flate.BestCompression)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		log.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile("chinaprojection.deflate", compressed.Bytes(), 0o644); err != nil {
 		log.Fatal(err)
 	}
 }

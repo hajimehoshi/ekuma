@@ -20,3 +20,38 @@
 // root secondary weight shifted left by 11), an 11-bit tertiary (a root tertiary weight
 // shifted left by 6) and a 2-bit case (0 lower, 1 mixed, 2 upper).
 package collation
+
+import (
+	"bytes"
+	"compress/flate"
+	"strings"
+	"sync"
+
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
+)
+
+var (
+	rootOnce sync.Once
+	rootData string
+)
+
+// Root returns the uncompressed root collation table in little-endian words: the uint16 stage 1
+// of its trie at offset 0, the uint16 stage 2 blocks of 32 entries at RootStage2, the uint32
+// leaves of 32 values at RootLeaves, the uint32 CEs of expansions at RootExpansions, and the
+// uint32 contractions at RootContractions.
+func Root() string {
+	rootOnce.Do(func() {
+		r := flate.NewReader(strings.NewReader(rootCompressed))
+		defer r.Close()
+		var buf bytes.Buffer
+		buf.Grow(RootLen)
+		if _, err := buf.ReadFrom(r); err != nil {
+			panic(&xerrors.InternalError{
+				Op:  "collation",
+				Err: err,
+			})
+		}
+		rootData = buf.String()
+	})
+	return rootData
+}

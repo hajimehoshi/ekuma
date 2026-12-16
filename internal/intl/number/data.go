@@ -6,7 +6,6 @@ package number
 import (
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -183,31 +182,18 @@ type defaultCompactKey struct {
 	long   bool
 }
 
-const maxDefaultCompactCache = 512
+const maxDefaultCompactCache = 256
 
-var (
-	defaultCompactMu    sync.RWMutex
-	defaultCompactCache = map[defaultCompactKey]*compact{}
-)
+var defaultCompactCache = genCache[defaultCompactKey, *compact]{
+	max: maxDefaultCompactCache,
+}
 
 func lookupDefaultCompact(k defaultCompactKey) (*compact, bool) {
-	defaultCompactMu.RLock()
-	defer defaultCompactMu.RUnlock()
-	c, ok := defaultCompactCache[k]
-	return c, ok
+	return defaultCompactCache.get(k)
 }
 
 func storeDefaultCompact(k defaultCompactKey, c *compact) *compact {
-	defaultCompactMu.Lock()
-	defer defaultCompactMu.Unlock()
-	if existing, ok := defaultCompactCache[k]; ok {
-		return existing
-	}
-	if len(defaultCompactCache) >= maxDefaultCompactCache {
-		clear(defaultCompactCache)
-	}
-	defaultCompactCache[k] = c
-	return c
+	return defaultCompactCache.store(k, c)
 }
 
 // defaultCompactFor returns the cached compact patterns of the CLDR locale's default

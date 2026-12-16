@@ -297,6 +297,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/collate.matchComplex":                    "compares short CLDR contraction entry (<= 8 runes)",
 	"intl/collate.appendNFD":                       "Grow capped to maxGrow (64 KiB) before polled loop",
 	"intl/collate.Collator.generate":               "Grow capped to maxGrow (64 KiB) before polled loop",
+	"intl/collate.isTailoringHot":                  "scans fixed-size MRU hot prefix (tailoringMRUHot = 4)",
 
 	// internal/intl/date (all operate on small fixed CLDR patterns/skeletons/zones)
 	"intl/date.localeData.tables":          "scans short CLDR format pattern",
@@ -316,7 +317,8 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/date.pattern.clone":              "clones short CLDR pattern slice",
 	"intl/date.zoneFormatter.exemplarCity": "operates on bounded IANA time zone ID",
 	"intl/date.localeDataFor":              "clones bounded CLDR locale and calendar cache keys on miss",
-	"intl/date.storeGenerator":             "clones bounded CLDR generator cache keys on miss",
+	"intl/date.localeChainFor":             "clones bounded CLDR locale cache key on miss",
+	"intl/date.generatorFor":               "clones bounded CLDR generator cache keys on miss",
 	"intl/date.NewFormat":                  "clones bounded CLDR format cache keys on miss",
 	"intl/date.NewStyleFormat":             "clones bounded CLDR style format cache keys on miss",
 	"intl/date.storeSpecificZoneCache":     "clones bounded CLDR time zone cache keys and values on miss",
@@ -392,7 +394,9 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"datetime.primaryZoneID":      "guarded by isZoneName (<= maxZoneNameLength = 64 bytes)",
 
 	// internal/intl/segment
-	"intl/segment.Boundaries": "clones small stack buffer (len < 32)",
+	"intl/segment.Boundaries":      "clones small stack buffer (len < 32)",
+	"intl/segment.isTrieHot":       "scans fixed-size MRU hot prefix (trieMRUHot = 4)",
+	"intl/segment.propertiesTable": "runs once via sync.Once to inflate fixed embedded properties table",
 }
 
 var boundedBulkStdlibAllowlistNotJS = map[string]string{
@@ -1352,17 +1356,13 @@ var bulkBuiltinAllowlist = map[string]string{
 	"localetag.lower": "guarded by len(s) <= pollStep || poller == nil",
 
 	// internal/intl & internal/builtin/intl
-	"intl/locale.cloneStrings":              "chunked loop at sortChunk (1<<14) with poller.Poll()",
-	"intl/locale.replaceAliases":            "chunked left-shift loop at sortChunk (1<<14) with poller.Poll()",
-	"intl/number.storeNumberFormatterCache": "clears fixed-size cache map (maxNumberFormatterCache)",
-	"intl/number.storeDefaultCompact":       "clears fixed-size cache map (maxDefaultCompactCache)",
-	"intl/date.storeLocaleData":             "clears fixed-size cache map (maxLocaleDataCache)",
-	"intl/date.storeGenerator":              "clears fixed-size cache map (maxGeneratorCache)",
-	"intl/date.storeFormatCache":            "clears fixed-size cache map (maxFormatCache)",
-	"intl/date.storeStyleFormatCache":       "clears fixed-size cache map (maxFormatCache)",
-	"intl/date.storeSpecificZoneCache":      "clears fixed-size cache map (maxSpecificZoneCache)",
-	"builtin/intl.createCollator":           "clears fixed-size realm cache map (maxCachedCollators)",
-	"builtin/intl.asciiLower":               "guarded by len(s) <= chunk",
+	"intl/locale.cloneStrings":       "chunked loop at sortChunk (1<<14) with poller.Poll()",
+	"intl/locale.replaceAliases":     "chunked left-shift loop at sortChunk (1<<14) with poller.Poll()",
+	"intl/number.genCache.putLocked": "clears fixed-size cache map generation",
+	"intl/date.genCache.putLocked":   "clears fixed-size cache map generation",
+	"intl/date.genCache.clear":       "clears fixed-size cache map generations",
+	"builtin/intl.createCollator":    "clears fixed-size realm cache map (maxCachedCollators)",
+	"builtin/intl.asciiLower":        "guarded by len(s) <= chunk",
 }
 
 // TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:

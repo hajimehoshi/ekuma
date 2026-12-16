@@ -5,11 +5,6 @@
 
 package cldr
 
-import _ "embed"
-
-//go:embed islamiccivildata.deflate
-var islamicCivilDataBlocks string
-
 // IslamicCivilData maps locales to the names and patterns of the islamic-civil calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var IslamicCivilData = Map{
 	keys: stringTable{
@@ -19,12 +14,5 @@ var IslamicCivilData = Map{
 	values: stringTable{
 		data: "",
 		ends: []uint32{},
-	},
-	blocks: &blocks{
-		data:      islamicCivilDataBlocks,
-		firstKeys: []uint32{},
-		dataEnds:  []uint32{},
-		valueEnds: []uint32{},
-		inflated:  make([]inflatedBlock, 0),
 	},
 }

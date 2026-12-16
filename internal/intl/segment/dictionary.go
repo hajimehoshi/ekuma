@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -65,14 +66,26 @@ func loadTrie(data string) wordTrie {
 	return nodes
 }
 
-const trieMRUSize = 2
+const (
+	trieMRUSize = 4
+	trieMRUHot  = 4
+)
 
 var (
-	trieMRUMu sync.Mutex
+	trieMRUMu sync.RWMutex
 	trieMRU   [trieMRUSize]*wordTrie
 )
 
+func isTrieHot(t *wordTrie) bool {
+	trieMRUMu.RLock()
+	defer trieMRUMu.RUnlock()
+	return slices.Contains(trieMRU[:trieMRUHot], t)
+}
+
 func pinTrie(t *wordTrie) {
+	if isTrieHot(t) {
+		return
+	}
 	trieMRUMu.Lock()
 	defer trieMRUMu.Unlock()
 	if trieMRU[0] == t {
@@ -172,9 +185,24 @@ const (
 	burmeseScript
 )
 
+func trieForScript(script wordScript) wordTrie {
+	switch script {
+	case cjScript:
+		return cjTrie()
+	case thaiScript:
+		return thaiTrie()
+	case khmerScript:
+		return khmerTrie()
+	case burmeseScript:
+		return burmeseTrie()
+	}
+	return nil
+}
+
 // appendDictionaryBreaks adds the boundaries strictly inside each dictionary
 // run of a single rule-based word.
 func appendDictionaryBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
+	var tries [5]wordTrie
 	for i := start; i < end; {
 		p.Steps(poller, pollWeight)
 		script := scriptOf(ps[i])
@@ -186,9 +214,17 @@ func appendDictionaryBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []
 		if j-i > 1 {
 			switch script {
 			case cjScript:
-				out = appendCJBreaks(poller, out, rs[i:j], i, p)
+				if tries[script] == nil {
+					tries[script] = trieForScript(script)
+				}
+				out = appendCJBreaks(poller, out, rs[i:j], i, tries[script], p)
 			case thaiScript, khmerScript, burmeseScript:
-				out = appendSoutheastAsianBreaks(poller, out, rs[i:j], ps[i:j], i, script, p)
+				if j-i >= 4 && !(script == thaiScript && j-i == 4) {
+					if tries[script] == nil {
+						tries[script] = trieForScript(script)
+					}
+					out = appendSoutheastAsianBreaks(poller, out, rs[i:j], ps[i:j], i, script, tries[script], p)
+				}
 			}
 		}
 		i = j

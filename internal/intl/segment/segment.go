@@ -7,12 +7,16 @@
 package segment
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // Granularity is the kind of segments.
@@ -93,8 +97,30 @@ const (
 	incbExtend
 )
 
-func u16(off int) uint16 {
-	return binary.LittleEndian.Uint16([]byte(properties[off : off+2]))
+var (
+	propertiesOnce sync.Once
+	propertiesData string
+)
+
+func propertiesTable() string {
+	propertiesOnce.Do(func() {
+		r := flate.NewReader(strings.NewReader(propertiesCompressed))
+		defer r.Close()
+		var buf bytes.Buffer
+		buf.Grow(propertiesLen)
+		if _, err := buf.ReadFrom(r); err != nil {
+			panic(&xerrors.InternalError{
+				Op:  "segment",
+				Err: err,
+			})
+		}
+		propertiesData = buf.String()
+	})
+	return propertiesData
+}
+
+func u16(table string, off int) uint16 {
+	return binary.LittleEndian.Uint16([]byte(table[off : off+2]))
 }
 
 type propertyIndex byte
@@ -103,9 +129,10 @@ func props(c rune) propertyIndex {
 	if c < 0 || c > unicode.MaxRune {
 		return 0
 	}
-	mid := int(u16(int(c>>10) * 2))
-	leaf := int(u16(propertiesStage2 + (mid*32+int(c>>5)&31)*2))
-	return propertyIndex(properties[propertiesLeaves+leaf*32+(int(c)&31)])
+	table := propertiesTable()
+	mid := int(u16(table, int(c>>10)*2))
+	leaf := int(u16(table, propertiesStage2+(mid*32+int(c>>5)&31)*2))
+	return propertyIndex(table[propertiesLeaves+leaf*32+(int(c)&31)])
 }
 
 func graphemeOf(p propertyIndex) int      { return int(propertyValues[p] & 0xF) }

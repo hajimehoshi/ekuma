@@ -72,18 +72,9 @@ func canResumeWord(script wordScript, prev, next rune) bool {
 	}
 }
 
-func appendSoutheastAsianBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []propertyIndex, start int, script wordScript, p *poll.Pacer) []Boundary {
+func appendSoutheastAsianBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []propertyIndex, start int, script wordScript, t wordTrie, p *poll.Pacer) []Boundary {
 	if len(rs) < 4 || script == thaiScript && len(rs) == 4 {
 		return out
-	}
-	var t wordTrie
-	switch script {
-	case thaiScript:
-		t = thaiTrie()
-	case khmerScript:
-		t = khmerTrie()
-	case burmeseScript:
-		t = burmeseTrie()
 	}
 	var scratch [20]int
 	for i := 0; i < len(rs); {

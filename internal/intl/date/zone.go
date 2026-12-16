@@ -291,30 +291,21 @@ type specificZoneKey struct {
 	dst    bool
 }
 
-const maxSpecificZoneCache = 256
+const maxSpecificZoneCache = 128
 
-var (
-	specificZoneMu    sync.RWMutex
-	specificZoneCache = map[specificZoneKey]string{}
-)
+var specificZoneCache = genCache[specificZoneKey, string]{
+	max: maxSpecificZoneCache,
+}
 
 func lookupSpecificZoneCache(k specificZoneKey) (string, bool) {
-	specificZoneMu.RLock()
-	defer specificZoneMu.RUnlock()
-	v, ok := specificZoneCache[k]
-	return v, ok
+	return specificZoneCache.get(k)
 }
 
 func storeSpecificZoneCache(k specificZoneKey, v string) {
-	specificZoneMu.Lock()
-	defer specificZoneMu.Unlock()
-	if len(specificZoneCache) >= maxSpecificZoneCache {
-		clear(specificZoneCache)
-	}
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
 	k.id = strings.Clone(k.id)
 	k.mz = strings.Clone(k.mz)
-	specificZoneCache[k] = strings.Clone(v)
+	specificZoneCache.store(k, strings.Clone(v))
 }
 
 func (z *zoneFormatter) lookupSpecific(id, mzName string, long, dst bool) string {

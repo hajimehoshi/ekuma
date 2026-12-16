@@ -4,6 +4,7 @@
 package date
 
 import (
+	"math"
 	"strings"
 )
 
@@ -176,14 +177,14 @@ func canonicalIndex(c byte, n int) int {
 
 // skeleton is the fields of a pattern or a skeleton.
 type skeleton struct {
+	// types are the kinds of the fields, or 0 for an absent field.
+	types [fieldCount]int16
 	// chars and lens are the letters and lengths of the fields as given, or 0.
 	chars [fieldCount]byte
-	lens  [fieldCount]int
+	lens  [fieldCount]uint8
 	// baseChars and baseLens are the letters and minimum lengths of the kinds of the fields.
 	baseChars [fieldCount]byte
-	baseLens  [fieldCount]int
-	// types are the kinds of the fields, or 0 for an absent field.
-	types [fieldCount]int
+	baseLens  [fieldCount]uint8
 }
 
 // newSkeleton returns the skeleton of the pattern or skeleton p.
@@ -202,15 +203,16 @@ func newSkeletonItems(items []item) *skeleton {
 			continue
 		}
 		t := fieldTypes[i]
+		n := min(it.n, math.MaxUint8)
 		s.chars[t.field] = it.ch
-		s.lens[t.field] = it.n
+		s.lens[t.field] = uint8(n)
 		s.baseChars[t.field] = t.ch
-		s.baseLens[t.field] = t.minLen
+		s.baseLens[t.field] = uint8(t.minLen)
 		typ := t.typ
 		if typ > 0 {
-			typ += it.n
+			typ += n
 		}
-		s.types[t.field] = typ
+		s.types[t.field] = int16(typ)
 	}
 	// Fractional seconds with minutes need seconds.
 	if s.chars[fieldFractionalSecond] != 0 && s.chars[fieldMinute] != 0 && s.chars[fieldSecond] == 0 {
@@ -238,15 +240,16 @@ func newSkeletonItems(items []item) *skeleton {
 func (s *skeleton) set(field int, c byte, n int) {
 	i := canonicalIndex(c, n)
 	t := fieldTypes[i]
+	clamped := min(n, math.MaxUint8)
 	s.chars[field] = c
-	s.lens[field] = n
+	s.lens[field] = uint8(clamped)
 	s.baseChars[field] = t.ch
-	s.baseLens[field] = t.minLen
+	s.baseLens[field] = uint8(t.minLen)
 	typ := t.typ
 	if typ > 0 {
-		typ += n
+		typ += clamped
 	}
-	s.types[field] = typ
+	s.types[field] = int16(typ)
 }
 
 // fieldMask returns the mask of the fields of s.
@@ -301,9 +304,9 @@ func (s *skeleton) distance(other *skeleton, mask int, info *distanceInfo) int {
 	for i := range fieldCount {
 		my := 0
 		if mask&(1<<i) != 0 {
-			my = s.types[i]
+			my = int(s.types[i])
 		}
-		o := other.types[i]
+		o := int(other.types[i])
 		if my == o {
 			continue
 		}

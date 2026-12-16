@@ -78,46 +78,25 @@ func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
 	}
 }
 
-const maxGeneratorCache = 256
+const maxGeneratorCache = 128
 
-var (
-	generatorsMu sync.RWMutex
-	generators   = map[generatorKey]*generator{}
-)
-
-func lookupGenerator(k generatorKey) (*generator, bool) {
-	generatorsMu.RLock()
-	defer generatorsMu.RUnlock()
-	g, ok := generators[k]
-	return g, ok
-}
-
-func storeGenerator(k generatorKey, g *generator) *generator {
-	generatorsMu.Lock()
-	defer generatorsMu.Unlock()
-	if existing, ok := generators[k]; ok {
-		return existing
-	}
-	if len(generators) >= maxGeneratorCache {
-		clear(generators)
-	}
-	k.base = strings.Clone(k.base)
-	k.region = strings.Clone(k.region)
-	k.nu = strings.Clone(k.nu)
-	k.hc = strings.Clone(k.hc)
-	k.calendar = strings.Clone(k.calendar)
-	generators[k] = g
-	return g
+var generators = genCache[generatorKey, *generator]{
+	max: maxGeneratorCache,
 }
 
 // generatorFor returns the generator of the available locale tag t for the calendar cal.
 func generatorFor(t locale.Tag, cal string) *generator {
 	// Construction depends only on t's base name, effective region, and "hc" and "nu" keywords.
 	k := makeGeneratorKey(t, cal)
-	if g, ok := lookupGenerator(k); ok {
+	if g, ok := generators.get(k); ok {
 		return g
 	}
-	return storeGenerator(k, newGenerator(t, cal))
+	k.base = strings.Clone(k.base)
+	k.region = strings.Clone(k.region)
+	k.nu = strings.Clone(k.nu)
+	k.hc = strings.Clone(k.hc)
+	k.calendar = strings.Clone(k.calendar)
+	return generators.store(k, newGenerator(t, cal))
 }
 
 // canonicalItems are the patterns of single fields that every generator has.
@@ -441,7 +420,7 @@ func (g *generator) adjust(p pattern, specified, req *skeleton, usesJ, fixFracti
 			out = appendItem(out, item{lit: g.decimal})
 			out = appendItem(out, item{
 				ch: req.chars[fieldFractionalSecond],
-				n:  req.lens[fieldFractionalSecond],
+				n:  int(req.lens[fieldFractionalSecond]),
 			})
 			continue
 		}
@@ -450,7 +429,7 @@ func (g *generator) adjust(p pattern, specified, req *skeleton, usesJ, fixFracti
 			continue
 		}
 		reqChar := req.chars[f]
-		reqLen := req.lens[f]
+		reqLen := int(req.lens[f])
 		if reqChar == 'E' && reqLen < 3 {
 			reqLen = 3
 		}
@@ -459,7 +438,7 @@ func (g *generator) adjust(p pattern, specified, req *skeleton, usesJ, fixFracti
 		case f == fieldHour && !opts.hourLength, f == fieldMinute, f == fieldSecond:
 			adjLen = it.n
 		case specified != nil && reqChar != 'c' && reqChar != 'e':
-			skelLen := specified.lens[f]
+			skelLen := int(specified.lens[f])
 			patNumeric := row.typ > 0
 			reqNumeric := req.types[f] > 0
 			if skelLen == reqLen || patNumeric != reqNumeric {

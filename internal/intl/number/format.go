@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -88,27 +87,18 @@ type formatterKey struct {
 	useGrouping     string
 }
 
-const maxNumberFormatterCache = 256
+const maxNumberFormatterCache = 128
 
-var (
-	numberFormatterMu    sync.RWMutex
-	numberFormatterCache = map[formatterKey]Formatter{}
-)
-
-func lookupNumberFormatterCache(k formatterKey) (Formatter, bool) {
-	numberFormatterMu.RLock()
-	defer numberFormatterMu.RUnlock()
-	v, ok := numberFormatterCache[k]
-	return v, ok
+var numberFormatterCache = genCache[formatterKey, Formatter]{
+	max: maxNumberFormatterCache,
 }
 
-func storeNumberFormatterCache(k formatterKey, f Formatter) {
-	numberFormatterMu.Lock()
-	defer numberFormatterMu.Unlock()
-	if len(numberFormatterCache) >= maxNumberFormatterCache {
-		clear(numberFormatterCache)
-	}
-	numberFormatterCache[k] = f
+func lookupNumberFormatterCache(k formatterKey) (Formatter, bool) {
+	return numberFormatterCache.get(k)
+}
+
+func storeNumberFormatterCache(k formatterKey, f Formatter) Formatter {
+	return numberFormatterCache.store(k, f)
 }
 
 // NewFormatter returns a formatter with the options o.
@@ -217,7 +207,7 @@ func NewFormatter(o *Options) *Formatter {
 		c := d.compactOf(kind)
 		f.compact = &c
 	}
-	storeNumberFormatterCache(k, f)
+	f = storeNumberFormatterCache(k, f)
 	f.o = o
 	return &f
 }

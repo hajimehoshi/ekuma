@@ -13,35 +13,33 @@ var chineseDataBlocks string
 // ChineseData maps locales to the names and patterns of the chinese calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var ChineseData = Map{
 	keys: stringTable{
-		data: "adyafagqakamarasasaastazaz-Cyrlbabasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcscv" +
-			"cydadavdedjedoidsbduadyodzebueeelenen-001en-AEen-AUen-BEen-BWen-BZen-CAen-CHen-DKen-FIen-GBen-HK" +
-			"en-IDen-IEen-ILen-INen-JPen-MTen-NZen-SGen-ZAen-ZWeoeses-419es-ARes-COeteuewofaffff-Adlmfifilfof" +
-			"rfr-CAfr-CHfurfygagaagdglgswguguzhahehihi-Latnhrhsbhuhyiaidigiiisitjajgojmcjvkakabkamkbdkdekeake" +
-			"kkgpkhqkikkkk-Arabkkjklnkmknkokokkok-Latnksks-Devaksbksfkshkukxvkxv-Devakxv-Oryakxv-Telukylaglbl" +
-			"glijlldlnlolrcltluluoluylvmaimasmermfemgmghmimkmlmnmnimrmsmtmuamynaqndnenlnl-BEnmgnnnnhnonsonusn" +
-			"ynomorospapa-Arabpcmplpmspsptpt-PTququcrajrmrnrorofrurwrwksasaqsatsbpscscnsdsd-Devase-FIsehsessg" +
-			"shishi-Latnshnsiskslsmnsnsosqsrsr-Latnstsusvswsw-CDsw-KEsyrtateteotgthtitktntotrtttwqtyvtzmuguku" +
-			"nduruzuz-Cyrlvaivai-Latnvecvivunwaewoxhxnrxogyavyiyoyrlyueyue-Hanszghzhzh-Hans-HKzh-Hans-MOzh-Ha" +
-			"ns-SGzh-Hantzh-Hant-HKzu",
+		data: "afagqakamarasasaastazaz-Cyrlbabasbebembezbgblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcscvcydadavde" +
+			"djedoidsbduadyodzebueeelenen-001en-AEen-AUen-BEen-BWen-BZen-CAen-CHen-DKen-FIen-GBen-HKen-IDen-I" +
+			"Een-ILen-INen-JPen-MTen-NZen-SGen-ZAen-ZWeoeses-419es-ARes-COes-PAeteuewofaffff-Adlmfifilfofrfr-" +
+			"CAfr-CHfurfygagdglgswguguzhahehihi-Latnhrhsbhuhyiaidigiiisitjajgojmcjvkakabkamkdekeakekkgpkhqkik" +
+			"kkk-Arabkkjklnkmknkokokkok-Latnksks-Devaksbksfkshkukxvkxv-Devakxv-Oryakxv-Telukylaglblglijlldlnl" +
+			"olrcltluluoluylvmaimasmermfemgmghmimkmlmnmnimrmsmtmuamynaqndnenlnl-BEnmgnnnnhnonusnynomorospapa-" +
+			"Arabpcmplpsptpt-PTqurmrnrorofrurwksasaqsbpscscnsdsd-Devase-FIsehsessgshishi-Latnshnsiskslsmnsnso" +
+			"sqsrsr-Latnsusvswsw-CDsw-KEsyrtateteotgthtitktotrtttwqtzmugukunduruzuz-Cyrlvaivai-Latnvecvivunwa" +
+			"ewoxhxnrxogyavyiyoyrlyueyue-Hanszghzhzh-Hans-HKzh-Hans-MOzh-Hans-SGzh-Hantzh-Hant-HKzu",
 		ends: []uint32{
-			3, 5, 8, 10, 12, 14, 16, 19, 22, 24, 31, 33, 36, 38, 41, 44,
-			46, 49, 52, 55, 57, 59, 61, 63, 66, 68, 75, 77, 80, 83, 86, 89,
-			92, 94, 96, 98, 100, 103, 105, 108, 111, 114, 117, 120, 122, 125, 127, 129,
-			131, 137, 142, 147, 152, 157, 162, 167, 172, 177, 182, 187, 192, 197, 202, 207,
-			212, 217, 222, 227, 232, 237, 242, 244, 246, 252, 257, 262, 264, 266, 269, 271,
-			273, 280, 282, 285, 287, 289, 294, 299, 302, 304, 306, 309, 311, 313, 316, 318,
-			321, 323, 325, 327, 334, 336, 339, 341, 343, 345, 347, 349, 351, 353, 355, 357,
-			360, 363, 365, 367, 370, 373, 376, 379, 382, 385, 388, 391, 393, 395, 402, 405,
-			408, 410, 412, 414, 417, 425, 427, 434, 437, 440, 443, 445, 448, 456, 464, 472,
-			474, 477, 479, 481, 484, 487, 489, 491, 494, 496, 498, 501, 504, 506, 509, 512,
-			515, 518, 520, 523, 525, 527, 529, 531, 534, 536, 538, 540, 543, 545, 548, 550,
-			552, 554, 559, 562, 564, 567, 569, 572, 575, 578, 580, 582, 584, 586, 593, 596,
-			598, 601, 603, 605, 610, 612, 615, 618, 620, 622, 624, 627, 629, 631, 634, 636,
-			639, 642, 645, 647, 650, 652, 659, 664, 667, 670, 672, 675, 683, 686, 688, 690,
-			692, 695, 697, 699, 701, 703, 710, 712, 714, 716, 718, 723, 728, 731, 733, 735,
-			738, 740, 742, 744, 746, 748, 750, 752, 754, 757, 760, 763, 765, 767, 770, 772,
-			774, 781, 784, 792, 795, 797, 800, 803, 805, 807, 810, 813, 816, 818, 820, 823,
-			826, 834, 837, 839, 849, 859, 869, 876, 886, 888,
+			2, 5, 7, 9, 11, 13, 16, 19, 21, 28, 30, 33, 35, 38, 41, 43,
+			46, 48, 50, 52, 54, 57, 59, 66, 68, 71, 74, 77, 80, 83, 85, 87,
+			89, 91, 94, 96, 99, 102, 105, 108, 111, 113, 116, 118, 120, 122, 128, 133,
+			138, 143, 148, 153, 158, 163, 168, 173, 178, 183, 188, 193, 198, 203, 208, 213,
+			218, 223, 228, 233, 235, 237, 243, 248, 253, 258, 260, 262, 265, 267, 269, 276,
+			278, 281, 283, 285, 290, 295, 298, 300, 302, 304, 306, 309, 311, 314, 316, 318,
+			320, 327, 329, 332, 334, 336, 338, 340, 342, 344, 346, 348, 350, 353, 356, 358,
+			360, 363, 366, 369, 372, 375, 378, 381, 383, 385, 392, 395, 398, 400, 402, 404,
+			407, 415, 417, 424, 427, 430, 433, 435, 438, 446, 454, 462, 464, 467, 469, 471,
+			474, 477, 479, 481, 484, 486, 488, 491, 494, 496, 499, 502, 505, 508, 510, 513,
+			515, 517, 519, 521, 524, 526, 528, 530, 533, 535, 538, 540, 542, 544, 549, 552,
+			554, 557, 559, 562, 565, 567, 569, 571, 573, 580, 583, 585, 587, 589, 594, 596,
+			598, 600, 602, 605, 607, 610, 612, 615, 618, 620, 623, 625, 632, 637, 640, 643,
+			645, 648, 656, 659, 661, 663, 665, 668, 670, 672, 674, 676, 683, 685, 687, 689,
+			694, 699, 702, 704, 706, 709, 711, 713, 715, 717, 719, 721, 723, 726, 729, 731,
+			733, 736, 738, 740, 747, 750, 758, 761, 763, 766, 769, 771, 773, 776, 779, 782,
+			784, 786, 789, 792, 800, 803, 805, 815, 825, 835, 842, 852, 854,
 		},
 	},
 	values: stringTable{
@@ -60,114 +58,107 @@ var ChineseData = Map{
 			"\x1eMsw2\x1fSecond Month\x1eMsw3\x1fThird Month\x1eMsw4\x1fFourth Month\x1eMsw5\x1fFifth Month\x1eMsw6\x1fSixth Month\x1eMsw7\x1fSev" +
 			"enth Month\x1eMsw8\x1fEighth Month\x1eMsw9\x1fNinth Month\x1eSEHm\x1fE HH:mm\x1eSEHms\x1fE HH:mm:ss\x1eSEh\x1fE h\u202fa\x1eSEhm\x1fE h" +
 			":mm\u202fa\x1eSEhms\x1fE h:mm:ss\u202fa\x1eSGy\x1fr(U)\x1eSGyMMM\x1fMMM r\x1eSGyMMMEd\x1fE, MMM d, r\x1eSGyMMMEddd\x1f\x00\x1eSGyMMMM\x1fMMMM" +
-			" r(U)\x1eSGyMMMMEd\x1fE, MMMM d, r(U)\x1eSGyMMMMEddd\x1f\x00\x1eSGyMMMMd\x1fMMMM d, r(U)\x1eSGyMMMMddd\x1f\x00\x1eSGyMMMd\x1fMMM d, " +
-			"r\x1eSGyMMMddd\x1f\x00\x1eSMMMEddd\x1f\x00\x1eSMMMMEddd\x1f\x00\x1eSMMMMddd\x1f\x00\x1eSMMMddd\x1f\x00\x1eSUM\x1fM/U\x1eSUMMM\x1fMMM U\x1eSUMMMd\x1fMMM d, U\x1eSU" +
-			"Md\x1fM/d/U\x1eSh\x1fh\u202fa\x1eSyMMMEddd\x1f\x00\x1eSyMMMMEd\x1f\x00\x1eSyMMMMEddd\x1f\x00\x1eSyMMMMd\x1f\x00\x1eSyMMMMddd\x1f\x00\x1eSyMMMddd\x1f\x00\x1eSyy\x1f\x00\x1eSyy" +
-			"MMM\x1f\x00\x1eSyyMMMd\x1f\x00\x1eSyyyyM\x1fM/r\x1eSyyyyMEd\x1fE, M/d/r\x1eSyyyyMMM\x1fMMM r\x1eSyyyyMMMEd\x1fE, MMM d, r\x1eSyyyyMMMEddd\x1f" +
-			"\x00\x1eSyyyyMMMM\x1fMMMM r(U)\x1eSyyyyMMMMEd\x1fE, MMMM d, r(U)\x1eSyyyyMMMMd\x1fMMMM d, r(U)\x1eSyyyyMMMd\x1fMMM d, r\x1eSyy" +
-			"yyMMMddd\x1f\x00\x1eSyyyyMd\x1fM/d/r\x1eSyyyyQQQ\x1fQQQ r(U)\x1eSyyyyQQQQ\x1fQQQQ r(U)\x1eEa0\x1f\x00\x1eEa1\x1f\x00\x1eEn0\x1f\x00\x1eEn1\x1f\x00\x1eEr0\x1f\x00\x1eEr1" +
-			"\x1f\x00\x1eFf\x1fr(U) MMMM d, EEEE\x1eFl\x1fr(U) MMMM d\x1eFm\x1fr MMM d\x1eFs\x1fr-MM-dd\x1eIGy/G\x1f\x00\x1eIGy/y\x1f\x00\x1eIGyM/G\x1f\x00\x1eIGyM/M\x1f\x00\x1eI" +
-			"GyM/y\x1f\x00\x1eIGyMEd/G\x1f\x00\x1eIGyMEd/M\x1f\x00\x1eIGyMEd/d\x1f\x00\x1eIGyMEd/y\x1f\x00\x1eIGyMMM/G\x1f\x00\x1eIGyMMM/M\x1f\x00\x1eIGyMMM/y\x1f\x00\x1eIGyMMMEd/G\x1f" +
-			"\x00\x1eIGyMMMEd/M\x1f\x00\x1eIGyMMMEd/d\x1f\x00\x1eIGyMMMEd/y\x1f\x00\x1eIGyMMMd/G\x1f\x00\x1eIGyMMMd/M\x1f\x00\x1eIGyMMMd/d\x1f\x00\x1eIGyMMMd/y\x1f\x00\x1eIGyMd/G" +
-			"\x1f\x00\x1eIGyMd/M\x1f\x00\x1eIGyMd/d\x1f\x00\x1eIGyMd/y\x1f\x00\x1eIMMMMd/M\x1f\x00\x1eIMMMMd/d\x1f\x00\x1eIy/y\x1fU–U\x1eIyM/M\x1fy-MM\u2009–\u2009y-MM\x1eIyM/y\x1f" +
-			"y-MM\u2009–\u2009y-MM\x1eIyMEd/M\x1fy-MM-dd, E\u2009–\u2009y-MM-dd, E\x1eIyMEd/d\x1fy-MM-dd, E\u2009–\u2009y-MM-dd, E\x1eIy" +
-			"MEd/y\x1fy-MM-dd, E\u2009–\u2009y-MM-dd, E\x1eIyMMM/M\x1fU MMM–MMM\x1eIyMMM/y\x1fU MMM\u2009–\u2009U MMM\x1eIyMMMEd/M\x1fU " +
-			"MMM d, E\u2009–\u2009MMM d, E\x1eIyMMMEd/d\x1fU MMM d, E\u2009–\u2009MMM d, E\x1eIyMMMEd/y\x1fU MMM d, E\u2009–\u2009U M" +
-			"MM d, E\x1eIyMMMM/M\x1fU MMMM–MMMM\x1eIyMMMM/y\x1fU MMMM\u2009–\u2009U MMMM\x1eIyMMMd/M\x1fU MMM d\u2009–\u2009MMM d\x1eIyM" +
-			"MMd/d\x1fU MMM d–d\x1eIyMMMd/y\x1fU MMM d\u2009–\u2009U MMM d\x1eIyMd/M\x1fy-MM-dd\u2009–\u2009y-MM-dd\x1eIyMd/d\x1fy-MM-dd" +
-			"\u2009–\u2009y-MM-dd\x1eIyMd/y\x1fy-MM-dd\u2009–\u2009y-MM-dd\x1eLfaleap\x1f{0}bis\x1eLfnleap\x1f{0}b\x1eLfwleap\x1f{0}bis\x1eLnlle" +
-			"ap\x1f{0}bis\x1eLsaleap\x1f{0}bis\x1eLsnleap\x1f{0}b\x1eLswleap\x1f{0}bis\x1eSEHm\x1f\x00\x1eSEHms\x1f\x00\x1eSEh\x1f\x00\x1eSEhm\x1f\x00\x1eSEhms\x1f\x00\x1eSGy\x1fr U" +
-			"\x1eSGyM\x1f\x00\x1eSGyMEd\x1f\x00\x1eSGyMMM\x1fr MMM\x1eSGyMMMEd\x1fr MMM d, E\x1eSGyMMMM\x1fr(U) MMMM\x1eSGyMMMMEd\x1fr(U) MMMM d, E\x1eSGy" +
-			"MMMMd\x1fr(U) MMMM d\x1eSGyMMMd\x1fr MMM d\x1eSGyMd\x1f\x00\x1eSHmsv\x1f\x00\x1eSHmv\x1f\x00\x1eSMMMMEd\x1f\x00\x1eSMMMMW\x1f\x00\x1eSUM\x1fU MM\x1eSUMMM\x1fU MMM" +
-			"\x1eSUMMMd\x1fU MMM d\x1eSUMd\x1fU MM-d\x1eSh\x1fh a\x1eShmsv\x1f\x00\x1eShmv\x1f\x00\x1eSy\x1fr(U)\x1eSyM\x1f\x00\x1eSyMEd\x1f\x00\x1eSyMMM\x1f\x00\x1eSyMMMEd\x1f\x00\x1eSyMMMM" +
-			"\x1f\x00\x1eSyMMMd\x1f\x00\x1eSyMd\x1f\x00\x1eSyQQQ\x1f\x00\x1eSyQQQQ\x1f\x00\x1eSyw\x1f\x00\x1eSyyyy\x1fr(U)\x1eSyyyyM\x1fr-MM\x1eSyyyyMEd\x1fr-MM-dd, E\x1eSyyyyMMM\x1fr " +
-			"MMM\x1eSyyyyMMMEd\x1fr MMM d, E\x1eSyyyyMMMM\x1fr(U) MMMM\x1eSyyyyMMMMEd\x1fr(U) MMMM d, E\x1eSyyyyMMMMd\x1fr(U) MMMM d\x1e" +
-			"SyyyyMMMd\x1fr MMM d\x1eSyyyyMd\x1fr-MM-dd\x1eSyyyyQQQ\x1fr(U) QQQ\x1eSyyyyQQQQ\x1fr(U) QQQQ\x1eU1\x1fjia-zi\x1eU10\x1fgui-you\x1eU1" +
-			"1\x1fjia-xu\x1eU12\x1fyi-hai\x1eU13\x1fbing-zi\x1eU14\x1fding-chou\x1eU15\x1fwu-yin\x1eU16\x1fji-mao\x1eU17\x1fgeng-chen\x1eU18\x1fxin-si\x1eU19" +
-			"\x1fren-wu\x1eU2\x1fyi-chou\x1eU20\x1fgui-wei\x1eU21\x1fjia-shen\x1eU22\x1fyi-you\x1eU23\x1fbing-xu\x1eU24\x1fding-hai\x1eU25\x1fwu-zi\x1eU26\x1fji" +
-			"-chou\x1eU27\x1fgeng-yin\x1eU28\x1fxin-mao\x1eU29\x1fren-chen\x1eU3\x1fbing-yin\x1eU30\x1fgui-si\x1eU31\x1fjia-wu\x1eU32\x1fyi-wei\x1eU33\x1fbin" +
-			"g-shen\x1eU34\x1fding-you\x1eU35\x1fwu-xu\x1eU36\x1fji-hai\x1eU37\x1fgeng-zi\x1eU38\x1fxin-chou\x1eU39\x1fren-yin\x1eU4\x1fding-mao\x1eU40\x1fgu" +
-			"i-mao\x1eU41\x1fjia-chen\x1eU42\x1fyi-si\x1eU43\x1fbing-wu\x1eU44\x1fding-wei\x1eU45\x1fwu-shen\x1eU46\x1fji-you\x1eU47\x1fgeng-xu\x1eU48\x1fxin" +
-			"-hai\x1eU49\x1fren-zi\x1eU5\x1fwu-chen\x1eU50\x1fgui-chou\x1eU51\x1fjia-yin\x1eU52\x1fyi-mao\x1eU53\x1fbing-chen\x1eU54\x1fding-si\x1eU55\x1fwu-" +
-			"wu\x1eU56\x1fji-wei\x1eU57\x1fgeng-shen\x1eU58\x1fxin-you\x1eU59\x1fren-xu\x1eU6\x1fji-si\x1eU60\x1fgui-hai\x1eU7\x1fgeng-wu\x1eU8\x1fxin-wei\x1eU9" +
-			"\x1fren-shen",
+			" r(U)\x1eSGyMMMMEd\x1fE, MMMM d, r(U)\x1eSGyMMMMd\x1fMMMM d, r(U)\x1eSGyMMMd\x1fMMM d, r\x1eSGyMMMddd\x1f\x00\x1eSMMMEddd\x1f\x00\x1eSM" +
+			"MMMddd\x1f\x00\x1eSMMMddd\x1f\x00\x1eSUM\x1fM/U\x1eSUMMM\x1fMMM U\x1eSUMMMd\x1fMMM d, U\x1eSUMd\x1fM/d/U\x1eSh\x1fh\u202fa\x1eSyyyyM\x1fM/r\x1eSyyyyMEd\x1fE" +
+			", M/d/r\x1eSyyyyMMM\x1fMMM r\x1eSyyyyMMMEd\x1fE, MMM d, r\x1eSyyyyMMMEddd\x1f\x00\x1eSyyyyMMMM\x1fMMMM r(U)\x1eSyyyyMMMMEd\x1fE, " +
+			"MMMM d, r(U)\x1eSyyyyMMMMd\x1fMMMM d, r(U)\x1eSyyyyMMMd\x1fMMM d, r\x1eSyyyyMMMddd\x1f\x00\x1eSyyyyMd\x1fM/d/r\x1eSyyyyQQQ\x1fQQQ" +
+			" r(U)\x1eSyyyyQQQQ\x1fQQQQ r(U)\x1eEa0\x1f\x00\x1eEa1\x1f\x00\x1eEn0\x1f\x00\x1eEn1\x1f\x00\x1eEr0\x1f\x00\x1eEr1\x1f\x00\x1eFf\x1fr(U) MMMM d, EEEE\x1eFl\x1fr(U) MMMM " +
+			"d\x1eFm\x1fr MMM d\x1eFs\x1fr-MM-dd\x1eIGy/G\x1f\x00\x1eIGy/y\x1f\x00\x1eIGyM/G\x1f\x00\x1eIGyM/M\x1f\x00\x1eIGyM/y\x1f\x00\x1eIGyMEd/G\x1f\x00\x1eIGyMEd/M\x1f\x00\x1eIGyMEd/" +
+			"d\x1f\x00\x1eIGyMEd/y\x1f\x00\x1eIGyMMM/G\x1f\x00\x1eIGyMMM/M\x1f\x00\x1eIGyMMM/y\x1f\x00\x1eIGyMMMEd/G\x1f\x00\x1eIGyMMMEd/M\x1f\x00\x1eIGyMMMEd/d\x1f\x00\x1eIGyMMMEd/" +
+			"y\x1f\x00\x1eIGyMMMd/G\x1f\x00\x1eIGyMMMd/M\x1f\x00\x1eIGyMMMd/d\x1f\x00\x1eIGyMMMd/y\x1f\x00\x1eIGyMd/G\x1f\x00\x1eIGyMd/M\x1f\x00\x1eIGyMd/d\x1f\x00\x1eIGyMd/y\x1f\x00\x1eIMMM" +
+			"Md/M\x1f\x00\x1eIMMMMd/d\x1f\x00\x1eIy/y\x1fU–U\x1eIyM/M\x1fy-MM\u2009–\u2009y-MM\x1eIyM/y\x1fy-MM\u2009–\u2009y-MM\x1eIyMEd/M\x1fy-MM-dd, E\u2009" +
+			"–\u2009y-MM-dd, E\x1eIyMEd/d\x1fy-MM-dd, E\u2009–\u2009y-MM-dd, E\x1eIyMEd/y\x1fy-MM-dd, E\u2009–\u2009y-MM-dd, E\x1eIyM" +
+			"MM/M\x1fU MMM–MMM\x1eIyMMM/y\x1fU MMM\u2009–\u2009U MMM\x1eIyMMMEd/M\x1fU MMM d, E\u2009–\u2009MMM d, E\x1eIyMMMEd/d\x1fU M" +
+			"MM d, E\u2009–\u2009MMM d, E\x1eIyMMMEd/y\x1fU MMM d, E\u2009–\u2009U MMM d, E\x1eIyMMMM/M\x1fU MMMM–MMMM\x1eIyMMMM/y" +
+			"\x1fU MMMM\u2009–\u2009U MMMM\x1eIyMMMd/M\x1fU MMM d\u2009–\u2009MMM d\x1eIyMMMd/d\x1fU MMM d–d\x1eIyMMMd/y\x1fU MMM d\u2009–" +
+			"\u2009U MMM d\x1eIyMd/M\x1fy-MM-dd\u2009–\u2009y-MM-dd\x1eIyMd/d\x1fy-MM-dd\u2009–\u2009y-MM-dd\x1eIyMd/y\x1fy-MM-dd\u2009–\u2009" +
+			"y-MM-dd\x1eLfaleap\x1f{0}bis\x1eLfnleap\x1f{0}b\x1eLfwleap\x1f{0}bis\x1eLnlleap\x1f{0}bis\x1eLsaleap\x1f{0}bis\x1eLsnleap\x1f{0}b\x1eLs" +
+			"wleap\x1f{0}bis\x1eSEHm\x1f\x00\x1eSEHms\x1f\x00\x1eSEh\x1f\x00\x1eSEhm\x1f\x00\x1eSEhms\x1f\x00\x1eSGy\x1fr U\x1eSGyM\x1f\x00\x1eSGyMEd\x1f\x00\x1eSGyMMM\x1fr MMM\x1eSGyMMMEd\x1fr" +
+			" MMM d, E\x1eSGyMMMM\x1fr(U) MMMM\x1eSGyMMMMEd\x1fr(U) MMMM d, E\x1eSGyMMMMd\x1fr(U) MMMM d\x1eSGyMMMd\x1fr MMM d\x1eSGyMd\x1f" +
+			"\x00\x1eSUM\x1fU MM\x1eSUMMM\x1fU MMM\x1eSUMMMd\x1fU MMM d\x1eSUMd\x1fU MM-d\x1eSh\x1fh a\x1eSy\x1fr(U)\x1eSyyyy\x1fr(U)\x1eSyyyyM\x1fr-MM\x1eSyyyyMEd" +
+			"\x1fr-MM-dd, E\x1eSyyyyMMM\x1fr MMM\x1eSyyyyMMMEd\x1fr MMM d, E\x1eSyyyyMMMM\x1fr(U) MMMM\x1eSyyyyMMMMEd\x1fr(U) MMMM d, E\x1e" +
+			"SyyyyMMMMd\x1fr(U) MMMM d\x1eSyyyyMMMd\x1fr MMM d\x1eSyyyyMd\x1fr-MM-dd\x1eSyyyyQQQ\x1fr(U) QQQ\x1eSyyyyQQQQ\x1fr(U) QQQQ\x1eU" +
+			"1\x1fjia-zi\x1eU10\x1fgui-you\x1eU11\x1fjia-xu\x1eU12\x1fyi-hai\x1eU13\x1fbing-zi\x1eU14\x1fding-chou\x1eU15\x1fwu-yin\x1eU16\x1fji-mao\x1eU17\x1fg" +
+			"eng-chen\x1eU18\x1fxin-si\x1eU19\x1fren-wu\x1eU2\x1fyi-chou\x1eU20\x1fgui-wei\x1eU21\x1fjia-shen\x1eU22\x1fyi-you\x1eU23\x1fbing-xu\x1eU24\x1fdi" +
+			"ng-hai\x1eU25\x1fwu-zi\x1eU26\x1fji-chou\x1eU27\x1fgeng-yin\x1eU28\x1fxin-mao\x1eU29\x1fren-chen\x1eU3\x1fbing-yin\x1eU30\x1fgui-si\x1eU31\x1fji" +
+			"a-wu\x1eU32\x1fyi-wei\x1eU33\x1fbing-shen\x1eU34\x1fding-you\x1eU35\x1fwu-xu\x1eU36\x1fji-hai\x1eU37\x1fgeng-zi\x1eU38\x1fxin-chou\x1eU39\x1fren" +
+			"-yin\x1eU4\x1fding-mao\x1eU40\x1fgui-mao\x1eU41\x1fjia-chen\x1eU42\x1fyi-si\x1eU43\x1fbing-wu\x1eU44\x1fding-wei\x1eU45\x1fwu-shen\x1eU46\x1fji-" +
+			"you\x1eU47\x1fgeng-xu\x1eU48\x1fxin-hai\x1eU49\x1fren-zi\x1eU5\x1fwu-chen\x1eU50\x1fgui-chou\x1eU51\x1fjia-yin\x1eU52\x1fyi-mao\x1eU53\x1fbing-c" +
+			"hen\x1eU54\x1fding-si\x1eU55\x1fwu-wu\x1eU56\x1fji-wei\x1eU57\x1fgeng-shen\x1eU58\x1fxin-you\x1eU59\x1fren-xu\x1eU6\x1fji-si\x1eU60\x1fgui-hai\x1eU" +
+			"7\x1fgeng-wu\x1eU8\x1fxin-wei\x1eU9\x1fren-shen",
 		ends: []uint32{
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983,
-			1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 1983, 4330, 4330,
-			4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330,
-			4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330, 4330,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850, 1850,
+			1850, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068,
+			4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068, 4068,
 		},
 	},
 	blocks: &blocks{
 		data: chineseDataBlocks,
 		firstKeys: []uint32{
-			0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16,
-			17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33,
-			34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 71,
-			72, 76, 77, 78, 79, 80, 82, 83, 84, 85, 88, 89, 90, 91, 92, 93,
-			94, 95, 96, 97, 98, 99, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
-			111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 127,
-			128, 129, 130, 131, 132, 134, 136, 137, 138, 139, 140, 144, 145, 146, 147, 148,
-			149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164,
-			165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 179, 180, 181,
-			182, 183, 184, 185, 186, 187, 188, 189, 191, 192, 193, 194, 195, 197, 198, 199,
-			200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 215, 216,
-			217, 218, 219, 221, 222, 223, 224, 225, 226, 227, 228, 229, 231, 232, 233, 234,
-			237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252,
-			253, 255, 256, 258, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
-			272, 274, 275, 281,
+			0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16,
+			17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+			34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 68, 69, 74, 75,
+			76, 77, 78, 80, 81, 82, 83, 86, 87, 88, 89, 90, 91, 92, 93, 94,
+			95, 96, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+			112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 125, 126, 127, 128,
+			130, 132, 133, 134, 135, 136, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149,
+			150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165,
+			166, 167, 168, 169, 170, 171, 172, 173, 175, 176, 177, 178, 179, 180, 181, 182,
+			183, 184, 186, 187, 188, 189, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200,
+			201, 202, 203, 205, 206, 207, 208, 209, 211, 212, 213, 214, 215, 216, 217, 218,
+			219, 221, 222, 223, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237,
+			238, 239, 240, 242, 243, 245, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256,
+			257, 258, 259, 261, 262, 268,
 		},
 		dataEnds: []uint32{
-			9, 210, 262, 297, 440, 611, 681, 709, 1062, 1313, 1467, 1519, 1826, 1854, 1882, 2211,
-			2220, 2229, 2374, 2427, 2646, 2652, 2971, 3189, 3680, 4071, 4192, 4322, 4350, 4534, 4610, 4896,
-			5826, 6071, 6355, 6383, 6674, 6726, 6779, 6973, 7025, 7077, 7197, 7225, 7411, 7649, 8328, 8482,
-			8833, 9233, 9507, 9559, 9869, 10780, 11130, 11326, 11514, 12121, 12255, 12465, 12711, 12720, 13299, 13504,
-			13676, 13813, 13841, 13897, 14104, 14383, 14648, 14842, 15222, 15477, 15639, 16074, 16152, 16182, 16382, 16612,
-			17635, 17655, 17683, 17828, 18009, 18062, 18090, 18099, 18127, 18327, 18422, 18894, 18947, 18982, 19740, 19771,
-			19799, 19995, 20127, 21071, 21411, 21535, 21563, 21615, 21713, 21923, 22149, 22291, 22319, 22450, 22478, 22625,
-			22788, 22840, 23514, 23529, 23946, 23998, 24026, 24054, 24229, 24271, 24299, 24327, 24380, 24439, 24486, 24526,
-			24786, 24980, 25412, 25453, 25645, 26115, 26203, 26255, 26449, 26477, 26505, 26558, 26961, 27013, 27028, 27052,
-			27394, 27403, 27455, 27483, 27606, 27745, 27902, 28086, 28157, 28464, 28473, 28535, 29090, 29203, 29212, 29221,
-			29437, 29489, 29773, 29801, 30254, 30263, 30291, 30344, 30372, 30381, 30428, 30984, 31098, 31181, 31282, 31337,
-			31390, 31437, 31487, 31845, 32106, 32391, 32616, 32739, 32767, 33182, 33434, 33660, 33669, 33711, 34230, 34504,
-			34646, 35081, 35287, 35315, 35478, 36274, 36412, 36591, 36600, 36802, 37019, 37156, 37208, 37217, 37245, 37492,
-			37709, 37870, 38091, 38138, 38308, 39206, 39234, 39293, 39363, 39508, 39648, 39676, 39728, 39753, 39814, 40263,
-			41364, 41397, 42896, 42991,
+			197, 273, 332, 500, 662, 726, 787, 1158, 1403, 1559, 1635, 1931, 1992, 2053, 2378, 2520,
+			2596, 2812, 2825, 3136, 3368, 3849, 4223, 4346, 4470, 4531, 4708, 4804, 5075, 5995, 6232, 6506,
+			6567, 6843, 6919, 6966, 7156, 7232, 7308, 7428, 7489, 7671, 7908, 8598, 8748, 9066, 9471, 9757,
+			9833, 10131, 11063, 11389, 11584, 11790, 12394, 12554, 12757, 12996, 13582, 13806, 14000, 14137, 14195, 14275,
+			14476, 14745, 15006, 15196, 15559, 15805, 15964, 16396, 16496, 16526, 16722, 16948, 17958, 17978, 18036, 18179,
+			18353, 18428, 18486, 18544, 18766, 18855, 19324, 19399, 19457, 20212, 20243, 20301, 20490, 20616, 21540, 21875,
+			21996, 22054, 22130, 22260, 22469, 22694, 22831, 22889, 23020, 23078, 23219, 23378, 23454, 24121, 24136, 24523,
+			24599, 24657, 24715, 24885, 24921, 24979, 25037, 25112, 25192, 25263, 25297, 25548, 25740, 26163, 26198, 26385,
+			26844, 26938, 27014, 27206, 27264, 27322, 27369, 27765, 27841, 27856, 27895, 28232, 28308, 28366, 28495, 28639,
+			28814, 29002, 29070, 29349, 29413, 29949, 30059, 30310, 30386, 30659, 30717, 31159, 31217, 31264, 31322, 31393,
+			31950, 32067, 32143, 32244, 32323, 32398, 32470, 32544, 32901, 33154, 33438, 33657, 33780, 33838, 34270, 34524,
+			34748, 34784, 35300, 35573, 35715, 36142, 36342, 36400, 36559, 37317, 37461, 37649, 37871, 38086, 38217, 38293,
+			38351, 38597, 38809, 38965, 39183, 39269, 39438, 40328, 40386, 40457, 40522, 40664, 40804, 40862, 40938, 40953,
+			41036, 41477, 42568, 42601, 44091, 44202,
 		},
 		valueEnds: []uint32{
-			21, 626, 97, 72, 431, 518, 157, 51, 1171, 763, 933, 439, 97, 973, 51, 51,
-			1081, 21, 21, 431, 98, 556, 10, 1108, 660, 1552, 2134, 1232, 382, 405, 51, 514,
-			205, 908, 3738, 794, 891, 51, 987, 97, 127, 516, 97, 97, 358, 51, 627, 767,
-			0, 1086, 1829, 1981, 1991, 2019, 2047, 3035, 3125, 3189, 3253, 3312, 3488, 3614, 3624, 3654,
-			3916, 4219, 4231, 4417, 4541, 4593, 4631, 424, 1104, 1131, 1183, 1194, 1486, 882, 97, 1010,
-			98, 4438, 1229, 620, 601, 1805, 2021, 2047, 484, 713, 780, 21, 2054, 668, 550, 429,
-			51, 149, 638, 679, 838, 786, 516, 1196, 766, 497, 1385, 177, 56, 640, 729, 3356,
-			33, 51, 441, 652, 98, 51, 21, 51, 632, 354, 1534, 98, 72, 1619, 2761, 61,
-			51, 582, 377, 3028, 795, 1812, 385, 428, 51, 97, 222, 685, 595, 1199, 1803, 2407,
-			418, 51, 405, 51, 457, 508, 97, 2188, 18, 1611, 97, 51, 51, 532, 109, 51,
-			51, 98, 112, 85, 74, 909, 488, 1645, 83, 587, 1349, 308, 97, 547, 51, 51,
-			127, 1400, 1419, 97, 12, 44, 1222, 21, 97, 51, 392, 401, 447, 522, 550, 175,
-			1047, 21, 206, 1742, 2115, 378, 21, 21, 729, 97, 904, 51, 1471, 21, 51, 127,
-			51, 21, 85, 2306, 370, 95, 222, 339, 117, 98, 91, 91, 182, 2904, 876, 913,
-			700, 383, 51, 1300, 807, 719, 1367, 21, 109, 2099, 792, 802, 846, 445, 1602, 629,
-			51, 488, 2878, 399, 647, 21, 640, 731, 444, 97, 21, 51, 944, 846, 0, 464,
-			661, 679, 40, 125, 503, 3160, 51, 174, 184, 431, 427, 51, 97, 35, 142, 1443,
-			2979, 5958, 52, 3175, 3254, 3325, 3396, 6347, 6871, 313,
+			615, 162, 126, 494, 482, 136, 135, 1236, 742, 912, 439, 162, 952, 135, 135, 1060,
+			410, 182, 538, 19, 1087, 707, 1526, 2108, 1179, 385, 384, 135, 493, 253, 855, 3717,
+			767, 865, 135, 935, 162, 106, 495, 162, 162, 358, 135, 616, 756, 0, 1051, 1786,
+			1953, 1963, 1991, 2019, 2999, 3089, 3183, 3277, 3336, 3522, 3678, 3688, 3718, 3980, 4283, 4295,
+			4481, 4605, 4657, 4695, 403, 950, 976, 1028, 1039, 1052, 1475, 926, 162, 977, 175, 4515,
+			1088, 602, 666, 1697, 1906, 1946, 552, 692, 759, 2058, 731, 618, 401, 119, 196, 610,
+			642, 801, 760, 495, 1167, 745, 476, 1374, 224, 56, 629, 708, 3304, 33, 119, 420,
+			544, 175, 119, 119, 716, 333, 1508, 175, 119, 1598, 2740, 61, 119, 561, 349, 2968,
+			774, 1770, 374, 396, 119, 162, 312, 685, 595, 1199, 1803, 2407, 397, 119, 405, 119,
+			436, 487, 162, 2167, 18, 1473, 162, 119, 119, 513, 88, 119, 119, 175, 189, 150,
+			53, 804, 470, 1624, 62, 559, 1320, 317, 162, 536, 119, 119, 106, 1379, 1398, 162,
+			12, 86, 1194, 162, 119, 388, 397, 496, 509, 545, 154, 927, 200, 1683, 2043, 357,
+			836, 162, 878, 119, 1435, 119, 106, 119, 150, 2306, 370, 74, 180, 339, 194, 175,
+			159, 159, 318, 2904, 855, 902, 679, 383, 119, 1347, 796, 692, 1313, 88, 2081, 781,
+			791, 835, 445, 1574, 601, 119, 467, 2686, 395, 598, 724, 713, 423, 162, 119, 944,
+			748, 0, 443, 640, 658, 108, 258, 503, 3134, 119, 201, 163, 410, 427, 119, 162,
+			18, 189, 1417, 2943, 5886, 52, 3128, 3207, 3286, 3365, 6269, 6793, 357,
 		},
-		inflated: make([]inflatedBlock, 228),
+		inflated: make([]inflatedBlock, 214),
 	},
 }

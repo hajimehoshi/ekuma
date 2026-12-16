@@ -75,12 +75,12 @@ func rootCE(v uint32) ce {
 	return makeCE(p<<15, ((v>>7)&0x1FF)<<11, t<<6, c)
 }
 
-func u16(off int) uint32 {
-	return uint32(binary.LittleEndian.Uint16([]byte(collation.Root[off : off+2])))
+func u16(root string, off int) uint32 {
+	return uint32(binary.LittleEndian.Uint16([]byte(root[off : off+2])))
 }
 
-func u32(off int) uint32 {
-	return binary.LittleEndian.Uint32([]byte(collation.Root[off : off+4]))
+func u32(root string, off int) uint32 {
+	return binary.LittleEndian.Uint32([]byte(root[off : off+4]))
 }
 
 // rootValue returns the root value of the code point c.
@@ -88,9 +88,10 @@ func rootValue(c rune) uint32 {
 	if c < 0 || c > unicode.MaxRune {
 		return 0
 	}
-	mid := u16(int(c>>10) * 2)
-	leaf := u16(collation.RootStage2 + int(mid*32+uint32(c>>5)&31)*2)
-	return u32(collation.RootLeaves + int(leaf*32+uint32(c)&31)*4)
+	root := collation.Root()
+	mid := u16(root, int(c>>10)*2)
+	leaf := u16(root, collation.RootStage2+int(mid*32+uint32(c>>5)&31)*2)
+	return u32(root, collation.RootLeaves+int(leaf*32+uint32(c)&31)*4)
 }
 
 // appendValue appends the CEs of a root value of tag 0, 1 or 3.
@@ -98,9 +99,10 @@ func appendValue(ces []ce, v uint32) []ce {
 	if v&3 != 1 {
 		return append(ces, rootCE(v))
 	}
+	root := collation.Root()
 	idx, n := int(v>>10), int(v>>2&0xFF)
 	for i := range n {
-		ces = append(ces, rootCE(u32(collation.RootExpansions+(idx+i)*4)))
+		ces = append(ces, rootCE(u32(root, collation.RootExpansions+(idx+i)*4)))
 	}
 	return ces
 }
@@ -174,14 +176,26 @@ type complexEntry struct {
 	ces  []ce
 }
 
-const tailoringMRUSize = 8
+const (
+	tailoringMRUSize = 8
+	tailoringMRUHot  = 4
+)
 
 var (
-	tailoringMRUMu sync.Mutex
+	tailoringMRUMu sync.RWMutex
 	tailoringMRU   [tailoringMRUSize]*tailoring
 )
 
+func isTailoringHot(t *tailoring) bool {
+	tailoringMRUMu.RLock()
+	defer tailoringMRUMu.RUnlock()
+	return slices.Contains(tailoringMRU[:tailoringMRUHot], t)
+}
+
 func pinTailoring(t *tailoring) {
+	if isTailoringHot(t) {
+		return
+	}
 	tailoringMRUMu.Lock()
 	defer tailoringMRUMu.Unlock()
 	if tailoringMRU[0] == t {
@@ -686,7 +700,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 					// alone applies.
 					v := rootValue(r)
 					if v&3 == 2 {
-						v = u32(collation.RootContractions + int(v>>2)*4)
+						v = u32(collation.Root(), collation.RootContractions+int(v>>2)*4)
 					}
 					ces = appendRootValue(ces, v, r)
 					handled = true
@@ -873,15 +887,16 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 }
 
 type rootCandidates struct {
-	off int
-	n   int
+	root string
+	off  int
+	n    int
 }
 
 func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
 	best, bestLen, maxLen := -1, 0, 0
 	pos := r.off
 	for range r.n {
-		l := int(u32(pos))
+		l := int(u32(r.root, pos))
 		pos += 4
 		if l > maxLen {
 			maxLen = l
@@ -889,7 +904,7 @@ func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
 		if l > bestLen && l <= len(after) {
 			match := true
 			for x := range l {
-				if after[x] != rune(u32(pos+x*4)) {
+				if after[x] != rune(u32(r.root, pos+x*4)) {
 					match = false
 					break
 				}
@@ -906,12 +921,12 @@ func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
 func (r rootCandidates) find(want []rune) int {
 	pos := r.off
 	for range r.n {
-		l := int(u32(pos))
+		l := int(u32(r.root, pos))
 		pos += 4
 		if l == len(want) {
 			match := true
 			for x := range l {
-				if want[x] != rune(u32(pos+x*4)) {
+				if want[x] != rune(u32(r.root, pos+x*4)) {
 					match = false
 					break
 				}
@@ -927,17 +942,19 @@ func (r rootCandidates) find(want []rune) int {
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
 func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (uint32, int, []rune) {
+	root := collation.Root()
 	off := collation.RootContractions + int(v>>2)*4
-	def := u32(off)
+	def := u32(root, off)
 	cands := rootCandidates{
-		off: off + 8,
-		n:   int(u32(off + 4)),
+		root: root,
+		off:  off + 8,
+		n:    int(u32(root, off+4)),
 	}
 	valOff, consumed, rs := matchContraction(poller, cands, rs, i, matchedBuf, p)
 	if valOff < 0 {
 		return def, 1, rs
 	}
-	return u32(valOff), consumed, rs
+	return u32(root, valOff), consumed, rs
 }
 
 type complexCandidates []complexEntry

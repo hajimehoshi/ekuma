@@ -37,22 +37,22 @@ var recordSums = []struct {
 	{
 		name: "GenericData",
 		m:    cldr.GenericData,
-		sum:  "c4d754c40e65a03c640920686cc9cdaa5cb617c4d16ca33d71299f0dae354c23",
+		sum:  "18b5514f3f1d015cfb92846aff71a6a80cd08a90c97732455abb1d6ba08fa81f",
 	},
 	{
 		name: "BuddhistData",
 		m:    cldr.BuddhistData,
-		sum:  "dd452c516721be4e7eee69ab720e92d0a7570d79ee7755025dc3b51167ef8abf",
+		sum:  "c3ce30ebb637c20f4999e18f30ee2c6fdea5fc549365d6ab88c57311cadb6519",
 	},
 	{
 		name: "ChineseData",
 		m:    cldr.ChineseData,
-		sum:  "b697591855f3f3bc8f9339ddbc5186d3f5646c5128e752ea1fed552428741edc",
+		sum:  "27a6101b0ca757800fbfce7265d4860c78d4b13232bdc79f6fd4a5d49f9c5bfa",
 	},
 	{
 		name: "CopticData",
 		m:    cldr.CopticData,
-		sum:  "2b0c187ed9a6e792fe4bd439e8b5098d6551aef17a58d2746ad8967dfa7b3739",
+		sum:  "411066f39d4bf510af383a080f154eb1c773a98799ffc38523af2e8c91804455",
 	},
 	{
 		name: "DangiData",
@@ -62,7 +62,7 @@ var recordSums = []struct {
 	{
 		name: "EthiopicData",
 		m:    cldr.EthiopicData,
-		sum:  "9ad1ba02e373054dcd76c1c7dc4931cbcfd095a8fbae446a11bba8a2f89a9895",
+		sum:  "bef2d19ddd4ac2f82dc76ecfe056404ada497a7bb267f7cc8eedae113ca7bc38",
 	},
 	{
 		name: "EthioaaData",
@@ -72,17 +72,17 @@ var recordSums = []struct {
 	{
 		name: "HebrewData",
 		m:    cldr.HebrewData,
-		sum:  "1fcf1c4975d7da673cb743fae80fd0eaf066de030fb28bb8038f3e90bd839a37",
+		sum:  "858de9baef73bb238c321673cf306acb21804d311b0e020c8b7d687ec6cbafe6",
 	},
 	{
 		name: "IndianData",
 		m:    cldr.IndianData,
-		sum:  "bdbdfaf8f35061a214506df814aefbe12c107c8633646dac1e0102fe6fab3e86",
+		sum:  "6cc0d7d7a63f2a6b35140da8a2c5642bfccb22ab0a19a6f7807480278b73d49e",
 	},
 	{
 		name: "IslamicData",
 		m:    cldr.IslamicData,
-		sum:  "dd726b99319c9a6c847b2be6e00dbb4c4036364b8e0fbce4c4177255ee812ae3",
+		sum:  "d626a27cf358d138117050d19c2f77eb0e0acd2ac52275134db42b0f6dd1b965",
 	},
 	{
 		name: "IslamicCivilData",
@@ -102,17 +102,17 @@ var recordSums = []struct {
 	{
 		name: "JapaneseData",
 		m:    cldr.JapaneseData,
-		sum:  "712e2ddbb32356156f9696512e910e746440bc2b1c1d91b127c21cfcf9057485",
+		sum:  "b846a10cd81a13d725565489c852a7be4d0f96b97f51a5067307e5c2297359f7",
 	},
 	{
 		name: "PersianData",
 		m:    cldr.PersianData,
-		sum:  "d3ade75ec8a8c51407df37ba523291aec7e76d4dbdb949ac187a0a1b77c9c80f",
+		sum:  "1ae8e6db3741c2f6ab508e9abe2fb34b3a183a21938d4879ba27e180a875e1c4",
 	},
 	{
 		name: "ROCData",
 		m:    cldr.ROCData,
-		sum:  "3c855bc95c047eee90b8f5b3324e5ad4ccf1ee380fe254c20390ce7a8c144a4c",
+		sum:  "e27239d7dac8c7dcddfb57f3e49cad537eebb287b9a8f3115ba3d57cf6d225ab",
 	},
 	{
 		name: "ISO8601Patterns",

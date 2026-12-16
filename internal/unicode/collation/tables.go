@@ -7,22 +7,18 @@ package collation
 
 import _ "embed"
 
-// Root holds the root collation in little-endian words: the uint16 stage 1 of its trie,
-// indexed by a code point shifted right by 10, at offset 0; the uint16 stage 2 blocks of
-// 32 entries at RootStage2; the uint32 leaves of 32 values at RootLeaves; the uint32 CEs
-// of expansions at RootExpansions; and the uint32 contractions at RootContractions. A
-// contraction is the value of its first code point alone, the number of its strings, and
-// for each string the number of its other code points, the code points, and the value.
+// rootCompressed holds the raw DEFLATE stream of the root collation table.
 //
-//go:embed root.bin
-var Root string
+//go:embed root.deflate
+var rootCompressed string
 
-// Offsets in Root.
+// Offsets and length of the uncompressed root collation table.
 const (
 	RootStage2       = 2176
 	RootLeaves       = 5888
 	RootExpansions   = 174080
 	RootContractions = 215692
+	RootLen          = 228044
 )
 
 // Tailorings holds the tailorings, each a raw DEFLATE stream.

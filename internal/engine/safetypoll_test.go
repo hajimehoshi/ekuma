@@ -52,6 +52,7 @@ var nilPollAllowlist = map[string]string{
 	"intl/number.PluralFormatter.formatWithIdentity": "bounded plural number format",
 	"intl/number.Formatter.exponentParts":            "bounded int exponent string",
 	"intl/date.NewFormatter":                         "bounded resolved CLDR locale tag",
+	"intl/date.NewStyleFormat":                       "bounded resolved CLDR locale tag",
 	"intl/date.Formatter.signedNum":                  "bounded formatted date/time numeric field",
 	"intl/date.Formatter.field":                      "bounded fractional second digits",
 	"intl/date.dayPeriodRulesOf":                     "bounded resolved CLDR locale tag",
@@ -1990,7 +1991,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/calendar.temporalCalendar.DateUntil": "adjusts year/month difference from within 2 years/months or 1 year (<= 14 steps)",
 
 	// intl/plural
-	"intl/plural.lookup":           "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/plural.lookupKey":        "walks resolved CLDR locale parent chain (at most ~4 steps)",
 	"intl/plural.rules":            "parses fixed CLDR plural rule string for a locale (<= 5 categories, cached)",
 	"intl/plural.parseCondition":   "parses fixed CLDR plural rule or/and clauses (cached)",
 	"intl/plural.parseRelation":    "parses fixed CLDR plural rule relation ranges (cached)",
@@ -2030,7 +2031,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/number.hasNonSignAffix":               "scans fixed CLDR middle affix parts (not digit parts)",
 
 	// intl/date
-	"intl/date.newLocaleData":                      "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/date.localeChainFor":                     "walks resolved CLDR locale parent chain (at most ~4 steps)",
 	"intl/date.localeData.lookupStatus":            "walks resolved CLDR locale parent chain (at most ~4 steps)",
 	"intl/date.localeData.calendar":                "checks <= 2 fixed CLDR calendar tables",
 	"intl/date.localeData.calendarFields":          "reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales",

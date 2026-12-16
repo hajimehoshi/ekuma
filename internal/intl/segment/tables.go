@@ -7,15 +7,15 @@ package segment
 
 import _ "embed"
 
-// properties holds the trie of the break properties: the uint16 stage 1 at offset 0, the
-// uint16 stage 2 at propertiesStage2, and the byte indices into propertyValues at propertiesLeaves.
+// propertiesCompressed holds the raw DEFLATE stream of the break properties trie.
 //
-//go:embed properties.bin
-var properties string
+//go:embed properties.deflate
+var propertiesCompressed string
 
 const (
 	propertiesStage2 = 2176
 	propertiesLeaves = 6912
+	propertiesLen    = 26016
 )
 
 var propertyValues = [...]uint32{

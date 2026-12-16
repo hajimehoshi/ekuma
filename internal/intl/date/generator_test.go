@@ -43,9 +43,7 @@ func TestGeneratorCacheKeyNormalization(t *testing.T) {
 }
 
 func TestGeneratorForConcurrency(t *testing.T) {
-	generatorsMu.Lock()
-	clear(generators)
-	generatorsMu.Unlock()
+	generators.clear()
 
 	tag := parseLocale("fr-FR")
 	const workers = 4
@@ -96,9 +94,7 @@ func BenchmarkGeneratorForIrrelevantExtensions(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		generatorsMu.Lock()
-		clear(generators)
-		generatorsMu.Unlock()
+		generators.clear()
 		_ = generatorFor(base, "gregory")
 		b.StartTimer()
 		for _, t := range tags {
