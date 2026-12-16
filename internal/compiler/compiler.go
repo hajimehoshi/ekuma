@@ -794,9 +794,9 @@ func (c *compiler) takeFn() *fn {
 const detachMinParent = 4096
 
 // attachSource sets b.Source (and b.Lines when b.Lines is non-nil) for the AST span, detaching
-// a line-aligned copy from parent's source table when the span is significantly smaller than the
-// parent backing source and fits within the linear copy budget. It reports whether b was detached
-// from the parent table.
+// a copy from parent's source table when the span is significantly smaller than the parent
+// backing source and fits within the linear copy budget. It reports whether b is detached from
+// the root program's source table and therefore needs its AST string metadata cloned.
 func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) bool {
 	parentTable := c.lines
 	if parent != nil && parent.f.Lines != nil {
@@ -810,7 +810,6 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		if b.Lines == nil {
 			b.Source = wtf8.Clone(parentTable.Slice(start, end))
 			c.detachedBytes += len(b.Source)
-			c.detachFuncStrings(b)
 			return true
 		}
 		if sub, subSrc, ok := parentTable.SubTable(c.poll, start, end, min(parentLen/2, budget)); ok {
@@ -824,7 +823,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		b.Lines = parentTable
 	}
 	b.Source = parentTable.Slice(start, end)
-	return false
+	return parentTable != c.lines
 }
 
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings

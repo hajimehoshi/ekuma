@@ -159,7 +159,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	} else {
 		code = f.c.defaultConstructor(name, n.Super != nil)
 		// The source text of a class constructor is the whole class.
-		f.c.attachSource(code, f, n)
+		if f.c.attachSource(code, f, n) {
+			f.c.detachFuncStrings(code)
+		}
 	}
 	f.f.Protos = append(f.f.Protos, code)
 	f.emit(bytecode.OpClosure, ctor, int32(len(f.f.Protos)-1), 0)

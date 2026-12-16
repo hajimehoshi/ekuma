@@ -22,9 +22,13 @@ type Table struct {
 	src wtf8.String
 
 	// baseOffset and baseLine locate src within a larger parent source when this Table covers
-	// a line-aligned slice of that parent. Both are zero for a full-source Table.
-	baseOffset int32
-	baseLine   int32
+	// a slice of that parent. baseCol and baseUTF16Col record the 0-based code point and UTF-16
+	// column offsets of src[0] within its first line when clipped mid-line. All are zero for a
+	// full-source Table.
+	baseOffset   int32
+	baseLine     int32
+	baseCol      int32
+	baseUTF16Col int32
 
 	linesMu    sync.Mutex
 	linesDone  atomic.Bool
@@ -114,9 +118,10 @@ func (t *Table) Slice(start, end int32) wtf8.String {
 	return t.src[s:e]
 }
 
-// SubTable returns a detached Table covering the line-aligned window of [start, end) and the
-// slice of that window corresponding to [start, end), when the window is strictly smaller than
-// t's source and at most maxLen bytes. It reports false otherwise.
+// SubTable returns a detached Table covering [start, end) and the slice of that Table
+// corresponding to [start, end), when the detached window is strictly smaller than t's source
+// and at most maxLen bytes. It prefers a line-aligned window and falls back to a span-clipped
+// window when the enclosing lines exceed maxLen or are not smaller than t's source.
 func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub *Table, slice wtf8.String, ok bool) {
 	if !t.linesDone.Load() {
 		t.initLines(poller)
@@ -138,24 +143,52 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 	if j+1 < len(t.lineStarts) {
 		winEnd = t.lineStarts[j+1]
 	}
+	var baseCol, baseUTF16Col int32
+	if i == 0 {
+		baseCol = t.baseCol
+		baseUTF16Col = t.baseUTF16Col
+	}
 	winLen := int(winEnd - winStart)
 	if winLen > maxLen || winLen >= len(t.src) {
-		return nil, "", false
+		clipStart := lStart
+		for k := 0; k < 3 && clipStart > t.lineStarts[i] && !utf8.RuneStart(t.src[clipStart]); k++ {
+			clipStart--
+		}
+		clipEnd := lEnd
+		for k := 0; k < 3 && clipEnd < int32(len(t.src)) && !utf8.RuneStart(t.src[clipEnd]); k++ {
+			clipEnd++
+		}
+		clipLen := int(clipEnd - clipStart)
+		if clipLen > maxLen || clipLen >= len(t.src) {
+			return nil, "", false
+		}
+		if clipStart > t.lineStarts[i] {
+			baseCol += int32(t.column(poller, t.lineStarts[i], clipStart, t.ascii) - 1)
+			if t.ascii {
+				baseUTF16Col += clipStart - t.lineStarts[i]
+			} else {
+				baseUTF16Col += int32(utf16Len(poller, t.src[t.lineStarts[i]:clipStart]))
+			}
+		}
+		winStart = clipStart
+		winEnd = clipEnd
 	}
 	win := wtf8.Clone(t.src[winStart:winEnd])
 	n := j - i + 1
 	subStarts := make([]int32, n)
 	var pacer poll.Pacer
-	for k := range n {
+	for k := 1; k < n; k++ {
 		pacer.Step(poller)
 		subStarts[k] = t.lineStarts[i+k] - winStart
 	}
 	sub = &Table{
-		src:        win,
-		baseOffset: t.baseOffset + winStart,
-		baseLine:   t.baseLine + int32(i),
-		lineStarts: subStarts,
-		ascii:      t.ascii,
+		src:          win,
+		baseOffset:   t.baseOffset + winStart,
+		baseLine:     t.baseLine + int32(i),
+		baseCol:      baseCol,
+		baseUTF16Col: baseUTF16Col,
+		lineStarts:   subStarts,
+		ascii:        t.ascii,
 	}
 	sub.linesDone.Store(true)
 	return sub, win[lStart-winStart : lEnd-winStart], true
@@ -165,7 +198,11 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 // calling a non-nil poller periodically during long scans.
 func (t *Table) Position(poller poll.Poller, offset int32) (line, column int) {
 	i, at := t.locate(poller, offset)
-	return int(t.baseLine) + i + 1, t.column(poller, t.lineStarts[i], at, t.ascii)
+	column = t.column(poller, t.lineStarts[i], at, t.ascii)
+	if i == 0 {
+		column += int(t.baseCol)
+	}
+	return int(t.baseLine) + i + 1, column
 }
 
 // SourceLine returns the line containing offset and its 1-based line and UTF-16 column numbers,
@@ -179,6 +216,9 @@ func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.String, 
 	column = int(at-start) + 1
 	if !t.ascii {
 		column = utf16Len(poller, t.src[start:at]) + 1
+	}
+	if i == 0 {
+		column += int(t.baseUTF16Col)
 	}
 	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), int(t.baseLine) + i + 1, column
 }

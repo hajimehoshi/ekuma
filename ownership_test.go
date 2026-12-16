@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"runtime"
 	"strings"
@@ -2057,4 +2058,108 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 		checkUnusable(t, func() { vm1.Global() })
 		checkUnusable(t, func() { vm3.Global() })
 	})
+}
+
+func TestNestedClosureInDetachedSubTableReleasesSource(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var kept ekuma.Value
+
+	wSrc := func() weak.Pointer[byte] {
+		pad := strings.Repeat("// padding line for large script\n", 8000)
+		src := pad + `
+function outer() {
+	class C {
+		method() { return "method-ok"; }
+	}
+	return function inner() {
+		const tag = (s) => s[0] + s.raw[0];
+		const o = { propKeyLongEnough: "literalValueLongEnoughToAvoidShortString" };
+		const re = /patternLongEnoughToCheck/g;
+		return o.propKeyLongEnough.length + tag` + "`templateLiteralLongEnough`" + `.length + re.source.length + new C().method().length;
+	};
+}
+outer();
+`
+		sc, err := vm.ParseScript(ctx, "nested.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := sc.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept = v
+		return weak.Make(unsafe.StringData(src))
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if wSrc.Value() == nil {
+			break
+		}
+	}
+	if wSrc.Value() != nil {
+		t.Error("nested closure inside detached SubTable retained root script source")
+	}
+	res, err := kept.Invoke(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Int() <= 0 {
+		t.Errorf("inner() = %d, want > 0", res.Int())
+	}
+	runtime.KeepAlive(&vm)
+}
+
+func TestSingleLineMinifiedClosureReleasesSource(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var kept ekuma.Value
+	var wantCol int
+
+	wSrc := func() weak.Pointer[byte] {
+		prefix := "const a='😀';" + strings.Repeat("var p=1;", 30000)
+		body := `function boom(){throw new Error("x")}`
+		suffix := strings.Repeat("var q=2;", 30000)
+		src := prefix + body + ";boom;" + suffix
+		// Column of `new Error` (1-based code points on line 1).
+		newOff := len(prefix) + strings.Index(body, "new Error")
+		wantCol = len([]rune(src[:newOff])) + 1
+
+		sc, err := vm.ParseScript(ctx, "minified.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := sc.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept = v
+		return weak.Make(unsafe.StringData(src))
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if wSrc.Value() == nil {
+			break
+		}
+	}
+	if wSrc.Value() != nil {
+		t.Error("closure from single-line minified script retained full source")
+	}
+	_, err := kept.Invoke(ctx)
+	var se *ekuma.ScriptError
+	if !errors.As(err, &se) {
+		t.Fatalf("boom() err = %v, want *ScriptError", err)
+	}
+	stackVal, err := se.Value.Get(ctx, "stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLoc := fmt.Sprintf("minified.js:1:%d", wantCol)
+	if got := stackVal.String(); !strings.Contains(got, wantLoc) {
+		t.Errorf("stack = %q, want substring %q", got, wantLoc)
+	}
+	runtime.KeepAlive(&vm)
 }

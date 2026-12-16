@@ -285,6 +285,85 @@ func TestSubTablePositionsAndSourceLine(t *testing.T) {
 	runtime.KeepAlive(kept)
 }
 
+func TestSubTableClippedSingleLine(t *testing.T) {
+	prefix := "const α = '😀';" + strings.Repeat("var x = 'é😀';", 400)
+	target := "function f() { return '😀' + y; }"
+	suffix := strings.Repeat("var z = 1;", 400)
+	full := wtf8.String(prefix + target + suffix)
+	start := int32(len(prefix))
+	end := start + int32(len(target))
+
+	parent := srcpos.NewTable(full)
+	sub, slice, ok := parent.SubTable(nil, start, end, 256)
+	if !ok {
+		t.Fatal("SubTable returned ok=false on clipped single-line span")
+	}
+	if got, want := slice, full[start:end]; got != want {
+		t.Errorf("SubTable slice = %q, want %q", got, want)
+	}
+	if sub.SourceLen() > 256 {
+		t.Errorf("sub.SourceLen() = %d, want <= 256", sub.SourceLen())
+	}
+
+	for off := start; off <= end; off++ {
+		if off < int32(len(full)) && (full[off]&0xc0) == 0x80 {
+			continue
+		}
+		gotLine, gotCol := sub.Position(nil, off)
+		wantLine, wantCol := parent.Position(nil, off)
+		if gotLine != wantLine || gotCol != wantCol {
+			t.Errorf("Position(%d) = (%d, %d), want (%d, %d)", off, gotLine, gotCol, wantLine, wantCol)
+		}
+		_, gotSLine, gotSCol := sub.SourceLine(nil, off)
+		_, wantSLine, wantSCol := parent.SourceLine(nil, off)
+		if gotSLine != wantSLine || gotSCol != wantSCol {
+			t.Errorf("SourceLine(%d) = (%d, %d), want (%d, %d)", off, gotSLine, gotSCol, wantSLine, wantSCol)
+		}
+	}
+
+	// Verify nested SubTable on an already-clipped Table preserves exact columns.
+	innerStart := start + int32(strings.Index(target, "return"))
+	innerEnd := innerStart + int32(len("return '😀'"))
+	inner, innerSlice, ok := sub.SubTable(nil, innerStart, innerEnd, 32)
+	if !ok {
+		t.Fatal("nested SubTable returned ok=false")
+	}
+	if got, want := innerSlice, full[innerStart:innerEnd]; got != want {
+		t.Errorf("nested SubTable slice = %q, want %q", got, want)
+	}
+	gotLine, gotCol := inner.Position(nil, innerStart)
+	wantLine, wantCol := parent.Position(nil, innerStart)
+	if gotLine != wantLine || gotCol != wantCol {
+		t.Errorf("nested Position(%d) = (%d, %d), want (%d, %d)", innerStart, gotLine, gotCol, wantLine, wantCol)
+	}
+	_, gotSLine, gotSCol := inner.SourceLine(nil, innerStart)
+	_, wantSLine, wantSCol := parent.SourceLine(nil, innerStart)
+	if gotSLine != wantSLine || gotSCol != wantSCol {
+		t.Errorf("nested SourceLine(%d) = (%d, %d), want (%d, %d)", innerStart, gotSLine, gotSCol, wantSLine, wantSCol)
+	}
+
+	// Verify the clipped table does not retain the parent single-line source.
+	var kept *srcpos.Table
+	wParent := func() weak.Pointer[byte] {
+		s := strings.Repeat("/*pad*/", 2000) + "function g() { return 1; }" + strings.Repeat("/*tail*/", 2000)
+		p := srcpos.NewTable(wtf8.String(s))
+		off := int32(strings.Index(s, "function g"))
+		subTable, _, ok := p.SubTable(nil, off, off+int32(len("function g() { return 1; }")), 128)
+		if !ok {
+			t.Fatal("SubTable returned ok=false")
+		}
+		kept = subTable
+		return weak.Make(unsafe.StringData(s))
+	}()
+	for range 5 {
+		runtime.GC()
+	}
+	if wParent.Value() != nil {
+		t.Error("clipped srcpos.Table retained the parent single-line source")
+	}
+	runtime.KeepAlive(kept)
+}
+
 func BenchmarkTableLocateASCII(b *testing.B) {
 	src := wtf8.String(strings.Repeat("var x = foo(bar, baz, 1234567890);\n", 2000))
 	mid := int32(len(src) / 2)
