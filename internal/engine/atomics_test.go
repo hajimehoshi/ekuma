@@ -30,15 +30,13 @@ func TestNotifyDuringDiscard(t *testing.T) {
 		}
 	}
 	wait(stopped)
-	wait(stopped)
 	wait(live)
 	b := notify.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
-	// Discard after removal but before posting. Only one replacement is available.
-	deliver := engine.BeginNotify(notify, b, 2)
-	stopped.Discard()
-	if got := deliver(); got != 1 {
+	// Notify posts to stopped's mailbox, then Discard forwards the queued notification to live.
+	if got := notify.NotifyWaiters(b, 0, 1); got != 1 {
 		t.Errorf("delivered %d notifications, want 1", got)
 	}
+	stopped.Discard()
 	if ran, err := live.RunJobs(); !ran || err != nil {
 		t.Errorf("replacement waiter: RunJobs = %v, %v, want true, nil", ran, err)
 	}
@@ -65,10 +63,7 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 	notify := newTestContext(t)
 	filler := newTestContext(t)
 	liveSync := newTestContext(t)
-	liveAsync := newTestContext(t)
-	stopped := newTestContext(t)
-	rep1 := newTestContext(t)
-	rep2 := newTestContext(t)
+	rep := newTestContext(t)
 
 	block := storage.NewSharedDataBlock(4, -1)
 	waitAsync := func(cx *engine.ExecutionContext) {
@@ -79,16 +74,19 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 		}
 	}
 
-	// Queue poll.Interval-1 filler waiters so PollAt triggers on index poll.Interval-1.
+	// Queue poll.Interval-2 filler waiters plus one same-agent waiter in the first batch so
+	// batch 2 triggers cx.Poll() and unwinds, forwarding the popped same-agent waiter.
 	fillerBuf := filler.NewSharedArrayBufferObject(nil, block)
 	fillerTA := filler.NewTypedArrayObject(nil, element.Int32, fillerBuf, 0, 1).ExtState().(*storage.TypedArray)
-	for range poll.Interval - 1 {
+	for range poll.Interval - 2 {
 		if _, ok := filler.Wait(fillerTA, 0, 0, math.Inf(1), true); !ok {
 			t.Fatal("filler waitAsync did not register a waiter")
 		}
 	}
+	waitAsync(notify)
 
-	// Register a synchronous waiter right at the interrupt index.
+	// Register a synchronous waiter and a backup async waiter in the second batch to receive
+	// the forwarded notification from the popped same-agent waiter on unwind.
 	syncResCh := make(chan string, 1)
 	go func() {
 		b := liveSync.NewSharedArrayBufferObject(nil, block)
@@ -97,19 +95,9 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 		syncResCh <- string(v.String())
 	}()
 	engine.WaitForSyncSuspend(liveSync)
-
-	// Queue remaining waiters in the popped batch (liveAsync, self, stopped) plus two
-	// replacements that stay in block to absorb the forwarded self and stopped notifications.
-	waitAsync(liveAsync)
-	waitAsync(notify)
-	waitAsync(stopped)
-	waitAsync(rep1)
-	waitAsync(rep2)
+	waitAsync(rep)
 
 	nb := notify.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
-	deliver := engine.BeginNotify(notify, nb, float64(poll.Interval+3))
-	stopped.Discard()
-
 	cause := errors.New("test notify interrupt")
 	notify.Interrupt(cause)
 	var gotErr error
@@ -119,10 +107,10 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 				gotErr = notify.RecoverInterrupt(r)
 			}
 		}()
-		deliver()
+		notify.NotifyWaiters(nb, 0, float64(poll.Interval+1))
 	}()
 	if !errors.Is(gotErr, cause) {
-		t.Errorf("notifyWaiters interrupt error = %v, want %v", gotErr, cause)
+		t.Errorf("NotifyWaiters interrupt error = %v, want %v", gotErr, cause)
 	}
 
 	select {
@@ -131,17 +119,10 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 			t.Errorf("liveSync Wait = %q, want %q", got, "ok")
 		}
 	case <-time.After(5 * time.Second):
-		t.Error("liveSync Wait was not woken after notifyWaiters interrupt")
+		t.Error("liveSync Wait was not woken after NotifyWaiters interrupt")
 	}
-
-	if ran, err := liveAsync.RunJobs(); !ran || err != nil {
-		t.Errorf("liveAsync: RunJobs = %v, %v, want true, nil", ran, err)
-	}
-	if ran, err := rep1.RunJobs(); !ran || err != nil {
-		t.Errorf("replacement for self waiter: RunJobs = %v, %v, want true, nil", ran, err)
-	}
-	if ran, err := rep2.RunJobs(); !ran || err != nil {
-		t.Errorf("replacement for stopped waiter: RunJobs = %v, %v, want true, nil", ran, err)
+	if ran, err := rep.RunJobs(); ran || err != nil {
+		t.Errorf("rep waiter: RunJobs = %v, %v, want false, nil", ran, err)
 	}
 }
 

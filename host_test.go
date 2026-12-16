@@ -2065,6 +2065,129 @@ func TestWaitAsyncNotificationOnClockCancellation(t *testing.T) {
 	}
 }
 
+func TestAtomicsNotifyOrdering(t *testing.T) {
+	t.Run("cross-agent before same-agent", func(t *testing.T) {
+		var vmA, vmB ekuma.VM
+		sab, err := runScript(t.Context(), &vmA, "setup", `
+			const sab = new SharedArrayBuffer(4);
+			const ia = new Int32Array(sab);
+			const log = [];
+			Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w1:" + v));
+			Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w2:" + v));
+			sab
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vmB.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vmB, `Atomics.notify(new Int32Array(sab), 0, 1)`); got != "1" {
+			t.Errorf("vmB notify = %s, want 1", got)
+		}
+		if got := run(t, &vmA, `Atomics.notify(ia, 0, 1)`); got != "1" {
+			t.Errorf("vmA notify = %s, want 1", got)
+		}
+		if got := run(t, &vmA, `log.join(",")`); got != "w1:ok,w2:ok" {
+			t.Errorf("resolution order = %q, want %q", got, "w1:ok,w2:ok")
+		}
+	})
+
+	t.Run("forwarded notification before same-agent notify", func(t *testing.T) {
+		var departing, mainVM ekuma.VM
+		sab, err := runScript(t.Context(), &departing, "setup", `
+			const sab = new SharedArrayBuffer(4);
+			const ia = new Int32Array(sab);
+			sab
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mainVM.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+		run(t, &mainVM, `const ia = new Int32Array(sab); const log = [];`)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		departing.SetClock(func() time.Time {
+			// departing's waiter is at the head of the list; register two waiters on mainVM,
+			// pop departing's waiter, and cancel departing so its unwind forwards to w1.
+			run(t, &mainVM, `
+				Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w1:" + v));
+				Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w2:" + v));
+				if (Atomics.notify(ia, 0, 1) !== 1) throw new Error("expected 1");
+			`)
+			cancel()
+			return time.Time{}
+		})
+		if _, err := runScript(ctx, &departing, "wait", `Atomics.waitAsync(ia, 0, 0, 100)`); !errors.Is(err, context.Canceled) {
+			t.Errorf("departing wait = %v, want context.Canceled", err)
+		}
+		if got := run(t, &mainVM, `Atomics.notify(ia, 0, 1)`); got != "1" {
+			t.Errorf("mainVM notify = %s, want 1", got)
+		}
+		if got := run(t, &mainVM, `log.join(",")`); got != "w1:ok,w2:ok" {
+			t.Errorf("resolution order = %q, want %q", got, "w1:ok,w2:ok")
+		}
+	})
+
+	t.Run("multi-batch notify does not wake re-entered waiter", func(t *testing.T) {
+		var syncVM, padVM, notifierVM ekuma.VM
+		syncVM.SetCanBlock(true)
+		sab, err := runScript(t.Context(), &syncVM, "setup", `
+			const sab = new SharedArrayBuffer(4);
+			const ia = new Int32Array(sab);
+			sab
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, vm := range []*ekuma.VM{&padVM, &notifierVM} {
+			if err := vm.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
+				t.Fatal(err)
+			}
+			run(t, vm, `const ia = new Int32Array(sab)`)
+		}
+
+		// Register syncVM as the very first waiter, wait until it is listed, then pad past poll.Interval.
+		waiting := make(chan struct{})
+		done := make(chan string, 1)
+		syncVM.SetClock(func() time.Time {
+			close(waiting)
+			return time.Now()
+		})
+		go func() {
+			res, err := runScript(t.Context(), &syncVM, "syncwait", `
+				const first = Atomics.wait(ia, 0, 0, 60000);
+				var second = "pending";
+				Atomics.waitAsync(ia, 0, 0).value.then(v => { second = v; });
+				first
+			`)
+			if err != nil {
+				done <- "err:" + err.Error()
+				return
+			}
+			done <- res.String()
+		}()
+		<-waiting
+
+		// Exceed poll.Interval (65536) so NotifyWaiters loops across multiple batches.
+		const padCount = 65536
+		run(t, &padVM, fmt.Sprintf(`for (let i = 0; i < %d; i++) Atomics.waitAsync(ia, 0, 0);`, padCount))
+
+		if got := run(t, &notifierVM, `Atomics.notify(ia, 0, Infinity)`); got != fmt.Sprintf("%d", padCount+1) {
+			t.Errorf("notify count = %s, want %d", got, padCount+1)
+		}
+		if got := <-done; got != "ok" {
+			t.Errorf("first sync wait = %q, want ok", got)
+		}
+		if got := run(t, &syncVM, `second`); got != "pending" {
+			t.Errorf("re-entered wait = %q, want pending", got)
+		}
+	})
+}
+
 func TestHostNameLengthLimit(t *testing.T) {
 	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
 		t.Skip("allocates a string beyond the maximum length")

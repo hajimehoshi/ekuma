@@ -430,22 +430,6 @@ func unlist(w *waiter) bool {
 	return true
 }
 
-// removeWaiters implements RemoveWaiters: it removes and returns the first count waiters of
-// byteIndex of blk. count must not be negative and may be +Inf.
-func removeWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) []*waiter {
-	blk.Lock()
-	defer blk.Unlock()
-	lists := waiterListsOf(blk)
-	if lists == nil {
-		return nil
-	}
-	ws := lists.RemoveFirst(byteIndex, count)
-	for _, w := range ws {
-		w.Data.claimed.Store(true)
-	}
-	return ws
-}
-
 // minClockPoll is the shortest wait before re-checking a host clock that lagged behind a timer.
 const minClockPoll = time.Millisecond
 
@@ -502,7 +486,45 @@ func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, dea
 // shared buffer b, which may belong to any agent: it notifies the first count waiters, and returns
 // how many it notified. count must not be negative and may be +Inf.
 func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int, count float64) int {
-	blk := b.SharedDataBlock()
+	if count <= 0 {
+		return 0
+	}
+	return cx.notifyWaiters(b.SharedDataBlock(), byteIndex, count)
+}
+
+func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) int {
+	var sameAgent []*waiter
+	var next int
+	// An interruption or panic must still forward every already-popped same-agent waiter.
+	// notifyWaitersLocked releases blk before returning or unwinding, so forwarding here cannot deadlock.
+	defer func() {
+		for _, rem := range sameAgent[next:] {
+			forwardNotification(nil, blk, rem)
+		}
+	}()
+	delivered := cx.notifyWaitersLocked(blk, byteIndex, count, &sameAgent)
+	if len(sameAgent) > 0 {
+		// Drain any cross-agent notifications already posted before this critical section so
+		// same-agent promise resolutions preserve waiter-list FIFO order.
+		cx.receiveNotifications()
+		for i, w := range sameAgent {
+			cx.PollAt(int64(i))
+			cx.resolveWaiter(w, "ok")
+			next = i + 1
+		}
+	}
+	return delivered
+}
+
+// notifyWaitersLocked removes and delivers up to count live waiters under a single SharedDataBlock
+// critical section, collecting same-agent async waiters in sameAgent for resolution after unlock.
+func (cx *ExecutionContext) notifyWaitersLocked(blk *storage.SharedDataBlock, byteIndex int, count float64, sameAgent *[]*waiter) int {
+	blk.Lock()
+	defer blk.Unlock()
+	lists := waiterListsOf(blk)
+	if lists == nil {
+		return 0
+	}
 	delivered := 0
 	remaining := count
 	first := true
@@ -513,13 +535,14 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 		}
 		first = false
 		batch := min(remaining, float64(batchSize))
-		ws := removeWaiters(blk, byteIndex, batch)
+		ws := lists.RemoveFirst(byteIndex, batch)
 		if len(ws) == 0 {
 			break
 		}
-		delivered += cx.notifyWaiters(blk, ws)
+		accepted := cx.deliverWaiterBatchLocked(blk, ws, sameAgent)
+		delivered += accepted
 		if !math.IsInf(remaining, 1) {
-			remaining -= float64(len(ws))
+			remaining -= float64(accepted)
 		}
 		if len(ws) < int(batch) {
 			break
@@ -528,49 +551,45 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 	return delivered
 }
 
-func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, ws []*waiter) int {
-	delivered := len(ws)
-	var next int
-	// An interruption or panic must still deliver or forward every already-popped waiter.
-	defer func() {
-		for _, rem := range ws[next:] {
-			switch {
-			case rem.Data.done != nil:
-				close(rem.Data.done)
-			case rem.Data.agent != cx.agent && rem.Data.agent.post(rem, blk):
-			default:
-				forwardNotification(nil, blk, rem)
-			}
-		}
-	}()
-	for i, w := range ws {
-		cx.PollAt(int64(i))
+// deliverWaiterBatchLocked claims and delivers a batch of at most poll.Interval-1 popped waiters
+// while holding blk's lock, returning how many waiters accepted the notification.
+func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *storage.SharedDataBlock, ws []*waiter, sameAgent *[]*waiter) int {
+	accepted := 0
+	for _, w := range ws {
+		w.Data.claimed.Store(true)
 		switch {
 		case w.Data.done != nil:
 			close(w.Data.done)
+			accepted++
 		case w.Data.agent == cx.agent:
-			cx.resolveWaiter(w, "ok")
-		case !w.Data.agent.post(w, blk):
-			if !forwardNotification(cx, blk, w) {
-				delivered--
-			}
+			*sameAgent = append(*sameAgent, w)
+			accepted++
+		case w.Data.agent.post(w, blk):
+			accepted++
 		}
-		next = i + 1
 	}
-	return delivered
+	return accepted
 }
 
-// forwardNotification reports whether another waiter accepted the notification.
+// forwardNotification delivers a single notification to the next live waiter at w's byte index
+// under blk's lock so mailbox delivery stays ordered with NotifyWaiters.
 func forwardNotification(poller poll.Poller, blk *storage.SharedDataBlock, w *waiter) bool {
+	blk.Lock()
+	defer blk.Unlock()
+	lists := waiterListsOf(blk)
+	if lists == nil {
+		return false
+	}
 	byteIndex := w.Data.byteIndex
 	var pacer poll.Pacer
 	for {
 		pacer.Step(poller)
-		ws := removeWaiters(blk, byteIndex, 1)
+		ws := lists.RemoveFirst(byteIndex, 1)
 		if len(ws) == 0 {
 			return false
 		}
 		w = ws[0]
+		w.Data.claimed.Store(true)
 		if w.Data.done != nil {
 			close(w.Data.done)
 			return true

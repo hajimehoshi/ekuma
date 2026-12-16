@@ -665,13 +665,6 @@ const (
 	PaceUndeclared  = paceUndeclared
 )
 
-// BeginNotify removes waiters and returns the delivery step of NotifyWaiters.
-func BeginNotify(cx *ExecutionContext, b *storage.ArrayBuffer, count float64) func() int {
-	blk := b.SharedDataBlock()
-	ws := removeWaiters(blk, 0, count)
-	return func() int { return cx.notifyWaiters(blk, ws) }
-}
-
 // WaitForSyncSuspend waits until cx has entered suspend on a synchronous wait.
 func WaitForSyncSuspend(cx *ExecutionContext) {
 	for cx.mailbox.wake.Load() == nil {
