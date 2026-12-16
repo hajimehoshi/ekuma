@@ -892,6 +892,8 @@ func (t *rejectionTracker) remove(poller poll.Poller, p *storage.Object) {
 		t.live--
 		if t.live == 0 {
 			t.reset()
+		} else if len(t.promises) >= maxIdleRejections && t.live*2 <= len(t.promises) {
+			t.compact(poller)
 		}
 		return
 	}
@@ -905,7 +907,7 @@ func (t *rejectionTracker) remove(poller poll.Poller, p *storage.Object) {
 		t.live--
 		if t.live == 0 {
 			t.reset()
-		} else if len(t.promises) > smallRejections && t.live*4 <= len(t.promises) {
+		} else if (len(t.promises) > smallRejections && t.live*4 <= len(t.promises)) || (len(t.promises) >= maxIdleRejections && t.live*2 <= len(t.promises)) {
 			t.compact(poller)
 		}
 		return
@@ -993,13 +995,13 @@ func (t *rejectionTracker) takeForReport(poller poll.Poller) []*storage.Object {
 		t.reset()
 		return nil
 	}
+	t.index = nil
 	if t.live < len(t.promises) {
 		t.compact(poller)
 	}
 	promises := t.promises
 	t.promises = nil
 	t.live = 0
-	t.index = nil
 	return promises
 }
 
@@ -1269,7 +1271,8 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	// Promises rejected by the reports are added to a new list, and reported next.
 	gen := t.generation
 	promises := t.takeForReport(cx)
-	for _, p := range promises {
+	for i, p := range promises {
+		cx.PollAt(int64(i))
 		// An earlier report can handle p.
 		d := promiseOf(p)
 		if d.isHandled {

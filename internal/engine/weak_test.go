@@ -484,3 +484,129 @@ func TestAtomicsWaitAsyncOrphanPrunedInLoops(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalizationRegistryMicrotaskCheckpoint(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	evalHelperTestScript(t, cx, "fr-microtask.js", `
+		var log = [];
+		var fr = new FinalizationRegistry(function(held) {
+			log.push("cleanup:" + held);
+			Promise.resolve().then(function() {
+				log.push("micro:" + held);
+			});
+		});
+		(function() {
+			fr.register({}, "a");
+			fr.register({}, "b");
+		})();
+	`)
+	for range 20 {
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+		v := evalHelperTestScript(t, cx, "check.js", `log.length`)
+		if v.Number() >= 4 {
+			break
+		}
+	}
+	got := string(cx.ToString(evalHelperTestScript(t, cx, "join.js", `log.join(",")`)))
+	if got != "cleanup:a,micro:a,cleanup:b,micro:b" && got != "cleanup:b,micro:b,cleanup:a,micro:a" {
+		t.Errorf("log = %q, want microtask to drain between cleanup callbacks", got)
+	}
+}
+
+func TestLoadImportedModuleReentrantMismatch(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	m1 := cx.CreateDefaultExportSyntheticModule(storage.Number(1), nil)
+	m2 := cx.CreateDefaultExportSyntheticModule(storage.Number(2), nil)
+
+	var mainMod *engine.Module
+	var err error
+	mainMod, err = cx.ParseModule(nil, "main.mjs", `import { default as x } from "dep";`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	cx.SetHostLoadImportedModule(func(cx *engine.ExecutionContext, referrer *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		calls++
+		if calls == 1 {
+			// Reentrantly link mainMod so ref.loaded["dep"] is populated with m1 before
+			// the outer call returns m2.
+			if err := mainMod.Link(); err != nil {
+				return nil, err
+			}
+			return m2, nil
+		}
+		return m1, nil
+	})
+	err = mainMod.Link()
+	if err == nil {
+		t.Fatal("Link succeeded when reentrant loader returned a different module, want TypeError")
+	}
+}
+
+func TestDeferredNamespaceEvaluatedReadZeroAlloc(t *testing.T) {
+	if engine.ValidateExec {
+		t.Skip("validation checks allocate")
+	}
+	for _, tc := range []struct {
+		name      string
+		synthetic bool
+	}{
+		{
+			name:      "SourceText",
+			synthetic: false,
+		},
+		{
+			name:      "Synthetic",
+			synthetic: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+
+			var dep *engine.Module
+			var err error
+			if tc.synthetic {
+				dep = cx.CreateDefaultExportSyntheticModule(storage.Number(42), nil)
+			} else {
+				dep, err = cx.ParseModule(nil, "dep.mjs", `export default 42;`, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, _ engine.ModuleRequest) (*engine.Module, error) {
+				return dep, nil
+			})
+			mainMod, err := cx.ParseModule(nil, "main.mjs", `
+				import defer * as ns from "dep";
+				globalThis.read = () => ns.default;
+			`, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mainMod.Evaluate(); err != nil {
+				t.Fatal(err)
+			}
+			readFn := cx.Get(cx.Global(), storage.NamedKey(cx.Intern("read"))).Object()
+			// First call evaluates the deferred module.
+			if got := cx.Call(readFn, storage.Undefined); got.Number() != 42 {
+				t.Fatalf("first read = %v, want 42", got)
+			}
+			if allocs := testing.AllocsPerRun(50, func() {
+				if got := cx.Call(readFn, storage.Undefined); got.Number() != 42 {
+					t.Fatalf("read = %v, want 42", got)
+				}
+			}); allocs != 0 {
+				t.Errorf("evaluated deferred namespace read allocated %v times, want 0", allocs)
+			}
+		})
+	}
+}

@@ -381,7 +381,7 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Valu
 		return false
 	}
 	for i, id := range slices.Backward(ids) {
-		if poller != nil && i%(1<<12) == 0 {
+		if poller != nil && i > 0 && i%(1<<12) == 0 {
 			poller.Poll()
 		}
 		r.cleanups.m[id].Stop()
@@ -541,5 +541,8 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		cx.ResumeInterruption()
 		cx.ClearKeptObjects()
 		cx.clearStale()
+		if !cx.jobs.isEmpty() || !cx.mailbox.isEmpty() {
+			return true
+		}
 	}
 }

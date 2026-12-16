@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -36,7 +37,8 @@ type moduleEvaluations struct {
 	joinedAsync map[*Module]*Module
 
 	// asyncDeps caches acyclic asyncTransitiveDependencies results during a downward
-	// evaluation walk and is cleared before any module executes or finishes.
+	// evaluation walk and is invalidated when a cached module enters evaluation or an
+	// async module settles.
 	asyncDeps *asyncDepsCache
 
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
@@ -394,7 +396,8 @@ func (e *moduleEvaluations) joinActiveCycle(cx *ExecutionContext, m, root *Modul
 	}
 	target := root.ensureSCC()
 	var pacer poll.Pacer
-	for _, s := range members {
+	for i, s := range members {
+		cx.PollAt(int64(i))
 		pacer.Steps(cx, modulePollStep)
 		// A back edge to m can precede the assignment of its async order.
 		// Every subsequent importer enters the component through m.
@@ -556,8 +559,6 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			continue
 		}
 		frames = frames[:len(frames)-1]
-		// Clear the memoized async-dependency cache before any module executes or changes status.
-		cx.moduleEvaluations.asyncDeps = nil
 		if m.pendingAsyncDeps > 0 || m.node.Code().HasTLA {
 			m.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
 			if m.pendingAsyncDeps == 0 {
@@ -933,7 +934,10 @@ func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 
 // evaluateModuleSync implements EvaluateModuleSync.
 func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
-	if m.isCyclic() && !m.isSCCEvaluated() && !m.readyForSyncExecution(cx) {
+	if !m.isCyclic() {
+		return
+	}
+	if !m.isSCCEvaluated() && !m.readyForSyncExecution(cx) {
 		cx.ThrowTypeError("the deferred module cannot be evaluated synchronously")
 	}
 	p := cx.evaluateModule(m).RawObject()
@@ -967,6 +971,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	if m.status == moduleEvaluated {
 		return
 	}
+	cx.moduleEvaluations.asyncDeps = nil
 	m.asyncOrder = asyncOrderDone
 	m.markEvaluated()
 	m.evalEnv = jobEnvelope{}
@@ -1032,7 +1037,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		slices.SortFunc(execList, func(a, b *Module) int {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			return a.asyncOrder - b.asyncOrder
+			return cmp.Compare(a.asyncOrder, b.asyncOrder)
 		})
 		for _, p := range execList {
 			cx.PollStep()
@@ -1080,6 +1085,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
 func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Value) {
+	cx.moduleEvaluations.asyncDeps = nil
 	type frame struct {
 		m *Module
 		i int
@@ -1129,6 +1135,7 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 	// Evaluation can enqueue jobs that must precede even the first reaction.
 	promises := make([]*storage.Object, len(modules))
 	for i, m := range modules {
+		cx.PollAt(int64(i))
 		promises[i] = cx.evaluateModule(m).RawObject()
 	}
 	remaining := len(promises)

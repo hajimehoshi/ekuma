@@ -458,6 +458,12 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	if (r.isShadow || m.ref.realm.isShadow) && m.ref.realm != r {
 		return nil, r.context.NewError(ErrorKindType, "cannot import module from another realm across a ShadowRealm boundary"), false
 	}
+	if prev := ref.loaded[k]; prev != nil {
+		if prev != m {
+			return nil, r.context.NewError(ErrorKindType, "module loader returned a different module for '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
+		}
+		return prev, storage.Undefined, true
+	}
 	if ref.loaded == nil {
 		ref.loaded = map[string]*Module{}
 		if ref.module == nil && ref != ref.realm.referrer {

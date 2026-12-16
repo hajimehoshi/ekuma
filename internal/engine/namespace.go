@@ -27,6 +27,10 @@ type moduleNamespace struct {
 
 	// deferred is the [[Deferred]]: the module is evaluated when the exports are first used.
 	deferred bool
+
+	// evaluated caches that a deferred namespace's module has finished synchronous evaluation
+	// without error, so subsequent export accesses skip evaluateModuleSync.
+	evaluated bool
 }
 
 // getNamespace implements GetModuleNamespace for the evaluation phase.
@@ -99,19 +103,16 @@ func (ag *agent) isNamespaceExportKey(o *storage.Object, k storage.PropKey) bool
 // module namespace object o, evaluating the module of a deferred one.
 func (cx *ExecutionContext) namespaceExports(o *storage.Object) *moduleNamespace {
 	ns := namespaceOf(o)
-	if ns.deferred {
+	if ns.deferred && !ns.evaluated {
 		cx.evaluateModuleSync(ns.module)
+		if !ns.module.isCyclic() || ns.module.isSCCEvaluated() {
+			ns.evaluated = true
+		}
 	}
 	return ns
 }
 
-// namespaceGet implements [[Get]] of the module namespace object o for an export key.
-func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) storage.Value {
-	ns := cx.namespaceExports(o)
-	i, ok := ns.index[k]
-	if !ok {
-		return storage.Undefined
-	}
+func (cx *ExecutionContext) namespaceBindingValue(ns *moduleNamespace, k storage.PropKey, i int) storage.Value {
 	r := ns.targets[i]
 	switch r.Binding {
 	case modulegraph.BindingNamespace:
@@ -131,6 +132,16 @@ func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) s
 	return v
 }
 
+// namespaceGet implements [[Get]] of the module namespace object o for an export key.
+func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) storage.Value {
+	ns := cx.namespaceExports(o)
+	i, ok := ns.index[k]
+	if !ok {
+		return storage.Undefined
+	}
+	return cx.namespaceBindingValue(ns, k, i)
+}
+
 // namespaceHas implements [[HasProperty]] of the module namespace object o for an export key.
 func (cx *ExecutionContext) namespaceHas(o *storage.Object, k storage.PropKey) bool {
 	_, ok := cx.namespaceExports(o).index[k]
@@ -140,10 +151,12 @@ func (cx *ExecutionContext) namespaceHas(o *storage.Object, k storage.PropKey) b
 // namespaceGetOwnProperty implements [[GetOwnProperty]] of the module namespace object o
 // for an export key.
 func (cx *ExecutionContext) namespaceGetOwnProperty(o *storage.Object, k storage.PropKey) (storage.PropDesc, bool) {
-	if !cx.namespaceHas(o, k) {
+	ns := cx.namespaceExports(o)
+	i, ok := ns.index[k]
+	if !ok {
 		return storage.PropDesc{}, false
 	}
-	return storage.DataDesc(cx.namespaceGet(o, k), storage.FlagEnumerable|storage.FlagWritable), true
+	return storage.DataDesc(cx.namespaceBindingValue(ns, k, i), storage.FlagEnumerable|storage.FlagWritable), true
 }
 
 // namespaceDefineOwnProperty implements [[DefineOwnProperty]] of the module namespace object o
