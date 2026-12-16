@@ -275,7 +275,7 @@ func Field(record, key string) (string, FieldStatus) {
 	if v == absent {
 		return "", FieldBlocked
 	}
-	return v, FieldPresent
+	return strings.Clone(v), FieldPresent
 }
 
 // RecordFields returns the keys and structured values of the fields of record, separating
@@ -291,9 +291,9 @@ func RecordFields(record string) iter.Seq2[string, fieldValue] {
 			if v == absent {
 				fv.Blocked = true
 			} else {
-				fv.Value = v
+				fv.Value = strings.Clone(v)
 			}
-			if !yield(k, fv) {
+			if !yield(strings.Clone(k), fv) {
 				return
 			}
 		}
@@ -306,7 +306,7 @@ func fields(record string) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
 		for f := range strings.SplitSeq(record, "\x1e") {
 			k, v, ok := strings.Cut(f, "\x1f")
-			if ok && !yield(k, v) {
+			if ok && !yield(strings.Clone(k), strings.Clone(v)) {
 				return
 			}
 		}

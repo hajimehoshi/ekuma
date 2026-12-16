@@ -81,3 +81,64 @@ func TestBlockCacheGCReclaim(t *testing.T) {
 		t.Errorf("block for %q not re-cached after re-inflation", key)
 	}
 }
+
+func TestFieldDoesNotPinInflatedBlocks(t *testing.T) {
+	tables := []cldr.Map{
+		cldr.TimeZoneNames,
+		cldr.LocaleDisplayNames,
+		cldr.TerritoryNames,
+		cldr.GregorianData,
+	}
+
+	var retained []string
+	var retainedBytes int
+	runPass := func() uint64 {
+		for _, m := range tables {
+			for i := range m.Len() {
+				rec := m.Value(i)
+				var firstKey string
+				for k, fv := range cldr.RecordFields(rec) {
+					if !fv.Blocked && fv.Value != "" {
+						firstKey = k
+						retained = append(retained, k, fv.Value)
+						retainedBytes += len(k) + len(fv.Value)
+						break
+					}
+				}
+				if firstKey != "" {
+					if v, st := cldr.Field(rec, firstKey); st == cldr.FieldPresent && v != "" {
+						retained = append(retained, v)
+						retainedBytes += len(v)
+					}
+				}
+			}
+		}
+		cldr.ClearBlockMRU()
+		runtime.GC()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return ms.Alloc
+	}
+
+	// Warm up on pass 0, then verify subsequent passes do not pin re-inflated blocks.
+	baseAlloc := runPass()
+	baseBytes := retainedBytes
+
+	var finalAlloc uint64
+	for range 4 {
+		finalAlloc = runPass()
+	}
+
+	// Keep retained live until after the final MemStats read.
+	runtime.KeepAlive(retained)
+
+	// Without cloning, each pass pins ~10+ MiB of re-inflated CLDR blocks across >64 blocks.
+	// With cloning, heap growth is bounded by the cloned short strings plus small slice overhead.
+	const maxOverhead = 4 << 20
+	addedBytes := uint64(retainedBytes - baseBytes)
+	if finalAlloc > baseAlloc && finalAlloc-baseAlloc > addedBytes+maxOverhead {
+		t.Errorf("heap Alloc grew from %d to %d (+%d bytes) while retaining only +%d bytes of short fields",
+			baseAlloc, finalAlloc, finalAlloc-baseAlloc, addedBytes)
+	}
+}
