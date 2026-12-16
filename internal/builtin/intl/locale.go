@@ -26,6 +26,9 @@ type localeData struct {
 func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
 	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
+	if parsed, ok := locale.Parse(cx, str); ok {
+		t = parsed
+	}
 	return &localeData{
 		tag: t,
 		str: str,
@@ -191,7 +194,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if l, ok := storage.IntlData(tagV).(*localeData); ok {
 		tag = l.String()
 	} else {
-		tag = wtf8.ToValidUTF8(cx, cx.ToString(tagV))
+		tag = wtf8.ToClonedValidUTF8(cx, cx.ToString(tagV))
 	}
 	options := optionsObject(cx, arg(args, 1))
 	t, ok := locale.Parse(cx, tag)

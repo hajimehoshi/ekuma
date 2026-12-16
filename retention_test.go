@@ -334,3 +334,88 @@ export function getAnswer() { return answer; }
 		runtime.KeepAlive(keepFn)
 	})
 }
+
+func TestIntlLocaleNoRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("ForeignRealmTag", func(t *testing.T) {
+		var vm ekuma.VM
+		r1 := vm.NewRealm()
+		var wp weak.Pointer[ekuma.Realm]
+		var loc ekuma.Value
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			tag, err := runScriptInRealm(ctx, r2, "tag.js", `("0en-us-u-ca-gregory").slice(1)`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r1.Global().Set(ctx, "foreignTag", tag); err != nil {
+				t.Fatal(err)
+			}
+			loc, err = runScriptInRealm(ctx, r1, "loc.js", `
+				const l = new Intl.Locale(foreignTag);
+				foreignTag = null;
+				l;
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wp, "Intl.Locale foreign realm tag")
+		got, err := loc.Call(ctx, "toString")
+		if err != nil || got.String() != "en-US-u-ca-gregory" {
+			t.Errorf("loc.toString() = (%q, %v), want (%q, nil)", got.String(), err, "en-US-u-ca-gregory")
+		}
+		runtime.KeepAlive(r1)
+		runtime.KeepAlive(loc)
+	})
+
+	t.Run("OversizedBackingBuffer", func(t *testing.T) {
+		var vm ekuma.VM
+		var wpSlice, wpOverridden weak.Pointer[byte]
+		var locSlice, locOverridden ekuma.Value
+		func() {
+			huge := "en-us-u-ca-gregory" + strings.Repeat("x", 2<<20)
+			wpSlice = weak.Make(unsafe.StringData(huge))
+			if err := vm.Global().Set(ctx, "slicedTag", vm.ValueOf(huge[:18])); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			locSlice, err = runScript(ctx, &vm, "slice.js", `(() => {
+				const l = new Intl.Locale(slicedTag);
+				slicedTag = null;
+				return l;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Huge extension value overridden via options: canonical tag is tiny.
+			hugeExt := "en-us-u-ca-" + strings.Repeat("aaaaaaaa-", 16<<10) + "aaaaaaaa"
+			wpOverridden = weak.Make(unsafe.StringData(hugeExt))
+			if err := vm.Global().Set(ctx, "hugeExtTag", vm.ValueOf(hugeExt)); err != nil {
+				t.Fatal(err)
+			}
+			locOverridden, err = runScript(ctx, &vm, "override.js", `(() => {
+				const l = new Intl.Locale(hugeExtTag, { calendar: "gregory" });
+				hugeExtTag = null;
+				return l;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wpSlice, "Intl.Locale sliced Go string buffer")
+		waitWeakCollected(t, wpOverridden, "Intl.Locale overridden extension buffer")
+		if got, err := locSlice.Call(ctx, "toString"); err != nil || got.String() != "en-US-u-ca-gregory" {
+			t.Errorf("locSlice.toString() = (%q, %v), want (%q, nil)", got.String(), err, "en-US-u-ca-gregory")
+		}
+		if got, err := locOverridden.Call(ctx, "toString"); err != nil || got.String() != "en-US-u-ca-gregory" {
+			t.Errorf("locOverridden.toString() = (%q, %v), want (%q, nil)", got.String(), err, "en-US-u-ca-gregory")
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(locSlice)
+		runtime.KeepAlive(locOverridden)
+	})
+}
