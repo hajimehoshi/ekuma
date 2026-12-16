@@ -731,6 +731,13 @@ func (vm *VM) checkInterrupt() {
 	}
 }
 
+// pollInterrupt yields on single-threaded targets and stops execution if an interruption is
+// pending or any active context is done.
+func (vm *VM) pollInterrupt() {
+	vm.e.Poll()
+	vm.checkInterrupt()
+}
+
 // ErrRunning is returned by [VM.AwaitJobs] when the VM is running JavaScript.
 var ErrRunning = errors.New("ekuma: AwaitJobs called while JavaScript runs")
 

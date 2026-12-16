@@ -941,7 +941,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 		}
 	}
 	if err != nil {
-		visitErrorTree(err, vm.checkInterrupt, func(cur error) {
+		visitErrorTree(err, vm.pollInterrupt, func(cur error) {
 			if se := scriptErrorOf(cur); se != nil {
 				if firstScript == nil {
 					firstScript = se
@@ -951,7 +951,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 			}
 		})
 	}
-	singleOperand(res).visitValues(true, vm.checkInterrupt, func(v Value) bool {
+	singleOperand(res).visitValues(true, vm.pollInterrupt, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		recordForeign(v)
 		return true
@@ -981,7 +981,7 @@ func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
 	var firstForeign Value
 	var hasForeign bool
 	if err != nil {
-		visitErrorTree(err, vm.checkInterrupt, func(cur error) {
+		visitErrorTree(err, vm.pollInterrupt, func(cur error) {
 			if se := scriptErrorOf(cur); se != nil {
 				if firstScript == nil {
 					firstScript = se
@@ -1045,7 +1045,7 @@ func (vm *VM) recoverImportMeta(props *map[string]any) {
 }
 
 func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]storage.PropKey, []storage.Value) {
-	vm.acceptDirect(singleOperand(props), vm.checkInterrupt)
+	vm.acceptDirect(singleOperand(props), vm.pollInterrupt)
 	var state valueOfState
 	return vm.mapProperties(cx, props, &state)
 }
