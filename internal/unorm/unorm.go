@@ -137,6 +137,23 @@ func QuickCheck(poller poll.Poller, form Form, s string) bool {
 	return true
 }
 
+// QuickCheckRunes reports whether the Unicode quick check confirms that rs is in form.
+func QuickCheckRunes(poller poll.Poller, form Form, rs []rune) bool {
+	var last uint8
+	for i, r := range rs {
+		if poller != nil && i > 0 && i%pollRunes == 0 {
+			poller.Poll()
+		}
+		p := lookup(r)
+		ccc := uint8(p)
+		if !p.quickYes(form) || ccc != 0 && ccc < last {
+			return false
+		}
+		last = ccc
+	}
+	return true
+}
+
 // normChar is a character of a decomposed string in its low 21 bits and its canonical combining
 // class in the bits above.
 type normChar uint32
@@ -167,13 +184,18 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 	if maxBytes == 0 {
 		return "", false
 	}
-	initCap := min(len(s), chunk)
-	chars := make([]normChar, 0, initCap)
+	const maxDecompLen = 18
+	var stackChars [64]normChar
+	var chars []normChar
+	if len(s)+maxDecompLen <= len(stackChars) {
+		chars = stackChars[:0]
+	} else {
+		chars = make([]normChar, 0, min(len(s)+maxDecompLen, chunk))
+	}
 	var n int
 	var minFinalBytes int64
 	var nonStarters int
 	composes := form == NFC || form == NFKC
-	const maxDecompLen = 18
 	for _, r := range s {
 		if n++; poller != nil && n%pollRunes == 0 {
 			poller.Poll()
@@ -228,7 +250,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 }
 
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
-	newCap := max(cap(chars)+cap(chars)/2, need, chunk)
+	newCap := max(cap(chars)+cap(chars)/2, need, 64)
 	grown := make([]normChar, len(chars), newCap)
 	for i := 0; i < len(chars); i += pollRunes {
 		if poller != nil && i > 0 {

@@ -218,6 +218,24 @@ func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
 	}
 }
 
+func TestQuickCheckRunes(t *testing.T) {
+	rs := make([]rune, 20000)
+	for i := range rs {
+		rs[i] = 'あ'
+	}
+	var polls int
+	if !unorm.QuickCheckRunes(poll.Func(func() { polls++ }), unorm.NFKC, rs) {
+		t.Error("QuickCheckRunes returned false for already-NFKC runes")
+	}
+	if polls == 0 {
+		t.Error("QuickCheckRunes did not poll on long rune slice")
+	}
+	rs[len(rs)-1] = '\u3300' // compatibility character, not NFKC
+	if unorm.QuickCheckRunes(nil, unorm.NFKC, rs) {
+		t.Error("QuickCheckRunes returned true for non-NFKC rune")
+	}
+}
+
 func BenchmarkStringExpanding(b *testing.B) {
 	// 100,000 copies of "é" (200,000 UTF-8 bytes) expands to 300,000 bytes in NFD across ~4 chunks.
 	s := strings.Repeat("é", 100_000)

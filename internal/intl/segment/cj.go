@@ -11,7 +11,7 @@ import (
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
 func normalizeCJ(poller poll.Poller, rs []rune, p *poll.Pacer) ([]rune, []int32) {
-	if unorm.QuickCheck(poller, unorm.NFKC, string(rs)) {
+	if unorm.QuickCheckRunes(poller, unorm.NFKC, rs) {
 		return rs, nil
 	}
 	var normalized []rune
