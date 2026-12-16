@@ -5,6 +5,7 @@ package builtin_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -38,10 +39,10 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build one packed dense array of length (1 << 24) + 1 (~64 MiB int32) and one of
-	// length 1 << 24 (~64 MiB int32) and reuse them across all subcases.
-	evalTestScript(t, cx, "setup.js", `
-		const LIMIT = 1 << 24;
+	// Build one packed dense array of length MaxCallArgs+1 and one of length MaxCallArgs
+	// and reuse them across all subcases.
+	evalTestScript(t, cx, "setup.js", fmt.Sprintf(`
+		const LIMIT = %d;
 		const big = new Array(LIMIT + 1).fill(0);
 		const atLimit = new Array(LIMIT).fill(0);
 		let called = 0;
@@ -68,7 +69,7 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 				throw new Error(name + ": expected RangeError, got " + caught);
 			}
 		}
-	`)
+	`, engine.MaxCallArgs))
 
 	evalTestScript(t, cx, "cases.js", `
 		assertTooMany("Function.prototype.apply", () => target.apply(null, big));
@@ -169,8 +170,8 @@ func TestRegExpReplaceMaxCallArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	evalTestScript(t, cx, "regexp_replace_max_args.js", `
-		const LIMIT = 1 << 24;
+	evalTestScript(t, cx, "regexp_replace_max_args.js", fmt.Sprintf(`
+		const LIMIT = %d;
 		let called = 0;
 		function replacer() {
 			called++;
@@ -255,7 +256,7 @@ func TestRegExpReplaceMaxCallArgs(t *testing.T) {
 		if (called !== 0) {
 			throw new Error("replacer was called " + called + " times");
 		}
-	`)
+	`, engine.MaxCallArgs))
 }
 
 func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
