@@ -193,7 +193,7 @@ notified or time out. With no pending jobs or waiters, it returns immediately.
 Use a context with a deadline to cancel script execution and the promise jobs it runs.
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
 setters, or proxies, and module operations such as `Module.LoadRequestedModules`, `Module.Link`,
-`Module.Namespace`, and `VM.ParseJSONModule` can also run pending jobs. Give these operations a
+and `Module.Namespace` can also run pending jobs. Give these operations and `VM.ParseJSONModule` a
 deadline too when working with values from unreliable scripts. Host callbacks (`Func`,
 `VM.SetUnhandledRejection`, `VM.SetModuleLoader`, and `VM.SetImportMeta`) receive the active
 context, and reentrant calls made inside them also inherit the outer call's context.

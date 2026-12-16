@@ -24,8 +24,8 @@
 // Pending jobs run before the outermost call returns, even if JavaScript throws.
 // Jobs and unhandled rejection reports use the context of the call that runs them.
 // Use [VM.WithContinuationData] to carry host state across asynchronous calls.
-// Parsing scripts and source text modules runs no jobs. Parsing JSON modules
-// runs jobs. [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
+// Parsing scripts and modules runs no jobs. [VM.AwaitJobs] waits for asynchronous
+// notifications and runs their jobs.
 //
 // The ekumavalidate build tag enables internal checks on the bytecode the compiler emits
 // and on its execution by the VM.

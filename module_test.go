@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1968,7 +1969,7 @@ func TestModuleOperationCanceledBeforeStart(t *testing.T) {
 }
 
 // TestModuleOperationCancelPendingJobs checks that a context stops queued jobs drained at the
-// outermost boundary of LoadRequestedModules, Link, Namespace, and ParseJSONModule.
+// outermost boundary of LoadRequestedModules, Link, and Namespace.
 func TestModuleOperationCancelPendingJobs(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1990,20 +1991,6 @@ func TestModuleOperationCancelPendingJobs(t *testing.T) {
 			name: "Namespace",
 			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
 				_, err := m.Namespace(ctx)
-				return err
-			},
-		},
-		{
-			name: "VM.ParseJSONModule",
-			call: func(t *testing.T, ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, _ *ekuma.Module) error {
-				_, err := vm.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
-				return err
-			},
-		},
-		{
-			name: "Realm.ParseJSONModule",
-			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, _ *ekuma.Module) error {
-				_, err := r.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
 				return err
 			},
 		},
@@ -2285,6 +2272,255 @@ func TestParseJSONModuleSemantics(t *testing.T) {
 	if err != nil || !ok {
 		t.Errorf("error instanceof other.SyntaxError = %v, %v, want true, nil", ok, err)
 	}
+}
+
+func TestParseJSONModuleDoesNotDrainJobs(t *testing.T) {
+	t.Run("top-level", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			useRealm   bool
+			drainAwait bool
+		}{
+			{name: "VM/ScriptEvaluate", useRealm: false, drainAwait: false},
+			{name: "Realm/AwaitJobs", useRealm: true, drainAwait: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				var vm ekuma.VM
+				now := time.Unix(0, 0)
+				vm.SetClock(func() time.Time { return now })
+				r := vm.NewRealm()
+
+				var waitAsyncRan, promiseRan, cleanupRan bool
+				var unhandledCount int
+				vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+					unhandledCount++
+				})
+				for name, flag := range map[string]*bool{
+					"onWaitAsync": &waitAsyncRan,
+					"onPromise":   &promiseRan,
+					"onCleanup":   &cleanupRan,
+				} {
+					b := flag
+					if err := vm.Global().Set(ctx, name, vm.FuncOf(name, func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						*b = true
+						return nil, nil
+					})); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if _, err := runScript(ctx, &vm, "setup", `
+					const ia = new Int32Array(new SharedArrayBuffer(4));
+					Atomics.waitAsync(ia, 0, 0, 10).value.then(() => {
+						onWaitAsync();
+						Promise.resolve().then(() => onPromise());
+						Promise.reject("unhandled");
+					});
+					globalThis.fr = new FinalizationRegistry(() => onCleanup());
+					(() => {
+						fr.register({}, "held");
+					})();
+				`); err != nil {
+					t.Fatal(err)
+				}
+
+				// Advance the clock past the waitAsync deadline and trigger GC for FinalizationRegistry.
+				now = now.Add(time.Second)
+				runtime.GC()
+				time.Sleep(10 * time.Millisecond)
+				runtime.GC()
+
+				parse := vm.ParseJSONModule
+				if tc.useRealm {
+					parse = r.ParseJSONModule
+				}
+				if _, err := parse(ctx, "ok.json", `{"a": 1}`); err != nil {
+					t.Fatalf("ParseJSONModule(valid): %v", err)
+				}
+				var ex *ekuma.ScriptError
+				if _, err := parse(ctx, "bad.json", `{`); !errors.As(err, &ex) {
+					t.Fatalf("ParseJSONModule(invalid) = %v, want *ScriptError", err)
+				}
+				if waitAsyncRan || promiseRan || cleanupRan || unhandledCount != 0 {
+					t.Fatalf("ParseJSONModule drained jobs: waitAsync=%t promise=%t cleanup=%t unhandled=%d",
+						waitAsyncRan, promiseRan, cleanupRan, unhandledCount)
+				}
+
+				if tc.drainAwait {
+					ran, err := vm.AwaitJobs(ctx)
+					if err != nil {
+						t.Fatalf("AwaitJobs: %v", err)
+					}
+					if !ran {
+						t.Error("AwaitJobs reported no jobs ran")
+					}
+				} else {
+					if _, err := runScript(ctx, &vm, "drain", `0`); err != nil {
+						t.Fatalf("runScript(drain): %v", err)
+					}
+				}
+				if !waitAsyncRan || !promiseRan || unhandledCount != 1 {
+					t.Errorf("queued jobs after drain: waitAsync=%t promise=%t unhandled=%d, want true, true, 1",
+						waitAsyncRan, promiseRan, unhandledCount)
+				}
+
+				// Ensure the FinalizationRegistry cleanup also runs once finalized and drained.
+				deadline := time.Now().Add(5 * time.Second)
+				for !cleanupRan {
+					if time.Now().After(deadline) {
+						t.Fatal("FinalizationRegistry cleanup never ran")
+					}
+					runtime.GC()
+					if _, err := vm.AwaitJobs(ctx); err != nil {
+						t.Fatalf("AwaitJobs(cleanup): %v", err)
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+	})
+
+	t.Run("reentrant inside Func", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		r := vm.NewRealm()
+		var microtaskRan bool
+		var unhandledCount int
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+			unhandledCount++
+		})
+		if err := vm.Global().Set(ctx, "onMicrotask", vm.FuncOf("onMicrotask", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			microtaskRan = true
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "parseJSONInCallback", vm.FuncOf("parseJSONInCallback", func(cbCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if _, err := vm.ParseJSONModule(cbCtx, "valid.json", `{"x": 1}`); err != nil {
+				t.Errorf("VM.ParseJSONModule(valid): %v", err)
+			}
+			var ex *ekuma.ScriptError
+			if _, err := vm.ParseJSONModule(cbCtx, "bad.json", `{`); !errors.As(err, &ex) {
+				t.Errorf("VM.ParseJSONModule(invalid) = %v, want *ScriptError", err)
+			}
+			if _, err := r.ParseJSONModule(cbCtx, "rvalid.json", `{"y": 2}`); err != nil {
+				t.Errorf("Realm.ParseJSONModule(valid): %v", err)
+			}
+			if _, err := r.ParseJSONModule(cbCtx, "rbad.json", `{`); !errors.As(err, &ex) {
+				t.Errorf("Realm.ParseJSONModule(invalid) = %v, want *ScriptError", err)
+			}
+			if microtaskRan || unhandledCount != 0 {
+				t.Errorf("ParseJSONModule inside Func drained jobs: microtask=%t unhandled=%d", microtaskRan, unhandledCount)
+			}
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := runScript(ctx, &vm, "reentrant", `
+			const log = [];
+			Promise.resolve().then(() => { onMicrotask(); log.push("microtask"); });
+			Promise.reject("unhandled-in-turn");
+			parseJSONInCallback();
+			log.push("after");
+			log;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := res.Call(ctx, "join", ",")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "after,microtask" {
+			t.Errorf("log = %q, want %q", got.String(), "after,microtask")
+		}
+		if !microtaskRan || unhandledCount != 1 {
+			t.Errorf("after Evaluate: microtask=%t unhandled=%d, want true, 1", microtaskRan, unhandledCount)
+		}
+	})
+
+	t.Run("reentrant inside SetModuleLoader", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var microtaskRan bool
+		var unhandledCount int
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+			unhandledCount++
+		})
+		if err := vm.Global().Set(ctx, "onMicrotask", vm.FuncOf("onMicrotask", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			microtaskRan = true
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		vm.SetModuleLoader(func(cbCtx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			var ex *ekuma.ScriptError
+			if _, err := req.Realm.ParseJSONModule(cbCtx, "bad.json", `{`); !errors.As(err, &ex) {
+				t.Errorf("ParseJSONModule(invalid) = %v, want *ScriptError", err)
+			}
+			m, err := vm.ParseJSONModule(cbCtx, req.Specifier, `{"ok": true}`)
+			if err != nil {
+				return nil, err
+			}
+			if microtaskRan || unhandledCount != 0 {
+				t.Errorf("ParseJSONModule inside SetModuleLoader drained jobs: microtask=%t unhandled=%d", microtaskRan, unhandledCount)
+			}
+			return m, nil
+		})
+		m, err := vm.ParseModule(ctx, "main", `
+			Promise.resolve().then(() => onMicrotask());
+			Promise.reject("unhandled-in-module");
+			const cfg = await import("cfg.json", { with: { type: "json" } });
+			export const ok = cfg.default.ok;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := m.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("Evaluate promise state = %v, want fulfilled", st)
+		}
+		if !microtaskRan || unhandledCount != 1 {
+			t.Errorf("after Evaluate: microtask=%t unhandled=%d, want true, 1", microtaskRan, unhandledCount)
+		}
+	})
+
+	t.Run("reentrant canceled ctx inside Func", func(t *testing.T) {
+		for _, useRealm := range []bool{false, true} {
+			name := "VM.ParseJSONModule"
+			if useRealm {
+				name = "Realm.ParseJSONModule"
+			}
+			t.Run(name, func(t *testing.T) {
+				var vm ekuma.VM
+				r := vm.NewRealm()
+				innerCause := errors.New("canceled in Func")
+				innerCtx, innerCancel := context.WithCancelCause(t.Context())
+				innerCancel(innerCause)
+
+				fn := vm.FuncOf("fn", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					if useRealm {
+						_, err := r.ParseJSONModule(innerCtx, "c.json", `{}`)
+						return nil, err
+					}
+					_, err := vm.ParseJSONModule(innerCtx, "c.json", `{}`)
+					return nil, err
+				})
+				if err := vm.Global().Set(t.Context(), "fn", fn); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(t.Context(), &vm, "call.js", `fn()`); !errors.Is(err, innerCause) {
+					t.Errorf("Evaluate err = %v, want %v", err, innerCause)
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	})
 }
 
 func TestModuleEvaluateReentrant(t *testing.T) {

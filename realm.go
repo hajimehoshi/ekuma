@@ -193,7 +193,7 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 // value of src parsed as JSON in r, as the built-in JSON.parse does. Changes to the JSON global
 // of r do not affect the result. The error is a [*ScriptError] holding a JavaScript SyntaxError
 // when src is not valid JSON, or a RangeError when src exceeds the maximum string length.
-// If ctx stops parsing or its jobs, the VM becomes unusable.
+// If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
 	r.checkInit()
 	m := r.newModule(name)

@@ -96,14 +96,23 @@ func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
 // An interruption or internal failure ends the outermost such call. When a host callback
 // enters the engine again, the signal passes through that inner call and the Go code.
 func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value, err error) {
+	return cx.enterWithJobs(f, true)
+}
+
+// enterNoJobs runs f as a call from Go without draining jobs or reporting uncaught exceptions.
+func (cx *ExecutionContext) enterNoJobs(f func() storage.Value) (result storage.Value, err error) {
+	return cx.enterWithJobs(f, false)
+}
+
+func (cx *ExecutionContext) enterWithJobs(f func() storage.Value, drainJobs bool) (result storage.Value, err error) {
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
 	}
 	if cx.entered.Load() > 0 {
-		return cx.enterBoundary(f)
+		return cx.enterBoundary(f, drainJobs)
 	}
 	cx.enteredRealm = cx.realm
-	cx.captureThrowSites = cx.realm.exceptionReporter != nil
+	cx.captureThrowSites = drainJobs && cx.realm.exceptionReporter != nil
 	defer func() {
 		cx.enteredRealm = nil
 		cx.captureThrowSites = false
@@ -112,7 +121,7 @@ func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value,
 	// Data independent timing stays enabled for the goroutine across rescheduling, so the
 	// nested calls need nothing more.
 	subtle.WithDataIndependentTiming(func() {
-		result, err = cx.enterBoundary(f)
+		result, err = cx.enterBoundary(f, drainJobs)
 	})
 	return result, err
 }
@@ -141,8 +150,8 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 	return nil
 }
 
-// enterBoundary implements [ExecutionContext.enter].
-func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
+// enterBoundary implements [ExecutionContext.enter] and [ExecutionContext.enterNoJobs].
+func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool) (result storage.Value, err error) {
 	outermost := cx.entered.Add(1) == 1
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
@@ -169,6 +178,16 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 	}()
 	// A host callback that recovered an interruption runs no more JavaScript.
 	cx.ResumeInterruption()
+	if !drainJobs {
+		if !cx.protect(func() {
+			result = f()
+		}) {
+			result, err = storage.Undefined, cx.takeException()
+		}
+		cx.ResumeInterruption()
+		completed = true
+		return result, err
+	}
 	if !cx.protect(func() {
 		ok := cx.protect(func() {
 			result = f()

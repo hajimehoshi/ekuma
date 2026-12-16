@@ -162,7 +162,7 @@ func TestHostContextBoundary(t *testing.T) {
 		writeOwners := []string{
 			"agent.SetContinuationData",
 			"jobEnvelope.enter",
-			"ExecutionContext.enter",
+			"ExecutionContext.enterWithJobs",
 			"Script.CallScript",
 		}
 		setContOwners := []string{

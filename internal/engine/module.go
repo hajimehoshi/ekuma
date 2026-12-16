@@ -369,7 +369,7 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 // [[HostDefined]]. A src that is not JSON is reported as an [*storage.Error] holding the JavaScript
 // SyntaxError.
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
-	v, err := cx.enter(func() storage.Value {
+	v, err := cx.enterNoJobs(func() storage.Value {
 		if len(src) > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
