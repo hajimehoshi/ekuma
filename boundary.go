@@ -230,11 +230,13 @@ func errorNodeKey(err error) (any, bool) {
 			length: rv.Len(),
 			cap:    rv.Cap(),
 		}, true
-	case reflect.Map, reflect.Func:
+	case reflect.Map:
 		return uncomparableErrorKey{
 			typ: rv.Type(),
 			ptr: rv.Pointer(),
 		}, true
+	case reflect.Func:
+		return nil, false
 	}
 	if rv.Comparable() && err == err {
 		return err, true
@@ -281,8 +283,10 @@ func errorNodeKey(err error) (any, bool) {
 			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
 			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Len()))
 			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Cap()))
-		case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		case reflect.Pointer, reflect.Map, reflect.Chan, reflect.UnsafePointer:
 			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
+		case reflect.Func:
+			return nil, false
 		case reflect.Interface:
 			if cur.IsNil() {
 				buf = append(buf, 0)

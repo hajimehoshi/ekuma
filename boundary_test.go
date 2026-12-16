@@ -1084,3 +1084,61 @@ func TestRunOpValueErrorUnderOuterCancel(t *testing.T) {
 		}
 	})
 }
+
+type funcError func() error
+
+func (f funcError) Error() string { return "funcError" }
+func (f funcError) Unwrap() error { return f() }
+
+type structFuncError struct {
+	fn func() error
+}
+
+func (s structFuncError) Error() string { return "structFuncError" }
+func (s structFuncError) Unwrap() error { return s.fn() }
+
+func TestFuncErrorClosureNoCollision(t *testing.T) {
+	wrapFunc := func(err error) error {
+		return funcError(func() error { return err })
+	}
+	wrapStruct := func(err error) error {
+		return structFuncError{
+			fn: func() error { return err },
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		wrap func(error) error
+	}{
+		{
+			name: "DirectFunc",
+			wrap: wrapFunc,
+		},
+		{
+			name: "StructWithFunc",
+			wrap: wrapStruct,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm1, vm2 ekuma.VM
+			_, foreignErr := runScript(t.Context(), &vm2, "foreign.js", `throw new Error("foreign")`)
+			if foreignErr == nil {
+				t.Fatal("expected foreign script error")
+			}
+			benignErr := errors.New("benign")
+
+			fn := vm1.FuncOf("fn", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, errors.Join(tc.wrap(benignErr), tc.wrap(foreignErr))
+			})
+			if err := vm1.Global().Set(t.Context(), "fn", fn); err != nil {
+				t.Fatal(err)
+			}
+			p := recoverHostPanic(func() {
+				_, _ = runScript(t.Context(), &vm1, "main.js", `try { fn(); } catch (e) { "caught"; }`)
+			})
+			assertForeignPanic(t, p)
+			checkUnusable(t, func() { vm1.Global() })
+		})
+	}
+}
