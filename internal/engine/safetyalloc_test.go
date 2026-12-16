@@ -1301,6 +1301,7 @@ var bulkBuiltinAllowlist = map[string]string{
 	"engine.ExecutionContext.PutValueScratch":     "guarded by cap(buf) <= maxValueScratchCap",
 	"engine.ExecutionContext.TransferArrayBuffer": "chunked loop at storage.PollChunk with cx.Poll()",
 	"engine.sizedCache.add":                       "bounded by fixed cache maxEntries",
+	"engine.sizedCache.deleteFunc":                "bounded by fixed cache maxEntries",
 	"engine.generator.closeUpvals":                "unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close",
 	"engine.agent.releaseStack":                   "guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)",
 	"engine.agent.clearStale":                     "exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)",

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 	"weak"
 
@@ -2060,6 +2061,53 @@ func TestHostCallbackReturnForeignPoisoning(t *testing.T) {
 	})
 }
 
+func TestTransientScriptEvalThenDynamicImportCollectable(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return vm.ParseModule(ctx, req.Specifier, `
+			export const token = { id: "transient-mod" };
+			globalThis.modWeak = new WeakRef(token);
+		`)
+	})
+
+	func() {
+		sc, err := vm.ParseScript(ctx, "transient.js", `
+			(0, eval)("1 + 1");
+			new Function("return 2")();
+			import("./dep.mjs");
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sc.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("import promise = %v (%v), want fulfilled", st, r)
+		}
+	}()
+
+	var collected bool
+	for range 20 {
+		runtime.GC()
+		v, err := runScript(ctx, &vm, "check.js", `globalThis.modWeak.deref() === undefined`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Bool() {
+			collected = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !collected {
+		t.Error("dynamically imported module graph remained pinned after transient script used eval/Function before import()")
+	}
+}
+
 func TestNestedClosureInDetachedSubTableReleasesSource(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
@@ -2162,4 +2210,182 @@ func TestSingleLineMinifiedClosureReleasesSource(t *testing.T) {
 		t.Errorf("stack = %q, want substring %q", got, wantLoc)
 	}
 	runtime.KeepAlive(&vm)
+}
+
+func TestUnclonedSlicesReleaseBackingBuffers(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("RegExp", func(t *testing.T) {
+		var vm ekuma.VM
+		var kept ekuma.Value
+		wBig := func() weak.Pointer[byte] {
+			big := "abcdefghij" + "regexpPatternLiteral" + strings.Repeat("Z", 1<<18)
+			if err := vm.Global().Set(ctx, "big", vm.ValueOf(big)); err != nil {
+				t.Fatal(err)
+			}
+			v, err := runScript(ctx, &vm, "re.js", `(() => { const r = new RegExp(big.slice(10, 30), "g"); delete globalThis.big; return r; })()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept = v
+			return weak.Make(unsafe.StringData(big))
+		}()
+		for range 10 {
+			runtime.GC()
+			if wBig.Value() == nil {
+				break
+			}
+		}
+		if wBig.Value() != nil {
+			t.Error("RegExp constructed from sliced string retained large backing buffer")
+		}
+		src, err := kept.Get(ctx, "source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := src.String(); got != "regexpPatternLiteral" {
+			t.Errorf("re.source = %q, want %q", got, "regexpPatternLiteral")
+		}
+	})
+
+	t.Run("OversizedEval", func(t *testing.T) {
+		var vm ekuma.VM
+		var kept ekuma.Value
+		wBig := func() weak.Pointer[byte] {
+			code := "/*" + strings.Repeat("x", 140000) + "*/(() => 99)"
+			big := code + strings.Repeat("Y", 1<<18)
+			if err := vm.Global().Set(ctx, "big", vm.ValueOf(big)); err != nil {
+				t.Fatal(err)
+			}
+			v, err := runScript(ctx, &vm, "eval.js", fmt.Sprintf(`(() => { const f = (0, eval)(big.slice(0, %d)); delete globalThis.big; return f; })()`, len(code)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept = v
+			return weak.Make(unsafe.StringData(big))
+		}()
+		for range 10 {
+			runtime.GC()
+			if wBig.Value() == nil {
+				break
+			}
+		}
+		if wBig.Value() != nil {
+			t.Error("oversized eval on sliced string retained large backing buffer")
+		}
+		res, err := kept.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Int(); got != 99 {
+			t.Errorf("closure() = %d, want 99", got)
+		}
+	})
+
+	t.Run("DynamicFunction", func(t *testing.T) {
+		var vm ekuma.VM
+		var kept ekuma.Value
+		wBig := func() weak.Pointer[byte] {
+			big := "a, b                " + "return a + b + 100; " + strings.Repeat("W", 1<<18)
+			if err := vm.Global().Set(ctx, "big", vm.ValueOf(big)); err != nil {
+				t.Fatal(err)
+			}
+			v, err := runScript(ctx, &vm, "fn.js", `(() => { const f = new Function(big.slice(0, 20), big.slice(20, 40)); delete globalThis.big; return f; })()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept = v
+			return weak.Make(unsafe.StringData(big))
+		}()
+		for range 10 {
+			runtime.GC()
+			if wBig.Value() == nil {
+				break
+			}
+		}
+		if wBig.Value() != nil {
+			t.Error("new Function on sliced strings retained large backing buffer")
+		}
+		res, err := kept.Invoke(ctx, 2, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Int(); got != 105 {
+			t.Errorf("f(2, 3) = %d, want 105", got)
+		}
+	})
+
+	t.Run("ShadowRealmEvaluate", func(t *testing.T) {
+		var vm ekuma.VM
+		var kept ekuma.Value
+		wBig := func() weak.Pointer[byte] {
+			code := "/*" + strings.Repeat("s", 140000) + "*/(() => 77)"
+			big := code + strings.Repeat("Q", 1<<18)
+			if err := vm.Global().Set(ctx, "big", vm.ValueOf(big)); err != nil {
+				t.Fatal(err)
+			}
+			v, err := runScript(ctx, &vm, "sr.js", fmt.Sprintf(`(() => { const r = new ShadowRealm(); const f = r.evaluate(big.slice(0, %d)); delete globalThis.big; return f; })()`, len(code)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept = v
+			return weak.Make(unsafe.StringData(big))
+		}()
+		for range 10 {
+			runtime.GC()
+			if wBig.Value() == nil {
+				break
+			}
+		}
+		if wBig.Value() != nil {
+			t.Error("ShadowRealm.prototype.evaluate on sliced string retained large backing buffer")
+		}
+		res, err := kept.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Int(); got != 77 {
+			t.Errorf("wrapped() = %d, want 77", got)
+		}
+	})
+}
+
+func TestErrorDataClonesStrings(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var kept ekuma.Value
+
+	wBig := func() weak.Pointer[byte] {
+		big := "custom-error-message-prefix-0123" + strings.Repeat("E", 1<<18)
+		if err := vm.Global().Set(ctx, "big", vm.ValueOf(big)); err != nil {
+			t.Fatal(err)
+		}
+		v, err := runScript(ctx, &vm, "err.js", `(() => {
+			const e = new Error(big.slice(0, 32));
+			delete globalThis.big;
+			return e;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept = v
+		return weak.Make(unsafe.StringData(big))
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if wBig.Value() == nil {
+			break
+		}
+	}
+	if wBig.Value() != nil {
+		t.Error("Error constructed from sliced string retained large backing buffer")
+	}
+	stack, err := kept.Get(ctx, "stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stack.String(); !strings.Contains(got, "custom-error-message-prefix-0123") {
+		t.Errorf("stack = %q, want message substring", got)
+	}
 }

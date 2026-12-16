@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // scriptOrModuleOf returns the [[ScriptOrModule]] of the functions.
@@ -86,12 +87,12 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		for j, s := range t.Cooked {
 			pacer.Step(poller)
 			if t.HasCooked[j] {
-				cooked[j] = cx.NewString(s)
+				cooked[j] = cx.NewString(wtf8.Clone(s))
 			}
 		}
 		for j, s := range t.Raw {
 			pacer.Step(poller)
-			raw[j] = cx.NewString(s)
+			raw[j] = cx.NewString(wtf8.Clone(s))
 		}
 		templates[i] = storage.NewTemplateSite(cooked, raw)
 	}

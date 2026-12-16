@@ -645,18 +645,24 @@ const maxStackFrames = 16
 // frames frames and the first natives calls of native functions. The names that the trace
 // shows are read now, and the trace is formatted when it is first read.
 func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, natives int) *storage.ErrorData {
-	name := wtf8.String("Error")
-	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
-		name = v.String()
-	}
-	d := storage.NewErrorData(name, msg)
-	var calls []storage.StackCall
-	if n := min(frames+natives, maxStackFrames); n > 0 {
-		calls = make([]storage.StackCall, 0, n)
-	}
 	var poller poll.Poller
 	if ag.entered > 0 {
 		poller = ag
+	}
+	if poller != nil && len(msg) >= 1<<16 {
+		poller.Poll()
+	}
+	name := wtf8.String("Error")
+	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
+		name = wtf8.Clone(v.String())
+	}
+	d := storage.NewErrorData(name, wtf8.Clone(msg))
+	if poller != nil && len(msg) >= 1<<16 {
+		poller.Poll()
+	}
+	var calls []storage.StackCall
+	if n := min(frames+natives, maxStackFrames); n > 0 {
+		calls = make([]storage.StackCall, 0, n)
 	}
 	globalThis := e.CreationRealm().GlobalThis()
 	j := natives - 1
@@ -669,7 +675,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 			}
 			calls = append(calls, storage.StackCall{
 				Name:  c.f.Fn().NativeName(),
-				Recv:  ag.receiverName(globalThis, c.newTarget != nil, c.receiver),
+				Recv:  wtf8.Clone(ag.receiverName(globalThis, c.newTarget != nil, c.receiver)),
 				IsNew: c.newTarget != nil,
 			})
 		}

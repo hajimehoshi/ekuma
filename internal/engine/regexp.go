@@ -75,6 +75,8 @@ func (cx *ExecutionContext) RegExpInitialize(o *storage.Object, pattern, flags s
 }
 
 func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm *storage.RealmPart) *storage.RegExpState {
+	r.Pattern = wtf8.Clone(r.Pattern)
+	r.Flags = wtf8.Clone(r.Flags)
 	re := cx.compileRegExp(r)
 	st := storage.NewRegExpState(re, r.Pattern, r.Flags, legacy, realm)
 	if literal, ok := re.WholeLiteral(); ok {

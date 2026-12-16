@@ -456,6 +456,10 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	}
 	if ref.loaded == nil {
 		ref.loaded = map[string]*Module{}
+		if ref.module == nil && ref != ref.realm.referrer {
+			ref.realm.evals.deleteScript(ref)
+			ref.realm.funcs.deleteScript(ref)
+		}
 	}
 	ref.loaded[k] = m
 	return m, storage.Undefined, true

@@ -92,6 +92,31 @@ func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) {
 	c.bytes += size
 }
 
+func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) {
+	if len(c.entries) == 0 {
+		return
+	}
+	w := c.head
+	for i := c.head; i < len(c.order); i++ {
+		e := c.order[i]
+		if match(e.key) {
+			delete(c.entries, e.key)
+			c.bytes -= e.size
+			continue
+		}
+		c.order[w] = e
+		w++
+	}
+	clear(c.order[w:])
+	c.order = c.order[:w]
+	if w == c.head {
+		c.order = nil
+		c.head = 0
+		c.entries = nil
+		c.bytes = 0
+	}
+}
+
 type funcKey struct {
 	kind   functionKind
 	params wtf8.String
@@ -109,9 +134,13 @@ func (c *funcCache) get(k funcKey) *storage.FuncProto {
 }
 
 func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
-	k.params = wtf8.Clone(k.params)
-	k.body = wtf8.Clone(k.body)
 	c.cache.add(k, p, len(k.params)+len(k.body), maxFuncCache, maxFuncCacheBytes)
+}
+
+func (c *funcCache) deleteScript(script *scriptOrModule) {
+	c.cache.deleteFunc(func(k funcKey) bool {
+		return k.script == script
+	})
 }
 
 // evalKey identifies the eval code of an indirect eval or ShadowRealm.prototype.evaluate
@@ -133,6 +162,12 @@ func (c *evalCache) get(k evalKey) *storage.FuncProto {
 
 func (c *evalCache) add(k evalKey, p *storage.FuncProto) {
 	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
+}
+
+func (c *evalCache) deleteScript(script *scriptOrModule) {
+	c.cache.deleteFunc(func(k evalKey) bool {
+		return k.script == script
+	})
 }
 
 // directEvalKey identifies the eval code of a source text at a call site of a direct eval
@@ -296,9 +331,11 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 					return p
 				}
 			}
-			// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
-			// larger backing string.
-			src = wtf8.Clone(src)
+		}
+		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
+		// larger backing string.
+		src = wtf8.Clone(src)
+		if cacheable {
 			k.src = src
 		}
 		bc := cx.compileEval(fp, site, src)
@@ -326,9 +363,11 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		if p := cache.get(k); p != nil {
 			return p
 		}
-		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
-		// larger backing string.
-		src = wtf8.Clone(src)
+	}
+	// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
+	// larger backing string.
+	src = wtf8.Clone(src)
+	if cacheable {
 		k.src = src
 	}
 	bc := cx.compileEval(nil, 0, src)
@@ -495,6 +534,12 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			cx.Poll()
 		}
 	} else {
+		params = wtf8.Clone(params)
+		body = wtf8.Clone(body)
+		if cacheable {
+			k.params = params
+			k.body = body
+		}
 		var err error
 		fp, err = cx.compileFunction("<anonymous>", params, body, pkind, script)
 		if err != nil {
