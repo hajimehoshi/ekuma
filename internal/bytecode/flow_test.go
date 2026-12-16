@@ -375,7 +375,7 @@ func TestMarkFusionsClearsStalePostIncDiscard(t *testing.T) {
 			},
 		},
 	}
-	f.MarkFusions()
+	f.MarkFusions(nil)
 	if f.Code[0].FuseCompound {
 		t.Errorf("Code[0].FuseCompound = true, want false")
 	}
@@ -518,7 +518,7 @@ func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
 				NumRegs: tc.numRegs,
 				Code:    tc.code,
 			}
-			f.MarkFusions()
+			f.MarkFusions(nil)
 			if got := f.Code[0].Flags; got != tc.wantFlags {
 				t.Errorf("Code[0].Flags = %#x, want %#x", uint8(got), uint8(tc.wantFlags))
 			}

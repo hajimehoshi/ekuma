@@ -399,7 +399,8 @@ type parser struct {
 	arrowBase *scope
 	pending   []*ast.Scope
 
-	class *classState
+	class          *classState
+	privateNameSet map[string]struct{}
 
 	exported     map[string]struct{}
 	exportLocals []exportLocal
@@ -1006,6 +1007,7 @@ func (p *parser) declareVar(name string, pos int32, fn *ast.Function) {
 		s = s.lexParent
 	}
 	for ; s != nil; s = s.lexParent {
+		p.step()
 		if i := s.lookup(name); i >= 0 {
 			if f := s.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
 				p.redeclared(name, pos)
@@ -1210,6 +1212,9 @@ type classState struct {
 
 	// index maps the names in names to their indices once there are many.
 	index map[string]int
+
+	// refSet tracks the names already recorded in refs once there are many.
+	refSet map[string]struct{}
 }
 
 type privateEntry struct {
@@ -1244,10 +1249,49 @@ func (c *classState) declared(name string) int {
 	return -1
 }
 
+func (c *classState) addRef(r privateRef) {
+	if c.refSet != nil {
+		if _, ok := c.refSet[r.name]; ok {
+			return
+		}
+		c.refSet[r.name] = struct{}{}
+		c.refs = append(c.refs, r)
+		return
+	}
+	for i := range c.refs {
+		if c.refs[i].name == r.name {
+			return
+		}
+	}
+	if len(c.refs) == 16 {
+		c.refSet = make(map[string]struct{}, len(c.refs)+1)
+		for i := range c.refs {
+			c.refSet[c.refs[i].name] = struct{}{}
+		}
+		c.refSet[r.name] = struct{}{}
+	}
+	c.refs = append(c.refs, r)
+}
+
+func (p *parser) hasEvalPrivateName(name string) bool {
+	if len(p.opts.PrivateNames) <= 16 {
+		return slices.Contains(p.opts.PrivateNames, name)
+	}
+	if p.privateNameSet == nil {
+		p.privateNameSet = make(map[string]struct{}, len(p.opts.PrivateNames))
+		for _, n := range p.opts.PrivateNames {
+			p.step()
+			p.privateNameSet[n] = struct{}{}
+		}
+	}
+	_, ok := p.privateNameSet[name]
+	return ok
+}
+
 // privateRef records a use of the private name at pos.
 func (p *parser) privateRef(name string, pos int32) {
 	if p.class == nil {
-		if !slices.Contains(p.opts.PrivateNames, name) {
+		if !p.hasEvalPrivateName(name) {
 			p.fail(int(pos), "private name #"+name+" is not defined")
 		}
 		return
@@ -1255,7 +1299,7 @@ func (p *parser) privateRef(name string, pos int32) {
 	if p.class.declared(name) >= 0 {
 		return
 	}
-	p.class.refs = append(p.class.refs, privateRef{
+	p.class.addRef(privateRef{
 		name: name,
 		pos:  pos,
 	})

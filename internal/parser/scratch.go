@@ -72,8 +72,11 @@ func (p *parser) takeScratch(s *scratch) {
 	p.scratch = s
 	p.pool = s.scopes
 	p.stmts.items = s.stmts
+	p.stmts.high = 0
 	p.exprs.items = s.exprs
+	p.exprs.high = 0
 	p.props.items = s.props
+	p.props.high = 0
 	p.pending = s.pending
 	p.assigned = s.assigned
 	p.deferred = s.deferred
@@ -99,9 +102,9 @@ func (p *parser) giveBack() *scratch {
 	p.scratch = nil
 	*s = scratch{
 		scopes:   keptScopes(p.pool),
-		stmts:    kept(p.stmts.items, maxFreeItems),
-		exprs:    kept(p.exprs.items, maxFreeItems),
-		props:    kept(p.props.items, maxFreeList),
+		stmts:    keptHigh(p.stmts.items, p.stmts.high, maxFreeItems),
+		exprs:    keptHigh(p.exprs.items, p.exprs.high, maxFreeItems),
+		props:    keptHigh(p.props.items, p.props.high, maxFreeList),
 		pending:  kept(p.pending, maxFreeList),
 		assigned: kept(p.assigned, maxFreeList),
 		deferred: kept(p.deferred, maxFreeList),
@@ -109,6 +112,18 @@ func (p *parser) giveBack() *scratch {
 		hoist:    kept(p.hoist, maxFreeList),
 	}
 	return s
+}
+
+// keptHigh returns list emptied for reuse, clearing only up to the high-water mark used by
+// the parse, or nil when its capacity is above limit.
+func keptHigh[T any](list []T, high, limit int) []T {
+	if cap(list) > limit {
+		return nil
+	}
+	if high = min(high, cap(list)); high > 0 {
+		clear(list[:high])
+	}
+	return list[:0]
 }
 
 // kept returns list emptied for reuse, or nil when its capacity is above limit.

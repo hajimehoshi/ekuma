@@ -592,7 +592,7 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 	}
 
 	valid := makeFunc()
-	valid.MarkFusions()
+	valid.MarkFusions(nil)
 	if valid.Code[0].Flags&bytecode.FlagUnrollIncGetIndex == 0 {
 		t.Fatal("valid 3x sequence: FlagUnrollIncGetIndex not set")
 	}
@@ -750,7 +750,7 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeFunc()
 			tc.mutate(f)
-			f.MarkFusions()
+			f.MarkFusions(nil)
 			if f.Code[0].Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 				t.Fatalf("MarkFusions set FlagUnrollIncGetIndex despite %s", tc.name)
 			}
@@ -786,7 +786,7 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeFunc()
 			tc.mutate(f)
-			f.MarkFusions()
+			f.MarkFusions(nil)
 			if f.Code[0].Flags&bytecode.FlagUnrollIncGetIndex == 0 {
 				t.Fatalf("MarkFusions cleared FlagUnrollIncGetIndex on %s", tc.name)
 			}
@@ -812,7 +812,7 @@ func TestMarkFusionsNewObjectCopyProps(t *testing.T) {
 	}
 
 	valid := makeFunc(1, 0)
-	valid.MarkFusions()
+	valid.MarkFusions(nil)
 	if !valid.Code[0].FuseNext {
 		t.Fatal("valid OpNewObject+OpCopyProps: FuseNext not set")
 	}
@@ -829,7 +829,7 @@ func TestMarkFusionsNewObjectCopyProps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeFunc(tc.copyA, tc.copyB)
-			f.MarkFusions()
+			f.MarkFusions(nil)
 			if f.Code[0].FuseNext {
 				t.Fatalf("MarkFusions set FuseNext despite %s", tc.name)
 			}
@@ -861,7 +861,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			}
 		}
 		valid := makeFunc()
-		valid.MarkFusions()
+		valid.MarkFusions(nil)
 		if !valid.Code[0].FuseCompound {
 			t.Fatal("valid OpGetIndex compound: FuseCompound not set")
 		}
@@ -904,7 +904,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				f := makeFunc()
 				tc.mutate(f)
-				f.MarkFusions()
+				f.MarkFusions(nil)
 				if f.Code[0].FuseCompound {
 					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
 				}
@@ -931,7 +931,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			}
 		}
 		valid := makeFunc()
-		valid.MarkFusions()
+		valid.MarkFusions(nil)
 		if !valid.Code[0].FuseCompound {
 			t.Fatal("valid OpGetIndexInt compound: FuseCompound not set")
 		}
@@ -957,7 +957,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				f := makeFunc()
 				tc.mutate(f)
-				f.MarkFusions()
+				f.MarkFusions(nil)
 				if f.Code[0].FuseCompound {
 					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
 				}
@@ -1022,7 +1022,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 3},
 			},
 		}
-		validCompound.MarkFusions()
+		validCompound.MarkFusions(nil)
 		if !validCompound.Code[0].FuseCompound {
 			t.Fatal("MarkFusions did not set FuseCompound on OpPostInc")
 		}
@@ -1070,7 +1070,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		validShrAdd.MarkFusions()
+		validShrAdd.MarkFusions(nil)
 		if !validShrAdd.Code[0].FuseCompound {
 			t.Fatal("MarkFusions did not set FuseCompound on OpShrK+OpShrK+OpAdd")
 		}

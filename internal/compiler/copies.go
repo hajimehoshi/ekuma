@@ -341,6 +341,7 @@ func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*byt
 			j++
 		}
 	}
+	var protoIdx map[*bytecode.Func]int32
 	for j := range s.runs {
 		c.step()
 		r := &s.runs[j]
@@ -348,7 +349,26 @@ func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*byt
 			continue
 		}
 		r.next = -1
-		if k := slices.Index(protos, r.fn); k >= 0 {
+		var k int
+		if len(protos) > 16 {
+			if protoIdx == nil {
+				protoIdx = make(map[*bytecode.Func]int32, len(protos))
+				for idx, p := range protos {
+					c.step()
+					if _, exists := protoIdx[p]; !exists {
+						protoIdx[p] = int32(idx)
+					}
+				}
+			}
+			if idx, ok := protoIdx[r.fn]; ok {
+				k = int(idx)
+			} else {
+				k = -1
+			}
+		} else {
+			k = slices.Index(protos, r.fn)
+		}
+		if k >= 0 {
 			r.next = s.protoRuns[k]
 			s.protoRuns[k] = int32(j)
 		}
@@ -397,7 +417,17 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 
 	// The code goes in reverse order, so that writes is known for the instructions from pc on.
 	// end is the first instruction from pc on whose flow is [bytecode.FlowEnd].
+	// RegsToEnd writes (such as OpCall) clobber [from, top] without scanning all registers up to
+	// top on each call: lastClobberMin tracks the lowest register whose .last was set by a
+	// RegsToEnd write, and nextClobbers holds a monotone stack of (reg, pc) pairs with strictly
+	// increasing reg and strictly decreasing pc for .next queries.
+	type regClobber struct {
+		reg int32
+		pc  int32
+	}
+	var nextClobbers []regClobber
 	top := s.top
+	lastClobberMin := top + 1
 	end := int32(len(code))
 	for pc := len(code) - 1; pc >= first; pc-- {
 		// The instructions that do not need the rest of the loop take the inner loop, which
@@ -431,6 +461,28 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 				continue
 			}
 			from, to := writtenRegs(code, pc, fl, r, top)
+			if from >= to {
+				continue
+			}
+			if r.Len == bytecode.RegsToEnd {
+				if from < lastClobberMin {
+					for k := from; k < lastClobberMin; k++ {
+						pacer.Step(poller)
+						w := &writes[k]
+						w.last = max(w.last, int32(pc))
+					}
+					lastClobberMin = from
+				}
+				for len(nextClobbers) > 0 && nextClobbers[len(nextClobbers)-1].reg >= from {
+					pacer.Step(poller)
+					nextClobbers = nextClobbers[:len(nextClobbers)-1]
+				}
+				nextClobbers = append(nextClobbers, regClobber{
+					reg: from,
+					pc:  int32(pc),
+				})
+				continue
+			}
 			for k := from; k < to; k++ {
 				pacer.Step(poller)
 				w := &writes[k]
@@ -468,8 +520,24 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 				// A write up to end runs after the creation. Without a write from the
 				// creation on and anything going back to before it, nothing can write the
 				// register after the creation.
-				switch w := writes[cands[i].reg]; {
-				case w.next <= end:
+				candReg := cands[i].reg
+				w := writes[candReg]
+				nextWrite := w.next
+				if len(nextClobbers) > 0 && nextClobbers[0].reg <= candReg {
+					lo, hi := 0, len(nextClobbers)
+					for lo+1 < hi {
+						pacer.Step(poller)
+						mid := lo + (hi-lo)/2
+						if nextClobbers[mid].reg <= candReg {
+							lo = mid
+						} else {
+							hi = mid
+						}
+					}
+					nextWrite = min(nextWrite, nextClobbers[lo].pc)
+				}
+				switch {
+				case nextWrite <= end:
 					states[i] = copyShared
 				case w.last < int32(pc) && reach >= int32(pc):
 					if st == copyUnseen {
@@ -525,6 +593,7 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		}
 	}
 	push(site)
+	clobberHigh := s.top + 1
 	var steps int
 	for n > 0 && len(stack) > 0 {
 		steps++
@@ -541,6 +610,13 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		for _, r := range fl.writes {
 			pacer.Step(poller)
 			from, to := writtenRegs(code, pc, fl, r, s.top)
+			if r.Len == bytecode.RegsToEnd {
+				if from >= clobberHigh {
+					continue
+				}
+				to = clobberHigh
+				clobberHigh = from
+			}
 			for k := from; k < to; k++ {
 				pacer.Step(poller)
 				if wanted[k] == 1 {

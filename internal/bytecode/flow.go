@@ -176,8 +176,11 @@ func canDiscard(code []Instr, pc int) bool {
 }
 
 // MarkFusions records which consecutive instructions can run together.
-func (f *Func) MarkFusions() {
+// poller, when not nil, is called periodically during long scans.
+func (f *Func) MarkFusions(poller poll.Poller) {
+	var pacer poll.Pacer
 	for pc := range f.Code {
+		pacer.Step(poller)
 		first := &f.Code[pc]
 		first.Flags &^= FlagUnrollIncGetIndex
 		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
@@ -190,6 +193,7 @@ func (f *Func) MarkFusions() {
 		}
 	}
 	for pc := 0; pc+8 < len(f.Code); pc++ {
+		pacer.Step(poller)
 		if f.Code[pc].FuseCompound && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
 			f.Code[pc].Flags |= FlagUnrollIncGetIndex
 		}
@@ -409,9 +413,12 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	if clearFrom >= nclear || nclear > 64 || f.IsGenerator || f.IsAsync || len(code) == 0 {
 		return nclear
 	}
+	var pacer poll.Pacer
 	var captured uint64
 	for _, p := range f.Protos {
+		pacer.Step(poller)
 		for _, u := range p.Upvals {
+			pacer.Step(poller)
 			if u.Local && int(u.Index) < nclear {
 				captured |= 1 << uint(u.Index)
 			}
@@ -443,6 +450,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		enterHead = make([]int32, len(code))
 		leaveHead = make([]int32, len(code))
 		for i := range enterHead {
+			pacer.Step(poller)
 			enterHead[i] = -1
 			leaveHead[i] = -1
 		}
@@ -467,14 +475,17 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 		}
 	}
+	const maxTrimClearIters = 16
 	live := make([]uint64, len(code))
 	var steps int
-	for {
+	converged := false
+	for range maxTrimClearIters {
 		changed := false
 		var activeMask uint64
 		var bitCount [64]int32
 		evPC := len(code) - 1
 		for _, pc := range slices.Backward(pcs) {
+
 			if poller != nil {
 				steps++
 				if steps&1023 == 0 {
@@ -484,6 +495,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			if hasHandlers {
 				for ; evPC >= pc; evPC-- {
 					for hi := enterHead[evPC]; hi >= 0; hi = enterNext[hi] {
+						pacer.Step(poller)
 						m := live[f.Handlers[hi].Target] & cand
 						hMask[hi] = m
 						for x := m; x != 0; x &= x - 1 {
@@ -495,6 +507,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 						}
 					}
 					for hi := leaveHead[evPC]; hi >= 0; hi = leaveNext[hi] {
+						pacer.Step(poller)
 						m := hMask[hi]
 						for x := m; x != 0; x &= x - 1 {
 							b := bits.TrailingZeros64(x)
@@ -573,8 +586,12 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 		}
 		if !changed {
+			converged = true
 			break
 		}
+	}
+	if !converged {
+		return nclear
 	}
 	needed := live[0] | captured
 	for nclear > clearFrom && needed&(uint64(1)<<uint(nclear-1)) == 0 {

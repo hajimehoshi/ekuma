@@ -355,27 +355,53 @@ func isNil(n ast.Node) bool {
 // patternNames calls f for every identifier that the pattern p binds or assigns.
 func (c *compiler) patternNames(p ast.Pattern, f func(*ast.Identifier)) {
 	c.step()
+	c.patternNamesBudget(p, nil, 0, f)
+}
+
+// patternNamesBudget calls f for every identifier in p while decrementing the remaining step
+// budget when steps is non-nil. It reports whether the walk stayed within limit.
+func (c *compiler) patternNamesBudget(p ast.Pattern, steps *int, limit int, f func(*ast.Identifier)) bool {
+	c.step()
+	if steps != nil {
+		*steps++
+		if *steps > limit {
+			return false
+		}
+	}
 	switch p := p.(type) {
 	case *ast.Identifier:
 		f(p)
 	case *ast.ObjectPattern:
 		for i := range p.Properties {
-			c.patternNames(p.Properties[i].Value, f)
+			if !c.patternNamesBudget(p.Properties[i].Value, steps, limit, f) {
+				return false
+			}
 		}
 		if p.Rest != nil {
-			c.patternNames(p.Rest, f)
+			if !c.patternNamesBudget(p.Rest, steps, limit, f) {
+				return false
+			}
 		}
 	case *ast.ArrayPattern:
 		for _, e := range p.Elements {
+			if steps != nil {
+				*steps++
+				if *steps > limit {
+					return false
+				}
+			}
 			if e != nil {
-				c.patternNames(e, f)
+				if !c.patternNamesBudget(e, steps, limit, f) {
+					return false
+				}
 			}
 		}
 	case *ast.AssignPattern:
-		c.patternNames(p.Target, f)
+		return c.patternNamesBudget(p.Target, steps, limit, f)
 	case *ast.RestElement:
-		c.patternNames(p.Target, f)
+		return c.patternNamesBudget(p.Target, steps, limit, f)
 	}
+	return true
 }
 
 // assignTarget returns the pattern whose variables the node n assigns to, or nil.
@@ -422,7 +448,10 @@ func (c *compiler) assignsTo(n ast.Node, name string) bool {
 			return false
 		}
 		if p := assignTarget(m); p != nil {
-			c.patternNames(p, match)
+			if !c.patternNamesBudget(p, &steps, maxAssignsToSteps, match) {
+				found = true
+				return false
+			}
 		}
 		return !found
 	})

@@ -422,7 +422,7 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 			continue
 		}
 		if cs.outer != nil {
-			cs.outer.refs = append(cs.outer.refs, r)
+			cs.outer.addRef(r)
 			continue
 		}
 		p.privateRef(r.name, r.pos)

@@ -76,6 +76,7 @@ type nodeSlabs struct {
 // continues.
 type listStack[T any] struct {
 	items []T
+	high  int
 
 	// chunk is the latest chunk that taken lists are copied into, whose first used elements are
 	// handed out, and next is the length it was asked for.
@@ -97,6 +98,9 @@ func (s *listStack[T]) mark() int {
 
 func (s *listStack[T]) push(v T) {
 	s.items = append(s.items, v)
+	if len(s.items) > s.high {
+		s.high = len(s.items)
+	}
 }
 
 // take removes the items from mark on and returns them in a slice with no spare capacity, or

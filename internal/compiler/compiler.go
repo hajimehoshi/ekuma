@@ -379,8 +379,9 @@ type fn struct {
 
 	// nestedNames caches the identifier names mentioned in functions or classes nested in f,
 	// populated lazily once nestedScanned is set.
-	nestedNames   map[string]bool
-	nestedScanned bool
+	nestedNames     map[string]bool
+	nestedScanned   bool
+	nestedTruncated bool
 
 	// nonParamDecls indexes non-parameter declarations of f.node.Scope.Decls when there are many.
 	nonParamDecls map[string]bool
@@ -491,6 +492,7 @@ const (
 	maxFreeConsts    = 1 << 12
 	maxFreeCands     = 1 << 12
 	maxFreeChunks    = 4
+	maxFreeFnSlice   = 256
 )
 
 // chunkSize is the number of symbols or bindings that one allocation holds.
@@ -631,7 +633,7 @@ func trimBufs[T any](bufs [][]T, limit int) [][]T {
 func keepMaps(n, peak int) bool {
 	// A cleared map keeps its capacity. Clearing it takes time in proportion to that capacity,
 	// unless it is empty.
-	return n == 0 || (n <= maxFreeMapLen && peak <= max(4*n, maxSparseMapLen))
+	return n <= maxFreeMapLen && peak <= max(4*n, maxSparseMapLen)
 }
 
 // takeBuf removes a scratch buffer from bufs and returns it empty, or returns nil when bufs has none.
@@ -829,37 +831,44 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
 // pin the parent program's backing source buffer.
 func (c *compiler) detachFuncStrings(b *bytecode.Func) {
-	b.Name = wtf8.Clone(c.poll, b.Name)
+	clone := func(s wtf8.String) wtf8.String {
+		if len(s) == 0 {
+			return s
+		}
+		c.detachedBytes += len(s)
+		return wtf8.Clone(c.poll, s)
+	}
+	b.Name = clone(b.Name)
 	var pacer poll.Pacer
 	for i := range b.Consts {
 		pacer.Step(c.poll)
 		if b.Consts[i].Kind == bytecode.ConstString {
-			b.Consts[i].Str = wtf8.Clone(c.poll, b.Consts[i].Str)
+			b.Consts[i].Str = clone(b.Consts[i].Str)
 		}
 	}
 	for i := range b.Keys {
 		pacer.Step(c.poll)
-		b.Keys[i] = wtf8.Clone(c.poll, b.Keys[i])
+		b.Keys[i] = clone(b.Keys[i])
 	}
 	for i := range b.RegExps {
 		pacer.Step(c.poll)
-		b.RegExps[i].Pattern = wtf8.Clone(c.poll, b.RegExps[i].Pattern)
-		b.RegExps[i].Flags = wtf8.Clone(c.poll, b.RegExps[i].Flags)
+		b.RegExps[i].Pattern = clone(b.RegExps[i].Pattern)
+		b.RegExps[i].Flags = clone(b.RegExps[i].Flags)
 	}
 	for i := range b.Templates {
 		for j := range b.Templates[i].Cooked {
 			pacer.Step(c.poll)
-			b.Templates[i].Cooked[j] = wtf8.Clone(c.poll, b.Templates[i].Cooked[j])
+			b.Templates[i].Cooked[j] = clone(b.Templates[i].Cooked[j])
 		}
 		for j := range b.Templates[i].Raw {
 			pacer.Step(c.poll)
-			b.Templates[i].Raw[j] = wtf8.Clone(c.poll, b.Templates[i].Raw[j])
+			b.Templates[i].Raw[j] = clone(b.Templates[i].Raw[j])
 		}
 	}
 	for i := range b.EvalScopes {
 		for j := range b.EvalScopes[i].Vars {
 			pacer.Step(c.poll)
-			b.EvalScopes[i].Vars[j].Name = strings.Clone(b.EvalScopes[i].Vars[j].Name)
+			b.EvalScopes[i].Vars[j].Name = string(clone(wtf8.String(b.EvalScopes[i].Vars[j].Name)))
 		}
 	}
 }
@@ -965,7 +974,7 @@ func (f *fn) finish() *bytecode.Func {
 		}
 	}
 
-	b.MarkFusions()
+	b.MarkFusions(f.c.poll)
 	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom(f.c.poll))
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
@@ -989,27 +998,44 @@ func (f *fn) finish() *bytecode.Func {
 		root = root.parent
 	}
 	poll.Clear(f.c.poll, f.copyCands)
+	if cap(f.copyCands) > 0 {
+		sc.candBufs = append(sc.candBufs, f.copyCands[:0])
+		f.copyCands = nil
+	}
 	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.mutated), len(f.hoistedUpvals))
 	if !keepMaps(n, f.mapsPeak) {
-		if cap(f.copyCands) > 0 {
-			sc.candBufs = append(sc.candBufs, f.copyCands[:0])
-		}
 		return b
 	}
-	poll.Clear(f.c.poll, root.binds)
+	var rootBinds []*binding
+	if cap(root.binds) <= maxFreeMapLen {
+		poll.Clear(f.c.poll, root.binds)
+		rootBinds = root.binds[:0]
+	}
 	*root = scope{
-		binds: root.binds[:0],
+		binds: rootBinds,
 	}
 	clear(f.numConsts)
 	clear(f.strConsts)
 	clear(f.bigConsts)
 	clear(f.keys)
 	clear(f.mutated)
-	poll.Clear(f.c.poll, f.upvals)
-	poll.Clear(f.c.poll, f.upvalSaves)
 	clear(f.hoistedUpvals)
-	// The constructs that were popped off the control stack are still in its storage.
-	poll.Clear(f.c.poll, f.control[:cap(f.control)])
+	var upvals []*binding
+	if cap(f.upvals) <= maxFreeFnSlice {
+		poll.Clear(f.c.poll, f.upvals)
+		upvals = f.upvals[:0]
+	}
+	var upvalSaves []capture
+	if cap(f.upvalSaves) <= maxFreeFnSlice {
+		poll.Clear(f.c.poll, f.upvalSaves)
+		upvalSaves = f.upvalSaves[:0]
+	}
+	var control []*ctl
+	if cap(f.control) <= maxFreeFnSlice {
+		// The constructs that were popped off the control stack are still in its storage.
+		poll.Clear(f.c.poll, f.control[:cap(f.control)])
+		control = f.control[:0]
+	}
 	*f = fn{
 		numConsts:     f.numConsts,
 		strConsts:     f.strConsts,
@@ -1018,11 +1044,10 @@ func (f *fn) finish() *bytecode.Func {
 		mutated:       f.mutated,
 		hoistedUpvals: f.hoistedUpvals,
 		scope:         root,
-		upvals:        f.upvals[:0],
-		upvalSaves:    f.upvalSaves[:0],
-		copyCands:     f.copyCands[:0],
+		upvals:        upvals,
+		upvalSaves:    upvalSaves,
 		accumRegs:     f.accumRegs[:0],
-		control:       f.control[:0],
+		control:       control,
 		mapsPeak:      max(f.mapsPeak, n),
 	}
 	sc.fns = append(sc.fns, f)
@@ -1478,7 +1503,7 @@ func (s *scope) sortedBinds() []*binding {
 		return s.sortedBindsCache
 	}
 	bs := slices.Clone(s.binds)
-	slices.SortFunc(bs, func(a, b *binding) int {
+	poll.SortFunc(s.fn.c.poll, bs, poll.Interval, func(a, b *binding) int {
 		return strings.Compare(a.name, b.name)
 	})
 	s.sortedBindsCache = bs

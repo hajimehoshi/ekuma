@@ -347,7 +347,7 @@ func (f *fn) evalSite() int32 {
 			}
 		}
 	}
-	slices.SortFunc(es.Vars, func(a, b bytecode.EvalVar) int {
+	poll.SortFunc(f.c.poll, es.Vars, poll.Interval, func(a, b bytecode.EvalVar) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 	f.f.EvalScopes = append(f.f.EvalScopes, es)

@@ -285,7 +285,7 @@ func TestValidationUnrollIncGetIndex(t *testing.T) {
 			},
 		}
 		if mark {
-			f.MarkFusions()
+			f.MarkFusions(nil)
 		}
 		if err := f.Validate(); err != nil {
 			t.Fatal(err)

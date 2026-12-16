@@ -205,10 +205,13 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if f.node.Nested != 0 && f.nestedMentions(name) {
 		return false
 	}
-	b.appended = true
 	if !slices.Contains(f.appendRegs, b.reg) {
+		if len(f.appendRegs) >= 64 {
+			return false
+		}
 		f.appendRegs = append(f.appendRegs, b.reg)
 	}
+	b.appended = true
 	f.appendBindings = append(f.appendBindings, b)
 	return true
 }
@@ -345,11 +348,22 @@ func (c *compiler) nonStringValued(e ast.Expr) bool {
 	}
 }
 
+// maxNestedScanNodes bounds the AST walk in nestedMentions so deeply nested functions do not
+// cause quadratic compilation time; exceeding the budget conservatively assumes every name may
+// be mentioned.
+const maxNestedScanNodes = 1 << 16
+
 // nestedMentions reports whether a function or a class nested in f mentions the name.
 func (f *fn) nestedMentions(name string) bool {
 	if !f.nestedScanned {
 		f.nestedScanned = true
+		var nodes int
 		collect := func(m ast.Node) bool {
+			nodes++
+			if nodes >= maxNestedScanNodes {
+				f.nestedTruncated = true
+				return false
+			}
 			if id, ok := m.(*ast.Identifier); ok {
 				if f.nestedNames == nil {
 					f.nestedNames = map[string]bool{}
@@ -359,6 +373,11 @@ func (f *fn) nestedMentions(name string) bool {
 			return true
 		}
 		visit := func(n ast.Node) bool {
+			nodes++
+			if nodes >= maxNestedScanNodes {
+				f.nestedTruncated = true
+				return false
+			}
 			switch n.(type) {
 			case *ast.Function, *ast.Class:
 				f.c.walk(n, collect)
@@ -367,12 +386,23 @@ func (f *fn) nestedMentions(name string) bool {
 			return true
 		}
 		for _, p := range f.node.Params {
+			if f.nestedTruncated {
+				break
+			}
 			f.c.walk(p, visit)
 		}
 		for _, s := range f.node.Body {
+			if f.nestedTruncated {
+				break
+			}
 			f.c.walk(s, visit)
 		}
-		f.c.walk(f.node.ExprBody, visit)
+		if !f.nestedTruncated {
+			f.c.walk(f.node.ExprBody, visit)
+		}
+	}
+	if f.nestedTruncated {
+		return true
 	}
 	return f.nestedNames[name]
 }
@@ -415,8 +445,11 @@ func (f *fn) settleAppends() sealPlan {
 	f.appendBindings = f.appendBindings[:0]
 	if allRefused || refused != 0 {
 		isRefused := func(reg int32) bool {
+			if allRefused {
+				return true
+			}
 			k := slices.Index(regs, reg)
-			return k >= 0 && (allRefused || k >= 64 || refused&(1<<k) != 0)
+			return k >= 0 && (k >= 64 || refused&(1<<k) != 0)
 		}
 		for pc := range code {
 			f.c.step()
