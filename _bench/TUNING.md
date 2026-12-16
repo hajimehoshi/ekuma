@@ -23,6 +23,10 @@ go tool pprof -top -nodecount=15 /tmp/ekuma-v8-profile.test /tmp/ekuma-v8-cpu.pp
 ```
 
 Run profiling separately from engine comparisons to keep its overhead out of the timings.
+The `ekuma-v8-cpu.txt` profile header records `Build tag: quickjs_jit` because it was captured from
+a `_bench` build configured with that tag (used only by `go-quickjs` JIT); profiling Ekuma alone
+does not require `-tags quickjs_jit`, and `CGO_CXXFLAGS` is only needed when building `_bench`
+with Cgo-based comparison engines such as `v8go`.
 
 ## Instruction counts and the dispatch loop
 
@@ -42,10 +46,11 @@ GOARCH=arm64 go test -c -o /tmp/ekuma-arm64.test . && \
   go tool objdump -s 'engine\.\(\*agent\)\.execFast$' /tmp/ekuma-arm64.test
 ```
 
-At `be32cfd`, when the dispatch loop was in `exec`, amd64 stored pc and the address of the code
-at the loop head before dispatch through the first switch. arm64 stored neither. A store moved
-out of the loop head can still run on fast paths, so measure the instruction count of the whole
-workload.
+`internal/engine/fastpath_test.go` verifies via `objdump` and DWARF on `amd64` and `arm64` that
+`(*agent).execFast` contains no unexpected Go `CALL` instructions, but register pressure can still
+cause stack spills on `amd64` (unlike `arm64`, which has more general-purpose registers). A store
+moved out of the loop head can still run on fast paths, so measure the instruction count of the
+whole workload.
 
 A virtual machine often has no hardware counters. On Linux, cachegrind of
 [Valgrind](https://valgrind.org/) counts the instructions that a test binary executes, and the

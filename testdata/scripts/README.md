@@ -3,8 +3,11 @@
 These regression tests use Test262 front matter and the [local 0BSD harness](../../internal/jstest/testdata/harness/).
 Run them with `go test -short ./...` without a Test262 checkout.
 
-Group `.js` files by feature. Use `assert.sameValue` for assertions and `negative` metadata
-for expected uncaught errors. Cross-realm tests can include `realm-assertions.js`.
+Group `.js` files by feature into existing feature directories (or a new directory when adding a
+cohesive group of tests for a feature). Avoid adding new catch-all files to `general/` and avoid
+creating one-file micro-directories when a broader feature directory fits. Use `assert.sameValue`
+for assertions and `negative` metadata for expected uncaught errors. Cross-realm tests can include
+`realm-assertions.js`.
 
 Scripts run in both sloppy and strict mode by default. Set `noStrict`, `onlyStrict`, or
 `module` in `flags` to select a mode. Async tests add `async` and finish with `$DONE`.
