@@ -1709,9 +1709,15 @@ func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
 	var m regexp.Matcher
 
 	// 1. Verify poller is cleared after match so a dropped poller (e.g. ExecutionContext) is collected.
-	var wp weak.Pointer[tickPoller]
+	// Pad past Go's tiny-allocator threshold so weak.Make does not share a slot with
+	// small pointer-free slices retained by Matcher (e.g. caps/out on 32-bit platforms).
+	type paddedPoller struct {
+		tickPoller
+		_ [32]byte
+	}
+	var wp weak.Pointer[paddedPoller]
 	func() {
-		p := new(tickPoller)
+		p := new(paddedPoller)
 		wp = weak.Make(p)
 		re := mustCompile(t, "abc", "")
 		if got := mustMatch(t, re, p, &m, "xyzabc", 0); got == nil {
