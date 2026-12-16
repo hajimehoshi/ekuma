@@ -6,10 +6,13 @@ package regexp_test
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -1692,4 +1695,75 @@ func (p *cancelPoller) Poll() {
 	if p.n >= p.limit {
 		panic(p.err)
 	}
+}
+
+func TestRegexpByteSize(t *testing.T) {
+	pat := wtf8.String(strings.Repeat(`(\p{L}|\p{N})`, 30))
+	re := mustCompile(t, pat, "u")
+	if got := re.ByteSize(); got <= len(pat)*10 {
+		t.Errorf("ByteSize(len=%d) = %d, want > %d", len(pat), got, len(pat)*10)
+	}
+}
+
+func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
+	var m regexp.Matcher
+
+	// 1. Verify poller is cleared after match so a dropped poller (e.g. ExecutionContext) is collected.
+	var wp weak.Pointer[tickPoller]
+	func() {
+		p := new(tickPoller)
+		wp = weak.Make(p)
+		re := mustCompile(t, "abc", "")
+		if got := mustMatch(t, re, p, &m, "xyzabc", 0); got == nil {
+			t.Fatal("expected match")
+		}
+	}()
+	var collected bool
+	for range 30 {
+		runtime.GC()
+		if wp.Value() == nil {
+			collected = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !collected {
+		t.Error("Matcher retained poller after Match returned")
+	}
+
+	// 2. Verify oversized capture/reg/lookaround slices are dropped after a non-match
+	// and after a subsequent small match.
+	bigPat := wtf8.String(strings.Repeat("(a)", 300) + "z")
+	bigRe := mustCompile(t, bigPat, "")
+	// Non-match: release(false) drops caps/out/capsLow immediately.
+	if got := mustMatch(t, bigRe, nil, &m, wtf8.String(strings.Repeat("a", 300)), 0); got != nil {
+		t.Fatal("expected non-match")
+	}
+	_, capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap := regexp.MatcherCapacitiesForTest(&m)
+	if capsCap > regexp.MaxIdleCapturesForTest || outCap > regexp.MaxIdleCapturesForTest ||
+		orderCap > regexp.MaxIdleCapturesForTest || capsLowCap > regexp.MaxIdleCapturesForTest ||
+		regsCap > regexp.MaxIdleRegsForTest || looksCap > regexp.MaxIdleLooksForTest {
+		t.Errorf("oversized capacities after non-match: caps=%d out=%d order=%d capsLow=%d regs=%d looks=%d",
+			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
+	}
+
+	// Match with >300 captures, verify Span works, then run a small match and verify caps shrink.
+	if got := mustMatch(t, bigRe, nil, &m, wtf8.String(strings.Repeat("a", 300)+"z"), 0); got == nil {
+		t.Fatal("expected match")
+	}
+	if start, end := m.Span(300); start.Byte != 299 || end.Byte != 300 {
+		t.Errorf("Span(300) = (%v, %v), want (299, 300)", start, end)
+	}
+	smallRe := mustCompile(t, "a", "")
+	if got := mustMatch(t, smallRe, nil, &m, "a", 0); got == nil {
+		t.Fatal("expected small match")
+	}
+	_, capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap = regexp.MatcherCapacitiesForTest(&m)
+	if capsCap > regexp.MaxIdleCapturesForTest || outCap > regexp.MaxIdleCapturesForTest ||
+		orderCap > regexp.MaxIdleCapturesForTest || capsLowCap > regexp.MaxIdleCapturesForTest ||
+		regsCap > regexp.MaxIdleRegsForTest || looksCap > regexp.MaxIdleLooksForTest {
+		t.Errorf("oversized capacities after small match: caps=%d out=%d order=%d capsLow=%d regs=%d looks=%d",
+			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
+	}
+	runtime.KeepAlive(&m)
 }

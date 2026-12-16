@@ -142,6 +142,9 @@ type program struct {
 
 	// whole is set when the pattern is prefix alone, without groups.
 	whole bool
+
+	// byteSize is the approximate compiled memory size in bytes.
+	byteSize int
 }
 
 type compiler struct {
@@ -185,10 +188,48 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 		} else {
 			c.prog.prefix, c.prog.whole = pattern, true
 		}
+		c.prog.byteSize = c.computeByteSize()
 		return c.prog
 	}
 	c.analyze(t.root)
+	c.prog.byteSize = c.computeByteSize()
 	return c.prog
+}
+
+func (c *compiler) computeByteSize() int {
+	p := c.prog
+	// Base overhead for Regexp and program structs.
+	size := 128 + len(p.insts)*32
+	if p.first != nil {
+		size += 256
+	}
+	size += len(p.prefix) + len(p.foldPrefix) + len(p.need)
+	var seen map[*class]struct{}
+	for i := range p.insts {
+		c.step(1)
+		if cls := p.insts[i].cls; cls != nil {
+			if seen == nil {
+				seen = map[*class]struct{}{}
+			}
+			if _, ok := seen[cls]; !ok {
+				seen[cls] = struct{}{}
+				size += 48 + len(cls.set)*4
+			}
+		}
+	}
+	for _, s := range p.strs {
+		c.step(1)
+		size += 16 + len(s)
+	}
+	for _, r := range p.runs {
+		c.step(1)
+		size += 24 + len(r)*4
+	}
+	for _, r := range p.refs {
+		c.step(1)
+		size += 24 + len(r)*8
+	}
+	return size
 }
 
 func (c *compiler) plainASCII(s wtf8.String) bool {

@@ -635,6 +635,14 @@ func RegExpCacheLen(cx *ExecutionContext) int {
 	return cx.regExps.cache.len()
 }
 
+// RegExpCacheBytes returns the total accounted byte size in the agent's compiled RegExp cache.
+func RegExpCacheBytes(cx *ExecutionContext) int {
+	return cx.regExps.cache.bytes
+}
+
+// MaxRegExpCacheBytes is the maximum byte budget of the compiled RegExp cache.
+const MaxRegExpCacheBytes = maxRegExpCacheBytes
+
 // PrivateOrderCap returns the capacity of the Order slice of a private-shaped object.
 func PrivateOrderCap(v storage.Value) int {
 	return v.RawObject().Shape().OrderCap()

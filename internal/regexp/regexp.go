@@ -100,6 +100,9 @@ type Regexp struct {
 
 	// hasDuplicateNames reports whether more than one capturing group shares a name.
 	hasDuplicateNames bool
+
+	// byteSize is the approximate compiled memory size in bytes.
+	byteSize int
 }
 
 // pollSteps is the number of steps, such as parsing a character of a pattern or compiling a
@@ -122,6 +125,14 @@ func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, err
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
 	re.prog = compile(poller, tree, pattern, flags)
+	size := re.prog.byteSize + len(re.groupNames)*16 + len(re.names)*16
+	for name, idxs := range re.namedGroups {
+		if poller != nil {
+			poller.Poll()
+		}
+		size += 32 + len(name) + len(idxs)*8
+	}
+	re.byteSize = size
 	return re, nil
 }
 
@@ -139,6 +150,11 @@ func Validate(poller poll.Poller, pattern, flags wtf8.String) error {
 // Flags returns the flags that re was compiled with.
 func (re *Regexp) Flags() Flags {
 	return re.flags
+}
+
+// ByteSize returns the approximate memory size of the compiled regular expression in bytes.
+func (re *Regexp) ByteSize() int {
+	return re.byteSize
 }
 
 // WholeLiteral returns the nonempty text of an unanchored literal pattern with no lone surrogates.

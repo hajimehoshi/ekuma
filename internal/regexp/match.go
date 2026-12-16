@@ -21,8 +21,19 @@ var ErrStackOverflow = errors.New("regexp: backtrack stack overflow")
 // defaultMaxStack is the maximum number of backtracking stack frames.
 const defaultMaxStack = 2 << 20
 
-// maxIdleStack is the largest backtracking stack capacity retained between matches.
-const maxIdleStack = 4096
+const (
+	// maxIdleStack is the largest backtracking stack capacity retained between matches.
+	maxIdleStack = 4096
+
+	// maxIdleCaptures is the largest capture/output/scratch slice capacity retained between matches.
+	maxIdleCaptures = 256
+
+	// maxIdleRegs is the largest repetition register slice capacity retained between matches.
+	maxIdleRegs = 256
+
+	// maxIdleLooks is the largest lookaround stack capacity retained between matches.
+	maxIdleLooks = 64
+)
 
 // Positions.
 //
@@ -137,12 +148,34 @@ func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, s
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
-func (m *Matcher) release() {
+func (m *Matcher) release(matched bool) {
 	m.s = ""
 	m.asciiS = ""
 	m.lastS = ""
+	m.poller = nil
 	if cap(m.stack) > maxIdleStack {
 		m.stack = nil
+	}
+	if cap(m.regs) > maxIdleRegs {
+		m.regs = nil
+	}
+	if cap(m.looks) > maxIdleLooks {
+		m.looks = nil
+	}
+	if cap(m.order) > maxIdleCaptures {
+		m.order = nil
+	}
+	if !matched {
+		if cap(m.caps) > maxIdleCaptures {
+			m.caps = nil
+			m.dirty = 0
+		}
+		if cap(m.out) > maxIdleCaptures {
+			m.out = nil
+		}
+		if cap(m.capsLow) > maxIdleCaptures {
+			m.capsLow = nil
+		}
 	}
 }
 
@@ -157,8 +190,10 @@ func (m *Matcher) recordLastSubject(s wtf8.String) {
 	}
 }
 
-func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) ([]int, error) {
-	defer m.release()
+func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) (res []int, err error) {
+	defer func() {
+		m.release(res != nil && err == nil)
+	}()
 	prog := re.prog
 	m.s = s
 	m.overflow = false
@@ -168,6 +203,18 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	// The step budget carries over from the previous match, so that a loop of cheap
 	// matches still polls.
 	m.poller = poller
+	if prog.ncaps <= maxIdleCaptures {
+		if cap(m.caps) > maxIdleCaptures {
+			m.caps = nil
+			m.dirty = 0
+		}
+		if cap(m.out) > maxIdleCaptures {
+			m.out = nil
+		}
+		if cap(m.capsLow) > maxIdleCaptures {
+			m.capsLow = nil
+		}
+	}
 	if cap(m.caps) < prog.ncaps {
 		m.caps = make([]int, prog.ncaps)
 		m.dirty = prog.ncaps

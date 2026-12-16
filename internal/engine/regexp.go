@@ -31,7 +31,8 @@ func (c *regExpCache) get(k bytecode.RegExp) *regexp.Regexp {
 }
 
 func (c *regExpCache) add(k bytecode.RegExp, re *regexp.Regexp) {
-	c.cache.add(k, re, len(k.Pattern)+len(k.Flags), regExpCacheLimit, maxRegExpCacheBytes)
+	size := max(len(k.Pattern)+len(k.Flags), re.ByteSize())
+	c.cache.add(k, re, size, regExpCacheLimit, maxRegExpCacheBytes)
 }
 
 func (cx *ExecutionContext) regExpShape() *storage.Shape {

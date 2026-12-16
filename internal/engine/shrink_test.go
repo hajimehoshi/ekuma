@@ -214,6 +214,26 @@ func TestRegExpCacheBudget(t *testing.T) {
 	}
 }
 
+// TestRegExpCacheCompiledByteSizeBudget tests that regExpCache accounts for compiled bytecode
+// size so patterns with large compiled programs cannot exceed the cache byte budget.
+func TestRegExpCacheCompiledByteSizeBudget(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "compiled_budget", `
+		var body = "(\\p{L}|\\p{N})".repeat(30);
+		for (var i = 0; i < 20; i++) {
+			new RegExp("^p" + i + body + "$", "u");
+		}
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.RegExpCacheBytes(cx); got > engine.MaxRegExpCacheBytes {
+		t.Errorf("regexp cache bytes = %d, want <= %d", got, engine.MaxRegExpCacheBytes)
+	}
+	if got := engine.RegExpCacheLen(cx); got >= 20 {
+		t.Errorf("regexp cache has %d entries after 20 large compiled patterns, want eviction", got)
+	}
+}
+
 // TestPrivateShapeShrinksOnDelete tests that deleting most properties of a private-shaped
 // object releases its Order and Table capacity.
 func TestPrivateShapeShrinksOnDelete(t *testing.T) {

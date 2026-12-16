@@ -20,3 +20,14 @@ func SortStringsNodeForTest(poller poll.Poller, strs [][]rune) {
 	}
 	p.stringsNode(strs, nil)
 }
+
+func MatcherCapacitiesForTest(m *Matcher) (stack, caps, out, order, capsLow, regs, looks int) {
+	return cap(m.stack), cap(m.caps), cap(m.out), cap(m.order), cap(m.capsLow), cap(m.regs), cap(m.looks)
+}
+
+const (
+	MaxIdleStackForTest    = maxIdleStack
+	MaxIdleCapturesForTest = maxIdleCaptures
+	MaxIdleRegsForTest     = maxIdleRegs
+	MaxIdleLooksForTest    = maxIdleLooks
+)
