@@ -128,8 +128,8 @@ var narrowingIntAllowlist = map[string]string{
 	"unorm.property.mapping": "offset into static Unicode decomposition table",
 
 	// internal/storage
-	"storage.NewSharedDataBlock":                "byteLength/maxByteLength checked against MaxBufferLength (<= math.MaxInt32)",
-	"storage.SharedDataBlock.byteLength":        "atomic byte length bounded by MaxBufferLength (<= math.MaxInt32)",
+	"storage.NewSharedDataBlock":                "byteLength/maxByteLength checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)",
+	"storage.SharedDataBlock.byteLength":        "atomic byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)",
 	"storage.Object.seek":                       "stringPos bounded by MaxStringLength (<= math.MaxInt32)",
 	"storage.Object.slotRoom":                   "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
 	"storage.Object.slotsSlice":                 "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
@@ -160,7 +160,7 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.RealmPart.joinPackedNumbers":       "checked est against MaxStringLength and poll.Interval",
 	"storage.RealmPart.joinShort":               "bounded to short joined strings (<= 256 bytes)",
 	"storage.TypedArray.ElementBytes":           "guarded by uint(i) < uint(n) where n is an int <= MaxBufferLength",
-	"storage.TypedArray.Length":                 "byte length bounded by MaxBufferLength (<= math.MaxInt32)",
+	"storage.TypedArray.Length":                 "byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)",
 	"storage.TypedArrayGet":                     "guarded by uint(i) < uint(t.fixedLength) (an int)",
 	"storage.typedArrayGetSlow":                 "guarded by uint64(i) <= math.MaxInt",
 	"storage.promoteReverseFill":                "guarded by o.length <= denseArrayIndices (1024)",
@@ -181,8 +181,8 @@ var narrowingIntAllowlist = map[string]string{
 
 	// internal/engine
 	"engine.ExecutionContext.bigIntParseLimit":     "clamped to MaxBigIntBits (1 << 30)",
-	"engine.ExecutionContext.NewArrayBufferObject": "checked against MaxBufferLength (<= math.MaxInt32)",
-	"engine.ExecutionContext.TransferArrayBuffer":  "checked against MaxBufferLength (<= math.MaxInt32)",
+	"engine.ExecutionContext.NewArrayBufferObject": "checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)",
+	"engine.ExecutionContext.TransferArrayBuffer":  "checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)",
 	"engine.ExecutionContext.arith":                "Lsh checked against MaxBigIntBits (<= math.MaxInt32); Rsh checked <= 1<<30",
 	"engine.ExecutionContext.defineOwnProperty":    "guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)",
 	"engine.ExecutionContext.getIndex":             "guarded by uint(i) < uint(StringLength()) (an int)",

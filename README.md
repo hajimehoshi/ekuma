@@ -290,9 +290,10 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - The `caller` and `arguments` properties of sloppy functions, a legacy extension that the
   specification leaves to implementations, are accessors of each function. Browsers instead
   change the accessors of `Function.prototype`, which the specification defines to throw. As in
-  SpiderMonkey, `caller` is `null` for a call from strict code, a generator, an async function or
-  a built-in function. A proper tail call from strict code leaves no frame of the strict
-  function, so the function that it calls sees the caller of the strict function instead
+  SpiderMonkey, `caller` is `null` for a call from a strict function, a generator, an async
+  function or a built-in function; a strict direct `eval` inside a sloppy function reports that
+  enclosing sloppy function instead. A proper tail call from strict code leaves no frame of the
+  strict function, so the function that it calls sees the caller of the strict function instead
 - A `WeakMap` or `WeakSet` entry is stored with its key, since Go's garbage collector has no
   ephemerons. A value that refers back to its `WeakMap` therefore keeps the map alive for as long
   as the key is alive
