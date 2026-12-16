@@ -1773,3 +1773,22 @@ func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
 	}
 	runtime.KeepAlive(&m)
 }
+
+func TestUnicodeSetsRepeatedSubtractAndWholeLiteral(t *testing.T) {
+	pat := wtf8.String(`[\p{RGI_Emoji}` + strings.Repeat("--a", 200) + `]`)
+	if err := regexp.Validate(nil, pat, "v"); err != nil {
+		t.Fatalf("Validate(%q) failed: %v", pat[:32], err)
+	}
+	re := mustCompile(t, pat, "v")
+	var m regexp.Matcher
+	if got := mustMatch(t, re, nil, &m, "😀", 0); !slices.Equal(got, []int{0, 2}) {
+		t.Errorf("Match emoji = %v, want [0 2]", got)
+	}
+
+	// Huge plain ASCII literal pattern (> 1 MiB) should report WholeLiteral without rescanning UTF-8.
+	bigLit := wtf8.String(strings.Repeat("a", (1<<20)+16))
+	bigRe := mustCompile(t, bigLit, "")
+	if got, ok := bigRe.WholeLiteral(); !ok || len(got) != len(bigLit) {
+		t.Errorf("WholeLiteral(bigLit) = (len=%d, %v), want (len=%d, true)", len(got), ok, len(bigLit))
+	}
+}

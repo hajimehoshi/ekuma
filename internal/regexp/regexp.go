@@ -160,7 +160,7 @@ func (re *Regexp) ByteSize() int {
 // WholeLiteral returns the nonempty text of an unanchored literal pattern with no lone surrogates.
 func (re *Regexp) WholeLiteral() (wtf8.String, bool) {
 	p := re.prog
-	if !p.whole || p.anchored || !utf8.ValidString(string(p.prefix)) {
+	if !p.whole || p.anchored || (!p.plainASCII && !utf8.ValidString(string(p.prefix))) {
 		return "", false
 	}
 	return p.prefix, true

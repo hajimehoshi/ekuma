@@ -241,7 +241,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	}
 	if prog.anchored {
 		// Every match starts at the start of the subject, with the prefix.
-		if pos != 0 || !strings.HasPrefix(string(s), string(prog.prefix)) {
+		if pos != 0 || !m.hasPrefix(s, prog.prefix) {
 			return nil, nil
 		}
 		sticky = true
@@ -781,7 +781,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 	if len(m.order) == 0 {
 		return m.out
 	}
-	slices.SortFunc(m.order, func(a, b int) int {
+	poll.SortFunc(m.poller, m.order, pollInterval, func(a, b int) int {
 		return cmp.Compare(m.caps[a], m.caps[b])
 	})
 	idx0 := m.order[0]
@@ -1052,7 +1052,10 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pc++
 		case iStr:
 			lit := prog.strs[in.n]
-			if !strings.HasPrefix(string(s[pos:]), string(lit)) {
+			if len(lit) > quickScan && len(lit) <= scanChunk {
+				m.steps -= len(lit)
+			}
+			if !m.hasPrefix(s[pos:], lit) {
 				goto fail
 			}
 			pos += len(lit)
@@ -1200,6 +1203,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				}
 				return false
 			}
+			if m.steps--; m.steps <= 0 {
+				m.poll()
+			}
 			f := m.stack[len(m.stack)-1]
 			m.stack = m.stack[:len(m.stack)-1]
 			switch f.kind {
@@ -1247,9 +1253,6 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					continue
 				}
 				pc, pos = nextPC, nextPos
-			}
-			if m.steps--; m.steps <= 0 {
-				m.poll()
 			}
 			break
 		}
@@ -1397,8 +1400,20 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc++
 		case iStr:
 			lit := prog.strs[in.n]
-			if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
-				goto fail
+			if len(lit) > scanChunk {
+				m.steps = steps
+				ok := m.hasPrefix(s[pos:], lit)
+				steps = m.steps
+				if !ok {
+					goto fail
+				}
+			} else {
+				if len(lit) > quickScan {
+					steps -= len(lit)
+				}
+				if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
+					goto fail
+				}
 			}
 			pos += len(lit)
 			pc++
@@ -1609,6 +1624,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				return false
 			}
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			f := m.stack[len(m.stack)-1]
 			m.stack = m.stack[:len(m.stack)-1]
 			switch f.kind {
@@ -1632,7 +1651,23 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					if f.pos <= f.n {
 						continue
 					}
-					idx := strings.LastIndexByte(string(s[f.n:f.pos]), target)
+					idx := -1
+					for hi := f.pos; hi > f.n; {
+						lo := max(f.n, hi-scanChunk)
+						scanned := hi - lo
+						if scanned > quickScan {
+							steps -= scanned
+						}
+						if j := strings.LastIndexByte(string(s[lo:hi]), target); j >= 0 {
+							idx = (lo - f.n) + j
+							break
+						}
+						hi = lo
+						if hi > f.n && steps <= 0 {
+							m.poll()
+							steps = m.steps
+						}
+					}
 					if idx < 0 {
 						continue
 					}
@@ -1673,19 +1708,36 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pc, pos = int(f.pc)+1, p
 			case fRepSkip:
+				m.steps = steps
 				nextPC, nextPos, ok := m.repSkipBacktrack(f)
+				steps = m.steps
 				if !ok {
 					continue
 				}
 				pc, pos = nextPC, nextPos
 			}
-			if steps--; steps <= 0 {
-				m.poll()
-				steps = m.steps
-			}
 			break
 		}
 	}
+}
+
+func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	if len(prefix) <= scanChunk {
+		return s[:len(prefix)] == prefix
+	}
+	for off := 0; off < len(prefix); off += scanChunk {
+		if off > 0 {
+			m.poll()
+		}
+		end := min(len(prefix), off+scanChunk)
+		if s[off:end] != prefix[off:end] {
+			return false
+		}
+	}
+	return true
 }
 
 // The registers of a loop: regs[n] is the count. The start of the current iteration is kept

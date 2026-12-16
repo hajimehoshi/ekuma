@@ -1156,7 +1156,7 @@ func (p *parser) parseAtomEscape() (*node, rune, bool) {
 	}
 	if p.unicodeSets && c == 'p' {
 		// A property of strings.
-		if data, ok := p.stringPropertyData(); ok {
+		if data, ok := p.stringPropertyData(true); ok {
 			p.chargeStringPropData(data)
 			if p.validateOnly {
 				return nil, 0, false
@@ -1272,11 +1272,14 @@ func (p *parser) propertyExpression() (string, string) {
 
 // stringPropertyData parses \p{...} for a property of strings, returning its precomputed data.
 // It consumes nothing and reports ok=false for other properties.
-func (p *parser) stringPropertyData() (*stringPropData, bool) {
+func (p *parser) stringPropertyData(needData bool) (*stringPropData, bool) {
 	save := p.pos
 	p.pos++
 	name, value := p.propertyExpression()
 	if value == "" && isStringProperty(name) {
+		if !needData {
+			return nil, true
+		}
 		return lookupStringPropertyData(name, p.fold())
 	}
 	p.pos = save
@@ -1539,6 +1542,7 @@ type classValue struct {
 	set               charSet
 	strs              map[string][]rune
 	mayContainStrings bool
+	hasSet            bool
 }
 
 func strKey(s []rune, poll func()) string {
@@ -1604,9 +1608,13 @@ func (p *parser) parseClassSetExpression() classValue {
 		return acc
 	}
 	// The union accumulates into its own copy of the first operand, which may be shared.
+	// Clone acc.strs lazily only if another operand also contributes strings.
 	acc := first
-	acc.set = slices.Clone(acc.set)
-	acc.strs = maps.Clone(acc.strs)
+	strsCloned := false
+	if !p.validateOnly {
+		p.step(len(acc.set) + 1)
+		acc.set = slices.Clone(acc.set)
+	}
 	compactAt := max(charSetCompactThreshold, len(acc.set)*2)
 	for p.peek() != ']' {
 		p.step(1)
@@ -1618,20 +1626,35 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		b, _ := p.classSetOperandOrRange()
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
-		p.step(len(b.set) + 1)
-		acc.set = append(acc.set, b.set...)
-		if len(acc.set) >= compactAt {
-			acc.set = acc.set.normalize(p.poll)
-			compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+		acc.hasSet = acc.hasSet || b.hasSet
+		if !p.validateOnly {
+			p.step(len(b.set) + 1)
+			acc.set = append(acc.set, b.set...)
+			if len(acc.set) >= compactAt {
+				acc.set = acc.set.normalize(p.poll)
+				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+			}
 		}
-		for _, s := range b.strs {
-			p.step(1)
-			acc.addString(s, p.poll)
+		if len(b.strs) > 0 {
+			if acc.strs == nil {
+				acc.strs = make(map[string][]rune, len(b.strs))
+				strsCloned = true
+			} else if !strsCloned {
+				p.step(len(acc.strs) + 1)
+				acc.strs = maps.Clone(acc.strs)
+				strsCloned = true
+			}
+			for k, s := range b.strs {
+				p.step(1)
+				acc.strs[k] = s
+			}
 		}
 	}
 	p.pos++
-	p.step(len(acc.set) + 1)
-	acc.set = acc.set.normalize(p.poll)
+	if !p.validateOnly {
+		p.step(len(acc.set) + 1)
+		acc.set = acc.set.normalize(p.poll)
+	}
 	return acc
 }
 
@@ -1645,13 +1668,25 @@ func (p *parser) expectClassEnd() {
 func (p *parser) intersectValues(a, b classValue) classValue {
 	out := classValue{
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
+		hasSet:            a.hasSet && b.hasSet,
 	}
-	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize(p.poll).intersect(b.set.normalize(p.poll), p.poll)
-	for k, s := range a.strs {
-		p.step(1)
-		if _, ok := b.strs[k]; ok {
-			out.addString(s, p.poll)
+	if !p.validateOnly {
+		p.step(len(a.set) + len(b.set) + 1)
+		out.set = a.set.normalize(p.poll).intersect(b.set.normalize(p.poll), p.poll)
+	}
+	if len(a.strs) > 0 && len(b.strs) > 0 {
+		small, large := a.strs, b.strs
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		for k, s := range small {
+			p.step(1)
+			if _, ok := large[k]; ok {
+				if out.strs == nil {
+					out.strs = make(map[string][]rune)
+				}
+				out.strs[k] = s
+			}
 		}
 	}
 	return out
@@ -1660,13 +1695,25 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 func (p *parser) subtractValues(a, b classValue) classValue {
 	out := classValue{
 		mayContainStrings: a.mayContainStrings,
+		hasSet:            a.hasSet,
 	}
-	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize(p.poll).subtract(b.set.normalize(p.poll), p.poll)
-	for k, s := range a.strs {
-		p.step(1)
-		if _, ok := b.strs[k]; !ok {
-			out.addString(s, p.poll)
+	if !p.validateOnly {
+		p.step(len(a.set) + len(b.set) + 1)
+		out.set = a.set.normalize(p.poll).subtract(b.set.normalize(p.poll), p.poll)
+	}
+	if len(a.strs) > 0 {
+		if len(b.strs) == 0 {
+			out.strs = a.strs
+		} else {
+			for k, s := range a.strs {
+				p.step(1)
+				if _, ok := b.strs[k]; !ok {
+					if out.strs == nil {
+						out.strs = make(map[string][]rune)
+					}
+					out.strs[k] = s
+				}
+			}
 		}
 	}
 	return out
@@ -1700,7 +1747,10 @@ func (p *parser) classSetOperandOrRange() (classValue, bool) {
 
 // rangeValue returns the value of the characters from lo to hi.
 func (p *parser) rangeValue(lo, hi rune) classValue {
-	return p.foldValue(classValue{set: charSet{lo, hi}})
+	if p.validateOnly {
+		return classValue{hasSet: true}
+	}
+	return p.foldValue(classValue{set: charSet{lo, hi}, hasSet: true})
 }
 
 // foldValue closes v over case equivalence when the i flag applies.
@@ -1708,8 +1758,10 @@ func (p *parser) foldValue(v classValue) classValue {
 	if !p.fold() {
 		return v
 	}
-	p.step(len(v.set) + 1)
-	v.set = foldClosure(v.set.normalize(p.poll), true)
+	if !p.validateOnly {
+		p.step(len(v.set) + 1)
+		v.set = foldClosure(v.set.normalize(p.poll), true)
+	}
 	if len(v.strs) > 0 {
 		strs := v.strs
 		v.strs = nil
@@ -1744,7 +1796,10 @@ func (p *parser) classSetOperand() classValue {
 			if v.mayContainStrings {
 				p.fail("negated character class may contain strings")
 			}
-			return classValue{set: v.set.normalize(p.poll).complement(maxRune, p.poll)}
+			if p.validateOnly {
+				return classValue{hasSet: true}
+			}
+			return classValue{set: v.set.normalize(p.poll).complement(maxRune, p.poll), hasSet: true}
 		}
 		return v
 	case '\\':
@@ -1755,20 +1810,31 @@ func (p *parser) classSetOperand() classValue {
 		save := p.pos
 		p.pos++
 		if p.peek() == 'p' {
-			if data, ok := p.stringPropertyData(); ok {
+			if data, ok := p.stringPropertyData(true); ok {
+				if p.validateOnly {
+					return classValue{
+						strs:              data.strs,
+						mayContainStrings: true,
+						hasSet:            len(data.set) > 0,
+					}
+				}
 				return classValue{
 					set:               data.set,
 					strs:              data.strs,
 					mayContainStrings: true,
+					hasSet:            len(data.set) > 0,
 				}
 			}
 		}
-		if s, folded, ok := p.classEscape(true); ok {
+		if s, folded, ok := p.classEscape(!p.validateOnly); ok {
+			if p.validateOnly {
+				return classValue{hasSet: true}
+			}
 			if !folded && p.fold() {
 				p.step(len(s) + 1)
 				s = foldClosure(s, true)
 			}
-			return classValue{set: s}
+			return classValue{set: s, hasSet: len(s) > 0}
 		}
 		p.pos = save
 	}
@@ -1796,7 +1862,9 @@ func (p *parser) classStringDisjunction() classValue {
 		case '}':
 			p.pos++
 			p.addClassString(&v, cur)
-			v.set = v.set.normalize(p.poll)
+			if !p.validateOnly {
+				v.set = v.set.normalize(p.poll)
+			}
 			return v
 		case '|':
 			p.pos++
@@ -1816,6 +1884,11 @@ func (p *parser) classStringDisjunction() classValue {
 func (p *parser) addClassString(v *classValue, s []rune) {
 	if len(s) != 1 {
 		v.mayContainStrings = true
+	} else {
+		v.hasSet = true
+		if p.validateOnly {
+			return
+		}
 	}
 	v.addString(s, p.poll)
 }
@@ -1949,7 +2022,7 @@ func (p *parser) chargeClassValue(v classValue) {
 			insts += p.litInsts(s)
 		}
 	}
-	if len(v.set) > 0 {
+	if len(v.set) > 0 || v.hasSet {
 		subs++
 		nodes++
 		insts++

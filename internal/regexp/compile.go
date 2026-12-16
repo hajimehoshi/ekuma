@@ -143,6 +143,9 @@ type program struct {
 	// whole is set when the pattern is prefix alone, without groups.
 	whole bool
 
+	// plainASCII is set when prefix is known to contain only ASCII bytes.
+	plainASCII bool
+
 	// byteSize is the approximate compiled memory size in bytes.
 	byteSize int
 }
@@ -186,7 +189,7 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 		if flags&FlagIgnoreCase != 0 {
 			c.prog.foldPrefix, c.prog.foldWhole = pattern, true
 		} else {
-			c.prog.prefix, c.prog.whole = pattern, true
+			c.prog.prefix, c.prog.whole, c.prog.plainASCII = pattern, true, true
 		}
 		c.prog.byteSize = c.computeByteSize()
 		return c.prog
