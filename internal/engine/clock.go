@@ -38,7 +38,7 @@ func (ag *agent) SetClock(now func() time.Time) {
 	ag.clock = now
 	ag.SetHasHostClock(now != nil)
 	ag.clockEpoch.Add(1)
-	if ag.awaiting {
+	if ag.awaiting.Load() {
 		ag.mailbox.poke()
 	}
 }

@@ -1294,6 +1294,7 @@ var bulkBuiltinAllowlist = map[string]string{
 	"storage.Truncated":                      "generic slice tail-zeroing helper used across bounded callers",
 	"storage.Object.leaveSlots":              "reachable from context-free VM.ValueOf; clears detached slot storage",
 	"storage.Object.appendNum":               "guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy",
+	"storage.Clear":                          "chunked loop at PollChunk with p.Poll()",
 
 	// internal/collection
 	"collection.Table.resizeSmall":   "bounded by blockSize (128)",

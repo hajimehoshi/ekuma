@@ -99,7 +99,7 @@ func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value,
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
 	}
-	if cx.entered > 0 {
+	if cx.entered.Load() > 0 {
 		return cx.enterBoundary(f)
 	}
 	cx.enteredRealm = cx.realm
@@ -143,15 +143,14 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 
 // enterBoundary implements [ExecutionContext.enter].
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
-	outermost := cx.entered == 0
-	cx.entered++
+	outermost := cx.entered.Add(1) == 1
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
 		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
 	}
 	var completed bool
 	defer func() {
-		cx.entered--
+		cx.entered.Add(-1)
 		if !outermost {
 			cx.entryFrames = cx.entryFrames[:len(cx.entryFrames)-1]
 			cx.entryNatives = cx.entryNatives[:len(cx.entryNatives)-1]
@@ -276,10 +275,10 @@ func (ag *agent) RecoverInterrupt(r any) error {
 	case *xerrors.InternalError:
 		if v.Claim(ag) {
 			if !ag.Running() {
-				ag.failure = nil
+				ag.failure.Store(nil)
 				return v
 			}
-			ag.failure = v
+			ag.failure.Store(v)
 		}
 	}
 	panic(r)
@@ -287,11 +286,14 @@ func (ag *agent) RecoverInterrupt(r any) error {
 
 // Discard permanently stops the agent and unregisters its asynchronous waiters.
 func (ag *agent) Discard() {
-	ag.discardStack()
-	if ag.unusable {
+	ag.unusable.Store(true)
+	if ag.Running() {
 		return
 	}
-	ag.unusable = true
+	if ag.discarded.Swap(true) {
+		return
+	}
+	ag.discardStack()
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}

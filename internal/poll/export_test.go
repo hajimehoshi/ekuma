@@ -3,4 +3,7 @@
 
 package poll
 
-var MergeChunkBounds = mergeChunkBounds
+var (
+	MergeChunkBounds = mergeChunkBounds
+	ChunkEnd         = chunkEnd
+)

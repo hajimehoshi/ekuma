@@ -1197,7 +1197,7 @@ func (cx *ExecutionContext) promiseResolveThenableJob(p *storage.Object, thenabl
 // FinalizationRegistry objects. It does nothing unless it is called by the outermost call
 // into the engine, as jobs only run when no other JavaScript is running.
 func (cx *ExecutionContext) runJobs() {
-	if cx.entered != 1 || cx.awaiting {
+	if cx.entered.Load() != 1 || cx.awaiting.Load() {
 		return
 	}
 	for {

@@ -1168,6 +1168,32 @@ func TestOuterContextCancelAcrossReentrantDistinctContext(t *testing.T) {
 		}
 	})
 
+	t.Run("GoexitDuringParsePoisonsVM", func(t *testing.T) {
+		largeSrc := "var x = 0;\n" + strings.Repeat("x += 1;\n", 10000)
+		for _, kind := range []string{"ParseScript", "ParseModule"} {
+			t.Run(kind, func(t *testing.T) {
+				var vm ekuma.VM
+				restore := ekuma.SetParsePollHook(func() {
+					runtime.Goexit()
+				})
+				defer restore()
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if kind == "ParseScript" {
+						_, _ = vm.ParseScript(t.Context(), "big.js", largeSrc)
+					} else {
+						_, _ = vm.ParseModule(t.Context(), "big.mjs", largeSrc)
+					}
+				}()
+				<-done
+
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	})
+
 	t.Run("ValueErrorPrecedenceAndUnboundParse", func(t *testing.T) {
 		var vm ekuma.VM
 		outerCause := errors.New("outer canceled")

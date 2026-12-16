@@ -24,7 +24,7 @@ type Poller struct {
 	interruptCause atomic.Pointer[error]
 
 	// raised is the interruption that is unwinding to the outermost call from Go.
-	raised *InterruptSignal
+	raised atomic.Pointer[InterruptSignal]
 
 	// Test-only poll and allocation-gap watchdog state (pure numeric/bool fields).
 	trackPolls  bool
@@ -38,12 +38,12 @@ func (p *Poller) Interrupted() bool              { return p.interruptFlag.Load()
 func (p *Poller) SetInterrupted(v bool)          { p.interruptFlag.Store(v) }
 func (p *Poller) PendingInterruptCause() *error  { return p.interruptCause.Load() }
 func (p *Poller) SetInterruptCause(cause *error) { p.interruptCause.Store(cause) }
-func (p *Poller) ClearRaised()                   { p.raised = nil }
-func (p *Poller) HasRaised() bool                { return p.raised != nil }
+func (p *Poller) ClearRaised()                   { p.raised.Store(nil) }
+func (p *Poller) HasRaised() bool                { return p.raised.Load() != nil }
 
 // OwnsInterrupt reports whether sig is the pending interruption raised by p.
 func (p *Poller) OwnsInterrupt(sig *InterruptSignal) bool {
-	return sig != nil && p.raised == sig
+	return sig != nil && p.raised.Load() == sig
 }
 
 // RecordPollIfTracking records a poll when watchdog tracking is enabled.
@@ -117,18 +117,19 @@ func (p *Poller) StopPollWatchdog() (pollCount, maxAllocGap uint64) {
 // Raise panics with the pending interruption, if there is one.
 func (p *Poller) Raise() {
 	if c := p.interruptCause.Swap(nil); c != nil {
-		p.raised = &InterruptSignal{
+		sig := &InterruptSignal{
 			Cause: *c,
 		}
-		panic(p.raised)
+		p.raised.Store(sig)
+		panic(sig)
 	}
 }
 
 // ResumeInterruption panics again with an interruption that a host callback recovered before
 // the interruption reached the outermost call from Go.
 func (p *Poller) ResumeInterruption() {
-	if p.raised != nil {
-		panic(p.raised)
+	if sig := p.raised.Load(); sig != nil {
+		panic(sig)
 	}
 }
 
@@ -172,7 +173,7 @@ func comparedBytes(v Value) int {
 // elements. src must not overlap the storage of dst past its length. When the call stops, dst is
 // unchanged except there.
 func appendSlice[T any](p *Poller, dst, src []T) []T {
-	if len(dst)+len(src) <= PollChunk {
+	if len(dst) <= PollChunk && len(src) <= PollChunk-len(dst) {
 		return append(dst, src...)
 	}
 	p.Poll()
@@ -222,21 +223,24 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 		}
 		return
 	}
-	for off := 0; off < count; off += PollChunk {
+	for off := 0; off < count; {
 		if off > 0 {
 			p.Poll()
 		}
-		end := min(off+PollChunk, count)
+		end := off + min(PollChunk, count-off)
 		copy(s[to+off:to+end], s[from+off:from+end])
+		off = end
 	}
 }
 
 // Clear is clear, checking for an interruption while it clears many elements.
 func Clear[T any](p *Poller, s []T) {
-	for i := 0; i < len(s); i += PollChunk {
+	for i := 0; i < len(s); {
 		if i > 0 {
 			p.Poll()
 		}
-		clear(s[i:min(i+PollChunk, len(s))])
+		end := i + min(PollChunk, len(s)-i)
+		clear(s[i:end])
+		i = end
 	}
 }

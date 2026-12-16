@@ -124,17 +124,17 @@ func (ag *agent) ClearInterrupt() {
 
 // Unusable reports whether the agent cannot run JavaScript.
 func (ag *agent) Unusable() bool {
-	return ag.Poller.HasRaised() || ag.failure != nil || ag.unusable
+	return ag.Poller.HasRaised() || ag.failure.Load() != nil || ag.unusable.Load()
 }
 
 // ResumeInterruption panics again with an interruption or internal failure that a host callback
 // recovered before it reached the outermost call from Go. It also panics if the agent was discarded.
 func (ag *agent) ResumeInterruption() {
 	ag.Poller.ResumeInterruption()
-	if ag.failure != nil {
-		panic(ag.failure)
+	if f := ag.failure.Load(); f != nil {
+		panic(f)
 	}
-	if ag.unusable {
+	if ag.unusable.Load() {
 		panic("ekuma: VM is unusable")
 	}
 }
@@ -308,14 +308,15 @@ type agent struct {
 	depth int
 
 	// entered is the number of calls from Go code outside the engine that are running.
-	entered int
+	entered atomic.Int32
 
 	// pollDepth is the number of active host-side context-aware calls that recover interruptions.
 	pollDepth int
 
 	// failure keeps an internal failure unwinding even if a host callback recovers it.
-	failure  *xerrors.InternalError
-	unusable bool
+	failure   atomic.Pointer[xerrors.InternalError]
+	unusable  atomic.Bool
+	discarded atomic.Bool
 
 	thrown   storage.Value
 	thrownAt throwSite
@@ -351,7 +352,7 @@ type agent struct {
 	execTier uint8
 
 	// awaiting reports whether AwaitJobs is active.
-	awaiting bool
+	awaiting atomic.Bool
 
 	// canSuspend is AgentCanSuspend.
 	canSuspend bool
@@ -587,7 +588,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object
 	// A message that quotes a value of the script can be longer than a string may be.
 	clipped := storage.Clip(msg, storage.MaxStringLength, "")
 	var poller poll.Poller
-	if cx.entered > 0 {
+	if cx.entered.Load() > 0 {
 		poller = cx
 	}
 	w := storage.Clip(wtf8.FromValidUTF8(poller, clipped), storage.MaxStringLength, "")
@@ -646,7 +647,7 @@ const maxStackFrames = 16
 // shows are read now, and the trace is formatted when it is first read.
 func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, natives int) *storage.ErrorData {
 	var poller poll.Poller
-	if ag.entered > 0 {
+	if ag.entered.Load() > 0 {
 		poller = ag
 	}
 	name := wtf8.String("Error")

@@ -210,6 +210,9 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 	defer func() {
 		r := recover()
 		if r == nil {
+			if !finished && vm != nil {
+				vm.e.Discard()
+			}
 			return
 		}
 		var zero T

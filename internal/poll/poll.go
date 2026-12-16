@@ -59,6 +59,10 @@ func CopyString[S ~string](poller Poller, dst []byte, src S) int {
 	return n
 }
 
+func chunkEnd(i, chunk, n int) int {
+	return i + min(chunk, n-i)
+}
+
 // Clear is clear, polling poller every [Chunk] elements.
 // A nil poller is ignored.
 func Clear[T any](poller Poller, s []T) {
@@ -66,11 +70,13 @@ func Clear[T any](poller Poller, s []T) {
 		clear(s)
 		return
 	}
-	for i := 0; i < len(s); i += Chunk {
+	for i := 0; i < len(s); {
 		if i > 0 {
 			poller.Poll()
 		}
-		clear(s[i:min(i+Chunk, len(s))])
+		end := chunkEnd(i, Chunk, len(s))
+		clear(s[i:end])
+		i = end
 	}
 }
 
@@ -95,11 +101,15 @@ func (p *Pacer) Step(poller Poller) {
 // Steps counts n steps and polls poller when a check is due.
 // A nil poller is ignored.
 func (p *Pacer) Steps(poller Poller, n int) {
-	p.steps += n
-	if p.steps >= Interval {
+	if n <= 0 {
+		return
+	}
+	if n >= Interval-p.steps {
 		p.steps = 0
 		if poller != nil {
 			poller.Poll()
 		}
+		return
 	}
+	p.steps += n
 }
