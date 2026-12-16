@@ -9,10 +9,9 @@ import (
 
 // NewSymbol returns a new symbol. desc is its description when hasDesc is set.
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
-	// Only inline text can keep the string object's realm alive.
-	if len(desc) <= maxDetachBytes {
-		desc = wtf8.Clone(desc)
-	}
+	// Detach desc so the symbol and Space.symbolRegistry never retain a foreign realm's
+	// inline text object or a larger parent string backing buffer.
+	desc = wtf8.ClonePoll(&sp.Poller, desc)
 	if hasDesc {
 		return (&textTailObject{
 			kind:  KindSymbol,

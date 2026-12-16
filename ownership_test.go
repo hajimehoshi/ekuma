@@ -2458,3 +2458,118 @@ func TestObjectTagStringRetention(t *testing.T) {
 		runtime.KeepAlive(&vm)
 	})
 }
+
+func TestSymbolDescriptionRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("HostStringSlice", func(t *testing.T) {
+		var vm ekuma.VM
+		var keptLocal ekuma.Value
+		const sliceLen = 384
+		wantDesc := strings.Repeat("host_sym_desc_", 32)[:sliceLen]
+
+		wHuge := func() weak.Pointer[byte] {
+			huge := wantDesc + strings.Repeat("S", 4<<20)
+			if err := vm.Global().Set(ctx, "sub", vm.ValueOf(huge[:sliceLen])); err != nil {
+				t.Fatal(err)
+			}
+			v, err := runScript(ctx, &vm, "sym.js", `(() => {
+				const s1 = Symbol(globalThis.sub);
+				globalThis.regSym = Symbol.for(globalThis.sub);
+				delete globalThis.sub;
+				return s1;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keptLocal = v
+			return weak.Make(unsafe.StringData(huge))
+		}()
+
+		for range 10 {
+			runtime.GC()
+			if wHuge.Value() == nil {
+				break
+			}
+		}
+		if wHuge.Value() != nil {
+			t.Error("Symbol / Symbol.for retained multi-megabyte host parent string")
+		}
+
+		if err := vm.Global().Set(ctx, "expected", vm.ValueOf(wantDesc)); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "localSym", keptLocal); err != nil {
+			t.Fatal(err)
+		}
+		ok, err := runScript(ctx, &vm, "check.js", `
+			Symbol.for(expected) === regSym &&
+			Symbol.keyFor(regSym) === expected &&
+			regSym.description === expected &&
+			localSym.description === expected
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok.Bool() {
+			t.Error("Symbol / Symbol.for description or registry lookup mismatch")
+		}
+		runtime.KeepAlive(keptLocal)
+	})
+
+	t.Run("JSConcatSlice", func(t *testing.T) {
+		var vm ekuma.VM
+		var keptLocal ekuma.Value
+		const sliceLen = 384
+		wantDesc := strings.Repeat("js_concat_sym_", 32)[:sliceLen]
+
+		wHuge := func() weak.Pointer[byte] {
+			v, err := runScript(ctx, &vm, "concat.js", `(() => {
+				let s = "js_concat_sym_";
+				while (s.length < (4 << 20)) {
+					s += s;
+				}
+				const sub = s.slice(0, 384);
+				globalThis.localSym = Symbol(sub);
+				globalThis.regSym = Symbol.for(sub);
+				return s;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sym, err := vm.Global().Get(ctx, "localSym")
+			if err != nil {
+				t.Fatal(err)
+			}
+			keptLocal = sym
+			return weak.Make(unsafe.StringData(v.String()))
+		}()
+
+		for range 10 {
+			runtime.GC()
+			if wHuge.Value() == nil {
+				break
+			}
+		}
+		if wHuge.Value() != nil {
+			t.Error("Symbol / Symbol.for retained multi-megabyte JS concatenated parent string")
+		}
+
+		if err := vm.Global().Set(ctx, "expected", vm.ValueOf(wantDesc)); err != nil {
+			t.Fatal(err)
+		}
+		ok, err := runScript(ctx, &vm, "check.js", `
+			Symbol.for(expected) === regSym &&
+			Symbol.keyFor(regSym) === expected &&
+			regSym.description === expected &&
+			localSym.description === expected
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok.Bool() {
+			t.Error("Symbol / Symbol.for description or registry lookup mismatch")
+		}
+		runtime.KeepAlive(keptLocal)
+	})
+}

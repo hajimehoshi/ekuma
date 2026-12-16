@@ -25,6 +25,26 @@ func Clone(s String) String {
 	return String(strings.Clone(string(s)))
 }
 
+// ClonePoll returns a fresh copy of s, polling poller on large inputs when poller is non-nil.
+func ClonePoll(poller poll.Poller, s String) String {
+	if len(s) == 0 {
+		return ""
+	}
+	if poller == nil || len(s) <= poll.Chunk {
+		return String(strings.Clone(string(s)))
+	}
+	poller.Poll()
+	var b strings.Builder
+	b.Grow(len(s))
+	for len(s) > poll.Chunk {
+		b.WriteString(string(s[:poll.Chunk]))
+		s = s[poll.Chunk:]
+		poller.Poll()
+	}
+	b.WriteString(string(s))
+	return String(b.String())
+}
+
 const (
 	surrogateMin     = 0xD800
 	lowSurrogateMin  = 0xDC00
