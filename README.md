@@ -6,7 +6,7 @@ Ekuma is a JavaScript engine written in pure Go. Its bytecode interpreter runs w
 implements nearly all of ES2026. The Go API is unstable. See [Status](#status).
 
 <!--
-For agents: When Ekuma v1 is released, remove the sentence
+Maintainers: When Ekuma v1 is released, remove the sentence
 "The Go API is unstable." and this comment.
 -->
 
@@ -84,7 +84,7 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 ## Differences from other engines for Go
 
 <!--
-For agents: When updating engine versions in _bench/go.mod, check the Latest
+Maintainers: When updating engine versions in _bench/go.mod, check the Latest
 release column below and update release versions and dates as needed. The
 Performance section records the engine versions used for its measurements.
 -->
@@ -157,9 +157,10 @@ receives rejections still unhandled after those jobs run. Promise continuations,
 
 ### Time and randomness
 
-`Date`, `Temporal`, and `Intl.DateTimeFormat` use the local time zone by default. Override it
-with `VM.SetTimeZone`, the clock with `VM.SetClock`, and the source of `Math.random` with
-`VM.SetRandomSource`.
+`Date`, `Temporal`, and `Intl.DateTimeFormat` use the local time zone by default. Built-in IANA
+zone and link tables track a pinned tzdata release, while transition rules come from the host OS
+or Go's `zoneinfo` source. Override the time zone with `VM.SetTimeZone`, the clock with
+`VM.SetClock`, and the source of `Math.random` with `VM.SetRandomSource`.
 
 ### Intl
 
@@ -193,10 +194,12 @@ notified or time out. With no pending jobs or waiters, it returns immediately.
 Use a context with a deadline to cancel script execution and the promise jobs it runs.
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
 setters, or proxies, and module operations such as `Module.LoadRequestedModules`, `Module.Link`,
-and `Module.Namespace` can also run pending jobs. Give these operations and `VM.ParseJSONModule` a
-deadline too when working with values from unreliable scripts. Host callbacks (`Func`,
-`VM.SetUnhandledRejection`, `VM.SetModuleLoader`, and `VM.SetImportMeta`) receive the active
-context, and reentrant calls made inside them also inherit the outer call's context.
+and `Module.Namespace` can also run pending jobs. Parsing operations (`VM.ParseScript`,
+`VM.ParseModule`, `VM.ParseJSONModule`, `ParseUnboundScript`, and `ParseUnboundModule`) run no
+pending jobs, but still accept a context so large inputs can be bounded with a deadline. Give these
+operations a deadline when working with values or inputs from unreliable scripts. Host callbacks
+(`Func`, `VM.SetUnhandledRejection`, `VM.SetModuleLoader`, and `VM.SetImportMeta`) receive the
+active context, and reentrant calls made inside them also inherit the outer call's context.
 
 Each VM runs in the host process. For untrusted scripts, run Ekuma in a separate process
 with operating-system resource limits. See [Missing](#missing) for the current gaps in
@@ -209,12 +212,14 @@ per-VM resource controls.
 
 Ekuma checks its pure Go implementation of `Intl` (ECMA-402) against ICU’s own tests for
 collation, segmentation, and locale-aware formatting. The suite also checks Unicode normalization
-and `Temporal` calendars. In 122 of 131 subtests, Ekuma matched the pinned ICU 78.3 and 79.1
-fixtures on every case it ran. The other nine recorded 331 expected differences, including 278
-where only the spacing in a formatted date range differed and 32 where ECMA-402 derives date
-ranges from the resolved single-date pattern rather than ICU’s raw input skeleton. When an
-upstream fixture disagrees with ECMA-402 or CLDR, Ekuma follows the specification. The run had
-no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstream-inventory.md).
+and `Temporal` calendars. In 120 of 131 subtests, Ekuma matched the pinned ICU 78.3 and 79.1
+fixtures on every case it ran. The other 11 recorded 394 expected differences, including 278
+where only the spacing in a formatted date range differed, 62 in `Intl.DisplayNames`
+(`localeDisplayName.txt`) where Ekuma preserves parentheses inside dialect display names per
+UTS #35 Part 2 where ICU replaces them, and 32 where ECMA-402 derives date ranges from the
+resolved single-date pattern rather than ICU’s raw input skeleton. When an upstream fixture
+disagrees with ECMA-402 or CLDR, Ekuma follows the specification. The run had no unexpected
+failures. See the [ICU coverage inventory](internal/icutest/upstream-inventory.md).
 
 ### Implemented
 
@@ -242,65 +247,69 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - `Date`, `Temporal`, and `Intl.DateTimeFormat` use the rules of `time.Local` or the location
   passed to `VM.SetTimeZone` when it has an IANA identifier. Otherwise, `Date` truncates offsets
   to whole minutes and `Temporal` and `Intl` use the current offset as the default time zone.
-- Ekuma's generated Unicode tables (including JavaScript identifier tables) follow Unicode 17.0.0
-  consistently regardless of the Go build toolchain's standard library `unicode` version, and are
-  updated when a new Go release adopts a newer Unicode version.
-- Native builds load named time zones from system zoneinfo and Go's `time.LoadLocation` sources.
-  With `GOOS=js`, the host's `Intl.DateTimeFormat` must also recognize the zone. Local `Date`
-  operations use the JavaScript host's `Date` by default.
+- Ekuma's generated Unicode tables (including JavaScript identifier tables and `internal/unorm`)
+  pin Unicode 17.0.0, while some `RegExp` character property and case helpers and `Intl` character
+  classification checks use Go's standard library `unicode` package (which also targets Unicode
+  17.0.0 in Go 1.27).
+- Built-in IANA time zone and link tables track a pinned tzdata release, while transition rules
+  come from the host OS or Go's `time.LoadLocation` (`zoneinfo`) source. With `GOOS=js`, the host's
+  `Intl.DateTimeFormat` must also recognize the zone, and local `Date` operations use the
+  JavaScript host's `Date` by default.
 - Without [Intl](#intl), `Temporal` supports only the `iso8601` calendar, the `toLocale*String`
   methods of `Date` use a fixed English format and those of numbers ignore the locale,
   `localeCompare` compares normalized code units, and case conversion ignores the locale.
 - `Intl.Collator` follows CLDR root collation and locale tailorings. In the root, Ekuma sorts
-  Han by code point and ICU sorts by radical and stroke
+  Han by code point and ICU sorts by radical and stroke.
 - `Intl.Segmenter` uses dictionary word boundaries for Chinese, Japanese, Thai, Khmer and
-  Burmese text in every locale. Greek locales also tailor sentence breaks at question marks
+  Burmese text in every locale. Greek locales also tailor sentence breaks at question marks.
 - `Intl.DisplayNames` uses a regular CLDR variant's canonical subtag when the display
   locale has no translation. If another subtag has no display name, the result is the
-  canonical language code, or `undefined` with `fallback: "none"`
+  canonical language code, or `undefined` with `fallback: "none"`. For dialect display names,
+  Ekuma preserves parentheses inside the base language or dialect name (`{0}`) per UTS #35 Part 2,
+  where ICU's `localeDisplayName.txt` fixture replaces them (62 expected differences).
 - `Intl.DurationFormat` separates the fields of the `digital` style as CLDR's duration patterns
-  do, such as `1.02.03` in Serbian, where ICU uses the time separator
+  do, such as `1.02.03` in Serbian, where ICU uses the time separator.
 - `Intl.DateTimeFormat` uses the names that CLDR's root locale gives a metazone through
-  another one, such as `Greenwich Mean Time` for London in winter, where ICU uses the offset
+  another one, such as `Greenwich Mean Time` for London in winter, where ICU uses the offset.
 - `Intl.DateTimeFormat.prototype.formatRange` selects interval patterns from the resolved
   single-date pattern (as ECMA-402 requires and browsers do), whereas ICU's `DateIntervalFormat`
   fixtures test raw input skeletons directly. It also preserves `shortOffset`/`longOffset` time
   zone names, keeps distinct time zone names or offsets across DST fall-back transitions instead
   of collapsing to `"shared"`, and distinguishes flexible `dayPeriod` values within the same
-  AM/PM half
+  AM/PM half.
 - `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
   `accounting` currency ranges (such as `~($1.00)`), where ICU omits it, and keeps compact affixes
-  and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them
+  and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them.
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
-  every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale
+  every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale.
 - Property inline caches on live functions may retain a small bounded number of the most recently
-  observed object shapes and prototypes in the same realm
+  observed object shapes and prototypes in the same realm.
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
   larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
-  larger `*big.Int`, and a `Func` that returns one throws a RangeError
+  larger `*big.Int`, and a `Func` that returns one throws a RangeError.
 - A `RegExp` match whose backtracking state grows past a fixed limit throws a RangeError; a
   pattern that repeats a group or an alternation over a subject of several hundred thousand
-  characters can reach it
+  characters can reach it.
 - Source phase imports and `%AbstractModuleSource%` exist, but importing the source of any
-  module throws a SyntaxError, since no host API gives a module a module source
+  module throws a SyntaxError, since no host API gives a module a module source.
 - `Function.prototype[Symbol.metadata]` is `null`, as the spec text of the decorator metadata
   proposal defines it, so a class without decorators inherits `null` unless its superclass has
-  metadata
+  metadata.
 - `Error.prototype.stack` is an accessor, as the Error Stack Accessor proposal defines it. Its
   setter accepts and stores any value, matching V8, SpiderMonkey, and JavaScriptCore rather than
-  throwing a TypeError for non-strings as in the Stage 3 proposal
+  throwing a TypeError for non-strings as in the Stage 3 proposal.
 - The `caller` and `arguments` properties of sloppy functions, a legacy extension that the
   specification leaves to implementations, are accessors of each function. Browsers instead
   change the accessors of `Function.prototype`, which the specification defines to throw. As in
   SpiderMonkey, `caller` is `null` for a call from a strict function, a generator, an async
   function or a built-in function; a strict direct `eval` inside a sloppy function reports that
   enclosing sloppy function instead. A proper tail call from strict code leaves no frame of the
-  strict function, so the function that it calls sees the caller of the strict function instead
+  strict function, so the function that it calls sees the caller of the strict function instead.
 - A `WeakMap` or `WeakSet` entry is stored with its key, since Go's garbage collector has no
   ephemerons. A value that refers back to its `WeakMap` therefore keeps the map alive for as long
-  as the key is alive
+  as the key is alive.
 - When a `Map` or `Set` is compacted, an unfinished iterator keeps the positions of deleted
-  entries until its next step so it can resume in insertion order
+  entries until its next step so it can resume in insertion order.
 
 ### Missing
 
@@ -338,6 +347,12 @@ and selects ICU files from the [upstream path inventory](internal/icutest/upstre
 | V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](internal/jstest/testdata/v8-revision.txt) | [Test expectations](internal/jstest/testdata/v8-failures.txt) |
 
 See the [ICU fixture inventory](internal/icutest/README.md) for coverage and focused test commands.
+If the local Go toolchain's `zoneinfo.zip` differs from the pinned tzdata archive used by
+`TestICU/transitions`, set `EKUMA_ICU_ZONEINFO` to a local copy of the pinned `zoneinfo.zip`.
+
+When `EKUMA_TEST262` is set (or the Test262 checkout is present in the default cache path),
+`go test ./internal/compiler` also runs `TestValidateTest262`, compiling and validating Test262
+scripts with `(*bytecode.Func).Validate`.
 
 When a fixture and a published specification or data release disagree, record what the fixture
 expects, which revision Ekuma follows, and what change would warrant revisiting the decision.
@@ -359,13 +374,15 @@ go test -count=1 -v -run '^TestTest262$' . -test262.dir test/intl402/Collator
 go test -count=1 -v -run '^TestV8$' . -v8.dir test/intl/collator
 ```
 
-To run the opt-in differential `Intl` tests (the curated matrix and randomized fuzzer) against a
-local Node.js (V8/ICU) binary, set `EKUMA_NODE_DIFF=1` (or `EKUMA_NODE=/path/to/node`). Control
-the fuzzer's seed, case count, and comma-separated API filter with `-intl.diff.seed`,
-`-intl.diff.cases`, and `-intl.diff.api`:
+To run the opt-in differential tests against a local Node.js (V8/ICU) binary, set
+`EKUMA_NODE_DIFF=1` (or `EKUMA_NODE=/path/to/node`). For `Intl` (the curated matrix and randomized
+fuzzer), control the fuzzer's seed, case count, and comma-separated API filter with
+`-intl.diff.seed`, `-intl.diff.cases`, and `-intl.diff.api`; for module loading, linking, and
+evaluation, run `TestModuleModelDiffNode` in `./internal/engine`:
 
 ```sh
 EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiff' ./intl -intl.diff.seed=1 -intl.diff.cases=500
+EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestModuleModelDiffNode$' ./internal/engine
 ```
 
 ## License
@@ -373,10 +390,11 @@ EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiff' ./intl -intl.diff.see
 Ekuma's code is licensed under [0BSD](LICENSE). The data tables Ekuma generates
 from Unicode, CLDR, and ICU releases are licensed under the [Unicode License v3](internal/unicode/LICENSE).
 The historical [Chinese](internal/intl/calendar/NOTICE-lunarsolar) and [Korean](internal/intl/calendar/NOTICE-dotnet) calendar tables are licensed under the MIT License.
-The [purego](internal/intl/locale/NOTICE-purego) dependency used by `intl` on `GOOS=darwin`, `GOOS=ios`, and Cgo-enabled `GOOS=android` builds is licensed under the Apache License 2.0 (with Go-derived headers under a BSD-3-Clause notice).
+The ICU4C word-break dictionaries embedded by `intl` include BSD-3-Clause notices ([Burmese](internal/unicode/wordbreak/NOTICE-burmese), [Chinese/Japanese](internal/unicode/wordbreak/NOTICE-cj)) as well as IPADIC and ICOT Free Software terms ([Chinese/Japanese](internal/unicode/wordbreak/NOTICE-cj)).
+The [purego](internal/intl/locale/NOTICE-purego) dependency used by `intl` on `GOOS=darwin` and on Cgo-enabled `GOOS=ios` and `GOOS=android` builds is licensed under the Apache License 2.0 (with Go-derived headers under a BSD-3-Clause notice).
 
-Every build includes Unicode character and emoji data, so all distributions must
-include the Unicode copyright and permission notice.
+Every build embeds Unicode character, emoji, and normalization (`internal/unorm`) data under the
+Unicode License v3, so all distributions must include the Unicode copyright and permission notice.
 
 - Windows builds must also include the [CLDR time zone mapping notice](internal/datetime/NOTICE),
   even when built without `intl`.
@@ -386,7 +404,7 @@ include the Unicode copyright and permission notice.
   - [ICU calendar data](internal/intl/calendar/NOTICE)
   - [Historical Chinese calendar data from Lunar-Solar-Calendar-Converter (MIT)](internal/intl/calendar/NOTICE-lunarsolar)
   - [Historical Korean calendar data from .NET (MIT)](internal/intl/calendar/NOTICE-dotnet)
-  - [purego](https://github.com/ebitengine/purego) ([Apache License 2.0](internal/intl/locale/NOTICE-purego); linked on `GOOS=darwin` and `GOOS=ios`, and on `GOOS=android` when Cgo is enabled, for system locale detection)
+  - [purego](https://github.com/ebitengine/purego) ([Apache License 2.0](internal/intl/locale/NOTICE-purego); linked on `GOOS=darwin`, and on `GOOS=ios` and `GOOS=android` when Cgo is enabled, for system locale detection)
   - ICU4C word break dictionaries
     - [Thai](internal/unicode/wordbreak/NOTICE-thai)
     - [Khmer](internal/unicode/wordbreak/NOTICE-khmer)

@@ -161,9 +161,11 @@ tables use 2026f. [Known results](testdata/icu-failures.txt)
 counts, UTC offsets, and local times around named-zone boundaries.
 `tzoffloc.cpp` and `caltest.cpp` check all four Temporal disambiguation modes
 for gaps and overlaps, including Lord Howe's 30-minute overlap and Apia's
-skipped day. The VM uses Go 1.27.4's tzdata 2026c, which agrees with ICU's
-2026e rules for these cases. If the installed Go archive differs, set
-`EKUMA_ICU_ZONEINFO` to a local copy of the [pinned zoneinfo.zip](https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip).
+skipped day. `TestICU/transitions` verifies the SHA-256 of the Go toolchain's
+`zoneinfo.zip` against Go 1.27.4's tzdata 2026c archive (which agrees with ICU's
+2026e rules for these cases). When running with a Go toolchain whose
+`zoneinfo.zip` differs, `TestICU/transitions` requires `EKUMA_ICU_ZONEINFO` to
+point to a local copy of the [pinned zoneinfo.zip](https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip).
 
 ## Locale-tailored collation
 
@@ -193,7 +195,7 @@ supplies `isWordLike` for matching spans. ICU’s `emoji-test.txt` adds 3,210
 inputs that must each form a single grapheme and word segment, including
 non-fully-qualified emoji. Exclusions cover line and title breaking, sentence
 suppression, and custom rules. One POSIX English row differs on word
-boundaries around punctuation. [Known results](testdata/icu-failures.txt) · [Ekuma dictionary and surrogate regressions](../../intl/intl_test.go#L241-L255) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
+boundaries around punctuation. [Known results](testdata/icu-failures.txt) · Ekuma dictionary and surrogate regressions (`TestLocaleSensitiveMethods`: `"Thai and Chinese word iteration"` and `"segment of a surrogate pair"` in [`intl/intl_test.go`](../../intl/intl_test.go)) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
 
 ## Regular expression captures
 
