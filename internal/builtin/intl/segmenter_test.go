@@ -5,8 +5,10 @@ package intl
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -135,4 +137,49 @@ func TestSegmentsDataLargeLazyWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	ns := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	initSegmenter(cx, ns)
+
+	var iter storage.Value
+	var weakStr weak.Pointer[storage.Object]
+	func() {
+		// > 2 MiB input string exercises the large lazy-window iterator path.
+		big := cx.NewString(wtf8.String(strings.Repeat("hello world ", 200000)))
+		weakStr = weak.Make(big.Object())
+		sd := &segmenterData{
+			locale:      "en",
+			granularity: "word",
+		}
+		seg := storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, big, big.String())))
+		iter = segmentsIterator(cx, seg, nil)
+		for {
+			res := segmentIteratorNext(cx, iter, nil)
+			if storage.ToBoolean(cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyDone)))) {
+				break
+			}
+		}
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if weakStr.Value() == nil {
+			break
+		}
+	}
+	if weakStr.Value() != nil {
+		t.Error("exhausted %SegmentIterator% still retains multi-MiB input string")
+	}
+	// Subsequent .next() on the exhausted iterator must still return {value: undefined, done: true}.
+	res := segmentIteratorNext(cx, iter, nil)
+	if !storage.ToBoolean(cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyDone)))) {
+		t.Error("subsequent next() on exhausted iterator: done = false, want true")
+	}
+	if !cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyValue))).IsUndefined() {
+		t.Error("subsequent next() on exhausted iterator: value != undefined")
+	}
+	runtime.KeepAlive(iter)
 }

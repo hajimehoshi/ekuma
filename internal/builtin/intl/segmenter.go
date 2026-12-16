@@ -606,10 +606,15 @@ func segmentIteratorNext(cx *engine.ExecutionContext, this storage.Value, args [
 		cx.ThrowTypeError("%SegmentIteratorPrototype%.next called on an object that is not a Segment Iterator")
 	}
 	d := it.segments
+	if d == nil {
+		return cx.CreateIterResultObject(storage.Undefined, true)
+	}
 	if d.large {
 		if it.next+1 >= len(it.win.bounds) {
 			totalBytes := d.str.StringByteLength()
 			if it.bytePos >= totalBytes {
+				it.segments = nil
+				it.win = segmentWindow{}
 				return cx.CreateIterResultObject(storage.Undefined, true)
 			}
 			winStart := it.bytePos
@@ -625,6 +630,8 @@ func segmentIteratorNext(cx *engine.ExecutionContext, this storage.Value, args [
 		return cx.CreateIterResultObject(v, false)
 	}
 	if it.next+1 >= len(d.boundaries(cx)) {
+		it.segments = nil
+		it.win = segmentWindow{}
 		return cx.CreateIterResultObject(storage.Undefined, true)
 	}
 	v := d.segmentData(cx, it.next)
