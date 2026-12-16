@@ -260,11 +260,34 @@ func NewFormat(l, cal, hc, nu string, c Components) *Format {
 	if f, ok := lookupFormatCache(k); ok {
 		return f
 	}
+	l = strings.Clone(l)
+	cal = strings.Clone(cal)
+	hc = strings.Clone(hc)
+	nu = strings.Clone(nu)
+	k = formatCacheKey{
+		locale: l,
+		cal:    cal,
+		hc:     hc,
+		nu:     nu,
+		comp: Components{
+			Weekday:                strings.Clone(c.Weekday),
+			Era:                    strings.Clone(c.Era),
+			Year:                   strings.Clone(c.Year),
+			Month:                  strings.Clone(c.Month),
+			Day:                    strings.Clone(c.Day),
+			DayPeriod:              strings.Clone(c.DayPeriod),
+			Hour:                   strings.Clone(c.Hour),
+			Minute:                 strings.Clone(c.Minute),
+			Second:                 strings.Clone(c.Second),
+			FractionalSecondDigits: c.FractionalSecondDigits,
+			TimeZoneName:           strings.Clone(c.TimeZoneName),
+		},
+	}
 	t := parseLocale(l)
 	if nu != "" {
 		t = t.WithKeyword("nu", nu)
 	}
-	f := newFormatForTag(t, cal, hc, c)
+	f := newFormatForTag(t, cal, hc, k.comp)
 	storeFormatCache(k, f)
 	return f
 }
@@ -322,6 +345,20 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	}
 	if f, ok := lookupStyleFormatCache(k); ok {
 		return f
+	}
+	l = strings.Clone(l)
+	cal = strings.Clone(cal)
+	hc = strings.Clone(hc)
+	nu = strings.Clone(nu)
+	dateStyle = strings.Clone(dateStyle)
+	timeStyle = strings.Clone(timeStyle)
+	k = styleFormatCacheKey{
+		locale:    l,
+		cal:       cal,
+		hc:        hc,
+		nu:        nu,
+		dateStyle: dateStyle,
+		timeStyle: timeStyle,
 	}
 	t := parseLocale(l)
 	if nu != "" {

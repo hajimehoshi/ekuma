@@ -19,6 +19,9 @@ type RealmPart struct {
 
 	regExpOriginals regExpOriginals
 
+	// matchResultShapes are the shapes of RegExp match results of this realm.
+	matchResultShapes matchResultShapes
+
 	global *Object
 
 	// globalThis is the global this value, which a host can set to a global proxy.

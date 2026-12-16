@@ -101,6 +101,11 @@ func storeGenerator(k generatorKey, g *generator) *generator {
 	if len(generators) >= maxGeneratorCache {
 		clear(generators)
 	}
+	k.base = strings.Clone(k.base)
+	k.region = strings.Clone(k.region)
+	k.nu = strings.Clone(k.nu)
+	k.hc = strings.Clone(k.hc)
+	k.calendar = strings.Clone(k.calendar)
 	generators[k] = g
 	return g
 }

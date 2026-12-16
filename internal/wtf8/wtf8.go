@@ -636,6 +636,36 @@ func ToValidUTF8(poller poll.Poller, s String) string {
 	return sb.String()
 }
 
+// ToClonedValidUTF8 returns a detached copy of s with every lone surrogate replaced by U+FFFD,
+// calling poller periodically over long strings.
+func ToClonedValidUTF8(poller poll.Poller, s String) string {
+	i := loneSurrogateIndex(poller, s)
+	if i == len(s) {
+		return string(Clone(poller, s))
+	}
+	var sb strings.Builder
+	sb.Grow(min(len(s), pollChunk))
+	var replaced int
+	for {
+		sb.WriteString(string(s[:i]))
+		sb.WriteString("\uFFFD")
+		s = s[i+3:]
+		if len(s) == 0 {
+			break
+		}
+		replaced++
+		if poller != nil && replaced&(pollHits-1) == 0 {
+			poller.Poll()
+		}
+		i = loneSurrogateIndex(poller, s)
+		if i == len(s) {
+			sb.WriteString(string(s))
+			break
+		}
+	}
+	return sb.String()
+}
+
 // fromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.
 func fromValidUTF8(s string) String {
 	if IsASCII(String(s)) || utf8.ValidString(s) {

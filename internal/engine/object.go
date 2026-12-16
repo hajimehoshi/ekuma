@@ -40,10 +40,7 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 	if v := t[i]; !v.IsUndefined() {
 		return v
 	}
-	v := cx.newIndexString(i)
-	o := v.MaterializeString()
-	o.SetArrayIndex(i)
-	v = storage.ObjectValue(o)
+	v := cx.InternIndexString(i)
 	t[i] = v
 	return v
 }

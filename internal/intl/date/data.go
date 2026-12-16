@@ -63,10 +63,32 @@ type localeDataKey struct {
 	calendar string
 }
 
+const maxLocaleDataCache = 256
+
 var (
 	localeDataMu    sync.RWMutex
 	localeDataCache = map[localeDataKey]*localeData{}
 )
+
+func lookupLocaleData(k localeDataKey) (*localeData, bool) {
+	localeDataMu.RLock()
+	defer localeDataMu.RUnlock()
+	d, ok := localeDataCache[k]
+	return d, ok
+}
+
+func storeLocaleData(k localeDataKey, d *localeData) *localeData {
+	localeDataMu.Lock()
+	defer localeDataMu.Unlock()
+	if existing, ok := localeDataCache[k]; ok {
+		return existing
+	}
+	if len(localeDataCache) >= maxLocaleDataCache {
+		clear(localeDataCache)
+	}
+	localeDataCache[k] = d
+	return d
+}
 
 // localeDataFor returns the cached immutable data of the CLDR locale l for the calendar cal.
 func localeDataFor(l locale.CLDR, cal string) *localeData {
@@ -74,21 +96,12 @@ func localeDataFor(l locale.CLDR, cal string) *localeData {
 		locale:   l,
 		calendar: cal,
 	}
-	localeDataMu.RLock()
-	d, ok := localeDataCache[k]
-	localeDataMu.RUnlock()
-	if ok {
+	if d, ok := lookupLocaleData(k); ok {
 		return d
 	}
-	d = newLocaleData(l, cal)
-	localeDataMu.Lock()
-	if existing, ok := localeDataCache[k]; ok {
-		localeDataMu.Unlock()
-		return existing
-	}
-	localeDataCache[k] = d
-	localeDataMu.Unlock()
-	return d
+	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
+	k.calendar = strings.Clone(k.calendar)
+	return storeLocaleData(k, newLocaleData(k.locale, k.calendar))
 }
 
 // newLocaleData returns the data of the CLDR locale l for the calendar cal.

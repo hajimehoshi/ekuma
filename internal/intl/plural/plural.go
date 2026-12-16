@@ -79,6 +79,7 @@ func rules(l locale.CLDR, ordinal bool) []rule {
 			})
 		}
 	}
+	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
 	ruleCache.Store(k, rs)
 	return rs
 }
@@ -372,7 +373,7 @@ func rangeTable(l locale.CLDR) *[6][6]string {
 		}
 		tbl = t
 	}
-	rangeCache.Store(l, tbl)
+	rangeCache.Store(locale.CLDR(strings.Clone(string(l))), tbl)
 	return tbl
 }
 

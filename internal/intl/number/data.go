@@ -183,10 +183,32 @@ type defaultCompactKey struct {
 	long   bool
 }
 
+const maxDefaultCompactCache = 512
+
 var (
 	defaultCompactMu    sync.RWMutex
 	defaultCompactCache = map[defaultCompactKey]*compact{}
 )
+
+func lookupDefaultCompact(k defaultCompactKey) (*compact, bool) {
+	defaultCompactMu.RLock()
+	defer defaultCompactMu.RUnlock()
+	c, ok := defaultCompactCache[k]
+	return c, ok
+}
+
+func storeDefaultCompact(k defaultCompactKey, c *compact) *compact {
+	defaultCompactMu.Lock()
+	defer defaultCompactMu.Unlock()
+	if existing, ok := defaultCompactCache[k]; ok {
+		return existing
+	}
+	if len(defaultCompactCache) >= maxDefaultCompactCache {
+		clear(defaultCompactCache)
+	}
+	defaultCompactCache[k] = c
+	return c
+}
 
 // defaultCompactFor returns the cached compact patterns of the CLDR locale's default
 // numbering system.
@@ -195,27 +217,17 @@ func defaultCompactFor(dataLocale locale.CLDR, long bool) *compact {
 		locale: dataLocale,
 		long:   long,
 	}
-	defaultCompactMu.RLock()
-	c, ok := defaultCompactCache[k]
-	defaultCompactMu.RUnlock()
-	if ok {
+	if c, ok := lookupDefaultCompact(k); ok {
 		return c
 	}
-	d := newLocaleData(dataLocale, locale.NumberingSystemOf(dataLocale))
+	k.locale = locale.CLDR(strings.Clone(string(dataLocale)))
+	d := newLocaleData(k.locale, locale.NumberingSystemOf(k.locale))
 	kind := "s"
 	if long {
 		kind = "l"
 	}
 	built := d.compactOf(kind)
-	c = &built
-	defaultCompactMu.Lock()
-	if existing, ok := defaultCompactCache[k]; ok {
-		defaultCompactMu.Unlock()
-		return existing
-	}
-	defaultCompactCache[k] = c
-	defaultCompactMu.Unlock()
-	return c
+	return storeDefaultCompact(k, &built)
 }
 
 // PluralFormatter formats finite decimals for plural rule selection without rebuilding locale

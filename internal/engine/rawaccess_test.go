@@ -75,7 +75,6 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.arrayHole":   1,
 	},
 	"Object.SetArrayIndex": {
-		"ExecutionContext.indexString":    1,
 		"ExecutionContext.newIndexString": 1,
 	},
 	"Object.SlotValue": {

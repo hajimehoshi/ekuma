@@ -219,11 +219,15 @@ func getOption(cx *engine.ExecutionContext, options *storage.Object, name string
 	if v.IsUndefined() {
 		return "", false
 	}
-	s := wtf8.ToValidUTF8(cx, cx.ToString(v))
-	if len(values) > 0 && !slices.Contains(values, s) {
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+	if len(values) > 0 {
+		s := wtf8.ToValidUTF8(cx, cx.ToString(v))
+		idx := slices.Index(values, s)
+		if idx < 0 {
+			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+		}
+		return values[idx], true
 	}
-	return s, true
+	return wtf8.ToClonedValidUTF8(cx, cx.ToString(v)), true
 }
 
 // defaultLocale implements DefaultLocale.

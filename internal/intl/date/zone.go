@@ -311,7 +311,10 @@ func storeSpecificZoneCache(k specificZoneKey, v string) {
 	if len(specificZoneCache) >= maxSpecificZoneCache {
 		clear(specificZoneCache)
 	}
-	specificZoneCache[k] = v
+	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
+	k.id = strings.Clone(k.id)
+	k.mz = strings.Clone(k.mz)
+	specificZoneCache[k] = strings.Clone(v)
 }
 
 func (z *zoneFormatter) lookupSpecific(id, mzName string, long, dst bool) string {

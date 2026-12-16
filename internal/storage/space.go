@@ -61,9 +61,6 @@ type Space struct {
 	// to, and no lookup starts from it.
 	symbolShape *Shape
 
-	// matchResultShapes are the shapes of RegExp match results of the realm that made them last.
-	matchResultShapes matchResultShapes
-
 	builtins builtinLayout
 
 	// maxBigIntResultBits is the bit limit for checked BigInt results.

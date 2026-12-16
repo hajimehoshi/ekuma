@@ -6,6 +6,7 @@ package storage
 import (
 	"hash/maphash"
 	"maps"
+	"strconv"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -545,6 +546,22 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 		return o
 	}
 	return r.strings.add(wtf8.CloneUnpolled(s))
+}
+
+// InternIndexString returns the kept, realm-independent interned string for array index i.
+func (sp *Space) InternIndexString(i uint32) Value {
+	s := wtf8.String(strconv.FormatUint(uint64(i), 10))
+	o := sp.lookupInterned(s)
+	if o == nil {
+		o = sp.strings.add(s)
+	}
+	if o.shape == sp.strings.shape {
+		if !isKept(o) {
+			sp.strings.keep(o)
+		}
+		o.SetArrayIndex(i)
+	}
+	return ObjectValue(o)
 }
 
 // isKept reports whether the interned string o is kept alive with its agent.

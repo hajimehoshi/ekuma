@@ -103,14 +103,14 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		r := ModuleRequest{
 			Realm:        vm.realmOf(referrerContext),
 			ReferrerName: file,
-			Specifier:    wtf8.ToValidUTF8(cx, req.Specifier),
+			Specifier:    wtf8.ToClonedValidUTF8(cx, req.Specifier),
 			Attributes:   map[string]string{},
 		}
 		if referrer != nil {
 			r.Referrer = referrer.HostDefined().(*Module)
 		}
 		for _, a := range req.Attributes {
-			r.Attributes[wtf8.ToValidUTF8(cx, a.Key)] = wtf8.ToValidUTF8(cx, a.Value)
+			r.Attributes[wtf8.ToClonedValidUTF8(cx, a.Key)] = wtf8.ToClonedValidUTF8(cx, a.Value)
 		}
 		var m *Module
 		var err error

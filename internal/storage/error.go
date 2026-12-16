@@ -40,9 +40,9 @@ func (e *Error) Error() string {
 	e.once.Do(func() {
 		switch e.kind {
 		case errorKindWTF8:
-			e.msg = wtf8.ToValidUTF8(nil, e.raw)
+			e.msg = wtf8.ToClonedValidUTF8(nil, e.raw)
 		case errorKindErrorData:
-			e.msg = wtf8.ToValidUTF8(nil, e.data.stackStringUnpolled())
+			e.msg = wtf8.ToClonedValidUTF8(nil, e.data.stackStringUnpolled())
 		case errorKindString:
 			e.msg = "uncaught " + wtf8.DisplayUTF8(e.raw)
 		case errorKindPrimitive:

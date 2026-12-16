@@ -179,8 +179,8 @@ var sliceValSink storage.Value
 func TestSliceStringOwnedBacking(t *testing.T) {
 	r := storage.NewTestArrayRealm()
 	// Non-ASCII strings distinguish detaching (wtf8.Clone + textObject = 2 allocs) from sharing (1 alloc).
-	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096))) // 8192 bytes (>= minDetachParentBytes)
-	midFromLarge := r.SliceString(large, large.String()[:2000])
+	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096)))    // 8192 bytes (>= minDetachParentBytes)
+	midFromLarge := r.SliceString(large, large.String()[:3000])          // 3000 bytes (> 25% of 8192, still shares large)
 	midUnmarked := r.NewString(wtf8.String(strings.Repeat("é", 1000)))   // 2000 bytes, unknown backing
 	midOwned := r.NewOwnedString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes, owned backing
 	midOwnedSlice := r.SliceString(midOwned, midOwned.String()[:1000])   // 1000 bytes, inherits owned backing
@@ -223,7 +223,7 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 
 	// ASCII branch: verify content and backing sharing deterministically.
 	largeASCII := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 8192)))
-	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:2000])
+	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:3000])
 	midASCIIUnmarked := r.NewASCIIString(wtf8.String(strings.Repeat("a", 2000)))
 	midASCIIOwned := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 2000)))
 	midInterned := storage.ObjectValue(r.Intern(wtf8.String(strings.Repeat("b", 2000))))
@@ -350,4 +350,37 @@ func TestBranchingTransitionReleasesLargeStringBacking(t *testing.T) {
 	runtime.KeepAlive(anchorChild)
 	runtime.KeepAlive(liveChild)
 	runtime.KeepAlive(reusedChild)
+}
+
+func TestLargeSliceProportionalDetach(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	const tenMiB = 10 << 20
+
+	// (a) Direct slice of 300 bytes from a 10 MiB parent detaches immediately.
+	big := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", tenMiB)))
+	sub := r.Substring(big, 0, 300)
+	if len(sub.String()) != 300 {
+		t.Fatalf("len(sub) = %d, want 300", len(sub.String()))
+	}
+	if storage.SharesStringBacking(big, sub) {
+		t.Error("10 MiB Substring(0, 300) still shares backing with 10 MiB parent")
+	}
+	sub2 := r.SliceString(big, big.String()[:300])
+	if storage.SharesStringBacking(big, sub2) {
+		t.Error("10 MiB SliceString(0, 300) still shares backing with 10 MiB parent")
+	}
+
+	// (b) Gradual slicing releases the 10 MiB parent once <= 25% remains, in O(N) amortized time.
+	s := big
+	for len(s.String()) > 300 {
+		n := len(s.String())
+		step := min(4096, n-300)
+		s = r.Substring(s, step, n)
+	}
+	if len(s.String()) != 300 {
+		t.Fatalf("final len(s) = %d, want 300", len(s.String()))
+	}
+	if storage.SharesStringBacking(big, s) {
+		t.Error("gradually sliced 10 MiB string still shares backing with 10 MiB parent")
+	}
 }

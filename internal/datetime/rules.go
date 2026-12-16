@@ -221,7 +221,7 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 	if !l.ok {
 		return "", "", nil, false
 	}
-	v, _ := loadedZones.LoadOrStore(key, l)
+	v, _ := loadedZones.LoadOrStore(strings.Clone(key), l)
 	l = v.(loadedZone)
 	return l.id, l.primary, l.zone, l.ok
 }

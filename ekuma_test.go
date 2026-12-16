@@ -19,6 +19,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -363,6 +364,11 @@ func TestStringsOfAnotherRealmToGo(t *testing.T) {
 			name:  "unshared result",
 			value: scriptResult(`"hello"`),
 			want:  "hello",
+		},
+		{
+			name:  "index string result",
+			value: scriptResult(`Object.keys({42: 1})[0]`),
+			want:  "42",
 		},
 		{
 			name: "script exception",
@@ -5401,4 +5407,99 @@ func TestIntlLocaleGetHourCyclesRGOverride(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
+}
+
+func TestGoStringDetachedFromVM(t *testing.T) {
+	ctx := t.Context()
+	waitVMCollected := func(t *testing.T, wp weak.Pointer[ekuma.VM], label string) {
+		t.Helper()
+		for range 30 {
+			runtime.GC()
+			if wp.Value() == nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Errorf("%s: dropped VM was not garbage-collected", label)
+	}
+
+	t.Run("ValueString", func(t *testing.T) {
+		var held string
+		var wp weak.Pointer[ekuma.VM]
+		func() {
+			vm := new(ekuma.VM)
+			wp = weak.Make(vm)
+			// 32-byte ASCII string allocated via inline asciiText32.
+			v, err := runScript(ctx, vm, "str.js", `("a".repeat(16) + "b".repeat(16))`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = v.String()
+		}()
+		waitVMCollected(t, wp, "Value.String()")
+		if len(held) != 32 {
+			t.Errorf("len(held) = %d, want 32", len(held))
+		}
+		runtime.KeepAlive(held)
+	})
+
+	t.Run("ErrorString", func(t *testing.T) {
+		var heldStack, heldMsg string
+		var wp weak.Pointer[ekuma.VM]
+		func() {
+			vm := new(ekuma.VM)
+			wp = weak.Make(vm)
+			_, err1 := runScript(ctx, vm, "err1.js", `throw { stack: "x".repeat(16) + "y".repeat(16) };`)
+			if err1 == nil {
+				t.Fatal("expected error from err1.js")
+			}
+			heldStack = err1.Error()
+
+			_, err2 := runScript(ctx, vm, "err2.js", `throw new Error("m".repeat(16) + "n".repeat(16));`)
+			if err2 == nil {
+				t.Fatal("expected error from err2.js")
+			}
+			heldMsg = err2.Error()
+		}()
+		waitVMCollected(t, wp, "ScriptError.Error()")
+		if len(heldStack) != 32 {
+			t.Errorf("len(heldStack) = %d, want 32", len(heldStack))
+		}
+		if len(heldMsg) == 0 {
+			t.Error("heldMsg is empty")
+		}
+		runtime.KeepAlive(heldStack)
+		runtime.KeepAlive(heldMsg)
+	})
+
+	t.Run("ModuleRequest", func(t *testing.T) {
+		var heldSpec, heldKey, heldVal string
+		var wp weak.Pointer[ekuma.VM]
+		func() {
+			vm := new(ekuma.VM)
+			wp = weak.Make(vm)
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				heldSpec = req.Specifier
+				for k, v := range req.Attributes {
+					heldKey, heldVal = k, v
+				}
+				return vm.NewSyntheticModule(req.Specifier, nil), nil
+			})
+			// Dynamic import with 32-byte ASCII specifier and attribute value.
+			if _, err := runScript(ctx, vm, "main.js", `
+				const spec = "mod_" + "a".repeat(28);
+				const val = "val_" + "v".repeat(28);
+				import(spec, { with: { type: val } }).catch(() => {});
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitVMCollected(t, wp, "ModuleRequest")
+		if len(heldSpec) != 32 || heldKey != "type" || len(heldVal) != 32 {
+			t.Errorf("held = (len %d, %q, len %d), want (32, \"type\", 32)", len(heldSpec), heldKey, len(heldVal))
+		}
+		runtime.KeepAlive(heldSpec)
+		runtime.KeepAlive(heldKey)
+		runtime.KeepAlive(heldVal)
+	})
 }

@@ -7,6 +7,7 @@ package regexp
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"unicode"
 )
@@ -172,7 +173,7 @@ func putCachedProperty(key string, s charSet) charSet {
 	if existing, ok := propCache[key]; ok {
 		return existing
 	}
-	propCache[key] = s
+	propCache[strings.Clone(key)] = s
 	return s
 }
 
@@ -291,7 +292,7 @@ func putCachedRawStringProperty(name string, raw [][]rune) [][]rune {
 	if existing, ok := stringPropCache[name]; ok {
 		return existing
 	}
-	stringPropCache[name] = raw
+	stringPropCache[strings.Clone(name)] = raw
 	return raw
 }
 
@@ -301,6 +302,7 @@ func putCachedStringPropertyData(key stringPropKey, data *stringPropData) *strin
 	if existing, ok := stringPropDataCache[key]; ok {
 		return existing
 	}
+	key.name = strings.Clone(key.name)
 	stringPropDataCache[key] = data
 	return data
 }

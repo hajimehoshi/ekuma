@@ -98,6 +98,13 @@ const sharedTail = packedInts << 1
 // sampled instance.
 const pinnedSampled = sharedTail << 1
 
+// pinnedSliceText marks a string allocated as a [sliceText] that records its backing buffer
+// byte length. It occupies bit 7 of [Object.pinned], above [ConcatCount]'s 6 bits.
+const pinnedSliceText uint8 = 1 << 7
+
+// concatCountMask masks the 6 bits of [Object.pinned] used by [ConcatCount] on strings.
+const concatCountMask uint8 = 1<<6 - 1
+
 // class distinguishes the built-in objects that have internal state or exotic behavior.
 type class uint8
 
@@ -483,7 +490,7 @@ func (o *Object) ExtConcatCount() ConcatCount {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: ExtConcatCount on non-string")
 	}
-	return ConcatCount(o.pinned)
+	return ConcatCount(o.pinned & concatCountMask)
 }
 
 // CachedKey returns the cached interned property key for the string o, and reports whether there

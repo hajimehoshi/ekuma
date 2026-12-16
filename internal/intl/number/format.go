@@ -128,7 +128,18 @@ func NewFormatter(o *Options) *Formatter {
 		tmpl.o = o
 		return &tmpl
 	}
-	d := newLocaleData(o.Locale, o.NumberingSystem)
+	k = formatterKey{
+		locale:          locale.CLDR(strings.Clone(string(o.Locale))),
+		numberingSystem: strings.Clone(o.NumberingSystem),
+		style:           strings.Clone(o.Style),
+		currency:        strings.Clone(o.Currency),
+		currencyDisplay: strings.Clone(o.CurrencyDisplay),
+		currencySign:    strings.Clone(o.CurrencySign),
+		notation:        strings.Clone(o.Notation),
+		compactDisplay:  strings.Clone(o.CompactDisplay),
+		useGrouping:     strings.Clone(o.UseGrouping),
+	}
+	d := newLocaleData(k.locale, k.numberingSystem)
 	f := Formatter{
 		d:             d,
 		pluralLocale:  d.chain[0],
@@ -181,14 +192,14 @@ func NewFormatter(o *Options) *Formatter {
 		f.currencySpaceAfter = d.number("b")
 		switch o.CurrencyDisplay {
 		case "code":
-			f.currency = o.Currency
+			f.currency = k.currency
 		case "symbol", "narrowSymbol":
-			f.currency = o.Currency
-			if s, ok := d.lookup(cldr.CurrencyData, o.Currency+"s"); ok {
+			f.currency = k.currency
+			if s, ok := d.lookup(cldr.CurrencyData, k.currency+"s"); ok {
 				f.currency = s
 			}
 			if o.CurrencyDisplay == "narrowSymbol" {
-				if s, ok := d.lookup(cldr.CurrencyData, o.Currency+"n"); ok {
+				if s, ok := d.lookup(cldr.CurrencyData, k.currency+"n"); ok {
 					f.currency = s
 				}
 			}
