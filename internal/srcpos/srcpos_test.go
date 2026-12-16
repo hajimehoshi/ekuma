@@ -364,6 +364,25 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 	runtime.KeepAlive(kept)
 }
 
+func TestSubTableAtEOF(t *testing.T) {
+	src := wtf8.String("line1\n" + strings.Repeat("a", 64))
+	tbl := srcpos.NewTable(src)
+	end := int32(len(src))
+	for _, start := range []int32{end, end + 10} {
+		sub, slice, ok := tbl.SubTable(nil, start, start, 16)
+		if !ok {
+			t.Errorf("SubTable(%d, %d) returned ok=false, want true", start, start)
+			continue
+		}
+		if slice != "" {
+			t.Errorf("SubTable(%d, %d) slice = %q, want empty", start, start, slice)
+		}
+		if sub == nil {
+			t.Errorf("SubTable(%d, %d) returned nil table", start, start)
+		}
+	}
+}
+
 func BenchmarkTableLocateASCII(b *testing.B) {
 	src := wtf8.String(strings.Repeat("var x = foo(bar, baz, 1234567890);\n", 2000))
 	mid := int32(len(src) / 2)
