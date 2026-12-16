@@ -5,11 +5,11 @@ package engine
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
-	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -51,7 +51,7 @@ func (cx *ExecutionContext) throwCompileError(file string, err error) {
 }
 
 func itoa(n int) string {
-	return string(numconv.NumberToString(float64(n)))
+	return strconv.Itoa(n)
 }
 
 // Script is a Script Record.

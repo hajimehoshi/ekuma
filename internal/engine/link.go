@@ -115,6 +115,9 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		f.Consts = nil
 		f.Keys = nil
 		f.ObjectLits = nil
+		f.Templates = nil
+		f.RegExps = nil
+		f.Protos = nil
 	}
 	return p
 }

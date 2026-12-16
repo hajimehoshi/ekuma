@@ -646,13 +646,15 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 // is running.
 func (ag *agent) RecordStack(e *storage.Object, msg wtf8.String, newTarget *storage.Object) {
 	frames, natives := len(ag.frames), max(len(ag.natives)-1, 0)
-	for i := frames - 1; i >= 0; i-- {
-		if ag.frames[i].cl == newTarget {
-			frames = i
-			for natives > 0 && ag.natives[natives-1].frames > i {
-				natives--
+	if newTarget != nil && newTarget.Fn() != nil && newTarget.Fn().Code() != nil {
+		for i := frames - 1; i >= 0; i-- {
+			if ag.frames[i].cl == newTarget {
+				frames = i
+				for natives > 0 && ag.natives[natives-1].frames > i {
+					natives--
+				}
+				break
 			}
-			break
 		}
 	}
 	e.SetExtState(ag.newErrorData(e, msg, frames, natives))

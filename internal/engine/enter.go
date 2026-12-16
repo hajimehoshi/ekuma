@@ -191,28 +191,32 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 		completed = true
 		return result, err
 	}
-	if !cx.protect(func() {
-		ok := cx.protect(func() {
-			result = f()
-		})
-		cx.ResumeInterruption()
-		thrown := cx.takeThrown()
-		site := cx.thrownAt
-		if !ok && outermost {
-			cx.reportUncaughtException(thrown, site)
-		}
+	ok := cx.protect(func() {
+		result = f()
+	})
+	cx.ResumeInterruption()
+	var thrown storage.Value
+	if !ok {
+		thrown = cx.takeThrown()
 		if outermost {
-			cx.ClearKeptObjects()
-			cx.clearStale()
+			cx.reportUncaughtException(thrown, cx.thrownAt)
 		}
-		cx.runJobs()
+	}
+	if outermost {
+		cx.ClearKeptObjects()
+		cx.clearStale()
+		if !cx.protect(func() {
+			cx.runJobs()
+		}) {
+			cx.ResumeInterruption()
+			result, err = storage.Undefined, cx.takeException()
+			completed = true
+			return result, err
+		}
 		cx.ResumeInterruption()
-		if !ok {
-			cx.thrown, cx.thrownAt = thrown, site
-			panic(errThrow)
-		}
-	}) {
-		result, err = storage.Undefined, cx.takeException()
+	}
+	if !ok {
+		result, err = storage.Undefined, cx.ErrorOf(thrown)
 	}
 	completed = true
 	return result, err

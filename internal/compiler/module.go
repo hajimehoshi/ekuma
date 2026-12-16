@@ -313,7 +313,6 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	f.module = true
 	f.f.Strict = true
 	f.f.IsAsync = m.HasTLA
-	f.f.Source = prog.Source
 	f.anyMutated = prog.Scope.ContainsDirectEval
 	this := f.declare("this", bindPseudo)
 	f.emit(bytecode.OpLoadThis, this.reg, 0, 0)

@@ -497,7 +497,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		bc := cx.compileEval(fp, site, src)
 		p := cx.link(cx, bc, script)
 		// Every evaluation of a tagged template in new eval code has template objects of its own.
-		if cacheable && !hasTemplates(bc) {
+		if cacheable && !funcProtoHasTemplates(p) {
 			dc, ok := fp.DirectEvals().(*directEvalCache)
 			if !ok {
 				dc = &directEvalCache{}
@@ -530,7 +530,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 	bc := cx.compileEval(nil, 0, src)
 	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
-	if cacheable && !hasTemplates(bc) {
+	if cacheable && !funcProtoHasTemplates(p) {
 		if cache := cx.evalCacheFor(script, true); cache != nil {
 			cache.add(cx, &cx.compiledCaches, k, p)
 		}
@@ -568,14 +568,6 @@ func (cx *ExecutionContext) compileEval(fp *storage.FuncProto, site int, src wtf
 		cx.throwCompileError("<eval>", err)
 	}
 	return bc
-}
-
-// hasTemplates reports whether f or a function nested in it has a tagged template.
-func hasTemplates(f *bytecode.Func) bool {
-	if len(f.Templates) > 0 {
-		return true
-	}
-	return slices.ContainsFunc(f.Protos, hasTemplates)
 }
 
 // pushEvalScope opens a new scope for the variables that direct evals declare in the running function.
@@ -714,6 +706,16 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
+	if len(fp.Protos()) == 1 {
+		inner := fp.Protos()[0]
+		if len(inner.Upvals) == 0 && inner.Realm() == cx.realmPart {
+			o := cx.newClosure(inner, nil)
+			if proto != cx.Intrinsic(fallback) {
+				cx.SetPrototypeOf(o, proto)
+			}
+			return storage.RawObjectValue(o)
+		}
+	}
 	f := cx.Call(cx.newScriptFunction(fp), storage.RawObjectValue(cx.realm.GlobalThis()))
 	if proto != cx.Intrinsic(fallback) {
 		cx.SetPrototypeOf(f.RawObject(), proto)

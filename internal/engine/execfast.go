@@ -888,21 +888,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				// The stores of a number into a typed array of numbers other than Float16, as in
-				// typedArraySet, with every check before the data is loaded as in OpGetIndex. A
-				// number beyond the range of int64, NaN included, goes to the switch below, so that
-				// an integer element takes the low bytes of int64(f).
+				// typedArraySet, with every check before the data is loaded as in OpGetIndex.
+				// Float64 and Float32 handle all numbers directly; integer types require int64
+				// range so they can take the low bytes of int64(f).
 				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.IsNumberStore() && t.ElementType() != element.Float16 {
-					if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) && numconv.InInt64Range(x.Number()) {
-						if s := t.ElementType().Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
+					if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) {
+						typ := t.ElementType()
+						if s := typ.Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
 							b, f := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:], x.Number()
-							// The most common types are tested first.
-							if u := uint64(int64(f)); t.ElementType() == element.Int32 || t.ElementType() == element.Uint32 {
-								_ = b[3]
-								b[0] = byte(u)
-								b[1] = byte(u >> 8)
-								b[2] = byte(u >> 16)
-								b[3] = byte(u >> 24)
-							} else if t.ElementType() == element.Float64 {
+							if typ == element.Float64 {
 								bits := math.Float64bits(f)
 								_ = b[7]
 								b[0] = byte(bits)
@@ -913,33 +907,44 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[5] = byte(bits >> 40)
 								b[6] = byte(bits >> 48)
 								b[7] = byte(bits >> 56)
-							} else if t.ElementType() == element.Int8 || t.ElementType() == element.Uint8 {
-								b[0] = byte(u)
-							} else if t.ElementType() == element.Float32 {
+								continue
+							} else if typ == element.Float32 {
 								bits := math.Float32bits(float32(f))
 								_ = b[3]
 								b[0] = byte(bits)
 								b[1] = byte(bits >> 8)
 								b[2] = byte(bits >> 16)
 								b[3] = byte(bits >> 24)
-							} else if t.ElementType() == element.Uint8Clamped {
-								// ToUint8Clamp, which rounds half to even.
-								c := byte(0)
-								if f >= 255 {
-									c = 255
-								} else if f > 0 {
-									c = byte(f)
-									if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
-										c++
+								continue
+							} else if numconv.InInt64Range(f) {
+								u := uint64(int64(f))
+								if typ == element.Int32 || typ == element.Uint32 {
+									_ = b[3]
+									b[0] = byte(u)
+									b[1] = byte(u >> 8)
+									b[2] = byte(u >> 16)
+									b[3] = byte(u >> 24)
+								} else if typ == element.Int8 || typ == element.Uint8 {
+									b[0] = byte(u)
+								} else if typ == element.Uint8Clamped {
+									// ToUint8Clamp, which rounds half to even.
+									c := byte(0)
+									if f >= 255 {
+										c = 255
+									} else if f > 0 {
+										c = byte(f)
+										if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
+											c++
+										}
 									}
+									b[0] = c
+								} else {
+									_ = b[1]
+									b[0] = byte(u)
+									b[1] = byte(u >> 8)
 								}
-								b[0] = c
-							} else {
-								_ = b[1]
-								b[0] = byte(u)
-								b[1] = byte(u >> 8)
+								continue
 							}
-							continue
 						}
 					}
 					// The append below does not apply to a typed array.
@@ -1124,9 +1129,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				break
 			}
 			// Joining ASCII strings preserves their packed bytes.
-			data := a | b<<(8*xLen)
+			data := a | b<<(8*uint(xLen))
 			if i.Op == bytecode.OpPrepend || i.Op == bytecode.OpPrependK {
-				data = b | a<<(8*yLen)
+				data = b | a<<(8*uint(yLen))
 			}
 			regs[i.A] = ag.active.realm.PackedShortString(data, length)
 			continue
@@ -2202,6 +2207,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// storage.KindHTMLDDA is below storage.KindObject and takes the slow path.
 				regs[i.A] = storage.Bool(false)
 				continue
+			} else if o.Kind() == storage.KindString {
+				regs[i.A] = storage.Bool(len(o.RawString()) == 0)
+				continue
+			}
+		case bytecode.OpBitNot:
+			if x := regs[i.B]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				storage.SetNumber(&regs[i.A], float64(^int32(int64(x.Number()))))
+				continue
 			}
 		case bytecode.OpJump:
 			if int(i.A) >= pc || !ag.Interrupted() {
@@ -2223,6 +2236,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			} else if k >= storage.KindObject {
 				// storage.KindHTMLDDA is below storage.KindObject and takes the slow path.
 				t = true
+			} else if k == storage.KindString {
+				t = len(o.RawString()) != 0
 			} else {
 				known = false
 			}
@@ -2713,18 +2728,40 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										case storage.LeafThisPropIndex:
 											if int(c.LeafIndex()) < argc {
 												if e := c.LeafCache().Entry(to.Shape()); e != nil && e.Kind() == storage.CacheOwn {
-													if ao := to.Raw().Slot(int(e.Slot())).RawObject(); ao != nil && ao.Kind() == storage.KindArray && !ao.Raw().IsPacked() {
+													if ao := to.Raw().Slot(int(e.Slot())).RawObject(); ao != nil && ao.Kind() == storage.KindArray {
 														if kv := regs[first+int(c.LeafIndex())]; kv.IsNumber() {
-															if j := int(kv.Number()); float64(j) == kv.Number() && uint(j) < uint(ao.Raw().BoxedElemCount()) {
-																if ev := ao.Raw().Elem(j); !ev.IsHole() {
-																	if validateExec {
-																		ag.active.checkLeafThisPropIndex(c, f, tv, to, e)
+															if j := int(kv.Number()); float64(j) == kv.Number() {
+																if ao.Raw().IsPacked() {
+																	var num float64
+																	ok := false
+																	if ao.Raw().IsPackedNums() {
+																		if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
+																			num, ok = nums[j], true
+																		}
+																	} else if ints := ao.Raw().Ints(); uint(j) < uint(len(ints)) {
+																		num, ok = float64(ints[j]), true
 																	}
-																	regs[a] = ev
-																	if fuse && ev.IsNumber() {
-																		goto addLoaded
+																	if ok {
+																		if validateExec {
+																			ag.active.checkLeafThisPropIndex(c, f, tv, to, e)
+																		}
+																		storage.SetNumber(&regs[a], num)
+																		if fuse {
+																			goto addLoaded
+																		}
+																		continue
 																	}
-																	continue
+																} else if uint(j) < uint(ao.Raw().BoxedElemCount()) {
+																	if ev := ao.Raw().Elem(j); !ev.IsHole() {
+																		if validateExec {
+																			ag.active.checkLeafThisPropIndex(c, f, tv, to, e)
+																		}
+																		regs[a] = ev
+																		if fuse && ev.IsNumber() {
+																			goto addLoaded
+																		}
+																		continue
+																	}
 																}
 															}
 														}
@@ -2854,7 +2891,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 									}
 								}
-								break
 							}
 						}
 					}
@@ -2976,7 +3012,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if !v.IsNumber() || n != o.Raw().NumCount() || n >= room {
 									break
 								}
-								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
+								if n+1 > storage.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
 									break
 								}
 								if validateExec {
@@ -2993,7 +3029,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if float64(iv) != v.Number() || (iv == 0 && math.Float64bits(v.Number()) != 0) {
 									break
 								}
-								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
+								if n+1 > storage.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
 									break
 								}
 								if validateExec {
@@ -3341,7 +3377,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.IsNumberStore() {
 					if typ := t.ElementType(); typ != element.Float16 {
-						if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) && numconv.InInt64Range(x.Number()) {
+						if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) {
 							if s := typ.Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
 								data := t.ArrayBuffer().Bytes()[t.ByteOffset() : t.ByteOffset()+t.FixedLength()*s]
 								b, f := data[j*s:], x.Number()
@@ -3375,30 +3411,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 									}
-								} else if typ == element.Int32 || typ == element.Uint32 {
-									u := uint64(int64(f))
-									_ = b[3]
-									b[0] = byte(u)
-									b[1] = byte(u >> 8)
-									b[2] = byte(u >> 16)
-									b[3] = byte(u >> 24)
-									if fuse {
-										n := &code[pc]
-										if storage.HasElem4(len(data), n.B) {
-											if y := regs[n.C]; y.IsNumber() && numconv.InInt64Range(y.Number()) {
-												u2 := uint64(int64(y.Number()))
-												b2 := data[uint(n.B)*4:]
-												_ = b2[3]
-												b2[0] = byte(u2)
-												b2[1] = byte(u2 >> 8)
-												b2[2] = byte(u2 >> 16)
-												b2[3] = byte(u2 >> 24)
-												pc++
-											}
-										}
-									}
-								} else if typ == element.Int8 || typ == element.Uint8 {
-									b[0] = byte(int64(f))
+									continue
 								} else if typ == element.Float32 {
 									bits := math.Float32bits(float32(f))
 									_ = b[3]
@@ -3406,24 +3419,51 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									b[1] = byte(bits >> 8)
 									b[2] = byte(bits >> 16)
 									b[3] = byte(bits >> 24)
-								} else if typ == element.Uint8Clamped {
-									c := byte(0)
-									if f >= 255 {
-										c = 255
-									} else if f > 0 {
-										c = byte(f)
-										if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
-											c++
+									continue
+								} else if numconv.InInt64Range(f) {
+									if typ == element.Int32 || typ == element.Uint32 {
+										u := uint64(int64(f))
+										_ = b[3]
+										b[0] = byte(u)
+										b[1] = byte(u >> 8)
+										b[2] = byte(u >> 16)
+										b[3] = byte(u >> 24)
+										if fuse {
+											n := &code[pc]
+											if storage.HasElem4(len(data), n.B) {
+												if y := regs[n.C]; y.IsNumber() && numconv.InInt64Range(y.Number()) {
+													u2 := uint64(int64(y.Number()))
+													b2 := data[uint(n.B)*4:]
+													_ = b2[3]
+													b2[0] = byte(u2)
+													b2[1] = byte(u2 >> 8)
+													b2[2] = byte(u2 >> 16)
+													b2[3] = byte(u2 >> 24)
+													pc++
+												}
+											}
 										}
+									} else if typ == element.Int8 || typ == element.Uint8 {
+										b[0] = byte(int64(f))
+									} else if typ == element.Uint8Clamped {
+										c := byte(0)
+										if f >= 255 {
+											c = 255
+										} else if f > 0 {
+											c = byte(f)
+											if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
+												c++
+											}
+										}
+										b[0] = c
+									} else {
+										u := uint64(int64(f))
+										_ = b[1]
+										b[0] = byte(u)
+										b[1] = byte(u >> 8)
 									}
-									b[0] = c
-								} else {
-									u := uint64(int64(f))
-									_ = b[1]
-									b[0] = byte(u)
-									b[1] = byte(u >> 8)
+									continue
 								}
-								continue
 							}
 						}
 					}
@@ -3465,6 +3505,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				t = false
 			} else if k >= storage.KindObject {
 				t = true
+			} else if k == storage.KindString {
+				t = len(o.RawString()) != 0
 			} else {
 				known = false
 			}

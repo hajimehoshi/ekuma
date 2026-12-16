@@ -59,7 +59,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 	target.Enter(func(tcx *ExecutionContext) {
 		if p == nil {
 			p = tcx.link(tcx, bc, tcx.realm.referrer)
-			if cacheable && !hasTemplates(bc) {
+			if cacheable && !funcProtoHasTemplates(p) {
 				tcx.realm.evals.add(tcx, &tcx.compiledCaches, k, p)
 			}
 		}

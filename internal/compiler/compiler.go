@@ -2141,7 +2141,6 @@ func (c *compiler) compileScript() *bytecode.Func {
 	f.isScript = true
 	f.f.IsScript = true
 	f.f.Strict = prog.Strict
-	f.f.Source = prog.Source
 	f.anyMutated = prog.Scope.ContainsDirectEval
 
 	// Register 0 holds this, and register 1 the completion value.
