@@ -747,18 +747,19 @@ func regExpStringIteratorStep(cx *engine.ExecutionContext, _ storage.Value, st *
 	if st.done {
 		return storage.Undefined, false
 	}
-	m := regExpExec(cx, st.r, st.s)
+	r, s, global, fullUnicode := st.r, st.s, st.global, st.fullUnicode
+	m := regExpExec(cx, r, s)
 	if m.IsNull() {
 		st.Release()
 		return storage.Undefined, false
 	}
-	if !st.global {
+	if !global {
 		st.Release()
 		return m, true
 	}
 	if cx.ToString(cx.Get(m.Object(), storage.IndexKey(0))) == "" {
-		i := getLastIndex(cx, st.r)
-		setLastIndex(cx, st.r, quiet.AdvanceStringIndex(st.s, i, st.fullUnicode))
+		i := getLastIndex(cx, r)
+		setLastIndex(cx, r, quiet.AdvanceStringIndex(s, i, fullUnicode))
 	}
 	return m, true
 }
@@ -1277,8 +1278,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 	// one, searching for the next match is the same as trying every position. The matcher of rx
 	// finds the same matches as that of the splitter, which differs only in the sticky flag.
 	if splitter == nil {
-		if v, ok := quiet.SplitUnmodified(cx.Quiet(), rx, patternMatcher, s, lim, unicodeMatching); ok {
+		switch v, res := quiet.SplitUnmodified(cx.Quiet(), rx, patternMatcher, s, lim, unicodeMatching); res {
+		case storage.FastOK:
 			return v
+		case storage.FastOverflow:
+			cx.ThrowRangeError("invalid array length")
 		}
 		// ToUint32 changed rx or %RegExp.prototype%.
 		splitter = cloneRegExp(cx, patternSource, cx.RegExpFlagsString(patternMatcher.Flags()|regexp.FlagSticky))
@@ -1286,8 +1290,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 	// Reading exec from a splitter that is not unmodified can run JavaScript, so it is read
 	// only where RegExpExec reads it.
 	if c == cx.Intrinsic(storage.IntrinsicRegExp) {
-		if v, ok := quiet.SplitUnmodified(cx.Quiet(), splitter, splitter.RegExpMatcher(), s, lim, unicodeMatching); ok {
+		switch v, res := quiet.SplitUnmodified(cx.Quiet(), splitter, splitter.RegExpMatcher(), s, lim, unicodeMatching); res {
+		case storage.FastOK:
 			return v
+		case storage.FastOverflow:
+			cx.ThrowRangeError("invalid array length")
 		}
 	}
 	size := s.StringLength()

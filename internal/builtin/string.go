@@ -787,8 +787,11 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	if sepArg.IsObject() {
 		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= poll.Interval {
 			if re := cx.Quiet().UnmodifiedRegExpMatcher(sepArg.Object()); re != nil {
-				if v, ok := quiet.SplitUnmodified(cx.Quiet(), sepArg.Object(), re, this, math.MaxUint32, re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0); ok {
+				switch v, res := quiet.SplitUnmodified(cx.Quiet(), sepArg.Object(), re, this, math.MaxUint32, re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0); res {
+				case storage.FastOK:
 					return v
+				case storage.FastOverflow:
+					cx.ThrowRangeError("invalid array length")
 				}
 			}
 		}

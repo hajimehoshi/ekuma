@@ -942,7 +942,8 @@ func StringSplitKernel(q Context, this, sep storage.Value) (storage.Value, bool)
 	if re == nil {
 		return storage.Undefined, false
 	}
-	return SplitUnmodified(q, r, re, this, ^uint32(0), re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0)
+	v, res := SplitUnmodified(q, r, re, this, ^uint32(0), re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0)
+	return v, res == storage.FastOK
 }
 
 // StringMatchKernel is the 1-argument fast path for String.prototype.match with an unmodified RegExp.
@@ -1007,32 +1008,37 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 }
 
 // SplitUnmodified returns the array of at most lim strings that splitting s by the matches of re
-// makes, when [Context.UnmodifiedRegExpMatcher] accepts r. It reports false otherwise.
-func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage.Value, lim uint32, unicodeMatching bool) (storage.Value, bool) {
+// makes, when [Context.UnmodifiedRegExpMatcher] accepts r. It returns [storage.FastOverflow] when
+// the result would exceed [storage.MaxValueSliceLen], or [storage.FastDeclined] otherwise.
+func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage.Value, lim uint32, unicodeMatching bool) (storage.Value, storage.FastResult) {
 	if qx.UnmodifiedRegExpMatcher(r) == nil {
-		return storage.Undefined, false
+		return storage.Undefined, storage.FastDeclined
 	}
+	maxLen := storage.MaxValueSliceLen()
 	size := s.StringLength()
 	if size == 0 {
 		// The splitter is sticky and its lastIndex is 0, so it can only match at 0.
 		caps, err := qx.findRegExp(re, s, 0)
 		if err != nil {
-			return storage.Undefined, false
+			return storage.Undefined, storage.FastDeclined
 		}
 		if caps != nil {
 			qx.UpdateLegacyRegExpStaticProperties(s, caps)
 			if qx.discard {
-				return storage.Undefined, true
+				return storage.Undefined, storage.FastOK
 			}
-			return storage.ObjectValue(qx.newArray(nil)), true
+			return storage.ObjectValue(qx.newArray(nil)), storage.FastOK
+		}
+		if maxLen < 1 {
+			return storage.Undefined, storage.FastOverflow
 		}
 		if qx.discard {
-			return storage.Undefined, true
+			return storage.Undefined, storage.FastOK
 		}
-		return storage.ObjectValue(qx.newArray([]storage.Value{s})), true
+		return storage.ObjectValue(qx.newArray([]storage.Value{s})), storage.FastOK
 	}
 	if qx.discard {
-		var count uint32
+		var count uint64
 		var pacer poll.Pacer
 		var lastMatch storage.LegacyRegExpMatch
 		p, q := 0, 0
@@ -1040,7 +1046,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 			pacer.Step(&qx.realm.Poller)
 			caps, err := qx.findRegExpBeforeEnd(re, s, q)
 			if err != nil {
-				return storage.Undefined, false
+				return storage.Undefined, storage.FastDeclined
 			}
 			if caps == nil || caps[0] >= size {
 				break
@@ -1052,25 +1058,35 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 				q = int(AdvanceStringIndex(s, int64(q), unicodeMatching))
 				continue
 			}
+			if int64(count) >= maxLen {
+				return storage.Undefined, storage.FastOverflow
+			}
 			count++
-			if count == lim {
+			if count == uint64(lim) {
 				qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
-				return storage.Undefined, true
+				return storage.Undefined, storage.FastOK
 			}
 			p = end
-			if ng := uint32(len(caps)/2 - 1); ng > 0 {
-				if ng >= lim-count {
-					qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
-					return storage.Undefined, true
+			if ng := uint64(len(caps)/2 - 1); ng > 0 {
+				add := min(ng, uint64(lim)-count)
+				if int64(add) > maxLen-int64(count) {
+					return storage.Undefined, storage.FastOverflow
 				}
-				count += ng
+				count += add
+				if count == uint64(lim) {
+					qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
+					return storage.Undefined, storage.FastOK
+				}
 			}
 			q = p
+		}
+		if int64(count) >= maxLen {
+			return storage.Undefined, storage.FastOverflow
 		}
 		if lastMatch.HasMatch() {
 			qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
 		}
-		return storage.Undefined, true
+		return storage.Undefined, storage.FastOK
 	}
 	var out []storage.Value
 	var pacer poll.Pacer
@@ -1080,7 +1096,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		pacer.Step(&qx.realm.Poller)
 		caps, err := qx.findRegExpBeforeEnd(re, s, q)
 		if err != nil {
-			return storage.Undefined, false
+			return storage.Undefined, storage.FastDeclined
 		}
 		if caps == nil || caps[0] >= size {
 			break
@@ -1094,31 +1110,31 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		}
 		var ok bool
 		if out, ok = storage.AppendValue(out, qx.substring(s, p, q)); !ok {
-			return storage.Undefined, false
+			return storage.Undefined, storage.FastOverflow
 		}
 		if uint32(len(out)) == lim {
 			qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
-			return storage.ObjectValue(qx.newArray(out)), true
+			return storage.ObjectValue(qx.newArray(out)), storage.FastOK
 		}
 		p = end
 		for i := 1; i < len(caps)/2; i++ {
 			pacer.Step(&qx.realm.Poller)
 			if out, ok = storage.AppendValue(out, Capture(qx, s, caps, i)); !ok {
-				return storage.Undefined, false
+				return storage.Undefined, storage.FastOverflow
 			}
 			if uint32(len(out)) == lim {
 				qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
-				return storage.ObjectValue(qx.newArray(out)), true
+				return storage.ObjectValue(qx.newArray(out)), storage.FastOK
 			}
 		}
 		q = p
 	}
 	var ok bool
 	if out, ok = storage.AppendValue(out, qx.substring(s, p, size)); !ok {
-		return storage.Undefined, false
+		return storage.Undefined, storage.FastOverflow
 	}
 	if lastMatch.HasMatch() {
 		qx.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, &lastMatch)
 	}
-	return storage.ObjectValue(qx.newArray(out)), true
+	return storage.ObjectValue(qx.newArray(out)), storage.FastOK
 }

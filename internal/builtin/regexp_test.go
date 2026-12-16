@@ -597,3 +597,105 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 		t.Errorf("error name = %q, want %q", got, want)
 	}
 }
+
+func TestRegExpStringIteratorReentrantExhaustion(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	script, err := cx.ParseScript(nil, "regexp_iter_reentrant.js", wtf8.String(`
+		let iter;
+		let calls = 0;
+		let matcher;
+		const rx = {
+			flags: "g",
+			[Symbol.species]: function() {
+				matcher = {
+					lastIndex: 0,
+					exec() {
+						calls++;
+						if (calls === 1) {
+							// Re-enter iter.next() to exhaust the iterator before returning an empty-string match.
+							const inner = iter.next();
+							if (!inner.done || inner.value !== undefined) {
+								throw new Error("expected inner next to exhaust iterator");
+							}
+							return [""];
+						}
+						return null;
+					},
+				};
+				return matcher;
+			},
+		};
+		rx.constructor = rx;
+		iter = RegExp.prototype[Symbol.matchAll].call(rx, "abc");
+		const first = iter.next();
+		const second = iter.next();
+		first.done === false && Array.isArray(first.value) && first.value[0] === "" &&
+			matcher.lastIndex === 1 && second.done === true && second.value === undefined;
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Errorf("reentrant RegExpStringIterator.next: got %v, want true", v)
+	}
+}
+
+func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
+	prev := storage.SetMaxValueSliceLen(4)
+	defer storage.SetMaxValueSliceLen(prev)
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	script, err := cx.ParseScript(nil, "regexp_split_limit.js", wtf8.String(`
+		function checkThrows(fn) {
+			try {
+				fn();
+				return false;
+			} catch (e) {
+				return e instanceof RangeError;
+			}
+		}
+		// 5 pieces > limit 4: both used and discarded (expression-statement) must throw RangeError.
+		const usedPlain = checkThrows(() => {
+			const r = "a,b,c,d,e".split(/,/);
+			return r;
+		});
+		const discardedPlain = checkThrows(() => {
+			"a,b,c,d,e".split(/,/);
+		});
+		// Capture groups push result length over 4: "a,b,c" with /(,)/ -> ["a", ",", "b", ",", "c"] (len 5).
+		const usedCapture = checkThrows(() => {
+			const r = "a,b,c".split(/(,)/);
+			return r;
+		});
+		const discardedCapture = checkThrows(() => {
+			"a,b,c".split(/(,)/);
+		});
+		// Exactly 4 pieces fits within limit 4: neither used nor discarded throws.
+		const exactUsed = "a,b,c,d".split(/,/).length === 4;
+		let exactDiscarded = true;
+		try {
+			"a,b,c,d".split(/,/);
+		} catch (e) {
+			exactDiscarded = false;
+		}
+		usedPlain && discardedPlain && usedCapture && discardedCapture && exactUsed && exactDiscarded;
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Errorf("RegExp split MaxValueSliceLen check: got %v, want true", v)
+	}
+}
