@@ -281,23 +281,29 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.evalStack = nil
 			s.evalList = nil
 			if sc := s.scc.find(); sc != nil && sc != ownerSCC {
-				sc.setError(e)
-				sc.reject(cx, e)
+				if sc.root.status != moduleEvaluating {
+					sc.setError(e)
+					sc.reject(cx, sc.evalError)
+				}
 			}
 		}
 		if owner == m || owner.status != moduleEvaluating {
 			ownerSCC.setError(e)
-			ownerSCC.reject(cx, e)
+			ownerSCC.reject(cx, ownerSCC.evalError)
 		}
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
 			parents := s.asyncParents
 			s.asyncParents = nil
+			rejectErr := e
+			if sc := s.scc.find(); sc != nil && sc.hasError {
+				rejectErr = sc.evalError
+			}
 			for _, parent := range parents {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
-				cx.asyncModuleExecutionRejected(parent, e)
+				cx.asyncModuleExecutionRejected(parent, rejectErr)
 			}
 		}
 	} else if owner == m && m.asyncOrder <= 0 {
@@ -714,6 +720,11 @@ func (e *moduleEvaluations) reachesEnclosingEval(cx *ExecutionContext, m *Module
 		pacer.Steps(cx, modulePollStep)
 		u := work[len(work)-1]
 		work = work[:len(work)-1]
+		if root := u.cycleRoot(); root != nil && root != u {
+			if push(root) {
+				return true
+			}
+		}
 		for _, dep := range e.waitingOn[u] {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
@@ -1086,7 +1097,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		// The promise of a module is rejected before those of the modules that wait for it.
 		if c := m.scc.find(); c != nil && c.root == m {
 			c.setError(e)
-			c.reject(cx, e)
+			c.reject(cx, c.evalError)
 		}
 		frames = append(frames, frame{m: m})
 	}

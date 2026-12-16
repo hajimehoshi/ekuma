@@ -5034,3 +5034,136 @@ func TestReentrantImportDeferTLASyncPrefix(t *testing.T) {
 		}
 	})
 }
+
+func TestReentrantImportDeferNonRootSCC(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"./p.mjs": `import "./h.mjs"; import "./c.mjs";`,
+		"./h.mjs": `reenterA();`,
+		"./a.mjs": `import "./b.mjs"; import "./p.mjs";`,
+		"./b.mjs": `import "./a.mjs"; export const x = 1;`,
+		"./c.mjs": `import defer * as ns from "./b.mjs"; export const seen = typeof ns;`,
+	})
+	var pA ekuma.Value
+	if err := vm.Global().Set(ctx, "reenterA", vm.FuncOf("reenterA", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./a.mjs"})
+		if err != nil {
+			return nil, err
+		}
+		pA, err = m.Evaluate(ctx)
+		return nil, err
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	pP := l.evaluate(t, "./p.mjs")
+	if st, r := pP.PromiseState(); st != ekuma.PromiseFulfilled {
+		t.Errorf("p promise = %v (%v), want fulfilled", st, r)
+	}
+	if st, r := pA.PromiseState(); st != ekuma.PromiseFulfilled {
+		t.Errorf("a promise = %v (%v), want fulfilled", st, r)
+	}
+}
+
+func TestReentrantCyclicSyncThrowUniformError(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("OuterThrowsDifferentError", func(t *testing.T) {
+		var vm ekuma.VM
+		errD := vm.ValueOf(map[string]any{"name": "errD"})
+		errE := vm.ValueOf(map[string]any{"name": "errE"})
+		l := newMemoryModules(&vm, map[string]string{
+			"./a.mjs": `import "./b.mjs";`,
+			"./b.mjs": `import "./h.mjs"; import "./c.mjs";`,
+			"./h.mjs": `reenterX();`,
+			"./c.mjs": `import "./e.mjs"; import "./d.mjs";`,
+			"./e.mjs": `throw errE;`,
+			"./d.mjs": `import "./a.mjs"; throw errD;`,
+			"./x.mjs": `import "./d.mjs";`,
+			"./w.mjs": `import "./a.mjs";`,
+		})
+		if err := vm.Global().Set(ctx, "errD", errD); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "errE", errE); err != nil {
+			t.Fatal(err)
+		}
+		var pX, pW ekuma.Value
+		if err := vm.Global().Set(ctx, "reenterX", vm.FuncOf("reenterX", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			mw, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./w.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pW, err = mw.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			mx, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./x.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pX, err = mx.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pA := l.evaluate(t, "./a.mjs")
+		if st, r := pX.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errD) {
+			t.Errorf("x promise = %v (%v), want rejected with errD", st, r)
+		}
+		if st, r := pA.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errE) {
+			t.Errorf("a promise = %v (%v), want rejected with errE", st, r)
+		}
+		if st, r := pW.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errE) {
+			t.Errorf("w promise = %v (%v), want rejected with errE", st, r)
+		}
+		for _, spec := range []string{"./a.mjs", "./b.mjs", "./c.mjs", "./d.mjs"} {
+			p := l.evaluate(t, spec)
+			if st, r := p.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errE) {
+				t.Errorf("re-evaluate %s = %v (%v), want rejected with errE", spec, st, r)
+			}
+		}
+	})
+
+	t.Run("OuterReachesFailedReentrantMember", func(t *testing.T) {
+		var vm ekuma.VM
+		errD := vm.ValueOf(map[string]any{"name": "errD"})
+		l := newMemoryModules(&vm, map[string]string{
+			"./a.mjs": `import "./b.mjs";`,
+			"./b.mjs": `import "./h.mjs"; import "./c.mjs";`,
+			"./h.mjs": `reenterD();`,
+			"./c.mjs": `import "./d.mjs";`,
+			"./d.mjs": `import "./a.mjs"; throw errD;`,
+		})
+		if err := vm.Global().Set(ctx, "errD", errD); err != nil {
+			t.Fatal(err)
+		}
+		var pD ekuma.Value
+		if err := vm.Global().Set(ctx, "reenterD", vm.FuncOf("reenterD", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			md, err := l.load(ctx, ekuma.ModuleRequest{Specifier: "./d.mjs"})
+			if err != nil {
+				return nil, err
+			}
+			pD, err = md.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pA := l.evaluate(t, "./a.mjs")
+		if st, r := pA.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errD) {
+			t.Errorf("a promise = %v (%v), want rejected with errD", st, r)
+		}
+		if st, r := pD.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errD) {
+			t.Errorf("d promise = %v (%v), want rejected with errD", st, r)
+		}
+		for _, spec := range []string{"./a.mjs", "./b.mjs", "./c.mjs", "./d.mjs"} {
+			p := l.evaluate(t, spec)
+			if st, r := p.PromiseState(); st != ekuma.PromiseRejected || !r.Equal(errD) {
+				t.Errorf("re-evaluate %s = %v (%v), want rejected with errD", spec, st, r)
+			}
+		}
+	})
+}

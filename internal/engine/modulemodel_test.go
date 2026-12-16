@@ -941,6 +941,7 @@ func FuzzModuleModel(f *testing.F) {
 	f.Add([]byte("1A02002010000200000020000100001"))
 	f.Add([]byte("22028090C000020000A01"))
 	f.Add([]byte("200290800020110Y000020010Y01"))
+	f.Add([]byte("200290100022000Y8101001800020101"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g := decodeModelGraph(data)
 		runModelGraph(t, g)
