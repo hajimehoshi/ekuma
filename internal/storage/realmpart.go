@@ -54,6 +54,9 @@ type RealmPart struct {
 	// shortStrCache caches unpacked short strings for repeated regexp and string-kernel reads.
 	shortStrCache *[shortStrCacheSize]shortStrCacheEntry
 
+	// localShort caches realm-localized empty and 1-byte ASCII strings for LocalString.
+	localShort *localShortStrings
+
 	// Space is the space of the agent of the realm.
 	*Space
 

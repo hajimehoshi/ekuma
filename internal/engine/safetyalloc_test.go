@@ -196,7 +196,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.RealmPart.NewStringBuilder":             "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
 	"storage.RealmPart.NewConcatenatedBuilderString": "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
 	"storage.NewBigInt":                              "clones shrunk BigInt words bounded by MaxBigIntBits",
-	"storage.displayBigInt":                          "Rsh/Text bounded to 64 leading bits for display",
 	"storage.formatStack":                            "exact sum of clipped fields bounded by MaxStringLength",
 	"storage.Object.TakeDataProperties":              "clones object property slot slice",
 	"storage.RealmPart.CloneOrdinaryObject":          "clones ordinary object property slot slice",

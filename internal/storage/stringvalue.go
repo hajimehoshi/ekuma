@@ -91,7 +91,10 @@ func (r *RealmPart) CopyString(v Value) Value {
 		return v
 	}
 	if v.IsShortString() {
-		return r.NewString(v.String())
+		return Value{
+			n: v.n,
+			o: r.shapes.shortStrings[len(o.RawString())],
+		}
 	}
 
 	// Only the newest string can extend a builder. Move it to the copy so

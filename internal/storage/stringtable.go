@@ -343,20 +343,57 @@ func (o *Object) IsSharedString() bool {
 	return o.kind == KindString && o.IsInterned()
 }
 
+type localShortStrings struct {
+	empty *Object
+	ascii [128]*Object
+}
+
 // LocalString returns v with shared strings localized to r.
 func (r *RealmPart) LocalString(v Value) Value {
 	if v.o == nil || !v.o.IsSharedString() {
 		return v
 	}
+	s := v.o.RawString()
+	if len(s) == 0 {
+		if r.localShort == nil {
+			r.localShort = &localShortStrings{}
+		}
+		if r.localShort.empty == nil {
+			r.localShort.empty = newText(&textObject{
+				kind:       KindString,
+				flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
+				shape:      r.shapes.str,
+				text:       "",
+				objectTail: &zeroTail,
+			})
+		}
+		return ObjectValue(r.localShort.empty)
+	}
+	if len(s) == 1 && s[0] < 0x80 {
+		if r.localShort == nil {
+			r.localShort = &localShortStrings{}
+		}
+		b := s[0]
+		if r.localShort.ascii[b] == nil {
+			r.localShort.ascii[b] = newText(&textObject{
+				kind:       KindString,
+				flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
+				shape:      r.shapes.str,
+				text:       asciiChars[b : b+1],
+				objectTail: &zeroTail,
+			})
+		}
+		return ObjectValue(r.localShort.ascii[b])
+	}
 	// The empty string and the strings of one character are never short strings of a realm.
-	if s := v.o.RawString(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
+	if len(s) > 1 && len(s) <= shortstrings.MaxBytes {
 		return r.ShortString(s)
 	}
 	return ObjectValue(newText(&textObject{
 		kind:       KindString,
 		flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
 		shape:      r.shapes.str,
-		text:       v.o.RawString(),
+		text:       s,
 		objectTail: &zeroTail,
 	}))
 }

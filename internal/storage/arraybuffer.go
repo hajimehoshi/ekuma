@@ -5,8 +5,7 @@ package storage
 
 import (
 	"sync/atomic"
-
-	"github.com/hajimehoshi/ekuma/internal/poll"
+	"unsafe"
 )
 
 // ArrayBuffer is the data block of an ArrayBuffer or SharedArrayBuffer object.
@@ -269,19 +268,13 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 	}
 	same := dst.SameDataBlock(src)
 	backwards := same && srcOffset < dstOffset && dstOffset < srcOffset+n
-	if !same && dst.hasDetachKey && src.hasDetachKey {
+	if !same && dst.hasDetachKey && src.hasDetachKey && n > 1 {
 		// Distinct host buffers may overlap at an unknown offset. Copy backwards
-		// exactly when the destination starts inside the source range.
-		target := &dst.data[dstOffset]
-		for i := 1; i < n; i++ {
-			if i%poll.Interval == 0 {
-				p.Poll()
-			}
-			if &src.data[srcOffset+i] == target {
-				backwards = true
-				break
-			}
-		}
+		// when the destination starts strictly inside the source range.
+		target := uintptr(unsafe.Pointer(&dst.data[dstOffset]))
+		srcStart := uintptr(unsafe.Pointer(&src.data[srcOffset+1]))
+		srcEnd := uintptr(unsafe.Pointer(&src.data[srcOffset+n-1]))
+		backwards = target >= srcStart && target <= srcEnd
 	}
 	var scratch []byte
 	if !same && dst.block != nil && src.block != nil {

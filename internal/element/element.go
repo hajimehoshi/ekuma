@@ -163,18 +163,13 @@ func DecodeNumber(t Type, x uint64) float64 {
 	return math.Float64frombits(x)
 }
 
-var uint64Mask = new(big.Int).SetUint64(math.MaxUint64)
-
 // EncodeBigInt returns i modulo 2^64, the encoding of i as an element of a BigInt type.
 func EncodeBigInt(i *big.Int) uint64 {
-	if i.IsInt64() {
-		return uint64(i.Int64())
+	u := i.Uint64()
+	if i.Sign() < 0 {
+		return -u
 	}
-	if i.IsUint64() {
-		return i.Uint64()
-	}
-	// And works on the two's complement of a negative number.
-	return new(big.Int).And(i, uint64Mask).Uint64()
+	return u
 }
 
 // Convert returns the encoding x of an element of the type from as an element of the type to,

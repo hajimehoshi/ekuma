@@ -5,6 +5,7 @@ package storage
 
 import (
 	"math/big"
+	"math/bits"
 	"strconv"
 	"unicode/utf8"
 
@@ -64,12 +65,55 @@ func displayBigInt(v Value) string {
 		return string(numconv.FormatBigInt(nil, x, 10))
 	}
 	// The shift is a multiple of 4, so the digits are those of x.
-	lead := new(big.Int).Rsh(new(big.Int).Abs(x), uint(n-64)&^3)
-	sign := ""
+	shift := uint(n-64) &^ 3
+	words := x.Bits()
+	lo := extractBigIntBits64(words, shift)
+	hi := extractBigIntBits64(words, shift+64)
+	var buf [64]byte
+	b := buf[:0]
 	if x.Sign() < 0 {
-		sign = "-"
+		b = append(b, '-')
 	}
-	return sign + "0x" + lead.Text(16) + "... (" + strconv.Itoa(n) + " bits)"
+	b = append(b, "0x"...)
+	if hi != 0 {
+		const hexDigits = "0123456789abcdef"
+		b = append(b, hexDigits[hi])
+		for s := 60; s >= 0; s -= 4 {
+			b = append(b, hexDigits[(lo>>s)&0xf])
+		}
+	} else {
+		b = strconv.AppendUint(b, lo, 16)
+	}
+	b = append(b, "... ("...)
+	b = strconv.AppendInt(b, int64(n), 10)
+	b = append(b, " bits)"...)
+	return string(b)
+}
+
+func extractBigIntBits64(words []big.Word, bitOff uint) uint64 {
+	const wordBits = bits.UintSize
+	w := int(bitOff / wordBits)
+	s := bitOff % wordBits
+	var v uint64
+	if wordBits == 64 {
+		if w < len(words) {
+			v = uint64(words[w]) >> s
+		}
+		if s != 0 && w+1 < len(words) {
+			v |= uint64(words[w+1]) << (64 - s)
+		}
+		return v
+	}
+	if w < len(words) {
+		v = uint64(words[w]) >> s
+	}
+	if w+1 < len(words) {
+		v |= uint64(words[w+1]) << (32 - s)
+	}
+	if s != 0 && w+2 < len(words) {
+		v |= uint64(words[w+2]) << (64 - s)
+	}
+	return v
 }
 
 // Clip returns s, or its longest prefix that ends at a character boundary and leaves room for
