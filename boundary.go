@@ -974,8 +974,8 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 	}
 	host.resume()
 	host.acceptDirect(op, nil)
-	cx := host.hostContext()
-	return host.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
+	cx := v.resultContext(host.hostContext())
+	return host.run(ctx, cx, func() (storage.Value, error) {
 		return f(host, cx)
 	})
 }

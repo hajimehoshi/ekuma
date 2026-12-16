@@ -3648,6 +3648,317 @@ func TestRealmValues(t *testing.T) {
 	}
 }
 
+func TestValueMethodsUseReceiverRealm(t *testing.T) {
+	ctx := t.Context()
+
+	assertProto := func(t *testing.T, vm *ekuma.VM, targetRealm *ekuma.Realm, v ekuma.Value, ctorName string) {
+		t.Helper()
+		ctor, err := targetRealm.Global().Get(ctx, ctorName)
+		if err != nil {
+			t.Fatalf("get %s: %v", ctorName, err)
+		}
+		ok, err := v.InstanceOf(ctx, ctor)
+		if err != nil || !ok {
+			t.Errorf("value instanceof target.%s = %v, %v, want true, nil", ctorName, ok, err)
+		}
+		otherRealm := vm.InitialRealm()
+		if targetRealm == vm.InitialRealm() {
+			return
+		}
+		initCtor, err := otherRealm.Global().Get(ctx, ctorName)
+		if err != nil {
+			t.Fatalf("get initial %s: %v", ctorName, err)
+		}
+		if initOK, err := v.InstanceOf(ctx, initCtor); err != nil || initOK {
+			t.Errorf("value instanceof initial.%s = %v, %v, want false, nil", ctorName, initOK, err)
+		}
+	}
+
+	t.Run("Set SetWithValueKey SetIndex", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.NewRealm()
+
+		sabVal, err := runScript(ctx, &vm, "sab.js", `new SharedArrayBuffer(4)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sdb := sabVal.SharedDataBlock()
+		longStr := strings.Repeat("x", 128)
+		goErr := errors.New("boom")
+
+		rObj := r.ValueOf(map[string]any{})
+		setFunc := ekuma.Func(func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			if len(args) > 0 && args[0].Bool() {
+				return nil, goErr
+			}
+			return []any{3}, nil
+		})
+
+		if err := rObj.Set(ctx, "arr", []any{1, 2}); err != nil {
+			t.Fatalf("Set(arr): %v", err)
+		}
+		if err := rObj.Set(ctx, "obj", map[string]any{"k": 1}); err != nil {
+			t.Fatalf("Set(obj): %v", err)
+		}
+		if err := rObj.Set(ctx, "fn", setFunc); err != nil {
+			t.Fatalf("Set(fn): %v", err)
+		}
+		if err := rObj.Set(ctx, "sab", sdb); err != nil {
+			t.Fatalf("Set(sab): %v", err)
+		}
+		if err := rObj.Set(ctx, "str", longStr); err != nil {
+			t.Fatalf("Set(str): %v", err)
+		}
+		if err := rObj.SetWithValueKey(ctx, r.ValueOf("vkArr"), []any{4}); err != nil {
+			t.Fatalf("SetWithValueKey: %v", err)
+		}
+		if err := rObj.SetIndex(ctx, 0, []any{5}); err != nil {
+			t.Fatalf("SetIndex(0): %v", err)
+		}
+		largeIdx := -1
+		if uint64(math.MaxInt) > 1<<32-2 {
+			v := uint64(1) << 32
+			largeIdx = int(v)
+		}
+		if err := rObj.SetIndex(ctx, largeIdx, map[string]any{"large": true}); err != nil {
+			t.Fatalf("SetIndex(%d): %v", largeIdx, err)
+		}
+
+		for _, tc := range []struct {
+			get  func() (ekuma.Value, error)
+			ctor string
+		}{
+			{func() (ekuma.Value, error) { return rObj.Get(ctx, "arr") }, "Array"},
+			{func() (ekuma.Value, error) { return rObj.Get(ctx, "obj") }, "Object"},
+			{func() (ekuma.Value, error) { return rObj.Get(ctx, "fn") }, "Function"},
+			{func() (ekuma.Value, error) { return rObj.Get(ctx, "sab") }, "SharedArrayBuffer"},
+			{func() (ekuma.Value, error) { return rObj.Get(ctx, "vkArr") }, "Array"},
+			{func() (ekuma.Value, error) { return rObj.Index(ctx, 0) }, "Array"},
+			{func() (ekuma.Value, error) { return rObj.Index(ctx, largeIdx) }, "Object"},
+		} {
+			v, err := tc.get()
+			if err != nil {
+				t.Fatalf("get %s: %v", tc.ctor, err)
+			}
+			assertProto(t, &vm, r, v, tc.ctor)
+		}
+
+		gotStr, err := rObj.Get(ctx, "str")
+		if err != nil {
+			t.Fatalf("Get(str): %v", err)
+		}
+		if got := ekuma.ObjectCreationRealm(gotStr); got != r {
+			t.Errorf("ObjectCreationRealm(str) = %v, want %v", got, r)
+		}
+
+		fnVal, err := rObj.Get(ctx, "fn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fnRes, err := fnVal.Invoke(ctx, false)
+		if err != nil {
+			t.Fatalf("fn(false): %v", err)
+		}
+		assertProto(t, &vm, r, fnRes, "Array")
+		var se *ekuma.ScriptError
+		if _, err := fnVal.Invoke(ctx, true); !errors.As(err, &se) {
+			t.Fatalf("fn(true) = %v, want *ScriptError", err)
+		}
+		assertProto(t, &vm, r, se.Value, "Error")
+
+		// Explicit Value retains its own realm when assigned to an object of r.
+		if err := rObj.Set(ctx, "explicit", vm.ValueOf([]any{1})); err != nil {
+			t.Fatalf("Set(explicit): %v", err)
+		}
+		explicit, err := rObj.Get(ctx, "explicit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertProto(t, &vm, vm.InitialRealm(), explicit, "Array")
+		rArrCtor, err := r.Global().Get(ctx, "Array")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := explicit.InstanceOf(ctx, rArrCtor); err != nil || ok {
+			t.Errorf("explicit instanceof r.Array = %v, %v, want false, nil", ok, err)
+		}
+	})
+
+	t.Run("Call CallWithValueKey Invoke InvokeWithThis New InstanceOf", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.NewRealm()
+
+		s, err := r.ParseScript(ctx, "r.js", `
+			globalThis.recv = {
+				nonCallable: 42,
+				check(arr, obj, fn) {
+					return [
+						Object.getPrototypeOf(arr) === Array.prototype,
+						Object.getPrototypeOf(obj) === Object.prototype,
+						Object.getPrototypeOf(fn) === Function.prototype,
+					].join(",");
+				},
+			};
+			globalThis.rFn = function(arr, obj, fn) {
+				let errOK = false;
+				try {
+					fn(true);
+				} catch (e) {
+					errOK = e instanceof Error;
+				}
+				return [
+					Object.getPrototypeOf(arr) === Array.prototype,
+					Object.getPrototypeOf(obj) === Object.prototype,
+					Object.getPrototypeOf(fn) === Function.prototype,
+					errOK,
+				].join(",");
+			};
+			globalThis.rArrow = () => {};
+			globalThis.RCtor = function(arr, obj, fn) {
+				this.ok = (
+					Object.getPrototypeOf(arr) === Array.prototype &&
+					Object.getPrototypeOf(obj) === Object.prototype &&
+					Object.getPrototypeOf(fn) === Function.prototype
+				);
+			};
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Evaluate(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		recv, err := r.Global().Get(ctx, "recv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rFn, err := r.Global().Get(ctx, "rFn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rArrow, err := r.Global().Get(ctx, "rArrow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rCtor, err := r.Global().Get(ctx, "RCtor")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		argFn := ekuma.Func(func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			return nil, errors.New("arg err")
+		})
+		arrArg := []any{1}
+		objArg := map[string]any{"a": 1}
+
+		if got, err := recv.Call(ctx, "check", arrArg, objArg, argFn); err != nil || got.String() != "true,true,true" {
+			t.Errorf("Call(check) = %v, %v, want true,true,true, nil", got, err)
+		}
+		if got, err := recv.CallWithValueKey(ctx, r.ValueOf("check"), arrArg, objArg, argFn); err != nil || got.String() != "true,true,true" {
+			t.Errorf("CallWithValueKey(check) = %v, %v, want true,true,true, nil", got, err)
+		}
+		if got, err := rFn.Invoke(ctx, arrArg, objArg, argFn); err != nil || got.String() != "true,true,true,true" {
+			t.Errorf("Invoke = %v, %v, want true,true,true,true, nil", got, err)
+		}
+		if got, err := rFn.InvokeWithThis(ctx, recv, arrArg, objArg, argFn); err != nil || got.String() != "true,true,true,true" {
+			t.Errorf("InvokeWithThis = %v, %v, want true,true,true,true, nil", got, err)
+		}
+		inst, err := rCtor.New(ctx, arrArg, objArg, argFn)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if okVal, err := inst.Get(ctx, "ok"); err != nil || !okVal.Bool() {
+			t.Errorf("inst.ok = %v, %v, want true, nil", okVal, err)
+		}
+
+		// Missing method, non-callable method, non-constructor New, and InstanceOf with non-callable
+		// throw TypeError from r.
+		for _, tc := range []struct {
+			name string
+			call func() error
+		}{
+			{"Call missing", func() error { _, err := recv.Call(ctx, "missing"); return err }},
+			{"Call nonCallable", func() error { _, err := recv.Call(ctx, "nonCallable"); return err }},
+			{"New non-constructor", func() error { _, err := rArrow.New(ctx); return err }},
+			{"InstanceOf non-callable", func() error { _, err := vm.Global().InstanceOf(ctx, recv); return err }},
+		} {
+			var se *ekuma.ScriptError
+			if err := tc.call(); !errors.As(err, &se) {
+				t.Errorf("%s: got %v, want *ScriptError", tc.name, err)
+				continue
+			}
+			assertProto(t, &vm, r, se.Value, "TypeError")
+		}
+	})
+
+	t.Run("reentrant cross-realm callbacks", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.NewRealm()
+
+		rObj := r.ValueOf(map[string]any{})
+		rFn := r.ValueOf(ekuma.Func(func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			return args[0], nil
+		}))
+		initFn := vm.ValueOf(ekuma.Func(func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			return args[0], nil
+		}))
+
+		var rGotFromInit, initGotFromR ekuma.Value
+		fromInit := vm.FuncOf("fromInit", func(cbCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if err := rObj.Set(cbCtx, "reArr", []any{1}); err != nil {
+				return nil, err
+			}
+			var err error
+			rGotFromInit, err = rFn.Invoke(cbCtx, []any{2})
+			return nil, err
+		})
+		fromR := r.FuncOf("fromR", func(cbCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(cbCtx, "initArr", []any{1}); err != nil {
+				return nil, err
+			}
+			var err error
+			initGotFromR, err = initFn.Invoke(cbCtx, []any{2})
+			return nil, err
+		})
+
+		if _, err := fromInit.Invoke(ctx); err != nil {
+			t.Fatalf("fromInit: %v", err)
+		}
+		if _, err := fromR.Invoke(ctx); err != nil {
+			t.Fatalf("fromR: %v", err)
+		}
+
+		reArr, err := rObj.Get(ctx, "reArr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertProto(t, &vm, r, reArr, "Array")
+		assertProto(t, &vm, r, rGotFromInit, "Array")
+
+		initArr, err := vm.Global().Get(ctx, "initArr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertProto(t, &vm, vm.InitialRealm(), initArr, "Array")
+		assertProto(t, &vm, vm.InitialRealm(), initGotFromR, "Array")
+	})
+
+	t.Run("detached global proxy fallback", func(t *testing.T) {
+		var vm ekuma.VM
+		detached := vm.NewRealm()
+		proxy := ekuma.InstallGlobalProxy(detached, ekuma.Undefined(), nil, false)
+		ekuma.DetachGlobalProxy(detached)
+		if got := ekuma.ObjectCreationRealm(proxy); got != nil {
+			t.Fatalf("ObjectCreationRealm(detached proxy) = %v, want nil", got)
+		}
+		_ = proxy.Set(ctx, "x", []any{1})
+		_, _ = proxy.Get(ctx, "x")
+		_, _ = proxy.Index(ctx, -1)
+		_, _ = proxy.Call(ctx, "missing")
+	})
+}
+
 func TestValueOfMapOwnProperties(t *testing.T) {
 	for _, name := range []string{"VM", "Realm"} {
 		t.Run(name, func(t *testing.T) {

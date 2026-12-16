@@ -255,8 +255,7 @@ const (
 	valueReceiverFunction
 )
 
-// resultContext returns the execution context in which to localize shared strings
-// returned or thrown by an operation on v.
+// resultContext returns v's creation realm context for operations on v, or fallback when v has none.
 func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.ExecutionContext {
 	if cx := engine.ValueCreationContext(v.value); cx != nil {
 		return cx
@@ -284,11 +283,11 @@ func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
 	})
 }
 
-// Set sets the property named name on v to [VM.ValueOf](x), as an assignment in strict
-// mode does. The errors are those of [Value.Get].
+// Set sets the property named name on v to [Realm.ValueOf](x) of v's realm, as an assignment in
+// strict mode does. The errors are those of [Value.Get].
 func (v Value) Set(ctx context.Context, name string, x any) error {
 	_, err := v.runOp(ctx, "Value.Set", valueReceiverProperty, singleOperand(x), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return storage.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(vm.initialRealm.cx, x))
+		return storage.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(cx, x))
 	})
 	return err
 }
@@ -296,7 +295,7 @@ func (v Value) Set(ctx context.Context, name string, x any) error {
 // SetWithValueKey is like [Value.Set], but takes key as [Value.GetWithValueKey] does.
 func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
 	_, err := v.runOp(ctx, "Value.SetWithValueKey", valueReceiverProperty, keyAndSingleOperands(key, x), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return storage.Undefined, cx.HostSet(v.value, key.value, vm.valueOf(vm.initialRealm.cx, x))
+		return storage.Undefined, cx.HostSet(v.value, key.value, vm.valueOf(cx, x))
 	})
 	return err
 }
@@ -318,38 +317,38 @@ func (v Value) DeleteWithValueKey(ctx context.Context, key Value) error {
 	return err
 }
 
-func (vm *VM) indexKey(i int) storage.Value {
+func indexKey(cx *engine.ExecutionContext, i int) storage.Value {
 	if uint64(i) <= storage.MaxArrayIndex {
 		return storage.Number(float64(i))
 	}
-	return vm.hostContext().StringFromGo(strconv.Itoa(i))
+	return cx.StringFromGo(strconv.Itoa(i))
 }
 
 // Index returns the property of v named by the decimal representation of i.
 // The errors are those of [Value.Get].
 func (v Value) Index(ctx context.Context, i int) (Value, error) {
-	return v.runOp(ctx, "Value.Index", valueReceiverProperty, noOperands(), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return cx.HostGet(v.value, vm.indexKey(i))
+	return v.runOp(ctx, "Value.Index", valueReceiverProperty, noOperands(), func(_ *VM, cx *engine.ExecutionContext) (storage.Value, error) {
+		return cx.HostGet(v.value, indexKey(cx, i))
 	})
 }
 
-// SetIndex sets the property of v named by the decimal representation of i to [VM.ValueOf](x).
-// The errors are those of [Value.Get].
+// SetIndex sets the property of v named by the decimal representation of i to [Realm.ValueOf](x) of
+// v's realm. The errors are those of [Value.Get].
 func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 	_, err := v.runOp(ctx, "Value.SetIndex", valueReceiverProperty, singleOperand(x), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return storage.Undefined, cx.HostSet(v.value, vm.indexKey(i), vm.valueOf(vm.initialRealm.cx, x))
+		return storage.Undefined, cx.HostSet(v.value, indexKey(cx, i), vm.valueOf(cx, x))
 	})
 	return err
 }
 
 // Call calls the method named name on v with v as this. The arguments are converted with
-// [VM.ValueOf].
+// [Realm.ValueOf] of v's realm.
 // The errors are those of [Value.Get], and a [*ScriptError] when the method throws. When the
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
 // TypeError.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
 	return v.runOp(ctx, "Value.Call", valueReceiverProperty, variadicOperands(Value{}, args), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
+		return vm.withArgs(cx, args, func(a []storage.Value) (storage.Value, error) {
 			return cx.HostCallMethod(v.value, cx.StringFromGo(name), a)
 		})
 	})
@@ -358,15 +357,15 @@ func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error
 // CallWithValueKey is like [Value.Call], but takes key as [Value.GetWithValueKey] does.
 func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Value, error) {
 	return v.runOp(ctx, "Value.CallWithValueKey", valueReceiverProperty, variadicOperands(key, args), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
+		return vm.withArgs(cx, args, func(a []storage.Value) (storage.Value, error) {
 			return cx.HostCallMethod(v.value, key.value, a)
 		})
 	})
 }
 
 // Invoke calls the function v with undefined as this. The arguments are converted with
-// [VM.ValueOf]. The error is a [*ValueError] when v is not a function, and a [*ScriptError] when it
-// throws.
+// [Realm.ValueOf] of v's realm. The error is a [*ValueError] when v is not a function, and a
+// [*ScriptError] when it throws.
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
 	return v.invoke(ctx, "Value.Invoke", false, Value{}, args)
 }
@@ -378,14 +377,14 @@ func (v Value) InvokeWithThis(ctx context.Context, this Value, args ...any) (Val
 }
 
 // New calls the function v as a constructor, as the new operator does. The arguments are
-// converted with [VM.ValueOf]. The errors are those of [Value.Invoke].
+// converted with [Realm.ValueOf] of v's realm. The errors are those of [Value.Invoke].
 func (v Value) New(ctx context.Context, args ...any) (Value, error) {
 	return v.invoke(ctx, "Value.New", true, Value{}, args)
 }
 
 func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
 	return v.runOp(ctx, method, valueReceiverFunction, variadicOperands(this, args), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
-		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
+		return vm.withArgs(cx, args, func(a []storage.Value) (storage.Value, error) {
 			if construct {
 				return cx.HostConstruct(v.value, a)
 			}

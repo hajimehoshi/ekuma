@@ -33,9 +33,16 @@ func SetUnobservedRandomSource(vm *VM, src rand.Source) {
 
 // InvokeInRealm calls f with r as the entered realm.
 func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
-	var err error
-	r.in(func() {
-		_, err = f.Invoke(ctx)
+	cx := r.context()
+	r.vm.acceptValue(f)
+	if f.Type() != TypeFunction {
+		return &ValueError{
+			Method: "Value.Invoke",
+			Type:   f.Type(),
+		}
+	}
+	_, err := r.vm.run(ctx, cx, func() (storage.Value, error) {
+		return cx.HostCall(f.value, storage.Undefined, nil)
 	})
 	return err
 }

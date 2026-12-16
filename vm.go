@@ -610,8 +610,8 @@ func (vm *VM) dropArgs(n int) {
 	}
 }
 
-// withArgs converts the arguments of a call with [VM.ValueOf] and passes them to f.
-func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
+// withArgs converts the arguments of a call with [Realm.ValueOf] in cx and passes them to f.
+func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
 	n := len(vm.callArgs)
 	defer func() {
 		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
@@ -622,8 +622,8 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 		}
 	}()
 	for i, a := range args {
-		vm.initialRealm.cx.PollAt(int64(i))
-		vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
+		cx.PollAt(int64(i))
+		vm.callArgs = append(vm.callArgs, vm.valueOf(cx, a))
 	}
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])
 }
