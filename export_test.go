@@ -94,6 +94,20 @@ func InterruptNow(r *Realm, cause error) {
 	r.cx.Poll()
 }
 
+// SetRealmExtension sets a per-VM callback invoked after standard built-ins are installed in
+// each realm of vm, and runs it immediately on vm's initial realm.
+func SetRealmExtension(vm *VM, install func(*engine.ExecutionContext)) {
+	vm.initIfNeeded()
+	vm.e.SetRealmExtension(install)
+	if install != nil {
+		cx := vm.initialRealm.cx
+		if cx.StartBuiltins() {
+			defer cx.FinishBuiltins()
+		}
+		install(cx)
+	}
+}
+
 // DeferUnhandledRejections postpones rejection reports until TakeUnhandledRejection.
 func DeferUnhandledRejections(vm *VM) {
 	vm.initIfNeeded()

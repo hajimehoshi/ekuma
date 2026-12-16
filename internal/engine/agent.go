@@ -420,6 +420,9 @@ type agent struct {
 
 	// intlHooks holds the per-agent snapshot of ECMA-402 hooks captured at Install.
 	intlHooks any
+
+	// realmExtension, when non-nil, runs after built-in installation in each new realm.
+	realmExtension func(*ExecutionContext)
 }
 
 // SetIntlHooks stores the per-agent ECMA-402 hook snapshot.
@@ -430,6 +433,11 @@ func (ag *agent) SetIntlHooks(h any) {
 // IntlHooks returns the per-agent ECMA-402 hook snapshot, or nil if none was stored.
 func (ag *agent) IntlHooks() any {
 	return ag.intlHooks
+}
+
+// SetRealmExtension sets a per-agent callback run after built-in installation in each new realm.
+func (ag *agent) SetRealmExtension(install func(*ExecutionContext)) {
+	ag.realmExtension = install
 }
 
 const (

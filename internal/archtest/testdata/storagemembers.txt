@@ -149,14 +149,12 @@ RealmPart.Substring
 RealmPart.UnitString
 Space.AddToKeptObjects
 Space.CanBeHeldWeakly
-Space.FinishBuiltins
 Space.HostDefined
 Space.Key
 Space.KeyForSymbol
 Space.NewSymbol
 Space.OwnsValue
 Space.RegisteredSymbol
-Space.StartBuiltins
 Space.WeakRefDeref
 Space.WellKnownSymbol
 TypedArray.ArrayBuffer

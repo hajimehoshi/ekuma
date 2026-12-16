@@ -126,6 +126,12 @@ func (ag *agent) createRealm(isShadow bool, install func(*ExecutionContext)) *Ex
 		cx.initRealmPrototypes()
 		cx.initRealmGlobals()
 		install(cx)
+		if ag.realmExtension != nil {
+			if cx.StartBuiltins() {
+				defer cx.FinishBuiltins()
+			}
+			ag.realmExtension(cx)
+		}
 	})
 	return cx
 }

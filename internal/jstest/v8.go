@@ -19,13 +19,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/hajimehoshi/ekuma"
-	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
@@ -47,6 +45,7 @@ type V8 struct {
 	InterruptNow             func(*ekuma.Realm, error)
 	DeferUnhandledRejections func(*ekuma.VM)
 	TakeUnhandledRejection   func(*ekuma.VM) error
+	SetRealmExtension        func(*ekuma.VM, func(*engine.ExecutionContext))
 }
 
 const v8FailuresFile = testdataDir + "/v8-failures.txt"
@@ -555,26 +554,6 @@ type v8Directives struct {
 	ignoreUnhandledPromises bool
 }
 
-// v8VMDirectives holds the directives for VMs that need optional builtins.
-var v8VMDirectives sync.Map
-
-func init() {
-	builtin.RegisterExtension(func(cx *engine.ExecutionContext) {
-		host, _ := cx.HostDefined().(*ekuma.VM)
-		d, ok := v8VMDirectives.Load(host)
-		if !ok {
-			return
-		}
-		directives := d.(v8Directives)
-		if directives.exposeGC {
-			installV8GC(cx)
-		}
-		if directives.enableQueueMicrotask {
-			installV8QueueMicrotask(cx)
-		}
-	})
-}
-
 func parseV8Directives(src string, enabledFlags []string) (v8Directives, string) {
 	var directives v8Directives
 	var flagLocale string
@@ -700,8 +679,14 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	defer cancel()
 	var vm ekuma.VM
 	if directives.exposeGC || directives.enableQueueMicrotask {
-		v8VMDirectives.Store(&vm, directives)
-		defer v8VMDirectives.Delete(&vm)
+		host.SetRealmExtension(&vm, func(cx *engine.ExecutionContext) {
+			if directives.exposeGC {
+				installV8GC(cx)
+			}
+			if directives.enableQueueMicrotask {
+				installV8QueueMicrotask(cx)
+			}
+		})
 	}
 	if err := vm.SetLocale(directives.locale); err != nil {
 		return suiteBroken.result(firstLine(err.Error())), ""

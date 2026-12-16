@@ -36,6 +36,7 @@ var v8Runner = jstest.V8{
 	InterruptNow:             ekuma.InterruptNow,
 	DeferUnhandledRejections: ekuma.DeferUnhandledRejections,
 	TakeUnhandledRejection:   ekuma.TakeUnhandledRejection,
+	SetRealmExtension:        ekuma.SetRealmExtension,
 }
 
 func TestICU(t *testing.T) {

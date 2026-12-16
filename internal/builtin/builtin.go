@@ -189,16 +189,6 @@ func intlHooksOf(cx *engine.ExecutionContext) IntlHooks {
 	return currentIntlHooks()
 }
 
-// extensions are the functions that [RegisterExtension] registers.
-var extensions []func(cx *engine.ExecutionContext)
-
-// RegisterExtension registers install to define further built-in objects in each realm that
-// [Install] creates, after the standard ones. It must be called before any VM is created,
-// typically from an init function.
-func RegisterExtension(install func(cx *engine.ExecutionContext)) {
-	extensions = append(extensions, install)
-}
-
 var nativeThrowRestrictedProperty = engine.RegisterNative(throwRestrictedProperty)
 
 func initThrowTypeError(cx *engine.ExecutionContext) {
@@ -285,7 +275,7 @@ func initFamily(cx *engine.ExecutionContext, f storage.BuiltinFamily) {
 	}
 }
 
-// Install creates the standard built-in objects of the realm of cx, and those of the registered extensions.
+// Install creates the standard built-in objects of the realm of cx.
 func Install(cx *engine.ExecutionContext) {
 	if cx.IntlHooks() == nil {
 		cx.SetIntlHooks(currentIntlHooks())
@@ -297,15 +287,6 @@ func Install(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
 	cx.MarkCorePrototypesLazy()
 	cx.EnableLazyGlobals(intlHooksOf(cx).InitNamespace != nil)
-
-	if len(extensions) > 0 {
-		if cx.StartBuiltins() {
-			defer cx.FinishBuiltins()
-		}
-		for _, install := range extensions {
-			install(cx)
-		}
-	}
 }
 
 func throwRestrictedProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

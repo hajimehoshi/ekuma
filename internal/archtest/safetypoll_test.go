@@ -1791,7 +1791,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"builtin.fromBase64Run":              "caller fromBase64 chunks stop - i <= decodeRun and calls cx.Poll() between chunks",
 	"builtin.fromHexRun":                 "caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks",
 	"builtin.low64":                      "breaks once k*bits.UintSize >= 64 (at most 2 iterations)",
-	"builtin.Install":                    "one-time realm initialization over Go-registered extension installers",
 	"builtin.mapForEach":                 "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
 	"builtin.setForEach":                 "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
 	"builtin.dateSetComponent":           "bounded by count <= 4 Date components",

@@ -65,17 +65,6 @@ function site(f, raise, t) { (raise(), t).%[1]s(); }
 function site(f, raise, t, x) { (raise(), t).%[1]s(x); }`
 )
 
-// recordBuiltins is called while the built-in objects of a realm are created, when it is not nil.
-var recordBuiltins func(cx *engine.ExecutionContext)
-
-func init() {
-	builtin.RegisterExtension(func(cx *engine.ExecutionContext) {
-		if recordBuiltins != nil {
-			recordBuiltins(cx)
-		}
-	})
-}
-
 // kernelTest is a realm whose shortcuts are observed.
 type kernelTest struct {
 	cx        *engine.ExecutionContext
@@ -102,15 +91,18 @@ func newKernelTest(t *testing.T) *kernelTest {
 func newKernelTestFor(t *testing.T, only string) *kernelTest {
 	t.Helper()
 	k := &kernelTest{}
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
 	var holders []*storage.Object
-	recordBuiltins = func(cx *engine.ExecutionContext) {
+	if cx.StartBuiltins() {
 		engine.InitAllBuiltins(cx)
 		holders = engine.BuiltinHolders(cx)
+		cx.FinishBuiltins()
 	}
-	defer func() {
-		recordBuiltins = nil
-	}()
-	k.cx = newTestContext(t)
+	if _, err := runScript(cx, "init", `var o, i = 0;`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	k.cx = cx
 	if len(holders) == 0 {
 		t.Fatal("no holders of built-in functions")
 	}
