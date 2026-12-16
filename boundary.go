@@ -338,41 +338,45 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 	}
 }
 
-type funcErrorEdgeKey struct {
-	self  any
-	child any
-}
-
-func errorNodeKey(err error, poll func()) (any, bool, bool) {
+func errorNodeKey(err error, poll func()) (any, bool) {
 	rv := reflect.ValueOf(err)
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan:
-		return err, true, false
+		return err, true
 	case reflect.Slice:
 		return uncomparableErrorKey{
 			typ:    rv.Type(),
 			ptr:    rv.Pointer(),
 			length: rv.Len(),
 			cap:    rv.Cap(),
-		}, true, false
+		}, true
 	case reflect.Map:
 		return uncomparableErrorKey{
 			typ: rv.Type(),
 			ptr: rv.Pointer(),
-		}, true, false
+		}, true
 	case reflect.Func:
 		if rv.IsNil() {
 			return uncomparableErrorKey{
 				typ: rv.Type(),
-			}, true, false
+			}, true
 		}
+		box := reflect.New(rv.Type()).Elem()
+		box.Set(rv)
+		fnPtr := *(*uintptr)(box.Addr().UnsafePointer())
 		return uncomparableErrorKey{
 			typ: rv.Type(),
-			ptr: rv.Pointer(),
-		}, true, true
+			ptr: fnPtr,
+		}, true
 	}
 	if rv.Type().Size() <= 256 && rv.Comparable() && err == err {
-		return err, true, false
+		return err, true
+	}
+
+	if !rv.CanAddr() && rv.Type().Size() <= 4096 {
+		box := reflect.New(rv.Type()).Elem()
+		box.Set(rv)
+		rv = box
 	}
 
 	h := sha256.New()
@@ -380,14 +384,13 @@ func errorNodeKey(err error, poll func()) (any, bool, bool) {
 	stack := append(stackBuf[:0], rv)
 	var scratch [32]byte
 	var steps int
-	var hasNonNilFunc bool
 	for len(stack) > 0 {
 		steps++
 		if steps&(boundaryPollInterval-1) == 0 {
 			if poll != nil {
 				poll()
 			} else if steps >= maxUnpolledKeySteps {
-				return nil, false, false
+				return nil, false
 			}
 		}
 		n := len(stack) - 1
@@ -453,9 +456,12 @@ func errorNodeKey(err error, poll func()) (any, bool, bool) {
 				scratch[0] = 0
 				h.Write(scratch[:1])
 			} else {
-				hasNonNilFunc = true
+				if !cur.CanAddr() {
+					return nil, false
+				}
+				fnPtr := *(*uintptr)(cur.Addr().UnsafePointer())
 				scratch[0] = 1
-				binary.LittleEndian.PutUint64(scratch[1:9], uint64(cur.Pointer()))
+				binary.LittleEndian.PutUint64(scratch[1:9], uint64(fnPtr))
 				h.Write(scratch[:9])
 			}
 		case reflect.Interface:
@@ -465,7 +471,17 @@ func errorNodeKey(err error, poll func()) (any, bool, bool) {
 			} else {
 				scratch[0] = 1
 				h.Write(scratch[:1])
-				stack = append(stack, cur.Elem())
+				elem := cur.Elem()
+				if cur.CanAddr() {
+					elem = reflect.NewAt(cur.Type(), cur.Addr().UnsafePointer()).Elem().Elem()
+				}
+				if (elem.Kind() == reflect.Func || elem.Kind() == reflect.Struct || elem.Kind() == reflect.Array) &&
+					!elem.CanAddr() && elem.CanInterface() && elem.Type().Size() <= 4096 {
+					b := reflect.New(elem.Type()).Elem()
+					b.Set(elem)
+					elem = b
+				}
+				stack = append(stack, elem)
 			}
 		case reflect.Struct:
 			nf := cur.NumField()
@@ -482,7 +498,7 @@ func errorNodeKey(err error, poll func()) (any, bool, bool) {
 			binary.LittleEndian.PutUint64(scratch[:8], uint64(nl))
 			h.Write(scratch[:8])
 			if !hashArray(h, cur, poll, &steps, &stack) {
-				return nil, false, false
+				return nil, false
 			}
 		}
 	}
@@ -491,7 +507,7 @@ func errorNodeKey(err error, poll func()) (any, bool, bool) {
 	return compositeErrorKey{
 		typ:    rv.Type(),
 		digest: digest,
-	}, true, hasNonNilFunc
+	}, true
 }
 
 func visitErrorTree(err error, poll func(), fn func(error)) {
@@ -504,28 +520,16 @@ func visitErrorTree(err error, poll func(), fn func(error)) {
 	ensureSeen := func() {
 		if seen == nil {
 			seen = map[any]struct{}{}
-			if key, ok, hasFunc := errorNodeKey(err, poll); ok && !hasFunc {
+			if key, ok := errorNodeKey(err, poll); ok {
 				seen[key] = struct{}{}
 			}
 		}
 	}
-	pushChild := func(parentKey any, parentHasFunc bool, next error) {
+	pushChild := func(next error) {
 		if next == nil {
 			return
 		}
 		ensureSeen()
-		if parentHasFunc && parentKey != nil {
-			if childKey, ok, _ := errorNodeKey(next, poll); ok {
-				edge := funcErrorEdgeKey{
-					self:  parentKey,
-					child: childKey,
-				}
-				if _, dup := seen[edge]; dup {
-					return
-				}
-				seen[edge] = struct{}{}
-			}
-		}
 		work = append(work, next)
 	}
 	var visited int
@@ -545,38 +549,28 @@ func visitErrorTree(err error, poll func(), fn func(error)) {
 		if cur == nil {
 			continue
 		}
-		var curKey any
-		var curHasFunc bool
 		if seen != nil {
-			var ok bool
-			curKey, ok, curHasFunc = errorNodeKey(cur, poll)
-			if ok && !curHasFunc {
-				if _, dup := seen[curKey]; dup {
+			if key, ok := errorNodeKey(cur, poll); ok {
+				if _, dup := seen[key]; dup {
 					continue
 				}
-				seen[curKey] = struct{}{}
+				seen[key] = struct{}{}
 			}
 		}
 		fn(cur)
 		switch u := cur.(type) {
 		case interface{ Unwrap() error }:
 			if next := u.Unwrap(); next != nil {
-				if curKey == nil {
-					curKey, _, curHasFunc = errorNodeKey(cur, poll)
-				}
-				pushChild(curKey, curHasFunc, next)
+				pushChild(next)
 			}
 		case interface{ Unwrap() []error }:
 			children := u.Unwrap()
 			if len(children) > 0 {
-				if curKey == nil {
-					curKey, _, curHasFunc = errorNodeKey(cur, poll)
-				}
 				for i, c := range slices.Backward(children) {
 					if poll != nil && i&(boundaryPollInterval-1) == 0 {
 						poll()
 					}
-					pushChild(curKey, curHasFunc, c)
+					pushChild(c)
 				}
 			}
 		}

@@ -156,6 +156,26 @@ func (e infiniteGenError) Unwrap() error {
 	}
 }
 
+type closureStructMultiErr struct {
+	unwrap func() []error
+}
+
+func (e closureStructMultiErr) Error() string   { return "closureStructMultiErr" }
+func (e closureStructMultiErr) Unwrap() []error { return e.unwrap() }
+
+type funcMultiErr func() []error
+
+func (e funcMultiErr) Error() string   { return "funcMultiErr" }
+func (e funcMultiErr) Unwrap() []error { return e() }
+
+type largeClosureStructMultiErr struct {
+	pad    [8192]byte
+	unwrap func() []error
+}
+
+func (e largeClosureStructMultiErr) Error() string   { return "largeClosureStructMultiErr" }
+func (e largeClosureStructMultiErr) Unwrap() []error { return e.unwrap() }
+
 func TestBoundaryErrorGraphTraversal(t *testing.T) {
 	t.Run("CyclicFuncField", func(t *testing.T) {
 		for _, withNil := range []bool{false, true} {
@@ -259,6 +279,145 @@ func TestBoundaryErrorGraphTraversal(t *testing.T) {
 		_, err = m.Evaluate(dctx)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Evaluate err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("SiblingClosures", func(t *testing.T) {
+		wrappers := []struct {
+			name string
+			wrap func(children ...error) error
+		}{
+			{
+				name: "ClosureStruct",
+				wrap: func(children ...error) error {
+					return closureStructMultiErr{
+						unwrap: func() []error { return children },
+					}
+				},
+			},
+			{
+				name: "FuncError",
+				wrap: func(children ...error) error {
+					return funcMultiErr(func() []error { return children })
+				},
+			},
+			{
+				name: "LargeClosureStruct",
+				wrap: func(children ...error) error {
+					return largeClosureStructMultiErr{
+						unwrap: func() []error { return children },
+					}
+				},
+			},
+		}
+
+		for _, tc := range wrappers {
+			for _, scriptFirst := range []bool{true, false} {
+				orderName := "PlainFirst"
+				if scriptFirst {
+					orderName = "ScriptFirst"
+				}
+				t.Run(tc.name+"/"+orderName, func(t *testing.T) {
+					ctx := t.Context()
+					plainErr := errors.New("plain")
+					makeTree := func(target error) error {
+						if scriptFirst {
+							return tc.wrap(tc.wrap(target), tc.wrap(plainErr))
+						}
+						return tc.wrap(tc.wrap(plainErr), tc.wrap(target))
+					}
+
+					// Same-VM *ScriptError must be unwrapped and preserved.
+					var vm ekuma.VM
+					sentinel := errors.New("script sentinel")
+					if err := vm.Global().Set(ctx, "throwSentinel", vm.FuncOf("throwSentinel", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						return nil, sentinel
+					})); err != nil {
+						t.Fatal(err)
+					}
+					_, err := evalScript(ctx, &vm, "throwSentinel()")
+					scriptErr, ok := errors.AsType[*ekuma.ScriptError](err)
+					if !ok {
+						t.Fatalf("throwSentinel err = %T, want *ScriptError", err)
+					}
+					if err := vm.Global().Set(ctx, "failSame", vm.FuncOf("failSame", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						return nil, makeTree(scriptErr)
+					})); err != nil {
+						t.Fatal(err)
+					}
+					_, err = evalScript(ctx, &vm, "failSame()")
+					gotSE, ok := errors.AsType[*ekuma.ScriptError](err)
+					if !ok {
+						t.Fatalf("failSame err = %T, want *ScriptError", err)
+					}
+					if !errors.Is(err, sentinel) {
+						t.Errorf("failSame: errors.Is(err, sentinel) = false, want true")
+					}
+					if !gotSE.Value.Equal(scriptErr.Value) {
+						t.Errorf("failSame: thrown ScriptError.Value did not preserve original value")
+					}
+
+					// Foreign-VM *ScriptError must panic and poison both the calling VM and the running foreign VM.
+					var vm1, vm2 ekuma.VM
+					_, err2 := evalScript(ctx, &vm2, `throw new Error("foreign")`)
+					foreignSE, ok := errors.AsType[*ekuma.ScriptError](err2)
+					if !ok {
+						t.Fatalf("foreign throw err = %T, want *ScriptError", err2)
+					}
+					if err := vm1.Global().Set(ctx, "failForeign", vm1.FuncOf("failForeign", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						return nil, makeTree(foreignSE)
+					})); err != nil {
+						t.Fatal(err)
+					}
+					var foreignPanicked bool
+					if err := vm2.Global().Set(ctx, "triggerVM1", vm2.FuncOf("triggerVM1", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						defer func() {
+							if recover() != nil {
+								foreignPanicked = true
+							}
+						}()
+						_, _ = evalScript(ctx, &vm1, "failForeign()")
+						return nil, nil
+					})); err != nil {
+						t.Fatal(err)
+					}
+					var vm2Panicked bool
+					func() {
+						defer func() {
+							if recover() != nil {
+								vm2Panicked = true
+							}
+						}()
+						_, _ = evalScript(ctx, &vm2, "triggerVM1()")
+					}()
+					if !foreignPanicked {
+						t.Errorf("failForeign did not panic on foreign *ScriptError")
+					}
+					if !vm2Panicked {
+						t.Errorf("running foreign VM was not poisoned when its *ScriptError crossed into vm1")
+					}
+					for _, pair := range []struct {
+						name string
+						vm   *ekuma.VM
+					}{
+						{name: "vm1", vm: &vm1},
+						{name: "vm2", vm: &vm2},
+					} {
+						var unusable bool
+						func() {
+							defer func() {
+								if recover() != nil {
+									unusable = true
+								}
+							}()
+							_ = pair.vm.Global()
+						}()
+						if !unusable {
+							t.Errorf("%s remained usable after foreign *ScriptError boundary violation", pair.name)
+						}
+					}
+				})
+			}
 		}
 	})
 }
