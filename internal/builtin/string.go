@@ -1232,7 +1232,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 	}
 	var b strings.Builder
 	b.Grow(min(len(str), mapChunk))
-	b.WriteString(str[:first])
+	writeStringChunks(cx, &b, str[:first])
 	var chunk [1024]byte
 	nextPoll := ((first / mapChunk) + 1) * mapChunk
 	for pos := first; pos < len(str); {

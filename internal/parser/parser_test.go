@@ -3297,3 +3297,106 @@ func TestScanRadixBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestMaxTokenBytes(t *testing.T) {
+	defer parser.SetMaxTokenBytesForTest(16)()
+
+	tests := []struct {
+		name string
+		src  wtf8.String
+		ok   bool
+	}{
+		{
+			name: "plain string at limit",
+			src:  `"` + wtf8.String(strings.Repeat("a", 16)) + `"`,
+			ok:   true,
+		},
+		{
+			name: "plain string over limit",
+			src:  `"` + wtf8.String(strings.Repeat("a", 17)) + `"`,
+			ok:   false,
+		},
+		{
+			name: "escaped string at limit",
+			src:  `"` + wtf8.String(strings.Repeat(`\x41`, 16)) + `"`,
+			ok:   true,
+		},
+		{
+			name: "escaped string over limit",
+			src:  `"` + wtf8.String(strings.Repeat(`\x41`, 17)) + `"`,
+			ok:   false,
+		},
+		{
+			name: "template plain at limit",
+			src:  "`" + wtf8.String(strings.Repeat("a", 16)) + "`",
+			ok:   true,
+		},
+		{
+			name: "template plain over limit",
+			src:  "`" + wtf8.String(strings.Repeat("a", 17)) + "`",
+			ok:   false,
+		},
+		{
+			name: "template raw over limit with short cooked",
+			src:  "tag`" + wtf8.String(strings.Repeat(`\x41`, 5)) + "`",
+			ok:   false,
+		},
+		{
+			name: "template raw crlf normalized to limit",
+			src:  "`" + wtf8.String(strings.Repeat("a\r\n", 8)) + "`",
+			ok:   true,
+		},
+		{
+			name: "template raw crlf normalized over limit",
+			src:  "`" + wtf8.String(strings.Repeat("a\r\n", 8)) + "b`",
+			ok:   false,
+		},
+		{
+			name: "identifier at limit",
+			src:  wtf8.String(strings.Repeat("a", 16)),
+			ok:   true,
+		},
+		{
+			name: "identifier over limit",
+			src:  wtf8.String(strings.Repeat("a", 17)),
+			ok:   false,
+		},
+		{
+			name: "escaped identifier at limit",
+			src:  wtf8.String(strings.Repeat(`\u0061`, 16)),
+			ok:   true,
+		},
+		{
+			name: "escaped identifier over limit",
+			src:  wtf8.String(strings.Repeat(`\u0061`, 17)),
+			ok:   false,
+		},
+		{
+			name: "private name at limit",
+			src:  "class C { #" + wtf8.String(strings.Repeat("a", 15)) + " }",
+			ok:   true,
+		},
+		{
+			name: "private name over limit",
+			src:  "class C { #" + wtf8.String(strings.Repeat("a", 16)) + " }",
+			ok:   false,
+		},
+		{
+			name: "script longer than token limit with short tokens",
+			src:  wtf8.String(strings.Repeat("/* comment */\n", 10)) + `"ok";`,
+			ok:   true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parser.ParseScript(tc.src, parser.Options{})
+			if tc.ok && err != nil {
+				t.Errorf("ParseScript unexpected error: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Errorf("ParseScript succeeded, want SyntaxError")
+			}
+		})
+	}
+}

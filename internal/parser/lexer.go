@@ -354,9 +354,15 @@ skip:
 		for end < len(src) && charClass[src[end]]&charIDPart != 0 {
 			if end-idLastPoll >= pollBytes {
 				p.poll()
+				if end-pos > maxTokenBytes {
+					p.fail(pos, "identifier is too long")
+				}
 				idLastPoll = end
 			}
 			end++
+		}
+		if end-pos > maxTokenBytes {
+			p.fail(pos, "identifier is too long")
 		}
 		if end >= len(src) || src[end] != '\\' && src[end] < utf8.RuneSelf {
 			name := src[pos:end]
@@ -558,6 +564,9 @@ skip:
 			p.fail(pos, "unexpected character '#'")
 		}
 		name, _ := p.scanIdentName(pos + 1)
+		if len(name) > maxTokenBytes-1 {
+			p.fail(pos, "identifier is too long")
+		}
 		t.kind = tPrivateName
 		t.str = name
 		t.end = int32(p.pos)
@@ -590,6 +599,10 @@ skip:
 	t.end = int32(p.pos)
 }
 
+// maxTokenBytes is the maximum byte length of a decoded string literal,
+// template span, or identifier name. Overridden in tests.
+var maxTokenBytes = wtf8.MaxBytes
+
 // scanIdentName scans an IdentifierName starting at start, whose first character is
 // known to be an identifier start or a backslash, and sets p.pos to its end.
 func (p *parser) scanIdentName(start int) (name string, esc bool) {
@@ -602,6 +615,9 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			lastPoll = pos
 		}
 		pos++
+		if pos-start > maxTokenBytes {
+			p.fail(start, "identifier is too long")
+		}
 	}
 	if pos >= len(src) || (src[pos] != '\\' && src[pos] < utf8.RuneSelf) {
 		p.pos = pos
@@ -619,6 +635,11 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			if charClass[c]&charIDPart != 0 {
 				if esc {
 					buf = append(buf, c)
+					if len(buf) > maxTokenBytes {
+						p.fail(start, "identifier is too long")
+					}
+				} else if pos+1-start > maxTokenBytes {
+					p.fail(start, "identifier is too long")
 				}
 				pos++
 				continue
@@ -647,6 +668,9 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 				p.fail(escStart, "invalid Unicode escape in identifier")
 			}
 			buf = utf8.AppendRune(buf, r)
+			if len(buf) > maxTokenBytes {
+				p.fail(start, "identifier is too long")
+			}
 			pos = p.pos
 			continue
 		}
@@ -660,6 +684,11 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 		}
 		if esc {
 			buf = append(buf, src[pos:pos+size]...)
+			if len(buf) > maxTokenBytes {
+				p.fail(start, "identifier is too long")
+			}
+		} else if pos+size-start > maxTokenBytes {
+			p.fail(start, "identifier is too long")
 		}
 		pos += size
 	}
@@ -943,6 +972,9 @@ func (p *parser) scanString(start int, quote byte) {
 			continue
 		}
 		if c == quote {
+			if pos-(start+1) > maxTokenBytes {
+				p.fail(start, "string literal is too long")
+			}
 			t.str = src[start+1 : pos]
 			p.pos = pos + 1
 			t.end = int32(p.pos)
@@ -952,8 +984,14 @@ func (p *parser) scanString(start int, quote byte) {
 			break
 		}
 		pos++
+		if pos-(start+1) > maxTokenBytes+2 {
+			p.fail(start, "string literal is too long")
+		}
 	}
 
+	if pos-(start+1) > maxTokenBytes+2 {
+		p.fail(start, "string literal is too long")
+	}
 	buf := p.appendString(p.stringBuf[:0], src[start+1:pos])
 	lastPoll = pos
 	for {
@@ -967,6 +1005,9 @@ func (p *parser) scanString(start int, quote byte) {
 		c := src[pos]
 		switch c {
 		case quote:
+			if len(buf) > maxTokenBytes {
+				p.fail(start, "string literal is too long")
+			}
 			if len(buf) > pollBytes {
 				p.poll()
 			}
@@ -995,6 +1036,9 @@ func (p *parser) scanString(start int, quote byte) {
 			}
 			buf = append(buf, src[pos:end]...)
 			pos = end
+		}
+		if len(buf) > maxTokenBytes+2 {
+			p.fail(start, "string literal is too long")
 		}
 	}
 }
@@ -1149,8 +1193,18 @@ func (p *parser) scanTemplate(tokStart int) {
 		if c != '\\' && c != '\r' {
 			if plain {
 				pos++
+				if pos-contentStart > maxTokenBytes {
+					p.fail(tokStart, "template literal is too long")
+				}
 			} else {
-				buf, pos = appendSourceByte(buf, src, pos)
+				if t.cooked {
+					buf, pos = appendSourceByte(buf, src, pos)
+					if len(buf) > maxTokenBytes+2 {
+						p.fail(tokStart, "template literal is too long")
+					}
+				} else {
+					pos++
+				}
 			}
 			continue
 		}
@@ -1164,7 +1218,12 @@ func (p *parser) scanTemplate(tokStart int) {
 		}
 		if c == '\r' {
 			hasCR = true
-			buf = append(buf, '\n')
+			if t.cooked {
+				buf = append(buf, '\n')
+				if len(buf) > maxTokenBytes+2 {
+					p.fail(tokStart, "template literal is too long")
+				}
+			}
 			pos++
 			if pos < len(src) && src[pos] == '\n' {
 				pos++
@@ -1179,22 +1238,33 @@ func (p *parser) scanTemplate(tokStart int) {
 			hasCR = true
 		}
 		var st escStatus
-		buf, st = p.scanEscape(buf, true)
-		if st != escOK {
-			t.cooked = false
+		if t.cooked {
+			buf, st = p.scanEscape(buf, true)
+			if st != escOK {
+				t.cooked = false
+			} else if len(buf) > maxTokenBytes+2 {
+				p.fail(tokStart, "template literal is too long")
+			}
+		} else {
+			_, _ = p.scanEscape(nil, true)
 		}
 		pos = p.pos
 	}
 
 	raw := src[contentStart:contentEnd]
 	if hasCR {
-		raw = p.normalizeTemplateRaw(raw)
+		raw = p.normalizeTemplateRaw(tokStart, raw)
+	} else if len(raw) > maxTokenBytes {
+		p.fail(tokStart, "template literal is too long")
 	}
 	t.raw = raw
 	switch {
 	case plain:
 		t.str = raw
 	case t.cooked:
+		if len(buf) > maxTokenBytes {
+			p.fail(tokStart, "template literal is too long")
+		}
 		if len(buf) > pollBytes {
 			p.poll()
 		}
@@ -1206,7 +1276,7 @@ func (p *parser) scanTemplate(tokStart int) {
 	t.end = int32(pos)
 }
 
-func (p *parser) normalizeTemplateRaw(s string) string {
+func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 	var b strings.Builder
 	b.Grow(min(len(s), pollBytes))
 	start := 0
@@ -1218,6 +1288,9 @@ func (p *parser) normalizeTemplateRaw(s string) string {
 				b.WriteString(s[start:i])
 				start = i
 			}
+			if b.Len() > maxTokenBytes {
+				p.fail(tokStart, "template literal is too long")
+			}
 			lastPoll = i
 		}
 		if s[i] == '\r' {
@@ -1225,6 +1298,9 @@ func (p *parser) normalizeTemplateRaw(s string) string {
 				b.WriteString(s[start:i])
 			}
 			b.WriteByte('\n')
+			if b.Len() > maxTokenBytes {
+				p.fail(tokStart, "template literal is too long")
+			}
 			if i+1 < len(s) && s[i+1] == '\n' {
 				i++
 			}
@@ -1233,6 +1309,9 @@ func (p *parser) normalizeTemplateRaw(s string) string {
 	}
 	if start < len(s) {
 		b.WriteString(s[start:])
+	}
+	if b.Len() > maxTokenBytes {
+		p.fail(tokStart, "template literal is too long")
 	}
 	return b.String()
 }

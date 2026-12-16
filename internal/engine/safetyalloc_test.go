@@ -642,7 +642,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 	// internal/engine
 	"engine.ExecutionContext.BigIntToString":         "ASCII radix digits from strconv.FormatInt",
 	"engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
-	"engine.ExecutionContext.CreateDynamicFunction":  "canonical WTF-8 parameter strings joined by ASCII comma",
 	"engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
 	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8",
 	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",

@@ -121,7 +121,7 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 	if v, ok := m[tag]; ok {
 		return v
 	}
-	if len(tag)+9 > storage.MaxStringLength {
+	if len(tag) > storage.MaxStringLength-9 {
 		cx.ThrowRangeError("invalid string length")
 	}
 	s := "[object " + tag + "]"

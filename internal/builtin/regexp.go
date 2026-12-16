@@ -606,8 +606,16 @@ func regExpToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 	r := thisObject(cx, this, "RegExp.prototype.toString")
 	src := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeySource))))
 	fl := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeyFlags))))
-	checkStringLength(cx, len(src)+len(fl)+2)
-	return cx.NewString(wtf8.Concat(wtf8.Concat("/"+src, "/"), fl))
+	if len(src) > storage.MaxStringLength-2 || len(fl) > storage.MaxStringLength-2-len(src) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b.Grow(len(src) + len(fl) + 2)
+	_ = b.WriteByte('/')
+	b.TryWriteString(cx, src)
+	_ = b.WriteByte('/')
+	b.TryWriteString(cx, fl)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 func regExpCompile(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

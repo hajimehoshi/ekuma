@@ -119,17 +119,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	if y == "" && a.IsString() {
 		return a
 	}
-	n := len(x) + len(y)
-	if n > storage.MaxStringLength {
-		if n-2 > storage.MaxStringLength {
-			cx.ThrowRangeError("invalid string length")
-		}
+	if len(y) > storage.MaxStringLength-len(x) {
 		ar := a.IsString() && a.RawObject().IsReversed()
 		br := b.IsString() && b.RawObject().IsReversed()
-		if !storage.JoinsPair(x, ar, y, br) {
+		if !storage.JoinsPair(x, ar, y, br) || len(y)-2 > storage.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 		}
 	}
+	n := len(x) + len(y)
 	if b.IsString() && b.RawObject().IsReversed() {
 		return cx.concatReversed(a, x, b, y)
 	}
@@ -152,7 +149,7 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 				if n > poll.Chunk {
 					cx.Poll()
 				}
-				return cx.NewOwnedString(wtf8.Concat(x, y))
+				return cx.NewOwnedString(wtf8.Concat(cx, x, y))
 			}
 			a.RawObject().SetExtState(nil)
 			d.Append(&cx.Poller, y)
@@ -169,7 +166,7 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 				if n > poll.Chunk {
 					cx.Poll()
 				}
-				return cx.NewOwnedString(wtf8.Concat(x, y))
+				return cx.NewOwnedString(wtf8.Concat(cx, x, y))
 			}
 			b.RawObject().SetExtState(nil)
 			d.Prepend(&cx.Poller, x)
@@ -201,7 +198,7 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		if n > poll.Chunk {
 			cx.Poll()
 		}
-		return cx.concatenated(wtf8.Concat(x, y), storage.NextCount(ca, cb))
+		return cx.concatenated(wtf8.Concat(cx, x, y), storage.NextCount(ca, cb))
 	}
 	if n >= storage.MinBufferedLength {
 		if ca.Appends() >= storage.BufferAfter {
@@ -530,10 +527,10 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			}
 			return acc
 		}
-		n += nbytes
-		if n > storage.MaxStringLength {
+		if nbytes > storage.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
+		n += nbytes
 		reversed = reversed || p.RawObject().IsReversed()
 		last = i
 		previousBytes = nbytes
@@ -626,11 +623,12 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 func (cx *ExecutionContext) checkConcatLength(parts []storage.Value) {
 	var n int
 	for _, p := range parts {
-		n += len(p.RawObject().RawString())
-		if n > storage.MaxStringLength {
+		nbytes := len(p.RawObject().RawString())
+		if nbytes > storage.MaxStringLength-n {
 			cx.checkConcatLengthSlow(parts)
 			return
 		}
+		n += nbytes
 	}
 }
 
@@ -650,10 +648,10 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []storage.Value) {
 		) {
 			n -= 2
 		}
-		n += nbytes
-		if n > storage.MaxStringLength {
+		if nbytes > storage.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
+		n += nbytes
 		last = i
 		previousBytes = nbytes
 	}
@@ -753,10 +751,10 @@ func (cx *ExecutionContext) prependStrings(parts []storage.Value, b *storage.Obj
 		if !pASCII && !nextASCII && storage.JoinsPair(p, false, next, nextReversed) {
 			return storage.Value{}, false
 		}
-		n += len(p)
-		if n > storage.MaxStringLength {
+		if len(p) > storage.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
+		n += len(p)
 		ascii = ascii && pASCII
 		next, nextReversed, nextASCII = p, false, pASCII
 	}

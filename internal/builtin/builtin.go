@@ -1155,8 +1155,15 @@ func errorToString(cx *engine.ExecutionContext, this storage.Value, args []stora
 	case msg == "":
 		return cx.NewString(name)
 	}
-	checkStringLength(cx, len(name)+2+len(msg))
-	return cx.NewString(name + ": " + msg)
+	if len(name) > storage.MaxStringLength-2 || len(msg) > storage.MaxStringLength-2-len(name) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b.Grow(len(name) + len(msg) + 2)
+	b.TryWriteString(cx, name)
+	b.TryWriteString(cx, ": ")
+	b.TryWriteString(cx, msg)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 var (

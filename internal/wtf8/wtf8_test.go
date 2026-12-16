@@ -109,7 +109,7 @@ func TestSeekAtSlice(t *testing.T) {
 func TestConcat(t *testing.T) {
 	for _, a := range samples {
 		for _, b := range samples {
-			got := wtf8.Concat(wtf8.FromUTF16(a), wtf8.FromUTF16(b))
+			got := wtf8.Concat(nil, wtf8.FromUTF16(a), wtf8.FromUTF16(b))
 			want := wtf8.FromUTF16(append(slices.Clone(a), b...))
 			if got != want {
 				t.Errorf("Concat(%x, %x) = %x, want %x", a, b, got, want)

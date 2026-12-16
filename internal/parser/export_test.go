@@ -70,3 +70,13 @@ func zero[T comparable](list []T) bool {
 }
 
 const NormalFunction = normalFunction
+
+// SetMaxTokenBytesForTest overrides the per-token byte length limit for testing
+// and returns a function that restores the previous value.
+func SetMaxTokenBytesForTest(n int) func() {
+	prev := maxTokenBytes
+	maxTokenBytes = n
+	return func() {
+		maxTokenBytes = prev
+	}
+}

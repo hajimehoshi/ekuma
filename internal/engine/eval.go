@@ -485,19 +485,20 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			params = cx.ToString(args[0])
 			body = cx.ToString(args[1])
 		default:
-			var sb []byte
+			b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 			for i, a := range args[:len(args)-1] {
 				cx.PollAt(int64(i))
 				if i > 0 {
-					sb = append(sb, ',')
+					if !b.TryWriteString(cx, ",") {
+						cx.ThrowRangeError("invalid string length")
+					}
 				}
 				p := cx.ToString(a)
-				if len(sb)+len(p) > storage.MaxStringLength {
+				if !b.TryWriteString(cx, p) {
 					cx.ThrowRangeError("invalid string length")
 				}
-				sb = append(sb, p...)
 			}
-			params = wtf8.String(sb)
+			params = b.String()
 			body = cx.ToString(args[len(args)-1])
 		}
 	}
@@ -518,7 +519,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 	var fp *storage.FuncProto
 	script := cx.activeScriptOrModule()
 	cache := cx.funcCacheFor(script)
-	cacheable := cache != nil && len(params)+len(body) <= maxFuncCacheSource
+	cacheable := cache != nil && len(params) <= maxFuncCacheSource && len(body) <= maxFuncCacheSource-len(params)
 	var k funcKey
 	if cacheable {
 		k = funcKey{

@@ -1035,13 +1035,13 @@ func (cx *ExecutionContext) funcNameOfKey(k storage.Value) wtf8.String {
 	case k.IsSymbol():
 		if k.RawObject().Class() == storage.ClassPrivateName {
 			raw := k.RawObject().RawString()
-			if len(raw)+1 > storage.MaxStringLength {
+			if len(raw) > storage.MaxStringLength-1 {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return "#" + raw
 		}
 		if k.RawObject().ExtState() != nil {
-			if len(k.RawObject().RawString())+2 > storage.MaxStringLength {
+			if len(k.RawObject().RawString()) > storage.MaxStringLength-2 {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return "[" + k.RawObject().RawString() + "]"

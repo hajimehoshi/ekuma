@@ -146,7 +146,7 @@ func FuzzWTF8(f *testing.F) {
 		if gotJoins := wtf8.JoinsPair(a, b); gotJoins != wantJoins {
 			t.Errorf("JoinsPair(a, b) = %v, want %v", gotJoins, wantJoins)
 		}
-		joined := wtf8.Concat(a, b)
+		joined := wtf8.Concat(nil, a, b)
 		if !wtf8.IsCanonical(joined) {
 			t.Errorf("Concat(a, b) is not canonical")
 		}

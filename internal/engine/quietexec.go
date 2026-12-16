@@ -744,10 +744,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpCheckConcat:
 			var n int
 			for _, p := range regs[i.B : i.B+i.C] {
-				n += len(p.RawObject().RawString())
-				if n > storage.MaxStringLength {
+				nbytes := len(p.RawObject().RawString())
+				if nbytes > storage.MaxStringLength-n {
 					goto retry
 				}
+				n += nbytes
 			}
 		case bytecode.OpForInNext:
 			it := regs[i.B].RawObject().ExtState().(*forIn)

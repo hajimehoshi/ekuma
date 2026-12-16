@@ -502,24 +502,58 @@ func AppendJoinedPair(dst []byte, lo String) []byte {
 	return append(dst, lo[3:]...)
 }
 
-// Concat returns the concatenation of a and b.
-func Concat(a, b String) String {
+// Concat returns the concatenation of a and b, polling periodically on large inputs.
+func Concat(poller poll.Poller, a, b String) String {
 	checkCanonical(a)
 	checkCanonical(b)
 	if !JoinsPair(a, b) {
-		res := a + b
+		if len(a) <= pollChunk && len(b) <= pollChunk-len(a) {
+			res := a + b
+			checkCanonical(res)
+			return res
+		}
+		buf := make([]byte, len(a)+len(b))
+		off := copyStringChunks(poller, buf, a)
+		copyStringChunks(poller, buf[off:], b)
+		res := String(buf)
 		checkCanonical(res)
 		return res
 	}
 	hi := decodeSurrogate(a[len(a)-2], a[len(a)-1])
 	lo := decodeSurrogate(b[1], b[2])
-	buf := make([]byte, 0, len(a)+len(b)-2)
-	buf = append(buf, a[:len(a)-3]...)
-	buf = utf8.AppendRune(buf, combine(hi, lo))
-	buf = append(buf, b[3:]...)
+	prefix := a[:len(a)-3]
+	suffix := b[3:]
+	if len(prefix) <= pollChunk && len(suffix) <= pollChunk-len(prefix) {
+		buf := make([]byte, 0, len(prefix)+4+len(suffix))
+		buf = append(buf, prefix...)
+		buf = utf8.AppendRune(buf, combine(hi, lo))
+		buf = append(buf, suffix...)
+		res := String(buf)
+		checkCanonical(res)
+		return res
+	}
+	buf := make([]byte, len(prefix)+4+len(suffix))
+	off := copyStringChunks(poller, buf, prefix)
+	off += utf8.EncodeRune(buf[off:], combine(hi, lo))
+	copyStringChunks(poller, buf[off:], suffix)
 	res := String(buf)
 	checkCanonical(res)
 	return res
+}
+
+func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
+	off := 0
+	for len(src) > pollChunk {
+		if poller != nil {
+			poller.Poll()
+		}
+		off += copy(dst[off:], src[:pollChunk])
+		src = src[pollChunk:]
+	}
+	if len(src) > 0 {
+		off += copy(dst[off:], src)
+	}
+	return off
 }
 
 // Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1,

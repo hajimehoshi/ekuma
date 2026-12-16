@@ -3,6 +3,7 @@
 
 package storage
 
+import "github.com/hajimehoshi/ekuma/internal/wtf8"
+
 // MaxStringLength is the largest length a string may have, in bytes.
-// WebAssembly linear memory is limited to 4 GiB.
-const MaxStringLength = 1<<27 - 1
+const MaxStringLength = wtf8.MaxBytes

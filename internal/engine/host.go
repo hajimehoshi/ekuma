@@ -85,11 +85,31 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	if o.Fn() != nil {
-		src := cx.NewString(FunctionSourceText(cx, o))
-		if n := src.StringLength(); n > 128 {
-			return cx.NewString(src.Substring(0, 111) + "...<omitted>..." + src.Substring(n-2, n))
+		raw := FunctionSourceText(cx, o)
+		if len(raw) <= 128 {
+			return cx.NewString(raw)
 		}
-		return src
+		if p128 := wtf8.Seek(raw, wtf8.Pos{}, 128); p128.Byte == len(raw) && !p128.Low {
+			return cx.NewString(raw)
+		}
+		p111 := wtf8.Seek(raw, wtf8.Pos{}, 111)
+		prefix := wtf8.Slice(raw, wtf8.Pos{}, p111)
+		r1, s1 := wtf8.DecodeLastRune(raw)
+		var suffix wtf8.String
+		if r1 >= 0x10000 {
+			suffix = raw[len(raw)-s1:]
+		} else {
+			r2, s2 := wtf8.DecodeLastRune(raw[:len(raw)-s1])
+			if r2 >= 0x10000 {
+				var sb wtf8.Buffer
+				sb.WriteRune(0xDC00 + ((r2 - 0x10000) & 0x3FF))
+				sb.WriteString(raw[len(raw)-s1:])
+				suffix = sb.String()
+			} else {
+				suffix = raw[len(raw)-s1-s2:]
+			}
+		}
+		return cx.NewString(prefix + "...<omitted>..." + suffix)
 	}
 	method, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyToString))
 	if o.Class() == storage.ClassError || storage.IsStrictlyEqual(method, errorToString) {

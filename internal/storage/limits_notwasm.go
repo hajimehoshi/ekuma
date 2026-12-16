@@ -5,8 +5,7 @@
 
 package storage
 
-import "strconv"
+import "github.com/hajimehoshi/ekuma/internal/wtf8"
 
 // MaxStringLength is the largest length a string may have, in bytes.
-// It is smaller where an int has 32 bits.
-const MaxStringLength = 1<<(27+3*(strconv.IntSize/64)) - 1
+const MaxStringLength = wtf8.MaxBytes

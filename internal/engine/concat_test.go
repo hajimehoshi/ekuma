@@ -288,7 +288,7 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 	var want wtf8.String
 	for range 40 {
 		acc = cx.Concat(nonJoin, acc)
-		want = wtf8.Concat(nonJoin.String(), want)
+		want = wtf8.Concat(nil, nonJoin.String(), want)
 	}
 	if storage.HeadBuilder(acc.RawObject()) == nil || !acc.RawObject().IsReversed() {
 		t.Fatalf("prepends did not promote to a reversed head")
@@ -296,7 +296,7 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
 	prev := acc
 	next := cx.Concat(piece, prev)
-	want = wtf8.Concat(piece.String(), want)
+	want = wtf8.Concat(nil, piece.String(), want)
 	if !prev.RawObject().IsReversed() {
 		t.Errorf("joining prepend unreversed the right operand")
 	}
