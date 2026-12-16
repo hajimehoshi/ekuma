@@ -73,10 +73,9 @@ type reactionAction struct {
 
 	// capability is the [[Capability]], or nil when it is undefined.
 	capability *PromiseCapability
-	gen        *generator
-	module     *Module
-	native     awaitHandler
-	iterator   *storage.Object
+
+	// target holds the kind-specific target (*generator, *Module, awaitHandler, or *storage.Object).
+	target any
 }
 
 // awaitHandler continues a built-in async function after an Await: v is the value of
@@ -637,7 +636,7 @@ func (cx *ExecutionContext) addNativeReaction(p *storage.Object, handler awaitHa
 	cx.addReaction(p, &pendingReaction{
 		action: reactionAction{
 			kind:   reactionNative,
-			native: handler,
+			target: handler,
 		},
 		env: cx.currentJobEnvelope(),
 	})
@@ -687,7 +686,7 @@ func (cx *ExecutionContext) PromiseResolve(c *storage.Object, x storage.Value) s
 func (cx *ExecutionContext) Await(v storage.Value, k awaitHandler) {
 	cx.awaitValue(v, reactionAction{
 		kind:   reactionNative,
-		native: k,
+		target: k,
 	})
 }
 
@@ -696,8 +695,8 @@ func (cx *ExecutionContext) Await(v storage.Value, k awaitHandler) {
 func (g *generator) tryAwait(v storage.Value, kind reactionKind) bool {
 	cx := g.bodyContext()
 	action := reactionAction{
-		kind: kind,
-		gen:  g,
+		kind:   kind,
+		target: g,
 	}
 	if cx.quietJobs().tryAwait(v, action) {
 		return true
@@ -1116,17 +1115,17 @@ func (j *job) run(cx *ExecutionContext) {
 		if j.rejected {
 			mode = ResumeThrow
 		}
-		r.gen.resumeAfterAwait(cx, mode, j.argument)
+		r.target.(*generator).resumeAfterAwait(cx, mode, j.argument)
 		return
 	case reactionAwaitReturn:
 		mode := ResumeReturn
 		if j.rejected {
 			mode = ResumeThrow
 		}
-		r.gen.resumeAfterAwait(cx, mode, j.argument)
+		r.target.(*generator).resumeAfterAwait(cx, mode, j.argument)
 		return
 	case reactionAsyncGeneratorReturn:
-		g := r.gen
+		g := r.target.(*generator)
 		// A completed return resumes the handler created by the draining context.
 		g.completeAsyncStep(cx, j.argument, j.rejected, true)
 		g.drainAsyncQueue(cx)
@@ -1143,22 +1142,23 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 	r, arg, rejected := &j.reaction, j.argument, j.rejected
 	switch r.kind {
 	case reactionNative:
-		r.native(cx, arg, rejected)
+		r.target.(awaitHandler)(cx, arg, rejected)
 		return
 	case reactionModule:
+		m := r.target.(*Module)
 		if rejected {
-			cx.asyncModuleExecutionRejected(r.module, arg)
+			cx.asyncModuleExecutionRejected(m, arg)
 			return
 		}
-		cx.asyncModuleExecutionFulfilled(r.module)
+		cx.asyncModuleExecutionFulfilled(m)
 		return
 	case reactionUnwrap:
 		if !rejected {
 			cx.CallCapabilityResolve(r.capability, cx.CreateIterResultObject(arg, r.done))
 			return
 		}
-		if r.iterator != nil {
-			cx.iteratorClose(storage.RawObjectValue(r.iterator), true)
+		if it, ok := r.target.(*storage.Object); ok && it != nil {
+			cx.iteratorClose(storage.RawObjectValue(it), true)
 		}
 		cx.RejectCapability(r.capability, arg)
 		return
@@ -1208,6 +1208,8 @@ func (cx *ExecutionContext) runJobs() {
 			return
 		}
 		for {
+			const expireWaitersInterval = 64
+			var jobCount int
 			for !cx.jobs.isEmpty() {
 				if cx.Interrupted() {
 					cx.Poll()
@@ -1227,7 +1229,8 @@ func (cx *ExecutionContext) runJobs() {
 				// notification is delivered before a later timeout.
 				cx.receiveNotifications()
 				cx.pruneOrphanWaiters()
-				if cx.asyncWaiters.hasDeadline() {
+				jobCount++
+				if cx.asyncWaiters.hasDeadline() && (cx.HasHostClock() || jobCount&(expireWaitersInterval-1) == 0) {
 					cx.expireWaiters()
 				}
 			}

@@ -739,14 +739,14 @@ func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
 	vals := b.vals
 	switch b.kind {
 	case itemsInts:
-		if int64(len(b.ints)) > maxDenseValueSliceLen.Load() {
+		if int64(len(b.ints)) == int64(n) || int64(len(b.ints)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
 		room := keptRoom(len(b.ints), max(cap(b.ints), b.room))
 		vals = make([]Value, len(b.ints), valueRoom(len(b.ints), room))
 		boxInts(p, vals, b.ints)
 	case itemsNums:
-		if int64(len(b.nums)) > maxDenseValueSliceLen.Load() {
+		if int64(len(b.nums)) == int64(n) || int64(len(b.nums)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
 		room := keptRoom(len(b.nums), max(cap(b.nums), b.room))

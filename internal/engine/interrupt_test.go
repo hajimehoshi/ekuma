@@ -183,7 +183,7 @@ func TestLocaleComparePollsWithoutIntl(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	cx.StartPollWatchdog(0)
+	cx.StartPollWatchdog(0, nil)
 	v, err := runScript(cx, "compare", `a.localeCompare(b)`)
 	polls, _ := cx.StopPollWatchdog()
 	if err != nil {

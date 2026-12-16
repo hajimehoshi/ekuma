@@ -960,7 +960,7 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 	mcx.addReaction(p.RawObject(), &pendingReaction{
 		action: reactionAction{
 			kind:   reactionModule,
-			module: m,
+			target: m,
 		},
 		env: cx.contextJobEnvelope(mcx),
 	})

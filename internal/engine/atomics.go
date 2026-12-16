@@ -305,6 +305,16 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 			hasDeadline = true
 		}
 	}
+	if !async && cx.Interrupted() {
+		cx.Poll()
+	}
+	add := timeout > 0
+	if !compareBlockValue(blk, byteIndex, t.ElementType(), v) {
+		return storage.ObjectValue(cx.Intern("not-equal")), false
+	}
+	if !add {
+		return storage.ObjectValue(cx.Intern("timed-out")), false
+	}
 	w := &waiter{
 		Data: waiterData{
 			agent:       cx.agent,
@@ -320,16 +330,9 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		w.Data.promiseContext = cx
 	} else {
 		w.Data.done = make(chan struct{})
-		if cx.Interrupted() {
-			cx.Poll()
-		}
 	}
-	add := timeout > 0
-	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, add) {
-		return cx.NewString("not-equal"), false
-	}
-	if !add {
-		return cx.NewString("timed-out"), false
+	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, true) {
+		return storage.ObjectValue(cx.Intern("not-equal")), false
 	}
 	if async {
 		cx.asyncWaiters.add(cx.agent, blk, w)
@@ -931,10 +934,19 @@ type asyncWaiterBlocks struct {
 	dead          *deadWaiterBlocks
 }
 
+func compareBlockValue(blk *storage.SharedDataBlock, byteIndex int, typ element.Type, expected uint64) bool {
+	b := blk.Lock()
+	defer blk.Unlock()
+	return element.Load(b[byteIndex:], typ) == expected
+}
+
 func sweepAgentBlocks(state *asyncWaiterBlocks) {
+	var deferred []weak.Pointer[storage.SharedDataBlock]
 	for wp := range state.blocks {
 		if blk := wp.Value(); blk != nil {
-			state.sweepBlock(blk)
+			if !state.trySweepBlock(blk) {
+				deferred = append(deferred, wp)
+			}
 		}
 	}
 	for _, c := range state.blockCleanups {
@@ -943,9 +955,29 @@ func sweepAgentBlocks(state *asyncWaiterBlocks) {
 	if state.dead != nil {
 		state.dead.close()
 	}
+	if len(deferred) > 0 {
+		go func(blocks []weak.Pointer[storage.SharedDataBlock]) {
+			for _, wp := range blocks {
+				if blk := wp.Value(); blk != nil {
+					state.sweepBlockLocked(blk)
+				}
+			}
+		}(deferred)
+	}
 }
 
-func (s *asyncWaiterBlocks) sweepBlock(blk *storage.SharedDataBlock) {
+func (s *asyncWaiterBlocks) trySweepBlock(blk *storage.SharedDataBlock) bool {
+	if !blk.TryLock() {
+		return false
+	}
+	defer blk.Unlock()
+	if lists := waiterListsOf(blk); lists != nil {
+		lists.Sweep()
+	}
+	return true
+}
+
+func (s *asyncWaiterBlocks) sweepBlockLocked(blk *storage.SharedDataBlock) {
 	blk.Lock()
 	defer blk.Unlock()
 	if lists := waiterListsOf(blk); lists != nil {

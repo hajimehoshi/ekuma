@@ -53,6 +53,12 @@ func (blk *SharedDataBlock) Lock() []byte {
 	return blk.data
 }
 
+// TryLock tries to lock blk without blocking. When it reports true, the caller must call
+// [SharedDataBlock.Unlock].
+func (blk *SharedDataBlock) TryLock() bool {
+	return blk.mu.TryLock()
+}
+
 // Unlock ends the access of [SharedDataBlock.Lock].
 func (blk *SharedDataBlock) Unlock() {
 	blk.mu.Unlock()

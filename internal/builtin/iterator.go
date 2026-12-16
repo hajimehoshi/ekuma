@@ -792,6 +792,7 @@ type chunksHelper struct {
 	// allowPartial is set for windows when undersized is "allow-partial".
 	allowPartial bool
 	buf          []storage.Value
+	head         int
 }
 
 func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
@@ -804,6 +805,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			h.src = iterRecord{}
 			buf := h.buf
 			h.buf = nil
+			h.head = 0
 			if len(buf) == 0 || (h.windows && (!h.allowPartial || uint32(len(buf)) == h.size)) {
 				return storage.Undefined, false
 			}
@@ -826,10 +828,11 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			continue
 		}
 		if uint32(len(h.buf)) == h.size {
-			if len(h.buf) > 1 {
-				engine.CopyWithin(cx, h.buf, 0, 1, int64(len(h.buf)-1))
+			h.buf[h.head] = v
+			h.head++
+			if h.head == len(h.buf) {
+				h.head = 0
 			}
-			h.buf[len(h.buf)-1] = v
 		} else {
 			var appended bool
 			h.buf, appended = storage.AppendValue(h.buf, v)
@@ -837,12 +840,19 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 				it := h.src.it
 				h.src = iterRecord{}
 				h.buf = nil
+				h.head = 0
 				closeAndThrowRangeError(cx, it, "invalid array length")
 			}
 		}
 		if uint32(len(h.buf)) == h.size {
 			clone := engine.MakeValues(cx, int64(len(h.buf)))
-			engine.Copy(cx, clone, h.buf)
+			if h.head == 0 {
+				engine.Copy(cx, clone, h.buf)
+			} else {
+				tail := len(h.buf) - h.head
+				engine.Copy(cx, clone[:tail], h.buf[h.head:])
+				engine.Copy(cx, clone[tail:], h.buf[:h.head])
+			}
 			return cx.NewArrayOf(clone), true
 		}
 	}

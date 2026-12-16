@@ -151,6 +151,28 @@ func (n *Node[M]) ResolveExport(poller poll.Poller, name string) Resolution[M] {
 }
 
 func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name string) Resolution[M] {
+	pacer.Steps(poller, pollStep)
+	if !n.isSourceText() {
+		if binding, ok := slices.BinarySearch(n.syntheticExportNames, name); ok {
+			return Resolution[M]{
+				Kind:    Found,
+				Module:  n.module,
+				Binding: binding,
+			}
+		}
+		return Resolution[M]{}
+	}
+	local, indirect := n.ownExport(poller, pacer, name)
+	if local >= 0 {
+		return Resolution[M]{
+			Kind:    Found,
+			Module:  n.module,
+			Binding: int(n.code.LocalExports[local].Binding),
+		}
+	}
+	if indirect < 0 && len(n.code.StarExports) == 0 {
+		return Resolution[M]{}
+	}
 	type pair struct {
 		node *Node[M]
 		name string

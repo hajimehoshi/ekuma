@@ -58,7 +58,13 @@ type VM struct {
 
 	// valuePath holds the maps and slices that ValueOf is converting, from the outermost one.
 	valuePath []containerID
+
+	// valueMaps and valueSliceElems index active containers when len(valuePath) exceeds valuePathLinearLimit.
+	valueMaps       map[uintptr]struct{}
+	valueSliceElems map[uintptr]struct{}
 }
+
+const valuePathLinearLimit = 32
 
 // containerID identifies a map by its pointer, or a slice by the element slot currently being converted.
 type containerID struct {
@@ -337,7 +343,7 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		elems := make([]storage.Value, len(x))
 		for i := range x {
 			stepValueOf(steps, 1)
-			vm.valuePath[pathIdx].elem = &x[i]
+			vm.setContainerElem(pathIdx, &x[i])
 			elems[i] = vm.valueOfUnpolledRec(cx, x[i], steps)
 		}
 		return cx.NewArrayOfUnpolled(elems)
@@ -370,11 +376,11 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 // x's element address range.
 func hasSliceCycleInPath(path []containerID, x []any) bool {
 	start := uintptr(unsafe.Pointer(&x[0]))
-	end := start + uintptr(len(x))*unsafe.Sizeof(x[0])
+	last := uintptr(unsafe.Pointer(&x[len(x)-1]))
 	for _, c := range path {
 		if c.elem != nil {
 			p := uintptr(unsafe.Pointer(c.elem))
-			if p >= start && p < end {
+			if p >= start && p <= last {
 				return true
 			}
 		}
@@ -385,17 +391,66 @@ func hasSliceCycleInPath(path []containerID, x []any) bool {
 // hasSliceCycle reports whether any active ancestor slice element slot on vm.valuePath
 // lies within x's element address range.
 func (vm *VM) hasSliceCycle(x []any) bool {
+	if vm.valueSliceElems != nil && len(x) <= len(vm.valuePath) {
+		for i := range x {
+			if _, ok := vm.valueSliceElems[uintptr(unsafe.Pointer(&x[i]))]; ok {
+				return true
+			}
+		}
+		return false
+	}
 	return hasSliceCycleInPath(vm.valuePath, x)
 }
 
+func (vm *VM) setContainerElem(pathIdx int, elem *any) {
+	prev := vm.valuePath[pathIdx].elem
+	vm.valuePath[pathIdx].elem = elem
+	if vm.valueSliceElems != nil {
+		if prev != nil {
+			delete(vm.valueSliceElems, uintptr(unsafe.Pointer(prev)))
+		}
+		if elem != nil {
+			vm.valueSliceElems[uintptr(unsafe.Pointer(elem))] = struct{}{}
+		}
+	}
+}
+
 func (vm *VM) checkContainerCycle(id containerID) {
-	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
+	if id.mapPtr == 0 {
+		return
+	}
+	if vm.valueMaps != nil {
+		if _, ok := vm.valueMaps[id.mapPtr]; ok {
+			panic("ekuma: ValueOf: cyclic value")
+		}
+		return
+	}
+	if slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
 	}
 }
 
 func (vm *VM) pushContainer(id containerID) int {
 	vm.valuePath = append(vm.valuePath, id)
+	if len(vm.valuePath) > valuePathLinearLimit && vm.valueMaps == nil {
+		vm.valueMaps = make(map[uintptr]struct{}, len(vm.valuePath))
+		vm.valueSliceElems = make(map[uintptr]struct{}, len(vm.valuePath))
+		for _, c := range vm.valuePath {
+			if c.mapPtr != 0 {
+				vm.valueMaps[c.mapPtr] = struct{}{}
+			}
+			if c.elem != nil {
+				vm.valueSliceElems[uintptr(unsafe.Pointer(c.elem))] = struct{}{}
+			}
+		}
+	} else if vm.valueMaps != nil {
+		if id.mapPtr != 0 {
+			vm.valueMaps[id.mapPtr] = struct{}{}
+		}
+		if id.elem != nil {
+			vm.valueSliceElems[uintptr(unsafe.Pointer(id.elem))] = struct{}{}
+		}
+	}
 	return len(vm.valuePath) - 1
 }
 
@@ -470,7 +525,7 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) 
 		elems := make([]storage.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
 			state.step(cx, 1)
-			vm.valuePath[pathIdx].elem = &x[i]
+			vm.setContainerElem(pathIdx, &x[i])
 			elems = append(elems, vm.valueOfRec(cx, x[i], state))
 		}
 		return cx.NewArrayOf(elems)
@@ -535,8 +590,26 @@ func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwR
 
 // leaveContainer removes the entries of vm.valuePath from the index i.
 func (vm *VM) leaveContainer(i int) {
+	if vm.valueMaps != nil {
+		if i == 0 {
+			vm.valueMaps = nil
+			vm.valueSliceElems = nil
+		} else {
+			for _, c := range vm.valuePath[i:] {
+				if c.mapPtr != 0 {
+					delete(vm.valueMaps, c.mapPtr)
+				}
+				if c.elem != nil {
+					delete(vm.valueSliceElems, uintptr(unsafe.Pointer(c.elem)))
+				}
+			}
+		}
+	}
 	clear(vm.valuePath[i:])
 	vm.valuePath = vm.valuePath[:i]
+	if i == 0 && cap(vm.valuePath) > maxIdleArgs {
+		vm.valuePath = nil
+	}
 }
 
 // Func is a function implemented in Go.
@@ -648,11 +721,20 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 	vm.ctxs = append(vm.ctxs, ctx)
 	var stop func() bool
 	var req *interruptRequest
-	if ctx.Done() != nil {
-		req = &interruptRequest{}
-		stop = context.AfterFunc(ctx, func() {
-			vm.interrupts.request(vm.e, req, context.Cause(ctx))
-		})
+	if done := ctx.Done(); done != nil {
+		alreadyArmed := false
+		for _, prev := range vm.ctxs[:len(vm.ctxs)-1] {
+			if prev.Done() == done {
+				alreadyArmed = true
+				break
+			}
+		}
+		if !alreadyArmed {
+			req = &interruptRequest{}
+			stop = context.AfterFunc(ctx, func() {
+				vm.interrupts.request(vm.e, req, context.Cause(ctx))
+			})
+		}
 	}
 	var finished bool
 	defer func() {

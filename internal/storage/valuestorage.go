@@ -612,7 +612,7 @@ func (o *Object) AppendElem(v Value) bool {
 	o.touchProtoElems()
 	// Keep small arrays and plain objects in their initial storage until they need a new allocation.
 	if len(elems) == cap(elems) && v.o == numberObject &&
-		(len(elems) == packElemsThreshold || o.kind == KindObject && len(elems) == packObjectElemsThreshold) &&
+		(len(elems) >= packElemsThreshold || o.kind == KindObject && len(elems) == packObjectElemsThreshold) &&
 		o.tryPackNums(v.n) {
 		return true
 	}
@@ -672,9 +672,10 @@ func (o *Object) appendNum(v float64) {
 	nums := *p
 	n := len(nums)
 	if n == cap(nums) {
-		if o.kind == KindArray && n == packedIntThreshold {
+		if o.kind == KindArray && n >= packedIntThreshold {
 			if iv, ok := isInt32Val(v); ok {
-				if ints, ok := intsOf(&o.shape.space.Poller, nums, 2*n); ok {
+				capHint := min(denseSliceLimit(), max(2*n, n+1))
+				if ints, ok := intsOf(&o.shape.space.Poller, nums, capHint); ok {
 					*o.ints() = append(ints, iv)
 					o.pinned = o.pinned&^packedNums | packedInts
 					return
@@ -698,12 +699,12 @@ func (o *Object) appendNum(v float64) {
 func (o *Object) tryPackNums(v float64) bool {
 	elems := o.elems
 	n := len(elems)
-	if o.flags != 0 || o.pinned&sharedElems != 0 {
+	if o.flags != 0 || o.pinned&sharedElems != 0 || n >= denseSliceLimit() {
 		return false
 	}
 	switch o.kind {
 	case KindArray:
-		if n != packElemsThreshold {
+		if n < packElemsThreshold {
 			return false
 		}
 	case KindObject:
@@ -716,19 +717,26 @@ func (o *Object) tryPackNums(v float64) bool {
 	default:
 		return false
 	}
-	for _, e := range elems {
-		if e.o != numberObject {
-			return false
-		}
+	p := &o.shape.space.Poller
+	kind := classifyItems(p, elems)
+	if kind == itemsBoxed {
+		return false
 	}
-	capHint := 2 * n
+	capHint := min(denseSliceLimit(), max(2*n, n+1))
 	if o.kind == KindArray && o.length > uint32(capHint) && o.length <= MaxPresizedElems {
 		capHint = int(o.length)
 	}
-	nums := make([]float64, n+1, capHint)
-	for i, e := range elems {
-		nums[i] = e.n
+	if o.kind == KindArray && kind == itemsInts && n >= packedIntThreshold {
+		if iv, ok := isInt32Val(v); ok {
+			ints := make([]int32, n+1, capHint)
+			writeInts(p, ints[:n], elems)
+			ints[n] = iv
+			o.packInts(ints)
+			return true
+		}
 	}
+	nums := make([]float64, n+1, capHint)
+	writeNums(p, nums[:n], elems)
 	nums[n] = v
 	o.packNums(nums)
 	return true

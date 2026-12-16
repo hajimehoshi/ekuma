@@ -42,7 +42,10 @@ const minSlots = 32
 
 // At most 2^25 eight-byte slots keep the index within 256 MiB even on 32-bit systems and Wasm.
 // The limit is a multiple of blockSize so rounding up to whole blocks cannot exceed it.
-const maxEntries = 1 << 24
+const (
+	maxEntries = 1 << 24
+	maxSlots   = 2 * maxEntries
+)
 
 // MaxEntries returns the maximum number of live entries in a Map or Set.
 func MaxEntries() int {
@@ -315,10 +318,16 @@ func (t *Table) find(poller poll.Poller, k storage.Value) int {
 	case !t.indexed:
 		return t.scan(poller, k)
 	case k.IsNumber():
+		if len(t.slots) == 0 {
+			return -1
+		}
 		n := numberKey(k.Number())
 		i, _ := t.probeNumber(n, hashNumber(n))
 		return i
 	case hashed(k):
+		if len(t.slots) == 0 {
+			return -1
+		}
 		_, i, _ := t.locate(poller, k)
 		return i
 	}
@@ -650,8 +659,9 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 	if objRoom > 0 {
 		t.objs = make(map[*storage.Object]int32, objRoom)
 	}
-	t.slots = emptySlots(poller, t.slots, slotCount(t.capacity()))
-	mask := uint32(len(t.slots) - 1)
+	oldSlots := t.slots
+	t.slots = nil
+	var mask uint32
 	for i := range t.n {
 		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
@@ -662,6 +672,10 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 		}
 		t.chargeKey(poller, e.key)
 		if hashed(e.key) {
+			if t.slots == nil {
+				t.slots = emptySlots(poller, oldSlots, slotCount(min(t.capacity(), maxEntries)))
+				mask = uint32(len(t.slots) - 1)
+			}
 			h := hashKey(poller, e.key)
 			s := h & mask
 			for t.slots[s].index != 0 {
@@ -682,7 +696,7 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 // calls for.
 func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	old := t.slots
-	want := slotCount(capacity)
+	want := slotCount(min(capacity, maxEntries))
 	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
 		want = 4 * len(old)
 	}
@@ -729,6 +743,24 @@ func (t *Table) Has(poller poll.Poller, k storage.Value) bool {
 	return t.find(poller, k) >= 0
 }
 
+func (t *Table) hashForInsert(poller poll.Poller, k storage.Value) uint32 {
+	if !k.IsNumber() {
+		if !k.IsString() || k.StringByteLength() > shortKeyBytes {
+			t.chargeKey(poller, k)
+		}
+	}
+	return hashKey(poller, k)
+}
+
+func (t *Table) findEmptySlot(h uint32) uint32 {
+	mask := uint32(len(t.slots) - 1)
+	s := h & mask
+	for t.slots[s].index > 0 {
+		s = (s + 1) & mask
+	}
+	return s
+}
+
 // Set sets the value of the entry with the key k, appending a new entry when there is none.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Set(poller poll.Poller, k, v storage.Value) bool {
@@ -738,6 +770,9 @@ func (t *Table) Set(poller poll.Poller, k, v storage.Value) bool {
 			return true
 		}
 		return t.Append(poller, k, v)
+	}
+	if len(t.slots) == 0 {
+		return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
 	}
 	h, i, s := t.locate(poller, k)
 	if i >= 0 {
@@ -759,6 +794,9 @@ func (t *Table) Add(poller poll.Poller, k storage.Value) bool {
 		}
 		return t.Append(poller, k, k)
 	}
+	if len(t.slots) == 0 {
+		return t.appendHashed(poller, k, k, t.hashForInsert(poller, k), 0)
+	}
 	h, i, s := t.locate(poller, k)
 	if i >= 0 {
 		return true
@@ -770,6 +808,9 @@ func (t *Table) Add(poller poll.Poller, k storage.Value) bool {
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Append(poller poll.Poller, k, v storage.Value) bool {
 	if t.indexed && hashed(k) {
+		if len(t.slots) == 0 {
+			return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
+		}
 		h, _, s := t.locate(poller, k)
 		return t.appendHashed(poller, k, v, h, s)
 	}
@@ -786,6 +827,9 @@ func (t *Table) Append(poller poll.Poller, k, v storage.Value) bool {
 		next.reindex(poller, 0, 0)
 		*t = next
 		if hashed(k) {
+			if len(t.slots) == 0 {
+				return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
+			}
 			h, _, s := t.locate(poller, k)
 			return t.appendHashed(poller, k, v, h, s)
 		}
@@ -815,8 +859,15 @@ func (t *Table) appendHashed(poller poll.Poller, k, v storage.Value, h, s uint32
 	if t.live >= MaxEntries() {
 		return false
 	}
-	if t.n == t.capacity() && t.makeRoom(poller) {
-		_, _, s = t.locate(poller, k)
+	rebuilt := false
+	if t.n == t.capacity() {
+		rebuilt = t.makeRoom(poller)
+	}
+	if len(t.slots) == 0 {
+		t.slots = make([]slot, slotCount(min(t.capacity(), maxEntries)))
+		s = h & uint32(len(t.slots)-1)
+	} else if rebuilt {
+		s = t.findEmptySlot(h)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -836,14 +887,16 @@ func (t *Table) makeRoom(poller poll.Poller) bool {
 	if t.n < t.capacity() {
 		return false
 	}
-	if dead := t.n - t.live; t.n >= MaxEntries() || dead >= minDeleted && dead >= t.live {
+	limit := MaxEntries()
+	maxN := limit + max(minDeleted, limit/4)
+	if dead := t.n - t.live; t.n >= maxN || dead >= minDeleted && dead >= t.live {
 		// The storage of the deleted entries makes the room.
 		t.compact(poller)
 		return t.indexed
 	}
 	// Grow the index before adding storage so an interruption leaves both unchanged.
 	next := t.nextCapacity()
-	rebuilt := t.indexed && next > len(t.slots)/2
+	rebuilt := t.indexed && len(t.slots) > 0 && next > len(t.slots)/2 && len(t.slots) < maxSlots
 	if rebuilt {
 		t.growSlots(poller, next)
 	}
@@ -858,6 +911,9 @@ func (t *Table) Delete(poller poll.Poller, k storage.Value) bool {
 		poller.Poll()
 	}
 	if t.indexed && hashed(k) {
+		if len(t.slots) == 0 {
+			return false
+		}
 		_, i, s := t.locate(poller, k)
 		if i < 0 {
 			return false

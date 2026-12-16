@@ -1131,3 +1131,47 @@ func TestPrevGenCollectedAfterIteratorFinishes(t *testing.T) {
 	}
 	runtime.KeepAlive(&tab)
 }
+
+func TestLazySlotsAndTombstoneSlack(t *testing.T) {
+	// Object-only indexed table does not allocate slots.
+	var objTab collection.Table
+	for range 32 {
+		o := storage.NewObject(nil)
+		objTab.Set(nil, storage.RawObjectValue(o), storage.True)
+	}
+	if got := collection.SlotLen(&objTab); got != 0 {
+		t.Errorf("object-only indexed table SlotLen = %d, want 0", got)
+	}
+	if objTab.Has(nil, storage.Number(1)) {
+		t.Error("object-only table unexpectedly matched number key")
+	}
+	// First hashed key allocates slots lazily.
+	objTab.Set(nil, storage.Number(1), storage.True)
+	if got := collection.SlotLen(&objTab); got == 0 {
+		t.Error("expected slots to be allocated on first hashed key")
+	}
+
+	// Alternating delete/set near MaxEntries does not compact on every set.
+	prev := storage.SetMaxValueSliceLen(128)
+	defer storage.SetMaxValueSliceLen(prev)
+
+	var tab collection.Table
+	for i := range 128 {
+		if !tab.Set(nil, storage.Number(float64(i)), storage.Number(float64(i))) {
+			t.Fatalf("Set(%d) failed", i)
+		}
+	}
+	cur := tab.Start()
+	for i := range 16 {
+		tab.Delete(nil, storage.Number(float64(i)))
+		if !tab.Set(nil, storage.Number(float64(1000+i)), storage.Number(float64(i))) {
+			t.Fatalf("Set(%d) near MaxEntries failed", 1000+i)
+		}
+	}
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Errorf("CheckInvariants failed: %v", err)
+	}
+	if got := collection.GenerationChainLength(&cur); got > 2 {
+		t.Errorf("GenerationChainLength = %d, want <= 2 (bounded tombstone slack should avoid per-set compaction)", got)
+	}
+}

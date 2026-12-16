@@ -58,28 +58,30 @@ func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
 }
 
 // gcEpoch counts the garbage collection cycles that have ended.
-var gcEpoch struct {
-	mu   sync.Mutex
-	n    uint32
-	mark weak.Pointer[gcMark]
-}
+var (
+	gcEpoch     atomic.Uint32
+	gcEpochInit sync.Once
+)
 
-// gcMark is referred to only weakly, so that the next cycle of garbage collection collects it.
+// gcMark is an unreachable sentinel whose cleanup advances gcEpoch on each GC cycle.
 // Its pointer keeps it out of the tiny allocations that share their memory with other objects.
 type gcMark struct {
 	_ *byte
 }
 
+func advanceGCEpoch(_ struct{}) {
+	gcEpoch.Add(1)
+	runtime.AddCleanup(&gcMark{}, advanceGCEpoch, struct{}{})
+}
+
 // currentGCEpoch returns a count that has grown by one if a cycle of garbage collection ended
 // since it last grew.
 func currentGCEpoch() uint32 {
-	gcEpoch.mu.Lock()
-	defer gcEpoch.mu.Unlock()
-	if gcEpoch.mark.Value() == nil {
-		gcEpoch.n++
-		gcEpoch.mark = weak.Make(&gcMark{})
-	}
-	return gcEpoch.n
+	gcEpochInit.Do(func() {
+		gcEpoch.Store(1)
+		runtime.AddCleanup(&gcMark{}, advanceGCEpoch, struct{}{})
+	})
+	return gcEpoch.Load()
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up

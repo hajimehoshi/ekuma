@@ -278,52 +278,20 @@ func TypedArrayLength(o *Object) int {
 
 // CopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
 func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
-	b := t.Lock()
-	defer t.Unlock()
-	size := t.elemType.Size()
-	n := min(len(dst), len(b)/size)
-	for k := 0; k < n; k += poll.Interval {
+	var copied int
+	for k := 0; k < len(dst); k += poll.Interval {
 		if k > 0 {
 			r.Poll()
 		}
-		end := min(k+poll.Interval, n)
-		switch t.elemType {
-		case element.Uint8, element.Uint8Clamped:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(b[i]))
-			}
-		case element.Int8:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(int8(b[i])))
-			}
-		case element.Uint16:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
-			}
-		case element.Int16:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
-			}
-		case element.Uint32:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
-			}
-		case element.Int32:
-			for i := k; i < end; i++ {
-				dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
-			}
-		case element.Float64:
-			for i := k; i < end; i++ {
-				dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
-			}
-		default:
-			for i := k; i < end; i++ {
-				dst[i], _ = r.ElementFromBytes(t.elemType, b[i*size:])
-			}
+		end := min(k+poll.Interval, len(dst))
+		n, done := r.copyTypedArrayRange(dst, t, k, end)
+		copied = k + n
+		if done {
+			break
 		}
 	}
-	for k := n; k < len(dst); k += poll.Interval {
-		if k > n {
+	for k := copied; k < len(dst); k += poll.Interval {
+		if k > copied {
 			r.Poll()
 		}
 		end := min(k+poll.Interval, len(dst))
@@ -331,6 +299,52 @@ func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 			dst[i] = Undefined
 		}
 	}
+}
+
+func (r *RealmPart) copyTypedArrayRange(dst []Value, t *TypedArray, k, end int) (int, bool) {
+	b := t.Lock()
+	defer t.Unlock()
+	size := t.elemType.Size()
+	avail := len(b) / size
+	if k >= avail {
+		return 0, true
+	}
+	limit := min(end, avail)
+	switch t.elemType {
+	case element.Uint8, element.Uint8Clamped:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(b[i]))
+		}
+	case element.Int8:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(int8(b[i])))
+		}
+	case element.Uint16:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
+		}
+	case element.Int16:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
+		}
+	case element.Uint32:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
+		}
+	case element.Int32:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
+		}
+	case element.Float64:
+		for i := k; i < limit; i++ {
+			dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
+		}
+	default:
+		for i := k; i < limit; i++ {
+			dst[i], _ = r.ElementFromBytes(t.elemType, b[i*size:])
+		}
+	}
+	return limit - k, limit < end
 }
 
 // StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers

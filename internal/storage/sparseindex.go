@@ -307,7 +307,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			return true
 		}
 		if uint(i) == uint(n) && n == cap(o.elems) && val.o == numberObject &&
-			(n == packElemsThreshold || o.kind == KindObject && n == packObjectElemsThreshold) &&
+			(n >= packElemsThreshold || o.kind == KindObject && n == packObjectElemsThreshold) &&
 			o.tryPackNums(val.n) {
 			return true
 		}

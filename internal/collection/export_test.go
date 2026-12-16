@@ -16,6 +16,11 @@ func EntryStorage(t *Table) int {
 	return t.capacity()
 }
 
+// SlotLen returns the number of open-addressing slots allocated by t.
+func SlotLen(t *Table) int {
+	return len(t.slots)
+}
+
 // BlockPointerStorage returns the number of pointers to blocks of entries that t has room for,
 // and the first place of that storage, which identifies it, or nil when there is none.
 func BlockPointerStorage(t *Table) (int, **[blockSize]entry) {
@@ -37,7 +42,7 @@ func SetHashSeeds(s0, s1 uint64) func() {
 
 // CheckSlotRoom returns an error when a probe for a missing key of t might not end.
 func CheckSlotRoom(t *Table) error {
-	if t.indexed && len(t.slots) < 2*t.capacity() {
+	if t.indexed && len(t.slots) > 0 && len(t.slots) < 2*min(t.capacity(), maxEntries) {
 		return fmt.Errorf("%d slots for storage of %d entries", len(t.slots), t.capacity())
 	}
 	return nil

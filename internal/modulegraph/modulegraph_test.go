@@ -194,3 +194,23 @@ func TestDeferredNamespaceExports(t *testing.T) {
 		t.Errorf("conflict ResolveExport(ns) = %+v, want Ambiguous", got)
 	}
 }
+
+func TestResolveExportDirectAllocs(t *testing.T) {
+	g := graph{}
+	g.local("m", "a", "b", "c")
+	m := g.module("m")
+	syn := modulegraph.NewSyntheticNode("syn", []string{"x", "y"})
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		res := m.ResolveExport(nil, "b")
+		if res.Kind != modulegraph.Found || res.Binding != 1 {
+			t.Fatalf("unexpected local resolution: %+v", res)
+		}
+		sres := syn.ResolveExport(nil, "y")
+		if sres.Kind != modulegraph.Found || sres.Binding != 1 {
+			t.Fatalf("unexpected synthetic resolution: %+v", sres)
+		}
+	}); allocs != 0 {
+		t.Errorf("direct ResolveExport allocs = %v, want 0", allocs)
+	}
+}

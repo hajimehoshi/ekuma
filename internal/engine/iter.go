@@ -794,13 +794,21 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 	return storage.Undefined, false
 }
 
+func (it *forIn) finish() {
+	it.obj = nil
+	it.ahead = nil
+	it.keys = nil
+	it.visited = nil
+	it.missing = nil
+	it.index, it.indices, it.pos = 0, 0, 0
+}
+
 // forInNextObject moves the for-in iterator it from the object whose keys it visited to the
 // prototype of that object.
 func (cx *ExecutionContext) forInNextObject(it *forIn) {
 	proto := cx.ProtoOf(it.obj)
 	if proto == nil {
-		it.obj = nil
-		it.ahead = nil
+		it.finish()
 		return
 	}
 	if it.ahead == nil || it.ahead == it.obj {
@@ -809,7 +817,7 @@ func (cx *ExecutionContext) forInNextObject(it *forIn) {
 			it.ahead = cx.forInAhead(proto)
 			if cx.ProtoEpoch() == epoch {
 				if it.ahead == nil {
-					it.obj = nil
+					it.finish()
 					return
 				}
 				break

@@ -93,7 +93,7 @@ func doWait(cx *engine.ExecutionContext, async bool, args []storage.Value) stora
 // waitResult returns the result object of Atomics.waitAsync.
 func waitResult(cx *engine.ExecutionContext, async bool, value storage.Value) storage.Value {
 	o := cx.NewObjectFromProperties(
-		[]storage.PropKey{storage.NamedKey(cx.Intern("async")), storage.NamedKey(cx.Intern("value"))},
+		[]storage.PropKey{storage.NamedKey(cx.Intern("async")), storage.NamedKey(cx.Key(storage.KeyValue))},
 		[]storage.Value{storage.Bool(async), value},
 	)
 	return storage.ObjectValue(o)

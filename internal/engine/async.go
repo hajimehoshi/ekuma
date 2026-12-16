@@ -292,8 +292,8 @@ func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) bool {
 	v := g.async.front().value
 	if !stepRealm.protect(func() {
 		stepRealm.awaitValue(v, reactionAction{
-			kind: reactionAsyncGeneratorReturn,
-			gen:  g,
+			kind:   reactionAsyncGeneratorReturn,
+			target: g,
 		})
 	}) {
 		g.completeAsyncStep(stepRealm, stepRealm.takeThrown(), true, true)
@@ -499,7 +499,7 @@ func (cx *ExecutionContext) asyncFromSyncIteratorContinuation(result storage.Val
 		capability: c,
 	}
 	if !done && closeOnRejection {
-		r.iterator = it.RawObject()
+		r.target = it.RawObject()
 	}
 	if !cx.protect(func() {
 		cx.awaitValue(value, r)

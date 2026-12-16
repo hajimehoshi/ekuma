@@ -40,7 +40,14 @@ type elementDef struct {
 	getter, setter, storage *storage.Object
 
 	decorators []decoratorDef
-	dec        storage.FieldDecoration
+	dec        *storage.FieldDecoration
+}
+
+func (e *elementDef) ensureDec() *storage.FieldDecoration {
+	if e.dec == nil {
+		e.dec = &storage.FieldDecoration{}
+	}
+	return e.dec
 }
 
 // classDecoratorName holds the raw class name passed to OpDecorateBegin (undefined when unnamed,
@@ -78,7 +85,8 @@ type classDecoration struct {
 
 // decorationState is the Record that tells whether the call of a decorator has finished.
 type decorationState struct {
-	finished bool
+	finished     bool
+	initializers *[]*storage.Object
 }
 
 // newClassDecoration returns a new state for the evaluation of the class with the name name.
@@ -230,13 +238,17 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 				continue
 			}
 			extra := &instanceMethodInitializers
+			var accessorExtra []*storage.Object
 			switch {
 			case e.kind == bytecode.ElemAccessor:
-				extra = &e.dec.Extra
+				extra = &accessorExtra
 			case static:
 				extra = &st.staticMethodInitializers
 			}
 			cx.applyDecoratorsToElementDefinition(e, extra, st.metadata)
+			if len(accessorExtra) > 0 {
+				e.ensureDec().Extra = accessorExtra
+			}
 			cx.defineMethodProperty(home(e), e)
 		}
 	}
@@ -244,7 +256,11 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		for i, e := range st.elements {
 			cx.PollAt(int64(i))
 			if e.static == static && e.kind == bytecode.ElemField {
-				cx.applyDecoratorsToElementDefinition(e, &e.dec.Extra, st.metadata)
+				var fieldExtra []*storage.Object
+				cx.applyDecoratorsToElementDefinition(e, &fieldExtra, st.metadata)
+				if len(fieldExtra) > 0 {
+					e.ensureDec().Extra = fieldExtra
+				}
 			}
 		}
 	}
@@ -322,14 +338,14 @@ func (e *elementDef) appendElements(cx *ExecutionContext, elems []storage.ClassE
 			Kind: bytecode.ElemField,
 			Key:  storage.RawObjectValue(e.storage),
 			Val:  e.value,
-			Dec:  &e.dec,
+			Dec:  e.dec,
 		})
 	case bytecode.ElemField:
 		elems = append(elems, storage.ClassElement{
 			Kind: bytecode.ElemField,
 			Key:  e.key,
 			Val:  e.value,
-			Dec:  &e.dec,
+			Dec:  e.dec,
 		})
 	}
 	return elems
@@ -363,8 +379,10 @@ func (cx *ExecutionContext) defineMethodProperty(home *storage.Object, e *elemen
 func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, extra *[]*storage.Object, metadata *storage.Object) {
 	// The decorator closest to the element applies first.
 	for _, d := range slices.Backward(e.decorators) {
-		state := &decorationState{}
-		ctx := cx.createDecoratorContextObject(e.kind, e.key, extra, state, metadata, e.static, false)
+		state := &decorationState{
+			initializers: extra,
+		}
+		ctx := cx.createDecoratorContextObject(e.kind, e.key, state, metadata, e.static, false)
 		value := storage.Undefined
 		switch e.kind {
 		case bytecode.ElemMethod, bytecode.ElemGetter, bytecode.ElemSetter:
@@ -378,13 +396,15 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 		nv := func() storage.Value {
 			defer func() {
 				state.finished = true
+				state.initializers = nil
 			}()
 			return cx.CallValue(d.decorator, d.receiver, value, ctx)
 		}()
 		switch e.kind {
 		case bytecode.ElemField:
 			if nv.IsCallable() {
-				e.dec.Initializers = append(e.dec.Initializers, nv.RawObject())
+				dec := e.ensureDec()
+				dec.Initializers = append(dec.Initializers, nv.RawObject())
 			} else if !nv.IsUndefined() {
 				cx.ThrowTypeError("a field decorator must return a function or undefined")
 			}
@@ -397,7 +417,8 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 					e.setter = s
 				}
 				if init := cx.decoratorResultFunction(nv, cx.Intern("init")); init != nil {
-					e.dec.Initializers = append(e.dec.Initializers, init)
+					dec := e.ensureDec()
+					dec.Initializers = append(dec.Initializers, init)
 				}
 			} else if !nv.IsUndefined() {
 				cx.ThrowTypeError("an accessor decorator must return an object or undefined")
@@ -410,7 +431,9 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 			}
 		}
 	}
-	slices.Reverse(e.dec.Initializers)
+	if e.dec != nil {
+		slices.Reverse(e.dec.Initializers)
+	}
 	e.decorators = nil
 }
 
@@ -434,11 +457,14 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 	}
 	name := st.name.contextValue(cx)
 	for _, d := range slices.Backward(st.classDecorators) {
-		state := &decorationState{}
-		ctx := cx.createDecoratorContextObject(0, name, &st.classInitializers, state, st.metadata, false, true)
+		state := &decorationState{
+			initializers: &st.classInitializers,
+		}
+		ctx := cx.createDecoratorContextObject(0, name, state, st.metadata, false, true)
 		nd := func() storage.Value {
 			defer func() {
 				state.finished = true
+				state.initializers = nil
 			}()
 			return cx.CallValue(d.decorator, d.receiver, classDef, ctx)
 		}()
@@ -485,7 +511,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 
 // createDecoratorContextObject implements CreateDecoratorContextObject. kind is a bytecode
 // Elem kind, which isClass overrides.
-func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.Value, initializers *[]*storage.Object, state *decorationState, metadata *storage.Object, static, isClass bool) storage.Value {
+func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.Value, state *decorationState, metadata *storage.Object, static, isClass bool) storage.Value {
 	ctx := cx.NewOrdinaryObject()
 	var kindStr wtf8.String
 	switch {
@@ -523,30 +549,24 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	} else {
 		def("name", name)
 	}
-	def("addInitializer", storage.RawObjectValue(cx.NewNativeWithState("addInitializer", 1, nativeAddInitializerFunction, &addInitializerState{
-		initializers: initializers,
-		decoration:   state,
-	})))
+	def("addInitializer", storage.RawObjectValue(cx.NewNativeWithState("addInitializer", 1, nativeAddInitializerFunction, state)))
 	def("metadata", storage.RawObjectValue(metadata))
 	return storage.RawObjectValue(ctx)
 }
 
-// addInitializerState is the state of an addInitializer function of a decorator context.
-type addInitializerState struct {
-	initializers *[]*storage.Object
-	decoration   *decorationState
-}
-
-// addInitializerFunction is the code of the addInitializer functions. Their state is an
-// *addInitializerState.
+// addInitializerFunction is the code of the addInitializer functions. Their state is a
+// *decorationState.
 func addInitializerFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	st := cx.ActiveNativeState().(*addInitializerState)
-	if st.decoration.finished {
+	st := cx.ActiveNativeState().(*decorationState)
+	if st.finished {
 		cx.ThrowTypeError("addInitializer cannot be called after the decorator returned")
 	}
 	init := argAt(args, 0)
 	if !init.IsCallable() {
 		cx.ThrowTypeError("an initializer must be a function")
+	}
+	if int64(len(*st.initializers)) >= storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("too many initializers")
 	}
 	*st.initializers = append(*st.initializers, init.RawObject())
 	return storage.Undefined
