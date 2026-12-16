@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package engine_test
+package archtest_test
 
 import (
 	"bytes"
@@ -26,8 +26,6 @@ import (
 	"testing"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/hajimehoshi/ekuma/internal/engine"
 )
 
 const (
@@ -195,7 +193,7 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 	// Resolve patterns first so test-only harness packages are excluded before go list -export
 	// compiles and type-checks across every target.
 	listArgs := []string{"list"}
-	if engine.ValidateExec {
+	if validateExec {
 		listArgs = append(listArgs, "-tags=ekumavalidate")
 	}
 	listCmd := exec.Command(goTool, append(listArgs, patterns...)...)
@@ -219,7 +217,7 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 
 	// Use the same build constraints and export data as the packages under test.
 	args := []string{"list", "-deps", "-export", "-json=Dir,ImportPath,GoFiles,Export,DepOnly,Deps"}
-	if engine.ValidateExec {
+	if validateExec {
 		args = append(args, "-tags=ekumavalidate")
 	}
 	cmd := exec.Command(goTool, append(args, targetPkgs...)...)

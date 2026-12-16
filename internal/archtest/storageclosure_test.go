@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package engine_test
+package archtest_test
 
 import (
 	"go/token"
@@ -25,24 +25,11 @@ var callableExceptions = map[string]string{
 	"regexp.Matcher.poller":                            "quiet passes the context of each match",
 	"(*storage.sweptTable[K, V]).put.keep":             "the storage package passes it",
 	"(*storage.sweptTable[K, V]).sweep.keep":           "the storage package passes it",
-	"(storage.Value).UnitIndexOf.poller":               "called during the call",
-	"(storage.Value).UnitLastIndexOf.poller":           "called during the call",
-	"(storage.Value).shortStringIndex.poller":          "called during the call",
-	"(*storage.Object).unitIndexOf.poller":             "called during the call",
-	"(*storage.Object).unitLastIndexOf.poller":         "called during the call",
-	"(*storage.Object).CacheASCII.poller":              "the linker or string operation passes its synchronous interruption check",
-	"(*storage.Object).Unreverse.poller":               "the string operation passes its synchronous interruption check, or nil for context-free materialization",
-	"(*storage.Object).compact.poller":                 "the shape operation passes its synchronous interruption check, or nil during FinishBuiltins",
-	"storage.searchLength.poller":                      "the search passes its synchronous interruption check",
-	"storage.formatStack.poller":                       "the realm passes Poll, or nil for context-free errors",
-	"storage.NewFuncProto.poller":                      "the linker passes its synchronous interruption check, or nil for context-free binding",
-	"(*storage.RealmPart).InternString.poller":         "the linker passes its synchronous interruption check, or nil for context-free binding",
-	"(*storage.StackCall).write.poller":                "formatStack passes its interruption check",
-	"storage.writeLocation.poller":                     "StackCall.write passes its interruption check",
-	"(*storage.Object).findUnits.poller":               "called during the call",
+}
 
-	"(*storage.ComparisonBudget).Charge.poller":        "the collection passes its synchronous interruption check",
-	"(*storage.ComparisonBudget).SameValueZero.poller": "the collection or iterator passes its synchronous interruption check",
+func isPollPoller(typ types.Type) bool {
+	n, ok := types.Unalias(typ).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == modulePath+"/internal/poll" && n.Obj().Name() == "Poller"
 }
 
 // TestQuietCallables tests that the fields, the variables and the parameters of the storage and
@@ -123,6 +110,9 @@ func TestQuietCallables(t *testing.T) {
 					}
 				case *types.Func:
 					for v := range obj.Signature().Params().Variables() {
+						if isPollPoller(v.Type()) {
+							continue
+						}
 						visit(v.Type(), obj.FullName()+"."+v.Name(), pos)
 					}
 				}

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package engine_test
+package archtest_test
 
 import (
 	"os/exec"
 	"testing"
-
-	"github.com/hajimehoshi/ekuma/internal/engine"
 )
 
 // TestCrossTargetVet runs go vet on all repository packages, including test files, for every
@@ -27,7 +25,7 @@ func TestCrossTargetVet(t *testing.T) {
 		}
 		t.Run(bt.String(), func(t *testing.T) {
 			args := []string{"vet"}
-			if engine.ValidateExec {
+			if validateExec {
 				args = append(args, "-tags=ekumavalidate")
 			}
 			args = append(args, "../../...")

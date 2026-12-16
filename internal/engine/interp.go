@@ -440,8 +440,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if !o.IsObject() {
 				ag.active.ThrowTypeError("cannot use 'in' operator to search for a private field in a non-object")
 			}
-			_, ok := ag.active.privateStorage(o.RawObject()).Shape().Lookup(regs[i.C].RawObject())
-			regs[i.A] = storage.Bool(ok)
+			regs[i.A] = storage.Bool(ag.active.hasPrivate(o.RawObject(), regs[i.C].RawObject()))
 		case bytecode.OpGetPrivate:
 			v := regs[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc

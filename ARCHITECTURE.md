@@ -52,7 +52,7 @@ Supporting packages follow the same layering:
   `Object`, `Shape`, inline caches, packed arrays, and string/BigInt representations;
   `internal/collection` implements `Map` and `Set` backing tables on top of `storage`. Nothing in
   `storage` can execute JavaScript or host code. To prevent packages above `engine` from reaching
-  into low-level object representation, `internal/engine/testdata/storagemembers.txt` lists the only
+  into low-level object representation, `internal/archtest/testdata/storagemembers.txt` lists the only
   `storage` functions, variables, methods, and fields that `builtin` and higher packages may use.
 - **Non-reentrant operations (`internal/quiet`)**: Holds realm-bound helpers and fast-path built-in
   kernels that allocate or mutate objects without ever calling JavaScript or host callbacks. Because
@@ -198,13 +198,11 @@ safe and race-free.
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 18 static analysis test files in `internal/engine/` are:
+and binary DWARF tests. The 17 repository-wide static analysis test files live in
+`internal/archtest/`:
 
 - `program_test.go`: Shared cross-target `go/types` program loader used by the static analysis
   suite.
-- `fastpath_test.go`: Inspects `execFast` via `objdump` and DWARF on `amd64` and `arm64` to verify
-  the hot loop contains no unexpected Go `CALL` instructions (while register pressure can still
-  cause stack spills on `amd64`), and forbids `!validateExec` guards in interpreter fast paths.
 - `quietboundary_test.go` and `quietsignature_test.go`: Verify that `internal/quiet` and quiet
   methods cannot reach code that executes JavaScript or host callbacks, cannot bypass exotic
   property lookup semantics, and only expose allowlisted engine operations on `quiet.Context`.
@@ -212,8 +210,8 @@ and binary DWARF tests. The 18 static analysis test files in `internal/engine/` 
   only cross host and dispatch boundaries through audited paths.
 - `storageborder_test.go`, `storage_test.go`, `storageclosure_test.go`, `rawstorage_test.go`, and
   `rawaccess_test.go`: Enforce the `internal/storage` API boundary against
-  `internal/engine/testdata/storagemembers.txt`, raw-storage ownership against
-  `internal/engine/testdata/rawusers.txt`, raw write/access allowlists, and callable-field
+  `internal/archtest/testdata/storagemembers.txt`, raw-storage ownership against
+  `internal/archtest/testdata/rawusers.txt`, raw write/access allowlists, and callable-field
   restrictions in `storage`/`quiet`.
 - `protowalk_test.go`: Audits every read of `Shape.Proto` so prototype walks respect exotic
   objects (proxies, lazy objects, module namespaces, typed arrays).
@@ -226,7 +224,12 @@ and binary DWARF tests. The 18 static analysis test files in `internal/engine/` 
   `internal/intl/*` and `internal/builtin/intl`.
 - `vet_test.go`: Runs `go vet` across representative non-host OS/architecture targets.
 
-Additional static invariant tests outside `internal/engine/` include:
+Additional static invariant tests outside `internal/archtest/` include:
+
+- `internal/engine/fastpath_test.go`: Inspects `execFast` via `objdump` and DWARF on `amd64` and
+  `arm64` to verify the hot loop contains no unexpected Go `CALL` instructions (while register
+  pressure can still cause stack spills on `amd64`), and forbids `!validateExec` guards in
+  interpreter fast paths.
 
 - `internal/bytecode/operands_test.go`: Checks opcode table metadata, register operand conventions,
   jump targets, and `FlagStrict` pairing.

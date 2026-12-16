@@ -587,6 +587,12 @@ func (cx *ExecutionContext) privateStorage(o *storage.Object) *storage.Object {
 	return o
 }
 
+// hasPrivate reports whether o has the private element name.
+func (cx *ExecutionContext) hasPrivate(o, name *storage.Object) bool {
+	_, ok := cx.privateStorage(o).Shape().Lookup(name)
+	return ok
+}
+
 // getPrivate returns the private element name of v, or the getter to call.
 func (cx *ExecutionContext) getPrivate(v storage.Value, name *storage.Object) (storage.Value, *storage.Object) {
 	if v.IsObject() {

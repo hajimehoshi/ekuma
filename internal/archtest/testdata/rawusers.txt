@@ -22,11 +22,11 @@ ExecutionContext.getIndex Value.accessor:read shape.lookup:read
 ExecutionContext.getOwnProperty shape.lookup:read
 ExecutionContext.getPrivate Value.accessor:read shape.lookup:read
 ExecutionContext.getProp shape.lookup:read
+ExecutionContext.hasPrivate shape.lookup:read
 ExecutionContext.readInstancePrototype Value.accessor:read
 ExecutionContext.resolveGlobal shape.lookup:read
 ExecutionContext.setArrayLength shape.lookup:read
 ExecutionContext.setFuncName shape.lookup:read
 ExecutionContext.setGlobal shape.lookup:read
 ExecutionContext.setPrivate Value.accessor:read shape.lookup:read
-agent.exec shape.lookup:read
 decoratorAccessHas shape.lookup:read
