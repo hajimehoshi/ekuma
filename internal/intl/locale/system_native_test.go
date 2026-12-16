@@ -4,7 +4,7 @@
 // TODO: Remove the Android cgo restriction when purego supports Android without Cgo.
 // Native Android locale detection currently requires Cgo through purego.
 
-//go:build (android && cgo) || darwin || windows
+//go:build (android && cgo) || (darwin && (!ios || cgo)) || windows
 
 package locale_test
 

@@ -461,17 +461,33 @@ var Default = sync.OnceValue(func() string {
 })
 
 // fromHost returns the available locale that best matches the host locale s, which may be a
-// POSIX locale name such as "ja_JP.UTF-8".
+// POSIX locale name such as "ja_JP.UTF-8" or a comma- or colon-separated list of locales.
 func fromHost(s string) (string, bool) {
-	s, _, _ = strings.Cut(s, ".")
-	s, _, _ = strings.Cut(s, "@")
-	s = strings.ReplaceAll(s, "_", "-")
-	if s == "" || s == "C" || s == "POSIX" {
+	s = strings.TrimLeft(s, ",: \t\r\n")
+	if i := strings.IndexAny(s, ",:"); i >= 0 {
+		s = s[:i]
+	}
+	first := strings.TrimSpace(s)
+	if first == "" {
 		return "", false
 	}
-	t, ok := Parse(nil, s)
+	base, modifier, _ := strings.Cut(first, "@")
+	base, _, _ = strings.Cut(base, ".")
+	base = strings.ReplaceAll(base, "_", "-")
+	if base == "" || base == "C" || base == "POSIX" {
+		return "", false
+	}
+	t, ok := Parse(nil, base)
 	if !ok {
 		return "", false
+	}
+	if t.LanguageID.Script == "" {
+		switch strings.ToLower(modifier) {
+		case "latin":
+			t.LanguageID.Script = "Latn"
+		case "cyrillic":
+			t.LanguageID.Script = "Cyrl"
+		}
 	}
 	return BestAvailableLocale(nil, t.Canonicalize(nil).WithoutUnicode().String(nil))
 }

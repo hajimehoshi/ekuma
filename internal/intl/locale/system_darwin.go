@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
+//go:build darwin && (!ios || cgo)
+
 package locale
 
 import (

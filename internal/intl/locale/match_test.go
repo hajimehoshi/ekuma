@@ -26,6 +26,47 @@ func TestFromHost(t *testing.T) {
 			ok:   true,
 		},
 		{
+			host: "sr_RS@latin",
+			want: "sr-Latn-RS",
+			ok:   true,
+		},
+		{
+			host: "sr_RS.UTF-8@cyrillic",
+			want: "sr-Cyrl-RS",
+			ok:   true,
+		},
+		{
+			host: "uz_UZ@cyrillic",
+			want: "uz-Cyrl-UZ",
+			ok:   true,
+		},
+		{
+			host: "be_BY@latin",
+			want: "be",
+			ok:   true,
+		},
+		{
+			// An explicit script subtag takes precedence over a conflicting POSIX modifier.
+			host: "sr_Cyrl_RS@latin",
+			want: "sr-Cyrl-RS",
+			ok:   true,
+		},
+		{
+			host: "ja-JP,en-US",
+			want: "ja-JP",
+			ok:   true,
+		},
+		{
+			host: ", sr_RS.UTF-8@latin , en-US",
+			want: "sr-Latn-RS",
+			ok:   true,
+		},
+		{
+			host: ":de_DE.UTF-8:en_US.UTF-8",
+			want: "de-DE",
+			ok:   true,
+		},
+		{
 			// An alias, and a region without data of its own.
 			host: "iw_AQ",
 			want: "he",
