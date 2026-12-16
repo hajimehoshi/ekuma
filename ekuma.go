@@ -109,7 +109,8 @@ type ScriptError struct {
 	// Value is the thrown value.
 	Value Value
 
-	err *storage.Error
+	err  *storage.Error
+	orig storage.Value
 }
 
 // Error returns the stack trace or the message of a thrown object that has one,
@@ -118,7 +119,7 @@ func (e *ScriptError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.err != nil {
+	if e.err != nil && storage.SameValueSnapshot(e.Value.value, e.orig) {
 		return e.err.Error()
 	}
 	return engine.ThrownMessage(e.Value.value)
@@ -129,7 +130,7 @@ func (e *ScriptError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
-	if e.err != nil {
+	if e.err != nil && storage.SameValueSnapshot(e.Value.value, e.orig) {
 		return publicInternalError(e.err.GoError())
 	}
 	return publicInternalError(storage.GoError(e.Value.value))
@@ -159,6 +160,7 @@ func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 		return &ScriptError{
 			Value: fromEngine(v),
 			err:   ex,
+			orig:  v,
 		}
 	}
 	return publicInternalError(err)

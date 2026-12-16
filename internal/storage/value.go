@@ -398,3 +398,8 @@ func (v *Value) UpdateNumber(n float64) {
 	}
 	v.n = n
 }
+
+// SameValueSnapshot reports whether a and b hold the identical representation.
+func SameValueSnapshot(a, b Value) bool {
+	return a.o == b.o && math.Float64bits(a.n) == math.Float64bits(b.n)
+}

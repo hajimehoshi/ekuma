@@ -32,6 +32,7 @@ Poller.CopyBufferBytes
 Poller.GrowBuffer
 Poller.ResizeBuffer
 SameValue
+SameValueSnapshot
 SameValueZero
 SetDateValue
 SetValueInBuffer
