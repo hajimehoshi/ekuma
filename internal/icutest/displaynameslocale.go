@@ -64,7 +64,7 @@ func (s *displayNameSuite) cLocaleNames() {
 	noSub := src.from(`uldn_openForContext("en", contexts, 1, &status)`)
 	for _, typ := range []string{"script", "region"} {
 		call := noSub.from("uldn_" + typ + "DisplayName(ldn,")
-		s.name(call.line, "en", typ, intervalString(s.t, call.lines[0]), "long", "none", ekuma.Undefined)
+		s.name(call.line, "en", typ, intervalString(s.t, call.lines[0]), "long", "none", ekuma.Undefined())
 	}
 	s.excluded["two-letter calendar keyword is invalid in Intl"]++
 
@@ -154,7 +154,7 @@ func (s *displayNameSuite) currencyNames() {
 			}
 		case strings.Contains(line, "cdn.getName("):
 			v := listStrings(s.t, line)
-			var want any = ekuma.Undefined
+			var want any = ekuma.Undefined()
 			if strings.HasPrefix(line, "assertEquals(") {
 				want = v[1]
 			}

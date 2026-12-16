@@ -85,13 +85,15 @@ func fromEngineIn(cx *engine.ExecutionContext, v storage.Value) Value {
 	return fromEngine(cx.LocalString(v))
 }
 
-var (
-	// Undefined is the value undefined.
-	Undefined Value
+// Undefined returns the JavaScript value undefined. The zero [Value] is also undefined.
+func Undefined() Value {
+	return Value{}
+}
 
-	// Null is the value null.
-	Null = fromEngine(storage.Null)
-)
+// Null returns the JavaScript value null.
+func Null() Value {
+	return fromEngine(storage.Null)
+}
 
 // Type returns the type of v.
 func (v Value) Type() Type {
@@ -346,7 +348,7 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
 // TypeError.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
-	return v.runOp(ctx, "Value.Call", valueReceiverProperty, variadicOperands(Undefined, args), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
+	return v.runOp(ctx, "Value.Call", valueReceiverProperty, variadicOperands(Value{}, args), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
 			return cx.HostCallMethod(v.value, cx.StringFromGo(name), a)
 		})
@@ -366,7 +368,7 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 // [VM.ValueOf]. The error is a [*ValueError] when v is not a function, and a [*ScriptError] when it
 // throws.
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
-	return v.invoke(ctx, "Value.Invoke", false, Undefined, args)
+	return v.invoke(ctx, "Value.Invoke", false, Value{}, args)
 }
 
 // InvokeWithThis is like [Value.Invoke], but calls v with this as the this value. It panics if
@@ -378,7 +380,7 @@ func (v Value) InvokeWithThis(ctx context.Context, this Value, args ...any) (Val
 // New calls the function v as a constructor, as the new operator does. The arguments are
 // converted with [VM.ValueOf]. The errors are those of [Value.Invoke].
 func (v Value) New(ctx context.Context, args ...any) (Value, error) {
-	return v.invoke(ctx, "Value.New", true, Undefined, args)
+	return v.invoke(ctx, "Value.New", true, Value{}, args)
 }
 
 func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
@@ -449,7 +451,7 @@ func (v Value) PromiseState() (PromiseState, Value) {
 	case engine.PromiseRejected:
 		return PromiseRejected, fromEngineIn(cx, r)
 	}
-	return PromisePending, Undefined
+	return PromisePending, Value{}
 }
 
 // SharedDataBlock is the memory of a SharedArrayBuffer, usable by any VM on any goroutine.

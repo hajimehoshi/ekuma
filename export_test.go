@@ -200,17 +200,17 @@ func NewRealmShared(vm *VM) Value {
 		target := args[0].value.Object()
 		vm.hostContext().Define(target, key, shared, storage.FlagsData)
 		targets[target] = storage.FlagsData
-		return Undefined, nil
+		return Undefined(), nil
 	}
 	changed := func(_ context.Context, _ Value, args []Value) (any, error) {
 		target := args[0].value.Object()
 		if _, linked := targets[target]; !linked {
-			return Undefined, nil
+			return Undefined(), nil
 		}
 		d, ok := vm.hostContext().GetOwnProperty(target, propKey)
 		if !ok || d.IsAccessor() {
 			delete(targets, target)
-			return Undefined, nil
+			return Undefined(), nil
 		}
 		var flags uint8
 		if d.Writable() {
@@ -230,7 +230,7 @@ func NewRealmShared(vm *VM) Value {
 				vm.hostContext().Define(other, key, shared, flags)
 			}
 		}
-		return Undefined, nil
+		return Undefined(), nil
 	}
 	return vm.ValueOf(map[string]any{
 		"install": install,
@@ -271,7 +271,7 @@ func AbstractModuleSource(r *Realm) Value {
 // NewSourceModule returns a module of r whose only export is a default of undefined and
 // whose module source is an instance of %AbstractModuleSource% named className.
 func NewSourceModule(r *Realm, name, className string) *Module {
-	m := r.NewDefaultExportSyntheticModule(name, Undefined)
+	m := r.NewDefaultExportSyntheticModule(name, Undefined())
 	r.in(func() {
 		cx := r.cx
 		proto := cx.NewObject(r.cx.Intrinsic(storage.IntrinsicAbstractModuleSourcePrototype))

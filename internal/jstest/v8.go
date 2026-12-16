@@ -717,7 +717,7 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	}
 	recordPrint := func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		lastPrint = firstLine(fmt.Sprint(args))
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	}
 	loop := v8EventLoop{
 		host: host,
@@ -975,7 +975,7 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 			}
 			s.call(script)
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	}
 	if err := global.Set(ctx, "load", realm.FuncOf("load", execute)); err != nil {
 		return err

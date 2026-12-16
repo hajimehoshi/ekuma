@@ -80,7 +80,7 @@ func (tv *testVM) recordAssertions(ctx context.Context) error {
 		return err
 	}
 	record := tv.vm.FuncOf("sameValue", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		actual := ekuma.Undefined
+		actual := ekuma.Undefined()
 		if len(args) > 0 {
 			actual = args[0]
 		}

@@ -1004,7 +1004,7 @@ func TestModuleLoaderReentry(t *testing.T) {
 // TestModuleOfAnotherVM checks that a loader that returns a Module of another VM panics.
 func TestModuleOfAnotherVM(t *testing.T) {
 	var vm, other ekuma.VM
-	dep := other.NewDefaultExportSyntheticModule("dep", ekuma.Undefined)
+	dep := other.NewDefaultExportSyntheticModule("dep", ekuma.Undefined())
 	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return dep, nil
 	})
@@ -1122,7 +1122,7 @@ func TestSyntheticModuleNamedExports(t *testing.T) {
 	}
 	native := r.NewSyntheticModule("native", exports)
 	exports["answer"] = r.ValueOf(-1)
-	exports["extra"] = ekuma.Undefined
+	exports["extra"] = ekuma.Undefined()
 	barrel, err := vm.ParseModule(t.Context(), "barrel", `export { state as alias } from "native";`)
 	if err != nil {
 		t.Fatal(err)
@@ -1201,7 +1201,7 @@ func TestSyntheticModuleInvalidExportName(t *testing.T) {
 		}
 	}()
 	vm.NewSyntheticModule("native", map[string]ekuma.Value{
-		"\xff": ekuma.Undefined,
+		"\xff": ekuma.Undefined(),
 	})
 }
 
@@ -1668,7 +1668,7 @@ func TestLargeModuleGraphs(t *testing.T) {
 				}
 				src := tc.src(tc.n, i)
 				if src == "" {
-					m := vm.NewDefaultExportSyntheticModule(req.Specifier, ekuma.Undefined)
+					m := vm.NewDefaultExportSyntheticModule(req.Specifier, ekuma.Undefined())
 					loaded[req.Specifier] = m
 					return m, nil
 				}
@@ -3055,9 +3055,9 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 	var vm ekuma.VM
 
 	rDep := vm.NewRealm()
-	ekuma.InstallGlobalProxy(rDep, ekuma.Undefined, nil, false)
+	ekuma.InstallGlobalProxy(rDep, ekuma.Undefined(), nil, false)
 	rImp := vm.NewRealm()
-	ekuma.InstallGlobalProxy(rImp, ekuma.Undefined, nil, false)
+	ekuma.InstallGlobalProxy(rImp, ekuma.Undefined(), nil, false)
 
 	depP, depRes := rDep.NewPromise()
 	if err := rDep.Global().Set(ctx, "depPromise", depP); err != nil {

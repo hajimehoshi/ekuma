@@ -926,7 +926,7 @@ func TestEntryMatrixUnsupportedReceiverType(t *testing.T) {
 			name:     "Value.Get/Undefined",
 			wantType: ekuma.TypeUndefined,
 			call: func(ctx context.Context, _ *entryMatrixFixture) error {
-				_, err := ekuma.Undefined.Get(ctx, "x")
+				_, err := ekuma.Undefined().Get(ctx, "x")
 				return err
 			},
 		},
@@ -934,7 +934,7 @@ func TestEntryMatrixUnsupportedReceiverType(t *testing.T) {
 			name:     "Value.Invoke/Undefined",
 			wantType: ekuma.TypeUndefined,
 			call: func(ctx context.Context, _ *entryMatrixFixture) error {
-				_, err := ekuma.Undefined.Invoke(ctx)
+				_, err := ekuma.Undefined().Invoke(ctx)
 				return err
 			},
 		},
@@ -1054,7 +1054,7 @@ func TestEntryMatrixUnusableReceiverVM(t *testing.T) {
 		{
 			name: "VM.NewDefaultExportSyntheticModule",
 			call: func(_ context.Context, f *entryMatrixFixture) {
-				f.vm.NewDefaultExportSyntheticModule("s", ekuma.Undefined)
+				f.vm.NewDefaultExportSyntheticModule("s", ekuma.Undefined())
 			},
 		},
 		{
@@ -1170,7 +1170,7 @@ func TestEntryMatrixUnusableReceiverVM(t *testing.T) {
 		{
 			name: "Realm.NewDefaultExportSyntheticModule",
 			call: func(_ context.Context, f *entryMatrixFixture) {
-				f.realm.NewDefaultExportSyntheticModule("s", ekuma.Undefined)
+				f.realm.NewDefaultExportSyntheticModule("s", ekuma.Undefined())
 			},
 		},
 	}
@@ -1245,14 +1245,14 @@ func TestEntryMatrixReceiverlessValueOperands(t *testing.T) {
 			name:     "Undefined",
 			wantType: ekuma.TypeUndefined,
 			get: func(_ *ekuma.VM) ekuma.Value {
-				return ekuma.Undefined
+				return ekuma.Undefined()
 			},
 		},
 		{
 			name:     "Null",
 			wantType: ekuma.TypeNull,
 			get: func(_ *ekuma.VM) ekuma.Value {
-				return ekuma.Null
+				return ekuma.Null()
 			},
 		},
 		{
@@ -1409,7 +1409,7 @@ func TestEntryMatrixReceiverlessValueOperands(t *testing.T) {
 		for _, oc := range ops {
 			t.Run(oc.name+"/Idle", func(t *testing.T) {
 				var vm ekuma.VM
-				err := oc.call(t.Context(), ekuma.Undefined, vm.ValueOf("k"), vm.Global())
+				err := oc.call(t.Context(), ekuma.Undefined(), vm.ValueOf("k"), vm.Global())
 				ve, ok := errors.AsType[*ekuma.ValueError](err)
 				if !ok || ve == nil || ve.Type != ekuma.TypeUndefined {
 					t.Errorf("%s err = %T(%v), want *ekuma.ValueError(undefined)", oc.name, err, err)
@@ -1422,7 +1422,7 @@ func TestEntryMatrixReceiverlessValueOperands(t *testing.T) {
 				k := vm.ValueOf("k")
 				g := vm.Global()
 				outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-					err := oc.call(ctx, ekuma.Undefined, k, g)
+					err := oc.call(ctx, ekuma.Undefined(), k, g)
 					ve, ok := errors.AsType[*ekuma.ValueError](err)
 					if !ok || ve == nil || ve.Type != ekuma.TypeUndefined {
 						t.Errorf("%s err = %T(%v), want *ekuma.ValueError(undefined)", oc.name, err, err)
@@ -1538,7 +1538,7 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 			foreign := other.Global()
 			poisonVM(t, &other)
 
-			checkUnusable(t, func() { _ = ekuma.Undefined.Set(t.Context(), "k", wv.wrap(foreign)) })
+			checkUnusable(t, func() { _ = ekuma.Undefined().Set(t.Context(), "k", wv.wrap(foreign)) })
 		})
 
 		t.Run("Undefined.Call/"+wv.name+"/MixedVMSecondRunning", func(t *testing.T) {
@@ -1548,7 +1548,7 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 
 			outer := vm2.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 				p := recoverHostPanic(func() {
-					_, _ = ekuma.Undefined.Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
+					_, _ = ekuma.Undefined().Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
 				})
 				assertForeignPanic(t, p)
 				return 1, nil
@@ -1568,7 +1568,7 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 
 			outer := vm1.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 				p := recoverHostPanic(func() {
-					_, _ = ekuma.Undefined.Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
+					_, _ = ekuma.Undefined().Call(ctx, "m", wv.wrap(v1), wv.wrap(v2))
 				})
 				assertForeignPanic(t, p)
 				return 1, nil
@@ -1589,7 +1589,7 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 
 		outer := vm2.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 			p := recoverHostPanic(func() {
-				_ = ekuma.Undefined.Set(ctx, "k", map[string]any{
+				_ = ekuma.Undefined().Set(ctx, "k", map[string]any{
 					"a": v1,
 					"b": v2,
 				})

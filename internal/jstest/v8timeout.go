@@ -49,7 +49,7 @@ func (q *v8EventLoop) install(ctx context.Context, r *ekuma.Realm) error {
 				q.pending[id-q.lastRemovedID-1] = v8Timeout{}
 			}
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	return r.Global().Set(ctx, "clearTimeout", clearTimeout)
 }

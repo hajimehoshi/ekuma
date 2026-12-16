@@ -326,7 +326,7 @@ func runInVM(h *harness, path string, m metadata, parse parseFunc, timeout time.
 		if len(args) > 0 {
 			tv.printed = append(tv.printed, args[0].String())
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	if err := vm.Global().Set(context.Background(), "print", print); err != nil {
 		return suiteBroken.result("harness: " + err.Error())
@@ -473,7 +473,7 @@ func (l *moduleLoader) loadFile(ctx context.Context, path, typ string) (*ekuma.M
 func (l *moduleLoader) call(ctx context.Context, fn string, arg any) (ekuma.Value, error) {
 	f, err := runScriptInRealm(ctx, l.realm, "loader", fn)
 	if err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	return f.Invoke(ctx, arg)
 }
@@ -541,11 +541,11 @@ func (suite *Test262) define262(vm *ekuma.VM, agents *agentCluster, parse parseF
 func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (ekuma.Value, error) {
 	s, err := r.ParseScript(ctx, "$262", "({})")
 	if err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	o, err := s.Evaluate(ctx)
 	if err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	createRealm := r.FuncOf("createRealm", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		nr := vm.NewRealm()
@@ -559,18 +559,18 @@ func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, 
 		return o, nil
 	})
 	if err := o.Set(ctx, "createRealm", createRealm); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	if err := o.Set(ctx, "AbstractModuleSource", suite.AbstractModuleSource(r)); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	detach := r.FuncOf("detachArrayBuffer", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		v := ekuma.Undefined
+		v := ekuma.Undefined()
 		if len(args) > 0 {
 			v = args[0]
 		}
 		if detachArrayBuffer(vm, v) {
-			return ekuma.Undefined, nil
+			return ekuma.Undefined(), nil
 		}
 		// DetachArrayBuffer throws a TypeError for a buffer that cannot be detached.
 		c, err := r.Global().Get(ctx, "TypeError")
@@ -584,7 +584,7 @@ func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, 
 		return nil, &ekuma.ScriptError{Value: e}
 	})
 	if err := o.Set(ctx, "detachArrayBuffer", detach); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	evalScript := r.FuncOf("evalScript", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		var src string
@@ -610,20 +610,20 @@ func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, 
 		return s.Evaluate(ctx)
 	})
 	if err := o.Set(ctx, "evalScript", evalScript); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	if err := o.Set(ctx, "global", r.Global()); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	if err := o.Set(ctx, "IsHTMLDDA", suite.NewHTMLDDA(r)); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	gc := r.FuncOf("gc", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		runtime.GC()
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	if err := o.Set(ctx, "gc", gc); err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	return o, nil
 }
@@ -1018,7 +1018,7 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 		c.wg.Go(func() {
 			c.run(a, src)
 		})
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	broadcast := vm.FuncOf("broadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) == 0 {
@@ -1044,17 +1044,17 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 				return nil, context.Cause(c.ctx)
 			}
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	getReport := vm.FuncOf("getReport", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if r, ok := c.takeReport(); ok {
 			return r, nil
 		}
-		return ekuma.Null, nil
+		return ekuma.Null(), nil
 	})
 	sleep := vm.FuncOf("sleep", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		c.sleep(args)
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	now := vm.FuncOf("monotonicNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return c.monotonicNow(), nil
@@ -1074,22 +1074,22 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 func (c *agentCluster) run(a *testAgent, src string) {
 	var vm ekuma.VM
 	vm.SetCanBlock(true)
-	receiver := ekuma.Undefined
+	receiver := ekuma.Undefined()
 	receive := vm.FuncOf("receiveBroadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) > 0 {
 			receiver = args[0]
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	report := vm.FuncOf("report", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) > 0 {
 			c.report(args[0].String())
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	sleep := vm.FuncOf("sleep", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		c.sleep(args)
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	now := vm.FuncOf("monotonicNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return c.monotonicNow(), nil
@@ -1123,7 +1123,7 @@ func (c *agentCluster) run(a *testAgent, src string) {
 			sab := vm.ValueOf(b.block)
 			b.received <- struct{}{}
 			if receiver.Type() == ekuma.TypeFunction {
-				num := ekuma.Undefined
+				num := ekuma.Undefined()
 				if b.num != nil {
 					num = vm.ValueOf(b.num)
 				}

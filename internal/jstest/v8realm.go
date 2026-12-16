@@ -69,7 +69,7 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 	lookup := r.FuncOf("lookup", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		i := args[0].Int()
 		if i < 0 || i >= len(h.entries) || h.entries[i] == nil {
-			return ekuma.Undefined, nil
+			return ekuma.Undefined(), nil
 		}
 		return h.entries[i].object, nil
 	})
@@ -79,7 +79,7 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 				return i, nil
 			}
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	view, err := init.Invoke(h.ctx, create, lookup, current, r.FuncOf("owner", h.owner), h.shared)
 	if err != nil {
@@ -165,7 +165,7 @@ func (h *v8Realms) owner(_ context.Context, this ekuma.Value, args []ekuma.Value
 			return i, nil
 		}
 	}
-	return ekuma.Undefined, nil
+	return ekuma.Undefined(), nil
 }
 
 // CheckRealm checks script evaluation and global object access across V8 realms.

@@ -18,7 +18,7 @@ import (
 func evalScript(ctx context.Context, vm *ekuma.VM, src string) (ekuma.Value, error) {
 	s, err := vm.ParseScript(ctx, "test.js", src)
 	if err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	return s.Evaluate(ctx)
 }

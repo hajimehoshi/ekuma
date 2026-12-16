@@ -64,7 +64,7 @@ func FuzzEvalShortBudget(f *testing.F) {
 			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			s, err := vm.ParseScript(ctx, "fuzz.js", src)
 			if err != nil {
-				checkResult(&vm, false, ekuma.Undefined, err)
+				checkResult(&vm, false, ekuma.Undefined(), err)
 			} else {
 				v, err := s.Evaluate(ctx)
 				checkResult(&vm, true, v, err)
@@ -78,7 +78,7 @@ func FuzzEvalShortBudget(f *testing.F) {
 			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			m, err := vm.ParseModule(ctx, "fuzz.mjs", src)
 			if err != nil {
-				checkResult(&vm, false, ekuma.Undefined, err)
+				checkResult(&vm, false, ekuma.Undefined(), err)
 			} else {
 				p, err := m.Evaluate(ctx)
 				checkResult(&vm, true, p, err)

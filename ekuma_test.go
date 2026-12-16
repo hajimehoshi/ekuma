@@ -64,7 +64,7 @@ func TestForeignValueEntry(t *testing.T) {
 			case "InvokeWithThis":
 				_, _ = f.InvokeWithThis(t.Context(), foreign, 1)
 			case "InvokeWithThisArg":
-				_, _ = f.InvokeWithThis(t.Context(), ekuma.Undefined, 1, foreign)
+				_, _ = f.InvokeWithThis(t.Context(), ekuma.Undefined(), 1, foreign)
 			case "Call":
 				_, _ = b.ValueOf(map[string]any{"f": f}).Call(t.Context(), "f", foreign)
 			case "New":
@@ -747,7 +747,7 @@ func TestZeroValue(t *testing.T) {
 	if !zero.IsUndefined() {
 		t.Errorf("the zero Value is not undefined")
 	}
-	if !zero.Equal(ekuma.Undefined) {
+	if !zero.Equal(ekuma.Undefined()) {
 		t.Errorf("the zero Value is not equal to Undefined")
 	}
 	var vm ekuma.VM
@@ -767,6 +767,33 @@ func TestZeroValue(t *testing.T) {
 	}
 	if got, want := v.String(), "undefined,true,true,true,s,1.5"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestUndefinedAndNull(t *testing.T) {
+	u := ekuma.Undefined()
+	if !u.IsUndefined() {
+		t.Error("Undefined().IsUndefined() = false, want true")
+	}
+	if !u.Equal(ekuma.Value{}) {
+		t.Error("Undefined().Equal(Value{}) = false, want true")
+	}
+	if got := u.Type(); got != ekuma.TypeUndefined {
+		t.Errorf("Undefined().Type() = %v, want %v", got, ekuma.TypeUndefined)
+	}
+	if got := u.String(); got != "<undefined>" {
+		t.Errorf("Undefined().String() = %q, want %q", got, "<undefined>")
+	}
+
+	n := ekuma.Null()
+	if !n.IsNull() {
+		t.Error("Null().IsNull() = false, want true")
+	}
+	if got := n.Type(); got != ekuma.TypeNull {
+		t.Errorf("Null().Type() = %v, want %v", got, ekuma.TypeNull)
+	}
+	if got := n.String(); got != "<null>" {
+		t.Errorf("Null().String() = %q, want %q", got, "<null>")
 	}
 }
 
@@ -799,8 +826,8 @@ func TestValueString(t *testing.T) {
 		{in: vm.ValueOf("s"), want: "s"},
 		{in: vm.ValueOf(42), want: "<number: 42>"},
 		{in: vm.ValueOf(true), want: "<boolean: true>"},
-		{in: ekuma.Undefined, want: "<undefined>"},
-		{in: ekuma.Null, want: "<null>"},
+		{in: ekuma.Undefined(), want: "<undefined>"},
+		{in: ekuma.Null(), want: "<null>"},
 		{in: vm.Global(), want: "<object>"},
 		{in: vm.FuncOf("f", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) { return nil, nil }), want: "<function>"},
 	}
@@ -906,7 +933,7 @@ func TestValues(t *testing.T) {
 	if _, err := obj.Invoke(ctx); !errors.As(err, &ve) {
 		t.Errorf("invoking an object: got %v, want *ekuma.ValueError", err)
 	}
-	if err := ekuma.Undefined.Set(ctx, "x", 1); !errors.As(err, &ve) {
+	if err := ekuma.Undefined().Set(ctx, "x", 1); !errors.As(err, &ve) {
 		t.Errorf("setting a property of undefined: got %v, want *ekuma.ValueError", err)
 	}
 	if _, err := vm.ValueOf(1).Get(ctx, "x"); !errors.As(err, &ve) {
@@ -1477,7 +1504,7 @@ func TestFuncErrors(t *testing.T) {
 		},
 		"keep": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			caught = args[0]
-			return ekuma.Undefined, nil
+			return ekuma.Undefined(), nil
 		},
 	}
 	for name, f := range funcs {
@@ -1507,7 +1534,7 @@ func TestFuncErrors(t *testing.T) {
 	}
 
 	// A ScriptError describes any thrown value, including one that belongs to no VM.
-	for _, v := range []ekuma.Value{ekuma.Undefined, vm.ValueOf(1), vm.ValueOf("s"), vm.Global()} {
+	for _, v := range []ekuma.Value{ekuma.Undefined(), vm.ValueOf(1), vm.ValueOf("s"), vm.Global()} {
 		if msg := (&ekuma.ScriptError{Value: v}).Error(); msg == "" {
 			t.Errorf("the message of a ScriptError for %v is empty", v)
 		}
@@ -1695,7 +1722,7 @@ func TestHostJobBoundary(t *testing.T) {
 			name: "instanceof",
 			src:  `({ [Symbol.hasInstance]() { queue(); return true; } })`,
 			call: func(ctx context.Context, v ekuma.Value) error {
-				_, err := ekuma.Undefined.InstanceOf(ctx, v)
+				_, err := ekuma.Undefined().InstanceOf(ctx, v)
 				return err
 			},
 		},
@@ -1911,7 +1938,7 @@ func TestCanceledValuePrecedence(t *testing.T) {
 	var vm, other ekuma.VM
 	obj := vm.Global()
 	var unsupported *ekuma.ValueError
-	if _, err := ekuma.Undefined.Get(ctx, "x"); !errors.As(err, &unsupported) {
+	if _, err := ekuma.Undefined().Get(ctx, "x"); !errors.As(err, &unsupported) {
 		t.Errorf("Undefined.Get: got %v, want ValueError", err)
 	}
 	if _, err := obj.Invoke(ctx); !errors.As(err, &unsupported) {
@@ -1955,10 +1982,10 @@ func TestDirectValueOperandPrecedence(t *testing.T) {
 	if _, err := foreign.Get(ctx, "x"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	checkUnusable(t, func() { ekuma.Undefined.GetWithValueKey(ctx, foreign) })
-	checkUnusable(t, func() { ekuma.Undefined.SetWithValueKey(ctx, foreign, nil) })
-	checkUnusable(t, func() { ekuma.Undefined.DeleteWithValueKey(ctx, foreign) })
-	checkUnusable(t, func() { ekuma.Undefined.CallWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { ekuma.Undefined().GetWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { ekuma.Undefined().SetWithValueKey(ctx, foreign, nil) })
+	checkUnusable(t, func() { ekuma.Undefined().DeleteWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { ekuma.Undefined().CallWithValueKey(ctx, foreign) })
 	checkUnusable(t, func() { obj.InvokeWithThis(ctx, foreign) })
 	checkUnusable(t, func() { resolver.Resolve(ctx, foreign) })
 	checkUnusable(t, func() { resolver.Reject(ctx, foreign) })
@@ -4063,8 +4090,8 @@ func TestInvokeWithThis(t *testing.T) {
 		name string
 		this ekuma.Value
 	}{
-		{"undefined", ekuma.Undefined},
-		{"null", ekuma.Null},
+		{"undefined", ekuma.Undefined()},
+		{"null", ekuma.Null()},
 		{"number", vm.ValueOf(42)},
 		{"string", vm.ValueOf("hi")},
 		{"otherRealmObj", vm.NewRealm().ValueOf(map[string]any{"k": 1})},

@@ -97,7 +97,7 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 	write := func(w io.Writer) ekuma.Func {
 		return func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			_, err := io.WriteString(w, args[0].String())
-			return ekuma.Undefined, err
+			return ekuma.Undefined(), err
 		}
 	}
 	var recordPrint ekuma.Value
@@ -111,11 +111,11 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 		if s.withdrawInterrupt == nil {
 			s.withdrawInterrupt = host.RequestInterrupt(r, errV8Termination)
 		}
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	terminateNow := r.FuncOf("terminateNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		host.InterruptNow(r, errV8Termination)
-		return ekuma.Undefined, nil
+		return ekuma.Undefined(), nil
 	})
 	checkReceiver := r.FuncOf("canAccessReceiver", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return host.CanAccessReceiver(r, args[0]), nil
@@ -218,7 +218,7 @@ func (s *v8Shell) timer(_ context.Context, this ekuma.Value, args []ekuma.Value)
 			delete(s.timers, label)
 		}
 	}
-	return ekuma.Undefined, err
+	return ekuma.Undefined(), err
 }
 
 // CheckShellOutput checks output streams and partial writes when coercion throws.

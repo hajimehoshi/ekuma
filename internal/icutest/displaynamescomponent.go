@@ -53,7 +53,7 @@ func runDisplayNameComponents(t *testing.T, root string) {
 	run(icuData+"locales/bn.txt", (*displayNameSuite).fieldResources)
 }
 
-// want is a string or ekuma.Undefined for a missing name with fallback "none".
+// want is a string or ekuma.Undefined() for a missing name with fallback "none".
 func (s *displayNameSuite) name(line int, locale, typ, code, style, fallback string, want any) {
 	s.t.Helper()
 	s.executed++
@@ -120,7 +120,7 @@ func (s *displayNameSuite) localeComponents() {
 		sub := src.from("::VerifySubstitute(").from("test_assert_equal(" + variable + ", temp)")
 		s.name(sub.line, "de-DE", typ, code, "long", "code", canonical)
 		noSub := src.from("::VerifyNoSubstitute(").from(variable + ", temp)").from("test_assert(true == temp.isBogus())")
-		s.name(noSub.line, "de-DE", typ, code, "long", "none", ekuma.Undefined)
+		s.name(noSub.line, "de-DE", typ, code, "long", "none", ekuma.Undefined())
 	}
 }
 

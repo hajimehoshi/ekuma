@@ -1063,7 +1063,7 @@ func TestUninitializedReceiversAndCrossVMPoisoning(t *testing.T) {
 				},
 				{
 					name: "NewDefaultExportSyntheticModule",
-					fn:   func() { _ = r.NewDefaultExportSyntheticModule("m", ekuma.Undefined) },
+					fn:   func() { _ = r.NewDefaultExportSyntheticModule("m", ekuma.Undefined()) },
 				},
 			} {
 				p := recoverHostPanic(tc.fn)
@@ -1303,14 +1303,14 @@ func TestThreeVMRunningForeignPoisoning(t *testing.T) {
 			name:       "UndefinedCallDirectArgs",
 			checkPanic: assertForeignPanic,
 			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
-				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, v3)
+				_, _ = ekuma.Undefined().Call(ctx, "m", v1, v2, v3)
 			},
 		},
 		{
 			name:       "UndefinedCallDirectAndNestedArg",
 			checkPanic: assertForeignPanic,
 			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
-				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, []any{v3})
+				_, _ = ekuma.Undefined().Call(ctx, "m", v1, v2, []any{v3})
 			},
 		},
 		{
@@ -1318,7 +1318,7 @@ func TestThreeVMRunningForeignPoisoning(t *testing.T) {
 			unusableVM2: true,
 			checkPanic:  assertUnusablePanic,
 			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, v1 ekuma.Value, _ *ekuma.PromiseResolver, v2, v3 ekuma.Value) {
-				_, _ = ekuma.Undefined.Call(ctx, "m", v1, v2, []any{v3})
+				_, _ = ekuma.Undefined().Call(ctx, "m", v1, v2, []any{v3})
 			},
 		},
 		{

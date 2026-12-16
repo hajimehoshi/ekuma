@@ -673,7 +673,7 @@ func TestContainerDepthAndMemoization(t *testing.T) {
 		v := vm.Global()
 		poisonVM(t, &vm)
 		checkUnusable(t, func() {
-			_ = ekuma.Undefined.Set(t.Context(), "k", nestSlice(3000, v))
+			_ = ekuma.Undefined().Set(t.Context(), "k", nestSlice(3000, v))
 		})
 	})
 
@@ -759,7 +759,7 @@ func TestContainerDepthAndMemoization(t *testing.T) {
 			v := vm.Global()
 			poisonVM(t, &vm)
 			checkUnusable(t, func() {
-				_ = ekuma.Undefined.Set(t.Context(), "k", nestSlice(3001, v))
+				_ = ekuma.Undefined().Set(t.Context(), "k", nestSlice(3001, v))
 			})
 		})
 
@@ -858,7 +858,7 @@ func TestContainerDepthAndMemoization(t *testing.T) {
 			_ = vm1.ValueOf([]any{v2, nestSlice(2997, a), b})
 		})
 		checkUnusable(t, func() {
-			_ = ekuma.Undefined.Set(t.Context(), "k", []any{nestSlice(2997, a), b})
+			_ = ekuma.Undefined().Set(t.Context(), "k", []any{nestSlice(2997, a), b})
 		})
 	})
 

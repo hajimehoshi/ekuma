@@ -959,7 +959,7 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 			}
 			firstOwner.acceptDirect(op, nil)
 		}
-		return Undefined, &ValueError{
+		return Value{}, &ValueError{
 			Method: method,
 			Type:   v.Type(),
 		}
@@ -967,7 +967,7 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 	host.e.ResumeInterruption()
 	if v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
 		host.acceptDirect(op, nil)
-		return Undefined, &ValueError{
+		return Value{}, &ValueError{
 			Method: method,
 			Type:   v.Type(),
 		}

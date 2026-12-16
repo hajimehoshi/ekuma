@@ -342,7 +342,7 @@ func TestUnusableVMInspection(t *testing.T) {
 	checkUnusable(t, func() { m.Link(ctx) })
 	checkUnusable(t, func() { res.Reject(ctx, nil) })
 	checkUnusable(t, func() { obj.Invoke(canceled) })
-	checkUnusable(t, func() { obj.InstanceOf(ctx, ekuma.Undefined) })
+	checkUnusable(t, func() { obj.InstanceOf(ctx, ekuma.Undefined()) })
 	checkUnusable(t, func() { str.Get(ctx, "length") })
 
 	if m.Name() != "m" || obj.Type() != ekuma.TypeObject || !obj.Equal(obj) || !obj.Truthy() || obj.IsUndefined() || obj.IsNull() {

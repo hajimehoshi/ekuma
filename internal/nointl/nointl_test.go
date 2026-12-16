@@ -18,7 +18,7 @@ import (
 func runScript(vm *ekuma.VM, src string) (ekuma.Value, error) {
 	s, err := vm.ParseScript(context.Background(), "test.js", src)
 	if err != nil {
-		return ekuma.Undefined, err
+		return ekuma.Undefined(), err
 	}
 	return s.Evaluate(context.Background())
 }

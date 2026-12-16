@@ -783,7 +783,7 @@ func TestIntlLargeInputPolling(t *testing.T) {
 func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
 	var vm ekuma.VM
 	detached := vm.NewRealm()
-	ekuma.InstallGlobalProxy(detached, ekuma.Undefined, nil, false)
+	ekuma.InstallGlobalProxy(detached, ekuma.Undefined(), nil, false)
 	live := vm.NewRealm()
 
 	var detachedCalls, liveCalls, crossLiveCalls atomic.Int32
@@ -1559,12 +1559,12 @@ func TestHostData(t *testing.T) {
 		}{
 			{
 				name: "undefined",
-				val:  ekuma.Undefined,
+				val:  ekuma.Undefined(),
 				typ:  ekuma.TypeUndefined,
 			},
 			{
 				name: "null",
-				val:  ekuma.Null,
+				val:  ekuma.Null(),
 				typ:  ekuma.TypeNull,
 			},
 			{
@@ -2200,7 +2200,7 @@ func TestHostNameLengthLimit(t *testing.T) {
 		t.Error("FuncOf accepted an oversized name")
 	}
 	if recoverHostPanic(func() {
-		vm.NewSyntheticModule("m", map[string]ekuma.Value{name: ekuma.Null})
+		vm.NewSyntheticModule("m", map[string]ekuma.Value{name: ekuma.Null()})
 	}) == nil {
 		t.Error("NewSyntheticModule accepted an oversized export")
 	}
@@ -2262,7 +2262,7 @@ func TestHostPropertyPolling(t *testing.T) {
 		var vm ekuma.VM
 		exports := make(map[string]ekuma.Value, n)
 		for i := range n {
-			exports[strconv.Itoa(i)] = ekuma.Null
+			exports[strconv.Itoa(i)] = ekuma.Null()
 		}
 		m := vm.NewSyntheticModule("exports", exports)
 		if err := m.Link(t.Context()); err != nil {

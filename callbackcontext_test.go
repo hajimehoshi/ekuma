@@ -1203,7 +1203,7 @@ func TestOuterContextCancelAcrossReentrantDistinctContext(t *testing.T) {
 		var gotValueErr error
 		host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 			outerCancel(outerCause)
-			_, gotValueErr = ekuma.Undefined.Get(context.Background(), "x")
+			_, gotValueErr = ekuma.Undefined().Get(context.Background(), "x")
 			return nil, nil
 		})
 		if err := vm.Global().Set(t.Context(), "host", host); err != nil {

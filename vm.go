@@ -633,7 +633,7 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (res Value, err error) {
 	vm.resume()
 	if ctx.Err() != nil {
-		return Undefined, vm.cancel(context.Cause(ctx))
+		return Value{}, vm.cancel(context.Cause(ctx))
 	}
 	vm.e.EnterPoll()
 	vm.ctxs = append(vm.ctxs, ctx)
@@ -655,7 +655,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.interrupts.release(vm.e, req)
 		}
 		if r := recover(); r != nil {
-			res, err = Undefined, vm.operationError(cx, vm.e.RecoverInterrupt(r))
+			res, err = Value{}, vm.operationError(cx, vm.e.RecoverInterrupt(r))
 			return
 		}
 		if finished && vm.e.Running() {
