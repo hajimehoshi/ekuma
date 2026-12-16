@@ -146,11 +146,12 @@ func TestWeakTableShrinkKeepsValueCleanup(t *testing.T) {
 // without a GC cycle does not repeatedly sweep the table on every byte budget threshold.
 func TestStringTableSkipsSameEpochByteSweep(t *testing.T) {
 	r := storage.NewTestArrayRealm()
-	// Align the string table epoch with the current GC epoch before disabling GC.
-	storage.SyncStringTableEpochForTest(r)
 
 	oldGC := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+	// Align the string table epoch with the current GC epoch after disabling GC.
+	storage.SyncStringTableEpochForTest(r)
 
 	probe := wtf8.String("probe_short_interned_key")
 	probeObj := r.Intern(probe)
@@ -182,11 +183,12 @@ func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 		vals[i] = i
 		tbl.Put(i, &vals[i], 1024, false)
 	}
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
 	// Sweep once so inserts is 0 and sweepAt is 1.5*base (6144).
 	tbl.Sweep()
 	// Insert a strong probe entry and 512 more entries in the same GC epoch (no GC).
-	oldGC := debug.SetGCPercent(-1)
-	defer debug.SetGCPercent(oldGC)
 
 	probeKey := base
 	vals[probeKey] = probeKey

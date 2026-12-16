@@ -57,31 +57,46 @@ func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
 	return c
 }
 
+// gcEpochState pairs a GC epoch number with a weak sentinel collected on the next GC cycle.
+type gcEpochState struct {
+	n    uint32
+	mark weak.Pointer[gcMark]
+}
+
 // gcEpoch counts the garbage collection cycles that have ended.
 var (
-	gcEpoch     atomic.Uint32
-	gcEpochInit sync.Once
+	gcEpoch   atomic.Pointer[gcEpochState]
+	gcEpochMu sync.Mutex
 )
 
-// gcMark is an unreachable sentinel whose cleanup advances gcEpoch on each GC cycle.
+// gcMark is referred to only weakly, so that the next cycle of garbage collection collects it.
 // Its pointer keeps it out of the tiny allocations that share their memory with other objects.
 type gcMark struct {
 	_ *byte
 }
 
-func advanceGCEpoch(_ struct{}) {
-	gcEpoch.Add(1)
-	runtime.AddCleanup(&gcMark{}, advanceGCEpoch, struct{}{})
-}
-
 // currentGCEpoch returns a count that has grown by one if a cycle of garbage collection ended
 // since it last grew.
 func currentGCEpoch() uint32 {
-	gcEpochInit.Do(func() {
-		gcEpoch.Store(1)
-		runtime.AddCleanup(&gcMark{}, advanceGCEpoch, struct{}{})
-	})
-	return gcEpoch.Load()
+	if st := gcEpoch.Load(); st != nil && st.mark.Value() != nil {
+		return st.n
+	}
+	gcEpochMu.Lock()
+	defer gcEpochMu.Unlock()
+	st := gcEpoch.Load()
+	if st != nil && st.mark.Value() != nil {
+		return st.n
+	}
+	next := uint32(1)
+	if st != nil {
+		next = st.n + 1
+	}
+	st = &gcEpochState{
+		n:    next,
+		mark: weak.Make(&gcMark{}),
+	}
+	gcEpoch.Store(st)
+	return next
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
