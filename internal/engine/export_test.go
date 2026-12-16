@@ -785,6 +785,17 @@ func ModuleCycleRoot(m *Module) *Module {
 	return m.cycleRoot()
 }
 
+// AddReaction attaches a native fulfillment/rejection callback to promise p.
+func (cx *ExecutionContext) AddReaction(p *storage.Object, fn func(*ExecutionContext, storage.Value, bool)) {
+	cx.addNativeReaction(p, fn)
+}
+
+// NewPromise creates a new intrinsic promise and its capability for tests.
+func (cx *ExecutionContext) NewPromise() (storage.Value, *PromiseCapability) {
+	c := cx.newIntrinsicCapability()
+	return storage.RawObjectValue(c.promise), c
+}
+
 // AsyncWaitersStats returns internal sizing metrics of cx's asyncWaiters.
 func AsyncWaitersStats(cx *ExecutionContext) (allLen, allPeak, timedLen, timedCap int, hasAllMap bool) {
 	return len(cx.asyncWaiters.all), cx.asyncWaiters.allPeak, len(cx.asyncWaiters.timed), cap(cx.asyncWaiters.timed), cx.asyncWaiters.all != nil

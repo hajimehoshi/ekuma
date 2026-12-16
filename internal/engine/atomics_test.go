@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -261,5 +262,80 @@ func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
 			t.Fatalf("asyncWaiters not drained after orphan/notify race: allLen = %d, want 0", allLen)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestForwardNotificationSameAgentFIFO(t *testing.T) {
+	cx := newTestContext(t)
+	notifier := newTestContext(t)
+
+	blk := storage.NewSharedDataBlock(8, -1)
+	b := cx.NewSharedArrayBufferObject(nil, blk)
+	ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 2).ExtState().(*storage.TypedArray)
+	nb := notifier.NewSharedArrayBufferObject(nil, blk).ExtState().(*storage.ArrayBuffer)
+
+	var order []string
+	record := func(label string, p storage.Value) {
+		cx.AddReaction(p.Object(), func(_ *engine.ExecutionContext, _ storage.Value, _ bool) {
+			order = append(order, label)
+		})
+	}
+
+	// Register w0 at index 1 (byteOffset 4) so cross-agent notify queues it in cx's mailbox.
+	p0, ok := cx.Wait(ta, 1, 0, math.Inf(1), true)
+	if !ok {
+		t.Fatal("w0 waitAsync did not register")
+	}
+	record("w0", p0)
+
+	// Register w1 at index 0 with a finite timeout whose clock callback:
+	// 1. adds same-agent waiter w2 at index 0,
+	// 2. cross-agent notifies w0 (index 1) and w1 (index 0) into cx's mailbox,
+	// 3. panics so w1's defer forwards its notification to same-agent waiter w2.
+	var p2 storage.Value
+	sentinel := "clock-panic"
+	cx.SetClock(func() time.Time {
+		var ok2 bool
+		p2, ok2 = cx.Wait(ta, 0, 0, math.Inf(1), true)
+		if !ok2 {
+			t.Error("w2 waitAsync did not register")
+		}
+		record("w2", p2)
+		if got := notifier.NotifyWaiters(nb, 4, 1); got != 1 {
+			t.Errorf("NotifyWaiters(index 1) = %d, want 1", got)
+		}
+		if got := notifier.NotifyWaiters(nb, 0, 1); got != 1 {
+			t.Errorf("NotifyWaiters(index 0) = %d, want 1", got)
+		}
+		panic(sentinel)
+	})
+
+	func() {
+		defer func() {
+			r := recover()
+			if r != sentinel {
+				t.Fatalf("recover = %v, want %q", r, sentinel)
+			}
+		}()
+		cx.Wait(ta, 0, 0, 1000, true)
+	}()
+
+	// Enqueue a two-hop promise chain on cx after forwardNotification completed, matching the
+	// two-hop resolution of a waiter (jobResolve -> reaction). With direct same-agent resolution,
+	// w0 and w2 are already in cx's job queue ahead of this chain.
+	pAfter1, resolveAfter1 := cx.NewPromise()
+	pAfter2, resolveAfter2 := cx.NewPromise()
+	cx.AddReaction(pAfter1.Object(), func(_ *engine.ExecutionContext, _ storage.Value, _ bool) {
+		cx.ResolveCapability(resolveAfter2, storage.Undefined)
+	})
+	record("after", pAfter2)
+	cx.ResolveCapability(resolveAfter1, storage.Undefined)
+
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"w0", "w2", "after"}
+	if !slices.Equal(order, want) {
+		t.Errorf("resolution order = %v, want %v", order, want)
 	}
 }

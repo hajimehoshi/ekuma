@@ -351,7 +351,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 				}
 				// A post still in flight forwards its own notification if abort wins.
 				if !unlist(w) && (!async || cx.mailbox.abort(w)) {
-					forwardNotification(nil, blk, w)
+					forwardNotificationFromAgent(cx.agent, blk, w)
 				}
 			}()
 			now = cx.Now()
@@ -440,7 +440,7 @@ func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, dea
 	// An interruption or panic leaves the list, forwarding any notification that already popped w.
 	defer func() {
 		if !consumed && !unlist(w) {
-			forwardNotification(nil, blk, w)
+			forwardNotificationFromAgent(cx.agent, blk, w)
 		}
 	}()
 	var timer *time.Timer
@@ -499,7 +499,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteInde
 	// notifyWaitersLocked releases blk before returning or unwinding, so forwarding here cannot deadlock.
 	defer func() {
 		for _, rem := range sameAgent[next:] {
-			forwardNotification(nil, blk, rem)
+			forwardNotificationFromAgent(cx.agent, blk, rem)
 		}
 	}()
 	delivered := cx.notifyWaitersLocked(blk, byteIndex, count, &sameAgent)
@@ -574,28 +574,56 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *storage.SharedDataBloc
 // forwardNotification delivers a single notification to the next live waiter at w's byte index
 // under blk's lock so mailbox delivery stays ordered with NotifyWaiters.
 func forwardNotification(poller poll.Poller, blk *storage.SharedDataBlock, w *waiter) bool {
+	_, ok := forwardNotificationLocked(nil, poller, blk, w.Data.byteIndex)
+	return ok
+}
+
+// forwardNotificationFromAgent delivers a single notification to the next live waiter at w's byte
+// index, resolving same-agent async waiters directly in FIFO order when ag is usable and not
+// interrupted.
+func forwardNotificationFromAgent(ag *agent, blk *storage.SharedDataBlock, w *waiter) bool {
+	same, ok := forwardNotificationLocked(ag, nil, blk, w.Data.byteIndex)
+	if same != nil {
+		var resolved bool
+		defer func() {
+			if !resolved {
+				if !same.Data.agent.post(same, blk) {
+					forwardNotification(nil, blk, same)
+				}
+			}
+		}()
+		ag.receiveNotifications()
+		ag.resolveWaiter(same, "ok")
+		resolved = true
+	}
+	return ok
+}
+
+func forwardNotificationLocked(ag *agent, poller poll.Poller, blk *storage.SharedDataBlock, byteIndex int) (*waiter, bool) {
 	blk.Lock()
 	defer blk.Unlock()
 	lists := waiterListsOf(blk)
 	if lists == nil {
-		return false
+		return nil, false
 	}
-	byteIndex := w.Data.byteIndex
 	var pacer poll.Pacer
 	for {
 		pacer.Step(poller)
 		ws := lists.RemoveFirst(byteIndex, 1)
 		if len(ws) == 0 {
-			return false
+			return nil, false
 		}
-		w = ws[0]
-		w.Data.claimed.Store(true)
-		if w.Data.done != nil {
-			close(w.Data.done)
-			return true
+		next := ws[0]
+		next.Data.claimed.Store(true)
+		if next.Data.done != nil {
+			close(next.Data.done)
+			return nil, true
 		}
-		if w.Data.agent.post(w, blk) {
-			return true
+		if ag != nil && !ag.Unusable() && ag.PendingInterruptCause() == nil && next.Data.agent == ag {
+			return next, true
+		}
+		if next.Data.agent.post(next, blk) {
+			return nil, true
 		}
 	}
 }
