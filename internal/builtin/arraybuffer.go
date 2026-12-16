@@ -198,7 +198,7 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 	}
 	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
 	if newLen == 0 {
-		return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, nil))
+		return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, []byte{}))
 	}
 	if b.IsImmutable() {
 		if backingCap := b.BackingCap(); backingCap <= 64 || newLen >= backingCap/2 {

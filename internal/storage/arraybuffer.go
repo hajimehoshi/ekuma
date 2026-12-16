@@ -357,6 +357,9 @@ func (r *RealmPart) NewSharedArrayBufferObject(proto *Object, blk *SharedDataBlo
 // which it keeps. maxByteLength is -1 for a buffer whose length is fixed and must not be
 // smaller than len(b) otherwise.
 func (r *RealmPart) NewArrayBufferFromBytes(proto *Object, b []byte, maxByteLength int) *Object {
+	if b == nil {
+		b = []byte{}
+	}
 	w := &arrayBufferObject{
 		state: ArrayBuffer{
 			data:       b,

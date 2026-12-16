@@ -1142,3 +1142,44 @@ func TestFuncErrorClosureNoCollision(t *testing.T) {
 		})
 	}
 }
+
+func TestArrayBufferNonNilBytes(t *testing.T) {
+	var vm ekuma.VM
+	for _, tc := range []struct {
+		name string
+		buf  ekuma.Value
+	}{
+		{
+			name: "VMNewArrayBufferNil",
+			buf:  vm.NewArrayBuffer(nil),
+		},
+		{
+			name: "RealmNewArrayBufferNil",
+			buf:  vm.NewRealm().NewArrayBuffer(nil),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := ekuma.ArrayBufferBytes(tc.buf)
+			if b == nil {
+				t.Error("ArrayBufferBytes = nil, want non-nil empty slice")
+			}
+			if len(b) != 0 {
+				t.Errorf("len(ArrayBufferBytes) = %d, want 0", len(b))
+			}
+		})
+	}
+
+	t.Run("SliceToImmutableEmpty", func(t *testing.T) {
+		v, err := runScript(t.Context(), &vm, "ab.js", `new ArrayBuffer(4).sliceToImmutable(2, 2)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := ekuma.ArrayBufferBytes(v)
+		if b == nil {
+			t.Error("sliceToImmutable(2, 2) ArrayBufferBytes = nil, want non-nil empty slice")
+		}
+		if len(b) != 0 {
+			t.Errorf("len(ArrayBufferBytes) = %d, want 0", len(b))
+		}
+	})
+}

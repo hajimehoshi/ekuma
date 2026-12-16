@@ -98,3 +98,34 @@ func TestStoreTypedArrayNumbersDeclinesTypedArray(t *testing.T) {
 		}
 	})
 }
+
+func TestArrayBufferFromNilBytes(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	for _, tc := range []struct {
+		name string
+		obj  *storage.Object
+	}{
+		{
+			name: "Plain",
+			obj:  r.NewArrayBufferFromBytes(nil, nil, -1),
+		},
+		{
+			name: "Immutable",
+			obj:  r.NewImmutableArrayBufferFromBytes(nil, nil),
+		},
+		{
+			name: "Host",
+			obj:  r.NewHostArrayBufferObject(nil, nil),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ab := storage.ArrayBufferData(storage.ObjectValue(tc.obj))
+			if ab.Bytes() == nil {
+				t.Error("Bytes() = nil, want non-nil empty slice")
+			}
+			if ab.ByteLength() != 0 {
+				t.Errorf("ByteLength() = %d, want 0", ab.ByteLength())
+			}
+		})
+	}
+}
