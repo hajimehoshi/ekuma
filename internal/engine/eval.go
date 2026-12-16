@@ -6,6 +6,7 @@ package engine
 import (
 	"slices"
 	"strings"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
@@ -17,11 +18,27 @@ import (
 // maxEvalCache is the number of compiled eval codes that evalCache keeps.
 const maxEvalCache = 256
 
-// maxEvalCacheBytes is the maximum total source byte length retained by evalCache.
-const maxEvalCacheBytes = 256 << 10
+// maxEvalCacheBytes is the maximum total compiled byte size retained by an evalCache.
+const maxEvalCacheBytes = 512 << 10
 
 // maxEvalCacheSource is the maximum source byte length cached in evalCache.
 const maxEvalCacheSource = 128 << 10
+
+// maxAgentCompiledCacheBytes is the agent-wide byte budget across all eval and Function caches.
+const maxAgentCompiledCacheBytes = 8 << 20
+
+// compiledFuncBytes estimates the retained memory of fp and its nested protos.
+func compiledFuncBytes(fp *storage.FuncProto) int {
+	total := 0
+	work := []*storage.FuncProto{fp}
+	for len(work) > 0 {
+		p := work[len(work)-1]
+		work = work[:len(work)-1]
+		total += 256 + len(p.Source) + len(p.Code())*16 + len(p.Consts())*16 + len(p.Keys())*8
+		work = append(work, p.Protos()...)
+	}
+	return total
+}
 
 func funcProtoHasTemplates(fp *storage.FuncProto) bool {
 	if len(fp.Templates()) > 0 {
@@ -33,8 +50,8 @@ func funcProtoHasTemplates(fp *storage.FuncProto) bool {
 // maxFuncCache is the number of compiled dynamic functions that funcCache keeps.
 const maxFuncCache = 256
 
-// maxFuncCacheBytes is the maximum total source byte length retained by funcCache.
-const maxFuncCacheBytes = 256 << 10
+// maxFuncCacheBytes is the maximum total compiled byte size retained by a funcCache.
+const maxFuncCacheBytes = 512 << 10
 
 // maxFuncCacheSource is the maximum combined byte length of params and body cached in funcCache.
 const maxFuncCacheSource = 128 << 10
@@ -61,16 +78,17 @@ func (c *sizedCache[K, V]) len() int {
 	return len(c.entries)
 }
 
-func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) {
+func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) int {
 	if size > maxBytes {
-		return
+		return 0
 	}
 	if c.entries == nil {
 		c.entries = map[K]V{}
 	}
 	if _, ok := c.entries[k]; ok {
-		return
+		return 0
 	}
+	before := c.bytes
 	for c.head < len(c.order) && (len(c.entries) >= maxEntries || c.bytes+size > maxBytes) {
 		old := c.order[c.head]
 		c.order[c.head] = sizedCacheEntry[K]{}
@@ -90,6 +108,16 @@ func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) {
 		size: size,
 	})
 	c.bytes += size
+	return c.bytes - before
+}
+
+func (c *sizedCache[K, V]) clearAll() int {
+	freed := c.bytes
+	c.entries = nil
+	c.order = nil
+	c.head = 0
+	c.bytes = 0
+	return freed
 }
 
 func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) {
@@ -117,6 +145,83 @@ func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) {
 	}
 }
 
+// compiledCacheBudget bounds the total compiled bytes cached across an agent's eval and Function
+// caches without pinning unreachable Modules or FuncProtos.
+type compiledCacheBudget struct {
+	bytes  int
+	evals  []weak.Pointer[evalCache]
+	funcs  []weak.Pointer[funcCache]
+	direct []weak.Pointer[directEvalCache]
+}
+
+func (b *compiledCacheBudget) reserve(size int) bool {
+	if size > maxAgentCompiledCacheBytes {
+		return false
+	}
+	if b.bytes+size <= maxAgentCompiledCacheBytes {
+		return true
+	}
+	// Sweep collected caches and recompute live bytes before evicting.
+	total := 0
+	w := 0
+	for _, wp := range b.evals {
+		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
+			b.evals[w] = wp
+			w++
+			total += c.cache.bytes
+		}
+	}
+	clear(b.evals[w:])
+	b.evals = b.evals[:w]
+	w = 0
+	for _, wp := range b.funcs {
+		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
+			b.funcs[w] = wp
+			w++
+			total += c.cache.bytes
+		}
+	}
+	clear(b.funcs[w:])
+	b.funcs = b.funcs[:w]
+	w = 0
+	for _, wp := range b.direct {
+		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
+			b.direct[w] = wp
+			w++
+			total += c.cache.bytes
+		}
+	}
+	clear(b.direct[w:])
+	b.direct = b.direct[:w]
+	b.bytes = total
+	if b.bytes+size <= maxAgentCompiledCacheBytes {
+		return true
+	}
+	// Evict oldest caches until the new entry fits.
+	for len(b.direct) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		if c := b.direct[0].Value(); c != nil {
+			b.bytes -= c.cache.clearAll()
+		}
+		b.direct[0] = weak.Pointer[directEvalCache]{}
+		b.direct = b.direct[1:]
+	}
+	for len(b.evals) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		if c := b.evals[0].Value(); c != nil {
+			b.bytes -= c.cache.clearAll()
+		}
+		b.evals[0] = weak.Pointer[evalCache]{}
+		b.evals = b.evals[1:]
+	}
+	for len(b.funcs) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		if c := b.funcs[0].Value(); c != nil {
+			b.bytes -= c.cache.clearAll()
+		}
+		b.funcs[0] = weak.Pointer[funcCache]{}
+		b.funcs = b.funcs[1:]
+	}
+	return b.bytes+size <= maxAgentCompiledCacheBytes
+}
+
 type funcKey struct {
 	kind   functionKind
 	params wtf8.String
@@ -133,8 +238,17 @@ func (c *funcCache) get(k funcKey) *storage.FuncProto {
 	return p
 }
 
-func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
-	c.cache.add(k, p, len(k.params)+len(k.body), maxFuncCache, maxFuncCacheBytes)
+func (c *funcCache) add(b *compiledCacheBudget, k funcKey, p *storage.FuncProto) {
+	size := len(k.params) + len(k.body) + compiledFuncBytes(p)
+	if !b.reserve(size) {
+		return
+	}
+	wasEmpty := c.cache.bytes == 0
+	delta := c.cache.add(k, p, size, maxFuncCache, maxFuncCacheBytes)
+	b.bytes += delta
+	if wasEmpty && c.cache.bytes > 0 {
+		b.funcs = append(b.funcs, weak.Make(c))
+	}
 }
 
 func (c *funcCache) deleteScript(script *scriptOrModule) {
@@ -160,8 +274,17 @@ func (c *evalCache) get(k evalKey) *storage.FuncProto {
 	return p
 }
 
-func (c *evalCache) add(k evalKey, p *storage.FuncProto) {
-	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
+func (c *evalCache) add(b *compiledCacheBudget, k evalKey, p *storage.FuncProto) {
+	size := len(k.src) + compiledFuncBytes(p)
+	if !b.reserve(size) {
+		return
+	}
+	wasEmpty := c.cache.bytes == 0
+	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
+	b.bytes += delta
+	if wasEmpty && c.cache.bytes > 0 {
+		b.evals = append(b.evals, weak.Make(c))
+	}
 }
 
 func (c *evalCache) deleteScript(script *scriptOrModule) {
@@ -186,18 +309,34 @@ func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
 	return p
 }
 
-func (c *directEvalCache) add(k directEvalKey, p *storage.FuncProto) {
-	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
+func (c *directEvalCache) add(b *compiledCacheBudget, k directEvalKey, p *storage.FuncProto) {
+	size := len(k.src) + compiledFuncBytes(p)
+	if !b.reserve(size) {
+		return
+	}
+	wasEmpty := c.cache.bytes == 0
+	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
+	b.bytes += delta
+	if wasEmpty && c.cache.bytes > 0 {
+		b.direct = append(b.direct, weak.Make(c))
+	}
 }
 
 // evalCacheFor returns the indirect-eval cache for script, or nil when caching would
-// retain a foreign realm or dynamically loaded modules of a script.
-func (cx *ExecutionContext) evalCacheFor(script *scriptOrModule) *evalCache {
+// retain a foreign realm or dynamically loaded modules of a script. When create is false,
+// a module without an allocated cache returns nil.
+func (cx *ExecutionContext) evalCacheFor(script *scriptOrModule, create bool) *evalCache {
 	if script.realm != cx.realm {
 		return nil
 	}
 	if script.module != nil {
-		return &script.module.evals
+		if script.module.caches == nil {
+			if !create {
+				return nil
+			}
+			script.module.caches = &moduleCaches{}
+		}
+		return &script.module.caches.evals
 	}
 	if script != cx.realm.referrer && len(script.loaded) > 0 {
 		return nil
@@ -206,13 +345,20 @@ func (cx *ExecutionContext) evalCacheFor(script *scriptOrModule) *evalCache {
 }
 
 // funcCacheFor returns the dynamic-function cache for script, or nil when caching would
-// retain a foreign realm or dynamically loaded modules of a script.
-func (cx *ExecutionContext) funcCacheFor(script *scriptOrModule) *funcCache {
+// retain a foreign realm or dynamically loaded modules of a script. When create is false,
+// a module without an allocated cache returns nil.
+func (cx *ExecutionContext) funcCacheFor(script *scriptOrModule, create bool) *funcCache {
 	if script.realm != cx.realm {
 		return nil
 	}
 	if script.module != nil {
-		return &script.module.funcs
+		if script.module.caches == nil {
+			if !create {
+				return nil
+			}
+			script.module.caches = &moduleCaches{}
+		}
+		return &script.module.caches.funcs
 	}
 	if script != cx.realm.referrer && len(script.loaded) > 0 {
 		return nil
@@ -347,21 +493,22 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 				dc = &directEvalCache{}
 				fp.SetDirectEvals(dc)
 			}
-			dc.add(k, p)
+			dc.add(&cx.compiledCaches, k, p)
 		}
 		return p
 	}
 	script := cx.activeScriptOrModule()
-	cache := cx.evalCacheFor(script)
-	cacheable := cache != nil && len(src) <= maxEvalCacheSource
+	cacheable := len(src) <= maxEvalCacheSource && (script.realm == cx.realm && (script.module != nil || script == cx.realm.referrer || len(script.loaded) == 0))
 	var k evalKey
 	if cacheable {
 		k = evalKey{
 			src:    src,
 			script: script,
 		}
-		if p := cache.get(k); p != nil {
-			return p
+		if cache := cx.evalCacheFor(script, false); cache != nil {
+			if p := cache.get(k); p != nil {
+				return p
+			}
 		}
 	}
 	// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
@@ -374,7 +521,9 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !hasTemplates(bc) {
-		cache.add(k, p)
+		if cache := cx.evalCacheFor(script, true); cache != nil {
+			cache.add(&cx.compiledCaches, k, p)
+		}
 	}
 	return p
 }
@@ -518,8 +667,8 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 	}
 	var fp *storage.FuncProto
 	script := cx.activeScriptOrModule()
-	cache := cx.funcCacheFor(script)
-	cacheable := cache != nil && len(params) <= maxFuncCacheSource && len(body) <= maxFuncCacheSource-len(params)
+	cacheable := len(params) <= maxFuncCacheSource && len(body) <= maxFuncCacheSource-len(params) &&
+		(script.realm == cx.realm && (script.module != nil || script == cx.realm.referrer || len(script.loaded) == 0))
 	var k funcKey
 	if cacheable {
 		k = funcKey{
@@ -528,7 +677,9 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			body:   body,
 			script: script,
 		}
-		fp = cache.get(k)
+		if cache := cx.funcCacheFor(script, false); cache != nil {
+			fp = cache.get(k)
+		}
 	}
 	if fp != nil {
 		if cx.Interrupted() {
@@ -547,7 +698,9 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			cx.throwCompileError("<anonymous>", err)
 		}
 		if cacheable && !funcProtoHasTemplates(fp) {
-			cache.add(k, fp)
+			if cache := cx.funcCacheFor(script, true); cache != nil {
+				cache.add(&cx.compiledCaches, k, fp)
+			}
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)

@@ -208,7 +208,7 @@ const denseArrayIndices = 1024
 
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
-	if int64(i) >= maxDenseValueSliceLen {
+	if int64(i) >= maxDenseValueSliceLen.Load() {
 		return false
 	}
 	n := int64(len(elems))
@@ -550,7 +550,7 @@ func (r *RealmPart) densify(o *Object) {
 		count++
 		end = max(end, int64(i)+1)
 	}
-	if end > maxDenseValueSliceLen || (int64(len(o.elems))+count)*denseFactor < end {
+	if end > maxDenseValueSliceLen.Load() || (int64(len(o.elems))+count)*denseFactor < end {
 		return
 	}
 	present := count

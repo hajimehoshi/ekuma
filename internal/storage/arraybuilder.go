@@ -7,6 +7,7 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 )
 
 // ArrayBuilder collects the elements of a new array.
@@ -46,19 +47,23 @@ func (r *RealmPart) NewArrayBuilder(n int) ArrayBuilder {
 const SmallAddressSpace = strconv.IntSize == 32 || runtime.GOARCH == "wasm"
 
 // Use the same physical limit for both packed formats so any int32 array can
-// widen to float64. Allow room for two float64 buffers during growth.
+// widen to float64 and two []Value buffers fit comfortably within a 32-bit address space.
 func denseSliceLimit() int {
 	if SmallAddressSpace {
-		return math.MaxInt32 / 16
+		return 1 << 25
 	}
 	return min(math.MaxInt, MaxArrayIndex+1)
 }
 
-var maxDenseValueSliceLen = int64(denseSliceLimit())
+var maxDenseValueSliceLen atomic.Int64
+
+func init() {
+	maxDenseValueSliceLen.Store(int64(denseSliceLimit()))
+}
 
 // MaxValueSliceLen returns the active maximum length for dense []Value slices.
 func MaxValueSliceLen() int64 {
-	return maxDenseValueSliceLen
+	return maxDenseValueSliceLen.Load()
 }
 
 // MaxCollectionEntries returns the maximum number of live entries in a keyed collection.
@@ -69,7 +74,7 @@ func MaxCollectionEntries() int {
 
 // MakeValues allocates a []Value slice of length n if 0 <= n <= MaxValueSliceLen.
 func MakeValues(n int64) ([]Value, bool) {
-	if n < 0 || n > maxDenseValueSliceLen {
+	if n < 0 || n > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	if n == 0 {
@@ -80,7 +85,7 @@ func MakeValues(n int64) ([]Value, bool) {
 
 // MakeValuesCap allocates a zero-length []Value slice with capacity n if 0 <= n <= MaxValueSliceLen.
 func MakeValuesCap(n int64) ([]Value, bool) {
-	if n < 0 || n > maxDenseValueSliceLen {
+	if n < 0 || n > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	if n == 0 {
@@ -92,9 +97,7 @@ func MakeValuesCap(n int64) ([]Value, bool) {
 // SetMaxValueSliceLen overrides the active maximum length for dense []Value slices and returns the
 // previous value. It is intended for testing 32-bit slice length limits on 64-bit platforms.
 func SetMaxValueSliceLen(n int64) int64 {
-	prev := maxDenseValueSliceLen
-	maxDenseValueSliceLen = n
-	return prev
+	return maxDenseValueSliceLen.Swap(n)
 }
 
 // AppendValue appends v to s without exceeding MaxValueSliceLen.
@@ -108,7 +111,7 @@ func AppendValue(s []Value, v Value) ([]Value, bool) {
 
 //go:noinline
 func appendValueSlow(s []Value, v Value) ([]Value, bool) {
-	limit := maxDenseValueSliceLen
+	limit := maxDenseValueSliceLen.Load()
 	n := len(s)
 	if int64(n) >= limit {
 		return s, false
@@ -197,7 +200,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			b.noPromote = true
 			return true
 		}
-		limit := maxDenseValueSliceLen
+		limit := maxDenseValueSliceLen.Load()
 		if int64(len(b.ints)) >= limit {
 			return false
 		}
@@ -235,7 +238,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			b.nums = append(b.nums, v.n)
 			return true
 		}
-		limit := maxDenseValueSliceLen
+		limit := maxDenseValueSliceLen.Load()
 		if int64(len(b.nums)) >= limit {
 			return false
 		}
@@ -283,7 +286,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			return true
 		}
 	}
-	limit := maxDenseValueSliceLen
+	limit := maxDenseValueSliceLen.Load()
 	n := len(b.vals)
 	if int64(n) >= limit {
 		return false
@@ -426,7 +429,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 		}
 	}
 	n := len(b.vals)
-	limit := maxDenseValueSliceLen
+	limit := maxDenseValueSliceLen.Load()
 	if int64(n)+int64(len(src)) > limit {
 		return false
 	}
@@ -495,7 +498,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 		b.noPromote = true
 	}
 	n := len(b.vals)
-	limit := maxDenseValueSliceLen
+	limit := maxDenseValueSliceLen.Load()
 	if int64(n)+int64(len(src)) > limit {
 		return false
 	}
@@ -542,7 +545,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 			b.kind = itemsNums
 			b.noPromote = true
 		default:
-			limit := maxDenseValueSliceLen
+			limit := maxDenseValueSliceLen.Load()
 			if int64(n)+int64(len(src)) > limit {
 				return false
 			}
@@ -602,7 +605,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 			writeNums(p, b.nums[n:], src)
 			return true
 		}
-		limit := maxDenseValueSliceLen
+		limit := maxDenseValueSliceLen.Load()
 		if int64(n)+int64(len(src)) > limit {
 			return false
 		}
@@ -648,7 +651,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 		}
 	}
 	n := len(b.vals)
-	limit := maxDenseValueSliceLen
+	limit := maxDenseValueSliceLen.Load()
 	if int64(n)+int64(len(src)) > limit {
 		return false
 	}
@@ -675,7 +678,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 	switch b.kind {
 	case itemsInts:
 		ints := b.ints
-		if len(ints) <= packElemsThreshold && int64(len(ints)) <= maxDenseValueSliceLen {
+		if len(ints) <= packElemsThreshold && int64(len(ints)) <= maxDenseValueSliceLen.Load() {
 			if len(ints) <= MaxInlineObjectValues && uint32(len(ints)) == n {
 				a := r.NewArrayWithRoom(len(ints), 0)
 				boxInts(p, a.elems, ints)
@@ -693,7 +696,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		return a
 	case itemsNums:
 		nums := b.nums
-		if len(nums) <= packElemsThreshold && int64(len(nums)) <= maxDenseValueSliceLen {
+		if len(nums) <= packElemsThreshold && int64(len(nums)) <= maxDenseValueSliceLen.Load() {
 			if len(nums) <= MaxInlineObjectValues && uint32(len(nums)) == n {
 				a := r.NewArrayWithRoom(len(nums), 0)
 				boxNums(p, a.elems, nums)
@@ -736,14 +739,14 @@ func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
 	vals := b.vals
 	switch b.kind {
 	case itemsInts:
-		if int64(len(b.ints)) > maxDenseValueSliceLen {
+		if int64(len(b.ints)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
 		room := keptRoom(len(b.ints), max(cap(b.ints), b.room))
 		vals = make([]Value, len(b.ints), valueRoom(len(b.ints), room))
 		boxInts(p, vals, b.ints)
 	case itemsNums:
-		if int64(len(b.nums)) > maxDenseValueSliceLen {
+		if int64(len(b.nums)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
 		room := keptRoom(len(b.nums), max(cap(b.nums), b.room))

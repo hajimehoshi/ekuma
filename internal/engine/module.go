@@ -160,8 +160,12 @@ type Module struct {
 	// source is the [[ModuleSource]], or nil when m has none.
 	source *storage.Object
 
-	// evals and funcs cache compiled indirect eval and dynamic function code whose
+	// caches lazily holds compiled indirect eval and dynamic function caches whose
 	// referrer is this module, so the realm cache does not retain the module.
+	caches *moduleCaches
+}
+
+type moduleCaches struct {
 	evals evalCache
 	funcs funcCache
 }
@@ -244,9 +248,12 @@ func (cx *ExecutionContext) newSourceTextModule(poller poll.Poller, u UnboundMod
 	}
 	m.body = cx.linkFunc(poller, u.body, &m.ref, consume)
 	var pacer poll.Pacer
-	for i := range m.env {
+	for i, b := range u.code.Bindings {
 		pacer.Step(poller)
-		m.env[i] = newCell(tdz)
+		switch b.Kind {
+		case bytecode.ModuleVar, bytecode.ModuleLexical, bytecode.ModuleFunction, bytecode.ModuleDeferredNamespace:
+			m.env[i] = newCell(tdz)
+		}
 	}
 	return m
 }

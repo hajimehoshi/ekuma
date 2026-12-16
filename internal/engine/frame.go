@@ -111,7 +111,7 @@ var primObjects = [...]*storage.Object{
 const maxFrames = 10000
 
 // MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
-const MaxCallArgs = 1 << 24
+const MaxCallArgs = min(1<<24, defaultMaxStackSlots)
 
 var tdzObject = storage.NewMarker(nil)
 

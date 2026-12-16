@@ -5,6 +5,8 @@
 // long-running operations across Ekuma.
 package poll
 
+import "unsafe"
+
 // Poller checks whether a long-running operation should stop.
 // Poll may panic with an interruption signal.
 type Poller interface {
@@ -24,19 +26,34 @@ func (f Func) Poll() {
 // Interval is the number of steps between two polls of a [Pacer].
 const Interval = 1 << 16
 
-// Chunk is the number of elements that a bulk copy or clear processes between two polls.
+// Chunk is the number of elements that a bulk copy or clear processes between two polls
+// for 1-byte element types.
 const Chunk = 1 << 20
 
-// Copy is copy for non-overlapping slices, polling poller every [Chunk] elements.
+// maxChunkBytes caps the bytes processed between polls for wider element types.
+const maxChunkBytes = 4 << 20
+
+// ChunkFor returns the number of elements of type T to process between polls.
+func ChunkFor[T any]() int {
+	var zero T
+	size := int(unsafe.Sizeof(zero))
+	if size <= 1 {
+		return Chunk
+	}
+	return min(Chunk, max(1, maxChunkBytes/size))
+}
+
+// Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
-	if poller == nil || n <= Chunk {
+	chunk := ChunkFor[T]()
+	if poller == nil || n <= chunk {
 		return copy(dst, src)
 	}
-	for len(src) > Chunk && len(dst) > Chunk {
-		copy(dst, src[:Chunk])
-		dst, src = dst[Chunk:], src[Chunk:]
+	for len(src) > chunk && len(dst) > chunk {
+		copy(dst, src[:chunk])
+		dst, src = dst[chunk:], src[chunk:]
 		poller.Poll()
 	}
 	copy(dst, src)
@@ -63,10 +80,11 @@ func chunkEnd(i, chunk, n int) int {
 	return i + min(chunk, n-i)
 }
 
-// Clear is clear, polling poller every [Chunk] elements.
+// Clear is clear, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Clear[T any](poller Poller, s []T) {
-	if poller == nil || len(s) <= Chunk {
+	chunk := ChunkFor[T]()
+	if poller == nil || len(s) <= chunk {
 		clear(s)
 		return
 	}
@@ -74,7 +92,7 @@ func Clear[T any](poller Poller, s []T) {
 		if i > 0 {
 			poller.Poll()
 		}
-		end := chunkEnd(i, Chunk, len(s))
+		end := chunkEnd(i, chunk, len(s))
 		clear(s[i:end])
 		i = end
 	}

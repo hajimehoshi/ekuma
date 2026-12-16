@@ -653,7 +653,7 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 	if s.private || s.flatBased || !s.plainData {
 		return nil, false
 	}
-	if int64(s.count) > maxDenseValueSliceLen {
+	if int64(s.count) > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	n := int(s.count)

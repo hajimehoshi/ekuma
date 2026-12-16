@@ -438,7 +438,7 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 		return nil, false
 	}
 	n := o.ElemCount()
-	if int64(n) > maxDenseValueSliceLen {
+	if int64(n) > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	if o.isPackedInts() {
@@ -474,7 +474,7 @@ func (o *Object) ElementList() ([]Value, bool) {
 	if o.isPacked() {
 		return o.shape.space.CopyDenseElements(o)
 	}
-	if int64(len(o.elems)) > maxDenseValueSliceLen {
+	if int64(len(o.elems)) > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	p := &o.shape.space.Poller
@@ -544,7 +544,7 @@ func (r *RealmPart) AppendElements(o *Object, vals []Value) (uint32, bool) {
 	if len(vals) == 0 {
 		return o.length, true
 	}
-	if n > maxDenseValueSliceLen && !o.elemsFit(n, allNumeric(&r.Poller, vals)) {
+	if n > maxDenseValueSliceLen.Load() && !o.elemsFit(n, allNumeric(&r.Poller, vals)) {
 		return 0, false
 	}
 	o.touchProtoElems()
@@ -587,7 +587,7 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 	if k == 0 {
 		return o.length, true
 	}
-	if total := int64(o.length) + int64(k); total > maxDenseValueSliceLen && !o.elemsFit(total, allNumeric(&r.Poller, vals)) {
+	if total := int64(o.length) + int64(k); total > maxDenseValueSliceLen.Load() && !o.elemsFit(total, allNumeric(&r.Poller, vals)) {
 		return 0, false
 	}
 	o.touchProtoElems()
@@ -940,7 +940,7 @@ func (o *Object) PushElement(v Value) bool {
 
 // CopyDenseElements returns a copy of the elements of the array o when none of them is missing.
 func (p *Poller) CopyDenseElements(o *Object) ([]Value, bool) {
-	if int64(o.length) > maxDenseValueSliceLen {
+	if int64(o.length) > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	if o.isPackedInts() {
@@ -1092,7 +1092,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			return nil, false
 		}
 		suffix := ints[from:end]
-		if len(suffix) <= MaxInlineObjectValues && int64(len(suffix)) <= maxDenseValueSliceLen {
+		if len(suffix) <= MaxInlineObjectValues && int64(len(suffix)) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(len(suffix), 0)
 			boxInts(&r.Poller, a.elems, suffix)
 			return a, true
@@ -1108,7 +1108,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			return nil, false
 		}
 		suffix := nums[from:end]
-		if len(suffix) <= MaxInlineObjectValues && int64(len(suffix)) <= maxDenseValueSliceLen {
+		if len(suffix) <= MaxInlineObjectValues && int64(len(suffix)) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(len(suffix), 0)
 			boxNums(&r.Poller, a.elems, suffix)
 			return a, true

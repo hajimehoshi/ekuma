@@ -192,9 +192,10 @@ func appendSlice[T any](p *Poller, dst, src []T) []T {
 // copies many elements.
 func Copy[T any](p *Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
-	for len(src) > PollChunk && len(dst) > PollChunk {
-		copy(dst, src[:PollChunk])
-		dst, src = dst[PollChunk:], src[PollChunk:]
+	chunk := poll.ChunkFor[T]()
+	for len(src) > chunk && len(dst) > chunk {
+		copy(dst, src[:chunk])
+		dst, src = dst[chunk:], src[chunk:]
 		p.Poll()
 	}
 	copy(dst, src)
@@ -207,7 +208,8 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 	if count >= poll.Interval {
 		p.Poll()
 	}
-	if count <= PollChunk {
+	chunk := poll.ChunkFor[T]()
+	if count <= chunk {
 		copy(s[to:to+count], s[from:from+count])
 		return
 	}
@@ -216,8 +218,8 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 			if rem < count {
 				p.Poll()
 			}
-			chunk := min(rem, PollChunk)
-			off := rem - chunk
+			step := min(rem, chunk)
+			off := rem - step
 			copy(s[to+off:to+rem], s[from+off:from+rem])
 			rem = off
 		}
@@ -227,7 +229,7 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 		if off > 0 {
 			p.Poll()
 		}
-		end := off + min(PollChunk, count-off)
+		end := off + min(chunk, count-off)
 		copy(s[to+off:to+end], s[from+off:from+end])
 		off = end
 	}
@@ -235,11 +237,12 @@ func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 
 // Clear is clear, checking for an interruption while it clears many elements.
 func Clear[T any](p *Poller, s []T) {
+	chunk := poll.ChunkFor[T]()
 	for i := 0; i < len(s); {
 		if i > 0 {
 			p.Poll()
 		}
-		end := i + min(PollChunk, len(s)-i)
+		end := i + min(chunk, len(s)-i)
 		clear(s[i:end])
 		i = end
 	}

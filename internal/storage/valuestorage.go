@@ -495,8 +495,8 @@ func (o *Object) initElems(storage []Value) {
 // valueRoom returns a capacity for a slice that holds need values: want or need, whichever is
 // more, but no more than MaxValueSliceLen unless need is.
 func valueRoom(need, want int) int {
-	if int64(want) > maxDenseValueSliceLen {
-		want = int(maxDenseValueSliceLen)
+	if int64(want) > maxDenseValueSliceLen.Load() {
+		want = int(maxDenseValueSliceLen.Load())
 	}
 	return max(need, want)
 }
@@ -505,7 +505,7 @@ func valueRoom(need, want int) int {
 // when len(s)+n does.
 func growValues(p *Poller, s []Value, n int) []Value {
 	need := len(s) + n
-	if int64(need) <= maxDenseValueSliceLen/4 {
+	if int64(need) <= maxDenseValueSliceLen.Load()/4 {
 		// The growth of append stays well below the limit.
 		return slices.Grow(s, n)
 	}
@@ -536,7 +536,7 @@ func appendValues(p *Poller, dst, src []Value) []Value {
 
 // elemsFit reports whether the current representation can hold n elements after the operation.
 func (o *Object) elemsFit(n int64, numeric bool) bool {
-	return n <= maxDenseValueSliceLen || numeric && o.isPacked() && n <= int64(denseSliceLimit())
+	return n <= maxDenseValueSliceLen.Load() || numeric && o.isPacked() && n <= int64(denseSliceLimit())
 }
 
 // ElemsOverflow reports whether n elements would exceed the storage limit.
@@ -560,7 +560,7 @@ func (o *Object) packedElemOverflows(i uint32, v Value, flags uint8) bool {
 	if int64(i) == n {
 		n++
 	}
-	return n > maxDenseValueSliceLen
+	return n > maxDenseValueSliceLen.Load()
 }
 
 // reserveElems gives the elements of o room for n more elements. The elements must fit in boxed

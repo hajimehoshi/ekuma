@@ -412,6 +412,9 @@ type agent struct {
 
 	// valueScratch is a LIFO free list of cleared []storage.Value scratch slices.
 	valueScratch [][]storage.Value
+
+	// compiledCaches tracks the agent-wide byte budget for eval and Function caches.
+	compiledCaches compiledCacheBudget
 }
 
 const (

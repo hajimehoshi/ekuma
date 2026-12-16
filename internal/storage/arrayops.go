@@ -399,7 +399,7 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 	}
 	if o.isPackedInts() {
 		src := (*o.ints())[start:end]
-		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen {
+		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(len(src), 0)
 			boxInts(&r.Poller, a.elems, src)
 			return a, true
@@ -408,7 +408,7 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 	}
 	if o.isPackedNums() {
 		src := (*o.nums())[start:end]
-		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen {
+		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(len(src), 0)
 			boxNums(&r.Poller, a.elems, src)
 			return a, true
@@ -436,7 +436,7 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 	}
 	if o.isPackedInts() {
 		ints := *o.ints()
-		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen {
+		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(n, 0)
 			dst := a.elems
 			for i := range dst {
@@ -448,7 +448,7 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 	}
 	if o.isPackedNums() {
 		nums := *o.nums()
-		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen {
+		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(n, 0)
 			dst := a.elems
 			for i := range dst {
@@ -515,7 +515,7 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 		return r.NewArray(nil), true
 	}
 	p := &r.Poller
-	if newLen <= MaxInlineObjectValues && newLen <= maxDenseValueSliceLen {
+	if newLen <= MaxInlineObjectValues && newLen <= maxDenseValueSliceLen.Load() {
 		s, rest := int(start), int(start+skip)
 		if o.isPackedInts() {
 			src := *o.ints()
@@ -593,7 +593,7 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 		return nil, false
 	}
 	// Boxing the elements holds the old ones and then the new ones.
-	if m := max(n, length); m > maxDenseValueSliceLen && !o.elemsFit(m, allNumeric(&r.Poller, items)) {
+	if m := max(n, length); m > maxDenseValueSliceLen.Load() && !o.elemsFit(m, allNumeric(&r.Poller, items)) {
 		return nil, false
 	}
 	if len(items) != 0 {
@@ -812,7 +812,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 				return true
 			}
 		}
-		if int64(total) > maxDenseValueSliceLen {
+		if int64(total) > maxDenseValueSliceLen.Load() {
 			return false
 		}
 		old := dst.elems
@@ -876,7 +876,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 				return true
 			}
 		}
-		if int64(total) > maxDenseValueSliceLen {
+		if int64(total) > maxDenseValueSliceLen.Load() {
 			return false
 		}
 		old := dst.elems
@@ -923,7 +923,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		dst.length = total
 		return true
 	}
-	if int64(total) > maxDenseValueSliceLen {
+	if int64(total) > maxDenseValueSliceLen.Load() {
 		return false
 	}
 	dst.ensureUnpacked()
