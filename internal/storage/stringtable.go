@@ -48,21 +48,23 @@ type largeStringTable struct {
 	epoch      uint32
 }
 
-func hashLargeString(poller poll.Poller, s wtf8.String) uint64 {
+func hashLargeString(s wtf8.String) uint64 {
+	return maphash.String(largeStringSeed, string(s))
+}
+
+func hashLargeStringPoller(p *Poller, s wtf8.String) uint64 {
 	var h maphash.Hash
 	h.SetSeed(largeStringSeed)
 	for len(s) > poll.Chunk {
 		h.WriteString(string(s[:poll.Chunk]))
 		s = s[poll.Chunk:]
-		if poller != nil {
-			poller.Poll()
-		}
+		p.Poll()
 	}
 	h.WriteString(string(s))
 	return h.Sum64()
 }
 
-func equalLargeString(poller poll.Poller, a, b wtf8.String) bool {
+func equalLargeStringPoller(p *Poller, a, b wtf8.String) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -71,9 +73,7 @@ func equalLargeString(poller poll.Poller, a, b wtf8.String) bool {
 			return false
 		}
 		a, b = a[poll.Chunk:], b[poll.Chunk:]
-		if poller != nil {
-			poller.Poll()
-		}
+		p.Poll()
 	}
 	return a == b
 }
@@ -82,19 +82,35 @@ func (t *largeStringTable) lookup(s wtf8.String) *Object {
 	if len(t.entries) == 0 {
 		return nil
 	}
-	return t.lookupHash(nil, hashLargeString(nil, s), s)
+	return t.lookupHash(hashLargeString(s), s)
 }
 
-func (t *largeStringTable) lookupHash(poller poll.Poller, h uint64, s wtf8.String) *Object {
+func (t *largeStringTable) lookupHash(h uint64, s wtf8.String) *Object {
 	b, ok := t.entries[h]
 	if !ok {
 		return nil
 	}
-	if o := b.only.value(); o != nil && equalLargeString(poller, o.RawString(), s) {
+	if o := b.only.value(); o != nil && o.RawString() == s {
 		return o
 	}
 	for _, r := range b.extra {
-		if o := r.value(); o != nil && equalLargeString(poller, o.RawString(), s) {
+		if o := r.value(); o != nil && o.RawString() == s {
+			return o
+		}
+	}
+	return nil
+}
+
+func (t *largeStringTable) lookupHashPoller(p *Poller, h uint64, s wtf8.String) *Object {
+	b, ok := t.entries[h]
+	if !ok {
+		return nil
+	}
+	if o := b.only.value(); o != nil && equalLargeStringPoller(p, o.RawString(), s) {
+		return o
+	}
+	for _, r := range b.extra {
+		if o := r.value(); o != nil && equalLargeStringPoller(p, o.RawString(), s) {
 			return o
 		}
 	}
@@ -102,7 +118,7 @@ func (t *largeStringTable) lookupHash(poller poll.Poller, h uint64, s wtf8.Strin
 }
 
 func (t *largeStringTable) add(o *Object) bool {
-	return t.addHash(hashLargeString(nil, o.RawString()), o)
+	return t.addHash(hashLargeString(o.RawString()), o)
 }
 
 func (t *largeStringTable) addHash(h uint64, o *Object) bool {
@@ -189,7 +205,7 @@ func (t *largeStringTable) keepHash(h uint64, o *Object) {
 }
 
 func (t *largeStringTable) keep(o *Object) {
-	t.keepHash(hashLargeString(nil, o.RawString()), o)
+	t.keepHash(hashLargeString(o.RawString()), o)
 }
 
 func (t *largeStringTable) sweep() {
@@ -491,22 +507,26 @@ func (t *stringTable) keep(o *Object) {
 	t.interned.keep(s, o)
 }
 
+func (t *stringTable) keepLargeHash(h uint64, o *Object) {
+	o.flags |= objKept
+	t.large.keepHash(h, o)
+}
+
 func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 	flags := objInterned
 	if len(s) < minDetachParentBytes {
 		flags |= objOwnedText
 	}
-	o := newText(&textObject{
+	if t.keepNew {
+		flags |= objKept
+	}
+	return newText(&textObject{
 		kind:       KindString,
 		flags:      flags,
 		shape:      t.shape,
 		text:       s,
 		objectTail: &zeroTail,
 	})
-	if t.keepNew {
-		o.flags |= objKept
-	}
-	return o
 }
 
 // add creates the property key of the detached string s, which must not be interned.
@@ -587,30 +607,23 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	return nil
 }
 
-func (r *RealmPart) internLarge(poller poll.Poller, s wtf8.String, polled bool) *Object {
-	h := hashLargeString(poller, s)
+func (r *RealmPart) internLarge(p *Poller, s wtf8.String) *Object {
+	h := hashLargeStringPoller(p, s)
 	if len(r.strings.large.entries) > 0 {
-		if o := r.strings.large.lookupHash(poller, h, s); o != nil {
+		if o := r.strings.large.lookupHashPoller(p, h, s); o != nil {
 			if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
-				o.flags |= objKept
-				r.strings.large.keepHash(h, o)
+				r.strings.keepLargeHash(h, o)
 			}
 			return o
 		}
 	}
-	var cloned wtf8.String
-	if polled {
-		cloned = wtf8.Clone(poller, s)
-	} else {
-		cloned = wtf8.CloneUnpolled(s)
-	}
-	return r.strings.addLargeHash(h, cloned)
+	return r.strings.addLargeHash(h, wtf8.Clone(p, s))
 }
 
 // Intern returns the string s as a property key.
 func (r *RealmPart) Intern(s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
-		return r.internLarge(&r.Poller, s, true)
+		return r.internLarge(&r.Poller, s)
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
@@ -624,7 +637,26 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 // InternString returns the string s as a property key, polling poller on large uninterned strings.
 func (r *RealmPart) InternString(poller poll.Poller, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
-		return r.internLarge(poller, s, true)
+		var mh maphash.Hash
+		mh.SetSeed(largeStringSeed)
+		for rem := s; len(rem) > 0; {
+			n := min(len(rem), poll.Chunk)
+			mh.WriteString(string(rem[:n]))
+			rem = rem[n:]
+			if len(rem) > 0 && poller != nil {
+				poller.Poll()
+			}
+		}
+		h := mh.Sum64()
+		if len(r.strings.large.entries) > 0 {
+			if o := r.strings.large.lookupHash(h, s); o != nil {
+				if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+					r.strings.keepLargeHash(h, o)
+				}
+				return o
+			}
+		}
+		return r.strings.addLargeHash(h, wtf8.Clone(poller, s))
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
@@ -638,7 +670,16 @@ func (r *RealmPart) InternString(poller poll.Poller, s wtf8.String) *Object {
 // InternUnpolled returns the string s as a property key without polling for interruptions.
 func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
-		return r.internLarge(nil, s, false)
+		h := hashLargeString(s)
+		if len(r.strings.large.entries) > 0 {
+			if o := r.strings.large.lookupHash(h, s); o != nil {
+				if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+					r.strings.keepLargeHash(h, o)
+				}
+				return o
+			}
+		}
+		return r.strings.addLargeHash(h, wtf8.CloneUnpolled(s))
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {

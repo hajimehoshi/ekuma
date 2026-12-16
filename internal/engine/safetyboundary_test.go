@@ -567,7 +567,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"storage.Space.markPrototype":                       true,
 			"storage.Value.AccumulateBigInt":                    true,
 			"storage.promoteReverseFill":                        true,
-			"storage.stringTable.add":                           true,
+			"storage.stringTable.keepLargeHash":                 true,
 			"storage.stringTable.keep":                          true,
 		}
 		usedAllow := map[string]bool{}

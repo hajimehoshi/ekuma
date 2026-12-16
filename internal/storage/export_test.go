@@ -201,7 +201,7 @@ type LargeStringTableForTest struct {
 }
 
 func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
-	return l.t.lookupHash(nil, h, s)
+	return l.t.lookupHash(h, s)
 }
 
 func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {

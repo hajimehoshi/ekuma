@@ -55,7 +55,7 @@ var protoReads = useCounts{
 		"propCache.rememberRead":           1,
 		"realmPart.arrayProtoPlain":        2,
 		"realmPart.newElementsPlain":       1,
-		"realmPart.newObjectElementsPlain": 1,
+		"realmPart.newObjectElementsPlain": 2,
 	},
 	protoRaw: {
 		"diagnosticDataProperty": 1,

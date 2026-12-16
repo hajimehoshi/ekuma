@@ -60,7 +60,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 		if p == nil {
 			p = tcx.link(tcx, bc, tcx.realm.referrer)
 			if cacheable && !hasTemplates(bc) {
-				tcx.realm.evals.add(&tcx.compiledCaches, k, p)
+				tcx.realm.evals.add(tcx, &tcx.compiledCaches, k, p)
 			}
 		}
 		f := tcx.newScriptFunction(p)

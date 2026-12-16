@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -28,10 +29,12 @@ const maxEvalCacheSource = 128 << 10
 const maxAgentCompiledCacheBytes = 8 << 20
 
 // compiledFuncBytes estimates the retained memory of fp and its nested protos.
-func compiledFuncBytes(fp *storage.FuncProto) int {
+func compiledFuncBytes(poller poll.Poller, fp *storage.FuncProto) int {
 	total := 0
 	work := []*storage.FuncProto{fp}
+	var pacer poll.Pacer
 	for len(work) > 0 {
+		pacer.Step(poller)
 		p := work[len(work)-1]
 		work = work[:len(work)-1]
 		total += 256 + len(p.Source) + len(p.Code())*16 + len(p.Consts())*16 + len(p.Keys())*8
@@ -154,7 +157,7 @@ type compiledCacheBudget struct {
 	direct []weak.Pointer[directEvalCache]
 }
 
-func (b *compiledCacheBudget) reserve(size int) bool {
+func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	if size > maxAgentCompiledCacheBytes {
 		return false
 	}
@@ -162,36 +165,40 @@ func (b *compiledCacheBudget) reserve(size int) bool {
 		return true
 	}
 	// Sweep collected caches and recompute live bytes before evicting.
+	var pacer poll.Pacer
 	total := 0
 	w := 0
 	for _, wp := range b.evals {
+		pacer.Step(poller)
 		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
 			b.evals[w] = wp
 			w++
 			total += c.cache.bytes
 		}
 	}
-	clear(b.evals[w:])
+	poll.Clear(poller, b.evals[w:])
 	b.evals = b.evals[:w]
 	w = 0
 	for _, wp := range b.funcs {
+		pacer.Step(poller)
 		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
 			b.funcs[w] = wp
 			w++
 			total += c.cache.bytes
 		}
 	}
-	clear(b.funcs[w:])
+	poll.Clear(poller, b.funcs[w:])
 	b.funcs = b.funcs[:w]
 	w = 0
 	for _, wp := range b.direct {
+		pacer.Step(poller)
 		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
 			b.direct[w] = wp
 			w++
 			total += c.cache.bytes
 		}
 	}
-	clear(b.direct[w:])
+	poll.Clear(poller, b.direct[w:])
 	b.direct = b.direct[:w]
 	b.bytes = total
 	if b.bytes+size <= maxAgentCompiledCacheBytes {
@@ -199,6 +206,7 @@ func (b *compiledCacheBudget) reserve(size int) bool {
 	}
 	// Evict oldest caches until the new entry fits.
 	for len(b.direct) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		pacer.Step(poller)
 		if c := b.direct[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
 		}
@@ -206,6 +214,7 @@ func (b *compiledCacheBudget) reserve(size int) bool {
 		b.direct = b.direct[1:]
 	}
 	for len(b.evals) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		pacer.Step(poller)
 		if c := b.evals[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
 		}
@@ -213,6 +222,7 @@ func (b *compiledCacheBudget) reserve(size int) bool {
 		b.evals = b.evals[1:]
 	}
 	for len(b.funcs) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
+		pacer.Step(poller)
 		if c := b.funcs[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
 		}
@@ -238,9 +248,9 @@ func (c *funcCache) get(k funcKey) *storage.FuncProto {
 	return p
 }
 
-func (c *funcCache) add(b *compiledCacheBudget, k funcKey, p *storage.FuncProto) {
-	size := len(k.params) + len(k.body) + compiledFuncBytes(p)
-	if !b.reserve(size) {
+func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p *storage.FuncProto) {
+	size := len(k.params) + len(k.body) + compiledFuncBytes(poller, p)
+	if !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
@@ -274,9 +284,9 @@ func (c *evalCache) get(k evalKey) *storage.FuncProto {
 	return p
 }
 
-func (c *evalCache) add(b *compiledCacheBudget, k evalKey, p *storage.FuncProto) {
-	size := len(k.src) + compiledFuncBytes(p)
-	if !b.reserve(size) {
+func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p *storage.FuncProto) {
+	size := len(k.src) + compiledFuncBytes(poller, p)
+	if !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
@@ -309,9 +319,9 @@ func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
 	return p
 }
 
-func (c *directEvalCache) add(b *compiledCacheBudget, k directEvalKey, p *storage.FuncProto) {
-	size := len(k.src) + compiledFuncBytes(p)
-	if !b.reserve(size) {
+func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k directEvalKey, p *storage.FuncProto) {
+	size := len(k.src) + compiledFuncBytes(poller, p)
+	if !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
@@ -493,7 +503,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 				dc = &directEvalCache{}
 				fp.SetDirectEvals(dc)
 			}
-			dc.add(&cx.compiledCaches, k, p)
+			dc.add(cx, &cx.compiledCaches, k, p)
 		}
 		return p
 	}
@@ -522,7 +532,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !hasTemplates(bc) {
 		if cache := cx.evalCacheFor(script, true); cache != nil {
-			cache.add(&cx.compiledCaches, k, p)
+			cache.add(cx, &cx.compiledCaches, k, p)
 		}
 	}
 	return p
@@ -699,7 +709,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 		}
 		if cacheable && !funcProtoHasTemplates(fp) {
 			if cache := cx.funcCacheFor(script, true); cache != nil {
-				cache.add(&cx.compiledCaches, k, fp)
+				cache.add(cx, &cx.compiledCaches, k, fp)
 			}
 		}
 	}

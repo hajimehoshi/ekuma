@@ -494,7 +494,7 @@ func (k *kernelTest) testPending(t *testing.T, s *engine.Shortcut, form, src str
 		cx.Interrupt(errKernelInterrupt)
 		return storage.Undefined
 	})
-	f := k2.eval(t, "(site, f, keys, raise) => site(f, raise, ...keys.map(operand))")
+	f := k2.eval(t, "(site, f, keys, raise) => { shared = {}; return site(f, raise, ...keys.map(operand)); }")
 	if _, err := k2.run(s2, f, site, k2.array(keys), raise); !errors.Is(err, errKernelInterrupt) {
 		t.Errorf("%s%q: got error %v after a pending interruption, want %v", form, keys, err, errKernelInterrupt)
 	}
