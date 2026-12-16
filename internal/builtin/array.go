@@ -1033,10 +1033,23 @@ func arrayReverse(cx *engine.ExecutionContext, this storage.Value, args []storag
 			putAt(cx, o, hi, lv)
 		default:
 			// A pair of holes changes nothing, and so do the pairs of holes that follow.
-			if m := holeSteps(cx, o, lo+1, (hi-lo-1)/2, 1); m > 0 {
-				m = min(m, holeSteps(cx, o, hi-1, m, -1))
-				lo, hi = lo+m, hi-m
+			// Grow the lookahead exponentially so alternating elements on one side do not
+			// repeatedly scan the full remaining half-span on the other.
+			maxSpan := (hi - lo - 1) / 2
+			var skipped int64
+			for run := int64(minMoveRun); skipped < maxSpan; run *= 8 {
+				cx.Poll()
+				c := min(run, maxSpan-skipped)
+				m := holeSteps(cx, o, lo+1+skipped, c, 1)
+				if m > 0 {
+					m = holeSteps(cx, o, hi-1-skipped, m, -1)
+				}
+				skipped += m
+				if m < c {
+					break
+				}
 			}
+			lo, hi = lo+skipped, hi-skipped
 		}
 	}
 	return storage.ObjectValue(o)
@@ -1757,10 +1770,22 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 		cx.PutValueScratch(elems)
 	}
 	vals := newArrayOfLength(cx, n)
-	for i := range n {
-		if v := getAt(cx, o, i); !v.IsUndefined() {
+	for i := int64(0); i < n; {
+		v, ok := storage.Element(o, i)
+		if !ok {
+			if next := cx.Quiet().SkipHoles(o, i, n); next > i {
+				cx.Poll()
+				i = next
+				continue
+			}
+			v = getAt(cx, o, i)
+		} else {
+			cx.PollAt(i)
+		}
+		if !v.IsUndefined() {
 			vals = cx.AppendListValue(vals, v)
 		}
+		i++
 	}
 	sortValues(cx, vals, cmp)
 	// The remaining entries are undefined.

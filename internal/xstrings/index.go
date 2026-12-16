@@ -56,7 +56,7 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 			}
 			i += o + 1
 		}
-		if s[i+1] == c1 && s[i:i+n] == sub {
+		if s[i+1] == c1 && equalStrings(poller, s[i:i+n], sub) {
 			return i
 		}
 		i++
@@ -110,7 +110,7 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 			}
 			end = n + o
 		}
-		if s[end-2] == c2 && s[end-n:end] == sub {
+		if s[end-2] == c2 && equalStrings(poller, s[end-n:end], sub) {
 			return end - n
 		}
 		end--
@@ -127,6 +127,23 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 		}
 	}
 	return -1
+}
+
+// equalStrings reports whether a == b, polling between chunks for long strings.
+func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
+	if poller == nil || len(a) <= poll.Interval {
+		return a == b
+	}
+	for i := 0; i < len(a); i += poll.Interval {
+		if i > 0 {
+			poller.Poll()
+		}
+		end := min(len(a), i+poll.Interval)
+		if a[i:end] != b[i:end] {
+			return false
+		}
+	}
+	return true
 }
 
 // indexByte is strings.IndexByte, calling poller between the chunks of a long s.

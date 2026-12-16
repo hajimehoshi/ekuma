@@ -58,8 +58,12 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		return storage.ObjectValue(q.realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
 	}
+	ascii := s.IsASCII()
 	m := q.realm.RegExpMatcher()
-	m.SetASCII(text, s.IsASCII())
+	m.SetASCII(text, ascii)
+	if !ascii && from > 0 && !s.IsShortString() {
+		m.SetPosition(text, s.RawObject().Seek(from))
+	}
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
 		return storage.Undefined, false
@@ -133,8 +137,12 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		q.recordRegExpMatch2(r, s, start, end)
 		return storage.True, true
 	}
+	ascii := s.IsASCII()
 	m := q.realm.RegExpMatcher()
-	m.SetASCII(text, s.IsASCII())
+	m.SetASCII(text, ascii)
+	if !ascii && from > 0 && !s.IsShortString() {
+		m.SetPosition(text, s.RawObject().Seek(from))
+	}
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
 		return storage.Undefined, false
@@ -976,14 +984,31 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	groupCount := re.GroupCount()
 	var out []storage.Value
 	var lastMatch storage.LegacyRegExpMatch
+	var curPos wtf8.Pos
+	var hasCurPos bool
 	for pos := 0; pos <= size; {
-		m.SetASCII(text, ascii)
+		if !ascii && pos > 0 {
+			if hasCurPos && curPos.Unit == pos {
+				m.SetPosition(text, curPos)
+			} else if hasCurPos && pos > curPos.Unit && pos-curPos.Unit <= 2 {
+				curPos = wtf8.Seek(text, curPos, pos)
+				m.SetPosition(text, curPos)
+			} else if !this.IsShortString() {
+				curPos = this.RawObject().Seek(pos)
+				hasCurPos = true
+				m.SetPosition(text, curPos)
+			}
+		}
 		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
 			return storage.Undefined, false
 		}
 		if caps == nil {
 			break
+		}
+		if !ascii {
+			_, curPos = m.Span(0)
+			hasCurPos = true
 		}
 		snapshotRegExpMatch(&lastMatch, groupCount, caps)
 		if !q.discard {

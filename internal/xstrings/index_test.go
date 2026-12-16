@@ -82,4 +82,24 @@ func TestIndexPolls(t *testing.T) {
 			t.Errorf("no polls while searching for %q", sub[:min(len(sub), 8)])
 		}
 	}
+	// Long needle (> poll.Interval) with matching prefix/suffix must poll during equality comparison.
+	longNeedle := wtf8.String(strings.Repeat("a", poll.Interval*2) + "b")
+	longHay := wtf8.String(strings.Repeat("a", poll.Interval*2+4) + "c")
+	var eqPolls int
+	p := poll.Func(func() { eqPolls++ })
+	if got := xstrings.Index(p, longHay, longNeedle); got != -1 {
+		t.Errorf("Index(longNeedle) = %d, want -1", got)
+	}
+	if eqPolls == 0 {
+		t.Error("Index did not poll during long needle equality comparison")
+	}
+	eqPolls = 0
+	longHayLast := wtf8.String(strings.Repeat("a", poll.Interval*2+4) + "caa")
+	longNeedleLast := wtf8.String(strings.Repeat("a", poll.Interval*2) + "baa")
+	if got := xstrings.LastIndex(p, longHayLast, longNeedleLast); got != -1 {
+		t.Errorf("LastIndex(longNeedle) = %d, want -1", got)
+	}
+	if eqPolls == 0 {
+		t.Error("LastIndex did not poll during long needle equality comparison")
+	}
 }

@@ -72,11 +72,18 @@ func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArr
 // run first when backward is set. It checks for an interruption between runs, and stops when f
 // reports false.
 func lockedRuns(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, backward bool, f func(b []byte, i, j int) bool) {
+	lockedRunsStep(cx, t, start, end, poll.Interval, backward, f)
+}
+
+func lockedRunsStep(cx *engine.ExecutionContext, t *storage.TypedArray, start, end, stepLimit int, backward bool, f func(b []byte, i, j int) bool) {
+	if stepLimit <= 0 {
+		stepLimit = 1
+	}
 	for off := 0; off < end-start; {
 		if off > 0 {
 			cx.Poll()
 		}
-		step := min(end-start-off, poll.Interval)
+		step := min(end-start-off, stepLimit)
 		var i, j int
 		if backward {
 			j = end - off
@@ -1402,12 +1409,24 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	var sb strings.Builder
 	sb.Grow(min(est, poll.Interval))
 	var numBuf [16]byte
+	writeSep := func() {
+		if sb.Len()+len(sep) > storage.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
+		}
+		if len(sep) <= poll.Interval {
+			sb.WriteString(sep)
+			return
+		}
+		for off := 0; off < len(sep); off += poll.Interval {
+			if off > 0 {
+				cx.Poll()
+			}
+			sb.WriteString(sep[off:min(off+poll.Interval, len(sep))])
+		}
+	}
 	appendNum := func(k int, num []byte) {
 		if k > 0 {
-			if sb.Len()+len(sep) > storage.MaxStringLength {
-				cx.ThrowRangeError("invalid string length")
-			}
-			sb.WriteString(sep)
+			writeSep()
 		}
 		if sb.Len()+len(num) > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
@@ -1415,62 +1434,80 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		sb.Write(num)
 	}
 	if live > 0 {
-		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
-			end := min(j, len(b)/size)
-			if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
-				if (typ == element.Uint8 || typ == element.Uint8Clamped) && len(sep) <= 1 {
-					var chunk [256]byte
-					buf := chunk[:0]
-					hasSep := len(sep) == 1
-					var sepByte byte
-					if hasSep {
-						sepByte = sep[0]
+		if len(sep) > poll.Interval {
+			for k := range live {
+				if k > 0 {
+					cx.Poll()
+				}
+				var elem []byte
+				lockedRun(t, k, k+1, func(b []byte, i, _ int) bool {
+					if i < len(b)/size {
+						elem = appendIntElem(numBuf[:0], b, typ, i)
 					}
-					for k := i; k < end; k++ {
-						if len(buf) > len(chunk)-5 {
+					return true
+				})
+				if elem != nil {
+					appendNum(k, elem)
+				} else if k > 0 {
+					writeSep()
+				}
+			}
+		} else {
+			stepLimit := poll.Interval
+			if len(sep) > 1 {
+				stepLimit = max(1, poll.Interval/max(1, len(sep)+11))
+			}
+			lockedRunsStep(cx, t, 0, live, stepLimit, false, func(b []byte, i, j int) bool {
+				end := min(j, len(b)/size)
+				if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
+					if (typ == element.Uint8 || typ == element.Uint8Clamped) && len(sep) <= 1 {
+						var chunk [256]byte
+						buf := chunk[:0]
+						hasSep := len(sep) == 1
+						var sepByte byte
+						if hasSep {
+							sepByte = sep[0]
+						}
+						for k := i; k < end; k++ {
+							if len(buf) > len(chunk)-5 {
+								sb.Write(buf)
+								buf = chunk[:0]
+							}
+							if k > 0 && hasSep {
+								buf = append(buf, sepByte)
+							}
+							buf = appendUint8Digits(buf, b[k])
+						}
+						if len(buf) > 0 {
 							sb.Write(buf)
-							buf = chunk[:0]
 						}
-						if k > 0 && hasSep {
-							buf = append(buf, sepByte)
+					} else {
+						for k := i; k < end; k++ {
+							if k > 0 {
+								sb.WriteString(sep)
+							}
+							sb.Write(appendIntElem(numBuf[:0], b, typ, k))
 						}
-						buf = appendUint8Digits(buf, b[k])
-					}
-					if len(buf) > 0 {
-						sb.Write(buf)
 					}
 				} else {
 					for k := i; k < end; k++ {
-						if k > 0 {
-							sb.WriteString(sep)
-						}
-						sb.Write(appendIntElem(numBuf[:0], b, typ, k))
+						appendNum(k, appendIntElem(numBuf[:0], b, typ, k))
 					}
 				}
-			} else {
-				for k := i; k < end; k++ {
-					appendNum(k, appendIntElem(numBuf[:0], b, typ, k))
-				}
-			}
-			for k := max(i, end); k < j; k++ {
-				if k > 0 {
-					if sb.Len()+len(sep) > storage.MaxStringLength {
-						cx.ThrowRangeError("invalid string length")
+				for k := max(i, end); k < j; k++ {
+					if k > 0 {
+						writeSep()
 					}
-					sb.WriteString(sep)
 				}
-			}
-			return true
-		})
+				return true
+			})
+		}
 	}
 	if len(sep) > 0 {
 		for k := live; k < n; k++ {
 			cx.PollAt(int64(k))
 			if k > 0 {
-				if sb.Len()+len(sep) > storage.MaxStringLength {
-					cx.ThrowRangeError("invalid string length")
-				}
-				sb.WriteString(sep)
+				writeSep()
 			}
 		}
 	}

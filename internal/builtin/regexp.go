@@ -1015,6 +1015,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	if !found {
 		return s
 	}
+	templateHasNamed := !functional && xstrings.Index(cx, template, "$<") >= 0
 	for batch, i := &first, 0; batch != nil; {
 		if i == batch.n {
 			batch = batch.next
@@ -1045,7 +1046,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
 			}
 			named = storage.Undefined
-			if len(re.Names()) > 0 && (functional || xstrings.Index(cx, template, "$<") >= 0) {
+			if len(re.Names()) > 0 && (functional || templateHasNamed) {
 				named = groupsObject(cx, re, func(i int) storage.Value { return captures[i-1] })
 			}
 		} else {
