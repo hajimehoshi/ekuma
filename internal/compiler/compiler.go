@@ -441,10 +441,15 @@ const pollNodes = 1 << 14
 func (c *compiler) step() {
 	c.nodes++
 	if c.nodes >= pollNodes {
-		c.nodes = 0
-		if c.poll != nil {
-			c.poll.Poll()
-		}
+		c.stepSlow()
+	}
+}
+
+//go:noinline
+func (c *compiler) stepSlow() {
+	c.nodes = 0
+	if c.poll != nil {
+		c.poll.Poll()
 	}
 }
 
@@ -776,12 +781,7 @@ func (c *compiler) takeFn() *fn {
 		f.varScope = f.scope
 	} else {
 		f = &fn{
-			numConsts: map[uint64]int32{},
-			strConsts: map[wtf8.String]int32{},
-			bigConsts: map[string]int32{},
-			keys:      map[wtf8.String]int32{},
-			mutated:   map[string]bool{},
-			scope:     &scope{},
+			scope: &scope{},
 		}
 		f.varScope = f.scope
 	}
@@ -1065,6 +1065,24 @@ func rewriteInstr(in *bytecode.Instr, op bytecode.Opcode, a, b, c int32, flags b
 }
 
 func (f *fn) emit(op bytecode.Opcode, a, b, c int32) int {
+	code := f.f.Code
+	n := len(code)
+	if n < cap(code) {
+		code = code[:n+1]
+		code[n] = bytecode.Instr{
+			Op: op,
+			A:  a,
+			B:  b,
+			C:  c,
+		}
+		f.f.Code = code
+		return n
+	}
+	return f.emitGrow(op, a, b, c)
+}
+
+//go:noinline
+func (f *fn) emitGrow(op bytecode.Opcode, a, b, c int32) int {
 	f.f.Code = append(f.f.Code, bytecode.Instr{
 		Op: op,
 		A:  a,
@@ -1336,10 +1354,19 @@ func (f *fn) mappedConst(c bytecode.Const) (int32, bool) {
 func (f *fn) mapConst(c bytecode.Const, i int32) {
 	switch c.Kind {
 	case bytecode.ConstNumber:
+		if f.numConsts == nil {
+			f.numConsts = map[uint64]int32{}
+		}
 		f.numConsts[math.Float64bits(c.Num)] = i
 	case bytecode.ConstString:
+		if f.strConsts == nil {
+			f.strConsts = map[wtf8.String]int32{}
+		}
 		f.strConsts[c.Str] = i
 	default:
+		if f.bigConsts == nil {
+			f.bigConsts = map[string]int32{}
+		}
 		f.bigConsts[string(c.Bytes)] = i
 	}
 }
@@ -1360,6 +1387,9 @@ func (f *fn) key(s wtf8.String) int32 {
 		i := int32(len(f.plainKeys))
 		f.plainKeys = append(f.plainKeys, s)
 		if len(f.plainKeys) > maxScanned {
+			if f.keys == nil {
+				f.keys = make(map[wtf8.String]int32, len(f.plainKeys))
+			}
 			for j, k := range f.plainKeys {
 				f.keys[k] = int32(j)
 			}

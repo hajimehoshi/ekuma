@@ -1082,11 +1082,10 @@ func (f *fn) loopInvertible(e ast.Expr) bool {
 			if _, p := f.primComparison(n); p >= 0 {
 				return true
 			}
-			if _, ok := loopJumps[n.Op]; ok {
+			if loopJumps[n.Op] != 0 {
 				return true
 			}
-			_, ok := compareJumps[n.Op]
-			return !ok
+			return compareJumps[n.Op] == 0
 		case *ast.LogicalExpr:
 			switch n.Op {
 			case ast.OpAnd:

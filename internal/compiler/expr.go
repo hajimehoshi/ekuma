@@ -15,7 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-var binaryOps = map[ast.Op]bytecode.Opcode{
+var binaryOps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpAdd:        bytecode.OpAdd,
 	ast.OpSub:        bytecode.OpSub,
 	ast.OpMul:        bytecode.OpMul,
@@ -41,7 +41,7 @@ var binaryOps = map[ast.Op]bytecode.Opcode{
 }
 
 // constOps are the operators that have a form with a constant right operand.
-var constOps = map[ast.Op]bytecode.Opcode{
+var constOps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpAdd:    bytecode.OpAddK,
 	ast.OpSub:    bytecode.OpSubK,
 	ast.OpMul:    bytecode.OpMulK,
@@ -435,7 +435,7 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	mark := f.top
 	l := f.operandBefore(n.Left, n.Right)
 	if k, ok := numberLit(n.Right); ok {
-		if op, ok := constOps[n.Op]; ok {
+		if op := constOps[n.Op]; op != 0 {
 			if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
 				if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
 					p.Flags |= bytecode.FlagDiscard
@@ -497,7 +497,7 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		}
 		rhsMark := f.top
 		if k, ok := numberLit(b.Right); ok {
-			if op, ok := constOps[b.Op]; ok {
+			if op := constOps[b.Op]; op != 0 {
 				if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
 					if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
 						p.Flags |= bytecode.FlagDiscard
@@ -716,7 +716,7 @@ func (f *fn) logical(n *ast.LogicalExpr, dst int32) {
 	}
 }
 
-var compareJumps = map[ast.Op]bytecode.Opcode{
+var compareJumps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpLt:       bytecode.OpJumpNotLt,
 	ast.OpLe:       bytecode.OpJumpNotLe,
 	ast.OpGt:       bytecode.OpJumpNotGt,
@@ -727,7 +727,7 @@ var compareJumps = map[ast.Op]bytecode.Opcode{
 	ast.OpStrictNe: bytecode.OpJumpNotSNe,
 }
 
-var compareConstJumps = map[ast.Op]bytecode.Opcode{
+var compareConstJumps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpLt:       bytecode.OpJumpNotLtK,
 	ast.OpLe:       bytecode.OpJumpNotLeK,
 	ast.OpGt:       bytecode.OpJumpNotGtK,
@@ -738,14 +738,14 @@ var compareConstJumps = map[ast.Op]bytecode.Opcode{
 
 // loopJumps and loopConstJumps are the jumps back to the start of a loop for the relational
 // comparisons.
-var loopJumps = map[ast.Op]bytecode.Opcode{
+var loopJumps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpLt: bytecode.OpLoopLt,
 	ast.OpLe: bytecode.OpLoopLe,
 	ast.OpGt: bytecode.OpLoopGt,
 	ast.OpGe: bytecode.OpLoopGe,
 }
 
-var loopConstJumps = map[ast.Op]bytecode.Opcode{
+var loopConstJumps = [ast.OpDec + 1]bytecode.Opcode{
 	ast.OpLt: bytecode.OpLoopLtK,
 	ast.OpLe: bytecode.OpLoopLeK,
 	ast.OpGt: bytecode.OpLoopGtK,
@@ -853,10 +853,10 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 		if j, ok := f.literalJump(n, false); ok {
 			return jumpAt(j)
 		}
-		if op, ok := compareJumps[n.Op]; ok {
+		if op := compareJumps[n.Op]; op != 0 {
 			l := f.operandBefore(n.Left, n.Right)
 			if k, isNum := numberLit(n.Right); isNum {
-				if kop, ok := compareConstJumps[n.Op]; ok {
+				if kop := compareConstJumps[n.Op]; kop != 0 {
 					return jumpAt(f.emit(kop, 0, l, f.constNum(k)))
 				}
 			}
@@ -926,7 +926,7 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 		if f.literalLoop(n, true, top) {
 			return
 		}
-		if op, ok := loopJumps[n.Op]; ok {
+		if op := loopJumps[n.Op]; op != 0 {
 			l := f.operandBefore(n.Left, n.Right)
 			if k, isNum := numberLit(n.Right); isNum {
 				f.emit(loopConstJumps[n.Op], top, l, f.constNum(k))
@@ -936,7 +936,7 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 			f.emit(op, top, l, r)
 			return
 		}
-		if _, ok := compareJumps[n.Op]; ok {
+		if compareJumps[n.Op] != 0 {
 			// The fused jumps of the other comparisons leave the loop when they fail.
 			f.loopBackOver(e, top)
 			return
@@ -1057,7 +1057,7 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 		if j, ok := f.literalJump(n, true); ok {
 			return jumpAt(j)
 		}
-		if _, ok := compareJumps[n.Op]; ok {
+		if compareJumps[n.Op] != 0 {
 			// Jump over a jump: the fused instructions only exist for the false case.
 			no := f.jumpIfFalse(e)
 			yes := f.jump()
@@ -2847,7 +2847,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					return
 				}
 				if k, ok := numberLit(n.Value); ok {
-					if op, ok := constOps[n.Op]; ok {
+					if op := constOps[n.Op]; op != 0 {
 						f.emit(op, local, local, f.constArg(op, k))
 						if dst >= 0 && dst != local {
 							f.emit(bytecode.OpMove, dst, local, 0)
@@ -2906,7 +2906,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 		default:
 			old := f.newReg()
 			f.loadTarget(t, old)
-			if op, ok := constOps[n.Op]; ok {
+			if op := constOps[n.Op]; op != 0 {
 				if k, ok := numberLit(n.Value); ok {
 					f.emit(op, old, old, f.constArg(op, k))
 					f.storeTarget(t, old)

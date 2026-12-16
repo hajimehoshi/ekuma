@@ -249,6 +249,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		for _, p := range node.Params {
 			c.step()
 			if id, ok := p.(*ast.Identifier); ok {
+				if f.mutated == nil {
+					f.mutated = map[string]bool{}
+				}
 				f.mutated[id.Name] = true
 			}
 		}

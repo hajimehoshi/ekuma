@@ -543,10 +543,11 @@ type Handler struct {
 
 // UpvalDesc says where a closure finds a variable of an enclosing function.
 type UpvalDesc struct {
+	Index int32
+
 	// Local says whether [UpvalDesc.Index] is a register of the enclosing function or one of its
 	// upvalues.
 	Local bool
-	Index int32
 
 	// ByValue says that the register [UpvalDesc.Index] of the enclosing function holds the
 	// final value of the variable whenever the closure is created, so that the closure can keep
@@ -731,6 +732,18 @@ const (
 // EvalVar is a variable that eval code sees.
 type EvalVar struct {
 	Name string
+
+	// Local and [EvalVar.Index] say where the variable is, as in [UpvalDesc].
+	Index int32
+
+	// VarLocal, [EvalVar.VarIndex], and [EvalVar.VarCheck] locate the binding in the
+	// variable environment when InVarEnv is set. They differ from Local, Index, and Check
+	// when a catch parameter shadows a binding of the variable environment.
+	VarIndex int32
+
+	// Depth is the number of dynamic scopes that a reference searches before the variable.
+	Depth int32
+
 	Kind EvalVarKind
 
 	// InVarEnv says whether this binding belongs to the variable environment of non-strict eval.
@@ -743,19 +756,9 @@ type EvalVar struct {
 	// Check says whether a read can find the variable uninitialized.
 	Check bool
 
-	// Local and [EvalVar.Index] say where the variable is, as in [UpvalDesc].
-	Local bool
-	Index int32
-
-	// VarLocal, [EvalVar.VarIndex], and [EvalVar.VarCheck] locate the binding in the
-	// variable environment when InVarEnv is set. They differ from Local, Index, and Check
-	// when a catch parameter shadows a binding of the variable environment.
+	Local    bool
 	VarLocal bool
-	VarIndex int32
 	VarCheck bool
-
-	// Depth is the number of dynamic scopes that a reference searches before the variable.
-	Depth int32
 }
 
 // Position returns the 1-based source line and column of the instruction at pc,
@@ -886,8 +889,8 @@ type LocalExport struct {
 // [IndirectExport.Source] is set.
 type IndirectExport struct {
 	Name       string
-	Request    int32
 	ImportName string
+	Request    int32
 	All        bool
 	DeferAll   bool
 	Source     bool
