@@ -131,10 +131,18 @@ func (e *ScriptError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
+	var goErr error
 	if e.err != nil && storage.SameValueSnapshot(e.Value.value, e.orig) {
-		return publicInternalError(e.err.GoError())
+		goErr = e.err.GoError()
+	} else {
+		goErr = storage.GoError(e.Value.value)
 	}
-	return publicInternalError(storage.GoError(e.Value.value))
+	if ie, ok := goErr.(*xerrors.InternalError); ok {
+		return &InternalError{
+			Err: ie,
+		}
+	}
+	return goErr
 }
 
 // publicErrorIn converts engine errors and localizes thrown strings to cx when supplied.
