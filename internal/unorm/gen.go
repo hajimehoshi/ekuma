@@ -118,32 +118,62 @@ func readMappings(properties []uint32, excluded map[uint32]bool) ([]byte, map[ui
 }
 
 func encodeTables(properties []uint32, mappings []byte, compositions map[uint64]uint32) []byte {
-	// Each page of 256 code points refers to a shared block of properties.
-	var index, blocks []byte
-	blockIDs := map[[256]uint32]uint16{}
-	for block := range slices.Chunk(properties, 256) {
-		key := [256]uint32(block)
-		id, ok := blockIDs[key]
+	// 3-stage trie: 11-bit top index (uint8) -> 6-bit mid index (uint16) -> 4-bit leaf block (uint32).
+	const (
+		leafSize = 16
+		midSize  = 64
+	)
+	var leafBlocks []byte
+	leafIDs := map[[leafSize]uint32]uint16{}
+	midEntries := make([]uint16, 0, len(properties)/leafSize)
+	for block := range slices.Chunk(properties, leafSize) {
+		key := [leafSize]uint32(block)
+		id, ok := leafIDs[key]
 		if !ok {
-			id = uint16(len(blockIDs))
-			blockIDs[key] = id
+			if len(leafIDs) > math.MaxUint16 {
+				log.Fatal("too many leaf blocks")
+			}
+			id = uint16(len(leafIDs))
+			leafIDs[key] = id
 			for _, prop := range block {
-				blocks = binary.LittleEndian.AppendUint32(blocks, prop)
+				leafBlocks = binary.LittleEndian.AppendUint32(leafBlocks, prop)
 			}
 		}
-		index = binary.LittleEndian.AppendUint16(index, id)
+		midEntries = append(midEntries, id)
 	}
+
+	var topIndex, midBlocks []byte
+	midIDs := map[[midSize]uint16]uint8{}
+	for block := range slices.Chunk(midEntries, midSize) {
+		key := [midSize]uint16(block)
+		id, ok := midIDs[key]
+		if !ok {
+			if len(midIDs) > math.MaxUint8 {
+				log.Fatal("too many mid blocks")
+			}
+			id = uint8(len(midIDs))
+			midIDs[key] = id
+			for _, leafID := range block {
+				midBlocks = binary.LittleEndian.AppendUint16(midBlocks, leafID)
+			}
+		}
+		topIndex = append(topIndex, id)
+	}
+
 	var pairs []byte
 	for _, key := range slices.Sorted(maps.Keys(compositions)) {
-		pairs = binary.LittleEndian.AppendUint64(pairs, key)
-		pairs = binary.LittleEndian.AppendUint32(pairs, compositions[key])
+		entry := key<<21 | uint64(compositions[key])
+		pairs = binary.LittleEndian.AppendUint64(pairs, entry)
 	}
-	// Header: byte offsets of the mapping strings and composition pairs.
+	// Header: byte offsets of the leaf blocks, mapping strings, and composition pairs.
 	var header []byte
-	start := 8 + len(index) + len(blocks)
-	header = binary.LittleEndian.AppendUint32(header, uint32(start))
-	header = binary.LittleEndian.AppendUint32(header, uint32(start+len(mappings)))
-	return bytes.Join([][]byte{header, index, blocks, mappings, pairs}, nil)
+	leafStart := 12 + len(topIndex) + len(midBlocks)
+	mappingsStart := leafStart + len(leafBlocks)
+	pairsStart := mappingsStart + len(mappings)
+	header = binary.LittleEndian.AppendUint32(header, uint32(leafStart))
+	header = binary.LittleEndian.AppendUint32(header, uint32(mappingsStart))
+	header = binary.LittleEndian.AppendUint32(header, uint32(pairsStart))
+	return bytes.Join([][]byte{header, topIndex, midBlocks, leafBlocks, mappings, pairs}, nil)
 }
 
 func main() {

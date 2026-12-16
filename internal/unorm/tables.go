@@ -19,8 +19,9 @@ import (
 var tables string
 
 var (
-	mappingsStart = binary.LittleEndian.Uint32([]byte(tables[:4]))
-	pairsStart    = binary.LittleEndian.Uint32([]byte(tables[4:8]))
+	leafStart     = binary.LittleEndian.Uint32([]byte(tables[:4]))
+	mappingsStart = binary.LittleEndian.Uint32([]byte(tables[4:8]))
+	pairsStart    = binary.LittleEndian.Uint32([]byte(tables[8:12]))
 	mappings      = tables[mappingsStart:pairsStart]
 	pairs         = tables[pairsStart:]
 )
@@ -43,11 +44,20 @@ func lookup(r rune) property {
 	if r < utf8.RuneSelf || r > utf8.MaxRune {
 		return 0
 	}
-	const blocksStart = 8 + (utf8.MaxRune+1)/256*2
-	page := 8 + int(r>>8)*2
-	block := int(binary.LittleEndian.Uint16([]byte(tables[page : page+2])))
-	i := blocksStart + (block*256+int(r&255))*4
-	return property(binary.LittleEndian.Uint32([]byte(tables[i : i+4])))
+	const (
+		leafShift = 4
+		leafSize  = 1 << leafShift
+		midShift  = 6
+		midSize   = 1 << midShift
+		topShift  = leafShift + midShift
+		headerLen = 12
+		midStart  = headerLen + (utf8.MaxRune+1)>>topShift
+	)
+	midBlock := uint32(tables[headerLen+int(r>>topShift)])
+	midOff := uint32(midStart) + (midBlock*midSize+uint32((r>>leafShift)&(midSize-1)))*2
+	leafBlock := uint32(binary.LittleEndian.Uint16([]byte(tables[midOff : midOff+2])))
+	leafOff := leafStart + (leafBlock*leafSize+uint32(r&(leafSize-1)))*4
+	return property(binary.LittleEndian.Uint32([]byte(tables[leafOff : leafOff+4])))
 }
 
 // CombiningClass returns the canonical combining class of r.
@@ -120,13 +130,13 @@ func primaryComposite(a, b rune) (rune, bool) {
 		return a + t, true
 	}
 	key := uint64(a)<<21 | uint64(b)
-	// Each composition is a sorted pair key followed by the composite code point.
-	const size = 12
+	// Each composition packs (a<<42 | b<<21 | composite) into a sorted uint64.
+	const size = 8
 	i, ok := sort.Find(len(pairs)/size, func(i int) int {
-		return cmp.Compare(key, binary.LittleEndian.Uint64([]byte(pairs[i*size:i*size+8])))
+		return cmp.Compare(key, binary.LittleEndian.Uint64([]byte(pairs[i*size:i*size+8]))>>21)
 	})
 	if !ok {
 		return 0, false
 	}
-	return rune(binary.LittleEndian.Uint32([]byte(pairs[i*size+8 : (i+1)*size]))), true
+	return rune(binary.LittleEndian.Uint64([]byte(pairs[i*size:i*size+8])) & (1<<21 - 1)), true
 }
