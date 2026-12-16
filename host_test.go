@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -1921,37 +1922,68 @@ func TestAtomicsWaitCancelForwardsNotification(t *testing.T) {
 		ctx1, cancel1 := context.WithCancel(t.Context())
 		ctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
 
+		waiting1 := make(chan struct{})
+		var once1 sync.Once
+		vm1.SetClock(func() time.Time {
+			once1.Do(func() { close(waiting1) })
+			return time.Now()
+		})
+		waiting2 := make(chan struct{})
+		var once2 sync.Once
+		vm2.SetClock(func() time.Time {
+			once2.Do(func() { close(waiting2) })
+			return time.Now()
+		})
+
 		err1Ch := make(chan error, 1)
 		res2Ch := make(chan string, 1)
 		err2Ch := make(chan error, 1)
 
 		go func() {
-			_, err := runScript(ctx1, &vm1, "w1.js", `Atomics.wait(new Int32Array(sab), 0, 0)`)
+			_, err := runScript(ctx1, &vm1, "w1.js", `Atomics.wait(new Int32Array(sab), 0, 0, 60000)`)
 			err1Ch <- err
 		}()
-		// Give vm1 a moment to enqueue first, then start vm2.
-		time.Sleep(time.Millisecond)
+		select {
+		case <-waiting1:
+		case err1 := <-err1Ch:
+			cancel1()
+			cancel2()
+			t.Fatalf("vm1 exited before waiting: %v", err1)
+		}
+
 		go func() {
-			v, err := runScript(ctx2, &vm2, "w2.js", `Atomics.wait(new Int32Array(sab), 0, 0)`)
+			v, err := runScript(ctx2, &vm2, "w2.js", `Atomics.wait(new Int32Array(sab), 0, 0, 60000)`)
 			if err != nil {
 				err2Ch <- err
 				return
 			}
 			res2Ch <- v.String()
 		}()
-		time.Sleep(2 * time.Millisecond)
+		select {
+		case <-waiting2:
+		case res2 := <-res2Ch:
+			cancel1()
+			<-err1Ch
+			cancel2()
+			t.Fatalf("vm2 exited before waiting with result %q", res2)
+		case err2 := <-err2Ch:
+			cancel1()
+			<-err1Ch
+			cancel2()
+			t.Fatalf("vm2 exited before waiting: %v", err2)
+		}
 
 		// Race cancelling vm1 against notifying 1 waiter.
 		go cancel1()
 		notified := run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
+		if notified != "1" {
+			t.Errorf("notified = %q, want 1", notified)
+		}
 
 		err1 := <-err1Ch
 		cancel1()
 		if err1 == nil {
 			// vm1 consumed the notification cleanly; wake vm2 so the iteration finishes.
-			run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
-		} else if notified == "0" {
-			// Neither was waiting yet; wake vm2 if needed.
 			run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
 		}
 
@@ -1961,7 +1993,8 @@ func TestAtomicsWaitCancelForwardsNotification(t *testing.T) {
 				t.Errorf("vm2 result = %q, want ok", res2)
 			}
 		case err2 := <-err2Ch:
-			t.Errorf("vm2 failed (notification lost?): %v", err2)
+			cancel2()
+			t.Fatalf("vm2 failed (notification lost?): %v", err2)
 		}
 		cancel2()
 	}
