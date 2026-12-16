@@ -25,15 +25,15 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		tightMaxGap = 8 << 20
 	)
 
-	shortRace := testing.Short() && raceEnabled
+	shortMode := testing.Short()
 	pickSize := func(full, scaled int) int {
-		if shortRace {
+		if shortMode {
 			return scaled
 		}
 		return full
 	}
 	scalePolls := func(n uint64) uint64 {
-		if !shortRace || n == 0 {
+		if !shortMode || n == 0 {
 			return n
 		}
 		return max(1, n/8)
@@ -578,7 +578,7 @@ func TestBufferCopyPolls(t *testing.T) {
 	ctx := t.Context()
 	bufSize := 32 << 20
 	var minPolls uint64 = 31
-	if testing.Short() && raceEnabled {
+	if testing.Short() {
 		bufSize = 4 << 20
 		minPolls = 3
 	}

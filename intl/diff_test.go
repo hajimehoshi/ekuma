@@ -298,13 +298,15 @@ func TestIntlDiff(t *testing.T) {
 	val := evalLocale(t, vm.InitialRealm(), diffScript)
 	ekumaRes, order := parseDiffLines(t, val)
 
+	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(t.Context(), refBin, "-e", "console.log("+diffScript+")")
 	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=en_US.UTF-8")
-	refOut, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s failed: %v\n%s", refBin, err, refOut)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s failed: %v\nstdout: %s\nstderr: %s", refBin, err, stdout.String(), stderr.String())
 	}
-	refRes, _ := parseDiffLines(t, string(refOut))
+	refRes, _ := parseDiffLines(t, stdout.String())
 
 	known := loadDiffKnown(t, filepath.Join("testdata", "diff-known.txt"))
 
@@ -316,6 +318,9 @@ func TestIntlDiff(t *testing.T) {
 			continue
 		}
 		if got == want {
+			if reason, isKnown := known[id]; isKnown {
+				t.Errorf("%s now matches %s; remove stale entry from diff-known.txt (%s)", id, refBin, reason)
+			}
 			continue
 		}
 		if reason, ok := known[id]; ok {

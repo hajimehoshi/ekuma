@@ -111,6 +111,14 @@ func inPinnedZoneProcess(t *testing.T) bool {
 	}
 	archive := os.Getenv("EKUMA_ICU_ZONEINFO")
 	if archive == "" {
+		if cacheDir, err := os.UserCacheDir(); err == nil {
+			cached := filepath.Join(cacheDir, "ekuma", "icu-zoneinfo.zip")
+			if _, err := os.Stat(cached); err == nil {
+				archive = cached
+			}
+		}
+	}
+	if archive == "" {
 		archive = filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip")
 	}
 	archive, err := filepath.Abs(archive)
@@ -128,9 +136,16 @@ func inPinnedZoneProcess(t *testing.T) bool {
 	cmd := exec.CommandContext(t.Context(), exe, "-test.run="+strings.Join(names, "/"), "-test.v")
 	cmd.Env = append(os.Environ(), child+"="+t.Name(), "ZONEINFO="+archive, "TZ=UTC")
 	out, err := cmd.CombinedOutput()
-	t.Logf("%s", out)
 	if err != nil {
+		t.Logf("%s", out)
 		t.Fatalf("transition test subprocess: %v", err)
+	}
+	for line := range strings.SplitSeq(strings.TrimRight(string(out), "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == "PASS" || strings.HasPrefix(trimmed, "=== RUN") || strings.HasPrefix(trimmed, "--- PASS:") {
+			continue
+		}
+		t.Logf("child: %s", line)
 	}
 	return false
 }

@@ -44,9 +44,9 @@ func Example_modules() {
 		}
 		var m *ekuma.Module
 		if req.Attributes["type"] == "json" {
-			m, err = vm.ParseJSONModule(ctx, name, string(src))
+			m, err = req.Realm.ParseJSONModule(ctx, name, string(src))
 		} else {
-			m, err = vm.ParseModule(ctx, name, string(src))
+			m, err = req.Realm.ParseModule(ctx, name, string(src))
 		}
 		if err != nil {
 			return nil, err
@@ -56,7 +56,10 @@ func Example_modules() {
 	}
 	vm.SetModuleLoader(load)
 
-	m, err := load(context.Background(), ekuma.ModuleRequest{Specifier: "main.js"})
+	m, err := load(context.Background(), ekuma.ModuleRequest{
+		Realm:     vm.InitialRealm(),
+		Specifier: "main.js",
+	})
 	if err != nil {
 		panic(err)
 	}
@@ -177,11 +180,16 @@ func ExampleVM_NewRealm() {
 // returns at once when the store came first.
 func Example_sharedArrayBuffer() {
 	ctx := context.Background()
-	blocks := make(chan *ekuma.SharedDataBlock)
-	done := make(chan error)
+	blocks := make(chan *ekuma.SharedDataBlock, 1)
+	done := make(chan error, 1)
 	go func() {
+		block, ok := <-blocks
+		if !ok {
+			done <- nil
+			return
+		}
 		var worker ekuma.VM
-		if err := worker.Global().Set(ctx, "sab", <-blocks); err != nil {
+		if err := worker.Global().Set(ctx, "sab", block); err != nil {
 			done <- err
 			return
 		}
@@ -195,6 +203,13 @@ func Example_sharedArrayBuffer() {
 		}
 		_, err = s.Evaluate(ctx)
 		done <- err
+	}()
+	sent := false
+	defer func() {
+		if !sent {
+			close(blocks)
+		}
+		<-done
 	}()
 
 	var vm ekuma.VM
@@ -210,6 +225,7 @@ func Example_sharedArrayBuffer() {
 		return
 	}
 	blocks <- sab.SharedDataBlock()
+	sent = true
 	wait, err := vm.ParseScript(ctx, "wait.js", `Atomics.wait(ia, 0, 0); Atomics.load(ia, 0)`)
 	if err != nil {
 		fmt.Println(err)
@@ -224,6 +240,8 @@ func Example_sharedArrayBuffer() {
 		fmt.Println(err)
 		return
 	}
+	// Refill done so the deferred wait returns immediately after normal completion.
+	done <- nil
 	fmt.Println(v.Int())
 	// Output: 42
 }

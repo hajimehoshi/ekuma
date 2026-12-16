@@ -842,7 +842,7 @@ func (suite *Test262) Run(t *testing.T) {
 			}()
 			results[i] = tt.run(h, testTimeout)
 			// Waiters can time out before the main agent resumes to notify them.
-			results[i].retry = results[i].outcome != suitePassed
+			results[i].retry = results[i].outcome != suitePassed && results[i].outcome != suiteBroken
 		})
 	})
 	waitingTests.Wait()
@@ -899,7 +899,11 @@ func (suite *Test262) Run(t *testing.T) {
 		}
 	}
 	total := len(paths) + len(expectedFailurePaths)
-	t.Logf("test262: %d of %d tests pass (%.1f%%)", passed, total, 100*float64(passed)/float64(max(total, 1)))
+	pct := 100 * float64(passed) / float64(max(total, 1))
+	if passed < total && pct >= 99.995 {
+		pct = 99.99
+	}
+	t.Logf("test262: %d of %d tests pass (%.2f%%)", passed, total, pct)
 	if failedAsExpected > 0 {
 		t.Logf("test262: %d failed as expected", failedAsExpected)
 	}

@@ -4294,8 +4294,13 @@ func TestInlineStringCodeUnits(t *testing.T) {
 
 // TestBigIntPowerOfMoreThan2To25Bits checks a power below the size limit of 2^30 bits.
 func TestBigIntPowerOfMoreThan2To25Bits(t *testing.T) {
+	t.Parallel()
 	var vm ekuma.VM
-	if got, want := run(t, &vm, `(3n ** 22000000n).toString(16).length`), "8717294"; got != want {
+	expr, want := `(3n ** 22000000n).toString(16).length`, "8717294"
+	if testing.Short() {
+		expr, want = `(3n ** 220000n).toString(16).length`, "87173"
+	}
+	if got := run(t, &vm, expr); got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }

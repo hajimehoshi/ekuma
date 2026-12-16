@@ -3958,7 +3958,12 @@ func TestModuleExportStarCancellation(t *testing.T) {
 }
 
 func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
+	chainLen := 2500
+	if testing.Short() {
+		chainLen = 600
+	}
 
 	buildDeferChain := func(t *testing.T, vm *ekuma.VM, n int, tailTLA bool) *ekuma.Module {
 		t.Helper()
@@ -3988,7 +3993,7 @@ func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
 		for _, tailTLA := range []bool{false, true} {
 			t.Run(fmt.Sprintf("tailTLA=%t", tailTLA), func(t *testing.T) {
 				var vm ekuma.VM
-				root := buildDeferChain(t, &vm, 2500, tailTLA)
+				root := buildDeferChain(t, &vm, chainLen, tailTLA)
 				p, err := root.Evaluate(ctx)
 				if err != nil {
 					t.Fatalf("Evaluate: %v", err)
@@ -4031,7 +4036,7 @@ func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
 
 	t.Run("EvaluateCancellation", func(t *testing.T) {
 		var vm ekuma.VM
-		root := buildDeferChain(t, &vm, 2500, false)
+		root := buildDeferChain(t, &vm, chainLen, false)
 		if err := root.Link(ctx); err != nil {
 			t.Fatalf("Link: %v", err)
 		}
@@ -4049,7 +4054,7 @@ func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
 
 	t.Run("ReadyForSyncExecutionCancellation", func(t *testing.T) {
 		var vm ekuma.VM
-		const n = 2500
+		n := chainLen
 		sources := make(map[string]string, n+1)
 		sources["entry"] = "import defer * as ns from \"m0\";\nglobalThis.ns = ns;\n"
 		for i := range n - 1 {

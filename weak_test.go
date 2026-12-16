@@ -633,7 +633,10 @@ func TestWeakRefClearedBeforeMicrotask(t *testing.T) {
 // TestFinalizationRegistrySharedToken checks the cleanup of many cells that share an unregister
 // token, and that unregistering the token then removes the cells that are left.
 func TestFinalizationRegistrySharedToken(t *testing.T) {
-	const n = 600000
+	n := 600000
+	if testing.Short() {
+		n = 60000
+	}
 	var vm ekuma.VM
 	if _, err := runScript(t.Context(), &vm, "setup", `
 		var token = {}, kept = [], count = 0, sum = 0;
@@ -658,7 +661,7 @@ func TestFinalizationRegistrySharedToken(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.Float() == 2*n/3 {
+		if v.Float() == float64(2*n/3) {
 			break
 		}
 		time.Sleep(time.Millisecond)

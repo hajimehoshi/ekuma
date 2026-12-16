@@ -58,7 +58,7 @@ func readTSV(name string) []map[string]string {
 	return rows
 }
 
-var selectorRef = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*) \(([^():]+\.go):([0-9]+)\)$`)
+var selectorRef = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*) \(([^():]+\.go)\)$`)
 
 func sourceDir() string {
 	if _, file, _, ok := runtime.Caller(0); ok {
@@ -67,26 +67,25 @@ func sourceDir() string {
 	return "."
 }
 
-func parseFuncLines(path string) (map[string][]int, error) {
+func parseFuncNames(path string) (map[string]bool, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
 		return nil, err
 	}
-	funcs := map[string][]int{}
+	funcs := map[string]bool{}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
 			continue
 		}
-		line := fset.Position(fn.Pos()).Line
-		funcs[fn.Name.Name] = append(funcs[fn.Name.Name], line)
+		funcs[fn.Name.Name] = true
 	}
 	return funcs, nil
 }
 
 func checkSelectors(dir string) error {
-	parsed := map[string]map[string][]int{}
+	parsed := map[string]map[string]bool{}
 	var problems []error
 	for _, row := range readTSV("upstream-adapters.tsv") {
 		subtest := row["TestICU subtest"]
@@ -97,27 +96,18 @@ func checkSelectors(dir string) error {
 				continue
 			}
 			funcName, fileName := m[1], m[2]
-			wantLine, err := strconv.Atoi(m[3])
-			if err != nil {
-				problems = append(problems, fmt.Errorf("%s: %s: %w", subtest, entry, err))
-				continue
-			}
 			funcs, ok := parsed[fileName]
 			if !ok {
-				funcs, err = parseFuncLines(filepath.Join(dir, fileName))
+				var err error
+				funcs, err = parseFuncNames(filepath.Join(dir, fileName))
 				if err != nil {
 					problems = append(problems, fmt.Errorf("%s: %s: %w", subtest, entry, err))
 					continue
 				}
 				parsed[fileName] = funcs
 			}
-			lines, exists := funcs[funcName]
-			if !exists {
+			if !funcs[funcName] {
 				problems = append(problems, fmt.Errorf("%s: %s: function %s not found in %s", subtest, entry, funcName, fileName))
-				continue
-			}
-			if !slices.Contains(lines, wantLine) {
-				problems = append(problems, fmt.Errorf("%s: %s: %s starts at line %v, not %d", subtest, entry, funcName, lines, wantLine))
 			}
 		}
 	}

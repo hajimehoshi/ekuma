@@ -13,9 +13,14 @@ import (
 )
 
 func TestInternalErrorClaimConcurrent(t *testing.T) {
+	t.Parallel()
+	sentinel := errors.New("boom")
 	e := &xerrors.InternalError{
 		Op:  "test",
-		Err: errors.New("boom"),
+		Err: sentinel,
+	}
+	if !errors.Is(e, sentinel) {
+		t.Error("errors.Is(e, sentinel) = false, want true")
 	}
 	const goroutines = 16
 	var winners atomic.Int32
@@ -42,6 +47,7 @@ func TestInternalErrorClaimConcurrent(t *testing.T) {
 }
 
 func TestInternalErrorNilSafety(t *testing.T) {
+	t.Parallel()
 	var nilErr *xerrors.InternalError
 	if nilErr.Claim(1) {
 		t.Error("nil InternalError.Claim returned true, want false")

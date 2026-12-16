@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -327,7 +329,8 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 	}
 	// Resolve any remaining gates opened by later microtasks/reentrant evaluations.
 	for len(gates) > 0 {
-		for idx, cap := range gates {
+		for _, idx := range slices.Sorted(maps.Keys(gates)) {
+			cap := gates[idx]
 			delete(gates, idx)
 			cx.Run(func() {
 				cx.ResolveCapability(cap, storage.Undefined)
@@ -1304,7 +1307,7 @@ func TestModuleFailedSCCMultiAsyncDepsDefer(t *testing.T) {
 func TestModuleModelDiffNode(t *testing.T) {
 	envDiff := strings.TrimSpace(os.Getenv("EKUMA_NODE_DIFF"))
 	envNode := strings.TrimSpace(os.Getenv("EKUMA_NODE"))
-	if envDiff == "" && envNode == "" {
+	if (envDiff == "" || envDiff == "0") && envNode == "" {
 		t.Skip("set EKUMA_NODE_DIFF=1 or EKUMA_NODE=/path/to/node to run differential module tests against Node.js")
 	}
 	nodePath := envNode
@@ -1320,7 +1323,7 @@ func TestModuleModelDiffNode(t *testing.T) {
 	probeDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(probeDir, "dep.mjs"), []byte("export const x = 1;\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(probeDir, "main.mjs"), []byte("import defer * as d from './dep.mjs'; void d.x;\n"), 0o600)
-	deferSupported := exec.Command(nodePath, filepath.Join(probeDir, "main.mjs")).Run() == nil
+	deferSupported := exec.CommandContext(t.Context(), nodePath, filepath.Join(probeDir, "main.mjs")).Run() == nil
 
 	type diffCase struct {
 		name      string
@@ -1400,7 +1403,7 @@ process.stdout.write(JSON.stringify({ok, logs: globalThis.__log}));
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
-			cmd := exec.Command(nodePath, runnerPath)
+			cmd := exec.CommandContext(t.Context(), nodePath, runnerPath)
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr
 			if err := cmd.Run(); err != nil {
