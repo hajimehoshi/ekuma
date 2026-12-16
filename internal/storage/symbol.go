@@ -38,24 +38,59 @@ func NewPrivateName(desc wtf8.String) *Object {
 	})
 }
 
+const (
+	symbolRegistryMinSweep      = 64
+	symbolRegistryBytesMinSweep = 4 << 20
+)
+
+// symbolRegistry holds the GlobalSymbolRegistry List, indexing registered symbols weakly so
+// unreachable registered symbols and their key strings are reclaimed after GC.
+type symbolRegistry struct {
+	table      sweptTable[wtf8.String, Object]
+	addedBytes int
+}
+
+func (r *symbolRegistry) get(key wtf8.String) *Object {
+	return r.table.get(key)
+}
+
+func (r *symbolRegistry) put(key wtf8.String, sym *Object) {
+	r.addedBytes += len(key)
+	if r.addedBytes >= symbolRegistryBytesMinSweep {
+		r.addedBytes = 0
+		if currentGCEpoch() != r.table.epoch {
+			r.table.sweep(nil)
+		}
+	}
+	r.table.put(key, sym, symbolRegistryMinSweep, true, nil)
+}
+
+func (r *symbolRegistry) hasEntries() bool {
+	return len(r.table.entries) > 0
+}
+
+func (r *symbolRegistry) sweepIfNewEpoch(ep uint32) {
+	if len(r.table.entries) > 0 && ep != r.table.epoch {
+		r.addedBytes = 0
+		r.table.sweep(nil)
+	}
+}
+
 // RegisteredSymbol returns the symbol of the GlobalSymbolRegistry List with the key key,
 // which it adds when there is none.
 func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
-	if s, ok := sp.symbolRegistry[key]; ok {
+	if s := sp.symbolRegistry.get(key); s != nil {
 		return s
 	}
-	if sp.symbolRegistry == nil {
-		sp.symbolRegistry = map[wtf8.String]*Object{}
-	}
 	s := sp.NewSymbol(key, true)
-	sp.symbolRegistry[s.RawString()] = s
+	sp.symbolRegistry.put(s.RawString(), s)
 	return s
 }
 
 // KeyForSymbol implements KeyForSymbol: it returns the key of the symbol sym in the
 // GlobalSymbolRegistry List, and reports whether sym is in it.
 func (sp *Space) KeyForSymbol(sym *Object) (wtf8.String, bool) {
-	if r, ok := sp.symbolRegistry[sym.RawString()]; !ok || r != sym {
+	if sp.symbolRegistry.get(sym.RawString()) != sym {
 		return "", false
 	}
 	return sym.RawString(), true

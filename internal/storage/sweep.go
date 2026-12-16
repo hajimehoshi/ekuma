@@ -8,6 +8,8 @@ import (
 	"weak"
 )
 
+const sweptMinInserts = 256
+
 // sweptTable maps keys to values without keeping alive for good the values that nothing else
 // refers to. The zero value is an empty table.
 //
@@ -23,7 +25,7 @@ type sweptTable[K comparable, V any] struct {
 	sweepAt int
 
 	// inserts counts the insertions into a table of at least that minimum and fewer than sweepAt
-	// entries. Once inserts reaches max(256, len(entries)/4), the table is swept if a GC cycle
+	// entries. Once inserts reaches sweptMinInserts, the table is swept if a GC cycle
 	// ended since epoch, the GC epoch at the last sweep.
 	inserts uint32
 	epoch   uint32
@@ -59,12 +61,13 @@ func (t *sweptTable[K, V]) get(key K) *V {
 func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
 	if t.entries == nil {
 		t.entries = map[K]sweptRef[V]{}
+		t.epoch = currentGCEpoch()
 	}
 	if len(t.entries) >= max(t.sweepAt, minSweep) {
 		t.sweep(keep)
 	} else if len(t.entries) >= minSweep {
 		t.inserts++
-		if int64(t.inserts) >= int64(max(256, len(t.entries)/4)) {
+		if t.inserts >= sweptMinInserts {
 			t.inserts = 0
 			if ep := currentGCEpoch(); ep != t.epoch {
 				t.sweep(keep)
@@ -106,9 +109,13 @@ func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 	// A map keeps the memory of its largest size, so a table that lost most of its entries
 	// is copied to a new map.
 	if len(t.entries) < n/2 {
-		m := make(map[K]sweptRef[V], len(t.entries))
-		maps.Copy(m, t.entries)
-		t.entries = m
+		if len(t.entries) == 0 {
+			t.entries = nil
+		} else {
+			m := make(map[K]sweptRef[V], len(t.entries))
+			maps.Copy(m, t.entries)
+			t.entries = m
+		}
 	}
 	n = len(t.entries)
 	t.sweepAt = n + n/2

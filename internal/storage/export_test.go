@@ -262,3 +262,54 @@ func (s *SweptTableForTest) IsStrong(key int) bool {
 	ref, ok := s.t.entries[key]
 	return ok && ref.strong != nil
 }
+
+// SparseIndicesCapForTest returns the capacity of r's sparseIndexCache.indices slice.
+func SparseIndicesCapForTest(r *RealmPart) int {
+	return cap(r.sparseIndices.indices)
+}
+
+// ListSparseIndicesForTest populates r's sparseIndexCache for o and returns the cached slice length.
+func ListSparseIndicesForTest(r *RealmPart, o *Object) int {
+	return len(r.sparseIndices.list(o))
+}
+
+// SymbolRegistryCountForTest returns the number of map entries in r's symbolRegistry.
+func SymbolRegistryCountForTest(r *RealmPart) int {
+	return len(r.symbolRegistry.table.entries)
+}
+
+// WeakTableKeysRoomForTest returns t.keys.room (or 0 if t.keys is nil).
+func WeakTableKeysRoomForTest(t *WeakTable) int {
+	if t.keys == nil {
+		return 0
+	}
+	t.keys.mu.Lock()
+	defer t.keys.mu.Unlock()
+	return t.keys.room
+}
+
+// WeakTablePrimSlotsLenForTest returns len(t.prims.slots) (or 0 if t.prims is nil).
+func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
+	if t.prims == nil {
+		return 0
+	}
+	return len(t.prims.slots)
+}
+
+// ElemsLenAndSparseForTest returns len(o.elems) and whether objSparse is set on o.
+func ElemsLenAndSparseForTest(o *Object) (int, bool) {
+	return len(o.elems), o.flags&objSparse != 0
+}
+
+// WeakElemsBackingForTest returns a weak pointer to the first element of o.elems.
+func WeakElemsBackingForTest(o *Object) weak.Pointer[Value] {
+	if len(o.elems) == 0 {
+		return weak.Pointer[Value]{}
+	}
+	return weak.Make(&o.elems[0])
+}
+
+// InternedCountForTest returns the number of entries in r.strings.interned.
+func InternedCountForTest(r *RealmPart) int {
+	return len(r.strings.interned.entries)
+}

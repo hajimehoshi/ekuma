@@ -27,6 +27,9 @@ func newKeys(n int) []storage.Value {
 // garbage collection, and stops early once done reports true. It returns the values it set last.
 func useLightly(t *storage.WeakTable, keys []storage.Value, value func(i int) storage.Value, done func() bool) []storage.Value {
 	last := make([]storage.Value, len(keys))
+	for i, k := range keys {
+		last[i], _ = t.Get(k)
+	}
 	for range 10 {
 		runtime.GC()
 		if done() {
@@ -169,42 +172,45 @@ func TestStringTableSkipsSameEpochByteSweep(t *testing.T) {
 	runtime.KeepAlive(kept)
 }
 
-// TestSweptTableScalesPeriodicCheckInterval verifies that large live tables scale their periodic
-// GC-epoch sweep interval proportionally to len(entries) rather than sweeping every 256 inserts.
-func TestSweptTableScalesPeriodicCheckInterval(t *testing.T) {
+// TestSweptTableEpochPeriodicSweep verifies that a large sweptTable sweeps after 256 inserts
+// once a GC cycle has completed, without sweeping redundantly within the same GC epoch.
+func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 	const base = 4096
 	var tbl storage.SweptTableForTest
-	vals := make([]int, base+2000)
+	vals := make([]int, base+1000)
 	for i := range base {
 		vals[i] = i
 		tbl.Put(i, &vals[i], 1024, false)
 	}
 	// Sweep once so inserts is 0 and sweepAt is 1.5*base (6144).
 	tbl.Sweep()
-	// Insert a strong probe entry, advance GC epoch, and insert 512 entries (>= 256, < len/4).
+	// Insert a strong probe entry and 512 more entries in the same GC epoch (no GC).
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+
 	probeKey := base
 	vals[probeKey] = probeKey
 	tbl.Put(probeKey, &vals[probeKey], 1024, false)
 	if !tbl.IsStrong(probeKey) {
 		t.Fatal("probe entry should start strong")
 	}
-	runtime.GC()
 	for i := 1; i <= 512; i++ {
 		k := base + i
 		vals[k] = k
 		tbl.Put(k, &vals[k], 1024, false)
 	}
 	if !tbl.IsStrong(probeKey) {
-		t.Error("large sweptTable swept prematurely after 512 inserts (< len/4)")
+		t.Error("sweptTable swept redundantly within the same GC epoch")
 	}
-	// Continuing past len/4 inserts after a GC cycle should trigger the scaled periodic sweep.
-	for i := 513; i <= 1500; i++ {
+	// After a GC cycle completes, 256 inserts must trigger the epoch sweep regardless of len(entries).
+	runtime.GC()
+	for i := 513; i <= 768; i++ {
 		k := base + i
 		vals[k] = k
 		tbl.Put(k, &vals[k], 1024, false)
 	}
 	if tbl.IsStrong(probeKey) {
-		t.Error("large sweptTable did not sweep after exceeding scaled periodic interval")
+		t.Error("sweptTable did not sweep after 256 inserts in a new GC epoch")
 	}
 	runtime.KeepAlive(vals)
 }
@@ -431,5 +437,214 @@ func TestInternPromotesWeakToKept(t *testing.T) {
 			}
 			runtime.KeepAlive(r)
 		})
+	}
+}
+
+func TestDeleteElementAdversarialOrderSparsifies(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	const n = 500000
+	vals := make([]storage.Value, n)
+	for i := range vals {
+		vals[i] = storage.Number(float64(i))
+	}
+	arr := r.NewArray(vals)
+	weakBacking := storage.WeakElemsBackingForTest(arr)
+	if weakBacking.Value() == nil {
+		t.Fatal("expected dense elems backing slice")
+	}
+
+	// Adversarial order: delete all even indices first, then odd indices until sparsified.
+	for i := uint32(0); i < n; i += 2 {
+		if elemsLen, _ := storage.ElemsLenAndSparseForTest(arr); int(i) < elemsLen {
+			if !r.DeleteElement(arr, i) {
+				t.Fatalf("DeleteElement(%d) failed", i)
+			}
+		} else {
+			break
+		}
+	}
+	for i := uint32(1); i < n; i += 2 {
+		if elemsLen, _ := storage.ElemsLenAndSparseForTest(arr); int(i) < elemsLen {
+			if !r.DeleteElement(arr, i) {
+				t.Fatalf("DeleteElement(%d) failed", i)
+			}
+		} else {
+			break
+		}
+	}
+
+	elemsLen, sparse := storage.ElemsLenAndSparseForTest(arr)
+	if elemsLen != 0 || !sparse {
+		t.Errorf("after deleting all elements: elemsLen=%d sparse=%v, want 0, true", elemsLen, sparse)
+	}
+	for range 20 {
+		runtime.GC()
+		if weakBacking.Value() == nil {
+			break
+		}
+	}
+	if weakBacking.Value() != nil {
+		t.Error("backing dense elems slice was not released after adversarial-order deletion")
+	}
+	runtime.KeepAlive(arr)
+}
+
+func TestSparseIndexCacheShrinksIndices(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	big := r.NewArray(nil)
+	for i := range uint32(6000) {
+		r.AddIndex(big, 1000000+i*100, storage.Number(float64(i)), storage.FlagsData)
+	}
+	if n := storage.ListSparseIndicesForTest(r, big); n != 6000 {
+		t.Fatalf("big sparse indices = %d, want 6000", n)
+	}
+	if capBefore := storage.SparseIndicesCapForTest(r); capBefore < 6000 {
+		t.Fatalf("cap before shrink = %d, want >= 6000", capBefore)
+	}
+
+	small := r.NewArray(nil)
+	r.AddIndex(small, 1000000, storage.Number(1), storage.FlagsData)
+	if n := storage.ListSparseIndicesForTest(r, small); n != 1 {
+		t.Fatalf("small sparse indices = %d, want 1", n)
+	}
+	if capAfter := storage.SparseIndicesCapForTest(r); capAfter > 4096 {
+		t.Errorf("sparseIndexCache.indices cap after small array = %d, want <= 4096", capAfter)
+	}
+}
+
+func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	r.InitPrimitiveShapes()
+
+	// Keep one registered symbol alive across GC cycles and verify KeyForSymbol / CanBeHeldWeakly.
+	liveKey := wtf8.String("live_registered_symbol")
+	liveSym := r.RegisteredSymbol(liveKey)
+
+	const count = 50
+	weakSyms := make([]weak.Pointer[storage.Object], count)
+	weakBytes := make([]weak.Pointer[byte], count)
+	pad := strings.Repeat("s", 1<<20)
+	func() {
+		for i := range count {
+			key := wtf8.String(fmt.Sprintf("%04d_%s", i, pad))
+			sym := r.RegisteredSymbol(key)
+			weakSyms[i] = weak.Make(sym)
+			weakBytes[i] = storage.WeakStringBackingForTest(sym)
+		}
+	}()
+
+	var aliveSyms, aliveBytes int
+	for range 20 {
+		runtime.GC()
+		r.SweepStale()
+		runtime.GC()
+		aliveSyms, aliveBytes = 0, 0
+		for i := range count {
+			if weakSyms[i].Value() != nil {
+				aliveSyms++
+			}
+			if weakBytes[i].Value() != nil {
+				aliveBytes++
+			}
+		}
+		if storage.SymbolRegistryCountForTest(r) <= 1 && aliveSyms == 0 && aliveBytes == 0 {
+			break
+		}
+	}
+	if got := storage.SymbolRegistryCountForTest(r); got != 1 {
+		t.Errorf("symbolRegistry entry count = %d, want 1 (only live symbol)", got)
+	}
+	if aliveSyms != 0 || aliveBytes != 0 {
+		t.Errorf("unreachable registered symbols retained: syms=%d bytes=%d, want 0, 0", aliveSyms, aliveBytes)
+	}
+
+	// Live registered symbol must still be recognized by KeyForSymbol and rejected by CanBeHeldWeakly.
+	if k, ok := r.KeyForSymbol(liveSym); !ok || k != liveKey {
+		t.Errorf("KeyForSymbol(liveSym) = (%q, %v), want (%q, true)", k, ok, liveKey)
+	}
+	if r.CanBeHeldWeakly(storage.ObjectValue(liveSym)) {
+		t.Error("CanBeHeldWeakly(liveSym) = true, want false for registered symbol")
+	}
+	if got := r.RegisteredSymbol(liveKey); got != liveSym {
+		t.Error("RegisteredSymbol(liveKey) returned a different symbol while liveSym is alive")
+	}
+	runtime.KeepAlive(liveSym)
+}
+
+func TestWeakTableDeleteShrinksTables(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	r.InitPrimitiveShapes()
+
+	t.Run("objectKeys", func(t *testing.T) {
+		const n = 512
+		first, table := storage.NewWeakTable(), storage.NewWeakTable()
+		keys := newKeys(n)
+		for _, k := range keys {
+			first.Set(k, storage.Number(0))
+			table.Set(k, storage.ObjectValue(storage.NewObject(nil)))
+		}
+		if room := storage.WeakTableKeysRoomForTest(table); room < n {
+			t.Fatalf("room before deletes = %d, want >= %d", room, n)
+		}
+		for _, k := range keys {
+			if !table.Delete(k) {
+				t.Fatal("Delete returned false")
+			}
+		}
+		if room := storage.WeakTableKeysRoomForTest(table); room > 64 {
+			t.Errorf("weakTableKeys.room after bulk delete = %d, want <= 64", room)
+		}
+		runtime.KeepAlive(first)
+		runtime.KeepAlive(keys)
+	})
+
+	t.Run("symbolKeysPrimValues", func(t *testing.T) {
+		const n = 512
+		first, table := storage.NewWeakTable(), storage.NewWeakTable()
+		syms := make([]storage.Value, n)
+		for i := range syms {
+			syms[i] = storage.ObjectValue(r.NewSymbol(wtf8.String(fmt.Sprintf("sym%d", i)), true))
+			first.Set(syms[i], storage.Number(0))
+			table.Set(syms[i], storage.Number(float64(i)))
+		}
+		if slots := storage.WeakTablePrimSlotsLenForTest(table); slots <= 64 {
+			t.Fatalf("prim slots before deletes = %d, want > 64", slots)
+		}
+		for _, k := range syms {
+			if !table.Delete(k) {
+				t.Fatal("Delete returned false")
+			}
+		}
+		if slots := storage.WeakTablePrimSlotsLenForTest(table); slots > 64 {
+			t.Errorf("weakPrims slots after deleting all symbol keys = %d, want <= 64", slots)
+		}
+		runtime.KeepAlive(first)
+		runtime.KeepAlive(syms)
+	})
+}
+
+func TestInternedShortKeysShrinkAfterGCAndSweepStale(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	r.InitPrimitiveShapes()
+	const n = 50000
+	func() {
+		held := make([]*storage.Object, n)
+		for i := range n {
+			held[i] = r.Intern(wtf8.String(fmt.Sprintf("k%d", i)))
+		}
+		if got := storage.InternedCountForTest(r); got < n {
+			t.Fatalf("interned count before GC = %d, want >= %d", got, n)
+		}
+		runtime.KeepAlive(held)
+	}()
+	for range 6 {
+		runtime.GC()
+		r.SweepStale()
+		if storage.InternedCountForTest(r) == 0 {
+			break
+		}
+	}
+	if got := storage.InternedCountForTest(r); got != 0 {
+		t.Errorf("interned count after GC + SweepStale = %d, want 0", got)
 	}
 }

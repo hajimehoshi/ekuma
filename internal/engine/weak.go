@@ -107,12 +107,13 @@ type finalizationQueue struct {
 	mailbox       weak.Pointer[mailbox]
 	poller        weak.Pointer[storage.Poller]
 
-	mu         sync.Mutex
-	discarded  bool
-	registries map[*cellCleanups]struct{}
-	dead       []deadCell
-	head       int
-	deadTokens []deadToken
+	mu             sync.Mutex
+	discarded      bool
+	registries     map[*cellCleanups]struct{}
+	registriesPeak int
+	dead           []deadCell
+	head           int
+	deadTokens     []deadToken
 }
 
 // deadCell identifies a cell without keeping its registry alive.
@@ -135,6 +136,9 @@ func (q *finalizationQueue) register(c *cellCleanups, regCleanup runtime.Cleanup
 		q.registries = map[*cellCleanups]struct{}{}
 	}
 	q.registries[c] = struct{}{}
+	if len(q.registries) > q.registriesPeak {
+		q.registriesPeak = len(q.registries)
+	}
 }
 
 func (q *finalizationQueue) collectRegistry(c *cellCleanups) {
@@ -145,6 +149,16 @@ func (q *finalizationQueue) collectRegistry(c *cellCleanups) {
 	}
 	delete(q.registries, c)
 	c.stopAll()
+	if q.registriesPeak >= 64 && len(q.registries)*4 <= q.registriesPeak {
+		if len(q.registries) == 0 {
+			q.registries = nil
+		} else {
+			m := make(map[*cellCleanups]struct{}, len(q.registries))
+			maps.Copy(m, q.registries)
+			q.registries = m
+		}
+		q.registriesPeak = len(q.registries)
+	}
 }
 
 func (q *finalizationQueue) discard() {
@@ -156,6 +170,7 @@ func (q *finalizationQueue) discard() {
 		c.stopAll()
 	}
 	q.registries = nil
+	q.registriesPeak = 0
 	q.dead = nil
 	q.head = 0
 	q.deadTokens = nil

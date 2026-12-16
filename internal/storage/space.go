@@ -8,7 +8,6 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Space is the state of an agent that its objects and values need: the property keys and the
@@ -52,6 +51,7 @@ type Space struct {
 	transCacheWeak       weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices sparseIndexCache
+	deleteTick    uint32
 
 	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
@@ -68,7 +68,7 @@ type Space struct {
 	maxBigIntResultBits int64
 
 	// symbolRegistry is the GlobalSymbolRegistry List, by key.
-	symbolRegistry map[wtf8.String]*Object
+	symbolRegistry symbolRegistry
 
 	// keptObjects is the [[KeptAlive]] list.
 	keptObjects keptObjects
@@ -112,6 +112,17 @@ func (sp *Space) SetHostDefined(v any)           { sp.hostDefinedValue = v }
 // ReleaseTransCache drops the strong pin on the shape transition cache.
 func (sp *Space) ReleaseTransCache() {
 	sp.transCache = nil
+}
+
+// SweepStale advances weak-table sweeping for interned strings and the symbol registry
+// when a garbage collection cycle has completed since the last sweep.
+func (sp *Space) SweepStale() {
+	if !sp.strings.hasEntries() && !sp.symbolRegistry.hasEntries() {
+		return
+	}
+	ep := currentGCEpoch()
+	sp.strings.sweepIfNewEpoch(ep)
+	sp.symbolRegistry.sweepIfNewEpoch(ep)
 }
 
 // HostDefined returns the host-defined value of the agent.

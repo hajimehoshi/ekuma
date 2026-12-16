@@ -846,3 +846,13 @@ func SetExecTier(cx *ExecutionContext, tier uint8) {
 func CheckConcatLengthSlow(cx *ExecutionContext, parts []storage.Value) {
 	cx.checkConcatLengthSlow(parts)
 }
+
+// FinalizationQueueRegistriesPeak returns the high-water mark of cx's finalizationQueue.registries.
+func FinalizationQueueRegistriesPeak(cx *ExecutionContext) int {
+	if cx.finalization == nil {
+		return 0
+	}
+	cx.finalization.mu.Lock()
+	defer cx.finalization.mu.Unlock()
+	return cx.finalization.registriesPeak
+}

@@ -270,6 +270,9 @@ func (ag *agent) clearStale() {
 	if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
 		ag.natives = nil
 	}
+	if ag.jobs.isEmpty() {
+		ag.SweepStale()
+	}
 }
 
 // appendFrame appends a frame whose fields the caller must initialize. The frames have room for

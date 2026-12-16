@@ -138,6 +138,9 @@ func (keys *weakTableKeys) add(p *Poller, w weak.Pointer[weakEntries]) {
 		keys.sweep(p)
 	}
 	keys.entries[w] = struct{}{}
+	if len(keys.entries) > keys.room {
+		keys.room = len(keys.entries)
+	}
 	if keys.usage.inserted() {
 		keys.check(p)
 	}
@@ -147,6 +150,10 @@ func (keys *weakTableKeys) remove(w weak.Pointer[weakEntries]) {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
 	delete(keys.entries, w)
+	if keys.room > minShrinkWeakMap && weakMapOversized(len(keys.entries), keys.room) {
+		keys.entries = shrunk(keys.entries, len(keys.entries))
+		keys.room = len(keys.entries)
+	}
 }
 
 // sweep drops the stores of collected keys. keys.mu must be held.
@@ -523,12 +530,12 @@ func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
 	return nil
 }
 
-func (t *WeakTable) deletePrim(ex *weakExtra) bool {
-	return t.prims != nil && t.prims.delete(ex)
+func (t *WeakTable) deletePrim(poller *Poller, ex *weakExtra) bool {
+	return t.prims != nil && t.prims.delete(poller, ex)
 }
 
 // delete deletes the entry of the key of ex and reports whether there was one.
-func (p *weakPrims) delete(ex *weakExtra) bool {
+func (p *weakPrims) delete(poller *Poller, ex *weakExtra) bool {
 	if ex == nil || ex.keyHash == 0 {
 		return false
 	}
@@ -538,6 +545,12 @@ func (p *weakPrims) delete(ex *weakExtra) bool {
 	}
 	*p.at(p.slots[slot] - 1) = weakPrimEntry{}
 	p.deleted++
+	live := p.count - p.deleted
+	if live == 0 && len(p.slots) > minShrinkWeakPrimSlots {
+		*p = weakPrims{}
+	} else if len(p.slots) > minShrinkWeakPrimSlots && p.oversized(live) {
+		p.rebuild(poller, 0, true)
+	}
 	return true
 }
 
@@ -630,7 +643,7 @@ func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, prim
 			if _, wasTracked = ex.rest[t.self]; wasTracked {
 				ex.deleteRest(t.self)
 			}
-			t.deletePrim(ex)
+			t.deletePrim(poller, ex)
 		}
 		w.firstTable = t.self
 		w.first = v
@@ -649,7 +662,7 @@ func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, prim
 		t.setPrim(poller, ex, v)
 		return wasTracked
 	}
-	t.deletePrim(ex)
+	t.deletePrim(poller, ex)
 	ex.setRest(t.self, v)
 	return wasTracked
 }
@@ -665,7 +678,7 @@ func (t *WeakTable) Delete(k Value) bool {
 	if tracked {
 		t.keys.remove(w.extra.self)
 	}
-	return deleted || t.deletePrim(w.extra)
+	return deleted || t.deletePrim(objectPoller(k.o), w.extra)
 }
 
 // delete reports whether it deleted an entry and whether that entry needed table cleanup.

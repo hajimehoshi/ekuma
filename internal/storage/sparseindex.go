@@ -6,24 +6,44 @@ package storage
 import (
 	"math/bits"
 	"slices"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
+
+// maxIdleSparseIndices is the capacity above which sparseIndexCache shrinks its indices slice
+// when fewer than a quarter of its capacity is needed.
+const maxIdleSparseIndices = 4096
 
 // sparseIndexCache holds the array indices that the keys of one shape contain.
 type sparseIndexCache struct {
 	// shape and count identify the shape whose array index keys indices holds in ascending
 	// order. A private shape only grows in place, so its count tells whether the keys changed.
-	shape   *Shape
+	// shape is held weakly so the cache does not keep a dropped realm's shape alive.
+	shape   weak.Pointer[Shape]
 	count   int32
 	indices []uint32
+}
+
+// maybeShrink releases excess capacity from c.indices once it exceeds maxIdleSparseIndices
+// and most of it is unused.
+func (c *sparseIndexCache) maybeShrink(p *Poller) {
+	if cap(c.indices) > maxIdleSparseIndices && cap(c.indices) > 4*len(c.indices) {
+		if len(c.indices) == 0 {
+			c.indices = nil
+			return
+		}
+		dst := make([]uint32, len(c.indices))
+		Copy(p, dst, c.indices)
+		c.indices = dst
+	}
 }
 
 // list returns the array indices that o stores in its shape, in ascending order.
 // The result must not be modified.
 func (c *sparseIndexCache) list(o *Object) []uint32 {
 	s := o.shape
-	if c.shape == s && c.count == s.count {
+	if c.shape.Value() == s && c.count == s.count {
 		if ValidateExec {
 			c.checkSparseIndices(s)
 		}
@@ -43,12 +63,15 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 				}
 			}
 		}
-		c.shape = s
+		c.shape = weak.Make(s)
 		c.count = s.count
 		c.indices = idxs
 		return idxs
 	}
-	idxs := c.indices[:0]
+	var idxs []uint32
+	if cap(c.indices) <= maxIdleSparseIndices || cap(c.indices) <= 4*int(s.count) {
+		idxs = c.indices[:0]
+	}
 	for i, k := range s.Keys() {
 		s.space.PollAtIndex(int64(i))
 		if k.kind != KindString {
@@ -59,10 +82,11 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 		}
 	}
 	SortUint32(&s.space.Poller, idxs)
-	c.shape = s
+	c.shape = weak.Make(s)
 	c.count = s.count
 	c.indices = idxs
-	return idxs
+	c.maybeShrink(&s.space.Poller)
+	return c.indices
 }
 
 // SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
@@ -96,7 +120,7 @@ func SortUint32(p *Poller, s []uint32) {
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
 func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
-	if c.shape != old || c.count != old.count {
+	if c.shape.Value() != old || c.count != old.count {
 		return
 	}
 	if key.kind == KindString {
@@ -106,8 +130,9 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 			}
 		}
 	}
-	c.shape = s
+	c.shape = weak.Make(s)
 	c.count = s.count
+	c.maybeShrink(&s.space.Poller)
 }
 
 // maxSparseIndexInserts is the number of new keys above which sparseIndexCache.list rebuilds
@@ -118,7 +143,7 @@ const maxSparseIndexInserts = 16
 // buf, and reports whether s has all of those keys in the same slots and they are at most
 // maxSparseIndexInserts.
 func (c *sparseIndexCache) addedKeys(s *Shape, buf []*Object) ([]*Object, bool) {
-	cached, n := c.shape, c.count
+	cached, n := c.shape.Value(), c.count
 	if cached == nil || s.count < n {
 		return nil, false
 	}
@@ -184,8 +209,9 @@ func (r *RealmPart) DeleteElement(o *Object, i uint32) bool {
 	o.StoreElement(i, Hole)
 	n := len(o.elems)
 	if n >= minSparsifyElems {
+		r.deleteTick++
 		mask := uint32(1)<<(bits.Len(uint(n))-4) - 1
-		if i&mask == 0 {
+		if r.deleteTick&mask == 0 {
 			r.sparsifyElems(o)
 		}
 	}

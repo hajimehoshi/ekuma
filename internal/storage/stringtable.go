@@ -88,7 +88,7 @@ func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 		t.sweep()
 	} else if len(t.entries) >= largeInternedMinSweep {
 		t.inserts++
-		if int64(t.inserts) >= int64(max(256, len(t.entries)/4)) {
+		if t.inserts >= sweptMinInserts {
 			t.inserts = 0
 			if ep := currentGCEpoch(); ep != t.epoch {
 				t.sweep()
@@ -97,6 +97,7 @@ func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 	}
 	if t.entries == nil {
 		t.entries = map[uint64]largeStringBucket{}
+		t.epoch = currentGCEpoch()
 	}
 	var ref sweptRef[Object]
 	if isKept(o) {
@@ -476,6 +477,20 @@ func (t *stringTable) add(s wtf8.String) *Object {
 
 func (t *stringTable) count() int {
 	return len(t.interned.entries) + t.large.count
+}
+
+func (t *stringTable) hasEntries() bool {
+	return len(t.interned.entries) > 0 || len(t.large.entries) > 0
+}
+
+func (t *stringTable) sweepIfNewEpoch(ep uint32) {
+	if len(t.interned.entries) > 0 && ep != t.interned.epoch {
+		t.interned.sweep(isKept)
+	}
+	if len(t.large.entries) > 0 && ep != t.large.epoch {
+		t.large.addedBytes = 0
+		t.large.sweep()
+	}
 }
 
 const (
