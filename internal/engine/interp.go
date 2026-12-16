@@ -1931,11 +1931,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				ag.active.ThrowReferenceError("super constructor may only be called once")
 			}
 		case bytecode.OpRequireCoercible:
-			ag.frames[len(ag.frames)-1].pc = pc
-			if regs[i.A].IsUndefined() {
-				ag.active.ThrowTypeError("cannot destructure 'undefined' as it is undefined")
+			if regs[i.A].IsNullish() {
+				ag.frames[len(ag.frames)-1].pc = pc
+				if regs[i.A].IsUndefined() {
+					ag.active.ThrowTypeError("cannot destructure 'undefined' as it is undefined")
+				}
+				ag.active.ThrowTypeError("cannot destructure 'null' as it is null")
 			}
-			ag.active.ThrowTypeError("cannot destructure 'null' as it is null")
 
 		case bytecode.OpForIn:
 			ag.frames[len(ag.frames)-1].pc = pc
