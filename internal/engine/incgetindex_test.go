@@ -23,9 +23,9 @@ func hasUnrollableIncGetIndex(code []bytecode.Instr) (found, receiverOverwritten
 		mn1 := code[pc+4]
 		m2 := code[pc+6]
 		mn2 := code[pc+7]
-		if i.Op == bytecode.OpIncGetIndex && i.FuseCompound &&
-			m1.Op == bytecode.OpIncGetIndex && m1.FuseCompound && m1.A == m1.B &&
-			m2.Op == bytecode.OpIncGetIndex && m2.FuseCompound && m2.A == m2.B &&
+		if i.Op == bytecode.OpIncGetIndex && i.FuseCompound() &&
+			m1.Op == bytecode.OpIncGetIndex && m1.FuseCompound() && m1.A == m1.B &&
+			m2.Op == bytecode.OpIncGetIndex && m2.FuseCompound() && m2.A == m2.B &&
 			mn1.B == n.B && mn2.B == n.B {
 			found = true
 			if n.A == n.B {

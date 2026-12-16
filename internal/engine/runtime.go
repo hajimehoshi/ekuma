@@ -656,12 +656,42 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 	cx.Add(o, name, val, flags)
 }
 
+// bigIntOp maps a binary arithmetic or bitwise opcode to its [storage.BigIntOp].
+func bigIntOp(op bytecode.Opcode) (storage.BigIntOp, bool) {
+	switch op {
+	case bytecode.OpSub:
+		return storage.BigIntSub, true
+	case bytecode.OpMul:
+		return storage.BigIntMul, true
+	case bytecode.OpDiv:
+		return storage.BigIntDiv, true
+	case bytecode.OpMod:
+		return storage.BigIntMod, true
+	case bytecode.OpExp:
+		return storage.BigIntExp, true
+	case bytecode.OpBitOr:
+		return storage.BigIntBitOr, true
+	case bytecode.OpBitAnd:
+		return storage.BigIntBitAnd, true
+	case bytecode.OpBitXor:
+		return storage.BigIntBitXor, true
+	case bytecode.OpShl:
+		return storage.BigIntShl, true
+	case bytecode.OpShr:
+		return storage.BigIntShr, true
+	default:
+		return 0, false
+	}
+}
+
 // arith implements the binary arithmetic operators other than + for operands that are not both numbers.
 func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storage.Value {
 	if xi, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 		if yi, ok := y.BigInt64(); ok {
-			if r, ok := storage.ArithBigInt64(op, xi, yi); ok {
-				return r
+			if bop, ok := bigIntOp(op); ok {
+				if r, ok := storage.ArithBigInt64(bop, xi, yi); ok {
+					return r
+				}
 			}
 		}
 	}

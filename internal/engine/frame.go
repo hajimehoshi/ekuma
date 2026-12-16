@@ -149,7 +149,6 @@ func (ag *agent) ensureStack(n int) {
 		return
 	}
 	ag.growStack(n)
-	ag.stackHigh = max(ag.stackHigh, n)
 }
 
 // growStack replaces the stack with a larger one that has room for n values and the headroom.
@@ -181,6 +180,7 @@ func (ag *agent) growStack(n int) {
 	for _, u := range ag.openUpvals {
 		u.Relocate(&s[u.Index()])
 	}
+	ag.stackHigh = max(ag.stackHigh, n)
 }
 
 // idleStacks holds the stacks of initialStackSize slots that agents have given up, all cleared.

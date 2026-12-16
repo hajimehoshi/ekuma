@@ -955,7 +955,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		} else if b.scope.fn != f.parent || !f.parent.isFinal(b) {
 			continue
 		}
-		if (ref{kind: refUpval, b: b}).needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
+		if (ref{kind: refUpval, b: b, byValue: true}).needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
 			continue
 		}
 		r := f.resolve(name)

@@ -591,7 +591,7 @@ func (f *fn) insertSeals(a, b sealPlan) {
 	for pc := range code {
 		f.c.step()
 		in := &code[pc]
-		mask := opFlows[in.Op].targets
+		mask := in.Op.Operands().TargetMask()
 		for ; mask != 0; mask &= mask - 1 {
 			f.c.step()
 			switch flowFields[bits.TrailingZeros8(mask)] {
@@ -697,7 +697,7 @@ func (f *fn) pruneDeadOps() {
 	for pc := range out {
 		f.c.step()
 		in := &out[pc]
-		mask := opFlows[in.Op].targets
+		mask := in.Op.Operands().TargetMask()
 		for ; mask != 0; mask &= mask - 1 {
 			f.c.step()
 			switch flowFields[bits.TrailingZeros8(mask)] {
@@ -826,8 +826,8 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		return 0
 	}
-	runMask := func(pc int, fl *opFlow, w bytecode.Regs) uint64 {
-		first, end := writtenRegs(code, pc, fl, w, maxReg)
+	runMask := func(pc int, extra bool, countMask uint8, w bytecode.Regs) uint64 {
+		first, end := writtenRegs(code, pc, extra, countMask, w, maxReg)
 		if first >= end {
 			return 0
 		}
@@ -856,7 +856,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		return m
 	}
-	escapeMask := func(pc int, fl *opFlow) uint64 {
+	escapeMask := func(pc int, extra bool, countMask uint8, reads []bytecode.Regs) uint64 {
 		op := code[pc].Op
 		switch {
 		case op == bytecode.OpCloseUpvals:
@@ -869,8 +869,8 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			return 0
 		}
 		var m uint64
-		for _, w := range fl.reads {
-			m |= runMask(pc, fl, w)
+		for _, w := range reads {
+			m |= runMask(pc, extra, countMask, w)
 		}
 		return m
 	}
@@ -887,18 +887,18 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		return false
 	}
-	writeMask := func(pc int, fl *opFlow) uint64 {
-		if fl.targets != 0 {
+	writeMask := func(pc int, extra bool, countMask, targetMask uint8, writes []bytecode.Regs) uint64 {
+		if targetMask != 0 {
 			return 0
 		}
-		if fl.headA && len(fl.rest) == 0 {
+		if len(writes) == 1 && writes[0] == (bytecode.Regs{At: bytecode.FieldA, Len: 1}) {
 			if !unconditionalDefA(pc) {
 				return 0
 			}
 			return bitOf(code[pc].A)
 		}
 		var m uint64
-		for _, w := range fl.writes {
+		for _, w := range writes {
 			if w.Len == bytecode.RegsToEnd {
 				continue
 			}
@@ -906,7 +906,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				!unconditionalDefA(pc) {
 				continue
 			}
-			m |= runMask(pc, fl, w)
+			m |= runMask(pc, extra, countMask, w)
 		}
 		return m
 	}
@@ -943,7 +943,9 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		if inst.Op == bytecode.OpExtra {
 			continue
 		}
-		fl := &opFlows[inst.Op]
+		ops := inst.Op.Operands()
+		countMask := ops.CountMask()
+		targetMask := ops.TargetMask()
 		grows := inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpAppendK ||
 			inst.Op == bytecode.OpPrepend || inst.Op == bytecode.OpPrependK && inst.C == 0
 		if bigint {
@@ -973,7 +975,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				}
 			}
 			if mask != 0 {
-				if esc := mask & escapeMask(pc, fl); esc != 0 {
+				if esc := mask & escapeMask(pc, ops.Extra, countMask, ops.Reads); esc != 0 {
 					if canInsertSeal(code, pc) {
 						if seals == nil {
 							seals = make([]uint64, len(code))
@@ -984,19 +986,20 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 						refused |= esc
 					}
 				}
-				if wr := mask & writeMask(pc, fl); wr != 0 {
+				if wr := mask & writeMask(pc, ops.Extra, countMask, targetMask, ops.Writes); wr != 0 {
 					after &^= wr
 				}
 			}
 		}
-		if fl.flow != bytecode.FlowEnd {
-			flow(s.next(code, pc), after)
+		if fl := inst.Op.Flow(); fl != bytecode.FlowEnd {
+			next := bytecode.NextPC(code, pc)
+			flow(next, after)
+			if fl == bytecode.FlowNextOrSkip && next < len(code) {
+				flow(bytecode.NextPC(code, next), after)
+			}
 		}
-		if fl.flow == bytecode.FlowNextOrSkip {
-			flow(pc+2, after)
-		}
-		if fl.targets != 0 {
-			for _, t := range s.targets(code, pc, fl) {
+		if targetMask != 0 {
+			for _, t := range targetsOf(code, pc, ops.Extra, targetMask) {
 				if t < 0 {
 					break
 				}

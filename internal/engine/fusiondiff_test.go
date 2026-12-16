@@ -932,7 +932,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 				t.Errorf("%s: unfused Validate failed: %v", name, err)
 			}
 			for pc, in := range fp.Code() {
-				if in.FuseNext || in.FuseCompound || in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+				if in.FuseNext() || in.FuseCompound() || in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 					t.Errorf("%s[%d]: fusion flag remained set: %+v", name, pc, in)
 				}
 				switch in.Op {
@@ -980,7 +980,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		}
 		var hasCloneFuse, hasUnrollFlag bool
 		for _, in := range getFP("clone").Code() {
-			if in.Op == bytecode.OpNewObject && in.FuseNext {
+			if in.Op == bytecode.OpNewObject && in.FuseNext() {
 				hasCloneFuse = true
 			}
 		}

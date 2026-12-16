@@ -129,18 +129,17 @@ var fastPathMethods = map[string]bool{
 	"HeapRegs":         true,
 	"InlineFrames":     true,
 	"Realm":            true,
-	"LeafKind":         true,
-	"LeafOp":           true,
-	"LeafIndex":        true,
-	"LeafIndex2":       true,
-	"LeafCache":        true,
-	"LeafCache2":       true,
-	"LeafCache3":       true,
-	"LeafCache4":       true,
-	"LeafGlobal":       true,
-	"LeafGlobal2":      true,
-	"LeafValue":        true,
-	"LeafStep":         true,
+	"Leaf":             true,
+	"Op":               true,
+	"Index2":           true,
+	"Cache":            true,
+	"Cache2":           true,
+	"Cache3":           true,
+	"Cache4":           true,
+	"Global":           true,
+	"Global2":          true,
+	"Value":            true,
+	"Step":             true,
 	"SimpleNewWrapper": true,
 	"ReturnedProperty": true,
 	"Nparams":          true,
@@ -244,6 +243,10 @@ var fastPathMethods = map[string]bool{
 
 	// The flag of a string that an append can grow in place.
 	"Share": true,
+
+	// Instr flag accessors.
+	"FuseNext":     true,
+	"FuseCompound": true,
 }
 
 // TestExecFastPathsCallNothing tests that the fast interpreter calls no function and allocates nothing.
@@ -407,6 +410,65 @@ func testFastPathCode(t *testing.T) {
 			reported[msg] = true
 			t.Error(msg)
 		}
+	}
+
+	checkDispatchLoopHeadSpills(t, code)
+}
+
+// checkDispatchLoopHeadSpills verifies that the main opcode-dispatch jump-table block at the top
+// of (*agent).execFast does not regress in register spills to the stack frame.
+func checkDispatchLoopHeadSpills(t *testing.T, code []objdumpInstruction) {
+	t.Helper()
+	jumpIdx := -1
+	for idx, in := range code {
+		if in.op != "JMP" {
+			continue
+		}
+		if runtime.GOARCH == "arm64" {
+			if strings.HasPrefix(in.args, "(") {
+				jumpIdx = idx
+				break
+			}
+		} else if strings.Contains(in.args, "(") && !strings.HasSuffix(in.args, "(PC)") {
+			jumpIdx = idx
+			break
+		}
+	}
+	if jumpIdx < 0 {
+		t.Fatal("(*agent).execFast: main opcode-dispatch indirect jump not found in objdump output")
+	}
+	spills := 0
+	for idx := jumpIdx - 1; idx >= 0; idx-- {
+		in := code[idx]
+		if runtime.GOARCH == "arm64" {
+			if in.op == "JMP" || strings.HasPrefix(in.op, "B") || strings.HasPrefix(in.op, "CB") || strings.HasPrefix(in.op, "TB") {
+				break
+			}
+			if last := strings.LastIndex(in.args, ", "); last >= 0 {
+				dst := in.args[last+2:]
+				if strings.HasSuffix(dst, "(RSP)") && (strings.HasPrefix(in.op, "MOV") || strings.HasPrefix(in.op, "FMOV") || strings.HasPrefix(in.op, "ST")) {
+					spills++
+				}
+			}
+		} else {
+			if strings.HasPrefix(in.op, "J") {
+				break
+			}
+			if last := strings.LastIndex(in.args, ", "); last >= 0 {
+				dst := in.args[last+2:]
+				if strings.HasSuffix(dst, "(SP)") && strings.HasPrefix(in.op, "MOV") {
+					spills++
+				}
+			}
+		}
+	}
+	maxSpills := 0
+	if runtime.GOARCH == "amd64" {
+		maxSpills = 6
+	}
+	if spills > maxSpills {
+		t.Errorf("(*agent).execFast dispatch loop head has %d stack spills before %s %s, want <= %d",
+			spills, code[jumpIdx].op, code[jumpIdx].args, maxSpills)
 	}
 }
 

@@ -376,7 +376,7 @@ func TestMarkFusionsClearsStalePostIncDiscard(t *testing.T) {
 		},
 	}
 	f.MarkFusions(nil)
-	if f.Code[0].FuseCompound {
+	if f.Code[0].FuseCompound() {
 		t.Errorf("Code[0].FuseCompound = true, want false")
 	}
 	if f.Code[0].Flags&bytecode.FlagDiscard != 0 {

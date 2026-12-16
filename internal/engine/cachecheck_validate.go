@@ -264,8 +264,8 @@ func (cx *ExecutionContext) checkLeafParamProp(c *storage.FuncProto, f *storage.
 func (cx *ExecutionContext) checkLeafParamInstanceof(c *storage.FuncProto, f *storage.Object, arg storage.Value, co *storage.Object, r bool) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
-	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], c.LeafGlobal(), false)
-	rcx.checkInstanceofHit(c, 1, arg, co, c.LeafCache().Slot(), r)
+	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], c.Leaf().Global(), false)
+	rcx.checkInstanceofHit(c, 1, arg, co, c.Leaf().Cache().Slot(), r)
 }
 
 func (cx *ExecutionContext) checkLeafThisPropLength(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry, ao *storage.Object) {
@@ -283,7 +283,7 @@ func (cx *ExecutionContext) checkLeafThisPropIndex(c *storage.FuncProto, f *stor
 func (cx *ExecutionContext) checkLeafThisPropSetGlobal(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
-	rcx.checkGlobalHit(c, 1, c.Keys()[c.Code()[1].B], c.LeafGlobal(), false)
+	rcx.checkGlobalHit(c, 1, c.Keys()[c.Code()[1].B], c.Leaf().Global(), false)
 	rcx.checkStoreHit(c, 2, tv, c.Keys()[c.Code()[2].B], to, e.Slot())
 }
 
@@ -291,7 +291,7 @@ func (cx *ExecutionContext) checkLeafThisPropBitGlobal(c *storage.FuncProto, f *
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
 	rcx.checkStoreHit(c, 4, tv, c.Keys()[c.Code()[4].B], to, e2.Slot())
 }
 
@@ -304,15 +304,15 @@ func (cx *ExecutionContext) checkLeafThisPropBitOrEqGlobal(c *storage.FuncProto,
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
-	rcx.checkGlobalHit(c, 8, c.Keys()[c.Code()[8].B], c.LeafGlobal2(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
+	rcx.checkGlobalHit(c, 8, c.Keys()[c.Code()[8].B], c.Leaf().Global2(), false)
 }
 
 func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e1 *storage.CacheEntry, gv storage.Value, goObj *storage.Object, e2 *storage.CacheEntry) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
 	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
 }
 
@@ -320,7 +320,7 @@ func (cx *ExecutionContext) checkLeafThisPropSelect(c *storage.FuncProto, f *sto
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
 	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
 	selPC := 7
 	if eq {

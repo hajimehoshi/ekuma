@@ -641,8 +641,13 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			this, _ := f.lookupLocal("this")
 			f.emit(bytecode.OpReturnDerived, t, this.reg, 0)
 			f.free(t)
-		} else {
+		} else if !f.endsWithFlowEnd() {
 			f.emit(bytecode.OpReturnUndef, 0, 0, 0)
+		} else {
+			for len(f.f.Positions) > 0 && int(f.f.Positions[len(f.f.Positions)-1].PC) >= len(f.f.Code) {
+				f.c.step()
+				f.f.Positions = f.f.Positions[:len(f.f.Positions)-1]
+			}
 		}
 	}
 	out := f.finish()
@@ -650,6 +655,37 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		c.detachFuncStrings(out)
 	}
 	return out
+}
+
+// endsWithFlowEnd reports whether the last emitted instruction has [bytecode.FlowEnd] and the
+// position immediately after it is neither a jump target nor an exception handler target.
+func (f *fn) endsWithFlowEnd() bool {
+	code := f.f.Code
+	if len(code) == 0 || code[len(code)-1].Op.Flow() != bytecode.FlowEnd {
+		return false
+	}
+	endPC := int32(len(code))
+	for _, h := range f.f.Handlers {
+		f.c.step()
+		if h.Target == endPC {
+			return false
+		}
+	}
+	for pc := 0; pc < len(code); pc = bytecode.NextPC(code, pc) {
+		f.c.step()
+		ops := code[pc].Op.Operands()
+		if mask := ops.TargetMask(); mask != 0 {
+			for _, t := range targetsOf(code, pc, ops.Extra, mask) {
+				if t < 0 {
+					break
+				}
+				if t == endPC {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // paramNodes returns the parameters params as nodes.

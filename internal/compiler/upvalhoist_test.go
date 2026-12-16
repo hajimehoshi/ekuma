@@ -74,9 +74,14 @@ func TestUpvalLoopHoist(t *testing.T) {
 			wantGets: 2, // n not hoisted because loop contains eval
 		},
 		{
-			name:     "ByValue let upvalue in test hoisted via OpGetUpvalChecked",
+			name:     "ByValue let upvalue hoisted via OpGetUpval",
 			src:      `function outer() { let n = 5; return function inner() { for (let i = 0; i < n; i++) {} }; }`,
-			wantGets: 0, // OpGetUpvalChecked, not OpGetUpval
+			wantGets: 1,
+		},
+		{
+			name:     "ByValue const upvalue in body hoisted via OpGetUpval",
+			src:      `function outer() { const n = 5; return function inner(m) { let s = 0; for (let i = 0; i < m; i++) { s += n; } return s; }; }`,
+			wantGets: 1,
 		},
 	}
 
@@ -95,22 +100,24 @@ func TestUpvalLoopHoist(t *testing.T) {
 }
 
 func TestTDZUpvalHoistCheck(t *testing.T) {
-	// Body-only ByValue let upval: OpGetUpvalChecked must NOT be hoisted before loopStart.
+	// Initialized ByValue let upval in body: proven initialized, so hoisted as OpGetUpval with no TDZ check.
 	f1 := compileScriptForTest(t, `function outer() { let n = 5; return function inner(m) { let s = 0; for (let i = 0; i < m; i++) { s += n; } return s; }; }`)
 	inner1 := findFunc(f1, "inner")
-	if got := countOp(inner1.Code, bytecode.OpGetUpvalChecked); got != 1 {
-		t.Errorf("body-only ByValue let upval: OpGetUpvalChecked count = %d, want 1 (inside loop)", got)
+	if got := countOp(inner1.Code, bytecode.OpGetUpvalChecked); got != 0 {
+		t.Errorf("body-only initialized ByValue let upval: OpGetUpvalChecked count = %d, want 0", got)
 	}
-	// Verify OpGetUpvalChecked is inside the loop (after loop entry jump/test), not at pc 0..1.
-	if len(inner1.Code) > 1 && inner1.Code[1].Op == bytecode.OpGetUpvalChecked {
-		t.Errorf("body-only ByValue let upval should not be hoisted before loopStart")
+	if got := countOp(inner1.Code, bytecode.OpGetUpval); got != 1 {
+		t.Errorf("body-only initialized ByValue let upval: OpGetUpval count = %d, want 1 (hoisted)", got)
 	}
 
-	// ByValue let upval unconditionally evaluated in test: OpGetUpvalChecked IS hoisted once before loopStart.
+	// Initialized ByValue let upval in test: hoisted once before loopStart as OpGetUpval.
 	f2 := compileScriptForTest(t, `function outer() { let n = 5; return function inner() { for (let i = 0; i < n; i++) {} }; }`)
 	inner2 := findFunc(f2, "inner")
-	if got := countOp(inner2.Code, bytecode.OpGetUpvalChecked); got != 1 {
-		t.Errorf("test-evaluated ByValue let upval: OpGetUpvalChecked count = %d, want 1 (hoisted)", got)
+	if got := countOp(inner2.Code, bytecode.OpGetUpvalChecked); got != 0 {
+		t.Errorf("test-evaluated initialized ByValue let upval: OpGetUpvalChecked count = %d, want 0", got)
+	}
+	if got := countOp(inner2.Code, bytecode.OpGetUpval); got != 1 {
+		t.Errorf("test-evaluated initialized ByValue let upval: OpGetUpval count = %d, want 1 (hoisted)", got)
 	}
 
 	// Non-ByValue TDZ upval (hoisted function declaration before let): must NOT be hoisted even when in test.
@@ -135,7 +142,7 @@ func TestMulSubAndAddGetIndexFusion(t *testing.T) {
 	addFn := findFunc(f, "addGetIndex")
 	foundAddFuse := false
 	for pc, in := range addFn.Code {
-		if in.Op == bytecode.OpAdd && in.FuseNext && pc+1 < len(addFn.Code) && addFn.Code[pc+1].Op == bytecode.OpGetIndex {
+		if in.Op == bytecode.OpAdd && in.FuseNext() && pc+1 < len(addFn.Code) && addFn.Code[pc+1].Op == bytecode.OpGetIndex {
 			foundAddFuse = true
 		}
 	}
@@ -146,7 +153,7 @@ func TestMulSubAndAddGetIndexFusion(t *testing.T) {
 	subFn := findFunc(f, "subAssignIndex")
 	compoundCount := 0
 	for _, in := range subFn.Code {
-		if (in.Op == bytecode.OpGetIndex || in.Op == bytecode.OpGetIndexInt) && in.FuseCompound {
+		if (in.Op == bytecode.OpGetIndex || in.Op == bytecode.OpGetIndexInt) && in.FuseCompound() {
 			compoundCount++
 		}
 	}

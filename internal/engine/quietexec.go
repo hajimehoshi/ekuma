@@ -32,6 +32,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 	}
 	curFr := &ag.frames[len(ag.frames)-1]
 	code := fp.Code()
+	quietOp := false
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
@@ -56,7 +57,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpSeal:
 			regs[i.A].Seal()
 		case bytecode.OpNewObject:
-			if i.FuseNext && !ag.Interrupted() {
+			quietOp = true
+			if i.FuseNext() && !ag.Interrupted() {
 				next := &code[pc]
 				if src := regs[next.B]; src.IsObject() {
 					if clone, ok := cx.CloneOrdinaryObject(src.RawObject()); ok {
@@ -76,6 +78,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !src.IsObject() || !regs[i.A].RawObject().TakeDataProperties(src.RawObject()) {
 				goto retry
 			}
+			quietOp = true
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
 			c := &fp.Globals()[i.C]
 			if c.Holder() == nil || c.Holder().Shape() != c.Shape() {
@@ -176,6 +179,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 					j = int64(idx)
 				} else if k.IsString() {
+					quietOp = true
 					if idx, ok := k.KnownArrayIndex(); ok {
 						j = int64(idx)
 					} else if n := len(k.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
@@ -200,6 +204,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if j < 0 || j >= int64(v.StringLength()) {
 					goto retry
 				}
+				quietOp = true
 				regs[i.A] = cx.UnitString(v.UnitAt(int(j)))
 				continue
 			}
@@ -208,7 +213,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if result, ok := storage.Element(v.RawObject(), j); ok {
 				regs[i.A] = result
-				if i.FuseNext && result.IsNumber() && code[pc].Op == bytecode.OpAdd {
+				if i.FuseNext() && result.IsNumber() && code[pc].Op == bytecode.OpAdd {
 					n := &code[pc]
 					if x, y := regs[n.B], regs[n.C]; x.IsNumber() && y.IsNumber() {
 						if validateExec {
@@ -246,6 +251,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if j == int64(o.Length()) {
 				if _, ok := cx.AppendElement(o, v); ok {
+					quietOp = true
 					continue
 				}
 			}
@@ -267,11 +273,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 			}
 			if x.IsBigInt() && y.IsBigInt() {
+				quietOp = true
 				curFr.pc = pc
 				regs[i.A] = cx.addSubBigInts(x, y, false, i.Accumulate())
 				continue
 			}
 			if result, ok := cx.concatPrimitive(x, y, pc); ok {
+				quietOp = true
 				regs[i.A] = result
 				continue
 			}
@@ -279,6 +287,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpPrependK:
 			x, y := regs[i.A], fp.Consts()[i.B]
 			if x.IsString() {
+				quietOp = true
 				curFr.pc = pc
 				if i.C != 0 {
 					regs[i.A] = cx.Concat(y, x)
@@ -288,6 +297,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			if x.IsNumber() && y.StringByteLength() == 0 {
+				quietOp = true
 				regs[i.A] = cx.NumberToString(x.Number())
 				continue
 			}
@@ -295,6 +305,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpConcatK:
 			x, suffix := regs[i.B], fp.Consts()[i.C]
 			if x.IsString() {
+				quietOp = true
 				if v, ok := cx.ExtendTailASCII(x.RawObject(), suffix, false); ok {
 					regs[i.A] = v
 					continue
@@ -304,6 +315,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			if x.IsNumber() && suffix.StringByteLength() == 0 {
+				quietOp = true
 				regs[i.A] = cx.NumberToString(x.Number())
 				continue
 			}
@@ -331,6 +343,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if !cx.tryMulAddBigInts(regs, code, pc-1) {
 					goto retry
 				}
+				quietOp = true
 				pc++
 				continue
 			}
@@ -350,7 +363,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					continue
 				}
 				if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
-					if prod, ok := storage.ArithBigInt64(bytecode.OpMul, x.BigInt64Value(), y.BigInt64Value()); ok {
+					if prod, ok := storage.ArithBigInt64(storage.BigIntMul, x.BigInt64Value(), y.BigInt64Value()); ok {
+						quietOp = true
 						n := &code[pc]
 						if z := regs[n.B]; z.IsBigInt64() {
 							if diff, ok := storage.Sub64(z.BigInt64Value(), prod.BigInt64Value()); ok {
@@ -374,14 +388,18 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					switch i.Op {
 					case bytecode.OpSub, bytecode.OpMul, bytecode.OpDiv, bytecode.OpMod:
 						if v := regs[i.C]; v.IsBigInt64() {
-							if r, ok := storage.ArithBigInt64(i.Op, x.BigInt64Value(), v.BigInt64Value()); ok {
-								regs[i.A] = r
-								continue
+							if bop, ok := bigIntOp(i.Op); ok {
+								if r, ok := storage.ArithBigInt64(bop, x.BigInt64Value(), v.BigInt64Value()); ok {
+									quietOp = true
+									regs[i.A] = r
+									continue
+								}
 							}
 						}
 					}
 				}
 				if (i.Op == bytecode.OpSub || i.Op == bytecode.OpSubK) && x.IsString() {
+					quietOp = true
 					var y float64
 					if i.Op == bytecode.OpSubK {
 						y = fp.Consts()[i.C].Number()
@@ -511,14 +529,18 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					switch i.Op {
 					case bytecode.OpBitAnd, bytecode.OpBitOr, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr:
 						if v := regs[i.C]; v.IsBigInt64() {
-							if r, ok := storage.ArithBigInt64(i.Op, x.BigInt64Value(), v.BigInt64Value()); ok {
-								regs[i.A] = r
-								continue
+							if bop, ok := bigIntOp(i.Op); ok {
+								if r, ok := storage.ArithBigInt64(bop, x.BigInt64Value(), v.BigInt64Value()); ok {
+									quietOp = true
+									regs[i.A] = r
+									continue
+								}
 							}
 						}
 					}
 				}
 				if i.Op == bytecode.OpBitOr && x.IsString() {
+					quietOp = true
 					var b int32
 					v := regs[i.C]
 					if v.IsNumber() {
@@ -593,7 +615,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						} else {
 							storage.SetBigInt64(&regs[i.A], s)
 						}
-						if i.FuseNext {
+						if i.FuseNext() {
 							n := &code[pc]
 							switch n.Op {
 							case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
@@ -625,7 +647,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			} else {
 				storage.SetNumber(&regs[i.A], x.Number()+delta)
 			}
-			if i.FuseNext {
+			if i.FuseNext() {
 				n := &code[pc]
 				switch n.Op {
 				case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
@@ -673,16 +695,39 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpJump:
-			if int(i.A) < pc && ag.Interrupted() {
-				goto retry
+			if int(i.A) < pc {
+				if ag.Interrupted() {
+					goto retry
+				}
+				pc = int(i.A)
+				if !quietOp && ag.execTier == execTierDefault {
+					if validateExec {
+						ag.enterChecks()
+					}
+					return pc
+				}
+				quietOp = false
+				continue
 			}
 			pc = int(i.A)
 		case bytecode.OpJumpIf, bytecode.OpJumpIfNot, bytecode.OpLoopIf:
 			if storage.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
-				if i.Op == bytecode.OpLoopIf && ag.Interrupted() {
-					goto retry
+				target := int(i.A)
+				if i.Op == bytecode.OpLoopIf || target < pc {
+					if ag.Interrupted() {
+						goto retry
+					}
+					pc = target
+					if !quietOp && ag.execTier == execTierDefault {
+						if validateExec {
+							ag.enterChecks()
+						}
+						return pc
+					}
+					quietOp = false
+					continue
 				}
-				pc = int(i.A)
+				pc = target
 			}
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
 			bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
@@ -699,11 +744,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !ok {
 				goto retry
 			}
+			quietOp = true
 			if i.Op == bytecode.OpCallUndef {
 				regs[b+1] = this
 			}
 			regs[i.A] = result
 		case bytecode.OpDeleteProp:
+			quietOp = true
 			ov := regs[i.B]
 			if !ov.IsObject() || ov.RawObject().IsExotic() {
 				goto retry
@@ -734,11 +781,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			goto retry
 		case bytecode.OpToString, bytecode.OpToAddString:
 			if x := regs[i.B]; !x.IsUndefined() && x.RawObject().Kind() == storage.KindString {
+				quietOp = true
 				regs[i.A] = x
 				continue
 			}
 			goto retry
 		case bytecode.OpConcat:
+			quietOp = true
 			curFr.pc = pc
 			regs[i.A] = cx.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
 		case bytecode.OpCheckConcat:
@@ -750,9 +799,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				n += nbytes
 			}
+			quietOp = true
 		case bytecode.OpForInNext:
 			it := regs[i.B].RawObject().ExtState().(*forIn)
 			if it.obj != nil && it.index < it.indices && it.obj.HasElementAt(it.index) {
+				quietOp = true
 				idx := it.index
 				it.index++
 				regs[i.A] = cx.indexString(idx)
@@ -763,11 +814,14 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if regs[i.A].IsNullish() {
 				goto retry
 			}
+			quietOp = true
 		case bytecode.OpNewArrayK:
+			quietOp = true
 			regs[i.A] = storage.RawObjectValue(cx.NewArrayOfConstants(fp.Consts()[i.B : i.B+i.C]))
 		case bytecode.OpGetIterator:
 			if i.C == bytecode.IterSync {
 				if v := regs[i.B]; !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
+					quietOp = true
 					regs[i.A] = storage.Number(0)
 					regs[i.A+1] = v
 					continue
@@ -794,7 +848,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if e, ok := o.ElementAt(j); ok {
 					regs[i.A] = e
 					storage.SetNumber(&regs[i.B], float64(j+1))
-					if i.FuseNext && e.IsNumber() {
+					if i.FuseNext() && e.IsNumber() {
 						n := &code[pc]
 						if x, y := regs[n.B], regs[n.C]; x.IsNumber() && y.IsNumber() {
 							if validateExec {
@@ -809,6 +863,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpIterElision:
+			quietOp = true
 			it := regs[i.A]
 			if it.IsUndefined() {
 				continue
@@ -831,6 +886,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if ag.Interrupted() {
 				goto retry
 			}
+			quietOp = true
 			it := regs[i.B]
 			if it.IsUndefined() {
 				regs[i.B] = storage.Undefined
@@ -856,11 +912,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !regs[i.A].IsUndefined() {
 				goto retry
 			}
+			quietOp = true
 		case bytecode.OpRegExpArg:
 			site := &fp.RegExps()[i.B]
 			if site.State() == nil {
 				goto retry
 			}
+			quietOp = true
 			cx.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, site)
 		case bytecode.OpRegExpMethod:
 			site := &fp.RegExps()[i.B]
@@ -871,6 +929,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if !ok {
 				goto retry
 			}
+			quietOp = true
 			regs[i.A], regs[i.A+1] = m, storage.RawObjectValue(o)
 		default:
 			goto retry
@@ -901,6 +960,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 									goto retry
 								}
 								pc = int(i.A)
+								if !quietOp && ag.execTier == execTierDefault {
+									if validateExec {
+										ag.enterChecks()
+									}
+									return pc
+								}
+								quietOp = false
 							}
 							continue
 						}

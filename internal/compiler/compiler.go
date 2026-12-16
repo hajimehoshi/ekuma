@@ -180,6 +180,9 @@ type ref struct {
 
 	// index is the upvalue index for refUpval.
 	index int32
+
+	// byValue reports whether this refUpval captures an already-final value by copy.
+	byValue bool
 }
 
 type ctlKind uint8
@@ -915,7 +918,7 @@ func (f *fn) finish() *bytecode.Func {
 			for pc := range b.Code {
 				f.c.step()
 				in := &b.Code[pc]
-				mask := opFlows[in.Op].keys
+				mask := in.Op.Operands().KeyMask()
 				if mask == 0 {
 					continue
 				}
@@ -977,7 +980,9 @@ func (f *fn) finish() *bytecode.Func {
 	}
 
 	b.MarkFusions(f.c.poll)
-	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom(f.c.poll))
+	b.ClearFrom = bytecode.ClearFrom(f.c.poll, b)
+	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom)
+	b.AnalyzeShortcuts(f.c.poll)
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {
@@ -1617,9 +1622,10 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 	}
 	if i, ok := f.upvalIndex(r.b); ok {
 		return ref{
-			kind:  refUpval,
-			b:     r.b,
-			index: i,
+			kind:    refUpval,
+			b:       r.b,
+			index:   i,
+			byValue: f.f.Upvals[i].ByValue,
 		}
 	}
 	d := bytecode.UpvalDesc{Index: r.index}
@@ -1644,9 +1650,10 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 		})
 	}
 	return ref{
-		kind:  refUpval,
-		b:     r.b,
-		index: i,
+		kind:    refUpval,
+		b:       r.b,
+		index:   i,
+		byValue: d.ByValue,
 	}
 }
 
@@ -1818,6 +1825,9 @@ func (r ref) needsCheck() bool {
 		return false
 	}
 	if r.kind == refUpval {
+		if r.byValue && !r.b.tdz {
+			return false
+		}
 		return r.b.kind == bindLet || r.b.kind == bindConst || r.b.kind == bindClass || r.b.tdz
 	}
 	return r.b.tdz || r.b.alwaysCheck

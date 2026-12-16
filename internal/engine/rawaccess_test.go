@@ -59,7 +59,7 @@ var unguardedUses = map[string]map[string]int{
 	},
 	"Object.FreezeLength": {
 		"ExecutionContext.defineArrayLength": 1,
-		"agent.exec":                         1,
+		"agent.execClassDecorateImportOp":    1,
 	},
 	"Object.GrowLength": {
 		"ExecutionContext.setArrayLength": 1,
@@ -142,7 +142,7 @@ func TestRawAccess(t *testing.T) {
 		prog.checkUses(t, useRule{
 			what:         "raw access to an object",
 			objs:         prog.function(t, "Object.Raw"),
-			owners:       []string{"agent.exec", "agent.execFast"},
+			owners:       []string{"agent.exec", "agent.execFast", "agent.trySimpleNewWrapper"},
 			skipValidate: true,
 		})
 		methods := map[string]bool{}

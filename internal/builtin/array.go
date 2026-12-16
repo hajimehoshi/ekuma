@@ -1512,6 +1512,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		engine.Clear(cx, vals[w:])
 		vals = vals[:w]
 	} else {
+		engine.Clear(cx, elems)
 		for i := int64(0); i < n; i++ {
 			v, ok := storage.Element(o, i)
 			if ok {
@@ -1766,8 +1767,9 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 			sortValues(cx, elems[:w], cmp)
 			engine.Clear(cx, elems[w:])
 			return storage.ObjectValue(cx.Quiet().NewArrayCopy(elems))
+		} else {
+			cx.PutValueScratch(got)
 		}
-		cx.PutValueScratch(elems)
 	}
 	vals := newArrayOfLength(cx, n)
 	for i := int64(0); i < n; {

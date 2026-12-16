@@ -9,8 +9,6 @@ import (
 	"math/bits"
 	"slices"
 	"unsafe"
-
-	"github.com/hajimehoshi/ekuma/internal/bytecode"
 )
 
 // bigIntObject is the allocation behind every KindBigInt object except bigInt64Object.
@@ -181,27 +179,43 @@ func mul64(x, y int64) (int64, bool) {
 	return p, hi == uint64(p>>63)
 }
 
+// BigIntOp identifies a binary BigInt arithmetic or bitwise operation.
+type BigIntOp uint8
+
+const (
+	BigIntSub BigIntOp = iota
+	BigIntMul
+	BigIntDiv
+	BigIntMod
+	BigIntExp
+	BigIntBitOr
+	BigIntBitAnd
+	BigIntBitXor
+	BigIntShl
+	BigIntShr
+)
+
 // ArithBigInt64 is ExecutionContext.arith for two BigInts that fit in an int64. It reports false
 // when the result does not fit in an int64 or the operation throws.
-func ArithBigInt64(op bytecode.Opcode, x, y int64) (Value, bool) {
+func ArithBigInt64(op BigIntOp, x, y int64) (Value, bool) {
 	var r int64
 	ok := true
 	switch op {
-	case bytecode.OpSub:
+	case BigIntSub:
 		r, ok = Sub64(x, y)
-	case bytecode.OpMul:
+	case BigIntMul:
 		r, ok = mul64(x, y)
-	case bytecode.OpDiv:
+	case BigIntDiv:
 		if y == 0 || y == -1 && x == math.MinInt64 {
 			return Value{}, false
 		}
 		r = x / y
-	case bytecode.OpMod:
+	case BigIntMod:
 		if y == 0 {
 			return Value{}, false
 		}
 		r = x % y
-	case bytecode.OpExp:
+	case BigIntExp:
 		if y < 0 {
 			return Value{}, false
 		}
@@ -219,14 +233,14 @@ func ArithBigInt64(op bytecode.Opcode, x, y int64) (Value, bool) {
 				return Value{}, false
 			}
 		}
-	case bytecode.OpBitOr:
+	case BigIntBitOr:
 		r = x | y
-	case bytecode.OpBitAnd:
+	case BigIntBitAnd:
 		r = x & y
-	case bytecode.OpBitXor:
+	case BigIntBitXor:
 		r = x ^ y
-	case bytecode.OpShl, bytecode.OpShr:
-		if op == bytecode.OpShr {
+	case BigIntShl, BigIntShr:
+		if op == BigIntShr {
 			if y == math.MinInt64 {
 				return Value{}, false
 			}

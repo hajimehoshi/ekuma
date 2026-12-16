@@ -236,21 +236,21 @@ var fieldNames = [...]string{
 
 // instr validates the instruction in at pc.
 func (v *validator) instr(pc int, in Instr) error {
-	if in.FuseNext && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
+	if in.FuseNext() && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
 		return v.errorf(pc, errSequence, "invalid instruction for fusion")
 	}
-	if in.FuseCompound && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3])) {
+	if in.FuseCompound() && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3])) {
 		return v.errorf(pc, errSequence, "invalid instruction for compound fusion")
 	}
 	ops := &opcodes[in.Op].operands
 	var x Instr
 	if ops.Extra {
 		x = v.f.Code[pc+1]
-		if x.FuseNext || x.FuseCompound {
+		if x.FuseNext() || x.FuseCompound() {
 			return v.errorf(pc, errSequence, "extra word has a fusion hint")
 		}
 		if x.Flags != 0 {
-			return v.errorf(pc, errValue, "extra word has flags %#x, not 0", uint8(x.Flags))
+			return v.errorf(pc, errValue, "extra word has flags %#x, not 0", uint16(x.Flags))
 		}
 		if x.C != 0 {
 			return v.errorf(pc, errValue, "x.c is %d, not 0", x.C)
@@ -410,9 +410,9 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex | FlagStrict
+	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound
 	if in.Flags&^knownFlags != 0 {
-		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
+		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint16(in.Flags&^knownFlags))
 	}
 	if in.Strict() && !in.Op.SupportsStrict() {
 		return v.errorf(pc, errValue, "strict flag is not allowed on %s", in.Op)
@@ -424,7 +424,7 @@ func (v *validator) special(pc int, in Instr) error {
 	if in.Discard() && !canDiscard(code, pc) {
 		return v.errorf(pc, errValue, "invalid discard flag on %s", in.Op)
 	}
-	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
+	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound() || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
 		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
 	}
 	switch in.Op {

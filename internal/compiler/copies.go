@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -22,53 +23,25 @@ type copyCandidate struct {
 	b   *binding
 }
 
-// opFlow is what promoteCopies needs to know about an opcode, from [bytecode.Opcode.Operands]
-// and [bytecode.Opcode.Flow].
-type opFlow struct {
-	// reads and writes are the runs of registers that the instruction reads and writes.
-	// headA says that the first of writes is the register a alone, and rest holds the runs
-	// after it, or all of writes.
-	reads  []bytecode.Regs
-	writes []bytecode.Regs
-	headA  bool
-	rest   []bytecode.Regs
-
-	// targets, counts, and keys are the fields that hold jump targets, register counts,
-	// and plain key indices (OperandKey), by bit.
-	// target is the field of the target when there is one.
-	targets uint8
-	counts  uint8
-	keys    uint8
-	target  bytecode.Field
-
-	extra bool
-	flow  bytecode.Flow
-
-	// special says that the opcode creates a closure or reaches variables by name.
-	special bool
-}
-
-var opFlows [256]opFlow
-
 // The bits of opScans.
 const (
 	// scanEnd says that the flow is [bytecode.FlowEnd].
 	scanEnd = 1 << iota
 
-	// scanHeadA says that opFlow.headA is set.
+	// scanHeadA says that the first write run is register a alone.
 	scanHeadA
 
-	// scanSlow says that opFlow.rest, opFlow.targets or opFlow.special is set.
+	// scanSlow says that the opcode has additional write runs, jump targets, or special scope effects.
 	scanSlow
 )
 
 // opScans holds, by opcode, what the inner loop of settle needs to know.
-var opScans [256]uint8
+var opScans [bytecode.NumOpcodes]uint8
 
 var flowFields = [...]bytecode.Field{bytecode.FieldA, bytecode.FieldB, bytecode.FieldC, bytecode.FieldXA, bytecode.FieldXB}
 
 func init() {
-	for op := range opFlows {
+	for op := range opScans {
 		o := bytecode.Opcode(op)
 		flow := o.Flow()
 		if flow == 0 {
@@ -76,38 +49,19 @@ func init() {
 			continue
 		}
 		ops := o.Operands()
-		fl := opFlow{
-			reads:   ops.Reads,
-			writes:  ops.Writes,
-			rest:    ops.Writes,
-			extra:   ops.Extra,
-			flow:    flow,
-			special: o == bytecode.OpClosure || o == bytecode.OpWith || o == bytecode.OpResolveName,
+		headA := len(ops.Writes) > 0 && ops.Writes[0] == (bytecode.Regs{At: bytecode.FieldA, Len: 1})
+		restLen := len(ops.Writes)
+		if headA {
+			restLen--
 		}
-		if len(ops.Writes) > 0 && ops.Writes[0] == (bytecode.Regs{At: bytecode.FieldA, Len: 1}) {
-			fl.headA = true
-			fl.rest = ops.Writes[1:]
-		}
-		for i, k := range [...]bytecode.OperandKind{ops.A, ops.B, ops.C, ops.XA, ops.XB} {
-			switch k {
-			case bytecode.OperandTarget:
-				fl.targets |= 1 << i
-				fl.target = flowFields[i]
-			case bytecode.OperandCount:
-				fl.counts |= 1 << i
-			case bytecode.OperandKey:
-				fl.keys |= 1 << i
-			}
-		}
-		opFlows[op] = fl
-
+		special := o == bytecode.OpClosure || o == bytecode.OpWith || o == bytecode.OpResolveName
 		if flow == bytecode.FlowEnd {
 			opScans[op] |= scanEnd
 		}
-		if fl.headA {
+		if headA {
 			opScans[op] |= scanHeadA
 		}
-		if len(fl.rest) > 0 || fl.targets != 0 || fl.special {
+		if restLen > 0 || ops.TargetMask() != 0 || special {
 			opScans[op] |= scanSlow
 		}
 	}
@@ -455,13 +409,17 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 			break
 		}
 		in := &code[pc]
-		fl := &opFlows[in.Op]
-		for _, r := range fl.rest {
+		ops := in.Op.Operands()
+		rest := ops.Writes
+		if opScans[in.Op]&scanHeadA != 0 {
+			rest = rest[1:]
+		}
+		for _, r := range rest {
 			pacer.Step(poller)
 			if r.At <= bytecode.FieldC && operandOf(in, nil, r.At)+int32(r.Offset) > top {
 				continue
 			}
-			from, to := writtenRegs(code, pc, fl, r, top)
+			from, to := writtenRegs(code, pc, ops.Extra, ops.CountMask(), r, top)
 			if from >= to {
 				continue
 			}
@@ -491,8 +449,8 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 				w.last = max(w.last, int32(pc))
 			}
 		}
-		if fl.targets != 0 {
-			for _, t := range s.targets(code, pc, fl) {
+		if targets := ops.TargetMask(); targets != 0 {
+			for _, t := range targetsOf(code, pc, ops.Extra, targets) {
 				if t < 0 {
 					break
 				}
@@ -501,7 +459,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 				}
 			}
 		}
-		if !fl.special {
+		if in.Op != bytecode.OpClosure && in.Op != bytecode.OpWith && in.Op != bytecode.OpResolveName {
 			continue
 		}
 		if in.Op != bytecode.OpClosure {
@@ -607,10 +565,11 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		if in.Op == bytecode.OpExtra {
 			continue
 		}
-		fl := &opFlows[in.Op]
-		for _, r := range fl.writes {
+		ops := in.Op.Operands()
+		counts := ops.CountMask()
+		for _, r := range ops.Writes {
 			pacer.Step(poller)
-			from, to := writtenRegs(code, pc, fl, r, s.top)
+			from, to := writtenRegs(code, pc, ops.Extra, counts, r, s.top)
 			if r.Len == bytecode.RegsToEnd {
 				if from >= clobberHigh {
 					continue
@@ -626,16 +585,18 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 				}
 			}
 		}
-		if fl.flow != bytecode.FlowEnd {
-			if next := s.next(code, pc); next < len(code) {
+		if flow := in.Op.Flow(); flow != bytecode.FlowEnd {
+			if next := bytecode.NextPC(code, pc); next < len(code) {
 				push(int32(next))
+				if flow == bytecode.FlowNextOrSkip {
+					if skip := bytecode.NextPC(code, next); skip < len(code) {
+						push(int32(skip))
+					}
+				}
 			}
 		}
-		if fl.flow == bytecode.FlowNextOrSkip && pc+2 < len(code) {
-			push(int32(pc + 2))
-		}
-		if fl.targets != 0 {
-			for _, t := range s.targets(code, pc, fl) {
+		if targets := ops.TargetMask(); targets != 0 {
+			for _, t := range targetsOf(code, pc, ops.Extra, targets) {
 				if t < 0 {
 					break
 				}
@@ -687,43 +648,29 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 	}
 }
 
-// next returns the index of the instruction after the one at pc of code.
-func (s *copyScratch) next(code []bytecode.Instr, pc int) int {
-	if opFlows[code[pc].Op].extra {
-		return pc + 2
-	}
-	return pc + 1
-}
-
-// targets returns the jump targets of the instruction at pc of code, whose flow is fl, followed
-// by -1 when there are fewer than three.
-func (s *copyScratch) targets(code []bytecode.Instr, pc int, fl *opFlow) [3]int32 {
+// targetsOf returns the jump targets of the instruction at pc of code, whose target field
+// bitmask is targetMask, followed by -1 when there are fewer than three.
+func targetsOf(code []bytecode.Instr, pc int, extra bool, targetMask uint8) [3]int32 {
 	in := &code[pc]
 	var x *bytecode.Instr
-	if fl.extra {
+	if extra {
 		x = &code[pc+1]
 	}
 	ts := [3]int32{-1, -1, -1}
-	if fl.targets&(fl.targets-1) == 0 {
-		ts[0] = operandOf(in, x, fl.target)
-		return ts
-	}
 	k := 0
-	for i, fd := range flowFields {
-		if fl.targets&(1<<i) != 0 {
-			ts[k] = operandOf(in, x, fd)
-			k++
-		}
+	for mask := targetMask; mask != 0; mask &= mask - 1 {
+		ts[k] = operandOf(in, x, flowFields[bits.TrailingZeros8(mask)])
+		k++
 	}
 	return ts
 }
 
 // writtenRegs returns the registers from first to end, none of them above top, that the
-// instruction at pc of code, whose flow is fl, writes by its run r.
-func writtenRegs(code []bytecode.Instr, pc int, fl *opFlow, r bytecode.Regs, top int32) (first, end int32) {
+// instruction at pc of code writes by its run r.
+func writtenRegs(code []bytecode.Instr, pc int, extra bool, countMask uint8, r bytecode.Regs, top int32) (first, end int32) {
 	in := &code[pc]
 	var x *bytecode.Instr
-	if fl.extra {
+	if extra {
 		x = &code[pc+1]
 	}
 	start := operandOf(in, x, r.At)
@@ -739,10 +686,8 @@ func writtenRegs(code []bytecode.Instr, pc int, fl *opFlow, r bytecode.Regs, top
 	}
 	end = first + int32(r.Len)
 	if r.Counted {
-		for i, fd := range flowFields {
-			if fl.counts&(1<<i) != 0 {
-				end += operandOf(in, x, fd)
-			}
+		for mask := countMask; mask != 0; mask &= mask - 1 {
+			end += operandOf(in, x, flowFields[bits.TrailingZeros8(mask)])
 		}
 	}
 	return first, min(end, top+1)

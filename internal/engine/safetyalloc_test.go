@@ -1332,7 +1332,7 @@ var dynamicValueSliceAllowlist = map[string]string{
 	"engine.newGenerator":                      "bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)",
 	"engine.agent.growStack":                   "VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations",
 	"engine.agent.releaseStack":                "VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack",
-	"engine.agent.exec":                        "simple-new wrapper bounded by MaxInlineObjectValues",
+	"engine.agent.trySimpleNewWrapper":         "simple-new wrapper bounded by MaxInlineObjectValues",
 	"engine.ExecutionContext.linkFunc":         "template literal cooked/raw slices bounded by parser AST",
 	"engine.ExecutionContext.indexString":      "bounded by indexStringCount (1024)",
 	"builtin/intl.localeGetWeekInfo":           "bounded by <= 7 weekday entries",

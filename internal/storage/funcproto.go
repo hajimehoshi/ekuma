@@ -9,25 +9,54 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-type leafKind uint8
+type LeafKind = bytecode.LeafKind
 
 const (
-	LeafNone leafKind = iota
-	leafReturnConst
-	LeafReturnParam
-	LeafStepUpval
-	LeafBinaryNum
-	LeafParamProp
-	LeafParamInstanceof
-	LeafThisPropLength
-	LeafThisPropIndex
-	LeafThisPropSetGlobal
-	LeafThisPropBitGlobal
-	LeafThisPropBitOrEqGlobal
-	LeafThisPropCmpGlobalProp
-	LeafThisPropSelect
-	LeafThisPropSetConst
+	LeafNone                  = bytecode.LeafNone
+	leafReturnConst           = bytecode.LeafReturnConst
+	LeafReturnParam           = bytecode.LeafReturnParam
+	LeafStepUpval             = bytecode.LeafStepUpval
+	LeafBinaryNum             = bytecode.LeafBinaryNum
+	LeafParamProp             = bytecode.LeafParamProp
+	LeafParamInstanceof       = bytecode.LeafParamInstanceof
+	LeafThisPropLength        = bytecode.LeafThisPropLength
+	LeafThisPropIndex         = bytecode.LeafThisPropIndex
+	LeafThisPropSetGlobal     = bytecode.LeafThisPropSetGlobal
+	LeafThisPropBitGlobal     = bytecode.LeafThisPropBitGlobal
+	LeafThisPropBitOrEqGlobal = bytecode.LeafThisPropBitOrEqGlobal
+	LeafThisPropCmpGlobalProp = bytecode.LeafThisPropCmpGlobalProp
+	LeafThisPropSelect        = bytecode.LeafThisPropSelect
+	LeafThisPropSetConst      = bytecode.LeafThisPropSetConst
 )
+
+// LeafInfo holds runtime-resolved metadata for a frameless leaf function shortcut.
+type LeafInfo struct {
+	kind    LeafKind
+	op      bytecode.Opcode
+	index   int32
+	index2  int32
+	cache   *PropCache
+	cache2  *PropCache
+	cache3  *PropCache
+	cache4  *PropCache
+	global  *GlobalCache
+	global2 *GlobalCache
+	value   Value
+	step    float64
+}
+
+func (l *LeafInfo) Kind() LeafKind        { return l.kind }
+func (l *LeafInfo) Op() bytecode.Opcode   { return l.op }
+func (l *LeafInfo) Index() int32          { return l.index }
+func (l *LeafInfo) Index2() int32         { return l.index2 }
+func (l *LeafInfo) Cache() *PropCache     { return l.cache }
+func (l *LeafInfo) Cache2() *PropCache    { return l.cache2 }
+func (l *LeafInfo) Cache3() *PropCache    { return l.cache3 }
+func (l *LeafInfo) Cache4() *PropCache    { return l.cache4 }
+func (l *LeafInfo) Global() *GlobalCache  { return l.global }
+func (l *LeafInfo) Global2() *GlobalCache { return l.global2 }
+func (l *LeafInfo) Value() Value          { return l.value }
+func (l *LeafInfo) Step() float64         { return l.step }
 
 type ctorFieldKind uint8
 
@@ -215,18 +244,8 @@ type FuncProto struct {
 	// simpleNewWrapper is non-nil when the function returns `new GlobalCtor(arg0, ...)`.
 	simpleNewWrapper *simpleNewWrapper
 
-	leafKind    leafKind
-	leafOp      bytecode.Opcode
-	leafIndex   int32
-	leafIndex2  int32
-	leafCache   *PropCache
-	leafCache2  *PropCache
-	leafCache3  *PropCache
-	leafCache4  *PropCache
-	leafGlobal  *GlobalCache
-	leafGlobal2 *GlobalCache
-	leafValue   Value
-	leafStep    float64
+	// leaf is non-nil when the function has a frameless leaf shortcut.
+	leaf *LeafInfo
 
 	// globals holds the inline caches of global variables, which Prepare allocates with
 	// caches. It comes after the fields that calls read.
@@ -278,7 +297,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 			p.thisReg, p.thisSloppy = i.A, true
 		}
 	}
-	p.clearFrom = f.ClearFrom(poller)
+	p.clearFrom = f.ClearFrom
 	var pacer poll.Pacer
 	for _, d := range f.Upvals {
 		pacer.Step(poller)
@@ -323,24 +342,19 @@ func (p *FuncProto) ReturnedProperty() *PropCache        { return p.returnedProp
 func (p *FuncProto) SimpleCtor() *simpleCtor             { return p.simpleCtor }
 func (p *FuncProto) ForwardCtor() *forwardCtor           { return p.forwardCtor }
 func (p *FuncProto) SimpleNewWrapper() *simpleNewWrapper { return p.simpleNewWrapper }
-func (p *FuncProto) LeafKind() leafKind                  { return p.leafKind }
-func (p *FuncProto) LeafOp() bytecode.Opcode             { return p.leafOp }
-func (p *FuncProto) LeafIndex() int32                    { return p.leafIndex }
-func (p *FuncProto) LeafIndex2() int32                   { return p.leafIndex2 }
-func (p *FuncProto) LeafCache() *PropCache               { return p.leafCache }
-func (p *FuncProto) LeafCache2() *PropCache              { return p.leafCache2 }
-func (p *FuncProto) LeafCache3() *PropCache              { return p.leafCache3 }
-func (p *FuncProto) LeafCache4() *PropCache              { return p.leafCache4 }
-func (p *FuncProto) LeafGlobal() *GlobalCache            { return p.leafGlobal }
-func (p *FuncProto) LeafGlobal2() *GlobalCache           { return p.leafGlobal2 }
-func (p *FuncProto) LeafValue() Value                    { return p.leafValue }
-func (p *FuncProto) LeafStep() float64                   { return p.leafStep }
-func (p *FuncProto) Globals() []GlobalCache              { return p.globals }
+func (p *FuncProto) Leaf() *LeafInfo                     { return p.leaf }
+func (p *FuncProto) LeafKind() LeafKind {
+	if p.leaf == nil {
+		return LeafNone
+	}
+	return p.leaf.kind
+}
+func (p *FuncProto) Globals() []GlobalCache { return p.globals }
 
 // ClearShortcuts clears the frameless call shortcuts on p and its nested prototypes.
 func (p *FuncProto) ClearShortcuts() {
 	p.Prepare()
-	p.leafKind = LeafNone
+	p.leaf = nil
 	p.returnedProperty = nil
 	p.simpleCtor = nil
 	p.forwardCtor = nil
@@ -388,509 +402,84 @@ func (p *FuncProto) Prepare() {
 		p.inlineFrames = !p.heapRegs && !p.isClassConstructor
 		p.inlineNew = !p.heapRegs
 		p.plainReturn = len(p.code) < PollReturnCodeLen
-		p.prepareLeaf()
-		if p.inlineFrames && p.thisReg >= 0 && len(p.code) >= 3 {
-			get, ret := p.code[1], p.code[2]
-			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && ret.Op == bytecode.OpReturn && ret.A == get.A {
-				p.returnedProperty = &p.caches[get.C]
+		if sc := p.Shortcuts; sc != nil {
+			if sc.Leaf != nil {
+				d := sc.Leaf
+				li := &LeafInfo{
+					kind:   d.Kind,
+					op:     d.Op,
+					index:  d.Index,
+					index2: d.Index2,
+					value:  p.resolveConstSpec(d.Const),
+					step:   d.Step,
+				}
+				if d.Cache >= 0 {
+					li.cache = &p.caches[d.Cache]
+				}
+				if d.Cache2 >= 0 {
+					li.cache2 = &p.caches[d.Cache2]
+				}
+				if d.Cache3 >= 0 {
+					li.cache3 = &p.caches[d.Cache3]
+				}
+				if d.Cache4 >= 0 {
+					li.cache4 = &p.caches[d.Cache4]
+				}
+				if d.Global >= 0 {
+					li.global = &p.globals[d.Global]
+				}
+				if d.Global2 >= 0 {
+					li.global2 = &p.globals[d.Global2]
+				}
+				p.leaf = li
 			}
-		}
-		if p.inlineNew && p.thisReg >= 0 && p.isConstructor && !p.isDerived && len(p.Handlers) == 0 && p.returnedProperty == nil {
-			p.simpleCtor = p.detectSimpleCtor()
-			if p.simpleCtor == nil {
-				p.forwardCtor = p.detectForwardCtor()
+			if sc.ReturnedPropertySite >= 0 {
+				p.returnedProperty = &p.caches[sc.ReturnedPropertySite]
 			}
-		}
-		if p.inlineFrames && !p.Func.NeedsExtra && p.thisReg < 0 && len(p.Handlers) == 0 && p.leafKind == LeafNone {
-			p.simpleNewWrapper = p.detectSimpleNewWrapper()
-		}
-	}
-}
-
-func (p *FuncProto) loadConstValue(in bytecode.Instr) (Value, bool) {
-	switch in.Op {
-	case bytecode.OpLoadNull:
-		return Null, true
-	case bytecode.OpLoadTrue:
-		return True, true
-	case bytecode.OpLoadFalse:
-		return False, true
-	case bytecode.OpLoadUndef:
-		return Undefined, true
-	case bytecode.OpLoadInt:
-		return Number(float64(in.B)), true
-	case bytecode.OpLoadK:
-		return p.consts[in.B], true
-	}
-	return Undefined, false
-}
-
-func (p *FuncProto) detectSimpleCtor() *simpleCtor {
-	code := p.code
-	thisReg := p.thisReg
-	// The shortcut takes the arguments from the call, which loading this would change.
-	if int(thisReg) < p.nparams {
-		return nil
-	}
-	var fields []ctorField
-	var defaultKind [MaxInlineObjectValues]ctorFieldKind
-	var paramDefaults [MaxInlineObjectValues]Value
-	addField := func(key *Object, cf ctorField) bool {
-		if _, isIdx := key.ArrayIndex(); isIdx {
-			return false
-		}
-		for _, f := range fields {
-			if f.key == key {
-				return false
-			}
-		}
-		fields = append(fields, cf)
-		return true
-	}
-	pc := 1
-	if p.isClassConstructor && len(code) >= 3 &&
-		code[1].Op == bytecode.OpLoadCallee && int(code[1].A) >= p.nparams &&
-		code[2].Op == bytecode.OpInitFields && code[2].A == code[1].A && code[2].B == thisReg {
-		pc = 3
-	}
-	for pc < len(code) {
-		in := code[pc]
-		switch in.Op {
-		case bytecode.OpReturnUndef:
-			if len(fields) == 0 {
-				return nil
-			}
-			return newSimpleCtor(fields)
-		case bytecode.OpReturn:
-			if in.A != thisReg || len(fields) == 0 {
-				return nil
-			}
-			return newSimpleCtor(fields)
-		case bytecode.OpJumpIfNotUndef:
-			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.nparams || int(in.B) >= len(defaultKind) || defaultKind[in.B] != 0 || pc+1 >= len(code) {
-				return nil
-			}
-			load := code[pc+1]
-			if load.A != in.B {
-				return nil
-			}
-			val, ok := p.loadConstValue(load)
-			if !ok {
-				return nil
-			}
-			defaultKind[in.B] = ctorFieldParamOrDefault
-			paramDefaults[in.B] = val
-			pc += 2
-		case bytecode.OpJumpIf:
-			// Leading `if (!param) param = const`.
-			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.nparams || int(in.B) >= len(defaultKind) || defaultKind[in.B] != 0 || pc+1 >= len(code) {
-				return nil
-			}
-			load := code[pc+1]
-			if load.A != in.B {
-				return nil
-			}
-			val, ok := p.loadConstValue(load)
-			if !ok {
-				return nil
-			}
-			defaultKind[in.B] = ctorFieldParamOrFalsyDefault
-			paramDefaults[in.B] = val
-			pc += 2
-		case bytecode.OpMove:
-			// Inline `this.k = param || const`:
-			// OpMove tmp, param; OpJumpIf pc+3, tmp; OpLoad* tmp, const; OpSetProp* this, k, tmp.
-			if pc+3 >= len(code) || len(fields) >= MaxInlineObjectValues {
-				return nil
-			}
-			tmp, param := in.A, in.B
-			if int(tmp) < p.nparams || tmp == thisReg || param < 0 || int(param) >= p.nparams {
-				return nil
-			}
-			if int(param) < len(defaultKind) && defaultKind[param] != 0 {
-				return nil
-			}
-			jmp := code[pc+1]
-			load := code[pc+2]
-			set := code[pc+3]
-			if jmp.Op != bytecode.OpJumpIf || jmp.A != int32(pc+3) || jmp.B != tmp || load.A != tmp {
-				return nil
-			}
-			val, ok := p.loadConstValue(load)
-			if !ok {
-				return nil
-			}
-			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != tmp {
-				return nil
-			}
-			key := p.keys[set.B]
-			if !addField(key, ctorField{
-				key:   key,
-				kind:  ctorFieldParamOrFalsyDefault,
-				param: param,
-				val:   val,
-			}) {
-				return nil
-			}
-			pc += 4
-		case bytecode.OpJumpIfNot:
-			// Inline `this.k = param ? param : const`:
-			// OpJumpIfNot pc+3, param; OpMove tmp, param; OpJump pc+4; OpLoad* tmp, const; OpSetProp* this, k, tmp.
-			if pc+4 >= len(code) || len(fields) >= MaxInlineObjectValues {
-				return nil
-			}
-			param := in.B
-			if in.A != int32(pc+3) || param < 0 || int(param) >= p.nparams {
-				return nil
-			}
-			if int(param) < len(defaultKind) && defaultKind[param] != 0 {
-				return nil
-			}
-			mv := code[pc+1]
-			jmp := code[pc+2]
-			load := code[pc+3]
-			set := code[pc+4]
-			tmp := mv.A
-			if mv.Op != bytecode.OpMove || mv.B != param || int(tmp) < p.nparams || tmp == thisReg {
-				return nil
-			}
-			if jmp.Op != bytecode.OpJump || jmp.A != int32(pc+4) || load.A != tmp {
-				return nil
-			}
-			val, ok := p.loadConstValue(load)
-			if !ok {
-				return nil
-			}
-			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != tmp {
-				return nil
-			}
-			key := p.keys[set.B]
-			if !addField(key, ctorField{
-				key:   key,
-				kind:  ctorFieldParamOrFalsyDefault,
-				param: param,
-				val:   val,
-			}) {
-				return nil
-			}
-			pc += 5
-		case bytecode.OpSetProp:
-			if in.A != thisReg || in.C < 0 || int(in.C) >= p.nparams || in.C == thisReg || len(fields) >= MaxInlineObjectValues {
-				return nil
-			}
-			key := p.keys[in.B]
-			cf := ctorField{
-				key:   key,
-				kind:  ctorFieldParam,
-				param: in.C,
-			}
-			if int(in.C) < len(defaultKind) && defaultKind[in.C] != 0 {
-				cf.kind = defaultKind[in.C]
-				cf.val = paramDefaults[in.C]
-			}
-			if !addField(key, cf) {
-				return nil
-			}
-			pc++
-		case bytecode.OpLoadNull, bytecode.OpLoadTrue, bytecode.OpLoadFalse, bytecode.OpLoadUndef, bytecode.OpLoadInt, bytecode.OpLoadK:
-			if int(in.A) < p.nparams || in.A == thisReg || pc+1 >= len(code) || len(fields) >= MaxInlineObjectValues {
-				return nil
-			}
-			set := code[pc+1]
-			if set.Op != bytecode.OpSetProp || set.A != thisReg || set.C != in.A {
-				return nil
-			}
-			key := p.keys[set.B]
-			val, _ := p.loadConstValue(in)
-			if !addField(key, ctorField{
-				key:  key,
-				kind: ctorFieldConst,
-				val:  val,
-			}) {
-				return nil
-			}
-			pc += 2
-		default:
-			return nil
-		}
-	}
-	return nil
-}
-
-func (p *FuncProto) detectForwardCtor() *forwardCtor {
-	code := p.code
-	if len(code) != 6 {
-		return nil
-	}
-	thisReg := p.thisReg
-	// The shortcut takes the arguments from the call, which loading this would change.
-	if int(thisReg) < p.nparams {
-		return nil
-	}
-	get := code[1]
-	if (get.Op != bytecode.OpGetProp && get.Op != bytecode.OpGetPropChain) || get.B != thisReg || get.A == thisReg {
-		return nil
-	}
-	// OpGetMethod writes gm.A and gm.A+1, and OpApplyFwd can write every register from gm.A+2 on.
-	gm := code[2]
-	if gm.B != get.A || (gm.Op != bytecode.OpGetMethod && (gm.Op != bytecode.OpGetProp || get.A != gm.A+1)) || thisReg >= gm.A {
-		return nil
-	}
-	ap := code[3]
-	if ap.Op != bytecode.OpApplyFwd || ap.B != gm.A || ap.C != thisReg {
-		return nil
-	}
-	// ex.A holds the arguments object once materialized, so it starts undefined.
-	ex := code[4]
-	if ex.Op != bytecode.OpExtra || int(ex.A) < p.nparams || ex.A == thisReg || ex.A == get.A || ex.A == gm.A || ex.A == gm.A+1 {
-		return nil
-	}
-	ret := code[5]
-	if ret.Op != bytecode.OpReturnUndef && (ret.Op != bytecode.OpReturn || ret.A != thisReg || ap.A == thisReg) {
-		return nil
-	}
-	return &forwardCtor{
-		methodKey: p.keys[get.C],
-		applyKey:  p.keys[gm.C],
-	}
-}
-
-func (p *FuncProto) prepareLeaf() {
-	// These prefixes cannot expose the running frame through the legacy arguments property.
-	// Any parameter initialization that runs code precedes the body in the instruction stream.
-	if !p.inlineFrames || p.Func.NeedsExtra || len(p.code) == 0 {
-		return
-	}
-	if p.thisReg >= 0 {
-		// The shortcuts take this and the arguments from the call, so no instruction may write
-		// p.thisReg or a parameter that a later one reads.
-		if len(p.code) >= 4 {
-			get, second, ret := p.code[1], p.code[2], p.code[3]
-			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && ret.Op == bytecode.OpReturn && ret.A == second.A {
-				switch second.Op {
-				case bytecode.OpGetLength:
-					if second.B == get.A {
-						p.leafKind, p.leafCache = LeafThisPropLength, &p.caches[get.C]
-						return
-					}
-				case bytecode.OpGetIndex:
-					if second.B == get.A && uint(second.C) < uint(p.nparams) && second.C != p.thisReg && second.C != get.A {
-						p.leafKind, p.leafCache, p.leafIndex = LeafThisPropIndex, &p.caches[get.C], second.C
-						return
+			if len(sc.SimpleCtor) > 0 {
+				fields := make([]ctorField, len(sc.SimpleCtor))
+				for i, spec := range sc.SimpleCtor {
+					fields[i] = ctorField{
+						key:   p.keys[spec.Key],
+						kind:  ctorFieldKind(spec.Kind),
+						param: spec.Param,
+						val:   p.resolveConstSpec(spec.Default),
 					}
 				}
+				p.simpleCtor = newSimpleCtor(fields)
 			}
-			if get.Op == bytecode.OpGetGlobal && get.A != p.thisReg &&
-				second.Op == bytecode.OpSetProp &&
-				second.A == p.thisReg && second.C == get.A &&
-				ret.Op == bytecode.OpReturnUndef {
-				p.leafKind, p.leafGlobal, p.leafCache = LeafThisPropSetGlobal, &p.globals[get.C], &p.caches[second.B]
-				return
+			if sc.ForwardCtor != nil {
+				p.forwardCtor = &forwardCtor{
+					methodKey: p.keys[sc.ForwardCtor.MethodKey],
+					applyKey:  p.keys[sc.ForwardCtor.ApplyKey],
+				}
 			}
-			if val, ok := p.loadConstValue(get); ok && get.A != p.thisReg &&
-				second.Op == bytecode.OpSetProp &&
-				second.A == p.thisReg && second.C == get.A &&
-				ret.Op == bytecode.OpReturnUndef {
-				p.leafKind, p.leafValue, p.leafCache = LeafThisPropSetConst, val, &p.caches[second.B]
-				return
-			}
-		}
-		if len(p.code) >= 6 {
-			get, g, bit, set, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5]
-			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && get.A != p.thisReg &&
-				g.Op == bytecode.OpGetGlobal && g.A != get.A && g.A != p.thisReg &&
-				(bit.Op == bytecode.OpBitAnd || bit.Op == bytecode.OpBitOr || bit.Op == bytecode.OpBitXor) &&
-				((bit.B == get.A && bit.C == g.A) || (bit.B == g.A && bit.C == get.A)) && bit.A != p.thisReg &&
-				set.Op == bytecode.OpSetProp &&
-				set.A == p.thisReg && set.C == bit.A &&
-				ret.Op == bytecode.OpReturnUndef {
-				p.leafKind = LeafThisPropBitGlobal
-				p.leafOp = bit.Op
-				p.leafCache = &p.caches[get.C]
-				p.leafGlobal = &p.globals[g.C]
-				p.leafCache2 = &p.caches[set.B]
-				return
-			}
-			if get.Op == bytecode.OpGetProp && get.B == p.thisReg &&
-				g.Op == bytecode.OpGetGlobal && g.A != get.A &&
-				bit.Op == bytecode.OpGetProp && bit.B == g.A && bit.A != get.A &&
-				(set.Op == bytecode.OpEq || set.Op == bytecode.OpNe || set.Op == bytecode.OpStrictEq || set.Op == bytecode.OpStrictNe) &&
-				((set.B == get.A && set.C == bit.A) || (set.B == bit.A && set.C == get.A)) &&
-				ret.Op == bytecode.OpReturn && ret.A == set.A {
-				p.leafKind = LeafThisPropCmpGlobalProp
-				p.leafOp = set.Op
-				p.leafCache = &p.caches[get.C]
-				p.leafGlobal = &p.globals[g.C]
-				p.leafCache2 = &p.caches[bit.C]
-				return
+			if sc.SimpleNewWrapper != nil {
+				p.simpleNewWrapper = &simpleNewWrapper{
+					global:         &p.globals[sc.SimpleNewWrapper.Global],
+					site:           &p.caches[sc.SimpleNewWrapper.Site],
+					params:         sc.SimpleNewWrapper.Params,
+					identityParams: sc.SimpleNewWrapper.IdentityParams,
+				}
 			}
 		}
-		if len(p.code) >= 9 {
-			get, g, gp, jmp, p1, jend, p2, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5], p.code[6], p.code[7], p.code[8]
-			if get.Op == bytecode.OpGetProp && get.B == p.thisReg && get.A != p.thisReg &&
-				g.Op == bytecode.OpGetGlobal && g.A != get.A && g.A != p.thisReg &&
-				gp.Op == bytecode.OpGetProp && gp.B == g.A && gp.A != get.A && gp.A != p.thisReg &&
-				(jmp.Op == bytecode.OpJumpNotEq || jmp.Op == bytecode.OpJumpNotSEq) && jmp.A == 7 &&
-				((jmp.B == get.A && jmp.C == gp.A) || (jmp.B == gp.A && jmp.C == get.A)) &&
-				p1.Op == bytecode.OpGetProp && p1.B == p.thisReg &&
-				jend.Op == bytecode.OpJump && jend.A == 8 &&
-				p2.Op == bytecode.OpGetProp && p2.B == p.thisReg && p2.A == p1.A &&
-				ret.Op == bytecode.OpReturn && ret.A == p1.A {
-				p.leafKind = LeafThisPropSelect
-				p.leafCache = &p.caches[get.C]
-				p.leafGlobal = &p.globals[g.C]
-				p.leafCache2 = &p.caches[gp.C]
-				p.leafCache3 = &p.caches[p1.C]
-				p.leafCache4 = &p.caches[p2.C]
-				return
-			}
-		}
-		if len(p.code) >= 11 {
-			get1, g1, bit, zero, ne, jif, get2, g2, eq, ret := p.code[1], p.code[2], p.code[3], p.code[4], p.code[5], p.code[6], p.code[7], p.code[8], p.code[9], p.code[10]
-			if get1.Op == bytecode.OpGetProp && get1.B == p.thisReg && get1.A != p.thisReg &&
-				g1.Op == bytecode.OpGetGlobal && g1.A != get1.A && g1.A != p.thisReg &&
-				bit.Op == bytecode.OpBitAnd &&
-				((bit.B == get1.A && bit.C == g1.A) || (bit.B == g1.A && bit.C == get1.A)) && bit.A != p.thisReg &&
-				zero.Op == bytecode.OpLoadInt && zero.B == 0 && zero.A != bit.A && zero.A != p.thisReg &&
-				(ne.Op == bytecode.OpNe || ne.Op == bytecode.OpStrictNe) &&
-				((ne.B == bit.A && ne.C == zero.A) || (ne.B == zero.A && ne.C == bit.A)) && ne.A != p.thisReg &&
-				jif.Op == bytecode.OpJumpIf && jif.A == 10 && jif.B == ne.A &&
-				get2.Op == bytecode.OpGetProp && get2.B == p.thisReg && p.keys[get2.C] == p.keys[get1.C] &&
-				g2.Op == bytecode.OpGetGlobal && g2.A != get2.A &&
-				(eq.Op == bytecode.OpEq || eq.Op == bytecode.OpStrictEq) && eq.A == ne.A &&
-				((eq.B == get2.A && eq.C == g2.A) || (eq.B == g2.A && eq.C == get2.A)) &&
-				ret.Op == bytecode.OpReturn && ret.A == ne.A {
-				p.leafKind = LeafThisPropBitOrEqGlobal
-				p.leafCache = &p.caches[get1.C]
-				p.leafGlobal = &p.globals[g1.C]
-				p.leafGlobal2 = &p.globals[g2.C]
-				return
-			}
-		}
-		return
 	}
-	first := p.code[0]
-	switch first.Op {
-	case bytecode.OpReturnUndef:
-		p.leafKind = leafReturnConst
-		return
-	case bytecode.OpReturn:
-		if uint(first.A) < uint(p.nparams) {
-			p.leafKind, p.leafIndex = LeafReturnParam, first.A
-		}
-		return
-	}
-	if len(p.code) >= 4 {
-		g, inst, extra, ret := p.code[0], p.code[1], p.code[2], p.code[3]
-		if g.Op == bytecode.OpGetGlobal &&
-			inst.Op == bytecode.OpInstanceof && !inst.FuseCompound &&
-			uint(inst.B) < uint(p.nparams) && g.A != inst.B && inst.C == g.A &&
-			extra.Op == bytecode.OpExtra &&
-			ret.Op == bytecode.OpReturn && ret.A == inst.A {
-			p.leafKind = LeafParamInstanceof
-			p.leafIndex = inst.B
-			p.leafGlobal = &p.globals[g.C]
-			p.leafCache = &p.caches[extra.A]
-			return
-		}
-	}
-	if len(p.code) < 2 {
-		return
-	}
-	ret := p.code[1]
-	if ret.Op == bytecode.OpReturnUndef {
-		switch first.Op {
-		case bytecode.OpIncUpval:
-			p.leafKind, p.leafIndex, p.leafStep = LeafStepUpval, first.A, 1
-		case bytecode.OpDecUpval:
-			p.leafKind, p.leafIndex, p.leafStep = LeafStepUpval, first.A, -1
-		}
-		return
-	}
-	if ret.Op != bytecode.OpReturn || ret.A != first.A {
-		return
-	}
-	var v Value
-	switch first.Op {
-	case bytecode.OpLoadK:
-		v = p.consts[first.B]
-	case bytecode.OpLoadInt:
-		v = Number(float64(first.B))
-	case bytecode.OpLoadNull:
-		v = Null
-	case bytecode.OpLoadTrue:
-		v = True
-	case bytecode.OpLoadFalse:
-		v = False
-	case bytecode.OpLoadUndef:
-	case bytecode.OpMove:
-		if uint(first.B) < uint(p.nparams) {
-			p.leafKind, p.leafIndex = LeafReturnParam, first.B
-		}
-		return
-	case bytecode.OpAdd, bytecode.OpSub, bytecode.OpMul:
-		if uint(first.B) < uint(p.nparams) && uint(first.C) < uint(p.nparams) {
-			p.leafKind, p.leafOp, p.leafIndex, p.leafIndex2 = LeafBinaryNum, first.Op, first.B, first.C
-		}
-		return
-	case bytecode.OpGetProp:
-		if uint(first.B) < uint(p.nparams) {
-			p.leafKind, p.leafIndex, p.leafCache = LeafParamProp, first.B, &p.caches[first.C]
-		}
-		return
-	default:
-		return
-	}
-	p.leafKind, p.leafValue = leafReturnConst, v
 }
 
-func (p *FuncProto) detectSimpleNewWrapper() *simpleNewWrapper {
-	if len(p.code) < 4 {
-		return nil
-	}
-	g := p.code[0]
-	if g.Op != bytecode.OpGetGlobal {
-		return nil
-	}
-	// The shortcut takes the arguments from the call, so the callee and the arguments of OpNew
-	// go above the parameters that the moves read.
-	base := g.A
-	if int(base) < p.nparams {
-		return nil
-	}
-	pc := 1
-	var params []int32
-	identity := true
-	for pc+2 < len(p.code) && p.code[pc].Op == bytecode.OpMove {
-		mv := p.code[pc]
-		j := pc - 1
-		if p.realm != nil {
-			p.realm.PollAtIndex(int64(j))
-		}
-		if mv.A != base+2+int32(j) || uint(mv.B) >= uint(p.nparams) {
-			return nil
-		}
-		if mv.B != int32(j) {
-			identity = false
-		}
-		params = append(params, mv.B)
-		pc++
-	}
-	if pc+2 >= len(p.code) {
-		return nil
-	}
-	opNew, extra, ret := p.code[pc], p.code[pc+1], p.code[pc+2]
-	if opNew.Op != bytecode.OpNew || opNew.B != base || opNew.C != int32(len(params)) {
-		return nil
-	}
-	if extra.Op != bytecode.OpExtra || ret.Op != bytecode.OpReturn || ret.A != opNew.A {
-		return nil
-	}
-	return &simpleNewWrapper{
-		global:         &p.globals[g.C],
-		site:           &p.caches[extra.A],
-		params:         params,
-		identityParams: identity,
+func (p *FuncProto) resolveConstSpec(spec bytecode.ConstSpec) Value {
+	switch spec.Kind {
+	case bytecode.ConstSpecNull:
+		return Null
+	case bytecode.ConstSpecTrue:
+		return True
+	case bytecode.ConstSpecFalse:
+		return False
+	case bytecode.ConstSpecInt:
+		return Number(float64(spec.Value))
+	case bytecode.ConstSpecPool:
+		return p.consts[spec.Value]
+	default:
+		return Undefined
 	}
 }
 

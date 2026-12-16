@@ -156,7 +156,7 @@ func canDiscard(code []Instr, pc int) bool {
 	case OpPostIncGetIndex:
 		return in.A != in.B && pc+1 < len(code) && code[pc+1].Op == OpGetIndex && code[pc+1].C == in.A
 	case OpPostInc:
-		return in.FuseCompound
+		return in.FuseCompound()
 	case OpGetIndex:
 		if pc+1 >= len(code) {
 			return false
@@ -182,9 +182,13 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 	for pc := range f.Code {
 		pacer.Step(poller)
 		first := &f.Code[pc]
-		first.Flags &^= FlagUnrollIncGetIndex
-		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
-		first.FuseCompound = pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3])
+		first.Flags &^= FlagUnrollIncGetIndex | FlagFuseNext | FlagFuseCompound
+		if pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc) {
+			first.Flags |= FlagFuseNext
+		}
+		if pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3]) {
+			first.Flags |= FlagFuseCompound
+		}
 		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
 			first.Flags &^= FlagAccumulate
 		}
@@ -194,7 +198,7 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 	}
 	for pc := 0; pc+8 < len(f.Code); pc++ {
 		pacer.Step(poller)
-		if f.Code[pc].FuseCompound && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
+		if f.Code[pc].FuseCompound() && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
 			f.Code[pc].Flags |= FlagUnrollIncGetIndex
 		}
 	}
@@ -384,7 +388,7 @@ func IsBitAndShlAdd(code []Instr, pc int) bool {
 
 // ClearFrom returns the first register from [Func.NumParams] on that a new frame must clear.
 // poller, when not nil, is called periodically during long scans.
-func (f *Func) ClearFrom(poller poll.Poller) int {
+func ClearFrom(poller poll.Poller, f *Func) int {
 	clearFrom := f.NumParams
 	var pacer poll.Pacer
 	for _, instr := range f.Code {

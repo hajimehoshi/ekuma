@@ -55,7 +55,10 @@ func TestOpcodeTable(t *testing.T) {
 			t.Errorf("%s: the table has no flow", name)
 		}
 	}
-	if n := len(names); n < 256 {
+	if len(names) != bytecode.NumOpcodes {
+		t.Errorf("NumOpcodes = %d, want %d", bytecode.NumOpcodes, len(names))
+	}
+	if n := len(names); n < 1<<16 {
 		if got, want := bytecode.Opcode(n).String(), "Opcode("; !strings.HasPrefix(got, want) {
 			t.Errorf("opcode %d past the last one: the table has %q", n, got)
 		}
@@ -203,9 +206,12 @@ func TestStrictConvention(t *testing.T) {
 	if got := unsafe.Sizeof(bytecode.Instr{}); got != 16 {
 		t.Errorf("sizeof(Instr) = %d, want 16", got)
 	}
+	if got := unsafe.Sizeof(bytecode.Regs{}); got != 4 {
+		t.Errorf("sizeof(Regs) = %d, want 4", got)
+	}
 	const minFreeOpcodes = 6
-	if free := 256 - len(names); free < minFreeOpcodes {
-		t.Errorf("only %d free opcode slots (%d/256 used), want at least %d", free, len(names), minFreeOpcodes)
+	if free := 1<<16 - len(names); free < minFreeOpcodes {
+		t.Errorf("only %d free opcode slots (%d/%d used), want at least %d", free, len(names), 1<<16, minFreeOpcodes)
 	}
 	for i, name := range names {
 		op := bytecode.Opcode(i)

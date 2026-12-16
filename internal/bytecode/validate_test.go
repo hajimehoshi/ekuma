@@ -329,7 +329,7 @@ func TestValidate(t *testing.T) {
 		{
 			name: "fusion hint before a different instruction",
 			breakFunc: func(f *bytecode.Func) {
-				f.Code[3].FuseNext = true
+				f.Code[3].Flags |= bytecode.FlagFuseNext
 			},
 			err: bytecode.ErrSequence,
 			pc:  3,
@@ -813,7 +813,7 @@ func TestMarkFusionsNewObjectCopyProps(t *testing.T) {
 
 	valid := makeFunc(1, 0)
 	valid.MarkFusions(nil)
-	if !valid.Code[0].FuseNext {
+	if !valid.Code[0].FuseNext() {
 		t.Fatal("valid OpNewObject+OpCopyProps: FuseNext not set")
 	}
 	if err := valid.Validate(); err != nil {
@@ -830,13 +830,13 @@ func TestMarkFusionsNewObjectCopyProps(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeFunc(tc.copyA, tc.copyB)
 			f.MarkFusions(nil)
-			if f.Code[0].FuseNext {
+			if f.Code[0].FuseNext() {
 				t.Fatalf("MarkFusions set FuseNext despite %s", tc.name)
 			}
 			if err := f.Validate(); err != nil {
 				t.Fatalf("Validate after MarkFusions: %v", err)
 			}
-			f.Code[0].FuseNext = true
+			f.Code[0].Flags |= bytecode.FlagFuseNext
 			if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
 				t.Fatalf("forced FuseNext: got %v, want ErrSequence", err)
 			}
@@ -862,7 +862,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 		}
 		valid := makeFunc()
 		valid.MarkFusions(nil)
-		if !valid.Code[0].FuseCompound {
+		if !valid.Code[0].FuseCompound() {
 			t.Fatal("valid OpGetIndex compound: FuseCompound not set")
 		}
 		if err := valid.Validate(); err != nil {
@@ -905,10 +905,10 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 				f := makeFunc()
 				tc.mutate(f)
 				f.MarkFusions(nil)
-				if f.Code[0].FuseCompound {
+				if f.Code[0].FuseCompound() {
 					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
 				}
-				f.Code[0].FuseCompound = true
+				f.Code[0].Flags |= bytecode.FlagFuseCompound
 				if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
 					t.Fatalf("forced FuseCompound: got %v, want ErrSequence", err)
 				}
@@ -932,7 +932,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 		}
 		valid := makeFunc()
 		valid.MarkFusions(nil)
-		if !valid.Code[0].FuseCompound {
+		if !valid.Code[0].FuseCompound() {
 			t.Fatal("valid OpGetIndexInt compound: FuseCompound not set")
 		}
 		for _, tc := range []struct {
@@ -958,10 +958,10 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 				f := makeFunc()
 				tc.mutate(f)
 				f.MarkFusions(nil)
-				if f.Code[0].FuseCompound {
+				if f.Code[0].FuseCompound() {
 					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
 				}
-				f.Code[0].FuseCompound = true
+				f.Code[0].Flags |= bytecode.FlagFuseCompound
 				if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
 					t.Fatalf("forced FuseCompound: got %v, want ErrSequence", err)
 				}
@@ -1023,7 +1023,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			},
 		}
 		validCompound.MarkFusions(nil)
-		if !validCompound.Code[0].FuseCompound {
+		if !validCompound.Code[0].FuseCompound() {
 			t.Fatal("MarkFusions did not set FuseCompound on OpPostInc")
 		}
 		if err := validCompound.Validate(); err != nil {
@@ -1071,7 +1071,7 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			},
 		}
 		validShrAdd.MarkFusions(nil)
-		if !validShrAdd.Code[0].FuseCompound {
+		if !validShrAdd.Code[0].FuseCompound() {
 			t.Fatal("MarkFusions did not set FuseCompound on OpShrK+OpShrK+OpAdd")
 		}
 		if err := validShrAdd.Validate(); err != nil {

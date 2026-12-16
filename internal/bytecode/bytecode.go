@@ -25,7 +25,7 @@ import (
 )
 
 // Opcode is the operation of an instruction.
-type Opcode uint8
+type Opcode uint16
 
 // The comments of the opcodes give the meaning of the operands a, b and c, which
 // [Opcode.Operands] describes as data, with these conventions:
@@ -376,6 +376,9 @@ const (
 	OpExtra // the operands of the instruction before it that do not fit in it; it is never executed
 )
 
+// NumOpcodes is the number of defined opcodes.
+const NumOpcodes = int(OpExtra) + 1
+
 var regOperandOps = [...]Opcode{
 	OpAddK - OpAddK:    OpAdd,
 	OpSubK - OpAddK:    OpSub,
@@ -472,7 +475,7 @@ const (
 )
 
 // InstrFlags are optional per-instruction hints set by the compiler.
-type InstrFlags uint8
+type InstrFlags uint16
 
 const (
 	// FlagAccumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
@@ -494,21 +497,31 @@ const (
 
 	// FlagStrict selects strict-mode semantics on opcodes where [Opcode.SupportsStrict] is true.
 	FlagStrict
+
+	// FlagFuseNext allows the interpreter to consume the next instruction as part of this one.
+	FlagFuseNext
+
+	// FlagFuseCompound allows the interpreter to fuse a 3-instruction sequence starting here.
+	FlagFuseCompound
 )
 
 // Instr is one instruction.
 type Instr struct {
 	Op Opcode
 
-	// FuseNext allows the interpreter to consume the next instruction as part of this one.
-	FuseNext bool
+	// Flags holds optional per-instruction hints and fusion flags.
+	Flags   InstrFlags
+	A, B, C int32
+}
 
-	// Flags holds optional per-instruction hints.
-	Flags InstrFlags
+// FuseNext reports whether FlagFuseNext is set on i.
+func (i Instr) FuseNext() bool {
+	return i.Flags&FlagFuseNext != 0
+}
 
-	// FuseCompound allows the interpreter to fuse a 3-instruction sequence starting here.
-	FuseCompound bool
-	A, B, C      int32
+// FuseCompound reports whether FlagFuseCompound is set on i.
+func (i Instr) FuseCompound() bool {
+	return i.Flags&FlagFuseCompound != 0
 }
 
 // Accumulate reports whether FlagAccumulate is set on i.
@@ -661,9 +674,15 @@ type Func struct {
 	// It is nil when no name repeats.
 	ShadowedParams []bool
 
+	// ClearFrom is the first register from [Func.NumParams] on that a new frame must clear.
+	ClearFrom int
+
 	// NumClear is the number of leading registers that must not hold stale values when the function starts.
 	NumClear int
 	NumRegs  int
+
+	// Shortcuts holds static index-based shortcut descriptors, or nil when none apply.
+	Shortcuts *FuncShortcuts
 
 	Strict      bool
 	IsArrow     bool

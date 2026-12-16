@@ -21,14 +21,20 @@ type shortcutCode struct {
 
 // prepareShortcutCode returns a prepared FuncProto of c, linked as the engine links it.
 func prepareShortcutCode(c shortcutCode, keys []*storage.Object) *storage.FuncProto {
-	p := storage.NewFuncProto(nil, &bytecode.Func{
+	keyNames := make([]wtf8.String, len(keys))
+	for i, k := range keys {
+		keyNames[i] = k.RawString()
+	}
+	fn := &bytecode.Func{
 		Code:            c.code,
-		Keys:            make([]wtf8.String, len(keys)),
+		Keys:            keyNames,
 		NumParams:       c.nparams,
 		IsConstructor:   c.ctor,
 		NumCaches:       len(keys),
 		NumGlobalCaches: 4,
-	}, nil)
+	}
+	fn.AnalyzeShortcuts(nil)
+	p := storage.NewFuncProto(nil, fn, nil)
 	copy(p.Keys(), keys)
 	p.Prepare()
 	return p

@@ -119,7 +119,7 @@ func FuzzFuncValidateAndTrimClear(f *testing.F) {
 			_ = bytecode.IsBitAndShlAdd(fn.Code, pc)
 		}
 
-		clearFrom := fn.ClearFrom(nil)
+		clearFrom := bytecode.ClearFrom(nil, fn)
 		trimmed := bytecode.TrimClear(nil, fn, clearFrom)
 		if clearFrom <= fn.NumClear && (trimmed < clearFrom || trimmed > fn.NumClear) {
 			t.Fatalf("TrimClear = %d outside [%d, %d]", trimmed, clearFrom, fn.NumClear)

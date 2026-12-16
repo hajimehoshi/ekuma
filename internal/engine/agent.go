@@ -277,21 +277,18 @@ type agent struct {
 	// ekumavalidate. Being first, it changes no offset in other builds, where it is empty.
 	checks execChecks
 
-	// trackJobRealms selects handler realms for jobs in agents with multiple realms or global proxies.
-	trackJobRealms bool
-
+	// Hot interpreter fields kept in the first two cache lines (disp8 range).
 	stack  []storage.Value
 	frames []frame
-
-	// natives are the calls of native functions that are running, innermost last.
-	natives []nativeCall
-
-	// openUpvals are the upvalues that refer to stack slots, ordered by index.
-	openUpvals []*storage.Upvalue
 
 	// sp is the first stack index that is not in use by the running function.
 	// The fast interpreter loop synchronizes it before handing off to slow dispatch.
 	sp int
+
+	active *ExecutionContext
+
+	// openUpvals are the upvalues that refer to stack slots, ordered by index.
+	openUpvals []*storage.Upvalue
 
 	// stackHigh is the stack index below which values may remain from the calls since the
 	// outermost call into the engine started, apart from the headroom of [agent.ensureStack].
@@ -307,24 +304,47 @@ type agent struct {
 	// depth is the number of interpreter loops that are running.
 	depth int
 
+	// execTier selects the interpreter dispatch tier for testing.
+	execTier uint8
+
+	// madeHTMLDDA reports whether the agent made an object with the [[IsHTMLDDA]] internal slot.
+	madeHTMLDDA bool
+
+	// trackJobRealms selects handler realms for jobs in agents with multiple realms or global proxies.
+	trackJobRealms bool
+
+	// captureThrowSites follows the reporter of the outermost host call across realms.
+	captureThrowSites bool
+
+	// jobsRan reports whether the most recent runJobs call ran any job, notification,
+	// waiter expiration, rejection report, or finalization cleanup.
+	jobsRan bool
+
+	// canSuspend is AgentCanSuspend.
+	canSuspend bool
+
+	unusable  atomic.Bool
+	discarded atomic.Bool
+
+	// natives are the calls of native functions that are running, innermost last.
+	natives []nativeCall
+
 	// entered is the number of calls from Go code outside the engine that are running.
 	entered atomic.Int32
+
+	// awaiting reports whether AwaitJobs is active.
+	awaiting atomic.Bool
 
 	// pollDepth is the number of active host-side context-aware calls that recover interruptions.
 	pollDepth int
 
 	// failure keeps an internal failure unwinding even if a host callback recovers it.
-	failure   atomic.Pointer[xerrors.InternalError]
-	unusable  atomic.Bool
-	discarded atomic.Bool
+	failure atomic.Pointer[xerrors.InternalError]
 
 	thrown   storage.Value
 	thrownAt throwSite
 
-	// captureThrowSites follows the reporter of the outermost host call across realms.
-	captureThrowSites bool
-
-	// space comes after the stack and the frames, which the interpreter loop reads most and
+	// space comes after the hot interpreter fields, which the interpreter loop reads most and
 	// which need the offsets that fit in load instructions.
 	space
 
@@ -344,27 +364,12 @@ type agent struct {
 	// mailbox holds waiters notified by other agents.
 	mailbox mailbox
 
-	// jobsRan reports whether the most recent runJobs call ran any job, notification,
-	// waiter expiration, rejection report, or finalization cleanup.
-	jobsRan bool
-
-	// execTier selects the interpreter dispatch tier for testing.
-	execTier uint8
-
-	// awaiting reports whether AwaitJobs is active.
-	awaiting atomic.Bool
-
-	// canSuspend is AgentCanSuspend.
-	canSuspend bool
-
 	// finalization receives the cells of FinalizationRegistry objects whose target was collected,
 	// or is nil until the first registry is created.
 	finalization *finalizationQueue
 
 	// regExps caches compiled patterns by their flags and source.
 	regExps regExpCache
-
-	active *ExecutionContext
 
 	// callerRealm is the realm that was current when the innermost interpreter loop started.
 	callerRealm *storage.RealmPart
@@ -387,9 +392,6 @@ type agent struct {
 
 	// hostContext is the host context of the running script, job or cleanup.
 	hostContext
-
-	// madeHTMLDDA reports whether the agent made an object with the [[IsHTMLDDA]] internal slot.
-	madeHTMLDDA bool
 
 	// clock gives the current time, or is nil for time.Now. SetClock keeps HasHostClock up with it.
 	clock func() time.Time
@@ -469,7 +471,7 @@ func (cx *ExecutionContext) PutValueScratch(buf []storage.Value) {
 	if total > maxValueScratchCap {
 		return
 	}
-	clear(buf[:cap(buf)])
+	clear(buf)
 	cx.valueScratch = append(cx.valueScratch, buf[:0])
 }
 

@@ -245,14 +245,13 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 // demotes optional fused opcodes to their base forms.
 func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 	cp := *f
+	cp.Shortcuts = nil
 	cp.Code = slices.Clone(f.Code)
 	cp.Consts = slices.Clone(f.Consts)
 	cp.Keys = slices.Clone(f.Keys)
 	for i := range cp.Code {
 		in := &cp.Code[i]
-		in.FuseNext = false
-		in.FuseCompound = false
-		in.Flags &^= bytecode.FlagUnrollIncGetIndex
+		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex
 		switch in.Op {
 		case bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
 			in.Op = bytecode.OpGetProp
