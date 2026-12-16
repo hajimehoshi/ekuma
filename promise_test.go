@@ -623,3 +623,130 @@ func TestPromiseResolverReleasesPromiseAfterSettle(t *testing.T) {
 	}()
 	runtime.KeepAlive(resolver)
 }
+
+func TestPromiseAnyCustomConstructorForeignResolve(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	v, err := runScript(ctx, &vm, "promise_any_custom.js", `
+		let results = {};
+
+		// Case 1: already-settled foreign intrinsic resolve paired with custom reject.
+		{
+			let foreignResolve;
+			new Promise((res) => { foreignResolve = res; });
+			foreignResolve("done");
+
+			let rejectedReason = null;
+			function C(executor) {
+				executor(foreignResolve, (r) => { rejectedReason = r; });
+			}
+			C.resolve = (v) => Promise.resolve(v);
+
+			Promise.any.call(C, [Promise.reject("e1"), Promise.reject("e2")]);
+			results.case1 = () => rejectedReason instanceof AggregateError &&
+				rejectedReason.errors.length === 2 &&
+				rejectedReason.errors[0] === "e1" &&
+				rejectedReason.errors[1] === "e2";
+		}
+
+		// Case 2: pending foreign intrinsic resolve settled mid-flight before elements reject.
+		{
+			let foreignResolve;
+			new Promise((res) => { foreignResolve = res; });
+
+			let rej1, rej2;
+			const p1 = new Promise((_, rej) => { rej1 = rej; });
+			const p2 = new Promise((_, rej) => { rej2 = rej; });
+
+			let rejectedReason = null;
+			function C(executor) {
+				executor(foreignResolve, (r) => { rejectedReason = r; });
+			}
+			C.resolve = (v) => Promise.resolve(v);
+
+			Promise.any.call(C, [p1, p2]);
+			foreignResolve("unrelated");
+			rej1("a");
+			rej2("b");
+			results.case2 = () => rejectedReason instanceof AggregateError &&
+				rejectedReason.errors.length === 2 &&
+				rejectedReason.errors[0] === "a" &&
+				rejectedReason.errors[1] === "b";
+		}
+
+		results;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	for _, name := range []string{"case1", "case2"} {
+		fn, err := v.Get(ctx, name)
+		if err != nil {
+			t.Fatalf("Get(%q): %v", name, err)
+		}
+		ok, err := fn.Invoke(ctx)
+		if err != nil {
+			t.Fatalf("%s(): %v", name, err)
+		}
+		if !ok.Bool() {
+			t.Errorf("%s: custom reject did not receive expected AggregateError", name)
+		}
+	}
+}
+
+func TestPromiseCombinatorSharedMultiplexerReleasesElements(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	var weakBuf weak.Pointer[byte]
+	func() {
+		buf := make([]byte, 64<<10)
+		weakBuf = weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "bigBuf", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &vm, "mux.js", `
+			let muxRes, muxRej;
+			const muxP = new Promise((res, rej) => {
+				muxRes = res;
+				muxRej = rej;
+			});
+			muxP.catch(() => {});
+
+			function Mux(executor) {
+				executor(muxRes, muxRej);
+				return muxP;
+			}
+			Mux.resolve = (v) => Promise.resolve(v);
+
+			// Keep pending element promises alive via their resolvers so the element
+			// callbacks remain reachable after muxP settles.
+			globalThis.keepRes1 = null;
+			globalThis.keepRes2 = null;
+			const pending1 = new Promise((res) => { globalThis.keepRes1 = res; });
+			const pending2 = new Promise((res) => { globalThis.keepRes2 = res; });
+
+			Promise.all.call(Mux, [Promise.resolve(bigBuf), pending1]);
+			Promise.all.call(Mux, [pending2]);
+			bigBuf = null;
+
+			// Wait one microtask turn so Promise.resolve(bigBuf) populates e.values[0],
+			// then settle muxP to trigger both combinators' onSettle callbacks.
+			Promise.resolve().then(() => { muxRej("boom"); });
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	for range 30 {
+		runtime.GC()
+		if weakBuf.Value() == nil {
+			break
+		}
+	}
+	if weakBuf.Value() != nil {
+		t.Error("first combinator's element buffer was not released after shared multiplexer settled")
+	}
+	runtime.KeepAlive(&vm)
+}

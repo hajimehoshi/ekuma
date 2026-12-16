@@ -90,7 +90,16 @@ type promiseResolvingState struct {
 	promise         *storage.Object
 	realm           *storage.RealmPart
 	onSettle        func()
+	moreOnSettle    []func()
 	alreadyResolved bool
+}
+
+func (s *promiseResolvingState) addOnSettle(f func()) {
+	if s.onSettle == nil {
+		s.onSettle = f
+		return
+	}
+	s.moreOnSettle = append(s.moreOnSettle, f)
 }
 
 func (s *promiseResolvingState) claim() (*storage.Object, *storage.RealmPart, bool) {
@@ -98,12 +107,19 @@ func (s *promiseResolvingState) claim() (*storage.Object, *storage.RealmPart, bo
 		return nil, nil, false
 	}
 	s.alreadyResolved = true
-	p, realm, onSettle := s.promise, s.realm, s.onSettle
+	p, realm, onSettle, more := s.promise, s.realm, s.onSettle, s.moreOnSettle
 	s.promise = nil
 	s.realm = nil
 	s.onSettle = nil
+	s.moreOnSettle = nil
 	if onSettle != nil {
 		onSettle()
+		for i, f := range more {
+			if realm != nil {
+				realm.PollAtIndex(int64(i))
+			}
+			f()
+		}
 	}
 	return p, realm, true
 }
@@ -120,9 +136,10 @@ type PromiseCapability struct {
 	// functions are created.
 	state *promiseResolvingState
 
-	// onSettle runs once when an intrinsic capability is first settled, if registered before
-	// state is allocated.
-	onSettle func()
+	// onSettle and moreOnSettle run once when an intrinsic capability is first settled,
+	// if registered before state is allocated.
+	onSettle     func()
+	moreOnSettle []func()
 
 	// intrinsic is set when the agent created the promise and its resolving functions are
 	// the ones of CreateResolvingFunctions, which then share alreadyResolved.
@@ -130,8 +147,17 @@ type PromiseCapability struct {
 	alreadyResolved bool
 }
 
+func isIntrinsicNative(o *storage.Object, n storage.Native) bool {
+	if o == nil {
+		return false
+	}
+	fn := o.Fn()
+	return fn != nil && fn.Info() != nil && fn.Info().Native().Index() == n.Index()
+}
+
 // SetOnSettle registers f to run once when c is first settled, if c uses intrinsic resolving
-// functions. If c is already settled, f runs immediately.
+// functions belonging to its promise. If an intrinsic capability is already settled, f runs
+// immediately.
 func (c *PromiseCapability) SetOnSettle(f func()) {
 	if c.intrinsic {
 		if c.isAlreadyResolved() {
@@ -139,21 +165,25 @@ func (c *PromiseCapability) SetOnSettle(f func()) {
 			return
 		}
 		if c.state != nil {
-			c.state.onSettle = f
+			c.state.addOnSettle(f)
 			return
 		}
-		c.onSettle = f
+		if c.onSettle == nil {
+			c.onSettle = f
+		} else {
+			c.moreOnSettle = append(c.moreOnSettle, f)
+		}
 		return
 	}
-	if c.resolve != nil {
-		if s, ok := c.resolve.ExtState().(*promiseResolvingState); ok {
-			if s.alreadyResolved {
-				f()
-				return
-			}
-			s.onSettle = f
-		}
+	if c.promise == nil || !isIntrinsicNative(c.resolve, nativePromiseResolveFunction) || !isIntrinsicNative(c.reject, nativePromiseRejectFunction) {
+		return
 	}
+	s, ok := c.resolve.ExtState().(*promiseResolvingState)
+	rs, rok := c.reject.ExtState().(*promiseResolvingState)
+	if !ok || !rok || s != rs || s.alreadyResolved || s.promise != c.promise {
+		return
+	}
+	s.addOnSettle(f)
 }
 
 func (c *PromiseCapability) isAlreadyResolved() bool {
@@ -172,12 +202,20 @@ func (c *PromiseCapability) markResolved() (*storage.Object, *storage.RealmPart,
 		return nil, nil, false
 	}
 	c.alreadyResolved = true
-	onSettle := c.onSettle
+	onSettle, more := c.onSettle, c.moreOnSettle
 	c.onSettle = nil
+	c.moreOnSettle = nil
+	realm := c.promise.CreationRealm()
 	if onSettle != nil {
 		onSettle()
+		for i, f := range more {
+			if realm != nil {
+				realm.PollAtIndex(int64(i))
+			}
+			f()
+		}
 	}
-	return c.promise, c.promise.CreationRealm(), true
+	return c.promise, realm, true
 }
 
 // Promise returns the [[Promise]] of c.
@@ -285,8 +323,10 @@ func (cx *ExecutionContext) createResolvingFunctions(c *PromiseCapability) {
 		s.promise = c.promise
 		s.realm = cx.realmPart
 		s.onSettle = c.onSettle
+		s.moreOnSettle = c.moreOnSettle
 	}
 	c.onSettle = nil
+	c.moreOnSettle = nil
 	c.state = s
 	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, s)
 	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, s)
