@@ -156,63 +156,176 @@ func toTimeRecordOrMidnight(cx *engine.ExecutionContext, item storage.Value) tem
 	return toTemporalTime(cx, item, storage.Undefined)
 }
 
-// calendarFieldNative returns the getter of the calendar field name. dateOf returns the ISO date
-// and the calendar of a receiver, or throws a TypeError.
-//
-//go:noinline
-func calendarFieldNative(name string, dateOf func(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string)) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		d, cal := dateOf(cx, this, name)
-		if name == "calendarId" {
-			return cx.NewString(wtf8.String(cal))
-		}
-		c := temporal.CalendarISOToDate(cal, d)
-		switch name {
-		case "era":
-			if c.Era == "" {
-				return storage.Undefined
-			}
-			return cx.NewString(wtf8.String(c.Era))
-		case "eraYear":
-			if c.Era == "" {
-				return storage.Undefined
-			}
-			return storage.Number(float64(c.EraYear))
-		case "year":
-			return storage.Number(float64(c.Year))
-		case "month":
-			return storage.Number(float64(c.Month))
-		case "monthCode":
-			return cx.NewString(wtf8.String(c.MonthCode))
-		case "day":
-			return storage.Number(float64(c.Day))
-		case "dayOfWeek":
-			return storage.Number(float64(c.DayOfWeek))
-		case "dayOfYear":
-			return storage.Number(float64(c.DayOfYear))
-		case "weekOfYear":
-			if c.WeekOfYear == 0 {
-				return storage.Undefined
-			}
-			return storage.Number(float64(c.WeekOfYear))
-		case "yearOfWeek":
-			if c.WeekOfYear == 0 {
-				return storage.Undefined
-			}
-			return storage.Number(float64(c.YearOfWeek))
-		case "daysInWeek":
-			return storage.Number(float64(c.DaysInWeek))
-		case "daysInMonth":
-			return storage.Number(float64(c.DaysInMonth))
-		case "daysInYear":
-			return storage.Number(float64(c.DaysInYear))
-		case "monthsInYear":
-			return storage.Number(float64(c.MonthsInYear))
-		case "inLeapYear":
-			return storage.Bool(c.InLeapYear)
-		}
-		return storage.Undefined
+type temporalCalendarKind uint8
+
+const (
+	calendarKindPlainDate temporalCalendarKind = iota
+	calendarKindPlainDateTime
+	calendarKindPlainYearMonth
+	calendarKindPlainMonthDay
+	calendarKindZonedDateTime
+)
+
+type calendarFieldSpec struct {
+	name string
+	kind temporalCalendarKind
+}
+
+type temporalTimeKind uint8
+
+const (
+	timeKindPlainTime temporalTimeKind = iota
+	timeKindPlainDateTime
+	timeKindZonedDateTime
+)
+
+type temporalTimeFieldSpec struct {
+	name string
+	kind temporalTimeKind
+}
+
+var (
+	nativeCalendarField     = engine.RegisterNative(calendarField)
+	nativeTemporalTimeField = engine.RegisterNative(temporalTimeField)
+
+	fullCalendarFields = [...]wtf8.String{
+		"calendarId", "era", "eraYear", "year", "month", "monthCode", "day",
+		"dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek",
+		"daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear",
 	}
+	yearMonthCalendarFields = [...]wtf8.String{
+		"calendarId", "era", "eraYear", "year", "month", "monthCode",
+		"daysInMonth", "daysInYear", "monthsInYear", "inLeapYear",
+	}
+	monthDayCalendarFields = [...]wtf8.String{
+		"calendarId", "monthCode", "day",
+	}
+	temporalTimeFields = [...]wtf8.String{
+		"hour", "minute", "second", "millisecond", "microsecond", "nanosecond",
+	}
+)
+
+func initCalendarField(cx *engine.ExecutionContext, proto *storage.Object, name wtf8.String, kind temporalCalendarKind) {
+	getterWithState(cx, proto, cx.InternUnpolled(name), name, nativeCalendarField, calendarFieldSpec{
+		name: string(name),
+		kind: kind,
+	})
+}
+
+func initFullCalendarFields(cx *engine.ExecutionContext, proto *storage.Object, kind temporalCalendarKind) {
+	for _, name := range fullCalendarFields {
+		initCalendarField(cx, proto, name, kind)
+	}
+}
+
+func initYearMonthCalendarFields(cx *engine.ExecutionContext, proto *storage.Object, kind temporalCalendarKind) {
+	for _, name := range yearMonthCalendarFields {
+		initCalendarField(cx, proto, name, kind)
+	}
+}
+
+func initMonthDayCalendarFields(cx *engine.ExecutionContext, proto *storage.Object, kind temporalCalendarKind) {
+	for _, name := range monthDayCalendarFields {
+		initCalendarField(cx, proto, name, kind)
+	}
+}
+
+func initTemporalTimeFields(cx *engine.ExecutionContext, proto *storage.Object, kind temporalTimeKind) {
+	for _, name := range temporalTimeFields {
+		getterWithState(cx, proto, cx.InternUnpolled(name), name, nativeTemporalTimeField, temporalTimeFieldSpec{
+			name: string(name),
+			kind: kind,
+		})
+	}
+}
+
+func temporalTimeField(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	spec := cx.ActiveNativeState().(temporalTimeFieldSpec)
+	var t temporal.Time
+	switch spec.kind {
+	case timeKindPlainTime:
+		t = thisPlainTime(cx, this, spec.name).t
+	case timeKindPlainDateTime:
+		t = thisPlainDateTime(cx, this, spec.name).dt.Time
+	case timeKindZonedDateTime:
+		t = thisZonedDateTime(cx, this, spec.name).localDateTime().Time
+	}
+	return storage.Number(float64(timeField(t, spec.name)))
+}
+
+// calendarField implements the calendar field getters of Temporal prototypes. Its state is a
+// calendarFieldSpec.
+func calendarField(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	spec := cx.ActiveNativeState().(calendarFieldSpec)
+	name := spec.name
+	var d temporal.ISODate
+	var cal string
+	switch spec.kind {
+	case calendarKindPlainDate:
+		s := thisPlainDate(cx, this, name)
+		d, cal = s.date, s.cal
+	case calendarKindPlainDateTime:
+		s := thisPlainDateTime(cx, this, name)
+		d, cal = s.dt.Date, s.cal
+	case calendarKindPlainYearMonth:
+		s := thisPlainYearMonth(cx, this, name)
+		d, cal = s.date, s.cal
+	case calendarKindPlainMonthDay:
+		s := thisPlainMonthDay(cx, this, name)
+		d, cal = s.date, s.cal
+	case calendarKindZonedDateTime:
+		s := thisZonedDateTime(cx, this, name)
+		d, cal = s.localDateTime().Date, s.cal
+	}
+	if name == "calendarId" {
+		return cx.NewString(wtf8.String(cal))
+	}
+	c := temporal.CalendarISOToDate(cal, d)
+	switch name {
+	case "era":
+		if c.Era == "" {
+			return storage.Undefined
+		}
+		return cx.NewString(wtf8.String(c.Era))
+	case "eraYear":
+		if c.Era == "" {
+			return storage.Undefined
+		}
+		return storage.Number(float64(c.EraYear))
+	case "year":
+		return storage.Number(float64(c.Year))
+	case "month":
+		return storage.Number(float64(c.Month))
+	case "monthCode":
+		return cx.NewString(wtf8.String(c.MonthCode))
+	case "day":
+		return storage.Number(float64(c.Day))
+	case "dayOfWeek":
+		return storage.Number(float64(c.DayOfWeek))
+	case "dayOfYear":
+		return storage.Number(float64(c.DayOfYear))
+	case "weekOfYear":
+		if c.WeekOfYear == 0 {
+			return storage.Undefined
+		}
+		return storage.Number(float64(c.WeekOfYear))
+	case "yearOfWeek":
+		if c.WeekOfYear == 0 {
+			return storage.Undefined
+		}
+		return storage.Number(float64(c.YearOfWeek))
+	case "daysInWeek":
+		return storage.Number(float64(c.DaysInWeek))
+	case "daysInMonth":
+		return storage.Number(float64(c.DaysInMonth))
+	case "daysInYear":
+		return storage.Number(float64(c.DaysInYear))
+	case "monthsInYear":
+		return storage.Number(float64(c.MonthsInYear))
+	case "inLeapYear":
+		return storage.Bool(c.InLeapYear)
+	}
+	return storage.Undefined
 }
 
 // timeGetterNames are the names of the time getters.
@@ -266,22 +379,7 @@ func initTemporalPlainDate(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, ctor, "from", 1, nativePlainDateFrom)
 	method(cx, ctor, "compare", 2, nativePlainDateCompare)
 
-	getter(cx, proto, cx.InternUnpolled("calendarId"), "calendarId", nativePlainDateCalendarId)
-	getter(cx, proto, cx.InternUnpolled("era"), "era", nativePlainDateEra)
-	getter(cx, proto, cx.InternUnpolled("eraYear"), "eraYear", nativePlainDateEraYear)
-	getter(cx, proto, cx.InternUnpolled("year"), "year", nativePlainDateYear)
-	getter(cx, proto, cx.InternUnpolled("month"), "month", nativePlainDateMonth)
-	getter(cx, proto, cx.InternUnpolled("monthCode"), "monthCode", nativePlainDateMonthCode)
-	getter(cx, proto, cx.InternUnpolled("day"), "day", nativePlainDateDay)
-	getter(cx, proto, cx.InternUnpolled("dayOfWeek"), "dayOfWeek", nativePlainDateDayOfWeek)
-	getter(cx, proto, cx.InternUnpolled("dayOfYear"), "dayOfYear", nativePlainDateDayOfYear)
-	getter(cx, proto, cx.InternUnpolled("weekOfYear"), "weekOfYear", nativePlainDateWeekOfYear)
-	getter(cx, proto, cx.InternUnpolled("yearOfWeek"), "yearOfWeek", nativePlainDateYearOfWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInWeek"), "daysInWeek", nativePlainDateDaysInWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInMonth"), "daysInMonth", nativePlainDateDaysInMonth)
-	getter(cx, proto, cx.InternUnpolled("daysInYear"), "daysInYear", nativePlainDateDaysInYear)
-	getter(cx, proto, cx.InternUnpolled("monthsInYear"), "monthsInYear", nativePlainDateMonthsInYear)
-	getter(cx, proto, cx.InternUnpolled("inLeapYear"), "inLeapYear", nativePlainDateInLeapYear)
+	initFullCalendarFields(cx, proto, calendarKindPlainDate)
 	method(cx, proto, "toPlainYearMonth", 0, nativePlainDateToPlainYearMonth)
 	method(cx, proto, "toPlainMonthDay", 0, nativePlainDateToPlainMonthDay)
 	method(cx, proto, "toPlainDateTime", 0, nativePlainDateToPlainDateTime)
@@ -296,7 +394,7 @@ func initTemporalPlainDate(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "toString", 0, nativePlainDateToString)
 	method(cx, proto, "toJSON", 0, nativePlainDateToJSON)
 	method(cx, proto, "toLocaleString", 0, nativePlainDateToLocaleString)
-	method(cx, proto, "valueOf", 0, nativePlainDateValueOf)
+	temporalValueOfMethod(cx, proto, "PlainDate")
 }
 
 // The native functions of Temporal.PlainDate.
@@ -304,22 +402,6 @@ var (
 	nativePlainDateConstructor      = engine.RegisterNative(plainDateConstructor)
 	nativePlainDateFrom             = engine.RegisterNative(plainDateFrom)
 	nativePlainDateCompare          = engine.RegisterNative(plainDateCompare)
-	nativePlainDateCalendarId       = engine.RegisterNative(calendarFieldNative("calendarId", plainDateCalendarDate))
-	nativePlainDateEra              = engine.RegisterNative(calendarFieldNative("era", plainDateCalendarDate))
-	nativePlainDateEraYear          = engine.RegisterNative(calendarFieldNative("eraYear", plainDateCalendarDate))
-	nativePlainDateYear             = engine.RegisterNative(calendarFieldNative("year", plainDateCalendarDate))
-	nativePlainDateMonth            = engine.RegisterNative(calendarFieldNative("month", plainDateCalendarDate))
-	nativePlainDateMonthCode        = engine.RegisterNative(calendarFieldNative("monthCode", plainDateCalendarDate))
-	nativePlainDateDay              = engine.RegisterNative(calendarFieldNative("day", plainDateCalendarDate))
-	nativePlainDateDayOfWeek        = engine.RegisterNative(calendarFieldNative("dayOfWeek", plainDateCalendarDate))
-	nativePlainDateDayOfYear        = engine.RegisterNative(calendarFieldNative("dayOfYear", plainDateCalendarDate))
-	nativePlainDateWeekOfYear       = engine.RegisterNative(calendarFieldNative("weekOfYear", plainDateCalendarDate))
-	nativePlainDateYearOfWeek       = engine.RegisterNative(calendarFieldNative("yearOfWeek", plainDateCalendarDate))
-	nativePlainDateDaysInWeek       = engine.RegisterNative(calendarFieldNative("daysInWeek", plainDateCalendarDate))
-	nativePlainDateDaysInMonth      = engine.RegisterNative(calendarFieldNative("daysInMonth", plainDateCalendarDate))
-	nativePlainDateDaysInYear       = engine.RegisterNative(calendarFieldNative("daysInYear", plainDateCalendarDate))
-	nativePlainDateMonthsInYear     = engine.RegisterNative(calendarFieldNative("monthsInYear", plainDateCalendarDate))
-	nativePlainDateInLeapYear       = engine.RegisterNative(calendarFieldNative("inLeapYear", plainDateCalendarDate))
 	nativePlainDateToPlainYearMonth = engine.RegisterNative(plainDateToPlainYearMonth)
 	nativePlainDateToPlainMonthDay  = engine.RegisterNative(plainDateToPlainMonthDay)
 	nativePlainDateToPlainDateTime  = engine.RegisterNative(plainDateToPlainDateTime)
@@ -334,14 +416,7 @@ var (
 	nativePlainDateToString         = engine.RegisterNative(plainDateToString)
 	nativePlainDateToJSON           = engine.RegisterNative(plainDateToJSONNative("toJSON"))
 	nativePlainDateToLocaleString   = engine.RegisterNative(plainDateToJSONNative("toLocaleString"))
-	nativePlainDateValueOf          = engine.RegisterNative(temporalValueOfNative("PlainDate"))
 )
-
-// plainDateCalendarDate returns the ISO date and the calendar of this for the getter name.
-func plainDateCalendarDate(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string) {
-	s := thisPlainDate(cx, this, name)
-	return s.date, s.cal
-}
 
 // plainDateAddNative returns the method name of Temporal.PlainDate.prototype, which is add or
 // subtract.
@@ -568,12 +643,7 @@ func initTemporalPlainTime(cx *engine.ExecutionContext, ns *storage.Object) {
 	ctor, proto := temporalConstructor(cx, ns, "PlainTime", 0, storage.IntrinsicTemporalPlainTimePrototype, nativePlainTimeConstructor)
 	method(cx, ctor, "from", 1, nativePlainTimeFrom)
 	method(cx, ctor, "compare", 2, nativePlainTimeCompare)
-	getter(cx, proto, cx.InternUnpolled("hour"), "hour", nativePlainTimeHour)
-	getter(cx, proto, cx.InternUnpolled("minute"), "minute", nativePlainTimeMinute)
-	getter(cx, proto, cx.InternUnpolled("second"), "second", nativePlainTimeSecond)
-	getter(cx, proto, cx.InternUnpolled("millisecond"), "millisecond", nativePlainTimeMillisecond)
-	getter(cx, proto, cx.InternUnpolled("microsecond"), "microsecond", nativePlainTimeMicrosecond)
-	getter(cx, proto, cx.InternUnpolled("nanosecond"), "nanosecond", nativePlainTimeNanosecond)
+	initTemporalTimeFields(cx, proto, timeKindPlainTime)
 	method(cx, proto, "with", 1, nativePlainTimeWith)
 	method(cx, proto, "add", 1, nativePlainTimeAdd)
 	method(cx, proto, "subtract", 1, nativePlainTimeSubtract)
@@ -584,7 +654,7 @@ func initTemporalPlainTime(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "toString", 0, nativePlainTimeToString)
 	method(cx, proto, "toJSON", 0, nativePlainTimeToJSON)
 	method(cx, proto, "toLocaleString", 0, nativePlainTimeToLocaleString)
-	method(cx, proto, "valueOf", 0, nativePlainTimeValueOf)
+	temporalValueOfMethod(cx, proto, "PlainTime")
 }
 
 // The native functions of Temporal.PlainTime.
@@ -592,12 +662,6 @@ var (
 	nativePlainTimeConstructor    = engine.RegisterNative(plainTimeConstructor)
 	nativePlainTimeFrom           = engine.RegisterNative(plainTimeFrom)
 	nativePlainTimeCompare        = engine.RegisterNative(plainTimeCompare)
-	nativePlainTimeHour           = engine.RegisterNative(plainTimeTimeNative("hour"))
-	nativePlainTimeMinute         = engine.RegisterNative(plainTimeTimeNative("minute"))
-	nativePlainTimeSecond         = engine.RegisterNative(plainTimeTimeNative("second"))
-	nativePlainTimeMillisecond    = engine.RegisterNative(plainTimeTimeNative("millisecond"))
-	nativePlainTimeMicrosecond    = engine.RegisterNative(plainTimeTimeNative("microsecond"))
-	nativePlainTimeNanosecond     = engine.RegisterNative(plainTimeTimeNative("nanosecond"))
 	nativePlainTimeWith           = engine.RegisterNative(plainTimeWith)
 	nativePlainTimeAdd            = engine.RegisterNative(plainTimeAddNative("add"))
 	nativePlainTimeSubtract       = engine.RegisterNative(plainTimeAddNative("subtract"))
@@ -608,17 +672,7 @@ var (
 	nativePlainTimeToString       = engine.RegisterNative(plainTimeToString)
 	nativePlainTimeToJSON         = engine.RegisterNative(plainTimeToJSONNative("toJSON"))
 	nativePlainTimeToLocaleString = engine.RegisterNative(plainTimeToJSONNative("toLocaleString"))
-	nativePlainTimeValueOf        = engine.RegisterNative(temporalValueOfNative("PlainTime"))
 )
-
-// plainTimeTimeNative returns the getter of the time field name of Temporal.PlainTime.prototype.
-//
-//go:noinline
-func plainTimeTimeNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		return storage.Number(float64(timeField(thisPlainTime(cx, this, name).t, name)))
-	}
-}
 
 // plainTimeAddNative returns the method name of Temporal.PlainTime.prototype, which is add or
 // subtract.
@@ -734,28 +788,8 @@ func initTemporalPlainDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 	method(cx, ctor, "from", 1, nativePlainDateTimeFrom)
 	method(cx, ctor, "compare", 2, nativePlainDateTimeCompare)
 
-	getter(cx, proto, cx.InternUnpolled("calendarId"), "calendarId", nativePlainDateTimeCalendarId)
-	getter(cx, proto, cx.InternUnpolled("era"), "era", nativePlainDateTimeEra)
-	getter(cx, proto, cx.InternUnpolled("eraYear"), "eraYear", nativePlainDateTimeEraYear)
-	getter(cx, proto, cx.InternUnpolled("year"), "year", nativePlainDateTimeYear)
-	getter(cx, proto, cx.InternUnpolled("month"), "month", nativePlainDateTimeMonth)
-	getter(cx, proto, cx.InternUnpolled("monthCode"), "monthCode", nativePlainDateTimeMonthCode)
-	getter(cx, proto, cx.InternUnpolled("day"), "day", nativePlainDateTimeDay)
-	getter(cx, proto, cx.InternUnpolled("dayOfWeek"), "dayOfWeek", nativePlainDateTimeDayOfWeek)
-	getter(cx, proto, cx.InternUnpolled("dayOfYear"), "dayOfYear", nativePlainDateTimeDayOfYear)
-	getter(cx, proto, cx.InternUnpolled("weekOfYear"), "weekOfYear", nativePlainDateTimeWeekOfYear)
-	getter(cx, proto, cx.InternUnpolled("yearOfWeek"), "yearOfWeek", nativePlainDateTimeYearOfWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInWeek"), "daysInWeek", nativePlainDateTimeDaysInWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInMonth"), "daysInMonth", nativePlainDateTimeDaysInMonth)
-	getter(cx, proto, cx.InternUnpolled("daysInYear"), "daysInYear", nativePlainDateTimeDaysInYear)
-	getter(cx, proto, cx.InternUnpolled("monthsInYear"), "monthsInYear", nativePlainDateTimeMonthsInYear)
-	getter(cx, proto, cx.InternUnpolled("inLeapYear"), "inLeapYear", nativePlainDateTimeInLeapYear)
-	getter(cx, proto, cx.InternUnpolled("hour"), "hour", nativePlainDateTimeHour)
-	getter(cx, proto, cx.InternUnpolled("minute"), "minute", nativePlainDateTimeMinute)
-	getter(cx, proto, cx.InternUnpolled("second"), "second", nativePlainDateTimeSecond)
-	getter(cx, proto, cx.InternUnpolled("millisecond"), "millisecond", nativePlainDateTimeMillisecond)
-	getter(cx, proto, cx.InternUnpolled("microsecond"), "microsecond", nativePlainDateTimeMicrosecond)
-	getter(cx, proto, cx.InternUnpolled("nanosecond"), "nanosecond", nativePlainDateTimeNanosecond)
+	initFullCalendarFields(cx, proto, calendarKindPlainDateTime)
+	initTemporalTimeFields(cx, proto, timeKindPlainDateTime)
 	method(cx, proto, "with", 1, nativePlainDateTimeWith)
 	method(cx, proto, "withPlainTime", 0, nativePlainDateTimeWithPlainTime)
 	method(cx, proto, "withCalendar", 1, nativePlainDateTimeWithCalendar)
@@ -768,7 +802,7 @@ func initTemporalPlainDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 	method(cx, proto, "toString", 0, nativePlainDateTimeToString)
 	method(cx, proto, "toJSON", 0, nativePlainDateTimeToJSON)
 	method(cx, proto, "toLocaleString", 0, nativePlainDateTimeToLocaleString)
-	method(cx, proto, "valueOf", 0, nativePlainDateTimeValueOf)
+	temporalValueOfMethod(cx, proto, "PlainDateTime")
 	method(cx, proto, "toZonedDateTime", 1, nativePlainDateTimeToZonedDateTime)
 	method(cx, proto, "toPlainDate", 0, nativePlainDateTimeToPlainDate)
 	method(cx, proto, "toPlainTime", 0, nativePlainDateTimeToPlainTime)
@@ -779,28 +813,6 @@ var (
 	nativePlainDateTimeConstructor     = engine.RegisterNative(plainDateTimeConstructor)
 	nativePlainDateTimeFrom            = engine.RegisterNative(plainDateTimeFrom)
 	nativePlainDateTimeCompare         = engine.RegisterNative(plainDateTimeCompare)
-	nativePlainDateTimeCalendarId      = engine.RegisterNative(calendarFieldNative("calendarId", plainDateTimeCalendarDate))
-	nativePlainDateTimeEra             = engine.RegisterNative(calendarFieldNative("era", plainDateTimeCalendarDate))
-	nativePlainDateTimeEraYear         = engine.RegisterNative(calendarFieldNative("eraYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeYear            = engine.RegisterNative(calendarFieldNative("year", plainDateTimeCalendarDate))
-	nativePlainDateTimeMonth           = engine.RegisterNative(calendarFieldNative("month", plainDateTimeCalendarDate))
-	nativePlainDateTimeMonthCode       = engine.RegisterNative(calendarFieldNative("monthCode", plainDateTimeCalendarDate))
-	nativePlainDateTimeDay             = engine.RegisterNative(calendarFieldNative("day", plainDateTimeCalendarDate))
-	nativePlainDateTimeDayOfWeek       = engine.RegisterNative(calendarFieldNative("dayOfWeek", plainDateTimeCalendarDate))
-	nativePlainDateTimeDayOfYear       = engine.RegisterNative(calendarFieldNative("dayOfYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeWeekOfYear      = engine.RegisterNative(calendarFieldNative("weekOfYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeYearOfWeek      = engine.RegisterNative(calendarFieldNative("yearOfWeek", plainDateTimeCalendarDate))
-	nativePlainDateTimeDaysInWeek      = engine.RegisterNative(calendarFieldNative("daysInWeek", plainDateTimeCalendarDate))
-	nativePlainDateTimeDaysInMonth     = engine.RegisterNative(calendarFieldNative("daysInMonth", plainDateTimeCalendarDate))
-	nativePlainDateTimeDaysInYear      = engine.RegisterNative(calendarFieldNative("daysInYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeMonthsInYear    = engine.RegisterNative(calendarFieldNative("monthsInYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeInLeapYear      = engine.RegisterNative(calendarFieldNative("inLeapYear", plainDateTimeCalendarDate))
-	nativePlainDateTimeHour            = engine.RegisterNative(plainDateTimeTimeNative("hour"))
-	nativePlainDateTimeMinute          = engine.RegisterNative(plainDateTimeTimeNative("minute"))
-	nativePlainDateTimeSecond          = engine.RegisterNative(plainDateTimeTimeNative("second"))
-	nativePlainDateTimeMillisecond     = engine.RegisterNative(plainDateTimeTimeNative("millisecond"))
-	nativePlainDateTimeMicrosecond     = engine.RegisterNative(plainDateTimeTimeNative("microsecond"))
-	nativePlainDateTimeNanosecond      = engine.RegisterNative(plainDateTimeTimeNative("nanosecond"))
 	nativePlainDateTimeWith            = engine.RegisterNative(plainDateTimeWith)
 	nativePlainDateTimeWithPlainTime   = engine.RegisterNative(plainDateTimeWithPlainTime)
 	nativePlainDateTimeWithCalendar    = engine.RegisterNative(plainDateTimeWithCalendar)
@@ -813,27 +825,10 @@ var (
 	nativePlainDateTimeToString        = engine.RegisterNative(plainDateTimeToString)
 	nativePlainDateTimeToJSON          = engine.RegisterNative(plainDateTimeToJSONNative("toJSON"))
 	nativePlainDateTimeToLocaleString  = engine.RegisterNative(plainDateTimeToJSONNative("toLocaleString"))
-	nativePlainDateTimeValueOf         = engine.RegisterNative(temporalValueOfNative("PlainDateTime"))
 	nativePlainDateTimeToZonedDateTime = engine.RegisterNative(plainDateTimeToZonedDateTime)
 	nativePlainDateTimeToPlainDate     = engine.RegisterNative(plainDateTimeToPlainDate)
 	nativePlainDateTimeToPlainTime     = engine.RegisterNative(plainDateTimeToPlainTime)
 )
-
-// plainDateTimeCalendarDate returns the ISO date and the calendar of this for the getter name.
-func plainDateTimeCalendarDate(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string) {
-	s := thisPlainDateTime(cx, this, name)
-	return s.dt.Date, s.cal
-}
-
-// plainDateTimeTimeNative returns the getter of the time field name of
-// Temporal.PlainDateTime.prototype.
-//
-//go:noinline
-func plainDateTimeTimeNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		return storage.Number(float64(timeField(thisPlainDateTime(cx, this, name).dt.Time, name)))
-	}
-}
 
 // plainDateTimeAddNative returns the method name of Temporal.PlainDateTime.prototype, which is add
 // or subtract.

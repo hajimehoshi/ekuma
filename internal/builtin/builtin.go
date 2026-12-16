@@ -61,7 +61,12 @@ func symMethod(cx *engine.ExecutionContext, o *storage.Object, key *storage.Obje
 // getter defines the accessor property key on o with the getter f, named "get " + name, and
 // returns the getter.
 func getter(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object, name wtf8.String, f storage.Native) *storage.Object {
-	g := cx.NewNative("get "+name, 0, f)
+	return getterWithState(cx, o, key, name, f, nil)
+}
+
+// getterWithState is [getter] for a getter whose internal slots are state.
+func getterWithState(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object, name wtf8.String, f storage.Native, state any) *storage.Object {
+	g := cx.NewNativeWithState("get "+name, 0, f, state)
 	cx.DefineAccessor(o, key, g, nil, storage.FlagConfigurable)
 	return g
 }
@@ -83,6 +88,25 @@ func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, prot
 // and installs it in the reserved global property if still pending.
 func lazyConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
 	c := newConstructor(cx, name, length, protoID, f)
+	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	return c
+}
+
+// lazyConstructorWithState is [lazyConstructor] for a constructor whose internal slots are state.
+func lazyConstructorWithState(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native, state any) *storage.Object {
+	c := cx.NewNativeConstructorWithState(name, length, f, state)
+	cx.DefineConstructorPrototype(c, protoID)
+	cx.Define(cx.Intrinsic(protoID), cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
+	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	return c
+}
+
+// lazyConstructorWithProtoAndState is [lazyConstructorWithState] for a constructor whose prototype
+// is proto.
+func lazyConstructorWithProtoAndState(cx *engine.ExecutionContext, proto *storage.Object, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native, state any) *storage.Object {
+	c := cx.NewNativeConstructorWithProtoAndState(proto, name, length, f, state)
+	cx.DefineConstructorPrototype(c, protoID)
+	cx.Define(cx.Intrinsic(protoID), cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
 	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
 	return c
 }
@@ -1021,6 +1045,7 @@ func copyNameAndLength(cx *engine.ExecutionContext, f, target *storage.Object, p
 }
 
 var (
+	nativeErrorConstructor = engine.RegisterNative(errorConstructor)
 	nativeErrorIsError     = engine.RegisterNative(errorIsError)
 	nativeErrorStackGetter = engine.RegisterNative(errorStackGetter)
 	nativeErrorStackSetter = engine.RegisterNative(errorStackSetter)
@@ -1057,14 +1082,15 @@ func initError(cx *engine.ExecutionContext) {
 		case engine.ErrorKindSuppressed:
 			length = 3
 		}
-		ctor := lazyConstructor(cx, wtf8.String(name), length, protoID, errorConstructors[kind])
-		cx.Define(proto, cx.Key(storage.KeyName), cx.SharedString(wtf8.String(name)), storage.FlagsHidden)
-		cx.Define(proto, cx.Key(storage.KeyMessage), cx.NewString(""), storage.FlagsHidden)
+		var ctor *storage.Object
 		if kind == engine.ErrorKindError {
+			ctor = lazyConstructorWithState(cx, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
 			base = ctor
 		} else {
-			cx.SetProto(ctor, base)
+			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
 		}
+		cx.Define(proto, cx.Key(storage.KeyName), cx.SharedString(wtf8.String(name)), storage.FlagsHidden)
+		cx.Define(proto, cx.Key(storage.KeyMessage), cx.NewString(""), storage.FlagsHidden)
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
 	cx.DefineAccessor(errorProto, cx.Key(storage.KeyStack),
@@ -1074,55 +1100,40 @@ func initError(cx *engine.ExecutionContext) {
 	method(cx, errorProto, "toString", 0, nativeErrorToString)
 }
 
-var errorConstructors = [engine.ErrorKindCount]storage.Native{
-	engine.ErrorKindError:      engine.RegisterNative(errorConstructorNative(engine.ErrorKindError)),
-	engine.ErrorKindType:       engine.RegisterNative(errorConstructorNative(engine.ErrorKindType)),
-	engine.ErrorKindRange:      engine.RegisterNative(errorConstructorNative(engine.ErrorKindRange)),
-	engine.ErrorKindReference:  engine.RegisterNative(errorConstructorNative(engine.ErrorKindReference)),
-	engine.ErrorKindSyntax:     engine.RegisterNative(errorConstructorNative(engine.ErrorKindSyntax)),
-	engine.ErrorKindEval:       engine.RegisterNative(errorConstructorNative(engine.ErrorKindEval)),
-	engine.ErrorKindURI:        engine.RegisterNative(errorConstructorNative(engine.ErrorKindURI)),
-	engine.ErrorKindAggregate:  engine.RegisterNative(errorConstructorNative(engine.ErrorKindAggregate)),
-	engine.ErrorKindSuppressed: engine.RegisterNative(errorConstructorNative(engine.ErrorKindSuppressed)),
-}
-
-// errorConstructorNative returns the constructor of the errors of kind.
-//
-//go:noinline
-func errorConstructorNative(kind engine.ErrorKind) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		nt := cx.GetNewTarget()
-		e := cx.NewErrorObject(cx.GetPrototypeFromConstructor(nt, engine.ErrorPrototypeIntrinsic(kind)))
-		msgArg, optArg := arg(args, 0), arg(args, 1)
-		switch kind {
-		case engine.ErrorKindAggregate:
-			msgArg, optArg = arg(args, 1), arg(args, 2)
-		case engine.ErrorKindSuppressed:
-			msgArg, optArg = arg(args, 2), storage.Undefined
-		}
-		var msg wtf8.String
-		if !msgArg.IsUndefined() {
-			msg = cx.ToString(msgArg)
-			cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(msg), storage.FlagsHidden)
-		}
-		if optArg.IsObject() && cx.HasProperty(optArg.Object(), storage.NamedKey(cx.Key(storage.KeyCause))) {
-			cx.Define(e, cx.Key(storage.KeyCause), cx.GetV(optArg, cx.Key(storage.KeyCause)), storage.FlagsHidden)
-		}
-		if kind == engine.ErrorKindAggregate {
-			var errs []storage.Value
-			cx.Iterate(arg(args, 0), func(v storage.Value) bool {
-				errs = cx.AppendListValue(errs, v)
-				return true
-			})
-			cx.Define(e, cx.Key(storage.KeyErrors), storage.ObjectValue(cx.NewArray(errs)), storage.FlagsHidden)
-		}
-		if kind == engine.ErrorKindSuppressed {
-			cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
-			cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
-		}
-		cx.RecordStack(e, msg, nt)
-		return storage.ObjectValue(e)
+// errorConstructor is the constructor of the built-in Error types. Its state is an engine.ErrorKind.
+func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	kind := cx.ActiveNativeState().(engine.ErrorKind)
+	nt := cx.GetNewTarget()
+	e := cx.NewErrorObject(cx.GetPrototypeFromConstructor(nt, engine.ErrorPrototypeIntrinsic(kind)))
+	msgArg, optArg := arg(args, 0), arg(args, 1)
+	switch kind {
+	case engine.ErrorKindAggregate:
+		msgArg, optArg = arg(args, 1), arg(args, 2)
+	case engine.ErrorKindSuppressed:
+		msgArg, optArg = arg(args, 2), storage.Undefined
 	}
+	var msg wtf8.String
+	if !msgArg.IsUndefined() {
+		msg = cx.ToString(msgArg)
+		cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(msg), storage.FlagsHidden)
+	}
+	if optArg.IsObject() && cx.HasProperty(optArg.Object(), storage.NamedKey(cx.Key(storage.KeyCause))) {
+		cx.Define(e, cx.Key(storage.KeyCause), cx.GetV(optArg, cx.Key(storage.KeyCause)), storage.FlagsHidden)
+	}
+	if kind == engine.ErrorKindAggregate {
+		var errs []storage.Value
+		cx.Iterate(arg(args, 0), func(v storage.Value) bool {
+			errs = cx.AppendListValue(errs, v)
+			return true
+		})
+		cx.Define(e, cx.Key(storage.KeyErrors), storage.ObjectValue(cx.NewArray(errs)), storage.FlagsHidden)
+	}
+	if kind == engine.ErrorKindSuppressed {
+		cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
+		cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
+	}
+	cx.RecordStack(e, msg, nt)
+	return storage.ObjectValue(e)
 }
 
 func errorIsError(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

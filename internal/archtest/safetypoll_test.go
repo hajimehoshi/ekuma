@@ -1794,7 +1794,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"builtin.Install":                    "one-time realm initialization over Go-registered extension installers",
 	"builtin.mapForEach":                 "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
 	"builtin.setForEach":                 "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
-	"builtin.dateSetNative":              "bounded by count <= 4 Date components",
+	"builtin.dateSetComponent":           "bounded by count <= 4 Date components",
 	"builtin.concatHelper.step":          "calls cx.IteratorStepValue or cx.GetIteratorFromMethod on every iteration which poll when interrupted",
 	"builtin.zipHelper.remainingDone":    "calls cx.IteratorStep on every iteration which polls when interrupted",
 	"builtin.iteratorZip":                "both loops call cx.IteratorStepValue on every iteration which polls when interrupted",

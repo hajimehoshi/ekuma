@@ -412,7 +412,7 @@ func shortcutsMatching(t *testing.T, cx *ExecutionContext, holders []*storage.Ob
 			}
 		}
 	}
-	count := nativeTable.fastCount
+	count := nativeFastCount
 	var cleaned bool
 	cleanup := func() {
 		if cleaned {
@@ -420,7 +420,7 @@ func shortcutsMatching(t *testing.T, cx *ExecutionContext, holders []*storage.Ob
 		}
 		cleaned = true
 		clear(nativeTable.fasts[count+1:])
-		nativeTable.fastCount = count
+		nativeFastCount = count
 	}
 	t.Cleanup(cleanup)
 	var shortcuts []*Shortcut

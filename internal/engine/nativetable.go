@@ -24,14 +24,15 @@ var nativeTable struct {
 	// fasts holds what callers use instead of calling the functions by the FastIndex of their
 	// [storage.Native]. The entry at index 0 is nil.
 	fasts [maxNativeFasts]*nativeFast
-
-	// fastCount is the number of registered functions with fast forms.
-	fastCount int
 }
 
 // nativeTableCount is the number of registered functions. The entry at index 0 is that of the
 // zero Native, whose calls panic.
-var nativeTableCount int
+// nativeFastCount is the number of registered functions with fast forms.
+var (
+	nativeTableCount int
+	nativeFastCount  int
+)
 
 func init() {
 	nativeTable.codes[0] = func(*ExecutionContext, storage.Value, []storage.Value) storage.Value {
@@ -42,6 +43,11 @@ func init() {
 // NativeTableUsage returns the number of registered native functions and the table capacity.
 func NativeTableUsage() (count, size int) {
 	return nativeTableCount, nativeTableSize
+}
+
+// NativeFastTableUsage returns the number of registered fast-path native tables and the table capacity.
+func NativeFastTableUsage() (count, size int) {
+	return nativeFastCount, maxNativeFasts
 }
 
 // RegisterNative registers the native function with the code f. It must be called only in the
@@ -68,17 +74,22 @@ func addNativeFast(fast *nativeFast) uint8 {
 	if fast == nil {
 		return 0
 	}
-	i := nativeTable.fastCount + 1
+	i := nativeFastCount + 1
 	if i >= maxNativeFasts {
 		panic("engine: too many native functions with fast forms")
 	}
 	nativeTable.fasts[i] = fast
-	nativeTable.fastCount = i
+	nativeFastCount = i
 	return uint8(i)
 }
 
 // nativeCodeOf returns the code of n.
 func nativeCodeOf(n storage.Native) NativeFunc {
+	if validateExec {
+		if i := int(n.Index()); i <= 0 || i > nativeTableCount {
+			panic("engine: invalid native function index")
+		}
+	}
 	return nativeTable.codes[n.Index()%nativeTableSize]
 }
 

@@ -128,20 +128,10 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, ctor, "parse", 1, nativeDateParse)
 	method(cx, ctor, "UTC", 7, nativeDateUTC)
 
-	method(cx, proto, "getFullYear", 0, nativeDateGetFullYear)
-	method(cx, proto, "getUTCFullYear", 0, nativeDateGetUTCFullYear)
-	method(cx, proto, "getMonth", 0, nativeDateGetMonth)
-	method(cx, proto, "getUTCMonth", 0, nativeDateGetUTCMonth)
-	method(cx, proto, "getDate", 0, nativeDateGetDate)
-	method(cx, proto, "getUTCDate", 0, nativeDateGetUTCDate)
-	method(cx, proto, "getHours", 0, nativeDateGetHours)
-	method(cx, proto, "getUTCHours", 0, nativeDateGetUTCHours)
-	method(cx, proto, "getMinutes", 0, nativeDateGetMinutes)
-	method(cx, proto, "getUTCMinutes", 0, nativeDateGetUTCMinutes)
-	method(cx, proto, "getSeconds", 0, nativeDateGetSeconds)
-	method(cx, proto, "getUTCSeconds", 0, nativeDateGetUTCSeconds)
-	method(cx, proto, "getMilliseconds", 0, nativeDateGetMilliseconds)
-	method(cx, proto, "getUTCMilliseconds", 0, nativeDateGetUTCMilliseconds)
+	for i := range dateGetterSpecs {
+		spec := &dateGetterSpecs[i]
+		methodWithState(cx, proto, spec.name, 0, nativeDateGetComponent, spec)
+	}
 	method(cx, proto, "getDay", 0, nativeDateGetDay)
 	method(cx, proto, "getUTCDay", 0, nativeDateGetUTCDay)
 	method(cx, proto, "getTime", 0, nativeDateGetTime)
@@ -149,20 +139,10 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "valueOf", 0, nativeDateValueOf)
 	method(cx, proto, "getYear", 0, nativeDateGetYear)
 
-	method(cx, proto, "setFullYear", 3, nativeDateSetFullYear)
-	method(cx, proto, "setUTCFullYear", 3, nativeDateSetUTCFullYear)
-	method(cx, proto, "setMonth", 2, nativeDateSetMonth)
-	method(cx, proto, "setUTCMonth", 2, nativeDateSetUTCMonth)
-	method(cx, proto, "setDate", 1, nativeDateSetDate)
-	method(cx, proto, "setUTCDate", 1, nativeDateSetUTCDate)
-	method(cx, proto, "setHours", 4, nativeDateSetHours)
-	method(cx, proto, "setUTCHours", 4, nativeDateSetUTCHours)
-	method(cx, proto, "setMinutes", 3, nativeDateSetMinutes)
-	method(cx, proto, "setUTCMinutes", 3, nativeDateSetUTCMinutes)
-	method(cx, proto, "setSeconds", 2, nativeDateSetSeconds)
-	method(cx, proto, "setUTCSeconds", 2, nativeDateSetUTCSeconds)
-	method(cx, proto, "setMilliseconds", 1, nativeDateSetMilliseconds)
-	method(cx, proto, "setUTCMilliseconds", 1, nativeDateSetUTCMilliseconds)
+	for i := range dateSetterSpecs {
+		spec := &dateSetterSpecs[i]
+		methodWithState(cx, proto, spec.name, spec.count, nativeDateSetComponent, spec)
+	}
 	method(cx, proto, "setTime", 1, nativeDateSetTime)
 	method(cx, proto, "setYear", 1, nativeDateSetYear)
 
@@ -244,38 +224,98 @@ func dateUTC(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 	return storage.Number(datetime.TimeClip(makeDate(&c)))
 }
 
-var (
-	nativeDateGetFullYear        = engine.RegisterNative(dateGetNative("getFullYear", true, datetime.YearFromTime))
-	nativeDateGetUTCFullYear     = engine.RegisterNative(dateGetNative("getUTCFullYear", false, datetime.YearFromTime))
-	nativeDateGetMonth           = engine.RegisterNative(dateGetNative("getMonth", true, datetime.MonthFromTime))
-	nativeDateGetUTCMonth        = engine.RegisterNative(dateGetNative("getUTCMonth", false, datetime.MonthFromTime))
-	nativeDateGetDate            = engine.RegisterNative(dateGetNative("getDate", true, datetime.DateFromTime))
-	nativeDateGetUTCDate         = engine.RegisterNative(dateGetNative("getUTCDate", false, datetime.DateFromTime))
-	nativeDateGetHours           = engine.RegisterNative(dateGetNative("getHours", true, datetime.HourFromTime))
-	nativeDateGetUTCHours        = engine.RegisterNative(dateGetNative("getUTCHours", false, datetime.HourFromTime))
-	nativeDateGetMinutes         = engine.RegisterNative(dateGetNative("getMinutes", true, datetime.MinFromTime))
-	nativeDateGetUTCMinutes      = engine.RegisterNative(dateGetNative("getUTCMinutes", false, datetime.MinFromTime))
-	nativeDateGetSeconds         = engine.RegisterNative(dateGetNative("getSeconds", true, datetime.SecFromTime))
-	nativeDateGetUTCSeconds      = engine.RegisterNative(dateGetNative("getUTCSeconds", false, datetime.SecFromTime))
-	nativeDateGetMilliseconds    = engine.RegisterNative(dateGetNative("getMilliseconds", true, datetime.MsFromTime))
-	nativeDateGetUTCMilliseconds = engine.RegisterNative(dateGetNative("getUTCMilliseconds", false, datetime.MsFromTime))
-)
+type dateGetterSpec struct {
+	name      wtf8.String
+	local     bool
+	component func(float64) float64
+}
 
-// dateGetNative returns the method name of Date.prototype, which returns a component of the date, in
-// local time or in UTC.
-//
-//go:noinline
-func dateGetNative(name string, local bool, component func(float64) float64) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		t := thisDate(cx, this, name)
-		if math.IsNaN(t) {
-			return storage.Number(t)
-		}
-		if local {
-			t = datetime.LocalTime(t, cx.DefaultTimeZone())
-		}
-		return storage.Number(component(t))
+var dateGetterSpecs = [...]dateGetterSpec{
+	{
+		name:      "getFullYear",
+		local:     true,
+		component: datetime.YearFromTime,
+	},
+	{
+		name:      "getUTCFullYear",
+		local:     false,
+		component: datetime.YearFromTime,
+	},
+	{
+		name:      "getMonth",
+		local:     true,
+		component: datetime.MonthFromTime,
+	},
+	{
+		name:      "getUTCMonth",
+		local:     false,
+		component: datetime.MonthFromTime,
+	},
+	{
+		name:      "getDate",
+		local:     true,
+		component: datetime.DateFromTime,
+	},
+	{
+		name:      "getUTCDate",
+		local:     false,
+		component: datetime.DateFromTime,
+	},
+	{
+		name:      "getHours",
+		local:     true,
+		component: datetime.HourFromTime,
+	},
+	{
+		name:      "getUTCHours",
+		local:     false,
+		component: datetime.HourFromTime,
+	},
+	{
+		name:      "getMinutes",
+		local:     true,
+		component: datetime.MinFromTime,
+	},
+	{
+		name:      "getUTCMinutes",
+		local:     false,
+		component: datetime.MinFromTime,
+	},
+	{
+		name:      "getSeconds",
+		local:     true,
+		component: datetime.SecFromTime,
+	},
+	{
+		name:      "getUTCSeconds",
+		local:     false,
+		component: datetime.SecFromTime,
+	},
+	{
+		name:      "getMilliseconds",
+		local:     true,
+		component: datetime.MsFromTime,
+	},
+	{
+		name:      "getUTCMilliseconds",
+		local:     false,
+		component: datetime.MsFromTime,
+	},
+}
+
+var nativeDateGetComponent = engine.RegisterNative(dateGetComponent)
+
+// dateGetComponent implements the component getters of Date.prototype. Its state is a *dateGetterSpec.
+func dateGetComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	spec := cx.ActiveNativeState().(*dateGetterSpec)
+	t := thisDate(cx, this, string(spec.name))
+	if math.IsNaN(t) {
+		return storage.Number(t)
 	}
+	if spec.local {
+		t = datetime.LocalTime(t, cx.DefaultTimeZone())
+	}
+	return storage.Number(spec.component(t))
 }
 
 func dateGetDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -318,54 +358,129 @@ func dateGetYear(cx *engine.ExecutionContext, this storage.Value, args []storage
 	return storage.Number(datetime.YearFromTime(datetime.LocalTime(t, cx.DefaultTimeZone())) - 1900)
 }
 
-var (
-	nativeDateSetFullYear        = engine.RegisterNative(dateSetNative("setFullYear", true, dateYear, 3))
-	nativeDateSetUTCFullYear     = engine.RegisterNative(dateSetNative("setUTCFullYear", false, dateYear, 3))
-	nativeDateSetMonth           = engine.RegisterNative(dateSetNative("setMonth", true, dateMonth, 2))
-	nativeDateSetUTCMonth        = engine.RegisterNative(dateSetNative("setUTCMonth", false, dateMonth, 2))
-	nativeDateSetDate            = engine.RegisterNative(dateSetNative("setDate", true, dateDay, 1))
-	nativeDateSetUTCDate         = engine.RegisterNative(dateSetNative("setUTCDate", false, dateDay, 1))
-	nativeDateSetHours           = engine.RegisterNative(dateSetNative("setHours", true, dateHours, 4))
-	nativeDateSetUTCHours        = engine.RegisterNative(dateSetNative("setUTCHours", false, dateHours, 4))
-	nativeDateSetMinutes         = engine.RegisterNative(dateSetNative("setMinutes", true, dateMinutes, 3))
-	nativeDateSetUTCMinutes      = engine.RegisterNative(dateSetNative("setUTCMinutes", false, dateMinutes, 3))
-	nativeDateSetSeconds         = engine.RegisterNative(dateSetNative("setSeconds", true, dateSeconds, 2))
-	nativeDateSetUTCSeconds      = engine.RegisterNative(dateSetNative("setUTCSeconds", false, dateSeconds, 2))
-	nativeDateSetMilliseconds    = engine.RegisterNative(dateSetNative("setMilliseconds", true, dateMilliseconds, 1))
-	nativeDateSetUTCMilliseconds = engine.RegisterNative(dateSetNative("setUTCMilliseconds", false, dateMilliseconds, 1))
-)
+type dateSetterSpec struct {
+	name  wtf8.String
+	local bool
+	first int
+	count int
+}
 
-// dateSetNative returns the method name of Date.prototype, which sets the components from first on,
-// as many as there are arguments up to count, in local time or in UTC.
-//
-//go:noinline
-func dateSetNative(name string, local bool, first, count int) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		t := thisDate(cx, this, name)
-		var vals [dateComponentCount]float64
-		n := max(1, min(len(args), count))
-		for i := range n {
-			vals[i] = cx.ToNumber(arg(args, i))
-		}
-		tz := cx.DefaultTimeZone()
-		switch {
-		case math.IsNaN(t) && first == dateYear:
-			t = 0
-		case math.IsNaN(t):
-			return storage.Number(t)
-		case local:
-			t = datetime.LocalTime(t, tz)
-		}
-		c := components(t)
-		copy(c[first:first+n], vals[:n])
-		u := makeDate(&c)
-		if local {
-			u = datetime.UTC(u, tz)
-		}
-		u = datetime.TimeClip(u)
-		storage.SetDateValue(this, u)
-		return storage.Number(u)
+var dateSetterSpecs = [...]dateSetterSpec{
+	{
+		name:  "setFullYear",
+		local: true,
+		first: dateYear,
+		count: 3,
+	},
+	{
+		name:  "setUTCFullYear",
+		local: false,
+		first: dateYear,
+		count: 3,
+	},
+	{
+		name:  "setMonth",
+		local: true,
+		first: dateMonth,
+		count: 2,
+	},
+	{
+		name:  "setUTCMonth",
+		local: false,
+		first: dateMonth,
+		count: 2,
+	},
+	{
+		name:  "setDate",
+		local: true,
+		first: dateDay,
+		count: 1,
+	},
+	{
+		name:  "setUTCDate",
+		local: false,
+		first: dateDay,
+		count: 1,
+	},
+	{
+		name:  "setHours",
+		local: true,
+		first: dateHours,
+		count: 4,
+	},
+	{
+		name:  "setUTCHours",
+		local: false,
+		first: dateHours,
+		count: 4,
+	},
+	{
+		name:  "setMinutes",
+		local: true,
+		first: dateMinutes,
+		count: 3,
+	},
+	{
+		name:  "setUTCMinutes",
+		local: false,
+		first: dateMinutes,
+		count: 3,
+	},
+	{
+		name:  "setSeconds",
+		local: true,
+		first: dateSeconds,
+		count: 2,
+	},
+	{
+		name:  "setUTCSeconds",
+		local: false,
+		first: dateSeconds,
+		count: 2,
+	},
+	{
+		name:  "setMilliseconds",
+		local: true,
+		first: dateMilliseconds,
+		count: 1,
+	},
+	{
+		name:  "setUTCMilliseconds",
+		local: false,
+		first: dateMilliseconds,
+		count: 1,
+	},
+}
+
+var nativeDateSetComponent = engine.RegisterNative(dateSetComponent)
+
+// dateSetComponent implements the component setters of Date.prototype. Its state is a *dateSetterSpec.
+func dateSetComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	spec := cx.ActiveNativeState().(*dateSetterSpec)
+	t := thisDate(cx, this, string(spec.name))
+	var vals [dateComponentCount]float64
+	n := max(1, min(len(args), spec.count))
+	for i := range n {
+		vals[i] = cx.ToNumber(arg(args, i))
 	}
+	tz := cx.DefaultTimeZone()
+	switch {
+	case math.IsNaN(t) && spec.first == dateYear:
+		t = 0
+	case math.IsNaN(t):
+		return storage.Number(t)
+	case spec.local:
+		t = datetime.LocalTime(t, tz)
+	}
+	c := components(t)
+	copy(c[spec.first:spec.first+n], vals[:n])
+	u := makeDate(&c)
+	if spec.local {
+		u = datetime.UTC(u, tz)
+	}
+	u = datetime.TimeClip(u)
+	storage.SetDateValue(this, u)
+	return storage.Number(u)
 }
 
 func dateSetTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

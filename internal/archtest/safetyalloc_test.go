@@ -785,7 +785,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"intl/number.roundedToNumber":       "validated ASCII numeric string",
 
 	// internal/builtin
-	"builtin.calendarFieldNative":        "valid UTF-8 calendar/era/monthCode identifier",
+	"builtin.calendarField":              "valid UTF-8 calendar/era/monthCode identifier",
 	"builtin.dateToISOString":            "ASCII ISO 8601 date string",
 	"builtin.durationToJSONNative":       "ASCII ISO 8601 duration string",
 	"builtin.durationToString":           "ASCII ISO 8601 duration string",

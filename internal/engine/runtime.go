@@ -1613,7 +1613,27 @@ type (
 // NewNativeConstructor returns a function object of the native function f that can be called with new.
 // f learns the constructor it is constructing for from [agent.GetNewTarget].
 func (cx *ExecutionContext) NewNativeConstructor(name wtf8.String, length int, f storage.Native) *storage.Object {
-	o := cx.NewNative(name, length, f)
+	return cx.NewNativeConstructorWithState(name, length, f, nil)
+}
+
+// NewNativeConstructorWithState returns a constructor function object of the native function f
+// whose internal slots are state.
+func (cx *ExecutionContext) NewNativeConstructorWithState(name wtf8.String, length int, f storage.Native, state any) *storage.Object {
+	o := cx.NewNativeWithState(name, length, f, state)
+	o.Fn().SetConstructor(true)
+	return o
+}
+
+// NewNativeConstructorWithProto returns a constructor function object of the native function f
+// whose prototype is proto.
+func (cx *ExecutionContext) NewNativeConstructorWithProto(proto *storage.Object, name wtf8.String, length int, f storage.Native) *storage.Object {
+	return cx.NewNativeConstructorWithProtoAndState(proto, name, length, f, nil)
+}
+
+// NewNativeConstructorWithProtoAndState returns a constructor function object of the native
+// function f whose prototype is proto and whose internal slots are state.
+func (cx *ExecutionContext) NewNativeConstructorWithProtoAndState(proto *storage.Object, name wtf8.String, length int, f storage.Native, state any) *storage.Object {
+	o := cx.realmPart.NewNativeWithProtoAndState(proto, name, length, f, state)
 	o.Fn().SetConstructor(true)
 	return o
 }

@@ -106,28 +106,8 @@ func initTemporalZonedDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 	method(cx, ctor, "from", 1, nativeZonedDateTimeFrom)
 	method(cx, ctor, "compare", 2, nativeZonedDateTimeCompare)
 
-	getter(cx, proto, cx.InternUnpolled("calendarId"), "calendarId", nativeZonedDateTimeCalendarId)
-	getter(cx, proto, cx.InternUnpolled("era"), "era", nativeZonedDateTimeEra)
-	getter(cx, proto, cx.InternUnpolled("eraYear"), "eraYear", nativeZonedDateTimeEraYear)
-	getter(cx, proto, cx.InternUnpolled("year"), "year", nativeZonedDateTimeYear)
-	getter(cx, proto, cx.InternUnpolled("month"), "month", nativeZonedDateTimeMonth)
-	getter(cx, proto, cx.InternUnpolled("monthCode"), "monthCode", nativeZonedDateTimeMonthCode)
-	getter(cx, proto, cx.InternUnpolled("day"), "day", nativeZonedDateTimeDay)
-	getter(cx, proto, cx.InternUnpolled("dayOfWeek"), "dayOfWeek", nativeZonedDateTimeDayOfWeek)
-	getter(cx, proto, cx.InternUnpolled("dayOfYear"), "dayOfYear", nativeZonedDateTimeDayOfYear)
-	getter(cx, proto, cx.InternUnpolled("weekOfYear"), "weekOfYear", nativeZonedDateTimeWeekOfYear)
-	getter(cx, proto, cx.InternUnpolled("yearOfWeek"), "yearOfWeek", nativeZonedDateTimeYearOfWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInWeek"), "daysInWeek", nativeZonedDateTimeDaysInWeek)
-	getter(cx, proto, cx.InternUnpolled("daysInMonth"), "daysInMonth", nativeZonedDateTimeDaysInMonth)
-	getter(cx, proto, cx.InternUnpolled("daysInYear"), "daysInYear", nativeZonedDateTimeDaysInYear)
-	getter(cx, proto, cx.InternUnpolled("monthsInYear"), "monthsInYear", nativeZonedDateTimeMonthsInYear)
-	getter(cx, proto, cx.InternUnpolled("inLeapYear"), "inLeapYear", nativeZonedDateTimeInLeapYear)
-	getter(cx, proto, cx.InternUnpolled("hour"), "hour", nativeZonedDateTimeHour)
-	getter(cx, proto, cx.InternUnpolled("minute"), "minute", nativeZonedDateTimeMinute)
-	getter(cx, proto, cx.InternUnpolled("second"), "second", nativeZonedDateTimeSecond)
-	getter(cx, proto, cx.InternUnpolled("millisecond"), "millisecond", nativeZonedDateTimeMillisecond)
-	getter(cx, proto, cx.InternUnpolled("microsecond"), "microsecond", nativeZonedDateTimeMicrosecond)
-	getter(cx, proto, cx.InternUnpolled("nanosecond"), "nanosecond", nativeZonedDateTimeNanosecond)
+	initFullCalendarFields(cx, proto, calendarKindZonedDateTime)
+	initTemporalTimeFields(cx, proto, timeKindZonedDateTime)
 	getter(cx, proto, cx.InternUnpolled("timeZoneId"), "timeZoneId", nativeZonedDateTimeTimeZoneId)
 	getter(cx, proto, cx.InternUnpolled("epochMilliseconds"), "epochMilliseconds", nativeZonedDateTimeEpochMilliseconds)
 	getter(cx, proto, cx.InternUnpolled("epochNanoseconds"), "epochNanoseconds", nativeZonedDateTimeEpochNanoseconds)
@@ -147,7 +127,7 @@ func initTemporalZonedDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 	method(cx, proto, "toString", 0, nativeZonedDateTimeToString)
 	method(cx, proto, "toJSON", 0, nativeZonedDateTimeToJSON)
 	method(cx, proto, "toLocaleString", 0, nativeZonedDateTimeToLocaleString)
-	method(cx, proto, "valueOf", 0, nativeZonedDateTimeValueOf)
+	temporalValueOfMethod(cx, proto, "ZonedDateTime")
 	method(cx, proto, "startOfDay", 0, nativeZonedDateTimeStartOfDay)
 	method(cx, proto, "getTimeZoneTransition", 1, nativeZonedDateTimeGetTimeZoneTransition)
 	method(cx, proto, "toInstant", 0, nativeZonedDateTimeToInstant)
@@ -161,28 +141,6 @@ var (
 	nativeZonedDateTimeConstructor           = engine.RegisterNative(zonedDateTimeConstructor)
 	nativeZonedDateTimeFrom                  = engine.RegisterNative(zonedDateTimeFrom)
 	nativeZonedDateTimeCompare               = engine.RegisterNative(zonedDateTimeCompare)
-	nativeZonedDateTimeCalendarId            = engine.RegisterNative(calendarFieldNative("calendarId", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeEra                   = engine.RegisterNative(calendarFieldNative("era", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeEraYear               = engine.RegisterNative(calendarFieldNative("eraYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeYear                  = engine.RegisterNative(calendarFieldNative("year", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeMonth                 = engine.RegisterNative(calendarFieldNative("month", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeMonthCode             = engine.RegisterNative(calendarFieldNative("monthCode", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDay                   = engine.RegisterNative(calendarFieldNative("day", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDayOfWeek             = engine.RegisterNative(calendarFieldNative("dayOfWeek", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDayOfYear             = engine.RegisterNative(calendarFieldNative("dayOfYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeWeekOfYear            = engine.RegisterNative(calendarFieldNative("weekOfYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeYearOfWeek            = engine.RegisterNative(calendarFieldNative("yearOfWeek", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDaysInWeek            = engine.RegisterNative(calendarFieldNative("daysInWeek", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDaysInMonth           = engine.RegisterNative(calendarFieldNative("daysInMonth", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeDaysInYear            = engine.RegisterNative(calendarFieldNative("daysInYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeMonthsInYear          = engine.RegisterNative(calendarFieldNative("monthsInYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeInLeapYear            = engine.RegisterNative(calendarFieldNative("inLeapYear", zonedDateTimeCalendarDate))
-	nativeZonedDateTimeHour                  = engine.RegisterNative(zonedDateTimeTimeNative("hour"))
-	nativeZonedDateTimeMinute                = engine.RegisterNative(zonedDateTimeTimeNative("minute"))
-	nativeZonedDateTimeSecond                = engine.RegisterNative(zonedDateTimeTimeNative("second"))
-	nativeZonedDateTimeMillisecond           = engine.RegisterNative(zonedDateTimeTimeNative("millisecond"))
-	nativeZonedDateTimeMicrosecond           = engine.RegisterNative(zonedDateTimeTimeNative("microsecond"))
-	nativeZonedDateTimeNanosecond            = engine.RegisterNative(zonedDateTimeTimeNative("nanosecond"))
 	nativeZonedDateTimeTimeZoneId            = engine.RegisterNative(zonedDateTimeTimeZoneId)
 	nativeZonedDateTimeEpochMilliseconds     = engine.RegisterNative(zonedDateTimeEpochMilliseconds)
 	nativeZonedDateTimeEpochNanoseconds      = engine.RegisterNative(zonedDateTimeEpochNanoseconds)
@@ -202,7 +160,6 @@ var (
 	nativeZonedDateTimeToString              = engine.RegisterNative(zonedDateTimeToString)
 	nativeZonedDateTimeToJSON                = engine.RegisterNative(zonedDateTimeToJSONNative("toJSON"))
 	nativeZonedDateTimeToLocaleString        = engine.RegisterNative(zonedDateTimeToJSONNative("toLocaleString"))
-	nativeZonedDateTimeValueOf               = engine.RegisterNative(temporalValueOfNative("ZonedDateTime"))
 	nativeZonedDateTimeStartOfDay            = engine.RegisterNative(zonedDateTimeStartOfDay)
 	nativeZonedDateTimeGetTimeZoneTransition = engine.RegisterNative(zonedDateTimeGetTimeZoneTransition)
 	nativeZonedDateTimeToInstant             = engine.RegisterNative(zonedDateTimeToInstant)
@@ -210,24 +167,6 @@ var (
 	nativeZonedDateTimeToPlainTime           = engine.RegisterNative(zonedDateTimeToPlainTime)
 	nativeZonedDateTimeToPlainDateTime       = engine.RegisterNative(zonedDateTimeToPlainDateTime)
 )
-
-// zonedDateTimeCalendarDate returns the ISO date and the calendar of this for the getter name.
-func zonedDateTimeCalendarDate(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string) {
-	s := thisZonedDateTime(cx, this, name)
-	dt := s.localDateTime()
-	return dt.Date, s.cal
-}
-
-// zonedDateTimeTimeNative returns the getter of the time field name of
-// Temporal.ZonedDateTime.prototype.
-//
-//go:noinline
-func zonedDateTimeTimeNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		dt := thisZonedDateTime(cx, this, name).localDateTime()
-		return storage.Number(float64(timeField(dt.Time, name)))
-	}
-}
 
 // zonedDateTimeAddNative returns the method name of Temporal.ZonedDateTime.prototype, which is add
 // or subtract.

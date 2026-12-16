@@ -946,9 +946,8 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 		name := typedArrayNames[typ]
 		p := cx.NewObject(proto)
 		cx.SetIntrinsic(engine.TypedArrayPrototypeIntrinsic(typ), p)
-		c := cx.NewNativeConstructor(wtf8.String(name), 3, typedArrayConstructors[typ])
+		c := cx.NewNativeConstructorWithProtoAndState(ctor, wtf8.String(name), 3, nativeTypedArraySubtypeConstructor, typ)
 		cx.SetIntrinsic(engine.TypedArrayConstructorIntrinsic(typ), c)
-		cx.SetProto(c, ctor)
 		cx.DefineConstructorPrototype(c, engine.TypedArrayPrototypeIntrinsic(typ))
 		cx.Define(p, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
 		cx.FillBinaryGlobal(wtf8.String(name), c)
@@ -1831,28 +1830,12 @@ func typedArrayWith(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return storage.ObjectValue(a)
 }
 
-var typedArrayConstructors = [element.TypeCount]storage.Native{
-	element.Int8:         engine.RegisterNative(typedArrayConstructorNative(element.Int8)),
-	element.Uint8:        engine.RegisterNative(typedArrayConstructorNative(element.Uint8)),
-	element.Uint8Clamped: engine.RegisterNative(typedArrayConstructorNative(element.Uint8Clamped)),
-	element.Int16:        engine.RegisterNative(typedArrayConstructorNative(element.Int16)),
-	element.Uint16:       engine.RegisterNative(typedArrayConstructorNative(element.Uint16)),
-	element.Int32:        engine.RegisterNative(typedArrayConstructorNative(element.Int32)),
-	element.Uint32:       engine.RegisterNative(typedArrayConstructorNative(element.Uint32)),
-	element.Float16:      engine.RegisterNative(typedArrayConstructorNative(element.Float16)),
-	element.Float32:      engine.RegisterNative(typedArrayConstructorNative(element.Float32)),
-	element.Float64:      engine.RegisterNative(typedArrayConstructorNative(element.Float64)),
-	element.BigInt64:     engine.RegisterNative(typedArrayConstructorNative(element.BigInt64)),
-	element.BigUint64:    engine.RegisterNative(typedArrayConstructorNative(element.BigUint64)),
-}
+var nativeTypedArraySubtypeConstructor = engine.RegisterNative(typedArraySubtypeConstructor)
 
-// typedArrayConstructorNative returns the constructor of the typed arrays with elements of typ.
-//
-//go:noinline
-func typedArrayConstructorNative(typ element.Type) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		return constructTypedArray(cx, typ, args)
-	}
+// typedArraySubtypeConstructor is the constructor of the concrete typed array types. Its state is
+// an element.Type.
+func typedArraySubtypeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return constructTypedArray(cx, cx.ActiveNativeState().(element.Type), args)
 }
 
 // setTypedArrayFrom implements the part of %TypedArray%.prototype.set after the offset is converted.

@@ -67,6 +67,9 @@ func DateToUTCStringKernel(q Context, this storage.Value) (storage.Value, bool) 
 }
 
 func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
+	if hasDateTimeZoneNameHook.Load() {
+		return storage.Undefined, false
+	}
 	t, ok := storage.ThisTimeValue(this)
 	if !ok {
 		return storage.Undefined, false
@@ -75,7 +78,7 @@ func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
 		return q.newString("Invalid Date"), true
 	}
 	tz, ok := q.defaultTimeZone()
-	if !ok || hasDateTimeZoneNameHook.Load() {
+	if !ok {
 		return storage.Undefined, false
 	}
 	offset, name := tz.Offset(t)

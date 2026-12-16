@@ -156,7 +156,6 @@ Space.KeyForSymbol
 Space.NewSymbol
 Space.OwnsValue
 Space.RegisteredSymbol
-Space.SetProto
 Space.StartBuiltins
 Space.WeakRefDeref
 Space.WellKnownSymbol

@@ -104,16 +104,7 @@ func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object)
 	ctor, proto := temporalConstructor(cx, ns, "PlainYearMonth", 2, storage.IntrinsicTemporalPlainYearMonthPrototype, nativePlainYearMonthConstructor)
 	method(cx, ctor, "from", 1, nativePlainYearMonthFrom)
 	method(cx, ctor, "compare", 2, nativePlainYearMonthCompare)
-	getter(cx, proto, cx.InternUnpolled("calendarId"), "calendarId", nativePlainYearMonthCalendarId)
-	getter(cx, proto, cx.InternUnpolled("era"), "era", nativePlainYearMonthEra)
-	getter(cx, proto, cx.InternUnpolled("eraYear"), "eraYear", nativePlainYearMonthEraYear)
-	getter(cx, proto, cx.InternUnpolled("year"), "year", nativePlainYearMonthYear)
-	getter(cx, proto, cx.InternUnpolled("month"), "month", nativePlainYearMonthMonth)
-	getter(cx, proto, cx.InternUnpolled("monthCode"), "monthCode", nativePlainYearMonthMonthCode)
-	getter(cx, proto, cx.InternUnpolled("daysInMonth"), "daysInMonth", nativePlainYearMonthDaysInMonth)
-	getter(cx, proto, cx.InternUnpolled("daysInYear"), "daysInYear", nativePlainYearMonthDaysInYear)
-	getter(cx, proto, cx.InternUnpolled("monthsInYear"), "monthsInYear", nativePlainYearMonthMonthsInYear)
-	getter(cx, proto, cx.InternUnpolled("inLeapYear"), "inLeapYear", nativePlainYearMonthInLeapYear)
+	initYearMonthCalendarFields(cx, proto, calendarKindPlainYearMonth)
 	method(cx, proto, "with", 1, nativePlainYearMonthWith)
 	method(cx, proto, "add", 1, nativePlainYearMonthAdd)
 	method(cx, proto, "subtract", 1, nativePlainYearMonthSubtract)
@@ -123,7 +114,7 @@ func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object)
 	method(cx, proto, "toString", 0, nativePlainYearMonthToString)
 	method(cx, proto, "toJSON", 0, nativePlainYearMonthToJSON)
 	method(cx, proto, "toLocaleString", 0, nativePlainYearMonthToLocaleString)
-	method(cx, proto, "valueOf", 0, nativePlainYearMonthValueOf)
+	temporalValueOfMethod(cx, proto, "PlainYearMonth")
 	method(cx, proto, "toPlainDate", 1, nativePlainYearMonthToPlainDate)
 }
 
@@ -132,16 +123,6 @@ var (
 	nativePlainYearMonthConstructor    = engine.RegisterNative(plainYearMonthConstructor)
 	nativePlainYearMonthFrom           = engine.RegisterNative(plainYearMonthFrom)
 	nativePlainYearMonthCompare        = engine.RegisterNative(plainYearMonthCompare)
-	nativePlainYearMonthCalendarId     = engine.RegisterNative(calendarFieldNative("calendarId", plainYearMonthCalendarDate))
-	nativePlainYearMonthEra            = engine.RegisterNative(calendarFieldNative("era", plainYearMonthCalendarDate))
-	nativePlainYearMonthEraYear        = engine.RegisterNative(calendarFieldNative("eraYear", plainYearMonthCalendarDate))
-	nativePlainYearMonthYear           = engine.RegisterNative(calendarFieldNative("year", plainYearMonthCalendarDate))
-	nativePlainYearMonthMonth          = engine.RegisterNative(calendarFieldNative("month", plainYearMonthCalendarDate))
-	nativePlainYearMonthMonthCode      = engine.RegisterNative(calendarFieldNative("monthCode", plainYearMonthCalendarDate))
-	nativePlainYearMonthDaysInMonth    = engine.RegisterNative(calendarFieldNative("daysInMonth", plainYearMonthCalendarDate))
-	nativePlainYearMonthDaysInYear     = engine.RegisterNative(calendarFieldNative("daysInYear", plainYearMonthCalendarDate))
-	nativePlainYearMonthMonthsInYear   = engine.RegisterNative(calendarFieldNative("monthsInYear", plainYearMonthCalendarDate))
-	nativePlainYearMonthInLeapYear     = engine.RegisterNative(calendarFieldNative("inLeapYear", plainYearMonthCalendarDate))
 	nativePlainYearMonthWith           = engine.RegisterNative(plainYearMonthWith)
 	nativePlainYearMonthAdd            = engine.RegisterNative(plainYearMonthAddNative("add"))
 	nativePlainYearMonthSubtract       = engine.RegisterNative(plainYearMonthAddNative("subtract"))
@@ -151,15 +132,8 @@ var (
 	nativePlainYearMonthToString       = engine.RegisterNative(plainYearMonthToString)
 	nativePlainYearMonthToJSON         = engine.RegisterNative(plainYearMonthToJSONNative("toJSON"))
 	nativePlainYearMonthToLocaleString = engine.RegisterNative(plainYearMonthToJSONNative("toLocaleString"))
-	nativePlainYearMonthValueOf        = engine.RegisterNative(temporalValueOfNative("PlainYearMonth"))
 	nativePlainYearMonthToPlainDate    = engine.RegisterNative(plainYearMonthToPlainDate)
 )
-
-// plainYearMonthCalendarDate returns the ISO date and the calendar of this for the getter name.
-func plainYearMonthCalendarDate(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string) {
-	s := thisPlainYearMonth(cx, this, name)
-	return s.date, s.cal
-}
 
 // plainYearMonthAddNative returns the method name of Temporal.PlainYearMonth.prototype, which is
 // add or subtract.
@@ -326,15 +300,13 @@ func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this storage.Value, 
 func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *storage.Object) {
 	ctor, proto := temporalConstructor(cx, ns, "PlainMonthDay", 2, storage.IntrinsicTemporalPlainMonthDayPrototype, nativePlainMonthDayConstructor)
 	method(cx, ctor, "from", 1, nativePlainMonthDayFrom)
-	getter(cx, proto, cx.InternUnpolled("calendarId"), "calendarId", nativePlainMonthDayCalendarId)
-	getter(cx, proto, cx.InternUnpolled("monthCode"), "monthCode", nativePlainMonthDayMonthCode)
-	getter(cx, proto, cx.InternUnpolled("day"), "day", nativePlainMonthDayDay)
+	initMonthDayCalendarFields(cx, proto, calendarKindPlainMonthDay)
 	method(cx, proto, "with", 1, nativePlainMonthDayWith)
 	method(cx, proto, "equals", 1, nativePlainMonthDayEquals)
 	method(cx, proto, "toString", 0, nativePlainMonthDayToString)
 	method(cx, proto, "toJSON", 0, nativePlainMonthDayToJSON)
 	method(cx, proto, "toLocaleString", 0, nativePlainMonthDayToLocaleString)
-	method(cx, proto, "valueOf", 0, nativePlainMonthDayValueOf)
+	temporalValueOfMethod(cx, proto, "PlainMonthDay")
 	method(cx, proto, "toPlainDate", 1, nativePlainMonthDayToPlainDate)
 }
 
@@ -342,23 +314,13 @@ func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *storage.Object) 
 var (
 	nativePlainMonthDayConstructor    = engine.RegisterNative(plainMonthDayConstructor)
 	nativePlainMonthDayFrom           = engine.RegisterNative(plainMonthDayFrom)
-	nativePlainMonthDayCalendarId     = engine.RegisterNative(calendarFieldNative("calendarId", plainMonthDayCalendarDate))
-	nativePlainMonthDayMonthCode      = engine.RegisterNative(calendarFieldNative("monthCode", plainMonthDayCalendarDate))
-	nativePlainMonthDayDay            = engine.RegisterNative(calendarFieldNative("day", plainMonthDayCalendarDate))
 	nativePlainMonthDayWith           = engine.RegisterNative(plainMonthDayWith)
 	nativePlainMonthDayEquals         = engine.RegisterNative(plainMonthDayEquals)
 	nativePlainMonthDayToString       = engine.RegisterNative(plainMonthDayToString)
 	nativePlainMonthDayToJSON         = engine.RegisterNative(plainMonthDayToJSONNative("toJSON"))
 	nativePlainMonthDayToLocaleString = engine.RegisterNative(plainMonthDayToJSONNative("toLocaleString"))
-	nativePlainMonthDayValueOf        = engine.RegisterNative(temporalValueOfNative("PlainMonthDay"))
 	nativePlainMonthDayToPlainDate    = engine.RegisterNative(plainMonthDayToPlainDate)
 )
-
-// plainMonthDayCalendarDate returns the ISO date and the calendar of this for the getter name.
-func plainMonthDayCalendarDate(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string) {
-	s := thisPlainMonthDay(cx, this, name)
-	return s.date, s.cal
-}
 
 // plainMonthDayToJSONNative returns the method name of Temporal.PlainMonthDay.prototype, which is
 // toJSON or toLocaleString.

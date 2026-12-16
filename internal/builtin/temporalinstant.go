@@ -85,7 +85,7 @@ func initTemporalInstant(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "toString", 0, nativeInstantToString)
 	method(cx, proto, "toJSON", 0, nativeInstantToJSON)
 	method(cx, proto, "toLocaleString", 0, nativeInstantToLocaleString)
-	method(cx, proto, "valueOf", 0, nativeInstantValueOf)
+	temporalValueOfMethod(cx, proto, "Instant")
 	method(cx, proto, "toZonedDateTimeISO", 1, nativeInstantToZonedDateTimeISO)
 }
 
@@ -107,7 +107,6 @@ var (
 	nativeInstantToString              = engine.RegisterNative(instantToString)
 	nativeInstantToJSON                = engine.RegisterNative(instantToJSONNative("toJSON"))
 	nativeInstantToLocaleString        = engine.RegisterNative(instantToJSONNative("toLocaleString"))
-	nativeInstantValueOf               = engine.RegisterNative(temporalValueOfNative("Instant"))
 	nativeInstantToZonedDateTimeISO    = engine.RegisterNative(instantToZonedDateTimeISO)
 )
 

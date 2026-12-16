@@ -213,16 +213,10 @@ func initTemporalDuration(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, ctor, "from", 1, nativeDurationFrom)
 	method(cx, ctor, "compare", 2, nativeDurationCompare)
 
-	getter(cx, proto, cx.InternUnpolled("years"), "years", nativeDurationYears)
-	getter(cx, proto, cx.InternUnpolled("months"), "months", nativeDurationMonths)
-	getter(cx, proto, cx.InternUnpolled("weeks"), "weeks", nativeDurationWeeks)
-	getter(cx, proto, cx.InternUnpolled("days"), "days", nativeDurationDays)
-	getter(cx, proto, cx.InternUnpolled("hours"), "hours", nativeDurationHours)
-	getter(cx, proto, cx.InternUnpolled("minutes"), "minutes", nativeDurationMinutes)
-	getter(cx, proto, cx.InternUnpolled("seconds"), "seconds", nativeDurationSeconds)
-	getter(cx, proto, cx.InternUnpolled("milliseconds"), "milliseconds", nativeDurationMilliseconds)
-	getter(cx, proto, cx.InternUnpolled("microseconds"), "microseconds", nativeDurationMicroseconds)
-	getter(cx, proto, cx.InternUnpolled("nanoseconds"), "nanoseconds", nativeDurationNanoseconds)
+	for i := range durationFieldSpecs {
+		spec := &durationFieldSpecs[i]
+		getterWithState(cx, proto, cx.InternUnpolled(spec.name), spec.name, nativeDurationField, spec)
+	}
 	getter(cx, proto, cx.InternUnpolled("sign"), "sign", nativeDurationSign)
 	getter(cx, proto, cx.InternUnpolled("blank"), "blank", nativeDurationBlank)
 	method(cx, proto, "with", 1, nativeDurationWith)
@@ -235,7 +229,55 @@ func initTemporalDuration(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "toString", 0, nativeDurationToString)
 	method(cx, proto, "toJSON", 0, nativeDurationToJSON)
 	method(cx, proto, "toLocaleString", 0, nativeDurationToLocaleString)
-	method(cx, proto, "valueOf", 0, nativeDurationValueOf)
+	temporalValueOfMethod(cx, proto, "Duration")
+}
+
+type durationFieldSpec struct {
+	index int
+	name  wtf8.String
+}
+
+var durationFieldSpecs = [...]durationFieldSpec{
+	{
+		index: 0,
+		name:  "years",
+	},
+	{
+		index: 1,
+		name:  "months",
+	},
+	{
+		index: 2,
+		name:  "weeks",
+	},
+	{
+		index: 3,
+		name:  "days",
+	},
+	{
+		index: 4,
+		name:  "hours",
+	},
+	{
+		index: 5,
+		name:  "minutes",
+	},
+	{
+		index: 6,
+		name:  "seconds",
+	},
+	{
+		index: 7,
+		name:  "milliseconds",
+	},
+	{
+		index: 8,
+		name:  "microseconds",
+	},
+	{
+		index: 9,
+		name:  "nanoseconds",
+	},
 }
 
 // The native functions of Temporal.Duration.
@@ -243,16 +285,7 @@ var (
 	nativeDurationConstructor    = engine.RegisterNative(durationConstructor)
 	nativeDurationFrom           = engine.RegisterNative(durationFrom)
 	nativeDurationCompare        = engine.RegisterNative(durationCompare)
-	nativeDurationYears          = engine.RegisterNative(durationFieldNative(0, "years"))
-	nativeDurationMonths         = engine.RegisterNative(durationFieldNative(1, "months"))
-	nativeDurationWeeks          = engine.RegisterNative(durationFieldNative(2, "weeks"))
-	nativeDurationDays           = engine.RegisterNative(durationFieldNative(3, "days"))
-	nativeDurationHours          = engine.RegisterNative(durationFieldNative(4, "hours"))
-	nativeDurationMinutes        = engine.RegisterNative(durationFieldNative(5, "minutes"))
-	nativeDurationSeconds        = engine.RegisterNative(durationFieldNative(6, "seconds"))
-	nativeDurationMilliseconds   = engine.RegisterNative(durationFieldNative(7, "milliseconds"))
-	nativeDurationMicroseconds   = engine.RegisterNative(durationFieldNative(8, "microseconds"))
-	nativeDurationNanoseconds    = engine.RegisterNative(durationFieldNative(9, "nanoseconds"))
+	nativeDurationField          = engine.RegisterNative(durationField)
 	nativeDurationSign           = engine.RegisterNative(durationSign)
 	nativeDurationBlank          = engine.RegisterNative(durationBlank)
 	nativeDurationWith           = engine.RegisterNative(durationWith)
@@ -265,18 +298,14 @@ var (
 	nativeDurationToString       = engine.RegisterNative(durationToString)
 	nativeDurationToJSON         = engine.RegisterNative(durationToJSONNative("toJSON"))
 	nativeDurationToLocaleString = engine.RegisterNative(durationToJSONNative("toLocaleString"))
-	nativeDurationValueOf        = engine.RegisterNative(temporalValueOfNative("Duration"))
 )
 
-// durationFieldNative returns the getter of the field i, which is called name, of
-// Temporal.Duration.prototype.
-//
-//go:noinline
-func durationFieldNative(i int, name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		f := thisDuration(cx, this, name).d.Fields()
-		return storage.Number(f[i])
-	}
+// durationField implements the component getters of Temporal.Duration.prototype. Its state is a
+// *durationFieldSpec.
+func durationField(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	spec := cx.ActiveNativeState().(*durationFieldSpec)
+	f := thisDuration(cx, this, string(spec.name)).d.Fields()
+	return storage.Number(f[spec.index])
 }
 
 // durationAddNative returns the method name of Temporal.Duration.prototype, which is add or

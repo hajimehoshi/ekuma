@@ -22,6 +22,7 @@ var (
 
 func init() {
 	nativeShadowRealmConstructor = engine.RegisterNative(shadowRealmConstructor)
+	nativeWrappedFunction = engine.RegisterNative(wrappedFunction)
 }
 
 func initShadowRealm(cx *engine.ExecutionContext) {
@@ -148,10 +149,6 @@ func getWrappedValue(cx *engine.ExecutionContext, dst, src engine.RealmRef, v st
 
 // nativeWrappedFunction leads to the code that makes its function objects.
 var nativeWrappedFunction storage.Native
-
-func init() {
-	nativeWrappedFunction = engine.RegisterNative(wrappedFunction)
-}
 
 // wrappedFunctionCreate implements WrappedFunctionCreate creating the wrapped function in dst
 // while reading length and name from target in src.

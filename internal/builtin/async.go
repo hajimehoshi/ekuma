@@ -13,8 +13,7 @@ import (
 // functionKindConstructor creates the constructor name, which calls f, of the functions whose
 // prototype object is proto, such as GeneratorFunction. It is not a global.
 func functionKindConstructor(cx *engine.ExecutionContext, name wtf8.String, f storage.Native, proto *storage.Object) {
-	c := cx.NewNativeConstructor(name, 1, f)
-	cx.SetProto(c, cx.Intrinsic(storage.IntrinsicFunction))
+	c := cx.NewNativeConstructorWithProto(cx.Intrinsic(storage.IntrinsicFunction), name, 1, f)
 	cx.Define(c, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), 0)
 	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagConfigurable)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString(name), storage.FlagConfigurable)

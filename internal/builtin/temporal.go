@@ -683,14 +683,18 @@ func temporalConstructor(cx *engine.ExecutionContext, ns *storage.Object, name w
 	return c, proto
 }
 
-// temporalValueOfNative returns the valueOf method of the prototype of the type name, which throws.
-//
-//go:noinline
-func temporalValueOfNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		cx.ThrowTypeError("use Temporal." + name + ".compare or equals to compare Temporal." + name + " values, and toString to convert them")
-		return storage.Undefined
-	}
+var nativeTemporalValueOf = engine.RegisterNative(temporalValueOf)
+
+// temporalValueOf implements Temporal.*.prototype.valueOf, which always throws. Its state is the
+// Temporal type name.
+func temporalValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	name := cx.ActiveNativeState().(string)
+	cx.ThrowTypeError("use Temporal." + name + ".compare or equals to compare Temporal." + name + " values, and toString to convert them")
+	return storage.Undefined
+}
+
+func temporalValueOfMethod(cx *engine.ExecutionContext, proto *storage.Object, name string) {
+	methodWithState(cx, proto, "valueOf", 0, nativeTemporalValueOf, name)
 }
 
 // incompatible throws the TypeError of a method called on a receiver of a wrong type.
