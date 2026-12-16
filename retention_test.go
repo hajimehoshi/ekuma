@@ -419,3 +419,144 @@ func TestIntlLocaleNoRetention(t *testing.T) {
 		runtime.KeepAlive(locOverridden)
 	})
 }
+
+func TestPropCacheForeignPrototypeChainsNoRetention(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		function readOwn(o) { return o.x; }
+		function readAbsent(o) { return o.missing; }
+		function writeOwn(o, v) { o.x = v; }
+		function addProp(o, v) { o.added = v; }
+		function Simple(a) { this.a = a; }
+		function makeSimple(proto) {
+			Simple.prototype = proto;
+			return new Simple(7);
+		}
+		function Forward() { this.init.apply(this, arguments); }
+		function initMethod(a) { this.a = a; }
+		function makeForward(proto) {
+			Forward.prototype = proto;
+			return new Forward(9);
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+	readOwn, err := vm.Global().Get(ctx, "readOwn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAbsent, err := vm.Global().Get(ctx, "readAbsent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOwn, err := vm.Global().Get(ctx, "writeOwn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addProp, err := vm.Global().Get(ctx, "addProp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeSimple, err := vm.Global().Get(ctx, "makeSimple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeForward, err := vm.Global().Get(ctx, "makeForward")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initMethod, err := vm.Global().Get(ctx, "initMethod")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const numRealms = 4
+	var weaks []weak.Pointer[byte]
+	func() {
+		for _, hops := range []int{1, 2} {
+			for i := range numRealms {
+				r2 := vm.NewRealm()
+				buf := make([]byte, 64<<10)
+				weaks = append(weaks, weak.Make(&buf[0]))
+				if err := r2.Global().Set(ctx, "sentinel", r2.NewArrayBuffer(buf)); err != nil {
+					t.Fatal(err)
+				}
+				if err := r2.Global().Set(ctx, "initMethod", initMethod); err != nil {
+					t.Fatal(err)
+				}
+				foreignProto, err := runScriptInRealm(ctx, r2, "proto.js", `({ init: initMethod })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := vm.Global().Set(ctx, "fp", foreignProto); err != nil {
+					t.Fatal(err)
+				}
+				var obj, proto ekuma.Value
+				if hops == 1 {
+					obj, err = runScript(ctx, &vm, "one_hop.js", `Object.assign(Object.create(fp), { x: 10 })`)
+					proto = foreignProto
+				} else {
+					proto, err = runScript(ctx, &vm, "two_hop_proto.js", `Object.create(fp)`)
+					if err == nil {
+						if err = vm.Global().Set(ctx, "mp", proto); err != nil {
+							t.Fatal(err)
+						}
+						obj, err = runScript(ctx, &vm, "two_hop.js", `Object.assign(Object.create(mp), { x: 10 })`)
+					}
+				}
+				if err != nil {
+					t.Fatalf("hops=%d realm=%d setup: %v", hops, i, err)
+				}
+				got, err := readOwn.Invoke(ctx, obj)
+				if err != nil || got.Int() != 10 {
+					t.Fatalf("readOwn(hops=%d, realm=%d) = (%v, %v), want (10, nil)", hops, i, got, err)
+				}
+				if _, err := readAbsent.Invoke(ctx, obj); err != nil {
+					t.Fatalf("readAbsent: %v", err)
+				}
+				if _, err := writeOwn.Invoke(ctx, obj, 20); err != nil {
+					t.Fatalf("writeOwn: %v", err)
+				}
+				if _, err := addProp.Invoke(ctx, obj, 30); err != nil {
+					t.Fatalf("addProp: %v", err)
+				}
+				sInst, err := makeSimple.Invoke(ctx, proto)
+				if err != nil {
+					t.Fatalf("makeSimple: %v", err)
+				}
+				if a, err := sInst.Get(ctx, "a"); err != nil || a.Int() != 7 {
+					t.Fatalf("Simple.a = (%v, %v), want (7, nil)", a, err)
+				}
+				fInst, err := makeForward.Invoke(ctx, proto)
+				if err != nil {
+					t.Fatalf("makeForward: %v", err)
+				}
+				if a, err := fInst.Get(ctx, "a"); err != nil || a.Int() != 9 {
+					t.Fatalf("Forward.a = (%v, %v), want (9, nil)", a, err)
+				}
+			}
+		}
+		if _, err := runScript(ctx, &vm, "cleanup.js", `
+			fp = null;
+			mp = null;
+			Simple.prototype = {};
+			Forward.prototype = {};
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	for i, wp := range weaks {
+		waitWeakCollected(t, wp, fmt.Sprintf("foreign prototype chain realm %d", i))
+	}
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(readOwn)
+	runtime.KeepAlive(readAbsent)
+	runtime.KeepAlive(writeOwn)
+	runtime.KeepAlive(addProp)
+	runtime.KeepAlive(makeSimple)
+	runtime.KeepAlive(makeForward)
+	runtime.KeepAlive(initMethod)
+}

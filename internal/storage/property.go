@@ -1105,7 +1105,7 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
-	if m.shape == r.shapes.function && r.CanCacheObject(proto) && r.CanCacheObject(applyFn) && r.CanCacheShape(finalShape) {
+	if m.shape == r.shapes.function && r.CanCacheObject(m) && r.CanCacheShape(root) && r.CanCacheObject(proto) && r.CanCacheObject(applyFn) && r.CanCacheShape(finalShape) {
 		fc.applyRef = applyRef
 		fc.applyEpoch = epoch
 		slot := -1
