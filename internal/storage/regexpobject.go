@@ -84,7 +84,7 @@ type regExpOriginals struct {
 	data []originalData
 
 	// epoch is the value of [Space.ProtoEpoch] when the slots of props were last found.
-	epoch   uint32
+	epoch   uint64
 	checked bool
 	// found reports whether every property of props had its recorded attributes at epoch,
 	// and every accessor property its recorded getter.

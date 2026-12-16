@@ -118,8 +118,10 @@ const (
 func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 	r := cx.realm
 	m := r.ObjectTagStrings()
-	if v, ok := m[tag]; ok {
-		return v
+	if len(tag) <= objectTagMaxLen {
+		if v, ok := m[tag]; ok {
+			return v
+		}
 	}
 	if len(tag) > storage.MaxStringLength-9 {
 		cx.ThrowRangeError("invalid string length")

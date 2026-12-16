@@ -59,12 +59,12 @@ type simpleCtor struct {
 	fastKind    uint8
 	cachedRoot  *Shape
 	cachedOut   *Shape
-	cachedEpoch uint32
+	cachedEpoch uint64
 }
 
 func (sc *simpleCtor) CachedRoot() *Shape     { return sc.cachedRoot }
 func (sc *simpleCtor) CachedOut() *Shape      { return sc.cachedOut }
-func (sc *simpleCtor) CachedEpoch() uint32    { return sc.cachedEpoch }
+func (sc *simpleCtor) CachedEpoch() uint64    { return sc.cachedEpoch }
 func (sc *simpleCtor) FieldCount() int        { return len(sc.fields) }
 func (sc *simpleCtor) FieldKey(i int) *Object { return sc.fields[i].key }
 
@@ -114,7 +114,7 @@ type forwardCtorEntry struct {
 	final  *Shape
 	target *Object
 	ref    *Value
-	epoch  uint32
+	epoch  uint64
 }
 
 // forwardCtor describes a constructor whose body is `this.<methodKey>.apply(this, arguments)`
@@ -123,7 +123,7 @@ type forwardCtor struct {
 	methodKey  *Object
 	applyKey   *Object
 	applyRef   *Value
-	applyEpoch uint32
+	applyEpoch uint64
 	entries    [8]forwardCtorEntry
 	entryCount int
 	nextSlot   int

@@ -1090,7 +1090,7 @@ func (o *Object) touchProtoElems() {
 func (sp *Space) SetProto(o *Object, proto *Object) {
 	if o.shape.proto != proto {
 		sp.rebuildShape(o, proto, o.shape.family)
-		sp.protoEpoch++
+		sp.touchProto(o)
 		o.touchProtoElems()
 	}
 }

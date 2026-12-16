@@ -33,7 +33,7 @@ type Space struct {
 
 	// protoEpoch changes whenever the prototype of an object changes, the properties of a
 	// prototype object change, or the slots of a prototype object move.
-	protoEpoch uint32
+	protoEpoch uint64
 
 	// protoElemsDirty is set if a prototype may have had a stored index or changed its own
 	// prototype.
@@ -96,7 +96,7 @@ func (sp *Space) InitPrimitiveShapes() {
 }
 
 func (sp *Space) MissHolder() *Object            { return sp.missHolder }
-func (sp *Space) ProtoEpoch() uint32             { return sp.protoEpoch }
+func (sp *Space) ProtoEpoch() uint64             { return sp.protoEpoch }
 func (sp *Space) ProtoElemsDirty() bool          { return sp.protoElemsDirty }
 func (sp *Space) IndexStrings() []Value          { return sp.indexStrings }
 func (sp *Space) SetIndexStrings(s []Value)      { sp.indexStrings = s }

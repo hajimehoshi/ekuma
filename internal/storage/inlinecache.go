@@ -36,7 +36,7 @@ type CacheEntry struct {
 	holder *Object
 
 	// epoch is the value of [Space.ProtoEpoch] the entry was filled at.
-	epoch uint32
+	epoch uint64
 
 	next *Shape
 
@@ -47,7 +47,7 @@ func (e *CacheEntry) Shape() *Shape   { return e.shape }
 func (e *CacheEntry) Kind() uint8     { return e.kind }
 func (e *CacheEntry) Slot() int32     { return e.slot }
 func (e *CacheEntry) Holder() *Object { return e.holder }
-func (e *CacheEntry) Epoch() uint32   { return e.epoch }
+func (e *CacheEntry) Epoch() uint64   { return e.epoch }
 func (e *CacheEntry) Next() *Shape    { return e.next }
 func (e *CacheEntry) Ref() *Value     { return e.ref }
 
@@ -62,7 +62,7 @@ func (e *CacheEntry) setOwn(s *Shape, slot int32) {
 
 // setInheritedOwn records an own property at slot for shape s that also depends on
 // prototype-chain invariants at epoch.
-func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, epoch uint32) {
+func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, epoch uint64) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheOwn,
@@ -84,7 +84,7 @@ func (e *CacheEntry) setOwnGetter(s *Shape, slot int32) {
 }
 
 // setProto records an inherited data slot or cached miss ref for shape s at epoch.
-func (e *CacheEntry) setProto(s *Shape, ref *Value, epoch uint32) {
+func (e *CacheEntry) setProto(s *Shape, ref *Value, epoch uint64) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheProto,
@@ -97,7 +97,7 @@ func (e *CacheEntry) setProto(s *Shape, ref *Value, epoch uint32) {
 }
 
 // setGetter records an inherited getter for shape s at epoch.
-func (e *CacheEntry) setGetter(s *Shape, getter *Object, epoch uint32) {
+func (e *CacheEntry) setGetter(s *Shape, getter *Object, epoch uint64) {
 	*e = CacheEntry{
 		shape:  s,
 		kind:   CacheGetter,
@@ -110,7 +110,7 @@ func (e *CacheEntry) setGetter(s *Shape, getter *Object, epoch uint32) {
 }
 
 // setSetter records an inherited setter for shape s at epoch.
-func (e *CacheEntry) setSetter(s *Shape, setter *Object, epoch uint32) {
+func (e *CacheEntry) setSetter(s *Shape, setter *Object, epoch uint64) {
 	*e = CacheEntry{
 		shape:  s,
 		kind:   CacheSetter,
@@ -123,7 +123,7 @@ func (e *CacheEntry) setSetter(s *Shape, setter *Object, epoch uint32) {
 }
 
 // setAdd records a property addition from shape old to shape next at epoch.
-func (e *CacheEntry) setAdd(old, next *Shape, epoch uint32) {
+func (e *CacheEntry) setAdd(old, next *Shape, epoch uint64) {
 	*e = CacheEntry{
 		shape: old,
 		kind:  CacheAdd,
@@ -194,25 +194,25 @@ func (c *PropCache) Shape() *Shape   { return c.first.shape }
 func (c *PropCache) Kind() uint8     { return c.first.kind }
 func (c *PropCache) Slot() int32     { return c.first.slot }
 func (c *PropCache) Holder() *Object { return c.first.holder }
-func (c *PropCache) Epoch() uint32   { return c.first.epoch }
+func (c *PropCache) Epoch() uint64   { return c.first.epoch }
 func (c *PropCache) Next() *Shape    { return c.first.next }
 func (c *PropCache) Ref() *Value     { return c.first.ref }
 
 func (c *PropCache) SetOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
-func (c *PropCache) setInheritedOwn(s *Shape, slot int32, epoch uint32) {
+func (c *PropCache) setInheritedOwn(s *Shape, slot int32, epoch uint64) {
 	c.first.setInheritedOwn(s, slot, epoch)
 }
 func (c *PropCache) setOwnGetter(s *Shape, slot int32) { c.first.setOwnGetter(s, slot) }
-func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint32) {
+func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint64) {
 	c.first.setProto(s, ref, epoch)
 }
-func (c *PropCache) setGetter(s *Shape, getter *Object, epoch uint32) {
+func (c *PropCache) setGetter(s *Shape, getter *Object, epoch uint64) {
 	c.first.setGetter(s, getter, epoch)
 }
-func (c *PropCache) SetSetter(s *Shape, setter *Object, epoch uint32) {
+func (c *PropCache) SetSetter(s *Shape, setter *Object, epoch uint64) {
 	c.first.setSetter(s, setter, epoch)
 }
-func (c *PropCache) SetAdd(old, next *Shape, epoch uint32) { c.first.setAdd(old, next, epoch) }
+func (c *PropCache) SetAdd(old, next *Shape, epoch uint64) { c.first.setAdd(old, next, epoch) }
 func (c *PropCache) SetInstanceShape(proto *Object, next *Shape) {
 	c.first.setInstanceShape(proto, next)
 }
@@ -297,7 +297,7 @@ type namedReads struct {
 	poly   *cacheOverflow
 	space  *Space
 	shapes map[uint32]namedRead
-	epoch  uint32
+	epoch  uint64
 	lastID uint32
 	hits   uint8
 }

@@ -1044,7 +1044,7 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 // ResolveSimpleCtor validates that assigning sc.fields onto a fresh instance with root shape and
 // prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
 // and returns the final shared shape (cached on sc for the current epoch).
-func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint32) *Shape {
+func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64) *Shape {
 	if root.family != OrdinaryRoot || root.private {
 		return nil
 	}
@@ -1078,7 +1078,7 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint32)
 // Resolve resolves and caches the forwarding method of fc on fc itself, keyed by the instance
 // root shape. It returns the target method and, when the target is a simpleCtor, its resolved
 // final instance shape.
-func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
+func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
 	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
 		fnShape := root.realm.shapes.function
 		for i := range fc.entryCount {
@@ -1092,7 +1092,7 @@ func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 	return fc.resolveSlow(root, proto, applyFn, epoch)
 }
 
-func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
+func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
 	r := root.realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.fn.code.realm != r {

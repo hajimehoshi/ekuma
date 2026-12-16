@@ -11,7 +11,7 @@ type arrayIterCache struct {
 	nextRef *Value
 
 	// epoch is the value of [Space.ProtoEpoch] at which the slots were found.
-	epoch   uint32
+	epoch   uint64
 	checked bool
 	// noReturn reports whether array iterators had no return method at epoch.
 	noReturn bool
@@ -25,7 +25,7 @@ func (c *arrayIterCache) hasOriginalMethods(r *RealmPart) bool {
 }
 
 // ArrayIterEpoch returns the prototype epoch at which the cached array iterator slots were recorded.
-func (r *RealmPart) ArrayIterEpoch() uint32 {
+func (r *RealmPart) ArrayIterEpoch() uint64 {
 	return r.arrayIter.epoch
 }
 
@@ -46,7 +46,7 @@ func (r *RealmPart) ArrayIterNext() *Object {
 
 // ArrayIterFastNoReturn reports whether the cached array iterator state for r is current at epoch
 // and has no return method.
-func (r *RealmPart) ArrayIterFastNoReturn(epoch uint32) bool {
+func (r *RealmPart) ArrayIterFastNoReturn(epoch uint64) bool {
 	c := &r.arrayIter
 	return c.epoch == epoch && c.noReturn
 }

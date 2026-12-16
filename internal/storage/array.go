@@ -138,12 +138,18 @@ func (r *RealmPart) ArrayCreate(length uint32, proto *Object) *Object {
 		a, elems = newTailObjectWithStorage(int(length))
 		a.kind = KindArray
 		a.class = ClassArray
-		a.shape = r.shapes.array
+		if proto == r.Intrinsic(IntrinsicArrayPrototype) {
+			a.shape = r.shapes.array
+		} else {
+			a.shape = r.RootShape(proto, r, ArrayRoot)
+		}
 		a.initElems(elems[:0])
 	} else {
 		a = r.NewArray(nil)
+		if proto != r.Intrinsic(IntrinsicArrayPrototype) {
+			a.shape = r.RootShape(proto, r, ArrayRoot)
+		}
 	}
-	r.SetProto(a, proto)
 	a.length = length
 	return a
 }
@@ -240,10 +246,14 @@ func (r *RealmPart) NewElementsPlain(o *Object) bool {
 // NewObjectElementsPlain reports whether storing a new element in the plain ordinary object o
 // defines it as an own data property without consulting a prototype.
 func (r *RealmPart) NewObjectElementsPlain(o *Object) bool {
-	if r.protoElemsDirty {
+	proto := r.Intrinsic(IntrinsicObjectPrototype)
+	if o.shape.proto != proto {
 		return false
 	}
-	return o.shape.proto == r.Intrinsic(IntrinsicObjectPrototype)
+	if !r.protoElemsDirty {
+		return true
+	}
+	return proto.shape.proto == nil && proto.ElemCount() == 0 && proto.flags&objSparse == 0
 }
 
 // elemsComplete reports whether o is an array whose index properties are exactly those in elems

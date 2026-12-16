@@ -79,11 +79,11 @@ func (b *StringBuf) MarkShared(n int) {
 	b.markShared(n)
 }
 
-func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint32) {
+func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint64) {
 	e.setSetter(s, setter, epoch)
 }
 
-func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
+func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint64) {
 	e.setAdd(old, next, epoch)
 }
 
@@ -95,7 +95,7 @@ func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
 	e.setOwn(s, slot)
 }
 
-func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
+func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint64) {
 	e.setInheritedOwn(s, slot, epoch)
 }
 
@@ -103,11 +103,11 @@ func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
 	e.setOwnGetter(s, slot)
 }
 
-func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint32) {
+func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint64) {
 	e.setProto(s, ref, epoch)
 }
 
-func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint32) {
+func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint64) {
 	e.setGetter(s, getter, epoch)
 }
 
@@ -201,7 +201,7 @@ type LargeStringTableForTest struct {
 }
 
 func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
-	return l.t.lookupHash(h, s)
+	return l.t.lookupHash(nil, h, s)
 }
 
 func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {

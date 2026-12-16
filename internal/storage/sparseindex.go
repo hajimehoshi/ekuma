@@ -20,9 +20,10 @@ type sparseIndexCache struct {
 	// shape and count identify the shape whose array index keys indices holds in ascending
 	// order. A private shape only grows in place, so its count tells whether the keys changed.
 	// shape is held weakly so the cache does not keep a dropped realm's shape alive.
-	shape   weak.Pointer[Shape]
-	count   int32
-	indices []uint32
+	shape    weak.Pointer[Shape]
+	count    int32
+	removals int32
+	indices  []uint32
 }
 
 // maybeShrink releases excess capacity from c.indices once it exceeds maxIdleSparseIndices
@@ -65,6 +66,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 		}
 		c.shape = weak.Make(s)
 		c.count = s.count
+		c.removals = 0
 		c.indices = idxs
 		return idxs
 	}
@@ -84,6 +86,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 	SortUint32(&s.space.Poller, idxs)
 	c.shape = weak.Make(s)
 	c.count = s.count
+	c.removals = 0
 	c.indices = idxs
 	c.maybeShrink(&s.space.Poller)
 	return c.indices
@@ -125,6 +128,12 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 	}
 	if key.kind == KindString {
 		if i, ok := StringIndex(key.RawString()); ok {
+			c.removals++
+			if c.removals > maxSparseIndexRemovals {
+				c.shape = weak.Pointer[Shape]{}
+				c.removals = 0
+				return
+			}
 			if p, found := slices.BinarySearch(c.indices, i); found {
 				c.indices = slices.Delete(c.indices, p, p+1)
 			}
@@ -135,9 +144,15 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 	c.maybeShrink(&s.space.Poller)
 }
 
-// maxSparseIndexInserts is the number of new keys above which sparseIndexCache.list rebuilds
-// the list instead of inserting each one.
-const maxSparseIndexInserts = 16
+const (
+	// maxSparseIndexInserts is the number of new keys above which sparseIndexCache.list rebuilds
+	// the list instead of inserting each one.
+	maxSparseIndexInserts = 16
+
+	// maxSparseIndexRemovals is the number of deleted array-index keys above which
+	// sparseIndexCache.remove invalidates the cache instead of shifting c.indices.
+	maxSparseIndexRemovals = 16
+)
 
 // addedKeys returns the keys that s has in addition to those of the cached shape, appended to
 // buf, and reports whether s has all of those keys in the same slots and they are at most
