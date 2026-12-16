@@ -5,6 +5,7 @@ package plural_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -171,6 +172,13 @@ func TestCategories(t *testing.T) {
 	}
 	if got, want := plural.Categories("ja", false), []string{"other"}; !slices.Equal(got, want) {
 		t.Errorf("Categories(ja): got %q, want %q", got, want)
+	}
+	// Cornish (kw) uses mod 100000 in its plural rules.
+	if got := plural.Select(nil, "kw", false, "20000", 0); got != "two" {
+		t.Errorf("Select(kw, 20000) = %q, want %q", got, "two")
+	}
+	if got := plural.Select(nil, "kw", false, strings.Repeat("9", 100)+"20000", 0); got != "two" {
+		t.Errorf("Select(kw, huge ...20000) = %q, want %q", got, "two")
 	}
 }
 

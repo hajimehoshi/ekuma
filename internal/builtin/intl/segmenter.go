@@ -74,7 +74,7 @@ type segmentsData struct {
 	totalUnits int
 	blockBytes []int32
 	blockUnits []int32
-	win        segmentWindow
+	wins       [4]segmentWindow
 }
 
 func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage.Value, s wtf8.String) *segmentsData {
@@ -399,23 +399,37 @@ func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *seg
 
 func (d *segmentsData) containingLarge(cx *engine.ExecutionContext, n int) storage.Value {
 	byteOff := d.unitToByte(cx, n)
-	if d.win.endByte <= d.win.startByte || byteOff < d.win.startByte || byteOff >= d.win.endByte {
+	var w *segmentWindow
+	for i := range d.wins {
+		if d.wins[i].endByte > d.wins[i].startByte && byteOff >= d.wins[i].startByte && byteOff < d.wins[i].endByte {
+			if i > 0 {
+				hit := d.wins[i]
+				copy(d.wins[1:i+1], d.wins[0:i])
+				d.wins[0] = hit
+			}
+			w = &d.wins[0]
+			break
+		}
+	}
+	if w == nil {
 		winStart := d.findSafeWindowStart(cx, byteOff)
 		winEnd := d.findSafeWindowEnd(cx, byteOff, byteOff+1)
-		d.win = d.buildWindow(cx, winStart, winEnd)
+		copy(d.wins[1:], d.wins[:len(d.wins)-1])
+		d.wins[0] = d.buildWindow(cx, winStart, winEnd)
+		w = &d.wins[0]
 	}
-	relUnit := n - d.win.startUnit
+	relUnit := n - w.startUnit
 	ri := relUnit
-	if !d.win.ascii {
+	if !w.ascii {
 		var found bool
-		ri, found = slices.BinarySearch(d.win.units, int32(relUnit))
+		ri, found = slices.BinarySearch(w.units, int32(relUnit))
 		if !found {
 			ri--
 		}
 	}
-	bs := d.win.bounds
+	bs := w.bounds
 	k := sort.Search(len(bs), func(i int) bool { return bs[i].Index() > int32(ri) }) - 1
-	return d.segmentDataFromWindow(cx, &d.win, k)
+	return d.segmentDataFromWindow(cx, w, k)
 }
 
 func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundary {

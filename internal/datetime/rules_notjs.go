@@ -7,6 +7,7 @@ package datetime
 
 import (
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,10 +54,8 @@ func findZoneInSources(name string) (Zone, bool) {
 		if z, ok := findZoneInZip(dir, name); ok {
 			return z, true
 		}
-		if runtime.GOOS != "windows" {
-			if z, ok := findZoneInDir(dir, name); ok {
-				return z, true
-			}
+		if z, ok := findZoneInDir(dir, name); ok {
+			return z, true
 		}
 	}
 	if runtime.GOOS != "windows" {
@@ -147,7 +146,7 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 		return nil, false
 	}
 	eocdPos := uint64(tailStart) + uint64(eocdIdx)
-	if cdSize > zipMaxCDSize || cdOffset > eocdPos || cdSize > eocdPos-cdOffset {
+	if cdSize > zipMaxCDSize || cdOffset > eocdPos || cdSize > eocdPos-cdOffset || uint64(totalEntries)*46 > cdSize {
 		return nil, false
 	}
 	cd := make([]byte, cdSize)
@@ -176,7 +175,8 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 			return nil, false
 		}
 		if flags&1 == 0 && method == 0 && compSize == uncompSize &&
-			uncompSize != 0xffffffff && localOffset != 0xffffffff && uncompSize <= zipMaxEntrySize {
+			uncompSize != 0xffffffff && localOffset != 0xffffffff &&
+			uint64(localOffset) < cdOffset && uncompSize <= zipMaxEntrySize {
 			name := string(cd[pos+46 : pos+46+nameLen])
 			entries[name] = zipEntry{
 				localHeaderOffset: int64(localOffset),
@@ -184,6 +184,9 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 			}
 		}
 		pos = next
+	}
+	if pos != len(cd) {
+		return nil, false
 	}
 	return &zipIndex{
 		fileSize: fileSize,
@@ -274,9 +277,48 @@ func findZoneInZip(zipPath, name string) (Zone, bool) {
 	return z, true
 }
 
+func readZoneFile(path string) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() || info.Size() > zipMaxEntrySize {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, zipMaxEntrySize+1))
+	if err != nil || len(data) > zipMaxEntrySize {
+		return nil, false
+	}
+	return data, true
+}
+
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
 // findZoneInDir loads rules from dir, matching path components without regard to ASCII case.
 func findZoneInDir(dir, name string) (Zone, bool) {
-	if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+	if data, ok := readZoneFile(filepath.Join(dir, name)); ok {
 		if z, err := parseTZif(name, data); err == nil {
 			return z, true
 		}
@@ -293,7 +335,7 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 				found = elem
 				break
 			}
-			if found == "" && strings.EqualFold(e.Name(), elem) {
+			if found == "" && asciiEqualFold(e.Name(), elem) {
 				found = e.Name()
 			}
 		}
@@ -302,8 +344,8 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 		}
 		path = filepath.Join(path, found)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	data, ok := readZoneFile(path)
+	if !ok {
 		return nil, false
 	}
 	z, err := parseTZif(name, data)
@@ -342,11 +384,16 @@ func localZoneName() string {
 // after a directory named zoneinfo.
 func zoneNameFromPath(path string) string {
 	path = filepath.ToSlash(path)
-	i := strings.LastIndex(path, "zoneinfo/")
-	if i < 0 {
-		return ""
+	for end := len(path); ; {
+		i := strings.LastIndex(path[:end], "zoneinfo/")
+		if i < 0 {
+			return ""
+		}
+		if i == 0 || path[i-1] == '/' {
+			return path[i+len("zoneinfo/"):]
+		}
+		end = i
 	}
-	return path[i+len("zoneinfo/"):]
 }
 
 func platformZoneName(tz TimeZone) string {

@@ -185,6 +185,18 @@ func TestFindZoneInZip(t *testing.T) {
 			t.Errorf("FindZoneInZip(%s) = true, want false", tc.file)
 		}
 	}
+	// A 22-byte EOCD claiming 65534 entries with cdSize=0 must be rejected before map preallocation.
+	var crafted [22]byte
+	binary.LittleEndian.PutUint32(crafted[0:4], 0x06054b50)
+	binary.LittleEndian.PutUint16(crafted[8:10], 65534)
+	binary.LittleEndian.PutUint16(crafted[10:12], 65534)
+	p := filepath.Join(dir, "crafted-eocd.zip")
+	if err := os.WriteFile(p, crafted[:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := datetime.FindZoneInZip(p, "Asia/Tokyo"); ok {
+		t.Error("FindZoneInZip(crafted-eocd.zip) = true, want false")
+	}
 }
 
 // TestLoadZone checks the identifiers of the time zones of the system's time zone database:

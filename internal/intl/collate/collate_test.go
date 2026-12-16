@@ -288,8 +288,8 @@ func TestDiscontiguousContractions(t *testing.T) {
 		t.Errorf("blocked combining mark unexpectedly contracted")
 	}
 	// Repeated discontiguous contractions in a longer string must not corrupt subsequent runes.
-	a := wtf8.String(strings.Repeat("и\u0323\u0306", 20) + "a")
-	b := wtf8.String(strings.Repeat("й\u0323", 20) + "b")
+	a := wtf8.String(strings.Repeat("и\u0323\u0306", 2000) + "a")
+	b := wtf8.String(strings.Repeat("й\u0323", 2000) + "b")
 	if got := c.Compare(nil, a, b); got != -1 {
 		t.Errorf("repeated discontiguous contractions: got %d, want -1", got)
 	}

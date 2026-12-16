@@ -292,21 +292,20 @@ func (f *Formatter) signOf(x Decimal) signType {
 }
 
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
-// of the compact pattern, or -1.
-func (f *Formatter) computeExponent(poller poll.Poller, x Decimal) (int, int) {
+// of the compact pattern, or -1, and when the exponent did not change after rounding, the
+// already-formatted digits and rounded value.
+func (f *Formatter) computeExponent(poller poll.Poller, x Decimal) (exp, pmag int, digits string, rounded Decimal, hasFormatted bool) {
 	if f.o.Notation == "standard" || x.isZero() {
-		return 0, -1
+		return 0, -1, "", Decimal{}, false
 	}
 	mag := x.magnitude()
-	exp, pmag := f.exponentForMagnitude(mag)
-	_, r := f.o.Digits.FormatToString(poller, x.scale(-exp))
-	if r.isZero() {
-		return exp, pmag
+	exp, pmag = f.exponentForMagnitude(mag)
+	digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
+	if rounded.isZero() || rounded.magnitude() == mag-exp {
+		return exp, pmag, digits, rounded, true
 	}
-	if r.magnitude() == mag-exp {
-		return exp, pmag
-	}
-	return f.exponentForMagnitude(mag + 1)
+	exp, pmag = f.exponentForMagnitude(mag + 1)
+	return exp, pmag, "", Decimal{}, false
 }
 
 // exponentForMagnitude implements ComputeExponentForMagnitude.
@@ -360,8 +359,12 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 		if f.o.Style == "percent" {
 			x = x.scale(2)
 		}
-		exp, pmag := f.computeExponent(poller, x)
-		digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
+		exp, pmag, fmtDigits, fmtRounded, hasFormatted := f.computeExponent(poller, x)
+		if hasFormatted {
+			digits, rounded = fmtDigits, fmtRounded
+		} else {
+			digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
+		}
 		r.compactString = digits
 		r.pluralString = digits
 		if f.o.Notation == "compact" {

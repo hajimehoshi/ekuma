@@ -248,6 +248,10 @@ func (r relation) matches(poller poll.Poller, o operands) bool {
 				if len(d) > 3 {
 					d = d[len(d)-3:]
 				}
+			case 100000:
+				if len(d) > 5 {
+					d = d[len(d)-5:]
+				}
 			case 1000000:
 				if len(d) > 6 {
 					d = d[len(d)-6:]

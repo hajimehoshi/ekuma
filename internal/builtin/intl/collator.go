@@ -550,9 +550,11 @@ const pollRunes = 1 << 14
 func replaceAll(poller poll.Poller, s, old, repl string) string {
 	var b strings.Builder
 	var start int
+	nextPoll := caseChunk
 	for i := 0; i < len(s); {
-		if poller != nil && i > 0 && i&(caseChunk-1) == 0 {
+		if poller != nil && i >= nextPoll {
 			poller.Poll()
+			nextPoll = i + caseChunk
 		}
 		if strings.HasPrefix(s[i:], old) {
 			if b.Cap() == 0 {

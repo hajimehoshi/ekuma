@@ -475,6 +475,63 @@ func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 	return b.String()
 }
 
+func writeStringChunked(poller poll.Poller, b *strings.Builder, s string) {
+	for i := 0; i < len(s); i += scanStep {
+		if i > 0 && poller != nil {
+			poller.Poll()
+		}
+		b.WriteString(s[i:min(i+scanStep, len(s))])
+	}
+}
+
+func concatWithDot(poller poll.Poller, a, b string) string {
+	if poller == nil || len(a)+1+len(b) <= scanStep {
+		return a + "." + b
+	}
+	var sb strings.Builder
+	sb.Grow(min(len(a)+1+len(b), scanStep))
+	writeStringChunked(poller, &sb, a)
+	sb.WriteByte('.')
+	writeStringChunked(poller, &sb, b)
+	return sb.String()
+}
+
+func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix string) string {
+	if zeros <= 0 {
+		if prefix == "" {
+			return suffix
+		}
+		if poller == nil || len(prefix)+len(suffix) <= scanStep {
+			return prefix + suffix
+		}
+		var sb strings.Builder
+		sb.Grow(min(len(prefix)+len(suffix), scanStep))
+		writeStringChunked(poller, &sb, prefix)
+		writeStringChunked(poller, &sb, suffix)
+		return sb.String()
+	}
+	if poller == nil || len(prefix)+zeros+len(suffix) <= scanStep {
+		return prefix + strings.Repeat("0", zeros) + suffix
+	}
+	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
+	var sb strings.Builder
+	sb.Grow(min(len(prefix)+zeros+len(suffix), scanStep))
+	writeStringChunked(poller, &sb, prefix)
+	var written int
+	for zeros > 0 {
+		if written >= scanStep {
+			written = 0
+			poller.Poll()
+		}
+		k := min(zeros, len(zeroChunk))
+		sb.WriteString(zeroChunk[:k])
+		zeros -= k
+		written += k
+	}
+	writeStringChunked(poller, &sb, suffix)
+	return sb.String()
+}
+
 // roundTo returns the non-negative finite x rounded to a multiple of inc times ten to the
 // power of mag with the mode m, as the decimal digits of the coefficient of that multiple
 // without leading zeros. inc is from 1 to 5000.
@@ -649,13 +706,13 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 		s = concatZeros(poller, digits, e-p+1)
 		intDigits = e + 1
 	case e >= 0:
-		s = digits[:e+1] + "." + digits[e+1:]
+		s = concatWithDot(poller, digits[:e+1], digits[e+1:])
 		intDigits = e + 1
 	default:
-		s = "0." + strings.Repeat("0", -(e+1)) + digits
+		s = concatLeadingZeros(poller, "0.", -(e + 1), digits)
 		intDigits = 1
 	}
-	if strings.Contains(s, ".") && maxP > minP {
+	if e < p-1 && maxP > minP {
 		cut := maxP - minP
 		for cut > 0 && s[len(s)-1] == '0' {
 			s = s[:len(s)-1]
@@ -680,11 +737,11 @@ func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRo
 	if f != 0 {
 		k := len(s)
 		if k <= f {
-			s = strings.Repeat("0", f+1-k) + s
+			s = concatLeadingZeros(poller, "", f+1-k, s)
 			k = f + 1
 		}
 		a, b := s[:k-f], s[k-f:]
-		s = a + "." + b
+		s = concatWithDot(poller, a, b)
 		intDigits = len(a)
 	} else {
 		intDigits = len(s)

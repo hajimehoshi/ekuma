@@ -653,6 +653,10 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		p.Steps(poller, pollWeight)
 		start := len(ces)
 		r := rs[i]
+		if r < 0 {
+			i++
+			continue
+		}
 		if c.numeric {
 			var n int
 			if ces, n = appendNumericSegment(poller, ces, rs[i:], p); n > 0 {
@@ -811,7 +815,7 @@ type candidates interface {
 // matchContraction finds the longest contraction at rs[i], first contiguous and then
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
-// points of a discontiguous match removed in place.
+// points of a discontiguous match marked as -1 in place.
 func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (int, int, []rune) {
 	best, bestLen, maxLen := cs.longestPrefix(rs[i+1:])
 	if bestLen >= maxLen {
@@ -819,14 +823,22 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 	}
 	// Discontiguous matches: unblocked non-starters after the match.
 	j := i + 1 + bestLen
+	for j < len(rs) && rs[j] < 0 {
+		p.Steps(poller, pollWeight)
+		j++
+	}
 	if j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
 		return best, 1 + bestLen, rs
 	}
 	matched := append((*matchedBuf)[:0], rs[i+1:i+1+bestLen]...)
 	var skippedMax uint8
-	skipped := false
+	skipped := j > i+1+bestLen
 	for j < len(rs) {
 		p.Steps(poller, pollWeight)
+		if rs[j] < 0 {
+			j++
+			continue
+		}
 		cc := unorm.CombiningClass(rs[j])
 		if cc == 0 {
 			break
@@ -836,10 +848,8 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 			if found := cs.find(matched); found >= 0 {
 				best = found
 				if skipped {
-					rs = slices.Delete(rs, j, j+1)
-					if rem := len(rs) - j; rem > 0 {
-						p.Steps(poller, rem*pollWeight)
-					}
+					rs[j] = -1
+					j++
 				} else {
 					bestLen++
 					j++
@@ -955,6 +965,26 @@ func (c complexCandidates) find(want []rune) int {
 	return -1
 }
 
+// matchPrefixBefore reports whether the non-consumed runes immediately before rs[i] end with prefix.
+func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *poll.Pacer) bool {
+	if len(prefix) > i {
+		return false
+	}
+	j := i - 1
+	for _, p0 := range slices.Backward(prefix) {
+		p.Steps(poller, pollWeight)
+		for j >= 0 && rs[j] < 0 {
+			p.Steps(poller, pollWeight)
+			j--
+		}
+		if j < 0 || rs[j] != p0 {
+			return false
+		}
+		j--
+	}
+	return true
+}
+
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
 func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) ([]ce, int, []rune) {
@@ -966,7 +996,7 @@ func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matc
 		if len(e.prefix) < bestPrefix || (len(e.prefix) == bestPrefix && len(e.rest) <= bestRest) || len(e.prefix) > i {
 			continue
 		}
-		if !slices.Equal(rs[i-len(e.prefix):i], e.prefix) || i+1+len(e.rest) > len(rs) || !slices.Equal(rs[i+1:i+1+len(e.rest)], e.rest) {
+		if !matchPrefixBefore(poller, rs, i, e.prefix, p) || i+1+len(e.rest) > len(rs) || !slices.Equal(rs[i+1:i+1+len(e.rest)], e.rest) {
 			continue
 		}
 		bestPrefix = len(e.prefix)

@@ -117,7 +117,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	if yf.tooLarge {
 		return nil, false
 	}
-	if partsString(poller, f.parts(poller, xf)) == partsString(poller, f.parts(poller, yf)) {
+	if partsEqual(poller, f.parts(poller, xf), f.parts(poller, yf)) {
 		af := f.format(poller, x, true, joined, maxBytes, maxParts)
 		if af.tooLarge {
 			return nil, false
@@ -144,8 +144,8 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		hasNonSignAffix(xf.middlePrefix, xf.middleSuffix) &&
 		xf.middleKey == yf.middleKey &&
 		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
-		partsString(poller, xf.middlePrefix) == partsString(poller, yf.middlePrefix) &&
-		partsString(poller, xf.middleSuffix) == partsString(poller, yf.middleSuffix)
+		partsEqual(poller, xf.middlePrefix, yf.middlePrefix) &&
+		partsEqual(poller, xf.middleSuffix, yf.middleSuffix)
 
 	rangePattern := f.d.number("R")
 	if !strings.Contains(rangePattern, "{0}") {
@@ -182,7 +182,20 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	if collapseMiddle {
 		// The affixes surround the whole range, so the currency spacing depends on the
 		// outermost digits.
-		before, after := f.currencySpacing(xf.middlePrefix, append(start[:len(start):len(start)], end...), xf.middleSuffix)
+		var bounds [2]Part
+		var body []Part
+		switch {
+		case len(start) > 0 && len(end) > 0:
+			bounds[0], bounds[1] = start[0], end[len(end)-1]
+			body = bounds[:]
+		case len(start) > 0:
+			bounds[0], bounds[1] = start[0], start[len(start)-1]
+			body = bounds[:]
+		case len(end) > 0:
+			bounds[0], bounds[1] = end[0], end[len(end)-1]
+			body = bounds[:]
+		}
+		before, after := f.currencySpacing(xf.middlePrefix, body, xf.middleSuffix)
 		prefix = append(xf.middlePrefix[:len(xf.middlePrefix):len(xf.middlePrefix)], before...)
 		suffix = append(after, xf.middleSuffix...)
 	}
@@ -217,6 +230,34 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		return nil, false
 	}
 	return out, true
+}
+
+func partsEqual(poller poll.Poller, a, b []Part) bool {
+	var ia, ib, oa, ob int
+	var pacer poll.Pacer
+	for {
+		for ia < len(a) && oa == len(a[ia].Value) {
+			pacer.Step(poller)
+			ia++
+			oa = 0
+		}
+		for ib < len(b) && ob == len(b[ib].Value) {
+			pacer.Step(poller)
+			ib++
+			ob = 0
+		}
+		if ia == len(a) || ib == len(b) {
+			return ia == len(a) && ib == len(b)
+		}
+		sa, sb := a[ia].Value[oa:], b[ib].Value[ob:]
+		n := min(min(len(sa), len(sb)), scanStep)
+		if sa[:n] != sb[:n] {
+			return false
+		}
+		pacer.Steps(poller, n)
+		oa += n
+		ob += n
+	}
 }
 
 func rangeBytesWithin(poller poll.Poller, parts []rangePart, maxBytes int) bool {
