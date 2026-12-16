@@ -4,16 +4,10 @@
 package storage
 
 import (
-	"strconv"
-
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
-
-// MaxStringLength is the largest length a string may have, in bytes.
-// It is smaller where an int has 32 bits.
-const MaxStringLength = 1<<(27+3*(strconv.IntSize/64)) - 1
 
 // stringPos is a [wtf8.Pos] in a string of at most MaxStringLength bytes.
 type stringPos struct {

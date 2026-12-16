@@ -7,8 +7,8 @@ import "runtime/debug"
 
 func init() {
 	// The garbage collector does not account for the 4 GiB limit on WebAssembly linear memory.
-	// After a collection that finds much of it live, as the tests of strings of the maximum length
-	// do, the heap would reach the end before the next collection. A limit of half the memory
-	// leaves room for the allocations of those strings, of 1 GiB each.
+	// After a collection that finds much of it live, as tests with large buffers or
+	// maximum-length strings do, the heap would reach the end before the next collection.
+	// A limit of half the memory leaves room for those allocations.
 	debug.SetMemoryLimit(2 << 30)
 }
