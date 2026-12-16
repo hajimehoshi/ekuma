@@ -167,6 +167,9 @@ func (o *Object) initArraySlotRoom(storage []Value) {
 	}
 	if cap(storage) != 0 {
 		o.slots = unsafe.SliceData(storage)
+		// Record the preallocated capacity in the first unused slot so
+		// DefineMatchResultProperties can verify room without allocating objectMeta.
+		*o.slots = Number(float64(cap(storage)))
 	}
 }
 

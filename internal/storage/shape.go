@@ -997,11 +997,11 @@ func (o *Object) shrinkPrivate() {
 	s.table = table
 	if slots := o.slotsSlice(); cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
 		if len(slots) == 0 {
-			o.setSlots(nil)
+			o.replaceSlots(nil)
 		} else {
 			next := make([]Value, len(slots))
 			Copy(&s.space.Poller, next, slots)
-			o.setSlots(next)
+			o.replaceSlots(next)
 		}
 	}
 }

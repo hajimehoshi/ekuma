@@ -959,8 +959,11 @@ func (w *spareWrite) release() {
 
 // SkipHoles is quiet.Context.SkipHoles.
 func (r *RealmPart) SkipHoles(o *Object, i, end int64) int64 {
-	if i < 0 || i >= end {
+	if i < 0 || i >= end || i > MaxArrayIndex {
 		return i
+	}
+	if end > MaxArrayIndex+1 {
+		end = MaxArrayIndex + 1
 	}
 	if o.isPacked() {
 		if i < int64(len(o.elems)) {

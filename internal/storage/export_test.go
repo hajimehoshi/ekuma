@@ -317,3 +317,47 @@ func WeakElemsBackingForTest(o *Object) weak.Pointer[Value] {
 func InternedCountForTest(r *RealmPart) int {
 	return len(r.strings.interned.entries)
 }
+
+const MinPrivateShrinkCap = minPrivateShrinkCap
+
+// NewTestTwoRealms returns two realms sharing one Space with function and object shapes initialized.
+func NewTestTwoRealms() (a, b *RealmPart) {
+	sp := &Space{}
+	sp.InitPrimitiveShapes()
+	initRealm := func() *RealmPart {
+		r := &RealmPart{Space: sp}
+		objProto := NewObject(sp.NewShape(nil, r, OrdinaryRoot))
+		fnProto := NewObject(sp.NewShape(objProto, r, OrdinaryRoot))
+		r.SetIntrinsic(IntrinsicObjectPrototype, objProto)
+		r.SetIntrinsic(IntrinsicFunctionPrototype, fnProto)
+		r.shapes.object = sp.NewShape(objProto, r, OrdinaryRoot)
+		r.shapes.function = r.FunctionShapeFor(fnProto)
+		r.shapes.materializedFunction = r.ShapeFor(fnProto)
+		r.shapes.str = sp.NewShape(nil, r, PrimitiveStringRoot)
+		r.initShortStrings()
+		return r
+	}
+	return initRealm(), initRealm()
+}
+
+// NewLazyNativeFuncForTest creates an unmaterialized native function object owned by r.
+func NewLazyNativeFuncForTest(r *RealmPart, name wtf8.String, length int32) *Object {
+	info := &nativeInfo{
+		realm:  r,
+		name:   name,
+		length: length,
+	}
+	return newFunctionObject(r.shapes.function, &Function{info: info})
+}
+
+// ShapeRealm returns the owning RealmPart of o's shape.
+func ShapeRealm(o *Object) *RealmPart {
+	return o.shape.realm
+}
+
+// PinSlotsForTest marks o's slots backing storage as pinned and returns the full backing slice.
+func PinSlotsForTest(o *Object) []Value {
+	o.pinned |= pinnedSlots
+	s := o.slotsSlice()
+	return s[:cap(s)]
+}

@@ -294,10 +294,13 @@ func (r *RealmPart) Materialize(o *Object) {
 	if o.fn.materialized {
 		return
 	}
+	if o.shape.realm != nil {
+		r = o.shape.realm
+	}
 	f := o.OwnFunction()
 	f.materialized = true
 	o.flags &^= objExotic
-	if r := o.shape.realm; o.shape == r.shapes.function {
+	if o.shape == r.shapes.function {
 		o.shape = r.shapes.materializedFunction
 	} else {
 		r.rebuildShape(o, o.shape.proto, OrdinaryRoot)

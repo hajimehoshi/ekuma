@@ -280,8 +280,8 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 // result on a, in that order, as CreateDataPropertyOrThrow does. a must be an array from
 // [RealmPart.NewArrayWithRoom] that has no named properties.
 func (r *RealmPart) DefineMatchResultProperties(a *Object, index, input, groups Value) {
-	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil {
-		panic("storage: DefineMatchResultProperties on an array that is not new")
+	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil || !a.slots.IsNumber() || a.slots.Number() < 3 {
+		panic("storage: DefineMatchResultProperties on an array that is not new or lacks slot room")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).plain
 	s := unsafe.Slice(a.slots, 3)
@@ -291,8 +291,8 @@ func (r *RealmPart) DefineMatchResultProperties(a *Object, index, input, groups 
 // DefineMatchResultPropertiesWithIndices is like [RealmPart.DefineMatchResultProperties] and creates
 // the data property indices after groups.
 func (r *RealmPart) DefineMatchResultPropertiesWithIndices(a *Object, index, input, groups, indices Value) {
-	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil {
-		panic("storage: DefineMatchResultPropertiesWithIndices on an array that is not new")
+	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil || !a.slots.IsNumber() || a.slots.Number() < 4 {
+		panic("storage: DefineMatchResultPropertiesWithIndices on an array that is not new or lacks slot room")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).withIndices
 	s := unsafe.Slice(a.slots, 4)
