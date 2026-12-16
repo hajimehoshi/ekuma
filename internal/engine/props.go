@@ -235,7 +235,7 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 			if validateExec {
 				cx.checkRememberedRead(v, key, h, prop)
 			}
-			if refill {
+			if refill && cx.CanCacheReadSlot(o, h, prop) {
 				return cx.space.RefillNamedSlot(o, h, prop, c, rotate)
 			}
 			val, getter, _ := cx.ReadNamedSlot(o, h, prop, nil)
@@ -275,7 +275,7 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 	case storage.LookupLength:
 		return r.Length(v), nil
 	case storage.LookupAbsent, storage.LookupNumericMiss:
-		if c != nil {
+		if c != nil && cx.CanCacheShape(start.Shape()) {
 			// Both misses are stable for this shape and prototype epoch.
 			c.RememberAbsent(cx.space, start.Shape())
 		}
@@ -293,6 +293,9 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 }
 
 func (cx *ExecutionContext) readNamedSlot(start, holder *storage.Object, p storage.Prop, c *storage.PropCache) (storage.Value, *storage.Object, bool) {
+	if c != nil && !cx.CanCacheReadSlot(start, holder, p) {
+		c = nil
+	}
 	val, getter, displaced := cx.space.ReadNamedSlot(start, holder, p, c)
 	if val.IsPendingGlobal() {
 		cx.contextOf(holder.CreationRealm()).initBuiltinFamily(val.PendingGlobalFamily())
@@ -771,7 +774,8 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		p := r.Prop()
 		if p.Flags()&storage.FlagAccessor != 0 {
 			setter := r.Holder().AccessorAt(p.Slot()).Setter()
-			if setter != nil && c != nil && r.Holder() != o && !o.Shape().Private() {
+			if setter != nil && c != nil && r.Holder() != o && !o.Shape().Private() &&
+				cx.CanCacheShape(o.Shape()) && cx.CanCacheObject(setter) {
 				c.Keep(o.Shape())
 				c.SetSetter(o.Shape(), setter, cx.ProtoEpoch())
 			}
@@ -782,7 +786,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		}
 		if r.Holder() == o {
 			o.StoreData(p, val)
-			if c != nil {
+			if c != nil && cx.CanCacheShape(o.Shape()) {
 				c.Keep(o.Shape())
 				c.SetOwn(o.Shape(), p.Slot())
 			}
@@ -794,7 +798,8 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	}
 	old := o.Shape()
 	cx.Add(o, key, val, storage.FlagsData)
-	if c != nil && !old.Private() && !o.Shape().Private() && !o.IsProto() {
+	if c != nil && !old.Private() && !o.Shape().Private() && !o.IsProto() &&
+		cx.CanCacheShape(old) && cx.CanCacheShape(o.Shape()) {
 		c.Keep(old)
 		c.SetAdd(old, o.Shape(), cx.ProtoEpoch())
 	}

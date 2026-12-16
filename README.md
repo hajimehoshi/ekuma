@@ -273,6 +273,8 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale
+- Property inline caches on live functions may retain a small bounded number of the most recently
+  observed object shapes and prototypes in the same realm
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
   larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
   larger `*big.Int`, and a `Func` that returns one throws a RangeError

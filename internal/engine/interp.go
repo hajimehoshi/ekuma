@@ -1416,7 +1416,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					shape = c.Next()
 				} else {
 					shape = ag.active.ShapeForRealm(proto.RawObject(), fnCode.Realm())
-					if c.Kind() == storage.CacheOwn {
+					if c.Kind() == storage.CacheOwn && fp.Realm().CanCacheObject(proto.RawObject()) && fp.Realm().CanCacheShape(shape) {
 						c.SetInstanceShape(proto.RawObject(), shape)
 					}
 				}

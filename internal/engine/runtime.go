@@ -983,7 +983,7 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 		if _, ok := o.Shape().Lookup(key); !ok {
 			old := o.Shape()
 			cx.Add(o, key, val, storage.FlagsData)
-			if !old.Private() && !o.Shape().Private() {
+			if !old.Private() && !o.Shape().Private() && cx.CanCacheShape(old) && cx.CanCacheShape(o.Shape()) {
 				c.SetAdd(old, o.Shape(), 0)
 			}
 			return

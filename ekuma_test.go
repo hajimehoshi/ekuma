@@ -5503,3 +5503,110 @@ func TestGoStringDetachedFromVM(t *testing.T) {
 		runtime.KeepAlive(heldVal)
 	})
 }
+
+func TestSparseArrayDroppedRealmCollected(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	var weakBuf weak.Pointer[byte]
+	func() {
+		r := vm.NewRealm()
+		buf := make([]byte, 1<<20)
+		weakBuf = weak.Make(&buf[0])
+		if err := r.Global().Set(ctx, "buf", r.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScriptInRealm(ctx, r, "sparse_realm.js", `
+			const a = [];
+			a[100000] = 1;
+			a[200000] = 2;
+			a.indexOf(2);
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if weakBuf.Value() == nil {
+			break
+		}
+	}
+	if weakBuf.Value() != nil {
+		t.Error("dropped Realm with sparse array is still retained by Space.sparseIndices")
+	}
+	runtime.KeepAlive(&vm)
+}
+
+func TestPropCacheDoesNotRetainForeignRealms(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		function read(o) { return o.x; }
+		function write(o, v) { o.x = v; }
+		function absent(o) { return o.missing; }
+	`); err != nil {
+		t.Fatal(err)
+	}
+	readFn, err := vm.Global().Get(ctx, "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFn, err := vm.Global().Get(ctx, "write")
+	if err != nil {
+		t.Fatal(err)
+	}
+	absentFn, err := vm.Global().Get(ctx, "absent")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const numRealms = 8
+	weaks := make([]weak.Pointer[byte], numRealms)
+	func() {
+		for i := range numRealms {
+			r := vm.NewRealm()
+			buf := make([]byte, 64<<10)
+			weaks[i] = weak.Make(&buf[0])
+			if err := r.Global().Set(ctx, "sentinel", r.NewArrayBuffer(buf)); err != nil {
+				t.Fatal(err)
+			}
+			obj, err := runScriptInRealm(ctx, r, "obj.js", `({ x: 42 })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readFn.Invoke(ctx, obj)
+			if err != nil || got.Int() != 42 {
+				t.Fatalf("read(realm %d) = (%v, %v), want (42, nil)", i, got, err)
+			}
+			if _, err := writeFn.Invoke(ctx, obj, 99); err != nil {
+				t.Fatalf("write(realm %d): %v", i, err)
+			}
+			if _, err := absentFn.Invoke(ctx, obj); err != nil {
+				t.Fatalf("absent(realm %d): %v", i, err)
+			}
+		}
+	}()
+
+	var alive int
+	for range 30 {
+		runtime.GC()
+		alive = 0
+		for _, w := range weaks {
+			if w.Value() != nil {
+				alive++
+			}
+		}
+		if alive == 0 {
+			break
+		}
+	}
+	if alive != 0 {
+		t.Errorf("PropCache retained %d of %d dropped foreign realms, want 0", alive, numRealms)
+	}
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(readFn)
+	runtime.KeepAlive(writeFn)
+	runtime.KeepAlive(absentFn)
+}

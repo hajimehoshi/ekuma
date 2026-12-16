@@ -747,7 +747,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 	l := r.Lookup(start, key)
 	switch l.kind {
 	case LookupAbsent, LookupNumericMiss:
-		if c != nil {
+		if c != nil && r.CanCacheShape(start.shape) {
 			// Both misses are stable for this shape and prototype epoch.
 			c.RememberAbsent(r.Space, start.shape)
 		}
@@ -756,7 +756,11 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 		return l.Length(v), true
 	case LookupSlot:
 		if l.prop.flags&FlagAccessor == 0 {
-			val, _, _ = r.ReadNamedSlot(start, l.holder, l.prop, c)
+			cache := c
+			if cache != nil && !r.CanCacheReadSlot(start, l.holder, l.prop) {
+				cache = nil
+			}
+			val, _, _ = r.ReadNamedSlot(start, l.holder, l.prop, cache)
 			if !val.IsPendingGlobal() {
 				return val, true
 			}
@@ -1063,9 +1067,11 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint32)
 			return nil
 		}
 	}
-	sc.cachedRoot = root
-	sc.cachedOut = s
-	sc.cachedEpoch = epoch
+	if r.CanCacheObject(proto) && r.CanCacheShape(s) {
+		sc.cachedRoot = root
+		sc.cachedOut = s
+		sc.cachedEpoch = epoch
+	}
 	return s
 }
 
@@ -1099,7 +1105,7 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
-	if m.shape == r.shapes.function {
+	if m.shape == r.shapes.function && r.CanCacheObject(proto) && r.CanCacheObject(applyFn) && r.CanCacheShape(finalShape) {
 		fc.applyRef = applyRef
 		fc.applyEpoch = epoch
 		slot := -1

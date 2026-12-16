@@ -139,6 +139,32 @@ func (e *CacheEntry) setInstanceShape(proto *Object, next *Shape) {
 	e.next = next
 }
 
+// CanCacheShape reports whether s may be stored in an inline cache belonging to r without
+// retaining a foreign realm.
+func (r *RealmPart) CanCacheShape(s *Shape) bool {
+	return s == nil || s.realm == nil || s.realm == r
+}
+
+// CanCacheObject reports whether o may be referenced from an inline cache belonging to r without
+// retaining a foreign realm.
+func (r *RealmPart) CanCacheObject(o *Object) bool {
+	return o == nil || r.CanCacheShape(o.shape)
+}
+
+// CanCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
+// belonging to r will not retain a foreign realm.
+func (r *RealmPart) CanCacheReadSlot(start, holder *Object, p Prop) bool {
+	if !r.CanCacheShape(start.shape) || !r.CanCacheObject(holder) {
+		return false
+	}
+	if p.flags&FlagAccessor != 0 && holder != start {
+		if g := holder.AccessorAt(p.slot).getter; g != nil && !r.CanCacheObject(g) {
+			return false
+		}
+	}
+	return true
+}
+
 // PropCache holds two inline entries for a property access site and records additional
 // receiver shapes (including a 4-slot polymorphic cache) in reads.
 type PropCache struct {
