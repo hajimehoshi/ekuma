@@ -28,6 +28,8 @@ type reviver struct {
 // Revive implements the steps of JSON.parse that call the function fn on the value v and
 // its parts. v and rec are the results of ParseValueWithRecord on srcVal.
 func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, fn *storage.Object) storage.Value {
+	savedDepth := cx.JSONDepth()
+	defer cx.SetJSONDepth(savedDepth)
 	root := cx.NewOrdinaryObject()
 	k := storage.NamedKey(cx.Intern(""))
 	cx.CreateDataPropertyOrThrow(root, k, v)
@@ -37,14 +39,14 @@ func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, f
 		fn:        fn,
 		keySource: cx.Intern("source"),
 	}
-	return r.internalize(root, k, rec, 0)
+	return r.internalize(root, k, rec)
 }
 
 // internalize implements InternalizeJSONProperty.
-func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *record, depth int) storage.Value {
+func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *record) storage.Value {
 	cx := r.cx
 	cx.PollStep()
-	if depth > maxDepth {
+	if !cx.EnterJSON(maxDepth + 1) {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	val := cx.Get(holder, name)
@@ -59,7 +61,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 	if val.IsObject() {
 		o := val.Object()
 		update := func(k storage.PropKey, sub *record) {
-			v := r.internalize(o, k, sub, depth+1)
+			v := r.internalize(o, k, sub)
 			if v.IsUndefined() {
 				cx.DeleteProp(o, k)
 			} else {
@@ -85,5 +87,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 			}
 		}
 	}
-	return cx.Call(r.fn, storage.ObjectValue(holder), cx.KeyValue(name), val, storage.ObjectValue(ctx))
+	res := cx.Call(r.fn, storage.ObjectValue(holder), cx.KeyValue(name), val, storage.ObjectValue(ctx))
+	cx.LeaveJSON()
+	return res
 }

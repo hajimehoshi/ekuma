@@ -5,6 +5,7 @@ package json_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"runtime"
@@ -1167,5 +1168,186 @@ func TestRawJSON(t *testing.T) {
 		if _, err := cx.HostCall(fn, storage.Undefined, nil); err == nil {
 			t.Errorf("RawJSON(%q): expected SyntaxError, got nil", input)
 		}
+	}
+}
+
+func TestParseEmptyContainerMaxDepth(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	isRangeError := func(err error) bool {
+		e, ok := errors.AsType[*storage.Error](err)
+		return ok && e.Value.IsObject() && e.Value.Object().Shape().Proto() == cx.Intrinsic(storage.IntrinsicRangeErrorPrototype)
+	}
+
+	makeNested := func(depth int, array bool, inner string) wtf8.String {
+		if array {
+			return wtf8.String(strings.Repeat("[", depth) + inner + strings.Repeat("]", depth))
+		}
+		return wtf8.String(strings.Repeat(`{"a":`, depth-1) + "{" + inner + "}" + strings.Repeat("}", depth-1))
+	}
+
+	cases := []struct {
+		name  string
+		array bool
+		inner string
+	}{
+		{
+			name:  "empty array",
+			array: true,
+			inner: "",
+		},
+		{
+			name:  "non-empty array",
+			array: true,
+			inner: "0",
+		},
+		{
+			name:  "empty object",
+			array: false,
+			inner: "",
+		},
+		{
+			name:  "non-empty object",
+			array: false,
+			inner: `"a":1`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p json.Parser
+			atLimit := makeNested(json.MaxDepth, tc.array, tc.inner)
+			fnOK := cx.NewFunction("parseOK", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				return p.Parse(cx, atLimit)
+			})
+			if _, err := cx.HostCall(fnOK, storage.Undefined, nil); err != nil {
+				t.Errorf("Parse at MaxDepth (%d): unexpected error %v", json.MaxDepth, err)
+			}
+
+			overLimit := makeNested(json.MaxDepth+1, tc.array, tc.inner)
+			fnFail := cx.NewFunction("parseFail", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				return p.Parse(cx, overLimit)
+			})
+			if _, err := cx.HostCall(fnFail, storage.Undefined, nil); !isRangeError(err) {
+				t.Errorf("Parse at MaxDepth+1 (%d): got %v, want RangeError", json.MaxDepth+1, err)
+			}
+		})
+	}
+}
+
+func TestReentrantJSONDepthLimit(t *testing.T) {
+	half := json.MaxDepth/2 + 10
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "stringify toJSON reentrancy",
+			src: fmt.Sprintf(`
+				function makeChain(n, leaf) {
+					let o = leaf;
+					for (let i = 0; i < n; i++) o = { a: o };
+					return o;
+				}
+				const inner = makeChain(%d, {});
+				const outer = makeChain(%d, { toJSON() { return JSON.stringify(inner); } });
+				let threw = false;
+				try {
+					JSON.stringify(outer);
+				} catch (e) {
+					threw = e instanceof RangeError;
+				}
+				threw;
+			`, half, half),
+		},
+		{
+			name: "stringify getter reentrancy",
+			src: fmt.Sprintf(`
+				function makeChain(n, leaf) {
+					let o = leaf;
+					for (let i = 0; i < n; i++) o = { a: o };
+					return o;
+				}
+				const inner = makeChain(%d, {});
+				const leaf = {};
+				Object.defineProperty(leaf, "x", {
+					enumerable: true,
+					get() { return JSON.stringify(inner); },
+				});
+				const outer = makeChain(%d, leaf);
+				let threw = false;
+				try {
+					JSON.stringify(outer);
+				} catch (e) {
+					threw = e instanceof RangeError;
+				}
+				threw;
+			`, half, half),
+		},
+		{
+			name: "parse reviver reentrancy",
+			src: fmt.Sprintf(`
+				const text = "[".repeat(%d) + "1" + "]".repeat(%d);
+				let entered = false;
+				let threw = false;
+				try {
+					JSON.parse(text, function(k, v) {
+						if (v === 1 && !entered) {
+							entered = true;
+							JSON.parse(text, function(k2, v2) { return v2; });
+						}
+						return v;
+					});
+				} catch (e) {
+					threw = e instanceof RangeError;
+				}
+				threw;
+			`, half, half),
+		},
+		{
+			name: "mutual stringify and parse reviver reentrancy",
+			src: fmt.Sprintf(`
+				function makeChain(n, leaf) {
+					let o = leaf;
+					for (let i = 0; i < n; i++) o = { a: o };
+					return o;
+				}
+				const text = "[".repeat(%d) + "1" + "]".repeat(%d);
+				const outer = makeChain(%d, {
+					toJSON() {
+						return JSON.parse(text, function(k, v) { return v; });
+					}
+				});
+				let threw = false;
+				try {
+					JSON.stringify(outer);
+				} catch (e) {
+					threw = e instanceof RangeError;
+				}
+				threw;
+			`, half, half, half),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(tc.src))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			if !v.IsBool() || !storage.ToBoolean(v) {
+				t.Errorf("%s: got %v, want true (RangeError caught)", tc.name, v)
+			}
+			if got := cx.JSONDepth(); got != 0 {
+				t.Errorf("%s: JSONDepth after unwind = %d, want 0", tc.name, got)
+			}
+		})
 	}
 }

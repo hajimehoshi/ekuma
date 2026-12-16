@@ -88,6 +88,11 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 }
 
 func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value, limit int) storage.Value {
+	savedDepth := cx.JSONDepth()
+	defer cx.SetJSONDepth(savedDepth)
+	if !cx.EnterJSON(maxDepth + 1) {
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	}
 	w := &writer{
 		limit:     limit,
 		cx:        cx,
@@ -419,7 +424,7 @@ func (w *writer) enter(o *storage.Object) {
 			}
 		}
 	}
-	if len(w.stack) >= maxDepth {
+	if !cx.EnterJSON(maxDepth + 1) {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	w.stack = append(w.stack, o)
@@ -444,6 +449,7 @@ func (w *writer) leave() {
 	}
 	w.stack[last] = nil
 	w.stack = w.stack[:last]
+	w.cx.LeaveJSON()
 }
 
 // newline starts a new line indented for the nesting depth n, when there is a gap.

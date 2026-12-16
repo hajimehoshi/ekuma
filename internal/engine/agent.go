@@ -400,6 +400,9 @@ type agent struct {
 	// jsonParser caches the reusable JSON parser state for ParseJSONModule.
 	jsonParser any
 
+	// jsonDepth is the active JSON recursion depth shared across nested Stringify and Revive calls.
+	jsonDepth int
+
 	// joins are the objects that Array.prototype.join is joining, and localeJoins those that
 	// Array.prototype.toLocaleString or TypedArray.prototype.toLocaleString is.
 	joins, localeJoins joinGuard

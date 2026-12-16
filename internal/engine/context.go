@@ -71,3 +71,27 @@ func (r RealmRef) Enter(f func(cx *ExecutionContext)) {
 		f(r.cx)
 	})
 }
+
+// JSONDepth returns the agent's active JSON recursion depth.
+func (cx *ExecutionContext) JSONDepth() int {
+	return cx.jsonDepth
+}
+
+// SetJSONDepth sets the agent's active JSON recursion depth.
+func (cx *ExecutionContext) SetJSONDepth(depth int) {
+	cx.jsonDepth = depth
+}
+
+// EnterJSON increments the agent's JSON recursion depth when below limit and reports whether it succeeded.
+func (cx *ExecutionContext) EnterJSON(limit int) bool {
+	if cx.jsonDepth >= limit {
+		return false
+	}
+	cx.jsonDepth++
+	return true
+}
+
+// LeaveJSON decrements the agent's JSON recursion depth.
+func (cx *ExecutionContext) LeaveJSON() {
+	cx.jsonDepth--
+}

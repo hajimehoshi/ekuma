@@ -216,6 +216,9 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 		start := p.pos
 		switch c := src[p.pos]; c {
 		case '{', '[':
+			if len(p.frames) >= maxDepth {
+				cx.ThrowRangeError("maximum call stack size exceeded")
+			}
 			p.pos++
 			p.skipSpace()
 			array := c == '['
@@ -230,9 +233,6 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 					rec = &record{value: v}
 				}
 				break
-			}
-			if len(p.frames) >= maxDepth {
-				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
 			p.frames = append(p.frames, frame{
 				array:   array,
