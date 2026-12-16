@@ -1637,7 +1637,7 @@ func initArrayAdditions(cx *engine.ExecutionContext, proto *storage.Object) {
 		"at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex",
 		"flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values",
 	} {
-		cx.Define(unscopables, cx.Intern(name), storage.True, storage.FlagsData)
+		cx.Define(unscopables, cx.InternUnpolled(name), storage.True, storage.FlagsData)
 	}
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolUnscopables), storage.ObjectValue(unscopables), storage.FlagConfigurable)
 }

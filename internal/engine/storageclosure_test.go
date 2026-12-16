@@ -33,6 +33,7 @@ var callableExceptions = map[string]string{
 	"storage.searchLength.poller":               "the search passes its synchronous interruption check",
 	"storage.formatStack.poller":                "the realm passes Poll, or nil for context-free errors",
 	"storage.NewFuncProto.poller":               "the linker passes its synchronous interruption check, or nil for context-free binding",
+	"(*storage.RealmPart).InternString.poller":  "the linker passes its synchronous interruption check, or nil for context-free binding",
 	"(*storage.StackCall).write.poller":         "formatStack passes its interruption check",
 	"storage.writeLocation.poller":              "StackCall.write passes its interruption check",
 	"(*storage.Object).findUnits.poller":        "called during the call",

@@ -31,10 +31,6 @@ func (c *regExpCache) get(k bytecode.RegExp) *regexp.Regexp {
 }
 
 func (c *regExpCache) add(k bytecode.RegExp, re *regexp.Regexp) {
-	k = bytecode.RegExp{
-		Pattern: wtf8.Clone(k.Pattern),
-		Flags:   wtf8.Clone(k.Flags),
-	}
 	c.cache.add(k, re, len(k.Pattern)+len(k.Flags), regExpCacheLimit, maxRegExpCacheBytes)
 }
 
@@ -75,8 +71,8 @@ func (cx *ExecutionContext) RegExpInitialize(o *storage.Object, pattern, flags s
 }
 
 func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm *storage.RealmPart) *storage.RegExpState {
-	r.Pattern = wtf8.Clone(r.Pattern)
-	r.Flags = wtf8.Clone(r.Flags)
+	r.Pattern = wtf8.Clone(cx, r.Pattern)
+	r.Flags = wtf8.Clone(cx, r.Flags)
 	re := cx.compileRegExp(r)
 	st := storage.NewRegExpState(re, r.Pattern, r.Flags, legacy, realm)
 	if literal, ok := re.WholeLiteral(); ok {

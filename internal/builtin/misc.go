@@ -90,8 +90,8 @@ func initNumber(cx *engine.ExecutionContext) {
 	method(cx, ctor, "isSafeInteger", 1, nativeNumberIsSafeInteger)
 	method(cx, ctor, "isFinite", 1, nativeNumberIsFinite)
 	method(cx, ctor, "isNaN", 1, nativeNumberIsNaN)
-	cx.Define(ctor, cx.Intern("parseFloat"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseFloat)), storage.FlagsHidden)
-	cx.Define(ctor, cx.Intern("parseInt"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseInt)), storage.FlagsHidden)
+	cx.Define(ctor, cx.InternUnpolled("parseFloat"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseFloat)), storage.FlagsHidden)
+	cx.Define(ctor, cx.InternUnpolled("parseInt"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseInt)), storage.FlagsHidden)
 
 	method(cx, proto, "valueOf", 0, nativeNumberValueOf)
 	method(cx, proto, "toString", 1, nativeNumberToString)
@@ -278,7 +278,7 @@ func initSymbol(cx *engine.ExecutionContext) {
 	method(cx, ctor, "keyFor", 1, nativeSymbolKeyFor)
 	method(cx, proto, "toString", 0, nativeSymbolToString)
 	method(cx, proto, "valueOf", 0, nativeSymbolValueOf)
-	getter(cx, proto, cx.Intern("description"), "description", nativeSymbolDescription)
+	getter(cx, proto, cx.InternUnpolled("description"), "description", nativeSymbolDescription)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Symbol"), storage.FlagConfigurable)
 	fn := cx.NewNative("[Symbol.toPrimitive]", 1, nativeSymbolToPrimitive)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToPrimitive), storage.ObjectValue(fn), storage.FlagConfigurable)
@@ -637,7 +637,7 @@ func initIterators(cx *engine.ExecutionContext) {
 	symMethod(cx, iterProto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeReturnThis)
 
 	arrayIterNext := cx.NewArrayIteratorNext()
-	cx.Define(arrayIterProto, cx.Intern("next"), storage.ObjectValue(arrayIterNext), storage.FlagsHidden)
+	cx.Define(arrayIterProto, cx.InternUnpolled("next"), storage.ObjectValue(arrayIterNext), storage.FlagsHidden)
 	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
 	cx.Define(arrayIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Array Iterator"), storage.FlagConfigurable)
 

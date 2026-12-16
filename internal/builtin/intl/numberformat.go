@@ -581,7 +581,7 @@ func localeNumberFormat(cx *engine.ExecutionContext, args []storage.Value) *numb
 			*e = numberLocaleCacheEntry{
 				defaultLocale: defLoc,
 				hasLocale:     hasLoc,
-				locale:        cloneCacheLocale(loc),
+				locale:        cloneCacheLocale(cx, loc),
 				nf:            nf,
 			}
 		}

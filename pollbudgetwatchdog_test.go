@@ -513,6 +513,46 @@ func TestFirstPollBudget(t *testing.T) {
 			setup: fmt.Sprintf(`const buf = new ArrayBuffer(%d)`, pickSize(32<<20, 2<<20)),
 			code:  `buf.slice()`,
 		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `Symbol(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `Symbol.for(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `new RegExp(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `eval(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `(0, eval)(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `Function(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `new ShadowRealm().evaluate(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `new Error(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`class BigError extends Error {} BigError.prototype.name = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `new BigError("boom")`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
+			code:  `({})[big] = 1`,
+		},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			var vm ekuma.VM

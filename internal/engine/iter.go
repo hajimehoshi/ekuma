@@ -921,7 +921,7 @@ func (cx *ExecutionContext) HostStringValue(s string) storage.Value {
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
 // It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostPropKeyValue(s string) storage.PropKey {
-	return cx.KeyOfString(HostStringText(s))
+	return cx.KeyOfStringUnpolled(HostStringText(s))
 }
 
 // HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.

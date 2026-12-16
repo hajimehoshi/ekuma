@@ -11,7 +11,7 @@ import (
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 	// Detach desc so the symbol and Space.symbolRegistry never retain a foreign realm's
 	// inline text object or a larger parent string backing buffer.
-	desc = wtf8.ClonePoll(&sp.Poller, desc)
+	desc = wtf8.Clone(&sp.Poller, desc)
 	if hasDesc {
 		return (&textTailObject{
 			kind:  KindSymbol,

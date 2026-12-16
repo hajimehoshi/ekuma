@@ -40,14 +40,14 @@ var polledContract = engine.ShortcutContract{
 // method defines the non-enumerable function name on o.
 func method(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, length int, f storage.Native) *storage.Object {
 	fn := cx.NewNative(name, length, f)
-	cx.Define(o, cx.Intern(name), storage.ObjectValue(fn), storage.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(name), storage.ObjectValue(fn), storage.FlagsHidden)
 	return fn
 }
 
 // methodWithState is [method] for a function whose internal slots are state.
 func methodWithState(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, length int, f storage.Native, state any) *storage.Object {
 	fn := cx.NewNativeWithState(name, length, f, state)
-	cx.Define(o, cx.Intern(name), storage.ObjectValue(fn), storage.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(name), storage.ObjectValue(fn), storage.FlagsHidden)
 	return fn
 }
 
@@ -68,14 +68,14 @@ func getter(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object,
 
 // constant defines the property name of o that cannot be changed.
 func constant(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, v storage.Value) {
-	cx.Define(o, cx.Intern(name), v, 0)
+	cx.Define(o, cx.InternUnpolled(name), v, 0)
 }
 
 // constructor creates the constructor function name with the intrinsic prototype protoID,
 // and defines it as a global.
 func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
 	c := newConstructor(cx, name, length, protoID, f)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern(name), storage.ObjectValue(c), storage.FlagsHidden)
+	cx.Define(cx.GlobalObject().Object(), cx.InternUnpolled(name), storage.ObjectValue(c), storage.FlagsHidden)
 	return c
 }
 
@@ -479,7 +479,7 @@ func initObject(cx *engine.ExecutionContext) {
 	method(cx, proto, "toString", 0, nativeObjectToStringMethod)
 	method(cx, proto, "toLocaleString", 0, nativeObjectToLocaleString)
 	method(cx, proto, "valueOf", 0, nativeObjectValueOf)
-	protoKey := cx.Intern("__proto__")
+	protoKey := cx.InternUnpolled("__proto__")
 	cx.DefineAccessor(proto, protoKey,
 		cx.NewNative("get __proto__", 0, nativeObjectProtoGetter),
 		cx.NewNative("set __proto__", 1, nativeObjectProtoSetter),
@@ -937,8 +937,8 @@ func initFunction(cx *engine.ExecutionContext) {
 
 	// AddRestrictedFunctionProperties
 	throwTypeError := cx.Intrinsic(storage.IntrinsicThrowTypeError)
-	cx.DefineAccessor(proto, cx.Intern("caller"), throwTypeError, throwTypeError, storage.FlagConfigurable)
-	cx.DefineAccessor(proto, cx.Intern("arguments"), throwTypeError, throwTypeError, storage.FlagConfigurable)
+	cx.DefineAccessor(proto, cx.InternUnpolled("caller"), throwTypeError, throwTypeError, storage.FlagConfigurable)
+	cx.DefineAccessor(proto, cx.InternUnpolled("arguments"), throwTypeError, throwTypeError, storage.FlagConfigurable)
 
 	// The getters of the own caller and arguments properties of non-strict functions.
 	cx.SetIntrinsic(storage.IntrinsicFunctionCallerGetter, cx.NewNative("get caller", 0, nativeFunctionCallerGetter))

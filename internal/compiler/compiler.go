@@ -808,7 +808,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	budget := len(c.prog.Source) - c.detachedBytes
 	if parentLen >= detachMinParent && spanLen <= parentLen/2 && spanLen <= budget {
 		if b.Lines == nil {
-			b.Source = wtf8.Clone(parentTable.Slice(start, end))
+			b.Source = wtf8.Clone(c.poll, parentTable.Slice(start, end))
 			c.detachedBytes += len(b.Source)
 			return true
 		}
@@ -829,31 +829,31 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
 // pin the parent program's backing source buffer.
 func (c *compiler) detachFuncStrings(b *bytecode.Func) {
-	b.Name = wtf8.Clone(b.Name)
+	b.Name = wtf8.Clone(c.poll, b.Name)
 	var pacer poll.Pacer
 	for i := range b.Consts {
 		pacer.Step(c.poll)
 		if b.Consts[i].Kind == bytecode.ConstString {
-			b.Consts[i].Str = wtf8.Clone(b.Consts[i].Str)
+			b.Consts[i].Str = wtf8.Clone(c.poll, b.Consts[i].Str)
 		}
 	}
 	for i := range b.Keys {
 		pacer.Step(c.poll)
-		b.Keys[i] = wtf8.Clone(b.Keys[i])
+		b.Keys[i] = wtf8.Clone(c.poll, b.Keys[i])
 	}
 	for i := range b.RegExps {
 		pacer.Step(c.poll)
-		b.RegExps[i].Pattern = wtf8.Clone(b.RegExps[i].Pattern)
-		b.RegExps[i].Flags = wtf8.Clone(b.RegExps[i].Flags)
+		b.RegExps[i].Pattern = wtf8.Clone(c.poll, b.RegExps[i].Pattern)
+		b.RegExps[i].Flags = wtf8.Clone(c.poll, b.RegExps[i].Flags)
 	}
 	for i := range b.Templates {
 		for j := range b.Templates[i].Cooked {
 			pacer.Step(c.poll)
-			b.Templates[i].Cooked[j] = wtf8.Clone(b.Templates[i].Cooked[j])
+			b.Templates[i].Cooked[j] = wtf8.Clone(c.poll, b.Templates[i].Cooked[j])
 		}
 		for j := range b.Templates[i].Raw {
 			pacer.Step(c.poll)
-			b.Templates[i].Raw[j] = wtf8.Clone(b.Templates[i].Raw[j])
+			b.Templates[i].Raw[j] = wtf8.Clone(c.poll, b.Templates[i].Raw[j])
 		}
 	}
 	for i := range b.EvalScopes {

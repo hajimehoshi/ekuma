@@ -229,7 +229,7 @@ func (r *RealmPart) FlushPendingGlobals() {
 		if r.pendingGlobals[id>>6]&(1<<(uint(id)&63)) == 0 {
 			continue
 		}
-		r.MaterializePendingGlobalSlot(uint8(id), r.Intern(spec.name))
+		r.MaterializePendingGlobalSlot(uint8(id), r.InternUnpolled(spec.name))
 	}
 }
 
@@ -245,7 +245,7 @@ func (r *RealmPart) AppendCanonicalGlobalKeys(keys []PropKey) []PropKey {
 		if r.canonicalGlobals[id>>6]&(1<<(uint(id)&63)) == 0 {
 			continue
 		}
-		keys = append(keys, NamedKey(r.Intern(spec.name)))
+		keys = append(keys, NamedKey(r.InternUnpolled(spec.name)))
 	}
 	return keys
 }

@@ -678,7 +678,7 @@ func temporalConstructor(cx *engine.ExecutionContext, ns *storage.Object, name w
 	c := cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(c, protoID)
 	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
-	cx.Define(ns, cx.Intern(name), storage.ObjectValue(c), storage.FlagsHidden)
+	cx.Define(ns, cx.InternUnpolled(name), storage.ObjectValue(c), storage.FlagsHidden)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Temporal."+name), storage.FlagConfigurable)
 	return c, proto
 }

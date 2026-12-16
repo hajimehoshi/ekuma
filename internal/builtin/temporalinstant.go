@@ -74,8 +74,8 @@ func initTemporalInstant(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, ctor, "fromEpochNanoseconds", 1, nativeInstantFromEpochNanoseconds)
 	method(cx, ctor, "compare", 2, nativeInstantCompare)
 
-	getter(cx, proto, cx.Intern("epochMilliseconds"), "epochMilliseconds", nativeInstantEpochMilliseconds)
-	getter(cx, proto, cx.Intern("epochNanoseconds"), "epochNanoseconds", nativeInstantEpochNanoseconds)
+	getter(cx, proto, cx.InternUnpolled("epochMilliseconds"), "epochMilliseconds", nativeInstantEpochMilliseconds)
+	getter(cx, proto, cx.InternUnpolled("epochNanoseconds"), "epochNanoseconds", nativeInstantEpochNanoseconds)
 	method(cx, proto, "add", 1, nativeInstantAdd)
 	method(cx, proto, "subtract", 1, nativeInstantSubtract)
 	method(cx, proto, "until", 1, nativeInstantUntil)

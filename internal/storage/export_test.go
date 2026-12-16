@@ -230,7 +230,7 @@ func NewLargeInternedObjectForTest(r *RealmPart, s wtf8.String, kept bool) *Obje
 		kind:       KindString,
 		flags:      flags,
 		shape:      r.strings.shape,
-		text:       wtf8.Clone(s),
+		text:       wtf8.Clone(&r.Poller, s),
 		objectTail: &zeroTail,
 	})
 }

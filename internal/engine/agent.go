@@ -649,17 +649,11 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 	if ag.entered > 0 {
 		poller = ag
 	}
-	if poller != nil && len(msg) >= 1<<16 {
-		poller.Poll()
-	}
 	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
-		name = wtf8.Clone(v.String())
+		name = wtf8.Clone(poller, v.String())
 	}
-	d := storage.NewErrorData(name, wtf8.Clone(msg))
-	if poller != nil && len(msg) >= 1<<16 {
-		poller.Poll()
-	}
+	d := storage.NewErrorData(name, wtf8.Clone(poller, msg))
 	var calls []storage.StackCall
 	if n := min(frames+natives, maxStackFrames); n > 0 {
 		calls = make([]storage.StackCall, 0, n)
@@ -675,7 +669,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 			}
 			calls = append(calls, storage.StackCall{
 				Name:  c.f.Fn().NativeName(),
-				Recv:  wtf8.Clone(ag.receiverName(globalThis, c.newTarget != nil, c.receiver)),
+				Recv:  wtf8.Clone(poller, ag.receiverName(globalThis, c.newTarget != nil, c.receiver)),
 				IsNew: c.newTarget != nil,
 			})
 		}
@@ -685,7 +679,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 		fr := &ag.frames[i]
 		c := storage.StackCall{
 			File:     fr.fp.File,
-			Name:     wtf8.Clone(fr.fp.Name()),
+			Name:     wtf8.Clone(poller, fr.fp.Name()),
 			IsScript: true,
 			IsNew:    fr.newTarget != nil,
 		}
@@ -695,7 +689,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 		if fr.fp.IsEval {
 			c.Name = "eval"
 		} else {
-			c.Recv = wtf8.Clone(ag.receiverName(globalThis, c.IsNew, fr.this))
+			c.Recv = wtf8.Clone(poller, ag.receiverName(globalThis, c.IsNew, fr.this))
 		}
 		calls = append(calls, c)
 	}

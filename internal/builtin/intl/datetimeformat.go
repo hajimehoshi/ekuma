@@ -853,7 +853,7 @@ func dateToLocaleStringNative(name string, cacheSlot int, required, defaults str
 					tzGen:         tzGen,
 					tz:            tz,
 					hasLocale:     hasLoc,
-					locale:        cloneCacheLocale(loc),
+					locale:        cloneCacheLocale(cx, loc),
 					dtf:           dtf,
 				}
 			}

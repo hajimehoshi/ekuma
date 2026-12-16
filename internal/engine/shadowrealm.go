@@ -47,7 +47,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 	if p == nil {
 		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
 		// larger backing string.
-		src = wtf8.Clone(src)
+		src = wtf8.Clone(cx, src)
 		if cacheable {
 			k.src = src
 		}

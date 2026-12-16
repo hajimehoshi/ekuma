@@ -170,7 +170,7 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "toDateString", 0, nativeDateToDateString)
 	method(cx, proto, "toTimeString", 0, nativeDateToTimeString)
 	toUTCString := method(cx, proto, "toUTCString", 0, nativeDateToUTCString)
-	cx.Define(proto, cx.Intern("toGMTString"), storage.ObjectValue(toUTCString), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("toGMTString"), storage.ObjectValue(toUTCString), storage.FlagsHidden)
 	toLocaleString := nativeDateToLocaleString
 	if intlHooks.DateToLocaleString != (storage.Native{}) {
 		toLocaleString = intlHooks.DateToLocaleString

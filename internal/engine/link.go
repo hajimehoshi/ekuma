@@ -53,7 +53,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		case bytecode.ConstNumber:
 			consts[i] = storage.Number(c.Num)
 		case bytecode.ConstString:
-			o := cx.Intern(c.Str)
+			o := cx.InternString(poller, c.Str)
 			o.CacheASCII(poller)
 			consts[i] = storage.ObjectValue(o)
 		case bytecode.ConstBigInt:
@@ -65,7 +65,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		if poller != nil && i&1023 == 1023 {
 			poller.Poll()
 		}
-		keys[i] = cx.Intern(k)
+		keys[i] = cx.InternString(poller, k)
 	}
 	protos := p.Protos()
 	for i, q := range f.Protos {
@@ -87,12 +87,12 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		for j, s := range t.Cooked {
 			pacer.Step(poller)
 			if t.HasCooked[j] {
-				cooked[j] = cx.NewString(wtf8.Clone(s))
+				cooked[j] = cx.NewString(wtf8.Clone(poller, s))
 			}
 		}
 		for j, s := range t.Raw {
 			pacer.Step(poller)
-			raw[j] = cx.NewString(wtf8.Clone(s))
+			raw[j] = cx.NewString(wtf8.Clone(poller, s))
 		}
 		templates[i] = storage.NewTemplateSite(cooked, raw)
 	}

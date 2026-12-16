@@ -8,6 +8,7 @@ import (
 	"maps"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -446,9 +447,8 @@ func (t *stringTable) keep(o *Object) {
 	t.interned.keep(s, o)
 }
 
-// add creates the property key of the string s, which must not be interned.
+// add creates the property key of the detached string s, which must not be interned.
 func (t *stringTable) add(s wtf8.String) *Object {
-	s = wtf8.Clone(s)
 	flags := objInterned
 	if len(s) < minDetachParentBytes {
 		flags |= objOwnedText
@@ -522,7 +522,29 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 		}
 		return o
 	}
-	return r.strings.add(s)
+	return r.strings.add(wtf8.Clone(&r.Poller, s))
+}
+
+// InternString returns the string s as a property key, polling poller on large uninterned strings.
+func (r *RealmPart) InternString(poller poll.Poller, s wtf8.String) *Object {
+	if o := r.lookupInterned(s); o != nil {
+		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+			r.strings.keep(o)
+		}
+		return o
+	}
+	return r.strings.add(wtf8.Clone(poller, s))
+}
+
+// InternUnpolled returns the string s as a property key without polling for interruptions.
+func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
+	if o := r.lookupInterned(s); o != nil {
+		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+			r.strings.keep(o)
+		}
+		return o
+	}
+	return r.strings.add(wtf8.CloneUnpolled(s))
 }
 
 // isKept reports whether the interned string o is kept alive with its agent.

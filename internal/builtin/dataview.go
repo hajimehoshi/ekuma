@@ -56,9 +56,9 @@ func initDataView(cx *engine.ExecutionContext) {
 	ctor := newConstructor(cx, "DataView", 1, storage.IntrinsicDataViewPrototype, nativeDataViewConstructor)
 	cx.FillBinaryGlobal("DataView", ctor)
 
-	getter(cx, proto, cx.Intern("buffer"), "buffer", nativeDataViewBuffer)
-	getter(cx, proto, cx.Intern("byteLength"), "byteLength", nativeDataViewByteLength)
-	getter(cx, proto, cx.Intern("byteOffset"), "byteOffset", nativeDataViewByteOffset)
+	getter(cx, proto, cx.InternUnpolled("buffer"), "buffer", nativeDataViewBuffer)
+	getter(cx, proto, cx.InternUnpolled("byteLength"), "byteLength", nativeDataViewByteLength)
+	getter(cx, proto, cx.InternUnpolled("byteOffset"), "byteOffset", nativeDataViewByteOffset)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("DataView"), storage.FlagConfigurable)
 
 	method(cx, proto, "getInt8", 1, nativeDataViewGetInt8)

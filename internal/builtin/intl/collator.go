@@ -303,7 +303,7 @@ func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, 
 	if len(loc) <= maxCachedLocaleLen {
 		st.lastCollator = cd
 		st.lastDefaultLocale = defLoc
-		st.lastLocale = cloneCacheLocale(loc)
+		st.lastLocale = cloneCacheLocale(cx, loc)
 	}
 	return cd
 }
@@ -323,9 +323,9 @@ var nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
 // InitStringLocale installs the ECMA-402 String.prototype locale methods on proto.
 func InitStringLocale(cx *engine.ExecutionContext, proto, baseUpper, baseLower *storage.Object) {
 	f := cx.NewNativeWithState("localeCompare", 1, nativeStringLocaleCompare, &localeCompareState{})
-	cx.Define(proto, cx.Intern("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
 	define := func(name string, fn storage.Native, base *storage.Object) {
-		key := cx.Intern(wtf8.String(name))
+		key := cx.InternUnpolled(wtf8.String(name))
 		// The state holds the base method and a one-entry case-language cache.
 		st := &localeCaseState{
 			base: base,
@@ -404,7 +404,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				if len(loc) <= maxCachedLocaleLen {
 					st.defaultLocale = defLoc
 					st.hasLocale = hasLoc
-					st.locale = cloneCacheLocale(loc)
+					st.locale = cloneCacheLocale(cx, loc)
 					st.lang = lang
 					st.valid = true
 				}

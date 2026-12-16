@@ -52,6 +52,17 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	}
 }
 
+// KeyOfStringUnpolled returns the property key for the string s without polling for interruptions.
+// It does not keep s.
+func (r *RealmPart) KeyOfStringUnpolled(s wtf8.String) PropKey {
+	if i, ok := StringIndex(s); ok {
+		return PropKey{idx: i}
+	}
+	return PropKey{
+		key: r.InternUnpolled(s),
+	}
+}
+
 // IndexName returns the key under which the array index i is stored in a shape.
 func (r *RealmPart) IndexName(i uint32) *Object {
 	if i < 10 {
@@ -62,7 +73,7 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
-	return r.strings.add(s)
+	return r.strings.add(wtf8.CloneUnpolled(s))
 }
 
 // IndexKey returns the interned key for the index i, or nil when the key is not interned,

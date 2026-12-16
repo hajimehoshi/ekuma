@@ -334,7 +334,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		}
 		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
 		// larger backing string.
-		src = wtf8.Clone(src)
+		src = wtf8.Clone(cx, src)
 		if cacheable {
 			k.src = src
 		}
@@ -366,7 +366,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 	}
 	// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
 	// larger backing string.
-	src = wtf8.Clone(src)
+	src = wtf8.Clone(cx, src)
 	if cacheable {
 		k.src = src
 	}
@@ -534,8 +534,8 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			cx.Poll()
 		}
 	} else {
-		params = wtf8.Clone(params)
-		body = wtf8.Clone(body)
+		params = wtf8.Clone(cx, params)
+		body = wtf8.Clone(cx, body)
 		if cacheable {
 			k.params = params
 			k.body = body

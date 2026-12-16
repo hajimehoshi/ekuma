@@ -524,7 +524,7 @@ func initRegExp(cx *engine.ExecutionContext) {
 
 	cx.Quiet().UpdateLegacyRegExpStaticProperties(cx.NewString(""), nil)
 	for _, p := range legacyStatics {
-		cx.Define(ctor, cx.Intern(p.name), p.accessor, storage.FlagConfigurable|storage.FlagAccessor)
+		cx.Define(ctor, cx.InternUnpolled(p.name), p.accessor, storage.FlagConfigurable|storage.FlagAccessor)
 	}
 
 	// The fast paths read these properties of an unmodified RegExp object without a lookup:

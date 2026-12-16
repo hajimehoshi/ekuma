@@ -889,9 +889,9 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 	method(cx, ctor, "from", 1, nativeTypedArrayFrom)
 	method(cx, ctor, "of", 0, nativeTypedArrayOf)
 
-	getter(cx, proto, cx.Intern("buffer"), "buffer", nativeTypedArrayBuffer)
-	getter(cx, proto, cx.Intern("byteLength"), "byteLength", nativeTypedArrayByteLength)
-	getter(cx, proto, cx.Intern("byteOffset"), "byteOffset", nativeTypedArrayByteOffset)
+	getter(cx, proto, cx.InternUnpolled("buffer"), "buffer", nativeTypedArrayBuffer)
+	getter(cx, proto, cx.InternUnpolled("byteLength"), "byteLength", nativeTypedArrayByteLength)
+	getter(cx, proto, cx.InternUnpolled("byteOffset"), "byteOffset", nativeTypedArrayByteOffset)
 	lengthGetter := cx.NewNative("get length", 0, nativeTypedArrayLengthGetter)
 	cx.SetIntrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter, lengthGetter)
 	cx.DefineAccessor(proto, cx.Key(storage.KeyLength), lengthGetter, nil, storage.FlagConfigurable)

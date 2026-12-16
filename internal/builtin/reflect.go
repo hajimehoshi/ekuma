@@ -62,7 +62,7 @@ func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {
 	cx.Define(r, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Reflect"), storage.FlagConfigurable)
 
 	// Reflect.apply and Reflect.construct show no frame, as Function.prototype.call and apply.
-	cx.Define(r, cx.Intern("apply"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicReflectApply)), storage.FlagsHidden)
+	cx.Define(r, cx.InternUnpolled("apply"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicReflectApply)), storage.FlagsHidden)
 	construct := method(cx, r, "construct", 2, nativeReflectConstruct)
 	cx.SetFrameless(construct)
 	method(cx, r, "defineProperty", 3, nativeReflectDefineProperty)

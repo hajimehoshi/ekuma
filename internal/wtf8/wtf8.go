@@ -20,13 +20,8 @@ import (
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string
 
-// Clone returns a fresh copy of s.
-func Clone(s String) String {
-	return String(strings.Clone(string(s)))
-}
-
-// ClonePoll returns a fresh copy of s, polling poller on large inputs when poller is non-nil.
-func ClonePoll(poller poll.Poller, s String) String {
+// Clone returns a fresh copy of s, polling poller periodically on large inputs.
+func Clone(poller poll.Poller, s String) String {
 	if len(s) == 0 {
 		return ""
 	}
@@ -43,6 +38,11 @@ func ClonePoll(poller poll.Poller, s String) String {
 	}
 	b.WriteString(string(s))
 	return String(b.String())
+}
+
+// CloneUnpolled returns a fresh copy of s without polling for interruptions.
+func CloneUnpolled(s String) String {
+	return String(strings.Clone(string(s)))
 }
 
 const (

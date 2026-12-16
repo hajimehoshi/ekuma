@@ -166,18 +166,18 @@ func constructor(cx *engine.ExecutionContext, ns *storage.Object, name wtf8.Stri
 	ctor = cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(ctor, protoID)
 	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(ctor), storage.FlagsHidden)
-	cx.Define(ns, cx.Intern(name), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.Define(ns, cx.InternUnpolled(name), storage.ObjectValue(ctor), storage.FlagsHidden)
 	return ctor, proto
 }
 
 // method defines the non-enumerable function name on o.
 func method(cx *engine.ExecutionContext, o *storage.Object, name string, length int, f storage.Native) {
-	cx.Define(o, cx.Intern(wtf8.String(name)), storage.ObjectValue(cx.NewNative(wtf8.String(name), length, f)), storage.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(wtf8.String(name)), storage.ObjectValue(cx.NewNative(wtf8.String(name), length, f)), storage.FlagsHidden)
 }
 
 // getter defines the accessor property name on o with the getter f.
 func getter(cx *engine.ExecutionContext, o *storage.Object, name string, f storage.Native) {
-	cx.DefineAccessor(o, cx.Intern(wtf8.String(name)), cx.NewNative(wtf8.String("get "+name), 0, f), nil, storage.FlagConfigurable)
+	cx.DefineAccessor(o, cx.InternUnpolled(wtf8.String(name)), cx.NewNative(wtf8.String("get "+name), 0, f), nil, storage.FlagConfigurable)
 }
 
 // stringArray returns a new array of the strings ss.
@@ -300,6 +300,6 @@ func canCacheSystemTimeZone(cx *engine.ExecutionContext) bool {
 	return ok
 }
 
-func cloneCacheLocale(s wtf8.String) wtf8.String {
-	return wtf8.Clone(s)
+func cloneCacheLocale(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
+	return wtf8.Clone(cx, s)
 }

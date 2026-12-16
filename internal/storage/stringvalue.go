@@ -114,7 +114,7 @@ func (r *RealmPart) CopyString(v Value) Value {
 	s := v.String()
 	// Inline text shares an allocation with the source realm's string object.
 	if len(s) <= maxDetachBytes {
-		return r.NewConcatenatedString(wtf8.Clone(s), o.ExtConcatCount())
+		return r.NewConcatenatedString(wtf8.Clone(&r.Poller, s), o.ExtConcatCount())
 	}
 	return r.newConcatenatedString(s, o.ExtConcatCount(), false)
 }
@@ -761,7 +761,7 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		return v
 	}
 	if !shareBacking && len(piece) <= maxDetachBytes {
-		return r.NewOwnedString(wtf8.Clone(piece))
+		return r.NewOwnedString(wtf8.Clone(&r.Poller, piece))
 	}
 	v := r.NewString(piece)
 	if shareBacking {
@@ -783,7 +783,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 			return r.substringASCII(sub, shareBacking)
 		}
 		if len(sub) > shortstrings.MaxBytes && (len(sub) <= maxInlineDetachBytes || (!shareBacking && len(sub) <= maxDetachBytes)) {
-			v := r.newNonASCIIStringWithLength(wtf8.Clone(sub), n)
+			v := r.newNonASCIIStringWithLength(wtf8.Clone(&r.Poller, sub), n)
 			v.o.flags |= objOwnedText
 			return v
 		}

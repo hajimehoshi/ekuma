@@ -148,8 +148,8 @@ func initString(cx *engine.ExecutionContext) {
 	method(cx, proto, "trim", 0, nativeStringTrim)
 	trimStart := method(cx, proto, "trimStart", 0, nativeStringTrimStart)
 	trimEnd := method(cx, proto, "trimEnd", 0, nativeStringTrimEnd)
-	cx.Define(proto, cx.Intern("trimLeft"), storage.ObjectValue(trimStart), storage.FlagsHidden)
-	cx.Define(proto, cx.Intern("trimRight"), storage.ObjectValue(trimEnd), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("trimLeft"), storage.ObjectValue(trimStart), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("trimRight"), storage.ObjectValue(trimEnd), storage.FlagsHidden)
 	// The HTML methods of Annex B.
 	method(cx, proto, "anchor", 1, nativeStringAnchor)
 	method(cx, proto, "big", 0, nativeStringBig)

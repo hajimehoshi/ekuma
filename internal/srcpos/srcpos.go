@@ -173,7 +173,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		winStart = clipStart
 		winEnd = clipEnd
 	}
-	win := wtf8.Clone(t.src[winStart:winEnd])
+	win := wtf8.Clone(poller, t.src[winStart:winEnd])
 	n := j - i + 1
 	subStarts := make([]int32, n)
 	var pacer poll.Pacer

@@ -902,9 +902,9 @@ func TestBuilderOwnString(t *testing.T) {
 	})
 }
 
-func TestClonePoll(t *testing.T) {
-	if got := wtf8.ClonePoll(nil, ""); got != "" {
-		t.Errorf("ClonePoll empty = %q, want empty", got)
+func TestClone(t *testing.T) {
+	if got := wtf8.Clone(nil, ""); got != "" {
+		t.Errorf("Clone empty = %q, want empty", got)
 	}
 
 	// Small string detaches backing storage without polling.
@@ -912,29 +912,29 @@ func TestClonePoll(t *testing.T) {
 	smallPoller := poll.Func(func() { smallPolls++ })
 	parent := wtf8.String("prefix_" + strings.Repeat("a", 512))
 	sub := parent[:300]
-	cloned := wtf8.ClonePoll(smallPoller, sub)
+	cloned := wtf8.Clone(smallPoller, sub)
 	if cloned != sub {
-		t.Errorf("ClonePoll small mismatch: len=%d, want %d", len(cloned), len(sub))
+		t.Errorf("Clone small mismatch: len=%d, want %d", len(cloned), len(sub))
 	}
 	if unsafe.StringData(string(cloned)) == unsafe.StringData(string(sub)) {
-		t.Error("ClonePoll small did not detach from parent")
+		t.Error("Clone small did not detach from parent")
 	}
 	if smallPolls != 0 {
-		t.Errorf("ClonePoll small polls = %d, want 0", smallPolls)
+		t.Errorf("Clone small polls = %d, want 0", smallPolls)
 	}
 
 	// Large string (> poll.Chunk) polls before allocating and between chunks, and detaches.
 	var largePolls int
 	largePoller := poll.Func(func() { largePolls++ })
 	large := wtf8.String(strings.Repeat("x", 2*poll.Chunk+123))
-	largeCloned := wtf8.ClonePoll(largePoller, large)
+	largeCloned := wtf8.Clone(largePoller, large)
 	if largeCloned != large {
-		t.Errorf("ClonePoll large mismatch: len=%d, want %d", len(largeCloned), len(large))
+		t.Errorf("Clone large mismatch: len=%d, want %d", len(largeCloned), len(large))
 	}
 	if unsafe.StringData(string(largeCloned)) == unsafe.StringData(string(large)) {
-		t.Error("ClonePoll large did not detach from parent")
+		t.Error("Clone large did not detach from parent")
 	}
 	if largePolls < 3 {
-		t.Errorf("ClonePoll large polls = %d, want >= 3", largePolls)
+		t.Errorf("Clone large polls = %d, want >= 3", largePolls)
 	}
 }

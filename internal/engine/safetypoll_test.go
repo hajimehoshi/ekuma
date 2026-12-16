@@ -1697,7 +1697,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.agent.dropNatives":                                   "bounded by maxNatives call stack limit",
 	"engine.ExecutionContext.PutValueScratch":                    "bounded by maxValueScratchEntries (8)",
 	"engine.agent.RecordStack":                                   "bounded by maxFrames and maxNatives call stack limits",
-	"engine.agent.newErrorData":                                  "bounded by maxStackFrames (16), maxFrames, and maxNatives",
 	"engine.agent.unwindTo":                                      "bounded by maxFrames call stack limit",
 	"engine.generator.resumeAsyncFunction":                       "each iteration resumes bytecode in g.resume which polls on backedges",
 	"engine.addWords":                                            "word slices bounded by bigIntInlineWords (<= 16 words)",

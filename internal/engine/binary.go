@@ -36,12 +36,12 @@ func (cx *ExecutionContext) SetJSONParserState(state any) {
 
 // FillBuiltinGlobal installs a built-in global value if the reserved property is still pending.
 func (cx *ExecutionContext) FillBuiltinGlobal(name wtf8.String, v storage.Value) {
-	cx.FillPendingGlobal(cx.Intern(name), v)
+	cx.FillPendingGlobal(cx.InternUnpolled(name), v)
 }
 
 // FillBinaryGlobal installs a binary constructor if the reserved property is still pending.
 func (cx *ExecutionContext) FillBinaryGlobal(name wtf8.String, ctor *storage.Object) {
-	cx.FillPendingGlobal(cx.Intern(name), storage.ObjectValue(ctor))
+	cx.FillPendingGlobal(cx.InternUnpolled(name), storage.ObjectValue(ctor))
 }
 
 // EnableLazyGlobals marks all standard built-in globals of cx's realm for on-demand creation.

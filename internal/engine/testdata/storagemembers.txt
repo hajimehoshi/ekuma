@@ -113,6 +113,7 @@ RealmPart.DefineAccessor
 RealmPart.DefineMatchResultProperties
 RealmPart.DefineMatchResultPropertiesWithIndices
 RealmPart.Intern
+RealmPart.InternUnpolled
 RealmPart.KeyOfString
 RealmPart.LocalString
 RealmPart.NewASCIIBuilderString
