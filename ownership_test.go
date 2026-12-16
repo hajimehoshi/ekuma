@@ -2389,3 +2389,72 @@ func TestErrorDataClonesStrings(t *testing.T) {
 		t.Errorf("stack = %q, want message substring", got)
 	}
 }
+
+func TestObjectTagStringRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("ForeignRealmInlineTag", func(t *testing.T) {
+		var vm ekuma.VM
+		toString, err := runScript(ctx, &vm, "init.js", `Object.prototype.toString`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign := func() weak.Pointer[ekuma.Realm] {
+			r := vm.NewRealm()
+			obj, err := runScriptInRealm(ctx, r, "foreign.js", `({ [Symbol.toStringTag]: ("0123456789_foreign_realm_custom_tag").slice(1) })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := toString.Call(ctx, "call", obj)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "[object 123456789_foreign_realm_custom_tag]"; got.String() != want {
+				t.Errorf("toString.call(obj) = %q, want %q", got.String(), want)
+			}
+			return weak.Make(r)
+		}()
+		for range 10 {
+			runtime.GC()
+			if foreign.Value() == nil {
+				break
+			}
+		}
+		if foreign.Value() != nil {
+			t.Error("ObjectTagStrings retained foreign realm via inline tag string")
+		}
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("HostStringSliceTag", func(t *testing.T) {
+		var vm ekuma.VM
+		wHuge := func() weak.Pointer[byte] {
+			huge := "host_slice_custom_tag_0123456789" + strings.Repeat("H", 4<<20)
+			if err := vm.Global().Set(ctx, "tag", vm.ValueOf(huge[:32])); err != nil {
+				t.Fatal(err)
+			}
+			got, err := runScript(ctx, &vm, "tag.js", `(() => {
+				const s = Object.prototype.toString.call({ [Symbol.toStringTag]: globalThis.tag });
+				delete globalThis.tag;
+				return s;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "[object host_slice_custom_tag_0123456789]"; got.String() != want {
+				t.Errorf("toString.call = %q, want %q", got.String(), want)
+			}
+			return weak.Make(unsafe.StringData(huge))
+		}()
+		for range 10 {
+			runtime.GC()
+			if wHuge.Value() == nil {
+				break
+			}
+		}
+		if wHuge.Value() != nil {
+			t.Error("ObjectTagStrings retained multi-megabyte host string backing buffer")
+		}
+		runtime.KeepAlive(&vm)
+	})
+}

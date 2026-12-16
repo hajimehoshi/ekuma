@@ -124,13 +124,16 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 	if len(tag)+9 > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
-	v := cx.NewString("[object " + tag + "]")
+	s := "[object " + tag + "]"
+	v := cx.NewString(s)
 	if len(tag) <= objectTagMaxLen && len(m) < objectTagStringsLimit {
 		if m == nil {
 			m = map[wtf8.String]storage.Value{}
 			r.SetObjectTagStrings(m)
 		}
-		m[tag] = v
+		// Slice the freshly concatenated string so the map key never retains a foreign
+		// realm's inline text object or an external parent string backing buffer.
+		m[s[8:len(s)-1]] = v
 	}
 	return v
 }
