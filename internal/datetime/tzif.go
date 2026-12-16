@@ -105,7 +105,7 @@ func parseTZif(name string, data []byte) (*tzifZone, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v1End+44 > len(data) || string(data[v1End:v1End+4]) != "TZif" || data[v1End+4] != version {
+	if len(data)-v1End < 44 || string(data[v1End:v1End+4]) != "TZif" || data[v1End+4] != version {
 		return nil, ErrInvalidTZif
 	}
 	z, err := parseTZifBlock(data[v1End:], true)
