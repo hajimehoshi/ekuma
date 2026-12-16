@@ -4,6 +4,7 @@
 package srcpos_test
 
 import (
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -314,8 +315,11 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 		if gotLine != wantLine || gotCol != wantCol {
 			t.Errorf("Position(%d) = (%d, %d), want (%d, %d)", off, gotLine, gotCol, wantLine, wantCol)
 		}
-		_, gotSLine, gotSCol := sub.SourceLine(nil, off)
+		gotText, gotSLine, gotSCol := sub.SourceLine(nil, off)
 		_, wantSLine, wantSCol := parent.SourceLine(nil, off)
+		if gotText != "" {
+			t.Errorf("clipped SourceLine(%d) text = %q, want empty", off, gotText)
+		}
 		if gotSLine != wantSLine || gotSCol != wantSCol {
 			t.Errorf("SourceLine(%d) = (%d, %d), want (%d, %d)", off, gotSLine, gotSCol, wantSLine, wantSCol)
 		}
@@ -340,6 +344,18 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 	_, wantSLine, wantSCol := parent.SourceLine(nil, innerStart)
 	if gotSLine != wantSLine || gotSCol != wantSCol {
 		t.Errorf("nested SourceLine(%d) = (%d, %d), want (%d, %d)", innerStart, gotSLine, gotSCol, wantSLine, wantSCol)
+	}
+
+	// Negative offset on a SubTable with positive baseOffset must clamp to 0 without int32 underflow.
+	if got := sub.Slice(math.MinInt32, start+8); got != full[start:start+8] {
+		t.Errorf("Slice(MinInt32) = %q, want %q", got, full[start:start+8])
+	}
+	if line, col := sub.Position(nil, math.MinInt32); line != wantLine || col != wantCol {
+		// math.MinInt32 clamps to the start of sub, matching parent.Position(start).
+		pLine, pCol := parent.Position(nil, start)
+		if line != pLine || col != pCol {
+			t.Errorf("Position(MinInt32) = (%d, %d), want (%d, %d)", line, col, pLine, pCol)
+		}
 	}
 
 	// Verify the clipped table does not retain the parent single-line source.

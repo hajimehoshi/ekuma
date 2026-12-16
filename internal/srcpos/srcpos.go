@@ -40,8 +40,10 @@ type Table struct {
 	codePointsMu   sync.Mutex
 	codePointsDone atomic.Bool
 
-	// codePoints holds the number of code points before each multiple of codePointBlock in src.
+	// codePoints and utf16Units hold the number of code points and UTF-16 code units before
+	// each multiple of codePointBlock in src.
 	codePoints []int32
+	utf16Units []int32
 }
 
 // codePointBlock is the interval in bytes at which a [Table] counts the code points of its source.
@@ -84,22 +86,37 @@ func (t *Table) initCodePoints(poller poll.Poller) {
 		return
 	}
 	cp := make([]int32, len(t.src)/codePointBlock+1)
+	u16 := make([]int32, len(cp))
 	const pollBlocks = pollBytes / codePointBlock
 	for i := 1; i < len(cp); i++ {
 		if poller != nil && i%pollBlocks == 0 {
 			poller.Poll()
 		}
-		cp[i] = cp[i-1] + int32(wtf8.CountCodePoints(t.src[(i-1)*codePointBlock:i*codePointBlock]))
+		blk := t.src[(i-1)*codePointBlock : i*codePointBlock]
+		cp[i] = cp[i-1] + int32(wtf8.CountCodePoints(blk))
+		u16[i] = u16[i-1] + int32(wtf8.Len(poller, blk))
 	}
 	t.codePoints = cp
+	t.utf16Units = u16
 	t.codePointsDone.Store(true)
+}
+
+func (t *Table) clamp(offset int32) int32 {
+	rel := int64(offset) - int64(t.baseOffset)
+	if rel < 0 {
+		return 0
+	}
+	if rel > int64(len(t.src)) {
+		return int32(len(t.src))
+	}
+	return int32(rel)
 }
 
 func (t *Table) locate(poller poll.Poller, offset int32) (index int, at int32) {
 	if !t.linesDone.Load() {
 		t.initLines(poller)
 	}
-	at = min(max(offset-t.baseOffset, 0), int32(len(t.src)))
+	at = t.clamp(offset)
 	index = sort.Search(len(t.lineStarts), func(i int) bool {
 		return t.lineStarts[i] > at
 	}) - 1
@@ -113,8 +130,8 @@ func (t *Table) SourceLen() int {
 
 // Slice returns the substring of t's source covering the parent byte range [start, end).
 func (t *Table) Slice(start, end int32) wtf8.String {
-	s := min(max(start-t.baseOffset, 0), int32(len(t.src)))
-	e := min(max(end-t.baseOffset, s), int32(len(t.src)))
+	s := t.clamp(start)
+	e := max(t.clamp(end), s)
 	return t.src[s:e]
 }
 
@@ -126,8 +143,8 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 	if !t.linesDone.Load() {
 		t.initLines(poller)
 	}
-	lStart := min(max(start-t.baseOffset, 0), int32(len(t.src)))
-	lEnd := min(max(end-t.baseOffset, lStart), int32(len(t.src)))
+	lStart := t.clamp(start)
+	lEnd := max(t.clamp(end), lStart)
 	i := sort.Search(len(t.lineStarts), func(k int) bool {
 		return t.lineStarts[k] > lStart
 	}) - 1
@@ -164,11 +181,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		}
 		if clipStart > t.lineStarts[i] {
 			baseCol += int32(t.column(poller, t.lineStarts[i], clipStart, t.ascii) - 1)
-			if t.ascii {
-				baseUTF16Col += clipStart - t.lineStarts[i]
-			} else {
-				baseUTF16Col += int32(utf16Len(poller, t.src[t.lineStarts[i]:clipStart]))
-			}
+			baseUTF16Col += int32(t.utf16Column(poller, t.lineStarts[i], clipStart, t.ascii) - 1)
 		}
 		winStart = clipStart
 		winEnd = clipEnd
@@ -206,19 +219,18 @@ func (t *Table) Position(poller poll.Poller, offset int32) (line, column int) {
 }
 
 // SourceLine returns the line containing offset and its 1-based line and UTF-16 column numbers,
-// calling a non-nil poller periodically during long scans.
+// calling a non-nil poller periodically during long scans. When t is a span-clipped sub-table
+// whose first line omits a prefix, text is empty for offsets on that line so text and column
+// remain consistent.
 func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.String, line, column int) {
 	i, at := t.locate(poller, offset)
 	start, end := t.lineStarts[i], int32(len(t.src))
 	if i+1 < len(t.lineStarts) {
 		end = t.lineStarts[i+1]
 	}
-	column = int(at-start) + 1
-	if !t.ascii {
-		column = utf16Len(poller, t.src[start:at]) + 1
-	}
-	if i == 0 {
-		column += int(t.baseUTF16Col)
+	column = t.utf16Column(poller, start, at, t.ascii)
+	if i == 0 && t.baseUTF16Col > 0 {
+		return "", int(t.baseLine) + 1, column + int(t.baseUTF16Col)
 	}
 	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), int(t.baseLine) + i + 1, column
 }
@@ -242,6 +254,26 @@ func (t *Table) column(poller poll.Poller, lineStart, offset int32, ascii bool) 
 func (t *Table) codePointsBefore(offset int32) int {
 	k := int(offset) / codePointBlock
 	return int(t.codePoints[k]) + wtf8.CountCodePoints(t.src[k*codePointBlock:offset])
+}
+
+// utf16Column returns the 1-based UTF-16 column of offset on the line starting at lineStart.
+func (t *Table) utf16Column(poller poll.Poller, lineStart, offset int32, ascii bool) int {
+	if ascii {
+		return int(offset-lineStart) + 1
+	}
+	if offset-lineStart <= 2*codePointBlock {
+		return wtf8.Len(poller, t.src[lineStart:offset]) + 1
+	}
+	if !t.codePointsDone.Load() {
+		t.initCodePoints(poller)
+	}
+	return t.utf16Before(poller, offset) - t.utf16Before(poller, lineStart) + 1
+}
+
+// utf16Before returns the number of UTF-16 code units in the source before offset.
+func (t *Table) utf16Before(poller poll.Poller, offset int32) int {
+	k := int(offset) / codePointBlock
+	return int(t.utf16Units[k]) + wtf8.Len(poller, t.src[k*codePointBlock:offset])
 }
 
 // Position converts a byte offset in src into a 1-based line and a 1-based column counted in
@@ -316,33 +348,6 @@ func isASCII(poller poll.Poller, src wtf8.String) bool {
 	return true
 }
 
-func utf16Len(poller poll.Poller, s wtf8.String) int {
-	if len(s) <= pollBytes || poller == nil {
-		return wtf8.Len(poller, s)
-	}
-	var n int
-	var lastPoll int
-	for i := 0; i < len(s); {
-		if i-lastPoll >= pollBytes {
-			poller.Poll()
-			lastPoll = i
-		}
-		if s[i] < 0x80 {
-			n++
-			i++
-			continue
-		}
-		r, size := wtf8.DecodeRune(s[i:])
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-		i += size
-	}
-	return n
-}
-
 func hasByte(poller poll.Poller, s wtf8.String, b byte) bool {
 	for i := 0; i < len(s); {
 		if poller != nil && i > 0 {
@@ -406,21 +411,26 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 
 // hasLineSeparator reports whether s contains U+2028 or U+2029.
 func hasLineSeparator(poller poll.Poller, s wtf8.String) bool {
-	var scanned int
-	var lastPoll int
-	for {
-		if poller != nil && scanned-lastPoll >= pollBytes {
+	var pacer poll.Pacer
+	for base := 0; base < len(s); {
+		if poller != nil && base > 0 {
 			poller.Poll()
-			lastPoll = scanned
 		}
-		i := strings.IndexByte(string(s), 0xe2)
-		if i < 0 || len(s)-i <= 2 {
-			return false
+		end := base + min(pollBytes, len(s)-base)
+		chunk := s[base:end]
+		for i := 0; i < len(chunk); {
+			pacer.Step(poller)
+			j := strings.IndexByte(string(chunk[i:]), 0xe2)
+			if j < 0 {
+				break
+			}
+			pos := base + i + j
+			if len(s)-pos > 2 && s[pos+1] == 0x80 && (s[pos+2] == 0xa8 || s[pos+2] == 0xa9) {
+				return true
+			}
+			i += j + 1
 		}
-		if s[i+1] == 0x80 && (s[i+2] == 0xa8 || s[i+2] == 0xa9) {
-			return true
-		}
-		s = s[i+1:]
-		scanned += i + 1
+		base = end
 	}
+	return false
 }
