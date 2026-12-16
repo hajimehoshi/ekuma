@@ -78,6 +78,15 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep f
 	t.entries[key] = sweptRef[V]{weak: weak.Make(v)}
 }
 
+// keep promotes the entry under key to a strong reference to v.
+func (t *sweptTable[K, V]) keep(key K, v *V) {
+	if t.entries != nil {
+		t.entries[key] = sweptRef[V]{
+			strong: v,
+		}
+	}
+}
+
 // sweep removes the entries whose values were collected, and stops keeping alive the values for
 // which keep no longer reports true.
 func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {

@@ -132,6 +132,30 @@ func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 	return byteSwept
 }
 
+func (t *largeStringTable) keep(o *Object) {
+	h := maphash.String(largeStringSeed, string(o.RawString()))
+	b, ok := t.entries[h]
+	if !ok {
+		return
+	}
+	if b.only.value() == o {
+		b.only = sweptRef[Object]{
+			strong: o,
+		}
+		t.entries[h] = b
+		return
+	}
+	for i, r := range b.extra {
+		if r.value() == o {
+			b.extra[i] = sweptRef[Object]{
+				strong: o,
+			}
+			t.entries[h] = b
+			return
+		}
+	}
+}
+
 func (t *largeStringTable) sweep() {
 	n := len(t.entries)
 	var liveCount int
@@ -412,6 +436,16 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 	return t.interned.get(s)
 }
 
+func (t *stringTable) keep(o *Object) {
+	o.flags |= objKept
+	s := o.RawString()
+	if len(s) > largeInternedBytes {
+		t.large.keep(o)
+		return
+	}
+	t.interned.keep(s, o)
+}
+
 // add creates the property key of the string s, which must not be interned.
 func (t *stringTable) add(s wtf8.String) *Object {
 	s = wtf8.Clone(s)
@@ -483,6 +517,9 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 // Intern returns the string s as a property key.
 func (r *RealmPart) Intern(s wtf8.String) *Object {
 	if o := r.lookupInterned(s); o != nil {
+		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+			r.strings.keep(o)
+		}
 		return o
 	}
 	return r.strings.add(s)

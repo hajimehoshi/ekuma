@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"hash/maphash"
 	"unsafe"
 	"weak"
 
@@ -163,8 +164,29 @@ func NewErrorObjectForTest(r *RealmPart, d *ErrorData) Value {
 
 // InternedIsStrongForTest reports whether s is currently held by a strong reference in r's string table.
 func InternedIsStrongForTest(r *RealmPart, s wtf8.String) bool {
+	if len(s) > largeInternedBytes {
+		h := maphash.String(largeStringSeed, string(s))
+		b, ok := r.strings.large.entries[h]
+		if !ok {
+			return false
+		}
+		if b.only.strong != nil && b.only.strong.RawString() == s {
+			return true
+		}
+		for _, ref := range b.extra {
+			if ref.strong != nil && ref.strong.RawString() == s {
+				return true
+			}
+		}
+		return false
+	}
 	ref, ok := r.strings.interned.entries[s]
 	return ok && ref.strong != nil
+}
+
+// IsKeptForTest reports whether o has objKept set.
+func IsKeptForTest(o *Object) bool {
+	return isKept(o)
 }
 
 // SyncStringTableEpochForTest sweeps r's string table once to align its epoch with the current GC epoch.

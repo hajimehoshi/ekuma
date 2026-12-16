@@ -1624,6 +1624,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"storage.ArithBigInt64":                             "int64 exponentiation by squaring, at most 63 iterations",
 	"storage.sweptTable.sweep":                          "reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth",
 	"storage.largeStringTable.lookupHash":               "reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain",
+	"storage.largeStringTable.keep":                     "scans only 64-bit maphash collision chain",
 	"storage.largeStringTable.addHash":                  "reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain",
 	"storage.largeStringTable.sweep":                    "reachable from context-free VM.ValueOf; sweeps weak entries on byte budget or table growth",
 	"storage.reverseBytes":                              "called from writeReversed with a 256-byte scratch buffer and from context-free Object.readReversedString",

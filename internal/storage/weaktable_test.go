@@ -367,3 +367,69 @@ func TestLargeStringTableCollisionsAndReplacement(t *testing.T) {
 		t.Errorf("BucketCount() after sweeping all entries = %d, want 0", got)
 	}
 }
+
+func TestInternPromotesWeakToKept(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    wtf8.String
+	}{
+		{
+			name: "Regular",
+			s:    wtf8.String("DurationFormat"),
+		},
+		{
+			name: "Large",
+			s:    wtf8.String("LazyBuiltinKey_" + strings.Repeat("K", 2048)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := storage.NewTestArrayRealm()
+			// Intern dynamically before StartBuiltins, then sweep so the entry is weak.
+			orig := r.Intern(tc.s)
+			storage.SyncStringTableEpochForTest(r)
+			if storage.IsKeptForTest(orig) {
+				t.Fatal("dynamic string unexpectedly marked kept before StartBuiltins")
+			}
+			if storage.InternedIsStrongForTest(r, tc.s) {
+				t.Fatal("dynamic string unexpectedly strong after sweep")
+			}
+
+			// Re-intern during lazy built-in initialization under keepNew.
+			if !r.StartBuiltins() {
+				t.Fatal("StartBuiltins returned false")
+			}
+			promoted := r.Intern(tc.s)
+			r.FinishBuiltins()
+
+			if promoted != orig {
+				t.Error("Intern during StartBuiltins did not return existing interned object")
+			}
+			if !storage.IsKeptForTest(promoted) {
+				t.Error("promoted string missing objKept")
+			}
+			if !storage.InternedIsStrongForTest(r, tc.s) {
+				t.Error("promoted string not stored as strong reference")
+			}
+
+			// Drop local references, sweep and GC; the string must stay alive with identical pointer.
+			origWeak := weak.Make(orig)
+			orig = nil
+			promoted = nil
+			storage.SyncStringTableEpochForTest(r)
+			for range 10 {
+				runtime.GC()
+			}
+			storage.SyncStringTableEpochForTest(r)
+			for range 10 {
+				runtime.GC()
+			}
+			if origWeak.Value() == nil {
+				t.Fatal("promoted kept string was collected after GC and sweep")
+			}
+			if got := r.Intern(tc.s); got != origWeak.Value() {
+				t.Error("re-interning promoted string returned different object pointer")
+			}
+			runtime.KeepAlive(r)
+		})
+	}
+}
