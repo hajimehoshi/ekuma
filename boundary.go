@@ -5,7 +5,10 @@ package ekuma
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"hash"
+	"io"
 	"math"
 	"reflect"
 	"slices"
@@ -42,26 +45,20 @@ type visitedContainer struct {
 	mapPtr     uintptr
 }
 
-type anyValueVisitor struct {
-	seen       map[visitedContainer]struct{}
-	sortedMaps bool
+type anyVisitFrame struct {
+	slice []any
+	m     map[string]any
+	keys  []string
+	idx   int
 }
 
-func visitAnyValues(x any, sortedMaps bool, fn func(Value) bool) bool {
-	switch x := x.(type) {
-	case Value:
-		return fn(x)
-	case []any, map[string]any:
-		state := anyValueVisitor{
-			sortedMaps: sortedMaps,
-		}
-		return visitAnyValuesRec(x, &state, 0, fn)
-	default:
-		return true
-	}
-}
+const (
+	boundaryPollInterval  = 1024
+	maxUnpolledErrorNodes = 10000
+	maxUnpolledKeySteps   = 65536
+)
 
-func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) bool) bool {
+func visitAnyValues(x any, sortedMaps bool, poll func(), fn func(Value) bool) bool {
 	switch x := x.(type) {
 	case Value:
 		return fn(x)
@@ -69,135 +66,122 @@ func visitAnyValuesRec(x any, state *anyValueVisitor, depth int, fn func(Value) 
 		if len(x) == 0 {
 			return true
 		}
-		if depth < maxValueDepth {
-			key := visitedContainer{
-				sliceFirst: &x[0],
-				sliceLen:   len(x),
-			}
-			if _, seen := state.seen[key]; seen {
-				return true
-			}
-			if state.seen == nil {
-				state.seen = map[visitedContainer]struct{}{}
-			}
-			state.seen[key] = struct{}{}
-			for i := range x {
-				if !visitAnyValuesRec(x[i], state, depth+1, fn) {
-					return false
-				}
-			}
-			return true
-		}
 	case map[string]any:
 		if len(x) == 0 {
-			return true
-		}
-		if depth < maxValueDepth {
-			key := visitedContainer{
-				mapPtr: mapContainerID(x).mapPtr,
-			}
-			if _, seen := state.seen[key]; seen {
-				return true
-			}
-			if state.seen == nil {
-				state.seen = map[visitedContainer]struct{}{}
-			}
-			state.seen[key] = struct{}{}
-			if state.sortedMaps && len(x) > 1 {
-				keys := make([]string, 0, len(x))
-				for k := range x {
-					keys = append(keys, k)
-				}
-				slices.Sort(keys)
-				for _, k := range keys {
-					if !visitAnyValuesRec(x[k], state, depth+1, fn) {
-						return false
-					}
-				}
-			} else {
-				for _, v := range x {
-					if !visitAnyValuesRec(v, state, depth+1, fn) {
-						return false
-					}
-				}
-			}
 			return true
 		}
 	default:
 		return true
 	}
 
-	if state.seen == nil {
-		state.seen = map[visitedContainer]struct{}{}
-	}
-	work := []any{x}
-	for len(work) > 0 {
-		n := len(work) - 1
-		cur := work[n]
-		work[n] = nil
-		work = work[:n]
-		switch cur := cur.(type) {
+	seen := map[visitedContainer]struct{}{}
+	var doneSuffix map[*any]int
+	var stackBuf [16]anyVisitFrame
+	stack := stackBuf[:0]
+
+	pushContainer := func(v any) bool {
+		switch c := v.(type) {
 		case Value:
-			if !fn(cur) {
+			return fn(c)
+		case []any:
+			if len(c) == 0 {
+				return true
+			}
+			endPtr := &c[len(c)-1]
+			if len(c) <= doneSuffix[endPtr] {
+				return true
+			}
+			key := visitedContainer{
+				sliceFirst: &c[0],
+				sliceLen:   len(c),
+			}
+			if _, ok := seen[key]; ok {
+				return true
+			}
+			seen[key] = struct{}{}
+			stack = append(stack, anyVisitFrame{
+				slice: c,
+			})
+			return true
+		case map[string]any:
+			if len(c) == 0 {
+				return true
+			}
+			key := visitedContainer{
+				mapPtr: mapContainerID(c).mapPtr,
+			}
+			if _, ok := seen[key]; ok {
+				return true
+			}
+			seen[key] = struct{}{}
+			keys := make([]string, 0, len(c))
+			for k := range c {
+				if poll != nil && len(keys)&(boundaryPollInterval-1) == boundaryPollInterval-1 {
+					poll()
+				}
+				keys = append(keys, k)
+			}
+			if sortedMaps && len(keys) > 1 {
+				slices.Sort(keys)
+			}
+			stack = append(stack, anyVisitFrame{
+				m:    c,
+				keys: keys,
+			})
+			return true
+		default:
+			return true
+		}
+	}
+
+	if !pushContainer(x) {
+		return false
+	}
+
+	var steps int
+	for len(stack) > 0 {
+		steps++
+		if poll != nil && steps&(boundaryPollInterval-1) == 0 {
+			poll()
+		}
+		top := &stack[len(stack)-1]
+		if top.slice != nil {
+			rem := len(top.slice) - top.idx
+			endPtr := &top.slice[len(top.slice)-1]
+			if rem == 0 || rem <= doneSuffix[endPtr] {
+				if len(top.slice) > doneSuffix[endPtr] {
+					if doneSuffix == nil {
+						doneSuffix = map[*any]int{}
+					}
+					doneSuffix[endPtr] = len(top.slice)
+				}
+				stack[len(stack)-1] = anyVisitFrame{}
+				stack = stack[:len(stack)-1]
+				continue
+			}
+			elem := top.slice[top.idx]
+			top.idx++
+			if !pushContainer(elem) {
 				return false
 			}
-		case []any:
-			if len(cur) == 0 {
-				continue
-			}
-			key := visitedContainer{
-				sliceFirst: &cur[0],
-				sliceLen:   len(cur),
-			}
-			if _, seen := state.seen[key]; seen {
-				continue
-			}
-			state.seen[key] = struct{}{}
-			for _, c := range slices.Backward(cur) {
-				switch c.(type) {
-				case Value, []any, map[string]any:
-					work = append(work, c)
-				}
-			}
-		case map[string]any:
-			if len(cur) == 0 {
-				continue
-			}
-			key := visitedContainer{
-				mapPtr: mapContainerID(cur).mapPtr,
-			}
-			if _, seen := state.seen[key]; seen {
-				continue
-			}
-			state.seen[key] = struct{}{}
-			if state.sortedMaps && len(cur) > 1 {
-				keys := make([]string, 0, len(cur))
-				for k := range cur {
-					keys = append(keys, k)
-				}
-				slices.Sort(keys)
-				for _, k := range slices.Backward(keys) {
-					v := cur[k]
-					switch v.(type) {
-					case Value, []any, map[string]any:
-						work = append(work, v)
-					}
-				}
-			} else {
-				for _, v := range cur {
-					switch v.(type) {
-					case Value, []any, map[string]any:
-						work = append(work, v)
-					}
-				}
-			}
+			continue
+		}
+		if top.idx >= len(top.keys) {
+			stack[len(stack)-1] = anyVisitFrame{}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		k := top.keys[top.idx]
+		top.idx++
+		if !pushContainer(top.m[k]) {
+			return false
 		}
 	}
 	return true
 }
 
 func (vm *VM) poisonRunningForeignAny(x any) {
-	visitAnyValues(x, false, func(v Value) bool {
+	visitAnyValues(x, false, nil, func(v Value) bool {
 		vm.poisonRunningForeign(v)
 		return true
 	})
@@ -216,126 +200,344 @@ type uncomparableErrorKey struct {
 	cap    int
 }
 
-type compositeErrorKey string
+type compositeErrorKey struct {
+	typ    reflect.Type
+	digest [sha256.Size]byte
+}
 
-func errorNodeKey(err error) (any, bool) {
+func floatBitsCanonical(f float64) uint64 {
+	if math.IsNaN(f) {
+		return 0x7ff8000000000000
+	}
+	return math.Float64bits(f)
+}
+
+func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[]reflect.Value) bool {
+	nl := cur.Len()
+	if nl == 0 {
+		return true
+	}
+	elemKind := cur.Type().Elem().Kind()
+	if elemKind == reflect.Uint8 {
+		if cur.CanAddr() {
+			b := cur.Bytes()
+			for len(b) > 0 {
+				if poll != nil {
+					poll()
+				}
+				n := min(len(b), 65536)
+				h.Write(b[:n])
+				b = b[n:]
+			}
+			return true
+		}
+		var chunk [1024]byte
+		for i := 0; i < nl; i += len(chunk) {
+			if poll != nil {
+				poll()
+			}
+			n := min(len(chunk), nl-i)
+			for j := range n {
+				chunk[j] = byte(cur.Index(i + j).Uint())
+			}
+			h.Write(chunk[:n])
+		}
+		return true
+	}
+	var scratch [16]byte
+	switch elemKind {
+	case reflect.Bool:
+		for i := range nl {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			if cur.Index(i).Bool() {
+				scratch[0] = 1
+			} else {
+				scratch[0] = 0
+			}
+			h.Write(scratch[:1])
+		}
+		return true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		for i := range nl {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(cur.Index(i).Int()))
+			h.Write(scratch[:8])
+		}
+		return true
+	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		for i := range nl {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			binary.LittleEndian.PutUint64(scratch[:8], cur.Index(i).Uint())
+			h.Write(scratch[:8])
+		}
+		return true
+	case reflect.Float32, reflect.Float64:
+		for i := range nl {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			binary.LittleEndian.PutUint64(scratch[:8], floatBitsCanonical(cur.Index(i).Float()))
+			h.Write(scratch[:8])
+		}
+		return true
+	case reflect.Complex64, reflect.Complex128:
+		for i := range nl {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			c := cur.Index(i).Complex()
+			binary.LittleEndian.PutUint64(scratch[:8], floatBitsCanonical(real(c)))
+			binary.LittleEndian.PutUint64(scratch[8:16], floatBitsCanonical(imag(c)))
+			h.Write(scratch[:16])
+		}
+		return true
+	default:
+		for i := nl - 1; i >= 0; i-- {
+			*steps++
+			if *steps&(boundaryPollInterval-1) == 0 {
+				if poll != nil {
+					poll()
+				} else if *steps >= maxUnpolledKeySteps {
+					return false
+				}
+			}
+			*stack = append(*stack, cur.Index(i))
+		}
+		return true
+	}
+}
+
+type funcErrorEdgeKey struct {
+	self  any
+	child any
+}
+
+func errorNodeKey(err error, poll func()) (any, bool, bool) {
 	rv := reflect.ValueOf(err)
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan:
-		return err, true
+		return err, true, false
 	case reflect.Slice:
 		return uncomparableErrorKey{
 			typ:    rv.Type(),
 			ptr:    rv.Pointer(),
 			length: rv.Len(),
 			cap:    rv.Cap(),
-		}, true
+		}, true, false
 	case reflect.Map:
 		return uncomparableErrorKey{
 			typ: rv.Type(),
 			ptr: rv.Pointer(),
-		}, true
+		}, true, false
 	case reflect.Func:
-		return nil, false
+		if rv.IsNil() {
+			return uncomparableErrorKey{
+				typ: rv.Type(),
+			}, true, false
+		}
+		return uncomparableErrorKey{
+			typ: rv.Type(),
+			ptr: rv.Pointer(),
+		}, true, true
 	}
-	if rv.Comparable() && err == err {
-		return err, true
+	if rv.Type().Size() <= 256 && rv.Comparable() && err == err {
+		return err, true, false
 	}
+
+	h := sha256.New()
 	var stackBuf [16]reflect.Value
 	stack := append(stackBuf[:0], rv)
-	var keyBuf [64]byte
-	buf := keyBuf[:0]
+	var scratch [32]byte
+	var steps int
+	var hasNonNilFunc bool
 	for len(stack) > 0 {
+		steps++
+		if steps&(boundaryPollInterval-1) == 0 {
+			if poll != nil {
+				poll()
+			} else if steps >= maxUnpolledKeySteps {
+				return nil, false, false
+			}
+		}
 		n := len(stack) - 1
 		cur := stack[n]
 		stack[n] = reflect.Value{}
 		stack = stack[:n]
 		if !cur.IsValid() {
-			buf = append(buf, 0)
+			scratch[0] = 0
+			h.Write(scratch[:1])
 			continue
 		}
-		buf = append(buf, byte(cur.Kind()))
+		scratch[0] = byte(cur.Kind())
+		hLen := 1
 		if tv := reflect.ValueOf(cur.Type()); tv.Kind() == reflect.Pointer {
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(tv.Pointer()))
+			binary.LittleEndian.PutUint64(scratch[1:9], uint64(tv.Pointer()))
+			hLen = 9
 		}
+		h.Write(scratch[:hLen])
 		switch cur.Kind() {
 		case reflect.Bool:
 			if cur.Bool() {
-				buf = append(buf, 1)
+				scratch[0] = 1
 			} else {
-				buf = append(buf, 0)
+				scratch[0] = 0
 			}
+			h.Write(scratch[:1])
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Int()))
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(cur.Int()))
+			h.Write(scratch[:8])
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			buf = binary.LittleEndian.AppendUint64(buf, cur.Uint())
+			binary.LittleEndian.PutUint64(scratch[:8], cur.Uint())
+			h.Write(scratch[:8])
 		case reflect.Float32, reflect.Float64:
-			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(cur.Float()))
+			binary.LittleEndian.PutUint64(scratch[:8], floatBitsCanonical(cur.Float()))
+			h.Write(scratch[:8])
 		case reflect.Complex64, reflect.Complex128:
 			c := cur.Complex()
-			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(real(c)))
-			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(imag(c)))
+			binary.LittleEndian.PutUint64(scratch[:8], floatBitsCanonical(real(c)))
+			binary.LittleEndian.PutUint64(scratch[8:16], floatBitsCanonical(imag(c)))
+			h.Write(scratch[:16])
 		case reflect.String:
 			s := cur.String()
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(len(s)))
-			buf = append(buf, s...)
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(len(s)))
+			h.Write(scratch[:8])
+			for len(s) > 0 {
+				if poll != nil {
+					poll()
+				}
+				n := min(len(s), 65536)
+				_, _ = io.WriteString(h, s[:n])
+				s = s[n:]
+			}
 		case reflect.Slice:
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Len()))
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Cap()))
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(cur.Pointer()))
+			binary.LittleEndian.PutUint64(scratch[8:16], uint64(cur.Len()))
+			binary.LittleEndian.PutUint64(scratch[16:24], uint64(cur.Cap()))
+			h.Write(scratch[:24])
 		case reflect.Pointer, reflect.Map, reflect.Chan, reflect.UnsafePointer:
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(cur.Pointer()))
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(cur.Pointer()))
+			h.Write(scratch[:8])
 		case reflect.Func:
-			return nil, false
+			if cur.IsNil() {
+				scratch[0] = 0
+				h.Write(scratch[:1])
+			} else {
+				hasNonNilFunc = true
+				scratch[0] = 1
+				binary.LittleEndian.PutUint64(scratch[1:9], uint64(cur.Pointer()))
+				h.Write(scratch[:9])
+			}
 		case reflect.Interface:
 			if cur.IsNil() {
-				buf = append(buf, 0)
+				scratch[0] = 0
+				h.Write(scratch[:1])
 			} else {
-				buf = append(buf, 1)
+				scratch[0] = 1
+				h.Write(scratch[:1])
 				stack = append(stack, cur.Elem())
 			}
 		case reflect.Struct:
 			nf := cur.NumField()
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(nf))
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(nf))
+			h.Write(scratch[:8])
 			for i := nf - 1; i >= 0; i-- {
+				if poll != nil && i&(boundaryPollInterval-1) == 0 {
+					poll()
+				}
 				stack = append(stack, cur.Field(i))
 			}
 		case reflect.Array:
 			nl := cur.Len()
-			buf = binary.LittleEndian.AppendUint64(buf, uint64(nl))
-			for i := nl - 1; i >= 0; i-- {
-				stack = append(stack, cur.Index(i))
+			binary.LittleEndian.PutUint64(scratch[:8], uint64(nl))
+			h.Write(scratch[:8])
+			if !hashArray(h, cur, poll, &steps, &stack) {
+				return nil, false, false
 			}
 		}
 	}
-	return compositeErrorKey(buf), true
+	var digest [sha256.Size]byte
+	h.Sum(digest[:0])
+	return compositeErrorKey{
+		typ:    rv.Type(),
+		digest: digest,
+	}, true, hasNonNilFunc
 }
 
-func visitErrorTree(err error, fn func(error)) {
+func visitErrorTree(err error, poll func(), fn func(error)) {
 	if err == nil {
 		return
 	}
 	var buf [16]error
 	work := append(buf[:0], err)
 	var seen map[any]struct{}
-	markSeen := func(e error) bool {
-		key, ok := errorNodeKey(e)
-		if !ok {
-			return true
-		}
-		if _, dup := seen[key]; dup {
-			return false
-		}
-		seen[key] = struct{}{}
-		return true
-	}
 	ensureSeen := func() {
 		if seen == nil {
 			seen = map[any]struct{}{}
-			markSeen(err)
+			if key, ok, hasFunc := errorNodeKey(err, poll); ok && !hasFunc {
+				seen[key] = struct{}{}
+			}
 		}
 	}
+	pushChild := func(parentKey any, parentHasFunc bool, next error) {
+		if next == nil {
+			return
+		}
+		ensureSeen()
+		if parentHasFunc && parentKey != nil {
+			if childKey, ok, _ := errorNodeKey(next, poll); ok {
+				edge := funcErrorEdgeKey{
+					self:  parentKey,
+					child: childKey,
+				}
+				if _, dup := seen[edge]; dup {
+					return
+				}
+				seen[edge] = struct{}{}
+			}
+		}
+		work = append(work, next)
+	}
+	var visited int
 	for len(work) > 0 {
+		visited++
+		if poll != nil {
+			if visited&(boundaryPollInterval-1) == 0 {
+				poll()
+			}
+		} else if visited > maxUnpolledErrorNodes {
+			return
+		}
 		n := len(work) - 1
 		cur := work[n]
 		work[n] = nil
@@ -343,24 +545,38 @@ func visitErrorTree(err error, fn func(error)) {
 		if cur == nil {
 			continue
 		}
-		if seen != nil && !markSeen(cur) {
-			continue
+		var curKey any
+		var curHasFunc bool
+		if seen != nil {
+			var ok bool
+			curKey, ok, curHasFunc = errorNodeKey(cur, poll)
+			if ok && !curHasFunc {
+				if _, dup := seen[curKey]; dup {
+					continue
+				}
+				seen[curKey] = struct{}{}
+			}
 		}
 		fn(cur)
 		switch u := cur.(type) {
 		case interface{ Unwrap() error }:
 			if next := u.Unwrap(); next != nil {
-				ensureSeen()
-				work = append(work, next)
+				if curKey == nil {
+					curKey, _, curHasFunc = errorNodeKey(cur, poll)
+				}
+				pushChild(curKey, curHasFunc, next)
 			}
 		case interface{ Unwrap() []error }:
 			children := u.Unwrap()
 			if len(children) > 0 {
-				ensureSeen()
-				for _, next := range slices.Backward(children) {
-					if next != nil {
-						work = append(work, next)
+				if curKey == nil {
+					curKey, _, curHasFunc = errorNodeKey(cur, poll)
+				}
+				for i, c := range slices.Backward(children) {
+					if poll != nil && i&(boundaryPollInterval-1) == 0 {
+						poll()
 					}
+					pushChild(curKey, curHasFunc, c)
 				}
 			}
 		}
@@ -394,7 +610,7 @@ func syntaxErrorOf(err error) *SyntaxError {
 }
 
 func (vm *VM) poisonRunningForeignError(err error) {
-	visitErrorTree(err, func(cur error) {
+	visitErrorTree(err, nil, func(cur error) {
 		if se := scriptErrorOf(cur); se != nil {
 			vm.poisonRunningForeign(se.Value)
 		}
@@ -440,22 +656,25 @@ func variadicOperands(direct Value, args []any) hostOperands {
 	}
 }
 
-func (op hostOperands) visitValues(sortedMaps bool, fn func(Value) bool) {
+func (op hostOperands) visitValues(sortedMaps bool, poll func(), fn func(Value) bool) {
 	if !fn(op.direct) {
 		return
 	}
-	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, fn) {
+	if op.hasSingle && !visitAnyValues(op.single, sortedMaps, poll, fn) {
 		return
 	}
-	for _, arg := range op.rest {
-		if !visitAnyValues(arg, sortedMaps, fn) {
+	for i, arg := range op.rest {
+		if poll != nil && i&(boundaryPollInterval-1) == boundaryPollInterval-1 {
+			poll()
+		}
+		if !visitAnyValues(arg, sortedMaps, poll, fn) {
 			return
 		}
 	}
 }
 
 func (op hostOperands) poisonRunningForeign(target *VM) {
-	op.visitValues(false, func(v Value) bool {
+	op.visitValues(false, nil, func(v Value) bool {
 		target.poisonRunningForeign(v)
 		return true
 	})
@@ -463,7 +682,7 @@ func (op hostOperands) poisonRunningForeign(target *VM) {
 
 func (op hostOperands) firstDirectOwner() *VM {
 	var found *VM
-	op.visitValues(true, func(v Value) bool {
+	op.visitValues(true, nil, func(v Value) bool {
 		if owner := v.owner(); owner != nil {
 			found = owner
 			return false
@@ -493,10 +712,10 @@ func (vm *VM) checkDirectForeign(v Value) {
 
 // acceptDirect validates direct and container-nested Value operands in deterministic two-pass
 // order: all unusable-VM checks precede all foreign-VM checks.
-func (vm *VM) acceptDirect(op hostOperands) {
+func (vm *VM) acceptDirect(op hostOperands, poll func()) {
 	var firstForeign Value
 	var hasForeign bool
-	op.visitValues(true, func(v Value) bool {
+	op.visitValues(true, poll, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		if !hasForeign {
 			if owner := v.owner(); owner != nil && owner != vm {
@@ -572,7 +791,7 @@ func enterValueOf(vm *VM, r *Realm, useRealm bool, x any) Value {
 		vm.initIfNeeded()
 		cx = vm.initialRealm.cx
 	}
-	target.acceptDirect(singleOperand(x))
+	target.acceptDirect(singleOperand(x), nil)
 	return fromEngineIn(cx, target.valueOfUnpolled(cx, x))
 }
 
@@ -649,7 +868,7 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, f func(v
 	target = r.realm.vm
 	target.initIfNeeded()
 	target.resume()
-	target.acceptDirect(singleOperand(x))
+	target.acceptDirect(singleOperand(x), nil)
 	_, err := target.run(ctx, r.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, f(target, r.realm.cx)
 	})
@@ -671,7 +890,7 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 			if firstOwner.e.Unusable() {
 				firstOwner.e.ResumeInterruption()
 			}
-			firstOwner.acceptDirect(op)
+			firstOwner.acceptDirect(op, nil)
 		}
 		return Undefined, &ValueError{
 			Method: method,
@@ -680,14 +899,14 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 	}
 	host.e.ResumeInterruption()
 	if v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
-		host.acceptDirect(op)
+		host.acceptDirect(op, nil)
 		return Undefined, &ValueError{
 			Method: method,
 			Type:   v.Type(),
 		}
 	}
 	host.resume()
-	host.acceptDirect(op)
+	host.acceptDirect(op, nil)
 	cx := host.hostContext()
 	return host.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
 		return f(host, cx)
@@ -722,7 +941,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 		}
 	}
 	if err != nil {
-		visitErrorTree(err, func(cur error) {
+		visitErrorTree(err, vm.checkInterrupt, func(cur error) {
 			if se := scriptErrorOf(cur); se != nil {
 				if firstScript == nil {
 					firstScript = se
@@ -732,7 +951,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 			}
 		})
 	}
-	singleOperand(res).visitValues(true, func(v Value) bool {
+	singleOperand(res).visitValues(true, vm.checkInterrupt, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		recordForeign(v)
 		return true
@@ -762,7 +981,7 @@ func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
 	var firstForeign Value
 	var hasForeign bool
 	if err != nil {
-		visitErrorTree(err, func(cur error) {
+		visitErrorTree(err, vm.checkInterrupt, func(cur error) {
 			if se := scriptErrorOf(cur); se != nil {
 				if firstScript == nil {
 					firstScript = se
@@ -826,7 +1045,7 @@ func (vm *VM) recoverImportMeta(props *map[string]any) {
 }
 
 func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]storage.PropKey, []storage.Value) {
-	vm.acceptDirect(singleOperand(props))
+	vm.acceptDirect(singleOperand(props), vm.checkInterrupt)
 	var state valueOfState
 	return vm.mapProperties(cx, props, &state)
 }

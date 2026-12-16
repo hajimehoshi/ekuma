@@ -289,7 +289,6 @@ func TestChainWalkPolling(t *testing.T) {
 var recursivePollAllowlist = map[string]string{
 	"ekuma.VM.valueOfUnpolledRec":          "context-free ValueOf bounded by maxValueDepth and maxValueElements",
 	"ekuma.VM.objectOfUnpolled":            "context-free ValueOf bounded by maxValueDepth and maxValueElements",
-	"ekuma.visitAnyValuesRec":              "context-free host operand validation and foreign poisoning with recursion capped at maxValueDepth and visited-set cycle guard",
 	"numconv.NumberToRadixString":          "recurses at most once for negative numbers (depth <= 2)",
 	"bytecode.disassemble":                 "debug bytecode disassembler",
 	"bytecode.validate":                    "internal bytecode validator bounded by function nesting depth",
@@ -775,7 +774,6 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			"engine.ExecutionContext.runFrame":     true,
 			"engine.ExecutionContext.invokeNative": true,
 			"json.reviver.internalize":             true,
-			"ekuma.visitAnyValuesRec":              true,
 		}
 		// Leaf depth-guard helpers whose direct callers enforce the counter before recursing.
 		depthGuardHelpers := map[string]bool{
@@ -1587,11 +1585,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"ekuma.Realm.newSyntheticModule": "context-free public Go API for host module setup",
 	"ekuma.enterSyncValueMap":        "context-free public Go API for host module setup",
 	"ekuma.VM.objectOfUnpolled":      "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
-	"ekuma.visitAnyValuesRec":        "context-free host operand validation and foreign poisoning with recursion capped at maxValueDepth and visited-set cycle guard",
-	"ekuma.visitErrorTree":           "error unwrap traversal with visited-set cycle guard for host error validation and panic poisoning",
-	"ekuma.errorNodeKey":             "iteratively encodes composite or NaN value-type host error fields for visitErrorTree cycle detection",
 	"ekuma.hasSliceCycleInPath":      "iterates container path bounded by container nesting depth limit",
-	"ekuma.hostOperands.visitValues": "pre-execution host Go API argument validation and panic poisoning outside vm.run",
 	"ekuma.VM.acceptValues":          "pre-execution host Go API argument validation outside vm.run",
 	"ekuma.VM.dropArgs":              "guarded by len(dropped) <= 4",
 	"ekuma.VM.AwaitJobs":             "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
