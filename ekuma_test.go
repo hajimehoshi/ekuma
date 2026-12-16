@@ -3002,7 +3002,7 @@ func TestCancelRegExp(t *testing.T) {
 		},
 		{
 			name: "v-set-sub",
-			src:  `new RegExp("[\\p{RGI_Emoji}" + "--\\q{x}".repeat(10000) + "]", "v")`,
+			src:  `new RegExp("[\\p{RGI_Emoji}" + "--\\q{xy}".repeat(10000) + "]", "v")`,
 		},
 		{
 			name: "subst-template",
