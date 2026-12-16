@@ -2822,3 +2822,61 @@ func TestRuntimeLoopPolling(t *testing.T) {
 		}
 	})
 }
+
+// pollingAPINamingAllowlist lists non-test polling lifecycle helpers whose names legitimately
+// end in Poll or Polled. Operations must use their default name for the polled version and
+// reserve the Unpolled suffix for statically poll-free context-free API paths.
+var pollingAPINamingAllowlist = map[string]string{
+	"engine.ExecutionContext.canPoll":     "polling lifecycle predicate",
+	"engine.ExecutionContext.parsePoll":   "polling lifecycle helper",
+	"engine.ExecutionContext.runningPoll": "polling lifecycle helper",
+	"engine.Host.EnterPoll":               "polling lifecycle entry",
+	"engine.Host.LeavePoll":               "polling lifecycle exit",
+	"intl/number.callPoll":                "nil-safe poller invocation helper",
+	"numconv.callPoll":                    "nil-safe poller invocation helper",
+	"storage.Poller.recordPoll":           "polling instrumentation helper",
+}
+
+// TestPollingAPINaming enforces that non-test functions and methods do not add *Poll or *Polled
+// variants of operations. Polled behavior belongs on the default name, while statically poll-free
+// variants for context-free host APIs use the Unpolled suffix.
+func TestPollingAPINaming(t *testing.T) {
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		usedAllow := map[string]bool{}
+		for _, p := range prog.pkgs {
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			for _, file := range p.files {
+				filename := p.fset.Position(file.Pos()).Filename
+				if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
+					continue
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok {
+						continue
+					}
+					name := fn.Name.Name
+					if name == "Poll" {
+						continue
+					}
+					if !strings.HasSuffix(name, "Poll") && !strings.HasSuffix(name, "Polled") {
+						continue
+					}
+					owner := shortOwner(&p, fn)
+					if pollingAPINamingAllowlist[owner] != "" {
+						usedAllow[owner] = true
+					} else {
+						t.Errorf("%v: %s uses forbidden *Poll/*Polled suffix; make the default name polled and use *Unpolled only for context-free APIs", p.fset.Position(fn.Pos()), owner)
+					}
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(pollingAPINamingAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no pollingAPINamingAllowlist entry", name)
+			}
+		}
+	})
+}

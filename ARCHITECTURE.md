@@ -147,6 +147,14 @@ collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. 
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.SortFunc`) poll every chunk.
 
+The default function or method name is always the polled version (taking `poll.Poller` as its first
+parameter in lower-level packages such as `internal/wtf8`, or using the realm/context poller in
+`internal/storage` and `internal/engine`). Do not add `*Poll` or `*Polled` variants of operations.
+When a context-free exported Go API requires a statically poll-free path (enforced by
+`TestContextFreeAPINoPoll`), name the dedicated helper with an `Unpolled` suffix (such as
+`wtf8.CloneUnpolled` or `RealmPart.InternUnpolled`) and restrict its use to those context-free
+paths.
+
 When the active `context.Context` is cancelled, an internal invariant fails with `*InternalError`,
 or a host callback panics or calls `runtime.Goexit`, the interpreter unwinds to the outermost host
 boundary and permanently **poisons** the `VM`. Poisoning prevents further execution on a VM whose
