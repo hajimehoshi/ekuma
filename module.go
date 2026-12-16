@@ -88,8 +88,10 @@ type ModuleRequest struct {
 // throws a JavaScript SyntaxError. import() rejects its promise with it, and the methods of
 // [Module] return it as a [*ScriptError].
 //
-// Unsupported attributes cause a SyntaxError when loading a static import and cause import()
-// to reject its promise with a TypeError.
+// Only the "type" import attribute is supported; unsupported attributes cause a SyntaxError when
+// loading a static import and cause import() to reject its promise with a TypeError.
+// Unpaired UTF-16 surrogates in Go string specifiers and attribute values in req are replaced with
+// U+FFFD.
 //
 // An import fails with a TypeError when there is no loader, when f returns a nil [*Module]
 // without an error, or when the module is being loaded by a call that has not finished.

@@ -49,10 +49,14 @@ import (
 // An operation that returns an error checks the type first: when the type is unsupported,
 // the error is a [*ValueError] even if the operation's context is already done.
 type ValueError struct {
+	// Method is the name of the operation that rejected the value.
 	Method string
-	Type   Type
+
+	// Type is the actual [Type] of the value.
+	Type Type
 }
 
+// Error returns a message describing the unsupported operation and value type.
 func (e *ValueError) Error() string {
 	if e == nil {
 		return "<nil>"
@@ -71,9 +75,11 @@ type SyntaxError struct {
 	// Column is the 1-based column number of the error, counted in code points, or 0 if unknown.
 	Column int
 
+	// Message describes the syntax error.
 	Message string
 }
 
+// Error returns a formatted SyntaxError message with its source location.
 func (e *SyntaxError) Error() string {
 	if e == nil {
 		return "<nil>"
@@ -90,6 +96,7 @@ type InternalError struct {
 	Err error
 }
 
+// Error returns the message of the underlying failure.
 func (e *InternalError) Error() string {
 	if e == nil || e.Err == nil {
 		return "<nil>"

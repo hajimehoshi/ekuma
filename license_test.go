@@ -9,20 +9,25 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 // readLeadingSPDX reads the leading comments of path (before the package clause) and returns the
-// SPDX-License-Identifier value (empty if absent) and whether a Code generated header is present.
-func readLeadingSPDX(path string) (spdx string, generated bool, err error) {
+// SPDX-License-Identifier value (empty if absent), whether a leading SPDX-FileCopyrightText header
+// is present, and whether a Code generated header is present.
+func readLeadingSPDX(path string) (spdx string, hasCopyright, generated bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	defer f.Close()
 
-	const spdxPrefix = "// SPDX-License-Identifier:"
+	const (
+		spdxPrefix      = "// SPDX-License-Identifier:"
+		copyrightPrefix = "// SPDX-FileCopyrightText:"
+	)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -32,14 +37,17 @@ func readLeadingSPDX(path string) (spdx string, generated bool, err error) {
 		if rest, ok := strings.CutPrefix(line, spdxPrefix); ok && spdx == "" {
 			spdx = strings.TrimSpace(rest)
 		}
+		if rest, ok := strings.CutPrefix(line, copyrightPrefix); ok && strings.TrimSpace(rest) != "" {
+			hasCopyright = true
+		}
 		if strings.HasPrefix(line, "// Code generated ") {
 			generated = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
-	return spdx, generated, nil
+	return spdx, hasCopyright, generated, nil
 }
 
 func shouldSkipLicenseDir(name string) bool {
@@ -51,6 +59,9 @@ func shouldSkipLicenseDir(name string) bool {
 }
 
 func TestLicenseSPDXHeaders(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("repository filesystem walk is unsupported on js/wasm")
+	}
 	unicodeTables := map[string]bool{
 		"internal/unicode/collation/tables.go":      true,
 		"internal/xstrings/casetables.go":           true,
@@ -84,7 +95,7 @@ func TestLicenseSPDXHeaders(t *testing.T) {
 		}
 
 		rel := filepath.ToSlash(path)
-		spdx, generated, err := readLeadingSPDX(path)
+		spdx, hasCopyright, generated, err := readLeadingSPDX(path)
 		if err != nil {
 			t.Errorf("%s: read header: %v", rel, err)
 			return nil
@@ -92,6 +103,9 @@ func TestLicenseSPDXHeaders(t *testing.T) {
 		if spdx == "" {
 			t.Errorf("%s: missing SPDX-License-Identifier header", rel)
 			return nil
+		}
+		if !hasCopyright {
+			t.Errorf("%s: missing SPDX-FileCopyrightText header", rel)
 		}
 
 		if strings.HasPrefix(rel, "internal/unicode/cldr/") && generated {
@@ -113,6 +127,10 @@ func TestLicenseSPDXHeaders(t *testing.T) {
 			if spdx != "MIT" {
 				t.Errorf("%s: got SPDX-License-Identifier %q, want %q", rel, spdx, "MIT")
 			}
+			return nil
+		}
+		if spdx != "0BSD" {
+			t.Errorf("%s: got SPDX-License-Identifier %q, want %q", rel, spdx, "0BSD")
 		}
 		return nil
 	})
@@ -136,6 +154,9 @@ func TestLicenseSPDXHeaders(t *testing.T) {
 }
 
 func TestLicenseREADMENotices(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("repository filesystem walk is unsupported on js/wasm")
+	}
 	data, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
@@ -155,6 +176,7 @@ func TestLicenseREADMENotices(t *testing.T) {
 		t.Fatal("found no links in README.md ## License section")
 	}
 
+	linked := map[string]bool{}
 	var checked int
 	for _, m := range matches {
 		target := strings.TrimSpace(m[1])
@@ -162,6 +184,8 @@ func TestLicenseREADMENotices(t *testing.T) {
 			continue
 		}
 		checked++
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(target)))
+		linked[clean] = true
 		info, err := os.Stat(filepath.FromSlash(target))
 		if err != nil {
 			t.Errorf("README.md License link %q: %v", target, err)
@@ -177,5 +201,29 @@ func TestLicenseREADMENotices(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Error("found no relative notice or license file links in README.md ## License section")
+	}
+
+	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if path != "." && shouldSkipLicenseDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasPrefix(name, "LICENSE") && !strings.HasPrefix(name, "NOTICE") {
+			return nil
+		}
+		rel := filepath.ToSlash(path)
+		if !linked[rel] {
+			t.Errorf("license/notice file %s is not linked from README.md ## License section", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repository: %v", err)
 	}
 }

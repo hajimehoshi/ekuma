@@ -17,8 +17,9 @@
 // Otherwise, the first nonempty LC_ALL,
 // LC_MESSAGES or LANG environment variable selects it. With none set, the default is
 // the user locale on macOS, iOS and Windows, the system locale on Android, or the
-// system locale configuration on Linux. Other systems and Android builds without Cgo
-// use the locale environment variables only.
+// system locale configuration on Linux. On iOS and Android, system locale detection uses purego
+// and requires Cgo; builds with CGO_ENABLED=0 and other systems use the locale environment
+// variables only.
 // Browser builds use navigator.language. If the host locale is unavailable, C or POSIX,
 // the default is en-US.
 package intl

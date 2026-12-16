@@ -26,11 +26,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
-// VM is a JavaScript virtual machine with the standard built-in objects.
-// The zero value is ready to use. A VM must not be copied after first use.
-// Discard the VM after a context stops a call, an [*InternalError], or a host
-// callback that panics or calls [runtime.Goexit]. Further calls panic.
-// A VM and its values and realms must not be used from more than one goroutine at a time.
 // noCopy may be added to structs which must not be copied after the first use.
 // See https://golang.org/issues/8005#issuecomment-190753527 for details.
 type noCopy struct{}
@@ -38,6 +33,11 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
+// VM is a JavaScript virtual machine with the standard built-in objects.
+// The zero value is ready to use. A VM must not be copied after first use.
+// Discard the VM after a context stops a call, an [*InternalError], or a host
+// callback that panics or calls [runtime.Goexit]. Further calls panic.
+// A VM and its values and realms must not be used from more than one goroutine at a time.
 type VM struct {
 	noCopy noCopy
 
@@ -167,14 +167,16 @@ func (vm *VM) initIfNeeded() {
 //	| []any                  | new array              |
 //	| map[string]any         | new object             |
 //
-// A string is taken to be UTF-8. The keys of a map become properties in sorted order;
-// JavaScript lists array index keys first, in numeric order.
+// A string is taken to be UTF-8. Go integer types (including int64, uint64, and uintptr) convert
+// to IEEE-754 float64 JavaScript Numbers, losing precision above 2^53. The keys of a map become
+// properties in sorted order; JavaScript lists array index keys first, in numeric order.
 // A function of the type underlying [Func] is taken as a [Func].
 // ValueOf panics when x is not one of the expected types, or is a nil pointer, a nil [Func],
 // a pointer to a zero [SharedDataBlock], a *big.Int of more than 2^30 bits, the largest BigInt,
 // or a string exceeding the maximum string length.
 // It panics for a string, symbol, object or function of another VM,
-// including values nested in arrays and maps, for a map or slice that contains itself,
+// including values nested in arrays and maps (also making an actively running foreign VM unusable),
+// for a map or slice that contains itself,
 // for containers nested beyond the nesting depth limit, or for more than 2^24
 // containers and elements in total, counting each map entry as one element.
 //
@@ -620,16 +622,17 @@ func (vm *VM) leaveContainer(i int) {
 // args is valid only until the function returns. The result is converted with [Realm.ValueOf]
 // of the realm of the function, except that a *big.Int in the result of more than 2^30 bits,
 // a string exceeding the maximum string length, nesting beyond the depth limit, or more
-// than 2^24 containers and elements in total throw a RangeError.
+// than 2^24 containers and elements in total throw a RangeError. Returning (nil, nil) yields
+// JavaScript null; return [Undefined], nil to yield undefined.
 //
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.
 // [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
-// FuncOf returns a JavaScript function of the initial realm that calls f. name is the name
-// of the function, which stack traces show. FuncOf panics when f is nil or name exceeds
-// the maximum string length.
+// FuncOf returns a non-constructor JavaScript function of the initial realm with length 0 that
+// calls f. name is the name of the function, which stack traces show. FuncOf panics when f is nil
+// or name exceeds the maximum string length.
 func (vm *VM) FuncOf(name string, f Func) Value {
 	vm.initIfNeeded()
 	return vm.initialRealm.FuncOf(name, f)
@@ -864,9 +867,11 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 }
 
 // SetLocale sets the default locale for locale-sensitive operations in every realm.
-// A locale that is not available uses its longest available prefix, such as "ja" for "ja-XX",
-// and an empty locale or one without an available prefix uses the host default. Existing Intl
-// instances keep their locale. A malformed locale returns an error without changing the default.
+// It has no observable formatting effect unless package github.com/hajimehoshi/ekuma/intl is
+// imported. A locale that is not available uses its longest available prefix, such as "ja" for
+// "ja-XX", and an empty locale or one without an available prefix uses the host default. Existing
+// Intl instances keep their locale. A malformed locale returns an error without changing the
+// default.
 func (vm *VM) SetLocale(locale string) error {
 	vm.initIfNeeded()
 	if locale != "" {

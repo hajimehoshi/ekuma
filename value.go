@@ -18,6 +18,7 @@ import (
 // callable objects have type [TypeFunction], including those with [[IsHTMLDDA]].
 type Type int
 
+// JavaScript value types returned by [Value.Type].
 const (
 	TypeUndefined Type = iota
 	TypeNull
@@ -30,6 +31,7 @@ const (
 	TypeFunction
 )
 
+// String returns the name of the JavaScript type.
 func (t Type) String() string {
 	switch t {
 	case TypeUndefined:
@@ -60,9 +62,10 @@ func (t Type) String() string {
 // === semantics.
 //
 // Strings, symbols, objects and functions belong to their creating VM and may pass between
-// its realms. Passing them into another VM panics, including through
-// host callback results and exceptions. Other primitives may pass between VMs.
-// To share SharedArrayBuffer memory, pass its [SharedDataBlock] to [VM.ValueOf].
+// its realms. Passing them into another VM panics, including through host callback results and
+// exceptions; if the foreign VM is actively running, it also becomes unusable. Other primitives
+// may pass between VMs. To share SharedArrayBuffer memory, pass its [SharedDataBlock] to
+// [VM.ValueOf].
 //
 // When the VM becomes unusable, methods that take a context panic.
 // Other methods remain available.
@@ -222,6 +225,7 @@ func (v Value) String() string {
 }
 
 // Equal reports whether v and w are equal according to the JavaScript === operator.
+// Strings are compared by content without panicking even across different VMs.
 func (v Value) Equal(w Value) bool {
 	return storage.IsStrictlyEqualUnpolled(v.value, w.value)
 }
@@ -264,10 +268,12 @@ func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.Executio
 }
 
 // Get returns the value of the property named name on v.
+// It panics when name exceeds the maximum string length.
 //
 // The error is a [*ValueError] when v is not an object, a function or a string,
 // and a [*ScriptError] when the operation throws a JavaScript exception.
-// If ctx is already done or interrupts the operation or its jobs, the error is the cause of ctx.
+// If ctx is already done or interrupts the operation or its jobs, the VM becomes unusable and the
+// error is [context.Cause](ctx).
 func (v Value) Get(ctx context.Context, name string) (Value, error) {
 	return v.runOp(ctx, "Value.Get", valueReceiverProperty, noOperands(), func(_ *VM, cx *engine.ExecutionContext) (storage.Value, error) {
 		return cx.HostGet(v.value, cx.StringFromGo(name))
@@ -284,7 +290,8 @@ func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
 }
 
 // Set sets the property named name on v to [Realm.ValueOf](x) of v's realm, as an assignment in
-// strict mode does. The errors are those of [Value.Get].
+// strict mode does. It panics when name exceeds the maximum string length. The errors are those of
+// [Value.Get].
 func (v Value) Set(ctx context.Context, name string, x any) error {
 	_, err := v.runOp(ctx, "Value.Set", valueReceiverProperty, singleOperand(x), func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error) {
 		return storage.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(cx, x))
@@ -301,7 +308,7 @@ func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
 }
 
 // Delete deletes the property named name from v, as the delete operator in strict mode does.
-// The errors are those of [Value.Get].
+// It panics when name exceeds the maximum string length. The errors are those of [Value.Get].
 func (v Value) Delete(ctx context.Context, name string) error {
 	_, err := v.runOp(ctx, "Value.Delete", valueReceiverProperty, noOperands(), func(_ *VM, cx *engine.ExecutionContext) (storage.Value, error) {
 		return storage.Undefined, cx.HostDelete(v.value, cx.StringFromGo(name))
@@ -342,7 +349,7 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 }
 
 // Call calls the method named name on v with v as this. The arguments are converted with
-// [Realm.ValueOf] of v's realm.
+// [Realm.ValueOf] of v's realm. It panics when name exceeds the maximum string length.
 // The errors are those of [Value.Get], and a [*ScriptError] when the method throws. When the
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
 // TypeError.
@@ -365,7 +372,8 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 
 // Invoke calls the function v with undefined as this. The arguments are converted with
 // [Realm.ValueOf] of v's realm. The error is a [*ValueError] when v is not a function, and a
-// [*ScriptError] when it throws.
+// [*ScriptError] when it throws. If ctx is already done or stops execution or its jobs, the VM
+// becomes unusable and the error is [context.Cause](ctx).
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
 	return v.invoke(ctx, "Value.Invoke", false, Value{}, args)
 }
@@ -407,12 +415,14 @@ func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
 // PromiseState is the state of a promise.
 type PromiseState int
 
+// Promise states returned by [Value.PromiseState].
 const (
 	PromisePending PromiseState = iota
 	PromiseFulfilled
 	PromiseRejected
 )
 
+// String returns the name of the promise state.
 func (s PromiseState) String() string {
 	switch s {
 	case PromisePending:
