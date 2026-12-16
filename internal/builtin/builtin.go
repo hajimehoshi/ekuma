@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -1152,10 +1153,10 @@ func errorToString(cx *engine.ExecutionContext, this storage.Value, args []stora
 	case msg == "":
 		return cx.NewString(name)
 	}
-	if len(name) > storage.MaxStringLength-2 || len(msg) > storage.MaxStringLength-2-len(name) {
+	if len(name) > limits.MaxStringLength-2 || len(msg) > limits.MaxStringLength-2-len(name) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(len(name) + len(msg) + 2)
 	b.TryWriteString(cx, name)
 	b.TryWriteString(cx, ": ")

@@ -15,6 +15,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -461,7 +462,7 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 	}
 	t.Cleanup(runtime.GC)
 
-	half := wtf8.String(strings.Repeat("a", storage.MaxStringLength/2+2))
+	half := wtf8.String(strings.Repeat("a", limits.MaxStringLength/2+2))
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {
@@ -517,7 +518,7 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 	}
 	t.Cleanup(runtime.GC)
 
-	half := wtf8.String(strings.Repeat("x", storage.MaxStringLength/2+2))
+	half := wtf8.String(strings.Repeat("x", limits.MaxStringLength/2+2))
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {
@@ -569,7 +570,7 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 	}
 	t.Cleanup(runtime.GC)
 
-	maxFlags := wtf8.String(strings.Repeat("g", storage.MaxStringLength))
+	maxFlags := wtf8.String(strings.Repeat("g", limits.MaxStringLength))
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {

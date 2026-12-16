@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -161,7 +162,7 @@ func (cx *ExecutionContext) addDecoratedElement(st *classDecoration, elem int, k
 // auto-accessor with the key k, which is a property key or a private name.
 func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, setter *storage.Object) {
 	name := cx.funcNameOfKey(k)
-	if len("get ")+len(name) > storage.MaxStringLength {
+	if len("get ")+len(name) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	storageName := name
@@ -536,7 +537,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 		private := !name.IsUndefined() && name.RawObject().Class() == storage.ClassPrivateName
 		if private {
 			raw := name.RawObject().RawString()
-			if len(raw)+1 > storage.MaxStringLength {
+			if len(raw)+1 > limits.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
 			def("name", cx.NewString("#"+raw))

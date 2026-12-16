@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -88,7 +89,7 @@ func (r *Realm) FuncOf(name string, f Func) Value {
 // NewArrayBuffer is like [VM.NewArrayBuffer], but the ArrayBuffer belongs to r.
 func (r *Realm) NewArrayBuffer(b []byte) Value {
 	cx := r.context()
-	if len(b) > engine.MaxBufferLength {
+	if len(b) > limits.MaxBufferLength {
 		panic("ekuma: NewArrayBuffer: the slice is too long for an ArrayBuffer")
 	}
 	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
@@ -202,7 +203,7 @@ func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Modul
 
 func (r *Realm) newSyntheticModule(name string, names []string, vals []Value) *Module {
 	for _, exportName := range names {
-		if len(exportName) > storage.MaxStringLength {
+		if len(exportName) > limits.MaxStringLength {
 			panic("ekuma: NewSyntheticModule: export name too long")
 		}
 		if !utf8.ValidString(exportName) {

@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -149,7 +150,7 @@ func TestWriteRepeated(t *testing.T) {
 	for _, a := range samples {
 		for _, s := range samples {
 			for _, count := range []int{1, 5} {
-				b := wtf8.LimitedBuffer{Limit: wtf8.MaxBytes}
+				b := wtf8.LimitedBuffer{Limit: limits.MaxStringLength}
 				b.WriteString(wtf8.FromUTF16(a))
 				if !b.TryWriteRepeated(nil, wtf8.FromUTF16(s), count) {
 					t.Fatalf("TryWriteRepeated(%x, %d) after %x returned false", s, count, a)

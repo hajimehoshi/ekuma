@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
@@ -21,10 +22,10 @@ func TestReplacementCapacity(t *testing.T) {
 	if got := builtin.ReplacementCapacity(5, 3, 0, 2); got != 0 {
 		t.Errorf("capacity for a negative estimate = %d, want 0", got)
 	}
-	if got := builtin.ReplacementCapacity(storage.MaxStringLength-2, 1, 2, 2); got != storage.MaxStringLength {
-		t.Errorf("capacity at the limit = %d, want %d", got, storage.MaxStringLength)
+	if got := builtin.ReplacementCapacity(limits.MaxStringLength-2, 1, 2, 2); got != limits.MaxStringLength {
+		t.Errorf("capacity at the limit = %d, want %d", got, limits.MaxStringLength)
 	}
-	if got := builtin.ReplacementCapacity(storage.MaxStringLength-1, 1, 2, 2); got != 0 {
+	if got := builtin.ReplacementCapacity(limits.MaxStringLength-1, 1, 2, 2); got != 0 {
 		t.Errorf("capacity above the limit = %d, want 0", got)
 	}
 }
@@ -40,7 +41,7 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 	// so length MaxStringLength-1 + "" + lo must succeed at exactly MaxStringLength.
 	callAppend := cx.NewFunction("callAppend", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
 		p := []storage.Value{cx.NewString(hi)}
-		l := storage.MaxStringLength - 1
+		l := limits.MaxStringLength - 1
 		p, l = builtin.AppendStringPart(cx, p, l, cx.NewString(""))
 		_, l = builtin.AppendStringPart(cx, p, l, args[0])
 		return storage.Number(float64(l))
@@ -50,8 +51,8 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendStringPart joining surrogate at MaxStringLength threw: %v", err)
 	}
-	if !v.IsNumber() || int(v.Number()) != storage.MaxStringLength {
-		t.Errorf("joined length = %v, want %d", v, storage.MaxStringLength)
+	if !v.IsNumber() || int(v.Number()) != limits.MaxStringLength {
+		t.Errorf("joined length = %v, want %d", v, limits.MaxStringLength)
 	}
 
 	// One extra byte past MaxStringLength after joining must still throw RangeError.
@@ -164,7 +165,7 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 
 	const hi = "\xed\xa0\x80" // U+D800 (3 WTF-8 bytes)
 	const lo = "\xed\xb0\x80" // U+DC00 (3 WTF-8 bytes)
-	maxLen := storage.MaxStringLength
+	maxLen := limits.MaxStringLength
 
 	runCase := func(t *testing.T, makeInput func() wtf8.String, expr string) {
 		t.Helper()
@@ -238,7 +239,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {
-		cx.Set(cx.Global(), cx.KeyOfString("maxStr"), cx.NewString(wtf8.String(strings.Repeat("a", storage.MaxStringLength))))
+		cx.Set(cx.Global(), cx.KeyOfString("maxStr"), cx.NewString(wtf8.String(strings.Repeat("a", limits.MaxStringLength))))
 	})
 
 	for _, receiver := range []string{`"0123456789abcdef"`, `"a"`} {
@@ -648,7 +649,7 @@ func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
 
 	const hi = "\xed\xa0\x80" // U+D800 (3 WTF-8 bytes)
 	const lo = "\xed\xb0\x80" // U+DC00 (3 WTF-8 bytes)
-	n := (storage.MaxStringLength - 3) / 4
+	n := (limits.MaxStringLength - 3) / 4
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
@@ -675,7 +676,7 @@ func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
 	}
 	t.Cleanup(runtime.GC)
 
-	half := wtf8.String(strings.Repeat("a", storage.MaxStringLength/2+2))
+	half := wtf8.String(strings.Repeat("a", limits.MaxStringLength/2+2))
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {

@@ -318,9 +318,6 @@ func ArgumentStorage(vm *VM) (argsLen, callArgsLen int, cleared bool) {
 	return len(vm.args), len(vm.callArgs), true
 }
 
-// MaxStringLength is the largest length a string may have, in bytes.
-const MaxStringLength = storage.MaxStringLength
-
 // InternalFailureFunc returns a native function that fails with cause.
 func InternalFailureFunc(vm *VM, cause error) Value {
 	vm.initIfNeeded()
@@ -452,6 +449,3 @@ func CallArgsCap(vm *VM) int {
 func ArrayBufferBytes(v Value) []byte {
 	return storage.ArrayBufferData(v.value).Bytes()
 }
-
-// MaxValueDepth is the limit of container nesting depth in [VM.ValueOf].
-const MaxValueDepth = maxValueDepth

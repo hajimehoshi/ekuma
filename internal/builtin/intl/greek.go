@@ -85,7 +85,7 @@ func isGreekCaseLetter(r rune) bool {
 	return unicode.IsLetter(r) && unicode.Is(unicode.Greek, r)
 }
 
-// greekUpper applies Greek tailoring before default uppercasing, enforcing [storage.MaxStringLength]
+// greekUpper applies Greek tailoring before default uppercasing, enforcing [limits.MaxStringLength]
 // with base bytes already produced for preceding runs.
 func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
 	poller := cx

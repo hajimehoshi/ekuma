@@ -25,7 +25,6 @@ var (
 )
 
 const (
-	MaxDepth          = maxDepth
 	MaxRetainedValues = maxRetainedValues
 	MaxRetainedKeys   = maxRetainedKeys
 	MaxRetainedPtrs   = maxRetainedPtrs

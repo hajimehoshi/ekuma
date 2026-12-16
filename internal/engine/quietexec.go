@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -794,7 +795,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			var n int
 			for _, p := range regs[i.B : i.B+i.C] {
 				nbytes := len(p.RawObject().RawString())
-				if nbytes > storage.MaxStringLength-n {
+				if nbytes > limits.MaxStringLength-n {
 					goto retry
 				}
 				n += nbytes

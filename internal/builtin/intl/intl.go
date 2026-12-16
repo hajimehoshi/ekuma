@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
@@ -143,7 +144,7 @@ func arg(args []storage.Value, i int) storage.Value {
 }
 
 // maxStringLength is the maximum byte length for created strings; tests may lower it.
-var maxStringLength = storage.MaxStringLength
+var maxStringLength = limits.MaxStringLength
 
 // checkStringLength throws a RangeError when n is more bytes than a string may have.
 func checkStringLength(cx *engine.ExecutionContext, n int) {

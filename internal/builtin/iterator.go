@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -1135,7 +1136,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 		})
 	}
 	r := getIteratorDirect(cx, it)
-	sb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	sb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	first := true
 	lastPollBytes := 0
 	for {

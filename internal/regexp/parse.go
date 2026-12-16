@@ -14,12 +14,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-const (
-	maxDepth = limits.MaxRegExpDepth
-	maxNodes = limits.MaxRegExpNodes
-	maxInsts = limits.MaxRegExpInsts
-)
-
 type nodeOp uint8
 
 const (
@@ -418,7 +412,7 @@ func (p *parser) mightBothParticipate(a, b int32) bool {
 }
 
 func (p *parser) charge(nodes, insts int) {
-	if nodes > maxNodes-p.nodes || insts > maxInsts-p.insts {
+	if nodes > limits.MaxRegExpNodes-p.nodes || insts > limits.MaxRegExpInsts-p.insts {
 		p.fail("regular expression is too large")
 	}
 	p.nodes += nodes
@@ -432,7 +426,7 @@ func (p *parser) newNode(op nodeOp) *node {
 // enter counts a level of nesting, which leave ends.
 func (p *parser) enter() {
 	p.depth++
-	if p.depth > maxDepth {
+	if p.depth > limits.MaxRegExpDepth {
 		p.fail("regular expression is nested too deeply")
 	}
 }

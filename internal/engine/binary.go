@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -149,7 +150,7 @@ func (cx *ExecutionContext) initIntrinsic(id storage.Intrinsic) *storage.Object 
 
 // checkBufferLength throws a RangeError when a data block of n bytes cannot be created.
 func (cx *ExecutionContext) checkBufferLength(n int64) {
-	if n > MaxBufferLength {
+	if n > limits.MaxBufferLength {
 		cx.ThrowRangeError("array buffer allocation failed")
 	}
 }

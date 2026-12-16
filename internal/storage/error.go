@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -131,7 +132,7 @@ func (d *ErrorData) stackString(r *RealmPart) wtf8.String {
 		if r != nil {
 			poller = r
 		}
-		d.stack = formatStack(poller, d.name, d.msg, d.calls, MaxStringLength)
+		d.stack = formatStack(poller, d.name, d.msg, d.calls, limits.MaxStringLength)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}
@@ -142,7 +143,7 @@ func (d *ErrorData) stackStringUnpolled() wtf8.String {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.pending {
-		d.stack = formatStack(nil, d.name, d.msg, d.calls, MaxStringLength)
+		d.stack = formatStack(nil, d.name, d.msg, d.calls, limits.MaxStringLength)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}

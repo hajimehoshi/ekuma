@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -24,7 +25,7 @@ const (
 	FastDeclined FastResult = iota
 	// FastOK reports that the fast path succeeded.
 	FastOK
-	// FastOverflow reports that the result would exceed [MaxStringLength] bytes.
+	// FastOverflow reports that the result would exceed [limits.MaxStringLength] bytes.
 	FastOverflow
 )
 
@@ -37,7 +38,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		if o.isPacked() && o.ElemCount() > 0 {
 			sepMin := int64(minJoinedBytes(sep))
 			count := int64(o.ElemCount())
-			if sepMin*(count-1)+count > MaxStringLength {
+			if sepMin*(count-1)+count > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
 		}
@@ -56,7 +57,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	var short bool
 	for i, e := range elems {
 		if i > 0 {
-			if n += int64(len(sep)); n > MaxStringLength {
+			if n += int64(len(sep)); n > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
 		}
@@ -73,7 +74,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		} else if !e.IsASCII() {
 			return Value{}, FastDeclined
 		}
-		if n += int64(m); n > MaxStringLength {
+		if n += int64(m); n > limits.MaxStringLength {
 			return Value{}, FastOverflow
 		}
 		if i&(poll.Interval-1) == poll.Interval-1 {
@@ -141,7 +142,7 @@ func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int6
 
 // joinWouldOverflowFrom continues checking whether joining o.elems from index start with running
 // lower-bound byte total n (covering elements and separators before start) is guaranteed to exceed
-// MaxStringLength without observable side effects.
+// limits.MaxStringLength without observable side effects.
 func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf8.String) bool {
 	elems := o.elems
 	sepMin := int64(minJoinedBytes(sep))
@@ -149,7 +150,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 	for i := start; i < len(elems); i++ {
 		if i > 0 {
 			n += sepMin
-			if n > MaxStringLength {
+			if n > limits.MaxStringLength {
 				return true
 			}
 		}
@@ -176,7 +177,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 			// Objects may run user code via ToString and Symbols throw TypeError.
 			return false
 		}
-		if n > MaxStringLength {
+		if n > limits.MaxStringLength {
 			return true
 		}
 		if i&(poll.Interval-1) == poll.Interval-1 {
@@ -187,7 +188,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 }
 
 // joinPackedNumbers joins a packed numeric array with the ASCII separator sep when the result
-// fits in MaxStringLength bytes.
+// fits in limits.MaxStringLength bytes.
 func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastResult) {
 	n := o.ElemCount()
 	if n == 0 {
@@ -195,7 +196,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	}
 	sepLen := len(sep)
 	sepBytes := int64(sepLen) * int64(n-1)
-	if sepBytes+int64(n) > MaxStringLength {
+	if sepBytes+int64(n) > limits.MaxStringLength {
 		return Value{}, FastOverflow
 	}
 	var b strings.Builder
@@ -206,13 +207,13 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		ints := *o.ints()
 		for i, v := range ints {
 			if i > 0 {
-				if int64(b.Len())+int64(sepLen) > MaxStringLength {
+				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 					return Value{}, FastOverflow
 				}
 				b.WriteString(string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
-			if int64(b.Len())+int64(len(s)) > MaxStringLength {
+			if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
 			b.Write(s)
@@ -225,13 +226,13 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	nums := *o.nums()
 	for i, v := range nums {
 		if i > 0 {
-			if int64(b.Len())+int64(sepLen) > MaxStringLength {
+			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
 			b.WriteString(string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
-		if int64(b.Len())+int64(len(s)) > MaxStringLength {
+		if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
 			return Value{}, FastOverflow
 		}
 		b.Write(s)
@@ -244,7 +245,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 
 // AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
 func (r *RealmPart) AppendPackedJSONNumbers(dst []byte, o *Object, n int64) ([]byte, FastResult) {
-	return r.appendPackedJSONNumbers(dst, o, n, MaxStringLength)
+	return r.appendPackedJSONNumbers(dst, o, n, limits.MaxStringLength)
 }
 
 func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxLen int) ([]byte, FastResult) {

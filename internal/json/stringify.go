@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -84,13 +85,13 @@ type Stringifier struct {
 
 // Stringify implements JSON.stringify.
 func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value) storage.Value {
-	return s.stringify(cx, value, replacer, space, storage.MaxStringLength)
+	return s.stringify(cx, value, replacer, space, limits.MaxStringLength)
 }
 
 func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value, limit int) storage.Value {
 	savedDepth := cx.JSONDepth()
 	defer cx.SetJSONDepth(savedDepth)
-	if !cx.EnterJSON(maxDepth + 1) {
+	if !cx.EnterJSON(limits.MaxJSONDepth + 1) {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	w := &writer{
@@ -297,7 +298,7 @@ func (w *writer) appendNumber(n float64) {
 		w.token("null")
 		return
 	}
-	if cap(w.buf)-len(w.buf) < 32 && (cap(w.buf) >= storage.MaxStringLength/2 || w.limit != storage.MaxStringLength) {
+	if cap(w.buf)-len(w.buf) < 32 && (cap(w.buf) >= limits.MaxStringLength/2 || w.limit != limits.MaxStringLength) {
 		var buf [32]byte
 		w.token(string(numconv.AppendNumber(buf[:0], n)))
 		return
@@ -435,7 +436,7 @@ func (w *writer) enter(o *storage.Object) {
 			}
 		}
 	}
-	if !cx.EnterJSON(maxDepth + 1) {
+	if !cx.EnterJSON(limits.MaxJSONDepth + 1) {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	w.stack = append(w.stack, o)
@@ -584,7 +585,7 @@ func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
 func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 	buf := w.buf
 	var i int64
-	for ; i < n && cap(buf) < storage.MaxStringLength/2; i++ {
+	for ; i < n && cap(buf) < limits.MaxStringLength/2; i++ {
 		e, ok := storage.Element(o, i)
 		if !ok || e.IsObject() || e.IsBigInt() {
 			break
@@ -655,8 +656,8 @@ func (w *writer) serializeArray(o *storage.Object) {
 	w.token("[")
 	var start int64
 	// Allow 32 bytes per number including its comma and room for slice growth.
-	if w.replacer == nil && w.gap == "" && w.limit == storage.MaxStringLength &&
-		cap(w.buf) < storage.MaxStringLength/2 && n < storage.MaxStringLength/128 {
+	if w.replacer == nil && w.gap == "" && w.limit == limits.MaxStringLength &&
+		cap(w.buf) < limits.MaxStringLength/2 && n < limits.MaxStringLength/128 {
 		switch buf, res := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); res {
 		case storage.FastOverflow:
 			w.buf = buf

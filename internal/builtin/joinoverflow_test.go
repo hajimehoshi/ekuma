@@ -10,7 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -22,8 +22,8 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 	joinPairBuf.WriteRune(0xD800)
 	joinPairSep := joinPairBuf.String()
 
-	maxSep1M := storage.MaxStringLength / len(sep1M)
-	maxSep1K := storage.MaxStringLength / len(sep1K)
+	maxSep1M := limits.MaxStringLength / len(sep1M)
+	maxSep1K := limits.MaxStringLength / len(sep1K)
 	cases := []struct {
 		name string
 		n    int
@@ -54,14 +54,14 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 		},
 		{
 			name: "surrogate_joining_separator_fits_at_boundary",
-			n:    (storage.MaxStringLength-6)/4 + 2,
+			n:    (limits.MaxStringLength-6)/4 + 2,
 			live: 0,
 			sep:  joinPairSep,
 			want: false,
 		},
 		{
 			name: "surrogate_joining_separator_overflows_past_boundary",
-			n:    (storage.MaxStringLength-6)/4 + 3,
+			n:    (limits.MaxStringLength-6)/4 + 3,
 			live: 0,
 			sep:  joinPairSep,
 			want: true,
@@ -83,7 +83,7 @@ func TestJoinSeparatorsOverflow(t *testing.T) {
 	joinPairBuf.WriteRune(0xD800)
 	joinPairSep := joinPairBuf.String()
 
-	maxSep1M := int64(storage.MaxStringLength / len(sep1M))
+	maxSep1M := int64(limits.MaxStringLength / len(sep1M))
 	cases := []struct {
 		name string
 		n    int64
@@ -110,13 +110,13 @@ func TestJoinSeparatorsOverflow(t *testing.T) {
 		},
 		{
 			name: "surrogate_joining_fits",
-			n:    int64((storage.MaxStringLength-6)/4 + 2),
+			n:    int64((limits.MaxStringLength-6)/4 + 2),
 			sep:  joinPairSep,
 			want: false,
 		},
 		{
 			name: "surrogate_joining_overflows",
-			n:    int64((storage.MaxStringLength-6)/4 + 3),
+			n:    int64((limits.MaxStringLength-6)/4 + 3),
 			sep:  joinPairSep,
 			want: true,
 		},
@@ -144,7 +144,7 @@ func TestArrayJoinSymbolBeforeSeparatorOverflow(t *testing.T) {
 			errName = e.name;
 		}
 		errName;
-	`, storage.MaxStringLength/(1<<20)+3)
+	`, limits.MaxStringLength/(1<<20)+3)
 	s, err := cx.ParseScript(nil, "join_order.js", wtf8.String(src))
 	if err != nil {
 		t.Fatal(err)

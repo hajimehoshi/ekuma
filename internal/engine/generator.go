@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -231,7 +232,7 @@ func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v storage.
 		}
 	}
 	// The limits are checked while g can still be resumed later.
-	if len(caller.frames) >= maxFrames || caller.depth >= maxDepth {
+	if len(caller.frames) >= maxFrames || caller.depth >= limits.MaxEngineDepth {
 		caller.ThrowRangeError("maximum call stack size exceeded")
 	}
 	sp := caller.sp

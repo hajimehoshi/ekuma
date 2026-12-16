@@ -6,6 +6,7 @@ package quiet
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -313,7 +314,7 @@ func wellFormedReplace(s, replacement storage.Value) bool {
 // invalid string length error are handled by the generic call.
 func shortReplacement(subject, match, replacement, maxMatches int) bool {
 	n := int64(subject) + int64(max(replacement-match, 0))*int64(maxMatches)
-	return n <= min(storage.MaxStringLength, maxRegExpKernelBytes)
+	return n <= min(limits.MaxStringLength, maxRegExpKernelBytes)
 }
 
 func replacedString(q Context, b []byte, ascii bool) storage.Value {

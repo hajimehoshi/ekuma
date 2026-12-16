@@ -27,11 +27,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-const (
-	maxDepth = limits.MaxParserDepth
-	maxLinks = limits.MaxParserLinks
-)
-
 // Options describes the context that source text is parsed in.
 type Options struct {
 	// Strict makes the code strict mode code from its start.
@@ -569,7 +564,7 @@ func (p *parser) step() {
 
 func (p *parser) enter() {
 	p.depth++
-	if p.depth > maxDepth {
+	if p.depth > limits.MaxParserDepth {
 		p.failTok("syntax is nested too deeply")
 	}
 }
@@ -582,7 +577,7 @@ func (p *parser) leave() {
 // and a.b.c. The caller restores p.links when the chain ends.
 func (p *parser) enterLink() {
 	p.links++
-	if p.links > maxLinks {
+	if p.links > limits.MaxParserLinks {
 		p.failTok("expression chain is too long")
 	}
 }

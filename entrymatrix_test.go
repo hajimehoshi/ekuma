@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 )
 
 type entryMatrixFixture struct {
@@ -1612,10 +1613,10 @@ func TestEntryMatrixUnsupportedReceiverNestedOperands(t *testing.T) {
 
 		leaf := []any{foreign}
 		deep := leaf
-		for range ekuma.MaxValueDepth - 2 {
+		for range limits.MaxValueDepth - 2 {
 			deep = []any{deep}
 		}
-		// leaf is first reached at maxValueDepth-1 (truncating leaf[0]), then again at depth 1.
+		// leaf is first reached at limits.MaxValueDepth-1 (truncating leaf[0]), then again at depth 1.
 		root := []any{deep, leaf}
 
 		p := recoverHostPanic(func() { _ = f.sym.Set(t.Context(), "k", root) })

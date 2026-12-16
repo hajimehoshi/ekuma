@@ -5,6 +5,7 @@ package json
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -46,7 +47,7 @@ func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, f
 func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *record) storage.Value {
 	cx := r.cx
 	cx.PollStep()
-	if !cx.EnterJSON(maxDepth + 1) {
+	if !cx.EnterJSON(limits.MaxJSONDepth + 1) {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	val := cx.Get(holder, name)

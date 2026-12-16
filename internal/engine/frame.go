@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -111,7 +112,7 @@ var primObjects = [...]*storage.Object{
 const maxFrames = 10000
 
 // MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
-const MaxCallArgs = min(1<<24, defaultMaxStackSlots)
+const MaxCallArgs = min(1<<24, limits.DefaultMaxStackSlots)
 
 var tdzObject = storage.NewMarker(nil)
 
@@ -155,7 +156,7 @@ func (ag *agent) ensureStack(n int) {
 func (ag *agent) growStack(n int) {
 	limit := ag.maxStackSlots
 	if limit <= 0 {
-		limit = defaultMaxStackSlots
+		limit = limits.DefaultMaxStackSlots
 	}
 	if n < 0 || n > limit-stackHeadroom {
 		ag.active.ThrowRangeError("maximum call stack size exceeded")
@@ -518,7 +519,7 @@ func (cx *ExecutionContext) run(stop int, r *storage.RealmPart) storage.Value {
 // exception. An unwound frame leaves the exception pending and returns false.
 // At the depth limit, the frames from stop are dropped and a RangeError is thrown.
 func (cx *ExecutionContext) runFrame(stop int, r *storage.RealmPart) (storage.Value, bool) {
-	if cx.depth >= maxDepth {
+	if cx.depth >= limits.MaxEngineDepth {
 		cx.unwindTo(stop)
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
@@ -661,7 +662,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if cx.Interrupted() {
 				cx.Poll()
 			}
-			if hops >= maxDepth {
+			if hops >= limits.MaxEngineDepth {
 				cx.Run(func() {
 					cx.ThrowRangeError("maximum call stack size exceeded")
 				})

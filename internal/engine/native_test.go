@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -34,8 +35,8 @@ func TestNativeCallLimit(t *testing.T) {
 	if got := v.Number(); got != 1 {
 		t.Errorf("got %v, want 1 (a RangeError)", got)
 	}
-	if deepest != engine.MaxNatives {
-		t.Errorf("got %d nested calls, want %d", deepest, engine.MaxNatives)
+	if deepest != limits.MaxEngineNatives {
+		t.Errorf("got %d nested calls, want %d", deepest, limits.MaxEngineNatives)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -195,7 +196,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return storage.Undefined, false
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = uriDecodeRun(cx, &b.Builder, s, i, i+uriRun, preserveEscapeSet)
@@ -308,7 +309,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (storage.Value, bool) 
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return storage.Undefined, false
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = unescapeRun(&b.Builder, s, i, i+uriRun)

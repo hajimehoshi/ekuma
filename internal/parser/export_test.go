@@ -8,7 +8,6 @@ import (
 )
 
 const (
-	MaxLinks      = maxLinks
 	MaxFreeScopes = maxFreeScopes
 	MaxFreeNames  = maxFreeNames
 	MaxFreeItems  = maxFreeItems

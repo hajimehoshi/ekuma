@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -15,7 +16,7 @@ import (
 
 func TestDeepNestedNamedCaptureGroups(t *testing.T) {
 	const (
-		depth  = regexp.MaxDepth / 2
+		depth  = limits.MaxRegExpDepth / 2
 		groups = 4000
 	)
 	buildDeep := func(inner string) wtf8.String {

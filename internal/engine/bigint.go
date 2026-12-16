@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -363,14 +364,14 @@ func (cx *ExecutionContext) BigIntToString(v storage.Value, radix int) wtf8.Stri
 		if x.Sign() < 0 {
 			sign = 1
 		}
-		if sign+(n+k-1)/k > storage.MaxStringLength {
+		if sign+(n+k-1)/k > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-	} else if float64(n-1)/math.Log2(float64(radix)) > storage.MaxStringLength {
+	} else if float64(n-1)/math.Log2(float64(radix)) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	s := numconv.FormatBigInt(cx, x, radix)
-	if len(s) > storage.MaxStringLength {
+	if len(s) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	return s

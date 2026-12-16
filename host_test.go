@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 )
 
 // run runs src in vm and returns the result as a string.
@@ -1375,11 +1376,11 @@ func TestValueOfSubSliceCycles(t *testing.T) {
 	})
 
 	makeDeepChain := func() []any {
-		s := make([]any, ekuma.MaxValueDepth+1)
-		for i := range ekuma.MaxValueDepth - 1 {
+		s := make([]any, limits.MaxValueDepth+1)
+		for i := range limits.MaxValueDepth - 1 {
 			s[i] = s[i+1:]
 		}
-		s[ekuma.MaxValueDepth-1] = s
+		s[limits.MaxValueDepth-1] = s
 		return s
 	}
 	makePrefixCycle := func() []any {
@@ -2225,7 +2226,7 @@ func TestHostNameLengthLimit(t *testing.T) {
 	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
 		t.Skip("allocates a string beyond the maximum length")
 	}
-	name := strings.Repeat("x", ekuma.MaxStringLength+1)
+	name := strings.Repeat("x", limits.MaxStringLength+1)
 	var vm ekuma.VM
 	if recoverHostPanic(func() {
 		vm.FuncOf(name, func(context.Context, ekuma.Value, []ekuma.Value) (any, error) { return nil, nil })

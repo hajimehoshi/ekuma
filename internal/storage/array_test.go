@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -439,7 +440,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("string_overflow", func(t *testing.T) {
 		chunk := r.NewASCIIString(wtf8.String(strings.Repeat("a", 1<<16)))
-		count := MaxStringLength/(1<<16) + 1
+		count := limits.MaxStringLength/(1<<16) + 1
 		elems := make([]Value, count)
 		for i := range elems {
 			elems[i] = chunk
@@ -453,7 +454,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("mixed_and_non_ascii_overflow", func(t *testing.T) {
 		chunk := r.NewASCIIString(wtf8.String(strings.Repeat("a", 1<<16)))
-		count := MaxStringLength/(1<<16) + 2
+		count := limits.MaxStringLength/(1<<16) + 2
 
 		makeElems := func() []Value {
 			elems := make([]Value, count)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -50,7 +51,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 			if y == "" {
 				return a
 			}
-			if len(y) > storage.MaxStringLength-len(a.RawObject().RawString()) {
+			if len(y) > limits.MaxStringLength-len(a.RawObject().RawString()) {
 				cx.ThrowRangeError("invalid string length")
 			}
 			sb.WriteString(&cx.Poller, string(y))
@@ -60,7 +61,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 			if n == 0 {
 				return a
 			}
-			if n > storage.MaxStringLength-len(a.RawObject().RawString()) {
+			if n > limits.MaxStringLength-len(a.RawObject().RawString()) {
 				cx.ThrowRangeError("invalid string length")
 				// ThrowRangeError does not return. Returning keeps b's bits out of what
 				// Concat saves on entry.
@@ -119,10 +120,10 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	if y == "" && a.IsString() {
 		return a
 	}
-	if len(y) > storage.MaxStringLength-len(x) {
+	if len(y) > limits.MaxStringLength-len(x) {
 		ar := a.IsString() && a.RawObject().IsReversed()
 		br := b.IsString() && b.RawObject().IsReversed()
-		if !storage.JoinsPair(x, ar, y, br) || len(y)-2 > storage.MaxStringLength-len(x) {
+		if !storage.JoinsPair(x, ar, y, br) || len(y)-2 > limits.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 		}
 	}
@@ -248,7 +249,7 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 // ASCII bytes y.
 func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) storage.Value {
 	aN := a.StringByteLength()
-	if len(y) > storage.MaxStringLength-aN {
+	if len(y) > limits.MaxStringLength-aN {
 		cx.ThrowRangeError("invalid string length")
 	}
 	n := aN + len(y)
@@ -325,7 +326,7 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) st
 // non-empty string b.
 func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) storage.Value {
 	bN := b.StringByteLength()
-	if len(x) > storage.MaxStringLength-bN {
+	if len(x) > limits.MaxStringLength-bN {
 		cx.ThrowRangeError("invalid string length")
 	}
 	n := len(x) + bN
@@ -527,7 +528,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			}
 			return acc
 		}
-		if nbytes > storage.MaxStringLength-n {
+		if nbytes > limits.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
@@ -619,12 +620,12 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 	return cx.newBuffered(parts, n, ca.Appends() >= storage.BufferAfter)
 }
 
-// checkConcatLength throws a RangeError if concatenating parts exceeds [storage.MaxStringLength].
+// checkConcatLength throws a RangeError if concatenating parts exceeds [limits.MaxStringLength].
 func (cx *ExecutionContext) checkConcatLength(parts []storage.Value) {
 	var n int
 	for _, p := range parts {
 		nbytes := len(p.RawObject().RawString())
-		if nbytes > storage.MaxStringLength-n {
+		if nbytes > limits.MaxStringLength-n {
 			cx.checkConcatLengthSlow(parts)
 			return
 		}
@@ -648,7 +649,7 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []storage.Value) {
 		) {
 			n -= 2
 		}
-		if nbytes > storage.MaxStringLength-n {
+		if nbytes > limits.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
@@ -751,7 +752,7 @@ func (cx *ExecutionContext) prependStrings(parts []storage.Value, b *storage.Obj
 		if !pASCII && !nextASCII && storage.JoinsPair(p, false, next, nextReversed) {
 			return storage.Value{}, false
 		}
-		if len(p) > storage.MaxStringLength-n {
+		if len(p) > limits.MaxStringLength-n {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += len(p)
@@ -781,7 +782,7 @@ func (cx *ExecutionContext) concatenated(s wtf8.String, count storage.ConcatCoun
 func (cx *ExecutionContext) appendString(a, b storage.Value) storage.Value {
 	if a.RawObject().ExtConcatCount().Appends() >= storage.BufferAfter {
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
+		if bLen > 0 && bLen <= limits.MaxStringLength-aLen &&
 			!b.RawObject().IsReversed() && a.IsASCII() && b.IsASCII() {
 			sb := new(storage.StringBuf)
 			sb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
@@ -811,7 +812,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 	// An ASCII suffix cannot join a surrogate pair.
 	if b.RawObject().IsKnownForwardASCII() {
 		y := b.RawObject().RawString()
-		if len(y) > storage.MaxStringLength-len(x) {
+		if len(y) > limits.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -820,7 +821,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		return true
 	}
 	if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
-		if n > storage.MaxStringLength-len(x) {
+		if n > limits.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -837,7 +838,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		if a.RawObject() == b.RawObject() || !sb.CanRewriteTail(3) {
 			return false
 		}
-		if len(y)-2 > storage.MaxStringLength-len(x) {
+		if len(y)-2 > limits.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -845,7 +846,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		a.RawObject().ExtendExclusiveJoined(sb, len(x), y)
 		return true
 	}
-	if len(y) > storage.MaxStringLength-len(x) {
+	if len(y) > limits.MaxStringLength-len(x) {
 		cx.ThrowRangeError("invalid string length")
 		return false
 	}
@@ -858,7 +859,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 func (cx *ExecutionContext) prependString(a, b storage.Value) storage.Value {
 	if a.RawObject().ExtConcatCount().Prepends() >= storage.BufferAfter {
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
+		if bLen > 0 && bLen <= limits.MaxStringLength-aLen &&
 			!b.RawObject().IsReversed() && a.IsASCII() && b.IsASCII() {
 			rb := new(storage.ReversedBuilder)
 			rb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
@@ -896,7 +897,7 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 		if a.RawObject() == b.RawObject() || !rb.CanRewriteHead(3) {
 			return false
 		}
-		if len(y)-2 > storage.MaxStringLength-len(x) {
+		if len(y)-2 > limits.MaxStringLength-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -904,7 +905,7 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 		a.RawObject().ExtendHeadExclusiveJoined(rb, b.StringLength())
 		return true
 	}
-	if len(y) > storage.MaxStringLength-len(x) {
+	if len(y) > limits.MaxStringLength-len(x) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	ascii := storage.IsASCII(b, y)
@@ -929,7 +930,7 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 		if n == 0 {
 			return 0, true
 		}
-		if n > storage.MaxStringLength-oldLen {
+		if n > limits.MaxStringLength-oldLen {
 			cx.ThrowRangeError("invalid string length")
 		}
 		bytes := shortstrings.Bytes(bits.ReverseBytes64(data))
@@ -939,7 +940,7 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 	if !prefix.RawObject().IsKnownForwardASCII() {
 		return 0, false
 	}
-	if n > storage.MaxStringLength-oldLen {
+	if n > limits.MaxStringLength-oldLen {
 		cx.ThrowRangeError("invalid string length")
 	}
 	rb.WriteReversed(&cx.Poller, prefix.RawObject().RawString())

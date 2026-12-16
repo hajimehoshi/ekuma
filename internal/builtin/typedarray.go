@@ -12,6 +12,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -1302,7 +1303,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 			return joinIntTypedArray(cx, t, n, live, string(sep))
 		}
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	lastPollBytes := 0
 	for i := range n {
 		cx.PollAt(int64(i))
@@ -1325,12 +1326,12 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 // typedArrayJoinOverflows reports whether joining a typed array of length n with live non-undefined
-// elements and separator sep is guaranteed to exceed storage.MaxStringLength bytes.
+// elements and separator sep is guaranteed to exceed limits.MaxStringLength bytes.
 func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
 	if n <= 0 {
 		return false
 	}
-	if live > storage.MaxStringLength {
+	if live > limits.MaxStringLength {
 		return true
 	}
 	if n == 1 || len(sep) == 0 {
@@ -1342,7 +1343,7 @@ func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
 	if wtf8.JoinsPair(sep, sep) {
 		step -= 2
 	}
-	rem := int64(storage.MaxStringLength) - int64(live)
+	rem := int64(limits.MaxStringLength) - int64(live)
 	if int64(len(sep)) > rem {
 		return true
 	}
@@ -1404,12 +1405,12 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	if typ == element.Uint8 || typ == element.Uint8Clamped {
 		perElem = 3
 	}
-	est := min(sepTotal+min(live, storage.MaxStringLength/perElem)*perElem, storage.MaxStringLength)
+	est := min(sepTotal+min(live, limits.MaxStringLength/perElem)*perElem, limits.MaxStringLength)
 	var sb strings.Builder
 	sb.Grow(min(est, poll.Interval))
 	var numBuf [16]byte
 	writeSep := func() {
-		if sb.Len()+len(sep) > storage.MaxStringLength {
+		if sb.Len()+len(sep) > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if len(sep) <= poll.Interval {
@@ -1427,7 +1428,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		if k > 0 {
 			writeSep()
 		}
-		if sb.Len()+len(num) > storage.MaxStringLength {
+		if sb.Len()+len(num) > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
 		sb.Write(num)
@@ -1458,7 +1459,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 			}
 			lockedRunsStep(cx, t, 0, live, stepLimit, false, func(b []byte, i, j int) bool {
 				end := min(j, len(b)/size)
-				if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
+				if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= limits.MaxStringLength {
 					if (typ == element.Uint8 || typ == element.Uint8Clamped) && len(sep) <= 1 {
 						var chunk [256]byte
 						buf := chunk[:0]
@@ -1737,8 +1738,8 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 		return cx.NewString("")
 	}
 	defer cx.LeaveLocaleJoin()
-	overflow := n-1 > storage.MaxStringLength
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	overflow := n-1 > limits.MaxStringLength
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var length int64
 	lastPollBytes := 0
 	for i := range n {
@@ -1749,7 +1750,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 		}
 		if i > 0 {
 			if overflow {
-				if length >= int64(storage.MaxStringLength) {
+				if length >= int64(limits.MaxStringLength) {
 					cx.ThrowRangeError("invalid string length")
 				}
 				length++
@@ -1760,7 +1761,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 		if e := getAt(cx, o, int64(i)); !e.IsNullish() {
 			s := cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e))
 			if overflow {
-				if int64(len(s)) > int64(storage.MaxStringLength)-length {
+				if int64(len(s)) > int64(limits.MaxStringLength)-length {
 					cx.ThrowRangeError("invalid string length")
 				}
 				length += int64(len(s))

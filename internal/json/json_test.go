@@ -17,6 +17,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -768,7 +769,7 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 		cx, _ := engine.NewExecutionContext(nil)
 		builtin.Install(cx)
 		var s json.Stringifier
-		keyText := wtf8.String(strings.Repeat("\x00", storage.MaxStringLength/6+1))
+		keyText := wtf8.String(strings.Repeat("\x00", limits.MaxStringLength/6+1))
 		key := cx.Intern(keyText)
 
 		// Omitted values (undefined, symbol, callable) must skip quoting key.
@@ -1007,7 +1008,7 @@ func TestParseDeepNestingWithoutReviver(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 
-	depth := json.MaxDepth + 1
+	depth := limits.MaxJSONDepth + 1
 	cases := []struct {
 		name string
 		src  wtf8.String
@@ -1217,27 +1218,27 @@ func TestParseEmptyContainerMaxDepth(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var p json.Parser
-			atLimit := makeNested(json.MaxDepth, tc.array, tc.inner)
+			atLimit := makeNested(limits.MaxJSONDepth, tc.array, tc.inner)
 			fnOK := cx.NewFunction("parseOK", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
 				return p.Parse(cx, atLimit)
 			})
 			if _, err := cx.HostCall(fnOK, storage.Undefined, nil); err != nil {
-				t.Errorf("Parse at MaxDepth (%d): unexpected error %v", json.MaxDepth, err)
+				t.Errorf("Parse at MaxJSONDepth (%d): unexpected error %v", limits.MaxJSONDepth, err)
 			}
 
-			overLimit := makeNested(json.MaxDepth+1, tc.array, tc.inner)
+			overLimit := makeNested(limits.MaxJSONDepth+1, tc.array, tc.inner)
 			fnFail := cx.NewFunction("parseFail", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
 				return p.Parse(cx, overLimit)
 			})
 			if _, err := cx.HostCall(fnFail, storage.Undefined, nil); !isRangeError(err) {
-				t.Errorf("Parse at MaxDepth+1 (%d): got %v, want RangeError", json.MaxDepth+1, err)
+				t.Errorf("Parse at MaxJSONDepth+1 (%d): got %v, want RangeError", limits.MaxJSONDepth+1, err)
 			}
 		})
 	}
 }
 
 func TestReentrantJSONDepthLimit(t *testing.T) {
-	half := json.MaxDepth/2 + 10
+	half := limits.MaxJSONDepth/2 + 10
 	cases := []struct {
 		name string
 		src  string

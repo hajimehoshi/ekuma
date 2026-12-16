@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -601,7 +602,7 @@ skip:
 
 // maxTokenBytes is the maximum byte length of a decoded string literal,
 // template span, or identifier name. Overridden in tests.
-var maxTokenBytes = wtf8.MaxBytes
+var maxTokenBytes = limits.MaxStringLength
 
 // scanIdentName scans an IdentifierName starting at start, whose first character is
 // known to be an identifier start or a backslash, and sets p.pos to its end.

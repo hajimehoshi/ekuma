@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -921,66 +922,66 @@ func (cx *ExecutionContext) templateObject(t *storage.TemplateSite) *storage.Obj
 }
 
 // HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
-// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
+// It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostStringValue(s string) storage.Value {
 	return cx.NewString(HostStringText(s))
 }
 
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
-// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
+// It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostPropKeyValue(s string) storage.PropKey {
 	return cx.KeyOfStringUnpolled(HostStringText(s))
 }
 
 // HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.
 func HostStringText(s string) wtf8.String {
-	if len(s) > storage.MaxStringLength {
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
+	if len(s) > limits.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
 	}
 	w := wtf8.FromValidUTF8(nil, s)
-	if len(w) > storage.MaxStringLength {
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
+	if len(w) > limits.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), limits.MaxStringLength))
 	}
 	return w
 }
 
 // StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
-// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
+// It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) StringFromGo(s string) storage.Value {
 	return cx.HostString(s, false)
 }
 
 // HostString returns the Go string s, which is taken to be UTF-8, as a value. When
-// throwOnOverflow is true, a string whose encoded form exceeds [storage.MaxStringLength] bytes
+// throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength] bytes
 // throws a RangeError; otherwise it panics.
 func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) storage.Value {
 	return cx.NewString(cx.hostWTF8(s, throwOnOverflow))
 }
 
 // HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.
-// When throwOnOverflow is true, a string whose encoded form exceeds [storage.MaxStringLength]
+// When throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength]
 // bytes throws a RangeError; otherwise it panics.
 func (cx *ExecutionContext) HostPropKey(s string, throwOnOverflow bool) storage.PropKey {
 	return cx.KeyOfString(cx.hostWTF8(s, throwOnOverflow))
 }
 
 func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String {
-	if len(s) > storage.MaxStringLength {
+	if len(s) > limits.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")
 		}
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
 	}
 	var poller poll.Poller
 	if cx.entered.Load() > 0 || cx.canPoll() {
 		poller = cx
 	}
 	w := wtf8.FromValidUTF8(poller, s)
-	if len(w) > storage.MaxStringLength {
+	if len(w) > limits.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")
 		}
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), limits.MaxStringLength))
 	}
 	return w
 }

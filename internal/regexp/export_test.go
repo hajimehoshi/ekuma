@@ -9,10 +9,7 @@ var ErrSyntax = errSyntax
 
 type Error = syntaxError
 
-const (
-	MaxDepth  = maxDepth
-	PollSteps = pollSteps
-)
+const PollSteps = pollSteps
 
 func SortStringsNodeForTest(poller poll.Poller, strs [][]rune) {
 	p := parser{

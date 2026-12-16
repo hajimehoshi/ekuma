@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -447,7 +448,7 @@ func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
 }
 
 func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, backingLen int) Value {
-	if len(s) > maxUncachedLength && len(s) <= MaxStringLength {
+	if len(s) > maxUncachedLength && len(s) <= limits.MaxStringLength {
 		a := &nonASCIISliceText{
 			kind:       KindString,
 			flags:      objASCIIKnown,
@@ -479,7 +480,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 	if len(s) <= shortstrings.MaxBytes {
 		return r.ShortString(s)
 	}
-	if len(s) > maxUncachedLength && len(s) <= MaxStringLength {
+	if len(s) > maxUncachedLength && len(s) <= limits.MaxStringLength {
 		a := &nonASCIIText{
 			kind:  KindString,
 			flags: objASCIIKnown,

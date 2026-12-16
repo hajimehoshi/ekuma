@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -118,8 +119,8 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 		return
 	}
 	newCap := max(cap(b.buf)+cap(b.buf)/2, len(b.buf)+n)
-	if newCap > MaxStringLength && len(b.buf)+n <= MaxStringLength {
-		newCap = MaxStringLength
+	if newCap > limits.MaxStringLength && len(b.buf)+n <= limits.MaxStringLength {
+		newCap = limits.MaxStringLength
 	}
 	nb := make([]byte, len(b.buf), newCap)
 	Copy(p, nb, b.buf)
@@ -132,8 +133,8 @@ const maxDoubleCap = 1 << 20
 
 func (b *StringBuf) growDouble(need int) {
 	newCap := max(cap(b.buf)*2, len(b.buf)+need)
-	if newCap > MaxStringLength && len(b.buf)+need <= MaxStringLength {
-		newCap = MaxStringLength
+	if newCap > limits.MaxStringLength && len(b.buf)+need <= limits.MaxStringLength {
+		newCap = limits.MaxStringLength
 	}
 	nb := make([]byte, len(b.buf), newCap)
 	copy(nb, b.buf)
@@ -610,7 +611,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		return Value{o: a}, true
 	}
 	old := len(sb.buf)
-	if bLen > MaxStringLength-old {
+	if bLen > limits.MaxStringLength-old {
 		return Value{}, false
 	}
 	switch {
@@ -741,7 +742,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			return Value{}, false
 		}
 		total += int64(len(e.o.RawString()))
-		if total > MaxStringLength {
+		if total > limits.MaxStringLength {
 			return Value{}, false
 		}
 	}
@@ -866,7 +867,7 @@ type dequeBuf struct {
 // polling p before allocating large buffers.
 func NewDequeBuf(p *Poller, initialLen int) *dequeBuf {
 	slack := max(initialLen/4, 64)
-	c := min(max(64, initialLen+slack), MaxStringLength)
+	c := min(max(64, initialLen+slack), limits.MaxStringLength)
 	if p != nil && c > PollChunk {
 		p.Poll()
 	}
@@ -889,8 +890,8 @@ func (d *dequeBuf) grow(p *Poller, pre, suf int) {
 	live := d.end - d.start
 	total := pre + live + suf
 	newCap := max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
-	if newCap > MaxStringLength {
-		newCap = max(total, MaxStringLength)
+	if newCap > limits.MaxStringLength {
+		newCap = max(total, limits.MaxStringLength)
 	}
 	if p != nil && newCap > PollChunk {
 		p.Poll()

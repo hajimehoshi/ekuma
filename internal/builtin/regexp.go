@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -606,10 +607,10 @@ func regExpToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 	r := thisObject(cx, this, "RegExp.prototype.toString")
 	src := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeySource))))
 	fl := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeyFlags))))
-	if len(src) > storage.MaxStringLength-2 || len(fl) > storage.MaxStringLength-2-len(src) {
+	if len(src) > limits.MaxStringLength-2 || len(fl) > limits.MaxStringLength-2-len(src) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(len(src) + len(fl) + 2)
 	_ = b.WriteByte('/')
 	b.TryWriteString(cx, src)
@@ -945,7 +946,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		length:   length,
 		template: template,
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -1078,19 +1079,19 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			}
 			if next < 0 {
 				if !named.IsUndefined() && hasDollar {
-					rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+					rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 					subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				}
 				continue
 			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
-				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				continue
 			}
 			if !named.IsUndefined() && hasDollar {
-				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				writeLimited(cx, &b, s.Substring(next, position))
 				writeLimited(cx, &b, rb.String())
@@ -1163,7 +1164,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		template: template,
 	}
 	hasDollar := wtf8.IndexByte(cx, template, '$') >= 0
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -1187,7 +1188,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 				if caps[0] >= next {
 					if !b.TryWriteString(cx, s.Substring(next, caps[0])) || !b.TryWriteString(cx, template) {
 						next = -1
-						b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 					} else {
 						next = caps[1]
 					}
@@ -1195,7 +1196,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 			} else {
 				next = subst.substituteMatch(cx, &b, re, caps, next)
 				if next < 0 {
-					b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+					b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				}
 			}
 		}
@@ -1596,7 +1597,7 @@ func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, starte
 	checkStringLength(cx, b.Len()+(pos-last)+escLen+(len(s)-nextPos))
 	if !*started {
 		*started = true
-		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), storage.MaxStringLength, mapChunk)
+		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), limits.MaxStringLength, mapChunk)
 		b.Grow(grow)
 	}
 	if pos > last {

@@ -65,10 +65,7 @@ type VM struct {
 	valueSliceElems map[uintptr]struct{}
 }
 
-const (
-	valuePathLinearLimit = 32
-	maxValueDepth        = limits.MaxValueDepth
-)
+const valuePathLinearLimit = 32
 
 // containerID identifies a map by its pointer, or a slice by the element slot currently being converted.
 type containerID struct {
@@ -466,7 +463,7 @@ func (vm *VM) pushContainer(id containerID) int {
 // cx.ThrowRangeError.
 func (vm *VM) enterContainerUnpolled(id containerID) int {
 	vm.checkContainerCycle(id)
-	if len(vm.valuePath) >= maxValueDepth {
+	if len(vm.valuePath) >= limits.MaxValueDepth {
 		panic("ekuma: ValueOf: nesting depth exceeded")
 	}
 	return vm.pushContainer(id)
@@ -585,7 +582,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state
 // already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
 func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwRangeError bool) int {
 	vm.checkContainerCycle(id)
-	if len(vm.valuePath) >= maxValueDepth {
+	if len(vm.valuePath) >= limits.MaxValueDepth {
 		if throwRangeError {
 			cx.ThrowRangeError("maximum nesting depth exceeded")
 		}

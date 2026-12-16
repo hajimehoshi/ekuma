@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -19,10 +20,10 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 			r.UnitString(0xD800),
 			r.UnitString(0xDC00),
 		})
-		if r.JoinWouldOverflowFrom(arr, 2, 0, storage.MaxStringLength-5, "") {
+		if r.JoinWouldOverflowFrom(arr, 2, 0, limits.MaxStringLength-5, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-5) = true, want false")
 		}
-		if !r.JoinWouldOverflowFrom(arr, 2, 0, storage.MaxStringLength-3, "") {
+		if !r.JoinWouldOverflowFrom(arr, 2, 0, limits.MaxStringLength-3, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-3) = false, want true")
 		}
 	})
@@ -40,13 +41,13 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 
 		// A leading low surrogate can merge with a preceding high surrogate, saving 2 bytes.
 		minBytes := int64(len(content) - 2)
-		if r.JoinWouldOverflowFrom(arr, 1, 0, storage.MaxStringLength-minBytes, "") {
+		if r.JoinWouldOverflowFrom(arr, 1, 0, limits.MaxStringLength-minBytes, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = true, want false", minBytes)
 		}
 		if !rev.RawObject().IsReversed() {
 			t.Errorf("JoinWouldOverflowFrom unreversed the string")
 		}
-		if !r.JoinWouldOverflowFrom(arr, 1, 0, storage.MaxStringLength-minBytes+1, "") {
+		if !r.JoinWouldOverflowFrom(arr, 1, 0, limits.MaxStringLength-minBytes+1, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = false, want true", minBytes-1)
 		}
 	})
@@ -55,7 +56,7 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 func TestJoinStringsDeclinesNonStringBeforeLaterSeparatorOverflow(t *testing.T) {
 	r := storage.NewTestArrayRealm()
 	sep := wtf8.String(strings.Repeat("a", 1<<20))
-	n := storage.MaxStringLength/len(sep) + 3
+	n := limits.MaxStringLength/len(sep) + 3
 	elems := make([]storage.Value, n)
 	x := r.NewString("x")
 	for i := range elems {

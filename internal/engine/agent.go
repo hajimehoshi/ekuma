@@ -20,13 +20,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
-const (
-	maxDepth             = limits.MaxEngineDepth
-	maxNatives           = limits.MaxEngineNatives
-	defaultMaxStackSlots = limits.DefaultMaxStackSlots
-	MaxBufferLength      = limits.MaxBufferLength
-)
-
 // NativeFunc is a function implemented in Go.
 //
 // args is only valid until the function returns. An exception is thrown with the Throw methods of
@@ -192,8 +185,8 @@ type nativeCall struct {
 }
 
 // pushNative records the start of the call of the native function f with the receiver this for
-// newTarget, which is nil in a call. It throws a RangeError when maxNatives calls of native
-// functions are running.
+// newTarget, which is nil in a call. It throws a RangeError when limits.MaxEngineNatives calls of
+// native functions are running.
 func (cx *ExecutionContext) pushNative(f *storage.Object, this storage.Value, newTarget *storage.Object) {
 	n := len(cx.natives)
 	if n == cap(cx.natives) {
@@ -205,16 +198,16 @@ func (cx *ExecutionContext) pushNative(f *storage.Object, this storage.Value, ne
 }
 
 // growNatives makes room for one more call of a native function, or throws a RangeError when
-// maxNatives calls are running.
+// limits.MaxEngineNatives calls are running.
 //
 //go:noinline
 func (cx *ExecutionContext) growNatives() {
-	if len(cx.natives) >= maxNatives {
+	if len(cx.natives) >= limits.MaxEngineNatives {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
-	// The capacity never exceeds maxNatives, so that a push checks only for a full slice.
+	// The capacity never exceeds limits.MaxEngineNatives, so that a push checks only for a full slice.
 	s := slices.Grow(cx.natives, 1)
-	cx.natives = s[:len(s):min(cap(s), maxNatives)]
+	cx.natives = s[:len(s):min(cap(s), limits.MaxEngineNatives)]
 }
 
 // callNative dispatches a native call or construction. A proxy inherits its caller's context.
@@ -500,7 +493,7 @@ const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets 
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	host := &Host{
 		thrown:        storage.Undefined,
-		maxStackSlots: defaultMaxStackSlots,
+		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
 	host.SetHostDefined(hostDefined)
 	host.SetMaxBigIntResultBits(maxBigIntBits)
@@ -623,12 +616,12 @@ func (ag *agent) restoreException(v storage.Value) {
 func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object {
 	e := cx.NewErrorObject(cx.Intrinsic(ErrorPrototypeIntrinsic(kind)))
 	// A message that quotes a value of the script can be longer than a string may be.
-	clipped := storage.Clip(msg, storage.MaxStringLength, "")
+	clipped := storage.Clip(msg, limits.MaxStringLength, "")
 	var poller poll.Poller
 	if cx.entered.Load() > 0 {
 		poller = cx
 	}
-	w := storage.Clip(wtf8.FromValidUTF8(poller, clipped), storage.MaxStringLength, "")
+	w := storage.Clip(wtf8.FromValidUTF8(poller, clipped), limits.MaxStringLength, "")
 	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(w), storage.FlagsHidden)
 	e.SetExtState(cx.newErrorData(e, w, len(cx.frames), len(cx.natives)))
 	return e

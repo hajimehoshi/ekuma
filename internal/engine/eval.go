@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -636,7 +637,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []stor
 			params = cx.ToString(args[0])
 			body = cx.ToString(args[1])
 		default:
-			b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+			b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 			for i, a := range args[:len(args)-1] {
 				cx.PollAt(int64(i))
 				if i > 0 {

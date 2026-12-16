@@ -16,14 +16,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-const (
-	// maxArrayFromPresize is the largest number of elements that Array.from reserves for the values
-	// of an iterator before it has them.
-	maxArrayFromPresize = 1 << 16
-
-	// maxFlatDepth is the nesting depth at which Array.prototype.flat throws a RangeError.
-	maxFlatDepth = limits.MaxFlatDepth
-)
+// maxArrayFromPresize is the largest number of elements that Array.from reserves for the values
+// of an iterator before it has them.
+const maxArrayFromPresize = 1 << 16
 
 // bigKey returns the property key for an integer index, which may be beyond the array indices.
 func bigKey(cx *engine.ExecutionContext, i int64) storage.PropKey {
@@ -208,7 +203,7 @@ func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v stora
 }
 
 // joinSeparatorsOverflow reports whether the n-1 separators of a join alone exceed
-// storage.MaxStringLength bytes even if every element is empty.
+// limits.MaxStringLength bytes even if every element is empty.
 func joinSeparatorsOverflow(n int64, sep wtf8.String) bool {
 	if n <= 1 || len(sep) == 0 {
 		return false
@@ -217,7 +212,7 @@ func joinSeparatorsOverflow(n int64, sep wtf8.String) bool {
 	if wtf8.JoinsPair(sep, sep) {
 		step -= 2
 	}
-	return n-2 > (int64(storage.MaxStringLength)-int64(len(sep)))/int64(step)
+	return n-2 > (int64(limits.MaxStringLength)-int64(len(sep)))/int64(step)
 }
 
 // joinLenCounter tracks the WTF-8 byte length of a joined string without buffering its bytes,
@@ -235,7 +230,7 @@ func (c *joinLenCounter) addString(s wtf8.String) bool {
 	if c.endsHigh && wtf8.JoinsPair("\xed\xa0\x80", s) {
 		add -= 2
 	}
-	if add > int64(storage.MaxStringLength)-c.length {
+	if add > int64(limits.MaxStringLength)-c.length {
 		return false
 	}
 	c.length += add
@@ -255,7 +250,7 @@ func (c *joinLenCounter) addRepeated(s wtf8.String, count int64) bool {
 	if wtf8.JoinsPair(s, s) {
 		step -= 2
 	}
-	room := int64(storage.MaxStringLength) - c.length
+	room := int64(limits.MaxStringLength) - c.length
 	if first > room || (count > 1 && count-1 > (room-first)/step) {
 		return false
 	}
@@ -269,7 +264,7 @@ func (c *joinLenCounter) addRepeated(s wtf8.String, count int64) bool {
 // or ToString(Invoke(e, method)) when method is not nil.
 func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
 	overflow := joinSeparatorsOverflow(n, sep)
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var counter joinLenCounter
 	checkOverflowAt := math.MaxInt
 	if method == nil && !overflow {
@@ -421,7 +416,7 @@ func (c *flatCollector) result() storage.Value {
 }
 
 // flattenIntoArray implements FlattenIntoArray for the first l elements of src without a mapper function.
-// Nested arrays are kept on an explicit stack bounded by maxFlatDepth.
+// Nested arrays are kept on an explicit stack bounded by limits.MaxFlatDepth.
 func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storage.Object, l int64, depth float64) {
 	type level struct {
 		src   *storage.Object
@@ -467,7 +462,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 			v = getAt(cx, t.src, i)
 		}
 		if t.depth > 0 && cx.IsArray(v) {
-			if len(stack) >= maxFlatDepth {
+			if len(stack) >= limits.MaxFlatDepth {
 				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
 			stack = append(stack, level{

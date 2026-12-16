@@ -18,6 +18,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -2160,7 +2161,7 @@ func TestStringLengthLimits(t *testing.T) {
 	}{
 		{
 			name: "built-in results longer than the string length limit",
-			src: `var s = "x".repeat(` + strconv.Itoa(ekuma.MaxStringLength) + `);
+			src: `var s = "x".repeat(` + strconv.Itoa(limits.MaxStringLength) + `);
 				var r = [];
 				// The short appends make t the tail of a builder, which the last one would extend
 				// in place.
@@ -2207,12 +2208,12 @@ func TestStringLengthLimits(t *testing.T) {
 		},
 		{
 			name: "hexadecimal strings longer than the string length limit",
-			src:  `try { new Uint8Array(` + strconv.Itoa((ekuma.MaxStringLength+1)/2) + `).toHex(); "no error"; } catch (e) { e instanceof RangeError; }`,
+			src:  `try { new Uint8Array(` + strconv.Itoa((limits.MaxStringLength+1)/2) + `).toHex(); "no error"; } catch (e) { e instanceof RangeError; }`,
 			want: "true",
 		},
 		{
 			name: "concatenations longer than the string length limit",
-			src: `var s = "x".repeat(` + strconv.Itoa((ekuma.MaxStringLength+1)/2) + `);
+			src: `var s = "x".repeat(` + strconv.Itoa((limits.MaxStringLength+1)/2) + `);
 				var r = [];
 				for (var f of [() => s + s, () => ` + "`${s}${s}`" + `, () => "" + s + s]) {
 					try { f(); r.push("no error"); } catch (e) { r.push(e instanceof RangeError); }

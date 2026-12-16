@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -170,7 +171,7 @@ func (cx *ExecutionContext) proxyEnter(o *storage.Object, op string) (target, ha
 	if cx.Interrupted() {
 		cx.Poll()
 	}
-	if cx.depth >= maxDepth {
+	if cx.depth >= limits.MaxEngineDepth {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	target = st.Target()

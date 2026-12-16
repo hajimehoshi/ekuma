@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -95,9 +96,9 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	t.Cleanup(runtime.GC)
 	cx := newTestContext(t)
 	sb := new(storage.StringBuf)
-	sb.Grow(nil, storage.MaxStringLength)
+	sb.Grow(nil, limits.MaxStringLength)
 	chunk := strings.Repeat("a", 1<<20)
-	for n := storage.MaxStringLength - 4; sb.Len() < n; {
+	for n := limits.MaxStringLength - 4; sb.Len() < n; {
 		sb.WriteString(nil, chunk[:min(len(chunk), n-sb.Len())])
 	}
 	tail := cx.NewTailString(sb, true)
@@ -108,8 +109,8 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	if _, err := cx.HostCall(appendTo, storage.Undefined, []storage.Value{cx.NewString("abcd")}); err != nil {
 		t.Errorf("appending up to the limit: %v", err)
 	}
-	if got := tail.StringByteLength(); got != storage.MaxStringLength {
-		t.Errorf("length: got %d, want %d", got, storage.MaxStringLength)
+	if got := tail.StringByteLength(); got != limits.MaxStringLength {
+		t.Errorf("length: got %d, want %d", got, limits.MaxStringLength)
 	}
 	_, err := cx.HostCall(appendTo, storage.Undefined, []storage.Value{cx.NewString("a")})
 	if ex, ok := errors.AsType[*storage.Error](err); !ok || cx.ProtoOf(ex.Value.Object()) != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
@@ -129,8 +130,8 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 	t.Cleanup(runtime.GC)
 
 	cx := newTestContext(t)
-	thirdLen := storage.MaxStringLength/3 + 1
-	halfLen := storage.MaxStringLength/2 + 1
+	thirdLen := limits.MaxStringLength/3 + 1
+	halfLen := limits.MaxStringLength/2 + 1
 
 	var chainOver64, tmplOver64 strings.Builder
 	chainOver64.WriteString(`"" + half`)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/modulegraph"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -377,12 +378,12 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 // SyntaxError.
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
 	v, err := cx.enterNoJobs(func() storage.Value {
-		if len(src) > storage.MaxStringLength {
+		if len(src) > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if cx.realm.parseJSON != nil {
 			w := wtf8.FromValidUTF8(cx, src)
-			if len(w) > storage.MaxStringLength {
+			if len(w) > limits.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return cx.realm.parseJSON(cx, w)

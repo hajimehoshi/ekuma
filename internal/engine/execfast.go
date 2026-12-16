@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -1060,7 +1061,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					if sb != nil {
 						old := sb.Len()
-						if old == len(ao.RawString()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
+						if old == len(ao.RawString()) && old+n <= sb.Room() && old+n <= limits.MaxStringLength {
 							if n <= shortstrings.MaxBytes {
 								if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
 									if isPrepend {

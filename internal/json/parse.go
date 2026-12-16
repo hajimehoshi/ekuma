@@ -13,13 +13,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-const (
-	// maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
-	maxRetainedBuffer = 1 << 18
-
-	// maxDepth is the nesting depth at which Parse, Stringify, and [Revive] throw a RangeError.
-	maxDepth = limits.MaxJSONDepth
-)
+// maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
+const maxRetainedBuffer = 1 << 18
 
 // record is a JSON Parse record: what a part of the text produced, for [Revive].
 type record struct {
@@ -229,7 +224,7 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 		start := p.pos
 		switch c := src[p.pos]; c {
 		case '{', '[':
-			if len(p.frames) >= maxDepth {
+			if len(p.frames) >= limits.MaxJSONDepth {
 				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
 			p.pos++

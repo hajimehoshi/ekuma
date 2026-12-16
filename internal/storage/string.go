@@ -4,15 +4,13 @@
 package storage
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
-// MaxStringLength is the largest length a string may have, in bytes.
-const MaxStringLength = wtf8.MaxBytes
-
-// stringPos is a [wtf8.Pos] in a string of at most MaxStringLength bytes.
+// stringPos is a [wtf8.Pos] in a string of at most [limits.MaxStringLength] bytes.
 type stringPos struct {
 	unit int32
 	byte int32
@@ -118,7 +116,7 @@ func (o *Object) StringLength() int {
 
 // cachesUTF16 reports whether the non-ASCII string o keeps its UTF-16 view in its side data.
 func (o *Object) cachesUTF16() bool {
-	if len(o.RawString()) > MaxStringLength {
+	if len(o.RawString()) > limits.MaxStringLength {
 		// Only a host can make such a string.
 		return false
 	}
@@ -309,7 +307,7 @@ func (o *Object) substring(start, end int) wtf8.String {
 	var b wtf8.Pos
 	if end-start <= checkpointInterval {
 		b = wtf8.Seek(s, a, end)
-		if m := o.meta(); m != nil && len(s) <= MaxStringLength {
+		if m := o.meta(); m != nil && len(s) <= limits.MaxStringLength {
 			m.cursor = newStringPos(b)
 		}
 	} else {

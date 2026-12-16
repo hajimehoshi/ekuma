@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -1071,13 +1072,13 @@ func (cx *ExecutionContext) funcNameOfKey(k storage.Value) wtf8.String {
 	case k.IsSymbol():
 		if k.RawObject().Class() == storage.ClassPrivateName {
 			raw := k.RawObject().RawString()
-			if len(raw) > storage.MaxStringLength-1 {
+			if len(raw) > limits.MaxStringLength-1 {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return "#" + raw
 		}
 		if k.RawObject().ExtState() != nil {
-			if len(k.RawObject().RawString()) > storage.MaxStringLength-2 {
+			if len(k.RawObject().RawString()) > limits.MaxStringLength-2 {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return "[" + k.RawObject().RawString() + "]"
@@ -1101,7 +1102,7 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 	case bytecode.NamePrefixSet:
 		name = "set " + name
 	}
-	if len(name) > storage.MaxStringLength {
+	if len(name) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	o := f.RawObject()

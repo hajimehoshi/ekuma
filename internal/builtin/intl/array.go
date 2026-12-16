@@ -5,6 +5,7 @@ package intl
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -19,8 +20,8 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
 	method := cx.Key(storage.KeyToLocaleString)
-	overflow := n-1 > int64(storage.MaxStringLength)
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	overflow := n-1 > int64(limits.MaxStringLength)
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var length int64
 	for i := int64(0); i < n; {
 		if i > 0 {
@@ -46,7 +47,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 		}
 		if i > 0 {
 			if overflow {
-				if *length >= int64(storage.MaxStringLength) {
+				if *length >= int64(limits.MaxStringLength) {
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length++
@@ -60,7 +61,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 				// The indices from i to j-1 read as undefined.
 				if count := j - 1 - i; count > 0 {
 					if overflow {
-						if count > int64(storage.MaxStringLength)-*length {
+						if count > int64(limits.MaxStringLength)-*length {
 							cx.ThrowRangeError("invalid string length")
 						}
 						*length += count
@@ -84,7 +85,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 		if !e.IsNullish() {
 			s := cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options))
 			if overflow {
-				if int64(len(s)) > int64(storage.MaxStringLength)-*length {
+				if int64(len(s)) > int64(limits.MaxStringLength)-*length {
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length += int64(len(s))

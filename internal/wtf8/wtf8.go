@@ -14,12 +14,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
-
-// MaxBytes is the largest length a JavaScript string may have, in bytes.
-const MaxBytes = limits.MaxStringLength
 
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string

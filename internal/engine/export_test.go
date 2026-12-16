@@ -12,6 +12,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -50,9 +51,6 @@ func StackSize(cx *ExecutionContext) int {
 func JobStorage(cx *ExecutionContext) int {
 	return cap(cx.jobs.jobs)
 }
-
-// MaxNatives is the number of calls of native functions that can run at once.
-const MaxNatives = maxNatives
 
 // TraceShortcut records the distance to the next dispatched instruction of f after each
 // execution of its single op site. bypass forces that site to take its generic path.
@@ -189,7 +187,7 @@ func NewRegisters(f *bytecode.Func) *Registers {
 			fp: fp,
 		}},
 		active:        &ExecutionContext{},
-		maxStackSlots: defaultMaxStackSlots,
+		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
 	ag.ensureStack(fp.Nregs() + 1)
 	return &Registers{
@@ -233,7 +231,7 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 		}},
 		active:        &ExecutionContext{},
 		stack:         make([]storage.Value, fp.Nregs()+1),
-		maxStackSlots: defaultMaxStackSlots,
+		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
 	for _, pc := range pcs {
 		ag.checkStep(fp, pc, ag.stack)
