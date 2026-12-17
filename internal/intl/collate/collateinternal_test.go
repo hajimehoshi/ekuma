@@ -21,8 +21,9 @@ func TestMatchComplexPrefersLongerRestOnSamePrefix(t *testing.T) {
 		},
 	}
 	var buf []rune
+	var run ccRun
 	var p poll.Pacer
-	got, consumed, _ := matchComplex(nil, es, []rune{'a', 'b', 'c'}, 1, &buf, &p)
+	got, consumed, _ := matchComplex(nil, es, []rune{'a', 'b', 'c'}, 1, &buf, &run, &p)
 	if !slices.Equal(got, longCE) || consumed != 2 {
 		t.Errorf("matchComplex = (%v, %d), want (%v, 2)", got, consumed, longCE)
 	}

@@ -657,6 +657,10 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 	ces := slices.Grow(buf.ces, min(len(rs), maxGrow))
 	t := c.t
 	afterVariable := false
+	var runBuf [16]ccGroup
+	run := ccRun{
+		groups: runBuf[:0],
+	}
 	for i := 0; i < len(rs); {
 		p.Steps(poller, pollWeight)
 		start := len(ces)
@@ -678,7 +682,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		if t != nil && (r >= lowLimit || t.low[r] != 0) {
 			if es, ok := t.complex[r]; ok {
 				var cs []ce
-				cs, consumed, rs = matchComplex(poller, es, rs, i, &buf.matched, p)
+				cs, consumed, rs = matchComplex(poller, es, rs, i, &buf.matched, &run, p)
 				if cs != nil {
 					ces = append(ces, cs...)
 					handled = true
@@ -706,7 +710,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 			v := rootValue(r)
 			if v&3 == 2 {
 				var nv uint32
-				nv, consumed, rs = matchRootContraction(poller, v, rs, i, &buf.matched, p)
+				nv, consumed, rs = matchRootContraction(poller, v, rs, i, &buf.matched, &run, p)
 				v = nv
 			}
 			ces = appendRootValue(ces, v, r)
@@ -819,6 +823,90 @@ func digitValue(r rune) (byte, bool) {
 type candidates interface {
 	longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (id int, length int, maxLen int, outLive []rune, outLivePos []int)
 	find(want []rune) int
+	maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8
+}
+
+// ccGroup records a maximal contiguous range of runes sharing one non-zero combining class
+// inside an NFD combining sequence. pos advances monotonically past tombstones (-1).
+type ccGroup struct {
+	cc  uint8
+	pos int
+	end int
+}
+
+// ccRun indexes the combining-class transitions of one NFD combining sequence rs[start:end]
+// so discontiguous contraction scans can jump past blocked combining classes in amortized O(1).
+type ccRun struct {
+	start  int
+	end    int
+	groups []ccGroup
+}
+
+func (r *ccRun) ensure(poller poll.Poller, rs []rune, from int, p *poll.Pacer) {
+	if from >= r.start && from < r.end {
+		return
+	}
+	r.start = from
+	r.groups = r.groups[:0]
+	var lastCC uint8
+	k := from
+	for k < len(rs) {
+		p.Steps(poller, pollWeight)
+		if rs[k] < 0 {
+			k++
+			continue
+		}
+		cc := unorm.CombiningClass(rs[k])
+		if cc == 0 {
+			break
+		}
+		if cc > lastCC {
+			if len(r.groups) > 0 {
+				r.groups[len(r.groups)-1].end = k
+			}
+			r.groups = append(r.groups, ccGroup{
+				cc:  cc,
+				pos: k,
+				end: k + 1,
+			})
+			lastCC = cc
+		} else if cc < lastCC {
+			// Guard against non-NFD order by disabling the index for this sequence.
+			r.end = r.start
+			r.groups = r.groups[:0]
+			return
+		}
+		k++
+	}
+	if len(r.groups) > 0 {
+		r.groups[len(r.groups)-1].end = k
+	}
+	r.end = k
+}
+
+func (r *ccRun) nextHigher(poller poll.Poller, rs []rune, skippedMax uint8, p *poll.Pacer) int {
+	lo, hi := 0, len(r.groups)
+	for lo < hi {
+		p.Steps(poller, pollWeight)
+		mid := int(uint(lo+hi) >> 1)
+		if r.groups[mid].cc <= skippedMax {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	for gi := lo; gi < len(r.groups); gi++ {
+		p.Steps(poller, pollWeight)
+		g := &r.groups[gi]
+		for g.pos < g.end && rs[g.pos] < 0 {
+			p.Steps(poller, pollWeight)
+			g.pos++
+		}
+		if g.pos < g.end {
+			return g.pos
+		}
+	}
+	return r.end
 }
 
 // extendLive appends non-tombstone runes from after[*scanPos:] to live (and their offsets in
@@ -839,7 +927,7 @@ func extendLive(poller poll.Poller, after []rune, need int, live []rune, livePos
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match marked as -1 in place.
-func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (int, int, []rune) {
+func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (int, int, []rune) {
 	var liveBuf [16]rune
 	var livePosBuf [16]int
 	best, bestLen, maxLen, live, livePos := cs.longestPrefix(poller, rs[i+1:], liveBuf[:0], livePosBuf[:0], p)
@@ -860,6 +948,12 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 		return best, consumed, rs
 	}
 	matched := append((*matchedBuf)[:0], live[:bestLen]...)
+	maxCandCC := cs.maxNextCC(poller, matched, p)
+	if maxCandCC == 0 {
+		*matchedBuf = matched[:0]
+		return best, consumed, rs
+	}
+	run.ensure(poller, rs, j, p)
 	var skippedMax uint8
 	var skipped bool
 	for j < len(rs) {
@@ -885,16 +979,24 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 				if len(matched) >= maxLen {
 					break
 				}
+				maxCandCC = cs.maxNextCC(poller, matched, p)
+				if maxCandCC == 0 || (skipped && skippedMax >= maxCandCC) {
+					break
+				}
 				continue
 			}
 			matched = matched[:len(matched)-1]
 		}
 		skipped = true
 		skippedMax = max(skippedMax, cc)
-		if skippedMax == 254 {
+		if skippedMax >= maxCandCC {
 			break
 		}
-		j++
+		if j >= run.start && j < run.end {
+			j = run.nextHigher(poller, rs, skippedMax, p)
+		} else {
+			j++
+		}
 	}
 	*matchedBuf = matched[:0]
 	return best, consumed, rs
@@ -958,8 +1060,37 @@ func (r rootCandidates) find(want []rune) int {
 	return -1
 }
 
+func (r rootCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8 {
+	var maxCC uint8
+	wantLen := len(prefix) + 1
+	pos := r.off
+	for range r.n {
+		p.Steps(poller, pollWeight)
+		l := int(u32(r.root, pos))
+		pos += 4
+		if l == wantLen {
+			match := true
+			for x := range prefix {
+				p.Steps(poller, pollWeight)
+				if prefix[x] != rune(u32(r.root, pos+x*4)) {
+					match = false
+					break
+				}
+			}
+			if match {
+				cc := unorm.CombiningClass(rune(u32(r.root, pos+len(prefix)*4)))
+				if cc > maxCC {
+					maxCC = cc
+				}
+			}
+		}
+		pos += (l + 1) * 4
+	}
+	return maxCC
+}
+
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (uint32, int, []rune) {
+func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (uint32, int, []rune) {
 	root := collation.Root()
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(root, off)
@@ -968,7 +1099,7 @@ func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matche
 		off:  off + 8,
 		n:    int(u32(root, off+4)),
 	}
-	valOff, consumed, rs := matchContraction(poller, cands, rs, i, matchedBuf, p)
+	valOff, consumed, rs := matchContraction(poller, cands, rs, i, matchedBuf, run, p)
 	if valOff < 0 {
 		return def, 1, rs
 	}
@@ -1004,6 +1135,32 @@ func (c complexCandidates) find(want []rune) int {
 	return -1
 }
 
+func (c complexCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8 {
+	var maxCC uint8
+	wantLen := len(prefix) + 1
+	for k := range c {
+		p.Steps(poller, pollWeight)
+		rest := c[k].rest
+		if len(rest) == wantLen {
+			match := true
+			for x := range prefix {
+				p.Steps(poller, pollWeight)
+				if rest[x] != prefix[x] {
+					match = false
+					break
+				}
+			}
+			if match {
+				cc := unorm.CombiningClass(rest[len(prefix)])
+				if cc > maxCC {
+					maxCC = cc
+				}
+			}
+		}
+	}
+	return maxCC
+}
+
 // matchPrefixBefore reports whether the non-consumed runes immediately before rs[i] end with prefix.
 func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *poll.Pacer) bool {
 	if len(prefix) > i {
@@ -1026,7 +1183,7 @@ func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *p
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
-func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) ([]ce, int, []rune) {
+func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) ([]ce, int, []rune) {
 	if len(es.prefixed) > 0 {
 		var liveBuf [16]rune
 		var livePosBuf [16]int
@@ -1064,7 +1221,7 @@ func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matc
 	if len(es.plain) == 0 {
 		return nil, 1, rs
 	}
-	k, consumed, rs := matchContraction(poller, es.plain, rs, i, matchedBuf, p)
+	k, consumed, rs := matchContraction(poller, es.plain, rs, i, matchedBuf, run, p)
 	if k < 0 {
 		return nil, 1, rs
 	}

@@ -237,6 +237,7 @@ var narrowingIntAllowlist = map[string]string{
 	"intl/collate.matchRootContraction":         "index/length in static CLDR contraction table",
 	"intl/collate.rootCandidates.find":          "index into static CLDR contraction table",
 	"intl/collate.rootCandidates.longestPrefix": "index into static CLDR contraction table",
+	"intl/collate.rootCandidates.maxNextCC":     "index into static CLDR contraction table",
 	"intl/collate.rootValue":                    "index into static CLDR trie table",
 	"intl/date.civil":                           "bounded JS Date civil year/month/day/time fields",
 	"intl/number.Formatter.digitParts":          "bounded digit/fraction counts (<= MaxStringLength)",

@@ -506,3 +506,33 @@ func TestBurmeseDiscontiguousThenContiguousContraction(t *testing.T) {
 		t.Errorf("Compare(discontiguous+contiguous, broken) = %d, want %d", got, standalone)
 	}
 }
+
+func TestDiscontiguousContractionLinear(t *testing.T) {
+	// Repeated non-starters that begin contractions (U+0F71 ccc=129 in root/"en",
+	// U+0307 ccc=230 in "lt") must not trigger quadratic discontiguous scans.
+	en := collate.New("und", "standard", collate.Options{
+		Strength: 3,
+	})
+	tibetan := wtf8.String(strings.Repeat("\u0F71", 20000))
+	if got := en.Compare(nil, tibetan, tibetan); got != 0 {
+		t.Errorf("en.Compare(20000x U+0F71) = %d, want 0", got)
+	}
+
+	lt := collate.New("lt", "standard", collate.Options{
+		Strength: 3,
+	})
+	dot := wtf8.String(strings.Repeat("\u0307", 20000))
+	if got := lt.Compare(nil, dot, dot); got != 0 {
+		t.Errorf("lt.Compare(20000x U+0307) = %d, want 0", got)
+	}
+
+	// Repeated lower-CCC marks followed by matching higher-CCC marks exercise tombstone
+	// advancement across CCC groups: 5000x U+0F71 + 5000x U+0F72 contracts pairwise into
+	// 5000x (U+0F71+U+0F72), matching U+0F73 repeated 5000 times (NFD of U+0F73 is U+0F71+U+0F72).
+	const n = 5000
+	discontig := wtf8.String(strings.Repeat("\u0F71", n) + strings.Repeat("\u0F72", n))
+	contig := wtf8.String(strings.Repeat("\u0F71\u0F72", n))
+	if got := en.Compare(nil, discontig, contig); got != 0 {
+		t.Errorf("en.Compare(discontiguous U+0F71/U+0F72, contiguous) = %d, want 0", got)
+	}
+}
