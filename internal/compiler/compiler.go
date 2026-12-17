@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -487,10 +486,8 @@ type scratch struct {
 }
 
 // Limits of what is kept for later compilations, so that compiling a large program does not keep
-// its memory alive: the number of scratch sets in freeScratch, and what each set holds. A buffer
-// limit counts the elements of all the buffers of its kind together.
+// its memory alive. A buffer limit counts the elements of all the buffers of its kind together.
 const (
-	maxFreeScratch   = 4
 	maxFreeFns       = 16
 	maxFreeMapLen    = 1024
 	maxSparseMapLen  = 256
@@ -506,20 +503,11 @@ const (
 // chunkSize is the number of symbols or bindings that one allocation holds.
 const chunkSize = 256
 
-// freeScratch holds scratch sets for reuse, which garbage collection does not take away. An
-// empty slot is nil.
-var freeScratch [maxFreeScratch]atomic.Pointer[scratch]
-
-// scratchPool holds the scratch sets for reuse that do not fit in freeScratch.
+// scratchPool holds scratch sets for reuse across compilations.
 var scratchPool sync.Pool
 
 // getScratch returns a scratch set that no other compilation uses.
 func getScratch() *scratch {
-	for i := range freeScratch {
-		if s := freeScratch[i].Load(); s != nil && freeScratch[i].CompareAndSwap(s, nil) {
-			return s
-		}
-	}
 	if s, ok := scratchPool.Get().(*scratch); ok {
 		return s
 	}
@@ -529,11 +517,6 @@ func getScratch() *scratch {
 // putScratch gives back the scratch set s for reuse.
 func putScratch(s *scratch) {
 	s.trim()
-	for i := range freeScratch {
-		if freeScratch[i].Load() == nil && freeScratch[i].CompareAndSwap(nil, s) {
-			return
-		}
-	}
 	scratchPool.Put(s)
 }
 

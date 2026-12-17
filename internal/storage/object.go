@@ -557,9 +557,8 @@ func (o *Object) CachedKey() (*Object, bool) {
 	if k, ok := o.ext.(*Object); ok {
 		return k, true
 	}
-	if m, ok := o.ext.(*objectMeta); ok {
-		k, ok := m.ext.(*Object)
-		return k, ok
+	if m, ok := o.ext.(*stringMeta); ok {
+		return m.cachedKey, m.cachedKey != nil
 	}
 	return nil, false
 }

@@ -141,8 +141,29 @@ const (
 // stackHeadroom is the number of values that [agent.ensureStack] keeps free above what it is asked for.
 const stackHeadroom = 64
 
+func stackLimitFor(n int) uint {
+	if n >= stackHeadroom {
+		return uint(n - stackHeadroom + 1)
+	}
+	return 0
+}
+
+// hasStack reports whether the stack already has room for n values and the headroom, updating
+// stackHigh on the fast path. Keeping growStack out of this helper lets the large exec loop
+// inline the fast-path check.
+func (ag *agent) hasStack(n int) bool {
+	if uint(n) < ag.stackLimit {
+		ag.stackHigh = max(ag.stackHigh, n)
+		if validateExec {
+			ag.moveStack()
+		}
+		return true
+	}
+	return false
+}
+
 func (ag *agent) ensureStack(n int) {
-	if n >= 0 && n <= len(ag.stack)-stackHeadroom {
+	if uint(n) < ag.stackLimit {
 		ag.stackHigh = max(ag.stackHigh, n)
 		if validateExec {
 			ag.moveStack()
@@ -177,6 +198,7 @@ func (ag *agent) growStack(n int) {
 		ag.abandonStack()
 	}
 	ag.stack = s
+	ag.stackLimit = stackLimitFor(len(s))
 	// The open upvalues point into the old stack.
 	for _, u := range ag.openUpvals {
 		u.Relocate(&s[u.Index()])
@@ -222,6 +244,7 @@ func (ag *agent) releaseStack() {
 		// clearStale has cleared the stack.
 		putIdleStack(ag.stack)
 		ag.stack = nil
+		ag.stackLimit = 0
 		ag.stackHigh = 0
 	}
 	if validateExec {
@@ -235,6 +258,7 @@ func (ag *agent) releaseStack() {
 			ag.abandonStack()
 		}
 		ag.stack = nil
+		ag.stackLimit = 0
 		ag.stackHigh = 0
 		return
 	}
@@ -244,6 +268,7 @@ func (ag *agent) releaseStack() {
 		ag.abandonStack()
 	}
 	ag.stack = s
+	ag.stackLimit = stackLimitFor(len(s))
 	ag.stackHigh = ag.sp
 	// The open upvalues point into the old stack.
 	for _, u := range ag.openUpvals {

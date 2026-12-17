@@ -170,6 +170,7 @@ func (ag *agent) moveStack() {
 	clear(s[copy(s, ag.stack[:used]):])
 	ag.abandonStack()
 	ag.stack = s
+	ag.stackLimit = stackLimitFor(len(s))
 	for _, u := range ag.openUpvals {
 		u.Relocate(&s[u.Index()])
 	}
@@ -322,6 +323,7 @@ func (ag *agent) checkIdleStack() {
 	ag.abandonStack()
 	ag.checks.abandoned = nil
 	ag.stack = nil
+	ag.stackLimit = 0
 	ag.stackHigh = 0
 }
 

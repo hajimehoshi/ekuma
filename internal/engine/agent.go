@@ -305,6 +305,10 @@ type agent struct {
 	// outermost call into the engine started, apart from the headroom of [agent.ensureStack].
 	stackHigh int
 
+	// stackLimit is len(stack) - stackHeadroom + 1 when len(stack) >= stackHeadroom, and 0
+	// otherwise, so uint(n) < stackLimit holds iff n is in [0, len(stack)-stackHeadroom].
+	stackLimit uint
+
 	// maxStackSlots is the ceiling on len(stack) in value slots.
 	maxStackSlots int
 

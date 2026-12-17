@@ -459,7 +459,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if setter := ag.active.setPrivate(v, regs[i.B].RawObject(), regs[i.C]); setter != nil {
 				val := regs[i.C]
 				argBase = ag.frames[len(ag.frames)-1].top()
-				ag.ensureStack(argBase + 1)
+				if !ag.hasStack(argBase + 1) {
+					ag.growStack(argBase + 1)
+				}
 				ag.stack[argBase] = val
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				f, callThis, argc, ret, isNew, newTarget = setter, v, 1, int32(fp.Nregs()), false, nil
@@ -1277,7 +1279,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				cur := &ag.frames[len(ag.frames)-1]
 				argc = cur.argc
 				argBase = cur.top()
-				ag.ensureStack(argBase + argc)
+				if !ag.hasStack(argBase + argc) {
+					ag.growStack(argBase + argc)
+				}
 				regs = ag.reload(regs, cur.base, fp)
 				n := min(argc, fp.Nparams())
 				storage.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
@@ -2106,7 +2110,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			if setter != nil {
 				argBase = ag.frames[len(ag.frames)-1].top()
-				ag.ensureStack(argBase + 1)
+				if !ag.hasStack(argBase + 1) {
+					ag.growStack(argBase + 1)
+				}
 				ag.stack[argBase] = rhs
 			}
 			// Both the lookup and making room for a setter argument can move the stack.
@@ -2137,7 +2143,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			cur := &ag.frames[len(ag.frames)-1]
 			argc, ret, isNew, newTarget = cur.argc, i.A, false, nil
 			argBase = cur.top()
-			ag.ensureStack(argBase + argc)
+			if !ag.hasStack(argBase + argc) {
+				ag.growStack(argBase + argc)
+			}
 			regs = ag.reload(regs, cur.base, fp)
 			n := min(argc, fp.Nparams())
 			storage.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
@@ -2274,7 +2282,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				// A native function of the current realm and a proxy are called directly.
 				if info.Realm() == ag.active.realmPart || info.Realm() == nil {
-					ag.ensureStack(argBase + argc)
+					if !ag.hasStack(argBase + argc) {
+						ag.growStack(argBase + argc)
+					}
 					saved := ag.sp
 					ag.sp = argBase + argc
 					r := ag.active.invokeNative(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], nil)
@@ -2302,7 +2312,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				continue
 			}
-			ag.ensureStack(argBase + argc)
+			if !ag.hasStack(argBase + argc) {
+				ag.growStack(argBase + argc)
+			}
 			saved := ag.sp
 			ag.sp = argBase + argc
 			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], isNew, newTarget)
@@ -2368,7 +2380,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				continue
 			}
-			ag.ensureStack(argBase + argc)
+			if !ag.hasStack(argBase + argc) {
+				ag.growStack(argBase + argc)
+			}
 			ag.sp = argBase + argc
 			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], false, nil)
 			if end := ag.sp; start < end {
@@ -2399,7 +2413,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if f == nil || f.Fn() == nil || !ag.active.IsConstructor(f) {
 				ag.active.throwNotConstructor(fp, pc, slices.Clip(regs))
 			}
-			ag.ensureStack(argBase + argc)
+			if !ag.hasStack(argBase + argc) {
+				ag.growStack(argBase + argc)
+			}
 			saved := ag.sp
 			ag.sp = argBase + argc
 			r := ag.active.Construct(f, ag.stack[argBase:argBase+argc:argBase+argc], f)
@@ -2427,7 +2443,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				var superThis storage.Value
 				superIsNew := !pfn.IsDerived()
 				if superIsNew {
-					ag.ensureStack(argBase + argc)
+					if !ag.hasStack(argBase + argc) {
+						ag.growStack(argBase + argc)
+					}
 					saved := ag.sp
 					ag.sp = argBase + argc
 					proto := ag.active.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
@@ -2447,7 +2465,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				continue
 			}
-			ag.ensureStack(argBase + argc)
+			if !ag.hasStack(argBase + argc) {
+				ag.growStack(argBase + argc)
+			}
 			saved := ag.sp
 			ag.sp = argBase + argc
 			r := ag.active.Construct(parent, ag.stack[argBase:argBase+argc:argBase+argc], newTarget)

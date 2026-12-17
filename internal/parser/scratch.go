@@ -5,7 +5,6 @@ package parser
 
 import (
 	"sync"
-	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 )
@@ -27,30 +26,19 @@ type scratch struct {
 }
 
 // Limits of what is kept for later parses, so that parsing a large program does not keep its
-// memory alive: the number of scratch sets in freeScratch, and what each set holds. The name
-// limit is per scope record.
+// memory alive. The name limit is per scope record.
 const (
-	maxFreeScratch = 4
-	maxFreeScopes  = 32
-	maxFreeNames   = 128
-	maxFreeItems   = 1024
-	maxFreeList    = 256
+	maxFreeScopes = 32
+	maxFreeNames  = 128
+	maxFreeItems  = 1024
+	maxFreeList   = 256
 )
 
-// freeScratch holds scratch sets for reuse, which garbage collection does not take away. An
-// empty slot is nil.
-var freeScratch [maxFreeScratch]atomic.Pointer[scratch]
-
-// scratchPool holds the scratch sets for reuse that do not fit in freeScratch.
+// scratchPool holds scratch sets for reuse across parses.
 var scratchPool sync.Pool
 
 // getScratch returns a scratch set that no other parse uses.
 func getScratch() *scratch {
-	for i := range freeScratch {
-		if s := freeScratch[i].Load(); s != nil && freeScratch[i].CompareAndSwap(s, nil) {
-			return s
-		}
-	}
 	if s, ok := scratchPool.Get().(*scratch); ok {
 		return s
 	}
@@ -59,11 +47,6 @@ func getScratch() *scratch {
 
 // putScratch gives back the scratch set s for reuse.
 func putScratch(s *scratch) {
-	for i := range freeScratch {
-		if freeScratch[i].Load() == nil && freeScratch[i].CompareAndSwap(nil, s) {
-			return
-		}
-	}
 	scratchPool.Put(s)
 }
 
