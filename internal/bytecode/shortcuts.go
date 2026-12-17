@@ -663,6 +663,9 @@ func detectSimpleNewWrapper(poller poll.Poller, f *Func) *SimpleNewWrapperSpec {
 	var pacer poll.Pacer
 	for pc+2 < len(code) && code[pc].Op == OpMove {
 		pacer.Step(poller)
+		if len(params) >= MaxInlineObjectValues {
+			return nil
+		}
 		mv := code[pc]
 		j := pc - 1
 		if mv.A != base+2+int32(j) || uint(mv.B) >= uint(f.NumParams) {

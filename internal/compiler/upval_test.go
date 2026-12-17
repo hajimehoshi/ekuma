@@ -181,3 +181,73 @@ func TestUpvalByValue(t *testing.T) {
 		})
 	}
 }
+
+func TestByValuePromotionWithRegsToEndAboveTop(t *testing.T) {
+	prog, err := parser.ParseScript(`
+		function f(a, foo) {
+			let v = 1;
+			let inner;
+			if (a) {
+				inner = function inner() { return v; };
+				foo();
+			} else {
+				v = 2;
+			}
+			return inner;
+		}
+	`, parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := compiler.CompileScript(nil, prog, "test.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := findFunc(f, "inner")
+	if inner == nil || len(inner.Upvals) != 1 {
+		t.Fatalf("no function inner with one upvalue")
+	}
+	if !inner.Upvals[0].ByValue {
+		t.Errorf("ByValue = false, want true (RegsToEnd op above s.top must not clobber wanted regs)")
+	}
+}
+
+func TestSimpleNewWrapperParamLimit(t *testing.T) {
+	build := func(name string, n int) string {
+		params := make([]string, n)
+		for i := range n {
+			params[i] = "p" + string(rune('a'+i))
+		}
+		list := ""
+		for i, p := range params {
+			if i > 0 {
+				list += ", "
+			}
+			list += p
+		}
+		return "function " + name + "(" + list + ") { return new Foo(" + list + "); }\n"
+	}
+	src := build("w16", bytecode.MaxInlineObjectValues) + build("w17", bytecode.MaxInlineObjectValues+1)
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := compiler.CompileScript(nil, prog, "test.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w16 := findFunc(f, "w16")
+	if w16 == nil {
+		t.Fatal("function w16 not found")
+	}
+	if w16.Shortcuts == nil || w16.Shortcuts.SimpleNewWrapper == nil {
+		t.Errorf("w16 (MaxInlineObjectValues params): SimpleNewWrapper = nil, want non-nil")
+	}
+	w17 := findFunc(f, "w17")
+	if w17 == nil {
+		t.Fatal("function w17 not found")
+	}
+	if w17.Shortcuts != nil && w17.Shortcuts.SimpleNewWrapper != nil {
+		t.Errorf("w17 (MaxInlineObjectValues+1 params): SimpleNewWrapper = non-nil, want nil")
+	}
+}

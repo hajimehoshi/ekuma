@@ -570,6 +570,9 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		for _, r := range ops.Writes {
 			pacer.Step(poller)
 			from, to := writtenRegs(code, pc, ops.Extra, counts, r, s.top)
+			if from >= to {
+				continue
+			}
 			if r.Len == bytecode.RegsToEnd {
 				if from >= clobberHigh {
 					continue
