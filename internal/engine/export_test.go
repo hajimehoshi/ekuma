@@ -296,15 +296,11 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 		in := &cp.Code[i]
 		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex |
 			bytecode.FlagAccumulate | bytecode.FlagDiscard
+		if base, ok := in.Op.UnfuseTo(); ok {
+			in.Op = base
+			continue
+		}
 		switch in.Op {
-		case bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
-			in.Op = bytecode.OpGetProp
-		case bytecode.OpIncGetIndex:
-			in.Op = bytecode.OpInc
-		case bytecode.OpPostIncGetIndex:
-			in.Op = bytecode.OpPostInc
-		case bytecode.OpMulAdd, bytecode.OpMulSub:
-			in.Op = bytecode.OpMul
 		case bytecode.OpCopyPropToGlobal:
 			store := cp.Code[in.C-1]
 			in.Op = bytecode.OpResolveGlobal

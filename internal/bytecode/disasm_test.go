@@ -184,3 +184,46 @@ func TestDisassembleOpcodes(t *testing.T) {
 		t.Errorf("more instruction lines than opcodes:\n%s", b.String())
 	}
 }
+
+func TestDisassembleFlags(t *testing.T) {
+	f := &bytecode.Func{
+		Name:    "flags",
+		NumRegs: 3,
+		Code: []bytecode.Instr{
+			{
+				Op:    bytecode.OpAdd,
+				Flags: bytecode.FlagAccumulate,
+				A:     0,
+				B:     0,
+				C:     1,
+			},
+			{
+				Op:    bytecode.OpIncGetIndex,
+				Flags: bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex,
+				A:     1,
+				B:     1,
+			},
+			{
+				Op:    bytecode.OpGetIndex,
+				Flags: bytecode.FlagFuseNext | bytecode.FlagDiscard,
+				A:     2,
+				B:     0,
+				C:     1,
+			},
+			{
+				Op: bytecode.OpReturn,
+				A:  0,
+			},
+		},
+	}
+	var b strings.Builder
+	if err := f.Disassemble(&b); err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	for _, want := range []string{"[accum]", "[compound,unroll]", "[fuse,discard]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Disassemble output missing %s:\n%s", want, got)
+		}
+	}
+}

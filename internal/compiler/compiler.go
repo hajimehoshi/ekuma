@@ -966,13 +966,8 @@ func (f *fn) finish() *bytecode.Func {
 		f.pruneDeadOps()
 		for pc := 0; pc+2 < len(b.Code); pc++ {
 			f.c.step()
-			first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
-			if first.Op == bytecode.OpGetProp &&
-				(pc == 0 || b.Code[pc-1].Op != bytecode.OpGetPropChain && b.Code[pc-1].Op != bytecode.OpCopyPropToGlobal) &&
-				(second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
-					(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
-				second.A != first.B && first.A != first.B &&
-				third.Op == bytecode.OpSetProp && third.A == first.B && third.C == second.A {
+			if b.Code[pc].Op == bytecode.OpGetProp && bytecode.CanPromoteGetPropAdd(b.Code, pc) {
+				first := &b.Code[pc]
 				rewriteInstr(first, bytecode.OpGetPropAdd, first.A, first.B, first.C, 0)
 			}
 		}

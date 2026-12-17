@@ -171,8 +171,39 @@ func (d *disassembler) code() {
 			// Drop the padding of an instruction without operands.
 			d.b = d.b[:end-(nameWidth-len(name))-2]
 		}
+		if flags := f.Code[pc].Flags &^ FlagStrict; flags != 0 {
+			d.appendFlags(flags)
+		}
 		d.b = append(d.b, '\n')
 	}
+}
+
+func (d *disassembler) appendFlags(flags InstrFlags) {
+	d.b = append(d.b, " ["...)
+	first := true
+	add := func(name string) {
+		if !first {
+			d.b = append(d.b, ',')
+		}
+		first = false
+		d.b = append(d.b, name...)
+	}
+	if flags&FlagFuseNext != 0 {
+		add("fuse")
+	}
+	if flags&FlagFuseCompound != 0 {
+		add("compound")
+	}
+	if flags&FlagDiscard != 0 {
+		add("discard")
+	}
+	if flags&FlagAccumulate != 0 {
+		add("accum")
+	}
+	if flags&FlagUnrollIncGetIndex != 0 {
+		add("unroll")
+	}
+	d.b = append(d.b, ']')
 }
 
 // position returns the line and the column of p.

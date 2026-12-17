@@ -10,17 +10,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// IsTailCall reports whether an instruction of op can replace the running frame with the frame
-// of a callee.
-func (op Opcode) IsTailCall() bool {
-	switch op {
-	case OpTailCall, OpTailCallUndef, OpTailCallSpread, OpTailCallEval, OpTailCallEvalSpread,
-		OpTailApplyFwd, OpTailCallFwd:
-		return true
-	}
-	return false
-}
-
 // Covers reports whether h catches the exceptions of the instruction at pc.
 func (h Handler) Covers(pc int) bool {
 	return int(h.Start) <= pc && pc < int(h.End)
@@ -59,17 +48,33 @@ func CanContinueAt(code []Instr, pc, to int) bool {
 }
 
 // MayRead reports whether the instruction at pc of code, which must be valid, may read the
-// register r as [operands.Reads] describes.
+// register r.
 func MayRead(code []Instr, pc, r int) bool {
 	in, x, ops := instrAt(code, pc)
-	return ops.covers(in, x, ops.Reads, r)
+	meta := opcodes[in.Op].meta
+	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 && r == int(in.B)+2 {
+		return false
+	}
+	if ops.covers(in, x, ops.Reads, r) {
+		return true
+	}
+	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
+		return r >= int(in.A-in.C) && r < int(in.A)
+	}
+	return false
 }
 
 // MayWrite reports whether the instruction at pc of code, which must be valid, may write the
-// register r as [operands.Writes] describes.
+// register r.
 func MayWrite(code []Instr, pc, r int) bool {
 	in, x, ops := instrAt(code, pc)
-	return ops.covers(in, x, ops.Writes, r)
+	if ops.covers(in, x, ops.Writes, r) {
+		return true
+	}
+	if opcodes[in.Op].meta&metaWritesNextIterA != 0 && pc+2 < len(code) && r == int(code[pc+2].A) {
+		return true
+	}
+	return false
 }
 
 // mayReadRange reports whether any instruction in code[from:to] may read register r.
@@ -369,9 +374,40 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if fusionTriple(code[pc:pc+3]) || IsBitAndShlAdd(code, pc) {
 		return true
 	}
-	first, mid, last := code[pc], code[second], code[third]
-	return first.Op == OpGetPropAdd && isCompoundAddStep(first, mid) &&
-		last.Op == OpSetProp && last.A == first.B && last.C == mid.A
+	return code[pc].Op == OpGetPropAdd && CanPromoteGetPropAdd(code, pc)
+}
+
+// CanPromoteGetPropAdd reports whether code[pc] is an [OpGetProp] (or [OpGetPropAdd]) followed by
+// an [OpAdd], [OpAddK], [OpInc], or [OpDec] and an [OpSetProp] forming a compound property update.
+func CanPromoteGetPropAdd(code []Instr, pc int) bool {
+	if pc < 0 || pc+2 >= len(code) {
+		return false
+	}
+	first, second, third := code[pc], code[pc+1], code[pc+2]
+	if first.Op != OpGetProp && first.Op != OpGetPropAdd {
+		return false
+	}
+	if first.Op == OpGetProp && pc > 0 && (code[pc-1].Op == OpGetPropChain || code[pc-1].Op == OpCopyPropToGlobal) {
+		return false
+	}
+	return isCompoundAddStep(first, second) &&
+		second.A != first.B && first.A != first.B &&
+		third.Op == OpSetProp && third.A == first.B && third.C == second.A
+}
+
+// SkipsDestWriteWhenFused reports whether code[pc] may skip writing its destination register a
+// when its fused fast path runs.
+func SkipsDestWriteWhenFused(code []Instr, pc int) bool {
+	if pc < 0 || pc >= len(code) {
+		return false
+	}
+	switch code[pc].Op {
+	case OpMulAdd, OpMulSub:
+		return true
+	case OpBitAndK:
+		return IsBitAndShlAdd(code, pc)
+	}
+	return false
 }
 
 // IsBitAndShlAdd reports whether code[pc] is an [OpBitAndK] fused with a following
@@ -526,7 +562,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			in, x, ops := instrAt(code, pc)
 			var out uint64
 			def := clearedDef(in, nclear)
-			if in.Op == OpMulAdd || in.Op == OpMulSub {
+			if SkipsDestWriteWhenFused(code, pc) && in.Op != OpBitAndK {
 				// OpMulAdd and OpMulSub either write in.A and run next (unfused), or skip
 				// writing in.A and execute next directly (fused).
 				if next := NextPC(code, pc); next < len(code) {
@@ -548,7 +584,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 				if !in.Discard() && in.A >= 0 && int(in.A) < nclear {
 					defA = 1 << uint(in.A)
 				}
-				if IsBitAndShlAdd(code, pc) {
+				if SkipsDestWriteWhenFused(code, pc) {
 					// OpBitAndK fused with OpShlK(FlagDiscard) + OpAdd either writes in.A and
 					// runs next (unfused), or skips writing in.A and executes code[next+1] directly.
 					out |= live[next] &^ defA
@@ -638,8 +674,13 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 			mask |= 1 << uint(reg)
 		}
 	}
-	if (in.Op == OpToString || in.Op == OpToAddString) && in.C > 0 {
-		// The strings before a that the instruction checks, which Reads leaves out.
+	meta := opcodes[in.Op].meta
+	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
+		if reg := int(in.B) + 2; reg >= 0 && reg < limit {
+			mask &^= 1 << uint(reg)
+		}
+	}
+	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
 		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
 			mask |= 1 << uint(reg)
 		}

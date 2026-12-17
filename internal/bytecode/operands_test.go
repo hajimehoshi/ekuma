@@ -18,7 +18,7 @@ import (
 // opcodeNames returns the names of the opcodes as bytecode.go declares them, in order.
 func opcodeNames(t *testing.T) []string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "bytecode.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "opcodesgen.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func opcodeNames(t *testing.T) []string {
 		}
 	}
 	if len(names) == 0 {
-		t.Fatal("no opcodes found in bytecode.go")
+		t.Fatal("no opcodes found in opcodesgen.go")
 	}
 	return names
 }

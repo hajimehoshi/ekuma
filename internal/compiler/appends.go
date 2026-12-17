@@ -882,16 +882,10 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	}
 	unconditionalDefA := func(pc int) bool {
 		in := code[pc]
-		if in.Discard() {
+		if in.Discard() || bytecode.SkipsDestWriteWhenFused(code, pc) {
 			return false
 		}
-		if in.Op.UnconditionalDefA() {
-			return true
-		}
-		if in.Op == bytecode.OpBitAndK {
-			return !bytecode.IsBitAndShlAdd(code, pc)
-		}
-		return false
+		return in.Op.UnconditionalDefA() || in.Op == bytecode.OpBitAndK
 	}
 	writeMask := func(pc int, extra bool, countMask, targetMask uint8, writes []bytecode.Regs) uint64 {
 		if targetMask != 0 {

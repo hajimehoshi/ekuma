@@ -501,13 +501,7 @@ func (v *validator) special(pc int, in Instr) error {
 			return v.errorf(pc, errSequence, "not followed by an OpSub with right operand a")
 		}
 	case OpGetPropAdd:
-		if pc+2 >= len(code) {
-			return v.errorf(pc, errSequence, "not followed by OpAdd and OpSetProp")
-		}
-		second, third := code[pc+1], code[pc+2]
-		if !isCompoundAddStep(in, second) ||
-			MayWriteRange(code, pc, pc+2, int(in.B)) ||
-			third.Op != OpSetProp || third.A != in.B || third.C != second.A {
+		if !CanPromoteGetPropAdd(code, pc) {
 			return v.errorf(pc, errSequence, "not followed by an OpAdd and OpSetProp on b")
 		}
 	case OpCopyPropToGlobal:

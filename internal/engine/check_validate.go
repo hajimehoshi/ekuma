@@ -210,22 +210,13 @@ func (ag *agent) checkUninitRegs(fp *storage.FuncProto, fr *frame, pc int, regs 
 }
 
 func mayReadAt(code []bytecode.Instr, pc int, in bytecode.Instr, regs []storage.Value, r int) bool {
-	if in.Op == bytecode.OpSuperSpread && in.C == 1 && r == int(in.B)+2 {
-		return false
-	}
 	if in.Op == bytecode.OpRegExpArg && in.A == in.C+2 && r == int(in.A) {
 		return false
 	}
 	if in.Op == bytecode.OpDisposeBegin && r == int(in.B) && !(regs[in.C].IsNumber() && regs[in.C].Number() == 1) {
 		return false
 	}
-	if bytecode.MayRead(code, pc, r) {
-		return true
-	}
-	if (in.Op == bytecode.OpToString || in.Op == bytecode.OpToAddString) && in.C > 0 {
-		return r >= int(in.A-in.C) && r < int(in.A)
-	}
-	return false
+	return bytecode.MayRead(code, pc, r)
 }
 
 // moveStack moves the values of the stack to fresh storage.
