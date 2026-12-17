@@ -14,7 +14,7 @@
 //   - Strings use WTF-8 and support exclusive append, reversed prepend, and deque builders that
 //     freeze on aliasing or sealing.
 //   - Packages above internal/engine may access only the exported members listed in
-//     internal/engine/testdata/storagemembers.txt (enforced by TestStorageBorder).
+//     internal/archtest/testdata/storagemembers.txt (enforced by TestStorageBorder).
 package storage
 
 import (

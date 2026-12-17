@@ -83,6 +83,8 @@ type program struct {
 	goos   string
 	goarch string
 	pkgs   []checkedPackage
+	// deps holds the transitive imports used by TestStdlibDepsBoundary.
+	deps map[string][]string
 	// engine holds the engine packages in the order of enginePackages.
 	engine []checkedPackage
 	// funcs holds the functions of the engine packages by their folded names.
@@ -249,6 +251,7 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 		Sizes:    types.SizesFor("gc", bt.goarch),
 	}
 	prog := program{
+		deps:   make(map[string][]string),
 		goos:   bt.goos,
 		goarch: bt.goarch,
 	}
@@ -267,6 +270,10 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 					return nil, fmt.Errorf("non-test package %s imports test-only package %s", sp.ImportPath, dep)
 				}
 			}
+		}
+		switch sp.ImportPath {
+		case modulePath, modulePath + "/intl", "crypto/subtle", "crypto/sha256":
+			prog.deps[sp.ImportPath] = sp.Deps
 		}
 		exports[sp.ImportPath] = sp.Export
 		// The export data of a package would bring its own copy of a checked package.

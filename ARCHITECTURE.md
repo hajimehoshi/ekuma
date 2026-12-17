@@ -131,13 +131,12 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
 2. `internal/compiler` performs scope analysis, lexical/var binding resolution, upvalue capture,
    targeted constant folding (such as numeric unary/binary literals and compile-time string
    concatenation), and peephole fusion to emit `bytecode.Func` and `bytecode.Module` records.
-3. Each `bytecode.Instr` is a fixed 16-byte struct (`Op`, `FuseNext`, `Flags`, `FuseCompound`, and
-   three `int32` operands `A`, `B`, `C`). Strict-mode variants share opcodes via `FlagStrict`.
+3. Each 16-byte `bytecode.Instr` starts with `Op` and `Flags`, both backed by `uint16`, followed by
+   three `int32` operands `A`, `B`, and `C`. Strict-mode variants share opcodes via `FlagStrict`.
    Instructions needing more than three operands are followed immediately by an `OpExtra` word.
-4. `FuseNext`, `FuseCompound`, and `FlagUnrollIncGetIndex` mark adjacent pair, triple, and unrolled
-   multi-instruction sequences (such as property-read chains, index-and-increment loops,
-   multiply-add, or property-read-modify-write) that the interpreter can execute without
-   intermediate dispatch.
+4. The `Flags` bits `FlagFuseNext`, `FlagFuseCompound`, and `FlagUnrollIncGetIndex` mark pairs,
+   triples, and unrolled sequences that the interpreter can execute without intermediate dispatch.
+   Examples include property-read chains, index-and-increment loops, and multiply-add operations.
 5. Before finishing a function, the compiler runs `bytecode.TrimClear`, a compile-time liveness
    pass that computes the smallest register prefix that must be cleared on frame entry to prevent
    observing stale values from reused register windows.
@@ -148,7 +147,7 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
 ## Three-tier interpreter execution
 
 `internal/engine` manages call frames and stack storage in `frame.go` and runs bytecode across three
-tiers in `execfast.go`, `quietexec.go`, and `interp.go`:
+tiers in `execfast.go`, `quietexec.go`, `interp.go`, and `interpslow.go`.
 
 1. **Fast tier (`execFast` in `execfast.go`)**: A call-free hot loop handling arithmetic,
    comparisons, branches, local register moves, cached property accesses, and packed array accesses.
@@ -161,9 +160,9 @@ tiers in `execfast.go`, `quietexec.go`, and `interp.go`:
    guaranteed never to reenter JavaScript or host callbacks. Because the call stack and register
    backing slice cannot grow or move during a quiet step, `execQuiet` executes multiple instructions
    in sequence without reloading frame slices on every step.
-3. **General tier (`exec` in `interp.go`)**: Handles calls, returns, closures, exception unwinding,
-   dynamic scopes, generators, async functions, proper tail calls, and slow-path abstract
-   operations.
+3. **General tier** (`exec` in `interp.go` and helpers in `interpslow.go`) handles calls, returns,
+   closures, exception unwinding, dynamic scopes, generators, async functions, proper tail calls,
+   and slow-path abstract operations.
 
 ### Module loading, linking, and evaluation
 
@@ -199,11 +198,10 @@ safe and race-free.
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 17 repository-wide static analysis test files live in
-`internal/archtest/`:
+and binary DWARF tests. The 19 files in `internal/archtest/` cover the following checks and helpers.
 
-- `program_test.go`: Shared cross-target `go/types` program loader used by the static analysis
-  suite.
+- `program_test.go` loads the cross-target `go/types` programs. `validate_test.go` and
+  `novalidate_test.go` select the matching bytecode validation mode.
 - `quietboundary_test.go` and `quietsignature_test.go`: Verify that `internal/quiet` and quiet
   methods cannot reach code that executes JavaScript or host callbacks, cannot bypass exotic
   property lookup semantics, and only expose allowlisted engine operations on `quiet.Context`.
@@ -220,7 +218,8 @@ and binary DWARF tests. The 17 repository-wide static analysis test files live i
   initialization.
 - `safetyboundary_test.go`, `safetypoll_test.go`, `safetyalloc_test.go`, and `safetyconv_test.go`:
   Enforce frame invariants, polling coverage on unbounded loops and bulk operations, recursion
-  depth guards, allocation bounds, numeric conversion boundaries, and string/value ownership rules.
+  depth guards, allocation bounds, numeric conversion boundaries, string/value ownership,
+  standard-library dependencies, and restrictions on unsafe imports and reflection.
 - `intlboundary_test.go`: Enforces `Intl` isolation and audited locale/region access patterns across
   `internal/intl/*` and `internal/builtin/intl`.
 - `vet_test.go`: Runs `go vet` across representative non-host OS/architecture targets.

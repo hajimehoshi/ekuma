@@ -1503,8 +1503,25 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 	})
 }
 
-// TestUnsafeBoundary restricts import "unsafe" outside internal/storage and internal/poll
-// to the audited set of files.
+func unsafeReflectUse(obj types.Object) string {
+	fn, ok := obj.(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "reflect" {
+		return ""
+	}
+	if recv := fn.Signature().Recv(); recv != nil {
+		if n := namedType(recv.Type()); n != nil && n.Obj().Name() == "Value" {
+			switch fn.Name() {
+			case "UnsafePointer", "UnsafeAddr", "Pointer":
+				return "Value." + fn.Name()
+			}
+		}
+	} else if fn.Name() == "NewAt" || fn.Name() == "SliceAt" {
+		return fn.Name()
+	}
+	return ""
+}
+
+// TestUnsafeBoundary restricts unsafe imports and reflect access to raw memory.
 func TestUnsafeBoundary(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -1518,6 +1535,15 @@ func TestUnsafeBoundary(t *testing.T) {
 		repoRoot, err := filepath.Abs("../..")
 		if err != nil {
 			t.Fatal(err)
+		}
+		reflectUses := map[string]int{
+			"vm.go:mapContainerID:Value.Pointer": 1,
+			// Remove these exceptions in Wave 1 when boundary.go contracts.
+			"boundary.go:errorNodeKey:Value.Pointer":        2,
+			"boundary.go:errorNodeKey:Value.UnsafePointer":  1,
+			"boundary.go:hashErrorNode:Value.Pointer":       3,
+			"boundary.go:hashErrorNode:Value.UnsafePointer": 3,
+			"boundary.go:hashErrorNode:NewAt":               1,
 		}
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -1535,25 +1561,88 @@ func TestUnsafeBoundary(t *testing.T) {
 						break
 					}
 				}
-				if !hasUnsafe {
-					continue
-				}
 				filename := p.fset.Position(file.Pos()).Filename
 				rel, err := filepath.Rel(repoRoot, filename)
 				if err != nil {
 					t.Fatal(err)
 				}
 				rel = filepath.ToSlash(rel)
-				if allowedFiles[rel] != "" {
+				if hasUnsafe {
+					if allowedFiles[rel] == "" {
+						t.Errorf("%s imports unsafe outside the audited files", rel)
+					}
 					usedAllow[rel] = true
-				} else {
-					t.Errorf("%s imports \"unsafe\" outside internal/storage, internal/poll, and audited files", rel)
 				}
+				if !isRuntimeModulePkg(p.path) {
+					continue
+				}
+				for _, decl := range file.Decls {
+					var owner string
+					if fn, ok := decl.(*ast.FuncDecl); ok {
+						owner = fn.Name.Name
+					}
+					ast.Inspect(decl, func(n ast.Node) bool {
+						id, ok := n.(*ast.Ident)
+						if !ok {
+							return true
+						}
+						if use := unsafeReflectUse(p.info.Uses[id]); use != "" {
+							key := rel + ":" + owner + ":" + use
+							if reflectUses[key] == 0 {
+								t.Errorf("%v: unexpected reflect.%s in %s", p.fset.Position(id.Pos()), use, owner)
+							} else {
+								reflectUses[key]--
+							}
+						}
+						return true
+					})
+				}
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(reflectUses)) {
+			if reflectUses[key] != 0 {
+				t.Errorf("remove %d unused reflect exceptions for %s", reflectUses[key], key)
 			}
 		}
 		for _, rel := range slices.Sorted(maps.Keys(allowedFiles)) {
 			if !usedAllow[rel] {
 				t.Errorf("%s no longer imports \"unsafe\"; remove it from TestUnsafeBoundary allowlist", rel)
+			}
+		}
+	})
+}
+
+// TestStdlibDepsBoundary checks the transitive imports of the public runtime packages.
+func TestStdlibDepsBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for _, root := range []string{modulePath, modulePath + "/intl"} {
+			deps := prog.deps[root]
+			if len(deps) == 0 {
+				t.Fatalf("missing dependencies for %s", root)
+			}
+			if root == modulePath && !slices.Contains(deps, "crypto/sha256") {
+				t.Error("remove the unused crypto/sha256 exception")
+			}
+			for _, dep := range deps {
+				group, _, _ := strings.Cut(dep, "/")
+				switch group {
+				case "net", "testing", "plugin":
+					t.Errorf("%s depends on %s", root, dep)
+				case "archive", "database", "log", "html", "mime", "debug", "go":
+					if dep != group {
+						t.Errorf("%s depends on %s", root, dep)
+					}
+				case "crypto":
+					if dep == "crypto/subtle" || slices.Contains(prog.deps["crypto/subtle"], dep) {
+						continue
+					}
+					// Remove the root package's SHA-256 exception in Wave 1 with boundary.go hashing.
+					if root == modulePath && (dep == "crypto/sha256" || slices.Contains(prog.deps["crypto/sha256"], dep)) {
+						continue
+					}
+					t.Errorf("%s depends on %s", root, dep)
+				}
 			}
 		}
 	})

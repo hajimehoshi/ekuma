@@ -38,7 +38,7 @@ jobs:
         # gofmt gives the same result on every platform, so one of them is enough.
         if: runner.os == 'Linux'
         run: |
-          files=$(gofmt -l $(git ls-files '*.go'))
+          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [ -n "$files" ]; then
             echo "These files are not formatted with gofmt:"
             echo "$files"
@@ -53,6 +53,13 @@ jobs:
         run: |
           env GOOS=wasip1 GOARCH=wasm go vet ./...
           env GOOS=linux GOARCH=arm64 go vet ./...
+          # Vet loads test mains, which require external linking on iOS arm64.
+          env CGO_ENABLED=0 GOOS=ios GOARCH=arm64 go build ./...
+          env CGO_ENABLED=0 GOOS=android GOARCH=arm64 go vet ./...
+
+      - name: go vet (iOS)
+        if: runner.os == 'macOS'
+        run: env CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(go env GOROOT)/misc/ios/clangwrap.sh" go vet ./...
 
       - name: Setup Node.js (WASI)
         if: runner.os == 'Linux'
@@ -102,7 +109,12 @@ jobs:
         run: &native-tests |
           # Only the root package's tests use the suite flags.
           go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
-          go test -v -shuffle=on -timeout 30m $(go list ./... | grep -vx github.com/hajimehoshi/ekuma)
+          # The full architecture checks cover all representative targets on Linux.
+          exclude='github.com/hajimehoshi/ekuma(/internal/archtest)?'
+          if [[ "$RUNNER_OS" == Linux && "$(go env GOARCH)" == amd64 ]]; then
+            exclude='github.com/hajimehoshi/ekuma'
+          fi
+          go list ./... | grep -vxE "$exclude" | xargs go test -v -shuffle=on -timeout 30m
 
       - name: go test (bytecode validation)
         if: runner.os == 'Linux'
@@ -119,8 +131,10 @@ jobs:
       - name: go test (386)
         if: runner.os != 'macOS'
         run: |
-          env GOARCH=386 go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
-          env GOARCH=386 go test -v -shuffle=on -timeout 30m $(go list ./... | grep -vx github.com/hajimehoshi/ekuma)
+          export GOARCH=386
+          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
+          go list ./... | grep -vxE 'github.com/hajimehoshi/ekuma(/internal/archtest)?' |
+            xargs go test -v -shuffle=on -timeout 30m
 
   wasm:
     name: Test WebAssembly in Chrome
@@ -144,7 +158,7 @@ jobs:
         run: |
           wasmbrowsertest_version=eec8f6b3828fd793968ed35171566ab20de7b4cc
           go install github.com/agnivade/wasmbrowsertest@${wasmbrowsertest_version}
-          mv $(go env GOPATH)/bin/wasmbrowsertest $(go env GOPATH)/bin/go_js_wasm_exec
+          mv "$(go env GOPATH)/bin/wasmbrowsertest" "$(go env GOPATH)/bin/go_js_wasm_exec"
           go install github.com/agnivade/wasmbrowsertest/cmd/cleanenv@${wasmbrowsertest_version}
 
       - name: go vet
@@ -170,7 +184,7 @@ jobs:
             if ! grep -q "websocket url timeout reached" "$log"; then
               exit 1
             fi
-            if [ $i -eq $max_attempts ]; then
+            if [ "$i" -eq "$max_attempts" ]; then
               echo "All $max_attempts attempts failed."
               exit 1
             fi

@@ -33,15 +33,6 @@ import (
 //go:embed execfast.go
 var execFastSource string
 
-//go:embed frame.go
-var frameSource string
-
-//go:embed interp.go
-var interpSource string
-
-//go:embed quietexec.go
-var quietExecSource string
-
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
 // conversions that compile to plain instructions, and helpers that the compiler inlines there.
 var fastPathCalls = map[string]bool{
@@ -363,23 +354,10 @@ func testFastPathCode(t *testing.T) {
 		t.Fatalf("go test -c: %v\n%s", err, out)
 	}
 
-	execName := reflect.TypeFor[engine.ExecutionContext]().PkgPath() + ".(*agent).execFast"
-	objdump := exec.Command(gocmd, "tool", "objdump", "-s", "^"+regexp.QuoteMeta(execName)+"$", bin)
-	// The tool is for the host, whatever the target of the test is.
-	objdump.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		k, _, _ := strings.Cut(kv, "=")
-		return k == "GOOS" || k == "GOARCH" || k == "GOFLAGS"
-	})
-	var stderr strings.Builder
-	objdump.Stderr = &stderr
-	out, err := objdump.Output()
-	if err != nil {
-		t.Fatalf("go tool objdump: %v\n%s", err, stderr.String())
-	}
-	code := parseObjdump(string(out))
-	if len(code) == 0 {
-		t.Fatalf("go tool objdump listed no code of %s", execName)
-	}
+	agent := reflect.TypeFor[engine.ExecutionContext]().PkgPath() + ".(*agent)."
+	checkQuietLookups(t, disassemble(t, gocmd, bin, agent+"execQuiet"))
+	execName := agent + "execFast"
+	code := disassemble(t, gocmd, bin, execName)
 
 	d, err := openDWARF(bin)
 	if err != nil {
@@ -413,6 +391,38 @@ func testFastPathCode(t *testing.T) {
 	}
 
 	checkDispatchLoopHeadSpills(t, code)
+}
+
+func disassemble(t *testing.T, gocmd, bin, name string) []objdumpInstruction {
+	t.Helper()
+	objdump := exec.Command(gocmd, "tool", "objdump", "-s", "^"+regexp.QuoteMeta(name)+"$", bin)
+	// The tool is for the host, whatever the target of the test is.
+	objdump.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return k == "GOOS" || k == "GOARCH" || k == "GOFLAGS"
+	})
+	var stderr strings.Builder
+	objdump.Stderr = &stderr
+	out, err := objdump.Output()
+	if err != nil {
+		t.Fatalf("go tool objdump: %v\n%s", err, stderr.String())
+	}
+	code := parseObjdump(string(out))
+	if len(code) == 0 {
+		t.Fatalf("go tool objdump listed no code of %s", name)
+	}
+	return code
+}
+
+// A large execQuiet can exceed the compiler's threshold for inlining these
+// lookups, adding a call to every iteration of method and array loops.
+func checkQuietLookups(t *testing.T, code []objdumpInstruction) {
+	t.Helper()
+	for _, in := range code {
+		if in.op == "CALL" && (strings.HasSuffix(in.args, ".EntryPoly(SB)") || strings.HasSuffix(in.args, ".HasElementAt(SB)")) {
+			t.Errorf("%s: unexpected call to %s in execQuiet", in.pos, in.args)
+		}
+	}
 }
 
 // checkDispatchLoopHeadSpills verifies that the main opcode-dispatch jump-table block at the top
@@ -635,31 +645,22 @@ func fastPath(f *ast.File) []ast.Stmt {
 // !validateExec (or validateExec == false) to bypass runtime validation.
 func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
 	t.Parallel()
-	sources := []struct {
-		name string
-		src  string
-	}{
-		{
-			name: "execfast.go",
-			src:  execFastSource,
-		},
-		{
-			name: "frame.go",
-			src:  frameSource,
-		},
-		{
-			name: "interp.go",
-			src:  interpSource,
-		},
-		{
-			name: "quietexec.go",
-			src:  quietExecSource,
-		},
+	files, err := os.ReadDir(".")
+	if err != nil {
+		if runtime.GOOS == "js" {
+			t.Skipf("engine source directory unavailable in browser: %v", err)
+		}
+		t.Fatal(err)
 	}
-
-	for _, sf := range sources {
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, sf.name, sf.src, 0)
+	fset := token.NewFileSet()
+	var checked bool
+	for _, file := range files {
+		name := file.Name()
+		if file.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		checked = true
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -678,6 +679,12 @@ func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
 			}
 			return true
 		})
+	}
+	if !checked {
+		if runtime.GOOS == "js" {
+			t.Skip("engine source files unavailable in browser")
+		}
+		t.Error("no engine source files found")
 	}
 }
 
