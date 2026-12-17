@@ -54,6 +54,10 @@ const (
 	mergeSeparatorPrimary = collation.MergeSeparator << 15
 	commonSecondary       = 0x20 << 11
 	commonTertiary        = 0x02 << 6
+	// numericPrimaryReserve reserves the first 256 sub-weights at DigitZero<<15
+	// for numeric collation segments (lengths 1..254 and digits 0..9) so they sort
+	// at the start of the digit reordering group, strictly before non-Nd zero-value characters.
+	numericPrimaryReserve = 0x0100
 )
 
 func isUpper(t uint32) bool {
@@ -66,13 +70,17 @@ func isUpper(t uint32) bool {
 
 // rootCE converts a root CE value of tag 0 or 3.
 func rootCE(v uint32) ce {
-	p := v >> 16
+	lead := v >> 16
+	p := lead << 15
+	if lead == collation.DigitZero {
+		p |= numericPrimaryReserve
+	}
 	t := (v >> 2) & 0x1F
 	var c uint32
-	if p != 0 && isUpper(t) {
+	if lead != 0 && isUpper(t) {
 		c = 2
 	}
-	return makeCE(p<<15, ((v>>7)&0x1FF)<<11, t<<6, c)
+	return makeCE(p, ((v>>7)&0x1FF)<<11, t<<6, c)
 }
 
 func u16(root string, off int) uint32 {
@@ -341,6 +349,9 @@ func decodeTailoring(data []byte) (t *tailoring, err error) {
 			d := int64(z>>1) ^ -int64(z&1)
 			p := uint32(int64(prev) + d)
 			prev = p
+			if p>>15 == collation.DigitZero {
+				p += numericPrimaryReserve
+			}
 			s := uint32(u())
 			tc := u()
 			t.ces = append(t.ces, makeCE(p, s, uint32(tc>>2), uint32(tc&3)))
@@ -536,7 +547,7 @@ const maxPooledBufferCap = 4096
 // Compare returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poller
 // periodically during a long comparison. A lone surrogate sorts as an unassigned code point.
 func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
-	if a == b {
+	if wtf8.Equal(poller, a, b) {
 		return 0
 	}
 	var p poll.Pacer
@@ -795,9 +806,9 @@ func appendNumericSegment(poller poll.Poller, ces []ce, rs []rune, p *poll.Pacer
 	}
 	length = max(length, 1)
 	const base = collation.DigitZero << 15
-	ces = append(ces, makeCE(base|0x4000|uint32(length), commonSecondary, commonTertiary, 0))
+	ces = append(ces, makeCE(base|uint32(length), commonSecondary, commonTertiary, 0))
 	for _, d := range digits[:length] {
-		ces = append(ces, makeCE(base|0x4000|uint32(d), commonSecondary, commonTertiary, 0))
+		ces = append(ces, makeCE(base|uint32(d), commonSecondary, commonTertiary, 0))
 	}
 	return ces, n
 }

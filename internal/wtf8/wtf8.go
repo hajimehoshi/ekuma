@@ -556,6 +556,22 @@ func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
 	return off
 }
 
+// Equal reports whether a and b have identical bytes, checking for interruption along a long
+// common prefix.
+func Equal(poller poll.Poller, a, b String) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for len(a) > pollChunk && poller != nil {
+		if a[:pollChunk] != b[:pollChunk] {
+			return false
+		}
+		a, b = a[pollChunk:], b[pollChunk:]
+		poller.Poll()
+	}
+	return a == b
+}
+
 // Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1,
 // checking for interruption along a long common prefix.
 func Compare(poller poll.Poller, a, b String) int {

@@ -119,7 +119,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal storage.Valu
 	case ok:
 		return newString(cx, name)
 	case dn.fallback == "code":
-		if wtf8.String(code) == codeVal.String() {
+		if wtf8.Equal(cx, wtf8.String(code), codeVal.String()) {
 			return cx.CopyString(codeVal)
 		}
 		return newString(cx, code)
