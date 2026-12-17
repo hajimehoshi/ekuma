@@ -194,13 +194,21 @@ type legacyRegExpStatics struct {
 	match LegacyRegExpMatch
 }
 
-func (r *RealmPart) LegacyRegExpInput() Value     { return r.legacyRegExp.input }
-func (r *RealmPart) SetLegacyRegExpInput(s Value) { r.legacyRegExp.input = s }
+func (r *RealmPart) LegacyRegExpInput() Value { return r.legacyRegExp.input }
+func (r *RealmPart) SetLegacyRegExpInput(s Value) {
+	if s.IsString() {
+		s = r.CopyString(s)
+	}
+	r.legacyRegExp.input = s
+}
 func (r *RealmPart) LegacyRegExpMatch() (Value, LegacyRegExpMatch) {
 	return r.legacyRegExp.str, r.legacyRegExp.match
 }
 
 func (r *RealmPart) setLegacyRegExpSubject(s Value) {
+	if s.IsString() {
+		s = r.CopyString(s)
+	}
 	l := &r.legacyRegExp
 	if !SameBits(l.input, s) {
 		l.input = s
@@ -226,6 +234,14 @@ func (r *RealmPart) UpdateLegacyRegExpStaticProperties2(s Value, start, end int)
 func (r *RealmPart) UpdateLegacyRegExpStaticPropertiesMatch(s Value, m *LegacyRegExpMatch) {
 	r.setLegacyRegExpSubject(s)
 	r.legacyRegExp.match.CopyFrom(m)
+}
+
+// InitLegacyRegExpStaticProperties initializes the legacy RegExp static properties of r to empty strings.
+func (r *RealmPart) InitLegacyRegExpStaticProperties() {
+	l := &r.legacyRegExp
+	l.input = EmptyString()
+	l.str = EmptyString()
+	l.match.hasMatch = false
 }
 
 // InvalidateLegacyRegExpStaticProperties clears the legacy RegExp static properties of r.

@@ -199,11 +199,13 @@ escaped:
 	// The string has escapes. b joins the halves of a pair that an escape and the text around it form.
 	b.Reset()
 	writePolled := func(chunk wtf8.String) {
-		for off := 0; off < len(chunk); off += scanStep {
+		for off := 0; off < len(chunk); {
 			if off > 0 && poller != nil {
 				poller.Poll()
 			}
-			b.WriteString(chunk[off:min(len(chunk), off+scanStep)])
+			end := wtf8.ChunkEnd(chunk, off+min(scanStep, len(chunk)-off))
+			b.WriteString(chunk[off:end])
+			off = end
 		}
 	}
 	writePolled(s[start:i])

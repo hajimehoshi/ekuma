@@ -1273,7 +1273,12 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 		if s.IsASCII() {
 			return mapASCIICase(cx, s, toUpper)
 		}
-		return cx.NewString(mapLimited(cx, s.String(), m))
+		orig := s.String()
+		mapped := mapLimited(cx, orig, m)
+		if len(orig) <= mapChunk && mapped == orig {
+			return cx.CopyString(s)
+		}
+		return cx.NewString(mapped)
 	}
 }
 

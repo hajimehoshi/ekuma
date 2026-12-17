@@ -6,7 +6,9 @@ package calendar_test
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
@@ -860,4 +862,20 @@ func BenchmarkChineseCalendar(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestCanonicalizeDoesNotRetainInputBuffer(t *testing.T) {
+	buf := make([]byte, 8192)
+	copy(buf, "gregory")
+	input := string(buf)[:7]
+	got, ok := calendar.Temporal.Canonicalize(input)
+	if !ok || got != "gregory" {
+		t.Fatalf("Canonicalize(%q) = (%q, %v), want (%q, true)", input, got, ok, "gregory")
+	}
+	if unsafe.StringData(got) == unsafe.StringData(input) {
+		t.Error("Canonicalize retained the caller's backing buffer instead of returning the static calendar ID")
+	}
+	if got != strings.Clone("gregory") {
+		t.Errorf("got %q, want %q", got, "gregory")
+	}
 }

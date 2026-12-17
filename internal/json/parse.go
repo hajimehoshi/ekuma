@@ -84,7 +84,7 @@ type Parser struct {
 
 // Parse parses the JSON text src into a value of cx. It throws a SyntaxError when src is not a JSON text.
 func (p *Parser) Parse(cx *engine.ExecutionContext, src wtf8.String) storage.Value {
-	v, _ := p.parse(cx, src, storage.Value{}, false)
+	v, _ := p.parse(cx, src, cx.NewString(src), false)
 	return v
 }
 

@@ -234,6 +234,11 @@ func (cx *ExecutionContext) LegacyRegExpInput() storage.Value {
 	return cx.realm.LegacyRegExpInput()
 }
 
+// InitLegacyRegExpStaticProperties initializes the legacy %RegExp% static slots of cx's realm.
+func (cx *ExecutionContext) InitLegacyRegExpStaticProperties() {
+	cx.realm.InitLegacyRegExpStaticProperties()
+}
+
 // SetLegacyRegExpInput sets the [[RegExpInput]] slot of %RegExp% to the string s.
 func (cx *ExecutionContext) SetLegacyRegExpInput(s storage.Value) {
 	cx.realm.SetLegacyRegExpInput(s)

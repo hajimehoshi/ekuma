@@ -175,12 +175,16 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			return cx.Call(baseCaseMethod(cx), value)
 		}
 		s := value.String()
+		var changed bool
 		// Apply the language-specific rules before the default case mapping.
 		switch {
 		case lang == "el" && upper:
 			var ok bool
 			s, ok = wtf8.MapWellFormedLimited(cx, s, maxStringLength, func(_ poll.Poller, s string, rem int) (string, bool) {
-				mapped := greekUpper(cx, s, maxStringLength-rem)
+				mapped, ch := greekUpper(cx, s, maxStringLength-rem)
+				if ch {
+					changed = true
+				}
 				if len(mapped) > rem {
 					return "", false
 				}
@@ -190,19 +194,22 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				cx.ThrowRangeError("invalid string length")
 			}
 		case lang == "hy" && upper:
-			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
+			s, changed = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
 				return replaceAll(poller, s, "և", "ԵՎ")
 			})
 		case lang == "lt" && upper:
-			s = mapAtStarters(cx, s, lithuanianUndot)
+			s, changed = mapAtStarters(cx, s, lithuanianUndot)
 		case lang == "lt":
-			s = mapAtStarters(cx, s, lithuanianDots)
+			s, changed = mapAtStarters(cx, s, lithuanianDots)
 		case (lang == "tr" || lang == "az") && upper:
-			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
+			s, changed = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
 				return replaceAll(poller, s, "i", "\u0130")
 			})
 		case lang == "tr" || lang == "az":
-			s = mapAtStarters(cx, s, turkicLowerI)
+			s, changed = mapAtStarters(cx, s, turkicLowerI)
+		}
+		if !changed {
+			return cx.Call(baseCaseMethod(cx), value)
 		}
 		checkStringLength(cx, len(s))
 		return cx.Call(baseCaseMethod(cx), cx.NewString(s))
@@ -221,16 +228,21 @@ const caseChunk = 1 << 16
 // mapAtStarters applies f to the runs of s without lone surrogates, in parts that end before a
 // character of the canonical combining class 0, checking for an interruption between the parts
 // of a long string. f looks at no character beyond such a part, and calls poller now and then
-// over a long part.
-func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(poller poll.Poller, s string) string) wtf8.String {
+// over a long part. It reports whether the output was newly allocated or differs from s.
+func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(poller poll.Poller, s string) string) (wtf8.String, bool) {
+	var changed bool
 	out, ok := wtf8.MapWellFormedLimited(cx, s, maxStringLength, func(poller poll.Poller, s string, rem int) (string, bool) {
 		if len(s) <= caseChunk {
 			part := f(poller, s)
 			if len(part) > rem {
 				return "", false
 			}
+			if len(part) != len(s) || part != s {
+				changed = true
+			}
 			return part, true
 		}
+		changed = true
 		var b strings.Builder
 		b.Grow(min(len(s), caseChunk, rem))
 		for len(s) > caseChunk {
@@ -256,7 +268,7 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(poller pol
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return out
+	return out, changed
 }
 
 // lastStarter returns the offset of the last whole character of the combining class 0 in s

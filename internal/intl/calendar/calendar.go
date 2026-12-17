@@ -103,8 +103,8 @@ func canonicalize(id string) (string, bool) {
 	if a, ok := aliases[id]; ok {
 		return a, true
 	}
-	if Lookup(id) != nil {
-		return id, true
+	if c := Lookup(id); c != nil {
+		return c.id, true
 	}
 	return "", false
 }

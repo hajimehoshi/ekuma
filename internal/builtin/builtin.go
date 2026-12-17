@@ -1096,8 +1096,9 @@ func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 	}
 	var msg wtf8.String
 	if !msgArg.IsUndefined() {
-		msg = cx.ToString(msgArg)
-		cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(msg), storage.FlagsHidden)
+		msgVal := cx.CopyString(cx.ToStringValue(msgArg))
+		msg = msgVal.String()
+		cx.Define(e, cx.Key(storage.KeyMessage), msgVal, storage.FlagsHidden)
 	}
 	if optArg.IsObject() && cx.HasProperty(optArg.Object(), storage.NamedKey(cx.Key(storage.KeyCause))) {
 		cx.Define(e, cx.Key(storage.KeyCause), cx.GetV(optArg, cx.Key(storage.KeyCause)), storage.FlagsHidden)
@@ -1139,18 +1140,28 @@ func errorStackSetter(cx *engine.ExecutionContext, this storage.Value, args []st
 
 func errorToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := thisObject(cx, this, "Error.prototype.toString")
+	var nameVal storage.Value
 	name := wtf8.String("Error")
 	if n := cx.GetV(storage.ObjectValue(o), cx.Key(storage.KeyName)); !n.IsUndefined() {
-		name = cx.ToString(n)
+		nameVal = cx.CopyString(cx.ToStringValue(n))
+		name = nameVal.String()
 	}
+	var msgVal storage.Value
 	var msg wtf8.String
 	if m := cx.GetV(storage.ObjectValue(o), cx.Key(storage.KeyMessage)); !m.IsUndefined() {
-		msg = cx.ToString(m)
+		msgVal = cx.CopyString(cx.ToStringValue(m))
+		msg = msgVal.String()
 	}
 	switch {
 	case name == "":
-		return cx.NewString(msg)
+		if msgVal.IsString() {
+			return msgVal
+		}
+		return cx.NewString("")
 	case msg == "":
+		if nameVal.IsString() {
+			return nameVal
+		}
 		return cx.NewString(name)
 	}
 	if len(name) > limits.MaxStringLength-2 || len(msg) > limits.MaxStringLength-2-len(name) {

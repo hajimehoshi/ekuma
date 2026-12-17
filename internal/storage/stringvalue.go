@@ -88,7 +88,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 // CopyString returns v as a string of r without retaining its source realm.
 func (r *RealmPart) CopyString(v Value) Value {
 	o := v.o
-	if o.IsSharedString() {
+	if o.shape == r.shapes.str || o.IsSharedString() {
 		return v
 	}
 	if v.IsShortString() {
@@ -118,8 +118,21 @@ func (r *RealmPart) CopyString(v Value) Value {
 	s := v.String()
 	// Inline text shares an allocation with the source realm's string object, and a slice of a
 	// much larger buffer would otherwise keep that buffer alive.
-	if len(s) <= maxDetachBytes || (o.backingLen() >= minDetachParentBytes && len(s)*4 <= o.backingLen()) {
+	backing := o.backingLen()
+	if len(s) <= maxDetachBytes || (backing >= minDetachParentBytes && len(s)*4 <= backing) {
 		return r.NewConcatenatedString(wtf8.Clone(&r.Poller, s), o.ExtConcatCount())
+	}
+	if backing > len(s) {
+		a := &sliceText{
+			kind:       KindString,
+			flags:      o.flags & (objASCIIKnown | objASCII),
+			pinned:     pinnedSliceText | uint8(o.ExtConcatCount()),
+			shape:      r.shapes.str,
+			text:       s,
+			objectTail: &zeroTail,
+			backingLen: backing,
+		}
+		return Value{o: newText(&a.textObject)}
 	}
 	return r.newConcatenatedString(s, o.ExtConcatCount(), false)
 }

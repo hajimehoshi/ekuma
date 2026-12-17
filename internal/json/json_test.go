@@ -1352,3 +1352,35 @@ func TestReentrantJSONDepthLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestParseEscapedMultiByteAcrossChunkBoundary(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	var p json.Parser
+	prefix := strings.Repeat("a", 65535)
+	src := wtf8.String(`"` + prefix + "\u3042\\n" + prefix + "\U0001F600\\t\"")
+	v := p.Parse(cx, src)
+	want := wtf8.String(prefix + "\u3042\n" + prefix + "\U0001F600\t")
+	if v.String() != want {
+		t.Errorf("Parse multi-byte chunk boundary mismatch: got len %d, want len %d", len(v.String()), len(want))
+	}
+}
+
+func TestParseDetachesUnescapedStringFromLargeSource(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	var p json.Parser
+	small := strings.Repeat("s", 500)
+	src := wtf8.String(`{"a":"` + small + `","pad":"` + strings.Repeat("p", 8192) + `"}`)
+	v := p.Parse(cx, src)
+	aVal := cx.GetV(v, cx.Intern("a"))
+	got := string(aVal.String())
+	if got != small {
+		t.Fatalf("parsed a len = %d, want %d", len(got), len(small))
+	}
+	srcBase := uintptr(unsafe.Pointer(unsafe.StringData(string(src))))
+	gotBase := uintptr(unsafe.Pointer(unsafe.StringData(got)))
+	if gotBase >= srcBase && gotBase+uintptr(len(got)) <= srcBase+uintptr(len(src)) {
+		t.Error("Parser.Parse unescaped string retained large JSON source backing buffer")
+	}
+}

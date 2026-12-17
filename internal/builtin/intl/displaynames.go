@@ -68,9 +68,9 @@ func thisDisplayNames(cx *engine.ExecutionContext, this storage.Value, name stri
 }
 
 // of implements Intl.DisplayNames.prototype.of after the conversion of code to a String.
-func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage.Value {
+func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal storage.Value, code string) storage.Value {
 	invalid := func() {
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(code))) + " is not a valid code for the type " + dn.typ)
+		cx.ThrowRangeError(cx.DisplayString(codeVal) + " is not a valid code for the type " + dn.typ)
 	}
 	var name string
 	var ok bool
@@ -119,7 +119,8 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 	case ok:
 		return newString(cx, name)
 	case dn.fallback == "code":
-		return newString(cx, code)
+		checkStringLength(cx, len(code))
+		return cx.SliceString(codeVal, wtf8.String(code))
 	}
 	return storage.Undefined
 }
@@ -152,7 +153,8 @@ func initDisplayNames(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func displayNamesOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	dn := thisDisplayNames(cx, this, "of")
-	return dn.of(cx, wtf8.ToValidUTF8(cx, cx.ToString(arg(args, 0))))
+	codeVal := cx.ToStringValue(arg(args, 0))
+	return dn.of(cx, codeVal, wtf8.ToValidUTF8(cx, codeVal.String()))
 }
 
 func displayNamesResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

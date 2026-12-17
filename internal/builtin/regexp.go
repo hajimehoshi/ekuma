@@ -523,7 +523,7 @@ func initRegExp(cx *engine.ExecutionContext) {
 
 	method(cx, ctor, "escape", 1, nativeRegExpEscapeMethod)
 
-	cx.Quiet().UpdateLegacyRegExpStaticProperties(cx.NewString(""), nil)
+	cx.InitLegacyRegExpStaticProperties()
 	for _, p := range legacyStatics {
 		cx.Define(ctor, cx.InternUnpolled(p.name), p.accessor, storage.FlagConfigurable|storage.FlagAccessor)
 	}

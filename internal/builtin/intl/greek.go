@@ -86,8 +86,8 @@ func isGreekCaseLetter(r rune) bool {
 }
 
 // greekUpper applies Greek tailoring before default uppercasing, enforcing [limits.MaxStringLength]
-// with base bytes already produced for preceding runs.
-func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
+// with base bytes already produced for preceding runs. It reports whether it allocated a new string.
+func greekUpper(cx *engine.ExecutionContext, s string, base int) (string, bool) {
 	poller := cx
 	var b strings.Builder
 	var previousAccent greekMarkForm
@@ -139,8 +139,8 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
 		i = end
 	}
 	if copied == 0 {
-		return s
+		return s, false
 	}
 	b.WriteString(s[copied:])
-	return b.String()
+	return b.String(), true
 }

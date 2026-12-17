@@ -1095,15 +1095,31 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 	if !f.IsCallable() {
 		return
 	}
-	name := cx.funcNameOfKey(k)
-	switch prefix {
-	case bytecode.NamePrefixGet:
-		name = "get " + name
-	case bytecode.NamePrefixSet:
-		name = "set " + name
-	}
-	if len(name) > limits.MaxStringLength {
-		cx.ThrowRangeError("invalid string length")
+	var nameVal storage.Value
+	if prefix == bytecode.NamePrefixNone && !k.IsSymbol() {
+		nameVal = cx.CopyString(cx.ToStringValue(k))
+		if nameVal.StringByteLength() > limits.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
+		}
+	} else {
+		name := cx.funcNameOfKey(k)
+		switch prefix {
+		case bytecode.NamePrefixGet:
+			if len(name) > limits.MaxStringLength-len("get ") {
+				cx.ThrowRangeError("invalid string length")
+			}
+			name = "get " + name
+		case bytecode.NamePrefixSet:
+			if len(name) > limits.MaxStringLength-len("set ") {
+				cx.ThrowRangeError("invalid string length")
+			}
+			name = "set " + name
+		default:
+			if len(name) > limits.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+		}
+		nameVal = cx.NewString(name)
 	}
 	o := f.RawObject()
 	if o.Fn().IsMaterialized() {
@@ -1112,13 +1128,13 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 				return
 			}
 		}
-		cx.defineOwnProperty(o, storage.NamedKey(cx.Key(storage.KeyName)), storage.DataDesc(cx.NewString(name), storage.FlagConfigurable))
+		cx.defineOwnProperty(o, storage.NamedKey(cx.Key(storage.KeyName)), storage.DataDesc(nameVal, storage.FlagConfigurable))
 		return
 	}
 	// The name is part of the code of an unmaterialized function, which closures share,
 	// so give this one its properties now.
 	cx.materializeFunction(o)
-	cx.Define(o, cx.Key(storage.KeyName), cx.NewString(name), storage.FlagConfigurable)
+	cx.Define(o, cx.Key(storage.KeyName), nameVal, storage.FlagConfigurable)
 }
 
 // copyDataProperties implements CopyDataProperties.
