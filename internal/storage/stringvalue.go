@@ -846,6 +846,9 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 	var shareBacking bool
 	if parent.IsString() && !parent.IsShortString() {
 		parentBackingLen = parent.o.backingLen()
+		if ValidateExec && len(piece) > parentBackingLen {
+			panic("storage: SliceString piece longer than parent backing")
+		}
 		shareBacking = (parent.o.shape == r.shapes.str || parent.o.shape.realm == nil) && parent.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
 	}
 	detachLarge := parentBackingLen >= minDetachParentBytes && len(piece)*4 <= parentBackingLen

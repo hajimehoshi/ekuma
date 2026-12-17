@@ -17,6 +17,9 @@ func (r *RealmPart) CheckNoIteratorReturn() {}
 
 func (r *RealmPart) CheckPlainArrayIteration(*Object) {}
 
+// CheckStringInvariants is a no-op outside the ekumavalidate build.
+func CheckStringInvariants(Value) {}
+
 // CheckArrayInvariants is a no-op outside the ekumavalidate build.
 func (*Object) CheckArrayInvariants() {}
 

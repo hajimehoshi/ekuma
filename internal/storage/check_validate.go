@@ -49,6 +49,16 @@ func (r *RealmPart) checkArrayProtoPlain() {
 	}
 }
 
+// CheckStringInvariants panics if v violates internal string storage invariants.
+func CheckStringInvariants(v Value) {
+	if !v.IsString() || v.IsShortString() {
+		return
+	}
+	if v.o.flags&objOwnedText != 0 && v.o.backingLen() >= minDetachParentBytes {
+		panic("storage: string has objOwnedText set with backingLen >= minDetachParentBytes")
+	}
+}
+
 // CheckArrayInvariants panics if o violates internal array storage invariants.
 func (o *Object) CheckArrayInvariants() {
 	if o == nil || o.kind != KindArray {

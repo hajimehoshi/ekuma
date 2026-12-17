@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime/metrics"
 	"time"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -448,4 +449,24 @@ func CallArgsCap(vm *VM) int {
 // ArrayBufferBytes returns the backing byte slice of the ArrayBuffer v.
 func ArrayBufferBytes(v Value) []byte {
 	return storage.ArrayBufferData(v.value).Bytes()
+}
+
+// StringsAlias reports whether sub's underlying string bytes fall within big's backing byte array.
+func StringsAlias(big, sub Value) bool {
+	if big.value.IsShortString() || sub.value.IsShortString() {
+		return false
+	}
+	p := string(big.value.String())
+	c := string(sub.value.String())
+	if len(p) == 0 || len(c) == 0 {
+		return false
+	}
+	pBase := uintptr(unsafe.Pointer(unsafe.StringData(p)))
+	cBase := uintptr(unsafe.Pointer(unsafe.StringData(c)))
+	return cBase >= pBase && cBase+uintptr(len(c)) <= pBase+uintptr(len(p))
+}
+
+// CheckStringInvariants checks internal string storage invariants on v under -tags=ekumavalidate.
+func CheckStringInvariants(v Value) {
+	storage.CheckStringInvariants(v.value)
 }

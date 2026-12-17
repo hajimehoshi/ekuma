@@ -119,8 +119,10 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal storage.Valu
 	case ok:
 		return newString(cx, name)
 	case dn.fallback == "code":
-		checkStringLength(cx, len(code))
-		return cx.SliceString(codeVal, wtf8.String(code))
+		if wtf8.String(code) == codeVal.String() {
+			return cx.CopyString(codeVal)
+		}
+		return newString(cx, code)
 	}
 	return storage.Undefined
 }
