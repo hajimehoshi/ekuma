@@ -124,7 +124,7 @@ func (m matcher) bestAvailableLocale(poller poll.Poller, s string) (string, bool
 			}
 		}
 		if m.contains(s) {
-			return s, true
+			return strings.Clone(s), true
 		}
 		pos := strings.LastIndexByte(s, '-')
 		if pos < 0 {

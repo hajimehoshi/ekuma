@@ -6058,3 +6058,236 @@ func TestPropCacheDoesNotRetainForeignRealms(t *testing.T) {
 		runtime.KeepAlive(absentFn)
 	})
 }
+
+func TestTypedArraySortOrderingAndCounting(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	_, err := runScript(ctx, &vm, "typedarray_sort.js", `
+		function assertEq(a, b, msg) {
+			if (!Object.is(a, b)) {
+				throw new Error(msg + ": got " + String(a) + ", want " + String(b));
+			}
+		}
+
+		// Float16Array edge cases: -Inf, negative finite, negative subnormal, -0, +0,
+		// positive subnormal, positive finite, +Inf, multiple NaN payloads.
+		function testFloat16(shared, padCount) {
+			const n = 11 + padCount;
+			const buf = shared ? new SharedArrayBuffer(n * 2) : new ArrayBuffer(n * 2);
+			const f16 = new Float16Array(buf);
+			const u16 = new Uint16Array(buf);
+			u16[0] = 0x7E01; // +NaN payload 1
+			u16[1] = 0x7C00; // +Inf
+			u16[2] = 0x0000; // +0
+			u16[3] = 0x8000; // -0
+			u16[4] = 0xFC00; // -Inf
+			u16[5] = 0xFE02; // -NaN payload 2
+			u16[6] = 0x0001; // smallest positive subnormal
+			u16[7] = 0x8001; // largest negative subnormal (-min subnormal)
+			u16[8] = 0x3C00; // +1.0
+			u16[9] = 0xBC00; // -1.0
+			u16[10] = 0x7FFF; // +NaN payload 3
+			for (let i = 11; i < n; i++) {
+				u16[i] = 0x3C00; // +1.0 padding
+			}
+
+			const sortedCopy = f16.toSorted();
+			f16.sort();
+
+			for (const arr of [f16, sortedCopy]) {
+				assertEq(arr[0], -Infinity, "f16[0]");
+				assertEq(arr[1], -1, "f16[1]");
+				assertEq(arr[2] < 0 && arr[2] > -1, true, "f16[2] neg subnormal");
+				assertEq(arr[3], -0, "f16[3] -0");
+				assertEq(arr[4], +0, "f16[4] +0");
+				assertEq(arr[5] > 0 && arr[5] < 1, true, "f16[5] pos subnormal");
+				assertEq(arr[6], 1, "f16[6] 1");
+				assertEq(arr[6 + padCount], 1, "f16[6+pad] 1");
+				assertEq(arr[7 + padCount], Infinity, "f16[+Inf]");
+				assertEq(Number.isNaN(arr[8 + padCount]), true, "f16[NaN 1]");
+				assertEq(Number.isNaN(arr[9 + padCount]), true, "f16[NaN 2]");
+				assertEq(Number.isNaN(arr[10 + padCount]), true, "f16[NaN 3]");
+			}
+		}
+		testFloat16(false, 0);
+		testFloat16(true, 0);
+		testFloat16(false, 5000);
+		testFloat16(true, 5000);
+
+		// Float32Array edge cases (no float64 widening, -0 before +0, NaNs last).
+		function testFloat32(shared) {
+			const buf = shared ? new SharedArrayBuffer(9 * 4) : new ArrayBuffer(9 * 4);
+			const f32 = new Float32Array(buf);
+			const u32 = new Uint32Array(buf);
+			u32[0] = 0x7FC00001; // +NaN
+			u32[1] = 0x00000000; // +0
+			u32[2] = 0x80000000; // -0
+			u32[3] = 0xFF800000; // -Inf
+			u32[4] = 0x7F800000; // +Inf
+			u32[5] = 0xFFC00002; // -NaN
+			u32[6] = 0x00000001; // +min subnormal
+			u32[7] = 0x80000001; // -min subnormal
+			u32[8] = 0x3F800000; // +1.0
+
+			const copy = f32.toSorted();
+			f32.sort();
+			for (const arr of [f32, copy]) {
+				assertEq(arr[0], -Infinity, "f32[0]");
+				assertEq(arr[1] < 0 && arr[1] > -1, true, "f32[1] neg subnormal");
+				assertEq(arr[2], -0, "f32[2] -0");
+				assertEq(arr[3], +0, "f32[3] +0");
+				assertEq(arr[4] > 0 && arr[4] < 1, true, "f32[4] pos subnormal");
+				assertEq(arr[5], 1, "f32[5] 1");
+				assertEq(arr[6], Infinity, "f32[6] +Inf");
+				assertEq(Number.isNaN(arr[7]), true, "f32[7] NaN");
+				assertEq(Number.isNaN(arr[8]), true, "f32[8] NaN");
+			}
+		}
+		testFloat32(false);
+		testFloat32(true);
+
+		// Int16Array counting sort path (>= 4096) and small path.
+		for (const shared of [false, true]) {
+			for (const pad of [0, 5000]) {
+				const n = 5 + pad;
+				const buf = shared ? new SharedArrayBuffer(n * 2) : new ArrayBuffer(n * 2);
+				const i16 = new Int16Array(buf);
+				i16[0] = 32767;
+				i16[1] = -32768;
+				i16[2] = 0;
+				i16[3] = -1;
+				i16[4] = 1;
+				for (let k = 5; k < n; k++) {
+					i16[k] = 0;
+				}
+				const copy = i16.toSorted();
+				i16.sort();
+				for (const arr of [i16, copy]) {
+					assertEq(arr[0], -32768, "i16[0]");
+					assertEq(arr[1], -1, "i16[1]");
+					assertEq(arr[2], 0, "i16[2]");
+					assertEq(arr[2 + pad], 0, "i16[2+pad]");
+					assertEq(arr[3 + pad], 1, "i16[3+pad]");
+					assertEq(arr[4 + pad], 32767, "i16[4+pad]");
+				}
+			}
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegExpNamedGroupManyParensNoPrealloc(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	_, err := runScript(ctx, &vm, "regexp_prealloc.js", `
+		const tail = "(".repeat(200000);
+		let err1 = null;
+		try {
+			new RegExp("(?<a>)" + tail);
+		} catch (e) {
+			err1 = e;
+		}
+		if (!(err1 instanceof SyntaxError)) {
+			throw new Error("new RegExp expected SyntaxError, got " + err1);
+		}
+		let err2 = null;
+		try {
+			eval("/(?<a>)" + tail + "/");
+		} catch (e) {
+			err2 = e;
+		}
+		if (!(err2 instanceof SyntaxError)) {
+			throw new Error("eval literal expected SyntaxError, got " + err2);
+		}
+		const re = /(?<a>x)(y)/;
+		const m = re.exec("xy");
+		if (!m || m.groups.a !== "x" || m[2] !== "y") {
+			throw new Error("valid named+unnamed group failed");
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCollatorNumericBeforeNonNdZeros(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	_, err := runScript(ctx, &vm, "collator_numeric.js", `
+		const decimals = ["0", "00", "1", "100", "\u0660"];
+		const nonNdZeros = ["\u3007", "\u24EA", "\u24FF", "\u2070", "\u2080", "\u2189"];
+
+		for (const loc of ["en", "ja", "cs-u-co-search"]) {
+			const c = new Intl.Collator(loc, { numeric: true });
+			for (const d of decimals) {
+				if (!(c.compare("$", d) < 0)) {
+					throw new Error(loc + ": expected '$' < " + JSON.stringify(d));
+				}
+				for (const z of nonNdZeros) {
+					if (!(c.compare(d, z) < 0)) {
+						throw new Error(loc + ": expected " + JSON.stringify(d) + " < " + JSON.stringify(z));
+					}
+				}
+			}
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutoAccessorStackTraceLineNumber(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	_, err := runScript(ctx, &vm, "autoaccessor_pc.js", `
+		function makeGetter(o) {
+			class C {
+				get [o.k]() { return 1; }
+			}
+			return C;
+		}
+		function makeAccessor(o) {
+			class C {
+				accessor [o.k] = 1;
+			}
+			return C;
+		}
+		const good = { k: "x" };
+		const bad = { get k() { throw new RangeError("bad key"); } };
+
+		function lineOf(fn, arg) {
+			try {
+				fn(arg);
+			} catch (e) {
+				const m = /:(\d+):/.exec(String(e.stack));
+				return m ? Number(m[1]) : -1;
+			}
+			return -1;
+		}
+
+		const getterCold = lineOf(makeGetter, bad);
+		const accessorCold = lineOf(makeAccessor, bad);
+		for (let i = 0; i < 200; i++) {
+			makeGetter(good);
+			makeAccessor(good);
+		}
+		const getterWarm = lineOf(makeGetter, bad);
+		const accessorWarm = lineOf(makeAccessor, bad);
+
+		if (getterCold <= 0 || getterCold !== getterWarm) {
+			throw new Error("getter line mismatch: cold=" + getterCold + " warm=" + getterWarm);
+		}
+		if (accessorCold <= 0 || accessorCold !== accessorWarm) {
+			throw new Error("accessor line mismatch: cold=" + accessorCold + " warm=" + accessorWarm);
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}

@@ -451,6 +451,19 @@ func ArrayBufferBytes(v Value) []byte {
 	return storage.ArrayBufferData(v.value).Bytes()
 }
 
+// RawStringData returns the backing byte pointer of the internal string storage of v,
+// or nil if v is empty or a packed short string.
+func RawStringData(v Value) *byte {
+	if v.value.IsShortString() {
+		return nil
+	}
+	s := string(v.value.String())
+	if len(s) == 0 {
+		return nil
+	}
+	return unsafe.StringData(s)
+}
+
 // StringsAlias reports whether sub's underlying string bytes fall within big's backing byte array.
 func StringsAlias(big, sub Value) bool {
 	if big.value.IsShortString() || sub.value.IsShortString() {

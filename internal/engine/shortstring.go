@@ -27,7 +27,7 @@ func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 	text := s.RawObject().String()
 	repaired := wtf8.String(wtf8.ToValidUTF8(cx, text))
 	if repaired == text {
-		return s
+		return cx.CopyString(s)
 	}
 	return cx.NewString(repaired)
 }
@@ -35,7 +35,7 @@ func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 func (cx *ExecutionContext) toWellFormedShort(s storage.Value, data uint64, n int) storage.Value {
 	repaired := shortstrings.ToWellFormed(data)
 	if repaired == data {
-		return s
+		return cx.CopyString(s)
 	}
 	return cx.realm.PackedShortString(repaired, n)
 }
@@ -63,7 +63,7 @@ func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value
 		mapped = shortstrings.ToLowerASCII(data)
 	}
 	if mapped == data {
-		return s, true
+		return cx.CopyString(s), true
 	}
 	if n == 1 {
 		return storage.Character(byte(mapped)), true

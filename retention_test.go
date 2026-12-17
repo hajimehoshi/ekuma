@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -444,9 +445,8 @@ func TestIntlLocaleNoRetention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tagStr := tagVal.String()
-			wpTag = weak.Make(unsafe.StringData(tagStr))
-			runtime.KeepAlive(tagStr)
+			wpTag = weak.Make(ekuma.RawStringData(tagVal))
+			runtime.KeepAlive(tagVal)
 		}()
 		waitWeakCollected(t, wpTag, "Intl.Locale canonical tag retained by keyword getter")
 		if got := cal.String(); got != "islamic-civil" {
@@ -637,9 +637,8 @@ func TestRegExpSplitFlagsBackingLenPreserved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bigStr := bigVal.String()
-		wpBig = weak.Make(unsafe.StringData(bigStr))
-		runtime.KeepAlive(bigStr)
+		wpBig = weak.Make(ekuma.RawStringData(bigVal))
+		runtime.KeepAlive(bigVal)
 	}()
 	waitWeakCollected(t, wpBig, "big string retained via RegExp[Symbol.split] flags slice")
 	if got := len(kept.String()); got != 100*1024 {
@@ -695,5 +694,341 @@ func TestUint8ArrayFromBase64ShrinksOversizedBuffer(t *testing.T) {
 	}
 	if b := ekuma.ArrayBufferBytes(smallBuf); len(b) != 3 || cap(b) > 16 {
 		t.Errorf("whitespace-heavy fromBase64: len=%d cap=%d, want len=3 cap<=16", len(b), cap(b))
+	}
+}
+
+func TestDefaultClassConstructorToStringNoScriptRetention(t *testing.T) {
+	t.Run("LargeDefaultClass", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wpSrc weak.Pointer[byte]
+		var kept ekuma.Value
+		func() {
+			cls := "class BigC { m() { return `" + strings.Repeat("c", 600*1024) + "`; } }"
+			src := cls + "\n// " + strings.Repeat("x", 400*1024) + "\nBigC.toString();"
+			wpSrc = weak.Make(unsafe.StringData(src))
+			var err error
+			kept, err = runScript(ctx, &vm, "big_class.js", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "clear.js", `BigC = null;`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wpSrc, "parent script retained by large default class constructor toString()")
+		if !strings.HasPrefix(kept.String(), "class BigC") {
+			t.Errorf("unexpected prefix: %q", kept.String()[:min(32, len(kept.String()))])
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(kept)
+	})
+
+	t.Run("SmallDefaultClassAfterBudgetExhaustion", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wpSrc weak.Pointer[byte]
+		var kept ekuma.Value
+		func() {
+			var sb strings.Builder
+			for i := range 3 {
+				sb.WriteString("function pad")
+				sb.WriteString(strconv.Itoa(i))
+				sb.WriteString("() { return `")
+				sb.WriteString(strings.Repeat("p", 200*1024))
+				sb.WriteString("`; }\n")
+			}
+			sb.WriteString("class SmallC {}\nSmallC.toString();")
+			src := sb.String()
+			wpSrc = weak.Make(unsafe.StringData(src))
+			var err error
+			kept, err = runScript(ctx, &vm, "small_class.js", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "clear.js", `pad0 = pad1 = pad2 = SmallC = null;`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wpSrc, "parent script retained by small default class constructor toString()")
+		if got := kept.String(); got != "class SmallC {}" {
+			t.Errorf("SmallC.toString() = %q, want %q", got, "class SmallC {}")
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(kept)
+	})
+}
+
+func TestErrorCaptureClipsFrameNames(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var wpName weak.Pointer[byte]
+	var keptErr ekuma.Value
+	func() {
+		res, err := runScript(ctx, &vm, "err_clip.js", `(() => {
+			const bigName = "N".repeat(256 * 1024);
+			const obj = { [Symbol.toStringTag]: bigName };
+			obj[bigName] = function f(n) {
+				if (n <= 0) {
+					return new Error("boom");
+				}
+				return this[bigName](n - 1);
+			};
+			const e = obj[bigName](15);
+			return [bigName, e];
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigVal, err := res.Get(ctx, "0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keptErr, err = res.Get(ctx, "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wpName = weak.Make(ekuma.RawStringData(bigVal))
+		runtime.KeepAlive(bigVal)
+	}()
+	waitWeakCollected(t, wpName, "huge frame name/recv retained by Error before .stack read")
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(keptErr)
+}
+
+func TestIntlResolveLocaleNoTagRetention(t *testing.T) {
+	cases := []struct {
+		name string
+		code string
+	}{
+		{
+			name: "DateTimeFormat",
+			code: `const tag = "en-US-u-ca-islamic-civil-hc-h23-x" + "-aaaaaaaa".repeat(32 * 1024);
+				const fmt = new Intl.DateTimeFormat(tag);
+				return [tag, fmt];`,
+		},
+		{
+			name: "Collator",
+			code: `const tag = "en-US-u-kf-upper-x" + "-aaaaaaaa".repeat(32 * 1024);
+				const fmt = new Intl.Collator(tag);
+				return [tag, fmt];`,
+		},
+		{
+			name: "NumberFormat",
+			code: `const tag = "en-US-u-nu-arab-x" + "-aaaaaaaa".repeat(32 * 1024);
+				const fmt = new Intl.NumberFormat(tag);
+				return [tag, fmt];`,
+		},
+		{
+			name: "RelativeTimeFormat",
+			code: `const tag = "en-US-u-nu-arab-x" + "-aaaaaaaa".repeat(32 * 1024);
+				const fmt = new Intl.RelativeTimeFormat(tag);
+				return [tag, fmt];`,
+		},
+		{
+			name: "DurationFormat",
+			code: `const tag = "en-US-u-nu-arab-x" + "-aaaaaaaa".repeat(32 * 1024);
+				const fmt = new Intl.DurationFormat(tag);
+				return [tag, fmt];`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var vm ekuma.VM
+			var wpTag weak.Pointer[byte]
+			var kept ekuma.Value
+			func() {
+				res, err := runScript(ctx, &vm, "resolve_ret.js", "(() => {"+tc.code+"})()")
+				if err != nil {
+					t.Fatal(err)
+				}
+				tagVal, err := res.Get(ctx, "0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept, err = res.Get(ctx, "1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wpTag = weak.Make(ekuma.RawStringData(tagVal))
+				runtime.KeepAlive(tagVal)
+			}()
+			waitWeakCollected(t, wpTag, tc.name+" retained huge requested locale tag")
+			runtime.KeepAlive(&vm)
+			runtime.KeepAlive(kept)
+		})
+	}
+}
+
+func TestBestAvailableLocaleNoRetention(t *testing.T) {
+	t.Run("HugeVariants", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wpTag weak.Pointer[byte]
+		var kept ekuma.Value
+		func() {
+			res, err := runScript(ctx, &vm, "variants.js", `(() => {
+				let variants = [];
+				for (let i = 0; i < 4000; i++) {
+					variants.push("var" + String(i).padStart(4, "0"));
+				}
+				const tag = "sr-Latn-RS-" + variants.join("-");
+				const nf = new Intl.NumberFormat(tag);
+				return [tag, nf, nf.resolvedOptions().locale];
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tagVal, err := res.Get(ctx, "0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept, err = res.Get(ctx, "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wpTag = weak.Make(ekuma.RawStringData(tagVal))
+			runtime.KeepAlive(tagVal)
+		}()
+		waitWeakCollected(t, wpTag, "Intl.NumberFormat retained huge variant locale tag")
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(kept)
+	})
+
+	t.Run("VMSetLocaleCache", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wpTag weak.Pointer[byte]
+		func() {
+			huge := "en-US-x" + strings.Repeat("-zzzzzzzz", 32*1024)
+			wpTag = weak.Make(unsafe.StringData(huge))
+			if err := vm.SetLocale(huge); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "loc1.js", `(1).toLocaleString()`); err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.SetLocale("en-US"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "loc2.js", `(1).toLocaleString()`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wpTag, "realmLocaleCache retained previous VM.SetLocale tag")
+		runtime.KeepAlive(&vm)
+	})
+}
+
+func TestCrossRealmBuiltinsNoRealmRetention(t *testing.T) {
+	cases := []struct {
+		name   string
+		setup  string
+		invoke string
+	}{
+		{
+			name:   "LiteralRegExpExec",
+			setup:  `globalThis.rx = /ab/;`,
+			invoke: `RegExp.prototype.exec.call(other.rx, "ab")[0]`,
+		},
+		{
+			name:   "RegExpSplitFlags",
+			setup:  `globalThis.f = "gy";`,
+			invoke: `(() => { let cap; const rx = { constructor: { [Symbol.species]: function(r, fl) { cap = fl; return { exec() { return null; } }; } }, get flags() { return other.f; } }; RegExp.prototype[Symbol.split].call(rx, "hi"); return cap; })()`,
+		},
+		{
+			name:   "RegExpMatchAll",
+			setup:  `globalThis.s = "ab";`,
+			invoke: `/a/g[Symbol.matchAll](other.s)`,
+		},
+		{
+			name:   "JSONRawJSON",
+			setup:  `globalThis.s = "123";`,
+			invoke: `JSON.rawJSON(other.s)`,
+		},
+		{
+			name:   "NewString",
+			setup:  `globalThis.s = "ab";`,
+			invoke: `new String(other.s)`,
+		},
+		{
+			name:   "MapASCIICaseUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `String.prototype.toLowerCase.call(other.s)`,
+		},
+		{
+			name:   "ToLocaleLowerCaseUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `String.prototype.toLocaleLowerCase.call(other.s)`,
+		},
+		{
+			name:   "NormalizeUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `String.prototype.normalize.call(other.s)`,
+		},
+		{
+			name:   "ToWellFormedUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `String.prototype.toWellFormed.call(other.s)`,
+		},
+		{
+			name:   "RegExpEscapeUnchanged",
+			setup:  `globalThis.s = "_ab";`,
+			invoke: `RegExp.escape(other.s)`,
+		},
+		{
+			name:   "EncodeURIUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `encodeURI(other.s)`,
+		},
+		{
+			name:   "DecodeURIUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `decodeURI(other.s)`,
+		},
+		{
+			name:   "UnescapeUnchanged",
+			setup:  `globalThis.s = "abc";`,
+			invoke: `unescape(other.s)`,
+		},
+		{
+			name:   "IntlSegmenterSegment",
+			setup:  `globalThis.s = "ab";`,
+			invoke: `new Intl.Segmenter("en").segment(other.s)`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var vm ekuma.VM
+			var wpRealm weak.Pointer[ekuma.Realm]
+			var kept ekuma.Value
+			func() {
+				r2 := vm.NewRealm()
+				wpRealm = weak.Make(r2)
+				s, err := r2.ParseScript(ctx, "setup.js", tc.setup)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Evaluate(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := vm.Global().Set(ctx, "other", r2.Global()); err != nil {
+					t.Fatal(err)
+				}
+				kept, err = runScript(ctx, &vm, "invoke.js", tc.invoke)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(ctx, &vm, "clear.js", `delete globalThis.other;`); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			waitWeakCollected(t, wpRealm, tc.name+" pinned source realm")
+			runtime.KeepAlive(&vm)
+			runtime.KeepAlive(kept)
+		})
 	}
 }

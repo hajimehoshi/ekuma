@@ -13,7 +13,7 @@ import (
 
 // RawJSON implements JSON.rawJSON.
 func RawJSON(cx *engine.ExecutionContext, text storage.Value) storage.Value {
-	s := cx.ToStringValue(text)
+	s := cx.CopyString(cx.ToStringValue(text))
 	str := s.String()
 	if str == "" || isSpace(str[0]) || isSpace(str[len(str)-1]) {
 		cx.ThrowSyntaxError("JSON.rawJSON: the text must not be empty or start or end with whitespace")

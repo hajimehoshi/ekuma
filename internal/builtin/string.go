@@ -201,7 +201,7 @@ func stringConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 			checkStringLength(cx, len(desc)+8)
 			return cx.NewString("Symbol(" + desc + ")")
 		}
-		s = cx.ToStringValue(args[0])
+		s = cx.CopyString(cx.ToStringValue(args[0]))
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
 		return storage.ObjectValue(cx.NewStringObject(s, cx.GetPrototypeFromConstructor(nt, storage.IntrinsicStringPrototype)))
@@ -762,11 +762,11 @@ func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []sto
 		}
 	}
 	if s.IsASCII() {
-		return s
+		return cx.CopyString(s)
 	}
 	str := s.String()
 	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, form, string(str)) {
-		return s
+		return cx.CopyString(s)
 	}
 	return cx.NewString(mapLimited(cx, str, normalizations[form]))
 }
@@ -1057,7 +1057,7 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 }
 
 func stringIteratorMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	s := thisStringValue(cx, this, "[Symbol.iterator]")
+	s := cx.CopyString(thisStringValue(cx, this, "[Symbol.iterator]"))
 	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.String())))
 }
 
@@ -1227,7 +1227,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 	str := string(s.String())
 	first := firstASCIICaseChange(cx, str, toUpper)
 	if first < 0 {
-		return s
+		return cx.CopyString(s)
 	}
 	if len(str) <= 256 {
 		var buf [256]byte

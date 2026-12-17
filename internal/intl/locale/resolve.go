@@ -62,11 +62,14 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 		var keyword *Keyword
 		if v, ok := request.Keyword(k.Key); ok {
 			switch {
-			case v != "" && slices.Contains(values, v):
-				value = v
-				keyword = &Keyword{
-					Key:   k.Key,
-					Value: v,
+			case v != "":
+				if idx := slices.Index(values, v); idx >= 0 {
+					canon := values[idx]
+					value = canon
+					keyword = &Keyword{
+						Key:   k.Key,
+						Value: canon,
+					}
 				}
 			case v == "" && slices.Contains(values, "true"):
 				value = "true"
@@ -83,8 +86,8 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 					o = "true"
 				}
 			}
-			if o != value && slices.Contains(values, o) {
-				value = o
+			if idx := slices.Index(values, o); o != value && idx >= 0 {
+				value = values[idx]
 				keyword = nil
 			}
 		}
