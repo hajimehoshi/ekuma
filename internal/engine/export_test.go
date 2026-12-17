@@ -947,3 +947,41 @@ func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src w
 		}),
 	}, nil
 }
+
+// CheckCompiledCacheBudgetOversizedAndDelete exercises B-10: oversized entries must not evict
+// existing cached entries, and deleteScript must subtract freed bytes from compiledCacheBudget.
+func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
+	t.Helper()
+	var budget compiledCacheBudget
+	var ec1, ec2 evalCache
+	var fc funcCache
+	scriptA := &scriptOrModule{file: "a.js"}
+	scriptB := &scriptOrModule{file: "b.js"}
+	smallProto := storage.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("x", 1024))}, nil)
+	// Fill budget near maxAgentCompiledCacheBytes using ec1 and fc.
+	ec1.add(nil, &budget, evalKey{src: "s1", script: scriptA}, smallProto)
+	fc.add(nil, &budget, funcKey{params: "a", body: "return a", script: scriptA}, smallProto)
+	beforeBytes := budget.bytes
+	if beforeBytes <= 0 || ec1.cache.len() != 1 || fc.cache.len() != 1 {
+		t.Fatalf("unexpected initial cache state: bytes=%d ec1=%d fc=%d", beforeBytes, ec1.cache.len(), fc.cache.len())
+	}
+	// Make budget look nearly full so b.reserve would evict ec1/fc if called for an oversized entry.
+	budget.bytes = maxAgentCompiledCacheBytes - 100
+	oversizedProto := storage.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("y", maxEvalCacheBytes+1024))}, nil)
+	ec2.add(nil, &budget, evalKey{src: "big", script: scriptB}, oversizedProto)
+	if ec1.cache.len() != 1 || fc.cache.len() != 1 {
+		t.Errorf("oversized evalCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.len(), fc.cache.len())
+	}
+	fc.add(nil, &budget, funcKey{params: "", body: "big", script: scriptB}, oversizedProto)
+	if ec1.cache.len() != 1 || fc.cache.len() != 1 {
+		t.Errorf("oversized funcCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.len(), fc.cache.len())
+	}
+
+	// Reset budget.bytes to the true live bytes and verify deleteScript decrements budget.bytes.
+	budget.bytes = beforeBytes
+	ec1.deleteScript(&budget, scriptA)
+	fc.deleteScript(&budget, scriptA)
+	if budget.bytes != 0 {
+		t.Errorf("budget.bytes after deleteScript = %d, want 0", budget.bytes)
+	}
+}

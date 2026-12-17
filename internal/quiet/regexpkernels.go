@@ -981,13 +981,13 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	ascii := this.IsASCII()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	m := q.realm.RegExpMatcher()
-	m.SetASCII(text, ascii)
 	groupCount := re.GroupCount()
 	var out []storage.Value
 	var lastMatch storage.LegacyRegExpMatch
 	var curPos wtf8.Pos
 	var hasCurPos bool
 	for pos := 0; pos <= size; {
+		m.SetASCII(text, ascii)
 		if !ascii && pos > 0 {
 			if hasCurPos && curPos.Unit == pos {
 				m.SetPosition(text, curPos)

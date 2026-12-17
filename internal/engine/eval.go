@@ -124,10 +124,11 @@ func (c *sizedCache[K, V]) clearAll() int {
 	return freed
 }
 
-func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) {
+func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) int {
 	if len(c.entries) == 0 {
-		return
+		return 0
 	}
+	before := c.bytes
 	w := c.head
 	for i := c.head; i < len(c.order); i++ {
 		e := c.order[i]
@@ -147,6 +148,7 @@ func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) {
 		c.entries = nil
 		c.bytes = 0
 	}
+	return before - c.bytes
 }
 
 // compiledCacheBudget bounds the total compiled bytes cached across an agent's eval and Function
@@ -251,7 +253,7 @@ func (c *funcCache) get(k funcKey) *storage.FuncProto {
 
 func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p *storage.FuncProto) {
 	size := len(k.params) + len(k.body) + compiledFuncBytes(poller, p)
-	if !b.reserve(poller, size) {
+	if size > maxFuncCacheBytes || !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
@@ -262,8 +264,8 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 	}
 }
 
-func (c *funcCache) deleteScript(script *scriptOrModule) {
-	c.cache.deleteFunc(func(k funcKey) bool {
+func (c *funcCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
+	b.bytes -= c.cache.deleteFunc(func(k funcKey) bool {
 		return k.script == script
 	})
 }
@@ -287,7 +289,7 @@ func (c *evalCache) get(k evalKey) *storage.FuncProto {
 
 func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p *storage.FuncProto) {
 	size := len(k.src) + compiledFuncBytes(poller, p)
-	if !b.reserve(poller, size) {
+	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
@@ -298,8 +300,8 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 	}
 }
 
-func (c *evalCache) deleteScript(script *scriptOrModule) {
-	c.cache.deleteFunc(func(k evalKey) bool {
+func (c *evalCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
+	b.bytes -= c.cache.deleteFunc(func(k evalKey) bool {
 		return k.script == script
 	})
 }
@@ -322,7 +324,7 @@ func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
 
 func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k directEvalKey, p *storage.FuncProto) {
 	size := len(k.src) + compiledFuncBytes(poller, p)
-	if !b.reserve(poller, size) {
+	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
 	wasEmpty := c.cache.bytes == 0
