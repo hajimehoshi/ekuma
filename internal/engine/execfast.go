@@ -1107,22 +1107,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						if n <= shortstrings.MaxBytes {
 							if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
-								buf := d.Buf()
+								// Align a packed prepend with the start of the existing text.
+								// Both directions can then use the same word store.
+								var p []byte
 								if isPrepend && d.Start() >= 8 {
-									w := data << uint(8*(8-n))
-									p := buf[d.Start()-8 : d.Start()]
-									_ = p[7]
-									p[0] = byte(w)
-									p[1] = byte(w >> 8)
-									p[2] = byte(w >> 16)
-									p[3] = byte(w >> 24)
-									p[4] = byte(w >> 32)
-									p[5] = byte(w >> 40)
-									p[6] = byte(w >> 48)
-									p[7] = byte(w >> 56)
+									data <<= uint(8 * (8 - n))
+									p = d.Buf()[d.Start()-8 : d.Start()]
 								} else if !isPrepend && off+8 <= d.Cap() {
-									p := buf[off : off+8]
-									_ = p[7]
+									p = d.Buf()[off : off+8]
+								} else {
+									p = d.Buf()[off : off+n]
+								}
+								if len(p) == 8 {
 									p[0] = byte(data)
 									p[1] = byte(data >> 8)
 									p[2] = byte(data >> 16)
@@ -1132,7 +1128,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									p[6] = byte(data >> 48)
 									p[7] = byte(data >> 56)
 								} else {
-									p := buf[off : off+n]
 									for k := range p {
 										p[k] = byte(data)
 										data >>= 8
