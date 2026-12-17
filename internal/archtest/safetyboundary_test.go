@@ -541,7 +541,6 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"storage.Object.setBoxedElems":                      true,
 			"storage.Object.setSharedNums":                      true,
 			"storage.Object.widenIntsToNums":                    true,
-			"storage.Poller.reallocElems":                       true,
 			"storage.PropertyObject.initExotic":                 true,
 			"storage.PropertyObject.initFunction":               true,
 			"storage.PropertyObject.initMaterializedFunction":   true,

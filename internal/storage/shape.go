@@ -757,7 +757,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	if (o.kind != KindObject || o.class != ClassObject) && (o.kind != kindFunction || o.class != ClassFunction) {
 		return false
 	}
-	if o.flags&(objExotic|objSparse) != 0 || len(o.elems) != 0 || o.pinned&pinnedGlobalSlots != 0 {
+	if o.flags&(objExotic|objSparse) != 0 || o.elemsLen != 0 || o.pinned&pinnedGlobalSlots != 0 {
 		return false
 	}
 	s := o.shape

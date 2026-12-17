@@ -215,7 +215,7 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 	if o.isPacked() {
 		return AppendIndexRun(keys, start, end)
 	}
-	for i, e := range o.elems[start:end] {
+	for i, e := range o.valueElems()[start:end] {
 		if !e.IsHole() {
 			keys = append(keys, IndexKey(uint32(start+i)))
 		}

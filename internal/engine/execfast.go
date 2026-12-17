@@ -462,9 +462,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if o.Raw().IsPacked() {
 					if o.Raw().IsPackedNums() {
-						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
+						if uint(j) < uint(o.Raw().NumCount()) {
 							if !fuse3 || o.Raw().ElemsShared() {
-								val := nums[j]
+								val := o.Raw().Num(j)
 								if fuse && !fuse3 {
 									n := &code[pc]
 									if n.Op == bytecode.OpAdd {
@@ -501,7 +501,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 							n := &code[pc]
-							x := nums[j]
+							x := o.Raw().Num(j)
 							var dy float64
 							if n.Op == bytecode.OpAdd {
 								y := regs[n.C]
@@ -535,8 +535,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							pc += 2
 							continue
 						}
-					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						iv := ints[j]
+					} else if uint(j) < uint(o.Raw().NumCount()) {
+						iv := o.Raw().Int(j)
 						if !fuse3 && fuse {
 							n := &code[pc]
 							switch n.Op {
@@ -646,16 +646,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if o := regs[i.B].RawObject(); o != nil {
 				if o.Raw().IsPacked() {
 					if o.Raw().IsPackedNums() {
-						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
+						if uint(j) < uint(o.Raw().NumCount()) {
 							if !fuse3 || o.Raw().ElemsShared() {
-								storage.SetNumber(&regs[a], nums[j])
+								storage.SetNumber(&regs[a], o.Raw().Num(j))
 								if fuse && !fuse3 {
 									goto addLoaded
 								}
 								continue
 							}
 							n := &code[pc]
-							x := nums[j]
+							x := o.Raw().Num(j)
 							var dy float64
 							if n.Op == bytecode.OpAdd {
 								y := regs[n.C]
@@ -689,8 +689,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							pc += 2
 							continue
 						}
-					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						storage.SetNumber(&regs[a], float64(ints[j]))
+					} else if uint(j) < uint(o.Raw().NumCount()) {
+						storage.SetNumber(&regs[a], float64(o.Raw().Int(j)))
 						if !fuse3 && fuse {
 							goto addLoaded
 						}
@@ -805,14 +805,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if o.Raw().IsPacked() {
 					if o.Raw().HasWritableNums() {
-						nums := o.Raw().Nums()
-						if uint(j) < uint(len(nums)) {
+						n := o.Raw().NumCount()
+						if uint(j) < uint(n) {
 							if x := regs[rhsReg]; x.IsNumber() {
 								o.Raw().SetNum(j, x.Number())
 								continue
 							}
 							break
-						} else if j == len(nums) && j < cap(nums) && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() && uint(j) <= storage.MaxArrayIndex {
+						} else if j == n && j < o.Raw().NumRoom() && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() && uint(j) <= storage.MaxArrayIndex {
 							if x := regs[rhsReg]; x.IsNumber() {
 								switch {
 								case o.Kind() == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape():
@@ -834,24 +834,27 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							}
 						}
-					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if x := regs[rhsReg]; x.IsNumber() {
-							if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
-								o.Raw().SetInt(j, iv)
-								continue
-							}
-						}
-					} else if j == len(ints) && j < cap(ints) && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() &&
-						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape() {
-						if x := regs[rhsReg]; x.IsNumber() {
-							if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
-								if validateExec {
-									ag.active.checkAppend(o)
+					} else if o.Raw().IsPackedInts() {
+						n := o.Raw().NumCount()
+						if uint(j) < uint(n) {
+							if x := regs[rhsReg]; x.IsNumber() {
+								if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
+									o.Raw().SetInt(j, iv)
+									continue
 								}
-								o.Raw().ExtendInts(j + 1)
-								o.Raw().SetInt(j, iv)
-								o.Raw().SetLength(uint32(j + 1))
-								continue
+							}
+						} else if j == n && j < o.Raw().NumRoom() && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() &&
+							uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape() {
+							if x := regs[rhsReg]; x.IsNumber() {
+								if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
+									if validateExec {
+										ag.active.checkAppend(o)
+									}
+									o.Raw().ExtendInts(j + 1)
+									o.Raw().SetInt(j, iv)
+									o.Raw().SetLength(uint32(j + 1))
+									continue
+								}
 							}
 						}
 					}
@@ -2525,22 +2528,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// path handles.
 				if o.Raw().HasWritableNums() {
 					if v := regs[i.B]; v.IsNumber() {
-						if nums := o.Raw().Nums(); len(nums) < cap(nums) && uint32(len(nums)+1) != 0 {
-							n := len(nums)
+						if n := o.Raw().NumCount(); n < o.Raw().NumRoom() && uint32(n+1) != 0 {
 							o.Raw().ExtendNums(n + 1)
 							o.Raw().SetNum(n, v.Number())
 							o.Raw().SetLength(uint32(n + 1))
 							continue
 						}
 					}
-				} else if v := regs[i.B]; v.IsNumber() {
-					if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
-						if ints := o.Raw().Ints(); len(ints) < cap(ints) && uint32(len(ints)+1) != 0 {
-							n := len(ints)
-							o.Raw().ExtendInts(n + 1)
-							o.Raw().SetInt(n, iv)
-							o.Raw().SetLength(uint32(n + 1))
-							continue
+				} else if o.Raw().IsPackedInts() {
+					if v := regs[i.B]; v.IsNumber() {
+						if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
+							if n := o.Raw().NumCount(); n < o.Raw().NumRoom() && uint32(n+1) != 0 {
+								o.Raw().ExtendInts(n + 1)
+								o.Raw().SetInt(n, iv)
+								o.Raw().SetLength(uint32(n + 1))
+								continue
+							}
 						}
 					}
 				}
@@ -3120,14 +3123,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							n := int(length)
 							if o.Raw().HasWritableNums() {
 								nums := o.Raw().Nums()
-								if n != len(nums) || storage.ElemsStorageOversized(n-1, cap(nums)) {
+								if n != len(nums) || storage.ElemsStorageOversized(n-1, o.Raw().NumRoom()) {
 									break
 								}
 								storage.SetNumber(&regs[a], nums[n-1])
 								o.Raw().ExtendNums(n - 1)
 							} else if o.Raw().IsPackedInts() {
 								ints := o.Raw().Ints()
-								if n != len(ints) || storage.ElemsStorageOversized(n-1, cap(ints)) {
+								if n != len(ints) || storage.ElemsStorageOversized(n-1, o.Raw().NumRoom()) {
 									break
 								}
 								storage.SetNumber(&regs[a], float64(ints[n-1]))
@@ -3353,14 +3356,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if o := regs[i.A].RawObject(); o != nil {
 				if o.Raw().IsPacked() {
 					if o.Raw().HasWritableNums() {
-						nums := o.Raw().Nums()
-						if uint(j) < uint(len(nums)) {
+						n := o.Raw().NumCount()
+						if uint(j) < uint(n) {
 							if v := regs[rhsReg]; v.IsNumber() {
 								o.Raw().SetNum(j, v.Number())
 								continue
 							}
 							break
-						} else if j == len(nums) && j < cap(nums) && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() && uint(j) <= storage.MaxArrayIndex {
+						} else if j == n && j < o.Raw().NumRoom() && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() && uint(j) <= storage.MaxArrayIndex {
 							if v := regs[rhsReg]; v.IsNumber() {
 								switch {
 								case o.Kind() == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape():
@@ -3382,24 +3385,27 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							}
 						}
-					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if v := regs[rhsReg]; v.IsNumber() {
-							if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
-								o.Raw().SetInt(j, iv)
-								continue
-							}
-						}
-					} else if j == len(ints) && j < cap(ints) && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() &&
-						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape() {
-						if v := regs[rhsReg]; v.IsNumber() {
-							if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
-								if validateExec {
-									ag.active.checkAppend(o)
+					} else if o.Raw().IsPackedInts() {
+						n := o.Raw().NumCount()
+						if uint(j) < uint(n) {
+							if v := regs[rhsReg]; v.IsNumber() {
+								if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
+									o.Raw().SetInt(j, iv)
+									continue
 								}
-								o.Raw().ExtendInts(j + 1)
-								o.Raw().SetInt(j, iv)
-								o.Raw().SetLength(uint32(j + 1))
-								continue
+							}
+						} else if j == n && j < o.Raw().NumRoom() && o.AllowsDirectElementChanges() && !ag.ProtoElemsDirty() &&
+							uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape() {
+							if v := regs[rhsReg]; v.IsNumber() {
+								if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
+									if validateExec {
+										ag.active.checkAppend(o)
+									}
+									o.Raw().ExtendInts(j + 1)
+									o.Raw().SetInt(j, iv)
+									o.Raw().SetLength(uint32(j + 1))
+									continue
+								}
 							}
 						}
 					}

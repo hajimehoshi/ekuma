@@ -77,8 +77,9 @@ func (o *Object) CheckArrayInvariants() {
 			panic("storage: packedInts array has sharedElems set")
 		}
 	} else if !o.isPacked() {
-		full := o.elems[:cap(o.elems)]
-		for i := len(o.elems); i < len(full); i++ {
+		elems := o.valueElems()
+		full := elems[:cap(elems)]
+		for i := len(elems); i < len(full); i++ {
 			// Numbers and holes point to static singletons that keep nothing alive; any other
 			// non-nil pointer in spare capacity [len:cap] retains a dead heap object.
 			if full[i].o != nil && full[i].o != numberObject && !full[i].IsHole() {
@@ -86,7 +87,7 @@ func (o *Object) CheckArrayInvariants() {
 			}
 		}
 		if o.pinned&sharedElems != 0 {
-			for _, v := range o.elems {
+			for _, v := range elems {
 				if v.IsHole() {
 					panic("storage: sharedElems array contains a hole")
 				}
@@ -102,7 +103,7 @@ func (o *Object) CheckArrayInvariants() {
 				panic("storage: array has index property in shape without objSparse flag")
 			}
 			if uint64(idx) < uint64(o.ElemCount()) {
-				if o.isPacked() || !o.elems[idx].IsHole() {
+				if o.isPacked() || !o.valueElems()[idx].IsHole() {
 					panic("storage: array index property exists in both dense elements and shape")
 				}
 			}

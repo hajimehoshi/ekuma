@@ -47,12 +47,12 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sep)
 	}
+	elems := o.valueElems()
 	if sep == "" && length <= poll.Interval {
-		if v, ok := r.concatASCIIParts(Value{}, false, o.elems); ok {
+		if v, ok := r.concatASCIIParts(Value{}, false, elems); ok {
 			return v, FastOK
 		}
 	}
-	elems := o.elems
 	var n int64
 	var short bool
 	for i, e := range elems {
@@ -137,11 +137,11 @@ func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int6
 	return r.joinWouldOverflowFrom(o, int(start), written, sep)
 }
 
-// joinWouldOverflowFrom continues checking whether joining o.elems from index start with running
+// joinWouldOverflowFrom continues checking whether joining o's elements from index start with running
 // lower-bound byte total n (covering elements and separators before start) is guaranteed to exceed
 // limits.MaxStringLength without observable side effects.
 func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf8.String) bool {
-	elems := o.elems
+	elems := o.valueElems()
 	sepMin := int64(minJoinedBytes(sep))
 	noInherited := o.InheritsNoIndex()
 	for i := start; i < len(elems); i++ {
@@ -201,7 +201,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	b.Grow(int(min(est, poll.Interval)))
 	var buf [32]byte
 	if o.isPackedInts() {
-		ints := *o.ints()
+		ints := o.int32Elems()
 		for i, v := range ints {
 			if i > 0 {
 				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
@@ -220,7 +220,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		}
 		return r.NewASCIIBuilderString(&b), FastOK
 	}
-	nums := *o.nums()
+	nums := o.float64Elems()
 	for i, v := range nums {
 		if i > 0 {
 			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
@@ -264,7 +264,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 		dst = slices.Grow(dst, int(est))
 	}
 	if o.isPackedInts() {
-		ints := *o.ints()
+		ints := o.int32Elems()
 		for i, v := range ints {
 			if i > 0 {
 				dst = append(dst, ',')
@@ -279,7 +279,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 		}
 		return dst, FastOK
 	}
-	nums := *o.nums()
+	nums := o.float64Elems()
 	for i, v := range nums {
 		if i > 0 {
 			dst = append(dst, ',')

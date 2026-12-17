@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -294,4 +295,40 @@ func TestBuilderBackingLenDetach(t *testing.T) {
 	if storage.SharesStringBacking(built, sub) {
 		t.Error("1024-byte substring of 4100-byte string built in 16384-byte builder still shares backing array")
 	}
+}
+
+func TestElemsDataGCLivenessAndRelease(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	arr := r.NewArray(nil)
+	var w0, w1 weak.Pointer[storage.Object]
+	func() {
+		o0 := storage.NewObject(r.ObjectShape())
+		o1 := storage.NewObject(r.ObjectShape())
+		w0 = weak.Make(o0)
+		w1 = weak.Make(o1)
+		arr.PushElement(storage.ObjectValue(o0))
+		arr.PushElement(storage.ObjectValue(o1))
+	}()
+	for range 3 {
+		runtime.GC()
+	}
+	if w0.Value() == nil || w1.Value() == nil {
+		t.Fatalf("boxed array elements were prematurely collected: w0=%v w1=%v", w0.Value(), w1.Value())
+	}
+	r.TruncateElements(arr, 1)
+	collected := false
+	for range 10 {
+		runtime.GC()
+		if w1.Value() == nil {
+			collected = true
+			break
+		}
+	}
+	if !collected {
+		t.Error("truncated boxed array element was not collected")
+	}
+	if w0.Value() == nil {
+		t.Error("retained boxed array element was collected")
+	}
+	runtime.KeepAlive(arr)
 }

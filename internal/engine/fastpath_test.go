@@ -215,9 +215,11 @@ var fastPathMethods = map[string]bool{
 	"NumCount":     true,
 	"NumRoom":      true,
 	"Nums":         true,
+	"Num":          true,
 	"SetNum":       true,
 	"ExtendNums":   true,
 	"Ints":         true,
+	"Int":          true,
 	"SetInt":       true,
 	"ExtendInts":   true,
 

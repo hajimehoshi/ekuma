@@ -211,21 +211,25 @@ const denseArrayIndices = 1024
 
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
+	return growElemsCap(len(elems), cap(elems), i)
+}
+
+func growElemsCap(elemsLen, elemsCap int, i uint32) bool {
 	if int64(i) >= maxDenseValueSliceLen.Load() {
 		return false
 	}
-	n := int64(len(elems))
-	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
+	n := int64(elemsLen)
+	return int64(i) < int64(elemsCap) || int64(i) <= n+n/2+16
 }
 
 // DeleteElement deletes the dense element at index i of o, which must exist.
 // It returns false without changing o if boxing would exceed [MaxValueSliceLen].
 func (r *RealmPart) DeleteElement(o *Object, i uint32) bool {
-	if !o.elemsFit(int64(len(o.elems)), false) {
+	if !o.elemsFit(int64(o.elemsLen), false) {
 		return false
 	}
 	o.StoreElement(i, Hole)
-	n := len(o.elems)
+	n := o.elemsLen
 	if n >= minSparsifyElems {
 		r.deleteTick++
 		mask := uint32(1)<<(bits.Len(uint(n))-4) - 1
@@ -236,14 +240,14 @@ func (r *RealmPart) DeleteElement(o *Object, i uint32) bool {
 	return true
 }
 
-// sparsifyElems moves the non-hole elements of o.elems into o's shape and releases o.elems when
+// sparsifyElems moves the non-hole elements of o into o's shape and releases dense elements when
 // o is an extensible array or ordinary object and at most one in sparsifyFactor of the slots of
-// o.elems holds an element. It reports whether it sparsified o.
+// dense elements holds an element. It reports whether it sparsified o.
 func (r *RealmPart) sparsifyElems(o *Object) bool {
 	if o.kind != KindArray && o.class != ClassObject || o.flags&(objExotic|objNotExtensible) != 0 {
 		return false
 	}
-	elems := o.elems
+	elems := o.valueElems()
 	threshold := len(elems) / sparsifyFactor
 	live := 0
 	for i, e := range elems {
@@ -279,9 +283,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 	o.touchProtoElems()
 	if o.isPacked() {
 		var extra int
-		if flags == FlagsData && uint(i) == uint(len(o.elems)) {
+		if flags == FlagsData && uint(i) == uint(o.elemsLen) {
 			if val.o == numberObject {
-				if len(o.elems) >= denseSliceLimit() {
+				if o.elemsLen >= denseSliceLimit() {
 					return false
 				}
 				o.appendNum(val.n)
@@ -292,7 +296,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			}
 			extra = 1
 		}
-		if !o.elemsFit(int64(len(o.elems))+int64(extra), false) {
+		if !o.elemsFit(int64(o.elemsLen)+int64(extra), false) {
 			return false
 		}
 		o.unpackNums(extra)
@@ -303,31 +307,31 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		}
 		o.length = i + 1
 	}
-	n := len(o.elems)
+	n := o.elemsLen
 	if flags == FlagsData {
 		if uint(i) < uint(n) {
-			o.elems[i] = val
+			o.valueElems()[i] = val
 			return true
 		}
-		if uint(i) == uint(n) && n == cap(o.elems) && val.o == numberObject &&
+		if uint(i) == uint(n) && n == o.elemsCap && val.o == numberObject &&
 			(n >= packElemsThreshold || o.kind == KindObject && n == packObjectElemsThreshold) &&
 			o.tryPackNums(val.n) {
 			return true
 		}
-		if growElems(o.elems, i) {
-			if int64(i) >= int64(cap(o.elems)) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
+		if growElemsCap(o.elemsLen, o.elemsCap, i) {
+			if int64(i) >= int64(o.elemsCap) && o.elemsLen >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
 				o.reserveElems(int(i) + 1 - n)
 				var pacer poll.Pacer
-				for uint32(len(o.elems)) < i {
+				for uint32(o.elemsLen) < i {
 					pacer.Step(&r.Poller)
 					o.pushElem(Hole)
 				}
 				o.pushElem(val)
 				// The elements may have reached the indices in the shape. Checking only when their
 				// number passes a power of two bounds the cost of the checks by that of the growth.
-				if o.flags&objSparse != 0 && bits.Len(uint(n)) != bits.Len(uint(len(o.elems))) {
+				if o.flags&objSparse != 0 && bits.Len(uint(n)) != bits.Len(uint(o.elemsLen)) {
 					r.densify(o)
 				}
 				return true
@@ -339,7 +343,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 	// Checking only when the number of properties in the shape reaches a power of two bounds
 	// the cost of the checks by that of the additions. The elements would need more than i
 	// slots.
-	if c := int64(o.shape.count); flags == FlagsData && c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); flags == FlagsData && c&(c-1) == 0 && (int64(o.elemsLen)+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true
@@ -351,7 +355,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, handled bool) {
 	if o.flags&(objSparse|objExotic|objIsProto) != objSparse ||
 		(o.class != ClassArray && o.class != ClassObject) ||
-		uint(i) < uint(len(o.elems)) || !o.InheritsNoIndex() {
+		uint(i) < uint(o.elemsLen) || !o.InheritsNoIndex() {
 		return false, false
 	}
 	key := r.IndexKey(i)
@@ -374,28 +378,28 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		}
 		o.length = i + 1
 	}
-	if o.kind == KindArray && len(o.elems) == 0 && o.length <= denseArrayIndices && i+2 == o.length {
+	if o.kind == KindArray && o.elemsLen == 0 && o.length <= denseArrayIndices && i+2 == o.length {
 		if promoteReverseFill(o, i, val) {
 			return true, true
 		}
 	}
-	if growElems(o.elems, i) {
+	if growElemsCap(o.elemsLen, o.elemsCap, i) {
 		if o.isPacked() {
 			o.unpackNums(0)
 		}
-		n := len(o.elems)
-		if int64(i) >= int64(cap(o.elems)) && n >= minSparsifyElems && r.sparsifyElems(o) {
+		n := o.elemsLen
+		if int64(i) >= int64(o.elemsCap) && n >= minSparsifyElems && r.sparsifyElems(o) {
 			// Dense elems were mostly holes and moved to sparse storage; fall through.
 		} else {
 			val.Seal()
 			o.reserveElems(int(i) + 1 - n)
 			var pacer poll.Pacer
-			for uint32(len(o.elems)) < i {
+			for uint32(o.elemsLen) < i {
 				pacer.Step(&r.Poller)
 				o.pushElem(Hole)
 			}
 			o.pushElem(val)
-			if bits.Len(uint(n)) != bits.Len(uint(len(o.elems))) {
+			if bits.Len(uint(n)) != bits.Len(uint(o.elemsLen)) {
 				r.densify(o)
 			}
 			return true, true
@@ -405,7 +409,7 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		key = r.IndexName(i)
 	}
 	r.Add(o, key, val, FlagsData)
-	if c := int64(o.shape.count); c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); c&(c-1) == 0 && (int64(o.elemsLen)+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true, true
@@ -429,7 +433,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	prevVal := *o.slotAt(int(p.slot))
 	val.Seal()
 	o.reserveElems(int(o.length))
-	for uint32(len(o.elems)) < i {
+	for uint32(o.elemsLen) < i {
 		o.pushElem(Hole)
 	}
 	o.pushElem(val)
@@ -446,7 +450,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 // removed value. It reports false and leaves o unchanged when the general shift path is needed.
 func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	if o.kind != KindArray || o.flags&(objSparse|objExotic|objIsProto|objNotExtensible|objFrozenLength) != objSparse ||
-		len(o.elems) != 0 || !o.shape.private || !o.InheritsNoIndex() {
+		o.elemsLen != 0 || !o.shape.private || !o.InheritsNoIndex() {
 		return Undefined, false
 	}
 	if o.length == 0 {
@@ -534,7 +538,8 @@ func (r *RealmPart) densify(o *Object) {
 	}
 	keys := s.Keys()
 	var count int64
-	end := int64(len(o.elems))
+	oldDenseElems := o.valueElems()
+	end := int64(len(oldDenseElems))
 	for j, k := range keys {
 		r.PollAtIndex(int64(j))
 		if k.kind != KindString {
@@ -553,11 +558,11 @@ func (r *RealmPart) densify(o *Object) {
 		count++
 		end = max(end, int64(i)+1)
 	}
-	if end > maxDenseValueSliceLen.Load() || (int64(len(o.elems))+count)*denseFactor < end {
+	if end > maxDenseValueSliceLen.Load() || (int64(len(oldDenseElems))+count)*denseFactor < end {
 		return
 	}
 	present := count
-	for j, e := range o.elems {
+	for j, e := range oldDenseElems {
 		r.PollAtIndex(int64(j))
 		if !e.IsHole() {
 			present++
@@ -567,14 +572,14 @@ func (r *RealmPart) densify(o *Object) {
 		return
 	}
 
-	if end-int64(len(o.elems)) >= poll.Interval {
+	if end-int64(len(oldDenseElems)) >= poll.Interval {
 		r.Poll()
 	}
 	var newElems []Value
 	if end > 0 {
 		newElems = make([]Value, int(end))
-		Copy(&r.Poller, newElems, o.elems)
-		for i := len(o.elems); i < int(end); i++ {
+		Copy(&r.Poller, newElems, oldDenseElems)
+		for i := len(oldDenseElems); i < int(end); i++ {
 			r.PollAtIndex(int64(i))
 			newElems[i] = Hole
 		}
@@ -603,9 +608,8 @@ func (r *RealmPart) densify(o *Object) {
 	// All polled work and allocations have succeeded; commit to o atomically.
 	o.ensureArraySlotMeta()
 	if end > 0 {
-		oldElems := o.elems
 		o.setElems(newElems)
-		o.leaveElems(oldElems)
+		o.leaveElems(oldDenseElems)
 	}
 	o.shape = stage.shape
 	o.replaceSlots(stage.slotsSlice())

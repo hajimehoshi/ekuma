@@ -63,7 +63,9 @@ var rawValueTypes = []string{"Value", "PropKey", "QueryKey", "PropDesc"}
 // operations: exotic objects, lazy objects, holes and accessors.
 var rawReads = []string{
 	"Object.slots",
-	"objectTail.elems",
+	"objectTail.elemsData",
+	"objectTail.elemsLen",
+	"objectTail.elemsCap",
 	"shape.lookup",
 	"Object.getOwn",
 	"Value.accessor",

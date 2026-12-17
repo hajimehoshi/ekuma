@@ -11,12 +11,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// Packed numeric elements share the slice header of [objectTail.elems].
+// objectTail keeps a 6-word layout (3-word element buffer + fn + ext).
 const (
-	_ = -uint(unsafe.Sizeof([]float64(nil)) ^ unsafe.Sizeof([]Value(nil)))
-	_ = -uint(unsafe.Alignof([]float64(nil)) ^ unsafe.Alignof([]Value(nil)))
-	_ = -uint(unsafe.Sizeof([]int32(nil)) ^ unsafe.Sizeof([]Value(nil)))
-	_ = -uint(unsafe.Alignof([]int32(nil)) ^ unsafe.Alignof([]Value(nil)))
 	_ = -uint(unsafe.Sizeof(objectTail{}) ^ (6 * unsafe.Sizeof(uintptr(0))))
 )
 
@@ -254,7 +250,7 @@ func (o *Object) leaveSlots(old []Value) {
 	// Inline caches point into the slots of global objects and of prototypes.
 	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
 		clear(old)
-	} else if ValidateExec && len(old) > 0 && !o.isPacked() && cap(o.elems) > 0 && slicesOverlap(old, o.elems) {
+	} else if ValidateExec && len(old) > 0 && !o.isPacked() && o.elemsCap > 0 && slicesOverlap(old, o.valueElems()) {
 		panic("storage: leaveSlots skipped clearing slots overlapping elems")
 	}
 	o.pinned &^= pinnedSlots
@@ -286,13 +282,13 @@ func (o *Object) ownElems() {
 //
 //go:noinline
 func (o *Object) copySharedElems() {
-	src := o.elems
+	src := o.valueElems()
 	if len(src) > PollChunk {
 		o.shape.space.Poll()
 	}
 	dst := make([]Value, len(src))
 	Copy(&o.shape.space.Poller, dst, src)
-	o.ownTail().elems = dst
+	o.ownTail().setValueElems(dst)
 	o.pinned &^= sharedElems
 }
 
@@ -309,7 +305,7 @@ func (o *Object) ownNums() {
 //
 //go:noinline
 func (o *Object) copySharedNums() {
-	src := *o.nums()
+	src := o.float64Elems()
 	if len(src) > PollChunk {
 		o.shape.space.Poll()
 	}
@@ -319,7 +315,7 @@ func (o *Object) copySharedNums() {
 }
 
 func (o *Object) setSharedNums(nums []float64) {
-	*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
+	o.ownTail().setFloat64Elems(nums)
 	o.pinned &^= sharedElems
 }
 
@@ -340,8 +336,8 @@ func (o *Object) detachSlots(n, room int) []Value {
 
 // detachElems detaches and returns the dense elements slice of o, leaving o with no dense elements.
 func (o *Object) detachElems() []Value {
-	old := o.elems
-	o.elems = nil
+	old := o.valueElems()
+	o.clearElems()
 	return old
 }
 
@@ -399,28 +395,78 @@ func (o *Object) isPackedInts() bool {
 	return o.pinned&packedInts != 0
 }
 
-// nums returns the packed float64 elements stored in the slice header of [objectTail.elems].
-// The caller must ensure [Object.isPackedNums] is true or set [packedNums] immediately after.
-func (o *Object) nums() *[]float64 {
-	return (*[]float64)(unsafe.Pointer(&o.elems))
+func (t *objectTail) setValueElems(elems []Value) {
+	t.elemsData = unsafe.Pointer(unsafe.SliceData(elems))
+	t.elemsLen = len(elems)
+	t.elemsCap = cap(elems)
 }
 
-// ints returns the packed int32 elements stored in the slice header of [objectTail.elems].
-// The caller must ensure [Object.isPackedInts] is true or set [packedInts] immediately after.
-func (o *Object) ints() *[]int32 {
-	return (*[]int32)(unsafe.Pointer(&o.elems))
+func (t *objectTail) setFloat64Elems(nums []float64) {
+	t.elemsData = unsafe.Pointer(unsafe.SliceData(nums))
+	t.elemsLen = len(nums)
+	t.elemsCap = cap(nums)
 }
 
-// copyTailElems copies the element slice header from src to dst according to the packed flags in pinned.
-func copyTailElems(dst, src *objectTail, pinned uint8) {
-	switch {
-	case pinned&packedNums != 0:
-		*(*[]float64)(unsafe.Pointer(&dst.elems)) = *(*[]float64)(unsafe.Pointer(&src.elems))
-	case pinned&packedInts != 0:
-		*(*[]int32)(unsafe.Pointer(&dst.elems)) = *(*[]int32)(unsafe.Pointer(&src.elems))
-	default:
-		dst.elems = src.elems
+func (t *objectTail) setInt32Elems(ints []int32) {
+	t.elemsData = unsafe.Pointer(unsafe.SliceData(ints))
+	t.elemsLen = len(ints)
+	t.elemsCap = cap(ints)
+}
+
+func (t *objectTail) clearElems() {
+	t.elemsData = nil
+	t.elemsLen = 0
+	t.elemsCap = 0
+}
+
+// valueElems returns the boxed Value elements of o.
+func (o *Object) valueElems() []Value {
+	if ValidateExec && o.isPacked() {
+		panic("storage: valueElems on a packed array")
 	}
+	return unsafe.Slice((*Value)(o.elemsData), o.elemsCap)[:o.elemsLen]
+}
+
+// float64Elems returns the packed float64 elements of o.
+func (o *Object) float64Elems() []float64 {
+	if ValidateExec && !o.isPackedNums() {
+		panic("storage: float64Elems on a non-packed-float64 array")
+	}
+	return unsafe.Slice((*float64)(o.elemsData), o.elemsCap)[:o.elemsLen]
+}
+
+// int32Elems returns the packed int32 elements of o.
+func (o *Object) int32Elems() []int32 {
+	if ValidateExec && !o.isPackedInts() {
+		panic("storage: int32Elems on a non-packed-int32 array")
+	}
+	return unsafe.Slice((*int32)(o.elemsData), o.elemsCap)[:o.elemsLen]
+}
+
+// setFloat64Elems makes nums the packed float64 elements of o.
+func (o *Object) setFloat64Elems(nums []float64) {
+	if ValidateExec && !o.isPackedNums() {
+		panic("storage: setFloat64Elems on a non-packed-float64 array")
+	}
+	o.ownTail().setFloat64Elems(nums)
+}
+
+// setInt32Elems makes ints the packed int32 elements of o.
+func (o *Object) setInt32Elems(ints []int32) {
+	if ValidateExec && !o.isPackedInts() {
+		panic("storage: setInt32Elems on a non-packed-int32 array")
+	}
+	o.ownTail().setInt32Elems(ints)
+}
+
+func setPackedElems[T int32 | float64](o *Object, elems []T) {
+	if ValidateExec && !o.isPacked() {
+		panic("storage: setPackedElems on a non-packed array")
+	}
+	t := o.ownTail()
+	t.elemsData = unsafe.Pointer(unsafe.SliceData(elems))
+	t.elemsLen = len(elems)
+	t.elemsCap = cap(elems)
 }
 
 // checkedArrayLength reports whether base+add is a valid dense array length and returns that length.
@@ -438,8 +484,8 @@ func (o *Object) packNums(nums []float64) {
 	}
 	o.replaceElems(nil)
 	o.clearShiftedElems()
-	*o.nums() = nums
 	o.pinned |= packedNums
+	o.setFloat64Elems(nums)
 }
 
 func (o *Object) packInts(ints []int32) {
@@ -448,8 +494,8 @@ func (o *Object) packInts(ints []int32) {
 	}
 	o.replaceElems(nil)
 	o.clearShiftedElems()
-	*o.ints() = ints
 	o.pinned |= packedInts
+	o.setInt32Elems(ints)
 }
 
 // setBoxedElems transitions o from any packed numeric representation back to boxed Value
@@ -468,25 +514,28 @@ func (o *Object) widenIntsToNums() {
 	if ValidateExec && (!o.isPackedInts() || o.isPackedNums()) {
 		panic("storage: widenIntsToNums on non-PackedInts array")
 	}
-	ints := *o.ints()
+	ints := o.int32Elems()
 	nums := make([]float64, len(ints), min(cap(ints), denseSliceLimit()))
 	for i, v := range ints {
 		o.shape.space.PollAtIndex(int64(i))
 		nums[i] = float64(v)
 	}
 	o.clearShiftedElems()
-	*o.nums() = nums
 	o.pinned = o.pinned&^packedInts | packedNums
+	o.setFloat64Elems(nums)
 }
 
 // setElems makes elems the elements of o, which may not have a tail of its own yet.
 func (o *Object) setElems(elems []Value) {
-	o.ownTail().elems = elems
+	if ValidateExec && o.isPacked() {
+		panic("storage: setElems on a packed array")
+	}
+	o.ownTail().setValueElems(elems)
 }
 
 // initElems makes storage the elements of an object that has none.
 func (o *Object) initElems(storage []Value) {
-	if ValidateExec && (o.isPacked() || len(o.elems) != 0) {
+	if ValidateExec && (o.isPacked() || o.elemsLen != 0) {
 		panic("storage: InitElems on an object with elements")
 	}
 	o.setElems(storage)
@@ -553,7 +602,7 @@ func (o *Object) ElemOverflows(i uint32, v Value, flags uint8) bool {
 }
 
 func (o *Object) packedElemOverflows(i uint32, v Value, flags uint8) bool {
-	n := int64(len(o.elems))
+	n := int64(o.elemsLen)
 	if flags == FlagsData && v.o == numberObject && int64(i) <= n {
 		return int64(i) >= int64(denseSliceLimit())
 	}
@@ -569,7 +618,7 @@ func (o *Object) reserveElems(n int) {
 	if o.isPacked() {
 		o.unpackNums(n)
 	}
-	if cap(o.elems)-len(o.elems) < n {
+	if o.elemsCap-o.elemsLen < n {
 		o.moveElems(n)
 	}
 }
@@ -579,12 +628,12 @@ func (o *Object) reserveElems(n int) {
 //
 //go:noinline
 func (o *Object) moveElems(n int) {
-	elems := o.elems
+	elems := o.valueElems()
 	if cap(elems) == 0 {
 		o.setElems(make([]Value, 0, valueRoom(n, MinElems)))
 		return
 	}
-	o.ownTail().elems = growValues(&o.shape.space.Poller, elems, n)
+	o.ownTail().setValueElems(growValues(&o.shape.space.Poller, elems, n))
 	o.leaveElems(elems)
 }
 
@@ -593,19 +642,19 @@ func (o *Object) moveElems(n int) {
 func (o *Object) AppendElem(v Value) bool {
 	if o.isPacked() {
 		if v.o == numberObject {
-			if len(o.elems) >= denseSliceLimit() {
+			if o.elemsLen >= denseSliceLimit() {
 				return false
 			}
 			o.touchProtoElems()
 			o.appendNum(v.n)
 			return true
 		}
-		if !o.elemsFit(int64(len(o.elems))+1, false) {
+		if !o.elemsFit(int64(o.elemsLen)+1, false) {
 			return false
 		}
 		o.unpackNums(1)
 	}
-	elems := o.elems
+	elems := o.valueElems()
 	if len(elems) == cap(elems) && !o.elemsFit(int64(len(elems))+1, false) {
 		return false
 	}
@@ -623,14 +672,14 @@ func (o *Object) AppendElem(v Value) bool {
 			initCap = packObjectElemsThreshold
 		}
 		o.setElems(make([]Value, 0, valueRoom(1, initCap)))
-		elems = o.elems
+		elems = o.valueElems()
 	}
 	grown := elems
 	if len(grown) == cap(grown) {
 		grown = growValues(&o.shape.space.Poller, grown, 1)
 	}
-	o.ownTail().elems = append(grown, v)
-	if cap(o.elems) != cap(elems) {
+	o.ownTail().setValueElems(append(grown, v))
+	if o.elemsCap != cap(elems) {
 		o.leaveElems(elems)
 	}
 	return true
@@ -639,13 +688,12 @@ func (o *Object) AppendElem(v Value) bool {
 func (o *Object) appendNum(v float64) {
 	if o.isPackedInts() {
 		if iv, ok := isInt32Val(v); ok {
-			p := o.ints()
-			ints := *p
+			ints := o.int32Elems()
 			n := len(ints)
 			if n == cap(ints) {
 				switch {
 				case n >= PollChunk:
-					*p = appendSlice(&o.shape.space.Poller, ints, []int32{iv})
+					o.setInt32Elems(appendSlice(&o.shape.space.Poller, ints, []int32{iv}))
 					return
 				case n >= packedGrowthThreshold && n < MaxPresizedElems:
 					grown := make([]int32, n, min(2*n, MaxPresizedElems))
@@ -653,38 +701,36 @@ func (o *Object) appendNum(v float64) {
 					ints = grown
 				}
 			}
-			*p = append(ints, iv)
+			o.setInt32Elems(append(ints, iv))
 			return
 		}
 		o.widenIntsToNums()
 	}
 	if o.pinned&sharedElems != 0 {
-		old := *o.nums()
+		old := o.float64Elems()
 		n := len(old)
 		grown := make([]float64, n+1, min(denseSliceLimit(), max(2*n, 2*packElemsThreshold)))
 		Copy(&o.shape.space.Poller, grown, old)
 		grown[n] = v
-		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = grown
-		o.pinned &^= sharedElems
+		o.setSharedNums(grown)
 		return
 	}
-	p := o.nums()
-	nums := *p
+	nums := o.float64Elems()
 	n := len(nums)
 	if n == cap(nums) {
 		if o.kind == KindArray && n >= packedIntThreshold {
 			if iv, ok := isInt32Val(v); ok {
 				capHint := min(denseSliceLimit(), max(2*n, n+1))
 				if ints, ok := intsOf(&o.shape.space.Poller, nums, capHint); ok {
-					*o.ints() = append(ints, iv)
 					o.pinned = o.pinned&^packedNums | packedInts
+					o.setInt32Elems(append(ints, iv))
 					return
 				}
 			}
 		}
 		switch {
 		case n >= PollChunk:
-			*p = appendSlice(&o.shape.space.Poller, nums, []float64{v})
+			o.setFloat64Elems(appendSlice(&o.shape.space.Poller, nums, []float64{v}))
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
 			grown := make([]float64, n, min(2*n, MaxPresizedElems))
@@ -692,12 +738,12 @@ func (o *Object) appendNum(v float64) {
 			nums = grown
 		}
 	}
-	*p = append(nums, v)
+	o.setFloat64Elems(append(nums, v))
 }
 
 // tryPackNums replaces a full buffer with room for one more numeric element.
 func (o *Object) tryPackNums(v float64) bool {
-	elems := o.elems
+	elems := o.valueElems()
 	n := len(elems)
 	if o.flags != 0 || o.pinned&sharedElems != 0 || n >= denseSliceLimit() {
 		return false
@@ -833,8 +879,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 			case itemsBoxed:
 				return false
 			case itemsInts:
-				ip := o.ints()
-				ints := *ip
+				ints := o.int32Elems()
 				n, newLen := len(ints), len(ints)+len(vals)
 				if newLen > cap(ints) {
 					room := cap(ints)
@@ -844,7 +889,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 				}
 				ints = ints[:newLen]
 				writeInts(p, ints[n:], vals)
-				*ip = ints
+				o.setInt32Elems(ints)
 				return true
 			}
 			o.widenIntsToNums()
@@ -852,7 +897,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 			return false
 		}
 		if o.pinned&sharedElems != 0 {
-			old := *o.nums()
+			old := o.float64Elems()
 			n, newLen := len(old), len(old)+len(vals)
 			grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, 2*n, 2*packElemsThreshold)))
 			Copy(p, grown, old)
@@ -860,8 +905,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 			o.setSharedNums(grown)
 			return true
 		}
-		np := o.nums()
-		nums := *np
+		nums := o.float64Elems()
 		n, newLen := len(nums), len(nums)+len(vals)
 		if newLen > cap(nums) {
 			room := cap(nums)
@@ -871,10 +915,10 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		}
 		nums = nums[:newLen]
 		writeNums(p, nums[n:], vals)
-		*np = nums
+		o.setFloat64Elems(nums)
 		return true
 	}
-	elems := o.elems
+	elems := o.valueElems()
 	n := len(elems) + len(vals)
 	if n <= max(cap(elems), packElemsThreshold) || o.flags != 0 || o.pinned&sharedElems != 0 {
 		return false
@@ -914,7 +958,7 @@ func (o *Object) ensureUnpacked() {
 //go:noinline
 func (o *Object) unpackNums(extra int) {
 	if o.isPackedInts() {
-		ints := *o.ints()
+		ints := o.int32Elems()
 		n := len(ints)
 		room := max(cap(ints), MinElems)
 		if room-n < extra {
@@ -925,7 +969,7 @@ func (o *Object) unpackNums(extra int) {
 		o.setBoxedElems(elems)
 		return
 	}
-	nums := *o.nums()
+	nums := o.float64Elems()
 	n := len(nums)
 	room := max(cap(nums), MinElems)
 	if room-n < extra {
@@ -933,7 +977,7 @@ func (o *Object) unpackNums(extra int) {
 	}
 	elems := make([]Value, n, valueRoom(n+extra, room))
 	boxNums(&o.shape.space.Poller, elems, nums)
-	// Overwrite the shared slice header with the boxed elements so the old float64 storage is released.
+	// Overwrite the element buffer with the boxed elements so the old float64 storage is released.
 	o.setBoxedElems(elems)
 }
 
@@ -979,27 +1023,26 @@ func ElemsStorageOversized(count, room int) bool {
 // reallocElems moves the elements of o to new storage with room for as many elements again.
 func (p *Poller) reallocElems(o *Object) {
 	if o.isPackedInts() {
-		ip := o.ints()
-		old := *ip
+		old := o.int32Elems()
 		n := len(old)
 		ints := make([]int32, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		Copy(p, ints, old)
-		*ip = ints
+		o.setInt32Elems(ints)
 		o.clearShiftedElems()
 		return
 	}
 	if o.isPackedNums() {
-		old := *o.nums()
+		old := o.float64Elems()
 		n := len(old)
 		nums := make([]float64, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		Copy(p, nums, old)
-		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
-		o.pinned &^= sharedElems
+		o.setSharedNums(nums)
 		o.clearShiftedElems()
 		return
 	}
-	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), max(2*len(o.elems), MinElems)))
-	Copy(p, elems, o.elems)
+	old := o.valueElems()
+	elems := make([]Value, len(old), valueRoom(len(old), max(2*len(old), MinElems)))
+	Copy(p, elems, old)
 	o.replaceElems(elems)
 }
 
@@ -1007,35 +1050,34 @@ func (p *Poller) reallocElems(o *Object) {
 func (o *Object) MoveElemsTo(room int) {
 	room = min(room, denseSliceLimit())
 	if o.isPackedInts() {
-		ip := o.ints()
-		old := *ip
+		old := o.int32Elems()
 		ints := make([]int32, len(old), room)
 		Copy(&o.shape.space.Poller, ints, old)
-		*ip = ints
+		o.setInt32Elems(ints)
 		o.clearShiftedElems()
 		return
 	}
 	if o.isPackedNums() {
-		old := *o.nums()
+		old := o.float64Elems()
 		// The elements would compact to int32 values on growth past packedIntThreshold, which
 		// the room prevents.
 		if o.kind == KindArray && room >= packedIntThreshold {
 			if ints, ok := intsOf(&o.shape.space.Poller, old, room); ok {
-				*(*[]int32)(unsafe.Pointer(&o.ownTail().elems)) = ints
 				o.pinned = o.pinned&^(packedNums|sharedElems) | packedInts
+				o.setInt32Elems(ints)
 				o.clearShiftedElems()
 				return
 			}
 		}
 		nums := make([]float64, len(old), room)
 		Copy(&o.shape.space.Poller, nums, old)
-		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
-		o.pinned &^= sharedElems
+		o.setSharedNums(nums)
 		o.clearShiftedElems()
 		return
 	}
-	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), room))
-	Copy(&o.shape.space.Poller, elems, o.elems)
+	old := o.valueElems()
+	elems := make([]Value, len(old), valueRoom(len(old), room))
+	Copy(&o.shape.space.Poller, elems, old)
 	o.replaceElems(elems)
 }
 
@@ -1056,7 +1098,7 @@ func (o *Object) packElemsTo(room int) bool {
 		return false
 	}
 	p := &o.shape.space.Poller
-	elems := o.elems
+	elems := o.valueElems()
 	switch classifyItems(p, elems) {
 	case itemsBoxed:
 		return false
@@ -1097,7 +1139,7 @@ func (o *Object) replaceElems(elems []Value) {
 	if ValidateExec && o.isPacked() {
 		panic("storage: replaceElems on a packed array")
 	}
-	o.leaveElems(o.elems)
+	o.leaveElems(o.valueElems())
 	o.setElems(elems)
 	o.clearShiftedElems()
 }
@@ -1120,9 +1162,10 @@ func clearLeft(v *Value) {
 // shiftElem removes the first element without moving the others. The storage keeps its size: see
 // elemsOversized.
 func (o *Object) shiftElem() {
-	o.recordShift(cap(o.elems))
-	o.elems[0] = Value{}
-	o.elems = o.elems[1:]
+	elems := o.valueElems()
+	o.recordShift(cap(elems))
+	elems[0] = Value{}
+	o.setElems(elems[1:])
 }
 
 func (o *Object) recordShift(room int) {
@@ -1137,15 +1180,9 @@ func (o *Object) recordShift(room int) {
 // clipElems keeps the storage after the elements out of reach of later growth.
 func (o *Object) clipElems() {
 	old := o.ElemRoom()
-	if o.isPackedInts() {
-		ip := o.ints()
-		*ip = slices.Clip(*ip)
-	} else if o.isPackedNums() && o.pinned&sharedTail == 0 {
-		np := o.nums()
-		*np = slices.Clip(*np)
-	} else if old != 0 && o.pinned&sharedTail == 0 {
+	if old != 0 && o.pinned&sharedTail == 0 {
 		// An object without elements may share zeroTail, and a sharedTail array's template is already clipped.
-		o.elems = slices.Clip(o.elems)
+		o.elemsCap = o.elemsLen
 	}
 	m := o.meta()
 	switch {
@@ -1159,19 +1196,18 @@ func (o *Object) clipElems() {
 
 // pushElem appends v to the elements, which must have room for it.
 func (o *Object) pushElem(v Value) {
-	n := len(o.elems)
-	o.elems = o.elems[:n+1]
-	o.elems[n] = v
+	n := o.elemsLen
+	o.elemsLen = n + 1
+	o.valueElems()[n] = v
 }
 
 // removeLastElem removes the last of elems, the elements of o, which are its own. The storage
 // keeps its size: see elemsOversized.
 func (o *Object) removeLastElem(elems []Value) {
-	if ValidateExec && (len(elems) != len(o.elems) || &elems[0] != &o.elems[0] || o.pinned&sharedElems != 0) {
+	if ValidateExec && (len(elems) != o.elemsLen || unsafe.Pointer(&elems[0]) != o.elemsData || o.pinned&sharedElems != 0) {
 		panic("storage: removeLastElem with elements that are not the object's own")
 	}
 	n := len(elems) - 1
 	clearLeft(&elems[n])
-	// Reslicing the field itself stores only the length.
-	o.elems = o.elems[:n]
+	o.elemsLen = n
 }

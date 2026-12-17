@@ -127,7 +127,7 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 		r.shapes.arguments = s
 	}
 	o := a.initWithClass(s, ClassArguments)
-	a.elems = elems
+	a.setValueElems(elems)
 	a.storage = [3]Value{Number(float64(argc)), {o: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
 	a.initInlineSlots(&a.storage[0], 2, 3)
 	a.pinned = pinnedSlots | pinnedElems
@@ -207,12 +207,12 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 					}
 				}
 			}
-			if uint(k.idx) < uint(len(o.elems)) {
-				o.elems[k.idx] = v
+			elems := o.valueElems()
+			if uint(k.idx) < uint(len(elems)) {
+				elems[k.idx] = v
 				continue
 			}
-			if growElems(o.elems, k.idx) {
-				elems := o.elems
+			if growElems(elems, k.idx) {
 				for uint32(len(elems)) < k.idx {
 					elems = append(elems, Hole)
 				}

@@ -384,7 +384,7 @@ func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) 
 	}
 	dst := b[(offset+i)*size:]
 	if src.isPackedInts() {
-		ints := *src.ints()
+		ints := src.int32Elems()
 		end := min(limit, len(ints))
 		if end > i {
 			storeInt32SliceToTypedArray(dst, typ, ints[i:end])
@@ -392,14 +392,14 @@ func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) 
 		return max(end-i, 0), end == j
 	}
 	if src.isPackedNums() {
-		nums := *src.nums()
+		nums := src.float64Elems()
 		end := min(limit, len(nums))
 		if end > i {
 			storeFloat64SliceToTypedArray(dst, typ, nums[i:end])
 		}
 		return max(end-i, 0), end == j
 	}
-	elems := src.elems
+	elems := src.valueElems()
 	end := min(limit, len(elems))
 	var wrote int
 	for k := i; k < end; k++ {

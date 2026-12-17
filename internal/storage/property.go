@@ -165,7 +165,7 @@ func (r *RealmPart) ReplaceOwn(o *Object, k PropKey, val Value, flags uint8) {
 			}
 			// The property no longer fits in elems.
 			o.ownElems()
-			o.elems[k.idx] = Hole
+			o.valueElems()[k.idx] = Hole
 			o.flags |= objSparse
 			r.Add(o, r.IndexName(k.idx), val, flags)
 			return
@@ -409,7 +409,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		if !from.isPackedNums() {
 			return false
 		}
-		nums := *from.nums()
+		nums := from.float64Elems()
 		ns := int(s.count)
 		fromSlots := from.slotsSlice()[:ns]
 		if len(nums) > 0 {
@@ -419,17 +419,18 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		dst.fillSlots(fromSlots)
 		return true
 	}
-	if hasHole(&s.space.Poller, from.elems) {
+	fromElems := from.valueElems()
+	if hasHole(&s.space.Poller, fromElems) {
 		return false
 	}
 	// The keys of the elements come first, in index order, so the elements of dst are those of
 	// from.
-	ne := len(from.elems)
+	ne := len(fromElems)
 	ns := int(s.count)
 	fromSlots := from.slotsSlice()[:ns]
 	if ne > 0 && ne <= PollChunk && dst.slotRoom() < ns {
 		buf := make([]Value, ne+ns)
-		copy(buf[:ne], from.elems)
+		copy(buf[:ne], fromElems)
 		copy(buf[ne:], fromSlots)
 		dst.shape = s
 		dst.initCombinedElemsAndSlots(buf, ne, ns)
@@ -437,9 +438,9 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	}
 	switch {
 	case ne > PollChunk:
-		dst.initElems(appendSlice(&s.space.Poller, nil, from.elems))
+		dst.initElems(appendSlice(&s.space.Poller, nil, fromElems))
 	case ne > 0:
-		dst.initElems(slices.Clone(from.elems))
+		dst.initElems(slices.Clone(fromElems))
 	}
 	dst.shape = s
 	dst.fillSlots(fromSlots)
@@ -462,7 +463,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		if !from.isPackedNums() {
 			return nil, false
 		}
-		nums := *from.nums()
+		nums := from.float64Elems()
 		if len(nums) > PollChunk {
 			return nil, false
 		}
@@ -476,8 +477,9 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		o.packNums(slices.Clone(nums))
 		return o, true
 	}
-	ne := len(from.elems)
-	if ne > PollChunk || hasHole(&r.Poller, from.elems) {
+	fromElems := from.valueElems()
+	ne := len(fromElems)
+	if ne > PollChunk || hasHole(&r.Poller, fromElems) {
 		return nil, false
 	}
 	ns := int(s.count)
@@ -506,7 +508,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 	}
 	o.kind = KindObject
 	o.shape = s
-	copy(buf[:ne], from.elems)
+	copy(buf[:ne], fromElems)
 	copy(buf[ne:total], fromSlots)
 	o.initCombinedElemsAndSlots(buf, ne, ns)
 	return o, true
@@ -515,7 +517,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 // AssignDataProperties is quiet.Context.AssignDataProperties.
 func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	s := takenShape(to, from)
-	if s != nil && len(from.elems) == 0 {
+	if s != nil && from.elemsLen == 0 {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
 		if proto := to.shape.proto; proto != nil {
 			for t := s; t.parent != nil; t = t.parent {
@@ -550,7 +552,7 @@ func (r *RealmPart) MergeDataProperties(dst, from *Object) bool {
 }
 
 func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
-	if from.kind != KindObject || from.class != ClassObject || from.flags&(objExotic|objSparse) != 0 || len(from.elems) != 0 || from.isPacked() || from.pinned&pinnedGlobalSlots != 0 {
+	if from.kind != KindObject || from.class != ClassObject || from.flags&(objExotic|objSparse) != 0 || from.elemsLen != 0 || from.isPacked() || from.pinned&pinnedGlobalSlots != 0 {
 		return false
 	}
 	fs := from.shape
@@ -647,7 +649,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 // or their [key, value] pairs when entries is set, if o is an ordinary object with only plain
 // data properties and no elements.
 func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) {
-	if o.kind != KindObject || o.class != ClassObject || o.flags&(objExotic|objSparse) != 0 || len(o.elems) != 0 || o.pinned&pinnedGlobalSlots != 0 {
+	if o.kind != KindObject || o.class != ClassObject || o.flags&(objExotic|objSparse) != 0 || o.elemsLen != 0 || o.pinned&pinnedGlobalSlots != 0 {
 		return nil, false
 	}
 	s := o.shape
@@ -683,7 +685,7 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 // it one by one, and from then has only enumerable, writable and configurable data properties
 // with string keys besides its elements.
 func takenShape(dst, from *Object) *Shape {
-	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(objNotExtensible|objIsProto|objExotic|objSparse) != 0 || dst.shape.count != 0 || len(dst.elems) != 0 {
+	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(objNotExtensible|objIsProto|objExotic|objSparse) != 0 || dst.shape.count != 0 || dst.elemsLen != 0 {
 		return nil
 	}
 	// An ordinary object that is not sparse has the properties with array index keys in its

@@ -23,39 +23,35 @@ type storageException struct {
 
 // objectStorageExceptions are the functions that assign the slots or the elements of objects.
 var objectStorageExceptions = map[string]storageException{
-	"realmPart.appendElementsOf": {
+	"realmPart.prependElements": {
 		count:  1,
 		reason: "calls leaveElems itself; a helper is not inlined",
 	},
-	"realmPart.prependElements": {
+	"Object.removeLastElement": {
 		count:  2,
-		reason: "calls leaveElems itself; a helper is not inlined",
+		reason: "shrinks packed elements in place",
 	},
 	"Object.removeFirstElement": {
-		count:  1,
+		count:  3,
 		reason: "clears the removed element itself; a helper is not inlined",
 	},
 	"realmPart.spliceBoxed": {
 		count:  1,
 		reason: "calls leaveElems and clears the tail itself; a helper is not inlined",
 	},
-	"realmPart.NewArrayPair": {
-		count:  1,
-		reason: "creates the object; a helper adds a write barrier sequence",
-	},
-	"realmPart.newArgumentsObject": {
-		count:  1,
-		reason: "creates the object; a helper adds a write barrier sequence",
-	},
 	"Poller.truncateElements": {
-		count:  1,
+		count:  3,
 		reason: "clears the tail itself with polls; a helper is not inlined",
 	},
-	"realmPart.NewArrayCopyOfLength": {
-		count:  1,
-		reason: "creates the object; a helper adds a write barrier sequence",
-	},
 	"Raw.ExtendElems": {
+		count:  1,
+		reason: "is what the interpreter loop uses",
+	},
+	"Raw.ExtendNums": {
+		count:  1,
+		reason: "is what the interpreter loop uses",
+	},
+	"Raw.ExtendInts": {
 		count:  1,
 		reason: "is what the interpreter loop uses",
 	},
@@ -68,8 +64,8 @@ var objectStorageExceptions = map[string]storageException{
 		reason: "creates the object",
 	},
 	"Object.newTail": {
-		count:  1,
-		reason: "gives the object a tail of its own",
+		count:  4,
+		reason: "gives the object a tail of its own and copies its element buffer",
 	},
 	"Object.ensureWeak": {
 		count:  1,
@@ -130,8 +126,10 @@ func TestValueStorageOwnership(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		object := map[types.Object]bool{
-			prog.field(t, "Object", "slots"):     true,
-			prog.field(t, "objectTail", "elems"): true,
+			prog.field(t, "Object", "slots"):         true,
+			prog.field(t, "objectTail", "elemsData"): true,
+			prog.field(t, "objectTail", "elemsLen"):  true,
+			prog.field(t, "objectTail", "elemsCap"):  true,
 		}
 		// Assigning one of these replaces slots or elems at once.
 		whole := []*types.Named{

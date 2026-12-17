@@ -77,11 +77,11 @@ const (
 const sharedElems = pinnedGlobalSlots << 1
 
 // packedNums is the bit of [Object.pinned] that marks arrays and plain objects whose elements are
-// stored as float64 values in the slice header of [objectTail.elems].
+// stored as float64 values in [objectTail.elemsData].
 const packedNums = sharedElems << 1
 
 // packedInts is the bit of [Object.pinned] that marks arrays whose elements are stored as
-// int32 values in the slice header of [objectTail.elems].
+// int32 values in [objectTail.elemsData].
 const packedInts = packedNums << 1
 
 // packedMask matches either packed numeric array representation.
@@ -307,11 +307,12 @@ func (t *textTailObject) init() *Object {
 
 // objectTail holds the fields of an object that plain objects do not use.
 type objectTail struct {
-	// elems holds the properties whose keys are array indices, by index, when neither
-	// [packedNums] nor [packedInts] is set. An element that does not exist holds Hole.
-	// When [packedNums] or [packedInts] is set on [Object.pinned], its slice header holds
-	// the []float64 or []int32 elements instead.
-	elems []Value
+	// elemsData, elemsLen, and elemsCap hold the dense array-index elements: *Value when
+	// neither [packedNums] nor [packedInts] is set (missing elements hold Hole), *float64 when
+	// [packedNums] is set, or *int32 when [packedInts] is set on [Object.pinned].
+	elemsData unsafe.Pointer
+	elemsLen  int
+	elemsCap  int
 
 	// fn is set for a callable object. A closure must call OwnFunction before changing its state.
 	fn *Function
@@ -343,7 +344,9 @@ func (o *Object) ownTail() *objectTail {
 func (o *Object) newTail() {
 	t := &objectTail{}
 	if o.kind != KindString && o.pinned&sharedTail != 0 {
-		copyTailElems(t, o.objectTail, o.pinned)
+		t.elemsData = o.elemsData
+		t.elemsLen = o.elemsLen
+		t.elemsCap = o.elemsCap
 		o.pinned &^= sharedTail
 	}
 	o.objectTail = t

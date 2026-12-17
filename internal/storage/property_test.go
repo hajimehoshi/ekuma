@@ -57,7 +57,7 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.pinned)
 		}
 		oldSlots := cloned.slotsSlice()
-		oldElems := cloned.elems
+		oldElems := cloned.valueElems()
 		// Growing slots must clear the abandoned slots half of the shared buffer.
 		cloned.AppendSlot(Number(1))
 		assertAllZero(t, "abandoned slots", oldSlots)
@@ -76,7 +76,7 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.pinned)
 		}
 		oldSlots := cloned.slotsSlice()
-		oldElems := cloned.elems
+		oldElems := cloned.valueElems()
 		cloned.AppendSlot(Number(1))
 		assertAllZero(t, "abandoned slots", oldSlots)
 		cloned.AppendElem(Number(2))
@@ -96,7 +96,7 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.pinned)
 		}
 		oldSlots := dst.slotsSlice()
-		oldElems := dst.elems
+		oldElems := dst.valueElems()
 		dst.AppendSlot(Number(1))
 		assertAllZero(t, "abandoned slots", oldSlots)
 		dst.AppendElem(Number(2))
@@ -113,7 +113,7 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.pinned)
 		}
 		oldSlots := dst.slotsSlice()
-		oldElems := dst.elems
+		oldElems := dst.valueElems()
 		dst.AppendSlot(Number(1))
 		assertAllZero(t, "abandoned slots", oldSlots)
 		dst.AppendElem(Number(2))
@@ -162,6 +162,6 @@ func TestLeaveOverlapValidation(t *testing.T) {
 				t.Fatal("expected leaveElems to panic on unpinned overlapping storage")
 			}
 		}()
-		o.leaveElems(o.elems)
+		o.leaveElems(o.valueElems())
 	})
 }

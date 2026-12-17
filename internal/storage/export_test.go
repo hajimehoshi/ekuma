@@ -303,17 +303,17 @@ func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
 	return len(t.prims.slots)
 }
 
-// ElemsLenAndSparseForTest returns len(o.elems) and whether objSparse is set on o.
+// ElemsLenAndSparseForTest returns o.elemsLen and whether objSparse is set on o.
 func ElemsLenAndSparseForTest(o *Object) (int, bool) {
-	return len(o.elems), o.flags&objSparse != 0
+	return o.elemsLen, o.flags&objSparse != 0
 }
 
-// WeakElemsBackingForTest returns a weak pointer to the first element of o.elems.
-func WeakElemsBackingForTest(o *Object) weak.Pointer[Value] {
-	if len(o.elems) == 0 {
-		return weak.Pointer[Value]{}
+// WeakElemsBackingForTest returns a weak pointer to the backing allocation of o's elements.
+func WeakElemsBackingForTest(o *Object) weak.Pointer[byte] {
+	if o.elemsLen == 0 || o.elemsData == nil {
+		return weak.Pointer[byte]{}
 	}
-	return weak.Make(&o.elems[0])
+	return weak.Make((*byte)(o.elemsData))
 }
 
 // InternedCountForTest returns the number of entries in r.strings.interned.

@@ -362,20 +362,20 @@ func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
 	}
 	p := &b.realm.Poller
 	if src.isPackedInts() {
-		ints := *src.ints()
+		ints := src.int32Elems()
 		if len(ints) == 0 {
 			return true
 		}
 		return b.appendInts(ints)
 	}
 	if src.isPackedNums() {
-		nums := *src.nums()
+		nums := src.float64Elems()
 		if len(nums) == 0 {
 			return true
 		}
 		return b.appendNums(nums)
 	}
-	elems := src.elems
+	elems := src.valueElems()
 	if hasHole(p, elems) {
 		return false
 	}
@@ -698,7 +698,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		if len(ints) <= packElemsThreshold && int64(len(ints)) <= maxDenseValueSliceLen.Load() {
 			if len(ints) <= MaxInlineObjectValues && uint32(len(ints)) == n {
 				a := r.NewArrayWithRoom(len(ints), 0)
-				boxInts(p, a.elems, ints)
+				boxInts(p, a.valueElems(), ints)
 				return a
 			}
 			vals := make([]Value, len(ints))
@@ -716,7 +716,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		if len(nums) <= packElemsThreshold && int64(len(nums)) <= maxDenseValueSliceLen.Load() {
 			if len(nums) <= MaxInlineObjectValues && uint32(len(nums)) == n {
 				a := r.NewArrayWithRoom(len(nums), 0)
-				boxNums(p, a.elems, nums)
+				boxNums(p, a.valueElems(), nums)
 				return a
 			}
 			vals := make([]Value, len(nums))
