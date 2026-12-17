@@ -4,35 +4,35 @@
 package json
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // indexKey returns the property key for the integer index i, which may be beyond the array indices.
-func indexKey(cx *engine.ExecutionContext, i int64) storage.PropKey {
-	if i >= 0 && i <= storage.MaxArrayIndex {
-		return storage.IndexKey(uint32(i))
+func indexKey(cx *engine.ExecutionContext, i int64) value.PropKey {
+	if i >= 0 && i <= value.MaxArrayIndex {
+		return value.IndexKey(uint32(i))
 	}
-	return storage.NamedKey(cx.Intern(numconv.NumberToString(float64(i))))
+	return value.NamedKey(cx.Intern(numconv.NumberToString(float64(i))))
 }
 
 // reviver is the state of one call of [Revive].
 type reviver struct {
 	cx        *engine.ExecutionContext
-	srcVal    storage.Value
-	fn        *storage.Object
-	keySource *storage.Object
+	srcVal    value.Value
+	fn        *value.Object
+	keySource *value.Object
 }
 
 // Revive implements the steps of JSON.parse that call the function fn on the value v and
 // its parts. v and rec are the results of ParseValueWithRecord on srcVal.
-func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, fn *storage.Object) storage.Value {
+func Revive(cx *engine.ExecutionContext, srcVal, v value.Value, rec *record, fn *value.Object) value.Value {
 	savedDepth := cx.JSONDepth()
 	defer cx.SetJSONDepth(savedDepth)
 	root := cx.NewOrdinaryObject()
-	k := storage.NamedKey(cx.Intern(""))
+	k := value.NamedKey(cx.Intern(""))
 	cx.CreateDataPropertyOrThrow(root, k, v)
 	r := &reviver{
 		cx:        cx,
@@ -44,7 +44,7 @@ func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, f
 }
 
 // internalize implements InternalizeJSONProperty.
-func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *record) storage.Value {
+func (r *reviver) internalize(holder *value.Object, name value.PropKey, rec *record) value.Value {
 	cx := r.cx
 	cx.PollStep()
 	if !cx.EnterJSON(limits.MaxJSONDepth + 1) {
@@ -52,16 +52,16 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 	}
 	val := cx.Get(holder, name)
 	ctx := cx.NewOrdinaryObject()
-	if rec != nil && storage.SameValue(rec.value, val) {
+	if rec != nil && value.SameValue(rec.value, val) {
 		if !val.IsObject() {
-			cx.CreateDataPropertyOrThrow(ctx, storage.NamedKey(r.keySource), cx.SliceString(r.srcVal, rec.source))
+			cx.CreateDataPropertyOrThrow(ctx, value.NamedKey(r.keySource), cx.SliceString(r.srcVal, rec.source))
 		}
 	} else {
 		rec = nil
 	}
 	if val.IsObject() {
 		o := val.Object()
-		update := func(k storage.PropKey, sub *record) {
+		update := func(k value.PropKey, sub *record) {
 			v := r.internalize(o, k, sub)
 			if v.IsUndefined() {
 				cx.DeleteProp(o, k)
@@ -88,7 +88,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 			}
 		}
 	}
-	res := cx.Call(r.fn, storage.ObjectValue(holder), cx.KeyValue(name), val, storage.ObjectValue(ctx))
+	res := cx.Call(r.fn, value.ObjectValue(holder), cx.KeyValue(name), val, value.ObjectValue(ctx))
 	cx.LeaveJSON()
 	return res
 }

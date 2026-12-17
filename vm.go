@@ -18,11 +18,11 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -51,7 +51,7 @@ type VM struct {
 	args []Value
 
 	// callArgs is the storage of the arguments of the calls from Go that are running.
-	callArgs []storage.Value
+	callArgs []value.Value
 
 	interrupts *interruptRequests
 
@@ -196,7 +196,7 @@ func (vm *VM) ValueOf(x any) Value {
 }
 
 // valueOf converts x into a JavaScript value in cx inside an interrupt-protected execution boundary.
-func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
+func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) value.Value {
 	return vm.valueOfWith(cx, x, false)
 }
 
@@ -235,7 +235,7 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
 // valueOfUnpolled converts x into a JavaScript value in cx without polling or throwing JavaScript
 // exceptions. It is kept separate from valueOfWith so APIs without a context.Context (VM.ValueOf
 // and Realm.ValueOf) remain statically isolated from polling paths.
-func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value {
+func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
@@ -243,47 +243,47 @@ func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value 
 	return vm.valueOfUnpolledRec(cx, x, &steps)
 }
 
-// valueOfPrimitive converts a Go nil, bool, or numeric value into a storage.Value without
+// valueOfPrimitive converts a Go nil, bool, or numeric value into a value.Value without
 // polling or throwing.
-func valueOfPrimitive(x any) (storage.Value, bool) {
+func valueOfPrimitive(x any) (value.Value, bool) {
 	switch x := x.(type) {
 	case nil:
-		return storage.Null, true
+		return value.Null, true
 	case bool:
-		return storage.Bool(x), true
+		return value.Bool(x), true
 	case int:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case int8:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case int16:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case int32:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case int64:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uint:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uint8:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uint16:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uint32:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uint64:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case uintptr:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case float32:
-		return storage.Number(float64(x)), true
+		return value.Number(float64(x)), true
 	case float64:
-		return storage.Number(x), true
+		return value.Number(x), true
 	}
-	return storage.Value{}, false
+	return value.Value{}, false
 }
 
 // objectOfLeaf converts a non-container host object value (Func or *SharedDataBlock) into a
-// storage.Value without polling or throwing.
-func objectOfLeaf(cx *engine.ExecutionContext, x any) (storage.Value, bool) {
+// value.Value without polling or throwing.
+func objectOfLeaf(cx *engine.ExecutionContext, x any) (value.Value, bool) {
 	switch x := x.(type) {
 	case func(context.Context, Value, []Value) (any, error):
 		if x == nil {
@@ -299,10 +299,10 @@ func objectOfLeaf(cx *engine.ExecutionContext, x any) (storage.Value, bool) {
 		if x == nil || x.b == nil {
 			panic("ekuma: ValueOf: invalid *SharedDataBlock")
 		}
-		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
-		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b)), true
+		proto := cx.Intrinsic(value.IntrinsicSharedArrayBufferPrototype)
+		return value.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b)), true
 	}
-	return storage.Value{}, false
+	return value.Value{}, false
 }
 
 func mapContainerID(x map[string]any) containerID {
@@ -311,7 +311,7 @@ func mapContainerID(x map[string]any) containerID {
 	}
 }
 
-func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int64) storage.Value {
+func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int64) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
@@ -337,7 +337,7 @@ func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int6
 // objectOfUnpolled converts a host container value into an object of the execution realm without
 // polling or throwing. It is kept separate from objectOf so APIs without a context.Context
 // (VM.ValueOf and Realm.ValueOf) remain statically isolated from polling paths.
-func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64) storage.Value {
+func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64) value.Value {
 	switch x := x.(type) {
 	case []any:
 		stepValueOf(steps, 1)
@@ -352,7 +352,7 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		}
 		pathIdx := vm.enterContainerUnpolled(containerID{})
 		defer vm.leaveContainer(pathIdx)
-		elems := make([]storage.Value, len(x))
+		elems := make([]value.Value, len(x))
 		for i := range x {
 			stepValueOf(steps, 1)
 			vm.setContainerElem(pathIdx, &x[i])
@@ -372,14 +372,14 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		propKeys := make([]storage.PropKey, len(keys))
-		propVals := make([]storage.Value, len(keys))
+		propKeys := make([]value.PropKey, len(keys))
+		propVals := make([]value.Value, len(keys))
 		for i, k := range keys {
 			stepValueOf(steps, 1)
 			propKeys[i] = cx.HostPropKeyValue(k)
 			propVals[i] = vm.valueOfUnpolledRec(cx, x[k], steps)
 		}
-		return storage.ObjectValue(cx.NewObjectFromPropertiesUnpolled(propKeys, propVals))
+		return value.ObjectValue(cx.NewObjectFromPropertiesUnpolled(propKeys, propVals))
 	}
 	panic("not reached")
 }
@@ -481,7 +481,7 @@ func (vm *VM) enterContainerUnpolled(id containerID) int {
 // valueOfWith converts x into a JavaScript value in cx inside an interrupt-protected execution
 // boundary. When throwRangeError is true, an oversized *big.Int, string, or excessive container
 // size/nesting anywhere in x throws a JavaScript RangeError on cx instead of panicking.
-func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
@@ -491,7 +491,7 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bo
 	return vm.valueOfRec(cx, x, &state)
 }
 
-func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
+func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
@@ -516,7 +516,7 @@ func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState
 
 // objectOf converts a host container value into an object of the execution realm inside an
 // interrupt-protected execution boundary.
-func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
+func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) value.Value {
 	switch x := x.(type) {
 	case []any:
 		state.step(cx, 1)
@@ -534,7 +534,7 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) 
 		}
 		pathIdx := vm.enterContainer(cx, containerID{}, state.throwRangeError)
 		defer vm.leaveContainer(pathIdx)
-		elems := make([]storage.Value, 0, min(len(x), poll.Interval))
+		elems := make([]value.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
 			state.step(cx, 1)
 			vm.setContainerElem(pathIdx, &x[i])
@@ -543,12 +543,12 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) 
 		return cx.NewArrayOf(elems)
 	case map[string]any:
 		propKeys, propVals := vm.mapProperties(cx, x, state)
-		return storage.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
+		return value.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
 	}
 	panic("not reached")
 }
 
-func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state *valueOfState) ([]storage.PropKey, []storage.Value) {
+func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state *valueOfState) ([]value.PropKey, []value.Value) {
 	state.step(cx, 1)
 	if int64(len(x)) > maxValueElements-state.steps {
 		if state.throwRangeError {
@@ -577,8 +577,8 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state
 		slices.Sort(keys)
 	}
 	initCap := min(len(keys), poll.Interval)
-	propKeys := make([]storage.PropKey, 0, initCap)
-	propVals := make([]storage.Value, 0, initCap)
+	propKeys := make([]value.PropKey, 0, initCap)
+	propVals := make([]value.Value, 0, initCap)
 	for _, k := range keys {
 		state.step(cx, 1)
 		propKeys = append(propKeys, cx.HostPropKey(k, state.throwRangeError))
@@ -650,22 +650,22 @@ func (vm *VM) FuncOf(name string, f Func) Value {
 }
 
 // funcOf implements [Realm.FuncOf] for the execution context.
-func funcOf(cx *engine.ExecutionContext, name string, f Func) storage.Value {
+func funcOf(cx *engine.ExecutionContext, name string, f Func) value.Value {
 	if f == nil {
 		panic("ekuma: FuncOf: nil Func")
 	}
-	return storage.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostStringText(name)), 0, nativeHostFunction, f))
+	return value.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostStringText(name)), 0, nativeHostFunction, f))
 }
 
 // nativeHostFunction leads to the code that makes its function objects.
-var nativeHostFunction storage.Native
+var nativeHostFunction value.Native
 
 func init() {
 	nativeHostFunction = engine.RegisterNative(hostFunction)
 }
 
 // hostFunction is the code of the functions that [Realm.FuncOf] makes. Their state is a [Func].
-func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func hostFunction(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	f := cx.ActiveNativeState().(Func)
 	vm := cx.HostDefined().(*VM)
 	n := len(vm.args)
@@ -706,7 +706,7 @@ func (vm *VM) dropArgs(n int) {
 }
 
 // withArgs converts the arguments of a call with [Realm.ValueOf] in cx and passes them to f.
-func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
+func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []value.Value) (value.Value, error)) (value.Value, error) {
 	n := len(vm.callArgs)
 	defer func() {
 		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
@@ -725,7 +725,7 @@ func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []st
 
 // run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
 // value of f are converted in cx.
-func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (res Value, err error) {
+func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (value.Value, error)) (res Value, err error) {
 	if err := vm.resume(); err != nil {
 		return Value{}, err
 	}
@@ -773,7 +773,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			res, err = Value{}, stop
 		}
 	}()
-	var v storage.Value
+	var v value.Value
 	v, err = f()
 	finished = true
 	return vm.fromEngine(cx, v), vm.operationError(cx, err)
@@ -881,16 +881,16 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	}
 	var anyRan bool
 	cx := vm.hostContext()
-	_, err := vm.run(ctx, cx, func() (storage.Value, error) {
+	_, err := vm.run(ctx, cx, func() (value.Value, error) {
 		for {
 			waited, err := vm.e.AwaitJobs()
 			if !waited {
-				return storage.Undefined, err
+				return value.Undefined, err
 			}
 			ran, err := cx.RunJobs()
 			anyRan = anyRan || ran
 			if ran || err != nil {
-				return storage.Undefined, err
+				return value.Undefined, err
 			}
 		}
 	})
@@ -1019,7 +1019,7 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 		vm.e.SetHostUnhandledRejection(nil)
 		return
 	}
-	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
+	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason value.Value) {
 		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
 		vm.callHost(func(ctx context.Context) {
 			pcx := engine.CreationContext(promise.Object())

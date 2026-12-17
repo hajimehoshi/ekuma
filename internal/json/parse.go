@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,7 +18,7 @@ const maxRetainedBuffer = 1 << 18
 
 // record is a JSON Parse record: what a part of the text produced, for [Revive].
 type record struct {
-	value storage.Value
+	value value.Value
 
 	// source is the text of a primitive value.
 	source wtf8.String
@@ -27,11 +27,11 @@ type record struct {
 	elems []*record
 
 	// keys and entries are the deduplicated records of the properties of a small object.
-	keys    []storage.PropKey
+	keys    []value.PropKey
 	entries []*record
 
 	// index maps each unique key to its last record for objects with many member tokens.
-	index map[storage.PropKey]*record
+	index map[value.PropKey]*record
 }
 
 // element returns the record of the element i of an array, or nil when there is none.
@@ -43,7 +43,7 @@ func (r *record) element(i int64) *record {
 }
 
 // entry returns the record of the property k of an object, or nil when there is none.
-func (r *record) entry(k storage.PropKey) *record {
+func (r *record) entry(k value.PropKey) *record {
 	if r.index != nil {
 		return r.index[k]
 	}
@@ -68,12 +68,12 @@ type frame struct {
 type Parser struct {
 	cx     *engine.ExecutionContext
 	src    wtf8.String
-	srcVal storage.Value
+	srcVal value.Value
 	pos    int
 
 	frames []frame
-	vals   []storage.Value
-	keys   []storage.PropKey
+	vals   []value.Value
+	keys   []value.PropKey
 
 	// recs runs parallel to vals when the parse records are wanted.
 	recs []*record
@@ -83,23 +83,23 @@ type Parser struct {
 }
 
 // Parse parses the JSON text src into a value of cx. It throws a SyntaxError when src is not a JSON text.
-func (p *Parser) Parse(cx *engine.ExecutionContext, src wtf8.String) storage.Value {
+func (p *Parser) Parse(cx *engine.ExecutionContext, src wtf8.String) value.Value {
 	v, _ := p.parse(cx, src, cx.NewString(src), false)
 	return v
 }
 
 // ParseValue parses the JSON string value src into a value of cx.
-func (p *Parser) ParseValue(cx *engine.ExecutionContext, src storage.Value) storage.Value {
+func (p *Parser) ParseValue(cx *engine.ExecutionContext, src value.Value) value.Value {
 	v, _ := p.parse(cx, src.String(), src, false)
 	return v
 }
 
 // ParseValueWithRecord is like [Parser.ParseValue], and also returns the parse record of the value.
-func (p *Parser) ParseValueWithRecord(cx *engine.ExecutionContext, src storage.Value) (storage.Value, *record) {
+func (p *Parser) ParseValueWithRecord(cx *engine.ExecutionContext, src value.Value) (value.Value, *record) {
 	return p.parse(cx, src.String(), src, true)
 }
 
-func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal storage.Value, withRecords bool) (storage.Value, *record) {
+func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal value.Value, withRecords bool) (value.Value, *record) {
 	p.cx = cx
 	p.src = src
 	p.srcVal = srcVal
@@ -112,7 +112,7 @@ func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal stor
 func (p *Parser) release() {
 	p.cx = nil
 	p.src = ""
-	p.srcVal = storage.Value{}
+	p.srcVal = value.Value{}
 	p.vals = releaseScratch(p.vals, maxRetainedValues)
 	p.keys = releaseScratch(p.keys, maxRetainedKeys)
 	if p.recs != nil {
@@ -198,7 +198,7 @@ func (p *Parser) parseKey() {
 
 // appendMember bounds both live members and scratch capacity, including after a limit change.
 func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
-	limit := storage.MaxValueSliceLen()
+	limit := value.MaxValueSliceLen()
 	if int64(len(s)) >= limit {
 		cx.ThrowRangeError("invalid array length")
 	}
@@ -210,10 +210,10 @@ func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
 	return append(s, v)
 }
 
-func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
+func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 	cx := p.cx
 	src := p.src
-	var v storage.Value
+	var v value.Value
 	var rec *record
 	for {
 		// A value starts here.
@@ -233,9 +233,9 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 			if p.pos < len(src) && (array && src[p.pos] == ']' || !array && src[p.pos] == '}') {
 				p.pos++
 				if array {
-					v = storage.ObjectValue(cx.NewArray(nil))
+					v = value.ObjectValue(cx.NewArray(nil))
 				} else {
-					v = storage.ObjectValue(cx.NewOrdinaryObject())
+					v = value.ObjectValue(cx.NewOrdinaryObject())
 				}
 				if withRecords {
 					rec = &record{value: v}
@@ -265,20 +265,20 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 			}
 		case 't':
 			p.literal("true")
-			v = storage.True
+			v = value.True
 		case 'f':
 			p.literal("false")
-			v = storage.False
+			v = value.False
 		case 'n':
 			p.literal("null")
-			v = storage.Null
+			v = value.Null
 		default:
 			n, end, ok := scanNumber(cx, src, p.pos)
 			p.pos = end
 			if !ok {
 				p.fail()
 			}
-			v = storage.Number(n)
+			v = value.Number(n)
 		}
 		if withRecords && rec == nil {
 			rec = &record{
@@ -329,17 +329,17 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 	}
 }
 
-// close creates the array or object of the frame f from its members, and removes them from the scratch storage.
-func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *record) {
+// close creates the array or object of the frame f from its members, and removes them from the scratch value.
+func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 	cx := p.cx
 	vals := p.vals[f.base:]
-	var o *storage.Object
+	var o *value.Object
 	if f.array {
 		o = cx.NewArrayCopy(vals)
 	} else {
 		o = cx.NewObjectFromProperties(p.keys[f.keyBase:], vals)
 	}
-	v := storage.ObjectValue(o)
+	v := value.ObjectValue(o)
 	var rec *record
 	if withRecords {
 		rec = &record{value: v}
@@ -351,14 +351,14 @@ func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *record) {
 		} else {
 			keys := p.keys[f.keyBase:]
 			if len(keys) > 16 {
-				index := make(map[storage.PropKey]*record)
+				index := make(map[value.PropKey]*record)
 				for i, k := range keys {
 					cx.PollAt(int64(i))
 					index[k] = rawRecs[i]
 				}
 				rec.index = index
 			} else {
-				ukeys := make([]storage.PropKey, 0, len(keys))
+				ukeys := make([]value.PropKey, 0, len(keys))
 				uentries := make([]*record, 0, len(keys))
 				for i, k := range keys {
 					if pos := slices.Index(ukeys, k); pos >= 0 {

@@ -7,9 +7,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -129,7 +129,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 // engineError converts an error of the host to the error types of the engine.
 func (vm *VM) engineError(se *ScriptError, sy *SyntaxError, err error) error {
 	if se != nil {
-		return &storage.Error{Value: vm.acceptResult(se.Value)}
+		return &value.Error{Value: vm.acceptResult(se.Value)}
 	}
 	if sy != nil {
 		return &engine.SyntaxError{
@@ -159,7 +159,7 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		vm.e.SetHostGetImportMetaProperties(nil)
 		return
 	}
-	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
+	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]value.PropKey, []value.Value) {
 		pm := m.HostDefined().(*Module)
 		var props map[string]any
 		vm.callHost(func(ctx context.Context) {
@@ -219,8 +219,8 @@ func (m *Module) Name() string {
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
-		return storage.Undefined, m.m.LoadRequestedModules()
+	_, err := m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
+		return value.Undefined, m.m.LoadRequestedModules()
 	})
 	return err
 }
@@ -232,8 +232,8 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
-		return storage.Undefined, m.m.Link()
+	_, err := m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
+		return value.Undefined, m.m.Link()
 	})
 	return err
 }
@@ -252,7 +252,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	if m.vm.e.Running() {
 		return Value{}, ErrRunning
 	}
-	return m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
+	return m.vm.run(ctx, m.realm.cx, func() (value.Value, error) {
 		return m.m.Evaluate()
 	})
 }
@@ -262,7 +262,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // initialized yet throws a ReferenceError.
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.checkInit()
-	return m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
+	return m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
 		return m.m.GetModuleNamespace()
 	})
 }

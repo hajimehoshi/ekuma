@@ -4,19 +4,19 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // requireHoldable throws a TypeError when v cannot be held weakly.
-func requireHoldable(cx *engine.ExecutionContext, v storage.Value, what string) {
+func requireHoldable(cx *engine.ExecutionContext, v value.Value, what string) {
 	if !cx.CanBeHeldWeakly(v) {
 		cx.ThrowTypeError("invalid value used " + what + ": " + cx.DisplayString(v))
 	}
 }
 
-func thisWeakMap(cx *engine.ExecutionContext, this storage.Value, name string) *storage.WeakTable {
+func thisWeakMap(cx *engine.ExecutionContext, this value.Value, name string) *value.WeakTable {
 	t := quiet.WeakMapData(this)
 	if t == nil {
 		cx.ThrowTypeError("WeakMap.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
@@ -48,69 +48,69 @@ var (
 
 func initWeakMap(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicWeakMapPrototype, proto)
-	lazyConstructor(cx, "WeakMap", 0, storage.IntrinsicWeakMapPrototype, nativeWeakMapConstructor)
+	cx.SetIntrinsic(value.IntrinsicWeakMapPrototype, proto)
+	lazyConstructor(cx, "WeakMap", 0, value.IntrinsicWeakMapPrototype, nativeWeakMapConstructor)
 
 	method(cx, proto, "delete", 1, nativeWeakMapDelete)
 	method(cx, proto, "get", 1, nativeWeakMapGet)
 	method(cx, proto, "has", 1, nativeWeakMapHas)
 	set := method(cx, proto, "set", 2, nativeWeakMapSet)
-	cx.SetIntrinsic(storage.IntrinsicWeakMapPrototypeSet, set)
+	cx.SetIntrinsic(value.IntrinsicWeakMapPrototypeSet, set)
 	method(cx, proto, "getOrInsert", 2, nativeWeakMapGetOrInsert)
 	method(cx, proto, "getOrInsertComputed", 2, nativeWeakMapGetOrInsertComputed)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("WeakMap"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakMap"), value.FlagConfigurable)
 }
 
-func weakMapConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor WeakMap requires 'new'")
 	}
-	m := cx.NewWeakMapObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicWeakMapPrototype))
+	m := cx.NewWeakMapObject(cx.GetPrototypeFromConstructor(nt, value.IntrinsicWeakMapPrototype))
 	iterable := arg(args, 0)
 	if iterable.IsNullish() {
-		return storage.ObjectValue(m)
+		return value.ObjectValue(m)
 	}
-	adder := adderOf(cx, m, cx.Key(storage.KeySet))
-	var fast func(k, v storage.Value)
-	if adder == cx.Intrinsic(storage.IntrinsicWeakMapPrototypeSet) {
-		t := quiet.WeakMapData(storage.ObjectValue(m))
-		fast = func(k, v storage.Value) {
+	adder := adderOf(cx, m, cx.Key(value.KeySet))
+	var fast func(k, v value.Value)
+	if adder == cx.Intrinsic(value.IntrinsicWeakMapPrototypeSet) {
+		t := quiet.WeakMapData(value.ObjectValue(m))
+		fast = func(k, v value.Value) {
 			if !cx.CanBeHeldWeakly(k) {
 				// The TypeError belongs to the native set call.
-				cx.Call(adder, storage.ObjectValue(m), k, v)
+				cx.Call(adder, value.ObjectValue(m), k, v)
 				return
 			}
 			t.Set(k, v)
 		}
 	}
 	addEntriesFromIterable(cx, m, iterable, adder, fast)
-	return storage.ObjectValue(m)
+	return value.ObjectValue(m)
 }
 
-func weakMapDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapDelete(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "delete")
 	k := arg(args, 0)
-	return storage.Bool(cx.CanBeHeldWeakly(k) && t.Delete(k))
+	return value.Bool(cx.CanBeHeldWeakly(k) && t.Delete(k))
 }
 
-func weakMapGet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapGet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "get")
 	k := arg(args, 0)
 	if !cx.CanBeHeldWeakly(k) {
-		return storage.Undefined
+		return value.Undefined
 	}
 	v, _ := t.Get(k)
 	return v
 }
 
-func weakMapHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapHas(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "has")
 	k := arg(args, 0)
-	return storage.Bool(cx.CanBeHeldWeakly(k) && t.Has(k))
+	return value.Bool(cx.CanBeHeldWeakly(k) && t.Has(k))
 }
 
-func weakMapSet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapSet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "set")
 	k := arg(args, 0)
 	requireHoldable(cx, k, "as weak map key")
@@ -118,7 +118,7 @@ func weakMapSet(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	return this
 }
 
-func weakMapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapGetOrInsert(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "getOrInsert")
 	k, v := arg(args, 0), arg(args, 1)
 	requireHoldable(cx, k, "as weak map key")
@@ -129,7 +129,7 @@ func weakMapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []
 	return v
 }
 
-func weakMapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakMapGetOrInsertComputed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakMap(cx, this, "getOrInsertComputed")
 	k, cb := arg(args, 0), arg(args, 1)
 	requireHoldable(cx, k, "as weak map key")
@@ -139,12 +139,12 @@ func weakMapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value,
 	if old, ok := t.Get(k); ok {
 		return old
 	}
-	v := cx.Call(cb.Object(), storage.Undefined, k)
+	v := cx.Call(cb.Object(), value.Undefined, k)
 	t.Set(k, v)
 	return v
 }
 
-func thisWeakSet(cx *engine.ExecutionContext, this storage.Value, name string) *storage.WeakTable {
+func thisWeakSet(cx *engine.ExecutionContext, this value.Value, name string) *value.WeakTable {
 	t := quiet.WeakSetData(this)
 	if t == nil {
 		cx.ThrowTypeError("WeakSet.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
@@ -170,59 +170,59 @@ var (
 
 func initWeakSet(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicWeakSetPrototype, proto)
-	lazyConstructor(cx, "WeakSet", 0, storage.IntrinsicWeakSetPrototype, nativeWeakSetConstructor)
+	cx.SetIntrinsic(value.IntrinsicWeakSetPrototype, proto)
+	lazyConstructor(cx, "WeakSet", 0, value.IntrinsicWeakSetPrototype, nativeWeakSetConstructor)
 
 	add := method(cx, proto, "add", 1, nativeWeakSetAdd)
-	cx.SetIntrinsic(storage.IntrinsicWeakSetPrototypeAdd, add)
+	cx.SetIntrinsic(value.IntrinsicWeakSetPrototypeAdd, add)
 	method(cx, proto, "delete", 1, nativeWeakSetDelete)
 	method(cx, proto, "has", 1, nativeWeakSetHas)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("WeakSet"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakSet"), value.FlagConfigurable)
 }
 
-func weakSetConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakSetConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor WeakSet requires 'new'")
 	}
-	s := cx.NewWeakSetObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicWeakSetPrototype))
+	s := cx.NewWeakSetObject(cx.GetPrototypeFromConstructor(nt, value.IntrinsicWeakSetPrototype))
 	iterable := arg(args, 0)
 	if iterable.IsNullish() {
-		return storage.ObjectValue(s)
+		return value.ObjectValue(s)
 	}
-	adder := adderOf(cx, s, cx.Key(storage.KeyAdd))
-	original := adder == cx.Intrinsic(storage.IntrinsicWeakSetPrototypeAdd)
-	t := quiet.WeakSetData(storage.ObjectValue(s))
-	cx.Iterate(iterable, func(e storage.Value) bool {
+	adder := adderOf(cx, s, cx.Key(value.KeyAdd))
+	original := adder == cx.Intrinsic(value.IntrinsicWeakSetPrototypeAdd)
+	t := quiet.WeakSetData(value.ObjectValue(s))
+	cx.Iterate(iterable, func(e value.Value) bool {
 		if original && cx.CanBeHeldWeakly(e) {
-			t.Set(e, storage.True)
+			t.Set(e, value.True)
 		} else {
 			// This includes the TypeError of the original method.
-			cx.Call(adder, storage.ObjectValue(s), e)
+			cx.Call(adder, value.ObjectValue(s), e)
 		}
 		return true
 	})
-	return storage.ObjectValue(s)
+	return value.ObjectValue(s)
 }
 
-func weakSetAdd(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakSetAdd(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakSet(cx, this, "add")
 	v := arg(args, 0)
 	requireHoldable(cx, v, "in weak set")
-	t.Set(v, storage.True)
+	t.Set(v, value.True)
 	return this
 }
 
-func weakSetDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakSetDelete(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakSet(cx, this, "delete")
 	v := arg(args, 0)
-	return storage.Bool(cx.CanBeHeldWeakly(v) && t.Delete(v))
+	return value.Bool(cx.CanBeHeldWeakly(v) && t.Delete(v))
 }
 
-func weakSetHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakSetHas(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisWeakSet(cx, this, "has")
 	v := arg(args, 0)
-	return storage.Bool(cx.CanBeHeldWeakly(v) && t.Has(v))
+	return value.Bool(cx.CanBeHeldWeakly(v) && t.Has(v))
 }
 
 var (
@@ -232,29 +232,29 @@ var (
 
 func initWeakRef(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicWeakRefPrototype, proto)
-	lazyConstructor(cx, "WeakRef", 1, storage.IntrinsicWeakRefPrototype, nativeWeakRefConstructor)
+	cx.SetIntrinsic(value.IntrinsicWeakRefPrototype, proto)
+	lazyConstructor(cx, "WeakRef", 1, value.IntrinsicWeakRefPrototype, nativeWeakRefConstructor)
 	method(cx, proto, "deref", 0, nativeWeakRefDeref)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("WeakRef"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakRef"), value.FlagConfigurable)
 }
 
-func weakRefConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakRefConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor WeakRef requires 'new'")
 	}
 	target := arg(args, 0)
 	requireHoldable(cx, target, "as WeakRef target")
-	r := cx.NewWeakRefObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicWeakRefPrototype), target)
+	r := cx.NewWeakRefObject(cx.GetPrototypeFromConstructor(nt, value.IntrinsicWeakRefPrototype), target)
 	o := target.Object()
 	if o == nil {
 		o = target.Symbol()
 	}
 	cx.AddToKeptObjects(o)
-	return storage.ObjectValue(r)
+	return value.ObjectValue(r)
 }
 
-func weakRefDeref(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func weakRefDeref(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v, ok := cx.WeakRefDeref(this)
 	if !ok {
 		cx.ThrowTypeError("WeakRef.prototype.deref called on incompatible receiver " + cx.DisplayString(this))
@@ -262,7 +262,7 @@ func weakRefDeref(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return v
 }
 
-func thisFinalizationRegistry(cx *engine.ExecutionContext, this storage.Value, name string) *engine.FinalizationRegistry {
+func thisFinalizationRegistry(cx *engine.ExecutionContext, this value.Value, name string) *engine.FinalizationRegistry {
 	r := engine.FinalizationRegistryData(this)
 	if r == nil {
 		cx.ThrowTypeError("FinalizationRegistry.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
@@ -278,15 +278,15 @@ var (
 
 func initFinalizationRegistry(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicFinalizationRegistryPrototype, proto)
-	lazyConstructor(cx, "FinalizationRegistry", 1, storage.IntrinsicFinalizationRegistryPrototype, nativeFinalizationRegistryConstructor)
+	cx.SetIntrinsic(value.IntrinsicFinalizationRegistryPrototype, proto)
+	lazyConstructor(cx, "FinalizationRegistry", 1, value.IntrinsicFinalizationRegistryPrototype, nativeFinalizationRegistryConstructor)
 
 	method(cx, proto, "register", 2, nativeFinalizationRegistryRegister)
 	method(cx, proto, "unregister", 1, nativeFinalizationRegistryUnregister)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("FinalizationRegistry"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("FinalizationRegistry"), value.FlagConfigurable)
 }
 
-func finalizationRegistryConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func finalizationRegistryConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor FinalizationRegistry requires 'new'")
@@ -295,14 +295,14 @@ func finalizationRegistryConstructor(cx *engine.ExecutionContext, this storage.V
 	if !cb.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(cb) + " is not a function")
 	}
-	return storage.ObjectValue(cx.NewFinalizationRegistryObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicFinalizationRegistryPrototype), cb.Object()))
+	return value.ObjectValue(cx.NewFinalizationRegistryObject(cx.GetPrototypeFromConstructor(nt, value.IntrinsicFinalizationRegistryPrototype), cb.Object()))
 }
 
-func finalizationRegistryRegister(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func finalizationRegistryRegister(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisFinalizationRegistry(cx, this, "register")
 	target, held, token := arg(args, 0), arg(args, 1), arg(args, 2)
 	requireHoldable(cx, target, "as FinalizationRegistry target")
-	if storage.SameValue(target, held) {
+	if value.SameValue(target, held) {
 		cx.ThrowTypeError("the target and the held value of a FinalizationRegistry registration must differ")
 	}
 	if !cx.CanBeHeldWeakly(token) {
@@ -311,12 +311,12 @@ func finalizationRegistryRegister(cx *engine.ExecutionContext, this storage.Valu
 		}
 	}
 	r.Register(cx, target, held, token)
-	return storage.Undefined
+	return value.Undefined
 }
 
-func finalizationRegistryUnregister(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func finalizationRegistryUnregister(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisFinalizationRegistry(cx, this, "unregister")
 	token := arg(args, 0)
 	requireHoldable(cx, token, "as unregister token")
-	return storage.Bool(r.Unregister(cx, token))
+	return value.Bool(r.Unregister(cx, token))
 }

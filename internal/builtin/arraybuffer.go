@@ -4,9 +4,9 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 func initBinary(cx *engine.ExecutionContext) {
@@ -17,7 +17,7 @@ func initBinary(cx *engine.ExecutionContext) {
 }
 
 // maxByteLengthOption implements GetArrayBufferMaxByteLengthOption. It returns -1 for empty.
-func maxByteLengthOption(cx *engine.ExecutionContext, options storage.Value) int64 {
+func maxByteLengthOption(cx *engine.ExecutionContext, options value.Value) int64 {
 	if !options.IsObject() {
 		return -1
 	}
@@ -29,8 +29,8 @@ func maxByteLengthOption(cx *engine.ExecutionContext, options storage.Value) int
 }
 
 // thisArrayBuffer returns the data of this, which must be an ArrayBuffer that is shared when shared is set.
-func thisArrayBuffer(cx *engine.ExecutionContext, this storage.Value, shared bool, what string) *storage.ArrayBuffer {
-	b := storage.ArrayBufferData(this)
+func thisArrayBuffer(cx *engine.ExecutionContext, this value.Value, shared bool, what string) *value.ArrayBuffer {
+	b := value.ArrayBufferData(this)
 	if b == nil || b.IsShared() != shared {
 		name := "ArrayBuffer"
 		if shared {
@@ -42,13 +42,13 @@ func thisArrayBuffer(cx *engine.ExecutionContext, this storage.Value, shared boo
 }
 
 // allocateArrayBuffer implements AllocateArrayBuffer and AllocateSharedArrayBuffer for the constructor newTarget.
-func allocateArrayBuffer(cx *engine.ExecutionContext, newTarget *storage.Object, byteLength, maxByteLength int64, shared bool) *storage.Object {
+func allocateArrayBuffer(cx *engine.ExecutionContext, newTarget *value.Object, byteLength, maxByteLength int64, shared bool) *value.Object {
 	if maxByteLength >= 0 && byteLength > maxByteLength {
 		cx.ThrowRangeError("byte length exceeds maxByteLength")
 	}
-	defaultProto := storage.IntrinsicArrayBufferPrototype
+	defaultProto := value.IntrinsicArrayBufferPrototype
 	if shared {
-		defaultProto = storage.IntrinsicSharedArrayBufferPrototype
+		defaultProto = value.IntrinsicSharedArrayBufferPrototype
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, defaultProto)
 	return cx.NewArrayBufferObject(proto, byteLength, maxByteLength, shared)
@@ -56,7 +56,7 @@ func allocateArrayBuffer(cx *engine.ExecutionContext, newTarget *storage.Object,
 
 // relativeRange resolves the start and end arguments of a slice-like method against length.
 // An undefined end stands for length.
-func relativeRange(cx *engine.ExecutionContext, start, end storage.Value, length int) (int, int) {
+func relativeRange(cx *engine.ExecutionContext, start, end value.Value, length int) (int, int) {
 	first := numconv.RelativeIndex(cx.ToIntegerOrInfinity(start), length)
 	final := length
 	if !end.IsUndefined() {
@@ -80,9 +80,9 @@ var (
 
 func initArrayBuffer(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicArrayBufferPrototype, proto)
-	ctor := newConstructor(cx, "ArrayBuffer", 1, storage.IntrinsicArrayBufferPrototype, nativeArrayBufferConstructor)
-	cx.SetIntrinsic(storage.IntrinsicArrayBuffer, ctor)
+	cx.SetIntrinsic(value.IntrinsicArrayBufferPrototype, proto)
+	ctor := newConstructor(cx, "ArrayBuffer", 1, value.IntrinsicArrayBufferPrototype, nativeArrayBufferConstructor)
+	cx.SetIntrinsic(value.IntrinsicArrayBuffer, ctor)
 	cx.FillBinaryGlobal("ArrayBuffer", ctor)
 	speciesGetter(cx, ctor)
 	method(cx, ctor, "isView", 1, nativeArrayBufferIsView)
@@ -98,58 +98,58 @@ func initArrayBuffer(cx *engine.ExecutionContext) {
 	method(cx, proto, "transfer", 0, nativeArrayBufferTransfer)
 	method(cx, proto, "transferToFixedLength", 0, nativeArrayBufferTransferToFixedLength)
 	method(cx, proto, "transferToImmutable", 0, nativeArrayBufferTransferToImmutable)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("ArrayBuffer"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("ArrayBuffer"), value.FlagConfigurable)
 }
 
-func arrayBufferConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayBufferConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor ArrayBuffer requires 'new'")
 	}
 	n := toIndex(cx, arg(args, 0))
 	m := maxByteLengthOption(cx, arg(args, 1))
-	return storage.ObjectValue(allocateArrayBuffer(cx, nt, n, m, false))
+	return value.ObjectValue(allocateArrayBuffer(cx, nt, n, m, false))
 }
 
-func arrayBufferIsView(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayBufferIsView(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	a := arg(args, 0)
-	return storage.Bool(storage.TypedArrayData(a) != nil || storage.DataViewData(a) != nil)
+	return value.Bool(value.TypedArrayData(a) != nil || value.DataViewData(a) != nil)
 }
 
-func arrayBufferByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(thisArrayBuffer(cx, this, false, "byteLength").ByteLength()))
+func arrayBufferByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(thisArrayBuffer(cx, this, false, "byteLength").ByteLength()))
 }
 
-func arrayBufferMaxByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayBufferMaxByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	b := thisArrayBuffer(cx, this, false, "maxByteLength")
 	if b.IsDetached() {
-		return storage.Number(0)
+		return value.Number(0)
 	}
-	return storage.Number(float64(b.MaxByteLength()))
+	return value.Number(float64(b.MaxByteLength()))
 }
 
-func arrayBufferResizable(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisArrayBuffer(cx, this, false, "resizable").IsResizable())
+func arrayBufferResizable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisArrayBuffer(cx, this, false, "resizable").IsResizable())
 }
 
-func arrayBufferDetached(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisArrayBuffer(cx, this, false, "detached").IsDetached())
+func arrayBufferDetached(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisArrayBuffer(cx, this, false, "detached").IsDetached())
 }
 
-func arrayBufferImmutable(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisArrayBuffer(cx, this, false, "immutable").IsImmutable())
+func arrayBufferImmutable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisArrayBuffer(cx, this, false, "immutable").IsImmutable())
 }
 
-func arrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayBufferSlice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	b := thisArrayBuffer(cx, this, false, "slice")
 	if b.IsDetached() {
 		cx.ThrowTypeError("cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer")
 	}
 	first, final := relativeRange(cx, arg(args, 0), arg(args, 1), b.ByteLength())
 	newLen := max(final-first, 0)
-	c := speciesConstructor(cx, this.Object(), cx.Intrinsic(storage.IntrinsicArrayBuffer))
-	r := cx.Construct(c, []storage.Value{storage.Number(float64(newLen))}, c)
-	nb := storage.ArrayBufferData(storage.ObjectValue(r))
+	c := speciesConstructor(cx, this.Object(), cx.Intrinsic(value.IntrinsicArrayBuffer))
+	r := cx.Construct(c, []value.Value{value.Number(float64(newLen))}, c)
+	nb := value.ArrayBufferData(value.ObjectValue(r))
 	if nb == nil || nb.IsShared() {
 		cx.ThrowTypeError("species constructor did not return an ArrayBuffer")
 	}
@@ -179,10 +179,10 @@ func arrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, args []st
 			cx.CopyBufferBytes(nb, 0, b, first, count)
 		}
 	}
-	return storage.ObjectValue(r)
+	return value.ObjectValue(r)
 }
 
-func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	b := thisArrayBuffer(cx, this, false, "sliceToImmutable")
 	if b.IsDetached() {
 		cx.ThrowTypeError("cannot perform ArrayBuffer.prototype.sliceToImmutable on a detached ArrayBuffer")
@@ -196,24 +196,24 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 	if b.ByteLength() < final {
 		cx.ThrowRangeError("the ArrayBuffer is too short for the slice")
 	}
-	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
+	proto := cx.Intrinsic(value.IntrinsicArrayBufferPrototype)
 	if newLen == 0 {
-		return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, []byte{}))
+		return value.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, []byte{}))
 	}
 	if b.IsImmutable() {
 		if backingCap := b.BackingCap(); backingCap <= 64 || newLen >= backingCap/2 {
 			// The bytes of an immutable buffer never change, so they can be shared
 			// when the slice retains at least half of the underlying backing capacity
 			// or the backing buffer is small.
-			return storage.ObjectValue(cx.NewImmutableArrayBufferSlice(proto, b, first, final))
+			return value.ObjectValue(cx.NewImmutableArrayBufferSlice(proto, b, first, final))
 		}
 	}
 	data := cloneElementBytes(cx, b.Bytes()[first:final])
-	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, data))
+	return value.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, data))
 }
 
-func arrayBufferResize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	b := storage.ArrayBufferData(this)
+func arrayBufferResize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	b := value.ArrayBufferData(this)
 	if b == nil || b.IsShared() || !b.IsResizable() {
 		cx.ThrowTypeError("ArrayBuffer.prototype.resize called on incompatible receiver " + cx.DisplayString(this))
 	}
@@ -225,7 +225,7 @@ func arrayBufferResize(cx *engine.ExecutionContext, this storage.Value, args []s
 		cx.ThrowRangeError("new length exceeds maxByteLength")
 	}
 	cx.ResizeBuffer(b, int(n))
-	return storage.Undefined
+	return value.Undefined
 }
 
 var (
@@ -240,7 +240,7 @@ var (
 //
 //go:noinline
 func arrayBufferTransferNative(name string, preserve, immutable bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		b := thisArrayBuffer(cx, this, false, name)
 		var n int64
 		if l := arg(args, 0); l.IsUndefined() {
@@ -264,7 +264,7 @@ func arrayBufferTransferNative(name string, preserve, immutable bool) engine.Nat
 				cx.ThrowRangeError("new length exceeds maxByteLength")
 			}
 		}
-		return storage.ObjectValue(cx.TransferArrayBuffer(this.Object(), cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), n, m, immutable))
+		return value.ObjectValue(cx.TransferArrayBuffer(this.Object(), cx.Intrinsic(value.IntrinsicArrayBufferPrototype), n, m, immutable))
 	}
 }
 
@@ -279,9 +279,9 @@ var (
 
 func initSharedArrayBuffer(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicSharedArrayBufferPrototype, proto)
-	ctor := newConstructor(cx, "SharedArrayBuffer", 1, storage.IntrinsicSharedArrayBufferPrototype, nativeSharedArrayBufferConstructor)
-	cx.SetIntrinsic(storage.IntrinsicSharedArrayBuffer, ctor)
+	cx.SetIntrinsic(value.IntrinsicSharedArrayBufferPrototype, proto)
+	ctor := newConstructor(cx, "SharedArrayBuffer", 1, value.IntrinsicSharedArrayBufferPrototype, nativeSharedArrayBufferConstructor)
+	cx.SetIntrinsic(value.IntrinsicSharedArrayBuffer, ctor)
 	cx.FillBinaryGlobal("SharedArrayBuffer", ctor)
 	speciesGetter(cx, ctor)
 
@@ -290,33 +290,33 @@ func initSharedArrayBuffer(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("growable"), "growable", nativeSharedArrayBufferGrowable)
 	method(cx, proto, "grow", 1, nativeSharedArrayBufferGrow)
 	method(cx, proto, "slice", 2, nativeSharedArrayBufferSlice)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("SharedArrayBuffer"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("SharedArrayBuffer"), value.FlagConfigurable)
 }
 
-func sharedArrayBufferConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func sharedArrayBufferConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor SharedArrayBuffer requires 'new'")
 	}
 	n := toIndex(cx, arg(args, 0))
 	m := maxByteLengthOption(cx, arg(args, 1))
-	return storage.ObjectValue(allocateArrayBuffer(cx, nt, n, m, true))
+	return value.ObjectValue(allocateArrayBuffer(cx, nt, n, m, true))
 }
 
-func sharedArrayBufferByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(thisArrayBuffer(cx, this, true, "byteLength").ByteLength()))
+func sharedArrayBufferByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(thisArrayBuffer(cx, this, true, "byteLength").ByteLength()))
 }
 
-func sharedArrayBufferMaxByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(thisArrayBuffer(cx, this, true, "maxByteLength").MaxByteLength()))
+func sharedArrayBufferMaxByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(thisArrayBuffer(cx, this, true, "maxByteLength").MaxByteLength()))
 }
 
-func sharedArrayBufferGrowable(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisArrayBuffer(cx, this, true, "growable").IsResizable())
+func sharedArrayBufferGrowable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisArrayBuffer(cx, this, true, "growable").IsResizable())
 }
 
-func sharedArrayBufferGrow(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	b := storage.ArrayBufferData(this)
+func sharedArrayBufferGrow(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	b := value.ArrayBufferData(this)
 	if b == nil || !b.IsShared() || !b.IsResizable() {
 		cx.ThrowTypeError("SharedArrayBuffer.prototype.grow called on incompatible receiver " + cx.DisplayString(this))
 	}
@@ -327,16 +327,16 @@ func sharedArrayBufferGrow(cx *engine.ExecutionContext, this storage.Value, args
 	if !cx.GrowBuffer(b, int(n)) {
 		cx.ThrowRangeError("SharedArrayBuffer cannot shrink")
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
-func sharedArrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func sharedArrayBufferSlice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	b := thisArrayBuffer(cx, this, true, "slice")
 	first, final := relativeRange(cx, arg(args, 0), arg(args, 1), b.ByteLength())
 	newLen := max(final-first, 0)
-	c := speciesConstructor(cx, this.Object(), cx.Intrinsic(storage.IntrinsicSharedArrayBuffer))
-	r := cx.Construct(c, []storage.Value{storage.Number(float64(newLen))}, c)
-	nb := storage.ArrayBufferData(storage.ObjectValue(r))
+	c := speciesConstructor(cx, this.Object(), cx.Intrinsic(value.IntrinsicSharedArrayBuffer))
+	r := cx.Construct(c, []value.Value{value.Number(float64(newLen))}, c)
+	nb := value.ArrayBufferData(value.ObjectValue(r))
 	if nb == nil || !nb.IsShared() {
 		cx.ThrowTypeError("species constructor did not return a SharedArrayBuffer")
 	}
@@ -349,5 +349,5 @@ func sharedArrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, arg
 	if cur := b.ByteLength(); first < cur {
 		cx.CopyBufferBytes(nb, 0, b, first, min(newLen, cur-first))
 	}
-	return storage.ObjectValue(r)
+	return value.ObjectValue(r)
 }

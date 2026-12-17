@@ -4,12 +4,12 @@
 package intl
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -37,12 +37,12 @@ func (pr *pluralRulesData) resolvePlural(poller poll.Poller, n number.Decimal) (
 }
 
 // newPluralRules implements the Intl.PluralRules constructor.
-func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newPluralRules(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.PluralRules requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlPluralRulesPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlPluralRulesPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := optionsObject(cx, arg(args, 1))
 	bestFit := localeMatcher(cx, options)
@@ -59,12 +59,12 @@ func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []stor
 	}
 	setDigitOptions(cx, &pr.digits, &pr.slots, options, 0, 3, pr.notation)
 	pr.pf = number.NewPluralFormatter(pr.dataLocale, pr.notation, pr.compactDisplay == "long", pr.digits)
-	return storage.ObjectValue(cx.NewIntlObject(proto, pr))
+	return value.ObjectValue(cx.NewIntlObject(proto, pr))
 }
 
 // thisPluralRules implements RequireInternalSlot for an Intl.PluralRules.
-func thisPluralRules(cx *engine.ExecutionContext, this storage.Value, name string) *pluralRulesData {
-	pr, ok := storage.IntlData(this).(*pluralRulesData)
+func thisPluralRules(cx *engine.ExecutionContext, this value.Value, name string) *pluralRulesData {
+	pr, ok := value.IntlData(this).(*pluralRulesData)
 	if !ok {
 		cx.ThrowTypeError("Intl.PluralRules.prototype." + name + " called on an object that is not an Intl.PluralRules")
 	}
@@ -79,24 +79,24 @@ var (
 )
 
 // initPluralRules defines Intl.PluralRules.
-func initPluralRules(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "PluralRules", 0, storage.IntrinsicIntlPluralRulesPrototype, nativeNewPluralRules)
+func initPluralRules(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "PluralRules", 0, value.IntrinsicIntlPluralRulesPrototype, nativeNewPluralRules)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "resolvedOptions", 0, nativePluralRulesResolvedOptions)
 	method(cx, proto, "select", 1, nativePluralRulesSelect)
 	method(cx, proto, "selectRange", 2, nativePluralRulesSelectRange)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.PluralRules"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.PluralRules"), value.FlagConfigurable)
 }
 
-func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	pr := thisPluralRules(cx, this, "resolvedOptions")
-	out := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	set := func(name string, v storage.Value) {
-		cx.CreateDataPropertyOrThrow(out, storage.NamedKey(cx.Intern(wtf8.String(name))), v)
+	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	set := func(name string, v value.Value) {
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
 	}
 	num := func(name string, v int) {
-		set(name, storage.Number(float64(v)))
+		set(name, value.Number(float64(v)))
 	}
 	set("locale", cx.NewString(wtf8.String(pr.locale)))
 	typ := "cardinal"
@@ -127,17 +127,17 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this storage.Value,
 		tzd = "stripIfInteger"
 	}
 	set("trailingZeroDisplay", cx.NewString(wtf8.String(tzd)))
-	return storage.ObjectValue(out)
+	return value.ObjectValue(out)
 }
 
-func pluralRulesSelect(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func pluralRulesSelect(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	pr := thisPluralRules(cx, this, "select")
 	n := toIntlMathematicalValue(cx, arg(args, 0))
 	c, _ := pr.resolvePlural(cx, n)
 	return cx.NewString(wtf8.String(c))
 }
 
-func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func pluralRulesSelectRange(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	pr := thisPluralRules(cx, this, "selectRange")
 	start, end := arg(args, 0), arg(args, 1)
 	if start.IsUndefined() || end.IsUndefined() {

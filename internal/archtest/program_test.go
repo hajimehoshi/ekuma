@@ -30,10 +30,10 @@ import (
 
 const (
 	modulePath = "github.com/hajimehoshi/ekuma"
-	enginePath = modulePath + "/internal/engine"
+	enginePath = modulePath + "/internal/runtime/engine"
 
-	storagePath = modulePath + "/internal/storage"
-	quietPath   = modulePath + "/internal/quiet"
+	storagePath = modulePath + "/internal/runtime/internal/heap"
+	quietPath   = modulePath + "/internal/runtime/quiet"
 )
 
 // enginePackages are the packages that the engine consists of. The rules about the inside of the

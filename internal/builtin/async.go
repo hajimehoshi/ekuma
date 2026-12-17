@@ -4,19 +4,19 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // functionKindConstructor creates the constructor name, which calls f, of the functions whose
 // prototype object is proto, such as GeneratorFunction. It is not a global.
-func functionKindConstructor(cx *engine.ExecutionContext, name wtf8.String, f storage.Native, proto *storage.Object) {
-	c := cx.NewNativeConstructorWithProto(cx.Intrinsic(storage.IntrinsicFunction), name, 1, f)
-	cx.Define(c, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), 0)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagConfigurable)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString(name), storage.FlagConfigurable)
+func functionKindConstructor(cx *engine.ExecutionContext, name wtf8.String, f value.Native, proto *value.Object) {
+	c := cx.NewNativeConstructorWithProto(cx.Intrinsic(value.IntrinsicFunction), name, 1, f)
+	cx.Define(c, cx.Key(value.KeyPrototype), value.ObjectValue(proto), 0)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString(name), value.FlagConfigurable)
 }
 
 var (
@@ -29,20 +29,20 @@ var (
 )
 
 func initAsync(cx *engine.ExecutionContext) {
-	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
-	functionProto := cx.Intrinsic(storage.IntrinsicFunctionPrototype)
+	objectProto := cx.Intrinsic(value.IntrinsicObjectPrototype)
+	functionProto := cx.Intrinsic(value.IntrinsicFunctionPrototype)
 
 	asyncIterProto := cx.NewObject(objectProto)
-	cx.SetIntrinsic(storage.IntrinsicAsyncIteratorPrototype, asyncIterProto)
-	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(storage.SymbolAsyncIterator), "[Symbol.asyncIterator]", 0, nativeReturnThis)
-	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(storage.SymbolAsyncDispose), "[Symbol.asyncDispose]", 0, nativeAsyncIteratorAsyncDispose)
+	cx.SetIntrinsic(value.IntrinsicAsyncIteratorPrototype, asyncIterProto)
+	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(value.SymbolAsyncIterator), "[Symbol.asyncIterator]", 0, nativeReturnThis)
+	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(value.SymbolAsyncDispose), "[Symbol.asyncDispose]", 0, nativeAsyncIteratorAsyncDispose)
 
 	gp := cx.NewObject(asyncIterProto)
-	cx.SetIntrinsic(storage.IntrinsicAsyncGeneratorPrototype, gp)
+	cx.SetIntrinsic(value.IntrinsicAsyncGeneratorPrototype, gp)
 	af := cx.NewObject(functionProto)
-	cx.SetIntrinsic(storage.IntrinsicAsyncFunctionPrototype, af)
+	cx.SetIntrinsic(value.IntrinsicAsyncFunctionPrototype, af)
 	gf := cx.NewObject(functionProto)
-	cx.SetIntrinsic(storage.IntrinsicAsyncGeneratorFunctionPrototype, gf)
+	cx.SetIntrinsic(value.IntrinsicAsyncGeneratorFunctionPrototype, gf)
 
 	functionKindConstructor(cx, "AsyncFunction", nativeAsyncFunctionConstructor, af)
 	functionKindConstructor(cx, "AsyncGeneratorFunction", nativeAsyncGeneratorFunctionConstructor, gf)
@@ -50,33 +50,33 @@ func initAsync(cx *engine.ExecutionContext) {
 	method(cx, gp, "next", 1, nativeAsyncGeneratorNext)
 	method(cx, gp, "return", 1, nativeAsyncGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeAsyncGeneratorThrow)
-	cx.Define(gp, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("AsyncGenerator"), storage.FlagConfigurable)
-	cx.Define(gf, cx.Key(storage.KeyPrototype), storage.ObjectValue(gp), storage.FlagConfigurable)
-	cx.Define(gp, cx.Key(storage.KeyConstructor), storage.ObjectValue(gf), storage.FlagConfigurable)
+	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("AsyncGenerator"), value.FlagConfigurable)
+	cx.Define(gf, cx.Key(value.KeyPrototype), value.ObjectValue(gp), value.FlagConfigurable)
+	cx.Define(gp, cx.Key(value.KeyConstructor), value.ObjectValue(gf), value.FlagConfigurable)
 }
 
-func asyncFunctionConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func asyncFunctionConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.CreateDynamicFunction(engine.AsyncFunction, args)
 }
 
-func asyncGeneratorFunctionConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func asyncGeneratorFunctionConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.CreateDynamicFunction(engine.AsyncGeneratorFunction, args)
 }
 
-func asyncGeneratorNext(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func asyncGeneratorNext(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.ResumeAsyncGenerator(this, engine.ResumeNext, arg(args, 0))
 }
 
-func asyncGeneratorReturn(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func asyncGeneratorReturn(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.ResumeAsyncGenerator(this, engine.ResumeReturn, arg(args, 0))
 }
 
-func asyncGeneratorThrow(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func asyncGeneratorThrow(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.ResumeAsyncGenerator(this, engine.ResumeThrow, arg(args, 0))
 }
 
 // getIteratorFromMethod implements GetIteratorFromMethod.
-func getIteratorFromMethod(cx *engine.ExecutionContext, v storage.Value, m *storage.Object) (it, next storage.Value) {
+func getIteratorFromMethod(cx *engine.ExecutionContext, v value.Value, m *value.Object) (it, next value.Value) {
 	it = cx.Call(m, v)
 	if !it.IsObject() {
 		cx.ThrowTypeError("result of the iterator method is not an object")
@@ -87,21 +87,21 @@ func getIteratorFromMethod(cx *engine.ExecutionContext, v storage.Value, m *stor
 // fromAsync is the state of a call of Array.fromAsync.
 type fromAsync struct {
 	pc      *engine.PromiseCapability
-	array   *storage.Object
+	array   *value.Object
 	k       int64
-	mapper  storage.Value
-	thisArg storage.Value
+	mapper  value.Value
+	thisArg value.Value
 
 	// it and next are the async iterator and its next method, or undefined for an array-like.
-	it, next storage.Value
+	it, next value.Value
 
 	// arrayLike and length are the array-like object and its length.
-	arrayLike *storage.Object
+	arrayLike *value.Object
 	length    int64
 }
 
-func arrayFromAsync(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	pc := cx.NewPromiseCapability(storage.ObjectValue(cx.Intrinsic(storage.IntrinsicPromise)))
+func arrayFromAsync(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	pc := cx.NewPromiseCapability(value.ObjectValue(cx.Intrinsic(value.IntrinsicPromise)))
 	s := &fromAsync{
 		pc:      pc,
 		mapper:  arg(args, 1),
@@ -113,16 +113,16 @@ func arrayFromAsync(cx *engine.ExecutionContext, this storage.Value, args []stor
 		if !s.mapper.IsUndefined() && !s.mapper.IsCallable() {
 			cx.ThrowTypeError(cx.DisplayString(s.mapper) + " is not a function")
 		}
-		if m := cx.GetMethod(items, cx.WellKnownSymbol(storage.SymbolAsyncIterator)); m != nil {
+		if m := cx.GetMethod(items, cx.WellKnownSymbol(value.SymbolAsyncIterator)); m != nil {
 			s.it, s.next = getIteratorFromMethod(cx, items, m)
-		} else if m := cx.GetMethod(items, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
+		} else if m := cx.GetMethod(items, cx.WellKnownSymbol(value.SymbolIterator)); m != nil {
 			s.it, s.next = cx.CreateAsyncFromSyncIterator(getIteratorFromMethod(cx, items, m))
 		}
 		if s.it.IsObject() {
 			if custom {
 				s.array = cx.Construct(this.Object(), nil, this.Object())
 			} else {
-				s.array = cx.ArrayCreate(0, cx.Intrinsic(storage.IntrinsicArrayPrototype))
+				s.array = cx.ArrayCreate(0, cx.Intrinsic(value.IntrinsicArrayPrototype))
 			}
 			s.step(cx)
 			return
@@ -130,12 +130,12 @@ func arrayFromAsync(cx *engine.ExecutionContext, this storage.Value, args []stor
 		s.arrayLike = cx.ToObject(items)
 		s.length = cx.LengthOfArrayLike(s.arrayLike)
 		if custom {
-			s.array = cx.Construct(this.Object(), []storage.Value{storage.Number(float64(s.length))}, this.Object())
+			s.array = cx.Construct(this.Object(), []value.Value{value.Number(float64(s.length))}, this.Object())
 		} else {
-			if s.length > storage.MaxArrayIndex+1 {
+			if s.length > value.MaxArrayIndex+1 {
 				cx.ThrowRangeError("invalid array length")
 			}
-			s.array = cx.ArrayCreate(uint32(s.length), cx.Intrinsic(storage.IntrinsicArrayPrototype))
+			s.array = cx.ArrayCreate(uint32(s.length), cx.Intrinsic(value.IntrinsicArrayPrototype))
 		}
 		s.stepArrayLike(cx)
 	})
@@ -143,14 +143,14 @@ func arrayFromAsync(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 // reject rejects the promise with e.
-func (s *fromAsync) reject(cx *engine.ExecutionContext, e storage.Value) {
+func (s *fromAsync) reject(cx *engine.ExecutionContext, e value.Value) {
 	cx.RejectCapability(s.pc, e)
 }
 
 // closeAndReject closes the iterator and then rejects the promise with e, as
 // IfAbruptCloseAsyncIterator does.
-func (s *fromAsync) closeAndReject(cx *engine.ExecutionContext, e storage.Value) {
-	cx.AsyncIteratorClose(s.it, e, true, func(cx *engine.ExecutionContext, v storage.Value, thrown bool) {
+func (s *fromAsync) closeAndReject(cx *engine.ExecutionContext, e value.Value) {
+	cx.AsyncIteratorClose(s.it, e, true, func(cx *engine.ExecutionContext, v value.Value, thrown bool) {
 		s.reject(cx, v)
 	})
 }
@@ -165,45 +165,45 @@ func (s *fromAsync) step(cx *engine.ExecutionContext) {
 	cx.Await(r, s.onNext)
 }
 
-func (s *fromAsync) onNext(cx *engine.ExecutionContext, r storage.Value, rejected bool) {
+func (s *fromAsync) onNext(cx *engine.ExecutionContext, r value.Value, rejected bool) {
 	if rejected {
 		s.reject(cx, r)
 		return
 	}
 	var done bool
-	var v storage.Value
+	var v value.Value
 	if e, ok := cx.Completion(func() {
 		if !r.IsObject() {
 			cx.ThrowTypeError("iterator result " + cx.DisplayString(r) + " is not an object")
 		}
-		done = storage.ToBoolean(cx.GetV(r, cx.Intern("done")))
+		done = value.ToBoolean(cx.GetV(r, cx.Intern("done")))
 		if done {
 			setLength(cx, s.array, s.k)
 			return
 		}
-		v = cx.GetV(r, cx.Key(storage.KeyValue))
+		v = cx.GetV(r, cx.Key(value.KeyValue))
 	}); !ok {
 		s.reject(cx, e)
 		return
 	}
 	if done {
-		cx.ResolveCapability(s.pc, storage.ObjectValue(s.array))
+		cx.ResolveCapability(s.pc, value.ObjectValue(s.array))
 		return
 	}
 	if s.mapper.IsUndefined() {
 		s.define(cx, v)
 		return
 	}
-	var mapped storage.Value
+	var mapped value.Value
 	if e, ok := cx.Completion(func() {
-		mapped = cx.Call(s.mapper.Object(), s.thisArg, v, storage.Number(float64(s.k)))
+		mapped = cx.Call(s.mapper.Object(), s.thisArg, v, value.Number(float64(s.k)))
 		cx.Await(mapped, s.onMapped)
 	}); !ok {
 		s.closeAndReject(cx, e)
 	}
 }
 
-func (s *fromAsync) onMapped(cx *engine.ExecutionContext, v storage.Value, rejected bool) {
+func (s *fromAsync) onMapped(cx *engine.ExecutionContext, v value.Value, rejected bool) {
 	if rejected {
 		s.closeAndReject(cx, v)
 		return
@@ -211,7 +211,7 @@ func (s *fromAsync) onMapped(cx *engine.ExecutionContext, v storage.Value, rejec
 	s.define(cx, v)
 }
 
-func (s *fromAsync) define(cx *engine.ExecutionContext, v storage.Value) {
+func (s *fromAsync) define(cx *engine.ExecutionContext, v value.Value) {
 	if e, ok := cx.Completion(func() {
 		cx.CreateDataPropertyOrThrow(s.array, bigKey(cx, s.k), v)
 	}); !ok {
@@ -231,14 +231,14 @@ func (s *fromAsync) define(cx *engine.ExecutionContext, v storage.Value) {
 func (s *fromAsync) stepArrayLike(cx *engine.ExecutionContext) {
 	if s.k >= s.length {
 		setLength(cx, s.array, s.length)
-		cx.ResolveCapability(s.pc, storage.ObjectValue(s.array))
+		cx.ResolveCapability(s.pc, value.ObjectValue(s.array))
 		return
 	}
 	v := getAt(cx, s.arrayLike, s.k)
 	cx.Await(v, s.onArrayLikeValue)
 }
 
-func (s *fromAsync) onArrayLikeValue(cx *engine.ExecutionContext, v storage.Value, rejected bool) {
+func (s *fromAsync) onArrayLikeValue(cx *engine.ExecutionContext, v value.Value, rejected bool) {
 	cx.IfAbruptRejectPromise(s.pc, func() {
 		if rejected {
 			cx.Throw(v)
@@ -247,8 +247,8 @@ func (s *fromAsync) onArrayLikeValue(cx *engine.ExecutionContext, v storage.Valu
 			s.defineArrayLike(cx, v)
 			return
 		}
-		mapped := cx.Call(s.mapper.Object(), s.thisArg, v, storage.Number(float64(s.k)))
-		cx.Await(mapped, func(cx *engine.ExecutionContext, v storage.Value, rejected bool) {
+		mapped := cx.Call(s.mapper.Object(), s.thisArg, v, value.Number(float64(s.k)))
+		cx.Await(mapped, func(cx *engine.ExecutionContext, v value.Value, rejected bool) {
 			cx.IfAbruptRejectPromise(s.pc, func() {
 				if rejected {
 					cx.Throw(v)
@@ -259,7 +259,7 @@ func (s *fromAsync) onArrayLikeValue(cx *engine.ExecutionContext, v storage.Valu
 	})
 }
 
-func (s *fromAsync) defineArrayLike(cx *engine.ExecutionContext, v storage.Value) {
+func (s *fromAsync) defineArrayLike(cx *engine.ExecutionContext, v value.Value) {
 	cx.CreateDataPropertyOrThrow(s.array, bigKey(cx, s.k), v)
 	s.k++
 	s.stepArrayLike(cx)

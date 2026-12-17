@@ -8,18 +8,18 @@ import (
 	"math/big"
 	"math/bits"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func isIntegralNumber(v storage.Value) bool {
+func isIntegralNumber(v value.Value) bool {
 	return v.IsNumber() && v.Number() == math.Trunc(v.Number()) && !math.IsInf(v.Number(), 0)
 }
 
-func thisNumber(cx *engine.ExecutionContext, this storage.Value, what string) float64 {
+func thisNumber(cx *engine.ExecutionContext, this value.Value, what string) float64 {
 	if this.IsNumber() {
 		return this.Number()
 	}
@@ -27,8 +27,8 @@ func thisNumber(cx *engine.ExecutionContext, this storage.Value, what string) fl
 }
 
 // thisNumberObject is thisNumber for a receiver that is not a number.
-func thisNumberObject(cx *engine.ExecutionContext, this storage.Value, what string) float64 {
-	n, ok := storage.ThisNumberValue(this)
+func thisNumberObject(cx *engine.ExecutionContext, this value.Value, what string) float64 {
+	n, ok := value.ThisNumberValue(this)
 	if !ok {
 		cx.ThrowTypeError("Number.prototype." + what + " requires that 'this' be a Number")
 	}
@@ -76,27 +76,27 @@ var (
 
 // initNumber defines Number.
 func initNumber(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicNumberPrototype)
-	ctor := lazyConstructor(cx, "Number", 1, storage.IntrinsicNumberPrototype, nativeNumberConstructor)
-	constant(cx, ctor, "MAX_SAFE_INTEGER", storage.Number(numconv.MaxSafeInteger))
-	constant(cx, ctor, "MIN_SAFE_INTEGER", storage.Number(-numconv.MaxSafeInteger))
-	constant(cx, ctor, "MAX_VALUE", storage.Number(math.MaxFloat64))
-	constant(cx, ctor, "MIN_VALUE", storage.Number(math.SmallestNonzeroFloat64))
-	constant(cx, ctor, "EPSILON", storage.Number(math.Nextafter(1, 2)-1))
-	constant(cx, ctor, "POSITIVE_INFINITY", storage.Number(math.Inf(1)))
-	constant(cx, ctor, "NEGATIVE_INFINITY", storage.Number(math.Inf(-1)))
-	constant(cx, ctor, "NaN", storage.Number(math.NaN()))
+	proto := cx.Intrinsic(value.IntrinsicNumberPrototype)
+	ctor := lazyConstructor(cx, "Number", 1, value.IntrinsicNumberPrototype, nativeNumberConstructor)
+	constant(cx, ctor, "MAX_SAFE_INTEGER", value.Number(numconv.MaxSafeInteger))
+	constant(cx, ctor, "MIN_SAFE_INTEGER", value.Number(-numconv.MaxSafeInteger))
+	constant(cx, ctor, "MAX_VALUE", value.Number(math.MaxFloat64))
+	constant(cx, ctor, "MIN_VALUE", value.Number(math.SmallestNonzeroFloat64))
+	constant(cx, ctor, "EPSILON", value.Number(math.Nextafter(1, 2)-1))
+	constant(cx, ctor, "POSITIVE_INFINITY", value.Number(math.Inf(1)))
+	constant(cx, ctor, "NEGATIVE_INFINITY", value.Number(math.Inf(-1)))
+	constant(cx, ctor, "NaN", value.Number(math.NaN()))
 	method(cx, ctor, "isInteger", 1, nativeNumberIsInteger)
 	method(cx, ctor, "isSafeInteger", 1, nativeNumberIsSafeInteger)
 	method(cx, ctor, "isFinite", 1, nativeNumberIsFinite)
 	method(cx, ctor, "isNaN", 1, nativeNumberIsNaN)
-	cx.Define(ctor, cx.InternUnpolled("parseFloat"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseFloat)), storage.FlagsHidden)
-	cx.Define(ctor, cx.InternUnpolled("parseInt"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseInt)), storage.FlagsHidden)
+	cx.Define(ctor, cx.InternUnpolled("parseFloat"), value.ObjectValue(cx.Intrinsic(value.IntrinsicParseFloat)), value.FlagsHidden)
+	cx.Define(ctor, cx.InternUnpolled("parseInt"), value.ObjectValue(cx.Intrinsic(value.IntrinsicParseInt)), value.FlagsHidden)
 
 	method(cx, proto, "valueOf", 0, nativeNumberValueOf)
-	cx.SetIntrinsic(storage.IntrinsicNumberPrototypeToString, method(cx, proto, "toString", 1, nativeNumberToString))
+	cx.SetIntrinsic(value.IntrinsicNumberPrototypeToString, method(cx, proto, "toString", 1, nativeNumberToString))
 	toLocaleString := nativeNumberToLocaleString
-	if h := intlHooksOf(cx); h.NumberToLocaleString != (storage.Native{}) {
+	if h := intlHooksOf(cx); h.NumberToLocaleString != (value.Native{}) {
 		toLocaleString = h.NumberToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
@@ -106,14 +106,14 @@ func initNumber(cx *engine.ExecutionContext) {
 }
 
 func initBoolean(cx *engine.ExecutionContext) {
-	bproto := cx.NewBooleanObject(false, cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicBooleanPrototype, bproto)
-	lazyConstructor(cx, "Boolean", 1, storage.IntrinsicBooleanPrototype, nativeBooleanConstructor)
+	bproto := cx.NewBooleanObject(false, cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicBooleanPrototype, bproto)
+	lazyConstructor(cx, "Boolean", 1, value.IntrinsicBooleanPrototype, nativeBooleanConstructor)
 	method(cx, bproto, "valueOf", 0, nativeBooleanValueOf)
 	method(cx, bproto, "toString", 0, nativeBooleanToString)
 }
 
-func numberConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := 0.0
 	if len(args) > 0 {
 		v := cx.ToNumeric(args[0])
@@ -128,35 +128,35 @@ func numberConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 		}
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
-		return storage.ObjectValue(cx.NewNumberObject(n, cx.GetPrototypeFromConstructor(nt, storage.IntrinsicNumberPrototype)))
+		return value.ObjectValue(cx.NewNumberObject(n, cx.GetPrototypeFromConstructor(nt, value.IntrinsicNumberPrototype)))
 	}
-	return storage.Number(n)
+	return value.Number(n)
 }
 
-func numberIsInteger(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(isIntegralNumber(arg(args, 0)))
+func numberIsInteger(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(isIntegralNumber(arg(args, 0)))
 }
 
-func numberIsSafeInteger(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberIsSafeInteger(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v := arg(args, 0)
-	return storage.Bool(isIntegralNumber(v) && math.Abs(v.Number()) <= numconv.MaxSafeInteger)
+	return value.Bool(isIntegralNumber(v) && math.Abs(v.Number()) <= numconv.MaxSafeInteger)
 }
 
-func numberIsFinite(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberIsFinite(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v := arg(args, 0)
-	return storage.Bool(v.IsNumber() && v.Number() == v.Number() && !math.IsInf(v.Number(), 0))
+	return value.Bool(v.IsNumber() && v.Number() == v.Number() && !math.IsInf(v.Number(), 0))
 }
 
-func numberIsNaN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberIsNaN(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v := arg(args, 0)
-	return storage.Bool(v.IsNumber() && v.Number() != v.Number())
+	return value.Bool(v.IsNumber() && v.Number() != v.Number())
 }
 
-func numberValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(thisNumber(cx, this, "valueOf"))
+func numberValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(thisNumber(cx, this, "valueOf"))
 }
 
-func numberToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toString")
 	radix := 10.0
 	if r := arg(args, 0); !r.IsUndefined() {
@@ -166,36 +166,36 @@ func numberToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 		cx.ThrowRangeError("toString() radix must be between 2 and 36")
 	}
 	if radix == 10 {
-		return cx.ToStringValue(storage.Number(n))
+		return cx.ToStringValue(value.Number(n))
 	}
 	return cx.NewString(numconv.NumberToRadixString(n, int(radix)))
 }
 
-func numberToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.ToStringValue(storage.Number(thisNumber(cx, this, "toLocaleString")))
+func numberToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return cx.ToStringValue(value.Number(thisNumber(cx, this, "toLocaleString")))
 }
 
-func numberToFixed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberToFixed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toFixed")
 	d := cx.ToIntegerOrInfinity(arg(args, 0))
 	if d < 0 || d > 100 {
 		cx.ThrowRangeError("toFixed() digits argument must be between 0 and 100")
 	}
 	if n != n || math.IsInf(n, 0) || math.Abs(n) >= 1e21 {
-		return cx.ToStringValue(storage.Number(n))
+		return cx.ToStringValue(value.Number(n))
 	}
 	var buf [numconv.NumberFormatBufSize]byte
 	return cx.NewASCIIStringBytes(numconv.AppendFixed(buf[:0], n, int(d)))
 }
 
-func numberToPrecision(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberToPrecision(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toPrecision")
 	if arg(args, 0).IsUndefined() {
-		return cx.ToStringValue(storage.Number(n))
+		return cx.ToStringValue(value.Number(n))
 	}
 	p := cx.ToIntegerOrInfinity(args[0])
 	if n != n || math.IsInf(n, 0) {
-		return cx.ToStringValue(storage.Number(n))
+		return cx.ToStringValue(value.Number(n))
 	}
 	if p < 1 || p > 100 {
 		cx.ThrowRangeError("toPrecision() argument must be between 1 and 100")
@@ -204,11 +204,11 @@ func numberToPrecision(cx *engine.ExecutionContext, this storage.Value, args []s
 	return cx.NewASCIIStringBytes(numconv.AppendPrecision(buf[:0], n, int(p)))
 }
 
-func numberToExponential(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func numberToExponential(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toExponential")
 	d := cx.ToIntegerOrInfinity(arg(args, 0))
 	if n != n || math.IsInf(n, 0) {
-		return cx.ToStringValue(storage.Number(n))
+		return cx.ToStringValue(value.Number(n))
 	}
 	if d < 0 || d > 100 {
 		cx.ThrowRangeError("toExponential() argument must be between 0 and 100")
@@ -220,22 +220,22 @@ func numberToExponential(cx *engine.ExecutionContext, this storage.Value, args [
 	return cx.NewASCIIStringBytes(numconv.AppendExponential(buf[:0], n, int(d)))
 }
 
-func booleanConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	b := storage.ToBoolean(arg(args, 0))
+func booleanConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	b := value.ToBoolean(arg(args, 0))
 	if nt := cx.GetNewTarget(); nt != nil {
-		return storage.ObjectValue(cx.NewBooleanObject(b, cx.GetPrototypeFromConstructor(nt, storage.IntrinsicBooleanPrototype)))
+		return value.ObjectValue(cx.NewBooleanObject(b, cx.GetPrototypeFromConstructor(nt, value.IntrinsicBooleanPrototype)))
 	}
-	return storage.Bool(b)
+	return value.Bool(b)
 }
 
-func booleanValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	b, ok := storage.ThisBooleanValue(this)
+func booleanValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	b, ok := value.ThisBooleanValue(this)
 	requireThisBoolean(cx, ok, "valueOf")
-	return storage.Bool(b)
+	return value.Bool(b)
 }
 
-func booleanToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	b, ok := storage.ThisBooleanValue(this)
+func booleanToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	b, ok := value.ThisBooleanValue(this)
 	requireThisBoolean(cx, ok, "toString")
 	if b {
 		return cx.NewString("true")
@@ -260,85 +260,85 @@ var (
 )
 
 func initSymbol(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicSymbolPrototype, proto)
-	ctor := lazyConstructor(cx, "Symbol", 0, storage.IntrinsicSymbolPrototype, nativeSymbolConstructor)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicSymbolPrototype, proto)
+	ctor := lazyConstructor(cx, "Symbol", 0, value.IntrinsicSymbolPrototype, nativeSymbolConstructor)
 	for sym, name := range [...]string{
-		storage.SymbolIterator: "iterator", storage.SymbolAsyncIterator: "asyncIterator", storage.SymbolHasInstance: "hasInstance",
-		storage.SymbolToPrimitive: "toPrimitive", storage.SymbolToStringTag: "toStringTag", storage.SymbolSpecies: "species",
-		storage.SymbolIsConcatSpreadable: "isConcatSpreadable", storage.SymbolUnscopables: "unscopables",
-		storage.SymbolMatch: "match", storage.SymbolMatchAll: "matchAll", storage.SymbolReplace: "replace",
-		storage.SymbolSearch: "search", storage.SymbolSplit: "split",
-		storage.SymbolDispose: "dispose", storage.SymbolAsyncDispose: "asyncDispose",
-		storage.SymbolMetadata: "metadata",
+		value.SymbolIterator: "iterator", value.SymbolAsyncIterator: "asyncIterator", value.SymbolHasInstance: "hasInstance",
+		value.SymbolToPrimitive: "toPrimitive", value.SymbolToStringTag: "toStringTag", value.SymbolSpecies: "species",
+		value.SymbolIsConcatSpreadable: "isConcatSpreadable", value.SymbolUnscopables: "unscopables",
+		value.SymbolMatch: "match", value.SymbolMatchAll: "matchAll", value.SymbolReplace: "replace",
+		value.SymbolSearch: "search", value.SymbolSplit: "split",
+		value.SymbolDispose: "dispose", value.SymbolAsyncDispose: "asyncDispose",
+		value.SymbolMetadata: "metadata",
 	} {
-		constant(cx, ctor, wtf8.String(name), storage.ObjectValue(cx.WellKnownSymbol(storage.WellKnownSymbol(sym))))
+		constant(cx, ctor, wtf8.String(name), value.ObjectValue(cx.WellKnownSymbol(value.WellKnownSymbol(sym))))
 	}
 	method(cx, ctor, "for", 1, nativeSymbolFor)
 	method(cx, ctor, "keyFor", 1, nativeSymbolKeyFor)
 	method(cx, proto, "toString", 0, nativeSymbolToString)
 	method(cx, proto, "valueOf", 0, nativeSymbolValueOf)
 	getter(cx, proto, cx.InternUnpolled("description"), "description", nativeSymbolDescription)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Symbol"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Symbol"), value.FlagConfigurable)
 	fn := cx.NewNative("[Symbol.toPrimitive]", 1, nativeSymbolToPrimitive)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToPrimitive), storage.ObjectValue(fn), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToPrimitive), value.ObjectValue(fn), value.FlagConfigurable)
 }
 
-func symbolConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func symbolConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if cx.GetNewTarget() != nil {
 		cx.ThrowTypeError("Symbol is not a constructor")
 	}
 	d := arg(args, 0)
 	if d.IsUndefined() {
-		return storage.ObjectValue(cx.NewSymbol("", false))
+		return value.ObjectValue(cx.NewSymbol("", false))
 	}
-	return storage.ObjectValue(cx.NewSymbol(cx.ToString(d), true))
+	return value.ObjectValue(cx.NewSymbol(cx.ToString(d), true))
 }
 
-func symbolFor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.RegisteredSymbol(cx.ToString(arg(args, 0))))
+func symbolFor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.RegisteredSymbol(cx.ToString(arg(args, 0))))
 }
 
-func symbolKeyFor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func symbolKeyFor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := arg(args, 0)
 	if !s.IsSymbol() {
 		cx.ThrowTypeError(cx.DisplayString(s) + " is not a symbol")
 	}
 	key, ok := cx.KeyForSymbol(s.Symbol())
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.NewString(key)
 }
 
-func symbolToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	s, ok := storage.ThisSymbolValue(this)
+func symbolToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	s, ok := value.ThisSymbolValue(this)
 	requireThisSymbol(cx, ok, "toString")
-	desc, _ := storage.SymbolDescription(s)
+	desc, _ := value.SymbolDescription(s)
 	checkStringLength(cx, len(desc)+8)
 	return cx.NewString("Symbol(" + desc + ")")
 }
 
-func symbolValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	s, ok := storage.ThisSymbolValue(this)
+func symbolValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	s, ok := value.ThisSymbolValue(this)
 	requireThisSymbol(cx, ok, "valueOf")
-	return storage.ObjectValue(s)
+	return value.ObjectValue(s)
 }
 
-func symbolDescription(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	s, ok := storage.ThisSymbolValue(this)
+func symbolDescription(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	s, ok := value.ThisSymbolValue(this)
 	requireThisSymbol(cx, ok, "description")
-	desc, ok := storage.SymbolDescription(s)
+	desc, ok := value.SymbolDescription(s)
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.NewString(desc)
 }
 
-func symbolToPrimitive(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	s, ok := storage.ThisSymbolValue(this)
+func symbolToPrimitive(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	s, ok := value.ThisSymbolValue(this)
 	requireThisSymbol(cx, ok, "[Symbol.toPrimitive]")
-	return storage.ObjectValue(s)
+	return value.ObjectValue(s)
 }
 
 var (
@@ -356,12 +356,12 @@ var (
 )
 
 func initMath(cx *engine.ExecutionContext) {
-	m := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initMathProperties)
-	cx.FillBuiltinGlobal("Math", storage.ObjectValue(m))
+	m := cx.NewLazyObject(cx.Intrinsic(value.IntrinsicObjectPrototype), initMathProperties)
+	cx.FillBuiltinGlobal("Math", value.ObjectValue(m))
 }
 
-func initMathProperties(cx *engine.ExecutionContext, m *storage.Object) {
-	cx.Define(m, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Math"), storage.FlagConfigurable)
+func initMathProperties(cx *engine.ExecutionContext, m *value.Object) {
+	cx.Define(m, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Math"), value.FlagConfigurable)
 	for _, c := range []struct {
 		name  string
 		value float64
@@ -375,7 +375,7 @@ func initMathProperties(cx *engine.ExecutionContext, m *storage.Object) {
 		{name: "SQRT1_2", value: math.Sqrt2 / 2},
 		{name: "SQRT2", value: math.Sqrt2},
 	} {
-		constant(cx, m, wtf8.String(c.name), storage.Number(c.value))
+		constant(cx, m, wtf8.String(c.name), value.Number(c.value))
 	}
 	method(cx, m, "abs", 1, nativeMathAbs)
 	method(cx, m, "acos", 1, nativeMathAcos)
@@ -456,7 +456,7 @@ var (
 )
 
 // registerMathUnary registers the function of Math that f is the kernel of.
-func registerMathUnary(f func(x float64) float64) storage.Native {
+func registerMathUnary(f func(x float64) float64) value.Native {
 	return engine.RegisterNativeWithKernels(mathUnaryNative(f), engine.Kernels{
 		Number1:  f,
 		Contract: shortContract,
@@ -467,16 +467,16 @@ func registerMathUnary(f func(x float64) float64) storage.Native {
 //
 //go:noinline
 func mathUnaryNative(f func(x float64) float64) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		if len(args) > 0 && args[0].IsNumber() {
-			return storage.Number(f(args[0].Number()))
+			return value.Number(f(args[0].Number()))
 		}
-		return storage.Number(f(cx.ToNumber(arg(args, 0))))
+		return value.Number(f(cx.ToNumber(arg(args, 0))))
 	}
 }
 
 // registerMathBinary registers the function of Math that f is the kernel of.
-func registerMathBinary(f func(x, y float64) float64) storage.Native {
+func registerMathBinary(f func(x, y float64) float64) value.Native {
 	return engine.RegisterNativeWithKernels(mathBinaryNative(f), engine.Kernels{
 		Number2:  f,
 		Contract: shortContract,
@@ -487,9 +487,9 @@ func registerMathBinary(f func(x, y float64) float64) storage.Native {
 //
 //go:noinline
 func mathBinaryNative(f func(x, y float64) float64) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		x := cx.ToNumber(arg(args, 0))
-		return storage.Number(f(x, cx.ToNumber(arg(args, 1))))
+		return value.Number(f(x, cx.ToNumber(arg(args, 1))))
 	}
 }
 
@@ -529,11 +529,11 @@ func mathImulKernel(x, y float64) float64 {
 	return float64(numconv.ToInt32(x) * numconv.ToInt32(y))
 }
 
-func mathRandom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(cx.RandomNumber())
+func mathRandom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(cx.RandomNumber())
 }
 
-func mathMax(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mathMax(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := math.Inf(-1)
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -545,14 +545,14 @@ func mathMax(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 		}
 		r = max(r, v)
 	}
-	return storage.Number(r)
+	return value.Number(r)
 }
 
 func mathMaxKernel(x, y float64) float64 {
 	return max(x, y)
 }
 
-func mathMin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mathMin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := math.Inf(1)
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -564,18 +564,18 @@ func mathMin(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 		}
 		r = min(r, v)
 	}
-	return storage.Number(r)
+	return value.Number(r)
 }
 
 func mathMinKernel(x, y float64) float64 {
 	return min(x, y)
 }
 
-func mathSumPrecise(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(sumPrecise(cx, arg(args, 0)))
+func mathSumPrecise(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(sumPrecise(cx, arg(args, 0)))
 }
 
-func mathHypot(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mathHypot(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	var scale, sum, correction float64
 	var inf, nan bool
 	for i, a := range args {
@@ -608,12 +608,12 @@ func mathHypot(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		}
 	}
 	if inf {
-		return storage.Number(math.Inf(1))
+		return value.Number(math.Inf(1))
 	}
 	if nan {
-		return storage.Number(math.NaN())
+		return value.Number(math.NaN())
 	}
-	return storage.Number(scale * math.Sqrt(sum))
+	return value.Number(scale * math.Sqrt(sum))
 }
 
 // nativeStringIteratorNext is %StringIteratorPrototype%.next.
@@ -622,36 +622,36 @@ var nativeStringIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorC
 var nativeGeneratorFunctionConstructor = engine.RegisterNative(generatorFunctionConstructor)
 
 func initIterators(cx *engine.ExecutionContext) {
-	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
+	objectProto := cx.Intrinsic(value.IntrinsicObjectPrototype)
 	iterProto := cx.NewObject(objectProto)
-	cx.SetIntrinsic(storage.IntrinsicIteratorPrototype, iterProto)
+	cx.SetIntrinsic(value.IntrinsicIteratorPrototype, iterProto)
 	arrayIterProto := cx.NewObject(iterProto)
-	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototype, arrayIterProto)
+	cx.SetIntrinsic(value.IntrinsicArrayIteratorPrototype, arrayIterProto)
 	stringIterProto := cx.NewObject(iterProto)
-	cx.SetIntrinsic(storage.IntrinsicStringIteratorPrototype, stringIterProto)
+	cx.SetIntrinsic(value.IntrinsicStringIteratorPrototype, stringIterProto)
 	gp := cx.NewObject(iterProto)
-	cx.SetIntrinsic(storage.IntrinsicGeneratorPrototype, gp)
-	gf := cx.NewObject(cx.Intrinsic(storage.IntrinsicFunctionPrototype))
-	cx.SetIntrinsic(storage.IntrinsicGeneratorFunctionPrototype, gf)
+	cx.SetIntrinsic(value.IntrinsicGeneratorPrototype, gp)
+	gf := cx.NewObject(cx.Intrinsic(value.IntrinsicFunctionPrototype))
+	cx.SetIntrinsic(value.IntrinsicGeneratorFunctionPrototype, gf)
 
-	symMethod(cx, iterProto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeReturnThis)
+	symMethod(cx, iterProto, cx.WellKnownSymbol(value.SymbolIterator), "[Symbol.iterator]", 0, nativeReturnThis)
 
 	arrayIterNext := cx.NewArrayIteratorNext()
-	cx.Define(arrayIterProto, cx.InternUnpolled("next"), storage.ObjectValue(arrayIterNext), storage.FlagsHidden)
-	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
-	cx.Define(arrayIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Array Iterator"), storage.FlagConfigurable)
+	cx.Define(arrayIterProto, cx.InternUnpolled("next"), value.ObjectValue(arrayIterNext), value.FlagsHidden)
+	cx.SetIntrinsic(value.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
+	cx.Define(arrayIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Array Iterator"), value.FlagConfigurable)
 
-	cx.SetIntrinsic(storage.IntrinsicStringIteratorPrototypeNext, method(cx, stringIterProto, "next", 0, nativeStringIteratorNext))
-	cx.Define(stringIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("String Iterator"), storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicStringIteratorPrototypeNext, method(cx, stringIterProto, "next", 0, nativeStringIteratorNext))
+	cx.Define(stringIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("String Iterator"), value.FlagConfigurable)
 
-	cx.SetIntrinsic(storage.IntrinsicGeneratorPrototypeNext, method(cx, gp, "next", 1, nativeGeneratorNext))
+	cx.SetIntrinsic(value.IntrinsicGeneratorPrototypeNext, method(cx, gp, "next", 1, nativeGeneratorNext))
 	method(cx, gp, "return", 1, nativeGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeGeneratorThrow)
-	cx.Define(gp, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Generator"), storage.FlagConfigurable)
+	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Generator"), value.FlagConfigurable)
 
 	// The prototype chain of generator functions.
-	cx.Define(gf, cx.Key(storage.KeyPrototype), storage.ObjectValue(gp), storage.FlagConfigurable)
-	cx.Define(gp, cx.Key(storage.KeyConstructor), storage.ObjectValue(gf), storage.FlagConfigurable)
+	cx.Define(gf, cx.Key(value.KeyPrototype), value.ObjectValue(gp), value.FlagConfigurable)
+	cx.Define(gp, cx.Key(value.KeyConstructor), value.ObjectValue(gf), value.FlagConfigurable)
 	functionKindConstructor(cx, "GeneratorFunction", nativeGeneratorFunctionConstructor, gf)
 }
 
@@ -665,7 +665,7 @@ var (
 //
 //go:noinline
 func generatorNative(name string, mode engine.ResumeMode) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		r, ok := cx.ResumeGenerator(this, mode, arg(args, 0))
 		if !ok {
 			cx.ThrowTypeError(name + " method called on an object that is not a generator")
@@ -674,7 +674,7 @@ func generatorNative(name string, mode engine.ResumeMode) engine.NativeFunc {
 	}
 }
 
-func generatorFunctionConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func generatorFunctionConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.CreateDynamicFunction(engine.GeneratorFunction, args)
 }
 
@@ -804,7 +804,7 @@ func log2(x float64) float64 {
 const sumPreciseBits = 1074 + 1024 + 53 + 1
 
 // sumPrecise implements Math.sumPrecise.
-func sumPrecise(cx *engine.ExecutionContext, items storage.Value) float64 {
+func sumPrecise(cx *engine.ExecutionContext, items value.Value) float64 {
 	cx.RequireObjectCoercible(items, "Math.sumPrecise")
 	it, next := cx.GetIterator(items)
 	const (
@@ -818,7 +818,7 @@ func sumPrecise(cx *engine.ExecutionContext, items storage.Value) float64 {
 	sum := new(big.Float).SetPrec(sumPreciseBits)
 	var x big.Float
 	count := 0.0
-	cx.IterateRecord(it, next, func(v storage.Value) bool {
+	cx.IterateRecord(it, next, func(v value.Value) bool {
 		count++
 		if count >= 1<<53 {
 			cx.ThrowRangeError("Math.sumPrecise: too many values")

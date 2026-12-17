@@ -4,22 +4,22 @@
 package intl
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // joinLocaleStrings implements the toLocaleString methods of arrays for the first n elements of
 // the object o.
-func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, args []storage.Value) storage.Value {
+func joinLocaleStrings(cx *engine.ExecutionContext, o *value.Object, n int64, args []value.Value) value.Value {
 	if !cx.EnterLocaleJoin(o) {
 		return cx.NewString("")
 	}
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
-	method := cx.Key(storage.KeyToLocaleString)
+	method := cx.Key(value.KeyToLocaleString)
 	overflow := n-1 > int64(limits.MaxStringLength)
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var length int64
@@ -38,7 +38,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 // joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
 // holes follow, to b, and returns the index after the last one it wrote. When overflow is true,
 // lengths are counted in length without writing to b, throwing RangeError when length exceeds MaxStringLength.
-func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value, overflow bool) int64 {
+func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *value.Object, i, end, n int64, method *value.Object, locales, options value.Value, overflow bool) int64 {
 	lastPollBytes := b.Len()
 	for ; i < end; i++ {
 		if b.Len()-lastPollBytes >= poll.Interval {
@@ -55,7 +55,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		e, ok := storage.Element(o, i)
+		e, ok := value.Element(o, i)
 		if !ok {
 			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 				// The indices from i to j-1 read as undefined.
@@ -70,14 +70,14 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 					}
 				}
 				i = j - 1
-				e = storage.Undefined
+				e = value.Undefined
 			} else {
 				cx.Poll()
-				var key storage.PropKey
-				if i <= storage.MaxArrayIndex {
-					key = storage.IndexKey(uint32(i))
+				var key value.PropKey
+				if i <= value.MaxArrayIndex {
+					key = value.IndexKey(uint32(i))
 				} else {
-					key = cx.ToPropertyKey(storage.Number(float64(i)))
+					key = cx.ToPropertyKey(value.Number(float64(i)))
 				}
 				e = cx.Get(o, key)
 			}
@@ -102,7 +102,7 @@ var nativeArrayToLocaleString = engine.RegisterNative(arrayToLocaleString)
 // ArrayToLocaleString implements ECMA-402 Array.prototype.toLocaleString.
 var ArrayToLocaleString = nativeArrayToLocaleString
 
-func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	return joinLocaleStrings(cx, o, cx.LengthOfArrayLike(o), args)
 }
@@ -112,9 +112,9 @@ var nativeTypedArrayToLocaleString = engine.RegisterNative(typedArrayToLocaleStr
 // TypedArrayToLocaleString implements the ECMA-402 typed array locale method.
 var TypedArrayToLocaleString = nativeTypedArrayToLocaleString
 
-func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	// ValidateTypedArray.
-	t := storage.TypedArrayData(this)
+	t := value.TypedArrayData(this)
 	if t == nil {
 		cx.ThrowTypeError("%TypedArray%.prototype.toLocaleString: this is not a typed array")
 	}

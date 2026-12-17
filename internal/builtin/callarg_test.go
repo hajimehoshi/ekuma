@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func evalTestScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
+func evalTestScript(t *testing.T, cx *engine.ExecutionContext, name, src string) value.Value {
 	t.Helper()
 	s, err := cx.ParseScript(nil, name, wtf8.String(src))
 	if err != nil {
@@ -271,9 +271,9 @@ func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
 		var boundBase = Base.bind(null);
 	`)
 
-	tooMany := make([]storage.Value, engine.MaxCallArgs+1)
+	tooMany := make([]value.Value, engine.MaxCallArgs+1)
 
-	getGlobal := func(name string) storage.Value {
+	getGlobal := func(name string) value.Value {
 		t.Helper()
 		v, err := cx.HostGet(cx.GlobalObject(), cx.StringFromGo(name))
 		if err != nil {
@@ -284,14 +284,14 @@ func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
 
 	assertTooManyErr := func(name string, err error) {
 		t.Helper()
-		ex, ok := errors.AsType[*storage.Error](err)
-		if !ok || !ex.Value.IsObject() || cx.ProtoOf(ex.Value.Object()) != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
+		ex, ok := errors.AsType[*value.Error](err)
+		if !ok || !ex.Value.IsObject() || cx.ProtoOf(ex.Value.Object()) != cx.Intrinsic(value.IntrinsicRangeErrorPrototype) {
 			t.Fatalf("%s: expected RangeError, got %v", name, err)
 		}
 	}
 
 	for _, name := range []string{"target", "boundTarget", "Array"} {
-		_, err := cx.HostCall(getGlobal(name), storage.Undefined, tooMany)
+		_, err := cx.HostCall(getGlobal(name), value.Undefined, tooMany)
 		assertTooManyErr("HostCall "+name, err)
 	}
 	for _, name := range []string{"Base", "boundBase", "Array"} {

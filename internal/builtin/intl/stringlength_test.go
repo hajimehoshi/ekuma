@@ -9,8 +9,8 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/builtin/intl"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
@@ -26,7 +26,7 @@ func evalRangeError(t *testing.T, cx *engine.ExecutionContext, src string) {
 		t.Fatalf("ScriptEvaluation(%s): %v", src, err)
 	}
 	if !v.IsString() || v.String() != "ok" {
-		t.Errorf("%s got %s, want RangeError", src, storage.DisplayString(v))
+		t.Errorf("%s got %s, want RangeError", src, value.DisplayString(v))
 	}
 }
 
@@ -44,7 +44,7 @@ func TestBigIntLocaleShortOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, err := script.ScriptEvaluation()
-	if err != nil || !storage.ToBoolean(got) {
+	if err != nil || !value.ToBoolean(got) {
 		t.Errorf("short scientific output = %v, %v, want true, nil", got, err)
 	}
 }
@@ -171,8 +171,8 @@ func TestListFormatElementLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ScriptEvaluation: %v", err)
 		}
-		if !v.IsBool() || !storage.ToBoolean(v) {
-			t.Errorf("got %s, want true", storage.DisplayString(v))
+		if !v.IsBool() || !value.ToBoolean(v) {
+			t.Errorf("got %s, want true", value.DisplayString(v))
 		}
 	})
 
@@ -191,8 +191,8 @@ func TestListFormatElementLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ScriptEvaluation: %v", err)
 		}
-		if !v.IsBool() || !storage.ToBoolean(v) {
-			t.Errorf("got %s, want true", storage.DisplayString(v))
+		if !v.IsBool() || !value.ToBoolean(v) {
+			t.Errorf("got %s, want true", value.DisplayString(v))
 		}
 	})
 }
@@ -209,11 +209,11 @@ func TestListFormatSub4KOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	var parent, child storage.Value
+	var parent, child value.Value
 	cx.Run(func() {
 		arr := v.Object()
-		parent = cx.Get(arr, storage.IndexKey(0))
-		child = cx.Get(arr, storage.IndexKey(1))
+		parent = cx.Get(arr, value.IndexKey(0))
+		child = cx.Get(arr, value.IndexKey(1))
 	})
 	ps, cs := parent.String(), child.String()
 	pBase := uintptr(unsafe.Pointer(unsafe.StringData(string(ps))))

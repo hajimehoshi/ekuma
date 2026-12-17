@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -53,7 +53,7 @@ var durationDisplayKeys = [len(duration.Units)]string{
 
 // createDurationFormat implements the steps of the Intl.DurationFormat constructor that
 // resolve the internal slots.
-func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Value) *durationFormatData {
+func createDurationFormat(cx *engine.ExecutionContext, locales, opts value.Value) *durationFormatData {
 	requested := canonicalizeLocaleList(cx, locales)
 	options := getOptionsObject(cx, opts, "Intl.DurationFormat")
 	res := resolveNumberingSystemLocale(cx, requested, options)
@@ -78,7 +78,7 @@ func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 }
 
 // getDurationUnitOptions implements GetDurationUnitOptions.
-func getDurationUnitOptions(cx *engine.ExecutionContext, unit, displayKey string, options *storage.Object, baseStyle string, styles []string, prevStyle string, twoDigitHours bool) duration.UnitOptions {
+func getDurationUnitOptions(cx *engine.ExecutionContext, unit, displayKey string, options *value.Object, baseStyle string, styles []string, prevStyle string, twoDigitHours bool) duration.UnitOptions {
 	style, ok := getOption(cx, options, unit, styles...)
 	displayDefault := "always"
 	fractional := unit == "milliseconds" || unit == "microseconds" || unit == "nanoseconds"
@@ -131,7 +131,7 @@ func getDurationUnitOptions(cx *engine.ExecutionContext, unit, displayKey string
 
 // toDurationRecord implements ToDurationRecord, with the Temporal.Duration objects and the
 // strings of Temporal.
-func toDurationRecord(cx *engine.ExecutionContext, v storage.Value) duration.Duration {
+func toDurationRecord(cx *engine.ExecutionContext, v value.Value) duration.Duration {
 	if d, ok := builtin.TemporalDurationOf(v); ok {
 		return d.Fields()
 	}
@@ -153,7 +153,7 @@ func toDurationRecord(cx *engine.ExecutionContext, v storage.Value) duration.Dur
 	any := false
 	// The fields in the alphabetical order of their names.
 	for _, i := range []int{duration.Days, duration.Hours, duration.Microseconds, duration.Milliseconds, duration.Minutes, duration.Months, duration.Nanoseconds, duration.Seconds, duration.Weeks, duration.Years} {
-		x := cx.Get(o, storage.NamedKey(cx.Intern(wtf8.String(duration.Units[i]))))
+		x := cx.Get(o, value.NamedKey(cx.Intern(wtf8.String(duration.Units[i]))))
 		if x.IsUndefined() {
 			continue
 		}
@@ -175,18 +175,18 @@ func toDurationRecord(cx *engine.ExecutionContext, v storage.Value) duration.Dur
 }
 
 // newDurationFormat implements the Intl.DurationFormat constructor.
-func newDurationFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newDurationFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.DurationFormat requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlDurationFormatPrototype)
-	return storage.ObjectValue(cx.NewIntlObject(proto, createDurationFormat(cx, arg(args, 0), arg(args, 1))))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlDurationFormatPrototype)
+	return value.ObjectValue(cx.NewIntlObject(proto, createDurationFormat(cx, arg(args, 0), arg(args, 1))))
 }
 
 // thisDurationFormat implements RequireInternalSlot for an Intl.DurationFormat.
-func thisDurationFormat(cx *engine.ExecutionContext, this storage.Value, name string) *durationFormatData {
-	df, ok := storage.IntlData(this).(*durationFormatData)
+func thisDurationFormat(cx *engine.ExecutionContext, this value.Value, name string) *durationFormatData {
+	df, ok := value.IntlData(this).(*durationFormatData)
 	if !ok {
 		cx.ThrowTypeError("Intl.DurationFormat.prototype." + name + " called on an object that is not an Intl.DurationFormat")
 	}
@@ -210,17 +210,17 @@ var (
 )
 
 // initDurationFormat defines Intl.DurationFormat.
-func initDurationFormat(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "DurationFormat", 0, storage.IntrinsicIntlDurationFormatPrototype, nativeNewDurationFormat)
+func initDurationFormat(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "DurationFormat", 0, value.IntrinsicIntlDurationFormatPrototype, nativeNewDurationFormat)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeDurationFormatResolvedOptions)
 	method(cx, proto, "format", 1, nativeDurationFormatFormat)
 	method(cx, proto, "formatToParts", 1, nativeDurationFormatFormatToParts)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.DurationFormat"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DurationFormat"), value.FlagConfigurable)
 }
 
-func durationFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	df := thisDurationFormat(cx, this, "resolvedOptions")
 	o := &df.opts
 	var kvBuf [6 + 4*len(duration.Units)]string
@@ -234,17 +234,17 @@ func durationFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Val
 	}
 	out := resolvedOptions(cx, kv...)
 	if o.FractionalDigits >= 0 {
-		cx.CreateDataPropertyOrThrow(out.Object(), storage.NamedKey(cx.Intern("fractionalDigits")), storage.Number(float64(o.FractionalDigits)))
+		cx.CreateDataPropertyOrThrow(out.Object(), value.NamedKey(cx.Intern("fractionalDigits")), value.Number(float64(o.FractionalDigits)))
 	}
 	return out
 }
 
-func durationFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	df := thisDurationFormat(cx, this, "format")
 	return cx.NewString(wtf8.String(df.format(toDurationRecord(cx, arg(args, 0)))))
 }
 
-func durationFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	df := thisDurationFormat(cx, this, "formatToParts")
 	d := toDurationRecord(cx, arg(args, 0))
 	parts := df.fmt.Format(&d)
@@ -254,7 +254,7 @@ func durationFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value
 }
 
 // durationToLocaleString implements Temporal.Duration.prototype.toLocaleString.
-func durationToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	d, ok := builtin.TemporalDurationOf(this)
 	if !ok {
 		cx.ThrowTypeError("Temporal.Duration.prototype.toLocaleString called on an object that is not a Temporal.Duration")

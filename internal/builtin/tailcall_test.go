@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 func TestTailArrayLikeNoLargeAllocation(t *testing.T) {
@@ -260,14 +260,14 @@ func TestTailCallFrameLifetime(t *testing.T) {
 			return Function.prototype.apply.call(123, null, []);
 		})
 	`)
-	res, err := cx.HostCall(fnVal, storage.Undefined, []storage.Value{cx.StringFromGo("ok")})
+	res, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("ok")})
 	if err != nil {
 		t.Fatalf("topTailNative(ok): %v", err)
 	}
 	if !res.IsNumber() || res.Number() != 9 {
 		t.Errorf("topTailNative(ok) = %v, want 9", res)
 	}
-	errVal, err := cx.HostCall(fnVal, storage.Undefined, []storage.Value{cx.StringFromGo("err")})
+	errVal, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("err")})
 	if err != nil {
 		t.Fatalf("topTailNative(err): %v", err)
 	}
@@ -278,7 +278,7 @@ func TestTailCallFrameLifetime(t *testing.T) {
 	if strings.Contains(string(stackVal.String()), "topTailNative") {
 		t.Errorf("topTailNative(err).stack contains topTailNative:\n%s", stackVal.String())
 	}
-	if _, err := cx.HostCall(fnVal, storage.Undefined, []storage.Value{cx.StringFromGo("throw")}); err == nil {
+	if _, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("throw")}); err == nil {
 		t.Errorf("topTailNative(throw) did not return an error")
 	}
 }
@@ -289,10 +289,10 @@ func TestCrossRealmTailCall(t *testing.T) {
 	cxB := cxA.CreateRealm(builtin.Install)
 	cxC := cxA.CreateRealm(builtin.Install)
 
-	if err := cxA.HostSet(storage.ObjectValue(cxA.Global()), cxA.StringFromGo("realmB"), storage.ObjectValue(cxB.Global())); err != nil {
+	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.StringFromGo("realmB"), value.ObjectValue(cxB.Global())); err != nil {
 		t.Fatalf("set realmB: %v", err)
 	}
-	if err := cxA.HostSet(storage.ObjectValue(cxA.Global()), cxA.StringFromGo("realmC"), storage.ObjectValue(cxC.Global())); err != nil {
+	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.StringFromGo("realmC"), value.ObjectValue(cxC.Global())); err != nil {
 		t.Fatalf("set realmC: %v", err)
 	}
 
@@ -439,7 +439,7 @@ func TestCrossRealmTailCall(t *testing.T) {
 			},
 		});
 	`)
-	res, err := cxA.HostCall(tailFromB, storage.Undefined, []storage.Value{proxyFromB})
+	res, err := cxA.HostCall(tailFromB, value.Undefined, []value.Value{proxyFromB})
 	if err != nil {
 		t.Fatalf("HostCall(tailFromB, proxy): %v", err)
 	}
@@ -449,7 +449,7 @@ func TestCrossRealmTailCall(t *testing.T) {
 	okVal := evalTestScript(t, cxA, "check_top_args.js", `
 		Object.getPrototypeOf(globalThis.topSeenArgs) === realmB.Array.prototype && (globalThis.topSeenArgs instanceof realmB.Array) && !(globalThis.topSeenArgs instanceof Array)
 	`)
-	if !okVal.IsBool() || !storage.ToBoolean(okVal) {
+	if !okVal.IsBool() || !value.ToBoolean(okVal) {
 		t.Errorf("top-level host tail call into Proxy created argArray in wrong realm")
 	}
 
@@ -458,7 +458,7 @@ func TestCrossRealmTailCall(t *testing.T) {
 		r.revoke();
 		r.proxy;
 	`)
-	_, err = cxA.HostCall(tailFromB, storage.Undefined, []storage.Value{revokedProxy})
+	_, err = cxA.HostCall(tailFromB, value.Undefined, []value.Value{revokedProxy})
 	if err == nil {
 		t.Errorf("HostCall(tailFromB, revokedProxy) did not return an error")
 	}

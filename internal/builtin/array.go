@@ -6,13 +6,13 @@ package builtin
 import (
 	"math"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -21,17 +21,17 @@ import (
 const maxArrayFromPresize = 1 << 16
 
 // bigKey returns the property key for an integer index, which may be beyond the array indices.
-func bigKey(cx *engine.ExecutionContext, i int64) storage.PropKey {
-	if i >= 0 && i <= storage.MaxArrayIndex {
-		return storage.IndexKey(uint32(i))
+func bigKey(cx *engine.ExecutionContext, i int64) value.PropKey {
+	if i >= 0 && i <= value.MaxArrayIndex {
+		return value.IndexKey(uint32(i))
 	}
-	return storage.NamedKey(cx.Intern(numconv.NumberToString(float64(i))))
+	return value.NamedKey(cx.Intern(numconv.NumberToString(float64(i))))
 }
 
 // getAt returns the property of o with the integer index i. A loop over consecutive indices
 // that calls it checks for an interruption regularly.
-func getAt(cx *engine.ExecutionContext, o *storage.Object, i int64) storage.Value {
-	if e, ok := storage.Element(o, i); ok {
+func getAt(cx *engine.ExecutionContext, o *value.Object, i int64) value.Value {
+	if e, ok := value.Element(o, i); ok {
 		cx.PollAt(i)
 		return e
 	}
@@ -41,8 +41,8 @@ func getAt(cx *engine.ExecutionContext, o *storage.Object, i int64) storage.Valu
 
 // hasAt reports whether o has a property with the integer index i. A loop over consecutive
 // indices that calls it checks for an interruption regularly.
-func hasAt(cx *engine.ExecutionContext, o *storage.Object, i int64) bool {
-	if _, ok := storage.Element(o, i); ok {
+func hasAt(cx *engine.ExecutionContext, o *value.Object, i int64) bool {
+	if _, ok := value.Element(o, i); ok {
 		cx.PollAt(i)
 		return true
 	}
@@ -52,20 +52,20 @@ func hasAt(cx *engine.ExecutionContext, o *storage.Object, i int64) bool {
 
 // getPresentAt returns the property of o with the integer index i and reports whether it exists.
 // A loop over consecutive indices that calls it checks for an interruption regularly.
-func getPresentAt(cx *engine.ExecutionContext, o *storage.Object, i int64) (storage.Value, bool) {
-	if e, ok := storage.Element(o, i); ok {
+func getPresentAt(cx *engine.ExecutionContext, o *value.Object, i int64) (value.Value, bool) {
+	if e, ok := value.Element(o, i); ok {
 		cx.PollAt(i)
 		return e, true
 	}
 	if !hasAt(cx, o, i) {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	return getAt(cx, o, i), true
 }
 
 // skipHoles returns an index from i toward end, which is excluded, such that o has no property from i
 // up to it, or end.
-func skipHoles(cx *engine.ExecutionContext, o *storage.Object, i, end int64, backward bool) int64 {
+func skipHoles(cx *engine.ExecutionContext, o *value.Object, i, end int64, backward bool) int64 {
 	if backward {
 		return cx.Quiet().SkipHolesBackward(o, i, end)
 	}
@@ -74,12 +74,12 @@ func skipHoles(cx *engine.ExecutionContext, o *storage.Object, i, end int64, bac
 
 // holeSteps returns a number of consecutive indices from i, moving by dir (1 or -1) and at most
 // count, at which neither o nor its prototypes have a property.
-func holeSteps(cx *engine.ExecutionContext, o *storage.Object, i, count, dir int64) int64 {
-	if _, ok := storage.Element(o, i); ok || i > storage.MaxArrayIndex {
+func holeSteps(cx *engine.ExecutionContext, o *value.Object, i, count, dir int64) int64 {
+	if _, ok := value.Element(o, i); ok || i > value.MaxArrayIndex {
 		return 0
 	}
 	if dir > 0 {
-		count = min(count, storage.MaxArrayIndex+1-i)
+		count = min(count, value.MaxArrayIndex+1-i)
 		return cx.Quiet().SkipHoles(o, i, i+count) - i
 	}
 	return i - cx.Quiet().SkipHolesBackward(o, i, i-count)
@@ -91,7 +91,7 @@ const minMoveRun = 256
 // moveSteps returns a number of steps, at most count, of a loop that moves the property at src to dst,
 // or deletes the property at dst when src has none, that change nothing. Both indices move by dir (1
 // or -1).
-func moveSteps(cx *engine.ExecutionContext, o *storage.Object, src, dst, count, dir int64) int64 {
+func moveSteps(cx *engine.ExecutionContext, o *value.Object, src, dst, count, dir int64) int64 {
 	// A long run of holes at one index can meet a property at the other, so each look ahead is
 	// limited in proportion to the steps found so far.
 	n := int64(0)
@@ -111,7 +111,7 @@ func moveSteps(cx *engine.ExecutionContext, o *storage.Object, src, dst, count, 
 
 // putAt sets the property of o with the integer index i to v. A loop over consecutive indices
 // that calls it checks for an interruption regularly.
-func putAt(cx *engine.ExecutionContext, o *storage.Object, i int64, v storage.Value) {
+func putAt(cx *engine.ExecutionContext, o *value.Object, i int64, v value.Value) {
 	if o.SetElement(i, v) {
 		cx.PollAt(i)
 		return
@@ -122,7 +122,7 @@ func putAt(cx *engine.ExecutionContext, o *storage.Object, i int64, v storage.Va
 
 // deleteAt deletes the property of o with the integer index i. A loop over consecutive indices
 // that calls it checks for an interruption regularly.
-func deleteAt(cx *engine.ExecutionContext, o *storage.Object, i int64) {
+func deleteAt(cx *engine.ExecutionContext, o *value.Object, i int64) {
 	cx.Poll()
 	k := bigKey(cx, i)
 	if !cx.DeleteProp(o, k) {
@@ -130,40 +130,40 @@ func deleteAt(cx *engine.ExecutionContext, o *storage.Object, i int64) {
 	}
 }
 
-func setLength(cx *engine.ExecutionContext, o *storage.Object, n int64) {
-	cx.Set(o, storage.NamedKey(cx.Key(storage.KeyLength)), storage.Number(float64(n)))
+func setLength(cx *engine.ExecutionContext, o *value.Object, n int64) {
+	cx.Set(o, value.NamedKey(cx.Key(value.KeyLength)), value.Number(float64(n)))
 }
 
 // arraySpeciesCreate implements ArraySpeciesCreate.
-func arraySpeciesCreate(cx *engine.ExecutionContext, orig *storage.Object, n int64) *storage.Object {
+func arraySpeciesCreate(cx *engine.ExecutionContext, orig *value.Object, n int64) *value.Object {
 	if a, ok := cx.Quiet().ArraySpeciesCreatePlain(orig, n); ok {
 		return a
 	}
-	if cx.IsArray(storage.ObjectValue(orig)) {
-		c := cx.GetV(storage.ObjectValue(orig), cx.Key(storage.KeyConstructor))
+	if cx.IsArray(value.ObjectValue(orig)) {
+		c := cx.GetV(value.ObjectValue(orig), cx.Key(value.KeyConstructor))
 		if c.IsObject() {
-			if c.IsCallable() && cx.IsConstructor(c.Object()) && cx.IsIntrinsicOfOtherRealm(c.Object(), storage.IntrinsicArray) {
-				c = storage.Undefined
-			} else if s := cx.GetV(c, cx.WellKnownSymbol(storage.SymbolSpecies)); s.IsNull() {
-				c = storage.Undefined
+			if c.IsCallable() && cx.IsConstructor(c.Object()) && cx.IsIntrinsicOfOtherRealm(c.Object(), value.IntrinsicArray) {
+				c = value.Undefined
+			} else if s := cx.GetV(c, cx.WellKnownSymbol(value.SymbolSpecies)); s.IsNull() {
+				c = value.Undefined
 			} else {
 				c = s
 			}
 		}
-		if !c.IsUndefined() && !(c.IsObject() && c.Object() == cx.Intrinsic(storage.IntrinsicArray)) {
+		if !c.IsUndefined() && !(c.IsObject() && c.Object() == cx.Intrinsic(value.IntrinsicArray)) {
 			if !c.IsCallable() || !cx.IsConstructor(c.Object()) {
 				cx.ThrowTypeError("object.constructor[Symbol.species] is not a constructor")
 			}
-			return cx.Construct(c.Object(), []storage.Value{storage.Number(float64(n))}, c.Object())
+			return cx.Construct(c.Object(), []value.Value{value.Number(float64(n))}, c.Object())
 		}
 	}
-	if n > storage.MaxArrayIndex+1 {
+	if n > value.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
-	return cx.ArrayCreate(uint32(n), cx.Intrinsic(storage.IntrinsicArrayPrototype))
+	return cx.ArrayCreate(uint32(n), cx.Intrinsic(value.IntrinsicArrayPrototype))
 }
 
-func callback(cx *engine.ExecutionContext, args []storage.Value, what string) *storage.Object {
+func callback(cx *engine.ExecutionContext, args []value.Value, what string) *value.Object {
 	f := arg(args, 0)
 	if !f.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(f) + " is not a function")
@@ -172,22 +172,22 @@ func callback(cx *engine.ExecutionContext, args []storage.Value, what string) *s
 }
 
 // joinArray implements Array.prototype.join for the first n elements of the object o.
-func joinArray(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String) storage.Value {
+func joinArray(cx *engine.ExecutionContext, o *value.Object, n int64, sep wtf8.String) value.Value {
 	if !cx.EnterJoin(o) {
 		return cx.NewString("")
 	}
 	defer cx.LeaveJoin()
 	switch v, res := cx.Quiet().JoinStrings(o, n, sep); res {
-	case storage.FastOverflow:
+	case value.FastOverflow:
 		cx.ThrowRangeError("invalid string length")
-	case storage.FastOK:
+	case value.FastOK:
 		return v
 	}
 	return joinElements(cx, o, n, sep, nil)
 }
 
 // tryWriteString writes ToString(v) to b, reporting false if it would exceed b.Limit.
-func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v storage.Value) bool {
+func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v value.Value) bool {
 	if v.IsString() {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
@@ -262,7 +262,7 @@ func (c *joinLenCounter) addRepeated(s wtf8.String, count int64) bool {
 // joinElements joins the strings of the first n elements of the object o that are neither
 // undefined nor null, with sep between elements. The string of an element e is ToString(e),
 // or ToString(Invoke(e, method)) when method is not nil.
-func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
+func joinElements(cx *engine.ExecutionContext, o *value.Object, n int64, sep wtf8.String, method *value.Object) value.Value {
 	overflow := joinSeparatorsOverflow(n, sep)
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var counter joinLenCounter
@@ -286,7 +286,7 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 // joinElements joins the first n elements, and returns the index after the last one it wrote
 // along with the updated overflow-check threshold. When overflow is true, elements are read and
 // counted in counter without writing to b, throwing RangeError when the length exceeds MaxStringLength.
-func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinLenCounter, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int, overflow bool) (int64, int) {
+func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinLenCounter, o *value.Object, i, end, n int64, sep wtf8.String, method *value.Object, checkOverflowAt int, overflow bool) (int64, int) {
 	lastPollBytes := b.Len()
 	for ; i < end; i++ {
 		if b.Len()-lastPollBytes >= poll.Interval {
@@ -302,7 +302,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinL
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		e, ok := storage.Element(o, i)
+		e, ok := value.Element(o, i)
 		if !ok {
 			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 				// The indices from i to j-1 read as undefined.
@@ -314,7 +314,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinL
 					writeSeparators(cx, b, sep, j-1-i)
 				}
 				i = j - 1
-				e = storage.Undefined
+				e = value.Undefined
 			} else {
 				e = getAt(cx, o, i)
 			}
@@ -362,18 +362,18 @@ func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, sep wt
 
 // flatCollector collects the flattened output elements of Array.prototype.flat and flatMap.
 // When a is nil, elements at array indices are appended to b and materialized into a on finish
-// or if the output length exceeds storage.MaxArrayIndex.
+// or if the output length exceeds value.MaxArrayIndex.
 type flatCollector struct {
-	a *storage.Object
-	b storage.ArrayBuilder
+	a *value.Object
+	b value.ArrayBuilder
 	n int64
 }
 
-func newFlatCollector(cx *engine.ExecutionContext, o *storage.Object, l int64) flatCollector {
+func newFlatCollector(cx *engine.ExecutionContext, o *value.Object, l int64) flatCollector {
 	if cx.Quiet().ArrayCtorPlain(o) {
 		// ArraySpeciesCreate(o, 0) produces a fresh ordinary Array unreachable from JavaScript
 		// until flat/flatMap returns.
-		room := max(min(l, int64(storage.ElementCount(storage.ObjectValue(o))), maxArrayFromPresize), 8)
+		room := max(min(l, int64(value.ElementCount(value.ObjectValue(o))), maxArrayFromPresize), 8)
 		return flatCollector{
 			b: cx.Quiet().NewArrayBuilder(int(room)),
 		}
@@ -383,8 +383,8 @@ func newFlatCollector(cx *engine.ExecutionContext, o *storage.Object, l int64) f
 	}
 }
 
-func (c *flatCollector) append(cx *engine.ExecutionContext, v storage.Value) {
-	if c.a == nil && c.n <= storage.MaxArrayIndex {
+func (c *flatCollector) append(cx *engine.ExecutionContext, v value.Value) {
+	if c.a == nil && c.n <= value.MaxArrayIndex {
 		if !c.b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
@@ -397,8 +397,8 @@ func (c *flatCollector) append(cx *engine.ExecutionContext, v storage.Value) {
 	c.n++
 }
 
-func (c *flatCollector) appendArray(src *storage.Object, l int64) bool {
-	if c.a != nil || l < 0 || l != int64(storage.ElementCount(storage.ObjectValue(src))) || c.n+l > storage.MaxArrayIndex+1 {
+func (c *flatCollector) appendArray(src *value.Object, l int64) bool {
+	if c.a != nil || l < 0 || l != int64(value.ElementCount(value.ObjectValue(src))) || c.n+l > value.MaxArrayIndex+1 {
 		return false
 	}
 	if !c.b.AppendElementsOf(src) {
@@ -408,18 +408,18 @@ func (c *flatCollector) appendArray(src *storage.Object, l int64) bool {
 	return true
 }
 
-func (c *flatCollector) result() storage.Value {
+func (c *flatCollector) result() value.Value {
 	if c.a == nil {
-		return storage.ObjectValue(c.b.Array(uint32(c.n)))
+		return value.ObjectValue(c.b.Array(uint32(c.n)))
 	}
-	return storage.ObjectValue(c.a)
+	return value.ObjectValue(c.a)
 }
 
 // flattenIntoArray implements FlattenIntoArray for the first l elements of src without a mapper function.
 // Nested arrays are kept on an explicit stack bounded by limits.MaxFlatDepth.
-func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storage.Object, l int64, depth float64) {
+func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *value.Object, l int64, depth float64) {
 	type level struct {
-		src   *storage.Object
+		src   *value.Object
 		i, l  int64
 		depth float64
 	}
@@ -443,7 +443,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 			continue
 		}
 		i := t.i
-		v, ok := storage.Element(t.src, i)
+		v, ok := value.Element(t.src, i)
 		if ok {
 			t.i = i + 1
 		} else {
@@ -537,27 +537,27 @@ var (
 )
 
 func initArray(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicArrayPrototype)
-	ctor := lazyConstructor(cx, "Array", 1, storage.IntrinsicArrayPrototype, nativeArrayConstructor)
-	cx.SetIntrinsic(storage.IntrinsicArray, ctor)
+	proto := cx.Intrinsic(value.IntrinsicArrayPrototype)
+	ctor := lazyConstructor(cx, "Array", 1, value.IntrinsicArrayPrototype, nativeArrayConstructor)
+	cx.SetIntrinsic(value.IntrinsicArray, ctor)
 	speciesGetter := cx.NewNative("get [Symbol.species]", 0, nativeReturnThis)
-	cx.SetIntrinsic(storage.IntrinsicArraySpeciesGetter, speciesGetter)
-	cx.DefineAccessor(ctor, cx.WellKnownSymbol(storage.SymbolSpecies), speciesGetter, nil, storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicArraySpeciesGetter, speciesGetter)
+	cx.DefineAccessor(ctor, cx.WellKnownSymbol(value.SymbolSpecies), speciesGetter, nil, value.FlagConfigurable)
 
 	method(cx, ctor, "isArray", 1, nativeArrayIsArray)
 	method(cx, ctor, "of", 0, nativeArrayOf)
 	method(cx, ctor, "from", 1, nativeArrayFrom)
 	method(cx, ctor, "fromAsync", 1, nativeArrayFromAsync)
 
-	cx.SetIntrinsic(storage.IntrinsicArrayPrototypePush, method(cx, proto, "push", 1, nativeArrayPush))
-	cx.SetIntrinsic(storage.IntrinsicArrayPrototypePop, method(cx, proto, "pop", 0, nativeArrayPop))
+	cx.SetIntrinsic(value.IntrinsicArrayPrototypePush, method(cx, proto, "push", 1, nativeArrayPush))
+	cx.SetIntrinsic(value.IntrinsicArrayPrototypePop, method(cx, proto, "pop", 0, nativeArrayPop))
 	method(cx, proto, "shift", 0, nativeArrayShift)
 	method(cx, proto, "unshift", 1, nativeArrayUnshift)
 	method(cx, proto, "slice", 2, nativeArraySlice)
 	method(cx, proto, "splice", 2, nativeArraySplice)
 	method(cx, proto, "concat", 1, nativeArrayConcat)
 	method(cx, proto, "join", 1, nativeArrayJoin)
-	cx.SetIntrinsic(storage.IntrinsicArrayPrototypeToString, method(cx, proto, "toString", 0, nativeArrayToString))
+	cx.SetIntrinsic(value.IntrinsicArrayPrototypeToString, method(cx, proto, "toString", 0, nativeArrayToString))
 	method(cx, proto, "reverse", 0, nativeArrayReverse)
 
 	method(cx, proto, "indexOf", 1, nativeArrayIndexOf)
@@ -585,15 +585,15 @@ func initArray(cx *engine.ExecutionContext) {
 
 	method(cx, proto, "keys", 0, nativeArrayKeys)
 	method(cx, proto, "entries", 0, nativeArrayEntries)
-	cx.SetIntrinsic(storage.IntrinsicArrayPrototypeValues, method(cx, proto, "values", 0, nativeArrayValues))
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolIterator), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)), storage.FlagsHidden)
+	cx.SetIntrinsic(value.IntrinsicArrayPrototypeValues, method(cx, proto, "values", 0, nativeArrayValues))
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(cx.Intrinsic(value.IntrinsicArrayPrototypeValues)), value.FlagsHidden)
 	initArrayAdditions(cx, proto)
 }
 
-func arrayConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	proto := cx.Intrinsic(storage.IntrinsicArrayPrototype)
-	if nt := cx.GetNewTarget(); nt != nil && nt != cx.Intrinsic(storage.IntrinsicArray) {
-		proto = cx.GetPrototypeFromConstructor(nt, storage.IntrinsicArrayPrototype)
+func arrayConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	proto := cx.Intrinsic(value.IntrinsicArrayPrototype)
+	if nt := cx.GetNewTarget(); nt != nil && nt != cx.Intrinsic(value.IntrinsicArray) {
+		proto = cx.GetPrototypeFromConstructor(nt, value.IntrinsicArrayPrototype)
 	}
 	if len(args) == 1 {
 		if n := args[0]; n.IsNumber() {
@@ -601,66 +601,66 @@ func arrayConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 			if float64(u) != n.Number() {
 				cx.ThrowRangeError("invalid array length")
 			}
-			return storage.ObjectValue(cx.ArrayCreate(u, proto))
+			return value.ObjectValue(cx.ArrayCreate(u, proto))
 		}
 	}
-	var a *storage.Object
+	var a *value.Object
 	if len(args) == 0 {
 		a = cx.NewEmptyArrayWithRoom(4)
 	} else {
 		a = cx.Quiet().NewArrayCopy(args)
 	}
-	if proto != cx.Intrinsic(storage.IntrinsicArrayPrototype) {
+	if proto != cx.Intrinsic(value.IntrinsicArrayPrototype) {
 		cx.SetPrototypeOf(a, proto)
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func arrayIsArray(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(cx.IsArray(arg(args, 0)))
+func arrayIsArray(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(cx.IsArray(arg(args, 0)))
 }
 
-func arrayOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	if this.IsCallable() && cx.IsConstructor(this.Object()) && this.Object() != cx.Intrinsic(storage.IntrinsicArray) {
-		a := cx.Construct(this.Object(), []storage.Value{storage.Number(float64(len(args)))}, this.Object())
+func arrayOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	if this.IsCallable() && cx.IsConstructor(this.Object()) && this.Object() != cx.Intrinsic(value.IntrinsicArray) {
+		a := cx.Construct(this.Object(), []value.Value{value.Number(float64(len(args)))}, this.Object())
 		for i, v := range args {
 			cx.PollAt(int64(i))
-			cx.CreateDataPropertyOrThrow(a, storage.IndexKey(uint32(i)), v)
+			cx.CreateDataPropertyOrThrow(a, value.IndexKey(uint32(i)), v)
 		}
 		setLength(cx, a, int64(len(args)))
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
-	return storage.ObjectValue(cx.Quiet().NewArrayCopy(args))
+	return value.ObjectValue(cx.Quiet().NewArrayCopy(args))
 }
 
-func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	items, mapFn, thisArg := arg(args, 0), arg(args, 1), arg(args, 2)
 	if !mapFn.IsUndefined() && !mapFn.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(mapFn) + " is not a function")
 	}
-	custom := this.IsCallable() && cx.IsConstructor(this.Object()) && this.Object() != cx.Intrinsic(storage.IntrinsicArray)
-	mapped := func(v storage.Value, i int64) storage.Value {
+	custom := this.IsCallable() && cx.IsConstructor(this.Object()) && this.Object() != cx.Intrinsic(value.IntrinsicArray)
+	mapped := func(v value.Value, i int64) value.Value {
 		if mapFn.IsUndefined() {
 			return v
 		}
-		return cx.Call(mapFn.Object(), thisArg, v, storage.Number(float64(i)))
+		return cx.Call(mapFn.Object(), thisArg, v, value.Number(float64(i)))
 	}
-	if m := cx.GetMethod(items, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
-		if !custom && mapFn.IsUndefined() && m == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && items.IsObject() {
+	if m := cx.GetMethod(items, cx.WellKnownSymbol(value.SymbolIterator)); m != nil {
+		if !custom && mapFn.IsUndefined() && m == cx.Intrinsic(value.IntrinsicArrayPrototypeValues) && items.IsObject() {
 			if a, ok := cx.Quiet().CopyArrayFromPlain(items.Object()); ok {
-				return storage.ObjectValue(a)
+				return value.ObjectValue(a)
 			}
 		}
 		// A new array is out of reach of JavaScript until it is returned, so its
 		// elements are collected first while they fit in one.
-		var a *storage.Object
+		var a *value.Object
 		var size int
 		if custom {
 			a = cx.Construct(this.Object(), nil, this.Object())
 		} else {
 			// The size of the source is only a guess of how many values the iterator gives,
 			// which a replaced iterator may not give at all.
-			size = storage.ElementCount(items)
+			size = value.ElementCount(items)
 			if items.IsString() {
 				size = items.StringLength()
 			}
@@ -668,9 +668,9 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		}
 		b := cx.Quiet().NewArrayBuilder(size)
 		var i int64
-		cx.IterateFromMethod(items, m, func(v storage.Value) bool {
+		cx.IterateFromMethod(items, m, func(v value.Value) bool {
 			v = mapped(v, i)
-			if a == nil && i <= storage.MaxArrayIndex {
+			if a == nil && i <= value.MaxArrayIndex {
 				if !b.Append(v) {
 					cx.ThrowRangeError("invalid array length")
 				}
@@ -684,24 +684,24 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			return true
 		})
 		if a == nil {
-			return storage.ObjectValue(b.Array(uint32(i)))
+			return value.ObjectValue(b.Array(uint32(i)))
 		}
 		setLength(cx, a, i)
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	src := cx.ToObject(items)
 	n := cx.LengthOfArrayLike(src)
 	if !custom {
-		if n > storage.MaxArrayIndex+1 {
+		if n > value.MaxArrayIndex+1 {
 			cx.ThrowRangeError("invalid array length")
 		}
-		if n <= storage.MaxInlineObjectValues {
-			var small [storage.MaxInlineObjectValues]storage.Value
+		if n <= value.MaxInlineObjectValues {
+			var small [value.MaxInlineObjectValues]value.Value
 			vals := small[:0]
 			for i := range n {
 				vals = append(vals, mapped(getAt(cx, src, i), i))
 			}
-			return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+			return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 		}
 		b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 		for i := range n {
@@ -709,20 +709,20 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 				cx.ThrowRangeError("invalid array length")
 			}
 		}
-		return storage.ObjectValue(b.Array(uint32(n)))
+		return value.ObjectValue(b.Array(uint32(n)))
 	}
-	a := cx.Construct(this.Object(), []storage.Value{storage.Number(float64(n))}, this.Object())
+	a := cx.Construct(this.Object(), []value.Value{value.Number(float64(n))}, this.Object())
 	for i := range n {
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), mapped(getAt(cx, src, i), i))
 	}
 	setLength(cx, a, n)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func arrayPush(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayPush(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	if n, ok := engine.PushElements(cx.Quiet(), o, args); ok {
-		return storage.Number(float64(n))
+		return value.Number(float64(n))
 	}
 	n := cx.LengthOfArrayLike(o)
 	if n+int64(len(args)) > numconv.MaxSafeInteger {
@@ -737,10 +737,10 @@ func arrayPush(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		n++
 	}
 	setLength(cx, o, n)
-	return storage.Number(float64(n))
+	return value.Number(float64(n))
 }
 
-func arrayPop(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayPop(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	if v, ok := o.RemoveLastElement(); ok {
 		return v
@@ -748,7 +748,7 @@ func arrayPop(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	n := cx.LengthOfArrayLike(o)
 	if n == 0 {
 		setLength(cx, o, 0)
-		return storage.Undefined
+		return value.Undefined
 	}
 	v := getAt(cx, o, n-1)
 	deleteAt(cx, o, n-1)
@@ -756,7 +756,7 @@ func arrayPop(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	return v
 }
 
-func arrayShift(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayShift(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	if v, ok := o.RemoveFirstElement(); ok {
 		return v
@@ -767,7 +767,7 @@ func arrayShift(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	n := cx.LengthOfArrayLike(o)
 	if n == 0 {
 		setLength(cx, o, 0)
-		return storage.Undefined
+		return value.Undefined
 	}
 	first := getAt(cx, o, 0)
 	for i := int64(1); i < n; i++ {
@@ -783,11 +783,11 @@ func arrayShift(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	return first
 }
 
-func arrayUnshift(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayUnshift(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	k := int64(len(args))
 	if n, ok := cx.Quiet().PrependElements(o, args); ok {
-		return storage.Number(float64(n))
+		return value.Number(float64(n))
 	}
 	n := cx.LengthOfArrayLike(o)
 	if k > 0 {
@@ -807,10 +807,10 @@ func arrayUnshift(cx *engine.ExecutionContext, this storage.Value, args []storag
 		}
 	}
 	setLength(cx, o, n+k)
-	return storage.Number(float64(n + k))
+	return value.Number(float64(n + k))
 }
 
-func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	start := relIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
@@ -819,17 +819,17 @@ func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.
 		end = relIndex(cx.ToIntegerOrInfinity(e), n)
 	}
 	if a, ok := cx.Quiet().CopyElementRange(o, start, end); ok {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	count := max(end-start, 0)
-	if cx.Quiet().ArraySpeciesPlain(o) && count <= storage.MaxArrayIndex+1 {
+	if cx.Quiet().ArraySpeciesPlain(o) && count <= value.MaxArrayIndex+1 {
 		if count == 0 {
-			return storage.ObjectValue(cx.NewArray(nil))
+			return value.ObjectValue(cx.NewArray(nil))
 		}
-		var a *storage.Object
+		var a *value.Object
 		var i int64
-		if count <= storage.MaxInlineObjectValues {
-			var small [storage.MaxInlineObjectValues]storage.Value
+		if count <= value.MaxInlineObjectValues {
+			var small [value.MaxInlineObjectValues]value.Value
 			vals := small[:0]
 			for i = start; i < end; i++ {
 				v, present := getPresentAt(cx, o, i)
@@ -851,12 +851,12 @@ func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.
 				}
 			}
 			if i == end {
-				return storage.ObjectValue(b.Array(uint32(count)))
+				return value.ObjectValue(b.Array(uint32(count)))
 			}
 			a = b.ArrayWithRoom(uint32(count))
 		}
 		if i == end {
-			return storage.ObjectValue(a)
+			return value.ObjectValue(a)
 		}
 		for i++; i < end; i++ {
 			if i = cx.Quiet().SkipHoles(o, i, end); i == end {
@@ -866,7 +866,7 @@ func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.
 				cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), v)
 			}
 		}
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	a := arraySpeciesCreate(cx, o, count)
 	for i := start; i < end; i++ {
@@ -878,14 +878,14 @@ func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.
 		}
 	}
 	setLength(cx, a, count)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arraySplice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	start := relIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
-	var items []storage.Value
+	var items []value.Value
 	del := int64(0)
 	switch {
 	case len(args) == 1:
@@ -899,7 +899,7 @@ func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage
 		cx.ThrowTypeError("splicing elements past the maximum length")
 	}
 	if removed, ok := cx.Quiet().SpliceElements(o, n, start, del, items); ok {
-		return storage.ObjectValue(removed)
+		return value.ObjectValue(removed)
 	}
 	a := arraySpeciesCreate(cx, o, del)
 	for i := int64(0); i < del; i++ {
@@ -938,23 +938,23 @@ func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage
 		putAt(cx, o, start+int64(i), v)
 	}
 	setLength(cx, o, n-del+k)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func arrayConcat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	a := arraySpeciesCreate(cx, o, 0)
 	n := int64(0)
 	for k := -1; k < len(args); k++ {
 		cx.PollStep()
-		item := storage.ObjectValue(o)
+		item := value.ObjectValue(o)
 		if k >= 0 {
 			item = args[k]
 		}
 		spreadable := false
 		if item.IsObject() {
-			if s := cx.GetV(item, cx.WellKnownSymbol(storage.SymbolIsConcatSpreadable)); !s.IsUndefined() {
-				spreadable = storage.ToBoolean(s)
+			if s := cx.GetV(item, cx.WellKnownSymbol(value.SymbolIsConcatSpreadable)); !s.IsUndefined() {
+				spreadable = value.ToBoolean(s)
 			} else {
 				spreadable = cx.IsArray(item)
 			}
@@ -963,7 +963,7 @@ func arrayConcat(cx *engine.ExecutionContext, this storage.Value, args []storage
 			if n >= numconv.MaxSafeInteger {
 				cx.ThrowTypeError("array too long")
 			}
-			if n <= storage.MaxArrayIndex && cx.Quiet().AppendElementAt(a, n, item) {
+			if n <= value.MaxArrayIndex && cx.Quiet().AppendElementAt(a, n, item) {
 				n++
 				continue
 			}
@@ -992,10 +992,10 @@ func arrayConcat(cx *engine.ExecutionContext, this storage.Value, args []storage
 		n += l
 	}
 	setLength(cx, a, n)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func arrayJoin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	sep := wtf8.String(",")
@@ -1005,19 +1005,19 @@ func arrayJoin(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	return joinArray(cx, o, n, sep)
 }
 
-func arrayToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
-	if j := cx.GetV(storage.ObjectValue(o), cx.Intern("join")); j.IsCallable() {
-		return cx.Call(j.Object(), storage.ObjectValue(o))
+	if j := cx.GetV(value.ObjectValue(o), cx.Intern("join")); j.IsCallable() {
+		return cx.Call(j.Object(), value.ObjectValue(o))
 	}
 	return objectToString(cx, o)
 }
 
-func arrayReverse(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayReverse(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	if cx.Quiet().ReverseElements(o) {
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	for lo, hi := int64(0), n-1; lo < hi; lo, hi = lo+1, hi-1 {
 		lv, lok := getPresentAt(cx, o, lo)
@@ -1053,7 +1053,7 @@ func arrayReverse(cx *engine.ExecutionContext, this storage.Value, args []storag
 			lo, hi = lo+skipped, hi-skipped
 		}
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
 var (
@@ -1078,19 +1078,19 @@ var (
 //
 //go:noinline
 func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o := cx.ToObject(this)
 		n := cx.LengthOfArrayLike(o)
 		target := arg(args, 0)
-		eq := storage.IsStrictlyEqual
+		eq := value.IsStrictlyEqual
 		if same {
-			eq = storage.SameValueZero
+			eq = value.SameValueZero
 		}
 		if n == 0 {
 			if same {
-				return storage.False
+				return value.False
 			}
-			return storage.Number(-1)
+			return value.Number(-1)
 		}
 		if fromEnd {
 			from := n - 1
@@ -1105,15 +1105,15 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 			for i := from; i >= 0; i-- {
 				f, next := cx.Quiet().SearchElements(o, i, -1, target, false)
 				if f >= 0 {
-					return storage.Number(float64(f))
+					return value.Number(float64(f))
 				}
 				if i = next; i < 0 {
 					break
 				}
 				cx.PollAt(i)
-				if e, ok := storage.Element(o, i); ok {
+				if e, ok := value.Element(o, i); ok {
 					if eq(e, target) {
-						return storage.Number(float64(i))
+						return value.Number(float64(i))
 					}
 					continue
 				}
@@ -1121,31 +1121,31 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					break
 				}
 				if hasAt(cx, o, i) && eq(getAt(cx, o, i), target) {
-					return storage.Number(float64(i))
+					return value.Number(float64(i))
 				}
 			}
-			return storage.Number(-1)
+			return value.Number(-1)
 		}
 		from := relIndex(cx.ToIntegerOrInfinity(arg(args, 1)), n)
 		for i := from; i < n; i++ {
 			f, next := cx.Quiet().SearchElements(o, i, n, target, same)
 			if f >= 0 {
 				if same {
-					return storage.True
+					return value.True
 				}
-				return storage.Number(float64(f))
+				return value.Number(float64(f))
 			}
 			if i = next; i == n {
 				break
 			}
 			cx.PollAt(i)
 			if same {
-				e, ok := storage.Element(o, i)
+				e, ok := value.Element(o, i)
 				if !ok {
 					if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 						// The indices from i to j-1 read as undefined.
 						if target.IsUndefined() {
-							return storage.True
+							return value.True
 						}
 						i = j - 1
 						continue
@@ -1153,13 +1153,13 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					e = getAt(cx, o, i)
 				}
 				if eq(e, target) {
-					return storage.True
+					return value.True
 				}
 				continue
 			}
-			if e, ok := storage.Element(o, i); ok {
+			if e, ok := value.Element(o, i); ok {
 				if eq(e, target) {
-					return storage.Number(float64(i))
+					return value.Number(float64(i))
 				}
 				continue
 			}
@@ -1167,41 +1167,41 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 				break
 			}
 			if hasAt(cx, o, i) && eq(getAt(cx, o, i), target) {
-				return storage.Number(float64(i))
+				return value.Number(float64(i))
 			}
 		}
 		if same {
-			return storage.False
+			return value.False
 		}
-		return storage.Number(-1)
+		return value.Number(-1)
 	}
 }
 
-func arrayForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayForEach(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "forEach", true)
 	for {
 		if _, _, ok := l.next(); !ok {
-			return storage.Undefined
+			return value.Undefined
 		}
 	}
 }
 
-func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayMap(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "map", true)
-	var a *storage.Object
+	var a *value.Object
 	if cx.Quiet().ArrayCtorPlain(l.o) {
 		// ArraySpeciesCreate(l.o, l.n) makes an ordinary Array of the length l.n, which JavaScript
 		// cannot reach until map returns, so its elements are collected first while they have no
-		// hole. l.n <= storage.MaxArrayIndex+1 because l.o is an Array.
-		var r storage.Value
+		// hole. l.n <= value.MaxArrayIndex+1 because l.o is an Array.
+		var r value.Value
 		var hole bool
-		if l.n <= storage.MaxInlineObjectValues {
-			var small [storage.MaxInlineObjectValues]storage.Value
-			var vals []storage.Value
+		if l.n <= value.MaxInlineObjectValues {
+			var small [value.MaxInlineObjectValues]value.Value
+			var vals []value.Value
 			vals, r, hole = mapUntilHole(&l, small[:0])
 			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(l.n))
 		} else {
-			b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o))))))
+			b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(value.ElementCount(value.ObjectValue(l.o))))))
 			r, hole = mapUntilHoleInto(&l, &b)
 			if hole {
 				// The elements after a hole are stored one by one, into the room of b.
@@ -1211,7 +1211,7 @@ func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 			}
 		}
 		if !hole {
-			return storage.ObjectValue(a)
+			return value.ObjectValue(a)
 		}
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, l.i), r)
 	} else {
@@ -1220,7 +1220,7 @@ func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	for {
 		_, r, ok := l.next()
 		if !ok {
-			return storage.ObjectValue(a)
+			return value.ObjectValue(a)
 		}
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, l.i), r)
 	}
@@ -1229,11 +1229,11 @@ func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 // mapUntilHole appends to vals the results of the callback of l for the elements of l.o from the
 // start up to the first hole, and returns them. When there is a hole, it also returns the result for
 // the element after it and reports true.
-func mapUntilHole(l *eachLoop, vals []storage.Value) ([]storage.Value, storage.Value, bool) {
+func mapUntilHole(l *eachLoop, vals []value.Value) ([]value.Value, value.Value, bool) {
 	for {
 		_, r, ok := l.next()
 		if !ok {
-			return vals, storage.Value{}, false
+			return vals, value.Value{}, false
 		}
 		if l.i != int64(len(vals)) {
 			return vals, r, true
@@ -1243,11 +1243,11 @@ func mapUntilHole(l *eachLoop, vals []storage.Value) ([]storage.Value, storage.V
 }
 
 // mapUntilHoleInto is mapUntilHole that appends the results to b.
-func mapUntilHoleInto(l *eachLoop, b *storage.ArrayBuilder) (storage.Value, bool) {
+func mapUntilHoleInto(l *eachLoop, b *value.ArrayBuilder) (value.Value, bool) {
 	for i := int64(0); ; i++ {
 		_, r, ok := l.next()
 		if !ok {
-			return storage.Value{}, false
+			return value.Value{}, false
 		}
 		if l.i != i {
 			return r, true
@@ -1258,32 +1258,32 @@ func mapUntilHoleInto(l *eachLoop, b *storage.ArrayBuilder) (storage.Value, bool
 	}
 }
 
-func arrayFilter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFilter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "filter", true)
 	if cx.Quiet().ArrayCtorPlain(l.o) {
 		// ArraySpeciesCreate(l.o, 0) produces a fresh ordinary Array unreachable from JavaScript
-		// until filter returns, and l.n <= storage.MaxArrayIndex+1 because l.o is an Array.
-		if l.n <= storage.MaxInlineObjectValues {
-			var small [storage.MaxInlineObjectValues]storage.Value
+		// until filter returns, and l.n <= value.MaxArrayIndex+1 because l.o is an Array.
+		if l.n <= value.MaxInlineObjectValues {
+			var small [value.MaxInlineObjectValues]value.Value
 			vals := small[:0]
 			for {
 				v, r, ok := l.next()
 				if !ok {
-					return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(len(vals))))
+					return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(len(vals))))
 				}
-				if storage.ToBoolean(r) {
+				if value.ToBoolean(r) {
 					vals = append(vals, v)
 				}
 			}
 		}
-		b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o))))))
+		b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(value.ElementCount(value.ObjectValue(l.o))))))
 		var count uint32
 		for {
 			v, r, ok := l.next()
 			if !ok {
-				return storage.ObjectValue(b.Array(count))
+				return value.ObjectValue(b.Array(count))
 			}
-			if storage.ToBoolean(r) {
+			if value.ToBoolean(r) {
 				if !b.Append(v) {
 					cx.ThrowRangeError("invalid array length")
 				}
@@ -1296,63 +1296,63 @@ func arrayFilter(cx *engine.ExecutionContext, this storage.Value, args []storage
 	for {
 		v, r, ok := l.next()
 		if !ok {
-			return storage.ObjectValue(a)
+			return value.ObjectValue(a)
 		}
-		if storage.ToBoolean(r) {
+		if value.ToBoolean(r) {
 			cx.CreateDataPropertyOrThrow(a, bigKey(cx, j), v)
 			j++
 		}
 	}
 }
 
-func arraySome(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arraySome(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "some", true)
 	for {
 		_, r, ok := l.next()
 		if !ok {
-			return storage.False
+			return value.False
 		}
-		if storage.ToBoolean(r) {
-			return storage.True
+		if value.ToBoolean(r) {
+			return value.True
 		}
 	}
 }
 
-func arrayEvery(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayEvery(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "every", true)
 	for {
 		_, r, ok := l.next()
 		if !ok {
-			return storage.True
+			return value.True
 		}
-		if !storage.ToBoolean(r) {
-			return storage.False
+		if !value.ToBoolean(r) {
+			return value.False
 		}
 	}
 }
 
-func arrayFind(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFind(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "find", false)
 	for {
 		v, r, ok := l.next()
 		if !ok {
-			return storage.Undefined
+			return value.Undefined
 		}
-		if storage.ToBoolean(r) {
+		if value.ToBoolean(r) {
 			return v
 		}
 	}
 }
 
-func arrayFindIndex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFindIndex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	l := newEachLoop(cx, this, args, "findIndex", false)
 	for {
 		_, r, ok := l.next()
 		if !ok {
-			return storage.Number(-1)
+			return value.Number(-1)
 		}
-		if storage.ToBoolean(r) {
-			return storage.Number(float64(l.i))
+		if value.ToBoolean(r) {
+			return value.Number(float64(l.i))
 		}
 	}
 }
@@ -1367,23 +1367,23 @@ var (
 //
 //go:noinline
 func arrayFindLastNative(name string, index bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o := cx.ToObject(this)
 		n := cx.LengthOfArrayLike(o)
 		cb := callback(cx, args, name)
 		for i := n - 1; i >= 0; i-- {
 			v := getAt(cx, o, i)
-			if storage.ToBoolean(cx.Call(cb, arg(args, 1), v, storage.Number(float64(i)), storage.ObjectValue(o))) {
+			if value.ToBoolean(cx.Call(cb, arg(args, 1), v, value.Number(float64(i)), value.ObjectValue(o))) {
 				if index {
-					return storage.Number(float64(i))
+					return value.Number(float64(i))
 				}
 				return v
 			}
 		}
 		if index {
-			return storage.Number(-1)
+			return value.Number(-1)
 		}
-		return storage.Undefined
+		return value.Undefined
 	}
 }
 
@@ -1397,7 +1397,7 @@ var (
 //
 //go:noinline
 func arrayReduceNative(name string, right bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o := cx.ToObject(this)
 		n := cx.LengthOfArrayLike(o)
 		cb := callback(cx, args, name)
@@ -1405,13 +1405,13 @@ func arrayReduceNative(name string, right bool) engine.NativeFunc {
 		if right {
 			i, end, d = n-1, -1, -1
 		}
-		var acc storage.Value
+		var acc value.Value
 		if len(args) >= 2 {
 			acc = args[1]
 		} else {
 			found := false
 			for ; i != end; i += d {
-				v, ok := storage.Element(o, i)
+				v, ok := value.Element(o, i)
 				if ok {
 					cx.PollAt(i)
 				} else {
@@ -1433,7 +1433,7 @@ func arrayReduceNative(name string, right bool) engine.NativeFunc {
 			}
 		}
 		for ; i != end; i += d {
-			v, ok := storage.Element(o, i)
+			v, ok := value.Element(o, i)
 			if ok {
 				cx.PollAt(i)
 			} else {
@@ -1445,13 +1445,13 @@ func arrayReduceNative(name string, right bool) engine.NativeFunc {
 				}
 				v = getAt(cx, o, i)
 			}
-			acc = cx.Call(cb, storage.Undefined, acc, v, storage.Number(float64(i)), storage.ObjectValue(o))
+			acc = cx.Call(cb, value.Undefined, acc, v, value.Number(float64(i)), value.ObjectValue(o))
 		}
 		return acc
 	}
 }
 
-func arrayFill(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFill(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	start := relIndex(cx.ToIntegerOrInfinity(arg(args, 1)), n)
@@ -1464,15 +1464,15 @@ func arrayFill(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		cx.ThrowRangeError("invalid array length")
 	}
 	if filled {
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	for i := start; i < end; i++ {
 		putAt(cx, o, i, arg(args, 0))
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func arrayAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
@@ -1480,19 +1480,19 @@ func arrayAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 		i += float64(n)
 	}
 	if i < 0 || i >= float64(n) {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return getAt(cx, o, int64(i))
 }
 
-func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cmp := arg(args, 0)
 	if !cmp.IsUndefined() && !cmp.IsCallable() {
 		cx.ThrowTypeError("the comparison function must be either a function or undefined")
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o))), storage.MaxValueSliceLen()))
+	capHint := int(min(n, int64(value.ElementCount(value.ObjectValue(o))), value.MaxValueSliceLen()))
 	vals := cx.TakeValueScratch(capHint)
 	defer func() { cx.PutValueScratch(vals) }()
 	var undefs int64
@@ -1515,7 +1515,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	} else {
 		engine.Clear(cx, elems)
 		for i := int64(0); i < n; i++ {
-			v, ok := storage.Element(o, i)
+			v, ok := value.Element(o, i)
 			if ok {
 				cx.PollAt(i)
 			} else {
@@ -1531,14 +1531,14 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 				undefs++
 				continue
 			}
-			if vals, ok = storage.AppendValue(vals, v); !ok {
+			if vals, ok = value.AppendValue(vals, v); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 		}
 	}
 	sortValues(cx, vals, cmp)
 	if int64(len(vals))+undefs == n && cx.Quiet().SetDenseElements(o, vals, undefs) {
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	i := int64(0)
 	for _, v := range vals {
@@ -1546,7 +1546,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		i++
 	}
 	for ; undefs > 0; undefs-- {
-		putAt(cx, o, i, storage.Undefined)
+		putAt(cx, o, i, value.Undefined)
 		i++
 	}
 	for ; i < n; i++ {
@@ -1555,10 +1555,10 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		}
 		deleteAt(cx, o, i)
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func arrayFlat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFlat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	l := cx.LengthOfArrayLike(o)
 	depth := 1.0
@@ -1570,13 +1570,13 @@ func arrayFlat(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	return c.result()
 }
 
-func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayFlatMap(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	l := cx.LengthOfArrayLike(o)
 	cb := callback(cx, args, "flatMap")
 	c := newFlatCollector(cx, o, l)
 	for i := int64(0); i < l; i++ {
-		e, ok := storage.Element(o, i)
+		e, ok := value.Element(o, i)
 		if ok {
 			cx.PollAt(i)
 		} else {
@@ -1588,7 +1588,7 @@ func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storag
 			}
 			e = getAt(cx, o, i)
 		}
-		v := cx.Call(cb, arg(args, 1), e, storage.Number(float64(i)), storage.ObjectValue(o))
+		v := cx.Call(cb, arg(args, 1), e, value.Number(float64(i)), value.ObjectValue(o))
 		if cx.IsArray(v) {
 			vo := v.Object()
 			vl := cx.LengthOfArrayLike(vo)
@@ -1602,22 +1602,22 @@ func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return c.result()
 }
 
-func arrayKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateKeys))
+func arrayKeys(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateKeys))
 }
 
-func arrayEntries(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateEntries))
+func arrayEntries(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateEntries))
 }
 
-func arrayValues(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateValues))
+func arrayValues(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateValues))
 }
 
 // newArrayOfLength checks that n is a valid array length as ArrayCreate does, and returns the storage
 // for the elements of a new array of that length.
-func newArrayOfLength(cx *engine.ExecutionContext, n int64) []storage.Value {
-	if n > storage.MaxArrayIndex+1 {
+func newArrayOfLength(cx *engine.ExecutionContext, n int64) []value.Value {
+	if n > value.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
 	// The length is not trusted to allocate: the values are read one by one, which may throw.
@@ -1635,10 +1635,10 @@ var (
 
 // initArrayAdditions defines copyWithin, toLocaleString, the methods that change an array by copy,
 // and Symbol.unscopables on Array.prototype.
-func initArrayAdditions(cx *engine.ExecutionContext, proto *storage.Object) {
+func initArrayAdditions(cx *engine.ExecutionContext, proto *value.Object) {
 	method(cx, proto, "copyWithin", 2, nativeArrayCopyWithin)
 	toLocaleString := nativeArrayToLocaleString
-	if h := intlHooksOf(cx); h.ArrayToLocaleString != (storage.Native{}) {
+	if h := intlHooksOf(cx); h.ArrayToLocaleString != (value.Native{}) {
 		toLocaleString = h.ArrayToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
@@ -1652,12 +1652,12 @@ func initArrayAdditions(cx *engine.ExecutionContext, proto *storage.Object) {
 		"at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex",
 		"flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values",
 	} {
-		cx.Define(unscopables, cx.InternUnpolled(name), storage.True, storage.FlagsData)
+		cx.Define(unscopables, cx.InternUnpolled(name), value.True, value.FlagsData)
 	}
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolUnscopables), storage.ObjectValue(unscopables), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolUnscopables), value.ObjectValue(unscopables), value.FlagConfigurable)
 }
 
-func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayCopyWithin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	to := relIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
@@ -1668,10 +1668,10 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	count := min(end-from, n-to)
 	if count <= 0 {
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	if cx.Quiet().CopyElementsWithin(o, n, to, from, count) {
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	dir := int64(1)
 	if from < to && to < from+count {
@@ -1692,23 +1692,23 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []sto
 		from += dir
 		to += dir
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	if !cx.EnterLocaleJoin(o) {
 		return cx.NewString("")
 	}
 	defer cx.LeaveLocaleJoin()
-	return joinElements(cx, o, n, ",", cx.Key(storage.KeyToLocaleString))
+	return joinElements(cx, o, n, ",", cx.Key(value.KeyToLocaleString))
 }
 
-func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	if a, ok := cx.Quiet().CopyElementsReversed(o); ok {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	if vals, ok := o.ElementList(); ok {
 		if len(vals) >= poll.Interval {
@@ -1721,35 +1721,35 @@ func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []sto
 		return cx.NewArrayOf(vals)
 	}
 	n := cx.LengthOfArrayLike(o)
-	if n > storage.MaxArrayIndex+1 {
+	if n > value.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
-	if n <= storage.MaxInlineObjectValues {
-		var small [storage.MaxInlineObjectValues]storage.Value
+	if n <= value.MaxInlineObjectValues {
+		var small [value.MaxInlineObjectValues]value.Value
 		vals := small[:0]
 		for i := n - 1; i >= 0; i-- {
 			vals = append(vals, getAt(cx, o, i))
 		}
-		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 	for i := n - 1; i >= 0; i-- {
 		v := getAt(cx, o, i)
-		if n-1-i >= storage.MaxValueSliceLen() || !b.Append(v) {
+		if n-1-i >= value.MaxValueSliceLen() || !b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
-	return storage.ObjectValue(b.Array(uint32(n)))
+	return value.ObjectValue(b.Array(uint32(n)))
 }
 
-func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cmp := arg(args, 0)
 	if !cmp.IsUndefined() && !cmp.IsCallable() {
 		cx.ThrowTypeError("the comparison function must be either a function or undefined")
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	if capHint := storage.ElementCount(storage.ObjectValue(o)); capHint > 0 && int64(capHint) == n && n <= storage.MaxValueSliceLen() {
+	if capHint := value.ElementCount(value.ObjectValue(o)); capHint > 0 && int64(capHint) == n && n <= value.MaxValueSliceLen() {
 		elems := cx.TakeValueScratch(capHint)
 		if got, ok := cx.Quiet().CopyElementList(elems, o); ok && int64(len(got)) == n {
 			elems = got
@@ -1767,14 +1767,14 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 			}
 			sortValues(cx, elems[:w], cmp)
 			engine.Clear(cx, elems[w:])
-			return storage.ObjectValue(cx.Quiet().NewArrayCopy(elems))
+			return value.ObjectValue(cx.Quiet().NewArrayCopy(elems))
 		} else {
 			cx.PutValueScratch(got)
 		}
 	}
 	vals := newArrayOfLength(cx, n)
 	for i := int64(0); i < n; {
-		v, ok := storage.Element(o, i)
+		v, ok := value.Element(o, i)
 		if !ok {
 			if next := cx.Quiet().SkipHoles(o, i, n); next > i {
 				cx.Poll()
@@ -1802,11 +1802,11 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 	return cx.NewArrayOf(vals)
 }
 
-func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	start := relIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
-	var items []storage.Value
+	var items []value.Value
 	if len(args) > 2 {
 		items = args[2:]
 	}
@@ -1822,14 +1822,14 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if newLen > numconv.MaxSafeInteger {
 		cx.ThrowTypeError("invalid array length")
 	}
-	if newLen > storage.MaxArrayIndex+1 {
+	if newLen > value.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
 	if newLen == 0 {
 		return cx.NewArrayOf(nil)
 	}
 	if a, ok := cx.Quiet().CopyElementsSpliced(o, n, start, skip, items); ok {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
 		if len(elems) >= poll.Interval || newLen >= poll.Interval {
@@ -1849,8 +1849,8 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 		engine.Copy(cx, vals[start+int64(len(items)):], elems[start+skip:])
 		return cx.NewArrayOf(vals)
 	}
-	if newLen <= storage.MaxInlineObjectValues {
-		var small [storage.MaxInlineObjectValues]storage.Value
+	if newLen <= value.MaxInlineObjectValues {
+		var small [value.MaxInlineObjectValues]value.Value
 		vals := small[:0]
 		for i := range start {
 			vals = append(vals, getAt(cx, o, i))
@@ -1859,35 +1859,35 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 		for i := start + skip; i < n; i++ {
 			vals = append(vals, getAt(cx, o, i))
 		}
-		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(newLen)))
+		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(newLen)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(newLen))
 	var written int64
 	for i := range start {
 		v := getAt(cx, o, i)
-		if written >= storage.MaxValueSliceLen() || !b.Append(v) {
+		if written >= value.MaxValueSliceLen() || !b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
 		written++
 	}
 	for i, v := range items {
 		cx.PollAt(int64(i))
-		if written >= storage.MaxValueSliceLen() || !b.Append(v) {
+		if written >= value.MaxValueSliceLen() || !b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
 		written++
 	}
 	for i := start + skip; i < n; i++ {
 		v := getAt(cx, o, i)
-		if written >= storage.MaxValueSliceLen() || !b.Append(v) {
+		if written >= value.MaxValueSliceLen() || !b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
 		written++
 	}
-	return storage.ObjectValue(b.Array(uint32(newLen)))
+	return value.ObjectValue(b.Array(uint32(newLen)))
 }
 
-func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func arrayWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	rel := cx.ToIntegerOrInfinity(arg(args, 0))
@@ -1898,9 +1898,9 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if idx < 0 || idx >= float64(n) {
 		cx.ThrowRangeError("invalid index")
 	}
-	item := [1]storage.Value{arg(args, 1)}
+	item := [1]value.Value{arg(args, 1)}
 	if a, ok := cx.Quiet().CopyElementsSpliced(o, n, int64(idx), 1, item[:]); ok {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	if vals, ok := o.ElementList(); ok && int64(len(vals)) == n {
 		if len(vals) >= poll.Interval {
@@ -1909,13 +1909,13 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		vals[int(idx)] = arg(args, 1)
 		return cx.NewArrayOf(vals)
 	}
-	if n > storage.MaxArrayIndex+1 {
+	if n > value.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
 	targetIdx := int64(idx)
 	val := arg(args, 1)
-	if n <= storage.MaxInlineObjectValues {
-		var small [storage.MaxInlineObjectValues]storage.Value
+	if n <= value.MaxInlineObjectValues {
+		var small [value.MaxInlineObjectValues]value.Value
 		vals := small[:0]
 		for i := range n {
 			if i == targetIdx {
@@ -1924,21 +1924,21 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			}
 			vals = append(vals, getAt(cx, o, i))
 		}
-		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 	for i := range n {
-		var v storage.Value
+		var v value.Value
 		if i == targetIdx {
 			v = val
 		} else {
 			v = getAt(cx, o, i)
 		}
-		if i >= storage.MaxValueSliceLen() || !b.Append(v) {
+		if i >= value.MaxValueSliceLen() || !b.Append(v) {
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
-	return storage.ObjectValue(b.Array(uint32(n)))
+	return value.ObjectValue(b.Array(uint32(n)))
 }
 
 // relIndex resolves a relative index against a length, clamping to the range from 0 to n.
@@ -1947,7 +1947,7 @@ func relIndex(f float64, n int64) int64 {
 }
 
 // sortValues sorts vals with the comparison function cmp, or as strings when cmp is undefined.
-func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.Value) {
+func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value) {
 	if len(vals) < 2 {
 		return
 	}
@@ -1960,7 +1960,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			if v.IsObject() || v.IsSymbol() {
 				// Object conversion can run code and symbol conversion throws.
 				var pacer poll.Pacer
-				mergeSort(cx, vals, func(a, b storage.Value) int {
+				mergeSort(cx, vals, func(a, b value.Value) int {
 					x, y := cx.ToString(a), cx.ToString(b)
 					pacer.Steps(cx, min(len(x), len(y)))
 					return wtf8.Compare(cx, x, y)
@@ -1973,17 +1973,17 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			}
 		}
 		if allStrings {
-			cmpStrings := func(a, b storage.Value) int {
-				return storage.CompareStrings(cx, a, b)
+			cmpStrings := func(a, b value.Value) int {
+				return value.CompareStrings(cx, a, b)
 			}
 			if lengths < longSortKey {
 				mergeSort(cx, vals, cmpStrings)
 			} else {
-				mergeSortLong(cx, vals, storage.Value.StringByteLength, cmpStrings)
+				mergeSortLong(cx, vals, value.Value.StringByteLength, cmpStrings)
 			}
 			return
 		}
-		if int64(len(vals)) > storage.ListLimit[keyedValue]() {
+		if int64(len(vals)) > value.ListLimit[keyedValue]() {
 			cx.ThrowRangeError("invalid array length")
 		}
 		keyed := make([]keyedValue, len(vals))
@@ -2008,15 +2008,15 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 		}
 		return
 	}
-	mergeSortValues(cx, vals, func(a, b storage.Value) int {
-		if cx.ToNumber(cx.Call(cmp.Object(), storage.Undefined, a, b)) < 0 {
+	mergeSortValues(cx, vals, func(a, b value.Value) int {
+		if cx.ToNumber(cx.Call(cmp.Object(), value.Undefined, a, b)) < 0 {
 			return -1
 		}
 		return 0
 	})
 }
 
-func mergeSortValues(cx *engine.ExecutionContext, s []storage.Value, compare func(a, b storage.Value) int) {
+func mergeSortValues(cx *engine.ExecutionContext, s []value.Value, compare func(a, b value.Value) int) {
 	if len(s) <= insertionSortLength {
 		insertionSort(s, compare)
 		return
@@ -2114,7 +2114,7 @@ func insertionSort[E any](s []E, compare func(a, b E) int) {
 
 // keyedValue is a value with the string it sorts by.
 type keyedValue struct {
-	v   storage.Value
+	v   value.Value
 	key wtf8.String
 }
 
@@ -2125,7 +2125,7 @@ func (v keyedValue) keyLength() int {
 
 // keyValues sets the elements of keyed to vals with their strings, and returns the bitwise OR of
 // the lengths of the strings in bytes.
-func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []storage.Value) int {
+func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []value.Value) int {
 	lengths := 0
 	for i, v := range vals {
 		cx.PollAt(int64(i))
@@ -2152,10 +2152,10 @@ const (
 // each element, its index and the object.
 type eachLoop struct {
 	cx        *engine.ExecutionContext
-	o         *storage.Object
+	o         *value.Object
 	n         int64
-	cb        *storage.Object
-	thisArg   storage.Value
+	cb        *value.Object
+	thisArg   value.Value
 	skipHoles bool
 
 	// i is the index of the element of the last call of next.
@@ -2164,7 +2164,7 @@ type eachLoop struct {
 
 // newEachLoop converts this to an object, reads its length and checks the callback of the
 // method name. With skipHoles, the loop skips the indices that are not present.
-func newEachLoop(cx *engine.ExecutionContext, this storage.Value, args []storage.Value, name string, skipHoles bool) eachLoop {
+func newEachLoop(cx *engine.ExecutionContext, this value.Value, args []value.Value, name string, skipHoles bool) eachLoop {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
 	return eachLoop{
@@ -2180,11 +2180,11 @@ func newEachLoop(cx *engine.ExecutionContext, this storage.Value, args []storage
 
 // next calls the callback with the next element. It returns the element and the result of
 // the callback, or false when no element is left.
-func (l *eachLoop) next() (v, r storage.Value, ok bool) {
+func (l *eachLoop) next() (v, r value.Value, ok bool) {
 	cx, o := l.cx, l.o
 	for i := l.i + 1; i < l.n; i++ {
 		if l.skipHoles {
-			if v, ok = storage.Element(o, i); ok {
+			if v, ok = value.Element(o, i); ok {
 				cx.PollAt(i)
 			} else {
 				if i = cx.Quiet().SkipHoles(o, i, l.n); i == l.n {
@@ -2199,8 +2199,8 @@ func (l *eachLoop) next() (v, r storage.Value, ok bool) {
 			v = getAt(cx, o, i)
 		}
 		l.i = i
-		return v, cx.Call(l.cb, l.thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o)), true
+		return v, cx.Call(l.cb, l.thisArg, v, value.Number(float64(i)), value.ObjectValue(o)), true
 	}
 	l.i = l.n
-	return storage.Undefined, storage.Undefined, false
+	return value.Undefined, value.Undefined, false
 }

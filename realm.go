@@ -9,10 +9,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // Realm is a realm of a [VM]: a global object with its own standard built-in objects.
@@ -98,9 +98,9 @@ func (r *Realm) NewArrayBuffer(b []byte) Value {
 	if len(b) > limits.MaxBufferLength {
 		panic("ekuma: NewArrayBuffer: the slice is too long for an ArrayBuffer")
 	}
-	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
+	proto := cx.Intrinsic(value.IntrinsicArrayBufferPrototype)
 	return Value{
-		value: storage.ObjectValue(cx.NewHostArrayBufferObject(proto, b)),
+		value: value.ObjectValue(cx.NewHostArrayBufferObject(proto, b)),
 		realm: r,
 	}
 }
@@ -192,10 +192,10 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 	r.checkInit()
 	m := r.newModule(name)
 	var em *engine.Module
-	_, err := r.vm.runIn(ctx, r.cx, func() (storage.Value, error) {
+	_, err := r.vm.runIn(ctx, r.cx, func() (value.Value, error) {
 		var err error
 		em, err = r.cx.ParseJSONModule(src, m)
-		return storage.Undefined, err
+		return value.Undefined, err
 	})
 	if err != nil {
 		return nil, err

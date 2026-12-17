@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -20,9 +20,9 @@ func TestTypedArrayStoreAtInterrupt(t *testing.T) {
 	builtin.Install(cx)
 
 	cause := errors.New("storeat-stop")
-	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 		cx.Interrupt(cause)
-		return storage.Undefined
+		return value.Undefined
 	})
 	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 		t.Fatal(err)
@@ -63,9 +63,9 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 	builtin.Install(cx)
 
 	cause := errors.New("groupby-stop")
-	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 		cx.Interrupt(cause)
-		return storage.Undefined
+		return value.Undefined
 	})
 	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 		t.Fatal(err)
@@ -94,8 +94,8 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 }
 
 func TestObjectGroupByCap(t *testing.T) {
-	prev := storage.SetMaxValueSliceLen(64)
-	defer storage.SetMaxValueSliceLen(prev)
+	prev := value.SetMaxValueSliceLen(64)
+	defer value.SetMaxValueSliceLen(prev)
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
@@ -126,7 +126,7 @@ func TestObjectGroupByCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if !v.IsBool() || !storage.ToBoolean(v) {
+	if !v.IsBool() || !value.ToBoolean(v) {
 		t.Errorf("Object.groupBy past cap: got %v, want RangeError", v)
 	}
 }
@@ -278,9 +278,9 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			cause := errors.New("stop-" + tc.name)
-			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 				cx.Interrupt(cause)
-				return storage.Undefined
+				return value.Undefined
 			})
 			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 				t.Fatal(err)
@@ -298,8 +298,8 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 }
 
 func TestDisposableStackCap(t *testing.T) {
-	prev := storage.SetMaxValueSliceLen(64)
-	defer storage.SetMaxValueSliceLen(prev)
+	prev := value.SetMaxValueSliceLen(64)
+	defer value.SetMaxValueSliceLen(prev)
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
@@ -322,7 +322,7 @@ func TestDisposableStackCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if !v.IsBool() || !storage.ToBoolean(v) {
+	if !v.IsBool() || !value.ToBoolean(v) {
 		t.Errorf("AsyncDisposableStack.use past cap: got %v, want RangeError", v)
 	}
 }

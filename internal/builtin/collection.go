@@ -4,15 +4,15 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/collection"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/collection"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func thisMap(cx *engine.ExecutionContext, this storage.Value, name string) *collection.Table {
+func thisMap(cx *engine.ExecutionContext, this value.Value, name string) *collection.Table {
 	t := quiet.MapData(this)
 	if t == nil {
 		cx.ThrowTypeError("Map.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
@@ -20,7 +20,7 @@ func thisMap(cx *engine.ExecutionContext, this storage.Value, name string) *coll
 	return t
 }
 
-func thisSet(cx *engine.ExecutionContext, this storage.Value, name string) *collection.Table {
+func thisSet(cx *engine.ExecutionContext, this value.Value, name string) *collection.Table {
 	t := quiet.SetData(this)
 	if t == nil {
 		cx.ThrowTypeError("Set.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
@@ -30,24 +30,24 @@ func thisSet(cx *engine.ExecutionContext, this storage.Value, name string) *coll
 
 // addEntriesFromIterable implements AddEntriesFromIterable. When fast is not nil, it is
 // called instead of adder, which must then be the original set method of the collection.
-func addEntriesFromIterable(cx *engine.ExecutionContext, target *storage.Object, iterable storage.Value, adder *storage.Object, fast func(k, v storage.Value)) {
-	cx.Iterate(iterable, func(e storage.Value) bool {
+func addEntriesFromIterable(cx *engine.ExecutionContext, target *value.Object, iterable value.Value, adder *value.Object, fast func(k, v value.Value)) {
+	cx.Iterate(iterable, func(e value.Value) bool {
 		if !e.IsObject() {
 			cx.ThrowTypeError("iterator value " + cx.DisplayString(e) + " is not an entry object")
 		}
 		eo := e.Object()
-		k, ok := storage.Element(eo, 0)
+		k, ok := value.Element(eo, 0)
 		if !ok {
 			k = cx.Index(e, 0)
 		}
-		v, ok := storage.Element(eo, 1)
+		v, ok := value.Element(eo, 1)
 		if !ok {
 			v = cx.Index(e, 1)
 		}
 		if fast != nil {
 			fast(k, v)
 		} else {
-			cx.Call(adder, storage.ObjectValue(target), k, v)
+			cx.Call(adder, value.ObjectValue(target), k, v)
 		}
 		return true
 	})
@@ -72,8 +72,8 @@ func checkCollectionSize(cx *engine.ExecutionContext, ok bool) {
 }
 
 // adderOf returns the method name of the new collection o, or throws a TypeError.
-func adderOf(cx *engine.ExecutionContext, o *storage.Object, name *storage.Object) *storage.Object {
-	adder := cx.Get(o, storage.NamedKey(name))
+func adderOf(cx *engine.ExecutionContext, o *value.Object, name *value.Object) *value.Object {
+	adder := cx.Get(o, value.NamedKey(name))
 	if !adder.IsCallable() {
 		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(name.String()) + " method of the new collection is not a function")
 	}
@@ -81,26 +81,26 @@ func adderOf(cx *engine.ExecutionContext, o *storage.Object, name *storage.Objec
 }
 
 // speciesGetter defines the getter of Symbol.species that returns this on the constructor c.
-func speciesGetter(cx *engine.ExecutionContext, c *storage.Object) {
-	getter(cx, c, cx.WellKnownSymbol(storage.SymbolSpecies), "[Symbol.species]", nativeReturnThis)
+func speciesGetter(cx *engine.ExecutionContext, c *value.Object) {
+	getter(cx, c, cx.WellKnownSymbol(value.SymbolSpecies), "[Symbol.species]", nativeReturnThis)
 }
 
 // nativeReturnThis is the getters and methods that return their this value.
 var nativeReturnThis = engine.RegisterNative(returnThis)
 
-func returnThis(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func returnThis(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return this
 }
 
 // groupBy implements GroupBy. It calls add with every value and the result of the callback for it.
-func groupBy(cx *engine.ExecutionContext, items, cb storage.Value, add func(k, v storage.Value)) {
+func groupBy(cx *engine.ExecutionContext, items, cb value.Value, add func(k, v value.Value)) {
 	cx.RequireObjectCoercible(items, "groupBy")
 	if !cb.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(cb) + " is not a function")
 	}
 	k := 0.0
-	cx.Iterate(items, func(v storage.Value) bool {
-		key := cx.Call(cb.Object(), storage.Undefined, v, storage.Number(k))
+	cx.Iterate(items, func(v value.Value) bool {
+		key := cx.Call(cb.Object(), value.Undefined, v, value.Number(k))
 		add(key, v)
 		k++
 		return true
@@ -108,7 +108,7 @@ func groupBy(cx *engine.ExecutionContext, items, cb storage.Value, add func(k, v
 }
 
 // appendToGroup adds v at the end of the array g of a group, which no code has seen yet.
-func appendToGroup(cx *engine.ExecutionContext, g *storage.Object, v storage.Value) {
+func appendToGroup(cx *engine.ExecutionContext, g *value.Object, v value.Value) {
 	if _, ok := cx.Quiet().AppendElement(g, v); ok {
 		return
 	}
@@ -150,9 +150,9 @@ var (
 )
 
 func initMap(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicMapPrototype, proto)
-	ctor := lazyConstructor(cx, "Map", 0, storage.IntrinsicMapPrototype, nativeMapConstructor)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicMapPrototype, proto)
+	ctor := lazyConstructor(cx, "Map", 0, value.IntrinsicMapPrototype, nativeMapConstructor)
 	speciesGetter(cx, ctor)
 	method(cx, ctor, "groupBy", 2, nativeMapGroupBy)
 
@@ -161,49 +161,49 @@ func initMap(cx *engine.ExecutionContext) {
 	method(cx, proto, "get", 1, nativeMapGet)
 	method(cx, proto, "has", 1, nativeMapHas)
 	set := method(cx, proto, "set", 2, nativeMapSet)
-	cx.SetIntrinsic(storage.IntrinsicMapPrototypeSet, set)
+	cx.SetIntrinsic(value.IntrinsicMapPrototypeSet, set)
 	method(cx, proto, "getOrInsert", 2, nativeMapGetOrInsert)
 	method(cx, proto, "getOrInsertComputed", 2, nativeMapGetOrInsertComputed)
 	method(cx, proto, "forEach", 1, nativeMapForEach)
-	getter(cx, proto, cx.Key(storage.KeySize), "size", nativeMapSize)
+	getter(cx, proto, cx.Key(value.KeySize), "size", nativeMapSize)
 
-	iterProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicIteratorPrototype))
-	cx.SetIntrinsic(storage.IntrinsicMapIteratorPrototype, iterProto)
+	iterProto := cx.NewObject(cx.Intrinsic(value.IntrinsicIteratorPrototype))
+	cx.SetIntrinsic(value.IntrinsicMapIteratorPrototype, iterProto)
 	method(cx, proto, "keys", 0, nativeMapKeys)
 	method(cx, proto, "values", 0, nativeMapValues)
 	entries := method(cx, proto, "entries", 0, nativeMapEntries)
-	cx.SetIntrinsic(storage.IntrinsicMapPrototypeEntries, entries)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolIterator), storage.ObjectValue(entries), storage.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Map"), storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicMapPrototypeEntries, entries)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(entries), value.FlagsHidden)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Map"), value.FlagConfigurable)
 
 	next := method(cx, iterProto, "next", 0, nativeMapIteratorNext)
-	cx.SetIntrinsic(storage.IntrinsicMapIteratorPrototypeNext, next)
-	cx.Define(iterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Map Iterator"), storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicMapIteratorPrototypeNext, next)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Map Iterator"), value.FlagConfigurable)
 }
 
-func mapConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Map requires 'new'")
 	}
-	targetProto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicMapPrototype)
+	targetProto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicMapPrototype)
 	iterable := arg(args, 0)
 	if iterable.IsObject() {
 		if m, ok := quiet.NewMapCopy(cx.Quiet(), targetProto, iterable); ok {
-			return storage.ObjectValue(m)
+			return value.ObjectValue(m)
 		}
 	}
 	t := &collection.Table{}
 	m := cx.Quiet().NewMapObject(targetProto, t)
 	if iterable.IsNullish() {
-		return storage.ObjectValue(m)
+		return value.ObjectValue(m)
 	}
-	adder := adderOf(cx, m, cx.Key(storage.KeySet))
-	var fast func(k, v storage.Value)
-	if adder == cx.Intrinsic(storage.IntrinsicMapPrototypeSet) {
-		n := storage.ElementCount(iterable)
+	adder := adderOf(cx, m, cx.Key(value.KeySet))
+	var fast func(k, v value.Value)
+	if adder == cx.Intrinsic(value.IntrinsicMapPrototypeSet) {
+		n := value.ElementCount(iterable)
 		var i int
-		fast = func(k, v storage.Value) {
+		fast = func(k, v value.Value) {
 			checkCollectionSize(cx, t.Set(cx, k, v))
 			i++
 			reserveAfter(cx, t, i, n)
@@ -213,46 +213,46 @@ func mapConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if fast != nil {
 		t.Trim(cx)
 	}
-	return storage.ObjectValue(m)
+	return value.ObjectValue(m)
 }
 
-func mapGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapGroupBy(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := &collection.Table{}
-	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v storage.Value) {
+	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v value.Value) {
 		g, ok := t.Get(cx, k)
 		if !ok {
-			g = storage.ObjectValue(cx.NewEmptyArrayWithRoom(storage.MinElems))
+			g = value.ObjectValue(cx.NewEmptyArrayWithRoom(value.MinElems))
 			checkCollectionSize(cx, t.Append(cx, k, g))
 		}
 		appendToGroup(cx, g.Object(), v)
 	})
-	return storage.ObjectValue(cx.Quiet().NewMapObject(cx.Intrinsic(storage.IntrinsicMapPrototype), t))
+	return value.ObjectValue(cx.Quiet().NewMapObject(cx.Intrinsic(value.IntrinsicMapPrototype), t))
 }
 
-func mapClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapClear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	thisMap(cx, this, "clear").Clear()
-	return storage.Undefined
+	return value.Undefined
 }
 
-func mapDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisMap(cx, this, "delete").Delete(cx, arg(args, 0)))
+func mapDelete(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisMap(cx, this, "delete").Delete(cx, arg(args, 0)))
 }
 
-func mapGet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapGet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v, _ := thisMap(cx, this, "get").Get(cx, arg(args, 0))
 	return v
 }
 
-func mapHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisMap(cx, this, "has").Has(cx, arg(args, 0)))
+func mapHas(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisMap(cx, this, "has").Has(cx, arg(args, 0)))
 }
 
-func mapSet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapSet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	checkCollectionSize(cx, thisMap(cx, this, "set").Set(cx, arg(args, 0), arg(args, 1)))
 	return this
 }
 
-func mapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapGetOrInsert(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisMap(cx, this, "getOrInsert")
 	k, v := arg(args, 0), arg(args, 1)
 	if old, ok := t.Get(cx, k); ok {
@@ -262,24 +262,24 @@ func mapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return v
 }
 
-func mapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapGetOrInsertComputed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisMap(cx, this, "getOrInsertComputed")
 	k, cb := arg(args, 0), arg(args, 1)
 	if !cb.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(cb) + " is not a function")
 	}
 	if k.IsNumber() && k.Number() == 0 {
-		k = storage.Number(0)
+		k = value.Number(0)
 	}
 	if old, ok := t.Get(cx, k); ok {
 		return old
 	}
-	v := cx.Call(cb.Object(), storage.Undefined, k)
+	v := cx.Call(cb.Object(), value.Undefined, k)
 	checkCollectionSize(cx, t.Set(cx, k, v))
 	return v
 }
 
-func mapForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func mapForEach(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisMap(cx, this, "forEach")
 	cb := arg(args, 0)
 	if !cb.IsCallable() {
@@ -287,38 +287,38 @@ func mapForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	}
 	thisArg := arg(args, 1)
 	// The callee does not keep its arguments, so one slice serves every call.
-	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
+	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
 	for {
 		k, v, ok := t.Next(cx, &c)
 		if !ok {
-			return storage.Undefined
+			return value.Undefined
 		}
 		argv[0], argv[1], argv[2] = v, k, this
 		cx.Call(cb.Object(), thisArg, argv...)
 	}
 }
 
-func mapSize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(thisMap(cx, this, "size").Size()))
+func mapSize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(thisMap(cx, this, "size").Size()))
 }
 
 // mapIterationNative returns the method name of Map.prototype, which returns a Map Iterator of kind.
 //
 //go:noinline
 func mapIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		t := thisMap(cx, this, name)
-		return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicMapIteratorPrototype), quiet.NewMapIterator(t, kind)))
+		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicMapIteratorPrototype), quiet.NewMapIterator(t, kind)))
 	}
 }
 
 // setRecord is a Set Record.
 type setRecord struct {
-	obj  *storage.Object
+	obj  *value.Object
 	size float64
-	has  *storage.Object
-	keys *storage.Object
+	has  *value.Object
+	keys *value.Object
 
 	// table is the [[SetData]] of obj when obj is a Set and has is %Set.prototype.has%,
 	// so that a lookup in table gives the result of calling has.
@@ -330,24 +330,24 @@ type setRecord struct {
 }
 
 // getSetRecord implements GetSetRecord.
-func getSetRecord(cx *engine.ExecutionContext, v storage.Value) setRecord {
+func getSetRecord(cx *engine.ExecutionContext, v value.Value) setRecord {
 	if !v.IsObject() {
 		cx.ThrowTypeError(cx.DisplayString(v) + " is not an object")
 	}
 	o := v.Object()
-	n := cx.ToNumber(cx.Get(o, storage.NamedKey(cx.Key(storage.KeySize))))
+	n := cx.ToNumber(cx.Get(o, value.NamedKey(cx.Key(value.KeySize))))
 	if n != n {
 		cx.ThrowTypeError("the size of a set-like object must be a number")
 	}
-	size := cx.ToIntegerOrInfinity(storage.Number(n))
+	size := cx.ToIntegerOrInfinity(value.Number(n))
 	if size < 0 {
 		cx.ThrowRangeError("the size of a set-like object must not be negative")
 	}
-	has := cx.Get(o, storage.NamedKey(cx.Key(storage.KeyHas)))
+	has := cx.Get(o, value.NamedKey(cx.Key(value.KeyHas)))
 	if !has.IsCallable() {
 		cx.ThrowTypeError("the has method of a set-like object must be a function")
 	}
-	keys := cx.Get(o, storage.NamedKey(cx.Key(storage.KeyKeys)))
+	keys := cx.Get(o, value.NamedKey(cx.Key(value.KeyKeys)))
 	if !keys.IsCallable() {
 		cx.ThrowTypeError("the keys method of a set-like object must be a function")
 	}
@@ -357,28 +357,28 @@ func getSetRecord(cx *engine.ExecutionContext, v storage.Value) setRecord {
 		has:  has.Object(),
 		keys: keys.Object(),
 	}
-	if r.has == cx.Intrinsic(storage.IntrinsicSetPrototypeHas) {
+	if r.has == cx.Intrinsic(value.IntrinsicSetPrototypeHas) {
 		r.table = quiet.SetData(v)
 	}
 	return r
 }
 
 // otherHas returns ToBoolean(Call(r.[[Has]], r.[[SetObject]], « e »)).
-func (r *setRecord) otherHas(cx *engine.ExecutionContext, e storage.Value) bool {
+func (r *setRecord) otherHas(cx *engine.ExecutionContext, e value.Value) bool {
 	if r.table != nil {
 		r.pace.Step(cx)
 		return r.table.Has(cx, e)
 	}
-	return storage.ToBoolean(cx.Call(r.has, storage.ObjectValue(r.obj), e))
+	return value.ToBoolean(cx.Call(r.has, value.ObjectValue(r.obj), e))
 }
 
 // keysIterator implements GetKeysIterator(r) and returns the iterator and its next method.
-func (r *setRecord) keysIterator(cx *engine.ExecutionContext) (it, next storage.Value) {
-	it = cx.Call(r.keys, storage.ObjectValue(r.obj))
+func (r *setRecord) keysIterator(cx *engine.ExecutionContext) (it, next value.Value) {
+	it = cx.Call(r.keys, value.ObjectValue(r.obj))
 	if !it.IsObject() {
 		cx.ThrowTypeError("the keys method of a set-like object must return an object")
 	}
-	next = cx.GetV(it, cx.Key(storage.KeyNext))
+	next = cx.GetV(it, cx.Key(value.KeyNext))
 	if !next.IsCallable() {
 		cx.ThrowTypeError("the iterator of a set-like object must have a next method")
 	}
@@ -387,13 +387,13 @@ func (r *setRecord) keysIterator(cx *engine.ExecutionContext) (it, next storage.
 
 // eachKey iterates the iterator that GetKeysIterator returns for r.
 // When f returns false, the iteration stops and the iterator is closed.
-func (r *setRecord) eachKey(cx *engine.ExecutionContext, f func(storage.Value) bool) {
+func (r *setRecord) eachKey(cx *engine.ExecutionContext, f func(value.Value) bool) {
 	it, next := r.keysIterator(cx)
 	cx.IterateRecord(it, next, f)
 }
 
-func newSet(cx *engine.ExecutionContext, t *collection.Table) storage.Value {
-	return storage.ObjectValue(cx.Quiet().NewSetObject(cx.Intrinsic(storage.IntrinsicSetPrototype), t))
+func newSet(cx *engine.ExecutionContext, t *collection.Table) value.Value {
+	return value.ObjectValue(cx.Quiet().NewSetObject(cx.Intrinsic(value.IntrinsicSetPrototype), t))
 }
 
 // The kernels of the methods are the methods for a Set object.
@@ -430,19 +430,19 @@ var (
 )
 
 func initSet(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicSetPrototype, proto)
-	ctor := lazyConstructor(cx, "Set", 0, storage.IntrinsicSetPrototype, nativeSetConstructor)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicSetPrototype, proto)
+	ctor := lazyConstructor(cx, "Set", 0, value.IntrinsicSetPrototype, nativeSetConstructor)
 	speciesGetter(cx, ctor)
 
 	add := method(cx, proto, "add", 1, nativeSetAdd)
-	cx.SetIntrinsic(storage.IntrinsicSetPrototypeAdd, add)
+	cx.SetIntrinsic(value.IntrinsicSetPrototypeAdd, add)
 	method(cx, proto, "clear", 0, nativeSetClear)
 	method(cx, proto, "delete", 1, nativeSetDelete)
 	has := method(cx, proto, "has", 1, nativeSetHas)
-	cx.SetIntrinsic(storage.IntrinsicSetPrototypeHas, has)
+	cx.SetIntrinsic(value.IntrinsicSetPrototypeHas, has)
 	method(cx, proto, "forEach", 1, nativeSetForEach)
-	getter(cx, proto, cx.Key(storage.KeySize), "size", nativeSetSize)
+	getter(cx, proto, cx.Key(value.KeySize), "size", nativeSetSize)
 
 	method(cx, proto, "union", 1, nativeSetUnion)
 	method(cx, proto, "intersection", 1, nativeSetIntersection)
@@ -452,111 +452,111 @@ func initSet(cx *engine.ExecutionContext) {
 	method(cx, proto, "isSupersetOf", 1, nativeSetIsSupersetOf)
 	method(cx, proto, "isDisjointFrom", 1, nativeSetIsDisjointFrom)
 
-	iterProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicIteratorPrototype))
-	cx.SetIntrinsic(storage.IntrinsicSetIteratorPrototype, iterProto)
+	iterProto := cx.NewObject(cx.Intrinsic(value.IntrinsicIteratorPrototype))
+	cx.SetIntrinsic(value.IntrinsicSetIteratorPrototype, iterProto)
 	method(cx, proto, "entries", 0, nativeSetEntries)
 	values := method(cx, proto, "values", 0, nativeSetValues)
-	cx.SetIntrinsic(storage.IntrinsicSetPrototypeValues, values)
-	cx.Define(proto, cx.Key(storage.KeyKeys), storage.ObjectValue(values), storage.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolIterator), storage.ObjectValue(values), storage.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Set"), storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicSetPrototypeValues, values)
+	cx.Define(proto, cx.Key(value.KeyKeys), value.ObjectValue(values), value.FlagsHidden)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(values), value.FlagsHidden)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Set"), value.FlagConfigurable)
 
 	next := method(cx, iterProto, "next", 0, nativeSetIteratorNext)
-	cx.SetIntrinsic(storage.IntrinsicSetIteratorPrototypeNext, next)
-	cx.Define(iterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Set Iterator"), storage.FlagConfigurable)
+	cx.SetIntrinsic(value.IntrinsicSetIteratorPrototypeNext, next)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Set Iterator"), value.FlagConfigurable)
 }
 
-func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Set requires 'new'")
 	}
-	targetProto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicSetPrototype)
+	targetProto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicSetPrototype)
 	iterable := arg(args, 0)
 	if iterable.IsObject() {
 		if s, ok := quiet.NewSetCopy(cx.Quiet(), targetProto, iterable); ok {
-			return storage.ObjectValue(s)
+			return value.ObjectValue(s)
 		}
 	}
 	t := &collection.Table{}
 	s := cx.Quiet().NewSetObject(targetProto, t)
 	if iterable.IsNullish() {
-		return storage.ObjectValue(s)
+		return value.ObjectValue(s)
 	}
-	adder := adderOf(cx, s, cx.Key(storage.KeyAdd))
-	if adder == cx.Intrinsic(storage.IntrinsicSetPrototypeAdd) {
-		n := storage.ElementCount(iterable)
+	adder := adderOf(cx, s, cx.Key(value.KeyAdd))
+	if adder == cx.Intrinsic(value.IntrinsicSetPrototypeAdd) {
+		n := value.ElementCount(iterable)
 		var i int
-		cx.Iterate(iterable, func(e storage.Value) bool {
+		cx.Iterate(iterable, func(e value.Value) bool {
 			checkCollectionSize(cx, t.Add(cx, e))
 			i++
 			reserveAfter(cx, t, i, n)
 			return true
 		})
 		t.Trim(cx)
-		return storage.ObjectValue(s)
+		return value.ObjectValue(s)
 	}
-	cx.Iterate(iterable, func(e storage.Value) bool {
-		cx.Call(adder, storage.ObjectValue(s), e)
+	cx.Iterate(iterable, func(e value.Value) bool {
+		cx.Call(adder, value.ObjectValue(s), e)
 		return true
 	})
-	return storage.ObjectValue(s)
+	return value.ObjectValue(s)
 }
 
-func setAdd(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setAdd(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	checkCollectionSize(cx, thisSet(cx, this, "add").Add(cx, arg(args, 0)))
 	return this
 }
 
-func setClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setClear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	thisSet(cx, this, "clear").Clear()
-	return storage.Undefined
+	return value.Undefined
 }
 
-func setDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisSet(cx, this, "delete").Delete(cx, arg(args, 0)))
+func setDelete(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisSet(cx, this, "delete").Delete(cx, arg(args, 0)))
 }
 
-func setHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisSet(cx, this, "has").Has(cx, arg(args, 0)))
+func setHas(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(thisSet(cx, this, "has").Has(cx, arg(args, 0)))
 }
 
-func setForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setForEach(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "forEach")
 	cb := arg(args, 0)
 	if !cb.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(cb) + " is not a function")
 	}
 	thisArg := arg(args, 1)
-	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
+	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
 	for {
 		k, _, ok := t.Next(cx, &c)
 		if !ok {
-			return storage.Undefined
+			return value.Undefined
 		}
 		argv[0], argv[1], argv[2] = k, k, this
 		cx.Call(cb.Object(), thisArg, argv...)
 	}
 }
 
-func setSize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(thisSet(cx, this, "size").Size()))
+func setSize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(thisSet(cx, this, "size").Size()))
 }
 
-func setUnion(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setUnion(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "union")
 	r := getSetRecord(cx, arg(args, 0))
 	it, next := r.keysIterator(cx)
 	result := t.Clone(cx)
-	cx.IterateRecord(it, next, func(e storage.Value) bool {
+	cx.IterateRecord(it, next, func(e value.Value) bool {
 		checkCollectionSize(cx, result.Add(cx, e))
 		return true
 	})
 	return newSet(cx, result)
 }
 
-func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setIntersection(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "intersection")
 	r := getSetRecord(cx, arg(args, 0))
 	result := &collection.Table{}
@@ -572,7 +572,7 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 			}
 		}
 	} else {
-		r.eachKey(cx, func(e storage.Value) bool {
+		r.eachKey(cx, func(e value.Value) bool {
 			if t.Has(cx, e) {
 				checkCollectionSize(cx, result.Add(cx, e))
 			}
@@ -582,7 +582,7 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return newSet(cx, result)
 }
 
-func setDifference(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setDifference(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "difference")
 	r := getSetRecord(cx, arg(args, 0))
 	var result *collection.Table
@@ -597,7 +597,7 @@ func setDifference(cx *engine.ExecutionContext, this storage.Value, args []stora
 		}
 	} else {
 		result = t.Clone(cx)
-		r.eachKey(cx, func(e storage.Value) bool {
+		r.eachKey(cx, func(e value.Value) bool {
 			result.Delete(cx, e)
 			return true
 		})
@@ -605,12 +605,12 @@ func setDifference(cx *engine.ExecutionContext, this storage.Value, args []stora
 	return newSet(cx, result)
 }
 
-func setSymmetricDifference(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setSymmetricDifference(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "symmetricDifference")
 	r := getSetRecord(cx, arg(args, 0))
 	it, next := r.keysIterator(cx)
 	result := t.Clone(cx)
-	cx.IterateRecord(it, next, func(e storage.Value) bool {
+	cx.IterateRecord(it, next, func(e value.Value) bool {
 		if t.Has(cx, e) {
 			result.Delete(cx, e)
 		} else {
@@ -621,39 +621,39 @@ func setSymmetricDifference(cx *engine.ExecutionContext, this storage.Value, arg
 	return newSet(cx, result)
 }
 
-func setIsSubsetOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setIsSubsetOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "isSubsetOf")
 	r := getSetRecord(cx, arg(args, 0))
 	if float64(t.Size()) > r.size {
-		return storage.False
+		return value.False
 	}
 	c := t.Start()
 	for {
 		e, _, ok := t.Next(cx, &c)
 		if !ok {
-			return storage.True
+			return value.True
 		}
 		if !r.otherHas(cx, e) {
-			return storage.False
+			return value.False
 		}
 	}
 }
 
-func setIsSupersetOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setIsSupersetOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "isSupersetOf")
 	r := getSetRecord(cx, arg(args, 0))
 	if float64(t.Size()) < r.size {
-		return storage.False
+		return value.False
 	}
 	result := true
-	r.eachKey(cx, func(e storage.Value) bool {
+	r.eachKey(cx, func(e value.Value) bool {
 		result = t.Has(cx, e)
 		return result
 	})
-	return storage.Bool(result)
+	return value.Bool(result)
 }
 
-func setIsDisjointFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func setIsDisjointFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisSet(cx, this, "isDisjointFrom")
 	r := getSetRecord(cx, arg(args, 0))
 	if float64(t.Size()) <= r.size {
@@ -661,46 +661,46 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this storage.Value, args []s
 		for {
 			e, _, ok := t.Next(cx, &c)
 			if !ok {
-				return storage.True
+				return value.True
 			}
 			if r.otherHas(cx, e) {
-				return storage.False
+				return value.False
 			}
 		}
 	}
 	result := true
-	r.eachKey(cx, func(e storage.Value) bool {
+	r.eachKey(cx, func(e value.Value) bool {
 		result = !t.Has(cx, e)
 		return result
 	})
-	return storage.Bool(result)
+	return value.Bool(result)
 }
 
 // setIterationNative returns the method name of Set.prototype, which returns a Set Iterator of kind.
 //
 //go:noinline
 func setIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		t := thisSet(cx, this, name)
-		return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicSetIteratorPrototype), quiet.NewSetIterator(t, kind)))
+		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicSetIteratorPrototype), quiet.NewSetIterator(t, kind)))
 	}
 }
 
 // nativeObjectGroupBy is Object.groupBy.
 var nativeObjectGroupBy = engine.RegisterNative(objectGroupBy)
 
-func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	var keys []storage.PropKey
-	groups := map[storage.PropKey]*storage.Object{}
-	limit := min(int64(collection.MaxEntries()), storage.ListLimit[storage.PropKey]())
-	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v storage.Value) {
+func objectGroupBy(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	var keys []value.PropKey
+	groups := map[value.PropKey]*value.Object{}
+	limit := min(int64(collection.MaxEntries()), value.ListLimit[value.PropKey]())
+	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v value.Value) {
 		pk := cx.ToPropertyKey(k)
 		g, ok := groups[pk]
 		if !ok {
 			if len(keys) == cap(keys) || int64(len(keys)) >= limit {
 				keys = engine.GrowList(cx, keys, limit)
 			}
-			g = cx.NewEmptyArrayWithRoom(storage.MinElems)
+			g = cx.NewEmptyArrayWithRoom(value.MinElems)
 			groups[pk] = g
 			keys = append(keys, pk)
 		}
@@ -709,7 +709,7 @@ func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []stora
 	o := cx.NewObject(nil)
 	for _, k := range keys {
 		cx.PollStep()
-		cx.CreateDataPropertyOrThrow(o, k, storage.ObjectValue(groups[k]))
+		cx.CreateDataPropertyOrThrow(o, k, value.ObjectValue(groups[k]))
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }

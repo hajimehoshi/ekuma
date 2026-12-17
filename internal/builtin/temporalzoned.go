@@ -4,21 +4,21 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // newZonedDateTime implements CreateTemporalZonedDateTime.
-func newZonedDateTime(cx *engine.ExecutionContext, ns temporal.Int128, tz temporal.TimeZone, cal string, nt *storage.Object) storage.Value {
+func newZonedDateTime(cx *engine.ExecutionContext, ns temporal.Int128, tz temporal.TimeZone, cal string, nt *value.Object) value.Value {
 	slots := makeZonedDateTimeSlots(cx, ns, tz, cal)
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalZonedDateTimePrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicTemporalZonedDateTimePrototype)
+	return value.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
-func thisZonedDateTime(cx *engine.ExecutionContext, this storage.Value, name string) *zonedDateTimeSlots {
-	s, ok := storage.TemporalData(this).(*zonedDateTimeSlots)
+func thisZonedDateTime(cx *engine.ExecutionContext, this value.Value, name string) *zonedDateTimeSlots {
+	s, ok := value.TemporalData(this).(*zonedDateTimeSlots)
 	if !ok {
 		incompatible(cx, "Temporal.ZonedDateTime.prototype."+name, this)
 	}
@@ -26,7 +26,7 @@ func thisZonedDateTime(cx *engine.ExecutionContext, this storage.Value, name str
 }
 
 // toTemporalZonedDateTime implements ToTemporalZonedDateTime.
-func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.Value) zonedDateTimeSlots {
+func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options value.Value) zonedDateTimeSlots {
 	var date temporal.ISODate
 	var t temporal.Time
 	startOfDay := false
@@ -38,7 +38,7 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 	var disambiguation temporal.Disambiguation
 	var offsetOption temporal.OffsetOption
 	if item.IsObject() {
-		if s, ok := storage.TemporalData(item).(*zonedDateTimeSlots); ok {
+		if s, ok := value.TemporalData(item).(*zonedDateTimeSlots); ok {
 			opts := getOptionsObject(cx, options)
 			getDisambiguationOption(cx, opts)
 			getOffsetOption(cx, opts, temporal.OffsetReject)
@@ -101,8 +101,8 @@ func (s *zonedDateTimeSlots) localDateTime() temporal.ISODateTime {
 	return s.tz.ISODateTimeFor(s.ns)
 }
 
-func initTemporalZonedDateTime(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := temporalConstructor(cx, ns, "ZonedDateTime", 2, storage.IntrinsicTemporalZonedDateTimePrototype, nativeZonedDateTimeConstructor)
+func initTemporalZonedDateTime(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := temporalConstructor(cx, ns, "ZonedDateTime", 2, value.IntrinsicTemporalZonedDateTimePrototype, nativeZonedDateTimeConstructor)
 	method(cx, ctor, "from", 1, nativeZonedDateTimeFrom)
 	method(cx, ctor, "compare", 2, nativeZonedDateTimeCompare)
 
@@ -173,7 +173,7 @@ var (
 //
 //go:noinline
 func zonedDateTimeAddNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisZonedDateTime(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -192,9 +192,9 @@ func zonedDateTimeAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func zonedDateTimeUntilNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisZonedDateTime(cx, this, name)
-		other := toTemporalZonedDateTime(cx, arg(args, 0), storage.Undefined)
+		other := toTemporalZonedDateTime(cx, arg(args, 0), value.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
 		opts := getOptionsObject(cx, arg(args, 1))
 		settings := getDifferenceSettings(cx, name == "since", opts, unitGroupDateTime, nil, temporal.UnitNanosecond, temporal.UnitHour)
@@ -234,13 +234,13 @@ func zonedDateTimeUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func zonedDateTimeToJSONNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisZonedDateTime(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalZonedDateTimeToString(s.ns, s.tz, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto, temporal.ShowTimeZoneAuto, true)))
 	}
 }
 
-func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := newTarget(cx, "Temporal.ZonedDateTime")
 	epochNs := bigIntToEpochNs(cx, arg(args, 0))
 	id := requireString(cx, arg(args, 1), "time zone")
@@ -259,30 +259,30 @@ func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	return newZonedDateTime(cx, epochNs, tz, cal, nt)
 }
 
-func zonedDateTimeFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := toTemporalZonedDateTime(cx, arg(args, 0), arg(args, 1))
 	return newZonedDateTime(cx, s.ns, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	one := toTemporalZonedDateTime(cx, arg(args, 0), storage.Undefined)
-	two := toTemporalZonedDateTime(cx, arg(args, 1), storage.Undefined)
+func zonedDateTimeCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	one := toTemporalZonedDateTime(cx, arg(args, 0), value.Undefined)
+	two := toTemporalZonedDateTime(cx, arg(args, 1), value.Undefined)
 	return compareResult(one.ns.Cmp(two.ns))
 }
 
-func zonedDateTimeTimeZoneId(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeTimeZoneId(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.NewString(wtf8.String(thisZonedDateTime(cx, this, "timeZoneId").tz.ID()))
 }
 
-func zonedDateTimeEpochMilliseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeEpochMilliseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return epochMilliseconds(thisZonedDateTime(cx, this, "epochMilliseconds").ns)
 }
 
-func zonedDateTimeEpochNanoseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeEpochNanoseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return epochNsValue(cx, thisZonedDateTime(cx, this, "epochNanoseconds").ns)
 }
 
-func zonedDateTimeHoursInDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeHoursInDay(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "hoursInDay")
 	dt := s.localDateTime()
 	today := dt.Date
@@ -291,20 +291,20 @@ func zonedDateTimeHoursInDay(cx *engine.ExecutionContext, this storage.Value, ar
 	check(cx, err)
 	end, err := s.tz.StartOfDay(tomorrow)
 	check(cx, err)
-	return storage.Number(temporal.TotalTimeDuration(end.Sub(start), temporal.UnitHour))
+	return value.Number(temporal.TotalTimeDuration(end.Sub(start), temporal.UnitHour))
 }
 
-func zonedDateTimeOffsetNanoseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeOffsetNanoseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "offsetNanoseconds")
-	return storage.Number(float64(s.tz.OffsetNanosecondsFor(s.ns)))
+	return value.Number(float64(s.tz.OffsetNanosecondsFor(s.ns)))
 }
 
-func zonedDateTimeOffset(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeOffset(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "offset")
 	return cx.NewString(wtf8.String(temporal.FormatUTCOffsetNanoseconds(s.tz.OffsetNanosecondsFor(s.ns))))
 }
 
-func zonedDateTimeWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "with")
 	dt := s.localDateTime()
 	bag := rejectTemporalLikeObject(cx, arg(args, 0))
@@ -326,7 +326,7 @@ func zonedDateTimeWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeWithPlainTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeWithPlainTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "withPlainTime")
 	dt := s.localDateTime()
 	var epochNs temporal.Int128
@@ -337,7 +337,7 @@ func zonedDateTimeWithPlainTime(cx *engine.ExecutionContext, this storage.Value,
 			check(cx, err)
 		}
 	} else {
-		tt := toTemporalTime(cx, t, storage.Undefined)
+		tt := toTemporalTime(cx, t, value.Undefined)
 		var err error
 		epochNs, err = s.tz.EpochNanosecondsFor(temporal.ISODateTime{
 			Date: dt.Date,
@@ -348,19 +348,19 @@ func zonedDateTimeWithPlainTime(cx *engine.ExecutionContext, this storage.Value,
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeWithTimeZone(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeWithTimeZone(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "withTimeZone")
 	tz := toTimeZone(cx, arg(args, 0))
 	return newZonedDateTime(cx, s.ns, tz, s.cal, nil)
 }
 
-func zonedDateTimeWithCalendar(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeWithCalendar(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "withCalendar")
 	cal := toCalendar(cx, arg(args, 0))
 	return newZonedDateTime(cx, s.ns, s.tz, cal, nil)
 }
 
-func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeRound(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "round")
 	dt := s.localDateTime()
 	increment, mode, unit := roundOptions(cx, arg(args, 0), true)
@@ -398,13 +398,13 @@ func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeEquals(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "equals")
-	other := toTemporalZonedDateTime(cx, arg(args, 0), storage.Undefined)
-	return storage.Bool(s.ns.Cmp(other.ns) == 0 && temporal.TimeZoneEquals(s.tz, other.tz) && calendarEquals(s.cal, other.cal))
+	other := toTemporalZonedDateTime(cx, arg(args, 0), value.Undefined)
+	return value.Bool(s.ns.Cmp(other.ns) == 0 && temporal.TimeZoneEquals(s.tz, other.tz) && calendarEquals(s.cal, other.cal))
 }
 
-func zonedDateTimeToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "toString")
 	opts := getOptionsObject(cx, arg(args, 0))
 	showCalendar := getShowCalendarOption(cx, opts)
@@ -419,7 +419,7 @@ func zonedDateTimeToString(cx *engine.ExecutionContext, this storage.Value, args
 	return cx.NewString(wtf8.String(temporal.TemporalZonedDateTimeToString(epochNs, s.tz, s.cal, p.Precision, showCalendar, showTimeZone, showOffset)))
 }
 
-func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "startOfDay")
 	dt := s.localDateTime()
 	v, err := s.tz.StartOfDay(dt.Date)
@@ -427,33 +427,33 @@ func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this storage.Value, ar
 	return newZonedDateTime(cx, v, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeGetTimeZoneTransition(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeGetTimeZoneTransition(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "getTimeZoneTransition")
 	opts := roundToOptions(cx, arg(args, 0), "direction")
 	next := temporalRequiredOption(cx, opts, "direction", []string{"next", "previous"}) == 0
 	t, ok := s.tz.Transition(s.ns, next)
 	if !ok {
-		return storage.Null
+		return value.Null
 	}
 	return newZonedDateTime(cx, t, s.tz, s.cal, nil)
 }
 
-func zonedDateTimeToInstant(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeToInstant(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newInstant(cx, thisZonedDateTime(cx, this, "toInstant").ns, nil)
 }
 
-func zonedDateTimeToPlainDate(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeToPlainDate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "toPlainDate")
 	dt := s.localDateTime()
 	return createPlainDate(cx, dt.Date, s.cal, nil)
 }
 
-func zonedDateTimeToPlainTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeToPlainTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dt := thisZonedDateTime(cx, this, "toPlainTime").localDateTime()
 	return newPlainTime(cx, dt.Time, nil)
 }
 
-func zonedDateTimeToPlainDateTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func zonedDateTimeToPlainDateTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "toPlainDateTime")
 	dt := s.localDateTime()
 	return createPlainDateTime(cx, dt, s.cal, nil)
@@ -466,17 +466,17 @@ func systemUTCEpochNanoseconds(cx *engine.ExecutionContext) temporal.Int128 {
 }
 
 // temporalNowTimeZone returns the time zone argument of the methods of Temporal.Now.
-func temporalNowTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone {
+func temporalNowTimeZone(cx *engine.ExecutionContext, v value.Value) temporal.TimeZone {
 	if v.IsUndefined() {
 		return SystemTimeZone(cx)
 	}
 	return toTimeZone(cx, v)
 }
 
-func initTemporalNow(cx *engine.ExecutionContext, ns *storage.Object) {
+func initTemporalNow(cx *engine.ExecutionContext, ns *value.Object) {
 	now := cx.NewOrdinaryObject()
-	cx.Define(ns, cx.InternUnpolled("Now"), storage.ObjectValue(now), storage.FlagsHidden)
-	cx.Define(now, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Temporal.Now"), storage.FlagConfigurable)
+	cx.Define(ns, cx.InternUnpolled("Now"), value.ObjectValue(now), value.FlagsHidden)
+	cx.Define(now, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal.Now"), value.FlagConfigurable)
 	method(cx, now, "timeZoneId", 0, nativeTemporalNowTimeZoneId)
 	method(cx, now, "instant", 0, nativeTemporalNowInstant)
 	method(cx, now, "plainDateTimeISO", 0, nativeTemporalNowPlainDateTimeISO)
@@ -495,30 +495,30 @@ var (
 	nativeTemporalNowPlainTimeISO     = engine.RegisterNative(temporalNowPlainTimeISO)
 )
 
-func temporalNowTimeZoneId(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowTimeZoneId(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.NewString(wtf8.String(SystemTimeZone(cx).ID()))
 }
 
-func temporalNowInstant(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowInstant(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newInstant(cx, systemUTCEpochNanoseconds(cx), nil)
 }
 
-func temporalNowPlainDateTimeISO(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowPlainDateTimeISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tz := temporalNowTimeZone(cx, arg(args, 0))
 	return createPlainDateTime(cx, tz.ISODateTimeFor(systemUTCEpochNanoseconds(cx)), temporal.ISO8601, nil)
 }
 
-func temporalNowZonedDateTimeISO(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowZonedDateTimeISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tz := temporalNowTimeZone(cx, arg(args, 0))
 	return newZonedDateTime(cx, systemUTCEpochNanoseconds(cx), tz, temporal.ISO8601, nil)
 }
 
-func temporalNowPlainDateISO(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowPlainDateISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tz := temporalNowTimeZone(cx, arg(args, 0))
 	return createPlainDate(cx, tz.ISODateTimeFor(systemUTCEpochNanoseconds(cx)).Date, temporal.ISO8601, nil)
 }
 
-func temporalNowPlainTimeISO(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalNowPlainTimeISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tz := temporalNowTimeZone(cx, arg(args, 0))
 	return newPlainTime(cx, tz.ISODateTimeFor(systemUTCEpochNanoseconds(cx)).Time, nil)
 }

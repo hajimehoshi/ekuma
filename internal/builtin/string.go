@@ -9,21 +9,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
 // thisStringValue converts a String.prototype receiver to a string value.
-func thisStringValue(cx *engine.ExecutionContext, this storage.Value, what string) storage.Value {
+func thisStringValue(cx *engine.ExecutionContext, this value.Value, what string) value.Value {
 	if this.IsString() {
 		return this
 	}
@@ -31,7 +31,7 @@ func thisStringValue(cx *engine.ExecutionContext, this storage.Value, what strin
 	return cx.ToStringValue(this)
 }
 
-func requireThisString(cx *engine.ExecutionContext, this storage.Value, what string) storage.Value {
+func requireThisString(cx *engine.ExecutionContext, this value.Value, what string) value.Value {
 	if this.IsString() {
 		return this
 	}
@@ -39,8 +39,8 @@ func requireThisString(cx *engine.ExecutionContext, this storage.Value, what str
 }
 
 // requireThisStringObject is requireThisString for a receiver that is not a string.
-func requireThisStringObject(cx *engine.ExecutionContext, this storage.Value, what string) storage.Value {
-	s, ok := storage.ThisStringValue(this)
+func requireThisStringObject(cx *engine.ExecutionContext, this value.Value, what string) value.Value {
+	s, ok := value.ThisStringValue(this)
 	if !ok {
 		cx.ThrowTypeError("String.prototype." + what + " requires that 'this' be a String")
 	}
@@ -48,13 +48,13 @@ func requireThisStringObject(cx *engine.ExecutionContext, this storage.Value, wh
 }
 
 // rejectRegExp throws a TypeError when the argument v of the method what is a regular expression.
-func rejectRegExp(cx *engine.ExecutionContext, v storage.Value, what string) {
+func rejectRegExp(cx *engine.ExecutionContext, v value.Value, what string) {
 	if v.IsObject() {
 		rejectRegExpObject(cx, v, what)
 	}
 }
 
-func rejectRegExpObject(cx *engine.ExecutionContext, v storage.Value, what string) {
+func rejectRegExpObject(cx *engine.ExecutionContext, v value.Value, what string) {
 	if isRegExp(cx, v) {
 		cx.ThrowTypeError("first argument to String.prototype." + what + " must not be a regular expression")
 	}
@@ -122,8 +122,8 @@ var (
 )
 
 func initString(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicStringPrototype)
-	ctor := lazyConstructor(cx, "String", 1, storage.IntrinsicStringPrototype, nativeStringConstructor)
+	proto := cx.Intrinsic(value.IntrinsicStringPrototype)
+	ctor := lazyConstructor(cx, "String", 1, value.IntrinsicStringPrototype, nativeStringConstructor)
 	method(cx, ctor, "fromCharCode", 1, nativeStringFromCharCode)
 	method(cx, ctor, "fromCodePoint", 1, nativeStringFromCodePoint)
 	method(cx, ctor, "raw", 1, nativeStringRaw)
@@ -142,15 +142,15 @@ func initString(cx *engine.ExecutionContext) {
 	method(cx, proto, "slice", 2, nativeStringSlice)
 	method(cx, proto, "substring", 2, nativeStringSubstring)
 	method(cx, proto, "substr", 2, nativeStringSubstr)
-	cx.SetIntrinsic(storage.IntrinsicStringPrototypeConcat, method(cx, proto, "concat", 1, nativeStringConcat))
+	cx.SetIntrinsic(value.IntrinsicStringPrototypeConcat, method(cx, proto, "concat", 1, nativeStringConcat))
 	method(cx, proto, "repeat", 1, nativeStringRepeat)
 	method(cx, proto, "padStart", 1, nativeStringPadStart)
 	method(cx, proto, "padEnd", 1, nativeStringPadEnd)
 	method(cx, proto, "trim", 0, nativeStringTrim)
 	trimStart := method(cx, proto, "trimStart", 0, nativeStringTrimStart)
 	trimEnd := method(cx, proto, "trimEnd", 0, nativeStringTrimEnd)
-	cx.Define(proto, cx.InternUnpolled("trimLeft"), storage.ObjectValue(trimStart), storage.FlagsHidden)
-	cx.Define(proto, cx.InternUnpolled("trimRight"), storage.ObjectValue(trimEnd), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("trimLeft"), value.ObjectValue(trimStart), value.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("trimRight"), value.ObjectValue(trimEnd), value.FlagsHidden)
 	// The HTML methods of Annex B.
 	method(cx, proto, "anchor", 1, nativeStringAnchor)
 	method(cx, proto, "big", 0, nativeStringBig)
@@ -189,27 +189,27 @@ func initString(cx *engine.ExecutionContext) {
 	cx.LendRegExpLiterals(method(cx, proto, "match", 1, nativeStringMatch))
 	method(cx, proto, "matchAll", 1, nativeStringMatchAll)
 	cx.LendRegExpLiterals(method(cx, proto, "search", 1, nativeStringSearch))
-	cx.SetIntrinsic(storage.IntrinsicStringPrototypeIterator, symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeStringIteratorMethod))
+	cx.SetIntrinsic(value.IntrinsicStringPrototypeIterator, symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolIterator), "[Symbol.iterator]", 0, nativeStringIteratorMethod))
 }
 
-func stringConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.NewString("")
 	if len(args) > 0 {
 		if cx.GetNewTarget() == nil && args[0].IsSymbol() {
-			sym, _ := storage.ThisSymbolValue(args[0])
-			desc, _ := storage.SymbolDescription(sym)
+			sym, _ := value.ThisSymbolValue(args[0])
+			desc, _ := value.SymbolDescription(sym)
 			checkStringLength(cx, len(desc)+8)
 			return cx.NewString("Symbol(" + desc + ")")
 		}
 		s = cx.CopyString(cx.ToStringValue(args[0]))
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
-		return storage.ObjectValue(cx.NewStringObject(s, cx.GetPrototypeFromConstructor(nt, storage.IntrinsicStringPrototype)))
+		return value.ObjectValue(cx.NewStringObject(s, cx.GetPrototypeFromConstructor(nt, value.IntrinsicStringPrototype)))
 	}
 	return s
 }
 
-func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if len(args) == 0 {
 		return cx.NewString("")
 	}
@@ -270,7 +270,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 	return cx.NewASCIIStringBytes(ascii)
 }
 
-func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringFromCodePoint(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	var buf [charactersOnStack]rune
 	points := buf[:0]
 	if len(args) > len(buf) {
@@ -289,11 +289,11 @@ func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args [
 	return s
 }
 
-func stringRaw(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringRaw(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cooked := cx.ToObject(arg(args, 0))
-	raw := cx.ToObject(cx.GetV(storage.ObjectValue(cooked), cx.Key(storage.KeyRaw)))
+	raw := cx.ToObject(cx.GetV(value.ObjectValue(cooked), cx.Key(value.KeyRaw)))
 	n := cx.LengthOfArrayLike(raw)
-	var buf [stringPartsOnStack]storage.Value
+	var buf [stringPartsOnStack]value.Value
 	parts := buf[:0]
 	var length int
 	for i := range n {
@@ -305,20 +305,20 @@ func stringRaw(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	return cx.ConcatStrings(parts)
 }
 
-func stringToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return requireThisString(cx, this, "toString")
 }
 
-func stringValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return requireThisString(cx, this, "valueOf")
 }
 
-func stringCharAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringCharAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "charAt")
 	return quiet.UnitStringAt(cx.Quiet(), s, cx.ToIntegerOrInfinity(arg(args, 0)))
 }
 
-func stringAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "at")
 	n := float64(s.StringLength())
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
@@ -326,34 +326,34 @@ func stringAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 		i += n
 	}
 	if i < 0 || i >= n {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.UnitString(s.UnitAt(cx, int(i)))
 }
 
-func stringCharCodeAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringCharCodeAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "charCodeAt")
 	return quiet.CodeUnitAt(cx.Quiet(), s, cx.ToIntegerOrInfinity(arg(args, 0)))
 }
 
-func stringCodePointAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringCodePointAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "codePointAt")
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
 	n := s.StringLength()
 	if i < 0 || i >= float64(n) {
-		return storage.Undefined
+		return value.Undefined
 	}
-	return storage.Number(float64(s.CodePointAt(cx, int(i))))
+	return value.Number(float64(s.CodePointAt(cx, int(i))))
 }
 
-func stringIndexOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringIndexOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "indexOf")
 	sub := cx.ToStringValue(arg(args, 0))
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
-	return storage.Number(float64(s.UnitIndexOf(cx, sub, from)))
+	return value.Number(float64(s.UnitIndexOf(cx, sub, from)))
 }
 
-func stringLastIndexOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringLastIndexOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "lastIndexOf")
 	sub := cx.ToStringValue(arg(args, 0))
 	n := s.StringLength()
@@ -361,28 +361,28 @@ func stringLastIndexOf(cx *engine.ExecutionContext, this storage.Value, args []s
 	if p := cx.ToNumber(arg(args, 1)); p == p {
 		from = numconv.RelativeIndex(math.Max(numconv.ToIntegerOrInfinity(p), 0), n)
 	}
-	return storage.Number(float64(s.UnitLastIndexOf(cx, sub, from)))
+	return value.Number(float64(s.UnitLastIndexOf(cx, sub, from)))
 }
 
-func stringIncludes(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringIncludes(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "includes")
 	rejectRegExp(cx, arg(args, 0), "includes")
 	sub := cx.ToStringValue(arg(args, 0))
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
-	return storage.Bool(s.UnitIndexOf(cx, sub, from) >= 0)
+	return value.Bool(s.UnitIndexOf(cx, sub, from) >= 0)
 }
 
-func stringStartsWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringStartsWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "startsWith")
 	rejectRegExp(cx, arg(args, 0), "startsWith")
 	sub := cx.ToStringValue(arg(args, 0))
 	n := s.StringLength()
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), n)
 	end := from + sub.StringLength()
-	return storage.Bool(end <= n && s.SubstringEquals(cx, from, end, sub))
+	return value.Bool(end <= n && s.SubstringEquals(cx, from, end, sub))
 }
 
-func stringEndsWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringEndsWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "endsWith")
 	rejectRegExp(cx, arg(args, 0), "endsWith")
 	sub := cx.ToStringValue(arg(args, 0))
@@ -392,10 +392,10 @@ func stringEndsWith(cx *engine.ExecutionContext, this storage.Value, args []stor
 		end = numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(e), 0), n)
 	}
 	start := end - sub.StringLength()
-	return storage.Bool(start >= 0 && s.SubstringEquals(cx, start, end, sub))
+	return value.Bool(start >= 0 && s.SubstringEquals(cx, start, end, sub))
 }
 
-func stringSlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringSlice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "slice")
 	start, end := cx.ToIntegerOrInfinity(arg(args, 0)), math.Inf(1)
 	if e := arg(args, 1); !e.IsUndefined() {
@@ -404,7 +404,7 @@ func stringSlice(cx *engine.ExecutionContext, this storage.Value, args []storage
 	return quiet.SliceString(cx.Quiet(), s, start, end)
 }
 
-func stringSubstring(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringSubstring(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "substring")
 	start, end := cx.ToIntegerOrInfinity(arg(args, 0)), math.Inf(1)
 	if e := arg(args, 1); !e.IsUndefined() {
@@ -413,7 +413,7 @@ func stringSubstring(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return quiet.SubstringOf(cx.Quiet(), s, start, end)
 }
 
-func stringSubstr(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringSubstr(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "substr")
 	n := s.StringLength()
 	start := numconv.RelativeIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
@@ -428,7 +428,7 @@ func stringSubstr(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return cx.Substring(s, start, end)
 }
 
-func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringConcat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.RequireObjectCoercible(this, "String.prototype.concat")
 	s := cx.ToStringValue(this)
 	if len(args) == 0 {
@@ -437,7 +437,7 @@ func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if len(args) == 1 {
 		return cx.Concat(s, cx.ToStringValue(args[0]))
 	}
-	var buf [stringPartsOnStack]storage.Value
+	var buf [stringPartsOnStack]value.Value
 	parts, length := append(buf[:0], s), s.StringByteLength()
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -446,7 +446,7 @@ func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return cx.ConcatStrings(parts)
 }
 
-func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringRepeat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "repeat")
 	n := cx.ToIntegerOrInfinity(arg(args, 0))
 	if n < 0 || math.IsInf(n, 0) {
@@ -492,7 +492,7 @@ var (
 //
 //go:noinline
 func stringPadNative(name string, atStart bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		target := numconv.ToLength(cx.ToNumber(arg(args, 0)))
 		n := int64(s.StringLength())
@@ -553,7 +553,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 	}
 }
 
-func copyASCIIString(dst []byte, s storage.Value) int {
+func copyASCIIString(dst []byte, s value.Value) int {
 	if data, n, ok := s.PackedShortString(); ok {
 		b := shortstrings.Bytes(data)
 		return copy(dst, b[:n])
@@ -561,7 +561,7 @@ func copyASCIIString(dst []byte, s storage.Value) int {
 	return copy(dst, s.String())
 }
 
-func fillASCIIBytes(dst []byte, fill storage.Value) {
+func fillASCIIBytes(dst []byte, fill value.Value) {
 	if len(dst) == 0 {
 		return
 	}
@@ -580,7 +580,7 @@ func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
 	b.WriteString(text)
 }
 
-func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill storage.Value, need int) {
+func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value, need int) {
 	const chunkSize = 4096
 	const pollChunk = 1 << 16
 	if need <= chunkSize {
@@ -620,7 +620,7 @@ func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill storage.Val
 	}
 }
 
-func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, need int, atStart bool) storage.Value {
+func padASCIIString(cx *engine.ExecutionContext, s, fill value.Value, target, need int, atStart bool) value.Value {
 	if target <= 256 {
 		var buf [256]byte
 		if atStart {
@@ -634,7 +634,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 	}
 	var b strings.Builder
 	b.Grow(min(target, poll.Interval))
-	writeASCII := func(v storage.Value) {
+	writeASCII := func(v value.Value) {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
 			b.Write(buf[:n])
@@ -663,7 +663,7 @@ var (
 //
 //go:noinline
 func stringTrimNative(name string, start, end bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		return cx.TrimString(s, start, end)
 	}
@@ -690,7 +690,7 @@ var (
 //
 //go:noinline
 func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		// CreateHTML.
 		s := thisStringValue(cx, this, name)
 		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
@@ -732,20 +732,20 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 	}
 }
 
-func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "localeCompare")
 	that := cx.ToStringValue(arg(args, 0))
 	if s.IsASCII() && that.IsASCII() {
 		// An ASCII string is in every normalization form.
 		if min(s.StringByteLength(), that.StringByteLength()) <= poll.Interval {
-			return storage.Number(float64(storage.CompareStrings(cx, s, that)))
+			return value.Number(float64(value.CompareStrings(cx, s, that)))
 		}
-		return storage.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
+		return value.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
 	}
-	return storage.Number(float64(wtf8.Compare(cx, mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
+	return value.Number(float64(wtf8.Compare(cx, mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
 }
 
-func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "normalize")
 	form := unorm.NFC
 	if f := arg(args, 0); !f.IsUndefined() {
@@ -771,15 +771,15 @@ func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return cx.NewString(mapLimited(cx, str, normalizations[form]))
 }
 
-func stringIsWellFormed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(cx.IsWellFormed(thisStringValue(cx, this, "isWellFormed")))
+func stringIsWellFormed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(cx.IsWellFormed(thisStringValue(cx, this, "isWellFormed")))
 }
 
-func stringToWellFormed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringToWellFormed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.ToWellFormed(thisStringValue(cx, this, "toWellFormed"))
 }
 
-func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.RequireObjectCoercible(this, "String.prototype.split")
 	sepArg, limArg := arg(args, 0), arg(args, 1)
 	if !this.IsString() || limArg.IsObject() {
@@ -790,14 +790,14 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= poll.Interval {
 			if re := cx.Quiet().UnmodifiedRegExpMatcher(sepArg.Object()); re != nil {
 				switch v, res := quiet.SplitUnmodified(cx.Quiet(), sepArg.Object(), re, this, math.MaxUint32, re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0); res {
-				case storage.FastOK:
+				case value.FastOK:
 					return v
-				case storage.FastOverflow:
+				case value.FastOverflow:
 					cx.ThrowRangeError("invalid array length")
 				}
 			}
 		}
-		if m := cx.GetMethod(sepArg, cx.WellKnownSymbol(storage.SymbolSplit)); m != nil {
+		if m := cx.GetMethod(sepArg, cx.WellKnownSymbol(value.SymbolSplit)); m != nil {
 			return cx.Call(m, sepArg, this, limArg)
 		}
 	}
@@ -808,14 +808,14 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	}
 	sep := cx.ToStringValue(sepArg)
 	if limit == 0 {
-		return storage.ObjectValue(cx.NewArray(nil))
+		return value.ObjectValue(cx.NewArray(nil))
 	}
 	if sepArg.IsUndefined() {
-		return storage.ObjectValue(cx.NewArray([]storage.Value{s}))
+		return value.ObjectValue(cx.NewArray([]value.Value{s}))
 	}
 	if sep.StringByteLength() == 0 {
 		n64 := min(uint64(s.StringLength()), uint64(limit))
-		if n64 > uint64(storage.MaxValueSliceLen()) {
+		if n64 > uint64(value.MaxValueSliceLen()) {
 			cx.ThrowRangeError("invalid array length")
 		}
 		n := int(n64)
@@ -831,54 +831,54 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 			out = out[:min(cap(out), i+poll.Interval)]
 			unitStrings(cx, out[i:], s, i)
 		}
-		return storage.ObjectValue(cx.NewArray(out))
+		return value.ObjectValue(cx.NewArray(out))
 	}
 	var pacer poll.Pacer
 	if cx.IsWellFormed(sep) && cx.IsWellFormed(s) {
 		sStr, sepStr := s.String(), sep.String()
 		sepBytes := len(sepStr)
-		initCap := min(int64(limit), 16, storage.MaxValueSliceLen())
+		initCap := min(int64(limit), 16, value.MaxValueSliceLen())
 		out := engine.MakeValuesCap(cx, initCap)
 		var start int
 		for uint32(len(out)) < limit {
 			idx := xstrings.Index(cx, sStr[start:], sepStr)
 			if idx < 0 {
 				var ok bool
-				if out, ok = storage.AppendValue(out, cx.SliceString(s, sStr[start:])); !ok {
+				if out, ok = value.AppendValue(out, cx.SliceString(s, sStr[start:])); !ok {
 					cx.ThrowRangeError("invalid array length")
 				}
 				break
 			}
 			var ok bool
-			if out, ok = storage.AppendValue(out, cx.SliceString(s, sStr[start:start+idx])); !ok {
+			if out, ok = value.AppendValue(out, cx.SliceString(s, sStr[start:start+idx])); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			pacer.Steps(cx, idx+sepBytes)
 			start += idx + sepBytes
 		}
-		return storage.ObjectValue(cx.NewArray(out))
+		return value.ObjectValue(cx.NewArray(out))
 	}
-	var out []storage.Value
+	var out []value.Value
 	sepLen := sep.StringLength()
 	var start int
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(cx, sep, start)
 		if pos < 0 {
 			var ok bool
-			if out, ok = storage.AppendValue(out, cx.Substring(s, start, s.StringLength())); !ok {
+			if out, ok = value.AppendValue(out, cx.Substring(s, start, s.StringLength())); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			break
 		}
 		var ok bool
-		if out, ok = storage.AppendValue(out, cx.Substring(s, start, pos)); !ok {
+		if out, ok = value.AppendValue(out, cx.Substring(s, start, pos)); !ok {
 			cx.ThrowRangeError("invalid array length")
 		}
 		// The search read what precedes the separator.
 		pacer.Steps(cx, pos+sepLen-start)
 		start = pos + sepLen
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
 var (
@@ -895,7 +895,7 @@ var (
 //go:noinline
 func stringReplaceNative(name string, all bool) engine.NativeFunc {
 	fullName := "String.prototype." + name
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.RequireObjectCoercible(this, fullName)
 		pat, rep := arg(args, 0), arg(args, 1)
 		if !this.IsString() || rep.IsObject() && !rep.IsCallable() {
@@ -913,7 +913,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 					return v
 				}
 			}
-			if m := cx.GetMethod(pat, cx.WellKnownSymbol(storage.SymbolReplace)); m != nil {
+			if m := cx.GetMethod(pat, cx.WellKnownSymbol(value.SymbolReplace)); m != nil {
 				return cx.Call(m, pat, this, rep)
 			}
 		}
@@ -964,7 +964,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				if !hasDollar {
 					writeLimited(cx, &b, repStr)
 				} else {
-					subst.write(cx, &b, search.String(), pos, pos+searchLen, substCaptures{}, storage.Undefined)
+					subst.write(cx, &b, search.String(), pos, pos+searchLen, substCaptures{}, value.Undefined)
 				}
 				end = pos + searchLen
 				from := pos + advance
@@ -991,7 +991,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		var end int
 		for pos >= 0 {
 			pacer.Steps(cx, pos+advance-end)
-			replacement := cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(pos)), s))
+			replacement := cx.ToString(cx.Call(rep.Object(), value.Undefined, search, value.Number(float64(pos)), s))
 			writeLimited(cx, &b, s.Substring(cx, end, pos))
 			writeLimited(cx, &b, replacement)
 			end = pos + searchLen
@@ -1009,21 +1009,21 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 }
 
 var (
-	nativeStringMatch = engine.RegisterNativeWithKernels(stringMatchNative("match", storage.SymbolMatch), engine.Kernels{
+	nativeStringMatch = engine.RegisterNativeWithKernels(stringMatchNative("match", value.SymbolMatch), engine.Kernels{
 		Method1:  quiet.StringMatchKernel,
 		Contract: polledContract,
 	})
-	nativeStringMatchAll = engine.RegisterNative(stringMatchNative("matchAll", storage.SymbolMatchAll))
-	nativeStringSearch   = engine.RegisterNative(stringMatchNative("search", storage.SymbolSearch))
+	nativeStringMatchAll = engine.RegisterNative(stringMatchNative("matchAll", value.SymbolMatchAll))
+	nativeStringSearch   = engine.RegisterNative(stringMatchNative("search", value.SymbolSearch))
 )
 
 // stringMatchNative returns the method name of String.prototype, which calls the method key of a
 // regular expression.
 //
 //go:noinline
-func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFunc {
+func stringMatchNative(name string, key value.WellKnownSymbol) engine.NativeFunc {
 	fullName := "String.prototype." + name
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.RequireObjectCoercible(this, fullName)
 		pat := arg(args, 0)
 		if !this.IsString() {
@@ -1047,18 +1047,18 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 			}
 		}
 		s := cx.ToStringValue(this)
-		flags := storage.Undefined
+		flags := value.Undefined
 		if name == "matchAll" {
 			flags = cx.NewString("g")
 		}
 		rx := regExpCreate(cx, pat, flags)
-		return cx.CallValue(cx.GetV(storage.ObjectValue(rx), cx.WellKnownSymbol(key)), storage.ObjectValue(rx), s)
+		return cx.CallValue(cx.GetV(value.ObjectValue(rx), cx.WellKnownSymbol(key)), value.ObjectValue(rx), s)
 	}
 }
 
-func stringIteratorMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringIteratorMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.CopyString(thisStringValue(cx, this, "[Symbol.iterator]"))
-	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.String())))
+	return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.String())))
 }
 
 const (
@@ -1092,7 +1092,7 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 // returns the new parts and length. It throws a RangeError instead when the length would pass
 // MaxStringLength. The strings of a full parts are first joined into one, so parts never grows
 // beyond its capacity.
-func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length int, s storage.Value) ([]storage.Value, int) {
+func appendStringPart(cx *engine.ExecutionContext, parts []value.Value, length int, s value.Value) ([]value.Value, int) {
 	n := s.StringByteLength()
 	if n == 0 {
 		return parts, length
@@ -1113,7 +1113,7 @@ func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length
 
 // unitStrings sets the elements of out to the strings of the code units of s from the index start
 // on.
-func unitStrings(cx *engine.ExecutionContext, out []storage.Value, s storage.Value, start int) {
+func unitStrings(cx *engine.ExecutionContext, out []value.Value, s value.Value, start int) {
 	for i := range out {
 		out[i] = cx.UnitString(s.UnitAt(cx, start+i))
 	}
@@ -1223,7 +1223,7 @@ func mapASCIICaseBytes(dst []byte, src string, toUpper bool) {
 	}
 }
 
-func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) storage.Value {
+func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) value.Value {
 	str := string(s.String())
 	first := firstASCIICaseChange(cx, str, toUpper)
 	if first < 0 {
@@ -1265,7 +1265,7 @@ var (
 //
 //go:noinline
 func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
 			return mapped

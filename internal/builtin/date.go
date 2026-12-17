@@ -7,9 +7,9 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -26,8 +26,8 @@ const (
 )
 
 // thisDate returns the [[DateValue]] of this, or throws a TypeError naming the method.
-func thisDate(cx *engine.ExecutionContext, this storage.Value, name string) float64 {
-	tv, ok := storage.ThisTimeValue(this)
+func thisDate(cx *engine.ExecutionContext, this value.Value, name string) float64 {
+	tv, ok := value.ThisTimeValue(this)
 	if !ok {
 		cx.ThrowTypeError("Date.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
 	}
@@ -118,13 +118,13 @@ var (
 )
 
 func initDate(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicDatePrototype, proto)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicDatePrototype, proto)
 
-	ctor := lazyConstructor(cx, "Date", 7, storage.IntrinsicDatePrototype, nativeDateConstructor)
+	ctor := lazyConstructor(cx, "Date", 7, value.IntrinsicDatePrototype, nativeDateConstructor)
 
 	now := method(cx, ctor, "now", 0, nativeDateNow)
-	cx.SetIntrinsic(storage.IntrinsicDateNow, now)
+	cx.SetIntrinsic(value.IntrinsicDateNow, now)
 	method(cx, ctor, "parse", 1, nativeDateParse)
 	method(cx, ctor, "UTC", 7, nativeDateUTC)
 
@@ -150,18 +150,18 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "toDateString", 0, nativeDateToDateString)
 	method(cx, proto, "toTimeString", 0, nativeDateToTimeString)
 	toUTCString := method(cx, proto, "toUTCString", 0, nativeDateToUTCString)
-	cx.Define(proto, cx.InternUnpolled("toGMTString"), storage.ObjectValue(toUTCString), storage.FlagsHidden)
+	cx.Define(proto, cx.InternUnpolled("toGMTString"), value.ObjectValue(toUTCString), value.FlagsHidden)
 	h := intlHooksOf(cx)
 	toLocaleString := nativeDateToLocaleString
-	if h.DateToLocaleString != (storage.Native{}) {
+	if h.DateToLocaleString != (value.Native{}) {
 		toLocaleString = h.DateToLocaleString
 	}
 	toLocaleDateString := nativeDateToLocaleDateString
-	if h.DateToLocaleDateString != (storage.Native{}) {
+	if h.DateToLocaleDateString != (value.Native{}) {
 		toLocaleDateString = h.DateToLocaleDateString
 	}
 	toLocaleTimeString := nativeDateToLocaleTimeString
-	if h.DateToLocaleTimeString != (storage.Native{}) {
+	if h.DateToLocaleTimeString != (value.Native{}) {
 		toLocaleTimeString = h.DateToLocaleTimeString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
@@ -171,11 +171,11 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "toJSON", 1, nativeDateToJSON)
 
 	toPrimitive := cx.NewNative("[Symbol.toPrimitive]", 1, nativeDateToPrimitive)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToPrimitive), storage.ObjectValue(toPrimitive), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToPrimitive), value.ObjectValue(toPrimitive), value.FlagConfigurable)
 	method(cx, proto, "toTemporalInstant", 0, nativeDateToTemporalInstant)
 }
 
-func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		return cx.StringFromGo(formatDate(cx, "toString", cx.SystemUTCEpochMilliseconds()))
@@ -185,7 +185,7 @@ func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []sto
 	case 0:
 		tv = cx.SystemUTCEpochMilliseconds()
 	case 1:
-		if t, ok := storage.ThisTimeValue(args[0]); ok {
+		if t, ok := value.ThisTimeValue(args[0]); ok {
 			tv = t
 			break
 		}
@@ -203,25 +203,25 @@ func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []sto
 		c[dateYear] = datetime.MakeFullYear(c[dateYear])
 		tv = datetime.TimeClip(datetime.UTC(makeDate(&c), cx.DefaultTimeZone()))
 	}
-	return storage.ObjectValue(cx.NewDateObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicDatePrototype), tv))
+	return value.ObjectValue(cx.NewDateObject(cx.GetPrototypeFromConstructor(nt, value.IntrinsicDatePrototype), tv))
 }
 
-func dateNow(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(cx.SystemUTCEpochMilliseconds())
+func dateNow(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(cx.SystemUTCEpochMilliseconds())
 }
 
-func dateParse(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(datetime.Parse(cx, string(cx.ToString(arg(args, 0))), cx.DefaultTimeZone()))
+func dateParse(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(datetime.Parse(cx, string(cx.ToString(arg(args, 0))), cx.DefaultTimeZone()))
 }
 
-func dateUTC(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateUTC(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	c := [dateComponentCount]float64{dateDay: 1}
 	c[dateYear] = cx.ToNumber(arg(args, 0))
 	for i := 1; i < min(len(args), dateComponentCount); i++ {
 		c[i] = cx.ToNumber(args[i])
 	}
 	c[dateYear] = datetime.MakeFullYear(c[dateYear])
-	return storage.Number(datetime.TimeClip(makeDate(&c)))
+	return value.Number(datetime.TimeClip(makeDate(&c)))
 }
 
 type dateGetterSpec struct {
@@ -306,56 +306,56 @@ var dateGetterSpecs = [...]dateGetterSpec{
 var nativeDateGetComponent = engine.RegisterNative(dateGetComponent)
 
 // dateGetComponent implements the component getters of Date.prototype. Its state is a *dateGetterSpec.
-func dateGetComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateGetComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	spec := cx.ActiveNativeState().(*dateGetterSpec)
 	t := thisDate(cx, this, string(spec.name))
 	if math.IsNaN(t) {
-		return storage.Number(t)
+		return value.Number(t)
 	}
 	if spec.local {
 		t = datetime.LocalTime(t, cx.DefaultTimeZone())
 	}
-	return storage.Number(spec.component(t))
+	return value.Number(spec.component(t))
 }
 
-func dateGetDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateGetDay(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisDate(cx, this, "getDay")
 	if math.IsNaN(t) {
-		return storage.Number(t)
+		return value.Number(t)
 	}
-	return storage.Number(datetime.WeekDay(datetime.LocalTime(t, cx.DefaultTimeZone())))
+	return value.Number(datetime.WeekDay(datetime.LocalTime(t, cx.DefaultTimeZone())))
 }
 
-func dateGetUTCDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateGetUTCDay(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisDate(cx, this, "getUTCDay")
 	if math.IsNaN(t) {
-		return storage.Number(t)
+		return value.Number(t)
 	}
-	return storage.Number(datetime.WeekDay(t))
+	return value.Number(datetime.WeekDay(t))
 }
 
-func dateGetTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(thisDate(cx, this, "getTime"))
+func dateGetTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(thisDate(cx, this, "getTime"))
 }
 
-func dateGetTimezoneOffset(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateGetTimezoneOffset(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisDate(cx, this, "getTimezoneOffset")
 	if math.IsNaN(t) {
-		return storage.Number(t)
+		return value.Number(t)
 	}
-	return storage.Number((t - datetime.LocalTime(t, cx.DefaultTimeZone())) / 60000)
+	return value.Number((t - datetime.LocalTime(t, cx.DefaultTimeZone())) / 60000)
 }
 
-func dateValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(thisDate(cx, this, "valueOf"))
+func dateValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(thisDate(cx, this, "valueOf"))
 }
 
-func dateGetYear(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateGetYear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisDate(cx, this, "getYear")
 	if math.IsNaN(t) {
-		return storage.Number(t)
+		return value.Number(t)
 	}
-	return storage.Number(datetime.YearFromTime(datetime.LocalTime(t, cx.DefaultTimeZone())) - 1900)
+	return value.Number(datetime.YearFromTime(datetime.LocalTime(t, cx.DefaultTimeZone())) - 1900)
 }
 
 type dateSetterSpec struct {
@@ -455,7 +455,7 @@ var dateSetterSpecs = [...]dateSetterSpec{
 var nativeDateSetComponent = engine.RegisterNative(dateSetComponent)
 
 // dateSetComponent implements the component setters of Date.prototype. Its state is a *dateSetterSpec.
-func dateSetComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateSetComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	spec := cx.ActiveNativeState().(*dateSetterSpec)
 	t := thisDate(cx, this, string(spec.name))
 	var vals [dateComponentCount]float64
@@ -468,7 +468,7 @@ func dateSetComponent(cx *engine.ExecutionContext, this storage.Value, args []st
 	case math.IsNaN(t) && spec.first == dateYear:
 		t = 0
 	case math.IsNaN(t):
-		return storage.Number(t)
+		return value.Number(t)
 	case spec.local:
 		t = datetime.LocalTime(t, tz)
 	}
@@ -479,18 +479,18 @@ func dateSetComponent(cx *engine.ExecutionContext, this storage.Value, args []st
 		u = datetime.UTC(u, tz)
 	}
 	u = datetime.TimeClip(u)
-	storage.SetDateValue(this, u)
-	return storage.Number(u)
+	value.SetDateValue(this, u)
+	return value.Number(u)
 }
 
-func dateSetTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateSetTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	thisDate(cx, this, "setTime")
 	t := datetime.TimeClip(cx.ToNumber(arg(args, 0)))
-	storage.SetDateValue(this, t)
-	return storage.Number(t)
+	value.SetDateValue(this, t)
+	return value.Number(t)
 }
 
-func dateSetYear(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateSetYear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisDate(cx, this, "setYear")
 	y := cx.ToNumber(arg(args, 0))
 	tz := cx.DefaultTimeZone()
@@ -502,8 +502,8 @@ func dateSetYear(cx *engine.ExecutionContext, this storage.Value, args []storage
 	c := components(t)
 	c[dateYear] = datetime.MakeFullYear(y)
 	u := datetime.TimeClip(datetime.UTC(makeDate(&c), tz))
-	storage.SetDateValue(this, u)
-	return storage.Number(u)
+	value.SetDateValue(this, u)
+	return value.Number(u)
 }
 
 var (
@@ -526,7 +526,7 @@ var (
 //
 //go:noinline
 func dateStringNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		tv := thisDate(cx, this, name)
 		if math.IsNaN(tv) {
 			return cx.NewString("Invalid Date")
@@ -535,7 +535,7 @@ func dateStringNative(name string) engine.NativeFunc {
 	}
 }
 
-func dateToISOString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateToISOString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tv := thisDate(cx, this, "toISOString")
 	if math.IsNaN(tv) {
 		cx.ThrowRangeError("invalid time value")
@@ -543,18 +543,18 @@ func dateToISOString(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return cx.NewString(wtf8.String(datetime.ISOString(tv)))
 }
 
-func dateToJSON(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	o := storage.ObjectValue(cx.ToObject(this))
+func dateToJSON(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	o := value.ObjectValue(cx.ToObject(this))
 	tv := cx.ToPrimitive(o, engine.HintNumber)
 	if tv.IsNumber() {
 		if n := tv.Number(); math.IsNaN(n) || math.IsInf(n, 0) {
-			return storage.Null
+			return value.Null
 		}
 	}
-	return cx.CallValue(cx.GetV(o, cx.Key(storage.KeyToISOString)), o)
+	return cx.CallValue(cx.GetV(o, cx.Key(value.KeyToISOString)), o)
 }
 
-func dateToPrimitive(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateToPrimitive(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := thisObject(cx, this, "Date.prototype[Symbol.toPrimitive]")
 	h := arg(args, 0)
 	if h.IsString() {
@@ -566,5 +566,5 @@ func dateToPrimitive(cx *engine.ExecutionContext, this storage.Value, args []sto
 		}
 	}
 	cx.ThrowTypeError("invalid hint: " + cx.DisplayString(h))
-	return storage.Undefined
+	return value.Undefined
 }

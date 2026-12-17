@@ -6,13 +6,13 @@ package json
 import (
 	"strconv"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // RawJSON implements JSON.rawJSON.
-func RawJSON(cx *engine.ExecutionContext, text storage.Value) storage.Value {
+func RawJSON(cx *engine.ExecutionContext, text value.Value) value.Value {
 	s := cx.CopyString(cx.ToStringValue(text))
 	str := s.String()
 	if str == "" || isSpace(str[0]) || isSpace(str[len(str)-1]) {
@@ -26,12 +26,12 @@ func RawJSON(cx *engine.ExecutionContext, text storage.Value) storage.Value {
 	}
 	// The object is frozen: its only property is read-only and it accepts no others.
 	o := cx.NewRawJSONObject()
-	cx.Define(o, cx.Intern("rawJSON"), s, storage.FlagEnumerable)
+	cx.Define(o, cx.Intern("rawJSON"), s, value.FlagEnumerable)
 	cx.PreventExtensions(o)
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
 // IsRawJSON implements JSON.isRawJSON.
-func IsRawJSON(v storage.Value) bool {
+func IsRawJSON(v value.Value) bool {
 	return v.IsObject() && v.Object().IsRawJSON()
 }

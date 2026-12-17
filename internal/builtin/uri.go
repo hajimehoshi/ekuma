@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -57,7 +57,7 @@ func initURIFunctions(cx *engine.ExecutionContext) {
 	lazyGlobalMethod(cx, "unescape", 1, nativeGlobalUnescape)
 }
 
-func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalDecodeURI(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if decoded, changed := uriDecode(cx, s.String(), uriReserved+"#"); changed {
 		return decoded
@@ -65,7 +65,7 @@ func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return cx.CopyString(s)
 }
 
-func globalDecodeURIComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalDecodeURIComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if decoded, changed := uriDecode(cx, s.String(), ""); changed {
 		return decoded
@@ -73,7 +73,7 @@ func globalDecodeURIComponent(cx *engine.ExecutionContext, this storage.Value, a
 	return cx.CopyString(s)
 }
 
-func globalEncodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalEncodeURI(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if encoded, changed := uriEncode(cx, s.String(), &uriEncodeSet); changed {
 		return encoded
@@ -81,7 +81,7 @@ func globalEncodeURI(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return cx.CopyString(s)
 }
 
-func globalEncodeURIComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalEncodeURIComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if encoded, changed := uriEncode(cx, s.String(), &uriComponentSet); changed {
 		return encoded
@@ -89,11 +89,11 @@ func globalEncodeURIComponent(cx *engine.ExecutionContext, this storage.Value, a
 	return cx.CopyString(s)
 }
 
-func globalEscape(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalEscape(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return escape(cx, cx.ToString(arg(args, 0)))
 }
 
-func globalUnescape(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalUnescape(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if unescaped, changed := unescape(cx, s.String()); changed {
 		return unescaped
@@ -106,7 +106,7 @@ func throwURIError(cx *engine.ExecutionContext, msg string) {
 }
 
 // uriEncode implements Encode. The ASCII characters in extraUnescaped are not escaped.
-func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]bool) (storage.Value, bool) {
+func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]bool) (value.Value, bool) {
 	var i int
 	for {
 		end := min(len(s), i+uriRun)
@@ -117,7 +117,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 		cx.Poll()
 	}
 	if i == len(s) {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	var b strings.Builder
 	b.Grow(min(len(s), uriRun))
@@ -192,9 +192,9 @@ func hexDigit(c byte) (byte, bool) {
 }
 
 // uriDecode implements Decode. Escapes of the ASCII characters in preserveEscapeSet are kept.
-func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (storage.Value, bool) {
+func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (value.Value, bool) {
 	if wtf8.IndexByte(cx, s, '%') < 0 {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(min(len(s), uriRun))
@@ -265,7 +265,7 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i
 }
 
 // escape implements the Annex B function escape.
-func escape(cx *engine.ExecutionContext, s wtf8.String) storage.Value {
+func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
 	var b strings.Builder
 	b.Grow(min(len(s), escapeRun))
 	var units []uint16
@@ -305,9 +305,9 @@ func escapeUnits(b *strings.Builder, us []uint16) {
 }
 
 // unescape implements the Annex B function unescape.
-func unescape(cx *engine.ExecutionContext, s wtf8.String) (storage.Value, bool) {
+func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 	if wtf8.IndexByte(cx, s, '%') < 0 {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(min(len(s), uriRun))

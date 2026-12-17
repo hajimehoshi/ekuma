@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func evalBuiltinScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
+func evalBuiltinScript(t *testing.T, cx *engine.ExecutionContext, name, src string) value.Value {
 	t.Helper()
 	s, err := cx.ParseScript(nil, name, wtf8.String(src))
 	if err != nil {
@@ -42,24 +42,24 @@ func TestArrayIterationRepresentations(t *testing.T) {
 		({ packedInts, packedNums, boxed, sparse });
 	`).Object()
 
-	getFixture := func(name string) *storage.Object {
+	getFixture := func(name string) *value.Object {
 		t.Helper()
-		var o *storage.Object
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(fixtures, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(fixtures, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getFixture("packedInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getFixture("packedInts")).IsPackedInts() {
 		t.Fatal("packedInts fixture is not PackedInts")
 	}
-	if !getFixture("packedNums").Raw().IsPackedNums() {
+	if !arrayPackingOf(getFixture("packedNums")).IsPackedNums() {
 		t.Fatal("packedNums fixture is not PackedNums")
 	}
-	if getFixture("boxed").Raw().IsPacked() {
+	if arrayPackingOf(getFixture("boxed")).IsPacked() {
 		t.Fatal("boxed fixture is unexpectedly packed")
 	}
-	if getFixture("sparse").Raw().IsPacked() {
+	if arrayPackingOf(getFixture("sparse")).IsPacked() {
 		t.Fatal("sparse fixture is unexpectedly packed")
 	}
 
@@ -396,21 +396,21 @@ func TestArrayFilterFastPathAndSpecies(t *testing.T) {
 		({ intRes, numRes, mixedRes });
 	`).Object()
 
-	getRes := func(name string) *storage.Object {
+	getRes := func(name string) *value.Object {
 		t.Helper()
-		var o *storage.Object
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getRes("intRes").Raw().IsPackedInts() {
-		t.Errorf("intRes is not PackedInts (PackedNums=%t)", getRes("intRes").Raw().IsPackedNums())
+	if !arrayPackingOf(getRes("intRes")).IsPackedInts() {
+		t.Errorf("intRes is not PackedInts (PackedNums=%t)", arrayPackingOf(getRes("intRes")).IsPackedNums())
 	}
-	if !getRes("numRes").Raw().IsPackedNums() {
-		t.Errorf("numRes is not PackedNums (PackedInts=%t)", getRes("numRes").Raw().IsPackedInts())
+	if !arrayPackingOf(getRes("numRes")).IsPackedNums() {
+		t.Errorf("numRes is not PackedNums (PackedInts=%t)", arrayPackingOf(getRes("numRes")).IsPackedInts())
 	}
-	if getRes("mixedRes").Raw().IsPacked() {
+	if arrayPackingOf(getRes("mixedRes")).IsPacked() {
 		t.Errorf("mixedRes is unexpectedly packed")
 	}
 }
@@ -493,9 +493,9 @@ func TestArrayPackedResults(t *testing.T) {
 			ints: false,
 		},
 	} {
-		var raw storage.Raw
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object())
 		})
 		if got, want := raw.IsPackedInts(), tc.ints; got != want || !raw.IsPacked() {
 			t.Errorf("%s: PackedInts %t, PackedNums %t, want PackedInts %t", tc.name, got, raw.IsPackedNums(), want)
@@ -504,9 +504,9 @@ func TestArrayPackedResults(t *testing.T) {
 
 	// Pushes in a closure that added a value other than a number to unboxed numbers reserve
 	// boxed room.
-	var raw storage.Raw
+	var raw arrayPacking
 	cx.Run(func() {
-		raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String("pushAfterString")))).Object().Raw()
+		raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String("pushAfterString")))).Object())
 	})
 	if raw.IsPacked() {
 		t.Errorf("pushAfterString: PackedInts %t, PackedNums %t, want boxed", raw.IsPackedInts(), raw.IsPackedNums())
@@ -591,10 +591,10 @@ func TestArrayToSortedAndIteratorToArray(t *testing.T) {
 		({ iterInts, iterNums, iterMixed });
 	`).Object()
 
-	checkRaw := func(name string) storage.Raw {
-		var raw storage.Raw
+	checkRaw := func(name string) arrayPacking {
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(name)))).Object())
 		})
 		return raw
 	}
@@ -738,9 +738,9 @@ func TestArrayBuilderPromotion(t *testing.T) {
 		{"fromGenStrings200", wantBoxed},
 		{"fromGenMixedAt10", wantBoxed},
 	} {
-		var raw storage.Raw
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object())
 		})
 		switch tc.want {
 		case wantInts:
@@ -1154,9 +1154,9 @@ func TestArrayFlatAndFlatMap(t *testing.T) {
 		{"flatMapMixed", wantBoxed},
 		{"flatMapScalar", wantNums}, // 100 ints: > packElemsThreshold (16) and < packedIntThreshold (128)
 	} {
-		var raw storage.Raw
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object())
 		})
 		switch tc.want {
 		case wantInts:
@@ -1495,9 +1495,9 @@ func TestArrayStorageOptimizationsAndKernels(t *testing.T) {
 		{"spreadNegZero", wantNums},
 		{"pushInts", wantInts},
 	} {
-		var raw storage.Raw
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object())
 		})
 		switch tc.want {
 		case wantInts:
@@ -1863,9 +1863,9 @@ func TestArrayBuiltinOptimizations(t *testing.T) {
 		{"toSplTaLarge", wantInts},
 		{"withTaLarge", wantInts},
 	} {
-		var raw storage.Raw
+		var raw arrayPacking
 		cx.Run(func() {
-			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+			raw = arrayPackingOf(cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object())
 		})
 		switch tc.want {
 		case wantInts:
@@ -2023,17 +2023,17 @@ func TestApplyPreservesPackedArrays(t *testing.T) {
 		({ packedInts, packedNums });
 	`).Object()
 
-	getFixture := func(name string) *storage.Object {
-		var o *storage.Object
+	getFixture := func(name string) *value.Object {
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(fixtures, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(fixtures, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getFixture("packedInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getFixture("packedInts")).IsPackedInts() {
 		t.Error("packedInts was unpacked by apply / Reflect.apply")
 	}
-	if !getFixture("packedNums").Raw().IsPackedNums() {
+	if !arrayPackingOf(getFixture("packedNums")).IsPackedNums() {
 		t.Error("packedNums was unpacked by apply / Reflect.apply")
 	}
 }
@@ -2095,17 +2095,17 @@ func TestArrayFromDenseFastPath(t *testing.T) {
 		({ copyInts, copyNums });
 	`).Object()
 
-	getRes := func(name string) *storage.Object {
-		var o *storage.Object
+	getRes := func(name string) *value.Object {
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getRes("copyInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getRes("copyInts")).IsPackedInts() {
 		t.Error("Array.from(packedInts) did not preserve PackedInts")
 	}
-	if !getRes("copyNums").Raw().IsPackedNums() {
+	if !arrayPackingOf(getRes("copyNums")).IsPackedNums() {
 		t.Error("Array.from(packedNums) did not preserve PackedNums")
 	}
 }
@@ -2156,20 +2156,20 @@ func TestArrayFlatAndFlatMapBulkAppend(t *testing.T) {
 		({ flatInts, flatMixedNum, fmInts });
 	`).Object()
 
-	getRes := func(name string) *storage.Object {
-		var o *storage.Object
+	getRes := func(name string) *value.Object {
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getRes("flatInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getRes("flatInts")).IsPackedInts() {
 		t.Error("flatInts is not PackedInts")
 	}
-	if !getRes("flatMixedNum").Raw().IsPackedNums() {
+	if !arrayPackingOf(getRes("flatMixedNum")).IsPackedNums() {
 		t.Error("flatMixedNum is not PackedNums")
 	}
-	if !getRes("fmInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getRes("fmInts")).IsPackedInts() {
 		t.Error("fmInts is not PackedInts")
 	}
 }
@@ -2205,17 +2205,30 @@ func TestJSONStringifyPackedArrays(t *testing.T) {
 		({ packedInts, packedNums });
 	`).Object()
 
-	getRes := func(name string) *storage.Object {
-		var o *storage.Object
+	getRes := func(name string) *value.Object {
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(res, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getRes("packedInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getRes("packedInts")).IsPackedInts() {
 		t.Error("packedInts was unpacked by JSON.stringify")
 	}
-	if !getRes("packedNums").Raw().IsPackedNums() {
+	if !arrayPackingOf(getRes("packedNums")).IsPackedNums() {
 		t.Error("packedNums was unpacked by JSON.stringify")
 	}
+}
+
+type arrayPacking struct {
+	packed, ints, nums bool
+}
+
+func (a arrayPacking) IsPacked() bool     { return a.packed }
+func (a arrayPacking) IsPackedInts() bool { return a.ints }
+func (a arrayPacking) IsPackedNums() bool { return a.nums }
+
+func arrayPackingOf(o *value.Object) arrayPacking {
+	p, pi, pn := engine.ArrayPacking(o)
+	return arrayPacking{packed: p, ints: pi, nums: pn}
 }

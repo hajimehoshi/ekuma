@@ -49,33 +49,33 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.getGlobalLexical": 1,
 		"ExecutionContext.setGlobal":        2,
 	},
-	"Object.AccessorAt": {
+	"ObjectAccessorAt": {
 		"ExecutionContext.GetVCached":     1,
 		"ExecutionContext.getOwnProperty": 1,
 		"ExecutionContext.setNamed":       1,
 		"agent.exec":                      1,
 	},
-	"Object.AppendElem": {
+	"ObjectAppendElem": {
 		"agent.exec": 2,
 	},
-	"Object.FreezeLength": {
+	"ObjectFreezeLength": {
 		"ExecutionContext.defineArrayLength": 1,
 		"agent.execClassDecorateImportOp":    1,
 	},
-	"Object.GrowLength": {
+	"ObjectGrowLength": {
 		"ExecutionContext.setArrayLength": 1,
 	},
-	"Object.InitBinding": {
+	"ObjectInitBinding": {
 		"ExecutionContext.initGlobalLex": 1,
 	},
-	"Object.PushElement": {
+	"ObjectPushElement": {
 		"ExecutionContext.arrayAppend": 1,
 		"ExecutionContext.arrayHole":   1,
 	},
-	"Object.SetArrayIndex": {
+	"ObjectSetArrayIndex": {
 		"ExecutionContext.newIndexString": 1,
 	},
-	"Object.SlotValue": {
+	"ObjectSlotValue": {
 		"ExecutionContext.getGlobal":         1,
 		"ExecutionContext.getGlobalLexical":  1,
 		"ExecutionContext.getIndex":          1,
@@ -85,14 +85,14 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.setGlobal":         1,
 		"ExecutionContext.setPrivate":        1,
 	},
-	"Object.StoreElement": {
+	"ObjectStoreElement": {
 		"ExecutionContext.setIndex":   1,
 		"ExecutionContext.storeValue": 1,
 	},
-	"Object.StoreMapped": {
+	"ObjectStoreMapped": {
 		"ExecutionContext.defineMappedArgument": 3,
 	},
-	"Poller.TruncateElements": {
+	"PollerTruncateElements": {
 		"ExecutionContext.setArrayLength": 1,
 		"ExecutionContext.truncateArray":  1,
 	},
@@ -103,10 +103,10 @@ var unguardedUses = map[string]map[string]int{
 	"PropCache.RememberAbsent": {
 		"ExecutionContext.getNamed": 1,
 	},
-	"RealmPart.AddMappedElement": {
+	"RealmAddMappedElement": {
 		"ExecutionContext.newArguments": 1,
 	},
-	"Space.Remove": {
+	"SpaceRemove": {
 		"ExecutionContext.deleteMappedArgument": 1,
 		"ExecutionContext.deleteOwnSlot":        1,
 		"ExecutionContext.setArrayLength":       1,
@@ -142,7 +142,7 @@ func TestRawAccess(t *testing.T) {
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		prog.checkUses(t, useRule{
 			what:         "raw access to an object",
-			objs:         prog.function(t, "Object.Raw"),
+			objs:         prog.function(t, "ObjectRaw"),
 			owners:       []string{"agent.exec", "agent.execFast", "agent.trySimpleNewWrapper"},
 			skipValidate: true,
 		})

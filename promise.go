@@ -8,8 +8,8 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // PromiseResolver resolves or rejects the promise that [Realm.NewPromise] returns with it, as
@@ -62,7 +62,7 @@ func checkRejection(x any) {
 
 func (r *PromiseResolver) settle(x any, reject bool) error {
 	vm, cx := r.realm.vm, r.realm.cx
-	var v storage.Value
+	var v value.Value
 	if err, ok := x.(error); reject && ok {
 		se, _ := errors.AsType[*ScriptError](err)
 		v = vm.thrownValue(cx, se, err)

@@ -38,9 +38,9 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -117,8 +117,8 @@ type ScriptError struct {
 	// Value is the thrown value.
 	Value Value
 
-	err  *storage.Error
-	orig storage.Value
+	err  *value.Error
+	orig value.Value
 }
 
 // Error returns the stack trace or the message of a thrown object that has one,
@@ -127,7 +127,7 @@ func (e *ScriptError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.err != nil && storage.SameValueSnapshot(e.Value.value, e.orig) {
+	if e.err != nil && value.SameValueSnapshot(e.Value.value, e.orig) {
 		return e.err.Error()
 	}
 	return engine.ThrownMessage(e.Value.value)
@@ -139,10 +139,10 @@ func (e *ScriptError) Unwrap() error {
 		return nil
 	}
 	var goErr error
-	if e.err != nil && storage.SameValueSnapshot(e.Value.value, e.orig) {
+	if e.err != nil && value.SameValueSnapshot(e.Value.value, e.orig) {
 		goErr = e.err.GoError()
 	} else {
-		goErr = storage.GoError(e.Value.value)
+		goErr = value.GoError(e.Value.value)
 	}
 	if ie, ok := goErr.(*xerrors.InternalError); ok {
 		return &InternalError{
@@ -171,7 +171,7 @@ func publicErrorIn(vm *VM, cx *engine.ExecutionContext, err error) error {
 			Message: se.Message,
 		}
 	}
-	if ex, ok := errors.AsType[*storage.Error](err); ok {
+	if ex, ok := errors.AsType[*value.Error](err); ok {
 		v := ex.Value
 		var val Value
 		if vm != nil {
@@ -280,7 +280,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 }
 
 // thrownValue returns the JavaScript value that the error of a [Func] throws.
-func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error) storage.Value {
+func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error) value.Value {
 	if se != nil {
 		return vm.acceptResult(se.Value)
 	}

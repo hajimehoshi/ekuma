@@ -6,21 +6,21 @@ package builtin
 import (
 	"math"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // newInstant implements CreateTemporalInstant.
-func newInstant(cx *engine.ExecutionContext, ns temporal.Int128, nt *storage.Object) storage.Value {
+func newInstant(cx *engine.ExecutionContext, ns temporal.Int128, nt *value.Object) value.Value {
 	slots := makeInstantSlots(cx, ns)
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalInstantPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicTemporalInstantPrototype)
+	return value.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
-func thisInstant(cx *engine.ExecutionContext, this storage.Value, name string) *instantSlots {
-	s, ok := storage.TemporalData(this).(*instantSlots)
+func thisInstant(cx *engine.ExecutionContext, this value.Value, name string) *instantSlots {
+	s, ok := value.TemporalData(this).(*instantSlots)
 	if !ok {
 		incompatible(cx, "Temporal.Instant.prototype."+name, this)
 	}
@@ -28,9 +28,9 @@ func thisInstant(cx *engine.ExecutionContext, this storage.Value, name string) *
 }
 
 // toTemporalInstant implements ToTemporalInstant, returning the epoch nanoseconds.
-func toTemporalInstant(cx *engine.ExecutionContext, item storage.Value) temporal.Int128 {
+func toTemporalInstant(cx *engine.ExecutionContext, item value.Value) temporal.Int128 {
 	if item.IsObject() {
-		switch s := storage.TemporalData(item).(type) {
+		switch s := value.TemporalData(item).(type) {
 		case *instantSlots:
 			return s.ns
 		case *zonedDateTimeSlots:
@@ -67,8 +67,8 @@ var maximumInstantIncrements = map[temporal.Unit]int64{
 	temporal.UnitNanosecond:  86400e9,
 }
 
-func initTemporalInstant(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := temporalConstructor(cx, ns, "Instant", 1, storage.IntrinsicTemporalInstantPrototype, nativeInstantConstructor)
+func initTemporalInstant(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := temporalConstructor(cx, ns, "Instant", 1, value.IntrinsicTemporalInstantPrototype, nativeInstantConstructor)
 	method(cx, ctor, "from", 1, nativeInstantFrom)
 	method(cx, ctor, "fromEpochMilliseconds", 1, nativeInstantFromEpochMilliseconds)
 	method(cx, ctor, "fromEpochNanoseconds", 1, nativeInstantFromEpochNanoseconds)
@@ -114,7 +114,7 @@ var (
 //
 //go:noinline
 func instantAddNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisInstant(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -135,7 +135,7 @@ func instantAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func instantUntilNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisInstant(cx, this, name)
 		other := toTemporalInstant(cx, arg(args, 0))
 		opts := getOptionsObject(cx, arg(args, 1))
@@ -156,22 +156,22 @@ func instantUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func instantToJSONNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisInstant(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalInstantToString(s.ns, nil, temporal.PrecisionAuto)))
 	}
 }
 
-func instantConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := newTarget(cx, "Temporal.Instant")
 	return newInstant(cx, bigIntToEpochNs(cx, arg(args, 0)), nt)
 }
 
-func instantFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newInstant(cx, toTemporalInstant(cx, arg(args, 0)), nil)
 }
 
-func instantFromEpochMilliseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantFromEpochMilliseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := cx.ToNumber(arg(args, 0))
 	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
 		cx.ThrowRangeError("epoch milliseconds must be an integer")
@@ -182,25 +182,25 @@ func instantFromEpochMilliseconds(cx *engine.ExecutionContext, this storage.Valu
 	return newInstant(cx, temporal.Mul64(int64(n), 1_000_000), nil)
 }
 
-func instantFromEpochNanoseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantFromEpochNanoseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newInstant(cx, bigIntToEpochNs(cx, arg(args, 0)), nil)
 }
 
-func instantCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	one := toTemporalInstant(cx, arg(args, 0))
 	two := toTemporalInstant(cx, arg(args, 1))
 	return compareResult(one.Cmp(two))
 }
 
-func instantEpochMilliseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantEpochMilliseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return epochMilliseconds(thisInstant(cx, this, "epochMilliseconds").ns)
 }
 
-func instantEpochNanoseconds(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantEpochNanoseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return epochNsValue(cx, thisInstant(cx, this, "epochNanoseconds").ns)
 }
 
-func instantRound(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantRound(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisInstant(cx, this, "round")
 	opts := roundToOptions(cx, arg(args, 0), "smallestUnit")
 	increment := getRoundingIncrementOption(cx, opts)
@@ -211,12 +211,12 @@ func instantRound(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return newInstant(cx, temporal.RoundTemporalInstant(s.ns, increment, unit, mode), nil)
 }
 
-func instantEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantEquals(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisInstant(cx, this, "equals")
-	return storage.Bool(s.ns.Cmp(toTemporalInstant(cx, arg(args, 0))) == 0)
+	return value.Bool(s.ns.Cmp(toTemporalInstant(cx, arg(args, 0))) == 0)
 }
 
-func instantToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisInstant(cx, this, "toString")
 	opts := getOptionsObject(cx, arg(args, 0))
 	digits := getFractionalSecondDigitsOption(cx, opts)
@@ -237,7 +237,7 @@ func instantToString(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return cx.NewString(wtf8.String(temporal.TemporalInstantToString(rounded, tz, p.Precision)))
 }
 
-func instantToZonedDateTimeISO(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func instantToZonedDateTimeISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisInstant(cx, this, "toZonedDateTimeISO")
 	tz := toTimeZone(cx, arg(args, 0))
 	return newZonedDateTime(cx, s.ns, tz, temporal.ISO8601, nil)

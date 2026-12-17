@@ -4,8 +4,8 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 var (
@@ -15,24 +15,24 @@ var (
 
 // initAbstractModuleSource creates %AbstractModuleSource%, which is not a global.
 func initAbstractModuleSource(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	c := cx.NewNativeConstructor("AbstractModuleSource", 0, nativeAbstractModuleSourceConstructor)
-	cx.Define(c, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), 0)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
-	getter(cx, proto, cx.WellKnownSymbol(storage.SymbolToStringTag), "[Symbol.toStringTag]", nativeAbstractModuleSourceToStringTag)
-	cx.SetIntrinsic(storage.IntrinsicAbstractModuleSource, c)
-	cx.SetIntrinsic(storage.IntrinsicAbstractModuleSourcePrototype, proto)
+	cx.Define(c, cx.Key(value.KeyPrototype), value.ObjectValue(proto), 0)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
+	getter(cx, proto, cx.WellKnownSymbol(value.SymbolToStringTag), "[Symbol.toStringTag]", nativeAbstractModuleSourceToStringTag)
+	cx.SetIntrinsic(value.IntrinsicAbstractModuleSource, c)
+	cx.SetIntrinsic(value.IntrinsicAbstractModuleSourcePrototype, proto)
 }
 
-func abstractModuleSourceConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func abstractModuleSourceConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.ThrowTypeError("AbstractModuleSource cannot be constructed")
-	return storage.Undefined
+	return value.Undefined
 }
 
-func abstractModuleSourceToStringTag(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func abstractModuleSourceToStringTag(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	name, ok := cx.ModuleSourceClassName(this)
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.StringFromGo(name)
 }

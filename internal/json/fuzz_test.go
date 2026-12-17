@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -65,35 +65,35 @@ func FuzzJSONParseAndStringify(f *testing.F) {
 		var s json.Stringifier
 
 		// Exercise JSON.rawJSON and verify stringify preserves valid raw JSON verbatim.
-		rawFn := cx.NewFunction("rawJSON", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		rawFn := cx.NewFunction("rawJSON", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 			raw := json.RawJSON(cx, cx.NewString(wdata))
 			if !json.IsRawJSON(raw) {
 				t.Errorf("IsRawJSON(%q) = false, want true", wdata)
 			}
-			out := s.Stringify(cx, raw, storage.Undefined, storage.Undefined)
+			out := s.Stringify(cx, raw, value.Undefined, value.Undefined)
 			if !out.IsString() || out.String() != wdata {
 				t.Errorf("Stringify(RawJSON(%q)) = %v, want %q", wdata, out, wdata)
 			}
-			return storage.Undefined
+			return value.Undefined
 		})
-		_, _ = cx.HostCall(rawFn, storage.Undefined, nil)
+		_, _ = cx.HostCall(rawFn, value.Undefined, nil)
 		if host.Interrupted() {
 			return
 		}
 
 		// Exercise JSON.parse -> JSON.stringify round-trip stability.
-		parseFn := cx.NewFunction("parse", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		parseFn := cx.NewFunction("parse", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 			return p.Parse(cx, wdata)
 		})
-		v, err := cx.HostCall(parseFn, storage.Undefined, nil)
+		v, err := cx.HostCall(parseFn, value.Undefined, nil)
 		if err != nil {
 			return
 		}
 
-		stringifyCompact := cx.NewFunction("stringifyCompact", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
-			return s.Stringify(cx, v, storage.Undefined, storage.Undefined)
+		stringifyCompact := cx.NewFunction("stringifyCompact", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+			return s.Stringify(cx, v, value.Undefined, value.Undefined)
 		})
-		str1, err := cx.HostCall(stringifyCompact, storage.Undefined, nil)
+		str1, err := cx.HostCall(stringifyCompact, value.Undefined, nil)
 		if err != nil {
 			return
 		}
@@ -101,11 +101,11 @@ func FuzzJSONParseAndStringify(f *testing.F) {
 			t.Fatalf("Stringify(Parse(%q)) returned non-string %v", wdata, str1)
 		}
 
-		reparseFn := cx.NewFunction("reparse", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		reparseFn := cx.NewFunction("reparse", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 			v2 := p.Parse(cx, str1.String())
-			return s.Stringify(cx, v2, storage.Undefined, storage.Undefined)
+			return s.Stringify(cx, v2, value.Undefined, value.Undefined)
 		})
-		str2, err := cx.HostCall(reparseFn, storage.Undefined, nil)
+		str2, err := cx.HostCall(reparseFn, value.Undefined, nil)
 		if err != nil {
 			if host.Interrupted() {
 				return
@@ -117,16 +117,16 @@ func FuzzJSONParseAndStringify(f *testing.F) {
 		}
 
 		if len(wspace) > 0 {
-			stringifyIndent := cx.NewFunction("stringifyIndent", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
-				return s.Stringify(cx, v, storage.Undefined, cx.NewString(wspace))
+			stringifyIndent := cx.NewFunction("stringifyIndent", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+				return s.Stringify(cx, v, value.Undefined, cx.NewString(wspace))
 			})
-			indented, err := cx.HostCall(stringifyIndent, storage.Undefined, nil)
+			indented, err := cx.HostCall(stringifyIndent, value.Undefined, nil)
 			if err == nil && indented.IsString() && isJSONSpace(wspace) {
-				reparseIndented := cx.NewFunction("reparseIndented", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				reparseIndented := cx.NewFunction("reparseIndented", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 					v3 := p.Parse(cx, indented.String())
-					return s.Stringify(cx, v3, storage.Undefined, storage.Undefined)
+					return s.Stringify(cx, v3, value.Undefined, value.Undefined)
 				})
-				str3, err := cx.HostCall(reparseIndented, storage.Undefined, nil)
+				str3, err := cx.HostCall(reparseIndented, value.Undefined, nil)
 				if err != nil {
 					if host.Interrupted() {
 						return

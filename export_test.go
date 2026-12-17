@@ -13,10 +13,10 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -37,9 +37,9 @@ func SetUnobservedRandomSource(vm *VM, src rand.Source) {
 
 func RunBeforeEntry(ctx context.Context, vm *VM, f func()) {
 	vm.initIfNeeded()
-	vm.run(ctx, vm.hostContext(), func() (storage.Value, error) {
+	vm.run(ctx, vm.hostContext(), func() (value.Value, error) {
 		f()
-		return storage.Undefined, nil
+		return value.Undefined, nil
 	})
 }
 
@@ -53,8 +53,8 @@ func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
 			Type:   f.Type(),
 		}
 	}
-	_, err := r.vm.run(ctx, cx, func() (storage.Value, error) {
-		return cx.HostCall(f.value, storage.Undefined, nil)
+	_, err := r.vm.run(ctx, cx, func() (value.Value, error) {
+		return cx.HostCall(f.value, value.Undefined, nil)
 	})
 	return err
 }
@@ -63,17 +63,17 @@ func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
 func SetExceptionReporter(r *Realm, report Value) {
 	cx := r.cx
 	r.in(func() {
-		key := storage.NamedKey(cx.Key(storage.KeyToString))
-		objectToString := cx.Get(r.cx.Intrinsic(storage.IntrinsicObjectPrototype), key)
-		errorToString := cx.Get(r.cx.Intrinsic(storage.IntrinsicErrorPrototype), key)
-		cx.SetExceptionReporter(func(thrown storage.Value, loc engine.ExceptionLocation) {
-			var source storage.Value
+		key := value.NamedKey(cx.Key(value.KeyToString))
+		objectToString := cx.Get(r.cx.Intrinsic(value.IntrinsicObjectPrototype), key)
+		errorToString := cx.Get(r.cx.Intrinsic(value.IntrinsicErrorPrototype), key)
+		cx.SetExceptionReporter(func(thrown value.Value, loc engine.ExceptionLocation) {
+			var source value.Value
 			if loc.File != "" {
 				source = cx.StringFromGo(loc.File)
 			}
 			description := cx.ExceptionDescription(thrown, objectToString, errorToString)
-			cx.Call(report.value.Object(), storage.Undefined, thrown, source,
-				storage.Number(float64(loc.Line)), storage.Number(float64(max(loc.Column, 1))), description, cx.NewString(loc.SourceLine))
+			cx.Call(report.value.Object(), value.Undefined, thrown, source,
+				value.Number(float64(loc.Line)), value.Number(float64(max(loc.Column, 1))), description, cx.NewString(loc.SourceLine))
 		})
 	})
 }
@@ -110,10 +110,9 @@ func SetRealmExtension(vm *VM, install func(*engine.ExecutionContext)) {
 	vm.e.SetRealmExtension(install)
 	if install != nil {
 		cx := vm.initialRealm.cx
-		if cx.StartBuiltins() {
-			defer cx.FinishBuiltins()
-		}
-		install(cx)
+		cx.RunBuiltinInstall(func() {
+			install(cx)
+		})
 	}
 }
 
@@ -196,7 +195,7 @@ func InstallGlobalProxy(r *Realm, foreignView Value, previous *Realm, shareAcces
 	if previous != nil {
 		prev = previous.cx
 	}
-	var proxy storage.Value
+	var proxy value.Value
 	r.in(func() {
 		cx := r.cx
 		proxy = cx.InstallGlobalProxy(foreignView.value.Object(), prev, shareAccess)
@@ -207,21 +206,21 @@ func InstallGlobalProxy(r *Realm, foreignView Value, previous *Realm, shareAcces
 
 var nativeV8GlobalConstructor = engine.RegisterNative(v8GlobalConstructor)
 
-func v8GlobalConstructor(cx *engine.ExecutionContext, this storage.Value, _ []storage.Value) storage.Value {
+func v8GlobalConstructor(cx *engine.ExecutionContext, this value.Value, _ []value.Value) value.Value {
 	if target := cx.GetNewTarget(); target != nil {
-		return storage.ObjectValue(cx.NewObject(cx.GetPrototypeFromConstructor(target, storage.IntrinsicObjectPrototype)))
+		return value.ObjectValue(cx.NewObject(cx.GetPrototypeFromConstructor(target, value.IntrinsicObjectPrototype)))
 	}
 	if this.IsNullish() {
 		return cx.GetV(cx.GlobalObject(), cx.Intern("globalThis"))
 	}
-	return storage.ObjectValue(cx.ToObject(this))
+	return value.ObjectValue(cx.ToObject(this))
 }
 
-func newV8GlobalPrototype(cx *engine.ExecutionContext) *storage.Object {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+func newV8GlobalPrototype(cx *engine.ExecutionContext) *value.Object {
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	ctor := cx.NewNativeConstructor("", 0, nativeV8GlobalConstructor)
-	cx.Define(ctor, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), storage.FlagWritable)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.Define(ctor, cx.Key(value.KeyPrototype), value.ObjectValue(proto), value.FlagWritable)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(ctor), value.FlagsHidden)
 	return proto
 }
 
@@ -230,12 +229,12 @@ func NewRealmShared(vm *VM) Value {
 	vm.initIfNeeded()
 	key := vm.hostContext().Intern("shared")
 	propKey := vm.hostContext().KeyOfString("shared")
-	var shared storage.Value
-	targets := map[*storage.Object]uint8{}
+	var shared value.Value
+	targets := map[*value.Object]uint8{}
 	install := func(_ context.Context, _ Value, args []Value) (any, error) {
 		target := args[0].value.Object()
-		vm.hostContext().Define(target, key, shared, storage.FlagsData)
-		targets[target] = storage.FlagsData
+		vm.hostContext().Define(target, key, shared, value.FlagsData)
+		targets[target] = value.FlagsData
 		return Undefined(), nil
 	}
 	changed := func(_ context.Context, _ Value, args []Value) (any, error) {
@@ -250,16 +249,16 @@ func NewRealmShared(vm *VM) Value {
 		}
 		var flags uint8
 		if d.Writable() {
-			flags |= storage.FlagWritable
+			flags |= value.FlagWritable
 		}
 		if d.Enumerable() {
-			flags |= storage.FlagEnumerable
+			flags |= value.FlagEnumerable
 		}
 		if d.Configurable() {
-			flags |= storage.FlagConfigurable
+			flags |= value.FlagConfigurable
 		}
 		targets[target] = flags
-		if !storage.SameValue(shared, d.Value()) {
+		if !value.SameValue(shared, d.Value()) {
 			shared = d.Value()
 			// A frozen Realm still observes writes made through another realm.
 			for other, flags := range targets {
@@ -290,10 +289,10 @@ func CanAccessReceiver(r *Realm, receiver Value) bool {
 
 // NewHTMLDDA returns an object of r with the [[IsHTMLDDA]] internal slot, which returns null when called.
 func NewHTMLDDA(r *Realm) Value {
-	var v storage.Value
+	var v value.Value
 	r.in(func() {
-		v = r.cx.NewHTMLDDA(func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
-			return storage.Null
+		v = r.cx.NewHTMLDDA(func(*engine.ExecutionContext, value.Value, []value.Value) value.Value {
+			return value.Null
 		})
 	})
 	return r.vm.fromEngine(r.cx, v)
@@ -301,7 +300,7 @@ func NewHTMLDDA(r *Realm) Value {
 
 // AbstractModuleSource returns %AbstractModuleSource% of r.
 func AbstractModuleSource(r *Realm) Value {
-	return r.vm.fromEngine(r.cx, storage.ObjectValue(r.cx.Intrinsic(storage.IntrinsicAbstractModuleSource)))
+	return r.vm.fromEngine(r.cx, value.ObjectValue(r.cx.Intrinsic(value.IntrinsicAbstractModuleSource)))
 }
 
 // NewSourceModule returns a module of r whose only export is a default of undefined and
@@ -310,7 +309,7 @@ func NewSourceModule(r *Realm, name, className string) *Module {
 	m := r.NewDefaultExportSyntheticModule(name, Undefined())
 	r.in(func() {
 		cx := r.cx
-		proto := cx.NewObject(r.cx.Intrinsic(storage.IntrinsicAbstractModuleSourcePrototype))
+		proto := cx.NewObject(r.cx.Intrinsic(value.IntrinsicAbstractModuleSourcePrototype))
 		m.m.SetModuleSource(cx.NewModuleSourceObject(proto, className))
 	})
 	return m
@@ -333,7 +332,7 @@ func ArgumentStorage(vm *VM) (argsLen, callArgsLen int, cleared bool) {
 // InternalFailureFunc returns a native function that fails with cause.
 func InternalFailureFunc(vm *VM, cause error) Value {
 	vm.initIfNeeded()
-	return vm.fromEngine(vm.hostContext(), vm.hostContext().NewFunction("fail", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+	return vm.fromEngine(vm.hostContext(), vm.hostContext().NewFunction("fail", func(*engine.ExecutionContext, value.Value, []value.Value) value.Value {
 		panic(&xerrors.InternalError{
 			Op:  "test operation",
 			Err: cause,
@@ -365,21 +364,7 @@ func (metricsAllocCounter) AllocsBytes() uint64 {
 // If limit > 0, vm is deterministically interrupted with ErrPollBudgetExceeded on the limit-th poll.
 func MeasureVMPoll(vm *VM, limit uint64, fn func()) (pollCount, maxAllocGap uint64) {
 	vm.initIfNeeded()
-	if limit > 0 {
-		cause := ErrPollBudgetExceeded
-		vm.e.SetInterruptCause(&cause)
-	}
-	vm.e.StartPollWatchdog(limit, metricsAllocCounter{})
-	defer func() {
-		pollCount, maxAllocGap = vm.e.StopPollWatchdog()
-		if limit > 0 {
-			vm.e.SetInterrupted(false)
-			vm.e.SetInterruptCause(nil)
-			vm.e.ClearRaised()
-		}
-	}()
-	fn()
-	return
+	return vm.e.RunWithPollWatchdog(limit, ErrPollBudgetExceeded, metricsAllocCounter{}, fn)
 }
 
 // in runs f with r as the current realm of its VM.
@@ -425,8 +410,7 @@ func SetParsePollHook(hook func()) func() {
 func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, maxAllocGap uint64) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	var p storage.Poller
-	p.StartPollWatchdog(limit, metricsAllocCounter{})
+	p := engine.NewWatchdogPoller(limit, metricsAllocCounter{})
 	restore := SetParsePollHook(func() {
 		p.Poll()
 		if limit > 0 && p.Interrupted() {
@@ -435,16 +419,16 @@ func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, ma
 	})
 	defer func() {
 		restore()
-		pollCount, maxAllocGap = p.StopPollWatchdog()
+		pollCount, maxAllocGap = p.Stop()
 	}()
 	fn(ctx)
 	return
 }
 
-// SetMaxValueSliceLenForTest overrides the maximum dense []storage.Value length and returns the
+// SetMaxValueSliceLenForTest overrides the maximum dense []value.Value length and returns the
 // previous value.
 func SetMaxValueSliceLenForTest(n int64) int64 {
-	return storage.SetMaxValueSliceLen(n)
+	return value.SetMaxValueSliceLen(n)
 }
 
 // ArgsCap returns the capacity of vm.args.
@@ -459,13 +443,13 @@ func CallArgsCap(vm *VM) int {
 
 // ArrayBufferBytes returns the backing byte slice of the ArrayBuffer v.
 func ArrayBufferBytes(v Value) []byte {
-	return storage.ArrayBufferData(v.value).Bytes()
+	return value.ArrayBufferData(v.value).Bytes()
 }
 
 // RawStringData returns the backing byte pointer of the internal string storage of v,
 // or nil if v is empty or a packed short string.
 func RawStringData(v Value) *byte {
-	if v.value.IsShortString() {
+	if value.IsShortString(v.value) {
 		return nil
 	}
 	s := string(v.value.String())
@@ -477,7 +461,7 @@ func RawStringData(v Value) *byte {
 
 // StringsAlias reports whether sub's underlying string bytes fall within big's backing byte array.
 func StringsAlias(big, sub Value) bool {
-	if big.value.IsShortString() || sub.value.IsShortString() {
+	if value.IsShortString(big.value) || value.IsShortString(sub.value) {
 		return false
 	}
 	p := string(big.value.String())
@@ -492,5 +476,5 @@ func StringsAlias(big, sub Value) bool {
 
 // CheckStringInvariants checks internal string storage invariants on v under -tags=ekumavalidate.
 func CheckStringInvariants(v Value) {
-	storage.CheckStringInvariants(v.value)
+	value.CheckStringInvariants(v.value)
 }

@@ -6,9 +6,9 @@ package builtin
 import (
 	"math"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -19,7 +19,7 @@ func FromBase64CapForTest(cx *engine.ExecutionContext, s wtf8.String) int {
 	return cap(fromBase64(cx, s, false, "loose", math.MaxInt).bytes)
 }
 
-func FromHexCapForTest(cx *engine.ExecutionContext, sVal storage.Value) int {
+func FromHexCapForTest(cx *engine.ExecutionContext, sVal value.Value) int {
 	return cap(fromHex(cx, sVal, math.MaxInt).bytes)
 }
 
@@ -41,22 +41,22 @@ var (
 
 // RegExpStringIteratorRefs returns the matcher and input string objects held by a RegExp String
 // Iterator, and reports whether v is one.
-func RegExpStringIteratorRefs(v storage.Value) (r, s *storage.Object, ok bool) {
-	st, ok := storage.IteratorState(v).(*regexpStringIterator)
+func RegExpStringIteratorRefs(v value.Value) (r, s *value.Object, ok bool) {
+	st, ok := value.IteratorState(v).(*regexpStringIterator)
 	if !ok {
 		return nil, nil, false
 	}
-	var so *storage.Object
+	var so *value.Object
 	if !st.s.IsUndefined() {
-		so = st.s.MaterializeString()
+		so = engine.MaterializeString(st.s)
 	}
 	return st.r, so, true
 }
 
-func ShadowRealmExportGetter(cx *engine.ExecutionContext, target engine.RealmRef, name storage.Value) storage.Value {
+func ShadowRealmExportGetter(cx *engine.ExecutionContext, target engine.RealmRef, name value.Value) value.Value {
 	st := &shadowRealmImport{
 		target:     target,
 		exportName: name,
 	}
-	return storage.ObjectValue(cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st))
+	return value.ObjectValue(cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st))
 }

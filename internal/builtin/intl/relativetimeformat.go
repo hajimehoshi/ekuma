@@ -7,12 +7,12 @@ import (
 	"math"
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -43,12 +43,12 @@ func defaultDigits() number.Digits {
 }
 
 // newRelativeTimeFormat implements the Intl.RelativeTimeFormat constructor.
-func newRelativeTimeFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newRelativeTimeFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.RelativeTimeFormat requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlRelativeTimeFormatPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, rtvalue.IntrinsicIntlRelativeTimeFormatPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := optionsObject(cx, arg(args, 1))
 	res := resolveNumberingSystemLocale(cx, requested, options)
@@ -69,12 +69,12 @@ func newRelativeTimeFormat(cx *engine.ExecutionContext, this storage.Value, args
 		SignDisplay:     "auto",
 		Digits:          defaultDigits(),
 	})
-	return storage.ObjectValue(cx.NewIntlObject(proto, rtf))
+	return rtvalue.ObjectValue(cx.NewIntlObject(proto, rtf))
 }
 
 // thisRelativeTimeFormat implements RequireInternalSlot for an Intl.RelativeTimeFormat.
-func thisRelativeTimeFormat(cx *engine.ExecutionContext, this storage.Value, name string) *relativeTimeFormatData {
-	rtf, ok := storage.IntlData(this).(*relativeTimeFormatData)
+func thisRelativeTimeFormat(cx *engine.ExecutionContext, this rtvalue.Value, name string) *relativeTimeFormatData {
+	rtf, ok := rtvalue.IntlData(this).(*relativeTimeFormatData)
 	if !ok {
 		cx.ThrowTypeError("Intl.RelativeTimeFormat.prototype." + name + " called on an object that is not an Intl.RelativeTimeFormat")
 	}
@@ -103,7 +103,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	}
 	patterns := relTimePatternsOf(rtf.dataLocale, unit, rtf.style)
 	if rtf.numeric == "auto" {
-		if s, ok := patterns.named(string(cx.ToString(storage.Number(value)))); ok {
+		if s, ok := patterns.named(string(cx.ToString(rtvalue.Number(value)))); ok {
 			return []relativeTimePart{{typ: "literal", value: s}}
 		}
 	}
@@ -132,7 +132,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 
 // partitionArgs implements PartitionRelativeTimePattern for the arguments of format and
 // formatToParts, converting them first.
-func (rtf *relativeTimeFormatData) partitionArgs(cx *engine.ExecutionContext, args []storage.Value) []relativeTimePart {
+func (rtf *relativeTimeFormatData) partitionArgs(cx *engine.ExecutionContext, args []rtvalue.Value) []relativeTimePart {
 	value := cx.ToNumber(arg(args, 0))
 	unit := wtf8.ToValidUTF8(cx, cx.ToString(arg(args, 1)))
 	return rtf.partition(cx, value, unit)
@@ -146,17 +146,17 @@ var (
 )
 
 // initRelativeTimeFormat defines Intl.RelativeTimeFormat.
-func initRelativeTimeFormat(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "RelativeTimeFormat", 0, storage.IntrinsicIntlRelativeTimeFormatPrototype, nativeNewRelativeTimeFormat)
+func initRelativeTimeFormat(cx *engine.ExecutionContext, ns *rtvalue.Object) {
+	ctor, proto := constructor(cx, ns, "RelativeTimeFormat", 0, rtvalue.IntrinsicIntlRelativeTimeFormatPrototype, nativeNewRelativeTimeFormat)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "format", 2, nativeRelativeTimeFormatFormat)
 	method(cx, proto, "formatToParts", 2, nativeRelativeTimeFormatFormatToParts)
 	method(cx, proto, "resolvedOptions", 0, nativeRelativeTimeFormatResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.RelativeTimeFormat"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Intl.RelativeTimeFormat"), rtvalue.FlagConfigurable)
 }
 
-func relativeTimeFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "format")
 	var b strings.Builder
 	for _, p := range rtf.partitionArgs(cx, args) {
@@ -165,7 +165,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this storage.Value, a
 	return newString(cx, b.String())
 }
 
-func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "formatToParts")
 	parts := rtf.partitionArgs(cx, args)
 	return unitPartsArray(cx, len(parts), func(i int) (string, string, string) {
@@ -173,18 +173,18 @@ func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this storage.V
 	})
 }
 
-func relativeTimeFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func relativeTimeFormatResolvedOptions(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "resolvedOptions")
 	return resolvedOptions(cx, "locale", rtf.locale, "style", rtf.style, "numeric", rtf.numeric, "numberingSystem", rtf.numberingSystem)
 }
 
 // unitPartsArray returns the parts as an array of objects with the properties "type" and
 // "value", and "unit" for the parts with a unit.
-func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, value, unit string)) storage.Value {
-	keys := [...]storage.PropKey{
-		storage.NamedKey(cx.Intern("type")),
-		storage.NamedKey(cx.Intern("value")),
-		storage.NamedKey(cx.Intern("unit")),
+func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, value, unit string)) rtvalue.Value {
+	keys := [...]rtvalue.PropKey{
+		rtvalue.NamedKey(cx.Intern("type")),
+		rtvalue.NamedKey(cx.Intern("value")),
+		rtvalue.NamedKey(cx.Intern("unit")),
 	}
 	vals := engine.MakeValues(cx, int64(n))
 	var p poll.Pacer
@@ -192,13 +192,13 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 		p.Step(cx)
 		typ, value, unit := part(i)
 		checkStringLength(cx, len(value))
-		props := [3]storage.Value{cx.NewString(wtf8.String(typ)), cx.NewString(wtf8.String(value))}
+		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), cx.NewString(wtf8.String(value))}
 		propertyCount := 2
 		if unit != "" {
 			props[2] = cx.NewString(wtf8.String(unit))
 			propertyCount++
 		}
-		vals[i] = storage.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
+		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
 	}
 	return cx.NewArrayOf(vals)
 }

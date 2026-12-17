@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -170,18 +170,18 @@ func TestReflectApply(t *testing.T) {
 		({ packedInts, packedNums });
 	`).Object()
 
-	getFixture := func(name string) *storage.Object {
+	getFixture := func(name string) *value.Object {
 		t.Helper()
-		var o *storage.Object
+		var o *value.Object
 		cx.Run(func() {
-			o = cx.Get(fixtures, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+			o = cx.Get(fixtures, value.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 		})
 		return o
 	}
-	if !getFixture("packedInts").Raw().IsPackedInts() {
+	if !arrayPackingOf(getFixture("packedInts")).IsPackedInts() {
 		t.Error("packedInts was unpacked by Reflect.apply")
 	}
-	if !getFixture("packedNums").Raw().IsPackedNums() {
+	if !arrayPackingOf(getFixture("packedNums")).IsPackedNums() {
 		t.Error("packedNums was unpacked by Reflect.apply")
 	}
 }

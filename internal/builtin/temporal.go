@@ -8,8 +8,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -142,15 +142,15 @@ func check(cx *engine.ExecutionContext, err error) {
 }
 
 // get returns the property name of o, or undefined when o is nil.
-func get(cx *engine.ExecutionContext, o *storage.Object, name string) storage.Value {
+func get(cx *engine.ExecutionContext, o *value.Object, name string) value.Value {
 	if o == nil {
-		return storage.Undefined
+		return value.Undefined
 	}
-	return cx.Get(o, storage.NamedKey(cx.Intern(wtf8.String(name))))
+	return cx.Get(o, value.NamedKey(cx.Intern(wtf8.String(name))))
 }
 
 // requireString returns v as a Go string, or throws a TypeError when it is not a String.
-func requireString(cx *engine.ExecutionContext, v storage.Value, what string) string {
+func requireString(cx *engine.ExecutionContext, v value.Value, what string) string {
 	if !v.IsString() {
 		cx.ThrowTypeError(what + " must be a string, not " + cx.DisplayString(v))
 	}
@@ -158,7 +158,7 @@ func requireString(cx *engine.ExecutionContext, v storage.Value, what string) st
 }
 
 // toIntegerWithTruncation implements ToIntegerWithTruncation.
-func toIntegerWithTruncation(cx *engine.ExecutionContext, v storage.Value, what string) float64 {
+func toIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := cx.ToNumber(v)
 	if math.IsNaN(n) || math.IsInf(n, 0) {
 		cx.ThrowRangeError(what + " must be a finite number")
@@ -167,7 +167,7 @@ func toIntegerWithTruncation(cx *engine.ExecutionContext, v storage.Value, what 
 }
 
 // toPositiveIntegerWithTruncation implements ToPositiveIntegerWithTruncation.
-func toPositiveIntegerWithTruncation(cx *engine.ExecutionContext, v storage.Value, what string) float64 {
+func toPositiveIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := toIntegerWithTruncation(cx, v, what)
 	if n <= 0 {
 		cx.ThrowRangeError(what + " must be positive")
@@ -176,7 +176,7 @@ func toPositiveIntegerWithTruncation(cx *engine.ExecutionContext, v storage.Valu
 }
 
 // toIntegerIfIntegral implements ToIntegerIfIntegral.
-func toIntegerIfIntegral(cx *engine.ExecutionContext, v storage.Value, what string) float64 {
+func toIntegerIfIntegral(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := cx.ToNumber(v)
 	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
 		cx.ThrowRangeError(what + " must be an integer")
@@ -185,7 +185,7 @@ func toIntegerIfIntegral(cx *engine.ExecutionContext, v storage.Value, what stri
 }
 
 // getOptionsObject implements GetOptionsObject, returning nil when v is undefined.
-func getOptionsObject(cx *engine.ExecutionContext, v storage.Value) *storage.Object {
+func getOptionsObject(cx *engine.ExecutionContext, v value.Value) *value.Object {
 	if v.IsUndefined() {
 		return nil
 	}
@@ -198,7 +198,7 @@ func getOptionsObject(cx *engine.ExecutionContext, v storage.Value) *storage.Obj
 
 // temporalOption implements GetOption for an optional String option whose allowed values are
 // values. It returns the index of the value, or fallback when the option is undefined.
-func temporalOption(cx *engine.ExecutionContext, opts *storage.Object, name string, values []string, fallback int) int {
+func temporalOption(cx *engine.ExecutionContext, opts *value.Object, name string, values []string, fallback int) int {
 	v := get(cx, opts, name)
 	if v.IsUndefined() {
 		return fallback
@@ -208,7 +208,7 @@ func temporalOption(cx *engine.ExecutionContext, opts *storage.Object, name stri
 
 // temporalRequiredOption implements GetOption for a required String option whose allowed values
 // are values. It throws a RangeError when the option is undefined.
-func temporalRequiredOption(cx *engine.ExecutionContext, opts *storage.Object, name string, values []string) int {
+func temporalRequiredOption(cx *engine.ExecutionContext, opts *value.Object, name string, values []string) int {
 	v := get(cx, opts, name)
 	if v.IsUndefined() {
 		cx.ThrowRangeError(name + " is required")
@@ -216,7 +216,7 @@ func temporalRequiredOption(cx *engine.ExecutionContext, opts *storage.Object, n
 	return matchTemporalOption(cx, name, values, v)
 }
 
-func matchTemporalOption(cx *engine.ExecutionContext, name string, values []string, v storage.Value) int {
+func matchTemporalOption(cx *engine.ExecutionContext, name string, values []string, v value.Value) int {
 	raw := cx.ToString(v)
 	if i := slices.Index(values, string(raw)); i >= 0 {
 		return i
@@ -225,37 +225,37 @@ func matchTemporalOption(cx *engine.ExecutionContext, name string, values []stri
 	return 0
 }
 
-func getOverflowOption(cx *engine.ExecutionContext, opts *storage.Object) temporal.Overflow {
+func getOverflowOption(cx *engine.ExecutionContext, opts *value.Object) temporal.Overflow {
 	return temporal.Overflow(temporalOption(cx, opts, "overflow", []string{"constrain", "reject"}, 0))
 }
 
-func getDisambiguationOption(cx *engine.ExecutionContext, opts *storage.Object) temporal.Disambiguation {
+func getDisambiguationOption(cx *engine.ExecutionContext, opts *value.Object) temporal.Disambiguation {
 	return temporal.Disambiguation(temporalOption(cx, opts, "disambiguation", []string{"compatible", "earlier", "later", "reject"}, 0))
 }
 
-func getOffsetOption(cx *engine.ExecutionContext, opts *storage.Object, fallback temporal.OffsetOption) temporal.OffsetOption {
+func getOffsetOption(cx *engine.ExecutionContext, opts *value.Object, fallback temporal.OffsetOption) temporal.OffsetOption {
 	return temporal.OffsetOption(temporalOption(cx, opts, "offset", []string{"prefer", "use", "ignore", "reject"}, int(fallback)))
 }
 
-func getRoundingModeOption(cx *engine.ExecutionContext, opts *storage.Object, fallback temporal.RoundingMode) temporal.RoundingMode {
+func getRoundingModeOption(cx *engine.ExecutionContext, opts *value.Object, fallback temporal.RoundingMode) temporal.RoundingMode {
 	return temporal.RoundingMode(temporalOption(cx, opts, "roundingMode", temporal.RoundingModeNames, int(fallback)))
 }
 
-func getShowCalendarOption(cx *engine.ExecutionContext, opts *storage.Object) temporal.ShowCalendar {
+func getShowCalendarOption(cx *engine.ExecutionContext, opts *value.Object) temporal.ShowCalendar {
 	return temporal.ShowCalendar(temporalOption(cx, opts, "calendarName", []string{"auto", "always", "never", "critical"}, 0))
 }
 
-func getShowTimeZoneOption(cx *engine.ExecutionContext, opts *storage.Object) temporal.ShowTimeZone {
+func getShowTimeZoneOption(cx *engine.ExecutionContext, opts *value.Object) temporal.ShowTimeZone {
 	return temporal.ShowTimeZone(temporalOption(cx, opts, "timeZoneName", []string{"auto", "never", "critical"}, 0))
 }
 
 // getShowOffsetOption reports whether the offset option of toString is "auto".
-func getShowOffsetOption(cx *engine.ExecutionContext, opts *storage.Object) bool {
+func getShowOffsetOption(cx *engine.ExecutionContext, opts *value.Object) bool {
 	return temporalOption(cx, opts, "offset", []string{"auto", "never"}, 0) == 0
 }
 
 // getRoundingIncrementOption implements GetRoundingIncrementOption.
-func getRoundingIncrementOption(cx *engine.ExecutionContext, opts *storage.Object) int64 {
+func getRoundingIncrementOption(cx *engine.ExecutionContext, opts *value.Object) int64 {
 	v := get(cx, opts, "roundingIncrement")
 	if v.IsUndefined() {
 		return 1
@@ -268,7 +268,7 @@ func getRoundingIncrementOption(cx *engine.ExecutionContext, opts *storage.Objec
 }
 
 // getFractionalSecondDigitsOption implements GetTemporalFractionalSecondDigitsOption.
-func getFractionalSecondDigitsOption(cx *engine.ExecutionContext, opts *storage.Object) temporal.Precision {
+func getFractionalSecondDigitsOption(cx *engine.ExecutionContext, opts *value.Object) temporal.Precision {
 	v := get(cx, opts, "fractionalSecondDigits")
 	if v.IsUndefined() {
 		return temporal.PrecisionAuto
@@ -292,7 +292,7 @@ func getFractionalSecondDigitsOption(cx *engine.ExecutionContext, opts *storage.
 
 // getUnitOption implements GetTemporalUnitValuedOption. It returns UnitUnset for an undefined
 // option that is not required.
-func getUnitOption(cx *engine.ExecutionContext, opts *storage.Object, key string, required bool) temporal.Unit {
+func getUnitOption(cx *engine.ExecutionContext, opts *value.Object, key string, required bool) temporal.Unit {
 	v := get(cx, opts, key)
 	if v.IsUndefined() {
 		if required {
@@ -341,7 +341,7 @@ type differenceSettings struct {
 }
 
 // getDifferenceSettings implements GetDifferenceSettings.
-func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *storage.Object, group unitGroup, disallowed []temporal.Unit, fallbackSmallest, smallestLargestDefault temporal.Unit) differenceSettings {
+func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *value.Object, group unitGroup, disallowed []temporal.Unit, fallbackSmallest, smallestLargestDefault temporal.Unit) differenceSettings {
 	largest := getUnitOption(cx, opts, "largestUnit", false)
 	increment := getRoundingIncrementOption(cx, opts)
 	mode := getRoundingModeOption(cx, opts, temporal.RoundTrunc)
@@ -383,13 +383,13 @@ func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *storag
 
 // roundToOptions returns the options object of a round method, where a string stands for the
 // smallestUnit option (or the key option).
-func roundToOptions(cx *engine.ExecutionContext, v storage.Value, key string) *storage.Object {
+func roundToOptions(cx *engine.ExecutionContext, v value.Value, key string) *value.Object {
 	if v.IsUndefined() {
 		cx.ThrowTypeError("options are required")
 	}
 	if v.IsString() {
 		o := cx.NewObject(nil)
-		cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Intern(wtf8.String(key))), v)
+		cx.CreateDataPropertyOrThrow(o, value.NamedKey(cx.Intern(wtf8.String(key))), v)
 		return o
 	}
 	return getOptionsObject(cx, v)
@@ -405,8 +405,8 @@ func SystemTimeZone(cx *engine.ExecutionContext) temporal.TimeZone {
 }
 
 // toTimeZone implements ToTemporalTimeZoneIdentifier, returning the time zone.
-func toTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone {
-	if s, ok := storage.TemporalData(v).(*zonedDateTimeSlots); ok {
+func toTimeZone(cx *engine.ExecutionContext, v value.Value) temporal.TimeZone {
+	if s, ok := value.TemporalData(v).(*zonedDateTimeSlots); ok {
 		return s.tz
 	}
 	str := requireString(cx, v, "time zone")
@@ -421,8 +421,8 @@ func toTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone 
 }
 
 // calendarOf returns the calendar of v when it is an object with a [[Calendar]] slot.
-func calendarOf(v storage.Value) (string, bool) {
-	switch s := storage.TemporalData(v).(type) {
+func calendarOf(v value.Value) (string, bool) {
+	switch s := value.TemporalData(v).(type) {
 	case *plainDateSlots:
 		return s.cal, true
 	case *plainDateTimeSlots:
@@ -438,7 +438,7 @@ func calendarOf(v storage.Value) (string, bool) {
 }
 
 // toCalendar implements ToTemporalCalendarIdentifier.
-func toCalendar(cx *engine.ExecutionContext, v storage.Value) string {
+func toCalendar(cx *engine.ExecutionContext, v value.Value) string {
 	if c, ok := calendarOf(v); ok {
 		return c
 	}
@@ -463,8 +463,8 @@ func parseCalendarString(cx *engine.ExecutionContext, s string) string {
 }
 
 // calendarWithISODefault implements GetTemporalCalendarIdentifierWithISODefault.
-func calendarWithISODefault(cx *engine.ExecutionContext, item *storage.Object) string {
-	if c, ok := calendarOf(storage.ObjectValue(item)); ok {
+func calendarWithISODefault(cx *engine.ExecutionContext, item *value.Object) string {
+	if c, ok := calendarOf(value.ObjectValue(item)); ok {
 		return c
 	}
 	v := get(cx, item, "calendar")
@@ -528,7 +528,7 @@ const (
 
 // prepareCalendarFields implements PrepareCalendarFields. table holds the pre-sorted field
 // names to read without and with era fields.
-func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage.Object, table [2][]string, req fieldsRequirement) temporal.CalendarFields {
+func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *value.Object, table [2][]string, req fieldsRequirement) temporal.CalendarFields {
 	names := table[0]
 	// CalendarExtraFields.
 	if temporal.CalendarSupportsEra(cal) {
@@ -606,7 +606,7 @@ type timeRecordFields struct {
 }
 
 // toTemporalTimeRecord implements ToTemporalTimeRecord.
-func toTemporalTimeRecord(cx *engine.ExecutionContext, bag *storage.Object, partial bool) timeRecordFields {
+func toTemporalTimeRecord(cx *engine.ExecutionContext, bag *value.Object, partial bool) timeRecordFields {
 	var r timeRecordFields
 	any := false
 	// The fields in alphabetical order, with their indices in values.
@@ -644,11 +644,11 @@ func interpretDateTimeFields(cx *engine.ExecutionContext, cal string, f temporal
 }
 
 // rejectTemporalLikeObject implements IsPartialTemporalObject's rejections.
-func rejectTemporalLikeObject(cx *engine.ExecutionContext, v storage.Value) *storage.Object {
+func rejectTemporalLikeObject(cx *engine.ExecutionContext, v value.Value) *value.Object {
 	if !v.IsObject() {
 		cx.ThrowTypeError("argument must be an object")
 	}
-	switch storage.TemporalData(v).(type) {
+	switch value.TemporalData(v).(type) {
 	case *plainDateSlots, *plainDateTimeSlots, *plainMonthDaySlots, *plainTimeSlots, *plainYearMonthSlots, *zonedDateTimeSlots:
 		cx.ThrowTypeError("argument must be a partial object, not a Temporal object")
 	}
@@ -663,7 +663,7 @@ func rejectTemporalLikeObject(cx *engine.ExecutionContext, v storage.Value) *sto
 }
 
 // newTarget returns the new.target of a constructor, or throws a TypeError when it was called.
-func newTarget(cx *engine.ExecutionContext, name string) *storage.Object {
+func newTarget(cx *engine.ExecutionContext, name string) *value.Object {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor " + name + " requires 'new'")
@@ -672,14 +672,14 @@ func newTarget(cx *engine.ExecutionContext, name string) *storage.Object {
 }
 
 // temporalConstructor defines a Temporal constructor and returns it and its intrinsic prototype.
-func temporalConstructor(cx *engine.ExecutionContext, ns *storage.Object, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) (*storage.Object, *storage.Object) {
+func temporalConstructor(cx *engine.ExecutionContext, ns *value.Object, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) (*value.Object, *value.Object) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(protoID, proto)
 	c := cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(c, protoID)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
-	cx.Define(ns, cx.InternUnpolled(name), storage.ObjectValue(c), storage.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Temporal."+name), storage.FlagConfigurable)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
+	cx.Define(ns, cx.InternUnpolled(name), value.ObjectValue(c), value.FlagsHidden)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal."+name), value.FlagConfigurable)
 	return c, proto
 }
 
@@ -687,24 +687,24 @@ var nativeTemporalValueOf = engine.RegisterNative(temporalValueOf)
 
 // temporalValueOf implements Temporal.*.prototype.valueOf, which always throws. Its state is the
 // Temporal type name.
-func temporalValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func temporalValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	name := cx.ActiveNativeState().(string)
 	cx.ThrowTypeError("use Temporal." + name + ".compare or equals to compare Temporal." + name + " values, and toString to convert them")
-	return storage.Undefined
+	return value.Undefined
 }
 
-func temporalValueOfMethod(cx *engine.ExecutionContext, proto *storage.Object, name string) {
+func temporalValueOfMethod(cx *engine.ExecutionContext, proto *value.Object, name string) {
 	methodWithState(cx, proto, "valueOf", 0, nativeTemporalValueOf, name)
 }
 
 // incompatible throws the TypeError of a method called on a receiver of a wrong type.
-func incompatible(cx *engine.ExecutionContext, what string, this storage.Value) {
+func incompatible(cx *engine.ExecutionContext, what string, this value.Value) {
 	cx.ThrowTypeError(what + " called on incompatible receiver " + cx.DisplayString(this))
 }
 
 // bigIntToEpochNs returns the BigInt v as epoch nanoseconds, or throws a RangeError when they
 // are not valid.
-func bigIntToEpochNs(cx *engine.ExecutionContext, v storage.Value) temporal.Int128 {
+func bigIntToEpochNs(cx *engine.ExecutionContext, v value.Value) temporal.Int128 {
 	bv := cx.ToBigInt(v)
 	if i, ok := bv.BigInt64(); ok {
 		return temporal.I128(i)
@@ -717,7 +717,7 @@ func bigIntToEpochNs(cx *engine.ExecutionContext, v storage.Value) temporal.Int1
 }
 
 // epochNsValue returns ns as a BigInt.
-func epochNsValue(cx *engine.ExecutionContext, ns temporal.Int128) storage.Value {
+func epochNsValue(cx *engine.ExecutionContext, ns temporal.Int128) value.Value {
 	if i, ok := ns.Int64(); ok {
 		return cx.NewBigIntInt64(i)
 	}
@@ -725,21 +725,21 @@ func epochNsValue(cx *engine.ExecutionContext, ns temporal.Int128) storage.Value
 }
 
 // epochMilliseconds returns floor(ns / 10⁶) as a Number.
-func epochMilliseconds(ns temporal.Int128) storage.Value {
+func epochMilliseconds(ns temporal.Int128) value.Value {
 	ms, _ := ns.FloorDivInt64(1_000_000)
-	return storage.Number(ms.Float64())
+	return value.Number(ms.Float64())
 }
 
 // compareResult returns c as a Number.
-func compareResult(c int) storage.Value {
-	return storage.Number(float64(c))
+func compareResult(c int) value.Value {
+	return value.Number(float64(c))
 }
 
 // initTemporal defines the Temporal namespace. The contents of the namespace are created
 // when they are first needed.
 func initTemporal(cx *engine.ExecutionContext) {
-	ns := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), func(cx *engine.ExecutionContext, ns *storage.Object) {
-		cx.Define(ns, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Temporal"), storage.FlagConfigurable)
+	ns := cx.NewLazyObject(cx.Intrinsic(value.IntrinsicObjectPrototype), func(cx *engine.ExecutionContext, ns *value.Object) {
+		cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal"), value.FlagConfigurable)
 		initTemporalInstant(cx, ns)
 		initTemporalDuration(cx, ns)
 		initTemporalPlainDate(cx, ns)
@@ -753,13 +753,13 @@ func initTemporal(cx *engine.ExecutionContext) {
 			h.InitTemporalLocale(cx, ns)
 		}
 	})
-	cx.SetIntrinsic(storage.IntrinsicTemporal, ns)
-	cx.FillBuiltinGlobal("Temporal", storage.ObjectValue(ns))
+	cx.SetIntrinsic(value.IntrinsicTemporal, ns)
+	cx.FillBuiltinGlobal("Temporal", value.ObjectValue(ns))
 }
 
 var nativeDateToTemporalInstant = engine.RegisterNative(dateToTemporalInstant)
 
-func dateToTemporalInstant(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateToTemporalInstant(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	tv := thisDate(cx, this, "toTemporalInstant")
 	if math.IsNaN(tv) {
 		cx.ThrowRangeError("invalid time value")
@@ -769,8 +769,8 @@ func dateToTemporalInstant(cx *engine.ExecutionContext, this storage.Value, args
 
 // TemporalPlainDateOf returns the ISO date and the calendar of v, and reports whether v is a
 // Temporal.PlainDate.
-func TemporalPlainDateOf(v storage.Value) (temporal.ISODate, string, bool) {
-	s, ok := storage.TemporalData(v).(*plainDateSlots)
+func TemporalPlainDateOf(v value.Value) (temporal.ISODate, string, bool) {
+	s, ok := value.TemporalData(v).(*plainDateSlots)
 	if !ok {
 		return temporal.ISODate{}, "", false
 	}
@@ -779,8 +779,8 @@ func TemporalPlainDateOf(v storage.Value) (temporal.ISODate, string, bool) {
 
 // TemporalPlainYearMonthOf returns the ISO date and the calendar of v, and reports whether v
 // is a Temporal.PlainYearMonth.
-func TemporalPlainYearMonthOf(v storage.Value) (temporal.ISODate, string, bool) {
-	s, ok := storage.TemporalData(v).(*plainYearMonthSlots)
+func TemporalPlainYearMonthOf(v value.Value) (temporal.ISODate, string, bool) {
+	s, ok := value.TemporalData(v).(*plainYearMonthSlots)
 	if !ok {
 		return temporal.ISODate{}, "", false
 	}
@@ -789,8 +789,8 @@ func TemporalPlainYearMonthOf(v storage.Value) (temporal.ISODate, string, bool) 
 
 // TemporalPlainMonthDayOf returns the ISO date and the calendar of v, and reports whether v
 // is a Temporal.PlainMonthDay.
-func TemporalPlainMonthDayOf(v storage.Value) (temporal.ISODate, string, bool) {
-	s, ok := storage.TemporalData(v).(*plainMonthDaySlots)
+func TemporalPlainMonthDayOf(v value.Value) (temporal.ISODate, string, bool) {
+	s, ok := value.TemporalData(v).(*plainMonthDaySlots)
 	if !ok {
 		return temporal.ISODate{}, "", false
 	}
@@ -798,8 +798,8 @@ func TemporalPlainMonthDayOf(v storage.Value) (temporal.ISODate, string, bool) {
 }
 
 // TemporalPlainTimeOf returns the time of v, and reports whether v is a Temporal.PlainTime.
-func TemporalPlainTimeOf(v storage.Value) (temporal.Time, bool) {
-	s, ok := storage.TemporalData(v).(*plainTimeSlots)
+func TemporalPlainTimeOf(v value.Value) (temporal.Time, bool) {
+	s, ok := value.TemporalData(v).(*plainTimeSlots)
 	if !ok {
 		return temporal.Time{}, false
 	}
@@ -808,8 +808,8 @@ func TemporalPlainTimeOf(v storage.Value) (temporal.Time, bool) {
 
 // TemporalPlainDateTimeOf returns the ISO date and time and the calendar of v, and reports
 // whether v is a Temporal.PlainDateTime.
-func TemporalPlainDateTimeOf(v storage.Value) (temporal.ISODateTime, string, bool) {
-	s, ok := storage.TemporalData(v).(*plainDateTimeSlots)
+func TemporalPlainDateTimeOf(v value.Value) (temporal.ISODateTime, string, bool) {
+	s, ok := value.TemporalData(v).(*plainDateTimeSlots)
 	if !ok {
 		return temporal.ISODateTime{}, "", false
 	}
@@ -818,8 +818,8 @@ func TemporalPlainDateTimeOf(v storage.Value) (temporal.ISODateTime, string, boo
 
 // TemporalZonedDateTimeOf returns the epoch nanoseconds, the time zone and the calendar of v,
 // and reports whether v is a Temporal.ZonedDateTime.
-func TemporalZonedDateTimeOf(v storage.Value) (temporal.Int128, temporal.TimeZone, string, bool) {
-	s, ok := storage.TemporalData(v).(*zonedDateTimeSlots)
+func TemporalZonedDateTimeOf(v value.Value) (temporal.Int128, temporal.TimeZone, string, bool) {
+	s, ok := value.TemporalData(v).(*zonedDateTimeSlots)
 	if !ok {
 		return temporal.Int128{}, temporal.TimeZone{}, "", false
 	}
@@ -828,8 +828,8 @@ func TemporalZonedDateTimeOf(v storage.Value) (temporal.Int128, temporal.TimeZon
 
 // TemporalInstantOf returns the epoch nanoseconds of v, and reports whether v is a
 // Temporal.Instant.
-func TemporalInstantOf(v storage.Value) (temporal.Int128, bool) {
-	s, ok := storage.TemporalData(v).(*instantSlots)
+func TemporalInstantOf(v value.Value) (temporal.Int128, bool) {
+	s, ok := value.TemporalData(v).(*instantSlots)
 	if !ok {
 		return temporal.Int128{}, false
 	}
@@ -837,8 +837,8 @@ func TemporalInstantOf(v storage.Value) (temporal.Int128, bool) {
 }
 
 // TemporalDurationOf returns the fields of v, and reports whether v is a Temporal.Duration.
-func TemporalDurationOf(v storage.Value) (temporal.Duration, bool) {
-	s, ok := storage.TemporalData(v).(*durationSlots)
+func TemporalDurationOf(v value.Value) (temporal.Duration, bool) {
+	s, ok := value.TemporalData(v).(*durationSlots)
 	if !ok {
 		return temporal.Duration{}, false
 	}

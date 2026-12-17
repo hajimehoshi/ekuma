@@ -4,11 +4,11 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
-func requireReflectTarget(cx *engine.ExecutionContext, v storage.Value, name string) {
+func requireReflectTarget(cx *engine.ExecutionContext, v value.Value, name string) {
 	if !v.IsObject() {
 		throwReflectTarget(cx, name)
 	}
@@ -21,7 +21,7 @@ func throwReflectTarget(cx *engine.ExecutionContext, name string) {
 
 // requireReflectArgumentList throws the TypeError of CreateListFromArrayLike for a v that is not an
 // object.
-func requireReflectArgumentList(cx *engine.ExecutionContext, v storage.Value, name string) {
+func requireReflectArgumentList(cx *engine.ExecutionContext, v value.Value, name string) {
 	if !v.IsObject() {
 		throwReflectArgumentList(cx, name)
 	}
@@ -53,16 +53,16 @@ func initReflect(cx *engine.ExecutionContext) {
 	// FamilyReflect initializes even before Reflect's other properties are populated.
 	apply := cx.NewNative("apply", 3, nativeReflectApply)
 	cx.SetFrameless(apply)
-	cx.SetIntrinsic(storage.IntrinsicReflectApply, apply)
-	r := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initReflectProperties)
-	cx.FillBuiltinGlobal("Reflect", storage.ObjectValue(r))
+	cx.SetIntrinsic(value.IntrinsicReflectApply, apply)
+	r := cx.NewLazyObject(cx.Intrinsic(value.IntrinsicObjectPrototype), initReflectProperties)
+	cx.FillBuiltinGlobal("Reflect", value.ObjectValue(r))
 }
 
-func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {
-	cx.Define(r, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Reflect"), storage.FlagConfigurable)
+func initReflectProperties(cx *engine.ExecutionContext, r *value.Object) {
+	cx.Define(r, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Reflect"), value.FlagConfigurable)
 
 	// Reflect.apply and Reflect.construct show no frame, as Function.prototype.call and apply.
-	cx.Define(r, cx.InternUnpolled("apply"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicReflectApply)), storage.FlagsHidden)
+	cx.Define(r, cx.InternUnpolled("apply"), value.ObjectValue(cx.Intrinsic(value.IntrinsicReflectApply)), value.FlagsHidden)
 	construct := method(cx, r, "construct", 2, nativeReflectConstruct)
 	cx.SetFrameless(construct)
 	method(cx, r, "defineProperty", 3, nativeReflectDefineProperty)
@@ -78,7 +78,7 @@ func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {
 	method(cx, r, "setPrototypeOf", 2, nativeReflectSetPrototypeOf)
 }
 
-func reflectApply(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectApply(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	f := arg(args, 0)
 	if !f.IsCallable() {
 		cx.ThrowTypeError("Reflect.apply requires a function as the target")
@@ -90,7 +90,7 @@ func reflectApply(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return cx.Call(f.Object(), args[1], listFromArrayLike(cx, args[2])...)
 }
 
-func reflectConstruct(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectConstruct(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	f := arg(args, 0)
 	if !f.IsObject() || !cx.IsConstructor(f.Object()) {
 		cx.ThrowTypeError("Reflect.construct requires a constructor as the target")
@@ -104,23 +104,23 @@ func reflectConstruct(cx *engine.ExecutionContext, this storage.Value, args []st
 	}
 	requireReflectArgumentList(cx, arg(args, 1), "construct")
 	list := listFromArrayLike(cx, args[1])
-	return storage.ObjectValue(cx.Construct(f.Object(), list, nt.Object()))
+	return value.ObjectValue(cx.Construct(f.Object(), list, nt.Object()))
 }
 
-func reflectDefineProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectDefineProperty(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "defineProperty")
 	o := args[0].Object()
 	k := cx.ToPropertyKey(arg(args, 1))
-	return storage.Bool(cx.DefineOwnProperty(o, k, cx.ToPropertyDescriptor(arg(args, 2))))
+	return value.Bool(cx.DefineOwnProperty(o, k, cx.ToPropertyDescriptor(arg(args, 2))))
 }
 
-func reflectDeleteProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectDeleteProperty(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "deleteProperty")
 	o := args[0].Object()
-	return storage.Bool(cx.DeleteProp(o, cx.ToPropertyKey(arg(args, 1))))
+	return value.Bool(cx.DeleteProp(o, cx.ToPropertyKey(arg(args, 1))))
 }
 
-func reflectGet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectGet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "get")
 	o := args[0].Object()
 	k := cx.ToPropertyKey(arg(args, 1))
@@ -131,47 +131,47 @@ func reflectGet(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	return cx.GetWithReceiver(o, k, receiver)
 }
 
-func reflectGetOwnPropertyDescriptor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectGetOwnPropertyDescriptor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "getOwnPropertyDescriptor")
 	o := args[0].Object()
 	d, ok := cx.GetOwnProperty(o, cx.ToPropertyKey(arg(args, 1)))
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.FromPropertyDescriptor(d)
 }
 
-func reflectGetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectGetPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "getPrototypeOf")
 	if p := cx.ProtoOf(args[0].Object()); p != nil {
-		return storage.ObjectValue(p)
+		return value.ObjectValue(p)
 	}
-	return storage.Null
+	return value.Null
 }
 
-func reflectHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectHas(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "has")
 	o := args[0].Object()
-	return storage.Bool(cx.QueryProperty(o, cx.QueryKey(arg(args, 1))))
+	return value.Bool(cx.QueryProperty(o, cx.QueryKey(arg(args, 1))))
 }
 
-func reflectIsExtensible(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectIsExtensible(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "isExtensible")
-	return storage.Bool(cx.IsExtensible(args[0].Object()))
+	return value.Bool(cx.IsExtensible(args[0].Object()))
 }
 
-func reflectOwnKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectOwnKeys(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "ownKeys")
 	o := args[0].Object()
 	return keyArray(cx, cx.OwnKeys(o))
 }
 
-func reflectPreventExtensions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectPreventExtensions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "preventExtensions")
-	return storage.Bool(cx.PreventExtensions(args[0].Object()))
+	return value.Bool(cx.PreventExtensions(args[0].Object()))
 }
 
-func reflectSet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectSet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "set")
 	o := args[0].Object()
 	k := cx.ToPropertyKey(arg(args, 1))
@@ -179,19 +179,19 @@ func reflectSet(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	if len(args) > 3 {
 		receiver = args[3]
 	}
-	return storage.Bool(cx.SetWithReceiver(o, k, arg(args, 2), receiver))
+	return value.Bool(cx.SetWithReceiver(o, k, arg(args, 2), receiver))
 }
 
-func reflectSetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func reflectSetPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	requireReflectTarget(cx, arg(args, 0), "setPrototypeOf")
 	o := args[0].Object()
 	p := arg(args, 1)
 	if !p.IsObject() && !p.IsNull() {
 		cx.ThrowTypeError("object prototype may only be an Object or null: " + cx.DisplayString(p))
 	}
-	var po *storage.Object
+	var po *value.Object
 	if p.IsObject() {
 		po = p.Object()
 	}
-	return storage.Bool(cx.SetPrototypeOf(o, po))
+	return value.Bool(cx.SetPrototypeOf(o, po))
 }

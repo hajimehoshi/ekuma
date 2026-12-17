@@ -7,23 +7,23 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestLazyIntrinsicsInitialize(t *testing.T) {
-	count := len((&storage.RealmPart{}).AllIntrinsics())
+	count := value.IntrinsicCount
 	for i := range count {
-		id := storage.Intrinsic(i)
-		if id.Family() == storage.FamilyIntl {
+		id := value.Intrinsic(i)
+		if id.Family() == value.FamilyIntl {
 			// Intl hooks are optional and registered outside package builtin.
 			continue
 		}
 		cx, _ := engine.NewExecutionContext(nil)
 		builtin.Install(cx)
-		if storage.IntrinsicTemporalInstantPrototype <= id && id <= storage.IntrinsicTemporalZonedDateTimePrototype {
-			if ns := cx.Intrinsic(storage.IntrinsicTemporal); ns != nil {
+		if value.IntrinsicTemporalInstantPrototype <= id && id <= value.IntrinsicTemporalZonedDateTimePrototype {
+			if ns := cx.Intrinsic(value.IntrinsicTemporal); ns != nil {
 				cx.InitLazyObject(ns)
 			}
 		}
@@ -35,7 +35,7 @@ func TestLazyIntrinsicsInitialize(t *testing.T) {
 	// Verify IntrinsicReflectApply on a cold realm matches Reflect.apply once Reflect is accessed.
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	apply := cx.Intrinsic(storage.IntrinsicReflectApply)
+	apply := cx.Intrinsic(value.IntrinsicReflectApply)
 	if apply == nil {
 		t.Fatal("cx.Intrinsic(IntrinsicReflectApply) = nil on cold realm")
 	}

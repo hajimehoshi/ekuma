@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -53,7 +53,7 @@ func BenchmarkTemporalPrepareCalendarFields(b *testing.B) {
 			fnObj := fnVal.Object()
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = cx.Call(fnObj, storage.Undefined)
+				_ = cx.Call(fnObj, value.Undefined)
 			}
 		})
 	}
@@ -151,7 +151,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 			fnObj := fnVal.Object()
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = cx.Call(fnObj, storage.Undefined)
+				_ = cx.Call(fnObj, value.Undefined)
 			}
 		})
 	}

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
 
 func TestShadowRealmExportGetterTDZ(t *testing.T) {

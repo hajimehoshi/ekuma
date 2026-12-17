@@ -12,9 +12,9 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/element"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -80,9 +80,9 @@ func TestLockedRunsMaxInt(t *testing.T) {
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	buf := cx.NewArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), 1, -1, false)
+	buf := cx.NewArrayBufferObject(cx.Intrinsic(value.IntrinsicArrayBufferPrototype), 1, -1, false)
 	taObj := cx.NewTypedArrayObject(cx.Intrinsic(engine.TypedArrayPrototypeIntrinsic(element.Uint8)), element.Uint8, buf, 0, 1)
-	ta := storage.TypedArrayData(storage.ObjectValue(taObj))
+	ta := value.TypedArrayData(value.ObjectValue(taObj))
 	if ta == nil {
 		t.Fatal("failed to construct TypedArray")
 	}
@@ -108,9 +108,9 @@ func TestLockedRunsMaxInt(t *testing.T) {
 func TestLockedRunsEarlyExitAndPoll(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	buf := cx.NewArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), 1, -1, false)
+	buf := cx.NewArrayBufferObject(cx.Intrinsic(value.IntrinsicArrayBufferPrototype), 1, -1, false)
 	taObj := cx.NewTypedArrayObject(cx.Intrinsic(engine.TypedArrayPrototypeIntrinsic(element.Uint8)), element.Uint8, buf, 0, 1)
-	ta := storage.TypedArrayData(storage.ObjectValue(taObj))
+	ta := value.TypedArrayData(value.ObjectValue(taObj))
 	if ta == nil {
 		t.Fatal("failed to construct TypedArray")
 	}
@@ -134,7 +134,7 @@ func TestLockedRunsEarlyExitAndPoll(t *testing.T) {
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				if sig, ok := r.(*storage.InterruptSignal); ok {
+				if sig, ok := r.(*value.InterruptSignal); ok {
 					err = sig.Cause
 					return
 				}

@@ -90,7 +90,7 @@ func TestIntlBoundary(t *testing.T) {
 			if p.path == modulePath+"/intl" {
 				foundIntlPkg = true
 				for _, imp := range p.pkg.Imports() {
-					if imp.Path() == modulePath+"/internal/engine" {
+					if imp.Path() == modulePath+"/internal/runtime/engine" {
 						t.Errorf("package %s must not directly import %s", p.path, imp.Path())
 					}
 				}
@@ -204,7 +204,7 @@ func TestOffsetBoundary(t *testing.T) {
 				modulePath + "/internal/intl/date",
 				modulePath + "/internal/builtin",
 				modulePath + "/internal/builtin/intl",
-				modulePath + "/internal/quiet":
+				modulePath + "/internal/runtime/quiet":
 			default:
 				continue
 			}

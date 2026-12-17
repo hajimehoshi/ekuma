@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // rawWTF8BuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
@@ -188,54 +188,54 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.ParseUnboundModule":       "clones host-supplied module name",
 	"ekuma.Realm.newModule":          "clones host-supplied module name",
 
-	// internal/storage
-	"storage.ComparisonBudget.SameValueZero":    "compares at most poll.Interval bytes per call to slices.Equal",
-	"storage.RealmPart.JoinStrings":             "Grow capped to poll.Interval (64 KiB)",
-	"storage.RealmPart.joinPackedNumbers":       "Grow capped to poll.Interval (64 KiB)",
-	"storage.RealmPart.joinShort":               "bounded to short joined strings (<= 256 bytes)",
-	"storage.NewBigInt":                         "clones shrunk BigInt words bounded by MaxBigIntBits",
-	"storage.formatStack":                       "exact sum of clipped fields bounded by MaxStringLength",
-	"storage.Object.TakeDataProperties":         "clones object property slot slice",
-	"storage.RealmPart.CloneOrdinaryObject":     "clones ordinary object property slot slice",
-	"storage.Space.BuiltinHolders":              "clones fixed built-in holder table",
-	"storage.SortUint32":                        "sorts <= poll.Interval uint32 elements; larger slices use polled radix sort",
-	"storage.RealmPart.appendPackedJSONNumbers": "Grow capped to 65536 and maxLen before polled formatting loop",
-	"storage.Shape.AppendEnumerableKeys":        "grows key slice by shared shape count (<= PrivateShapeThreshold)",
-	"storage.Object.ReserveSlots":               "grows object property slot slice",
-	"storage.growValues":                        "grows by append only below maxDenseValueSliceLen/4 values",
+	// internal/runtime/internal/heap
+	"runtime/internal/heap.ComparisonBudget.SameValueZero":    "compares at most poll.Interval bytes per call to slices.Equal",
+	"runtime/internal/heap.RealmJoinStrings":                  "Grow capped to poll.Interval (64 KiB)",
+	"runtime/internal/heap.RealmPart.joinPackedNumbers":       "Grow capped to poll.Interval (64 KiB)",
+	"runtime/internal/heap.RealmPart.joinShort":               "bounded to short joined strings (<= 256 bytes)",
+	"runtime/internal/heap.NewBigInt":                         "clones shrunk BigInt words bounded by MaxBigIntBits",
+	"runtime/internal/heap.formatStack":                       "exact sum of clipped fields bounded by MaxStringLength",
+	"runtime/internal/heap.ObjectTakeDataProperties":          "clones object property slot slice",
+	"runtime/internal/heap.RealmCloneOrdinaryObject":          "clones ordinary object property slot slice",
+	"runtime/internal/heap.SpaceBuiltinHolders":               "clones fixed built-in holder table",
+	"runtime/internal/heap.SortUint32":                        "sorts <= poll.Interval uint32 elements; larger slices use polled radix sort",
+	"runtime/internal/heap.RealmPart.appendPackedJSONNumbers": "Grow capped to 65536 and maxLen before polled formatting loop",
+	"runtime/internal/heap.Shape.AppendEnumerableKeys":        "grows key slice by shared shape count (<= PrivateShapeThreshold)",
+	"runtime/internal/heap.ObjectReserveSlots":                "grows object property slot slice",
+	"runtime/internal/heap.growValues":                        "grows by append only below maxDenseValueSliceLen/4 values",
 
-	// internal/collection
-	"collection.Table.trimBlocks": "shrink-clones block pointer table when <= cap/4",
+	// internal/runtime/collection
+	"runtime/collection.Table.trimBlocks": "shrink-clones block pointer table when <= cap/4",
 
-	// internal/quiet (all guarded by maxRegExpKernelBytes = 64 KiB)
-	"quiet.literalByteIndex":          "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.StringReplaceKernel":       "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceOnce":               "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceLiteralRegExp":      "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceRegExp":             "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.scanSubstitutionASCII":     "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceOnceSubst":          "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceLiteralRegExpSubst": "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replaceRegExpSubst":        "bounded to maxRegExpKernelBytes (64 KiB)",
+	// internal/runtime/quiet (all guarded by maxRegExpKernelBytes = 64 KiB)
+	"runtime/quiet.literalByteIndex":          "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.StringReplaceKernel":       "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceOnce":               "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceLiteralRegExp":      "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceRegExp":             "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.scanSubstitutionASCII":     "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceOnceSubst":          "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceLiteralRegExpSubst": "bounded to maxRegExpKernelBytes (64 KiB)",
+	"runtime/quiet.replaceRegExpSubst":        "bounded to maxRegExpKernelBytes (64 KiB)",
 
-	// internal/engine
-	"engine.ExecutionContext.concatStringASCIIBytes":             "bounded to short ASCII byte suffix",
-	"engine.ExecutionContext.concatASCIIBytesString":             "bounded to short ASCII byte prefix",
-	"engine.ExecutionContext.ConcatStrings":                      "exact checked output length after polled size sum",
-	"engine.joinGuard.enter":                                     "bounded by call stack recursion depth",
-	"engine.ExecutionContext.CreateSyntheticModule":              "sorts host-supplied export names",
-	"engine.Module.evaluationList":                               "bounded by module graph size",
-	"engine.Module.asyncTransitiveDependencies":                  "slices.Contains bounded to minListedSet (16)",
-	"engine.ExecutionContext.asyncModuleExecutionFulfilled":      "sorts async parent module list",
-	"engine.ExecutionContext.dynamicImportAttributes":            "sorts import attributes list",
-	"engine.ExecutionContext.sortIndexKeys":                      "sorts object index keys",
-	"engine.ExecutionContext.regExpLiteralFor":                   "bounded to short literal cache",
-	"engine.ExecutionContext.arith":                              "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
-	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "reverses element decorator initializers (bounded by decorator syntax count)",
-	"engine.ExecutionContext.growNatives":                        "grows native call frame slice capped to maxNatives",
-	"engine.compileModuleCode":                                   "clones host-supplied module file name",
-	"engine.compileScriptCode":                                   "clones host-supplied script file name",
-	"engine.ParseUnboundScript":                                  "clones host-supplied script file name",
+	// internal/runtime/engine
+	"runtime/engine.ExecutionContext.concatStringASCIIBytes":             "bounded to short ASCII byte suffix",
+	"runtime/engine.ExecutionContext.concatASCIIBytesString":             "bounded to short ASCII byte prefix",
+	"runtime/engine.ExecutionContext.ConcatStrings":                      "exact checked output length after polled size sum",
+	"runtime/engine.joinGuard.enter":                                     "bounded by call stack recursion depth",
+	"runtime/engine.ExecutionContext.CreateSyntheticModule":              "sorts host-supplied export names",
+	"runtime/engine.Module.evaluationList":                               "bounded by module graph size",
+	"runtime/engine.Module.asyncTransitiveDependencies":                  "slices.Contains bounded to minListedSet (16)",
+	"runtime/engine.ExecutionContext.asyncModuleExecutionFulfilled":      "sorts async parent module list",
+	"runtime/engine.ExecutionContext.dynamicImportAttributes":            "sorts import attributes list",
+	"runtime/engine.ExecutionContext.sortIndexKeys":                      "sorts object index keys",
+	"runtime/engine.ExecutionContext.regExpLiteralFor":                   "bounded to short literal cache",
+	"runtime/engine.ExecutionContext.arith":                              "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
+	"runtime/engine.ExecutionContext.applyDecoratorsToElementDefinition": "reverses element decorator initializers (bounded by decorator syntax count)",
+	"runtime/engine.ExecutionContext.growNatives":                        "grows native call frame slice capped to maxNatives",
+	"runtime/engine.compileModuleCode":                                   "clones host-supplied module file name",
+	"runtime/engine.compileScriptCode":                                   "clones host-supplied script file name",
+	"runtime/engine.ParseUnboundScript":                                  "clones host-supplied script file name",
 
 	// internal/builtin
 	"builtin.stringOption":          "slices.Contains over small fixed option list",
@@ -389,19 +389,19 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/segment.isTrieHot":       "scans fixed-size MRU hot prefix (trieMRUHot = 4)",
 	"intl/segment.propertiesTable": "runs once via sync.Once to inflate fixed embedded properties table",
 
-	// internal/storage
-	"storage.Shape.With":             "reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize",
-	"storage.hashLargeString":        "unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller",
-	"storage.largeStringTable.sweep": "reachable from context-free VM.ValueOf; compacts shrunk weak string table",
-	"storage.sweptTable.sweep":       "reachable from context-free VM.ValueOf; compacts shrunk weak table",
-	"storage.shrunk":                 "compacts shrunk WeakMap/WeakSet table after entries drop below 1/4 capacity",
+	// internal/runtime/internal/heap
+	"runtime/internal/heap.Shape.With":             "reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize",
+	"runtime/internal/heap.hashLargeString":        "unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller",
+	"runtime/internal/heap.largeStringTable.sweep": "reachable from context-free VM.ValueOf; compacts shrunk weak string table",
+	"runtime/internal/heap.sweptTable.sweep":       "reachable from context-free VM.ValueOf; compacts shrunk weak table",
+	"runtime/internal/heap.shrunk":                 "compacts shrunk WeakMap/WeakSet table after entries drop below 1/4 capacity",
 
-	// internal/engine (map shrinkage under mutex or GC cleanup)
-	"engine.asyncWaiters.shrinkIndefiniteBlocks": "compacts shrunk Atomics waiter map under mutex lock",
-	"engine.asyncWaiters.shrinkAll":              "compacts shrunk Atomics waiter map under mutex lock",
-	"engine.finalizationQueue.collectRegistry":   "runs in Go runtime.AddCleanup goroutine; cannot poll",
-	"engine.FinalizationRegistry.shrinkCells":    "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
-	"engine.FinalizationRegistry.shrinkTokens":   "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
+	// internal/runtime/engine (map shrinkage under mutex or GC cleanup)
+	"runtime/engine.asyncWaiters.shrinkIndefiniteBlocks": "compacts shrunk Atomics waiter map under mutex lock",
+	"runtime/engine.asyncWaiters.shrinkAll":              "compacts shrunk Atomics waiter map under mutex lock",
+	"runtime/engine.finalizationQueue.collectRegistry":   "runs in Go runtime.AddCleanup goroutine; cannot poll",
+	"runtime/engine.FinalizationRegistry.shrinkCells":    "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
+	"runtime/engine.FinalizationRegistry.shrinkTokens":   "compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak",
 
 	// internal/waiterlist
 	"waiterlist.Lists.compact": "compacts shrunk waiter map under Atomics mutex lock",
@@ -496,7 +496,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl",
+	case "runtime/engine", "runtime/quiet", "runtime/internal/heap", "runtime/value", "runtime/collection", "builtin", "builtin/intl",
 		"bytecode", "wtf8", "xstrings", "waiterlist", "srcpos",
 		"parser", "compiler", "regexp",
 		"json", "temporal", "datetime", "modulegraph":
@@ -712,47 +712,47 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"regexp.compiler.analyzeNeed":       "non-surrogate scalar run encoded via wtf8.AppendRune",
 	"regexp.compiler.literalRun":        "surrogate-pair-merged literal run via wtf8.AppendRune",
 
-	// internal/storage
-	"storage.DequeBuf.stringValue":                   "canonical WTF-8 deque buffer contents",
-	"storage.Object.ExtendExclusive":                 "canonical WTF-8 exclusive string builder contents",
-	"storage.Object.ExtendExclusiveJoined":           "canonical WTF-8 exclusive string builder contents",
-	"storage.Object.setBufText":                      "canonical WTF-8 backing buffer",
-	"storage.Object.setDequeText":                    "canonical WTF-8 deque backing buffer",
-	"storage.RealmPart.ExtendTailASCII":              "ASCII string builder contents",
-	"storage.RealmPart.HasOwnPropertyPlain":          "packed canonical WTF-8 short string bytes",
-	"storage.RealmPart.IndexName":                    "ASCII uint32 index digits",
-	"storage.RealmPart.NewASCIIStringBytes":          "validated ASCII bytes",
-	"storage.RealmPart.NewConcatenatedBuilderString": "canonical WTF-8 concatenated builder contents",
-	"storage.RealmPart.NewStringBuilder":             "canonical WTF-8 string builder contents",
-	"storage.RealmPart.NewStringBytes":               "canonical WTF-8 byte slice",
-	"storage.RealmPart.UnitString":                   "single code unit from wtf8.AppendRune",
-	"storage.RealmPart.concatASCIIParts":             "concatenated ASCII string parts",
-	"storage.RealmPart.newInlineASCIIString":         "validated ASCII string bytes",
-	"storage.Space.IndexKey":                         "ASCII uint32 index digits",
-	"storage.Space.InternIndexString":                "ASCII uint32 index digits",
-	"storage.Space.ShortQueryKey":                    "packed canonical WTF-8 short string bytes",
-	"storage.Value.shortStringIndex":                 "packed canonical WTF-8 short string bytes",
-	"storage.formatStack":                            "canonical WTF-8 stack frames separated by ASCII",
+	// internal/runtime/internal/heap
+	"runtime/internal/heap.DequeBuf.stringValue":              "canonical WTF-8 deque buffer contents",
+	"runtime/internal/heap.ObjectExtendExclusive":             "canonical WTF-8 exclusive string builder contents",
+	"runtime/internal/heap.ObjectExtendExclusiveJoined":       "canonical WTF-8 exclusive string builder contents",
+	"runtime/internal/heap.Object.setBufText":                 "canonical WTF-8 backing buffer",
+	"runtime/internal/heap.Object.setDequeText":               "canonical WTF-8 deque backing buffer",
+	"runtime/internal/heap.RealmExtendTailASCII":              "ASCII string builder contents",
+	"runtime/internal/heap.RealmHasOwnPropertyPlain":          "packed canonical WTF-8 short string bytes",
+	"runtime/internal/heap.RealmIndexName":                    "ASCII uint32 index digits",
+	"runtime/internal/heap.RealmPart.NewASCIIStringBytes":     "validated ASCII bytes",
+	"runtime/internal/heap.RealmNewConcatenatedBuilderString": "canonical WTF-8 concatenated builder contents",
+	"runtime/internal/heap.RealmPart.NewStringBuilder":        "canonical WTF-8 string builder contents",
+	"runtime/internal/heap.RealmPart.NewStringBytes":          "canonical WTF-8 byte slice",
+	"runtime/internal/heap.RealmPart.UnitString":              "single code unit from wtf8.AppendRune",
+	"runtime/internal/heap.RealmPart.concatASCIIParts":        "concatenated ASCII string parts",
+	"runtime/internal/heap.RealmPart.newInlineASCIIString":    "validated ASCII string bytes",
+	"runtime/internal/heap.SpaceIndexKey":                     "ASCII uint32 index digits",
+	"runtime/internal/heap.SpaceInternIndexString":            "ASCII uint32 index digits",
+	"runtime/internal/heap.SpaceShortQueryKey":                "packed canonical WTF-8 short string bytes",
+	"runtime/internal/heap.Value.shortStringIndex":            "packed canonical WTF-8 short string bytes",
+	"runtime/internal/heap.formatStack":                       "canonical WTF-8 stack frames separated by ASCII",
 
-	// internal/quiet
-	"quiet.DateToStringKernel": "ASCII check on date formatting buffer",
+	// internal/runtime/quiet
+	"runtime/quiet.DateToStringKernel": "ASCII check on date formatting buffer",
 
-	// internal/engine
-	"engine.ExecutionContext.BigIntToString":         "ASCII radix digits from strconv.FormatInt",
-	"engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
-	"engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
-	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8",
-	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
-	"engine.ExecutionContext.concatASCIIBytesString": "canonical WTF-8 short concat buffer",
-	"engine.ExecutionContext.concatStringASCIIBytes": "canonical WTF-8 short concat buffer",
-	"storage.RealmPart.ExtendTailString":             "canonical WTF-8 string builder contents",
-	"engine.ExecutionContext.memoizedConcat":         "canonical WTF-8 memoized concat buffer",
-	"engine.ExecutionContext.newIndexString":         "ASCII uint32 index digits",
-	"engine.Module.newNamespace":                     "validated module export name UTF-8",
-	"storage.RealmPart.NewTailString":                "canonical WTF-8 string builder contents",
-	"engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
-	"engine.nativeFunctionSourceName":                "ASCII prefix stripped from canonical WTF-8 function name",
-	"engine.agent.KeyString":                         "ASCII uint32 index digits",
+	// internal/runtime/engine
+	"runtime/engine.ExecutionContext.BigIntToString":         "ASCII radix digits from strconv.FormatInt",
+	"runtime/engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
+	"runtime/engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
+	"runtime/engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8",
+	"runtime/engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
+	"runtime/engine.ExecutionContext.concatASCIIBytesString": "canonical WTF-8 short concat buffer",
+	"runtime/engine.ExecutionContext.concatStringASCIIBytes": "canonical WTF-8 short concat buffer",
+	"runtime/internal/heap.RealmExtendTailString":            "canonical WTF-8 string builder contents",
+	"runtime/engine.ExecutionContext.memoizedConcat":         "canonical WTF-8 memoized concat buffer",
+	"runtime/engine.ExecutionContext.newIndexString":         "ASCII uint32 index digits",
+	"runtime/engine.Module.newNamespace":                     "validated module export name UTF-8",
+	"runtime/internal/heap.RealmNewTailString":               "canonical WTF-8 string builder contents",
+	"runtime/engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
+	"runtime/engine.nativeFunctionSourceName":                "ASCII prefix stripped from canonical WTF-8 function name",
+	"runtime/engine.agent.KeyString":                         "ASCII uint32 index digits",
 
 	// internal/json
 	"json.Stringifier.stringify": "ASCII space repetition",
@@ -1046,23 +1046,23 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 // RealmPart.NewOwnedString or RealmPart.newOwnedASCIIString directly on an exact-sized
 // backing allocation.
 var ownedStringAllowlist = map[string]string{
-	"storage.RealmPart.NewBufferString":     "wtf8.Buffer.String allocates an exact-sized copy",
-	"storage.RealmPart.NewBuilderString":    "wtf8.Clone allocates an exact-sized detached copy",
-	"storage.RealmPart.NewASCIIStringBytes": "string([]byte) allocates an exact-sized copy",
-	"storage.RealmPart.NewStringBytes":      "string([]byte) allocates an exact-sized copy",
-	"storage.RealmPart.SliceString":         "wtf8.Clone allocates an exact-sized detached copy",
-	"storage.RealmPart.substringASCII":      "wtf8.Clone allocates an exact-sized detached copy",
-	"storage.RealmPart.builtString":         "shortstrings.Builder.String allocates an exact-sized copy",
-	"quiet.Context.LastMatchCapture":        "wtf8.Slice returns cloned=true only when it allocated a fresh exact-sized buffer",
-	"json.Parser.parseText":                 "wtf8.Buffer.String from ScanString allocates an exact-sized copy",
-	"builtin.stringRepeat":                  "repeatString allocates an exact-sized repeated string",
+	"runtime/internal/heap.RealmNewBufferString":          "wtf8.Buffer.String allocates an exact-sized copy",
+	"runtime/internal/heap.RealmPart.NewBuilderString":    "wtf8.Clone allocates an exact-sized detached copy",
+	"runtime/internal/heap.RealmPart.NewASCIIStringBytes": "string([]byte) allocates an exact-sized copy",
+	"runtime/internal/heap.RealmPart.NewStringBytes":      "string([]byte) allocates an exact-sized copy",
+	"runtime/internal/heap.RealmPart.SliceString":         "wtf8.Clone allocates an exact-sized detached copy",
+	"runtime/internal/heap.RealmPart.substringASCII":      "wtf8.Clone allocates an exact-sized detached copy",
+	"runtime/internal/heap.RealmPart.builtString":         "shortstrings.Builder.String allocates an exact-sized copy",
+	"runtime/quiet.Context.LastMatchCapture":              "wtf8.Slice returns cloned=true only when it allocated a fresh exact-sized buffer",
+	"json.Parser.parseText":                               "wtf8.Buffer.String from ScanString allocates an exact-sized copy",
+	"builtin.stringRepeat":                                "repeatString allocates an exact-sized repeated string",
 }
 
 // builderStringToNewStringAllowlist lists non-test functions that intentionally pass a
 // builder's .String() result to NewString / NewASCIIString after enforcing slack
 // shrink-cloning and ownership marking.
 var builderStringToNewStringAllowlist = map[string]string{
-	"storage.RealmPart.NewStringBuilder": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
+	"runtime/internal/heap.RealmPart.NewStringBuilder": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
 }
 
 func unwrapWTF8Conversion(p *checkedPackage, expr ast.Expr, wtf8StringObj types.Object) ast.Expr {
@@ -1134,6 +1134,18 @@ func TestOwnedStringBoundary(t *testing.T) {
 			pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
 		}
 
+		lookupFunc := func(relPkg, funcName string) types.Object {
+			p := pkgByPath[modulePath+"/"+relPkg]
+			if p == nil {
+				t.Fatalf("package %s not found", relPkg)
+			}
+			obj := p.pkg.Scope().Lookup(funcName)
+			if obj == nil {
+				t.Fatalf("%s.%s not found", relPkg, funcName)
+			}
+			return used(obj)
+		}
+
 		lookupMethod := func(relPkg, typeName, methodName string, ptrRecv bool) types.Object {
 			p := pkgByPath[modulePath+"/"+relPkg]
 			if p == nil {
@@ -1164,16 +1176,16 @@ func TestOwnedStringBoundary(t *testing.T) {
 		}
 
 		ownedTargets := map[types.Object]string{
-			lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
-			lookupMethod("internal/storage", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
+			lookupMethod("internal/runtime/internal/heap", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
+			lookupMethod("internal/runtime/internal/heap", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
 		}
 
 		newStringTargets := map[types.Object]string{
-			lookupMethod("internal/storage", "RealmPart", "NewString", true):           "RealmPart.NewString",
-			lookupMethod("internal/storage", "RealmPart", "NewASCIIString", true):      "RealmPart.NewASCIIString",
-			lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
-			lookupMethod("internal/storage", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
-			lookupMethod("internal/quiet", "Context", "newString", false):              "quiet.Context.newString",
+			lookupMethod("internal/runtime/internal/heap", "RealmPart", "NewString", true):           "RealmPart.NewString",
+			lookupFunc("internal/runtime/internal/heap", "RealmNewASCIIString"):                      "RealmNewASCIIString",
+			lookupMethod("internal/runtime/internal/heap", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
+			lookupMethod("internal/runtime/internal/heap", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
+			lookupMethod("internal/runtime/quiet", "Context", "newString", false):                    "runtime/quiet.Context.newString",
 		}
 
 		usedOwned := map[string]bool{}
@@ -1306,21 +1318,21 @@ func TestOwnedStringBoundary(t *testing.T) {
 	})
 }
 
-// dynamicValueSliceAllowlist lists non-test functions outside internal/storage whose dynamic
-// make([]storage.Value, ...) calls have been audited for MaxValueSliceLen and upfront-alloc caps.
+// dynamicValueSliceAllowlist lists non-test functions outside internal/runtime/internal/heap whose dynamic
+// make([]value.Value, ...) calls have been audited for MaxValueSliceLen and upfront-alloc caps.
 var dynamicValueSliceAllowlist = map[string]string{
-	"ekuma.VM.objectOfUnpolled":                "context-free ValueOf bounded by maxValueElements",
-	"ekuma.VM.objectOf":                        "bounded by maxValueElements",
-	"ekuma.VM.mapProperties":                   "bounded by maxValueElements",
-	"collection.Table.Keys":                    "bounded by collection.MaxEntries",
-	"engine.ExecutionContext.TakeValueScratch": "scratch pool bounded by caller <= MaxValueSliceLen",
-	"engine.newGenerator":                      "bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)",
-	"engine.agent.growStack":                   "VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations",
-	"engine.agent.releaseStack":                "VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack",
-	"engine.agent.trySimpleNewWrapper":         "simple-new wrapper bounded by MaxInlineObjectValues",
-	"engine.ExecutionContext.linkFunc":         "template literal cooked/raw slices bounded by parser AST",
-	"engine.ExecutionContext.indexString":      "bounded by indexStringCount (1024)",
-	"builtin/intl.localeGetWeekInfo":           "bounded by <= 7 weekday entries",
+	"ekuma.VM.objectOfUnpolled":                        "context-free ValueOf bounded by maxValueElements",
+	"ekuma.VM.objectOf":                                "bounded by maxValueElements",
+	"ekuma.VM.mapProperties":                           "bounded by maxValueElements",
+	"runtime/collection.Table.Keys":                    "bounded by collection.MaxEntries",
+	"runtime/engine.ExecutionContext.TakeValueScratch": "scratch pool bounded by caller <= MaxValueSliceLen",
+	"runtime/engine.newGenerator":                      "bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)",
+	"runtime/engine.agent.growStack":                   "VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations",
+	"runtime/engine.agent.releaseStack":                "VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack",
+	"runtime/engine.agent.trySimpleNewWrapper":         "simple-new wrapper bounded by MaxInlineObjectValues",
+	"runtime/engine.ExecutionContext.linkFunc":         "template literal cooked/raw slices bounded by parser AST",
+	"runtime/engine.ExecutionContext.indexString":      "bounded by indexStringCount (1024)",
+	"builtin/intl.localeGetWeekInfo":                   "bounded by <= 7 weekday entries",
 }
 
 // bulkBuiltinAllowlist lists non-test functions in JS-input-facing runtime packages whose direct
@@ -1343,43 +1355,43 @@ var bulkBuiltinAllowlist = map[string]string{
 	"regexp.Matcher.growStack": "bounded by m.maxStack (defaultMaxStack = 2<<20 frames)",
 	"regexp.Matcher.repEnd":    "bounded by m.maxStack (defaultMaxStack = 2<<20 frames) after polled backward scan",
 
-	// internal/storage
-	"storage.ArrayBuilder.appendSlow":        "guarded by n < PollChunk and n < MaxPresizedElems",
-	"storage.RealmPart.PrependElements":      "guarded by n <= PollChunk && k <= PollChunk",
-	"storage.Object.removeFirstElement":      "guarded by n < shiftCopyElems",
-	"storage.RealmPart.CopyElementsSpliced":  "guarded by newLen <= MaxInlineObjectValues",
-	"storage.splicePacked":                   "else branch guarded by len(tail) <= PollChunk",
-	"storage.RealmPart.spliceBoxed":          "else branch guarded by n-start-del <= PollChunk and k <= PollChunk",
-	"storage.RealmPart.NewArrayCopyOfLength": "called only with n <= MaxInlineObjectValues (16)",
-	"storage.Poller.CopyBufferBytes":         "guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()",
-	"storage.readBytes":                      "private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk",
-	"storage.copyWithOneShared":              "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
-	"storage.writeBytes":                     "private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk",
-	"storage.copyWithin":                     "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
-	"storage.NewBigIntFromWords":             "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
-	"storage.Value.AccumulateBigInt":         "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
-	"storage.StringBuf.growDouble":           "called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)",
-	"storage.PropCache.RememberRead":         "clears fixed-size inline cache map (len < 64)",
-	"storage.NewObjectLit":                   "copies at most maxInstanceSlots (16) slots",
-	"storage.copyString":                     "polled bulk copy helper itself; final copy has len <= PollChunk",
-	"storage.copySliceWithin":                "small overlapping copy bounded by poll.ChunkFor",
-	"storage.copySliceWithinSlow":            "overlapping copy in polled chunks",
-	"storage.Object.TakeDataProperties":      "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
-	"storage.RealmPart.CloneOrdinaryObject":  "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
-	"storage.RealmPart.PlainEnumerableOwn":   "non-private shared shape count (<= PrivateShapeThreshold)",
-	"storage.Shape.AppendEnumerableKeys":     "called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
-	"storage.SortUint32":                     "clears fixed 1<<16 radix histogram slice",
-	"storage.Object.leaveElems":              "pinnedElems is set only on bounded inline/combined storage (<= PollChunk)",
-	"storage.Object.removeSlot":              "called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)",
-	"storage.appendValueSlow":                "AppendValue slow growth bounded by maxDenseValueSliceLen without poller parameter",
-	"storage.Truncated":                      "generic slice tail-zeroing helper used across bounded callers",
-	"storage.Object.leaveSlots":              "reachable from context-free VM.ValueOf; clears detached slot storage",
-	"storage.Object.appendNum":               "guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy",
+	// internal/runtime/internal/heap
+	"runtime/internal/heap.ArrayBuilder.appendSlow":    "guarded by n < PollChunk and n < MaxPresizedElems",
+	"runtime/internal/heap.RealmPrependElements":       "guarded by n <= PollChunk && k <= PollChunk",
+	"runtime/internal/heap.Object.removeFirstElement":  "guarded by n < shiftCopyElems",
+	"runtime/internal/heap.RealmCopyElementsSpliced":   "guarded by newLen <= MaxInlineObjectValues",
+	"runtime/internal/heap.splicePacked":               "else branch guarded by len(tail) <= PollChunk",
+	"runtime/internal/heap.RealmPart.spliceBoxed":      "else branch guarded by n-start-del <= PollChunk and k <= PollChunk",
+	"runtime/internal/heap.RealmNewArrayCopyOfLength":  "called only with n <= MaxInlineObjectValues (16)",
+	"runtime/internal/heap.Poller.CopyBufferBytes":     "guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()",
+	"runtime/internal/heap.readBytes":                  "private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk",
+	"runtime/internal/heap.copyWithOneShared":          "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
+	"runtime/internal/heap.writeBytes":                 "private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk",
+	"runtime/internal/heap.copyWithin":                 "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
+	"runtime/internal/heap.NewBigIntFromWords":         "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
+	"runtime/internal/heap.ValueAccumulateBigInt":      "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
+	"runtime/internal/heap.StringBuf.growDouble":       "called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)",
+	"runtime/internal/heap.PropCache.RememberRead":     "clears fixed-size inline cache map (len < 64)",
+	"runtime/internal/heap.NewObjectLit":               "copies at most maxInstanceSlots (16) slots",
+	"runtime/internal/heap.copyString":                 "polled bulk copy helper itself; final copy has len <= PollChunk",
+	"runtime/internal/heap.copySliceWithin":            "small overlapping copy bounded by poll.ChunkFor",
+	"runtime/internal/heap.copySliceWithinSlow":        "overlapping copy in polled chunks",
+	"runtime/internal/heap.ObjectTakeDataProperties":   "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
+	"runtime/internal/heap.RealmCloneOrdinaryObject":   "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
+	"runtime/internal/heap.RealmPlainEnumerableOwn":    "non-private shared shape count (<= PrivateShapeThreshold)",
+	"runtime/internal/heap.Shape.AppendEnumerableKeys": "called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
+	"runtime/internal/heap.SortUint32":                 "clears fixed 1<<16 radix histogram slice",
+	"runtime/internal/heap.Object.leaveElems":          "pinnedElems is set only on bounded inline/combined storage (<= PollChunk)",
+	"runtime/internal/heap.Object.removeSlot":          "called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)",
+	"runtime/internal/heap.appendValueSlow":            "AppendValue slow growth bounded by maxDenseValueSliceLen without poller parameter",
+	"runtime/internal/heap.Truncated":                  "generic slice tail-zeroing helper used across bounded callers",
+	"runtime/internal/heap.Object.leaveSlots":          "reachable from context-free VM.ValueOf; clears detached slot storage",
+	"runtime/internal/heap.Object.appendNum":           "guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy",
 
-	// internal/collection
-	"collection.Table.resizeSmall":   "bounded by blockSize (128)",
-	"collection.Table.resizeStorage": "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)",
-	"collection.Table.trimBlocks":    "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)",
+	// internal/runtime/collection
+	"runtime/collection.Table.resizeSmall":   "bounded by blockSize (128)",
+	"runtime/collection.Table.resizeStorage": "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)",
+	"runtime/collection.Table.trimBlocks":    "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)",
 
 	// internal/compiler
 	"compiler.copyScratch.trim": "defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands",
@@ -1394,19 +1406,19 @@ var bulkBuiltinAllowlist = map[string]string{
 	"parser.keptHigh":   "guarded by cap(list) <= limit and clears only up to high-water mark",
 	"parser.keptScopes": "scope pool bounded by parser nesting depth",
 
-	// internal/engine
-	"engine.ExecutionContext.PutValueScratch":     "guarded by cap(buf) <= maxValueScratchCap",
-	"engine.ExecutionContext.TransferArrayBuffer": "chunked loop at storage.PollChunk with cx.Poll()",
-	"engine.generator.closeUpvals":                "unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close",
-	"engine.agent.releaseStack":                   "guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)",
-	"engine.agent.clearStale":                     "exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)",
-	"engine.agent.appendFrame":                    "bounded by maxFrames (10000)",
-	"engine.CopyWithin":                           "small overlapping copy bounded by poll.ChunkFor",
-	"engine.tryCopyArgs":                          "short argument lists below poll.Interval",
-	"engine.tryClearArgs":                         "short argument lists below poll.Interval",
-	"engine.copyWithinSlow":                       "overlapping copy in polled chunks",
-	"engine.ExecutionContext.sortIndexKeys":       "clears fixed 1<<16 radix histogram slice",
-	"engine.agent.findUpval":                      "in-place copy guarded by len(ag.openUpvals)-i <= storage.PollChunk; larger shifts stage with storage.Copy",
+	// internal/runtime/engine
+	"runtime/engine.ExecutionContext.PutValueScratch":     "guarded by cap(buf) <= maxValueScratchCap",
+	"runtime/engine.ExecutionContext.TransferArrayBuffer": "chunked loop at value.PollChunk with cx.Poll()",
+	"runtime/engine.generator.closeUpvals":                "unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close",
+	"runtime/engine.agent.releaseStack":                   "guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)",
+	"runtime/engine.agent.clearStale":                     "exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)",
+	"runtime/engine.agent.appendFrame":                    "bounded by maxFrames (10000)",
+	"runtime/engine.CopyWithin":                           "small overlapping copy bounded by poll.ChunkFor",
+	"runtime/engine.tryCopyArgs":                          "short argument lists below poll.Interval",
+	"runtime/engine.tryClearArgs":                         "short argument lists below poll.Interval",
+	"runtime/engine.copyWithinSlow":                       "overlapping copy in polled chunks",
+	"runtime/engine.ExecutionContext.sortIndexKeys":       "clears fixed 1<<16 radix histogram slice",
+	"runtime/engine.agent.findUpval":                      "in-place copy guarded by len(ag.openUpvals)-i <= value.PollChunk; larger shifts stage with value.Copy",
 
 	// internal/json
 	"json.releaseScratch":        "guarded by cap(s) <= maxRetainedScratch (1<<16 << PollChunk)",
@@ -1422,7 +1434,7 @@ var bulkBuiltinAllowlist = map[string]string{
 	"builtin.matchBatch.appendMatch": "tail copy after poll.Interval-chunked loop (len <= poll.Interval)",
 	"builtin.copyASCIIString":        "called only on stack buffers <= chunkSize (4096)",
 	"builtin.fillASCIIBytes":         "called only on stack buffers <= chunkSize (4096)",
-	"builtin.readElements":           "private chunk helper called only from snapshotElements with len(dst) <= storage.PollChunk",
+	"builtin.readElements":           "private chunk helper called only from snapshotElements with len(dst) <= value.PollChunk",
 	"builtin.fillRange":              "inside lockedRuns callback; pattern length <= poll.Interval*8 (<= 128 KiB << PollChunk)",
 	"builtin.copyConverted":          "called only inside lockedRuns callback with n <= poll.Interval",
 	"builtin.fillElements":           "called only from fillRange with len(b) <= poll.Interval*8 (<= 128 KiB << PollChunk)",
@@ -1447,11 +1459,11 @@ var bulkBuiltinAllowlist = map[string]string{
 }
 
 // TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:
-//  1. Dynamic make([]storage.Value, ...) allocations outside internal/storage go through checked
-//     helpers (storage.MakeValues/MakeValuesCap, engine.MakeValues/MakeValuesCap/MakeValuesInitialCap)
+//  1. Dynamic make([]value.Value, ...) allocations outside internal/runtime/internal/heap go through checked
+//     helpers (value.MakeValues/MakeValuesCap, engine.MakeValues/MakeValuesCap/MakeValuesInitialCap)
 //     or are explicitly audited in dynamicValueSliceAllowlist.
 //  2. Direct copy(...) and clear(...) calls in JS-input-facing runtime packages operate on fixed
-//     arrays, small constant slices, chunked slices (<= storage.PollChunk), or are explicitly
+//     arrays, small constant slices, chunked slices (<= value.PollChunk), or are explicitly
 //     audited in bulkBuiltinAllowlist.
 func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 	t.Parallel()
@@ -1465,7 +1477,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			}
 		}
 		if storageValueObj == nil {
-			t.Fatal("storage.Value not found")
+			t.Fatal("runtime/internal/heap.Value not found")
 		}
 
 		isValueSlice := func(typ types.Type) bool {
@@ -1489,7 +1501,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		}
 
 		isFixedSmallArg := func(p *checkedPackage, expr ast.Expr) bool {
-			const maxSmall = int64(storage.PollChunk)
+			const maxSmall = int64(value.PollChunk)
 			expr = ast.Unparen(expr)
 			// Fixed-size array or slice of fixed-size array (e.g. buf[:], a.buf[:n]).
 			checkArr := func(e ast.Expr) bool {
@@ -1605,7 +1617,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 							if !isValueSlice(p.info.TypeOf(call.Args[0])) {
 								return true
 							}
-							// Allow small constant length/capacity make([]storage.Value, K).
+							// Allow small constant length/capacity make([]value.Value, K).
 							allConstSmall := true
 							for _, arg := range call.Args[1:] {
 								v, ok := constInt(p, arg)
@@ -1621,7 +1633,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 								usedMake[owner] = true
 							} else {
 								makeCount++
-								t.Errorf("%v: %s calls dynamic make([]storage.Value, ...); use engine.MakeValues*/storage.MakeValues* or allowlist", p.fset.Position(call.Pos()), owner)
+								t.Errorf("%v: %s calls dynamic make([]value.Value, ...); use engine.MakeValues*/value.MakeValues* or allowlist", p.fset.Position(call.Pos()), owner)
 							}
 						case "copy":
 							if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0]) || isFixedSmallArg(p, call.Args[1])) {
@@ -1650,7 +1662,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			}
 		}
 		if makeCount > 0 || bulkCount > 0 {
-			t.Logf("flagged dynamic make([]storage.Value): %d, bulk copy/clear: %d", makeCount, bulkCount)
+			t.Logf("flagged dynamic make([]value.Value): %d, bulk copy/clear: %d", makeCount, bulkCount)
 		}
 		for _, name := range slices.Sorted(maps.Keys(dynamicValueSliceAllowlist)) {
 			if !usedMake[name] {

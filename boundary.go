@@ -8,8 +8,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -35,7 +35,7 @@ func foreignValueSummary(v Value) string {
 }
 
 // acceptValue checks ownership before passing v to the engine.
-func (vm *VM) acceptValue(v Value) storage.Value {
+func (vm *VM) acceptValue(v Value) value.Value {
 	if owner := v.owner(); owner != nil {
 		if owner.e.Unusable() {
 			panic("ekuma: VM is unusable")
@@ -48,7 +48,7 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 }
 
 // acceptResult checks a host result inside an interrupt-protected call.
-func (vm *VM) acceptResult(v Value) storage.Value {
+func (vm *VM) acceptResult(v Value) value.Value {
 	return vm.acceptValue(v)
 }
 
@@ -102,8 +102,8 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	if reject {
 		checkRejection(x)
 	}
-	_, err := vm.run(ctx, r.realm.cx, func() (storage.Value, error) {
-		return storage.Undefined, r.settle(x, reject)
+	_, err := vm.run(ctx, r.realm.cx, func() (value.Value, error) {
+		return value.Undefined, r.settle(x, reject)
 	})
 	return err
 }
@@ -118,7 +118,7 @@ func (vm *VM) checkOperand(v Value) *VM {
 	return vm
 }
 
-func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error)) (Value, error) {
+func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
 	host := v.owner()
 	host.checkReentry()
 	if host != nil && host.e.Unusable() {
@@ -140,17 +140,17 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 		}
 	}
 	cx := v.resultContext(host.hostContext())
-	return host.runIn(ctx, cx, func() (storage.Value, error) {
+	return host.runIn(ctx, cx, func() (value.Value, error) {
 		return f(host, cx)
 	})
 }
 
-func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (Value, error) {
+func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (value.Value, error)) (Value, error) {
 	vm.initIfNeeded()
 	return vm.run(ctx, cx, f)
 }
 
-func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
+func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) value.Value {
 	if err != nil {
 		se, _ := errors.AsType[*ScriptError](err)
 		cx.Throw(vm.thrownValue(cx, se, err))
@@ -180,7 +180,7 @@ func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
 	return m.m, nil
 }
 
-func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]storage.PropKey, []storage.Value) {
+func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]value.PropKey, []value.Value) {
 	var state valueOfState
 	return vm.mapProperties(cx, props, &state)
 }

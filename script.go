@@ -6,9 +6,9 @@ package ekuma
 import (
 	"context"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // Script is a script of a realm, from [Realm.ParseScript] or [Realm.BindScript].
@@ -71,7 +71,7 @@ func (s *Script) checkInit() {
 func (s *Script) evaluate(ctx context.Context) (Value, bool, error) {
 	s.checkInit()
 	var completed bool
-	v, err := s.vm.runIn(ctx, s.realm.cx, func() (storage.Value, error) {
+	v, err := s.vm.runIn(ctx, s.realm.cx, func() (value.Value, error) {
 		value, done, err := s.s.ScriptEvaluation()
 		completed = done
 		return value, err

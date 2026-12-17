@@ -7,11 +7,11 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -54,7 +54,7 @@ type segmentWindow struct {
 // segmentsData holds the internal slots of a Segments object.
 type segmentsData struct {
 	segmenter *segmenterData
-	str       storage.Value
+	str       value.Value
 	large     bool
 	ascii     bool
 	// Small-string fields (used when !large):
@@ -77,7 +77,7 @@ type segmentsData struct {
 	wins       [4]segmentWindow
 }
 
-func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage.Value, s wtf8.String) *segmentsData {
+func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.Value, s wtf8.String) *segmentsData {
 	cx.PollStep()
 	if len(s) > segmentLargeThreshold {
 		return &segmentsData{
@@ -371,7 +371,7 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 	return 0
 }
 
-func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *segmentWindow, k int) storage.Value {
+func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *segmentWindow, k int) value.Value {
 	start, end := w.bounds[k].Index(), w.bounds[k+1].Index()
 	var seg wtf8.String
 	var index float64
@@ -382,22 +382,22 @@ func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *seg
 		seg = d.str.String()[w.startByte+int(w.bytes[start]) : w.startByte+int(w.bytes[end])]
 		index = float64(w.startUnit + int(w.units[start]))
 	}
-	keys := [4]storage.PropKey{
-		storage.NamedKey(cx.Intern("segment")),
-		storage.NamedKey(cx.Intern("index")),
-		storage.NamedKey(cx.Intern("input")),
+	keys := [4]value.PropKey{
+		value.NamedKey(cx.Intern("segment")),
+		value.NamedKey(cx.Intern("index")),
+		value.NamedKey(cx.Intern("input")),
 	}
-	vals := [4]storage.Value{cx.SliceString(d.str, seg), storage.Number(index), d.str}
+	vals := [4]value.Value{cx.SliceString(d.str, seg), value.Number(index), d.str}
 	propertyCount := 3
 	if d.segmenter.granularity == "word" {
-		keys[3] = storage.NamedKey(cx.Intern("isWordLike"))
-		vals[3] = storage.Bool(w.bounds[k+1].IsWordLike())
+		keys[3] = value.NamedKey(cx.Intern("isWordLike"))
+		vals[3] = value.Bool(w.bounds[k+1].IsWordLike())
 		propertyCount++
 	}
-	return storage.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], vals[:propertyCount]))
+	return value.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], vals[:propertyCount]))
 }
 
-func (d *segmentsData) containingLarge(cx *engine.ExecutionContext, n int) storage.Value {
+func (d *segmentsData) containingLarge(cx *engine.ExecutionContext, n int) value.Value {
 	byteOff := d.unitToByte(cx, n)
 	var w *segmentWindow
 	for i := range d.wins {
@@ -479,7 +479,7 @@ func (d *segmentsData) segmentAt(cx *engine.ExecutionContext, n int) int {
 }
 
 // segmentData implements CreateSegmentDataObject for segment k.
-func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) storage.Value {
+func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) value.Value {
 	start, end := d.bounds[k].Index(), d.bounds[k+1].Index()
 	var seg wtf8.String
 	var index float64
@@ -490,19 +490,19 @@ func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) storage.V
 		seg = d.str.String()[d.bytes[start]:d.bytes[end]]
 		index = float64(d.units[start])
 	}
-	keys := [4]storage.PropKey{
-		storage.NamedKey(cx.Intern("segment")),
-		storage.NamedKey(cx.Intern("index")),
-		storage.NamedKey(cx.Intern("input")),
+	keys := [4]value.PropKey{
+		value.NamedKey(cx.Intern("segment")),
+		value.NamedKey(cx.Intern("index")),
+		value.NamedKey(cx.Intern("input")),
 	}
-	vals := [4]storage.Value{cx.SliceString(d.str, seg), storage.Number(index), d.str}
+	vals := [4]value.Value{cx.SliceString(d.str, seg), value.Number(index), d.str}
 	propertyCount := 3
 	if d.segmenter.granularity == "word" {
-		keys[3] = storage.NamedKey(cx.Intern("isWordLike"))
-		vals[3] = storage.Bool(d.bounds[k+1].IsWordLike())
+		keys[3] = value.NamedKey(cx.Intern("isWordLike"))
+		vals[3] = value.Bool(d.bounds[k+1].IsWordLike())
 		propertyCount++
 	}
-	return storage.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], vals[:propertyCount]))
+	return value.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], vals[:propertyCount]))
 }
 
 // segmentIteratorData holds the internal slots of a Segment Iterator object.
@@ -516,12 +516,12 @@ type segmentIteratorData struct {
 }
 
 // newSegmenter implements the Intl.Segmenter constructor.
-func newSegmenter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newSegmenter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.Segmenter requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlSegmenterPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlSegmenterPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	// GetOptionsObject.
 	options := getOptionsObject(cx, arg(args, 1), "Intl.Segmenter")
@@ -531,7 +531,7 @@ func newSegmenter(cx *engine.ExecutionContext, this storage.Value, args []storag
 		locale:      res.Locale,
 		granularity: getStringOption(cx, options, "granularity", "grapheme", "grapheme", "word", "sentence"),
 	}
-	return storage.ObjectValue(cx.NewIntlObject(proto, sd))
+	return value.ObjectValue(cx.NewIntlObject(proto, sd))
 }
 
 func requireSegmenter(cx *engine.ExecutionContext, sd *segmenterData, name string) {
@@ -556,49 +556,49 @@ var (
 )
 
 // initSegmenter defines Intl.Segmenter.
-func initSegmenter(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "Segmenter", 0, storage.IntrinsicIntlSegmenterPrototype, nativeNewSegmenter)
+func initSegmenter(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "Segmenter", 0, value.IntrinsicIntlSegmenterPrototype, nativeNewSegmenter)
 
-	segmentsProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicIntlSegmentsPrototype, segmentsProto)
-	iterProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicIteratorPrototype))
-	cx.SetIntrinsic(storage.IntrinsicIntlSegmentIteratorPrototype, iterProto)
+	segmentsProto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicIntlSegmentsPrototype, segmentsProto)
+	iterProto := cx.NewObject(cx.Intrinsic(value.IntrinsicIteratorPrototype))
+	cx.SetIntrinsic(value.IntrinsicIntlSegmentIteratorPrototype, iterProto)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeSegmenterResolvedOptions)
 	method(cx, proto, "segment", 1, nativeSegmenterSegment)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.Segmenter"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Segmenter"), value.FlagConfigurable)
 
 	method(cx, segmentsProto, "containing", 1, nativeSegmentsContaining)
-	cx.Define(segmentsProto, cx.WellKnownSymbol(storage.SymbolIterator), storage.ObjectValue(cx.NewNative("[Symbol.iterator]", 0, nativeSegmentsIterator)), storage.FlagsHidden)
+	cx.Define(segmentsProto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(cx.NewNative("[Symbol.iterator]", 0, nativeSegmentsIterator)), value.FlagsHidden)
 
 	method(cx, iterProto, "next", 0, nativeSegmentIteratorNext)
-	cx.Define(iterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Segmenter String Iterator"), storage.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Segmenter String Iterator"), value.FlagConfigurable)
 }
 
-func segmenterResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	sd, _ := storage.IntlData(this).(*segmenterData)
+func segmenterResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	sd, _ := value.IntlData(this).(*segmenterData)
 	requireSegmenter(cx, sd, "resolvedOptions")
 	out := cx.NewObjectFromProperties(
-		[]storage.PropKey{storage.NamedKey(cx.Intern("locale")), storage.NamedKey(cx.Intern("granularity"))},
-		[]storage.Value{cx.NewString(wtf8.String(sd.locale)), cx.NewString(wtf8.String(sd.granularity))},
+		[]value.PropKey{value.NamedKey(cx.Intern("locale")), value.NamedKey(cx.Intern("granularity"))},
+		[]value.Value{cx.NewString(wtf8.String(sd.locale)), cx.NewString(wtf8.String(sd.granularity))},
 	)
-	return storage.ObjectValue(out)
+	return value.ObjectValue(out)
 }
 
-func segmenterSegment(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	sd, _ := storage.IntlData(this).(*segmenterData)
+func segmenterSegment(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	sd, _ := value.IntlData(this).(*segmenterData)
 	requireSegmenter(cx, sd, "segment")
 	str := cx.CopyString(cx.ToStringValue(arg(args, 0)))
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.String())))
+	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.String())))
 }
 
-func segmentsContaining(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	d, _ := storage.IntlData(this).(*segmentsData)
+func segmentsContaining(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	d, _ := value.IntlData(this).(*segmentsData)
 	requireSegments(cx, d, "containing")
 	n := cx.ToIntegerOrInfinity(arg(args, 0))
 	if n < 0 || n >= float64(d.length(cx)) {
-		return storage.Undefined
+		return value.Undefined
 	}
 	if d.large {
 		return d.containingLarge(cx, int(n))
@@ -606,22 +606,22 @@ func segmentsContaining(cx *engine.ExecutionContext, this storage.Value, args []
 	return d.segmentData(cx, d.segmentAt(cx, int(n)))
 }
 
-func segmentsIterator(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	d, _ := storage.IntlData(this).(*segmentsData)
+func segmentsIterator(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	d, _ := value.IntlData(this).(*segmentsData)
 	requireSegments(cx, d, "[Symbol.iterator]")
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentIteratorPrototype), &segmentIteratorData{
+	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentIteratorPrototype), &segmentIteratorData{
 		segments: d,
 	}))
 }
 
-func segmentIteratorNext(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	it, ok := storage.IntlData(this).(*segmentIteratorData)
+func segmentIteratorNext(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	it, ok := value.IntlData(this).(*segmentIteratorData)
 	if !ok {
 		cx.ThrowTypeError("%SegmentIteratorPrototype%.next called on an object that is not a Segment Iterator")
 	}
 	d := it.segments
 	if d == nil {
-		return cx.CreateIterResultObject(storage.Undefined, true)
+		return cx.CreateIterResultObject(value.Undefined, true)
 	}
 	if d.large {
 		if it.next+1 >= len(it.win.bounds) {
@@ -629,7 +629,7 @@ func segmentIteratorNext(cx *engine.ExecutionContext, this storage.Value, args [
 			if it.bytePos >= totalBytes {
 				it.segments = nil
 				it.win = segmentWindow{}
-				return cx.CreateIterResultObject(storage.Undefined, true)
+				return cx.CreateIterResultObject(value.Undefined, true)
 			}
 			winStart := it.bytePos
 			winEnd := d.findSafeWindowEnd(cx, winStart, min(winStart+segmentIterWindowBytes, totalBytes))
@@ -646,7 +646,7 @@ func segmentIteratorNext(cx *engine.ExecutionContext, this storage.Value, args [
 	if it.next+1 >= len(d.boundaries(cx)) {
 		it.segments = nil
 		it.win = segmentWindow{}
-		return cx.CreateIterResultObject(storage.Undefined, true)
+		return cx.CreateIterResultObject(value.Undefined, true)
 	}
 	v := d.segmentData(cx, it.next)
 	it.next++

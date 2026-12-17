@@ -10,10 +10,10 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -39,15 +39,15 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 
 	// Joining a high surrogate and low surrogate saves 2 WTF-8 bytes (3 + 3 -> 4),
 	// so length MaxStringLength-1 + "" + lo must succeed at exactly MaxStringLength.
-	callAppend := cx.NewFunction("callAppend", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
-		p := []storage.Value{cx.NewString(hi)}
+	callAppend := cx.NewFunction("callAppend", func(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
+		p := []value.Value{cx.NewString(hi)}
 		l := limits.MaxStringLength - 1
 		p, l = builtin.AppendStringPart(cx, p, l, cx.NewString(""))
 		_, l = builtin.AppendStringPart(cx, p, l, args[0])
-		return storage.Number(float64(l))
+		return value.Number(float64(l))
 	})
 
-	v, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(lo)})
+	v, err := cx.HostCall(callAppend, value.Undefined, []value.Value{cx.NewString(lo)})
 	if err != nil {
 		t.Fatalf("AppendStringPart joining surrogate at MaxStringLength threw: %v", err)
 	}
@@ -56,12 +56,12 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 	}
 
 	// One extra byte past MaxStringLength after joining must still throw RangeError.
-	if _, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(lo + "a")}); err == nil {
+	if _, err := cx.HostCall(callAppend, value.Undefined, []value.Value{cx.NewString(lo + "a")}); err == nil {
 		t.Errorf("AppendStringPart(lo + \"a\") at MaxStringLength-1 did not throw RangeError")
 	}
 
 	// Non-joining 3-byte string at MaxStringLength-1 must throw RangeError.
-	if _, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(hi)}); err == nil {
+	if _, err := cx.HostCall(callAppend, value.Undefined, []value.Value{cx.NewString(hi)}); err == nil {
 		t.Errorf("AppendStringPart(hi) at MaxStringLength-1 did not throw RangeError")
 	}
 
@@ -264,7 +264,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("receiver %s: %v", receiver, err)
 		}
-		if !storage.ToBoolean(v) {
+		if !value.ToBoolean(v) {
 			t.Fatalf("receiver %s: expected RangeError", receiver)
 		}
 		if delta := after.TotalAlloc - before.TotalAlloc; delta > 16<<20 {
@@ -564,11 +564,11 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ScriptEvaluation: %v", err)
 			}
-			var parent, child storage.Value
+			var parent, child value.Value
 			cx.Run(func() {
 				arr := v.Object()
-				parent = cx.Get(arr, storage.IndexKey(0))
-				child = cx.Get(arr, storage.IndexKey(1))
+				parent = cx.Get(arr, value.IndexKey(0))
+				child = cx.Get(arr, value.IndexKey(1))
 			})
 			if got := sharesBacking(parent.String(), child.String()); got != tt.wantShare {
 				t.Errorf("sharesBacking = %v, want %v (parent len=%d, child len=%d)", got, tt.wantShare, len(parent.String()), len(child.String()))
@@ -635,7 +635,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 			fnObj := fnVal.Object()
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = cx.Call(fnObj, storage.Undefined)
+				_ = cx.Call(fnObj, value.Undefined)
 			}
 		})
 	}

@@ -6,11 +6,11 @@ package intl
 import (
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/displaynames"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -25,12 +25,12 @@ type displayNamesData struct {
 }
 
 // newDisplayNames implements the Intl.DisplayNames constructor.
-func newDisplayNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newDisplayNames(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.DisplayNames requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlDisplayNamesPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlDisplayNamesPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	// GetOptionsObject, with the options required.
 	o := arg(args, 1)
@@ -55,12 +55,12 @@ func newDisplayNames(cx *engine.ExecutionContext, this storage.Value, args []sto
 		dn.languageDisplay = languageDisplay
 	}
 	dn.names = displaynames.New(res.DataLocale, dn.style != "long")
-	return storage.ObjectValue(cx.NewIntlObject(proto, dn))
+	return value.ObjectValue(cx.NewIntlObject(proto, dn))
 }
 
 // thisDisplayNames implements RequireInternalSlot for an Intl.DisplayNames.
-func thisDisplayNames(cx *engine.ExecutionContext, this storage.Value, name string) *displayNamesData {
-	dn, ok := storage.IntlData(this).(*displayNamesData)
+func thisDisplayNames(cx *engine.ExecutionContext, this value.Value, name string) *displayNamesData {
+	dn, ok := value.IntlData(this).(*displayNamesData)
 	if !ok {
 		cx.ThrowTypeError("Intl.DisplayNames.prototype." + name + " called on an object that is not an Intl.DisplayNames")
 	}
@@ -68,7 +68,7 @@ func thisDisplayNames(cx *engine.ExecutionContext, this storage.Value, name stri
 }
 
 // of implements Intl.DisplayNames.prototype.of after the conversion of code to a String.
-func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal storage.Value, code string) storage.Value {
+func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value, code string) value.Value {
 	invalid := func() {
 		cx.ThrowRangeError(cx.DisplayString(codeVal) + " is not a valid code for the type " + dn.typ)
 	}
@@ -124,7 +124,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal storage.Valu
 		}
 		return newString(cx, code)
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
 // isASCII reports whether s has only ASCII characters.
@@ -144,22 +144,22 @@ var (
 )
 
 // initDisplayNames defines Intl.DisplayNames.
-func initDisplayNames(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "DisplayNames", 2, storage.IntrinsicIntlDisplayNamesPrototype, nativeNewDisplayNames)
+func initDisplayNames(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "DisplayNames", 2, value.IntrinsicIntlDisplayNamesPrototype, nativeNewDisplayNames)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "of", 1, nativeDisplayNamesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeDisplayNamesResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.DisplayNames"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DisplayNames"), value.FlagConfigurable)
 }
 
-func displayNamesOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func displayNamesOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dn := thisDisplayNames(cx, this, "of")
 	codeVal := cx.ToStringValue(arg(args, 0))
 	return dn.of(cx, codeVal, wtf8.ToValidUTF8(cx, codeVal.String()))
 }
 
-func displayNamesResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func displayNamesResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dn := thisDisplayNames(cx, this, "resolvedOptions")
 	return resolvedOptions(cx, "locale", dn.locale, "style", dn.style, "type", dn.typ, "fallback", dn.fallback, "languageDisplay", dn.languageDisplay)
 }

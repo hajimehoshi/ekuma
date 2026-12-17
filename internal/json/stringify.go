@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -28,14 +28,14 @@ type writer struct {
 	limit    int
 	lastPoll int
 
-	keyToJSON     storage.PropKey
-	keyRawJSON    storage.PropKey
+	keyToJSON     rtvalue.PropKey
+	keyRawJSON    rtvalue.PropKey
 	hasKeyRawJSON bool
 
-	replacer *storage.Object
+	replacer *rtvalue.Object
 
 	// props is the property list of a replacer array, and hasProps says whether there is one.
-	props    []storage.PropKey
+	props    []rtvalue.PropKey
 	hasProps bool
 
 	gap wtf8.String
@@ -48,17 +48,17 @@ type writer struct {
 	indentDepth int
 
 	// stack holds the objects being serialized, to detect cycles.
-	stack []*storage.Object
+	stack []*rtvalue.Object
 
 	// stackSet mirrors stack once nesting exceeds stackSetThreshold, for O(1) cycle checks.
-	stackSet       map[*storage.Object]struct{}
+	stackSet       map[*rtvalue.Object]struct{}
 	useStackSet    bool
 	maxStackSetLen int
 
 	// keys is scratch storage for the keys of the objects being serialized.
 	// keysDirty is true while an external call may have written into keys's spare capacity
 	// without updating w.keys's length yet.
-	keys      []storage.PropKey
+	keys      []rtvalue.PropKey
 	keysDirty bool
 
 	// getCaches are the caches for reading the properties whose keys are in keys, by index in keys.
@@ -84,19 +84,19 @@ type Stringifier struct {
 	busy bool
 
 	// The scratch storage of the writer, kept without references between calls.
-	stack                   []*storage.Object
-	stackSet                map[*storage.Object]struct{}
-	keys                    []storage.PropKey
+	stack                   []*rtvalue.Object
+	stackSet                map[*rtvalue.Object]struct{}
+	keys                    []rtvalue.PropKey
 	getCaches, toJSONCaches []engine.PropertyCache
 	indent                  []byte
 }
 
 // Stringify implements JSON.stringify.
-func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value) storage.Value {
+func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, space rtvalue.Value) rtvalue.Value {
 	return s.stringify(cx, value, replacer, space, limits.MaxStringLength)
 }
 
-func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value, limit int) storage.Value {
+func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space rtvalue.Value, limit int) rtvalue.Value {
 	savedDepth := cx.JSONDepth()
 	defer cx.SetJSONDepth(savedDepth)
 	if !cx.EnterJSON(limits.MaxJSONDepth + 1) {
@@ -105,7 +105,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 	w := &writer{
 		limit:     limit,
 		cx:        cx,
-		keyToJSON: storage.NamedKey(cx.Key(storage.KeyToJSON)),
+		keyToJSON: rtvalue.NamedKey(cx.Key(rtvalue.KeyToJSON)),
 	}
 	defer func() {
 		if cap(w.buf) > maxRetainedBuffer && cap(w.buf) <= maxPooledBuffer {
@@ -158,26 +158,26 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.hasProps = true
 		r := replacer.Object()
 		n := cx.LengthOfArrayLike(r)
-		limit := int64(storage.MaxCollectionEntries())
-		seen := map[storage.PropKey]bool{}
+		limit := int64(rtvalue.MaxCollectionEntries())
+		seen := map[rtvalue.PropKey]bool{}
 		for i := range n {
 			cx.PollStep()
-			var v storage.Value
-			if e, ok := storage.Element(r, i); ok {
+			var v rtvalue.Value
+			if e, ok := rtvalue.Element(r, i); ok {
 				v = e
 			} else {
 				v = cx.Get(r, indexKey(cx, i))
 			}
-			var item storage.PropKey
+			var item rtvalue.PropKey
 			switch {
 			case v.IsString():
 				item = cx.ToPropertyKey(v)
 			case v.IsNumber():
 				item = cx.ToPropertyKey(cx.ToStringValue(v))
 			case v.IsObject():
-				if _, ok := storage.ThisStringValue(v); ok {
+				if _, ok := rtvalue.ThisStringValue(v); ok {
 					item = cx.ToPropertyKey(cx.ToStringValue(v))
-				} else if _, ok := storage.ThisNumberValue(v); ok {
+				} else if _, ok := rtvalue.ThisNumberValue(v); ok {
 					item = cx.ToPropertyKey(cx.ToStringValue(v))
 				} else {
 					continue
@@ -196,9 +196,9 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 	}
 
 	if space.IsObject() {
-		if _, ok := storage.ThisNumberValue(space); ok {
-			space = storage.Number(cx.ToNumber(space))
-		} else if _, ok := storage.ThisStringValue(space); ok {
+		if _, ok := rtvalue.ThisNumberValue(space); ok {
+			space = rtvalue.Number(cx.ToNumber(space))
+		} else if _, ok := rtvalue.ThisStringValue(space); ok {
 			space = cx.ToStringValue(space)
 		}
 	}
@@ -212,16 +212,16 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.gapJoins = wtf8.JoinsPair(w.gap, w.gap)
 	}
 
-	var holder *storage.Object
-	emptyKey := storage.NamedKey(cx.Intern(""))
+	var holder *rtvalue.Object
+	emptyKey := rtvalue.NamedKey(cx.Intern(""))
 	if w.replacer != nil {
 		holder = cx.NewOrdinaryObject()
 		cx.CreateDataPropertyOrThrow(holder, emptyKey, value)
 	}
 	if !w.serialize(holder, emptyKey, value) {
-		return storage.Undefined
+		return rtvalue.Undefined
 	}
-	if len(w.buf) >= storage.PollChunk {
+	if len(w.buf) >= rtvalue.PollChunk {
 		cx.Poll()
 	}
 	return cx.NewStringBytes(w.buf)
@@ -263,7 +263,7 @@ func (w *writer) token(s string) {
 }
 
 func (w *writer) pollOutput() {
-	if len(w.buf)-w.lastPoll >= storage.PollChunk {
+	if len(w.buf)-w.lastPoll >= rtvalue.PollChunk {
 		w.poll()
 	}
 }
@@ -273,7 +273,7 @@ func (w *writer) poll() {
 	w.lastPoll = len(w.buf)
 }
 
-const quoteChunk = storage.PollChunk / 8
+const quoteChunk = rtvalue.PollChunk / 8
 
 // appendQuote is [appendQuote] to the output.
 func (w *writer) appendQuote(s wtf8.String) {
@@ -326,7 +326,7 @@ func (w *writer) appendNumber(n float64) {
 }
 
 // appendString appends a JSON-quoted string value to w.buf.
-func (w *writer) appendString(value storage.Value) {
+func (w *writer) appendString(value rtvalue.Value) {
 	var buf [shortstrings.MaxBytes]byte
 	var s wtf8.String
 	if value.StringByteLength() <= shortstrings.MaxBytes {
@@ -339,7 +339,7 @@ func (w *writer) appendString(value storage.Value) {
 
 // serialize implements SerializeJSONProperty for the value of the property key of holder,
 // which is value. It reports false, having written nothing, when the result is undefined.
-func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value storage.Value) bool {
+func (w *writer) serialize(holder *rtvalue.Object, key rtvalue.PropKey, value rtvalue.Value) bool {
 	resolved, raw, isRaw, ok := w.resolveValue(holder, key, value)
 	if !ok {
 		return false
@@ -351,7 +351,7 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 // resolveValue resolves a property value per SerializeJSONProperty before any output bytes are
 // written: it runs toJSON, replacer, rawJSON extraction, wrapper unboxing, and the BigInt check.
 // It reports ok=false when the property is omitted (undefined, Symbol, or callable).
-func (w *writer) resolveValue(holder *storage.Object, key storage.PropKey, value storage.Value) (resolved storage.Value, raw wtf8.String, isRaw bool, ok bool) {
+func (w *writer) resolveValue(holder *rtvalue.Object, key rtvalue.PropKey, value rtvalue.Value) (resolved rtvalue.Value, raw wtf8.String, isRaw bool, ok bool) {
 	cx := w.cx
 	if value.IsObject() || value.IsBigInt() {
 		cx.PollStep()
@@ -360,27 +360,27 @@ func (w *writer) resolveValue(holder *storage.Object, key storage.PropKey, value
 		}
 	}
 	if w.replacer != nil {
-		value = cx.Call(w.replacer, storage.ObjectValue(holder), cx.KeyValue(key), value)
+		value = cx.Call(w.replacer, rtvalue.ObjectValue(holder), cx.KeyValue(key), value)
 	}
 	if value.IsObject() {
 		o := value.Object()
 		switch {
 		case o.IsRawJSON():
 			if !w.hasKeyRawJSON {
-				w.keyRawJSON = storage.NamedKey(cx.Intern("rawJSON"))
+				w.keyRawJSON = rtvalue.NamedKey(cx.Intern("rawJSON"))
 				w.hasKeyRawJSON = true
 			}
 			raw := cx.ToString(cx.Get(o, w.keyRawJSON))
-			return storage.Value{}, raw, true, true
-		case isClass(storage.ThisNumberValue(value)):
-			value = storage.Number(cx.ToNumber(value))
-		case isClass(storage.ThisStringValue(value)):
+			return rtvalue.Value{}, raw, true, true
+		case isClass(rtvalue.ThisNumberValue(value)):
+			value = rtvalue.Number(cx.ToNumber(value))
+		case isClass(rtvalue.ThisStringValue(value)):
 			value = cx.ToStringValue(value)
-		case isClass(storage.ThisBooleanValue(value)):
-			b, _ := storage.ThisBooleanValue(value)
-			value = storage.Bool(b)
-		case isClass(storage.ThisBigIntValue(value)):
-			value, _ = storage.ThisBigIntValue(value)
+		case isClass(rtvalue.ThisBooleanValue(value)):
+			b, _ := rtvalue.ThisBooleanValue(value)
+			value = rtvalue.Bool(b)
+		case isClass(rtvalue.ThisBigIntValue(value)):
+			value, _ = rtvalue.ThisBigIntValue(value)
 		}
 	}
 	switch {
@@ -388,21 +388,21 @@ func (w *writer) resolveValue(holder *storage.Object, key storage.PropKey, value
 		return value, "", false, true
 	case value.IsBigInt():
 		cx.ThrowTypeError("do not know how to serialize a BigInt")
-		return storage.Value{}, "", false, false
+		return rtvalue.Value{}, "", false, false
 	case value.IsObject() && !value.IsCallable():
 		return value, "", false, true
 	default:
-		return storage.Value{}, "", false, false
+		return rtvalue.Value{}, "", false, false
 	}
 }
 
 // writeResolved appends a value returned by [writer.resolveValue] to w.buf.
-func (w *writer) writeResolved(value storage.Value, raw wtf8.String, isRaw bool) {
+func (w *writer) writeResolved(value rtvalue.Value, raw wtf8.String, isRaw bool) {
 	if isRaw {
 		w.reserve(len(raw))
-		for len(raw) > storage.PollChunk {
-			w.buf = append(w.buf, raw[:storage.PollChunk]...)
-			raw = raw[storage.PollChunk:]
+		for len(raw) > rtvalue.PollChunk {
+			w.buf = append(w.buf, raw[:rtvalue.PollChunk]...)
+			raw = raw[rtvalue.PollChunk:]
 			w.pollOutput()
 		}
 		w.buf = append(w.buf, raw...)
@@ -413,7 +413,7 @@ func (w *writer) writeResolved(value storage.Value, raw wtf8.String, isRaw bool)
 	case value.IsNull():
 		w.token("null")
 	case value.IsBool():
-		if storage.ToBoolean(value) {
+		if rtvalue.ToBoolean(value) {
 			w.token("true")
 		} else {
 			w.token("false")
@@ -442,7 +442,7 @@ func isClass[T any](_ T, ok bool) bool {
 const stackSetThreshold = 128
 
 // enter pushes o on the stack of objects being serialized, and throws for a cycle or too deep a nesting.
-func (w *writer) enter(o *storage.Object) {
+func (w *writer) enter(o *rtvalue.Object) {
 	cx := w.cx
 	if w.useStackSet {
 		if _, ok := w.stackSet[o]; ok {
@@ -466,7 +466,7 @@ func (w *writer) enter(o *storage.Object) {
 		}
 	} else if len(w.stack) > stackSetThreshold {
 		if w.stackSet == nil {
-			w.stackSet = make(map[*storage.Object]struct{}, len(w.stack)*2)
+			w.stackSet = make(map[*rtvalue.Object]struct{}, len(w.stack)*2)
 		}
 		for _, s := range w.stack {
 			w.stackSet[s] = struct{}{}
@@ -518,7 +518,7 @@ func (w *writer) newline(n int) {
 }
 
 // serializeObject implements SerializeJSONObject. o is on the stack.
-func (w *writer) serializeObject(o *storage.Object) {
+func (w *writer) serializeObject(o *rtvalue.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	base := len(w.keys)
@@ -535,7 +535,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 	empty := true
 	for j := range count {
 		cx.PollStep()
-		var k storage.PropKey
+		var k rtvalue.PropKey
 		var cacheIdx int
 		if w.hasProps {
 			k = w.props[j]
@@ -544,9 +544,9 @@ func (w *writer) serializeObject(o *storage.Object) {
 			cacheIdx = base + j
 			k = w.keys[cacheIdx]
 		}
-		var v storage.Value
+		var v rtvalue.Value
 		if cacheIdx < maxRetainedCaches {
-			v = cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, cacheIdx))
+			v = cx.GetVCached(rtvalue.ObjectValue(o), k, cacheAt(&w.getCaches, cacheIdx))
 		} else {
 			v = cx.Get(o, k)
 		}
@@ -559,7 +559,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 			case v.IsNull():
 				w.token("null")
 			case v.IsBool():
-				if storage.ToBoolean(v) {
+				if rtvalue.ToBoolean(v) {
 					w.token("true")
 				} else {
 					w.token("false")
@@ -591,7 +591,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 }
 
 // appendObjectKey appends the separator, indentation, quoted key, and colon for an object member.
-func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
+func (w *writer) appendObjectKey(k rtvalue.PropKey, depth int, first bool) {
 	if !first {
 		w.token(",")
 	}
@@ -607,11 +607,11 @@ func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
 
 // appendPrimitives writes the dense prefix that needs no property lookup or
 // JavaScript call. A large output continues through the bounded writer.
-func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
+func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 	buf := w.buf
 	var i int64
 	for ; i < n && cap(buf) < limits.MaxStringLength/2; i++ {
-		e, ok := storage.Element(o, i)
+		e, ok := rtvalue.Element(o, i)
 		if !ok || e.IsObject() || e.IsBigInt() {
 			break
 		}
@@ -650,7 +650,7 @@ func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 				buf = buf[:start]
 			case size <= quoteChunk:
 				buf = appendQuote(buf, e.String())
-				if len(buf)-w.lastPoll >= storage.PollChunk {
+				if len(buf)-w.lastPoll >= rtvalue.PollChunk {
 					w.cx.Poll()
 					w.lastPoll = len(buf)
 				}
@@ -660,7 +660,7 @@ func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 			w.appendString(e)
 			buf = w.buf
 		case e.IsBool():
-			if storage.ToBoolean(e) {
+			if rtvalue.ToBoolean(e) {
 				buf = append(buf, "true"...)
 			} else {
 				buf = append(buf, "false"...)
@@ -674,7 +674,7 @@ func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 }
 
 // serializeArray implements SerializeJSONArray. o is on the stack.
-func (w *writer) serializeArray(o *storage.Object) {
+func (w *writer) serializeArray(o *rtvalue.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	n := cx.LengthOfArrayLike(o)
@@ -684,10 +684,10 @@ func (w *writer) serializeArray(o *storage.Object) {
 	if w.replacer == nil && w.gap == "" && w.limit == limits.MaxStringLength &&
 		cap(w.buf) < limits.MaxStringLength/2 && n < limits.MaxStringLength/128 {
 		switch buf, res := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); res {
-		case storage.FastOverflow:
+		case rtvalue.FastOverflow:
 			w.buf = buf
 			cx.ThrowRangeError("invalid string length")
-		case storage.FastOK:
+		case rtvalue.FastOK:
 			w.buf = buf
 			w.token("]")
 			return
@@ -704,7 +704,7 @@ func (w *writer) serializeArray(o *storage.Object) {
 		if w.gap != "" {
 			w.newline(depth)
 		}
-		if e, ok := storage.Element(o, i); ok {
+		if e, ok := rtvalue.Element(o, i); ok {
 			// Without a replacer, primitives other than BigInt cannot have toJSON looked up
 			// and never observe the property key.
 			if w.replacer == nil {
@@ -716,7 +716,7 @@ func (w *writer) serializeArray(o *storage.Object) {
 					w.appendString(e)
 					continue
 				case e.IsBool():
-					if storage.ToBoolean(e) {
+					if rtvalue.ToBoolean(e) {
 						w.token("true")
 					} else {
 						w.token("false")

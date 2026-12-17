@@ -14,15 +14,15 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func regExpEscapeFunc(tb testing.TB, cx *engine.ExecutionContext) (storage.Value, storage.Value) {
+func regExpEscapeFunc(tb testing.TB, cx *engine.ExecutionContext) (value.Value, value.Value) {
 	tb.Helper()
-	var ctor, escapeFn storage.Value
+	var ctor, escapeFn value.Value
 	cx.Run(func() {
 		ctor = cx.Get(cx.Global(), cx.KeyOfString("RegExp"))
 		escapeFn = cx.Get(ctor.Object(), cx.KeyOfString("escape"))
@@ -74,13 +74,13 @@ func TestRegExpEscape(t *testing.T) {
 	builtin.Install(cx)
 	ctor, escapeFn := regExpEscapeFunc(t, cx)
 
-	callEscape := func(s wtf8.String) storage.Value {
+	callEscape := func(s wtf8.String) value.Value {
 		t.Helper()
-		var arg storage.Value
+		var arg value.Value
 		cx.Run(func() {
 			arg = cx.NewString(s)
 		})
-		got, err := cx.HostCall(escapeFn, ctor, []storage.Value{arg})
+		got, err := cx.HostCall(escapeFn, ctor, []value.Value{arg})
 		if err != nil {
 			t.Fatalf("RegExp.escape(%q) failed: %v", s, err)
 		}
@@ -202,16 +202,16 @@ func TestRegExpEscape(t *testing.T) {
 	t.Run("UnchangedReturnsOriginalValue", func(t *testing.T) {
 		escapeObj := escapeFn.Object()
 		for _, in := range []wtf8.String{"", "_", "_abc", "_identifier_123", "日本語abc123", "😀_abc123"} {
-			var arg storage.Value
+			var arg value.Value
 			cx.Run(func() {
 				arg = cx.NewString(in)
 			})
-			got, err := cx.HostCall(escapeFn, ctor, []storage.Value{arg})
+			got, err := cx.HostCall(escapeFn, ctor, []value.Value{arg})
 			if err != nil {
 				t.Fatalf("RegExp.escape(%q) failed: %v", in, err)
 			}
-			if !storage.SameBits(got, arg) || !storage.SameValue(got, arg) {
-				t.Errorf("RegExp.escape(%q) did not return the original storage.Value", in)
+			if !value.SameBits(got, arg) || !value.SameValue(got, arg) {
+				t.Errorf("RegExp.escape(%q) did not return the original value.Value", in)
 			}
 			allocs := testing.AllocsPerRun(50, func() {
 				cx.Run(func() {
@@ -271,10 +271,10 @@ func TestRegExpEscapeInterrupt(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			var wrapFn storage.Value
+			var wrapFn value.Value
 			var shortDone bool
 			cx.Run(func() {
-				wrapFn = cx.NewFunction("wrap", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				wrapFn = cx.NewFunction("wrap", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 					cx.Interrupt(ctx.Err())
 					if _, changed := builtin.RegExpEscape(cx, "_short"); changed {
 						t.Error("short unchanged input reported changed")
@@ -282,11 +282,11 @@ func TestRegExpEscapeInterrupt(t *testing.T) {
 					shortDone = true
 					_, _ = builtin.RegExpEscape(cx, tc.in)
 					t.Error("RegExp.escape finished without polling for interruption")
-					return storage.Undefined
+					return value.Undefined
 				})
 			})
 
-			_, err := cx.HostCall(wrapFn, storage.Undefined, nil)
+			_, err := cx.HostCall(wrapFn, value.Undefined, nil)
 			if !shortDone {
 				t.Fatalf("short RegExp.escape was interrupted before polling loop: %v", err)
 			}
@@ -330,7 +330,7 @@ func BenchmarkRegExpEscape(b *testing.B) {
 			ctor, escapeFn := regExpEscapeFunc(b, cx)
 			escapeObj := escapeFn.Object()
 
-			var inputVal storage.Value
+			var inputVal value.Value
 			cx.Run(func() {
 				inputVal = cx.NewString(tc.in)
 			})
@@ -371,7 +371,7 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 
-			eval := func(src string) storage.Value {
+			eval := func(src string) value.Value {
 				t.Helper()
 				s, err := cx.ParseScript(nil, "test.js", wtf8.String(src))
 				if err != nil {
@@ -384,8 +384,8 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 				return v
 			}
 
-			var iter storage.Value
-			var weakMatcher, weakInput weak.Pointer[storage.Object]
+			var iter value.Value
+			var weakMatcher, weakInput weak.Pointer[value.Object]
 			func() {
 				iter = eval(tc.setup)
 				r, s, ok := builtin.RegExpStringIteratorRefs(iter)
@@ -398,9 +398,9 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 				weakMatcher = weak.Make(r)
 				weakInput = weak.Make(s)
 
-				var nextFn storage.Value
+				var nextFn value.Value
 				cx.Run(func() {
-					nextFn = cx.GetV(iter, cx.Key(storage.KeyNext))
+					nextFn = cx.GetV(iter, cx.Key(value.KeyNext))
 				})
 				for range tc.steps {
 					if _, err := cx.HostCall(nextFn, iter, nil); err != nil {
@@ -434,19 +434,19 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 			}
 
 			// Calling next again on the exhausted iterator must still succeed and report done.
-			var nextFn storage.Value
+			var nextFn value.Value
 			cx.Run(func() {
-				nextFn = cx.GetV(iter, cx.Key(storage.KeyNext))
+				nextFn = cx.GetV(iter, cx.Key(value.KeyNext))
 			})
 			res, err := cx.HostCall(nextFn, iter, nil)
 			if err != nil {
 				t.Fatalf("repeat next failed: %v", err)
 			}
 			var done bool
-			var val storage.Value
+			var val value.Value
 			cx.Run(func() {
-				done = storage.ToBoolean(cx.GetV(res, cx.Key(storage.KeyDone)))
-				val = cx.GetV(res, cx.Key(storage.KeyValue))
+				done = value.ToBoolean(cx.GetV(res, cx.Key(value.KeyDone)))
+				val = cx.GetV(res, cx.Key(value.KeyValue))
 			})
 			if !done || !val.IsUndefined() {
 				t.Fatalf("repeat next = {value: %v, done: %v}, want {value: undefined, done: true}", val, done)
@@ -642,14 +642,14 @@ func TestRegExpStringIteratorReentrantExhaustion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if !v.IsBool() || !storage.ToBoolean(v) {
+	if !v.IsBool() || !value.ToBoolean(v) {
 		t.Errorf("reentrant RegExpStringIterator.next: got %v, want true", v)
 	}
 }
 
 func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
-	prev := storage.SetMaxValueSliceLen(4)
-	defer storage.SetMaxValueSliceLen(prev)
+	prev := value.SetMaxValueSliceLen(4)
+	defer value.SetMaxValueSliceLen(prev)
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
@@ -696,7 +696,7 @@ func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if !v.IsBool() || !storage.ToBoolean(v) {
+	if !v.IsBool() || !value.ToBoolean(v) {
 		t.Errorf("RegExp split MaxValueSliceLen check: got %v, want true", v)
 	}
 }

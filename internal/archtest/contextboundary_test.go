@@ -52,8 +52,8 @@ func TestExecutionContextBoundary(t *testing.T) {
 				what: "owner of a realm part",
 				objs: slices.Concat(
 					[]types.Object{prog.field(t, "realmPart", "owner")},
-					prog.function(t, "RealmPart.Owner"),
-					prog.function(t, "RealmPart.SetOwner"),
+					prog.function(t, "RealmOwner"),
+					prog.function(t, "RealmSetOwner"),
 				),
 				owners: []string{"agent.newRealm", "executionContextOf", "agent.exec"},
 			},
@@ -191,7 +191,7 @@ var executionContextUses = map[string]int{
 	"Script.CallScript":                  1,
 	"Script.ScriptEvaluation":            1,
 	"generator.bodyContext":              1,
-	"engine.CreationContext":             1,
+	"runtime/engine.CreationContext":     1,
 	"IteratorStateAndRealm":              1,
 }
 

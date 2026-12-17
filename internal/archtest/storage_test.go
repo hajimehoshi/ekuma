@@ -23,7 +23,7 @@ type storageException struct {
 
 // objectStorageExceptions are the functions that assign the slots or the elements of objects.
 var objectStorageExceptions = map[string]storageException{
-	"realmPart.prependElements": {
+	"RealmPrependElements": {
 		count:  1,
 		reason: "calls leaveElems itself; a helper is not inlined",
 	},
@@ -39,7 +39,7 @@ var objectStorageExceptions = map[string]storageException{
 		count:  1,
 		reason: "calls leaveElems and clears the tail itself; a helper is not inlined",
 	},
-	"Poller.truncateElements": {
+	"PollerTruncateElements": {
 		count:  3,
 		reason: "clears the tail itself with polls; a helper is not inlined",
 	},
@@ -271,7 +271,7 @@ func TestValueStorageOwnership(t *testing.T) {
 // sharedTailExceptions are the functions that store the function state or the internal state of
 // an object through its tail pointer, which must not be the shared empty tail there.
 var sharedTailExceptions = map[string]storageException{
-	"Object.OwnFunction": {
+	"ObjectOwnFunction": {
 		count:  1,
 		reason: "a function object has a tail of its own",
 	},

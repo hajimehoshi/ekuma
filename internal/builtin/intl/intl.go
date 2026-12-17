@@ -8,11 +8,11 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -20,9 +20,9 @@ import (
 
 // InstallNamespace defines the lazy Intl namespace in the realm of cx.
 func InstallNamespace(cx *engine.ExecutionContext) {
-	ns := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initNamespace)
-	cx.SetIntrinsic(storage.IntrinsicIntl, ns)
-	cx.FillBuiltinGlobal("Intl", storage.ObjectValue(ns))
+	ns := cx.NewLazyObject(cx.Intrinsic(value.IntrinsicObjectPrototype), initNamespace)
+	cx.SetIntrinsic(value.IntrinsicIntl, ns)
+	cx.FillBuiltinGlobal("Intl", value.ObjectValue(ns))
 }
 
 var (
@@ -31,8 +31,8 @@ var (
 )
 
 // initNamespace defines the properties of the Intl namespace ns.
-func initNamespace(cx *engine.ExecutionContext, ns *storage.Object) {
-	cx.Define(ns, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl"), storage.FlagConfigurable)
+func initNamespace(cx *engine.ExecutionContext, ns *value.Object) {
+	cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl"), value.FlagConfigurable)
 	method(cx, ns, "getCanonicalLocales", 1, nativeIntlGetCanonicalLocales)
 	method(cx, ns, "supportedValuesOf", 1, nativeIntlSupportedValuesOf)
 	initLocale(cx, ns)
@@ -47,11 +47,11 @@ func initNamespace(cx *engine.ExecutionContext, ns *storage.Object) {
 	initDurationFormat(cx, ns)
 }
 
-func intlGetCanonicalLocales(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func intlGetCanonicalLocales(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return stringArray(cx, canonicalizeLocaleList(cx, arg(args, 0)))
 }
 
-func intlSupportedValuesOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func intlSupportedValuesOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	var values []string
 	switch cx.ToString(arg(args, 0)) {
 	case "calendar":
@@ -86,11 +86,11 @@ var sanctionedUnits = []string{
 }
 
 // canonicalizeLocaleList implements CanonicalizeLocaleList.
-func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) []string {
+func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []string {
 	if locales.IsUndefined() {
 		return nil
 	}
-	if l, ok := storage.IntlData(locales).(*localeData); ok {
+	if l, ok := value.IntlData(locales).(*localeData); ok {
 		return []string{l.String()}
 	}
 	if locales.IsString() {
@@ -109,7 +109,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 	for k := range n {
 		cx.PollAt(k)
 		cx.PollStep()
-		pk := cx.ToPropertyKey(storage.Number(float64(k)))
+		pk := cx.ToPropertyKey(value.Number(float64(k)))
 		if !cx.HasProperty(o, pk) {
 			continue
 		}
@@ -118,7 +118,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 			cx.ThrowTypeError("a locale must be a string or an object, not " + cx.DisplayString(v))
 		}
 		var tag string
-		if l, ok := storage.IntlData(v).(*localeData); ok {
+		if l, ok := value.IntlData(v).(*localeData); ok {
 			tag = l.String()
 		} else {
 			tag = wtf8.ToValidUTF8(cx, cx.ToString(v))
@@ -136,11 +136,11 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 }
 
 // arg returns the argument i, or undefined when it was not passed.
-func arg(args []storage.Value, i int) storage.Value {
+func arg(args []value.Value, i int) value.Value {
 	if i < len(args) {
 		return args[i]
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
 // maxStringLength is the maximum byte length for created strings; tests may lower it.
@@ -154,35 +154,35 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 }
 
 // newString returns s as a String, throwing a RangeError when it exceeds MaxStringLength.
-func newString(cx *engine.ExecutionContext, s string) storage.Value {
+func newString(cx *engine.ExecutionContext, s string) value.Value {
 	checkStringLength(cx, len(s))
 	return cx.NewString(wtf8.String(s))
 }
 
 // constructor creates the constructor function name with the intrinsic prototype protoID, and
 // defines it on the Intl namespace ns.
-func constructor(cx *engine.ExecutionContext, ns *storage.Object, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) (ctor, proto *storage.Object) {
-	proto = cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+func constructor(cx *engine.ExecutionContext, ns *value.Object, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) (ctor, proto *value.Object) {
+	proto = cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	cx.SetIntrinsic(protoID, proto)
 	ctor = cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(ctor, protoID)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(ctor), storage.FlagsHidden)
-	cx.Define(ns, cx.InternUnpolled(name), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(ctor), value.FlagsHidden)
+	cx.Define(ns, cx.InternUnpolled(name), value.ObjectValue(ctor), value.FlagsHidden)
 	return ctor, proto
 }
 
 // method defines the non-enumerable function name on o.
-func method(cx *engine.ExecutionContext, o *storage.Object, name string, length int, f storage.Native) {
-	cx.Define(o, cx.InternUnpolled(wtf8.String(name)), storage.ObjectValue(cx.NewNative(wtf8.String(name), length, f)), storage.FlagsHidden)
+func method(cx *engine.ExecutionContext, o *value.Object, name string, length int, f value.Native) {
+	cx.Define(o, cx.InternUnpolled(wtf8.String(name)), value.ObjectValue(cx.NewNative(wtf8.String(name), length, f)), value.FlagsHidden)
 }
 
 // getter defines the accessor property name on o with the getter f.
-func getter(cx *engine.ExecutionContext, o *storage.Object, name string, f storage.Native) {
-	cx.DefineAccessor(o, cx.InternUnpolled(wtf8.String(name)), cx.NewNative(wtf8.String("get "+name), 0, f), nil, storage.FlagConfigurable)
+func getter(cx *engine.ExecutionContext, o *value.Object, name string, f value.Native) {
+	cx.DefineAccessor(o, cx.InternUnpolled(wtf8.String(name)), cx.NewNative(wtf8.String("get "+name), 0, f), nil, value.FlagConfigurable)
 }
 
 // stringArray returns a new array of the strings ss.
-func stringArray(cx *engine.ExecutionContext, ss []string) storage.Value {
+func stringArray(cx *engine.ExecutionContext, ss []string) value.Value {
 	b := cx.Quiet().NewArrayBuilder(min(len(ss), 1024))
 	for i, s := range ss {
 		cx.PollAt(int64(i))
@@ -190,33 +190,33 @@ func stringArray(cx *engine.ExecutionContext, ss []string) storage.Value {
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
-	return storage.ObjectValue(b.Array(uint32(len(ss))))
+	return value.ObjectValue(b.Array(uint32(len(ss))))
 }
 
 // stringOrUndefined returns s as a String when ok is true, or undefined otherwise.
-func stringOrUndefined(cx *engine.ExecutionContext, s string, ok bool) storage.Value {
+func stringOrUndefined(cx *engine.ExecutionContext, s string, ok bool) value.Value {
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return newString(cx, s)
 }
 
 // getOptionValue returns the property name of options, or undefined when options is nil.
-func getOptionValue(cx *engine.ExecutionContext, options *storage.Object, name string) storage.Value {
+func getOptionValue(cx *engine.ExecutionContext, options *value.Object, name string) value.Value {
 	if options == nil {
-		return storage.Undefined
+		return value.Undefined
 	}
-	return cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name))))
+	return cx.Get(options, value.NamedKey(cx.Intern(wtf8.String(name))))
 }
 
 // getOption implements GetOption for an option of the type string without a default: it
 // returns the option name of options converted to a String, and reports false when it is
 // undefined. A non-empty values lists the allowed values.
-func getOption(cx *engine.ExecutionContext, options *storage.Object, name string, values ...string) (string, bool) {
+func getOption(cx *engine.ExecutionContext, options *value.Object, name string, values ...string) (string, bool) {
 	if options == nil {
 		return "", false
 	}
-	v := cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name))))
+	v := cx.Get(options, value.NamedKey(cx.Intern(wtf8.String(name))))
 	if v.IsUndefined() {
 		return "", false
 	}

@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -55,8 +55,8 @@ func (l *localeData) String() string {
 
 // thisLocale returns the internal slots of the Intl.Locale object this, or throws a TypeError
 // naming the method.
-func thisLocale(cx *engine.ExecutionContext, this storage.Value, name string) *localeData {
-	l, ok := storage.IntlData(this).(*localeData)
+func thisLocale(cx *engine.ExecutionContext, this value.Value, name string) *localeData {
+	l, ok := value.IntlData(this).(*localeData)
 	if !ok {
 		cx.ThrowTypeError("Intl.Locale.prototype." + name + " called on an object that is not an Intl.Locale")
 	}
@@ -130,7 +130,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 // subtagOption returns the option name of options in lower case if it is a subtag that valid
 // accepts, or the fallback when the option is undefined. It throws a RangeError for any other
 // value.
-func subtagOption(cx *engine.ExecutionContext, options *storage.Object, name string, valid func(string) bool, fallback string) string {
+func subtagOption(cx *engine.ExecutionContext, options *value.Object, name string, valid func(string) bool, fallback string) string {
 	s, ok := getOption(cx, options, name)
 	if !ok {
 		return fallback
@@ -193,18 +193,18 @@ func weekdayToString(s string) string {
 }
 
 // newLocale implements the Intl.Locale constructor.
-func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.Locale requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlLocalePrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlLocalePrototype)
 	tagV := arg(args, 0)
 	if !tagV.IsString() && !tagV.IsObject() {
 		cx.ThrowTypeError("the tag of Intl.Locale must be a string or an object, not " + cx.DisplayString(tagV))
 	}
 	var tag string
-	if l, ok := storage.IntlData(tagV).(*localeData); ok {
+	if l, ok := value.IntlData(tagV).(*localeData); ok {
 		tag = l.String()
 	} else {
 		tag = wtf8.ToClonedValidUTF8(cx, cx.ToString(tagV))
@@ -268,7 +268,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	enumOption("caseFirst", "kf", "upper", "lower", "false")
 	if v := getOptionValue(cx, options, "numeric"); !v.IsUndefined() {
 		s := "false"
-		if storage.ToBoolean(v) {
+		if value.ToBoolean(v) {
 			s = "true"
 		}
 		kws = append(kws, locale.Keyword{
@@ -290,12 +290,12 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			}
 		}
 	}
-	return storage.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
+	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
-func localeFromTag(cx *engine.ExecutionContext, t locale.Tag) storage.Value {
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlLocalePrototype), newLocaleData(cx, t)))
+func localeFromTag(cx *engine.ExecutionContext, t locale.Tag) value.Value {
+	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlLocalePrototype), newLocaleData(cx, t)))
 }
 
 var (
@@ -315,9 +315,9 @@ var (
 )
 
 // initLocale defines Intl.Locale.
-func initLocale(cx *engine.ExecutionContext, ns *storage.Object) {
-	_, proto := constructor(cx, ns, "Locale", 1, storage.IntrinsicIntlLocalePrototype, nativeNewLocale)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.Locale"), storage.FlagConfigurable)
+func initLocale(cx *engine.ExecutionContext, ns *value.Object) {
+	_, proto := constructor(cx, ns, "Locale", 1, value.IntrinsicIntlLocalePrototype, nativeNewLocale)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Locale"), value.FlagConfigurable)
 
 	method(cx, proto, "maximize", 0, nativeLocaleMaximize)
 	method(cx, proto, "minimize", 0, nativeLocaleMinimize)
@@ -343,7 +343,7 @@ func initLocale(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "getWeekInfo", 0, nativeLocaleGetWeekInfo)
 }
 
-func localeMaximize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeMaximize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisLocale(cx, this, "maximize").tag
 	if max, ok := locale.AddLikelySubtags(t.LanguageID); ok {
 		t.LanguageID = max
@@ -351,7 +351,7 @@ func localeMaximize(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return localeFromTag(cx, t)
 }
 
-func localeMinimize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeMinimize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisLocale(cx, this, "minimize").tag
 	if min, ok := locale.RemoveLikelySubtags(t.LanguageID); ok {
 		t.LanguageID = min
@@ -359,11 +359,11 @@ func localeMinimize(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return localeFromTag(cx, t)
 }
 
-func localeToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newString(cx, thisLocale(cx, this, "toString").String())
 }
 
-func localeBaseName(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeBaseName(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseName(cx))
 }
 
@@ -381,35 +381,35 @@ var (
 //
 //go:noinline
 func localeKeywordNative(name, key string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		v, ok := thisLocale(cx, this, name).tag.Keyword(key)
 		return stringOrUndefined(cx, v, ok)
 	}
 }
 
-func localeNumeric(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeNumeric(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v, ok := thisLocale(cx, this, "numeric").tag.Keyword("kn")
-	return storage.Bool(ok && (v == "" || v == "true"))
+	return value.Bool(ok && (v == "" || v == "true"))
 }
 
-func localeLanguage(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeLanguage(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newString(cx, thisLocale(cx, this, "language").tag.Language)
 }
 
-func localeScript(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeScript(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisLocale(cx, this, "script").tag.Script
 	return stringOrUndefined(cx, s, s != "")
 }
 
-func localeRegion(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeRegion(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisLocale(cx, this, "region").tag.Region
 	return stringOrUndefined(cx, s, s != "")
 }
 
-func localeVariants(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeVariants(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	vs := thisLocale(cx, this, "variants").tag.Variants
 	if len(vs) == 0 {
-		return storage.Undefined
+		return value.Undefined
 	}
 	var b strings.Builder
 	for i, v := range vs {
@@ -438,34 +438,34 @@ var (
 //
 //go:noinline
 func localeListNative(name string, f func(poll.Poller, locale.Tag) []string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		return stringArray(cx, f(cx, thisLocale(cx, this, name).tag))
 	}
 }
 
-func localeGetTimeZones(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeGetTimeZones(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	zones, ok := locale.TimeZonesOf(thisLocale(cx, this, "getTimeZones").tag)
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return stringArray(cx, zones)
 }
 
-func localeGetTextInfo(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeGetTextInfo(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	d := locale.TextDirectionOf(thisLocale(cx, this, "getTextInfo").tag)
-	info := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.CreateDataPropertyOrThrow(info, storage.NamedKey(cx.Intern("direction")), stringOrUndefined(cx, d, d != ""))
-	return storage.ObjectValue(info)
+	info := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.CreateDataPropertyOrThrow(info, value.NamedKey(cx.Intern("direction")), stringOrUndefined(cx, d, d != ""))
+	return value.ObjectValue(info)
 }
 
-func localeGetWeekInfo(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func localeGetWeekInfo(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	firstDay, weekend := locale.WeekInfoOf(thisLocale(cx, this, "getWeekInfo").tag)
-	days := make([]storage.Value, len(weekend))
+	days := make([]value.Value, len(weekend))
 	for i, d := range weekend {
-		days[i] = storage.Number(float64(d))
+		days[i] = value.Number(float64(d))
 	}
-	info := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.CreateDataPropertyOrThrow(info, storage.NamedKey(cx.Intern("firstDay")), storage.Number(float64(firstDay)))
-	cx.CreateDataPropertyOrThrow(info, storage.NamedKey(cx.Intern("weekend")), cx.NewArrayOf(days))
-	return storage.ObjectValue(info)
+	info := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.CreateDataPropertyOrThrow(info, value.NamedKey(cx.Intern("firstDay")), value.Number(float64(firstDay)))
+	cx.CreateDataPropertyOrThrow(info, value.NamedKey(cx.Intern("weekend")), cx.NewArrayOf(days))
+	return value.ObjectValue(info)
 }

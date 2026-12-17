@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -75,7 +75,7 @@ func FuzzNumberWithPrecision(f *testing.F) {
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	proto := cx.Intrinsic(storage.IntrinsicNumberPrototype)
+	proto := cx.Intrinsic(value.IntrinsicNumberPrototype)
 	f.Fuzz(func(t *testing.T, bits uint64, digitsByte uint8) {
 		n := math.Float64frombits(bits)
 		digits := int(digitsByte) % 101
@@ -84,7 +84,7 @@ func FuzzNumberWithPrecision(f *testing.F) {
 			var got string
 			cx.Run(func() {
 				m := cx.Get(proto, cx.KeyOfString(wtf8.FromValidUTF8(nil, method)))
-				got = string(cx.Call(m.Object(), storage.Number(n), storage.Number(float64(arg))).String())
+				got = string(cx.Call(m.Object(), value.Number(n), value.Number(float64(arg))).String())
 			})
 			if got != want {
 				t.Errorf("(%v).%s(%d) = %q, want %q", n, method, arg, got, want)
@@ -140,15 +140,15 @@ func FuzzNumberWithPrecision(f *testing.F) {
 func TestNumberBigIntOverflow(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	var numberCtor *storage.Object
+	var numberCtor *value.Object
 	cx.Run(func() {
 		numberCtor = cx.Get(cx.Global(), cx.KeyOfString("Number")).Object()
 	})
 
-	callNumber := func(v storage.Value) float64 {
-		var res storage.Value
+	callNumber := func(v value.Value) float64 {
+		var res value.Value
 		cx.Run(func() {
-			res = cx.Call(numberCtor, storage.Undefined, v)
+			res = cx.Call(numberCtor, value.Undefined, v)
 		})
 		return res.Number()
 	}
@@ -186,7 +186,7 @@ func TestNumberBigIntOverflow(t *testing.T) {
 	hugeVal := cx.HostBigInt(hugePos, false)
 	cx.Run(func() {
 		if allocs := testing.AllocsPerRun(100, func() {
-			if got := cx.Call(numberCtor, storage.Undefined, hugeVal).Number(); !math.IsInf(got, 1) {
+			if got := cx.Call(numberCtor, value.Undefined, hugeVal).Number(); !math.IsInf(got, 1) {
 				t.Fatalf("got %v, want +Inf", got)
 			}
 		}); allocs != 0 {
@@ -198,7 +198,7 @@ func TestNumberBigIntOverflow(t *testing.T) {
 func BenchmarkNumberBigIntOverflow(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	var numberCtor *storage.Object
+	var numberCtor *value.Object
 	cx.Run(func() {
 		numberCtor = cx.Get(cx.Global(), cx.KeyOfString("Number")).Object()
 	})
@@ -207,7 +207,7 @@ func BenchmarkNumberBigIntOverflow(b *testing.B) {
 	b.ResetTimer()
 	cx.Run(func() {
 		for b.Loop() {
-			_ = cx.Call(numberCtor, storage.Undefined, hugeVal)
+			_ = cx.Call(numberCtor, value.Undefined, hugeVal)
 		}
 	})
 }

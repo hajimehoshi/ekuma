@@ -4,36 +4,36 @@
 package builtin
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // createPlainYearMonth implements CreateTemporalYearMonth.
-func createPlainYearMonth(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *storage.Object) storage.Value {
+func createPlainYearMonth(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *value.Object) value.Value {
 	slots := makePlainYearMonthSlots(cx, d, cal)
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainYearMonthPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicTemporalPlainYearMonthPrototype)
+	return value.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 // createPlainMonthDay implements CreateTemporalMonthDay.
-func createPlainMonthDay(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *storage.Object) storage.Value {
+func createPlainMonthDay(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *value.Object) value.Value {
 	slots := makePlainMonthDaySlots(cx, d, cal)
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainMonthDayPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicTemporalPlainMonthDayPrototype)
+	return value.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
-func thisPlainYearMonth(cx *engine.ExecutionContext, this storage.Value, name string) *plainYearMonthSlots {
-	s, ok := storage.TemporalData(this).(*plainYearMonthSlots)
+func thisPlainYearMonth(cx *engine.ExecutionContext, this value.Value, name string) *plainYearMonthSlots {
+	s, ok := value.TemporalData(this).(*plainYearMonthSlots)
 	if !ok {
 		incompatible(cx, "Temporal.PlainYearMonth.prototype."+name, this)
 	}
 	return s
 }
 
-func thisPlainMonthDay(cx *engine.ExecutionContext, this storage.Value, name string) *plainMonthDaySlots {
-	s, ok := storage.TemporalData(this).(*plainMonthDaySlots)
+func thisPlainMonthDay(cx *engine.ExecutionContext, this value.Value, name string) *plainMonthDaySlots {
+	s, ok := value.TemporalData(this).(*plainMonthDaySlots)
 	if !ok {
 		incompatible(cx, "Temporal.PlainMonthDay.prototype."+name, this)
 	}
@@ -41,9 +41,9 @@ func thisPlainMonthDay(cx *engine.ExecutionContext, this storage.Value, name str
 }
 
 // toTemporalYearMonth implements ToTemporalYearMonth.
-func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Value) plainYearMonthSlots {
+func toTemporalYearMonth(cx *engine.ExecutionContext, item, options value.Value) plainYearMonthSlots {
 	if item.IsObject() {
-		if s, ok := storage.TemporalData(item).(*plainYearMonthSlots); ok {
+		if s, ok := value.TemporalData(item).(*plainYearMonthSlots); ok {
 			getOverflowOption(cx, getOptionsObject(cx, options))
 			return *s
 		}
@@ -71,9 +71,9 @@ func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Valu
 }
 
 // toTemporalMonthDay implements ToTemporalMonthDay.
-func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value) plainMonthDaySlots {
+func toTemporalMonthDay(cx *engine.ExecutionContext, item, options value.Value) plainMonthDaySlots {
 	if item.IsObject() {
-		if s, ok := storage.TemporalData(item).(*plainMonthDaySlots); ok {
+		if s, ok := value.TemporalData(item).(*plainMonthDaySlots); ok {
 			getOverflowOption(cx, getOptionsObject(cx, options))
 			return *s
 		}
@@ -100,8 +100,8 @@ func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value
 	return makePlainMonthDaySlots(cx, v, cal)
 }
 
-func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := temporalConstructor(cx, ns, "PlainYearMonth", 2, storage.IntrinsicTemporalPlainYearMonthPrototype, nativePlainYearMonthConstructor)
+func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := temporalConstructor(cx, ns, "PlainYearMonth", 2, value.IntrinsicTemporalPlainYearMonthPrototype, nativePlainYearMonthConstructor)
 	method(cx, ctor, "from", 1, nativePlainYearMonthFrom)
 	method(cx, ctor, "compare", 2, nativePlainYearMonthCompare)
 	initYearMonthCalendarFields(cx, proto, calendarKindPlainYearMonth)
@@ -140,7 +140,7 @@ var (
 //
 //go:noinline
 func plainYearMonthAddNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainYearMonth(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -169,9 +169,9 @@ func plainYearMonthAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainYearMonthUntilNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainYearMonth(cx, this, name)
-		other := toTemporalYearMonth(cx, arg(args, 0), storage.Undefined)
+		other := toTemporalYearMonth(cx, arg(args, 0), value.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
 		opts := getOptionsObject(cx, arg(args, 1))
 		settings := getDifferenceSettings(cx, name == "since", opts, unitGroupDate, []temporal.Unit{temporal.UnitWeek, temporal.UnitDay}, temporal.UnitMonth, temporal.UnitYear)
@@ -221,13 +221,13 @@ func plainYearMonthUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainYearMonthToJSONNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainYearMonth(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalYearMonthToString(s.date, s.cal, temporal.ShowCalendarAuto)))
 	}
 }
 
-func plainYearMonthConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := newTarget(cx, "Temporal.PlainYearMonth")
 	y := toIntegerWithTruncation(cx, arg(args, 0), "year")
 	m := toIntegerWithTruncation(cx, arg(args, 1), "month")
@@ -248,18 +248,18 @@ func plainYearMonthConstructor(cx *engine.ExecutionContext, this storage.Value, 
 	return createPlainYearMonth(cx, date, cal, nt)
 }
 
-func plainYearMonthFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := toTemporalYearMonth(cx, arg(args, 0), arg(args, 1))
 	return createPlainYearMonth(cx, s.date, s.cal, nil)
 }
 
-func plainYearMonthCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	one := toTemporalYearMonth(cx, arg(args, 0), storage.Undefined)
-	two := toTemporalYearMonth(cx, arg(args, 1), storage.Undefined)
+func plainYearMonthCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	one := toTemporalYearMonth(cx, arg(args, 0), value.Undefined)
+	two := toTemporalYearMonth(cx, arg(args, 1), value.Undefined)
 	return compareResult(temporal.CompareISODate(one.date, two.date))
 }
 
-func plainYearMonthWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainYearMonth(cx, this, "with")
 	bag := rejectTemporalLikeObject(cx, arg(args, 0))
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsYearMonth)
@@ -271,19 +271,19 @@ func plainYearMonthWith(cx *engine.ExecutionContext, this storage.Value, args []
 	return createPlainYearMonth(cx, v, s.cal, nil)
 }
 
-func plainYearMonthEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthEquals(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainYearMonth(cx, this, "equals")
-	other := toTemporalYearMonth(cx, arg(args, 0), storage.Undefined)
-	return storage.Bool(temporal.CompareISODate(s.date, other.date) == 0 && calendarEquals(s.cal, other.cal))
+	other := toTemporalYearMonth(cx, arg(args, 0), value.Undefined)
+	return value.Bool(temporal.CompareISODate(s.date, other.date) == 0 && calendarEquals(s.cal, other.cal))
 }
 
-func plainYearMonthToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainYearMonth(cx, this, "toString")
 	show := getShowCalendarOption(cx, getOptionsObject(cx, arg(args, 0)))
 	return cx.NewString(wtf8.String(temporal.TemporalYearMonthToString(s.date, s.cal, show)))
 }
 
-func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainYearMonth(cx, this, "toPlainDate")
 	item := arg(args, 0)
 	if !item.IsObject() {
@@ -297,8 +297,8 @@ func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this storage.Value, 
 	return createPlainDate(cx, v, s.cal, nil)
 }
 
-func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := temporalConstructor(cx, ns, "PlainMonthDay", 2, storage.IntrinsicTemporalPlainMonthDayPrototype, nativePlainMonthDayConstructor)
+func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := temporalConstructor(cx, ns, "PlainMonthDay", 2, value.IntrinsicTemporalPlainMonthDayPrototype, nativePlainMonthDayConstructor)
 	method(cx, ctor, "from", 1, nativePlainMonthDayFrom)
 	initMonthDayCalendarFields(cx, proto, calendarKindPlainMonthDay)
 	method(cx, proto, "with", 1, nativePlainMonthDayWith)
@@ -327,13 +327,13 @@ var (
 //
 //go:noinline
 func plainMonthDayToJSONNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainMonthDay(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalMonthDayToString(s.date, s.cal, temporal.ShowCalendarAuto)))
 	}
 }
 
-func plainMonthDayConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := newTarget(cx, "Temporal.PlainMonthDay")
 	m := toIntegerWithTruncation(cx, arg(args, 0), "month")
 	d := toIntegerWithTruncation(cx, arg(args, 1), "day")
@@ -354,12 +354,12 @@ func plainMonthDayConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	return createPlainMonthDay(cx, date, cal, nt)
 }
 
-func plainMonthDayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := toTemporalMonthDay(cx, arg(args, 0), arg(args, 1))
 	return createPlainMonthDay(cx, s.date, s.cal, nil)
 }
 
-func plainMonthDayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainMonthDay(cx, this, "with")
 	bag := rejectTemporalLikeObject(cx, arg(args, 0))
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsMonthDay)
@@ -371,19 +371,19 @@ func plainMonthDayWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	return createPlainMonthDay(cx, v, s.cal, nil)
 }
 
-func plainMonthDayEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayEquals(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainMonthDay(cx, this, "equals")
-	other := toTemporalMonthDay(cx, arg(args, 0), storage.Undefined)
-	return storage.Bool(temporal.CompareISODate(s.date, other.date) == 0 && calendarEquals(s.cal, other.cal))
+	other := toTemporalMonthDay(cx, arg(args, 0), value.Undefined)
+	return value.Bool(temporal.CompareISODate(s.date, other.date) == 0 && calendarEquals(s.cal, other.cal))
 }
 
-func plainMonthDayToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainMonthDay(cx, this, "toString")
 	show := getShowCalendarOption(cx, getOptionsObject(cx, arg(args, 0)))
 	return cx.NewString(wtf8.String(temporal.TemporalMonthDayToString(s.date, s.cal, show)))
 }
 
-func plainMonthDayToPlainDate(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func plainMonthDayToPlainDate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainMonthDay(cx, this, "toPlainDate")
 	item := arg(args, 0)
 	if !item.IsObject() {

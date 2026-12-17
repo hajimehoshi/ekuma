@@ -68,7 +68,7 @@ var rawReads = []string{
 	"objectTail.elemsCap",
 	"shape.lookup",
 	"Object.getOwn",
-	"Value.accessor",
+	"ValueAccessor",
 }
 
 // rawUse is a kind of use of a raw field. The names appear in the list.
@@ -258,6 +258,9 @@ func (s *rawStorage) member(t *testing.T, name string) []types.Object {
 	t.Helper()
 	typ, sel, ok := strings.Cut(name, ".")
 	if !ok {
+		if slices.Contains(rawReads, name) && len(s.prog.named(name)) > 0 {
+			return s.prog.function(t, name)
+		}
 		return []types.Object{s.prog.typ(t, typ).Obj()}
 	}
 	// A method of another case can have the name of a field.

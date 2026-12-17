@@ -6,7 +6,7 @@ package intl_test
 import (
 	"testing"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 

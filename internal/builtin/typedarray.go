@@ -12,12 +12,12 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -29,18 +29,18 @@ var typedArrayNames = [element.TypeCount]string{
 
 // validateTypedArray implements ValidateTypedArray with the access mode read: it returns this
 // as a typed array and its length.
-func validateTypedArray(cx *engine.ExecutionContext, this storage.Value, what string) (*storage.Object, *storage.TypedArray, int) {
+func validateTypedArray(cx *engine.ExecutionContext, this value.Value, what string) (*value.Object, *value.TypedArray, int) {
 	return validateTypedArrayAccess(cx, this, false, what)
 }
 
 // validateWritableTypedArray implements ValidateTypedArray with the access mode write.
-func validateWritableTypedArray(cx *engine.ExecutionContext, this storage.Value, what string) (*storage.Object, *storage.TypedArray, int) {
+func validateWritableTypedArray(cx *engine.ExecutionContext, this value.Value, what string) (*value.Object, *value.TypedArray, int) {
 	return validateTypedArrayAccess(cx, this, true, what)
 }
 
 // validateTypedArrayAccess implements ValidateTypedArray with the access mode write when write is set.
-func validateTypedArrayAccess(cx *engine.ExecutionContext, this storage.Value, write bool, what string) (*storage.Object, *storage.TypedArray, int) {
-	t := storage.TypedArrayData(this)
+func validateTypedArrayAccess(cx *engine.ExecutionContext, this value.Value, write bool, what string) (*value.Object, *value.TypedArray, int) {
+	t := value.TypedArrayData(this)
 	if t == nil {
 		cx.ThrowTypeError(what + ": this is not a typed array")
 	}
@@ -55,14 +55,14 @@ func validateTypedArrayAccess(cx *engine.ExecutionContext, this storage.Value, w
 }
 
 // storeAt implements TypedArraySetElement for the typed array o, whose state is t, and the index i.
-func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, i int, v storage.Value) {
+func storeAt(cx *engine.ExecutionContext, o *value.Object, t *value.TypedArray, i int, v value.Value) {
 	cx.PollAt(int64(i))
 	typ := t.ElementType()
 	if v.IsNumber() && !typ.IsBigInt() {
-		t.StoreElement(i, storage.ElementBits(typ, v))
+		t.StoreElement(i, value.ElementBits(typ, v))
 		return
 	}
-	cx.Set(o, storage.IndexKey(uint32(i)), v)
+	cx.Set(o, value.IndexKey(uint32(i)), v)
 }
 
 // The bytes of a buffer are reached with Lock and Unlock, which keep the other agents from accessing
@@ -73,11 +73,11 @@ func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArr
 // i and j of each run of at most [poll.Interval] indices from start up to end, the last
 // run first when backward is set. It checks for an interruption between runs, and stops when f
 // reports false.
-func lockedRuns(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, backward bool, f func(b []byte, i, j int) bool) {
+func lockedRuns(cx *engine.ExecutionContext, t *value.TypedArray, start, end int, backward bool, f func(b []byte, i, j int) bool) {
 	lockedRunsStep(cx, t, start, end, poll.Interval, backward, f)
 }
 
-func lockedRunsStep(cx *engine.ExecutionContext, t *storage.TypedArray, start, end, stepLimit int, backward bool, f func(b []byte, i, j int) bool) {
+func lockedRunsStep(cx *engine.ExecutionContext, t *value.TypedArray, start, end, stepLimit int, backward bool, f func(b []byte, i, j int) bool) {
 	if stepLimit <= 0 {
 		stepLimit = 1
 	}
@@ -102,14 +102,14 @@ func lockedRunsStep(cx *engine.ExecutionContext, t *storage.TypedArray, start, e
 }
 
 // lockedRun calls f with the bytes of the elements of t, while t is locked, and with i and j.
-func lockedRun(t *storage.TypedArray, i, j int, f func(b []byte, i, j int) bool) bool {
+func lockedRun(t *value.TypedArray, i, j int, f func(b []byte, i, j int) bool) bool {
 	b := t.Lock()
 	defer t.Unlock()
 	return f(b, i, j)
 }
 
 func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
-	if len(src) > storage.PollChunk {
+	if len(src) > value.PollChunk {
 		cx.Poll()
 	}
 	dst := make([]byte, len(src))
@@ -119,7 +119,7 @@ func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
 
 // elementsOf returns the bytes of the elements of t, or nil when t is out of bounds. The bytes of
 // a shared buffer are a copy, as other agents may change them.
-func elementsOf(cx *engine.ExecutionContext, t *storage.TypedArray) []byte {
+func elementsOf(cx *engine.ExecutionContext, t *value.TypedArray) []byte {
 	if !t.ArrayBuffer().IsShared() {
 		b := t.Lock()
 		defer t.Unlock()
@@ -127,12 +127,12 @@ func elementsOf(cx *engine.ExecutionContext, t *storage.TypedArray) []byte {
 	}
 	n, _ := t.Length()
 	size := n * t.ElementType().Size()
-	if size > storage.PollChunk {
+	if size > value.PollChunk {
 		cx.Poll()
 	}
 	out := make([]byte, size)
 	for i := 0; i < size; {
-		end := i + min(size-i, storage.PollChunk)
+		end := i + min(size-i, value.PollChunk)
 		readElements(t, out[i:end], i)
 		i = end
 		if i < size {
@@ -142,7 +142,7 @@ func elementsOf(cx *engine.ExecutionContext, t *storage.TypedArray) []byte {
 	return out
 }
 
-func readElements(t *storage.TypedArray, dst []byte, offset int) {
+func readElements(t *value.TypedArray, dst []byte, offset int) {
 	b := t.Lock()
 	defer t.Unlock()
 	copy(dst, b[offset:])
@@ -150,7 +150,7 @@ func readElements(t *storage.TypedArray, dst []byte, offset int) {
 
 // writeElements copies src to the bytes of the elements of t from the element offset on, as far as
 // they reach.
-func writeElements(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src []byte) {
+func writeElements(cx *engine.ExecutionContext, t *value.TypedArray, offset int, src []byte) {
 	b := t.Lock()
 	defer t.Unlock()
 	if o := offset * t.ElementType().Size(); o < len(b) {
@@ -160,14 +160,14 @@ func writeElements(cx *engine.ExecutionContext, t *storage.TypedArray, offset in
 
 // copyElements copies the first n elements of src to the element offset in dst.
 // The element types must match and both ranges must be in bounds.
-func copyElements(cx *engine.ExecutionContext, dst *storage.TypedArray, offset int, src *storage.TypedArray, n int) {
+func copyElements(cx *engine.ExecutionContext, dst *value.TypedArray, offset int, src *value.TypedArray, n int) {
 	size := src.ElementType().Size()
 	cx.CopyBufferBytes(dst.ArrayBuffer(), dst.ByteOffset()+offset*size, src.ArrayBuffer(), src.ByteOffset(), n*size)
 }
 
 // storeConverted stores the n elements of the type from in src as elements of t from the element
 // offset on. t must have enough elements.
-func storeConverted(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src []byte, from element.Type, n int) {
+func storeConverted(cx *engine.ExecutionContext, t *value.TypedArray, offset int, src []byte, from element.Type, n int) {
 	to := t.ElementType()
 	ts, fs := to.Size(), from.Size()
 	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
@@ -177,7 +177,7 @@ func storeConverted(cx *engine.ExecutionContext, t *storage.TypedArray, offset i
 }
 
 // reverseFirst reverses the first n elements of t.
-func reverseFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
+func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 	size := t.ElementType().Size()
 	lockedRuns(cx, t, 0, n/2, false, func(b []byte, i, j int) bool {
 		m := min(n, len(b)/size)
@@ -217,7 +217,7 @@ func reverseFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 }
 
 // sortFirst sorts the first n elements of t numerically.
-func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
+func sortFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 	if n <= 1 {
 		return
 	}
@@ -285,7 +285,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 
 // countingSort16 sorts the first n elements of a 16-bit typed array using a fixed 65,536-bucket
 // counting sort, avoiding any n-proportional temporary allocation.
-func countingSort16(cx *engine.ExecutionContext, t *storage.TypedArray, n int, typ element.Type) {
+func countingSort16(cx *engine.ExecutionContext, t *value.TypedArray, n int, typ element.Type) {
 	var counts [65536]int
 	var total int
 	var pacer poll.Pacer
@@ -413,7 +413,7 @@ func checkSortScratch(cx *engine.ExecutionContext, n, elemSize int) {
 	}
 }
 
-func sortShared(cx *engine.ExecutionContext, t *storage.TypedArray, n int, typ element.Type) {
+func sortShared(cx *engine.ExecutionContext, t *value.TypedArray, n int, typ element.Type) {
 	switch typ {
 	case element.Int16, element.Uint16, element.Float16:
 		checkSortScratch(cx, n, 2)
@@ -688,7 +688,7 @@ func polledIntroSort(cx *engine.ExecutionContext, n int, less func(i, j int) boo
 }
 
 // loadElements returns the first n elements of t, which has them, decoded by decode.
-func loadElements[E any](cx *engine.ExecutionContext, t *storage.TypedArray, n int, decode func(x uint64) E) []E {
+func loadElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, n int, decode func(x uint64) E) []E {
 	typ := t.ElementType()
 	size := typ.Size()
 	vals := make([]E, n)
@@ -702,7 +702,7 @@ func loadElements[E any](cx *engine.ExecutionContext, t *storage.TypedArray, n i
 }
 
 // storeElements stores vals encoded by encode as the first elements of t, which has room for them.
-func storeElements[E any](cx *engine.ExecutionContext, t *storage.TypedArray, vals []E, encode func(v E) uint64) {
+func storeElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, vals []E, encode func(v E) uint64) {
 	typ := t.ElementType()
 	size := typ.Size()
 	lockedRuns(cx, t, 0, len(vals), false, func(b []byte, i, j int) bool {
@@ -714,7 +714,7 @@ func storeElements[E any](cx *engine.ExecutionContext, t *storage.TypedArray, va
 }
 
 // fillRange stores the encoding x in the elements of t from start up to end.
-func fillRange(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, x uint64) {
+func fillRange(cx *engine.ExecutionContext, t *value.TypedArray, start, end int, x uint64) {
 	typ := t.ElementType()
 	size := typ.Size()
 	if end-start <= poll.Interval {
@@ -734,7 +734,7 @@ func fillRange(cx *engine.ExecutionContext, t *storage.TypedArray, start, end in
 }
 
 // searchRange is searchElements on the elements of t.
-func searchRange(cx *engine.ExecutionContext, t *storage.TypedArray, x storage.Value, from, to int, backward, sameValueZero bool) int {
+func searchRange(cx *engine.ExecutionContext, t *value.TypedArray, x value.Value, from, to int, backward, sameValueZero bool) int {
 	typ := t.ElementType()
 	found := -1
 	start, end := from, to
@@ -754,7 +754,7 @@ func searchRange(cx *engine.ExecutionContext, t *storage.TypedArray, x storage.V
 
 // copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
 // the first on. dstBuf and srcBuf either share a data block or are both non-shared.
-func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
+func copyBytesForward(cx *engine.ExecutionContext, dstBuf *value.ArrayBuffer, dstOff int, srcBuf *value.ArrayBuffer, srcOff, n int) {
 	for i := 0; i < n; {
 		if i > 0 {
 			cx.Poll()
@@ -766,7 +766,7 @@ func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, 
 }
 
 // copyBytesForwardRun is copyBytesForward under one lock.
-func copyBytesForwardRun(dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
+func copyBytesForwardRun(dstBuf *value.ArrayBuffer, dstOff int, srcBuf *value.ArrayBuffer, srcOff, n int) {
 	if dstBuf.SameDataBlock(srcBuf) {
 		data := srcBuf.Lock()
 		defer srcBuf.Unlock()
@@ -784,14 +784,14 @@ func copyBytesForwardRun(dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storag
 // storeNumbers stores the leading elements of src from 0 up to n that are numbers reading which
 // runs no JavaScript in the elements of t from the element offset on, as far as they reach, and
 // returns how many it stored.
-func storeNumbers(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src *storage.Object, n int) int {
+func storeNumbers(cx *engine.ExecutionContext, t *value.TypedArray, offset int, src *value.Object, n int) int {
 	return cx.Quiet().StoreTypedArrayNumbers(t, offset, src, n)
 }
 
 // storeNumberValues stores the leading numbers of vals in the elements of t from 0 on, as far as
 // they reach, and returns how many it stored. It stores nothing in a typed array of BigInts.
 // It checks for an interruption while it stores many numbers.
-func storeNumberValues(cx *engine.ExecutionContext, t *storage.TypedArray, vals []storage.Value) int {
+func storeNumberValues(cx *engine.ExecutionContext, t *value.TypedArray, vals []value.Value) int {
 	var i int
 	for {
 		end := min(i+poll.Interval, len(vals))
@@ -806,7 +806,7 @@ func storeNumberValues(cx *engine.ExecutionContext, t *storage.TypedArray, vals 
 
 // storeNumberRange is [storeNumberValues] for the values from start up to end, whose indices in t
 // are those in vals. It returns the index of the first value that it did not store.
-func storeNumberRange(t *storage.TypedArray, vals []storage.Value, start, end int) int {
+func storeNumberRange(t *value.TypedArray, vals []value.Value, start, end int) int {
 	typ := t.ElementType()
 	if typ.IsBigInt() {
 		return start
@@ -819,20 +819,20 @@ func storeNumberRange(t *storage.TypedArray, vals []storage.Value, start, end in
 		if !v.IsNumber() {
 			return start + i
 		}
-		element.Store(b[(start+i)*size:], typ, storage.ElementBits(typ, v))
+		element.Store(b[(start+i)*size:], typ, value.ElementBits(typ, v))
 	}
 	return end
 }
 
 // newTypedArray returns a new typed array of n elements of the type typ on a new ArrayBuffer.
-func newTypedArray(cx *engine.ExecutionContext, proto *storage.Object, typ element.Type, n int64) *storage.Object {
-	buf := cx.NewArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), n*int64(typ.Size()), -1, false)
+func newTypedArray(cx *engine.ExecutionContext, proto *value.Object, typ element.Type, n int64) *value.Object {
+	buf := cx.NewArrayBufferObject(cx.Intrinsic(value.IntrinsicArrayBufferPrototype), n*int64(typ.Size()), -1, false)
 	return cx.NewTypedArrayObject(proto, typ, buf, 0, int(n))
 }
 
 // createFromConstructor implements TypedArrayCreateFromConstructor. The access mode is write when write is set.
-func createFromConstructor(cx *engine.ExecutionContext, c *storage.Object, args []storage.Value, write bool) (*storage.Object, *storage.TypedArray) {
-	r := storage.ObjectValue(cx.Construct(c, args, c))
+func createFromConstructor(cx *engine.ExecutionContext, c *value.Object, args []value.Value, write bool) (*value.Object, *value.TypedArray) {
+	r := value.ObjectValue(cx.Construct(c, args, c))
 	o, t, n := validateTypedArrayAccess(cx, r, write, "typed array constructor")
 	if len(args) == 1 && args[0].IsNumber() && float64(n) < args[0].Number() {
 		cx.ThrowTypeError("typed array constructor returned a too short typed array")
@@ -841,7 +841,7 @@ func createFromConstructor(cx *engine.ExecutionContext, c *storage.Object, args 
 }
 
 // typedArraySpeciesCreate implements TypedArraySpeciesCreate. The access mode is write when write is set.
-func typedArraySpeciesCreate(cx *engine.ExecutionContext, exemplar *storage.Object, t *storage.TypedArray, args []storage.Value, write bool) (*storage.Object, *storage.TypedArray) {
+func typedArraySpeciesCreate(cx *engine.ExecutionContext, exemplar *value.Object, t *value.TypedArray, args []value.Value, write bool) (*value.Object, *value.TypedArray) {
 	c := speciesConstructor(cx, exemplar, cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(t.ElementType())))
 	o, r := createFromConstructor(cx, c, args, write)
 	if r.ElementType().IsBigInt() != t.ElementType().IsBigInt() {
@@ -851,10 +851,10 @@ func typedArraySpeciesCreate(cx *engine.ExecutionContext, exemplar *storage.Obje
 }
 
 // typedArrayCreateSameType implements TypedArrayCreateSameType.
-func typedArrayCreateSameType(cx *engine.ExecutionContext, t *storage.TypedArray, n int) (*storage.Object, *storage.TypedArray) {
+func typedArrayCreateSameType(cx *engine.ExecutionContext, t *value.TypedArray, n int) (*value.Object, *value.TypedArray) {
 	typ := t.ElementType()
 	o := newTypedArray(cx, cx.Intrinsic(engine.TypedArrayPrototypeIntrinsic(typ)), typ, int64(n))
-	return o, storage.TypedArrayData(storage.ObjectValue(o))
+	return o, value.TypedArrayData(value.ObjectValue(o))
 }
 
 // copyConverted stores the n elements of the type from in src as elements of the type to in dst.
@@ -872,7 +872,7 @@ func copyConverted(dst []byte, to element.Type, src []byte, from element.Type, n
 
 // storePlainArrayElements copies the n elements of the plain dense array src into the newly
 // created non-BigInt typed array o (with state t).
-func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, src *storage.Object, n int) {
+func storePlainArrayElements(cx *engine.ExecutionContext, o *value.Object, t *value.TypedArray, src *value.Object, n int) {
 	i := storeNumbers(cx, t, 0, src, n)
 	if i >= n {
 		return
@@ -885,10 +885,10 @@ func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *
 	rem := engine.MakeValues(cx, int64(n-i))
 	for j := i; j < n; j++ {
 		cx.PollAt(int64(j))
-		if e, ok := storage.Element(src, int64(j)); ok {
+		if e, ok := value.Element(src, int64(j)); ok {
 			rem[j-i] = e
 		} else {
-			rem[j-i] = storage.Undefined
+			rem[j-i] = value.Undefined
 		}
 	}
 	for j, v := range rem {
@@ -898,7 +898,7 @@ func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *
 
 // builtinNumberTypedArrayType returns the element type of c when c is one of the built-in
 // non-BigInt TypedArray constructors of the current realm.
-func builtinNumberTypedArrayType(cx *engine.ExecutionContext, c *storage.Object) (element.Type, bool) {
+func builtinNumberTypedArrayType(cx *engine.ExecutionContext, c *value.Object) (element.Type, bool) {
 	for typ := range element.BigInt64 {
 		if c == cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(typ)) {
 			return typ, true
@@ -908,7 +908,7 @@ func builtinNumberTypedArrayType(cx *engine.ExecutionContext, c *storage.Object)
 }
 
 // constructTypedArray implements the typed array constructors for the element type typ.
-func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []storage.Value) storage.Value {
+func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	name := typedArrayNames[typ]
 	if nt == nil {
@@ -923,10 +923,10 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 			n = toIndex(cx, first)
 		}
 		proto := cx.GetPrototypeFromConstructor(nt, defaultProto)
-		return storage.ObjectValue(newTypedArray(cx, proto, typ, n))
+		return value.ObjectValue(newTypedArray(cx, proto, typ, n))
 	}
 	proto := cx.GetPrototypeFromConstructor(nt, defaultProto)
-	if src := storage.TypedArrayData(first); src != nil {
+	if src := value.TypedArrayData(first); src != nil {
 		n, ok := src.Length()
 		if !ok {
 			cx.ThrowTypeError("cannot construct " + name + " from a detached or out of bounds typed array")
@@ -935,16 +935,16 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 			cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 		}
 		o := newTypedArray(cx, proto, typ, int64(n))
-		t := storage.TypedArrayData(storage.ObjectValue(o))
+		t := value.TypedArrayData(value.ObjectValue(o))
 		if src.ArrayBuffer().IsShared() && src.ElementType() == typ {
 			// The shared bytes are copied directly, without the copy that elementsOf makes.
 			copyElements(cx, t, 0, src, n)
 		} else {
 			storeConverted(cx, t, 0, elementsOf(cx, src), src.ElementType(), n)
 		}
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
-	if b := storage.ArrayBufferData(first); b != nil {
+	if b := value.ArrayBufferData(first); b != nil {
 		offset := toIndex(cx, arg(args, 1))
 		if offset%int64(size) != 0 {
 			cx.ThrowRangeError("start offset of " + name + " should be a multiple of " + itoa(int64(size)))
@@ -963,7 +963,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 			if offset > bl {
 				cx.ThrowRangeError("start offset " + itoa(offset) + " is outside the bounds of the buffer")
 			}
-			return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), -1))
+			return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), -1))
 		}
 		var newByteLength int64
 		if length.IsUndefined() {
@@ -980,33 +980,33 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 				cx.ThrowRangeError("invalid typed array length: " + itoa(newLength))
 			}
 		}
-		return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), int(newByteLength/int64(size))))
+		return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), int(newByteLength/int64(size))))
 	}
-	if m := cx.GetMethod(first, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
-		if !typ.IsBigInt() && m == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) {
+	if m := cx.GetMethod(first, cx.WellKnownSymbol(value.SymbolIterator)); m != nil {
+		if !typ.IsBigInt() && m == cx.Intrinsic(value.IntrinsicArrayPrototypeValues) {
 			if src, n, ok := cx.Quiet().PlainDenseArray(first); ok {
 				o := newTypedArray(cx, proto, typ, int64(n))
-				t := storage.TypedArrayData(storage.ObjectValue(o))
+				t := value.TypedArrayData(value.ObjectValue(o))
 				storePlainArrayElements(cx, o, t, src, n)
-				return storage.ObjectValue(o)
+				return value.ObjectValue(o)
 			}
 		}
 		vals := cx.IteratorToList(first, m)
 		o := newTypedArray(cx, proto, typ, int64(len(vals)))
-		t := storage.TypedArrayData(storage.ObjectValue(o))
+		t := value.TypedArrayData(value.ObjectValue(o))
 		for i := storeNumberValues(cx, t, vals); i < len(vals); i++ {
 			storeAt(cx, o, t, i, vals[i])
 		}
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	src := first.Object()
 	n := cx.LengthOfArrayLike(src)
 	o := newTypedArray(cx, proto, typ, n)
-	t := storage.TypedArrayData(storage.ObjectValue(o))
+	t := value.TypedArrayData(value.ObjectValue(o))
 	for i := range n {
 		storeAt(cx, o, t, int(i), getAt(cx, src, i))
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
 func itoa(n int64) string {
@@ -1016,7 +1016,7 @@ func itoa(n int64) string {
 // searchElements returns the index of the first element of the type typ in b from from up to to
 // (downward from from to to when backward is set) that equals x, or -1. sameValueZero selects
 // SameValueZero instead of IsStrictlyEqual.
-func searchElements(b []byte, typ element.Type, x storage.Value, from, to int, backward, sameValueZero bool) int {
+func searchElements(b []byte, typ element.Type, x value.Value, from, to int, backward, sameValueZero bool) int {
 	if typ.IsBigInt() != x.IsBigInt() || !typ.IsBigInt() && !x.IsNumber() {
 		return -1
 	}
@@ -1048,7 +1048,7 @@ func searchElements(b []byte, typ element.Type, x storage.Value, from, to int, b
 	// A number other than NaN, and other than a zero for a floating-point type, has at
 	// most one encoding, which the elements equal to it have.
 	if f := x.Number(); f == f && (f != 0 || !isFloat) {
-		bits := storage.ElementBits(typ, x)
+		bits := value.ElementBits(typ, x)
 		if element.DecodeNumber(typ, bits) != f {
 			return -1
 		}
@@ -1192,7 +1192,7 @@ func fillElements(b []byte, typ element.Type, x uint64) {
 	}
 }
 
-func requireTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, what string) {
+func requireTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, what string) {
 	if t == nil {
 		throwNotTypedArray(cx, what)
 	}
@@ -1233,8 +1233,8 @@ var (
 func initTypedArrays(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	ctor := cx.NewNativeConstructor("TypedArray", 0, nativeTypedArrayConstructor)
-	cx.Define(ctor, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), 0)
-	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.Define(ctor, cx.Key(value.KeyPrototype), value.ObjectValue(proto), 0)
+	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(ctor), value.FlagsHidden)
 	speciesGetter(cx, ctor)
 
 	method(cx, ctor, "from", 1, nativeTypedArrayFrom)
@@ -1244,16 +1244,16 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("byteLength"), "byteLength", nativeTypedArrayByteLength)
 	getter(cx, proto, cx.InternUnpolled("byteOffset"), "byteOffset", nativeTypedArrayByteOffset)
 	lengthGetter := cx.NewNative("get length", 0, nativeTypedArrayLengthGetter)
-	cx.SetIntrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter, lengthGetter)
-	cx.DefineAccessor(proto, cx.Key(storage.KeyLength), lengthGetter, nil, storage.FlagConfigurable)
-	getter(cx, proto, cx.WellKnownSymbol(storage.SymbolToStringTag), "[Symbol.toStringTag]", nativeTypedArrayToStringTag)
+	cx.SetIntrinsic(value.IntrinsicTypedArrayPrototypeLengthGetter, lengthGetter)
+	cx.DefineAccessor(proto, cx.Key(value.KeyLength), lengthGetter, nil, value.FlagConfigurable)
+	getter(cx, proto, cx.WellKnownSymbol(value.SymbolToStringTag), "[Symbol.toStringTag]", nativeTypedArrayToStringTag)
 
 	method(cx, proto, "at", 1, nativeTypedArrayAt)
 	method(cx, proto, "copyWithin", 2, nativeTypedArrayCopyWithin)
 	method(cx, proto, "entries", 0, nativeTypedArrayEntries)
 	method(cx, proto, "keys", 0, nativeTypedArrayKeys)
 	values := method(cx, proto, "values", 0, nativeTypedArrayValues)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolIterator), storage.ObjectValue(values), storage.FlagsHidden)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(values), value.FlagsHidden)
 
 	method(cx, proto, "find", 1, nativeTypedArrayFind)
 	method(cx, proto, "findIndex", 1, nativeTypedArrayFindIndex)
@@ -1277,14 +1277,14 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 	method(cx, proto, "sort", 1, nativeTypedArraySort)
 	method(cx, proto, "subarray", 2, nativeTypedArraySubarray)
 	toLocaleString := nativeTypedArrayToLocaleString
-	if h := intlHooksOf(cx); h.TypedArrayToLocaleString != (storage.Native{}) {
+	if h := intlHooksOf(cx); h.TypedArrayToLocaleString != (value.Native{}) {
 		toLocaleString = h.TypedArrayToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toReversed", 0, nativeTypedArrayToReversed)
 	method(cx, proto, "toSorted", 1, nativeTypedArrayToSorted)
 	method(cx, proto, "with", 2, nativeTypedArrayWith)
-	cx.Define(proto, cx.Key(storage.KeyToString), cx.IntrinsicValue(storage.IntrinsicArrayPrototypeToString), storage.FlagsHidden)
+	cx.Define(proto, cx.Key(value.KeyToString), cx.IntrinsicValue(value.IntrinsicArrayPrototypeToString), value.FlagsHidden)
 
 	for typ := range element.TypeCount {
 		name := typedArrayNames[typ]
@@ -1293,21 +1293,21 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 		c := cx.NewNativeConstructorWithProtoAndState(ctor, wtf8.String(name), 3, nativeTypedArraySubtypeConstructor, typ)
 		cx.SetIntrinsic(engine.TypedArrayConstructorIntrinsic(typ), c)
 		cx.DefineConstructorPrototype(c, engine.TypedArrayPrototypeIntrinsic(typ))
-		cx.Define(p, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
+		cx.Define(p, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
 		cx.FillBinaryGlobal(wtf8.String(name), c)
-		bpe := storage.Number(float64(typ.Size()))
+		bpe := value.Number(float64(typ.Size()))
 		constant(cx, c, "BYTES_PER_ELEMENT", bpe)
 		constant(cx, p, "BYTES_PER_ELEMENT", bpe)
 	}
 	initUint8ArrayBase64(cx)
 }
 
-func typedArrayConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.ThrowTypeError("abstract class TypedArray not directly constructable")
-	return storage.Undefined
+	return value.Undefined
 }
 
-func typedArrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() || !cx.IsConstructor(this.Object()) {
 		cx.ThrowTypeError(cx.DisplayString(this) + " is not a constructor")
 	}
@@ -1316,25 +1316,25 @@ func typedArrayFrom(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if !mapFn.IsUndefined() && !mapFn.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(mapFn) + " is not a function")
 	}
-	mapped := func(v storage.Value, i int) storage.Value {
+	mapped := func(v value.Value, i int) value.Value {
 		if mapFn.IsUndefined() {
 			return v
 		}
-		return cx.Call(mapFn.Object(), thisArg, v, storage.Number(float64(i)))
+		return cx.Call(mapFn.Object(), thisArg, v, value.Number(float64(i)))
 	}
-	if m := cx.GetMethod(source, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
-		if mapFn.IsUndefined() && m == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) {
+	if m := cx.GetMethod(source, cx.WellKnownSymbol(value.SymbolIterator)); m != nil {
+		if mapFn.IsUndefined() && m == cx.Intrinsic(value.IntrinsicArrayPrototypeValues) {
 			if typ, ok := builtinNumberTypedArrayType(cx, c); ok {
 				if src, n, ok := cx.Quiet().PlainDenseArray(source); ok {
 					o := newTypedArray(cx, cx.Intrinsic(engine.TypedArrayPrototypeIntrinsic(typ)), typ, int64(n))
-					t := storage.TypedArrayData(storage.ObjectValue(o))
+					t := value.TypedArrayData(value.ObjectValue(o))
 					storePlainArrayElements(cx, o, t, src, n)
-					return storage.ObjectValue(o)
+					return value.ObjectValue(o)
 				}
 			}
 		}
 		vals := cx.IteratorToList(source, m)
-		o, t := createFromConstructor(cx, c, []storage.Value{storage.Number(float64(len(vals)))}, true)
+		o, t := createFromConstructor(cx, c, []value.Value{value.Number(float64(len(vals)))}, true)
 		var i int
 		if mapFn.IsUndefined() {
 			i = storeNumberValues(cx, t, vals)
@@ -1342,78 +1342,78 @@ func typedArrayFrom(cx *engine.ExecutionContext, this storage.Value, args []stor
 		for ; i < len(vals); i++ {
 			storeAt(cx, o, t, i, mapped(vals[i], i))
 		}
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	src := cx.ToObject(source)
 	n := cx.LengthOfArrayLike(src)
-	o, t := createFromConstructor(cx, c, []storage.Value{storage.Number(float64(n))}, true)
+	o, t := createFromConstructor(cx, c, []value.Value{value.Number(float64(n))}, true)
 	for i := range n {
 		storeAt(cx, o, t, int(i), mapped(getAt(cx, src, i), int(i)))
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func typedArrayOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() || !cx.IsConstructor(this.Object()) {
 		cx.ThrowTypeError(cx.DisplayString(this) + " is not a constructor")
 	}
-	o, t := createFromConstructor(cx, this.Object(), []storage.Value{storage.Number(float64(len(args)))}, true)
+	o, t := createFromConstructor(cx, this.Object(), []value.Value{value.Number(float64(len(args)))}, true)
 	for i, v := range args {
 		storeAt(cx, o, t, i, v)
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func typedArrayBuffer(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArrayBuffer(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	requireTypedArray(cx, t, "buffer")
-	return storage.ObjectValue(t.Buffer())
+	return value.ObjectValue(t.Buffer())
 }
 
-func typedArrayByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArrayByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	requireTypedArray(cx, t, "byteLength")
 	n, _ := t.Length()
-	return storage.Number(float64(n * t.ElementType().Size()))
+	return value.Number(float64(n * t.ElementType().Size()))
 }
 
-func typedArrayByteOffset(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArrayByteOffset(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	requireTypedArray(cx, t, "byteOffset")
 	if _, ok := t.Length(); !ok {
-		return storage.Number(0)
+		return value.Number(0)
 	}
-	return storage.Number(float64(t.ByteOffset()))
+	return value.Number(float64(t.ByteOffset()))
 }
 
-func typedArrayLengthGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArrayLengthGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	requireTypedArray(cx, t, "length")
 	n, _ := t.Length()
-	return storage.Number(float64(n))
+	return value.Number(float64(n))
 }
 
-func typedArrayToStringTag(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArrayToStringTag(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	if t == nil {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.NewString(wtf8.String(typedArrayNames[t.ElementType()]))
 }
 
-func typedArrayAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.at")
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
 	if i < 0 {
 		i += float64(n)
 	}
 	if i < 0 || i >= float64(n) {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return getAt(cx, o, int64(i))
 }
 
-func typedArrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayCopyWithin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateWritableTypedArray(cx, this, "%TypedArray%.prototype.copyWithin")
 	target := numconv.RelativeIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
 	start, end := relativeRange(cx, arg(args, 1), arg(args, 2), n)
@@ -1431,7 +1431,7 @@ func typedArrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args 
 			cx.CopyBufferBytes(buf, t.ByteOffset()+to, buf, t.ByteOffset()+from, c)
 		}
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
 var (
@@ -1445,9 +1445,9 @@ var (
 //
 //go:noinline
 func typedArrayIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o, _, _ := validateTypedArray(cx, this, "%TypedArray%.prototype."+name)
-		return storage.ObjectValue(cx.NewArrayIterator(o, kind))
+		return value.ObjectValue(cx.NewArrayIterator(o, kind))
 	}
 }
 
@@ -1464,8 +1464,8 @@ var (
 // the method starts at the last element.
 //
 //go:noinline
-func typedArrayFindNative(name string, backward bool, result func(found bool, i int, v storage.Value) storage.Value) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayFindNative(name string, backward bool, result func(found bool, i int, v value.Value) value.Value) engine.NativeFunc {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype."+name)
 		f := callback(cx, args, name)
 		thisArg := arg(args, 1)
@@ -1475,51 +1475,51 @@ func typedArrayFindNative(name string, backward bool, result func(found bool, i 
 				i = n - 1 - j
 			}
 			v := getAt(cx, o, int64(i))
-			if storage.ToBoolean(cx.Call(f, thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o))) {
+			if value.ToBoolean(cx.Call(f, thisArg, v, value.Number(float64(i)), value.ObjectValue(o))) {
 				return result(true, i, v)
 			}
 		}
-		return result(false, -1, storage.Undefined)
+		return result(false, -1, value.Undefined)
 	}
 }
 
-func foundElement(found bool, i int, v storage.Value) storage.Value {
+func foundElement(found bool, i int, v value.Value) value.Value {
 	return v
 }
 
-func foundIndex(found bool, i int, v storage.Value) storage.Value {
-	return storage.Number(float64(i))
+func foundIndex(found bool, i int, v value.Value) value.Value {
+	return value.Number(float64(i))
 }
 
-func foundAny(found bool, i int, v storage.Value) storage.Value {
-	return storage.Bool(found)
+func foundAny(found bool, i int, v value.Value) value.Value {
+	return value.Bool(found)
 }
 
 // typedArrayEvery implements %TypedArray%.prototype.every.
-func typedArrayEvery(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayEvery(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.every")
 	f := callback(cx, args, "every")
 	thisArg := arg(args, 1)
 	for i := range n {
 		v := getAt(cx, o, int64(i))
-		if !storage.ToBoolean(cx.Call(f, thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o))) {
-			return storage.False
+		if !value.ToBoolean(cx.Call(f, thisArg, v, value.Number(float64(i)), value.ObjectValue(o))) {
+			return value.False
 		}
 	}
-	return storage.True
+	return value.True
 }
 
-func typedArrayForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayForEach(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.forEach")
 	f := callback(cx, args, "forEach")
 	thisArg := arg(args, 1)
 	for i := range n {
-		cx.Call(f, thisArg, getAt(cx, o, int64(i)), storage.Number(float64(i)), storage.ObjectValue(o))
+		cx.Call(f, thisArg, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
-func typedArrayFill(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayFill(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateWritableTypedArray(cx, this, "%TypedArray%.prototype.fill")
 	typ := t.ElementType()
 	v := cx.ToElementValue(typ, arg(args, 0))
@@ -1530,27 +1530,27 @@ func typedArrayFill(cx *engine.ExecutionContext, this storage.Value, args []stor
 	}
 	end = min(end, cur)
 	if start < end {
-		fillRange(cx, t, start, end, storage.ElementBits(typ, v))
+		fillRange(cx, t, start, end, value.ElementBits(typ, v))
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func typedArrayFilter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayFilter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.filter")
 	f := callback(cx, args, "filter")
 	thisArg := arg(args, 1)
-	var kept []storage.Value
+	var kept []value.Value
 	for i := range n {
 		v := getAt(cx, o, int64(i))
-		if storage.ToBoolean(cx.Call(f, thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o))) {
+		if value.ToBoolean(cx.Call(f, thisArg, v, value.Number(float64(i)), value.ObjectValue(o))) {
 			kept = cx.AppendListValue(kept, v)
 		}
 	}
-	a, at := typedArraySpeciesCreate(cx, o, t, []storage.Value{storage.Number(float64(len(kept)))}, true)
+	a, at := typedArraySpeciesCreate(cx, o, t, []value.Value{value.Number(float64(len(kept)))}, true)
 	for i, v := range kept {
 		storeAt(cx, a, at, i, v)
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
 var (
@@ -1566,10 +1566,10 @@ var (
 //
 //go:noinline
 func typedArraySearchNative(name string, backward, sameValueZero bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		notFound := storage.Number(-1)
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+		notFound := value.Number(-1)
 		if sameValueZero {
-			notFound = storage.False
+			notFound = value.False
 		}
 		_, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype."+name)
 		if n == 0 {
@@ -1604,7 +1604,7 @@ func typedArraySearchNative(name string, backward, sameValueZero bool) engine.Na
 		// The conversion of the index may have shrunk the buffer: the elements beyond its end are undefined.
 		cur, _ := t.Length()
 		if sameValueZero && x.IsUndefined() && from < to && to > cur {
-			return storage.True
+			return value.True
 		}
 		if backward {
 			from = min(from, cur-1)
@@ -1613,13 +1613,13 @@ func typedArraySearchNative(name string, backward, sameValueZero bool) engine.Na
 		}
 		i := searchRange(cx, t, x, from, to, backward, sameValueZero)
 		if sameValueZero {
-			return storage.Bool(i >= 0)
+			return value.Bool(i >= 0)
 		}
-		return storage.Number(float64(i))
+		return value.Number(float64(i))
 	}
 }
 
-func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.join")
 	sep := wtf8.String(",")
 	sepASCII := true
@@ -1723,7 +1723,7 @@ func appendIntElem(dst, b []byte, typ element.Type, k int) []byte {
 }
 
 // joinIntTypedArray joins the first n elements of a non-BigInt integer typed array with an ASCII separator.
-func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string) storage.Value {
+func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live int, sep string) value.Value {
 	sepTotal := (n - 1) * len(sep)
 	sepLen := int64(len(sep))
 	typ := t.ElementType()
@@ -1857,7 +1857,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	return cx.NewASCIIBuilderString(&sb)
 }
 
-func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string, typ element.Type, size int) storage.Value {
+func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n, live int, sep string, typ element.Type, size int) value.Value {
 	var chunk [256]byte
 	buf := chunk[:0]
 	if live > 0 {
@@ -1887,16 +1887,16 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *storage.TypedArray, 
 	return cx.NewASCIIStringBytes(buf)
 }
 
-func typedArrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayMap(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.map")
 	f := callback(cx, args, "map")
 	thisArg := arg(args, 1)
-	a, at := typedArraySpeciesCreate(cx, o, t, []storage.Value{storage.Number(float64(n))}, true)
+	a, at := typedArraySpeciesCreate(cx, o, t, []value.Value{value.Number(float64(n))}, true)
 	for i := range n {
-		v := cx.Call(f, thisArg, getAt(cx, o, int64(i)), storage.Number(float64(i)), storage.ObjectValue(o))
+		v := cx.Call(f, thisArg, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 		storeAt(cx, a, at, i, v)
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
 var (
@@ -1909,7 +1909,7 @@ var (
 //
 //go:noinline
 func typedArrayReduceNative(name string, backward bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype."+name)
 		f := callback(cx, args, name)
 		index := func(j int) int {
@@ -1919,7 +1919,7 @@ func typedArrayReduceNative(name string, backward bool) engine.NativeFunc {
 			return j
 		}
 		j := 0
-		var acc storage.Value
+		var acc value.Value
 		if len(args) > 1 {
 			acc = args[1]
 		} else {
@@ -1931,20 +1931,20 @@ func typedArrayReduceNative(name string, backward bool) engine.NativeFunc {
 		}
 		for ; j < n; j++ {
 			i := index(j)
-			acc = cx.Call(f, storage.Undefined, acc, getAt(cx, o, int64(i)), storage.Number(float64(i)), storage.ObjectValue(o))
+			acc = cx.Call(f, value.Undefined, acc, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 		}
 		return acc
 	}
 }
 
-func typedArrayReverse(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayReverse(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateWritableTypedArray(cx, this, "%TypedArray%.prototype.reverse")
 	reverseFirst(cx, t, n)
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func typedArraySet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArraySet(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	if t == nil {
 		cx.ThrowTypeError("%TypedArray%.prototype.set: this is not a typed array")
 	}
@@ -1956,16 +1956,16 @@ func typedArraySet(cx *engine.ExecutionContext, this storage.Value, args []stora
 		cx.ThrowRangeError("offset is out of bounds")
 	}
 	setTypedArrayFrom(cx, this.Object(), t, offset, arg(args, 0))
-	return storage.Undefined
+	return value.Undefined
 }
 
-func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.slice")
 	start, end := relativeRange(cx, arg(args, 0), arg(args, 1), n)
 	count := max(end-start, 0)
-	a, at := typedArraySpeciesCreate(cx, o, t, []storage.Value{storage.Number(float64(count))}, true)
+	a, at := typedArraySpeciesCreate(cx, o, t, []value.Value{value.Number(float64(count))}, true)
 	if count == 0 {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	cur, ok := t.Length()
 	if !ok {
@@ -1974,14 +1974,14 @@ func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []sto
 	end = min(end, cur)
 	count = max(end-start, 0)
 	if count == 0 {
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	typ := t.ElementType()
 	if typ != at.ElementType() {
 		for i := range count {
 			storeAt(cx, a, at, i, getAt(cx, o, int64(start+i)))
 		}
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	size := typ.Size()
 	src, dst := start*size+t.ByteOffset(), at.ByteOffset()
@@ -1994,10 +1994,10 @@ func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []sto
 	} else {
 		cx.CopyBufferBytes(to, dst, from, src, count*size)
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func typedArraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cmp := arg(args, 0)
 	if !cmp.IsUndefined() && !cmp.IsCallable() {
 		cx.ThrowTypeError("the comparison function must be either a function or undefined")
@@ -2005,7 +2005,7 @@ func typedArraySort(cx *engine.ExecutionContext, this storage.Value, args []stor
 	o, t, n := validateWritableTypedArray(cx, this, "%TypedArray%.prototype.sort")
 	if cmp.IsUndefined() {
 		sortFirst(cx, t, n)
-		return storage.ObjectValue(o)
+		return value.ObjectValue(o)
 	}
 	vals := cx.TakeValueScratch(n)[:n]
 	defer cx.PutValueScratch(vals)
@@ -2016,11 +2016,11 @@ func typedArraySort(cx *engine.ExecutionContext, this storage.Value, args []stor
 	for i, v := range vals {
 		storeAt(cx, o, t, i, v)
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := storage.TypedArrayData(this)
+func typedArraySubarray(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	t := value.TypedArrayData(this)
 	if t == nil {
 		cx.ThrowTypeError("%TypedArray%.prototype.subarray: this is not a typed array")
 	}
@@ -2043,7 +2043,7 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 	defaultCtor := cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(typ))
 	c := speciesConstructor(cx, this.Object(), defaultCtor)
 	if c == defaultCtor {
-		b := storage.ArrayBufferData(storage.ObjectValue(bufObj))
+		b := value.ArrayBufferData(value.ObjectValue(bufObj))
 		if b.IsDetached() {
 			cx.ThrowTypeError("cannot construct " + typedArrayNames[typ] + " on a detached ArrayBuffer")
 		}
@@ -2053,29 +2053,29 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 			if beginByteOffset > bl {
 				cx.ThrowRangeError("start offset " + itoa(int64(beginByteOffset)) + " is outside the bounds of the buffer")
 			}
-			return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, -1))
+			return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, -1))
 		}
 		if beginByteOffset+newLen*size > bl {
 			cx.ThrowRangeError("invalid typed array length: " + itoa(int64(newLen)))
 		}
-		return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, newLen))
+		return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, newLen))
 	}
-	buf := storage.ObjectValue(bufObj)
-	begin := storage.Number(float64(beginByteOffset))
-	var speciesArgs []storage.Value
+	buf := value.ObjectValue(bufObj)
+	begin := value.Number(float64(beginByteOffset))
+	var speciesArgs []value.Value
 	if tracking {
-		speciesArgs = []storage.Value{buf, begin}
+		speciesArgs = []value.Value{buf, begin}
 	} else {
-		speciesArgs = []storage.Value{buf, begin, storage.Number(float64(newLen))}
+		speciesArgs = []value.Value{buf, begin, value.Number(float64(newLen))}
 	}
 	a, r := createFromConstructor(cx, c, speciesArgs, false)
 	if r.ElementType().IsBigInt() != typ.IsBigInt() {
 		cx.ThrowTypeError("typed array species constructor returned a typed array of a different content type")
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toLocaleString")
 	if !cx.EnterLocaleJoin(o) {
 		return cx.NewString("")
@@ -2102,7 +2102,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 			}
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsNullish() {
-			s := cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e))
+			s := cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(value.KeyToLocaleString)), e))
 			if overflow {
 				if int64(len(s)) > int64(limits.MaxStringLength)-length {
 					cx.ThrowRangeError("invalid string length")
@@ -2119,15 +2119,15 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 	return cx.NewBuilderString(&b.Builder)
 }
 
-func typedArrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	_, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toReversed")
 	a, at := typedArrayCreateSameType(cx, t, n)
 	copyElements(cx, at, 0, t, n)
 	reverseFirst(cx, at, n)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func typedArrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cmp := arg(args, 0)
 	if !cmp.IsUndefined() && !cmp.IsCallable() {
 		cx.ThrowTypeError("the comparison function must be either a function or undefined")
@@ -2137,7 +2137,7 @@ func typedArrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []
 	if cmp.IsUndefined() {
 		copyElements(cx, at, 0, t, n)
 		sortFirst(cx, at, n)
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	vals := cx.TakeValueScratch(n)[:n]
 	defer cx.PutValueScratch(vals)
@@ -2148,10 +2148,10 @@ func typedArrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []
 	for i, v := range vals {
 		storeAt(cx, a, at, i, v)
 	}
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
-func typedArrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArrayWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.with")
 	rel := cx.ToIntegerOrInfinity(arg(args, 0))
 	idx := rel
@@ -2171,21 +2171,21 @@ func typedArrayWith(cx *engine.ExecutionContext, this storage.Value, args []stor
 		storeAt(cx, a, at, i, getAt(cx, o, int64(i)))
 	}
 	storeAt(cx, a, at, int(idx), v)
-	return storage.ObjectValue(a)
+	return value.ObjectValue(a)
 }
 
 var nativeTypedArraySubtypeConstructor = engine.RegisterNative(typedArraySubtypeConstructor)
 
 // typedArraySubtypeConstructor is the constructor of the concrete typed array types. Its state is
 // an element.Type.
-func typedArraySubtypeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func typedArraySubtypeConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return constructTypedArray(cx, cx.ActiveNativeState().(element.Type), args)
 }
 
 // setTypedArrayFrom implements the part of %TypedArray%.prototype.set after the offset is converted.
-func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *storage.TypedArray, offset float64, source storage.Value) {
+func setTypedArrayFrom(cx *engine.ExecutionContext, target *value.Object, t *value.TypedArray, offset float64, source value.Value) {
 	typ := t.ElementType()
-	if src := storage.TypedArrayData(source); src != nil {
+	if src := value.TypedArrayData(source); src != nil {
 		targetLen, ok := t.Length()
 		if !ok {
 			cx.ThrowTypeError("%TypedArray%.prototype.set: the typed array is detached or out of bounds")

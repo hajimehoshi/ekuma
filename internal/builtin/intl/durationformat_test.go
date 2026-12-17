@@ -6,9 +6,9 @@ package intl
 import (
 	"testing"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 func TestDurationDisplayKeys(t *testing.T) {
@@ -23,8 +23,8 @@ func BenchmarkDurationFormatCreate(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
 	locales := cx.NewString("en")
 	opts := cx.NewOrdinaryObject()
-	cx.CreateDataPropertyOrThrow(opts, storage.NamedKey(cx.Intern("style")), cx.NewString("long"))
-	optsVal := storage.ObjectValue(opts)
+	cx.CreateDataPropertyOrThrow(opts, value.NamedKey(cx.Intern("style")), cx.NewString("long"))
+	optsVal := value.ObjectValue(opts)
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = createDurationFormat(cx, locales, optsVal)
@@ -33,8 +33,8 @@ func BenchmarkDurationFormatCreate(b *testing.B) {
 
 func BenchmarkDurationFormatResolvedOptions(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
-	df := createDurationFormat(cx, cx.NewString("en"), storage.Undefined)
-	this := storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), df))
+	df := createDurationFormat(cx, cx.NewString("en"), value.Undefined)
+	this := value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicObjectPrototype), df))
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = durationFormatResolvedOptions(cx, this, nil)

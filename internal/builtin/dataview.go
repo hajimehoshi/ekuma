@@ -5,12 +5,12 @@ package builtin
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/element"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
-func thisDataView(cx *engine.ExecutionContext, this storage.Value, what string) *storage.DataView {
-	d := storage.DataViewData(this)
+func thisDataView(cx *engine.ExecutionContext, this value.Value, what string) *value.DataView {
+	d := value.DataViewData(this)
 	if d == nil {
 		cx.ThrowTypeError("DataView.prototype." + what + " called on incompatible receiver " + cx.DisplayString(this))
 	}
@@ -29,18 +29,18 @@ func viewElementBytes(cx *engine.ExecutionContext, b []byte, inBounds bool, typ 
 	return b[i:]
 }
 
-func loadViewElement(cx *engine.ExecutionContext, d *storage.DataView, typ element.Type, i int64, le bool, what string) storage.Value {
+func loadViewElement(cx *engine.ExecutionContext, d *value.DataView, typ element.Type, i int64, le bool, what string) value.Value {
 	// A throw releases the lock of the buffer.
 	b, inBounds := d.Lock()
 	defer d.Unlock()
 	return cx.ElementValue(typ, element.LoadEndian(viewElementBytes(cx, b, inBounds, typ, i, what), typ, le))
 }
 
-func storeViewElement(cx *engine.ExecutionContext, d *storage.DataView, typ element.Type, i int64, v storage.Value, le bool, what string) {
+func storeViewElement(cx *engine.ExecutionContext, d *value.DataView, typ element.Type, i int64, v value.Value, le bool, what string) {
 	// A throw releases the lock of the buffer.
 	b, inBounds := d.Lock()
 	defer d.Unlock()
-	storage.SetValueInBuffer(viewElementBytes(cx, b, inBounds, typ, i, what), typ, v, le)
+	value.SetValueInBuffer(viewElementBytes(cx, b, inBounds, typ, i, what), typ, v, le)
 }
 
 var (
@@ -52,14 +52,14 @@ var (
 
 func initDataView(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
-	cx.SetIntrinsic(storage.IntrinsicDataViewPrototype, proto)
-	ctor := newConstructor(cx, "DataView", 1, storage.IntrinsicDataViewPrototype, nativeDataViewConstructor)
+	cx.SetIntrinsic(value.IntrinsicDataViewPrototype, proto)
+	ctor := newConstructor(cx, "DataView", 1, value.IntrinsicDataViewPrototype, nativeDataViewConstructor)
 	cx.FillBinaryGlobal("DataView", ctor)
 
 	getter(cx, proto, cx.InternUnpolled("buffer"), "buffer", nativeDataViewBuffer)
 	getter(cx, proto, cx.InternUnpolled("byteLength"), "byteLength", nativeDataViewByteLength)
 	getter(cx, proto, cx.InternUnpolled("byteOffset"), "byteOffset", nativeDataViewByteOffset)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("DataView"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("DataView"), value.FlagConfigurable)
 
 	method(cx, proto, "getInt8", 1, nativeDataViewGetInt8)
 	method(cx, proto, "setInt8", 2, nativeDataViewSetInt8)
@@ -85,13 +85,13 @@ func initDataView(cx *engine.ExecutionContext) {
 	method(cx, proto, "setBigUint64", 2, nativeDataViewSetBigUint64)
 }
 
-func dataViewConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dataViewConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor DataView requires 'new'")
 	}
 	buf := arg(args, 0)
-	b := storage.ArrayBufferData(buf)
+	b := value.ArrayBufferData(buf)
 	if b == nil {
 		cx.ThrowTypeError("first argument to DataView constructor must be an ArrayBuffer")
 	}
@@ -117,7 +117,7 @@ func dataViewConstructor(cx *engine.ExecutionContext, this storage.Value, args [
 			cx.ThrowRangeError("invalid DataView length " + itoa(viewLength))
 		}
 	}
-	p := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicDataViewPrototype)
+	p := cx.GetPrototypeFromConstructor(nt, value.IntrinsicDataViewPrototype)
 	// Getting the prototype may have detached or shrunk the buffer.
 	if b.IsDetached() {
 		cx.ThrowTypeError("cannot construct a DataView on a detached ArrayBuffer")
@@ -128,24 +128,24 @@ func dataViewConstructor(cx *engine.ExecutionContext, this storage.Value, args [
 	if !length.IsUndefined() && offset+viewLength > int64(b.ByteLength()) {
 		cx.ThrowRangeError("invalid DataView length " + itoa(viewLength))
 	}
-	return storage.ObjectValue(cx.NewDataViewObject(p, buf.Object(), int(offset), int(viewLength)))
+	return value.ObjectValue(cx.NewDataViewObject(p, buf.Object(), int(offset), int(viewLength)))
 }
 
-func dataViewBuffer(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(thisDataView(cx, this, "buffer").Buffer())
+func dataViewBuffer(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(thisDataView(cx, this, "buffer").Buffer())
 }
 
-func dataViewByteLength(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dataViewByteLength(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n, _ := thisDataView(cx, this, "byteLength").ByteLength()
-	return storage.Number(float64(n))
+	return value.Number(float64(n))
 }
 
-func dataViewByteOffset(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dataViewByteOffset(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	d := thisDataView(cx, this, "byteOffset")
 	if _, ok := d.ByteLength(); !ok {
-		return storage.Number(0)
+		return value.Number(0)
 	}
-	return storage.Number(float64(d.ByteOffset()))
+	return value.Number(float64(d.ByteOffset()))
 }
 
 var (
@@ -166,10 +166,10 @@ var (
 //
 //go:noinline
 func dataViewGetNative(name string, typ element.Type) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		d := thisDataView(cx, this, name)
 		i := toIndex(cx, arg(args, 0))
-		le := storage.ToBoolean(arg(args, 1))
+		le := value.ToBoolean(arg(args, 1))
 		return loadViewElement(cx, d, typ, i, le, name)
 	}
 }
@@ -192,15 +192,15 @@ var (
 //
 //go:noinline
 func dataViewSetNative(name string, typ element.Type) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		d := thisDataView(cx, this, name)
-		if storage.ArrayBufferData(storage.ObjectValue(d.Buffer())).IsImmutable() {
+		if value.ArrayBufferData(value.ObjectValue(d.Buffer())).IsImmutable() {
 			cx.ThrowTypeError("DataView.prototype." + name + ": the DataView is backed by an immutable ArrayBuffer")
 		}
 		i := toIndex(cx, arg(args, 0))
 		v := cx.ToElementValue(typ, arg(args, 1))
-		le := storage.ToBoolean(arg(args, 2))
+		le := value.ToBoolean(arg(args, 2))
 		storeViewElement(cx, d, typ, i, v, le, name)
-		return storage.Undefined
+		return value.Undefined
 	}
 }

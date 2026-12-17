@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -202,7 +202,7 @@ func TestUint8ArrayBase64HexRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !v.IsBool() || !storage.ToBoolean(v) {
+	if !v.IsBool() || !value.ToBoolean(v) {
 		t.Fatalf("unexpected result: %v", v)
 	}
 }
@@ -210,17 +210,17 @@ func TestUint8ArrayBase64HexRoundTrip(t *testing.T) {
 func TestNewOwnedArrayBufferObject(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
+	proto := cx.Intrinsic(value.IntrinsicArrayBufferPrototype)
 
 	nilObj := cx.NewOwnedArrayBufferObject(proto, nil)
-	nilAB := storage.ArrayBufferData(storage.ObjectValue(nilObj))
+	nilAB := value.ArrayBufferData(value.ObjectValue(nilObj))
 	if nilAB == nil || nilAB.IsDetached() || nilAB.ByteLength() != 0 || nilAB.Bytes() == nil {
 		t.Fatalf("nil data: got detached=%v len=%d bytesNil=%v", nilAB.IsDetached(), nilAB.ByteLength(), nilAB.Bytes() == nil)
 	}
 
 	raw := []byte{1, 2, 3, 4}
 	ownedObj := cx.NewOwnedArrayBufferObject(proto, raw)
-	ownedAB := storage.ArrayBufferData(storage.ObjectValue(ownedObj))
+	ownedAB := value.ArrayBufferData(value.ObjectValue(ownedObj))
 	if ownedAB == nil || ownedAB.IsDetached() || ownedAB.ByteLength() != len(raw) {
 		t.Fatalf("owned data: got detached=%v len=%d", ownedAB.IsDetached(), ownedAB.ByteLength())
 	}
@@ -285,7 +285,7 @@ func BenchmarkUint8ArrayBase64(b *testing.B) {
 			fnObj := fnVal.Object()
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = cx.Call(fnObj, storage.Undefined)
+				_ = cx.Call(fnObj, value.Undefined)
 			}
 		})
 	}
@@ -329,7 +329,7 @@ func BenchmarkUint8ArrayHex(b *testing.B) {
 			fnObj := fnVal.Object()
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = cx.Call(fnObj, storage.Undefined)
+				_ = cx.Call(fnObj, value.Undefined)
 			}
 		})
 	}
@@ -371,7 +371,7 @@ func TestBase64HexInterrupt(t *testing.T) {
 			}
 			arg := cx.NewString(tc.in)
 			cx.Interrupt(cause)
-			_, err = cx.HostCall(fn, storage.Undefined, []storage.Value{arg})
+			_, err = cx.HostCall(fn, value.Undefined, []value.Value{arg})
 			if !errors.Is(err, cause) {
 				t.Errorf("%s: err = %v, want %v", tc.name, err, cause)
 			}

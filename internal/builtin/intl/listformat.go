@@ -4,11 +4,11 @@
 package intl
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -21,7 +21,7 @@ type listFormatData struct {
 }
 
 // getOptionsObject implements GetOptionsObject, returning nil when v is undefined.
-func getOptionsObject(cx *engine.ExecutionContext, v storage.Value, name string) *storage.Object {
+func getOptionsObject(cx *engine.ExecutionContext, v value.Value, name string) *value.Object {
 	switch {
 	case v.IsUndefined():
 		return nil
@@ -33,12 +33,12 @@ func getOptionsObject(cx *engine.ExecutionContext, v storage.Value, name string)
 }
 
 // newListFormat implements the Intl.ListFormat constructor.
-func newListFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newListFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
 		cx.ThrowTypeError("constructor Intl.ListFormat requires 'new'")
 	}
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlListFormatPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlListFormatPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := getOptionsObject(cx, arg(args, 1), "Intl.ListFormat")
 	bestFit := localeMatcher(cx, options)
@@ -49,12 +49,12 @@ func newListFormat(cx *engine.ExecutionContext, this storage.Value, args []stora
 		style:  getStringOption(cx, options, "style", "long", "long", "short", "narrow"),
 	}
 	lf.f = list.NewFormatter(res.DataLocale, lf.typ, lf.style)
-	return storage.ObjectValue(cx.NewIntlObject(proto, lf))
+	return value.ObjectValue(cx.NewIntlObject(proto, lf))
 }
 
 // thisListFormat implements RequireInternalSlot for an Intl.ListFormat.
-func thisListFormat(cx *engine.ExecutionContext, this storage.Value, name string) *listFormatData {
-	lf, ok := storage.IntlData(this).(*listFormatData)
+func thisListFormat(cx *engine.ExecutionContext, this value.Value, name string) *listFormatData {
+	lf, ok := value.IntlData(this).(*listFormatData)
 	if !ok {
 		cx.ThrowTypeError("Intl.ListFormat.prototype." + name + " called on an object that is not an Intl.ListFormat")
 	}
@@ -70,12 +70,12 @@ const (
 
 // stringListValuesFromIterable implements StringListFromIterable. When keepValues is true, it
 // also returns the original string values alongside their WTF-8 contents.
-func stringListValuesFromIterable(cx *engine.ExecutionContext, v storage.Value, keepValues bool) ([]storage.Value, []wtf8.String) {
+func stringListValuesFromIterable(cx *engine.ExecutionContext, v value.Value, keepValues bool) ([]value.Value, []wtf8.String) {
 	if v.IsUndefined() {
 		return nil, nil
 	}
 	it, next := cx.GetIterator(v)
-	var vals []storage.Value
+	var vals []value.Value
 	var out []wtf8.String
 	for {
 		cx.PollAt(int64(len(out)))
@@ -111,17 +111,17 @@ var (
 )
 
 // initListFormat defines Intl.ListFormat.
-func initListFormat(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "ListFormat", 0, storage.IntrinsicIntlListFormatPrototype, nativeNewListFormat)
+func initListFormat(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "ListFormat", 0, value.IntrinsicIntlListFormatPrototype, nativeNewListFormat)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "format", 1, nativeListFormatFormat)
 	method(cx, proto, "formatToParts", 1, nativeListFormatFormatToParts)
 	method(cx, proto, "resolvedOptions", 0, nativeListFormatResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.ListFormat"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.ListFormat"), value.FlagConfigurable)
 }
 
-func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "format")
 	_, items := stringListValuesFromIterable(cx, arg(args, 0), false)
 	parts, ok := lf.f.FormatLimited(cx, items, maxListFormatParts)
@@ -172,16 +172,16 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 	return cx.NewBuilderString(&b.Builder)
 }
 
-func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func listFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
 	elemVals, elemStrs := stringListValuesFromIterable(cx, arg(args, 0), true)
 	parts, ok := lf.f.FormatLimited(cx, elemStrs, maxListFormatParts)
 	if !ok {
 		cx.ThrowRangeError("too many list elements")
 	}
-	keys := [...]storage.PropKey{
-		storage.NamedKey(cx.Intern("type")),
-		storage.NamedKey(cx.Intern("value")),
+	keys := [...]value.PropKey{
+		value.NamedKey(cx.Intern("type")),
+		value.NamedKey(cx.Intern("value")),
 	}
 	elemType := cx.SharedString("element")
 	litType := cx.SharedString("literal")
@@ -190,7 +190,7 @@ func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, ar
 	for i, part := range parts {
 		pacer.Step(cx)
 		typ := litType
-		var val storage.Value
+		var val value.Value
 		if part.Type == "element" {
 			typ = elemType
 			val = cx.CopyString(elemVals[part.Index])
@@ -198,29 +198,29 @@ func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, ar
 			checkStringLength(cx, len(part.Value))
 			val = cx.NewString(part.Value)
 		}
-		props := [2]storage.Value{typ, val}
-		vals[i] = storage.ObjectValue(cx.NewObjectFromProperties(keys[:], props[:]))
+		props := [2]value.Value{typ, val}
+		vals[i] = value.ObjectValue(cx.NewObjectFromProperties(keys[:], props[:]))
 	}
 	return cx.NewArrayOf(vals)
 }
 
-func listFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func listFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "resolvedOptions")
 	return resolvedOptions(cx, "locale", lf.locale, "type", lf.typ, "style", lf.style)
 }
 
 // resolvedOptions returns a new object with the string properties of the pairs of names and
 // values kv, in order, leaving out the empty values.
-func resolvedOptions(cx *engine.ExecutionContext, kv ...string) storage.Value {
-	var keyStorage [32]storage.PropKey
-	var valueStorage [32]storage.Value
+func resolvedOptions(cx *engine.ExecutionContext, kv ...string) value.Value {
+	var keyStorage [32]value.PropKey
+	var valueStorage [32]value.Value
 	keys := keyStorage[:0]
 	vals := valueStorage[:0]
 	for i := 0; i < len(kv); i += 2 {
 		if kv[i+1] != "" {
-			keys = append(keys, storage.NamedKey(cx.Intern(wtf8.String(kv[i]))))
+			keys = append(keys, value.NamedKey(cx.Intern(wtf8.String(kv[i]))))
 			vals = append(vals, cx.NewString(wtf8.String(kv[i+1])))
 		}
 	}
-	return storage.ObjectValue(cx.NewObjectFromProperties(keys, vals))
+	return value.ObjectValue(cx.NewObjectFromProperties(keys, vals))
 }

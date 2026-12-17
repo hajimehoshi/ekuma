@@ -7,24 +7,24 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 var nativeQueueMicrotask = engine.RegisterNative(queueMicrotask)
 
 func installV8QueueMicrotask(cx *engine.ExecutionContext) {
 	f := cx.NewNative("queueMicrotask", 1, nativeQueueMicrotask)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("queueMicrotask"), storage.ObjectValue(f), storage.FlagsHidden)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("queueMicrotask"), value.ObjectValue(f), value.FlagsHidden)
 }
 
-func queueMicrotask(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
-	var callback storage.Value
+func queueMicrotask(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
+	var callback value.Value
 	if len(args) != 0 {
 		callback = args[0]
 	}
 	cx.QueueMicrotask(callback)
-	return storage.Undefined
+	return value.Undefined
 }
 
 // CheckQueueMicrotask checks the d8 binding and its microtask checkpoint.

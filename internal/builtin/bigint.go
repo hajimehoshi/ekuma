@@ -8,11 +8,11 @@ import (
 	"math/big"
 	"math/bits"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // low64 returns i modulo 2^64.
@@ -31,7 +31,7 @@ func low64(i *big.Int) uint64 {
 	return u
 }
 
-func thisBigInt(cx *engine.ExecutionContext, this storage.Value, what string) storage.Value {
+func thisBigInt(cx *engine.ExecutionContext, this value.Value, what string) value.Value {
 	if this.IsBigInt() {
 		return this
 	}
@@ -39,8 +39,8 @@ func thisBigInt(cx *engine.ExecutionContext, this storage.Value, what string) st
 }
 
 // thisBigIntObject is thisBigInt for a receiver that is not a BigInt.
-func thisBigIntObject(cx *engine.ExecutionContext, this storage.Value, what string) storage.Value {
-	v, ok := storage.ThisBigIntValue(this)
+func thisBigIntObject(cx *engine.ExecutionContext, this value.Value, what string) value.Value {
+	v, ok := value.ThisBigIntValue(this)
 	if !ok {
 		cx.ThrowTypeError("BigInt.prototype." + what + " requires that 'this' be a BigInt")
 	}
@@ -62,23 +62,23 @@ var (
 
 // initBigInt defines BigInt.
 func initBigInt(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicBigIntPrototype, proto)
-	ctor := lazyConstructor(cx, "BigInt", 1, storage.IntrinsicBigIntPrototype, nativeBigIntConstructor)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicBigIntPrototype, proto)
+	ctor := lazyConstructor(cx, "BigInt", 1, value.IntrinsicBigIntPrototype, nativeBigIntConstructor)
 	method(cx, ctor, "asIntN", 2, nativeBigIntAsIntN)
 	method(cx, ctor, "asUintN", 2, nativeBigIntAsUintN)
 
 	method(cx, proto, "toString", 0, nativeBigIntToString)
 	toLocaleString := nativeBigIntToLocaleString
-	if h := intlHooksOf(cx); h.BigIntToLocaleString != (storage.Native{}) {
+	if h := intlHooksOf(cx); h.BigIntToLocaleString != (value.Native{}) {
 		toLocaleString = h.BigIntToLocaleString
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "valueOf", 0, nativeBigIntValueOf)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("BigInt"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("BigInt"), value.FlagConfigurable)
 }
 
-func bigIntConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if cx.GetNewTarget() != nil {
 		cx.ThrowTypeError("BigInt is not a constructor")
 	}
@@ -89,7 +89,7 @@ func bigIntConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 	return cx.ToBigInt(p)
 }
 
-func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntAsIntN(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	width := toIndex(cx, arg(args, 0))
 	x := cx.ToBigInt(arg(args, 1))
 	if width == 0 {
@@ -119,7 +119,7 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return cx.NewBigInt(truncateBigIntBits(cx, i, width, true))
 }
 
-func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntAsUintN(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	width := toIndex(cx, arg(args, 0))
 	x := cx.ToBigInt(arg(args, 1))
 	if n, ok := x.BigInt64(); ok && width <= 64 {
@@ -209,7 +209,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	return r.Neg(r)
 }
 
-func bigIntToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	x := thisBigInt(cx, this, "toString")
 	radix := 10.0
 	if r := arg(args, 0); !r.IsUndefined() {
@@ -221,17 +221,17 @@ func bigIntToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return cx.NewString(cx.BigIntToString(x, int(radix)))
 }
 
-func bigIntToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	x := thisBigInt(cx, this, "toLocaleString")
 	return cx.NewString(cx.ToString(x))
 }
 
-func bigIntValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func bigIntValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return thisBigInt(cx, this, "valueOf")
 }
 
 // numberToBigInt implements NumberToBigInt.
-func numberToBigInt(cx *engine.ExecutionContext, n float64) storage.Value {
+func numberToBigInt(cx *engine.ExecutionContext, n float64) value.Value {
 	if n != math.Trunc(n) || math.IsInf(n, 0) {
 		cx.ThrowRangeError("the number " + string(numconv.NumberToString(n)) + " cannot be converted to a BigInt because it is not an integer")
 	}
@@ -243,7 +243,7 @@ func numberToBigInt(cx *engine.ExecutionContext, n float64) storage.Value {
 }
 
 // toIndex implements ToIndex.
-func toIndex(cx *engine.ExecutionContext, v storage.Value) int64 {
+func toIndex(cx *engine.ExecutionContext, v value.Value) int64 {
 	i := cx.ToIntegerOrInfinity(v)
 	if i < 0 || i > numconv.MaxSafeInteger {
 		cx.ThrowRangeError("invalid index " + cx.DisplayString(v))

@@ -22,8 +22,8 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -726,8 +726,8 @@ func TestValueSize(t *testing.T) {
 		n float64
 		o *byte
 	}
-	if got, want := reflect.TypeFor[storage.Value]().Size(), reflect.TypeFor[storageLayout]().Size(); got != want {
-		t.Errorf("storage.Value size = %d, want %d", got, want)
+	if got, want := reflect.TypeFor[value.Value]().Size(), reflect.TypeFor[storageLayout]().Size(); got != want {
+		t.Errorf("value.Value size = %d, want %d", got, want)
 	}
 	type valueLayout struct {
 		n float64
@@ -740,7 +740,7 @@ func TestValueSize(t *testing.T) {
 }
 
 func TestValueNotComparable(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeFor[ekuma.Value](), reflect.TypeFor[storage.Value]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[ekuma.Value](), reflect.TypeFor[value.Value]()} {
 		if typ.Comparable() {
 			t.Errorf("%v must not be comparable", typ)
 		}
@@ -1298,7 +1298,7 @@ func TestRealmNewArrayBuffer(t *testing.T) {
 
 // TestDetachArrayBuffer tests that detaching an ArrayBuffer over a Go slice from a Go function,
 // as WebAssembly memory grows, leaves every view without bytes, and that the replacement buffer
-// has the new storage.
+// has the new value.
 func TestDetachArrayBuffer(t *testing.T) {
 	var vm ekuma.VM
 	mem := []byte{1, 2, 3, 4}
@@ -1438,7 +1438,7 @@ func TestNewArrayBufferAliasedSet(t *testing.T) {
 
 	t.Run("same-type", func(t *testing.T) {
 		var vm ekuma.VM
-		n := storage.PollChunk + 16
+		n := value.PollChunk + 16
 		b := make([]byte, n+1)
 		for i := range b {
 			b[i] = byte(i%251 + 1)
@@ -1453,8 +1453,8 @@ func TestNewArrayBufferAliasedSet(t *testing.T) {
 		run(t, &vm, fmt.Sprintf(`new Uint8Array(y, 1, %d).set(new Uint8Array(x, 0, %d))`, n, n))
 		if !slices.Equal(b[1:], want) {
 			t.Errorf("same-type aliased set corrupted data at poll boundary: got %v, want %v",
-				b[storage.PollChunk:storage.PollChunk+8],
-				want[storage.PollChunk-1:storage.PollChunk+7])
+				b[value.PollChunk:value.PollChunk+8],
+				want[value.PollChunk-1:value.PollChunk+7])
 		}
 	})
 }
@@ -3040,7 +3040,7 @@ func TestCancelArrayIteration(t *testing.T) {
 		`new Set(new Array(2 ** 32 - 1)).size`,
 		`new Uint8Array(new Array(2 ** 32 - 1)).length`,
 		// Keep the fill within the dense array limit on 32-bit platforms and Wasm.
-		fmt.Sprintf(`new Array(%d).fill(0).length`, storage.MaxValueSliceLen()),
+		fmt.Sprintf(`new Array(%d).fill(0).length`, value.MaxValueSliceLen()),
 	} {
 		var vm ekuma.VM
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
@@ -3146,7 +3146,7 @@ func testCancelBulkCopy(t *testing.T) {
 			var a = new Array(%d).fill(0), b = new Array(a.length + 1).fill(0);
 			Object.defineProperty(b, Symbol.isConcatSpreadable, { get: spreadable });
 			var result = a.concat(b);
-		`, storage.PollChunk/2)
+		`, value.PollChunk/2)
 		if _, err := runScript(ctx, &vm, "concat", src); !errors.Is(err, context.Canceled) {
 			t.Errorf("got %v, want context.Canceled", err)
 		}
@@ -4130,7 +4130,7 @@ func TestRealmRestored(t *testing.T) {
 	checkUnusable(t, func() { vm.Global() })
 }
 
-var inlineStringSink storage.Value
+var inlineStringSink value.Value
 var inlineTextSink wtf8.String
 
 func BenchmarkInlineString(b *testing.B) {
@@ -4200,24 +4200,24 @@ func TestInlineStringBoundaries(t *testing.T) {
 			if got := cx.ToString(v); got != s {
 				t.Errorf("ToString = %q, want %q", got, s)
 			}
-			if !storage.IsStrictlyEqual(v, otherContext.NewString(s)) {
+			if !value.IsStrictlyEqual(v, otherContext.NewString(s)) {
 				t.Error("equal strings from different VMs differ")
 			}
 			if len(s) > 0 {
 				different := []byte(s)
 				different[0] ^= 1
-				if storage.IsStrictlyEqual(v, cx.NewString(wtf8.String(different))) {
+				if value.IsStrictlyEqual(v, cx.NewString(wtf8.String(different))) {
 					t.Error("different payloads compare equal")
 				}
 			}
-			boxed := storage.ObjectValue(v.MaterializeString())
-			if !storage.IsStrictlyEqual(v, boxed) {
+			boxed := value.ObjectValue(engine.MaterializeString(v))
+			if !value.IsStrictlyEqual(v, boxed) {
 				t.Error("materialized value differs")
 			}
-			if storage.IsStrictlyEqual(v, cx.NewString(s+"\x00")) {
+			if value.IsStrictlyEqual(v, cx.NewString(s+"\x00")) {
 				t.Error("different lengths compare equal")
 			}
-			if got := storage.ToBoolean(v); got != (s != "") {
+			if got := value.ToBoolean(v); got != (s != "") {
 				t.Errorf("ToBoolean = %v", got)
 			}
 		})
@@ -4990,7 +4990,7 @@ func TestDensifyInterrupt(t *testing.T) {
 }
 
 func TestPackedArrayLimits(t *testing.T) {
-	if !storage.SmallAddressSpace {
+	if !value.SmallAddressSpace {
 		t.Skip("requires a 32-bit address space")
 	}
 	var vm ekuma.VM

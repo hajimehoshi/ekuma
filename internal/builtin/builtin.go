@@ -9,21 +9,21 @@ import (
 	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // arg returns the argument i, or undefined when it was not passed.
-func arg(args []storage.Value, i int) storage.Value {
+func arg(args []value.Value, i int) value.Value {
 	if i < len(args) {
 		return args[i]
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
 // shortContract is the contract of the kernels that run in a short time.
@@ -39,96 +39,96 @@ var polledContract = engine.ShortcutContract{
 }
 
 // method defines the non-enumerable function name on o.
-func method(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, length int, f storage.Native) *storage.Object {
+func method(cx *engine.ExecutionContext, o *value.Object, name wtf8.String, length int, f value.Native) *value.Object {
 	fn := cx.NewNative(name, length, f)
-	cx.Define(o, cx.InternUnpolled(name), storage.ObjectValue(fn), storage.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(name), value.ObjectValue(fn), value.FlagsHidden)
 	return fn
 }
 
 // methodWithState is [method] for a function whose internal slots are state.
-func methodWithState(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, length int, f storage.Native, state any) *storage.Object {
+func methodWithState(cx *engine.ExecutionContext, o *value.Object, name wtf8.String, length int, f value.Native, state any) *value.Object {
 	fn := cx.NewNativeWithState(name, length, f, state)
-	cx.Define(o, cx.InternUnpolled(name), storage.ObjectValue(fn), storage.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(name), value.ObjectValue(fn), value.FlagsHidden)
 	return fn
 }
 
 // symMethod defines the non-enumerable function under the symbol key on o.
-func symMethod(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object, name wtf8.String, length int, f storage.Native) *storage.Object {
+func symMethod(cx *engine.ExecutionContext, o *value.Object, key *value.Object, name wtf8.String, length int, f value.Native) *value.Object {
 	fn := cx.NewNative(name, length, f)
-	cx.Define(o, key, storage.ObjectValue(fn), storage.FlagsHidden)
+	cx.Define(o, key, value.ObjectValue(fn), value.FlagsHidden)
 	return fn
 }
 
 // getter defines the accessor property key on o with the getter f, named "get " + name, and
 // returns the getter.
-func getter(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object, name wtf8.String, f storage.Native) *storage.Object {
+func getter(cx *engine.ExecutionContext, o *value.Object, key *value.Object, name wtf8.String, f value.Native) *value.Object {
 	return getterWithState(cx, o, key, name, f, nil)
 }
 
 // getterWithState is [getter] for a getter whose internal slots are state.
-func getterWithState(cx *engine.ExecutionContext, o *storage.Object, key *storage.Object, name wtf8.String, f storage.Native, state any) *storage.Object {
+func getterWithState(cx *engine.ExecutionContext, o *value.Object, key *value.Object, name wtf8.String, f value.Native, state any) *value.Object {
 	g := cx.NewNativeWithState("get "+name, 0, f, state)
-	cx.DefineAccessor(o, key, g, nil, storage.FlagConfigurable)
+	cx.DefineAccessor(o, key, g, nil, value.FlagConfigurable)
 	return g
 }
 
 // constant defines the property name of o that cannot be changed.
-func constant(cx *engine.ExecutionContext, o *storage.Object, name wtf8.String, v storage.Value) {
+func constant(cx *engine.ExecutionContext, o *value.Object, name wtf8.String, v value.Value) {
 	cx.Define(o, cx.InternUnpolled(name), v, 0)
 }
 
 // constructor creates the constructor function name with the intrinsic prototype protoID,
 // and defines it as a global.
-func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
+func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) *value.Object {
 	c := newConstructor(cx, name, length, protoID, f)
-	cx.Define(cx.GlobalObject().Object(), cx.InternUnpolled(name), storage.ObjectValue(c), storage.FlagsHidden)
+	cx.Define(cx.GlobalObject().Object(), cx.InternUnpolled(name), value.ObjectValue(c), value.FlagsHidden)
 	return c
 }
 
 // lazyConstructor creates the constructor function name with the intrinsic prototype protoID,
 // and installs it in the reserved global property if still pending.
-func lazyConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
+func lazyConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) *value.Object {
 	c := newConstructor(cx, name, length, protoID, f)
-	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	cx.FillBuiltinGlobal(name, value.ObjectValue(c))
 	return c
 }
 
 // lazyConstructorWithState is [lazyConstructor] for a constructor whose internal slots are state.
-func lazyConstructorWithState(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native, state any) *storage.Object {
+func lazyConstructorWithState(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native, state any) *value.Object {
 	c := cx.NewNativeConstructorWithState(name, length, f, state)
 	cx.DefineConstructorPrototype(c, protoID)
-	cx.Define(cx.Intrinsic(protoID), cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
-	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	cx.Define(cx.Intrinsic(protoID), cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
+	cx.FillBuiltinGlobal(name, value.ObjectValue(c))
 	return c
 }
 
 // lazyConstructorWithProtoAndState is [lazyConstructorWithState] for a constructor whose prototype
 // is proto.
-func lazyConstructorWithProtoAndState(cx *engine.ExecutionContext, proto *storage.Object, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native, state any) *storage.Object {
+func lazyConstructorWithProtoAndState(cx *engine.ExecutionContext, proto *value.Object, name wtf8.String, length int, protoID value.Intrinsic, f value.Native, state any) *value.Object {
 	c := cx.NewNativeConstructorWithProtoAndState(proto, name, length, f, state)
 	cx.DefineConstructorPrototype(c, protoID)
-	cx.Define(cx.Intrinsic(protoID), cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
-	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	cx.Define(cx.Intrinsic(protoID), cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
+	cx.FillBuiltinGlobal(name, value.ObjectValue(c))
 	return c
 }
 
 // lazyGlobalMethod creates the native function name and installs it in the reserved global
 // property if still pending.
-func lazyGlobalMethod(cx *engine.ExecutionContext, name wtf8.String, length int, f storage.Native) *storage.Object {
+func lazyGlobalMethod(cx *engine.ExecutionContext, name wtf8.String, length int, f value.Native) *value.Object {
 	fn := cx.NewNative(name, length, f)
-	cx.FillBuiltinGlobal(name, storage.ObjectValue(fn))
+	cx.FillBuiltinGlobal(name, value.ObjectValue(fn))
 	return fn
 }
 
-func newConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
+func newConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) *value.Object {
 	c := cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(c, protoID)
-	cx.Define(cx.Intrinsic(protoID), cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
+	cx.Define(cx.Intrinsic(protoID), cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
 	return c
 }
 
 // thisObject returns this as an object, or throws a TypeError naming the method.
-func thisObject(cx *engine.ExecutionContext, this storage.Value, what string) *storage.Object {
+func thisObject(cx *engine.ExecutionContext, this value.Value, what string) *value.Object {
 	if !this.IsObject() {
 		cx.ThrowTypeError(what + " called on non-object")
 	}
@@ -137,7 +137,7 @@ func thisObject(cx *engine.ExecutionContext, this storage.Value, what string) *s
 
 // setterThatIgnoresPrototypeProperties implements SetterThatIgnoresPrototypeProperties:
 // it sets the property key of this to v unless this is home. what names the setter in errors.
-func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this storage.Value, home *storage.Object, key storage.PropKey, v storage.Value, what string) {
+func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this value.Value, home *value.Object, key value.PropKey, v value.Value, what string) {
 	if !this.IsObject() {
 		cx.ThrowTypeError(what + " called on non-object")
 	}
@@ -155,16 +155,16 @@ func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this stor
 // IntlHooks provides the ECMA-402 built-in methods and namespace initializer.
 type IntlHooks struct {
 	InitNamespace            func(*engine.ExecutionContext)
-	NumberToLocaleString     storage.Native
-	BigIntToLocaleString     storage.Native
-	ArrayToLocaleString      storage.Native
-	TypedArrayToLocaleString storage.Native
-	DateToLocaleString       storage.Native
-	DateToLocaleDateString   storage.Native
-	DateToLocaleTimeString   storage.Native
+	NumberToLocaleString     value.Native
+	BigIntToLocaleString     value.Native
+	ArrayToLocaleString      value.Native
+	TypedArrayToLocaleString value.Native
+	DateToLocaleString       value.Native
+	DateToLocaleDateString   value.Native
+	DateToLocaleTimeString   value.Native
 	DateTimeZoneName         func(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string
-	InitStringLocale         func(*engine.ExecutionContext, *storage.Object, *storage.Object, *storage.Object)
-	InitTemporalLocale       func(*engine.ExecutionContext, *storage.Object)
+	InitStringLocale         func(*engine.ExecutionContext, *value.Object, *value.Object, *value.Object)
+	InitTemporalLocale       func(*engine.ExecutionContext, *value.Object)
 }
 
 var intlHooks atomic.Pointer[IntlHooks]
@@ -197,79 +197,79 @@ func initThrowTypeError(cx *engine.ExecutionContext) {
 	if !cx.Quiet().SealOrFreezePlain(throwTypeError, true) {
 		panic("builtin: cannot freeze %ThrowTypeError%")
 	}
-	cx.SetIntrinsic(storage.IntrinsicThrowTypeError, throwTypeError)
+	cx.SetIntrinsic(value.IntrinsicThrowTypeError, throwTypeError)
 }
 
-func initFamily(cx *engine.ExecutionContext, f storage.BuiltinFamily) {
+func initFamily(cx *engine.ExecutionContext, f value.BuiltinFamily) {
 	switch f {
-	case storage.FamilyObject:
+	case value.FamilyObject:
 		initObject(cx)
-	case storage.FamilyFunction:
+	case value.FamilyFunction:
 		initFunction(cx)
-	case storage.FamilyThrowTypeError:
+	case value.FamilyThrowTypeError:
 		initThrowTypeError(cx)
-	case storage.FamilyError:
+	case value.FamilyError:
 		initError(cx)
-	case storage.FamilyArray:
+	case value.FamilyArray:
 		initArray(cx)
-	case storage.FamilyString:
+	case value.FamilyString:
 		initString(cx)
-	case storage.FamilyRegExp:
+	case value.FamilyRegExp:
 		initRegExp(cx)
-	case storage.FamilyNumber:
+	case value.FamilyNumber:
 		initNumber(cx)
-	case storage.FamilyBoolean:
+	case value.FamilyBoolean:
 		initBoolean(cx)
-	case storage.FamilySymbol:
+	case value.FamilySymbol:
 		initSymbol(cx)
-	case storage.FamilyBigInt:
+	case value.FamilyBigInt:
 		initBigInt(cx)
-	case storage.FamilyMath:
+	case value.FamilyMath:
 		initMath(cx)
-	case storage.FamilyIterators:
+	case value.FamilyIterators:
 		initIterators(cx)
 		initIteratorHelpers(cx)
-	case storage.FamilyJSON:
+	case value.FamilyJSON:
 		initJSON(cx)
-	case storage.FamilyReflect:
+	case value.FamilyReflect:
 		initReflect(cx)
-	case storage.FamilyProxy:
+	case value.FamilyProxy:
 		initProxy(cx)
-	case storage.FamilyMap:
+	case value.FamilyMap:
 		initMap(cx)
-	case storage.FamilySet:
+	case value.FamilySet:
 		initSet(cx)
-	case storage.FamilyWeakMap:
+	case value.FamilyWeakMap:
 		initWeakMap(cx)
-	case storage.FamilyWeakSet:
+	case value.FamilyWeakSet:
 		initWeakSet(cx)
-	case storage.FamilyWeakRef:
+	case value.FamilyWeakRef:
 		initWeakRef(cx)
-	case storage.FamilyFinalizationRegistry:
+	case value.FamilyFinalizationRegistry:
 		initFinalizationRegistry(cx)
-	case storage.FamilyDate:
+	case value.FamilyDate:
 		initDate(cx)
-	case storage.FamilyTemporal:
+	case value.FamilyTemporal:
 		initTemporal(cx)
-	case storage.FamilyShadowRealm:
+	case value.FamilyShadowRealm:
 		initShadowRealm(cx)
-	case storage.FamilyAbstractModuleSource:
+	case value.FamilyAbstractModuleSource:
 		initAbstractModuleSource(cx)
-	case storage.FamilyPromise:
+	case value.FamilyPromise:
 		initPromise(cx)
-	case storage.FamilyAsync:
+	case value.FamilyAsync:
 		initAsync(cx)
-	case storage.FamilyDisposableStacks:
+	case value.FamilyDisposableStacks:
 		initDisposableStacks(cx)
-	case storage.FamilyBinary:
+	case value.FamilyBinary:
 		initBinary(cx)
-	case storage.FamilyAtomics:
+	case value.FamilyAtomics:
 		initAtomics(cx)
-	case storage.FamilyParseFunctions:
+	case value.FamilyParseFunctions:
 		initParseFunctions(cx)
-	case storage.FamilyGlobalFunctions:
+	case value.FamilyGlobalFunctions:
 		initGlobalFunctions(cx)
-	case storage.FamilyIntl:
+	case value.FamilyIntl:
 		if h := intlHooksOf(cx); h.InitNamespace != nil {
 			h.InitNamespace(cx)
 		}
@@ -284,23 +284,23 @@ func Install(cx *engine.ExecutionContext) {
 	cx.SetBuiltinInitializer(initFamily)
 	cx.SetJSONParser(parseJSONText)
 
-	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
-	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
+	objectProto := cx.Intrinsic(value.IntrinsicObjectPrototype)
+	cx.SetIntrinsic(value.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
 	cx.MarkCorePrototypesLazy()
 	cx.EnableLazyGlobals(intlHooksOf(cx).InitNamespace != nil)
 }
 
-func throwRestrictedProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func throwRestrictedProperty(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.ThrowTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")
-	return storage.Undefined
+	return value.Undefined
 }
 
 // objectPrototypeToString implements Object.prototype.toString for the value v, which is neither undefined nor null.
-func objectPrototypeToString(cx *engine.ExecutionContext, v storage.Value) storage.Value {
+func objectPrototypeToString(cx *engine.ExecutionContext, v value.Value) value.Value {
 	if !v.IsObject() {
 		// A wrapper object from ToObject is observable only by code that the lookup of
 		// @@toStringTag runs.
-		if t, ok := cx.Quiet().GetVWithoutCall(v, cx.WellKnownSymbol(storage.SymbolToStringTag)); ok {
+		if t, ok := cx.Quiet().GetVWithoutCall(v, cx.WellKnownSymbol(value.SymbolToStringTag)); ok {
 			if t.IsString() {
 				return cx.ObjectTagString(t.String())
 			}
@@ -312,7 +312,7 @@ func objectPrototypeToString(cx *engine.ExecutionContext, v storage.Value) stora
 
 // primitiveTag returns the builtinTag of Object.prototype.toString for the object that
 // ToObject makes of the primitive v.
-func primitiveTag(v storage.Value) wtf8.String {
+func primitiveTag(v value.Value) wtf8.String {
 	switch {
 	case v.IsString():
 		return "String"
@@ -325,16 +325,16 @@ func primitiveTag(v storage.Value) wtf8.String {
 }
 
 // objectToString implements Object.prototype.toString for the object o.
-func objectToString(cx *engine.ExecutionContext, o *storage.Object) storage.Value {
+func objectToString(cx *engine.ExecutionContext, o *value.Object) value.Value {
 	tag := cx.BuiltinTag(o)
-	if t := cx.GetV(storage.ObjectValue(o), cx.WellKnownSymbol(storage.SymbolToStringTag)); t.IsString() {
+	if t := cx.GetV(value.ObjectValue(o), cx.WellKnownSymbol(value.SymbolToStringTag)); t.IsString() {
 		tag = t.String()
 	}
 	return cx.ObjectTagString(tag)
 }
 
 // setIntegrity implements SetIntegrityLevel. frozen selects frozen over sealed.
-func setIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) {
+func setIntegrity(cx *engine.ExecutionContext, o *value.Object, frozen bool) {
 	if cx.Quiet().SealOrFreezePlain(o, frozen) {
 		return
 	}
@@ -344,7 +344,7 @@ func setIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) {
 	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(o) {
 		pacer.Step(cx)
-		var d storage.PropDesc
+		var d value.PropDesc
 		d.SetConfigurable(false)
 		if frozen {
 			cur, ok := cx.GetOwnProperty(o, k)
@@ -360,7 +360,7 @@ func setIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) {
 }
 
 // testIntegrity implements TestIntegrityLevel.
-func testIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) bool {
+func testIntegrity(cx *engine.ExecutionContext, o *value.Object, frozen bool) bool {
 	if cx.IsExtensible(o) {
 		return false
 	}
@@ -383,7 +383,7 @@ func testIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) 
 
 // enumerableOwn returns the values of the enumerable own string-keyed properties of o, or their
 // key-value pairs when entries is set.
-func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool) []storage.Value {
+func enumerableOwn(cx *engine.ExecutionContext, o *value.Object, entries bool) []value.Value {
 	if out, ok := cx.Quiet().PlainEnumerableOwn(o, entries); ok {
 		return out
 	}
@@ -401,21 +401,21 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 		}
 		v := cx.Get(o, k)
 		if entries {
-			v = storage.ObjectValue(cx.NewArrayPair(cx.KeyValue(k), v))
+			v = value.ObjectValue(cx.NewArrayPair(cx.KeyValue(k), v))
 		}
 		out = cx.AppendListValue(out, v)
 	}
 	return out
 }
 
-func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, props storage.Value) {
+func objectDefineProperties(cx *engine.ExecutionContext, o *value.Object, props value.Value) {
 	src := cx.ToObject(props)
 	type entry struct {
-		k storage.PropKey
-		d storage.PropDesc
+		k value.PropKey
+		d value.PropDesc
 	}
 	ks := cx.OwnKeys(src)
-	limit := storage.ListLimit[entry]()
+	limit := value.ListLimit[entry]()
 	list := make([]entry, 0, engine.InitialArrayLikeCap(min(int64(len(ks)), limit)))
 	for _, k := range ks {
 		cx.PollStep()
@@ -480,9 +480,9 @@ var (
 )
 
 func initObject(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
-	ctor := lazyConstructor(cx, "Object", 1, storage.IntrinsicObjectPrototype, nativeObjectConstructor)
-	cx.SetIntrinsic(storage.IntrinsicObject, ctor)
+	proto := cx.Intrinsic(value.IntrinsicObjectPrototype)
+	ctor := lazyConstructor(cx, "Object", 1, value.IntrinsicObjectPrototype, nativeObjectConstructor)
+	cx.SetIntrinsic(value.IntrinsicObject, ctor)
 
 	method(cx, proto, "hasOwnProperty", 1, nativeObjectHasOwnProperty)
 	method(cx, proto, "isPrototypeOf", 1, nativeObjectIsPrototypeOf)
@@ -494,7 +494,7 @@ func initObject(cx *engine.ExecutionContext) {
 	cx.DefineAccessor(proto, protoKey,
 		cx.NewNative("get __proto__", 0, nativeObjectProtoGetter),
 		cx.NewNative("set __proto__", 1, nativeObjectProtoSetter),
-		storage.FlagConfigurable)
+		value.FlagConfigurable)
 
 	method(cx, proto, "__defineGetter__", 2, nativeObjectDefineGetter)
 	method(cx, proto, "__defineSetter__", 2, nativeObjectDefineSetter)
@@ -526,44 +526,44 @@ func initObject(cx *engine.ExecutionContext) {
 	method(cx, ctor, "groupBy", 2, nativeObjectGroupBy)
 }
 
-func objectConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	if nt := cx.GetNewTarget(); nt != nil && nt != cx.Intrinsic(storage.IntrinsicObject) {
-		return storage.ObjectValue(cx.NewInstance(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicObjectPrototype)))
+func objectConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	if nt := cx.GetNewTarget(); nt != nil && nt != cx.Intrinsic(value.IntrinsicObject) {
+		return value.ObjectValue(cx.NewInstance(cx.GetPrototypeFromConstructor(nt, value.IntrinsicObjectPrototype)))
 	}
 	v := arg(args, 0)
 	if v.IsNullish() {
-		return storage.ObjectValue(cx.NewOrdinaryObject())
+		return value.ObjectValue(cx.NewOrdinaryObject())
 	}
-	return storage.ObjectValue(cx.ToObject(v))
+	return value.ObjectValue(cx.ToObject(v))
 }
 
-func objectHasOwnProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectHasOwnProperty(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	k := cx.QueryKey(arg(args, 0))
-	return storage.Bool(cx.QueryOwnProperty(cx.ToObject(this), k))
+	return value.Bool(cx.QueryOwnProperty(cx.ToObject(this), k))
 }
 
-func objectIsPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectIsPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v := arg(args, 0)
 	if !v.IsObject() {
-		return storage.False
+		return value.False
 	}
 	o := cx.ToObject(this)
 	for i, p := int64(0), cx.ProtoOf(v.Object()); p != nil; i, p = i+1, cx.ProtoOf(p) {
 		cx.PollAt(i)
 		if p == o {
-			return storage.True
+			return value.True
 		}
 	}
-	return storage.False
+	return value.False
 }
 
-func objectPropertyIsEnumerable(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectPropertyIsEnumerable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	k := cx.ToPropertyKey(arg(args, 0))
 	d, ok := cx.GetOwnProperty(cx.ToObject(this), k)
-	return storage.Bool(ok && d.Enumerable())
+	return value.Bool(ok && d.Enumerable())
 }
 
-func objectToStringMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectToStringMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	switch {
 	case this.IsUndefined():
 		return cx.ObjectTagString("Undefined")
@@ -573,54 +573,54 @@ func objectToStringMethod(cx *engine.ExecutionContext, this storage.Value, args 
 	return objectPrototypeToString(cx, this)
 }
 
-func objectToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.CallValue(cx.GetV(this, cx.Key(storage.KeyToString)), this)
+func objectToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return cx.CallValue(cx.GetV(this, cx.Key(value.KeyToString)), this)
 }
 
-func objectValueOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.ToObject(this))
+func objectValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.ToObject(this))
 }
 
-func objectProtoGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectProtoGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if p := cx.ProtoOf(cx.ToObject(this)); p != nil {
-		return storage.ObjectValue(p)
+		return value.ObjectValue(p)
 	}
-	return storage.Null
+	return value.Null
 }
 
-func objectProtoSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectProtoSetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cx.RequireObjectCoercible(this, "Object.prototype.__proto__")
 	p := arg(args, 0)
 	if !this.IsObject() || !(p.IsObject() || p.IsNull()) {
-		return storage.Undefined
+		return value.Undefined
 	}
-	var po *storage.Object
+	var po *value.Object
 	if p.IsObject() {
 		po = p.Object()
 	}
 	if !cx.SetPrototypeOf(this.Object(), po) {
 		cx.ThrowTypeError("cannot set prototype")
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
-func objectDefineGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectDefineGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return objectDefineAccessor(cx, this, args, "__defineGetter__", false)
 }
 
-func objectDefineSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectDefineSetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return objectDefineAccessor(cx, this, args, "__defineSetter__", true)
 }
 
 // objectDefineAccessor implements the method name of Object.prototype, which defines a setter
 // with setter and a getter otherwise.
-func objectDefineAccessor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value, name string, setter bool) storage.Value {
+func objectDefineAccessor(cx *engine.ExecutionContext, this value.Value, args []value.Value, name string, setter bool) value.Value {
 	o := cx.ToObject(this)
 	f := arg(args, 1)
 	if !f.IsCallable() {
 		cx.ThrowTypeError("Object.prototype." + name + ": expecting function")
 	}
-	var d storage.PropDesc
+	var d value.PropDesc
 	d.SetEnumerable(true)
 	d.SetConfigurable(true)
 	if setter {
@@ -629,20 +629,20 @@ func objectDefineAccessor(cx *engine.ExecutionContext, this storage.Value, args 
 		d.SetGetter(f.Object())
 	}
 	cx.DefinePropertyOrThrow(o, cx.ToPropertyKey(arg(args, 0)), d)
-	return storage.Undefined
+	return value.Undefined
 }
 
-func objectLookupGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectLookupGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return objectLookupAccessor(cx, this, args, false)
 }
 
-func objectLookupSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectLookupSetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return objectLookupAccessor(cx, this, args, true)
 }
 
 // objectLookupAccessor implements the methods of Object.prototype that return the setter of a
 // property with setter and its getter otherwise.
-func objectLookupAccessor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value, setter bool) storage.Value {
+func objectLookupAccessor(cx *engine.ExecutionContext, this value.Value, args []value.Value, setter bool) value.Value {
 	o := cx.ToObject(this)
 	k := cx.ToPropertyKey(arg(args, 0))
 	for i := int64(0); o != nil; i, o = i+1, cx.ProtoOf(o) {
@@ -656,21 +656,21 @@ func objectLookupAccessor(cx *engine.ExecutionContext, this storage.Value, args 
 			f = d.Setter()
 		}
 		if !d.IsAccessor() || f == nil {
-			return storage.Undefined
+			return value.Undefined
 		}
-		return storage.ObjectValue(f)
+		return value.ObjectValue(f)
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
-func objectGetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectGetPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if p := cx.ProtoOf(cx.ToObject(arg(args, 0))); p != nil {
-		return storage.ObjectValue(p)
+		return value.ObjectValue(p)
 	}
-	return storage.Null
+	return value.Null
 }
 
-func objectSetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectSetPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, p := arg(args, 0), arg(args, 1)
 	cx.RequireObjectCoercible(o, "Object.setPrototypeOf")
 	if !p.IsObject() && !p.IsNull() {
@@ -679,7 +679,7 @@ func objectSetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args 
 	if !o.IsObject() {
 		return o
 	}
-	var po *storage.Object
+	var po *value.Object
 	if p.IsObject() {
 		po = p.Object()
 	}
@@ -689,12 +689,12 @@ func objectSetPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args 
 	return o
 }
 
-func objectCreate(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectCreate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := arg(args, 0)
 	if !p.IsObject() && !p.IsNull() {
 		cx.ThrowTypeError("object prototype may only be an Object or null: " + cx.DisplayString(p))
 	}
-	var po *storage.Object
+	var po *value.Object
 	if p.IsObject() {
 		po = p.Object()
 	}
@@ -702,10 +702,10 @@ func objectCreate(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if props := arg(args, 1); !props.IsUndefined() {
 		objectDefineProperties(cx, o, props)
 	}
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func objectDefineProperty(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectDefineProperty(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := arg(args, 0)
 	if !o.IsObject() {
 		cx.ThrowTypeError("Object.defineProperty called on non-object")
@@ -715,7 +715,7 @@ func objectDefineProperty(cx *engine.ExecutionContext, this storage.Value, args 
 	return o
 }
 
-func objectDefinePropertiesMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectDefinePropertiesMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := arg(args, 0)
 	if !o.IsObject() {
 		cx.ThrowTypeError("Object.defineProperties called on non-object")
@@ -724,16 +724,16 @@ func objectDefinePropertiesMethod(cx *engine.ExecutionContext, this storage.Valu
 	return o
 }
 
-func objectGetOwnPropertyDescriptor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectGetOwnPropertyDescriptor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
 	d, ok := cx.GetOwnProperty(o, cx.ToPropertyKey(arg(args, 1)))
 	if !ok {
-		return storage.Undefined
+		return value.Undefined
 	}
 	return cx.FromPropertyDescriptor(d)
 }
 
-func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
 	out := cx.NewOrdinaryObject()
 	var pacer poll.Pacer
@@ -743,10 +743,10 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.V
 			cx.CreateDataPropertyOrThrow(out, k, cx.FromPropertyDescriptor(d))
 		}
 	}
-	return storage.ObjectValue(out)
+	return value.ObjectValue(out)
 }
 
-func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
 	ks := cx.OwnKeys(o)
 	out := engine.MakeValuesInitialCap(int64(len(ks)))
@@ -757,11 +757,11 @@ func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, 
 			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
-func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	var out []storage.Value
+func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	var out []value.Value
 	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(cx.ToObject(arg(args, 0))) {
 		pacer.Step(cx)
@@ -769,33 +769,33 @@ func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this storage.Value
 			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
-func objectKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectKeys(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
 	return keyArray(cx, cx.EnumerableOwnKeys(o, nil))
 }
 
-func keyArray(cx *engine.ExecutionContext, ks []storage.PropKey) storage.Value {
+func keyArray(cx *engine.ExecutionContext, ks []value.PropKey) value.Value {
 	out := engine.MakeValues(cx, int64(len(ks)))
 	var pacer poll.Pacer
 	for i, k := range ks {
 		pacer.Step(cx)
 		out[i] = cx.KeyValue(k)
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
-func objectValues(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.NewArray(enumerableOwn(cx, cx.ToObject(arg(args, 0)), false)))
+func objectValues(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.NewArray(enumerableOwn(cx, cx.ToObject(arg(args, 0)), false)))
 }
 
-func objectEntries(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.ObjectValue(cx.NewArray(enumerableOwn(cx, cx.ToObject(arg(args, 0)), true)))
+func objectEntries(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.ObjectValue(cx.NewArray(enumerableOwn(cx, cx.ToObject(arg(args, 0)), true)))
 }
 
-func objectAssign(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectAssign(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	to := cx.ToObject(arg(args, 0))
 	for _, src := range args[min(1, len(args)):] {
 		if src.IsNullish() {
@@ -816,24 +816,24 @@ func objectAssign(cx *engine.ExecutionContext, this storage.Value, args []storag
 			cx.Set(to, k, cx.Get(from, k))
 		}
 	}
-	return storage.ObjectValue(to)
+	return value.ObjectValue(to)
 }
 
-func objectFreeze(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectFreeze(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if o := arg(args, 0); o.IsObject() {
 		setIntegrity(cx, o.Object(), true)
 	}
 	return arg(args, 0)
 }
 
-func objectSeal(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectSeal(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if o := arg(args, 0); o.IsObject() {
 		setIntegrity(cx, o.Object(), false)
 	}
 	return arg(args, 0)
 }
 
-func objectPreventExtensions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectPreventExtensions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if o := arg(args, 0); o.IsObject() {
 		if !cx.PreventExtensions(o.Object()) {
 			cx.ThrowTypeError("cannot prevent extensions")
@@ -842,67 +842,67 @@ func objectPreventExtensions(cx *engine.ExecutionContext, this storage.Value, ar
 	return arg(args, 0)
 }
 
-func objectIsFrozen(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectIsFrozen(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := arg(args, 0)
-	return storage.Bool(!o.IsObject() || testIntegrity(cx, o.Object(), true))
+	return value.Bool(!o.IsObject() || testIntegrity(cx, o.Object(), true))
 }
 
-func objectIsSealed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectIsSealed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := arg(args, 0)
-	return storage.Bool(!o.IsObject() || testIntegrity(cx, o.Object(), false))
+	return value.Bool(!o.IsObject() || testIntegrity(cx, o.Object(), false))
 }
 
-func objectIsExtensible(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectIsExtensible(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := arg(args, 0)
-	return storage.Bool(o.IsObject() && cx.IsExtensible(o.Object()))
+	return value.Bool(o.IsObject() && cx.IsExtensible(o.Object()))
 }
 
-func objectIs(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(storage.SameValue(arg(args, 0), arg(args, 1)))
+func objectIs(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(value.SameValue(arg(args, 0), arg(args, 1)))
 }
 
-func objectFromEntries(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectFromEntries(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.NewOrdinaryObject()
-	cx.Iterate(arg(args, 0), func(e storage.Value) bool {
+	cx.Iterate(arg(args, 0), func(e value.Value) bool {
 		if !e.IsObject() {
 			cx.ThrowTypeError("iterator value " + cx.DisplayString(e) + " is not an entry object")
 		}
 		eo := e.Object()
-		k, ok := storage.Element(eo, 0)
+		k, ok := value.Element(eo, 0)
 		if !ok {
 			k = cx.Index(e, 0)
 		}
-		v, ok := storage.Element(eo, 1)
+		v, ok := value.Element(eo, 1)
 		if !ok {
 			v = cx.Index(e, 1)
 		}
 		cx.CreateDataPropertyOrThrow(o, cx.ToPropertyKey(k), v)
 		return true
 	})
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
-func objectHasOwn(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func objectHasOwn(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
-	return storage.Bool(cx.QueryOwnProperty(o, cx.QueryKey(arg(args, 1))))
+	return value.Bool(cx.QueryOwnProperty(o, cx.QueryKey(arg(args, 1))))
 }
 
 // listFromArrayLike implements CreateListFromArrayLike.
-func listFromArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value {
+func listFromArrayLike(cx *engine.ExecutionContext, v value.Value) []value.Value {
 	if list, ok := cx.CallElementList(v); ok {
 		return list
 	}
 	return readArrayLike(cx, v)
 }
 
-func readArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value {
+func readArrayLike(cx *engine.ExecutionContext, v value.Value) []value.Value {
 	if v.IsNullish() {
 		return nil
 	}
 	if !v.IsObject() {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
-	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(storage.KeyLength))))
+	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(value.KeyLength))))
 	list := engine.MakeValuesInitialCap(n)
 	for i := range n {
 		cx.PollStep()
@@ -926,48 +926,48 @@ var (
 )
 
 func initFunction(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicFunctionPrototype)
-	ctor := lazyConstructor(cx, "Function", 1, storage.IntrinsicFunctionPrototype, nativeFunctionConstructor)
-	cx.SetIntrinsic(storage.IntrinsicFunction, ctor)
+	proto := cx.Intrinsic(value.IntrinsicFunctionPrototype)
+	ctor := lazyConstructor(cx, "Function", 1, value.IntrinsicFunctionPrototype, nativeFunctionConstructor)
+	cx.SetIntrinsic(value.IntrinsicFunction, ctor)
 
 	call := method(cx, proto, "call", 1, nativeFunctionCall)
-	cx.SetIntrinsic(storage.IntrinsicFunctionPrototypeCall, call)
+	cx.SetIntrinsic(value.IntrinsicFunctionPrototypeCall, call)
 	// The interpreter calls the targets of call and apply directly where it can, so every call
 	// of them is invisible to stack traces and to the caller of the functions they call.
 	cx.SetFrameless(call)
 	apply := method(cx, proto, "apply", 2, nativeFunctionApply)
-	cx.SetIntrinsic(storage.IntrinsicFunctionPrototypeApply, apply)
+	cx.SetIntrinsic(value.IntrinsicFunctionPrototypeApply, apply)
 	cx.SetFrameless(apply)
 	method(cx, proto, "bind", 1, nativeFunctionBind)
 	method(cx, proto, "toString", 0, nativeFunctionToString)
 	hasInstance := cx.NewNative("[Symbol.hasInstance]", 1, nativeFunctionHasInstance)
-	cx.SetIntrinsic(storage.IntrinsicFunctionPrototypeHasInstance, hasInstance)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolHasInstance), storage.ObjectValue(hasInstance), 0)
+	cx.SetIntrinsic(value.IntrinsicFunctionPrototypeHasInstance, hasInstance)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolHasInstance), value.ObjectValue(hasInstance), 0)
 	// Function.prototype[Symbol.metadata] of the decorator metadata proposal.
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolMetadata), storage.Null, 0)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolMetadata), value.Null, 0)
 
 	// AddRestrictedFunctionProperties
-	throwTypeError := cx.Intrinsic(storage.IntrinsicThrowTypeError)
-	cx.DefineAccessor(proto, cx.InternUnpolled("caller"), throwTypeError, throwTypeError, storage.FlagConfigurable)
-	cx.DefineAccessor(proto, cx.InternUnpolled("arguments"), throwTypeError, throwTypeError, storage.FlagConfigurable)
+	throwTypeError := cx.Intrinsic(value.IntrinsicThrowTypeError)
+	cx.DefineAccessor(proto, cx.InternUnpolled("caller"), throwTypeError, throwTypeError, value.FlagConfigurable)
+	cx.DefineAccessor(proto, cx.InternUnpolled("arguments"), throwTypeError, throwTypeError, value.FlagConfigurable)
 
 	// The getters of the own caller and arguments properties of non-strict functions.
-	cx.SetIntrinsic(storage.IntrinsicFunctionCallerGetter, cx.NewNative("get caller", 0, nativeFunctionCallerGetter))
-	cx.SetIntrinsic(storage.IntrinsicFunctionArgumentsGetter, cx.NewNative("get arguments", 0, nativeFunctionArgumentsGetter))
+	cx.SetIntrinsic(value.IntrinsicFunctionCallerGetter, cx.NewNative("get caller", 0, nativeFunctionCallerGetter))
+	cx.SetIntrinsic(value.IntrinsicFunctionArgumentsGetter, cx.NewNative("get arguments", 0, nativeFunctionArgumentsGetter))
 }
 
-func functionConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.CreateDynamicFunction(engine.NormalFunction, args)
 }
 
-func functionCall(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionCall(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() {
 		cx.ThrowTypeError("Function.prototype.call called on a value that is not a function")
 	}
 	return cx.Call(this.Object(), arg(args, 0), args[min(1, len(args)):]...)
 }
 
-func functionApply(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionApply(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() {
 		cx.ThrowTypeError("Function.prototype.apply called on a value that is not a function")
 	}
@@ -978,17 +978,17 @@ func functionApply(cx *engine.ExecutionContext, this storage.Value, args []stora
 	return cx.Call(f, thisArg, readArrayLike(cx, array)...)
 }
 
-func functionBind(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionBind(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() {
 		cx.ThrowTypeError("bind must be called on a function")
 	}
 	target := this.Object()
 	b := cx.BoundFunctionCreate(target, arg(args, 0), args[min(1, len(args)):])
 	copyNameAndLength(cx, b, target, "bound ", max(0, len(args)-1))
-	return storage.ObjectValue(b)
+	return value.ObjectValue(b)
 }
 
-func functionToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsCallable() {
 		cx.ThrowTypeError("Function.prototype.toString requires that 'this' be a Function")
 	}
@@ -997,33 +997,33 @@ func functionToString(cx *engine.ExecutionContext, this storage.Value, args []st
 	return cx.NewString(src)
 }
 
-func functionHasInstance(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(cx.OrdinaryHasInstance(this, arg(args, 0)))
+func functionHasInstance(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(cx.OrdinaryHasInstance(this, arg(args, 0)))
 }
 
-func functionCallerGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionCallerGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.FunctionCaller(this)
 }
 
-func functionArgumentsGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func functionArgumentsGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.FunctionArguments(this)
 }
 
 // copyNameAndLength implements CopyNameAndLength.
-func copyNameAndLength(cx *engine.ExecutionContext, f, target *storage.Object, prefix wtf8.String, argCount int) {
+func copyNameAndLength(cx *engine.ExecutionContext, f, target *value.Object, prefix wtf8.String, argCount int) {
 	length := 0.0
-	if cx.HasOwnProperty(target, storage.NamedKey(cx.Key(storage.KeyLength))) {
-		if l := cx.GetV(storage.ObjectValue(target), cx.Key(storage.KeyLength)); l.IsNumber() {
+	if cx.HasOwnProperty(target, value.NamedKey(cx.Key(value.KeyLength))) {
+		if l := cx.GetV(value.ObjectValue(target), cx.Key(value.KeyLength)); l.IsNumber() {
 			length = math.Max(0, numconv.ToIntegerOrInfinity(l.Number())-float64(argCount))
 		}
 	}
 	name := cx.NewString(prefix)
-	if n := cx.GetV(storage.ObjectValue(target), cx.Key(storage.KeyName)); n.IsString() {
+	if n := cx.GetV(value.ObjectValue(target), cx.Key(value.KeyName)); n.IsString() {
 		// Concatenating the values keeps a chain of bound functions linear in its length.
 		name = cx.Concat(name, n)
 	}
-	cx.Define(f, cx.Key(storage.KeyLength), storage.Number(length), storage.FlagConfigurable)
-	cx.Define(f, cx.Key(storage.KeyName), name, storage.FlagConfigurable)
+	cx.Define(f, cx.Key(value.KeyLength), value.Number(length), value.FlagConfigurable)
+	cx.Define(f, cx.Key(value.KeyName), name, value.FlagConfigurable)
 }
 
 var (
@@ -1035,8 +1035,8 @@ var (
 )
 
 func initError(cx *engine.ExecutionContext) {
-	errorProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicErrorPrototype, errorProto)
+	errorProto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicErrorPrototype, errorProto)
 	names := [engine.ErrorKindCount]string{
 		engine.ErrorKindError:      "Error",
 		engine.ErrorKindType:       "TypeError",
@@ -1048,7 +1048,7 @@ func initError(cx *engine.ExecutionContext) {
 		engine.ErrorKindAggregate:  "AggregateError",
 		engine.ErrorKindSuppressed: "SuppressedError",
 	}
-	var base *storage.Object
+	var base *value.Object
 	for kind, name := range names {
 		kind := engine.ErrorKind(kind)
 		protoID := engine.ErrorPrototypeIntrinsic(kind)
@@ -1064,26 +1064,26 @@ func initError(cx *engine.ExecutionContext) {
 		case engine.ErrorKindSuppressed:
 			length = 3
 		}
-		var ctor *storage.Object
+		var ctor *value.Object
 		if kind == engine.ErrorKindError {
 			ctor = lazyConstructorWithState(cx, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
 			base = ctor
 		} else {
 			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
 		}
-		cx.Define(proto, cx.Key(storage.KeyName), cx.SharedString(wtf8.String(name)), storage.FlagsHidden)
-		cx.Define(proto, cx.Key(storage.KeyMessage), cx.NewString(""), storage.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyName), cx.SharedString(wtf8.String(name)), value.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyMessage), cx.NewString(""), value.FlagsHidden)
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
-	cx.DefineAccessor(errorProto, cx.Key(storage.KeyStack),
+	cx.DefineAccessor(errorProto, cx.Key(value.KeyStack),
 		cx.NewNative("get stack", 0, nativeErrorStackGetter),
 		cx.NewNative("set stack", 1, nativeErrorStackSetter),
-		storage.FlagConfigurable)
+		value.FlagConfigurable)
 	method(cx, errorProto, "toString", 0, nativeErrorToString)
 }
 
 // errorConstructor is the constructor of the built-in Error types. Its state is an engine.ErrorKind.
-func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func errorConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	kind := cx.ActiveNativeState().(engine.ErrorKind)
 	nt := cx.GetNewTarget()
 	e := cx.NewErrorObject(cx.GetPrototypeFromConstructor(nt, engine.ErrorPrototypeIntrinsic(kind)))
@@ -1092,62 +1092,62 @@ func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 	case engine.ErrorKindAggregate:
 		msgArg, optArg = arg(args, 1), arg(args, 2)
 	case engine.ErrorKindSuppressed:
-		msgArg, optArg = arg(args, 2), storage.Undefined
+		msgArg, optArg = arg(args, 2), value.Undefined
 	}
-	var msgVal storage.Value
+	var msgVal value.Value
 	if !msgArg.IsUndefined() {
 		msgVal = cx.CopyString(cx.ToStringValue(msgArg))
-		cx.Define(e, cx.Key(storage.KeyMessage), msgVal, storage.FlagsHidden)
+		cx.Define(e, cx.Key(value.KeyMessage), msgVal, value.FlagsHidden)
 	}
-	if optArg.IsObject() && cx.HasProperty(optArg.Object(), storage.NamedKey(cx.Key(storage.KeyCause))) {
-		cx.Define(e, cx.Key(storage.KeyCause), cx.GetV(optArg, cx.Key(storage.KeyCause)), storage.FlagsHidden)
+	if optArg.IsObject() && cx.HasProperty(optArg.Object(), value.NamedKey(cx.Key(value.KeyCause))) {
+		cx.Define(e, cx.Key(value.KeyCause), cx.GetV(optArg, cx.Key(value.KeyCause)), value.FlagsHidden)
 	}
 	if kind == engine.ErrorKindAggregate {
-		var errs []storage.Value
-		cx.Iterate(arg(args, 0), func(v storage.Value) bool {
+		var errs []value.Value
+		cx.Iterate(arg(args, 0), func(v value.Value) bool {
 			errs = cx.AppendListValue(errs, v)
 			return true
 		})
-		cx.Define(e, cx.Key(storage.KeyErrors), storage.ObjectValue(cx.NewArray(errs)), storage.FlagsHidden)
+		cx.Define(e, cx.Key(value.KeyErrors), value.ObjectValue(cx.NewArray(errs)), value.FlagsHidden)
 	}
 	if kind == engine.ErrorKindSuppressed {
-		cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
-		cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
+		cx.Define(e, cx.Key(value.KeyError), arg(args, 0), value.FlagsHidden)
+		cx.Define(e, cx.Key(value.KeySuppressed), arg(args, 1), value.FlagsHidden)
 	}
 	cx.RecordStack(e, msgVal, nt)
-	return storage.ObjectValue(e)
+	return value.ObjectValue(e)
 }
 
-func errorIsError(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(storage.IsError(arg(args, 0)))
+func errorIsError(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(value.IsError(arg(args, 0)))
 }
 
-func errorStackGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func errorStackGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsObject() {
 		cx.ThrowTypeError("Error.prototype.stack getter called on non-object")
 	}
 	if s, ok := cx.ErrorStack(this); ok {
 		return cx.NewString(s)
 	}
-	return storage.Undefined
+	return value.Undefined
 }
 
-func errorStackSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	setterThatIgnoresPrototypeProperties(cx, this, cx.Intrinsic(storage.IntrinsicErrorPrototype), storage.NamedKey(cx.Key(storage.KeyStack)), arg(args, 0), "Error.prototype.stack setter")
-	return storage.Undefined
+func errorStackSetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	setterThatIgnoresPrototypeProperties(cx, this, cx.Intrinsic(value.IntrinsicErrorPrototype), value.NamedKey(cx.Key(value.KeyStack)), arg(args, 0), "Error.prototype.stack setter")
+	return value.Undefined
 }
 
-func errorToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := thisObject(cx, this, "Error.prototype.toString")
-	var nameVal storage.Value
+	var nameVal value.Value
 	name := wtf8.String("Error")
-	if n := cx.GetV(storage.ObjectValue(o), cx.Key(storage.KeyName)); !n.IsUndefined() {
+	if n := cx.GetV(value.ObjectValue(o), cx.Key(value.KeyName)); !n.IsUndefined() {
 		nameVal = cx.CopyString(cx.ToStringValue(n))
 		name = nameVal.String()
 	}
-	var msgVal storage.Value
+	var msgVal value.Value
 	var msg wtf8.String
-	if m := cx.GetV(storage.ObjectValue(o), cx.Key(storage.KeyMessage)); !m.IsUndefined() {
+	if m := cx.GetV(value.ObjectValue(o), cx.Key(value.KeyMessage)); !m.IsUndefined() {
 		msgVal = cx.CopyString(cx.ToStringValue(m))
 		msg = msgVal.String()
 	}
@@ -1183,19 +1183,19 @@ var (
 func initParseFunctions(cx *engine.ExecutionContext) {
 	parseFloat := cx.NewNative("parseFloat", 1, nativeGlobalParseFloat)
 	parseInt := cx.NewNative("parseInt", 2, nativeGlobalParseInt)
-	cx.SetIntrinsic(storage.IntrinsicParseFloat, parseFloat)
-	cx.SetIntrinsic(storage.IntrinsicParseInt, parseInt)
-	cx.FillBuiltinGlobal("parseFloat", storage.ObjectValue(parseFloat))
-	cx.FillBuiltinGlobal("parseInt", storage.ObjectValue(parseInt))
+	cx.SetIntrinsic(value.IntrinsicParseFloat, parseFloat)
+	cx.SetIntrinsic(value.IntrinsicParseInt, parseInt)
+	cx.FillBuiltinGlobal("parseFloat", value.ObjectValue(parseFloat))
+	cx.FillBuiltinGlobal("parseInt", value.ObjectValue(parseInt))
 }
 
-func globalParseFloat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(numconv.ParseFloat(cx, cx.ToString(arg(args, 0))))
+func globalParseFloat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(numconv.ParseFloat(cx, cx.ToString(arg(args, 0))))
 }
 
-func globalParseInt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalParseInt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := cx.ToString(arg(args, 0))
-	return storage.Number(numconv.ParseInt(cx, s, int(cx.ToInt32(arg(args, 1)))))
+	return value.Number(numconv.ParseInt(cx, s, int(cx.ToInt32(arg(args, 1)))))
 }
 
 var (
@@ -1207,22 +1207,22 @@ var (
 // initGlobalFunctions defines the function properties of the global object.
 func initGlobalFunctions(cx *engine.ExecutionContext) {
 	eval := lazyGlobalMethod(cx, "eval", 1, nativeGlobalEval)
-	cx.SetIntrinsic(storage.IntrinsicEval, eval)
+	cx.SetIntrinsic(value.IntrinsicEval, eval)
 	lazyGlobalMethod(cx, "isNaN", 1, nativeGlobalIsNaN)
 	lazyGlobalMethod(cx, "isFinite", 1, nativeGlobalIsFinite)
 	initURIFunctions(cx)
 }
 
-func globalEval(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalEval(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return cx.PerformEval(arg(args, 0))
 }
 
-func globalIsNaN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalIsNaN(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := cx.ToNumber(arg(args, 0))
-	return storage.Bool(n != n)
+	return value.Bool(n != n)
 }
 
-func globalIsFinite(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func globalIsFinite(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := cx.ToNumber(arg(args, 0))
-	return storage.Bool(n == n && !math.IsInf(n, 0))
+	return value.Bool(n == n && !math.IsInf(n, 0))
 }

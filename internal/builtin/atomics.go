@@ -7,15 +7,15 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // The engine makes the accesses to a shared data block atomic, as other agents may access it.
 
 // validateIntegerTypedArray implements ValidateIntegerTypedArray, with the access mode write when write is set,
 // and returns the typed array and its length.
-func validateIntegerTypedArray(cx *engine.ExecutionContext, v storage.Value, waitable, write bool, what string) (*storage.TypedArray, int) {
+func validateIntegerTypedArray(cx *engine.ExecutionContext, v rtvalue.Value, waitable, write bool, what string) (*rtvalue.TypedArray, int) {
 	_, t, n := validateTypedArrayAccess(cx, v, write, "Atomics."+what)
 	typ := t.ElementType()
 	if waitable {
@@ -29,7 +29,7 @@ func validateIntegerTypedArray(cx *engine.ExecutionContext, v storage.Value, wai
 }
 
 // validateAtomicAccess implements ValidateAtomicAccess and returns the element index.
-func validateAtomicAccess(cx *engine.ExecutionContext, n int, index storage.Value) int {
+func validateAtomicAccess(cx *engine.ExecutionContext, n int, index rtvalue.Value) int {
 	i := toIndex(cx, index)
 	if i >= int64(n) {
 		cx.ThrowRangeError("invalid atomic access index")
@@ -38,7 +38,7 @@ func validateAtomicAccess(cx *engine.ExecutionContext, n int, index storage.Valu
 }
 
 // revalidateAtomicAccess implements RevalidateAtomicAccess for the element i.
-func revalidateAtomicAccess(cx *engine.ExecutionContext, t *storage.TypedArray, i int) {
+func revalidateAtomicAccess(cx *engine.ExecutionContext, t *rtvalue.TypedArray, i int) {
 	n, ok := t.Length()
 	if !ok {
 		cx.ThrowTypeError("the typed array is detached or out of bounds")
@@ -49,15 +49,15 @@ func revalidateAtomicAccess(cx *engine.ExecutionContext, t *storage.TypedArray, 
 }
 
 // toAtomicValue converts v as the Atomics functions do for an element of the type typ.
-func toAtomicValue(cx *engine.ExecutionContext, typ element.Type, v storage.Value) storage.Value {
+func toAtomicValue(cx *engine.ExecutionContext, typ element.Type, v rtvalue.Value) rtvalue.Value {
 	if typ.IsBigInt() {
 		return cx.ToBigInt(v)
 	}
-	return storage.Number(cx.ToIntegerOrInfinity(v))
+	return rtvalue.Number(cx.ToIntegerOrInfinity(v))
 }
 
 // doWait implements DoWait.
-func doWait(cx *engine.ExecutionContext, async bool, args []storage.Value) storage.Value {
+func doWait(cx *engine.ExecutionContext, async bool, args []rtvalue.Value) rtvalue.Value {
 	what := "wait"
 	if async {
 		what = "waitAsync"
@@ -68,11 +68,11 @@ func doWait(cx *engine.ExecutionContext, async bool, args []storage.Value) stora
 	}
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	typ := t.ElementType()
-	var v storage.Value
+	var v rtvalue.Value
 	if typ.IsBigInt() {
 		v = cx.ToBigInt(arg(args, 2))
 	} else {
-		v = storage.Number(float64(cx.ToInt32(arg(args, 2))))
+		v = rtvalue.Number(float64(cx.ToInt32(arg(args, 2))))
 	}
 	q := cx.ToNumber(arg(args, 3))
 	timeout := math.Inf(1)
@@ -83,7 +83,7 @@ func doWait(cx *engine.ExecutionContext, async bool, args []storage.Value) stora
 		cx.ThrowTypeError("Atomics.wait cannot be called in this context")
 	}
 	revalidateAtomicAccess(cx, t, i)
-	r, isPromise := cx.Wait(t, i, storage.ElementBits(typ, v), timeout, async)
+	r, isPromise := cx.Wait(t, i, rtvalue.ElementBits(typ, v), timeout, async)
 	if !async {
 		return r
 	}
@@ -91,12 +91,12 @@ func doWait(cx *engine.ExecutionContext, async bool, args []storage.Value) stora
 }
 
 // waitResult returns the result object of Atomics.waitAsync.
-func waitResult(cx *engine.ExecutionContext, async bool, value storage.Value) storage.Value {
+func waitResult(cx *engine.ExecutionContext, async bool, value rtvalue.Value) rtvalue.Value {
 	o := cx.NewObjectFromProperties(
-		[]storage.PropKey{storage.NamedKey(cx.Intern("async")), storage.NamedKey(cx.Key(storage.KeyValue))},
-		[]storage.Value{storage.Bool(async), value},
+		[]rtvalue.PropKey{rtvalue.NamedKey(cx.Intern("async")), rtvalue.NamedKey(cx.Key(rtvalue.KeyValue))},
+		[]rtvalue.Value{rtvalue.Bool(async), value},
 	)
-	return storage.ObjectValue(o)
+	return rtvalue.ObjectValue(o)
 }
 
 var (
@@ -111,12 +111,12 @@ var (
 )
 
 func initAtomics(cx *engine.ExecutionContext) {
-	atomics := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initAtomicsProperties)
-	cx.FillBuiltinGlobal("Atomics", storage.ObjectValue(atomics))
+	atomics := cx.NewLazyObject(cx.Intrinsic(rtvalue.IntrinsicObjectPrototype), initAtomicsProperties)
+	cx.FillBuiltinGlobal("Atomics", rtvalue.ObjectValue(atomics))
 }
 
-func initAtomicsProperties(cx *engine.ExecutionContext, atomics *storage.Object) {
-	cx.Define(atomics, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Atomics"), storage.FlagConfigurable)
+func initAtomicsProperties(cx *engine.ExecutionContext, atomics *rtvalue.Object) {
+	cx.Define(atomics, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Atomics"), rtvalue.FlagConfigurable)
 
 	method(cx, atomics, "add", 3, nativeAtomicsAdd)
 	method(cx, atomics, "and", 3, nativeAtomicsAnd)
@@ -136,74 +136,74 @@ func initAtomicsProperties(cx *engine.ExecutionContext, atomics *storage.Object)
 }
 
 var (
-	nativeAtomicsAdd      = engine.RegisterNative(atomicsReadModifyWriteNative("add", storage.AtomicAdd))
-	nativeAtomicsAnd      = engine.RegisterNative(atomicsReadModifyWriteNative("and", storage.AtomicAnd))
-	nativeAtomicsExchange = engine.RegisterNative(atomicsReadModifyWriteNative("exchange", storage.AtomicExchange))
-	nativeAtomicsOr       = engine.RegisterNative(atomicsReadModifyWriteNative("or", storage.AtomicOr))
-	nativeAtomicsSub      = engine.RegisterNative(atomicsReadModifyWriteNative("sub", storage.AtomicSub))
-	nativeAtomicsXor      = engine.RegisterNative(atomicsReadModifyWriteNative("xor", storage.AtomicXor))
+	nativeAtomicsAdd      = engine.RegisterNative(atomicsReadModifyWriteNative("add", rtvalue.AtomicAdd))
+	nativeAtomicsAnd      = engine.RegisterNative(atomicsReadModifyWriteNative("and", rtvalue.AtomicAnd))
+	nativeAtomicsExchange = engine.RegisterNative(atomicsReadModifyWriteNative("exchange", rtvalue.AtomicExchange))
+	nativeAtomicsOr       = engine.RegisterNative(atomicsReadModifyWriteNative("or", rtvalue.AtomicOr))
+	nativeAtomicsSub      = engine.RegisterNative(atomicsReadModifyWriteNative("sub", rtvalue.AtomicSub))
+	nativeAtomicsXor      = engine.RegisterNative(atomicsReadModifyWriteNative("xor", rtvalue.AtomicXor))
 )
 
 // atomicsReadModifyWriteNative returns the function name of Atomics, which implements
 // AtomicReadModifyWrite with op on the encodings of the elements.
 //
 //go:noinline
-func atomicsReadModifyWriteNative(name string, op storage.AtomicOp) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsReadModifyWriteNative(name string, op rtvalue.AtomicOp) engine.NativeFunc {
+	return func(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 		t, n := validateIntegerTypedArray(cx, arg(args, 0), false, true, name)
 		i := validateAtomicAccess(cx, n, arg(args, 1))
 		typ := t.ElementType()
 		v := toAtomicValue(cx, typ, arg(args, 2))
 		revalidateAtomicAccess(cx, t, i)
-		return cx.ElementValue(typ, t.AtomicReadModifyWrite(i, op, storage.ElementBits(typ, v), 0))
+		return cx.ElementValue(typ, t.AtomicReadModifyWrite(i, op, rtvalue.ElementBits(typ, v), 0))
 	}
 }
 
-func atomicsCompareExchange(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsCompareExchange(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	t, n := validateIntegerTypedArray(cx, arg(args, 0), false, true, "compareExchange")
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	typ := t.ElementType()
 	expected := toAtomicValue(cx, typ, arg(args, 2))
 	replacement := toAtomicValue(cx, typ, arg(args, 3))
 	revalidateAtomicAccess(cx, t, i)
-	old := t.AtomicReadModifyWrite(i, storage.AtomicCompareExchange, storage.ElementBits(typ, expected), storage.ElementBits(typ, replacement))
+	old := t.AtomicReadModifyWrite(i, rtvalue.AtomicCompareExchange, rtvalue.ElementBits(typ, expected), rtvalue.ElementBits(typ, replacement))
 	return cx.ElementValue(typ, old)
 }
 
-func atomicsIsLockFree(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsIsLockFree(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	switch cx.ToIntegerOrInfinity(arg(args, 0)) {
 	case 1, 2, 4, 8:
-		return storage.True
+		return rtvalue.True
 	}
-	return storage.False
+	return rtvalue.False
 }
 
-func atomicsLoad(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsLoad(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	t, n := validateIntegerTypedArray(cx, arg(args, 0), false, false, "load")
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	revalidateAtomicAccess(cx, t, i)
 	return cx.ElementValue(t.ElementType(), t.AtomicLoad(i))
 }
 
-func atomicsStore(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsStore(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	t, n := validateIntegerTypedArray(cx, arg(args, 0), false, true, "store")
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	typ := t.ElementType()
 	v := toAtomicValue(cx, typ, arg(args, 2))
 	revalidateAtomicAccess(cx, t, i)
-	t.AtomicStore(i, storage.ElementBits(typ, v))
+	t.AtomicStore(i, rtvalue.ElementBits(typ, v))
 	return v
 }
 
-func atomicsWait(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsWait(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	return doWait(cx, false, args)
 }
 
-func atomicsWaitAsync(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsWaitAsync(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	return doWait(cx, true, args)
 }
 
-func atomicsNotify(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func atomicsNotify(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	t, n := validateIntegerTypedArray(cx, arg(args, 0), true, false, "notify")
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	c := math.Inf(1)
@@ -212,12 +212,12 @@ func atomicsNotify(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	b := t.ArrayBuffer()
 	if !b.IsShared() {
-		return storage.Number(0)
+		return rtvalue.Number(0)
 	}
 	byteIndex := t.ByteOffset() + i*t.ElementType().Size()
-	return storage.Number(float64(cx.NotifyWaiters(b, byteIndex, c)))
+	return rtvalue.Number(float64(cx.NotifyWaiters(b, byteIndex, c)))
 }
 
-func atomicsPause(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Undefined
+func atomicsPause(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
+	return rtvalue.Undefined
 }

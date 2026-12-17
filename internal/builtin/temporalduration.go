@@ -6,8 +6,8 @@ package builtin
 import (
 	"math"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -16,14 +16,14 @@ import (
 var durationFieldNames = [10]string{"years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"}
 
 // newDuration implements CreateTemporalDuration.
-func newDuration(cx *engine.ExecutionContext, d temporal.Duration, nt *storage.Object) storage.Value {
+func newDuration(cx *engine.ExecutionContext, d temporal.Duration, nt *value.Object) value.Value {
 	slots := makeDurationSlots(cx, d)
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalDurationPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicTemporalDurationPrototype)
+	return value.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
-func thisDuration(cx *engine.ExecutionContext, this storage.Value, name string) *durationSlots {
-	s, ok := storage.TemporalData(this).(*durationSlots)
+func thisDuration(cx *engine.ExecutionContext, this value.Value, name string) *durationSlots {
+	s, ok := value.TemporalData(this).(*durationSlots)
 	if !ok {
 		incompatible(cx, "Temporal.Duration.prototype."+name, this)
 	}
@@ -32,7 +32,7 @@ func thisDuration(cx *engine.ExecutionContext, this storage.Value, name string) 
 
 // toPartialDuration implements ToTemporalPartialDurationRecord. It returns the fields and
 // which of them are present.
-func toPartialDuration(cx *engine.ExecutionContext, v storage.Value) ([10]float64, [10]bool) {
+func toPartialDuration(cx *engine.ExecutionContext, v value.Value) ([10]float64, [10]bool) {
 	var f [10]float64
 	var has [10]bool
 	if !v.IsObject() {
@@ -57,8 +57,8 @@ func toPartialDuration(cx *engine.ExecutionContext, v storage.Value) ([10]float6
 }
 
 // toTemporalDuration implements ToTemporalDuration, returning the fields.
-func toTemporalDuration(cx *engine.ExecutionContext, item storage.Value) temporal.Duration {
-	if s, ok := storage.TemporalData(item).(*durationSlots); ok {
+func toTemporalDuration(cx *engine.ExecutionContext, item value.Value) temporal.Duration {
+	if s, ok := value.TemporalData(item).(*durationSlots); ok {
 		return s.d
 	}
 	if !item.IsObject() {
@@ -78,7 +78,7 @@ type relativeTo struct {
 }
 
 // getRelativeToOption implements GetTemporalRelativeToOption.
-func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) relativeTo {
+func getRelativeToOption(cx *engine.ExecutionContext, opts *value.Object) relativeTo {
 	v := get(cx, opts, "relativeTo")
 	if v.IsUndefined() {
 		return relativeTo{}
@@ -92,7 +92,7 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 	var tz temporal.TimeZone
 	hasTZ := false
 	if v.IsObject() {
-		switch s := storage.TemporalData(v).(type) {
+		switch s := value.TemporalData(v).(type) {
 		case *zonedDateTimeSlots:
 			return relativeTo{
 				zoned: s,
@@ -166,7 +166,7 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 }
 
 // addDurations implements AddDurations.
-func addDurations(cx *engine.ExecutionContext, d temporal.Duration, otherV storage.Value, subtract bool) temporal.Duration {
+func addDurations(cx *engine.ExecutionContext, d temporal.Duration, otherV value.Value, subtract bool) temporal.Duration {
 	other := toTemporalDuration(cx, otherV)
 	if subtract {
 		other = other.Negated()
@@ -208,8 +208,8 @@ func validateDifferenceIncrement(cx *engine.ExecutionContext, unit temporal.Unit
 	}
 }
 
-func initTemporalDuration(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := temporalConstructor(cx, ns, "Duration", 0, storage.IntrinsicTemporalDurationPrototype, nativeDurationConstructor)
+func initTemporalDuration(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := temporalConstructor(cx, ns, "Duration", 0, value.IntrinsicTemporalDurationPrototype, nativeDurationConstructor)
 	method(cx, ctor, "from", 1, nativeDurationFrom)
 	method(cx, ctor, "compare", 2, nativeDurationCompare)
 
@@ -302,10 +302,10 @@ var (
 
 // durationField implements the component getters of Temporal.Duration.prototype. Its state is a
 // *durationFieldSpec.
-func durationField(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationField(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	spec := cx.ActiveNativeState().(*durationFieldSpec)
 	f := thisDuration(cx, this, string(spec.name)).d.Fields()
-	return storage.Number(f[spec.index])
+	return value.Number(f[spec.index])
 }
 
 // durationAddNative returns the method name of Temporal.Duration.prototype, which is add or
@@ -313,7 +313,7 @@ func durationField(cx *engine.ExecutionContext, this storage.Value, args []stora
 //
 //go:noinline
 func durationAddNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisDuration(cx, this, name)
 		return newDuration(cx, addDurations(cx, s.d, arg(args, 0), name == "subtract"), nil)
 	}
@@ -324,12 +324,12 @@ func durationAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func durationToJSONNative(name string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&thisDuration(cx, this, name).d, temporal.PrecisionAuto)))
 	}
 }
 
-func durationConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := newTarget(cx, "Temporal.Duration")
 	var f [10]float64
 	for i := range f {
@@ -340,17 +340,17 @@ func durationConstructor(cx *engine.ExecutionContext, this storage.Value, args [
 	return newDuration(cx, temporal.DurationFromFields(f), nt)
 }
 
-func durationFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newDuration(cx, toTemporalDuration(cx, arg(args, 0)), nil)
 }
 
-func durationCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	one := toTemporalDuration(cx, arg(args, 0))
 	two := toTemporalDuration(cx, arg(args, 1))
 	opts := getOptionsObject(cx, arg(args, 2))
 	rel := getRelativeToOption(cx, opts)
 	if one.Fields() == two.Fields() {
-		return storage.Number(0)
+		return value.Number(0)
 	}
 	lu1 := temporal.DefaultTemporalLargestUnit(&one)
 	lu2 := temporal.DefaultTemporalLargestUnit(&two)
@@ -387,15 +387,15 @@ func durationCompare(cx *engine.ExecutionContext, this storage.Value, args []sto
 	return compareResult(t1.Cmp(t2))
 }
 
-func durationSign(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(float64(temporal.DurationSign(&thisDuration(cx, this, "sign").d)))
+func durationSign(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Number(float64(temporal.DurationSign(&thisDuration(cx, this, "sign").d)))
 }
 
-func durationBlank(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(temporal.DurationSign(&thisDuration(cx, this, "blank").d) == 0)
+func durationBlank(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+	return value.Bool(temporal.DurationSign(&thisDuration(cx, this, "blank").d) == 0)
 }
 
-func durationWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisDuration(cx, this, "with")
 	pf, has := toPartialDuration(cx, arg(args, 0))
 	f := s.d.Fields()
@@ -407,11 +407,11 @@ func durationWith(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return newDuration(cx, temporal.DurationFromFields(f), nil)
 }
 
-func durationNegated(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationNegated(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return newDuration(cx, thisDuration(cx, this, "negated").d.Negated(), nil)
 }
 
-func durationAbs(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationAbs(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	f := thisDuration(cx, this, "abs").d.Fields()
 	for i := range f {
 		f[i] = math.Abs(f[i])
@@ -419,7 +419,7 @@ func durationAbs(cx *engine.ExecutionContext, this storage.Value, args []storage
 	return newDuration(cx, temporal.DurationFromFields(f), nil)
 }
 
-func durationRound(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationRound(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisDuration(cx, this, "round")
 	d := s.d
 	opts := roundToOptions(cx, arg(args, 0), "smallestUnit")
@@ -496,7 +496,7 @@ func durationRound(cx *engine.ExecutionContext, this storage.Value, args []stora
 	return newDuration(cx, v, nil)
 }
 
-func durationTotal(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationTotal(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisDuration(cx, this, "total")
 	d := s.d
 	opts := roundToOptions(cx, arg(args, 0), "unit")
@@ -509,23 +509,23 @@ func durationTotal(cx *engine.ExecutionContext, this storage.Value, args []stora
 		check(cx, err)
 		v, err := temporal.DifferenceZonedDateTimeWithTotal(z.ns, target, z.tz, z.cal, unit)
 		check(cx, err)
-		return storage.Number(v)
+		return value.Number(v)
 	}
 	if p := rel.plain; p != nil {
 		_, from, to := plainRelativeEnd(cx, &d, p)
 		v, err := temporal.DifferencePlainDateTimeWithTotal(from, to, p.cal, unit)
 		check(cx, err)
-		return storage.Number(v)
+		return value.Number(v)
 	}
 	largest := temporal.DefaultTemporalLargestUnit(&d)
 	if largest.IsCalendarUnit() || unit.IsCalendarUnit() {
 		cx.ThrowRangeError("durations with years, months or weeks need a relativeTo to be totaled")
 	}
 	id := temporal.ToInternalDurationRecordWith24HourDays(&d)
-	return storage.Number(temporal.TotalTimeDuration(id.Time, unit))
+	return value.Number(temporal.TotalTimeDuration(id.Time, unit))
 }
 
-func durationToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func durationToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisDuration(cx, this, "toString")
 	d := s.d
 	opts := getOptionsObject(cx, arg(args, 0))

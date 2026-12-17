@@ -83,7 +83,7 @@ func isLoopPollingTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "storage", "collection", "quiet", "engine", "builtin", "builtin/intl",
+	case "runtime/internal/heap", "runtime/value", "runtime/collection", "runtime/quiet", "runtime/engine", "builtin", "builtin/intl",
 		"bytecode", "wtf8", "xstrings", "waiterlist",
 		"json", "regexp", "unorm", "numconv", "modulegraph",
 		"parser", "compiler", "srcpos", "localetag", "temporal", "datetime":
@@ -149,7 +149,7 @@ func TestFrameInvariantBoundary(t *testing.T) {
 }
 
 // TestHostContextBoundary checks that hostContext mutations, SetContinuationData calls, and
-// hasDetachedGlobal checks inside internal/engine stay confined to the unified jobEnvelope
+// hasDetachedGlobal checks inside internal/runtime/engine stay confined to the unified jobEnvelope
 // entry points and explicitly allowlisted boundaries.
 func TestHostContextBoundary(t *testing.T) {
 	t.Parallel()
@@ -260,20 +260,20 @@ func TestHostContextBoundary(t *testing.T) {
 
 // pinnedGlobalSlotsUsers lists the functions that handle pending built-in globals.
 var pinnedGlobalSlotsUsers = map[string]string{
-	"engine.ExecutionContext.QueryOwnProperty":  "resolves pending built-in globals",
-	"engine.ExecutionContext.getOwnProperty":    "resolves pending built-in globals",
-	"engine.ExecutionContext.HasOwnProperty":    "checks pending built-in globals",
-	"engine.ExecutionContext.getProp":           "resolves pending built-in globals on lookup",
-	"engine.ExecutionContext.DeleteProp":        "clears pending built-in globals on delete",
-	"engine.ExecutionContext.OwnKeys":           "includes pending built-in globals in own keys",
-	"engine.ExecutionContext.PreventExtensions": "accounts for pending built-in globals",
+	"runtime/engine.ExecutionContext.QueryOwnProperty":  "resolves pending built-in globals",
+	"runtime/engine.ExecutionContext.getOwnProperty":    "resolves pending built-in globals",
+	"runtime/engine.ExecutionContext.HasOwnProperty":    "checks pending built-in globals",
+	"runtime/engine.ExecutionContext.getProp":           "resolves pending built-in globals on lookup",
+	"runtime/engine.ExecutionContext.DeleteProp":        "clears pending built-in globals on delete",
+	"runtime/engine.ExecutionContext.OwnKeys":           "includes pending built-in globals in own keys",
+	"runtime/engine.ExecutionContext.PreventExtensions": "accounts for pending built-in globals",
 }
 
 // TestObjectExoticGuardBoundary restricts HasGlobalSlots to pending-global resolution.
 func TestObjectExoticGuardBoundary(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		globalSlots := prog.function(t, "Object.HasGlobalSlots")
+		globalSlots := prog.function(t, "ObjectHasGlobalSlots")
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
 			if !strings.HasPrefix(p.path, modulePath) || p.path == storagePath {
@@ -358,12 +358,12 @@ func TestCompleteCacheMutations(t *testing.T) {
 										continue
 									}
 									switch owner {
-									case "storage.CacheEntry.setInstanceShape":
+									case "runtime/internal/heap.CacheEntry.setInstanceShape":
 										if what == "CacheEntry.holder" || what == "CacheEntry.next" {
 											usedAllow[owner] = true
 											continue
 										}
-									case "storage.FuncProto.CorruptCaches":
+									case "runtime/internal/heap.FuncProto.CorruptCaches":
 										usedAllow[owner] = true
 										continue
 									}
@@ -390,7 +390,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 			}
 		}
 
-		for _, name := range []string{"storage.CacheEntry.setInstanceShape", "storage.FuncProto.CorruptCaches"} {
+		for _, name := range []string{"runtime/internal/heap.CacheEntry.setInstanceShape", "runtime/internal/heap.FuncProto.CorruptCaches"} {
 			if !usedAllow[name] {
 				t.Errorf("%s needs no cache-mutation allowlist entry", name)
 			}
@@ -462,7 +462,7 @@ func TestBytecodeInstrRewriteBoundary(t *testing.T) {
 }
 
 // TestObjectFlagShapeBoundary checks that mutations to storage.Object's flags and pinned
-// fields stay confined to an explicit allowlist of internal/storage constructors and
+// fields stay confined to an explicit allowlist of internal/runtime/internal/heap constructors and
 // transition helpers, with tight per-flag allowlists for objIsProto, objNotExtensible,
 // and pinnedGlobalSlots.
 func TestObjectFlagShapeBoundary(t *testing.T) {
@@ -479,12 +479,12 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			}
 		}
 		if storagePkg == nil {
-			t.Fatal("internal/storage package not found")
+			t.Fatal("internal/runtime/internal/heap package not found")
 		}
 		lookupConst := func(name string) types.Object {
 			obj := storagePkg.Scope().Lookup(name)
 			if obj == nil {
-				t.Fatalf("storage.%s not found", name)
+				t.Fatalf("runtime/internal/heap.%s not found", name)
 			}
 			return obj
 		}
@@ -495,87 +495,87 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 		}
 		capabilityAllow := map[string]map[string]bool{
 			"objIsProto": {
-				"storage.Space.markPrototype": true,
+				"runtime/internal/heap.Space.markPrototype": true,
 			},
 			"objNotExtensible": {
-				"storage.Object.MakeNonExtensible":   true,
-				"storage.Object.SealOrFreezePlain":   true,
-				"storage.RealmPart.NewTemplateArray": true,
+				"runtime/internal/heap.ObjectMakeNonExtensible": true,
+				"runtime/internal/heap.ObjectSealOrFreezePlain": true,
+				"runtime/internal/heap.RealmNewTemplateArray":   true,
 			},
 			"pinnedGlobalSlots": {
-				"storage.NewGlobalObject": true,
+				"runtime/internal/heap.NewGlobalObject": true,
 			},
 		}
 
 		allow := map[string]bool{
-			"storage.NewClosure":                                true,
-			"storage.NewGlobalObject":                           true,
-			"storage.NewInstance":                               true,
-			"storage.NewObjectLit":                              true,
-			"storage.newObjectWithStorage":                      true,
-			"storage.NewSimpleInstance":                         true,
-			"storage.newTailObjectWithStorage":                  true,
-			"storage.Object.ExtendExclusive":                    true,
-			"storage.Object.ExtendExclusiveJoined":              true,
-			"storage.Object.ExtendDequeExclusive":               true,
-			"storage.Object.ExtendDequeExclusiveASCII":          true,
-			"storage.Object.ExtendDequeExclusiveJoined":         true,
-			"storage.Object.FreezeLength":                       true,
-			"storage.Object.MakeNonExtensible":                  true,
-			"storage.Object.MarkExclusive":                      true,
-			"storage.Object.MoveElemsTo":                        true,
-			"storage.Object.SealOrFreezePlain":                  true,
-			"storage.Object.Share":                              true,
-			"storage.Object.StartMaterialized":                  true,
-			"storage.Object.appendNum":                          true,
-			"storage.Object.CacheASCII":                         true,
-			"storage.Object.cacheASCIILazy":                     true,
-			"storage.Object.copySharedElems":                    true,
-			"storage.Object.extendExclusive":                    true,
-			"storage.Object.initCombinedElemsAndSlots":          true,
-			"storage.Object.leaveElems":                         true,
-			"storage.Object.leaveSlots":                         true,
-			"storage.Object.newTail":                            true,
-			"storage.Object.packInts":                           true,
-			"storage.Object.packNums":                           true,
-			"storage.Object.setBoxedElems":                      true,
-			"storage.Object.setSharedNums":                      true,
-			"storage.Object.widenIntsToNums":                    true,
-			"storage.PropertyObject.initExotic":                 true,
-			"storage.PropertyObject.initFunction":               true,
-			"storage.PropertyObject.initMaterializedFunction":   true,
-			"storage.RealmPart.AddIndex":                        true,
-			"storage.RealmPart.AddMappedElement":                true,
-			"storage.RealmPart.CloneOrdinaryObject":             true,
-			"storage.RealmPart.ExtendTailASCII":                 true,
-			"storage.RealmPart.Materialize":                     true,
-			"storage.RealmPart.NewArgumentsObject":              true,
-			"storage.RealmPart.NewArrayWithRoom":                true,
-			"storage.RealmPart.NewBuilderString":                true,
-			"storage.RealmPart.NewMatchResultStorage":           true,
-			"storage.RealmPart.NewObjectFromPropertiesUnpolled": true,
-			"storage.RealmPart.NewOrdinaryObjectWithTailRoom":   true,
-			"storage.RealmPart.newOwnedASCIIString":             true,
-			"storage.RealmPart.NewOwnedString":                  true,
-			"storage.RealmPart.NewStringBuilder":                true,
-			"storage.RealmPart.NewTemplateArray":                true,
-			"storage.RealmPart.ReplaceOwn":                      true,
-			"storage.RealmPart.ShiftSparseElements":             true,
-			"storage.RealmPart.SliceString":                     true,
-			"storage.RealmPart.Substring":                       true,
-			"storage.RealmPart.densify":                         true,
-			"storage.RealmPart.sparsifyElems":                   true,
-			"storage.RealmPart.substringASCII":                  true,
-			"storage.Shape.checkExtraSlots":                     true,
-			"storage.Space.EndLazy":                             true,
-			"storage.Space.EndLazyPrototype":                    true,
-			"storage.Space.InitMissHolder":                      true,
-			"storage.Space.MarkLazyPrototype":                   true,
-			"storage.Space.markPrototype":                       true,
-			"storage.Value.AccumulateBigInt":                    true,
-			"storage.promoteReverseFill":                        true,
-			"storage.stringTable.keepLargeHash":                 true,
-			"storage.stringTable.keep":                          true,
+			"runtime/internal/heap.NewClosure":                                true,
+			"runtime/internal/heap.NewGlobalObject":                           true,
+			"runtime/internal/heap.NewInstance":                               true,
+			"runtime/internal/heap.NewObjectLit":                              true,
+			"runtime/internal/heap.newObjectWithStorage":                      true,
+			"runtime/internal/heap.NewSimpleInstance":                         true,
+			"runtime/internal/heap.newTailObjectWithStorage":                  true,
+			"runtime/internal/heap.ObjectExtendExclusive":                     true,
+			"runtime/internal/heap.ObjectExtendExclusiveJoined":               true,
+			"runtime/internal/heap.ObjectExtendDequeExclusive":                true,
+			"runtime/internal/heap.ObjectExtendDequeExclusiveASCII":           true,
+			"runtime/internal/heap.ObjectExtendDequeExclusiveJoined":          true,
+			"runtime/internal/heap.ObjectFreezeLength":                        true,
+			"runtime/internal/heap.ObjectMakeNonExtensible":                   true,
+			"runtime/internal/heap.ObjectMarkExclusive":                       true,
+			"runtime/internal/heap.ObjectMoveElemsTo":                         true,
+			"runtime/internal/heap.ObjectSealOrFreezePlain":                   true,
+			"runtime/internal/heap.ObjectShare":                               true,
+			"runtime/internal/heap.ObjectStartMaterialized":                   true,
+			"runtime/internal/heap.Object.appendNum":                          true,
+			"runtime/internal/heap.ObjectCacheASCII":                          true,
+			"runtime/internal/heap.Object.cacheASCIILazy":                     true,
+			"runtime/internal/heap.Object.copySharedElems":                    true,
+			"runtime/internal/heap.Object.extendExclusive":                    true,
+			"runtime/internal/heap.Object.initCombinedElemsAndSlots":          true,
+			"runtime/internal/heap.Object.leaveElems":                         true,
+			"runtime/internal/heap.Object.leaveSlots":                         true,
+			"runtime/internal/heap.Object.newTail":                            true,
+			"runtime/internal/heap.Object.packInts":                           true,
+			"runtime/internal/heap.Object.packNums":                           true,
+			"runtime/internal/heap.Object.setBoxedElems":                      true,
+			"runtime/internal/heap.Object.setSharedNums":                      true,
+			"runtime/internal/heap.Object.widenIntsToNums":                    true,
+			"runtime/internal/heap.PropertyObject.initExotic":                 true,
+			"runtime/internal/heap.PropertyObject.initFunction":               true,
+			"runtime/internal/heap.PropertyObject.initMaterializedFunction":   true,
+			"runtime/internal/heap.RealmAddIndex":                             true,
+			"runtime/internal/heap.RealmAddMappedElement":                     true,
+			"runtime/internal/heap.RealmCloneOrdinaryObject":                  true,
+			"runtime/internal/heap.RealmExtendTailASCII":                      true,
+			"runtime/internal/heap.RealmMaterialize":                          true,
+			"runtime/internal/heap.RealmNewArgumentsObject":                   true,
+			"runtime/internal/heap.RealmPart.NewArrayWithRoom":                true,
+			"runtime/internal/heap.RealmPart.NewBuilderString":                true,
+			"runtime/internal/heap.RealmNewMatchResultStorage":                true,
+			"runtime/internal/heap.RealmPart.NewObjectFromPropertiesUnpolled": true,
+			"runtime/internal/heap.RealmNewOrdinaryObjectWithTailRoom":        true,
+			"runtime/internal/heap.RealmPart.newOwnedASCIIString":             true,
+			"runtime/internal/heap.RealmPart.NewOwnedString":                  true,
+			"runtime/internal/heap.RealmPart.NewStringBuilder":                true,
+			"runtime/internal/heap.RealmNewTemplateArray":                     true,
+			"runtime/internal/heap.RealmReplaceOwn":                           true,
+			"runtime/internal/heap.RealmShiftSparseElements":                  true,
+			"runtime/internal/heap.RealmPart.SliceString":                     true,
+			"runtime/internal/heap.RealmPart.Substring":                       true,
+			"runtime/internal/heap.RealmPart.densify":                         true,
+			"runtime/internal/heap.RealmPart.sparsifyElems":                   true,
+			"runtime/internal/heap.RealmPart.substringASCII":                  true,
+			"runtime/internal/heap.Shape.checkExtraSlots":                     true,
+			"runtime/internal/heap.SpaceEndLazy":                              true,
+			"runtime/internal/heap.SpaceEndLazyPrototype":                     true,
+			"runtime/internal/heap.SpaceInitMissHolder":                       true,
+			"runtime/internal/heap.SpaceMarkLazyPrototype":                    true,
+			"runtime/internal/heap.Space.markPrototype":                       true,
+			"runtime/internal/heap.ValueAccumulateBigInt":                     true,
+			"runtime/internal/heap.promoteReverseFill":                        true,
+			"runtime/internal/heap.stringTable.keepLargeHash":                 true,
+			"runtime/internal/heap.stringTable.keep":                          true,
 		}
 		usedAllow := map[string]bool{}
 		usedCap := map[string]map[string]bool{}
@@ -658,7 +658,7 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 			switch prog.pkgs[i].path {
 			case modulePath:
 				ekumaPkg = &prog.pkgs[i]
-			case modulePath + "/internal/engine":
+			case modulePath + "/internal/runtime/engine":
 				enginePkg = &prog.pkgs[i]
 			}
 		}
@@ -697,7 +697,7 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 
 		registerNativeFn, ok := enginePkg.pkg.Scope().Lookup("RegisterNative").(*types.Func)
 		if !ok {
-			t.Fatal("engine.RegisterNative not found")
+			t.Fatal("runtime/engine.RegisterNative not found")
 		}
 		registerNativeFn = registerNativeFn.Origin()
 
@@ -755,7 +755,7 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 					return true
 				}
 				fn, ok := used(exprObj(call.Fun)).(*types.Func)
-				if !ok || fn.Pkg() == nil || fn.Pkg().Path() != modulePath+"/internal/engine" {
+				if !ok || fn.Pkg() == nil || fn.Pkg().Path() != modulePath+"/internal/runtime/engine" {
 					return true
 				}
 
@@ -870,22 +870,22 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 			{
 				field:  prog.field(t, "Module", "namespace"),
 				what:   "Module.namespace",
-				owners: []string{"engine.Module.getNamespace"},
+				owners: []string{"runtime/engine.Module.getNamespace"},
 			},
 			{
 				field:  prog.field(t, "Module", "deferredNamespace"),
 				what:   "Module.deferredNamespace",
-				owners: []string{"engine.Module.getDeferredNamespace"},
+				owners: []string{"runtime/engine.Module.getDeferredNamespace"},
 			},
 			{
 				field:  prog.field(t, "Module", "meta"),
 				what:   "Module.meta",
-				owners: []string{"engine.ExecutionContext.importMeta"},
+				owners: []string{"runtime/engine.ExecutionContext.importMeta"},
 			},
 			{
 				field:  prog.field(t, "Module", "topLevelCapability"),
 				what:   "Module.topLevelCapability",
-				owners: []string{"engine.Module.evaluationPromise"},
+				owners: []string{"runtime/engine.Module.evaluationPromise"},
 			},
 		}
 
@@ -914,14 +914,14 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 		// Helpers that construct cached namespaces and capabilities must take no *ExecutionContext
 		// parameter so they cannot accidentally allocate in a caller's realm.
 		contextFreeConstructors := map[string]bool{
-			"engine.Module.getNamespace":         false,
-			"engine.Module.getDeferredNamespace": false,
-			"engine.Module.newNamespace":         false,
-			"engine.Module.evaluationPromise":    false,
+			"runtime/engine.Module.getNamespace":         false,
+			"runtime/engine.Module.getDeferredNamespace": false,
+			"runtime/engine.Module.newNamespace":         false,
+			"runtime/engine.Module.evaluationPromise":    false,
 		}
 		mustReferenceRealmContext := map[string]bool{
-			"engine.Module.newNamespace":      false,
-			"engine.Module.evaluationPromise": false,
+			"runtime/engine.Module.newNamespace":      false,
+			"runtime/engine.Module.evaluationPromise": false,
 		}
 
 		used := make([]map[string]bool, len(rules))
@@ -1047,7 +1047,7 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 }
 
 // TestCompilerImportBoundary enforces that internal/compiler does not depend (directly or
-// transitively) on internal/storage or internal/engine.
+// transitively) on internal/runtime/internal/heap or internal/runtime/engine.
 func TestCompilerImportBoundary(t *testing.T) {
 	t.Parallel()
 	const compilerPath = modulePath + "/internal/compiler"
@@ -1496,8 +1496,8 @@ func TestUnsafeBoundary(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		allowedFiles := map[string]string{
-			"vm.go":                    "tracks host Value slice element addresses for cycle detection",
-			"internal/engine/frame.go": "compile-time frame struct size assertion",
+			"vm.go":                            "tracks host Value slice element addresses for cycle detection",
+			"internal/runtime/engine/frame.go": "compile-time frame struct size assertion",
 		}
 		if prog.goos == "windows" {
 			allowedFiles["internal/intl/locale/system_windows.go"] = "Windows GetUserDefaultLocaleName UTF-16 buffer pointer"

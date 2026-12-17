@@ -7,14 +7,14 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func StringifyLimit(cx *engine.ExecutionContext, v, space storage.Value, limit int) storage.Value {
+func StringifyLimit(cx *engine.ExecutionContext, v, space value.Value, limit int) value.Value {
 	var s Stringifier
-	return s.stringify(cx, v, storage.Undefined, space, limit)
+	return s.stringify(cx, v, value.Undefined, space, limit)
 }
 
 var (
@@ -93,8 +93,8 @@ func AssertStringifierClean(t *testing.T, s *Stringifier) {
 }
 
 // ParseWithRecord is like [Parser.Parse], and also returns the parse record of the value.
-func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (storage.Value, *record) {
-	return p.parse(cx, src, storage.Value{}, true)
+func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (value.Value, *record) {
+	return p.parse(cx, src, value.Value{}, true)
 }
 
 // ObjectRecordStats returns the key slice length, entry slice length, and index map length of r.

@@ -8,24 +8,24 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
 // getFlags returns ToString(Get(r, "flags")).
-func getFlags(cx *engine.ExecutionContext, r *storage.Object) storage.Value {
-	return cx.ToStringValue(cx.Get(r, storage.NamedKey(cx.Key(storage.KeyFlags))))
+func getFlags(cx *engine.ExecutionContext, r *value.Object) value.Value {
+	return cx.ToStringValue(cx.Get(r, value.NamedKey(cx.Key(value.KeyFlags))))
 }
 
 // getMatchFlags reports whether ToString(Get(r, "flags")) contains g, and whether it contains u or v.
-func getMatchFlags(cx *engine.ExecutionContext, r *storage.Object) (global, fullUnicode bool) {
+func getMatchFlags(cx *engine.ExecutionContext, r *value.Object) (global, fullUnicode bool) {
 	if m := cx.Quiet().UnmodifiedRegExpMatcher(r); m != nil {
 		f := m.Flags()
 		return f&regexp.FlagGlobal != 0, f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
@@ -35,10 +35,10 @@ func getMatchFlags(cx *engine.ExecutionContext, r *storage.Object) (global, full
 }
 
 // getLastIndex returns ToLength(Get(r, "lastIndex")).
-func getLastIndex(cx *engine.ExecutionContext, r *storage.Object) int64 {
+func getLastIndex(cx *engine.ExecutionContext, r *value.Object) int64 {
 	v, ok := cx.Quiet().RegExpLastIndex(r)
 	if !ok {
-		v = cx.Get(r, storage.NamedKey(cx.Key(storage.KeyLastIndex)))
+		v = cx.Get(r, value.NamedKey(cx.Key(value.KeyLastIndex)))
 	}
 	if v.IsNumber() {
 		return numericLastIndex(v.Number())
@@ -53,9 +53,9 @@ func numericLastIndex(n float64) int64 {
 	return numconv.ToLength(n)
 }
 
-func setLastIndex(cx *engine.ExecutionContext, r *storage.Object, n int64) {
-	if !cx.Quiet().SetRegExpLastIndex(r, storage.Number(float64(n))) {
-		cx.Set(r, storage.NamedKey(cx.Key(storage.KeyLastIndex)), storage.Number(float64(n)))
+func setLastIndex(cx *engine.ExecutionContext, r *value.Object, n int64) {
+	if !cx.Quiet().SetRegExpLastIndex(r, value.Number(float64(n))) {
+		cx.Set(r, value.NamedKey(cx.Key(value.KeyLastIndex)), value.Number(float64(n)))
 	}
 }
 
@@ -63,7 +63,7 @@ func setLastIndex(cx *engine.ExecutionContext, r *storage.Object, n int64) {
 // the property converted to a length, up to the creation of the match array.
 // It returns the code unit indices of the captures, which are valid until the next match,
 // or nil when there is no match.
-func builtinExecRaw(cx *engine.ExecutionContext, r *storage.Object, s storage.Value, lastIndex int64) []int {
+func builtinExecRaw(cx *engine.ExecutionContext, r *value.Object, s value.Value, lastIndex int64) []int {
 	re := r.RegExpMatcher()
 	f := re.Flags()
 	global, sticky := f&regexp.FlagGlobal != 0, f&regexp.FlagSticky != 0
@@ -96,10 +96,10 @@ func builtinExecRaw(cx *engine.ExecutionContext, r *storage.Object, s storage.Va
 }
 
 // groupsObject returns the groups object of a match of re, or undefined when re has no named groups.
-func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i int) storage.Value) storage.Value {
+func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i int) value.Value) value.Value {
 	names := re.Names()
 	if len(names) == 0 {
-		return storage.Undefined
+		return value.Undefined
 	}
 	g := cx.NewObject(nil)
 	if !re.HasDuplicateNames() {
@@ -109,9 +109,9 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 			if name == "" {
 				continue
 			}
-			cx.CreateDataPropertyOrThrow(g, storage.NamedKey(cx.Intern(name)), vals(i))
+			cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), vals(i))
 		}
-		return storage.ObjectValue(g)
+		return value.ObjectValue(g)
 	}
 	matched := map[wtf8.String]bool{}
 	for i := 1; i <= re.GroupCount(); i++ {
@@ -124,25 +124,25 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		if !v.IsUndefined() {
 			matched[name] = true
 		}
-		cx.CreateDataPropertyOrThrow(g, storage.NamedKey(cx.Intern(name)), v)
+		cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), v)
 	}
-	return storage.ObjectValue(g)
+	return value.ObjectValue(g)
 }
 
 // builtinExec implements RegExpBuiltinExec.
-func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value) storage.Value {
+func builtinExec(cx *engine.ExecutionContext, r *value.Object, s value.Value) value.Value {
 	// Converting lastIndex can run JavaScript that recompiles r.
 	lastIndex := getLastIndex(cx, r)
 	caps := builtinExecRaw(cx, r, s, lastIndex)
 	if caps == nil {
-		return storage.Null
+		return value.Null
 	}
 	re := r.RegExpMatcher()
 	n := re.GroupCount()
-	if int64(n)+1 > storage.MaxValueSliceLen() || re.Flags()&regexp.FlagHasIndices != 0 && storage.MaxValueSliceLen() < 2 {
+	if int64(n)+1 > value.MaxValueSliceLen() || re.Flags()&regexp.FlagHasIndices != 0 && value.MaxValueSliceLen() < 2 {
 		cx.ThrowRangeError("invalid array length")
 	}
-	index := storage.Number(float64(caps[0]))
+	index := value.Number(float64(caps[0]))
 	nprops := 3
 	if re.Flags()&regexp.FlagHasIndices != 0 {
 		nprops = 4
@@ -153,52 +153,52 @@ func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value
 		} else {
 			matched = cx.Quiet().LastMatchCapture(s, caps, 0)
 		}
-		return storage.ObjectValue(cx.NewLiteralMatchResult(matched, index, s))
+		return value.ObjectValue(cx.NewLiteralMatchResult(matched, index, s))
 	}
 	a := cx.NewArrayWithRoom(n+1, nprops)
 	for i := 0; i <= n; i++ {
 		cx.PollAt(int64(i))
 		a.SetElement(int64(i), cx.Quiet().LastMatchCapture(s, caps, i))
 	}
-	var pairs []storage.Value
+	var pairs []value.Value
 	if re.Flags()&regexp.FlagHasIndices != 0 {
 		pairs = engine.MakeValues(cx, int64(n+1))
 		for i := range pairs {
 			cx.PollAt(int64(i))
 			if caps[2*i] >= 0 {
-				pairs[i] = storage.ObjectValue(cx.NewArrayPair(
-					storage.Number(float64(caps[2*i])),
-					storage.Number(float64(caps[2*i+1])),
+				pairs[i] = value.ObjectValue(cx.NewArrayPair(
+					value.Number(float64(caps[2*i])),
+					value.Number(float64(caps[2*i+1])),
 				))
 			}
 		}
 	}
-	groups := groupsObject(cx, re, func(i int) storage.Value {
-		v, _ := storage.Element(a, int64(i))
+	groups := groupsObject(cx, re, func(i int) value.Value {
+		v, _ := value.Element(a, int64(i))
 		return v
 	})
 	if pairs == nil {
 		cx.DefineMatchResultProperties(a, index, s, groups)
-		return storage.ObjectValue(a)
+		return value.ObjectValue(a)
 	}
 	ia := cx.NewArray(pairs)
-	cx.CreateDataPropertyOrThrow(ia, storage.NamedKey(cx.Key(storage.KeyGroups)), groupsObject(cx, re, func(i int) storage.Value { return pairs[i] }))
-	cx.DefineMatchResultPropertiesWithIndices(a, index, s, groups, storage.ObjectValue(ia))
-	return storage.ObjectValue(a)
+	cx.CreateDataPropertyOrThrow(ia, value.NamedKey(cx.Key(value.KeyGroups)), groupsObject(cx, re, func(i int) value.Value { return pairs[i] }))
+	cx.DefineMatchResultPropertiesWithIndices(a, index, s, groups, value.ObjectValue(ia))
+	return value.ObjectValue(a)
 }
 
 // execMatch performs RegExpExec, returning capture indices or the result object, or both nil for no match.
-func execMatch(cx *engine.ExecutionContext, r *storage.Object, s storage.Value) ([]int, *storage.Object) {
-	var exec, index storage.Value
+func execMatch(cx *engine.ExecutionContext, r *value.Object, s value.Value) ([]int, *value.Object) {
+	var exec, index value.Value
 	if cx.Quiet().UnmodifiedRegExpMatcher(r) != nil {
 		index, _ = cx.Quiet().RegExpLastIndex(r)
-		exec = storage.ObjectValue(cx.Intrinsic(storage.IntrinsicRegExpPrototypeExec))
+		exec = value.ObjectValue(cx.Intrinsic(value.IntrinsicRegExpPrototypeExec))
 	} else {
 		// The callers execute r once per match.
 		cx.PollStep()
-		exec = cx.Get(r, storage.NamedKey(cx.Key(storage.KeyExec)))
-		if exec.IsObject() && exec.Object() == cx.Intrinsic(storage.IntrinsicRegExpPrototypeExec) && r.RegExpMatcher() != nil {
-			if d, _ := cx.GetOwnProperty(r, storage.NamedKey(cx.Key(storage.KeyLastIndex))); d.Writable() {
+		exec = cx.Get(r, value.NamedKey(cx.Key(value.KeyExec)))
+		if exec.IsObject() && exec.Object() == cx.Intrinsic(value.IntrinsicRegExpPrototypeExec) && r.RegExpMatcher() != nil {
+			if d, _ := cx.GetOwnProperty(r, value.NamedKey(cx.Key(value.KeyLastIndex))); d.Writable() {
 				index = d.Value()
 			}
 		}
@@ -218,14 +218,14 @@ func execMatch(cx *engine.ExecutionContext, r *storage.Object, s storage.Value) 
 // cloneRegExp returns a new RegExp object with the pattern src and the flags flags. It does what
 // Construct(%RegExp%, « r, flags ») does for a RegExp object r with the source src for which
 // [quiet.Context.UnmodifiedRegExpMatcher] returns a matcher.
-func cloneRegExp(cx *engine.ExecutionContext, src wtf8.String, flags storage.Value) *storage.Object {
-	return cx.RegExpInitialize(cx.RegExpAlloc(cx.Intrinsic(storage.IntrinsicRegExp)), cx.NewString(src), flags)
+func cloneRegExp(cx *engine.ExecutionContext, src wtf8.String, flags value.Value) *value.Object {
+	return cx.RegExpInitialize(cx.RegExpAlloc(cx.Intrinsic(value.IntrinsicRegExp)), cx.NewString(src), flags)
 }
 
 // regExpExecWith implements RegExpExec with the value of r.exec already read.
-func regExpExecWith(cx *engine.ExecutionContext, r *storage.Object, s storage.Value, exec storage.Value) storage.Value {
+func regExpExecWith(cx *engine.ExecutionContext, r *value.Object, s value.Value, exec value.Value) value.Value {
 	if exec.IsCallable() {
-		res := cx.Call(exec.Object(), storage.ObjectValue(r), s)
+		res := cx.Call(exec.Object(), value.ObjectValue(r), s)
 		if !res.IsObject() && !res.IsNull() {
 			cx.ThrowTypeError("the result of a RegExp exec method must be an object or null")
 		}
@@ -238,35 +238,35 @@ func regExpExecWith(cx *engine.ExecutionContext, r *storage.Object, s storage.Va
 }
 
 // regExpExec implements RegExpExec.
-func regExpExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value) storage.Value {
+func regExpExec(cx *engine.ExecutionContext, r *value.Object, s value.Value) value.Value {
 	// The caller may execute r many times.
 	cx.PollStep()
-	exec := cx.Get(r, storage.NamedKey(cx.Key(storage.KeyExec)))
+	exec := cx.Get(r, value.NamedKey(cx.Key(value.KeyExec)))
 	return regExpExecWith(cx, r, s, exec)
 }
 
 // isRegExp implements IsRegExp.
-func isRegExp(cx *engine.ExecutionContext, v storage.Value) bool {
+func isRegExp(cx *engine.ExecutionContext, v value.Value) bool {
 	if !v.IsObject() {
 		return false
 	}
-	if m := cx.GetV(v, cx.WellKnownSymbol(storage.SymbolMatch)); !m.IsUndefined() {
-		return storage.ToBoolean(m)
+	if m := cx.GetV(v, cx.WellKnownSymbol(value.SymbolMatch)); !m.IsUndefined() {
+		return value.ToBoolean(m)
 	}
 	return v.Object().IsRegExpObject()
 }
 
 // requireGlobalRegExp throws the TypeError of String.prototype[name] when o is a RegExp
 // object, by IsRegExp, whose flags do not include g.
-func requireGlobalRegExp(cx *engine.ExecutionContext, o *storage.Object, name string) {
+func requireGlobalRegExp(cx *engine.ExecutionContext, o *value.Object, name string) {
 	var global bool
 	if m := cx.Quiet().UnmodifiedRegExpMatcher(o); m != nil {
 		global = m.Flags()&regexp.FlagGlobal != 0
 	} else {
-		if !isRegExp(cx, storage.ObjectValue(o)) {
+		if !isRegExp(cx, value.ObjectValue(o)) {
 			return
 		}
-		flags := cx.GetV(storage.ObjectValue(o), cx.Intern("flags"))
+		flags := cx.GetV(value.ObjectValue(o), cx.Intern("flags"))
 		cx.RequireObjectCoercible(flags, "String.prototype."+name)
 		global = wtf8.IndexByte(cx, cx.ToString(flags), 'g') >= 0
 	}
@@ -276,20 +276,20 @@ func requireGlobalRegExp(cx *engine.ExecutionContext, o *storage.Object, name st
 }
 
 // regExpCreate implements RegExpCreate.
-func regExpCreate(cx *engine.ExecutionContext, p, f storage.Value) *storage.Object {
-	return cx.RegExpInitialize(cx.RegExpAlloc(cx.Intrinsic(storage.IntrinsicRegExp)), p, f)
+func regExpCreate(cx *engine.ExecutionContext, p, f value.Value) *value.Object {
+	return cx.RegExpInitialize(cx.RegExpAlloc(cx.Intrinsic(value.IntrinsicRegExp)), p, f)
 }
 
 // speciesConstructor implements SpeciesConstructor.
-func speciesConstructor(cx *engine.ExecutionContext, o *storage.Object, def *storage.Object) *storage.Object {
-	c := cx.Get(o, storage.NamedKey(cx.Key(storage.KeyConstructor)))
+func speciesConstructor(cx *engine.ExecutionContext, o *value.Object, def *value.Object) *value.Object {
+	c := cx.Get(o, value.NamedKey(cx.Key(value.KeyConstructor)))
 	if c.IsUndefined() {
 		return def
 	}
 	if !c.IsObject() {
 		cx.ThrowTypeError("object.constructor is not an object")
 	}
-	s := cx.GetV(c, cx.WellKnownSymbol(storage.SymbolSpecies))
+	s := cx.GetV(c, cx.WellKnownSymbol(value.SymbolSpecies))
 	if s.IsNullish() {
 		return def
 	}
@@ -387,55 +387,55 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 // flagProps lists the flag accessors of RegExp.prototype in the order of the flags getter.
 var flagProps = []struct {
 	name   string
-	key    storage.CommonKey
+	key    value.CommonKey
 	flag   regexp.Flags
-	getter storage.Native
+	getter value.Native
 }{
 	{
 		name:   "hasIndices",
-		key:    storage.KeyHasIndices,
+		key:    value.KeyHasIndices,
 		flag:   regexp.FlagHasIndices,
 		getter: engine.RegisterNative(regExpFlagNative("hasIndices", regexp.FlagHasIndices)),
 	},
 	{
 		name:   "global",
-		key:    storage.KeyGlobal,
+		key:    value.KeyGlobal,
 		flag:   regexp.FlagGlobal,
 		getter: engine.RegisterNative(regExpFlagNative("global", regexp.FlagGlobal)),
 	},
 	{
 		name:   "ignoreCase",
-		key:    storage.KeyIgnoreCase,
+		key:    value.KeyIgnoreCase,
 		flag:   regexp.FlagIgnoreCase,
 		getter: engine.RegisterNative(regExpFlagNative("ignoreCase", regexp.FlagIgnoreCase)),
 	},
 	{
 		name:   "multiline",
-		key:    storage.KeyMultiline,
+		key:    value.KeyMultiline,
 		flag:   regexp.FlagMultiline,
 		getter: engine.RegisterNative(regExpFlagNative("multiline", regexp.FlagMultiline)),
 	},
 	{
 		name:   "dotAll",
-		key:    storage.KeyDotAll,
+		key:    value.KeyDotAll,
 		flag:   regexp.FlagDotAll,
 		getter: engine.RegisterNative(regExpFlagNative("dotAll", regexp.FlagDotAll)),
 	},
 	{
 		name:   "unicode",
-		key:    storage.KeyUnicode,
+		key:    value.KeyUnicode,
 		flag:   regexp.FlagUnicode,
 		getter: engine.RegisterNative(regExpFlagNative("unicode", regexp.FlagUnicode)),
 	},
 	{
 		name:   "unicodeSets",
-		key:    storage.KeyUnicodeSets,
+		key:    value.KeyUnicodeSets,
 		flag:   regexp.FlagUnicodeSets,
 		getter: engine.RegisterNative(regExpFlagNative("unicodeSets", regexp.FlagUnicodeSets)),
 	},
 	{
 		name:   "sticky",
-		key:    storage.KeySticky,
+		key:    value.KeySticky,
 		flag:   regexp.FlagSticky,
 		getter: engine.RegisterNative(regExpFlagNative("sticky", regexp.FlagSticky)),
 	},
@@ -446,22 +446,22 @@ var flagProps = []struct {
 //
 //go:noinline
 func regExpFlagNative(name string, flag regexp.Flags) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		if !this.IsObject() {
 			cx.ThrowTypeError("RegExp.prototype." + name + " getter called on non-object")
 		}
 		re := this.Object().RegExpMatcher()
 		if re == nil {
-			if this.Object() == cx.Intrinsic(storage.IntrinsicRegExpPrototype) {
-				return storage.Undefined
+			if this.Object() == cx.Intrinsic(value.IntrinsicRegExpPrototype) {
+				return value.Undefined
 			}
 			cx.ThrowTypeError("RegExp.prototype." + name + " getter called on non-RegExp object")
 		}
-		return storage.Bool(re.Flags()&flag != 0)
+		return value.Bool(re.Flags()&flag != 0)
 	}
 }
 
-func thisRegExp(cx *engine.ExecutionContext, this storage.Value, what string) *storage.Object {
+func thisRegExp(cx *engine.ExecutionContext, this value.Value, what string) *value.Object {
 	if !this.IsObject() || this.Object().RegExpMatcher() == nil {
 		cx.ThrowTypeError("RegExp.prototype." + what + " requires that 'this' be a RegExp object")
 	}
@@ -491,16 +491,16 @@ var (
 )
 
 func initRegExp(cx *engine.ExecutionContext) {
-	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	cx.SetIntrinsic(storage.IntrinsicRegExpPrototype, proto)
-	ctor := lazyConstructor(cx, "RegExp", 2, storage.IntrinsicRegExpPrototype, nativeRegExpConstructor)
-	cx.SetIntrinsic(storage.IntrinsicRegExp, ctor)
-	cx.DefineAccessor(ctor, cx.WellKnownSymbol(storage.SymbolSpecies), cx.NewNative("get [Symbol.species]", 0, nativeReturnThis), nil, storage.FlagConfigurable)
+	proto := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(value.IntrinsicRegExpPrototype, proto)
+	ctor := lazyConstructor(cx, "RegExp", 2, value.IntrinsicRegExpPrototype, nativeRegExpConstructor)
+	cx.SetIntrinsic(value.IntrinsicRegExp, ctor)
+	cx.DefineAccessor(ctor, cx.WellKnownSymbol(value.SymbolSpecies), cx.NewNative("get [Symbol.species]", 0, nativeReturnThis), nil, value.FlagConfigurable)
 
 	// exec and test borrow the RegExp object of a literal they are called on. They run no script
 	// code before the last use of it, except the conversion of an object argument.
 	exec := method(cx, proto, "exec", 1, nativeRegExpExecMethod)
-	cx.SetIntrinsic(storage.IntrinsicRegExpPrototypeExec, exec)
+	cx.SetIntrinsic(value.IntrinsicRegExpPrototypeExec, exec)
 	cx.LendRegExpLiteralReceivers(exec)
 	cx.LendRegExpLiteralReceivers(method(cx, proto, "test", 1, nativeRegExpTest))
 	method(cx, proto, "toString", 0, nativeRegExpToString)
@@ -508,61 +508,61 @@ func initRegExp(cx *engine.ExecutionContext) {
 	for _, fp := range flagProps {
 		getter(cx, proto, cx.Key(fp.key), wtf8.String(fp.name), fp.getter)
 	}
-	getter(cx, proto, cx.Key(storage.KeyFlags), "flags", nativeRegExpFlags)
-	getter(cx, proto, cx.Key(storage.KeySource), "source", nativeRegExpSource)
+	getter(cx, proto, cx.Key(value.KeyFlags), "flags", nativeRegExpFlags)
+	getter(cx, proto, cx.Key(value.KeySource), "source", nativeRegExpSource)
 
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolMatch), "[Symbol.match]", 1, nativeRegExpMatch)
+	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolMatch), "[Symbol.match]", 1, nativeRegExpMatch)
 
-	iterProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicIteratorPrototype))
-	cx.SetIntrinsic(storage.IntrinsicRegExpStringIteratorPrototype, iterProto)
+	iterProto := cx.NewObject(cx.Intrinsic(value.IntrinsicIteratorPrototype))
+	cx.SetIntrinsic(value.IntrinsicRegExpStringIteratorPrototype, iterProto)
 	method(cx, iterProto, "next", 0, nativeRegExpStringIteratorNext)
-	cx.Define(iterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("RegExp String Iterator"), storage.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("RegExp String Iterator"), value.FlagConfigurable)
 
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolMatchAll), "[Symbol.matchAll]", 1, nativeRegExpMatchAll)
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolReplace), "[Symbol.replace]", 2, nativeRegExpReplaceMethod)
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolSearch), "[Symbol.search]", 1, nativeRegExpSearch)
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolSplit), "[Symbol.split]", 2, nativeRegExpSplitMethod)
+	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolMatchAll), "[Symbol.matchAll]", 1, nativeRegExpMatchAll)
+	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolReplace), "[Symbol.replace]", 2, nativeRegExpReplaceMethod)
+	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolSearch), "[Symbol.search]", 1, nativeRegExpSearch)
+	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolSplit), "[Symbol.split]", 2, nativeRegExpSplitMethod)
 
 	method(cx, ctor, "escape", 1, nativeRegExpEscapeMethod)
 
 	cx.InitLegacyRegExpStaticProperties()
 	for _, p := range legacyStatics {
-		cx.Define(ctor, cx.InternUnpolled(p.name), p.accessor, storage.FlagConfigurable|storage.FlagAccessor)
+		cx.Define(ctor, cx.InternUnpolled(p.name), p.accessor, value.FlagConfigurable|value.FlagAccessor)
 	}
 
 	// The fast paths read these properties of an unmodified RegExp object without a lookup:
 	// the flag accessors, exec, constructor and @@species for SpeciesConstructor, and @@match
 	// for the IsRegExp of the RegExp constructor. The String methods that borrow RegExp objects
 	// read @@match, @@replace, @@search and @@split without running script code.
-	protoKeys := []*storage.Object{
-		cx.Key(storage.KeyFlags),
-		cx.Key(storage.KeyExec),
-		cx.Key(storage.KeyConstructor),
-		cx.WellKnownSymbol(storage.SymbolMatch),
-		cx.WellKnownSymbol(storage.SymbolReplace),
-		cx.WellKnownSymbol(storage.SymbolSearch),
-		cx.WellKnownSymbol(storage.SymbolSplit),
+	protoKeys := []*value.Object{
+		cx.Key(value.KeyFlags),
+		cx.Key(value.KeyExec),
+		cx.Key(value.KeyConstructor),
+		cx.WellKnownSymbol(value.SymbolMatch),
+		cx.WellKnownSymbol(value.SymbolReplace),
+		cx.WellKnownSymbol(value.SymbolSearch),
+		cx.WellKnownSymbol(value.SymbolSplit),
 	}
 	for _, fp := range flagProps {
 		protoKeys = append(protoKeys, cx.Key(fp.key))
 	}
-	cx.RecordRegExpOriginals(protoKeys, []*storage.Object{cx.WellKnownSymbol(storage.SymbolSpecies)})
+	cx.RecordRegExpOriginals(protoKeys, []*value.Object{cx.WellKnownSymbol(value.SymbolSpecies)})
 }
 
-func regExpConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	pattern, flags := arg(args, 0), arg(args, 1)
 	patternIsRegExp := isRegExp(cx, pattern)
 	nt := cx.GetNewTarget()
 	if nt == nil {
-		nt = cx.Intrinsic(storage.IntrinsicRegExp)
+		nt = cx.Intrinsic(value.IntrinsicRegExp)
 		if patternIsRegExp && flags.IsUndefined() {
-			pc := cx.GetV(pattern, cx.Key(storage.KeyConstructor))
+			pc := cx.GetV(pattern, cx.Key(value.KeyConstructor))
 			if pc.IsObject() && pc.Object() == nt {
 				return pattern
 			}
 		}
 	}
-	var p, f storage.Value
+	var p, f value.Value
 	switch {
 	case pattern.IsObject() && pattern.Object().IsRegExpObject():
 		src, fl := pattern.Object().RegExpOriginal()
@@ -573,9 +573,9 @@ func regExpConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 			f = flags
 		}
 	case patternIsRegExp:
-		p = cx.GetV(pattern, cx.Key(storage.KeySource))
+		p = cx.GetV(pattern, cx.Key(value.KeySource))
 		if flags.IsUndefined() {
-			f = cx.GetV(pattern, cx.Key(storage.KeyFlags))
+			f = cx.GetV(pattern, cx.Key(value.KeyFlags))
 		} else {
 			f = flags
 		}
@@ -583,10 +583,10 @@ func regExpConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 		p, f = pattern, flags
 	}
 	o := cx.RegExpAlloc(nt)
-	return storage.ObjectValue(cx.RegExpInitialize(o, p, f))
+	return value.ObjectValue(cx.RegExpInitialize(o, p, f))
 }
 
-func regExpExecMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpExecMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if arg(args, 0).IsObject() {
 		this = cx.OwnRegExp(this)
 	}
@@ -595,20 +595,20 @@ func regExpExecMethod(cx *engine.ExecutionContext, this storage.Value, args []st
 	return builtinExec(cx, r, s)
 }
 
-func regExpTest(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpTest(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if arg(args, 0).IsObject() {
 		this = cx.OwnRegExp(this)
 	}
 	r := thisObject(cx, this, "RegExp.prototype.test")
 	s := cx.ToStringValue(arg(args, 0))
 	caps, result := execMatch(cx, r, s)
-	return storage.Bool(caps != nil || result != nil)
+	return value.Bool(caps != nil || result != nil)
 }
 
-func regExpToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisObject(cx, this, "RegExp.prototype.toString")
-	src := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeySource))))
-	fl := cx.ToString(cx.Get(r, storage.NamedKey(cx.Key(storage.KeyFlags))))
+	src := cx.ToString(cx.Get(r, value.NamedKey(cx.Key(value.KeySource))))
+	fl := cx.ToString(cx.Get(r, value.NamedKey(cx.Key(value.KeyFlags))))
 	if len(src) > limits.MaxStringLength-2 || len(fl) > limits.MaxStringLength-2-len(src) {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -621,7 +621,7 @@ func regExpToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return cx.NewBuilderString(&b.Builder)
 }
 
-func regExpCompile(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpCompile(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := thisRegExp(cx, this, "compile")
 	if !cx.IsRegExpOfCurrentRealm(o) {
 		cx.ThrowTypeError("RegExp.prototype.compile cannot be used on a RegExp object of another realm")
@@ -638,30 +638,30 @@ func regExpCompile(cx *engine.ExecutionContext, this storage.Value, args []stora
 		src, fl := pattern.Object().RegExpOriginal()
 		p, f = cx.NewString(src), cx.NewString(fl)
 	}
-	return storage.ObjectValue(cx.RegExpInitialize(o, p, f))
+	return value.ObjectValue(cx.RegExpInitialize(o, p, f))
 }
 
-func regExpFlags(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpFlags(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisObject(cx, this, "RegExp.prototype.flags getter")
 	if m := cx.Quiet().UnmodifiedRegExpMatcher(r); m != nil {
 		return cx.RegExpFlagsString(m.Flags())
 	}
 	var f regexp.Flags
 	for _, fp := range flagProps {
-		if storage.ToBoolean(cx.Get(r, storage.NamedKey(cx.Key(fp.key)))) {
+		if value.ToBoolean(cx.Get(r, value.NamedKey(cx.Key(fp.key)))) {
 			f |= fp.flag
 		}
 	}
 	return cx.RegExpFlagsString(f)
 }
 
-func regExpSource(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpSource(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if !this.IsObject() {
 		cx.ThrowTypeError("RegExp.prototype.source getter called on non-object")
 	}
 	o := this.Object()
 	if o.RegExpMatcher() == nil {
-		if o == cx.Intrinsic(storage.IntrinsicRegExpPrototype) {
+		if o == cx.Intrinsic(value.IntrinsicRegExpPrototype) {
 			return cx.NewString("(?:)")
 		}
 		cx.ThrowTypeError("RegExp.prototype.source getter called on non-RegExp object")
@@ -672,9 +672,9 @@ func regExpSource(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return cx.NewString(escaped)
 }
 
-func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp.Regexp, s storage.Value) (storage.Value, bool) {
+func matchUnmodified(cx *engine.ExecutionContext, rx *value.Object, re *regexp.Regexp, s value.Value) (value.Value, bool) {
 	if lastIndex, ok := cx.Quiet().RegExpLastIndex(rx); !ok || !lastIndex.IsNumber() {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	if re.Flags()&regexp.FlagGlobal == 0 {
 		return builtinExec(cx, rx, s), true
@@ -688,10 +688,10 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 	case quiet.UnmodifiedLengthOverflow:
 		cx.ThrowRangeError("invalid array length")
 	}
-	return storage.Undefined, false
+	return value.Undefined, false
 }
 
-func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpMatch(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	rx := thisObject(cx, this, "RegExp.prototype[Symbol.match]")
 	s := cx.ToStringValue(arg(args, 0))
 	global, fullUnicode := getMatchFlags(cx, rx)
@@ -699,14 +699,14 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 		return regExpExec(cx, rx, s)
 	}
 	setLastIndex(cx, rx, 0)
-	var out []storage.Value
+	var out []value.Value
 	for {
-		var matchStr storage.Value
+		var matchStr value.Value
 		caps, result := execMatch(cx, rx, s)
 		if caps != nil {
 			matchStr = quiet.Capture(cx.Quiet(), s, caps, 0)
 		} else if result != nil {
-			matchStr = cx.ToStringValue(cx.Get(result, storage.IndexKey(0)))
+			matchStr = cx.ToStringValue(cx.Get(result, value.IndexKey(0)))
 		} else {
 			break
 		}
@@ -717,9 +717,9 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 		}
 	}
 	if len(out) == 0 {
-		return storage.Null
+		return value.Null
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
 // nativeRegExpStringIteratorNext is %RegExpStringIteratorPrototype%.next.
@@ -729,44 +729,44 @@ var nativeRegExpStringIteratorNext = engine.RegisterIteratorNext(
 	regExpStringIteratorStep,
 )
 
-func regExpStringIteratorStep(cx *engine.ExecutionContext, _ storage.Value, st *regexpStringIterator) (storage.Value, bool) {
+func regExpStringIteratorStep(cx *engine.ExecutionContext, _ value.Value, st *regexpStringIterator) (value.Value, bool) {
 	if st.done {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	r, s, global, fullUnicode := st.r, st.s, st.global, st.fullUnicode
 	m := regExpExec(cx, r, s)
 	if m.IsNull() {
 		st.Release()
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	if !global {
 		st.Release()
 		return m, true
 	}
-	if cx.ToString(cx.Get(m.Object(), storage.IndexKey(0))) == "" {
+	if cx.ToString(cx.Get(m.Object(), value.IndexKey(0))) == "" {
 		i := getLastIndex(cx, r)
 		setLastIndex(cx, r, quiet.AdvanceStringIndex(cx, s, i, fullUnicode))
 	}
 	return m, true
 }
 
-func regExpMatchAll(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpMatchAll(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisObject(cx, this, "RegExp.prototype[Symbol.matchAll]")
 	s := cx.CopyString(cx.ToStringValue(arg(args, 0)))
-	var flags storage.Value
-	var matcher *storage.Object
+	var flags value.Value
+	var matcher *value.Object
 	if src, m, ok := quiet.UnmodifiedPattern(cx.Quiet(), r); ok {
 		flags = cx.RegExpFlagsString(m.Flags())
 		matcher = cloneRegExp(cx, src, flags)
 	} else {
-		c := speciesConstructor(cx, r, cx.Intrinsic(storage.IntrinsicRegExp))
+		c := speciesConstructor(cx, r, cx.Intrinsic(value.IntrinsicRegExp))
 		flags = getFlags(cx, r)
-		matcher = cx.Construct(c, []storage.Value{storage.ObjectValue(r), flags}, c)
+		matcher = cx.Construct(c, []value.Value{value.ObjectValue(r), flags}, c)
 	}
 	lastIndex := getLastIndex(cx, r)
 	setLastIndex(cx, matcher, lastIndex)
 	fl := flags.String()
-	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicRegExpStringIteratorPrototype), &regexpStringIterator{
+	return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicRegExpStringIteratorPrototype), &regexpStringIterator{
 		r:           matcher,
 		s:           s,
 		global:      wtf8.IndexByte(cx, fl, 'g') >= 0,
@@ -774,41 +774,41 @@ func regExpMatchAll(cx *engine.ExecutionContext, this storage.Value, args []stor
 	}))
 }
 
-func regExpReplaceMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpReplaceMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	rx := thisObject(cx, this, "RegExp.prototype[Symbol.replace]")
 	s := cx.ToStringValue(arg(args, 0))
 	return regExpReplace(cx, rx, s, arg(args, 1))
 }
 
-func regExpSearch(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpSearch(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	rx := thisObject(cx, this, "RegExp.prototype[Symbol.search]")
 	s := cx.ToStringValue(arg(args, 0))
-	key := storage.NamedKey(cx.Key(storage.KeyLastIndex))
+	key := value.NamedKey(cx.Key(value.KeyLastIndex))
 	prev := cx.Get(rx, key)
-	if !storage.SameValue(prev, storage.Number(0)) {
-		cx.Set(rx, key, storage.Number(0))
+	if !value.SameValue(prev, value.Number(0)) {
+		cx.Set(rx, key, value.Number(0))
 	}
-	index := storage.Number(-1)
+	index := value.Number(-1)
 	caps, result := execMatch(cx, rx, s)
 	if caps != nil {
-		index = storage.Number(float64(caps[0]))
+		index = value.Number(float64(caps[0]))
 	}
-	if cur := cx.Get(rx, key); !storage.SameValue(cur, prev) {
+	if cur := cx.Get(rx, key); !value.SameValue(cur, prev) {
 		cx.Set(rx, key, prev)
 	}
 	if result != nil {
-		index = cx.Get(result, storage.NamedKey(cx.Key(storage.KeyIndex)))
+		index = cx.Get(result, value.NamedKey(cx.Key(value.KeyIndex)))
 	}
 	return index
 }
 
-func regExpSplitMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpSplitMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	rx := thisObject(cx, this, "RegExp.prototype[Symbol.split]")
 	s := cx.ToStringValue(arg(args, 0))
 	return regExpSplit(cx, rx, s, arg(args, 1))
 }
 
-func regExpEscapeMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	v := arg(args, 0)
 	if !v.IsString() {
 		cx.ThrowTypeError("RegExp.escape requires a string")
@@ -839,8 +839,8 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this storage.Value, args []
 }
 
 type regexpStringIterator struct {
-	r           *storage.Object
-	s           storage.Value
+	r           *value.Object
+	s           value.Value
 	global      bool
 	fullUnicode bool
 	done        bool
@@ -848,14 +848,14 @@ type regexpStringIterator struct {
 
 func (st *regexpStringIterator) Release() {
 	st.r = nil
-	st.s = storage.Undefined
+	st.s = value.Undefined
 	st.done = true
 }
 
 // match is one match that RegExp.prototype[Symbol.replace] uses.
 type match struct {
 	// res is the match array, when the original exec did not produce the match.
-	res *storage.Object
+	res *value.Object
 	// matcher produced the capture indices. A later exec lookup can recompile the receiver.
 	matcher *regexp.Regexp
 	// capsStart and capsEnd are the range of the capture indices of a match of the original
@@ -910,7 +910,7 @@ func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []in
 	return b
 }
 
-func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, replaceValue storage.Value) storage.Value {
+func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value, replaceValue value.Value) value.Value {
 	functional := replaceValue.IsCallable()
 	var template wtf8.String
 	var hasDollar bool
@@ -945,7 +945,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	first := matchBatch{
 		matches:   resultsArr[:],
 		caps:      capsArr[:],
-		remaining: min(storage.MaxValueSliceLen(), 1<<25) - 4*int64(len(resultsArr)) - int64(len(capsArr)),
+		remaining: min(value.MaxValueSliceLen(), 1<<25) - 4*int64(len(resultsArr)) - int64(len(capsArr)),
 	}
 	tail := &first
 	for {
@@ -987,7 +987,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				res: res,
 			}, nil)
 			if global {
-				empty = cx.ToString(cx.Get(res, storage.IndexKey(0))) == ""
+				empty = cx.ToString(cx.Get(res, value.IndexKey(0))) == ""
 			}
 		}
 		if !global {
@@ -1012,11 +1012,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		i++
 		caps := batch.caps[r.capsStart:r.capsEnd]
 		var matched wtf8.String
-		var matchedVal storage.Value
+		var matchedVal value.Value
 		var matchedUnits int
 		var position int
-		var captures []storage.Value
-		var named storage.Value
+		var captures []value.Value
+		var named value.Value
 		if re := r.matcher; re != nil {
 			position = caps[0]
 			matchedUnits = caps[1] - caps[0]
@@ -1031,17 +1031,17 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				cx.PollAt(int64(i))
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
 			}
-			named = storage.Undefined
+			named = value.Undefined
 			if len(re.Names()) > 0 && (functional || templateHasNamed) {
-				named = groupsObject(cx, re, func(i int) storage.Value { return captures[i-1] })
+				named = groupsObject(cx, re, func(i int) value.Value { return captures[i-1] })
 			}
 		} else {
 			res := r.res
 			n := max(cx.LengthOfArrayLike(res)-1, 0)
-			matchedVal = cx.ToStringValue(cx.Get(res, storage.IndexKey(0)))
+			matchedVal = cx.ToStringValue(cx.Get(res, value.IndexKey(0)))
 			matched = matchedVal.String()
 			matchedUnits = matchedVal.StringLength()
-			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
+			p := cx.ToIntegerOrInfinity(cx.Get(res, value.NamedKey(cx.Key(value.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
 			captures = engine.MakeValuesInitialCap(n)
@@ -1052,11 +1052,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				}
 				captures = cx.AppendListValue(captures, c)
 			}
-			named = cx.Get(res, storage.NamedKey(cx.Key(storage.KeyGroups)))
+			named = cx.Get(res, value.NamedKey(cx.Key(value.KeyGroups)))
 		}
 		if !functional {
 			if !named.IsUndefined() {
-				named = storage.ObjectValue(cx.ToObject(named))
+				named = value.ObjectValue(cx.ToObject(named))
 			}
 			end := position + matchedUnits
 			subCaptures := substCaptures{
@@ -1097,11 +1097,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		callArgs := engine.MakeValuesCap(cx, int64(len(captures))+int64(extra))
 		callArgs = append(callArgs, matchedVal)
 		callArgs = append(callArgs, captures...)
-		callArgs = append(callArgs, storage.Number(float64(position)), s)
+		callArgs = append(callArgs, value.Number(float64(position)), s)
 		if !named.IsUndefined() {
 			callArgs = append(callArgs, named)
 		}
-		replacement := cx.ToString(cx.Call(replaceValue.Object(), storage.Undefined, callArgs...))
+		replacement := cx.ToString(cx.Call(replaceValue.Object(), value.Undefined, callArgs...))
 		if next >= 0 && position >= next {
 			writeLimited(cx, &b, s.Substring(cx, next, position))
 			writeLimited(cx, &b, replacement)
@@ -1121,10 +1121,10 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 // replaceUnmodified is regExpReplace with the string template for a RegExp object rx whose
 // matches run no JavaScript. It reports false, having done nothing, when rx is not such an object,
 // its lastIndex is not a number, or it is sticky but not global.
-func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, template wtf8.String) (storage.Value, bool) {
+func replaceUnmodified(cx *engine.ExecutionContext, rx *value.Object, s value.Value, template wtf8.String) (value.Value, bool) {
 	re := cx.Quiet().UnmodifiedRegExpMatcher(rx)
 	if re == nil {
-		return storage.Undefined, false
+		return value.Undefined, false
 	}
 	v, st := quiet.ReplaceUnmodified(cx.Quiet(), rx, re, s, template)
 	switch st {
@@ -1135,7 +1135,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 	case quiet.UnmodifiedLengthOverflow:
 		cx.ThrowRangeError("invalid string length")
 	}
-	return storage.Undefined, false
+	return value.Undefined, false
 }
 
 // substituteMatch writes to b the part of s from next up to a match of re with the capture
@@ -1156,24 +1156,24 @@ func (sub *substitution) substituteMatch(cx *engine.ExecutionContext, b *wtf8.Li
 		caps: caps,
 		re:   re,
 	}
-	if !sub.tryWrite(cx, b, matched, position, caps[1], captures, storage.Undefined) {
+	if !sub.tryWrite(cx, b, matched, position, caps[1], captures, value.Undefined) {
 		return -1
 	}
 	return caps[1]
 }
 
-func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, limit storage.Value) storage.Value {
+func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, limit value.Value) value.Value {
 	// For an unmodified rx, finding the constructor and constructing the splitter run no
 	// JavaScript, so the splitter is only made when the algorithm can observe it.
 	patternSource, patternMatcher, unmodified := quiet.UnmodifiedPattern(cx.Quiet(), rx)
-	var c *storage.Object
-	var splitter *storage.Object
+	var c *value.Object
+	var splitter *value.Object
 	var unicodeMatching bool
 	if unmodified {
-		c = cx.Intrinsic(storage.IntrinsicRegExp)
+		c = cx.Intrinsic(value.IntrinsicRegExp)
 		unicodeMatching = patternMatcher.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	} else {
-		c = speciesConstructor(cx, rx, cx.Intrinsic(storage.IntrinsicRegExp))
+		c = speciesConstructor(cx, rx, cx.Intrinsic(value.IntrinsicRegExp))
 		flagsVal := getFlags(cx, rx)
 		flags := flagsVal.String()
 		unicodeMatching = wtf8.IndexByte(cx, flags, 'u') >= 0 || wtf8.IndexByte(cx, flags, 'v') >= 0
@@ -1181,23 +1181,23 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		if wtf8.IndexByte(cx, flags, 'y') < 0 {
 			newFlags = cx.Concat(flagsVal, cx.SharedString("y"))
 		}
-		splitter = cx.Construct(c, []storage.Value{storage.ObjectValue(rx), newFlags}, c)
+		splitter = cx.Construct(c, []value.Value{value.ObjectValue(rx), newFlags}, c)
 	}
 	lim := uint32(math.MaxUint32)
 	if !limit.IsUndefined() {
 		lim = cx.ToUint32(limit)
 	}
 	if lim == 0 {
-		return storage.ObjectValue(cx.NewArray(nil))
+		return value.ObjectValue(cx.NewArray(nil))
 	}
 	// When the splitter is a RegExp object that no code can see, and its exec is the original
 	// one, searching for the next match is the same as trying every position. The matcher of rx
 	// finds the same matches as that of the splitter, which differs only in the sticky flag.
 	if splitter == nil {
 		switch v, res := quiet.SplitUnmodified(cx.Quiet(), rx, patternMatcher, s, lim, unicodeMatching); res {
-		case storage.FastOK:
+		case value.FastOK:
 			return v
-		case storage.FastOverflow:
+		case value.FastOverflow:
 			cx.ThrowRangeError("invalid array length")
 		}
 		// ToUint32 changed rx or %RegExp.prototype%.
@@ -1205,11 +1205,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 	}
 	// Reading exec from a splitter that is not unmodified can run JavaScript, so it is read
 	// only where RegExpExec reads it.
-	if c == cx.Intrinsic(storage.IntrinsicRegExp) {
+	if c == cx.Intrinsic(value.IntrinsicRegExp) {
 		switch v, res := quiet.SplitUnmodified(cx.Quiet(), splitter, splitter.RegExpMatcher(), s, lim, unicodeMatching); res {
-		case storage.FastOK:
+		case value.FastOK:
 			return v
-		case storage.FastOverflow:
+		case value.FastOverflow:
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
@@ -1217,11 +1217,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 	if size == 0 {
 		caps, result := execMatch(cx, splitter, s)
 		if caps != nil || result != nil {
-			return storage.ObjectValue(cx.NewArray(nil))
+			return value.ObjectValue(cx.NewArray(nil))
 		}
-		return storage.ObjectValue(cx.NewArray([]storage.Value{s}))
+		return value.ObjectValue(cx.NewArray([]value.Value{s}))
 	}
-	var out []storage.Value
+	var out []value.Value
 	p, q := 0, 0
 	for q < size {
 		setLastIndex(cx, splitter, int64(q))
@@ -1236,29 +1236,29 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 			continue
 		}
 		var ok bool
-		if out, ok = storage.AppendValue(out, cx.Substring(s, p, q)); !ok {
+		if out, ok = value.AppendValue(out, cx.Substring(s, p, q)); !ok {
 			cx.ThrowRangeError("invalid array length")
 		}
 		if uint32(len(out)) == lim {
-			return storage.ObjectValue(cx.NewArray(out))
+			return value.ObjectValue(cx.NewArray(out))
 		}
 		p = end
 		n := max(cx.LengthOfArrayLike(z.Object())-1, 0)
 		for i := int64(1); i <= n; i++ {
-			if out, ok = storage.AppendValue(out, getAt(cx, z.Object(), i)); !ok {
+			if out, ok = value.AppendValue(out, getAt(cx, z.Object(), i)); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			if uint32(len(out)) == lim {
-				return storage.ObjectValue(cx.NewArray(out))
+				return value.ObjectValue(cx.NewArray(out))
 			}
 		}
 		q = p
 	}
 	var ok bool
-	if out, ok = storage.AppendValue(out, cx.Substring(s, p, size)); !ok {
+	if out, ok = value.AppendValue(out, cx.Substring(s, p, size)); !ok {
 		cx.ThrowRangeError("invalid array length")
 	}
-	return storage.ObjectValue(cx.NewArray(out))
+	return value.ObjectValue(cx.NewArray(out))
 }
 
 // substCaptures is the captures of a match for GetSubstitution. They are vals, which holds
@@ -1266,8 +1266,8 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 // When re is also set, named captures are resolved directly from re, str, and caps without a JS
 // groups object.
 type substCaptures struct {
-	vals []storage.Value
-	str  storage.Value
+	vals []value.Value
+	str  value.Value
 	caps []int
 	re   *regexp.Regexp
 }
@@ -1322,21 +1322,21 @@ func writeLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 
 // A substitution shares the template and polling budget across all matches of a replacement.
 type substitution struct {
-	str      storage.Value
+	str      value.Value
 	length   int
 	template wtf8.String
 	pacer    poll.Pacer
 }
 
 // write implements GetSubstitution for a match at the UTF-16 offsets [start, end).
-func (sub *substitution) write(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named storage.Value) {
+func (sub *substitution) write(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named value.Value) {
 	if !sub.tryWrite(cx, b, matched, start, end, captures, named) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
 
 // tryWrite reports false when the substitution would make b longer than MaxStringLength.
-func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named storage.Value) bool {
+func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named value.Value) bool {
 	str, template := sub.str, sub.template
 	length := sub.length
 	ncaps := captures.count()
@@ -1613,33 +1613,33 @@ type legacyStatic struct {
 
 	// span returns the range of the value in the subject s of the last match.
 	// The start is -1 for an empty value. span is nil for input and $_.
-	span func(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int)
+	span func(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int)
 
 	// group is the capturing group that span gets.
 	group int
 
-	accessor storage.Value
+	accessor value.Value
 }
 
-func lastMatchSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+func lastMatchSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.LastMatch()
 }
 
-func lastParenSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+func lastParenSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.LastParen()
 }
 
-func leftContextSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+func leftContextSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	start, _ = match.LastMatch()
 	return 0, start
 }
 
-func rightContextSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+func rightContextSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	_, end = match.LastMatch()
 	return end, s.StringLength()
 }
 
-func groupSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+func groupSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.Group(group)
 }
 
@@ -1651,9 +1651,9 @@ func throwUnavailableLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic) 
 	cx.ThrowTypeError("RegExp." + string(p.name) + " is not available after a match of a subclass instance")
 }
 
-func legacyInputGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func legacyInputGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := cx.ActiveNativeState().(*legacyStatic)
-	if !this.IsObject() || this.Object() != cx.Intrinsic(storage.IntrinsicRegExp) {
+	if !this.IsObject() || this.Object() != cx.Intrinsic(value.IntrinsicRegExp) {
 		throwIncompatibleLegacyStatic(cx, p, "getter")
 	}
 	v := cx.LegacyRegExpInput()
@@ -1663,19 +1663,19 @@ func legacyInputGetter(cx *engine.ExecutionContext, this storage.Value, args []s
 	return v
 }
 
-func legacyInputSetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func legacyInputSetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := cx.ActiveNativeState().(*legacyStatic)
-	if !this.IsObject() || this.Object() != cx.Intrinsic(storage.IntrinsicRegExp) {
+	if !this.IsObject() || this.Object() != cx.Intrinsic(value.IntrinsicRegExp) {
 		throwIncompatibleLegacyStatic(cx, p, "setter")
 	}
 	cx.SetLegacyRegExpInput(cx.ToStringValue(arg(args, 0)))
-	return storage.Undefined
+	return value.Undefined
 }
 
 // legacyMatchGetter is the getter of the properties other than input and $_.
-func legacyMatchGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func legacyMatchGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := cx.ActiveNativeState().(*legacyStatic)
-	if !this.IsObject() || this.Object() != cx.Intrinsic(storage.IntrinsicRegExp) {
+	if !this.IsObject() || this.Object() != cx.Intrinsic(value.IntrinsicRegExp) {
 		throwIncompatibleLegacyStatic(cx, p, "getter")
 	}
 	s, match := cx.LegacyRegExpMatch()
@@ -1749,12 +1749,12 @@ var legacyStatics = func() []legacyStatic {
 	for i := range properties {
 		p := &properties[i]
 		get := nativeLegacyMatchGetter
-		var set storage.Native
+		var set value.Native
 		if p.span == nil {
 			get = nativeLegacyInputGetter
 			set = nativeLegacyInputSetter
 		}
-		p.accessor = storage.NewDeferredNativeAccessor(p.name, get, set, p)
+		p.accessor = value.NewDeferredNativeAccessor(p.name, get, set, p)
 	}
 	return properties
 }()

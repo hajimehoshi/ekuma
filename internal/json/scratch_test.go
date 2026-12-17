@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -63,24 +63,24 @@ func TestParserScratchCleared(t *testing.T) {
 		t.Fatalf("expected Parser.recs to grow")
 	}
 	assertParserClean(t, &p)
-	reviver := cx.NewFunction("reviver", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	reviver := cx.NewFunction("reviver", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		if len(args) >= 2 && args[0].IsString() && args[0].String() == "e" {
-			return storage.Undefined
+			return value.Undefined
 		}
 		return args[1]
 	}).Object()
-	_ = json.Revive(cx, storage.Value{}, v, rec, reviver)
+	_ = json.Revive(cx, value.Value{}, v, rec, reviver)
 	assertParserClean(t, &p)
 
 	// Throwing reviver after ParseWithRecord.
 	v, rec = p.ParseWithRecord(cx, sample)
 	assertParserClean(t, &p)
-	throwingReviver := cx.NewFunction("throwReviver", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	throwingReviver := cx.NewFunction("throwReviver", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.ThrowTypeError("reviver boom")
-		return storage.Undefined
+		return value.Undefined
 	}).Object()
 	mustThrow(t, "throwing reviver", func() {
-		_ = json.Revive(cx, storage.Value{}, v, rec, throwingReviver)
+		_ = json.Revive(cx, value.Value{}, v, rec, throwingReviver)
 	})
 	assertParserClean(t, &p)
 
@@ -150,7 +150,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 
 	// Normal stringify of nested objects and arrays.
 	nested := p.Parse(cx, `{"a":1,"b":[2,{"c":"hello","d":{"e":3,"f":4}}],"g":"world"}`)
-	_ = s.Stringify(cx, nested, storage.Undefined, storage.Undefined)
+	_ = s.Stringify(cx, nested, value.Undefined, value.Undefined)
 	stackCap, keysCap, getCap, toJSONCap := s.AllScratchCaps()
 	if stackCap == 0 || keysCap == 0 || getCap == 0 || toJSONCap == 0 {
 		t.Fatalf("expected Stringifier scratch slices to grow: stack=%d keys=%d get=%d toJSON=%d",
@@ -160,12 +160,12 @@ func TestStringifierScratchCleared(t *testing.T) {
 
 	// Shared-shape object with non-enumerable properties and symbol keys (exercises EnumerableOwnKeys compaction).
 	mixed := cx.NewOrdinaryObject()
-	cx.Define(mixed, cx.Intern("hidden1"), storage.Number(1), storage.FlagConfigurable)
-	cx.Define(mixed, cx.NewSymbol("sym", true), storage.Number(2), storage.FlagsData)
-	cx.Define(mixed, cx.Intern("vis1"), storage.Number(3), storage.FlagsData)
-	cx.Define(mixed, cx.Intern("hidden2"), storage.Number(4), 0)
-	cx.Define(mixed, cx.Intern("vis2"), storage.Number(5), storage.FlagsData)
-	gotMixed := s.Stringify(cx, storage.ObjectValue(mixed), storage.Undefined, storage.Undefined).String()
+	cx.Define(mixed, cx.Intern("hidden1"), value.Number(1), value.FlagConfigurable)
+	cx.Define(mixed, cx.NewSymbol("sym", true), value.Number(2), value.FlagsData)
+	cx.Define(mixed, cx.Intern("vis1"), value.Number(3), value.FlagsData)
+	cx.Define(mixed, cx.Intern("hidden2"), value.Number(4), 0)
+	cx.Define(mixed, cx.Intern("vis2"), value.Number(5), value.FlagsData)
+	gotMixed := s.Stringify(cx, value.ObjectValue(mixed), value.Undefined, value.Undefined).String()
 	if gotMixed != `{"vis1":3,"vis2":5}` {
 		t.Fatalf("mixed stringify = %q, want %q", gotMixed, `{"vis1":3,"vis2":5}`)
 	}
@@ -176,92 +176,92 @@ func TestStringifierScratchCleared(t *testing.T) {
 	cur := deepObj
 	for range json.StackSetThreshold + 20 {
 		next := cx.NewOrdinaryObject()
-		cx.Define(cur, cx.Intern("next"), storage.ObjectValue(next), storage.FlagsData)
+		cx.Define(cur, cx.Intern("next"), value.ObjectValue(next), value.FlagsData)
 		cur = next
 	}
-	_ = s.Stringify(cx, storage.ObjectValue(deepObj), storage.Undefined, storage.Undefined)
+	_ = s.Stringify(cx, value.ObjectValue(deepObj), value.Undefined, value.Undefined)
 	assertStringifierClean(t, &s)
 
 	// Re-entrant Stringify from toJSON.
 	reentrant := cx.NewOrdinaryObject()
-	cx.Define(reentrant, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		inner := s.Stringify(cx, nested, storage.Undefined, storage.Undefined)
+	cx.Define(reentrant, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+		inner := s.Stringify(cx, nested, value.Undefined, value.Undefined)
 		return inner
-	}), storage.FlagsData)
-	_ = s.Stringify(cx, storage.ObjectValue(reentrant), storage.Undefined, storage.Undefined)
+	}), value.FlagsData)
+	_ = s.Stringify(cx, value.ObjectValue(reentrant), value.Undefined, value.Undefined)
 	assertStringifierClean(t, &s)
 
 	// Throwing getter inside a nested object.
 	withGetter := cx.NewOrdinaryObject()
-	cx.Define(withGetter, cx.Intern("ok1"), storage.Number(1), storage.FlagsData)
-	cx.Define(withGetter, cx.Intern("ok2"), storage.Number(2), storage.FlagsData)
-	var gd storage.PropDesc
-	gd.SetGetter(cx.NewFunction("boom", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	cx.Define(withGetter, cx.Intern("ok1"), value.Number(1), value.FlagsData)
+	cx.Define(withGetter, cx.Intern("ok2"), value.Number(2), value.FlagsData)
+	var gd value.PropDesc
+	gd.SetGetter(cx.NewFunction("boom", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.ThrowTypeError("getter boom")
-		return storage.Undefined
+		return value.Undefined
 	}).Object())
 	gd.SetEnumerable(true)
 	gd.SetConfigurable(true)
-	cx.DefinePropertyOrThrow(withGetter, storage.NamedKey(cx.Intern("bad")), gd)
-	cx.Define(withGetter, cx.Intern("after"), storage.Number(3), storage.FlagsData)
+	cx.DefinePropertyOrThrow(withGetter, value.NamedKey(cx.Intern("bad")), gd)
+	cx.Define(withGetter, cx.Intern("after"), value.Number(3), value.FlagsData)
 	outerGetter := cx.NewOrdinaryObject()
-	cx.Define(outerGetter, cx.Intern("child"), storage.ObjectValue(withGetter), storage.FlagsData)
+	cx.Define(outerGetter, cx.Intern("child"), value.ObjectValue(withGetter), value.FlagsData)
 	mustThrow(t, "throwing getter", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(outerGetter), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(outerGetter), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
 	// Throwing toJSON method.
 	withToJSON := cx.NewOrdinaryObject()
-	cx.Define(withToJSON, cx.Intern("a"), storage.Number(1), storage.FlagsData)
-	cx.Define(withToJSON, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	cx.Define(withToJSON, cx.Intern("a"), value.Number(1), value.FlagsData)
+	cx.Define(withToJSON, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.ThrowTypeError("toJSON boom")
-		return storage.Undefined
-	}), storage.FlagsData)
+		return value.Undefined
+	}), value.FlagsData)
 	outerToJSON := cx.NewOrdinaryObject()
-	cx.Define(outerToJSON, cx.Intern("x"), storage.ObjectValue(withToJSON), storage.FlagsData)
+	cx.Define(outerToJSON, cx.Intern("x"), value.ObjectValue(withToJSON), value.FlagsData)
 	mustThrow(t, "throwing toJSON", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(outerToJSON), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(outerToJSON), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
 	// Throwing toJSON getter.
 	withToJSONGetter := cx.NewOrdinaryObject()
-	var tgd storage.PropDesc
-	tgd.SetGetter(cx.NewFunction("getToJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	var tgd value.PropDesc
+	tgd.SetGetter(cx.NewFunction("getToJSON", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		cx.ThrowTypeError("toJSON getter boom")
-		return storage.Undefined
+		return value.Undefined
 	}).Object())
 	tgd.SetEnumerable(true)
 	tgd.SetConfigurable(true)
-	cx.DefinePropertyOrThrow(withToJSONGetter, storage.NamedKey(cx.Intern("toJSON")), tgd)
+	cx.DefinePropertyOrThrow(withToJSONGetter, value.NamedKey(cx.Intern("toJSON")), tgd)
 	mustThrow(t, "throwing toJSON getter", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(withToJSONGetter), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(withToJSONGetter), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
 	// Shallow circular reference.
 	cyc := cx.NewOrdinaryObject()
-	cx.Define(cyc, cx.Intern("a"), storage.Number(1), storage.FlagsData)
-	cx.Define(cyc, cx.Intern("self"), storage.ObjectValue(cyc), storage.FlagsData)
+	cx.Define(cyc, cx.Intern("a"), value.Number(1), value.FlagsData)
+	cx.Define(cyc, cx.Intern("self"), value.ObjectValue(cyc), value.FlagsData)
 	mustThrow(t, "shallow circular", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(cyc), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(cyc), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
 	// Deep circular reference (> stackSetThreshold).
-	cx.Define(cur, cx.Intern("back"), storage.ObjectValue(deepObj), storage.FlagsData)
+	cx.Define(cur, cx.Intern("back"), value.ObjectValue(deepObj), value.FlagsData)
 	mustThrow(t, "deep circular", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(deepObj), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(deepObj), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
 	// BigInt serialization error nested inside an object.
 	withBigInt := cx.NewOrdinaryObject()
-	cx.Define(withBigInt, cx.Intern("a"), storage.Number(1), storage.FlagsData)
-	cx.Define(withBigInt, cx.Intern("big"), cx.NewBigIntInt64(42), storage.FlagsData)
+	cx.Define(withBigInt, cx.Intern("a"), value.Number(1), value.FlagsData)
+	cx.Define(withBigInt, cx.Intern("big"), cx.NewBigIntInt64(42), value.FlagsData)
 	mustThrow(t, "bigint error", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(withBigInt), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(withBigInt), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 
@@ -271,25 +271,25 @@ func TestStringifierScratchCleared(t *testing.T) {
 		t.Fatalf("expected retained cap(s.keys) >= 3 before proxy test, got %d", keysCap)
 	}
 	target := cx.NewOrdinaryObject()
-	cx.Define(target, cx.Intern("k1"), storage.Number(1), storage.FlagsData)
-	cx.Define(target, cx.Intern("k2"), storage.Number(2), storage.FlagsData)
-	cx.Define(target, cx.Intern("k3"), storage.Number(3), storage.FlagsData)
+	cx.Define(target, cx.Intern("k1"), value.Number(1), value.FlagsData)
+	cx.Define(target, cx.Intern("k2"), value.Number(2), value.FlagsData)
+	cx.Define(target, cx.Intern("k3"), value.Number(3), value.FlagsData)
 	handler := cx.NewOrdinaryObject()
 	calls := 0
-	cx.Define(handler, cx.Intern("getOwnPropertyDescriptor"), cx.NewFunction("gopd", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	cx.Define(handler, cx.Intern("getOwnPropertyDescriptor"), cx.NewFunction("gopd", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		calls++
 		if calls >= 2 {
 			cx.ThrowTypeError("proxy trap boom")
 		}
 		desc := cx.NewOrdinaryObject()
-		cx.Define(desc, cx.Intern("enumerable"), storage.True, storage.FlagsData)
-		cx.Define(desc, cx.Intern("configurable"), storage.True, storage.FlagsData)
-		cx.Define(desc, cx.Intern("value"), storage.Number(1), storage.FlagsData)
-		return storage.ObjectValue(desc)
-	}), storage.FlagsData)
-	proxy := cx.ProxyCreate(storage.ObjectValue(target), storage.ObjectValue(handler))
+		cx.Define(desc, cx.Intern("enumerable"), value.True, value.FlagsData)
+		cx.Define(desc, cx.Intern("configurable"), value.True, value.FlagsData)
+		cx.Define(desc, cx.Intern("value"), value.Number(1), value.FlagsData)
+		return value.ObjectValue(desc)
+	}), value.FlagsData)
+	proxy := cx.ProxyCreate(value.ObjectValue(target), value.ObjectValue(handler))
 	mustThrow(t, "throwing proxy EnumerableOwnKeys", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(proxy), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(proxy), value.Undefined, value.Undefined)
 	})
 	if keysCap, _ := s.ScratchCaps(); keysCap == 0 {
 		t.Fatalf("expected s.keys capacity to remain retained after proxy throw")
@@ -297,7 +297,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 	assertStringifierClean(t, &s)
 
 	// Tiny stringify after retained capacity keeps capacity and leaves it zeroed.
-	got := s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined).String()
+	got := s.Stringify(cx, value.Number(1), value.Undefined, value.Undefined).String()
 	if got != "1" {
 		t.Fatalf("tiny stringify = %q, want %q", got, "1")
 	}
@@ -309,24 +309,24 @@ func TestStringifierScratchCleared(t *testing.T) {
 	// Interrupt during private-shape EnumerableOwnKeys and oversized release (> maxRetainedScratch).
 	priv := cx.NewOrdinaryObject()
 	for i := range poll.Interval + 32 {
-		cx.Define(priv, cx.Intern(wtf8.String(fmt.Sprintf("p%d", i))), storage.Number(float64(i)), storage.FlagsData)
+		cx.Define(priv, cx.Intern(wtf8.String(fmt.Sprintf("p%d", i))), value.Number(float64(i)), value.FlagsData)
 	}
 	// Delete a property to force a private shape.
-	cx.DeleteProp(priv, storage.NamedKey(cx.Intern("p0")))
-	_ = s.Stringify(cx, storage.ObjectValue(priv), storage.Undefined, storage.Undefined)
+	cx.DeleteProp(priv, value.NamedKey(cx.Intern("p0")))
+	_ = s.Stringify(cx, value.ObjectValue(priv), value.Undefined, value.Undefined)
 	if keysCap, getCap := s.ScratchCaps(); keysCap != 0 || getCap > json.MaxRetainedCaches {
 		t.Errorf("expected keys dropped and getCaches bounded: keys=%d getCaches=%d", keysCap, getCap)
 	}
 	assertStringifierClean(t, &s)
 
 	// Re-grow retained capacity below maxRetainedScratch, then interrupt mid-private EnumerableOwnKeys.
-	_ = s.Stringify(cx, nested, storage.Undefined, storage.Undefined)
+	_ = s.Stringify(cx, nested, value.Undefined, value.Undefined)
 	if keysCap, _ := s.ScratchCaps(); keysCap == 0 {
 		t.Fatalf("expected retained s.keys before interrupt test")
 	}
 	host.Interrupt(errors.New("stop stringify"))
 	mustThrow(t, "interrupt during Stringify", func() {
-		_ = s.Stringify(cx, storage.ObjectValue(priv), storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, value.ObjectValue(priv), value.Undefined, value.Undefined)
 	})
 	assertStringifierClean(t, &s)
 }
@@ -386,7 +386,7 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 		var s json.Stringifier
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined)
+			_ = s.Stringify(cx, value.Number(1), value.Undefined, value.Undefined)
 		}
 	})
 
@@ -395,8 +395,8 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 		deep := p.Parse(cx, wtf8.String(strings.Repeat(`{"a":`, 512)+`1`+strings.Repeat(`}`, 512)))
 		largeObj := p.Parse(cx, makeLargeJSONObject(largeSize))
 		var s json.Stringifier
-		_ = s.Stringify(cx, deep, storage.Undefined, storage.Undefined)
-		_ = s.Stringify(cx, largeObj, storage.Undefined, storage.Undefined)
+		_ = s.Stringify(cx, deep, value.Undefined, value.Undefined)
+		_ = s.Stringify(cx, largeObj, value.Undefined, value.Undefined)
 		stackCap, keysCap, getCap, toJSONCap := s.AllScratchCaps()
 		if stackCap < 512 || stackCap > json.MaxRetainedPtrs {
 			b.Fatalf("unexpected cap(s.stack) = %d", stackCap)
@@ -413,7 +413,7 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			_ = s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined)
+			_ = s.Stringify(cx, value.Number(1), value.Undefined, value.Undefined)
 		}
 	})
 }
@@ -424,7 +424,7 @@ func TestStringifierReleasesLargeStackSetOnNormalCompletion(t *testing.T) {
 	const depth = 300
 	deep := p.Parse(cx, wtf8.String(strings.Repeat(`[`, depth)+`1`+strings.Repeat(`]`, depth)))
 	var s json.Stringifier
-	_ = s.Stringify(cx, deep, storage.Undefined, storage.Undefined)
+	_ = s.Stringify(cx, deep, value.Undefined, value.Undefined)
 	assertStringifierClean(t, &s)
 	if s.HasStackSet() {
 		t.Errorf("Stringifier retained bloated stackSet after normal %d-deep stringify", depth)

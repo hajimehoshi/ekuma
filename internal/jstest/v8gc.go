@@ -8,29 +8,29 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // An unsupported call ends the test even if its script catches exceptions.
 type v8GCWithArguments struct{}
 
 func installV8GC(cx *engine.ExecutionContext) {
-	gc := cx.NewFunction("gc", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+	gc := cx.NewFunction("gc", func(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
 		if len(args) != 0 {
 			readV8GCOptions(cx, args[0])
 			panic(v8GCWithArguments{})
 		}
 		runtime.GC()
-		return storage.Undefined
+		return value.Undefined
 	})
 	// The V8 extension declares gc as a global var.
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("gc"), gc, storage.FlagWritable|storage.FlagEnumerable)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("gc"), gc, value.FlagWritable|value.FlagEnumerable)
 }
 
 // d8 reads these properties in order before selecting a collection. A getter
 // can throw even when the collection itself would be unsupported.
-func readV8GCOptions(cx *engine.ExecutionContext, options storage.Value) {
+func readV8GCOptions(cx *engine.ExecutionContext, options value.Value) {
 	if !options.IsObject() {
 		return
 	}

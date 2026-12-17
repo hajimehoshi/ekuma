@@ -9,10 +9,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -33,20 +33,20 @@ type localeCompareState struct {
 // defaultCollator returns the collator for calls without locales and options.
 func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *collatorData {
 	if l := defaultLocale(cx); st.collator == nil || st.locale != l {
-		st.collator = createCollator(cx, storage.Undefined, storage.Undefined, true)
+		st.collator = createCollator(cx, value.Undefined, value.Undefined, true)
 		st.locale = l
 	}
 	return st.collator
 }
 
 // stringLocaleCollator returns the collator for a string locale argument and undefined options.
-func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, locales storage.Value) *collatorData {
+func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, locales value.Value) *collatorData {
 	loc := locales.String()
 	defLoc := defaultLocale(cx)
 	if st.lastCollator != nil && st.lastDefaultLocale == defLoc && st.lastLocale == loc {
 		return st.lastCollator
 	}
-	cd := createCollator(cx, locales, storage.Undefined, true)
+	cd := createCollator(cx, locales, value.Undefined, true)
 	if len(loc) <= maxCachedLocaleLen {
 		st.lastCollator = cd
 		st.lastDefaultLocale = defLoc
@@ -57,7 +57,7 @@ func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, 
 
 // localeCaseState is the state of String.prototype.toLocaleUpperCase and toLocaleLowerCase.
 type localeCaseState struct {
-	base          *storage.Object
+	base          *value.Object
 	defaultLocale string
 	hasLocale     bool
 	locale        wtf8.String
@@ -68,23 +68,23 @@ type localeCaseState struct {
 var nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
 
 // InitStringLocale installs the ECMA-402 String.prototype locale methods on proto.
-func InitStringLocale(cx *engine.ExecutionContext, proto, baseUpper, baseLower *storage.Object) {
+func InitStringLocale(cx *engine.ExecutionContext, proto, baseUpper, baseLower *value.Object) {
 	f := cx.NewNativeWithState("localeCompare", 1, nativeStringLocaleCompare, &localeCompareState{})
-	cx.Define(proto, cx.InternUnpolled("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
-	define := func(name string, fn storage.Native, base *storage.Object) {
+	cx.Define(proto, cx.InternUnpolled("localeCompare"), value.ObjectValue(f), value.FlagsHidden)
+	define := func(name string, fn value.Native, base *value.Object) {
 		key := cx.InternUnpolled(wtf8.String(name))
 		// The state holds the base method and a one-entry case-language cache.
 		st := &localeCaseState{
 			base: base,
 		}
 		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, st)
-		cx.Define(proto, key, storage.ObjectValue(wrapped), storage.FlagsHidden)
+		cx.Define(proto, key, value.ObjectValue(wrapped), value.FlagsHidden)
 	}
 	define("toLocaleUpperCase", nativeStringToLocaleUpperCase, baseUpper)
 	define("toLocaleLowerCase", nativeStringToLocaleLowerCase, baseLower)
 }
 
-func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	if this.IsNullish() {
 		cx.ThrowTypeError("String.prototype.localeCompare called on null or undefined")
 	}
@@ -103,7 +103,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 	} else {
 		cd = createCollator(cx, locales, options, true)
 	}
-	return storage.Number(float64(cd.compare(cx, s, that)))
+	return value.Number(float64(cd.compare(cx, s, that)))
 }
 
 // caseLocales are the languages that have language-sensitive case mappings.
@@ -119,7 +119,7 @@ var (
 //
 //go:noinline
 func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		if this.IsNullish() {
 			cx.ThrowTypeError("String.prototype." + name + " called on null or undefined")
 		}
@@ -217,7 +217,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 }
 
 // baseCaseMethod returns the method of the base that the active case mapping method replaces.
-func baseCaseMethod(cx *engine.ExecutionContext) *storage.Object {
+func baseCaseMethod(cx *engine.ExecutionContext) *value.Object {
 	return cx.ActiveNativeState().(*localeCaseState).base
 }
 

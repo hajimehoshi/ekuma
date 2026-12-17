@@ -10,9 +10,9 @@ import (
 	"testing"
 	"weak"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -46,12 +46,12 @@ func TestNewSegmentsDataInterrupt(t *testing.T) {
 				_ = str.IsASCII()
 			}
 			sd := &segmenterData{locale: "en", granularity: "word"}
-			fn := cx.NewFunction("seg", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			fn := cx.NewFunction("seg", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
 				cx.Interrupt(cause)
 				_ = newSegmentsData(cx, sd, str, str.String())
-				return storage.Undefined
+				return value.Undefined
 			})
-			_, err := cx.HostCall(fn, storage.Undefined, nil)
+			_, err := cx.HostCall(fn, value.Undefined, nil)
 			if !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
@@ -141,11 +141,11 @@ func TestSegmentsDataLargeLazyWindow(t *testing.T) {
 
 func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	ns := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	ns := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	initSegmenter(cx, ns)
 
-	var iter storage.Value
-	var weakStr weak.Pointer[storage.Object]
+	var iter value.Value
+	var weakStr weak.Pointer[value.Object]
 	func() {
 		// > 2 MiB input string exercises the large lazy-window iterator path.
 		big := cx.NewString(wtf8.String(strings.Repeat("hello world ", 200000)))
@@ -154,11 +154,11 @@ func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
 			locale:      "en",
 			granularity: "word",
 		}
-		seg := storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, big, big.String())))
+		seg := value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, big, big.String())))
 		iter = segmentsIterator(cx, seg, nil)
 		for {
 			res := segmentIteratorNext(cx, iter, nil)
-			if storage.ToBoolean(cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyDone)))) {
+			if value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
 				break
 			}
 		}
@@ -175,10 +175,10 @@ func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
 	}
 	// Subsequent .next() on the exhausted iterator must still return {value: undefined, done: true}.
 	res := segmentIteratorNext(cx, iter, nil)
-	if !storage.ToBoolean(cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyDone)))) {
+	if !value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
 		t.Error("subsequent next() on exhausted iterator: done = false, want true")
 	}
-	if !cx.Get(res.Object(), storage.NamedKey(cx.Key(storage.KeyValue))).IsUndefined() {
+	if !cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyValue))).IsUndefined() {
 		t.Error("subsequent next() on exhausted iterator: value != undefined")
 	}
 	runtime.KeepAlive(iter)

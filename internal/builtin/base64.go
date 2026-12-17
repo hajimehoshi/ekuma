@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -255,7 +255,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 
 // stringUTF16Len returns the UTF-16 code unit length of sVal, polling cx periodically for
 // long strings whose ASCII status is not yet cached.
-func stringUTF16Len(cx *engine.ExecutionContext, sVal storage.Value) int {
+func stringUTF16Len(cx *engine.ExecutionContext, sVal value.Value) int {
 	s := sVal.String()
 	if len(s) <= decodeRun {
 		return sVal.StringLength()
@@ -278,7 +278,7 @@ func stringUTF16Len(cx *engine.ExecutionContext, sVal storage.Value) int {
 }
 
 // fromHex implements FromHex for the string value sVal.
-func fromHex(cx *engine.ExecutionContext, sVal storage.Value, maxLength int) decodeResult {
+func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decodeResult {
 	var r decodeResult
 	if stringUTF16Len(cx, sVal)%2 != 0 {
 		r.err = "the hex string has an odd length"
@@ -311,7 +311,7 @@ func fromHexRun(s wtf8.String, stop, maxLength int, r *decodeResult) {
 }
 
 // optionsObject implements GetOptionsObject, returning nil when options is undefined.
-func optionsObject(cx *engine.ExecutionContext, options storage.Value) *storage.Object {
+func optionsObject(cx *engine.ExecutionContext, options value.Value) *value.Object {
 	if options.IsUndefined() {
 		return nil
 	}
@@ -322,11 +322,11 @@ func optionsObject(cx *engine.ExecutionContext, options storage.Value) *storage.
 }
 
 // stringOption returns the option name of opts, which must be one of choices; undefined stands for choices[0].
-func stringOption(cx *engine.ExecutionContext, opts *storage.Object, name string, choices ...wtf8.String) wtf8.String {
+func stringOption(cx *engine.ExecutionContext, opts *value.Object, name string, choices ...wtf8.String) wtf8.String {
 	if opts == nil {
 		return choices[0]
 	}
-	v := cx.Get(opts, storage.NamedKey(cx.Intern(wtf8.String(name))))
+	v := cx.Get(opts, value.NamedKey(cx.Intern(wtf8.String(name))))
 	if v.IsUndefined() {
 		return choices[0]
 	}
@@ -341,8 +341,8 @@ func stringOption(cx *engine.ExecutionContext, opts *storage.Object, name string
 }
 
 // thisUint8Array implements ValidateUint8Array with the access mode write when write is set.
-func thisUint8Array(cx *engine.ExecutionContext, this storage.Value, write bool, what string) *storage.TypedArray {
-	t := storage.TypedArrayData(this)
+func thisUint8Array(cx *engine.ExecutionContext, this value.Value, write bool, what string) *value.TypedArray {
+	t := value.TypedArrayData(this)
 	if t == nil || t.ElementType() != element.Uint8 {
 		cx.ThrowTypeError("Uint8Array.prototype." + what + ": this is not a Uint8Array")
 	}
@@ -359,13 +359,13 @@ func requireUint8ArrayInBounds(cx *engine.ExecutionContext, inBounds bool, what 
 }
 
 // uint8ArrayBytes implements GetUint8ArrayBytes.
-func uint8ArrayBytes(cx *engine.ExecutionContext, t *storage.TypedArray, what string) []byte {
+func uint8ArrayBytes(cx *engine.ExecutionContext, t *value.TypedArray, what string) []byte {
 	_, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, what)
 	return elementsOf(cx, t)
 }
 
-func encodedStringValueArg(cx *engine.ExecutionContext, args []storage.Value) storage.Value {
+func encodedStringValueArg(cx *engine.ExecutionContext, args []value.Value) value.Value {
 	s := arg(args, 0)
 	if !s.IsString() {
 		cx.ThrowTypeError("the argument must be a string")
@@ -373,11 +373,11 @@ func encodedStringValueArg(cx *engine.ExecutionContext, args []storage.Value) st
 	return s
 }
 
-func encodedStringArg(cx *engine.ExecutionContext, args []storage.Value) wtf8.String {
+func encodedStringArg(cx *engine.ExecutionContext, args []value.Value) wtf8.String {
 	return encodedStringValueArg(cx, args).String()
 }
 
-func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bool, wtf8.String) {
+func base64DecodeOptions(cx *engine.ExecutionContext, options value.Value) (bool, wtf8.String) {
 	opts := optionsObject(cx, options)
 	if opts == nil {
 		return false, "loose"
@@ -388,21 +388,21 @@ func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bo
 }
 
 // storeDecodeResult implements the end of setFromBase64 and setFromHex.
-func storeDecodeResult(cx *engine.ExecutionContext, t *storage.TypedArray, r decodeResult) storage.Value {
+func storeDecodeResult(cx *engine.ExecutionContext, t *value.TypedArray, r decodeResult) value.Value {
 	writeElements(cx, t, 0, r.bytes)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
 	}
 	o := cx.NewObjectFromProperties(
-		[]storage.PropKey{storage.NamedKey(cx.Intern("read")), storage.NamedKey(cx.Intern("written"))},
-		[]storage.Value{storage.Number(float64(r.read)), storage.Number(float64(len(r.bytes)))},
+		[]value.PropKey{value.NamedKey(cx.Intern("read")), value.NamedKey(cx.Intern("written"))},
+		[]value.Value{value.Number(float64(r.read)), value.Number(float64(len(r.bytes)))},
 	)
-	return storage.ObjectValue(o)
+	return value.ObjectValue(o)
 }
 
 // newUint8Array returns a new Uint8Array adopting the backing slice b.
 // The caller must not retain or modify b afterwards.
-func newUint8Array(cx *engine.ExecutionContext, b []byte) storage.Value {
+func newUint8Array(cx *engine.ExecutionContext, b []byte) value.Value {
 	if len(b) == 0 {
 		b = nil
 	} else if cap(b) >= 4096 && len(b)*4 <= cap(b) {
@@ -410,8 +410,8 @@ func newUint8Array(cx *engine.ExecutionContext, b []byte) storage.Value {
 		poll.Copy(cx, trimmed, b)
 		b = trimmed
 	}
-	buf := cx.NewOwnedArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), b)
-	return storage.ObjectValue(cx.NewTypedArrayObject(cx.Intrinsic(storage.IntrinsicUint8ArrayPrototype), element.Uint8, buf, 0, len(b)))
+	buf := cx.NewOwnedArrayBufferObject(cx.Intrinsic(value.IntrinsicArrayBufferPrototype), b)
+	return value.ObjectValue(cx.NewTypedArrayObject(cx.Intrinsic(value.IntrinsicUint8ArrayPrototype), element.Uint8, buf, 0, len(b)))
 }
 
 var (
@@ -424,8 +424,8 @@ var (
 )
 
 func initUint8ArrayBase64(cx *engine.ExecutionContext) {
-	ctor := cx.Intrinsic(storage.IntrinsicUint8Array)
-	proto := cx.Intrinsic(storage.IntrinsicUint8ArrayPrototype)
+	ctor := cx.Intrinsic(value.IntrinsicUint8Array)
+	proto := cx.Intrinsic(value.IntrinsicUint8ArrayPrototype)
 
 	method(cx, ctor, "fromBase64", 1, nativeUint8ArrayFromBase64)
 	method(cx, ctor, "fromHex", 1, nativeUint8ArrayFromHex)
@@ -435,7 +435,7 @@ func initUint8ArrayBase64(cx *engine.ExecutionContext) {
 	method(cx, proto, "toHex", 0, nativeUint8ArrayToHex)
 }
 
-func uint8ArrayFromBase64(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArrayFromBase64(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := encodedStringArg(cx, args)
 	url, last := base64DecodeOptions(cx, arg(args, 1))
 	r := fromBase64(cx, s, url, last, math.MaxInt)
@@ -445,7 +445,7 @@ func uint8ArrayFromBase64(cx *engine.ExecutionContext, this storage.Value, args 
 	return newUint8Array(cx, r.bytes)
 }
 
-func uint8ArrayFromHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArrayFromHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := fromHex(cx, encodedStringValueArg(cx, args), math.MaxInt)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
@@ -453,7 +453,7 @@ func uint8ArrayFromHex(cx *engine.ExecutionContext, this storage.Value, args []s
 	return newUint8Array(cx, r.bytes)
 }
 
-func uint8ArraySetFromBase64(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArraySetFromBase64(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisUint8Array(cx, this, true, "setFromBase64")
 	s := encodedStringArg(cx, args)
 	url, last := base64DecodeOptions(cx, arg(args, 1))
@@ -462,7 +462,7 @@ func uint8ArraySetFromBase64(cx *engine.ExecutionContext, this storage.Value, ar
 	return storeDecodeResult(cx, t, fromBase64(cx, s, url, last, n))
 }
 
-func uint8ArraySetFromHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArraySetFromHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisUint8Array(cx, this, true, "setFromHex")
 	s := encodedStringValueArg(cx, args)
 	n, ok := t.Length()
@@ -470,14 +470,14 @@ func uint8ArraySetFromHex(cx *engine.ExecutionContext, this storage.Value, args 
 	return storeDecodeResult(cx, t, fromHex(cx, s, n))
 }
 
-func uint8ArrayToBase64(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArrayToBase64(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisUint8Array(cx, this, false, "toBase64")
 	opts := optionsObject(cx, arg(args, 0))
 	alphabet := wtf8.String("base64")
 	omitPadding := false
 	if opts != nil {
 		alphabet = stringOption(cx, opts, "alphabet", "base64", "base64url")
-		omitPadding = storage.ToBoolean(cx.Get(opts, storage.NamedKey(cx.Intern("omitPadding"))))
+		omitPadding = value.ToBoolean(cx.Get(opts, value.NamedKey(cx.Intern("omitPadding"))))
 	}
 	b := uint8ArrayBytes(cx, t, "toBase64")
 	var enc *base64.Encoding
@@ -494,7 +494,7 @@ func uint8ArrayToBase64(cx *engine.ExecutionContext, this storage.Value, args []
 	return encodeInChunks(cx, b, enc)
 }
 
-func uint8ArrayToHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func uint8ArrayToHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisUint8Array(cx, this, false, "toHex")
 	return encodeInChunks(cx, uint8ArrayBytes(cx, t, "toHex"), nil)
 }
@@ -505,7 +505,7 @@ const encodeChunk = 1 << 20
 
 // encodeInChunks encodes b with enc (or as lowercase hexadecimal when enc is nil), checking for
 // interruption every encodeChunk bytes.
-func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding) storage.Value {
+func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding) value.Value {
 	checkStringLength(cx, len(b))
 	var size int
 	if enc != nil {

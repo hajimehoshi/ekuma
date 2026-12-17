@@ -11,9 +11,9 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/parser"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -34,7 +34,7 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 		}
 		return cx.NewScript(code), nil
 	}
-	eval := cx.NewFunction("evalScript", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	eval := cx.NewFunction("evalScript", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		var input wtf8.String
 		if len(args) > 0 {
 			input = cx.ToString(args[0])
@@ -45,15 +45,15 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 		}
 		return s.CallScript()
 	})
-	lazy := cx.NewFunction("setLazyPrototype", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	lazy := cx.NewFunction("setLazyPrototype", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		init := args[0].Object()
 		global := cx.GlobalObject().Object()
-		proto := cx.NewLazyObject(cx.ProtoOf(global), func(cx *engine.ExecutionContext, o *storage.Object) {
-			cx.Call(init, storage.Undefined, storage.ObjectValue(o))
+		proto := cx.NewLazyObject(cx.ProtoOf(global), func(cx *engine.ExecutionContext, o *value.Object) {
+			cx.Call(init, value.Undefined, value.ObjectValue(o))
 		})
-		return storage.Bool(cx.SetPrototypeOf(global, proto))
+		return value.Bool(cx.SetPrototypeOf(global, proto))
 	})
-	host := storage.ObjectValue(cx.NewOrdinaryObject())
+	host := value.ObjectValue(cx.NewOrdinaryObject())
 	if err := cx.HostSet(host, cx.NewString("evalScript"), eval); err != nil {
 		return "", err
 	}

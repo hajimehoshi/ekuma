@@ -9,11 +9,11 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/date"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -41,7 +41,7 @@ type dateTimeFormatData struct {
 	temporalComputed    uint8
 
 	formatters  map[*date.Format]*date.Formatter
-	boundFormat *storage.Object
+	boundFormat *value.Object
 }
 
 // DateTimeZoneName returns the localized name for Date strings, or empty if unavailable.
@@ -78,7 +78,7 @@ func hourCyclesOf(string) []string {
 
 // typeOption reads the option name, which must match the type production of a Unicode locale
 // identifier.
-func typeOption(cx *engine.ExecutionContext, options *storage.Object, name string) (string, bool) {
+func typeOption(cx *engine.ExecutionContext, options *value.Object, name string) (string, bool) {
 	s, ok := getOption(cx, options, name)
 	if !ok {
 		return "", false
@@ -112,7 +112,7 @@ var componentOptions = []struct {
 // createDateTimeFormat implements CreateDateTimeFormat after OrdinaryCreateFromConstructor.
 // toLocaleStringTZ is the time zone of Temporal.ZonedDateTime.prototype.toLocaleString, or
 // nil.
-func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Value, required, defaults string, toLocaleStringTZ *temporal.TimeZone) *dateTimeFormatData {
+func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts value.Value, required, defaults string, toLocaleStringTZ *temporal.TimeZone) *dateTimeFormatData {
 	requested := canonicalizeLocaleList(cx, locales)
 	options := optionsObject(cx, opts)
 	bestFit := localeMatcher(cx, options)
@@ -120,7 +120,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 	nu, hasNu := typeOption(cx, options, "numberingSystem")
 	hour12 := getOptionValue(cx, options, "hour12")
 	if !hour12.IsUndefined() {
-		hour12 = storage.Bool(storage.ToBoolean(hour12))
+		hour12 = value.Bool(value.ToBoolean(hour12))
 	}
 	hourCycle, hasHourCycle := getOption(cx, options, "hourCycle", "h11", "h12", "h23", "h24")
 	hcKey := locale.ExtensionKey{
@@ -157,7 +157,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		if hc == "" {
 			hc = def
 		}
-	case storage.ToBoolean(hour12):
+	case value.ToBoolean(hour12):
 		hc = hc12
 	default:
 		hc = hc24
@@ -386,7 +386,7 @@ type temporalValue struct {
 
 // temporalValueOf implements IsTemporalObject: it returns the internal slots of v, and
 // reports whether v is a Temporal object that DateTimeFormat formats.
-func temporalValueOf(v storage.Value) (temporalValue, bool) {
+func temporalValueOf(v value.Value) (temporalValue, bool) {
 	if d, cal, ok := builtin.TemporalPlainDateOf(v); ok {
 		return temporalValue{
 			kind: temporalPlainDate,
@@ -460,7 +460,7 @@ type formattable struct {
 }
 
 // toDateTimeFormattable implements ToDateTimeFormattable.
-func toDateTimeFormattable(cx *engine.ExecutionContext, v storage.Value) formattable {
+func toDateTimeFormattable(cx *engine.ExecutionContext, v value.Value) formattable {
 	if tv, ok := temporalValueOf(v); ok {
 		return formattable{
 			temporal:   tv,
@@ -473,7 +473,7 @@ func toDateTimeFormattable(cx *engine.ExecutionContext, v storage.Value) formatt
 }
 
 // dateArg implements the conversion of the argument date of format and formatToParts.
-func dateArg(cx *engine.ExecutionContext, v storage.Value) formattable {
+func dateArg(cx *engine.ExecutionContext, v value.Value) formattable {
 	if v.IsUndefined() {
 		return formattable{
 			t: cx.SystemUTCEpochMilliseconds(),
@@ -546,7 +546,7 @@ func (dtf *dateTimeFormatData) partitionDateTimePattern(cx *engine.ExecutionCont
 }
 
 // formatDateTime implements FormatDateTime.
-func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x formattable) storage.Value {
+func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x formattable) value.Value {
 	var b strings.Builder
 	for _, p := range dtf.partitionDateTimePattern(cx, x) {
 		b.WriteString(p.Value)
@@ -567,34 +567,34 @@ func (dtf *dateTimeFormatData) partitionDateTimeRangePattern(cx *engine.Executio
 }
 
 // newDateTimeFormat implements the Intl.DateTimeFormat constructor.
-func newDateTimeFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newDateTimeFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlDateTimeFormatPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlDateTimeFormatPrototype)
 	dtf := cx.NewIntlObject(proto, createDateTimeFormat(cx, arg(args, 0), arg(args, 1), date.Any, date.Date, nil))
 	// ChainDateTimeFormat.
-	if nt == nil && cx.OrdinaryHasInstance(storage.ObjectValue(cx.Intrinsic(storage.IntrinsicIntlDateTimeFormat)), this) {
-		var d storage.PropDesc
-		d.SetValue(storage.ObjectValue(dtf))
+	if nt == nil && cx.OrdinaryHasInstance(value.ObjectValue(cx.Intrinsic(value.IntrinsicIntlDateTimeFormat)), this) {
+		var d value.PropDesc
+		d.SetValue(value.ObjectValue(dtf))
 		d.SetWritable(false)
 		d.SetEnumerable(false)
 		d.SetConfigurable(false)
-		cx.DefinePropertyOrThrow(this.Object(), storage.NamedKey(cx.IntlFallbackSymbol()), d)
+		cx.DefinePropertyOrThrow(this.Object(), value.NamedKey(cx.IntlFallbackSymbol()), d)
 		return this
 	}
-	return storage.ObjectValue(dtf)
+	return value.ObjectValue(dtf)
 }
 
 // unwrapDateTimeFormat implements UnwrapDateTimeFormat followed by the check of the internal
 // slot.
-func unwrapDateTimeFormat(cx *engine.ExecutionContext, this storage.Value, name string) *dateTimeFormatData {
+func unwrapDateTimeFormat(cx *engine.ExecutionContext, this value.Value, name string) *dateTimeFormatData {
 	if !this.IsObject() {
 		cx.ThrowTypeError("Intl.DateTimeFormat.prototype." + name + " called on a value that is not an object")
 	}
-	if dtf, ok := storage.IntlData(this).(*dateTimeFormatData); ok {
+	if dtf, ok := value.IntlData(this).(*dateTimeFormatData); ok {
 		return dtf
 	}
-	if cx.OrdinaryHasInstance(storage.ObjectValue(cx.Intrinsic(storage.IntrinsicIntlDateTimeFormat)), this) {
-		if dtf, ok := storage.IntlData(cx.Get(this.Object(), storage.NamedKey(cx.IntlFallbackSymbol()))).(*dateTimeFormatData); ok {
+	if cx.OrdinaryHasInstance(value.ObjectValue(cx.Intrinsic(value.IntrinsicIntlDateTimeFormat)), this) {
+		if dtf, ok := value.IntlData(cx.Get(this.Object(), value.NamedKey(cx.IntlFallbackSymbol()))).(*dateTimeFormatData); ok {
 			return dtf
 		}
 	}
@@ -603,8 +603,8 @@ func unwrapDateTimeFormat(cx *engine.ExecutionContext, this storage.Value, name 
 }
 
 // thisDateTimeFormat implements RequireInternalSlot for an Intl.DateTimeFormat.
-func thisDateTimeFormat(cx *engine.ExecutionContext, this storage.Value, name string) *dateTimeFormatData {
-	dtf, ok := storage.IntlData(this).(*dateTimeFormatData)
+func thisDateTimeFormat(cx *engine.ExecutionContext, this value.Value, name string) *dateTimeFormatData {
+	dtf, ok := value.IntlData(this).(*dateTimeFormatData)
 	if !ok {
 		cx.ThrowTypeError("Intl.DateTimeFormat.prototype." + name + " called on an object that is not an Intl.DateTimeFormat")
 	}
@@ -613,7 +613,7 @@ func thisDateTimeFormat(cx *engine.ExecutionContext, this storage.Value, name st
 
 // rangeArgs implements the checks and conversions of the arguments of formatRange and
 // formatRangeToParts.
-func rangeArgs(cx *engine.ExecutionContext, args []storage.Value) (formattable, formattable) {
+func rangeArgs(cx *engine.ExecutionContext, args []value.Value) (formattable, formattable) {
 	start, end := arg(args, 0), arg(args, 1)
 	if start.IsUndefined() || end.IsUndefined() {
 		cx.ThrowTypeError("formatRange requires a start and an end")
@@ -623,7 +623,7 @@ func rangeArgs(cx *engine.ExecutionContext, args []storage.Value) (formattable, 
 
 // dateTimeFormatFunction is the code of the DateTime format functions. Their state is a
 // *dateTimeFormatData.
-func dateTimeFormatFunction(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatFunction(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := cx.ActiveNativeState().(*dateTimeFormatData)
 	return dtf.formatDateTime(cx, dateArg(cx, arg(args, 0)))
 }
@@ -638,9 +638,9 @@ var (
 )
 
 // initDateTimeFormat defines Intl.DateTimeFormat.
-func initDateTimeFormat(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "DateTimeFormat", 0, storage.IntrinsicIntlDateTimeFormatPrototype, nativeNewDateTimeFormat)
-	cx.SetIntrinsic(storage.IntrinsicIntlDateTimeFormat, ctor)
+func initDateTimeFormat(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "DateTimeFormat", 0, value.IntrinsicIntlDateTimeFormatPrototype, nativeNewDateTimeFormat)
+	cx.SetIntrinsic(value.IntrinsicIntlDateTimeFormat, ctor)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeDateTimeFormatResolvedOptions)
@@ -648,24 +648,24 @@ func initDateTimeFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 	method(cx, proto, "formatToParts", 1, nativeDateTimeFormatFormatToParts)
 	method(cx, proto, "formatRange", 2, nativeDateTimeFormatFormatRange)
 	method(cx, proto, "formatRangeToParts", 2, nativeDateTimeFormatFormatRangeToParts)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.DateTimeFormat"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DateTimeFormat"), value.FlagConfigurable)
 }
 
-func dateTimeFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	return unwrapDateTimeFormat(cx, this, "resolvedOptions").resolvedOptions(cx)
 }
 
 var nativeDateTimeFormatFunction = engine.RegisterNative(dateTimeFormatFunction)
 
-func dateTimeFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := unwrapDateTimeFormat(cx, this, "format")
 	if dtf.boundFormat == nil {
 		dtf.boundFormat = cx.NewNativeWithState("", 1, nativeDateTimeFormatFunction, dtf)
 	}
-	return storage.ObjectValue(dtf.boundFormat)
+	return value.ObjectValue(dtf.boundFormat)
 }
 
-func dateTimeFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := thisDateTimeFormat(cx, this, "formatToParts")
 	parts := dtf.partitionDateTimePattern(cx, dateArg(cx, arg(args, 0)))
 	return partsArray(cx, len(parts), func(i int) (string, string, string) {
@@ -673,7 +673,7 @@ func dateTimeFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value
 	})
 }
 
-func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := thisDateTimeFormat(cx, this, "formatRange")
 	x, y := rangeArgs(cx, args)
 	var b strings.Builder
@@ -683,7 +683,7 @@ func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this storage.Value, 
 	return cx.NewStringBuilder(&b, false)
 }
 
-func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := thisDateTimeFormat(cx, this, "formatRangeToParts")
 	x, y := rangeArgs(cx, args)
 	parts := dtf.partitionDateTimeRangePattern(cx, x, y)
@@ -694,10 +694,10 @@ func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.
 
 // resolvedOptions implements Intl.DateTimeFormat.prototype.resolvedOptions after the check of
 // the internal slot.
-func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) storage.Value {
-	out := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	set := func(name string, v storage.Value) {
-		cx.CreateDataPropertyOrThrow(out, storage.NamedKey(cx.Intern(wtf8.String(name))), v)
+func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) value.Value {
+	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	set := func(name string, v value.Value) {
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
 	}
 	str := func(name, v string) {
 		if v != "" {
@@ -710,7 +710,7 @@ func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) stor
 	str("timeZone", dtf.timeZone)
 	if dtf.hourCycle != "" {
 		str("hourCycle", dtf.hourCycle)
-		set("hour12", storage.Bool(dtf.hourCycle == "h11" || dtf.hourCycle == "h12"))
+		set("hour12", value.Bool(dtf.hourCycle == "h11" || dtf.hourCycle == "h12"))
 	}
 	if dtf.dateStyle == "" && dtf.timeStyle == "" {
 		c := dtf.format.Components()
@@ -724,30 +724,30 @@ func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) stor
 		str("minute", c.Minute)
 		str("second", c.Second)
 		if c.FractionalSecondDigits > 0 {
-			set("fractionalSecondDigits", storage.Number(float64(c.FractionalSecondDigits)))
+			set("fractionalSecondDigits", value.Number(float64(c.FractionalSecondDigits)))
 		}
 		str("timeZoneName", c.TimeZoneName)
 	}
 	str("dateStyle", dtf.dateStyle)
 	str("timeStyle", dtf.timeStyle)
-	return storage.ObjectValue(out)
+	return value.ObjectValue(out)
 }
 
 var nativeDurationToLocaleString = engine.RegisterNative(durationToLocaleString)
 
 // InitTemporalToLocaleString installs the ECMA-402 toLocaleString methods on the Temporal prototypes.
-func InitTemporalToLocaleString(cx *engine.ExecutionContext, _ *storage.Object) {
-	define := func(protoID storage.Intrinsic, f storage.Native) {
+func InitTemporalToLocaleString(cx *engine.ExecutionContext, _ *value.Object) {
+	define := func(protoID value.Intrinsic, f value.Native) {
 		method(cx, cx.Intrinsic(protoID), "toLocaleString", 0, f)
 	}
-	define(storage.IntrinsicTemporalInstantPrototype, nativeInstantToLocaleString)
-	define(storage.IntrinsicTemporalPlainDatePrototype, nativePlainDateToLocaleString)
-	define(storage.IntrinsicTemporalPlainDateTimePrototype, nativePlainDateTimeToLocaleString)
-	define(storage.IntrinsicTemporalPlainMonthDayPrototype, nativePlainMonthDayToLocaleString)
-	define(storage.IntrinsicTemporalPlainTimePrototype, nativePlainTimeToLocaleString)
-	define(storage.IntrinsicTemporalPlainYearMonthPrototype, nativePlainYearMonthToLocaleString)
-	define(storage.IntrinsicTemporalZonedDateTimePrototype, nativeZonedDateTimeToLocaleString)
-	define(storage.IntrinsicTemporalDurationPrototype, nativeDurationToLocaleString)
+	define(value.IntrinsicTemporalInstantPrototype, nativeInstantToLocaleString)
+	define(value.IntrinsicTemporalPlainDatePrototype, nativePlainDateToLocaleString)
+	define(value.IntrinsicTemporalPlainDateTimePrototype, nativePlainDateTimeToLocaleString)
+	define(value.IntrinsicTemporalPlainMonthDayPrototype, nativePlainMonthDayToLocaleString)
+	define(value.IntrinsicTemporalPlainTimePrototype, nativePlainTimeToLocaleString)
+	define(value.IntrinsicTemporalPlainYearMonthPrototype, nativePlainYearMonthToLocaleString)
+	define(value.IntrinsicTemporalZonedDateTimePrototype, nativeZonedDateTimeToLocaleString)
+	define(value.IntrinsicTemporalDurationPrototype, nativeDurationToLocaleString)
 }
 
 var (
@@ -765,7 +765,7 @@ var (
 //
 //go:noinline
 func temporalToLocaleStringNative(name string, kind temporalKind) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		tv, ok := temporalValueOf(this)
 		if !ok || tv.kind != kind {
 			cx.ThrowTypeError("Temporal." + name + ".prototype.toLocaleString called on an object that is not a Temporal." + name)
@@ -775,7 +775,7 @@ func temporalToLocaleStringNative(name string, kind temporalKind) engine.NativeF
 }
 
 // formatTemporalLocaleString implements the toLocaleString method of the Temporal object tv.
-func formatTemporalLocaleString(cx *engine.ExecutionContext, tv temporalValue, locales, options storage.Value) storage.Value {
+func formatTemporalLocaleString(cx *engine.ExecutionContext, tv temporalValue, locales, options value.Value) value.Value {
 	switch tv.kind {
 	case temporalPlainDate, temporalPlainYearMonth, temporalPlainMonthDay:
 		dtf := createDateTimeFormat(cx, locales, options, date.Date, date.Date, nil)
@@ -820,8 +820,8 @@ var (
 //
 //go:noinline
 func dateToLocaleStringNative(name string, cacheSlot int, required, defaults string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		t, ok := storage.ThisTimeValue(this)
+	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
+		t, ok := value.ThisTimeValue(this)
 		if !ok {
 			cx.ThrowTypeError("Date.prototype." + name + " requires that 'this' be a Date")
 		}

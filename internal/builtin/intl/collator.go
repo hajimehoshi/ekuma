@@ -6,10 +6,10 @@ package intl
 import (
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -24,7 +24,7 @@ type collatorData struct {
 	caseFirst         string
 
 	c            *collate.Collator
-	boundCompare *storage.Object
+	boundCompare *value.Object
 }
 
 // compare implements CompareStrings.
@@ -44,7 +44,7 @@ func sortCollationTypes(l string) []string {
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.
 // When shared is true, the returned collatorData may be shared across calls and must not have
 // per-instance state such as boundCompare populated.
-func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, shared bool) *collatorData {
+func createCollator(cx *engine.ExecutionContext, locales, opts value.Value, shared bool) *collatorData {
 	requested := canonicalizeLocaleList(cx, locales)
 	options := optionsObject(cx, opts)
 	usage := getStringOption(cx, options, "usage", "sort", "sort", "search")
@@ -54,7 +54,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 	hasKn := false
 	if v := getOptionValue(cx, options, "numeric"); !v.IsUndefined() {
 		kn, hasKn = "false", true
-		if storage.ToBoolean(v) {
+		if value.ToBoolean(v) {
 			kn = "true"
 		}
 	}
@@ -62,7 +62,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 	sensitivity := getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
 	var ignorePunct, hasIgnorePunct bool
 	if v := getOptionValue(cx, options, "ignorePunctuation"); !v.IsUndefined() {
-		ignorePunct = storage.ToBoolean(v)
+		ignorePunct = value.ToBoolean(v)
 		hasIgnorePunct = true
 	}
 	defLocale := defaultLocale(cx)
@@ -198,16 +198,16 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 }
 
 // newCollator implements the Intl.Collator constructor.
-func newCollator(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func newCollator(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
-	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlCollatorPrototype)
+	proto := cx.GetPrototypeFromConstructor(nt, value.IntrinsicIntlCollatorPrototype)
 	cd := createCollator(cx, arg(args, 0), arg(args, 1), false)
-	return storage.ObjectValue(cx.NewIntlObject(proto, cd))
+	return value.ObjectValue(cx.NewIntlObject(proto, cd))
 }
 
 // thisCollator implements RequireInternalSlot for an Intl.Collator.
-func thisCollator(cx *engine.ExecutionContext, this storage.Value, name string) *collatorData {
-	cd, ok := storage.IntlData(this).(*collatorData)
+func thisCollator(cx *engine.ExecutionContext, this value.Value, name string) *collatorData {
+	cd, ok := value.IntlData(this).(*collatorData)
 	if !ok {
 		cx.ThrowTypeError("Intl.Collator.prototype." + name + " called on an object that is not an Intl.Collator")
 	}
@@ -215,11 +215,11 @@ func thisCollator(cx *engine.ExecutionContext, this storage.Value, name string) 
 }
 
 // collatorCompare is the code of the collator compare functions. Their state is a *collatorData.
-func collatorCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func collatorCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cd := cx.ActiveNativeState().(*collatorData)
 	x := cx.ToString(arg(args, 0))
 	y := cx.ToString(arg(args, 1))
-	return storage.Number(float64(cd.compare(cx, x, y)))
+	return value.Number(float64(cd.compare(cx, x, y)))
 }
 
 var (
@@ -230,37 +230,37 @@ var (
 )
 
 // initCollator defines Intl.Collator.
-func initCollator(cx *engine.ExecutionContext, ns *storage.Object) {
-	ctor, proto := constructor(cx, ns, "Collator", 0, storage.IntrinsicIntlCollatorPrototype, nativeNewCollator)
+func initCollator(cx *engine.ExecutionContext, ns *value.Object) {
+	ctor, proto := constructor(cx, ns, "Collator", 0, value.IntrinsicIntlCollatorPrototype, nativeNewCollator)
 
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	getter(cx, proto, "compare", nativeCollatorCompareGetter)
 	method(cx, proto, "resolvedOptions", 0, nativeCollatorResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Intl.Collator"), storage.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Collator"), value.FlagConfigurable)
 }
 
 var nativeCollatorCompare = engine.RegisterNative(collatorCompare)
 
-func collatorCompareGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func collatorCompareGetter(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cd := thisCollator(cx, this, "compare")
 	if cd.boundCompare == nil {
 		cd.boundCompare = cx.NewNativeWithState("", 2, nativeCollatorCompare, cd)
 	}
-	return storage.ObjectValue(cd.boundCompare)
+	return value.ObjectValue(cd.boundCompare)
 }
 
-func collatorResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+func collatorResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	cd := thisCollator(cx, this, "resolvedOptions")
-	out := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
-	set := func(name string, v storage.Value) {
-		cx.CreateDataPropertyOrThrow(out, storage.NamedKey(cx.Intern(wtf8.String(name))), v)
+	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	set := func(name string, v value.Value) {
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
 	}
 	set("locale", cx.NewString(wtf8.String(cd.locale)))
 	set("usage", cx.NewString(wtf8.String(cd.usage)))
 	set("sensitivity", cx.NewString(wtf8.String(cd.sensitivity)))
-	set("ignorePunctuation", storage.Bool(cd.ignorePunctuation))
+	set("ignorePunctuation", value.Bool(cd.ignorePunctuation))
 	set("collation", cx.NewString(wtf8.String(cd.collation)))
-	set("numeric", storage.Bool(cd.numeric))
+	set("numeric", value.Bool(cd.numeric))
 	set("caseFirst", cx.NewString(wtf8.String(cd.caseFirst)))
-	return storage.ObjectValue(out)
+	return value.ObjectValue(out)
 }
