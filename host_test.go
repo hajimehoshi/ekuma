@@ -2088,12 +2088,8 @@ func TestWaitAsyncNotificationOnClockCancellation(t *testing.T) {
 				t.Errorf("wait = %v, want context.Canceled", err)
 			}
 			run(t, &live, "0")
-			want := "ok"
-			if local {
-				want = "pending"
-			}
-			if got := run(t, &live, "result"); got != want {
-				t.Errorf("live waiter = %s, want %s", got, want)
+			if got := run(t, &live, "result"); got != "ok" {
+				t.Errorf("live waiter = %s, want ok", got)
 			}
 		})
 	}

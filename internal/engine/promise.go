@@ -4,6 +4,8 @@
 package engine
 
 import (
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -249,7 +251,7 @@ type job struct {
 
 	// notifiedBlock and notifiedByteIndex record the wait target of a notified Atomics.waitAsync
 	// resolve job so Discard can forward the notification if the job never runs.
-	notifiedBlock     *storage.SharedDataBlock
+	notifiedBlock     weak.Pointer[storage.SharedDataBlock]
 	notifiedByteIndex int
 
 	// callback is the selected reaction handler, the then method, or the callback of

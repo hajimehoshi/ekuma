@@ -514,7 +514,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteInde
 		for i, w := range sameAgent {
 			cx.PollAt(int64(i))
 			next = i + 1
-			cx.resolveWaiter(w, nil, "ok")
+			cx.resolveWaiter(w, blk, "ok")
 		}
 	}
 	return delivered
@@ -648,13 +648,17 @@ func (ag *agent) post(w *waiter, blk *storage.SharedDataBlock) bool {
 // no longer in its list. notifiedBlock is non-nil when w consumed a notification ("ok") so Discard
 // can forward it if the queued job never runs.
 func (ag *agent) resolveWaiter(w *waiter, notifiedBlock *storage.SharedDataBlock, result wtf8.String) {
+	var weakBlk weak.Pointer[storage.SharedDataBlock]
+	if notifiedBlock != nil {
+		weakBlk = weak.Make(notifiedBlock)
+	}
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
 		kind:              jobResolve,
 		promise:           w.Data.promise,
 		argument:          w.Data.promiseContext.NewString(result),
-		notifiedBlock:     notifiedBlock,
+		notifiedBlock:     weakBlk,
 		notifiedByteIndex: w.Data.byteIndex,
 		env: jobEnvelope{
 			context: w.Data.promiseContext,
