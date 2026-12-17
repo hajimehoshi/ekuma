@@ -722,14 +722,20 @@ func TestNilFunc(t *testing.T) {
 
 func TestValueSize(t *testing.T) {
 	// A Value is as large as its number and its pointer alone.
-	type layout struct {
+	type storageLayout struct {
 		n float64
 		o *byte
 	}
-	got := reflect.TypeFor[ekuma.Value]().Size()
-	want := reflect.TypeFor[layout]().Size()
-	if got != want {
-		t.Errorf("got %d, want %d", got, want)
+	if got, want := reflect.TypeFor[storage.Value]().Size(), reflect.TypeFor[storageLayout]().Size(); got != want {
+		t.Errorf("storage.Value size = %d, want %d", got, want)
+	}
+	type valueLayout struct {
+		n float64
+		o *byte
+		r *byte
+	}
+	if got, want := reflect.TypeFor[ekuma.Value]().Size(), reflect.TypeFor[valueLayout]().Size(); got != want {
+		t.Errorf("ekuma.Value size = %d, want %d", got, want)
 	}
 }
 
@@ -4247,7 +4253,7 @@ func TestInlineStringCodeUnits(t *testing.T) {
 				t.Errorf("StringLength = %d, want %d", got, len(tc.units))
 			}
 			for i, want := range tc.units {
-				if got := v.UnitAt(i); got != want {
+				if got := v.UnitAt(cx, i); got != want {
 					t.Errorf("UnitAt(%d) = %#x, want %#x", i, got, want)
 				}
 			}

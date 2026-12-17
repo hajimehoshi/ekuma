@@ -11,25 +11,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-func TestLocalStringAndCopyStringAllocs(t *testing.T) {
+func TestCopyStringAllocs(t *testing.T) {
 	r1, r2 := storage.NewTestTwoRealms()
-
-	// Warm up per-realm cache for empty and 1-byte ASCII strings.
-	empty := r1.LocalString(storage.EmptyString())
-	if empty.String() != "" {
-		t.Fatalf("LocalString(empty) = %q, want empty", empty.String())
-	}
-	ch := r1.LocalString(storage.Character('a'))
-	if ch.String() != "a" {
-		t.Fatalf("LocalString('a') = %q, want \"a\"", ch.String())
-	}
-
-	if allocs := testing.AllocsPerRun(100, func() {
-		_ = r1.LocalString(storage.EmptyString())
-		_ = r1.LocalString(storage.Character('a'))
-	}); allocs != 0 {
-		t.Errorf("LocalString(empty/ascii) allocs = %v, want 0", allocs)
-	}
 
 	short := r1.ShortString("hello")
 	copied := r2.CopyString(short)

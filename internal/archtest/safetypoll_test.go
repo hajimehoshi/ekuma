@@ -47,6 +47,7 @@ var nilPollAllowlist = map[string]string{
 	"intl/number.FromFloat":                          "bounded float decimal value",
 	"storage.Object.shareShape":                      "FinishBuiltins realm initialization on bounded built-in shapes",
 	"storage.ErrorData.stackStringUnpolled":          "context-free public Go API (Error.Error)",
+	"storage.Object.StringLength":                    "bounded to <= poll.Interval (64 KiB); longer non-ASCII strings cache UTF-16 length on construction",
 	"intl/number.PluralFormatter.formatWithIdentity": "bounded plural number format",
 	"intl/number.Formatter.exponentParts":            "bounded int exponent string",
 	"intl/date.NewFormatter":                         "bounded resolved CLDR locale tag",

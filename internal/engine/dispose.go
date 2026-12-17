@@ -169,7 +169,7 @@ func (cx *ExecutionContext) disposeError(dc *DisposeCapability, e storage.Value)
 	cx.Define(s, cx.Key(storage.KeyError), e, storage.FlagsHidden)
 	suppressed, _ := unpackException(dc.completion)
 	cx.Define(s, cx.Key(storage.KeySuppressed), suppressed, storage.FlagsHidden)
-	s.SetExtState(cx.newErrorData(s, "", len(cx.frames), len(cx.natives)))
+	s.SetExtState(cx.newErrorData(s, "", 0, len(cx.frames), len(cx.natives)))
 	dc.completion = storage.RawObjectValue(s)
 }
 

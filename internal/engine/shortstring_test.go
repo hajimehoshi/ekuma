@@ -42,7 +42,7 @@ func BenchmarkShortString(b *testing.B) {
 			})
 			b.Run("UnitAt", func(b *testing.B) {
 				for b.Loop() {
-					v.UnitAt(1)
+					v.UnitAt(nil, 1)
 				}
 			})
 		})
@@ -61,7 +61,7 @@ func BenchmarkShortStringSubstring(b *testing.B) {
 			})
 			b.Run("String", func(b *testing.B) {
 				for b.Loop() {
-					v.Substring(1, 3)
+					v.Substring(nil, 1, 3)
 				}
 			})
 		})
@@ -136,7 +136,7 @@ func TestSubstringEquals(t *testing.T) {
 			if tc.internPattern {
 				pattern = storage.ObjectValue(cx.Intern(tc.pattern))
 			}
-			if got := v.SubstringEquals(tc.start, tc.end, pattern); got != tc.want {
+			if got := v.SubstringEquals(nil, tc.start, tc.end, pattern); got != tc.want {
 				t.Errorf("SubstringEquals() = %t, want %t", got, tc.want)
 			}
 		})
@@ -147,7 +147,7 @@ func BenchmarkShortStringLeadingSurrogate(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
 	v := cx.NewString("😀😀")
 	for b.Loop() {
-		v.UnitAt(0)
+		v.UnitAt(nil, 0)
 	}
 }
 
@@ -155,10 +155,10 @@ func TestCodePointAtCachedLowSurrogate(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	const prefixUnits = 90
 	v := cx.NewString(wtf8.String(strings.Repeat("日", prefixUnits) + "😀"))
-	if got := v.CodePointAt(prefixUnits + 1); got != 0xde00 {
+	if got := v.CodePointAt(nil, prefixUnits+1); got != 0xde00 {
 		t.Errorf("CodePointAt(low) = %#x, want %#x", got, 0xde00)
 	}
-	if got := v.CodePointAt(prefixUnits); got != 0x1f600 {
+	if got := v.CodePointAt(nil, prefixUnits); got != 0x1f600 {
 		t.Errorf("CodePointAt(lead) = %#x, want %#x", got, 0x1f600)
 	}
 }

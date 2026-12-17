@@ -817,7 +817,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 			return false
 		}
 		sb.WriteString(&cx.Poller, string(y))
-		a.RawObject().ExtendExclusive(sb, true)
+		a.RawObject().ExtendExclusive(cx, sb, true)
 		return true
 	}
 	if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
@@ -827,7 +827,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		}
 		bytes := shortstrings.Bytes(data)
 		sb.Write(&cx.Poller, bytes[:n])
-		a.RawObject().ExtendExclusive(sb, true)
+		a.RawObject().ExtendExclusive(cx, sb, true)
 		return true
 	}
 	if b.RawObject().IsReversed() {
@@ -843,7 +843,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 			return false
 		}
 		sb.WriteJoinedPair(&cx.Poller, y)
-		a.RawObject().ExtendExclusiveJoined(sb, len(x), y)
+		a.RawObject().ExtendExclusiveJoined(cx, sb, len(x), y)
 		return true
 	}
 	if len(y) > limits.MaxStringLength-len(x) {
@@ -851,7 +851,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		return false
 	}
 	sb.WriteString(&cx.Poller, string(y))
-	a.RawObject().ExtendExclusive(sb, storage.IsASCII(b, y))
+	a.RawObject().ExtendExclusive(cx, sb, storage.IsASCII(b, y))
 	return true
 }
 
@@ -887,7 +887,7 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 	n, ok := cx.writeASCIIPrefix(rb, b, len(x))
 	if ok {
 		if n != 0 {
-			a.RawObject().ExtendHeadExclusive(rb, true)
+			a.RawObject().ExtendHeadExclusive(cx, rb, true)
 		}
 		return true
 	}
@@ -914,7 +914,7 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 	} else {
 		rb.WriteReversed(&cx.Poller, y)
 	}
-	a.RawObject().ExtendHeadExclusive(rb, ascii)
+	a.RawObject().ExtendHeadExclusive(cx, rb, ascii)
 	return true
 }
 

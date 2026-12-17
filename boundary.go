@@ -14,8 +14,10 @@ import (
 )
 
 func (v Value) owner() *VM {
-	owner, _ := v.value.HostDefined().(*VM)
-	return owner
+	if v.realm != nil {
+		return v.realm.vm
+	}
+	return nil
 }
 
 const maxForeignPanicStringBytes = 256
@@ -47,10 +49,7 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 
 // acceptResult checks a host result inside an interrupt-protected call.
 func (vm *VM) acceptResult(v Value) storage.Value {
-	if !vm.e.OwnsValue(v.value) {
-		return vm.acceptValue(v)
-	}
-	return v.value
+	return vm.acceptValue(v)
 }
 
 func entryRealm(vm *VM, r *Realm, useRealm bool) *Realm {
@@ -65,7 +64,7 @@ func entryRealm(vm *VM, r *Realm, useRealm bool) *Realm {
 
 func enterValueOf(vm *VM, r *Realm, useRealm bool, x any) Value {
 	realm := entryRealm(vm, r, useRealm)
-	return fromEngineIn(realm.cx, realm.vm.valueOfUnpolled(realm.cx, x))
+	return realm.vm.fromEngine(realm.cx, realm.vm.valueOfUnpolled(realm.cx, x))
 }
 
 func enterSyncValue(vm *VM, r *Realm, useRealm bool, v Value) *Realm {

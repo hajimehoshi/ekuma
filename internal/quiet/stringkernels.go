@@ -38,7 +38,7 @@ func StringCharCodeAtKernel(q Context, this, x storage.Value) (storage.Value, bo
 	if !this.IsString() || !x.IsNumber() {
 		return storage.Undefined, false
 	}
-	return CodeUnitAt(this, numconv.ToIntegerOrInfinity(x.Number())), true
+	return CodeUnitAt(q, this, numconv.ToIntegerOrInfinity(x.Number())), true
 }
 
 func StringIndexOfKernel(q Context, this, sub storage.Value) (storage.Value, bool) {
@@ -84,26 +84,26 @@ func StringSubstringKernel2(q Context, this, start, end storage.Value) (storage.
 }
 
 // CodeUnitAt returns the code unit of the string s at the index i, or NaN when s has none there.
-func CodeUnitAt(s storage.Value, i float64) storage.Value {
-	if i < 0 || i >= float64(s.StringLength()) {
+func CodeUnitAt(q Context, s storage.Value, i float64) storage.Value {
+	if i < 0 || i >= float64(q.realm.StringLength(s)) {
 		return storage.Number(math.NaN())
 	}
-	return storage.Number(float64(s.UnitAt(int(i))))
+	return storage.Number(float64(s.UnitAt(q.realm, int(i))))
 }
 
 // UnitStringAt returns the code unit of the string s at the index i as a string, or the empty
 // string when s has none there.
 func UnitStringAt(q Context, s storage.Value, i float64) storage.Value {
-	if i < 0 || i >= float64(s.StringLength()) {
+	if i < 0 || i >= float64(q.realm.StringLength(s)) {
 		return q.newString("")
 	}
-	return q.unitString(s.UnitAt(int(i)))
+	return q.unitString(s.UnitAt(q.realm, int(i)))
 }
 
 // SliceString returns the result of String.prototype.slice for the string s and the converted
 // arguments start and end.
 func SliceString(q Context, s storage.Value, start, end float64) storage.Value {
-	n := s.StringLength()
+	n := q.realm.StringLength(s)
 	from, to := numconv.RelativeIndex(start, n), numconv.RelativeIndex(end, n)
 	if from >= to {
 		return q.newString("")
@@ -114,7 +114,7 @@ func SliceString(q Context, s storage.Value, start, end float64) storage.Value {
 // SubstringOf returns the result of String.prototype.substring for the string s and the converted
 // arguments start and end.
 func SubstringOf(q Context, s storage.Value, start, end float64) storage.Value {
-	n := s.StringLength()
+	n := q.realm.StringLength(s)
 	from, to := numconv.RelativeIndex(max(start, 0), n), numconv.RelativeIndex(max(end, 0), n)
 	if from > to {
 		from, to = to, from

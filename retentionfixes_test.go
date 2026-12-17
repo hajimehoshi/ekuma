@@ -6,8 +6,11 @@ package ekuma_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -343,4 +346,71 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGoStringDoesNotRetainVM(t *testing.T) {
+	ctx := context.Background()
+	var collected atomic.Bool
+	var held string
+	func() {
+		vm := new(ekuma.VM)
+		runtime.AddCleanup(vm, func(flag *atomic.Bool) {
+			flag.Store(true)
+		}, &collected)
+		// Construct a 100-byte ASCII string (stored inline in asciiText128).
+		v, err := runScript(ctx, vm, "inline.js", `Array.from({ length: 100 }, (_, i) => String.fromCharCode(65 + (i % 26))).join("")`)
+		if err != nil {
+			t.Fatalf("Eval: %v", err)
+		}
+		held = v.String()
+		if len(held) != 100 {
+			t.Fatalf("len(held) = %d, want 100", len(held))
+		}
+	}()
+	for range 20 {
+		runtime.GC()
+		if collected.Load() {
+			break
+		}
+	}
+	runtime.KeepAlive(held)
+	if !collected.Load() {
+		t.Error("VM was not collected while Go string extracted from inline ASCII string remained live")
+	}
+}
+
+func TestConcurrentSharedStrings(t *testing.T) {
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Go(func() {
+			var vm ekuma.VM
+			ctx := context.Background()
+			for range 20 {
+				v, err := runScript(ctx, &vm, "shared.js", `(() => {
+					const o = { length: 1, prototype: 2, value: 3, done: false, next: 4, "0": 5, "9": 6, a: 7, z: 8 };
+					const arr = ["", "0", "9", "a", "z", "length", "prototype", "value", "done", "next", "undefined", "object"];
+					let s = "";
+					for (const k of arr) {
+						s += (o[k] ?? 0) + ":" + k + ",";
+					}
+					return s;
+				})()`)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got := v.String(); !strings.Contains(got, "1:length") || !strings.Contains(got, "5:0") {
+					errs <- fmt.Errorf("unexpected result: %q", got)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
 }

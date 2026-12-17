@@ -15,10 +15,10 @@ import (
 func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
-	ascii := s.IsASCII()
+	ascii := q.realm.IsASCII(s)
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
-		m.SetPosition(str, s.RawObject().Seek(start))
+		m.SetPosition(str, s.RawObject().Seek(q.realm, start))
 	}
 	return re.Match(q.realm, m, str, start)
 }
@@ -28,10 +28,10 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) ([]i
 func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
-	ascii := s.IsASCII()
+	ascii := q.realm.IsASCII(s)
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
-		m.SetPosition(str, s.RawObject().Seek(start))
+		m.SetPosition(str, s.RawObject().Seek(q.realm, start))
 	}
 	return re.Find(q.realm, m, str, start)
 }
@@ -41,10 +41,10 @@ func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) ([]in
 func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
-	ascii := s.IsASCII()
+	ascii := q.realm.IsASCII(s)
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
-		m.SetPosition(str, s.RawObject().Seek(start))
+		m.SetPosition(str, s.RawObject().Seek(q.realm, start))
 	}
 	return re.FindBeforeEnd(q.realm, m, str, start)
 }

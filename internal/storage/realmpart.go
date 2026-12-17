@@ -4,8 +4,6 @@
 package storage
 
 import (
-	"sync/atomic"
-
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -55,9 +53,6 @@ type RealmPart struct {
 
 	// shortStrCache caches unpacked short strings for repeated regexp and string-kernel reads.
 	shortStrCache *[shortStrCacheSize]shortStrCacheEntry
-
-	// localShort caches realm-localized empty and 1-byte ASCII strings for LocalString.
-	localShort atomic.Pointer[localShortStrings]
 
 	// Space is the space of the agent of the realm.
 	*Space
@@ -109,10 +104,6 @@ func (r *RealmPart) InitCorePrototypes(functionProtoNative Native) {
 	r.shapes.array = r.RootShape(arrayProto, r, ArrayRoot)
 	stringProto := NewObjectWithState(r.ShapeFor(objectProto), ClassString, EmptyString().RawObject())
 	r.intrinsics[IntrinsicStringPrototype] = stringProto
-	// A primitive string has its own length even when an ordinary object with the same
-	// prototype inherits its length.
-	r.shapes.str = r.RootShape(stringProto, r, primitiveStringRoot)
-	r.initShortStrings()
 }
 
 func (o *Object) CreationRealm() *RealmPart {

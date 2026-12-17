@@ -203,16 +203,10 @@ func CompareInt64s(x, y int64) CmpResult {
 
 // CompareStrings orders a and b by UTF-16 code units and returns -1, 0, or 1.
 // Both values must be strings.
-func CompareStrings(a, b Value) int {
+func CompareStrings(poller poll.Poller, a, b Value) int {
 	aN, bN := a.StringByteLength(), b.StringByteLength()
 	if aN <= shortstrings.MaxBytes && bN <= shortstrings.MaxBytes {
 		return shortstrings.Compare(math.Float64bits(a.n), aN, math.Float64bits(b.n), bN)
-	}
-	var poller poll.Poller
-	if !a.IsShortString() {
-		poller = a.o.shape.space
-	} else {
-		poller = b.o.shape.space
 	}
 	return wtf8.Compare(poller, a.String(), b.String())
 }

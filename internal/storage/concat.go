@@ -196,15 +196,36 @@ func (b *StringBuf) String() string {
 
 // ReversedBuilder holds the reversed contents of the reversed strings made from it.
 type ReversedBuilder struct {
-	sb StringBuf
+	sb     StringBuf
+	poller *Poller
 }
 
-func (b *ReversedBuilder) Grow(p *Poller, n int)                  { b.sb.Grow(p, n) }
-func (b *ReversedBuilder) WriteString(p *Poller, s string)        { b.sb.WriteString(p, s) }
-func (b *ReversedBuilder) Write(poller *Poller, p []byte)         { b.sb.Write(poller, p) }
-func (b *ReversedBuilder) WriteByte(c byte) error                 { return b.sb.writeByte(c) }
-func (b *ReversedBuilder) String() string                         { return b.sb.String() }
-func (b *ReversedBuilder) WriteReversed(p *Poller, s wtf8.String) { writeReversed(p, &b.sb, s) }
+func (b *ReversedBuilder) Grow(p *Poller, n int) {
+	if p != nil {
+		b.poller = p
+	}
+	b.sb.Grow(p, n)
+}
+func (b *ReversedBuilder) WriteString(p *Poller, s string) {
+	if p != nil {
+		b.poller = p
+	}
+	b.sb.WriteString(p, s)
+}
+func (b *ReversedBuilder) Write(poller *Poller, p []byte) {
+	if poller != nil {
+		b.poller = poller
+	}
+	b.sb.Write(poller, p)
+}
+func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.writeByte(c) }
+func (b *ReversedBuilder) String() string         { return b.sb.String() }
+func (b *ReversedBuilder) WriteReversed(p *Poller, s wtf8.String) {
+	if p != nil {
+		b.poller = p
+	}
+	writeReversed(p, &b.sb, s)
+}
 
 // CanPrepend reports whether b has room for another n bytes without growing.
 func (b *ReversedBuilder) CanPrepend(n int) bool {
@@ -326,18 +347,18 @@ func (v Value) Seal() {
 // ExtendExclusive makes the string o, which is marked [objExclusive] and was the tail of sb, hold
 // the contents of sb after strings were appended to them. ascii reports whether the appended
 // strings are ASCII.
-func (o *Object) ExtendExclusive(sb *StringBuf, ascii bool) {
+func (o *Object) ExtendExclusive(poller poll.Poller, sb *StringBuf, ascii bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusive of a string that is not an exclusive tail")
 	}
 	if sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.extendExclusive(wtf8.String(sb.String()), ascii)
+	o.extendExclusive(poller, wtf8.String(sb.String()), ascii)
 }
 
 // ExtendExclusiveJoined updates the exclusive tail o after a surrogate pair was joined in place in sb.
-func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.String) {
+func (o *Object) ExtendExclusiveJoined(poller poll.Poller, sb *StringBuf, oldLen int, appended wtf8.String) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusiveJoined of a string that is not an exclusive tail")
 	}
@@ -348,7 +369,7 @@ func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.
 	o.flags &^= objASCII
 	if m := o.meta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(wtf8.Len(o.shape.space, appended))
+			m.length += int32(wtf8.Len(poller, appended))
 		}
 		if int(m.cursor.byte) >= oldLen-3 {
 			m.cursor = stringPos{}
@@ -357,14 +378,14 @@ func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.
 }
 
 // ExtendHeadExclusive updates the exclusive string o to the current contents of rb.
-func (o *Object) ExtendHeadExclusive(rb *ReversedBuilder, ascii bool) {
+func (o *Object) ExtendHeadExclusive(poller poll.Poller, rb *ReversedBuilder, ascii bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objReversed|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
 		panic("storage: ExtendHeadExclusive of a string that is not an exclusive head")
 	}
 	if rb.sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.extendExclusive(wtf8.String(rb.sb.String()), ascii)
+	o.extendExclusive(poller, wtf8.String(rb.sb.String()), ascii)
 }
 
 // ExtendHeadExclusiveJoined updates the exclusive reversed head o after a surrogate pair was joined in place in rb.
@@ -382,7 +403,7 @@ func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits i
 	}
 }
 
-func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
+func (o *Object) extendExclusive(poller poll.Poller, s wtf8.String, ascii bool) {
 	n := len(o.RawString())
 	o.setRawString(s)
 	if o.flags&objASCII != 0 {
@@ -394,7 +415,7 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 	// Growth changes the length. A tail's UTF-16 positions stay valid, and a
 	// reversed head caches only the length.
 	if m := o.meta(); m != nil && m.length != 0 {
-		m.length += int32(wtf8.Len(o.shape.space, s[n:]))
+		m.length += int32(wtf8.Len(poller, s[n:]))
 	}
 }
 
@@ -561,7 +582,7 @@ func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owne
 			kind:       KindString,
 			flags:      flags,
 			pinned:     uint8(count),
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -588,7 +609,7 @@ func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      flags,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			builder:    unsafe.Pointer(sb),
 			objectTail: &zeroTail,
@@ -791,7 +812,7 @@ func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, s
 				cursor: m.cursor,
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(wtf8.Len(prev.shape.space, s[len(prev.RawString()):]))
+				meta.length = m.length + int32(wtf8.Len(&r.Poller, s[len(prev.RawString()):]))
 			}
 			return r.newBufferedString(s, flags, sb, &meta)
 		}
@@ -810,7 +831,7 @@ func (r *RealmPart) extendHeadString(prev *Object, s wtf8.String, flags uint8, r
 	if flags&objASCII == 0 {
 		if m := prev.meta(); m != nil && m.length != 0 {
 			meta := objectMeta{
-				length: m.length + int32(wtf8.Len(prev.shape.space, s[len(prev.RawString()):])),
+				length: m.length + int32(wtf8.Len(&r.Poller, s[len(prev.RawString()):])),
 			}
 			return r.newBufferedString(s, flags, rb, &meta)
 		}
@@ -836,7 +857,7 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 			o: newText(&textObject{
 				kind:       KindString,
 				flags:      flags,
-				shape:      r.shapes.str,
+				shape:      sharedStringShape,
 				text:       s,
 				builder:    b,
 				objectTail: &zeroTail,
@@ -851,7 +872,7 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 		object: textTailObject{
 			kind:    KindString,
 			flags:   flags,
-			shape:   r.shapes.str,
+			shape:   sharedStringShape,
 			text:    s,
 			builder: b,
 		},
@@ -969,7 +990,7 @@ func (r *RealmPart) NewDequeString(d *dequeBuf, ascii bool) Value {
 	p := &textTailObject{
 		kind:  KindString,
 		flags: flags,
-		shape: r.shapes.str,
+		shape: sharedStringShape,
 		text:  d.stringValue(),
 	}
 	p.tail.ext = d

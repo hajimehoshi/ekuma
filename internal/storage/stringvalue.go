@@ -44,7 +44,7 @@ func (v Value) PackedShortString() (uint64, int, bool) {
 func (r *RealmPart) PackedShortString(data uint64, n int) Value {
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.shapes.shortStrings[n],
+		o: shortStringSentinels[n],
 	}
 }
 
@@ -52,10 +52,9 @@ func (r *RealmPart) ShortString(s wtf8.String) Value {
 	if ValidateExec && !wtf8.IsCanonical(s) {
 		panic("storage: ShortString with non-canonical WTF-8")
 	}
-	// The immutable sentinel carries the byte length and the originating realm.
 	return Value{
 		n: math.Float64frombits(shortstrings.Pack(s)),
-		o: r.shapes.shortStrings[len(s)],
+		o: shortStringSentinels[len(s)],
 	}
 }
 
@@ -78,7 +77,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	return Value{
 		o: newText(&textObject{
 			kind:       KindString,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -87,54 +86,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 
 // CopyString returns v as a string of r without retaining its source realm.
 func (r *RealmPart) CopyString(v Value) Value {
-	o := v.o
-	if o.shape == r.shapes.str || o.IsSharedString() {
-		return v
-	}
-	if v.IsShortString() {
-		return Value{
-			n: v.n,
-			o: r.shapes.shortStrings[len(o.RawString())],
-		}
-	}
-
-	// Only the newest string can extend a builder. Move it to the copy so
-	// concatenations across realms can keep growing the same byte buffer.
-	v.Seal()
-	flags := o.flags & (objASCIIKnown | objASCII | objReversed)
-	if rb := HeadBuilder(o); rb != nil {
-		o.ClearBuilder()
-		return r.extendHeadString(o, o.RawString(), flags, rb)
-	}
-	if sb := TailBuilder(o); sb != nil {
-		o.ClearBuilder()
-		return r.extendTailString(o, o.RawString(), flags, sb)
-	}
-	if d := DequeBuilder(o); d != nil {
-		o.SetExtState(nil)
-		return r.NewDequeString(d, o.IsASCII())
-	}
-
-	s := v.String()
-	// Inline text shares an allocation with the source realm's string object, and a slice of a
-	// much larger buffer would otherwise keep that buffer alive.
-	backing := o.backingLen()
-	if len(s) <= maxDetachBytes || (backing >= minDetachParentBytes && len(s)*4 <= backing) {
-		return r.NewConcatenatedString(wtf8.Clone(&r.Poller, s), o.ExtConcatCount())
-	}
-	if backing > len(s) {
-		a := &sliceText{
-			kind:       KindString,
-			flags:      o.flags & (objASCIIKnown | objASCII),
-			pinned:     pinnedSliceText | uint8(o.ExtConcatCount()),
-			shape:      r.shapes.str,
-			text:       s,
-			objectTail: &zeroTail,
-			backingLen: backing,
-		}
-		return Value{o: newText(&a.textObject)}
-	}
-	return r.newConcatenatedString(s, o.ExtConcatCount(), false)
+	return v
 }
 
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
@@ -282,7 +234,7 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 	}
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.shapes.shortStrings[n],
+		o: shortStringSentinels[n],
 	}
 }
 
@@ -346,7 +298,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText32{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -356,7 +308,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText64{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -366,7 +318,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText128{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -376,7 +328,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText256{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -407,7 +359,7 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	copy(data[:], b)
 	return Value{
 		n: math.Float64frombits(binary.LittleEndian.Uint64(data[:])),
-		o: r.shapes.shortStrings[len(b)],
+		o: shortStringSentinels[len(b)],
 	}
 }
 
@@ -440,7 +392,7 @@ func (r *RealmPart) newSlicedASCIIString(s wtf8.String, backingLen int) Value {
 		kind:       KindString,
 		flags:      objASCIIKnown | objASCII,
 		pinned:     pinnedSliceText,
-		shape:      r.shapes.str,
+		shape:      sharedStringShape,
 		text:       s,
 		objectTail: &zeroTail,
 		backingLen: backingLen,
@@ -452,7 +404,7 @@ func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
 	a := &sliceText{
 		kind:       KindString,
 		pinned:     pinnedSliceText,
-		shape:      r.shapes.str,
+		shape:      sharedStringShape,
 		text:       s,
 		objectTail: &zeroTail,
 		backingLen: backingLen,
@@ -466,7 +418,7 @@ func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, ba
 			kind:       KindString,
 			flags:      objASCIIKnown,
 			pinned:     pinnedSliceText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			backingLen: backingLen,
 			meta: objectMeta{
@@ -481,7 +433,7 @@ func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, ba
 		kind:       KindString,
 		flags:      objASCIIKnown,
 		pinned:     pinnedSliceText,
-		shape:      r.shapes.str,
+		shape:      sharedStringShape,
 		text:       s,
 		objectTail: &zeroTail,
 		backingLen: backingLen,
@@ -497,7 +449,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 		a := &nonASCIIText{
 			kind:  KindString,
 			flags: objASCIIKnown,
-			shape: r.shapes.str,
+			shape: sharedStringShape,
 			text:  s,
 			meta: objectMeta{
 				length: int32(unitLen),
@@ -511,7 +463,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      objASCIIKnown,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -523,7 +475,7 @@ func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -561,7 +513,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 		}
 		return Value{
 			n: math.Float64frombits(data),
-			o: r.shapes.shortStrings[length],
+			o: shortStringSentinels[length],
 		}
 	}
 	var buf [32]byte
@@ -645,6 +597,24 @@ func (v Value) ReadString() wtf8.String {
 	return v.o.RawString()
 }
 
+// StringWithBacking returns the string's WTF-8 text and its backing buffer byte length
+// without mutating its object. v must be a string.
+func (v Value) StringWithBacking() (wtf8.String, int) {
+	if v.o.flags&objInterned != 0 {
+		s := v.o.RawString()
+		return s, len(s)
+	}
+	if v.IsShortString() {
+		s := v.ShortText()
+		return s, len(s)
+	}
+	if v.o.flags&objReversed != 0 {
+		s := v.o.readReversedString()
+		return s, len(s)
+	}
+	return v.o.RawString(), v.o.backingLen()
+}
+
 // RawString returns the WTF-8 bytes of the string v, in reverse order when [objReversed] is set.
 // v must be a string.
 func (v Value) RawString() wtf8.String {
@@ -662,11 +632,40 @@ func (v Value) StringLength() int {
 	return v.stringLengthSlow()
 }
 
+// StringLength returns the number of UTF-16 code units in the string value, polling r on long scans.
+func (r *RealmPart) StringLength(v Value) int {
+	return v.stringLength(&r.Poller)
+}
+
+// IsASCII reports whether the string value contains only ASCII code units, polling r on long scans.
+func (r *RealmPart) IsASCII(v Value) bool {
+	if v.o.flags&objASCIIKnown != 0 {
+		return v.o.flags&objASCII != 0
+	}
+	if len(v.o.RawString()) <= shortstrings.MaxBytes && v.o.flags&objInterned == 0 {
+		return shortstrings.IsASCII(math.Float64bits(v.n))
+	}
+	return v.o.isASCII(&r.Poller)
+}
+
+func (v Value) stringLength(poller poll.Poller) int {
+	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {
+		return len(v.o.RawString())
+	}
+	if v.IsShortString() {
+		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
+			v.o.cacheASCIILazy()
+		}
+		return shortstrings.Len(math.Float64bits(v.n), len(v.o.RawString()))
+	}
+	return v.o.stringLength(poller)
+}
+
 func (v Value) stringLengthSlow() int {
 	if v.IsShortString() {
 		// Interned objects own the text used by this cache.
 		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
-			v.o.CacheASCII(v.o.shape.space)
+			v.o.cacheASCIILazy()
 		}
 		return shortstrings.Len(math.Float64bits(v.n), len(v.o.RawString()))
 	}
@@ -688,32 +687,32 @@ func (v Value) MaterializeString() *Object {
 }
 
 // UnitAt returns the code unit at i in the string value. i must be in range.
-func (v Value) UnitAt(i int) uint16 {
+func (v Value) UnitAt(poller poll.Poller, i int) uint16 {
 	if !v.IsShortString() {
-		return v.o.UnitAt(i)
+		return v.o.UnitAt(poller, i)
 	}
 	return shortstrings.UnitAt(math.Float64bits(v.n), i)
 }
 
 // CodePointAt returns the code point starting at UTF-16 index i. i must be in range.
-func (v Value) CodePointAt(i int) rune {
+func (v Value) CodePointAt(poller poll.Poller, i int) rune {
 	if !v.IsShortString() {
-		return v.o.codePointAt(i)
+		return v.o.codePointAt(poller, i)
 	}
 	return shortstrings.CodePointAt(math.Float64bits(v.n), i)
 }
 
 // Substring returns the string's code units from start up to end, which must be in range and in order.
-func (v Value) Substring(start, end int) wtf8.String {
+func (v Value) Substring(poller poll.Poller, start, end int) wtf8.String {
 	if v.o.flags&(objASCIIKnown|objASCII|objReversed) == objASCIIKnown|objASCII {
 		return v.o.RawString()[start:end]
 	}
-	return v.substringSlow(start, end)
+	return v.substringSlow(poller, start, end)
 }
 
-func (v Value) substringSlow(start, end int) wtf8.String {
+func (v Value) substringSlow(poller poll.Poller, start, end int) wtf8.String {
 	if !v.IsShortString() {
-		return v.o.substring(start, end)
+		return v.o.substring(poller, start, end)
 	}
 	data, n := shortstrings.Slice(math.Float64bits(v.n), start, end)
 	return shortstrings.String(data, n)
@@ -721,7 +720,7 @@ func (v Value) substringSlow(start, end int) wtf8.String {
 
 // SubstringEquals reports whether the substring from start up to end equals other.
 // Both values must be strings, and the UTF-16 indices must be in range and in order.
-func (v Value) SubstringEquals(start, end int, other Value) bool {
+func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) bool {
 	if !v.IsShortString() {
 		// Cutting through a surrogate pair can require materializing the substring.
 		// Bound each piece before slicing, including the partial pairs at its ends.
@@ -732,17 +731,17 @@ func (v Value) SubstringEquals(start, end int, other Value) bool {
 			}
 			for i := 0; i < end-start; {
 				next := min(i+units, end-start)
-				if v.Substring(start+i, start+next) != other.Substring(i, next) {
+				if v.o.substring(poller, start+i, start+next) != other.o.substring(poller, i, next) {
 					return false
 				}
 				i = next
-				if i < end-start {
-					v.o.shape.space.Poll()
+				if i < end-start && poller != nil {
+					poller.Poll()
 				}
 			}
 			return true
 		}
-		part := v.o.substring(start, end)
+		part := v.o.substring(poller, start, end)
 		if other.IsShortString() {
 			return len(part) == len(other.o.RawString()) && shortstrings.Pack(part) == math.Float64bits(other.n)
 		}
@@ -785,7 +784,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText32{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -795,7 +794,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText64{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -805,7 +804,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText128{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -815,7 +814,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText256{
 			kind:       KindString,
 			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -857,7 +856,7 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		if ValidateExec && len(piece) > parentBackingLen {
 			panic("storage: SliceString piece longer than parent backing")
 		}
-		shareBacking = (parent.o.shape == r.shapes.str || parent.o.shape.realm == nil) && parent.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
+		shareBacking = parent.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
 	}
 	detachLarge := parentBackingLen >= minDetachParentBytes && len(piece)*4 <= parentBackingLen
 	if parent.IsString() && !parent.IsShortString() && parent.o.IsASCII() {
@@ -895,9 +894,13 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
 		parentBackingLen := s.o.backingLen()
-		shareBacking := (s.o.shape == r.shapes.str || s.o.shape.realm == nil) && s.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
-		sub := s.o.substring(start, end)
+		shareBacking := s.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
+		sub := s.o.substring(poller, start, end)
 		if s.o.IsASCII() {
 			return r.substringASCII(sub, shareBacking, parentBackingLen)
 		}
@@ -933,7 +936,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 	}
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.shapes.shortStrings[n],
+		o: shortStringSentinels[n],
 	}
 }
 
@@ -1026,18 +1029,21 @@ func IsASCII(v Value, s wtf8.String) bool {
 	return wtf8.IsASCII(s)
 }
 
-// initShortStrings creates the sentinels of short strings with the shape of strings.
-func (r *RealmPart) initShortStrings() {
+// shortStringSentinels are immutable process-wide sentinels for packed short strings.
+var shortStringSentinels = newShortStringSentinels()
+
+func newShortStringSentinels() [shortstrings.MaxBytes + 1]*Object {
 	sentinels := new([shortstrings.MaxBytes + 1]textObject)
-	r.shapes.shortStrings = new([shortstrings.MaxBytes + 1]*Object)
+	var out [shortstrings.MaxBytes + 1]*Object
 	for i := range sentinels {
 		sentinels[i] = textObject{
 			kind:       KindString,
 			flags:      objShortPlaceholder,
-			shape:      r.shapes.str,
+			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
 		}
-		r.shapes.shortStrings[i] = newText(&sentinels[i])
+		out[i] = newText(&sentinels[i])
 	}
+	return out
 }

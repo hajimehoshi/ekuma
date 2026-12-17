@@ -9,7 +9,6 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 )
 
 type Prop struct {
@@ -828,14 +827,11 @@ func (r *RealmPart) DateShape() *Shape {
 
 // shapeTable holds the shapes that new objects start with.
 type shapeTable struct {
-	// shortStrings are immutable sentinels. Per-string caches belong to materialized objects.
-	shortStrings         *[shortstrings.MaxBytes + 1]*Object
 	nullProto            [DelegatedRoot]*Shape
 	object               *Shape
 	array                *Shape
 	function             *Shape
 	materializedFunction *Shape
-	str                  *Shape
 	iterResult           *Shape
 	arguments            *Shape
 	date                 *Shape

@@ -337,10 +337,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpGetLength:
 			v := regs[i.B]
 			if v.IsString() {
+				n := float64(ag.active.StringLength(v))
 				if validateExec {
-					ag.active.checkLengthHit(fp, pc-1, v, float64(v.StringLength()))
+					ag.active.checkLengthHit(fp, pc-1, v, n)
 				}
-				storage.SetNumber(&regs[i.A], float64(v.StringLength()))
+				storage.SetNumber(&regs[i.A], n)
 				pc = ag.execQuiet(ag.active, fp, pc, regs)
 				continue
 			}

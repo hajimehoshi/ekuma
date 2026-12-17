@@ -80,7 +80,7 @@ func SetExceptionReporter(r *Realm, report Value) {
 
 // CallScript evaluates s from a running shell function.
 func CallScript(s *Script) Value {
-	return fromEngine(s.s.CallScript())
+	return s.vm.fromEngine(s.realm.cx, s.s.CallScript())
 }
 
 // EvaluateScriptTask reports whether s completed normally before its job checkpoint.
@@ -130,7 +130,7 @@ func TakeUnhandledRejection(vm *VM) error {
 		return nil
 	}
 	return &ScriptError{
-		Value: fromEngine(reason),
+		Value: vm.fromEngine(nil, reason),
 	}
 }
 
@@ -153,6 +153,9 @@ func IsEnteredRealm(r *Realm) bool {
 
 // ObjectCreationRealm returns the host realm of the object or string v, or nil if it has none.
 func ObjectCreationRealm(v Value) *Realm {
+	if v.value.IsString() {
+		return v.realm
+	}
 	cx := engine.ValueCreationContext(v.value)
 	if cx == nil {
 		return nil
@@ -199,7 +202,7 @@ func InstallGlobalProxy(r *Realm, foreignView Value, previous *Realm, shareAcces
 		proxy = cx.InstallGlobalProxy(foreignView.value.Object(), prev, shareAccess)
 		cx.SetPrototypeOf(cx.GlobalObject().Object(), newV8GlobalPrototype(cx))
 	})
-	return fromEngine(proxy)
+	return r.vm.fromEngine(r.cx, proxy)
 }
 
 var nativeV8GlobalConstructor = engine.RegisterNative(v8GlobalConstructor)
@@ -293,12 +296,12 @@ func NewHTMLDDA(r *Realm) Value {
 			return storage.Null
 		})
 	})
-	return fromEngine(v)
+	return r.vm.fromEngine(r.cx, v)
 }
 
 // AbstractModuleSource returns %AbstractModuleSource% of r.
 func AbstractModuleSource(r *Realm) Value {
-	return fromEngine(storage.ObjectValue(r.cx.Intrinsic(storage.IntrinsicAbstractModuleSource)))
+	return r.vm.fromEngine(r.cx, storage.ObjectValue(r.cx.Intrinsic(storage.IntrinsicAbstractModuleSource)))
 }
 
 // NewSourceModule returns a module of r whose only export is a default of undefined and
@@ -330,7 +333,7 @@ func ArgumentStorage(vm *VM) (argsLen, callArgsLen int, cleared bool) {
 // InternalFailureFunc returns a native function that fails with cause.
 func InternalFailureFunc(vm *VM, cause error) Value {
 	vm.initIfNeeded()
-	return fromEngine(vm.hostContext().NewFunction("fail", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+	return vm.fromEngine(vm.hostContext(), vm.hostContext().NewFunction("fail", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
 		panic(&xerrors.InternalError{
 			Op:  "test operation",
 			Err: cause,

@@ -59,11 +59,11 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		return storage.ObjectValue(q.realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
 	}
-	ascii := s.IsASCII()
+	ascii := q.realm.IsASCII(s)
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, ascii)
 	if !ascii && from > 0 && !s.IsShortString() {
-		m.SetPosition(text, s.RawObject().Seek(from))
+		m.SetPosition(text, s.RawObject().Seek(q.realm, from))
 	}
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
@@ -138,11 +138,11 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		q.recordRegExpMatch2(r, s, start, end)
 		return storage.True, true
 	}
-	ascii := s.IsASCII()
+	ascii := q.realm.IsASCII(s)
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, ascii)
 	if !ascii && from > 0 && !s.IsShortString() {
-		m.SetPosition(text, s.RawObject().Seek(from))
+		m.SetPosition(text, s.RawObject().Seek(q.realm, from))
 	}
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
@@ -913,7 +913,7 @@ func UnmodifiedPattern(q Context, r *storage.Object) (wtf8.String, *regexp.Regex
 }
 
 // AdvanceStringIndex implements AdvanceStringIndex.
-func AdvanceStringIndex(s storage.Value, index int64, unicode bool) int64 {
+func AdvanceStringIndex(poller poll.Poller, s storage.Value, index int64, unicode bool) int64 {
 	if !unicode {
 		return index + 1
 	}
@@ -921,8 +921,8 @@ func AdvanceStringIndex(s storage.Value, index int64, unicode bool) int64 {
 	if index+1 >= n {
 		return index + 1
 	}
-	if u := s.UnitAt(int(index)); wtf8.IsHighSurrogate(rune(u)) {
-		if lo := s.UnitAt(int(index) + 1); wtf8.IsLowSurrogate(rune(lo)) {
+	if u := s.UnitAt(poller, int(index)); wtf8.IsHighSurrogate(rune(u)) {
+		if lo := s.UnitAt(poller, int(index)+1); wtf8.IsLowSurrogate(rune(lo)) {
 			return index + 2
 		}
 	}
@@ -995,7 +995,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 				curPos = wtf8.Seek(text, curPos, pos)
 				m.SetPosition(text, curPos)
 			} else if !this.IsShortString() {
-				curPos = this.RawObject().Seek(pos)
+				curPos = this.RawObject().Seek(q.realm, pos)
 				hasCurPos = true
 				m.SetPosition(text, curPos)
 			}
@@ -1017,7 +1017,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		}
 		pos = caps[1]
 		if caps[0] == pos {
-			pos = int(AdvanceStringIndex(this, int64(pos), unicodeMatching))
+			pos = int(AdvanceStringIndex(q.realm, this, int64(pos), unicodeMatching))
 		}
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
@@ -1081,7 +1081,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 			q = caps[0]
 			end := caps[1]
 			if end == p {
-				q = int(AdvanceStringIndex(s, int64(q), unicodeMatching))
+				q = int(AdvanceStringIndex(qx.realm, s, int64(q), unicodeMatching))
 				continue
 			}
 			if int64(count) >= maxLen {
@@ -1131,7 +1131,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		q = caps[0]
 		end := caps[1]
 		if end == p {
-			q = int(AdvanceStringIndex(s, int64(q), unicodeMatching))
+			q = int(AdvanceStringIndex(qx.realm, s, int64(q), unicodeMatching))
 			continue
 		}
 		var ok bool

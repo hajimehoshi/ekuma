@@ -117,7 +117,6 @@ RealmPart.DefineMatchResultPropertiesWithIndices
 RealmPart.Intern
 RealmPart.InternUnpolled
 RealmPart.KeyOfString
-RealmPart.LocalString
 RealmPart.NewASCIIBuilderString
 RealmPart.NewASCIIStringBytes
 RealmPart.NewArray
@@ -153,7 +152,6 @@ Space.HostDefined
 Space.Key
 Space.KeyForSymbol
 Space.NewSymbol
-Space.OwnsValue
 Space.RegisteredSymbol
 Space.WeakRefDeref
 Space.WellKnownSymbol
@@ -173,7 +171,6 @@ Value.AppendStringBytes
 Value.BigInt
 Value.BigInt64
 Value.CodePointAt
-Value.HostDefined
 Value.IsASCII
 Value.IsBigInt
 Value.IsBool

@@ -328,12 +328,12 @@ func stringAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	if i < 0 || i >= n {
 		return storage.Undefined
 	}
-	return cx.UnitString(s.UnitAt(int(i)))
+	return cx.UnitString(s.UnitAt(cx, int(i)))
 }
 
 func stringCharCodeAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisStringValue(cx, this, "charCodeAt")
-	return quiet.CodeUnitAt(s, cx.ToIntegerOrInfinity(arg(args, 0)))
+	return quiet.CodeUnitAt(cx.Quiet(), s, cx.ToIntegerOrInfinity(arg(args, 0)))
 }
 
 func stringCodePointAt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -343,7 +343,7 @@ func stringCodePointAt(cx *engine.ExecutionContext, this storage.Value, args []s
 	if i < 0 || i >= float64(n) {
 		return storage.Undefined
 	}
-	return storage.Number(float64(s.CodePointAt(int(i))))
+	return storage.Number(float64(s.CodePointAt(cx, int(i))))
 }
 
 func stringIndexOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -379,7 +379,7 @@ func stringStartsWith(cx *engine.ExecutionContext, this storage.Value, args []st
 	n := s.StringLength()
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), n)
 	end := from + sub.StringLength()
-	return storage.Bool(end <= n && s.SubstringEquals(from, end, sub))
+	return storage.Bool(end <= n && s.SubstringEquals(cx, from, end, sub))
 }
 
 func stringEndsWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -392,7 +392,7 @@ func stringEndsWith(cx *engine.ExecutionContext, this storage.Value, args []stor
 		end = numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(e), 0), n)
 	}
 	start := end - sub.StringLength()
-	return storage.Bool(start >= 0 && s.SubstringEquals(start, end, sub))
+	return storage.Bool(start >= 0 && s.SubstringEquals(cx, start, end, sub))
 }
 
 func stringSlice(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -531,7 +531,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		rem := int(need % fl)
 		var remSub wtf8.String
 		if rem != 0 {
-			remSub = fill.Substring(0, rem)
+			remSub = fill.Substring(cx, 0, rem)
 		}
 		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= limits.MaxStringLength {
@@ -738,7 +738,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 	if s.IsASCII() && that.IsASCII() {
 		// An ASCII string is in every normalization form.
 		if min(s.StringByteLength(), that.StringByteLength()) <= poll.Interval {
-			return storage.Number(float64(storage.CompareStrings(s, that)))
+			return storage.Number(float64(storage.CompareStrings(cx, s, that)))
 		}
 		return storage.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
 	}
@@ -960,7 +960,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			end := 0
 			for {
 				subst.pacer.Steps(cx, pos+advance-end)
-				writeLimited(cx, &b, s.Substring(end, pos))
+				writeLimited(cx, &b, s.Substring(cx, end, pos))
 				if !hasDollar {
 					writeLimited(cx, &b, repStr)
 				} else {
@@ -977,7 +977,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				}
 			}
 			if end < n {
-				writeLimited(cx, &b, s.Substring(end, n))
+				writeLimited(cx, &b, s.Substring(cx, end, n))
 			}
 			return cx.NewBuilderString(&b.Builder)
 		}
@@ -992,7 +992,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		for pos >= 0 {
 			pacer.Steps(cx, pos+advance-end)
 			replacement := cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(pos)), s))
-			writeLimited(cx, &b, s.Substring(end, pos))
+			writeLimited(cx, &b, s.Substring(cx, end, pos))
 			writeLimited(cx, &b, replacement)
 			end = pos + searchLen
 			from := pos + advance
@@ -1002,7 +1002,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			pos = s.UnitIndexOf(cx, search, from)
 		}
 		if end < n {
-			writeLimited(cx, &b, s.Substring(end, n))
+			writeLimited(cx, &b, s.Substring(cx, end, n))
 		}
 		return cx.NewBuilderString(&b.Builder)
 	}
@@ -1115,7 +1115,7 @@ func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length
 // on.
 func unitStrings(cx *engine.ExecutionContext, out []storage.Value, s storage.Value, start int) {
 	for i := range out {
-		out[i] = cx.UnitString(s.UnitAt(start + i))
+		out[i] = cx.UnitString(s.UnitAt(cx, start+i))
 	}
 }
 

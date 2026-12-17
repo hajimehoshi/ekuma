@@ -33,9 +33,7 @@ func WeakPrimStorage(t *WeakTable) (weak.Pointer[int], weak.Pointer[weakPrimEntr
 
 // NewTestArrayRealm returns a RealmPart initialized for array and short-string tests.
 func NewTestArrayRealm() *RealmPart {
-	r := newTestArrayRealm()
-	r.initShortStrings()
-	return r
+	return newTestArrayRealm()
 }
 
 // SharesStringBacking reports whether child's text points within parent's backing byte array.
@@ -232,7 +230,7 @@ func NewLargeInternedObjectForTest(r *RealmPart, s wtf8.String, kept bool) *Obje
 	return newText(&textObject{
 		kind:       KindString,
 		flags:      flags,
-		shape:      r.strings.shape,
+		shape:      sharedStringShape,
 		text:       wtf8.Clone(&r.Poller, s),
 		objectTail: &zeroTail,
 	})
@@ -340,8 +338,6 @@ func NewTestTwoRealms() (a, b *RealmPart) {
 		r.shapes.object = sp.NewShape(objProto, r, OrdinaryRoot)
 		r.shapes.function = r.FunctionShapeFor(fnProto)
 		r.shapes.materializedFunction = r.ShapeFor(fnProto)
-		r.shapes.str = sp.NewShape(nil, r, PrimitiveStringRoot)
-		r.initShortStrings()
 		return r
 	}
 	return initRealm(), initRealm()

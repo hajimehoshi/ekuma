@@ -637,7 +637,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object
 	}
 	w := storage.Clip(wtf8.FromValidUTF8(poller, clipped), limits.MaxStringLength, "")
 	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(w), storage.FlagsHidden)
-	e.SetExtState(cx.newErrorData(e, w, len(cx.frames), len(cx.natives)))
+	e.SetExtState(cx.newErrorData(e, w, len(w), len(cx.frames), len(cx.natives)))
 	return e
 }
 
@@ -669,7 +669,7 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 // as what [storage.RealmPart.ErrorStack] returns. The running native function constructs e for newTarget:
 // the trace leaves out that function, and the frames up to the call of newTarget when newTarget
 // is running.
-func (ag *agent) RecordStack(e *storage.Object, msg wtf8.String, newTarget *storage.Object) {
+func (ag *agent) RecordStack(e *storage.Object, msgVal storage.Value, newTarget *storage.Object) {
 	frames, natives := len(ag.frames), max(len(ag.natives)-1, 0)
 	if newTarget != nil && newTarget.Fn() != nil && newTarget.Fn().Code() != nil {
 		for i := frames - 1; i >= 0; i-- {
@@ -682,7 +682,12 @@ func (ag *agent) RecordStack(e *storage.Object, msg wtf8.String, newTarget *stor
 			}
 		}
 	}
-	e.SetExtState(ag.newErrorData(e, msg, frames, natives))
+	var msg wtf8.String
+	var msgBackingLen int
+	if msgVal.IsString() {
+		msg, msgBackingLen = msgVal.StringWithBacking()
+	}
+	e.SetExtState(ag.newErrorData(e, msg, msgBackingLen, frames, natives))
 }
 
 // maxStackFrames is the number of calls that a stack trace shows.
@@ -691,16 +696,24 @@ const maxStackFrames = 16
 // newErrorData returns the error data of the new error e, whose stack trace shows the first
 // frames frames and the first natives calls of native functions. The names that the trace
 // shows are read now, and the trace is formatted when it is first read.
-func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, natives int) *storage.ErrorData {
+func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, msgBackingLen int, frames, natives int) *storage.ErrorData {
 	var poller poll.Poller
 	if ag.entered.Load() > 0 {
 		poller = ag
 	}
 	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
-		name = wtf8.Clone(poller, v.String())
+		s, backingLen := v.StringWithBacking()
+		if backingLen >= 4096 && len(s) <= backingLen/4 {
+			name = wtf8.Clone(poller, s)
+		} else {
+			name = s
+		}
 	}
-	d := storage.NewErrorData(name, wtf8.Clone(poller, msg))
+	if msgBackingLen >= 4096 && len(msg) <= msgBackingLen/4 {
+		msg = wtf8.Clone(poller, msg)
+	}
+	d := storage.NewErrorData(name, msg)
 	var calls []storage.StackCall
 	if n := min(frames+natives, maxStackFrames); n > 0 {
 		calls = make([]storage.StackCall, 0, n)

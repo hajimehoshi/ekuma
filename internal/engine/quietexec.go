@@ -144,7 +144,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						n = float64(v.StringLength())
 					} else {
 						quietOp = true
-						n = float64(o.StringLength())
+						n = float64(cx.StringLength(v))
 					}
 				default:
 					goto cachedRead
@@ -263,7 +263,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if !v.RawObject().IsKnownASCII() {
 					quietOp = true
 				}
-				regs[i.A] = cx.UnitString(v.UnitAt(int(j)))
+				regs[i.A] = cx.UnitString(v.UnitAt(cx, int(j)))
 				continue
 			}
 			if !v.IsObject() {

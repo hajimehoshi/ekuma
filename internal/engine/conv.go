@@ -408,7 +408,7 @@ func (cx *ExecutionContext) compare(a, b storage.Value, leftFirst bool) storage.
 		a = cx.ToPrimitive(a, HintNumber)
 	}
 	if a.IsString() && b.IsString() {
-		return storage.CmpResult(storage.CompareStrings(a, b) + 1)
+		return storage.CmpResult(storage.CompareStrings(cx, a, b) + 1)
 	}
 	if kindOf(a) == storage.KindBigInt || kindOf(b) == storage.KindBigInt {
 		if !a.IsNumber() && !a.IsBigInt() && !a.IsString() {

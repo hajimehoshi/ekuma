@@ -529,6 +529,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"storage.Object.Unreverse":                          true,
 			"storage.Object.appendNum":                          true,
 			"storage.Object.CacheASCII":                         true,
+			"storage.Object.cacheASCIILazy":                     true,
 			"storage.Object.copySharedElems":                    true,
 			"storage.Object.extendExclusive":                    true,
 			"storage.Object.initCombinedElemsAndSlots":          true,

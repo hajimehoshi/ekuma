@@ -274,12 +274,12 @@ func TestLegacyRegExpStaticsCopyForeignString(t *testing.T) {
 	realmA, realmB := storage.NewTestTwoRealms()
 	foreign := realmA.NewString(wtf8.String(strings.Repeat("z", 100)))
 	realmB.SetLegacyRegExpInput(foreign)
-	if got := storage.ShapeRealm(realmB.LegacyRegExpInput().RawObject()); got != realmB {
-		t.Errorf("LegacyRegExpInput realm = %p, want realmB (%p)", got, realmB)
+	if got := storage.ShapeRealm(realmB.LegacyRegExpInput().RawObject()); got != nil {
+		t.Errorf("LegacyRegExpInput realm = %p, want nil", got)
 	}
 	realmB.UpdateLegacyRegExpStaticProperties2(foreign, 0, 10)
 	str, _ := realmB.LegacyRegExpMatch()
-	if got := storage.ShapeRealm(str.RawObject()); got != realmB {
-		t.Errorf("LegacyRegExpMatch subject realm = %p, want realmB (%p)", got, realmB)
+	if got := storage.ShapeRealm(str.RawObject()); got != nil {
+		t.Errorf("LegacyRegExpMatch subject realm = %p, want nil", got)
 	}
 }

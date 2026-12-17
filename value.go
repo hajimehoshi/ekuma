@@ -70,21 +70,48 @@ func (t Type) String() string {
 // Other methods remain available.
 type Value struct {
 	value storage.Value
+	realm *Realm
 }
 
 // canonicalNaN is the NaN that [Value.Float] returns.
 var canonicalNaN = math.Float64frombits(0x7ff8000000000000)
 
-// fromEngine converts a value of the engine to a [Value].
-func fromEngine(v storage.Value) Value {
-	return Value{
-		value: v,
+// fromEngine converts a value of the engine to a [Value] belonging to vm.
+func (vm *VM) fromEngine(cx *engine.ExecutionContext, v storage.Value) Value {
+	switch {
+	case v.IsObject():
+		if ocx := engine.CreationContext(v.Object()); ocx != nil {
+			return Value{
+				value: v,
+				realm: vm.realmOf(ocx),
+			}
+		}
+		if cx != nil {
+			return Value{
+				value: v,
+				realm: vm.realmOf(cx),
+			}
+		}
+		return Value{
+			value: v,
+			realm: vm.initialRealm,
+		}
+	case v.IsString(), v.IsSymbol():
+		if cx != nil {
+			return Value{
+				value: v,
+				realm: vm.realmOf(cx),
+			}
+		}
+		return Value{
+			value: v,
+			realm: vm.initialRealm,
+		}
+	default:
+		return Value{
+			value: v,
+		}
 	}
-}
-
-// fromEngineIn converts a value of the engine to a [Value]. Shared strings belong to the realm of cx.
-func fromEngineIn(cx *engine.ExecutionContext, v storage.Value) Value {
-	return fromEngine(cx.LocalString(v))
 }
 
 // Undefined returns the JavaScript value undefined. The zero [Value] is also undefined.
@@ -94,7 +121,9 @@ func Undefined() Value {
 
 // Null returns the JavaScript value null.
 func Null() Value {
-	return fromEngine(storage.Null)
+	return Value{
+		value: storage.Null,
+	}
 }
 
 // Type returns the type of v.
@@ -273,8 +302,8 @@ const (
 
 // resultContext returns v's creation realm context for operations on v, or fallback when v has none.
 func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.ExecutionContext {
-	if cx := engine.ValueCreationContext(v.value); cx != nil {
-		return cx
+	if v.realm != nil {
+		return v.realm.cx
 	}
 	return fallback
 }
@@ -468,11 +497,12 @@ func (v Value) PromiseState() (PromiseState, Value) {
 	}
 	s, r := engine.PromiseStateOf(e)
 	cx := engine.CreationContext(e.Object())
+	vm := v.realm.vm
 	switch s {
 	case engine.PromiseFulfilled:
-		return PromiseFulfilled, fromEngineIn(cx, r)
+		return PromiseFulfilled, vm.fromEngine(cx, r)
 	case engine.PromiseRejected:
-		return PromiseRejected, fromEngineIn(cx, r)
+		return PromiseRejected, vm.fromEngine(cx, r)
 	}
 	return PromisePending, Value{}
 }

@@ -152,8 +152,8 @@ func (e *ScriptError) Unwrap() error {
 	return goErr
 }
 
-// publicErrorIn converts engine errors and localizes thrown strings to cx when supplied.
-func publicErrorIn(cx *engine.ExecutionContext, err error) error {
+// publicErrorIn converts engine errors and binds thrown values to vm and cx.
+func publicErrorIn(vm *VM, cx *engine.ExecutionContext, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -173,11 +173,16 @@ func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 	}
 	if ex, ok := errors.AsType[*storage.Error](err); ok {
 		v := ex.Value
-		if cx != nil {
-			v = cx.LocalString(v)
+		var val Value
+		if vm != nil {
+			val = vm.fromEngine(cx, v)
+		} else {
+			val = Value{
+				value: v,
+			}
 		}
 		return &ScriptError{
-			Value: fromEngine(v),
+			Value: val,
 			err:   ex,
 			orig:  v,
 		}
@@ -247,7 +252,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		if vm == nil {
 			panic(r)
 		}
-		result, err = zero, publicErrorIn(nil, vm.e.RecoverInterrupt(r))
+		result, err = zero, publicErrorIn(vm, nil, vm.e.RecoverInterrupt(r))
 	}()
 	result, err = f(poll.Func(func() {
 		if h := parsePollHook.Load(); h != nil {
@@ -269,7 +274,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 	}))
 	finished = true
 	if vm == nil {
-		return result, publicErrorIn(nil, err)
+		return result, publicErrorIn(nil, nil, err)
 	}
 	return result, vm.operationError(nil, err)
 }

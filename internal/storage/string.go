@@ -46,8 +46,8 @@ func (o *Object) unreverseIfNeeded() {
 	}
 	if o.flags&objReversed != 0 {
 		var poller poll.Poller
-		if o.shape != nil && o.shape.space != nil {
-			poller = &o.shape.space.Poller
+		if rb := HeadBuilder(o); rb != nil && rb.poller != nil {
+			poller = rb.poller
 		}
 		o.Unreverse(poller)
 		if ValidateExec && !wtf8.IsCanonical(o.RawString()) {
@@ -62,7 +62,36 @@ func (o *Object) IsASCII() bool {
 		panic("storage: IsASCII on non-string or short-string placeholder")
 	}
 	if o.flags&objASCIIKnown == 0 {
-		o.CacheASCII(o.shape.space)
+		o.cacheASCIILazy()
+	}
+	return o.flags&objASCII != 0
+}
+
+//go:noinline
+func (o *Object) cacheASCIILazy() {
+	if ValidateExec {
+		if o.kind != KindString || o.isShortPlaceholder() {
+			panic("storage: cacheASCIILazy on non-string or short-string placeholder")
+		}
+		if o.shape != sharedStringShape {
+			panic("storage: string object does not use sharedStringShape")
+		}
+	}
+	if o.flags&objASCIIKnown != 0 {
+		return
+	}
+	o.flags |= objASCIIKnown
+	if wtf8.IsASCII(o.RawString()) {
+		o.flags |= objASCII
+	}
+}
+
+func (o *Object) isASCII(poller poll.Poller) bool {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: IsASCII on non-string or short-string placeholder")
+	}
+	if o.flags&objASCIIKnown == 0 {
+		o.CacheASCII(poller)
 	}
 	return o.flags&objASCII != 0
 }
@@ -72,8 +101,13 @@ func (o *Object) IsASCII() bool {
 //
 //go:noinline
 func (o *Object) CacheASCII(poller poll.Poller) {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: CacheASCII on non-string or short-string placeholder")
+	if ValidateExec {
+		if o.kind != KindString || o.isShortPlaceholder() {
+			panic("storage: CacheASCII on non-string or short-string placeholder")
+		}
+		if o.shape != sharedStringShape {
+			panic("storage: string object does not use sharedStringShape")
+		}
 	}
 	if o.flags&objASCIIKnown != 0 {
 		return
@@ -95,21 +129,30 @@ func (o *Object) CacheASCII(poller poll.Poller) {
 
 // StringLength returns the length of the string o in UTF-16 code units.
 func (o *Object) StringLength() int {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: StringLength on non-string or short-string placeholder")
+	return o.stringLength(nil)
+}
+
+func (o *Object) stringLength(poller poll.Poller) int {
+	if ValidateExec {
+		if o.kind != KindString || o.isShortPlaceholder() {
+			panic("storage: StringLength on non-string or short-string placeholder")
+		}
+		if o.shape != sharedStringShape {
+			panic("storage: string object does not use sharedStringShape")
+		}
 	}
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		return len(o.RawString())
 	}
 	// Len counts lead and continuation bytes independently of their order.
 	// Reading the length must leave a reversed builder available for prepends.
 	if !o.cachesUTF16() {
-		return wtf8.Len(o.shape.space, o.RawString())
+		return wtf8.Len(poller, o.RawString())
 	}
 	m := o.ensureMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
 	if m.length == 0 {
-		m.length = int32(wtf8.Len(o.shape.space, o.RawString()))
+		m.length = int32(wtf8.Len(poller, o.RawString()))
 	}
 	return int(m.length)
 }
@@ -152,15 +195,15 @@ func (o *Object) KnownArrayIndex() (uint32, bool) {
 }
 
 // Seek returns the position of the code unit i of the non-ASCII string o.
-func (o *Object) Seek(i int) wtf8.Pos {
+func (o *Object) Seek(poller poll.Poller, i int) wtf8.Pos {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Seek on non-string or short-string placeholder")
 	}
-	return o.seek(i)
+	return o.seek(poller, i)
 }
 
 // seek returns the position of the code unit i of the non-ASCII string o.
-func (o *Object) seek(i int) wtf8.Pos {
+func (o *Object) seek(poller poll.Poller, i int) wtf8.Pos {
 	s := o.String()
 	if i <= 0 {
 		return wtf8.Pos{}
@@ -190,7 +233,7 @@ func (o *Object) seek(i int) wtf8.Pos {
 	from := m.cursor.pos()
 	if d := i - from.Unit; (d > checkpointInterval || d < -checkpointInterval) && i >= checkpointInterval {
 		if m.checkpoints == nil && len(s) >= minCheckpointedLength {
-			cs := checkpointsOf(s, &o.shape.space.Poller)
+			cs := checkpointsOf(s, poller)
 			m.checkpoints = &cs
 		}
 		if m.checkpoints != nil {
@@ -221,12 +264,12 @@ const (
 // indices are multiples of checkpointInterval, in order. A position is the byte of the code
 // unit shifted left by one, with the low bit set when the code unit is the low surrogate of
 // the four-byte sequence at that byte.
-func checkpointsOf(s wtf8.String, p *Poller) []uint32 {
+func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 	cs := make([]uint32, 0, min(poll.Interval, len(s)/(3*checkpointInterval)+1))
 	nextPoll := poll.Interval
 	var unit int
 	for i := 0; i < len(s); {
-		if i >= nextPoll {
+		if p != nil && i >= nextPoll {
 			p.Poll()
 			nextPoll = i + poll.Interval
 		}
@@ -255,14 +298,14 @@ func checkpointsOf(s wtf8.String, p *Poller) []uint32 {
 }
 
 // UnitAt returns the code unit i of the string o. i must be in range.
-func (o *Object) UnitAt(i int) uint16 {
+func (o *Object) UnitAt(poller poll.Poller, i int) uint16 {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitAt on non-string or short-string placeholder")
 	}
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		return o.asciiUnitAt(i)
 	}
-	return wtf8.At(o.String(), o.seek(i))
+	return wtf8.At(o.String(), o.seek(poller, i))
 }
 
 func (o *Object) asciiUnitAt(i int) uint16 {
@@ -274,15 +317,15 @@ func (o *Object) asciiUnitAt(i int) uint16 {
 }
 
 // codePointAt returns the code point starting at UTF-16 index i. i must be in range.
-func (o *Object) codePointAt(i int) rune {
+func (o *Object) codePointAt(poller poll.Poller, i int) rune {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: CodePointAt on non-string or short-string placeholder")
 	}
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		return rune(o.asciiUnitAt(i))
 	}
 	s := o.String()
-	p := o.seek(i)
+	p := o.seek(poller, i)
 	if b := s[p.Byte]; b < 0x80 {
 		return rune(b)
 	}
@@ -295,15 +338,15 @@ func (o *Object) codePointAt(i int) rune {
 
 // substring returns the code units from start up to end of the string o.
 // The indices must be in range and in order.
-func (o *Object) substring(start, end int) wtf8.String {
+func (o *Object) substring(poller poll.Poller, start, end int) wtf8.String {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Substring on non-string or short-string placeholder")
 	}
 	s := o.String()
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		return s[start:end]
 	}
-	a := o.seek(start)
+	a := o.seek(poller, start)
 	var b wtf8.Pos
 	if end-start <= checkpointInterval {
 		b = wtf8.Seek(s, a, end)
@@ -311,7 +354,7 @@ func (o *Object) substring(start, end int) wtf8.String {
 			m.cursor = newStringPos(b)
 		}
 	} else {
-		b = o.seek(end)
+		b = o.seek(poller, end)
 	}
 	return wtf8.Slice(s, a, b)
 }
@@ -323,14 +366,14 @@ func (o *Object) unitIndexOf(poller poll.Poller, sub wtf8.String, from int) int 
 		panic("storage: UnitIndexOf on non-string or short-string placeholder")
 	}
 	s := o.String()
-	n := o.StringLength()
+	n := o.stringLength(poller)
 	if from > n {
 		return -1
 	}
 	if sub == "" {
 		return from
 	}
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		i := xstrings.Index(poller, s[from:], sub)
 		if i < 0 {
 			return -1
@@ -340,7 +383,7 @@ func (o *Object) unitIndexOf(poller poll.Poller, sub wtf8.String, from int) int 
 	if mayMatchInsidePair(sub) {
 		return o.findUnits(poller, sub, searchLength(poller, sub), from, false)
 	}
-	p := o.seek(from)
+	p := o.seek(poller, from)
 	if p.Low {
 		// This pattern can only start at a code point boundary.
 		p = wtf8.Seek(s, p, from+1)
@@ -358,7 +401,7 @@ func (o *Object) unitLastIndexOf(poller poll.Poller, sub wtf8.String, from int) 
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitLastIndexOf on non-string or short-string placeholder")
 	}
-	n := o.StringLength()
+	n := o.stringLength(poller)
 	subLen := searchLength(poller, sub)
 	from = min(from, n-subLen)
 	if from < 0 {
@@ -367,14 +410,14 @@ func (o *Object) unitLastIndexOf(poller poll.Poller, sub wtf8.String, from int) 
 	if sub == "" {
 		return from
 	}
-	if !o.IsASCII() && mayMatchInsidePair(sub) {
+	if !o.isASCII(poller) && mayMatchInsidePair(sub) {
 		return o.findUnits(poller, sub, subLen, from, true)
 	}
 	s := o.String()
-	if o.IsASCII() {
+	if o.isASCII(poller) {
 		return xstrings.LastIndex(poller, s[:from+subLen], sub)
 	}
-	end := o.seek(from + subLen)
+	end := o.seek(poller, from+subLen)
 	i := xstrings.LastIndex(poller, s[:end.Byte], sub)
 	if i < 0 {
 		return -1
@@ -413,7 +456,7 @@ func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, bac
 		pos  wtf8.Pos
 		base int
 	}
-	n := o.StringLength()
+	n := o.stringLength(poller)
 	if m > n-from {
 		return -1
 	}

@@ -226,9 +226,9 @@ func (r NamedLookup) Kind() namedLookupKind { return r.kind }
 func (r NamedLookup) Holder() *Object       { return r.holder }
 func (r NamedLookup) Prop() Prop            { return r.prop }
 
-func (r NamedLookup) Length(receiver Value) Value {
+func (r NamedLookup) Length(poller poll.Poller, receiver Value) Value {
 	if r.holder.kind == KindString {
-		return Number(float64(receiver.StringLength()))
+		return Number(float64(receiver.stringLength(poller)))
 	}
 	return Number(float64(r.holder.length))
 }
@@ -754,7 +754,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 		}
 		return Undefined, true
 	case LookupLength:
-		return l.Length(v), true
+		return l.Length(&r.Poller, v), true
 	case LookupSlot:
 		if l.prop.flags&FlagAccessor == 0 {
 			cache := c

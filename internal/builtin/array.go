@@ -1973,10 +1973,13 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			}
 		}
 		if allStrings {
+			cmpStrings := func(a, b storage.Value) int {
+				return storage.CompareStrings(cx, a, b)
+			}
 			if lengths < longSortKey {
-				mergeSort(cx, vals, compareStringValues)
+				mergeSort(cx, vals, cmpStrings)
 			} else {
-				mergeSortLong(cx, vals, storage.Value.StringByteLength, compareStringValues)
+				mergeSortLong(cx, vals, storage.Value.StringByteLength, cmpStrings)
 			}
 			return
 		}
@@ -2107,11 +2110,6 @@ func insertionSort[E any](s []E, compare func(a, b E) int) {
 		copy(s[lo+1:i+1], s[lo:i])
 		s[lo] = x
 	}
-}
-
-// compareStringValues compares the strings a and b by their code units.
-func compareStringValues(a, b storage.Value) int {
-	return storage.CompareStrings(a, b)
 }
 
 // keyedValue is a value with the string it sorts by.

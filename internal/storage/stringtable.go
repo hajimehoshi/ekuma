@@ -7,18 +7,14 @@ import (
 	"hash/maphash"
 	"maps"
 	"strconv"
-	"sync/atomic"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // stringTable holds the dynamically interned strings of an agent.
 type stringTable struct {
-	shape *Shape
-
 	// interned maps a string of at most largeInternedBytes bytes to its property key.
 	interned sweptTable[wtf8.String, Object]
 
@@ -301,14 +297,12 @@ type sharedStringObjects struct {
 	typeof [typeofCount]textObject
 }
 
-// sharedStringShape is the shape of the strings of sharedStrings. It belongs to no agent and no
-// realm: the lookup of a property of such a string continues at the String.prototype of the realm
-// that looks it up.
-var sharedStringShape = newSharedStringShape(nil)
+// sharedStringShape is the shape of all JavaScript strings. It belongs to no agent and no
+// realm: property lookup on a string continues at the String.prototype of the executing realm.
+var sharedStringShape = newSharedStringShape()
 
-func newSharedStringShape(sp *Space) *Shape {
+func newSharedStringShape() *Shape {
 	s := &Shape{
-		space:     sp,
 		family:    primitiveStringRoot,
 		small:     []shapeEntry{},
 		plainData: true,
@@ -327,7 +321,7 @@ func newSharedStringTable() sharedStringTable {
 	newString := func(o *textObject, s wtf8.String) *Object {
 		*o = textObject{
 			kind:       KindString,
-			flags:      objInterned | objASCIIKnown | objASCII,
+			flags:      objInterned | objKept | objASCIIKnown | objASCII,
 			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
@@ -354,76 +348,6 @@ func newSharedStringTable() sharedStringTable {
 // IsSharedString reports whether o is a string shared across realms.
 func (o *Object) IsSharedString() bool {
 	return o.kind == KindString && o.IsInterned()
-}
-
-type localShortStrings struct {
-	empty atomic.Pointer[Object]
-	ascii [128]atomic.Pointer[Object]
-}
-
-func (r *RealmPart) ensureLocalShort() *localShortStrings {
-	if ls := r.localShort.Load(); ls != nil {
-		return ls
-	}
-	ls := &localShortStrings{}
-	if r.localShort.CompareAndSwap(nil, ls) {
-		return ls
-	}
-	return r.localShort.Load()
-}
-
-// LocalString returns v with shared strings localized to r.
-func (r *RealmPart) LocalString(v Value) Value {
-	if v.o == nil || !v.o.IsSharedString() {
-		return v
-	}
-	s := v.o.RawString()
-	if len(s) == 0 {
-		ls := r.ensureLocalShort()
-		if o := ls.empty.Load(); o != nil {
-			return ObjectValue(o)
-		}
-		o := newText(&textObject{
-			kind:       KindString,
-			flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
-			shape:      r.shapes.str,
-			text:       "",
-			objectTail: &zeroTail,
-		})
-		if ls.empty.CompareAndSwap(nil, o) {
-			return ObjectValue(o)
-		}
-		return ObjectValue(ls.empty.Load())
-	}
-	if len(s) == 1 && s[0] < 0x80 {
-		ls := r.ensureLocalShort()
-		b := s[0]
-		if o := ls.ascii[b].Load(); o != nil {
-			return ObjectValue(o)
-		}
-		o := newText(&textObject{
-			kind:       KindString,
-			flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
-			shape:      r.shapes.str,
-			text:       asciiChars[b : b+1],
-			objectTail: &zeroTail,
-		})
-		if ls.ascii[b].CompareAndSwap(nil, o) {
-			return ObjectValue(o)
-		}
-		return ObjectValue(ls.ascii[b].Load())
-	}
-	// The empty string and the strings of one character are never short strings of a realm.
-	if len(s) > 1 && len(s) <= shortstrings.MaxBytes {
-		return r.ShortString(s)
-	}
-	return ObjectValue(newText(&textObject{
-		kind:       KindString,
-		flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
-		shape:      r.shapes.str,
-		text:       s,
-		objectTail: &zeroTail,
-	}))
 }
 
 const asciiChars wtf8.String = "" +
@@ -588,7 +512,7 @@ func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 	return newText(&textObject{
 		kind:       KindString,
 		flags:      flags,
-		shape:      t.shape,
+		shape:      sharedStringShape,
 		text:       s,
 		objectTail: &zeroTail,
 	})
@@ -684,7 +608,7 @@ func (r *RealmPart) internLarge(p poll.Poller, s wtf8.String) *Object {
 	h := hashLargeStringPoller(p, s)
 	if len(r.strings.large.entries) > 0 {
 		if o := r.strings.large.lookupHashPoller(p, h, s); o != nil {
-			if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+			if r.strings.keepNew && !isKept(o) {
 				r.strings.keepLargeHash(h, o)
 			}
 			return o
@@ -699,7 +623,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 		return r.internLarge(&r.Poller, s)
 	}
 	if o := r.lookupInterned(s); o != nil {
-		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+		if r.strings.keepNew && !isKept(o) {
 			r.strings.keep(o)
 		}
 		return o
@@ -713,7 +637,7 @@ func (r *RealmPart) InternString(poller poll.Poller, s wtf8.String) *Object {
 		return r.internLarge(poller, s)
 	}
 	if o := r.lookupInterned(s); o != nil {
-		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+		if r.strings.keepNew && !isKept(o) {
 			r.strings.keep(o)
 		}
 		return o
@@ -727,7 +651,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 		h := hashLargeString(s)
 		if len(r.strings.large.entries) > 0 {
 			if o := r.strings.large.lookupHash(h, s); o != nil {
-				if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+				if r.strings.keepNew && !isKept(o) {
 					r.strings.keepLargeHash(h, o)
 				}
 				return o
@@ -736,7 +660,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 		return r.strings.addLargeHash(h, wtf8.CloneUnpolled(s))
 	}
 	if o := r.lookupInterned(s); o != nil {
-		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
+		if r.strings.keepNew && !isKept(o) {
 			r.strings.keep(o)
 		}
 		return o
@@ -751,10 +675,10 @@ func (sp *Space) InternIndexString(i uint32) Value {
 	if o == nil {
 		o = sp.strings.add(s)
 	}
-	if o.shape == sp.strings.shape {
-		if !isKept(o) {
-			sp.strings.keep(o)
-		}
+	if !isKept(o) {
+		sp.strings.keep(o)
+	}
+	if _, ok := o.KnownArrayIndex(); !ok {
 		o.SetArrayIndex(i)
 	}
 	return ObjectValue(o)

@@ -70,7 +70,10 @@ func (r *Realm) context() *engine.ExecutionContext {
 
 // Global returns the global object of r.
 func (r *Realm) Global() Value {
-	return fromEngine(r.context().GlobalObject())
+	return Value{
+		value: r.context().GlobalObject(),
+		realm: r,
+	}
 }
 
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
@@ -83,7 +86,10 @@ func (r *Realm) ValueOf(x any) Value {
 // which may be a primitive or an object from any realm of the same VM. For any other
 // non-nil error, the function throws a new Error object in r.
 func (r *Realm) FuncOf(name string, f Func) Value {
-	return fromEngine(funcOf(r.context(), name, f))
+	return Value{
+		value: funcOf(r.context(), name, f),
+		realm: r,
+	}
 }
 
 // NewArrayBuffer is like [VM.NewArrayBuffer], but the ArrayBuffer belongs to r.
@@ -93,14 +99,20 @@ func (r *Realm) NewArrayBuffer(b []byte) Value {
 		panic("ekuma: NewArrayBuffer: the slice is too long for an ArrayBuffer")
 	}
 	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
-	return fromEngine(storage.ObjectValue(cx.NewHostArrayBufferObject(proto, b)))
+	return Value{
+		value: storage.ObjectValue(cx.NewHostArrayBufferObject(proto, b)),
+		realm: r,
+	}
 }
 
 // NewPromise returns a new pending promise of r and the resolver that settles it.
 func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 	cx := r.context()
 	c := cx.NewIntrinsicPromiseCapability()
-	return fromEngine(c.Promise()), &PromiseResolver{
+	return Value{
+		value: c.Promise(),
+		realm: r,
+	}, &PromiseResolver{
 		realm: r,
 		c:     c,
 	}

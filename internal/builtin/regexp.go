@@ -697,7 +697,7 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 		out = cx.AppendListValue(out, quiet.Capture(cx.Quiet(), s, caps, 0))
 		pos = caps[1]
 		if caps[0] == pos {
-			pos = int(quiet.AdvanceStringIndex(s, int64(pos), fullUnicode))
+			pos = int(quiet.AdvanceStringIndex(cx, s, int64(pos), fullUnicode))
 		}
 		setLastIndex(cx, rx, int64(pos))
 	}
@@ -730,7 +730,7 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 		out = cx.AppendListValue(out, matchStr)
 		if matchStr.String() == "" {
 			i := getLastIndex(cx, rx)
-			setLastIndex(cx, rx, quiet.AdvanceStringIndex(s, i, fullUnicode))
+			setLastIndex(cx, rx, quiet.AdvanceStringIndex(cx, s, i, fullUnicode))
 		}
 	}
 	if len(out) == 0 {
@@ -762,7 +762,7 @@ func regExpStringIteratorStep(cx *engine.ExecutionContext, _ storage.Value, st *
 	}
 	if cx.ToString(cx.Get(m.Object(), storage.IndexKey(0))) == "" {
 		i := getLastIndex(cx, r)
-		setLastIndex(cx, r, quiet.AdvanceStringIndex(s, i, fullUnicode))
+		setLastIndex(cx, r, quiet.AdvanceStringIndex(cx, s, i, fullUnicode))
 	}
 	return m, true
 }
@@ -984,7 +984,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				if next >= 0 {
 					if !hasDollar {
 						if caps[0] >= next {
-							if !b.TryWriteString(cx, s.Substring(next, caps[0])) || !b.TryWriteString(cx, template) {
+							if !b.TryWriteString(cx, s.Substring(cx, next, caps[0])) || !b.TryWriteString(cx, template) {
 								next = -1
 							} else {
 								next = caps[1]
@@ -1012,7 +1012,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		}
 		if empty {
 			i := getLastIndex(cx, rx)
-			setLastIndex(cx, rx, quiet.AdvanceStringIndex(s, i, fullUnicode))
+			setLastIndex(cx, rx, quiet.AdvanceStringIndex(cx, s, i, fullUnicode))
 		}
 	}
 	if !found {
@@ -1040,7 +1040,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			if functional {
 				matchedVal = cx.Substring(s, caps[0], caps[1])
 			} else {
-				matched = s.Substring(caps[0], caps[1])
+				matched = s.Substring(cx, caps[0], caps[1])
 			}
 			n := len(caps)/2 - 1
 			captures = engine.MakeValues(cx, int64(n))
@@ -1095,10 +1095,10 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			if !named.IsUndefined() && hasDollar {
 				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
-				writeLimited(cx, &b, s.Substring(next, position))
+				writeLimited(cx, &b, s.Substring(cx, next, position))
 				writeLimited(cx, &b, rb.String())
 			} else {
-				writeLimited(cx, &b, s.Substring(next, position))
+				writeLimited(cx, &b, s.Substring(cx, next, position))
 				subst.write(cx, &b, matched, position, end, subCaptures, named)
 			}
 			next = end
@@ -1120,7 +1120,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		}
 		replacement := cx.ToString(cx.Call(replaceValue.Object(), storage.Undefined, callArgs...))
 		if next >= 0 && position >= next {
-			writeLimited(cx, &b, s.Substring(next, position))
+			writeLimited(cx, &b, s.Substring(cx, next, position))
 			writeLimited(cx, &b, replacement)
 			next = position + matchedUnits
 		}
@@ -1131,7 +1131,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	if next >= length {
 		return cx.NewBuilderString(&b.Builder)
 	}
-	writeLimited(cx, &b, s.Substring(next, length))
+	writeLimited(cx, &b, s.Substring(cx, next, length))
 	return cx.NewBuilderString(&b.Builder)
 }
 
@@ -1188,7 +1188,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		if next >= 0 {
 			if !hasDollar {
 				if caps[0] >= next {
-					if !b.TryWriteString(cx, s.Substring(next, caps[0])) || !b.TryWriteString(cx, template) {
+					if !b.TryWriteString(cx, s.Substring(cx, next, caps[0])) || !b.TryWriteString(cx, template) {
 						next = -1
 						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 					} else {
@@ -1207,7 +1207,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		}
 		pos = caps[1]
 		if caps[0] == caps[1] {
-			pos = int(quiet.AdvanceStringIndex(s, int64(pos), fullUnicode))
+			pos = int(quiet.AdvanceStringIndex(cx, s, int64(pos), fullUnicode))
 		}
 		setLastIndex(cx, rx, int64(pos))
 	}
@@ -1221,7 +1221,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		cx.ThrowRangeError("invalid string length")
 	}
 	if next < length {
-		writeLimited(cx, &b, s.Substring(next, length))
+		writeLimited(cx, &b, s.Substring(cx, next, length))
 	}
 	return cx.NewBuilderString(&b.Builder), true
 }
@@ -1235,10 +1235,10 @@ func (sub *substitution) substituteMatch(cx *engine.ExecutionContext, b *wtf8.Li
 	if position < next {
 		return next
 	}
-	if !b.TryWriteString(cx, s.Substring(next, position)) {
+	if !b.TryWriteString(cx, s.Substring(cx, next, position)) {
 		return -1
 	}
-	matched := s.Substring(caps[0], caps[1])
+	matched := s.Substring(cx, caps[0], caps[1])
 	captures := substCaptures{
 		str:  s,
 		caps: caps,
@@ -1315,12 +1315,12 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		setLastIndex(cx, splitter, int64(q))
 		z := regExpExec(cx, splitter, s)
 		if z.IsNull() {
-			q = int(quiet.AdvanceStringIndex(s, int64(q), unicodeMatching))
+			q = int(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
 			continue
 		}
 		end := int(min(getLastIndex(cx, splitter), int64(size)))
 		if end == p {
-			q = int(quiet.AdvanceStringIndex(s, int64(q), unicodeMatching))
+			q = int(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
 			continue
 		}
 		var ok bool
@@ -1369,7 +1369,7 @@ func (c *substCaptures) count() int {
 }
 
 // get returns the capture i, counted from 1, and whether it is not undefined.
-func (c *substCaptures) get(i int) (wtf8.String, bool) {
+func (c *substCaptures) get(cx *engine.ExecutionContext, i int) (wtf8.String, bool) {
 	if c.str.IsUndefined() {
 		v := c.vals[i-1]
 		if v.IsUndefined() {
@@ -1381,7 +1381,7 @@ func (c *substCaptures) get(i int) (wtf8.String, bool) {
 	if a < 0 {
 		return "", false
 	}
-	return c.str.Substring(a, b), true
+	return c.str.Substring(cx, a, b), true
 }
 
 // hasNamed reports whether named captures are resolved directly from re and re has named groups.
@@ -1394,7 +1394,7 @@ func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *poll.Pacer,
 	for _, i := range c.re.GroupIndices(name) {
 		pacer.Step(cx)
 		if a := c.caps[2*i]; a >= 0 {
-			return c.str.Substring(a, c.caps[2*i+1]), true
+			return c.str.Substring(cx, a, c.caps[2*i+1]), true
 		}
 	}
 	return "", false
@@ -1462,13 +1462,13 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			}
 			i += 2
 		case next == '`':
-			if !b.TryWriteString(cx, str.Substring(0, start)) {
+			if !b.TryWriteString(cx, str.Substring(cx, 0, start)) {
 				return false
 			}
 			i += 2
 		case next == '\'':
 			if end < length {
-				if !b.TryWriteString(cx, str.Substring(end, length)) {
+				if !b.TryWriteString(cx, str.Substring(cx, end, length)) {
 					return false
 				}
 			}
@@ -1486,7 +1486,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			}
 			ref := template[i : i+1+digits]
 			if index >= 1 && index <= ncaps {
-				if c, ok := captures.get(index); ok {
+				if c, ok := captures.get(cx, index); ok {
 					if !b.TryWriteString(cx, c) {
 						return false
 					}

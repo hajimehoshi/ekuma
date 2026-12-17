@@ -1094,10 +1094,9 @@ func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 	case engine.ErrorKindSuppressed:
 		msgArg, optArg = arg(args, 2), storage.Undefined
 	}
-	var msg wtf8.String
+	var msgVal storage.Value
 	if !msgArg.IsUndefined() {
-		msgVal := cx.CopyString(cx.ToStringValue(msgArg))
-		msg = msgVal.String()
+		msgVal = cx.CopyString(cx.ToStringValue(msgArg))
 		cx.Define(e, cx.Key(storage.KeyMessage), msgVal, storage.FlagsHidden)
 	}
 	if optArg.IsObject() && cx.HasProperty(optArg.Object(), storage.NamedKey(cx.Key(storage.KeyCause))) {
@@ -1115,7 +1114,7 @@ func errorConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 		cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
 		cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
 	}
-	cx.RecordStack(e, msg, nt)
+	cx.RecordStack(e, msgVal, nt)
 	return storage.ObjectValue(e)
 }
 

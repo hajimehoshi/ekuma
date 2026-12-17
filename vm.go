@@ -673,13 +673,13 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 		defer vm.dropArgs(n)
 		for i, a := range args {
 			cx.PollAt(int64(i))
-			vm.args = append(vm.args, fromEngineIn(cx, a))
+			vm.args = append(vm.args, vm.fromEngine(cx, a))
 		}
 	}
 	var res any
 	var err error
 	vm.callHost(func(ctx context.Context) {
-		res, err = f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
+		res, err = f(ctx, vm.fromEngine(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	})
 	return vm.acceptHostResult(cx, res, err)
 }
@@ -761,7 +761,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.interrupts.release(vm.e, req)
 		}
 		if r := recover(); r != nil {
-			res, err = Value{}, publicErrorIn(cx, vm.e.RecoverInterrupt(r))
+			res, err = Value{}, publicErrorIn(vm, cx, vm.e.RecoverInterrupt(r))
 			return
 		}
 		if !finished {
@@ -776,7 +776,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 	var v storage.Value
 	v, err = f()
 	finished = true
-	return fromEngineIn(cx, v), vm.operationError(cx, err)
+	return vm.fromEngine(cx, v), vm.operationError(cx, err)
 }
 
 func (vm *VM) currentCtx() context.Context {
@@ -800,7 +800,7 @@ func (vm *VM) callHost(f func(ctx context.Context)) {
 // recoverStop converts an engine signal raised while checking the active contexts.
 func (vm *VM) recoverStop(err *error) {
 	if r := recover(); r != nil {
-		*err = publicErrorIn(nil, vm.e.RecoverInterrupt(r))
+		*err = publicErrorIn(vm, nil, vm.e.RecoverInterrupt(r))
 	}
 }
 
@@ -832,7 +832,7 @@ func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
 			vm.e.Discard()
 		}
 	}
-	return publicErrorIn(cx, err)
+	return publicErrorIn(vm, cx, err)
 }
 
 // interrupt requests an interruption with cause and stops the running JavaScript.
@@ -1022,7 +1022,8 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
 		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
 		vm.callHost(func(ctx context.Context) {
-			f(ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
+			pcx := engine.CreationContext(promise.Object())
+			f(ctx, vm.fromEngine(pcx, promise), vm.fromEngine(pcx, reason))
 		})
 	})
 }

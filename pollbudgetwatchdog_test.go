@@ -543,11 +543,11 @@ func TestFirstPollBudget(t *testing.T) {
 		},
 		{
 			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
-			code:  `new Error(big)`,
+			code:  `new Error(big).stack`,
 		},
 		{
 			setup: fmt.Sprintf(`class BigError extends Error {} BigError.prototype.name = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
-			code:  `new BigError("boom")`,
+			code:  `new BigError("boom").stack`,
 		},
 		{
 			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),

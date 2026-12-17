@@ -273,7 +273,7 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 	case storage.LookupDelegate:
 		return cx.getProp(r.Holder(), storage.NamedKey(key), v), nil
 	case storage.LookupLength:
-		return r.Length(v), nil
+		return r.Length(cx, v), nil
 	case storage.LookupAbsent, storage.LookupNumericMiss:
 		if c != nil && cx.CanCacheShape(start.Shape()) {
 			// Both misses are stable for this shape and prototype epoch.
@@ -403,7 +403,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 		}
 	} else if v.IsString() {
 		if uint(i) < uint(v.StringLength()) {
-			return cx.UnitString(v.UnitAt(int(i))), nil
+			return cx.UnitString(v.UnitAt(cx, int(i))), nil
 		}
 		start = cx.Intrinsic(storage.IntrinsicStringPrototype)
 	} else {
@@ -427,7 +427,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 		if h.Class() == storage.ClassString {
 			s := h.ExtState().(*storage.Object)
 			if uint(i) < uint(s.StringLength()) {
-				return cx.UnitString(s.UnitAt(int(i))), nil
+				return cx.UnitString(s.UnitAt(cx, int(i))), nil
 			}
 		}
 		if h.IsSparse() {
@@ -522,7 +522,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 		case storage.ClassString:
 			s := o.ExtState().(*storage.Object)
 			if uint(k.Idx()) < uint(s.StringLength()) {
-				return storage.DataDesc(cx.UnitString(s.UnitAt(int(k.Idx()))), storage.FlagEnumerable), true
+				return storage.DataDesc(cx.UnitString(s.UnitAt(cx, int(k.Idx()))), storage.FlagEnumerable), true
 			}
 		}
 		if !o.IsSparse() {
@@ -955,7 +955,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 	if o.Class() == storage.ClassString && k.Key() == nil {
 		s := o.ExtState().(*storage.Object)
 		if uint(k.Idx()) < uint(s.StringLength()) {
-			cur := storage.DataDesc(cx.UnitString(s.UnitAt(int(k.Idx()))), storage.FlagEnumerable)
+			cur := storage.DataDesc(cx.UnitString(s.UnitAt(cx, int(k.Idx()))), storage.FlagEnumerable)
 			return storage.NonConfigurableCompatible(&cur, &d)
 		}
 	}
