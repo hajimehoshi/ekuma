@@ -173,10 +173,14 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	w := 0
 	for _, wp := range b.evals {
 		pacer.Step(poller)
-		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
-			b.evals[w] = wp
-			w++
-			total += c.cache.bytes
+		if c := wp.Value(); c != nil {
+			if c.cache.bytes > 0 {
+				b.evals[w] = wp
+				w++
+				total += c.cache.bytes
+			} else {
+				c.tracked = false
+			}
 		}
 	}
 	poll.Clear(poller, b.evals[w:])
@@ -184,10 +188,14 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	w = 0
 	for _, wp := range b.funcs {
 		pacer.Step(poller)
-		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
-			b.funcs[w] = wp
-			w++
-			total += c.cache.bytes
+		if c := wp.Value(); c != nil {
+			if c.cache.bytes > 0 {
+				b.funcs[w] = wp
+				w++
+				total += c.cache.bytes
+			} else {
+				c.tracked = false
+			}
 		}
 	}
 	poll.Clear(poller, b.funcs[w:])
@@ -195,10 +203,14 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	w = 0
 	for _, wp := range b.direct {
 		pacer.Step(poller)
-		if c := wp.Value(); c != nil && c.cache.bytes > 0 {
-			b.direct[w] = wp
-			w++
-			total += c.cache.bytes
+		if c := wp.Value(); c != nil {
+			if c.cache.bytes > 0 {
+				b.direct[w] = wp
+				w++
+				total += c.cache.bytes
+			} else {
+				c.tracked = false
+			}
 		}
 	}
 	poll.Clear(poller, b.direct[w:])
@@ -212,6 +224,7 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 		pacer.Step(poller)
 		if c := b.direct[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
+			c.tracked = false
 		}
 		b.direct[0] = weak.Pointer[directEvalCache]{}
 		b.direct = b.direct[1:]
@@ -220,6 +233,7 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 		pacer.Step(poller)
 		if c := b.evals[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
+			c.tracked = false
 		}
 		b.evals[0] = weak.Pointer[evalCache]{}
 		b.evals = b.evals[1:]
@@ -228,6 +242,7 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 		pacer.Step(poller)
 		if c := b.funcs[0].Value(); c != nil {
 			b.bytes -= c.cache.clearAll()
+			c.tracked = false
 		}
 		b.funcs[0] = weak.Pointer[funcCache]{}
 		b.funcs = b.funcs[1:]
@@ -243,7 +258,8 @@ type funcKey struct {
 }
 
 type funcCache struct {
-	cache sizedCache[funcKey, *storage.FuncProto]
+	cache   sizedCache[funcKey, *storage.FuncProto]
+	tracked bool
 }
 
 func (c *funcCache) get(k funcKey) *storage.FuncProto {
@@ -256,10 +272,10 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 	if size > maxFuncCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	wasEmpty := c.cache.bytes == 0
 	delta := c.cache.add(k, p, size, maxFuncCache, maxFuncCacheBytes)
 	b.bytes += delta
-	if wasEmpty && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.bytes > 0 {
+		c.tracked = true
 		b.funcs = append(b.funcs, weak.Make(c))
 	}
 }
@@ -279,7 +295,8 @@ type evalKey struct {
 
 // evalCache holds the compiled code of indirect evals and of ShadowRealm.prototype.evaluate.
 type evalCache struct {
-	cache sizedCache[evalKey, *storage.FuncProto]
+	cache   sizedCache[evalKey, *storage.FuncProto]
+	tracked bool
 }
 
 func (c *evalCache) get(k evalKey) *storage.FuncProto {
@@ -292,10 +309,10 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	wasEmpty := c.cache.bytes == 0
 	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
 	b.bytes += delta
-	if wasEmpty && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.bytes > 0 {
+		c.tracked = true
 		b.evals = append(b.evals, weak.Make(c))
 	}
 }
@@ -314,7 +331,8 @@ type directEvalKey struct {
 }
 
 type directEvalCache struct {
-	cache sizedCache[directEvalKey, *storage.FuncProto]
+	cache   sizedCache[directEvalKey, *storage.FuncProto]
+	tracked bool
 }
 
 func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
@@ -327,10 +345,10 @@ func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k dire
 	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	wasEmpty := c.cache.bytes == 0
 	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
 	b.bytes += delta
-	if wasEmpty && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.bytes > 0 {
+		c.tracked = true
 		b.direct = append(b.direct, weak.Make(c))
 	}
 }

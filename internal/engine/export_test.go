@@ -985,3 +985,78 @@ func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
 		t.Errorf("budget.bytes after deleteScript = %d, want 0", budget.bytes)
 	}
 }
+
+// CheckCompiledCacheBudgetNoDuplicates exercises F-12: repeated add + deleteScript + add cycles
+// must not register duplicate weak.Pointers or inflate budget.bytes across sweeps and evictions.
+func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
+	t.Helper()
+	var budget compiledCacheBudget
+	var ec evalCache
+	var fc funcCache
+	script := &scriptOrModule{
+		file: "dup.js",
+	}
+	proto := storage.NewFuncProto(nil, &bytecode.Func{
+		Source: wtf8.String(strings.Repeat("x", 4096)),
+	}, nil)
+
+	for i := range 10 {
+		ec.add(nil, &budget, evalKey{
+			src:    wtf8.String(strings.Repeat("a", 16)),
+			script: script,
+		}, proto)
+		fc.add(nil, &budget, funcKey{
+			params: "a",
+			body:   "return a",
+			script: script,
+		}, proto)
+		if len(budget.evals) != 1 || len(budget.funcs) != 1 {
+			t.Fatalf("cycle %d: len(evals)=%d len(funcs)=%d, want 1, 1", i, len(budget.evals), len(budget.funcs))
+		}
+		if i < 9 {
+			ec.deleteScript(&budget, script)
+			fc.deleteScript(&budget, script)
+		}
+	}
+
+	wantBytes := ec.cache.bytes + fc.cache.bytes
+	if budget.bytes != wantBytes {
+		t.Errorf("budget.bytes before sweep = %d, want %d", budget.bytes, wantBytes)
+	}
+
+	// Trigger a sweep (without evicting) by reserving a size that exceeds maxAgentCompiledCacheBytes - budget.bytes
+	// after temporarily inflating budget.bytes, then verify the sweep recomputes exact live bytes.
+	budget.bytes = maxAgentCompiledCacheBytes
+	if !budget.reserve(nil, 1) {
+		t.Fatal("reserve(1) failed after sweep")
+	}
+	if budget.bytes != wantBytes {
+		t.Errorf("budget.bytes after sweep = %d, want %d", budget.bytes, wantBytes)
+	}
+	if len(budget.evals) != 1 || len(budget.funcs) != 1 {
+		t.Errorf("after sweep: len(evals)=%d len(funcs)=%d, want 1, 1", len(budget.evals), len(budget.funcs))
+	}
+
+	// Empty both caches, trigger sweep to drop them and clear tracked, then re-add and verify tracking resumes.
+	ec.deleteScript(&budget, script)
+	fc.deleteScript(&budget, script)
+	budget.bytes = maxAgentCompiledCacheBytes
+	if !budget.reserve(nil, 1) {
+		t.Fatal("reserve(1) failed after emptying")
+	}
+	if budget.bytes != 0 || len(budget.evals) != 0 || len(budget.funcs) != 0 {
+		t.Errorf("after empty sweep: bytes=%d evals=%d funcs=%d, want 0, 0, 0", budget.bytes, len(budget.evals), len(budget.funcs))
+	}
+	ec.add(nil, &budget, evalKey{
+		src:    "readded",
+		script: script,
+	}, proto)
+	fc.add(nil, &budget, funcKey{
+		params: "b",
+		body:   "return b",
+		script: script,
+	}, proto)
+	if len(budget.evals) != 1 || len(budget.funcs) != 1 {
+		t.Errorf("after re-add: len(evals)=%d len(funcs)=%d, want 1, 1", len(budget.evals), len(budget.funcs))
+	}
+}
