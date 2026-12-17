@@ -347,6 +347,11 @@ func (ag *agent) Discard() {
 	}
 	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}
+	for i := ag.jobs.head; i < len(ag.jobs.jobs); i++ {
+		if blk := ag.jobs.jobs[i].notifiedBlock; blk != nil {
+			forwardNotificationLocked(nil, nil, blk, ag.jobs.jobs[i].notifiedByteIndex)
+		}
+	}
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}
 	if ag.finalization != nil {

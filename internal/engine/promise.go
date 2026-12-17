@@ -247,6 +247,11 @@ type job struct {
 	// promise is the promise to resolve in a thenable or resolve job.
 	promise *storage.Object
 
+	// notifiedBlock and notifiedByteIndex record the wait target of a notified Atomics.waitAsync
+	// resolve job so Discard can forward the notification if the job never runs.
+	notifiedBlock     *storage.SharedDataBlock
+	notifiedByteIndex int
+
 	// callback is the selected reaction handler, the then method, or the callback of
 	// [ExecutionContext.QueueMicrotask].
 	callback *storage.Object

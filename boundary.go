@@ -384,7 +384,20 @@ func errorNodeKey(err error, poll func(), limitUnpolled bool) (any, bool) {
 		return err, true
 	}
 
-	if !rv.CanAddr() && rv.Type().Size() <= 4096 {
+	if key, ok := hashErrorNode(rv, poll, limitUnpolled, false); ok {
+		return key, true
+	}
+	if limitUnpolled {
+		return nil, false
+	}
+	if poll != nil {
+		poll()
+	}
+	return hashErrorNode(rv, poll, false, true)
+}
+
+func hashErrorNode(rv reflect.Value, poll func(), limitUnpolled, boxAll bool) (any, bool) {
+	if !rv.CanAddr() && (boxAll || rv.Type().Size() <= 4096) {
 		box := reflect.New(rv.Type()).Elem()
 		box.Set(rv)
 		rv = box
@@ -467,10 +480,16 @@ func errorNodeKey(err error, poll func(), limitUnpolled bool) (any, bool) {
 				scratch[0] = 0
 				h.Write(scratch[:1])
 			} else {
-				if !cur.CanAddr() {
+				var fnPtr uintptr
+				if cur.CanAddr() {
+					fnPtr = *(*uintptr)(cur.Addr().UnsafePointer())
+				} else if cur.CanInterface() {
+					box := reflect.New(cur.Type()).Elem()
+					box.Set(cur)
+					fnPtr = *(*uintptr)(box.Addr().UnsafePointer())
+				} else {
 					return nil, false
 				}
-				fnPtr := *(*uintptr)(cur.Addr().UnsafePointer())
 				scratch[0] = 1
 				binary.LittleEndian.PutUint64(scratch[1:9], uint64(fnPtr))
 				h.Write(scratch[:9])
@@ -487,7 +506,10 @@ func errorNodeKey(err error, poll func(), limitUnpolled bool) (any, bool) {
 					elem = reflect.NewAt(cur.Type(), cur.Addr().UnsafePointer()).Elem().Elem()
 				}
 				if (elem.Kind() == reflect.Func || elem.Kind() == reflect.Struct || elem.Kind() == reflect.Array) &&
-					!elem.CanAddr() && elem.CanInterface() && elem.Type().Size() <= 4096 {
+					!elem.CanAddr() && elem.CanInterface() && (boxAll || elem.Type().Size() <= 4096) {
+					if boxAll && poll != nil {
+						poll()
+					}
 					b := reflect.New(elem.Type()).Elem()
 					b.Set(elem)
 					elem = b
@@ -716,7 +738,8 @@ func foreignValueSummary(v Value) string {
 	if v.value.IsString() {
 		s := v.value.ReadString()
 		if len(s) > maxForeignPanicStringBytes {
-			return wtf8.DisplayUTF8(s[:maxForeignPanicStringBytes]) + "..."
+			end := wtf8.ChunkEnd(s, maxForeignPanicStringBytes-3)
+			return wtf8.DisplayUTF8(s[:end]) + "..."
 		}
 		return wtf8.DisplayUTF8(s)
 	}

@@ -514,7 +514,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteInde
 		for i, w := range sameAgent {
 			cx.PollAt(int64(i))
 			next = i + 1
-			cx.resolveWaiter(w, "ok")
+			cx.resolveWaiter(w, nil, "ok")
 		}
 	}
 	return delivered
@@ -597,7 +597,7 @@ func forwardNotificationFromAgent(ag *agent, blk *storage.SharedDataBlock, w *wa
 			}
 		}()
 		ag.receiveNotifications()
-		ag.resolveWaiter(same, "ok")
+		ag.resolveWaiter(same, blk, "ok")
 		resolved = true
 	}
 	return ok
@@ -645,14 +645,17 @@ func (ag *agent) post(w *waiter, blk *storage.SharedDataBlock) bool {
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
-// no longer in its list.
-func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
+// no longer in its list. notifiedBlock is non-nil when w consumed a notification ("ok") so Discard
+// can forward it if the queued job never runs.
+func (ag *agent) resolveWaiter(w *waiter, notifiedBlock *storage.SharedDataBlock, result wtf8.String) {
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
-		kind:     jobResolve,
-		promise:  w.Data.promise,
-		argument: w.Data.promiseContext.NewString(result),
+		kind:              jobResolve,
+		promise:           w.Data.promise,
+		argument:          w.Data.promiseContext.NewString(result),
+		notifiedBlock:     notifiedBlock,
+		notifiedByteIndex: w.Data.byteIndex,
 		env: jobEnvelope{
 			context: w.Data.promiseContext,
 		},
@@ -674,13 +677,14 @@ func (ag *agent) receiveNotifications() {
 	for i := int64(0); head != nil; i++ {
 		ag.PollAt(i)
 		w := head
+		blk := w.Data.mailboxBlock
 		head = w.Data.mailboxNext
 		w.Data.mailboxPrev = nil
 		w.Data.mailboxNext = nil
 		w.Data.mailboxBlock = nil
 		w.Data.inMailbox = false
 		n--
-		ag.resolveWaiter(w, "ok")
+		ag.resolveWaiter(w, blk, "ok")
 	}
 }
 
@@ -882,7 +886,7 @@ func (cx *ExecutionContext) expireWaiters() {
 			}
 			// A waiter that another agent notified first is in the mailbox.
 			if unlist(w) {
-				cx.resolveWaiter(w, "timed-out")
+				cx.resolveWaiter(w, nil, "timed-out")
 			}
 		}
 	}
