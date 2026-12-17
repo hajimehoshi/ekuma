@@ -1601,9 +1601,10 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 		}
 	case b != nil && b.capFn == f:
 		return ref{
-			kind:  refUpval,
-			b:     b,
-			index: b.capIndex,
+			kind:    refUpval,
+			b:       b,
+			index:   b.capIndex,
+			byValue: f.isUpvalByValue(b.capIndex),
 		}
 	case b == nil && !f.c.evalCode:
 		return ref{kind: refGlobal}
@@ -1625,7 +1626,7 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 			kind:    refUpval,
 			b:       r.b,
 			index:   i,
-			byValue: f.f.Upvals[i].ByValue,
+			byValue: f.isUpvalByValue(i),
 		}
 	}
 	d := bytecode.UpvalDesc{Index: r.index}
@@ -1653,8 +1654,46 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 		kind:    refUpval,
 		b:       r.b,
 		index:   i,
-		byValue: d.ByValue,
+		byValue: d.ByValue || r.byValue,
 	}
+}
+
+// isUpvalByValue reports whether upvalue i of f captures a binding by value,
+// either directly from its enclosing function or through an ancestor closure.
+func (f *fn) isUpvalByValue(i int32) bool {
+	for g := f; g != nil; g = g.parent {
+		f.c.step()
+		d := g.f.Upvals[i]
+		if d.Local {
+			return d.ByValue
+		}
+		if g.parent == nil {
+			return false
+		}
+		i = d.Index
+	}
+	return false
+}
+
+// isBindingByValue reports whether the outer binding b resolves to a by-value upvalue of f
+// without creating upvalue entries.
+func (f *fn) isBindingByValue(b *binding) bool {
+	if b.capFn == f {
+		return f.isUpvalByValue(b.capIndex)
+	}
+	if b.scope == nil || b.scope.fn == nil {
+		return false
+	}
+	for g := f.parent; g != nil; g = g.parent {
+		f.c.step()
+		if g == b.scope.fn {
+			return g.isFinal(b)
+		}
+		if idx, ok := g.upvalIndex(b); ok {
+			return g.isUpvalByValue(idx)
+		}
+	}
+	return false
 }
 
 // upvalIndex returns the index of the upvalue of f for the binding b, if f has one.

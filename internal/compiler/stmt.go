@@ -948,11 +948,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if b == nil || b.scope.fn == f {
 			continue
 		}
-		if b.capFn == f {
-			if !f.f.Upvals[b.capIndex].ByValue {
-				continue
-			}
-		} else if b.scope.fn != f.parent || !f.parent.isFinal(b) {
+		if !f.isBindingByValue(b) {
 			continue
 		}
 		if (ref{kind: refUpval, b: b, byValue: true}).needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {

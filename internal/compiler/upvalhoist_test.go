@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -265,5 +267,200 @@ func TestCopyScratchCleanAfterCancelPanic(t *testing.T) {
 	}
 	if !sawCancel {
 		t.Errorf("expected at least one cancelled compilation")
+	}
+}
+
+func TestUpvalByValueRepeatedReads(t *testing.T) {
+	testCases := []struct {
+		name     string
+		src      string
+		wantGets int
+	}{
+		{
+			name:     "const repeated reads",
+			src:      `function outer() { const x = 1; return function inner() { return x + x + x; }; }`,
+			wantGets: 3,
+		},
+		{
+			name:     "let repeated reads",
+			src:      `function outer() { let x = 1; return function inner() { return x + x + x; }; }`,
+			wantGets: 3,
+		},
+		{
+			name:     "class repeated reads",
+			src:      `function outer() { class C {} return function inner() { return C === C && C !== null; }; }`,
+			wantGets: 3,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileScriptForTest(t, tc.src)
+			if err := f.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			inner := findFunc(f, "inner")
+			if inner == nil {
+				t.Fatal("inner function not found")
+			}
+			if got := countOp(inner.Code, bytecode.OpGetUpvalChecked); got != 0 {
+				t.Errorf("OpGetUpvalChecked count = %d, want 0", got)
+			}
+			if got := countOp(inner.Code, bytecode.OpGetUpval); got != tc.wantGets {
+				t.Errorf("OpGetUpval count = %d, want %d", got, tc.wantGets)
+			}
+		})
+	}
+
+	t.Run("read before unhoisted loop preserves OpInc+OpGetUpval+OpLoopLt fusion", func(t *testing.T) {
+		src := `function outer() {
+			const n = 10;
+			return function inner() {
+				let s = n;
+				for (let i = 0; i < n; i++) {
+					s += i;
+					if (false) {
+						with ({}) {}
+					}
+				}
+				return s;
+			};
+		}`
+		f := compileScriptForTest(t, src)
+		if err := f.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		inner := findFunc(f, "inner")
+		if inner == nil {
+			t.Fatal("inner function not found")
+		}
+		if got := countOp(inner.Code, bytecode.OpGetUpvalChecked); got != 0 {
+			t.Errorf("OpGetUpvalChecked count = %d, want 0", got)
+		}
+		if got := countOp(inner.Code, bytecode.OpGetUpval); got != 3 {
+			t.Errorf("OpGetUpval count = %d, want 3", got)
+		}
+		foundTriple := false
+		for pc := 0; pc+2 < len(inner.Code); pc++ {
+			if inner.Code[pc].Op == bytecode.OpInc &&
+				inner.Code[pc].FuseCompound() &&
+				inner.Code[pc+1].Op == bytecode.OpGetUpval &&
+				inner.Code[pc+2].Op == bytecode.OpLoopLt {
+				foundTriple = true
+				break
+			}
+		}
+		if !foundTriple {
+			t.Errorf("expected OpInc(FuseCompound) + OpGetUpval + OpLoopLt triple fusion")
+		}
+	})
+}
+
+func TestUpvalByValueMultiLevel(t *testing.T) {
+	testCases := []struct {
+		name     string
+		src      string
+		wantGets int
+	}{
+		{
+			name:     "const repeated reads through mid",
+			src:      `function outer() { const x = 1; return function mid() { return function inner() { return x + x + x; }; }; }`,
+			wantGets: 3,
+		},
+		{
+			name:     "let already captured by mid",
+			src:      `function outer() { let x = 1; return function mid() { const y = x; return function inner() { return x + x; }; }; }`,
+			wantGets: 2,
+		},
+		{
+			name:     "const and let hoisted out of inner loop",
+			src:      `function outer() { const n = 5; let k = 2; return function mid() { return function inner() { let s = 0; for (let i = 0; i < n; i++) { s += k; } return s; }; }; }`,
+			wantGets: 2,
+		},
+		{
+			name:     "const captured by mid hoisted out of inner loop",
+			src:      `function outer() { const n = 5; return function mid() { const m = n; return function inner() { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }; }; }`,
+			wantGets: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileScriptForTest(t, tc.src)
+			if err := f.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			mid := findFunc(f, "mid")
+			inner := findFunc(f, "inner")
+			if mid == nil || inner == nil {
+				t.Fatalf("mid=%v inner=%v, want both", mid, inner)
+			}
+			for i, u := range mid.Upvals {
+				if !u.Local || !u.ByValue {
+					t.Errorf("mid.Upvals[%d] = %+v, want Local=true ByValue=true", i, u)
+				}
+			}
+			for i, u := range inner.Upvals {
+				if u.Local || u.ByValue {
+					t.Errorf("inner.Upvals[%d] = %+v, want Local=false ByValue=false", i, u)
+				}
+			}
+			if got := countOp(inner.Code, bytecode.OpGetUpvalChecked); got != 0 {
+				t.Errorf("OpGetUpvalChecked count = %d, want 0", got)
+			}
+			if got := countOp(inner.Code, bytecode.OpGetUpval); got != tc.wantGets {
+				t.Errorf("OpGetUpval count = %d, want %d", got, tc.wantGets)
+			}
+		})
+	}
+}
+
+func TestUpvalTDZHoistedMultiLevel(t *testing.T) {
+	src := `function outer() {
+		function mid() {
+			function inner() {
+				let s = x + x;
+				for (let i = 0; i < x; i++) {
+					s += x;
+				}
+				return s;
+			}
+			return inner;
+		}
+		let threw = false;
+		try {
+			mid()();
+		} catch (e) {
+			threw = e instanceof ReferenceError;
+		}
+		let x = 5;
+		return threw && mid()() === 35;
+	}
+	outer();`
+
+	f := compileScriptForTest(t, src)
+	if err := f.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	inner := findFunc(f, "inner")
+	if inner == nil {
+		t.Fatal("inner function not found")
+	}
+	if got := countOp(inner.Code, bytecode.OpGetUpval); got != 0 {
+		t.Errorf("OpGetUpval count = %d, want 0", got)
+	}
+	if got := countOp(inner.Code, bytecode.OpGetUpvalChecked); got != 5 {
+		t.Errorf("OpGetUpvalChecked count = %d, want 5", got)
+	}
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	s := cx.NewScript(f)
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got := string(cx.ToString(v)); got != "true" {
+		t.Errorf("outer() = %q, want %q", got, "true")
 	}
 }
