@@ -68,9 +68,9 @@ const (
 	maxListFormatParts    = 1 << 20
 )
 
-// stringListValuesFromIterable implements StringListFromIterable, returning both the original
-// string values and their WTF-8 contents.
-func stringListValuesFromIterable(cx *engine.ExecutionContext, v storage.Value) ([]storage.Value, []wtf8.String) {
+// stringListValuesFromIterable implements StringListFromIterable. When keepValues is true, it
+// also returns the original string values alongside their WTF-8 contents.
+func stringListValuesFromIterable(cx *engine.ExecutionContext, v storage.Value, keepValues bool) ([]storage.Value, []wtf8.String) {
 	if v.IsUndefined() {
 		return nil, nil
 	}
@@ -94,7 +94,11 @@ func stringListValuesFromIterable(cx *engine.ExecutionContext, v storage.Value) 
 			})
 		}
 		// The formatter copies the elements into its parts as they are, lone surrogates included.
-		vals = append(vals, e)
+		if keepValues {
+			cx.IfAbruptCloseIterator(it, func() {
+				vals = cx.AppendListValue(vals, e)
+			})
+		}
 		out = append(out, cx.ToString(e))
 	}
 }
@@ -119,7 +123,7 @@ func initListFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "format")
-	_, items := stringListValuesFromIterable(cx, arg(args, 0))
+	_, items := stringListValuesFromIterable(cx, arg(args, 0), false)
 	parts, ok := lf.f.FormatLimited(cx, items, maxListFormatParts)
 	if !ok {
 		cx.ThrowRangeError("too many list elements")
@@ -170,7 +174,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
-	elemVals, elemStrs := stringListValuesFromIterable(cx, arg(args, 0))
+	elemVals, elemStrs := stringListValuesFromIterable(cx, arg(args, 0), true)
 	parts, ok := lf.f.FormatLimited(cx, elemStrs, maxListFormatParts)
 	if !ok {
 		cx.ThrowRangeError("too many list elements")
@@ -183,20 +187,13 @@ func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, ar
 	litType := cx.SharedString("literal")
 	vals := engine.MakeValues(cx, int64(len(parts)))
 	var pacer poll.Pacer
-	elemIdx := 0
 	for i, part := range parts {
 		pacer.Step(cx)
 		typ := litType
 		var val storage.Value
 		if part.Type == "element" {
 			typ = elemType
-			if elemIdx < len(elemVals) && part.Value == elemStrs[elemIdx] {
-				val = cx.CopyString(elemVals[elemIdx])
-				elemIdx++
-			} else {
-				checkStringLength(cx, len(part.Value))
-				val = cx.NewString(part.Value)
-			}
+			val = cx.CopyString(elemVals[part.Index])
 		} else {
 			checkStringLength(cx, len(part.Value))
 			val = cx.NewString(part.Value)

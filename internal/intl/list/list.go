@@ -20,6 +20,8 @@ type part struct {
 	// Type is "element" or "literal".
 	Type  string
 	Value wtf8.String
+	// Index is the input list index for "element" parts, or -1 for "literal" parts.
+	Index int
 }
 
 // splitPat is a pre-split pattern with {0} followed by {1} as its only placeables.
@@ -101,19 +103,45 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 	}
 	switch len(list) {
 	case 1:
-		return []part{{Type: "element", Value: list[0]}}, true
+		return []part{
+			{
+				Type:  "element",
+				Value: list[0],
+				Index: 0,
+			},
+		}, true
 	case 2:
 		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
 		var parts []part
 		if sp.ok {
 			parts = make([]part, 0, 5)
 			parts = appendLiteral(parts, sp.pre)
-			parts = append(parts, part{Type: "element", Value: list[0]})
+			parts = append(parts, part{
+				Type:  "element",
+				Value: list[0],
+				Index: 0,
+			})
 			parts = appendLiteral(parts, sp.mid)
-			parts = append(parts, part{Type: "element", Value: list[1]})
+			parts = append(parts, part{
+				Type:  "element",
+				Value: list[1],
+				Index: 1,
+			})
 			parts = appendLiteral(parts, sp.post)
 		} else {
-			parts = deconstruct(p, []part{{Type: "element", Value: list[0]}}, []part{{Type: "element", Value: list[1]}})
+			parts = deconstruct(p, []part{
+				{
+					Type:  "element",
+					Value: list[0],
+					Index: 0,
+				},
+			}, []part{
+				{
+					Type:  "element",
+					Value: list[1],
+					Index: 1,
+				},
+			})
 		}
 		if len(parts) > maxParts {
 			return nil, false
@@ -147,13 +175,21 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 			sp = endSp
 		}
 		parts = appendLiteral(parts, sp.pre)
-		parts = append(parts, part{Type: "element", Value: list[i]})
+		parts = append(parts, part{
+			Type:  "element",
+			Value: list[i],
+			Index: i,
+		})
 		parts = appendLiteral(parts, sp.mid)
 		if len(parts) > maxParts {
 			return nil, false
 		}
 	}
-	parts = append(parts, part{Type: "element", Value: list[last]})
+	parts = append(parts, part{
+		Type:  "element",
+		Value: list[last],
+		Index: last,
+	})
 	parts = appendLiteral(parts, endSp.post)
 	if len(parts) > maxParts {
 		return nil, false
@@ -242,12 +278,20 @@ func parseNestedPattern(p string) nestedPat {
 	return np
 }
 
-func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String) []part {
+func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String, index int) []part {
 	for _, pc := range pieces {
 		if pc.elem {
-			out = append(out, part{Type: "element", Value: elem})
+			out = append(out, part{
+				Type:  "element",
+				Value: elem,
+				Index: index,
+			})
 		} else {
-			out = append(out, part{Type: "literal", Value: wtf8.String(pc.lit)})
+			out = append(out, part{
+				Type:  "literal",
+				Value: wtf8.String(pc.lit),
+				Index: -1,
+			})
 		}
 	}
 	return out
@@ -271,7 +315,13 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 			}
 			return endPat
 		}
-		parts := []part{{Type: "element", Value: list[len(list)-1]}}
+		parts := []part{
+			{
+				Type:  "element",
+				Value: list[len(list)-1],
+				Index: len(list) - 1,
+			},
+		}
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -279,7 +329,13 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 			if poller != nil && i&(listPollInterval-1) == 0 {
 				poller.Poll()
 			}
-			parts = deconstruct(pattern(i), []part{{Type: "element", Value: list[i]}}, parts)
+			parts = deconstruct(pattern(i), []part{
+				{
+					Type:  "element",
+					Value: list[i],
+					Index: i,
+				},
+			}, parts)
 			if len(parts) > maxParts {
 				return nil, false
 			}
@@ -304,7 +360,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 			poller.Poll()
 		}
 		np := patAt(i)
-		parts = appendNestedPieces(parts, np.before, list[i])
+		parts = appendNestedPieces(parts, np.before, list[i], i)
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -314,7 +370,11 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		}
 	}
 	if depth == last {
-		parts = append(parts, part{Type: "element", Value: list[last]})
+		parts = append(parts, part{
+			Type:  "element",
+			Value: list[last],
+			Index: last,
+		})
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -323,7 +383,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		if poller != nil && i&(listPollInterval-1) == 0 {
 			poller.Poll()
 		}
-		parts = appendNestedPieces(parts, patAt(i).after, list[i])
+		parts = appendNestedPieces(parts, patAt(i).after, list[i], i)
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -350,7 +410,11 @@ func appendLiteral(parts []part, s string) []part {
 	if s == "" {
 		return parts
 	}
-	return append(parts, part{Type: "literal", Value: wtf8.String(s)})
+	return append(parts, part{
+		Type:  "literal",
+		Value: wtf8.String(s),
+		Index: -1,
+	})
 }
 
 // contextualSplit returns the pattern p and its pre-split form sp, changed for next, the element
@@ -427,11 +491,19 @@ func deconstruct(p string, first, second []part) []part {
 	for p != "" {
 		i, which := nextPlaceable(p)
 		if i < 0 {
-			out = append(out, part{Type: "literal", Value: wtf8.String(p)})
+			out = append(out, part{
+				Type:  "literal",
+				Value: wtf8.String(p),
+				Index: -1,
+			})
 			break
 		}
 		if i > 0 {
-			out = append(out, part{Type: "literal", Value: wtf8.String(p[:i])})
+			out = append(out, part{
+				Type:  "literal",
+				Value: wtf8.String(p[:i]),
+				Index: -1,
+			})
 		}
 		if which == '0' {
 			out = append(out, first...)

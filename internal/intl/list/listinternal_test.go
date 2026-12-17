@@ -73,9 +73,21 @@ func TestFormatNestedEquivalence(t *testing.T) {
 			}
 			return f.end
 		}
-		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
+		parts := []Part{
+			{
+				Type:  "element",
+				Value: list[len(list)-1],
+				Index: len(list) - 1,
+			},
+		}
 		for i := len(list) - 2; i >= 0; i-- {
-			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
+			parts = deconstruct(pattern(i), []Part{
+				{
+					Type:  "element",
+					Value: list[i],
+					Index: i,
+				},
+			}, parts)
 		}
 		return parts
 	}
@@ -115,8 +127,20 @@ func TestFormatNestedEquivalence(t *testing.T) {
 }
 
 func TestLiteralBracePatterns(t *testing.T) {
-	lit := func(v wtf8.String) Part { return Part{Type: "literal", Value: v} }
-	elem := func(v wtf8.String) Part { return Part{Type: "element", Value: v} }
+	lit := func(v wtf8.String) Part {
+		return Part{
+			Type:  "literal",
+			Value: v,
+			Index: -1,
+		}
+	}
+	elem := func(v wtf8.String, idx int) Part {
+		return Part{
+			Type:  "element",
+			Value: v,
+			Index: idx,
+		}
+	}
 
 	t.Run("deconstruct", func(t *testing.T) {
 		cases := []struct {
@@ -127,22 +151,22 @@ func TestLiteralBracePatterns(t *testing.T) {
 			{
 				name:    "unknown_placeable_before_0_and_1",
 				pattern: "{foo} {0} {bar} {1} {baz}",
-				want:    []Part{lit("{foo} "), elem("a"), lit(" {bar} "), elem("b"), lit(" {baz}")},
+				want:    []Part{lit("{foo} "), elem("a", 0), lit(" {bar} "), elem("b", 1), lit(" {baz}")},
 			},
 			{
 				name:    "adjacent_open_braces",
 				pattern: "{{0}} and {{1}}",
-				want:    []Part{lit("{"), elem("a"), lit("} and {"), elem("b"), lit("}")},
+				want:    []Part{lit("{"), elem("a", 0), lit("} and {"), elem("b", 1), lit("}")},
 			},
 			{
 				name:    "incomplete_0_before_1",
 				pattern: "{0{1}",
-				want:    []Part{lit("{0"), elem("b")},
+				want:    []Part{lit("{0"), elem("b", 1)},
 			},
 			{
 				name:    "trailing_unclosed_brace",
 				pattern: "{0} {x",
-				want:    []Part{elem("a"), lit(" {x")},
+				want:    []Part{elem("a", 0), lit(" {x")},
 			},
 			{
 				name:    "only_literal_brace",
@@ -152,7 +176,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 			{
 				name:    "reversed_after_literal_brace",
 				pattern: "{2} {1} before {0}",
-				want:    []Part{lit("{2} "), elem("b"), lit(" before "), elem("a")},
+				want:    []Part{lit("{2} "), elem("b", 1), lit(" before "), elem("a", 0)},
 			},
 		}
 		for _, tc := range cases {
@@ -183,9 +207,9 @@ func TestLiteralBracePatterns(t *testing.T) {
 				end:    "{e} {0} {x} {1} {t}",
 				in:     []wtf8.String{"a", "b", "c", "d"},
 				want: []Part{
-					lit("{s} "), elem("a"), lit(", "),
-					lit("{m} "), elem("b"), lit(", "),
-					lit("{e} "), elem("c"), lit(" {x} "), elem("d"), lit(" {t}"),
+					lit("{s} "), elem("a", 0), lit(", "),
+					lit("{m} "), elem("b", 1), lit(", "),
+					lit("{e} "), elem("c", 2), lit(" {x} "), elem("d", 3), lit(" {t}"),
 				},
 			},
 			{
@@ -195,9 +219,9 @@ func TestLiteralBracePatterns(t *testing.T) {
 				end:    "{{0}} & {{1}}",
 				in:     []wtf8.String{"a", "b", "c"},
 				want: []Part{
-					lit("{"), elem("a"), lit("}, {"),
-					lit("{"), elem("b"), lit("} & {"),
-					elem("c"),
+					lit("{"), elem("a", 0), lit("}, {"),
+					lit("{"), elem("b", 1), lit("} & {"),
+					elem("c", 2),
 					lit("}"),
 					lit("}"),
 				},
@@ -210,8 +234,8 @@ func TestLiteralBracePatterns(t *testing.T) {
 				in:     []wtf8.String{"x", "y", "z"},
 				want: []Part{
 					lit("{a} "),
-					lit("{d} "), elem("y"), lit(" & "), elem("z"),
-					lit(" {b} "), elem("x"), lit(" {c}"),
+					lit("{d} "), elem("y", 1), lit(" & "), elem("z", 2),
+					lit(" {b} "), elem("x", 0), lit(" {c}"),
 				},
 			},
 		}

@@ -84,7 +84,12 @@ func TestListFormatInvariants(t *testing.T) {
 							t.Errorf("%s/%s/%s (case %d): invalid part type %q", loc, typ, style, idx, p.Type)
 						}
 						if p.Type == "element" {
+							if p.Index < 0 || p.Index >= len(items) || p.Value != items[p.Index] {
+								t.Errorf("%s/%s/%s (case %d): invalid element part index %d for value %q", loc, typ, style, idx, p.Index, p.Value)
+							}
 							elems = append(elems, p.Value)
+						} else if p.Index != -1 {
+							t.Errorf("%s/%s/%s (case %d): literal part index = %d, want -1", loc, typ, style, idx, p.Index)
 						}
 						joined.WriteString(p.Value)
 					}

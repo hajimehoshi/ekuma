@@ -54,9 +54,21 @@ func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 	loneHigh := wtf8.FromUTF16([]uint16{0xD800})
 	parts := fm.Format(nil, []wtf8.String{"א", loneHigh})
 	want := []list.Part{
-		{Type: "element", Value: "א"},
-		{Type: "literal", Value: " ו-"},
-		{Type: "element", Value: loneHigh},
+		{
+			Type:  "element",
+			Value: "א",
+			Index: 0,
+		},
+		{
+			Type:  "literal",
+			Value: " ו-",
+			Index: -1,
+		},
+		{
+			Type:  "element",
+			Value: loneHigh,
+			Index: 1,
+		},
 	}
 	if !slices.Equal(parts, want) {
 		t.Errorf("got %+v, want %+v", parts, want)
