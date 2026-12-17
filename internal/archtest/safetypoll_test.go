@@ -765,7 +765,6 @@ var verifiedBoundedRecursion = map[string]string{
 	"engine.ExecutionContext.getNamed":                "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
 	"engine.ExecutionContext.getOwnProperty":          "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
 	"engine.ExecutionContext.getProp":                 "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.innerModuleEvaluation":   "iterative DFS using explicit frame stack; resolves top-level capabilities with Undefined",
 	"engine.Module.getNamespace":                      "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
 	"engine.ExecutionContext.namespaceExports":        "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
 	"engine.ExecutionContext.namespaceGet":            "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
@@ -773,9 +772,7 @@ var verifiedBoundedRecursion = map[string]string{
 	"engine.ExecutionContext.namespaceBindingValue":   "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
 	"engine.Module.newNamespace":                      "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
 	"engine.ExecutionContext.resolvePromise":          "false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects",
-	"engine.moduleSCC.resolve":                        "resolves top-level capability with Undefined (never reads .then)",
-
-	"engine.ExecutionContext.asyncModuleExecutionFulfilled": "iterative ancestor traversal resolves capabilities with Undefined and calls module bodies through guarded Call",
+	"engine.Module.resolveEvaluation":                 "resolves top-level capability with Undefined (never reads .then)",
 
 	// internal/unorm
 	"unorm.appendDecomposed": "bounded by Unicode canonical/compatibility decomposition depth (<= 4)",
@@ -1769,7 +1766,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.requestKey":                                          "only called after allImportAttributesSupported rejects non-type keys (<= 1 unique attribute)",
 	"engine.allImportAttributesSupported":                        "returns false on the first key != \"type\" (<= 2 iterations for unique keys)",
 	"engine.ExecutionContext.loadModuleGraph":                    "defer cleanup clearing loading flags on modules visited by the polled traversal",
-	"engine.ExecutionContext.evaluateModule":                     "defer cleanup clearing evalStack and evalList on modules visited by the polled evaluation",
 	"engine.Module.evaluationList":                               "copies at most minListedSet (16) elements when promoting slice to set",
 	"engine.Module.asyncTransitiveDependencies":                  "copies at most minListedSet (16) elements when promoting slice to set",
 	"engine.rejectionTracker.add":                                "only runs when promoting slice to map at len(promises) == smallRejections+1 (9)",

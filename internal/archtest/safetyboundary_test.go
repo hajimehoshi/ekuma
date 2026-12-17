@@ -850,7 +850,7 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 }
 
 // TestModuleRealmOwnershipBoundary checks that long-lived cached objects and capabilities on
-// Module and moduleSCC (namespace, deferredNamespace, meta, topLevelCapability, extraCapabilities)
+// Module (namespace, deferredNamespace, meta, topLevelCapability)
 // are only written by their owning helpers and are always constructed in the owning module's own
 // realm (ref.realm.context), never an arbitrary caller ExecutionContext.
 func TestModuleRealmOwnershipBoundary(t *testing.T) {
@@ -883,14 +883,9 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 				owners: []string{"engine.ExecutionContext.importMeta"},
 			},
 			{
-				field:  prog.field(t, "moduleSCC", "topLevelCapability"),
-				what:   "moduleSCC.topLevelCapability",
-				owners: []string{"engine.moduleSCC.promise", "engine.moduleSCC.mergeInto"},
-			},
-			{
-				field:  prog.field(t, "moduleSCC", "extraCapabilities"),
-				what:   "moduleSCC.extraCapabilities",
-				owners: []string{"engine.moduleSCC.mergeInto", "engine.moduleSCC.resolve", "engine.moduleSCC.reject"},
+				field:  prog.field(t, "Module", "topLevelCapability"),
+				what:   "Module.topLevelCapability",
+				owners: []string{"engine.Module.evaluationPromise"},
 			},
 		}
 
@@ -922,11 +917,11 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 			"engine.Module.getNamespace":         false,
 			"engine.Module.getDeferredNamespace": false,
 			"engine.Module.newNamespace":         false,
-			"engine.moduleSCC.promise":           false,
+			"engine.Module.evaluationPromise":    false,
 		}
 		mustReferenceRealmContext := map[string]bool{
-			"engine.Module.newNamespace": false,
-			"engine.moduleSCC.promise":   false,
+			"engine.Module.newNamespace":      false,
+			"engine.Module.evaluationPromise": false,
 		}
 
 		used := make([]map[string]bool, len(rules))

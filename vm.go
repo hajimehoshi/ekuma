@@ -840,8 +840,8 @@ func (vm *VM) pollInterrupt() {
 	vm.checkInterrupt()
 }
 
-// ErrRunning is returned by [VM.AwaitJobs] when the VM is running JavaScript.
-var ErrRunning = errors.New("ekuma: AwaitJobs called while JavaScript runs")
+// ErrRunning is returned by [VM.AwaitJobs] and [Module.Evaluate] when the VM is running JavaScript.
+var ErrRunning = errors.New("ekuma: VM is already running JavaScript")
 
 // AwaitJobs runs pending jobs, waiting for an Atomics.waitAsync waiter to be
 // notified or time out if necessary. It reports true if jobs were run, or

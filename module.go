@@ -241,10 +241,15 @@ func (m *Module) Link(ctx context.Context) error {
 // It calls [Module.Link] first. An exception thrown by a module rejects the promise.
 // Evaluating a source text module again returns the same promise. A synthetic or JSON
 // module returns a new fulfilled promise each time.
-// The error is the error of [Module.Link].
+// Evaluate returns [ErrRunning] if JavaScript is running in the VM.
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	m.checkInit()
-	return m.vm.runIn(ctx, m.realm.cx, func() (storage.Value, error) {
+	m.vm.initIfNeeded()
+	m.vm.resume()
+	if m.vm.e.Running() {
+		return Value{}, ErrRunning
+	}
+	return m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
 		return m.m.Evaluate()
 	})
 }

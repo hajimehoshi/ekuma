@@ -807,12 +807,6 @@ func CheckModuleEvaluatedInvariants(m *Module) string {
 		return "module remained in moduleEvaluatingAsync status after jobs drained"
 	}
 	if m.status == moduleEvaluated {
-		if m.evalStack != nil {
-			return "evaluated module has non-nil evalStack"
-		}
-		if m.evalList != nil {
-			return "evaluated module has non-nil evalList"
-		}
 		if m.evalEnv != (jobEnvelope{}) {
 			return "evaluated module has non-zero evalEnv"
 		}
@@ -820,21 +814,10 @@ func CheckModuleEvaluatedInvariants(m *Module) string {
 			return "evaluated module has non-empty asyncParents"
 		}
 	}
-	if m.scc != nil {
-		c := m.scc.find()
-		if c.root == nil {
-			return "moduleSCC has nil root"
-		}
-		if c.root.status == moduleEvaluated {
-			if len(c.extraCapabilities) != 0 {
-				return "evaluated moduleSCC still has un-drained extraCapabilities"
-			}
-			if c.topLevelCapability != nil {
-				state, _ := PromiseStateOf(storage.RawObjectValue(c.topLevelCapability.promise))
-				if state == PromisePending {
-					return "evaluated moduleSCC has pending topLevelCapability"
-				}
-			}
+	if m.status == moduleEvaluated && m.topLevelCapability != nil {
+		state, _ := PromiseStateOf(storage.RawObjectValue(m.topLevelCapability.promise))
+		if state == PromisePending {
+			return "evaluated module has pending topLevelCapability"
 		}
 	}
 	return ""
@@ -847,7 +830,7 @@ func IsModuleEvaluated(m *Module) bool {
 
 // ModuleCycleRoot returns the canonical SCC root of m, or nil if m has no SCC.
 func ModuleCycleRoot(m *Module) *Module {
-	return m.cycleRoot()
+	return m.cycleRoot
 }
 
 // WeakModuleBodyAndFn returns weak pointers to m's top-level FuncProto and function object.

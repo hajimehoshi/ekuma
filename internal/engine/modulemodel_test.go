@@ -8,13 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,8 +44,6 @@ const (
 	modTLAGate
 	modSyncThrow
 	modTLAGateThrow
-	modReentrantEval
-	modReentrantDynImport
 	modBehaviorCount
 )
 
@@ -57,17 +53,14 @@ type modelEdge struct {
 }
 
 type modelNode struct {
-	behavior     modelModBehavior
-	reenterIndex int
-	edges        []modelEdge
+	behavior modelModBehavior
+	edges    []modelEdge
 }
 
 type modelGraph struct {
-	nodes               []modelNode
-	entry               int
-	gateOrder           []int
-	loaderReenterOn     int // -1 disables loader-time reentrancy
-	loaderReenterTarget int
+	nodes     []modelNode
+	entry     int
+	gateOrder []int
 }
 
 func (g *modelGraph) moduleSource(i int) string {
@@ -106,10 +99,6 @@ func (g *modelGraph) moduleSource(i int) string {
 		fmt.Fprintf(&b, "throw new Error(\"sync:%d\");\n", i)
 	case modTLAGateThrow:
 		fmt.Fprintf(&b, "await __gate(%d);\nthrow new Error(\"async:%d\");\n", i, i)
-	case modReentrantEval:
-		fmt.Fprintf(&b, "__reenterEval(%d);\n", n.reenterIndex)
-	case modReentrantDynImport:
-		fmt.Fprintf(&b, "__reenterDyn(%d);\n", n.reenterIndex)
 	}
 
 	for ei, e := range n.edges {
@@ -141,7 +130,6 @@ func decodeModelGraph(data []byte) modelGraph {
 	nodes := make([]modelNode, numMods)
 	for i := range numMods {
 		beh := modelModBehavior(int(nextByte()) % int(modBehaviorCount))
-		reenter := int(nextByte()) % numMods
 		numEdges := int(nextByte() % 3) // 0..2 outgoing edges per module
 		var edges []modelEdge
 		for range numEdges {
@@ -153,9 +141,8 @@ func decodeModelGraph(data []byte) modelGraph {
 			})
 		}
 		nodes[i] = modelNode{
-			behavior:     beh,
-			reenterIndex: reenter,
-			edges:        edges,
+			behavior: beh,
+			edges:    edges,
 		}
 	}
 	entry := int(nextByte()) % numMods
@@ -167,18 +154,10 @@ func decodeModelGraph(data []byte) modelGraph {
 		j := int(nextByte()) % (i + 1)
 		gateOrder[i], gateOrder[j] = gateOrder[j], gateOrder[i]
 	}
-	loaderOn := -1
-	loaderTarget := 0
-	if nextByte()%4 == 0 {
-		loaderOn = int(nextByte()) % numMods
-		loaderTarget = int(nextByte()) % numMods
-	}
 	return modelGraph{
-		nodes:               nodes,
-		entry:               entry,
-		gateOrder:           gateOrder,
-		loaderReenterOn:     loaderOn,
-		loaderReenterTarget: loaderTarget,
+		nodes:     nodes,
+		entry:     entry,
+		gateOrder: gateOrder,
 	}
 }
 
@@ -209,22 +188,11 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 
 	var tracked []storage.Value
 	gates := make(map[int]*engine.PromiseCapability)
-	reenterCount := 0
-	const maxReenters = 4
-
-	var loaderReentered bool
 	engine.SetModuleLoaderForTest(cx, func(lcx *engine.ExecutionContext, referrer *engine.Module, file string, referrerContext *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
 		name := string(req.Specifier)
 		m, ok := byName[name]
 		if !ok {
 			return nil, errors.New("unknown module: " + name)
-		}
-		if !loaderReentered && g.loaderReenterOn >= 0 && name == modName(g.loaderReenterOn) {
-			loaderReentered = true
-			target := mods[g.loaderReenterTarget]
-			if p, err := target.Evaluate(); err == nil {
-				tracked = append(tracked, p)
-			}
 		}
 		return m, nil
 	})
@@ -260,47 +228,9 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		gates[idx] = cap
 		return cap.Promise()
 	})
-	installGlobalFunc("__reenterEval", func(_ *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
-		if reenterCount >= maxReenters {
-			return storage.Undefined
-		}
-		reenterCount++
-		idx := 0
-		if len(args) > 0 && args[0].IsNumber() {
-			idx = int(args[0].Number())
-		}
-		if idx >= 0 && idx < len(mods) {
-			if p, err := mods[idx].Evaluate(); err == nil {
-				tracked = append(tracked, p)
-			}
-		}
-		return storage.Undefined
-	})
-	installGlobalFunc("__reenterDyn", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
-		if reenterCount >= maxReenters {
-			return storage.Undefined
-		}
-		reenterCount++
-		idx := 0
-		if len(args) > 0 && args[0].IsNumber() {
-			idx = int(args[0].Number())
-		}
-		if idx >= 0 && idx < len(mods) {
-			u, err := engine.ParseUnboundScript(nil, "reenter.js", fmt.Sprintf("import(%q)", modName(idx)))
-			if err == nil {
-				p, _, evalErr := cx.BindScript(u).ScriptEvaluation()
-				if evalErr == nil && p.IsObject() {
-					tracked = append(tracked, p)
-				}
-			}
-		}
-		return storage.Undefined
-	})
-
 	entryPromise, err := mods[g.entry].Evaluate()
 	if err != nil {
-		// Load/link errors are possible if loader-time reentrancy hit a module currently loading.
-		return logs, "LOADERR"
+		t.Fatalf("entry evaluation: %v", err)
 	}
 	tracked = append(tracked, entryPromise)
 
@@ -315,32 +245,31 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 			}
 		}
 	}
-	drain()
 
-	// Settle all external TLA gates in the specified order, draining microtasks after each.
-	for _, idx := range g.gateOrder {
-		if cap, ok := gates[idx]; ok {
-			delete(gates, idx)
-			cx.Run(func() {
-				cx.ResolveCapability(cap, storage.Undefined)
-			})
-			drain()
+	settle := func() {
+		drain()
+		for len(gates) > 0 {
+			for _, idx := range g.gateOrder {
+				if cap, ok := gates[idx]; ok {
+					delete(gates, idx)
+					cx.Run(func() { cx.ResolveCapability(cap, storage.Undefined) })
+					drain()
+				}
+			}
 		}
 	}
-	// Resolve any remaining gates opened by later microtasks/reentrant evaluations.
-	for len(gates) > 0 {
-		for _, idx := range slices.Sorted(maps.Keys(gates)) {
-			cap := gates[idx]
-			delete(gates, idx)
-			cx.Run(func() {
-				cx.ResolveCapability(cap, storage.Undefined)
-			})
-			drain()
-		}
-	}
+	settle()
 
-	// Disable loader-time reentrancy so post-evaluation probes cannot start new evaluations after gate settlement.
-	loaderReentered = true
+	// Evaluate the remaining modules sequentially, including any graphs
+	// previously reachable only through unread deferred namespaces.
+	for i, m := range mods {
+		p, err := m.Evaluate()
+		if err != nil {
+			t.Fatalf("Evaluate(%s): %v", modName(i), err)
+		}
+		tracked = append(tracked, p)
+		settle()
+	}
 
 	// Invariant 1: No hung pending evaluation promises.
 	for i, p := range tracked {
@@ -398,15 +327,14 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		if outDyn == "PENDING" {
 			t.Errorf("dynamic import(%s) remained pending", modName(i))
 		}
-		if (out1 == "FULFILLED") != (outDyn == "FULFILLED") {
+		if out1 != outDyn {
 			t.Errorf("module %s Evaluate()=%s disagrees with import()=%s", modName(i), out1, outDyn)
 		}
 	}
 
 	if t.Failed() {
 		var b strings.Builder
-		fmt.Fprintf(&b, "entry=%d loaderReenterOn=%d loaderReenterTarget=%d gateOrder=%v\n",
-			g.entry, g.loaderReenterOn, g.loaderReenterTarget, g.gateOrder)
+		fmt.Fprintf(&b, "entry=%d gateOrder=%v\n", g.entry, g.gateOrder)
 		for i := range g.nodes {
 			fmt.Fprintf(&b, "--- %s ---\n%s", modName(i), g.moduleSource(i))
 		}
@@ -435,7 +363,7 @@ func describePromiseOutcome(cx *engine.ExecutionContext, p storage.Value) string
 }
 
 func TestModuleModelDeterministic(t *testing.T) {
-	// Curated tricky graphs exercising cycles, TLA, import defer, PR #97, and reentrancy.
+	// Curated tricky graphs exercising cycles, TLA, import defer, and PR #97.
 	curated := []struct {
 		name string
 		g    modelGraph
@@ -464,67 +392,8 @@ func TestModuleModelDeterministic(t *testing.T) {
 						},
 					},
 				},
-				entry:           0,
-				gateOrder:       []int{1, 0, 2},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantEvalJoinsActiveCycle",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 1,
-						edges: []modelEdge{
-							{to: 2, phase: edgeEager},
-						},
-					},
-					{
-						behavior: modTLAGate,
-						edges: []modelEdge{
-							{to: 0, phase: edgeEager},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{to: 1, phase: edgeEager},
-						},
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{1, 0, 2},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantCycleThrowsSync",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 1,
-						edges: []modelEdge{
-							{to: 2, phase: edgeEager},
-						},
-					},
-					{
-						behavior: modSyncThrow,
-						edges: []modelEdge{
-							{to: 0, phase: edgeEager},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{to: 1, phase: edgeEager},
-						},
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2},
-				loaderReenterOn: -1,
+				entry:     0,
+				gateOrder: []int{1, 0, 2},
 			},
 		},
 		{
@@ -551,258 +420,8 @@ func TestModuleModelDeterministic(t *testing.T) {
 						},
 					},
 				},
-				entry:           0,
-				gateOrder:       []int{1, 2, 0},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "LoaderReentrantEvaluate",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{to: 1, phase: edgeEager},
-							{to: 2, phase: edgeDeferReadAfter},
-						},
-					},
-					{
-						behavior: modTLAMicrotask,
-						edges: []modelEdge{
-							{to: 2, phase: edgeEager},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{to: 0, phase: edgeEager},
-						},
-					},
-				},
-				entry:               0,
-				gateOrder:           []int{0, 1, 2},
-				loaderReenterOn:     1,
-				loaderReenterTarget: 2,
-			},
-		},
-		{
-			name: "ReentrantWaitDuringAsyncAncestorSyncExec",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 1,
-						edges: []modelEdge{
-							{to: 2, phase: edgeDeferNoRead},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{to: 0, phase: edgeEager},
-							{to: 1, phase: edgeDeferReadAfter},
-						},
-					},
-					{
-						behavior: modTLAMicrotask,
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantWaitDuringAsyncFulfillmentExecList",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    1,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 3,
-						edges: []modelEdge{
-							{
-								to:    0,
-								phase: edgeEager,
-							},
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior: modTLAMicrotask,
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    0,
-								phase: edgeEager,
-							},
-						},
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2, 3},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantJoinActiveCycleSyncFulfillment",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-							{
-								to:    1,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-							{
-								to:    0,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 1,
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantJoinActiveCycleWithTLASibling",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-							{
-								to:    3,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-							{
-								to:    0,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 1,
-					},
-					{
-						behavior: modTLAMicrotask,
-						edges: []modelEdge{
-							{
-								to:    1,
-								phase: edgeEager,
-							},
-						},
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2, 3},
-				loaderReenterOn: -1,
-			},
-		},
-		{
-			name: "ReentrantDeferSharedDeferredImporter",
-			g: modelGraph{
-				nodes: []modelNode{
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    2,
-								phase: edgeEager,
-							},
-							{
-								to:    1,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    3,
-								phase: edgeDeferNoRead,
-							},
-						},
-					},
-					{
-						behavior:     modReentrantEval,
-						reenterIndex: 3,
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    4,
-								phase: edgeEager,
-							},
-							{
-								to:    1,
-								phase: edgeEager,
-							},
-						},
-					},
-					{
-						behavior: modSync,
-						edges: []modelEdge{
-							{
-								to:    0,
-								phase: edgeEager,
-							},
-						},
-					},
-				},
-				entry:           0,
-				gateOrder:       []int{0, 1, 2, 3, 4},
-				loaderReenterOn: -1,
+				entry:     0,
+				gateOrder: []int{1, 2, 0},
 			},
 		},
 	}

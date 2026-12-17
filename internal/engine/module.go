@@ -134,16 +134,10 @@ type Module struct {
 	evalError storage.Value
 	hasError  bool
 
-	dfsIndex         int
-	dfsAncestorIndex int
-	scc              *moduleSCC
-
-	// evalStack points to the active innerModuleEvaluation stack while status == moduleEvaluating.
-	evalStack *[]*Module
-
-	// evalList fixes the dependencies at entry. Reentry can change which modules
-	// a deferred import would collect.
-	evalList []*Module
+	dfsIndex           int
+	dfsAncestorIndex   int
+	cycleRoot          *Module
+	topLevelCapability *PromiseCapability
 
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
