@@ -464,3 +464,31 @@ func TestUpvalTDZHoistedMultiLevel(t *testing.T) {
 		t.Errorf("outer() = %q, want %q", got, "true")
 	}
 }
+
+func TestHoistLoopUpvalsClassExtendsOwnName(t *testing.T) {
+	prog, err := parser.ParseScript(`
+		function outer() {
+			let x = 1;
+			return function inner() {
+				for (let i = 0; i < 1; i++) {
+					let C = class x extends x {};
+					void C;
+				}
+			};
+		}
+	`, parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	f, err := compiler.CompileScript(nil, prog, "test.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	inner := findFunc(f, "inner")
+	if inner == nil {
+		t.Fatal("function inner not found")
+	}
+	if len(inner.Upvals) != 0 {
+		t.Errorf("inner captured %d upvalues, want 0 (class extends own name must not hoist outer binding)", len(inner.Upvals))
+	}
+}

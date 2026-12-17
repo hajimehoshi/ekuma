@@ -888,8 +888,8 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 				for _, d := range m.Decorators {
 					f.c.walk(d, visit)
 				}
-				f.c.walk(m.Super, visit)
 				pushLexical(m.Scope)
+				f.c.walk(m.Super, visit)
 				for i := range m.Members {
 					f.c.step()
 					mem := &m.Members[i]
