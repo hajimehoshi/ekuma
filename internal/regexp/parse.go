@@ -349,8 +349,10 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		return nil, nil
 	}
 	groupNames := p.groupNames
-	if groupNames == nil {
-		groupNames = make([]wtf8.String, p.groupCount+1)
+	if len(groupNames) < p.groupCount+1 {
+		padded := make([]wtf8.String, p.groupCount+1)
+		poll.Copy(p.poller, padded, groupNames)
+		groupNames = padded
 	}
 	return &tree{
 		root:              root,
@@ -364,9 +366,20 @@ func (p *parser) parsePattern() (t *tree, err error) {
 
 // nameGroup records the name of the capturing group idx and its path node.
 func (p *parser) nameGroup(idx int, name wtf8.String) {
-	if p.groupNames == nil {
-		p.groupNames = make([]wtf8.String, p.groupCount+1)
-		p.groupPathNode = make([]int32, p.groupCount+1)
+	if len(p.groupNames) <= idx {
+		need := idx + 1
+		if cap(p.groupNames) < need {
+			newCap := max(need, cap(p.groupNames)*2, 8)
+			names := make([]wtf8.String, need, newCap)
+			poll.Copy(p.poller, names, p.groupNames)
+			p.groupNames = names
+			paths := make([]int32, need, newCap)
+			poll.Copy(p.poller, paths, p.groupPathNode)
+			p.groupPathNode = paths
+		} else {
+			p.groupNames = p.groupNames[:need]
+			p.groupPathNode = p.groupPathNode[:need]
+		}
 	}
 	p.groupNames[idx] = name
 	p.groupPathNode[idx] = p.curPath
@@ -781,6 +794,7 @@ func (p *parser) parseQuantifier(atom *node, ch rune, isChar, quantifiable bool,
 func (p *parser) parseGroup() (*node, bool) {
 	p.pos++ // (
 	if p.peek() != '?' {
+		p.charge(1, 2)
 		p.nextGroup++
 		idx := p.nextGroup
 		sub := p.parseDisjunction()
@@ -816,6 +830,7 @@ func (p *parser) parseGroup() (*node, bool) {
 		}
 		p.pos++
 		name := p.parseGroupName()
+		p.charge(1, 2)
 		p.nextGroup++
 		idx := p.nextGroup
 		p.nameGroup(idx, name)
@@ -830,7 +845,6 @@ func (p *parser) parseGroup() (*node, bool) {
 // captureNode returns the node of the capturing group idx over sub, or nil when the parser only
 // validates.
 func (p *parser) captureNode(idx int, name wtf8.String, sub *node) *node {
-	p.charge(1, 2)
 	if p.validateOnly {
 		return nil
 	}

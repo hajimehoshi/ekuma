@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 
@@ -217,11 +218,14 @@ func reverseFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 
 // sortFirst sorts the first n elements of t numerically.
 func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
+	if n <= 1 {
+		return
+	}
 	typ := t.ElementType()
 	switch typ {
 	case element.Int8, element.Uint8, element.Uint8Clamped:
 		var counts [256]int
-		total := 0
+		var total int
 		lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
 			if j > len(b) {
 				j = len(b)
@@ -237,7 +241,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 			cur = 128
 		}
 		rem := counts[cur]
-		written := 0
+		var written int
 		lockedRuns(cx, t, 0, total, false, func(b []byte, i, j int) bool {
 			if j > len(b) {
 				j = len(b)
@@ -259,63 +263,428 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 			}
 			return true
 		})
-	case element.Int16:
-		vals := loadElements(cx, t, n, func(x uint64) int16 {
-			return int16(x)
-		})
-		poll.Sort(cx, vals, numberSortRunLength)
-		storeElements(cx, t, vals, func(v int16) uint64 {
-			return uint64(uint16(v))
-		})
-	case element.Uint16:
+		return
+	case element.Int16, element.Uint16, element.Float16:
+		if n >= 4096 {
+			countingSort16(cx, t, n, typ)
+			return
+		}
+	}
+	if !t.ArrayBuffer().IsShared() {
+		b := t.Lock()
+		defer t.Unlock()
+		size := typ.Size()
+		if m := len(b) / size; n > m {
+			n = m
+		}
+		sortBytesInPlace(cx, b, n, typ)
+		return
+	}
+	sortShared(cx, t, n, typ)
+}
+
+// countingSort16 sorts the first n elements of a 16-bit typed array using a fixed 65,536-bucket
+// counting sort, avoiding any n-proportional temporary allocation.
+func countingSort16(cx *engine.ExecutionContext, t *storage.TypedArray, n int, typ element.Type) {
+	var counts [65536]int
+	var total int
+	var pacer poll.Pacer
+	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
+		if m := len(b) / 2; j > m {
+			j = m
+		}
+		for k := i; k < j; k++ {
+			pacer.Step(cx)
+			counts[binary.LittleEndian.Uint16(b[k*2:])]++
+		}
+		total += j - i
+		return true
+	})
+	var phase int
+	var cur int
+	var step int
+	if typ == element.Float16 {
+		cur = 0xFC00
+	}
+	nextBucket := func() (uint16, int) {
+		switch typ {
+		case element.Uint16:
+			for cur < 65536 {
+				pacer.Step(cx)
+				c := counts[cur]
+				v := uint16(cur)
+				cur++
+				if c > 0 {
+					return v, c
+				}
+			}
+		case element.Int16:
+			for step < 65536 {
+				pacer.Step(cx)
+				idx := (0x8000 + step) & 0xFFFF
+				step++
+				if c := counts[idx]; c > 0 {
+					return uint16(idx), c
+				}
+			}
+		case element.Float16:
+			for {
+				pacer.Step(cx)
+				switch phase {
+				case 0:
+					for cur >= 0x8000 {
+						pacer.Step(cx)
+						idx := cur
+						cur--
+						if c := counts[idx]; c > 0 {
+							return uint16(idx), c
+						}
+					}
+					phase = 1
+					cur = 0x0000
+				case 1:
+					for cur <= 0x7C00 {
+						pacer.Step(cx)
+						idx := cur
+						cur++
+						if c := counts[idx]; c > 0 {
+							return uint16(idx), c
+						}
+					}
+					phase = 2
+					cur = 0x7C01
+				case 2:
+					for cur <= 0x7FFF {
+						pacer.Step(cx)
+						idx := cur
+						cur++
+						if c := counts[idx]; c > 0 {
+							return uint16(idx), c
+						}
+					}
+					phase = 3
+					cur = 0xFC01
+				default:
+					for cur <= 0xFFFF {
+						pacer.Step(cx)
+						idx := cur
+						cur++
+						if c := counts[idx]; c > 0 {
+							return uint16(idx), c
+						}
+					}
+					return 0, 0
+				}
+			}
+		}
+		return 0, 0
+	}
+	var curVal uint16
+	var rem int
+	var written int
+	lockedRuns(cx, t, 0, total, false, func(b []byte, i, j int) bool {
+		if m := len(b) / 2; j > m {
+			j = m
+		}
+		for k := i; k < j && written < total; {
+			pacer.Step(cx)
+			if rem == 0 {
+				curVal, rem = nextBucket()
+				if rem == 0 {
+					return false
+				}
+			}
+			take := min(rem, j-k, total-written)
+			for off := k; off < k+take; off++ {
+				pacer.Step(cx)
+				binary.LittleEndian.PutUint16(b[off*2:], curVal)
+			}
+			k += take
+			rem -= take
+			written += take
+		}
+		return true
+	})
+}
+
+func checkSortScratch(cx *engine.ExecutionContext, n, elemSize int) {
+	if n < 0 || elemSize <= 0 || n > limits.MaxBufferLength/elemSize || n > math.MaxInt/elemSize {
+		cx.ThrowRangeError("typed array is too large to sort")
+	}
+}
+
+func sortShared(cx *engine.ExecutionContext, t *storage.TypedArray, n int, typ element.Type) {
+	switch typ {
+	case element.Int16, element.Uint16, element.Float16:
+		checkSortScratch(cx, n, 2)
 		vals := loadElements(cx, t, n, func(x uint64) uint16 {
 			return uint16(x)
 		})
-		poll.Sort(cx, vals, numberSortRunLength)
+		switch typ {
+		case element.Int16:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return int16(vals[i]) < int16(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.Uint16:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return vals[i] < vals[j]
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.Float16:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return float16SortKey(vals[i]) < float16SortKey(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		}
 		storeElements(cx, t, vals, func(v uint16) uint64 {
 			return uint64(v)
 		})
-	case element.Int32:
-		vals := loadElements(cx, t, n, func(x uint64) int32 {
-			return int32(x)
-		})
-		poll.Sort(cx, vals, numberSortRunLength)
-		storeElements(cx, t, vals, func(v int32) uint64 {
-			return uint64(uint32(v))
-		})
-	case element.Uint32:
+	case element.Int32, element.Uint32, element.Float32:
+		checkSortScratch(cx, n, 4)
 		vals := loadElements(cx, t, n, func(x uint64) uint32 {
 			return uint32(x)
 		})
-		poll.Sort(cx, vals, numberSortRunLength)
+		switch typ {
+		case element.Int32:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return int32(vals[i]) < int32(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.Uint32:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return vals[i] < vals[j]
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.Float32:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return float32SortKey(vals[i]) < float32SortKey(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		}
 		storeElements(cx, t, vals, func(v uint32) uint64 {
 			return uint64(v)
 		})
-	case element.BigInt64:
-		vals := loadElements(cx, t, n, func(x uint64) int64 {
-			return int64(x)
-		})
-		poll.Sort(cx, vals, numberSortRunLength)
-		storeElements(cx, t, vals, func(v int64) uint64 {
-			return uint64(v)
-		})
-	case element.BigUint64:
+	case element.Float64, element.BigInt64, element.BigUint64:
+		checkSortScratch(cx, n, 8)
 		vals := loadElements(cx, t, n, func(x uint64) uint64 {
 			return x
 		})
-		poll.Sort(cx, vals, numberSortRunLength)
+		switch typ {
+		case element.Float64:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return float64SortKey(vals[i]) < float64SortKey(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.BigInt64:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return int64(vals[i]) < int64(vals[j])
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		case element.BigUint64:
+			polledIntroSort(cx, len(vals), func(i, j int) bool {
+				return vals[i] < vals[j]
+			}, func(i, j int) {
+				vals[i], vals[j] = vals[j], vals[i]
+			})
+		}
 		storeElements(cx, t, vals, func(v uint64) uint64 {
 			return v
 		})
-	default:
-		vals := loadElements(cx, t, n, func(x uint64) float64 {
-			return element.DecodeNumber(typ, x)
-		})
-		poll.SortFunc(cx, vals, numberSortRunLength, compareNumbers)
-		storeElements(cx, t, vals, func(v float64) uint64 {
-			return storage.ElementBits(typ, storage.Number(v))
-		})
 	}
+}
+
+func sortBytesInPlace(cx *engine.ExecutionContext, b []byte, n int, typ element.Type) {
+	if n <= 1 {
+		return
+	}
+	swap2 := func(i, j int) {
+		a := binary.LittleEndian.Uint16(b[i*2:])
+		c := binary.LittleEndian.Uint16(b[j*2:])
+		binary.LittleEndian.PutUint16(b[i*2:], c)
+		binary.LittleEndian.PutUint16(b[j*2:], a)
+	}
+	swap4 := func(i, j int) {
+		a := binary.LittleEndian.Uint32(b[i*4:])
+		c := binary.LittleEndian.Uint32(b[j*4:])
+		binary.LittleEndian.PutUint32(b[i*4:], c)
+		binary.LittleEndian.PutUint32(b[j*4:], a)
+	}
+	swap8 := func(i, j int) {
+		a := binary.LittleEndian.Uint64(b[i*8:])
+		c := binary.LittleEndian.Uint64(b[j*8:])
+		binary.LittleEndian.PutUint64(b[i*8:], c)
+		binary.LittleEndian.PutUint64(b[j*8:], a)
+	}
+	switch typ {
+	case element.Int16:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return int16(binary.LittleEndian.Uint16(b[i*2:])) < int16(binary.LittleEndian.Uint16(b[j*2:]))
+		}, swap2)
+	case element.Uint16:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return binary.LittleEndian.Uint16(b[i*2:]) < binary.LittleEndian.Uint16(b[j*2:])
+		}, swap2)
+	case element.Float16:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return float16SortKey(binary.LittleEndian.Uint16(b[i*2:])) < float16SortKey(binary.LittleEndian.Uint16(b[j*2:]))
+		}, swap2)
+	case element.Int32:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return int32(binary.LittleEndian.Uint32(b[i*4:])) < int32(binary.LittleEndian.Uint32(b[j*4:]))
+		}, swap4)
+	case element.Uint32:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return binary.LittleEndian.Uint32(b[i*4:]) < binary.LittleEndian.Uint32(b[j*4:])
+		}, swap4)
+	case element.Float32:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return float32SortKey(binary.LittleEndian.Uint32(b[i*4:])) < float32SortKey(binary.LittleEndian.Uint32(b[j*4:]))
+		}, swap4)
+	case element.Float64:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return float64SortKey(binary.LittleEndian.Uint64(b[i*8:])) < float64SortKey(binary.LittleEndian.Uint64(b[j*8:]))
+		}, swap8)
+	case element.BigInt64:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return int64(binary.LittleEndian.Uint64(b[i*8:])) < int64(binary.LittleEndian.Uint64(b[j*8:]))
+		}, swap8)
+	case element.BigUint64:
+		polledIntroSort(cx, n, func(i, j int) bool {
+			return binary.LittleEndian.Uint64(b[i*8:]) < binary.LittleEndian.Uint64(b[j*8:])
+		}, swap8)
+	}
+}
+
+func float16SortKey(u uint16) uint16 {
+	if u&0x7FFF > 0x7C00 {
+		return 0xFFFF
+	}
+	if u&0x8000 != 0 {
+		return ^u
+	}
+	return u ^ 0x8000
+}
+
+func float32SortKey(u uint32) uint32 {
+	if u&0x7FFFFFFF > 0x7F800000 {
+		return 0xFFFFFFFF
+	}
+	if u&0x80000000 != 0 {
+		return ^u
+	}
+	return u ^ 0x80000000
+}
+
+func float64SortKey(u uint64) uint64 {
+	if u&0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 {
+		return 0xFFFFFFFFFFFFFFFF
+	}
+	if u&0x8000000000000000 != 0 {
+		return ^u
+	}
+	return u ^ 0x8000000000000000
+}
+
+// polledIntroSort sorts n elements in place using a three-way introsort with periodic polling.
+func polledIntroSort(cx *engine.ExecutionContext, n int, less func(i, j int) bool, swap func(i, j int)) {
+	if n <= 1 {
+		return
+	}
+	var pacer poll.Pacer
+	insertionSort := func(lo, hi int) {
+		for i := lo + 1; i < hi; i++ {
+			pacer.Step(cx)
+			for j := i; j > lo; j-- {
+				pacer.Step(cx)
+				if !less(j, j-1) {
+					break
+				}
+				swap(j, j-1)
+			}
+		}
+	}
+	siftDown := func(lo, root, hi int) {
+		for {
+			pacer.Step(cx)
+			child := 2*(root-lo) + 1 + lo
+			if child >= hi {
+				return
+			}
+			if child+1 < hi && less(child, child+1) {
+				child++
+			}
+			if !less(root, child) {
+				return
+			}
+			swap(root, child)
+			root = child
+		}
+	}
+	heapSort := func(lo, hi int) {
+		for i := lo + (hi-lo)/2 - 1; i >= lo; i-- {
+			pacer.Step(cx)
+			siftDown(lo, i, hi)
+		}
+		for i := hi - 1; i > lo; i-- {
+			pacer.Step(cx)
+			swap(lo, i)
+			siftDown(lo, lo, i)
+		}
+	}
+	var introSort func(lo, hi, depthLimit int)
+	introSort = func(lo, hi, depthLimit int) {
+		for hi-lo > 16 {
+			pacer.Step(cx)
+			if depthLimit == 0 {
+				heapSort(lo, hi)
+				return
+			}
+			depthLimit--
+			mid := lo + (hi-lo)/2
+			if less(mid, lo) {
+				swap(mid, lo)
+			}
+			if less(hi-1, lo) {
+				swap(hi-1, lo)
+			}
+			if less(hi-1, mid) {
+				swap(hi-1, mid)
+			}
+			swap(lo, mid)
+			lt, i, gt := lo, lo+1, hi-1
+			for i <= gt {
+				pacer.Step(cx)
+				if less(i, lt) {
+					swap(lt, i)
+					lt++
+					i++
+				} else if less(lt, i) {
+					swap(i, gt)
+					gt--
+				} else {
+					i++
+				}
+			}
+			if lt-lo < hi-(gt+1) {
+				introSort(lo, lt, depthLimit)
+				lo = gt + 1
+			} else {
+				introSort(gt+1, hi, depthLimit)
+				hi = lt
+			}
+		}
+		insertionSort(lo, hi)
+	}
+	introSort(0, n, 2*bits.Len(uint(n)))
 }
 
 // loadElements returns the first n elements of t, which has them, decoded by decode.
@@ -642,32 +1011,6 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 
 func itoa(n int64) string {
 	return strconv.FormatInt(n, 10)
-}
-
-// compareNumbers orders numbers as the default comparison of typed arrays does: -0 before +0 and NaN last.
-func compareNumbers(a, b float64) int {
-	switch {
-	case a != a:
-		if b != b {
-			return 0
-		}
-		return 1
-	case b != b:
-		return -1
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	case a == 0:
-		sa, sb := math.Signbit(a), math.Signbit(b)
-		if sa && !sb {
-			return -1
-		}
-		if !sa && sb {
-			return 1
-		}
-	}
-	return 0
 }
 
 // searchElements returns the index of the first element of the type typ in b from from up to to
