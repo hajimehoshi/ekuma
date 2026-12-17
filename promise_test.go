@@ -655,49 +655,6 @@ func TestRunJobsExpireWaitersNotificationAndSetClock(t *testing.T) {
 		}
 	})
 
-	t.Run("ReentrantSetClockEnqueuesJob", func(t *testing.T) {
-		var vm ekuma.VM
-		ctx := t.Context()
-		sab, err := runScript(ctx, &vm, "sab.js", `new SharedArrayBuffer(4)`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := vm.Global().Set(ctx, "sab", sab); err != nil {
-			t.Fatal(err)
-		}
-		p, resolver := vm.NewPromise()
-		if err := vm.Global().Set(ctx, "p", p); err != nil {
-			t.Fatal(err)
-		}
-
-		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		var clockCalls int
-		vm.SetClock(func() time.Time {
-			clockCalls++
-			if clockCalls == 2 {
-				// Called from expireWaiters; enqueue a Promise job while returning before deadline.
-				if err := resolver.Resolve(ctx, "from-clock"); err != nil {
-					t.Errorf("resolver.Resolve: %v", err)
-				}
-			}
-			return base
-		})
-
-		if _, err := runScript(ctx, &vm, "wait.js", `
-			var got = "pending";
-			p.then(v => { got = v; });
-			Atomics.waitAsync(new Int32Array(sab), 0, 0, 10000);
-		`); err != nil {
-			t.Fatal(err)
-		}
-		got, err := vm.Global().Get(ctx, "got")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.String() != "from-clock" {
-			t.Errorf("got = %q, want %q", got.String(), "from-clock")
-		}
-	})
 }
 
 func TestUnhandledRejectionDeferral(t *testing.T) {

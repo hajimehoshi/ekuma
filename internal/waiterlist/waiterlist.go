@@ -6,6 +6,7 @@ package waiterlist
 
 import (
 	"maps"
+	"sync/atomic"
 	"weak"
 )
 
@@ -18,12 +19,13 @@ type Waiter[T any] struct {
 	index int
 
 	// listed reports whether the waiter is in its waiter list, and pos is its position there.
-	listed bool
-	pos    int
+	listed   bool
+	pos      int
+	sequence uint64
 }
 
 // Lists holds waiter lists by index, which do not keep their waiters from being collected, and must
-// not be used concurrently.
+// not be used concurrently except for MarkNeedsSweep.
 type Lists[T any] struct {
 	// lists holds only the lists in which waiters are listed, collected ones included.
 	lists map[int]*list[T]
@@ -36,11 +38,22 @@ type Lists[T any] struct {
 
 	// lastSweptTotal is the number of live waiters remaining after the last full Sweep.
 	lastSweptTotal int
+	needsSweep     atomic.Bool
+	sequence       uint64
+}
+
+// MarkNeedsSweep requests a sweep at the next list operation.
+func (s *Lists[T]) MarkNeedsSweep() { s.needsSweep.Store(true) }
+
+func (s *Lists[T]) sweepIfNeeded() {
+	if s.needsSweep.Load() {
+		s.Sweep()
+	}
 }
 
 // Add adds w, which must not be in any list, at the end of the list of index.
 func (s *Lists[T]) Add(index int, w *Waiter[T]) {
-	if s.addsSinceSweep >= 2*max(s.lastSweptTotal, minFullSweep) {
+	if s.needsSweep.Load() || s.addsSinceSweep >= 2*max(s.lastSweptTotal, minFullSweep) {
 		s.Sweep()
 	}
 	if s.lists == nil {
@@ -57,6 +70,8 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	if len(l.entries) >= 2*max(l.swept, minSweep) {
 		l.sweep()
 	}
+	s.sequence++
+	w.sequence = s.sequence
 	w.index = index
 	w.listed = true
 	w.pos = l.base + len(l.entries)
@@ -72,6 +87,7 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 // Remove removes w, which must not be in the lists of another Lists, from its list and reports
 // whether it was in one.
 func (s *Lists[T]) Remove(w *Waiter[T]) bool {
+	s.sweepIfNeeded()
 	if !w.listed {
 		return false
 	}
@@ -84,15 +100,24 @@ func (s *Lists[T]) Remove(w *Waiter[T]) bool {
 // RemoveFirst removes and returns the first count waiters of the list of index. count must not be
 // negative and may be +Inf.
 func (s *Lists[T]) RemoveFirst(index int, count float64) []*Waiter[T] {
+	return s.RemoveThrough(index, count, s.sequence)
+}
+
+// Sequence returns the sequence number of the most recent addition.
+func (s *Lists[T]) Sequence() uint64 { return s.sequence }
+
+// RemoveThrough is like RemoveFirst but excludes waiters added after sequence.
+func (s *Lists[T]) RemoveThrough(index int, count float64, sequence uint64) []*Waiter[T] {
+	s.sweepIfNeeded()
 	if s.lists[index] == nil {
 		return nil
 	}
-	return s.removeFirst(index, count)
+	return s.removeFirst(index, count, sequence)
 }
 
 // removeFirst implements RemoveFirst for an index that has a list. The collected waiters do not
 // count.
-func (s *Lists[T]) removeFirst(index int, count float64) []*Waiter[T] {
+func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Waiter[T] {
 	l := s.lists[index]
 	var ws []*Waiter[T]
 	n := 0
@@ -101,8 +126,12 @@ func (s *Lists[T]) removeFirst(index int, count float64) []*Waiter[T] {
 		if e == (weak.Pointer[Waiter[T]]{}) {
 			continue
 		}
+		w := e.Value()
+		if w != nil && w.sequence > sequence {
+			break
+		}
 		l.listed--
-		if w := e.Value(); w != nil {
+		if w != nil {
 			w.listed = false
 			ws = append(ws, w)
 		}
@@ -137,6 +166,7 @@ func (s *Lists[T]) Len() int {
 
 // Sweep removes collected waiters from all lists and reclaims empty lists.
 func (s *Lists[T]) Sweep() {
+	s.needsSweep.Store(false)
 	total := 0
 	for index, l := range s.lists {
 		l.sweep()

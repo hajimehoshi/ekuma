@@ -208,6 +208,7 @@ func (m *Module) checkInit() {
 // Name returns the name that m was created with.
 func (m *Module) Name() string {
 	m.checkInit()
+	m.vm.checkReentry()
 	return m.name
 }
 

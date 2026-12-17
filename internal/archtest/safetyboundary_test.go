@@ -1213,6 +1213,7 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 
 		// 1. Poisoning & Discard confinement in package ekuma.
 		discardAllow := map[string]bool{
+			"ekuma.VM.checkReentry":   true,
 			"ekuma.VM.initIfNeeded":   true,
 			"ekuma.VM.run":            true,
 			"ekuma.VM.cancel":         true,
@@ -1599,6 +1600,25 @@ func TestStdlibDepsBoundary(t *testing.T) {
 					}
 					t.Errorf("%s depends on %s", root, dep)
 				}
+			}
+		}
+	})
+}
+
+func TestNoGoroutine(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for _, p := range prog.pkgs {
+			if !isRuntimeModulePkg(p.path) {
+				continue
+			}
+			for _, file := range p.files {
+				ast.Inspect(file, func(n ast.Node) bool {
+					if stmt, ok := n.(*ast.GoStmt); ok {
+						t.Errorf("%v: runtime package starts a goroutine", p.fset.Position(stmt.Pos()))
+					}
+					return true
+				})
 			}
 		}
 	})

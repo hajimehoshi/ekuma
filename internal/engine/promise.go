@@ -4,8 +4,6 @@
 package engine
 
 import (
-	"weak"
-
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -248,11 +246,6 @@ type job struct {
 
 	// promise is the promise to resolve in a thenable or resolve job.
 	promise *storage.Object
-
-	// notifiedBlock and notifiedByteIndex record the wait target of a notified Atomics.waitAsync
-	// resolve job so Discard can forward the notification if the job never runs.
-	notifiedBlock     weak.Pointer[storage.SharedDataBlock]
-	notifiedByteIndex int
 
 	// callback is the selected reaction handler, the then method, or the callback of
 	// [ExecutionContext.QueueMicrotask].
@@ -1033,8 +1026,6 @@ func (q *jobQueue) enqueue(j job) {
 // dequeue removes and returns the oldest job. The queue must not be empty.
 func (q *jobQueue) dequeue(p *storage.Poller) job {
 	if q.head >= maxIdleJobs && q.head*2 >= len(q.jobs) {
-		// Compact before popping so an interruption during Copy or Clear cannot drop the
-		// dequeued job's notifiedBlock before Discard forwards it.
 		n := len(q.jobs) - q.head
 		if n < cap(q.jobs)/4 {
 			jobs := make([]job, n, 2*n)

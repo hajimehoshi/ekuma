@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -182,18 +181,6 @@ func TestDateTimeZoneAfterArgumentConversion(t *testing.T) {
 	}
 }
 
-func TestDateTimeZoneAfterClockRead(t *testing.T) {
-	var vm ekuma.VM
-	vm.SetTimeZone(time.UTC)
-	vm.SetClock(func() time.Time {
-		vm.SetTimeZone(time.FixedZone("", 3600))
-		return time.Unix(0, 0)
-	})
-	if got, want := run(t, &vm, `Date()`), run(t, &vm, `new Date(0).toString()`); got != want {
-		t.Errorf("Date(): got %q, want %q", got, want)
-	}
-}
-
 func TestNamedTimeZoneOffsetBounds(t *testing.T) {
 	check := func(t *testing.T, loc *time.Location, wantID string) {
 		t.Helper()
@@ -353,27 +340,6 @@ func TestClock(t *testing.T) {
 		if got := run(t, &vm, `Date.now() + " " + Temporal.Now.instant().epochNanoseconds`); got != tc.want {
 			t.Errorf("%v: got %q, want %q", tc.now, got, tc.want)
 		}
-	}
-}
-
-func TestDateNowClockCaller(t *testing.T) {
-	var vm ekuma.VM
-	var caller ekuma.Value
-	vm.SetClock(func() time.Time {
-		v, err := vm.Global().Call(t.Context(), "observeCaller")
-		if err != nil {
-			t.Fatal(err)
-		}
-		caller = v
-		return time.Unix(0, 0)
-	})
-	run(t, &vm, `
-		function observeCaller() { return observeCaller.caller; }
-		function readTime() { return Date.now(); }
-		readTime();
-	`)
-	if !caller.IsNull() {
-		t.Errorf("caller during Date.now(): got %v, want null", caller)
 	}
 }
 
@@ -639,15 +605,11 @@ func TestAwaitJobsClockInterrupt(t *testing.T) {
 		var fired atomic.Bool
 		vm.SetClock(func() time.Time {
 			if trigger.Load() && fired.CompareAndSwap(false, true) {
-				if _, err := runScript(t.Context(), &vm, "reenter", `Promise.resolve().then(() => { ran = true; });`); err != nil {
-					t.Errorf("reentrant eval: %v", err)
-				}
 				cancel()
 			}
 			return time.UnixMilli(0)
 		})
 		run(t, &vm, `
-			var ran = false;
 			Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
 		`)
 
@@ -1853,29 +1815,6 @@ func TestClockAndRandomSourceInterruption(t *testing.T) {
 		checkUnusable(t, func() { vm.Global() })
 	})
 
-	t.Run("RandomSourceRecoveredReentrantStop", func(t *testing.T) {
-		var vm ekuma.VM
-		ctx, cancel := context.WithCancelCause(t.Context())
-		defer cancel(nil)
-		wantCause := errors.New("reentrant-random")
-		var once atomic.Bool
-		vm.SetRandomSource(funcRandSource(func() uint64 {
-			if once.CompareAndSwap(false, true) {
-				cancel(wantCause)
-				_, _ = runScript(t.Context(), &vm, "inner.js", `1`)
-			}
-			return 1
-		}))
-		_, err := runScript(ctx, &vm, "outer.js", `
-			globalThis.after = false;
-			Math.random();
-			globalThis.after = true;
-		`)
-		if !errors.Is(err, wantCause) {
-			t.Errorf("err = %v, want %v", err, wantCause)
-		}
-		checkUnusable(t, func() { vm.Global() })
-	})
 }
 
 func TestValueOfDAGCancellation(t *testing.T) {
@@ -1897,107 +1836,6 @@ func TestValueOfDAGCancellation(t *testing.T) {
 	_, err := runScript(ctx, &vm, "dag.js", `getDAG()`)
 	if !errors.Is(err, wantCause) {
 		t.Errorf("err = %v, want %v", err, wantCause)
-	}
-}
-
-func TestAtomicsWaitCancelForwardsNotification(t *testing.T) {
-	var vm2, notifier ekuma.VM
-	vm2.SetCanBlock(true)
-	sabVal, err := runScript(t.Context(), &notifier, "sab.js", `new SharedArrayBuffer(16)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sab := sabVal.SharedDataBlock()
-	for _, vm := range []*ekuma.VM{&vm2, &notifier} {
-		if err := vm.Global().Set(t.Context(), "sab", sab); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	for range 20 {
-		var vm1 ekuma.VM
-		vm1.SetCanBlock(true)
-		if err := vm1.Global().Set(t.Context(), "sab", sab); err != nil {
-			t.Fatal(err)
-		}
-		ctx1, cancel1 := context.WithCancel(t.Context())
-		ctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
-
-		waiting1 := make(chan struct{})
-		var once1 sync.Once
-		vm1.SetClock(func() time.Time {
-			once1.Do(func() { close(waiting1) })
-			return time.Now()
-		})
-		waiting2 := make(chan struct{})
-		var once2 sync.Once
-		vm2.SetClock(func() time.Time {
-			once2.Do(func() { close(waiting2) })
-			return time.Now()
-		})
-
-		err1Ch := make(chan error, 1)
-		res2Ch := make(chan string, 1)
-		err2Ch := make(chan error, 1)
-
-		go func() {
-			_, err := runScript(ctx1, &vm1, "w1.js", `Atomics.wait(new Int32Array(sab), 0, 0, 60000)`)
-			err1Ch <- err
-		}()
-		select {
-		case <-waiting1:
-		case err1 := <-err1Ch:
-			cancel1()
-			cancel2()
-			t.Fatalf("vm1 exited before waiting: %v", err1)
-		}
-
-		go func() {
-			v, err := runScript(ctx2, &vm2, "w2.js", `Atomics.wait(new Int32Array(sab), 0, 0, 60000)`)
-			if err != nil {
-				err2Ch <- err
-				return
-			}
-			res2Ch <- v.String()
-		}()
-		select {
-		case <-waiting2:
-		case res2 := <-res2Ch:
-			cancel1()
-			<-err1Ch
-			cancel2()
-			t.Fatalf("vm2 exited before waiting with result %q", res2)
-		case err2 := <-err2Ch:
-			cancel1()
-			<-err1Ch
-			cancel2()
-			t.Fatalf("vm2 exited before waiting: %v", err2)
-		}
-
-		// Race cancelling vm1 against notifying 1 waiter.
-		go cancel1()
-		notified := run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
-		if notified != "1" {
-			t.Errorf("notified = %q, want 1", notified)
-		}
-
-		err1 := <-err1Ch
-		cancel1()
-		if err1 == nil {
-			// vm1 consumed the notification cleanly; wake vm2 so the iteration finishes.
-			run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
-		}
-
-		select {
-		case res2 := <-res2Ch:
-			if res2 != "ok" {
-				t.Errorf("vm2 result = %q, want ok", res2)
-			}
-		case err2 := <-err2Ch:
-			cancel2()
-			t.Fatalf("vm2 failed (notification lost?): %v", err2)
-		}
-		cancel2()
 	}
 }
 
@@ -2026,11 +1864,7 @@ func TestRecoveredSourceFailureStopsScript(t *testing.T) {
 				}))
 			}
 			src := "const bytes = new Uint8Array(buf); " + expr + "; bytes[0] = 1"
-			if expr == "Date.now()" {
-				checkUnusable(t, func() { runScript(t.Context(), &vm, "clock", src) })
-			} else if _, err := runScript(t.Context(), &vm, "random", src); !errors.Is(err, context.Canceled) {
-				t.Errorf("random interruption = %v, want context.Canceled", err)
-			}
+			checkUnusable(t, func() { runScript(t.Context(), &vm, "source", src) })
 			if buf[0] != 0 {
 				t.Error("script wrote to host memory after a recovered failure")
 			}
@@ -2051,47 +1885,6 @@ func TestAwaitJobsAfterRecoveredInterruption(t *testing.T) {
 	})
 	if _, err := f.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Invoke = %v, want context.Canceled", err)
-	}
-}
-
-func TestWaitAsyncNotificationOnClockCancellation(t *testing.T) {
-	for _, local := range []bool{true, false} {
-		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
-			var waiting, live, notifier ekuma.VM
-			sab, err := runScript(t.Context(), &waiting, "setup", `const sab = new SharedArrayBuffer(8); const ia = new Int32Array(sab); sab`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, vm := range []*ekuma.VM{&live, &notifier} {
-				if err := vm.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
-					t.Fatal(err)
-				}
-				run(t, vm, `const ia = new Int32Array(sab)`)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			waiting.SetClock(func() time.Time {
-				source := &waiting
-				if !local {
-					// Forwarding first reaches another waiter of the departing VM.
-					run(t, &waiting, `Atomics.waitAsync(ia, 1, 0)`)
-					source = &notifier
-				}
-				run(t, &live, `var result = "pending"; Atomics.waitAsync(ia, 1, 0).value.then(v => result = v)`)
-				if got := run(t, source, `Atomics.notify(ia, 1, 1)`); got != "1" {
-					t.Errorf("notify = %s, want 1", got)
-				}
-				cancel()
-				return time.Time{}
-			})
-			if _, err := runScript(ctx, &waiting, "wait", `Atomics.waitAsync(ia, 1, 0, 100)`); !errors.Is(err, context.Canceled) {
-				t.Errorf("wait = %v, want context.Canceled", err)
-			}
-			run(t, &live, "0")
-			if got := run(t, &live, "result"); got != "ok" {
-				t.Errorf("live waiter = %s, want ok", got)
-			}
-		})
 	}
 }
 
@@ -2123,45 +1916,6 @@ func TestAtomicsNotifyOrdering(t *testing.T) {
 		}
 	})
 
-	t.Run("forwarded notification before same-agent notify", func(t *testing.T) {
-		var departing, mainVM ekuma.VM
-		sab, err := runScript(t.Context(), &departing, "setup", `
-			const sab = new SharedArrayBuffer(4);
-			const ia = new Int32Array(sab);
-			sab
-		`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := mainVM.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
-			t.Fatal(err)
-		}
-		run(t, &mainVM, `const ia = new Int32Array(sab); const log = [];`)
-
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		departing.SetClock(func() time.Time {
-			// departing's waiter is at the head of the list; register two waiters on mainVM,
-			// pop departing's waiter, and cancel departing so its unwind forwards to w1.
-			run(t, &mainVM, `
-				Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w1:" + v));
-				Atomics.waitAsync(ia, 0, 0).value.then(v => log.push("w2:" + v));
-				if (Atomics.notify(ia, 0, 1) !== 1) throw new Error("expected 1");
-			`)
-			cancel()
-			return time.Time{}
-		})
-		if _, err := runScript(ctx, &departing, "wait", `Atomics.waitAsync(ia, 0, 0, 100)`); !errors.Is(err, context.Canceled) {
-			t.Errorf("departing wait = %v, want context.Canceled", err)
-		}
-		if got := run(t, &mainVM, `Atomics.notify(ia, 0, 1)`); got != "1" {
-			t.Errorf("mainVM notify = %s, want 1", got)
-		}
-		if got := run(t, &mainVM, `log.join(",")`); got != "w1:ok,w2:ok" {
-			t.Errorf("resolution order = %q, want %q", got, "w1:ok,w2:ok")
-		}
-	})
-
 	t.Run("multi-batch notify does not wake re-entered waiter", func(t *testing.T) {
 		var syncVM, padVM, notifierVM ekuma.VM
 		syncVM.SetCanBlock(true)
@@ -2181,12 +1935,8 @@ func TestAtomicsNotifyOrdering(t *testing.T) {
 		}
 
 		// Register syncVM as the very first waiter, wait until it is listed, then pad past poll.Interval.
-		waiting := make(chan struct{})
 		done := make(chan string, 1)
-		syncVM.SetClock(func() time.Time {
-			close(waiting)
-			return time.Now()
-		})
+		block := sab.SharedDataBlock()
 		go func() {
 			res, err := runScript(t.Context(), &syncVM, "syncwait", `
 				const first = Atomics.wait(ia, 0, 0, 60000);
@@ -2200,7 +1950,9 @@ func TestAtomicsNotifyOrdering(t *testing.T) {
 			}
 			done <- res.String()
 		}()
-		<-waiting
+		for ekuma.SharedDataBlockWaiterListLen(block) == 0 {
+			runtime.Gosched()
+		}
 
 		// Exceed poll.Interval (65536) so NotifyWaiters loops across multiple batches.
 		const padCount = 65536
@@ -2308,17 +2060,6 @@ func TestHostPropertyPolling(t *testing.T) {
 	})
 }
 
-type fixedRandSource struct {
-	onUint64 func()
-}
-
-func (s *fixedRandSource) Uint64() uint64 {
-	if s.onUint64 != nil {
-		s.onUint64()
-	}
-	return 1
-}
-
 func TestFunctionCallerAcrossHostReentrancy(t *testing.T) {
 	setupProbe := func(t *testing.T, vm *ekuma.VM) ekuma.Value {
 		t.Helper()
@@ -2394,51 +2135,6 @@ func TestFunctionCallerAcrossHostReentrancy(t *testing.T) {
 		}
 		if !metaCalled {
 			t.Fatal("SetImportMeta was not called")
-		}
-		checkLeakedNull(t, &vm)
-	})
-
-	t.Run("SetClock", func(t *testing.T) {
-		var vm ekuma.VM
-		probe := setupProbe(t, &vm)
-		var clockCalled bool
-		vm.SetClock(func() time.Time {
-			if !clockCalled {
-				clockCalled = true
-				if _, err := probe.Invoke(t.Context()); err != nil {
-					t.Errorf("probe.Invoke: %v", err)
-				}
-			}
-			return time.Unix(1000, 0)
-		})
-		if _, err := runScript(t.Context(), &vm, "clock.js", `(function caller() { return Date.now(); })()`); err != nil {
-			t.Fatal(err)
-		}
-		if !clockCalled {
-			t.Fatal("SetClock was not called")
-		}
-		checkLeakedNull(t, &vm)
-	})
-
-	t.Run("SetRandomSource", func(t *testing.T) {
-		var vm ekuma.VM
-		probe := setupProbe(t, &vm)
-		var randCalled bool
-		vm.SetRandomSource(&fixedRandSource{
-			onUint64: func() {
-				if !randCalled {
-					randCalled = true
-					if _, err := probe.Invoke(t.Context()); err != nil {
-						t.Errorf("probe.Invoke: %v", err)
-					}
-				}
-			},
-		})
-		if _, err := runScript(t.Context(), &vm, "rand.js", `(function caller() { return Math.random(); })()`); err != nil {
-			t.Fatal(err)
-		}
-		if !randCalled {
-			t.Fatal("SetRandomSource was not called")
 		}
 		checkLeakedNull(t, &vm)
 	})

@@ -1153,51 +1153,26 @@ func TestEntryMatrixUnusableReceiverVM(t *testing.T) {
 	}
 }
 
-func TestAwaitJobsClockEpochInvalidation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var vm ekuma.VM
-		ctx := t.Context()
-		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-
-		var calls int
-		vm.SetClock(func() time.Time {
-			calls++
-			if calls == 3 {
-				// First AwaitJobs clock read: replace clock with one past the 1h deadline,
-				// while returning the stale pre-deadline time.
+func TestPureCallbackReentry(t *testing.T) {
+	for _, expr := range []string{"Date.now()", "Math.random()"} {
+		t.Run(expr, func(t *testing.T) {
+			var vm ekuma.VM
+			obj := vm.Global()
+			if expr == "Date.now()" {
 				vm.SetClock(func() time.Time {
-					return base.Add(2 * time.Hour)
+					vm.SetClock(nil)
+					return time.Time{}
 				})
+			} else {
+				vm.SetRandomSource(funcRandSource(func() uint64 {
+					obj.Get(t.Context(), "x")
+					return 0
+				}))
 			}
-			return base
+			if got := recoverHostPanic(func() { runScript(t.Context(), &vm, "reenter", expr) }); got != "ekuma: SetClock or SetRandomSource callback cannot call into VM" {
+				t.Errorf("unexpected panic %v", got)
+			}
+			checkUnusable(t, func() { vm.Global() })
 		})
-
-		if _, err := runScript(ctx, &vm, "wait.js", `
-			var status = "pending";
-			const sab = new SharedArrayBuffer(4);
-			const r = Atomics.waitAsync(new Int32Array(sab), 0, 0, 3600 * 1000);
-			r.value.then(v => { status = v; });
-		`); err != nil {
-			t.Fatalf("runScript: %v", err)
-		}
-
-		// With clockEpoch invalidation, AwaitJobs must re-evaluate the new clock immediately
-		// rather than sleeping for the stale 1-hour timer.
-		awaitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		ran, err := vm.AwaitJobs(awaitCtx)
-		if err != nil {
-			t.Fatalf("AwaitJobs: %v", err)
-		}
-		if !ran {
-			t.Errorf("AwaitJobs ran = false, want true")
-		}
-		got, err := vm.Global().Get(ctx, "status")
-		if err != nil {
-			t.Fatalf("Get status: %v", err)
-		}
-		if got.String() != "timed-out" {
-			t.Errorf("status = %q, want %q", got.String(), "timed-out")
-		}
-	})
+	}
 }

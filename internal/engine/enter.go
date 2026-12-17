@@ -383,25 +383,9 @@ func (ag *agent) Discard() {
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}
-	for w := ag.mailbox.close(); w != nil; {
-		next := w.Data.mailboxNext
-		blk := w.Data.mailboxBlock
-		w.Data.mailboxPrev = nil
-		w.Data.mailboxNext = nil
-		w.Data.mailboxBlock = nil
-		w.Data.inMailbox = false
-		if blk != nil {
-			forwardNotification(nil, blk, w)
-		}
-		w = next
-	}
+	ag.mailbox.close()
 	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}
-	for i := ag.jobs.head; i < len(ag.jobs.jobs); i++ {
-		if blk := ag.jobs.jobs[i].notifiedBlock.Value(); blk != nil {
-			forwardNotificationLocked(nil, nil, blk, ag.jobs.jobs[i].notifiedByteIndex)
-		}
-	}
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}
 	if ag.finalization != nil {

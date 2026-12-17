@@ -117,6 +117,7 @@ func (vm *VM) checkOperand(v Value) *VM {
 
 func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error)) (Value, error) {
 	host := v.owner()
+	host.checkReentry()
 	if host != nil {
 		host.e.ResumeInterruption()
 	}

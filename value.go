@@ -99,6 +99,7 @@ func Null() Value {
 
 // Type returns the type of v.
 func (v Value) Type() Type {
+	v.owner().checkReentry()
 	e := v.value
 	switch {
 	case e.IsUndefined():
@@ -123,26 +124,31 @@ func (v Value) Type() Type {
 
 // IsUndefined reports whether v is undefined.
 func (v Value) IsUndefined() bool {
+	v.owner().checkReentry()
 	return v.value.IsUndefined()
 }
 
 // IsNull reports whether v is null.
 func (v Value) IsNull() bool {
+	v.owner().checkReentry()
 	return v.value.IsNull()
 }
 
 // IsNaN reports whether v is the number NaN.
 func (v Value) IsNaN() bool {
+	v.owner().checkReentry()
 	return v.value.IsNumber() && math.IsNaN(v.value.Number())
 }
 
 // Truthy returns the boolean that v converts to.
 func (v Value) Truthy() bool {
+	v.owner().checkReentry()
 	return storage.ToBoolean(v.value)
 }
 
 // Bool returns the boolean v. It panics with a [*ValueError] when v is not a boolean.
 func (v Value) Bool() bool {
+	v.owner().checkReentry()
 	e := v.value
 	if !e.IsBool() {
 		panic(&ValueError{
@@ -156,6 +162,7 @@ func (v Value) Bool() bool {
 // Float returns the number v. A NaN always has the bits 0x7ff8000000000000. Float panics with
 // a [*ValueError] when v is not a number.
 func (v Value) Float() float64 {
+	v.owner().checkReentry()
 	if !v.value.IsNumber() {
 		panic(&ValueError{
 			Method: "Value.Float",
@@ -173,6 +180,7 @@ func (v Value) Float() float64 {
 // above the range of an int gives [math.MinInt] or [math.MaxInt]. It panics with a
 // [*ValueError] when v is not a number.
 func (v Value) Int() int {
+	v.owner().checkReentry()
 	if !v.value.IsNumber() {
 		panic(&ValueError{
 			Method: "Value.Int",
@@ -194,6 +202,7 @@ func (v Value) Int() int {
 // BigInt returns the BigInt v as a new [*big.Int]. It panics with a [*ValueError] when v is not
 // a BigInt.
 func (v Value) BigInt() *big.Int {
+	v.owner().checkReentry()
 	e := v.value
 	if !e.IsBigInt() {
 		panic(&ValueError{
@@ -226,6 +235,8 @@ func (v Value) String() string {
 // Equal reports whether v and w are equal according to the JavaScript === operator.
 // Strings are compared by content without panicking even across different VMs.
 func (v Value) Equal(w Value) bool {
+	v.owner().checkReentry()
+	w.owner().checkReentry()
 	return storage.IsStrictlyEqualUnpolled(v.value, w.value)
 }
 
@@ -233,6 +244,7 @@ func (v Value) Equal(w Value) bool {
 // The data is inaccessible from JavaScript. It runs no JavaScript and panics with a [*ValueError]
 // when v is not an object or function.
 func (v Value) SetHostData(data any) {
+	v.owner().checkReentry()
 	if !v.value.IsObject() {
 		panic(&ValueError{
 			Method: "Value.SetHostData",
@@ -245,6 +257,7 @@ func (v Value) SetHostData(data any) {
 // HostData returns the host data associated with v, or nil when v is not an object or function or
 // has none. It runs no JavaScript.
 func (v Value) HostData() any {
+	v.owner().checkReentry()
 	if !v.value.IsObject() {
 		return nil
 	}
@@ -436,6 +449,7 @@ func (s PromiseState) String() string {
 
 // IsPromise reports whether v is a Promise object. A mere thenable is not a Promise object.
 func (v Value) IsPromise() bool {
+	v.owner().checkReentry()
 	return engine.IsPromise(v.value)
 }
 
@@ -444,6 +458,7 @@ func (v Value) IsPromise() bool {
 // does not mark a rejected promise as handled. It panics with a [*ValueError] when v is not a
 // promise.
 func (v Value) PromiseState() (PromiseState, Value) {
+	v.owner().checkReentry()
 	e := v.value
 	if !engine.IsPromise(e) {
 		panic(&ValueError{
@@ -470,6 +485,7 @@ type SharedDataBlock struct {
 // SharedDataBlock returns the data block of the SharedArrayBuffer v. It panics with
 // a [*ValueError] when v is not a SharedArrayBuffer.
 func (v Value) SharedDataBlock() *SharedDataBlock {
+	v.owner().checkReentry()
 	if b := storage.ArrayBufferData(v.value); b != nil && b.IsShared() {
 		return &SharedDataBlock{b: b.SharedDataBlock()}
 	}
@@ -482,6 +498,7 @@ func (v Value) SharedDataBlock() *SharedDataBlock {
 // uint8ArrayData returns the state of v when v is a Uint8Array or a Uint8ClampedArray,
 // and panics with a [*ValueError] otherwise.
 func uint8ArrayData(v Value, method string) *storage.TypedArray {
+	v.owner().checkReentry()
 	if t := storage.TypedArrayData(v.value); t != nil {
 		if e := t.ElementType(); e == element.Uint8 || e == element.Uint8Clamped {
 			return t

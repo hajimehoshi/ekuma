@@ -27,13 +27,12 @@ type SharedDataBlock struct {
 	max int
 
 	// waiterLists are the waiter lists of the block, or nil until there is a waiter. They belong
-	// to the engine. Only its waiterListsOf and compareAndAdd use the field, between Lock and
-	// Unlock.
-	waiterLists any
+	// to the engine. The engine publishes the lists once so cleanup can request a sweep without locking.
+	waiterLists atomic.Value
 }
 
-func (blk *SharedDataBlock) WaiterLists() any     { return blk.waiterLists }
-func (blk *SharedDataBlock) SetWaiterLists(v any) { blk.waiterLists = v }
+func (blk *SharedDataBlock) WaiterLists() any     { return blk.waiterLists.Load() }
+func (blk *SharedDataBlock) SetWaiterLists(v any) { blk.waiterLists.Store(v) }
 
 // NewSharedDataBlock returns a block of byteLength zero bytes. maxByteLength is -1 for a block whose
 // length is fixed.

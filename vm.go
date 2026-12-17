@@ -40,7 +40,8 @@ func (*noCopy) Unlock() {}
 // callback that panics or calls [runtime.Goexit]. Further calls panic.
 // A VM and its values and realms must not be used from more than one goroutine at a time.
 type VM struct {
-	noCopy noCopy
+	noCopy         noCopy
+	inPureCallback bool
 
 	e *engine.Host
 
@@ -131,11 +132,19 @@ func (vm *VM) hostContext() *engine.ExecutionContext {
 	return vm.e.ActiveContext()
 }
 
+func (vm *VM) checkReentry() {
+	if vm != nil && vm.inPureCallback {
+		vm.e.Discard()
+		panic("ekuma: SetClock or SetRandomSource callback cannot call into VM")
+	}
+}
+
 // initIfNeeded initializes vm or checks that it can still be used.
 func (vm *VM) initIfNeeded() {
 	if vm == nil {
 		panic("ekuma: nil VM")
 	}
+	vm.checkReentry()
 	if vm.e == nil {
 		cx, host := engine.NewExecutionContext(vm)
 		vm.e = host
@@ -916,7 +925,8 @@ func (vm *VM) SetTimeZone(loc *time.Location) {
 // [VM.SetTimeZone] sets the time zone. A timeout ends no earlier than the clock passes it, and
 // for Atomics.wait no earlier than its duration in real time. A time outside the range of Date
 // reads as the nearest end of the range. now is called on the goroutine that runs JavaScript in
-// the VM.
+// the VM. Calling back into the VM or any of its realms, values, scripts, modules or
+// promise resolvers from now panics and makes the VM unusable.
 func (vm *VM) SetClock(now func() time.Time) {
 	vm.initIfNeeded()
 	if now == nil {
@@ -926,6 +936,8 @@ func (vm *VM) SetClock(now func() time.Time) {
 	vm.e.SetClock(func() time.Time {
 		var t time.Time
 		vm.callHost(func(context.Context) {
+			vm.inPureCallback = true
+			defer func() { vm.inPureCallback = false }()
 			t = now()
 		})
 		return t
@@ -940,6 +952,8 @@ type vmRandomSource struct {
 func (s vmRandomSource) Uint64() uint64 {
 	var v uint64
 	s.vm.callHost(func(context.Context) {
+		s.vm.inPureCallback = true
+		defer func() { s.vm.inPureCallback = false }()
 		v = s.src.Uint64()
 	})
 	return v
@@ -948,6 +962,8 @@ func (s vmRandomSource) Uint64() uint64 {
 // SetRandomSource sets src as the source of random numbers for Math.random. A nil src restores
 // the default, a source that is seeded randomly. The source applies to the later calls of
 // Math.random, which return the numbers that [rand.New](src).Float64 would.
+// Calling back into the VM or any of its realms, values, scripts, modules or promise
+// resolvers from src panics and makes the VM unusable.
 func (vm *VM) SetRandomSource(src rand.Source) {
 	vm.initIfNeeded()
 	if src == nil {

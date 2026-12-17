@@ -36,7 +36,7 @@ import (
 // that an agent that is dropped while waiting is collected even when its block lives on. Such a
 // waiter leaves its list without being notified.
 //
-// A waiter of Atomics.waitAsync that another agent notifies is posted to the mailbox of its agent,
+// A notified waiter of Atomics.waitAsync is posted to the mailbox of its agent,
 // which resolves its promise on its own goroutine when it runs the jobs. [agent.AwaitJobs] returns
 // when the mailbox is not empty.
 //
@@ -60,11 +60,9 @@ type waiterData struct {
 	// done is closed when a synchronous wait is notified.
 	done chan struct{}
 
-	// block and byteIndex identify the list even after the waiter has been notified.
 	// block is held weakly so an unreachable SharedDataBlock can be collected while its
 	// waiting agent stays alive.
-	block     weak.Pointer[storage.SharedDataBlock]
-	byteIndex int
+	block weak.Pointer[storage.SharedDataBlock]
 
 	// hasDeadline reports whether the waiter has a finite timeout.
 	hasDeadline bool
@@ -76,16 +74,8 @@ type waiterData struct {
 	// deadline is [[TimeoutTime]] of a waiter with a finite timeout.
 	deadline time.Time
 
-	// aborted is set under the agent's mailbox mutex if a panicking wait discards the waiter
-	// before registering it, so a concurrent post ignores it.
-	aborted bool
-
-	// mailboxPrev, mailboxNext, mailboxBlock, and inMailbox link the waiter into its agent's
-	// mailbox. They are guarded by the agent's mailbox mutex.
-	mailboxPrev  *waiter
-	mailboxNext  *waiter
-	mailboxBlock *storage.SharedDataBlock
-	inMailbox    bool
+	// mailboxNext links notifications in FIFO order under the mailbox mutex.
+	mailboxNext *waiter
 
 	// seq orders the waiters with the same deadline by their creation.
 	seq uint64
@@ -135,7 +125,7 @@ type mailbox struct {
 	mu     sync.Mutex
 	closed bool
 
-	// head and tail form a FIFO doubly-linked list of notified waiters, guarded by mu.
+	// head and tail form a FIFO singly-linked list of notified waiters, guarded by mu.
 	head *waiter
 	tail *waiter
 
@@ -177,16 +167,12 @@ func (m *mailbox) poke() {
 	}
 }
 
-func (m *mailbox) add(w *waiter, blk *storage.SharedDataBlock) bool {
+func (m *mailbox) add(w *waiter) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || w.Data.aborted {
+	if m.closed || w.Data.agent.Unusable() {
 		return false
 	}
-	w.Data.mailboxPrev = m.tail
-	w.Data.mailboxNext = nil
-	w.Data.mailboxBlock = blk
-	w.Data.inMailbox = true
 	if m.tail != nil {
 		m.tail.Data.mailboxNext = w
 	} else {
@@ -197,43 +183,14 @@ func (m *mailbox) add(w *waiter, blk *storage.SharedDataBlock) bool {
 	return true
 }
 
-// close stops new posts and returns the head of the list of notifications still awaiting delivery.
-func (m *mailbox) close() *waiter {
+func (m *mailbox) close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed = true
-	head := m.head
 	m.head = nil
 	m.tail = nil
 	m.count.Store(0)
 	m.poke()
-	return head
-}
-
-// abort refuses future posts of w and reports whether it removed a queued notification.
-func (m *mailbox) abort(w *waiter) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	w.Data.aborted = true
-	if !w.Data.inMailbox {
-		return false
-	}
-	if w.Data.mailboxPrev != nil {
-		w.Data.mailboxPrev.Data.mailboxNext = w.Data.mailboxNext
-	} else {
-		m.head = w.Data.mailboxNext
-	}
-	if w.Data.mailboxNext != nil {
-		w.Data.mailboxNext.Data.mailboxPrev = w.Data.mailboxPrev
-	} else {
-		m.tail = w.Data.mailboxPrev
-	}
-	w.Data.mailboxPrev = nil
-	w.Data.mailboxNext = nil
-	w.Data.mailboxBlock = nil
-	w.Data.inMailbox = false
-	m.count.Add(-1)
-	return true
 }
 
 // take removes and returns the linked list of notified waiters and its length.
@@ -258,11 +215,8 @@ func (m *mailbox) requeue(head, tail *waiter, n int32) {
 	if m.closed {
 		return
 	}
-	head.Data.mailboxPrev = nil
 	tail.Data.mailboxNext = m.head
-	if m.head != nil {
-		m.head.Data.mailboxPrev = tail
-	} else {
+	if m.head == nil {
 		m.tail = tail
 	}
 	m.head = head
@@ -308,18 +262,16 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	if !async && cx.Interrupted() {
 		cx.Poll()
 	}
-	add := timeout > 0
 	if !compareBlockValue(blk, byteIndex, t.ElementType(), v) {
 		return storage.ObjectValue(cx.Intern("not-equal")), false
 	}
-	if !add {
+	if timeout == 0 {
 		return storage.ObjectValue(cx.Intern("timed-out")), false
 	}
 	w := &waiter{
 		Data: waiterData{
 			agent:       cx.agent,
 			block:       weak.Make(blk),
-			byteIndex:   byteIndex,
 			hasDeadline: hasDeadline,
 			timedIndex:  -1,
 		},
@@ -331,49 +283,21 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	} else {
 		w.Data.done = make(chan struct{})
 	}
-	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, true) {
-		return storage.ObjectValue(cx.Intern("not-equal")), false
-	}
-	if async {
-		cx.asyncWaiters.add(cx.agent, blk, w)
-	}
-	var deadline time.Time
 	if hasDeadline {
-		var now time.Time
-		func() {
-			var ok bool
-			defer func() {
-				if ok {
-					return
-				}
-				if async {
-					// Reentrant notification or discard may already have taken w.
-					if !cx.asyncWaiters.has(w) {
-						return
-					}
-					cx.asyncWaiters.remove(cx, w)
-				}
-				// A post still in flight forwards its own notification if abort wins.
-				if !unlist(w) && (!async || cx.mailbox.abort(w)) {
-					forwardNotificationFromAgent(cx.agent, blk, w)
-				}
-			}()
-			now = cx.Now()
-			ok = true
-		}()
+		now := cx.Now()
 		if async {
-			deadline = addAsyncTimeout(now, timeout)
+			w.Data.deadline = addAsyncTimeout(now, timeout)
 		} else {
-			deadline = now.Add(waitDuration)
+			w.Data.deadline = now.Add(waitDuration)
 		}
 	}
+	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v) {
+		return storage.ObjectValue(cx.Intern("not-equal")), false
+	}
 	if !async {
-		return cx.suspend(blk, w, deadline, waitDuration, hasDeadline), false
+		return cx.suspend(blk, w, waitDuration), false
 	}
-	// A re-entrant Atomics.notify inside cx.Now may have already resolved and removed w.
-	if hasDeadline && cx.asyncWaiters.has(w) {
-		cx.asyncWaiters.setDeadline(w, deadline)
-	}
+	cx.asyncWaiters.add(cx.agent, blk, w)
 	runtime.KeepAlive(blk)
 	return storage.RawObjectValue(w.Data.promise), true
 }
@@ -393,25 +317,23 @@ func addAsyncTimeout(now time.Time, timeout float64) time.Time {
 }
 
 // compareAndAdd reports whether the element of the type t at byteIndex of blk has the encoding v,
-// and then adds w to the waiter list of byteIndex when add is set.
-func compareAndAdd(blk *storage.SharedDataBlock, w *waiter, byteIndex int, t element.Type, v uint64, add bool) bool {
+// and then adds w to the waiter list of byteIndex on a match.
+func compareAndAdd(blk *storage.SharedDataBlock, w *waiter, byteIndex int, t element.Type, v uint64) bool {
 	b := blk.Lock()
 	defer blk.Unlock()
 	if !element.Equal(t, element.Load(b[byteIndex:], t), v) {
 		return false
 	}
-	if add {
-		lists := waiterListsOf(blk)
-		if lists == nil {
-			lists = &waiterlist.Lists[waiterData]{}
-			blk.SetWaiterLists(lists)
-		}
-		lists.Add(byteIndex, w)
+	lists := waiterListsOf(blk)
+	if lists == nil {
+		lists = &waiterlist.Lists[waiterData]{}
+		blk.SetWaiterLists(lists)
 	}
+	lists.Add(byteIndex, w)
 	return true
 }
 
-// waiterListsOf returns the waiter lists of the locked block blk by byte index, or nil when no
+// waiterListsOf returns the waiter lists of blk by byte index, or nil when no
 // waiter was added. A waiter is held by its agent: by the suspended call of a synchronous wait, and
 // by the agent of an asynchronous one.
 func waiterListsOf(blk *storage.SharedDataBlock) *waiterlist.Lists[waiterData] {
@@ -439,17 +361,17 @@ const minClockPoll = time.Millisecond
 
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
-func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
+func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, waitDuration time.Duration) storage.Value {
+	defer runtime.KeepAlive(blk)
 	var consumed bool
-	// An interruption or panic leaves the list, forwarding any notification that already popped w.
 	defer func() {
-		if !consumed && !unlist(w) {
-			forwardNotificationFromAgent(cx.agent, blk, w)
+		if !consumed {
+			unlist(w)
 		}
 	}()
 	var timer *time.Timer
 	var expired <-chan time.Time
-	if hasDeadline {
+	if w.Data.hasDeadline {
 		timer = time.NewTimer(waitDuration)
 		defer timer.Stop()
 		expired = timer.C
@@ -469,7 +391,7 @@ func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, dea
 		case <-expired:
 			// The timer measures real time, which the clock may run behind.
 			now := cx.Now()
-			if d := deadline.Sub(now); d > 0 {
+			if d := w.Data.deadline.Sub(now); d > 0 {
 				timer.Reset(max(d, minClockPoll))
 				continue
 			}
@@ -500,147 +422,53 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 }
 
 func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) int {
-	var sameAgent []*waiter
-	var next int
-	// An interruption or panic must still forward every already-popped same-agent waiter.
-	// notifyWaitersLocked releases blk before returning or unwinding, so forwarding here cannot deadlock.
-	defer func() {
-		for _, rem := range sameAgent[next:] {
-			forwardNotificationFromAgent(cx.agent, blk, rem)
+	var delivered int
+	var sequence uint64
+	const batchSize = poll.Interval - 1
+	for count > 0 {
+		batch := min(count, float64(batchSize))
+		accepted, removed := cx.deliverWaiterBatchLocked(blk, byteIndex, batch, &sequence)
+		delivered += accepted
+		count -= float64(accepted)
+		if removed < int(batch) || count <= 0 {
+			break
 		}
-	}()
-	delivered := cx.notifyWaitersLocked(blk, byteIndex, count, &sameAgent)
-	if len(sameAgent) > 0 {
-		// Drain any cross-agent notifications already posted before this critical section so
-		// same-agent promise resolutions preserve waiter-list FIFO order.
+		cx.Poll()
+	}
+	if !cx.mailbox.isEmpty() {
 		cx.receiveNotifications()
-		for i, w := range sameAgent {
-			cx.PollAt(int64(i))
-			next = i + 1
-			cx.resolveWaiter(w, blk, "ok")
-		}
 	}
 	return delivered
 }
 
-// notifyWaitersLocked removes and delivers up to count live waiters under a single SharedDataBlock
-// critical section, collecting same-agent async waiters in sameAgent for resolution after unlock.
-func (cx *ExecutionContext) notifyWaitersLocked(blk *storage.SharedDataBlock, byteIndex int, count float64, sameAgent *[]*waiter) int {
+// A batch commits notifications in list order. The first batch fixes the
+// last eligible waiter so callers can release the lock between batches.
+func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *storage.SharedDataBlock, byteIndex int, count float64, sequence *uint64) (accepted, removed int) {
 	blk.Lock()
 	defer blk.Unlock()
 	lists := waiterListsOf(blk)
 	if lists == nil {
-		return 0
+		return 0, 0
 	}
-	delivered := 0
-	remaining := count
-	first := true
-	const batchSize = poll.Interval - 1
-	for remaining > 0 {
-		if !first {
-			cx.Poll()
-		}
-		first = false
-		batch := min(remaining, float64(batchSize))
-		ws := lists.RemoveFirst(byteIndex, batch)
-		if len(ws) == 0 {
-			break
-		}
-		accepted := cx.deliverWaiterBatchLocked(blk, ws, sameAgent)
-		delivered += accepted
-		if !math.IsInf(remaining, 1) {
-			remaining -= float64(accepted)
-		}
-		if len(ws) < int(batch) {
-			break
-		}
+	if *sequence == 0 {
+		*sequence = lists.Sequence()
 	}
-	return delivered
-}
-
-// deliverWaiterBatchLocked claims and delivers a batch of at most poll.Interval-1 popped waiters
-// while holding blk's lock, returning how many waiters accepted the notification.
-func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *storage.SharedDataBlock, ws []*waiter, sameAgent *[]*waiter) int {
-	accepted := 0
+	ws := lists.RemoveThrough(byteIndex, count, *sequence)
 	for _, w := range ws {
 		w.Data.claimed.Store(true)
-		switch {
-		case w.Data.done != nil:
+		if w.Data.done != nil {
 			close(w.Data.done)
 			accepted++
-		case w.Data.agent == cx.agent:
-			*sameAgent = append(*sameAgent, w)
-			accepted++
-		case w.Data.agent.post(w, blk):
+		} else if w.Data.agent.post(w) {
 			accepted++
 		}
 	}
-	return accepted
-}
-
-// forwardNotification delivers a single notification to the next live waiter at w's byte index
-// under blk's lock so mailbox delivery stays ordered with NotifyWaiters.
-func forwardNotification(poller poll.Poller, blk *storage.SharedDataBlock, w *waiter) bool {
-	_, ok := forwardNotificationLocked(nil, poller, blk, w.Data.byteIndex)
-	return ok
-}
-
-// forwardNotificationFromAgent delivers a single notification to the next live waiter at w's byte
-// index, resolving same-agent async waiters directly in FIFO order when ag is usable and not
-// interrupted.
-func forwardNotificationFromAgent(ag *agent, blk *storage.SharedDataBlock, w *waiter) bool {
-	same, ok := forwardNotificationLocked(ag, nil, blk, w.Data.byteIndex)
-	if same != nil {
-		var resolved bool
-		defer func() {
-			if !resolved {
-				if !same.Data.agent.post(same, blk) {
-					forwardNotification(nil, blk, same)
-				}
-			}
-		}()
-		ag.receiveNotifications()
-		ag.resolveWaiter(same, blk, "ok")
-		resolved = true
-	}
-	return ok
-}
-
-func forwardNotificationLocked(ag *agent, poller poll.Poller, blk *storage.SharedDataBlock, byteIndex int) (*waiter, bool) {
-	blk.Lock()
-	defer blk.Unlock()
-	lists := waiterListsOf(blk)
-	if lists == nil {
-		return nil, false
-	}
-	var pacer poll.Pacer
-	for {
-		pacer.Step(poller)
-		ws := lists.RemoveFirst(byteIndex, 1)
-		if len(ws) == 0 {
-			return nil, false
-		}
-		next := ws[0]
-		next.Data.claimed.Store(true)
-		if next.Data.done != nil {
-			close(next.Data.done)
-			return nil, true
-		}
-		if ag != nil && !ag.Unusable() && ag.PendingInterruptCause() == nil && next.Data.agent == ag {
-			return next, true
-		}
-		if next.Data.agent.post(next, blk) {
-			return nil, true
-		}
-	}
+	return accepted, len(ws)
 }
 
 // post reports whether ag accepted the notification of w. It may run on any goroutine.
-func (ag *agent) post(w *waiter, blk *storage.SharedDataBlock) bool {
-	if ag.Unusable() {
-		return false
-	}
-	if !ag.mailbox.add(w, blk) {
+func (ag *agent) post(w *waiter) bool {
+	if !ag.mailbox.add(w) {
 		return false
 	}
 	ag.mailbox.poke()
@@ -648,21 +476,14 @@ func (ag *agent) post(w *waiter, blk *storage.SharedDataBlock) bool {
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
-// no longer in its list. notifiedBlock is non-nil when w consumed a notification ("ok") so Discard
-// can forward it if the queued job never runs.
-func (ag *agent) resolveWaiter(w *waiter, notifiedBlock *storage.SharedDataBlock, result wtf8.String) {
-	var weakBlk weak.Pointer[storage.SharedDataBlock]
-	if notifiedBlock != nil {
-		weakBlk = weak.Make(notifiedBlock)
-	}
+// no longer in its list.
+func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
-		kind:              jobResolve,
-		promise:           w.Data.promise,
-		argument:          w.Data.promiseContext.NewString(result),
-		notifiedBlock:     weakBlk,
-		notifiedByteIndex: w.Data.byteIndex,
+		kind:     jobResolve,
+		promise:  w.Data.promise,
+		argument: w.Data.promiseContext.NewString(result),
 		env: jobEnvelope{
 			context: w.Data.promiseContext,
 		},
@@ -684,14 +505,11 @@ func (ag *agent) receiveNotifications() {
 	for i := int64(0); head != nil; i++ {
 		ag.PollAt(i)
 		w := head
-		blk := w.Data.mailboxBlock
 		head = w.Data.mailboxNext
-		w.Data.mailboxPrev = nil
+
 		w.Data.mailboxNext = nil
-		w.Data.mailboxBlock = nil
-		w.Data.inMailbox = false
 		n--
-		ag.resolveWaiter(w, blk, "ok")
+		ag.resolveWaiter(w, "ok")
 	}
 }
 
@@ -814,10 +632,10 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		return false, false
 	}
 	if ready.hasDeadline {
-		epoch := ag.clockEpoch.Load()
+
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if ag.PendingInterruptCause() != nil || ag.clockEpoch.Load() != epoch {
+		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
 		ready = ag.asyncWorkReadiness()
@@ -837,10 +655,10 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	select {
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
-		epoch := ag.clockEpoch.Load()
+
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if ag.PendingInterruptCause() != nil || ag.clockEpoch.Load() != epoch {
+		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
 		ready := ag.asyncWorkReadiness()
@@ -890,26 +708,19 @@ func (cx *ExecutionContext) RunJobs() (ran bool, err error) {
 // expireWaiters queues timeout jobs for the waiters whose deadline has passed.
 func (cx *ExecutionContext) expireWaiters() {
 	var pacer poll.Pacer
-	for cx.asyncWaiters.hasDeadline() {
-		epoch := cx.clockEpoch.Load()
-		now := cx.Now()
-		if cx.clockEpoch.Load() != epoch {
-			pacer.Step(cx)
-			if cx.Interrupted() {
-				cx.Poll()
-			}
-			continue
+	if !cx.asyncWaiters.hasDeadline() {
+		return
+	}
+	now := cx.Now()
+	for {
+		pacer.Step(cx)
+		w, ok := cx.asyncWaiters.popExpired(cx, now)
+		if !ok {
+			return
 		}
-		for {
-			pacer.Step(cx)
-			w, ok := cx.asyncWaiters.popExpired(cx, now)
-			if !ok {
-				return
-			}
-			// A waiter that another agent notified first is in the mailbox.
-			if unlist(w) {
-				cx.resolveWaiter(w, nil, "timed-out")
-			}
+		// A waiter that another agent notified first is in the mailbox.
+		if unlist(w) {
+			cx.resolveWaiter(w, "timed-out")
 		}
 	}
 }
@@ -990,12 +801,9 @@ func compareBlockValue(blk *storage.SharedDataBlock, byteIndex int, typ element.
 }
 
 func sweepAgentBlocks(state *asyncWaiterBlocks) {
-	var deferred []weak.Pointer[storage.SharedDataBlock]
 	for wp := range state.blocks {
 		if blk := wp.Value(); blk != nil {
-			if !state.trySweepBlock(blk) {
-				deferred = append(deferred, wp)
-			}
+			state.sweepBlock(blk)
 		}
 	}
 	for _, c := range state.blockCleanups {
@@ -1004,34 +812,19 @@ func sweepAgentBlocks(state *asyncWaiterBlocks) {
 	if state.dead != nil {
 		state.dead.close()
 	}
-	if len(deferred) > 0 {
-		go func(blocks []weak.Pointer[storage.SharedDataBlock]) {
-			for _, wp := range blocks {
-				if blk := wp.Value(); blk != nil {
-					state.sweepBlockLocked(blk)
-				}
-			}
-		}(deferred)
-	}
 }
 
-func (s *asyncWaiterBlocks) trySweepBlock(blk *storage.SharedDataBlock) bool {
+func (s *asyncWaiterBlocks) sweepBlock(blk *storage.SharedDataBlock) {
+	lists := waiterListsOf(blk)
+	if lists == nil {
+		return
+	}
 	if !blk.TryLock() {
-		return false
+		lists.MarkNeedsSweep()
+		return
 	}
 	defer blk.Unlock()
-	if lists := waiterListsOf(blk); lists != nil {
-		lists.Sweep()
-	}
-	return true
-}
-
-func (s *asyncWaiterBlocks) sweepBlockLocked(blk *storage.SharedDataBlock) {
-	blk.Lock()
-	defer blk.Unlock()
-	if lists := waiterListsOf(blk); lists != nil {
-		lists.Sweep()
-	}
+	lists.Sweep()
 }
 
 const (
@@ -1081,12 +874,6 @@ func (s *asyncWaiters) hasDeadline() bool {
 	return len(s.timed) != 0
 }
 
-func (s *asyncWaiters) has(w *waiter) bool {
-	_, ok := s.all[w]
-	return ok
-}
-
-// add adds w without a deadline.
 func (s *asyncWaiters) add(ag *agent, blk *storage.SharedDataBlock, w *waiter) {
 	if s.all == nil {
 		s.all = map[*waiter]struct{}{}
@@ -1104,40 +891,36 @@ func (s *asyncWaiters) add(ag *agent, blk *storage.SharedDataBlock, w *waiter) {
 	}
 	wp := w.Data.block
 	s.blocks.blocks[wp]++
-	if !w.Data.hasDeadline {
-		if s.indefiniteByBlock == nil {
-			s.indefiniteByBlock = map[weak.Pointer[storage.SharedDataBlock]]map[*waiter]struct{}{}
-		}
-		ws := s.indefiniteByBlock[wp]
-		if ws == nil {
-			ws = map[*waiter]struct{}{}
-			s.indefiniteByBlock[wp] = ws
-			if len(s.indefiniteByBlock) > s.indefiniteBlocksPeak {
-				s.indefiniteBlocksPeak = len(s.indefiniteByBlock)
-			}
-			if s.blocks.dead == nil {
-				s.blocks.dead = &deadWaiterBlocks{
-					mailbox: weak.Make(&ag.mailbox),
-				}
-			}
-			if s.blocks.blockCleanups == nil {
-				s.blocks.blockCleanups = map[weak.Pointer[storage.SharedDataBlock]]runtime.Cleanup{}
-			}
-			q := s.blocks.dead
-			s.blocks.blockCleanups[wp] = runtime.AddCleanup(blk, func(wp weak.Pointer[storage.SharedDataBlock]) {
-				q.push(wp)
-			}, wp)
-		}
-		ws[w] = struct{}{}
+	if w.Data.hasDeadline {
+		w.Data.seq = s.seq
+		s.seq++
+		heap.Push(&s.timed, w)
+		return
 	}
-}
-
-// setDeadline gives the added waiter w, which has no deadline, the given deadline.
-func (s *asyncWaiters) setDeadline(w *waiter, deadline time.Time) {
-	w.Data.deadline = deadline
-	w.Data.seq = s.seq
-	s.seq++
-	heap.Push(&s.timed, w)
+	if s.indefiniteByBlock == nil {
+		s.indefiniteByBlock = map[weak.Pointer[storage.SharedDataBlock]]map[*waiter]struct{}{}
+	}
+	ws := s.indefiniteByBlock[wp]
+	if ws == nil {
+		ws = map[*waiter]struct{}{}
+		s.indefiniteByBlock[wp] = ws
+		if len(s.indefiniteByBlock) > s.indefiniteBlocksPeak {
+			s.indefiniteBlocksPeak = len(s.indefiniteByBlock)
+		}
+		if s.blocks.dead == nil {
+			s.blocks.dead = &deadWaiterBlocks{
+				mailbox: weak.Make(&ag.mailbox),
+			}
+		}
+		if s.blocks.blockCleanups == nil {
+			s.blocks.blockCleanups = map[weak.Pointer[storage.SharedDataBlock]]runtime.Cleanup{}
+		}
+		q := s.blocks.dead
+		s.blocks.blockCleanups[wp] = runtime.AddCleanup(blk, func(wp weak.Pointer[storage.SharedDataBlock]) {
+			q.push(wp)
+		}, wp)
+	}
+	ws[w] = struct{}{}
 }
 
 // remove removes w and its deadline, if it has one.

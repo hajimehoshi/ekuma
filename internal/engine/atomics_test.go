@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math"
 	"runtime"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -33,15 +32,20 @@ func TestNotifyDuringDiscard(t *testing.T) {
 	wait(stopped)
 	wait(live)
 	b := notify.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
-	// Notify posts to stopped's mailbox, then Discard forwards the queued notification to live.
 	if got := notify.NotifyWaiters(b, 0, 1); got != 1 {
 		t.Errorf("delivered %d notifications, want 1", got)
 	}
 	stopped.Discard()
-	if ran, err := live.RunJobs(); !ran || err != nil {
-		t.Errorf("replacement waiter: RunJobs = %v, %v, want true, nil", ran, err)
-	}
 
+	if ran, err := live.RunJobs(); ran || err != nil {
+		t.Errorf("committed notification was forwarded: %v, %v", ran, err)
+	}
+	if got := notify.NotifyWaiters(b, 0, 1); got != 1 {
+		t.Errorf("remaining waiters = %d, want 1", got)
+	}
+	if _, err := live.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
 	stopped = newTestContext(t)
 	wait(stopped)
 	wait(live)
@@ -55,15 +59,21 @@ func TestNotifyDuringDiscard(t *testing.T) {
 	if got != 1 {
 		t.Errorf("concurrent notify = %d, want 1", got)
 	}
-	if ran, err := live.RunJobs(); !ran || err != nil {
-		t.Errorf("live waiter: RunJobs = %v, %v, want true, nil", ran, err)
+
+	// Either discard won and live was notified, or stopped consumed it.
+	ran, err := live.RunJobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remaining := notify.NotifyWaiters(b, 0, 1); ran != (remaining == 0) {
+		t.Errorf("ran = %v, remaining = %d", ran, remaining)
 	}
 }
 
-func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
+func TestNotifyWaitersInterruptBetweenBatches(t *testing.T) {
 	notify := newTestContext(t)
 	filler := newTestContext(t)
-	liveSync := newTestContext(t)
+
 	rep := newTestContext(t)
 
 	block := storage.NewSharedDataBlock(4, -1)
@@ -75,8 +85,6 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 		}
 	}
 
-	// Queue poll.Interval-2 filler waiters plus one same-agent waiter in the first batch so
-	// batch 2 triggers cx.Poll() and unwinds, forwarding the popped same-agent waiter.
 	fillerBuf := filler.NewSharedArrayBufferObject(nil, block)
 	fillerTA := filler.NewTypedArrayObject(nil, element.Int32, fillerBuf, 0, 1).ExtState().(*storage.TypedArray)
 	for range poll.Interval - 2 {
@@ -86,16 +94,6 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 	}
 	waitAsync(notify)
 
-	// Register a synchronous waiter and a backup async waiter in the second batch to receive
-	// the forwarded notification from the popped same-agent waiter on unwind.
-	syncResCh := make(chan string, 1)
-	go func() {
-		b := liveSync.NewSharedArrayBufferObject(nil, block)
-		ta := liveSync.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
-		v, _ := liveSync.Wait(ta, 0, 0, math.Inf(1), false)
-		syncResCh <- string(v.String())
-	}()
-	engine.WaitForSyncSuspend(liveSync)
 	waitAsync(rep)
 
 	nb := notify.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
@@ -114,17 +112,10 @@ func TestNotifyWaitersInterruptForwardsRemaining(t *testing.T) {
 		t.Errorf("NotifyWaiters interrupt error = %v, want %v", gotErr, cause)
 	}
 
-	select {
-	case got := <-syncResCh:
-		if got != "ok" {
-			t.Errorf("liveSync Wait = %q, want %q", got, "ok")
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("liveSync Wait was not woken after NotifyWaiters interrupt")
+	if got := filler.NotifyWaiters(nb, 0, 1); got != 1 {
+		t.Errorf("remaining = %d, want 1", got)
 	}
-	if ran, err := rep.RunJobs(); ran || err != nil {
-		t.Errorf("rep waiter: RunJobs = %v, %v, want false, nil", ran, err)
-	}
+	runtime.KeepAlive(rep)
 }
 
 func TestAsyncWaitersShrinkAfterBurst(t *testing.T) {
@@ -262,80 +253,5 @@ func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
 			t.Fatalf("asyncWaiters not drained after orphan/notify race: allLen = %d, want 0", allLen)
 		}
 		time.Sleep(time.Millisecond)
-	}
-}
-
-func TestForwardNotificationSameAgentFIFO(t *testing.T) {
-	cx := newTestContext(t)
-	notifier := newTestContext(t)
-
-	blk := storage.NewSharedDataBlock(8, -1)
-	b := cx.NewSharedArrayBufferObject(nil, blk)
-	ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 2).ExtState().(*storage.TypedArray)
-	nb := notifier.NewSharedArrayBufferObject(nil, blk).ExtState().(*storage.ArrayBuffer)
-
-	var order []string
-	record := func(label string, p storage.Value) {
-		cx.AddReaction(p.Object(), func(_ *engine.ExecutionContext, _ storage.Value, _ bool) {
-			order = append(order, label)
-		})
-	}
-
-	// Register w0 at index 1 (byteOffset 4) so cross-agent notify queues it in cx's mailbox.
-	p0, ok := cx.Wait(ta, 1, 0, math.Inf(1), true)
-	if !ok {
-		t.Fatal("w0 waitAsync did not register")
-	}
-	record("w0", p0)
-
-	// Register w1 at index 0 with a finite timeout whose clock callback:
-	// 1. adds same-agent waiter w2 at index 0,
-	// 2. cross-agent notifies w0 (index 1) and w1 (index 0) into cx's mailbox,
-	// 3. panics so w1's defer forwards its notification to same-agent waiter w2.
-	var p2 storage.Value
-	sentinel := "clock-panic"
-	cx.SetClock(func() time.Time {
-		var ok2 bool
-		p2, ok2 = cx.Wait(ta, 0, 0, math.Inf(1), true)
-		if !ok2 {
-			t.Error("w2 waitAsync did not register")
-		}
-		record("w2", p2)
-		if got := notifier.NotifyWaiters(nb, 4, 1); got != 1 {
-			t.Errorf("NotifyWaiters(index 1) = %d, want 1", got)
-		}
-		if got := notifier.NotifyWaiters(nb, 0, 1); got != 1 {
-			t.Errorf("NotifyWaiters(index 0) = %d, want 1", got)
-		}
-		panic(sentinel)
-	})
-
-	func() {
-		defer func() {
-			r := recover()
-			if r != sentinel {
-				t.Fatalf("recover = %v, want %q", r, sentinel)
-			}
-		}()
-		cx.Wait(ta, 0, 0, 1000, true)
-	}()
-
-	// Enqueue a two-hop promise chain on cx after forwardNotification completed, matching the
-	// two-hop resolution of a waiter (jobResolve -> reaction). With direct same-agent resolution,
-	// w0 and w2 are already in cx's job queue ahead of this chain.
-	pAfter1, resolveAfter1 := cx.NewPromise()
-	pAfter2, resolveAfter2 := cx.NewPromise()
-	cx.AddReaction(pAfter1.Object(), func(_ *engine.ExecutionContext, _ storage.Value, _ bool) {
-		cx.ResolveCapability(resolveAfter2, storage.Undefined)
-	})
-	record("after", pAfter2)
-	cx.ResolveCapability(resolveAfter1, storage.Undefined)
-
-	if _, err := cx.RunJobs(); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"w0", "w2", "after"}
-	if !slices.Equal(order, want) {
-		t.Errorf("resolution order = %v, want %v", order, want)
 	}
 }
