@@ -186,7 +186,8 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	t, f, c := int(to), int(from), int(count)
 	if o.isPackedInts() {
 		if t != f {
-			copySliceWithin(&r.Poller, *o.ints(), t, f, c)
+			s := *o.ints()
+			copySliceWithin(&r.Poller, s[t:t+c], s[f:f+c], t > f)
 		} else if c >= poll.Interval {
 			r.Poll()
 		}
@@ -195,7 +196,8 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	if o.isPackedNums() {
 		if t != f {
 			o.ownNums()
-			copySliceWithin(&r.Poller, *o.nums(), t, f, c)
+			s := *o.nums()
+			copySliceWithin(&r.Poller, s[t:t+c], s[f:f+c], t > f)
 		} else if c >= poll.Interval {
 			r.Poll()
 		}
@@ -212,7 +214,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	}
 	if t != f {
 		o.ownElems()
-		copySliceWithin(&r.Poller, o.elems, t, f, c)
+		copySliceWithin(&r.Poller, o.elems[t:t+c], o.elems[f:f+c], t > f)
 	} else if c >= poll.Interval {
 		r.Poll()
 	}

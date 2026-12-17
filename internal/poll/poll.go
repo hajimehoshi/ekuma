@@ -46,6 +46,15 @@ func ChunkFor[T any]() int {
 // Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {
+	// This conservative bound keeps the common case within the inlining budget.
+	if len(src) <= Interval && unsafe.Sizeof(src[0]) <= maxChunkBytes/Interval {
+		return copy(dst, src)
+	}
+	return copySlow(poller, dst, src)
+}
+
+//go:noinline
+func copySlow[T any](poller Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
 	chunk := ChunkFor[T]()
 	if poller == nil || n <= chunk {
@@ -83,11 +92,20 @@ func chunkEnd(i, chunk, n int) int {
 // Clear is clear, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Clear[T any](poller Poller, s []T) {
-	chunk := ChunkFor[T]()
-	if poller == nil || len(s) <= chunk {
+	if len(s) <= Interval && unsafe.Sizeof(s[0]) <= maxChunkBytes/Interval {
 		clear(s)
 		return
 	}
+	clearSlow(poller, s)
+}
+
+//go:noinline
+func clearSlow[T any](poller Poller, s []T) {
+	if poller == nil {
+		clear(s)
+		return
+	}
+	chunk := ChunkFor[T]()
 	for i := 0; i < len(s); {
 		if i > 0 {
 			poller.Poll()

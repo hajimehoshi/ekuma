@@ -1836,9 +1836,9 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 			cx.Poll()
 		}
 		if newLen <= int64(cap(elems)) && newLen*4 >= int64(cap(elems)) {
-			tailLen := n - (start + skip)
+			to, from := start+int64(len(items)), start+skip
 			elems = elems[:max(newLen, n)]
-			engine.CopyWithin(cx, elems, start+int64(len(items)), start+skip, tailLen)
+			engine.CopyWithin(cx, elems[to:newLen], elems[from:n], to > from)
 			engine.Copy(cx, elems[start:], items)
 			engine.Clear(cx, elems[newLen:])
 			return cx.NewArrayOf(elems[:newLen])

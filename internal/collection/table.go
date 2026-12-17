@@ -982,7 +982,7 @@ func (t *Table) compact(poller poll.Poller) {
 	if t.oversized() {
 		room = max(2*t.live, 1)
 	}
-	if t.n >= poll.Interval || t.longKeys || (t.indexed && slotCount(room) > poll.Chunk) {
+	if t.n >= poll.Interval || t.longKeys || (t.indexed && slotCount(room) > poll.ChunkFor[slot]()) {
 		var removed []int32
 		if t.gen != nil && t.live > 0 {
 			removed = make([]int32, 0, t.n-t.live)

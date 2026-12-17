@@ -5,6 +5,7 @@ package json
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -14,10 +15,16 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+const maxPooledBuffer = 8 << 20
+
+// Large outputs can be reused across realms without keeping them alive with an idle realm.
+var outputBuffers sync.Pool
+
 // writer is the state of one call of Stringify.
 type writer struct {
 	cx       *engine.ExecutionContext
 	buf      []byte
+	small    []byte
 	limit    int
 	lastPoll int
 
@@ -100,6 +107,11 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		cx:        cx,
 		keyToJSON: storage.NamedKey(cx.Key(storage.KeyToJSON)),
 	}
+	defer func() {
+		if cap(w.buf) > maxRetainedBuffer && cap(w.buf) <= maxPooledBuffer {
+			outputBuffers.Put(w.buf[:0])
+		}
+	}()
 	// A call from a toJSON method or a replacer during another call uses storage of its own.
 	if !s.busy {
 		s.busy = true
@@ -115,7 +127,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 			if cap(w.buf) <= maxRetainedBuffer {
 				s.out = w.buf[:0]
 			} else {
-				s.out = nil
+				s.out = w.small
 			}
 			s.stack = releaseScratch(w.stack, maxRetainedPtrs)
 			if s.stack == nil || w.maxStackSetLen > 256 || len(w.stackSet) > 256 {
@@ -227,13 +239,19 @@ func (w *writer) grow(n int) {
 		w.cx.ThrowRangeError("invalid string length")
 	}
 	size := min(w.limit, max(len(w.buf)+n, cap(w.buf)+cap(w.buf)/2+64))
-	dst := make([]byte, len(w.buf), size)
-	for i := 0; i < len(w.buf); i += storage.PollChunk {
-		if i > 0 {
-			w.cx.Poll()
+	var dst []byte
+	if size > maxRetainedBuffer && cap(w.buf) <= maxRetainedBuffer {
+		w.small = w.buf[:0]
+		if size <= maxPooledBuffer {
+			if buf, ok := outputBuffers.Get().([]byte); ok && cap(buf) >= size {
+				dst = buf[:len(w.buf):min(cap(buf), w.limit)]
+			}
 		}
-		copy(dst[i:], w.buf[i:min(len(w.buf), i+storage.PollChunk)])
 	}
+	if dst == nil {
+		dst = make([]byte, len(w.buf), size)
+	}
+	engine.Copy(w.cx, dst, w.buf)
 	w.buf = dst
 }
 

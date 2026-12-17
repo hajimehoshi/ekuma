@@ -191,6 +191,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			cx.ClearKeptObjects()
 			cx.ReleaseTransCache()
 			cx.clearStale()
+			cx.releaseFrames()
 			cx.releaseStack()
 		}
 		cx.entered.Add(-1)

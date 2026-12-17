@@ -30,34 +30,48 @@ func Copy[T any](cx *ExecutionContext, dst, src []T) int {
 	return storage.Copy(&cx.Poller, dst, src)
 }
 
-// CopyWithin copies count elements within s from from to to, handling overlap and
-// checking for an interruption while it copies many elements.
-func CopyWithin[T any](cx *ExecutionContext, s []T, to, from, count int64) {
-	if count >= poll.Interval {
+// The large exec loop has a smaller inlining budget. Keep the slow calls
+// outside these two helpers so the tail call can move short argument lists inline.
+func tryCopyArgs(dst, src []storage.Value) bool {
+	if len(src) >= poll.Interval {
+		return false
+	}
+	copy(dst, src)
+	return true
+}
+
+func tryClearArgs(s []storage.Value) bool {
+	if len(s) >= poll.Interval {
+		return false
+	}
+	clear(s)
+	return true
+}
+
+// CopyWithin copies src into an equally long dst, polling during large copies.
+// Set backward when dst starts after src in the same slice.
+func CopyWithin[T storage.Value | int32 | float64](cx *ExecutionContext, dst, src []T, backward bool) {
+	if len(src) < poll.Interval {
+		copy(dst, src)
+	} else {
+		copyWithinSlow(cx, dst, src, backward)
+	}
+}
+
+//go:noinline
+func copyWithinSlow[T any](cx *ExecutionContext, dst, src []T, backward bool) {
+	chunk := poll.ChunkFor[T]()
+	for len(src) > 0 {
 		cx.Poll()
-	}
-	if count <= storage.PollChunk {
-		copy(s[to:to+count], s[from:from+count])
-		return
-	}
-	if from < to && to < from+count {
-		for rem := count; rem > 0; {
-			if rem < count {
-				cx.Poll()
-			}
-			chunk := min(rem, int64(storage.PollChunk))
-			off := rem - chunk
-			copy(s[to+off:to+rem], s[from+off:from+rem])
-			rem = off
+		n := min(len(src), chunk)
+		if backward {
+			i := len(src) - n
+			copy(dst[i:], src[i:])
+			dst, src = dst[:i], src[:i]
+		} else {
+			copy(dst, src[:n])
+			dst, src = dst[n:], src[n:]
 		}
-		return
-	}
-	for off := int64(0); off < count; off += storage.PollChunk {
-		if off > 0 {
-			cx.Poll()
-		}
-		end := min(off+storage.PollChunk, count)
-		copy(s[to+off:to+end], s[from+off:from+end])
 	}
 }
 

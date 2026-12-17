@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -2333,7 +2334,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			end := max(ag.sp, argBase+argc)
 			if argBase != start {
-				CopyWithin(ag.active, ag.stack, int64(start), int64(argBase), int64(argc))
+				dst, src := ag.stack[start:start+argc], ag.stack[argBase:argBase+argc]
+				if !tryCopyArgs(dst, src) {
+					copyWithinSlow(ag.active, dst, src, start > argBase)
+				}
 			}
 			*cur = frame{}
 			ag.frames = ag.frames[:n]
@@ -2343,7 +2347,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			argBase = start
 			ag.sp = start + argc
 			if ag.sp < end {
-				storage.Clear(&ag.Poller, ag.stack[ag.sp:end])
+				if slots := ag.stack[ag.sp:end]; !tryClearArgs(slots) {
+					poll.Clear(&ag.Poller, slots)
+				}
 			}
 			var ucx *ExecutionContext
 			ucx, f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
@@ -2364,7 +2370,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.sp = argBase + argc
 			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], false, nil)
 			if end := ag.sp; start < end {
-				storage.Clear(&ag.Poller, ag.stack[start:end])
+				if slots := ag.stack[start:end]; !tryClearArgs(slots) {
+					poll.Clear(&ag.Poller, slots)
+				}
 			}
 			if n == stop {
 				ag.sp = start

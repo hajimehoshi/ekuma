@@ -211,8 +211,8 @@ func putIdleStack(s []storage.Value) {
 // maxIdleStack is the number of stack slots that the stack keeps between calls into the engine.
 const maxIdleStack = 1 << 16
 
-// maxIdleFrames is the largest capacity of ag.frames and ag.natives kept when idle.
-const maxIdleFrames = 256
+// maxIdleFrames is the capacity kept after two consecutive shallow calls.
+const maxIdleFrames = 2048
 
 // releaseStack gives up the stack when nothing uses it and it has initialStackSize slots.
 // Otherwise, it moves the values in use to a smaller stack, of at least initialStackSize slots,
@@ -261,19 +261,29 @@ func (ag *agent) clearStale() {
 		ag.stackHigh = ag.sp
 	}
 	n := len(ag.frames)
-	if n == 0 && cap(ag.frames) > maxIdleFrames {
-		ag.frames = nil
-		ag.framesHigh = 0
-	} else {
-		clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
-		ag.framesHigh = n
+	if ag.framesHigh > maxIdleFrames {
+		ag.deepCall = true
 	}
-	if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
-		ag.natives = nil
-	}
+	clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
+	ag.framesHigh = n
 	if ag.jobs.isEmpty() {
 		ag.SweepStale()
 	}
+}
+
+// releaseFrames counts only outermost exits. Running jobs can clear stale frames
+// several times during the same call.
+func (ag *agent) releaseFrames() {
+	if !ag.deepCall && ag.lastCallShallow {
+		if len(ag.frames) == 0 && cap(ag.frames) > maxIdleFrames {
+			ag.frames = nil
+		}
+		if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
+			ag.natives = nil
+		}
+	}
+	ag.lastCallShallow = !ag.deepCall
+	ag.deepCall = false
 }
 
 // appendFrame appends a frame whose fields the caller must initialize. The frames have room for
@@ -636,7 +646,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				}
 				dst := max(argBase, cx.sp)
 				cx.ensureStack(dst + argc + boundTotal)
-				CopyWithin(cx, cx.stack, int64(dst+boundTotal), int64(argBase), int64(argc))
+				CopyWithin(cx, cx.stack[dst+boundTotal:dst+boundTotal+argc], cx.stack[argBase:argBase+argc], true)
 				pos := boundTotal
 				for i, cur := int64(0), head; cur != f; i++ {
 					cx.PollAt(i)
@@ -906,12 +916,12 @@ func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, 
 	}
 	end := max(cx.sp, argBase+argc)
 	if argBase != start {
-		CopyWithin(cx, cx.stack, int64(start), int64(argBase), int64(argc))
+		CopyWithin(cx, cx.stack[start:start+argc], cx.stack[argBase:argBase+argc], start > argBase)
 	}
 	cx.pushFrame(f, this, start, argc, ret, false, nil)
 	// Nothing above the new frame is in use any more.
 	if cx.sp < end {
-		Clear(cx, cx.stack[cx.sp:end])
+		poll.Clear(&cx.Poller, cx.stack[cx.sp:end])
 	}
 	return true
 }

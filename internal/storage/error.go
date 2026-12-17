@@ -207,13 +207,12 @@ type StackCall struct {
 const stackFramePrefix = "\n    at "
 
 // Fields are separated by ASCII, so surrogate pairs cannot span them.
-// Keep the clipped slices until the exact output size is known.
 type stackText struct {
-	parts     []string
+	out       strings.Builder
 	remaining int
 }
 
-func (b *stackText) add(s string) {
+func (b *stackText) add(poller poll.Poller, s string) {
 	if b.remaining == 0 {
 		return
 	}
@@ -223,19 +222,30 @@ func (b *stackText) add(s string) {
 	} else {
 		b.remaining -= len(s)
 	}
-	b.parts = append(b.parts, s)
+	for poller != nil && len(s) > poll.Interval {
+		b.out.WriteString(s[:poll.Interval])
+		s = s[poll.Interval:]
+		poller.Poll()
+	}
+	b.out.WriteString(s)
+}
+
+func (b *stackText) addInt(n int) {
+	var buf [20]byte
+	digits := strconv.AppendInt(buf[:0], int64(n), 10)
+	b.out.Write(digits[:min(len(digits), b.remaining)])
+	b.remaining = max(0, b.remaining-len(digits))
 }
 
 func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, limit int) wtf8.String {
-	var parts [16]string
 	b := stackText{
-		parts:     parts[:0],
 		remaining: limit,
 	}
-	b.add(string(name))
+	b.out.Grow(min(limit, min(len(name), 1024)+min(len(msg), 1024)+2+32*min(len(calls), 32)))
+	b.add(poller, string(name))
 	if msg != "" {
-		b.add(": ")
-		b.add(string(msg))
+		b.add(poller, ": ")
+		b.add(poller, string(msg))
 	}
 	var pacer poll.Pacer
 	for i := range calls {
@@ -245,23 +255,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		}
 		calls[i].write(poller, &b)
 	}
-	var size int
-	for _, part := range b.parts {
-		pacer.Step(poller)
-		size += len(part)
-	}
-	var out strings.Builder
-	out.Grow(size)
-	for _, part := range b.parts {
-		pacer.Step(poller)
-		for poller != nil && len(part) > poll.Interval {
-			out.WriteString(part[:poll.Interval])
-			part = part[poll.Interval:]
-			poller.Poll()
-		}
-		out.WriteString(part)
-	}
-	return wtf8.String(out.String())
+	return wtf8.String(b.out.String())
 }
 
 // maxFrameName is the length in bytes up to which a stack trace shows a name.
@@ -280,24 +274,24 @@ func ClipFrameName(poller poll.Poller, s wtf8.String) wtf8.String {
 
 // writeHeader writes the frame prefix and function name to b. It returns whether a file
 // location follows and whether it must be closed with ')'.
-func (c *StackCall) writeHeader(b *stackText) (more, parens bool) {
-	b.add(stackFramePrefix)
+func (c *StackCall) writeHeader(poller poll.Poller, b *stackText) (more, parens bool) {
+	b.add(poller, stackFramePrefix)
 	name := Clip(c.Name, maxFrameName, "...")
 	switch {
 	case c.IsNew:
-		b.add("new ")
+		b.add(poller, "new ")
 		name = cmp.Or(name, "<anonymous>")
 	case c.Recv != "":
-		b.add(string(Clip(c.Recv, maxFrameName, "...")))
-		b.add(".")
+		b.add(poller, string(Clip(c.Recv, maxFrameName, "...")))
+		b.add(poller, ".")
 		name = cmp.Or(name, "<anonymous>")
 	}
 	if name != "" {
-		b.add(string(name))
+		b.add(poller, string(name))
 		if c.IsScript && c.File == "" {
 			return false, false
 		}
-		b.add(" (")
+		b.add(poller, " (")
 		return true, true
 	}
 	return true, false
@@ -307,27 +301,27 @@ func (c *StackCall) writeHeader(b *stackText) (more, parens bool) {
 func writeLocation(poller poll.Poller, b *stackText, file string, line, column int, parens bool) {
 	if file != "" {
 		prefix := Clip(file, b.remaining, "")
-		b.add(string(wtf8.FromValidUTF8(poller, prefix)))
+		b.add(poller, string(wtf8.FromValidUTF8(poller, prefix)))
 		if len(prefix) < len(file) {
 			b.remaining = 0
 			return
 		}
 		if line > 0 {
-			b.add(":")
-			b.add(strconv.Itoa(line))
-			b.add(":")
-			b.add(strconv.Itoa(column))
+			b.add(poller, ":")
+			b.addInt(line)
+			b.add(poller, ":")
+			b.addInt(column)
 		}
 	} else {
-		b.add("<anonymous>")
+		b.add(poller, "<anonymous>")
 	}
 	if parens {
-		b.add(")")
+		b.add(poller, ")")
 	}
 }
 
 func (c *StackCall) write(poller poll.Poller, b *stackText) {
-	more, parens := c.writeHeader(b)
+	more, parens := c.writeHeader(poller, b)
 	if !more || b.remaining == 0 {
 		return
 	}

@@ -192,6 +192,9 @@ func (cx *ExecutionContext) pushNative(f *storage.Object, this storage.Value, ne
 	if n == cap(cx.natives) {
 		cx.growNatives()
 	}
+	if n == maxIdleFrames {
+		cx.deepCall = true
+	}
 	cx.natives = cx.natives[:n+1]
 	c := &cx.natives[n]
 	c.f, c.receiver, c.frames, c.newTarget = f, this, len(cx.frames), newTarget
@@ -233,6 +236,9 @@ func (cx *ExecutionContext) invokeNative(f *storage.Object, this storage.Value, 
 	if n >= cap(ag.natives) {
 		cx.growNatives()
 		return cx.invokeNative(f, this, args, newTarget)
+	}
+	if n == maxIdleFrames {
+		ag.deepCall = true
 	}
 	ag.natives = ag.natives[:n+1]
 	c := &ag.natives[n]
@@ -307,6 +313,8 @@ type agent struct {
 
 	// execTier selects the interpreter dispatch tier for testing.
 	execTier uint8
+
+	deepCall, lastCallShallow bool
 
 	// madeHTMLDDA reports whether the agent made an object with the [[IsHTMLDDA]] internal slot.
 	madeHTMLDDA bool

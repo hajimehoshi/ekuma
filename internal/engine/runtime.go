@@ -1429,7 +1429,7 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	cx.ensureStack(base + total)
 	s := cx.stack[base : base+total : base+total]
 	if len(args) > 0 && &args[0] == &s[0] {
-		CopyWithin(cx, s, int64(boundTotal), 0, int64(len(args)))
+		CopyWithin(cx, s[boundTotal:], args, true)
 	} else {
 		Copy(cx, s[boundTotal:], args)
 	}

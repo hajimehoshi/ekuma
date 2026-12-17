@@ -205,36 +205,30 @@ func Copy[T any](p *Poller, dst, src []T) int {
 	return poll.Copy(p, dst, src)
 }
 
-// copySliceWithin copies count elements within s from from to to, handling overlap and
-// checking for an interruption while it copies many elements.
-func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
-	if count >= poll.Interval {
-		p.Poll()
+// copySliceWithin copies src into an equally long dst, polling during large copies.
+// Set backward when dst starts after src in the same slice.
+func copySliceWithin[T Value | int32 | float64](p *Poller, dst, src []T, backward bool) {
+	if len(src) < poll.Interval {
+		copy(dst, src)
+	} else {
+		copySliceWithinSlow(p, dst, src, backward)
 	}
+}
+
+//go:noinline
+func copySliceWithinSlow[T any](p *Poller, dst, src []T, backward bool) {
 	chunk := poll.ChunkFor[T]()
-	if count <= chunk {
-		copy(s[to:to+count], s[from:from+count])
-		return
-	}
-	if from < to && to < from+count {
-		for rem := count; rem > 0; {
-			if rem < count {
-				p.Poll()
-			}
-			step := min(rem, chunk)
-			off := rem - step
-			copy(s[to+off:to+rem], s[from+off:from+rem])
-			rem = off
+	for len(src) > 0 {
+		p.Poll()
+		n := min(len(src), chunk)
+		if backward {
+			i := len(src) - n
+			copy(dst[i:], src[i:])
+			dst, src = dst[:i], src[:i]
+		} else {
+			copy(dst, src[:n])
+			dst, src = dst[n:], src[n:]
 		}
-		return
-	}
-	for off := 0; off < count; {
-		if off > 0 {
-			p.Poll()
-		}
-		end := off + min(chunk, count-off)
-		copy(s[to+off:to+end], s[from+off:from+end])
-		off = end
 	}
 }
 
