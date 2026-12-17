@@ -33,7 +33,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 	}
 	curFr := &ag.frames[len(ag.frames)-1]
 	code := fp.Code()
-	quietOp := false
+	// execQuiet is entered right after an execQuiet-only operation ran in exec,
+	// so the current iteration has already executed one.
+	quietOp := true
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
@@ -156,11 +158,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					f := value.RawObject()
 					argc := int(n.C)
 					if argc == 0 && f != nil && !ag.Interrupted() && f == cx.realm.Intrinsic(storage.IntrinsicDateNow) && !cx.realmPart.HasHostClock() {
+						quietOp = true
 						storage.SetNumber(&regs[n.A], quiet.NowEpochMilliseconds())
 						pc++
 						continue
 					}
 					if result, ok, _ := cx.quietCall(f, v, regs, int(n.B)+2, argc, pc+1, n.Discard()); ok {
+						quietOp = true
 						regs[n.A] = result
 						pc++
 						continue
@@ -429,6 +433,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				v := regs[i.C]
 				if !v.IsNumber() {
 					if i.Op == bytecode.OpSub && v.IsString() {
+						quietOp = true
 						curFr.pc = pc
 						storage.SetNumber(&regs[i.A], x.Number()-stringToNumberFast(cx, v))
 						continue
@@ -463,6 +468,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if x.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				if xi := x.BigInt64Value(); xi != math.MinInt64 {
+					quietOp = true
 					storage.SetBigInt64(&regs[i.A], -xi)
 					continue
 				}
@@ -478,6 +484,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 			if x.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
+				quietOp = true
 				storage.SetBigInt64(&regs[i.A], ^x.BigInt64Value())
 				continue
 			}
@@ -489,6 +496,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			if x.IsString() {
+				quietOp = true
 				curFr.pc = pc
 				storage.SetNumber(&regs[i.A], stringToNumberFast(cx, x))
 				continue
@@ -509,6 +517,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 			if x.IsString() {
+				quietOp = true
 				if n := len(x.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
 					if u, ok := shortstrings.ParseDecimal(x.ShortStringBits(), n); ok {
 						storage.SetNumber(&regs[i.A], float64(int32(u)|i.C))
@@ -571,6 +580,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				v := regs[i.C]
 				if !v.IsNumber() {
 					if i.Op == bytecode.OpBitOr && v.IsString() {
+						quietOp = true
 						curFr.pc = pc
 						b := numconv.ToInt32(stringToNumberFast(cx, v))
 						storage.SetNumber(&regs[i.A], float64(int32(ai)|b))
@@ -610,6 +620,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						delta = -1
 					}
 					if s, ok := storage.Add64(x.BigInt64Value(), delta); ok {
+						quietOp = true
 						if i.Op == bytecode.OpPostInc || i.Op == bytecode.OpPostDec {
 							regs[i.A] = x
 							storage.SetBigInt64(&regs[i.B], s)
@@ -679,6 +690,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			if x.IsBigInt64() && y.IsBigInt64() {
+				quietOp = true
 				cmp := storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value())
 				var r bool
 				switch i.Op {
@@ -961,12 +973,6 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 									goto retry
 								}
 								pc = int(i.A)
-								if !quietOp && ag.execTier == execTierDefault {
-									if validateExec {
-										ag.enterChecks()
-									}
-									return pc
-								}
 								quietOp = false
 							}
 							continue
@@ -1002,6 +1008,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					goto retry
 				}
 				pc = int(i.A)
+				if !quietOp && ag.execTier == execTierDefault {
+					if validateExec {
+						ag.enterChecks()
+					}
+					return pc
+				}
+				quietOp = false
 			}
 		}
 		continue

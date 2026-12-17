@@ -172,6 +172,42 @@ func TraceQuietMultiplications(f storage.Value, count *int) {
 	})
 }
 
+// TierStepCounts records how many instructions each interpreter loop dispatched.
+type TierStepCounts struct {
+	Fast  int
+	Quiet int
+	Slow  int
+}
+
+// TraceTierSteps counts instructions of f dispatched by execFast, execQuiet, and exec.
+func TraceTierSteps(f storage.Value, counts *TierStepCounts) {
+	fp := f.RawObject().Fn().Code()
+	executionContextOf(fp.Realm()).checks.observeSteps(func(current *storage.FuncProto, pc int) {
+		if current != fp {
+			return
+		}
+		var callers [8]uintptr
+		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers[:])])
+		for {
+			frame, more := frames.Next()
+			switch {
+			case strings.HasSuffix(frame.Function, ".(*agent).execFast"):
+				counts.Fast++
+				return
+			case strings.HasSuffix(frame.Function, ".(*agent).execQuiet"):
+				counts.Quiet++
+				return
+			case strings.HasSuffix(frame.Function, ".(*agent).exec"):
+				counts.Slow++
+				return
+			}
+			if !more {
+				return
+			}
+		}
+	})
+}
+
 // Registers is the registers of a running frame, loaded when it was created or last reloaded.
 type Registers struct {
 	ag   *agent
