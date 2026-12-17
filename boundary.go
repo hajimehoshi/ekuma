@@ -34,6 +34,13 @@ func (vm *VM) isEngineThrow(r any) bool {
 	return vm.isEngineUnwind(r)
 }
 
+func (vm *VM) hasOtherRunningVM() bool {
+	if vm == nil || vm.e == nil {
+		return engine.AnyAgentRunning()
+	}
+	return vm.e.HasOtherRunning()
+}
+
 func (vm *VM) poisonRunningForeign(v Value) {
 	if owner := v.owner(); owner != nil && owner != vm && owner.e != nil && owner.e.Running() {
 		owner.e.Discard()
@@ -182,6 +189,9 @@ func visitAnyValues(x any, sortedMaps bool, poll func(), fn func(Value) bool) bo
 }
 
 func (vm *VM) poisonRunningForeignAny(x any) {
+	if !vm.hasOtherRunningVM() {
+		return
+	}
 	visitAnyValues(x, false, nil, func(v Value) bool {
 		vm.poisonRunningForeign(v)
 		return true
@@ -213,7 +223,7 @@ func floatBitsCanonical(f float64) uint64 {
 	return math.Float64bits(f)
 }
 
-func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[]reflect.Value) bool {
+func hashArray(h hash.Hash, cur reflect.Value, poll func(), limitUnpolled bool, steps *int, stack *[]reflect.Value) bool {
 	nl := cur.Len()
 	if nl == 0 {
 		return true
@@ -253,7 +263,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -271,7 +281,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -285,7 +295,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -299,7 +309,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -313,7 +323,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -329,7 +339,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 			if *steps&(boundaryPollInterval-1) == 0 {
 				if poll != nil {
 					poll()
-				} else if *steps >= maxUnpolledKeySteps {
+				} else if limitUnpolled && *steps >= maxUnpolledKeySteps {
 					return false
 				}
 			}
@@ -339,7 +349,7 @@ func hashArray(h hash.Hash, cur reflect.Value, poll func(), steps *int, stack *[
 	}
 }
 
-func errorNodeKey(err error, poll func()) (any, bool) {
+func errorNodeKey(err error, poll func(), limitUnpolled bool) (any, bool) {
 	rv := reflect.ValueOf(err)
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan:
@@ -390,7 +400,7 @@ func errorNodeKey(err error, poll func()) (any, bool) {
 		if steps&(boundaryPollInterval-1) == 0 {
 			if poll != nil {
 				poll()
-			} else if steps >= maxUnpolledKeySteps {
+			} else if limitUnpolled && steps >= maxUnpolledKeySteps {
 				return nil, false
 			}
 		}
@@ -498,7 +508,7 @@ func errorNodeKey(err error, poll func()) (any, bool) {
 			nl := cur.Len()
 			binary.LittleEndian.PutUint64(scratch[:8], uint64(nl))
 			h.Write(scratch[:8])
-			if !hashArray(h, cur, poll, &steps, &stack) {
+			if !hashArray(h, cur, poll, limitUnpolled, &steps, &stack) {
 				return nil, false
 			}
 		}
@@ -511,7 +521,7 @@ func errorNodeKey(err error, poll func()) (any, bool) {
 	}, true
 }
 
-func visitErrorTree(err error, poll func(), fn func(error)) bool {
+func visitErrorTree(err error, poll func(), limitUnpolled bool, fn func(error)) bool {
 	if err == nil {
 		return true
 	}
@@ -521,7 +531,7 @@ func visitErrorTree(err error, poll func(), fn func(error)) bool {
 	ensureSeen := func() {
 		if seen == nil {
 			seen = map[any]struct{}{}
-			if key, ok := errorNodeKey(err, poll); ok {
+			if key, ok := errorNodeKey(err, poll, limitUnpolled); ok {
 				seen[key] = struct{}{}
 			}
 		}
@@ -540,7 +550,7 @@ func visitErrorTree(err error, poll func(), fn func(error)) bool {
 			if visited&(boundaryPollInterval-1) == 0 {
 				poll()
 			}
-		} else if visited > maxUnpolledErrorNodes {
+		} else if limitUnpolled && visited > maxUnpolledErrorNodes {
 			return false
 		}
 		n := len(work) - 1
@@ -551,7 +561,7 @@ func visitErrorTree(err error, poll func(), fn func(error)) bool {
 			continue
 		}
 		if seen != nil {
-			if key, ok := errorNodeKey(cur, poll); ok {
+			if key, ok := errorNodeKey(cur, poll, limitUnpolled); ok {
 				if _, dup := seen[key]; dup {
 					continue
 				}
@@ -606,7 +616,10 @@ func syntaxErrorOf(err error) *SyntaxError {
 }
 
 func (vm *VM) poisonRunningForeignError(err error) {
-	visitErrorTree(err, nil, func(cur error) {
+	if !vm.hasOtherRunningVM() {
+		return
+	}
+	visitErrorTree(err, nil, false, func(cur error) {
 		if se := scriptErrorOf(cur); se != nil {
 			vm.poisonRunningForeign(se.Value)
 		}
@@ -868,11 +881,11 @@ func isNilErrorPointer(err error) bool {
 	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
-func (vm *VM) validateError(err error, poll func(), collectSyntax bool) (firstScript *ScriptError, firstSyntax *SyntaxError, firstForeign Value, hasForeign, completed bool) {
+func (vm *VM) validateError(err error, poll func(), limitUnpolled bool, collectSyntax bool) (firstScript *ScriptError, firstSyntax *SyntaxError, firstForeign Value, hasForeign, completed bool) {
 	if err == nil {
 		return nil, nil, Value{}, false, true
 	}
-	completed = visitErrorTree(err, poll, func(cur error) {
+	completed = visitErrorTree(err, poll, limitUnpolled, func(cur error) {
 		if se := scriptErrorOf(cur); se != nil {
 			if firstScript == nil {
 				firstScript = se
@@ -927,25 +940,22 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	target.initIfNeeded()
 	target.resume()
 	if isErr {
-		if !isNilErrorPointer(xErr) {
-			firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, nil, false)
-			if completed && hasForeign {
-				target.checkDirectForeign(firstForeign)
-			}
+		if isNilErrorPointer(xErr) {
+			panic("ekuma: PromiseResolver.Reject: nil error")
+		}
+		limitUnpolled := ctx == nil || ctx.Err() == nil
+		firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, nil, limitUnpolled, false)
+		if completed && hasForeign {
+			target.checkDirectForeign(firstForeign)
 		}
 	} else {
 		target.acceptDirect(singleOperand(x), nil)
 	}
 	_, err := target.run(ctx, r.realm.cx, func() (storage.Value, error) {
-		if isErr {
-			if isNilErrorPointer(xErr) {
-				panic("ekuma: PromiseResolver.Reject: nil error")
-			}
-			if !completed {
-				firstScript, _, firstForeign, hasForeign, _ = target.validateError(xErr, target.pollInterrupt, false)
-				if hasForeign {
-					target.checkDirectForeign(firstForeign)
-				}
+		if isErr && !completed {
+			firstScript, _, firstForeign, hasForeign, _ = target.validateError(xErr, target.pollInterrupt, false, false)
+			if hasForeign {
+				target.checkDirectForeign(firstForeign)
 			}
 		}
 		return storage.Undefined, f(target, r.realm.cx, firstScript)
@@ -1010,7 +1020,7 @@ func (vm *VM) recoverHostResult(res *any, err *error) {
 }
 
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
-	firstScript, _, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false)
+	firstScript, _, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false, false)
 	singleOperand(res).visitValues(true, vm.pollInterrupt, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		if !hasForeign {
@@ -1041,7 +1051,7 @@ func (vm *VM) recoverLoadedModule(m **Module, err *error) {
 }
 
 func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
-	firstScript, firstSyntax, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, true)
+	firstScript, firstSyntax, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false, true)
 	if m != nil && m.vm != nil && m.vm.e != nil && m.vm.e.Unusable() {
 		if m.vm != vm && vm.e.Running() {
 			vm.e.Discard()

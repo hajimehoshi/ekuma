@@ -275,6 +275,26 @@ func TestPromiseResolverRejectError(t *testing.T) {
 		}
 		checkUnusable(t, func() { res.Reject(ctx, errors.New("after")) })
 	})
+
+	t.Run("TypedNilErrorWithCanceledContext", func(t *testing.T) {
+		var vm ekuma.VM
+		p, res := vm.NewPromise()
+		canceled, cancel := context.WithCancelCause(ctx)
+		cancel(errors.New("stop"))
+		var nilSE *ekuma.ScriptError
+		got := recoverHostPanic(func() {
+			_ = res.Reject(canceled, nilSE)
+		})
+		if got != "ekuma: PromiseResolver.Reject: nil error" {
+			t.Errorf("panic = %v, want %q", got, "ekuma: PromiseResolver.Reject: nil error")
+		}
+		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("got %v, want pending", st)
+		}
+		if _, err := runScript(ctx, &vm, "ok.js", `1 + 1`); err != nil {
+			t.Errorf("idle VM was poisoned: %v", err)
+		}
+	})
 }
 
 // TestPromiseResolverThenable checks that a thenable is adopted, and that the promise, once

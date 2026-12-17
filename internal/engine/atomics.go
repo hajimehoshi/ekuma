@@ -686,10 +686,17 @@ func (ag *agent) receiveNotifications() {
 
 // AwaitJobs waits for work and returns false if there are no jobs or waiters.
 func (ag *agent) AwaitJobs() (waited bool, err error) {
+	wasRunning := ag.Running()
 	ag.awaiting.Store(true)
+	if !wasRunning {
+		runningAgents.Add(1)
+	}
 	var completed bool
 	defer func() {
 		ag.awaiting.Store(false)
+		if !wasRunning {
+			runningAgents.Add(-1)
+		}
 		if !completed {
 			err = ag.endFailure(recover())
 			return
@@ -823,9 +830,25 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	}
 }
 
+var runningAgents atomic.Int64
+
+// AnyAgentRunning reports whether any agent in the process is currently running.
+func AnyAgentRunning() bool {
+	return runningAgents.Load() > 0
+}
+
 // Running reports whether a call from Go into ag is running.
 func (ag *agent) Running() bool {
 	return ag.entered.Load() > 0 || ag.awaiting.Load()
+}
+
+// HasOtherRunning reports whether any other agent in the process is currently running.
+func (ag *agent) HasOtherRunning() bool {
+	n := runningAgents.Load()
+	if ag != nil && ag.Running() {
+		return n > 1
+	}
+	return n > 0
 }
 
 // RunJobs drains pending jobs and reports whether any ran. The agent must be idle.

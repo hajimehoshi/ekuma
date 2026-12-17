@@ -152,7 +152,11 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 
 // enterBoundary implements [ExecutionContext.enter] and [ExecutionContext.enterNoJobs].
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool) (result storage.Value, err error) {
+	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
+	if !wasRunning {
+		runningAgents.Add(1)
+	}
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
 		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
@@ -160,6 +164,9 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 	var completed bool
 	defer func() {
 		cx.entered.Add(-1)
+		if !wasRunning {
+			runningAgents.Add(-1)
+		}
 		if !outermost {
 			cx.entryFrames = cx.entryFrames[:len(cx.entryFrames)-1]
 			cx.entryNatives = cx.entryNatives[:len(cx.entryNatives)-1]

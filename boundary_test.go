@@ -82,6 +82,33 @@ func (e valueNaNCyclicErr) Unwrap() []error {
 	return e.errs
 }
 
+type cancelOnUnwrapErr struct {
+	onUnwrap func()
+	next     error
+}
+
+func (e *cancelOnUnwrapErr) Error() string {
+	return "cancel-on-unwrap"
+}
+
+func (e *cancelOnUnwrapErr) Unwrap() error {
+	if e.onUnwrap != nil {
+		e.onUnwrap()
+	}
+	return e.next
+}
+
+func makeLargeForeignScriptError(v ekuma.Value) error {
+	errs := make([]error, 10500)
+	for i := range 10499 {
+		errs[i] = errors.New("filler")
+	}
+	errs[10499] = &ekuma.ScriptError{
+		Value: v,
+	}
+	return errors.Join(errs...)
+}
+
 func TestErrorTreeValidation(t *testing.T) {
 	t.Run("FuncTypedNilMasksSiblingSameVM", func(t *testing.T) {
 		var vm ekuma.VM
@@ -655,6 +682,67 @@ func TestCallbackCancelUnwindPoisoning(t *testing.T) {
 			_, err := runScript(ctx1, &vm1, "vm1.js", `fn1()`)
 			if !errors.Is(err, cause) {
 				t.Errorf("vm1 err = %v, want %v", err, cause)
+			}
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("CallHostFuncCancelPoisonsLargeErrorForeign", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cause := errors.New("vm1 large error canceled")
+		ctx1, cancel1 := context.WithCancelCause(t.Context())
+		defer cancel1(nil)
+
+		cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			fn1 := vm1.FuncOf("fn1", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel1(cause)
+				return nil, makeLargeForeignScriptError(v2)
+			})
+			if err := vm1.Global().Set(t.Context(), "fn1", fn1); err != nil {
+				t.Errorf("Set: %v", err)
+				return nil, nil
+			}
+			_, err := runScript(ctx1, &vm1, "vm1.js", `fn1()`)
+			if !errors.Is(err, cause) {
+				t.Errorf("vm1 err = %v, want %v", err, cause)
+			}
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("CallHostModuleLoaderCancelPoisonsLargeErrorForeign", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cause := errors.New("vm1 loader large error canceled")
+		ctx1, cancel1 := context.WithCancelCause(t.Context())
+		defer cancel1(nil)
+
+		cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			vm1.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				cancel1(cause)
+				return nil, makeLargeForeignScriptError(v2)
+			})
+			m1, err := vm1.ParseModule(t.Context(), "main.mjs", `import "dep";`)
+			if err != nil {
+				t.Errorf("ParseModule: %v", err)
+				return nil, nil
+			}
+			err = m1.LoadRequestedModules(ctx1)
+			if !errors.Is(err, cause) {
+				t.Errorf("LoadRequestedModules err = %v, want %v", err, cause)
 			}
 			return 1, nil
 		})
@@ -1353,4 +1441,137 @@ func TestPromiseResolverRejectErrorTreeBoundary(t *testing.T) {
 			t.Errorf("PromiseState = %v, %v, want rejected with %v", st, reason, val)
 		}
 	})
+
+	t.Run("Beyond10000NodesForeignAlreadyCanceled", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cause := errors.New("already canceled")
+		canceled, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+
+		cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			_, res := vm1.NewPromise()
+			p := recoverHostPanic(func() {
+				_ = res.Reject(canceled, makeLargeForeignScriptError(v2))
+			})
+			assertForeignPanic(t, p)
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm2.Global() })
+		// Idle vm1 was not poisoned by the pre-run foreign-VM panic.
+		if _, err := runScript(t.Context(), &vm1, "ok.js", `1 + 1`); err != nil {
+			t.Errorf("vm1 should remain usable, got %v", err)
+		}
+	})
+
+	t.Run("Beyond10000NodesCancelMidRunPoisonsForeign", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		cause := errors.New("canceled mid-scan")
+		ctx1, cancel1 := context.WithCancelCause(t.Context())
+		defer cancel1(nil)
+
+		cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			errs := make([]error, 12000)
+			for i := range errs {
+				errs[i] = errors.New("filler")
+			}
+			errs[10100] = &cancelOnUnwrapErr{
+				onUnwrap: func() {
+					cancel1(cause)
+				},
+			}
+			errs[11999] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			_, res := vm1.NewPromise()
+			if err := res.Reject(ctx1, errors.Join(errs...)); !errors.Is(err, cause) {
+				t.Errorf("Reject err = %v, want %v", err, cause)
+			}
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm1.Global() })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	t.Run("Beyond10000NodesEarlyUnusableUnwindPoisonsDeepForeign", func(t *testing.T) {
+		var vm1, vm2, vm3 ekuma.VM
+		v3 := vm3.Global()
+		poisonVM(t, &vm3)
+
+		cb2 := vm2.FuncOf("cb2", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v2 := vm2.Global()
+			errs := make([]error, 10500)
+			errs[0] = &ekuma.ScriptError{
+				Value: v3,
+			}
+			for i := 1; i < 10499; i++ {
+				errs[i] = errors.New("filler")
+			}
+			errs[10499] = &ekuma.ScriptError{
+				Value: v2,
+			}
+			_, res := vm1.NewPromise()
+			checkUnusable(t, func() {
+				_ = res.Reject(ctx, errors.Join(errs...))
+			})
+			return 1, nil
+		})
+		if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+		checkUnusable(t, func() { vm2.Global() })
+	})
+
+	for _, alreadyCanceled := range []bool{false, true} {
+		name := "Beyond10000NodesUnusableBeforeForeignActiveCtx"
+		if alreadyCanceled {
+			name = "Beyond10000NodesUnusableBeforeForeignCanceledCtx"
+		}
+		t.Run(name, func(t *testing.T) {
+			var vm1, vm2, vm3 ekuma.VM
+			v3 := vm3.Global()
+			poisonVM(t, &vm3)
+
+			rejectCtx := t.Context()
+			if alreadyCanceled {
+				var cancel context.CancelCauseFunc
+				rejectCtx, cancel = context.WithCancelCause(t.Context())
+				cancel(errors.New("already canceled"))
+			}
+
+			cb2 := vm2.FuncOf("cb2", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				v2 := vm2.Global()
+				errs := make([]error, 10500)
+				errs[0] = &ekuma.ScriptError{
+					Value: v2,
+				}
+				for i := 1; i < 10499; i++ {
+					errs[i] = errors.New("filler")
+				}
+				errs[10499] = &ekuma.ScriptError{
+					Value: v3,
+				}
+				_, res := vm1.NewPromise()
+				checkUnusable(t, func() {
+					_ = res.Reject(rejectCtx, errors.Join(errs...))
+				})
+				return 1, nil
+			})
+			if err := vm2.Global().Set(t.Context(), "cb2", cb2); err != nil {
+				t.Fatal(err)
+			}
+			checkUnusable(t, func() { runScript(t.Context(), &vm2, "vm2.js", `cb2()`) })
+			checkUnusable(t, func() { vm2.Global() })
+		})
+	}
 }
