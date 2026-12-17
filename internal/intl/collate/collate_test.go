@@ -293,6 +293,29 @@ func TestDiscontiguousContractions(t *testing.T) {
 	if got := c.Compare(nil, a, b); got != -1 {
 		t.Errorf("repeated discontiguous contractions: got %d, want -1", got)
 	}
+	// Multi-character contractions with intervening non-starter combining marks across strengths
+	// and canonical equivalences.
+	for _, strength := range []int{1, 2, 3} {
+		// Root contraction with multiple non-blocking marks (ccc=220, ccc=216) before U+0306 (ccc=230).
+		cr := collate.New("und", "standard", collate.Options{
+			Strength: strength,
+		})
+		if got := cr.Compare(nil, "и\u031b\u0323\u0306", "й\u031b\u0323"); got != 0 {
+			t.Errorf("strength=%d multi-mark discontiguous contraction: got %d, want 0", strength, got)
+		}
+		// Tailored Czech contraction "ch" sorts after "h" and before "i"; a combining mark on "c"
+		// (ccc=230) must not prevent "c" from sorting before "h", while "ch" with trailing mark
+		// still contracts and sorts after "h".
+		cs := collate.New("cs", "standard", collate.Options{
+			Strength: strength,
+		})
+		if got := cs.Compare(nil, "h", "ch\u0301"); got != -1 {
+			t.Errorf("strength=%d cs contraction with trailing mark: got %d, want -1", strength, got)
+		}
+		if got := cs.Compare(nil, "ch\u0323\u0301", "ch\u0301\u0323"); got != 0 {
+			t.Errorf("strength=%d cs contraction canonical mark reorder: got %d, want 0", strength, got)
+		}
+	}
 }
 
 func TestCommonPrefixCompare(t *testing.T) {

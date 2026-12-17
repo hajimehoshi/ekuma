@@ -1703,11 +1703,9 @@ var unpolledLoopAllowlist = map[string]string{
 	// internal/quiet
 	"quiet.replaceLiteralRegExp":      "bounded by maxRegExpKernelBytes (poll.Interval) subject and output length",
 	"quiet.replaceRegExp":             "bounded by maxRegExpKernelBytes (poll.Interval) subject and output length",
-	"quiet.appendSubstitutionASCII":   "bounded by maxRegExpKernelBytes (poll.Interval) template and output length",
-	"quiet.substLenASCII":             "bounded by maxRegExpKernelBytes (poll.Interval) template and output length",
+	"quiet.scanSubstitutionASCII":     "bounded by maxRegExpKernelBytes (poll.Interval) template and output length",
 	"quiet.replaceLiteralRegExpSubst": "bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length",
 	"quiet.replaceRegExpSubst":        "bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes",
-	"quiet.StringMatchKernel":         "guarded by this.StringByteLength() <= maxRegExpKernelBytes (poll.Interval)",
 
 	// internal/engine
 	"engine.ExecutionContext.CreateSyntheticModule":              "host-supplied synthetic module export names (context-free API)",

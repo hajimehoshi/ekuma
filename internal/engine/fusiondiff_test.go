@@ -1596,3 +1596,78 @@ func TestScopeResolutionLoopHoistDifferential(t *testing.T) {
 		})
 	}
 }
+
+func TestRegExpQuietDifferential(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "match_global_and_legacy",
+			src: `(function() {
+				const r = /([a-z]+)(\d+)/g;
+				const m = "a1 b22 c333".match(r);
+				return [m, r.lastIndex, RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext];
+			})()`,
+		},
+		{
+			name: "match_non_global_sticky",
+			src: `(function() {
+				const r = /ab/y;
+				r.lastIndex = 2;
+				const m1 = "xxab".match(r);
+				const li1 = r.lastIndex;
+				const m2 = "xxab".match(r);
+				return [m1 ? m1[0] : null, li1, m2, r.lastIndex];
+			})()`,
+		},
+		{
+			name: "replace_all_substitutions",
+			src: `(function() {
+				const r1 = /(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)/g;
+				const s1 = "0abcdefghij1".replace(r1, "$$|$&|$` + "`" + `|$'|$1|$9|$10|$11|$0|$x");
+				const r2 = /(?<first>[a-z]+)-(?<second>\d+)/g;
+				const s2 = "foo-12 bar-34".replace(r2, "$<second>:$<first>:$<missing>:$<unclosed");
+				return [s1, s2, RegExp.$1, RegExp.$2, r1.lastIndex, r2.lastIndex];
+			})()`,
+		},
+		{
+			name: "replace_literal_and_empty_match",
+			src: `(function() {
+				const r = /a*/g;
+				const s = "bab".replace(r, "[$&]");
+				const r2 = /foo/g;
+				const s2 = "foo bar foo".replace(r2, "baz");
+				return [s, s2, r.lastIndex, r2.lastIndex, RegExp.lastMatch];
+			})()`,
+		},
+		{
+			name: "exec_test_search_split",
+			src: `(function() {
+				const r = /(\w+)=(\d+)/g;
+				const e1 = r.exec("a=1 b=2");
+				const li1 = r.lastIndex;
+				const t1 = r.test("a=1 b=2");
+				const li2 = r.lastIndex;
+				const srch = "hello world".search(/wor/);
+				const sp = "a1b22c333d".split(/(\d+)/, 5);
+				return [e1 ? [e1[0], e1[1], e1[2], e1.index] : null, li1, t1, li2, srch, sp, RegExp.$1, RegExp.$2];
+			})()`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(disableQuiet bool) string {
+				cx := newDiffContextTier(t, engine.ExecTierDefault)
+				engine.SetDisableQuietKernels(cx, disableQuiet)
+				v, err := runScript(cx, "regexpdiff.js", tc.src)
+				return snapshotOutcomeWithStack(cx, v, err)
+			}
+			gotQuiet := run(false)
+			gotSlow := run(true)
+			if gotQuiet != gotSlow {
+				t.Errorf("%s diverged:\nquiet: %s\nslow:  %s", tc.name, gotQuiet, gotSlow)
+			}
+		})
+	}
+}

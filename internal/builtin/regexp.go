@@ -676,36 +676,19 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 	if lastIndex, ok := cx.Quiet().RegExpLastIndex(rx); !ok || !lastIndex.IsNumber() {
 		return storage.Undefined, false
 	}
-	flags := re.Flags()
-	if flags&regexp.FlagGlobal == 0 {
+	if re.Flags()&regexp.FlagGlobal == 0 {
 		return builtinExec(cx, rx, s), true
 	}
-	setLastIndex(cx, rx, 0)
-	fullUnicode := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	size := s.StringLength()
-	var out []storage.Value
-	for pos := 0; pos <= size; {
-		cx.PollAt(int64(len(out)))
-		caps, err := cx.Quiet().MatchRegExp(re, s, pos)
-		if err != nil {
-			cx.ThrowRangeError("maximum call stack size exceeded")
-		}
-		if caps == nil {
-			break
-		}
-		cx.Quiet().RecordRegExpMatch(rx, s, caps)
-		out = cx.AppendListValue(out, quiet.Capture(cx.Quiet(), s, caps, 0))
-		pos = caps[1]
-		if caps[0] == pos {
-			pos = int(quiet.AdvanceStringIndex(cx, s, int64(pos), fullUnicode))
-		}
-		setLastIndex(cx, rx, int64(pos))
+	v, st := quiet.MatchGlobalUnmodified(cx.Quiet(), rx, re, s, false)
+	switch st {
+	case quiet.UnmodifiedOK:
+		return v, true
+	case quiet.UnmodifiedStackOverflow:
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	case quiet.UnmodifiedLengthOverflow:
+		cx.ThrowRangeError("invalid array length")
 	}
-	setLastIndex(cx, rx, 0)
-	if len(out) == 0 {
-		return storage.Null, true
-	}
-	return storage.ObjectValue(cx.NewArray(out)), true
+	return storage.Undefined, false
 }
 
 func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -1143,87 +1126,16 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 	if re == nil {
 		return storage.Undefined, false
 	}
-	// Each exec converts lastIndex, which can run JavaScript or throw unless it is a number.
-	if v, _ := cx.Quiet().RegExpLastIndex(rx); !v.IsNumber() {
-		return storage.Undefined, false
-	}
-	f := re.Flags()
-	global := f&regexp.FlagGlobal != 0
-	if !global && f&regexp.FlagSticky != 0 {
-		return storage.Undefined, false
-	}
-	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	// Without the g flag, the match starts at 0 and lastIndex stays. With it, lastIndex changes
-	// as each exec and each advance after an empty match change it, which no JavaScript can read
-	// in between, but which agrees with the legacy static properties when the loop is stopped.
-	if global {
-		setLastIndex(cx, rx, 0)
-	}
-	length := s.StringLength()
-	subst := substitution{
-		str:      s,
-		length:   length,
-		template: template,
-	}
-	hasDollar := wtf8.IndexByte(cx, template, '$') >= 0
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	// next is the index after the last replaced match, or -1 once the result is too long.
-	next := 0
-	found := false
-	for pos := 0; pos <= length; {
-		caps, err := cx.Quiet().MatchRegExp(re, s, pos)
-		if err != nil {
-			cx.ThrowRangeError("maximum call stack size exceeded")
-		}
-		if caps == nil {
-			break
-		}
-		if !found {
-			b.Grow(min(s.StringByteLength(), poll.Interval))
-			found = true
-		}
-		cx.Quiet().RecordRegExpMatch(rx, s, caps)
-		// When the result gets too long, the remaining matches are found before the error is
-		// thrown, as they can be observed.
-		if next >= 0 {
-			if !hasDollar {
-				if caps[0] >= next {
-					if !b.TryWriteString(cx, s.Substring(cx, next, caps[0])) || !b.TryWriteString(cx, template) {
-						next = -1
-						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-					} else {
-						next = caps[1]
-					}
-				}
-			} else {
-				next = subst.substituteMatch(cx, &b, re, caps, next)
-				if next < 0 {
-					b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-				}
-			}
-		}
-		if !global {
-			break
-		}
-		pos = caps[1]
-		if caps[0] == caps[1] {
-			pos = int(quiet.AdvanceStringIndex(cx, s, int64(pos), fullUnicode))
-		}
-		setLastIndex(cx, rx, int64(pos))
-	}
-	if global {
-		setLastIndex(cx, rx, 0)
-	}
-	if !found {
-		return s, true
-	}
-	if next < 0 {
+	v, st := quiet.ReplaceUnmodified(cx.Quiet(), rx, re, s, template)
+	switch st {
+	case quiet.UnmodifiedOK:
+		return v, true
+	case quiet.UnmodifiedStackOverflow:
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	case quiet.UnmodifiedLengthOverflow:
 		cx.ThrowRangeError("invalid string length")
 	}
-	if next < length {
-		writeLimited(cx, &b, s.Substring(cx, next, length))
-	}
-	return cx.NewBuilderString(&b.Builder), true
+	return storage.Undefined, false
 }
 
 // substituteMatch writes to b the part of s from next up to a match of re with the capture

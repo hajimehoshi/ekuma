@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -26,15 +27,19 @@ type localeData struct {
 func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
 	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
-	if parsed, ok := locale.Parse(cx, str); ok {
-		t = parsed
-		// Detach keyword values that slice a significantly larger canonical tag string so
-		// getters and get* methods do not retain the full tag buffer after the Locale is GC'd.
-		for i := range t.Keywords {
-			cx.PollAt(int64(i))
-			if v := t.Keywords[i].Value; len(str) >= 4096 && len(v) <= len(str)/4 {
-				t.Keywords[i].Value = string(wtf8.Clone(cx, wtf8.String(v)))
+	// Detach keyword values that slice a significantly larger canonical tag string so
+	// getters and get* methods do not retain the full tag buffer after the Locale is GC'd.
+	var cloned bool
+	for i := range t.Keywords {
+		cx.PollAt(int64(i))
+		if v := t.Keywords[i].Value; limits.ShouldDetach(len(str), len(v)) {
+			if !cloned {
+				kws := make([]locale.Keyword, len(t.Keywords))
+				poll.Copy(cx, kws, t.Keywords)
+				t.Keywords = kws
+				cloned = true
 			}
+			t.Keywords[i].Value = string(wtf8.Clone(cx, wtf8.String(v)))
 		}
 	}
 	return &localeData{

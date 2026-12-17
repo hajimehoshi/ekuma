@@ -88,6 +88,34 @@ func TestDictionaryCacheGCReclaim(t *testing.T) {
 	}
 }
 
+func TestDictionaryMRUPromotion(t *testing.T) {
+	const (
+		thai  = "ภาษาไทยทดสอบการตัดคำ"
+		cj    = "日本語の形態素解析テスト"
+		khmer = "ភាសាខ្មែរសម្រាប់ការសាកល្បង"
+	)
+	segment.ClearTrieMRU()
+	runtime.GC()
+	runtime.GC()
+
+	// Load thai (slot 0), then cj (cj -> slot 0, thai -> slot 1).
+	wordOffsets(thai)
+	wordOffsets(cj)
+	// Re-access thai to promote it from the warm slot (slot 1) to the hot slot (slot 0).
+	wordOffsets(thai)
+	// Load khmer: evicts cj (slot 1), keeping khmer (slot 0) and thai (slot 1).
+	wordOffsets(khmer)
+
+	runtime.GC()
+	runtime.GC()
+	if !segment.TrieCached("thai") {
+		t.Error("promoted thai trie was evicted instead of unpromoted cj trie")
+	}
+	if !segment.TrieCached("khmer") {
+		t.Error("most recently used khmer trie was not pinned")
+	}
+}
+
 func TestLoadTrieMalformedPanicsInternalError(t *testing.T) {
 	compress := func(raw []byte) string {
 		var buf bytes.Buffer

@@ -541,96 +541,32 @@ func writeLimitedASCII(b *strings.Builder, s wtf8.String) bool {
 	return true
 }
 
-// appendSubstitutionASCII expands ECMAScript GetSubstitution for ASCII subject and template
-// with no named capturing groups, returning false if the output exceeds maxRegExpKernelBytes.
-func appendSubstitutionASCII(b *strings.Builder, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) bool {
-	for i := 0; i < len(template); {
-		if template[i] != '$' || i+1 >= len(template) {
-			j := strings.IndexByte(string(template[i+1:]), '$')
-			if j < 0 {
-				return writeLimitedASCII(b, template[i:])
-			}
-			if !writeLimitedASCII(b, template[i:i+1+j]) {
-				return false
-			}
-			i += 1 + j
-			continue
-		}
-		switch next := template[i+1]; {
-		case next == '$':
-			if !writeLimitedASCII(b, "$") {
-				return false
-			}
-			i += 2
-		case next == '&':
-			if !writeLimitedASCII(b, text[start:end]) {
-				return false
-			}
-			i += 2
-		case next == '`':
-			if !writeLimitedASCII(b, text[:start]) {
-				return false
-			}
-			i += 2
-		case next == '\'':
-			if !writeLimitedASCII(b, text[end:]) {
-				return false
-			}
-			i += 2
-		case next >= '0' && next <= '9':
-			digits := 1
-			index := int(next - '0')
-			if i+2 < len(template) && template[i+2] >= '0' && template[i+2] <= '9' {
-				digits = 2
-				index = index*10 + int(template[i+2]-'0')
-			}
-			if index > groupCount && digits == 2 {
-				digits = 1
-				index = int(next - '0')
-			}
-			if index >= 1 && index <= groupCount {
-				if cs := caps[2*index]; cs >= 0 {
-					if !writeLimitedASCII(b, text[cs:caps[2*index+1]]) {
-						return false
-					}
-				}
-			} else {
-				if !writeLimitedASCII(b, template[i:i+1+digits]) {
-					return false
-				}
-			}
-			i += 1 + digits
-		default:
-			if !writeLimitedASCII(b, "$") {
-				return false
-			}
-			i++
-		}
+func emitSubstChunk(b *strings.Builder, remain int, out *int, chunk wtf8.String) bool {
+	if b != nil {
+		return writeLimitedASCII(b, chunk)
 	}
+	if len(chunk) > remain-*out {
+		return false
+	}
+	*out += len(chunk)
 	return true
 }
 
-// substLenASCII computes the byte length of ECMAScript GetSubstitution for ASCII subject and
-// template with no named capturing groups, returning false if it exceeds remain.
-func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String, remain int) (int, bool) {
-	out := 0
-	add := func(n int) bool {
-		if n > remain-out {
-			return false
-		}
-		out += n
-		return true
-	}
+// scanSubstitutionASCII expands or measures ECMAScript GetSubstitution for ASCII subject and
+// template with no named capturing groups. When b is non-nil it writes chunks bounded by
+// maxRegExpKernelBytes; when b is nil it returns the total byte length bounded by remain.
+func scanSubstitutionASCII(b *strings.Builder, remain int, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) (int, bool) {
+	var out int
 	for i := 0; i < len(template); {
 		if template[i] != '$' || i+1 >= len(template) {
 			j := strings.IndexByte(string(template[i+1:]), '$')
 			if j < 0 {
-				if !add(len(template) - i) {
+				if !emitSubstChunk(b, remain, &out, template[i:]) {
 					return 0, false
 				}
 				return out, true
 			}
-			if !add(1 + j) {
+			if !emitSubstChunk(b, remain, &out, template[i:i+1+j]) {
 				return 0, false
 			}
 			i += 1 + j
@@ -638,22 +574,22 @@ func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int,
 		}
 		switch next := template[i+1]; {
 		case next == '$':
-			if !add(1) {
+			if !emitSubstChunk(b, remain, &out, "$") {
 				return 0, false
 			}
 			i += 2
 		case next == '&':
-			if !add(end - start) {
+			if !emitSubstChunk(b, remain, &out, text[start:end]) {
 				return 0, false
 			}
 			i += 2
 		case next == '`':
-			if !add(start) {
+			if !emitSubstChunk(b, remain, &out, text[:start]) {
 				return 0, false
 			}
 			i += 2
 		case next == '\'':
-			if !add(len(text) - end) {
+			if !emitSubstChunk(b, remain, &out, text[end:]) {
 				return 0, false
 			}
 			i += 2
@@ -670,24 +606,37 @@ func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int,
 			}
 			if index >= 1 && index <= groupCount {
 				if cs := caps[2*index]; cs >= 0 {
-					if !add(caps[2*index+1] - cs) {
+					if !emitSubstChunk(b, remain, &out, text[cs:caps[2*index+1]]) {
 						return 0, false
 					}
 				}
 			} else {
-				if !add(1 + digits) {
+				if !emitSubstChunk(b, remain, &out, template[i:i+1+digits]) {
 					return 0, false
 				}
 			}
 			i += 1 + digits
 		default:
-			if !add(1) {
+			if !emitSubstChunk(b, remain, &out, "$") {
 				return 0, false
 			}
 			i++
 		}
 	}
 	return out, true
+}
+
+// appendSubstitutionASCII expands ECMAScript GetSubstitution for ASCII subject and template
+// with no named capturing groups, returning false if the output exceeds maxRegExpKernelBytes.
+func appendSubstitutionASCII(b *strings.Builder, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) bool {
+	_, ok := scanSubstitutionASCII(b, 0, text, start, end, caps, groupCount, template)
+	return ok
+}
+
+// substLenASCII computes the byte length of ECMAScript GetSubstitution for ASCII subject and
+// template with no named capturing groups, returning false if it exceeds remain.
+func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String, remain int) (int, bool) {
+	return scanSubstitutionASCII(nil, remain, text, start, end, caps, groupCount, template)
 }
 
 func replaceOnceSubst(q Context, text wtf8.String, start, end int, caps []int, groupCount int, rep wtf8.String) (storage.Value, bool) {
@@ -955,6 +904,16 @@ func StringSplitKernel(q Context, this, sep storage.Value) (storage.Value, bool)
 	return v, res == storage.FastOK
 }
 
+// UnmodifiedStatus reports the outcome of a shared unmodified RegExp helper.
+type UnmodifiedStatus uint8
+
+const (
+	UnmodifiedOK UnmodifiedStatus = iota
+	UnmodifiedDeclined
+	UnmodifiedStackOverflow
+	UnmodifiedLengthOverflow
+)
+
 // StringMatchKernel is the 1-argument fast path for String.prototype.match with an unmodified RegExp.
 func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool) {
 	if !this.IsString() || !pat.IsObject() || this.StringByteLength() > maxRegExpKernelBytes {
@@ -968,17 +927,25 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	if lastIndex, ok := q.RegExpLastIndex(r); !ok || !lastIndex.IsNumber() {
 		return storage.Undefined, false
 	}
-	flags := re.Flags()
-	if flags&regexp.FlagGlobal == 0 {
+	if re.Flags()&regexp.FlagGlobal == 0 {
 		return RegExpExecKernel(q, pat, this)
 	}
-	// An empty pattern can match at every position, including the end.
-	size := this.StringLength()
-	if int64(size) >= storage.MaxValueSliceLen() {
-		return storage.Undefined, false
+	v, st := MatchGlobalUnmodified(q, r, re, this, true)
+	return v, st == UnmodifiedOK
+}
+
+// MatchGlobalUnmodified collects all global matches of re against s for an unmodified RegExp r.
+// When kernel is true, failures decline without mutating r; otherwise lastIndex and legacy match
+// properties are committed even before returning UnmodifiedStackOverflow.
+func MatchGlobalUnmodified(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, kernel bool) (storage.Value, UnmodifiedStatus) {
+	size := s.StringLength()
+	maxLen := storage.MaxValueSliceLen()
+	if kernel && int64(size) >= maxLen {
+		return storage.Undefined, UnmodifiedDeclined
 	}
-	text := q.realm.CachedStr(this)
-	ascii := this.IsASCII()
+	text := q.realm.CachedStr(s)
+	ascii := s.IsASCII()
+	flags := re.Flags()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	m := q.realm.RegExpMatcher()
 	groupCount := re.GroupCount()
@@ -987,6 +954,9 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	var curPos wtf8.Pos
 	var hasCurPos bool
 	for pos := 0; pos <= size; {
+		if !kernel {
+			q.realm.PollAtIndex(int64(len(out)))
+		}
 		m.SetASCII(text, ascii)
 		if !ascii && pos > 0 {
 			if hasCurPos && curPos.Unit == pos {
@@ -994,15 +964,22 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 			} else if hasCurPos && pos > curPos.Unit && pos-curPos.Unit <= 2 {
 				curPos = wtf8.Seek(text, curPos, pos)
 				m.SetPosition(text, curPos)
-			} else if !this.IsShortString() {
-				curPos = this.RawObject().Seek(q.realm, pos)
+			} else if !s.IsShortString() {
+				curPos = s.RawObject().Seek(q.realm, pos)
 				hasCurPos = true
 				m.SetPosition(text, curPos)
 			}
 		}
 		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
-			return storage.Undefined, false
+			if kernel {
+				return storage.Undefined, UnmodifiedDeclined
+			}
+			if lastMatch.HasMatch() {
+				q.recordRegExpMatchSnapshot(r, s, &lastMatch)
+			}
+			q.SetRegExpLastIndex(r, storage.Number(float64(pos)))
+			return storage.Undefined, UnmodifiedStackOverflow
 		}
 		if caps == nil {
 			break
@@ -1013,24 +990,235 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		}
 		snapshotRegExpMatch(&lastMatch, groupCount, caps)
 		if !q.discard {
-			out = append(out, q.LastMatchCapture(this, caps, 0))
+			if int64(len(out)) >= maxLen {
+				if kernel {
+					return storage.Undefined, UnmodifiedDeclined
+				}
+				if lastMatch.HasMatch() {
+					q.recordRegExpMatchSnapshot(r, s, &lastMatch)
+				}
+				q.SetRegExpLastIndex(r, storage.Number(float64(caps[1])))
+				return storage.Undefined, UnmodifiedLengthOverflow
+			}
+			out = append(out, q.LastMatchCapture(s, caps, 0))
 		}
 		pos = caps[1]
 		if caps[0] == pos {
-			pos = int(AdvanceStringIndex(q.realm, this, int64(pos), unicodeMatching))
+			pos = int(AdvanceStringIndex(q.realm, s, int64(pos), unicodeMatching))
 		}
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	if lastMatch.HasMatch() {
-		q.recordRegExpMatchSnapshot(r, this, &lastMatch)
+		q.recordRegExpMatchSnapshot(r, s, &lastMatch)
 	}
 	if q.discard {
-		return storage.Undefined, true
+		return storage.Undefined, UnmodifiedOK
 	}
 	if !lastMatch.HasMatch() {
-		return storage.Null, true
+		return storage.Null, UnmodifiedOK
 	}
-	return storage.ObjectValue(q.newArray(out)), true
+	return storage.ObjectValue(q.newArray(out)), UnmodifiedOK
+}
+
+// ReplaceUnmodified replaces matches of an unmodified RegExp rx in s using string template.
+// It handles global and non-global (non-sticky) flags, UTF-16/WTF-8 subjects, and all
+// GetSubstitution sequences including named captures.
+func ReplaceUnmodified(q Context, rx *storage.Object, re *regexp.Regexp, s storage.Value, template wtf8.String) (storage.Value, UnmodifiedStatus) {
+	if v, ok := q.RegExpLastIndex(rx); !ok || !v.IsNumber() {
+		return storage.Undefined, UnmodifiedDeclined
+	}
+	f := re.Flags()
+	global := f&regexp.FlagGlobal != 0
+	if !global && f&regexp.FlagSticky != 0 {
+		return storage.Undefined, UnmodifiedDeclined
+	}
+	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
+	if global {
+		q.SetRegExpLastIndex(rx, storage.Number(0))
+	}
+	length := s.StringLength()
+	hasDollar := wtf8.IndexByte(q.realm, template, '$') >= 0
+	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	var pacer poll.Pacer
+	next := 0
+	found := false
+	for pos := 0; pos <= length; {
+		pacer.Step(q.realm)
+		caps, err := q.MatchRegExp(re, s, pos)
+		if err != nil {
+			return storage.Undefined, UnmodifiedStackOverflow
+		}
+		if caps == nil {
+			break
+		}
+		if !found {
+			b.Grow(min(s.StringByteLength(), poll.Interval))
+			found = true
+		}
+		q.RecordRegExpMatch(rx, s, caps)
+		if next >= 0 {
+			if !hasDollar {
+				if caps[0] >= next {
+					if !b.TryWriteString(q.realm, s.Substring(q.realm, next, caps[0])) || !b.TryWriteString(q.realm, template) {
+						next = -1
+						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+					} else {
+						next = caps[1]
+					}
+				}
+			} else {
+				next = substituteDirectMatch(q.realm, &pacer, &b, s, length, template, re, caps, next)
+				if next < 0 {
+					b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+				}
+			}
+		}
+		if !global {
+			break
+		}
+		pos = caps[1]
+		if caps[0] == caps[1] {
+			pos = int(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
+		}
+		q.SetRegExpLastIndex(rx, storage.Number(float64(pos)))
+	}
+	if global {
+		q.SetRegExpLastIndex(rx, storage.Number(0))
+	}
+	if !found {
+		return s, UnmodifiedOK
+	}
+	if next < 0 {
+		return storage.Undefined, UnmodifiedLengthOverflow
+	}
+	if next < length {
+		if !b.TryWriteString(q.realm, s.Substring(q.realm, next, length)) {
+			return storage.Undefined, UnmodifiedLengthOverflow
+		}
+	}
+	return q.realm.NewBuilderString(&b.Builder), UnmodifiedOK
+}
+
+// substituteDirectMatch writes the unmatched prefix [next, caps[0]) and the GetSubstitution
+// expansion of template for caps into b, returning the index after the match or -1 on overflow.
+func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.LimitedBuilder, s storage.Value, length int, template wtf8.String, re *regexp.Regexp, caps []int, next int) int {
+	start, end := caps[0], caps[1]
+	if start < next {
+		return next
+	}
+	if start > next {
+		if !b.TryWriteString(poller, s.Substring(poller, next, start)) {
+			return -1
+		}
+	}
+	ncaps := len(caps)/2 - 1
+	hasNamed := re != nil && len(re.Names()) > 0
+	noGT := false
+	for i := 0; i < len(template); {
+		pacer.Step(poller)
+		c := template[i]
+		if c != '$' || i+1 >= len(template) {
+			j := wtf8.IndexByte(poller, template[i+1:], '$')
+			if j < 0 {
+				pacer.Steps(poller, len(template)-i)
+				if !b.TryWriteString(poller, template[i:]) {
+					return -1
+				}
+				break
+			}
+			chunk := template[i : i+1+j]
+			pacer.Steps(poller, len(chunk))
+			if !b.TryWriteString(poller, chunk) {
+				return -1
+			}
+			i += 1 + j
+			continue
+		}
+		switch nextCh := template[i+1]; {
+		case nextCh == '$':
+			if !b.TryWriteString(poller, "$") {
+				return -1
+			}
+			i += 2
+		case nextCh == '&':
+			if !b.TryWriteString(poller, s.Substring(poller, start, end)) {
+				return -1
+			}
+			i += 2
+		case nextCh == '`':
+			if !b.TryWriteString(poller, s.Substring(poller, 0, start)) {
+				return -1
+			}
+			i += 2
+		case nextCh == '\'':
+			if end < length {
+				if !b.TryWriteString(poller, s.Substring(poller, end, length)) {
+					return -1
+				}
+			}
+			i += 2
+		case nextCh >= '0' && nextCh <= '9':
+			digits := 1
+			index := int(nextCh - '0')
+			if i+2 < len(template) && template[i+2] >= '0' && template[i+2] <= '9' {
+				digits = 2
+				index = index*10 + int(template[i+2]-'0')
+			}
+			if index > ncaps && digits == 2 {
+				digits = 1
+				index = int(nextCh - '0')
+			}
+			ref := template[i : i+1+digits]
+			if index >= 1 && index <= ncaps {
+				if a := caps[2*index]; a >= 0 {
+					if !b.TryWriteString(poller, s.Substring(poller, a, caps[2*index+1])) {
+						return -1
+					}
+				}
+			} else {
+				if !b.TryWriteString(poller, ref) {
+					return -1
+				}
+			}
+			i += len(ref)
+		case nextCh == '<':
+			if !hasNamed || noGT {
+				if !b.TryWriteString(poller, "$<") {
+					return -1
+				}
+				i += 2
+				continue
+			}
+			gt := wtf8.IndexByte(poller, template[i:], '>')
+			if gt < 0 {
+				pacer.Steps(poller, len(template)-i)
+				noGT = true
+				if !b.TryWriteString(poller, "$<") {
+					return -1
+				}
+				i += 2
+				continue
+			}
+			name := template[i+2 : i+gt]
+			pacer.Steps(poller, gt+1+len(name))
+			for _, gi := range re.GroupIndices(name) {
+				pacer.Step(poller)
+				if a := caps[2*gi]; a >= 0 {
+					if !b.TryWriteString(poller, s.Substring(poller, a, caps[2*gi+1])) {
+						return -1
+					}
+					break
+				}
+			}
+			i += gt + 1
+		default:
+			if !b.TryWriteString(poller, "$") {
+				return -1
+			}
+			i++
+		}
+	}
+	return end
 }
 
 // SplitUnmodified returns the array of at most lim strings that splitting s by the matches of re

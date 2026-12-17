@@ -178,7 +178,8 @@ var narrowingIntAllowlist = map[string]string{
 	"quiet.RegExpExecKernel":         "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
 	"quiet.RegExpTestKernel":         "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
 	"quiet.SplitUnmodified":          "clamped to int64(size) and AdvanceStringIndex (<= MaxStringLength + 1)",
-	"quiet.StringMatchKernel":        "AdvanceStringIndex bounded by s.StringLength() (<= MaxStringLength + 1)",
+	"quiet.MatchGlobalUnmodified":    "AdvanceStringIndex bounded by s.StringLength() (<= MaxStringLength + 1)",
+	"quiet.ReplaceUnmodified":        "AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)",
 
 	// internal/engine
 	"engine.ExecutionContext.bigIntParseLimit":     "clamped to MaxBigIntBits (1 << 30)",
@@ -262,8 +263,6 @@ var narrowingIntAllowlist = map[string]string{
 	"builtin.truncateBigIntBits":    "checked width <= MaxBigIntBits via CheckBigIntBits",
 	"builtin.dataViewConstructor":   "checked offset and viewLength against int64(b.ByteLength()) (<= MaxBufferLength)",
 	"builtin.builtinExecRaw":        "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
-	"builtin.matchUnmodified":       "AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)",
-	"builtin.replaceUnmodified":     "AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)",
 	"builtin.regExpSplit":           "clamped to int64(size) and AdvanceStringIndex of q < size (<= MaxStringLength + 1)",
 	"builtin.stringPadNative":       "checked target <= MaxStringLength (need, reps, rem <= MaxStringLength)",
 	"builtin.stringSplit":           "clamped to min(uint64(s.StringLength()), uint64(limit)) (<= MaxStringLength)",
