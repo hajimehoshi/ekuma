@@ -5,7 +5,10 @@
 // long-running operations across Ekuma.
 package poll
 
-import "unsafe"
+import (
+	"iter"
+	"unsafe"
+)
 
 // Poller checks whether a long-running operation should stop.
 // Poll may panic with an interruption signal.
@@ -87,6 +90,28 @@ func CopyString[S ~string](poller Poller, dst []byte, src S) int {
 
 func chunkEnd(i, chunk, n int) int {
 	return i + min(chunk, n-i)
+}
+
+// Ranges yields [start, end) index ranges covering [0, n) in steps of at most chunk,
+// calling p.Poll() between chunks when p is non-nil.
+func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		if chunk <= 0 {
+			chunk = 1
+		}
+		for start := 0; start < n; {
+			if start > 0 && p != nil {
+				p.Poll()
+			}
+			rem := n - start
+			step := min(rem, chunk)
+			end := start + step
+			if !yield(start, end) {
+				return
+			}
+			start = end
+		}
+	}
 }
 
 // Clear is clear, polling poller every [ChunkFor] elements.

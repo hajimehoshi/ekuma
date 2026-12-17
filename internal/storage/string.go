@@ -313,15 +313,15 @@ func (o *Object) codePointAt(poller poll.Poller, i int) rune {
 	return r
 }
 
-// substring returns the code units from start up to end of the string o.
-// The indices must be in range and in order.
-func (o *Object) substring(poller poll.Poller, start, end int) wtf8.String {
+// substring returns the code units from start up to end of the string o, and whether a fresh
+// backing buffer was allocated. The indices must be in range and in order.
+func (o *Object) substring(poller poll.Poller, start, end int) (wtf8.String, bool) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Substring on non-string or short-string placeholder")
 	}
 	s := o.String()
 	if o.isASCII(poller) {
-		return s[start:end]
+		return s[start:end], false
 	}
 	a := o.seek(poller, start)
 	var b wtf8.Pos
@@ -417,13 +417,10 @@ func mayMatchInsidePair(sub wtf8.String) bool {
 
 func searchLength(poller poll.Poller, s wtf8.String) int {
 	var n int
-	for poller != nil && len(s) > poll.Interval/2 {
-		end := wtf8.ChunkEnd(s, poll.Interval/2)
-		n += wtf8.Len(poller, s[:end])
-		s = s[end:]
-		poller.Poll()
+	for chunk := range wtf8.Chunks(poller, s, poll.Interval/2) {
+		n += wtf8.Len(poller, chunk)
 	}
-	return n + wtf8.Len(poller, s)
+	return n
 }
 
 // findUnits searches in UTF-16 units when a match can split a surrogate pair.

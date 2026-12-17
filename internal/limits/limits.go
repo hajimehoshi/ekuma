@@ -17,4 +17,14 @@ const (
 
 	// MaxStringLength is the largest length of a JavaScript string in bytes.
 	MaxStringLength = 1<<(27+3*largeAddressSpace) - 1
+
+	// MinDetachBackingBytes is the minimum backing buffer size in bytes at which small
+	// sub-slices are detached to avoid retaining oversized backing storage.
+	MinDetachBackingBytes = 4096
 )
+
+// ShouldDetach reports whether a sub-slice of subLen bytes should be detached from a backing
+// buffer of backingLen bytes.
+func ShouldDetach(subLen, backingLen int) bool {
+	return backingLen >= MinDetachBackingBytes && subLen <= backingLen/4
+}

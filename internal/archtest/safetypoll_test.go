@@ -71,6 +71,8 @@ var nilPollAllowlist = map[string]string{
 // packageLocalPollStepNames lists package-local polling helpers recognized by static
 // polling checks. Every listed symbol must exist in the checked program.
 var packageLocalPollStepNames = map[string]bool{
+	"poll.Ranges":             true,
+	"wtf8.Chunks":             true,
 	"parser.parser.step":      true,
 	"parser.parser.enter":     true,
 	"compiler.compiler.step":  true,
@@ -2803,7 +2805,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			case *ast.ForStmt:
 				roots = []ast.Node{l.Cond, l.Post, l.Body}
 			case *ast.RangeStmt:
-				roots = []ast.Node{l.Body}
+				roots = []ast.Node{l.X, l.Body}
 			}
 			polled := false
 			for _, root := range roots {

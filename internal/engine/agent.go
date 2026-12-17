@@ -704,13 +704,13 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, msgBackingLen 
 	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
 		s, backingLen := v.StringWithBacking()
-		if backingLen >= 4096 && len(s) <= backingLen/4 {
+		if limits.ShouldDetach(len(s), backingLen) {
 			name = wtf8.Clone(poller, s)
 		} else {
 			name = s
 		}
 	}
-	if msgBackingLen >= 4096 && len(msg) <= msgBackingLen/4 {
+	if limits.ShouldDetach(len(msg), msgBackingLen) {
 		msg = wtf8.Clone(poller, msg)
 	}
 	d := storage.NewErrorData(name, msg)

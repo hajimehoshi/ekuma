@@ -97,7 +97,7 @@ func TestSeekAtSlice(t *testing.T) {
 					}
 				}
 				if from <= i {
-					got := wtf8.Slice(s, start, p)
+					got, _ := wtf8.Slice(s, start, p)
 					if want := wtf8.FromUTF16(u[from:i]); got != want {
 						t.Errorf("Slice(%x, %d, %d) = %x, want %x", u, from, i, got, want)
 					}

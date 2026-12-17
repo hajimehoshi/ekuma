@@ -262,7 +262,7 @@ func (o *Object) ExtendExclusive(poller poll.Poller, sb *StringBuf, ascii bool) 
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusive of a string that is not an exclusive tail")
 	}
-	if sb.Room() >= minDetachParentBytes {
+	if sb.Room() >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
 	o.extendExclusive(poller, wtf8.String(sb.String()), ascii)
@@ -273,7 +273,7 @@ func (o *Object) ExtendExclusiveJoined(poller poll.Poller, sb *StringBuf, oldLen
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusiveJoined of a string that is not an exclusive tail")
 	}
-	if sb.Room() >= minDetachParentBytes {
+	if sb.Room() >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
 	o.setRawString(wtf8.String(sb.String()))
@@ -308,7 +308,7 @@ func (o *Object) ExtendDequeExclusiveASCII(d *DequeBuf, deltaLen int, isPrepend 
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusiveASCII of a string that is not an exclusive deque")
 	}
-	if cap(d.buf) >= minDetachParentBytes {
+	if cap(d.buf) >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
 	o.setRawString(d.stringValue())
@@ -331,7 +331,7 @@ func (o *Object) ExtendDequeExclusive(poller poll.Poller, d *DequeBuf, ascii boo
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusive of a string that is not an exclusive deque")
 	}
-	if cap(d.buf) >= minDetachParentBytes {
+	if cap(d.buf) >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
 	o.setRawString(d.stringValue())
@@ -357,7 +357,7 @@ func (o *Object) ExtendDequeExclusiveJoined(d *DequeBuf, oldLen, deltaUnits int,
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusiveJoined of a string that is not an exclusive deque")
 	}
-	if cap(d.buf) >= minDetachParentBytes {
+	if cap(d.buf) >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
 	o.setRawString(d.stringValue())
@@ -409,19 +409,35 @@ func flatASCIIString(v Value) bool {
 // NewConcatenatedString returns the string s, which is longer than a short string, with the
 // concatenation count count.
 func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Value {
-	return r.newConcatenatedString(s, count, len(s) < minDetachParentBytes)
+	return r.newConcatenatedString(s, count, len(s) < limits.MinDetachBackingBytes)
 }
 
 // NewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
 // string, with the concatenation count count.
 func (r *RealmPart) NewConcatenatedBuilderString(sb *strings.Builder, count ConcatCount) Value {
-	raw := sb.String()
+	s := wtf8.String(sb.String())
+	n := len(s)
 	c := sb.Cap()
-	if c > maxBuilderSlack && len(raw) <= c/4 {
-		raw = strings.Clone(raw)
-		c = len(raw)
+	if c > maxBuilderSlack && n <= c/4 {
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
+		s = wtf8.Clone(poller, s)
+		c = n
 	}
-	return r.newConcatenatedString(wtf8.String(raw), count, c < minDetachParentBytes)
+	if c >= limits.MinDetachBackingBytes && n < c {
+		a := &sliceText{
+			kind:       KindString,
+			pinned:     pinnedSliceText | uint8(count),
+			shape:      sharedStringShape,
+			text:       s,
+			objectTail: &zeroTail,
+			backingLen: c,
+		}
+		return Value{o: newText(&a.textObject)}
+	}
+	return r.newConcatenatedString(s, count, c < limits.MinDetachBackingBytes)
 }
 
 func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owned bool) Value {
@@ -454,7 +470,7 @@ func (r *RealmPart) NewTailString(sb *StringBuf, ascii bool) Value {
 }
 
 func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
-	if sb.Room() < minDetachParentBytes {
+	if sb.Room() < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
 	return Value{
@@ -519,7 +535,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		sb.WriteString(&r.Space.Poller, string(bo.RawString()))
 	}
 	if exclusive && a.flags&objExclusive != 0 {
-		if sb.Room() >= minDetachParentBytes {
+		if sb.Room() >= limits.MinDetachBackingBytes {
 			a.flags &^= objOwnedText
 		}
 		a.setRawString(wtf8.String(sb.String()))
@@ -930,7 +946,7 @@ func DequeBuilder(o *Object) *DequeBuf {
 // NewDequeString returns a string backed by d.
 func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
 	flags := asciiFlags(ascii) | objDeque
-	if cap(d.buf) < minDetachParentBytes {
+	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
 	return Value{
@@ -952,7 +968,7 @@ func (r *RealmPart) ExtendDequeASCII(prev *Object, d *DequeBuf, prependedLen, ap
 		d.markShared(d.start+prependedLen, d.end-appendedLen)
 	}
 	flags := asciiFlags(prev.IsASCII()) | objDeque
-	if cap(d.buf) < minDetachParentBytes {
+	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
 	s := d.stringValue()
@@ -978,7 +994,7 @@ func (r *RealmPart) ExtendDequeString(prev *Object, d *DequeBuf, ascii bool, pre
 		d.markShared(d.start+len(prepended), d.end-len(appended))
 	}
 	flags := asciiFlags(ascii && prev.IsASCII()) | objDeque
-	if cap(d.buf) < minDetachParentBytes {
+	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
 	s := d.stringValue()

@@ -7,6 +7,8 @@ package storage
 
 import (
 	"math"
+
+	"github.com/hajimehoshi/ekuma/internal/limits"
 )
 
 // ValidateExec enables the interpreter's frame and bytecode checks. The registers must belong
@@ -54,8 +56,8 @@ func CheckStringInvariants(v Value) {
 	if !v.IsString() || v.IsShortString() {
 		return
 	}
-	if v.o.flags&objOwnedText != 0 && v.o.backingLen() >= minDetachParentBytes {
-		panic("storage: string has objOwnedText set with backingLen >= minDetachParentBytes")
+	if v.o.flags&objOwnedText != 0 && v.o.backingLen() >= limits.MinDetachBackingBytes {
+		panic("storage: string has objOwnedText set with backingLen >= MinDetachBackingBytes")
 	}
 }
 

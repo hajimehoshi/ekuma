@@ -10,6 +10,7 @@
 package wtf8
 
 import (
+	"iter"
 	"math/bits"
 	"strings"
 	"unicode/utf8"
@@ -435,15 +436,39 @@ func At(s String, p Pos) uint16 {
 	return uint16(surrogateMin + r>>10)
 }
 
-// Slice returns the code units of s from a up to b. a must not be after b.
-func Slice(s String, a, b Pos) String {
+// Chunks yields contiguous valid WTF-8 slices of s of at most maxBytes bytes,
+// calling p.Poll() between chunks when p is non-nil.
+func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
+	return func(yield func(String) bool) {
+		if maxBytes < 4 {
+			maxBytes = 4
+		}
+		for len(s) > 0 {
+			end := ChunkEnd(s, maxBytes)
+			if end == 0 {
+				end = len(s)
+			}
+			if !yield(s[:end]) {
+				return
+			}
+			s = s[end:]
+			if len(s) > 0 && p != nil {
+				p.Poll()
+			}
+		}
+	}
+}
+
+// Slice returns the code units of s from a up to b, and whether a fresh backing buffer was
+// allocated. a must not be after b.
+func Slice(s String, a, b Pos) (String, bool) {
 	if !a.Low && !b.Low {
 		res := s[a.Byte:b.Byte]
 		checkCanonical(res)
-		return res
+		return res, false
 	}
 	if a.Unit >= b.Unit {
-		return ""
+		return "", false
 	}
 	var buf []byte
 	start := a.Byte
@@ -454,7 +479,7 @@ func Slice(s String, a, b Pos) String {
 	if !b.Low {
 		res := String(append(buf, s[start:b.Byte]...))
 		checkCanonical(res)
-		return res
+		return res, true
 	}
 	if start <= b.Byte {
 		buf = append(buf, s[start:b.Byte]...)
@@ -462,7 +487,7 @@ func Slice(s String, a, b Pos) String {
 	buf = AppendRune(buf, rune(At(s, Pos{Byte: b.Byte})))
 	res := String(buf)
 	checkCanonical(res)
-	return res
+	return res, true
 }
 
 // endsWithHigh reports whether s ends with a lone high surrogate.

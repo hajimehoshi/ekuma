@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -503,7 +504,7 @@ func (t *stringTable) keepLargeHash(h uint64, o *Object) {
 
 func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 	flags := objInterned
-	if len(s) < minDetachParentBytes {
+	if len(s) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
 	if t.keepNew {

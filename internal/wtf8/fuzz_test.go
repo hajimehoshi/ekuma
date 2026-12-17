@@ -131,7 +131,7 @@ func FuzzWTF8(f *testing.F) {
 				t.Errorf("At(a, %d) = %04x, want %04x", start, got, unitsA[start])
 			}
 		}
-		sub := wtf8.Slice(a, pStart, pEnd)
+		sub, _ := wtf8.Slice(a, pStart, pEnd)
 		if !wtf8.IsCanonical(sub) {
 			t.Errorf("Slice(a, %d, %d) is not canonical", start, end)
 		}

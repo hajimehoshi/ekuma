@@ -283,3 +283,15 @@ func TestLegacyRegExpStaticsCopyForeignString(t *testing.T) {
 		t.Errorf("LegacyRegExpMatch subject realm = %p, want nil", got)
 	}
 }
+
+func TestBuilderBackingLenDetach(t *testing.T) {
+	r, _ := storage.NewTestTwoRealms()
+	var sb strings.Builder
+	sb.Grow(16384)
+	sb.WriteString(strings.Repeat("a", 4100))
+	built := r.NewStringBuilder(&sb, true)
+	sub := r.Substring(built, 0, 1024)
+	if storage.SharesStringBacking(built, sub) {
+		t.Error("1024-byte substring of 4100-byte string built in 16384-byte builder still shares backing array")
+	}
+}

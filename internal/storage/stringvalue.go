@@ -92,7 +92,7 @@ func (r *RealmPart) CopyString(v Value) Value {
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
 func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	v := r.NewString(s)
-	if !v.IsShortString() && len(s) < minDetachParentBytes {
+	if !v.IsShortString() && len(s) < limits.MinDetachBackingBytes {
 		v.o.flags |= objOwnedText
 	}
 	return v
@@ -106,8 +106,22 @@ func (r *RealmPart) NewBufferString(b *wtf8.Buffer) Value {
 // NewBuilderString returns b's text as a string value.
 func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
 	s, c := b.OwnString()
+	n := len(s)
+	if n <= shortstrings.MaxBytes {
+		return r.NewString(s)
+	}
+	if limits.ShouldDetach(n, c) {
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
+		return r.NewOwnedString(wtf8.Clone(poller, s))
+	}
+	if c >= limits.MinDetachBackingBytes && n < c {
+		return r.newSlicedString(s, c)
+	}
 	v := r.NewString(s)
-	if !v.IsShortString() && c < minDetachParentBytes {
+	if c < limits.MinDetachBackingBytes {
 		v.o.flags |= objOwnedText
 	}
 	return v
@@ -131,19 +145,31 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 		}
 		return r.ShortString(s)
 	}
+	s := wtf8.String(raw)
 	c := b.Cap()
 	if c > maxBuilderSlack && n <= c/4 {
 		if ascii && n <= maxDetachBytes {
-			s := wtf8.String(raw)
 			if ValidateExec && !wtf8.IsASCII(s) {
 				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
 			}
 			return r.newInlineASCIIString(s)
 		}
-		raw = strings.Clone(raw)
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
+		s = wtf8.Clone(poller, s)
 		c = n
 	}
-	s := wtf8.String(raw)
+	if c >= limits.MinDetachBackingBytes && n < c {
+		if ascii {
+			if ValidateExec && !wtf8.IsASCII(s) {
+				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+			}
+			return r.newSlicedASCIIString(s, c)
+		}
+		return r.newSlicedString(s, c)
+	}
 	var v Value
 	if ascii {
 		if ValidateExec && !wtf8.IsASCII(s) {
@@ -153,7 +179,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 	} else {
 		v = r.NewString(s)
 	}
-	if !v.IsShortString() && c < minDetachParentBytes {
+	if !v.IsShortString() && c < limits.MinDetachBackingBytes {
 		v.o.flags |= objOwnedText
 	}
 	return v
@@ -255,7 +281,7 @@ func (r *RealmPart) NewASCIIString(s wtf8.String) Value {
 // newOwnedASCIIString returns the ASCII string s as a value whose backing text is owned at its own length.
 func (r *RealmPart) newOwnedASCIIString(s wtf8.String) Value {
 	v := r.NewASCIIString(s)
-	if !v.IsShortString() && len(s) < minDetachParentBytes {
+	if !v.IsShortString() && len(s) < limits.MinDetachBackingBytes {
 		v.o.flags |= objOwnedText
 	}
 	return v
@@ -383,6 +409,12 @@ type nonASCIISliceText struct {
 func (o *Object) backingLen() int {
 	if o.pinned&pinnedSliceText != 0 {
 		return (*sliceText)(unsafe.Pointer(o)).backingLen
+	}
+	if p := o.stringBuilder(); p != nil {
+		if o.flags&objDeque != 0 {
+			return max(len(o.RawString()), cap((*DequeBuf)(p).buf))
+		}
+		return max(len(o.RawString()), (*StringBuf)(p).Room())
 	}
 	return len(o.RawString())
 }
@@ -692,7 +724,8 @@ func (v Value) Substring(poller poll.Poller, start, end int) wtf8.String {
 
 func (v Value) substringSlow(poller poll.Poller, start, end int) wtf8.String {
 	if !v.IsShortString() {
-		return v.o.substring(poller, start, end)
+		sub, _ := v.o.substring(poller, start, end)
+		return sub
 	}
 	data, n := shortstrings.Slice(math.Float64bits(v.n), start, end)
 	return shortstrings.String(data, n)
@@ -709,19 +742,16 @@ func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) 
 			if other.StringLength() != end-start {
 				return false
 			}
-			for i := 0; i < end-start; {
-				next := min(i+units, end-start)
-				if v.o.substring(poller, start+i, start+next) != other.o.substring(poller, i, next) {
+			for i, next := range poll.Ranges(poller, end-start, units) {
+				a, _ := v.o.substring(poller, start+i, start+next)
+				b, _ := other.o.substring(poller, i, next)
+				if a != b {
 					return false
-				}
-				i = next
-				if i < end-start && poller != nil {
-					poller.Poll()
 				}
 			}
 			return true
 		}
-		part := v.o.substring(poller, start, end)
+		part, _ := v.o.substring(poller, start, end)
 		if other.IsShortString() {
 			return len(part) == len(other.o.RawString()) && shortstrings.Pack(part) == math.Float64bits(other.n)
 		}
@@ -749,10 +779,6 @@ const (
 
 	// maxDetachBytes is the maximum byte length of a slice detached from a large parent string.
 	maxDetachBytes = 256
-
-	// minDetachParentBytes is the minimum backing byte length for detaching substrings longer
-	// than maxInlineDetachBytes.
-	minDetachParentBytes = 4096
 )
 
 // newInlineASCIIString allocates an ASCII string of length > shortstrings.MaxBytes and <= 256
@@ -810,9 +836,13 @@ func (r *RealmPart) substringASCII(sub wtf8.String, shareBacking bool, parentBac
 	if len(sub) <= maxInlineDetachBytes || (!shareBacking && len(sub) <= maxDetachBytes) {
 		return r.newInlineASCIIString(sub)
 	}
-	if parentBackingLen >= minDetachParentBytes {
-		if len(sub)*4 <= parentBackingLen {
-			return r.newOwnedASCIIString(wtf8.Clone(&r.Poller, sub))
+	if parentBackingLen >= limits.MinDetachBackingBytes {
+		if limits.ShouldDetach(len(sub), parentBackingLen) {
+			var poller poll.Poller
+			if r.Space != nil {
+				poller = &r.Poller
+			}
+			return r.newOwnedASCIIString(wtf8.Clone(poller, sub))
 		}
 		return r.newSlicedASCIIString(sub, parentBackingLen)
 	}
@@ -836,9 +866,9 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		if ValidateExec && len(piece) > parentBackingLen {
 			panic("storage: SliceString piece longer than parent backing")
 		}
-		shareBacking = parent.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
+		shareBacking = parent.o.flags&objOwnedText != 0 && parentBackingLen < limits.MinDetachBackingBytes
 	}
-	detachLarge := parentBackingLen >= minDetachParentBytes && len(piece)*4 <= parentBackingLen
+	detachLarge := limits.ShouldDetach(len(piece), parentBackingLen)
 	if parent.IsString() && !parent.IsShortString() && parent.o.IsASCII() {
 		if ValidateExec && !wtf8.IsASCII(piece) {
 			panic("storage: SliceString non-ASCII piece from ASCII parent")
@@ -847,9 +877,13 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 			return r.newInlineASCIIString(piece)
 		}
 		if detachLarge {
-			return r.newOwnedASCIIString(wtf8.Clone(&r.Poller, piece))
+			var poller poll.Poller
+			if r.Space != nil {
+				poller = &r.Poller
+			}
+			return r.newOwnedASCIIString(wtf8.Clone(poller, piece))
 		}
-		if parentBackingLen >= minDetachParentBytes {
+		if parentBackingLen >= limits.MinDetachBackingBytes {
 			return r.newSlicedASCIIString(piece, parentBackingLen)
 		}
 		v := r.newLongASCIIString(piece)
@@ -859,9 +893,13 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		return v
 	}
 	if (!shareBacking && len(piece) <= maxDetachBytes) || detachLarge {
-		return r.NewOwnedString(wtf8.Clone(&r.Poller, piece))
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
+		return r.NewOwnedString(wtf8.Clone(poller, piece))
 	}
-	if parentBackingLen >= minDetachParentBytes {
+	if parentBackingLen >= limits.MinDetachBackingBytes {
 		return r.newSlicedString(piece, parentBackingLen)
 	}
 	v := r.NewString(piece)
@@ -879,8 +917,12 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 			poller = &r.Poller
 		}
 		parentBackingLen := s.o.backingLen()
-		shareBacking := s.o.flags&objOwnedText != 0 && parentBackingLen < minDetachParentBytes
-		sub := s.o.substring(poller, start, end)
+		shareBacking := s.o.flags&objOwnedText != 0 && parentBackingLen < limits.MinDetachBackingBytes
+		sub, cloned := s.o.substring(poller, start, end)
+		if !cloned && len(sub) == len(s.o.RawString()) {
+			s.Seal()
+			return s
+		}
 		if s.o.IsASCII() {
 			return r.substringASCII(sub, shareBacking, parentBackingLen)
 		}
@@ -888,16 +930,23 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 		if len(sub) == n {
 			return r.substringASCII(sub, shareBacking, parentBackingLen)
 		}
+		if cloned {
+			v := r.newNonASCIIStringWithLength(sub, n)
+			if len(sub) > shortstrings.MaxBytes && len(sub) < limits.MinDetachBackingBytes {
+				v.o.flags |= objOwnedText
+			}
+			return v
+		}
 		if len(sub) > shortstrings.MaxBytes {
-			detachLarge := parentBackingLen >= minDetachParentBytes && len(sub)*4 <= parentBackingLen
+			detachLarge := limits.ShouldDetach(len(sub), parentBackingLen)
 			if len(sub) <= maxInlineDetachBytes || (!shareBacking && len(sub) <= maxDetachBytes) || detachLarge {
-				v := r.newNonASCIIStringWithLength(wtf8.Clone(&r.Poller, sub), n)
-				if len(sub) < minDetachParentBytes {
+				v := r.newNonASCIIStringWithLength(wtf8.Clone(poller, sub), n)
+				if len(sub) < limits.MinDetachBackingBytes {
 					v.o.flags |= objOwnedText
 				}
 				return v
 			}
-			if parentBackingLen >= minDetachParentBytes {
+			if parentBackingLen >= limits.MinDetachBackingBytes {
 				return r.newSlicedNonASCIIStringWithLength(sub, n, parentBackingLen)
 			}
 		}
