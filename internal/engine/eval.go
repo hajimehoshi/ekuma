@@ -9,6 +9,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
@@ -60,95 +61,80 @@ const maxFuncCacheBytes = 512 << 10
 // maxFuncCacheSource is the maximum combined byte length of params and body cached in funcCache.
 const maxFuncCacheSource = 128 << 10
 
-type sizedCacheEntry[K comparable] struct {
-	key  K
-	size int
+type budgetCache interface {
+	bytes() int
+	evictOldest(need int) int
+	clearTracked()
 }
 
-// sizedCache is a FIFO cache bounded by both entry count and total key byte size.
-type sizedCache[K comparable, V any] struct {
-	entries map[K]V
-	order   []sizedCacheEntry[K]
-	head    int
-	bytes   int
+func sweepWeakCaches[T any, PT interface {
+	*T
+	budgetCache
+}](poller poll.Poller, list []weak.Pointer[T]) ([]weak.Pointer[T], int) {
+	var pacer poll.Pacer
+	var total int
+	w := 0
+	for _, wp := range list {
+		pacer.Step(poller)
+		if c := wp.Value(); c != nil {
+			if n := PT(c).bytes(); n > 0 {
+				list[w] = wp
+				w++
+				total += n
+			} else {
+				PT(c).clearTracked()
+			}
+		}
+	}
+	poll.Clear(poller, list[w:])
+	list = list[:w]
+	if w == 0 {
+		list = nil
+	} else if cap(list) > 64 && w <= cap(list)/4 {
+		compact := make([]weak.Pointer[T], w)
+		poll.Copy(poller, compact, list)
+		list = compact
+	}
+	return list, total
 }
 
-func (c *sizedCache[K, V]) get(k K) (V, bool) {
-	v, ok := c.entries[k]
-	return v, ok
-}
-
-func (c *sizedCache[K, V]) len() int {
-	return len(c.entries)
-}
-
-func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) int {
-	if size > maxBytes {
-		return 0
-	}
-	if c.entries == nil {
-		c.entries = map[K]V{}
-	}
-	if _, ok := c.entries[k]; ok {
-		return 0
-	}
-	before := c.bytes
-	for c.head < len(c.order) && (len(c.entries) >= maxEntries || c.bytes+size > maxBytes) {
-		old := c.order[c.head]
-		c.order[c.head] = sizedCacheEntry[K]{}
-		c.head++
-		c.bytes -= old.size
-		delete(c.entries, old.key)
-	}
-	if c.head > 0 && (c.head == len(c.order) || (c.head >= 16 && c.head >= len(c.order)/2)) {
-		n := copy(c.order, c.order[c.head:])
-		clear(c.order[n:])
-		c.order = c.order[:n]
-		c.head = 0
-	}
-	c.entries[k] = v
-	c.order = append(c.order, sizedCacheEntry[K]{
-		key:  k,
-		size: size,
-	})
-	c.bytes += size
-	return c.bytes - before
-}
-
-func (c *sizedCache[K, V]) clearAll() int {
-	freed := c.bytes
-	c.entries = nil
-	c.order = nil
-	c.head = 0
-	c.bytes = 0
-	return freed
-}
-
-func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) int {
-	if len(c.entries) == 0 {
-		return 0
-	}
-	before := c.bytes
-	w := c.head
-	for i := c.head; i < len(c.order); i++ {
-		e := c.order[i]
-		if match(e.key) {
-			delete(c.entries, e.key)
-			c.bytes -= e.size
+func evictWeakCaches[T any, PT interface {
+	*T
+	budgetCache
+}](poller poll.Poller, list []weak.Pointer[T], bytes *int, size int) []weak.Pointer[T] {
+	var pacer poll.Pacer
+	r := 0
+	for r < len(list) && *bytes+size > maxAgentCompiledCacheBytes {
+		pacer.Step(poller)
+		c := list[r].Value()
+		if c == nil {
+			list[r] = weak.Pointer[T]{}
+			r++
 			continue
 		}
-		c.order[w] = e
-		w++
+		need := *bytes + size - maxAgentCompiledCacheBytes
+		*bytes -= PT(c).evictOldest(need)
+		if PT(c).bytes() == 0 {
+			PT(c).clearTracked()
+			list[r] = weak.Pointer[T]{}
+			r++
+		}
 	}
-	clear(c.order[w:])
-	c.order = c.order[:w]
-	if w == c.head {
-		c.order = nil
-		c.head = 0
-		c.entries = nil
-		c.bytes = 0
+	if r > 0 {
+		n := len(list) - r
+		if n == 0 {
+			list = nil
+		} else if cap(list) > 64 && n <= cap(list)/4 {
+			compact := make([]weak.Pointer[T], n)
+			poll.Copy(poller, compact, list[r:])
+			list = compact
+		} else {
+			poll.Copy(poller, list, list[r:])
+			poll.Clear(poller, list[n:])
+			list = list[:n]
+		}
 	}
-	return before - c.bytes
+	return list
 }
 
 // compiledCacheBudget bounds the total compiled bytes cached across an agent's eval and Function
@@ -157,70 +143,27 @@ type compiledCacheBudget struct {
 	bytes   int
 	deleted int
 	sweepAt int
+	epoch   uint32
 	evals   []weak.Pointer[evalCache]
 	funcs   []weak.Pointer[funcCache]
 	direct  []weak.Pointer[directEvalCache]
 }
 
+func (b *compiledCacheBudget) needsEpochSweep() bool {
+	if len(b.evals)+len(b.funcs)+len(b.direct) == 0 {
+		return false
+	}
+	return storage.CurrentGCEpoch() != b.epoch
+}
+
 func (b *compiledCacheBudget) sweep(poller poll.Poller) {
-	var pacer poll.Pacer
-	var total int
-	w := 0
-	for _, wp := range b.evals {
-		pacer.Step(poller)
-		if c := wp.Value(); c != nil {
-			if c.cache.bytes > 0 {
-				b.evals[w] = wp
-				w++
-				total += c.cache.bytes
-			} else {
-				c.tracked = false
-			}
-		}
-	}
-	poll.Clear(poller, b.evals[w:])
-	b.evals = b.evals[:w]
-	if w == 0 && cap(b.evals) > 64 {
-		b.evals = nil
-	}
-	w = 0
-	for _, wp := range b.funcs {
-		pacer.Step(poller)
-		if c := wp.Value(); c != nil {
-			if c.cache.bytes > 0 {
-				b.funcs[w] = wp
-				w++
-				total += c.cache.bytes
-			} else {
-				c.tracked = false
-			}
-		}
-	}
-	poll.Clear(poller, b.funcs[w:])
-	b.funcs = b.funcs[:w]
-	if w == 0 && cap(b.funcs) > 64 {
-		b.funcs = nil
-	}
-	w = 0
-	for _, wp := range b.direct {
-		pacer.Step(poller)
-		if c := wp.Value(); c != nil {
-			if c.cache.bytes > 0 {
-				b.direct[w] = wp
-				w++
-				total += c.cache.bytes
-			} else {
-				c.tracked = false
-			}
-		}
-	}
-	poll.Clear(poller, b.direct[w:])
-	b.direct = b.direct[:w]
-	if w == 0 && cap(b.direct) > 64 {
-		b.direct = nil
-	}
-	b.bytes = total
+	var evalBytes, funcBytes, directBytes int
+	b.evals, evalBytes = sweepWeakCaches(poller, b.evals)
+	b.funcs, funcBytes = sweepWeakCaches(poller, b.funcs)
+	b.direct, directBytes = sweepWeakCaches(poller, b.direct)
+	b.bytes = evalBytes + funcBytes + directBytes
 	b.deleted = 0
+	b.epoch = storage.CurrentGCEpoch()
 	b.sweepAt = max(64, (len(b.evals)+len(b.funcs)+len(b.direct))*2)
 }
 
@@ -243,35 +186,10 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	if b.bytes+size <= maxAgentCompiledCacheBytes {
 		return true
 	}
-	var pacer poll.Pacer
-	// Evict oldest caches until the new entry fits.
-	for len(b.direct) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
-		pacer.Step(poller)
-		if c := b.direct[0].Value(); c != nil {
-			b.bytes -= c.cache.clearAll()
-			c.tracked = false
-		}
-		b.direct[0] = weak.Pointer[directEvalCache]{}
-		b.direct = b.direct[1:]
-	}
-	for len(b.evals) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
-		pacer.Step(poller)
-		if c := b.evals[0].Value(); c != nil {
-			b.bytes -= c.cache.clearAll()
-			c.tracked = false
-		}
-		b.evals[0] = weak.Pointer[evalCache]{}
-		b.evals = b.evals[1:]
-	}
-	for len(b.funcs) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
-		pacer.Step(poller)
-		if c := b.funcs[0].Value(); c != nil {
-			b.bytes -= c.cache.clearAll()
-			c.tracked = false
-		}
-		b.funcs[0] = weak.Pointer[funcCache]{}
-		b.funcs = b.funcs[1:]
-	}
+	// Evict oldest entries FIFO across caches until the new entry fits.
+	b.direct = evictWeakCaches(poller, b.direct, &b.bytes, size)
+	b.evals = evictWeakCaches(poller, b.evals, &b.bytes, size)
+	b.funcs = evictWeakCaches(poller, b.funcs, &b.bytes, size)
 	return b.bytes+size <= maxAgentCompiledCacheBytes
 }
 
@@ -283,12 +201,16 @@ type funcKey struct {
 }
 
 type funcCache struct {
-	cache   sizedCache[funcKey, *storage.FuncProto]
+	cache   cache.SizedFIFO[funcKey, *storage.FuncProto]
 	tracked bool
 }
 
+func (c *funcCache) bytes() int               { return c.cache.Bytes() }
+func (c *funcCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
+func (c *funcCache) clearTracked()            { c.tracked = false }
+
 func (c *funcCache) get(k funcKey) *storage.FuncProto {
-	p, _ := c.cache.get(k)
+	p, _ := c.cache.Get(k)
 	return p
 }
 
@@ -297,9 +219,9 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 	if size > maxFuncCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	delta := c.cache.add(k, p, size, maxFuncCache, maxFuncCacheBytes)
+	delta := c.cache.Add(k, p, size, maxFuncCache, maxFuncCacheBytes)
 	b.bytes += delta
-	if !c.tracked && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.funcs = append(b.funcs, weak.Make(c))
 		b.maybeSweep(poller)
@@ -307,7 +229,7 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 }
 
 func (c *funcCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
-	if removed := c.cache.deleteFunc(func(k funcKey) bool {
+	if removed := c.cache.DeleteFunc(func(k funcKey) bool {
 		return k.script == script
 	}); removed > 0 {
 		b.bytes -= removed
@@ -324,12 +246,16 @@ type evalKey struct {
 
 // evalCache holds the compiled code of indirect evals and of ShadowRealm.prototype.evaluate.
 type evalCache struct {
-	cache   sizedCache[evalKey, *storage.FuncProto]
+	cache   cache.SizedFIFO[evalKey, *storage.FuncProto]
 	tracked bool
 }
 
+func (c *evalCache) bytes() int               { return c.cache.Bytes() }
+func (c *evalCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
+func (c *evalCache) clearTracked()            { c.tracked = false }
+
 func (c *evalCache) get(k evalKey) *storage.FuncProto {
-	p, _ := c.cache.get(k)
+	p, _ := c.cache.Get(k)
 	return p
 }
 
@@ -338,9 +264,9 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
+	delta := c.cache.Add(k, p, size, maxEvalCache, maxEvalCacheBytes)
 	b.bytes += delta
-	if !c.tracked && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.evals = append(b.evals, weak.Make(c))
 		b.maybeSweep(poller)
@@ -348,7 +274,7 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 }
 
 func (c *evalCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
-	if removed := c.cache.deleteFunc(func(k evalKey) bool {
+	if removed := c.cache.DeleteFunc(func(k evalKey) bool {
 		return k.script == script
 	}); removed > 0 {
 		b.bytes -= removed
@@ -364,12 +290,16 @@ type directEvalKey struct {
 }
 
 type directEvalCache struct {
-	cache   sizedCache[directEvalKey, *storage.FuncProto]
+	cache   cache.SizedFIFO[directEvalKey, *storage.FuncProto]
 	tracked bool
 }
 
+func (c *directEvalCache) bytes() int               { return c.cache.Bytes() }
+func (c *directEvalCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
+func (c *directEvalCache) clearTracked()            { c.tracked = false }
+
 func (c *directEvalCache) get(k directEvalKey) *storage.FuncProto {
-	p, _ := c.cache.get(k)
+	p, _ := c.cache.Get(k)
 	return p
 }
 
@@ -378,9 +308,9 @@ func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k dire
 	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
 		return
 	}
-	delta := c.cache.add(k, p, size, maxEvalCache, maxEvalCacheBytes)
+	delta := c.cache.Add(k, p, size, maxEvalCache, maxEvalCacheBytes)
 	b.bytes += delta
-	if !c.tracked && c.cache.bytes > 0 {
+	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.direct = append(b.direct, weak.Make(c))
 		b.maybeSweep(poller)

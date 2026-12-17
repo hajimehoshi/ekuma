@@ -678,22 +678,22 @@ const (
 
 // EvalCacheLen returns the number of entries in the realm's eval cache.
 func EvalCacheLen(cx *ExecutionContext) int {
-	return cx.realm.evals.cache.len()
+	return cx.realm.evals.cache.Len()
 }
 
 // FuncCacheLen returns the number of entries in the realm's dynamic function cache.
 func FuncCacheLen(cx *ExecutionContext) int {
-	return cx.realm.funcs.cache.len()
+	return cx.realm.funcs.cache.Len()
 }
 
 // RegExpCacheLen returns the number of entries in the agent's compiled RegExp cache.
 func RegExpCacheLen(cx *ExecutionContext) int {
-	return cx.regExps.cache.len()
+	return cx.regExps.cache.Len()
 }
 
 // RegExpCacheBytes returns the total accounted byte size in the agent's compiled RegExp cache.
 func RegExpCacheBytes(cx *ExecutionContext) int {
-	return cx.regExps.cache.bytes
+	return cx.regExps.cache.Bytes()
 }
 
 // MaxRegExpCacheBytes is the maximum byte budget of the compiled RegExp cache.
@@ -945,19 +945,19 @@ func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
 	ec1.add(nil, &budget, evalKey{src: "s1", script: scriptA}, smallProto)
 	fc.add(nil, &budget, funcKey{params: "a", body: "return a", script: scriptA}, smallProto)
 	beforeBytes := budget.bytes
-	if beforeBytes <= 0 || ec1.cache.len() != 1 || fc.cache.len() != 1 {
-		t.Fatalf("unexpected initial cache state: bytes=%d ec1=%d fc=%d", beforeBytes, ec1.cache.len(), fc.cache.len())
+	if beforeBytes <= 0 || ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
+		t.Fatalf("unexpected initial cache state: bytes=%d ec1=%d fc=%d", beforeBytes, ec1.cache.Len(), fc.cache.Len())
 	}
 	// Make budget look nearly full so b.reserve would evict ec1/fc if called for an oversized entry.
 	budget.bytes = maxAgentCompiledCacheBytes - 100
 	oversizedProto := storage.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("y", maxEvalCacheBytes+1024))}, nil)
 	ec2.add(nil, &budget, evalKey{src: "big", script: scriptB}, oversizedProto)
-	if ec1.cache.len() != 1 || fc.cache.len() != 1 {
-		t.Errorf("oversized evalCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.len(), fc.cache.len())
+	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
+		t.Errorf("oversized evalCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
 	}
 	fc.add(nil, &budget, funcKey{params: "", body: "big", script: scriptB}, oversizedProto)
-	if ec1.cache.len() != 1 || fc.cache.len() != 1 {
-		t.Errorf("oversized funcCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.len(), fc.cache.len())
+	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
+		t.Errorf("oversized funcCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
 	}
 
 	// Reset budget.bytes to the true live bytes and verify deleteScript decrements budget.bytes.
@@ -1002,7 +1002,7 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 		}
 	}
 
-	wantBytes := ec.cache.bytes + fc.cache.bytes
+	wantBytes := ec.cache.Bytes() + fc.cache.Bytes()
 	if budget.bytes != wantBytes {
 		t.Errorf("budget.bytes before sweep = %d, want %d", budget.bytes, wantBytes)
 	}

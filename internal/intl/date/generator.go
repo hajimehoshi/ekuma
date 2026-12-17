@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
@@ -80,15 +81,15 @@ func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
 
 const maxGeneratorCache = 128
 
-var generators = genCache[generatorKey, *generator]{
-	max: maxGeneratorCache,
+var generators = cache.TwoGen[generatorKey, *generator]{
+	Max: maxGeneratorCache,
 }
 
 // generatorFor returns the generator of the available locale tag t for the calendar cal.
 func generatorFor(t locale.Tag, cal string) *generator {
 	// Construction depends only on t's base name, effective region, and "hc" and "nu" keywords.
 	k := makeGeneratorKey(t, cal)
-	if g, ok := generators.get(k); ok {
+	if g, ok := generators.Get(k); ok {
 		return g
 	}
 	k.base = strings.Clone(k.base)
@@ -96,7 +97,7 @@ func generatorFor(t locale.Tag, cal string) *generator {
 	k.nu = strings.Clone(k.nu)
 	k.hc = strings.Clone(k.hc)
 	k.calendar = strings.Clone(k.calendar)
-	return generators.store(k, newGenerator(t, cal))
+	return generators.Store(k, newGenerator(t, cal))
 }
 
 // canonicalItems are the patterns of single fields that every generator has.

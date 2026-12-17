@@ -414,3 +414,42 @@ func TestConcurrentSharedStrings(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestConcurrentSharedStringTransitions(t *testing.T) {
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Go(func() {
+			var vm ekuma.VM
+			ctx := context.Background()
+			v, err := runScript(ctx, &vm, "transitions.js", `(() => {
+				let sum = 0;
+				for (let i = 0; i < 200; i++) {
+					const a = {};
+					a.x = i; a.y = 1; a.length = 2; a.value = 3; a.done = false;
+					const b = {};
+					b.y = i; b.x = 1; b.value = 2; b.done = true; b.next = 3;
+					const c = {};
+					c.length = i; c.value = 1; c.done = false; c.next = 2; c.x = 3;
+					const d = {};
+					d.value = i; d.done = true; d.x = 1; d.y = 2; d.length = 3;
+					sum += a.x + b.y + c.length + d.value;
+				}
+				return sum;
+			})()`)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if got := v.Float(); got != 79600 {
+				errs <- fmt.Errorf("sum = %v, want 79600", got)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}

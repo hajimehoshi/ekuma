@@ -6,6 +6,7 @@ package date
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
 
@@ -209,11 +210,11 @@ type styleFormatCacheKey struct {
 const maxFormatCache = 128
 
 var (
-	formatCache = genCache[formatCacheKey, *Format]{
-		max: maxFormatCache,
+	formatCache = cache.TwoGen[formatCacheKey, *Format]{
+		Max: maxFormatCache,
 	}
-	styleFormatCache = genCache[styleFormatCacheKey, *Format]{
-		max: maxFormatCache,
+	styleFormatCache = cache.TwoGen[styleFormatCacheKey, *Format]{
+		Max: maxFormatCache,
 	}
 )
 
@@ -227,7 +228,7 @@ func NewFormat(l, cal, hc, nu string, c Components) *Format {
 		nu:     nu,
 		comp:   c,
 	}
-	if f, ok := formatCache.get(k); ok {
+	if f, ok := formatCache.Get(k); ok {
 		return f
 	}
 	l = strings.Clone(l)
@@ -258,7 +259,7 @@ func NewFormat(l, cal, hc, nu string, c Components) *Format {
 		t = t.WithKeyword("nu", nu)
 	}
 	f := newFormatForTag(t, cal, hc, k.comp)
-	return formatCache.store(k, f)
+	return formatCache.Store(k, f)
 }
 
 func newFormatForTag(t locale.Tag, cal, hc string, c Components) *Format {
@@ -312,7 +313,7 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 		dateStyle: dateStyle,
 		timeStyle: timeStyle,
 	}
-	if f, ok := styleFormatCache.get(k); ok {
+	if f, ok := styleFormatCache.Get(k); ok {
 		return f
 	}
 	l = strings.Clone(l)
@@ -362,7 +363,7 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	if dateStyle != "" {
 		f.numbers, _ = d.calendar("N" + styleLetter(dateStyle))
 	}
-	return styleFormatCache.store(k, f)
+	return styleFormatCache.Store(k, f)
 }
 
 func (g *generator) timeStylePattern(style, hc string) pattern {

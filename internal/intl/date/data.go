@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
@@ -88,11 +89,11 @@ type localeDataKey struct {
 const maxLocaleDataCache = 128
 
 var (
-	localeDataCache = genCache[localeDataKey, *localeData]{
-		max: maxLocaleDataCache,
+	localeDataCache = cache.TwoGen[localeDataKey, *localeData]{
+		Max: maxLocaleDataCache,
 	}
-	localeChainCache = genCache[locale.CLDR, []locale.CLDR]{
-		max: maxLocaleDataCache,
+	localeChainCache = cache.TwoGen[locale.CLDR, []locale.CLDR]{
+		Max: maxLocaleDataCache,
 	}
 )
 
@@ -102,12 +103,12 @@ func localeDataFor(l locale.CLDR, cal string) *localeData {
 		locale:   l,
 		calendar: cal,
 	}
-	if d, ok := localeDataCache.get(k); ok {
+	if d, ok := localeDataCache.Get(k); ok {
 		return d
 	}
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
 	k.calendar = strings.Clone(k.calendar)
-	return localeDataCache.store(k, newLocaleData(k.locale, k.calendar))
+	return localeDataCache.Store(k, newLocaleData(k.locale, k.calendar))
 }
 
 // newLocaleData returns the data of the CLDR locale l for the calendar cal.
@@ -122,7 +123,7 @@ func newLocaleData(l locale.CLDR, cal string) *localeData {
 }
 
 func localeChainFor(l locale.CLDR) []locale.CLDR {
-	if c, ok := localeChainCache.get(l); ok {
+	if c, ok := localeChainCache.Get(l); ok {
 		return c
 	}
 	key := locale.CLDR(strings.Clone(string(l)))
@@ -130,7 +131,7 @@ func localeChainFor(l locale.CLDR) []locale.CLDR {
 	for c, ok := key, true; ok; c, ok = locale.Parent(c) {
 		chain = append(chain, c)
 	}
-	return localeChainCache.store(key, chain)
+	return localeChainCache.Store(key, chain)
 }
 
 // lookupStatus returns the field key of the records in m for the locale and its three-state

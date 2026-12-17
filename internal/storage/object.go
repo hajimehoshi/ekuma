@@ -305,6 +305,37 @@ func (t *textTailObject) init() *Object {
 	return newText(&t.textObject)
 }
 
+// keyTextObject is a textObject for an interned string or symbol, carrying a monotonic keyID
+// so shape transitions can key on keyID without taking weak pointers to shared strings.
+type keyTextObject struct {
+	textObject
+	keyID uint64
+}
+
+// keyTextTailObject is a keyTextObject together with its tail.
+type keyTextTailObject struct {
+	keyTextObject
+	tail objectTail
+}
+
+func (t *keyTextTailObject) init() *Object {
+	t.objectTail = &t.tail
+	return newText(&t.textObject)
+}
+
+const (
+	_ = -uint(unsafe.Offsetof(keyTextObject{}.textObject))
+	_ = -uint(unsafe.Offsetof(keyTextTailObject{}.keyTextObject))
+)
+
+// propertyKeyID returns the monotonic key ID of an interned string or symbol.
+func (o *Object) propertyKeyID() uint64 {
+	if ValidateExec && (o.kind != KindSymbol && (o.kind != KindString || o.flags&objInterned == 0)) {
+		panic("storage: propertyKeyID on non-key object")
+	}
+	return (*keyTextObject)(unsafe.Pointer(o)).keyID
+}
+
 // objectTail holds the fields of an object that plain objects do not use.
 type objectTail struct {
 	// elemsData, elemsLen, and elemsCap hold the dense array-index elements: *Value when

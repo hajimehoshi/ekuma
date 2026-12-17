@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
@@ -293,19 +294,19 @@ type specificZoneKey struct {
 
 const maxSpecificZoneCache = 128
 
-var specificZoneCache = genCache[specificZoneKey, string]{
-	max: maxSpecificZoneCache,
+var specificZoneCache = cache.TwoGen[specificZoneKey, string]{
+	Max: maxSpecificZoneCache,
 }
 
 func lookupSpecificZoneCache(k specificZoneKey) (string, bool) {
-	return specificZoneCache.get(k)
+	return specificZoneCache.Get(k)
 }
 
 func storeSpecificZoneCache(k specificZoneKey, v string) {
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
 	k.id = strings.Clone(k.id)
 	k.mz = strings.Clone(k.mz)
-	specificZoneCache.store(k, strings.Clone(v))
+	specificZoneCache.Store(k, strings.Clone(v))
 }
 
 func (z *zoneFormatter) lookupSpecific(id, mzName string, long, dst bool) string {

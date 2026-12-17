@@ -24,9 +24,10 @@ type shapeKey struct {
 	flags uint8
 }
 
-// transitionKey identifies a transition in [transitionTable.rest] without keeping the key alive.
+// transitionKey identifies a transition in [transitionTable.rest] without keeping the key alive
+// or taking a weak pointer to shared strings.
 type transitionKey struct {
-	key   weak.Pointer[Object]
+	keyID uint64
 	flags uint8
 }
 
@@ -55,6 +56,8 @@ const (
 // A shared shape never changes, so an inline cache that remembers one stays valid for as long
 // as the prototypes it looked through keep their properties.
 type Shape struct {
+	id uint64
+
 	// space and realm identify where the objects with this shape were created.
 	space *Space
 	realm *RealmPart
@@ -226,7 +229,7 @@ func (t *transitionTable) get(key *Object, flags uint8) *Shape {
 		return nil
 	}
 	return t.rest.get(transitionKey{
-		key:   weak.Make(key),
+		keyID: key.propertyKeyID(),
 		flags: flags,
 	})
 }
@@ -241,7 +244,7 @@ func (t *transitionTable) put(s *Shape) {
 		}
 		t.only = weak.Pointer[Shape]{}
 		t.rest.put(transitionKey{
-			key:   weak.Make(only.key),
+			keyID: only.key.propertyKeyID(),
 			flags: only.flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
@@ -249,7 +252,7 @@ func (t *transitionTable) put(s *Shape) {
 		t.rest.sweep(nil)
 	}
 	t.rest.put(transitionKey{
-		key:   weak.Make(s.key),
+		keyID: s.key.propertyKeyID(),
 		flags: s.flags,
 	}, s, transitionsMinSweep, true, nil)
 }
@@ -449,6 +452,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		transSlot = sp.nextTransSlot
 	}
 	t := &Shape{
+		id:        sp.allocShapeID(),
 		space:     sp,
 		realm:     s.realm,
 		proto:     s.proto,
@@ -691,6 +695,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 		hint += 8
 	}
 	t := &Shape{
+		id:      s.space.allocShapeID(),
 		space:   s.space,
 		realm:   s.realm,
 		proto:   s.proto,
@@ -800,6 +805,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 // it takes from s. Only the object that has s may call it.
 func (s *Shape) handOver() *Shape {
 	t := &Shape{
+		id:      s.space.allocShapeID(),
 		space:   s.space,
 		realm:   s.realm,
 		proto:   s.proto,
@@ -852,6 +858,7 @@ func (sp *Space) newShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 	}
 	sp.nextTransSlot++
 	s := &Shape{
+		id:        sp.allocShapeID(),
 		space:     sp,
 		realm:     r,
 		proto:     proto,

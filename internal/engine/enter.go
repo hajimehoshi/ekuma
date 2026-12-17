@@ -190,6 +190,11 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			cx.releaseStack()
 			if cx.jobs.isEmpty() {
 				cx.SweepStale()
+				if !cx.unusable.Load() && cx.compiledCaches.needsEpochSweep() {
+					cx.protect(func() {
+						cx.compiledCaches.sweep(cx)
+					})
+				}
 			}
 		}
 		cx.entered.Add(-1)

@@ -4,38 +4,51 @@
 package storage
 
 import (
+	"sync/atomic"
+
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
+
+// privateNameKeyIDBit separates process-wide private name key IDs from shared and per-Space IDs.
+const privateNameKeyIDBit uint64 = 1 << 63
+
+var nextPrivateNameID atomic.Uint64
 
 // NewSymbol returns a new symbol. desc is its description when hasDesc is set.
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 	// Detach desc so the symbol and Space.symbolRegistry never retain a foreign realm's
 	// inline text object or a larger parent string backing buffer.
 	desc = wtf8.Clone(&sp.Poller, desc)
+	keyID := sp.strings.allocKeyID()
 	if hasDesc {
-		return (&textTailObject{
+		return (&keyTextTailObject{
 			kind:  KindSymbol,
 			shape: sp.symbolShape,
 			text:  desc,
+			keyID: keyID,
 			tail:  objectTail{ext: true},
 		}).init()
 	}
-	return newText(&textObject{
+	o := &keyTextObject{
 		kind:       KindSymbol,
 		shape:      sp.symbolShape,
 		text:       desc,
 		objectTail: &zeroTail,
-	})
+		keyID:      keyID,
+	}
+	return newText(&o.textObject)
 }
 
 // NewPrivateName returns a new private name whose description is desc.
 func NewPrivateName(desc wtf8.String) *Object {
-	return newText(&textObject{
+	o := &keyTextObject{
 		kind:       KindSymbol,
 		class:      ClassPrivateName,
 		text:       desc,
 		objectTail: &zeroTail,
-	})
+		keyID:      privateNameKeyIDBit | nextPrivateNameID.Add(1),
+	}
+	return newText(&o.textObject)
 }
 
 const symbolRegistryMinSweep = 64

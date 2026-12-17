@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -89,16 +90,16 @@ type formatterKey struct {
 
 const maxNumberFormatterCache = 128
 
-var numberFormatterCache = genCache[formatterKey, Formatter]{
-	max: maxNumberFormatterCache,
+var numberFormatterCache = cache.TwoGen[formatterKey, Formatter]{
+	Max: maxNumberFormatterCache,
 }
 
 func lookupNumberFormatterCache(k formatterKey) (Formatter, bool) {
-	return numberFormatterCache.get(k)
+	return numberFormatterCache.Get(k)
 }
 
 func storeNumberFormatterCache(k formatterKey, f Formatter) Formatter {
-	return numberFormatterCache.store(k, f)
+	return numberFormatterCache.Store(k, f)
 }
 
 // NewFormatter returns a formatter with the options o.

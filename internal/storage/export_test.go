@@ -225,13 +225,15 @@ func NewLargeInternedObjectForTest(r *RealmPart, s wtf8.String, kept bool) *Obje
 	if kept {
 		flags |= objKept
 	}
-	return newText(&textObject{
+	o := &keyTextObject{
 		kind:       KindString,
 		flags:      flags,
 		shape:      sharedStringShape,
 		text:       wtf8.Clone(&r.Poller, s),
 		objectTail: &zeroTail,
-	})
+		keyID:      r.strings.allocKeyID(),
+	}
+	return newText(&o.textObject)
 }
 
 // LookupInternedForTest looks up s in r's interned string tables without inserting.
@@ -361,11 +363,6 @@ func PinSlotsForTest(o *Object) []Value {
 	o.pinned |= pinnedSlots
 	s := o.slotsSlice()
 	return s[:cap(s)]
-}
-
-// CurrentGCEpoch exposes currentGCEpoch for tests.
-func CurrentGCEpoch() uint32 {
-	return currentGCEpoch()
 }
 
 // LargeInternedCountForTest returns the number of entries in r.strings.large.entries.

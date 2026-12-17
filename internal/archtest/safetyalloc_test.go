@@ -1398,8 +1398,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	// internal/engine
 	"engine.ExecutionContext.PutValueScratch":     "guarded by cap(buf) <= maxValueScratchCap",
 	"engine.ExecutionContext.TransferArrayBuffer": "chunked loop at storage.PollChunk with cx.Poll()",
-	"engine.sizedCache.add":                       "bounded by fixed cache maxEntries",
-	"engine.sizedCache.deleteFunc":                "bounded by fixed cache maxEntries",
 	"engine.generator.closeUpvals":                "unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close",
 	"engine.agent.releaseStack":                   "guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)",
 	"engine.agent.clearStale":                     "exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)",
@@ -1434,13 +1432,10 @@ var bulkBuiltinAllowlist = map[string]string{
 	"localetag.lower": "guarded by len(s) <= pollStep || poller == nil",
 
 	// internal/intl & internal/builtin/intl
-	"intl/locale.cloneStrings":       "chunked loop at sortChunk (1<<14) with poller.Poll()",
-	"intl/locale.replaceAliases":     "chunked left-shift loop at sortChunk (1<<14) with poller.Poll()",
-	"intl/number.genCache.putLocked": "clears fixed-size cache map generation",
-	"intl/date.genCache.putLocked":   "clears fixed-size cache map generation",
-	"intl/date.genCache.clear":       "clears fixed-size cache map generations",
-	"builtin/intl.createCollator":    "clears fixed-size realm cache map (maxCachedCollators)",
-	"builtin/intl.asciiLower":        "guarded by len(s) <= chunk",
+	"intl/locale.cloneStrings":    "chunked loop at sortChunk (1<<14) with poller.Poll()",
+	"intl/locale.replaceAliases":  "chunked left-shift loop at sortChunk (1<<14) with poller.Poll()",
+	"builtin/intl.createCollator": "clears fixed-size realm cache map (maxCachedCollators)",
+	"builtin/intl.asciiLower":     "guarded by len(s) <= chunk",
 
 	// internal/wtf8
 	"wtf8.copyStringChunks":   "copies one chunk at a time (<= pollChunk) in a polled loop",

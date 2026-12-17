@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -22,17 +23,17 @@ const maxRegExpCacheBytes = 256 << 10
 const maxRegExpCachePattern = 128 << 10
 
 type regExpCache struct {
-	cache sizedCache[bytecode.RegExp, *regexp.Regexp]
+	cache cache.SizedFIFO[bytecode.RegExp, *regexp.Regexp]
 }
 
 func (c *regExpCache) get(k bytecode.RegExp) *regexp.Regexp {
-	re, _ := c.cache.get(k)
+	re, _ := c.cache.Get(k)
 	return re
 }
 
 func (c *regExpCache) add(k bytecode.RegExp, re *regexp.Regexp) {
 	size := max(len(k.Pattern)+len(k.Flags), re.ByteSize())
-	c.cache.add(k, re, size, regExpCacheLimit, maxRegExpCacheBytes)
+	c.cache.Add(k, re, size, regExpCacheLimit, maxRegExpCacheBytes)
 }
 
 func (cx *ExecutionContext) regExpShape() *storage.Shape {

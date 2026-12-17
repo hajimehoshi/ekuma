@@ -1733,8 +1733,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.asyncWaiters.clearCleanup":                           "stops block cleanups during agent teardown or when last waiter is removed",
 	"engine.ExecutionContext.deliverWaiterBatchLocked":           "bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock",
 	"engine.sweepAgentBlocks":                                    "GC cleanup goroutine with no execution context",
-	"engine.sizedCache.add":                                      "evicts FIFO cache bounded by maxEntries (256)",
-	"engine.sizedCache.deleteFunc":                               "evicts FIFO cache bounded by maxEntries (256)",
 	"engine.generator.closeUpvals":                               "detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind",
 	"engine.diagnosticFunctionName":                              "prefix length capped by const limit = 1000 (at most 167 iterations)",
 	"engine.frame.leaveScopes":                                   "pops dynamic scopes of one frame during block or exception unwind",

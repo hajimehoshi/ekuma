@@ -26,6 +26,15 @@ type stringTable struct {
 	// meanwhile are kept alive with the agent.
 	keepNew   bool
 	idleCalls uint8
+	nextKeyID uint64
+}
+
+func (t *stringTable) allocKeyID() uint64 {
+	if t.nextKeyID == 0 {
+		t.nextKeyID = sharedKeyIDEnd
+	}
+	t.nextKeyID++
+	return t.nextKeyID
 }
 
 var largeStringSeed = maphash.MakeSeed()
@@ -292,11 +301,14 @@ type sharedStringTable struct {
 
 // sharedStringObjects are the objects of the strings of a sharedStringTable.
 type sharedStringObjects struct {
-	empty  textObject
-	ascii  [128]textObject
-	common [commonKeyCount]textObject
-	typeof [typeofCount]textObject
+	empty  keyTextObject
+	ascii  [128]keyTextObject
+	common [commonKeyCount]keyTextObject
+	typeof [typeofCount]keyTextObject
 }
+
+// sharedKeyIDEnd is the highest monotonic property key ID assigned to [sharedStrings].
+var sharedKeyIDEnd uint64
 
 // sharedStringShape is the shape of all JavaScript strings. It belongs to no agent and no
 // realm: property lookup on a string continues at the String.prototype of the executing realm.
@@ -319,19 +331,22 @@ var sharedStrings = newSharedStringTable()
 func newSharedStringTable() sharedStringTable {
 	objs := new(sharedStringObjects)
 	var t sharedStringTable
-	newString := func(o *textObject, s wtf8.String) *Object {
-		*o = textObject{
+	var nextID uint64
+	newString := func(o *keyTextObject, s wtf8.String) *Object {
+		nextID++
+		*o = keyTextObject{
 			kind:       KindString,
 			flags:      objInterned | objKept | objASCIIKnown | objASCII,
 			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
+			keyID:      nextID,
 		}
 		// The array index is known from the start, so that no agent writes it.
 		if i, ok := StringIndex(s); ok {
 			o.length = i + 1
 		}
-		return newText(o)
+		return newText(&o.textObject)
 	}
 	t.empty = ObjectValue(newString(&objs.empty, ""))
 	for i := range objs.ascii {
@@ -343,6 +358,7 @@ func newSharedStringTable() sharedStringTable {
 	for i, name := range typeofNames {
 		t.typeofs[i] = ObjectValue(newString(&objs.typeof[i], name))
 	}
+	sharedKeyIDEnd = nextID
 	return t
 }
 
@@ -445,14 +461,15 @@ var fixedStringMap = func() map[wtf8.String]fixedStringRef {
 func (sp *Space) InitWellKnownSymbols() {
 	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
 	// its own.
-	wellKnown := new([wellKnownSymbolCount]textTailObject)
+	wellKnown := new([wellKnownSymbolCount]keyTextTailObject)
 	symShape := sp.symbolShape
 	for i, name := range wellKnownSymbolNames {
 		t := &wellKnown[i]
-		*t = textTailObject{
+		*t = keyTextTailObject{
 			kind:  KindSymbol,
 			shape: symShape,
 			text:  name,
+			keyID: sp.strings.allocKeyID(),
 			tail:  objectTail{ext: true},
 		}
 		sp.keys.wellKnown[i] = t.init()
@@ -510,13 +527,15 @@ func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 	if t.keepNew {
 		flags |= objKept
 	}
-	return newText(&textObject{
+	o := &keyTextObject{
 		kind:       KindString,
 		flags:      flags,
 		shape:      sharedStringShape,
 		text:       s,
 		objectTail: &zeroTail,
-	})
+		keyID:      t.allocKeyID(),
+	}
+	return newText(&o.textObject)
 }
 
 // add creates the property key of the detached string s, which must not be interned.

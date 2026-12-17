@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -184,16 +185,16 @@ type defaultCompactKey struct {
 
 const maxDefaultCompactCache = 256
 
-var defaultCompactCache = genCache[defaultCompactKey, *compact]{
-	max: maxDefaultCompactCache,
+var defaultCompactCache = cache.TwoGen[defaultCompactKey, *compact]{
+	Max: maxDefaultCompactCache,
 }
 
 func lookupDefaultCompact(k defaultCompactKey) (*compact, bool) {
-	return defaultCompactCache.get(k)
+	return defaultCompactCache.Get(k)
 }
 
 func storeDefaultCompact(k defaultCompactKey, c *compact) *compact {
-	return defaultCompactCache.store(k, c)
+	return defaultCompactCache.Store(k, c)
 }
 
 // defaultCompactFor returns the cached compact patterns of the CLDR locale's default

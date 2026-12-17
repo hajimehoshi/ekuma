@@ -40,6 +40,7 @@ type Space struct {
 	protoElemsDirty bool
 
 	lastReadShapeID uint32
+	nextShapeID     uint64
 
 	nextTransSlot        uint8
 	transCachePuts       uint8
@@ -87,9 +88,18 @@ type Space struct {
 	hostDefinedValue any
 }
 
+func (sp *Space) allocShapeID() uint64 {
+	if sp == nil {
+		return 0
+	}
+	sp.nextShapeID++
+	return sp.nextShapeID
+}
+
 // InitPrimitiveShapes initializes the agent's realm-independent symbol shape.
 func (sp *Space) InitPrimitiveShapes() {
 	sp.symbolShape = &Shape{
+		id:    sp.allocShapeID(),
 		space: sp,
 		small: []shapeEntry{},
 	}
@@ -112,6 +122,11 @@ func (sp *Space) SetHostDefined(v any)           { sp.hostDefinedValue = v }
 // ReleaseTransCache drops the strong pin on the shape transition cache.
 func (sp *Space) ReleaseTransCache() {
 	sp.transCache = nil
+}
+
+// CurrentGCEpoch returns the current completed garbage collection cycle count.
+func CurrentGCEpoch() uint32 {
+	return currentGCEpoch()
 }
 
 // SweepStale advances weak-table sweeping for interned strings and the symbol registry
