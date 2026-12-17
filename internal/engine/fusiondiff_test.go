@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,11 +39,19 @@ func newDiffContextTier(tb testing.TB, tier uint8) *engine.ExecutionContext {
 // string comparing primitive types, -0 vs +0, NaN, array holes, TypedArray elements, plain object
 // properties, and thrown JS error types.
 func snapshotOutcome(cx *engine.ExecutionContext, v storage.Value, err error) string {
+	return snapshotOutcomeMode(cx, v, err, false)
+}
+
+func snapshotOutcomeWithStack(cx *engine.ExecutionContext, v storage.Value, err error) string {
+	return snapshotOutcomeMode(cx, v, err, true)
+}
+
+func snapshotOutcomeMode(cx *engine.ExecutionContext, v storage.Value, err error, includeStack bool) string {
 	var out string
 	cx.Run(func() {
 		if err != nil {
 			if ex, ok := errors.AsType[*storage.Error](err); ok {
-				out = "THROW:" + snapshotError(cx, ex.Value)
+				out = "THROW:" + snapshotErrorMode(cx, ex.Value, includeStack)
 				return
 			}
 			out = "ERR:" + err.Error()
@@ -51,17 +62,38 @@ func snapshotOutcome(cx *engine.ExecutionContext, v storage.Value, err error) st
 	return out
 }
 
+var stackLocPattern = regexp.MustCompile(`:\d+:\d+`)
+
 func snapshotError(cx *engine.ExecutionContext, v storage.Value) string {
+	return snapshotErrorMode(cx, v, false)
+}
+
+func snapshotErrorMode(cx *engine.ExecutionContext, v storage.Value, includeStack bool) string {
 	if v.IsObject() {
 		o := v.Object()
-		nameKey := storage.NamedKey(cx.Intern(wtf8.String("name")))
-		// Walk prototype chain without invoking JS getters.
-		for cur := o; cur != nil; cur = cx.ProtoOf(cur) {
-			if d, ok := cx.GetOwnProperty(cur, nameKey); ok && !d.IsAccessor() && d.Value().IsString() {
-				return string(d.Value().String())
+		lookupString := func(prop string) (string, bool) {
+			key := storage.NamedKey(cx.Intern(wtf8.String(prop)))
+			// Walk prototype chain without invoking JS getters.
+			for cur := o; cur != nil; cur = cx.ProtoOf(cur) {
+				if d, ok := cx.GetOwnProperty(cur, key); ok && !d.IsAccessor() && d.Value().IsString() {
+					return string(d.Value().String()), true
+				}
 			}
+			return "", false
 		}
-		return "Object"
+		name, hasName := lookupString("name")
+		if !hasName {
+			return "Object"
+		}
+		if !includeStack {
+			return name
+		}
+		msg, _ := lookupString("message")
+		var locs []string
+		if stack, ok := cx.ErrorStack(v); ok {
+			locs = stackLocPattern.FindAllString(string(stack), -1)
+		}
+		return fmt.Sprintf("%s:%q@%s", name, msg, strings.Join(locs, ","))
 	}
 	return snapshotValue(cx, v, map[*storage.Object]int{}, 0)
 }
@@ -176,7 +208,14 @@ func snapshotValue(cx *engine.ExecutionContext, v storage.Value, seen map[*stora
 	return b.String()
 }
 
-func assertFusionDiff(tb testing.TB, cxFast, cxQuiet, cxRef *engine.ExecutionContext, src string) {
+func newSlowRefContext(tb testing.TB) *engine.ExecutionContext {
+	tb.Helper()
+	cx := newDiffContextTier(tb, engine.ExecTierSlow)
+	engine.SetDisableQuietKernels(cx, true)
+	return cx
+}
+
+func assertFusionDiff(tb testing.TB, cxFast, cxQuiet, cxRef, cxUnopt *engine.ExecutionContext, src string) {
 	tb.Helper()
 	u, err := engine.ParseUnboundScript(nil, "fusion_diff.js", src)
 	if err != nil {
@@ -188,18 +227,27 @@ func assertFusionDiff(tb testing.TB, cxFast, cxQuiet, cxRef *engine.ExecutionCon
 	if err != nil {
 		tb.Fatalf("BindUnfusedScript failed: %v\nsource:\n%s", err, src)
 	}
+	unoptScript, err := engine.ParseUnoptimizedScript(cxUnopt, "fusion_diff.js", wtf8.FromValidUTF8(nil, src))
+	if err != nil {
+		tb.Fatalf("ParseUnoptimizedScript failed: %v\nsource:\n%s", err, src)
+	}
 	fastVal, _, fastErr := fastScript.ScriptEvaluation()
 	quietVal, _, quietErr := quietScript.ScriptEvaluation()
 	refVal, _, refErr := refScript.ScriptEvaluation()
+	unoptVal, _, unoptErr := unoptScript.ScriptEvaluation()
 
-	gotFast := snapshotOutcome(cxFast, fastVal, fastErr)
-	gotQuiet := snapshotOutcome(cxQuiet, quietVal, quietErr)
-	gotRef := snapshotOutcome(cxRef, refVal, refErr)
+	gotFast := snapshotOutcomeWithStack(cxFast, fastVal, fastErr)
+	gotQuiet := snapshotOutcomeWithStack(cxQuiet, quietVal, quietErr)
+	gotRef := snapshotOutcomeWithStack(cxRef, refVal, refErr)
+	gotUnopt := snapshotOutcomeWithStack(cxUnopt, unoptVal, unoptErr)
 	if gotFast != gotRef {
 		tb.Errorf("fast vs slow-unfused mismatch:\n  fast: %s\n  ref:  %s\nsource:\n%s", gotFast, gotRef, src)
 	}
 	if gotQuiet != gotRef {
 		tb.Errorf("quiet vs slow-unfused mismatch:\n  quiet: %s\n  ref:   %s\nsource:\n%s", gotQuiet, gotRef, src)
+	}
+	if gotUnopt != gotRef {
+		tb.Errorf("slow-unoptimized vs slow-unfused mismatch:\n  unopt: %s\n  ref:   %s\nsource:\n%s", gotUnopt, gotRef, src)
 	}
 }
 
@@ -880,8 +928,9 @@ func TestFusionDifferential(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cxFast := newDiffContextTier(t, engine.ExecTierDefault)
 			cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
-			cxRef := newDiffContextTier(t, engine.ExecTierSlow)
-			assertFusionDiff(t, cxFast, cxQuiet, cxRef, tc.src)
+			cxRef := newSlowRefContext(t)
+			cxUnopt := newSlowRefContext(t)
+			assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, tc.src)
 		})
 	}
 }
@@ -1131,8 +1180,9 @@ func buildFuzzedFusionProgram(data []byte) string {
 func TestOpIncUpvalLoopDstWrite(t *testing.T) {
 	cxFast := newDiffContextTier(t, engine.ExecTierDefault)
 	cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
-	cxRef := newDiffContextTier(t, engine.ExecTierSlow)
-	assertFusionDiff(t, cxFast, cxQuiet, cxRef, `(function() {
+	cxRef := newSlowRefContext(t)
+	cxUnopt := newSlowRefContext(t)
+	assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, `(function() {
 		let limit = 5;
 		function runLt() {
 			let i = 0;
@@ -1309,13 +1359,87 @@ func FuzzFusionDifferential(f *testing.F) {
 
 	cxFast := newDiffContextTier(f, engine.ExecTierDefault)
 	cxQuiet := newDiffContextTier(f, engine.ExecTierQuiet)
-	cxRef := newDiffContextTier(f, engine.ExecTierSlow)
+	cxRef := newSlowRefContext(f)
+	cxUnopt := newSlowRefContext(f)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 64 {
 			data = data[:64]
 		}
 		src := buildFuzzedFusionProgram(data)
-		assertFusionDiff(t, cxFast, cxQuiet, cxRef, src)
+		assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, src)
 	})
+}
+
+const diffScriptAssertPrelude = `
+function assert(cond, msg) {
+	if (!cond) throw new Error(msg || "assertion failed");
+}
+assert.sameValue = function(actual, expected, msg) {
+	if (!Object.is(actual, expected)) throw new Error(msg || ("got " + String(actual) + ", want " + String(expected)));
+};
+assert.notSameValue = function(actual, unexpected, msg) {
+	if (Object.is(actual, unexpected)) throw new Error(msg || ("unexpected " + String(actual)));
+};
+assert.throws = function(expectedCtor, fn, msg) {
+	let threw = false;
+	try { fn(); } catch (e) {
+		threw = true;
+		if (!(e instanceof expectedCtor)) throw new Error(msg || ("wrong error: " + e));
+	}
+	if (!threw) throw new Error(msg || "expected throw");
+};
+assert.compareArray = function(actual, expected, msg) {
+	if (actual.length !== expected.length) throw new Error(msg || "length mismatch");
+	for (let i = 0; i < expected.length; i++) assert.sameValue(actual[i], expected[i], msg);
+};
+`
+
+func TestFusionDifferentialScripts(t *testing.T) {
+	dirs := []string{
+		"assignment",
+		"array-methods",
+		"bigint",
+		"captured-variables",
+		"concatenation-deque",
+		"destructuring",
+		"for-in",
+		"general",
+		"increment-index-reads",
+	}
+	for _, dir := range dirs {
+		root := filepath.Join("..", "..", "testdata", "scripts", dir)
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatalf("ReadDir(%s): %v", root, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+				continue
+			}
+			path := filepath.Join(root, e.Name())
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", path, err)
+			}
+			src := string(data)
+			// Skip module-only, async, or parse-negative fixtures.
+			if strings.Contains(src, "flags: [module") || strings.Contains(src, "flags: [async") ||
+				strings.Contains(src, "negative:") || strings.Contains(src, "$262") {
+				continue
+			}
+			t.Run(dir+"/"+e.Name(), func(t *testing.T) {
+				cxFast := newDiffContextTier(t, engine.ExecTierDefault)
+				cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
+				cxRef := newSlowRefContext(t)
+				cxUnopt := newSlowRefContext(t)
+				for _, cx := range []*engine.ExecutionContext{cxFast, cxQuiet, cxRef, cxUnopt} {
+					if _, err := runScript(cx, "assert.js", diffScriptAssertPrelude); err != nil {
+						t.Fatalf("assert prelude failed: %v", err)
+					}
+				}
+				assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, src)
+			})
+		}
+	}
 }

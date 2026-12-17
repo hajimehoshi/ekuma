@@ -366,7 +366,7 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if second != pc+1 || third != pc+2 {
 		return false
 	}
-	if fusionTriple(code[pc : pc+3]) {
+	if fusionTriple(code[pc:pc+3]) || IsBitAndShlAdd(code, pc) {
 		return true
 	}
 	first, mid, last := code[pc], code[second], code[third]

@@ -27,6 +27,8 @@ func (ag *agent) checkIdleStack() {}
 
 func checkClearedStack([]storage.Value) {}
 
+func poisonFrameRegs([]storage.Value, *storage.FuncProto) {}
+
 func (ag *agent) holdStack() {}
 
 func (ag *agent) holdArgs(args []storage.Value) int {

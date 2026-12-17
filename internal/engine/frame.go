@@ -349,6 +349,9 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 	if from, to := fp.FirstCleared(argc), fp.Nclear(); from < to {
 		clearFrameRegs(ag.stack[base:], from, to)
 	}
+	if validateExec {
+		poisonFrameRegs(ag.stack[base:], fp)
+	}
 	fr := ag.appendFrame()
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase

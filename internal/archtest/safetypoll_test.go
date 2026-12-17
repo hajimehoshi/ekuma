@@ -2210,6 +2210,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"bytecode.validator.special":     "ekumavalidate-only bytecode verifier",
 	"bytecode.validator.handlers":    "ekumavalidate-only bytecode verifier",
 	"bytecode.validator.positions":   "ekumavalidate-only bytecode verifier",
+	"bytecode.validator.shortcuts":   "ekumavalidate-only bytecode verifier",
 
 	// internal/waiterlist
 	"waiterlist.Lists.removeFirst": "waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal",

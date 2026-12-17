@@ -396,6 +396,9 @@ type compiler struct {
 	// conservativeAssignments compiles assignment tests with separate operand and destination registers.
 	conservativeAssignments bool
 
+	// disableOpts disables optional optimization passes and peephole promotions for differential tests.
+	disableOpts bool
+
 	// lines converts the offsets of prog into lines and columns, for the compiled code and for
 	// errors.
 	lines *srcpos.Table
@@ -684,6 +687,14 @@ func CompileConservativeScript(poller poll.Poller, prog *ast.Program, file strin
 	return c.compile(poller, nil)
 }
 
+// CompileScriptUnoptimized compiles a script with optional optimization passes, peephole
+// promotions, fusion hints, clear-prefix trimming, and shortcut analysis disabled.
+func CompileScriptUnoptimized(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
+	c := newCompiler(prog, file)
+	c.disableOpts = true
+	return c.compile(poller, nil)
+}
+
 // CompileFunction compiles the program prog from parser.ParseFunction. The returned script
 // evaluates to the function, which runs in the global scope and does not see its own name.
 // poller, when not nil, is called now and then during a long compilation, and may stop it by
@@ -944,31 +955,40 @@ func (f *fn) finish() *bytecode.Func {
 	b.Positions = releasePlainBuf(f.c.poll, &sc.posBufs, b.Positions)
 	b.Keys = releaseBuf(f.c.poll, &sc.keyBufs, b.Keys)
 	b.Consts = releaseBuf(f.c.poll, &sc.constBufs, b.Consts)
-	f.promoteCopies()
-	if f.firstEmptyObject != 0 {
-		f.presizeNewObjects()
-	}
-	appendSeals := f.settleAppends()
-	accumSeals := f.settleAccums()
-	f.insertSeals(appendSeals, accumSeals)
-	f.pruneDeadOps()
-	for pc := 0; pc+2 < len(b.Code); pc++ {
-		f.c.step()
-		first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
-		if first.Op == bytecode.OpGetProp &&
-			(pc == 0 || b.Code[pc-1].Op != bytecode.OpGetPropChain && b.Code[pc-1].Op != bytecode.OpCopyPropToGlobal) &&
-			(second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
-				(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
-			second.A != first.B && first.A != first.B &&
-			third.Op == bytecode.OpSetProp && third.A == first.B && third.C == second.A {
-			rewriteInstr(first, bytecode.OpGetPropAdd, first.A, first.B, first.C, 0)
+	if !f.c.disableOpts {
+		f.promoteCopies()
+		if f.firstEmptyObject != 0 {
+			f.presizeNewObjects()
 		}
-	}
+		appendSeals := f.settleAppends()
+		accumSeals := f.settleAccums()
+		f.insertSeals(appendSeals, accumSeals)
+		f.pruneDeadOps()
+		for pc := 0; pc+2 < len(b.Code); pc++ {
+			f.c.step()
+			first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
+			if first.Op == bytecode.OpGetProp &&
+				(pc == 0 || b.Code[pc-1].Op != bytecode.OpGetPropChain && b.Code[pc-1].Op != bytecode.OpCopyPropToGlobal) &&
+				(second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
+					(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
+				second.A != first.B && first.A != first.B &&
+				third.Op == bytecode.OpSetProp && third.A == first.B && third.C == second.A {
+				rewriteInstr(first, bytecode.OpGetPropAdd, first.A, first.B, first.C, 0)
+			}
+		}
 
-	b.MarkFusions(f.c.poll)
-	b.ClearFrom = bytecode.ClearFrom(f.c.poll, b)
-	b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom)
-	b.AnalyzeShortcuts(f.c.poll)
+		b.MarkFusions(f.c.poll)
+		b.ClearFrom = bytecode.ClearFrom(f.c.poll, b)
+		b.NumClear = bytecode.TrimClear(f.c.poll, b, b.ClearFrom)
+		b.AnalyzeShortcuts(f.c.poll)
+	} else {
+		for i := range b.Code {
+			f.c.step()
+			b.Code[i].Flags &^= bytecode.FlagDiscard | bytecode.FlagAccumulate
+		}
+		b.ClearFrom = b.NumParams
+		b.NumClear = b.NumRegs
+	}
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {
@@ -1089,7 +1109,7 @@ func (f *fn) emitGrow(op bytecode.Opcode, a, b, c int32) int {
 func (f *fn) emitGetProp(dst, obj, site int32) {
 	// An OpGetProp right before it that writes obj becomes an OpGetPropChain, which may run
 	// both. A jump to the new instruction still runs it on its own.
-	if n := len(f.f.Code); n > 0 {
+	if n := len(f.f.Code); n > 0 && !f.c.disableOpts {
 		if p := &f.f.Code[n-1]; p.Op == bytecode.OpGetProp && p.A == obj {
 			rewriteInstr(p, bytecode.OpGetPropChain, p.A, p.B, p.C, 0)
 		}
@@ -1102,7 +1122,7 @@ func (f *fn) emitGetProp(dst, obj, site int32) {
 func (f *fn) emitGetIndex(dst, obj, key int32, discardKey bool) {
 	// An increment right before it that writes key becomes one that may run both, as in
 	// a[++i] and a[i++]. A jump to the new instruction still runs it on its own.
-	if n := len(f.f.Code); n > 0 {
+	if n := len(f.f.Code); n > 0 && !f.c.disableOpts {
 		switch p := &f.f.Code[n-1]; {
 		case p.Op == bytecode.OpInc && p.A == key:
 			rewriteInstr(p, bytecode.OpIncGetIndex, p.A, p.B, p.C, 0)

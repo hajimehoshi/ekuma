@@ -1165,7 +1165,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			b := int(i.B)
 			f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], b+2, int(i.C), i.A, false, nil
 			// These kernels only need the caller's PC and can read the arguments in place.
-			if f != nil && argc <= 1 && !ag.Interrupted() {
+			if f != nil && argc <= 1 && !ag.disableQuietKernels && !ag.Interrupted() {
 				switch {
 				case argc == 1 && f == ag.active.realm.Intrinsic(storage.IntrinsicArrayPrototypePush):
 					ag.frames[len(ag.frames)-1].pc = pc
@@ -1237,6 +1237,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							ag.stackHigh = max(ag.stackHigh, end)
 							if from, to := c.FirstCleared(argc), c.Nclear(); from < to {
 								clearFrameRegs(ag.stack[argBase:], from, to)
+							}
+							if validateExec {
+								poisonFrameRegs(ag.stack[argBase:], c)
 							}
 							ag.frames = ag.frames[:n+1]
 							ag.framesHigh = max(ag.framesHigh, n+1)
@@ -1914,12 +1917,16 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			var x, y storage.Value
 			var st quiet.PairStep
 			pairRealm := ag.active.realmPart
-			if step := iteratorPairStepOf(next.RawObject().Fn(), ag.active.realmPart); step != nil {
-				x, y, st = step(storage.IteratorState(it))
-				if st == quiet.PairYielded {
-					pairRealm = it.RawObject().Shape().Realm()
+			if !ag.disableQuietKernels {
+				if step := iteratorPairStepOf(next.RawObject().Fn(), ag.active.realmPart); step != nil {
+					x, y, st = step(storage.IteratorState(it))
+					if st == quiet.PairYielded {
+						pairRealm = it.RawObject().Shape().Realm()
+					}
+					goto pairStepDone
 				}
-			} else if next.RawObject() == ag.active.realm.Intrinsic(storage.IntrinsicArrayIteratorPrototypeNext) {
+			}
+			if next.RawObject() == ag.active.realm.Intrinsic(storage.IntrinsicArrayIteratorPrototypeNext) {
 				// Reading an array entry can run JavaScript. A throwing step finishes the iterator.
 				ag.frames[len(ag.frames)-1].pc = pc
 				regs[i.B] = storage.Undefined
@@ -1929,6 +1936,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			} else {
 				continue
 			}
+		pairStepDone:
 			switch st {
 			case quiet.PairYielded:
 				if !ag.PairDestructuringPlain(pairRealm) {
@@ -2241,7 +2249,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						}
 					}
 				}
-				if info.Native().HasFast() {
+				if !ag.disableQuietKernels && info.Native().HasFast() {
 					k := nativeFastOf(info.Native())
 					canQuiet := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) &&
 						info.Realm() == ag.active.realmPart && info.Extremum() == extremumNone &&

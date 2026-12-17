@@ -1584,9 +1584,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if n.Flags&bytecode.FlagDiscard == 0 {
 									storage.SetNumber(&regs[nA], shl)
 								}
-								if validateExec {
-									ag.checkStep(fp, pc+1, slices.Clip(regs))
-								}
 								y.UpdateNumber(y.Number() + shl)
 								pc += 2
 								continue
@@ -3003,6 +3000,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									ag.stack[base+j] = storage.Value{}
 								}
 							}
+						}
+						if validateExec {
+							poisonFrameRegs(ag.stack[base:], c)
 						}
 						ag.frames = ag.frames[:n+1]
 						ag.framesHigh = max(ag.framesHigh, n+1)

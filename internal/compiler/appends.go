@@ -176,6 +176,9 @@ func (ls *loopScan) node(n ast.Node) bool {
 
 // appends prepares b for in-place string growth. The caller must preserve operand evaluation order.
 func (f *fn) appends(b *binding, value ast.Expr) bool {
+	if f.c.disableOpts {
+		return false
+	}
 	sv := f.c.stringValued(value)
 	if sv {
 		b.stringAppended = true
@@ -485,6 +488,9 @@ func (f *fn) settleAppends() sealPlan {
 }
 
 func (f *fn) canAccumulate(reg int32) bool {
+	if f.c.disableOpts {
+		return false
+	}
 	// Legacy function.arguments can read parameters even when the function never uses arguments.
 	if int(reg) < f.f.NumParams || f.node == nil || f.eval != nil ||
 		f.anyMutated || f.withsAround() > 0 || !f.inLoop() {

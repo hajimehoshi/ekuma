@@ -136,6 +136,9 @@ func newGenerator(cx *ExecutionContext, f *storage.Object, this storage.Value, a
 		regs: make([]storage.Value, fp.Nregs()+1),
 	}
 	Copy(cx, g.regs[:fp.Nparams()], args)
+	if validateExec {
+		poisonFrameRegs(g.regs, fp)
+	}
 	if len(args) > fp.Nparams() && fp.NeedsExtra() {
 		g.extra = append(g.extra, args[fp.Nparams():]...)
 	}

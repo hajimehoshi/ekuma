@@ -28,15 +28,33 @@ var StalePoison = Value{
 	},
 }
 
+// UninitPoison fills frame registers that entry setup leaves uncleared so reading one before an
+// instruction writes it fails under ekumavalidate.
+var UninitPoison = Value{
+	n: math.Inf(-1),
+	o: &Object{
+		kind:       KindObject,
+		objectTail: &zeroTail,
+	},
+}
+
 // IsStale reports whether v was read from storage that the stack has moved away from.
 func IsStale(v Value) bool {
 	return v.o == StalePoison.o
 }
 
-// CheckValue checks that v was not read from stale registers.
+// IsUninit reports whether v was read from an uninitialized frame register.
+func IsUninit(v Value) bool {
+	return v.o == UninitPoison.o
+}
+
+// CheckValue checks that v was not read from stale or uninitialized registers.
 func CheckValue(v Value) {
 	if IsStale(v) {
 		panic("storage: a value was read from stale registers")
+	}
+	if IsUninit(v) {
+		panic("storage: a value was read from an uninitialized register")
 	}
 }
 

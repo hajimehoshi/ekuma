@@ -1111,7 +1111,7 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *storage.Object, this storage
 	if info == nil {
 		return storage.Value{}, false
 	}
-	if !info.Native().HasFast() {
+	if cx.disableQuietKernels || !info.Native().HasFast() {
 		if len(args) == 2 && f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
 			arg0, arg1 := args[0], args[1]
 			if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {

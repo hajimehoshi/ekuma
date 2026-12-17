@@ -1169,3 +1169,112 @@ func TestValidateRegisterRangeOverflow(t *testing.T) {
 		t.Errorf("Validate() = %v, want ErrRegister", err)
 	}
 }
+
+func TestValidateClearFromShadowedAndShortcuts(t *testing.T) {
+	t.Run("ClearFromBelowNumParams", func(t *testing.T) {
+		f := validFunc()
+		f.NumParams = 1
+		f.NumClear = 2
+		f.ClearFrom = 0
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrRegister) {
+			t.Errorf("Validate() = %v, want ErrRegister", err)
+		}
+	})
+	t.Run("ClearFromAboveNumRegs", func(t *testing.T) {
+		f := validFunc()
+		f.NumParams = 0
+		f.ClearFrom = f.NumRegs + 1
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrRegister) {
+			t.Errorf("Validate() = %v, want ErrRegister", err)
+		}
+	})
+	t.Run("ClearFromPrefixNotEntryLoad", func(t *testing.T) {
+		f := validFunc()
+		f.NumParams = 0
+		f.NumClear = 2
+		f.ClearFrom = 1
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+			t.Errorf("Validate() = %v, want ErrSequence", err)
+		}
+	})
+	t.Run("ShadowedParamsMismatch", func(t *testing.T) {
+		f := validFunc()
+		f.NumParams = 2
+		f.ClearFrom = 2
+		f.NumClear = 2
+		f.ShadowedParams = []bool{true}
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrRegister) {
+			t.Errorf("Validate() = %v, want ErrRegister", err)
+		}
+	})
+	t.Run("ShortcutsOutOfBounds", func(t *testing.T) {
+		cases := []struct {
+			name string
+			sc   *bytecode.FuncShortcuts
+			want error
+		}{
+			{
+				name: "ReturnedPropertySite",
+				sc: &bytecode.FuncShortcuts{
+					ReturnedPropertySite: 99,
+				},
+				want: bytecode.ErrIndex,
+			},
+			{
+				name: "LeafReturnParam",
+				sc: &bytecode.FuncShortcuts{
+					ReturnedPropertySite: -1,
+					Leaf: &bytecode.LeafDesc{
+						Kind:  bytecode.LeafReturnParam,
+						Index: 5,
+					},
+				},
+				want: bytecode.ErrRegister,
+			},
+			{
+				name: "SimpleCtorKey",
+				sc: &bytecode.FuncShortcuts{
+					ReturnedPropertySite: -1,
+					SimpleCtor: []bytecode.CtorFieldSpec{
+						{
+							Key:  99,
+							Kind: bytecode.CtorFieldConst,
+						},
+					},
+				},
+				want: bytecode.ErrIndex,
+			},
+			{
+				name: "ForwardCtorSite",
+				sc: &bytecode.FuncShortcuts{
+					ReturnedPropertySite: -1,
+					ForwardCtor: &bytecode.ForwardCtorSpec{
+						MethodKey: 99,
+						ApplyKey:  0,
+					},
+				},
+				want: bytecode.ErrIndex,
+			},
+			{
+				name: "SimpleNewWrapperGlobal",
+				sc: &bytecode.FuncShortcuts{
+					ReturnedPropertySite: -1,
+					SimpleNewWrapper: &bytecode.SimpleNewWrapperSpec{
+						Global: 0,
+						Site:   0,
+					},
+				},
+				want: bytecode.ErrIndex,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := validFunc()
+				f.Shortcuts = tc.sc
+				if err := f.Validate(); !errors.Is(err, tc.want) {
+					t.Errorf("Validate() = %v, want %v", err, tc.want)
+				}
+			})
+		}
+	})
+}

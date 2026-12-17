@@ -74,6 +74,9 @@ func (k *nativeFast) callMethod(r *storage.RealmPart, this storage.Value, args [
 
 // hasIteratorFast reports whether f is a native function of the realm of cx with fast forms.
 func (cx *ExecutionContext) hasIteratorFast(f *storage.Function) bool {
+	if cx.disableQuietKernels {
+		return false
+	}
 	info := f.Info()
 	return info != nil && info.Native().HasFast() && info.Realm() == cx.realmPart
 }
@@ -321,6 +324,9 @@ type agent struct {
 
 	// execTier selects the interpreter dispatch tier for testing.
 	execTier uint8
+
+	// disableQuietKernels bypasses quiet native fast kernels for differential testing.
+	disableQuietKernels bool
 
 	deepCall, lastCallShallow bool
 

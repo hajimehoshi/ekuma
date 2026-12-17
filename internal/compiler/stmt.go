@@ -766,7 +766,7 @@ const maxHoistedUpvals = 8
 // hoistLoopUpvals loads provably loop-invariant upvalues into local registers before a loop
 // starts, returning the register mark and hoisted variable names for unhoistLoopUpvals.
 func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, testAtEntry bool) (int32, []string) {
-	if f.parent == nil || f.parent.node == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
+	if f.c.disableOpts || f.parent == nil || f.parent.node == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
 		return f.top, nil
 	}
 	var candidates []string

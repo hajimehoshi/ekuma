@@ -582,6 +582,7 @@ func TestFramelessShortcutsValidated(t *testing.T) {
 
 	cxFast := newDiffContextTier(t, engine.ExecTierDefault)
 	cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
-	cxRef := newDiffContextTier(t, engine.ExecTierSlow)
-	assertFusionDiff(t, cxFast, cxQuiet, cxRef, src)
+	cxRef := newSlowRefContext(t)
+	cxUnopt := newSlowRefContext(t)
+	assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, src)
 }

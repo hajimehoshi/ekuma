@@ -137,6 +137,7 @@ func (ag *agent) checkStep(fp *storage.FuncProto, pc int, regs []storage.Value) 
 			panic(validationFailure(fp, pc, fmt.Sprintf("register %d has a value read from stale registers", r)))
 		}
 	}
+	ag.checkUninitRegs(fp, fr, pc, regs)
 	ag.checkActive(fp)
 	ag.holdStack()
 	// The frames after the running one have ended.
@@ -156,6 +157,75 @@ func (ag *agent) checkStep(fp *storage.FuncProto, pc int, regs []storage.Value) 
 	if c.observe != nil {
 		c.observe(fp, pc)
 	}
+}
+
+// poisonFrameRegs fills frame registers that entry setup leaves uncleared ([Nparams, ClearFrom)
+// and [Nclear, Nregs)) with [storage.UninitPoison] so any read before a write fails.
+func poisonFrameRegs(regs []storage.Value, fp *storage.FuncProto) {
+	nparams := fp.Nparams()
+	clearFrom := fp.ClearFrom()
+	nclear := fp.Nclear()
+	nregs := fp.Nregs()
+	for j := nparams; j < clearFrom; j++ {
+		regs[j] = storage.UninitPoison
+	}
+	for j := nclear; j < nregs; j++ {
+		regs[j] = storage.UninitPoison
+	}
+}
+
+// checkUninitRegs verifies that no uninitialized register is read by the instruction at pc and
+// that the entry prefix has initialized all skipped [Nparams, ClearFrom) registers before pc.
+func (ag *agent) checkUninitRegs(fp *storage.FuncProto, fr *frame, pc int, regs []storage.Value) {
+	nparams := fp.Nparams()
+	clearFrom := fp.ClearFrom()
+	prefixEnd := min(clearFrom, nparams+pc)
+	for r := nparams; r < prefixEnd; r++ {
+		if storage.IsUninit(regs[r]) {
+			panic(validationFailure(fp, pc, fmt.Sprintf("entry prefix register %d is still uninitialized", r)))
+		}
+	}
+	code := fp.Code()
+	in := code[pc]
+	if in.Op == bytecode.OpCloseUpvals {
+		s := execStep{
+			base: fr.base,
+			gen:  fr.gen,
+		}
+		for r := int(in.A); r < fp.Nregs(); r++ {
+			if storage.IsUninit(regs[r]) && ag.hasOpenUpval(&s, r) {
+				panic(validationFailure(fp, pc, fmt.Sprintf("closes upvalue on uninitialized register %d", r)))
+			}
+		}
+		return
+	}
+	for r := range fp.Nregs() {
+		if !storage.IsUninit(regs[r]) {
+			continue
+		}
+		if mayReadAt(code, pc, in, regs, r) {
+			panic(validationFailure(fp, pc, fmt.Sprintf("reads uninitialized register %d", r)))
+		}
+	}
+}
+
+func mayReadAt(code []bytecode.Instr, pc int, in bytecode.Instr, regs []storage.Value, r int) bool {
+	if in.Op == bytecode.OpSuperSpread && in.C == 1 && r == int(in.B)+2 {
+		return false
+	}
+	if in.Op == bytecode.OpRegExpArg && in.A == in.C+2 && r == int(in.A) {
+		return false
+	}
+	if in.Op == bytecode.OpDisposeBegin && r == int(in.B) && !(regs[in.C].IsNumber() && regs[in.C].Number() == 1) {
+		return false
+	}
+	if bytecode.MayRead(code, pc, r) {
+		return true
+	}
+	if (in.Op == bytecode.OpToString || in.Op == bytecode.OpToAddString) && in.C > 0 {
+		return r >= int(in.A-in.C) && r < int(in.A)
+	}
+	return false
 }
 
 // moveStack moves the values of the stack to fresh storage.

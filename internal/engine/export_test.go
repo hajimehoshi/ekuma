@@ -12,7 +12,9 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -274,18 +276,26 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 	}
 }
 
+// SetDisableQuietKernels disables quiet native fast kernels on cx for differential tests.
+func SetDisableQuietKernels(cx *ExecutionContext, disable bool) {
+	cx.disableQuietKernels = disable
+}
+
 // UnfuseFunc clones f and its nested Protos into an unoptimized reference form that still passes
-// [bytecode.Func.Validate]: it clears FuseNext, FuseCompound, and FlagUnrollIncGetIndex, and
-// demotes optional fused opcodes to their base forms.
+// [bytecode.Func.Validate]: it clears fusion, discard, and accumulate flags, demotes optional
+// fused opcodes to their base forms, and restores full register clear.
 func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 	cp := *f
 	cp.Shortcuts = nil
 	cp.Code = slices.Clone(f.Code)
 	cp.Consts = slices.Clone(f.Consts)
 	cp.Keys = slices.Clone(f.Keys)
-	for i := range cp.Code {
+	cp.ClearFrom = cp.NumParams
+	cp.NumClear = cp.NumRegs
+	for i := 0; i < len(cp.Code); i++ {
 		in := &cp.Code[i]
-		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex
+		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex |
+			bytecode.FlagAccumulate | bytecode.FlagDiscard
 		switch in.Op {
 		case bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
 			in.Op = bytecode.OpGetProp
@@ -293,11 +303,25 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 			in.Op = bytecode.OpInc
 		case bytecode.OpPostIncGetIndex:
 			in.Op = bytecode.OpPostInc
-			in.Flags &^= bytecode.FlagDiscard
-		case bytecode.OpPostInc:
-			in.Flags &^= bytecode.FlagDiscard
 		case bytecode.OpMulAdd, bytecode.OpMulSub:
 			in.Op = bytecode.OpMul
+		case bytecode.OpCopyPropToGlobal:
+			store := cp.Code[in.C-1]
+			in.Op = bytecode.OpResolveGlobal
+			in.B = store.B
+			in.C = int32(cp.NumGlobalCaches)
+			cp.NumGlobalCaches++
+		case bytecode.OpIterNextPair:
+			target := int32(i + 2)
+			cp.Code[i] = bytecode.Instr{
+				Op: bytecode.OpJump,
+				A:  target,
+			}
+			cp.Code[i+1] = bytecode.Instr{
+				Op: bytecode.OpJump,
+				A:  target,
+			}
+			i++
 		}
 	}
 	if len(f.Protos) > 0 {
@@ -325,6 +349,41 @@ func BindUnfusedScript(cx *ExecutionContext, u *UnboundScript) (*Script, error) 
 	s := &Script{
 		code: cx.linkShared(unfused, &scriptOrModule{
 			file:  u.file,
+			realm: cx.realm,
+		}),
+	}
+	DisableScriptShortcuts(s)
+	return s, nil
+}
+
+// BindScriptFunc binds a caller-constructed bytecode function to cx as a Script without
+// running compiler optimization or validation, for negative runtime validation tests.
+func BindScriptFunc(cx *ExecutionContext, f *bytecode.Func) *Script {
+	return &Script{
+		code: cx.linkShared(f, &scriptOrModule{
+			file:  f.File,
+			realm: cx.realm,
+		}),
+	}
+}
+
+// ParseUnoptimizedScript compiles src with compiler optimizations disabled, validates it,
+// and binds it to cx with all FuncProto frameless shortcuts disabled.
+func ParseUnoptimizedScript(cx *ExecutionContext, file string, src wtf8.String) (*Script, error) {
+	prog, err := parser.ParseScript(src, parser.Options{})
+	if err != nil {
+		return nil, err
+	}
+	bc, err := compiler.CompileScriptUnoptimized(nil, prog, file)
+	if err != nil {
+		return nil, err
+	}
+	if err := bc.Validate(); err != nil {
+		return nil, err
+	}
+	s := &Script{
+		code: cx.linkShared(bc, &scriptOrModule{
+			file:  file,
 			realm: cx.realm,
 		}),
 	}

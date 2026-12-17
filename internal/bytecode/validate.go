@@ -146,7 +146,10 @@ func validateFunc(f, parent *Func) error {
 	if err := v.handlers(); err != nil {
 		return err
 	}
-	return v.positions()
+	if err := v.positions(); err != nil {
+		return err
+	}
+	return v.shortcuts()
 }
 
 func (v *validator) errorf(pc int, err error, format string, args ...any) error {
@@ -170,6 +173,31 @@ func (v *validator) funcFields(parent *Func) error {
 	}
 	if f.NumClear < 0 || f.NumClear > f.NumRegs {
 		return v.errorf(-1, errRegister, "%d registers to clear with %d registers", f.NumClear, f.NumRegs)
+	}
+	if f.ClearFrom < f.NumParams || f.ClearFrom > f.NumRegs {
+		return v.errorf(-1, errRegister, "clear start %d outside [%d, %d]", f.ClearFrom, f.NumParams, f.NumRegs)
+	}
+	if len(f.ShadowedParams) != 0 && len(f.ShadowedParams) != f.NumParams {
+		return v.errorf(-1, errRegister, "%d shadowed parameter flags with %d parameters", len(f.ShadowedParams), f.NumParams)
+	}
+	if n := f.ClearFrom - f.NumParams; n > 0 {
+		if n > len(f.Code) {
+			return v.errorf(-1, errRegister, "clear start %d exceeds code length %d", f.ClearFrom, len(f.Code))
+		}
+		for k := range n {
+			in := f.Code[k]
+			switch in.Op {
+			case OpLoadThis, OpLoadThisSloppy, OpLoadNewTarget, OpLoadHome, OpLoadCallee, OpLoadTDZ:
+			default:
+				return v.errorf(k, errSequence, "clear prefix instruction %s does not unconditionally initialize register %d", in.Op, f.NumParams+k)
+			}
+			if int(in.A) != f.NumParams+k {
+				return v.errorf(k, errRegister, "clear prefix instruction writes register %d, want %d", in.A, f.NumParams+k)
+			}
+			if in.FuseNext() || in.FuseCompound() {
+				return v.errorf(k, errSequence, "clear prefix instruction has a fusion hint")
+			}
+		}
 	}
 	if f.NumCaches < 0 || f.NumCaches > len(f.Keys) {
 		return v.errorf(-1, errIndex, "%d inline caches with %d keys", f.NumCaches, len(f.Keys))
@@ -636,6 +664,225 @@ func (v *validator) positions() error {
 			return v.errorf(-1, errPosition, "position %d is at %d, after position %d at %d", i, p.PC, i-1, f.Positions[i-1].PC)
 		case p.Offset < 0:
 			return v.errorf(-1, errPosition, "position %d has the offset %d", i, p.Offset)
+		}
+	}
+	return nil
+}
+
+func (v *validator) shortcuts() error {
+	f := v.f
+	sc := f.Shortcuts
+	if sc == nil {
+		return nil
+	}
+	checkSite := func(site int32, label string) error {
+		if site < 0 || int(site) >= f.NumCaches {
+			return v.errorf(-1, errIndex, "shortcut %s site %d out of range [0, %d)", label, site, f.NumCaches)
+		}
+		return nil
+	}
+	checkGlobal := func(g int32, label string) error {
+		if g < 0 || int(g) >= f.NumGlobalCaches {
+			return v.errorf(-1, errIndex, "shortcut %s global cache %d out of range [0, %d)", label, g, f.NumGlobalCaches)
+		}
+		return nil
+	}
+	checkParam := func(p int32, label string) error {
+		if p < 0 || int(p) >= f.NumParams {
+			return v.errorf(-1, errRegister, "shortcut %s param %d out of range [0, %d)", label, p, f.NumParams)
+		}
+		return nil
+	}
+	checkConst := func(c ConstSpec, label string) error {
+		switch c.Kind {
+		case ConstSpecUndef, ConstSpecNull, ConstSpecFalse, ConstSpecTrue, ConstSpecInt:
+			return nil
+		case ConstSpecPool:
+			if c.Value < 0 || int(c.Value) >= len(f.Consts) {
+				return v.errorf(-1, errIndex, "shortcut %s const %d out of range [0, %d)", label, c.Value, len(f.Consts))
+			}
+			return nil
+		default:
+			return v.errorf(-1, errValue, "shortcut %s has unknown const kind %d", label, c.Kind)
+		}
+	}
+	if sc.ReturnedPropertySite != -1 {
+		if err := checkSite(sc.ReturnedPropertySite, "ReturnedProperty"); err != nil {
+			return err
+		}
+	}
+	if d := sc.Leaf; d != nil {
+		switch d.Kind {
+		case LeafReturnConst:
+			if err := checkConst(d.Const, "LeafReturnConst"); err != nil {
+				return err
+			}
+		case LeafReturnParam:
+			if err := checkParam(d.Index, "LeafReturnParam"); err != nil {
+				return err
+			}
+		case LeafStepUpval:
+			if d.Index < 0 || int(d.Index) >= len(f.Upvals) {
+				return v.errorf(-1, errIndex, "shortcut LeafStepUpval upvalue %d out of range [0, %d)", d.Index, len(f.Upvals))
+			}
+		case LeafBinaryNum:
+			if err := checkParam(d.Index, "LeafBinaryNum.Index"); err != nil {
+				return err
+			}
+			if err := checkParam(d.Index2, "LeafBinaryNum.Index2"); err != nil {
+				return err
+			}
+		case LeafParamProp:
+			if err := checkParam(d.Index, "LeafParamProp"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache, "LeafParamProp"); err != nil {
+				return err
+			}
+		case LeafParamInstanceof:
+			if err := checkParam(d.Index, "LeafParamInstanceof"); err != nil {
+				return err
+			}
+			if err := checkGlobal(d.Global, "LeafParamInstanceof"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache, "LeafParamInstanceof"); err != nil {
+				return err
+			}
+		case LeafThisPropLength:
+			if err := checkSite(d.Cache, "LeafThisPropLength"); err != nil {
+				return err
+			}
+		case LeafThisPropIndex:
+			if err := checkSite(d.Cache, "LeafThisPropIndex"); err != nil {
+				return err
+			}
+			if err := checkParam(d.Index, "LeafThisPropIndex"); err != nil {
+				return err
+			}
+		case LeafThisPropSetGlobal:
+			if err := checkGlobal(d.Global, "LeafThisPropSetGlobal"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache, "LeafThisPropSetGlobal"); err != nil {
+				return err
+			}
+		case LeafThisPropSetConst:
+			if err := checkConst(d.Const, "LeafThisPropSetConst"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache, "LeafThisPropSetConst"); err != nil {
+				return err
+			}
+		case LeafThisPropBitGlobal:
+			if err := checkSite(d.Cache, "LeafThisPropBitGlobal.Cache"); err != nil {
+				return err
+			}
+			if err := checkGlobal(d.Global, "LeafThisPropBitGlobal.Global"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache2, "LeafThisPropBitGlobal.Cache2"); err != nil {
+				return err
+			}
+		case LeafThisPropCmpGlobalProp:
+			if err := checkSite(d.Cache, "LeafThisPropCmpGlobalProp.Cache"); err != nil {
+				return err
+			}
+			if err := checkGlobal(d.Global, "LeafThisPropCmpGlobalProp.Global"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache2, "LeafThisPropCmpGlobalProp.Cache2"); err != nil {
+				return err
+			}
+		case LeafThisPropSelect:
+			for _, pair := range []struct {
+				site  int32
+				label string
+			}{
+				{
+					site:  d.Cache,
+					label: "LeafThisPropSelect.Cache",
+				},
+				{
+					site:  d.Cache2,
+					label: "LeafThisPropSelect.Cache2",
+				},
+				{
+					site:  d.Cache3,
+					label: "LeafThisPropSelect.Cache3",
+				},
+				{
+					site:  d.Cache4,
+					label: "LeafThisPropSelect.Cache4",
+				},
+			} {
+				if err := checkSite(pair.site, pair.label); err != nil {
+					return err
+				}
+			}
+			if err := checkGlobal(d.Global, "LeafThisPropSelect.Global"); err != nil {
+				return err
+			}
+		case LeafThisPropBitOrEqGlobal:
+			if err := checkSite(d.Cache, "LeafThisPropBitOrEqGlobal.Cache"); err != nil {
+				return err
+			}
+			if err := checkGlobal(d.Global, "LeafThisPropBitOrEqGlobal.Global"); err != nil {
+				return err
+			}
+			if err := checkGlobal(d.Global2, "LeafThisPropBitOrEqGlobal.Global2"); err != nil {
+				return err
+			}
+		default:
+			return v.errorf(-1, errValue, "shortcut Leaf has unknown kind %d", d.Kind)
+		}
+	}
+	for i, field := range sc.SimpleCtor {
+		if field.Key < 0 || int(field.Key) >= len(f.Keys) {
+			return v.errorf(-1, errIndex, "shortcut SimpleCtor[%d] key %d out of range [0, %d)", i, field.Key, len(f.Keys))
+		}
+		switch field.Kind {
+		case CtorFieldParam:
+			if err := checkParam(field.Param, "SimpleCtor"); err != nil {
+				return err
+			}
+		case CtorFieldConst:
+			if err := checkConst(field.Default, "SimpleCtor"); err != nil {
+				return err
+			}
+		case CtorFieldParamOrDefault, CtorFieldParamOrFalsyDefault:
+			if err := checkParam(field.Param, "SimpleCtor"); err != nil {
+				return err
+			}
+			if err := checkConst(field.Default, "SimpleCtor"); err != nil {
+				return err
+			}
+		default:
+			return v.errorf(-1, errValue, "shortcut SimpleCtor[%d] has unknown kind %d", i, field.Kind)
+		}
+	}
+	if fc := sc.ForwardCtor; fc != nil {
+		if len(f.Code) <= 5 {
+			return v.errorf(-1, errTarget, "shortcut ForwardCtor resume PC 5 out of range for code length %d", len(f.Code))
+		}
+		if err := checkSite(fc.MethodKey, "ForwardCtor.MethodKey"); err != nil {
+			return err
+		}
+		if err := checkSite(fc.ApplyKey, "ForwardCtor.ApplyKey"); err != nil {
+			return err
+		}
+	}
+	if nw := sc.SimpleNewWrapper; nw != nil {
+		if err := checkGlobal(nw.Global, "SimpleNewWrapper.Global"); err != nil {
+			return err
+		}
+		if err := checkSite(nw.Site, "SimpleNewWrapper.Site"); err != nil {
+			return err
+		}
+		for _, p := range nw.Params {
+			if err := checkParam(p, "SimpleNewWrapper.Params"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

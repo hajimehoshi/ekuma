@@ -123,6 +123,9 @@ func (ag *agent) pushForwardCtorFrames(cx *ExecutionContext, fp, fnCode, tCode *
 	if from, to := tCode.FirstCleared(argc), tCode.Nclear(); from < to {
 		clearFrameRegs(ag.stack[tBase:], from, to)
 	}
+	if validateExec {
+		poisonFrameRegs(ag.stack[tBase:], tCode)
+	}
 	ag.frames = ag.frames[:n+2]
 	ag.framesHigh = max(ag.framesHigh, n+2)
 	outerFr := &ag.frames[n]
@@ -168,6 +171,9 @@ func (ag *agent) pushInlineNewFrame(fnCode *storage.FuncProto, f *storage.Object
 	}
 	if from, to := fnCode.FirstCleared(argc), fnCode.Nclear(); from < to {
 		clearFrameRegs(ag.stack[base:], from, to)
+	}
+	if validateExec {
+		poisonFrameRegs(ag.stack[base:], fnCode)
 	}
 	ag.frames = ag.frames[:n+1]
 	ag.framesHigh = max(ag.framesHigh, n+1)

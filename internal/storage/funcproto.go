@@ -320,6 +320,7 @@ func (p *FuncProto) RegExps() []RegExpSite               { return p.regExps }
 func (p *FuncProto) ObjectLitShapes() []*Shape           { return p.objectLitShapes }
 func (p *FuncProto) Length() int                         { return p.length }
 func (p *FuncProto) Nparams() int                        { return p.nparams }
+func (p *FuncProto) ClearFrom() int                      { return p.clearFrom }
 func (p *FuncProto) Nclear() int                         { return p.nclear }
 func (p *FuncProto) Nregs() int                          { return p.nregs }
 func (p *FuncProto) Strict() bool                        { return p.strict }

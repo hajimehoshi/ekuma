@@ -531,7 +531,7 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 }
 
 func (f *fn) markMulAdd(mark, left, right int32) {
-	if left == right || len(f.f.Code) == 0 {
+	if f.c.disableOpts || left == right || len(f.f.Code) == 0 {
 		return
 	}
 	// Only an operand allocated by this expression can be dead after the add.
@@ -546,7 +546,7 @@ func (f *fn) markMulAdd(mark, left, right int32) {
 }
 
 func (f *fn) markMulSub(mark, left, right int32) {
-	if left == right || len(f.f.Code) == 0 {
+	if f.c.disableOpts || left == right || len(f.f.Code) == 0 {
 		return
 	}
 	// Only a right operand allocated by this expression can be dead after the sub.
