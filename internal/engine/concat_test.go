@@ -4,7 +4,6 @@
 package engine_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -265,12 +264,12 @@ func TestCopyStringKeepsPrependChain(t *testing.T) {
 		name = dst.CopyString(src.Concat(src.NewString("bound "), name))
 		src, dst = dst, src
 	}
-	head := storage.HeadBuilder(name.RawObject())
-	if head == nil {
-		t.Fatal("repeated cross-realm prepends did not build a reversed string")
+	deque := storage.DequeBuilder(name.RawObject())
+	if deque == nil {
+		t.Fatal("repeated cross-realm prepends did not build a deque string")
 	}
 	next := dst.CopyString(src.Concat(src.NewString("bound "), name))
-	if storage.HeadBuilder(next.RawObject()) != head {
+	if storage.DequeBuilder(next.RawObject()) != deque {
 		t.Error("the next prepend did not reuse the builder")
 	}
 	if got, want := string(next.String()), strings.Repeat("bound ", 11)+"fn"; got != want {
@@ -278,12 +277,10 @@ func TestCopyStringKeepsPrependChain(t *testing.T) {
 	}
 }
 
-// TestConcatJoiningPrependPromotesToHead checks that a non-exclusive joining prepend onto a
-// reversed head builds a new reversed head without unreversing the right operand.
-func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
+// TestConcatJoiningPrependPromotesToDeque checks that a non-exclusive joining prepend onto a
+// deque builds a new deque without mutating the shared right operand.
+func TestConcatJoiningPrependPromotesToDeque(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	// Build a reversed head starting with a low surrogate using non-joining prepends so that
-	// promotion holds independently of joining-prepend handling.
 	nonJoin := cx.NewString("\xed\xb0\x80x") // "\udc00x"
 	acc := cx.NewString("")
 	var want wtf8.String
@@ -291,49 +288,100 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 		acc = cx.Concat(nonJoin, acc)
 		want = wtf8.Concat(nil, nonJoin.String(), want)
 	}
-	if storage.HeadBuilder(acc.RawObject()) == nil || !acc.RawObject().IsReversed() {
-		t.Fatalf("prepends did not promote to a reversed head")
+	if storage.DequeBuilder(acc.RawObject()) == nil {
+		t.Fatalf("prepends did not promote to a deque builder")
 	}
+	prevWant := want
 	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
 	prev := acc
 	next := cx.Concat(piece, prev)
 	want = wtf8.Concat(nil, piece.String(), want)
-	if !prev.RawObject().IsReversed() {
-		t.Errorf("joining prepend unreversed the right operand")
+	if got := prev.String(); got != prevWant {
+		t.Errorf("shared right operand mutated: got %x, want %x", got, prevWant)
 	}
-	if storage.HeadBuilder(next.RawObject()) == nil || !next.RawObject().IsReversed() {
-		t.Errorf("joining prepend did not return a reversed head")
+	if storage.DequeBuilder(next.RawObject()) == nil {
+		t.Errorf("joining prepend did not return a deque builder")
 	}
 	if got := next.String(); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
-// TestConcatStringsReversedSurrogatePair checks that ConcatStrings detects surrogate-pair joins
-// across reversed operands and computes the merged byte length accurately.
-func TestConcatStringsReversedSurrogatePair(t *testing.T) {
+// TestDequeSurrogateJoinPreservesSharedIntermediates checks that joining a surrogate pair across
+// a shared prepend or append boundary never overwrites bytes referenced by earlier strings.
+func TestDequeSurrogateJoinPreservesSharedIntermediates(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 
 	const hi = "\xed\xa0\x80" // U+D800
 	const lo = "\xed\xb0\x80" // U+DC00
 
-	// Build a reversed head ending with a lone high surrogate.
+	// Prepend chain with shared intermediate starting with a lone low surrogate.
+	a := cx.NewString(lo)
+	for range 10 {
+		a = cx.Concat(cx.NewString("aaaa"), a)
+	}
+	a = cx.Concat(cx.NewString(lo), a)
+	wantA := wtf8.Clone(nil, a.String())
+	b := cx.Concat(cx.NewString(hi), a)
+	wantB := wtf8.Clone(nil, b.String())
+	c := cx.Concat(cx.NewString("x"), b)
+	wantC := wtf8.Concat(nil, "x", wantB)
+
+	if got := a.String(); got != wantA {
+		t.Errorf("shared prepend intermediate a mutated: got %x, want %x", got, wantA)
+	}
+	if got := b.String(); got != wantB {
+		t.Errorf("shared prepend intermediate b mutated: got %x, want %x", got, wantB)
+	}
+	if got := c.String(); got != wantC {
+		t.Errorf("prepend chain result c mismatch: got %x, want %x", got, wantC)
+	}
+
+	// Append onto a deque ending with a lone high surrogate with shared intermediate.
+	d := cx.NewString(hi)
+	for range 10 {
+		d = cx.Concat(cx.NewString("bbbb"), d)
+	}
+	wantD := wtf8.Clone(nil, d.String())
+	e := cx.Concat(d, cx.NewString(lo))
+	wantE := wtf8.Concat(nil, wantD, lo)
+	f := cx.Concat(e, cx.NewString("y"))
+	wantF := wtf8.Concat(nil, wantE, "y")
+
+	if got := d.String(); got != wantD {
+		t.Errorf("shared append intermediate d mutated: got %x, want %x", got, wantD)
+	}
+	if got := e.String(); got != wantE {
+		t.Errorf("shared append intermediate e mutated: got %x, want %x", got, wantE)
+	}
+	if got := f.String(); got != wantF {
+		t.Errorf("append chain result f mismatch: got %x, want %x", got, wantF)
+	}
+}
+
+// TestConcatStringsDequeSurrogatePair checks that ConcatStrings detects surrogate-pair joins
+// across deque operands and computes the merged byte length accurately.
+func TestConcatStringsDequeSurrogatePair(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+
+	const hi = "\xed\xa0\x80" // U+D800
+	const lo = "\xed\xb0\x80" // U+DC00
+
 	revHigh := cx.NewString(hi)
 	for range 40 {
 		revHigh = cx.Concat(cx.NewString("aaaa"), revHigh)
 	}
-	if !revHigh.RawObject().IsReversed() {
-		t.Fatalf("revHigh is not reversed")
+	if storage.DequeBuilder(revHigh.RawObject()) == nil {
+		t.Fatalf("revHigh is not a deque")
 	}
 
-	// Build a reversed head starting with a lone low surrogate.
 	revLow := cx.NewString("aaaa")
 	for range 40 {
 		revLow = cx.Concat(cx.NewString("aaaa"), revLow)
 	}
 	revLow = cx.Concat(cx.NewString(lo), revLow)
-	if !revLow.RawObject().IsReversed() {
-		t.Fatalf("revLow is not reversed")
+	if storage.DequeBuilder(revLow.RawObject()) == nil {
+		t.Fatalf("revLow is not a deque")
 	}
 
 	got1 := cx.ConcatStrings([]storage.Value{revHigh, cx.NewString(""), cx.NewString(lo)})
@@ -344,97 +392,19 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 		t.Error("revHigh + lo is not well-formed")
 	}
 
-	// Rebuild revHigh/revLow since ConcatStrings may unreverse operands.
-	revHigh2 := cx.NewString(hi)
-	for range 40 {
-		revHigh2 = cx.Concat(cx.NewString("aaaa"), revHigh2)
-	}
-	revLow2 := cx.NewString("aaaa")
-	for range 40 {
-		revLow2 = cx.Concat(cx.NewString("aaaa"), revLow2)
-	}
-	revLow2 = cx.Concat(cx.NewString(lo), revLow2)
-
-	got2 := cx.ConcatStrings([]storage.Value{cx.NewString(hi), cx.NewString(""), revLow2})
-	if want := revLow2.StringByteLength() + 1; got2.StringByteLength() != want {
+	got2 := cx.ConcatStrings([]storage.Value{cx.NewString(hi), cx.NewString(""), revLow})
+	if want := revLow.StringByteLength() + 1; got2.StringByteLength() != want {
 		t.Errorf("hi + revLow byte length = %d, want %d", got2.StringByteLength(), want)
 	}
 	if !cx.IsWellFormed(got2) {
 		t.Error("hi + revLow is not well-formed")
 	}
 
-	revLow3 := cx.NewString("aaaa")
-	for range 40 {
-		revLow3 = cx.Concat(cx.NewString("aaaa"), revLow3)
-	}
-	revLow3 = cx.Concat(cx.NewString(lo), revLow3)
-
-	got3 := cx.ConcatStrings([]storage.Value{revHigh2, revLow3})
-	if want := revHigh2.StringByteLength() + revLow3.StringByteLength() - 2; got3.StringByteLength() != want {
+	got3 := cx.ConcatStrings([]storage.Value{revHigh, revLow})
+	if want := revHigh.StringByteLength() + revLow.StringByteLength() - 2; got3.StringByteLength() != want {
 		t.Errorf("revHigh + revLow byte length = %d, want %d", got3.StringByteLength(), want)
 	}
 	if !cx.IsWellFormed(got3) {
 		t.Error("revHigh + revLow is not well-formed")
-	}
-}
-
-func TestUnreverseIfNeededPolls(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-	chunk := cx.NewString(wtf8.String(strings.Repeat("a", 65536)))
-	acc := cx.NewString("x")
-	for range 20 {
-		acc = cx.Concat(chunk, acc)
-	}
-	if !acc.RawObject().IsReversed() {
-		t.Fatalf("prepends did not build a reversed string")
-	}
-
-	cause := context.Canceled
-	cx.Poller.SetInterruptCause(&cause)
-	cx.Poller.SetInterrupted(true)
-
-	var interrupted bool
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if _, ok := r.(*storage.InterruptSignal); ok {
-					interrupted = true
-					return
-				}
-				panic(r)
-			}
-		}()
-		_ = acc.String()
-	}()
-	if !interrupted {
-		t.Error("Object.String() did not poll during Unreverse")
-	}
-}
-
-func TestCheckConcatLengthSlowKeepsReversed(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-
-	const hi = "\xed\xa0\x80" // U+D800
-	const lo = "\xed\xb0\x80" // U+DC00
-
-	revHigh := cx.NewString(hi)
-	for range 40 {
-		revHigh = cx.Concat(cx.NewString("aaaa"), revHigh)
-	}
-	revLow := cx.NewString("aaaa")
-	for range 40 {
-		revLow = cx.Concat(cx.NewString("aaaa"), revLow)
-	}
-	revLow = cx.Concat(cx.NewString(lo), revLow)
-	if !revHigh.RawObject().IsReversed() || !revLow.RawObject().IsReversed() {
-		t.Fatalf("operands are not reversed")
-	}
-
-	engine.CheckConcatLengthSlow(cx, []storage.Value{revHigh, revLow})
-	if !revHigh.RawObject().IsReversed() {
-		t.Error("checkConcatLengthSlow unreversed revHigh")
-	}
-	if !revLow.RawObject().IsReversed() {
-		t.Error("checkConcatLengthSlow unreversed revLow")
 	}
 }

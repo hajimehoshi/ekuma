@@ -158,28 +158,22 @@ func TestStringBufSurrogateSeam(t *testing.T) {
 		t.Errorf("StringBuf after WriteJoinedPair = %q, want %q", got, want)
 	}
 
-	// Test ReversedBuilder.MarkShared, CanRewriteHead, WriteJoinedPair.
-	var rb storage.ReversedBuilder
-	rb.Grow(nil, 64)
-	rb.WriteReversed(nil, "suffix")
-	rb.WriteReversed(nil, lo)
-	storage.MarkReversedShared(&rb, rb.Len())
-	if rb.CanRewriteHead(3) {
-		t.Error("CanRewriteHead(3) = true immediately after MarkShared, want false")
+	// Test DequeBuf.MarkShared, CanRewriteFront, PrependJoinedPair.
+	d := storage.NewPrependBuf(nil, 64)
+	d.Prepend(nil, "suffix")
+	d.Prepend(nil, lo)
+	storage.MarkDequeShared(d, d.Start(), d.End())
+	if d.CanRewriteFront(3) {
+		t.Error("CanRewriteFront(3) = true immediately after MarkShared, want false")
 	}
-	rb.WriteReversed(nil, "mid")
-	rb.WriteReversed(nil, lo)
-	if !rb.CanRewriteHead(3) {
-		t.Error("CanRewriteHead(3) = false after extending past sharedLen, want true")
+	d.Prepend(nil, "mid")
+	d.Prepend(nil, lo)
+	if !d.CanRewriteFront(3) {
+		t.Error("CanRewriteFront(3) = false after extending past sharedStart, want true")
 	}
-	rb.WriteJoinedPair(nil, "start"+hi, false)
-	raw := rb.String()
-	rev := make([]byte, len(raw))
-	for i := range len(raw) {
-		rev[i] = raw[len(raw)-1-i]
-	}
-	if got, want := wtf8.String(rev), "start"+emoji+"mid"+lo+"suffix"; got != want {
-		t.Errorf("ReversedBuilder after WriteJoinedPair = %q, want %q", got, want)
+	d.PrependJoinedPair(nil, "start"+hi)
+	if got, want := wtf8.String(d.Buf()[d.Start():d.End()]), "start"+emoji+"mid"+lo+"suffix"; got != want {
+		t.Errorf("DequeBuf after PrependJoinedPair = %q, want %q", got, want)
 	}
 }
 

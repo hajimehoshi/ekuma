@@ -73,17 +73,17 @@ func (sp *Space) ErrorOf(v Value) *Error {
 		}
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
 			e.kind = errorKindWTF8
-			e.raw = s.ReadString()
+			e.raw = s.String()
 		} else if hasData {
 			e.kind = errorKindErrorData
 			e.data = d
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
 			e.kind = errorKindWTF8
-			e.raw = s.ReadString()
+			e.raw = s.String()
 		}
 	case v.IsString():
 		e.kind = errorKindString
-		e.raw = v.ReadString()
+		e.raw = v.String()
 	default:
 		e.kind = errorKindPrimitive
 	}

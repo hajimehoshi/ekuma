@@ -117,13 +117,10 @@ func minJoinedStringBytes(v Value) int {
 		return m
 	}
 	var b0, b1 byte
-	switch {
-	case m <= shortstrings.MaxBytes:
+	if m <= shortstrings.MaxBytes {
 		data := math.Float64bits(v.n)
 		b0, b1 = byte(data), byte(data>>8)
-	case v.o.flags&objReversed != 0:
-		b0, b1 = text[m-1], text[m-2]
-	default:
+	} else {
 		b0, b1 = text[0], text[1]
 	}
 	if b0 == 0xED && b1 >= 0xB0 {

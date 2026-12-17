@@ -28,24 +28,21 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 		}
 	})
 
-	t.Run("reversed_string", func(t *testing.T) {
+	t.Run("deque_string", func(t *testing.T) {
 		var buf wtf8.Buffer
 		buf.WriteRune(0xDC00)
 		buf.WriteString("aaaaaaaaa")
 		content := buf.String()
 
-		var rb storage.ReversedBuilder
-		rb.WriteReversed(nil, content)
-		rev := r.NewHeadString(&rb, false)
-		arr := r.NewArray([]storage.Value{rev})
+		d := storage.NewPrependBuf(nil, len(content))
+		d.Prepend(nil, content)
+		dq := r.NewDequeString(d, false)
+		arr := r.NewArray([]storage.Value{dq})
 
 		// A leading low surrogate can merge with a preceding high surrogate, saving 2 bytes.
 		minBytes := int64(len(content) - 2)
 		if r.JoinWouldOverflowFrom(arr, 1, 0, limits.MaxStringLength-minBytes, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = true, want false", minBytes)
-		}
-		if !rev.RawObject().IsReversed() {
-			t.Errorf("JoinWouldOverflowFrom unreversed the string")
 		}
 		if !r.JoinWouldOverflowFrom(arr, 1, 0, limits.MaxStringLength-minBytes+1, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = false, want true", minBytes-1)

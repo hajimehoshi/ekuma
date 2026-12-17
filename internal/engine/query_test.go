@@ -196,8 +196,8 @@ func TestReversedQuery(t *testing.T) {
 			for i := 3; i >= 0; i-- {
 				key = cx.Prepend(key, storage.Character(tc.key[i]))
 			}
-			if !key.RawObject().IsReversed() {
-				t.Fatal("expected a reversed builder")
+			if storage.DequeBuilder(key.RawObject()) == nil {
+				t.Fatal("expected a deque builder")
 			}
 			got, err := cx.HostCall(fn, storage.Undefined, []storage.Value{key})
 			if err != nil || !storage.ToBoolean(got) {
@@ -213,8 +213,8 @@ func TestMissingQueryKeyText(t *testing.T) {
 	for _, c := range []byte("esba") {
 		key = cx.Prepend(key, storage.Character(c))
 	}
-	if !key.RawObject().IsReversed() {
-		t.Fatal("expected reversed key")
+	if storage.DequeBuilder(key.RawObject()) == nil {
+		t.Fatal("expected deque key")
 	}
 	if got := storage.MissingQueryKey(key.RawObject()).Key().RawString(); got != "absentProperty" {
 		t.Errorf("missing key text = %q", got)

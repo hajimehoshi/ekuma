@@ -40,10 +40,8 @@ const (
 	objExotic
 )
 
-// objReversed marks a string whose [Object.RawString] returns its bytes in reverse order.
-// Reversal preserves byte length, UTF-16 length and ASCII status.
-// Use [Object.String] to read the contents in order.
-const objReversed = objFrozenLength
+// objDeque marks a string whose builder word holds a *DequeBuf rather than a *StringBuf.
+const objDeque = objFrozenLength
 
 // objExclusive marks a string or BigInt owned by a variable's register and eligible for
 // in-place updates. Its bit is that of objSparse, which only objects use.
@@ -224,8 +222,8 @@ type textObject struct {
 	*objectTail
 	text wtf8.String
 
-	// builder is the builder that the string is the tail or the head of: a *ReversedBuilder when
-	// the string is marked objReversed, and a *StringBuf otherwise. See concat.go.
+	// builder is the builder that the string is backed by: a *DequeBuf when the string is
+	// marked objDeque, and a *StringBuf otherwise. See concat.go.
 	builder unsafe.Pointer
 }
 
@@ -247,15 +245,18 @@ func (o *Object) stringBuilder() unsafe.Pointer {
 
 // tailBuf returns the buffer of a tail builder string, or nil.
 func (o *Object) tailBuf() *StringBuf {
+	if o.flags&objDeque != 0 {
+		return nil
+	}
 	return (*StringBuf)((*textObject)(unsafe.Pointer(o)).builder)
 }
 
-// headBuf returns the buffer of a reversed-head builder string, or nil.
-func (o *Object) headBuf() *StringBuf {
-	if p := (*textObject)(unsafe.Pointer(o)).builder; p != nil {
-		return &(*ReversedBuilder)(p).sb
+// dequeBuf returns the buffer of a double-ended builder string, or nil.
+func (o *Object) dequeBuf() *DequeBuf {
+	if o.flags&objDeque == 0 {
+		return nil
 	}
-	return nil
+	return (*DequeBuf)((*textObject)(unsafe.Pointer(o)).builder)
 }
 
 // setBufText updates the text of an exclusive builder string to sb's current contents.
@@ -263,15 +264,20 @@ func (o *Object) setBufText(sb *StringBuf) {
 	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(unsafe.SliceData(sb.buf), len(sb.buf)))
 }
 
+// setDequeText updates the text of an exclusive deque builder string to d's current contents.
+func (o *Object) setDequeText(d *DequeBuf) {
+	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
+}
+
 func (o *Object) checkSetBufText(sb *StringBuf) {
-	var want *StringBuf
-	if o.flags&objReversed != 0 {
-		want = o.headBuf()
-	} else {
-		want = o.tailBuf()
+	if o.kind != KindString || o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown|objASCII) != objExclusive|objASCIIKnown|objASCII || o.length != 0 || o.tailBuf() != sb {
+		panic("storage: SetBufText on a string that is not an exclusive ASCII tail builder")
 	}
-	if o.kind != KindString || o.flags&(objExclusive|objInterned|objASCIIKnown|objASCII) != objExclusive|objASCIIKnown|objASCII || o.length != 0 || want != sb {
-		panic("storage: SetBufText on a string that is not an exclusive ASCII builder")
+}
+
+func (o *Object) checkSetDequeText(d *DequeBuf) {
+	if o.kind != KindString || o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown|objASCII) != objExclusive|objDeque|objASCIIKnown|objASCII || o.length != 0 || o.dequeBuf() != d {
+		panic("storage: SetDequeText on a string that is not an exclusive ASCII deque builder")
 	}
 }
 
@@ -325,7 +331,7 @@ var zeroTail objectTail
 
 // ownTail returns the tail of o, which it gives o first if o shares zeroTail or a shared tail.
 func (o *Object) ownTail() *objectTail {
-	if o.objectTail == &zeroTail || o.pinned&sharedTail != 0 {
+	if o.objectTail == &zeroTail || (o.kind != KindString && o.pinned&sharedTail != 0) {
 		o.newTail()
 	}
 	return o.objectTail
@@ -336,7 +342,7 @@ func (o *Object) ownTail() *objectTail {
 //go:noinline
 func (o *Object) newTail() {
 	t := &objectTail{}
-	if o.pinned&sharedTail != 0 {
+	if o.kind != KindString && o.pinned&sharedTail != 0 {
 		copyTailElems(t, o.objectTail, o.pinned)
 		o.pinned &^= sharedTail
 	}
@@ -371,10 +377,8 @@ type weakTail struct {
 	entries weakEntries
 }
 
-// objectMeta is the side data that few objects need: what indexing a non-ASCII string needs,
-// the entries in weak collections of an object or a symbol, the empty shapes of the objects
-// whose prototype is this object, and the room that removing the first elements of an array left.
-type objectMeta struct {
+// stringMeta holds cached UTF-16 indexing metadata for a non-ASCII string.
+type stringMeta struct {
 	// length and cursor are the cached UTF-16 view of a string that is not ASCII:
 	// its length, or 0 before it is known, and the position of the most recent access.
 	// Only a string of at most MaxStringLength bytes has them, so they fit in 32 bits.
@@ -386,6 +390,14 @@ type objectMeta struct {
 	// [checkpointsOf].
 	checkpoints *[]uint32
 
+	// cachedKey holds the interned property key matching this string once looked up.
+	cachedKey *Object
+}
+
+// objectMeta is the side data that few non-string objects need:
+// the entries in weak collections of an object or a symbol, the empty shapes of the objects
+// whose prototype is this object, and the room that removing the first elements of an array left.
+type objectMeta struct {
 	// weak holds the values that the weak collections associate with an object or a symbol,
 	// by collection. See [WeakTable].
 	weak *weakEntries
@@ -417,10 +429,7 @@ type objectMeta struct {
 
 // isEmpty reports whether m holds no non-zero side data.
 func (m *objectMeta) isEmpty() bool {
-	return m.length == 0 &&
-		m.cursor == (stringPos{}) &&
-		m.checkpoints == nil &&
-		m.weak == nil &&
+	return m.weak == nil &&
 		m.protoShapes == (prototypeShapeCache{}) &&
 		m.otherProtoShapes == nil &&
 		m.shiftedElems == 0 &&
@@ -455,6 +464,11 @@ func (o *Object) ExtState() any {
 	switch ext := o.ext.(type) {
 	case *objectMeta:
 		return ext.ext
+	case *stringMeta:
+		if ext.cachedKey == nil {
+			return nil
+		}
+		return ext.cachedKey
 	case *weakEntries:
 		return nil
 	default:
@@ -470,6 +484,13 @@ func (o *Object) SetExtState(v any) {
 	switch ext := o.ext.(type) {
 	case *objectMeta:
 		ext.ext = v
+		return
+	case *stringMeta:
+		if v == nil {
+			ext.cachedKey = nil
+		} else {
+			ext.cachedKey = v.(*Object)
+		}
 		return
 	case *weakEntries:
 		if v != nil {
@@ -509,16 +530,19 @@ func (o *Object) CachedKey() (*Object, bool) {
 	return nil, false
 }
 
-// meta returns the side data of o, or nil when it has none.
+// meta returns the side data of the non-string object o, or nil when it has none.
 func (o *Object) meta() *objectMeta {
+	if ValidateExec && o.kind == KindString {
+		panic("storage: meta on KindString")
+	}
 	m, _ := o.ext.(*objectMeta)
 	return m
 }
 
-// ensureMeta returns the side data of o, creating it if needed.
+// ensureMeta returns the side data of the non-string object o, creating it if needed.
 func (o *Object) ensureMeta() *objectMeta {
-	if ValidateExec && o.isShortPlaceholder() {
-		panic("storage: ensureMeta on short-string placeholder")
+	if ValidateExec && (o.kind == KindString || o.isShortPlaceholder()) {
+		panic("storage: ensureMeta on KindString or short-string placeholder")
 	}
 	if m := o.meta(); m != nil {
 		return m
@@ -528,6 +552,31 @@ func (o *Object) ensureMeta() *objectMeta {
 		m.weak = w
 	} else {
 		m.ext = o.ext
+	}
+	o.ownTail().ext = m
+	return m
+}
+
+// stringMeta returns the UTF-16 indexing metadata of the string o, or nil when it has none.
+func (o *Object) stringMeta() *stringMeta {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: stringMeta on non-string")
+	}
+	m, _ := o.ext.(*stringMeta)
+	return m
+}
+
+// ensureStringMeta returns the UTF-16 indexing metadata of the string o, creating it if needed.
+func (o *Object) ensureStringMeta() *stringMeta {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: ensureStringMeta on non-string or short-string placeholder")
+	}
+	if m := o.stringMeta(); m != nil {
+		return m
+	}
+	m := &stringMeta{}
+	if k, ok := o.ext.(*Object); ok {
+		m.cachedKey = k
 	}
 	o.ownTail().ext = m
 	return m
@@ -1226,22 +1275,17 @@ func (o *Object) IsKnownASCII() bool {
 	return o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
-// IsKnownForwardASCII reports whether o is known to contain ASCII bytes in order.
-func (o *Object) IsKnownForwardASCII() bool {
-	return o.flags&(objASCIIKnown|objASCII|objReversed) == objASCIIKnown|objASCII
-}
-
 // IsExclusiveASCII reports whether o is an exclusive string known to be ASCII.
 func (o *Object) IsExclusiveASCII() bool {
 	return o.flags&(objExclusive|objASCIIKnown|objASCII) == objExclusive|objASCIIKnown|objASCII
 }
 
-// IsReversed reports whether the string o holds its bytes in reverse order.
-func (o *Object) IsReversed() bool {
+// IsDeque reports whether the string o is backed by a double-ended builder.
+func (o *Object) IsDeque() bool {
 	if ValidateExec && o.kind != KindString {
-		panic("storage: IsReversed on non-string")
+		panic("storage: IsDeque on non-string")
 	}
-	return o.flags&objReversed != 0
+	return o.flags&objDeque != 0
 }
 
 // IsExclusive reports whether the string or BigInt o is exclusively owned by a register.

@@ -33,27 +33,10 @@ func newStringPos(p wtf8.Pos) stringPos {
 	}
 }
 
-// String returns the WTF-8 contents of o in order.
+// String returns the canonical WTF-8 contents of o.
 // For packed short strings, use [Value.String].
 func (o *Object) String() wtf8.String {
-	o.unreverseIfNeeded()
 	return o.RawString()
-}
-
-func (o *Object) unreverseIfNeeded() {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: unreverseIfNeeded on non-string or short-string placeholder")
-	}
-	if o.flags&objReversed != 0 {
-		var poller poll.Poller
-		if rb := HeadBuilder(o); rb != nil && rb.poller != nil {
-			poller = rb.poller
-		}
-		o.Unreverse(poller)
-		if ValidateExec && !wtf8.IsCanonical(o.RawString()) {
-			panic("storage: non-canonical WTF-8 after Unreverse")
-		}
-	}
 }
 
 // IsASCII reports whether the string o consists of ASCII characters only.
@@ -144,12 +127,10 @@ func (o *Object) stringLength(poller poll.Poller) int {
 	if o.isASCII(poller) {
 		return len(o.RawString())
 	}
-	// Len counts lead and continuation bytes independently of their order.
-	// Reading the length must leave a reversed builder available for prepends.
 	if !o.cachesUTF16() {
 		return wtf8.Len(poller, o.RawString())
 	}
-	m := o.ensureMeta()
+	m := o.ensureStringMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
 	if m.length == 0 {
 		m.length = int32(wtf8.Len(poller, o.RawString()))
@@ -163,7 +144,7 @@ func (o *Object) cachesUTF16() bool {
 		// Only a host can make such a string.
 		return false
 	}
-	return o.meta() != nil || len(o.RawString()) > maxUncachedLength
+	return o.stringMeta() != nil || len(o.RawString()) > maxUncachedLength
 }
 
 // maxUncachedLength is the length in bytes up to which a non-ASCII string without side data
@@ -211,7 +192,7 @@ func (o *Object) seek(poller poll.Poller, i int) wtf8.Pos {
 	if !o.cachesUTF16() {
 		return wtf8.Seek(s, wtf8.Pos{}, i)
 	}
-	m := o.ensureMeta()
+	m := o.ensureStringMeta()
 	if m.length > 0 {
 		if i >= int(m.length) {
 			p := wtf8.Pos{
@@ -309,10 +290,6 @@ func (o *Object) UnitAt(poller poll.Poller, i int) uint16 {
 }
 
 func (o *Object) asciiUnitAt(i int) uint16 {
-	if o.flags&objReversed != 0 {
-		// Reading one unit leaves a string that is being prepended to reversed.
-		return uint16(o.RawString()[len(o.RawString())-1-i])
-	}
 	return uint16(o.RawString()[i])
 }
 
@@ -350,7 +327,7 @@ func (o *Object) substring(poller poll.Poller, start, end int) wtf8.String {
 	var b wtf8.Pos
 	if end-start <= checkpointInterval {
 		b = wtf8.Seek(s, a, end)
-		if m := o.meta(); m != nil && len(s) <= limits.MaxStringLength {
+		if m := o.stringMeta(); m != nil && len(s) <= limits.MaxStringLength {
 			m.cursor = newStringPos(b)
 		}
 	} else {

@@ -24,7 +24,7 @@ const maxForeignPanicStringBytes = 256
 
 func foreignValueSummary(v Value) string {
 	if v.value.IsString() {
-		s := v.value.ReadString()
+		s := v.value.String()
 		if len(s) > maxForeignPanicStringBytes {
 			end := wtf8.ChunkEnd(s, maxForeignPanicStringBytes-3)
 			return wtf8.DisplayUTF8(s[:end]) + "..."

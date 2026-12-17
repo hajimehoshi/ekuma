@@ -217,17 +217,25 @@ func (r Raw) TailBuf() *StringBuf {
 	return r.o.tailBuf()
 }
 
-// HeadBuf returns the underlying buffer of a reversed-head builder string, or nil.
-func (r Raw) HeadBuf() *StringBuf {
-	return r.o.headBuf()
+// DequeBuf returns the underlying buffer of a double-ended builder string, or nil.
+func (r Raw) DequeBuf() *DequeBuf {
+	return r.o.dequeBuf()
 }
 
-// SetBufText updates the text of an exclusive ASCII builder string to sb's current contents.
+// SetBufText updates the text of an exclusive ASCII tail builder string to sb's current contents.
 func (r Raw) SetBufText(sb *StringBuf) {
 	if ValidateExec {
 		r.o.checkSetBufText(sb)
 	}
 	r.o.setBufText(sb)
+}
+
+// SetDequeText updates the text of an exclusive ASCII deque builder string to d's current contents.
+func (r Raw) SetDequeText(d *DequeBuf) {
+	if ValidateExec {
+		r.o.checkSetDequeText(d)
+	}
+	r.o.setDequeText(d)
 }
 
 // SetShape makes s the shape.

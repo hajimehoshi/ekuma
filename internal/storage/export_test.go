@@ -51,9 +51,9 @@ func SharesStringBacking(parent, child Value) bool {
 	return cBase >= pBase && cBase+uintptr(len(c)) <= pBase+uintptr(len(p))
 }
 
-// MarkReversedShared marks the first n bytes of b as shared.
-func MarkReversedShared(b *ReversedBuilder, n int) {
-	b.sb.markShared(n)
+// MarkDequeShared marks [start, end) of d as shared.
+func MarkDequeShared(d *DequeBuf, start, end int) {
+	d.markShared(start, end)
 }
 
 // HasOwnedText reports whether v carries the owned-text mark.
@@ -73,8 +73,6 @@ var (
 func (b *StringBuf) WriteByte(c byte) error {
 	return b.writeByte(c)
 }
-
-func (b *ReversedBuilder) Len() int { return b.sb.Len() }
 
 func (b *StringBuf) MarkShared(n int) {
 	b.markShared(n)

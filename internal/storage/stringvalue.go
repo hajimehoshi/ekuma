@@ -366,7 +366,7 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 type nonASCIIText struct {
 	textObject
 	tail objectTail
-	meta objectMeta
+	meta stringMeta
 }
 
 type sliceText struct {
@@ -377,7 +377,7 @@ type sliceText struct {
 type nonASCIISliceText struct {
 	sliceText
 	tail objectTail
-	meta objectMeta
+	meta stringMeta
 }
 
 func (o *Object) backingLen() int {
@@ -421,7 +421,7 @@ func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, ba
 			shape:      sharedStringShape,
 			text:       s,
 			backingLen: backingLen,
-			meta: objectMeta{
+			meta: stringMeta{
 				length: int32(unitLen),
 			},
 		}
@@ -451,7 +451,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 			flags: objASCIIKnown,
 			shape: sharedStringShape,
 			text:  s,
-			meta: objectMeta{
+			meta: stringMeta{
 				length: int32(unitLen),
 			},
 		}
@@ -567,9 +567,8 @@ func (r *RealmPart) cachedShortStr(v Value) wtf8.String {
 	return s
 }
 
-// String returns the content of the string value.
+// String returns the canonical WTF-8 content of the string value.
 func (v Value) String() wtf8.String {
-	// Keep the cached-text path small enough to inline.
 	if v.o.flags&objInterned != 0 {
 		return v.o.RawString()
 	}
@@ -580,25 +579,11 @@ func (v Value) stringSlow() wtf8.String {
 	if v.IsShortString() {
 		return v.ShortText()
 	}
-	return v.o.String()
-}
-
-// ReadString returns the content of the string value without mutating its object.
-func (v Value) ReadString() wtf8.String {
-	if v.o.flags&objInterned != 0 {
-		return v.o.RawString()
-	}
-	if v.IsShortString() {
-		return v.ShortText()
-	}
-	if v.o.flags&objReversed != 0 {
-		return v.o.readReversedString()
-	}
 	return v.o.RawString()
 }
 
-// StringWithBacking returns the string's WTF-8 text and its backing buffer byte length
-// without mutating its object. v must be a string.
+// StringWithBacking returns the string's WTF-8 text and its backing buffer byte length.
+// v must be a string.
 func (v Value) StringWithBacking() (wtf8.String, int) {
 	if v.o.flags&objInterned != 0 {
 		s := v.o.RawString()
@@ -608,15 +593,10 @@ func (v Value) StringWithBacking() (wtf8.String, int) {
 		s := v.ShortText()
 		return s, len(s)
 	}
-	if v.o.flags&objReversed != 0 {
-		s := v.o.readReversedString()
-		return s, len(s)
-	}
 	return v.o.RawString(), v.o.backingLen()
 }
 
-// RawString returns the WTF-8 bytes of the string v, in reverse order when [objReversed] is set.
-// v must be a string.
+// RawString returns the canonical WTF-8 bytes of the string v. v must be a string.
 func (v Value) RawString() wtf8.String {
 	if v.IsShortString() && v.o.flags&objInterned == 0 {
 		return v.ShortText()
@@ -704,7 +684,7 @@ func (v Value) CodePointAt(poller poll.Poller, i int) rune {
 
 // Substring returns the string's code units from start up to end, which must be in range and in order.
 func (v Value) Substring(poller poll.Poller, start, end int) wtf8.String {
-	if v.o.flags&(objASCIIKnown|objASCII|objReversed) == objASCIIKnown|objASCII {
+	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {
 		return v.o.RawString()[start:end]
 	}
 	return v.substringSlow(poller, start, end)

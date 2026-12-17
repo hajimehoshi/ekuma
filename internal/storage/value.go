@@ -139,9 +139,6 @@ func ObjectValue(o *Object) Value {
 		o: o,
 	}
 	if v.IsShortString() {
-		if ValidateExec && o.flags&objReversed != 0 {
-			panic("storage: short string must not be reversed")
-		}
 		v.n = math.Float64frombits(shortstrings.Pack(o.RawString()))
 	}
 	return v

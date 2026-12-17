@@ -186,7 +186,6 @@ Value.IsUndefined
 Value.Number
 Value.Object
 Value.PackedShortString
-Value.ReadString
 Value.String
 Value.StringByteLength
 Value.StringLength

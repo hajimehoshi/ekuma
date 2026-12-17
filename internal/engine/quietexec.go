@@ -37,11 +37,11 @@ func fastPrepend(x, prefix storage.Value) bool {
 	if n == 0 {
 		return true
 	}
-	if n > 16 || !KnownASCII(prefix) || prefix.RawObject().IsReversed() {
+	if n > 16 || !KnownASCII(prefix) {
 		return false
 	}
-	b := storage.HeadBuilder(o)
-	return b != nil && b.CanPrepend(n)
+	d := storage.DequeBuilder(o)
+	return d != nil && n <= d.Start()
 }
 
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.

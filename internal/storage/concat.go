@@ -6,7 +6,6 @@ package storage
 import (
 	"encoding/binary"
 	"math"
-	"slices"
 	"strings"
 	"unsafe"
 
@@ -114,11 +113,12 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	if p != nil && len(b.buf)+n > PollChunk {
 		p.Poll()
 	}
-	if len(b.buf) <= PollChunk {
-		b.buf = slices.Grow(b.buf, n)
-		return
+	var newCap int
+	if cap(b.buf) < maxDoubleCap {
+		newCap = max(cap(b.buf)*2, len(b.buf)+n)
+	} else {
+		newCap = max(cap(b.buf)+cap(b.buf)/2, len(b.buf)+n)
 	}
-	newCap := max(cap(b.buf)+cap(b.buf)/2, len(b.buf)+n)
 	if newCap > limits.MaxStringLength && len(b.buf)+n <= limits.MaxStringLength {
 		newCap = limits.MaxStringLength
 	}
@@ -194,83 +194,7 @@ func (b *StringBuf) String() string {
 	return unsafe.String(unsafe.SliceData(b.buf), len(b.buf))
 }
 
-// ReversedBuilder holds the reversed contents of the reversed strings made from it.
-type ReversedBuilder struct {
-	sb     StringBuf
-	poller *Poller
-}
-
-func (b *ReversedBuilder) Grow(p *Poller, n int) {
-	if p != nil {
-		b.poller = p
-	}
-	b.sb.Grow(p, n)
-}
-func (b *ReversedBuilder) WriteString(p *Poller, s string) {
-	if p != nil {
-		b.poller = p
-	}
-	b.sb.WriteString(p, s)
-}
-func (b *ReversedBuilder) Write(poller *Poller, p []byte) {
-	if poller != nil {
-		b.poller = poller
-	}
-	b.sb.Write(poller, p)
-}
-func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.writeByte(c) }
-func (b *ReversedBuilder) String() string         { return b.sb.String() }
-func (b *ReversedBuilder) WriteReversed(p *Poller, s wtf8.String) {
-	if p != nil {
-		b.poller = p
-	}
-	writeReversed(p, &b.sb, s)
-}
-
-// CanPrepend reports whether b has room for another n bytes without growing.
-func (b *ReversedBuilder) CanPrepend(n int) bool {
-	return n <= cap(b.sb.buf)-len(b.sb.buf)
-}
-
-// CanRewriteHead reports whether the last n reversed bytes of b (the logical head) are not
-// referenced by any shared string.
-func (b *ReversedBuilder) CanRewriteHead(n int) bool {
-	return b.sb.CanRewriteTail(n)
-}
-
-// WriteJoinedPair replaces the trailing reversed low surrogate in b with the reversed supplementary
-// code point formed with the high surrogate at the logical end of y, and writes the rest of y.
-func (b *ReversedBuilder) WriteJoinedPair(p *Poller, y wtf8.String, reversed bool) {
-	need := len(y) - 2
-	if need > cap(b.sb.buf)-len(b.sb.buf) {
-		if cap(b.sb.buf) < maxDoubleCap {
-			if p != nil && len(b.sb.buf)+need > PollChunk {
-				p.Poll()
-			}
-			b.sb.growDouble(need)
-		} else {
-			b.sb.Grow(p, need)
-		}
-	}
-	n := len(b.sb.buf)
-	lo := [3]byte{b.sb.buf[n-1], b.sb.buf[n-2], b.sb.buf[n-3]}
-	var hi [3]byte
-	if reversed {
-		hi = [3]byte{y[2], y[1], y[0]}
-	} else {
-		hi = [3]byte{y[len(y)-3], y[len(y)-2], y[len(y)-1]}
-	}
-	var enc [4]byte
-	wtf8.JoinPairBytes(&enc, hi, lo)
-	b.sb.buf = append(b.sb.buf[:n-3], enc[3], enc[2], enc[1], enc[0])
-	if reversed {
-		b.sb.WriteString(p, string(y[3:]))
-	} else {
-		writeReversed(p, &b.sb, y[:len(y)-3])
-	}
-}
-
-// ShortStringsJoinPair reports whether the unreversed strings form a surrogate pair at their join.
+// ShortStringsJoinPair reports whether the strings form a surrogate pair at their join.
 func ShortStringsJoinPair(a Value, aN int, b Value, bN int) bool {
 	if aN < 3 || bN < 3 {
 		return false
@@ -300,7 +224,7 @@ func TailBuilder(o *Object) *StringBuf {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: TailBuilder on non-string")
 	}
-	if p := o.stringBuilder(); p != nil && o.flags&objReversed == 0 {
+	if p := o.stringBuilder(); p != nil && o.flags&objDeque == 0 {
 		if sb := (*StringBuf)(p); len(sb.buf) == len(o.RawString()) {
 			return sb
 		}
@@ -308,20 +232,7 @@ func TailBuilder(o *Object) *StringBuf {
 	return nil
 }
 
-// HeadBuilder returns the builder whose head the string o is, or nil.
-func HeadBuilder(o *Object) *ReversedBuilder {
-	if ValidateExec && o.kind != KindString {
-		panic("storage: HeadBuilder on non-string")
-	}
-	if p := o.stringBuilder(); p != nil && o.flags&objReversed != 0 {
-		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.RawString()) {
-			return rb
-		}
-	}
-	return nil
-}
-
-// MarkExclusive marks o as a new builder tail or head owned by one variable's register.
+// MarkExclusive marks o as a new builder string owned by one variable's register.
 func (o *Object) MarkExclusive() {
 	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
 		panic("storage: MarkExclusive on non-string/BigInt or short-string placeholder")
@@ -348,7 +259,7 @@ func (v Value) Seal() {
 // the contents of sb after strings were appended to them. ascii reports whether the appended
 // strings are ASCII.
 func (o *Object) ExtendExclusive(poller poll.Poller, sb *StringBuf, ascii bool) {
-	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusive of a string that is not an exclusive tail")
 	}
 	if sb.Room() >= minDetachParentBytes {
@@ -359,7 +270,7 @@ func (o *Object) ExtendExclusive(poller poll.Poller, sb *StringBuf, ascii bool) 
 
 // ExtendExclusiveJoined updates the exclusive tail o after a surrogate pair was joined in place in sb.
 func (o *Object) ExtendExclusiveJoined(poller poll.Poller, sb *StringBuf, oldLen int, appended wtf8.String) {
-	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusiveJoined of a string that is not an exclusive tail")
 	}
 	if sb.Room() >= minDetachParentBytes {
@@ -367,39 +278,13 @@ func (o *Object) ExtendExclusiveJoined(poller poll.Poller, sb *StringBuf, oldLen
 	}
 	o.setRawString(wtf8.String(sb.String()))
 	o.flags &^= objASCII
-	if m := o.meta(); m != nil {
+	if m := o.stringMeta(); m != nil {
 		if m.length != 0 {
 			m.length += int32(wtf8.Len(poller, appended))
 		}
 		if int(m.cursor.byte) >= oldLen-3 {
 			m.cursor = stringPos{}
 		}
-	}
-}
-
-// ExtendHeadExclusive updates the exclusive string o to the current contents of rb.
-func (o *Object) ExtendHeadExclusive(poller poll.Poller, rb *ReversedBuilder, ascii bool) {
-	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objReversed|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
-		panic("storage: ExtendHeadExclusive of a string that is not an exclusive head")
-	}
-	if rb.sb.Room() >= minDetachParentBytes {
-		o.flags &^= objOwnedText
-	}
-	o.extendExclusive(poller, wtf8.String(rb.sb.String()), ascii)
-}
-
-// ExtendHeadExclusiveJoined updates the exclusive reversed head o after a surrogate pair was joined in place in rb.
-func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits int) {
-	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objReversed|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
-		panic("storage: ExtendHeadExclusiveJoined of a string that is not an exclusive head")
-	}
-	if rb.sb.Room() >= minDetachParentBytes {
-		o.flags &^= objOwnedText
-	}
-	o.setRawString(wtf8.String(rb.sb.String()))
-	o.flags &^= objASCII
-	if m := o.meta(); m != nil && m.length != 0 {
-		m.length += int32(prependedUnits)
 	}
 }
 
@@ -412,111 +297,92 @@ func (o *Object) extendExclusive(poller poll.Poller, s wtf8.String, ascii bool) 
 		}
 		return
 	}
-	// Growth changes the length. A tail's UTF-16 positions stay valid, and a
-	// reversed head caches only the length.
-	if m := o.meta(); m != nil && m.length != 0 {
+	if m := o.stringMeta(); m != nil && m.length != 0 {
 		m.length += int32(wtf8.Len(poller, s[n:]))
 	}
 }
 
-// Unreverse makes the reversed string o hold its contents in order, polling poller on large strings.
-func (o *Object) Unreverse(poller poll.Poller) {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: Unreverse on non-string or short-string placeholder")
+// ExtendDequeExclusiveASCII updates the exclusive deque string o after prepending or appending
+// deltaLen ASCII bytes to d.
+func (o *Object) ExtendDequeExclusiveASCII(d *DequeBuf, deltaLen int, isPrepend bool) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
+		panic("storage: ExtendDequeExclusiveASCII of a string that is not an exclusive deque")
 	}
-	raw := o.RawString()
-	if poller == nil || len(raw) <= PollChunk {
-		o.setRawString(o.readReversedString())
-	} else {
-		poller.Poll()
-		buf := make([]byte, len(raw))
-		for off := 0; off < len(raw); off += PollChunk {
-			if off > 0 {
-				poller.Poll()
-			}
-			n := min(PollChunk, len(raw)-off)
-			reverseBytes(buf[off:off+n], raw[len(raw)-off-n:len(raw)-off])
+	if cap(d.buf) >= minDetachParentBytes {
+		o.flags &^= objOwnedText
+	}
+	o.setRawString(d.stringValue())
+	if o.flags&objASCII != 0 {
+		return
+	}
+	if m := o.stringMeta(); m != nil {
+		if m.length != 0 {
+			m.length += int32(deltaLen)
 		}
-		o.setRawString(wtf8.String(unsafe.String(unsafe.SliceData(buf), len(buf))))
+		if isPrepend {
+			m.cursor = stringPos{}
+			m.checkpoints = nil
+		}
 	}
-	o.flags &^= objReversed
-	o.ClearBuilder()
 }
 
-// readReversedString returns the contents of the reversed string o in order without mutating o.
-func (o *Object) readReversedString() wtf8.String {
-	raw := o.RawString()
-	buf := make([]byte, len(raw))
-	reverseBytes(buf, raw)
-	return wtf8.String(unsafe.String(unsafe.SliceData(buf), len(buf)))
+// ExtendDequeExclusive updates the exclusive deque string o to d's current contents.
+func (o *Object) ExtendDequeExclusive(poller poll.Poller, d *DequeBuf, ascii bool, delta wtf8.String, isPrepend bool) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
+		panic("storage: ExtendDequeExclusive of a string that is not an exclusive deque")
+	}
+	if cap(d.buf) >= minDetachParentBytes {
+		o.flags &^= objOwnedText
+	}
+	o.setRawString(d.stringValue())
+	if o.flags&objASCII != 0 {
+		if !ascii {
+			o.flags &^= objASCII
+		}
+		return
+	}
+	if m := o.stringMeta(); m != nil {
+		if m.length != 0 {
+			m.length += int32(wtf8.Len(poller, delta))
+		}
+		if isPrepend {
+			m.cursor = stringPos{}
+			m.checkpoints = nil
+		}
+	}
+}
+
+// ExtendDequeExclusiveJoined updates the exclusive deque string o after a surrogate pair was joined in place in d.
+func (o *Object) ExtendDequeExclusiveJoined(d *DequeBuf, oldLen, deltaUnits int, isPrepend bool) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
+		panic("storage: ExtendDequeExclusiveJoined of a string that is not an exclusive deque")
+	}
+	if cap(d.buf) >= minDetachParentBytes {
+		o.flags &^= objOwnedText
+	}
+	o.setRawString(d.stringValue())
+	o.flags &^= objASCII
+	if m := o.stringMeta(); m != nil {
+		if m.length != 0 {
+			m.length += int32(deltaUnits)
+		}
+		if isPrepend {
+			m.cursor = stringPos{}
+			m.checkpoints = nil
+		} else if int(m.cursor.byte) >= oldLen-3 {
+			m.cursor = stringPos{}
+		}
+	}
 }
 
 // sameStrings reports whether the strings a and b have the same contents.
 func sameStrings(a, b *Object) bool {
-	// A reversed string has as many bytes as its contents.
-	if len(a.RawString()) != len(b.RawString()) {
-		return false
-	}
-	if a.flags&b.flags&objReversed != 0 {
-		return a.RawString() == b.RawString()
-	}
-	return a.String() == b.String()
+	return a.RawString() == b.RawString()
 }
 
-// sameStringsUnpolled reports whether the strings a and b have the same contents without
-// mutating or polling reversed strings.
+// sameStringsUnpolled reports whether the strings a and b have the same contents.
 func sameStringsUnpolled(a, b *Object) bool {
-	rawA, rawB := a.RawString(), b.RawString()
-	if len(rawA) != len(rawB) {
-		return false
-	}
-	if (a.flags^b.flags)&objReversed == 0 {
-		return rawA == rawB
-	}
-	n := len(rawA)
-	for i := range n {
-		if rawA[i] != rawB[n-1-i] {
-			return false
-		}
-	}
-	return true
-}
-
-// JoinsPair reports whether the contents of two strings form a surrogate pair where they meet,
-// so that their bytes do not simply concatenate. x and y are the [Value.RawString] of the strings,
-// and xr and yr report whether they are reversed.
-func JoinsPair(x wtf8.String, xr bool, y wtf8.String, yr bool) bool {
-	if len(x) < 3 || len(y) < 3 {
-		return false
-	}
-	end := [3]byte{x[len(x)-3], x[len(x)-2], x[len(x)-1]}
-	if xr {
-		end = [3]byte{x[2], x[1], x[0]}
-	}
-	start := [3]byte{y[0], y[1], y[2]}
-	if yr {
-		start = [3]byte{y[len(y)-1], y[len(y)-2], y[len(y)-3]}
-	}
-	return wtf8.JoinsPair(wtf8.String(end[:]), wtf8.String(start[:]))
-}
-
-// writeReversed appends the bytes of s to sb in reverse order, polling p periodically.
-func writeReversed(p *Poller, sb *StringBuf, s wtf8.String) {
-	var buf [256]byte
-	var done int
-	for len(s) > 0 {
-		n := min(len(s), len(buf))
-		reverseBytes(buf[:n], s[len(s)-n:])
-		sb.Write(p, buf[:n])
-		s = s[:len(s)-n]
-		done += n
-		if done >= PollChunk {
-			done = 0
-			if p != nil {
-				p.Poll()
-			}
-		}
-	}
+	return a.RawString() == b.RawString()
 }
 
 func copyString[S ~string](p *Poller, dst []byte, src S) {
@@ -530,22 +396,8 @@ func copyString[S ~string](p *Poller, dst []byte, src S) {
 	copy(dst, src)
 }
 
-// reverseBytes sets dst to the bytes of src in reverse order. dst and src have the same length.
-func reverseBytes(dst []byte, src wtf8.String) {
-	n := len(src)
-	i := 0
-	for ; i+8 <= n; i += 8 {
-		w := src[n-i-8 : n-i]
-		binary.BigEndian.PutUint64(dst[i:], uint64(w[0])|uint64(w[1])<<8|uint64(w[2])<<16|uint64(w[3])<<24|
-			uint64(w[4])<<32|uint64(w[5])<<40|uint64(w[6])<<48|uint64(w[7])<<56)
-	}
-	for ; i < n; i++ {
-		dst[i] = src[n-1-i]
-	}
-}
-
 func flatASCIIString(v Value) bool {
-	if !v.IsString() || v.o.flags&objReversed != 0 {
+	if !v.IsString() {
 		return false
 	}
 	if v.StringByteLength() <= shortstrings.MaxBytes {
@@ -621,7 +473,7 @@ func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 // the result: a itself when b is empty or when exclusive is set and a is marked [objExclusive],
 // and a new tail otherwise. It reports false when it cannot append that way.
 func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, bool) {
-	if a.flags&(objASCIIKnown|objASCII|objReversed) != objASCIIKnown|objASCII {
+	if a.flags&(objASCIIKnown|objASCII|objDeque) != objASCIIKnown|objASCII {
 		return Value{}, false
 	}
 	sb := TailBuilder(a)
@@ -629,7 +481,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		return Value{}, false
 	}
 	bo := b.o
-	if bo == nil || bo.kind != KindString || bo.flags&objReversed != 0 {
+	if bo == nil || bo.kind != KindString {
 		return Value{}, false
 	}
 	bLen := len(bo.RawString())
@@ -692,7 +544,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	written := 0
 	appendPart := func(v Value) (int, bool) {
 		o := v.o
-		if o == nil || o.kind != KindString || o.flags&objReversed != 0 {
+		if o == nil || o.kind != KindString {
 			return -1, false
 		}
 		m := len(o.RawString())
@@ -793,11 +645,6 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
 }
 
-// NewHeadString returns the contents of rb as its current head.
-func (r *RealmPart) NewHeadString(rb *ReversedBuilder, ascii bool) Value {
-	return r.newBufferedString(wtf8.String(rb.String()), asciiFlags(ascii)|objReversed, rb, nil)
-}
-
 // ExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
 func (r *RealmPart) ExtendTailString(prev *Object, sb *StringBuf, ascii bool) Value {
 	prev.ClearBuilder()
@@ -807,51 +654,20 @@ func (r *RealmPart) ExtendTailString(prev *Object, sb *StringBuf, ascii bool) Va
 func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
 	sb.markShared(len(prev.RawString()))
 	if flags&objASCII == 0 {
-		if m := prev.meta(); m != nil {
-			meta := objectMeta{
+		if m := prev.stringMeta(); m != nil {
+			meta := stringMeta{
 				cursor: m.cursor,
 			}
 			if m.length != 0 {
 				meta.length = m.length + int32(wtf8.Len(&r.Poller, s[len(prev.RawString()):]))
 			}
-			return r.newBufferedString(s, flags, sb, &meta)
+			return r.newBufferedString(s, flags, unsafe.Pointer(sb), &meta)
 		}
 	}
 	return r.newTailString(s, flags, sb)
 }
 
-// ExtendHeadString replaces prev as the head of rb. ascii describes the prepended text.
-func (r *RealmPart) ExtendHeadString(prev *Object, rb *ReversedBuilder, ascii bool) Value {
-	prev.ClearBuilder()
-	return r.extendHeadString(prev, wtf8.String(rb.String()), asciiFlags(ascii && prev.IsASCII())|objReversed, rb)
-}
-
-func (r *RealmPart) extendHeadString(prev *Object, s wtf8.String, flags uint8, rb *ReversedBuilder) Value {
-	rb.sb.markShared(len(prev.RawString()))
-	if flags&objASCII == 0 {
-		if m := prev.meta(); m != nil && m.length != 0 {
-			meta := objectMeta{
-				length: m.length + int32(wtf8.Len(&r.Poller, s[len(prev.RawString()):])),
-			}
-			return r.newBufferedString(s, flags, rb, &meta)
-		}
-	}
-	return r.newBufferedString(s, flags, rb, nil)
-}
-
-func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, meta *objectMeta) Value {
-	var b unsafe.Pointer
-	switch x := builder.(type) {
-	case *StringBuf:
-		b = unsafe.Pointer(x)
-	case *ReversedBuilder:
-		b = unsafe.Pointer(x)
-	}
-	if ValidateExec {
-		if _, ok := builder.(*ReversedBuilder); ok != (flags&objReversed != 0) {
-			panic("storage: newBufferedString with a builder of the other direction")
-		}
-	}
+func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer, meta *stringMeta) Value {
 	if meta == nil {
 		return Value{
 			o: newText(&textObject{
@@ -867,7 +683,7 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 	// The metadata belongs only to this string, so both have the same lifetime.
 	p := &struct {
 		object textTailObject
-		meta   objectMeta
+		meta   stringMeta
 	}{
 		object: textTailObject{
 			kind:    KindString,
@@ -882,40 +698,94 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 	return Value{o: p.object.init()}
 }
 
-// dequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
-type dequeBuf struct {
-	buf   []byte
-	start int
-	end   int
+// DequeBuf is a forward-only double-ended byte buffer shared by a chain of prepended or two-sided
+// concatenated strings; bytes in [sharedStart, sharedEnd) are immutable.
+type DequeBuf struct {
+	buf         []byte
+	start       int
+	end         int
+	sharedStart int
+	sharedEnd   int
 }
 
 // NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack,
 // polling p before allocating large buffers.
-func NewDequeBuf(p *Poller, initialLen int) *dequeBuf {
+func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 	slack := max(initialLen/4, 64)
 	c := min(max(64, initialLen+slack), limits.MaxStringLength)
 	if p != nil && c > PollChunk {
 		p.Poll()
 	}
 	start := (c - initialLen) / 2
-	return &dequeBuf{
-		buf:   make([]byte, c),
-		start: start,
-		end:   start,
+	return &DequeBuf{
+		buf:         make([]byte, c),
+		start:       start,
+		end:         start,
+		sharedStart: c,
+		sharedEnd:   0,
 	}
 }
 
-func (d *dequeBuf) stringValue() wtf8.String {
+// NewPrependBuf returns a right-aligned double-ended buffer sized for initialLen bytes with
+// front slack for prepend chains, polling p before allocating large buffers.
+func NewPrependBuf(p *Poller, initialLen int) *DequeBuf {
+	slack := max(initialLen/4, 64)
+	c := min(max(64, initialLen+slack), limits.MaxStringLength)
+	if p != nil && c > PollChunk {
+		p.Poll()
+	}
+	return &DequeBuf{
+		buf:         make([]byte, c),
+		start:       c,
+		end:         c,
+		sharedStart: c,
+		sharedEnd:   0,
+	}
+}
+
+func (d *DequeBuf) Len() int       { return d.end - d.start }
+func (d *DequeBuf) Start() int     { return d.start }
+func (d *DequeBuf) End() int       { return d.end }
+func (d *DequeBuf) Cap() int       { return len(d.buf) }
+func (d *DequeBuf) Buf() []byte    { return d.buf }
+func (d *DequeBuf) SetStart(s int) { d.start = s }
+func (d *DequeBuf) SetEnd(e int)   { d.end = e }
+
+func (d *DequeBuf) markShared(start, end int) {
+	if start < d.sharedStart {
+		d.sharedStart = start
+	}
+	if end > d.sharedEnd {
+		d.sharedEnd = end
+	}
+}
+
+// CanRewriteFront reports whether the first n bytes of d's live slice are not referenced by any shared string.
+func (d *DequeBuf) CanRewriteFront(n int) bool {
+	return d.start+n <= d.sharedStart
+}
+
+// CanRewriteBack reports whether the last n bytes of d's live slice are not referenced by any shared string.
+func (d *DequeBuf) CanRewriteBack(n int) bool {
+	return d.end-n >= d.sharedEnd
+}
+
+func (d *DequeBuf) stringValue() wtf8.String {
 	if d.end == d.start {
 		return ""
 	}
 	return wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
-func (d *dequeBuf) grow(p *Poller, pre, suf int) {
+func (d *DequeBuf) grow(p *Poller, pre, suf int) {
 	live := d.end - d.start
 	total := pre + live + suf
-	newCap := max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
+	var newCap int
+	if len(d.buf) < maxDoubleCap {
+		newCap = max(len(d.buf)*2, total+total/2, 64)
+	} else {
+		newCap = max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
+	}
 	if newCap > limits.MaxStringLength {
 		newCap = max(total, limits.MaxStringLength)
 	}
@@ -923,14 +793,26 @@ func (d *dequeBuf) grow(p *Poller, pre, suf int) {
 		p.Poll()
 	}
 	nb := make([]byte, newCap)
-	newStart := (newCap - total) / 2
-	Copy(p, nb[newStart+pre:], d.buf[d.start:d.end])
+	var newStart int
+	switch {
+	case suf == 0 && d.end == len(d.buf):
+		// Preserve right-alignment for pure prepend chains.
+		newStart = newCap - live
+	case pre == 0 && d.start == 0:
+		// Preserve left-alignment for pure append chains.
+		newStart = 0
+	default:
+		newStart = (newCap-total)/2 + pre
+	}
+	Copy(p, nb[newStart:], d.buf[d.start:d.end])
 	d.buf = nb
-	d.start = newStart + pre
-	d.end = d.start + live
+	d.start = newStart
+	d.end = newStart + live
+	d.sharedStart = newCap
+	d.sharedEnd = 0
 }
 
-func (d *dequeBuf) Prepend(p *Poller, s wtf8.String) {
+func (d *DequeBuf) Prepend(p *Poller, s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
@@ -941,7 +823,40 @@ func (d *dequeBuf) Prepend(p *Poller, s wtf8.String) {
 	copyString(p, d.buf[d.start:], s)
 }
 
-func (d *dequeBuf) Append(p *Poller, s wtf8.String) {
+func (d *DequeBuf) PrependBytes(p *Poller, b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	if len(b) > d.start {
+		d.grow(p, len(b), 0)
+	}
+	d.start -= len(b)
+	Copy(p, d.buf[d.start:], b)
+}
+
+// PrependJoinedPair replaces the leading low surrogate in d with the combined supplementary code
+// point formed with the trailing high surrogate of left, and prepends the rest of left.
+// Caller must verify d.CanRewriteFront(3).
+func (d *DequeBuf) PrependJoinedPair(p *Poller, left wtf8.String) {
+	need := len(left) - 2
+	if need > d.start {
+		d.grow(p, need, 0)
+	}
+	hi := [3]byte{left[len(left)-3], left[len(left)-2], left[len(left)-1]}
+	lo := [3]byte{d.buf[d.start], d.buf[d.start+1], d.buf[d.start+2]}
+	var enc [4]byte
+	wtf8.JoinPairBytes(&enc, hi, lo)
+	d.buf[d.start-1] = enc[0]
+	d.buf[d.start] = enc[1]
+	d.buf[d.start+1] = enc[2]
+	d.buf[d.start+2] = enc[3]
+	d.start -= need
+	if len(left) > 3 {
+		copyString(p, d.buf[d.start:], left[:len(left)-3])
+	}
+}
+
+func (d *DequeBuf) Append(p *Poller, s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
@@ -952,7 +867,40 @@ func (d *dequeBuf) Append(p *Poller, s wtf8.String) {
 	d.end += len(s)
 }
 
-func (d *dequeBuf) Wrap(p *Poller, pre, suf wtf8.String) {
+func (d *DequeBuf) AppendBytes(p *Poller, b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	if d.end+len(b) > len(d.buf) {
+		d.grow(p, 0, len(b))
+	}
+	Copy(p, d.buf[d.end:], b)
+	d.end += len(b)
+}
+
+// AppendJoinedPair replaces the trailing high surrogate in d with the combined supplementary code
+// point formed with the leading low surrogate of right, and appends the rest of right.
+// Caller must verify d.CanRewriteBack(3).
+func (d *DequeBuf) AppendJoinedPair(p *Poller, right wtf8.String) {
+	need := len(right) - 2
+	if d.end+need > len(d.buf) {
+		d.grow(p, 0, need)
+	}
+	hi := [3]byte{d.buf[d.end-3], d.buf[d.end-2], d.buf[d.end-1]}
+	lo := [3]byte{right[0], right[1], right[2]}
+	var enc [4]byte
+	wtf8.JoinPairBytes(&enc, hi, lo)
+	d.buf[d.end-3] = enc[0]
+	d.buf[d.end-2] = enc[1]
+	d.buf[d.end-1] = enc[2]
+	d.buf[d.end] = enc[3]
+	if len(right) > 3 {
+		copyString(p, d.buf[d.end+1:], right[3:])
+	}
+	d.end += need
+}
+
+func (d *DequeBuf) Wrap(p *Poller, pre, suf wtf8.String) {
 	if len(pre) > d.start || d.end+len(suf) > len(d.buf) {
 		d.grow(p, len(pre), len(suf))
 	}
@@ -967,32 +915,84 @@ func (d *dequeBuf) Wrap(p *Poller, pre, suf wtf8.String) {
 }
 
 // DequeBuilder returns the double-ended builder whose current contents are the string o, or nil.
-func DequeBuilder(o *Object) *dequeBuf {
-	if o.ext == nil {
-		return nil
+func DequeBuilder(o *Object) *DequeBuf {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: DequeBuilder on non-string")
 	}
-	d, ok := o.ExtState().(*dequeBuf)
-	if !ok || d == nil || d.end-d.start != len(o.RawString()) {
-		return nil
+	if p := o.stringBuilder(); p != nil && o.flags&objDeque != 0 {
+		if d := (*DequeBuf)(p); d.end-d.start == len(o.RawString()) {
+			return d
+		}
 	}
-	return d
+	return nil
 }
 
 // NewDequeString returns a string backed by d.
-func (r *RealmPart) NewDequeString(d *dequeBuf, ascii bool) Value {
-	flags := uint8(objASCIIKnown)
-	if ascii {
-		flags |= objASCII
-	}
+func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
+	flags := asciiFlags(ascii) | objDeque
 	if cap(d.buf) < minDetachParentBytes {
 		flags |= objOwnedText
 	}
-	p := &textTailObject{
-		kind:  KindString,
-		flags: flags,
-		shape: sharedStringShape,
-		text:  d.stringValue(),
+	return Value{
+		o: newText(&textObject{
+			kind:       KindString,
+			flags:      flags,
+			shape:      sharedStringShape,
+			text:       d.stringValue(),
+			builder:    unsafe.Pointer(d),
+			objectTail: &zeroTail,
+		}),
 	}
-	p.tail.ext = d
-	return Value{o: p.init()}
+}
+
+// ExtendDequeASCII replaces prev as the active string of d after prepending/appending ASCII bytes.
+func (r *RealmPart) ExtendDequeASCII(prev *Object, d *DequeBuf, prependedLen, appendedLen int) Value {
+	prev.ClearBuilder()
+	if d.start+prependedLen <= d.end-appendedLen {
+		d.markShared(d.start+prependedLen, d.end-appendedLen)
+	}
+	flags := asciiFlags(prev.IsASCII()) | objDeque
+	if cap(d.buf) < minDetachParentBytes {
+		flags |= objOwnedText
+	}
+	s := d.stringValue()
+	if flags&objASCII == 0 {
+		if m := prev.stringMeta(); m != nil {
+			var meta stringMeta
+			if prependedLen == 0 {
+				meta.cursor = m.cursor
+			}
+			if m.length != 0 {
+				meta.length = m.length + int32(prependedLen) + int32(appendedLen)
+			}
+			return r.newBufferedString(s, flags, unsafe.Pointer(d), &meta)
+		}
+	}
+	return r.newBufferedString(s, flags, unsafe.Pointer(d), nil)
+}
+
+// ExtendDequeString replaces prev as the active string of d after prepending/appending.
+func (r *RealmPart) ExtendDequeString(prev *Object, d *DequeBuf, ascii bool, prepended, appended wtf8.String) Value {
+	prev.ClearBuilder()
+	if d.start+len(prepended) <= d.end-len(appended) {
+		d.markShared(d.start+len(prepended), d.end-len(appended))
+	}
+	flags := asciiFlags(ascii && prev.IsASCII()) | objDeque
+	if cap(d.buf) < minDetachParentBytes {
+		flags |= objOwnedText
+	}
+	s := d.stringValue()
+	if flags&objASCII == 0 {
+		if m := prev.stringMeta(); m != nil {
+			var meta stringMeta
+			if len(prepended) == 0 {
+				meta.cursor = m.cursor
+			}
+			if m.length != 0 {
+				meta.length = m.length + int32(wtf8.Len(&r.Poller, prepended)) + int32(wtf8.Len(&r.Poller, appended))
+			}
+			return r.newBufferedString(s, flags, unsafe.Pointer(d), &meta)
+		}
+	}
+	return r.newBufferedString(s, flags, unsafe.Pointer(d), nil)
 }

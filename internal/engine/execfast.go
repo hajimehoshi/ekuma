@@ -590,9 +590,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// own property that nothing shadows.
 				if o.Kind() == storage.KindString && o.IsKnownASCII() {
 					if uint(j) < uint(len(o.RawString())) {
-						if o.IsReversed() {
-							j = len(o.RawString()) - 1 - j
-						}
 						regs[a] = storage.Character(o.RawString()[j])
 						continue
 					}
@@ -792,9 +789,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				// The same as OpGetIndex for a string.
 				if o.Kind() == storage.KindString && o.IsKnownASCII() && uint(j) < uint(len(o.RawString())) {
-					if o.IsReversed() {
-						j = len(o.RawString()) - 1 - j
-					}
 					regs[a] = storage.Character(o.RawString()[j])
 					continue
 				}
@@ -1052,58 +1046,116 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				isPrepend := i.Op == bytecode.OpPrepend || i.Op == bytecode.OpPrependK
-				if ao.IsReversed() == isPrepend {
-					var sb *storage.StringBuf
-					if isPrepend {
-						sb = ao.Raw().HeadBuf()
-					} else {
-						sb = ao.Raw().TailBuf()
-					}
-					if sb != nil {
-						old := sb.Len()
-						if old == len(ao.RawString()) && old+n <= sb.Room() && old+n <= limits.MaxStringLength {
-							if n <= shortstrings.MaxBytes {
-								if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
-									if isPrepend {
-										data = bits.ReverseBytes64(data) >> (8 * (8 - uint(n)))
-									}
-									dst := sb.Extend(old + n)
-									if old+8 <= sb.Room() {
-										p := dst[old : old+8]
-										_ = p[7]
-										p[0] = byte(data)
-										p[1] = byte(data >> 8)
-										p[2] = byte(data >> 16)
-										p[3] = byte(data >> 24)
-										p[4] = byte(data >> 32)
-										p[5] = byte(data >> 40)
-										p[6] = byte(data >> 48)
-										p[7] = byte(data >> 56)
-									} else {
-										p := dst[old : old+n]
-										for k := range p {
-											p[k] = byte(data)
-											data >>= 8
+				if !ao.IsDeque() {
+					if !isPrepend {
+						if sb := ao.Raw().TailBuf(); sb != nil {
+							old := sb.Len()
+							if old == len(ao.RawString()) && old+n <= sb.Room() && old+n <= limits.MaxStringLength {
+								if n <= shortstrings.MaxBytes {
+									if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
+										dst := sb.Extend(old + n)
+										if old+8 <= sb.Room() {
+											p := dst[old : old+8]
+											_ = p[7]
+											p[0] = byte(data)
+											p[1] = byte(data >> 8)
+											p[2] = byte(data >> 16)
+											p[3] = byte(data >> 24)
+											p[4] = byte(data >> 32)
+											p[5] = byte(data >> 40)
+											p[6] = byte(data >> 48)
+											p[7] = byte(data >> 56)
+										} else {
+											p := dst[old : old+n]
+											for k := range p {
+												p[k] = byte(data)
+												data >>= 8
+											}
 										}
+										ao.Raw().SetBufText(sb)
+										continue
+									}
+								} else if bo.IsKnownASCII() && n <= 16 {
+									ys := bo.RawString()
+									p := sb.Extend(old + n)[old : old+n]
+									for k := range p {
+										p[k] = ys[k]
 									}
 									ao.Raw().SetBufText(sb)
 									continue
 								}
-							} else if bo.IsKnownForwardASCII() && n <= 16 {
-								ys := bo.RawString()
-								p := sb.Extend(old + n)[old : old+n]
-								if isPrepend {
-									for k := range p {
-										p[k] = ys[n-1-k]
-									}
+							}
+						}
+					}
+				} else if d := ao.Raw().DequeBuf(); d != nil {
+					old := d.Len()
+					if old == len(ao.RawString()) && old+n <= limits.MaxStringLength {
+						var off int
+						if isPrepend {
+							if n > d.Start() {
+								break
+							}
+							off = d.Start() - n
+						} else {
+							if d.End()+n > d.Cap() {
+								break
+							}
+							off = d.End()
+						}
+						if n <= shortstrings.MaxBytes {
+							if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
+								buf := d.Buf()
+								if isPrepend && d.Start() >= 8 {
+									w := data << uint(8*(8-n))
+									p := buf[d.Start()-8 : d.Start()]
+									_ = p[7]
+									p[0] = byte(w)
+									p[1] = byte(w >> 8)
+									p[2] = byte(w >> 16)
+									p[3] = byte(w >> 24)
+									p[4] = byte(w >> 32)
+									p[5] = byte(w >> 40)
+									p[6] = byte(w >> 48)
+									p[7] = byte(w >> 56)
+								} else if !isPrepend && off+8 <= d.Cap() {
+									p := buf[off : off+8]
+									_ = p[7]
+									p[0] = byte(data)
+									p[1] = byte(data >> 8)
+									p[2] = byte(data >> 16)
+									p[3] = byte(data >> 24)
+									p[4] = byte(data >> 32)
+									p[5] = byte(data >> 40)
+									p[6] = byte(data >> 48)
+									p[7] = byte(data >> 56)
 								} else {
+									p := buf[off : off+n]
 									for k := range p {
-										p[k] = ys[k]
+										p[k] = byte(data)
+										data >>= 8
 									}
 								}
-								ao.Raw().SetBufText(sb)
+								if isPrepend {
+									d.SetStart(off)
+								} else {
+									d.SetEnd(off + n)
+								}
+								ao.Raw().SetDequeText(d)
 								continue
 							}
+						} else if bo.IsKnownASCII() && n <= 16 {
+							ys := bo.RawString()
+							p := d.Buf()[off : off+n]
+							for k := range p {
+								p[k] = ys[k]
+							}
+							if isPrepend {
+								d.SetStart(off)
+							} else {
+								d.SetEnd(off + n)
+							}
+							ao.Raw().SetDequeText(d)
+							continue
 						}
 					}
 				}
