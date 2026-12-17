@@ -341,7 +341,9 @@ func testFastPathSource(t *testing.T, fset *token.FileSet, s ast.Stmt, usedCalls
 	})
 }
 
-// testFastPathCode checks the fast interpreter in a test binary built with default settings.
+// testFastPathCode checks the fast interpreter in test binaries built with default settings.
+// Outside -short mode, it cross-builds and checks both linux/amd64 and linux/arm64 so dispatch
+// spill regressions and unexpected calls are caught on either architecture regardless of host.
 func testFastPathCode(t *testing.T) {
 	// On 386, the fast paths call runtime functions that convert between floats and integers, and
 	// on 386 and wasm their interrupt check is a call.
@@ -352,13 +354,41 @@ func testFastPathCode(t *testing.T) {
 	if err != nil {
 		t.Skipf("no go command: %v", err)
 	}
+	type target struct {
+		goos   string
+		goarch string
+	}
+	targets := []target{{
+		goos:   runtime.GOOS,
+		goarch: runtime.GOARCH,
+	}}
+	if !testing.Short() {
+		targets = []target{
+			{
+				goos:   "linux",
+				goarch: "amd64",
+			},
+			{
+				goos:   "linux",
+				goarch: "arm64",
+			},
+		}
+	}
+	for _, tgt := range targets {
+		t.Run(tgt.goos+"/"+tgt.goarch, func(t *testing.T) {
+			checkFastPathTarget(t, gocmd, tgt.goos, tgt.goarch)
+		})
+	}
+}
 
+func checkFastPathTarget(t *testing.T, gocmd, goos, goarch string) {
+	t.Helper()
 	// The binary of a running test has no symbol table, so build one that has.
-	bin := filepath.Join(t.TempDir(), "engine.test")
+	bin := filepath.Join(t.TempDir(), "engine_"+goos+"_"+goarch+".test")
 	build := exec.Command(gocmd, "test", "-c", "-o", bin, ".")
-	build.Env = append(os.Environ(), "GOFLAGS=", "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOOS="+goos, "GOARCH="+goarch)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go test -c: %v\n%s", err, out)
+		t.Fatalf("go test -c (%s/%s): %v\n%s", goos, goarch, err, out)
 	}
 
 	agent := reflect.TypeFor[engine.ExecutionContext]().PkgPath() + ".(*agent)."
@@ -366,7 +396,7 @@ func testFastPathCode(t *testing.T) {
 	execName := agent + "execFast"
 	code := disassemble(t, gocmd, bin, execName)
 
-	d, err := openDWARF(bin)
+	d, err := openDWARF(goos, bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +427,7 @@ func testFastPathCode(t *testing.T) {
 		}
 	}
 
-	checkDispatchLoopHeadSpills(t, code)
+	checkDispatchLoopHeadSpills(t, goarch, code)
 }
 
 func disassemble(t *testing.T, gocmd, bin, name string) []objdumpInstruction {
@@ -434,14 +464,14 @@ func checkQuietLookups(t *testing.T, code []objdumpInstruction) {
 
 // checkDispatchLoopHeadSpills verifies that the main opcode-dispatch jump-table block at the top
 // of (*agent).execFast does not regress in register spills to the stack frame.
-func checkDispatchLoopHeadSpills(t *testing.T, code []objdumpInstruction) {
+func checkDispatchLoopHeadSpills(t *testing.T, goarch string, code []objdumpInstruction) {
 	t.Helper()
 	jumpIdx := -1
 	for idx, in := range code {
 		if in.op != "JMP" {
 			continue
 		}
-		if runtime.GOARCH == "arm64" {
+		if goarch == "arm64" {
 			if strings.HasPrefix(in.args, "(") {
 				jumpIdx = idx
 				break
@@ -457,7 +487,7 @@ func checkDispatchLoopHeadSpills(t *testing.T, code []objdumpInstruction) {
 	spills := 0
 	for idx := jumpIdx - 1; idx >= 0; idx-- {
 		in := code[idx]
-		if runtime.GOARCH == "arm64" {
+		if goarch == "arm64" {
 			if in.op == "JMP" || strings.HasPrefix(in.op, "B") || strings.HasPrefix(in.op, "CB") || strings.HasPrefix(in.op, "TB") {
 				break
 			}
@@ -480,12 +510,12 @@ func checkDispatchLoopHeadSpills(t *testing.T, code []objdumpInstruction) {
 		}
 	}
 	maxSpills := 0
-	if runtime.GOARCH == "amd64" {
-		maxSpills = 6
+	if goarch == "amd64" {
+		maxSpills = 2
 	}
 	if spills > maxSpills {
-		t.Errorf("(*agent).execFast dispatch loop head has %d stack spills before %s %s, want <= %d",
-			spills, code[jumpIdx].op, code[jumpIdx].args, maxSpills)
+		t.Errorf("(*agent).execFast (%s) dispatch loop head has %d stack spills before %s %s, want <= %d",
+			goarch, spills, code[jumpIdx].op, code[jumpIdx].args, maxSpills)
 	}
 }
 
@@ -529,8 +559,8 @@ func parseObjdump(out string) []objdumpInstruction {
 }
 
 // openDWARF returns the debugging information of the executable file at path.
-func openDWARF(path string) (*dwarf.Data, error) {
-	switch runtime.GOOS {
+func openDWARF(goos, path string) (*dwarf.Data, error) {
+	switch goos {
 	case "darwin", "ios":
 		f, err := macho.Open(path)
 		if err != nil {
