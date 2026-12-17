@@ -132,6 +132,9 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 			if c.removals > maxSparseIndexRemovals {
 				c.shape = weak.Pointer[Shape]{}
 				c.removals = 0
+				if cap(c.indices) > maxIdleSparseIndices {
+					c.indices = nil
+				}
 				return
 			}
 			if p, found := slices.BinarySearch(c.indices, i); found {

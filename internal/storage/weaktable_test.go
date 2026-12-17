@@ -185,7 +185,17 @@ func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 	}
 	oldGC := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(oldGC)
-	runtime.GC()
+	gcAndAdvanceEpoch := func() {
+		start := storage.CurrentGCEpoch()
+		for range 10 {
+			runtime.GC()
+			runtime.Gosched()
+			if storage.CurrentGCEpoch() != start {
+				return
+			}
+		}
+	}
+	gcAndAdvanceEpoch()
 	// Sweep once so inserts is 0 and sweepAt is 1.5*base (6144).
 	tbl.Sweep()
 	// Insert a strong probe entry and 512 more entries in the same GC epoch (no GC).
@@ -205,7 +215,7 @@ func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 		t.Error("sweptTable swept redundantly within the same GC epoch")
 	}
 	// After a GC cycle completes, 256 inserts must trigger the epoch sweep regardless of len(entries).
-	runtime.GC()
+	gcAndAdvanceEpoch()
 	for i := 513; i <= 768; i++ {
 		k := base + i
 		vals[k] = k

@@ -364,3 +364,28 @@ func PinSlotsForTest(o *Object) []Value {
 	s := o.slotsSlice()
 	return s[:cap(s)]
 }
+
+// CurrentGCEpoch exposes currentGCEpoch for tests.
+func CurrentGCEpoch() uint32 {
+	return currentGCEpoch()
+}
+
+// LargeInternedCountForTest returns the number of entries in r.strings.large.entries.
+func LargeInternedCountForTest(r *RealmPart) int {
+	return len(r.strings.large.entries)
+}
+
+// WeakPrimsIsNilForTest reports whether t.prims is nil.
+func WeakPrimsIsNilForTest(t *WeakTable) bool {
+	return t.prims == nil
+}
+
+// SparseIndexCacheCapForTest returns the capacity of sp.sparseIndices.indices.
+func SparseIndexCacheCapForTest(sp *Space) int {
+	return cap(sp.sparseIndices.indices)
+}
+
+// PopulateSparseIndexCacheForTest populates sp.sparseIndices from o.
+func PopulateSparseIndexCacheForTest(o *Object) []uint32 {
+	return o.shape.space.sparseIndices.list(o)
+}

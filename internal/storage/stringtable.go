@@ -43,7 +43,7 @@ type largeStringTable struct {
 	entries    map[uint64]largeStringBucket
 	count      int
 	sweepAt    int
-	addedBytes int
+	addedBytes int64
 	inserts    uint32
 	epoch      uint32
 }
@@ -123,21 +123,27 @@ func (t *largeStringTable) add(o *Object) bool {
 
 func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 	var byteSwept bool
-	t.addedBytes += len(o.RawString())
+	var swept bool
+	t.addedBytes += int64(len(o.RawString()))
 	if t.addedBytes >= internedBytesMinSweep {
 		if currentGCEpoch() != t.epoch {
 			t.addedBytes = 0
 			t.sweep()
 			byteSwept = true
+			swept = true
 		}
-	} else if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
-		t.sweep()
-	} else if len(t.entries) >= largeInternedMinSweep {
-		t.inserts++
-		if t.inserts >= sweptMinInserts {
-			t.inserts = 0
-			if ep := currentGCEpoch(); ep != t.epoch {
-				t.sweep()
+	}
+	if !swept {
+		if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
+			t.sweep()
+		} else if len(t.entries) >= largeInternedMinSweep {
+			t.inserts++
+			if t.inserts >= sweptMinInserts {
+				t.inserts = 0
+				if currentGCEpoch() != t.epoch {
+					t.addedBytes = 0
+					t.sweep()
+				}
 			}
 		}
 	}

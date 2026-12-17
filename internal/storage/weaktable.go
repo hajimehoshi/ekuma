@@ -57,46 +57,29 @@ func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
 	return c
 }
 
-// gcEpochState pairs a GC epoch number with a weak sentinel collected on the next GC cycle.
-type gcEpochState struct {
-	n    uint32
-	mark weak.Pointer[gcMark]
-}
-
 // gcEpoch counts the garbage collection cycles that have ended.
+// gcEpochArmed tracks whether a heap sentinel cleanup is armed for the next GC cycle.
 var (
-	gcEpoch   atomic.Pointer[gcEpochState]
-	gcEpochMu sync.Mutex
+	gcEpoch      atomic.Uint32
+	gcEpochArmed atomic.Bool
 )
 
-// gcMark is referred to only weakly, so that the next cycle of garbage collection collects it.
+// gcMark is allocated on the heap solely to receive a cleanup when the next GC cycle collects it.
 // Its pointer keeps it out of the tiny allocations that share their memory with other objects.
 type gcMark struct {
 	_ *byte
 }
 
-// currentGCEpoch returns a count that has grown by one if a cycle of garbage collection ended
-// since it last grew.
+// currentGCEpoch returns a count that grows by one after a cycle of garbage collection collects
+// the armed sentinel.
 func currentGCEpoch() uint32 {
-	if st := gcEpoch.Load(); st != nil && st.mark.Value() != nil {
-		return st.n
+	if !gcEpochArmed.Load() && gcEpochArmed.CompareAndSwap(false, true) {
+		runtime.AddCleanup(&gcMark{}, func(struct{}) {
+			gcEpoch.Add(1)
+			gcEpochArmed.Store(false)
+		}, struct{}{})
 	}
-	gcEpochMu.Lock()
-	defer gcEpochMu.Unlock()
-	st := gcEpoch.Load()
-	if st != nil && st.mark.Value() != nil {
-		return st.n
-	}
-	next := uint32(1)
-	if st != nil {
-		next = st.n + 1
-	}
-	st = &gcEpochState{
-		n:    next,
-		mark: weak.Make(&gcMark{}),
-	}
-	gcEpoch.Store(st)
-	return next
+	return gcEpoch.Load() + 1
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
@@ -358,6 +341,9 @@ func (p *weakPrims) at(index int) *weakPrimEntry {
 // An empty slot ends the probe. A deleted entry can be reused, but an existing
 // match may be farther along the probe sequence.
 func (p *weakPrims) probe(key weak.Pointer[Object], hash uint32) (int, bool) {
+	if len(p.slots) == 0 {
+		return -1, false
+	}
 	mask := len(p.slots) - 1
 	free := -1
 	for slot := int(hash) & mask; ; slot = (slot + 1) & mask {
@@ -539,7 +525,7 @@ func (t *WeakTable) setPrim(poller *Poller, ex *weakExtra, v Value) {
 }
 
 func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
-	if p := t.prims; p != nil && ex != nil && ex.keyHash != 0 {
+	if p := t.prims; p != nil && len(p.slots) > 0 && ex != nil && ex.keyHash != 0 {
 		if slot, found := p.probe(ex.key, ex.keyHash); found {
 			return p.at(p.slots[slot] - 1)
 		}
@@ -548,12 +534,19 @@ func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
 }
 
 func (t *WeakTable) deletePrim(poller *Poller, ex *weakExtra) bool {
-	return t.prims != nil && t.prims.delete(poller, ex)
+	if t.prims == nil {
+		return false
+	}
+	deleted := t.prims.delete(poller, ex)
+	if len(t.prims.slots) == 0 {
+		t.prims = nil
+	}
+	return deleted
 }
 
 // delete deletes the entry of the key of ex and reports whether there was one.
 func (p *weakPrims) delete(poller *Poller, ex *weakExtra) bool {
-	if ex == nil || ex.keyHash == 0 {
+	if ex == nil || ex.keyHash == 0 || len(p.slots) == 0 {
 		return false
 	}
 	slot, found := p.probe(ex.key, ex.keyHash)

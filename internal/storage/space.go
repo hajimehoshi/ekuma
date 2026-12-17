@@ -117,6 +117,9 @@ func (sp *Space) ReleaseTransCache() {
 // SweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
 func (sp *Space) SweepStale() {
+	if cap(sp.sparseIndices.indices) > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
+		sp.sparseIndices = sparseIndexCache{}
+	}
 	if !sp.strings.hasEntries() && !sp.symbolRegistry.hasEntries() {
 		return
 	}
