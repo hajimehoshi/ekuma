@@ -1159,6 +1159,137 @@ func TestOpIncUpvalLoopDstWrite(t *testing.T) {
 	})()`)
 }
 
+func TestForwardCtorReturnThisStackPosition(t *testing.T) {
+	const src = `
+function F() {
+	this.init.apply(this, arguments);
+	return this;
+}
+F.prototype.init = function(shouldThrow) {
+	if (shouldThrow) {
+		throw new Error("boom");
+	}
+	this.stack = new Error("trace").stack;
+};
+function capture(fn) {
+	try {
+		return fn().stack;
+	} catch (e) {
+		return e.stack;
+	}
+}
+function fFrame(stack) {
+	for (const line of stack.split("\n")) {
+		if (line.includes("new F ") || line.includes("at F ")) {
+			return line.trim();
+		}
+	}
+	return "";
+}
+// Warm the ForwardCtor cache, then compare cached new F() against Reflect.construct.
+new F(false);
+const cachedCapture = fFrame(capture(() => new F(false)));
+const reflectCapture = fFrame(capture(() => Reflect.construct(F, [false])));
+const cachedThrow = fFrame(capture(() => new F(true)));
+const reflectThrow = fFrame(capture(() => Reflect.construct(F, [true])));
+({
+	F,
+	cachedCapture,
+	reflectCapture,
+	cachedThrow,
+	reflectThrow,
+	captureEq: cachedCapture !== "" && cachedCapture === reflectCapture,
+	throwEq: cachedThrow !== "" && cachedThrow === reflectThrow,
+})
+`
+	for _, tc := range []struct {
+		name     string
+		trailing bool
+		wantLen  int
+	}{
+		{
+			name:    "6InstrReturnThis",
+			wantLen: 6,
+		},
+		{
+			name:     "7InstrTrailingReturnUndef",
+			trailing: true,
+			wantLen:  7,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eval := func(cx *engine.ExecutionContext) (storage.Value, error) {
+				if !tc.trailing {
+					return runScript(cx, "forward_ctor.js", src)
+				}
+				s, err := engine.ParseScriptWithTrailingReturnUndef(cx, "forward_ctor.js", wtf8.FromValidUTF8(nil, src), "F")
+				if err != nil {
+					return storage.Undefined, err
+				}
+				v, _, err := s.ScriptEvaluation()
+				return v, err
+			}
+
+			cxFast := newDiffContextTier(t, engine.ExecTierDefault)
+			cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
+			cxRef := newDiffContextTier(t, engine.ExecTierSlow)
+
+			vFast, err := eval(cxFast)
+			if err != nil {
+				t.Fatalf("ExecTierDefault: %v", err)
+			}
+			vQuiet, err := eval(cxQuiet)
+			if err != nil {
+				t.Fatalf("ExecTierQuiet: %v", err)
+			}
+			vRef, err := eval(cxRef)
+			if err != nil {
+				t.Fatalf("ExecTierSlow: %v", err)
+			}
+
+			cxFast.Run(func() {
+				o := vFast.Object()
+				fp := cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String("F")))).Object().Fn().Code()
+				fp.Prepare()
+				if got := len(fp.Code()); got != tc.wantLen {
+					t.Errorf("len(F.Code()) = %d, want %d", got, tc.wantLen)
+				}
+				if fp.Code()[5].Op != bytecode.OpReturn {
+					t.Errorf("F.Code()[5].Op = %v, want OpReturn", fp.Code()[5].Op)
+				}
+				if tc.trailing && fp.Code()[6].Op != bytecode.OpReturnUndef {
+					t.Errorf("F.Code()[6].Op = %v, want OpReturnUndef", fp.Code()[6].Op)
+				}
+				if fp.ForwardCtor() == nil {
+					t.Error("expected F to have ForwardCtor != nil")
+				}
+				for _, key := range []string{"captureEq", "throwEq"} {
+					got := cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String(key))))
+					if !storage.ToBoolean(got) {
+						t.Errorf("%s = false, want true (cachedCapture=%q reflectCapture=%q cachedThrow=%q reflectThrow=%q)",
+							key,
+							cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String("cachedCapture")))).String(),
+							cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String("reflectCapture")))).String(),
+							cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String("cachedThrow")))).String(),
+							cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String("reflectThrow")))).String(),
+						)
+					}
+				}
+			})
+
+			snapFast := snapshotOutcome(cxFast, vFast, nil)
+			snapQuiet := snapshotOutcome(cxQuiet, vQuiet, nil)
+			snapRef := snapshotOutcome(cxRef, vRef, nil)
+			if snapFast != snapRef {
+				t.Errorf("ExecTierDefault != ExecTierSlow:\ndefault: %s\nslow:    %s", snapFast, snapRef)
+			}
+			if snapQuiet != snapRef {
+				t.Errorf("ExecTierQuiet != ExecTierSlow:\nquiet: %s\nslow:  %s", snapQuiet, snapRef)
+			}
+		})
+	}
+}
+
 func FuzzFusionDifferential(f *testing.F) {
 	// Seed corpus covering each fusion template and aliasing pattern.
 	seeds := [][]byte{

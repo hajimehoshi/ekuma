@@ -912,3 +912,38 @@ func FinalizationQueueRegistriesPeak(cx *ExecutionContext) int {
 	defer cx.finalization.mu.Unlock()
 	return cx.finalization.registriesPeak
 }
+
+// ParseScriptWithTrailingReturnUndef compiles src, appends an unreachable OpReturnUndef to the
+// named nested function (re-running shortcut analysis and validation), and binds the script to cx.
+func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src wtf8.String, fnName string) (*Script, error) {
+	bc, err := compileScriptCode(nil, file, src)
+	if err != nil {
+		return nil, err
+	}
+	var walk func(f *bytecode.Func) bool
+	walk = func(f *bytecode.Func) bool {
+		if string(f.Name) == fnName {
+			f.Code = append(f.Code, bytecode.Instr{
+				Op: bytecode.OpReturnUndef,
+			})
+			f.AnalyzeShortcuts(nil)
+			return true
+		}
+		return slices.ContainsFunc(f.Protos, walk)
+	}
+	if !walk(bc) {
+		return nil, &SyntaxError{
+			File:    file,
+			Message: "function not found: " + fnName,
+		}
+	}
+	if err := bc.Validate(); err != nil {
+		return nil, err
+	}
+	return &Script{
+		code: cx.linkShared(bc, &scriptOrModule{
+			file:  file,
+			realm: cx.realm,
+		}),
+	}, nil
+}

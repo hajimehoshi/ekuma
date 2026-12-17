@@ -127,7 +127,8 @@ func (ag *agent) pushForwardCtorFrames(cx *ExecutionContext, fp, fnCode, tCode *
 	ag.framesHigh = max(ag.framesHigh, n+2)
 	outerFr := &ag.frames[n]
 	outerFr.fp, outerFr.cl, outerFr.this = fnCode, f, callThis
-	outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = len(fnCode.Code())-1, outerBase, ret, true, f, fnCode.PlainReturn(), argc, outerExtraBase
+	// Resume right after OpApplyFwd (code[3]) + OpExtra (code[4]) so stack traces point at the apply call.
+	outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = 5, outerBase, ret, true, f, fnCode.PlainReturn(), argc, outerExtraBase
 	if fnCode.ThisReg() >= 0 {
 		ag.stack[outerBase+int(fnCode.ThisReg())] = callThis
 	}
