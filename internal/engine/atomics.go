@@ -119,7 +119,7 @@ func (h *waiterHeap) Pop() any {
 	return w
 }
 
-// mailbox holds asynchronous waiters notified by other agents.
+// mailbox holds asynchronous waiters in notification order.
 // Its methods may be called from any goroutine.
 type mailbox struct {
 	mu     sync.Mutex
@@ -129,8 +129,8 @@ type mailbox struct {
 	head *waiter
 	tail *waiter
 
-	// count is the number of queued waiters, for checking without mu.
-	count atomic.Int32
+	// pending reports whether any notifications are queued, for checking without mu.
+	pending atomic.Bool
 
 	// wake holds a token when the agent may have something to do: a waiter was posted or an
 	// interruption was requested. A blocked agent waits for it. It is created on first wait.
@@ -154,7 +154,7 @@ func (m *mailbox) wakeChan() <-chan struct{} {
 
 // isEmpty reports whether there are no notified waiters.
 func (m *mailbox) isEmpty() bool {
-	return m.count.Load() == 0
+	return !m.pending.Load()
 }
 
 // poke wakes the agent if it is blocked.
@@ -179,7 +179,7 @@ func (m *mailbox) add(w *waiter) bool {
 		m.head = w
 	}
 	m.tail = w
-	m.count.Add(1)
+	m.pending.Store(true)
 	return true
 }
 
@@ -189,38 +189,18 @@ func (m *mailbox) close() {
 	m.closed = true
 	m.head = nil
 	m.tail = nil
-	m.count.Store(0)
+	m.pending.Store(false)
 	m.poke()
 }
 
-// take removes and returns the linked list of notified waiters and its length.
-func (m *mailbox) take() (head, tail *waiter, n int32) {
+func (m *mailbox) take() *waiter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	head, tail = m.head, m.tail
-	n = m.count.Load()
+	head := m.head
 	m.head = nil
 	m.tail = nil
-	m.count.Store(0)
-	return head, tail, n
-}
-
-// requeue prepends a previously taken list of waiters back to the front of m.
-func (m *mailbox) requeue(head, tail *waiter, n int32) {
-	if head == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return
-	}
-	tail.Data.mailboxNext = m.head
-	if m.head == nil {
-		m.tail = tail
-	}
-	m.head = head
-	m.count.Add(n)
+	m.pending.Store(false)
+	return head
 }
 
 // SetAgentCanSuspend sets whether the agent can suspend, which Atomics.wait requires.
@@ -435,9 +415,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *storage.SharedDataBlock, byteInde
 		}
 		cx.Poll()
 	}
-	if !cx.mailbox.isEmpty() {
-		cx.receiveNotifications()
-	}
+	cx.receiveNotifications()
 	return delivered
 }
 
@@ -496,19 +474,12 @@ func (ag *agent) receiveNotifications() {
 	if ag.mailbox.isEmpty() {
 		return
 	}
-	head, tail, n := ag.mailbox.take()
-	defer func() {
-		if head != nil {
-			ag.mailbox.requeue(head, tail, n)
-		}
-	}()
+	head := ag.mailbox.take()
 	for i := int64(0); head != nil; i++ {
 		ag.PollAt(i)
 		w := head
 		head = w.Data.mailboxNext
-
 		w.Data.mailboxNext = nil
-		n--
 		ag.resolveWaiter(w, "ok")
 	}
 }
@@ -517,9 +488,6 @@ func (ag *agent) receiveNotifications() {
 func (ag *agent) AwaitJobs() (waited bool, err error) {
 	wasRunning := ag.Running()
 	ag.awaiting.Store(true)
-	if !wasRunning {
-		runningAgents.Add(1)
-	}
 	var completed bool
 	defer func() {
 		if !completed {
@@ -532,7 +500,6 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 			}
 			ag.awaiting.Store(false)
 			if !wasRunning {
-				runningAgents.Add(-1)
 				err = finalize()
 				return
 			}
@@ -542,9 +509,6 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 			return
 		}
 		ag.awaiting.Store(false)
-		if !wasRunning {
-			runningAgents.Add(-1)
-		}
 		if ag.unusable.Load() {
 			ag.Discard()
 		}
@@ -674,25 +638,9 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	}
 }
 
-var runningAgents atomic.Int64
-
-// AnyAgentRunning reports whether any agent in the process is currently running.
-func AnyAgentRunning() bool {
-	return runningAgents.Load() > 0
-}
-
 // Running reports whether a call from Go into ag is running.
 func (ag *agent) Running() bool {
 	return ag.entered.Load() > 0 || ag.awaiting.Load()
-}
-
-// HasOtherRunning reports whether any other agent in the process is currently running.
-func (ag *agent) HasOtherRunning() bool {
-	n := runningAgents.Load()
-	if ag != nil && ag.Running() {
-		return n > 1
-	}
-	return n > 0
 }
 
 // RunJobs drains pending jobs and reports whether any ran. The agent must be idle.
@@ -763,19 +711,6 @@ func (q *deadWaiterBlocks) take() []weak.Pointer[storage.SharedDataBlock] {
 	q.blocks = nil
 	q.pending.Store(false)
 	return blocks
-}
-
-func (q *deadWaiterBlocks) requeue(blocks []weak.Pointer[storage.SharedDataBlock]) {
-	if len(blocks) == 0 {
-		return
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.closed {
-		return
-	}
-	q.blocks = append(blocks, q.blocks...)
-	q.pending.Store(true)
 }
 
 func (q *deadWaiterBlocks) close() {
@@ -974,18 +909,9 @@ func (ag *agent) pruneOrphanWaiters() {
 	if s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.pending.Load() {
 		return
 	}
-	q := s.blocks.dead
-	deadBlocks := q.take()
-	var i int
-	defer func() {
-		if i < len(deadBlocks) {
-			q.requeue(deadBlocks[i:])
-		}
-	}()
 	var pacer poll.Pacer
-	for ; i < len(deadBlocks); i++ {
+	for _, wp := range s.blocks.dead.take() {
 		pacer.Step(ag)
-		wp := deadBlocks[i]
 		ws := s.indefiniteByBlock[wp]
 		if len(ws) == 0 {
 			continue

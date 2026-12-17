@@ -2340,7 +2340,7 @@ func TestParseContextDoneInFunc(t *testing.T) {
 			var continued bool
 			parse := vm.FuncOf("parse", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				err := tc.parse(t, &vm, cause)
-				continued = true
+				continued = errors.Is(err, cause)
 				return nil, err
 			})
 			if err := vm.Global().Set(t.Context(), "parse", parse); err != nil {
@@ -2353,8 +2353,8 @@ func TestParseContextDoneInFunc(t *testing.T) {
 			if _, err := runScript(outer, &vm, "outer.js", `try { parse(); } catch {} globalThis.after = true;`); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
-			if continued {
-				t.Error("the Func continued after the parse")
+			if !continued {
+				t.Error("nested parse did not return the cancellation cause")
 			}
 			checkUnusable(t, func() { vm.Global() })
 		})

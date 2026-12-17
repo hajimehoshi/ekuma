@@ -976,47 +976,17 @@ func (t *Table) oversized() bool {
 
 // compact removes the deleted entries.
 func (t *Table) compact(poller poll.Poller) {
-	// A compaction that can poll in entry copying, reindexing, or slot clearing must keep the
-	// current entries, index, and cursor generations intact until their replacements are ready.
-	room := t.capacity()
-	if t.oversized() {
-		room = max(2*t.live, 1)
-	}
-	if t.n >= poll.Interval || t.longKeys || (t.indexed && slotCount(room) > poll.ChunkFor[slot]()) {
-		var removed []int32
-		if t.gen != nil && t.live > 0 {
-			removed = make([]int32, 0, t.n-t.live)
-		}
-		var dst Table
-		removed = dst.copyLive(poller, t, room, removed)
-		plan := t.prepareCompaction(poller, removed)
-		dst.gen, dst.prevGen = t.gen, t.prevGen
-		*t = dst
-		t.commitCompaction(plan)
-		return
-	}
 	var removed []int32
-	var plan compactionPlan
-	prev := t.prevGen.Value()
-	mergePrev := t.gen != nil && t.live > 0 && !t.gen.observed && prev != nil && !prev.cleared
-	if mergePrev {
-		// Merging into prevGen can poll when prevGen.removed is long, so compute the merged
-		// generation state before mutating any entries in place.
-		removed = make([]int32, 0, t.n-t.live)
-		for i := range t.n {
-			if t.at(i).deleted() {
-				removed = append(removed, int32(i))
-			}
-		}
-		plan = t.prepareCompaction(poller, removed)
-	} else if t.gen != nil && t.live > 0 {
+	if t.gen != nil && t.live > 0 {
 		removed = make([]int32, 0, t.n-t.live)
 	}
 	var n int
+	var pacer poll.Pacer
 	for i := range t.n {
+		pacer.Step(poller)
 		e := t.at(i)
 		if e.deleted() {
-			if !mergePrev && removed != nil {
+			if removed != nil {
 				removed = append(removed, int32(i))
 			}
 			continue
@@ -1027,6 +997,7 @@ func (t *Table) compact(poller poll.Poller) {
 		n++
 	}
 	for i := n; i < t.n; i++ {
+		pacer.Step(poller)
 		*t.at(i) = entry{}
 	}
 	t.n = n
@@ -1035,50 +1006,24 @@ func (t *Table) compact(poller poll.Poller) {
 	if t.oversized() {
 		t.shrink(poller)
 	}
-	if mergePrev {
-		t.commitCompaction(plan)
-	} else {
-		t.commitCompaction(t.prepareCompaction(poller, removed))
-	}
+	t.advanceGeneration(poller, removed)
 	if t.indexed {
 		t.reindex(poller, len(t.strs), len(t.objs))
 	}
 }
 
-type compactionPlan struct {
-	kind        uint8
-	prevCleared bool
-	prev        *generation
-	prevLive    int32
-	prevRemoved []int32
-	removed     []int32
-}
-
-const (
-	compactionNone uint8 = iota
-	compactionClear
-	compactionMergePrev
-	compactionNewGen
-)
-
-// prepareCompaction computes the generation update for a compaction without mutating t or its
-// generations, so a poll panic leaves all cursor state intact.
-func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactionPlan {
+func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 	if t.gen == nil {
-		return compactionPlan{}
+		return
 	}
 	if t.live == 0 {
-		return compactionPlan{
-			kind: compactionClear,
-		}
+		t.advanceGenerationCleared()
+		return
 	}
 	if !t.gen.observed {
 		prev := t.prevGen.Value()
-		if prev == nil {
-			return compactionPlan{}
-		}
-		if prev.cleared {
-			return compactionPlan{}
+		if prev == nil || prev.cleared {
+			return
 		}
 		// Only deletions at positions below prev.live affect cursors that were positioned in prev.
 		var count int
@@ -1088,14 +1033,13 @@ func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactio
 			count++
 		}
 		if count == 0 {
-			return compactionPlan{}
+			return
 		}
-		if prev.live-int32(count) == 0 {
-			return compactionPlan{
-				kind:        compactionMergePrev,
-				prev:        prev,
-				prevCleared: true,
-			}
+		prev.live -= int32(count)
+		if prev.live == 0 {
+			prev.cleared = true
+			prev.removed = nil
+			return
 		}
 		merged := make([]int32, 0, len(prev.removed)+count)
 		var i int
@@ -1108,41 +1052,15 @@ func (t *Table) prepareCompaction(poller poll.Poller, removed []int32) compactio
 			}
 			merged = append(merged, r2+int32(i))
 		}
-		merged = append(merged, prev.removed[i:]...)
-		return compactionPlan{
-			kind:        compactionMergePrev,
-			prev:        prev,
-			prevLive:    prev.live - int32(count),
-			prevRemoved: merged,
-		}
+		prev.removed = append(merged, prev.removed[i:]...)
+		return
 	}
-	return compactionPlan{
-		kind:    compactionNewGen,
-		removed: removed,
-	}
-}
-
-func (t *Table) commitCompaction(plan compactionPlan) {
-	switch plan.kind {
-	case compactionClear:
-		t.advanceGenerationCleared()
-	case compactionMergePrev:
-		if plan.prevCleared {
-			plan.prev.live = 0
-			plan.prev.cleared = true
-			plan.prev.removed = nil
-		} else {
-			plan.prev.live = plan.prevLive
-			plan.prev.removed = plan.prevRemoved
-		}
-	case compactionNewGen:
-		next := &generation{}
-		t.gen.removed = plan.removed
-		t.gen.live = int32(t.live)
-		t.gen.next = next
-		t.prevGen = weak.Make(t.gen)
-		t.gen = next
-	}
+	next := &generation{}
+	t.gen.removed = removed
+	t.gen.live = int32(t.live)
+	t.gen.next = next
+	t.prevGen = weak.Make(t.gen)
+	t.gen = next
 }
 
 func (t *Table) advanceGenerationCleared() {
@@ -1229,7 +1147,7 @@ func (t *Table) Clone(poller poll.Poller) *Table {
 // If poller panics, t is unchanged.
 func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 	var dst Table
-	dst.copyLive(poller, src, src.live, nil)
+	dst.copyLive(poller, src)
 	// An empty table can still have deleted entries and cursors positioned after them.
 	if t.n != 0 {
 		t.Clear()
@@ -1238,8 +1156,8 @@ func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 	*t = dst
 }
 
-func (t *Table) copyLive(poller poll.Poller, src *Table, room int, removed []int32) []int32 {
-	t.resizeStorage(poller, room)
+func (t *Table) copyLive(poller poll.Poller, src *Table) {
+	t.resizeStorage(poller, src.live)
 	for i := range src.n {
 		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
@@ -1247,15 +1165,12 @@ func (t *Table) copyLive(poller poll.Poller, src *Table, room int, removed []int
 		if e := src.at(i); !e.deleted() {
 			*t.at(t.n) = *e
 			t.n++
-		} else if removed != nil {
-			removed = append(removed, int32(i))
 		}
 	}
 	t.live = t.n
 	if src.indexed {
 		t.reindex(poller, len(src.strs), len(src.objs))
 	}
-	return removed
 }
 
 // Reserve makes room for n entries in all, returning false if n exceeds [MaxEntries].

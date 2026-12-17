@@ -159,7 +159,7 @@ func (vm *VM) initIfNeeded() {
 		}
 		panic("ekuma: VM used through a copy")
 	}
-	vm.e.ResumeInterruption()
+	vm.e.CheckUsable()
 }
 
 // ValueOf returns x as a JavaScript value:
@@ -726,7 +726,9 @@ func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []st
 // run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
 // value of f are converted in cx.
 func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (res Value, err error) {
-	vm.resume()
+	if err := vm.resume(); err != nil {
+		return Value{}, err
+	}
 	if ctx.Err() != nil {
 		return Value{}, vm.cancel(context.Cause(ctx))
 	}
@@ -759,7 +761,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.interrupts.release(vm.e, req)
 		}
 		if r := recover(); r != nil {
-			res, err = Value{}, vm.operationError(cx, vm.e.RecoverInterrupt(r))
+			res, err = Value{}, publicErrorIn(cx, vm.e.RecoverInterrupt(r))
 			return
 		}
 		if !finished {
@@ -767,8 +769,8 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.e.Discard()
 			return
 		}
-		if vm.e.Running() {
-			vm.checkInterrupt()
+		if stop := vm.resume(); stop != nil {
+			res, err = Value{}, stop
 		}
 	}()
 	var v storage.Value
@@ -795,16 +797,25 @@ func (vm *VM) callHost(f func(ctx context.Context)) {
 	}
 }
 
-// resume propagates a stop across a reentrant call, before argument conversion or parsing.
-func (vm *VM) resume() {
-	if vm.e.Running() {
-		vm.checkInterrupt()
+// recoverStop converts an engine signal raised while checking the active contexts.
+func (vm *VM) recoverStop(err *error) {
+	if r := recover(); r != nil {
+		*err = publicErrorIn(nil, vm.e.RecoverInterrupt(r))
 	}
 }
 
-// cancel stops the enclosing call, or ends the lifetime of an idle VM.
-func (vm *VM) cancel(cause error) error {
+func (vm *VM) resume() (err error) {
 	if vm.e.Running() {
+		defer vm.recoverStop(&err)
+		vm.checkInterrupt()
+	}
+	return nil
+}
+
+// cancel stops the enclosing call, or ends the lifetime of an idle VM.
+func (vm *VM) cancel(cause error) (err error) {
+	if vm.e.Running() {
+		defer vm.recoverStop(&err)
 		vm.interrupt(cause)
 	}
 	vm.e.Discard()
@@ -814,14 +825,17 @@ func (vm *VM) cancel(cause error) error {
 func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
 	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
 		vm.e.Discard()
-	} else if _, ok := errors.AsType[*xerrors.InternalError](err); ok {
-		vm.e.Discard()
+	} else if failure, ok := errors.AsType[*xerrors.InternalError](err); ok {
+		if vm.e.Running() {
+			vm.e.RecoverInterrupt(failure)
+		} else {
+			vm.e.Discard()
+		}
 	}
 	return publicErrorIn(cx, err)
 }
 
-// interrupt requests an interruption with cause and stops the running JavaScript. The
-// interruption unwinds through the callers to the outermost call from Go.
+// interrupt requests an interruption with cause and stops the running JavaScript.
 func (vm *VM) interrupt(cause error) {
 	var req interruptRequest
 	vm.interrupts.request(vm.e, &req, cause)
@@ -859,7 +873,9 @@ var ErrRunning = errors.New("ekuma: VM is already running JavaScript")
 // if ctx is already done or stops the wait or a job. A stop makes the VM unusable.
 func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	vm.initIfNeeded()
-	vm.resume()
+	if err := vm.resume(); err != nil {
+		return false, err
+	}
 	if vm.e.Running() {
 		return false, ErrRunning
 	}

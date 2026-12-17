@@ -15,9 +15,9 @@
 // and error inspection remain available.
 //
 // A context can stop a call before it starts or while it runs, including calls
-// that host callbacks make with other contexts. A stop unwinds nested calls.
-// The outermost Go call returns [context.Cause] for the context that stopped
-// execution, or an [*InternalError] for an internal failure. A host panic
+// that host callbacks make with other contexts. Nested and enclosing calls return
+// [context.Cause] for the context that stopped execution, or an [*InternalError]
+// for an internal failure. Ignoring a nested error cannot resume execution. A host panic
 // propagates unchanged. Recovering it cannot resume JavaScript.
 //
 // Host callbacks that take a context receive that of the innermost active call.
@@ -204,7 +204,9 @@ type contextDone struct{}
 func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) (T, error)) (result T, err error) {
 	if vm != nil {
 		vm.initIfNeeded()
-		vm.resume()
+		if err = vm.resume(); err != nil {
+			return result, err
+		}
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
@@ -220,8 +222,11 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 			n := len(vm.ctxs) - 1
 			vm.ctxs[n] = nil
 			vm.ctxs = vm.ctxs[:n]
-			if finished && vm.e.Running() {
-				vm.checkInterrupt()
+			if finished {
+				if stop := vm.resume(); stop != nil {
+					var zero T
+					result, err = zero, stop
+				}
 			}
 		}()
 	}
@@ -242,7 +247,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		if vm == nil {
 			panic(r)
 		}
-		result, err = zero, vm.operationError(nil, vm.e.RecoverInterrupt(r))
+		result, err = zero, publicErrorIn(nil, vm.e.RecoverInterrupt(r))
 	}()
 	result, err = f(poll.Func(func() {
 		if h := parsePollHook.Load(); h != nil {

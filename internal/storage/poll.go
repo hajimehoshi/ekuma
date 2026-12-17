@@ -61,8 +61,7 @@ func (p *Poller) RecordPollIfTracking() {
 	}
 }
 
-// Poll panics again with an interruption that a host callback recovered, or with the pending
-// interruption if one was requested. It leaves the flag set.
+// Poll resumes a raised interruption or raises a pending request.
 func (p *Poller) Poll() {
 	p.RecordPollIfTracking()
 	p.PollYield()
@@ -136,8 +135,7 @@ func (p *Poller) Raise() {
 	}
 }
 
-// ResumeInterruption panics again with an interruption that a host callback recovered before
-// the interruption reached the outermost call from Go.
+// ResumeInterruption propagates an interruption raised by an earlier poll.
 func (p *Poller) ResumeInterruption() {
 	if sig := p.raised.Load(); sig != nil {
 		panic(sig)

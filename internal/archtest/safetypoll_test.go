@@ -1702,7 +1702,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"collection.Table.reindex":          "inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval",
 	"collection.Table.growSlots":        "inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval",
 	"collection.Table.deleteSlot":       "clears trailing tombstones in one open-addressed probe cluster (seeded hash, <= 50% load)",
-	"collection.Table.compact":          "guarded by t.n < poll.Interval; larger tables use copyLive which polls",
 
 	// internal/quiet
 	"quiet.replaceLiteralRegExp":      "bounded by maxRegExpKernelBytes (poll.Interval) subject and output length",

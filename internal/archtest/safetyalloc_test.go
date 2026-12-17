@@ -1359,7 +1359,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	"storage.RealmPart.CopyElementsSpliced":  "guarded by newLen <= MaxInlineObjectValues",
 	"storage.splicePacked":                   "else branch guarded by len(tail) <= PollChunk",
 	"storage.RealmPart.spliceBoxed":          "else branch guarded by n-start-del <= PollChunk and k <= PollChunk",
-	"storage.spareWrite.release":             "defer cleanup on interruption unwind",
 	"storage.RealmPart.NewArrayCopyOfLength": "called only with n <= MaxInlineObjectValues (16)",
 	"storage.Poller.CopyBufferBytes":         "guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()",
 	"storage.readBytes":                      "private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk",

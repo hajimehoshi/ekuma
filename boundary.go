@@ -35,7 +35,9 @@ func foreignValueSummary(v Value) string {
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) storage.Value {
 	if owner := v.owner(); owner != nil {
-		owner.e.ResumeInterruption()
+		if owner.e.Unusable() {
+			panic("ekuma: VM is unusable")
+		}
 		if owner != vm {
 			panic("ekuma: value belongs to another VM: " + foreignValueSummary(v))
 		}
@@ -92,7 +94,9 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	r.checkInit()
 	vm := r.realm.vm
 	vm.initIfNeeded()
-	vm.resume()
+	if err := vm.resume(); err != nil {
+		return err
+	}
 	if v, ok := x.(Value); ok {
 		vm.acceptValue(v)
 	}
@@ -118,8 +122,11 @@ func (vm *VM) checkOperand(v Value) *VM {
 func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (storage.Value, error)) (Value, error) {
 	host := v.owner()
 	host.checkReentry()
-	if host != nil {
-		host.e.ResumeInterruption()
+	if host != nil && host.e.Unusable() {
+		host.e.CheckUsable()
+		if err := host.resume(); err != nil {
+			return Value{}, err
+		}
 	}
 	target := host.checkOperand(direct)
 	for _, arg := range args {

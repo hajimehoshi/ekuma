@@ -498,7 +498,7 @@ func TestPromiseJobRestoresEnteredRealm(t *testing.T) {
 	}
 }
 
-func TestUnhandledRejectionRecoveredInterruption(t *testing.T) {
+func TestUnhandledRejectionNestedInterruption(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("stop in rejection handler")
 	canceled, cancel := context.WithCancelCause(t.Context())
@@ -508,8 +508,9 @@ func TestUnhandledRejectionRecoveredInterruption(t *testing.T) {
 	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		calls++
 		if calls == 1 {
-			defer func() { _ = recover() }()
-			_, _ = vm.Global().Call(canceled, "eval", "1")
+			if _, err := vm.Global().Call(canceled, "eval", "1"); !errors.Is(err, cause) {
+				t.Errorf("Call returned %v", err)
+			}
 		}
 	})
 	s, err := vm.ParseScript(t.Context(), "test", `Promise.reject("a"); Promise.reject("b"); 42`)

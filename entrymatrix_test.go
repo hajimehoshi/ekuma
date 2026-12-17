@@ -336,12 +336,11 @@ func TestEntryMatrixReentrantOuterCanceled(t *testing.T) {
 				outerCtx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 
-				var innerReturned bool
+				var innerErr error
 				trigger := f.vm.FuncOf("trigger", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					cancel(outerCause)
 					synctest.Wait()
-					_ = tc.call(context.Background(), f)
-					innerReturned = true
+					innerErr = tc.call(context.Background(), f)
 					return nil, nil
 				})
 
@@ -349,8 +348,8 @@ func TestEntryMatrixReentrantOuterCanceled(t *testing.T) {
 				if !errors.Is(err, outerCause) {
 					t.Errorf("outer Invoke err = %v, want %v", err, outerCause)
 				}
-				if innerReturned {
-					t.Errorf("%s returned normally despite canceled outer context", tc.name)
+				if !errors.Is(innerErr, outerCause) {
+					t.Errorf("%s returned %v, want %v", tc.name, innerErr, outerCause)
 				}
 				checkUnusable(t, func() { f.vm.Global() })
 			})

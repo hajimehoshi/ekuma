@@ -105,7 +105,6 @@ type finalizationQueue struct {
 	pending       atomic.Bool
 	tokensPending atomic.Bool
 	mailbox       weak.Pointer[mailbox]
-	poller        weak.Pointer[storage.Poller]
 
 	mu             sync.Mutex
 	discarded      bool
@@ -213,31 +212,13 @@ func (q *finalizationQueue) takeDeadTokens() []deadToken {
 	return tokens
 }
 
-func (q *finalizationQueue) requeueDeadTokens(tokens []deadToken) {
-	if len(tokens) == 0 {
-		return
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.deadTokens = append(tokens, q.deadTokens...)
-	q.tokensPending.Store(true)
-}
-
 func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 	if !q.tokensPending.Load() {
 		return
 	}
-	tokens := q.takeDeadTokens()
-	var i int
-	defer func() {
-		if i < len(tokens) {
-			q.requeueDeadTokens(tokens[i:])
-		}
-	}()
 	var pacer poll.Pacer
-	for ; i < len(tokens); i++ {
+	for _, dt := range q.takeDeadTokens() {
 		pacer.Step(poller)
-		dt := tokens[i]
 		if dt.token.Value() != nil {
 			continue
 		}
@@ -267,23 +248,9 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 		}
 		q.head = 0
 	} else if q.head >= maxIdleDeadCells && q.head*2 >= len(q.dead) {
-		var poller poll.Poller
-		if p := q.poller.Value(); p != nil {
-			poller = p
-		}
-		n := len(q.dead) - q.head
-		if n < cap(q.dead)/4 {
-			dead := make([]deadCell, n, 2*n)
-			poll.Copy(poller, dead, q.dead[q.head:])
-			q.dead = dead
-			q.head = 0
-		} else {
-			poll.Copy(poller, q.dead[:n], q.dead[q.head:])
-			old := q.dead[n:]
-			q.dead = q.dead[:n]
-			q.head = 0
-			poll.Clear(poller, old)
-		}
+		// Drop the consumed prefix even if cleanups keep adding cells.
+		q.dead = q.dead[q.head:]
+		q.head = 0
 	}
 	return d, true
 }
@@ -294,7 +261,6 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object,
 	if cx.finalization == nil {
 		cx.finalization = &finalizationQueue{
 			mailbox:    weak.Make(&cx.mailbox),
-			poller:     weak.Make(&cx.Poller),
 			registries: map[*cellCleanups]struct{}{},
 		}
 	}

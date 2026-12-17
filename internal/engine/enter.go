@@ -93,8 +93,7 @@ func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
 // enter runs f as a call from Go and drains jobs at the outermost boundary, including
 // after a JavaScript exception.
 //
-// An interruption or internal failure ends the outermost such call. When a host callback
-// enters the engine again, the signal passes through that inner call and the Go code.
+// An interruption or internal failure stops the entire chain of calls.
 func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value, err error) {
 	return cx.enterWithJobs(f, true)
 }
@@ -154,9 +153,6 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool) (result storage.Value, err error) {
 	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
-	if !wasRunning {
-		runningAgents.Add(1)
-	}
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
 		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
@@ -178,7 +174,6 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			}
 			cx.entered.Add(-1)
 			if !wasRunning {
-				runningAgents.Add(-1)
 				result, err = storage.Undefined, finalize()
 				return
 			}
@@ -198,14 +193,11 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			}
 		}
 		cx.entered.Add(-1)
-		if !wasRunning {
-			runningAgents.Add(-1)
-		}
 		if !wasRunning && cx.unusable.Load() {
 			cx.Discard()
 		}
 	}()
-	// A host callback that recovered an interruption runs no more JavaScript.
+	// A nested call cannot resume a stopped execution.
 	cx.ResumeInterruption()
 	if !drainJobs {
 		if !cx.protect(func() {
@@ -331,19 +323,8 @@ func (ag *agent) discardStack(force bool) {
 	ag.ReleaseTransCache()
 }
 
-// IsEngineUnwind reports whether r is an internal engine exception unwind or
-// an interruption signal owned by ag.
-func (ag *agent) IsEngineUnwind(r any) bool {
-	if r == any(errThrow) {
-		return true
-	}
-	if sig, ok := r.(*storage.InterruptSignal); ok {
-		return ag.OwnsInterrupt(sig)
-	}
-	return false
-}
-
-// RecoverInterrupt returns the failure of an outermost call and propagates other panics.
+// RecoverInterrupt returns the failure of this call and propagates other panics.
+// A nested failure stays raised until the outermost call leaves the agent.
 func (ag *agent) RecoverInterrupt(r any) error {
 	switch v := r.(type) {
 	case *storage.InterruptSignal:
@@ -351,19 +332,20 @@ func (ag *agent) RecoverInterrupt(r any) error {
 			if !ag.Running() {
 				ag.ClearRaised()
 				ag.Discard()
-				return &InterruptedError{
-					Cause: v.Cause,
-				}
+			}
+			return &InterruptedError{
+				Cause: v.Cause,
 			}
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
-			if !ag.Running() {
+			if ag.Running() {
+				ag.failure.Store(v)
+			} else {
 				ag.failure.Store(nil)
 				ag.Discard()
-				return v
 			}
-			ag.failure.Store(v)
+			return v
 		}
 	}
 	panic(r)

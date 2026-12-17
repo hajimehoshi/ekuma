@@ -562,7 +562,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 		})
 	})
 
-	t.Run("recovered child interruption inside SetUnhandledRejection", func(t *testing.T) {
+	t.Run("ignored child interruption inside SetUnhandledRejection", func(t *testing.T) {
 		var vm ekuma.VM
 		childCause := errors.New("child canceled in rejection")
 		childCtx, childCancel := context.WithCancelCause(t.Context())
@@ -571,10 +571,9 @@ func TestCallbackContextCancellation(t *testing.T) {
 		var calls int
 		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
 			calls++
-			func() {
-				defer func() { _ = recover() }()
-				_, _ = vm.Global().Get(childCtx, "Object")
-			}()
+			if v, err := vm.Global().Get(childCtx, "Object"); !errors.Is(err, childCause) || !v.IsUndefined() {
+				t.Errorf("Get = %v, %v, want undefined, %v", v, err, childCause)
+			}
 		})
 
 		_, err := runScript(t.Context(), &vm, "rej", `Promise.reject("a"); Promise.reject("b")`)
@@ -837,10 +836,7 @@ import("dep.js").catch(() => { caught = true; });`)
 	})
 }
 
-// TestCallbackRecoveredChildInterruption verifies that SetModuleLoader and SetImportMeta resume
-// a recovered child-context interruption immediately upon callback return, before validating or
-// converting return values/errors.
-func TestCallbackRecoveredChildInterruption(t *testing.T) {
+func TestCallbackChildInterruption(t *testing.T) {
 	t.Run("SetModuleLoader returns foreign Module", func(t *testing.T) {
 		var vm, otherVM ekuma.VM
 		foreignMod, err := otherVM.ParseModule(t.Context(), "foreign.js", `export const x = 1;`)
@@ -852,10 +848,9 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 		childCancel(childCause)
 
 		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
-			func() {
-				defer func() { _ = recover() }()
-				_, _ = vm.Global().Get(childCtx, "Object")
-			}()
+			if v, err := vm.Global().Get(childCtx, "Object"); !errors.Is(err, childCause) || !v.IsUndefined() {
+				t.Errorf("Get = %v, %v, want undefined, %v", v, err, childCause)
+			}
 			return foreignMod, nil
 		})
 
@@ -876,10 +871,9 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 		childCancel(childCause)
 
 		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
-			func() {
-				defer func() { _ = recover() }()
-				_, _ = vm.Global().Get(childCtx, "Object")
-			}()
+			if v, err := vm.Global().Get(childCtx, "Object"); !errors.Is(err, childCause) || !v.IsUndefined() {
+				t.Errorf("Get = %v, %v, want undefined, %v", v, err, childCause)
+			}
 			return nil, &ekuma.ScriptError{Value: foreignVal}
 		})
 
@@ -900,7 +894,9 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 		childCancel(childCause)
 
 		vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
-			recoverHostPanic(func() { vm.Global().Get(childCtx, "Object") })
+			if v, err := vm.Global().Get(childCtx, "Object"); !errors.Is(err, childCause) || !v.IsUndefined() {
+				t.Errorf("Get = %v, %v, want undefined, %v", v, err, childCause)
+			}
 			return map[string]any{
 				"bad":     struct{}{},
 				"foreign": foreignVal,

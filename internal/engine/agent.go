@@ -128,16 +128,20 @@ func (ag *agent) Unusable() bool {
 	return ag.Poller.HasRaised() || ag.failure.Load() != nil || ag.unusable.Load()
 }
 
-// ResumeInterruption panics again with an interruption or internal failure that a host callback
-// recovered before it reached the outermost call from Go. It also panics if the agent was discarded.
+// CheckUsable panics if the agent has been discarded.
+func (ag *agent) CheckUsable() {
+	if ag.unusable.Load() {
+		panic("ekuma: VM is unusable")
+	}
+}
+
+// ResumeInterruption resumes any interruption or internal failure.
 func (ag *agent) ResumeInterruption() {
 	ag.Poller.ResumeInterruption()
 	if f := ag.failure.Load(); f != nil {
 		panic(f)
 	}
-	if ag.unusable.Load() {
-		panic("ekuma: VM is unusable")
-	}
+	ag.CheckUsable()
 }
 
 // CheckInterruption panics with any unwinding interruption, internal failure, or pending
@@ -349,7 +353,7 @@ type agent struct {
 	// pollDepth is the number of active host-side context-aware calls that recover interruptions.
 	pollDepth int
 
-	// failure keeps an internal failure unwinding even if a host callback recovers it.
+	// failure preserves a nested failure until the outermost entry returns.
 	failure atomic.Pointer[xerrors.InternalError]
 
 	thrown   storage.Value

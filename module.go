@@ -246,7 +246,9 @@ func (m *Module) Link(ctx context.Context) error {
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	m.checkInit()
 	m.vm.initIfNeeded()
-	m.vm.resume()
+	if err := m.vm.resume(); err != nil {
+		return Value{}, err
+	}
 	if m.vm.e.Running() {
 		return Value{}, ErrRunning
 	}

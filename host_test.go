@@ -1872,14 +1872,16 @@ func TestRecoveredSourceFailureStopsScript(t *testing.T) {
 	}
 }
 
-func TestAwaitJobsAfterRecoveredInterruption(t *testing.T) {
+func TestAwaitJobsAfterNestedInterruption(t *testing.T) {
 	var vm ekuma.VM
 	f := vm.FuncOf("recover", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 		child, cancel := context.WithCancel(ctx)
 		cancel()
-		signal := recoverHostPanic(func() { vm.Global().Get(child, "x") })
-		if got := recoverHostPanic(func() { vm.AwaitJobs(ctx) }); signal == nil || got != signal {
-			t.Errorf("AwaitJobs panic = %v, want recovered interruption %v", got, signal)
+		if _, err := vm.Global().Get(child, "x"); !errors.Is(err, context.Canceled) {
+			t.Errorf("Get returned %v", err)
+		}
+		if ran, err := vm.AwaitJobs(ctx); ran || !errors.Is(err, context.Canceled) {
+			t.Errorf("AwaitJobs = %v, %v", ran, err)
 		}
 		return nil, nil
 	})

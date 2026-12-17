@@ -2183,8 +2183,8 @@ func TestCancelNested(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want context.DeadlineExceeded", err)
 	}
-	if returned {
-		t.Errorf("the Func continued after the interruption")
+	if !returned {
+		t.Error("nested call did not return")
 	}
 	checkUnusable(t, func() { global.Get(t.Context(), "caught") })
 }
@@ -2218,8 +2218,8 @@ func TestArgumentStorageInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = runScript(t.Context(), &vm, "outer", `outer({})`)
-	if returned {
-		t.Error("host callback returned after interruption")
+	if !returned {
+		t.Error("host callback did not return after interruption")
 	}
 	checkArgumentStorage(t, &vm, 0, 0)
 }
@@ -2308,8 +2308,8 @@ func TestCancelNestedContext(t *testing.T) {
 			if !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
-			if returned {
-				t.Error("the Func continued after the interruption")
+			if !returned {
+				t.Error("nested call did not return")
 			}
 			checkUnusable(t, func() { vm.Global() })
 		})
@@ -2345,8 +2345,8 @@ func TestCancelNestedDoneContext(t *testing.T) {
 		if !errors.Is(err, cause) {
 			t.Errorf("got %v, %v, want %v", v, err, cause)
 		}
-		if returned {
-			t.Error("the Func continued after the interruption")
+		if !returned {
+			t.Error("nested call did not return")
 		}
 		checkUnusable(t, func() { vm.Global() })
 	}
@@ -2429,24 +2429,7 @@ func TestCancelNestedContextUnobserved(t *testing.T) {
 	}
 }
 
-func checkRecoveredStop(t *testing.T, vm *ekuma.VM, realm *ekuma.Realm, obj ekuma.Value, signal any) {
-	t.Helper()
-	check := func(name string, f func()) {
-		t.Helper()
-		if got := recoverHostPanic(f); got != signal {
-			t.Errorf("%s panicked with %v, want the recovered signal %v", name, got, signal)
-		}
-	}
-	check("ValueOf", func() { vm.ValueOf(1) })
-	check("NewRealm", func() { vm.NewRealm() })
-	check("SetLocale", func() { vm.SetLocale("ja") })
-	check("Realm.NewArrayBuffer", func() { realm.NewArrayBuffer(nil) })
-	check("Invoke", func() { obj.Invoke(t.Context()) })
-}
-
-// TestCancelNestedRecovered checks that a Func that recovers the interruption of a nested call
-// does not stop it, whether the outer or the inner context stopped the call.
-func TestCancelNestedRecovered(t *testing.T) {
+func TestCancelNestedIgnored(t *testing.T) {
 	cause := errors.New("inner cancellation")
 	for _, tc := range []struct {
 		name     string
@@ -2477,8 +2460,7 @@ func TestCancelNestedRecovered(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
-			realm, obj := vm.InitialRealm(), vm.Global()
-			var recovered, ranAgain bool
+			var ranAgain bool
 			loop, err := runScript(t.Context(), &vm, "loop", `() => { for (;;) {} }`)
 			if err != nil {
 				t.Fatal(err)
@@ -2487,20 +2469,15 @@ func TestCancelNestedRecovered(t *testing.T) {
 				ranAgain = true
 				return nil, nil
 			})
-			invoke := vm.FuncOf("invoke", func(context.Context, ekuma.Value, []ekuma.Value) (res any, err error) {
-				defer func() {
-					if r := recover(); r != nil {
-						recovered = true
-						checkRecoveredStop(t, &vm, realm, obj, r)
-						// A recovered interruption stops the later calls too.
-						func() {
-							defer func() { _ = recover() }()
-							_, _ = again.Invoke(t.Context())
-						}()
-						res, err = nil, fmt.Errorf("recovered: %v", r)
-					}
-				}()
-				return loop.Invoke(tc.innerCtx(t))
+			var other ekuma.VM
+			invoke := vm.FuncOf("invoke", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				if v, err := loop.Invoke(tc.innerCtx(t)); !v.IsUndefined() || !errors.Is(err, tc.want) {
+					t.Errorf("loop = %v, %v, want undefined, %v", v, err, tc.want)
+				}
+				if _, err := again.Invoke(t.Context()); !errors.Is(err, tc.want) {
+					t.Errorf("again = %v, want %v", err, tc.want)
+				}
+				return other.Global(), nil
 			})
 			if err := vm.Global().Set(t.Context(), "invoke", invoke); err != nil {
 				t.Fatal(err)
@@ -2512,11 +2489,8 @@ func TestCancelNestedRecovered(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Errorf("got %v, want %v", err, tc.want)
 			}
-			if !recovered {
-				t.Error("the Func did not recover the interruption")
-			}
 			if ranAgain {
-				t.Error("a call after the recovered interruption ran")
+				t.Error("a call after the interruption ran")
 			}
 			checkUnusable(t, func() { vm.Global() })
 		})
@@ -2859,59 +2833,21 @@ func TestInternalErrorReleasesVM(t *testing.T) {
 }
 
 func TestInternalErrorReentrant(t *testing.T) {
-	var vm ekuma.VM
+	var vm, other ekuma.VM
 	cause := errors.New("broken data")
 	fail := ekuma.InternalFailureFunc(&vm, cause)
-	var continued bool
-	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		_, err := fail.Invoke(t.Context())
-		continued = true
-		return nil, err
-	})); err != nil {
-		t.Fatal(err)
-	}
-	_, err := runScript(t.Context(), &vm, "nested", `try { host(); } catch (e) {}`)
-	if !errors.Is(err, cause) {
-		t.Errorf("Evaluate: %v, want cause", err)
-	}
-	if continued {
-		t.Error("host callback continued after internal failure")
-	}
-}
-
-func TestInternalErrorRecoveredByHost(t *testing.T) {
-	var vm ekuma.VM
-	cause := errors.New("broken data")
-	fail := ekuma.InternalFailureFunc(&vm, cause)
-	realm, obj := vm.InitialRealm(), vm.Global()
-	var secondUnwound, afterSecond bool
-	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-		recovered := recoverHostPanic(func() { _, _ = fail.Invoke(ctx) })
-		if recovered == nil {
-			t.Error("inner call did not unwind")
-		} else {
-			checkRecoveredStop(t, &vm, realm, obj, recovered)
+	check := func(v ekuma.Value, err error) {
+		t.Helper()
+		if _, ok := errors.AsType[*ekuma.InternalError](err); !ok || !errors.Is(err, cause) || !v.IsUndefined() {
+			t.Errorf("got %v, %v, want undefined and InternalError wrapping cause", v, err)
 		}
-		secondUnwound = recoverHostPanic(func() {
-			_, _ = vm.Global().Get(ctx, "jobRan")
-			afterSecond = true
-		}) != nil
-		return 7, nil
-	})); err != nil {
-		t.Fatal(err)
 	}
-	_, err := runScript(t.Context(), &vm, "recovered", `
-  var jobRan = false, afterHost = false;
-  Promise.resolve().then(() => { jobRan = true; });
-  host();
-  afterHost = true;
- `)
-	if !errors.Is(err, cause) {
-		t.Errorf("Evaluate: %v, want recovered internal failure", err)
-	}
-	if !secondUnwound || afterSecond {
-		t.Errorf("reentrant call after recovered internal failure: unwound=%t afterSecond=%t, want true false", secondUnwound, afterSecond)
-	}
+	host := vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		check(fail.Invoke(ctx))
+		check(vm.Global().Get(ctx, "Object"))
+		return other.Global(), nil
+	})
+	check(host.Invoke(t.Context()))
 	checkUnusable(t, func() { vm.Global() })
 }
 
