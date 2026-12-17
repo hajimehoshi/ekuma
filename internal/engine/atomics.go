@@ -458,6 +458,9 @@ func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, dea
 	if cx.PendingInterruptCause() != nil {
 		cx.Poll()
 	}
+	if cx.Unusable() {
+		cx.Poll()
+	}
 	for {
 		select {
 		case <-w.Data.done:
@@ -479,7 +482,7 @@ func (cx *ExecutionContext) suspend(blk *storage.SharedDataBlock, w *waiter, dea
 			return cx.NewString("ok")
 		case <-wake:
 			// The posted waiters wait for the end of the wait.
-			if cx.PendingInterruptCause() != nil {
+			if cx.PendingInterruptCause() != nil || cx.Unusable() {
 				cx.Poll()
 			}
 		}
@@ -701,13 +704,28 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 	}
 	var completed bool
 	defer func() {
+		if !completed {
+			r := recover()
+			var finalize func() error
+			if !wasRunning {
+				finalize = ag.prepareOutermostFailure(r)
+			} else {
+				ag.prepareNestedFailure(r)
+			}
+			ag.awaiting.Store(false)
+			if !wasRunning {
+				runningAgents.Add(-1)
+				err = finalize()
+				return
+			}
+			if r != nil {
+				panic(r)
+			}
+			return
+		}
 		ag.awaiting.Store(false)
 		if !wasRunning {
 			runningAgents.Add(-1)
-		}
-		if !completed {
-			err = ag.endFailure(recover())
-			return
 		}
 		if ag.unusable.Load() {
 			ag.Discard()

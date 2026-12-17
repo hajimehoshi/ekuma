@@ -1032,18 +1032,9 @@ func (q *jobQueue) enqueue(j job) {
 
 // dequeue removes and returns the oldest job. The queue must not be empty.
 func (q *jobQueue) dequeue(p *storage.Poller) job {
-	j := q.jobs[q.head]
-	q.jobs[q.head] = job{}
-	q.head++
-	if q.isEmpty() {
-		if cap(q.jobs) > maxIdleJobs {
-			q.jobs = nil
-		} else {
-			q.jobs = q.jobs[:0]
-		}
-		q.head = 0
-	} else if q.head >= maxIdleJobs && q.head*2 >= len(q.jobs) {
-		// Drop the jobs that ran, so that a queue that is never empty does not grow.
+	if q.head >= maxIdleJobs && q.head*2 >= len(q.jobs) {
+		// Compact before popping so an interruption during Copy or Clear cannot drop the
+		// dequeued job's notifiedBlock before Discard forwards it.
 		n := len(q.jobs) - q.head
 		if n < cap(q.jobs)/4 {
 			jobs := make([]job, n, 2*n)
@@ -1057,6 +1048,17 @@ func (q *jobQueue) dequeue(p *storage.Poller) job {
 			q.head = 0
 			storage.Clear(p, old)
 		}
+	}
+	j := q.jobs[q.head]
+	q.jobs[q.head] = job{}
+	q.head++
+	if q.isEmpty() {
+		if cap(q.jobs) > maxIdleJobs {
+			q.jobs = nil
+		} else {
+			q.jobs = q.jobs[:0]
+		}
+		q.head = 0
 	}
 	return j
 }

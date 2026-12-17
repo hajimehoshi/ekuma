@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -1574,4 +1576,158 @@ func TestPromiseResolverRejectErrorTreeBoundary(t *testing.T) {
 			checkUnusable(t, func() { vm2.Global() })
 		})
 	}
+}
+
+type infiniteUnwrapErr struct {
+	depth int
+}
+
+func (e *infiniteUnwrapErr) Error() string {
+	return "infinite unwrap"
+}
+
+func (e *infiniteUnwrapErr) Unwrap() error {
+	return &infiniteUnwrapErr{
+		depth: e.depth + 1,
+	}
+}
+
+func TestInfiniteUnwrapErrorBounded(t *testing.T) {
+	t.Run("PromiseResolverRejectCanceledCtx", func(t *testing.T) {
+		var vm ekuma.VM
+		_, resolver := vm.NewPromise()
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- resolver.Reject(canceledCtx, &infiniteUnwrapErr{})
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Reject error = %v, want context.Canceled", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("PromiseResolver.Reject hung on infinite Unwrap() error with canceled ctx")
+		}
+	})
+
+	t.Run("HostCallbackWhileOtherVMRunning", func(t *testing.T) {
+		var otherVM ekuma.VM
+		otherStarted := make(chan struct{})
+		otherCtx, otherCancel := context.WithCancel(t.Context())
+		defer otherCancel()
+
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			otherFn := otherVM.FuncOf("signal", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				close(otherStarted)
+				return nil, nil
+			})
+			_ = otherVM.Global().Set(otherCtx, "signal", otherFn)
+			_, _ = runScript(otherCtx, &otherVM, "spin.js", `signal(); for (;;) {}`)
+		})
+		<-otherStarted
+
+		var vm ekuma.VM
+		fn := vm.FuncOf("failInf", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			return nil, &infiniteUnwrapErr{}
+		})
+		if err := vm.Global().Set(t.Context(), "failInf", fn); err != nil {
+			t.Fatal(err)
+		}
+
+		shortCtx, shortCancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer shortCancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := runScript(shortCtx, &vm, "call_inf.js", `failInf()`)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Eval error = %v, want context.DeadlineExceeded", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("host callback with infinite Unwrap() hung while another VM was running")
+		}
+
+		otherCancel()
+		wg.Wait()
+	})
+}
+
+func TestDiscardEnterBoundaryAndAtomicsWaitWake(t *testing.T) {
+	t.Run("CrossGoroutinePoisonDuringEval", func(t *testing.T) {
+		for range 10 {
+			var vm1, vm2 ekuma.VM
+			v1, err := runScript(t.Context(), &vm1, "v1.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				defer func() { _ = recover() }()
+				_, _ = runScript(t.Context(), &vm1, "work.js", `
+					let s = 0;
+					for (let i = 0; i < 50000; i++) {
+						s += i;
+					}
+					s;
+				`)
+			})
+			func() {
+				defer func() { _ = recover() }()
+				_ = vm2.Global().Set(t.Context(), "foreign", v1)
+			}()
+			wg.Wait()
+		}
+	})
+
+	t.Run("AtomicsWaitWakesOnDiscard", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		v1, err := runScript(t.Context(), &vm1, "init.js", `
+			globalThis.sab = new SharedArrayBuffer(4);
+			globalThis.ia = new Int32Array(sab);
+			({});
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting := make(chan struct{})
+		markWaiting := vm1.FuncOf("markWaiting", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			close(waiting)
+			return nil, nil
+		})
+		if err := vm1.Global().Set(t.Context(), "markWaiting", markWaiting); err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := runScript(t.Context(), &vm1, "wait.js", `
+				markWaiting();
+				Atomics.wait(ia, 0, 0, 30000);
+			`)
+			done <- err
+		}()
+		<-waiting
+		time.Sleep(10 * time.Millisecond)
+
+		func() {
+			defer func() { _ = recover() }()
+			_ = vm2.Global().Set(t.Context(), "foreign", v1)
+		}()
+
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("expected error from discarded Atomics.wait, got nil")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Atomics.wait did not wake promptly after VM Discard")
+		}
+	})
 }

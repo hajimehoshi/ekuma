@@ -163,17 +163,28 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 	}
 	var completed bool
 	defer func() {
-		cx.entered.Add(-1)
-		if !wasRunning {
-			runningAgents.Add(-1)
-		}
 		if !outermost {
 			cx.entryFrames = cx.entryFrames[:len(cx.entryFrames)-1]
 			cx.entryNatives = cx.entryNatives[:len(cx.entryNatives)-1]
 		}
 		if !completed {
 			cx.activate()
-			result, err = storage.Undefined, cx.endFailure(recover())
+			r := recover()
+			var finalize func() error
+			if !wasRunning {
+				finalize = cx.prepareOutermostFailure(r)
+			} else {
+				cx.prepareNestedFailure(r)
+			}
+			cx.entered.Add(-1)
+			if !wasRunning {
+				runningAgents.Add(-1)
+				result, err = storage.Undefined, finalize()
+				return
+			}
+			if r != nil {
+				panic(r)
+			}
 			return
 		}
 		if outermost {
@@ -181,9 +192,13 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			cx.ReleaseTransCache()
 			cx.clearStale()
 			cx.releaseStack()
-			if cx.unusable.Load() {
-				cx.Discard()
-			}
+		}
+		cx.entered.Add(-1)
+		if !wasRunning {
+			runningAgents.Add(-1)
+		}
+		if !wasRunning && cx.unusable.Load() {
+			cx.Discard()
 		}
 	}()
 	// A host callback that recovered an interruption runs no more JavaScript.
@@ -244,31 +259,62 @@ func (cx *ExecutionContext) canPoll() bool {
 	return cx.pollDepth > 0
 }
 
-// endFailure propagates nested failures and releases the abandoned interpreter stack
-// once the last call has unwound. A nil r here means runtime.Goexit.
-func (ag *agent) endFailure(r any) error {
+// prepareNestedFailure records a nested failure before decrementing entered.
+func (ag *agent) prepareNestedFailure(r any) {
 	switch v := r.(type) {
 	case *storage.InterruptSignal:
 		if ag.OwnsInterrupt(v) {
-			ag.discardStack()
-			return ag.RecoverInterrupt(v)
+			return
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag) {
-			ag.discardStack()
-			return ag.RecoverInterrupt(v)
+			ag.failure.Store(v)
+			return
 		}
 	}
-	ag.Discard()
-	if r != nil {
-		panic(r)
+	ag.unusable.Store(true)
+	ag.mailbox.poke()
+}
+
+// prepareOutermostFailure cleans up the agent stack while entered > 0 so it cannot race with a
+// concurrent Discard, and returns a finalizer to run after entered is decremented.
+func (ag *agent) prepareOutermostFailure(r any) func() error {
+	ag.discardStack(true)
+	switch v := r.(type) {
+	case *storage.InterruptSignal:
+		if ag.OwnsInterrupt(v) {
+			ag.ClearRaised()
+			ag.unusable.Store(true)
+			return func() error {
+				ag.Discard()
+				return &InterruptedError{
+					Cause: v.Cause,
+				}
+			}
+		}
+	case *xerrors.InternalError:
+		if v.Claim(ag) {
+			ag.failure.Store(nil)
+			ag.unusable.Store(true)
+			return func() error {
+				ag.Discard()
+				return v
+			}
+		}
 	}
-	return nil
+	ag.unusable.Store(true)
+	return func() error {
+		ag.Discard()
+		if r != nil {
+			panic(r)
+		}
+		return nil
+	}
 }
 
 // During a nested failure, the enclosing defers still refer to the stack.
-func (ag *agent) discardStack() {
-	if ag.Running() {
+func (ag *agent) discardStack(force bool) {
+	if !force && ag.Running() {
 		return
 	}
 	ag.closeUpvals(0)
@@ -329,7 +375,7 @@ func (ag *agent) Discard() {
 	if ag.discarded.Swap(true) {
 		return
 	}
-	ag.discardStack()
+	ag.discardStack(false)
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}

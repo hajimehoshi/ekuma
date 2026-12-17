@@ -4,6 +4,8 @@
 package storage
 
 import (
+	"sync/atomic"
+
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -55,7 +57,7 @@ type RealmPart struct {
 	shortStrCache *[shortStrCacheSize]shortStrCacheEntry
 
 	// localShort caches realm-localized empty and 1-byte ASCII strings for LocalString.
-	localShort *localShortStrings
+	localShort atomic.Pointer[localShortStrings]
 
 	// Space is the space of the agent of the realm.
 	*Space

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 	"weak"
@@ -961,4 +962,45 @@ func TestPromiseCombinatorSharedMultiplexerReleasesElements(t *testing.T) {
 		t.Error("first combinator's element buffer was not released after shared multiplexer settled")
 	}
 	runtime.KeepAlive(&vm)
+}
+
+func TestConcurrentPromiseStateShortStrings(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	pEmpty, err := runScript(ctx, &vm, "p1.js", `Promise.resolve("")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pASCII, err := runScript(ctx, &vm, "p2.js", `Promise.reject("a")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkConcurrent := func() {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for range 200 {
+					st1, v1 := pEmpty.PromiseState()
+					if st1 != ekuma.PromiseFulfilled || v1.String() != "" {
+						t.Errorf("pEmpty = (%v, %q), want (Fulfilled, %q)", st1, v1.String(), "")
+					}
+					st2, v2 := pASCII.PromiseState()
+					if st2 != ekuma.PromiseRejected || v2.String() != "a" {
+						t.Errorf("pASCII = (%v, %q), want (Rejected, %q)", st2, v2.String(), "a")
+					}
+				}
+			})
+		}
+		wg.Wait()
+	}
+
+	checkConcurrent()
+
+	var other ekuma.VM
+	func() {
+		defer func() { _ = recover() }()
+		_ = other.Global().Set(ctx, "foreign", pEmpty)
+	}()
+	checkConcurrent()
 }

@@ -7,6 +7,7 @@ import (
 	"hash/maphash"
 	"maps"
 	"strconv"
+	"sync/atomic"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -350,8 +351,19 @@ func (o *Object) IsSharedString() bool {
 }
 
 type localShortStrings struct {
-	empty *Object
-	ascii [128]*Object
+	empty atomic.Pointer[Object]
+	ascii [128]atomic.Pointer[Object]
+}
+
+func (r *RealmPart) ensureLocalShort() *localShortStrings {
+	if ls := r.localShort.Load(); ls != nil {
+		return ls
+	}
+	ls := &localShortStrings{}
+	if r.localShort.CompareAndSwap(nil, ls) {
+		return ls
+	}
+	return r.localShort.Load()
 }
 
 // LocalString returns v with shared strings localized to r.
@@ -361,35 +373,39 @@ func (r *RealmPart) LocalString(v Value) Value {
 	}
 	s := v.o.RawString()
 	if len(s) == 0 {
-		if r.localShort == nil {
-			r.localShort = &localShortStrings{}
+		ls := r.ensureLocalShort()
+		if o := ls.empty.Load(); o != nil {
+			return ObjectValue(o)
 		}
-		if r.localShort.empty == nil {
-			r.localShort.empty = newText(&textObject{
-				kind:       KindString,
-				flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
-				shape:      r.shapes.str,
-				text:       "",
-				objectTail: &zeroTail,
-			})
+		o := newText(&textObject{
+			kind:       KindString,
+			flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
+			shape:      r.shapes.str,
+			text:       "",
+			objectTail: &zeroTail,
+		})
+		if ls.empty.CompareAndSwap(nil, o) {
+			return ObjectValue(o)
 		}
-		return ObjectValue(r.localShort.empty)
+		return ObjectValue(ls.empty.Load())
 	}
 	if len(s) == 1 && s[0] < 0x80 {
-		if r.localShort == nil {
-			r.localShort = &localShortStrings{}
-		}
+		ls := r.ensureLocalShort()
 		b := s[0]
-		if r.localShort.ascii[b] == nil {
-			r.localShort.ascii[b] = newText(&textObject{
-				kind:       KindString,
-				flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
-				shape:      r.shapes.str,
-				text:       asciiChars[b : b+1],
-				objectTail: &zeroTail,
-			})
+		if o := ls.ascii[b].Load(); o != nil {
+			return ObjectValue(o)
 		}
-		return ObjectValue(r.localShort.ascii[b])
+		o := newText(&textObject{
+			kind:       KindString,
+			flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
+			shape:      r.shapes.str,
+			text:       asciiChars[b : b+1],
+			objectTail: &zeroTail,
+		})
+		if ls.ascii[b].CompareAndSwap(nil, o) {
+			return ObjectValue(o)
+		}
+		return ObjectValue(ls.ascii[b].Load())
 	}
 	// The empty string and the strings of one character are never short strings of a realm.
 	if len(s) > 1 && len(s) <= shortstrings.MaxBytes {

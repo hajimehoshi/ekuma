@@ -217,6 +217,7 @@ func (ag *agent) execDisposeOp(cx *ExecutionContext, fp *storage.FuncProto, i *b
 		}
 		regs[i.A] = v
 	case bytecode.OpDisposeError:
+		ag.frames[len(ag.frames)-1].pc = pc
 		cx.disposeError(regs[i.A].RawObject().ExtState().(*DisposeCapability), regs[i.B])
 	case bytecode.OpDisposeEnd:
 		if v, thrown := endDisposeOp(regs[i.A]); thrown {
@@ -311,6 +312,7 @@ func (ag *agent) execClassDecorateImportOp(cx *ExecutionContext, fp *storage.Fun
 		cx.addClassElementOp(slices.Clip(regs), i, &fp.Code()[pc-1])
 		regs = ag.reload(regs, ag.frameBase(), fp)
 	case bytecode.OpAutoAccessor:
+		ag.frames[len(ag.frames)-1].pc = pc
 		cx.autoAccessorOp(slices.Clip(regs), i)
 	case bytecode.OpImport, bytecode.OpImportMeta:
 		ag.frames[len(ag.frames)-1].pc = pc

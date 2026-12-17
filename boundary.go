@@ -63,6 +63,7 @@ type anyVisitFrame struct {
 const (
 	boundaryPollInterval  = 1024
 	maxUnpolledErrorNodes = 10000
+	maxPoisonErrorNodes   = 100000
 	maxUnpolledKeySteps   = 65536
 )
 
@@ -543,10 +544,11 @@ func hashErrorNode(rv reflect.Value, poll func(), limitUnpolled, boxAll bool) (a
 	}, true
 }
 
-func visitErrorTree(err error, poll func(), limitUnpolled bool, fn func(error)) bool {
+func visitErrorTree(err error, poll func(), maxNodes int, fn func(error)) bool {
 	if err == nil {
 		return true
 	}
+	limitUnpolled := maxNodes > 0
 	var buf [16]error
 	work := append(buf[:0], err)
 	var seen map[any]struct{}
@@ -572,7 +574,7 @@ func visitErrorTree(err error, poll func(), limitUnpolled bool, fn func(error)) 
 			if visited&(boundaryPollInterval-1) == 0 {
 				poll()
 			}
-		} else if limitUnpolled && visited > maxUnpolledErrorNodes {
+		} else if limitUnpolled && visited > maxNodes {
 			return false
 		}
 		n := len(work) - 1
@@ -641,7 +643,7 @@ func (vm *VM) poisonRunningForeignError(err error) {
 	if !vm.hasOtherRunningVM() {
 		return
 	}
-	visitErrorTree(err, nil, false, func(cur error) {
+	visitErrorTree(err, nil, maxPoisonErrorNodes, func(cur error) {
 		if se := scriptErrorOf(cur); se != nil {
 			vm.poisonRunningForeign(se.Value)
 		}
@@ -904,11 +906,11 @@ func isNilErrorPointer(err error) bool {
 	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
-func (vm *VM) validateError(err error, poll func(), limitUnpolled bool, collectSyntax bool) (firstScript *ScriptError, firstSyntax *SyntaxError, firstForeign Value, hasForeign, completed bool) {
+func (vm *VM) validateError(err error, poll func(), maxNodes int, collectSyntax bool) (firstScript *ScriptError, firstSyntax *SyntaxError, firstForeign Value, hasForeign, completed bool) {
 	if err == nil {
 		return nil, nil, Value{}, false, true
 	}
-	completed = visitErrorTree(err, poll, limitUnpolled, func(cur error) {
+	completed = visitErrorTree(err, poll, maxNodes, func(cur error) {
 		if se := scriptErrorOf(cur); se != nil {
 			if firstScript == nil {
 				firstScript = se
@@ -966,8 +968,11 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 		if isNilErrorPointer(xErr) {
 			panic("ekuma: PromiseResolver.Reject: nil error")
 		}
-		limitUnpolled := ctx == nil || ctx.Err() == nil
-		firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, nil, limitUnpolled, false)
+		preScanLimit := maxUnpolledErrorNodes
+		if ctx != nil && ctx.Err() != nil {
+			preScanLimit = maxPoisonErrorNodes
+		}
+		firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, nil, preScanLimit, false)
 		if completed && hasForeign {
 			target.checkDirectForeign(firstForeign)
 		}
@@ -976,7 +981,7 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	}
 	_, err := target.run(ctx, r.realm.cx, func() (storage.Value, error) {
 		if isErr && !completed {
-			firstScript, _, firstForeign, hasForeign, _ = target.validateError(xErr, target.pollInterrupt, false, false)
+			firstScript, _, firstForeign, hasForeign, completed = target.validateError(xErr, target.pollInterrupt, 0, false)
 			if hasForeign {
 				target.checkDirectForeign(firstForeign)
 			}
@@ -1043,7 +1048,7 @@ func (vm *VM) recoverHostResult(res *any, err *error) {
 }
 
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) storage.Value {
-	firstScript, _, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false, false)
+	firstScript, _, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, 0, false)
 	singleOperand(res).visitValues(true, vm.pollInterrupt, func(v Value) bool {
 		vm.checkDirectUsable(v)
 		if !hasForeign {
@@ -1074,7 +1079,7 @@ func (vm *VM) recoverLoadedModule(m **Module, err *error) {
 }
 
 func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
-	firstScript, firstSyntax, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, false, true)
+	firstScript, firstSyntax, firstForeign, hasForeign, _ := vm.validateError(err, vm.pollInterrupt, 0, true)
 	if m != nil && m.vm != nil && m.vm.e != nil && m.vm.e.Unusable() {
 		if m.vm != vm && vm.e.Running() {
 			vm.e.Discard()

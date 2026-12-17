@@ -1040,6 +1040,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		if argc == 2 && f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
 			arg0, arg1 := args[first], args[first+1]
 			if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
+				cx.frames[len(cx.frames)-1].pc = pc
 				if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
 					return v, true, false
 				}
