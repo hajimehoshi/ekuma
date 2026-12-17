@@ -1060,3 +1060,39 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 		t.Errorf("after re-add: len(evals)=%d len(funcs)=%d, want 1, 1", len(budget.evals), len(budget.funcs))
 	}
 }
+
+// CheckCompiledCacheBudgetCompactsDeadEntries verifies that compiledCacheBudget compacts dead
+// weak.Pointer entries across many short-lived caches even when deleteScript reduces bytes to 0.
+func CheckCompiledCacheBudgetCompactsDeadEntries(t *testing.T) {
+	t.Helper()
+	var budget compiledCacheBudget
+	proto := storage.NewFuncProto(nil, &bytecode.Func{
+		Source: "x",
+	}, nil)
+	for range 300 {
+		var ec evalCache
+		var fc funcCache
+		script := &scriptOrModule{
+			file: "short.js",
+		}
+		ec.add(nil, &budget, evalKey{
+			src:    "1",
+			script: script,
+		}, proto)
+		fc.add(nil, &budget, funcKey{
+			params: "a",
+			body:   "return a",
+			script: script,
+		}, proto)
+		ec.deleteScript(&budget, script)
+		fc.deleteScript(&budget, script)
+	}
+	if len(budget.evals) > 64 || len(budget.funcs) > 64 {
+		t.Errorf("unbounded weak pointer accumulation: len(evals)=%d len(funcs)=%d, want <= 64", len(budget.evals), len(budget.funcs))
+	}
+}
+
+// FunctionSourceTextLimited calls functionSourceTextLimited with an explicit byte limit for testing.
+func FunctionSourceTextLimited(cx *ExecutionContext, f *storage.Object, limit int) wtf8.String {
+	return functionSourceTextLimited(cx, f, limit)
+}

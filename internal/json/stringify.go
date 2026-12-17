@@ -44,8 +44,9 @@ type writer struct {
 	stack []*storage.Object
 
 	// stackSet mirrors stack once nesting exceeds stackSetThreshold, for O(1) cycle checks.
-	stackSet    map[*storage.Object]struct{}
-	useStackSet bool
+	stackSet       map[*storage.Object]struct{}
+	useStackSet    bool
+	maxStackSetLen int
 
 	// keys is scratch storage for the keys of the objects being serialized.
 	// keysDirty is true while an external call may have written into keys's spare capacity
@@ -117,7 +118,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 				s.out = nil
 			}
 			s.stack = releaseScratch(w.stack, maxRetainedPtrs)
-			if s.stack == nil || len(w.stackSet) > 256 {
+			if s.stack == nil || w.maxStackSetLen > 256 || len(w.stackSet) > 256 {
 				s.stackSet = nil
 			} else {
 				if len(w.stackSet) > 0 {
@@ -442,12 +443,18 @@ func (w *writer) enter(o *storage.Object) {
 	w.stack = append(w.stack, o)
 	if w.useStackSet {
 		w.stackSet[o] = struct{}{}
+		if n := len(w.stackSet); n > w.maxStackSetLen {
+			w.maxStackSetLen = n
+		}
 	} else if len(w.stack) > stackSetThreshold {
 		if w.stackSet == nil {
 			w.stackSet = make(map[*storage.Object]struct{}, len(w.stack)*2)
 		}
 		for _, s := range w.stack {
 			w.stackSet[s] = struct{}{}
+		}
+		if n := len(w.stackSet); n > w.maxStackSetLen {
+			w.maxStackSetLen = n
 		}
 		w.useStackSet = true
 	}

@@ -267,6 +267,17 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 // maxFrameName is the length in bytes up to which a stack trace shows a name.
 const maxFrameName = 1 << 10
 
+// ClipFrameName returns a detached copy of s clipped to the maximum stack frame name length.
+func ClipFrameName(poller poll.Poller, s wtf8.String) wtf8.String {
+	if len(s) == 0 {
+		return ""
+	}
+	if len(s) > maxFrameName {
+		return Clip(s, maxFrameName, "...")
+	}
+	return wtf8.Clone(poller, s)
+}
+
 // writeHeader writes the frame prefix and function name to b. It returns whether a file
 // location follows and whether it must be closed with ')'.
 func (c *StackCall) writeHeader(b *stackText) (more, parens bool) {

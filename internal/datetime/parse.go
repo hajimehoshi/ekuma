@@ -25,7 +25,8 @@ type utcOnlyZone struct {
 	needed bool
 }
 
-func (*utcOnlyZone) Offset(float64) (float64, string) {
+func (u *utcOnlyZone) Offset(float64) (float64, string) {
+	u.needed = true
 	return 0, ""
 }
 

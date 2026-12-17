@@ -633,6 +633,10 @@ type Func struct {
 	// Source is the text of the function.
 	Source wtf8.String
 
+	// SourceBackingLen is the byte length of the backing source buffer when Source may slice a
+	// larger parent source.
+	SourceBackingLen int
+
 	Code     []Instr
 	Consts   []Const
 	Handlers []Handler

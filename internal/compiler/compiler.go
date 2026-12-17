@@ -814,6 +814,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	if parentLen >= detachMinParent && spanLen <= parentLen/2 && spanLen <= budget {
 		if b.Lines == nil {
 			b.Source = wtf8.Clone(c.poll, parentTable.Slice(start, end))
+			b.SourceBackingLen = len(b.Source)
 			c.detachedBytes += len(b.Source)
 			return true
 		}
@@ -821,6 +822,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 			c.detachedBytes += sub.SourceLen()
 			b.Lines = sub
 			b.Source = subSrc
+			b.SourceBackingLen = sub.SourceLen()
 			return true
 		}
 	}
@@ -828,6 +830,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		b.Lines = parentTable
 	}
 	b.Source = parentTable.Slice(start, end)
+	b.SourceBackingLen = parentLen
 	return parentTable != c.lines
 }
 

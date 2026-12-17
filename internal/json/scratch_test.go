@@ -417,3 +417,16 @@ func BenchmarkStringifyTinyAfterLarge(b *testing.B) {
 		}
 	})
 }
+
+func TestStringifierReleasesLargeStackSetOnNormalCompletion(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var p json.Parser
+	const depth = 300
+	deep := p.Parse(cx, wtf8.String(strings.Repeat(`[`, depth)+`1`+strings.Repeat(`]`, depth)))
+	var s json.Stringifier
+	_ = s.Stringify(cx, deep, storage.Undefined, storage.Undefined)
+	assertStringifierClean(t, &s)
+	if s.HasStackSet() {
+		t.Errorf("Stringifier retained bloated stackSet after normal %d-deep stringify", depth)
+	}
+}

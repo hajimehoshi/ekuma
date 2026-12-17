@@ -154,22 +154,17 @@ func (c *sizedCache[K, V]) deleteFunc(match func(K) bool) int {
 // compiledCacheBudget bounds the total compiled bytes cached across an agent's eval and Function
 // caches without pinning unreachable Modules or FuncProtos.
 type compiledCacheBudget struct {
-	bytes  int
-	evals  []weak.Pointer[evalCache]
-	funcs  []weak.Pointer[funcCache]
-	direct []weak.Pointer[directEvalCache]
+	bytes   int
+	deleted int
+	sweepAt int
+	evals   []weak.Pointer[evalCache]
+	funcs   []weak.Pointer[funcCache]
+	direct  []weak.Pointer[directEvalCache]
 }
 
-func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
-	if size > maxAgentCompiledCacheBytes {
-		return false
-	}
-	if b.bytes+size <= maxAgentCompiledCacheBytes {
-		return true
-	}
-	// Sweep collected caches and recompute live bytes before evicting.
+func (b *compiledCacheBudget) sweep(poller poll.Poller) {
 	var pacer poll.Pacer
-	total := 0
+	var total int
 	w := 0
 	for _, wp := range b.evals {
 		pacer.Step(poller)
@@ -185,6 +180,9 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	}
 	poll.Clear(poller, b.evals[w:])
 	b.evals = b.evals[:w]
+	if w == 0 && cap(b.evals) > 64 {
+		b.evals = nil
+	}
 	w = 0
 	for _, wp := range b.funcs {
 		pacer.Step(poller)
@@ -200,6 +198,9 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	}
 	poll.Clear(poller, b.funcs[w:])
 	b.funcs = b.funcs[:w]
+	if w == 0 && cap(b.funcs) > 64 {
+		b.funcs = nil
+	}
 	w = 0
 	for _, wp := range b.direct {
 		pacer.Step(poller)
@@ -215,10 +216,34 @@ func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
 	}
 	poll.Clear(poller, b.direct[w:])
 	b.direct = b.direct[:w]
+	if w == 0 && cap(b.direct) > 64 {
+		b.direct = nil
+	}
 	b.bytes = total
+	b.deleted = 0
+	b.sweepAt = max(64, (len(b.evals)+len(b.funcs)+len(b.direct))*2)
+}
+
+func (b *compiledCacheBudget) maybeSweep(poller poll.Poller) {
+	total := len(b.evals) + len(b.funcs) + len(b.direct)
+	if b.deleted >= 32 || total >= max(64, b.sweepAt) {
+		b.sweep(poller)
+	}
+}
+
+func (b *compiledCacheBudget) reserve(poller poll.Poller, size int) bool {
+	if size > maxAgentCompiledCacheBytes {
+		return false
+	}
 	if b.bytes+size <= maxAgentCompiledCacheBytes {
 		return true
 	}
+	// Sweep collected caches and recompute live bytes before evicting.
+	b.sweep(poller)
+	if b.bytes+size <= maxAgentCompiledCacheBytes {
+		return true
+	}
+	var pacer poll.Pacer
 	// Evict oldest caches until the new entry fits.
 	for len(b.direct) > 0 && b.bytes+size > maxAgentCompiledCacheBytes {
 		pacer.Step(poller)
@@ -277,13 +302,17 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 	if !c.tracked && c.cache.bytes > 0 {
 		c.tracked = true
 		b.funcs = append(b.funcs, weak.Make(c))
+		b.maybeSweep(poller)
 	}
 }
 
 func (c *funcCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
-	b.bytes -= c.cache.deleteFunc(func(k funcKey) bool {
+	if removed := c.cache.deleteFunc(func(k funcKey) bool {
 		return k.script == script
-	})
+	}); removed > 0 {
+		b.bytes -= removed
+		b.deleted++
+	}
 }
 
 // evalKey identifies the eval code of an indirect eval or ShadowRealm.prototype.evaluate
@@ -314,13 +343,17 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 	if !c.tracked && c.cache.bytes > 0 {
 		c.tracked = true
 		b.evals = append(b.evals, weak.Make(c))
+		b.maybeSweep(poller)
 	}
 }
 
 func (c *evalCache) deleteScript(b *compiledCacheBudget, script *scriptOrModule) {
-	b.bytes -= c.cache.deleteFunc(func(k evalKey) bool {
+	if removed := c.cache.deleteFunc(func(k evalKey) bool {
 		return k.script == script
-	})
+	}); removed > 0 {
+		b.bytes -= removed
+		b.deleted++
+	}
 }
 
 // directEvalKey identifies the eval code of a source text at a call site of a direct eval
@@ -350,6 +383,7 @@ func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k dire
 	if !c.tracked && c.cache.bytes > 0 {
 		c.tracked = true
 		b.direct = append(b.direct, weak.Make(c))
+		b.maybeSweep(poller)
 	}
 }
 

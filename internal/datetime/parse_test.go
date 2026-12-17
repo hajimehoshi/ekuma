@@ -209,3 +209,10 @@ func TestParsePolled(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUTCOnlyNeedsZoneForUnmatchedComment(t *testing.T) {
+	got, ok := datetime.ParseUTCOnly(nil, "Thu Jan 01 1970 00:00:00 GMT+0000 (a)b)")
+	if ok || !math.IsNaN(got) {
+		t.Errorf("ParseUTCOnly = (%v, %v), want (NaN, false)", got, ok)
+	}
+}

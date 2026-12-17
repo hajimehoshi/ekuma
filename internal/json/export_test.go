@@ -40,6 +40,10 @@ func (s *Stringifier) AllScratchCaps() (stackCap, keysCap, getCachesCap, toJSONC
 	return cap(s.stack), cap(s.keys), cap(s.getCaches), cap(s.toJSONCaches)
 }
 
+func (s *Stringifier) HasStackSet() bool {
+	return s.stackSet != nil
+}
+
 func (p *Parser) AllScratchCaps() (valsCap, keysCap, recsCap int) {
 	return cap(p.vals), cap(p.keys), cap(p.recs)
 }

@@ -6,23 +6,19 @@ package engine
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
-func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
-	fn := f.Fn()
-	if code := fn.Code(); code != nil && code.Source != "" {
-		if code.Lines != nil {
-			parentLen := code.Lines.SourceLen()
-			if parentLen >= 4096 && (len(code.Source)*4 <= parentLen || parentLen-len(code.Source) >= 4096) {
-				return wtf8.Clone(cx, code.Source)
-			}
-		}
-		return code.Source
-	}
+const (
+	nativeFuncSourcePrefix wtf8.String = "function "
+	nativeFuncSourceSuffix wtf8.String = "() { [native code] }"
+	nativeFuncSourceTail   wtf8.String = " }"
+)
+
+func nativeFunctionSourceName(cx *ExecutionContext, fn *storage.Function) wtf8.String {
 	name := fn.NativeName()
 	if code := fn.Code(); code != nil {
 		name = code.Name()
@@ -35,9 +31,82 @@ func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
 		n = rest
 	}
 	if !parser.IsPropertyName(cx, wtf8.String(n)) {
-		name = ""
+		return ""
 	}
-	return "function " + name + "() { [native code] }"
+	return name
+}
+
+// FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
+func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
+	return functionSourceTextLimited(cx, f, limits.MaxStringLength)
+}
+
+func functionSourceTextLimited(cx *ExecutionContext, f *storage.Object, limit int) wtf8.String {
+	fn := f.Fn()
+	if code := fn.Code(); code != nil && code.Source != "" {
+		parentLen := code.SourceBackingLen
+		if code.Lines != nil {
+			parentLen = max(parentLen, code.Lines.SourceLen())
+		}
+		if parentLen >= 4096 && (len(code.Source)*4 <= parentLen || parentLen-len(code.Source) >= 4096) {
+			return wtf8.Clone(cx, code.Source)
+		}
+		return code.Source
+	}
+	name := nativeFunctionSourceName(cx, fn)
+	if len(name) > limit-len(nativeFuncSourcePrefix)-len(nativeFuncSourceSuffix) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	var b wtf8.LimitedBuilder
+	b.Limit = limit
+	if !b.TryWriteString(cx, nativeFuncSourcePrefix) ||
+		!b.TryWriteString(cx, name) ||
+		!b.TryWriteString(cx, nativeFuncSourceSuffix) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	return b.String()
+}
+
+func functionDescription(cx *ExecutionContext, f *storage.Object) wtf8.String {
+	fn := f.Fn()
+	if code := fn.Code(); code != nil && code.Source != "" {
+		raw := code.Source
+		if len(raw) <= 128 {
+			return wtf8.Clone(cx, raw)
+		}
+		if p128 := wtf8.Seek(raw, wtf8.Pos{}, 128); p128.Byte == len(raw) && !p128.Low {
+			return wtf8.Clone(cx, raw)
+		}
+		p111 := wtf8.Seek(raw, wtf8.Pos{}, 111)
+		prefix := wtf8.Slice(raw, wtf8.Pos{}, p111)
+		r1, s1 := wtf8.DecodeLastRune(raw)
+		var suffix wtf8.String
+		if r1 >= 0x10000 {
+			suffix = raw[len(raw)-s1:]
+		} else {
+			r2, s2 := wtf8.DecodeLastRune(raw[:len(raw)-s1])
+			if r2 >= 0x10000 {
+				var sb wtf8.Buffer
+				sb.WriteRune(0xDC00 + ((r2 - 0x10000) & 0x3FF))
+				sb.WriteString(raw[len(raw)-s1:])
+				suffix = sb.String()
+			} else {
+				suffix = raw[len(raw)-s1-s2:]
+			}
+		}
+		return prefix + "...<omitted>..." + suffix
+	}
+	name := nativeFunctionSourceName(cx, fn)
+	maxName := 128 - len(nativeFuncSourcePrefix) - len(nativeFuncSourceSuffix)
+	if len(name) <= maxName {
+		return nativeFuncSourcePrefix + name + nativeFuncSourceSuffix
+	}
+	if p := wtf8.Seek(name, wtf8.Pos{}, maxName); p.Byte == len(name) && !p.Low {
+		return nativeFuncSourcePrefix + name + nativeFuncSourceSuffix
+	}
+	pPrefix := wtf8.Seek(name, wtf8.Pos{}, 111-len(nativeFuncSourcePrefix))
+	prefix := nativeFuncSourcePrefix + wtf8.Slice(name, wtf8.Pos{}, pPrefix)
+	return prefix + "...<omitted>..." + nativeFuncSourceTail
 }
 
 // This file holds the operations for Go code outside the engine. Unlike the rest of the engine,
@@ -91,31 +160,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	if o.Fn() != nil {
-		raw := FunctionSourceText(cx, o)
-		if len(raw) <= 128 {
-			return cx.NewString(raw)
-		}
-		if p128 := wtf8.Seek(raw, wtf8.Pos{}, 128); p128.Byte == len(raw) && !p128.Low {
-			return cx.NewString(raw)
-		}
-		p111 := wtf8.Seek(raw, wtf8.Pos{}, 111)
-		prefix := wtf8.Slice(raw, wtf8.Pos{}, p111)
-		r1, s1 := wtf8.DecodeLastRune(raw)
-		var suffix wtf8.String
-		if r1 >= 0x10000 {
-			suffix = raw[len(raw)-s1:]
-		} else {
-			r2, s2 := wtf8.DecodeLastRune(raw[:len(raw)-s1])
-			if r2 >= 0x10000 {
-				var sb wtf8.Buffer
-				sb.WriteRune(0xDC00 + ((r2 - 0x10000) & 0x3FF))
-				sb.WriteString(raw[len(raw)-s1:])
-				suffix = sb.String()
-			} else {
-				suffix = raw[len(raw)-s1-s2:]
-			}
-		}
-		return cx.NewString(prefix + "...<omitted>..." + suffix)
+		return cx.NewString(functionDescription(cx, o))
 	}
 	method, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyToString))
 	if o.Class() == storage.ClassError || storage.IsStrictlyEqual(method, errorToString) {

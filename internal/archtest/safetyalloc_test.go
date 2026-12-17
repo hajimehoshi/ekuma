@@ -762,7 +762,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"engine.Module.newNamespace":                     "validated module export name UTF-8",
 	"storage.RealmPart.NewTailString":                "canonical WTF-8 string builder contents",
 	"engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
-	"engine.FunctionSourceText":                      "ASCII prefix stripped from canonical WTF-8 function name",
+	"engine.nativeFunctionSourceName":                "ASCII prefix stripped from canonical WTF-8 function name",
 	"engine.agent.KeyString":                         "ASCII uint32 index digits",
 
 	// internal/json

@@ -12,4 +12,5 @@ import (
 func TestCompiledCacheBudget(t *testing.T) {
 	engine.CheckCompiledCacheBudgetOversizedAndDelete(t)
 	engine.CheckCompiledCacheBudgetNoDuplicates(t)
+	engine.CheckCompiledCacheBudgetCompactsDeadEntries(t)
 }

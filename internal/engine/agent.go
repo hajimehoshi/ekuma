@@ -693,16 +693,19 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 	}
 	globalThis := e.CreationRealm().GlobalThis()
 	j := natives - 1
+	var pacer poll.Pacer
 	for i := frames - 1; len(calls) < maxStackFrames; i-- {
+		pacer.Step(poller)
 		// A native function called from the frame i runs inside it.
 		for ; j >= 0 && ag.natives[j].frames > i && len(calls) < maxStackFrames; j-- {
+			pacer.Step(poller)
 			c := &ag.natives[j]
 			if !c.showsFrame() {
 				continue
 			}
 			calls = append(calls, storage.StackCall{
-				Name:  c.f.Fn().NativeName(),
-				Recv:  wtf8.Clone(poller, ag.receiverName(globalThis, c.newTarget != nil, c.receiver)),
+				Name:  storage.ClipFrameName(poller, c.f.Fn().NativeName()),
+				Recv:  storage.ClipFrameName(poller, ag.receiverName(globalThis, c.newTarget != nil, c.receiver)),
 				IsNew: c.newTarget != nil,
 			})
 		}
@@ -712,7 +715,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 		fr := &ag.frames[i]
 		c := storage.StackCall{
 			File:     fr.fp.File,
-			Name:     wtf8.Clone(poller, fr.fp.Name()),
+			Name:     storage.ClipFrameName(poller, fr.fp.Name()),
 			IsScript: true,
 			IsNew:    fr.newTarget != nil,
 		}
@@ -722,7 +725,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, native
 		if fr.fp.IsEval {
 			c.Name = "eval"
 		} else {
-			c.Recv = wtf8.Clone(poller, ag.receiverName(globalThis, c.IsNew, fr.this))
+			c.Recv = storage.ClipFrameName(poller, ag.receiverName(globalThis, c.IsNew, fr.this))
 		}
 		calls = append(calls, c)
 	}
