@@ -200,43 +200,6 @@ func TestAtomicsReentrantSameVMNotifySetClockUnwindForwardsToOtherVM(t *testing.
 	}
 }
 
-type cyclicLargeFuncError struct {
-	pad  [5000]byte
-	fn   func()
-	next *cyclicLargeFuncError
-}
-
-func (e cyclicLargeFuncError) Error() string { return "cyclic" }
-func (e cyclicLargeFuncError) Unwrap() error {
-	if e.next == nil {
-		return nil
-	}
-	return *e.next
-}
-
-func TestVisitErrorTreeCyclicLargeValueErrorWithUnexportedFunc(t *testing.T) {
-	var e cyclicLargeFuncError
-	e.fn = func() {}
-	e.next = &e
-
-	t.Run("BackgroundContext", func(t *testing.T) {
-		var vm ekuma.VM
-		_, resolver := vm.NewPromise()
-		if err := resolver.Reject(context.Background(), e); err != nil {
-			t.Errorf("Reject(Background) = %v, want nil", err)
-		}
-	})
-
-	t.Run("CanceledContext", func(t *testing.T) {
-		var vm ekuma.VM
-		_, resolver := vm.NewPromise()
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		// Must terminate promptly without looping forever even when poll==nil && !limitUnpolled.
-		_ = resolver.Reject(ctx, e)
-	})
-}
-
 func TestForeignValueSummaryValidUTF8Truncation(t *testing.T) {
 	var vm1, vm2 ekuma.VM
 	ctx := context.Background()

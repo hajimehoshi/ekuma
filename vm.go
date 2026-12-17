@@ -62,7 +62,7 @@ type VM struct {
 
 	// valueMaps and valueSliceElems index active containers when len(valuePath) exceeds valuePathLinearLimit.
 	valueMaps       map[uintptr]struct{}
-	valueSliceElems map[uintptr]struct{}
+	valueSliceElems map[*any]struct{}
 }
 
 const valuePathLinearLimit = 32
@@ -176,7 +176,7 @@ func (vm *VM) initIfNeeded() {
 // a pointer to a zero [SharedDataBlock], a *big.Int of more than 2^30 bits, the largest BigInt,
 // or a string exceeding the maximum string length.
 // It panics for a string, symbol, object or function of another VM,
-// including values nested in arrays and maps (also making an actively running foreign VM unusable),
+// including values nested in arrays and maps,
 // for a map or slice that contains itself,
 // for containers nested beyond the nesting depth limit, or for more than 2^24
 // containers and elements in total, counting each map entry as one element.
@@ -396,7 +396,7 @@ func hasSliceCycleInPath(path []containerID, x []any) bool {
 func (vm *VM) hasSliceCycle(x []any) bool {
 	if vm.valueSliceElems != nil && len(x) <= len(vm.valuePath) {
 		for i := range x {
-			if _, ok := vm.valueSliceElems[uintptr(unsafe.Pointer(&x[i]))]; ok {
+			if _, ok := vm.valueSliceElems[&x[i]]; ok {
 				return true
 			}
 		}
@@ -410,10 +410,10 @@ func (vm *VM) setContainerElem(pathIdx int, elem *any) {
 	vm.valuePath[pathIdx].elem = elem
 	if vm.valueSliceElems != nil {
 		if prev != nil {
-			delete(vm.valueSliceElems, uintptr(unsafe.Pointer(prev)))
+			delete(vm.valueSliceElems, prev)
 		}
 		if elem != nil {
-			vm.valueSliceElems[uintptr(unsafe.Pointer(elem))] = struct{}{}
+			vm.valueSliceElems[elem] = struct{}{}
 		}
 	}
 }
@@ -437,13 +437,13 @@ func (vm *VM) pushContainer(id containerID) int {
 	vm.valuePath = append(vm.valuePath, id)
 	if len(vm.valuePath) > valuePathLinearLimit && vm.valueMaps == nil {
 		vm.valueMaps = make(map[uintptr]struct{}, len(vm.valuePath))
-		vm.valueSliceElems = make(map[uintptr]struct{}, len(vm.valuePath))
+		vm.valueSliceElems = make(map[*any]struct{}, len(vm.valuePath))
 		for _, c := range vm.valuePath {
 			if c.mapPtr != 0 {
 				vm.valueMaps[c.mapPtr] = struct{}{}
 			}
 			if c.elem != nil {
-				vm.valueSliceElems[uintptr(unsafe.Pointer(c.elem))] = struct{}{}
+				vm.valueSliceElems[c.elem] = struct{}{}
 			}
 		}
 	} else if vm.valueMaps != nil {
@@ -451,7 +451,7 @@ func (vm *VM) pushContainer(id containerID) int {
 			vm.valueMaps[id.mapPtr] = struct{}{}
 		}
 		if id.elem != nil {
-			vm.valueSliceElems[uintptr(unsafe.Pointer(id.elem))] = struct{}{}
+			vm.valueSliceElems[id.elem] = struct{}{}
 		}
 	}
 	return len(vm.valuePath) - 1
@@ -603,7 +603,7 @@ func (vm *VM) leaveContainer(i int) {
 					delete(vm.valueMaps, c.mapPtr)
 				}
 				if c.elem != nil {
-					delete(vm.valueSliceElems, uintptr(unsafe.Pointer(c.elem)))
+					delete(vm.valueSliceElems, c.elem)
 				}
 			}
 		}
@@ -629,6 +629,7 @@ func (vm *VM) leaveContainer(i int) {
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.
 // [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
+// On error the result is ignored. Unwrap must not form cycles.
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a non-constructor JavaScript function of the initial realm with length 0 that
@@ -668,7 +669,6 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	var res any
 	var err error
-	defer vm.recoverHostResult(&res, &err)
 	vm.callHost(func(ctx context.Context) {
 		res, err = f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	})

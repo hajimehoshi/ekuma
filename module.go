@@ -87,6 +87,7 @@ type ModuleRequest struct {
 // The error of f is thrown the way the error of a [Func] is, except that a [*SyntaxError]
 // throws a JavaScript SyntaxError. import() rejects its promise with it, and the methods of
 // [Module] return it as a [*ScriptError].
+// If f returns an error, its other result is ignored. Unwrap must not form cycles.
 //
 // Only the "type" import attribute is supported; unsupported attributes cause a SyntaxError when
 // loading a static import and cause import() to reject its promise with a TypeError.
@@ -118,7 +119,6 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		}
 		var m *Module
 		var err error
-		defer vm.recoverLoadedModule(&m, &err)
 		vm.callHost(func(ctx context.Context) {
 			m, err = f(ctx, r)
 		})
@@ -162,7 +162,6 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
 		pm := m.HostDefined().(*Module)
 		var props map[string]any
-		defer vm.recoverImportMeta(&props)
 		vm.callHost(func(ctx context.Context) {
 			props = f(ctx, pm)
 		})

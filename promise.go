@@ -5,6 +5,8 @@ package ekuma
 
 import (
 	"context"
+	"errors"
+	"reflect"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -32,45 +34,49 @@ func (vm *VM) NewPromise() (Value, *PromiseResolver) {
 // callback.
 // If ctx stops resolution or its jobs, the VM becomes unusable.
 func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
-	return r.settle(ctx, v, false)
+	return enterPromiseSettle(ctx, r, v, false)
 }
 
 // Reject is like [PromiseResolver.Resolve], but rejects the promise with v.
 // When v is a non-nil error, Reject rejects with the value of the first [*ScriptError]
-// in v's error tree, or with a new Error object of the promise's realm whose
+// matched by [errors.AsType], or with a new Error object of the promise's realm whose
 // [ScriptError.Unwrap] returns v. It panics if v is a typed-nil error pointer or
-// holds a [*ScriptError] value from another VM.
+// the matched [*ScriptError] holds a value from another VM. Unwrap must not form cycles.
 // A rejected promise without a handler is reported to the callback of
 // [VM.SetUnhandledRejection] after the jobs ran, unless ctx stops them.
 func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
-	return r.settle(ctx, v, true)
+	return enterPromiseSettle(ctx, r, v, true)
 }
 
-// settle implements [PromiseResolver.Resolve] and [PromiseResolver.Reject].
-func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error {
-	return enterPromiseSettle(ctx, r, x, reject, func(vm *VM, cx *engine.ExecutionContext, firstScript *ScriptError) error {
-		var v storage.Value
-		if reject {
-			if err, ok := x.(error); ok {
-				if r.settled {
-					return nil
-				}
-				v = vm.thrownValue(cx, firstScript, err)
-			} else {
-				v = vm.valueOf(cx, x)
-			}
-		} else {
-			v = vm.valueOf(cx, x)
-		}
-		if r.settled {
-			return nil
-		}
-		c := r.c
-		r.settled = true
-		r.c = nil
-		if reject {
-			return cx.HostReject(c, v)
-		}
-		return cx.HostResolve(c, v)
-	})
+func (r *PromiseResolver) checkInit() {
+	if r == nil || r.realm == nil || r.realm.vm == nil || r.realm.cx == nil || (!r.settled && r.c == nil) {
+		panic("ekuma: uninitialized PromiseResolver")
+	}
+}
+
+func checkRejection(x any) {
+	if err, ok := x.(error); ok && reflect.ValueOf(err).Kind() == reflect.Pointer && reflect.ValueOf(err).IsNil() {
+		panic("ekuma: PromiseResolver.Reject: nil error")
+	}
+}
+
+func (r *PromiseResolver) settle(x any, reject bool) error {
+	vm, cx := r.realm.vm, r.realm.cx
+	var v storage.Value
+	if err, ok := x.(error); reject && ok {
+		se, _ := errors.AsType[*ScriptError](err)
+		v = vm.thrownValue(cx, se, err)
+	} else {
+		v = vm.valueOf(cx, x)
+	}
+	if r.settled {
+		return nil
+	}
+	c := r.c
+	r.settled = true
+	r.c = nil
+	if reject {
+		return cx.HostReject(c, v)
+	}
+	return cx.HostResolve(c, v)
 }

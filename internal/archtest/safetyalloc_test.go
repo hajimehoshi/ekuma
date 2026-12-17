@@ -185,7 +185,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.VM.objectOfUnpolled":      "sorts Go map keys bounded by maxValueElements",
 	"ekuma.VM.mapProperties":         "sorts Go map keys bounded by maxValueElements",
 	"ekuma.VM.checkContainerCycle":   "bounded by maxValueDepth container nesting stack",
-	"ekuma.visitAnyValues":           "sorts host-supplied Go map keys during container validation",
 	"ekuma.ParseUnboundModule":       "clones host-supplied module name",
 	"ekuma.Realm.newModule":          "clones host-supplied module name",
 

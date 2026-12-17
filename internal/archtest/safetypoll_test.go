@@ -1617,7 +1617,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"ekuma.VM.pushContainer":         "populates active container maps once at valuePathLinearLimit (32)",
 	"ekuma.VM.leaveContainer":        "removes popped entries bounded by container nesting depth limit",
 	"ekuma.VM.run":                   "scans active vm.ctxs bounded by reentrant Go-to-JS call stack depth",
-	"ekuma.VM.acceptValues":          "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.Value.runOp":              "checks direct Go operands before entering the execution boundary",
 	"ekuma.VM.dropArgs":              "guarded by len(dropped) <= 4",
 	"ekuma.VM.AwaitJobs":             "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
 

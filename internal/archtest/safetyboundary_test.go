@@ -1089,8 +1089,7 @@ func TestCompilerImportBoundary(t *testing.T) {
 	})
 }
 
-// TestHostEntryPoisonBoundary checks that foreign-VM poisoning and Host.Discard calls in
-// package ekuma stay confined to boundary.go (plus explicit VM lifecycle helpers), that every
+// TestHostEntryPoisonBoundary checks that only VM lifecycle helpers discard agents, that every
 // exported entry point that can receive foreign VM values routes through a boundary.go entry
 // gate, and that every host callback returning values that can carry a foreign VM routes
 // through a callback-return gate.
@@ -1219,19 +1218,6 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 
 		// 1. Poisoning & Discard confinement in package ekuma.
 		discardAllow := map[string]bool{
-			"ekuma.VM.poisonRunningForeign":       true,
-			"ekuma.VM.poisonRunningForeignModule": true,
-			"ekuma.VM.checkDirectUsable":          true,
-			"ekuma.VM.checkDirectForeign":         true,
-			"ekuma.VM.checkValueOwner":            true,
-			"ekuma.VM.acceptLoadedModule":         true,
-			"ekuma.VM.initIfNeeded":               true,
-			"ekuma.VM.run":                        true,
-			"ekuma.VM.cancel":                     true,
-			"ekuma.VM.operationError":             true,
-			"ekuma.pollContext":                   true,
-		}
-		nonBoundaryDiscardAllow := map[string]bool{
 			"ekuma.VM.initIfNeeded":   true,
 			"ekuma.VM.run":            true,
 			"ekuma.VM.cancel":         true,
@@ -1240,14 +1226,8 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 		}
 		usedDiscard := map[string]bool{}
 
-		for orig, fd := range funcDecls {
+		for _, fd := range funcDecls {
 			owner := shortOwner(ekumaPkg, fd)
-			inBoundary := funcFiles[orig] == "boundary.go"
-
-			if strings.HasPrefix(orig.Name(), "poisonRunningForeign") && !inBoundary {
-				t.Errorf("%v: %s must be declared in boundary.go", ekumaPkg.fset.Position(fd.Pos()), owner)
-			}
-
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -1257,15 +1237,9 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if callee.Pkg() == ekumaPkg.pkg && strings.HasPrefix(callee.Name(), "poisonRunningForeign") && !inBoundary {
-					t.Errorf("%v: %s calls %s outside boundary.go", ekumaPkg.fset.Position(call.Pos()), owner, callee.Name())
-				}
 				if slices.Contains(discardFuncs, types.Object(callee)) {
 					if discardAllow[owner] {
 						usedDiscard[owner] = true
-						if !inBoundary && !nonBoundaryDiscardAllow[owner] {
-							t.Errorf("%v: %s calls Discard outside boundary.go", ekumaPkg.fset.Position(call.Pos()), owner)
-						}
 					} else {
 						t.Errorf("%v: %s calls Host.Discard outside the allowlist", ekumaPkg.fset.Position(call.Pos()), owner)
 					}
@@ -1538,12 +1512,6 @@ func TestUnsafeBoundary(t *testing.T) {
 		}
 		reflectUses := map[string]int{
 			"vm.go:mapContainerID:Value.Pointer": 1,
-			// Remove these exceptions in Wave 1 when boundary.go contracts.
-			"boundary.go:errorNodeKey:Value.Pointer":        2,
-			"boundary.go:errorNodeKey:Value.UnsafePointer":  1,
-			"boundary.go:hashErrorNode:Value.Pointer":       3,
-			"boundary.go:hashErrorNode:Value.UnsafePointer": 3,
-			"boundary.go:hashErrorNode:NewAt":               1,
 		}
 		usedAllow := map[string]bool{}
 		for _, p := range prog.pkgs {
@@ -1621,9 +1589,6 @@ func TestStdlibDepsBoundary(t *testing.T) {
 			if len(deps) == 0 {
 				t.Fatalf("missing dependencies for %s", root)
 			}
-			if root == modulePath && !slices.Contains(deps, "crypto/sha256") {
-				t.Error("remove the unused crypto/sha256 exception")
-			}
 			for _, dep := range deps {
 				group, _, _ := strings.Cut(dep, "/")
 				switch group {
@@ -1635,10 +1600,6 @@ func TestStdlibDepsBoundary(t *testing.T) {
 					}
 				case "crypto":
 					if dep == "crypto/subtle" || slices.Contains(prog.deps["crypto/subtle"], dep) {
-						continue
-					}
-					// Remove the root package's SHA-256 exception in Wave 1 with boundary.go hashing.
-					if root == modulePath && (dep == "crypto/sha256" || slices.Contains(prog.deps["crypto/sha256"], dep)) {
 						continue
 					}
 					t.Errorf("%s depends on %s", root, dep)
