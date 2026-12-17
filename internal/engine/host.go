@@ -15,6 +15,12 @@ import (
 func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
 	fn := f.Fn()
 	if code := fn.Code(); code != nil && code.Source != "" {
+		if code.Lines != nil {
+			parentLen := code.Lines.SourceLen()
+			if parentLen >= 4096 && (len(code.Source)*4 <= parentLen || parentLen-len(code.Source) >= 4096) {
+				return wtf8.Clone(cx, code.Source)
+			}
+		}
 		return code.Source
 	}
 	name := fn.NativeName()

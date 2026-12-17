@@ -403,6 +403,13 @@ func storeDecodeResult(cx *engine.ExecutionContext, t *storage.TypedArray, r dec
 // newUint8Array returns a new Uint8Array adopting the backing slice b.
 // The caller must not retain or modify b afterwards.
 func newUint8Array(cx *engine.ExecutionContext, b []byte) storage.Value {
+	if len(b) == 0 {
+		b = nil
+	} else if cap(b) >= 4096 && len(b)*4 <= cap(b) {
+		trimmed := make([]byte, len(b))
+		poll.Copy(cx, trimmed, b)
+		b = trimmed
+	}
 	buf := cx.NewOwnedArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), b)
 	return storage.ObjectValue(cx.NewTypedArrayObject(cx.Intrinsic(storage.IntrinsicUint8ArrayPrototype), element.Uint8, buf, 0, len(b)))
 }

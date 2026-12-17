@@ -30,8 +30,8 @@ func getMatchFlags(cx *engine.ExecutionContext, r *storage.Object) (global, full
 		f := m.Flags()
 		return f&regexp.FlagGlobal != 0, f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	}
-	flags := string(getFlags(cx, r).String())
-	return strings.Contains(flags, "g"), strings.ContainsAny(flags, "uv")
+	flags := getFlags(cx, r).String()
+	return wtf8.IndexByte(cx, flags, 'g') >= 0, wtf8.IndexByte(cx, flags, 'u') >= 0 || wtf8.IndexByte(cx, flags, 'v') >= 0
 }
 
 // getLastIndex returns ToLength(Get(r, "lastIndex")).
@@ -266,7 +266,7 @@ func requireGlobalRegExp(cx *engine.ExecutionContext, o *storage.Object, name st
 		}
 		flags := cx.GetV(storage.ObjectValue(o), cx.Intern("flags"))
 		cx.RequireObjectCoercible(flags, "String.prototype."+name)
-		global = strings.Contains(string(cx.ToString(flags)), "g")
+		global = wtf8.IndexByte(cx, cx.ToString(flags), 'g') >= 0
 	}
 	if !global {
 		cx.ThrowTypeError(name + " must be called with a global RegExp")
@@ -784,8 +784,8 @@ func regExpMatchAll(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicRegExpStringIteratorPrototype), &regexpStringIterator{
 		r:           matcher,
 		s:           s,
-		global:      strings.Contains(string(fl), "g"),
-		fullUnicode: strings.ContainsAny(string(fl), "uv"),
+		global:      wtf8.IndexByte(cx, fl, 'g') >= 0,
+		fullUnicode: wtf8.IndexByte(cx, fl, 'u') >= 0 || wtf8.IndexByte(cx, fl, 'v') >= 0,
 	}))
 }
 
@@ -1260,14 +1260,14 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		unicodeMatching = patternMatcher.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	} else {
 		c = speciesConstructor(cx, rx, cx.Intrinsic(storage.IntrinsicRegExp))
-		flags := getFlags(cx, rx).String()
-		unicodeMatching = strings.ContainsAny(string(flags), "uv")
-		newFlags := flags
-		if !strings.Contains(string(flags), "y") {
-			checkStringLength(cx, len(newFlags)+1)
-			newFlags += "y"
+		flagsVal := getFlags(cx, rx)
+		flags := flagsVal.String()
+		unicodeMatching = wtf8.IndexByte(cx, flags, 'u') >= 0 || wtf8.IndexByte(cx, flags, 'v') >= 0
+		newFlags := flagsVal
+		if wtf8.IndexByte(cx, flags, 'y') < 0 {
+			newFlags = cx.Concat(flagsVal, cx.SharedString("y"))
 		}
-		splitter = cx.Construct(c, []storage.Value{storage.ObjectValue(rx), cx.NewString(newFlags)}, c)
+		splitter = cx.Construct(c, []storage.Value{storage.ObjectValue(rx), newFlags}, c)
 	}
 	lim := uint32(math.MaxUint32)
 	if !limit.IsUndefined() {

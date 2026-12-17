@@ -602,4 +602,31 @@ func TestPollingRegExpToStringSurrogateConcatAndASCIICase(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("RegExpSplitCustomFlags", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := evalScript(ctx, &vm, `
+			var bigFlags = "a".repeat(1 << 21);
+			var rx = {
+				constructor: {
+					[Symbol.species]: function(_r, f) {
+						return { exec() { return null; }, flags: f };
+					},
+				},
+				get flags() { return bigFlags; },
+			};
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+			_, runErr = evalScript(ctx, &vm, `RegExp.prototype[Symbol.split].call(rx, "hello")`)
+		})
+		if runErr != nil {
+			t.Fatalf("RegExp[Symbol.split] custom flags unexpected error: %v", runErr)
+		}
+		if polls < 10 {
+			t.Errorf("RegExp[Symbol.split] custom flags polls = %d, want >= 10", polls)
+		}
+	})
 }

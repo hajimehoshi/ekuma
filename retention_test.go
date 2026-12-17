@@ -418,6 +418,47 @@ func TestIntlLocaleNoRetention(t *testing.T) {
 		runtime.KeepAlive(locSlice)
 		runtime.KeepAlive(locOverridden)
 	})
+
+	t.Run("KeywordGettersNoRetention", func(t *testing.T) {
+		var vm ekuma.VM
+		var wpTag weak.Pointer[byte]
+		var cal, cals0 ekuma.Value
+		func() {
+			res, err := runScript(ctx, &vm, "kw.js", `(() => {
+				const tag = "en-u-ca-islamic-civil-x-" + "aaaaaaaa-".repeat(32 * 1024) + "aaaaaaaa";
+				const loc = new Intl.Locale(tag);
+				return [loc.toString(), loc.calendar, loc.getCalendars()[0]];
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tagVal, err := res.Get(ctx, "0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cal, err = res.Get(ctx, "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cals0, err = res.Get(ctx, "2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tagStr := tagVal.String()
+			wpTag = weak.Make(unsafe.StringData(tagStr))
+			runtime.KeepAlive(tagStr)
+		}()
+		waitWeakCollected(t, wpTag, "Intl.Locale canonical tag retained by keyword getter")
+		if got := cal.String(); got != "islamic-civil" {
+			t.Errorf("calendar = %q, want %q", got, "islamic-civil")
+		}
+		if got := cals0.String(); got != "islamic-civil" {
+			t.Errorf("getCalendars()[0] = %q, want %q", got, "islamic-civil")
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(cal)
+		runtime.KeepAlive(cals0)
+	})
 }
 
 func TestPropCacheForeignPrototypeChainsNoRetention(t *testing.T) {
@@ -559,4 +600,100 @@ func TestPropCacheForeignPrototypeChainsNoRetention(t *testing.T) {
 	runtime.KeepAlive(makeSimple)
 	runtime.KeepAlive(makeForward)
 	runtime.KeepAlive(initMethod)
+}
+
+func TestRegExpSplitFlagsBackingLenPreserved(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var wpBig weak.Pointer[byte]
+	var kept ekuma.Value
+	func() {
+		res, err := runScript(ctx, &vm, "split_flags.js", `(() => {
+			const big = "y" + "a".repeat((1 << 20) - 1);
+			// 300 KiB > 25% of 1 MiB, so flags stays a sliceText with backingLen = 1 MiB.
+			const flags = big.slice(0, 300 * 1024);
+			let captured;
+			const rx = {
+				constructor: {
+					[Symbol.species]: function(_r, f) {
+						// 100 KiB * 4 > 300 KiB, so slicing only detaches if backingLen = 1 MiB was preserved.
+						captured = f.slice(0, 100 * 1024);
+						return { exec() { return null; } };
+					},
+				},
+				get flags() { return flags; },
+			};
+			RegExp.prototype[Symbol.split].call(rx, "hello");
+			return [big, captured];
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigVal, err := res.Get(ctx, "0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept, err = res.Get(ctx, "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigStr := bigVal.String()
+		wpBig = weak.Make(unsafe.StringData(bigStr))
+		runtime.KeepAlive(bigStr)
+	}()
+	waitWeakCollected(t, wpBig, "big string retained via RegExp[Symbol.split] flags slice")
+	if got := len(kept.String()); got != 100*1024 {
+		t.Errorf("len(captured) = %d, want %d", got, 100*1024)
+	}
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(kept)
+}
+
+func TestFunctionToStringNoScriptRetention(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var wpSrc weak.Pointer[byte]
+	var kept ekuma.Value
+	func() {
+		// Make the function > 50% of the script so compile-time attachSource keeps the parent
+		// line table, while the trailing comment adds > 4 KiB of extra script source.
+		fnBody := "function bigFn() { return `" + strings.Repeat("b", 600*1024) + "`; }"
+		src := fnBody + "\n// " + strings.Repeat("x", 400*1024) + "\nbigFn.toString();"
+		wpSrc = weak.Make(unsafe.StringData(src))
+		var err error
+		kept, err = runScript(ctx, &vm, "fn_tostring.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &vm, "clear_fn.js", `bigFn = null;`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	waitWeakCollected(t, wpSrc, "parent script source retained by Function.prototype.toString()")
+	if !strings.HasPrefix(kept.String(), "function bigFn()") {
+		t.Errorf("unexpected Function.prototype.toString() prefix: %q", kept.String()[:min(32, len(kept.String()))])
+	}
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(kept)
+}
+
+func TestUint8ArrayFromBase64ShrinksOversizedBuffer(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	emptyBuf, err := runScript(ctx, &vm, "b64_empty.js", `Uint8Array.fromBase64(" ".repeat(128 * 1024)).buffer`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := ekuma.ArrayBufferBytes(emptyBuf); len(b) != 0 || cap(b) != 0 {
+		t.Errorf("whitespace-only fromBase64: len=%d cap=%d, want 0, 0", len(b), cap(b))
+	}
+
+	smallBuf, err := runScript(ctx, &vm, "b64_small.js", `Uint8Array.fromBase64(" ".repeat(128 * 1024) + "AQID").buffer`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := ekuma.ArrayBufferBytes(smallBuf); len(b) != 3 || cap(b) > 16 {
+		t.Errorf("whitespace-heavy fromBase64: len=%d cap=%d, want len=3 cap<=16", len(b), cap(b))
+	}
 }

@@ -244,11 +244,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 
 	// internal/builtin
 	"builtin.stringOption":          "slices.Contains over small fixed option list",
-	"builtin.getMatchFlags":         "scans short RegExp flags string (<= 8 chars)",
-	"builtin.requireGlobalRegExp":   "scans short RegExp flags string (<= 8 chars)",
 	"builtin.escapeRegExpPattern":   "chunked by mapChunk (64 KiB) with Grow capped to mapChunk",
-	"builtin.regExpMatchAll":        "scans short RegExp flags string (<= 8 chars)",
-	"builtin.regExpSplit":           "scans short RegExp flags string (<= 8 chars)",
 	"builtin.prepareRegExpEscape":   "Grow capped to mapChunk (64 KiB)",
 	"builtin.padASCIIString":        "Grow capped to poll.Interval before polled writes",
 	"builtin.stringHTMLNative":      "chunked by mapChunk (64 KiB)",
