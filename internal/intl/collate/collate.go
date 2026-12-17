@@ -817,8 +817,22 @@ func digitValue(r rune) (byte, bool) {
 // candidates are the strings of contractions that start with one code point, matched by the
 // code points after the first one.
 type candidates interface {
-	longestPrefix(after []rune) (id int, length int, maxLen int)
+	longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (id int, length int, maxLen int, outLive []rune, outLivePos []int)
 	find(want []rune) int
+}
+
+// extendLive appends non-tombstone runes from after[*scanPos:] to live (and their offsets in
+// after to livePos) until len(live) >= need or after is exhausted.
+func extendLive(poller poll.Poller, after []rune, need int, live []rune, livePos []int, scanPos *int, p *poll.Pacer) ([]rune, []int) {
+	for *scanPos < len(after) && len(live) < need {
+		p.Steps(poller, pollWeight)
+		if after[*scanPos] >= 0 {
+			live = append(live, after[*scanPos])
+			livePos = append(livePos, *scanPos)
+		}
+		*scanPos++
+	}
+	return live, livePos
 }
 
 // matchContraction finds the longest contraction at rs[i], first contiguous and then
@@ -826,22 +840,28 @@ type candidates interface {
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match marked as -1 in place.
 func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (int, int, []rune) {
-	best, bestLen, maxLen := cs.longestPrefix(rs[i+1:])
+	var liveBuf [16]rune
+	var livePosBuf [16]int
+	best, bestLen, maxLen, live, livePos := cs.longestPrefix(poller, rs[i+1:], liveBuf[:0], livePosBuf[:0], p)
+	consumed := 1
+	if bestLen > 0 {
+		consumed = livePos[bestLen-1] + 2
+	}
 	if bestLen >= maxLen {
-		return best, 1 + bestLen, rs
+		return best, consumed, rs
 	}
 	// Discontiguous matches: unblocked non-starters after the match.
-	j := i + 1 + bestLen
+	j := i + consumed
 	for j < len(rs) && rs[j] < 0 {
 		p.Steps(poller, pollWeight)
 		j++
 	}
 	if j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
-		return best, 1 + bestLen, rs
+		return best, consumed, rs
 	}
-	matched := append((*matchedBuf)[:0], rs[i+1:i+1+bestLen]...)
+	matched := append((*matchedBuf)[:0], live[:bestLen]...)
 	var skippedMax uint8
-	skipped := j > i+1+bestLen
+	var skipped bool
 	for j < len(rs) {
 		p.Steps(poller, pollWeight)
 		if rs[j] < 0 {
@@ -858,11 +878,10 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 				best = found
 				if skipped {
 					rs[j] = -1
-					j++
 				} else {
-					bestLen++
-					j++
+					consumed = j - i + 1
 				}
+				j++
 				if len(matched) >= maxLen {
 					break
 				}
@@ -878,7 +897,7 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 		j++
 	}
 	*matchedBuf = matched[:0]
-	return best, 1 + bestLen, rs
+	return best, consumed, rs
 }
 
 type rootCandidates struct {
@@ -887,8 +906,9 @@ type rootCandidates struct {
 	n    int
 }
 
-func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
+func (r rootCandidates) longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (int, int, int, []rune, []int) {
 	best, bestLen, maxLen := -1, 0, 0
+	scanPos := 0
 	pos := r.off
 	for range r.n {
 		l := int(u32(r.root, pos))
@@ -896,21 +916,24 @@ func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
 		if l > maxLen {
 			maxLen = l
 		}
-		if l > bestLen && l <= len(after) {
-			match := true
-			for x := range l {
-				if after[x] != rune(u32(r.root, pos+x*4)) {
-					match = false
-					break
+		if l > bestLen {
+			live, livePos = extendLive(poller, after, l, live, livePos, &scanPos, p)
+			if l <= len(live) {
+				match := true
+				for x := range l {
+					if live[x] != rune(u32(r.root, pos+x*4)) {
+						match = false
+						break
+					}
 				}
-			}
-			if match {
-				best, bestLen = pos+l*4, l
+				if match {
+					best, bestLen = pos+l*4, l
+				}
 			}
 		}
 		pos += (l + 1) * 4
 	}
-	return best, bestLen, maxLen
+	return best, bestLen, maxLen, live, livePos
 }
 
 func (r rootCandidates) find(want []rune) int {
@@ -954,18 +977,22 @@ func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matche
 
 type complexCandidates []complexEntry
 
-func (c complexCandidates) longestPrefix(after []rune) (int, int, int) {
+func (c complexCandidates) longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (int, int, int, []rune, []int) {
 	best, bestLen, maxLen := -1, 0, 0
+	scanPos := 0
 	for k := range c {
 		rest := c[k].rest
 		if len(rest) > maxLen {
 			maxLen = len(rest)
 		}
-		if len(rest) > bestLen && len(rest) <= len(after) && slices.Equal(after[:len(rest)], rest) {
-			best, bestLen = k, len(rest)
+		if len(rest) > bestLen {
+			live, livePos = extendLive(poller, after, len(rest), live, livePos, &scanPos, p)
+			if len(rest) <= len(live) && slices.Equal(live[:len(rest)], rest) {
+				best, bestLen = k, len(rest)
+			}
 		}
 	}
-	return best, bestLen, maxLen
+	return best, bestLen, maxLen, live, livePos
 }
 
 func (c complexCandidates) find(want []rune) int {
@@ -1000,23 +1027,39 @@ func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *p
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
 func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) ([]ce, int, []rune) {
-	bestPrefix := -1
-	bestRest := -1
-	var best *complexEntry
-	for k := range es.prefixed {
-		e := &es.prefixed[k]
-		if len(e.prefix) < bestPrefix || (len(e.prefix) == bestPrefix && len(e.rest) <= bestRest) || len(e.prefix) > i {
-			continue
+	if len(es.prefixed) > 0 {
+		var liveBuf [16]rune
+		var livePosBuf [16]int
+		live := liveBuf[:0]
+		livePos := livePosBuf[:0]
+		scanPos := 0
+		after := rs[i+1:]
+		bestPrefix := -1
+		bestRest := -1
+		var best *complexEntry
+		for k := range es.prefixed {
+			e := &es.prefixed[k]
+			if len(e.prefix) < bestPrefix || (len(e.prefix) == bestPrefix && len(e.rest) <= bestRest) || len(e.prefix) > i {
+				continue
+			}
+			if !matchPrefixBefore(poller, rs, i, e.prefix, p) {
+				continue
+			}
+			live, livePos = extendLive(poller, after, len(e.rest), live, livePos, &scanPos, p)
+			if len(e.rest) > len(live) || !slices.Equal(live[:len(e.rest)], e.rest) {
+				continue
+			}
+			bestPrefix = len(e.prefix)
+			bestRest = len(e.rest)
+			best = e
 		}
-		if !matchPrefixBefore(poller, rs, i, e.prefix, p) || i+1+len(e.rest) > len(rs) || !slices.Equal(rs[i+1:i+1+len(e.rest)], e.rest) {
-			continue
+		if best != nil {
+			consumed := 1
+			if len(best.rest) > 0 {
+				consumed = livePos[len(best.rest)-1] + 2
+			}
+			return best.ces, consumed, rs
 		}
-		bestPrefix = len(e.prefix)
-		bestRest = len(e.rest)
-		best = e
-	}
-	if best != nil {
-		return best.ces, 1 + len(best.rest), rs
 	}
 	if len(es.plain) == 0 {
 		return nil, 1, rs

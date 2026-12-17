@@ -5,6 +5,7 @@ package calendar
 
 import (
 	"math"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
@@ -35,6 +36,25 @@ func rangeError(msg string) error {
 		Kind:    temporal.RangeError,
 		Message: msg,
 	}
+}
+
+const maxMessageArg = 1 << 10
+
+func clipMessageArg(s string) string {
+	if len(s) <= maxMessageArg {
+		return s
+	}
+	n := maxMessageArg
+	if !utf8.RuneStart(s[n]) {
+		n--
+		if n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+			if n > 0 && !utf8.RuneStart(s[n]) {
+				n--
+			}
+		}
+	}
+	return s[:n] + "..."
 }
 
 func typeError(msg string) error {
@@ -121,7 +141,7 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 		}
 		y, ok := c.yearOfEra(f.Era, int(f.EraYear))
 		if !ok {
-			return rangeError("unknown era " + f.Era)
+			return rangeError("unknown era " + clipMessageArg(f.Era))
 		}
 		if f.HasYear && f.Year != float64(y) {
 			return rangeError("year and era year differ")

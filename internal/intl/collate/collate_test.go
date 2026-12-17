@@ -485,3 +485,24 @@ func TestCompareZeroWeightAndLargePoll(t *testing.T) {
 		t.Errorf("Compare on large strings did not stop on poll")
 	}
 }
+
+func TestBurmeseDiscontiguousThenContiguousContraction(t *testing.T) {
+	c := collate.New("my", "standard", collate.Options{
+		Strength: 3,
+	})
+	// In Burmese (my), U+1000+U+103A contracts discontiguously across U+1037 (ccc=7 < ccc=9),
+	// leaving [U+1000, U+1037, -1, U+1038]. The -1 tombstone must be transparent so U+1037+U+1038
+	// still matches its contiguous contraction.
+	// Compare with the equivalent sequence where U+1000+U+103A is separated from U+1037+U+1038 by
+	// nothing, versus a string with an intervening ignorable U+200B that breaks U+1037+U+1038:
+	// with the contraction intact, "\u1000\u1037\u103A\u1038" must differ from "\u1000\u103A\u1037\u200B\u1038"
+	// in the exact same direction as "\u1037\u1038" vs "\u1037\u200B\u1038".
+	standalone := c.Compare(nil, "\u1037\u1038", "\u1037\u200B\u1038")
+	if standalone == 0 {
+		t.Fatal("expected U+1037+U+1038 contraction to differ from uncontracted U+1037 + U+1038")
+	}
+	got := c.Compare(nil, "\u1000\u1037\u103A\u1038", "\u1000\u103A\u1037\u200B\u1038")
+	if got != standalone {
+		t.Errorf("Compare(discontiguous+contiguous, broken) = %d, want %d", got, standalone)
+	}
+}
