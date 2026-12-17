@@ -274,6 +274,9 @@ var (
 	// spreadReads holds the callee, the this value and the array of the arguments.
 	spreadReads = []Regs{{At: FieldB, Len: 3}}
 
+	// newSpreadReads holds the constructor and the array of the arguments, skipping b+1.
+	newSpreadReads = []Regs{{At: FieldB, Len: 1}, {At: FieldB, Offset: 2, Len: 1}}
+
 	// fwdReads holds the callee, the this value and the arguments object in c.
 	fwdReads = []Regs{{At: FieldB, Len: 2}, {At: FieldC, Len: 1}}
 
@@ -440,6 +443,12 @@ var (
 		A:      operandReg,
 		B:      operandReg,
 		Reads:  spreadReads,
+		Writes: regA,
+	}
+	newSpreadOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		Reads:  newSpreadReads,
 		Writes: regA,
 	}
 	callEvalOperands = operands{

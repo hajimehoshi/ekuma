@@ -27,11 +27,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 )
 
 //go:embed execfast.go
 var execFastSource string
+
+//go:embed quietexec.go
+var execQuietSource string
 
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
 // conversions that compile to plain instructions, and helpers that the compiler inlines there.
@@ -758,4 +762,122 @@ func isValidateExecFalseComparison(b *ast.BinaryExpr) bool {
 	}
 	return isValidateExecIdent(b.X) && isBool(b.Y, "true") ||
 		isBool(b.X, "true") && isValidateExecIdent(b.Y)
+}
+
+func TestTierDispatchSSOT(t *testing.T) {
+	byName := make(map[string]bytecode.Opcode, bytecode.NumOpcodes)
+	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
+		byName[op.String()] = op
+	}
+
+	collectSwitchOps := func(filename, src, funcName string) (map[bytecode.Opcode]bool, []*ast.CaseClause) {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", filename, err)
+		}
+		var fn *ast.FuncDecl
+		for _, decl := range f.Decls {
+			if d, ok := decl.(*ast.FuncDecl); ok && d.Name.Name == funcName {
+				fn = d
+				break
+			}
+		}
+		if fn == nil {
+			t.Fatalf("%s: function %s not found", filename, funcName)
+		}
+		var mainSwitch *ast.SwitchStmt
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if mainSwitch != nil {
+				return false
+			}
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			sel, ok := sw.Tag.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if ok && id.Name == "i" && sel.Sel.Name == "Op" {
+				mainSwitch = sw
+				return false
+			}
+			return true
+		})
+		if mainSwitch == nil {
+			t.Fatalf("%s: switch i.Op not found in %s", filename, funcName)
+		}
+		seen := make(map[bytecode.Opcode]bool)
+		var clauses []*ast.CaseClause
+		for _, stmt := range mainSwitch.Body.List {
+			cc, ok := stmt.(*ast.CaseClause)
+			if !ok || len(cc.List) == 0 {
+				continue
+			}
+			clauses = append(clauses, cc)
+			for _, expr := range cc.List {
+				sel, ok := expr.(*ast.SelectorExpr)
+				if !ok {
+					t.Errorf("%s: unexpected case expr %T", filename, expr)
+					continue
+				}
+				op, ok := byName[sel.Sel.Name]
+				if !ok {
+					t.Errorf("%s: unknown opcode %s", filename, sel.Sel.Name)
+					continue
+				}
+				seen[op] = true
+			}
+		}
+		return seen, clauses
+	}
+
+	fastOps, _ := collectSwitchOps("execfast.go", execFastSource, "execFast")
+	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
+		if fastOps[op] != op.InExecFast() {
+			t.Errorf("execFast vs InExecFast mismatch for %s: switch=%v, SSOT=%v", op, fastOps[op], op.InExecFast())
+		}
+	}
+
+	quietOps, quietClauses := collectSwitchOps("quietexec.go", execQuietSource, "execQuiet")
+	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
+		if quietOps[op] != op.InExecQuiet() {
+			t.Errorf("execQuiet vs InExecQuiet mismatch for %s: switch=%v, SSOT=%v", op, quietOps[op], op.InExecQuiet())
+		}
+	}
+
+	for _, cc := range quietClauses {
+		var nonFast []bytecode.Opcode
+		for _, expr := range cc.List {
+			sel, ok := expr.(*ast.SelectorExpr)
+			if !ok {
+				continue
+			}
+			if op, ok := byName[sel.Sel.Name]; ok && !op.InExecFast() {
+				nonFast = append(nonFast, op)
+			}
+		}
+		if len(nonFast) == 0 {
+			continue
+		}
+		setsQuietOp := false
+		for _, stmt := range cc.Body {
+			ast.Inspect(stmt, func(n ast.Node) bool {
+				as, ok := n.(*ast.AssignStmt)
+				if !ok || len(as.Lhs) != 1 {
+					return true
+				}
+				if id, ok := as.Lhs[0].(*ast.Ident); ok && id.Name == "quietOp" {
+					setsQuietOp = true
+					return false
+				}
+				return true
+			})
+		}
+		if !setsQuietOp {
+			t.Errorf("execQuiet case for !InExecFast opcodes %v does not set quietOp", nonFast)
+		}
+	}
 }

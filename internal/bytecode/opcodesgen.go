@@ -1591,7 +1591,7 @@ var opcodes = [NumOpcodes]struct {
 	},
 	OpNewSpread: {
 		name:     "OpNewSpread",
-		operands: callSpreadOperands,
+		operands: newSpreadOperands,
 		flow:     flowNext,
 		meta:     metaUnconditionalDefA,
 	},

@@ -12,7 +12,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -45,10 +44,10 @@ func fastPrepend(x, prefix storage.Value) bool {
 }
 
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.
-// It returns the PC of the first instruction it leaves to regular dispatch.
-func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) int {
+// It returns the unexecuted PC and the next tier action for exec.
+func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) (int, tierAction) {
 	if ag.execTier == execTierSlow {
-		return pc
+		return pc, tierRunSlow
 	}
 	curFr := &ag.frames[len(ag.frames)-1]
 	code := fp.Code()
@@ -189,12 +188,6 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if n.Op == bytecode.OpCall && n.B == i.A {
 					f := value.RawObject()
 					argc := int(n.C)
-					if argc == 0 && f != nil && !ag.Interrupted() && f == cx.realm.Intrinsic(storage.IntrinsicDateNow) && !cx.realmPart.HasHostClock() {
-						quietOp = true
-						storage.SetNumber(&regs[n.A], quiet.NowEpochMilliseconds())
-						pc++
-						continue
-					}
 					first := int(n.B) + 2
 					if result, ok := cx.quietCall(curFr, f, v, regs[first:first+argc], pc+1, n.Discard()); ok {
 						quietOp = true
@@ -203,7 +196,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						continue
 					}
 					// The method read is complete. The call is the next unchecked instruction.
-					return pc
+					return pc, tierRunSlow
 				}
 				continue
 			}
@@ -759,7 +752,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					if validateExec {
 						ag.enterChecks()
 					}
-					return pc
+					return pc, tierEnterFast
 				}
 				quietOp = false
 				continue
@@ -780,7 +773,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						if validateExec {
 							ag.enterChecks()
 						}
-						return pc
+						return pc, tierEnterFast
 					}
 					quietOp = false
 					continue
@@ -942,6 +935,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			quietOp = true
 			regs[i.A], regs[i.A+1] = m, storage.RawObjectValue(o)
 		default:
+			if i.Op.InExecFast() && ag.execTier == execTierDefault {
+				if validateExec {
+					ag.enterChecks()
+				}
+				return pc - 1, tierEnterFast
+			}
 			goto retry
 		}
 		continue
@@ -1024,7 +1023,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					if validateExec {
 						ag.enterChecks()
 					}
-					return pc
+					return pc, tierEnterFast
 				}
 				quietOp = false
 			}
@@ -1034,7 +1033,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		if validateExec {
 			ag.enterChecks()
 		}
-		return pc - 1
+		return pc - 1, tierRunSlow
 	}
 }
 

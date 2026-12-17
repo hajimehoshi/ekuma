@@ -118,6 +118,26 @@ type tierTransitionCase struct {
 func tierTransitionCases() []tierTransitionCase {
 	return []tierTransitionCase{
 		{
+			name: "for_of_plain_array_recovery",
+			setup: `
+				Array.prototype[Symbol.iterator];
+				function target(a) {
+					let sum = Math.sin(0);
+					for (const v of a) {
+						sum += v;
+					}
+					return sum;
+				}
+				target;
+			`,
+			call:     `String(target([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]))`,
+			want:     "136",
+			wantFast: true,
+			minFast:  40,
+			minQuiet: 1,
+			maxQuiet: 16,
+		},
+		{
 			name: "array_destructuring_recovery",
 			setup: `
 				Array.prototype[Symbol.iterator];
@@ -526,5 +546,49 @@ func TestQuietTierTransitionCorrectness(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestQuietRetrySkipsExecFast(t *testing.T) {
+	if !engine.ValidateExec {
+		t.Skip("requires instruction tracing")
+	}
+	cx := newTestContext(t)
+	f, err := runScript(cx, "quiet_retry_setup.js", `
+		function target(o) {
+			let sum = 0;
+			for (let i = 0; i < 16; i++) {
+				sum += Math.sin(0);
+				delete o.missing;
+				// Calling a JS function inside execQuiet bails out via retry:.
+				sum += o.f();
+			}
+			return sum;
+		}
+		target;
+	`)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	const call = `String(target({ f() { return 1; } }))`
+	if _, err := runScript(cx, "quiet_retry_warmup.js", call); err != nil {
+		t.Fatalf("warmup: %v", err)
+	}
+	var counts engine.TierStepCounts
+	engine.TraceTierSteps(f, &counts)
+	v, err := runScript(cx, "quiet_retry_run.js", call)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !v.IsString() || string(v.String()) != "16" {
+		t.Errorf("result: got %v, want %q", v, "16")
+	}
+	// Each iteration enters execQuiet on Math.sin(0) and bails on o.f() via retry:,
+	// which must dispatch directly in exec (Slow >= 16) rather than bouncing through execFast.
+	if counts.Slow < 16 {
+		t.Errorf("exec slow-loop steps: got %d, want >= 16 (counts=%+v)", counts.Slow, counts)
+	}
+	if counts.Quiet < 32 {
+		t.Errorf("execQuiet steps: got %d, want >= 32 (counts=%+v)", counts.Quiet, counts)
 	}
 }

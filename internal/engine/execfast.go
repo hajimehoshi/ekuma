@@ -3782,7 +3782,7 @@ outer:
 		slow:
 			// The fast loop may have pushed or popped stack frames since the last slow dispatch.
 			ag.sp = ag.frames[len(ag.frames)-1].top()
-			return fp, pc, regs[:len(regs):len(regs)]
+			return fp, pc - 1, regs[:len(regs):len(regs)]
 
 		addLoadedIfAdd:
 			if code[pc].Op != bytecode.OpAdd {

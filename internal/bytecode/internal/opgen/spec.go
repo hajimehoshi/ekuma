@@ -1394,7 +1394,7 @@ var Specs = []Spec{
 	{
 		Name:              "OpNewSpread",
 		Doc:               "a = new b(...the array b+2)",
-		Operands:          "callSpreadOperands",
+		Operands:          "newSpreadOperands",
 		Flow:              "flowNext",
 		UnconditionalDefA: true,
 	},

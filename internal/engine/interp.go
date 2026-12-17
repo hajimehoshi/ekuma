@@ -21,6 +21,13 @@ const (
 	execTierSlow
 )
 
+type tierAction uint8
+
+const (
+	tierRunSlow tierAction = iota
+	tierEnterFast
+)
+
 // exec is the interpreter loop. See run.
 func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	defer func() {
@@ -43,24 +50,39 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		ag.enterChecks()
 	}
 	regs := fr.registers(ag.stack)
+	enterQuiet := false
 
 	for {
-		switch ag.execTier {
-		case execTierDefault:
-			fp, pc, regs = ag.execFast(stop, fp, pc, regs)
-		case execTierQuiet:
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
-			if validateExec {
+		if enterQuiet {
+			enterQuiet = false
+			if ag.execTier != execTierSlow {
+				var action tierAction
+				pc, action = ag.execQuiet(ag.active, fp, pc, regs)
+				if action == tierEnterFast {
+					fp, pc, regs = ag.execFast(stop, fp, pc, regs)
+				} else if validateExec {
+					ag.checkStep(fp, pc, slices.Clip(regs))
+				}
+			} else if validateExec {
 				ag.checkStep(fp, pc, slices.Clip(regs))
 			}
-			pc++
-		default:
-			if validateExec {
-				ag.checkStep(fp, pc, slices.Clip(regs))
+		} else {
+			switch ag.execTier {
+			case execTierDefault:
+				fp, pc, regs = ag.execFast(stop, fp, pc, regs)
+			case execTierQuiet:
+				pc, _ = ag.execQuiet(ag.active, fp, pc, regs)
+				if validateExec {
+					ag.checkStep(fp, pc, slices.Clip(regs))
+				}
+			default:
+				if validateExec {
+					ag.checkStep(fp, pc, slices.Clip(regs))
+				}
 			}
-			pc++
 		}
-		i := &fp.Code()[pc-1]
+		i := &fp.Code()[pc]
+		pc++
 
 		// The state of a call in preparation, shared by every instruction that ends in a call.
 		var (
@@ -342,7 +364,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					ag.active.checkLengthHit(fp, pc-1, v, n)
 				}
 				storage.SetNumber(&regs[i.A], n)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			receiver, name, site = v, ag.Key(storage.KeyLength), &fp.Caches()[i.C]
@@ -415,7 +437,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			v := ag.active.deleteValue(regs[i.B], regs[i.C], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpIn:
 			ag.frames[len(ag.frames)-1].pc = pc
 			o := regs[i.B]
@@ -488,14 +510,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if v, ok := ag.active.concatPrimitive(x, y, pc); ok {
 				regs[i.A] = v
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			if x.IsBigInt() && y.IsBigInt() {
 				regs[i.A] = ag.active.addSubBigInts(x, y, false, i.Accumulate())
 				if i.Accumulate() {
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 				}
 				continue
 			}
@@ -554,7 +576,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			case x.IsString():
 				if i.C != 0 {
 					regs[i.A] = ag.active.Concat(y, x)
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 					continue
 				}
 				if x.RawObject().IsExclusive() && ag.active.prependInPlace(x, y) {
@@ -564,7 +586,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				continue
 			case x.IsNumber() && y.StringByteLength() == 0:
 				regs[i.A] = ag.active.NumberToString(x.Number())
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			default:
 				v := ag.active.addValues(y, x)
@@ -585,7 +607,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs[i.A] = v
 				continue
 			}
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpMod:
 			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
 				regs[i.A] = storage.Number(math.Mod(x.Number(), y.Number()))
@@ -593,7 +615,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				if r, ok := storage.ArithBigInt64(storage.BigIntMod, x.BigInt64Value(), y.BigInt64Value()); ok {
 					regs[i.A] = r
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 					continue
 				}
 			}
@@ -616,7 +638,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					b = stringToNumberFast(ag.active, y)
 				}
 				storage.SetNumber(&regs[i.A], a-b)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			goto arith
@@ -627,7 +649,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					accumulate := fp.Code()[pc].Accumulate()
 					pc++
 					if accumulate {
-						pc = ag.execQuiet(ag.active, fp, pc, regs)
+						enterQuiet = true
 					}
 					continue
 				}
@@ -649,12 +671,12 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					b = stringToNumberFast(ag.active, y)
 				}
 				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|numconv.ToInt32(b)))
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				storage.SetBigInt64(&regs[i.A], x.BigInt64Value()|y.BigInt64Value())
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			goto arith
@@ -663,7 +685,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if bop, ok := bigIntOp(i.Op); ok {
 					if r, ok := storage.ArithBigInt64(bop, x.BigInt64Value(), y.BigInt64Value()); ok {
 						regs[i.A] = r
-						pc = ag.execQuiet(ag.active, fp, pc, regs)
+						enterQuiet = true
 						continue
 					}
 				}
@@ -694,7 +716,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x := regs[i.B]; x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				storage.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x)-fp.Consts()[i.C].Number())
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			goto arithK
@@ -703,7 +725,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				ag.frames[len(ag.frames)-1].pc = pc
 				a := stringToNumberFast(ag.active, x)
 				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|i.C))
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			goto arithK
@@ -714,7 +736,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				if xi := x.BigInt64Value(); xi != math.MinInt64 {
 					storage.SetBigInt64(&regs[i.A], -xi)
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 					continue
 				}
 			}
@@ -731,7 +753,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				storage.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x))
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -748,7 +770,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			if x.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				storage.SetBigInt64(&regs[i.A], ^x.BigInt64Value())
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -776,7 +798,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if s, ok := storage.Add64(x.BigInt64Value(), d); ok {
 					regs[i.A] = x
 					storage.SetBigInt64(&regs[i.B], s)
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 					continue
 				}
 			}
@@ -790,7 +812,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x := regs[i.B]
 			if !x.IsUndefined() && x.RawObject().Kind() == storage.KindString {
 				regs[i.A] = x
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -804,7 +826,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x := regs[i.B]
 			if !x.IsUndefined() && x.RawObject().Kind() == storage.KindString {
 				regs[i.A] = x
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -817,11 +839,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpConcat:
 			ag.frames[len(ag.frames)-1].pc = pc
 			regs[i.A] = ag.active.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpCheckConcat:
 			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.checkConcatLength(slices.Clip(regs)[i.B : i.B+i.C])
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpTypeof:
 			regs[i.A] = ag.TypeofValue(regs[i.B])
 		case bytecode.OpInc, bytecode.OpDec, bytecode.OpIncGetIndex:
@@ -834,7 +856,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x.IsBigInt64() && ag.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 				if s, ok := storage.Add64(x.BigInt64Value(), d); ok {
 					storage.SetBigInt64(&regs[i.A], s)
-					pc = ag.execQuiet(ag.active, fp, pc, regs)
+					enterQuiet = true
 					continue
 				}
 			}
@@ -847,7 +869,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt64() && y.IsBigInt64() {
 				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) == storage.CmpLess)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -858,7 +880,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt64() && y.IsBigInt64() {
 				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) != storage.CmpGreater)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -869,7 +891,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt64() && y.IsBigInt64() {
 				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) == storage.CmpGreater)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -880,7 +902,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt64() && y.IsBigInt64() {
 				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) != storage.CmpLess)
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -1126,7 +1148,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					pc = int(i.A)
 				}
-				pc = ag.execQuiet(ag.active, fp, pc, regs)
+				enterQuiet = true
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -1617,7 +1639,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					if clone, ok := ag.active.CloneOrdinaryObject(src.RawObject()); ok {
 						regs[i.A] = storage.RawObjectValue(clone)
 						pc++
-						pc = ag.execQuiet(ag.active, fp, pc, regs)
+						enterQuiet = true
 						continue
 					}
 				}
@@ -1752,7 +1774,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			it := ag.active.newForIn(regs[i.B])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = it
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpForInNext:
 			ag.frames[len(ag.frames)-1].pc = pc
 			k, ok := ag.active.forInNext(regs[i.B].RawObject())
@@ -1762,7 +1784,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				continue
 			}
 			regs[i.A] = k
-			pc = ag.execQuiet(ag.active, fp, pc, regs)
+			enterQuiet = true
 		case bytecode.OpGetIterator:
 			v := regs[i.B]
 			if i.C == bytecode.IterSync && !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && ag.active.ArrayIterationPlain(v.RawObject()) {
@@ -2243,7 +2265,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
 							regs[ret] = v
 							if i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef {
-								pc = ag.execQuiet(ag.active, fp, pc, regs)
+								enterQuiet = true
 							}
 							continue
 						}
@@ -2260,7 +2282,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if a := ag.stack[argBase]; a.IsNumber() {
 							storage.SetNumber(&regs[ret], k.number1(a.Number()))
 							if canQuiet {
-								pc = ag.execQuiet(ag.active, fp, pc, regs)
+								enterQuiet = true
 							}
 							continue
 						}
@@ -2268,7 +2290,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if a, b := ag.stack[argBase], ag.stack[argBase+1]; a.IsNumber() && b.IsNumber() {
 							storage.SetNumber(&regs[ret], k.number2(a.Number(), b.Number()))
 							if canQuiet {
-								pc = ag.execQuiet(ag.active, fp, pc, regs)
+								enterQuiet = true
 							}
 							continue
 						}
@@ -2280,7 +2302,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if v, ok := k.callMethod(info.Realm(), callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
 							regs[ret] = v
 							if canQuiet {
-								pc = ag.execQuiet(ag.active, fp, pc, regs)
+								enterQuiet = true
 							}
 							continue
 						}
