@@ -28,7 +28,7 @@ func TestInternalErrorClaimConcurrent(t *testing.T) {
 	start := make(chan struct{})
 	for i := range goroutines {
 		wg.Add(1)
-		go func(owner int) {
+		go func(owner uint64) {
 			defer wg.Done()
 			<-start
 			if e.Claim(owner) {
@@ -37,7 +37,7 @@ func TestInternalErrorClaimConcurrent(t *testing.T) {
 					t.Errorf("owner %d failed to re-claim", owner)
 				}
 			}
-		}(i + 1)
+		}(uint64(i + 1))
 	}
 	close(start)
 	wg.Wait()
@@ -69,13 +69,13 @@ func TestInternalErrorNilSafety(t *testing.T) {
 	if opOnly.Error() == "" {
 		t.Error("op-only InternalError.Error returned empty string")
 	}
-	if !opOnly.Claim(nil) {
-		t.Error("unclaimed InternalError.Claim(nil) returned false, want true")
+	if !opOnly.Claim(0) {
+		t.Error("unclaimed InternalError.Claim(0) returned false, want true")
 	}
-	if !opOnly.Claim("owner") {
-		t.Error("InternalError.Claim after nil claim returned false, want true")
+	if !opOnly.Claim(1) {
+		t.Error("InternalError.Claim after zero claim returned false, want true")
 	}
-	if opOnly.Claim(nil) {
-		t.Error("claimed InternalError.Claim(nil) returned true, want false")
+	if opOnly.Claim(0) {
+		t.Error("claimed InternalError.Claim(0) returned true, want false")
 	}
 }

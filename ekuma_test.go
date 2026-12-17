@@ -2843,6 +2843,21 @@ func TestInternalError(t *testing.T) {
 	checkUnusable(t, func() { vm.Global() })
 }
 
+func TestInternalErrorReleasesVM(t *testing.T) {
+	var internal *ekuma.InternalError
+	wp := func() weak.Pointer[ekuma.VM] {
+		vm := new(ekuma.VM)
+		fail := ekuma.InternalFailureFunc(vm, errors.New("broken data"))
+		_, err := fail.Invoke(t.Context())
+		if !errors.As(err, &internal) {
+			t.Fatalf("Invoke returned %v, want *ekuma.InternalError", err)
+		}
+		return weak.Make(vm)
+	}()
+	waitWeakCollected(t, wp, "VM retained by InternalError")
+	runtime.KeepAlive(internal)
+}
+
 func TestInternalErrorReentrant(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("broken data")
@@ -2939,6 +2954,18 @@ func TestHostPanicReentrantRecovery(t *testing.T) {
 		return nil, nil
 	})
 	checkUnusable(t, func() { outer.Invoke(t.Context()) })
+}
+
+func TestGoexitBeforeEntry(t *testing.T) {
+	var vm ekuma.VM
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ekuma.RunBeforeEntry(t.Context(), &vm, runtime.Goexit)
+		t.Error("run returned after Goexit")
+	}()
+	<-done
+	checkUnusable(t, func() { vm.Global() })
 }
 
 func TestHostGoexit(t *testing.T) {

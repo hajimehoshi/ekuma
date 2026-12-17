@@ -38,59 +38,63 @@ func NewPrivateName(desc wtf8.String) *Object {
 	})
 }
 
-const (
-	symbolRegistryMinSweep      = 64
-	symbolRegistryBytesMinSweep = 4 << 20
-)
+const symbolRegistryMinSweep = 64
 
 // symbolRegistry holds the GlobalSymbolRegistry List, indexing registered symbols weakly so
 // unreachable registered symbols and their key strings are reclaimed after GC.
 type symbolRegistry struct {
-	table      sweptTable[wtf8.String, Object]
-	addedBytes int
+	table sweptTable[wtf8.String, Object]
+	large *largeStringTable
 }
 
-func (r *symbolRegistry) get(key wtf8.String) *Object {
-	return r.table.get(key)
-}
-
-func (r *symbolRegistry) put(key wtf8.String, sym *Object) {
-	r.addedBytes += len(key)
-	if r.addedBytes >= symbolRegistryBytesMinSweep {
-		r.addedBytes = 0
-		if currentGCEpoch() != r.table.epoch {
-			r.table.sweep(nil)
-		}
+func (r *symbolRegistry) lookup(p *Poller, key wtf8.String) (*Object, uint64) {
+	if len(key) <= largeInternedBytes {
+		return r.table.get(key), 0
 	}
-	r.table.put(key, sym, symbolRegistryMinSweep, true, nil)
+	h := hashLargeStringPoller(p, key)
+	if r.large == nil {
+		return nil, h
+	}
+	return r.large.lookupHashPoller(p, h, key), h
 }
 
 func (r *symbolRegistry) hasEntries() bool {
-	return len(r.table.entries) > 0
+	return len(r.table.entries) > 0 || r.large != nil && len(r.large.entries) > 0
 }
 
 func (r *symbolRegistry) sweepIfNewEpoch(ep uint32) {
 	if len(r.table.entries) > 0 && ep != r.table.epoch {
-		r.addedBytes = 0
 		r.table.sweep(nil)
+	}
+	if r.large != nil && len(r.large.entries) > 0 && ep != r.large.epoch {
+		r.large.addedBytes = 0
+		r.large.sweep()
 	}
 }
 
 // RegisteredSymbol returns the symbol of the GlobalSymbolRegistry List with the key key,
 // which it adds when there is none.
 func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
-	if s := sp.symbolRegistry.get(key); s != nil {
+	s, h := sp.symbolRegistry.lookup(&sp.Poller, key)
+	if s != nil {
 		return s
 	}
-	s := sp.NewSymbol(key, true)
-	sp.symbolRegistry.put(s.RawString(), s)
+	s = sp.NewSymbol(key, true)
+	if len(key) > largeInternedBytes {
+		if sp.symbolRegistry.large == nil {
+			sp.symbolRegistry.large = new(largeStringTable)
+		}
+		sp.symbolRegistry.large.addHash(h, s)
+	} else {
+		sp.symbolRegistry.table.put(s.RawString(), s, symbolRegistryMinSweep, true, nil)
+	}
 	return s
 }
 
 // KeyForSymbol implements KeyForSymbol: it returns the key of the symbol sym in the
 // GlobalSymbolRegistry List, and reports whether sym is in it.
 func (sp *Space) KeyForSymbol(sym *Object) (wtf8.String, bool) {
-	if sp.symbolRegistry.get(sym.RawString()) != sym {
+	if s, _ := sp.symbolRegistry.lookup(&sp.Poller, sym.RawString()); s != sym {
 		return "", false
 	}
 	return sym.RawString(), true

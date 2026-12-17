@@ -335,6 +335,8 @@ type agent struct {
 	unusable  atomic.Bool
 	discarded atomic.Bool
 
+	id uint64
+
 	// natives are the calls of native functions that are running, innermost last.
 	natives []nativeCall
 
@@ -496,6 +498,8 @@ func (cx *ExecutionContext) PutValueScratch(buf []storage.Value) {
 // and the minimum after growth or shrinking.
 const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets its own heap pages.
 
+var nextAgentID atomic.Uint64
+
 // NewExecutionContext creates an agent and returns its initial realm's context and host handle.
 // The realm starts without the standard built-ins.
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
@@ -503,6 +507,7 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 		thrown:        storage.Undefined,
 		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
+	host.id = nextAgentID.Add(1)
 	host.SetHostDefined(hostDefined)
 	host.SetMaxBigIntResultBits(maxBigIntBits)
 	r := host.newRealm()

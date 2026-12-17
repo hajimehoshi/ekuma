@@ -1226,12 +1226,14 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 			"ekuma.VM.checkValueOwner":            true,
 			"ekuma.VM.acceptLoadedModule":         true,
 			"ekuma.VM.initIfNeeded":               true,
+			"ekuma.VM.run":                        true,
 			"ekuma.VM.cancel":                     true,
 			"ekuma.VM.operationError":             true,
 			"ekuma.pollContext":                   true,
 		}
 		nonBoundaryDiscardAllow := map[string]bool{
 			"ekuma.VM.initIfNeeded":   true,
+			"ekuma.VM.run":            true,
 			"ekuma.VM.cancel":         true,
 			"ekuma.VM.operationError": true,
 			"ekuma.pollContext":       true,

@@ -282,7 +282,11 @@ func ListSparseIndicesForTest(r *RealmPart, o *Object) int {
 
 // SymbolRegistryCountForTest returns the number of map entries in r's symbolRegistry.
 func SymbolRegistryCountForTest(r *RealmPart) int {
-	return len(r.symbolRegistry.table.entries)
+	n := len(r.symbolRegistry.table.entries)
+	if r.symbolRegistry.large != nil {
+		n += r.symbolRegistry.large.count
+	}
+	return n
 }
 
 // WeakTableKeysRoomForTest returns t.keys.room (or 0 if t.keys is nil).

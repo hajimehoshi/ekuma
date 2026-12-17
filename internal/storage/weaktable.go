@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/bits"
 	"runtime"
+	"runtime/metrics"
 	"sync"
 	"sync/atomic"
 	"weak"
@@ -57,29 +58,23 @@ func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
 	return c
 }
 
-// gcEpoch counts the garbage collection cycles that have ended.
-// gcEpochArmed tracks whether a heap sentinel cleanup is armed for the next GC cycle.
+// metrics.Read makes a local sample escape. Share one sample under the
+// lock so a collection check does not itself allocate.
 var (
-	gcEpoch      atomic.Uint32
-	gcEpochArmed atomic.Bool
+	gcSampleMu sync.Mutex
+	gcSample   = [1]metrics.Sample{
+		{
+			Name: "/gc/cycles/total:gc-cycles",
+		},
+	}
 )
 
-// gcMark is allocated on the heap solely to receive a cleanup when the next GC cycle collects it.
-// Its pointer keeps it out of the tiny allocations that share their memory with other objects.
-type gcMark struct {
-	_ *byte
-}
-
-// currentGCEpoch returns a count that grows by one after a cycle of garbage collection collects
-// the armed sentinel.
+// currentGCEpoch returns the number of completed GC cycles plus one.
 func currentGCEpoch() uint32 {
-	if !gcEpochArmed.Load() && gcEpochArmed.CompareAndSwap(false, true) {
-		runtime.AddCleanup(&gcMark{}, func(struct{}) {
-			gcEpoch.Add(1)
-			gcEpochArmed.Store(false)
-		}, struct{}{})
-	}
-	return gcEpoch.Load() + 1
+	gcSampleMu.Lock()
+	defer gcSampleMu.Unlock()
+	metrics.Read(gcSample[:])
+	return uint32(gcSample[0].Value.Uint64()) + 1
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
@@ -570,12 +565,23 @@ func NewWeakTable() *WeakTable {
 
 // Get returns the value of the entry with the key k.
 func (t *WeakTable) Get(k Value) (Value, bool) {
+	v, ok := t.lookup(k)
+	runtime.KeepAlive(t)
+	return v, ok
+}
+
+func (t *WeakTable) lookup(k Value) (Value, bool) {
 	w := k.o.weak()
 	if w == nil || t.self == (weak.Pointer[WeakTable]{}) {
 		return Undefined, false
 	}
-	defer runtime.KeepAlive(t)
-	if v, ok := w.get(t.self); ok {
+	// Until a store is published to a table cleanup, only the agent can
+	// access its inline slot and all secondary entries are primitives.
+	if ex := w.extra; ex == nil || ex.self == (weak.Pointer[weakEntries]{}) {
+		if w.firstTable == t.self {
+			return w.first, true
+		}
+	} else if v, ok := w.getTracked(t.self); ok {
 		return v, true
 	}
 	if entry := t.findPrim(w.extra); entry != nil {
@@ -587,17 +593,12 @@ func (t *WeakTable) Get(k Value) (Value, bool) {
 	return Undefined, false
 }
 
-func (w *weakEntries) get(table weak.Pointer[WeakTable]) (Value, bool) {
+func (w *weakEntries) getTracked(table weak.Pointer[WeakTable]) (Value, bool) {
 	ex := w.extra
-	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
-		ex.mu.Lock()
-		defer ex.mu.Unlock()
-	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
 	if w.firstTable == table {
 		return w.first, true
-	}
-	if ex == nil {
-		return Undefined, false
 	}
 	v, ok := ex.rest[table]
 	return v, ok

@@ -10,26 +10,15 @@ import "sync/atomic"
 type InternalError struct {
 	Op    string
 	Err   error
-	owner atomic.Pointer[any]
+	owner atomic.Uint64
 }
 
-// Claim assigns owner to e if it has no owner yet, and reports whether owner owns e.
-func (e *InternalError) Claim(owner any) bool {
+// Claim reports whether ownerID owns e, claiming an unowned error for a nonzero ID.
+func (e *InternalError) Claim(ownerID uint64) bool {
 	if e == nil {
 		return false
 	}
-	if cur := e.owner.Load(); cur != nil {
-		return *cur == owner
-	}
-	if owner == nil {
-		return true
-	}
-	box := new(any)
-	*box = owner
-	if e.owner.CompareAndSwap(nil, box) {
-		return true
-	}
-	return *e.owner.Load() == owner
+	return e.owner.CompareAndSwap(0, ownerID) || e.owner.Load() == ownerID
 }
 
 func (e *InternalError) Error() string {

@@ -48,7 +48,7 @@ func functionSourceTextLimited(cx *ExecutionContext, f *storage.Object, limit in
 		if code.Lines != nil {
 			parentLen = max(parentLen, code.Lines.SourceLen())
 		}
-		if parentLen >= 4096 && (len(code.Source)*4 <= parentLen || parentLen-len(code.Source) >= 4096) {
+		if parentLen >= 4096 && len(code.Source) <= parentLen/4 {
 			return wtf8.Clone(cx, code.Source)
 		}
 		return code.Source

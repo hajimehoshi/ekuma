@@ -753,7 +753,12 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			res, err = Value{}, vm.operationError(cx, vm.e.RecoverInterrupt(r))
 			return
 		}
-		if finished && vm.e.Running() {
+		if !finished {
+			// runtime.Goexit unwound f before it reached the engine boundary.
+			vm.e.Discard()
+			return
+		}
+		if vm.e.Running() {
 			vm.checkInterrupt()
 		}
 	}()

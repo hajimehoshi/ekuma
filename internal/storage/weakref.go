@@ -9,9 +9,10 @@ import (
 
 // CanBeHeldWeakly implements CanBeHeldWeakly.
 func (sp *Space) CanBeHeldWeakly(v Value) bool {
-	if v.IsObject() {
-		return true
-	}
+	return v.IsObject() || sp.canHoldPrimitiveWeakly(v)
+}
+
+func (sp *Space) canHoldPrimitiveWeakly(v Value) bool {
 	if !v.IsSymbol() {
 		return false
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -524,6 +525,36 @@ func TestSparseIndexCacheShrinksIndices(t *testing.T) {
 	}
 }
 
+func TestLargeKeyLookupPolls(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	r.InitPrimitiveShapes()
+	key := wtf8.String(strings.Repeat("k", poll.Chunk+1))
+	interned := r.InternString(nil, key)
+	var polls int
+	if got := r.InternString(poll.Func(func() { polls++ }), key); got != interned {
+		t.Error("InternString lost the interned key")
+	}
+	if polls < 2 {
+		t.Errorf("InternString polled %d times, want polls during hashing and comparison", polls)
+	}
+
+	sym := r.RegisteredSymbol(key)
+	r.StartPollWatchdog(0, nil)
+	if got := r.RegisteredSymbol(key); got != sym {
+		t.Error("RegisteredSymbol returned a different symbol")
+	}
+	if n, _ := r.StopPollWatchdog(); n < 2 {
+		t.Errorf("RegisteredSymbol polled %d times, want polls during hashing and comparison", n)
+	}
+	r.StartPollWatchdog(0, nil)
+	if got, ok := r.KeyForSymbol(sym); !ok || got != key {
+		t.Error("KeyForSymbol lost the large key")
+	}
+	if n, _ := r.StopPollWatchdog(); n < 2 {
+		t.Errorf("KeyForSymbol polled %d times, want polls during hashing and comparison", n)
+	}
+}
+
 func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 	r := storage.NewTestArrayRealm()
 	r.InitPrimitiveShapes()
@@ -548,8 +579,6 @@ func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 	var aliveSyms, aliveBytes int
 	for range 20 {
 		runtime.GC()
-		r.SweepStale()
-		runtime.GC()
 		aliveSyms, aliveBytes = 0, 0
 		for i := range count {
 			if weakSyms[i].Value() != nil {
@@ -559,10 +588,11 @@ func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 				aliveBytes++
 			}
 		}
-		if storage.SymbolRegistryCountForTest(r) <= 1 && aliveSyms == 0 && aliveBytes == 0 {
+		if aliveSyms == 0 && aliveBytes == 0 {
 			break
 		}
 	}
+	r.SweepStale()
 	if got := storage.SymbolRegistryCountForTest(r); got != 1 {
 		t.Errorf("symbolRegistry entry count = %d, want 1 (only live symbol)", got)
 	}

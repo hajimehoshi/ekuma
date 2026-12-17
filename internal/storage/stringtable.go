@@ -27,7 +27,8 @@ type stringTable struct {
 
 	// keepNew is set while the agent and its built-in objects are created. The strings interned
 	// meanwhile are kept alive with the agent.
-	keepNew bool
+	keepNew   bool
+	idleCalls uint8
 }
 
 var largeStringSeed = maphash.MakeSeed()
@@ -53,7 +54,10 @@ func hashLargeString(s wtf8.String) uint64 {
 	return maphash.String(largeStringSeed, string(s))
 }
 
-func hashLargeStringPoller(p *Poller, s wtf8.String) uint64 {
+func hashLargeStringPoller(p poll.Poller, s wtf8.String) uint64 {
+	if p == nil || len(s) <= poll.Chunk {
+		return hashLargeString(s)
+	}
 	var h maphash.Hash
 	h.SetSeed(largeStringSeed)
 	for len(s) > poll.Chunk {
@@ -65,7 +69,7 @@ func hashLargeStringPoller(p *Poller, s wtf8.String) uint64 {
 	return h.Sum64()
 }
 
-func equalLargeStringPoller(p *Poller, a, b wtf8.String) bool {
+func equalLargeStringPoller(p poll.Poller, a, b wtf8.String) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -74,7 +78,9 @@ func equalLargeStringPoller(p *Poller, a, b wtf8.String) bool {
 			return false
 		}
 		a, b = a[poll.Chunk:], b[poll.Chunk:]
-		p.Poll()
+		if p != nil {
+			p.Poll()
+		}
 	}
 	return a == b
 }
@@ -102,7 +108,7 @@ func (t *largeStringTable) lookupHash(h uint64, s wtf8.String) *Object {
 	return nil
 }
 
-func (t *largeStringTable) lookupHashPoller(p *Poller, h uint64, s wtf8.String) *Object {
+func (t *largeStringTable) lookupHashPoller(p poll.Poller, h uint64, s wtf8.String) *Object {
 	b, ok := t.entries[h]
 	if !ok {
 		return nil
@@ -613,8 +619,16 @@ func (t *stringTable) count() int {
 	return len(t.interned.entries) + t.large.count
 }
 
-func (t *stringTable) hasEntries() bool {
-	return len(t.interned.entries) > 0 || len(t.large.entries) > 0
+// idleSweepDue amortizes the epoch read for small tables of short keys.
+func (t *stringTable) idleSweepDue() bool {
+	if len(t.large.entries) != 0 || len(t.interned.entries) >= 16 {
+		return true
+	}
+	if len(t.interned.entries) == 0 {
+		return false
+	}
+	t.idleCalls++
+	return t.idleCalls%16 == 0
 }
 
 func (t *stringTable) sweepIfNewEpoch(ep uint32) {
@@ -666,7 +680,7 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	return nil
 }
 
-func (r *RealmPart) internLarge(p *Poller, s wtf8.String) *Object {
+func (r *RealmPart) internLarge(p poll.Poller, s wtf8.String) *Object {
 	h := hashLargeStringPoller(p, s)
 	if len(r.strings.large.entries) > 0 {
 		if o := r.strings.large.lookupHashPoller(p, h, s); o != nil {
@@ -693,29 +707,10 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 	return r.strings.add(wtf8.Clone(&r.Poller, s))
 }
 
-// InternString returns the string s as a property key, polling poller on large uninterned strings.
+// InternString returns the string s as a property key, polling poller on large strings.
 func (r *RealmPart) InternString(poller poll.Poller, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
-		var mh maphash.Hash
-		mh.SetSeed(largeStringSeed)
-		for rem := s; len(rem) > 0; {
-			n := min(len(rem), poll.Chunk)
-			mh.WriteString(string(rem[:n]))
-			rem = rem[n:]
-			if len(rem) > 0 && poller != nil {
-				poller.Poll()
-			}
-		}
-		h := mh.Sum64()
-		if len(r.strings.large.entries) > 0 {
-			if o := r.strings.large.lookupHash(h, s); o != nil {
-				if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {
-					r.strings.keepLargeHash(h, o)
-				}
-				return o
-			}
-		}
-		return r.strings.addLargeHash(h, wtf8.Clone(poller, s))
+		return r.internLarge(poller, s)
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) && o.shape == r.strings.shape {

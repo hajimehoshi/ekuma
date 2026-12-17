@@ -820,6 +820,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"builtin.zonedDateTimeToString":      "ASCII ISO 8601 zoned date-time string",
 
 	// internal/builtin/intl
+	"builtin/intl.newLocaleData":                      "ASCII keyword values from a canonical locale tag",
 	"builtin/intl.InitStringLocale":                   "ASCII built-in method names",
 	"builtin/intl.canonicalizeLocaleList":             "valid UTF-8 from wtf8.ToValidUTF8",
 	"builtin/intl.collatorResolvedOptions":            "ASCII option names and valid UTF-8 resolved values",

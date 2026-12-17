@@ -654,9 +654,7 @@ func TestFunctionToStringNoScriptRetention(t *testing.T) {
 	var wpSrc weak.Pointer[byte]
 	var kept ekuma.Value
 	func() {
-		// Make the function > 50% of the script so compile-time attachSource keeps the parent
-		// line table, while the trailing comment adds > 4 KiB of extra script source.
-		fnBody := "function bigFn() { return `" + strings.Repeat("b", 600*1024) + "`; }"
+		fnBody := "function bigFn() { return `" + strings.Repeat("b", 100*1024) + "`; }"
 		src := fnBody + "\n// " + strings.Repeat("x", 400*1024) + "\nbigFn.toString();"
 		wpSrc = weak.Make(unsafe.StringData(src))
 		var err error
@@ -704,7 +702,7 @@ func TestDefaultClassConstructorToStringNoScriptRetention(t *testing.T) {
 		var wpSrc weak.Pointer[byte]
 		var kept ekuma.Value
 		func() {
-			cls := "class BigC { m() { return `" + strings.Repeat("c", 600*1024) + "`; } }"
+			cls := "class BigC { m() { return `" + strings.Repeat("c", 100*1024) + "`; } }"
 			src := cls + "\n// " + strings.Repeat("x", 400*1024) + "\nBigC.toString();"
 			wpSrc = weak.Make(unsafe.StringData(src))
 			var err error

@@ -35,6 +35,14 @@ func SetUnobservedRandomSource(vm *VM, src rand.Source) {
 	vm.e.SetRandomSource(src)
 }
 
+func RunBeforeEntry(ctx context.Context, vm *VM, f func()) {
+	vm.initIfNeeded()
+	vm.run(ctx, vm.hostContext(), func() (storage.Value, error) {
+		f()
+		return storage.Undefined, nil
+	})
+}
+
 // InvokeInRealm calls f with r as the entered realm.
 func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
 	cx := r.context()

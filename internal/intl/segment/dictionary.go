@@ -67,8 +67,8 @@ func loadTrie(data string) wordTrie {
 }
 
 const (
-	trieMRUSize = 4
-	trieMRUHot  = 4
+	trieMRUSize = 2
+	trieMRUHot  = 1
 )
 
 var (

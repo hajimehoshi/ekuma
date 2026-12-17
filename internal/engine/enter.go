@@ -193,6 +193,9 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value, drainJobs bool
 			cx.clearStale()
 			cx.releaseFrames()
 			cx.releaseStack()
+			if cx.jobs.isEmpty() {
+				cx.SweepStale()
+			}
 		}
 		cx.entered.Add(-1)
 		if !wasRunning {
@@ -268,7 +271,7 @@ func (ag *agent) prepareNestedFailure(r any) {
 			return
 		}
 	case *xerrors.InternalError:
-		if v.Claim(ag) {
+		if v.Claim(ag.id) {
 			ag.failure.Store(v)
 			return
 		}
@@ -294,7 +297,7 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 			}
 		}
 	case *xerrors.InternalError:
-		if v.Claim(ag) {
+		if v.Claim(ag.id) {
 			ag.failure.Store(nil)
 			ag.unusable.Store(true)
 			return func() error {
@@ -354,7 +357,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 			}
 		}
 	case *xerrors.InternalError:
-		if v.Claim(ag) {
+		if v.Claim(ag.id) {
 			if !ag.Running() {
 				ag.failure.Store(nil)
 				ag.Discard()

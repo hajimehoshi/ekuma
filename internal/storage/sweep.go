@@ -73,8 +73,8 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep f
 		}
 	}
 	if t.entries == nil {
+		// The first sweep establishes the epoch at the table's watermark.
 		t.entries = map[K]sweptRef[V]{}
-		t.epoch = currentGCEpoch()
 	}
 	if !storeWeak || (keep != nil && keep(v)) {
 		t.entries[key] = sweptRef[V]{strong: v}

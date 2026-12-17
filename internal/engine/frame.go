@@ -266,9 +266,6 @@ func (ag *agent) clearStale() {
 	}
 	clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
 	ag.framesHigh = n
-	if ag.jobs.isEmpty() {
-		ag.SweepStale()
-	}
 }
 
 // releaseFrames counts only outermost exits. Running jobs can clear stale frames

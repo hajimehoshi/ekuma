@@ -50,8 +50,9 @@ type Space struct {
 	transCache           *[256]transCacheEntry
 	transCacheWeak       weak.Pointer[[256]transCacheEntry]
 
-	sparseIndices sparseIndexCache
-	deleteTick    uint32
+	sparseIndices  sparseIndexCache
+	lastSweepEpoch uint32
+	deleteTick     uint32
 
 	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
@@ -117,13 +118,18 @@ func (sp *Space) ReleaseTransCache() {
 // SweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
 func (sp *Space) SweepStale() {
-	if cap(sp.sparseIndices.indices) > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
-		sp.sparseIndices = sparseIndexCache{}
-	}
-	if !sp.strings.hasEntries() && !sp.symbolRegistry.hasEntries() {
+	if cap(sp.sparseIndices.indices) <= maxIdleSparseIndices && !sp.symbolRegistry.hasEntries() && !sp.strings.idleSweepDue() {
 		return
 	}
 	ep := currentGCEpoch()
+	if ep == sp.lastSweepEpoch {
+		return
+	}
+	sp.lastSweepEpoch = ep
+	// Loading the weak pointer during marking keeps the shape alive for that cycle.
+	if cap(sp.sparseIndices.indices) > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
+		sp.sparseIndices = sparseIndexCache{}
+	}
 	sp.strings.sweepIfNewEpoch(ep)
 	sp.symbolRegistry.sweepIfNewEpoch(ep)
 }

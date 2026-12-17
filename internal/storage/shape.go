@@ -443,10 +443,10 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	}
 	var transSlot uint8
 	if sp != nil {
-		if sp.transCache != nil {
+		sp.nextTransSlot++
+		if sp.nextTransSlot == 0 && sp.transCache != nil {
 			sp.checkTransCacheEpoch()
 		}
-		sp.nextTransSlot++
 		transSlot = sp.nextTransSlot
 	}
 	t := &Shape{

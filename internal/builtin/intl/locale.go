@@ -32,8 +32,8 @@ func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
 		// getters and get* methods do not retain the full tag buffer after the Locale is GC'd.
 		for i := range t.Keywords {
 			cx.PollAt(int64(i))
-			if v := t.Keywords[i].Value; len(v) > 8 && (len(v)*4 <= len(str) || len(str)-len(v) >= 4096) {
-				t.Keywords[i].Value = string(wtf8.Clone(cx, wtf8.FromValidUTF8(cx, v)))
+			if v := t.Keywords[i].Value; len(str) >= 4096 && len(v) <= len(str)/4 {
+				t.Keywords[i].Value = string(wtf8.Clone(cx, wtf8.String(v)))
 			}
 		}
 	}
