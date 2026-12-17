@@ -149,6 +149,7 @@ const (
 	IntrinsicArraySpeciesGetter
 	IntrinsicGeneratorPrototypeNext
 	IntrinsicDateNow
+	IntrinsicNumberPrototypeToString
 
 	// The initial values of these functions are what the built-ins treat specially.
 	IntrinsicArrayPrototypeToString
@@ -240,7 +241,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 	case i == IntrinsicRegExp || i == IntrinsicRegExpPrototype || i == IntrinsicRegExpPrototypeExec ||
 		i == IntrinsicRegExpStringIteratorPrototype:
 		return FamilyRegExp
-	case i == IntrinsicNumberPrototype:
+	case i == IntrinsicNumberPrototype || i == IntrinsicNumberPrototypeToString:
 		return FamilyNumber
 	case i == IntrinsicBooleanPrototype:
 		return FamilyBoolean

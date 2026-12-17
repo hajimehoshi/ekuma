@@ -466,6 +466,7 @@ var bigIntConstructorUsers = map[string]string{
 	"engine.agent.exec":                       "guarded by ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 	"engine.agent.execFast":                   "guarded by ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 	"engine.agent.execQuiet":                  "guarded by ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
+	"engine.agent.quietBigInt64":              "guarded by ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 	"quiet.BigIntConstructorKernel":           "guarded by q.Realm.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 }
 

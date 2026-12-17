@@ -345,6 +345,12 @@ const digitPairs = "00010203040506070809" +
 	"80818283848586878889" +
 	"90919293949596979899"
 
+// DecimalPair returns the two ASCII digits of n in the low bytes, tens first.
+// n must be less than 100.
+func DecimalPair(n uint32) uint64 {
+	return uint64(digitPairs[2*n]) | uint64(digitPairs[2*n+1])<<8
+}
+
 // appendDigits appends d as exactly n decimal digits, with leading zeros, for n <= 20 and
 // d < 10^n.
 func appendDigits(b []byte, d uint64, n int) []byte {

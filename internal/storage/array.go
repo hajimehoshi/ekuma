@@ -338,6 +338,25 @@ func Element(o *Object, i int64) (Value, bool) {
 	return Value{}, false
 }
 
+// CanStoreElementInPlace reports whether v fits the current element representation
+// without copying shared elements or converting packed storage.
+func (o *Object) CanStoreElementInPlace(v Value) bool {
+	if o.SharesElements() {
+		return false
+	}
+	if !o.isPacked() {
+		return true
+	}
+	if !v.IsNumber() {
+		return false
+	}
+	if o.isPackedInts() {
+		_, ok := isInt32Val(v.Number())
+		return ok
+	}
+	return true
+}
+
 // SetElement stores v as the own property of o with the integer index i when Element returns
 // that property and o is not a typed array, and reports whether it did. It does not store into
 // boxed elements that are shared (see [sharedElems]); shared packed elements are copied first. It

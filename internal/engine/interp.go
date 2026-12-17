@@ -341,6 +341,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					ag.active.checkLengthHit(fp, pc-1, v, float64(v.StringLength()))
 				}
 				storage.SetNumber(&regs[i.A], float64(v.StringLength()))
+				pc = ag.execQuiet(ag.active, fp, pc, regs)
 				continue
 			}
 			receiver, name, site = v, ag.Key(storage.KeyLength), &fp.Caches()[i.C]

@@ -94,7 +94,7 @@ func initNumber(cx *engine.ExecutionContext) {
 	cx.Define(ctor, cx.InternUnpolled("parseInt"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseInt)), storage.FlagsHidden)
 
 	method(cx, proto, "valueOf", 0, nativeNumberValueOf)
-	method(cx, proto, "toString", 1, nativeNumberToString)
+	cx.SetIntrinsic(storage.IntrinsicNumberPrototypeToString, method(cx, proto, "toString", 1, nativeNumberToString))
 	toLocaleString := nativeNumberToLocaleString
 	if h := intlHooksOf(cx); h.NumberToLocaleString != (storage.Native{}) {
 		toLocaleString = h.NumberToLocaleString

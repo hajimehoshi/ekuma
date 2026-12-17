@@ -533,8 +533,11 @@ func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 // NumberToString is quiet.Context.NumberToString.
 func (r *RealmPart) NumberToString(n float64) Value {
 	if i := int64(n); i >= -9_999_999 && i <= 99_999_999 && float64(i) == n {
-		if uint64(i) < 10 {
-			return Character('0' + byte(i))
+		if uint64(i) < 100 {
+			if i < 10 {
+				return Character('0' + byte(i))
+			}
+			return r.PackedShortString(numconv.DecimalPair(uint32(i)), 2)
 		}
 		negative := i < 0
 		if negative {
@@ -542,10 +545,15 @@ func (r *RealmPart) NumberToString(n float64) Value {
 		}
 		var data uint64
 		var length int
-		for i != 0 {
-			data = data<<8 | uint64('0'+i%10)
+		u := uint32(i)
+		for u >= 10 {
+			data = data<<16 | numconv.DecimalPair(u%100)
+			length += 2
+			u /= 100
+		}
+		if u != 0 {
+			data = data<<8 | uint64('0'+u)
 			length++
-			i /= 10
 		}
 		if negative {
 			data = data<<8 | '-'

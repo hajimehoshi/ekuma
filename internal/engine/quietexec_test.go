@@ -118,6 +118,45 @@ type tierTransitionCase struct {
 func tierTransitionCases() []tierTransitionCase {
 	return []tierTransitionCase{
 		{
+			name: "array_destructuring_recovery",
+			setup: `
+				Array.prototype[Symbol.iterator];
+				function target(a) {
+					let sum = Math.sin(0);
+					let i = 0;
+					do {
+						var [, v, ,] = a;
+						sum += v;
+					} while (++i < 32);
+					return sum;
+				}
+				target;
+			`,
+			call:     `String(target([1, 2]))`,
+			want:     "64",
+			wantFast: true,
+			minFast:  100,
+			minQuiet: 1,
+			maxQuiet: 32,
+		},
+		{
+			name: "quiet_loop_non_ascii_length",
+			setup: `
+				function target(s) {
+					let sum = 0;
+					for (let i = 0; i < 32; i++) {
+						sum += s.length;
+					}
+					return sum;
+				}
+				target;
+			`,
+			call:     `String(target("こんにちは"))`,
+			want:     "160",
+			maxFast:  16,
+			minQuiet: 60,
+		},
+		{
 			name: "numeric_loop_const_bound_recovery",
 			setup: `
 				function target() {
@@ -431,6 +470,9 @@ func TestQuietTierTransitions(t *testing.T) {
 			if counts.Slow != 0 {
 				t.Errorf("exec slow-loop steps: got %d, want 0 (counts=%+v)", counts.Slow, counts)
 			}
+			if counts.Quiet < tc.minQuiet {
+				t.Errorf("execQuiet steps: got %d, want >= %d (counts=%+v)", counts.Quiet, tc.minQuiet, counts)
+			}
 			if tc.wantFast {
 				if counts.Fast < tc.minFast {
 					t.Errorf("execFast steps: got %d, want >= %d (counts=%+v)", counts.Fast, tc.minFast, counts)
@@ -441,9 +483,6 @@ func TestQuietTierTransitions(t *testing.T) {
 			} else {
 				if counts.Fast > tc.maxFast {
 					t.Errorf("execFast steps: got %d, want <= %d (counts=%+v)", counts.Fast, tc.maxFast, counts)
-				}
-				if counts.Quiet < tc.minQuiet {
-					t.Errorf("execQuiet steps: got %d, want >= %d (counts=%+v)", counts.Quiet, tc.minQuiet, counts)
 				}
 			}
 		})

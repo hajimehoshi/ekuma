@@ -206,6 +206,11 @@ func (b *ReversedBuilder) WriteByte(c byte) error                 { return b.sb.
 func (b *ReversedBuilder) String() string                         { return b.sb.String() }
 func (b *ReversedBuilder) WriteReversed(p *Poller, s wtf8.String) { writeReversed(p, &b.sb, s) }
 
+// CanPrepend reports whether b has room for another n bytes without growing.
+func (b *ReversedBuilder) CanPrepend(n int) bool {
+	return n <= cap(b.sb.buf)-len(b.sb.buf)
+}
+
 // CanRewriteHead reports whether the last n reversed bytes of b (the logical head) are not
 // referenced by any shared string.
 func (b *ReversedBuilder) CanRewriteHead(n int) bool {
