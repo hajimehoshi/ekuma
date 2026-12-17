@@ -100,6 +100,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	var inner *binding
 	if n.Name != nil {
 		inner = f.declare(n.Name.Name, bindConst)
+		inner.id = f.c.resolved.bindingOf(n.Scope, n.Name.Name, false)
 		inner.tdz = true
 		f.emit(bytecode.OpLoadTDZ, inner.reg, 0, 0)
 	}

@@ -71,6 +71,7 @@ type binding struct {
 	name string
 	reg  int32
 	kind bindKind
+	id   BindingID
 
 	// sym is the symbol of name, and scope is the scope that declares the binding. Both are nil
 	// for a binding that stands for a variable of the call site of eval code.
@@ -379,12 +380,6 @@ type fn struct {
 	loopSeals []*binding
 	loopScan  loopScan
 
-	// nestedNames caches the identifier names mentioned in functions or classes nested in f,
-	// populated lazily once nestedScanned is set.
-	nestedNames     map[string]bool
-	nestedScanned   bool
-	nestedTruncated bool
-
 	// nonParamDecls indexes non-parameter declarations of f.node.Scope.Decls when there are many.
 	nonParamDecls map[string]bool
 }
@@ -420,7 +415,8 @@ type compiler struct {
 	// dynamic is the function of a program from parser.ParseFunction, whose name is not bound inside it.
 	dynamic *ast.Function
 
-	scratch *scratch
+	scratch  *scratch
+	resolved *scopeTable
 
 	// evalCode is set while eval code is compiled, whose free names can be variables of
 	// the call site.
@@ -485,7 +481,8 @@ type scratch struct {
 	bindChunks []*[chunkSize]binding
 	bindsUsed  int
 
-	copies copyScratch
+	copies   copyScratch
+	resolved scopeTable
 }
 
 // Limits of what is kept for later compilations, so that compiling a large program does not keep
@@ -594,6 +591,38 @@ func (s *scratch) trim() {
 	s.symChunks = trimChunks(s.symChunks, s.symsUsed)
 	s.bindChunks = trimChunks(s.bindChunks, s.bindsUsed)
 	s.copies.trim()
+	rt := &s.resolved
+	rn := max(len(rt.refs), len(rt.decls), len(rt.fnNames), len(rt.active))
+	if keepMaps(rn, rt.refsPeak) {
+		clear(rt.refs)
+		clear(rt.decls)
+		clear(rt.fnNames)
+		clear(rt.active)
+		rt.refsPeak = max(rt.refsPeak, rn)
+	} else {
+		rt.refs = nil
+		rt.decls = nil
+		rt.fnNames = nil
+		rt.active = nil
+		rt.refsPeak = 0
+	}
+	if cap(rt.bindings) > maxFreeCands {
+		rt.bindings = nil
+	} else {
+		clear(rt.bindings)
+		rt.bindings = rt.bindings[:0]
+	}
+	if cap(rt.links) > maxFreeCands {
+		rt.links = nil
+	} else {
+		clear(rt.links)
+		rt.links = rt.links[:0]
+	}
+	if cap(rt.scopes) > maxFreeCands {
+		rt.scopes = nil
+	} else {
+		rt.scopes = rt.scopes[:0]
+	}
 	s.symsUsed = 0
 	s.bindsUsed = 0
 	s.codeBufs = trimBufs(s.codeBufs, maxFreeCode)
@@ -2189,6 +2218,7 @@ func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, f
 
 func (c *compiler) compileScript() *bytecode.Func {
 	prog := c.prog
+	c.resolveProgram(prog, c.dynamic, false, false)
 	f := c.newFn(nil, nil, "")
 	f.isScript = true
 	f.f.IsScript = true

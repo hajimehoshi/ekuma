@@ -38,8 +38,6 @@ const (
 // opScans holds, by opcode, what the inner loop of settle needs to know.
 var opScans [bytecode.NumOpcodes]uint8
 
-var flowFields = [...]bytecode.Field{bytecode.FieldA, bytecode.FieldB, bytecode.FieldC, bytecode.FieldXA, bytecode.FieldXB}
-
 func init() {
 	for op := range opScans {
 		o := bytecode.Opcode(op)
@@ -240,7 +238,13 @@ func (f *fn) promote(cands []copyCandidate, list []int32, state uint8) {
 			// instruction of f naming its register. Variables of different scopes can share a
 			// register.
 			s.checked[r] = c.b
-			s.nameOK[r] = !f.mutated[c.b.name] && !f.nestedAssigns(c.b.name)
+			var nestedAssigned bool
+			if c.b.id != NoBinding {
+				nestedAssigned = f.c.resolved.isNestedAssigned(c.b.id)
+			} else {
+				nestedAssigned = f.nestedAssigns(c.b.name)
+			}
+			s.nameOK[r] = !f.mutated[c.b.name] && !nestedAssigned
 		}
 		if s.nameOK[r] {
 			c.fn.Upvals[c.index].ByValue = true
@@ -701,80 +705,6 @@ func resize[T any](s []T, n int) []T {
 		return make([]T, n)
 	}
 	return s[:n]
-}
-
-// buildHandlerCovers precomputes for each PC in [0, codeLen) the index of the innermost
-// covering handler in handlers (and, when both catch and finally handlers are present, the
-// innermost covering finally handler), or -1 if none.
-func buildHandlerCovers(c *compiler, inner, innerFin, next []int32, handlers []bytecode.Handler, codeLen int) (outInner, outInnerFin, outNext []int32) {
-	if len(handlers) == 0 || codeLen == 0 {
-		return nil, nil, next
-	}
-	hasFin, hasNonFin := false, false
-	for _, h := range handlers {
-		c.step()
-		if h.Finally {
-			hasFin = true
-		} else {
-			hasNonFin = true
-		}
-	}
-	outInner = resize(inner, codeLen)
-	outNext = resize(next, codeLen+1)
-	paintHandlers(c, outInner, outNext, handlers, codeLen, false)
-	if hasFin && hasNonFin {
-		outInnerFin = resize(innerFin, codeLen)
-		paintHandlers(c, outInnerFin, outNext, handlers, codeLen, true)
-	}
-	return outInner, outInnerFin, outNext
-}
-
-// paintHandlers assigns dst[pc] to the index of the first handler in handlers covering pc,
-// or -1 if none, in near-linear time using union-find path compression over next.
-func paintHandlers(c *compiler, dst, next []int32, handlers []bytecode.Handler, codeLen int, onlyFinally bool) {
-	for i := range dst {
-		c.step()
-		dst[i] = -1
-	}
-	for i := range next {
-		c.step()
-		next[i] = int32(i)
-	}
-	find := func(x int32) int32 {
-		r := x
-		for next[r] != r {
-			c.step()
-			r = next[r]
-		}
-		for x != r {
-			c.step()
-			p := next[x]
-			next[x] = r
-			x = p
-		}
-		return r
-	}
-	for i, h := range handlers {
-		c.step()
-		if onlyFinally && !h.Finally {
-			continue
-		}
-		start, end := h.Start, h.End
-		if start < 0 {
-			start = 0
-		}
-		if int(end) > codeLen {
-			end = int32(codeLen)
-		}
-		if start >= end {
-			continue
-		}
-		for pc := find(start); pc < end; pc = find(pc + 1) {
-			c.step()
-			dst[pc] = int32(i)
-			next[pc] = pc + 1
-		}
-	}
 }
 
 // operandOf returns the operand fd of the instruction in, whose OpExtra is x.

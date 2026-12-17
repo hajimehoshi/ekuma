@@ -291,7 +291,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				}
 				b.ShadowedParams[prev.reg-slots] = true
 			}
-			f.declareAt(name, bindVar, slots+int32(i)).initialized = true
+			pb := f.declareAt(name, bindVar, slots+int32(i))
+			pb.id = c.resolved.bindingOf(node.Scope, name, true)
+			pb.initialized = true
 		}
 	}
 	// The parameters of a list that is not simple are in their temporal dead zone until bound.
@@ -327,11 +329,14 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			if !ok {
 				continue
 			}
+			var pb *binding
 			if early[id.Name] {
-				paramTDZ(f.declare(id.Name, bindVar))
+				pb = f.declare(id.Name, bindVar)
 			} else {
-				paramTDZ(f.declareAt(id.Name, bindVar, slots+int32(i)))
+				pb = f.declareAt(id.Name, bindVar, slots+int32(i))
 			}
+			pb.id = c.resolved.bindingOf(node.Scope, id.Name, true)
+			paramTDZ(pb)
 		}
 	}
 
@@ -435,6 +440,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				self.name = n
 				self.reg = f.newReg()
 				self.kind = bindFuncName
+				self.id = c.resolved.funcNameBinding(node)
 				sc.bind(c.symbol(n), self)
 				self.initialized = true
 				f.emit(bytecode.OpLoadCallee, self.reg, 0, 0)
@@ -466,9 +472,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			if paramNames[d.Name] {
 				break
 			}
-			f.declare(d.Name, bindVar)
+			b := f.declare(d.Name, bindVar)
+			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclVar:
-			f.declare(d.Name, bindVar)
+			b := f.declare(d.Name, bindVar)
+			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclFunction:
 			if funcs == nil {
 				funcs = map[string]*ast.Function{}
@@ -477,7 +485,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				funcOrder = append(funcOrder, d.Name)
 			}
 			funcs[d.Name] = d.Func
-			f.declare(d.Name, bindVar)
+			b := f.declare(d.Name, bindVar)
+			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing:
 			kind := bindLet
 			switch d.Kind {
@@ -487,6 +496,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				kind = bindClass
 			}
 			lb := f.declare(d.Name, kind)
+			lb.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 			lb.tdz = true
 			lexicals = append(lexicals, lb)
 		}
@@ -510,7 +520,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				}
 			}
 			f.c.patternNames(p, func(id *ast.Identifier) {
-				paramTDZ(f.declare(id.Name, bindVar))
+				pb := f.declare(id.Name, bindVar)
+				pb.id = c.resolved.bindingOf(node.Scope, id.Name, true)
+				paramTDZ(pb)
 			})
 		}
 		for i, p := range node.Params[:nparams] {

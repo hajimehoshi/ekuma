@@ -381,6 +381,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	}
 	f.eval = ev
 	c.evalCode = true
+	c.resolveProgram(prog, nil, false, true)
 	f.f.Strict = prog.Strict
 	f.f.IsArrow = true
 	f.f.IsEval = true

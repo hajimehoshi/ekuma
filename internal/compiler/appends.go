@@ -205,7 +205,7 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 		return false
 	}
 	// A nested function can read the variable through an upvalue.
-	if f.node.Nested != 0 && f.nestedMentions(name) {
+	if f.node.Nested != 0 && (b.id == NoBinding || f.c.resolved.isCaptured(b.id)) {
 		return false
 	}
 	if !slices.Contains(f.appendRegs, b.reg) {
@@ -349,65 +349,6 @@ func (c *compiler) nonStringValued(e ast.Expr) bool {
 		e = work[len(work)-1]
 		work = work[:len(work)-1]
 	}
-}
-
-// maxNestedScanNodes bounds the AST walk in nestedMentions so deeply nested functions do not
-// cause quadratic compilation time; exceeding the budget conservatively assumes every name may
-// be mentioned.
-const maxNestedScanNodes = 1 << 16
-
-// nestedMentions reports whether a function or a class nested in f mentions the name.
-func (f *fn) nestedMentions(name string) bool {
-	if !f.nestedScanned {
-		f.nestedScanned = true
-		var nodes int
-		collect := func(m ast.Node) bool {
-			nodes++
-			if nodes >= maxNestedScanNodes {
-				f.nestedTruncated = true
-				return false
-			}
-			if id, ok := m.(*ast.Identifier); ok {
-				if f.nestedNames == nil {
-					f.nestedNames = map[string]bool{}
-				}
-				f.nestedNames[id.Name] = true
-			}
-			return true
-		}
-		visit := func(n ast.Node) bool {
-			nodes++
-			if nodes >= maxNestedScanNodes {
-				f.nestedTruncated = true
-				return false
-			}
-			switch n.(type) {
-			case *ast.Function, *ast.Class:
-				f.c.walk(n, collect)
-				return false
-			}
-			return true
-		}
-		for _, p := range f.node.Params {
-			if f.nestedTruncated {
-				break
-			}
-			f.c.walk(p, visit)
-		}
-		for _, s := range f.node.Body {
-			if f.nestedTruncated {
-				break
-			}
-			f.c.walk(s, visit)
-		}
-		if !f.nestedTruncated {
-			f.c.walk(f.node.ExprBody, visit)
-		}
-	}
-	if f.nestedTruncated {
-		return true
-	}
-	return f.nestedNames[name]
 }
 
 // sealPlan records the CFG-computed OpSeal insertions for one exclusive-ownership pass.
@@ -594,38 +535,7 @@ func (f *fn) insertSeals(a, b sealPlan) {
 		code = append(code, in)
 	}
 	newPCs[len(fn.Code)] = int32(len(code))
-	for pc := range code {
-		f.c.step()
-		in := &code[pc]
-		mask := in.Op.Operands().TargetMask()
-		for ; mask != 0; mask &= mask - 1 {
-			f.c.step()
-			switch flowFields[bits.TrailingZeros8(mask)] {
-			case bytecode.FieldA:
-				in.A = newPCs[in.A]
-			case bytecode.FieldB:
-				in.B = newPCs[in.B]
-			case bytecode.FieldC:
-				in.C = newPCs[in.C]
-			case bytecode.FieldXA:
-				x := &code[pc+1]
-				x.A = newPCs[x.A]
-			case bytecode.FieldXB:
-				x := &code[pc+1]
-				x.B = newPCs[x.B]
-			}
-		}
-	}
-	for i := range fn.Handlers {
-		f.c.step()
-		h := &fn.Handlers[i]
-		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
-	}
-	for i := range fn.Positions {
-		f.c.step()
-		fn.Positions[i].PC = newPCs[fn.Positions[i].PC]
-	}
-	fn.Code = code
+	remapBytecode(f.c, fn, code, newPCs)
 }
 
 // pruneDeadOps removes no-op instructions (self-OpMove, and OpSeal on registers for which no
@@ -700,51 +610,7 @@ func (f *fn) pruneDeadOps() {
 		return
 	}
 	newPCs[len(code)] = int32(len(out))
-	for pc := range out {
-		f.c.step()
-		in := &out[pc]
-		mask := in.Op.Operands().TargetMask()
-		for ; mask != 0; mask &= mask - 1 {
-			f.c.step()
-			switch flowFields[bits.TrailingZeros8(mask)] {
-			case bytecode.FieldA:
-				in.A = newPCs[in.A]
-			case bytecode.FieldB:
-				in.B = newPCs[in.B]
-			case bytecode.FieldC:
-				in.C = newPCs[in.C]
-			case bytecode.FieldXA:
-				x := &out[pc+1]
-				x.A = newPCs[x.A]
-			case bytecode.FieldXB:
-				x := &out[pc+1]
-				x.B = newPCs[x.B]
-			}
-		}
-	}
-	for i := range b.Handlers {
-		f.c.step()
-		h := &b.Handlers[i]
-		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
-	}
-	if len(b.Positions) > 0 {
-		dst := b.Positions[:0]
-		for _, pos := range b.Positions {
-			f.c.step()
-			npc := newPCs[pos.PC]
-			if int(npc) >= len(out) {
-				continue
-			}
-			pos.PC = npc
-			if len(dst) > 0 && dst[len(dst)-1].PC == npc {
-				dst[len(dst)-1] = pos
-			} else {
-				dst = append(dst, pos)
-			}
-		}
-		b.Positions = dst
-	}
-	b.Code = out
+	remapBytecode(f.c, b, out, newPCs)
 }
 
 // readsByName reports whether the code of f can reach its variables by name, through a direct

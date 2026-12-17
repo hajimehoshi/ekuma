@@ -1443,3 +1443,156 @@ func TestFusionDifferentialScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeResolutionLoopHoistDifferential(t *testing.T) {
+	scripts := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "nested_scope_shadowing",
+			src: `(function() {
+				const x = 100;
+				return (function() {
+					let sum = 0;
+					for (let i = 0; i < 4; i++) {
+						sum += x;
+						{ const x = i; sum += x; }
+						switch (i) { case 1: let x = 10; sum += x; break; }
+						try { throw i; } catch (x) { sum += x; }
+					}
+					return sum;
+				})();
+			})()`,
+		},
+		{
+			name: "annex_b_block_func_not_hoisted_stale",
+			src: `(function() {
+				var f = 1;
+				return (function() {
+					let out = 0;
+					for (let i = 0; i < 2; i++) {
+						out += typeof f === "number" ? f : 10;
+					}
+					return out;
+				})() + (function() {
+					if (true) { function f() {} }
+					return typeof f;
+				})();
+			})()`,
+		},
+		{
+			name: "class_scope_shadowing_in_loop",
+			src: `(function() {
+				const C = 7;
+				return (function() {
+					let sum = 0;
+					for (let i = 0; i < 3; i++) {
+						sum += C;
+						const k = class C { static v() { return typeof C; } };
+						sum += k.v().length;
+					}
+					return sum;
+				})();
+			})()`,
+		},
+	}
+	for _, tc := range scripts {
+		t.Run(tc.name, func(t *testing.T) {
+			cxFast := newDiffContextTier(t, engine.ExecTierDefault)
+			cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
+			cxRef := newSlowRefContext(t)
+			cxUnopt := newSlowRefContext(t)
+			assertFusionDiff(t, cxFast, cxQuiet, cxRef, cxUnopt, tc.src)
+		})
+	}
+
+	// Module top-level const hoisting and TDZ preservation.
+	modules := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "module_const_loop_and_closure",
+			src: `
+				const K = 13;
+				let total = 0;
+				for (let i = 0; i < 5; i++) {
+					total += K + i;
+				}
+				const addK = (n) => {
+					let s = 0;
+					for (let i = 0; i < n; i++) s += K;
+					return s;
+				};
+				globalThis.__modResult = total + addK(3);
+			`,
+		},
+		{
+			name: "module_hoisted_fn_tdz_zero_iters",
+			src: `
+				function run(n) {
+					let s = 0;
+					for (let i = 0; i < n; i++) s += K;
+					return s;
+				}
+				const before = run(0);
+				const K = 5;
+				globalThis.__modResult = before * 100 + run(4);
+			`,
+		},
+		{
+			name: "module_hoisted_fn_tdz_throws",
+			src: `
+				function run() {
+					let s = 0;
+					for (let i = 0; i < K; i++) s += i;
+					return s;
+				}
+				let caught = false;
+				try { run(); } catch (e) { caught = e instanceof ReferenceError; }
+				const K = 4;
+				globalThis.__modResult = (caught ? 100 : 0) + run();
+			`,
+		},
+	}
+	for _, tc := range modules {
+		t.Run(tc.name, func(t *testing.T) {
+			runMod := func(tier uint8) string {
+				cx := newDiffContextTier(t, tier)
+				mod, err := cx.ParseModule(nil, "mod.mjs", tc.src, nil)
+				if err != nil {
+					return "ERR:" + err.Error()
+				}
+				if err := mod.Link(); err != nil {
+					return "ERR:" + err.Error()
+				}
+				if _, err := mod.Evaluate(); err != nil {
+					return snapshotOutcome(cx, storage.Undefined, err)
+				}
+				for {
+					ran, err := cx.RunJobs()
+					if err != nil {
+						return snapshotOutcome(cx, storage.Undefined, err)
+					}
+					if !ran {
+						break
+					}
+				}
+				var res storage.Value
+				cx.Run(func() {
+					if d, ok := cx.GetOwnProperty(cx.Global(), storage.NamedKey(cx.Intern("__modResult"))); ok {
+						res = d.Value()
+					}
+				})
+				return snapshotOutcome(cx, res, nil)
+			}
+			gotFast := runMod(engine.ExecTierDefault)
+			gotQuiet := runMod(engine.ExecTierQuiet)
+			gotSlow := runMod(engine.ExecTierSlow)
+			if gotFast != gotQuiet || gotFast != gotSlow {
+				t.Errorf("module %s diverged: default=%s quiet=%s slow=%s", tc.name, gotFast, gotQuiet, gotSlow)
+			}
+		})
+	}
+}

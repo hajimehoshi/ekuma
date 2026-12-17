@@ -105,6 +105,7 @@ func (c *compiler) hasTopLevelAwait(body []ast.Stmt) bool {
 
 func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	prog := c.prog
+	c.resolveProgram(prog, nil, true, false)
 	m := &bytecode.Module{
 		HasTLA: c.hasTopLevelAwait(prog.Body),
 	}
@@ -115,6 +116,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	env.f = &bytecode.Func{Strict: true}
 	declare := func(name string, kind bindKind, mkind bytecode.ModuleBindingKind) *binding {
 		b := env.declare(name, kind)
+		b.id = c.resolved.bindingOf(prog.Scope, name, false)
 		if int(b.reg) == len(m.Bindings) {
 			m.Bindings = append(m.Bindings, bytecode.ModuleBinding{
 				Name: name,

@@ -56,6 +56,7 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 				kind = bindClass
 			}
 			b := f.declare(d.Name, kind)
+			b.id = f.c.resolved.bindingOf(s, d.Name, false)
 			b.tdz = true
 			b.alwaysCheck = alwaysCheck
 			f.emit(bytecode.OpLoadTDZ, b.reg, 0, 0)
@@ -65,7 +66,8 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 			}
 			if _, ok := funcs[d.Name]; !ok {
 				order = append(order, d.Name)
-				f.declare(d.Name, bindLet)
+				b := f.declare(d.Name, bindLet)
+				b.id = f.c.resolved.bindingOf(s, d.Name, false)
 			}
 			funcs[d.Name] = d.Func
 		}
@@ -82,6 +84,11 @@ func (f *fn) initBinding(n ast.Node, name string, src int32) {
 	b, _ := f.lookupLocal(name)
 	if b == nil {
 		f.storeVar(n, name, src, true)
+		if f.module {
+			if mb := f.c.symbol(name).top; mb != nil && mb.scope != nil && mb.scope.fn == f.parent {
+				mb.initialized = true
+			}
+		}
 		return
 	}
 	if b.reg != src {
@@ -177,6 +184,11 @@ func (f *fn) initUsing(n ast.Node, k ast.DeclKind, name string, src int32) {
 	sc.used = true
 	if b == nil {
 		f.storeVar(n, name, src, true)
+		if f.module {
+			if mb := f.c.symbol(name).top; mb != nil && mb.scope != nil && mb.scope.fn == f.parent {
+				mb.initialized = true
+			}
+		}
 		return
 	}
 	f.emit(bytecode.OpMove, b.reg, src, 0)
@@ -766,34 +778,13 @@ const maxHoistedUpvals = 8
 // hoistLoopUpvals loads provably loop-invariant upvalues into local registers before a loop
 // starts, returning the register mark and hoisted variable names for unhoistLoopUpvals.
 func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, testAtEntry bool) (int32, []string) {
-	if f.c.disableOpts || f.parent == nil || f.parent.node == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
+	if f.c.disableOpts || f.parent == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
 		return f.top, nil
 	}
-	var candidates []string
-	seen := map[string]bool{}
-	writes := map[string]bool{}
-	var shadowed map[string]int
+	res := f.c.resolved
+	var candidates []BindingID
+	var seen map[BindingID]bool
 	hasDynamic := false
-
-	pushLexical := func(sc *ast.Scope) {
-		if shadowed == nil {
-			shadowed = map[string]int{}
-		}
-		for _, d := range sc.Decls {
-			f.c.step()
-			shadowed[d.Name]++
-		}
-	}
-	popLexical := func(sc *ast.Scope) {
-		for _, d := range sc.Decls {
-			f.c.step()
-			if n := shadowed[d.Name] - 1; n > 0 {
-				shadowed[d.Name] = n
-			} else {
-				delete(shadowed, d.Name)
-			}
-		}
-	}
 
 	var visit func(m ast.Node) bool
 	visit = func(m ast.Node) bool {
@@ -801,123 +792,36 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if hasDynamic || f.loopScan.nodes >= maxLoopScanNodes {
 			return false
 		}
-		if _, ok := m.(*ast.Function); ok {
-			return false
-		}
 		switch m := m.(type) {
+		case *ast.Function:
+			return false
 		case *ast.WithStmt:
 			hasDynamic = true
 			return false
 		case *ast.CallExpr:
-			if id, ok := m.Callee.(*ast.Identifier); ok && id.Name == "eval" {
-				hasDynamic = true
-				return false
-			}
-		case *ast.BlockStmt:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				pushLexical(m.Scope)
-				for _, s := range m.Body {
-					f.c.walk(s, visit)
+			if !m.Optional {
+				if id, ok := m.Callee.(*ast.Identifier); ok && id.Name == "eval" {
+					hasDynamic = true
+					return false
 				}
-				popLexical(m.Scope)
-				return false
-			}
-		case *ast.ForStmt:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				pushLexical(m.Scope)
-				f.c.walk(m.Init, visit)
-				f.c.walk(m.Test, visit)
-				f.c.walk(m.Update, visit)
-				f.c.walk(m.Body, visit)
-				popLexical(m.Scope)
-				return false
-			}
-		case *ast.ForInStmt:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				pushLexical(m.Scope)
-				if m.Decl != nil {
-					f.c.walk(m.Decl, visit)
-				}
-				f.c.walk(m.Target, visit)
-				f.c.walk(m.Right, visit)
-				f.c.walk(m.Body, visit)
-				popLexical(m.Scope)
-				return false
-			}
-		case *ast.ForOfStmt:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				pushLexical(m.Scope)
-				if m.Decl != nil {
-					f.c.walk(m.Decl, visit)
-				}
-				f.c.walk(m.Target, visit)
-				f.c.walk(m.Right, visit)
-				f.c.walk(m.Body, visit)
-				popLexical(m.Scope)
-				return false
-			}
-		case *ast.SwitchStmt:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				f.c.walk(m.Discriminant, visit)
-				pushLexical(m.Scope)
-				for i := range m.Cases {
-					f.c.walk(m.Cases[i].Test, visit)
-					for _, s := range m.Cases[i].Body {
-						f.c.walk(s, visit)
-					}
-				}
-				popLexical(m.Scope)
-				return false
-			}
-		case *ast.TryStmt:
-			if m.CatchScope != nil && len(m.CatchScope.Decls) > 0 {
-				f.c.walk(m.Block, visit)
-				pushLexical(m.CatchScope)
-				f.c.walk(m.Param, visit)
-				if m.Handler != nil {
-					f.c.walk(m.Handler, visit)
-				}
-				popLexical(m.CatchScope)
-				if m.Finalizer != nil {
-					f.c.walk(m.Finalizer, visit)
-				}
-				return false
-			}
-		case *ast.Class:
-			if m.Scope != nil && len(m.Scope.Decls) > 0 {
-				for _, d := range m.Decorators {
-					f.c.walk(d, visit)
-				}
-				pushLexical(m.Scope)
-				f.c.walk(m.Super, visit)
-				for i := range m.Members {
-					f.c.step()
-					mem := &m.Members[i]
-					for _, d := range mem.Decorators {
-						f.c.walk(d, visit)
-					}
-					if mem.Computed {
-						f.c.walk(mem.Key, visit)
-					}
-					if mem.Value != nil {
-						f.c.walk(mem.Value, visit)
-					}
-				}
-				popLexical(m.Scope)
-				return false
 			}
 		case *ast.Identifier:
-			if shadowed[m.Name] == 0 && !seen[m.Name] {
-				seen[m.Name] = true
-				candidates = append(candidates, m.Name)
+			bid := res.refOf(m)
+			if bid == NoBinding {
+				return false
 			}
-		}
-		if p := assignTarget(m); p != nil {
-			f.c.patternNames(p, func(id *ast.Identifier) {
-				if shadowed[id.Name] == 0 {
-					writes[id.Name] = true
+			rb := &res.bindings[bid]
+			if int(rb.fnDepth) >= f.depth || rb.kind == bindImport || rb.flags&(bfAssigned|bfDynamic) != 0 {
+				return false
+			}
+			if !seen[bid] {
+				if seen == nil {
+					seen = map[BindingID]bool{}
 				}
-			})
+				seen[bid] = true
+				candidates = append(candidates, bid)
+			}
+			return false
 		}
 		return true
 	}
@@ -931,32 +835,40 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 
 	mark := f.top
 	var hoisted []string
-	for _, name := range candidates {
+	for _, bid := range candidates {
 		if len(hoisted) >= maxHoistedUpvals {
 			break
 		}
-		if writes[name] || f.dynDepth(name) > 0 {
+		rb := &res.bindings[bid]
+		name := rb.name
+		if f.dynDepth(name) > 0 {
 			continue
 		}
 		if _, ok := f.hoistedUpvals[name]; ok {
 			continue
 		}
-		// Check without side effects whether name resolves to a ByValue upvalue of f before
-		// calling f.resolve, which creates upvalue entries and marks outer scopes captured.
+		// Check without side effects whether name resolves to a loop-invariant upvalue of f
+		// before calling f.resolve, which creates upvalue entries and marks outer scopes captured.
 		sym := f.c.symbol(name)
 		b := sym.top
-		if b == nil || b.scope.fn == f {
+		if b == nil || b.scope == nil || b.scope.fn == f {
 			continue
 		}
-		if !f.isBindingByValue(b) {
+		byVal := f.isBindingByValue(b)
+		moduleConst := rb.flags&bfModule != 0 && rb.kind != bindImport && rb.flags&(bfAssigned|bfDynamic) == 0
+		if !byVal && !moduleConst {
 			continue
 		}
-		if (ref{kind: refUpval, b: b, byValue: true}).needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
+		needsCheck := (ref{kind: refUpval, b: b, byValue: byVal}).needsCheck()
+		if moduleConst && b.initialized && !b.tdz && !b.alwaysCheck {
+			needsCheck = false
+		}
+		if needsCheck && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
 			continue
 		}
 		r := f.resolve(name)
 		reg := f.newReg()
-		if r.needsCheck() {
+		if needsCheck {
 			f.emit(bytecode.OpGetUpvalChecked, reg, r.index, f.key(wtf8.String(name)))
 		} else {
 			f.emit(bytecode.OpGetUpval, reg, r.index, 0)
@@ -1420,6 +1332,7 @@ func (f *fn) try(s *ast.TryStmt) {
 				for _, d := range s.CatchScope.Decls {
 					f.c.step()
 					b := f.declare(d.Name, bindLet)
+					b.id = f.c.resolved.bindingOf(s.CatchScope, d.Name, false)
 					b.catch = simple
 					if !simple {
 						b.tdz = true
