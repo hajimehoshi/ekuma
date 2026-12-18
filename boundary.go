@@ -102,6 +102,9 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	}
 	if reject {
 		checkRejection(x)
+		if se, ok := x.(*ScriptError); ok && se != nil {
+			vm.acceptValue(se.Value)
+		}
 	}
 	_, err := vm.run(ctx, r.realm.cx, func() (value.Value, error) {
 		return value.Undefined, r.settle(x, reject)

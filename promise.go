@@ -68,9 +68,18 @@ func (r *PromiseResolver) settle(x any, reject bool) error {
 	if !reject || !isError {
 		v = vm.valueOf(cx, x)
 	}
-	return cx.HostSettlePromise(func() {
+	var invalid Value
+	settleErr := cx.HostSettlePromise(func() {
 		if reject && isError {
 			se := findHostError[*ScriptError](vm, cx, err)
+			if se != nil {
+				// An ownership panic must unwind outside the engine so that
+				// an idle VM remains usable.
+				if owner := se.Value.owner(); owner != nil && (owner != vm || owner.e.Unusable()) {
+					invalid = se.Value
+					return
+				}
+			}
 			v = vm.thrownValue(cx, se, err)
 		}
 		vm.checkInterrupt()
@@ -86,4 +95,8 @@ func (r *PromiseResolver) settle(x any, reject bool) error {
 			cx.ResolveCapability(c, v)
 		}
 	})
+	if settleErr == nil && invalid.owner() != nil {
+		vm.acceptValue(invalid)
+	}
+	return settleErr
 }

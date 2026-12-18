@@ -242,23 +242,87 @@ func TestJoinedForeignScriptError(t *testing.T) {
 	joined := errors.Join((*ekuma.ScriptError)(nil), &ekuma.ScriptError{
 		Value: owner.Global(),
 	})
-	t.Run("Loader", func(t *testing.T) {
-		var vm ekuma.VM
-		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
-			return nil, joined
-		})
-		m, err := vm.ParseModule(t.Context(), "main", "import 'dep'")
-		if err != nil {
-			t.Fatal(err)
+	var vm ekuma.VM
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return nil, joined
+	})
+	m, err := vm.ParseModule(t.Context(), "main", "import 'dep'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForeignPanic(t, recoverHostPanic(func() { m.LoadRequestedModules(t.Context()) }))
+	checkUnusable(t, func() { vm.Global() })
+	assertVMUsable(t, &owner)
+}
+
+func TestPromiseRejectForeignBeforeCancellation(t *testing.T) {
+	var vm, other ekuma.VM
+	_, r := vm.NewPromise()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	se := &ekuma.ScriptError{
+		Value: other.Global(),
+	}
+	assertForeignPanic(t, recoverHostPanic(func() { r.Reject(ctx, se) }))
+	assertVMUsable(t, &vm)
+}
+
+func TestPromiseRejectForeignScriptError(t *testing.T) {
+	var owner, bad ekuma.VM
+	foreign, unusable := owner.Global(), bad.Global()
+	poisonVM(t, &bad)
+	for _, tc := range []struct {
+		name  string
+		value ekuma.Value
+		want  string
+	}{
+		{
+			name:  "foreign",
+			value: foreign,
+			want:  "ekuma: value belongs to another VM: <object>",
+		},
+		{
+			name:  "unusable",
+			value: unusable,
+			want:  "ekuma: VM is unusable",
+		},
+	} {
+		for _, form := range []string{"direct", "joined"} {
+			var reason error = &ekuma.ScriptError{
+				Value: tc.value,
+			}
+			if form == "joined" {
+				reason = errors.Join((*ekuma.ScriptError)(nil), reason)
+			}
+			for _, state := range []string{"pending", "settled"} {
+				t.Run(tc.name+"/"+form+"/"+state, func(t *testing.T) {
+					var vm ekuma.VM
+					p, r := vm.NewPromise()
+					if state == "settled" {
+						if err := r.Resolve(t.Context(), 1); err != nil {
+							t.Fatal(err)
+						}
+					}
+					before, _ := p.PromiseState()
+					if got := recoverHostPanic(func() { r.Reject(t.Context(), reason) }); got != tc.want {
+						t.Errorf("idle Reject panic = %v, want %q", got, tc.want)
+					}
+					if after, _ := p.PromiseState(); after != before {
+						t.Errorf("Reject changed promise state from %v to %v", before, after)
+					}
+					assertVMUsable(t, &vm)
+
+					f := vm.FuncOf("reject", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+						return nil, r.Reject(ctx, reason)
+					})
+					if got := recoverHostPanic(func() { f.Invoke(t.Context()) }); got != tc.want {
+						t.Errorf("nested Reject panic = %v, want %q", got, tc.want)
+					}
+					checkUnusable(t, func() { vm.Global() })
+				})
+			}
 		}
-		assertForeignPanic(t, recoverHostPanic(func() { m.LoadRequestedModules(t.Context()) }))
-		checkUnusable(t, func() { vm.Global() })
-	})
-	t.Run("Reject", func(t *testing.T) {
-		var vm ekuma.VM
-		_, r := vm.NewPromise()
-		assertForeignPanic(t, recoverHostPanic(func() { r.Reject(t.Context(), joined) }))
-	})
+	}
 	assertVMUsable(t, &owner)
 }
 
