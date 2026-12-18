@@ -29,8 +29,8 @@ profiling Ekuma and checking a change to its interpreter.
 - moejs runs with `MutableIntrinsics: true` so DeltaBlue and RayTrace can extend built-ins during
   setup.
 - Paserati runs with TypeScript type checking disabled for the JavaScript suites.
-- go-quickjs (JIT) compiles hot functions synchronously and may fall back to the interpreter
-  for unsupported code or when the host denies executable memory.
+- go-quickjs (JIT) compiles hot functions in the background when `GOMAXPROCS` is greater than 1.
+  It may fall back to the interpreter for unsupported code or when the host denies executable memory.
 - QuickJS (C) is the commit that modernc.org/quickjs translates, the release 2026-06-04, built
   with its Makefile (`-O2`). It runs as a `qjs` process that evaluates the scripts that it reads
   from its standard input, so the benchmarks time it as they time the other engines.
