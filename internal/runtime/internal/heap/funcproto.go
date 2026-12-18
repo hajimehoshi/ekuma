@@ -352,6 +352,21 @@ func (p *FuncProto) LeafKind() LeafKind {
 }
 func (p *FuncProto) Globals() []GlobalCache { return p.globals }
 
+// ClearInlineCaches releases speculative references held by p.
+func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
+	// Leaf and constructor shortcuts point into these slices.
+	poll.Clear(poller, p.caches)
+	poll.Clear(poller, p.globals)
+	if sc := p.simpleCtor; sc != nil {
+		sc.cachedRoot, sc.cachedOut, sc.cachedEpoch = nil, nil, 0
+	}
+	if fc := p.forwardCtor; fc != nil {
+		fc.applyRef, fc.applyEpoch = nil, 0
+		clear(fc.entries[:])
+		fc.entryCount, fc.nextSlot = 0, 0
+	}
+}
+
 // ClearShortcuts clears the frameless call shortcuts on p and its nested prototypes.
 func (p *FuncProto) ClearShortcuts() {
 	p.Prepare()

@@ -4,7 +4,11 @@
 // Package cache provides bounded generic caches.
 package cache
 
-import "sync"
+import (
+	"iter"
+	"maps"
+	"sync"
+)
 
 type twoGenEntry[K comparable, V any] struct {
 	key K
@@ -111,6 +115,30 @@ type SizedFIFO[K comparable, V any] struct {
 func (c *SizedFIFO[K, V]) Get(k K) (V, bool) {
 	v, ok := c.entries[k]
 	return v, ok
+}
+
+// Values returns an iterator over the cached values.
+func (c *SizedFIFO[K, V]) Values() iter.Seq[V] {
+	return maps.Values(c.entries)
+}
+
+// Grow charges extra bytes to the first entry with value v, dropping it if
+// the charge exceeds available space. It returns the net change in Bytes.
+func Grow[K, V comparable](c *SizedFIFO[K, V], v V, extra, available int) int {
+	for i := c.head; i < len(c.order); i++ {
+		e := &c.order[i]
+		if c.entries[e.key] != v {
+			continue
+		}
+		if extra > available {
+			key := e.key
+			return -c.DeleteFunc(func(k K) bool { return k == key })
+		}
+		e.size += extra
+		c.bytes += extra
+		return extra
+	}
+	return 0
 }
 
 // Len returns the number of entries in c.

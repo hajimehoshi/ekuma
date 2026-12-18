@@ -30,16 +30,53 @@ const maxEvalCacheSource = 128 << 10
 // maxAgentCompiledCacheBytes is the agent-wide byte budget across all eval and Function caches.
 const maxAgentCompiledCacheBytes = 8 << 20
 
-// compiledFuncBytes estimates the retained memory of fp and its nested protos.
-func compiledFuncBytes(poller poll.Poller, fp *heap.FuncProto) int {
-	total := 0
+// A surviving closure must not keep its cache or the rest of the tree alive.
+type literalBudget[K comparable] struct {
+	owner weak.Pointer[cache.SizedFIFO[K, *heap.FuncProto]]
+	root  weak.Pointer[heap.FuncProto]
+	limit int
+}
+
+func (b *literalBudget[K]) chargeRegExp(size, available int) int {
+	c, root := b.owner.Value(), b.root.Value()
+	if c == nil || root == nil {
+		return 0
+	}
+	return cache.Grow(c, root, size, min(available, b.limit-c.Bytes()))
+}
+
+// compiledFuncBytes accounts for the tree and registers its lazy literal costs.
+func compiledFuncBytes[K comparable](poller poll.Poller, fp *heap.FuncProto, owner *cache.SizedFIFO[K, *heap.FuncProto], limit int) int {
+	var total int
+	var budget *literalBudget[K]
 	work := []*heap.FuncProto{fp}
 	var pacer poll.Pacer
 	for len(work) > 0 {
 		pacer.Step(poller)
 		p := work[len(work)-1]
 		work = work[:len(work)-1]
-		total += 256 + len(p.Source) + len(p.Code())*16 + len(p.Consts())*16 + len(p.Keys())*8
+		total += 256 + len(p.Source) + len(p.File) + len(p.Code())*16 + len(p.Consts())*16 + len(p.Keys())*8
+		total += len(p.Handlers)*24 + len(p.Positions)*8
+		if p.Lines != nil && (p == fp || p.Lines != fp.Lines) {
+			total += p.Lines.LineIndexBytes(poller)
+		}
+		for i := range p.RegExps() {
+			pacer.Step(poller)
+			site := &p.RegExps()[i]
+			literal := site.Literal()
+			total += 96 + len(literal.Pattern) + len(literal.Flags)
+			if budget == nil {
+				budget = &literalBudget[K]{
+					owner: weak.Make(owner),
+					root:  weak.Make(fp),
+					limit: limit,
+				}
+			}
+			site.SetBudget(budget)
+		}
+		if total > limit {
+			return total
+		}
 		work = append(work, p.Protos()...)
 	}
 	return total
@@ -61,16 +98,47 @@ const maxFuncCacheBytes = 512 << 10
 // maxFuncCacheSource is the maximum combined byte length of params and body cached in funcCache.
 const maxFuncCacheSource = 128 << 10
 
+type dynamicCache[K comparable] struct {
+	cache   cache.SizedFIFO[K, *heap.FuncProto]
+	tracked bool
+}
+
+func (c *dynamicCache[K]) bytes() int               { return c.cache.Bytes() }
+func (c *dynamicCache[K]) evictOldest(need int) int { return c.cache.EvictOldest(need) }
+func (c *dynamicCache[K]) clearTracked()            { c.tracked = false }
+
+func (c *dynamicCache[K]) get(k K) *heap.FuncProto {
+	p, _ := c.cache.Get(k)
+	return p
+}
+
+func (c *dynamicCache[K]) clearInlineCaches(poller poll.Poller) {
+	var pacer poll.Pacer
+	var work []*heap.FuncProto
+	for root := range c.cache.Values() {
+		pacer.Step(poller)
+		work = append(work, root)
+		for len(work) > 0 {
+			pacer.Step(poller)
+			p := work[len(work)-1]
+			work = work[:len(work)-1]
+			p.ClearInlineCaches(poller)
+			work = append(work, p.Protos()...)
+		}
+	}
+}
+
 type budgetCache interface {
 	bytes() int
 	evictOldest(need int) int
 	clearTracked()
+	clearInlineCaches(poll.Poller)
 }
 
 func sweepWeakCaches[T any, PT interface {
 	*T
 	budgetCache
-}](poller poll.Poller, list []weak.Pointer[T]) ([]weak.Pointer[T], int) {
+}](poller poll.Poller, list []weak.Pointer[T], clearInline bool) ([]weak.Pointer[T], int) {
 	var pacer poll.Pacer
 	var total int
 	w := 0
@@ -78,6 +146,9 @@ func sweepWeakCaches[T any, PT interface {
 		pacer.Step(poller)
 		if c := wp.Value(); c != nil {
 			if n := PT(c).bytes(); n > 0 {
+				if clearInline {
+					PT(c).clearInlineCaches(poller)
+				}
 				list[w] = wp
 				w++
 				total += n
@@ -157,13 +228,15 @@ func (b *compiledCacheBudget) needsEpochSweep() bool {
 }
 
 func (b *compiledCacheBudget) sweep(poller poll.Poller) {
+	epoch := heap.CurrentGCEpoch()
+	clearInline := epoch != b.epoch
 	var evalBytes, funcBytes, directBytes int
-	b.evals, evalBytes = sweepWeakCaches(poller, b.evals)
-	b.funcs, funcBytes = sweepWeakCaches(poller, b.funcs)
-	b.direct, directBytes = sweepWeakCaches(poller, b.direct)
+	b.evals, evalBytes = sweepWeakCaches(poller, b.evals, clearInline)
+	b.funcs, funcBytes = sweepWeakCaches(poller, b.funcs, clearInline)
+	b.direct, directBytes = sweepWeakCaches(poller, b.direct, clearInline)
 	b.bytes = evalBytes + funcBytes + directBytes
 	b.deleted = 0
-	b.epoch = heap.CurrentGCEpoch()
+	b.epoch = epoch
 	b.sweepAt = max(64, (len(b.evals)+len(b.funcs)+len(b.direct))*2)
 }
 
@@ -201,22 +274,16 @@ type funcKey struct {
 }
 
 type funcCache struct {
-	cache   cache.SizedFIFO[funcKey, *heap.FuncProto]
-	tracked bool
+	dynamicCache[funcKey]
 }
 
-func (c *funcCache) bytes() int               { return c.cache.Bytes() }
-func (c *funcCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
-func (c *funcCache) clearTracked()            { c.tracked = false }
-
-func (c *funcCache) get(k funcKey) *heap.FuncProto {
-	p, _ := c.cache.Get(k)
-	return p
-}
-
-func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p *heap.FuncProto) {
-	size := len(k.params) + len(k.body) + compiledFuncBytes(poller, p)
-	if size > maxFuncCacheBytes || !b.reserve(poller, size) {
+func (c *funcCache) add(cx *ExecutionContext, k funcKey, p *heap.FuncProto) {
+	b := &cx.compiledCaches
+	size := len(k.params) + len(k.body) + compiledFuncBytes(cx, p, &c.cache, maxFuncCacheBytes)
+	if k.script != nil {
+		size += len(k.script.file)
+	}
+	if size > maxFuncCacheBytes || !b.reserve(cx, size) {
 		return
 	}
 	delta := c.cache.Add(k, p, size, maxFuncCache, maxFuncCacheBytes)
@@ -224,7 +291,7 @@ func (c *funcCache) add(poller poll.Poller, b *compiledCacheBudget, k funcKey, p
 	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.funcs = append(b.funcs, weak.Make(c))
-		b.maybeSweep(poller)
+		b.maybeSweep(cx)
 	}
 }
 
@@ -246,22 +313,16 @@ type evalKey struct {
 
 // evalCache holds the compiled code of indirect evals and of ShadowRealm.prototype.evaluate.
 type evalCache struct {
-	cache   cache.SizedFIFO[evalKey, *heap.FuncProto]
-	tracked bool
+	dynamicCache[evalKey]
 }
 
-func (c *evalCache) bytes() int               { return c.cache.Bytes() }
-func (c *evalCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
-func (c *evalCache) clearTracked()            { c.tracked = false }
-
-func (c *evalCache) get(k evalKey) *heap.FuncProto {
-	p, _ := c.cache.Get(k)
-	return p
-}
-
-func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p *heap.FuncProto) {
-	size := len(k.src) + compiledFuncBytes(poller, p)
-	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
+func (c *evalCache) add(cx *ExecutionContext, k evalKey, p *heap.FuncProto) {
+	b := &cx.compiledCaches
+	size := len(k.src) + compiledFuncBytes(cx, p, &c.cache, maxEvalCacheBytes)
+	if k.script != nil {
+		size += len(k.script.file)
+	}
+	if size > maxEvalCacheBytes || !b.reserve(cx, size) {
 		return
 	}
 	delta := c.cache.Add(k, p, size, maxEvalCache, maxEvalCacheBytes)
@@ -269,7 +330,7 @@ func (c *evalCache) add(poller poll.Poller, b *compiledCacheBudget, k evalKey, p
 	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.evals = append(b.evals, weak.Make(c))
-		b.maybeSweep(poller)
+		b.maybeSweep(cx)
 	}
 }
 
@@ -290,22 +351,13 @@ type directEvalKey struct {
 }
 
 type directEvalCache struct {
-	cache   cache.SizedFIFO[directEvalKey, *heap.FuncProto]
-	tracked bool
+	dynamicCache[directEvalKey]
 }
 
-func (c *directEvalCache) bytes() int               { return c.cache.Bytes() }
-func (c *directEvalCache) evictOldest(need int) int { return c.cache.EvictOldest(need) }
-func (c *directEvalCache) clearTracked()            { c.tracked = false }
-
-func (c *directEvalCache) get(k directEvalKey) *heap.FuncProto {
-	p, _ := c.cache.Get(k)
-	return p
-}
-
-func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k directEvalKey, p *heap.FuncProto) {
-	size := len(k.src) + compiledFuncBytes(poller, p)
-	if size > maxEvalCacheBytes || !b.reserve(poller, size) {
+func (c *directEvalCache) add(cx *ExecutionContext, k directEvalKey, p *heap.FuncProto) {
+	b := &cx.compiledCaches
+	size := len(k.src) + compiledFuncBytes(cx, p, &c.cache, maxEvalCacheBytes)
+	if size > maxEvalCacheBytes || !b.reserve(cx, size) {
 		return
 	}
 	delta := c.cache.Add(k, p, size, maxEvalCache, maxEvalCacheBytes)
@@ -313,7 +365,7 @@ func (c *directEvalCache) add(poller poll.Poller, b *compiledCacheBudget, k dire
 	if !c.tracked && c.cache.Bytes() > 0 {
 		c.tracked = true
 		b.direct = append(b.direct, weak.Make(c))
-		b.maybeSweep(poller)
+		b.maybeSweep(cx)
 	}
 }
 
@@ -488,7 +540,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 				dc = &directEvalCache{}
 				fp.SetDirectEvals(dc)
 			}
-			dc.add(cx, &cx.compiledCaches, k, p)
+			dc.add(cx, k, p)
 		}
 		return p
 	}
@@ -517,7 +569,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !funcProtoHasTemplates(p) {
 		if cache := cx.evalCacheFor(script, true); cache != nil {
-			cache.add(cx, &cx.compiledCaches, k, p)
+			cache.add(cx, k, p)
 		}
 	}
 	return p
@@ -686,7 +738,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 		}
 		if cacheable && !funcProtoHasTemplates(fp) {
 			if cache := cx.funcCacheFor(script, true); cache != nil {
-				cache.add(cx, &cx.compiledCaches, k, fp)
+				cache.add(cx, k, fp)
 			}
 		}
 	}

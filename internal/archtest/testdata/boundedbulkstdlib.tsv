@@ -212,6 +212,7 @@ runtime/quiet.replaceOnceSubst	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.replaceRegExp	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.replaceRegExpSubst	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.scanSubstitutionASCII	bounded to maxRegExpKernelBytes (64 KiB)
+srcpos.Table.LineIndexBytes	counts bytes in chunks bounded by pollBytes
 srcpos.Table.SourceLine	trims CR/LF from diagnostic source line
 srcpos.hasByte	scans chunks bounded by pollChunk inside polled loop
 srcpos.hasLineSeparator	scans chunks bounded by pollChunk inside polled loop

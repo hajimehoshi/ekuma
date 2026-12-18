@@ -624,3 +624,30 @@ func TestTruncateElementsReleasesBackingAtQuarter(t *testing.T) {
 	}
 	runtime.KeepAlive(a)
 }
+
+func TestCachedFunctionReleasesInheritedValue(t *testing.T) {
+	cx := newTestContext(t)
+	v := evalHelperTestScript(t, cx, "holder.js", `
+		(() => {
+			const value = {};
+			new Function("o", "return (() => o.x)()")(Object.create({x: value}));
+			return value;
+		})()
+	`)
+	wp := weak.Make(v.Object())
+	runtime.GC()
+	evalHelperTestScript(t, cx, "idle.js", "0")
+	if engine.FuncCacheLen(cx) != 1 {
+		t.Fatal("expected the dynamic function to remain cached")
+	}
+	for range 10 {
+		runtime.GC()
+		if wp.Value() == nil {
+			break
+		}
+	}
+	if wp.Value() != nil {
+		t.Error("cached nested function retained inherited value")
+	}
+	runtime.KeepAlive(cx)
+}

@@ -992,15 +992,16 @@ func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src w
 // existing cached entries, and deleteScript must subtract freed bytes from compiledCacheBudget.
 func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
 	t.Helper()
-	var budget compiledCacheBudget
+	cx, _ := NewExecutionContext(nil)
+	budget := &cx.compiledCaches
 	var ec1, ec2 evalCache
 	var fc funcCache
 	scriptA := &scriptOrModule{file: "a.js"}
 	scriptB := &scriptOrModule{file: "b.js"}
 	smallProto := heap.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("x", 1024))}, nil)
 	// Fill budget near maxAgentCompiledCacheBytes using ec1 and fc.
-	ec1.add(nil, &budget, evalKey{src: "s1", script: scriptA}, smallProto)
-	fc.add(nil, &budget, funcKey{params: "a", body: "return a", script: scriptA}, smallProto)
+	ec1.add(cx, evalKey{src: "s1", script: scriptA}, smallProto)
+	fc.add(cx, funcKey{params: "a", body: "return a", script: scriptA}, smallProto)
 	beforeBytes := budget.bytes
 	if beforeBytes <= 0 || ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
 		t.Fatalf("unexpected initial cache state: bytes=%d ec1=%d fc=%d", beforeBytes, ec1.cache.Len(), fc.cache.Len())
@@ -1008,19 +1009,19 @@ func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
 	// Make budget look nearly full so b.reserve would evict ec1/fc if called for an oversized entry.
 	budget.bytes = maxAgentCompiledCacheBytes - 100
 	oversizedProto := heap.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("y", maxEvalCacheBytes+1024))}, nil)
-	ec2.add(nil, &budget, evalKey{src: "big", script: scriptB}, oversizedProto)
+	ec2.add(cx, evalKey{src: "big", script: scriptB}, oversizedProto)
 	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
 		t.Errorf("oversized evalCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
 	}
-	fc.add(nil, &budget, funcKey{params: "", body: "big", script: scriptB}, oversizedProto)
+	fc.add(cx, funcKey{params: "", body: "big", script: scriptB}, oversizedProto)
 	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
 		t.Errorf("oversized funcCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
 	}
 
 	// Reset budget.bytes to the true live bytes and verify deleteScript decrements budget.bytes.
 	budget.bytes = beforeBytes
-	ec1.deleteScript(&budget, scriptA)
-	fc.deleteScript(&budget, scriptA)
+	ec1.deleteScript(budget, scriptA)
+	fc.deleteScript(budget, scriptA)
 	if budget.bytes != 0 {
 		t.Errorf("budget.bytes after deleteScript = %d, want 0", budget.bytes)
 	}
@@ -1030,7 +1031,8 @@ func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
 // must not register duplicate weak.Pointers or inflate budget.bytes across sweeps and evictions.
 func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 	t.Helper()
-	var budget compiledCacheBudget
+	cx, _ := NewExecutionContext(nil)
+	budget := &cx.compiledCaches
 	var ec evalCache
 	var fc funcCache
 	script := &scriptOrModule{
@@ -1041,11 +1043,11 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 	}, nil)
 
 	for i := range 10 {
-		ec.add(nil, &budget, evalKey{
+		ec.add(cx, evalKey{
 			src:    wtf8.String(strings.Repeat("a", 16)),
 			script: script,
 		}, proto)
-		fc.add(nil, &budget, funcKey{
+		fc.add(cx, funcKey{
 			params: "a",
 			body:   "return a",
 			script: script,
@@ -1054,8 +1056,8 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 			t.Fatalf("cycle %d: len(evals)=%d len(funcs)=%d, want 1, 1", i, len(budget.evals), len(budget.funcs))
 		}
 		if i < 9 {
-			ec.deleteScript(&budget, script)
-			fc.deleteScript(&budget, script)
+			ec.deleteScript(budget, script)
+			fc.deleteScript(budget, script)
 		}
 	}
 
@@ -1078,8 +1080,8 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 	}
 
 	// Empty both caches, trigger sweep to drop them and clear tracked, then re-add and verify tracking resumes.
-	ec.deleteScript(&budget, script)
-	fc.deleteScript(&budget, script)
+	ec.deleteScript(budget, script)
+	fc.deleteScript(budget, script)
 	budget.bytes = maxAgentCompiledCacheBytes
 	if !budget.reserve(nil, 1) {
 		t.Fatal("reserve(1) failed after emptying")
@@ -1087,11 +1089,11 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 	if budget.bytes != 0 || len(budget.evals) != 0 || len(budget.funcs) != 0 {
 		t.Errorf("after empty sweep: bytes=%d evals=%d funcs=%d, want 0, 0, 0", budget.bytes, len(budget.evals), len(budget.funcs))
 	}
-	ec.add(nil, &budget, evalKey{
+	ec.add(cx, evalKey{
 		src:    "readded",
 		script: script,
 	}, proto)
-	fc.add(nil, &budget, funcKey{
+	fc.add(cx, funcKey{
 		params: "b",
 		body:   "return b",
 		script: script,
@@ -1105,7 +1107,8 @@ func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
 // weak.Pointer entries across many short-lived caches even when deleteScript reduces bytes to 0.
 func CheckCompiledCacheBudgetCompactsDeadEntries(t *testing.T) {
 	t.Helper()
-	var budget compiledCacheBudget
+	cx, _ := NewExecutionContext(nil)
+	budget := &cx.compiledCaches
 	proto := heap.NewFuncProto(nil, &bytecode.Func{
 		Source: "x",
 	}, nil)
@@ -1115,17 +1118,17 @@ func CheckCompiledCacheBudgetCompactsDeadEntries(t *testing.T) {
 		script := &scriptOrModule{
 			file: "short.js",
 		}
-		ec.add(nil, &budget, evalKey{
+		ec.add(cx, evalKey{
 			src:    "1",
 			script: script,
 		}, proto)
-		fc.add(nil, &budget, funcKey{
+		fc.add(cx, funcKey{
 			params: "a",
 			body:   "return a",
 			script: script,
 		}, proto)
-		ec.deleteScript(&budget, script)
-		fc.deleteScript(&budget, script)
+		ec.deleteScript(budget, script)
+		fc.deleteScript(budget, script)
 	}
 	if len(budget.evals) > 64 || len(budget.funcs) > 64 {
 		t.Errorf("unbounded weak pointer accumulation: len(evals)=%d len(funcs)=%d, want <= 64", len(budget.evals), len(budget.funcs))
@@ -1154,4 +1157,8 @@ func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
 		return heap.Undefined
 	})
 	return err
+}
+
+func CompiledCacheBytes(cx *ExecutionContext) int {
+	return cx.compiledCaches.bytes
 }

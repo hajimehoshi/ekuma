@@ -128,6 +128,23 @@ func (t *Table) SourceLen() int {
 	return len(t.src)
 }
 
+// LineIndexBytes estimates the byte size of the line offsets for t.
+func (t *Table) LineIndexBytes(poller poll.Poller) int {
+	if t.linesDone.Load() {
+		return 4 * cap(t.lineStarts)
+	}
+	// Bound the number of line breaks without constructing the index.
+	lines := 1
+	for start := 0; start < len(t.src); start += pollBytes {
+		if start > 0 && poller != nil {
+			poller.Poll()
+		}
+		s := string(t.src[start:min(start+pollBytes, len(t.src))])
+		lines += strings.Count(s, "\n") + strings.Count(s, "\r") + strings.Count(s, "\xe2")
+	}
+	return 4 * lines
+}
+
 // Slice returns the substring of t's source covering the parent byte range [start, end).
 func (t *Table) Slice(start, end int32) wtf8.String {
 	s := t.clamp(start)
