@@ -121,8 +121,7 @@ func TestFinalizationRegistryMapShrinkAndQueueCap(t *testing.T) {
 	}
 
 	// Draining a large burst of dead cells must release the oversized backing array.
-	engine.PushPopFinalizationDeadBurst(cx, 2048)
-	if got := engine.FinalizationQueueDeadCap(cx); got != 0 {
+	if got := engine.DrainFinalizationBurst(2048); got != 0 {
 		t.Errorf("FinalizationQueueDeadCap after burst drain = %d, want 0", got)
 	}
 

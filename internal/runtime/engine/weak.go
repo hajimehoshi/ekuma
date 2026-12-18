@@ -112,6 +112,7 @@ type finalizationQueue struct {
 	registriesPeak int
 	dead           []deadCell
 	head           int
+	oversizedDead  bool
 	deadTokens     []deadToken
 }
 
@@ -241,14 +242,17 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 	q.dead[q.head] = deadCell{}
 	q.head++
 	if q.head == len(q.dead) {
-		if cap(q.dead) > maxIdleDeadCells {
+		if q.oversizedDead || cap(q.dead) > maxIdleDeadCells {
 			q.dead = nil
+			q.oversizedDead = false
 		} else {
 			q.dead = q.dead[:0]
 		}
 		q.head = 0
 	} else if q.head >= maxIdleDeadCells && q.head*2 >= len(q.dead) {
-		// Drop the consumed prefix even if cleanups keep adding cells.
+		// The backing array exceeds the idle limit even if only a small
+		// suffix remains visible. Release it when the queue drains.
+		q.oversizedDead = true
 		q.dead = q.dead[q.head:]
 		q.head = 0
 	}

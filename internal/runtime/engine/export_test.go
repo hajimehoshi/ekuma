@@ -828,19 +828,20 @@ func DiscardAgent(cx *ExecutionContext) {
 	cx.Discard()
 }
 
-// PushPopFinalizationDeadBurst pushes n dummy dead cells into cx's finalizationQueue and drains them.
-func PushPopFinalizationDeadBurst(cx *ExecutionContext, n int) {
-	if cx.finalization == nil {
-		cx.finalization = &finalizationQueue{}
+// DrainFinalizationBurst returns the remaining capacity after draining n dead cells.
+func DrainFinalizationBurst(n int) int {
+	// An exact capacity leaves a suffix at the idle limit after half the burst.
+	q := &finalizationQueue{
+		dead: make([]deadCell, 0, n),
 	}
 	for i := range n {
-		cx.finalization.push(deadCell{
+		q.push(deadCell{
 			id: uint64(i + 1),
 		})
 	}
 	for {
-		if _, ok := cx.finalization.pop(); !ok {
-			return
+		if _, ok := q.pop(); !ok {
+			return cap(q.dead)
 		}
 	}
 }
