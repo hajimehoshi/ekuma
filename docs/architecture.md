@@ -229,6 +229,8 @@ Long-running operations across parsing, compilation, execution, regular expressi
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk.
+`TestPollingThresholds` rejects manual `nextPoll` counters and narrow additions of polling
+constants. Bound the step by the remaining length before adding it to an index.
 
 The default function or method name is always the polled version (taking `poll.Poller` as its first
 parameter in lower-level packages such as `internal/wtf8`, or using the realm/context poller in

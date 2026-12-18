@@ -1402,11 +1402,8 @@ func (cx *ExecutionContext) appendKey(keys []heap.PropKey, k heap.PropKey) []hea
 // appendIndexKeys appends the keys of the indices from 0 up to n to keys, checking for an
 // interruption while it appends many.
 func (cx *ExecutionContext) appendIndexKeys(keys []heap.PropKey, n int) []heap.PropKey {
-	for i := 0; i < n; i += poll.Interval {
-		if i > 0 {
-			cx.Poll()
-		}
-		keys = heap.AppendIndexRun(keys, i, min(i+poll.Interval, n))
+	for i, end := range poll.Ranges(cx, n, poll.Interval) {
+		keys = heap.AppendIndexRun(keys, i, end)
 	}
 	return keys
 }
@@ -1424,11 +1421,8 @@ func (cx *ExecutionContext) appendElemKeys(keys []heap.PropKey, o *heap.Object) 
 		}
 		return keys
 	}
-	for i := 0; i < heap.ObjectElemCount(o); i += poll.Interval {
-		if i > 0 {
-			cx.Poll()
-		}
-		keys = heap.AppendElemRun(keys, o, i, min(i+poll.Interval, heap.ObjectElemCount(o)))
+	for i, end := range poll.Ranges(cx, heap.ObjectElemCount(o), poll.Interval) {
+		keys = heap.AppendElemRun(keys, o, i, end)
 	}
 	return keys
 }

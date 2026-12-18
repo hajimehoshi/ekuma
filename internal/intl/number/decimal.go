@@ -118,7 +118,7 @@ func callPoll(poller poll.Poller) {
 
 func skipDecimalDigits(poller poll.Poller, s string, i int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && '0' <= s[i] && s[i] <= '9' {
 			i++
 		}
@@ -131,7 +131,7 @@ func skipDecimalDigits(poller poll.Poller, s string, i int) int {
 
 func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && numconv.DigitValue(s[i]) < radix {
 			i++
 		}
@@ -145,7 +145,7 @@ func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 func trimLeftZeros(poller poll.Poller, s string) string {
 	i := 0
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}
@@ -479,11 +479,8 @@ func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
 	var b strings.Builder
 	b.Grow(min(len(prefix)+zeros, scanStep))
-	for i := 0; i < len(prefix); i += scanStep {
-		if i > 0 {
-			poller.Poll()
-		}
-		b.WriteString(prefix[i:min(i+scanStep, len(prefix))])
+	for i, end := range poll.Ranges(poller, len(prefix), scanStep) {
+		b.WriteString(prefix[i:end])
 	}
 	var written int
 	for zeros > 0 {
@@ -500,11 +497,8 @@ func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 }
 
 func writeStringChunked(poller poll.Poller, b *strings.Builder, s string) {
-	for i := 0; i < len(s); i += scanStep {
-		if i > 0 && poller != nil {
-			poller.Poll()
-		}
-		b.WriteString(s[i:min(i+scanStep, len(s))])
+	for i, end := range poll.Ranges(poller, len(s), scanStep) {
+		b.WriteString(s[i:end])
 	}
 }
 

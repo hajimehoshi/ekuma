@@ -71,6 +71,14 @@ func TestIndexCollisions(t *testing.T) {
 	}
 }
 
+func TestIndexAcrossChunks(t *testing.T) {
+	const boundary = 1 << 20
+	s := wtf8.String(strings.Repeat("a", boundary-1) + "xyz")
+	if got := xstrings.Index(nil, s, "xyz"); got != boundary-1 {
+		t.Errorf("Index across chunks = %d, want %d", got, boundary-1)
+	}
+}
+
 func TestIndexPolls(t *testing.T) {
 	s := strings.Repeat("é", 1<<22)
 	for _, sub := range []string{"éz", "z" + strings.Repeat("é", 40)} {

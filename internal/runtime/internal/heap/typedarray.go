@@ -279,25 +279,17 @@ func TypedArrayLength(o *Object) int {
 // RealmCopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
 func RealmCopyTypedArrayTo(r *RealmPart, dst []Value, t *TypedArray) {
 	var copied int
-	for k := 0; k < len(dst); k += poll.Interval {
-		if k > 0 {
-			r.Poll()
-		}
-		end := min(k+poll.Interval, len(dst))
+	for k, end := range poll.Ranges(r, len(dst), poll.Interval) {
 		n, done := r.copyTypedArrayRange(dst, t, k, end)
 		copied = k + n
 		if done {
 			break
 		}
 	}
-	for k := copied; k < len(dst); k += poll.Interval {
-		if k > copied {
-			r.Poll()
-		}
-		end := min(k+poll.Interval, len(dst))
-		for i := k; i < end; i++ {
-			dst[i] = Undefined
-		}
+	var pace poll.Pacer
+	for i := copied; i < len(dst); i++ {
+		pace.Step(r)
+		dst[i] = Undefined
 	}
 }
 
@@ -355,11 +347,7 @@ func RealmStoreTypedArrayNumbers(r *RealmPart, t *TypedArray, offset int, src *O
 		return 0
 	}
 	var stored int
-	for k := 0; k < n; k += poll.Interval {
-		if k > 0 {
-			r.Poll()
-		}
-		end := min(k+poll.Interval, n)
+	for k, end := range poll.Ranges(r, n, poll.Interval) {
 		wrote, more := storeTypedArrayNumberRun(t, offset, src, k, end)
 		stored += wrote
 		if !more {

@@ -143,11 +143,7 @@ func indexDot(poller poll.Poller, s string) int {
 	if poller == nil || len(s) <= pollStep {
 		return strings.IndexByte(s, '.')
 	}
-	for i := 0; i < len(s); i += pollStep {
-		if i > 0 {
-			poller.Poll()
-		}
-		end := min(i+pollStep, len(s))
+	for i, end := range poll.Ranges(poller, len(s), pollStep) {
 		if k := strings.IndexByte(s[i:end], '.'); k >= 0 {
 			return i + k
 		}
@@ -161,7 +157,7 @@ func trimLeftZeros(poller poll.Poller, s string) string {
 	}
 	i := 0
 	for {
-		end := min(len(s), i+pollStep)
+		end := i + min(pollStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}

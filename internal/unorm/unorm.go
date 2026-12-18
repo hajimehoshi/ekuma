@@ -251,11 +251,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
 	newCap := max(cap(chars)+cap(chars)/2, need, 64)
 	grown := make([]normChar, len(chars), newCap)
-	for i := 0; i < len(chars); i += pollRunes {
-		if poller != nil && i > 0 {
-			poller.Poll()
-		}
-		end := min(i+pollRunes, len(chars))
+	for i, end := range poll.Ranges(poller, len(chars), pollRunes) {
 		copy(grown[i:end], chars[i:end])
 	}
 	return grown
@@ -268,22 +264,16 @@ const orderSortBlock = 4096
 // orderCanonically sorts each run of non-starters of chars stably by combining class.
 func orderCanonically(poller poll.Poller, chars []normChar) {
 	var scratch []normChar
-	nextPoll := pollRunes
+	var pace poll.Pacer
 	for i := 0; i < len(chars); {
-		if poller != nil && i >= nextPoll {
-			poller.Poll()
-			nextPoll = i + pollRunes
-		}
+		pace.Steps(poller, poll.Interval/pollRunes)
 		if chars[i].ccc() == 0 {
 			i++
 			continue
 		}
-		j := i
+		j := i + 1
 		for j < len(chars) && chars[j].ccc() != 0 {
-			if poller != nil && j >= nextPoll {
-				poller.Poll()
-				nextPoll = j + pollRunes
-			}
+			pace.Steps(poller, poll.Interval/pollRunes)
 			j++
 		}
 		run := chars[i:j]
@@ -401,11 +391,8 @@ func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 				}
 			}
 			x := data[a]
-			for k := a; k < i-1; k += pollRunes {
-				if poller != nil && k > a {
-					poller.Poll()
-				}
-				end := min(k+pollRunes, i-1)
+			for lo, hi := range poll.Ranges(poller, i-1-a, pollRunes) {
+				k, end := a+lo, a+hi
 				copy(data[k:end], data[k+1:end+1])
 			}
 			data[i-1] = x

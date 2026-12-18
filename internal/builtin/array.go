@@ -1987,11 +1987,8 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 			cx.ThrowRangeError("invalid array length")
 		}
 		keyed := make([]keyedValue, len(vals))
-		for i := 0; i < len(vals); i += poll.Interval {
-			if i > 0 {
-				cx.Poll()
-			}
-			lengths |= keyValues(cx, keyed[i:], vals[i:min(i+poll.Interval, len(vals))])
+		for i, end := range poll.Ranges(cx, len(vals), poll.Interval) {
+			lengths |= keyValues(cx, keyed[i:], vals[i:end])
 		}
 		poll := cx
 		compareKeyed := func(a, b keyedValue) int {

@@ -143,11 +143,8 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 				break
 			}
 			if r, ok := cldr.VariantAliases.Lookup(v); ok {
-				for j := i; j+1 < len(id.Variants); j += sortChunk {
-					if poller != nil && j > i {
-						poller.Poll()
-					}
-					end := min(j+sortChunk, len(id.Variants)-1)
+				for lo, hi := range poll.Ranges(poller, len(id.Variants)-1-i, sortChunk) {
+					j, end := i+lo, i+hi
 					copy(id.Variants[j:end], id.Variants[j+1:end+1])
 				}
 				id.Variants[len(id.Variants)-1] = ""
@@ -297,11 +294,7 @@ func cloneStrings(poller poll.Poller, s []string) []string {
 		poller.Poll()
 	}
 	out := make([]string, len(s))
-	for i := 0; i < len(s); i += sortChunk {
-		if poller != nil && i > 0 {
-			poller.Poll()
-		}
-		end := min(i+sortChunk, len(s))
+	for i, end := range poll.Ranges(poller, len(s), sortChunk) {
 		copy(out[i:end], s[i:end])
 	}
 	return out

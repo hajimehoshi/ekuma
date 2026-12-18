@@ -26,20 +26,17 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 	if n > len(s) {
 		return -1
 	}
+	if n == 0 {
+		return 0
+	}
 	if n <= shortSub {
-		// The matches that start in a chunk end before the chunk's end plus n-1.
-		for i := 0; ; i += searchChunk {
-			if i > 0 && poller != nil {
-				poller.Poll()
-			}
-			end := min(len(s), i+searchChunk+n-1)
-			if j := strings.Index(string(s[i:end]), string(sub)); j >= 0 {
+		// Include the suffix of a match starting at the last candidate in each range.
+		for i, end := range poll.Ranges(poller, len(s)-n+1, searchChunk) {
+			if j := strings.Index(string(s[i:end+(n-1)]), string(sub)); j >= 0 {
 				return i + j
 			}
-			if end == len(s) {
-				return -1
-			}
 		}
+		return -1
 	}
 
 	// Candidates come from the first byte, as in strings.Index. Each failed candidate counts as
@@ -134,11 +131,7 @@ func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 	if poller == nil || len(a) <= poll.Interval {
 		return a == b
 	}
-	for i := 0; i < len(a); i += poll.Interval {
-		if i > 0 {
-			poller.Poll()
-		}
-		end := min(len(a), i+poll.Interval)
+	for i, end := range poll.Ranges(poller, len(a), poll.Interval) {
 		if a[i:end] != b[i:end] {
 			return false
 		}
@@ -148,11 +141,8 @@ func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 
 // indexByte is strings.IndexByte, calling poller between the chunks of a long s.
 func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
-	for i := 0; i < len(s); i += searchChunk {
-		if i > 0 && poller != nil {
-			poller.Poll()
-		}
-		if j := strings.IndexByte(string(s[i:min(len(s), i+searchChunk)]), c); j >= 0 {
+	for i, end := range poll.Ranges(poller, len(s), searchChunk) {
+		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
 			return i + j
 		}
 	}

@@ -188,11 +188,7 @@ func IsASCII(s String) bool {
 // IndexByte returns the index of the first instance of c in s, or -1,
 // calling poller periodically over long strings.
 func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
-	for i := 0; i < len(s); i += pollChunk {
-		if poller != nil && i > 0 {
-			poller.Poll()
-		}
-		end := min(i+pollChunk, len(s))
+	for i, end := range poll.Ranges(poller, len(s), pollChunk) {
 		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
 			return i + j
 		}
@@ -749,7 +745,7 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 		if i > 0 {
 			poller.Poll()
 		}
-		end := min(i+pollChunkSize, len(s))
+		end := i + min(pollChunkSize, len(s)-i)
 		if end < len(s) {
 			// Avoid splitting a valid multi-byte UTF-8 sequence across a chunk boundary.
 			for k := 0; k < 3 && end > i && !utf8.RuneStart(s[end]); k++ {
@@ -768,16 +764,16 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 
 	var b strings.Builder
 	b.Grow(min(len(s), pollChunkSize))
-	b.WriteString(s[:i])
-	nextPoll := i + pollChunkSize
-	invalid := false
+	for start, end := range poll.Ranges(poller, i, pollChunkSize) {
+		b.WriteString(s[start:end])
+	}
+	var pace poll.Pacer
+	var invalid bool
 	for i < len(s) {
-		if i >= nextPoll {
-			poller.Poll()
-			nextPoll = i + pollChunkSize
-		}
+		chunkStart := i
 		start := i
-		for i < len(s) && i < nextPoll {
+		end := i + min(pollChunkSize, len(s)-i)
+		for i < end {
 			if s[i] < utf8.RuneSelf {
 				i++
 				invalid = false
@@ -785,13 +781,11 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 			}
 			r, size := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && size == 1 {
-				if i > start {
-					b.WriteString(s[start:i])
-				}
+				b.WriteString(s[start:i])
 				if !invalid {
 					b.WriteString("\uFFFD")
-					invalid = true
 				}
+				invalid = true
 				i++
 				start = i
 				continue
@@ -799,9 +793,8 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 			i += size
 			invalid = false
 		}
-		if i > start {
-			b.WriteString(s[start:i])
-		}
+		b.WriteString(s[start:i])
+		pace.Steps(poller, i-chunkStart)
 	}
 	return String(b.String())
 }

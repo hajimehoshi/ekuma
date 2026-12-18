@@ -278,13 +278,10 @@ const (
 // the four-byte sequence at that byte.
 func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 	cs := make([]uint32, 0, min(poll.Interval, len(s)/(3*checkpointInterval)+1))
-	nextPoll := poll.Interval
+	var pace poll.Pacer
 	var unit int
 	for i := 0; i < len(s); {
-		if p != nil && i >= nextPoll {
-			p.Poll()
-			nextPoll = i + poll.Interval
-		}
+		start := i
 		if unit%checkpointInterval == 0 {
 			cs = append(cs, uint32(i)<<1)
 		}
@@ -305,6 +302,7 @@ func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 			i += 4
 			unit += 2
 		}
+		pace.Steps(p, i-start)
 	}
 	return cs
 }

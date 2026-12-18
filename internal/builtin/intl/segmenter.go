@@ -96,11 +96,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 		ascii = str.IsASCII()
 	} else {
 		ascii = true
-		for base := 0; base < len(s); base += poll.Interval {
-			if base > 0 {
-				cx.Poll()
-			}
-			end := min(base+poll.Interval, len(s))
+		for base, end := range poll.Ranges(cx, len(s), poll.Interval) {
 			if !wtf8.IsASCII(s[base:end]) {
 				ascii = false
 				nonASCIIStart = base
@@ -119,15 +115,11 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 	}
 	// Every code point starts with a byte that is not a continuation byte.
 	n := nonASCIIStart
-	for base := nonASCIIStart; base < len(s); base += poll.Interval {
-		if base > nonASCIIStart {
-			cx.Poll()
-		}
-		end := min(base+poll.Interval, len(s))
-		for i := base; i < end; i++ {
-			if s[i]&0xC0 != 0x80 {
-				n++
-			}
+	var pace poll.Pacer
+	for i := nonASCIIStart; i < len(s); i++ {
+		pace.Step(cx)
+		if s[i]&0xC0 != 0x80 {
+			n++
 		}
 	}
 	d := &segmentsData{
@@ -165,11 +157,7 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 	s := d.str.String()
 	// Check ASCII in polled chunks first; pure ASCII needs no checkpoint table.
 	allASCII := true
-	for base := 0; base < len(s); base += poll.Interval {
-		if base > 0 {
-			cx.Poll()
-		}
-		end := min(base+poll.Interval, len(s))
+	for base, end := range poll.Ranges(cx, len(s), poll.Interval) {
 		if !wtf8.IsASCII(s[base:end]) {
 			allASCII = false
 			break
@@ -276,12 +264,13 @@ func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 	}
 	const chunk = 1 << 14
 	runes := make([]rune, 0, smallWindow)
-	for i := 0; i < len(s); i += chunk {
+	for i := 0; i < len(s); {
 		cx.Poll()
-		end := min(i+chunk, len(s))
+		end := i + min(chunk, len(s)-i)
 		for j := i; j < end; j++ {
 			runes = append(runes, rune(s[j]))
 		}
+		i = end
 	}
 	return runes
 }

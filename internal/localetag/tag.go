@@ -117,7 +117,7 @@ func Lower(poller poll.Poller, s string) string {
 func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	firstUpper := -1
 	for i := 0; i < len(s); {
-		end := min(i+pollStep, len(s))
+		end := i + min(pollStep, len(s)-i)
 		for j := i; j < end; j++ {
 			if c := s[j]; 'A' <= c && c <= 'Z' {
 				firstUpper = j
@@ -148,14 +148,15 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	var b strings.Builder
 	poller.Poll()
 	b.Grow(len(s))
-	for i := 0; i < firstUpper; i += pollStep {
-		end := min(i+pollStep, firstUpper)
+	for i := 0; i < firstUpper; {
+		end := i + min(pollStep, firstUpper-i)
 		b.WriteString(s[i:end])
 		p.Steps(poller, (end-i)*pollWeight)
+		i = end
 	}
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
-		end := min(i+pollStep, len(s))
+		end := i + min(pollStep, len(s)-i)
 		for pos := i; pos < end; {
 			n := min(len(tmp), end-pos)
 			for j := range n {

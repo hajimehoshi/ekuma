@@ -140,11 +140,8 @@ func (t *Table) LineIndexBytes(poller poll.Poller) int {
 	}
 	// Bound the number of line breaks without constructing the index.
 	lines := 1
-	for start := 0; start < len(t.src); start += pollBytes {
-		if start > 0 && poller != nil {
-			poller.Poll()
-		}
-		s := string(t.src[start:min(start+pollBytes, len(t.src))])
+	for start, end := range poll.Ranges(poller, len(t.src), pollBytes) {
+		s := string(t.src[start:end])
 		lines += strings.Count(s, "\n") + strings.Count(s, "\r") + strings.Count(s, "\xe2")
 	}
 	return 4 * lines

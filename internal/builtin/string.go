@@ -911,7 +911,7 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			if i == cap(out) {
 				out = engine.GrowList(cx, out, int64(n))
 			}
-			out = out[:min(cap(out), i+poll.Interval)]
+			out = out[:i+min(poll.Interval, cap(out)-i)]
 			unitStrings(cx, out[i:], s, i)
 		}
 		return value.ObjectValue(cx.NewArray(out))
@@ -1237,10 +1237,10 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 		if pos > 0 {
 			cx.Poll()
 		}
-		end := min(pos+mapChunk, n)
+		end := pos + min(mapChunk, n-pos)
 		i := pos
 		if toUpper {
-			for ; i+8 <= end; i += 8 {
+			for ; end-i >= 8; i += 8 {
 				s := src[i : i+8]
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
@@ -1254,7 +1254,7 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 				}
 			}
 		} else {
-			for ; i+8 <= end; i += 8 {
+			for ; end-i >= 8; i += 8 {
 				s := src[i : i+8]
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
@@ -1322,13 +1322,10 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 	b.Grow(min(len(str), mapChunk))
 	writeStringChunks(cx, &b, str[:first])
 	var chunk [1024]byte
-	nextPoll := ((first / mapChunk) + 1) * mapChunk
+	var pace poll.Pacer
 	for pos := first; pos < len(str); {
-		if pos >= nextPoll {
-			cx.Poll()
-			nextPoll += mapChunk
-		}
-		end := min(pos+len(chunk), len(str))
+		end := pos + min(len(chunk), len(str)-pos)
+		pace.Steps(cx, end-pos)
 		mapASCIICaseBytes(chunk[:end-pos], str[pos:end], toUpper)
 		b.Write(chunk[:end-pos])
 		pos = end

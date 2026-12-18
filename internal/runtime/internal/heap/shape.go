@@ -151,11 +151,8 @@ func (s *Shape) OrderCap() int        { return cap(s.order) }
 // AppendEnumerableKeys appends the enumerable string keys of s to keys in property order.
 func (s *Shape) AppendEnumerableKeys(keys []PropKey) []PropKey {
 	if s.private {
-		for i := 0; i < len(s.order); i += poll.Interval {
-			if i > 0 {
-				s.space.Poll()
-			}
-			keys = appendEnumerableNames(keys, s, s.order[i:min(i+poll.Interval, len(s.order))])
+		for i, end := range poll.Ranges(s.space, len(s.order), poll.Interval) {
+			keys = appendEnumerableNames(keys, s, s.order[i:end])
 		}
 		return keys
 	}

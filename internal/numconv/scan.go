@@ -27,7 +27,7 @@ func callPoll(poller poll.Poller) {
 // between the steps of a long run.
 func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && DigitValue(s[i]) < radix {
 			i++
 		}
@@ -42,7 +42,7 @@ func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 // long run.
 func skipZeros(poller poll.Poller, s string, i int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}

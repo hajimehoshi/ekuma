@@ -116,7 +116,7 @@ func loneSurrogateIndex(p poll.Poller, s String) int {
 	// A0 or more.
 	var hits int
 	for i := 0; i < len(s); {
-		end := min(i+pollChunk, len(s))
+		end := i + min(pollChunk, len(s)-i)
 		j := strings.IndexByte(string(s[i:end]), 0xED)
 		if j < 0 {
 			i = end

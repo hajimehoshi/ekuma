@@ -309,22 +309,20 @@ const pollRunes = 1 << 14
 func replaceAll(poller poll.Poller, s, old, repl string) string {
 	var b strings.Builder
 	var start int
-	nextPoll := caseChunk
+	var pace poll.Pacer
 	for i := 0; i < len(s); {
-		if poller != nil && i >= nextPoll {
-			poller.Poll()
-			nextPoll = i + caseChunk
-		}
 		if strings.HasPrefix(s[i:], old) {
 			if b.Cap() == 0 {
 				b.Grow(min(len(s), caseChunk))
 			}
 			b.WriteString(s[start:i])
 			b.WriteString(repl)
+			pace.Steps(poller, len(old))
 			i += len(old)
 			start = i
 			continue
 		}
+		pace.Step(poller)
 		i++
 	}
 	if start == 0 {

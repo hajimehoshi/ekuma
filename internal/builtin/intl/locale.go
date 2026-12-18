@@ -63,7 +63,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 	const chunk = 1 << 16
 	firstUpper := -1
 	for i := 0; i < len(s); {
-		end := min(i+chunk, len(s))
+		end := i + min(chunk, len(s)-i)
 		for j := i; j < end; j++ {
 			c := s[j]
 			if c >= 0x80 {
@@ -94,14 +94,15 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 		return string(buf), true
 	}
 	var b strings.Builder
-	for i := 0; i < firstUpper; i += chunk {
-		end := min(i+chunk, firstUpper)
+	for i, end := range poll.Ranges(cx, firstUpper, chunk) {
 		b.WriteString(s[i:end])
+	}
+	if firstUpper > 0 {
 		cx.Poll()
 	}
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
-		end := min(i+chunk, len(s))
+		end := i + min(chunk, len(s)-i)
 		for pos := i; pos < end; {
 			n := min(len(tmp), end-pos)
 			for j := range n {

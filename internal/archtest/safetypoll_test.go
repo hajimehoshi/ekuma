@@ -2307,3 +2307,131 @@ func TestUnpolledCallerBoundary(t *testing.T) {
 		}
 	})
 }
+
+// TestPollingThresholds checks that polling offsets fit on narrow targets.
+func TestPollingThresholds(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			for _, file := range p.files {
+				ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.Ident:
+						if n.Name == "nextPoll" {
+							if _, ok := p.info.Defs[n].(*types.Var); ok {
+								t.Errorf("%v: use poll.Pacer or poll.Ranges instead of nextPoll", p.fset.Position(n.Pos()))
+							}
+						}
+					case *ast.BinaryExpr:
+						if n.Op == token.ADD {
+							checkPollAddition(t, p, n.X, n.Y, stack)
+							checkPollAddition(t, p, n.Y, n.X, stack)
+						}
+					case *ast.AssignStmt:
+						if n.Tok == token.ADD_ASSIGN {
+							checkPollAddition(t, p, n.Lhs[0], n.Rhs[0], stack)
+						}
+					}
+					return true
+				})
+			}
+		}
+	})
+}
+
+func pollOffset(p *checkedPackage, e ast.Expr) bool {
+	v := p.info.Types[e].Value
+	if v == nil || v.Kind() != constant.Int || constant.Compare(v, token.LSS, constant.MakeInt64(1<<14)) {
+		return false
+	}
+	e = ast.Unparen(e)
+	if call, ok := e.(*ast.CallExpr); ok && p.info.Types[call.Fun].IsType() {
+		return pollOffset(p, call.Args[0])
+	}
+	if sel, ok := e.(*ast.SelectorExpr); ok {
+		e = sel.Sel
+	}
+	id, ok := e.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	c, ok := p.info.Uses[id].(*types.Const)
+	if !ok || c.Pkg() == nil || c.Pkg().Path() != modulePath && !strings.HasPrefix(c.Pkg().Path(), modulePath+"/") {
+		return false
+	}
+	name := strings.ToLower(c.Name())
+	return strings.Contains(name, "poll") || strings.Contains(name, "chunk") ||
+		strings.HasSuffix(name, "step") || strings.HasSuffix(name, "interval")
+}
+
+func checkPollAddition(t *testing.T, p *checkedPackage, x, step ast.Expr, stack []ast.Node) {
+	if !pollOffset(p, step) || p.info.Types[x].Value != nil {
+		return
+	}
+	typ, ok := p.info.TypeOf(x).Underlying().(*types.Basic)
+	if !ok {
+		return
+	}
+	switch typ.Kind() {
+	case types.Int, types.Int32, types.Uint, types.Uint32:
+	default:
+		return
+	}
+ancestors:
+	for _, parent := range slices.Backward(stack) {
+		var cond ast.Expr
+		switch n := parent.(type) {
+		case *ast.BinaryExpr:
+			if n.Op == token.LAND && n.Y.Pos() <= x.Pos() {
+				cond = n.X
+			}
+		case *ast.IfStmt:
+			if n.Body.Pos() <= x.Pos() && x.End() <= n.Body.End() {
+				cond = n.Cond
+			}
+		case *ast.ForStmt:
+			if n.Body.Pos() <= x.Pos() || n.Post != nil && n.Post.Pos() <= x.Pos() {
+				cond = n.Cond
+			}
+		case *ast.FuncLit:
+			break ancestors
+		}
+		if cond != nil && boundsPollAddition(p, cond, x, step) {
+			return
+		}
+	}
+	t.Errorf("%v: %s addition of %s may wrap; use poll.Pacer, poll.Ranges, a subtraction bound or 64-bit arithmetic",
+		p.fset.Position(x.Pos()), typ, types.ExprString(step))
+}
+
+func boundsPollAddition(p *checkedPackage, cond, x, step ast.Expr) bool {
+	b, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	if b.Op == token.LAND {
+		return boundsPollAddition(p, b.X, x, step) || boundsPollAddition(p, b.Y, x, step)
+	}
+	if b.Op != token.GTR && b.Op != token.GEQ {
+		return false
+	}
+	diff, ok := ast.Unparen(b.X).(*ast.BinaryExpr)
+	if !ok || diff.Op != token.SUB || !samePollIndex(p, diff.Y, x) {
+		return false
+	}
+	limit := p.info.Types[b.Y].Value
+	return limit != nil && constant.Compare(limit, token.GEQ, p.info.Types[step].Value)
+}
+
+func samePollIndex(p *checkedPackage, a, b ast.Expr) bool {
+	switch a := ast.Unparen(a).(type) {
+	case *ast.Ident:
+		id, ok := ast.Unparen(b).(*ast.Ident)
+		return ok && p.info.Uses[a] == p.info.Uses[id]
+	case *ast.SelectorExpr:
+		sel, ok := ast.Unparen(b).(*ast.SelectorExpr)
+		return ok && a.Sel.Name == sel.Sel.Name && samePollIndex(p, a.X, sel.X)
+	}
+	return false
+}

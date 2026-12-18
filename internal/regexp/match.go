@@ -443,7 +443,7 @@ func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 			}
 			steps = 0
 		}
-		end := min(len(s), i+scanChunk)
+		end := i + min(scanChunk, len(s)-i)
 		var j int
 		if isLetter {
 			j = indexByte2(string(s[i:end]), c, c-32)
@@ -495,7 +495,7 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 	t := prog.first
 	for {
 		start := pos
-		stop := min(len(s), pos+scanChunk)
+		stop := pos + min(scanChunk, len(s)-pos)
 		if m.ascii {
 			switch prog.firstASCIICount {
 			case 1:
@@ -1728,14 +1728,15 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 	if len(prefix) <= scanChunk {
 		return s[:len(prefix)] == prefix
 	}
-	for off := 0; off < len(prefix); off += scanChunk {
+	for off := 0; off < len(prefix); {
 		if off > 0 {
 			m.poll()
 		}
-		end := min(len(prefix), off+scanChunk)
+		end := off + min(scanChunk, len(prefix)-off)
 		if s[off:end] != prefix[off:end] {
 			return false
 		}
+		off = end
 	}
 	return true
 }
@@ -1985,7 +1986,7 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 		return pos2, ok
 	}
 	lastStart := pos
-	stop := min(len(s), pos+scanChunk)
+	stop := pos + min(scanChunk, len(s)-pos)
 	pos, ok := m.star(in, pc, s[:stop], pos, uni)
 	// Each part has a frame of its own, which gives back the characters of the part.
 	rest := *in
@@ -1993,7 +1994,7 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 	for ok && pos >= stop && pos < len(s) {
 		m.poll()
 		lastStart = pos
-		stop = min(len(s), pos+scanChunk)
+		stop = pos + min(scanChunk, len(s)-pos)
 		pos, ok = m.star(&rest, pc, s[:stop], pos, uni)
 	}
 	if pos-lastStart > quickScan {
@@ -2093,7 +2094,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			}
 			return 0, false
 		}
-		for off := 0; off < n; off += scanChunk {
+		for off := 0; off < n; {
 			chunk := min(n-off, scanChunk)
 			if m.steps -= chunk; m.steps <= 0 {
 				m.poll()
@@ -2101,6 +2102,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			if s[pos+off:pos+off+chunk] != s[start+off:start+off+chunk] {
 				return 0, false
 			}
+			off += chunk
 		}
 		return pos + n, true
 	}

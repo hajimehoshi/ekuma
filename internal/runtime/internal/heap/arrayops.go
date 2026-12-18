@@ -74,7 +74,7 @@ func (r *RealmPart) fillPacking(o *Object, start, end int, x float64) bool {
 	// The new storage replaces elems only when it has every element of elems, so that an
 	// interruption leaves the elements of o as they were or as the fill makes them.
 	n := len(elems)
-	room := filledRoom(0, max(n, min(start+poll.Interval, end)), end)
+	room := filledRoom(0, max(n, start+min(poll.Interval, end-start)), end)
 	if iv, ok := isInt32Val(x); ok && kind == itemsInts && end >= packedIntThreshold {
 		ints := make([]int32, n, room)
 		writeInts(p, ints, elems[:start])
@@ -110,7 +110,7 @@ func fillPacked[T int32 | float64](p *Poller, o *Object, elems []T, start, end i
 		if i > start {
 			p.Poll()
 		}
-		next := min(i+poll.Interval, end)
+		next := i + min(poll.Interval, end-i)
 		if next > len(elems) {
 			if next > cap(elems) {
 				grown := make([]T, len(elems), filledRoom(cap(elems), next, end))
@@ -134,7 +134,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 		if i > start {
 			r.Poll()
 		}
-		next := min(i+poll.Interval, end)
+		next := i + min(poll.Interval, end-i)
 		elems := o.valueElems()
 		if next > len(elems) {
 			if next > cap(elems) {
@@ -496,14 +496,16 @@ func reversed[T int32 | float64](p *Poller, s []T) []T {
 // reverseCopy copies s into dst in reverse order, polling between chunks.
 func reverseCopy[T int32 | float64 | Value](p *Poller, dst, s []T) {
 	n := len(s)
-	for base := 0; base < n; base += poll.Interval {
+	for base := 0; base < n; {
 		if base > 0 {
 			p.Poll()
 		}
-		run := dst[base:min(base+poll.Interval, n)]
+		end := base + min(poll.Interval, n-base)
+		run := dst[base:end]
 		for i := range run {
 			run[i] = s[n-1-base-i]
 		}
+		base = end
 	}
 }
 

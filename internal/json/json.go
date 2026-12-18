@@ -26,7 +26,7 @@ func isSpace(c byte) bool {
 // poller is as for [scanNumber].
 func skipSpace(poller poll.Poller, s wtf8.String, i int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && isSpace(s[i]) {
 			i++
 		}
@@ -154,7 +154,7 @@ const scanStep = 1 << 16
 // a long run.
 func skipDigits(poller poll.Poller, s wtf8.String, i int) int {
 	for {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end && isDigit(s[i]) {
 			i++
 		}
@@ -175,7 +175,7 @@ func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.
 	start := i + 1
 	i = start
 	for i < len(s) {
-		end := min(len(s), i+scanStep)
+		end := i + min(scanStep, len(s)-i)
 		for i < end {
 			c := s[i]
 			if c == '"' {
@@ -199,27 +199,17 @@ escaped:
 	// The string has escapes. b joins the halves of a pair that an escape and the text around it form.
 	b.Reset()
 	writePolled := func(chunk wtf8.String) {
-		for off := 0; off < len(chunk); {
-			if off > 0 && poller != nil {
-				poller.Poll()
-			}
-			end := wtf8.ChunkEnd(chunk, off+min(scanStep, len(chunk)-off))
-			b.WriteString(chunk[off:end])
-			off = end
+		for part := range wtf8.Chunks(poller, chunk, scanStep) {
+			b.WriteString(part)
 		}
 	}
 	writePolled(s[start:i])
-	nextPoll := i + scanStep
+	var pace poll.Pacer
 	for {
 		run := i
 		for i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 0x20 {
 			i++
-			if i >= nextPoll {
-				if poller != nil {
-					poller.Poll()
-				}
-				nextPoll = i + scanStep
-			}
+			pace.Step(poller)
 		}
 		if i >= len(s) || s[i] < 0x20 {
 			return "", i, false, false
@@ -228,6 +218,7 @@ escaped:
 		if s[i] == '"' {
 			return b.String(), i + 1, false, true
 		}
+		escape := i
 		i++
 		if i >= len(s) {
 			return "", i, false, false
@@ -264,20 +255,16 @@ escaped:
 			return "", i, false, false
 		}
 		i++
-		if i >= nextPoll {
-			if poller != nil {
-				poller.Poll()
-			}
-			nextPoll = i + scanStep
-		}
+		pace.Steps(poller, i-escape)
 	}
 }
 
 // skipString scans a string whose opening quote is at i without building its contents.
 func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 	i++
-	nextPoll := i + scanStep
+	var pace poll.Pacer
 	for i < len(s) {
+		start := i
 		switch c := s[i]; {
 		case c == '"':
 			return i + 1, true
@@ -302,12 +289,7 @@ func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 			}
 		}
 		i++
-		if i >= nextPoll {
-			if poller != nil {
-				poller.Poll()
-			}
-			nextPoll = i + scanStep
-		}
+		pace.Steps(poller, i-start)
 	}
 	return i, false
 }
