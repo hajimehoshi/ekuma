@@ -8,11 +8,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-func checkASCIIDiff(tb testing.TB, pattern, subject string, flags regexp.Flags, start, maxStack int) {
+func checkASCIIDiff(tb testing.TB, poller poll.Poller, pattern, subject string, flags regexp.Flags, start, maxStack int) {
 	tb.Helper()
 	if len(subject) == 0 || !wtf8.IsASCII(wtf8.String(subject)) {
 		return
@@ -32,12 +33,12 @@ func checkASCIIDiff(tb testing.TB, pattern, subject string, flags regexp.Flags, 
 	var mASCII regexp.Matcher
 	mASCII.MaxStack = maxStack
 	mASCII.SetASCII(s, true)
-	capsASCII, errASCII := re.Match(nil, &mASCII, s, start)
+	capsASCII, errASCII := re.Match(poller, &mASCII, s, start)
 
 	var mGen regexp.Matcher
 	mGen.MaxStack = maxStack
 	mGen.SetASCII(s, false)
-	capsGen, errGen := re.Match(nil, &mGen, s, start)
+	capsGen, errGen := re.Match(poller, &mGen, s, start)
 
 	// runASCII may use slightly fewer backtrack frames than run (e.g. nextLiteralByte pruning
 	// in iStar), so at artificially tiny MaxStack budgets one path can overflow while the other
@@ -45,7 +46,7 @@ func checkASCIIDiff(tb testing.TB, pattern, subject string, flags regexp.Flags, 
 	// full match and capture parity whenever both complete.
 	if errors.Is(errASCII, regexp.ErrStackOverflow) || errors.Is(errGen, regexp.ErrStackOverflow) {
 		if maxStack < 4096 {
-			checkASCIIDiff(tb, pattern, subject, flags, start, 4096)
+			checkASCIIDiff(tb, poller, pattern, subject, flags, start, 4096)
 		}
 		return
 	}
@@ -169,6 +170,13 @@ func FuzzRegExpASCIIDiff(f *testing.F) {
 			start:    0,
 			maxStack: 64,
 		},
+		{
+			pattern:  `(A*(A*)*)*B`,
+			subject:  "AAAAAAAAAAAAAA0",
+			flags:    uint8(regexp.FlagGlobal | regexp.FlagIgnoreCase | regexp.FlagDotAll | regexp.FlagUnicode),
+			start:    0,
+			maxStack: 102,
+		},
 	}
 	for _, s := range seeds {
 		f.Add(s.pattern, s.subject, s.flags, s.start, s.maxStack)
@@ -191,6 +199,17 @@ func FuzzRegExpASCIIDiff(f *testing.F) {
 		if maxStack > 256 {
 			maxStack = 256
 		}
-		checkASCIIDiff(t, pattern, subject, flags, start, maxStack)
+		// A short subject can still backtrack for far longer than the fuzzer allows for one
+		// input, as nested quantifiers do. poller stops the matches.
+		poller := &stopAtPoller{n: 1 << 10}
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); !ok {
+					panic(r)
+				}
+				t.Skip("too slow")
+			}
+		}()
+		checkASCIIDiff(t, poller, pattern, subject, flags, start, maxStack)
 	})
 }
