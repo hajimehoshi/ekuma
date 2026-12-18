@@ -1115,3 +1115,28 @@ func TestStringBackingAcrossFunctionAndHost(t *testing.T) {
 		}
 	}
 }
+
+func TestIteratorWindowReleasesOldestOnYield(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	buf := make([]byte, 4096)
+	wp := weak.Make(&buf[0])
+	if err := vm.Global().Set(ctx, "first", vm.NewArrayBuffer(buf)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &vm, "window.js", `
+		const windows = Iterator.from({
+			next() {
+				const value = first;
+				first = null;
+				return {value, done: false};
+			}
+		}).windows(2);
+		windows.next();
+		0;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	waitWeakCollected(t, wp, "oldest item in suspended window")
+	runtime.KeepAlive(&vm)
+}

@@ -854,6 +854,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 				engine.Copy(cx, clone[:tail], h.buf[h.head:])
 				engine.Copy(cx, clone[tail:], h.buf[:h.head])
 			}
+			h.buf[h.head] = value.Undefined
 			return cx.NewArrayOf(clone), true
 		}
 	}
