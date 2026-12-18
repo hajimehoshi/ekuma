@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"container/list"
 	"errors"
 	"slices"
 	"strconv"
@@ -142,8 +143,9 @@ type Module struct {
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
 
-	asyncParents     []*Module
-	pendingAsyncDeps int
+	asyncParents list.List
+	// asyncDeps maps each pending dependency to this module's entry in its parent list.
+	asyncDeps map[*Module]*list.Element
 
 	// evalEnv is the job envelope captured when evaluation begins.
 	evalEnv jobEnvelope

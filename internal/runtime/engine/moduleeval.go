@@ -5,6 +5,7 @@ package engine
 
 import (
 	"cmp"
+	"container/list"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -77,7 +78,8 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 			s.evalError = e
 			s.hasError = true
 			s.evalEnv = jobEnvelope{}
-			s.asyncParents = nil
+			s.unlinkAsyncDeps(cx)
+			s.asyncParents.Init()
 		}
 		m.ref.realm.context.RejectCapability(m.topLevelCapability, e)
 	} else if m.asyncOrder <= 0 {
@@ -87,25 +89,30 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 }
 
 type moduleEvaluationFrame struct {
-	m         *Module
-	deps      []*Module
-	i         int
-	asyncDeps map[*Module]bool
+	m    *Module
+	deps []*Module
+	i    int
 }
 
-func (f *moduleEvaluationFrame) waitForModule(dep *Module) {
+func (m *Module) waitForModule(dep *Module) {
 	// Distinct imports can resolve to the same cycle root.
-	if len(f.deps) > 1 {
-		if f.asyncDeps[dep] {
-			return
-		}
-		if f.asyncDeps == nil {
-			f.asyncDeps = make(map[*Module]bool)
-		}
-		f.asyncDeps[dep] = true
+	if m.asyncDeps[dep] != nil {
+		return
 	}
-	f.m.pendingAsyncDeps++
-	dep.asyncParents = append(dep.asyncParents, f.m)
+	if m.asyncDeps == nil {
+		m.asyncDeps = make(map[*Module]*list.Element)
+	}
+	m.asyncDeps[dep] = dep.asyncParents.PushBack(m)
+}
+
+func (m *Module) unlinkAsyncDeps(cx *ExecutionContext) {
+	for dep, link := range m.asyncDeps {
+		cx.PollStep()
+		if dep.status != moduleEvaluated {
+			dep.asyncParents.Remove(link)
+		}
+	}
+	m.asyncDeps = nil
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root.
@@ -141,7 +148,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.dfsIndex = dfsIndex
 		m.dfsAncestorIndex = dfsIndex
 		dfsIndex++
-		m.pendingAsyncDeps = 0
+		m.asyncDeps = nil
 		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		*stack = append(*stack, m)
 		frames = append(frames, moduleEvaluationFrame{
@@ -165,7 +172,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.asyncOrder > 0 {
-			f.waitForModule(dep)
+			m.waitForModule(dep)
 		}
 		return heap.Undefined, true
 	}
@@ -194,9 +201,9 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			continue
 		}
 		frames = frames[:len(frames)-1]
-		if m.pendingAsyncDeps > 0 || m.node.Code().HasTLA {
+		if len(m.asyncDeps) > 0 || m.node.Code().HasTLA {
 			m.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
-			if m.pendingAsyncDeps == 0 {
+			if len(m.asyncDeps) == 0 {
 				cx.executeAsyncModule(m)
 			}
 		} else if e, ok := cx.Completion(func() {
@@ -514,35 +521,34 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		pacer.Steps(cx, modulePollStep)
 		mod := work[len(work)-1]
 		work = work[:len(work)-1]
-		parents := mod.asyncParents
-		if mod.status == moduleEvaluated || mod.asyncOrder == asyncOrderDone {
-			mod.asyncParents = nil
-		}
-		for _, p := range parents {
+		for link := mod.asyncParents.Front(); link != nil; link = link.Next() {
+			p := link.Value.(*Module)
+			delete(p.asyncDeps, mod)
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
 			if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
 				continue
 			}
 
-			if p.cycleRoot != nil && p.cycleRoot.hasError {
-				p.pendingAsyncDeps--
-				if p.pendingAsyncDeps == 0 {
-					p.asyncOrder = asyncOrderDone
-					p.evalEnv = jobEnvelope{}
-					p.markEvaluated()
-					work = append(work, p)
-				}
+			if len(p.asyncDeps) != 0 {
 				continue
 			}
-			p.pendingAsyncDeps--
-			if p.pendingAsyncDeps == 0 {
-				execList = append(execList, p)
-				inList[p] = true
-				if !p.node.Code().HasTLA {
-					work = append(work, p)
-				}
+			p.asyncDeps = nil
+			if p.cycleRoot != nil && p.cycleRoot.hasError {
+				p.asyncOrder = asyncOrderDone
+				p.evalEnv = jobEnvelope{}
+				p.markEvaluated()
+				work = append(work, p)
+				continue
 			}
+			execList = append(execList, p)
+			inList[p] = true
+			if !p.node.Code().HasTLA {
+				work = append(work, p)
+			}
+		}
+		if mod.status == moduleEvaluated || mod.asyncOrder == asyncOrderDone {
+			mod.asyncParents.Init()
 		}
 	}
 	slices.SortFunc(execList, func(a, b *Module) int {
@@ -579,22 +585,19 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			p.markEvaluated()
 
 			p.resolveEvaluation()
-			p.asyncParents = nil
+			p.asyncParents.Init()
 		}
 	}
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
 func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value) {
-	type frame struct {
-		m *Module
-		i int
-	}
-	var frames []frame
+	var frames []*Module
 	reject := func(m *Module) {
 		if m.status == moduleEvaluated {
 			return
 		}
+		m.unlinkAsyncDeps(cx)
 		m.evalError = e
 		m.hasError = true
 		m.markEvaluated()
@@ -605,23 +608,18 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		if c := m.topLevelCapability; c != nil {
 			m.ref.realm.context.RejectCapability(c, e)
 		}
-		frames = append(frames, frame{
-			m: m,
-		})
+		frames = append(frames, m)
 	}
 	reject(m)
 	var pacer poll.Pacer
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
-		top := &frames[len(frames)-1]
-		if top.i < len(top.m.asyncParents) {
-			p := top.m.asyncParents[top.i]
-			top.i++
-			reject(p)
+		top := frames[len(frames)-1]
+		if link := top.asyncParents.Front(); link != nil {
+			reject(top.asyncParents.Remove(link).(*Module))
 			continue
 		}
-		top.m.asyncParents = nil
 		frames = frames[:len(frames)-1]
 	}
 }

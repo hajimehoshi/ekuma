@@ -1094,3 +1094,30 @@ process.stdout.write(JSON.stringify({ok, logs: globalThis.__log}));
 		})
 	}
 }
+
+func TestFailedImporterReleasedWhileDependencyPending(t *testing.T) {
+	for _, failure := range []string{`throw 1`, `await Promise.reject(1)`} {
+		t.Run(failure, func(t *testing.T) {
+			f := newFailedSCCFixture(t, map[string]string{
+				"pending": `await __gate("pending")`,
+				"failure": failure,
+			})
+			p := f.evalModule("parent", `import "pending"; import "failure"`)
+			if state, _ := engine.PromiseStateOf(p); state != engine.PromiseRejected {
+				t.Fatalf("parent promise state = %v, want rejected", state)
+			}
+			parent := weak.Make(f.mods["parent"])
+			delete(f.mods, "parent")
+			for range 10 {
+				runtime.GC()
+				if parent.Value() == nil {
+					break
+				}
+			}
+			if parent.Value() != nil {
+				t.Error("pending dependency retained failed importer")
+			}
+			runtime.KeepAlive(f)
+		})
+	}
+}
