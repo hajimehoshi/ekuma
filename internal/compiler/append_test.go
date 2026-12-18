@@ -1168,7 +1168,7 @@ func TestExclusiveReadsPreservedAcrossFusedSkip(t *testing.T) {
 				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
 				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
 				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},
 		},

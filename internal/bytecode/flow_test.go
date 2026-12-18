@@ -598,8 +598,8 @@ func TestTrimClearBitAndKShlDiscardAdd(t *testing.T) {
 			code: []bytecode.Instr{
 				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
 				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 2},
+				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 0},
 			},
 			wantClear: 2,
 		},
@@ -608,16 +608,26 @@ func TestTrimClearBitAndKShlDiscardAdd(t *testing.T) {
 			code: []bytecode.Instr{
 				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
 				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},
 			wantClear: 4,
 		},
 		{
-			name: "unfused OpBitAndK + OpShlK without FlagDiscard trims dead temp",
+			name: "shift without FlagDiscard writes the shared destination",
 			code: []bytecode.Instr{
 				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
 				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8},
+				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+			wantClear: 2,
+		},
+		{
+			name: "non-accumulating OpAdd cannot skip the mask write",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
+				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
 				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},

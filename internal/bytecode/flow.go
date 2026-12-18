@@ -371,7 +371,10 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if second != pc+1 || third != pc+2 {
 		return false
 	}
-	if fusionTriple(code[pc:pc+3]) || IsBitAndShlAdd(code, pc) {
+	if code[pc].Op == OpBitAndK {
+		return code[pc].FuseNext() && code[second].FuseNext() && canFuseBitAndShlAdd(code, pc)
+	}
+	if fusionTriple(code[pc : pc+3]) {
 		return true
 	}
 	return code[pc].Op == OpGetPropAdd && CanPromoteGetPropAdd(code, pc)
@@ -410,16 +413,17 @@ func SkipsDestWriteWhenFused(code []Instr, pc int) bool {
 	return false
 }
 
-// IsBitAndShlAdd reports whether code[pc] is an [OpBitAndK] fused with a following
-// [OpShlK] with [FlagDiscard] and [OpAdd].
+func canFuseBitAndShlAdd(code []Instr, pc int) bool {
+	first, second := code[pc], code[pc+1]
+	return first.Op == OpBitAndK && second.Op == OpShlK &&
+		fusionPair(first, second, pc) && fusionPair(second, code[pc+2], pc+1)
+}
+
+// IsBitAndShlAdd reports whether a fused shift and addition can skip writing
+// the destination of the [OpBitAndK] at pc.
 func IsBitAndShlAdd(code []Instr, pc int) bool {
-	if pc < 0 || pc+2 >= len(code) {
-		return false
-	}
-	in := code[pc]
-	return in.Op == OpBitAndK && code[pc+1].Op == OpShlK &&
-		code[pc+1].A == in.A && code[pc+1].B == in.A && code[pc+1].Discard() &&
-		code[pc+2].Op == OpAdd
+	return pc >= 0 && pc+2 < len(code) && code[pc+1].A == code[pc].A &&
+		code[pc+1].Discard() && canFuseBitAndShlAdd(code, pc)
 }
 
 // ClearFrom returns the first register from [Func.NumParams] on that a new frame must clear.

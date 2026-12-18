@@ -487,6 +487,18 @@ func TestFusionDifferential(t *testing.T) {
 			})()`,
 		},
 		{
+			name: "BitAndShlAdd",
+			src: `(() => {
+				function right(y, s) { s += (y & 7) << 1; return s; }
+				function left(y) { y = ((y & 7) << 1) + y; return y; }
+				function keepShift(y, s) { y &= 7; y <<= 1; s += y; return [s, y]; }
+				function keepBoth(y, s, z) { y &= 7; z = y << 1; s += z; return [s, y, z]; }
+				function addMask(y) { y &= 7; y += y << 1; return y; }
+				function double(y, s) { s = (y & 7) << 1; s += s; return s; }
+				return [right(5, 10), left(13), keepShift(13, 10), keepBoth(13, 10), addMask(13), double(13, 10)];
+			})()`,
+		},
+		{
 			name: "MulAdd_Numbers_BigInts_Aliased",
 			src: `(function() {
 				function ma1(a, b, s) {
