@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -189,8 +190,6 @@ func TestContainerValidationOrder(t *testing.T) {
 	}
 	assertVMUsable(t, &other)
 }
-ther)
-}
 
 type callbackError func()
 
@@ -296,4 +295,71 @@ func TestPromiseRejectInterrupt(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestOwnerlessReceiverDuringStop(t *testing.T) {
+	var vm ekuma.VM
+	obj := vm.Global()
+	child, cancel := context.WithCancel(t.Context())
+	cancel()
+	f := vm.FuncOf("f", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		if _, err := obj.Get(child, "x"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("nested Get returned %v", err)
+		}
+		if _, err := obj.InstanceOf(ctx, ekuma.Undefined()); !errors.Is(err, context.Canceled) {
+			t.Errorf("InstanceOf returned %v, want cancellation", err)
+		}
+		buf := vm.NewArrayBuffer(nil)
+		vm.DetachArrayBuffer(vm.ValueOf(buf))
+		vm.NewSyntheticModule("named", map[string]ekuma.Value{"x": obj})
+		vm.NewDefaultExportSyntheticModule("default", obj)
+		return nil, nil
+	})
+	if _, err := f.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Errorf("Invoke returned %v, want cancellation", err)
+	}
+}
+
+func TestOwnerlessReceiverInPureCallback(t *testing.T) {
+	for _, operand := range []string{"key", "argument"} {
+		t.Run(operand, func(t *testing.T) {
+			var vm ekuma.VM
+			obj := vm.Global()
+			vm.SetClock(func() time.Time {
+				if operand == "key" {
+					ekuma.Undefined().GetWithValueKey(t.Context(), obj)
+				} else {
+					ekuma.Null().Invoke(t.Context(), nil, obj)
+				}
+				return time.Time{}
+			})
+			if p := recoverHostPanic(func() { evalScript(t.Context(), &vm, "Date.now()") }); p == nil {
+				t.Error("reentry did not panic")
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	}
+}
+
+func TestForeignOwnerInPureCallback(t *testing.T) {
+	var owner, other ekuma.VM
+	obj := owner.Global()
+	dep := owner.NewSyntheticModule("dep", nil)
+	other.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return dep, nil
+	})
+	m, err := other.ParseModule(t.Context(), "main", "import 'dep'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.SetClock(func() time.Time {
+		assertForeignPanic(t, recoverHostPanic(func() { other.ValueOf(obj) }))
+		if p := recoverHostPanic(func() { m.LoadRequestedModules(t.Context()) }); p != "ekuma: module loader returned a Module of another VM" {
+			t.Errorf("unexpected loader panic %v", p)
+		}
+		return time.Unix(0, 0)
+	})
+	run(t, &owner, "Date.now()")
+	assertVMUsable(t, &owner)
+	checkUnusable(t, func() { other.Global() })
 }

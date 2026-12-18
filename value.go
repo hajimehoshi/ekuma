@@ -133,7 +133,10 @@ func Null() Value {
 // Type returns the type of v.
 func (v Value) Type() Type {
 	v.owner().checkReentry()
-	e := v.value
+	return valueType(v.value)
+}
+
+func valueType(e value.Value) Type {
 	switch {
 	case e.IsUndefined():
 		return TypeUndefined

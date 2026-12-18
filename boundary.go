@@ -32,15 +32,13 @@ func foreignValueSummary(v Value) string {
 		}
 		return wtf8.DisplayUTF8(s)
 	}
-	return v.String()
+	return "<" + valueType(v.value).String() + ">"
 }
 
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) value.Value {
 	if owner := v.owner(); owner != nil {
-		if owner.e.Unusable() {
-			panic("ekuma: VM is unusable")
-		}
+		owner.e.CheckUsable()
 		if owner != vm {
 			panic("ekuma: value belongs to another VM: " + foreignValueSummary(v))
 		}
@@ -109,32 +107,41 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	return err
 }
 
-// A primitive receiver can lack an owner. In that case the first bound operand
-// determines which VM the remaining direct operands must belong to.
-func (vm *VM) checkOperand(v Value) *VM {
-	if vm == nil {
-		vm = v.owner()
+// The first bound operand supplies the VM for entry and ownership checks.
+func (v Value) checkOperand(host *VM) (*VM, error) {
+	if host != nil {
+		host.acceptValue(v)
+		return host, nil
 	}
-	vm.acceptValue(v)
-	return vm
-}
-
-func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
-	host := v.owner()
+	host = v.owner()
 	host.checkReentry()
 	if host != nil && host.e.Unusable() {
 		host.e.CheckUsable()
 		if err := host.resume(); err != nil {
-			return Value{}, err
+			return nil, err
 		}
 	}
-	target := host.checkOperand(direct)
+	return host, nil
+}
+
+func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
+	host, err := v.checkOperand(nil)
+	if err != nil {
+		return Value{}, err
+	}
+	host, err = direct.checkOperand(host)
+	if err != nil {
+		return Value{}, err
+	}
 	for _, arg := range args {
 		if val, ok := arg.(Value); ok {
-			target = target.checkOperand(val)
+			host, err = val.checkOperand(host)
+			if err != nil {
+				return Value{}, err
+			}
 		}
 	}
-	if host == nil || v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
+	if v.owner() == nil || v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
 		return Value{}, &ValueError{
 			Method: method,
 			Type:   v.Type(),
@@ -235,8 +242,8 @@ func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err err
 	if m.vm == nil || m.m == nil {
 		panic("ekuma: module loader returned an uninitialized Module")
 	}
-	m.vm.initIfNeeded()
 	if m.vm != vm {
+		m.vm.e.CheckUsable()
 		panic("ekuma: module loader returned a Module of another VM")
 	}
 	return m.m, nil
