@@ -2392,7 +2392,7 @@ func hasDurationDigitalUnitOption(opts map[string]any) bool {
 }
 
 // classifyDocumentedDiff returns a short named reason if a mismatch between Ekuma and Node/V8
-// matches one of the documented intentional differences in README.md or
+// matches one of the documented intentional differences in BEHAVIOR.md or
 // internal/builtin/intl/pluralrules.go, or a narrow known Node/ICU version-drift or
 // implementation-defined AvailableLocales difference. Returns "" for unexpected mismatches.
 func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, meta nodeVersionMeta) string {
@@ -2424,13 +2424,13 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 	locales := caseLocaleStrings(c.Locales)
 	nodeOlderThanCLDR49 := isNodeCLDROlderThan49(meta)
 
-	// Rule 7 (README.md): Best-fit locale matching keeps the lookup match of a request whose
+	// Rule 7 (BEHAVIOR.md): Best-fit locale matching keeps the lookup match of a request whose
 	// script is too far from every available locale, such as ha for ha-Arab, where ICU selects
 	// the default locale.
 	if c.API != "Locale" && opts["localeMatcher"] != "lookup" {
 		for _, loc := range locales {
 			if strings.EqualFold(loc, "ha-Arab") {
-				return "best-fit-script-distance (README.md)"
+				return "best-fit-script-distance (BEHAVIOR.md)"
 			}
 		}
 	}
@@ -2550,7 +2550,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		// and counts Bidi_Control marks as code points (collapsing "\u061c-", "\u200e-", "\u200e¥", "٪\u061c").
 		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
 			icuNumberRangeCollapseDiff(c.Method, opts, ekumaRes, nodeRes) {
-			return "icu-formatRange-ambiguous-collapse (README.md)"
+			return "icu-formatRange-ambiguous-collapse (BEHAVIOR.md)"
 		}
 		// ICU NumberRangeFormatter swaps leading collapsed unit+RLM and LRM+sign on Hebrew narrow unit ranges.
 		if hasHebrewPrefix(locales) && opts["style"] == "unit" &&
@@ -2732,7 +2732,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 
 	case "Collator":
-		// Rule 2 (README.md): In root collation, Ekuma sorts Han by code point and ICU sorts
+		// Rule 2 (BEHAVIOR.md): In root collation, Ekuma sorts Han by code point and ICU sorts
 		// by radical and stroke.
 		if len(c.Args) == 2 {
 			s0, s1 := argString(c.Args[0]), argString(c.Args[1])
@@ -2740,7 +2740,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				!hasLanguagePrefix(locales, "zh") &&
 				!hasLanguagePrefix(locales, "ja") &&
 				!hasLanguagePrefix(locales, "ko") {
-				return "collator-root-han-order (README.md)"
+				return "collator-root-han-order (BEHAVIOR.md)"
 			}
 		}
 		// CLDR 49 vs Node CLDR < 49: German (de) added de/eor tailoring with [reorder others digit].
@@ -2786,37 +2786,37 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 
 	case "Segmenter":
-		// Rule 3 (README.md): Dictionary word boundaries for CJK/Thai/Khmer/Burmese across
+		// Rule 3 (BEHAVIOR.md): Dictionary word boundaries for CJK/Thai/Khmer/Burmese across
 		// locales, and Greek sentence breaks at '?'.
 		if len(c.Args) == 1 {
 			s := argString(c.Args[0])
 			gran, _ := opts["granularity"].(string)
 			if gran == "word" && containsDictionaryWordScript(s) {
-				return "segmenter-dictionary-word-boundaries (README.md)"
+				return "segmenter-dictionary-word-boundaries (BEHAVIOR.md)"
 			}
 			if gran == "sentence" && hasLanguagePrefix(locales, "el") && strings.Contains(s, "?") {
-				return "segmenter-greek-sentence-question-mark (README.md)"
+				return "segmenter-greek-sentence-question-mark (BEHAVIOR.md)"
 			}
 		}
 
 	case "DisplayNames":
-		// Rule 4 (README.md): DisplayNames uses a regular CLDR variant's canonical subtag when
+		// Rule 4 (BEHAVIOR.md): DisplayNames uses a regular CLDR variant's canonical subtag when
 		// the display locale has no translation, and canonical language code (or undefined with
 		// fallback: "none") for untranslated subtags.
 		if len(c.Args) == 1 {
 			code := argString(c.Args[0])
 			typ, _ := opts["type"].(string)
 			if typ == "language" && (strings.Contains(code, "-rozaj") || strings.Contains(code, "-1996") || code == "zz" || code == "und") {
-				return "displaynames-canonical-subtag-fallback (README.md)"
+				return "displaynames-canonical-subtag-fallback (BEHAVIOR.md)"
 			}
 			if typ == "region" && code == "XQ" {
-				return "displaynames-canonical-subtag-fallback (README.md)"
+				return "displaynames-canonical-subtag-fallback (BEHAVIOR.md)"
 			}
 			if typ == "script" && code == "Qaaa" {
-				return "displaynames-canonical-subtag-fallback (README.md)"
+				return "displaynames-canonical-subtag-fallback (BEHAVIOR.md)"
 			}
 			if typ == "currency" && code == "ZZZ" {
-				return "displaynames-canonical-subtag-fallback (README.md)"
+				return "displaynames-canonical-subtag-fallback (BEHAVIOR.md)"
 			}
 			if nodeOlderThanCLDR49 {
 				// CLDR 49 / ICU 79 vs Node CLDR < 49: primary dialect names apply nested bracket
@@ -2854,11 +2854,11 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 
 	case "DurationFormat":
-		// Rule 5 (README.md): DurationFormat separates digital-style fields per CLDR duration
+		// Rule 5 (BEHAVIOR.md): DurationFormat separates digital-style fields per CLDR duration
 		// patterns (e.g. Serbian 'sr' / legacy alias 'sh' using '.' where ICU uses ':').
 		if (opts["style"] == "digital" || hasDurationDigitalUnitOption(opts)) &&
 			(hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) {
-			return "durationformat-digital-separator (README.md)"
+			return "durationformat-digital-separator (BEHAVIOR.md)"
 		}
 		// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) unit-long end list pattern changed from
 		// "{0} ו{1}" to "{0}, {1}".
@@ -2876,13 +2876,13 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 
 	case "DateTimeFormat":
-		// Rule 6 (README.md): Root metazone name resolution (e.g. London winter GMT) and
+		// Rule 6 (BEHAVIOR.md): Root metazone name resolution (e.g. London winter GMT) and
 		// formatRange interval pattern selection from resolved single-date patterns.
 		hasNamedTZ := isNamedTimeZoneStyle(opts["timeZoneName"]) || opts["timeStyle"] == "long" || opts["timeStyle"] == "full"
 		if tz, _ := opts["timeZone"].(string); (tz == "Europe/London" || tz == "+00:00") &&
 			hasNamedTZ &&
 			isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, c.Method == "formatRange" || c.Method == "formatRangeToParts") {
-			return "datetimeformat-root-metazone (README.md)"
+			return "datetimeformat-root-metazone (BEHAVIOR.md)"
 		}
 		if c.Method == "formatRange" || c.Method == "formatRangeToParts" {
 			if (opts["timeZoneName"] == "shortOffset" || opts["timeZoneName"] == "longOffset") &&
@@ -2898,7 +2898,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "icu-formatRange-collapses-flexible-dayperiod"
 			}
 			if formatRangeEnglishSpaceOnly(c.Method, ekumaRes, nodeRes) {
-				return "datetimeformat-formatRange-en-space (README.md)"
+				return "datetimeformat-formatRange-en-space (BEHAVIOR.md)"
 			}
 			if c.Method == "formatRangeToParts" && formatRangeToPartsLiteralMergeOnly(ekumaRes, nodeRes) {
 				return "datetimeformat-formatRangeToParts-literal-merge"
@@ -2907,7 +2907,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "datetimeformat-formatRange-extreme-date-metazone"
 			}
 			if formatRangePunctuationOrSpaceOnly(c.Method, ekumaRes, nodeRes) {
-				return "datetimeformat-formatRange-punctuation-or-space (README.md)"
+				return "datetimeformat-formatRange-punctuation-or-space (BEHAVIOR.md)"
 			}
 		}
 		// Ekuma returns modern canonical IANA time zone names (Asia/Kolkata), whereas ICU
@@ -3110,7 +3110,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "datetimeformat-appendItems-unusual-skeleton"
 			}
 			if (c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["month"] != nil && opts["year"] == nil {
-				return "datetimeformat-formatRange-omitted-year (README.md)"
+				return "datetimeformat-formatRange-omitted-year (BEHAVIOR.md)"
 			}
 		}
 		// Historical pre-1970 generic metazone name (e.g. America/New_York "Eastern Time" vs "New York Time").

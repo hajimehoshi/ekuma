@@ -298,7 +298,7 @@ Additional static invariant tests outside `internal/archtest/` include:
   `internal/icutest/upstream-paths.tsv`.
 - `license_test.go`: Verifies `SPDX-License-Identifier` and `SPDX-FileCopyrightText` headers across
   all `.go` files and checks that every `LICENSE*`/`NOTICE*` file in the repository is linked from
-  `README.md`'s `## License` section.
+  `DISTRIBUTION.md`.
 
 ### Where to add regression tests
 

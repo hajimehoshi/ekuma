@@ -153,7 +153,7 @@ func TestLicenseSPDXHeaders(t *testing.T) {
 	}
 }
 
-func TestLicenseREADMENotices(t *testing.T) {
+func TestLicenseDistributionNotices(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("repository filesystem walk is unsupported on js/wasm")
 	}
@@ -170,10 +170,18 @@ func TestLicenseREADMENotices(t *testing.T) {
 		after = section
 	}
 
+	if !strings.Contains(after, "](DISTRIBUTION.md)") {
+		t.Error("README.md ## License section does not link to DISTRIBUTION.md")
+	}
+
+	data, err = os.ReadFile("DISTRIBUTION.md")
+	if err != nil {
+		t.Fatalf("read DISTRIBUTION.md: %v", err)
+	}
 	linkRe := regexp.MustCompile(`\[[^\]]+\]\(([^)]+)\)`)
-	matches := linkRe.FindAllStringSubmatch(after, -1)
+	matches := linkRe.FindAllStringSubmatch(string(data), -1)
 	if len(matches) == 0 {
-		t.Fatal("found no links in README.md ## License section")
+		t.Fatal("found no links in DISTRIBUTION.md")
 	}
 
 	linked := map[string]bool{}
@@ -188,19 +196,19 @@ func TestLicenseREADMENotices(t *testing.T) {
 		linked[clean] = true
 		info, err := os.Stat(filepath.FromSlash(target))
 		if err != nil {
-			t.Errorf("README.md License link %q: %v", target, err)
+			t.Errorf("DISTRIBUTION.md link %q: %v", target, err)
 			continue
 		}
 		if info.IsDir() {
-			t.Errorf("README.md License link %q is a directory, want file", target)
+			t.Errorf("DISTRIBUTION.md link %q is a directory, want file", target)
 			continue
 		}
 		if info.Size() == 0 {
-			t.Errorf("README.md License link %q is empty", target)
+			t.Errorf("DISTRIBUTION.md link %q is empty", target)
 		}
 	}
 	if checked == 0 {
-		t.Error("found no relative notice or license file links in README.md ## License section")
+		t.Error("found no relative notice or license file links in DISTRIBUTION.md")
 	}
 
 	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
@@ -219,7 +227,7 @@ func TestLicenseREADMENotices(t *testing.T) {
 		}
 		rel := filepath.ToSlash(path)
 		if !linked[rel] {
-			t.Errorf("license/notice file %s is not linked from README.md ## License section", rel)
+			t.Errorf("license/notice file %s is not linked from DISTRIBUTION.md", rel)
 		}
 		return nil
 	})
