@@ -171,15 +171,20 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 	}
 }
 
-// underFrame calls f, which must not throw, with the frame of g at its suspension or return.
+// underFrame calls f with the frame of g at its suspension or return.
 func (g *generator) underFrame(f func()) {
 	cx := g.bodyContext()
 	n := len(cx.frames)
+	if n >= maxFrames {
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	}
 	state := g.state
 	cx.pushGenFrame(g, 0)
+	defer func() {
+		cx.unwindTo(n)
+		g.state = state
+	}()
 	f()
-	cx.unwindTo(n)
-	g.state = state
 }
 
 // resumeAsync runs the async generator g from its suspension until it awaits,

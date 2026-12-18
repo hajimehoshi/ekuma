@@ -703,13 +703,11 @@ func (g *generator) tryAwait(v heap.Value, kind reactionKind) bool {
 	}
 	// A property read sees the suspended function, including when a return
 	// request resumes an async generator at yield.
-	var ok bool
-	g.underFrame(func() {
-		ok = cx.protect(func() {
+	return cx.protect(func() {
+		g.underFrame(func() {
 			cx.awaitValue(v, action)
 		})
 	})
-	return ok
 }
 
 // tryAwait registers action for v, or does nothing and returns false when a property read can run code.

@@ -312,8 +312,11 @@ func (ag *agent) releaseFrames() {
 // at most maxFrames, which the caller does not exceed.
 func (ag *agent) appendFrame() *frame {
 	n := len(ag.frames)
+	if n >= maxFrames {
+		panic("engine: too many frames")
+	}
 	if n == cap(ag.frames) {
-		frames := make([]frame, n+1, max(min(2*n, maxFrames), n+1))
+		frames := make([]frame, n+1, min(max(2*n, 1), maxFrames))
 		copy(frames, ag.frames)
 		ag.frames = frames
 	} else {
