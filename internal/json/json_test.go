@@ -480,34 +480,35 @@ func TestStringifyArray(t *testing.T) {
 
 	t.Run("BigInt", func(t *testing.T) {
 		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
 		var s json.Stringifier
+		stringify := cx.NewFunction("stringify", func(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
+			return s.Stringify(cx, args[0], value.Undefined, value.Undefined)
+		})
 		largeBig, _ := new(big.Int).SetString("123456789012345678901234567890", 10)
 		for _, tc := range []struct {
 			name string
 			val  value.Value
 		}{
-			{"small", cx.NewBigIntInt64(42)},
-			{"large", cx.NewBigInt(largeBig)},
+			{
+				name: "small",
+				val:  cx.NewBigIntInt64(42),
+			},
+			{
+				name: "large",
+				val:  cx.NewBigInt(largeBig),
+			},
 		} {
 			arr := value.ObjectValue(cx.NewArray([]value.Value{value.Number(1), tc.val}))
-			threw := false
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						threw = true
-					}
-				}()
-				_ = s.Stringify(cx, arr, value.Undefined, value.Undefined)
-			}()
-			if !threw {
-				t.Errorf("%s BigInt: expected TypeError panic", tc.name)
+			_, err := cx.HostCall(stringify, value.Undefined, []value.Value{arr})
+			if e, ok := errors.AsType[*value.Error](err); !ok || !e.Value.IsObject() || cx.ProtoOf(e.Value.Object()) != cx.Intrinsic(value.IntrinsicTypeErrorPrototype) {
+				t.Errorf("%s BigInt: got %v, want TypeError", tc.name, err)
 			}
 		}
 
 		// With BigInt.prototype.toJSON defined, BigInt elements must fall back to serialize with index keys.
 		var keys []wtf8.String
-		bigProto := cx.NewOrdinaryObject()
-		cx.SetIntrinsic(value.IntrinsicBigIntPrototype, bigProto)
+		bigProto := cx.Intrinsic(value.IntrinsicBigIntPrototype)
 		cx.Set(bigProto, value.NamedKey(cx.Intern("toJSON")), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 			if len(args) > 0 && args[0].IsString() {
 				keys = append(keys, args[0].String())

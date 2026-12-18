@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/json"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -145,6 +146,7 @@ func TestParserScratchCleared(t *testing.T) {
 
 func TestStringifierScratchCleared(t *testing.T) {
 	cx, host := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
 	var p json.Parser
 	var s json.Stringifier
 
@@ -260,9 +262,13 @@ func TestStringifierScratchCleared(t *testing.T) {
 	withBigInt := cx.NewOrdinaryObject()
 	cx.Define(withBigInt, cx.Intern("a"), value.Number(1), value.FlagsData)
 	cx.Define(withBigInt, cx.Intern("big"), cx.NewBigIntInt64(42), value.FlagsData)
-	mustThrow(t, "bigint error", func() {
-		_ = s.Stringify(cx, value.ObjectValue(withBigInt), value.Undefined, value.Undefined)
+	stringifyBigInt := cx.NewFunction("stringifyBigInt", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+		return s.Stringify(cx, value.ObjectValue(withBigInt), value.Undefined, value.Undefined)
 	})
+	_, err := cx.HostCall(stringifyBigInt, value.Undefined, nil)
+	if e, ok := errors.AsType[*value.Error](err); !ok || !e.Value.IsObject() || cx.ProtoOf(e.Value.Object()) != cx.Intrinsic(value.IntrinsicTypeErrorPrototype) {
+		t.Errorf("bigint error: got %v, want TypeError", err)
+	}
 	assertStringifierClean(t, &s)
 
 	// Throwing Proxy getOwnPropertyDescriptor mid-EnumerableOwnKeys after earlier keys were appended
