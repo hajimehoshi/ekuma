@@ -165,13 +165,14 @@ runtime/collection.Table.trimBlocks	shrink-clones block pointer table when <= ca
 runtime/engine.ExecutionContext.ConcatStrings	exact checked output length after polled size sum
 runtime/engine.ExecutionContext.CreateSyntheticModule	sorts host-supplied export names
 runtime/engine.ExecutionContext.applyDecoratorsToElementDefinition	reverses element decorator initializers (bounded by decorator syntax count)
-runtime/engine.ExecutionContext.arith	BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits
+runtime/engine.ExecutionContext.arith	And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 runtime/engine.ExecutionContext.asyncModuleExecutionFulfilled	sorts async parent module list
 runtime/engine.ExecutionContext.concatASCIIBytesString	bounded to short ASCII byte prefix
 runtime/engine.ExecutionContext.concatStringASCIIBytes	bounded to short ASCII byte suffix
 runtime/engine.ExecutionContext.dynamicImportAttributes	sorts import attributes list
 runtime/engine.ExecutionContext.growNatives	grows native call frame slice capped to maxNatives
 runtime/engine.ExecutionContext.regExpLiteralFor	bounded to short literal cache
+runtime/engine.ExecutionContext.shiftBigInt	input words plus whole shift words <= poll.Interval, at most one extra carry word
 runtime/engine.ExecutionContext.sortIndexKeys	sorts object index keys
 runtime/engine.FinalizationRegistry.shrinkCells	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak
 runtime/engine.FinalizationRegistry.shrinkTokens	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak

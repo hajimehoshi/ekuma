@@ -67,12 +67,12 @@ regexp.parser.decimal	clamped to math.MaxInt32 before converting to int
 runtime/collection.Table.resize	proportional share n * kind / live where kind <= live and n is an int
 runtime/engine.ExecutionContext.NewArrayBufferObject	checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 runtime/engine.ExecutionContext.TransferArrayBuffer	checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
-runtime/engine.ExecutionContext.arith	Lsh checked against MaxBigIntBits (<= math.MaxInt32); Rsh checked <= 1<<30
 runtime/engine.ExecutionContext.bigIntParseLimit	clamped to MaxBigIntBits (1 << 30)
 runtime/engine.ExecutionContext.defineOwnProperty	guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 runtime/engine.ExecutionContext.getIndex	guarded by uint(i) < uint(StringLength()) (an int)
 runtime/engine.ExecutionContext.getOwnProperty	guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 runtime/engine.ExecutionContext.indexString	guarded by i < indexStringCount
+runtime/engine.ExecutionContext.shiftBigInt	shift count checked in [-MaxBigIntBits, MaxBigIntBits] before conversion
 runtime/engine.ExecutionContext.tailArrayLike	clamped to MaxCallArgs (1<<24)
 runtime/engine.ExecutionContext.typedArraySet	guarded by uint(i) < uint(t.FixedLength()) (an int)
 runtime/engine.ExecutionContext.typedArraySetElement	guarded by uint64(i) <= math.MaxInt

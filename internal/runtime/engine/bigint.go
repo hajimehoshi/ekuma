@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -232,6 +233,13 @@ func (cx *ExecutionContext) addSubBigInts(a, b heap.Value, subtract, accumulate 
 	if max(len(x), len(y)) > bigIntInlineWords {
 		if !subtract && heap.PollerInterrupted(&cx.space.Poller) {
 			cx.Poll()
+		}
+		if max(len(x), len(y)) > poll.Interval {
+			op := bytecode.OpAdd
+			if subtract {
+				op = bytecode.OpSub
+			}
+			return cx.linearBigInt(op, x, y, xNegative, yNegative)
 		}
 		z := new(big.Int)
 		if subtract {

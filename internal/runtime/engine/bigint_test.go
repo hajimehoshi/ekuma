@@ -562,3 +562,37 @@ func TestBigIntConversionAndBufferLimits(t *testing.T) {
 		t.Errorf("zero-bit boolean conversion: %v, %v", v, err)
 	}
 }
+
+func TestLargeLinearBigInt(t *testing.T) {
+	cx := engine.NewExecutionContextWithBigIntResultLimit(1 << 25)
+	builtin.Install(cx)
+	x := new(big.Int).Lsh(big.NewInt(-1), 1<<23)
+	y := new(big.Int).Sub(big.NewInt(3), x)
+	for _, op := range bigIntOperators {
+		b := y
+		switch op.expr {
+		case "x + y", "x - y", "x & y", "x | y", "x ^ y", "-x", "~x":
+		case "x << y", "x >> y":
+			b = big.NewInt(67)
+		default:
+			continue
+		}
+		fn, err := runScript(cx, "large", "(function(x,y){return "+op.expr+"})")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got heap.Value
+		p := engine.PollerOf(cx)
+		heap.PollerStartPollWatchdog(p, 0, nil)
+		cx.Run(func() {
+			got = cx.Call(fn.Object(), heap.Undefined, heap.NewBigInt(x), heap.NewBigInt(b))
+		})
+		count, _ := heap.PollerStopPollWatchdog(p)
+		if count < 2 {
+			t.Errorf("%s polled %d times, want at least 2", op.expr, count)
+		}
+		if got.BigInt().Cmp(op.want(x, b)) != 0 {
+			t.Errorf("%s differs from math/big", op.expr)
+		}
+	}
+}

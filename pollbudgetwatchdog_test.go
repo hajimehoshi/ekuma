@@ -480,6 +480,9 @@ func TestFirstPollBudget(t *testing.T) {
 		code  string
 	}{
 		{
+			code: `1n << 40000000n`,
+		},
+		{
 			setup: fmt.Sprintf(`const text = "x".repeat(%d); text.length`, pickSize(1<<20, 256<<10)),
 			code:  `text.split("")`,
 		},

@@ -741,8 +741,6 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 	case bytecode.OpMul:
 		return cx.mulBigInts(x, y)
 	}
-	// The bitwise operations and the shifts on huge BigInts cannot stop once they start, so a
-	// pending interruption is taken before them.
 	if heap.PollerInterrupted(&cx.space.Poller) {
 		cx.Poll()
 	}
@@ -780,40 +778,21 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			r.Exp(a, b, nil)
 		}
 		cx.CheckBigIntBits(int64(r.BitLen()))
-	case bytecode.OpBitOr:
-		r.Or(a, b)
-		cx.CheckBigIntBits(int64(r.BitLen()))
-	case bytecode.OpBitAnd:
-		r.And(a, b)
-		cx.CheckBigIntBits(int64(r.BitLen()))
-	case bytecode.OpBitXor:
-		r.Xor(a, b)
+	case bytecode.OpBitOr, bytecode.OpBitAnd, bytecode.OpBitXor:
+		if max(len(a.Bits()), len(b.Bits())) > poll.Interval {
+			return cx.linearBigInt(op, a.Bits(), b.Bits(), a.Sign() < 0, b.Sign() < 0)
+		}
+		switch op {
+		case bytecode.OpBitOr:
+			r.Or(a, b)
+		case bytecode.OpBitAnd:
+			r.And(a, b)
+		case bytecode.OpBitXor:
+			r.Xor(a, b)
+		}
 		cx.CheckBigIntBits(int64(r.BitLen()))
 	case bytecode.OpShl, bytecode.OpShr:
-		n := b
-		if op == bytecode.OpShr {
-			n = new(big.Int).Neg(b)
-		}
-		switch {
-		case !n.IsInt64() || n.Int64() > 1<<30:
-			if n.Sign() > 0 && a.Sign() != 0 {
-				cx.ThrowRangeError("maximum BigInt size exceeded")
-			}
-			if a.Sign() < 0 && n.Sign() < 0 {
-				r.SetInt64(-1)
-			}
-		case n.Sign() >= 0:
-			if a.Sign() != 0 {
-				cx.CheckBigIntBits(int64(a.BitLen()) + n.Int64())
-				r.Lsh(a, uint(n.Int64()))
-			}
-		case n.Int64() < -(1 << 30):
-			if a.Sign() < 0 {
-				r.SetInt64(-1)
-			}
-		default:
-			r.Rsh(a, uint(-n.Int64()))
-		}
+		return cx.shiftBigInt(a, b, op == bytecode.OpShr)
 	case bytecode.OpUShr:
 		cx.ThrowTypeError("BigInts have no unsigned right shift, use >> instead")
 	default:
@@ -830,7 +809,21 @@ func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
 	if x.IsNumber() {
 		return heap.Number(-x.Number())
 	}
-	return heap.NewBigInt(new(big.Int).Neg(x.BigInt()))
+	cx.PollStep()
+	a := x.BigInt()
+	if len(a.Bits()) > poll.Interval {
+		cx.Poll()
+		z := make([]big.Word, len(a.Bits()))
+		for start, end := range poll.Ranges(cx, len(z), poll.Interval) {
+			poll.Copy(cx, z[start:end], a.Bits()[start:end])
+		}
+		r := new(big.Int).SetBits(z)
+		if a.Sign() > 0 {
+			r.Neg(r)
+		}
+		return heap.NewBigInt(r)
+	}
+	return heap.NewBigInt(new(big.Int).Neg(a))
 }
 
 func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
@@ -841,7 +834,12 @@ func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
 	if x.IsNumber() {
 		return heap.Number(float64(^numconv.ToInt32(x.Number())))
 	}
-	r := new(big.Int).Not(x.BigInt())
+	cx.PollStep()
+	a := x.BigInt()
+	if len(a.Bits()) > poll.Interval {
+		return cx.linearBigInt(bytecode.OpBitNot, a.Bits(), nil, a.Sign() < 0, false)
+	}
+	r := new(big.Int).Not(a)
 	cx.CheckBigIntBits(int64(r.BitLen()))
 	return heap.NewBigInt(r)
 }
