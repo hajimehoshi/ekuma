@@ -135,7 +135,7 @@ func newBigIntObject(n int) (*bigIntObject, []big.Word) {
 	}
 }
 
-// AccumulateBigInt returns the BigInt with the given sign and normalized magnitude of up to
+// ValueAccumulateBigInt returns the BigInt with the given sign and normalized magnitude of up to
 // [BigIntInlineWords]+1 words, reusing v if its caller owns it exclusively.
 func ValueAccumulateBigInt(v Value, words []big.Word, negative bool) Value {
 	if result, ok := bigIntFromWords64(words, negative); ok {

@@ -42,8 +42,9 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 // matched by [errors.AsType], or with a new Error object of the promise's realm whose
 // [ScriptError.Unwrap] returns v. It panics if v is a typed-nil error pointer or
 // the matched [*ScriptError] holds a value from another VM. Unwrap must not form cycles.
-// A rejected promise without a handler is reported to the callback of
-// [VM.SetUnhandledRejection] after the jobs ran, unless ctx stops them.
+//
+// If the promise still has no handler after the jobs run, the callback set by
+// [VM.SetUnhandledRejection] receives the rejection unless ctx stops the jobs.
 func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
 	return enterPromiseSettle(ctx, r, v, true)
 }

@@ -635,10 +635,11 @@ func (vm *VM) leaveContainer(i int) {
 // than 2^24 containers and elements in total throw a RangeError. Returning (nil, nil) yields
 // JavaScript null; return [Undefined], nil to yield undefined.
 //
-// A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
-// and any other error throws a new Error object made from the error, with its message.
+// On a non-nil error, the result is ignored and the function throws the value of the
+// first [*ScriptError] matched by [errors.AsType]. A value from another VM causes a panic.
+// If there is no match, the function throws a new Error object with the error's message.
 // [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
-// On error the result is ignored. Unwrap must not form cycles.
+// Unwrap must not form cycles.
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a non-constructor JavaScript function of the initial realm with length 0 that

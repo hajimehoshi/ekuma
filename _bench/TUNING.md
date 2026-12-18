@@ -40,17 +40,21 @@ jump table for `switch i.Op`. The jump might be `JMP 0(R10)(DX*8)` on amd64 or `
 Run these commands from the repository root.
 
 ```sh
-GOARCH=amd64 go test -c -o /tmp/ekuma-amd64.test . && \
-  go tool objdump -s 'engine\.\(\*agent\)\.execFast$' /tmp/ekuma-amd64.test
-GOARCH=arm64 go test -c -o /tmp/ekuma-arm64.test . && \
-  go tool objdump -s 'engine\.\(\*agent\)\.execFast$' /tmp/ekuma-arm64.test
+GOOS=linux GOARCH=amd64 go test -c -o /tmp/ekuma-amd64.test ./internal/runtime/engine && \
+  go tool objdump -s '/internal/runtime/engine\.\(\*agent\)\.execFast$' /tmp/ekuma-amd64.test
+GOOS=linux GOARCH=arm64 go test -c -o /tmp/ekuma-arm64.test ./internal/runtime/engine && \
+  go tool objdump -s '/internal/runtime/engine\.\(\*agent\)\.execFast$' /tmp/ekuma-arm64.test
 ```
 
-`internal/engine/fastpath_test.go` verifies via `objdump` and DWARF on `amd64` and `arm64` that
-`(*agent).execFast` contains no unexpected Go `CALL` instructions, but register pressure can still
-cause stack spills on `amd64` (unlike `arm64`, which has more general-purpose registers). A store
-moved out of the loop head can still run on fast paths, so measure the instruction count of the
-whole workload.
+On `amd64` and `arm64` hosts, `TestExecFastPathsCallNothing` in
+`internal/runtime/engine/fastpath_test.go` builds test binaries for both `linux/amd64` and
+`linux/arm64` (only the host target with `-short`). It uses `objdump` and DWARF to check for
+unexpected Go `CALL` instructions in `execFast` and allows at most two stack spills at the
+dispatch head on `amd64` and none on `arm64`. In the same file, `TestTierDispatchSSOT`
+checks the `execFast` and `execQuiet` switches against the generated opcode metadata.
+
+A store moved out of the loop head can still run on fast paths, so measure the instruction
+count of the whole workload.
 
 A virtual machine often has no hardware counters. On Linux, cachegrind of
 [Valgrind](https://valgrind.org/) counts the instructions that a test binary executes, and the

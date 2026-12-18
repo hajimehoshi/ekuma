@@ -44,7 +44,7 @@ func TestQuietContextBoundary(t *testing.T) {
 		}
 		// quiet holds the functions with a quiet.Context, the methods of quietReceivers and the pair steps.
 		var quiet []string
-		// below holds the functions of the storage and quiet packages. They cannot name what is
+		// below holds the functions of the heap and quiet packages. They cannot name what is
 		// forbidden, but function values and interfaces can lead to it.
 		var below []string
 		// diagnostic holds the functions of storageLookups.

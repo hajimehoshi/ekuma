@@ -52,7 +52,7 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	}
 }
 
-// KeyOfStringUnpolled returns the property key for the string s without polling for interruptions.
+// RealmKeyOfStringUnpolled returns the property key for the string s without polling for interruptions.
 // It does not keep s.
 func RealmKeyOfStringUnpolled(r *RealmPart, s wtf8.String) PropKey {
 	if i, ok := StringIndex(s); ok {
@@ -63,7 +63,7 @@ func RealmKeyOfStringUnpolled(r *RealmPart, s wtf8.String) PropKey {
 	}
 }
 
-// IndexName returns the key under which the array index i is stored in a shape.
+// RealmIndexName returns the key under which the array index i is stored in a shape.
 func RealmIndexName(r *RealmPart, i uint32) *Object {
 	if i < 10 {
 		return Character(byte('0' + i)).o
@@ -76,7 +76,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 	return r.strings.add(wtf8.CloneUnpolled(s))
 }
 
-// IndexKey returns the interned key for the index i, or nil when the key is not interned,
+// SpaceIndexKey returns the interned key for the index i, or nil when the key is not interned,
 // in which case no object has a property with that key.
 func SpaceIndexKey(sp *Space, i uint32) *Object {
 	if i < 10 {
@@ -114,7 +114,7 @@ type shortText struct {
 	buf [shortstrings.MaxBytes]byte
 }
 
-// ShortQueryKey returns the query key for the short string v, which is not interned.
+// SpaceShortQueryKey returns the query key for the short string v, which is not interned.
 func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 	data := shortstrings.Bytes(math.Float64bits(v.n))
 	n := len(ObjectRawString(v.o))
@@ -139,7 +139,7 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 	}
 }
 
-// QueryStringKey returns the query key for the string o.
+// SpaceQueryStringKey returns the query key for the string o.
 func SpaceQueryStringKey(sp *Space, o *Object) QueryKey {
 	c := o.String()
 	if len(c) > 0 && c[0] >= '0' && c[0] <= '9' {
@@ -157,7 +157,6 @@ func SpaceQueryStringKey(sp *Space, o *Object) QueryKey {
 		ObjectSetExtState(o, k)
 		return QueryKey{key: k}
 	}
-	// String above has already normalized the key for readers of RawString.
 	return QueryKey{key: o, idx: MissingKey}
 }
 

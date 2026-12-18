@@ -222,7 +222,7 @@ func growElemsCap(elemsLen, elemsCap int, i uint32) bool {
 	return int64(i) < int64(elemsCap) || int64(i) <= n+n/2+16
 }
 
-// DeleteElement deletes the dense element at index i of o, which must exist.
+// RealmDeleteElement deletes the dense element at index i of o, which must exist.
 // It returns false without changing o if boxing would exceed [MaxValueSliceLen].
 func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
 	if !o.elemsFit(int64(o.elemsLen), false) {
@@ -274,8 +274,8 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 	return true
 }
 
-// AddIndex creates the data property with the array index i on o, which has no such own property.
-// It reports false when o does not allow it or [Object.ElemOverflows] reports true.
+// RealmAddIndex creates the data property with the array index i on o, which has no such own property.
+// It reports false when o does not allow it or [ObjectElemOverflows] reports true.
 func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bool {
 	if o.flags&objNotExtensible != 0 {
 		return false
@@ -349,7 +349,7 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 	return true
 }
 
-// SetSparseIndex stores val at sparse array index i on o when o is a plain sparse array or object
+// RealmSetSparseIndex stores val at sparse array index i on o when o is a plain sparse array or object
 // with no indexed prototype properties. It returns (stored, handled); when handled is false the
 // caller must take the general [[Set]] path.
 func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, handled bool) {
@@ -445,7 +445,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	return true
 }
 
-// ShiftSparseElements removes the first element of a plain sparse array whose elements are stored
+// RealmShiftSparseElements removes the first element of a plain sparse array whose elements are stored
 // in a private shape, shifts its remaining sparse index properties down by one, and returns the
 // removed value. It reports false and leaves o unchanged when the general shift path is needed.
 func RealmShiftSparseElements(r *RealmPart, o *Object) (Value, bool) {

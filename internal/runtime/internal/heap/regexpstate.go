@@ -71,7 +71,7 @@ func (o *Object) IsRegExpObject() bool {
 	return o.class == ClassRegExp
 }
 
-// RegExpState returns the internal state of a RegExp object, or (nil, false) for other classes.
+// ObjectRegExpState returns the internal state of a RegExp object, or (nil, false) for other classes.
 func ObjectRegExpState(o *Object) (*RegExpState, bool) {
 	if o.class != ClassRegExp {
 		return nil, false
@@ -126,7 +126,7 @@ type LegacyRegExpMatch struct {
 	hasMatch       bool
 }
 
-// Set populates m from caps without zeroing unused group slots.
+// LegacyRegExpMatchSet populates m from caps without zeroing unused group slots.
 func LegacyRegExpMatchSet(m *LegacyRegExpMatch, caps []int) {
 	if len(caps) < 2 {
 		m.hasMatch = false
@@ -145,7 +145,7 @@ func LegacyRegExpMatchSet(m *LegacyRegExpMatch, caps []int) {
 	m.hasMatch = true
 }
 
-// Set2 populates m with a single whole-match span and no capturing groups.
+// LegacyRegExpMatchSet2 populates m with a single whole-match span and no capturing groups.
 func LegacyRegExpMatchSet2(m *LegacyRegExpMatch, start, end int) {
 	m.spans[0] = start
 	m.spans[1] = end
@@ -155,7 +155,7 @@ func LegacyRegExpMatchSet2(m *LegacyRegExpMatch, start, end int) {
 	m.hasMatch = true
 }
 
-// CopyFrom copies the active spans of src into m.
+// LegacyRegExpMatchCopyFrom copies the active spans of src into m.
 func LegacyRegExpMatchCopyFrom(m *LegacyRegExpMatch, src *LegacyRegExpMatch) {
 	if !src.hasMatch {
 		m.hasMatch = false
@@ -218,25 +218,25 @@ func (r *RealmPart) setLegacyRegExpSubject(s Value) {
 	}
 }
 
-// UpdateLegacyRegExpStaticProperties records the subject and capture indices of a RegExp match.
+// RealmUpdateLegacyRegExpStaticProperties records the subject and capture indices of a RegExp match.
 func RealmUpdateLegacyRegExpStaticProperties(r *RealmPart, s Value, caps []int) {
 	r.setLegacyRegExpSubject(s)
 	LegacyRegExpMatchSet(&r.legacyRegExp.match, caps)
 }
 
-// UpdateLegacyRegExpStaticProperties2 records a match with a single span from start to end.
+// RealmUpdateLegacyRegExpStaticProperties2 records a match with a single span from start to end.
 func RealmUpdateLegacyRegExpStaticProperties2(r *RealmPart, s Value, start, end int) {
 	r.setLegacyRegExpSubject(s)
 	LegacyRegExpMatchSet2(&r.legacyRegExp.match, start, end)
 }
 
-// UpdateLegacyRegExpStaticPropertiesMatch records the subject and a pre-extracted legacy match.
+// RealmUpdateLegacyRegExpStaticPropertiesMatch records the subject and a pre-extracted legacy match.
 func RealmUpdateLegacyRegExpStaticPropertiesMatch(r *RealmPart, s Value, m *LegacyRegExpMatch) {
 	r.setLegacyRegExpSubject(s)
 	LegacyRegExpMatchCopyFrom(&r.legacyRegExp.match, m)
 }
 
-// InitLegacyRegExpStaticProperties initializes the legacy RegExp static properties of r to empty strings.
+// RealmInitLegacyRegExpStaticProperties initializes the legacy RegExp static properties of r to empty strings.
 func RealmInitLegacyRegExpStaticProperties(r *RealmPart) {
 	l := &r.legacyRegExp
 	l.input = EmptyString()
@@ -244,7 +244,7 @@ func RealmInitLegacyRegExpStaticProperties(r *RealmPart) {
 	l.match.hasMatch = false
 }
 
-// InvalidateLegacyRegExpStaticProperties clears the legacy RegExp static properties of r.
+// RealmInvalidateLegacyRegExpStaticProperties clears the legacy RegExp static properties of r.
 func RealmInvalidateLegacyRegExpStaticProperties(r *RealmPart) {
 	l := &r.legacyRegExp
 	l.input = Undefined

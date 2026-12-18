@@ -18,7 +18,7 @@ import (
 	"testing"
 )
 
-// storageFiles are the files of the storage package that own raw storage, with the reasons. The
+// storageFiles are the files of the heap package that own raw storage, with the reasons. The
 // fields of the structs that they declare are raw.
 var storageFiles = map[string]string{
 	"value.go":          "values",
@@ -107,7 +107,7 @@ type rawAccesses struct {
 	free    bool
 }
 
-// rawUsers is the list of the declarations outside the storage package that use raw storage.
+// rawUsers is the list of the declarations outside the heap package that use raw storage.
 const rawUsers = "rawusers.txt"
 
 // The sections of the list.
@@ -119,7 +119,7 @@ const (
 	rawReadsOnly = "[reads]"
 )
 
-// TestRawStorage tests that the declarations outside the storage package that store to raw storage, refer
+// TestRawStorage tests that the declarations outside the heap package that store to raw storage, refer
 // to it, create it, or read properties from it are those in testdata/rawusers.txt, so that the list
 // can only shrink unless a line of it is edited.
 //

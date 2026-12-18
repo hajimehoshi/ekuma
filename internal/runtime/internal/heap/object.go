@@ -55,7 +55,7 @@ const objKept = objIsProto
 // Its bit is that of objNotExtensible, which strings never use.
 const objShortPlaceholder = objNotExtensible
 
-// objOwnedText marks a string whose backing text is known to be smaller than minDetachParentBytes
+// objOwnedText marks a string whose backing text is known to be smaller than limits.MinDetachBackingBytes
 // and not a slice of a larger string. Its bit is that of objExotic, which strings never use.
 const objOwnedText = objExotic
 
@@ -88,7 +88,7 @@ const packedInts = packedNums << 1
 const packedMask = packedNums | packedInts
 
 // sharedTail is the bit of [Object.pinned] that marks an object sharing another object's
-// read-only [objectTail] (in particular [RealmPart.NewArrayOfConstants] sharing the template's
+// read-only [objectTail] (in particular [RealmNewArrayOfConstants] sharing the template's
 // tail). Any write to the tail must give the object a tail of its own first via [Object.ownTail].
 const sharedTail = packedInts << 1
 
@@ -166,7 +166,7 @@ type Object struct {
 	pinned uint8
 
 	// length is the length of an array (which is at least its element count), 0 or the array index
-	// plus one for a string (see [Object.ArrayIndex]), or packed slotLen | slotCap<<16 for objects
+	// plus one for a string (see [ObjectArrayIndex]), or packed slotLen | slotCap<<16 for objects
 	// with properties other than arrays (when slotCap < slotCapOverflow; larger capacities and
 	// array slot counts live in [objectMeta]).
 	length uint32
@@ -181,13 +181,13 @@ type Object struct {
 
 	// slots points to the values of the named properties in the order of the shape. Primitive
 	// values have none: a string or a symbol is a [textObject] whose text begins at this offset.
-	// See [Object.RawString].
+	// See [ObjectRawString].
 	slots *Value
 }
 
-// RawString returns the stored bytes of a string or the description of a symbol.
-// The bytes are reversed when [objReversed] is set. For packed short string
-// placeholders, only the byte length is meaningful.
+// ObjectRawString returns the stored WTF-8 bytes of a string or the description of a symbol.
+// Strings backed by [StringBuf] or [DequeBuf] are in forward order.
+// For packed short string placeholders, only the byte length is meaningful.
 func ObjectRawString(o *Object) wtf8.String {
 	if ValidateExec && o.kind != KindString && o.kind != KindSymbol {
 		panic("storage: RawString on non-string/symbol object")
@@ -281,7 +281,7 @@ func (o *Object) checkSetDequeText(d *DequeBuf) {
 	}
 }
 
-// ClearBuilder records that the string o is no longer the tail or the head of a builder.
+// ObjectClearBuilder detaches the string o from its builder.
 func ObjectClearBuilder(o *Object) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: ClearBuilder on non-string or short-string placeholder")
@@ -345,15 +345,14 @@ type objectTail struct {
 	elemsLen  int
 	elemsCap  int
 
-	// fn is set for a callable object. A closure must call OwnFunction before changing its state.
+	// fn is set for a callable object. A closure must call ObjectOwnFunction before changing its state.
 	fn *Function
 
 	// ext is the internal state of a built-in object or the push size hint of a closure.
-	// For a string it is the [dequeBuf] whose both ends the string is, or, for a string that is
-	// not interned, the interned string with the same content once that was looked up. For a
-	// symbol it is true when the symbol has a description.
+	// A string may store its cached property key here directly or in [stringMeta].
+	// For a symbol it is true when the symbol has a description.
 	// When the object has side data, ext is its *objectMeta, or *weakEntries when it only has
-	// weak collection entries, which holds the internal state instead. See [Object.ExtState]
+	// weak collection entries, which holds the internal state instead. See [ObjectExtState]
 	// and [Object.meta].
 	ext any
 }
@@ -411,7 +410,7 @@ type weakTail struct {
 	entries weakEntries
 }
 
-// stringMeta holds cached UTF-16 indexing metadata for a non-ASCII string.
+// stringMeta caches UTF-16 indexing information and the interned key of a string.
 type stringMeta struct {
 	// length and cursor are the cached UTF-16 view of a string that is not ASCII:
 	// its length, or 0 before it is known, and the position of the most recent access.
@@ -444,7 +443,7 @@ type objectMeta struct {
 	// shiftedElems is the number of unused values before the elements of an array in their
 	// storage, left by removing the first elements. It counts only while the elements have the
 	// capacity shiftedCap: growing them makes the capacity greater, and the operations that can
-	// make it smaller keep the two in step. See [Object.ElemsStorage].
+	// make it smaller keep the two in step. See [ObjectElemsStorage].
 	shiftedElems int
 	shiftedCap   int
 
@@ -493,7 +492,7 @@ func (o *Object) SetHostData(data any) {
 	o.ensureMeta().hostData = data
 }
 
-// ExtState returns the internal state of o.
+// ObjectExtState returns the internal state of o.
 func ObjectExtState(o *Object) any {
 	switch ext := o.ext.(type) {
 	case *objectMeta:
@@ -510,7 +509,7 @@ func ObjectExtState(o *Object) any {
 	}
 }
 
-// SetExtState sets the internal state of o to v.
+// ObjectSetExtState sets the internal state of o to v.
 func ObjectSetExtState(o *Object, v any) {
 	if ValidateExec && o.isShortPlaceholder() {
 		panic("storage: SetExtState on short-string placeholder")
@@ -540,7 +539,7 @@ func ObjectSetExtState(o *Object, v any) {
 	}
 }
 
-// ExtConcatCount returns the concatenation count of the string o, or 0.
+// ObjectExtConcatCount returns the concatenation count of the string o, or 0.
 func ObjectExtConcatCount(o *Object) ConcatCount {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: ExtConcatCount on non-string")
@@ -548,7 +547,7 @@ func ObjectExtConcatCount(o *Object) ConcatCount {
 	return ConcatCount(o.pinned & concatCountMask)
 }
 
-// CachedKey returns the cached interned property key for the string o, and reports whether there
+// ObjectCachedKey returns the cached interned property key for the string o, and reports whether there
 // is one.
 func ObjectCachedKey(o *Object) (*Object, bool) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
@@ -649,7 +648,7 @@ func (o *Object) ensureWeak() *weakEntries {
 	}
 }
 
-// DelegatesPropertyAccess reports whether a lookup must use the object's property operations
+// ObjectDelegatesPropertyAccess reports whether a lookup must use the object's property operations
 // even when its storage has no matching key.
 func ObjectDelegatesPropertyAccess(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
@@ -658,7 +657,7 @@ func ObjectDelegatesPropertyAccess(o *Object) bool {
 	return o.flags&objExotic != 0 && o.shape.family == DelegatedRoot
 }
 
-// IndicesInElements reports whether elems accounts for all own indexed properties.
+// ObjectIndicesInElements reports whether elems accounts for all own indexed properties.
 func ObjectIndicesInElements(o *Object) bool {
 	return (o.kind == KindObject && o.class == ClassObject || o.kind == KindArray) && o.flags&(objSparse|objExotic) == 0
 }
@@ -674,7 +673,7 @@ func (o *Object) hasSpecialNamedProperties() bool {
 	return o.flags&objExotic != 0 || o.pinned&pinnedGlobalSlots != 0
 }
 
-// IsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
+// ObjectIsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
 // shape without exotic, prototype, extensibility, or global-object checks.
 func ObjectIsPlainFieldTarget(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
@@ -683,7 +682,7 @@ func ObjectIsPlainFieldTarget(o *Object) bool {
 	return o.class == ClassObject && o.flags&(objNotExtensible|objIsProto|objExotic) == 0 && o.pinned&pinnedGlobalSlots == 0
 }
 
-// IsPlainIndexedDeleteTarget reports whether deleting an array index on o can update elems
+// ObjectIsPlainIndexedDeleteTarget reports whether deleting an array index on o can update elems
 // directly without falling back to DeleteProp (excluding exotic, sparse, String, and TypedArray).
 func ObjectIsPlainIndexedDeleteTarget(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
@@ -692,7 +691,7 @@ func ObjectIsPlainIndexedDeleteTarget(o *Object) bool {
 	return o.flags&(objExotic|objSparse) == 0 && o.class != ClassString && o.class != ClassTypedArray
 }
 
-// IsPlainOwnKeysTarget reports whether o's enumerable own keys can be read directly from its
+// ObjectIsPlainOwnKeysTarget reports whether o's enumerable own keys can be read directly from its
 // elements and shape without invoking OwnKeys.
 func ObjectIsPlainOwnKeysTarget(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
@@ -702,7 +701,7 @@ func ObjectIsPlainOwnKeysTarget(o *Object) bool {
 		o.flags&(objSparse|objExotic) == 0 && o.pinned&pinnedGlobalSlots == 0
 }
 
-// IsPlainForInTarget reports whether for-in can enumerate o's own keys from elems and shape
+// ObjectIsPlainForInTarget reports whether for-in can enumerate o's own keys from elems and shape
 // without calling OwnKeys.
 func ObjectIsPlainForInTarget(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
@@ -711,7 +710,7 @@ func ObjectIsPlainForInTarget(o *Object) bool {
 	return o.flags&(objExotic|objSparse) == 0 && o.pinned&pinnedGlobalSlots == 0 && o.class != ClassString && o.class != ClassTypedArray && !o.hasHole()
 }
 
-// TypedArrayState returns the internal state of a TypedArray object, or (nil, false).
+// ObjectTypedArrayState returns the internal state of a TypedArray object, or (nil, false).
 func ObjectTypedArrayState(o *Object) (*TypedArray, bool) {
 	if o.class != ClassTypedArray {
 		return nil, false
@@ -978,7 +977,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	return o
 }
 
-// NewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
+// RealmNewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
 // with room for n properties.
 func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
 	o, slots := newObjectWithStorage(n)
@@ -988,7 +987,7 @@ func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
 	return o
 }
 
-// NewOrdinaryObjectWithTailRoom returns a new empty ordinary object with an inline objectTail
+// RealmNewOrdinaryObjectWithTailRoom returns a new empty ordinary object with an inline objectTail
 // and inline room for n named properties, avoiding a second allocation when elements are added.
 func RealmNewOrdinaryObjectWithTailRoom(r *RealmPart, n int) *Object {
 	o, slots := newTailObjectWithStorage(n)
@@ -1166,7 +1165,7 @@ func (o *Object) touchProtoElems() {
 	}
 }
 
-// SetProto changes the prototype of o. It stays out of line to keep ArrayCreate small.
+// SpaceSetProto changes the prototype of o. It stays out of line to keep ArrayCreate small.
 //
 //go:noinline
 func SpaceSetProto(sp *Space, o *Object, proto *Object) {
@@ -1177,7 +1176,7 @@ func SpaceSetProto(sp *Space, o *Object, proto *Object) {
 	}
 }
 
-// MakeNonExtensible makes o refuse new properties.
+// ObjectMakeNonExtensible makes o refuse new properties.
 func ObjectMakeNonExtensible(o *Object) {
 	if ValidateExec && !ObjectHasProperties(o) {
 		panic("storage: MakeNonExtensible on non-object")
@@ -1190,7 +1189,7 @@ func ObjectMakeNonExtensible(o *Object) {
 	}
 }
 
-// EndLazy makes the lazy object o an ordinary object without properties.
+// SpaceEndLazy makes the lazy object o an ordinary object without properties.
 func SpaceEndLazy(sp *Space, o *Object) {
 	o.class = ClassObject
 	ObjectSetExtState(o, nil)
@@ -1198,7 +1197,7 @@ func SpaceEndLazy(sp *Space, o *Object) {
 	sp.rebuildShape(o, o.shape.proto, OrdinaryRoot)
 }
 
-// MarkLazyPrototype marks a core built-in prototype whose own methods are populated on first use.
+// SpaceMarkLazyPrototype marks a core built-in prototype whose own methods are populated on first use.
 func SpaceMarkLazyPrototype(sp *Space, o *Object) {
 	if ValidateExec && !ObjectHasProperties(o) {
 		panic("storage: MarkLazyPrototype on non-object")
@@ -1207,7 +1206,7 @@ func SpaceMarkLazyPrototype(sp *Space, o *Object) {
 	sp.rebuildShape(o, o.shape.proto, DelegatedRoot)
 }
 
-// IsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
+// ObjectIsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
 func ObjectIsLazyPrototype(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
 		panic("storage: IsLazyPrototype on non-object")
@@ -1231,7 +1230,7 @@ func IsObjectPrototypeKey(key *Object) bool {
 	return false
 }
 
-// EndLazyPrototype restores a lazy core built-in prototype to its normal shape family.
+// SpaceEndLazyPrototype restores a lazy core built-in prototype to its normal shape family.
 func SpaceEndLazyPrototype(sp *Space, o *Object, family shapeFamily) {
 	if !ObjectIsLazyPrototype(o) {
 		return
@@ -1242,78 +1241,78 @@ func SpaceEndLazyPrototype(sp *Space, o *Object, family shapeFamily) {
 	sp.rebuildShape(o, o.shape.proto, family)
 }
 
-// HasProperties reports whether o has property storage, which primitive values lack.
+// ObjectHasProperties reports whether o has property storage, which primitive values lack.
 func ObjectHasProperties(o *Object) bool {
 	return o.kind >= kindFirstObject
 }
 
-// Kind returns the value kind of o.
+// ObjectKind returns the value kind of o.
 func ObjectKind(o *Object) Kind {
 	return o.kind
 }
 
-// Class returns the built-in class of o.
+// ObjectClass returns the built-in class of o.
 func ObjectClass(o *Object) class {
 	return o.class
 }
 
-// HasGlobalSlots reports whether o holds global bindings with stable slot addresses.
+// ObjectHasGlobalSlots reports whether o holds global bindings with stable slot addresses.
 func ObjectHasGlobalSlots(o *Object) bool {
 	return o.pinned&pinnedGlobalSlots != 0
 }
 
-// HasPackedElements reports whether o stores unboxed numeric elements.
+// ObjectHasPackedElements reports whether o stores unboxed numeric elements.
 func ObjectHasPackedElements(o *Object) bool {
 	return o.isPacked()
 }
 
-// SharesElements reports whether writes to o require a private copy of its elements.
+// ObjectSharesElements reports whether writes to o require a private copy of its elements.
 func ObjectSharesElements(o *Object) bool {
 	return o.pinned&sharedElems != 0
 }
 
-// Fn returns the function state of o, or nil when o is not callable.
+// ObjectFn returns the function state of o, or nil when o is not callable.
 func ObjectFn(o *Object) *Function {
 	return o.fn
 }
 
-// Shape returns the layout of the slots of o, or nil for the singletons and internal values.
+// ObjectShape returns the layout of the slots of o, or nil for the singletons and internal values.
 func ObjectShape(o *Object) *Shape {
 	return o.shape
 }
 
-// AllowsDirectElementChanges reports whether o has no property restrictions or
+// ObjectAllowsDirectElementChanges reports whether o has no property restrictions or
 // prototype dependencies that require the general element operations.
 func ObjectAllowsDirectElementChanges(o *Object) bool {
 	return o.flags == 0
 }
 
-// IsExtensible reports whether o accepts new properties.
+// ObjectIsExtensible reports whether o accepts new properties.
 func ObjectIsExtensible(o *Object) bool {
 	return o.flags&objNotExtensible == 0
 }
 
-// IsExotic reports whether named property lookup requires special handling.
+// ObjectIsExotic reports whether named property lookup requires special handling.
 func ObjectIsExotic(o *Object) bool {
 	return o.flags&objExotic != 0
 }
 
-// IsInterned reports whether o is an interned string.
+// ObjectIsInterned reports whether o is an interned string.
 func ObjectIsInterned(o *Object) bool {
 	return o.flags&objInterned != 0
 }
 
-// IsKnownASCII reports whether o is already known to be an ASCII string.
+// ObjectIsKnownASCII reports whether o is already known to be an ASCII string.
 func ObjectIsKnownASCII(o *Object) bool {
 	return o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
-// IsExclusiveASCII reports whether o is an exclusive string known to be ASCII.
+// ObjectIsExclusiveASCII reports whether o is an exclusive string known to be ASCII.
 func ObjectIsExclusiveASCII(o *Object) bool {
 	return o.flags&(objExclusive|objASCIIKnown|objASCII) == objExclusive|objASCIIKnown|objASCII
 }
 
-// IsDeque reports whether the string o is backed by a double-ended builder.
+// ObjectIsDeque reports whether the string o is backed by a double-ended builder.
 func ObjectIsDeque(o *Object) bool {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: IsDeque on non-string")
@@ -1321,7 +1320,7 @@ func ObjectIsDeque(o *Object) bool {
 	return o.flags&objDeque != 0
 }
 
-// IsExclusive reports whether the string or BigInt o is exclusively owned by a register.
+// ObjectIsExclusive reports whether the string or BigInt o is exclusively owned by a register.
 func ObjectIsExclusive(o *Object) bool {
 	if ValidateExec && o.kind != KindString && o.kind != KindBigInt {
 		panic("storage: IsExclusive on non-string/BigInt")
@@ -1329,7 +1328,7 @@ func ObjectIsExclusive(o *Object) bool {
 	return o.flags&objExclusive != 0
 }
 
-// IsFrozenLength reports whether the length of the array o is read-only.
+// ObjectIsFrozenLength reports whether the length of the array o is read-only.
 func ObjectIsFrozenLength(o *Object) bool {
 	if ValidateExec && o.kind != KindArray {
 		panic("storage: IsFrozenLength on non-array")
@@ -1337,7 +1336,7 @@ func ObjectIsFrozenLength(o *Object) bool {
 	return o.flags&objFrozenLength != 0
 }
 
-// IsPrivateMethod reports whether the private name o represents a method.
+// ObjectIsPrivateMethod reports whether the private name o represents a method.
 func ObjectIsPrivateMethod(o *Object) bool {
 	if ValidateExec && o.class != ClassPrivateName {
 		panic("storage: IsPrivateMethod on non-private-name")
@@ -1345,7 +1344,7 @@ func ObjectIsPrivateMethod(o *Object) bool {
 	return o.flags&objFrozenLength != 0
 }
 
-// IsSparse reports whether the object o has array-index properties outside its elements slice.
+// ObjectIsSparse reports whether the object o has array-index properties outside its elements slice.
 func ObjectIsSparse(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
 		panic("storage: IsSparse on non-object")
@@ -1353,7 +1352,7 @@ func ObjectIsSparse(o *Object) bool {
 	return o.flags&objSparse != 0
 }
 
-// IsProto reports whether the object o is the prototype of some shape.
+// ObjectIsProto reports whether the object o is the prototype of some shape.
 func ObjectIsProto(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {
 		panic("storage: IsProto on non-object")
@@ -1361,7 +1360,7 @@ func ObjectIsProto(o *Object) bool {
 	return o.flags&objIsProto != 0
 }
 
-// Length returns the length of the array o.
+// ObjectLength returns the length of the array o.
 func ObjectLength(o *Object) uint32 {
 	if ValidateExec && o.kind != KindArray {
 		panic("storage: Length on non-array")
@@ -1369,7 +1368,7 @@ func ObjectLength(o *Object) uint32 {
 	return o.length
 }
 
-// SetArrayIndex records that the string o stands for the array index i.
+// ObjectSetArrayIndex records that the string o stands for the array index i.
 func ObjectSetArrayIndex(o *Object, i uint32) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: SetArrayIndex on non-string or short-string placeholder")
@@ -1377,7 +1376,7 @@ func ObjectSetArrayIndex(o *Object, i uint32) {
 	o.length = i + 1
 }
 
-// GrowLength makes the length of the array o n, which is not smaller.
+// ObjectGrowLength makes the length of the array o n, which is not smaller.
 func ObjectGrowLength(o *Object, n uint32) {
 	if ValidateExec && o.kind != KindArray {
 		panic("storage: GrowLength on non-array")

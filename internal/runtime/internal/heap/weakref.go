@@ -56,7 +56,7 @@ func (sp *Space) AddToKeptObjects(o *Object) {
 	sp.keptObjects.add(o)
 }
 
-// ClearKeptObjects implements ClearKeptObjects.
+// SpaceClearKeptObjects implements ClearKeptObjects.
 // It must be called when a job ends: after each promise job, and when the outermost call into
 // the engine returns.
 func SpaceClearKeptObjects(sp *Space) {

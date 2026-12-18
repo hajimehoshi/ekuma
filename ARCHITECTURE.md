@@ -10,6 +10,7 @@ The core packages form a strict directed acyclic import graph (`A -> B` means `A
 
 ```text
 ekuma (root public API)
+  -> internal/runtime/value -> internal/runtime/internal/heap
   -> internal/builtin
        -> internal/runtime/{engine,quiet,value,collection}, internal/json,
           internal/temporal, internal/unorm, ...
@@ -19,14 +20,15 @@ ekuma (root public API)
        -> internal/modulegraph -> internal/bytecode
        -> internal/runtime/quiet -> internal/runtime/internal/heap, internal/runtime/collection,
                                     internal/datetime, internal/regexp
-       -> internal/runtime/value -> internal/runtime/internal/heap
-       -> internal/runtime/internal/heap -> internal/bytecode, internal/cache, internal/element,
-                                            internal/limits, internal/numconv, internal/regexp,
+       -> internal/runtime/internal/heap -> internal/bytecode, internal/element, internal/limits,
+                                            internal/numconv, internal/poll, internal/regexp,
                                             internal/shortstrings, internal/wtf8, internal/xstrings
-       -> internal/waiterlist, internal/datetime, internal/xerrors, internal/poll
+       -> internal/cache, internal/waiterlist, internal/datetime, internal/xerrors, internal/poll
 
 intl (optional ECMA-402 registration)
-  -> internal/builtin, internal/builtin/intl, internal/intl/calendar, internal/temporal
+  -> internal/builtin, internal/intl/calendar, internal/temporal
+  -> internal/builtin/intl
+       -> internal/runtime/engine, internal/runtime/value
        -> internal/intl/{collate,date,displaynames,duration,list,locale,number,plural,segment}
             -> internal/unicode/{cldr,collation,wordbreak}, internal/unorm, internal/localetag, ...
 ```
@@ -41,7 +43,7 @@ Supporting packages follow the same layering:
 
 - **Leaf primitives and utilities**: `internal/limits` defines target-dependent memory and recursion
   ceilings (`MaxBufferLength`, `SmallAddressSpace`, `ShouldDetach`); `internal/cache` provides
-  generic bounded caches (`TwoGen`, `SizedFIFO`) with `runtime/metrics` GC-epoch awareness;
+  generic bounded caches (`TwoGen`, `SizedFIFO`);
   `internal/poll` defines cooperative interruption polling (`Poller`, `Pacer`, `Copy`, `Clear`,
   `Ranges`, `SortFunc`); `internal/wtf8` implements WTF-8 strings (`Slice`, `Chunks`,
   `LimitedBuilder`); `internal/shortstrings` packs short strings into a 64-bit word;
@@ -61,14 +63,13 @@ Supporting packages follow the same layering:
   `internal/runtime/collection` implements `Map` and `Set` backing tables on top of `heap`. Nothing
   in `heap` can execute JavaScript or host code. Go's `internal/` package visibility physically
   prevents packages outside `internal/runtime/` from importing `internal/runtime/internal/heap`;
-  upper packages (`ekuma`, `intl`, `internal/builtin`, `internal/json`) import
-  `internal/runtime/value`, which re-exports only the safe value, object, descriptor, and typed
-  buffer surface, while all low-level heap operations are package functions in `heap`.
+  upper packages (`ekuma`, `internal/builtin`, `internal/builtin/intl`, `internal/json`) use
+  `internal/runtime/value`. Each type alias exposes all exported fields and methods of the heap
+  type. Keep heap-only operations in package functions or on types without aliases.
 - **Non-reentrant operations (`internal/runtime/quiet`)**: Holds realm-bound helpers and fast-path
-  built-in kernels (including unified unmodified RegExp match/replace/split and `$`-substitution
-  expansion) that allocate or mutate objects without ever calling JavaScript or host callbacks.
-  Because `quiet` cannot import `engine`, non-reentrancy is enforced at compile time rather than by
-  convention.
+  built-in kernels (including `MatchGlobalUnmodified`, `ReplaceUnmodified`, `SplitUnmodified`,
+  and `$`-substitution expansion) that allocate or mutate objects without calling JavaScript
+  or host callbacks. Importing `engine` from `quiet` would create an import cycle.
 - **Virtual machine (`internal/runtime/engine`)**: Implements the agent, realms, call frames,
   abstract operations, module loading/linking/evaluation, promise jobs, and the three-tier
   interpreter loop. `internal/modulegraph` provides the generic module export-resolution graph used
@@ -104,9 +105,9 @@ uncomparable marker field so values cannot be compared with Go's `==` operator:
   interned string `*Object`.
 - All other strings, symbols, objects, arrays, and functions store their heap `*Object` in `o`.
 
-At the public Go API boundary, exported `ekuma.Value` is a 24-byte struct pairing an internal
-`value.Value` with its owning `*Realm`, allowing single-pass cross-VM ownership validation and
-zero-copy `GoString` extraction.
+On 64-bit targets, the exported `ekuma.Value` occupies three words (24 bytes). It pairs a
+`value.Value` with a `*Realm` for ownership checks. The pointer is set for strings, symbols,
+objects, and functions and nil for other values.
 
 ### Objects, shapes, and arrays (`heap.Object`)
 
@@ -127,27 +128,25 @@ Dense arrays and plain objects with array-index elements store element backing v
 `elemsData unsafe.Pointer`, `elemsLen`, and `elemsCap` fields on `objectTail` across three element
 storage modes: packed `int32` (`packedInts`), packed `float64` (`packedNums`), and general
 `[]Value` slots, falling back to sparse storage (`objSparse`) when indices exceed dense bounds or
-acquire non-default attributes. Cache and scratch retention across the engine, parser, and compiler
-uses `runtime/metrics` (`/gc/cycles/total:gc-cycles`) GC-epoch tracking and `internal/cache`
-(`TwoGen`, `SizedFIFO`) to bound memory across GC cycles.
+acquire non-default attributes. The heap tracks GC cycles via `runtime/metrics`
+(`/gc/cycles/total:gc-cycles`) to schedule weak-table sweeps. The engine also uses this
+epoch to manage compiled code caches. The parser and compiler pool scratch storage.
 
 ### Strings
 
 Strings are stored in [WTF-8](https://simonsapin.github.io/wtf-8/), which preserves unpaired UTF-16
-surrogates while allowing well-formed strings to cross the Go boundary without transcoding. All JS
-strings share a realm-free `sharedStringShape` and store cached UTF-16/ASCII/key metadata in a
-dedicated `stringMeta` struct. Substring operations consult `limits.ShouldDetach` to clone small
-slices out of oversized parent backing buffers.
+surrogates. All JavaScript strings share a realm-free `sharedStringShape`. Object flags cache
+ASCII status, and optional `stringMeta` holds UTF-16 indexing data and a cached property key.
+`Value.String` can return well-formed text without copying. Both extraction and substring
+operations use `limits.ShouldDetach` to copy small slices of oversized backing buffers.
 
-Long string concatenation avoids quadratic copying through two forward-only builder modes on
-exclusively owned (`objExclusive`) string registers:
+Two builders keep concatenated strings in forward byte order. A register with exclusive
+ownership (`objExclusive`) can update its string in place until aliasing or `OpSeal` ends that
+ownership.
 
-- **Exclusive append builders (`heap.StringBuf`)**: Grow a shared byte slice in place while only
-  one register holds the string; sharing a prefix marks `sharedLen` so earlier views remain
-  immutable.
-- **Exclusive deque builders (`heap.DequeBuf`, `NewPrependBuf`)**: Handle repeated prepends
-  (`s = prefix + s`) and mixed prepend/append sequences in amortized O(1) without reversed-byte
-  buffers or repeated full-buffer shifts.
+- `heap.StringBuf` grows at the end and protects shared prefixes with `sharedLen`.
+- `heap.DequeBuf` grows at either end and protects the shared range. `heap.NewPrependBuf`
+  reserves space at the front for repeated prepends (`s = prefix + s`).
 
 ## Frontend and bytecode pipeline
 
@@ -162,8 +161,8 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
    dynamic-scope (`with`/direct `eval`), redeclaration, and module-level flags across ECMAScript
    scoping rules. Bytecode emission uses this metadata for upvalue capture, loop upvalue hoisting
    (including module top-level `const` bindings while preserving TDZ checks), exclusive string/BigInt
-   ownership, and targeted constant folding. Post-codegen instruction insertions and dead-op pruning
-   share a unified PC-remapping and handler-cover utility (`remap.go`).
+   ownership, and targeted constant folding. `remap.go` remaps PCs after instruction insertion
+   or removal and uses union-find to identify the innermost exception handlers covering each PC.
 3. Opcode definitions and metadata are generated via `//go:generate` from a single declarative
    source of truth in `internal/bytecode/internal/opgen/{spec.go,gen.go}` into
    `internal/bytecode/opcodesgen.go` (verified by `TestGeneratedOpcodesUpToDate`). All `execFast`
@@ -195,10 +194,9 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
 2. **Quiet tier (`execQuiet` in `quietexec.go`)**: Handles instructions and built-in method kernels
    that may allocate or invoke Go helpers in `internal/runtime/quiet` and
    `internal/runtime/internal/heap`, but are guaranteed never to reenter JavaScript or host
-   callbacks. `execQuiet` returns `(pc, tierAction)` (`tierRunSlow` or `tierEnterFast`) through a
-   single loop-level `enterQuiet` transition in `interp.go` so retry bailouts go directly to `exec`
-   and unhandled `InExecFast` opcodes hand off straight to `execFast` (enforced by
-   `TestTierDispatchSSOT`).
+   callbacks. `execQuiet` returns the exact unexecuted `pc` and a `tierAction`. At the
+   `enterQuiet` transition in `interp.go`, `tierRunSlow` hands that instruction to `exec`
+   and `tierEnterFast` hands it to `execFast`.
 3. **General tier** (`exec` in `interp.go` and helpers in `interpslow.go`) handles calls, returns,
    closures, exception unwinding, dynamic scopes, generators, async functions, proper tail calls,
    and slow-path abstract operations.
@@ -206,6 +204,8 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
 Four-way differential tests in `internal/runtime/engine/fusiondiff_test.go` execute scripts across
 `Default`, `Quiet`, `SlowUnfused`, and `SlowUnoptimized` (`CompileScriptUnoptimized`), comparing
 values, thrown error messages, and normalized `line:column` stack traces.
+`TestFusionDifferentialScripts` applies this comparison to selected files in `testdata/scripts`.
+`TestRegExpQuietDifferential` compares results with and without the quiet RegExp kernels.
 
 ### Module loading, linking, and evaluation
 
@@ -218,8 +218,9 @@ deferred module namespaces (`import defer`).
 ## Cooperative cancellation, host boundary, and VM lifecycle
 
 Ekuma spawns **zero production goroutines** (`TestNoGoroutine` in `internal/archtest`).
-`Atomics.notify` waiter delivery is unified synchronously under `blk.Lock()` via a per-agent
-`mailbox`.
+`Atomics.notify` posts asynchronous waiters to each agent's `mailbox` synchronously while
+holding the shared data block lock for each batch. The waiting agent settles the promises
+when it runs jobs.
 
 Long-running operations across parsing, compilation, execution, regular expressions, string and
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
@@ -234,19 +235,25 @@ reachable from one) requires a statically poll-free path (enforced by `TestConte
 name the dedicated helper with an `Unpolled` suffix (such as `wtf8.CloneUnpolled` or
 `RealmPart.InternUnpolled`) and restrict its use to those context-free paths.
 
-Under Ekuma's trusted Go host model, `boundary.go` validates foreign-VM `Value` and `*Module`
-arguments in a single pass and panics fail-fast without poisoning the foreign VM. Reentrant
-`SetClock`, `SetRandomSource`, and `(*Module).Evaluate` while running JS are forbidden. When an
-unexpected internal invariant panic occurs (including `*InternalError` from corrupt embedded data
-tables), a host callback panics or calls `runtime.Goexit`, or the active `context.Context` is
-cancelled during `AwaitJobs`, the unwinding VM permanently **poisons** itself (`errPoisoned`):
-subsequent execution calls panic, while context-free inspection of already-obtained values and
-errors remains safe and race-free.
+Ekuma trusts the Go host. The entry points in `boundary.go` check ownership in a single
+pass over arguments or callback results. A foreign `Value` or `*Module` causes a panic
+without invalidating its owner. For errors from a `Func`, module loader, or
+`PromiseResolver.Reject`, the first
+`*ScriptError` matched by `errors.AsType` supplies the value to check. If none matches, the
+loader also checks for a `*SyntaxError`.
+
+`VM.AwaitJobs` and `Module.Evaluate` return `ErrRunning` while the VM is running JavaScript.
+Calling back into the VM from its clock or random source panics and makes it unusable.
+A VM becomes permanently unusable if a context stops an operation (including `AwaitJobs`),
+an internal operation fails with `*InternalError`, or a host panic or `runtime.Goexit`
+unwinds through the VM. Further execution panics with `"ekuma: VM is unusable"`.
+Context-free value methods, `Module.Name`, byte-copy functions, and error inspection remain
+available.
 
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 19 files in `internal/archtest/` cover the following checks and helpers:
+and binary DWARF tests. The 19 Go files in `internal/archtest/` cover the following checks and helpers:
 
 - `program_test.go` loads cross-target `go/types` programs; `allowlist_test.go` loads and validates
   strictly sorted, duplicate-free `testdata/*.tsv` allowlists; `validate_test.go` and
@@ -277,10 +284,11 @@ and binary DWARF tests. The 19 files in `internal/archtest/` cover the following
 
 Additional static invariant tests outside `internal/archtest/` include:
 
-- `internal/runtime/engine/fastpath_test.go`: Inspects `execFast` via `objdump` and DWARF on both
-  `linux/amd64` and `linux/arm64` to verify zero unexpected Go `CALL` instructions and bounded
-  dispatch-head stack spills (`amd64 <= 2`, `arm64 == 0`), forbids `!validateExec` guards in fast
-  paths, and verifies `exec` / `execFast` / `execQuiet` opcode routing (`TestTierDispatchSSOT`).
+- `internal/runtime/engine/fastpath_test.go` checks the fast and quiet opcode switches against
+  generated metadata (`TestTierDispatchSSOT`) and restricts `!validateExec` guards in fast paths.
+  On amd64 and arm64 hosts it inspects `execFast` via `objdump` and DWARF for both `linux/amd64`
+  and `linux/arm64` (only the host target with `-short`). It rejects unexpected Go `CALL`
+  instructions and limits dispatch-head stack spills to two on amd64 and zero on arm64.
 - `internal/bytecode/gen_test.go` and `operands_test.go`: Verify `opcodesgen.go` freshness against
   `internal/bytecode/internal/opgen`, opcode metadata, register operand conventions, jump targets,
   and `FlagStrict` pairing.
@@ -307,12 +315,11 @@ Additional static invariant tests outside `internal/archtest/` include:
 Generated bytecode tables (`internal/bytecode/opcodesgen.go`) and lookup tables (Unicode
 normalization, case folding, RegExp properties, CLDR/collation/word-break data, calendar tables,
 `xmath` pow tables, and IANA/Windows time zone tables) are driven by `//go:generate` directives.
-Run `go generate ./...` (or target a specific package) to regenerate them; because
-`internal/datetime/zonename_windows.go` is Windows-gated, regenerate the Windows time zone mapping
-table with:
+Run `go generate ./...` or target a specific package to regenerate them. On non-Windows hosts,
+name the Windows source file explicitly to regenerate the Windows time zone mapping table.
 
 ```sh
-GOOS=windows go generate ./internal/datetime
+go generate ./internal/datetime/zonename_windows.go
 ```
 
 ### Build tags

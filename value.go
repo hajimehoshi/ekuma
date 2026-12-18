@@ -62,11 +62,15 @@ func (t Type) String() string {
 // === semantics.
 //
 // Strings, symbols, objects and functions belong to their creating VM and may pass between
-// its realms. Passing them into another VM panics, including through host callback results and
-// exceptions. Other primitives may pass between VMs. To share SharedArrayBuffer memory, pass its
+// its realms. Passing one into another VM, including in a callback result or exception,
+// panics and leaves the owning VM usable. If the panic unwinds through a host callback,
+// the VM running the callback becomes unusable.
+//
+// Other primitives may pass between VMs. To share SharedArrayBuffer memory, pass its
 // [SharedDataBlock] to [VM.ValueOf].
 //
-// When the VM becomes unusable, methods that take a context panic.
+// While a Value method is running JavaScript, [VM.AwaitJobs] and [Module.Evaluate]
+// return [ErrRunning]. If the VM becomes unusable, methods that take a context panic.
 // Other methods remain available.
 type Value struct {
 	value value.Value

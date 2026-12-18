@@ -34,8 +34,8 @@ var rawStoreCalls = map[string]map[string]int{
 // rawLoadMethods are the other methods.
 var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "HasWritableNums", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "Num", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
 
-// unguardedUses are the operations of storage that skip the checks of the property operations,
-// with the functions outside storage that use them and how often they do.
+// unguardedUses are the operations of heap that skip the checks of the property operations,
+// with the functions outside heap that use them and how often they do.
 var unguardedUses = map[string]map[string]int{
 	"CacheEntry.AddTo": {
 		"agent.exec": 1,
@@ -113,9 +113,9 @@ var unguardedUses = map[string]map[string]int{
 	},
 }
 
-// TestUnguardedOperations tests that the functions outside storage that use the operations in
+// TestUnguardedOperations tests that the functions outside heap that use the operations in
 // unguardedUses are those listed there. It does not see a function value made from an operation
-// in storage.
+// in heap.
 func TestUnguardedOperations(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -135,7 +135,7 @@ func TestUnguardedOperations(t *testing.T) {
 	})
 }
 
-// TestRawAccess tests that only the interpreter uses storage.Raw, apart from the files that check the
+// TestRawAccess tests that only the interpreter uses heap.Raw, apart from the files that check the
 // others in the ekumavalidate build, and how often it stores through it.
 func TestRawAccess(t *testing.T) {
 	t.Parallel()

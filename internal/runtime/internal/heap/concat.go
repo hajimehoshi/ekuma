@@ -22,12 +22,11 @@ import (
 type ConcatCount uint8
 
 const (
-	// BufferAfter is the number of concatenations in a row after which the next one makes its
-	// result the tail, the head or both ends of a builder.
+	// BufferAfter is the number of consecutive concatenations after which the next
+	// concatenation may start a builder.
 	BufferAfter ConcatCount = 3
 
-	// MinBufferedLength is the smallest length in bytes of a string that is the tail, the head or
-	// both ends of a builder.
+	// MinBufferedLength is the minimum byte length for starting a concatenation buffer.
 	MinBufferedLength = 32
 
 	// MaxStackConcatBytes bounds scratch space for multi-part concatenation.
@@ -232,7 +231,7 @@ func TailBuilder(o *Object) *StringBuf {
 	return nil
 }
 
-// MarkExclusive marks o as a new builder string owned by one variable's register.
+// ObjectMarkExclusive marks o as a new builder string owned by one variable's register.
 func ObjectMarkExclusive(o *Object) {
 	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
 		panic("storage: MarkExclusive on non-string/BigInt or short-string placeholder")
@@ -240,7 +239,7 @@ func ObjectMarkExclusive(o *Object) {
 	o.flags |= objExclusive
 }
 
-// Share clears [objExclusive] of o, which must be a string or BigInt.
+// ObjectShare clears [objExclusive] of o, which must be a string or BigInt.
 func ObjectShare(o *Object) {
 	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
 		panic("storage: Share on non-string/BigInt or short-string placeholder")
@@ -248,14 +247,14 @@ func ObjectShare(o *Object) {
 	o.flags &^= objExclusive
 }
 
-// Seal makes an exclusive string or BigInt safe to share.
+// ValueSeal makes an exclusive string or BigInt safe to share.
 func ValueSeal(v Value) {
 	if o := v.o; o != nil && (o.kind == KindString || o.kind == KindBigInt) && o.flags&objExclusive != 0 {
 		ObjectShare(o)
 	}
 }
 
-// ExtendExclusive makes the string o, which is marked [objExclusive] and was the tail of sb, hold
+// ObjectExtendExclusive makes the string o, which is marked [objExclusive] and was the tail of sb, hold
 // the contents of sb after strings were appended to them. ascii reports whether the appended
 // strings are ASCII.
 func ObjectExtendExclusive(o *Object, poller poll.Poller, sb *StringBuf, ascii bool) {
@@ -268,7 +267,7 @@ func ObjectExtendExclusive(o *Object, poller poll.Poller, sb *StringBuf, ascii b
 	o.extendExclusive(poller, wtf8.String(sb.String()), ascii)
 }
 
-// ExtendExclusiveJoined updates the exclusive tail o after a surrogate pair was joined in place in sb.
+// ObjectExtendExclusiveJoined updates the exclusive tail o after a surrogate pair was joined in place in sb.
 func ObjectExtendExclusiveJoined(o *Object, poller poll.Poller, sb *StringBuf, oldLen int, appended wtf8.String) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusiveJoined of a string that is not an exclusive tail")
@@ -302,7 +301,7 @@ func (o *Object) extendExclusive(poller poll.Poller, s wtf8.String, ascii bool) 
 	}
 }
 
-// ExtendDequeExclusiveASCII updates the exclusive deque string o after prepending or appending
+// ObjectExtendDequeExclusiveASCII updates the exclusive deque string o after prepending or appending
 // deltaLen ASCII bytes to d.
 func ObjectExtendDequeExclusiveASCII(o *Object, d *DequeBuf, deltaLen int, isPrepend bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
@@ -326,7 +325,7 @@ func ObjectExtendDequeExclusiveASCII(o *Object, d *DequeBuf, deltaLen int, isPre
 	}
 }
 
-// ExtendDequeExclusive updates the exclusive deque string o to d's current contents.
+// ObjectExtendDequeExclusive updates the exclusive deque string o to d's current contents.
 func ObjectExtendDequeExclusive(o *Object, poller poll.Poller, d *DequeBuf, ascii bool, delta wtf8.String, isPrepend bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusive of a string that is not an exclusive deque")
@@ -352,7 +351,7 @@ func ObjectExtendDequeExclusive(o *Object, poller poll.Poller, d *DequeBuf, asci
 	}
 }
 
-// ExtendDequeExclusiveJoined updates the exclusive deque string o after a surrogate pair was joined in place in d.
+// ObjectExtendDequeExclusiveJoined updates the exclusive deque string o after a surrogate pair was joined in place in d.
 func ObjectExtendDequeExclusiveJoined(o *Object, d *DequeBuf, oldLen, deltaUnits int, isPrepend bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusiveJoined of a string that is not an exclusive deque")
@@ -406,13 +405,13 @@ func flatASCIIString(v Value) bool {
 	return v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
-// NewConcatenatedString returns the string s, which is longer than a short string, with the
+// RealmNewConcatenatedString returns the string s, which is longer than a short string, with the
 // concatenation count count.
 func RealmNewConcatenatedString(r *RealmPart, s wtf8.String, count ConcatCount) Value {
 	return r.newConcatenatedString(s, count, len(s) < limits.MinDetachBackingBytes)
 }
 
-// NewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
+// RealmNewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
 // string, with the concatenation count count.
 func RealmNewConcatenatedBuilderString(r *RealmPart, sb *strings.Builder, count ConcatCount) Value {
 	s := wtf8.String(sb.String())
@@ -464,7 +463,7 @@ func asciiFlags(ascii bool) uint8 {
 	return objASCIIKnown
 }
 
-// NewTailString returns the contents of sb as its current tail.
+// RealmNewTailString returns the contents of sb as its current tail.
 func RealmNewTailString(r *RealmPart, sb *StringBuf, ascii bool) Value {
 	return r.newTailString(wtf8.String(sb.String()), asciiFlags(ascii), sb)
 }
@@ -485,7 +484,7 @@ func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 	}
 }
 
-// ExtendTailASCII appends the unreversed ASCII string b to the ASCII builder tail a and returns
+// RealmExtendTailASCII appends the ASCII string b to the ASCII builder tail a and returns
 // the result: a itself when b is empty or when exclusive is set and a is marked [objExclusive],
 // and a new tail otherwise. It reports false when it cannot append that way.
 func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Value, bool) {
@@ -546,8 +545,8 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 	return RealmNewTailString(r, sb, true), true
 }
 
-// ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
-// parts are unreversed ASCII strings, and reports whether it did.
+// RealmConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
+// parts are ASCII strings, and reports whether it did.
 func RealmConcatASCIIStringsFromArray(r *RealmPart, first Value, arr *Object) (Value, bool) {
 	if arr.kind != KindArray || arr.flags&(objSparse|objExotic) != 0 || arr.isPacked() || int64(arr.length) != int64(arr.elemsLen) {
 		return Value{}, false
@@ -661,7 +660,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
 }
 
-// ExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
+// RealmExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
 func RealmExtendTailString(r *RealmPart, prev *Object, sb *StringBuf, ascii bool) Value {
 	ObjectClearBuilder(prev)
 	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && ObjectIsASCII(prev)), sb)
@@ -943,7 +942,7 @@ func DequeBuilder(o *Object) *DequeBuf {
 	return nil
 }
 
-// NewDequeString returns a string backed by d.
+// RealmNewDequeString returns a string backed by d.
 func RealmNewDequeString(r *RealmPart, d *DequeBuf, ascii bool) Value {
 	flags := asciiFlags(ascii) | objDeque
 	if cap(d.buf) < limits.MinDetachBackingBytes {
@@ -961,7 +960,7 @@ func RealmNewDequeString(r *RealmPart, d *DequeBuf, ascii bool) Value {
 	}
 }
 
-// ExtendDequeASCII replaces prev as the active string of d after prepending/appending ASCII bytes.
+// RealmExtendDequeASCII replaces prev as the active string of d after prepending/appending ASCII bytes.
 func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen, appendedLen int) Value {
 	ObjectClearBuilder(prev)
 	if d.start+prependedLen <= d.end-appendedLen {
@@ -987,7 +986,7 @@ func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen
 	return r.newBufferedString(s, flags, unsafe.Pointer(d), nil)
 }
 
-// ExtendDequeString replaces prev as the active string of d after prepending/appending.
+// RealmExtendDequeString replaces prev as the active string of d after prepending/appending.
 func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool, prepended, appended wtf8.String) Value {
 	ObjectClearBuilder(prev)
 	if d.start+len(prepended) <= d.end-len(appended) {

@@ -96,7 +96,7 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 	return Value{o: &result.Object}
 }
 
-// NewArgumentsObject returns an arguments object of args followed by extra, without its callee.
+// RealmNewArgumentsObject returns an arguments object of args followed by extra, without its callee.
 func RealmNewArgumentsObject(r *RealmPart, args, extra []Value) *Object {
 	argc := len(args) + len(extra)
 	var a *argumentsObject

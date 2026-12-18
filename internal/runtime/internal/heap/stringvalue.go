@@ -21,7 +21,7 @@ func ValueIsShortString(v Value) bool {
 	return v.IsString() && len(ObjectRawString(v.o)) <= shortstrings.MaxBytes
 }
 
-// ShortStringBits returns the packed bytes of v. v must be a short string.
+// ValueShortStringBits returns the packed bytes of v. v must be a short string.
 func ValueShortStringBits(v Value) uint64 {
 	if ValidateExec && !ValueIsShortString(v) {
 		panic("storage: ShortStringBits on a non-short string")
@@ -40,7 +40,7 @@ func (v Value) PackedShortString() (uint64, int, bool) {
 	return 0, 0, false
 }
 
-// PackedShortString returns the short string of length n whose packed bytes are data.
+// RealmPackedShortString returns the short string of length n whose packed bytes are data.
 func RealmPackedShortString(r *RealmPart, data uint64, n int) Value {
 	return Value{
 		n: math.Float64frombits(data),
@@ -84,7 +84,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	}
 }
 
-// CopyString returns v as a string of r without retaining its source realm.
+// CopyString returns the realm-independent string v.
 func (r *RealmPart) CopyString(v Value) Value {
 	return v
 }
@@ -98,7 +98,7 @@ func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	return v
 }
 
-// NewBufferString returns b's text as a string value whose backing text is owned at its own length.
+// RealmNewBufferString returns b's text as a string value whose backing text is owned at its own length.
 func RealmNewBufferString(r *RealmPart, b *wtf8.Buffer) Value {
 	return r.NewOwnedString(b.String())
 }
@@ -264,7 +264,7 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 	}
 }
 
-// NewASCIIString returns the string value for the ASCII string s.
+// RealmNewASCIIString returns the string value for the ASCII string s.
 func RealmNewASCIIString(r *RealmPart, s wtf8.String) Value {
 	switch len(s) {
 	case 0:
@@ -514,7 +514,7 @@ func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 	}
 }
 
-// NumberToString is quiet.Context.NumberToString.
+// RealmNumberToString is quiet.Context.NumberToString.
 func RealmNumberToString(r *RealmPart, n float64) Value {
 	if i := int64(n); i >= -9_999_999 && i <= 99_999_999 && float64(i) == n {
 		if uint64(i) < 100 {
@@ -565,7 +565,7 @@ type shortStrCacheEntry struct {
 	s    wtf8.String
 }
 
-// CachedStr returns the content of the string v.
+// RealmCachedStr returns the content of the string v.
 func RealmCachedStr(r *RealmPart, v Value) wtf8.String {
 	if v.o.flags&objInterned != 0 {
 		return ObjectRawString(v.o)
@@ -614,7 +614,7 @@ func (v Value) stringSlow() wtf8.String {
 	return ObjectRawString(v.o)
 }
 
-// StringWithBacking returns the string's WTF-8 text and its backing buffer byte length.
+// ValueStringWithBacking returns the string's WTF-8 text and its backing buffer byte length.
 // v must be a string.
 func ValueStringWithBacking(v Value) (wtf8.String, int) {
 	if v.o.flags&objInterned != 0 {
@@ -628,7 +628,7 @@ func ValueStringWithBacking(v Value) (wtf8.String, int) {
 	return ObjectRawString(v.o), v.o.backingLen()
 }
 
-// RawString returns the canonical WTF-8 bytes of the string v. v must be a string.
+// ValueRawString returns the canonical WTF-8 bytes of the string v. v must be a string.
 func ValueRawString(v Value) wtf8.String {
 	if ValueIsShortString(v) && v.o.flags&objInterned == 0 {
 		return ValueShortText(v)
@@ -644,12 +644,12 @@ func (v Value) StringLength() int {
 	return v.stringLengthSlow()
 }
 
-// StringLength returns the number of UTF-16 code units in the string value, polling r on long scans.
+// RealmStringLength returns the number of UTF-16 code units in the string value, polling r on long scans.
 func RealmStringLength(r *RealmPart, v Value) int {
 	return v.stringLength(&r.Poller)
 }
 
-// IsASCII reports whether the string value contains only ASCII code units, polling r on long scans.
+// RealmIsASCII reports whether the string value contains only ASCII code units, polling r on long scans.
 func RealmIsASCII(r *RealmPart, v Value) bool {
 	if v.o.flags&objASCIIKnown != 0 {
 		return v.o.flags&objASCII != 0
@@ -684,7 +684,7 @@ func (v Value) stringLengthSlow() int {
 	return ObjectStringLength(v.o)
 }
 
-// MaterializeString returns a heap object for the string v, allocating one if v is a
+// ValueMaterializeString returns a heap object for the string v, allocating one if v is a
 // non-interned short string. v must be a string.
 func ValueMaterializeString(v Value) *Object {
 	if !ValueIsShortString(v) || v.o.flags&objInterned != 0 {
@@ -969,7 +969,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 	}
 }
 
-// KnownArrayIndex returns the array index that the string v stands for, if it is known already.
+// ValueKnownArrayIndex returns the array index that the string v stands for, if it is known already.
 // It reports false otherwise, even when v is an array index. v must be a string.
 func ValueKnownArrayIndex(v Value) (uint32, bool) {
 	if ValidateExec && (v.o == nil || v.o.kind != KindString) {
@@ -1049,8 +1049,8 @@ func (v Value) AppendStringBytes(dst []byte) []byte {
 	return append(dst, v.o.String()...)
 }
 
-// IsASCII reports whether s, which is the [Value.RawString] of v when v is a string, consists of
-// ASCII characters only.
+// IsASCII reports whether s consists of ASCII characters only.
+// If v is a string, s must be [ValueRawString] of v.
 func IsASCII(v Value, s wtf8.String) bool {
 	if v.IsString() && !ValueIsShortString(v) {
 		return ObjectIsASCII(v.o)

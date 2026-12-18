@@ -38,7 +38,7 @@ func (f *interruptFlag) yield() {
 	runtime.Gosched()
 }
 
-// PollYield yields at each call of agent.Poll and [Poller.Poll], as their callers call them only
+// PollerPollYield yields at each call of agent.Poll and [Poller.Poll], as their callers call them only
 // between runs of many steps. The goroutines that request an interruption may need more than one
 // yield to run.
 func PollerPollYield(p *Poller) {

@@ -60,7 +60,7 @@ func (e *Error) GoError() error {
 	return e.goErr
 }
 
-// ErrorOf returns the Go error for the thrown value v.
+// SpaceErrorOf returns the Go error for the thrown value v.
 func SpaceErrorOf(sp *Space, v Value) *Error {
 	e := &Error{
 		Value: v,

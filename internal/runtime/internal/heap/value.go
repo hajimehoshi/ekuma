@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package storage holds the values, objects, shapes, inline caches, and strings of JavaScript,
+// Package heap holds the values, objects, shapes, inline caches, and strings of JavaScript,
 // along with operations on them that run no script or host code.
 //
 // Key invariants:
@@ -11,10 +11,10 @@
 //   - [Object] keeps a compact header with a hidden class ([Shape]), a non-nil tail pointer
 //     (sharing a read-only zero or template tail until mutated), and dense packed int32, packed
 //     float64, or general element storage.
-//   - Strings use WTF-8 and support exclusive append, reversed prepend, and deque builders that
-//     freeze on aliasing or sealing.
-//   - Packages above internal/engine may access only the exported members listed in
-//     internal/archtest/testdata/storagemembers.txt (enforced by TestStorageBorder).
+//   - [StringBuf] appends and [DequeBuf] grows at either end. Both keep WTF-8 bytes in
+//     forward order. Aliasing or sealing a string ends exclusive access to its bytes.
+//   - Go's internal package rule restricts imports of internal/runtime/internal/heap to
+//     internal/runtime and its subpackages. Higher layers use internal/runtime/value.
 package heap
 
 import (
@@ -67,8 +67,8 @@ type Value struct {
 	// o is nil for undefined, numberObject for the number n, bigInt64Object for the BigInt
 	// whose two's complement bits n holds, and the object for anything else.
 	// Every string of at most shortstrings.MaxBytes bytes holds its bytes in n.
-	// Its object carries the byte length and, unless all agents share the string, the realm,
-	// and may also be an interned key.
+	// For packed strings, o is a per-length placeholder from shortStringSentinels
+	// or a string object such as an interned key. All use the realm-free sharedStringShape.
 	o *Object
 }
 
@@ -155,7 +155,7 @@ func RawObjectValue(o *Object) Value {
 	return v
 }
 
-// RawObject returns the underlying object pointer of v, or nil for undefined.
+// ValueRawObject returns the underlying object pointer of v, or nil for undefined.
 func ValueRawObject(v Value) *Object {
 	return v.o
 }
@@ -196,7 +196,7 @@ func (v Value) IsNumber() bool {
 	return ObjectIsNumber(v.o)
 }
 
-// IsNumber reports whether o represents a number.
+// ObjectIsNumber reports whether o represents a number.
 func ObjectIsNumber(o *Object) bool {
 	return o == numberObject
 }
@@ -231,7 +231,7 @@ func (v Value) IsBigInt() bool {
 	return v.o != nil && v.o.kind == KindBigInt
 }
 
-// IsBigInt64 reports whether v is a BigInt that fits in an int64.
+// ValueIsBigInt64 reports whether v is a BigInt that fits in an int64.
 func ValueIsBigInt64(v Value) bool {
 	return v.o == bigInt64Object
 }
@@ -244,7 +244,7 @@ func (v Value) BigInt64() (int64, bool) {
 	return int64(math.Float64bits(v.n)), true
 }
 
-// BigInt64Value returns the int64 of v. v must be an int64 BigInt.
+// ValueBigInt64Value returns the int64 of v. v must be an int64 BigInt.
 func ValueBigInt64Value(v Value) int64 {
 	if ValidateExec && v.o != bigInt64Object {
 		panic("storage: BigInt64Value on a non-int64 BigInt")
@@ -388,7 +388,7 @@ func SetNumber(r *Value, n float64) {
 	}
 }
 
-// UpdateNumber replaces the number in v. v must already be a number.
+// ValueUpdateNumber replaces the number in v. v must already be a number.
 func ValueUpdateNumber(v *Value, n float64) {
 	if ValidateExec && v.o != numberObject {
 		panic("storage: UpdateNumber on a non-number")

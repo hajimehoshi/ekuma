@@ -344,8 +344,8 @@ func testFastPathSource(t *testing.T, fset *token.FileSet, s ast.Stmt, usedCalls
 }
 
 // testFastPathCode checks the fast interpreter in test binaries built with default settings.
-// Outside -short mode, it cross-builds and checks both linux/amd64 and linux/arm64 so dispatch
-// spill regressions and unexpected calls are caught on either architecture regardless of host.
+// On amd64 and arm64 hosts it checks both linux/amd64 and linux/arm64 for unexpected
+// calls and dispatch spills. In short mode it checks only the host target.
 func testFastPathCode(t *testing.T) {
 	// On 386, the fast paths call runtime functions that convert between floats and integers, and
 	// on 386 and wasm their interrupt check is a call.

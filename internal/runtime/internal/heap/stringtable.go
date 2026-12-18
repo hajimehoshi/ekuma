@@ -362,7 +362,7 @@ func newSharedStringTable() sharedStringTable {
 	return t
 }
 
-// IsSharedString reports whether o is a string shared across realms.
+// ObjectIsSharedString reports whether o is a string shared across realms.
 func ObjectIsSharedString(o *Object) bool {
 	return o.kind == KindString && ObjectIsInterned(o)
 }
@@ -457,7 +457,7 @@ var fixedStringMap = func() map[wtf8.String]fixedStringRef {
 	return m
 }()
 
-// InitWellKnownSymbols creates the well-known symbols of sp.
+// SpaceInitWellKnownSymbols creates the well-known symbols of sp.
 func SpaceInitWellKnownSymbols(sp *Space) {
 	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
 	// its own.
@@ -651,7 +651,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 	return r.strings.add(wtf8.Clone(&r.Poller, s))
 }
 
-// InternString returns the string s as a property key, polling poller on large strings.
+// RealmInternString returns the string s as a property key, polling poller on large strings.
 func RealmInternString(r *RealmPart, poller poll.Poller, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
 		return r.internLarge(poller, s)
@@ -688,7 +688,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 	return r.strings.add(wtf8.CloneUnpolled(s))
 }
 
-// InternIndexString returns the kept, realm-independent interned string for array index i.
+// SpaceInternIndexString returns the kept, realm-independent interned string for array index i.
 func SpaceInternIndexString(sp *Space, i uint32) Value {
 	s := wtf8.String(strconv.FormatUint(uint64(i), 10))
 	o := sp.lookupInterned(s)

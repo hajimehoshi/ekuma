@@ -115,7 +115,7 @@ var bufferExceptions = map[string]storageException{
 
 // TestValueStorageOwnership tests that only valuestorage.go changes which storage holds the slots and
 // the elements of objects, and that other long-lived buffers of values are shortened only with
-// [storage.Truncated] and [storage.WithoutLast], which clear what they give up.
+// [heap.Truncated] and [heap.WithoutLast], which clear what they give up.
 //
 // For slots and elems it covers assignments of the fields and of the structs that contain them,
 // pointers to the fields, and appends to them. For the other buffers it covers assignments of a

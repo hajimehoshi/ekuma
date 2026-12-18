@@ -309,8 +309,8 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 	})
 }
 
-// TestCompleteCacheMutations checks that individual fields of storage.CacheEntry and
-// storage.GlobalCache are never mutated piecemeal outside CacheEntry.setInstanceShape
+// TestCompleteCacheMutations checks that individual fields of heap.CacheEntry and
+// heap.GlobalCache are never mutated piecemeal outside CacheEntry.setInstanceShape
 // (which only updates holder and next on CacheOwn) and FuncProto.CorruptCaches, and that
 // every *CacheEntry / *GlobalCache dereference write assigns a complete composite literal.
 func TestCompleteCacheMutations(t *testing.T) {
@@ -461,7 +461,7 @@ func TestBytecodeInstrRewriteBoundary(t *testing.T) {
 	})
 }
 
-// TestObjectFlagShapeBoundary checks that mutations to storage.Object's flags and pinned
+// TestObjectFlagShapeBoundary checks that mutations to heap.Object's flags and pinned
 // fields stay confined to an explicit allowlist of internal/runtime/internal/heap constructors and
 // transition helpers, with tight per-flag allowlists for objIsProto, objNotExtensible,
 // and pinnedGlobalSlots.

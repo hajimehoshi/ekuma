@@ -11,7 +11,7 @@ type Raw struct {
 	o *Object
 }
 
-// Raw returns the raw access to o.
+// ObjectRaw returns the raw access to o.
 func ObjectRaw(o *Object) Raw {
 	return Raw{o: o}
 }

@@ -20,7 +20,7 @@ func RealmCheckPlainArrayIteration(r *RealmPart, _ *Object) {}
 // CheckStringInvariants is a no-op outside the ekumavalidate build.
 func CheckStringInvariants(Value) {}
 
-// CheckArrayInvariants is a no-op outside the ekumavalidate build.
+// ObjectCheckArrayInvariants is a no-op outside the ekumavalidate build.
 func ObjectCheckArrayInvariants(_ *Object) {}
 
 func (r *RealmPart) checkUnmodifiedRegExp(*Object) {}

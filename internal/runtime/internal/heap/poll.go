@@ -49,12 +49,12 @@ func PollerSetInterruptCause(p *Poller, cause *error) { p.interruptCause.Store(c
 func PollerClearRaised(p *Poller)                     { p.raised.Store(nil) }
 func PollerHasRaised(p *Poller) bool                  { return p.raised.Load() != nil }
 
-// OwnsInterrupt reports whether sig is the pending interruption raised by p.
+// PollerOwnsInterrupt reports whether sig is the pending interruption raised by p.
 func PollerOwnsInterrupt(p *Poller, sig *InterruptSignal) bool {
 	return sig != nil && p.raised.Load() == sig
 }
 
-// RecordPollIfTracking records a poll when watchdog tracking is enabled.
+// PollerRecordPollIfTracking records a poll when watchdog tracking is enabled.
 func PollerRecordPollIfTracking(p *Poller) {
 	if p.watchdog != nil {
 		p.recordPoll()
@@ -89,7 +89,7 @@ func (p *Poller) recordPoll() {
 	}
 }
 
-// StartPollWatchdog enables deterministic poll counting and optional between-poll allocation-gap
+// PollerStartPollWatchdog enables deterministic poll counting and optional between-poll allocation-gap
 // tracking on p. If limit > 0, the poller sets its interrupt flag on reaching limit polls.
 func PollerStartPollWatchdog(p *Poller, limit uint64, allocCounter PollAllocCounter) {
 	var last uint64
@@ -103,7 +103,7 @@ func PollerStartPollWatchdog(p *Poller, limit uint64, allocCounter PollAllocCoun
 	}
 }
 
-// StopPollWatchdog disables poll tracking on p, incorporates the final tail allocation gap,
+// PollerStopPollWatchdog disables poll tracking on p, incorporates the final tail allocation gap,
 // and returns the recorded poll count and maximum between-poll allocation gap in bytes.
 func PollerStopPollWatchdog(p *Poller) (pollCount, maxAllocGap uint64) {
 	w := p.watchdog
@@ -124,7 +124,7 @@ func PollerStopPollWatchdog(p *Poller) (pollCount, maxAllocGap uint64) {
 	return pollCount, maxAllocGap
 }
 
-// Raise panics with the pending interruption, if there is one.
+// PollerRaise panics with the pending interruption, if there is one.
 func PollerRaise(p *Poller) {
 	if c := p.interruptCause.Swap(nil); c != nil {
 		sig := &InterruptSignal{
@@ -135,7 +135,7 @@ func PollerRaise(p *Poller) {
 	}
 }
 
-// ResumeInterruption propagates an interruption raised by an earlier poll.
+// PollerResumeInterruption propagates an interruption raised by an earlier poll.
 func PollerResumeInterruption(p *Poller) {
 	if sig := p.raised.Load(); sig != nil {
 		panic(sig)
@@ -153,7 +153,7 @@ const compareBudget = 1 << 22
 // maxQuickCompare is the largest number of bytes whose comparison counts as one step.
 const maxQuickCompare = compareBudget / poll.Interval
 
-// PollAtIndex is agent.PollAt with [Poller.Poll].
+// PollerPollAtIndex is agent.PollAt with [Poller.Poll].
 func PollerPollAtIndex(p *Poller, i int64) {
 	if i&(poll.Interval-1) == poll.Interval-1 {
 		p.Poll()

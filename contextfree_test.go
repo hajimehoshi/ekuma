@@ -372,7 +372,7 @@ func TestConcurrentValueStringAndScriptError(t *testing.T) {
 	var vm ekuma.VM
 	ctx := t.Context()
 
-	// Build a reversed string via repeated prepends so objReversed is set.
+	// Prepend repeatedly to exercise DequeBuf.
 	revVal, err := runScript(ctx, &vm, "rev.js", `
 		let s = "tail";
 		for (let i = 0; i < 40; i++) {
@@ -394,7 +394,7 @@ func TestConcurrentValueStringAndScriptError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build an object whose .message is a reversed string.
+	// Use a string built by repeated prepends as the error message.
 	revMsgObj, err := runScript(ctx, &vm, "revmsg.js", `
 		(() => {
 			let s = "end";

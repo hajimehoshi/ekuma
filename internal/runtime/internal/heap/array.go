@@ -36,7 +36,7 @@ func (r *RealmPart) NewArray(elems []Value) *Object {
 	return newArray(r.shapes.array, elems)
 }
 
-// NewArrayUnpolled returns a new array with the given elements without polling for interruptions.
+// RealmNewArrayUnpolled returns a new array with the given elements without polling for interruptions.
 // It is intended for host APIs that do not take a context.Context and must remain statically
 // poll-free.
 func RealmNewArrayUnpolled(r *RealmPart, elems []Value) *Object {
@@ -68,7 +68,7 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 	return r.newPackedNumArray(nums)
 }
 
-// NewArrayOfLength returns a new array of the length n whose first elements are elems, which it
+// RealmNewArrayOfLength returns a new array of the length n whose first elements are elems, which it
 // may keep. n must not be less than len(elems).
 func RealmNewArrayOfLength(r *RealmPart, elems []Value, n uint32) *Object {
 	if int64(len(elems)) == int64(n) {
@@ -176,8 +176,8 @@ func (r *RealmPart) NewArrayPair(a, b Value) *Object {
 	return p.init()
 }
 
-// NewTemplateArray returns a new frozen array with the elements vals, which still can be given
-// named properties by [Space.Add].
+// RealmNewTemplateArray returns a new frozen array with the elements vals, which still can be given
+// named properties by [SpaceAdd].
 func RealmNewTemplateArray(r *RealmPart, vals []Value) *Object {
 	a := r.NewArray(nil)
 	for i, v := range vals {
@@ -189,7 +189,7 @@ func RealmNewTemplateArray(r *RealmPart, vals []Value) *Object {
 	return a
 }
 
-// FreezeLength makes the length of the array o read-only, or marks the private name o as one
+// ObjectFreezeLength makes the length of the array o read-only, or marks the private name o as one
 // for a method.
 func ObjectFreezeLength(o *Object) {
 	if ValidateExec && o.kind != KindArray && o.class != ClassPrivateName {
@@ -199,7 +199,7 @@ func ObjectFreezeLength(o *Object) {
 	o.flags |= objFrozenLength
 }
 
-// InheritsNoIndex reports whether no prototype of o has a property with an array index, and
+// ObjectInheritsNoIndex reports whether no prototype of o has a property with an array index, and
 // looking for one runs no JavaScript. It says nothing about o itself.
 func ObjectInheritsNoIndex(o *Object) bool {
 	for i, h := int64(0), o.shape.proto; h != nil; i, h = i+1, h.shape.proto {
@@ -212,14 +212,14 @@ func ObjectInheritsNoIndex(o *Object) bool {
 	return true
 }
 
-// HolesAreAbsent reports whether o is an array, and an array index that it does not store is
+// ObjectHolesAreAbsent reports whether o is an array, and an array index that it does not store is
 // absent from it and its prototypes, and finding that out runs no JavaScript. An array marked
 // objSparse stores some indices in its shape.
 func ObjectHolesAreAbsent(o *Object) bool {
 	return o.kind == KindArray && ObjectInheritsNoIndex(o)
 }
 
-// ArrayProtoPlain is [Object.InheritsNoIndex] for the objects whose prototype is %Array.prototype%,
+// RealmArrayProtoPlain is [ObjectInheritsNoIndex] for the objects whose prototype is %Array.prototype%,
 // except that it also reports false when %Object.prototype% does not follow in the prototype chain.
 func RealmArrayProtoPlain(r *RealmPart) bool {
 	plain := !r.protoElemsDirty
@@ -238,13 +238,13 @@ func RealmArrayProtoPlain(r *RealmPart) bool {
 	return plain
 }
 
-// NewElementsPlain reports whether storing a new element in the array o defines it as an own
+// RealmNewElementsPlain reports whether storing a new element in the array o defines it as an own
 // data property without consulting a prototype, when o accepts it.
 func RealmNewElementsPlain(r *RealmPart, o *Object) bool {
 	return o.shape.proto == RealmIntrinsic(r, IntrinsicArrayPrototype) && RealmArrayProtoPlain(r)
 }
 
-// NewObjectElementsPlain reports whether storing a new element in the plain ordinary object o
+// RealmNewObjectElementsPlain reports whether storing a new element in the plain ordinary object o
 // defines it as an own data property without consulting a prototype.
 func RealmNewObjectElementsPlain(r *RealmPart, o *Object) bool {
 	proto := RealmIntrinsic(r, IntrinsicObjectPrototype)
@@ -269,7 +269,7 @@ func (o *Object) elemsChangeable() bool {
 	return o.kind == KindArray && o.flags&(objSparse|objNotExtensible|objFrozenLength) == 0
 }
 
-// ElemsResizable is elemsComplete and elemsChangeable.
+// ObjectElemsResizable is elemsComplete and elemsChangeable.
 func ObjectElemsResizable(o *Object) bool {
 	if o.kind != KindArray || o.flags&(objSparse|objNotExtensible|objFrozenLength) != 0 {
 		return false
@@ -277,7 +277,7 @@ func ObjectElemsResizable(o *Object) bool {
 	return int64(o.length) == int64(ObjectElemCount(o))
 }
 
-// ElementsPlain reports whether o is an array with an own data property at every index below its length.
+// ObjectElementsPlain reports whether o is an array with an own data property at every index below its length.
 func ObjectElementsPlain(o *Object) bool {
 	return o != nil && o.elemsComplete() && !o.hasHole()
 }
@@ -339,7 +339,7 @@ func Element(o *Object, i int64) (Value, bool) {
 	return Value{}, false
 }
 
-// CanStoreElementInPlace reports whether v fits the current element representation
+// ObjectCanStoreElementInPlace reports whether v fits the current element representation
 // without copying shared elements or converting packed storage.
 func ObjectCanStoreElementInPlace(o *Object, v Value) bool {
 	if ObjectSharesElements(o) {
@@ -361,7 +361,7 @@ func ObjectCanStoreElementInPlace(o *Object, v Value) bool {
 // SetElement stores v as the own property of o with the integer index i when Element returns
 // that property and o is not a typed array, and reports whether it did. It does not store into
 // boxed elements that are shared (see [sharedElems]); shared packed elements are copied first. It
-// does not store what [Object.ElemOverflows] reports.
+// does not store what [ObjectElemOverflows] reports.
 func (o *Object) SetElement(i int64, v Value) bool {
 	if o.isPacked() {
 		if uint64(i) < uint64(o.elemsLen) && (v.o == numberObject || o.elemsFit(int64(o.elemsLen), false)) {
@@ -380,7 +380,7 @@ func (o *Object) SetElement(i int64, v Value) bool {
 	return false
 }
 
-// SetDenseElements replaces all elements of the plain dense array o with vals followed by
+// RealmSetDenseElements replaces all elements of the plain dense array o with vals followed by
 // undefs undefined values when o is still a plain dense array whose length equals
 // len(vals)+undefs. It reports false and leaves o unchanged otherwise.
 func RealmSetDenseElements(r *RealmPart, o *Object, vals []Value, undefs int64) bool {
@@ -418,7 +418,7 @@ func ElementCount(v Value) int {
 	return ObjectElemCount(v.o)
 }
 
-// AppendStringElements appends each code point of the string primitive v as a single-code-point
+// RealmAppendStringElements appends each code point of the string primitive v as a single-code-point
 // string to the plain dense array o. It reports false without changing o when the elements of o
 // with one more element per code unit of v need boxed storage for more values than
 // [MaxValueSliceLen] allows.
@@ -455,7 +455,7 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 	return true
 }
 
-// CopyElementList copies the dense elements of o into dst when reading them cannot run any
+// RealmCopyElementList copies the dense elements of o into dst when reading them cannot run any
 // JavaScript. It returns the resulting slice and whether the copy succeeded.
 func RealmCopyElementList(r *RealmPart, dst []Value, o *Object) ([]Value, bool) {
 	if o == nil || !o.elemsComplete() {
@@ -517,7 +517,7 @@ type arrayCtorCache struct {
 	speciesSlot int32
 }
 
-// ArrayCtorPlain reports whether creating the result of a method for the array o
+// RealmArrayCtorPlain reports whether creating the result of a method for the array o
 // makes a plain array, because o has the original constructor.
 func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	if o.shape != r.shapes.array {
@@ -549,7 +549,7 @@ func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	return true
 }
 
-// AppendElement adds v at the end of the array o and returns the new length when it can do so directly.
+// RealmAppendElement adds v at the end of the array o and returns the new length when it can do so directly.
 func RealmAppendElement(r *RealmPart, o *Object, v Value) (uint32, bool) {
 	if o.length == MaxArrayIndex+1 || !ObjectElemsResizable(o) || !RealmNewElementsPlain(r, o) || !ObjectAppendElem(o, v) {
 		return 0, false
@@ -558,7 +558,7 @@ func RealmAppendElement(r *RealmPart, o *Object, v Value) (uint32, bool) {
 	return o.length, true
 }
 
-// AppendElements is quiet.Context.AppendElements.
+// RealmAppendElements is quiet.Context.AppendElements.
 func RealmAppendElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) {
 	if len(vals) == 1 {
 		return RealmAppendElement(r, o, vals[0])
@@ -601,7 +601,7 @@ func RealmAppendElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) {
 	return o.length, true
 }
 
-// PrependElements is quiet.Context.PrependElements.
+// RealmPrependElements is quiet.Context.PrependElements.
 func RealmPrependElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) {
 	if !o.elemsMovable() || !RealmNewElementsPlain(r, o) {
 		return 0, false
@@ -665,7 +665,7 @@ func (o *Object) RemoveLastElement() (Value, bool) {
 	return o.removeLastElement(true)
 }
 
-// RemoveLastElementInPlace is RemoveLastElement when the array can keep its storage.
+// ObjectRemoveLastElementInPlace is RemoveLastElement when the array can keep its storage.
 func ObjectRemoveLastElementInPlace(o *Object) (Value, bool) {
 	return o.removeLastElement(false)
 }
@@ -751,8 +751,8 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 	return o.removeFirstElement(true)
 }
 
-// RemoveFirstElementInPlace is RemoveFirstElement when the array can keep its storage and,
-// if its elements are boxed, [RealmPart.NewElementsPlain] reports true for it.
+// ObjectRemoveFirstElementInPlace is RemoveFirstElement when the array can keep its storage and,
+// if its elements are boxed, [RealmNewElementsPlain] reports true for it.
 func ObjectRemoveFirstElementInPlace(o *Object) (Value, bool) {
 	return o.removeFirstElement(false)
 }
@@ -853,17 +853,17 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 	return v, true
 }
 
-// ElemCount returns how many elements o holds in memory, holes included.
+// ObjectElemCount returns how many elements o holds in memory, holes included.
 func ObjectElemCount(o *Object) int {
 	return o.elemsLen
 }
 
-// ElemRoom returns how many elements the storage of the elements of o has room for.
+// ObjectElemRoom returns how many elements the storage of the elements of o has room for.
 func ObjectElemRoom(o *Object) int {
 	return o.elemsCap
 }
 
-// ElementAt returns the element i of o, and reports whether o holds it.
+// ObjectElementAt returns the element i of o, and reports whether o holds it.
 func ObjectElementAt(o *Object, i uint32) (Value, bool) {
 	if o.isPackedInts() {
 		ints := o.int32Elems()
@@ -887,7 +887,7 @@ func ObjectElementAt(o *Object, i uint32) (Value, bool) {
 	return Value{}, false
 }
 
-// HasElementAt reports whether o, which must have property storage, holds the element i.
+// ObjectHasElementAt reports whether o, which must have property storage, holds the element i.
 func ObjectHasElementAt(o *Object, i uint32) bool {
 	if o.isPacked() {
 		return uint(i) < uint(o.elemsLen)
@@ -895,8 +895,8 @@ func ObjectHasElementAt(o *Object, i uint32) bool {
 	return int64(i) < int64(o.elemsLen) && !o.valueElems()[i].IsHole()
 }
 
-// StoreElement stores v, which can be a hole, as the element i of o. HasElementAt must report true
-// for i.
+// ObjectStoreElement stores v, which can be a hole, at index i of o.
+// [ObjectHasElementAt] must report true for i.
 func ObjectStoreElement(o *Object, i uint32, v Value) {
 	if ValidateExec && !ObjectHasElementAt(o, i) {
 		panic("storage: StoreElement of an element that does not exist")
@@ -923,7 +923,7 @@ func (o *Object) storeElem(i uint32, v Value) {
 	o.valueElems()[i] = v
 }
 
-// HasElement reports whether o holds an element, checking for an interruption while it looks at
+// ObjectHasElement reports whether o holds an element, checking for an interruption while it looks at
 // many.
 func ObjectHasElement(o *Object) bool {
 	if o.isPacked() {
@@ -952,7 +952,7 @@ func (o *Object) hasHole() bool {
 	return hasHole(&o.shape.space.Poller, elems)
 }
 
-// PushElement appends v to the elements of the array o, whose length must be the number of its
+// ObjectPushElement appends v to the elements of the array o, whose length must be the number of its
 // elements, and sets its length. It reports false without changing o when the length is already
 // the largest array length or the elements need boxed storage for more values than
 // [MaxValueSliceLen] allows.
@@ -964,7 +964,7 @@ func ObjectPushElement(o *Object, v Value) bool {
 	return true
 }
 
-// CopyDenseElements returns a copy of the elements of the array o when none of them is missing.
+// PollerCopyDenseElements returns a copy of the elements of the array o when none of them is missing.
 func PollerCopyDenseElements(p *Poller, o *Object) ([]Value, bool) {
 	if int64(o.length) > maxDenseValueSliceLen.Load() {
 		return nil, false
@@ -994,7 +994,7 @@ func PollerCopyDenseElements(p *Poller, o *Object) ([]Value, bool) {
 	return nil, false
 }
 
-// CopyElementsTo copies the elements of o into dst, which must have room for all of them.
+// PollerCopyElementsTo copies the elements of o into dst, which must have room for all of them.
 func PollerCopyElementsTo(p *Poller, dst []Value, o *Object) {
 	if o.isPackedInts() {
 		boxInts(p, dst, o.int32Elems())
@@ -1005,7 +1005,7 @@ func PollerCopyElementsTo(p *Poller, dst []Value, o *Object) {
 	}
 }
 
-// TruncateElements removes the elements of the array o from n on and sets its length to n.
+// PollerTruncateElements removes the elements of the array o from n on and sets its length to n.
 func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 	if o.isPackedInts() {
 		ints := o.int32Elems()
@@ -1071,7 +1071,7 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 	o.length = n
 }
 
-// AddMappedElement adds the element i of the arguments object o, which it holds, as an index
+// RealmAddMappedElement adds the element i of the arguments object o, which it holds, as an index
 // property that maps to a parameter.
 func RealmAddMappedElement(r *RealmPart, o *Object, i uint32) {
 	// A mapped property stays out of elems, so that every access to it takes a path that consults the map.
@@ -1091,7 +1091,7 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 	return newArray(r.shapes.array, appendSlice(&r.Poller, nil, elems))
 }
 
-// NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
+// RealmNewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
 // n must not be less than len(elems).
 func RealmNewArrayCopyOfLength(r *RealmPart, elems []Value, n uint32) *Object {
 	a, values := newTailObjectWithStorage(int(n))
@@ -1103,7 +1103,7 @@ func RealmNewArrayCopyOfLength(r *RealmPart, elems []Value, n uint32) *Object {
 	return a
 }
 
-// NewArraySlice returns a new array with a copy of the dense suffix of a plain array.
+// RealmNewArraySlice returns a new array with a copy of the dense suffix of a plain array.
 func RealmNewArraySlice(r *RealmPart, o *Object, from uint32) (*Object, bool) {
 	end := o.length
 	if from >= end {
@@ -1165,7 +1165,7 @@ func RealmNewArraySlice(r *RealmPart, o *Object, from uint32) (*Object, bool) {
 	return r.NewArray(appendSlice(&r.Poller, nil, suffix)), true
 }
 
-// NewArrayOfConstants returns a new array of the constants in run, the linked constants of an
+// RealmNewArrayOfConstants returns a new array of the constants in run, the linked constants of an
 // array literal, which no other code uses. The first call stores an array of them in run[0] and
 // clears the rest of run. The returned arrays share its elements until their own change.
 func RealmNewArrayOfConstants(r *RealmPart, run []Value) *Object {

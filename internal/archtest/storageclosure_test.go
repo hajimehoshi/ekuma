@@ -32,7 +32,7 @@ func isPollPoller(typ types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == modulePath+"/internal/poll" && n.Obj().Name() == "Poller"
 }
 
-// TestQuietCallables tests that the fields, the variables and the parameters of the storage and
+// TestQuietCallables tests that the fields, the variables and the parameters of the heap and
 // quiet packages hold no function and no value of an interface with methods, by which the packages
 // could call what they cannot import. The fields of the types that they lead to in the other packages
 // of the module count too.

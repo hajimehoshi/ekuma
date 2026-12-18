@@ -103,12 +103,12 @@ type nativeObject struct {
 	info  nativeInfo
 }
 
-// NewNativeWithState returns a native function of r with the given internal state.
+// RealmNewNativeWithState returns a native function of r with the given internal state.
 func RealmNewNativeWithState(r *RealmPart, name wtf8.String, length int, f Native, state any) *Object {
 	return r.newNativeWithShape(r.shapes.function, name, length, f, state)
 }
 
-// NewNativeWithProtoAndState returns a native function of r with the given prototype and internal state.
+// RealmNewNativeWithProtoAndState returns a native function of r with the given prototype and internal state.
 func RealmNewNativeWithProtoAndState(r *RealmPart, proto *Object, name wtf8.String, length int, f Native, state any) *Object {
 	return r.newNativeWithShape(RealmFunctionShapeFor(r, proto), name, length, f, state)
 }

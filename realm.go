@@ -82,9 +82,9 @@ func (r *Realm) ValueOf(x any) Value {
 }
 
 // FuncOf is like [VM.FuncOf], but the function belongs to and runs in r.
-// If f returns a [*ScriptError], directly or wrapped, the function throws its stored value,
-// which may be a primitive or an object from any realm of the same VM. For any other
-// non-nil error, the function throws a new Error object in r.
+// If f returns an error, the function throws the value of the first [*ScriptError]
+// matched by [errors.AsType]. A value from another VM causes a panic.
+// If there is no match, the function throws a new Error object in r.
 func (r *Realm) FuncOf(name string, f Func) Value {
 	return Value{
 		value: funcOf(r.context(), name, f),

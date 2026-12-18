@@ -48,7 +48,7 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	return o, copies
 }
 
-// OwnFunction gives o its own function state before an instance-specific change.
+// ObjectOwnFunction gives o its own function state before an instance-specific change.
 func ObjectOwnFunction(o *Object) *Function {
 	if o.fn.shared {
 		f := *o.fn
@@ -247,7 +247,7 @@ func NewBoundFunction(s *Shape, target *Object, this Value, args []Value) *Objec
 }
 
 // newFunctionObject returns a new function object with the shape s and the function state fn,
-// whose initial properties are implicit (see [RealmPart.FunctionShapeFor]).
+// whose initial properties are implicit (see [RealmFunctionShapeFor]).
 func newFunctionObject(s *Shape, fn *Function) *Object {
 	return (&PropertyObject{
 		kind:  kindFunction,
@@ -283,12 +283,12 @@ func (o *PropertyObject) initMaterializedFunction(s *Shape, fn *Function, room [
 	return o.init()
 }
 
-// MakeHTMLDDA gives the function object o the internal slot [[IsHTMLDDA]].
+// ObjectMakeHTMLDDA gives the function object o the internal slot [[IsHTMLDDA]].
 func ObjectMakeHTMLDDA(o *Object) {
 	o.kind = kindHTMLDDA
 }
 
-// Materialize creates the properties that a function has from the start but that are only
+// RealmMaterialize creates the properties that a function has from the start but that are only
 // stored once something looks at them.
 func RealmMaterialize(r *RealmPart, o *Object) {
 	if o.fn.materialized {
@@ -342,12 +342,12 @@ func RealmMaterialize(r *RealmPart, o *Object) {
 	SpaceAdd(r.Space, o, r.Key(KeyName), r.SharedString(f.NativeName()), FlagConfigurable)
 }
 
-// IsLazyKey reports whether key names a property that [RealmPart.Materialize] creates.
+// SpaceIsLazyKey reports whether key names a property that [RealmMaterialize] creates.
 func SpaceIsLazyKey(sp *Space, key *Object) bool {
 	return key == sp.Key(KeyPrototype) || key == sp.Key(KeyName) || key == sp.Key(KeyLength) || key == sp.Key(keyCaller) || key == sp.Key(keyArguments)
 }
 
-// NeedsFunctionIntrinsics reports whether Materialize(o) needs %Function% intrinsics
+// ObjectNeedsFunctionIntrinsics reports whether [RealmMaterialize] needs %Function% intrinsics
 // that are not initialized yet.
 func ObjectNeedsFunctionIntrinsics(o *Object) bool {
 	if o.fn == nil || o.fn.materialized || o.fn.code == nil {
@@ -357,7 +357,7 @@ func ObjectNeedsFunctionIntrinsics(o *Object) bool {
 	return c.legacyCallerArguments && c.realm.intrinsics[IntrinsicFunctionArgumentsGetter] == nil
 }
 
-// OwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
+// RealmOwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
 func RealmOwnFunctionPrototypeSlot(r *RealmPart, ctor *Object, site *PropCache) *Value {
 	if ctor.class != ClassFunction {
 		return nil
@@ -381,7 +381,7 @@ func RealmOwnFunctionPrototypeSlot(r *RealmPart, ctor *Object, site *PropCache) 
 	return slot
 }
 
-// StartMaterialized makes the function o, which has no properties, one with the shape s and no
+// ObjectStartMaterialized makes the function o, which has no properties, one with the shape s and no
 // implicit properties, and returns its state.
 func ObjectStartMaterialized(o *Object, s *Shape) *Function {
 	fn := ObjectOwnFunction(o)

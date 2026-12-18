@@ -29,7 +29,7 @@ const (
 	FastOverflow
 )
 
-// JoinStrings is quiet.Context.JoinStrings.
+// RealmJoinStrings is quiet.Context.JoinStrings.
 func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (Value, FastResult) {
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(ObjectElemCount(o)) != length {
 		return Value{}, FastDeclined
@@ -129,7 +129,7 @@ func minJoinedStringBytes(v Value) int {
 	return m
 }
 
-// JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
+// RealmJoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
 func RealmJoinWouldOverflowFrom(r *RealmPart, o *Object, length, start, written int64, sep wtf8.String) bool {
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(ObjectElemCount(o)) != length || o.isPacked() || start < 0 || start >= length {
 		return false
@@ -240,7 +240,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	return r.NewASCIIBuilderString(&b), FastOK
 }
 
-// AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
+// RealmAppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
 func RealmAppendPackedJSONNumbers(r *RealmPart, dst []byte, o *Object, n int64) ([]byte, FastResult) {
 	return r.appendPackedJSONNumbers(dst, o, n, limits.MaxStringLength)
 }
@@ -299,8 +299,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	return dst, FastOK
 }
 
-// joinShort is JoinStrings for elements some of which are short strings. n is the byte length
-// of the result.
+// joinShort handles short strings for [RealmJoinStrings]. n is the byte length of the result.
 func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	var w joinWriter
 	w.sb.Grow(int(n))

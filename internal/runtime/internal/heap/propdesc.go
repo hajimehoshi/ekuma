@@ -358,7 +358,7 @@ func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state an
 	}
 }
 
-// AccessorAt returns the accessors of the given own property slot.
+// ObjectAccessorAt returns the accessors of the given own property slot.
 func ObjectAccessorAt(o *Object, slot int32) *accessorPair {
 	v := *o.slotAt(int(slot))
 	if v.o.class == classDeferredAccessor {

@@ -3,14 +3,14 @@
 
 package heap
 
-// arrayIterCache is what [Space.ArrayIterationUnmodified] found for arrays with the initial shape.
+// arrayIterCache is what [SpaceArrayIterationUnmodified] found for arrays with the initial shape.
 type arrayIterCache struct {
 	// iterRef and nextRef point to the live data slots for iteration at epoch, or are both nil.
 	// The interpreter reads these slots without modifying them.
 	iterRef *Value
 	nextRef *Value
 
-	// epoch is the value of [Space.ProtoEpoch] at which the slots were found.
+	// epoch is the value of [SpaceProtoEpoch] at which the slots were found.
 	epoch   uint64
 	checked bool
 	// noReturn reports whether array iterators had no return method at epoch.
@@ -24,12 +24,12 @@ func (c *arrayIterCache) hasOriginalMethods(r *RealmPart) bool {
 		c.nextRef.o == r.intrinsics[IntrinsicArrayIteratorPrototypeNext]
 }
 
-// ArrayIterEpoch returns the prototype epoch at which the cached array iterator slots were recorded.
+// RealmArrayIterEpoch returns the prototype epoch at which the cached array iterator slots were recorded.
 func RealmArrayIterEpoch(r *RealmPart) uint64 {
 	return r.arrayIter.epoch
 }
 
-// ArrayIterValues returns the current object in the cached %Array.prototype%[@@iterator] slot,
+// RealmArrayIterValues returns the current object in the cached %Array.prototype%[@@iterator] slot,
 // or nil when no slot is cached.
 func RealmArrayIterValues(r *RealmPart) *Object {
 	if r.arrayIter.iterRef == nil {
@@ -38,20 +38,20 @@ func RealmArrayIterValues(r *RealmPart) *Object {
 	return r.arrayIter.iterRef.o
 }
 
-// ArrayIterNext returns the current object in the cached %ArrayIteratorPrototype%.next slot.
-// The caller must have checked that [RealmPart.ArrayIterValues] is non-nil.
+// RealmArrayIterNext returns the current object in the cached %ArrayIteratorPrototype%.next slot.
+// The caller must have checked that [RealmArrayIterValues] is non-nil.
 func RealmArrayIterNext(r *RealmPart) *Object {
 	return r.arrayIter.nextRef.o
 }
 
-// ArrayIterFastNoReturn reports whether the cached array iterator state for r is current at epoch
+// RealmArrayIterFastNoReturn reports whether the cached array iterator state for r is current at epoch
 // and has no return method.
 func RealmArrayIterFastNoReturn(r *RealmPart, epoch uint64) bool {
 	c := &r.arrayIter
 	return c.epoch == epoch && c.noReturn
 }
 
-// ArrayIterationPlain reports whether o uses the original array values and next methods.
+// RealmArrayIterationPlain reports whether o uses the original array values and next methods.
 // Reading an element can still invoke a getter.
 func RealmArrayIterationPlain(r *RealmPart, o *Object) bool {
 	if ValidateExec {
@@ -66,7 +66,7 @@ func RealmArrayIterationPlain(r *RealmPart, o *Object) bool {
 // cached pointer comparisons fail immediately.
 var uninitializedArrayIterNext Value
 
-// ArrayIterationUnmodified reports whether %Array.prototype%[@@iterator] and
+// SpaceArrayIterationUnmodified reports whether %Array.prototype%[@@iterator] and
 // %ArrayIteratorPrototype%.next are the original functions.
 func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 	c := &r.arrayIter
@@ -102,9 +102,9 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 	return c.hasOriginalMethods(r)
 }
 
-// NoArrayIteratorReturn reports whether array iterators have no return method, which closing
+// SpaceNoArrayIteratorReturn reports whether array iterators have no return method, which closing
 // one calls. The prototypes that it looks at count as prototypes from then on, so that adding a
-// property to one moves ProtoEpoch.
+// property to one advances [SpaceProtoEpoch].
 func SpaceNoArrayIteratorReturn(sp *Space, proto *Object) bool {
 	key := sp.Key(KeyReturn)
 	for i, p := int64(0), proto; p != nil; i, p = i+1, p.shape.proto {
@@ -117,7 +117,7 @@ func SpaceNoArrayIteratorReturn(sp *Space, proto *Object) bool {
 	return true
 }
 
-// PairDestructuringPlain reports whether destructuring a new array of two elements into two
+// SpacePairDestructuringPlain reports whether destructuring a new array of two elements into two
 // bindings runs nothing that JavaScript could observe.
 func SpacePairDestructuringPlain(sp *Space, r *RealmPart) bool {
 	return SpaceArrayIterationUnmodified(sp, r) && r.arrayIter.noReturn

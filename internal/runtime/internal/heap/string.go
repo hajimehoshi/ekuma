@@ -39,7 +39,7 @@ func (o *Object) String() wtf8.String {
 	return ObjectRawString(o)
 }
 
-// IsASCII reports whether the string o consists of ASCII characters only.
+// ObjectIsASCII reports whether the string o consists of ASCII characters only.
 func ObjectIsASCII(o *Object) bool {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: IsASCII on non-string or short-string placeholder")
@@ -79,8 +79,7 @@ func (o *Object) isASCII(poller poll.Poller) bool {
 	return o.flags&objASCII != 0
 }
 
-// CacheASCII records whether o is ASCII, calling poller during long scans when it is non-nil.
-// It stays out of line so that IsASCII can be inlined.
+// ObjectCacheASCII records whether o is ASCII, calling poller during long scans when it is non-nil.
 //
 //go:noinline
 func ObjectCacheASCII(o *Object, poller poll.Poller) {
@@ -110,7 +109,7 @@ func ObjectCacheASCII(o *Object, poller poll.Poller) {
 	}
 }
 
-// StringLength returns the length of the string o in UTF-16 code units.
+// ObjectStringLength returns the length of the string o in UTF-16 code units.
 func ObjectStringLength(o *Object) int {
 	return o.stringLength(nil)
 }
@@ -151,7 +150,7 @@ func (o *Object) cachesUTF16() bool {
 // computes its UTF-16 view at each use.
 const maxUncachedLength = 32
 
-// ArrayIndex returns the array index whose canonical string form is the string o.
+// ObjectArrayIndex returns the array index whose canonical string form is the string o.
 func ObjectArrayIndex(o *Object) (uint32, bool) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: ArrayIndex on non-string or short-string placeholder")
@@ -166,7 +165,7 @@ func ObjectArrayIndex(o *Object) (uint32, bool) {
 	return i, ok
 }
 
-// KnownArrayIndex returns the array index that the string o stands for, if it is known
+// ObjectKnownArrayIndex returns the array index that the string o stands for, if it is known
 // already. It reports false otherwise, even when o is an array index.
 func ObjectKnownArrayIndex(o *Object) (uint32, bool) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
@@ -175,7 +174,7 @@ func ObjectKnownArrayIndex(o *Object) (uint32, bool) {
 	return o.length - 1, o.length != 0
 }
 
-// Seek returns the position of the code unit i of the non-ASCII string o.
+// ObjectSeek returns the position of the code unit i of the non-ASCII string o.
 func ObjectSeek(o *Object, poller poll.Poller, i int) wtf8.Pos {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Seek on non-string or short-string placeholder")
@@ -278,7 +277,7 @@ func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 	return cs
 }
 
-// UnitAt returns the code unit i of the string o. i must be in range.
+// ObjectUnitAt returns the code unit i of the string o. i must be in range.
 func ObjectUnitAt(o *Object, poller poll.Poller, i int) uint16 {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitAt on non-string or short-string placeholder")

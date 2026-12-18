@@ -14,30 +14,13 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// The builder of a string that a concatenation made (see [heap.TailBuilder],
-// [heap.HeadBuilder] and [heap.DequeBuilder]), or its concatenation count, tells how a
-// concatenation onto it proceeds.
+// [heap.ConcatCount] tracks repeated concatenations until a string is long enough
+// to buffer. Appends use [heap.StringBuf]. Prepends start a right-aligned
+// [heap.DequeBuf] with [heap.NewPrependBuf], and two-sided concatenations start
+// with space at both ends. Both buffers keep the bytes in forward order.
 //
-// A *heap.StringBuf whose contents are the string makes the string the tail of its builder: a
-// concatenation onto it appends to the builder, and the result becomes the tail in its place.
-// The strings made from one builder share its memory, and each keeps its contents, because a
-// builder never changes bytes below its shared length (only an exclusive tail or head can rewrite
-// its trailing surrogate in place). Only the tail refers to the builder, so that the
-// earlier strings keep no more memory alive than they had when they were made.
-//
-// A *heap.ReversedBuilder whose contents are the str of a reversed string (see
-// [heap.Object.IsReversed]) makes the string the head of its builder in the same way: a concatenation
-// that prepends to it appends the prepended bytes in reverse order to the builder, and the result
-// becomes the head in its place. Only a head refers to its builder.
-//
-// A deque buffer whose contents are the string makes the string both ends of its builder: a
-// concatenation that appends or prepends to it writes the other operand at that end of the
-// builder, and the result becomes both ends in its place. Only the string at both ends refers to
-// its builder. A concatenation makes such a builder when its result has at least
-// [heap.MinBufferedLength] bytes and the two-sided count ([heap.ConcatCount.Both]) of an
-// operand, or of the middle one of three, has reached [heap.BufferAfter].
-//
-// A heap.ConcatCount counts the concatenations in a row that made the string without a builder.
+// Only the latest result keeps the builder. Earlier strings may still share its
+// bytes, so joining a surrogate pair in place requires an unshared boundary.
 
 const minExclusiveCapacity = 64
 

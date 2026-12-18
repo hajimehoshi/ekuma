@@ -3,6 +3,10 @@
 
 // Package value exposes the safe ECMAScript value, object, descriptor, and typed-buffer surface
 // from internal/runtime/internal/heap to packages outside internal/runtime.
+//
+// An alias such as type X = heap.X exposes every exported method and struct field of heap.X.
+// Keep heap-only fields unexported. Define heap-only operations as package functions in heap
+// or as methods on types that this package does not alias.
 package value
 
 import (

@@ -10,7 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// FillElements is quiet.Context.FillElements.
+// RealmFillElements is quiet.Context.FillElements.
 func RealmFillElements(r *RealmPart, o *Object, n, start, end int64, v Value) (filled, overflow bool) {
 	if !o.elemsChangeable() || int64(o.length) != n {
 		return false, false
@@ -58,7 +58,7 @@ func RealmFillElements(r *RealmPart, o *Object, n, start, end int64, v Value) (f
 	return true, false
 }
 
-// fillPacking packs the elements of the boxed array o, as FillElements is about to store the number
+// fillPacking packs the elements of the boxed array o, as [RealmFillElements] is about to store the number
 // x at the indices from start up to end, when they are numbers afterwards and there are enough of
 // them. Then it stores x at those indices too. It reports whether it did.
 func (r *RealmPart) fillPacking(o *Object, start, end int, x float64) bool {
@@ -172,7 +172,7 @@ func hasHole(p *Poller, s []Value) bool {
 	return false
 }
 
-// CopyElementsWithin is quiet.Context.CopyElementsWithin.
+// RealmCopyElementsWithin is quiet.Context.CopyElementsWithin.
 func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) bool {
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != n {
 		return false
@@ -223,7 +223,7 @@ func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) 
 	return true
 }
 
-// SearchElements is quiet.Context.SearchElements.
+// RealmSearchElements is quiet.Context.SearchElements.
 func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sameValueZero bool) (found, next int64) {
 	if o.isPackedInts() {
 		return r.searchInts(o.int32Elems(), i, end, target)
@@ -309,7 +309,7 @@ func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameV
 	return -1, i
 }
 
-// searchElementsSlow is [RealmPart.SearchElements] for a target that can take long to
+// searchElementsSlow is [RealmSearchElements] for a target that can take long to
 // compare. The target is not a number, so both comparisons are IsStrictlyEqual.
 func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (found, next int64) {
 	step := int64(1)
@@ -361,7 +361,7 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 	return -1, i
 }
 
-// ReverseElements is quiet.Context.ReverseElements.
+// RealmReverseElements is quiet.Context.ReverseElements.
 func RealmReverseElements(r *RealmPart, o *Object) bool {
 	if !o.isDense() {
 		return false
@@ -394,7 +394,7 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 	return true
 }
 
-// CopyElementRange is quiet.Context.CopyElementRange.
+// RealmCopyElementRange is quiet.Context.CopyElementRange.
 func RealmCopyElementRange(r *RealmPart, o *Object, start, end int64) (*Object, bool) {
 	if !o.elemsComplete() || start < 0 || end > int64(ObjectElemCount(o)) || !RealmArrayCtorPlain(r, o) {
 		return nil, false
@@ -430,7 +430,7 @@ func RealmCopyElementRange(r *RealmPart, o *Object, start, end int64) (*Object, 
 	return r.NewArray(appendSlice(&r.Poller, nil, elems)), true
 }
 
-// CopyElementsReversed is quiet.Context.CopyElementsReversed.
+// RealmCopyElementsReversed is quiet.Context.CopyElementsReversed.
 func RealmCopyElementsReversed(r *RealmPart, o *Object) (*Object, bool) {
 	if !o.elemsComplete() {
 		return nil, false
@@ -507,7 +507,7 @@ func reverseCopy[T int32 | float64 | Value](p *Poller, dst, s []T) {
 	}
 }
 
-// CopyElementsSpliced is quiet.Context.CopyElementsSpliced.
+// RealmCopyElementsSpliced is quiet.Context.CopyElementsSpliced.
 func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, items []Value) (*Object, bool) {
 	if !o.elemsComplete() || int64(o.length) != n || start < 0 || skip < 0 || start+skip > n {
 		return nil, false
@@ -585,7 +585,7 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 	return r.newPackedNumArray(nums), true
 }
 
-// SpliceElements is quiet.Context.SpliceElements.
+// RealmSpliceElements is quiet.Context.SpliceElements.
 func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, items []Value) (*Object, bool) {
 	if length != int64(ObjectElemCount(o)) || start < 0 || start > length || del < 0 || del > length-start {
 		return nil, false
@@ -746,7 +746,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	}
 }
 
-// ReserveElementsForIteration gives dst room to collect the elements of src, unless the elements
+// RealmReserveElementsForIteration gives dst room to collect the elements of src, unless the elements
 // of dst are packed.
 func RealmReserveElementsForIteration(r *RealmPart, dst, src *Object) {
 	if dst.isPacked() {
@@ -759,7 +759,7 @@ func RealmReserveElementsForIteration(r *RealmPart, dst, src *Object) {
 	}
 }
 
-// AppendElementsOf is quiet.Context.AppendElementsOf.
+// RealmAppendElementsOf is quiet.Context.AppendElementsOf.
 func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool {
 	if !ObjectElemsResizable(dst) || int64(dst.length) != n || dst.shape != r.shapes.array {
 		return false
@@ -928,7 +928,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 	return true
 }
 
-// SkipHoles is quiet.Context.SkipHoles.
+// RealmSkipHoles is quiet.Context.SkipHoles.
 func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if i < 0 || i >= end || i > MaxArrayIndex {
 		return i
@@ -976,7 +976,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	return j
 }
 
-// SkipHolesBackward is quiet.Context.SkipHolesBackward.
+// RealmSkipHolesBackward is quiet.Context.SkipHolesBackward.
 func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	if i <= end || i < 0 || i > MaxArrayIndex {
 		return i
@@ -988,7 +988,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	} else if i < int64(o.elemsLen) && !o.valueElems()[i].IsHole() {
 		return i
 	}
-	// See [RealmPart.SkipHoles].
+	// See [RealmSkipHoles].
 	if r.interruptFlag.Load() {
 		r.Poll()
 	}
@@ -996,7 +996,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 		return i
 	}
 	if o.flags&objSparse != 0 {
-		// The elements are looked at only down to the next index in the shape, as in SkipHoles.
+		// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].
 		idxs := r.sparseIndices.list(o)
 		p, found := slices.BinarySearch(idxs, uint32(i))
 		if found {

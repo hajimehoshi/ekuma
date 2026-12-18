@@ -12,5 +12,5 @@ import (
 // interruptFlag is the flag of a pending interruption.
 type interruptFlag = atomic.Bool
 
-// PollYield does nothing, as the other goroutines run without waiting for a yield.
+// PollerPollYield does nothing, as the other goroutines run without waiting for a yield.
 func PollerPollYield(p *Poller) {}

@@ -120,7 +120,7 @@ func init() {
 	}
 }
 
-// EnableLazyGlobals marks all standard built-in globals of r as unmaterialized.
+// RealmEnableLazyGlobals marks all standard built-in globals of r as unmaterialized.
 func RealmEnableLazyGlobals(r *RealmPart, includeIntl bool) {
 	mask := builtinGlobalsMaskBase
 	if includeIntl {
@@ -135,12 +135,12 @@ func (r *RealmPart) hasPendingGlobals() bool {
 	return r.pendingGlobals[0]|r.pendingGlobals[1] != 0
 }
 
-// HasCanonicalGlobals reports whether r tracks canonical built-in ordering for OwnKeys(Global).
+// RealmHasCanonicalGlobals reports whether r tracks canonical built-in ordering for OwnKeys(Global).
 func RealmHasCanonicalGlobals(r *RealmPart) bool {
 	return r.canonicalGlobals[0]|r.canonicalGlobals[1] != 0
 }
 
-// PendingBuiltinGlobal reports whether key names an unmaterialized built-in global of r.
+// RealmPendingBuiltinGlobal reports whether key names an unmaterialized built-in global of r.
 func RealmPendingBuiltinGlobal(r *RealmPart, key *Object) (builtinGlobalSpec, uint8, bool) {
 	if key == nil || key.kind != KindString {
 		return builtinGlobalSpec{}, 0, false
@@ -159,7 +159,7 @@ func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (builtinGlobalSpe
 	return builtinGlobalSpecs[id], id, true
 }
 
-// IsCanonicalBuiltinGlobal reports whether key currently occupies its canonical built-in position.
+// RealmIsCanonicalBuiltinGlobal reports whether key currently occupies its canonical built-in position.
 func RealmIsCanonicalBuiltinGlobal(r *RealmPart, key *Object) bool {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return false
@@ -168,19 +168,19 @@ func RealmIsCanonicalBuiltinGlobal(r *RealmPart, key *Object) bool {
 	return ok && r.canonicalGlobals[id>>6]&(1<<(id&63)) != 0
 }
 
-// ClearPendingGlobal marks built-in global id as no longer pending in r.
+// RealmClearPendingGlobal marks built-in global id as no longer pending in r.
 func RealmClearPendingGlobal(r *RealmPart, id uint8) {
 	r.pendingGlobals[id>>6] &^= 1 << (id & 63)
 }
 
-// ClearCanonicalGlobalID removes id from r's pending and canonical built-in global sets.
+// RealmClearCanonicalGlobalID removes id from r's pending and canonical built-in global sets.
 func RealmClearCanonicalGlobalID(r *RealmPart, id uint8) {
 	bit := uint64(1) << (id & 63)
 	r.pendingGlobals[id>>6] &^= bit
 	r.canonicalGlobals[id>>6] &^= bit
 }
 
-// ClearCanonicalGlobal removes key from r's canonical built-in global set if present.
+// RealmClearCanonicalGlobal removes key from r's canonical built-in global set if present.
 func RealmClearCanonicalGlobal(r *RealmPart, key *Object) {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return
@@ -190,7 +190,7 @@ func RealmClearCanonicalGlobal(r *RealmPart, key *Object) {
 	}
 }
 
-// BuiltinGlobalInitialValue returns the initial slot value for built-in global id:
+// RealmBuiltinGlobalInitialValue returns the initial slot value for built-in global id:
 // the concrete value for globalThis/undefined/NaN/Infinity, or a pendingGlobal marker otherwise.
 func RealmBuiltinGlobalInitialValue(r *RealmPart, id uint8) Value {
 	switch id {
@@ -207,7 +207,7 @@ func RealmBuiltinGlobalInitialValue(r *RealmPart, id uint8) Value {
 	}
 }
 
-// MaterializePendingGlobalSlot creates the own slot for pending built-in global id on r.global.
+// RealmMaterializePendingGlobalSlot creates the own slot for pending built-in global id on r.global.
 func RealmMaterializePendingGlobalSlot(r *RealmPart, id uint8, key *Object) (Prop, Value) {
 	RealmClearPendingGlobal(r, id)
 	spec := builtinGlobalSpecs[id]
@@ -217,7 +217,7 @@ func RealmMaterializePendingGlobalSlot(r *RealmPart, id uint8, key *Object) (Pro
 	return p, val
 }
 
-// FlushPendingGlobals adds slots for all remaining unmaterialized built-in globals on r.global.
+// RealmFlushPendingGlobals adds slots for all remaining unmaterialized built-in globals on r.global.
 func RealmFlushPendingGlobals(r *RealmPart) {
 	if !r.hasPendingGlobals() {
 		return
@@ -230,12 +230,12 @@ func RealmFlushPendingGlobals(r *RealmPart) {
 	}
 }
 
-// CanonicalGlobalKeyCount returns the number of still-present canonical built-in globals.
+// RealmCanonicalGlobalKeyCount returns the number of still-present canonical built-in globals.
 func RealmCanonicalGlobalKeyCount(r *RealmPart) int {
 	return bits.OnesCount64(r.canonicalGlobals[0]) + bits.OnesCount64(r.canonicalGlobals[1])
 }
 
-// AppendCanonicalGlobalKeys appends the interned keys of all still-present canonical built-in
+// RealmAppendCanonicalGlobalKeys appends the interned keys of all still-present canonical built-in
 // globals of r in canonical order.
 func RealmAppendCanonicalGlobalKeys(r *RealmPart, keys []PropKey) []PropKey {
 	for id, spec := range builtinGlobalSpecs {

@@ -17,7 +17,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 )
 
-// execFast returns the PC after the pending instruction and the state of its frame.
+// execFast returns the function, PC and registers of the next unexecuted instruction.
 //
 //go:noinline
 func (ag *agent) execFast(stop int, fp *heap.FuncProto, pc int, regs []heap.Value) (*heap.FuncProto, int, []heap.Value) {

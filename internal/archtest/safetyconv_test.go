@@ -274,7 +274,7 @@ func TestTemporalSlotConstructors(t *testing.T) {
 }
 
 // bigIntConstructorUsers lists non-test functions outside internal/runtime/internal/heap that intentionally
-// call unchecked storage BigInt constructors (NewBigInt, NewBigIntFromWords, BigIntFromInt64,
+// call unchecked heap BigInt constructors (NewBigInt, NewBigIntFromWords, BigIntFromInt64,
 // SetBigInt64, ArithBigInt64, ValueAccumulateBigInt) instead of ExecutionContext.NewBigInt*.
 // Every new BigInt fast path or construction site must verify MaxBigIntResultBits (including
 // sub-64-bit limits) before being added here.
@@ -300,7 +300,7 @@ var bigIntConstructorUsers = map[string]string{
 	"runtime/quiet.BigIntConstructorKernel":           "guarded by q.Realm.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 }
 
-// TestBigIntConstructorBoundary checks that direct references to unchecked storage BigInt
+// TestBigIntConstructorBoundary checks that direct references to unchecked heap BigInt
 // constructors outside internal/runtime/internal/heap are confined to an explicit allowlist, so new BigInt
 // fast paths or built-ins cannot silently bypass MaxBigIntResultBits (including sub-64-bit limits).
 func TestBigIntConstructorBoundary(t *testing.T) {

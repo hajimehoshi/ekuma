@@ -28,7 +28,7 @@ func ElementBits(t element.Type, v Value) uint64 {
 	return element.EncodeNumber(t, v.n)
 }
 
-// ElementFromBits decodes x and reports whether the result fits the BigInt limit.
+// SpaceElementFromBits decodes x and reports whether the result fits the BigInt limit.
 func SpaceElementFromBits(sp *Space, t element.Type, x uint64) (Value, bool) {
 	if !t.IsBigInt() {
 		return Number(element.DecodeNumber(t, x)), true
@@ -54,7 +54,7 @@ func SetValueInBuffer(b []byte, t element.Type, v Value, littleEndian bool) {
 	element.StoreEndian(b, t, ElementBits(t, v), littleEndian)
 }
 
-// ElementFromBytes decodes the first element of b and reports whether it fits the BigInt limit.
+// SpaceElementFromBytes decodes the first element of b and reports whether it fits the BigInt limit.
 func SpaceElementFromBytes(sp *Space, t element.Type, b []byte) (Value, bool) {
 	switch t {
 	case element.Int8:

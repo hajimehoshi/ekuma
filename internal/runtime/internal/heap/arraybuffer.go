@@ -122,7 +122,7 @@ func (b *ArrayBuffer) IsImmutable() bool {
 	return b.immutable
 }
 
-// SetImmutable marks b as immutable or mutable.
+// ArrayBufferSetImmutable marks b as immutable or mutable.
 func ArrayBufferSetImmutable(b *ArrayBuffer, immutable bool) {
 	b.immutable = immutable
 }
@@ -346,7 +346,7 @@ func (r *RealmPart) NewSharedArrayBufferObject(proto *Object, blk *SharedDataBlo
 	})
 }
 
-// NewArrayBufferFromBytes returns an ArrayBuffer with the prototype proto whose data is b,
+// RealmNewArrayBufferFromBytes returns an ArrayBuffer with the prototype proto whose data is b,
 // which it keeps. maxByteLength is -1 for a buffer whose length is fixed and must not be
 // smaller than len(b) otherwise.
 func RealmNewArrayBufferFromBytes(r *RealmPart, proto *Object, b []byte, maxByteLength int) *Object {

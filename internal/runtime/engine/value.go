@@ -3,17 +3,15 @@
 
 // Package engine implements the JavaScript virtual machine: the three-tier bytecode interpreter,
 // realms, call frames, promise jobs, module loading/linking/evaluation, and ECMAScript abstract
-// operations. Values and objects live in internal/storage, non-reentrant kernels live in
-// internal/quiet, and standard library objects live in internal/builtin.
+// operations. Values and objects live in internal/runtime/internal/heap, non-reentrant kernels
+// in internal/runtime/quiet, and standard library objects in internal/builtin.
 //
 // Key invariants:
-//   - Bytecode execution splits across three tiers: execFast (strictly call-free to prevent Go
-//     register spills, verified via DWARF/objdump in fastpath_test.go), execQuiet (non-reentering
-//     helpers that avoid frame-slice reloads), and exec (general slow-path dispatch).
+//   - execFast and execQuiet return the PC of the next unexecuted instruction. execQuiet
+//     also tells exec whether to resume in execFast or handle the instruction itself.
 //   - Context cancellation, internal errors, or panics/runtime.Goexit from host callbacks unwind
 //     to the outermost host boundary and permanently poison the agent so execution cannot resume
 //     on inconsistent state.
-//   - Static AST and type-checker tests (safety*_test.go, quietboundary_test.go,
-//     contextboundary_test.go, storageborder_test.go, intlboundary_test.go) enforce effect,
-//     polling, context, and storage-visibility boundaries across the engine and built-ins.
+//   - Go restricts direct heap access to internal/runtime and its subpackages.
+//     Tests in internal/archtest check polling, context use and non-reentrancy.
 package engine

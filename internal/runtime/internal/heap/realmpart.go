@@ -91,7 +91,7 @@ func RealmNullProtoShape(r *RealmPart, f shapeFamily) *Shape {
 	return r.shapes.nullProto[f]
 }
 
-// InitCorePrototypes creates the core prototypes and initial shapes of r.
+// RealmInitCorePrototypes creates the core prototypes and initial shapes of r.
 func RealmInitCorePrototypes(r *RealmPart, functionProtoNative Native) {
 	r.shapes.nullProto[OrdinaryRoot] = r.newShape(nil, r, OrdinaryRoot)
 	r.shapes.proxy = SpaceRootShape(r.Space, nil, r, DelegatedRoot)

@@ -34,22 +34,22 @@ func pendingGlobal(family BuiltinFamily) Value {
 	}
 }
 
-// IsPendingGlobal reports whether v marks an uninitialized global property.
+// ValueIsPendingGlobal reports whether v marks an uninitialized global property.
 func ValueIsPendingGlobal(v Value) bool {
 	return v.o == pendingGlobalMarker
 }
 
-// PendingGlobalFamily returns the built-in family of a pending global marker.
+// ValuePendingGlobalFamily returns the built-in family of a pending global marker.
 func ValuePendingGlobalFamily(v Value) BuiltinFamily {
 	return BuiltinFamily(v.n)
 }
 
-// ReserveGlobal creates the global property key before its value is available.
+// RealmReserveGlobal creates the global property key before its value is available.
 func RealmReserveGlobal(r *RealmPart, key *Object, family BuiltinFamily) {
 	SpaceAdd(r.Space, r.global, key, pendingGlobal(family), FlagsHidden)
 }
 
-// FillPendingGlobal supplies the value of the global property key if it is still pending.
+// RealmFillPendingGlobal supplies the value of the global property key if it is still pending.
 func RealmFillPendingGlobal(r *RealmPart, key *Object, v Value) {
 	g := r.global
 	if p, ok := g.shape.Lookup(key); ok {
@@ -64,7 +64,7 @@ func RealmFillPendingGlobal(r *RealmPart, key *Object, v Value) {
 	}
 }
 
-// IsPendingGlobalSlot reports whether p is an uninitialized global property of o.
+// ObjectIsPendingGlobalSlot reports whether p is an uninitialized global property of o.
 func ObjectIsPendingGlobalSlot(o *Object, p Prop) bool {
 	return ValueIsPendingGlobal(*o.slotAt(int(p.slot)))
 }
@@ -74,7 +74,7 @@ func (o *Object) getOwn(key *Object) (Prop, bool) {
 	return o.shape.Lookup(key)
 }
 
-// Add gives o the new own property key. The caller has checked that o has no such property.
+// SpaceAdd gives o the new own property key. The caller has checked that o has no such property.
 func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && ObjectIsLazyPrototype(o) && key.class != ClassPrivateName {
 		panic("storage: property addition on an uninitialized lazy prototype")
@@ -154,7 +154,7 @@ func (sp *Space) setFlags(o *Object, key *Object, p Prop, flags uint8) {
 	sp.touchProto(o)
 }
 
-// ReplaceOwn stores the value and attributes of the existing own property k of o.
+// RealmReplaceOwn stores the value and attributes of the existing own property k of o.
 func RealmReplaceOwn(r *RealmPart, o *Object, k PropKey, val Value, flags uint8) {
 	name := k.key
 	if name == nil {
@@ -233,7 +233,7 @@ func (r NamedLookup) Length(poller poll.Poller, receiver Value) Value {
 	return Number(float64(r.holder.length))
 }
 
-// Lookup finds the named property key on o and its prototype chain. A string inherits from the
+// RealmLookup finds the named property key on o and its prototype chain. A string inherits from the
 // String.prototype of r.
 func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 	if o != nil && o.kind == KindString {
@@ -302,7 +302,7 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 	}
 }
 
-// ReadNamedSlot reads p and returns its getter separately for the caller to invoke. It does not
+// SpaceReadNamedSlot reads p and returns its getter separately for the caller to invoke. It does not
 // fill c for a pending global marker, which it returns, or for an inherited accessor without a
 // getter, which reads as undefined. displaced reports whether filling c displaced an entry for a
 // third distinct shape.
@@ -339,7 +339,7 @@ func SpaceReadNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache) 
 	return val, nil, displaced
 }
 
-// RefillNamedSlot reads p from holder and caches the result in c's primary entry.
+// SpaceRefillNamedSlot reads p from holder and caches the result in c's primary entry.
 // When rotate is true, the displaced entry is rotated through the second and polymorphic entries.
 func SpaceRefillNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache, rotate bool) (val Value, getter *Object) {
 	if rotate {
@@ -379,7 +379,7 @@ type dataSlot struct {
 
 func (d dataSlot) Holder() *Object { return d.holder }
 
-// LookupDataSlot returns the named data slot on o or its prototypes, or a zero slot
+// RealmLookupDataSlot returns the named data slot on o or its prototypes, or a zero slot
 // if the lookup cannot establish one without running code.
 func RealmLookupDataSlot(r *RealmPart, o, key *Object) dataSlot {
 	l := RealmLookup(r, o, key)
@@ -397,7 +397,7 @@ func (d *dataSlot) Value() Value {
 	return *d.holder.slotAt(int(d.slot))
 }
 
-// TakeDataProperties gives the empty ordinary object dst the properties and elements of from, as
+// ObjectTakeDataProperties gives the empty ordinary object dst the properties and elements of from, as
 // creating them on dst one by one would, and reports whether it did. It does nothing when it
 // reports false.
 func ObjectTakeDataProperties(dst *Object, from *Object) bool {
@@ -447,7 +447,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	return true
 }
 
-// CloneOrdinaryObject returns a new object of r with the shape, properties and elements of from,
+// RealmCloneOrdinaryObject returns a new object of r with the shape, properties and elements of from,
 // and reports whether it made one. It makes one only for an ordinary object of r whose prototype
 // is %Object.prototype%, with at least one property, only plain data properties, and at most
 // [PollChunk] elements without holes.
@@ -514,7 +514,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	return o, true
 }
 
-// AssignDataProperties is quiet.Context.AssignDataProperties.
+// RealmAssignDataProperties is quiet.Context.AssignDataProperties.
 func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 	s := takenShape(to, from)
 	if s != nil && from.elemsLen == 0 {
@@ -543,7 +543,7 @@ func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 	return r.mergePlainData(to, from, true)
 }
 
-// MergeDataProperties copies the own properties of from into dst as CreateDataProperty does, and
+// RealmMergeDataProperties copies the own properties of from into dst as CreateDataProperty does, and
 // reports whether it did. It does so only when both are ordinary objects of [ClassObject] with
 // only plain data properties, from has no elements, and dst is extensible and is neither a
 // prototype nor an object for global bindings.
@@ -645,7 +645,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 	return true
 }
 
-// PlainEnumerableOwn returns the values of the own enumerable string-keyed properties of o,
+// RealmPlainEnumerableOwn returns the values of the own enumerable string-keyed properties of o,
 // or their [key, value] pairs when entries is set, if o is an ordinary object with only plain
 // data properties and no elements.
 func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bool) {
@@ -701,7 +701,7 @@ func takenShape(dst, from *Object) *Shape {
 	return s
 }
 
-// InheritsHasInstance reports whether the @@hasInstance property of c is the one that it
+// RealmInheritsHasInstance reports whether the @@hasInstance property of c is the one that it
 // inherits from %Function.prototype% of r. A false result does not mean the
 // opposite.
 func RealmInheritsHasInstance(r *RealmPart, c *Object) bool {
@@ -725,7 +725,7 @@ func RealmInheritsHasInstance(r *RealmPart, c *Object) bool {
 	return true
 }
 
-// GetVWithoutCall is quiet.Context.GetVWithoutCall. It fills c, which may be nil, when the lookup can be
+// RealmGetVWithoutCall is quiet.Context.GetVWithoutCall. It fills c, which may be nil, when the lookup can be
 // repeated from the cache.
 func RealmGetVWithoutCall(r *RealmPart, v Value, key *Object, c *PropCache) (val Value, ok bool) {
 	start := v.o
@@ -772,7 +772,7 @@ func RealmGetVWithoutCall(r *RealmPart, v Value, key *Object, c *PropCache) (val
 	return Undefined, false
 }
 
-// HasOwnMethod is quiet.Context.HasOwnMethod.
+// ObjectHasOwnMethod reports whether o directly stores method under key as a data property.
 func ObjectHasOwnMethod(o *Object, key, method *Object) bool {
 	if o.flags&objExotic != 0 {
 		return false
@@ -781,7 +781,7 @@ func ObjectHasOwnMethod(o *Object, key, method *Object) bool {
 	return ok && p.flags&FlagAccessor == 0 && o.slotAt(int(p.slot)).o == method
 }
 
-// InheritsMethod is quiet.Context.InheritsMethod.
+// ObjectInheritsMethod reports whether o inherits method under key directly from proto.
 func ObjectInheritsMethod(o *Object, proto, key, method *Object) bool {
 	if o.flags&objExotic != 0 || o.shape.proto != proto {
 		return false
@@ -810,7 +810,7 @@ func DiagnosticDataProperty(o, key *Object) (Value, bool) {
 	return Undefined, false
 }
 
-// HasOwnPropertyPlain is HasOwnProperty of o and the key k when finding out neither throws nor
+// RealmHasOwnPropertyPlain is HasOwnProperty of o and the key k when finding out neither throws nor
 // runs code, and takes a short time. It reports false as ok otherwise.
 func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 	var key QueryKey
@@ -916,17 +916,17 @@ func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 	return false, true
 }
 
-// SlotValue returns the value or the accessors of p, an own property of o.
+// ObjectSlotValue returns the value or the accessors of p, an own property of o.
 func ObjectSlotValue(o *Object, p Prop) Value {
 	return *o.slotAt(int(p.slot))
 }
 
-// SlotCount returns the number of slots of o.
+// ObjectSlotCount returns the number of slots of o.
 func ObjectSlotCount(o *Object) int {
 	return o.slotCount()
 }
 
-// StoreData stores v in p, an own property of o, if p is a writable data property, and reports
+// ObjectStoreData stores v in p, an own property of o, if p is a writable data property, and reports
 // whether it did.
 func ObjectStoreData(o *Object, p Prop, v Value) bool {
 	if p.flags&(FlagAccessor|FlagWritable) != FlagWritable {
@@ -936,13 +936,13 @@ func ObjectStoreData(o *Object, p Prop, v Value) bool {
 	return true
 }
 
-// InitBinding sets the value of the binding key of the global lexical bindings o.
+// ObjectInitBinding sets the value of the binding key of the global lexical bindings o.
 func ObjectInitBinding(o *Object, key *Object, v Value) {
 	p, _ := o.shape.Lookup(key)
 	*o.slotAt(int(p.slot)) = v
 }
 
-// StoreMapped stores v in p, an index property of the arguments object o that maps to a parameter.
+// ObjectStoreMapped stores v in p, an index property of the arguments object o that maps to a parameter.
 func ObjectStoreMapped(o *Object, p Prop, v Value) {
 	if ValidateExec && o.class != ClassArguments {
 		panic("storage: StoreMapped on an object of another class")
@@ -950,7 +950,7 @@ func ObjectStoreMapped(o *Object, p Prop, v Value) {
 	*o.slotAt(int(p.slot)) = v
 }
 
-// Remove deletes the own named property key of o, which must exist.
+// SpaceRemove deletes the own named property key of o, which must exist.
 func SpaceRemove(sp *Space, o, key *Object) {
 	o.ensureArraySlotMeta()
 	old := o.shape
@@ -1001,7 +1001,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	sp.touchProto(o)
 }
 
-// DeletePlainNamed deletes an own named property key from a non-exotic object o when possible,
+// SpaceDeletePlainNamed deletes an own named property key from a non-exotic object o when possible,
 // returning (deleted, handled). key must be an interned non-array-index string or symbol.
 func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 	if o.hasSpecialNamedProperties() {

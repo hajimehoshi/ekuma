@@ -86,7 +86,7 @@ func (t *TypedArray) ByteOffset() int {
 	return t.offset
 }
 
-// FixedLength returns [[ArrayLength]] in elements when t is not length-tracking.
+// TypedArrayFixedLength returns [[ArrayLength]] in elements when t is not length-tracking.
 func TypedArrayFixedLength(t *TypedArray) int {
 	return t.fixedLength
 }
@@ -96,7 +96,7 @@ func (t *TypedArray) IsLengthTracking() bool {
 	return t.tracking
 }
 
-// IsNumberStore reports whether elements are numbers in a mutable non-shared buffer.
+// TypedArrayIsNumberStore reports whether elements are numbers in a mutable non-shared buffer.
 func TypedArrayIsNumberStore(t *TypedArray) bool {
 	return t.numberStore
 }
@@ -125,7 +125,7 @@ func (t *TypedArray) lengthOf(n int) (int, bool) {
 	return t.fixedLength, true
 }
 
-// IsTypedArrayFixedLength implements IsTypedArrayFixedLength.
+// TypedArrayIsTypedArrayFixedLength implements IsTypedArrayFixedLength.
 func TypedArrayIsTypedArrayFixedLength(t *TypedArray) bool {
 	return !t.tracking && (t.data.block != nil || !t.data.IsResizable())
 }
@@ -150,7 +150,7 @@ func (t *TypedArray) Unlock() {
 	t.data.Unlock()
 }
 
-// LoadElement returns the encoding of the element i of t, or reports false when i is not a valid
+// TypedArrayLoadElement returns the encoding of the element i of t, or reports false when i is not a valid
 // integer index.
 func TypedArrayLoadElement(t *TypedArray, i int) (uint64, bool) {
 	b := t.Lock()
@@ -185,7 +185,7 @@ func HasElem8(dataLen int, idx int32) bool {
 	return uint(idx) < uint(dataLen)>>3
 }
 
-// ElementBytes returns the bytes of the element i of t. It reports false when i is not a valid
+// TypedArrayElementBytes returns the bytes of the element i of t. It reports false when i is not a valid
 // integer index or the buffer is shared.
 func TypedArrayElementBytes(t *TypedArray, i uint32) ([]byte, bool) {
 	size := t.elemType.Size()
@@ -276,7 +276,7 @@ func TypedArrayLength(o *Object) int {
 	return n
 }
 
-// CopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
+// RealmCopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
 func RealmCopyTypedArrayTo(r *RealmPart, dst []Value, t *TypedArray) {
 	var copied int
 	for k := 0; k < len(dst); k += poll.Interval {
@@ -347,7 +347,7 @@ func (r *RealmPart) copyTypedArrayRange(dst []Value, t *TypedArray, k, end int) 
 	return limit - k, limit < end
 }
 
-// StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
+// RealmStoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
 // reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
 // as far as they reach, and returns how many it stored. It returns 0 when src is a typed array.
 func RealmStoreTypedArrayNumbers(r *RealmPart, t *TypedArray, offset int, src *Object, n int) int {

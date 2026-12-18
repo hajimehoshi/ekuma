@@ -179,7 +179,7 @@ var sliceValSink heap.Value
 func TestSliceStringOwnedBacking(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 	// Non-ASCII strings distinguish detaching (wtf8.Clone + textObject = 2 allocs) from sharing (1 alloc).
-	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096)))    // 8192 bytes (>= minDetachParentBytes)
+	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096)))    // 8192 bytes (>= limits.MinDetachBackingBytes)
 	midFromLarge := r.SliceString(large, large.String()[:3000])          // 3000 bytes (> 25% of 8192, still shares large)
 	midUnmarked := r.NewString(wtf8.String(strings.Repeat("é", 1000)))   // 2000 bytes, unknown backing
 	midOwned := r.NewOwnedString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes, owned backing
@@ -266,7 +266,7 @@ func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
 	if !heap.HasOwnedText(tail) {
 		t.Fatal("initial 2048-byte tail should carry owned-text mark")
 	}
-	// Growing by 1 byte doubles sb's capacity to 4096 (>= minDetachParentBytes) while length is 2049 (< 4096).
+	// Growing by 1 byte doubles sb's capacity to 4096 (>= limits.MinDetachBackingBytes) while length is 2049 (< 4096).
 	ext, ok := heap.RealmExtendTailASCII(r, heap.ValueRawObject(tail), heap.RealmNewASCIIString(r, "b"), true)
 	if !ok {
 		t.Fatal("ExtendTailASCII returned false")

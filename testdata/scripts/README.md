@@ -2,6 +2,8 @@
 
 These regression tests use Test262 front matter and the [local 0BSD harness](../../internal/jstest/testdata/harness/).
 Run them with `go test -short ./...` without a Test262 checkout.
+`TestFusionDifferentialScripts` in `internal/runtime/engine` also compares results from
+selected scripts across four compilation and execution modes.
 
 Group `.js` files by feature into existing feature directories (or a new directory when adding a
 cohesive group of tests for a feature). Avoid adding new catch-all files to `general/` and avoid

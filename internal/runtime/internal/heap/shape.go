@@ -97,7 +97,7 @@ type Shape struct {
 	renewOnAdd bool
 
 	// flatBased is set for a shared shape without parent that has properties of its own
-	// (see [Space.FinishBuiltins]) and for the shapes that add properties to it. Such a shape with
+	// (see [SpaceFinishBuiltins]) and for the shapes that add properties to it. Such a shape with
 	// more than smallShapeSize properties keeps a table from the start.
 	flatBased bool
 
@@ -324,7 +324,7 @@ func (s *Shape) sharedKeys() []*Object {
 	for ; t.parent != nil; t = t.parent {
 		keys[t.count-1] = t.key
 	}
-	// A shared shape without parent may have properties of its own: see [Space.FinishBuiltins].
+	// A shared shape without parent may have properties of its own: see [SpaceFinishBuiltins].
 	for _, e := range t.small {
 		keys[e.slot] = e.key
 	}
@@ -404,7 +404,7 @@ func (s *Shape) sharedHasEnumerableString() bool {
 			return true
 		}
 	}
-	// A shared shape without parent may have properties of its own: see [Space.FinishBuiltins].
+	// A shared shape without parent may have properties of its own: see [SpaceFinishBuiltins].
 	for _, e := range t.small {
 		if isEnumerableString(e.key, e.flags) {
 			return true
@@ -752,7 +752,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 	return t
 }
 
-// SealOrFreezePlain seals or freezes o in one pass and reports whether it did. It does nothing
+// ObjectSealOrFreezePlain seals or freezes o in one pass and reports whether it did. It does nothing
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
 // object, and has at most [poll.Interval] properties.
 func ObjectSealOrFreezePlain(o *Object, frozen bool) bool {
@@ -820,7 +820,7 @@ func (s *Shape) handOver() *Shape {
 	return t
 }
 
-// DateShape returns the shape of a new Date with %Date.prototype% as its prototype.
+// RealmDateShape returns the shape of a new Date with %Date.prototype% as its prototype.
 func RealmDateShape(r *RealmPart) *Shape {
 	proto := RealmIntrinsic(r, IntrinsicDatePrototype)
 	if s := r.shapes.date; s != nil && s.proto == proto {
@@ -871,12 +871,12 @@ func (sp *Space) newShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 	return s
 }
 
-// ShapeFor returns the ordinary root shape in r for prototype proto, which may be nil.
+// RealmShapeFor returns the ordinary root shape in r for prototype proto, which may be nil.
 func RealmShapeFor(r *RealmPart, proto *Object) *Shape {
 	return SpaceShapeForRealm(r.Space, proto, r)
 }
 
-// ShapeForRealm returns the ordinary root shape in r for prototype proto, which may be nil.
+// SpaceShapeForRealm returns the ordinary root shape in r for prototype proto, which may be nil.
 func SpaceShapeForRealm(sp *Space, proto *Object, r *RealmPart) *Shape {
 	if proto == nil {
 		return r.shapes.nullProto[OrdinaryRoot]
@@ -884,7 +884,7 @@ func SpaceShapeForRealm(sp *Space, proto *Object, r *RealmPart) *Shape {
 	return proto.ensureMeta().protoShapes.forRealm(sp, proto, r, OrdinaryRoot)
 }
 
-// RootShape returns the root shape for receivers of family with the prototype proto in r.
+// SpaceRootShape returns the root shape for receivers of family with the prototype proto in r.
 // Receivers of a family before [DelegatedRoot] share it; each call for another family makes a
 // new one.
 func SpaceRootShape(sp *Space, proto *Object, r *RealmPart, family shapeFamily) *Shape {
@@ -931,12 +931,12 @@ func (c *prototypeShapeCache) forRealm(sp *Space, proto *Object, r *RealmPart, f
 	return c.local
 }
 
-// FunctionShapeFor returns the root for functions whose initial named properties are still implicit.
+// RealmFunctionShapeFor returns the root for functions whose initial named properties are still implicit.
 func RealmFunctionShapeFor(r *RealmPart, proto *Object) *Shape {
 	return SpaceRootShape(r.Space, proto, r, LazyFunctionRoot)
 }
 
-// RenewShape gives o a private shape with the properties of its shape, which no inline cache
+// ObjectRenewShape gives o a private shape with the properties of its shape, which no inline cache
 // has seen.
 func ObjectRenewShape(o *Object) {
 	if o.shape.private {
@@ -1031,7 +1031,7 @@ func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 	o.shape = s
 }
 
-// MakePrivate gives o a shape of its own, so that no inline cache filled for another object applies to it.
+// ObjectMakePrivate gives o a shape of its own, so that no inline cache filled for another object applies to it.
 func ObjectMakePrivate(o *Object) {
 	if !o.shape.private {
 		o.shape = o.shape.privateCopy()
@@ -1040,15 +1040,15 @@ func ObjectMakePrivate(o *Object) {
 
 // builtinLayout is the state of the creation of the built-in objects.
 type builtinLayout struct {
-	// building is set between [Space.StartBuiltins] and [Space.FinishBuiltins].
+	// building is set between [SpaceStartBuiltins] and [SpaceFinishBuiltins].
 	building bool
 
 	// objects are the objects that a property addition gave a private shape while building.
 	objects []*Object
 }
 
-// StartBuiltins starts the creation of built-in objects if no creation is in progress.
-// The caller that starts creation must end it with [Space.FinishBuiltins].
+// SpaceStartBuiltins starts the creation of built-in objects if no creation is in progress.
+// The caller that starts creation must end it with [SpaceFinishBuiltins].
 func SpaceStartBuiltins(sp *Space) bool {
 	if sp.builtins.building {
 		return false
@@ -1058,7 +1058,7 @@ func SpaceStartBuiltins(sp *Space) bool {
 	return true
 }
 
-// FinishBuiltins ends the creation of the built-in objects.
+// SpaceFinishBuiltins ends the creation of the built-in objects.
 func SpaceFinishBuiltins(sp *Space) {
 	for _, o := range sp.builtins.objects {
 		o.shareShape()

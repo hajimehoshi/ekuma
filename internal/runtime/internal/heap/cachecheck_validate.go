@@ -209,7 +209,7 @@ func CacheMismatch(cache, got, want string) string {
 	return cache + " answered " + got + ", but the lookup finds " + want
 }
 
-// checkArrayIteration checks what r.arrayIter, which [Space.ArrayIterationUnmodified] has brought up
+// checkArrayIteration checks what r.arrayIter, which [SpaceArrayIterationUnmodified] has brought up
 // to date, says about the iteration of the arrays of r.
 func (r *RealmPart) checkArrayIteration() {
 	c := &r.arrayIter

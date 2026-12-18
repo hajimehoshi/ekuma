@@ -301,7 +301,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 	return FamilyNone
 }
 
-// Intrinsic returns the intrinsic object id of r, or nil when it is not initialized yet.
+// RealmIntrinsic returns the intrinsic object id of r, or nil when it is not initialized yet.
 func RealmIntrinsic(r *RealmPart, id Intrinsic) *Object {
 	return r.intrinsics[id]
 }

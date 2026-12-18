@@ -31,7 +31,7 @@ func growPackedCap(n int) int {
 	return packedCapacity(n, n+1)
 }
 
-// NewArrayBuilder returns a builder of an array with room for n elements.
+// RealmNewArrayBuilder returns a builder of an array with room for n elements.
 func RealmNewArrayBuilder(r *RealmPart, n int) ArrayBuilder {
 	b := ArrayBuilder{
 		realm: r,

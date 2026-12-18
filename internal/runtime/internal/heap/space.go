@@ -96,7 +96,7 @@ func (sp *Space) allocShapeID() uint64 {
 	return sp.nextShapeID
 }
 
-// InitPrimitiveShapes initializes the agent's realm-independent symbol shape.
+// SpaceInitPrimitiveShapes initializes the agent's realm-independent symbol shape.
 func SpaceInitPrimitiveShapes(sp *Space) {
 	sp.symbolShape = &Shape{
 		id:    sp.allocShapeID(),
@@ -119,17 +119,17 @@ func SpaceSetHasHostTimeZone(sp *Space, v bool)      { sp.hasHostTimeZone = v }
 func SpaceRegExpMatcher(sp *Space) *regexp.Matcher   { return &sp.regExpMatcher }
 func SpaceSetHostDefined(sp *Space, v any)           { sp.hostDefinedValue = v }
 
-// ReleaseTransCache drops the strong pin on the shape transition cache.
+// SpaceReleaseTransCache drops the strong pin on the shape transition cache.
 func SpaceReleaseTransCache(sp *Space) {
 	sp.transCache = nil
 }
 
-// CurrentGCEpoch returns the current completed garbage collection cycle count.
+// CurrentGCEpoch returns the number of completed GC cycles plus one.
 func CurrentGCEpoch() uint32 {
 	return currentGCEpoch()
 }
 
-// SweepStale advances weak-table sweeping for interned strings and the symbol registry
+// SpaceSweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
 func SpaceSweepStale(sp *Space) {
 	if cap(sp.sparseIndices.indices) <= maxIdleSparseIndices && !sp.symbolRegistry.hasEntries() && !sp.strings.idleSweepDue() {
@@ -161,7 +161,7 @@ func (o *Object) hostDefined() any {
 	return o.shape.space.hostDefinedValue
 }
 
-// HostDefined returns the host-defined value of the agent that owns v, or nil for shared values.
+// ValueHostDefined returns the host-defined value of the agent that owns v, or nil for shared values.
 func ValueHostDefined(v Value) any {
 	if v.o == nil {
 		return nil
@@ -174,12 +174,12 @@ func (sp *Space) owns(o *Object) bool {
 	return o.shape == nil || o.shape.space == sp || o.shape.space == nil
 }
 
-// OwnsValue reports whether v belongs to the agent of sp or is shared by all agents.
+// SpaceOwnsValue reports whether v belongs to the agent of sp or is shared by all agents.
 func SpaceOwnsValue(sp *Space, v Value) bool {
 	return v.o == nil || sp.owns(v.o)
 }
 
-// InitMissHolder creates the object that missHolder describes, with the shape s.
+// SpaceInitMissHolder creates the object that missHolder describes, with the shape s.
 func SpaceInitMissHolder(sp *Space, s *Shape) {
 	w := &tailObjectWith[[1]Value]{}
 	o := w.init()
@@ -190,12 +190,12 @@ func SpaceInitMissHolder(sp *Space, s *Shape) {
 	sp.missHolder = o
 }
 
-// InternedStringCount returns the number of entries in the interned string table of sp.
+// SpaceInternedStringCount returns the number of entries in the interned string table of sp.
 func SpaceInternedStringCount(sp *Space) int {
 	return sp.strings.count()
 }
 
-// BuiltinHolders returns a copy of the objects that received a private shape during built-in
+// SpaceBuiltinHolders returns a copy of the objects that received a private shape during built-in
 // initialization.
 func SpaceBuiltinHolders(sp *Space) []*Object {
 	return slices.Clone(sp.builtins.objects)

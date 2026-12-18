@@ -22,7 +22,7 @@ func NewRegExpObject(s *Shape, state *RegExpState) *Object {
 	return o
 }
 
-// RegExpShape returns the shape of a new RegExp object whose prototype is %RegExp.prototype%.
+// RealmRegExpShape returns the shape of a new RegExp object whose prototype is %RegExp.prototype%.
 func RealmRegExpShape(r *RealmPart) *Shape {
 	proto := RealmIntrinsic(r, IntrinsicRegExpPrototype)
 	if s := r.shapes.regExp; s != nil && s.proto == proto {
@@ -43,7 +43,7 @@ func (r *RealmPart) hasRegExpShape(o *Object) bool {
 	return s != nil && o.shape == s
 }
 
-// RegExpLastIndex is quiet.Context.RegExpLastIndex.
+// RealmRegExpLastIndex is quiet.Context.RegExpLastIndex.
 func RealmRegExpLastIndex(r *RealmPart, o *Object) (Value, bool) {
 	if !r.hasRegExpShape(o) {
 		return Undefined, false
@@ -51,7 +51,7 @@ func RealmRegExpLastIndex(r *RealmPart, o *Object) (Value, bool) {
 	return *o.slotAt(0), true
 }
 
-// SetRegExpLastIndex is quiet.Context.SetRegExpLastIndex.
+// RealmSetRegExpLastIndex is quiet.Context.SetRegExpLastIndex.
 func RealmSetRegExpLastIndex(r *RealmPart, o *Object, v Value) bool {
 	if !r.hasRegExpShape(o) {
 		return false
@@ -65,7 +65,7 @@ func RealmSetRegExpLastIndex(r *RealmPart, o *Object, v Value) bool {
 	return true
 }
 
-// RenewRegExp makes the RegExp object o like a new one whose shape is s.
+// ObjectRenewRegExp makes the RegExp object o like a new one whose shape is s.
 func ObjectRenewRegExp(o *Object, s *Shape) {
 	// Only the pointers that differ from those of a new object are stored, so that reusing o needs
 	// no write barrier while the garbage collector marks.
@@ -83,7 +83,7 @@ type regExpOriginals struct {
 	// does not move ProtoEpoch, so their values are compared at every check.
 	data []originalData
 
-	// epoch is the value of [Space.ProtoEpoch] when the slots of props were last found.
+	// epoch is the value of [SpaceProtoEpoch] when the slots of props were last found.
 	epoch   uint64
 	checked bool
 	// found reports whether every property of props had its recorded attributes at epoch,
@@ -166,7 +166,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 	o.checked = false
 }
 
-// UnmodifiedRegExpMatcher is quiet.Context.UnmodifiedRegExpMatcher.
+// RealmUnmodifiedRegExpMatcher is quiet.Context.UnmodifiedRegExpMatcher.
 func RealmUnmodifiedRegExpMatcher(r *RealmPart, o *Object) *regexp.Regexp {
 	if o.class != ClassRegExp || !r.hasRegExpShape(o) {
 		return nil
@@ -247,7 +247,7 @@ func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 	return a
 }
 
-// NewMatchResultStorage creates a match result array with elemCount element slots and
+// RealmNewMatchResultStorage creates a match result array with elemCount element slots and
 // index, input, groups properties, returning the object and its element slice for the caller to
 // populate. Small results share inline storage; larger results keep elements separate so shrinking
 // releases the element backing array.

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 // Package bytecode defines the register-based instruction set that internal/compiler emits and
-// internal/engine executes, along with function, module, exception handler, and liveness metadata.
+// internal/runtime/engine executes, along with function, module, exception handler, and
+// liveness metadata.
 //
 // Key invariants:
 //   - Each [Instr] is a fixed 16-byte word carrying an [Opcode], fusion hints ([Instr.FuseNext],

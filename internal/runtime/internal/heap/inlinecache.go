@@ -35,7 +35,7 @@ type CacheEntry struct {
 
 	holder *Object
 
-	// epoch is the value of [Space.ProtoEpoch] the entry was filled at.
+	// epoch is the value of [SpaceProtoEpoch] the entry was filled at.
 	epoch uint64
 
 	next *Shape
@@ -141,7 +141,7 @@ func (e *CacheEntry) setInstanceShape(proto *Object, next *Shape) {
 	e.next = next
 }
 
-// CanCacheShape reports whether s may be stored in an inline cache belonging to r without
+// RealmCanCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
 func RealmCanCacheShape(r *RealmPart, s *Shape) bool {
 	var pacer poll.Pacer
@@ -159,13 +159,13 @@ func RealmCanCacheShape(r *RealmPart, s *Shape) bool {
 	return true
 }
 
-// CanCacheObject reports whether o may be referenced from an inline cache belonging to r without
+// RealmCanCacheObject reports whether o may be referenced from an inline cache belonging to r without
 // retaining a foreign realm.
 func RealmCanCacheObject(r *RealmPart, o *Object) bool {
 	return o == nil || RealmCanCacheShape(r, o.shape)
 }
 
-// CanCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
+// RealmCanCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
 // belonging to r will not retain a foreign realm.
 func RealmCanCacheReadSlot(r *RealmPart, start, holder *Object, p Prop) bool {
 	if !RealmCanCacheShape(r, start.shape) || !RealmCanCacheObject(r, holder) {

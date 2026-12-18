@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 // Package quiet holds realm-bound operations and fast-path built-in kernels that run no script or
-// host code, for use by internal/engine and internal/builtin.
+// host code, for use by internal/runtime/engine and internal/builtin.
 //
 // Key invariants:
-//   - Package quiet must not import internal/engine. Non-reentrancy is guaranteed at compile time
-//     and further verified by TestQuietContextBoundary.
+//   - Package quiet must not import internal/runtime/engine. The compiler rejects that
+//     import cycle. TestQuietContextBoundary checks the operations available to quiet code.
 //   - A [Context] binds quiet operations to one realm of an agent. Every fast-path kernel must
 //     either produce the exact observable result and side effects of the ordinary algorithm or
 //     decline before mutating observable state so the caller can fall back to the general path.

@@ -106,14 +106,17 @@ Performance section records the engine versions used for its measurements.
 | [v8go](https://github.com/tommie/v8go) | v0.45.0 (2026-12-05) | Bindings to V8 | JIT compiler, or bytecode interpreter with `--jitless` | ❌ | Android, Linux, macOS (`amd64`, `arm64`)<br>Windows (`amd64`) | ES2025 | ❌ | ✅ | ❌ |
 
 “Go targets” indicates that the core engine has no explicit OS or architecture allowlist.
-Ekuma's [CI](.github/workflows/test.yml) covers Linux, macOS, Windows, `386` on Linux and Windows,
-and browser WebAssembly (`js/wasm`).
+Ekuma's [CI](.github/workflows/test.yml) runs tests on Linux, macOS, and Windows (including
+`386` on Linux and Windows), in Chrome (`js/wasm`), and on WASI (`wasip1/wasm`, selected tests).
+It also vets `linux/arm64`, `ios/arm64`, and `android/arm64` and cross-builds for `ios/arm64`.
 
 Ekuma uses a register-based interpreter, hidden classes, inline property caches, and dense
 array storage. JavaScript calls reuse interpreter stack space, including proper tail calls.
-On 64-bit platforms, a value occupies two words and can hold a number, a signed 64-bit BigInt,
-or a short string inline. Strings use [WTF-8](https://simonsapin.github.io/wtf-8/), preserving
-UTF-16 semantics and allowing well-formed strings to cross the Go boundary without transcoding.
+On 64-bit platforms, an internal VM value occupies two words (16 bytes) and can hold a number,
+a signed 64-bit BigInt, or a short string inline. The exported `ekuma.Value` adds a pointer to
+the owning realm (`*Realm`), for a total of three words (24 bytes).
+Strings use [WTF-8](https://simonsapin.github.io/wtf-8/) to preserve UTF-16 semantics.
+`Value.String` can return well-formed strings without copying.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the package layering, runtime
 representations, interpreter tiers, and static invariant tests.
 
@@ -140,6 +143,7 @@ Use `VM.ParseModule` or `VM.ParseJSONModule` to parse a module. For host-provide
 `VM.NewDefaultExportSyntheticModule` with a single default export.
 The host supplies a synchronous loader through `VM.SetModuleLoader`, including for `import()`.
 `Module.Evaluate` loads, links, and evaluates the module and returns a promise.
+It returns `ekuma.ErrRunning` if the VM is already running JavaScript.
 To share one JavaScript module parse across VMs, use `ParseUnboundModule` and bind the result
 in each VM with `VM.BindModule`.
 
@@ -147,6 +151,9 @@ in each VM with `VM.BindModule`.
 
 `VM.NewRealm` creates a global object with its own built-ins. Realms in a VM share values,
 jobs, and settings. Use separate VMs for independent JavaScript environments.
+Passing a string, symbol, object, or function held in an `ekuma.Value`, or a `*ekuma.Module`,
+to another VM panics. The owning VM remains usable. If the panic unwinds through a host
+callback, the VM running the callback becomes unusable.
 
 ### Promises and jobs
 
@@ -161,6 +168,8 @@ receives rejections still unhandled after those jobs run. Promise continuations,
 zone and link tables track a pinned tzdata release, while transition rules come from the host OS
 or Go's `zoneinfo` source. Override the time zone with `VM.SetTimeZone`, the clock with
 `VM.SetClock`, and the source of `Math.random` with `VM.SetRandomSource`.
+Calling back into the VM or its realms, values, scripts, modules, or promise resolvers from
+either the clock or the random source panics and makes the VM unusable.
 
 ### Intl
 
@@ -172,14 +181,15 @@ import _ "github.com/hajimehoshi/ekuma/intl"
 ```
 
 With Go 1.27.4 and default build flags, the import increases the hello-world binary
-from 11.2 to 20.2 MiB on macOS arm64 and from 14.8 to 24.1 MiB on `js/wasm`.
+from 12.3 to 21.1 MiB on macOS arm64 and from 15.9 to 25.1 MiB on `js/wasm`.
 `VM.SetLocale` overrides the host default locale.
 See the [intl package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma/intl)
 for host locale selection and [License](#license) for distribution notices.
 
 ### Agents
 
-VMs on different goroutines share the memory of a `SharedArrayBuffer` as agents do:
+Ekuma starts no goroutines of its own. VMs on different goroutines can share the memory
+of a `SharedArrayBuffer`.
 `Value.SharedDataBlock` returns the memory, which `VM.ValueOf` turns into a new
 `SharedArrayBuffer` of another VM.
 
@@ -188,6 +198,7 @@ a waiter of `Atomics.waitAsync`, its promise is settled by the
 jobs that the waiting VM runs at the end of its current or next outermost call from Go.
 `VM.AwaitJobs` runs pending jobs. If none are ready, it waits for an asynchronous waiter to be
 notified or time out. With no pending jobs or waiters, it returns immediately.
+Like `Module.Evaluate`, it returns `ekuma.ErrRunning` if the VM is already running JavaScript.
 
 ## Execution limits
 
@@ -287,6 +298,8 @@ failures. See the [ICU coverage inventory](internal/icutest/upstream-inventory.m
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
   larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
   larger `*big.Int`, and a `Func` that returns one throws a RangeError.
+- During JavaScript execution, Ekuma runs multi-word BigInt division, remainder, and base
+  conversion under Go's `crypto/subtle.WithDataIndependentTiming`.
 - A `RegExp` match whose backtracking state grows past a fixed limit throws a RangeError; a
   pattern that repeats a group or an alternation over a subject of several hundred thousand
   characters can reach it.
@@ -378,11 +391,11 @@ To run the opt-in differential tests against a local Node.js (V8/ICU) binary, se
 `EKUMA_NODE_DIFF=1` (or `EKUMA_NODE=/path/to/node`). For `Intl` (the curated matrix and randomized
 fuzzer), control the fuzzer's seed, case count, and comma-separated API filter with
 `-intl.diff.seed`, `-intl.diff.cases`, and `-intl.diff.api`; for module loading, linking, and
-evaluation, run `TestModuleModelDiffNode` in `./internal/engine`:
+evaluation, run `TestModuleModelDiffNode` in `./internal/runtime/engine`:
 
 ```sh
 EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiff' ./intl -intl.diff.seed=1 -intl.diff.cases=500
-EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestModuleModelDiffNode$' ./internal/engine
+EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestModuleModelDiffNode$' ./internal/runtime/engine
 ```
 
 ## License

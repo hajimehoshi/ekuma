@@ -7,8 +7,13 @@
 // as [*ScriptError]. Operations that parse source, execute JavaScript or run pending
 // jobs take a [context.Context].
 //
-// A [VM] becomes permanently unusable if a context stops an operation, an internal
-// operation fails, or a host callback panics or calls [runtime.Goexit]. Further calls
+// Passing a [Value] or [Module] owned by one [VM] into another VM panics.
+// The owning VM remains usable. If the panic unwinds through a host callback,
+// the VM running the callback becomes unusable.
+//
+// A VM becomes permanently unusable if a context stops an operation (including
+// [VM.AwaitJobs]), an internal operation fails with an [*InternalError], or a
+// host callback panics or calls [runtime.Goexit]. Further calls
 // on the VM, its realms, scripts, modules and promise resolvers panic with
 // "ekuma: VM is unusable", as do methods on its values that take a context.
 // [Module.Name], context-free [Value] methods, [CopyBytesToGo], [CopyBytesToJS]
@@ -25,7 +30,10 @@
 // Jobs and unhandled rejection reports use the context of the call that runs them.
 // Use [VM.WithContinuationData] to carry host state across asynchronous calls.
 // Parsing scripts and modules runs no jobs. [VM.AwaitJobs] waits for asynchronous
-// notifications and runs their jobs.
+// notifications and runs their jobs. Both [VM.AwaitJobs] and [Module.Evaluate]
+// return [ErrRunning] if the VM is already running JavaScript.
+// Calling back into the VM from the clock or random source set by [VM.SetClock]
+// or [VM.SetRandomSource] panics and makes the VM unusable.
 //
 // The ekumavalidate build tag enables internal checks on the bytecode the compiler emits
 // and on its execution by the VM.

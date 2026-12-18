@@ -21,6 +21,10 @@ import (
 // completed steps are not repeated. A call from inside the module loader that
 // has to load a module that is still being loaded returns a [*ScriptError] holding a TypeError.
 //
+// Like [VM.AwaitJobs], [Module.Evaluate] returns [ErrRunning] if the VM is already
+// running JavaScript. If a loader returns a module owned by another VM, the load
+// panics and makes the loading VM unusable. The module's own VM remains usable.
+//
 // If a context stops a module operation, the VM becomes unusable.
 // Only [Module.Name] remains available on the module.
 type Module struct {
@@ -84,10 +88,12 @@ type ModuleRequest struct {
 // the VM. f must return a [*Module] belonging to vm and return the
 // same [*Module] for repeated requests for the same module.
 //
-// The error of f is thrown the way the error of a [Func] is, except that a [*SyntaxError]
-// throws a JavaScript SyntaxError. import() rejects its promise with it, and the methods of
-// [Module] return it as a [*ScriptError].
-// If f returns an error, its other result is ignored. Unwrap must not form cycles.
+// If f returns an error, its other result is ignored. The loader throws the value of the
+// first [*ScriptError] matched by [errors.AsType]. A value from another VM causes a panic.
+// Without a matching [*ScriptError], the first [*SyntaxError] matched by [errors.AsType]
+// becomes a JavaScript SyntaxError. Other errors become Error objects as for [Func].
+// Unwrap must not form cycles. import() rejects its promise with the exception, and
+// [Module] methods return it as a [*ScriptError].
 //
 // Only the "type" import attribute is supported; unsupported attributes cause a SyntaxError when
 // loading a static import and cause import() to reject its promise with a TypeError.

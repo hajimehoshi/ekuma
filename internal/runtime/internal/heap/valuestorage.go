@@ -11,7 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// objectTail keeps a 6-word layout (3-word element buffer + fn + ext).
+// objectTail keeps a 6-word layout (three words for elements, one for fn and two for ext).
 const (
 	_ = -uint(unsafe.Sizeof(objectTail{}) ^ (6 * unsafe.Sizeof(uintptr(0))))
 )
@@ -225,7 +225,7 @@ func (o *Object) appendSlot(v Value) {
 	}
 }
 
-// ReserveSlots gives the slots of o room for n more values.
+// ObjectReserveSlots gives the slots of o room for n more values.
 func ObjectReserveSlots(o *Object, n int) {
 	if old := o.slotsSlice(); cap(old)-len(old) < n {
 		o.setSlots(slices.Grow(old, n))
@@ -588,13 +588,13 @@ func (o *Object) elemsFit(n int64, numeric bool) bool {
 	return n <= maxDenseValueSliceLen.Load() || numeric && o.isPacked() && n <= int64(denseSliceLimit())
 }
 
-// ElemsOverflow reports whether n elements would exceed the storage limit.
+// ObjectElemsOverflow reports whether n elements would exceed the storage limit.
 // If numeric is true, all new elements must be numbers.
 func ObjectElemsOverflow(o *Object, n int64, numeric bool) bool {
 	return !o.elemsFit(n, numeric)
 }
 
-// ElemOverflows reports whether storing v as the element i of o, as an own property with the
+// ObjectElemOverflows reports whether storing v as the element i of o, as an own property with the
 // attributes flags, would exceed the storage limit.
 func ObjectElemOverflows(o *Object, i uint32, v Value, flags uint8) bool {
 	// Boxed elements past the limit become sparse.
@@ -637,8 +637,8 @@ func (o *Object) moveElems(n int) {
 	o.leaveElems(elems)
 }
 
-// AppendElem appends v to the elements of o. It reports false without changing o when
-// [Object.ElemsOverflow] reports true for them with one more element.
+// ObjectAppendElem appends v to the elements of o. It reports false without changing o when
+// [ObjectElemsOverflow] reports true for them with one more element.
 func ObjectAppendElem(o *Object, v Value) bool {
 	if o.isPacked() {
 		if v.o == numberObject {
@@ -999,7 +999,7 @@ func boxInts(p *Poller, dst []Value, ints []int32) {
 	}
 }
 
-// ElemsStorage returns the number of values that the storage of the elements of o has room
+// ObjectElemsStorage returns the number of values that the storage of the elements of o has room
 // for, counting those before the elements that removing the first elements left unused.
 func ObjectElemsStorage(o *Object) int {
 	n := ObjectElemRoom(o)
@@ -1046,7 +1046,7 @@ func (p *Poller) reallocElems(o *Object) {
 	o.replaceElems(elems)
 }
 
-// MoveElemsTo moves the elements of o to new storage with room for room elements in all.
+// ObjectMoveElemsTo moves the elements of o to new storage with room for room elements in all.
 func ObjectMoveElemsTo(o *Object, room int) {
 	room = min(room, denseSliceLimit())
 	if o.isPackedInts() {
@@ -1081,7 +1081,7 @@ func ObjectMoveElemsTo(o *Object, room int) {
 	o.replaceElems(elems)
 }
 
-// PackElemsTo is MoveElemsTo that also stores numeric elements of an array unboxed.
+// ObjectPackElemsTo is like [ObjectMoveElemsTo] but also unboxes numeric array elements.
 func ObjectPackElemsTo(o *Object, room int) {
 	room = min(room, denseSliceLimit())
 	// Numeric elements would pack when they outgrow boxed storage of packElemsThreshold
