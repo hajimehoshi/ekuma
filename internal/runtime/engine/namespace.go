@@ -179,7 +179,7 @@ func (cx *ExecutionContext) namespaceDefineOwnProperty(o *heap.Object, k heap.Pr
 		return false
 	}
 	if d.HasValue() {
-		return heap.SameValue(d.Value(), cur.Value())
+		return heap.SameValue(cx, d.Value(), cur.Value())
 	}
 	return true
 }

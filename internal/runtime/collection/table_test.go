@@ -543,7 +543,7 @@ func TestTableAddAndKeys(t *testing.T) {
 	c := tab.Start()
 	for i, k := range keys {
 		ck, _, ok := tab.Next(nil, &c)
-		if !ok || !heap.SameValueZero(k, ck) {
+		if !ok || !heap.SameValueZero(nil, k, ck) {
 			t.Fatalf("Keys[%d] = %v, cursor = (%v, %t)", i, cx.DisplayString(k), cx.DisplayString(ck), ok)
 		}
 	}

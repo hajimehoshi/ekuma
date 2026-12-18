@@ -378,7 +378,7 @@ func FuzzBigIntConversions(f *testing.F) {
 
 		exact := new(big.Rat).SetInt(x)
 		want, _ := exact.Float64()
-		if got := element(0); !heap.SameValue(got, heap.Number(want)) {
+		if got := element(0); !heap.SameValue(nil, got, heap.Number(want)) {
 			t.Errorf("Number(%v) = %s, want %v", x, cx.DisplayString(got), want)
 		}
 

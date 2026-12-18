@@ -282,7 +282,7 @@ func (cx *ExecutionContext) looseEquals(a, b heap.Value) bool {
 			return a.Number() == b.Number()
 		}
 		if !a.IsUndefined() && !b.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(a)) == heap.ObjectKind(heap.ValueRawObject(b)) {
-			return heap.IsStrictlyEqual(a, b)
+			return heap.IsStrictlyEqual(cx, a, b)
 		}
 		an, bn := a.IsNullish(), b.IsNullish()
 		if an || bn {
@@ -341,7 +341,7 @@ func (cx *ExecutionContext) compareBigIntMixed(a, b heap.Value) heap.CmpResult {
 func (cx *ExecutionContext) compareBigIntLeft(x *big.Int, b heap.Value) heap.CmpResult {
 	switch {
 	case b.IsBigInt():
-		return heap.CmpResult(x.Cmp(b.BigInt()) + 1)
+		return heap.CmpResult(heap.CompareBigInts(cx, x, b.BigInt()) + 1)
 	case b.IsNumber():
 		return compareBigFloat(x, b.Number())
 	case b.IsString():

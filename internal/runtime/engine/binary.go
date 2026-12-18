@@ -318,7 +318,7 @@ func (cx *ExecutionContext) typedArrayDefine(o *heap.Object, i uint32, d heap.Pr
 		if d.Writable() {
 			return false
 		}
-		return !d.HasValue() || heap.SameValue(d.Value(), cx.typedArrayGet(o, i))
+		return !d.HasValue() || heap.SameValue(cx, d.Value(), cx.typedArrayGet(o, i))
 	}
 	if d.HasConfigurable() && !d.Configurable() {
 		return false

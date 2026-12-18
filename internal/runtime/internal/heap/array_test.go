@@ -595,7 +595,7 @@ func TestCopyElementsReversedBoxedLarge(t *testing.T) {
 		for i := range n {
 			got, ok := Element(rev, int64(i))
 			want := elems[n-1-i]
-			if !ok || !IsStrictlyEqual(got, want) {
+			if !ok || !IsStrictlyEqual(nil, got, want) {
 				t.Errorf("rev[%d] = %v (ok=%t), want %v", i, got, ok, want)
 				break
 			}
@@ -650,7 +650,7 @@ func TestCopyElementsReversedBoxedLarge(t *testing.T) {
 		for _, idx := range []int{0, 1, poll.Interval - 1, poll.Interval, n - 1} {
 			got, ok := Element(rev, int64(idx))
 			want := elems[n-1-idx]
-			if !ok || !IsStrictlyEqual(got, want) {
+			if !ok || !IsStrictlyEqual(nil, got, want) {
 				t.Errorf("rev[%d] = %v (ok=%t), want %v", idx, got, ok, want)
 			}
 		}

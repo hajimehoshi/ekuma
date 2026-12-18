@@ -4200,21 +4200,21 @@ func TestInlineStringBoundaries(t *testing.T) {
 			if got := cx.ToString(v); got != s {
 				t.Errorf("ToString = %q, want %q", got, s)
 			}
-			if !value.IsStrictlyEqual(v, otherContext.NewString(s)) {
+			if !value.IsStrictlyEqual(cx, v, otherContext.NewString(s)) {
 				t.Error("equal strings from different VMs differ")
 			}
 			if len(s) > 0 {
 				different := []byte(s)
 				different[0] ^= 1
-				if value.IsStrictlyEqual(v, cx.NewString(wtf8.String(different))) {
+				if value.IsStrictlyEqual(cx, v, cx.NewString(wtf8.String(different))) {
 					t.Error("different payloads compare equal")
 				}
 			}
 			boxed := value.ObjectValue(engine.MaterializeString(v))
-			if !value.IsStrictlyEqual(v, boxed) {
+			if !value.IsStrictlyEqual(cx, v, boxed) {
 				t.Error("materialized value differs")
 			}
-			if value.IsStrictlyEqual(v, cx.NewString(s+"\x00")) {
+			if value.IsStrictlyEqual(cx, v, cx.NewString(s+"\x00")) {
 				t.Error("different lengths compare equal")
 			}
 			if got := value.ToBoolean(v); got != (s != "") {

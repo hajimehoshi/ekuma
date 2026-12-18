@@ -210,7 +210,7 @@ func TestRegExpEscape(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RegExp.escape(%q) failed: %v", in, err)
 			}
-			if !value.SameBits(got, arg) || !value.SameValue(got, arg) {
+			if !value.SameBits(got, arg) || !value.SameValue(nil, got, arg) {
 				t.Errorf("RegExp.escape(%q) did not return the original value.Value", in)
 			}
 			allocs := testing.AllocsPerRun(50, func() {

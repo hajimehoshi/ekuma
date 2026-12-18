@@ -859,7 +859,7 @@ func objectIsExtensible(cx *engine.ExecutionContext, this value.Value, args []va
 }
 
 func objectIs(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	return value.Bool(value.SameValue(arg(args, 0), arg(args, 1)))
+	return value.Bool(value.SameValue(cx, arg(args, 0), arg(args, 1)))
 }
 
 func objectFromEntries(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

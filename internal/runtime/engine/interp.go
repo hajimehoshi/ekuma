@@ -915,9 +915,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(r == (i.Op == bytecode.OpEq))
 		case bytecode.OpStrictEq:
-			regs[i.A] = heap.Bool(heap.IsStrictlyEqual(regs[i.B], regs[i.C]))
+			regs[i.A] = heap.Bool(heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]))
 		case bytecode.OpStrictNe:
-			regs[i.A] = heap.Bool(!heap.IsStrictlyEqual(regs[i.B], regs[i.C]))
+			regs[i.A] = heap.Bool(!heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]))
 
 		case bytecode.OpJump:
 			if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
@@ -1007,11 +1007,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotSEq:
-			if !heap.IsStrictlyEqual(regs[i.B], regs[i.C]) {
+			if !heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotSNe:
-			if heap.IsStrictlyEqual(regs[i.B], regs[i.C]) {
+			if heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotLtK:

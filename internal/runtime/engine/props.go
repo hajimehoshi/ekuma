@@ -956,7 +956,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d 
 		s := heap.ObjectExtState(o).(*heap.Object)
 		if uint(k.Idx()) < uint(heap.ObjectStringLength(s)) {
 			cur := heap.DataDesc(cx.UnitString(heap.ObjectUnitAt(s, cx, int(k.Idx()))), heap.FlagEnumerable)
-			return heap.NonConfigurableCompatible(&cur, &d)
+			return heap.NonConfigurableCompatible(cx, &cur, &d)
 		}
 	}
 	if heap.ObjectKind(o) == heap.KindArray && k.Key() == cx.Key(heap.KeyLength) {
@@ -1001,7 +1001,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d 
 		if !cur.Writable() && d.HasValue() && heap.ValueIsPendingGlobal(cur.Value()) {
 			cur, _ = cx.GetOwnProperty(o, k)
 		}
-		if !heap.NonConfigurableCompatible(&cur, &d) {
+		if !heap.NonConfigurableCompatible(cx, &cur, &d) {
 			return false
 		}
 	}

@@ -302,7 +302,7 @@ func finalizationRegistryRegister(cx *engine.ExecutionContext, this value.Value,
 	r := thisFinalizationRegistry(cx, this, "register")
 	target, held, token := arg(args, 0), arg(args, 1), arg(args, 2)
 	requireHoldable(cx, target, "as FinalizationRegistry target")
-	if value.SameValue(target, held) {
+	if value.SameValue(cx, target, held) {
 		cx.ThrowTypeError("the target and the held value of a FinalizationRegistry registration must differ")
 	}
 	if !cx.CanBeHeldWeakly(token) {

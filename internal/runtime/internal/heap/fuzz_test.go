@@ -99,7 +99,7 @@ func FuzzArrayElementTransitions(f *testing.F) {
 					if had != wantHad {
 						t.Fatalf("RemoveLastElement had = %v, want %v", had, wantHad)
 					}
-					if had && !heap.SameValue(got, want) {
+					if had && !heap.SameValue(nil, got, want) {
 						t.Fatalf("RemoveLastElement got %v, want %v", got, want)
 					}
 				}
@@ -118,7 +118,7 @@ func FuzzArrayElementTransitions(f *testing.F) {
 					if had != wantHad {
 						t.Fatalf("RemoveFirstElement had = %v, want %v", had, wantHad)
 					}
-					if had && !heap.SameValue(got, want) {
+					if had && !heap.SameValue(nil, got, want) {
 						t.Fatalf("RemoveFirstElement got %v, want %v", got, want)
 					}
 				}
@@ -132,7 +132,7 @@ func FuzzArrayElementTransitions(f *testing.F) {
 			if ok != wantOK {
 				t.Fatalf("ElementAt(%d) ok = %v, want %v", i, ok, wantOK)
 			}
-			if ok && !heap.SameValue(got, want) {
+			if ok && !heap.SameValue(nil, got, want) {
 				t.Fatalf("ElementAt(%d) = %v, want %v", i, got, want)
 			}
 		}

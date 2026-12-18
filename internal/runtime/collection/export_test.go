@@ -177,7 +177,7 @@ func (t *Table) checkIndex() error {
 			}
 			continue
 		}
-		if e.key.IsNumber() && e.key.Number() == 0 && !heap.SameValue(e.key, heap.Number(0)) {
+		if e.key.IsNumber() && e.key.Number() == 0 && !heap.SameValue(nil, e.key, heap.Number(0)) {
 			return fmt.Errorf("the entry %d has the key -0", i)
 		}
 		s := slotOfEntry[i]

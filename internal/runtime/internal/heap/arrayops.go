@@ -250,7 +250,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 				if e.IsHole() {
 					return -1, i
 				}
-				if eq(e, target) {
+				if eq(&r.Poller, e, target) {
 					return i, i
 				}
 			}
@@ -267,7 +267,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 			if e.IsHole() {
 				return -1, i
 			}
-			if eq(e, target) {
+			if eq(&r.Poller, e, target) {
 				return i, i
 			}
 		}
@@ -327,7 +327,7 @@ func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (f
 			r.Poll()
 			return -1, i
 		}
-		if IsStrictlyEqual(e, target) {
+		if IsStrictlyEqual(&r.Poller, e, target) {
 			return i, i
 		}
 		if read += n; read >= compareBudget {

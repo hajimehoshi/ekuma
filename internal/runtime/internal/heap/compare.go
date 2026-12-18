@@ -4,7 +4,9 @@
 package heap
 
 import (
+	"cmp"
 	"math"
+	"math/big"
 	"math/bits"
 	"slices"
 
@@ -14,7 +16,7 @@ import (
 )
 
 // IsStrictlyEqual implements IsStrictlyEqual.
-func IsStrictlyEqual(a, b Value) bool {
+func IsStrictlyEqual(p poll.Poller, a, b Value) bool {
 	if a.o == numberObject || b.o == numberObject {
 		return a.o == b.o && a.n == b.n
 	}
@@ -29,10 +31,10 @@ func IsStrictlyEqual(a, b Value) bool {
 	}
 	switch a.o.kind {
 	case KindString:
-		return sameStrings(a.o, b.o)
+		return sameStrings(p, a.o, b.o)
 	case KindBigInt:
 		// A BigInt that fits in an int64 never equals one that does not.
-		return a.o != bigInt64Object && b.o != bigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
+		return a.o != bigInt64Object && b.o != bigInt64Object && CompareBigInts(p, a.o.heapBigInt(), b.o.heapBigInt()) == 0
 	}
 	return false
 }
@@ -62,11 +64,11 @@ func IsStrictlyEqualUnpolled(a, b Value) bool {
 }
 
 // SameValueZero implements SameValueZero.
-func SameValueZero(a, b Value) bool {
+func SameValueZero(p poll.Poller, a, b Value) bool {
 	if a.o == numberObject && b.o == numberObject {
 		return a.n == b.n || (a.n != a.n && b.n != b.n)
 	}
-	return IsStrictlyEqual(a, b)
+	return IsStrictlyEqual(p, a, b)
 }
 
 // ComparisonBudget paces comparisons and hashing of variable-sized keys.
@@ -89,11 +91,11 @@ func (b *ComparisonBudget) Charge(poller poll.Poller, n int) {
 // SameValueZero compares two values, checking for interruption during long comparisons.
 func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) bool {
 	if a.o == other.o || a.o == nil || other.o == nil || a.o.kind != other.o.kind {
-		return SameValueZero(a, other)
+		return SameValueZero(poller, a, other)
 	}
 	n := comparedBytes(a)
 	if n <= maxQuickCompare || poller == nil {
-		return SameValueZero(a, other)
+		return SameValueZero(poller, a, other)
 	}
 	if a.IsString() {
 		if n != other.StringByteLength() {
@@ -131,14 +133,14 @@ func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) boo
 }
 
 // SameValue implements SameValue.
-func SameValue(a, b Value) bool {
+func SameValue(p poll.Poller, a, b Value) bool {
 	if a.o == numberObject && b.o == numberObject {
 		if a.n != a.n {
 			return b.n != b.n
 		}
 		return a.n == b.n && math.Signbit(a.n) == math.Signbit(b.n)
 	}
-	return IsStrictlyEqual(a, b)
+	return IsStrictlyEqual(p, a, b)
 }
 
 type CmpResult uint8
@@ -209,4 +211,21 @@ func CompareStrings(poller poll.Poller, a, b Value) int {
 		return shortstrings.Compare(math.Float64bits(a.n), aN, math.Float64bits(b.n), bN)
 	}
 	return wtf8.Compare(poller, a.String(), b.String())
+}
+
+// CompareBigInts returns the sign of x minus y.
+func CompareBigInts(p poll.Poller, x, y *big.Int) int {
+	a, b := x.Bits(), y.Bits()
+	if len(a) <= poll.Interval || len(a) != len(b) || x.Sign() != y.Sign() || p == nil {
+		return x.Cmp(y)
+	}
+	for i, v := range slices.Backward(a) {
+		if v != b[i] {
+			return x.Sign() * cmp.Compare(v, b[i])
+		}
+		if i > 0 && i%poll.Interval == 0 {
+			p.Poll()
+		}
+	}
+	return 0
 }

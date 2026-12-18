@@ -258,7 +258,7 @@ func NewRealmShared(vm *VM) Value {
 			flags |= value.FlagConfigurable
 		}
 		targets[target] = flags
-		if !value.SameValue(shared, d.Value()) {
+		if !value.SameValue(vm.hostContext(), shared, d.Value()) {
 			shared = d.Value()
 			// A frozen Realm still observes writes made through another realm.
 			for other, flags := range targets {

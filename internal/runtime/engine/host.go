@@ -164,7 +164,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return cx.NewString(functionDescription(cx, o))
 	}
 	method, _ := heap.DiagnosticDataProperty(o, cx.Key(heap.KeyToString))
-	if heap.ObjectClass(o) == heap.ClassError || heap.IsStrictlyEqual(method, errorToString) {
+	if heap.ObjectClass(o) == heap.ClassError || heap.IsStrictlyEqual(cx, method, errorToString) {
 		name, _ := heap.DiagnosticDataProperty(o, cx.Key(heap.KeyName))
 		message, _ := heap.DiagnosticDataProperty(o, cx.Key(heap.KeyMessage))
 		if !message.IsString() {
@@ -178,7 +178,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		}
 		return cx.ConcatStrings([]heap.Value{name, cx.NewString(": "), message})
 	}
-	if heap.IsStrictlyEqual(method, objectToString) {
+	if heap.IsStrictlyEqual(cx, method, objectToString) {
 		ctor, _ := heap.DiagnosticDataProperty(o, cx.Key(heap.KeyConstructor))
 		if ctor.IsCallable() && heap.ObjectClass(heap.ValueRawObject(ctor)) != heap.ClassProxy {
 			if name := diagnosticFunctionName(heap.ObjectFn(heap.ValueRawObject(ctor))); name != "" {

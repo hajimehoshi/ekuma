@@ -311,7 +311,7 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *heap.Object, k heap.PropKey) 
 	extensible := cx.IsExtensible(target)
 	d := cx.ToPropertyDescriptor(r)
 	d.Complete()
-	if !heap.IsCompatiblePropertyDescriptor(extensible, &d, &targetDesc, targetHas) {
+	if !heap.IsCompatiblePropertyDescriptor(cx, extensible, &d, &targetDesc, targetHas) {
 		cx.throwTrapError(name, "trap returned descriptor for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
 	}
 	if !d.Configurable() {
@@ -349,7 +349,7 @@ func (cx *ExecutionContext) proxyDefineOwnProperty(o *heap.Object, k heap.PropKe
 		}
 		return true
 	}
-	if !heap.IsCompatiblePropertyDescriptor(extensible, &d, &targetDesc, true) {
+	if !heap.IsCompatiblePropertyDescriptor(cx, extensible, &d, &targetDesc, true) {
 		cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
 	}
 	if settingConfigFalse && targetDesc.Configurable() {
@@ -393,7 +393,7 @@ func (cx *ExecutionContext) proxyGet(o *heap.Object, k heap.PropKey, receiver he
 	}
 	r := cx.callTrap(trap, handler, heap.RawObjectValue(target), cx.KeyValue(k), receiver)
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
-		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !heap.SameValue(r, targetDesc.Value()) {
+		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !heap.SameValue(cx, r, targetDesc.Value()) {
 			cx.throwTrapError("get", "property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value")
 		}
 		if targetDesc.IsAccessor() && targetDesc.Getter() == nil && !r.IsUndefined() {
@@ -415,7 +415,7 @@ func (cx *ExecutionContext) proxySet(o *heap.Object, k heap.PropKey, val, receiv
 		return false
 	}
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
-		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !heap.SameValue(val, targetDesc.Value()) {
+		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !heap.SameValue(cx, val, targetDesc.Value()) {
 			cx.throwTrapError("set", "trap returned truish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which exists in the proxy target as a non-configurable and non-writable data property with a different value")
 		}
 		if targetDesc.IsAccessor() && targetDesc.Setter() == nil {

@@ -1112,7 +1112,7 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 				}
 				cx.PollAt(i)
 				if e, ok := value.Element(o, i); ok {
-					if eq(e, target) {
+					if eq(cx, e, target) {
 						return value.Number(float64(i))
 					}
 					continue
@@ -1120,7 +1120,7 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 				if i = cx.Quiet().SkipHolesBackward(o, i, -1); i < 0 {
 					break
 				}
-				if hasAt(cx, o, i) && eq(getAt(cx, o, i), target) {
+				if hasAt(cx, o, i) && eq(cx, getAt(cx, o, i), target) {
 					return value.Number(float64(i))
 				}
 			}
@@ -1152,13 +1152,13 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					}
 					e = getAt(cx, o, i)
 				}
-				if eq(e, target) {
+				if eq(cx, e, target) {
 					return value.True
 				}
 				continue
 			}
 			if e, ok := value.Element(o, i); ok {
-				if eq(e, target) {
+				if eq(cx, e, target) {
 					return value.Number(float64(i))
 				}
 				continue
@@ -1166,7 +1166,7 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 			if i = cx.Quiet().SkipHoles(o, i, n); i == n {
 				break
 			}
-			if hasAt(cx, o, i) && eq(getAt(cx, o, i), target) {
+			if hasAt(cx, o, i) && eq(cx, getAt(cx, o, i), target) {
 				return value.Number(float64(i))
 			}
 		}

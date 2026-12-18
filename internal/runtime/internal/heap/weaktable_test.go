@@ -91,7 +91,7 @@ func TestWeakTableReleasesPrimitiveEntries(t *testing.T) {
 				}
 			}
 			for i, k := range toggled {
-				if v, ok := table.Get(k); !ok || !heap.SameValue(v, last[i]) {
+				if v, ok := table.Get(k); !ok || !heap.SameValue(nil, v, last[i]) {
 					t.Errorf("toggled entry %d: got %v, %t, want %v, true", i, v.Number(), ok, last[i].Number())
 				}
 			}

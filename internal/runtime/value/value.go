@@ -60,12 +60,12 @@ func ObjectValue(o *Object) Value {
 }
 func ToBoolean(v Value) bool { return heap.ToBoolean(v) }
 
-func IsStrictlyEqual(a, b Value) bool         { return heap.IsStrictlyEqual(a, b) }
-func IsStrictlyEqualUnpolled(a, b Value) bool { return heap.IsStrictlyEqualUnpolled(a, b) }
-func SameValueZero(a, b Value) bool           { return heap.SameValueZero(a, b) }
-func SameValue(a, b Value) bool               { return heap.SameValue(a, b) }
-func SameValueSnapshot(a, b Value) bool       { return heap.SameValueSnapshot(a, b) }
-func SameBits(a, b Value) bool                { return heap.SameBits(a, b) }
+func IsStrictlyEqual(p poll.Poller, a, b Value) bool { return heap.IsStrictlyEqual(p, a, b) }
+func IsStrictlyEqualUnpolled(a, b Value) bool        { return heap.IsStrictlyEqualUnpolled(a, b) }
+func SameValueZero(p poll.Poller, a, b Value) bool   { return heap.SameValueZero(p, a, b) }
+func SameValue(p poll.Poller, a, b Value) bool       { return heap.SameValue(p, a, b) }
+func SameValueSnapshot(a, b Value) bool              { return heap.SameValueSnapshot(a, b) }
+func SameBits(a, b Value) bool                       { return heap.SameBits(a, b) }
 
 // StringWithBacking returns the text of a string and the byte length of its backing buffer.
 func StringWithBacking(v Value) (wtf8.String, int) {

@@ -6,6 +6,7 @@ package heap
 import (
 	"math/bits"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -253,16 +254,16 @@ func (d *PropDesc) attrMask() uint8 {
 
 // IsCompatiblePropertyDescriptor implements IsCompatiblePropertyDescriptor. hasCur reports whether
 // the property described by cur exists.
-func IsCompatiblePropertyDescriptor(extensible bool, d, cur *PropDesc, hasCur bool) bool {
+func IsCompatiblePropertyDescriptor(p poll.Poller, extensible bool, d, cur *PropDesc, hasCur bool) bool {
 	if !hasCur {
 		return extensible
 	}
-	return cur.flags&FlagConfigurable != 0 || NonConfigurableCompatible(cur, d)
+	return cur.flags&FlagConfigurable != 0 || NonConfigurableCompatible(p, cur, d)
 }
 
 // NonConfigurableCompatible reports whether ValidateAndApplyPropertyDescriptor accepts d for the
 // existing property described by cur, which is not configurable.
-func NonConfigurableCompatible(cur, d *PropDesc) bool {
+func NonConfigurableCompatible(p poll.Poller, cur, d *PropDesc) bool {
 	if d.has&hasConfigurable != 0 && d.flags&FlagConfigurable != 0 {
 		return false
 	}
@@ -284,7 +285,7 @@ func NonConfigurableCompatible(cur, d *PropDesc) bool {
 		if d.has&hasWritable != 0 && d.flags&FlagWritable != 0 {
 			return false
 		}
-		if d.has&hasValue != 0 && !SameValue(d.value, cur.value) {
+		if d.has&hasValue != 0 && !SameValue(p, d.value, cur.value) {
 			return false
 		}
 	}

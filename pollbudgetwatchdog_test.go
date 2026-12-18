@@ -322,6 +322,13 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const mapping = new Map(middle.map(k => [k, 1]));
 			mapping.set(aKey, 2);
 		`, pickSize(1<<20, 1<<17), pickSize(256, 64), pickSize(2097152, 524288)))
+		evalSetup("comparison.js", `
+            const largeA = 1n << 8388608n, largeB = largeA + 1n;
+            const twin = S_ASCII.slice(1) + "a";
+        `)
+		runJS(t, "strict_string", "S_ASCII === twin", 4, tightMaxGap, false)
+		runJS(t, "same_bigint", "Object.is(largeA, largeB)", 2, tightMaxGap, false)
+		runJS(t, "relational_bigint", "largeA < largeB", 2, tightMaxGap, false)
 		runJS(t, "map_key", "mapping.has(bKey)", 12, tightMaxGap, false)
 		runJS(t, "map_bigint", "mapping.get(middle[4]+0n)", 3, tightMaxGap, false)
 		runJS(t, "set_middle_words", "keys.isDisjointFrom(other)", 24, tightMaxGap, false)

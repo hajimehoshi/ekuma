@@ -330,7 +330,7 @@ func (r *modelRun) advance(s *subject, c *modelCursor, what string) {
 		return
 	}
 	want := r.keys.newKey(e.key.kind, e.key.id)
-	if !heap.SameValueZero(k, want) || !v.IsNumber() || v.Number() != e.value {
+	if !heap.SameValueZero(nil, k, want) || !v.IsNumber() || v.Number() != e.value {
 		r.errorf("%s: not the entry %s with the value %v", what, e.key, e.value)
 	}
 }

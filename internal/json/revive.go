@@ -52,7 +52,7 @@ func (r *reviver) internalize(holder *value.Object, name value.PropKey, rec *rec
 	}
 	val := cx.Get(holder, name)
 	ctx := cx.NewOrdinaryObject()
-	if rec != nil && value.SameValue(rec.value, val) {
+	if rec != nil && value.SameValue(cx, rec.value, val) {
 		if !val.IsObject() {
 			cx.CreateDataPropertyOrThrow(ctx, value.NamedKey(r.keySource), cx.SliceString(r.srcVal, rec.source))
 		}

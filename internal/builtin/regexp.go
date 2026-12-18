@@ -785,7 +785,7 @@ func regExpSearch(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	s := cx.ToStringValue(arg(args, 0))
 	key := value.NamedKey(cx.Key(value.KeyLastIndex))
 	prev := cx.Get(rx, key)
-	if !value.SameValue(prev, value.Number(0)) {
+	if !value.SameValue(cx, prev, value.Number(0)) {
 		cx.Set(rx, key, value.Number(0))
 	}
 	index := value.Number(-1)
@@ -793,7 +793,7 @@ func regExpSearch(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	if caps != nil {
 		index = value.Number(float64(caps[0]))
 	}
-	if cur := cx.Get(rx, key); !value.SameValue(cur, prev) {
+	if cur := cx.Get(rx, key); !value.SameValue(cx, cur, prev) {
 		cx.Set(rx, key, prev)
 	}
 	if result != nil {

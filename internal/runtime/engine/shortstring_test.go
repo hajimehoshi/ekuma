@@ -26,13 +26,13 @@ func BenchmarkShortString(b *testing.B) {
 			b.Run("Equal", func(b *testing.B) {
 				other := cx.NewString(s)
 				for b.Loop() {
-					heap.IsStrictlyEqual(v, other)
+					heap.IsStrictlyEqual(nil, v, other)
 				}
 			})
 			b.Run("DifferentLength", func(b *testing.B) {
 				other := cx.NewString("ab")
 				for b.Loop() {
-					heap.IsStrictlyEqual(v, other)
+					heap.IsStrictlyEqual(nil, v, other)
 				}
 			})
 			b.Run("Length", func(b *testing.B) {
@@ -219,7 +219,7 @@ func TestStringValueBoundaries(t *testing.T) {
 			if got := v.String(); got != tc.want {
 				t.Errorf("String() = %q, want %q", got, tc.want)
 			}
-			if !heap.IsStrictlyEqual(v, cx.NewString(tc.want)) {
+			if !heap.IsStrictlyEqual(nil, v, cx.NewString(tc.want)) {
 				t.Error("value differs from NewString")
 			}
 		})
@@ -244,7 +244,7 @@ func TestInternedStringValue(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if !heap.IsStrictlyEqual(tc.value, v) {
+			if !heap.IsStrictlyEqual(nil, tc.value, v) {
 				t.Error("interned value differs from NewString")
 			}
 		})

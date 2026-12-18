@@ -597,7 +597,7 @@ func (t *Table) probe(poller poll.Poller, k heap.Value, h uint32) (int, uint32) 
 		idx := int(sl.index - 1)
 		key := entryAt(small, blocks, idx).key
 		if k.IsString() && k.StringByteLength() <= shortKeyBytes {
-			if heap.IsStrictlyEqual(key, k) {
+			if heap.IsStrictlyEqual(poller, key, k) {
 				return idx, s
 			}
 			continue
