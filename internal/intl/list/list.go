@@ -74,11 +74,13 @@ func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 	}
 }
 
-const listPollInterval = 1 << 14
+// listPollInterval is the number of list items between interruption checks.
+const listPollInterval = 1 << 13
 
 func initialPartsCap(n int) int {
-	if n > listPollInterval/2 {
-		return listPollInterval
+	// Most patterns emit an element and a separator per item.
+	if n > listPollInterval {
+		return 2 * listPollInterval
 	}
 	return 2*n - 1
 }

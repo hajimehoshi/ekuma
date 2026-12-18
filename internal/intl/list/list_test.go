@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -72,6 +73,15 @@ func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 	}
 	if !slices.Equal(parts, want) {
 		t.Errorf("got %+v, want %+v", parts, want)
+	}
+}
+
+func TestFormatPollsDuringListGrowth(t *testing.T) {
+	fm := list.NewFormatter("en", "conjunction", "long")
+	var polled bool
+	fm.Format(poll.Func(func() { polled = true }), make([]wtf8.String, 10000))
+	if !polled {
+		t.Error("formatting 10000 elements did not poll")
 	}
 }
 
