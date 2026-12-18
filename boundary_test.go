@@ -98,7 +98,7 @@ func TestCallbackErrorMatch(t *testing.T) {
 	local := vm.Global()
 	foreign := other.Global()
 	f := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		return foreign, errors.Join(&ekuma.ScriptError{
+		return foreign, errors.Join((*ekuma.ScriptError)(nil), asScriptError{}, &ekuma.ScriptError{
 			Value: local,
 		}, &ekuma.ScriptError{
 			Value: foreign,
@@ -110,7 +110,7 @@ func TestCallbackErrorMatch(t *testing.T) {
 	}
 	dep := other.NewSyntheticModule("dep", nil)
 	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
-		return dep, errors.Join(errors.New("load"), &ekuma.SyntaxError{
+		return dep, errors.Join((*ekuma.SyntaxError)(nil), &ekuma.SyntaxError{
 			Message: "invalid",
 		})
 	})
@@ -136,11 +136,11 @@ func TestForeignExceptionUnwindsOnlyCallee(t *testing.T) {
 	var caller, callee ekuma.VM
 	foreign := caller.Global()
 	fail := callee.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		return nil, asScriptError{
+		return nil, errors.Join((*ekuma.ScriptError)(nil), asScriptError{
 			se: &ekuma.ScriptError{
 				Value: foreign,
 			},
-		}
+		})
 	})
 	f := caller.FuncOf("f", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 		assertForeignPanic(t, recoverHostPanic(func() { fail.Invoke(ctx) }))
@@ -150,6 +150,31 @@ func TestForeignExceptionUnwindsOnlyCallee(t *testing.T) {
 		t.Errorf("Invoke = %v, %v", v, err)
 	}
 	checkUnusable(t, func() { callee.Global() })
+}
+
+func TestJoinedForeignScriptError(t *testing.T) {
+	var owner ekuma.VM
+	joined := errors.Join((*ekuma.ScriptError)(nil), &ekuma.ScriptError{
+		Value: owner.Global(),
+	})
+	t.Run("Loader", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, joined
+		})
+		m, err := vm.ParseModule(t.Context(), "main", "import 'dep'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertForeignPanic(t, recoverHostPanic(func() { m.LoadRequestedModules(t.Context()) }))
+		checkUnusable(t, func() { vm.Global() })
+	})
+	t.Run("Reject", func(t *testing.T) {
+		var vm ekuma.VM
+		_, r := vm.NewPromise()
+		assertForeignPanic(t, recoverHostPanic(func() { r.Reject(t.Context(), joined) }))
+	})
+	assertVMUsable(t, &owner)
 }
 
 func TestContainerValidationOrder(t *testing.T) {

@@ -5,9 +5,9 @@ package ekuma
 
 import (
 	"context"
-	"errors"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -150,22 +150,69 @@ func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (
 	return vm.run(ctx, cx, f)
 }
 
+// findHostError follows errors.AsType's search order, ignoring nil matches.
+func findHostError[T *ScriptError | *SyntaxError](p poll.Poller, err error) T {
+	var pacer poll.Pacer
+	// Keep only the remaining siblings at each branch, even for wide joins.
+	var pending [][]error
+	for err != nil || len(pending) > 0 {
+		pacer.Step(p)
+		if err == nil {
+			i := len(pending) - 1
+			err = pending[i][0]
+			pending[i] = pending[i][1:]
+			if len(pending[i]) == 0 {
+				pending = pending[:i]
+			}
+		}
+		if match, ok := err.(T); ok && match != nil {
+			return match
+		}
+		if a, ok := err.(interface{ As(any) bool }); ok {
+			var match T
+			if a.As(&match) && match != nil {
+				return match
+			}
+		}
+		switch e := err.(type) {
+		case interface{ Unwrap() error }:
+			err = e.Unwrap()
+		case interface{ Unwrap() []error }:
+			if children := e.Unwrap(); len(children) > 0 {
+				pending = append(pending, children)
+			}
+			err = nil
+		default:
+			err = nil
+		}
+	}
+	return nil
+}
+
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) value.Value {
 	if err != nil {
-		se, _ := errors.AsType[*ScriptError](err)
+		se := findHostError[*ScriptError](cx, err)
 		cx.Throw(vm.thrownValue(cx, se, err))
 	}
 	return vm.valueOfWith(cx, res, true)
 }
 
-func (vm *VM) acceptLoadedModule(m *Module, err error) (*engine.Module, error) {
+func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err error) (*engine.Module, error) {
 	if err != nil {
-		se, _ := errors.AsType[*ScriptError](err)
-		var sy *SyntaxError
+		se := findHostError[*ScriptError](cx, err)
 		if se == nil {
-			sy, _ = errors.AsType[*SyntaxError](err)
+			if sy := findHostError[*SyntaxError](cx, err); sy != nil {
+				return nil, &engine.SyntaxError{
+					File:    sy.File,
+					Line:    sy.Line,
+					Column:  sy.Column,
+					Message: sy.Message,
+				}
+			}
 		}
-		return nil, vm.engineError(se, sy, err)
+		return nil, &value.Error{
+			Value: vm.thrownValue(cx, se, err),
+		}
 	}
 	if m == nil {
 		return nil, nil

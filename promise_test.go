@@ -173,10 +173,10 @@ func TestPromiseResolverRejectError(t *testing.T) {
 				},
 			},
 			{
-				name: "Wrapped",
-				err: fmt.Errorf("wrap: %w", &ekuma.ScriptError{
+				name: "Joined",
+				err: errors.Join((*ekuma.ScriptError)(nil), fmt.Errorf("wrap: %w", &ekuma.ScriptError{
 					Value: val,
-				}),
+				})),
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -199,6 +199,22 @@ func TestPromiseResolverRejectError(t *testing.T) {
 					t.Errorf("rejected reason did not preserve ScriptError.Value")
 				}
 			})
+		}
+	})
+
+	t.Run("WrappedNilScriptError", func(t *testing.T) {
+		var vm ekuma.VM
+		p, res := vm.NewPromise()
+		wrapped := fmt.Errorf("wrap: %w", (*ekuma.ScriptError)(nil))
+		if err := res.Reject(ctx, wrapped); err != nil {
+			t.Fatal(err)
+		}
+		_, reason := p.PromiseState()
+		se := &ekuma.ScriptError{
+			Value: reason,
+		}
+		if se.Unwrap() != wrapped {
+			t.Errorf("rejection did not preserve the wrapper")
 		}
 	})
 

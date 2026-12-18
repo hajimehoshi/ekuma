@@ -89,9 +89,9 @@ type ModuleRequest struct {
 // same [*Module] for repeated requests for the same module.
 //
 // If f returns an error, its other result is ignored. The loader throws the value of the
-// first [*ScriptError] matched by [errors.AsType]. A value from another VM causes a panic.
-// Without a matching [*ScriptError], the first [*SyntaxError] matched by [errors.AsType]
-// becomes a JavaScript SyntaxError. Other errors become Error objects as for [Func].
+// first non-nil [*ScriptError] matched as for [Func]. A value from another VM causes a panic.
+// Without a match, the first non-nil [*SyntaxError] found in the same order becomes
+// a JavaScript SyntaxError. Other errors become Error objects as for [Func].
 // Unwrap must not form cycles. import() rejects its promise with the exception, and
 // [Module] methods return it as a [*ScriptError].
 //
@@ -128,24 +128,8 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		vm.callHost(func(ctx context.Context) {
 			m, err = f(ctx, r)
 		})
-		return vm.acceptLoadedModule(m, err)
+		return vm.acceptLoadedModule(referrerContext, m, err)
 	})
-}
-
-// engineError converts an error of the host to the error types of the engine.
-func (vm *VM) engineError(se *ScriptError, sy *SyntaxError, err error) error {
-	if se != nil {
-		return &value.Error{Value: vm.acceptResult(se.Value)}
-	}
-	if sy != nil {
-		return &engine.SyntaxError{
-			File:    sy.File,
-			Line:    sy.Line,
-			Column:  sy.Column,
-			Message: sy.Message,
-		}
-	}
-	return err
 }
 
 // SetImportMeta sets f as the implementation of HostGetImportMetaProperties. On first use of

@@ -636,10 +636,10 @@ func (vm *VM) leaveContainer(i int) {
 // JavaScript null; return [Undefined], nil to yield undefined.
 //
 // On a non-nil error, the result is ignored and the function throws the value of the
-// first [*ScriptError] matched by [errors.AsType]. A value from another VM causes a panic.
+// first non-nil [*ScriptError] found in [errors.AsType] order, skipping nil matches.
+// A value from another VM causes a panic. Unwrap must not form cycles.
 // If there is no match, the function throws a new Error object with the error's message.
 // [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
-// Unwrap must not form cycles.
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a non-constructor JavaScript function of the initial realm with length 0 that

@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"errors"
 	"reflect"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -38,10 +37,10 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 }
 
 // Reject is like [PromiseResolver.Resolve], but rejects the promise with v.
-// When v is a non-nil error, Reject rejects with the value of the first [*ScriptError]
-// matched by [errors.AsType], or with a new Error object of the promise's realm whose
-// [ScriptError.Unwrap] returns v. It panics if v is a typed-nil error pointer or
-// the matched [*ScriptError] holds a value from another VM. Unwrap must not form cycles.
+// For an error, Reject uses the value of the first non-nil [*ScriptError] matched as
+// for [Func]. If there is no match, it uses a new Error object of the promise's realm
+// whose [ScriptError.Unwrap] returns v. Reject panics if v is a typed-nil error pointer
+// or if the matched [*ScriptError] holds a value from another VM.
 //
 // If the promise still has no handler after the jobs run, the callback set by
 // [VM.SetUnhandledRejection] receives the rejection unless ctx stops the jobs.
@@ -65,7 +64,7 @@ func (r *PromiseResolver) settle(x any, reject bool) error {
 	vm, cx := r.realm.vm, r.realm.cx
 	var v value.Value
 	if err, ok := x.(error); reject && ok {
-		se, _ := errors.AsType[*ScriptError](err)
+		se := findHostError[*ScriptError](cx, err)
 		v = vm.thrownValue(cx, se, err)
 	} else {
 		v = vm.valueOf(cx, x)
