@@ -474,6 +474,9 @@ func (cx *ExecutionContext) TakeValueScratch(minCap int) []heap.Value {
 	if int64(minCap) > heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
+	if minCap >= poll.ChunkFor[heap.Value]() {
+		cx.Poll()
+	}
 	if n := len(cx.valueScratch); n > 0 {
 		buf := cx.valueScratch[n-1]
 		cx.valueScratch[n-1] = nil

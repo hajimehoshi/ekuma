@@ -613,7 +613,11 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 		cx.ThrowRangeError("invalid string length")
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	b.Grow(len(src) + len(fl) + 2)
+	n := len(src) + len(fl) + 2
+	if n > poll.Chunk {
+		cx.Poll()
+	}
+	b.Grow(n)
 	_ = b.WriteByte('/')
 	b.TryWriteString(cx, src)
 	_ = b.WriteByte('/')

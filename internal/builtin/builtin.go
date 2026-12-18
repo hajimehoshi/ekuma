@@ -1168,7 +1168,11 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 		cx.ThrowRangeError("invalid string length")
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	b.Grow(len(name) + len(msg) + 2)
+	n := len(name) + len(msg) + 2
+	if n > poll.Chunk {
+		cx.Poll()
+	}
+	b.Grow(n)
 	b.TryWriteString(cx, name)
 	b.TryWriteString(cx, ": ")
 	b.TryWriteString(cx, msg)

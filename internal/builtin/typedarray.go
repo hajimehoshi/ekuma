@@ -691,6 +691,9 @@ func polledIntroSort(cx *engine.ExecutionContext, n int, less func(i, j int) boo
 func loadElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, n int, decode func(x uint64) E) []E {
 	typ := t.ElementType()
 	size := typ.Size()
+	if n >= poll.ChunkFor[E]() {
+		cx.Poll()
+	}
 	vals := make([]E, n)
 	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
 		for k := i; k < j; k++ {

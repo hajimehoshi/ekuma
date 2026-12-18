@@ -486,6 +486,22 @@ func TestFirstPollBudget(t *testing.T) {
 		code  string
 	}{
 		{
+			setup: `const big="a".repeat(5<<20)`,
+			code:  `Error.prototype.toString.call({name:big,message:"x"})`,
+		},
+		{
+			setup: `const big="a".repeat(5<<20)`,
+			code:  `RegExp.prototype.toString.call({source:big,flags:"g"})`,
+		},
+		{
+			setup: `const numbers=new Float64Array(600000)`,
+			code:  `numbers.sort()`,
+		},
+		{
+			setup: `const items=Array(400000).fill("x")`,
+			code:  `items.toSorted()`,
+		},
+		{
 			code: `1n << 40000000n`,
 		},
 		{
