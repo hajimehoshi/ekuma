@@ -762,12 +762,87 @@ func isValidateExecFalseComparison(b *ast.BinaryExpr) bool {
 		isBool(b.X, "true") && isValidateExecIdent(b.Y)
 }
 
+// fusionHeads collects the dispatch keys of the bytecode fusion predicates.
+func fusionHeads(t *testing.T) map[string]bool {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "../../bytecode/flow.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heads := map[string]bool{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		switch fn.Name.Name {
+		case "fusionPair", "fusionTriple", "CanFusePair":
+		default:
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			sw, ok := stmt.(*ast.SwitchStmt)
+			if !ok {
+				continue
+			}
+			for _, clause := range sw.Body.List {
+				for _, key := range clause.(*ast.CaseClause).List {
+					heads[key.(*ast.Ident).Name] = true
+				}
+			}
+		}
+	}
+	return heads
+}
+
+func usesFusion(cc *ast.CaseClause) bool {
+	lookahead := func(base, index ast.Expr) bool {
+		if call, ok := base.(*ast.CallExpr); ok {
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Code" {
+				return false
+			}
+		} else if id, ok := base.(*ast.Ident); !ok || id.Name != "code" {
+			return false
+		}
+		if sum, ok := index.(*ast.BinaryExpr); ok && sum.Op == token.ADD {
+			index = sum.X
+		}
+		id, ok := index.(*ast.Ident)
+		return ok && id.Name == "pc"
+	}
+	for node := range ast.Preorder(cc) {
+		switch n := node.(type) {
+		case *ast.SelectorExpr:
+			switch n.Sel.Name {
+			case "FuseNext", "FuseCompound":
+				// Return resumes a fusion headed by the caller's OpCallUndef.
+				if id, ok := n.X.(*ast.Ident); !ok || id.Name != "caller" {
+					return true
+				}
+			case "FlagUnrollIncGetIndex":
+				return true
+			}
+		case *ast.IndexExpr:
+			if lookahead(n.X, n.Index) {
+				return true
+			}
+		case *ast.SliceExpr:
+			if lookahead(n.X, n.Low) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestTierDispatchSSOT(t *testing.T) {
 	byName := make(map[string]bytecode.Opcode, bytecode.NumOpcodes)
 	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
 		byName[op.String()] = op
 	}
 
+	heads := fusionHeads(t)
 	collectSwitchOps := func(filename, src, funcName string) (map[bytecode.Opcode]bool, []*ast.CaseClause) {
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
@@ -815,6 +890,8 @@ func TestTierDispatchSSOT(t *testing.T) {
 				continue
 			}
 			clauses = append(clauses, cc)
+			fuses := usesFusion(cc)
+			var ops []bytecode.Opcode
 			for _, expr := range cc.List {
 				sel, ok := expr.(*ast.SelectorExpr)
 				if !ok {
@@ -827,6 +904,19 @@ func TestTierDispatchSSOT(t *testing.T) {
 					continue
 				}
 				seen[op] = true
+				ops = append(ops, op)
+			}
+			for _, op := range ops {
+				if !fuses || heads[op.String()] || op.IsCoupledHead() {
+					continue
+				}
+				// The shared call case reads the next instruction for GetMethod
+				// and uses the addition flag only for CallUndef.
+				if (op == bytecode.OpCall || op == bytecode.OpCallCall) &&
+					slices.Contains(ops, bytecode.OpGetMethod) && slices.Contains(ops, bytecode.OpCallUndef) {
+					continue
+				}
+				t.Errorf("%s: %s uses fusion without a bytecode rule", fset.Position(cc.Pos()), op)
 			}
 		}
 		return seen, clauses

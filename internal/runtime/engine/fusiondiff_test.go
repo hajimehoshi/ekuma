@@ -16,6 +16,8 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -495,7 +497,112 @@ func TestFusionDifferential(t *testing.T) {
 				function keepBoth(y, s, z) { y &= 7; z = y << 1; s += z; return [s, y, z]; }
 				function addMask(y) { y &= 7; y += y << 1; return y; }
 				function double(y, s) { s = (y & 7) << 1; s += s; return s; }
-				return [right(5, 10), left(13), keepShift(13, 10), keepBoth(13, 10), addMask(13), double(13, 10)];
+				function keepMask(y, s) { y &= 7; s += y << 1; return [s, y]; }
+				function shiftIntoSum(y, s) { y &= 7; s = (y << 1) + s; return [s, y]; }
+				const out = [];
+				for (const y of [13, { valueOf() { return 5; } }]) {
+					out.push(left(y), addMask(y), double(y, 10));
+					for (const s of [10, "sum"]) {
+						out.push(right(y, s), keepShift(y, s), keepBoth(y, s, 0), keepMask(y, s), shiftIntoSum(y, s));
+					}
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "ArithmeticStores",
+			src: `(function() {
+				function store(a, i, b, s) {
+					a[i] = (b * s + i) * b;
+					const x = a[i];
+					a[i] = s - b * i;
+					const y = a[i];
+					a[i] = s + b * i;
+					const z = a[i];
+					a[i] = b * s;
+					a[0] = s; a[1] = b;
+					return [x, y, z, a, (b >> 1) + (s >> 2), (s >> 1) + (b >> 2)];
+				}
+				const out = [];
+				for (const b of [3, 5.5, { valueOf() { return 5; } }, "2"]) {
+					out.push(store([1.5, 2.5, 3.5], 2, b, 4), store([0, 0, 0], 2, b, "8"));
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "CallsAndBranches",
+			src: `(function() {
+				function Box(x) { this.x = x; }
+				Box.prototype.read = function() { return this.x; };
+				function add(x, y) { return x + y; }
+				function run(o, s) {
+					if (!(o instanceof Box)) return s;
+					s += o.read();
+					s += add(1, 2);
+					add(3, 4);
+					if (o instanceof Box) s += o.x;
+					return s;
+				}
+				const loop = (function() {
+					const n = 4;
+					return function() {
+						let s = n;
+						for (let i = 0; i < n; i++) {
+							s += i;
+							if (false) { with ({}) {} }
+						}
+						for (let i = 0; i <= n; i++) {
+							s += i;
+							if (false) { with ({}) {} }
+						}
+						return s;
+					};
+				})();
+				return [loop(), run(new Box(1), 0), run(new Box(2), 1), run({}, 3), run(new Box("a"), "s")];
+			})()`,
+		},
+		{
+			name: "LoadsAndUpdates",
+			src: `(function() {
+				globalThis.fusionNumber = 7;
+				function args(i, start) {
+					let s = start;
+					s += arguments.length;
+					s += arguments[0];
+					s += arguments[i];
+					return s;
+				}
+				function update(a, i, s) {
+					s += a.length;
+					s += i * 3;
+					s += i & 7;
+					s += i >> 1;
+					s += i << 1;
+					s += a[i + i];
+					let p = i * s; s += p;
+					for (const v of a) s += v;
+					s += fusionNumber;
+					a[i] -= s; a[i] -= 2; a[0] -= s; a[0] -= 2; --a[1];
+					a[i] = s & 7;
+					s += a[i++] >> 1;
+					s += a[i++] & 7;
+					return [a, i, s];
+				}
+				let k = 0;
+				function loops(s) {
+					for (let i = 0; i < 5; i += 2) s += i;
+					for (let i = 6; i > 0; i -= 2) s += i;
+					for (let i = 4; i > 0; --i) s += i;
+					let j = 0;
+					do { s += j; } while (j++ < 4);
+					do { s += j; } while (j-- > 0);
+					while (j < 3) { j++; ++k; }
+					while (j > 0) { j--; --k; }
+					s += j + k;
+					return s;
+				}
+				return [args(1, 4), args(0, "s"), update([1,2,3], 0, 2), update([1,"2",3], 1, "s"), loops(1)];
 			})()`,
 		},
 		{
@@ -964,6 +1071,41 @@ func TestFusionDifferential(t *testing.T) {
 	}
 }
 
+// The compiler normally follows OpGetGlobalOrUndef with typeof.
+func TestFusionDifferentialGlobalOrUndef(t *testing.T) {
+	prog, err := parser.ParseScript(`{ let sum = 1; sum += Infinity; sum; }`, parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := compiler.CompileScript(nil, prog, "global.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for pc, in := range f.Code {
+		if in.Op == bytecode.OpGetGlobal && in.FuseNext() {
+			f.Code[pc].Op = bytecode.OpGetGlobalOrUndef
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing fused global read")
+	}
+	if err := f.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	run := func(cx *engine.ExecutionContext, fn *bytecode.Func) string {
+		v, _, err := engine.BindScriptFunc(cx, fn).ScriptEvaluation()
+		return snapshotOutcomeWithStack(cx, v, err)
+	}
+	want := run(newSlowRefContext(t), engine.UnfuseFunc(f))
+	for _, tier := range []uint8{engine.ExecTierDefault, engine.ExecTierQuiet} {
+		if got := run(newDiffContextTier(t, tier), f); got != want {
+			t.Errorf("tier %d: got %s, want %s", tier, got, want)
+		}
+	}
+}
+
 func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 	src := `
 		function unroll(a, i, j, k, s) { return s + a[++i] + a[++j] + a[++k]; }
@@ -1085,6 +1227,8 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 	})
 }
 
+const fusionTemplates = 29
+
 // buildFuzzedFusionProgram deterministically synthesizes a small JS test program from data
 // using a tiny 4-variable pool (a, b, i, s) so registers aggressively alias receivers, keys,
 // accumulators, and assignment targets across all storage kinds and fusion/shortcut patterns.
@@ -1101,7 +1245,7 @@ func buildFuzzedFusionProgram(data []byte) string {
 	vars := [4]string{"a", "b", "i", "s"}
 	pickVar := func() string { return vars[nextByte()&3] }
 	pickInit := func(kind byte) string {
-		switch kind % 8 {
+		switch kind % 10 {
 		case 0:
 			return `[0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]` // PackedNums
 		case 1:
@@ -1116,6 +1260,10 @@ func buildFuzzedFusionProgram(data []byte) string {
 			return `{ x: 1, y: 2, next: { x: 3, y: 4, next: { x: 5, y: 6 } } }` // Plain nested object
 		case 6:
 			return `Object.assign(Object.create(proto), { y: 2 })` // Prototype-inheriting object
+		case 8:
+			return `{ valueOf() { return 5; } }`
+		case 9:
+			return `"str"`
 		default:
 			return `2` // Number (triggers non-object fallback / aliasing)
 		}
@@ -1124,7 +1272,7 @@ func buildFuzzedFusionProgram(data []byte) string {
 	var body strings.Builder
 	nStmts := 2 + int(nextByte()%6)
 	for range nStmts {
-		op := nextByte() % 14
+		op := nextByte() % fusionTemplates
 		v0, v1, v2, v3 := pickVar(), pickVar(), pickVar(), pickVar()
 		switch op {
 		case 0:
@@ -1172,6 +1320,36 @@ func buildFuzzedFusionProgram(data []byte) string {
 		case 13:
 			// Quiet exec entry followed by object clone spread.
 			fmt.Fprintf(&body, "  %s = qMap.get(%s); %s = { ...%s };\n", v0, v1, v2, v3)
+		case 14:
+			fmt.Fprintf(&body, "  %s += (%s & 7) << 1;\n", v0, v1)
+		case 15:
+			fmt.Fprintf(&body, "  %s &= 7; %s = %s << 1; %s += %s;\n", v0, v1, v0, v2, v1)
+		case 16:
+			fmt.Fprintf(&body, "  %s &= 7; %s += %s << 1;\n", v0, v1, v0)
+		case 17:
+			fmt.Fprintf(&body, "  %s = (%s >> 1) + (%s >> 2);\n", v0, v1, v2)
+		case 18:
+			fmt.Fprintf(&body, "  %s[%s] = (%s * %s + %s) * %s;\n", v0, v1, v2, v3, pickVar(), pickVar())
+		case 19:
+			fmt.Fprintf(&body, "  %s[%s] = %s - %s * %s;\n", v0, v1, v2, v3, pickVar())
+		case 20:
+			fmt.Fprintf(&body, "  %s[0] = %s; %s[1] = %s;\n", v0, v1, v0, v2)
+		case 21:
+			fmt.Fprintf(&body, "  if (!(%s instanceof Pt)) %s = new Pt(%s, %s);\n", v0, v1, v2, v3)
+		case 22:
+			fmt.Fprintf(&body, "  %s += %s.valueOf(); %s += leafAdd(%s, %s);\n", v0, v1, v2, v3, pickVar())
+		case 23:
+			fmt.Fprintf(&body, "  %s[%s] -= %s; %s[1] -= 2; --%s[0];\n", v0, v1, v2, v3, v0)
+		case 24:
+			fmt.Fprintf(&body, "  %s += %s[%s + %s]; %s += %s.length;\n", v0, v1, v2, v3, v2, v1)
+		case 25:
+			fmt.Fprintf(&body, "  %s[%s] = %s * %s; %s[%s] = %s & 7;\n", v0, v1, v2, v3, v0, v1, v2)
+		case 26:
+			fmt.Fprintf(&body, "  %s += arguments[%s]; %s += arguments.length; %s += arguments[1];\n", v0, v1, v2, v3)
+		case 27:
+			fmt.Fprintf(&body, "  %s += %s * 3; %s += %s & 7; %s += %s >> 1;\n", v0, v1, v2, v3, v0, v2)
+		case 28:
+			fmt.Fprintf(&body, "  %s += bounded(%s);\n", v0, v1)
 		}
 	}
 
@@ -1189,6 +1367,17 @@ func buildFuzzedFusionProgram(data []byte) string {
   function Pair(a, b) { this.a = a; this.b = b; }
   function Fwd() { this.init.apply(this, arguments); }
   Fwd.prototype.init = function(x, y) { this.x = x; this.y = y; };
+  const bounded = (function() {
+    const limit = 3;
+    return function(x) {
+      let sum = limit;
+      for (let j = 0; j < limit; j++) {
+        sum += x;
+        if (false) { with ({}) {} }
+      }
+      return sum;
+    };
+  })();
   function target(a, b, i, s) {
     try {
 %s      return ["ok", a, b, i, s];
@@ -1381,6 +1570,9 @@ func FuzzFusionDifferential(f *testing.F) {
 		{9, 0, 0, 0, 0, 13, 0, 0, 0, 0, 5, 5},
 		{10, 0, 1, 2, 3, 11, 0, 1, 2, 3, 5, 6},
 		{12, 0, 1, 2, 3, 12, 1, 2, 3, 0, 0, 1},
+	}
+	for op := byte(14); op < fusionTemplates; op++ {
+		f.Add([]byte{0, op, 0, 2, 1, 3, 14, 3, 1, 0, 2, 1, 8, 0, 3})
 	}
 	for _, s := range seeds {
 		f.Add(s)

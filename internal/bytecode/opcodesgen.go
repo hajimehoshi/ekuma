@@ -691,7 +691,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpBitAndK",
 		operands: binaryIntOperands,
 		flow:     flowNext,
-		meta:     metaNoBigIntEscape | metaInExecQuiet,
+		meta:     metaNoBigIntEscape | metaUnconditionalDefA | metaInExecQuiet,
 	},
 	OpShlK: {
 		name:     "OpShlK",

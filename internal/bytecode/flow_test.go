@@ -648,3 +648,51 @@ func TestTrimClearBitAndKShlDiscardAdd(t *testing.T) {
 		})
 	}
 }
+
+func TestFusionStepFlags(t *testing.T) {
+	f := bytecode.Func{
+		Code: []bytecode.Instr{
+			{
+				Op: bytecode.OpShrK,
+				A:  1,
+			},
+			{
+				Op: bytecode.OpShrK,
+				A:  2,
+			},
+			{
+				Op: bytecode.OpAdd,
+				A:  1,
+				B:  1,
+				C:  2,
+			},
+			{
+				Op: bytecode.OpInstanceof,
+			},
+			{
+				Op: bytecode.OpExtra,
+			},
+			{
+				Op: bytecode.OpJumpIf,
+			},
+			{
+				Op: bytecode.OpMulSub,
+				A:  1,
+			},
+			{
+				Op: bytecode.OpSub,
+				C:  1,
+			},
+		},
+	}
+	if bytecode.CanFuseTriple(f.Code, 0) || bytecode.CanFusePair(f.Code, 1) || bytecode.CanFusePair(f.Code, 3) {
+		t.Error("unmarked instructions permit a fused step")
+	}
+	f.MarkFusions(nil)
+	if !bytecode.CanFuseTriple(f.Code, 0) || !bytecode.CanFusePair(f.Code, 1) || !bytecode.CanFusePair(f.Code, 3) {
+		t.Error("marked instructions reject a fused step")
+	}
+	if f.Code[6].FuseNext() || !bytecode.CanFusePair(f.Code, 6) {
+		t.Error("OpMulSub must be coupled without FlagFuseNext")
+	}
+}

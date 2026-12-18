@@ -247,8 +247,6 @@ func fusionPair(first, second Instr, pc int) bool {
 		OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
-	case OpMulSub:
-		return second.Op == OpSub && second.C == first.A && second.B != first.A
 	case OpAdd:
 		return second.Op == OpGetIndex && second.C == first.A && second.B != first.A
 	case OpMul:
@@ -335,7 +333,7 @@ func CanFusePair(code []Instr, pc int) bool {
 		return false
 	}
 	first, next := code[pc], code[second]
-	if second == pc+1 && fusionPair(first, next, pc) {
+	if first.FuseNext() && second == pc+1 && fusionPair(first, next, pc) {
 		return true
 	}
 	switch first.Op {
@@ -347,12 +345,14 @@ func CanFusePair(code []Instr, pc int) bool {
 		return next.Op == OpGetIndex && next.C == first.A
 	case OpMulAdd:
 		return next.Op == OpAdd && (next.B == first.A) != (next.C == first.A)
+	case OpMulSub:
+		return next.Op == OpSub && next.C == first.A && next.B != first.A
 	case OpGetMethod:
 		return next.Op == OpCall && next.B == first.A
 	case OpIterNextPair:
 		return next.Op == OpIterNext && next.B == first.B
 	case OpInstanceof:
-		return (next.Op == OpJumpIf || next.Op == OpJumpIfNot) && next.B == first.A
+		return first.FuseCompound() && fusionTriple(code[pc:second+1])
 	}
 	return false
 }
@@ -374,7 +374,7 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if code[pc].Op == OpBitAndK {
 		return code[pc].FuseNext() && code[second].FuseNext() && canFuseBitAndShlAdd(code, pc)
 	}
-	if fusionTriple(code[pc : pc+3]) {
+	if code[pc].FuseCompound() && fusionTriple(code[pc:pc+3]) {
 		return true
 	}
 	return code[pc].Op == OpGetPropAdd && CanPromoteGetPropAdd(code, pc)
@@ -398,19 +398,31 @@ func CanPromoteGetPropAdd(code []Instr, pc int) bool {
 		third.Op == OpSetProp && third.A == first.B && third.C == second.A
 }
 
-// SkipsDestWriteWhenFused reports whether code[pc] may skip writing its destination register a
-// when its fused fast path runs.
+// WritesAUnconditionally reports whether code[pc] always writes register A on normal completion.
+func WritesAUnconditionally(code []Instr, pc int) bool {
+	in := code[pc]
+	return in.Op.UnconditionalDefA() && !in.Discard() && !SkipsDestWriteWhenFused(code, pc)
+}
+
+// SkipsDestWriteWhenFused reports whether fusion may elide the destination write at pc.
 func SkipsDestWriteWhenFused(code []Instr, pc int) bool {
+	return fusedConsumer(code, pc) >= 0
+}
+
+// fusedConsumer returns the PC that consumes the elided result, or -1.
+func fusedConsumer(code []Instr, pc int) int {
 	if pc < 0 || pc >= len(code) {
-		return false
+		return -1
 	}
 	switch code[pc].Op {
 	case OpMulAdd, OpMulSub:
-		return true
+		return pc + 1
 	case OpBitAndK:
-		return IsBitAndShlAdd(code, pc)
+		if IsBitAndShlAdd(code, pc) {
+			return pc + 2
+		}
 	}
-	return false
+	return -1
 }
 
 func canFuseBitAndShlAdd(code []Instr, pc int) bool {
@@ -565,44 +577,18 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 			in, x, ops := instrAt(code, pc)
 			var out uint64
-			def := clearedDef(in, nclear)
-			if SkipsDestWriteWhenFused(code, pc) && in.Op != OpBitAndK {
-				// OpMulAdd and OpMulSub either write in.A and run next (unfused), or skip
-				// writing in.A and execute next directly (fused).
-				if next := NextPC(code, pc); next < len(code) {
-					var defA uint64
-					if in.A >= 0 && int(in.A) < nclear {
-						defA = 1 << uint(in.A)
+			def := clearedDef(code, pc, nclear)
+			if consumer := fusedConsumer(code, pc); consumer >= 0 {
+				// The fallback writes A. The fused consumer reads the result directly
+				// and leaves the old A live unless the consumer overwrites it.
+				if consumer < len(code) {
+					defA := uint64(1) << uint(in.A)
+					out = live[NextPC(code, pc)] &^ defA
+					c, cx, cops := instrAt(code, consumer)
+					out |= cops.readMask(c, cx, nclear) &^ defA
+					if skip := NextPC(code, consumer); skip < len(code) {
+						out |= live[skip] &^ clearedDef(code, consumer, nclear)
 					}
-					out |= live[next] &^ defA
-					nin, nx, nops := instrAt(code, next)
-					var fused uint64
-					if skip := NextPC(code, next); skip < len(code) {
-						fused = live[skip] &^ clearedDef(nin, nclear)
-					}
-					out |= fused | (nops.readMask(nin, nx, nclear) &^ defA)
-				}
-			} else if in.Op == OpBitAndK {
-				next := NextPC(code, pc)
-				var defA uint64
-				if !in.Discard() && in.A >= 0 && int(in.A) < nclear {
-					defA = 1 << uint(in.A)
-				}
-				if SkipsDestWriteWhenFused(code, pc) {
-					// OpBitAndK fused with OpShlK(FlagDiscard) + OpAdd either writes in.A and
-					// runs next (unfused), or skips writing in.A and executes code[next+1] directly.
-					out |= live[next] &^ defA
-					n2, n2x, n2ops := instrAt(code, next+1)
-					var fused uint64
-					if skip := NextPC(code, next+1); skip < len(code) {
-						fused = live[skip] &^ clearedDef(n2, nclear)
-					}
-					out |= fused | (n2ops.readMask(n2, n2x, nclear) &^ defA)
-				} else {
-					if next < len(code) {
-						out |= live[next]
-					}
-					def = defA
 				}
 			} else if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
@@ -610,7 +596,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 					if flow == FlowNextOrSkip {
 						// A skip does the work of the skipped instruction, its write included.
 						if skip := NextPC(code, next); skip < len(code) {
-							out |= live[skip] &^ clearedDef(code[next], nclear)
+							out |= live[skip] &^ clearedDef(code, next, nclear)
 						}
 					}
 				}
@@ -644,10 +630,11 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	return nclear
 }
 
-// clearedDef returns the mask of the register below limit that the instruction in always
+// clearedDef returns the mask of the register below limit that the instruction at pc always
 // overwrites, or 0.
-func clearedDef(in Instr, limit int) uint64 {
-	if !in.Discard() && in.Op.UnconditionalDefA() && in.A >= 0 && int(in.A) < limit {
+func clearedDef(code []Instr, pc, limit int) uint64 {
+	in := code[pc]
+	if WritesAUnconditionally(code, pc) && in.A >= 0 && int(in.A) < limit {
 		return 1 << uint(in.A)
 	}
 	return 0
