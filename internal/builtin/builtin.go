@@ -797,7 +797,8 @@ func objectEntries(cx *engine.ExecutionContext, this value.Value, args []value.V
 
 func objectAssign(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	to := cx.ToObject(arg(args, 0))
-	for _, src := range args[min(1, len(args)):] {
+	for i, src := range args[min(1, len(args)):] {
+		cx.PollAt(int64(i))
 		if src.IsNullish() {
 			continue
 		}

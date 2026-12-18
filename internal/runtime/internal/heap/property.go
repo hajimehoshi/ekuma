@@ -523,7 +523,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 // RealmAssignDataProperties is quiet.Context.AssignDataProperties.
 func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 	s := takenShape(to, from)
-	if s != nil && from.elemsLen == 0 {
+	if s != nil && s.count <= PrivateShapeThreshold && from.elemsLen == 0 {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
 		if proto := to.shape.proto; proto != nil {
 			for t := s; t.parent != nil; t = t.parent {
@@ -572,14 +572,13 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 	if n == 0 || to == from {
 		return true
 	}
-	var stackKeys [32]*Object
+	var stackKeys [PrivateShapeThreshold]*Object
+	if n > len(stackKeys) {
+		return false
+	}
 	var keys []*Object
 	if fs.small == nil {
-		if n <= len(stackKeys) {
-			keys = stackKeys[:n]
-		} else {
-			keys = make([]*Object, n)
-		}
+		keys = stackKeys[:n]
 		for t := fs; t.parent != nil; t = t.parent {
 			keys[t.count-1] = t.key
 		}
