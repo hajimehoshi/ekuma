@@ -235,7 +235,7 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 	} else {
 		// A synchronous timeout that a time.Duration cannot hold, about 292 years, never expires.
 		if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-			waitDuration = time.Duration(ns)
+			waitDuration = time.Duration(math.Ceil(ns))
 			hasDeadline = true
 		}
 	}
@@ -285,12 +285,12 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 // addAsyncTimeout advances now by a finite non-negative millisecond timeout within
 // [0, quiet.MaxClockSpanMillis].
 func addAsyncTimeout(now time.Time, timeout float64) time.Time {
-	if ns, ok := numconv.TruncInt64(timeout * float64(time.Millisecond)); ok {
+	if ns, ok := numconv.TruncInt64(math.Ceil(timeout * float64(time.Millisecond))); ok {
 		return now.Add(time.Duration(ns))
 	}
 	wholeMs, fracMs := math.Modf(timeout)
 	ms, _ := numconv.TruncInt64(wholeMs)
-	fracNs, _ := numconv.TruncInt64(fracMs * float64(time.Millisecond))
+	fracNs, _ := numconv.TruncInt64(math.Ceil(fracMs * float64(time.Millisecond)))
 	addSec := ms / 1000
 	addNsec := (ms%1000)*int64(time.Millisecond) + fracNs
 	return time.Unix(now.Unix()+addSec, int64(now.Nanosecond())+addNsec).UTC()

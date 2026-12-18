@@ -2900,3 +2900,36 @@ func TestSharedArrayBufferGrowPollCancelAndConcurrent(t *testing.T) {
 		}
 	})
 }
+
+func TestClockFractionalNanosecondWait(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetCanBlock(true)
+	var reads int
+	vm.SetClock(func() time.Time {
+		reads++
+		if reads <= 2 {
+			return time.Unix(0, 0)
+		}
+		return time.Unix(0, 1)
+	})
+	if got := run(t, &vm, `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1e-7)`); got != "timed-out" || reads < 3 {
+		t.Errorf("wait returned %q after %d clock reads, want timeout after the clock advances", got, reads)
+	}
+
+	var ns int64
+	vm.SetClock(func() time.Time { return time.Unix(0, ns) })
+	run(t, &vm, `
+		var result = "pending";
+		Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1.5e-6).value.then(r => result = r);
+	`)
+	ns = 1
+	run(t, &vm, "0")
+	if got := run(t, &vm, "result"); got != "pending" {
+		t.Errorf("after 1 ns got %q, want pending", got)
+	}
+	ns = 2
+	run(t, &vm, "0")
+	if got := run(t, &vm, "result"); got != "timed-out" {
+		t.Errorf("after 2 ns got %q, want timed-out", got)
+	}
+}
