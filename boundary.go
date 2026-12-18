@@ -5,8 +5,10 @@ package ekuma
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -167,23 +169,63 @@ func isNilError(err error) bool {
 	return false
 }
 
+// pendingErrors holds only the remaining siblings at each branch, even for wide joins.
+type pendingErrors [][]error
+
+func (p *pendingErrors) next() error {
+	i := len(*p) - 1
+	siblings := (*p)[i]
+	if len(siblings) == 1 {
+		*p = (*p)[:i]
+	} else {
+		(*p)[i] = siblings[1:]
+	}
+	return siblings[0]
+}
+
+// errors.Join calls Error on each child, including typed nils. Other wrappers
+// own their formatting, even when they also implement Unwrap() []error.
+var joinedErrorType = reflect.TypeOf(errors.Join(ErrRunning))
+
+func (vm *VM) hostErrorMessage(p poll.Poller, err error) string {
+	var pacer poll.Pacer
+	var pending pendingErrors
+	var b strings.Builder
+	for {
+		pacer.Step(p)
+		if reflect.TypeOf(err) == joinedErrorType {
+			pending = append(pending, err.(interface{ Unwrap() []error }).Unwrap())
+		} else {
+			message := "<nil>"
+			if !isNilError(err) {
+				message = err.Error()
+				vm.checkInterrupt()
+			}
+			if len(pending) == 0 {
+				return b.String() + message
+			}
+			b.WriteString(message)
+			b.WriteByte('\n')
+		}
+		err = pending.next()
+	}
+}
+
 // findHostError follows errors.AsType's search order, ignoring nil matches.
 func findHostError[T *ScriptError | *SyntaxError](vm *VM, p poll.Poller, err error) T {
 	var pacer poll.Pacer
-	// Keep only the remaining siblings at each branch, even for wide joins.
-	var pending [][]error
+	var pending pendingErrors
 	for err != nil || len(pending) > 0 {
 		pacer.Step(p)
 		if err == nil {
-			i := len(pending) - 1
-			err = pending[i][0]
-			pending[i] = pending[i][1:]
-			if len(pending[i]) == 0 {
-				pending = pending[:i]
-			}
+			err = pending.next()
 		}
 		if match, ok := err.(T); ok && match != nil {
 			return match
+		}
+		if isNilError(err) {
+			err = nil
+			continue
 		}
 		if a, ok := err.(interface{ As(any) bool }); ok {
 			var match T

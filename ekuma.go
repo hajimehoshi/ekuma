@@ -292,10 +292,5 @@ func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err erro
 	if se != nil {
 		return vm.acceptResult(se.Value)
 	}
-	if isNilError(err) {
-		return cx.NewGoError(err, "<nil>")
-	}
-	message := err.Error()
-	vm.checkInterrupt()
-	return cx.NewGoError(err, message)
+	return cx.NewGoError(err, vm.hostErrorMessage(cx, err))
 }

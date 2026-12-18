@@ -6,6 +6,8 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -92,6 +94,88 @@ func TestArrayBufferNonNilBytes(t *testing.T) {
 			t.Errorf("len(ArrayBufferBytes) = %d, want 0", len(b))
 		}
 	})
+}
+
+type nilHostError struct{}
+
+func (*nilHostError) Error() string { panic("unexpected Error") }
+func (*nilHostError) As(any) bool   { panic("unexpected As") }
+func (*nilHostError) Unwrap() error { panic("unexpected Unwrap") }
+
+func TestTypedNilHostError(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		err     error
+		message string
+		wrapped bool
+	}{
+		{
+			name:    "PathError",
+			err:     (*os.PathError)(nil),
+			message: "<nil>",
+		},
+		{
+			name:    "As",
+			err:     (*nilHostError)(nil),
+			message: "<nil>",
+		},
+		{
+			name:    "Wrapped",
+			err:     fmt.Errorf("wrap: %w", (*os.PathError)(nil)),
+			message: "wrap: <nil>",
+			wrapped: true,
+		},
+		{
+			name:    "Joined",
+			err:     errors.Join(errors.New("first"), (*os.PathError)(nil)),
+			message: "first\n<nil>",
+			wrapped: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			check := func(method string, err error) {
+				t.Helper()
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Errorf("%s returned %T, want *ScriptError", method, err)
+					return
+				}
+				if se.Unwrap() != tc.err {
+					t.Errorf("%s lost the original error", method)
+				}
+				if got := toString(t, &vm, se.Value); got != "Error: "+tc.message {
+					t.Errorf("%s threw %q, want %q", method, got, "Error: "+tc.message)
+				}
+			}
+			f := vm.FuncOf("f", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, tc.err
+			})
+			_, err := f.Invoke(ctx)
+			check("Invoke", err)
+
+			vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, tc.err
+			})
+			m, err := vm.ParseModule(ctx, "main", "import 'dep'")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("LoadRequestedModules", m.LoadRequestedModules(ctx))
+
+			if tc.wrapped {
+				p, r := vm.NewPromise()
+				if err := r.Reject(ctx, tc.err); err != nil {
+					t.Fatal(err)
+				}
+				_, reason := p.PromiseState()
+				check("Reject", &ekuma.ScriptError{
+					Value: reason,
+				})
+			}
+		})
+	}
 }
 
 func TestCallbackErrorMatch(t *testing.T) {
