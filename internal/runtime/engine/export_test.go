@@ -867,6 +867,9 @@ func CheckModuleEvaluatedInvariants(m *Module) string {
 		if m.evalEnv != (jobEnvelope{}) {
 			return "evaluated module has non-zero evalEnv"
 		}
+		if m.cycleAsync != nil || len(m.asyncDeps) != 0 {
+			return "evaluated module retained async dependencies or cycle members"
+		}
 		if m.asyncParents.Len() != 0 {
 			return "evaluated module has non-empty asyncParents"
 		}

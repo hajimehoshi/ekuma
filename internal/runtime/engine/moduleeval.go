@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"container/list"
 	"slices"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/modulegraph"
@@ -77,7 +78,6 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 			s.markEvaluated()
 			s.evalError = e
 			s.hasError = true
-			s.evalEnv = jobEnvelope{}
 			s.unlinkAsyncDeps(cx)
 			s.asyncParents.Init()
 		}
@@ -113,6 +113,33 @@ func (m *Module) unlinkAsyncDeps(cx *ExecutionContext) {
 		}
 	}
 	m.asyncDeps = nil
+}
+
+func asyncParent(link *list.Element) *Module {
+	if m, ok := link.Value.(*Module); ok {
+		return m
+	}
+	return link.Value.(weak.Pointer[Module]).Value()
+}
+
+// retireFailedCycle releases code that can no longer run. A reachable member
+// must still observe its own dependencies' outcomes for static import defer.
+// The forward module graph keeps those members alive while observable.
+func (root *Module) retireFailedCycle(cx *ExecutionContext) {
+	for _, m := range root.cycleAsync {
+		cx.PollStep()
+		// Members already scheduled by GatherAvailableAncestors still
+		// execute and can record their own failures.
+		if len(m.asyncDeps) == 0 {
+			continue
+		}
+		m.releaseExecution()
+		parent := weak.Make(m)
+		for _, link := range m.asyncDeps {
+			cx.PollStep()
+			link.Value = parent
+		}
+	}
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root.
@@ -220,9 +247,11 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				s.cycleRoot = m
 				if s.asyncOrder <= 0 {
 					s.markEvaluated()
-					s.evalEnv = jobEnvelope{}
 				} else {
 					s.status = moduleEvaluatingAsync
+					if s != m {
+						m.cycleAsync = append(m.cycleAsync, s)
+					}
 				}
 				if s == m {
 					break
@@ -507,7 +536,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	}
 	m.asyncOrder = asyncOrderDone
 	m.markEvaluated()
-	m.evalEnv = jobEnvelope{}
 	m.resolveEvaluation()
 
 	// GatherAvailableAncestors. Keep each ancestor's parents until its
@@ -522,10 +550,13 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		mod := work[len(work)-1]
 		work = work[:len(work)-1]
 		for link := mod.asyncParents.Front(); link != nil; link = link.Next() {
-			p := link.Value.(*Module)
-			delete(p.asyncDeps, mod)
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
+			p := asyncParent(link)
+			if p == nil {
+				continue
+			}
+			delete(p.asyncDeps, mod)
 			if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
 				continue
 			}
@@ -536,7 +567,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			p.asyncDeps = nil
 			if p.cycleRoot != nil && p.cycleRoot.hasError {
 				p.asyncOrder = asyncOrderDone
-				p.evalEnv = jobEnvelope{}
 				p.markEvaluated()
 				work = append(work, p)
 				continue
@@ -581,7 +611,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				continue
 			}
 			p.asyncOrder = asyncOrderDone
-			p.evalEnv = jobEnvelope{}
 			p.markEvaluated()
 
 			p.resolveEvaluation()
@@ -600,9 +629,11 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		m.unlinkAsyncDeps(cx)
 		m.evalError = e
 		m.hasError = true
+		if m == m.cycleRoot {
+			m.retireFailedCycle(cx)
+		}
 		m.markEvaluated()
 		m.asyncOrder = asyncOrderDone
-		m.evalEnv = jobEnvelope{}
 		// The promise of a module is rejected before those of the modules that wait for it.
 
 		if c := m.topLevelCapability; c != nil {
@@ -617,7 +648,11 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		pacer.Steps(cx, modulePollStep)
 		top := frames[len(frames)-1]
 		if link := top.asyncParents.Front(); link != nil {
-			reject(top.asyncParents.Remove(link).(*Module))
+			parent := asyncParent(link)
+			top.asyncParents.Remove(link)
+			if parent != nil {
+				reject(parent)
+			}
 			continue
 		}
 		frames = frames[:len(frames)-1]
@@ -638,18 +673,6 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) heap.Value {
 		cx.PollAt(int64(i))
 		promises[i] = heap.ValueRawObject(cx.evaluateModule(m))
 	}
-	remaining := len(promises)
-	for i, p := range promises {
-		cx.PollAt(int64(i))
-		cx.addNativeReaction(p, func(cx *ExecutionContext, v heap.Value, rejected bool) {
-			if rejected {
-				cx.RejectCapability(c, v)
-				return
-			}
-			if remaining--; remaining == 0 {
-				cx.ResolveCapability(c, heap.Undefined)
-			}
-		})
-	}
+	cx.waitForAll(c, promises)
 	return heap.RawObjectValue(c.promise)
 }

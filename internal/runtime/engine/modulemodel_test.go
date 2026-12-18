@@ -1121,3 +1121,69 @@ func TestFailedImporterReleasedWhileDependencyPending(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectedModuleReleasesTemporaryRealm(t *testing.T) {
+	for _, kind := range []string{"cycle", "import.defer"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFailedSCCFixture(t, map[string]string{
+				"pending": `await __gate("pending")`,
+			})
+			var realm weak.Pointer[engine.ExecutionContext]
+			var root, member weak.Pointer[engine.Module]
+			var reason weak.Pointer[heap.Object]
+			func() {
+				r := f.cx.CreateRealm(builtin.Install)
+				realm = weak.Make(r)
+				add := func(name, src string) *engine.Module {
+					m, err := r.ParseModule(nil, name, src, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f.mods[name] = m
+					return m
+				}
+				add("failure", `await 0; throw new ArrayBuffer(65536)`)
+				var p heap.Value
+				if kind == "cycle" {
+					a := add("a", `import "failure"; import "b"`)
+					b := add("b", `import "a"; import "pending"; await 0`)
+					root, member = weak.Make(a), weak.Make(b)
+					var err error
+					p, err = a.Evaluate()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if engine.ModuleCycleRoot(b) != a {
+						t.Fatal("expected a to be the cycle root of b")
+					}
+				} else {
+					add("a", `import "failure"; import "pending"`)
+					p = evalHelperTestScript(t, r, "import.js", `import.defer("a")`)
+				}
+				f.drain()
+				state, v := engine.PromiseStateOf(p)
+				if state != engine.PromiseRejected || !v.IsObject() || f.gates["pending"] == nil {
+					t.Fatalf("expected rejection with a sibling pending, got %v, %v", state, v)
+				}
+				reason = weak.Make(v.Object())
+				delete(f.mods, "a")
+				delete(f.mods, "b")
+				delete(f.mods, "failure")
+			}()
+			for range 3 {
+				runtime.GC()
+			}
+			if root.Value() != nil || member.Value() != nil {
+				t.Error("pending dependency retained failed cycle")
+			}
+			if reason.Value() != nil {
+				t.Error("pending dependency retained rejection reason")
+			}
+			if realm.Value() != nil {
+				t.Error("pending dependency retained temporary realm")
+			}
+			f.resolveGate("pending")
+			f.checkAllEvaluated("pending")
+		})
+	}
+}

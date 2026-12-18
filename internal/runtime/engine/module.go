@@ -143,6 +143,10 @@ type Module struct {
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
 
+	// cycleAsync holds the non-root async members until the cycle root settles.
+	cycleAsync []*Module
+
+	// asyncParents entries become weak when the parent's cycle fails.
 	asyncParents list.List
 	// asyncDeps maps each pending dependency to this module's entry in its parent list.
 	asyncDeps map[*Module]*list.Element
@@ -320,6 +324,12 @@ func (m *Module) isCyclic() bool {
 
 func (m *Module) markEvaluated() {
 	m.status = moduleEvaluated
+	m.cycleAsync = nil
+	m.releaseExecution()
+}
+
+func (m *Module) releaseExecution() {
+	m.evalEnv = jobEnvelope{}
 	m.fn = nil
 	m.body = nil
 }

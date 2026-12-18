@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"slices"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -59,6 +60,8 @@ const (
 
 	// reactionModule settles an async module evaluation after its body settles.
 	reactionModule
+
+	reactionDetached
 )
 
 // pendingReaction pairs the fulfill and reject reactions registered by PerformPromiseThen.
@@ -568,7 +571,9 @@ func (cx *ExecutionContext) rejectPromise(p *heap.Object, reason heap.Value) {
 func (cx *ExecutionContext) triggerPromiseReactions(reactions []pendingReaction, arg heap.Value, rejected bool) {
 	for i := range reactions {
 		cx.PollAt(int64(i))
-		cx.enqueueReactionJob(&reactions[i], arg, rejected)
+		if reactions[i].action.kind != reactionDetached {
+			cx.enqueueReactionJob(&reactions[i], arg, rejected)
+		}
 	}
 }
 
@@ -597,12 +602,14 @@ func (cx *ExecutionContext) PerformPromiseThen(p heap.Value, onFulfilled, onReje
 	return heap.RawObjectValue(c.promise)
 }
 
-// addReaction is the part of PerformPromiseThen after the reaction records are created.
-func (cx *ExecutionContext) addReaction(p *heap.Object, r *pendingReaction) {
+// addReaction returns the pending slot or -1 if the job was queued immediately.
+func (cx *ExecutionContext) addReaction(p *heap.Object, r *pendingReaction) int {
 	d := promiseOf(p)
 	switch d.state {
 	case promisePending:
 		d.reactions = append(d.reactions, *r)
+		d.isHandled = true
+		return len(d.reactions) - 1
 	case PromiseFulfilled:
 		cx.enqueueReactionJob(r, d.result, false)
 	case PromiseRejected:
@@ -612,16 +619,87 @@ func (cx *ExecutionContext) addReaction(p *heap.Object, r *pendingReaction) {
 		cx.enqueueReactionJob(r, d.result, true)
 	}
 	d.isHandled = true
+	return -1
 }
 
-func (cx *ExecutionContext) addNativeReaction(p *heap.Object, handler awaitHandler) {
-	cx.addReaction(p, &pendingReaction{
+func (cx *ExecutionContext) addNativeReaction(p *heap.Object, handler awaitHandler) int {
+	return cx.addReaction(p, &pendingReaction{
 		action: reactionAction{
 			kind:   reactionNative,
 			target: handler,
 		},
 		env: cx.currentJobEnvelope(),
 	})
+}
+
+// A pending promise only appends reactions, so a slot survives slice growth.
+// The waiter must not keep a completed input and its result alive.
+type reactionHandle struct {
+	data  weak.Pointer[promiseData]
+	index int
+}
+
+func (h reactionHandle) detach() {
+	d := h.data.Value()
+	if d == nil || d.state != promisePending {
+		return
+	}
+	d.reactions[h.index] = pendingReaction{
+		action: reactionAction{
+			kind: reactionDetached,
+		},
+	}
+	if h.index == len(d.reactions)-1 {
+		d.reactions = d.reactions[:h.index]
+	}
+}
+
+type promiseWaiter struct {
+	capability *PromiseCapability
+	remaining  int
+	pending    []reactionHandle
+}
+
+func (cx *ExecutionContext) waitForAll(c *PromiseCapability, promises []*heap.Object) {
+	w := &promiseWaiter{
+		capability: c,
+		remaining:  len(promises),
+	}
+	handler := w.settle
+	for i, p := range promises {
+		cx.PollAt(int64(i))
+		if index := cx.addNativeReaction(p, handler); index >= 0 {
+			w.pending = append(w.pending, reactionHandle{
+				data:  weak.Make(promiseOf(p)),
+				index: index,
+			})
+		}
+	}
+}
+
+func (w *promiseWaiter) settle(cx *ExecutionContext, v heap.Value, rejected bool) {
+	c := w.capability
+	if c == nil {
+		// This reaction was already queued when another input rejected.
+		return
+	}
+	w.remaining--
+	if !rejected && w.remaining != 0 {
+		return
+	}
+	w.capability = nil
+	if rejected {
+		for _, handle := range slices.Backward(w.pending) {
+			cx.PollStep()
+			handle.detach()
+		}
+	}
+	w.pending = nil
+	if rejected {
+		cx.RejectCapability(c, v)
+	} else {
+		cx.ResolveCapability(c, heap.Undefined)
+	}
 }
 
 // enqueueReactionJob implements NewPromiseReactionJob and HostEnqueuePromiseJob.
