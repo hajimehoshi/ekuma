@@ -82,6 +82,10 @@ func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	offset, name := tz.Offset(t)
+	// The short kernel cannot poll while copying a host-supplied name.
+	if len(name) > 64 {
+		return heap.Undefined, false
+	}
 	var buf [64]byte
 	b := datetime.AppendString(buf[:0], t, offset, name)
 	if wtf8.IsASCII(wtf8.String(b)) {

@@ -3135,3 +3135,35 @@ func TestValueEqualReversedString(t *testing.T) {
 		}
 	})
 }
+
+func TestDateStringLengthLimit(t *testing.T) {
+	if testing.Short() && !limits.SmallAddressSpace {
+		t.Skip("allocates a zone name near MaxStringLength")
+	}
+	zone := time.FixedZone(strings.Repeat("X", limits.MaxStringLength-1), 0)
+	for _, local := range []bool{false, true} {
+		var vm ekuma.VM
+		if local {
+			if runtime.GOOS == "js" {
+				continue
+			}
+			prev := time.Local
+			defer func() { time.Local = prev }()
+			time.Local = zone
+		} else {
+			vm.SetTimeZone(zone)
+		}
+		v, err := runScript(t.Context(), &vm, "date.js", `
+			[() => Date(), () => new Date(0).toString(), () => new Date(0).toTimeString()]
+				.map(f => {
+					try { f(); return false; } catch (e) { return e instanceof RangeError; }
+				}).join();
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.String(); got != "true,true,true" {
+			t.Errorf("time.Local=%v: RangeErrors for Date(), toString(), toTimeString() = %s", local, got)
+		}
+	}
+}

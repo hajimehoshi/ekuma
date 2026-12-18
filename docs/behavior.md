@@ -30,9 +30,10 @@
 - `Intl.DateTimeFormat.prototype.formatRange` selects interval patterns from the resolved
   single-date pattern (as ECMA-402 requires and browsers do), whereas ICU's `DateIntervalFormat`
   fixtures test raw input skeletons directly. It also preserves `shortOffset`/`longOffset` time
-  zone names, keeps distinct time zone names or offsets across DST fall-back transitions instead
-  of collapsing to `"shared"`, and distinguishes flexible `dayPeriod` values within the same
-  AM/PM half.
+  zone names and distinguishes flexible `dayPeriod` values within the same AM/PM half.
+  Across DST fall-back transitions, `formatRangeToParts` keeps distinct time zone names or
+  offsets when the formatted local date and time would otherwise collapse to a single
+  `"shared"` value.
 - `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
   `accounting` currency ranges (such as `~($1.00)`), where ICU omits it, and keeps compact affixes
   and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them.

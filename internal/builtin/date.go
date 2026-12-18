@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -67,27 +68,37 @@ func dateStringOffset(cx *engine.ExecutionContext, tz datetime.TimeZone, tv floa
 	return offset, name
 }
 
-func formatDate(cx *engine.ExecutionContext, method string, tv float64) string {
+func formatDateString(cx *engine.ExecutionContext, method string, tv float64) value.Value {
 	tz := cx.DefaultTimeZone()
+	var s string
 	switch method {
 	case "toString", "toTimeString":
 		offset, name := dateStringOffset(cx, tz, tv)
-		if method == "toString" {
-			return datetime.String(tv, offset, name)
+		format := datetime.String
+		if method == "toTimeString" {
+			format = datetime.TimeString
 		}
-		return datetime.TimeString(tv, offset, name)
+		// Measure the fixed fields and parentheses before copying a long zone name.
+		if len(name) > limits.MaxStringLength-64 && name[0] != '+' && name[0] != '-' {
+			if len(name) > limits.MaxStringLength-len(format(tv, offset, ""))-len(" ()") {
+				cx.ThrowRangeError("invalid string length")
+			}
+		}
+		s = format(tv, offset, name)
 	case "toDateString":
-		return datetime.DateString(tv, tz)
+		s = datetime.DateString(tv, tz)
 	case "toUTCString":
-		return datetime.UTCString(tv)
+		s = datetime.UTCString(tv)
 	case "toLocaleString":
-		return datetime.LocaleString(tv, tz)
+		s = datetime.LocaleString(tv, tz)
 	case "toLocaleDateString":
-		return datetime.LocaleDateString(tv, tz)
+		s = datetime.LocaleDateString(tv, tz)
 	case "toLocaleTimeString":
-		return datetime.LocaleTimeString(tv, tz)
+		s = datetime.LocaleTimeString(tv, tz)
+	default:
+		panic("builtin: invalid Date format method")
 	}
-	panic("builtin: invalid Date format method")
+	return cx.HostString(s, true)
 }
 
 var (
@@ -178,7 +189,7 @@ func initDate(cx *engine.ExecutionContext) {
 func dateConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	nt := cx.GetNewTarget()
 	if nt == nil {
-		return cx.StringFromGo(formatDate(cx, "toString", cx.SystemUTCEpochMilliseconds()))
+		return formatDateString(cx, "toString", cx.SystemUTCEpochMilliseconds())
 	}
 	var tv float64
 	switch len(args) {
@@ -531,7 +542,7 @@ func dateStringNative(name string) engine.NativeFunc {
 		if math.IsNaN(tv) {
 			return cx.NewString("Invalid Date")
 		}
-		return cx.StringFromGo(formatDate(cx, name, tv))
+		return formatDateString(cx, name, tv)
 	}
 }
 
