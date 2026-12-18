@@ -1239,7 +1239,7 @@ func TestTypedNilError(t *testing.T) {
 		}
 	})
 
-	t.Run("ValueErrorAndInternalError", func(t *testing.T) {
+	t.Run("OtherErrors", func(t *testing.T) {
 		var nilVE *ekuma.ValueError
 		var nilIE *ekuma.InternalError
 		emptyIE := &ekuma.InternalError{}
@@ -1263,6 +1263,10 @@ func TestTypedNilError(t *testing.T) {
 			name string
 			err  error
 		}{
+			{
+				name: "nil function",
+				err:  funcError(nil),
+			},
 			{
 				name: "nil ValueError",
 				err:  nilVE,

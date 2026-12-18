@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -39,7 +38,7 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 // Reject is like [PromiseResolver.Resolve], but rejects the promise with v.
 // For an error, Reject uses the value of the first non-nil [*ScriptError] matched as
 // for [Func]. If there is no match, it uses a new Error object of the promise's realm
-// whose [ScriptError.Unwrap] returns v. Reject panics if v is a typed-nil error pointer
+// whose [ScriptError.Unwrap] returns v. Reject panics if v itself is a typed-nil error
 // or if the matched [*ScriptError] holds a value from another VM.
 //
 // If the promise still has no handler after the jobs run, the callback set by
@@ -55,7 +54,7 @@ func (r *PromiseResolver) checkInit() {
 }
 
 func checkRejection(x any) {
-	if err, ok := x.(error); ok && reflect.ValueOf(err).Kind() == reflect.Pointer && reflect.ValueOf(err).IsNil() {
+	if err, ok := x.(error); ok && isNilError(err) {
 		panic("ekuma: PromiseResolver.Reject: nil error")
 	}
 }

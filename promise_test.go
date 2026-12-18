@@ -94,6 +94,14 @@ func (e *typedNilPromiseError) Error() string {
 	return e.msg
 }
 
+type sliceError []byte
+
+func (sliceError) Error() string { return "slice" }
+
+type funcError func() string
+
+func (f funcError) Error() string { return f() }
+
 func TestPromiseResolverRejectError(t *testing.T) {
 	ctx := t.Context()
 
@@ -298,12 +306,13 @@ func TestPromiseResolverRejectError(t *testing.T) {
 		p, res := vm.NewPromise()
 		canceled, cancel := context.WithCancelCause(ctx)
 		cancel(errors.New("stop"))
-		var nilSE *ekuma.ScriptError
-		got := recoverHostPanic(func() {
-			_ = res.Reject(canceled, nilSE)
-		})
-		if got != "ekuma: PromiseResolver.Reject: nil error" {
-			t.Errorf("panic = %v, want %q", got, "ekuma: PromiseResolver.Reject: nil error")
+		for _, err := range []error{(*ekuma.ScriptError)(nil), sliceError(nil), funcError(nil)} {
+			got := recoverHostPanic(func() {
+				_ = res.Reject(canceled, err)
+			})
+			if got != "ekuma: PromiseResolver.Reject: nil error" {
+				t.Errorf("Reject(%T) panic = %v, want nil error panic", err, got)
+			}
 		}
 		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
 			t.Errorf("got %v, want pending", st)

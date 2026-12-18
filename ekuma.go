@@ -287,10 +287,13 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 	return result, vm.operationError(nil, err)
 }
 
-// thrownValue returns the JavaScript value that the error of a [Func] throws.
+// thrownValue returns the JavaScript exception for a host error.
 func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error) value.Value {
 	if se != nil {
 		return vm.acceptResult(se.Value)
 	}
-	return cx.NewGoError(err)
+	if isNilError(err) {
+		return cx.NewGoError(err, "<nil>")
+	}
+	return cx.NewGoError(err, err.Error())
 }

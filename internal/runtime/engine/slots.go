@@ -26,10 +26,9 @@ func (cx *ExecutionContext) NewErrorObject(proto *heap.Object) *heap.Object {
 	return heap.NewObjectWithState(heap.RealmShapeFor(cx.realmPart, proto), heap.ClassError, nil)
 }
 
-// NewGoError returns a new Error object whose message is the text of err and that
-// [heap.GoError] maps back to err.
-func (cx *ExecutionContext) NewGoError(err error) heap.Value {
-	e := cx.newError(ErrorKindError, err.Error())
+// NewGoError returns an Error object with the given message that [heap.GoError] maps back to err.
+func (cx *ExecutionContext) NewGoError(err error, message string) heap.Value {
+	e := cx.newError(ErrorKindError, message)
 	heap.ObjectExtState(e).(*heap.ErrorData).SetGoErr(err)
 	return heap.RawObjectValue(e)
 }

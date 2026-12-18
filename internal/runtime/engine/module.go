@@ -434,7 +434,7 @@ func (cx *ExecutionContext) errorValue(r *realm, err error) heap.Value {
 	if e, ok := errors.AsType[*SyntaxError](err); ok {
 		return r.context.NewError(ErrorKindSyntax, e.messageWithPosition())
 	}
-	return r.context.NewGoError(err)
+	return r.context.NewGoError(err, err.Error())
 }
 
 // loadImportedModule returns the module of the request req of the referrer ref from its

@@ -5,6 +5,7 @@ package ekuma
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -148,6 +149,15 @@ func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind,
 func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (value.Value, error)) (Value, error) {
 	vm.initIfNeeded()
 	return vm.run(ctx, cx, f)
+}
+
+func isNilError(err error) bool {
+	v := reflect.ValueOf(err)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		return v.IsNil()
+	}
+	return false
 }
 
 // findHostError follows errors.AsType's search order, ignoring nil matches.

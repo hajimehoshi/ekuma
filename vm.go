@@ -638,8 +638,9 @@ func (vm *VM) leaveContainer(i int) {
 // On a non-nil error, the result is ignored and the function throws the value of the
 // first non-nil [*ScriptError] found in [errors.AsType] order, skipping nil matches.
 // A value from another VM causes a panic. Unwrap must not form cycles.
-// If there is no match, the function throws a new Error object with the error's message.
-// [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
+// If there is no match, the function throws a new Error object with the error's message
+// ("<nil>" for a typed-nil error). [ScriptError.Unwrap] of a [*ScriptError] holding
+// that object returns the error.
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a non-constructor JavaScript function of the initial realm with length 0 that
