@@ -577,11 +577,10 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 		r.walk(p)
 	}
 
-	var pushedBody bool
+	hasParamExprs := r.c.hasParamExprs(n)
 	if sc != nil {
-		if !n.SimpleParams {
+		if hasParamExprs {
 			r.pushScope(r.fnDepth)
-			pushedBody = true
 		}
 		for _, d := range sc.Decls {
 			r.c.step()
@@ -598,8 +597,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 					if pid := r.t.bindingOf(sc, d.Name, true); pid != NoBinding {
 						r.t.bindings[pid].flags |= bfRedeclared
 					}
-					if n.SimpleParams {
-						// Shares the parameter binding in simple-param functions.
+					if !hasParamExprs {
 						r.t.decls[scopeDeclKey{
 							scope: sc,
 							name:  d.Name,
@@ -624,7 +622,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 	}
 	r.walk(n.ExprBody)
 
-	if pushedBody {
+	if sc != nil && hasParamExprs {
 		r.popScope()
 	}
 	r.popScope()

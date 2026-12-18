@@ -243,7 +243,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	detached := c.attachSource(b, parent, sourceNode)
 	f.setPos(node.Start())
 
-	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, f.c.patternHasExpr) || !bodyDeclaresArguments(c, node)
+	hasParamExprs := c.hasParamExprs(node)
+	needsArgs := hasParamExprs || !bodyDeclaresArguments(c, node)
 	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
 		// The arguments object can change the parameters.
 		for _, p := range node.Params {
@@ -259,12 +260,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	f.anyMutated = node.Scope.ContainsDirectEval
 
 	// A non-strict function that calls eval directly has a dynamic scope for the variables that
-	// eval code declares. The calls in a parameter list that is not simple declare them in a
-	// scope of their own, outside the parameters.
+	// eval code declares. Only parameter expressions need a scope separate from the body.
 	sloppyEval := node.HasDirectEval && !node.Strict
-	evalInParams := sloppyEval && !node.SimpleParams && f.c.hasDirectEval(evalOwn, paramNodes(c, node.Params)...)
+	evalInParams := sloppyEval && hasParamExprs && f.c.hasDirectEval(evalOwn, paramNodes(c, node.Params)...)
 	evalInBody := sloppyEval && f.c.hasDirectEval(evalOwn, bodyNodes(c, node)...)
-	if evalInParams || node.SimpleParams && evalInBody {
+	if evalInParams || !hasParamExprs && evalInBody {
 		f.pushEvalScope()
 		f.scope.withs = f.withDepth
 	}
@@ -418,12 +418,10 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		}
 	}
 
-	// A named function expression can refer to itself by its name. With a parameter list that
-	// is not simple, the name is visible to the parameter code, and the body's declarations
-	// live in a scope of their own that the parameter code cannot see.
+	// Parameter expressions can see the name of a function expression but not body declarations.
 	selfName := node.Name != nil && c.isExpression[node]
 	paramScope := f.scope
-	if !node.SimpleParams {
+	if hasParamExprs {
 		if selfName {
 			selfName = false
 			if n := node.Name.Name; !paramNames[n] && n != "arguments" {
@@ -510,9 +508,10 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	// Parameters that are patterns or have defaults bind after the registers above are
 	// reserved, because their code can contain closures that capture any of them.
 	if !node.SimpleParams {
-		// The parameter code cannot see the body's declarations.
-		f.varScope.close()
-		f.scope = paramScope
+		if hasParamExprs {
+			f.varScope.close()
+			f.scope = paramScope
+		}
 		for _, p := range node.Params {
 			switch p := p.(type) {
 			case *ast.Identifier:
@@ -561,7 +560,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		f.destructure(rest.Target, t, patInit)
 		f.free(t)
 	}
-	if !node.SimpleParams {
+	if hasParamExprs {
 		if evalInBody {
 			f.pushEvalScope()
 		}
@@ -724,6 +723,10 @@ func bodyNodes(c *compiler, node *ast.Function) []ast.Node {
 		nodes = append(nodes, node.ExprBody)
 	}
 	return nodes
+}
+
+func (c *compiler) hasParamExprs(node *ast.Function) bool {
+	return !node.SimpleParams && slices.ContainsFunc(node.Params, c.patternHasExpr)
 }
 
 // patternHasExpr reports whether the binding pattern p contains a default value or a computed key.
