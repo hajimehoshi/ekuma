@@ -65,7 +65,7 @@ func TestShiftedStorageAfterTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
-	if got, want := engine.ElementStorage(v), 820000; got != want {
+	if got, want := engine.ElementStorage(v), 2000000; got != want {
 		t.Errorf("got storage for %d elements, want %d", got, want)
 	}
 }

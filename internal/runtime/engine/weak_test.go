@@ -610,3 +610,18 @@ func TestDeferredNamespaceEvaluatedReadZeroAlloc(t *testing.T) {
 		})
 	}
 }
+
+func TestTruncateElementsReleasesBackingAtQuarter(t *testing.T) {
+	cx := newTestContext(t)
+	const size = 4 * (heap.PollChunk + 1)
+	elems := make([]heap.Value, size)
+	backing := weak.Make(&elems[0])
+	a := cx.NewArray(elems)
+	heap.PollerTruncateElements(engine.PollerOf(cx), a, size/2)
+	heap.PollerTruncateElements(engine.PollerOf(cx), a, size/4)
+	runtime.GC()
+	if backing.Value() != nil {
+		t.Error("successive truncations retained the original element storage")
+	}
+	runtime.KeepAlive(a)
+}

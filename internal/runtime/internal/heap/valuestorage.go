@@ -1009,7 +1009,7 @@ func ObjectElemsStorage(o *Object) int {
 	return n
 }
 
-// elemsOversized reports whether the elements of o use less than a quarter of their storage
+// elemsOversized reports whether the elements of o use at most a quarter of their storage
 // and the storage is larger than minShrinkElems.
 func (o *Object) elemsOversized() bool {
 	return ElemsStorageOversized(ObjectElemCount(o), ObjectElemsStorage(o))
@@ -1017,7 +1017,7 @@ func (o *Object) elemsOversized() bool {
 
 // ElemsStorageOversized reports whether count elements leave too much storage unused.
 func ElemsStorageOversized(count, room int) bool {
-	return room > minShrinkElems && count < room/4
+	return room > minShrinkElems && count <= room/4
 }
 
 // reallocElems moves the elements of o to new storage with room for as many elements again.

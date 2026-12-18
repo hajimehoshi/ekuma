@@ -1018,8 +1018,6 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 			o.length = n
 			if o.elemsOversized() {
 				p.reallocElems(o)
-			} else if removed > PollChunk {
-				o.clipElems()
 			}
 		}
 		o.length = n
@@ -1041,8 +1039,6 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 			o.length = n
 			if o.elemsOversized() {
 				p.reallocElems(o)
-			} else if removed > PollChunk {
-				o.clipElems()
 			}
 		}
 		o.length = n
@@ -1054,10 +1050,6 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 		tail := elems[n:]
 		o.elemsLen = int(n)
 		oversized := o.elemsOversized()
-		if len(tail) > PollChunk {
-			// The tail, which may be left uncleared, stays out of reach of later growth.
-			o.clipElems()
-		}
 		o.length = n
 		if oversized {
 			// The tail goes away with the storage.
