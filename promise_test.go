@@ -987,3 +987,89 @@ func TestConcurrentPromiseStateShortStrings(t *testing.T) {
 	}()
 	checkConcurrent()
 }
+
+func TestPromiseCombinatorReleasesSettledResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "all",
+			script: `Promise.all([pending, Promise.reject(payload)]).catch(() => {})`,
+		},
+		{
+			name:   "allKeyed",
+			script: `Promise.allKeyed({pending, failure: Promise.reject(payload)}).catch(() => {})`,
+		},
+		{
+			name:   "any",
+			script: `Promise.any([pending, payload])`,
+		},
+		{
+			name:   "race",
+			script: `Promise.race([pending, payload])`,
+		},
+		{
+			name: "earlySubclass",
+			script: `
+				class Early extends Promise {
+					constructor(executor) { super((resolve, reject) => { resolve(1); executor(resolve, reject); }); }
+					static resolve(v) { return Promise.resolve(v); }
+				}
+				Promise.allSettled.call(Early, [pending, payload])`,
+		},
+		{
+			name: "reusedPair",
+			script: `
+				const pair = Promise.withResolvers();
+				pair.resolve(1);
+				function C(executor) {
+					executor(pair.resolve, pair.reject);
+					return pair.promise;
+				}
+				C.resolve = v => Promise.resolve(v);
+				Promise.allKeyed.call(C, {pending, payload})`,
+		},
+		{
+			name: "substitute",
+			script: `
+				const pair = Promise.withResolvers();
+				function C(executor) {
+					executor(pair.resolve, pair.reject);
+					return {};
+				}
+				C.resolve = v => Promise.resolve(v);
+				Promise.allSettledKeyed.call(C, {pending, payload})`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			buf := make([]byte, 64<<10)
+			ref := weak.Make(&buf[0])
+			if err := vm.Global().Set(t.Context(), "payload", vm.NewArrayBuffer(buf)); err != nil {
+				t.Fatal(err)
+			}
+			run := func(src string) {
+				t.Helper()
+				if _, err := runScript(t.Context(), &vm, "combinator.js", src); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("const pending = new Promise(() => {});\n" + tc.script + ";\npayload = null")
+			if tc.name == "substitute" {
+				runtime.GC()
+				if ref.Value() == nil {
+					t.Error("pending combinator lost its collected element")
+				}
+				run("pair.resolve(1)")
+			}
+			for range 3 {
+				runtime.GC()
+			}
+			if ref.Value() != nil {
+				t.Error("pending sibling retained the settled result or collected element")
+			}
+			runtime.KeepAlive(&vm)
+		})
+	}
+}

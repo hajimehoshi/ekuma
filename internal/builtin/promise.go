@@ -27,8 +27,7 @@ func getPromiseResolve(cx *engine.ExecutionContext, c rtvalue.Value) rtvalue.Val
 // and Promise.race share. perform is called for every value of the iterable with the result
 // of the resolve method of c, as their Perform operations do, and done when the iterator is
 // exhausted. The iterator is closed when the call of the resolve method or perform throws.
-func promiseCombinator(cx *engine.ExecutionContext, c, iterable rtvalue.Value, perform func(c *engine.PromiseCapability, next rtvalue.Value), done func(c *engine.PromiseCapability)) rtvalue.Value {
-	pc := cx.NewPromiseCapability(c)
+func promiseCombinator(cx *engine.ExecutionContext, pc *engine.PromiseCapability, c, iterable rtvalue.Value, perform func(next rtvalue.Value), done func()) rtvalue.Value {
 	var resolve rtvalue.Value
 	if !cx.IfAbruptRejectPromise(pc, func() {
 		resolve = getPromiseResolve(cx, c)
@@ -45,11 +44,11 @@ func promiseCombinator(cx *engine.ExecutionContext, c, iterable rtvalue.Value, p
 		for {
 			v, ok := cx.IteratorStepValue(it, next)
 			if !ok {
-				done(pc)
+				done()
 				return
 			}
 			cx.IfAbruptCloseIterator(it, func() {
-				perform(pc, cx.CallValue(resolve, c, v))
+				perform(cx.CallValue(resolve, c, v))
 			})
 		}
 	})
@@ -58,134 +57,124 @@ func promiseCombinator(cx *engine.ExecutionContext, c, iterable rtvalue.Value, p
 
 // promiseElements collects promise combinator results in input order.
 type promiseElements struct {
-	values    []rtvalue.Value
-	remaining int
-	settled   bool
+	// The resolving pair watches this capability weakly. Pending element
+	// handlers keep it alive until the first settlement.
+	capability *engine.PromiseCapability
+	values     []rtvalue.Value
+	keys       []rtvalue.PropKey
+	remaining  int
 }
 
-func newPromiseElements() promiseElements {
-	// The iteration itself counts as pending until it is exhausted.
-	return promiseElements{
+func newPromiseElements(pc *engine.PromiseCapability) *promiseElements {
+	e := &promiseElements{
+		capability: pc,
+		// Iteration counts as pending until the iterator is exhausted.
 		remaining: 1,
 	}
+	pc.SetOnSettle(e.discard)
+	return e
 }
 
-func (e *promiseElements) reserve(cx *engine.ExecutionContext) int {
-	if e.settled {
-		return -1
-	}
-	index := len(e.values)
-	e.values = cx.AppendListValue(e.values, rtvalue.Undefined)
-	e.remaining++
-	return index
-}
-
-// discard clears collected values once the combinator has settled early.
 func (e *promiseElements) discard() {
-	e.settled = true
+	e.capability = nil
 	e.values = nil
+	e.keys = nil
 }
 
-// complete counts one pending contribution as done and reports whether it was the last.
+func (e *promiseElements) reserve(cx *engine.ExecutionContext) *promiseElement {
+	el := &promiseElement{
+		index:    len(e.values),
+		elements: e,
+	}
+	if e.capability != nil {
+		e.values = cx.AppendListValue(e.values, rtvalue.Undefined)
+		e.remaining++
+	}
+	return el
+}
+
 func (e *promiseElements) complete() bool {
+	if e.capability == nil {
+		return false
+	}
 	e.remaining--
 	return e.remaining == 0
 }
 
-// take transfers the collected values to the caller.
-func (e *promiseElements) take() []rtvalue.Value {
-	vals := e.values
-	// Element callbacks can stay reachable after settlement.
-	e.values = nil
-	return vals
+func (e *promiseElements) resolveIfDone(cx *engine.ExecutionContext) rtvalue.Value {
+	if !e.complete() {
+		return rtvalue.Undefined
+	}
+	pc, keys, values := e.capability, e.keys, e.values
+	e.discard()
+	if keys != nil {
+		return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, values)))
+	}
+	return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(cx.NewArray(values)))
 }
 
-// aggregateError returns the AggregateError of the collected values.
 func (e *promiseElements) aggregateError(cx *engine.ExecutionContext) rtvalue.Value {
+	values := e.values
+	e.discard()
 	err := cx.NewError(engine.ErrorKindAggregate, "all promises were rejected")
-	cx.Define(err.Object(), cx.Key(rtvalue.KeyErrors), rtvalue.ObjectValue(cx.NewArray(e.take())), rtvalue.FlagsHidden)
+	cx.Define(err.Object(), cx.Key(rtvalue.KeyErrors), rtvalue.ObjectValue(cx.NewArray(values)), rtvalue.FlagsHidden)
 	return err
 }
 
-// promiseElement is the state of the functions that settle an element of a promise combinator.
 type promiseElement struct {
-	alreadyCalled bool
-	index         int
-	elements      *promiseElements
-	capability    *engine.PromiseCapability
+	index    int
+	elements *promiseElements
 }
 
-// resolveWith completes the element with v, and resolves the capability with the array of the
-// collected values when it was the last, returning the result of that call or undefined.
-func (el *promiseElement) resolveWith(cx *engine.ExecutionContext, e *promiseElements, pc *engine.PromiseCapability, v rtvalue.Value) rtvalue.Value {
-	if e.settled {
-		return rtvalue.Undefined
+// claim consumes the shared slot of the element's fulfill and reject handlers.
+func (el *promiseElement) claim() *promiseElements {
+	e := el.elements
+	el.elements = nil
+	if e == nil || e.capability == nil {
+		return nil
 	}
-	e.values[el.index] = v
-	if e.complete() {
-		return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(cx.NewArray(e.take())))
-	}
-	return rtvalue.Undefined
+	return e
 }
 
-// promiseAllResolveElement is the code of the Promise.all resolve element functions. Their state
-// is a *promiseElement.
 func promiseAllResolveElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	el := cx.ActiveNativeState().(*promiseElement)
-	if el.alreadyCalled {
+	e := el.claim()
+	if e == nil {
 		return rtvalue.Undefined
 	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, arg(args, 0))
+	e.values[el.index] = arg(args, 0)
+	return e.resolveIfDone(cx)
 }
 
-// promiseAllSettledResolveElement is the code of the Promise.allSettled resolve element functions.
-// Their state is a *promiseElement, which the reject element function shares.
 func promiseAllSettledResolveElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	el := cx.ActiveNativeState().(*promiseElement)
-	if el.alreadyCalled {
+	e := el.claim()
+	if e == nil {
 		return rtvalue.Undefined
 	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, fulfilledResult(cx, arg(args, 0)))
+	e.values[el.index] = fulfilledResult(cx, arg(args, 0))
+	return e.resolveIfDone(cx)
 }
 
-// promiseAllSettledRejectElement is the code of the Promise.allSettled reject element functions.
-// Their state is a *promiseElement, which the resolve element function shares.
 func promiseAllSettledRejectElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	el := cx.ActiveNativeState().(*promiseElement)
-	if el.alreadyCalled {
+	e := el.claim()
+	if e == nil {
 		return rtvalue.Undefined
 	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, rejectedResult(cx, arg(args, 0)))
+	e.values[el.index] = rejectedResult(cx, arg(args, 0))
+	return e.resolveIfDone(cx)
 }
 
-// promiseAnyRejectElement is the code of the Promise.any reject element functions. Their state is
-// a *promiseElement.
 func promiseAnyRejectElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	el := cx.ActiveNativeState().(*promiseElement)
-	if el.alreadyCalled {
-		return rtvalue.Undefined
-	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	if e.settled {
+	e := el.claim()
+	if e == nil {
 		return rtvalue.Undefined
 	}
 	e.values[el.index] = arg(args, 0)
 	if e.complete() {
+		pc := e.capability
 		return cx.RejectCapability(pc, e.aggregateError(cx))
 	}
 	return rtvalue.Undefined
@@ -207,90 +196,6 @@ func settledResult(cx *engine.ExecutionContext, status wtf8.String, key *rtvalue
 		[]rtvalue.PropKey{rtvalue.NamedKey(cx.Key(rtvalue.KeyStatus)), rtvalue.NamedKey(key)},
 		[]rtvalue.Value{cx.NewString(status), v},
 	))
-}
-
-// keyedPromiseElements pairs each reserved slot with its property key.
-type keyedPromiseElements struct {
-	promiseElements
-	keys []rtvalue.PropKey
-}
-
-// discard clears collected keys and values once the combinator has settled early.
-func (e *keyedPromiseElements) discard() {
-	e.promiseElements.discard()
-	e.keys = nil
-}
-
-// resolveIfDone resolves pc with the result object when no element is left unsettled,
-// returning the result of that call or undefined.
-func (e *keyedPromiseElements) resolveIfDone(cx *engine.ExecutionContext, pc *engine.PromiseCapability) rtvalue.Value {
-	if e.complete() && !e.settled {
-		keys, vals := e.keys, e.take()
-		e.keys = nil
-		return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, vals)))
-	}
-	return rtvalue.Undefined
-}
-
-// keyedPromiseElement is the state of the functions that settle an element of a keyed promise
-// combinator.
-type keyedPromiseElement struct {
-	alreadyCalled bool
-	index         int
-	elements      *keyedPromiseElements
-	capability    *engine.PromiseCapability
-}
-
-// resolveWith completes the element with v, and resolves the capability when it was the last,
-// returning the result of that call or undefined.
-func (el *keyedPromiseElement) resolveWith(cx *engine.ExecutionContext, e *keyedPromiseElements, pc *engine.PromiseCapability, v rtvalue.Value) rtvalue.Value {
-	if e.settled {
-		return rtvalue.Undefined
-	}
-	e.values[el.index] = v
-	return e.resolveIfDone(cx, pc)
-}
-
-// promiseAllKeyedResolveElement is the code of the Promise.allKeyed resolve element functions.
-// Their state is a *keyedPromiseElement.
-func promiseAllKeyedResolveElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	el := cx.ActiveNativeState().(*keyedPromiseElement)
-	if el.alreadyCalled {
-		return rtvalue.Undefined
-	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, arg(args, 0))
-}
-
-// promiseAllSettledKeyedResolveElement is the code of the Promise.allSettledKeyed resolve element
-// functions. Their state is a *keyedPromiseElement, which the reject element function shares.
-func promiseAllSettledKeyedResolveElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	el := cx.ActiveNativeState().(*keyedPromiseElement)
-	if el.alreadyCalled {
-		return rtvalue.Undefined
-	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, fulfilledResult(cx, arg(args, 0)))
-}
-
-// promiseAllSettledKeyedRejectElement is the code of the Promise.allSettledKeyed reject element
-// functions. Their state is a *keyedPromiseElement, which the resolve element function shares.
-func promiseAllSettledKeyedRejectElement(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	el := cx.ActiveNativeState().(*keyedPromiseElement)
-	if el.alreadyCalled {
-		return rtvalue.Undefined
-	}
-	el.alreadyCalled = true
-	e, pc := el.elements, el.capability
-	el.elements = nil
-	el.capability = nil
-	return el.resolveWith(cx, e, pc, rejectedResult(cx, arg(args, 0)))
 }
 
 // createKeyedPromiseCombinatorResultObject implements CreateKeyedPromiseCombinatorResultObject.
@@ -323,18 +228,13 @@ func promiseKeyedCombinator(cx *engine.ExecutionContext, c, promises rtvalue.Val
 	return pc.Promise()
 }
 
-var (
-	nativePromiseAllSettledKeyedResolveElement = engine.RegisterNative(promiseAllSettledKeyedResolveElement)
-	nativePromiseAllSettledKeyedRejectElement  = engine.RegisterNative(promiseAllSettledKeyedRejectElement)
-	nativePromiseAllKeyedResolveElement        = engine.RegisterNative(promiseAllKeyedResolveElement)
-)
-
 // performPromiseAllKeyed implements PerformPromiseAllKeyed. settled selects the all-settled variant.
 func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises *rtvalue.Object, c rtvalue.Value, pc *engine.PromiseCapability, resolve rtvalue.Value) {
-	e := &keyedPromiseElements{
-		promiseElements: newPromiseElements(),
+	e := newPromiseElements(pc)
+	// A non-nil key list selects object results, including for empty input.
+	if e.capability != nil {
+		e.keys = []rtvalue.PropKey{}
 	}
-	pc.SetOnSettle(e.discard)
 	for _, k := range cx.OwnKeys(promises) {
 		cx.PollStep()
 		d, ok := cx.GetOwnProperty(promises, k)
@@ -342,27 +242,22 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 			continue
 		}
 		v := cx.Get(promises, k)
-		i := e.reserve(cx)
-		if !e.settled {
+		el := e.reserve(cx)
+		if e.capability != nil {
 			e.keys = append(e.keys, k)
 		}
 		next := cx.CallValue(resolve, c, v)
-		el := &keyedPromiseElement{
-			index:      i,
-			elements:   e,
-			capability: pc,
-		}
 		var onFulfilled, onRejected rtvalue.Value
 		if settled {
-			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledKeyedResolveElement, el))
-			onRejected = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledKeyedRejectElement, el))
+			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledResolveElement, el))
+			onRejected = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledRejectElement, el))
 		} else {
-			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllKeyedResolveElement, el))
+			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el))
 			onRejected = cx.CapabilityReject(pc)
 		}
 		invoke(cx, next, cx.Key(rtvalue.KeyThen), onFulfilled, onRejected)
 	}
-	e.resolveIfDone(cx, pc)
+	e.resolveIfDone(cx)
 }
 
 // promiseFinally is the state of the then finally and catch finally functions.
@@ -470,24 +365,14 @@ func promiseConstructor(cx *engine.ExecutionContext, this rtvalue.Value, args []
 var nativePromiseAllResolveElement = engine.RegisterNative(promiseAllResolveElement)
 
 func promiseAll(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	e := newPromiseElements()
-	var attached bool
-	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next rtvalue.Value) {
-		if !attached {
-			attached = true
-			pc.SetOnSettle(e.discard)
-		}
-		el := &promiseElement{
-			index:      e.reserve(cx),
-			elements:   &e,
-			capability: pc,
-		}
+	pc := cx.NewPromiseCapability(this)
+	e := newPromiseElements(pc)
+	return promiseCombinator(cx, pc, this, arg(args, 0), func(next rtvalue.Value) {
+		el := e.reserve(cx)
 		onFulfilled := cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el)
 		invoke(cx, next, cx.Key(rtvalue.KeyThen), rtvalue.ObjectValue(onFulfilled), cx.CapabilityReject(pc))
-	}, func(pc *engine.PromiseCapability) {
-		if e.complete() && !e.settled {
-			cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(cx.NewArray(e.take())))
-		}
+	}, func() {
+		e.resolveIfDone(cx)
 	})
 }
 
@@ -497,25 +382,15 @@ var (
 )
 
 func promiseAllSettled(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	e := newPromiseElements()
-	var attached bool
-	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next rtvalue.Value) {
-		if !attached {
-			attached = true
-			pc.SetOnSettle(e.discard)
-		}
-		el := &promiseElement{
-			index:      e.reserve(cx),
-			elements:   &e,
-			capability: pc,
-		}
+	pc := cx.NewPromiseCapability(this)
+	e := newPromiseElements(pc)
+	return promiseCombinator(cx, pc, this, arg(args, 0), func(next rtvalue.Value) {
+		el := e.reserve(cx)
 		onFulfilled := cx.NewNativeWithState("", 1, nativePromiseAllSettledResolveElement, el)
 		onRejected := cx.NewNativeWithState("", 1, nativePromiseAllSettledRejectElement, el)
 		invoke(cx, next, cx.Key(rtvalue.KeyThen), rtvalue.ObjectValue(onFulfilled), rtvalue.ObjectValue(onRejected))
-	}, func(pc *engine.PromiseCapability) {
-		if e.complete() && !e.settled {
-			cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(cx.NewArray(e.take())))
-		}
+	}, func() {
+		e.resolveIfDone(cx)
 	})
 }
 
@@ -530,31 +405,24 @@ func promiseAllSettledKeyed(cx *engine.ExecutionContext, this rtvalue.Value, arg
 var nativePromiseAnyRejectElement = engine.RegisterNative(promiseAnyRejectElement)
 
 func promiseAny(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	e := newPromiseElements()
-	var attached bool
-	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next rtvalue.Value) {
-		if !attached {
-			attached = true
-			pc.SetOnSettle(e.discard)
-		}
-		el := &promiseElement{
-			index:      e.reserve(cx),
-			elements:   &e,
-			capability: pc,
-		}
+	pc := cx.NewPromiseCapability(this)
+	e := newPromiseElements(pc)
+	return promiseCombinator(cx, pc, this, arg(args, 0), func(next rtvalue.Value) {
+		el := e.reserve(cx)
 		onRejected := cx.NewNativeWithState("", 1, nativePromiseAnyRejectElement, el)
 		invoke(cx, next, cx.Key(rtvalue.KeyThen), cx.CapabilityResolve(pc), rtvalue.ObjectValue(onRejected))
-	}, func(pc *engine.PromiseCapability) {
-		if e.complete() && !e.settled {
+	}, func() {
+		if e.complete() {
 			cx.Throw(e.aggregateError(cx))
 		}
 	})
 }
 
 func promiseRace(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
-	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next rtvalue.Value) {
+	pc := cx.NewPromiseCapability(this)
+	return promiseCombinator(cx, pc, this, arg(args, 0), func(next rtvalue.Value) {
 		invoke(cx, next, cx.Key(rtvalue.KeyThen), cx.CapabilityResolve(pc), cx.CapabilityReject(pc))
-	}, func(pc *engine.PromiseCapability) {})
+	}, func() {})
 }
 
 func promiseReject(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

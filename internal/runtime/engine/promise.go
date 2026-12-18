@@ -175,7 +175,7 @@ func (c *PromiseCapability) SetOnSettle(f func()) {
 			return
 		}
 		s, _ = heap.ObjectExtState(c.resolve).(*promiseResolvingState)
-		if s == nil || s != heap.ObjectExtState(c.reject) || s.promise != c.promise {
+		if s == nil || s != heap.ObjectExtState(c.reject) {
 			return
 		}
 	}
