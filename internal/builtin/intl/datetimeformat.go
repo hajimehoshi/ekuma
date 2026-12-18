@@ -173,17 +173,21 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts value.Value
 		if toLocaleStringTZ != nil {
 			cx.ThrowTypeError("the timeZone option is not allowed in Temporal.ZonedDateTime.prototype.toLocaleString")
 		}
-		name := wtf8.ToValidUTF8(cx, cx.ToString(tzv))
+		text := cx.ToStringValue(tzv)
+		name, ok := asciiString(cx, text.String(), 0)
+		if !ok {
+			cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(text))
+		}
 		id, offset, isOffset, err := temporal.ParseTimeZoneIdentifier(cx, name)
 		switch {
 		case err != nil:
-			cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(cx.NewString(wtf8.String(name))))
+			cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(text))
 		case isOffset:
 			dtf.tz = temporal.OffsetTimeZone(offset)
 		default:
 			z, ok := temporal.GetAvailableNamedTimeZone(id)
 			if !ok {
-				cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(cx.NewString(wtf8.String(name))))
+				cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(text))
 			}
 			dtf.tz = z
 		}

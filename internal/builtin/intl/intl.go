@@ -5,12 +5,11 @@
 package intl
 
 import (
-	"slices"
-
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
@@ -85,6 +84,49 @@ var sanctionedUnits = []string{
 	"terabyte", "week", "yard", "year",
 }
 
+// asciiString validates an ASCII identifier with an optional byte limit.
+func asciiString(cx *engine.ExecutionContext, s wtf8.String, maxLen int) (string, bool) {
+	if maxLen > 0 && len(s) > maxLen {
+		return "", false
+	}
+	for chunk := range wtf8.Chunks(cx, s, poll.Interval) {
+		if !wtf8.IsASCII(chunk) {
+			return "", false
+		}
+	}
+	return string(s), true
+}
+
+func ownedASCII(cx *engine.ExecutionContext, text value.Value, maxLen int) (string, bool) {
+	raw, backing := value.StringWithBacking(text)
+	s, ok := asciiString(cx, raw, maxLen)
+	if ok && limits.ShouldDetach(len(s), backing) {
+		s = wtf8.Clone(cx, s)
+	}
+	return s, ok
+}
+
+func localeTag(cx *engine.ExecutionContext, text value.Value) string {
+	tag, ok := ownedASCII(cx, text, 0)
+	if !ok {
+		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(text))
+	}
+	return tag
+}
+
+func canonicalLocale(cx *engine.ExecutionContext, v value.Value) string {
+	if l, ok := value.IntlData(v).(*localeData); ok {
+		return l.String()
+	}
+	text := cx.ToStringValue(v)
+	c, ok := locale.Canonicalize(cx, localeTag(cx, text))
+	if !ok {
+		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(text))
+	}
+	checkStringLength(cx, len(c))
+	return c
+}
+
 // canonicalizeLocaleList implements CanonicalizeLocaleList.
 func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []string {
 	if locales.IsUndefined() {
@@ -94,13 +136,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []
 		return []string{l.String()}
 	}
 	if locales.IsString() {
-		tag := wtf8.ToValidUTF8(cx, locales.String())
-		c, ok := locale.Canonicalize(cx, tag)
-		if !ok {
-			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
-		}
-		checkStringLength(cx, len(c))
-		return []string{c}
+		return []string{canonicalLocale(cx, locales)}
 	}
 	o := cx.ToObject(locales)
 	n := cx.LengthOfArrayLike(o)
@@ -117,17 +153,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []
 		if !v.IsString() && !v.IsObject() {
 			cx.ThrowTypeError("a locale must be a string or an object, not " + cx.DisplayString(v))
 		}
-		var tag string
-		if l, ok := value.IntlData(v).(*localeData); ok {
-			tag = l.String()
-		} else {
-			tag = wtf8.ToValidUTF8(cx, cx.ToString(v))
-		}
-		c, ok := locale.Canonicalize(cx, tag)
-		if !ok {
-			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
-		}
-		checkStringLength(cx, len(c))
+		c := canonicalLocale(cx, v)
 		if !localetag.HasDuplicate(&seenSet, seen, c) {
 			seen = append(seen, c)
 		}
@@ -217,6 +243,19 @@ func getOptionValue(cx *engine.ExecutionContext, options *value.Object, name str
 	return cx.Get(options, value.NamedKey(cx.Intern(wtf8.String(name))))
 }
 
+func enumString(cx *engine.ExecutionContext, text value.Value, name string, values ...string) string {
+	raw := text.String()
+	var pace poll.Pacer
+	for _, v := range values {
+		pace.Step(cx)
+		if string(raw) == v {
+			return v
+		}
+	}
+	cx.ThrowRangeError(cx.DisplayString(text) + " is not a valid value for " + name)
+	return ""
+}
+
 // getOption implements GetOption for an option of the type string without a default: it
 // returns the option name of options converted to a String, and reports false when it is
 // undefined. A non-empty values lists the allowed values.
@@ -229,14 +268,8 @@ func getOption(cx *engine.ExecutionContext, options *value.Object, name string, 
 		return "", false
 	}
 	text := cx.ToStringValue(v)
-	raw := text.String()
 	if len(values) > 0 {
-		s := string(raw)
-		idx := slices.Index(values, s)
-		if idx < 0 {
-			cx.ThrowRangeError(cx.DisplayString(text) + " is not a valid value for " + name)
-		}
-		return values[idx], true
+		return enumString(cx, text, name, values...), true
 	}
 	// A Unicode type or a sequence of variants can have arbitrarily many subtags.
 	var limit int
@@ -250,10 +283,11 @@ func getOption(cx *engine.ExecutionContext, options *value.Object, name string, 
 	case "unit":
 		limit = len("mile-scandinavian-per-mile-scandinavian")
 	}
-	if limit != 0 && len(raw) > limit {
+	s, ok := ownedASCII(cx, text, limit)
+	if !ok {
 		cx.ThrowRangeError("invalid value for " + name)
 	}
-	return wtf8.ToClonedValidUTF8(cx, raw), true
+	return s, true
 }
 
 // defaultLocale implements DefaultLocale.

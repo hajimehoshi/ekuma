@@ -920,3 +920,18 @@ func TestClone(t *testing.T) {
 		t.Errorf("Clone large polls = %d, want >= 3", largePolls)
 	}
 }
+
+func TestSurrogateConversionAllocation(t *testing.T) {
+	s := wtf8.String(strings.Repeat("\xed\xa0\x80", poll.Interval) + strings.Repeat("a", 3*poll.Interval))
+	for _, convert := range []func(poll.Poller, wtf8.String) string{wtf8.ToValidUTF8, wtf8.ToClonedValidUTF8} {
+		var polls int
+		p := poll.Func(func() { polls++ })
+		var got string
+		if n := testing.AllocsPerRun(30, func() { polls = 0; got = convert(p, s) }); n != 1 {
+			t.Errorf("allocations = %v, want one output buffer", n)
+		}
+		if len(got) != len(s) || polls < 5 {
+			t.Errorf("converted %d bytes with %d polls", len(got), polls)
+		}
+	}
+}

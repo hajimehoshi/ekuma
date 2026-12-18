@@ -89,18 +89,13 @@ type relativeTimePart struct {
 }
 
 // partition implements PartitionRelativeTimePattern after the conversion of the arguments.
-func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value float64, unit string) []relativeTimePart {
+func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value float64, text rtvalue.Value) []relativeTimePart {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		cx.ThrowRangeError("the value of a relative time must be finite")
 	}
-	// SingularRelativeTimeUnit.
-	switch unit {
-	case "seconds", "minutes", "hours", "days", "weeks", "months", "quarters", "years":
-		unit = strings.TrimSuffix(unit, "s")
-	case "second", "minute", "hour", "day", "week", "month", "quarter", "year":
-	default:
-		cx.ThrowRangeError("invalid unit of a relative time: " + cx.DisplayString(cx.NewString(wtf8.String(unit))))
-	}
+	unit := strings.TrimSuffix(enumString(cx, text, "unit",
+		"seconds", "minutes", "hours", "days", "weeks", "months", "quarters", "years",
+		"second", "minute", "hour", "day", "week", "month", "quarter", "year"), "s")
 	patterns := relTimePatternsOf(rtf.dataLocale, unit, rtf.style)
 	if rtf.numeric == "auto" {
 		if s, ok := patterns.named(string(cx.ToString(rtvalue.Number(value)))); ok {
@@ -134,7 +129,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 // formatToParts, converting them first.
 func (rtf *relativeTimeFormatData) partitionArgs(cx *engine.ExecutionContext, args []rtvalue.Value) []relativeTimePart {
 	value := cx.ToNumber(arg(args, 0))
-	unit := wtf8.ToValidUTF8(cx, cx.ToString(arg(args, 1)))
+	unit := cx.ToStringValue(arg(args, 1))
 	return rtf.partition(cx, value, unit)
 }
 

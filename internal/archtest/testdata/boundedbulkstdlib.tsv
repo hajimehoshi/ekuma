@@ -231,9 +231,7 @@ wtf8.CloneUnpolled	explicit unpolled clone for context-free host APIs and bounde
 wtf8.FromValidUTF8	converts bounded or context-free Go string to WTF-8
 wtf8.IndexByte	scans chunks bounded by pollChunk inside polled loop
 wtf8.LimitedBuilder.TryWriteRepeated	builds repeated chunk bounded by pollChunk
-wtf8.ToClonedValidUTF8	pre-allocates builder for chunked polled conversion
 wtf8.ToLowerASCII	pre-allocates builder for input already bounded by caller
-wtf8.ToValidUTF8	pre-allocates builder for chunked polled conversion
 wtf8.fromValidUTF8	converts bounded or context-free Go string to WTF-8
 wtf8.loneSurrogateIndex	scans a single chunk bounded by pollChunk
 xstrings.Index	searches chunks bounded by pollChunk inside polled loop

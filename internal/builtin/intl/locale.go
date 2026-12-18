@@ -202,9 +202,12 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	if l, ok := value.IntlData(tagV).(*localeData); ok {
 		tag = l.String()
 	} else {
-		tag = wtf8.ToClonedValidUTF8(cx, cx.ToString(tagV))
+		tagV = cx.ToStringValue(tagV)
 	}
 	options := optionsObject(cx, arg(args, 1))
+	if tagV.IsString() {
+		tag = localeTag(cx, tagV)
+	}
 	t, ok := locale.Parse(cx, tag)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))

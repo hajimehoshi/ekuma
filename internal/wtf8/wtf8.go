@@ -22,12 +22,12 @@ import (
 type String string
 
 // Clone returns a fresh copy of s, polling poller periodically on large inputs.
-func Clone(poller poll.Poller, s String) String {
+func Clone[S ~string](poller poll.Poller, s S) S {
 	if len(s) == 0 {
 		return ""
 	}
 	if poller == nil || len(s) <= poll.Chunk {
-		return String(strings.Clone(string(s)))
+		return S(strings.Clone(string(s)))
 	}
 	poller.Poll()
 	var b strings.Builder
@@ -38,7 +38,7 @@ func Clone(poller poll.Poller, s String) String {
 		poller.Poll()
 	}
 	b.WriteString(string(s))
-	return String(b.String())
+	return S(b.String())
 }
 
 // CloneUnpolled returns a fresh copy of s without polling for interruptions.
@@ -687,61 +687,45 @@ func DisplayUTF8(s String) string {
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.
 func ToValidUTF8(poller poll.Poller, s String) string {
+	if poller != nil && len(s) > poll.Interval {
+		poller.Poll()
+	}
 	i := loneSurrogateIndex(poller, s)
 	if i == len(s) {
 		return string(s)
 	}
-	var sb strings.Builder
-	sb.Grow(min(len(s), pollChunk))
-	var replaced int
-	for {
-		sb.WriteString(string(s[:i]))
-		sb.WriteString("\uFFFD")
-		s = s[i+3:]
-		if len(s) == 0 {
-			break
-		}
-		replaced++
-		if poller != nil && replaced&(pollHits-1) == 0 {
-			poller.Poll()
-		}
-		i = loneSurrogateIndex(poller, s)
-		if i == len(s) {
-			sb.WriteString(string(s))
-			break
-		}
-	}
-	return sb.String()
+	return replaceSurrogates(poller, s, i)
 }
 
-// ToClonedValidUTF8 returns a detached copy of s with every lone surrogate replaced by U+FFFD,
-// calling poller periodically over long strings.
+// ToClonedValidUTF8 returns a detached copy of s with every lone surrogate replaced by U+FFFD.
 func ToClonedValidUTF8(poller poll.Poller, s String) string {
+	if poller != nil && len(s) > poll.Interval {
+		poller.Poll()
+	}
 	i := loneSurrogateIndex(poller, s)
 	if i == len(s) {
 		return string(Clone(poller, s))
 	}
-	var sb strings.Builder
-	sb.Grow(min(len(s), pollChunk))
-	var replaced int
+	return replaceSurrogates(poller, s, i)
+}
+
+func replaceSurrogates(poller poll.Poller, s String, i int) string {
+	// Both a lone surrogate and its replacement occupy three bytes.
+	var sb Builder
+	sb.grow(len(s))
+	var pace poll.Pacer
 	for {
-		sb.WriteString(string(s[:i]))
-		sb.WriteString("\uFFFD")
-		s = s[i+3:]
-		if len(s) == 0 {
-			break
+		for span := range Chunks(poller, s[:i], poll.Interval) {
+			sb.WriteString(span)
 		}
-		replaced++
-		if poller != nil && replaced&(pollHits-1) == 0 {
-			poller.Poll()
-		}
-		i = loneSurrogateIndex(poller, s)
 		if i == len(s) {
-			sb.WriteString(string(s))
-			break
+			return string(sb.String())
 		}
+		sb.WriteRune(replacementChar)
+		pace.Steps(poller, i+3)
+		s = s[i+3:]
+		i = loneSurrogateIndex(poller, s)
 	}
-	return sb.String()
 }
 
 // fromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.

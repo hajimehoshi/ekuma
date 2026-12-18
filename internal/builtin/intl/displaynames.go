@@ -68,12 +68,24 @@ func thisDisplayNames(cx *engine.ExecutionContext, this value.Value, name string
 }
 
 // of implements Intl.DisplayNames.prototype.of after the conversion of code to a String.
-func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value, code string) value.Value {
+func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value) value.Value {
 	invalid := func() {
 		cx.ThrowRangeError(cx.DisplayString(codeVal) + " is not a valid code for the type " + dn.typ)
 	}
+	var limit int
+	switch dn.typ {
+	case "region", "currency":
+		limit = 3
+	case "script":
+		limit = 4
+	case "dateTimeField":
+		limit = len("timeZoneName")
+	}
+	code, ok := asciiString(cx, codeVal.String(), limit)
+	if !ok {
+		invalid()
+	}
 	var name string
-	var ok bool
 	switch dn.typ {
 	case "language":
 		t, valid := locale.Parse(cx, code)
@@ -85,13 +97,13 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value,
 		code = ct.String(cx)
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
-		if len(code) != 2 && len(code) != 3 || !isASCII(code) || !localetag.IsRegionSubtag(strings.ToLower(code)) {
+		if len(code) != 2 && len(code) != 3 || !localetag.IsRegionSubtag(strings.ToLower(code)) {
 			invalid()
 		}
 		code = strings.ToUpper(code)
 		name, ok = dn.names.Region(code)
 	case "script":
-		if len(code) != 4 || !isASCII(code) || !localetag.IsScriptSubtag(strings.ToLower(code)) {
+		if len(code) != 4 || !localetag.IsScriptSubtag(strings.ToLower(code)) {
 			invalid()
 		}
 		code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
@@ -127,16 +139,6 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value,
 	return value.Undefined
 }
 
-// isASCII reports whether s has only ASCII characters.
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
 var (
 	nativeNewDisplayNames             = engine.RegisterNative(newDisplayNames)
 	nativeDisplayNamesOf              = engine.RegisterNative(displayNamesOf)
@@ -156,7 +158,7 @@ func initDisplayNames(cx *engine.ExecutionContext, ns *value.Object) {
 func displayNamesOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dn := thisDisplayNames(cx, this, "of")
 	codeVal := cx.ToStringValue(arg(args, 0))
-	return dn.of(cx, codeVal, wtf8.ToValidUTF8(cx, codeVal.String()))
+	return dn.of(cx, codeVal)
 }
 
 func displayNamesResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

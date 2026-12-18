@@ -56,7 +56,6 @@ builtin/intl.dateTimeFormatFormatRange	concatenates parts of a fixed CLDR date-t
 builtin/intl.durationFormatData.format	concatenates parts of a formatted duration (<= 10 units)
 builtin/intl.greekUpper	iterates over NFD combining marks of a single rune (<= 4 marks); outer loop polls
 builtin/intl.intlSupportedValuesOf	copies fixed CLDR currency code table (~300 entries)
-builtin/intl.isASCII	only called on 2-, 3-, or 4-byte region/script codes
 builtin/intl.lastStarter	scans backward within a single caseChunk (<= 65536 bytes); outer chunk loop polls
 builtin/intl.listFormatFormat	backs up at most 3 UTF-8/WTF-8 continuation bytes; outer chunk loop polls
 builtin/intl.localeGetWeekInfo	copies at most 7 weekend day numbers

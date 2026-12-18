@@ -38,33 +38,30 @@ builtin.zonedDateTimeTimeZoneId	valid UTF-8 IANA/offset time zone identifier
 builtin.zonedDateTimeToJSONNative	ASCII ISO 8601 zoned date-time string
 builtin.zonedDateTimeToString	ASCII ISO 8601 zoned date-time string
 builtin/intl.InitStringLocale	ASCII built-in method names
-builtin/intl.canonicalizeLocaleList	valid UTF-8 from wtf8.ToValidUTF8
 builtin/intl.collatorResolvedOptions	ASCII option names and valid UTF-8 resolved values
-builtin/intl.createDateTimeFormat	valid UTF-8 from getOption (ToValidUTF8Poll)
-builtin/intl.createNumberFormat	valid UTF-8 from getOption/ToValidUTF8Poll
+builtin/intl.createNumberFormat	ASCII option values validated by getOption
 builtin/intl.dateTimeFormatData.resolvedOptions	ASCII option names and valid UTF-8 resolved values
-builtin/intl.displayNamesData.of	valid UTF-8 from wtf8.ToValidUTF8
+builtin/intl.displayNamesData.of	ASCII identifier validated by asciiString
 builtin/intl.durationFormatFormat	valid UTF-8 CLDR formatted duration
 builtin/intl.durationToLocaleString	valid UTF-8 CLDR formatted duration
 builtin/intl.formattedString	valid UTF-8 CLDR formatted number
 builtin/intl.getNumberOption	ASCII option property name
-builtin/intl.getOption	ASCII option name and valid UTF-8 from ToValidUTF8Poll
+builtin/intl.getOption	ASCII option property name
 builtin/intl.getOptionValue	ASCII option property name
 builtin/intl.getter	ASCII accessor property name
 builtin/intl.method	ASCII method property name
-builtin/intl.newLocale	valid UTF-8 from getOption/ToValidUTF8Poll
+builtin/intl.newLocale	ASCII option values validated by getOption
 builtin/intl.newStringBacked	valid UTF-8 CLDR/locale string
 builtin/intl.numberFormatData.resolvedOptions	ASCII option names and valid UTF-8 resolved values
 builtin/intl.partsArray	valid UTF-8 CLDR formatted number part
 builtin/intl.pluralRulesResolvedOptions	ASCII option names and valid UTF-8 resolved values
 builtin/intl.pluralRulesSelect	ASCII CLDR plural category
 builtin/intl.pluralRulesSelectRange	ASCII CLDR plural category
-builtin/intl.relativeTimeFormatData.partition	valid UTF-8 from wtf8.ToValidUTF8
 builtin/intl.resolvedOptions	ASCII option names and valid UTF-8 resolved values
 builtin/intl.segmenterResolvedOptions	valid UTF-8 resolved locale and ASCII granularity
-builtin/intl.subtagOption	valid UTF-8 from getOption (ToValidUTF8Poll)
+builtin/intl.subtagOption	ASCII option values validated by getOption
 builtin/intl.toDurationRecord	ASCII duration unit property names
-builtin/intl.typeOption	valid UTF-8 from getOption (ToValidUTF8Poll)
+builtin/intl.typeOption	ASCII option values validated by getOption
 builtin/intl.unitPartsArray	valid UTF-8 CLDR formatted relative time part
 compiler.compiler.compileEval	validated JS identifier UTF-8
 compiler.compiler.compileFunction	validated JS identifier UTF-8

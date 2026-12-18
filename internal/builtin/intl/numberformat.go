@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
 // numberFormatData holds the internal slots of an Intl.NumberFormat object.
@@ -293,10 +294,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 			o.UseGrouping = ""
 			nf.useGrouping = false
 		default:
-			s := wtf8.ToValidUTF8(cx, cx.ToString(v))
-			if !slices.Contains([]string{"min2", "auto", "always", "true", "false"}, s) {
-				cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for useGrouping")
-			}
+			s := enumString(cx, cx.ToStringValue(v), "useGrouping", "min2", "auto", "always", "true", "false")
 			if s != "true" && s != "false" {
 				o.UseGrouping = s
 			}
@@ -323,7 +321,11 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) numbe
 		return bigIntDecimal(cx, p)
 	case p.IsString():
 		s, backingLen := rtvalue.StringWithBacking(p)
-		return number.ParseBacked(cx, wtf8.ToValidUTF8(cx, s), backingLen)
+		body, ok := asciiString(cx, xstrings.TrimWhiteSpace(cx, s, true, true), 0)
+		if !ok {
+			return number.FromFloat(math.NaN())
+		}
+		return number.ParseBacked(cx, body, backingLen)
 	}
 	return number.FromFloat(cx.ToNumber(p))
 }
