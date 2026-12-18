@@ -1162,3 +1162,10 @@ func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
 func CompiledCacheBytes(cx *ExecutionContext) int {
 	return cx.compiledCaches.bytes
 }
+
+func IndefiniteWaiterPeak(cx *ExecutionContext, block *heap.SharedDataBlock) int {
+	if ws := cx.asyncWaiters.indefiniteByBlock[weak.Make(block)]; ws != nil {
+		return ws.peak
+	}
+	return 0
+}

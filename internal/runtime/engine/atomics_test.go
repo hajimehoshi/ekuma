@@ -255,3 +255,24 @@ func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func TestIndefiniteWaitersShrinkWithinBlock(t *testing.T) {
+	cx := newTestContext(t)
+	block := heap.NewSharedDataBlock(4, -1)
+	b := cx.NewSharedArrayBufferObject(nil, block)
+	ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+	for range 256 {
+		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("waitAsync did not register a waiter")
+		}
+	}
+	if n := cx.NotifyWaiters(heap.ObjectExtState(b).(*heap.ArrayBuffer), 0, 255); n != 255 {
+		t.Fatalf("notified %d waiters, want 255", n)
+	}
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if peak := engine.IndefiniteWaiterPeak(cx, block); peak != 64 {
+		t.Errorf("peak after partial drain = %d, want 64", peak)
+	}
+}

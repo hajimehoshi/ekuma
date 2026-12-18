@@ -791,7 +791,7 @@ type asyncWaiters struct {
 
 	// indefiniteByBlock groups indefinite waiters (hasDeadline == false) by their block's
 	// weak pointer so block collection can release them without scanning all waiters.
-	indefiniteByBlock    map[weak.Pointer[heap.SharedDataBlock]]map[*waiter]struct{}
+	indefiniteByBlock    map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters
 	indefiniteBlocksPeak int
 
 	// cleanupToken, cleanup, and blocks register a single GC cleanup for the agent while it
@@ -799,6 +799,24 @@ type asyncWaiters struct {
 	cleanupToken *asyncWaiterToken
 	cleanup      runtime.Cleanup
 	blocks       *asyncWaiterBlocks
+}
+
+type indefiniteWaiters struct {
+	waiters map[*waiter]struct{}
+	peak    int
+}
+
+func (s *asyncWaiters) shrinkIndefinite(poller poll.Poller, ws *indefiniteWaiters) {
+	if n := len(ws.waiters); n > 0 && ws.peak > minShrinkWaitersPeak && n <= ws.peak/4 {
+		shrunk := make(map[*waiter]struct{}, n)
+		var pacer poll.Pacer
+		for w := range ws.waiters {
+			pacer.Step(poller)
+			shrunk[w] = struct{}{}
+		}
+		ws.waiters = shrunk
+		ws.peak = n
+	}
 }
 
 func (s *asyncWaiters) isEmpty() bool {
@@ -833,11 +851,13 @@ func (s *asyncWaiters) add(ag *agent, blk *heap.SharedDataBlock, w *waiter) {
 		return
 	}
 	if s.indefiniteByBlock == nil {
-		s.indefiniteByBlock = map[weak.Pointer[heap.SharedDataBlock]]map[*waiter]struct{}{}
+		s.indefiniteByBlock = map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters{}
 	}
 	ws := s.indefiniteByBlock[wp]
 	if ws == nil {
-		ws = map[*waiter]struct{}{}
+		ws = &indefiniteWaiters{
+			waiters: make(map[*waiter]struct{}),
+		}
 		s.indefiniteByBlock[wp] = ws
 		if len(s.indefiniteByBlock) > s.indefiniteBlocksPeak {
 			s.indefiniteBlocksPeak = len(s.indefiniteByBlock)
@@ -855,7 +875,8 @@ func (s *asyncWaiters) add(ag *agent, blk *heap.SharedDataBlock, w *waiter) {
 			q.push(wp)
 		}, wp)
 	}
-	ws[w] = struct{}{}
+	ws.waiters[w] = struct{}{}
+	ws.peak = max(ws.peak, len(ws.waiters))
 }
 
 // remove removes w and its deadline, if it has one.
@@ -864,7 +885,7 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 		delete(s.all, w)
 		wp := w.Data.block
 		if !w.Data.hasDeadline {
-			s.removeIndefinite(wp, w)
+			s.removeIndefinite(poller, wp, w)
 		}
 		if s.blocks != nil {
 			if n := s.blocks.blocks[wp] - 1; n > 0 {
@@ -884,13 +905,14 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 	}
 }
 
-func (s *asyncWaiters) removeIndefinite(wp weak.Pointer[heap.SharedDataBlock], w *waiter) {
+func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap.SharedDataBlock], w *waiter) {
 	ws := s.indefiniteByBlock[wp]
 	if ws == nil {
 		return
 	}
-	delete(ws, w)
-	if len(ws) == 0 {
+	delete(ws.waiters, w)
+	s.shrinkIndefinite(poller, ws)
+	if len(ws.waiters) == 0 {
 		delete(s.indefiniteByBlock, wp)
 		if s.blocks != nil && s.blocks.blockCleanups != nil {
 			if c, ok := s.blocks.blockCleanups[wp]; ok {
@@ -913,18 +935,18 @@ func (ag *agent) pruneOrphanWaiters() {
 	for _, wp := range s.blocks.dead.take() {
 		pacer.Step(ag)
 		ws := s.indefiniteByBlock[wp]
-		if len(ws) == 0 {
+		if ws == nil {
 			continue
 		}
 		if s.blocks != nil && s.blocks.blockCleanups != nil {
 			delete(s.blocks.blockCleanups, wp)
 		}
-		for w := range ws {
+		for w := range ws.waiters {
 			pacer.Step(ag)
 			if w.Data.claimed.Load() {
 				continue
 			}
-			delete(ws, w)
+			delete(ws.waiters, w)
 			delete(s.all, w)
 			if s.blocks != nil {
 				if n := s.blocks.blocks[wp] - 1; n > 0 {
@@ -934,7 +956,8 @@ func (ag *agent) pruneOrphanWaiters() {
 				}
 			}
 		}
-		if len(ws) == 0 {
+		s.shrinkIndefinite(ag, ws)
+		if len(ws.waiters) == 0 {
 			delete(s.indefiniteByBlock, wp)
 		}
 	}
@@ -956,7 +979,7 @@ func (s *asyncWaiters) shrinkIndefiniteBlocks() {
 		return
 	}
 	if s.indefiniteBlocksPeak >= minShrinkWaitersPeak && n*4 <= s.indefiniteBlocksPeak {
-		shrunk := make(map[weak.Pointer[heap.SharedDataBlock]]map[*waiter]struct{}, n)
+		shrunk := make(map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters, n)
 		maps.Copy(shrunk, s.indefiniteByBlock)
 		s.indefiniteByBlock = shrunk
 		if s.blocks != nil && s.blocks.blockCleanups != nil {
