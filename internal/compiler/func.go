@@ -279,6 +279,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		}
 	}
 	b.NumParams = nparams
+	// The legacy arguments accessor reads these slots throughout the call.
+	// For unmapped arguments they must retain the original values.
+	keepRawParamSlots := !node.SimpleParams && b.LegacyCallerArguments()
 	slots := f.newRegs(nparams)
 	if node.SimpleParams {
 		for i, p := range node.Params[:nparams] {
@@ -330,7 +333,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				continue
 			}
 			var pb *binding
-			if early[id.Name] {
+			if keepRawParamSlots || early[id.Name] {
 				pb = f.declare(id.Name, bindVar)
 			} else {
 				pb = f.declareAt(id.Name, bindVar, slots+int32(i))
@@ -531,7 +534,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			case *ast.Identifier:
 				f.initBinding(p, p.Name, slot)
 			case *ast.AssignPattern:
-				if id, ok := p.Target.(*ast.Identifier); ok {
+				if id, ok := p.Target.(*ast.Identifier); ok && !keepRawParamSlots {
 					skip := f.emit(bytecode.OpJumpIfNotUndef, 0, slot, 0)
 					if f.singleWrite(p.Default) {
 						f.named(p.Default, slot, wtf8.String(id.Name))

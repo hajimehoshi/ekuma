@@ -260,7 +260,7 @@ type FuncProto struct {
 
 // NewFuncProto returns a linked function prototype initialized from f for realm.
 func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncProto {
-	legacy := !f.Strict && !f.IsArrow && !f.IsMethod && !f.IsGenerator && !f.IsAsync && !f.IsClassConstructor
+	legacy := f.LegacyCallerArguments()
 	p := &FuncProto{
 		Func:                  f,
 		name:                  f.Name,

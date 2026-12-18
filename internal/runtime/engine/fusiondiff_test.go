@@ -1397,6 +1397,7 @@ assert.compareArray = function(actual, expected, msg) {
 
 func TestFusionDifferentialScripts(t *testing.T) {
 	dirs := []string{
+		"arguments",
 		"assignment",
 		"array-methods",
 		"bigint",

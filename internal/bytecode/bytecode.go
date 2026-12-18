@@ -368,6 +368,11 @@ type Func struct {
 	NeedsExtra bool
 }
 
+// LegacyCallerArguments reports whether functions have own caller and arguments properties.
+func (f *Func) LegacyCallerArguments() bool {
+	return !f.Strict && !f.IsArrow && !f.IsMethod && !f.IsGenerator && !f.IsAsync && !f.IsClassConstructor
+}
+
 // EvalScope is what eval code sees at the call site of a direct eval.
 type EvalScope struct {
 	// Strict says whether the calling code is strict.
