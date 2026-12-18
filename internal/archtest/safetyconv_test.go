@@ -28,7 +28,6 @@ var floatToInt64Allowlist = map[string]string{
 	"datetime.MinFromTime":                                "bounded by maxTime",
 	"datetime.SecFromTime":                                "bounded by maxTime",
 	"datetime.locationZone.Offset":                        "bounded by maxTime",
-	"runtime/engine.ExecutionContext.Wait":                "bounded wait timeout",
 	"runtime/engine.agent.execFast":                       "guarded by numconv.InInt64Range",
 	"runtime/engine.agent.exec":                           "guarded by numconv.InInt64Range",
 	"temporal.int128FromFloat":                            "bounded by 1<<53 / ldexp(frac, 53)",

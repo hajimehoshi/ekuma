@@ -887,6 +887,67 @@ func TestWaitAsyncClockPanic(t *testing.T) {
 	}
 }
 
+func TestAtomicsTimeoutRounding(t *testing.T) {
+	for _, tc := range []struct {
+		ms string
+		ns int64
+	}{
+		{
+			ms: "0.1",
+			ns: 100001,
+		},
+		{
+			// The binary64 fraction is 373/512 ms, or 728515.625 ns.
+			ms: "9223372036853.729",
+			ns: 9223372036853728516,
+		},
+	} {
+		t.Run("async/"+tc.ms, func(t *testing.T) {
+			var vm ekuma.VM
+			var ns int64
+			vm.SetClock(func() time.Time { return time.Unix(0, ns) })
+			p, err := runScript(t.Context(), &vm, "wait", `
+				const ia = new Int32Array(new SharedArrayBuffer(4));
+				Atomics.waitAsync(ia, 0, 0, `+tc.ms+`).value`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ns = tc.ns - 1
+			run(t, &vm, "0")
+			if state, _ := p.PromiseState(); state != ekuma.PromisePending {
+				t.Errorf("state at %d ns = %v, want pending", ns, state)
+			}
+			ns++
+			run(t, &vm, "0")
+			if state, v := p.PromiseState(); state != ekuma.PromiseFulfilled || v.String() != "timed-out" {
+				t.Errorf("state at %d ns = %v, %v, want fulfilled with timed-out", ns, state, v)
+			}
+		})
+		t.Run("sync/"+tc.ms, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				vm.SetCanBlock(true)
+				var reads int
+				vm.SetClock(func() time.Time {
+					reads++
+					switch reads {
+					case 1:
+						return time.Unix(0, 0)
+					case 2:
+						return time.Unix(0, tc.ns-1)
+					default:
+						return time.Unix(0, tc.ns)
+					}
+				})
+				got := run(t, &vm, `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, `+tc.ms+`)`)
+				if got != "timed-out" || reads < 3 {
+					t.Errorf("wait returned %q after %d clock reads, want timeout at %d ns", got, reads, tc.ns)
+				}
+			})
+		})
+	}
+}
+
 func TestFrozenClockWait(t *testing.T) {
 	skipAgents(t)
 	ctx := t.Context()

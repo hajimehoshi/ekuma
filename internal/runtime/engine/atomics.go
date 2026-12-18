@@ -234,10 +234,7 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		}
 	} else {
 		// A synchronous timeout that a time.Duration cannot hold, about 292 years, never expires.
-		if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-			waitDuration = time.Duration(math.Ceil(ns))
-			hasDeadline = true
-		}
+		waitDuration, hasDeadline = timeoutDuration(timeout)
 	}
 	if !async && heap.PollerInterrupted(&cx.space.Poller) {
 		cx.Poll()
@@ -282,18 +279,38 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 	return heap.RawObjectValue(w.Data.promise), true
 }
 
+// timeoutDuration rounds a non-negative millisecond timeout up to nanoseconds
+// and reports whether it fits in a time.Duration.
+func timeoutDuration(timeout float64) (time.Duration, bool) {
+	whole, frac := math.Modf(timeout)
+	if whole > float64(math.MaxInt64/int64(time.Millisecond)) {
+		return 0, false
+	}
+	ns := frac * float64(time.Millisecond)
+	tail, _ := numconv.TruncInt64(math.Ceil(ns))
+	// The multiplication can round down to an integer before Ceil sees it.
+	if ns == math.Trunc(ns) && math.FMA(frac, float64(time.Millisecond), -ns) > 0 {
+		tail++
+	}
+	ms, _ := numconv.TruncInt64(whole)
+	d := ms * int64(time.Millisecond)
+	if d > math.MaxInt64-tail {
+		return 0, false
+	}
+	return time.Duration(d + tail), true
+}
+
 // addAsyncTimeout advances now by a finite non-negative millisecond timeout within
 // [0, quiet.MaxClockSpanMillis].
 func addAsyncTimeout(now time.Time, timeout float64) time.Time {
-	if ns, ok := numconv.TruncInt64(math.Ceil(timeout * float64(time.Millisecond))); ok {
-		return now.Add(time.Duration(ns))
+	if d, ok := timeoutDuration(timeout); ok {
+		return now.Add(d)
 	}
-	wholeMs, fracMs := math.Modf(timeout)
-	ms, _ := numconv.TruncInt64(wholeMs)
-	fracNs, _ := numconv.TruncInt64(math.Ceil(fracMs * float64(time.Millisecond)))
-	addSec := ms / 1000
-	addNsec := (ms%1000)*int64(time.Millisecond) + fracNs
-	return time.Unix(now.Unix()+addSec, int64(now.Nanosecond())+addNsec).UTC()
+	whole, frac := math.Modf(timeout)
+	ms, _ := numconv.TruncInt64(whole)
+	tail, _ := timeoutDuration(frac)
+	addNsec := ms%1000*int64(time.Millisecond) + int64(tail)
+	return time.Unix(now.Unix()+ms/1000, int64(now.Nanosecond())+addNsec).UTC()
 }
 
 // compareAndAdd reports whether the element of the type t at byteIndex of blk has the encoding v,
