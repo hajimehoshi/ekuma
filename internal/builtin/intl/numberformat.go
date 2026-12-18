@@ -322,7 +322,8 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) numbe
 	case p.IsBigInt():
 		return bigIntDecimal(cx, p)
 	case p.IsString():
-		return number.Parse(cx, wtf8.ToValidUTF8(cx, cx.ToString(p)))
+		s, backingLen := rtvalue.StringWithBacking(p)
+		return number.ParseBacked(cx, wtf8.ToValidUTF8(cx, s), backingLen)
 	}
 	return number.FromFloat(cx.ToNumber(p))
 }

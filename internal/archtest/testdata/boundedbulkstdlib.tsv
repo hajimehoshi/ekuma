@@ -110,7 +110,7 @@ intl/number.Formatter.digitParts	Grow capped to scanStep (64 KiB)
 intl/number.Formatter.formatRangeParts	checks short CLDR range pattern
 intl/number.Formatter.unitPattern	trims short CLDR unit pattern
 intl/number.NewFormatter	clones bounded CLDR formatter cache keys on miss
-intl/number.Parse	SetString bounded to maxBits = 1100 bits
+intl/number.ParseBacked	SetString bounded to maxBits = 1100 bits
 intl/number.Transliterate	Grow capped to scanStep (64 KiB)
 intl/number.compact.exponentForMagnitude	counts zeros in short CLDR compact pattern
 intl/number.concatLeadingZeros	small fast path (<= scanStep) or Grow capped to scanStep

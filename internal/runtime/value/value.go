@@ -66,9 +66,15 @@ func SameValueZero(a, b Value) bool           { return heap.SameValueZero(a, b) 
 func SameValue(a, b Value) bool               { return heap.SameValue(a, b) }
 func SameValueSnapshot(a, b Value) bool       { return heap.SameValueSnapshot(a, b) }
 func SameBits(a, b Value) bool                { return heap.SameBits(a, b) }
-func DisplayString(v Value) string            { return heap.DisplayString(v) }
-func IsShortString(v Value) bool              { return heap.ValueIsShortString(v) }
-func CheckStringInvariants(v Value)           { heap.CheckStringInvariants(v) }
+
+// StringWithBacking returns the text of a string and the byte length of its backing buffer.
+func StringWithBacking(v Value) (wtf8.String, int) {
+	return heap.ValueStringWithBacking(v)
+}
+
+func DisplayString(v Value) string  { return heap.DisplayString(v) }
+func IsShortString(v Value) bool    { return heap.ValueIsShortString(v) }
+func CheckStringInvariants(v Value) { heap.CheckStringInvariants(v) }
 func CompareStrings(poller poll.Poller, a, b Value) int {
 	return heap.CompareStrings(poller, a, b)
 }

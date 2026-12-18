@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -178,6 +179,11 @@ func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 // and an infinity or zero for a value that rounds to one as a Number. poller, which may be nil,
 // is called now and then during a long string, and may stop it by panicking.
 func Parse(poller poll.Poller, s string) Decimal {
+	return ParseBacked(poller, s, len(s))
+}
+
+// ParseBacked is Parse for a string backed by a buffer of backingLen bytes.
+func ParseBacked(poller poll.Poller, s string, backingLen int) Decimal {
 	t := string(trimWhiteSpace(poller, wtf8.String(s), true, true))
 	if t == "" {
 		return Decimal{}
@@ -224,6 +230,9 @@ func Parse(poller poll.Poller, s string) Decimal {
 	d, ok := parseDecimal(poller, u)
 	if !ok {
 		return nan()
+	}
+	if limits.ShouldDetach(len(d.digits), backingLen) {
+		d.digits = string(wtf8.Clone(poller, wtf8.String(d.digits)))
 	}
 	d.neg = neg
 	return roundedToNumber(poller, d, s)

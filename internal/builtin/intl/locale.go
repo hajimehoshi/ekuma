@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
-	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -24,22 +23,18 @@ type localeData struct {
 	str string
 }
 
-func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
+func newLocaleData(cx *engine.ExecutionContext, t locale.Tag, ownedTag string) *localeData {
 	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
-	// Detach keyword values that slice a significantly larger canonical tag string so
-	// getters and get* methods do not retain the full tag buffer after the Locale is GC'd.
-	var cloned bool
-	for i := range t.Keywords {
-		cx.PollAt(int64(i))
-		if v := t.Keywords[i].Value; limits.ShouldDetach(len(str), len(v)) {
-			if !cloned {
-				kws := make([]locale.Keyword, len(t.Keywords))
-				poll.Copy(cx, kws, t.Keywords)
-				t.Keywords = kws
-				cloned = true
-			}
-			t.Keywords[i].Value = string(wtf8.Clone(cx, wtf8.String(v)))
+	// Canonicalization and options can drop most of the input. Rebuild the
+	// subtag views from the freshly serialized tag before retaining them.
+	if len(ownedTag) <= poll.Interval && ownedTag == str {
+		str = ownedTag
+	} else {
+		var ok bool
+		t, ok = locale.Parse(cx, str)
+		if !ok {
+			cx.ThrowRangeError("invalid canonical language tag")
 		}
 	}
 	return &localeData{
@@ -290,12 +285,16 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			}
 		}
 	}
-	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
+	// Options can supply substrings from a second backing buffer.
+	if !arg(args, 1).IsUndefined() {
+		tag = ""
+	}
+	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx), tag)))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
 func localeFromTag(cx *engine.ExecutionContext, t locale.Tag) value.Value {
-	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlLocalePrototype), newLocaleData(cx, t)))
+	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlLocalePrototype), newLocaleData(cx, t, "")))
 }
 
 var (
@@ -382,8 +381,12 @@ var (
 //go:noinline
 func localeKeywordNative(name, key string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-		v, ok := thisLocale(cx, this, name).tag.Keyword(key)
-		return stringOrUndefined(cx, v, ok)
+		l := thisLocale(cx, this, name)
+		v, ok := l.tag.Keyword(key)
+		if !ok {
+			return value.Undefined
+		}
+		return newStringBacked(cx, v, len(l.str))
 	}
 }
 
@@ -439,7 +442,8 @@ var (
 //go:noinline
 func localeListNative(name string, f func(poll.Poller, locale.Tag) []string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-		return stringArray(cx, f(cx, thisLocale(cx, this, name).tag))
+		l := thisLocale(cx, this, name)
+		return stringArrayBacked(cx, f(cx, l.tag), len(l.str))
 	}
 }
 

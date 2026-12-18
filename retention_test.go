@@ -1031,6 +1031,62 @@ func TestCrossRealmBuiltinsNoRealmRetention(t *testing.T) {
 	}
 }
 
+func TestLocaleBackingAfterOverride(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	result, err := runScript(ctx, &vm, "locale.js", `(() => {
+		const original = new Intl.Locale("en-u-ca-" + "abcdefgh-".repeat(512) + "gregory-x-" + "abcdefgh-".repeat(512) + "last");
+		const changed = new Intl.Locale(original, {calendar: "gregory"});
+		const part = original.getCalendars()[0].slice(0, 1800);
+		return [original.toString(), changed, part];
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := result.Get(ctx, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := result.Get(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := result.Get(ctx, "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitWeakCollected(t, weak.Make(ekuma.RawStringData(text)), "overridden locale or sliced calendar")
+	runtime.KeepAlive(changed)
+	runtime.KeepAlive(part)
+}
+
+func TestNumberPartsReleasePaddedInput(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	result, err := runScript(ctx, &vm, "number.js", `(() => {
+		const input = "0".repeat(6000) + "12345678901234567891";
+		const nf = new Intl.NumberFormat("en", {useGrouping: false});
+		return [input, nf.formatToParts(input.slice(-2200))[0].value];
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := result.Get(ctx, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := result.Get(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := part.String(); got != "12345678901234567891" {
+		t.Errorf("integer = %q", got)
+	}
+	if ekuma.StringsAlias(input, part) {
+		t.Error("integer part retained the padded string")
+	}
+}
+
 func TestStringBackingAcrossFunctionAndHost(t *testing.T) {
 	var vm ekuma.VM
 	ctx := t.Context()

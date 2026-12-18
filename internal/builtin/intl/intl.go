@@ -155,8 +155,12 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 
 // newString returns s as a String, throwing a RangeError when it exceeds MaxStringLength.
 func newString(cx *engine.ExecutionContext, s string) value.Value {
+	return newStringBacked(cx, s, 0)
+}
+
+func newStringBacked(cx *engine.ExecutionContext, s string, backingLen int) value.Value {
 	checkStringLength(cx, len(s))
-	return cx.NewString(wtf8.String(s))
+	return cx.NewStringBacked(wtf8.String(s), backingLen)
 }
 
 // constructor creates the constructor function name with the intrinsic prototype protoID, and
@@ -183,10 +187,14 @@ func getter(cx *engine.ExecutionContext, o *value.Object, name string, f value.N
 
 // stringArray returns a new array of the strings ss.
 func stringArray(cx *engine.ExecutionContext, ss []string) value.Value {
+	return stringArrayBacked(cx, ss, 0)
+}
+
+func stringArrayBacked(cx *engine.ExecutionContext, ss []string, backingLen int) value.Value {
 	b := cx.Quiet().NewArrayBuilder(min(len(ss), 1024))
 	for i, s := range ss {
 		cx.PollAt(int64(i))
-		if !b.Append(newString(cx, s)) {
+		if !b.Append(newStringBacked(cx, s, backingLen)) {
 			cx.ThrowRangeError("invalid array length")
 		}
 	}

@@ -53,8 +53,7 @@ builtin/intl.getOptionValue	ASCII option property name
 builtin/intl.getter	ASCII accessor property name
 builtin/intl.method	ASCII method property name
 builtin/intl.newLocale	valid UTF-8 from getOption/ToValidUTF8Poll
-builtin/intl.newLocaleData	ASCII keyword values from a canonical locale tag
-builtin/intl.newString	valid UTF-8 CLDR/locale string
+builtin/intl.newStringBacked	valid UTF-8 CLDR/locale string
 builtin/intl.numberFormatData.resolvedOptions	ASCII option names and valid UTF-8 resolved values
 builtin/intl.partsArray	valid UTF-8 CLDR formatted number part
 builtin/intl.pluralRulesResolvedOptions	ASCII option names and valid UTF-8 resolved values
@@ -113,7 +112,7 @@ intl/duration.Formatter.listParts	valid UTF-8 formatted duration part
 intl/list.appendLiteral	valid UTF-8 CLDR list literal
 intl/list.appendNestedPieces	valid UTF-8 CLDR list literal
 intl/list.deconstruct	valid UTF-8 CLDR list literal
-intl/number.Parse	valid UTF-8 string from ToValidUTF8Poll or numeric formatter
+intl/number.ParseBacked	valid UTF-8 input or ASCII decimal digits
 intl/number.roundedToNumber	validated ASCII numeric string
 json.Stringifier.stringify	ASCII space repetition
 json.writer.appendString	canonical WTF-8 bytes from Value.AppendStringBytes
