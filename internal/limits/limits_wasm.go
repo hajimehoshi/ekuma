@@ -12,7 +12,7 @@ const (
 	MaxValueDepth    = 400
 	MaxFlatDepth     = 400
 	MaxEngineDepth   = 300
-	MaxEngineNatives = 1000
+	MaxEngineNatives = 500
 	MaxJSONDepth     = 2000
 	MaxParserDepth   = 400
 	MaxParserLinks   = 3000
