@@ -924,7 +924,7 @@ func (cx *ExecutionContext) templateObject(t *heap.TemplateSite) *heap.Object {
 // HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostStringValue(s string) heap.Value {
-	return cx.NewString(HostStringText(s))
+	return cx.NewStringUnpolled(HostStringText(s))
 }
 
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.

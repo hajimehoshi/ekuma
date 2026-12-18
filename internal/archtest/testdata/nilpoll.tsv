@@ -38,7 +38,7 @@ runtime/internal/heap.Error.Error	context-free public Go API (ScriptError.Error)
 runtime/internal/heap.ErrorData.stackStringUnpolled	context-free public Go API (Error.Error)
 runtime/internal/heap.IsCanonicalNumericString	bounded numeric property key string
 runtime/internal/heap.Object.shareShape	FinishBuiltins realm initialization on bounded built-in shapes
-runtime/internal/heap.ObjectStringLength	bounded to <= poll.Interval (64 KiB); longer non-ASCII strings cache UTF-16 length on construction
+runtime/internal/heap.ObjectStringLength	lazy scans are bounded to poll.Chunk bytes; larger strings cache ASCII and UTF-16 length on construction and extension
 runtime/internal/heap.displayBigInt	bounded to maxDisplayBigIntBits
 runtime/quiet.findLiteral	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.isWellFormedBounded	bounded to maxRegExpKernelBytes (64 KiB)

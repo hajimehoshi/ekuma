@@ -87,12 +87,12 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		for j, s := range t.Cooked {
 			pacer.Step(poller)
 			if t.HasCooked[j] {
-				cooked[j] = cx.NewString(wtf8.Clone(poller, s))
+				cooked[j] = heap.RealmNewString(cx.realmPart, poller, wtf8.Clone(poller, s))
 			}
 		}
 		for j, s := range t.Raw {
 			pacer.Step(poller)
-			raw[j] = cx.NewString(wtf8.Clone(poller, s))
+			raw[j] = heap.RealmNewString(cx.realmPart, poller, wtf8.Clone(poller, s))
 		}
 		templates[i] = heap.NewTemplateSite(cooked, raw)
 	}

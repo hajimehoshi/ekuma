@@ -60,6 +60,21 @@ func RealmShortString(r *RealmPart, s wtf8.String) Value {
 
 // NewString returns the string s as a value.
 func (r *RealmPart) NewString(s wtf8.String) Value {
+	if len(s) > poll.Chunk {
+		return r.largeString(s, len(s))
+	}
+	return r.smallString(s)
+}
+
+// NewStringUnpolled returns the string s as a value without polling.
+func (r *RealmPart) NewStringUnpolled(s wtf8.String) Value {
+	if len(s) > poll.Chunk {
+		return r.stringWithLength(s, wtf8.LenUnpolled(s), len(s))
+	}
+	return r.smallString(s)
+}
+
+func (r *RealmPart) smallString(s wtf8.String) Value {
 	if ValidateExec && !wtf8.IsCanonical(s) {
 		panic("storage: NewString with non-canonical WTF-8")
 	}
@@ -207,7 +222,7 @@ func (r *RealmPart) SharedString(s wtf8.String) Value {
 	if o := r.lookupInterned(s); o != nil {
 		return ObjectValue(o)
 	}
-	return r.NewString(s)
+	return r.NewStringUnpolled(s)
 }
 
 // UnitString returns the string that consists of the code unit u.
@@ -443,7 +458,39 @@ func (r *RealmPart) newSlicedASCIIString(s wtf8.String, backingLen int) Value {
 	return Value{o: newText(&a.textObject)}
 }
 
+// RealmNewString returns s as a value, checking poller during long scans.
+func RealmNewString(r *RealmPart, p poll.Poller, s wtf8.String) Value {
+	if len(s) <= poll.Chunk {
+		return r.smallString(s)
+	}
+	return r.stringWithLength(s, wtf8.Len(p, s), len(s))
+}
+
+func (r *RealmPart) largeString(s wtf8.String, backingLen int) Value {
+	var p poll.Poller
+	if r != nil && r.Space != nil {
+		p = &r.Poller
+	}
+	return r.stringWithLength(s, wtf8.Len(p, s), backingLen)
+}
+
+func (r *RealmPart) stringWithLength(s wtf8.String, n, backingLen int) Value {
+	if backingLen > len(s) {
+		if n == len(s) {
+			return r.newSlicedASCIIString(s, backingLen)
+		}
+		return r.newSlicedNonASCIIStringWithLength(s, n, backingLen)
+	}
+	if n == len(s) {
+		return r.newLongASCIIString(s)
+	}
+	return r.newNonASCIIStringWithLength(s, n)
+}
+
 func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
+	if len(s) > poll.Chunk {
+		return r.largeString(s, backingLen)
+	}
 	a := &sliceText{
 		kind:       KindString,
 		pinned:     pinnedSliceText,
@@ -456,7 +503,7 @@ func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
 }
 
 func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, backingLen int) Value {
-	if len(s) > maxUncachedLength && len(s) <= limits.MaxStringLength {
+	if len(s) > maxUncachedLength {
 		a := &nonASCIISliceText{
 			kind:       KindString,
 			flags:      objASCIIKnown,
@@ -465,7 +512,7 @@ func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, ba
 			text:       s,
 			backingLen: backingLen,
 			meta: stringMeta{
-				length: int32(unitLen),
+				length: unitLen,
 			},
 		}
 		a.tail.ext = &a.meta
@@ -488,14 +535,14 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 	if len(s) <= shortstrings.MaxBytes {
 		return RealmShortString(r, s)
 	}
-	if len(s) > maxUncachedLength && len(s) <= limits.MaxStringLength {
+	if len(s) > maxUncachedLength {
 		a := &nonASCIIText{
 			kind:  KindString,
 			flags: objASCIIKnown,
 			shape: sharedStringShape,
 			text:  s,
 			meta: stringMeta{
-				length: int32(unitLen),
+				length: unitLen,
 			},
 		}
 		a.tail.ext = &a.meta

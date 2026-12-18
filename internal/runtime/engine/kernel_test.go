@@ -317,6 +317,8 @@ func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 			}
 			lists = append(lists, []string{this, this})
 		}
+		// An interior index requires UTF-16 checkpoints even when the length is cached.
+		lists = append(lists, []string{"string of other text", "middle index"})
 		// Map.get/has and Set.has poll while hashing a large string key.
 		lists = append(lists, []string{"Map", "string"}, []string{"Set", "string"})
 		for _, this := range shortLight {
@@ -358,6 +360,7 @@ func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 			}
 			lists = append(lists, []string{this, "zero", "1e9"})
 		}
+		lists = append(lists, []string{"string of other text", "zero", "middle index"})
 		for _, this := range shortLight {
 			for _, x := range heavy {
 				lists = append(lists, []string{this, x, "zero"})

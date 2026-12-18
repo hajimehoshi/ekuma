@@ -1073,7 +1073,7 @@ func initError(cx *engine.ExecutionContext) {
 			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
 		}
 		cx.Define(proto, cx.Key(value.KeyName), cx.SharedString(wtf8.String(name)), value.FlagsHidden)
-		cx.Define(proto, cx.Key(value.KeyMessage), cx.NewString(""), value.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyMessage), cx.SharedString(""), value.FlagsHidden)
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
 	cx.DefineAccessor(errorProto, cx.Key(value.KeyStack),

@@ -364,3 +364,18 @@ func TestShortStringProtoStart(t *testing.T) {
 		t.Errorf("Index(10) = %v, want 99", got)
 	}
 }
+
+func TestLargeStringConstruction(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	text := wtf8.String(strings.Repeat("a", heap.PollChunk) + "😀")
+	p := engine.PollerOf(cx)
+	heap.PollerStartPollWatchdog(p, 0, nil)
+	v := cx.NewStringBacked(text, len(text)+1)
+	count, _ := heap.PollerStopPollWatchdog(p)
+	if count == 0 {
+		t.Error("large string construction did not poll")
+	}
+	if v.IsASCII() || v.StringLength() != heap.PollChunk+2 {
+		t.Errorf("ASCII = %t, length = %d", v.IsASCII(), v.StringLength())
+	}
+}

@@ -294,7 +294,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const input = "x".repeat(4096);
 			input.length;
 		`, pickSize(1<<19, 1<<16), pickSize(1<<19, 1<<16)))
-		runJS(t, "length", "unicode.length", 20, tightMaxGap, false)
+		runJS(t, "length", `("😀" + unicode).length`, 20, tightMaxGap, false)
 		runJS(t, "checkpoints", fmt.Sprintf("unicode.charCodeAt(%d)", pickSize(500001, 100001)), 20, tightMaxGap, false)
 		runJS(t, "prefix", "S_ASCII.startsWith(suffix)", 40, tightMaxGap, false)
 		runJS(t, "suffix", "S_ASCII.endsWith(suffix)", 40, tightMaxGap, false)

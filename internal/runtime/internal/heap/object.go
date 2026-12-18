@@ -414,8 +414,8 @@ type weakTail struct {
 type stringMeta struct {
 	// length and cursor are the cached UTF-16 view of a string that is not ASCII:
 	// its length, or 0 before it is known, and the position of the most recent access.
-	// Only a string of at most MaxStringLength bytes has them, so they fit in 32 bits.
-	length int32
+	// Host strings can exceed MaxStringLength. Only the cursor requires 32-bit offsets.
+	length int
 	cursor stringPos
 
 	// checkpoints holds the positions of the code units of such a string whose indices are

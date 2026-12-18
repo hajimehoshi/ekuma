@@ -304,6 +304,9 @@ func Len(poller poll.Poller, s String) int {
 	return n + lenChunk(s)
 }
 
+// LenUnpolled returns the UTF-16 length of s without polling.
+func LenUnpolled(s String) int { return lenChunk(s) }
+
 // lenChunk returns the length of s in UTF-16 code units.
 func lenChunk(s String) int {
 	// Every byte except a continuation byte starts a code point,

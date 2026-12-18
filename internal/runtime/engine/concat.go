@@ -745,7 +745,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		}
 		bytes := shortstrings.Bytes(data)
 		d.AppendBytes(&cx.Poller, bytes[:n])
-		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), d, n, false)
+		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), cx, d, n, false)
 		return true
 	}
 	y := heap.ValueRawString(b)
@@ -758,7 +758,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return false
 		}
 		d.AppendJoinedPair(&cx.Poller, y)
-		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), d, len(x), b.StringLength(), false)
+		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), false)
 		return true
 	}
 	if len(y) > limits.MaxStringLength-len(x) {
@@ -820,7 +820,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		}
 		bytes := shortstrings.Bytes(data)
 		d.PrependBytes(&cx.Poller, bytes[:n])
-		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), d, n, true)
+		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), cx, d, n, true)
 		return true
 	}
 	y := heap.ValueRawString(b)
@@ -833,7 +833,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 			return false
 		}
 		d.PrependJoinedPair(&cx.Poller, y)
-		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), d, len(x), b.StringLength(), true)
+		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), true)
 		return true
 	}
 	if len(y) > limits.MaxStringLength-len(x) {

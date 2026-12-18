@@ -56,6 +56,9 @@ func (o *Object) cacheASCIILazy() {
 		if o.kind != KindString || o.isShortPlaceholder() {
 			panic("storage: cacheASCIILazy on non-string or short-string placeholder")
 		}
+		if len(ObjectRawString(o)) > poll.Chunk {
+			panic("storage: missing large string ASCII flag")
+		}
 		if o.shape != sharedStringShape {
 			panic("storage: string object does not use sharedStringShape")
 		}
@@ -109,6 +112,25 @@ func ObjectCacheASCII(o *Object, poller poll.Poller) {
 	}
 }
 
+// A canonical WTF-8 string has one code unit per byte exactly when it is ASCII.
+func (o *Object) cacheStringLength(n int) {
+	o.flags |= objASCIIKnown
+	if n == len(ObjectRawString(o)) {
+		o.flags |= objASCII
+		return
+	}
+	o.ensureStringMeta().length = n
+}
+
+func (o *Object) cacheLargeString(p poll.Poller) {
+	if len(ObjectRawString(o)) <= poll.Chunk || o.flags&objASCII != 0 {
+		return
+	}
+	if m := o.stringMeta(); m == nil || m.length == 0 {
+		o.cacheStringLength(wtf8.Len(p, ObjectRawString(o)))
+	}
+}
+
 // ObjectStringLength returns the length of the string o in UTF-16 code units.
 func ObjectStringLength(o *Object) int {
 	return o.stringLength(nil)
@@ -123,6 +145,16 @@ func (o *Object) stringLength(poller poll.Poller) int {
 			panic("storage: string object does not use sharedStringShape")
 		}
 	}
+	if len(ObjectRawString(o)) > poll.Chunk {
+		if o.flags&objASCII != 0 {
+			return len(ObjectRawString(o))
+		}
+		m := o.stringMeta()
+		if ValidateExec && (o.flags&objASCIIKnown == 0 || m == nil || m.length == 0) {
+			panic("storage: missing large string metadata")
+		}
+		return m.length
+	}
 	if o.isASCII(poller) {
 		return len(ObjectRawString(o))
 	}
@@ -132,7 +164,7 @@ func (o *Object) stringLength(poller poll.Poller) int {
 	m := o.ensureStringMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
 	if m.length == 0 {
-		m.length = int32(wtf8.Len(poller, ObjectRawString(o)))
+		m.length = wtf8.Len(poller, ObjectRawString(o))
 	}
 	return int(m.length)
 }

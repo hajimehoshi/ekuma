@@ -225,6 +225,7 @@ function hasMethod(key, f, name) {
 var largeOperands = {
   "string": () => "a".repeat(1.2e6),
   "string of other text": () => "é".repeat(1.2e6),
+  "middle index": () => 6e5,
   "array": () => range(1.5e5),
   "typed array": () => new Uint8Array(1.2e6),
   "bigint": () => 1n << 1000000n,

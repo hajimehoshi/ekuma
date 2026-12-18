@@ -130,10 +130,6 @@ func (t *largeStringTable) lookupHashPoller(p poll.Poller, h uint64, s wtf8.Stri
 	return nil
 }
 
-func (t *largeStringTable) add(o *Object) bool {
-	return t.addHash(hashLargeString(ObjectRawString(o)), o)
-}
-
 func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 	var byteSwept bool
 	var swept bool
@@ -540,19 +536,19 @@ func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 
 // add creates the property key of the detached string s, which must not be interned.
 func (t *stringTable) add(s wtf8.String) *Object {
-	o := t.newInternedObject(s)
 	if len(s) > largeInternedBytes {
-		if t.large.add(o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
-			t.interned.sweep(isKept)
-		}
-		return o
+		panic("storage: large string requires addLargeHash")
 	}
+	o := t.newInternedObject(s)
 	t.interned.put(s, o, internedMinSweep, false, isKept)
 	return o
 }
 
-func (t *stringTable) addLargeHash(h uint64, s wtf8.String) *Object {
+func (t *stringTable) addLargeHash(h uint64, s wtf8.String, units int) *Object {
 	o := t.newInternedObject(s)
+	if units != 0 {
+		o.cacheStringLength(units)
+	}
 	if t.large.addHash(h, o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
 		t.interned.sweep(isKept)
 	}
@@ -634,7 +630,11 @@ func (r *RealmPart) internLarge(p poll.Poller, s wtf8.String) *Object {
 			return o
 		}
 	}
-	return r.strings.addLargeHash(h, wtf8.Clone(p, s))
+	var units int
+	if len(s) > poll.Chunk {
+		units = wtf8.Len(p, s)
+	}
+	return r.strings.addLargeHash(h, wtf8.Clone(p, s), units)
 }
 
 // Intern returns the string s as a property key.
@@ -677,7 +677,11 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 				return o
 			}
 		}
-		return r.strings.addLargeHash(h, wtf8.CloneUnpolled(s))
+		var units int
+		if len(s) > poll.Chunk {
+			units = wtf8.LenUnpolled(s)
+		}
+		return r.strings.addLargeHash(h, wtf8.CloneUnpolled(s), units)
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) {

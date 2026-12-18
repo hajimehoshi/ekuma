@@ -279,12 +279,13 @@ func ObjectExtendExclusiveJoined(o *Object, poller poll.Poller, sb *StringBuf, o
 	o.flags &^= objASCII
 	if m := o.stringMeta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(wtf8.Len(poller, appended))
+			m.length += wtf8.Len(poller, appended)
 		}
 		if int(m.cursor.byte) >= oldLen-3 {
 			m.cursor = stringPos{}
 		}
 	}
+	o.cacheLargeString(poller)
 }
 
 func (o *Object) extendExclusive(poller poll.Poller, s wtf8.String, ascii bool) {
@@ -293,17 +294,19 @@ func (o *Object) extendExclusive(poller poll.Poller, s wtf8.String, ascii bool) 
 	if o.flags&objASCII != 0 {
 		if !ascii {
 			o.flags &^= objASCII
+			o.cacheLargeString(poller)
 		}
 		return
 	}
 	if m := o.stringMeta(); m != nil && m.length != 0 {
-		m.length += int32(wtf8.Len(poller, s[n:]))
+		m.length += wtf8.Len(poller, s[n:])
 	}
+	o.cacheLargeString(poller)
 }
 
 // ObjectExtendDequeExclusiveASCII updates the exclusive deque string o after prepending or appending
 // deltaLen ASCII bytes to d.
-func ObjectExtendDequeExclusiveASCII(o *Object, d *DequeBuf, deltaLen int, isPrepend bool) {
+func ObjectExtendDequeExclusiveASCII(o *Object, poller poll.Poller, d *DequeBuf, deltaLen int, isPrepend bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusiveASCII of a string that is not an exclusive deque")
 	}
@@ -316,13 +319,14 @@ func ObjectExtendDequeExclusiveASCII(o *Object, d *DequeBuf, deltaLen int, isPre
 	}
 	if m := o.stringMeta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(deltaLen)
+			m.length += deltaLen
 		}
 		if isPrepend {
 			m.cursor = stringPos{}
 			m.checkpoints = nil
 		}
 	}
+	o.cacheLargeString(poller)
 }
 
 // ObjectExtendDequeExclusive updates the exclusive deque string o to d's current contents.
@@ -337,22 +341,24 @@ func ObjectExtendDequeExclusive(o *Object, poller poll.Poller, d *DequeBuf, asci
 	if o.flags&objASCII != 0 {
 		if !ascii {
 			o.flags &^= objASCII
+			o.cacheLargeString(poller)
 		}
 		return
 	}
 	if m := o.stringMeta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(wtf8.Len(poller, delta))
+			m.length += wtf8.Len(poller, delta)
 		}
 		if isPrepend {
 			m.cursor = stringPos{}
 			m.checkpoints = nil
 		}
 	}
+	o.cacheLargeString(poller)
 }
 
 // ObjectExtendDequeExclusiveJoined updates the exclusive deque string o after a surrogate pair was joined in place in d.
-func ObjectExtendDequeExclusiveJoined(o *Object, d *DequeBuf, oldLen, deltaUnits int, isPrepend bool) {
+func ObjectExtendDequeExclusiveJoined(o *Object, poller poll.Poller, d *DequeBuf, oldLen, deltaUnits int, isPrepend bool) {
 	if ValidateExec && (o.flags&(objExclusive|objInterned|objDeque|objASCIIKnown) != objExclusive|objDeque|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(d)) {
 		panic("storage: ExtendDequeExclusiveJoined of a string that is not an exclusive deque")
 	}
@@ -363,7 +369,7 @@ func ObjectExtendDequeExclusiveJoined(o *Object, d *DequeBuf, oldLen, deltaUnits
 	o.flags &^= objASCII
 	if m := o.stringMeta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(deltaUnits)
+			m.length += deltaUnits
 		}
 		if isPrepend {
 			m.cursor = stringPos{}
@@ -372,6 +378,7 @@ func ObjectExtendDequeExclusiveJoined(o *Object, d *DequeBuf, oldLen, deltaUnits
 			m.cursor = stringPos{}
 		}
 	}
+	o.cacheLargeString(poller)
 }
 
 // sameStrings reports whether the strings a and b have the same contents.
@@ -426,34 +433,20 @@ func RealmNewConcatenatedBuilderString(r *RealmPart, sb *strings.Builder, count 
 		c = n
 	}
 	if c >= limits.MinDetachBackingBytes && n < c {
-		a := &sliceText{
-			kind:       KindString,
-			pinned:     pinnedSliceText | uint8(count),
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
-			backingLen: c,
-		}
-		return Value{o: newText(&a.textObject)}
+		v := r.newSlicedString(s, c)
+		v.o.pinned |= uint8(count)
+		return v
 	}
 	return r.newConcatenatedString(s, count, c < limits.MinDetachBackingBytes)
 }
 
 func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owned bool) Value {
-	var flags uint8
+	v := r.NewString(s)
+	v.o.pinned |= uint8(count)
 	if owned {
-		flags = objOwnedText
+		v.o.flags |= objOwnedText
 	}
-	return Value{
-		o: newText(&textObject{
-			kind:       KindString,
-			flags:      flags,
-			pinned:     uint8(count),
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
-		}),
-	}
+	return v
 }
 
 func asciiFlags(ascii bool) uint8 {
@@ -469,19 +462,17 @@ func RealmNewTailString(r *RealmPart, sb *StringBuf, ascii bool) Value {
 }
 
 func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
+	if flags&objASCII == 0 && len(s) > poll.Chunk {
+		return r.newBufferedString(s, flags, unsafe.Pointer(sb), nil)
+	}
+	return plainTailString(s, flags, sb)
+}
+
+func plainTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	if sb.Room() < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
-	return Value{
-		o: newText(&textObject{
-			kind:       KindString,
-			flags:      flags,
-			shape:      sharedStringShape,
-			text:       s,
-			builder:    unsafe.Pointer(sb),
-			objectTail: &zeroTail,
-		}),
-	}
+	return plainBufferedString(s, flags, unsafe.Pointer(sb))
 }
 
 // RealmExtendTailASCII appends the ASCII string b to the ASCII builder tail a and returns
@@ -542,7 +533,7 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 	}
 	ObjectClearBuilder(a)
 	sb.markShared(old)
-	return RealmNewTailString(r, sb, true), true
+	return plainTailString(wtf8.String(sb.String()), objASCIIKnown|objASCII, sb), true
 }
 
 // RealmConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
@@ -674,7 +665,7 @@ func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, s
 				cursor: m.cursor,
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(wtf8.Len(&r.Poller, s[len(ObjectRawString(prev)):]))
+				meta.length = m.length + wtf8.Len(&r.Poller, s[len(ObjectRawString(prev)):])
 			}
 			return r.newBufferedString(s, flags, unsafe.Pointer(sb), &meta)
 		}
@@ -682,18 +673,28 @@ func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, s
 	return r.newTailString(s, flags, sb)
 }
 
+func plainBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer) Value {
+	return Value{
+		o: newText(&textObject{
+			kind:       KindString,
+			flags:      flags,
+			shape:      sharedStringShape,
+			text:       s,
+			builder:    b,
+			objectTail: &zeroTail,
+		}),
+	}
+}
+
 func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer, meta *stringMeta) Value {
-	if meta == nil {
-		return Value{
-			o: newText(&textObject{
-				kind:       KindString,
-				flags:      flags,
-				shape:      sharedStringShape,
-				text:       s,
-				builder:    b,
-				objectTail: &zeroTail,
-			}),
+	if len(s) > poll.Chunk && flags&objASCII == 0 && (meta == nil || meta.length == 0) {
+		if meta == nil {
+			meta = &stringMeta{}
 		}
+		meta.length = wtf8.Len(&r.Poller, s)
+	}
+	if meta == nil {
+		return plainBufferedString(s, flags, b)
 	}
 	// The metadata belongs only to this string, so both have the same lifetime.
 	p := &struct {
@@ -948,16 +949,7 @@ func RealmNewDequeString(r *RealmPart, d *DequeBuf, ascii bool) Value {
 	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
-	return Value{
-		o: newText(&textObject{
-			kind:       KindString,
-			flags:      flags,
-			shape:      sharedStringShape,
-			text:       d.stringValue(),
-			builder:    unsafe.Pointer(d),
-			objectTail: &zeroTail,
-		}),
-	}
+	return r.newBufferedString(d.stringValue(), flags, unsafe.Pointer(d), nil)
 }
 
 // RealmExtendDequeASCII replaces prev as the active string of d after prepending/appending ASCII bytes.
@@ -978,7 +970,7 @@ func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen
 				meta.cursor = m.cursor
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(prependedLen) + int32(appendedLen)
+				meta.length = m.length + prependedLen + appendedLen
 			}
 			return r.newBufferedString(s, flags, unsafe.Pointer(d), &meta)
 		}
@@ -1004,7 +996,7 @@ func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool,
 				meta.cursor = m.cursor
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(wtf8.Len(&r.Poller, prepended)) + int32(wtf8.Len(&r.Poller, appended))
+				meta.length = m.length + wtf8.Len(&r.Poller, prepended) + wtf8.Len(&r.Poller, appended)
 			}
 			return r.newBufferedString(s, flags, unsafe.Pointer(d), &meta)
 		}
