@@ -190,3 +190,22 @@ func TestArrayStoreGap(t *testing.T) {
 		}
 	}
 }
+
+func TestInternalValueConversion(t *testing.T) {
+	cx := newTestContext(t)
+	v := heap.NewAccessor(nil, nil)
+	for _, name := range []string{"ToString", "ToNumber"} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("converted an internal accessor")
+				}
+			}()
+			if name == "ToString" {
+				cx.ToString(v)
+			} else {
+				cx.ToNumber(v)
+			}
+		})
+	}
+}

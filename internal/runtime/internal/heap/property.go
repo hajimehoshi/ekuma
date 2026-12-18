@@ -307,6 +307,9 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 // getter, which reads as undefined. displaced reports whether filling c displaced an entry for a
 // third distinct shape.
 func SpaceReadNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
+	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
+		panic("storage: cached property holder is not marked as a prototype")
+	}
 	val = *holder.slotAt(int(p.slot))
 	if ValueIsPendingGlobal(val) {
 		return val, nil, false
@@ -345,6 +348,9 @@ func SpaceRefillNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache
 	if rotate {
 		val, getter, _ = SpaceReadNamedSlot(sp, start, holder, p, c)
 		return val, getter
+	}
+	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
+		panic("storage: cached property holder is not marked as a prototype")
 	}
 	val = *holder.slotAt(int(p.slot))
 	if ValueIsPendingGlobal(val) {

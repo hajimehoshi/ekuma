@@ -119,6 +119,9 @@ func RealmPeek(r *RealmPart, v Value, key *Object) Peeked {
 			}
 		}
 		start = RealmIntrinsic(r, IntrinsicStringPrototype)
+		if !ObjectIsProto(start) {
+			panic("storage: unmarked string prototype")
+		}
 	case v.IsBool():
 		start = RealmIntrinsic(r, IntrinsicBooleanPrototype)
 	case v.IsSymbol():
@@ -141,6 +144,9 @@ func RealmPeekFrom(r *RealmPart, start, key *Object) Peeked {
 			}
 		}
 		if p.kind != PeekMiss {
+			if h != start && !ObjectIsProto(h) {
+				panic("storage: unmarked prototype in property lookup")
+			}
 			return p
 		}
 	}

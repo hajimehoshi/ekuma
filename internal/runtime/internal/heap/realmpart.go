@@ -106,6 +106,8 @@ func RealmInitCorePrototypes(r *RealmPart, functionProtoNative Native) {
 	r.intrinsics[IntrinsicArrayPrototype] = arrayProto
 	r.shapes.array = SpaceRootShape(r.Space, arrayProto, r, ArrayRoot)
 	stringProto := NewObjectWithState(RealmShapeFor(r, objectProto), ClassString, ValueRawObject(EmptyString()))
+	// Primitive strings inherit from this realm's prototype without creating a shape for it.
+	r.markPrototype(stringProto)
 	r.intrinsics[IntrinsicStringPrototype] = stringProto
 }
 

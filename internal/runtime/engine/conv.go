@@ -101,6 +101,9 @@ func (cx *ExecutionContext) ToNumber(v heap.Value) float64 {
 	case heap.KindBigInt:
 		cx.ThrowTypeError("cannot convert a BigInt value to a number")
 	}
+	if !v.IsObject() {
+		panic("engine: internal value passed to ToNumber")
+	}
 	return cx.ToNumber(cx.ToPrimitive(v, HintNumber))
 }
 
@@ -164,6 +167,9 @@ func (cx *ExecutionContext) ToString(v heap.Value) wtf8.String {
 		cx.ThrowTypeError("cannot convert a Symbol value to a string")
 	case heap.KindBigInt:
 		return cx.BigIntToString(v, 10)
+	}
+	if !v.IsObject() {
+		panic("engine: internal value passed to ToString")
 	}
 	return cx.ToString(cx.ToPrimitive(v, HintString))
 }
