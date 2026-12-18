@@ -451,11 +451,8 @@ func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 	if time != "" && date != "" {
 		r.dateTime, _ = g.data.calendar("Cm")
 	}
-	found := r.setSeparate(normDate, normTime, date, time)
+	r.setSeparate(normDate, normTime, date, time)
 	switch {
-	case !found && (time == "" || date != ""):
-		// Every field falls back to the full pattern.
-		return r
 	case time != "" && date == "":
 		full := g.bestPattern("yMd"+time, matchOptions{})
 		for _, f := range []int{calDate, calMonth, calYear} {
@@ -491,16 +488,14 @@ func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 	return r
 }
 
-// setSeparate sets the interval patterns of the date or the time skeleton, and reports
-// whether the interval formats have a skeleton near them.
-func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) bool {
+func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) {
 	skel := normDate
 	if normTime != "" {
 		skel = normTime
 	}
 	best, diff := r.info.bestSkeleton(skel)
 	if best == "" {
-		return false
+		return
 	}
 	if date != "" {
 		r.datePattern = r.gen.bestPattern(date, matchOptions{})
@@ -509,7 +504,7 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) bool {
 		r.timePattern = r.gen.bestPattern(time, matchOptions{})
 	}
 	if diff == -1 {
-		return false
+		return
 	}
 	if normTime == "" {
 		r.setInterval(calDate, skel, best, diff, false)
@@ -525,7 +520,6 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) bool {
 		r.setInterval(calHour, skel, best, diff, false)
 		r.setInterval(calAmPm, skel, best, diff, false)
 	}
-	return true
 }
 
 // isFieldIgnored reports whether the pattern p has no field smaller than or equal to the
@@ -803,7 +797,7 @@ func (fm *Formatter) rangeFormat() *rangeFormat {
 // the date once when both are on the same day.
 func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, sameDay bool) []fieldPart {
 	formatRange := func(p pattern) []fieldPart {
-		var out []fieldPart
+		out := make([]fieldPart, 0, 2*len(p)+1)
 		for _, s := range splitMessage(r.info.fallback) {
 			switch s {
 			case "{0}":
@@ -860,7 +854,7 @@ func (fm *Formatter) fieldParts(p pattern, t int64, plain bool) []fieldPart {
 
 // mergeLiterals merges adjacent literal parts.
 func mergeLiterals(parts []fieldPart) []fieldPart {
-	var out []fieldPart
+	out := parts[:0]
 	for _, p := range parts {
 		if p.Value == "" && p.Type == "literal" {
 			continue

@@ -921,3 +921,27 @@ func TestArrayToLocaleStringCancel(t *testing.T) {
 		t.Errorf("toLocaleString called %d times after cancellation, want <= 3", calls)
 	}
 }
+
+func TestDateTimeFormatPartialDateRanges(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `(() => {
+        const start = Date.UTC(2024,0,1);
+        for (const time of [{timeZoneName:"shortOffset"}, {timeZoneName:"longOffset"}, {second:"numeric"}, {dayPeriod:"long"}]) {
+            const f = new Intl.DateTimeFormat("en", {day:"numeric", hour:"numeric", timeZone:"UTC", ...time});
+            for (const [end, fields] of [[start+43200000, []], [Date.UTC(2024,1,1), ["month"]], [Date.UTC(2025,5,1), ["month","year"]], [Date.UTC(-1,0,1), ["month","year","era"]]]) {
+                const parts=f.formatRangeToParts(start,end);
+                if (parts.map(p=>p.value).join("") !== f.formatRange(start,end)) return "inconsistent parts";
+                if (fields.length===0 && !parts.some(p=>p.type==="day" && p.source==="shared")) return "unshared date: "+JSON.stringify(parts);
+                for (const field of fields) {
+                    for (const source of ["startRange","endRange"]) {
+                        if (!parts.some(p=>p.type===field && p.source===source)) return JSON.stringify([time,field,parts]);
+                    }
+                }
+            }
+        }
+        return "ok";
+    })()`)
+	if got != "ok" {
+		t.Errorf("range fields: %s", got)
+	}
+}
