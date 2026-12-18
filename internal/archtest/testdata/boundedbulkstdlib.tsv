@@ -89,7 +89,6 @@ intl/duration.separator	operates on short CLDR time separator pattern
 intl/list.makeSplitPattern	operates on short CLDR list pattern
 intl/list.nextPlaceable	operates on short CLDR list pattern
 intl/locale.CalendarsOf	slices.Contains over small CLDR calendar preference list
-intl/locale.CanonicalizeUValue	operates on bounded U-extension option value
 intl/locale.Collations	clones small CLDR collation list
 intl/locale.ResolveLocale	slices.Contains over small supported extension values
 intl/locale.Tag.Canonicalize	clones Others (<= 33 singletons)

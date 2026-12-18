@@ -275,6 +275,9 @@ type fieldValue struct {
 // Field returns the value of the field key in record, a sequence of fields that each start
 // with U+001E and hold a key and a value separated by U+001F, and its [FieldStatus].
 func Field(record, key string) (string, FieldStatus) {
+	if len(key) > len(record)-2 {
+		return "", FieldMissing
+	}
 	_, v, ok := strings.Cut(record, "\x1e"+key+"\x1f")
 	if !ok {
 		return "", FieldMissing

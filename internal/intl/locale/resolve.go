@@ -5,8 +5,8 @@ package locale
 
 import (
 	"slices"
-	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
@@ -39,8 +39,8 @@ type Resolution struct {
 }
 
 // CanonicalizeUValue implements CanonicalizeUValue of ECMA-402.
-func CanonicalizeUValue(key, value string) string {
-	return canonicalValue(key, strings.ToLower(value))
+func CanonicalizeUValue(poller poll.Poller, key, value string) string {
+	return canonicalValue(key, localetag.Lower(poller, value))
 }
 
 // ResolveLocale resolves the requested canonical tags and extension keys using best fit or
@@ -81,7 +81,7 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 		if k.HasOption {
 			var o string
 			if !k.OptionNull {
-				o = CanonicalizeUValue(k.Key, k.Option)
+				o = CanonicalizeUValue(poller, k.Key, k.Option)
 				if o == "" {
 					o = "true"
 				}

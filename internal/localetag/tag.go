@@ -108,7 +108,12 @@ const pollStep = 1 << 14
 // pollWeight advances a [poll.Pacer] so loops poll every [pollStep] items.
 const pollWeight = poll.Interval / pollStep
 
-// lowerPolled returns s in ASCII lower case, polling p periodically for long strings.
+// Lower returns s in ASCII lower case.
+func Lower(poller poll.Poller, s string) string {
+	var p poll.Pacer
+	return lower(poller, s, &p)
+}
+
 func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	firstUpper := -1
 	for i := 0; i < len(s); {
@@ -141,7 +146,8 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 		return string(buf)
 	}
 	var b strings.Builder
-	b.Grow(pollStep)
+	poller.Poll()
+	b.Grow(len(s))
 	for i := 0; i < firstUpper; i += pollStep {
 		end := min(i+pollStep, firstUpper)
 		b.WriteString(s[i:end])
@@ -556,31 +562,46 @@ func (t Tag) stringLen(poller poll.Poller, p *poll.Pacer) int {
 func (t Tag) String(poller poll.Poller) string {
 	var p poll.Pacer
 	var b strings.Builder
-	b.Grow(min(t.stringLen(poller, &p), 1<<16))
+	n := t.stringLen(poller, &p)
+	if n > poll.Chunk && poller != nil {
+		poller.Poll()
+	}
+	b.Grow(n)
 	t.LanguageID.write(poller, &b, &p)
 	exts := slices.Clone(t.Others)
 	if t.HasTransformed {
-		exts = append(exts, t.transformed(poller, &p))
+		exts = append(exts, "t")
 	}
 	if t.HasUnicode {
-		exts = append(exts, t.unicode(poller, &p))
+		exts = append(exts, "u")
 	}
 	slices.Sort(exts)
 	for _, e := range exts {
 		p.Steps(poller, pollWeight)
 		b.WriteByte('-')
-		b.WriteString(e)
+		switch e {
+		case "t":
+			t.writeTransformed(poller, &b, &p)
+		case "u":
+			t.writeUnicode(poller, &b, &p)
+		default:
+			writeExtension(poller, &b, e)
+		}
 	}
 	if t.PrivateUse != "" {
 		b.WriteByte('-')
-		b.WriteString(t.PrivateUse)
+		writeExtension(poller, &b, t.PrivateUse)
 	}
 	return b.String()
 }
 
-// unicode returns the Unicode locale extension of t with its singleton.
-func (t Tag) unicode(poller poll.Poller, p *poll.Pacer) string {
-	var b strings.Builder
+func writeExtension(poller poll.Poller, b *strings.Builder, s string) {
+	for start, end := range poll.Ranges(poller, len(s), poll.Chunk) {
+		b.WriteString(s[start:end])
+	}
+}
+
+func (t Tag) writeUnicode(poller poll.Poller, b *strings.Builder, p *poll.Pacer) {
 	b.WriteByte('u')
 	for _, a := range t.Attributes {
 		p.Steps(poller, pollWeight)
@@ -593,30 +614,35 @@ func (t Tag) unicode(poller poll.Poller, p *poll.Pacer) string {
 		b.WriteString(k.Key)
 		if k.Value != "" {
 			b.WriteByte('-')
-			b.WriteString(k.Value)
+			writeExtension(poller, b, k.Value)
 		}
 	}
-	return b.String()
 }
 
-// transformed returns the transformed extension of t with its singleton.
-func (t Tag) transformed(poller poll.Poller, p *poll.Pacer) string {
-	var b strings.Builder
+func (t Tag) writeTransformed(poller poll.Poller, b *strings.Builder, p *poll.Pacer) {
 	b.WriteByte('t')
 	if t.TLang.Language != "" {
 		b.WriteByte('-')
-		var tb strings.Builder
-		t.TLang.write(poller, &tb, p)
-		b.WriteString(lower(poller, tb.String(), p))
+		id := t.TLang
+		id.Language = lower(poller, id.Language, p)
+		id.Script = lower(poller, id.Script, p)
+		id.Region = lower(poller, id.Region, p)
+		variants := id.Variants
+		id.Variants = nil
+		id.write(poller, b, p)
+		for _, v := range variants {
+			p.Steps(poller, pollWeight)
+			b.WriteByte('-')
+			b.WriteString(lower(poller, v, p))
+		}
 	}
 	for _, k := range t.TFields {
 		p.Steps(poller, pollWeight)
 		b.WriteByte('-')
 		b.WriteString(k.Key)
 		b.WriteByte('-')
-		b.WriteString(k.Value)
+		writeExtension(poller, b, k.Value)
 	}
-	return b.String()
 }
 
 // Keyword returns the value of the keyword key of the Unicode locale extension of t, and

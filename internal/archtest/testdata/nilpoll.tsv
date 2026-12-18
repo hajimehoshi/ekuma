@@ -14,6 +14,7 @@ intl/date.makeGeneratorKey	bounded resolved CLDR locale tag
 intl/date.newGenerator	bounded resolved CLDR locale tag
 intl/date.parseLocale	bounded resolved CLDR locale identifier
 intl/date.zoneFormatter.wrapGMT	bounded GMT offset string
+intl/displaynames.Names.Calendar	bounded to the longest CLDR calendar alias (19 bytes)
 intl/duration.Formatter.Format	bounded duration numeric field
 intl/duration.Formatter.formatNumeric	bounded duration numeric field
 intl/duration.Formatter.listParts	bounded duration fields (<= 10 units)

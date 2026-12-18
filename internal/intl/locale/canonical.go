@@ -192,6 +192,10 @@ func canonicalizeLanguageID(poller poll.Poller, id LanguageID) LanguageID {
 
 // canonicalValue returns the canonical value of the keyword key with the value v.
 func canonicalValue(key, v string) string {
+	// The longest CLDR 49 keyword or subdivision alias is ca-ethiopic-amete-alem.
+	if len(v) > len("ethiopic-amete-alem") {
+		return v
+	}
 	if r, ok := cldr.KeywordAliases.Lookup(key + "-" + v); ok {
 		v = r
 	}

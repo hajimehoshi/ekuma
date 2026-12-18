@@ -199,3 +199,19 @@ func TestParsePolledLargeUppercase(t *testing.T) {
 		t.Error("Parse did not stop on poll")
 	}
 }
+
+func TestLargeExtensionOrder(t *testing.T) {
+	typ := "abc" + strings.Repeat("-def", poll.Chunk/4)
+	tag, ok := localetag.Parse(nil, "en-v-abc-u-ca-"+typ+"-t-de-latn-de-a0-"+typ+"-a-def")
+	if !ok {
+		t.Fatal("invalid test tag")
+	}
+	var count int
+	got := tag.String(poll.Func(func() { count++ }))
+	if count < 2 {
+		t.Errorf("serialized two large extensions with %d polls", count)
+	}
+	if got != "en-a-def-t-de-latn-de-a0-"+typ+"-u-ca-"+typ+"-v-abc" {
+		t.Error("extensions not serialized in singleton order")
+	}
+}

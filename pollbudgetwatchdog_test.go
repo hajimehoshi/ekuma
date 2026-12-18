@@ -447,6 +447,12 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		)
 		evalSetup("setup_intl.js", setupIntl)
 
+		evalSetup("long-options.js", `
+            const calendar = "abc" + "-ABC".repeat(1 << 19);
+            const calendarNames = new Intl.DisplayNames("en",{type:"calendar"});
+        `)
+		runJS(t, "calendar_fallback", "calendarNames.of(calendar)", 20, tightMaxGap, false)
+		runJS(t, "calendar_option", "new Intl.DateTimeFormat('en',{calendar})", 20, tightMaxGap, false)
 		runJS(t, "Locale_baseName", "LOC.baseName.length", 2, defaultMaxGap, false)
 		runJS(t, "Locale_variants", "LOC.variants.length", 1, defaultMaxGap, false)
 		runJS(t, "Locale_getCollations", "LOC.getCollations().length", 0, tightMaxGap, false)
