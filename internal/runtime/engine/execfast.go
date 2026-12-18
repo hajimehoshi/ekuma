@@ -705,8 +705,15 @@ outer:
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							if !fuse3 {
 								regs[a] = e
-								if fuse {
-									goto addLoaded
+								if fuse && e.IsNumber() {
+									// The add writes its other operand. Read it after the load in case the registers alias.
+									if acc := &regs[code[pc].A]; acc.IsNumber() {
+										if validateExec {
+											ag.checkStep(fp, pc, slices.Clip(regs))
+										}
+										heap.ValueUpdateNumber(acc, acc.Number()+e.Number())
+										pc++
+									}
 								}
 								continue
 							}

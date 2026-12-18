@@ -354,6 +354,23 @@ func TestFusionDifferential(t *testing.T) {
 			})()`,
 		},
 		{
+			name: "GetIndexInt_Add",
+			src: `(function() {
+				function add(a, sum) {
+					sum += a[0];
+					sum = a[1] + sum;
+					return sum;
+				}
+				const a = [];
+				a[0] = 1;
+				a[1] = 2.5;
+				const out = [add(a, 3), add(a, "x")];
+				a[1] = "y";
+				out.push(add(a, 3));
+				return out;
+			})()`,
+		},
+		{
 			name: "CompoundIndexUpdate_And_BitOps",
 			src: `(function() {
 				function updVar(a, i, b) {
