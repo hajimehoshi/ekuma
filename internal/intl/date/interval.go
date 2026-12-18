@@ -440,7 +440,7 @@ func fieldInSkeleton(field int, s string) bool {
 }
 
 // newRangeFormat returns the range format for the requested skeleton.
-func newRangeFormat(g *generator, skeleton string) *rangeFormat {
+func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeFormat {
 	r := &rangeFormat{
 		gen:  g,
 		info: g.intervalInfo(),
@@ -451,7 +451,7 @@ func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 	if time != "" && date != "" {
 		r.dateTime, _ = g.data.calendar("Cm")
 	}
-	r.setSeparate(normDate, normTime, date, time)
+	r.setSeparate(normDate, normTime, date, time, monthDayOnly)
 	switch {
 	case time != "" && date == "":
 		full := g.bestPattern("yMd"+time, matchOptions{})
@@ -488,7 +488,7 @@ func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 	return r
 }
 
-func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) {
+func (r *rangeFormat) setSeparate(normDate, normTime, date, time string, monthDayOnly bool) {
 	skel := normDate
 	if normTime != "" {
 		skel = normTime
@@ -510,6 +510,9 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) {
 		r.setInterval(calDate, skel, best, diff, false)
 		if ext, extBest, ok := r.setInterval(calMonth, skel, best, diff, true); ok {
 			skel, best = ext, extBest
+		}
+		if monthDayOnly {
+			return
 		}
 		if ext, extBest, ok := r.setInterval(calYear, skel, best, diff, true); ok {
 			skel, best = ext, extBest
@@ -788,7 +791,7 @@ func (fm *Formatter) rangeFormat() *rangeFormat {
 		if fm.numberingSystem != "" {
 			t = t.WithKeyword("nu", fm.numberingSystem)
 		}
-		fm.ranges = newRangeFormat(generatorFor(t, fm.f.calendar), newSkeletonItems(fm.f.items).String())
+		fm.ranges = newRangeFormat(generatorFor(t, fm.f.calendar), newSkeletonItems(fm.f.items).String(), fm.f.monthDayOnly)
 	}
 	return fm.ranges
 }

@@ -945,3 +945,28 @@ func TestDateTimeFormatPartialDateRanges(t *testing.T) {
 		t.Errorf("range fields: %s", got)
 	}
 }
+
+func TestPlainMonthDayRangeReferenceYears(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `(() => {
+        const md = Temporal.PlainMonthDay;
+        const hebrew = monthCode => md.from({calendar:"hebrew", monthCode, day:1});
+        for (const [a,b,options] of [
+            [new md(5,1,"iso8601",1970),new md(5,1,"iso8601",1972),{month:"short",day:"numeric"}],
+            [new md(1,1,"iso8601",-1),new md(1,2,"iso8601",1972),{dateStyle:"long"}],
+            [hebrew("M05L"),hebrew("M07"),{month:"long",day:"numeric"}]
+        ]) {
+            const f = new Intl.DateTimeFormat("en",{calendar:a.calendarId,timeZone:"UTC",...options});
+            const parts=f.formatRangeToParts(a,b);
+            if (parts.some(p=>!["literal","month","day"].includes(p.type))) return JSON.stringify(parts);
+            for (const [source,date] of [["startRange",a],["endRange",b]]) {
+                if (parts.filter(p=>p.source===source).map(p=>p.value).join("")!==f.format(date)) return JSON.stringify(parts);
+            }
+            if (f.formatRange(a,b)!==parts.map(p=>p.value).join("")) return "inconsistent parts";
+        }
+        return "ok";
+    })()`)
+	if got != "ok" {
+		t.Errorf("month-day range: %s", got)
+	}
+}

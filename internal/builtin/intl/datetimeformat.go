@@ -354,6 +354,9 @@ func (dtf *dateTimeFormatData) temporalFormat(kind temporalKind) *date.Format {
 			}
 		}
 	}
+	if kind == temporalPlainMonthDay && f != nil {
+		f = f.ForPlainMonthDay()
+	}
 	dtf.temporalFormats[idx] = f
 	dtf.temporalComputed |= bit
 	return f

@@ -44,7 +44,14 @@ type Format struct {
 	hourCycle string
 	items     pattern
 	// numbers is the pattern's field-specific numbering override, if any.
-	numbers string
+	numbers      string
+	monthDayOnly bool
+}
+
+// ForPlainMonthDay returns a format whose ranges omit reference years and eras.
+func (f Format) ForPlainMonthDay() *Format {
+	f.monthDayOnly = true
+	return &f
 }
 
 // hourLetters maps the hour cycles to their pattern letters.
