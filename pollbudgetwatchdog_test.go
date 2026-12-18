@@ -450,9 +450,12 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		evalSetup("long-options.js", `
             const calendar = "abc" + "-ABC".repeat(1 << 19);
             const calendarNames = new Intl.DisplayNames("en",{type:"calendar"});
+            const greekSpan = S_ASCII + "ά" + S_ASCII;
         `)
 		runJS(t, "calendar_fallback", "calendarNames.of(calendar)", 20, tightMaxGap, false)
 		runJS(t, "calendar_option", "new Intl.DateTimeFormat('en',{calendar})", 20, tightMaxGap, false)
+		runJS(t, "oversize_currency", "new Intl.NumberFormat('en',{currency:S_ASCII})", 0, 1<<20, true)
+		runJS(t, "greek_spans", "greekSpan.toLocaleUpperCase('el')", 10, defaultMaxGap, false)
 		runJS(t, "Locale_baseName", "LOC.baseName.length", 2, defaultMaxGap, false)
 		runJS(t, "Locale_variants", "LOC.variants.length", 1, defaultMaxGap, false)
 		runJS(t, "Locale_getCollations", "LOC.getCollations().length", 0, tightMaxGap, false)

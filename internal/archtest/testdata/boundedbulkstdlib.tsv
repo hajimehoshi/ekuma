@@ -20,7 +20,7 @@ builtin.validateUnit	slices.Contains over fixed Temporal unit list
 builtin/intl.createCollator	clones short cached locale string (<= maxCachedLocaleLen)
 builtin/intl.createNumberFormat	currency code validated to 3 ASCII letters; small option list
 builtin/intl.displayNamesData.of	guarded by length bounds (region <= 3, script == 4, currency == 3)
-builtin/intl.greekUpper	ContainsRune over tiny fixed Greek accent table
+builtin/intl.greekUpper	ContainsRune over seven Greek vowels; Grow bounded by MaxStringLength after an explicit poll
 builtin/intl.lithuanianDots	Grow capped to caseChunk (64 KiB)
 builtin/intl.lithuanianUndot	Grow capped to caseChunk (64 KiB)
 builtin/intl.mapAtStarters	Grow capped to caseChunk (64 KiB)
@@ -118,6 +118,7 @@ intl/number.concatZeros	small fast path (<= scanStep) or Grow capped to scanStep
 intl/number.defaultCompactFor	clones bounded CLDR locale cache key on miss
 intl/number.isOnlyZeros	checks short CLDR compact pattern
 intl/number.parseAffix	scans short CLDR number affix
+intl/number.parseDecimal	Grow capped to scanStep (64 KiB)
 intl/number.parsePattern	scans short CLDR number pattern
 intl/number.shiftPointForPlural	bounded by compact exponent shift (<= 15)
 intl/number.toRawPrecision	bounded by MaximumSignificantDigits (<= 21)

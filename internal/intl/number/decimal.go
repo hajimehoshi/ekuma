@@ -333,6 +333,16 @@ func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
 	if mag < -400 {
 		return Decimal{}, true
 	}
+	if n := len(w) + len(f); n > poll.Chunk {
+		if poller != nil {
+			poller.Poll()
+		}
+		var b strings.Builder
+		b.Grow(min(n, scanStep))
+		writeStringChunked(poller, &b, w)
+		writeStringChunked(poller, &b, f)
+		return decimalFromAdjusted(b.String(), exp, -int64(len(f))), true
+	}
 	return decimalFromAdjusted(w+f, exp, -int64(len(f))), true
 }
 

@@ -1448,3 +1448,15 @@ func TestFormatLimitedStrictBounds(t *testing.T) {
 		t.Errorf("FormatRangeLimited(1234.5, 6789.5) returned empty parts")
 	}
 }
+
+func TestParseLongFraction(t *testing.T) {
+	input := "12." + strings.Repeat("3", poll.Chunk) + "40"
+	var count int
+	d := number.Parse(poll.Func(func() { count++ }), input)
+	if count < 2*poll.Chunk/poll.Interval {
+		t.Errorf("only %d polls scanning and copying digits", count)
+	}
+	if d.String() != input[:len(input)-1] {
+		t.Error("long fraction lost significant digits")
+	}
+}

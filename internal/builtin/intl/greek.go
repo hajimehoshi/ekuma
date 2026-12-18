@@ -133,7 +133,11 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) (string, bool) 
 		// The disjunctive ή ("or") keeps its accent when it stands alone.
 		keepAccent := upper == 'Η' && marks.accent != noMark && marks.iotaSubscripts == 0 &&
 			!xstrings.EndsWithCasedLetter(poller, s[:i]) && !xstrings.StartsWithCasedLetter(poller, s[end:])
-		b.WriteString(s[copied:i])
+		if copied == 0 && len(s) > poll.Chunk {
+			cx.Poll()
+			b.Grow(len(s))
+		}
+		writeGreekSpan(cx, &b, s[copied:i])
 		marks.writeUpper(poller, &b, upper, keepAccent)
 		copied = end
 		i = end
@@ -141,6 +145,12 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) (string, bool) 
 	if copied == 0 {
 		return s, false
 	}
-	b.WriteString(s[copied:])
+	writeGreekSpan(cx, &b, s[copied:])
 	return b.String(), true
+}
+
+func writeGreekSpan(cx *engine.ExecutionContext, b *strings.Builder, s string) {
+	for start, end := range poll.Ranges(cx, len(s), poll.Chunk) {
+		b.WriteString(s[start:end])
+	}
 }

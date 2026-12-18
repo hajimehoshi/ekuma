@@ -228,15 +228,32 @@ func getOption(cx *engine.ExecutionContext, options *value.Object, name string, 
 	if v.IsUndefined() {
 		return "", false
 	}
+	text := cx.ToStringValue(v)
+	raw := text.String()
 	if len(values) > 0 {
-		s := wtf8.ToValidUTF8(cx, cx.ToString(v))
+		s := string(raw)
 		idx := slices.Index(values, s)
 		if idx < 0 {
-			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+			cx.ThrowRangeError(cx.DisplayString(text) + " is not a valid value for " + name)
 		}
 		return values[idx], true
 	}
-	return wtf8.ToClonedValidUTF8(cx, cx.ToString(v)), true
+	// A Unicode type or a sequence of variants can have arbitrarily many subtags.
+	var limit int
+	switch name {
+	case "currency", "region":
+		limit = 3
+	case "script":
+		limit = 4
+	case "language":
+		limit = 8
+	case "unit":
+		limit = len("mile-scandinavian-per-mile-scandinavian")
+	}
+	if limit != 0 && len(raw) > limit {
+		cx.ThrowRangeError("invalid value for " + name)
+	}
+	return wtf8.ToClonedValidUTF8(cx, raw), true
 }
 
 // defaultLocale implements DefaultLocale.
