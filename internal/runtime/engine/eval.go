@@ -55,16 +55,15 @@ func compiledFuncBytes[K comparable](poller poll.Poller, fp *heap.FuncProto, own
 		pacer.Step(poller)
 		p := work[len(work)-1]
 		work = work[:len(work)-1]
-		total += 256 + len(p.Source) + len(p.File) + len(p.Code())*16 + len(p.Consts())*16 + len(p.Keys())*8
-		total += len(p.Handlers)*24 + len(p.Positions)*8
-		if p.Lines != nil && (p == fp || p.Lines != fp.Lines) {
-			total += p.Lines.LineIndexBytes(poller)
+		total += p.DynamicCodeBytes(poller, limit-total, p == fp || p.Lines != fp.Lines)
+		if total > limit {
+			return total
 		}
 		for i := range p.RegExps() {
 			pacer.Step(poller)
 			site := &p.RegExps()[i]
 			literal := site.Literal()
-			total += 96 + len(literal.Pattern) + len(literal.Flags)
+			total += len(literal.Pattern) + len(literal.Flags)
 			if budget == nil {
 				budget = &literalBudget[K]{
 					owner: weak.Make(owner),

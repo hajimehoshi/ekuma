@@ -128,6 +128,11 @@ func (t *Table) SourceLen() int {
 	return len(t.src)
 }
 
+// CacheBytes estimates the size of the source and its position indexes.
+func (t *Table) CacheBytes(poller poll.Poller) int {
+	return len(t.src) + t.LineIndexBytes(poller) + 8*(len(t.src)/codePointBlock+1)
+}
+
 // LineIndexBytes estimates the byte size of the line offsets for t.
 func (t *Table) LineIndexBytes(poller poll.Poller) int {
 	if t.linesDone.Load() {

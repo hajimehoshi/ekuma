@@ -4,6 +4,8 @@
 package heap
 
 import (
+	"unsafe"
+
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -351,6 +353,114 @@ func (p *FuncProto) LeafKind() LeafKind {
 	return p.leaf.kind
 }
 func (p *FuncProto) Globals() []GlobalCache { return p.globals }
+
+func sliceBytes[T any](s []T) int {
+	return cap(s) * int(unsafe.Sizeof(s[0]))
+}
+
+// DynamicCodeBytes estimates the cache charge for p alone, including lazy
+// execution storage. It may stop counting once the charge exceeds limit.
+func (p *FuncProto) DynamicCodeBytes(poller poll.Poller, limit int, includeLines bool) int {
+	f := p.Func
+	n := int(unsafe.Sizeof(*p)+unsafe.Sizeof(*f)) + len(f.Name) + len(f.File)
+	// Code and Name share storage with f. The prepared shortcuts and
+	// returnedProperty point into the same inline caches.
+	n += sliceBytes(p.code) + sliceBytes(p.consts) + sliceBytes(p.keys)
+	n += sliceBytes(p.protos) + sliceBytes(p.objectLitShapes) + sliceBytes(p.regExps)
+	n += sliceBytes(f.Handlers) + sliceBytes(f.Positions) + sliceBytes(f.Upvals)
+	n += sliceBytes(f.ShadowedParams) + sliceBytes(f.EvalScopes)
+	n += f.NumCaches*int(unsafe.Sizeof(PropCache{})) + f.NumGlobalCaches*int(unsafe.Sizeof(GlobalCache{}))
+	// A nested Source is a span of its enclosing or detached line table.
+	if f.Lines == nil {
+		n += max(len(f.Source), f.SourceBackingLen)
+	} else if includeLines {
+		n += int(unsafe.Sizeof(*f.Lines)) + f.Lines.CacheBytes(poller)
+	}
+	n += p.shortcutBytes()
+	if len(f.Upvals) == 0 && !f.IsMethod && !f.IsClassConstructor {
+		n += int(unsafe.Sizeof(Function{}))
+	}
+	if n > limit {
+		return limit + 1
+	}
+	var pacer poll.Pacer
+	// A consuming link drops these slices. Charge any that remain with
+	// the linked prototype, including the payloads replaced by heap values.
+	n += sliceBytes(f.Consts) + sliceBytes(f.Keys) + sliceBytes(f.ObjectLits)
+	n += sliceBytes(f.Protos) + sliceBytes(f.RegExps)
+	for _, c := range f.Consts {
+		pacer.Step(poller)
+		n += len(c.Str) + cap(c.Bytes)
+	}
+	for _, k := range f.Keys {
+		pacer.Step(poller)
+		n += len(k)
+	}
+	for _, keys := range f.ObjectLits {
+		pacer.Step(poller)
+		n += sliceBytes(keys)
+	}
+	for _, scope := range f.EvalScopes {
+		pacer.Step(poller)
+		n += sliceBytes(scope.Vars)
+		if n > limit {
+			return limit + 1
+		}
+		// Detachment can clone each name independently of Source.
+		for _, v := range scope.Vars {
+			pacer.Step(poller)
+			n += len(v.Name)
+			if n > limit {
+				return limit + 1
+			}
+		}
+	}
+	for _, v := range p.consts {
+		pacer.Step(poller)
+		switch {
+		case v.IsString():
+			n += int(unsafe.Sizeof(keyTextObject{})) + len(v.String())
+		case v.IsBigInt() && !ValueIsBigInt64(v):
+			n += int(unsafe.Sizeof(bigIntObject{})) + sliceBytes(v.BigInt().Bits())
+		}
+	}
+	// Each property access has its own site, but sites for the same
+	// property share the interned key.
+	seenKeys := make(map[*Object]bool)
+	for _, key := range p.keys {
+		pacer.Step(poller)
+		if seenKeys[key] {
+			continue
+		}
+		seenKeys[key] = true
+		n += int(unsafe.Sizeof(keyTextObject{})) + len(key.String())
+		if n > limit {
+			return limit + 1
+		}
+	}
+	return n
+}
+
+func (p *FuncProto) shortcutBytes() int {
+	sc := p.Shortcuts
+	if sc == nil {
+		return 0
+	}
+	n := int(unsafe.Sizeof(*sc))
+	if sc.Leaf != nil {
+		n += int(unsafe.Sizeof(*sc.Leaf) + unsafe.Sizeof(LeafInfo{}))
+	}
+	if len(sc.SimpleCtor) != 0 {
+		n += sliceBytes(sc.SimpleCtor) + int(unsafe.Sizeof(simpleCtor{})) + len(sc.SimpleCtor)*int(unsafe.Sizeof(ctorField{}))
+	}
+	if sc.ForwardCtor != nil {
+		n += int(unsafe.Sizeof(*sc.ForwardCtor) + unsafe.Sizeof(forwardCtor{}))
+	}
+	if w := sc.SimpleNewWrapper; w != nil {
+		n += int(unsafe.Sizeof(*w)+unsafe.Sizeof(simpleNewWrapper{})) + sliceBytes(w.Params)
+	}
+	return n
+}
 
 // ClearInlineCaches releases speculative references held by p.
 func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
