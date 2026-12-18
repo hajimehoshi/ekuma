@@ -4,6 +4,7 @@
 package collate_test
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -557,5 +558,80 @@ func TestDiscontiguousContractionLinear(t *testing.T) {
 	contig := wtf8.String(strings.Repeat("\u0F71\u0F72", n))
 	if got := en.Compare(nil, discontig, contig); got != 0 {
 		t.Errorf("en.Compare(discontiguous U+0F71/U+0F72, contiguous) = %d, want 0", got)
+	}
+}
+
+func TestStreamingSortKeys(t *testing.T) {
+	const pad = "0123456789xyz"
+	zeros := strings.Repeat("٠", 600)
+	digits := strings.Repeat("7", 254)
+	marks := strings.Repeat("\u0323", 40)
+	pairs := [][2]string{
+		{"a" + pad, "b" + pad},
+		{"côte\uFFFEcote", "cote\uFFFEcôté"},
+		{"a\u0301b\u0300", "ab\u0301"},
+		{"A" + marks + "b", "a" + marks + "B"},
+		{"a" + marks + "b", "aB" + marks},
+		{"-́\uFFFEa", "-\uFFFEA"},
+		{"a-b", "ab"},
+		{"xyzchad", "xyzciad"},
+		{"dzsungel", "dzsüŋgel"},
+		{"l·l", "ll"},
+		{"o\u0308", "oe"},
+		{"abи" + marks + "\u0306", "abй" + marks},
+		{"a\u1000\u1037\u103A\u1038", "a\u1000\u103A\u1037\u200B\u1038"},
+		{"x" + strings.Repeat("\u0F71", 46) + strings.Repeat("\u0F72", 46), "x" + strings.Repeat("\u0F73", 46)},
+		{"\xed\xa0\x80𐀀", "𐀀\xed\xb0\x80"},
+		{"0" + zeros + "2", "10"},
+		{digits + zeros + "4", digits + "5"},
+		{pad + "." + zeros, pad + ".0"},
+		{"é", "e\u0301"},
+	}
+	for _, loc := range []locale.CLDR{"und", "cs", "fr-CA", "hu", "de", "my", "ca", "ru"} {
+		typ := "standard"
+		if loc == "de" {
+			typ = "phonebk"
+		}
+		for bits := range 16 {
+			for _, first := range []string{"false", "lower", "upper"} {
+				for strength := 1; strength <= collate.StrengthIdentical; strength++ {
+					opts := collate.Options{
+						Strength:          strength,
+						Backwards:         bits&1 != 0,
+						CaseLevel:         bits&2 != 0,
+						Numeric:           bits&4 != 0,
+						IgnorePunctuation: bits&8 != 0,
+						CaseFirst:         first,
+					}
+					c := collate.New(loc, typ, opts)
+					for i, pair := range pairs {
+						a, b := wtf8.String(pair[0]), wtf8.String(pair[1])
+						want := bytes.Compare(c.SortKey(nil, a), c.SortKey(nil, b))
+						size := 4 + (bits+i)%13
+						if got := c.CompareChunks(a, b, size); got != want {
+							t.Errorf("%s %+v pair %d chunk %d: got %d, want %d", loc, opts, i, size, got, want)
+							return
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestEarlyPrimaryDifference(t *testing.T) {
+	tail := wtf8.String(strings.Repeat("x", 1<<20))
+	for _, loc := range []locale.CLDR{"und", "cs", "fr-CA"} {
+		c := collate.New(loc, "standard", collate.Options{
+			Strength:          collate.StrengthIdentical,
+			Backwards:         true,
+			Numeric:           true,
+			IgnorePunctuation: true,
+			CaseLevel:         true,
+		})
+		var polls int
+		if got := c.Compare(poll.Func(func() { polls++ }), "a"+tail, "b"+tail); got != -1 || polls > 2 {
+			t.Errorf("%s: got %d with %d polls, want -1 without scanning the suffix", loc, got, polls)
+		}
 	}
 }

@@ -406,9 +406,15 @@ func (t *tailoring) single(c rune) ([]ce, bool) {
 	return t.ces[start:t.singleEnds[i]], true
 }
 
+const (
+	StrengthQuaternary = 4
+	StrengthIdentical  = 5
+	commonQuaternary   = 0xffffffff
+)
+
 // Options are the options of a collator.
 type Options struct {
-	// Strength is 1 for primary, 2 for secondary and 3 for tertiary differences.
+	// Strength is 1 for primary, 2 for secondary, 3 for tertiary, 4 for quaternary or 5 for identical.
 	Strength int
 	// Backwards compares secondary weights in reverse order.
 	Backwards bool
@@ -530,9 +536,13 @@ func New(l locale.CLDR, typ string, o Options) *Collator {
 
 // buffer holds the scratch data of one string.
 type buffer struct {
-	runes   []rune
-	ces     []ce
-	matched []rune
+	runes               []rune
+	ces                 []ce
+	matched             []rune
+	groups              []ccGroup
+	pos, end            int
+	more, afterVariable bool
+	quats               []uint32
 }
 
 var buffers = sync.Pool{
@@ -547,6 +557,10 @@ const maxPooledBufferCap = 4096
 // Compare returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poller
 // periodically during a long comparison. A lone surrogate sorts as an unassigned code point.
 func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
+	return c.compare(poller, a, b, compareChunk)
+}
+
+func (c *Collator) compare(poller poll.Poller, a, b wtf8.String, size int) int {
 	if wtf8.Equal(poller, a, b) {
 		return 0
 	}
@@ -572,17 +586,447 @@ func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 	bb := buffers.Get().(*buffer)
 	defer func() {
 		if cap(ba.runes) <= maxPooledBufferCap && cap(ba.ces) <= maxPooledBufferCap {
-			ba.runes, ba.ces, ba.matched = ba.runes[:0], ba.ces[:0], ba.matched[:0]
+			ba.reset()
 			buffers.Put(ba)
 		}
 		if cap(bb.runes) <= maxPooledBufferCap && cap(bb.ces) <= maxPooledBufferCap {
-			bb.runes, bb.ces, bb.matched = bb.runes[:0], bb.ces[:0], bb.matched[:0]
+			bb.reset()
 			buffers.Put(bb)
 		}
 	}()
+	if max(len(a), len(b)) > size || c.strength >= StrengthQuaternary {
+		if poller != nil {
+			poller.Poll()
+		}
+		return c.compareStream(poller, a, b, ba, bb, size)
+	}
 	ca := c.appendCEs(poller, ba, a, &p)
 	cb := c.appendCEs(poller, bb, b, &p)
 	return c.compareCEs(poller, ca, cb, &p)
+}
+
+// The longest root suffix and tailored prefix each have two runes.
+// The longest tailored contraction has seven runes after the first.
+// Discontiguous matching can additionally inspect every higher class.
+const contextRunes = 8
+const compareChunk = 1024
+
+type markGap struct {
+	start, end int
+	span       unorm.Span
+}
+
+type ceCursor struct {
+	c       *Collator
+	buf     *buffer
+	stream  unorm.Stream
+	gaps    []markGap
+	scratch []rune
+	next    int
+	pace    poll.Pacer
+}
+
+func (c *Collator) cursor(buf *buffer, s wtf8.String, size int) ceCursor {
+	buf.reset()
+	buf.more = true
+	return ceCursor{
+		c:      c,
+		buf:    buf,
+		stream: unorm.NewStream(unorm.NFD, s, size),
+	}
+}
+
+func (b *buffer) reset() {
+	*b = buffer{
+		runes:   b.runes[:0],
+		ces:     b.ces[:0],
+		matched: b.matched[:0],
+		groups:  b.groups[:0],
+		quats:   b.quats[:0],
+	}
+}
+
+// compact retains the prefix needed by tailored entries, leaving out the
+// tombstones of discontiguous matches. Each gap keeps enough equal-class
+// marks to block a contiguous match from crossing the unexpanded tail.
+func (it *ceCursor) compact(p poll.Poller) {
+	b := it.buf
+	start := b.pos
+	for n := 0; start > 0 && n < contextRunes; {
+		it.pace.Step(p)
+		start--
+		if b.runes[start] >= 0 {
+			n++
+		}
+	}
+	dst := b.runes[:0]
+	if len(it.gaps) > 0 {
+		dst = it.scratch[:0]
+	}
+	move := func(end int) {
+		for ; start < end; start++ {
+			it.pace.Step(p)
+			if r := b.runes[start]; r >= 0 {
+				dst = append(dst, r)
+			}
+		}
+	}
+	move(b.pos)
+	b.pos = len(dst)
+	gaps := it.gaps[:0]
+	for _, g := range it.gaps {
+		it.pace.Step(p)
+		move(g.start)
+		g.start = len(dst)
+		move(g.end)
+		for len(dst)-g.start < contextRunes+1 && g.span.HasMarks() {
+			it.pace.Step(p)
+			dst = append(dst, g.span.Mark(p))
+		}
+		g.end = len(dst)
+		if g.span.HasMarks() {
+			gaps = append(gaps, g)
+		}
+	}
+	if len(it.gaps) > 0 {
+		it.scratch = b.runes
+	}
+	it.gaps = gaps
+	move(len(b.runes))
+	b.runes = dst
+}
+
+func (it *ceCursor) read(p poll.Poller) {
+	b := it.buf
+	span := it.stream.Next(p)
+	if span.HasMarks() {
+		start := len(b.runes)
+		for span.HasMarks() && len(b.runes)-start < contextRunes+1 {
+			it.pace.Step(p)
+			b.runes = append(b.runes, span.Mark(p))
+		}
+		if span.HasMarks() {
+			it.gaps = append(it.gaps, markGap{
+				start: start,
+				end:   len(b.runes),
+				span:  span,
+			})
+		}
+		return
+	}
+	s := span.Text()
+	if len(s) == 0 {
+		b.more = false
+	}
+	for len(s) > 0 {
+		it.pace.Steps(p, pollWeight)
+		r, n := wtf8.DecodeRune(s)
+		b.runes = append(b.runes, r)
+		s = s[n:]
+	}
+}
+
+// stop leaves enough complete starter sequences for contiguous lookahead
+// and for unblocked marks following the last contiguous match.
+func (it *ceCursor) stop(p poll.Poller) int {
+	b := it.buf
+	if !b.more {
+		return len(b.runes)
+	}
+	var starters int
+	for i := len(b.runes) - 1; i > b.pos; i-- {
+		it.pace.Step(p)
+		if unorm.CombiningClass(b.runes[i]) == 0 {
+			starters++
+			if starters > contextRunes {
+				return i
+			}
+		}
+	}
+	return b.pos
+}
+
+func (it *ceCursor) pull(p poll.Poller) (ce, bool) {
+	b := it.buf
+	for it.next == len(b.ces) {
+		it.pace.Step(p)
+		if b.pos == len(b.runes) && !b.more {
+			return 0, false
+		}
+		it.compact(p)
+		if b.more && (len(it.gaps) == 0 || b.pos == len(b.runes)) {
+			it.read(p)
+		}
+		for b.end = it.stop(p); b.end <= b.pos && b.more; b.end = it.stop(p) {
+			it.pace.Step(p)
+			it.read(p)
+		}
+		if len(it.gaps) > 0 {
+			// Refill every class affected by a discontiguous match.
+			b.end = min(b.end, b.pos+1)
+		}
+		it.next = 0
+		b.ces = b.ces[:0]
+		b.quats = b.quats[:0]
+		it.c.emit(p, b, &it.pace)
+	}
+	e := b.ces[it.next]
+	it.next++
+	return e, true
+}
+
+const (
+	secondaryLevel = iota
+	caseLevel
+	tertiaryLevel
+	quaternaryLevel
+	numLevels
+)
+
+func (c *Collator) weight(e ce, level int) uint32 {
+	switch level {
+	case secondaryLevel:
+		return e.secondary()
+	case caseLevel:
+		if e.primary() == 0 || e.continuation() {
+			return 0
+		}
+		v := e.caseBits()
+		if c.caseFirst == 1 {
+			v = 2 - v
+		}
+		return v + 1
+	case tertiaryLevel:
+		t := e.tertiary()
+		if t == 0 {
+			return 0
+		}
+		switch c.caseFirst {
+		case 1:
+			return (2-e.caseBits())<<11 | t
+		case 2:
+			return e.caseBits()<<11 | t
+		}
+		return t
+	}
+	return 0
+}
+
+// Ignorable weights can put one side arbitrarily far ahead at a lower
+// level. Keep a short queue and replay just that level on a higher tie.
+type levelDiff struct {
+	pending       [32]uint32
+	head, n, side int
+	order, last   int
+	reverse       bool
+	replay        bool
+}
+
+func (d *levelDiff) add(w uint32, side int) {
+	if w == 0 || d.order != 0 || d.replay {
+		return
+	}
+	if d.n > 0 && d.side != side {
+		if order := side * cmp.Compare(w, d.pending[d.head]); order != 0 {
+			if d.reverse {
+				d.last = order
+			} else {
+				d.order = order
+			}
+		}
+		d.head = (d.head + 1) % len(d.pending)
+		d.n--
+		return
+	}
+	if d.n == len(d.pending) {
+		d.replay = true
+		return
+	}
+	d.side = side
+	d.pending[(d.head+d.n)%len(d.pending)] = w
+	d.n++
+}
+
+func (it *ceCursor) weight(e ce, level int) uint32 {
+	if level == quaternaryLevel {
+		return it.buf.quats[it.next-1]
+	}
+	return it.c.weight(e, level)
+}
+
+func (it *ceCursor) primary(p poll.Poller, diffs *[numLevels]levelDiff, side int) uint32 {
+	c := it.c
+	for {
+		it.pace.Step(p)
+		e, ok := it.pull(p)
+		if !ok {
+			return 0
+		}
+		if c.strength >= 2 && (!c.backwards || e.primary() != mergeSeparatorPrimary) {
+			diffs[secondaryLevel].add(e.secondary(), side)
+		}
+		if c.caseLevel {
+			diffs[caseLevel].add(c.weight(e, caseLevel), side)
+		}
+		if c.strength >= 3 {
+			diffs[tertiaryLevel].add(c.weight(e, tertiaryLevel), side)
+		}
+		if c.strength >= StrengthQuaternary && c.shifted {
+			diffs[quaternaryLevel].add(it.weight(e, quaternaryLevel), side)
+		}
+		if e.primary() != 0 {
+			return e.primary()
+		}
+	}
+}
+
+func (it *ceCursor) nextWeight(p poll.Poller, level int) uint32 {
+	for {
+		it.pace.Step(p)
+		e, ok := it.pull(p)
+		if !ok {
+			return 0
+		}
+		if w := it.weight(e, level); w != 0 {
+			return w
+		}
+	}
+}
+
+func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer, size int) int {
+	x, y := c.cursor(ba, a, size), c.cursor(bb, b, size)
+	var diffs [numLevels]levelDiff
+	secondary := &diffs[secondaryLevel]
+	secondary.reverse = c.backwards && c.strength >= 2
+	var pace poll.Pacer
+	for {
+		pace.Step(p)
+		left, right := x.primary(p, &diffs, 1), y.primary(p, &diffs, -1)
+		if left != right {
+			return cmp.Compare(left, right)
+		}
+		if secondary.reverse && (left == mergeSeparatorPrimary || left == 0) && secondary.order == 0 {
+			// Equal weight counts align both ends without a second pass.
+			if secondary.n != 0 {
+				secondary.replay = true
+			}
+			if !secondary.replay {
+				secondary.order = secondary.last
+			}
+		}
+		if left == 0 {
+			break
+		}
+	}
+	for level, d := range diffs {
+		pace.Step(p)
+		if d.replay {
+			x, y = c.cursor(ba, a, size), c.cursor(bb, b, size)
+			if d.reverse {
+				if order := c.reverseSecondary(p, a, b, &x, &y, size); order != 0 {
+					return order
+				}
+				continue
+			}
+			for {
+				pace.Step(p)
+				l, r := x.nextWeight(p, level), y.nextWeight(p, level)
+				if l != r {
+					return cmp.Compare(l, r)
+				}
+				if l == 0 {
+					break
+				}
+			}
+		}
+		if d.order != 0 {
+			return d.order
+		}
+		if d.n != 0 && !d.replay {
+			return d.side
+		}
+	}
+	if c.strength == StrengthIdentical {
+		return identical(p, a, b, size)
+	}
+	return 0
+}
+
+func (it *ceCursor) segmentLength(p poll.Poller) (int64, bool) {
+	var n int64
+	for {
+		it.pace.Step(p)
+		e, ok := it.pull(p)
+		if !ok || e.primary() == mergeSeparatorPrimary {
+			return n, ok
+		}
+		if e.secondary() != 0 {
+			n++
+		}
+	}
+}
+
+// Align the ends of each pair of segments. Once aligned, the last
+// difference in forward order is the first difference in reverse.
+func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCursor, size int) int {
+	var left, right buffer
+	xc, yc := c.cursor(&left, a, size), c.cursor(&right, b, size)
+	var pace poll.Pacer
+	for {
+		pace.Step(p)
+		n, more := xc.segmentLength(p)
+		m, _ := yc.segmentLength(p)
+		order := cmp.Compare(n, m)
+		for range n - m {
+			pace.Step(p)
+			x.nextWeight(p, secondaryLevel)
+		}
+		for range m - n {
+			pace.Step(p)
+			y.nextWeight(p, secondaryLevel)
+		}
+		for range min(n, m) {
+			pace.Step(p)
+			l, r := x.nextWeight(p, secondaryLevel), y.nextWeight(p, secondaryLevel)
+			if l != r {
+				order = cmp.Compare(l, r)
+			}
+		}
+		if order != 0 || !more {
+			return order
+		}
+		x.segmentLength(p)
+		y.segmentLength(p)
+	}
+}
+
+func identical(p poll.Poller, a, b wtf8.String, size int) int {
+	x, y := unorm.NewStream(unorm.NFD, a, size), unorm.NewStream(unorm.NFD, b, size)
+	var left, right unorm.Span
+	var pace poll.Pacer
+	next := func(s *unorm.Stream, span *unorm.Span) rune {
+		if span.Text() == "" && !span.HasMarks() {
+			*span = s.Next(p)
+		}
+		r, ok := span.NextRune(p)
+		if !ok {
+			return -2
+		}
+		if r == '\uFFFE' {
+			return -1
+		}
+		return r
+	}
+	for {
+		pace.Step(p)
+		l, r := next(&x, &left), next(&y, &right)
+		if l != r {
+			return cmp.Compare(l, r)
+		}
+		if l == -2 {
+			return 0
+		}
+	}
 }
 
 // pollSteps is the number of steps, such as converting a code point or comparing a weight, between
@@ -609,6 +1053,11 @@ func (c *Collator) appendCEs(poller poll.Poller, buf *buffer, s wtf8.String, p *
 			buf.runes = append(buf.runes, r)
 		}
 	}
+	buf.end = len(buf.runes)
+	return c.emit(poller, buf, p)
+}
+
+func (c *Collator) emit(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce {
 	ces := c.generate(poller, buf, p)
 	if c.t != nil && len(c.t.reorder) > 0 {
 		for i, e := range ces {
@@ -667,12 +1116,12 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 	rs := buf.runes
 	ces := slices.Grow(buf.ces, min(len(rs), maxGrow))
 	t := c.t
-	afterVariable := false
-	var runBuf [16]ccGroup
+	afterVariable := buf.afterVariable
 	run := ccRun{
-		groups: runBuf[:0],
+		groups: buf.groups[:0],
 	}
-	for i := 0; i < len(rs); {
+	i := buf.pos
+	for i < buf.end {
 		p.Steps(poller, pollWeight)
 		start := len(ces)
 		r := rs[i]
@@ -683,6 +1132,27 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		if c.numeric {
 			var n int
 			if ces, n = appendNumericSegment(poller, ces, rs[i:], p); n > 0 {
+				if buf.more && i+n == len(rs) {
+					// The segment can continue. Retain the significant digits
+					// or one zero to represent a wholly zero run.
+					ces = ces[:start]
+					for n > 1 {
+						p.Steps(poller, pollWeight)
+						d, _ := digitValue(rs[i])
+						if d != 0 {
+							break
+						}
+						i++
+						n--
+					}
+					break
+				}
+				if c.strength >= StrengthQuaternary && c.shifted {
+					for range ces[start:] {
+						p.Steps(poller, pollWeight)
+						buf.quats = append(buf.quats, commonQuaternary)
+					}
+				}
 				i += n
 				afterVariable = false
 				continue
@@ -730,6 +1200,15 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		if c.shifted {
 			for j := start; j < len(ces); j++ {
 				e := ces[j]
+				if c.strength >= StrengthQuaternary {
+					var q uint32
+					if e.variable() {
+						q = e.primary()
+					} else if e.tertiary() != 0 && (e.primary() != 0 || !afterVariable) {
+						q = commonQuaternary
+					}
+					buf.quats = append(buf.quats, q)
+				}
 				p := e.primary()
 				switch {
 				case p == 0:
@@ -746,6 +1225,9 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		}
 	}
 	buf.runes = rs
+	buf.pos = i
+	buf.groups = run.groups[:0]
+	buf.afterVariable = afterVariable
 	return ces
 }
 
@@ -1256,37 +1738,12 @@ func (c *Collator) compareCEs(poller poll.Poller, a, b []ce, p *poll.Pacer) int 
 		}
 	}
 	if c.caseLevel {
-		key := func(e ce) uint32 {
-			if e.primary() == 0 || e.continuation() {
-				return 0
-			}
-			cb := e.caseBits()
-			if c.caseFirst == 1 {
-				cb = 2 - cb
-			}
-			return cb + 1
-		}
-		if r := compareLevel(poller, a, b, key, p); r != 0 {
+		if r := compareLevel(poller, a, b, func(e ce) uint32 { return c.weight(e, caseLevel) }, p); r != 0 {
 			return r
 		}
 	}
 	if c.strength >= 3 {
-		key := func(e ce) uint32 {
-			t := e.tertiary()
-			if t == 0 {
-				return 0
-			}
-			switch c.caseFirst {
-			case 1:
-				return (2-e.caseBits())<<11 | t
-			case 2:
-				return e.caseBits()<<11 | t
-			}
-			return t
-		}
-		if r := compareLevel(poller, a, b, key, p); r != 0 {
-			return r
-		}
+		return compareLevel(poller, a, b, func(e ce) uint32 { return c.weight(e, tertiaryLevel) }, p)
 	}
 	return 0
 }

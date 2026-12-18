@@ -970,3 +970,15 @@ func TestPlainMonthDayRangeReferenceYears(t *testing.T) {
 		t.Errorf("month-day range: %s", got)
 	}
 }
+
+func TestCollatorLargeSuffix(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		const tail = "x".repeat(10 << 20);
+		const compare = new Intl.Collator("fr-CA", {numeric: true, ignorePunctuation: true}).compare;
+		String(compare("a" + tail, "b" + tail) < 0)
+	`)
+	if got != "true" {
+		t.Error("incorrect primary order with a large suffix")
+	}
+}
