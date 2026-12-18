@@ -184,7 +184,6 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 	if maxBytes == 0 {
 		return "", false
 	}
-	const maxDecompLen = 18
 	var stackChars [64]normChar
 	var chars []normChar
 	if len(s)+maxDecompLen <= len(stackChars) {

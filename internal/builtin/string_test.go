@@ -741,3 +741,31 @@ func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
 		t.Errorf("mapInChunksLimited output length = %d, want %d", len(got), len(exact))
 	}
 }
+
+func TestCompareNFC(t *testing.T) {
+	pad := "é" + strings.Repeat("x", 4090)
+	marks := strings.Repeat("\u0344\u0323", 2000)
+	hi := "\xed\xa0\x80"
+	nfc := func(s wtf8.String) wtf8.String {
+		return wtf8.MapWellFormed(nil, s, func(p poll.Poller, part string) string {
+			return unorm.String(p, unorm.NFC, part)
+		})
+	}
+	for i, pair := range [][2]string{
+		{"a\u0301", "ab"},
+		{pad + "a\u0301b", pad + "áb"},
+		{pad + "😀\u0308", pad + "\ue000"},
+		{pad + hi + "\ue000", pad + "𐀀"},
+		{pad + hi + "a\u0301", pad + hi + "á"},
+		{"a" + marks + "b", "ạ" + marks[2:] + "c"},
+		{"a" + marks, unorm.String(nil, unorm.NFC, "a"+marks)},
+		{marks, marks + "\u0300"},
+		{"\u1100\u1161\u11a8" + marks, "각" + marks},
+	} {
+		a, b := wtf8.String(pair[0]), wtf8.String(pair[1])
+		want := wtf8.Compare(nil, nfc(a), nfc(b))
+		if got := builtin.CompareNFC(nil, a, b); got != want {
+			t.Errorf("pair %d: got %d, want %d", i, got, want)
+		}
+	}
+}

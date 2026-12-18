@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -350,6 +351,24 @@ func TestTypedArrayToLocaleStringCycleWithoutIntl(t *testing.T) {
 	}
 	if got, want := v.String(), ",two|,two"; got != want {
 		t.Errorf("direct cyclic TypedArray.prototype.toLocaleString = %q, want %q", got, want)
+	}
+}
+
+func TestLocaleCompareExpandingNFC(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates a string near the byte limit")
+	}
+	// Each two-byte U+0344 expands to four bytes in NFC.
+	var vm ekuma.VM
+	v, err := runScript(&vm, `
+		const a = "\u0344".repeat(`+strconv.Itoa(limits.MaxStringLength/4+1)+`);
+		a.localeCompare(a) === 0 && "b".localeCompare(a) < 0;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Bool() {
+		t.Error("incorrect order after NFC expansion")
 	}
 }
 

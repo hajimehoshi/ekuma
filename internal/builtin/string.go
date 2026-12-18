@@ -4,6 +4,7 @@
 package builtin
 
 import (
+	"cmp"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -742,7 +743,89 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []v
 		}
 		return value.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
 	}
-	return value.Number(float64(wtf8.Compare(cx, mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
+	return value.Number(float64(compareNFC(cx, s.String(), that.String())))
+}
+
+func compareNFC(p poll.Poller, a, b wtf8.String) int {
+	if wtf8.Equal(p, a, b) {
+		return 0
+	}
+	var pace poll.Pacer
+	var i int
+	for i < min(len(a), len(b)) && a[i] < utf8.RuneSelf && b[i] < utf8.RuneSelf {
+		pace.Step(p)
+		if a[i] != b[i] {
+			if (i+1 == len(a) || a[i+1] < utf8.RuneSelf) && (i+1 == len(b) || b[i+1] < utf8.RuneSelf) {
+				return cmp.Compare(a[i], b[i])
+			}
+			break
+		}
+		i++
+	}
+	// The first combining mark can change the last common ASCII starter.
+	start := max(0, i-1)
+	x := nfcText{
+		stream: unorm.NewStream(unorm.NFC, a[start:], nfcChunk),
+	}
+	y := nfcText{
+		stream: unorm.NewStream(unorm.NFC, b[start:], nfcChunk),
+	}
+	for {
+		pace.Step(p)
+		x.fill(p)
+		y.fill(p)
+		n := min(len(x.text), len(y.text))
+		if n == 0 {
+			return cmp.Compare(len(x.text), len(y.text))
+		}
+		if x.text[:n] != y.text[:n] {
+			// A lone high surrogate at a chunk end may match the first unit
+			// of a supplementary character. Include the next unit in the tie.
+			x.extendHigh(p)
+			y.extendHigh(p)
+			return wtf8.Compare(p, x.text, y.text)
+		}
+		x.text = x.text[n:]
+		y.text = y.text[n:]
+	}
+}
+
+const nfcChunk = 4096
+
+type nfcText struct {
+	stream unorm.Stream
+	marks  unorm.Span
+	text   wtf8.String
+}
+
+func (x *nfcText) fill(p poll.Poller) {
+	if x.text != "" {
+		return
+	}
+	if !x.marks.HasMarks() {
+		x.marks = x.stream.Next(p)
+		x.text = x.marks.Text()
+	}
+	if x.marks.HasMarks() {
+		b := wtf8.LimitedBuffer{
+			Limit: nfcChunk + utf8.UTFMax,
+		}
+		var pace poll.Pacer
+		for x.marks.HasMarks() && b.Len() < nfcChunk {
+			pace.Step(p)
+			b.WriteRune(x.marks.Mark(p))
+		}
+		x.text = b.String()
+	}
+}
+
+func (x *nfcText) extendHigh(p poll.Poller) {
+	if r, _ := wtf8.DecodeLastRune(x.text); wtf8.IsHighSurrogate(r) {
+		prev := x.text
+		x.text = ""
+		x.fill(p)
+		x.text = prev + x.text
+	}
 }
 
 func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

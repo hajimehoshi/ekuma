@@ -31,6 +31,7 @@ func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int,
 }
 
 var (
+	CompareNFC              = compareNFC
 	AppendStringPart        = appendStringPart
 	ReplacementCapacity     = replacementCapacity
 	RegExpEscape            = regExpEscape
