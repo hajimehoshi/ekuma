@@ -189,3 +189,111 @@ func TestContainerValidationOrder(t *testing.T) {
 	}
 	assertVMUsable(t, &other)
 }
+ther)
+}
+
+type callbackError func()
+
+func (e callbackError) Error() string {
+	e()
+	return "host error"
+}
+
+type callbackSyntaxError func()
+
+func (e callbackSyntaxError) Error() string { return "syntax error" }
+
+func (e callbackSyntaxError) As(target any) bool {
+	if p, ok := target.(**ekuma.SyntaxError); ok {
+		e()
+		*p = &ekuma.SyntaxError{}
+		return true
+	}
+	return false
+}
+
+func TestHostErrorInterrupt(t *testing.T) {
+	for _, method := range []string{"Func", "Loader", "LoaderSyntax"} {
+		t.Run(method, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			cause := errors.New("stop")
+			stop := func() { cancel(cause) }
+			data := []byte{0}
+			if err := vm.Global().Set(ctx, "buf", vm.NewArrayBuffer(data)); err != nil {
+				t.Fatal(err)
+			}
+			var src string
+			if method == "Func" {
+				fail := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					return nil, callbackError(stop)
+				})
+				if err := vm.Global().Set(ctx, "fail", fail); err != nil {
+					t.Fatal(err)
+				}
+				src = `const bytes = new Uint8Array(buf); try { fail(); } catch { bytes[0] = 1; }`
+			} else {
+				vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+					if method == "LoaderSyntax" {
+						return nil, callbackSyntaxError(stop)
+					}
+					return nil, callbackError(stop)
+				})
+				src = `const bytes = new Uint8Array(buf); import("dep"); bytes[0] = 1;`
+			}
+			if _, err := evalScript(ctx, &vm, src); !errors.Is(err, cause) {
+				t.Errorf("evaluation returned %v, want %v", err, cause)
+			}
+			if data[0] != 0 {
+				t.Error("JavaScript continued after cancellation in the host error")
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	}
+}
+
+type callbackWrapper func()
+
+func (e callbackWrapper) Error() string { return "wrapper" }
+
+func (e callbackWrapper) Unwrap() error {
+	e()
+	return nil
+}
+
+func TestPromiseRejectInterrupt(t *testing.T) {
+	for _, state := range []string{"pending", "settled"} {
+		for _, source := range []string{"outer", "nested"} {
+			t.Run(state+"/"+source, func(t *testing.T) {
+				var vm ekuma.VM
+				p, r := vm.NewPromise()
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				if state == "settled" {
+					if err := r.Resolve(ctx, 1); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cause := errors.New("stop")
+				var reason error = callbackError(func() { cancel(cause) })
+				if source == "nested" {
+					child, stop := context.WithCancelCause(ctx)
+					stop(cause)
+					reason = callbackWrapper(func() {
+						if _, err := vm.Global().Get(child, "x"); !errors.Is(err, cause) {
+							t.Errorf("nested Get returned %v, want %v", err, cause)
+						}
+					})
+				}
+				if err := r.Reject(ctx, reason); !errors.Is(err, cause) {
+					t.Errorf("Reject returned %v, want %v", err, cause)
+				}
+				if st, _ := p.PromiseState(); st == ekuma.PromiseRejected {
+					t.Error("interrupted rejection settled the promise")
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	}
+}

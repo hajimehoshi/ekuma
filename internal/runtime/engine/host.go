@@ -317,19 +317,10 @@ func (cx *ExecutionContext) HostConstruct(f heap.Value, args []heap.Value) (heap
 	})
 }
 
-// HostResolve resolves the promise of c with v, as the [[Resolve]] function of c does.
-func (cx *ExecutionContext) HostResolve(c *PromiseCapability, v heap.Value) error {
+// HostSettlePromise runs a host promise settlement and drains jobs at the outermost entry.
+func (cx *ExecutionContext) HostSettlePromise(settle func()) error {
 	_, err := cx.enter(func() heap.Value {
-		cx.ResolveCapability(c, v)
-		return heap.Undefined
-	})
-	return err
-}
-
-// HostReject rejects the promise of c with v, as the [[Reject]] function of c does.
-func (cx *ExecutionContext) HostReject(c *PromiseCapability, v heap.Value) error {
-	_, err := cx.enter(func() heap.Value {
-		cx.RejectCapability(c, v)
+		settle()
 		return heap.Undefined
 	})
 	return err

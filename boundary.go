@@ -161,7 +161,7 @@ func isNilError(err error) bool {
 }
 
 // findHostError follows errors.AsType's search order, ignoring nil matches.
-func findHostError[T *ScriptError | *SyntaxError](p poll.Poller, err error) T {
+func findHostError[T *ScriptError | *SyntaxError](vm *VM, p poll.Poller, err error) T {
 	var pacer poll.Pacer
 	// Keep only the remaining siblings at each branch, even for wide joins.
 	var pending [][]error
@@ -180,15 +180,20 @@ func findHostError[T *ScriptError | *SyntaxError](p poll.Poller, err error) T {
 		}
 		if a, ok := err.(interface{ As(any) bool }); ok {
 			var match T
-			if a.As(&match) && match != nil {
+			matched := a.As(&match)
+			vm.checkInterrupt()
+			if matched && match != nil {
 				return match
 			}
 		}
 		switch e := err.(type) {
 		case interface{ Unwrap() error }:
 			err = e.Unwrap()
+			vm.checkInterrupt()
 		case interface{ Unwrap() []error }:
-			if children := e.Unwrap(); len(children) > 0 {
+			children := e.Unwrap()
+			vm.checkInterrupt()
+			if len(children) > 0 {
 				pending = append(pending, children)
 			}
 			err = nil
@@ -201,7 +206,7 @@ func findHostError[T *ScriptError | *SyntaxError](p poll.Poller, err error) T {
 
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) value.Value {
 	if err != nil {
-		se := findHostError[*ScriptError](cx, err)
+		se := findHostError[*ScriptError](vm, cx, err)
 		cx.Throw(vm.thrownValue(cx, se, err))
 	}
 	return vm.valueOfWith(cx, res, true)
@@ -209,9 +214,9 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 
 func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err error) (*engine.Module, error) {
 	if err != nil {
-		se := findHostError[*ScriptError](cx, err)
+		se := findHostError[*ScriptError](vm, cx, err)
 		if se == nil {
-			if sy := findHostError[*SyntaxError](cx, err); sy != nil {
+			if sy := findHostError[*SyntaxError](vm, cx, err); sy != nil {
 				return nil, &engine.SyntaxError{
 					File:    sy.File,
 					Line:    sy.Line,

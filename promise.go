@@ -61,21 +61,29 @@ func checkRejection(x any) {
 
 func (r *PromiseResolver) settle(x any, reject bool) error {
 	vm, cx := r.realm.vm, r.realm.cx
+	// Validate ordinary Go values before entering the engine. Error methods can
+	// reenter the VM and must run inside the same boundary as the settlement.
 	var v value.Value
-	if err, ok := x.(error); reject && ok {
-		se := findHostError[*ScriptError](cx, err)
-		v = vm.thrownValue(cx, se, err)
-	} else {
+	err, isError := x.(error)
+	if !reject || !isError {
 		v = vm.valueOf(cx, x)
 	}
-	if r.settled {
-		return nil
-	}
-	c := r.c
-	r.settled = true
-	r.c = nil
-	if reject {
-		return cx.HostReject(c, v)
-	}
-	return cx.HostResolve(c, v)
+	return cx.HostSettlePromise(func() {
+		if reject && isError {
+			se := findHostError[*ScriptError](vm, cx, err)
+			v = vm.thrownValue(cx, se, err)
+		}
+		vm.checkInterrupt()
+		if r.settled {
+			return
+		}
+		c := r.c
+		r.settled = true
+		r.c = nil
+		if reject {
+			cx.RejectCapability(c, v)
+		} else {
+			cx.ResolveCapability(c, v)
+		}
+	})
 }
