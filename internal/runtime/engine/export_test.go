@@ -1137,7 +1137,8 @@ func CheckCompiledCacheBudgetCompactsDeadEntries(t *testing.T) {
 
 // FunctionSourceTextLimited calls functionSourceTextLimited with an explicit byte limit for testing.
 func FunctionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) wtf8.String {
-	return functionSourceTextLimited(cx, f, limit)
+	s, _ := functionSourceTextLimited(cx, f, limit)
+	return s
 }
 
 func RealmPartOf(cx *ExecutionContext) *heap.RealmPart { return cx.realmPart }

@@ -1030,3 +1030,32 @@ func TestCrossRealmBuiltinsNoRealmRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestStringBackingAcrossFunctionAndHost(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	src := "(function f(){/*" + strings.Repeat("a", 5000) + "*/}).toString()//" + strings.Repeat("b", 4000)
+	text, err := runScript(ctx, &vm, "slice.js", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(ctx, "text", text); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := runScript(ctx, &vm, "sub.js", "text.slice(0, 2000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ekuma.StringsAlias(text, sub) {
+		t.Error("function source slice retained the original script")
+	}
+	if unsafe.StringData(text.String()) == ekuma.RawStringData(text) {
+		t.Error("Go string retained a view into a large script")
+	}
+	for _, n := range []int{512, 8192} {
+		v := vm.ValueOf(strings.Repeat("x", n))
+		if unsafe.StringData(v.String()) != ekuma.RawStringData(v) {
+			t.Errorf("Value.String copied %d bytes of unsliced ASCII", n)
+		}
+	}
+}

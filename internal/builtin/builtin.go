@@ -992,9 +992,9 @@ func functionToString(cx *engine.ExecutionContext, this value.Value, args []valu
 	if !this.IsCallable() {
 		cx.ThrowTypeError("Function.prototype.toString requires that 'this' be a Function")
 	}
-	src := engine.FunctionSourceText(cx, this.Object())
+	src, backingLen := engine.FunctionSourceText(cx, this.Object())
 	checkStringLength(cx, len(src))
-	return cx.NewString(src)
+	return cx.NewStringBacked(src, backingLen)
 }
 
 func functionHasInstance(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

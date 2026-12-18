@@ -84,6 +84,17 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	}
 }
 
+// NewStringBacked returns s as a string value with a backing buffer of backingLen bytes.
+func (r *RealmPart) NewStringBacked(s wtf8.String, backingLen int) Value {
+	if backingLen <= len(s) || backingLen < limits.MinDetachBackingBytes {
+		return r.NewString(s)
+	}
+	if limits.ShouldDetach(len(s), backingLen) {
+		return r.NewString(wtf8.Clone(&r.Poller, s))
+	}
+	return r.newSlicedString(s, backingLen)
+}
+
 // CopyString returns the realm-independent string v.
 func (r *RealmPart) CopyString(v Value) Value {
 	return v
