@@ -157,6 +157,7 @@ func TestLicenseDistributionNotices(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("repository filesystem walk is unsupported on js/wasm")
 	}
+	const distributionPath = "docs/distribution.md"
 	data, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
@@ -170,18 +171,18 @@ func TestLicenseDistributionNotices(t *testing.T) {
 		after = section
 	}
 
-	if !strings.Contains(after, "](DISTRIBUTION.md)") {
-		t.Error("README.md ## License section does not link to DISTRIBUTION.md")
+	if !strings.Contains(after, "]("+distributionPath+")") {
+		t.Errorf("README.md ## License section does not link to %s", distributionPath)
 	}
 
-	data, err = os.ReadFile("DISTRIBUTION.md")
+	data, err = os.ReadFile(distributionPath)
 	if err != nil {
-		t.Fatalf("read DISTRIBUTION.md: %v", err)
+		t.Fatalf("read %s: %v", distributionPath, err)
 	}
 	linkRe := regexp.MustCompile(`\[[^\]]+\]\(([^)]+)\)`)
 	matches := linkRe.FindAllStringSubmatch(string(data), -1)
 	if len(matches) == 0 {
-		t.Fatal("found no links in DISTRIBUTION.md")
+		t.Fatalf("found no links in %s", distributionPath)
 	}
 
 	linked := map[string]bool{}
@@ -192,23 +193,23 @@ func TestLicenseDistributionNotices(t *testing.T) {
 			continue
 		}
 		checked++
-		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(target)))
-		linked[clean] = true
-		info, err := os.Stat(filepath.FromSlash(target))
+		path := filepath.Join(filepath.Dir(distributionPath), filepath.FromSlash(target))
+		linked[filepath.ToSlash(path)] = true
+		info, err := os.Stat(path)
 		if err != nil {
-			t.Errorf("DISTRIBUTION.md link %q: %v", target, err)
+			t.Errorf("%s link %q: %v", distributionPath, target, err)
 			continue
 		}
 		if info.IsDir() {
-			t.Errorf("DISTRIBUTION.md link %q is a directory, want file", target)
+			t.Errorf("%s link %q is a directory, want file", distributionPath, target)
 			continue
 		}
 		if info.Size() == 0 {
-			t.Errorf("DISTRIBUTION.md link %q is empty", target)
+			t.Errorf("%s link %q is empty", distributionPath, target)
 		}
 	}
 	if checked == 0 {
-		t.Error("found no relative notice or license file links in DISTRIBUTION.md")
+		t.Errorf("found no relative notice or license file links in %s", distributionPath)
 	}
 
 	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
@@ -227,7 +228,7 @@ func TestLicenseDistributionNotices(t *testing.T) {
 		}
 		rel := filepath.ToSlash(path)
 		if !linked[rel] {
-			t.Errorf("license/notice file %s is not linked from DISTRIBUTION.md", rel)
+			t.Errorf("license/notice file %s is not linked from %s", rel, distributionPath)
 		}
 		return nil
 	})

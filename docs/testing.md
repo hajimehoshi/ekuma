@@ -4,28 +4,28 @@
 go test ./...
 ```
 
-Use `go test -short ./...` to run the [local regression tests](testdata/scripts) and skip
+Use `go test -short ./...` to run the [local regression tests](../testdata/scripts) and skip
 external suites. Add `-tags=ekumavalidate` to check bytecode generation and execution.
 
 Add a regression test to the local regression tests rather than to Go tests when JavaScript can
 observe everything it checks, even for a change to an internal package. Their
-[README](testdata/scripts/README.md) lists what stays in Go.
+[README](../testdata/scripts/README.md) lists what stays in Go.
 
 ## Conformance tests
 
 `go test .` runs the external suites when their checkouts are available. Set the environment
 variables below or place the checkouts at the listed paths under the user cache directory.
-The [CI setup](.github/actions/checkout-suites/action.yml) checks out Test262 in full, lists the V8 paths,
-and selects ICU files from the [upstream path inventory](internal/icutest/upstream-paths.tsv).
+The [CI setup](../.github/actions/checkout-suites/action.yml) checks out Test262 in full, lists the V8 paths,
+and selects ICU files from the [upstream path inventory](../internal/icutest/upstream-paths.tsv).
 
 | Suite | Environment variable | Default cache path | CI revision | Expectations |
 |---|---|---|---|---|
-| [ICU 78.3 (Unicode 17, CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU` | `ekuma/icu` | [Revision](internal/icutest/testdata/icu-revision.txt) | [Expected failures](internal/icutest/testdata/icu-failures.txt) |
-| [ICU 79.1 (CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_CLDR` | `ekuma/icu-cldr` | [Revision](internal/icutest/testdata/icu-cldr-revision.txt) | [Expected failures](internal/icutest/testdata/icu-failures.txt) |
-| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](internal/jstest/testdata/test262-revision.txt) | [Expected failures](internal/jstest/testdata/test262-failures.txt) |
-| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](internal/jstest/testdata/v8-revision.txt) | [Test expectations](internal/jstest/testdata/v8-failures.txt) |
+| [ICU 78.3 (Unicode 17, CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU` | `ekuma/icu` | [Revision](../internal/icutest/testdata/icu-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
+| [ICU 79.1 (CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_CLDR` | `ekuma/icu-cldr` | [Revision](../internal/icutest/testdata/icu-cldr-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
+| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](../internal/jstest/testdata/test262-revision.txt) | [Expected failures](../internal/jstest/testdata/test262-failures.txt) |
+| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](../internal/jstest/testdata/v8-revision.txt) | [Test expectations](../internal/jstest/testdata/v8-failures.txt) |
 
-See the [ICU fixture inventory](internal/icutest/README.md) for coverage and focused test commands.
+See the [ICU fixture inventory](../internal/icutest/README.md) for coverage and focused test commands.
 If the local Go toolchain's `zoneinfo.zip` differs from the pinned tzdata archive used by
 `TestICU/transitions`, set `EKUMA_ICU_ZONEINFO` to a local copy of the pinned `zoneinfo.zip`.
 
@@ -75,4 +75,4 @@ where only the spacing in a formatted date range differed, 62 in `Intl.DisplayNa
 UTS #35 Part 2 where ICU replaces them, and 32 where ECMA-402 derives date ranges from the
 resolved single-date pattern rather than ICU’s raw input skeleton. When an upstream fixture
 disagrees with ECMA-402 or CLDR, Ekuma follows the specification. The run had no unexpected
-failures. See the [ICU coverage inventory](internal/icutest/upstream-inventory.md).
+failures. See the [ICU coverage inventory](../internal/icutest/upstream-inventory.md).

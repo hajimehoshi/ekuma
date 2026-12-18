@@ -109,7 +109,7 @@ Performance section records the engine versions used for its measurements.
 
 Ekuma uses a register-based interpreter, hidden classes, inline property caches, dense arrays,
 and compact values. JavaScript calls reuse interpreter stack space, including proper tail calls.
-See [ARCHITECTURE.md](ARCHITECTURE.md) for implementation details.
+See [architecture.md](docs/architecture.md) for implementation details.
 
 ## Host API
 
@@ -174,7 +174,7 @@ per-VM resource controls.
 13 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
 
 Ekuma also checks `Intl`, Unicode normalization, and `Temporal` against ICU 78.3 and 79.1
-fixtures. The ICU run had no unexpected failures. See the [conformance results](TESTING.md#icu-conformance-results)
+fixtures. The ICU run had no unexpected failures. See the [conformance results](docs/testing.md#icu-conformance-results)
 and [coverage inventory](internal/icutest/upstream-inventory.md).
 
 ### Implemented
@@ -213,7 +213,7 @@ and [coverage inventory](internal/icutest/upstream-inventory.md).
 - A `WeakMap` or `WeakSet` entry is stored with its key. A value referring back to its `WeakMap`
   can keep the map alive as long as the key is alive.
 
-See [BEHAVIOR.md](BEHAVIOR.md) for detailed behavior and compatibility differences.
+See [behavior.md](docs/behavior.md) for detailed behavior and compatibility differences.
 
 ### Missing
 
@@ -229,11 +229,11 @@ Host API for these, some of which the engine has and only the tests use:
 go test ./...
 ```
 
-Use `go test -short ./...` to skip the external suites. See [TESTING.md](TESTING.md) for
+Use `go test -short ./...` to skip the external suites. See [testing.md](docs/testing.md) for
 conformance suite setup and regression testing guidelines.
 
 ## License
 
 Ekuma's code is licensed under [0BSD](LICENSE). All distributions must include the
 [Unicode copyright and permission notice](internal/unicode/LICENSE). See the
-[distribution notices](DISTRIBUTION.md) for additional data and dependency notices.
+[distribution notices](docs/distribution.md) for additional data and dependency notices.

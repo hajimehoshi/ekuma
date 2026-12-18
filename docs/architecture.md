@@ -298,11 +298,11 @@ Additional static invariant tests outside `internal/archtest/` include:
   `internal/icutest/upstream-paths.tsv`.
 - `license_test.go`: Verifies `SPDX-License-Identifier` and `SPDX-FileCopyrightText` headers across
   all `.go` files and checks that every `LICENSE*`/`NOTICE*` file in the repository is linked from
-  `DISTRIBUTION.md`.
+  `docs/distribution.md`.
 
 ### Where to add regression tests
 
-- **JavaScript-observable behavior**: Add a script test under [`testdata/scripts/`](testdata/scripts/README.md)
+- **JavaScript-observable behavior**: Add a script test under [`testdata/scripts/`](../testdata/scripts/README.md)
   whenever JavaScript can observe the behavior under test, even for internal package changes.
 - **Host API and internal invariants**: Add Go unit tests (`package <pkg>_test` by default, with
   `export_test.go` bridges when internal access is needed) for Go API contracts,

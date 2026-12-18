@@ -2,12 +2,12 @@
 
 ## Documentation map
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) covers package boundaries, value, object and string
+- [architecture.md](docs/architecture.md) covers package boundaries, value, object and string
   representations, the three-tier interpreter, polling, host calls and `internal/archtest`.
-- [TESTING.md](TESTING.md) covers local scripts, Test262, V8, ICU and `EKUMA_NODE_DIFF`.
-- [BEHAVIOR.md](BEHAVIOR.md) records host-visible behavior, limits and specification notes.
+- [testing.md](docs/testing.md) covers local scripts, Test262, V8, ICU and `EKUMA_NODE_DIFF`.
+- [behavior.md](docs/behavior.md) records host-visible behavior, limits and specification notes.
   See also the [host API](README.md#host-api) for VM contracts.
-- [DISTRIBUTION.md](DISTRIBUTION.md) lists licenses and third-party notices.
+- [distribution.md](docs/distribution.md) lists licenses and third-party notices.
   [license_test.go](license_test.go) checks SPDX headers and notice coverage.
 - [_bench/README.md](_bench/README.md) describes the benchmark suites and how to run them.
   [_bench/TUNING.md](_bench/TUNING.md) covers interpreter profiling and dispatch checks.
