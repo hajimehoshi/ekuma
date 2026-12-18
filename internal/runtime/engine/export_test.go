@@ -1169,3 +1169,12 @@ func IndefiniteWaiterPeak(cx *ExecutionContext, block *heap.SharedDataBlock) int
 	}
 	return 0
 }
+
+func CombinatorCount(reject heap.Value) int {
+	s := heap.ObjectExtState(reject.Object()).(*promiseResolvingState)
+	n := len(s.combinators)
+	if s.firstCombinator != (weak.Pointer[PromiseCapability]{}) {
+		n++
+	}
+	return n
+}

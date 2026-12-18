@@ -298,6 +298,18 @@ func TestPromiseCombinatorShortCircuitReleasesValues(t *testing.T) {
 			`,
 		},
 		{
+			name: "Promise.all retained reject",
+			src: `
+				var keep;
+				function C(executor) { return new Promise(executor); }
+				C.resolve = x => x;
+				Promise.all.call(C, [
+					{then(resolve) { resolve(makeBig()); }},
+					{then(resolve, reject) { keep = reject; }}
+				]);
+			`,
+		},
+		{
 			name: "Promise.allKeyed",
 			src: `
 				var never = new Promise(() => {});
@@ -648,6 +660,33 @@ func TestCachedFunctionReleasesInheritedValue(t *testing.T) {
 	}
 	if wp.Value() != nil {
 		t.Error("cached nested function retained inherited value")
+	}
+	runtime.KeepAlive(cx)
+}
+
+func TestReusedResolvingFunctionsPruneDeadCombinators(t *testing.T) {
+	cx := newTestContext(t)
+	reject := evalHelperTestScript(t, cx, "pair.js", `
+		const pair = Promise.withResolvers();
+		function C(executor) {
+			executor(pair.resolve, pair.reject);
+			return pair.promise;
+		}
+		C.resolve = x => x;
+		function run() {
+			Promise.all.call(C, [
+				{then(resolve) { resolve({}); }},
+				{then() {}}
+			]);
+		}
+		pair.reject
+	`)
+	for range 8 {
+		evalHelperTestScript(t, cx, "reuse.js", "run()")
+		runtime.GC()
+	}
+	if got := engine.CombinatorCount(reject); got > 2 {
+		t.Errorf("reused pair kept %d hooks after collection", got)
 	}
 	runtime.KeepAlive(cx)
 }

@@ -4,6 +4,8 @@
 package engine
 
 import (
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -82,23 +84,36 @@ type reactionAction struct {
 // the awaited promise, or its rejection reason when rejected is set.
 type awaitHandler func(cx *ExecutionContext, v heap.Value, rejected bool)
 
-// promiseResolvingState holds the mutable state shared by an intrinsic promise's resolving
-// functions. Clearing promise, realm, and onSettle on settlement avoids retaining them through
-// a kept resolving function.
+// promiseResolvingState holds the mutable state shared by an intrinsic promise's resolving functions.
 type promiseResolvingState struct {
 	promise         *heap.Object
 	realm           *heap.RealmPart
-	onSettle        func()
-	moreOnSettle    []func()
 	alreadyResolved bool
+
+	// Only the element handlers need the accumulated results. A constructor
+	// can reuse this pair of resolving functions across many combinators.
+	firstCombinator weak.Pointer[PromiseCapability]
+	combinators     []weak.Pointer[PromiseCapability]
 }
 
-func (s *promiseResolvingState) addOnSettle(f func()) {
-	if s.onSettle == nil {
-		s.onSettle = f
+func (s *promiseResolvingState) watch(c *PromiseCapability) {
+	if s.firstCombinator.Value() == nil {
+		s.firstCombinator = weak.Make(c)
 		return
 	}
-	s.moreOnSettle = append(s.moreOnSettle, f)
+	if len(s.combinators) == cap(s.combinators) {
+		var live int
+		for i, wp := range s.combinators {
+			heap.PollerPollAtIndex(&s.realm.Space.Poller, int64(i))
+			if wp.Value() != nil {
+				s.combinators[live] = wp
+				live++
+			}
+		}
+		poll.Clear(&s.realm.Space.Poller, s.combinators[live:])
+		s.combinators = s.combinators[:live]
+	}
+	s.combinators = append(s.combinators, weak.Make(c))
 }
 
 func (s *promiseResolvingState) claim() (*heap.Object, *heap.RealmPart, bool) {
@@ -106,18 +121,18 @@ func (s *promiseResolvingState) claim() (*heap.Object, *heap.RealmPart, bool) {
 		return nil, nil, false
 	}
 	s.alreadyResolved = true
-	p, realm, onSettle, more := s.promise, s.realm, s.onSettle, s.moreOnSettle
+	p, realm, combinators := s.promise, s.realm, s.combinators
 	s.promise = nil
 	s.realm = nil
-	s.onSettle = nil
-	s.moreOnSettle = nil
-	if onSettle != nil {
-		onSettle()
-		for i, f := range more {
-			if realm != nil {
-				heap.PollerPollAtIndex(&realm.Space.Poller, int64(i))
-			}
-			f()
+	s.combinators = nil
+	if c := s.firstCombinator.Value(); c != nil {
+		c.discardElements()
+	}
+	s.firstCombinator = weak.Pointer[PromiseCapability]{}
+	for i, wp := range combinators {
+		heap.PollerPollAtIndex(&realm.Space.Poller, int64(i))
+		if c := wp.Value(); c != nil {
+			c.discardElements()
 		}
 	}
 	return p, realm, true
@@ -135,10 +150,7 @@ type PromiseCapability struct {
 	// functions are created.
 	state *promiseResolvingState
 
-	// onSettle and moreOnSettle run once when an intrinsic capability is first settled,
-	// if registered before state is allocated.
-	onSettle     func()
-	moreOnSettle []func()
+	onSettle func()
 
 	// intrinsic is set when the agent created the promise and its resolving functions are
 	// the ones of CreateResolvingFunctions, which then share alreadyResolved.
@@ -154,35 +166,34 @@ func isIntrinsicNative(o *heap.Object, n heap.Native) bool {
 	return fn != nil && fn.Info() != nil && fn.Info().Native().Index() == n.Index()
 }
 
-// SetOnSettle registers f to run once when c is first settled, if c uses intrinsic resolving
-// functions belonging to its promise. If an intrinsic capability is already settled, f runs
-// immediately.
+// SetOnSettle registers a combinator's cleanup for intrinsic resolving functions.
+// Each capability can register one cleanup.
 func (c *PromiseCapability) SetOnSettle(f func()) {
-	if c.intrinsic {
-		if c.isAlreadyResolved() {
-			f()
+	s := c.state
+	if !c.intrinsic {
+		if !isIntrinsicNative(c.resolve, nativePromiseResolveFunction) || !isIntrinsicNative(c.reject, nativePromiseRejectFunction) {
 			return
 		}
-		if c.state != nil {
-			c.state.addOnSettle(f)
+		s, _ = heap.ObjectExtState(c.resolve).(*promiseResolvingState)
+		if s == nil || s != heap.ObjectExtState(c.reject) || s.promise != c.promise {
 			return
 		}
-		if c.onSettle == nil {
-			c.onSettle = f
-		} else {
-			c.moreOnSettle = append(c.moreOnSettle, f)
-		}
+	}
+	if c.alreadyResolved || (s != nil && s.alreadyResolved) {
+		f()
 		return
 	}
-	if c.promise == nil || !isIntrinsicNative(c.resolve, nativePromiseResolveFunction) || !isIntrinsicNative(c.reject, nativePromiseRejectFunction) {
-		return
+	c.onSettle = f
+	if s != nil {
+		s.watch(c)
 	}
-	s, ok := heap.ObjectExtState(c.resolve).(*promiseResolvingState)
-	rs, rok := heap.ObjectExtState(c.reject).(*promiseResolvingState)
-	if !ok || !rok || s != rs || s.alreadyResolved || s.promise != c.promise {
-		return
+}
+
+func (c *PromiseCapability) discardElements() {
+	if f := c.onSettle; f != nil {
+		c.onSettle = nil
+		f()
 	}
-	s.addOnSettle(f)
 }
 
 func (c *PromiseCapability) isAlreadyResolved() bool {
@@ -201,19 +212,8 @@ func (c *PromiseCapability) markResolved() (*heap.Object, *heap.RealmPart, bool)
 		return nil, nil, false
 	}
 	c.alreadyResolved = true
-	onSettle, more := c.onSettle, c.moreOnSettle
-	c.onSettle = nil
-	c.moreOnSettle = nil
+	c.discardElements()
 	realm := heap.ObjectCreationRealm(c.promise)
-	if onSettle != nil {
-		onSettle()
-		for i, f := range more {
-			if realm != nil {
-				heap.PollerPollAtIndex(&realm.Space.Poller, int64(i))
-			}
-			f()
-		}
-	}
 	return c.promise, realm, true
 }
 
@@ -321,11 +321,10 @@ func (cx *ExecutionContext) createResolvingFunctions(c *PromiseCapability) {
 	if !c.alreadyResolved {
 		s.promise = c.promise
 		s.realm = cx.realmPart
-		s.onSettle = c.onSettle
-		s.moreOnSettle = c.moreOnSettle
+		if c.onSettle != nil {
+			s.watch(c)
+		}
 	}
-	c.onSettle = nil
-	c.moreOnSettle = nil
 	c.state = s
 	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, s)
 	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, s)
@@ -449,39 +448,22 @@ func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v heap.Value
 	return cx.Call(heap.ValueRawObject(cx.CapabilityResolve(c)), heap.Undefined, v)
 }
 
-func (c *PromiseCapability) hasOnSettle() bool {
-	return c.onSettle != nil || (c.state != nil && c.state.onSettle != nil)
-}
-
 // CallCapabilityResolve calls the [[Resolve]] function of c with v and returns its result, as
 // [ExecutionContext.ResolveCapability] does, and shows the frame of the function where the call
 // can be observed.
 func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v heap.Value) heap.Value {
-	if !c.hasOnSettle() && cx.quietJobs().tryCallCapabilityResolve(c, v) {
-		return heap.Undefined
+	if c.canSettleDirectly(cx) {
+		if c.isAlreadyResolved() {
+			return heap.Undefined
+		}
+		if then, ok := cx.Quiet().ResolutionThen(c.promise, v); ok {
+			if p, _, claimed := c.markResolved(); claimed {
+				cx.resolvePromiseWithThen(p, v, then)
+			}
+			return heap.Undefined
+		}
 	}
 	return cx.Call(heap.ValueRawObject(cx.CapabilityResolve(c)), heap.Undefined, v)
-}
-
-func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v heap.Value) bool {
-	if !c.canSettleDirectly(q.cx) {
-		return false
-	}
-	if c.isAlreadyResolved() {
-		return true
-	}
-	then, ok := q.cx.Quiet().ResolutionThen(c.promise, v)
-	if !ok {
-		return false
-	}
-	c.alreadyResolved = true
-	if c.state != nil {
-		c.state.alreadyResolved = true
-		c.state.promise = nil
-		c.state.realm = nil
-	}
-	q.cx.resolvePromiseWithThen(c.promise, v, then)
-	return true
 }
 
 // RejectCapability calls the [[Reject]] function of c with v and returns its result.
