@@ -817,3 +817,14 @@ func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
 		}
 	})
 }
+
+func TestInterruptCacheSweep(t *testing.T) {
+	cx := newTestContext(t)
+	cause := errors.New("stop during cache sweep")
+	if err := engine.InterruptCacheSweep(cx, cause); !errors.Is(err, cause) {
+		t.Errorf("cache sweep returned %v, want interruption with %v", err, cause)
+	}
+	if cx.Running() {
+		t.Error("agent still running after the interrupted sweep")
+	}
+}

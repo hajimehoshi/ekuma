@@ -182,6 +182,13 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (
 			}
 			return
 		}
+		// The cache sweep can poll and interrupt an otherwise completed call.
+		defer func() {
+			cx.entered.Add(-1)
+			if !wasRunning && cx.unusable.Load() {
+				cx.Discard()
+			}
+		}()
 		if outermost {
 			heap.SpaceClearKeptObjects(cx.space)
 			heap.SpaceReleaseTransCache(cx.space)
@@ -196,10 +203,6 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (
 					})
 				}
 			}
-		}
-		cx.entered.Add(-1)
-		if !wasRunning && cx.unusable.Load() {
-			cx.Discard()
 		}
 	}()
 	// A nested call cannot resume a stopped execution.

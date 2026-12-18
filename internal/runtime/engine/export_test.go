@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -1138,3 +1139,18 @@ func FunctionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) 
 func RealmPartOf(cx *ExecutionContext) *heap.RealmPart { return cx.realmPart }
 func SpaceOf(cx *ExecutionContext) *heap.Space         { return cx.space }
 func PollerOf(cx *ExecutionContext) *heap.Poller       { return &cx.space.Poller }
+
+func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = cx.RecoverInterrupt(r)
+		}
+	}()
+	_, err = cx.enterNoJobs(func() heap.Value {
+		cx.compiledCaches.evals = make([]weak.Pointer[evalCache], poll.Interval)
+		cx.compiledCaches.epoch = ^heap.CurrentGCEpoch()
+		cx.Interrupt(cause)
+		return heap.Undefined
+	})
+	return err
+}
