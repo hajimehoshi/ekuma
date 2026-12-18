@@ -3,6 +3,17 @@
 
 package number
 
+import "math"
+
+func (d Decimal) Coefficient() string {
+	return d.digits
+}
+
+func (f *Formatter) DigitParts(s string) []Part {
+	parts, _ := f.digitParts(nil, s, false, math.MaxInt, math.MaxInt)
+	return parts
+}
+
 var (
 	ParseExponent       = parseExponent
 	DecimalFromAdjusted = decimalFromAdjusted

@@ -12,8 +12,11 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -980,5 +983,82 @@ func TestCollatorLargeSuffix(t *testing.T) {
 	`)
 	if got != "true" {
 		t.Error("incorrect primary order with a large suffix")
+	}
+}
+
+func TestNumberPartLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, options, kind, want string
+	}{
+		{
+			name:    "fraction",
+			input:   `"1." + "1".repeat(1500000) + "e0"`,
+			options: "minimumFractionDigits:20",
+			kind:    "fraction",
+			want:    "11111111111111111111",
+		},
+		{
+			name:    "integer",
+			input:   `"12345678901234567890." + "1".repeat(1500000)`,
+			options: "maximumFractionDigits:0, useGrouping:false",
+			kind:    "integer",
+			want:    "12345678901234567890",
+		},
+		{
+			name:    "grouped",
+			input:   `10n ** 1500000n`,
+			options: `minimumFractionDigits:20, useGrouping:"auto"`,
+			kind:    "fraction",
+			want:    "00000000000000000000",
+		},
+	} {
+		for _, method := range []string{"formatToParts", "formatRangeToParts"} {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
+				if tc.name == "grouped" && (testing.Short() || limits.SmallAddressSpace) {
+					t.Skip("materializes a million part records")
+				}
+				var vm ekuma.VM
+				var part ekuma.Value
+				var ref weak.Pointer[byte]
+				func() {
+					// The input is observable here. The temporary decimal and
+					// formatted buffers are checked in the number package.
+					s, err := vm.ParseScript(t.Context(), "parts.js", `
+						(() => {
+							const x = `+tc.input+`;
+							const f = new Intl.NumberFormat("en", {`+tc.options+`});
+							const parts = f.`+method+`(x, 2);
+							return [x, parts.find(p => p.type === "`+tc.kind+`").value];
+						})()`)
+					if err != nil {
+						t.Fatal(err)
+					}
+					result, err := s.Evaluate(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					part, err = result.Get(t.Context(), "1")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.name != "grouped" {
+						input, err := result.Get(t.Context(), "0")
+						if err != nil {
+							t.Fatal(err)
+						}
+						ref = weak.Make(unsafe.StringData(input.String()))
+						runtime.KeepAlive(input)
+					}
+				}()
+				runtime.GC()
+				runtime.GC()
+				if ref.Value() != nil {
+					t.Error("part retained the input string")
+				}
+				if got := part.String(); got != tc.want {
+					t.Errorf("got %q, want %q", got, tc.want)
+				}
+			})
+		}
 	}
 }

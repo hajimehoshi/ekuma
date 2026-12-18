@@ -744,6 +744,26 @@ const pollGroups = 1 << 14
 func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxBytes, maxParts int) ([]Part, bool) {
 	intDigits, frac, hasFrac := strings.Cut(s, ".")
 	var parts []Part
+	// Both single values and range endpoints expose these slices independently.
+	appendDigits := func(typ, digits string) {
+		if f.digits == nil {
+			digits = detachDigits(poller, digits, len(s))
+		} else {
+			digits = Transliterate(poller, f.digits, digits)
+		}
+		part := Part{
+			Type:  typ,
+			Value: digits,
+		}
+		if typ == "fraction" {
+			parts = append(parts, Part{
+				Type:  "decimal",
+				Value: f.decimal,
+			}, part)
+		} else {
+			parts = append(parts, part)
+		}
+	}
 	p := f.standard
 	n := len(intDigits)
 	digitBytes := 1
@@ -818,10 +838,7 @@ func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxByt
 				if g == numGroups-1 {
 					size = p.primary
 				}
-				parts = append(parts, Part{
-					Type:  "integer",
-					Value: Transliterate(poller, f.digits, intDigits[pos:pos+size]),
-				})
+				appendDigits("integer", intDigits[pos:pos+size])
 				pos += size
 				if g < numGroups-1 {
 					parts = append(parts, Part{
@@ -840,19 +857,10 @@ func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxByt
 		if poller != nil && n >= scanStep {
 			poller.Poll()
 		}
-		parts = append(parts, Part{
-			Type:  "integer",
-			Value: Transliterate(poller, f.digits, intDigits),
-		})
+		appendDigits("integer", intDigits)
 	}
 	if hasFrac {
-		parts = append(parts, Part{
-			Type:  "decimal",
-			Value: f.decimal,
-		}, Part{
-			Type:  "fraction",
-			Value: Transliterate(poller, f.digits, frac),
-		})
+		appendDigits("fraction", frac)
 	}
 	return parts, true
 }

@@ -174,6 +174,13 @@ func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 	return xstrings.TrimWhiteSpace(poller, s, start, end)
 }
 
+func detachDigits(poller poll.Poller, digits string, backing int) string {
+	if !limits.ShouldDetach(len(digits), backing) {
+		return digits
+	}
+	return wtf8.Clone(poller, digits)
+}
+
 // Parse returns the Intl mathematical value of the String s as ToIntlMathematicalValue
 // converts it: the exact value of a StringNumericLiteral, not-a-number for any other string,
 // and an infinity or zero for a value that rounds to one as a Number. poller, which may be nil,
@@ -231,9 +238,7 @@ func ParseBacked(poller poll.Poller, s string, backingLen int) Decimal {
 	if !ok {
 		return nan()
 	}
-	if limits.ShouldDetach(len(d.digits), backingLen) {
-		d.digits = string(wtf8.Clone(poller, wtf8.String(d.digits)))
-	}
+	d.digits = detachDigits(poller, d.digits, backingLen)
 	d.neg = neg
 	return roundedToNumber(poller, d, s)
 }
@@ -611,9 +616,9 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 		}
 	}
 	if up {
-		q = addOne(poller, q)
+		return addOne(poller, q)
 	}
-	return q
+	return detachDigits(poller, q, len(x.digits))
 }
 
 func cmpInt(a, b int64) int {

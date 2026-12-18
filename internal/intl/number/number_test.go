@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
@@ -1459,4 +1461,47 @@ func TestParseLongFraction(t *testing.T) {
 	if d.String() != input[:len(input)-1] {
 		t.Error("long fraction lost significant digits")
 	}
+}
+
+func TestNumberPartBacking(t *testing.T) {
+	check := func(t *testing.T, makePart func() (weak.Pointer[byte], string)) {
+		t.Helper()
+		ref, part := makePart()
+		if len(part) != 20 {
+			t.Fatalf("expected a 20-digit part, got %d digits", len(part))
+		}
+		runtime.GC()
+		runtime.GC()
+		if ref.Value() != nil {
+			t.Error("part retains the original digit buffer")
+		}
+		runtime.KeepAlive(part)
+	}
+	t.Run("coefficient", func(t *testing.T) {
+		check(t, func() (weak.Pointer[byte], string) {
+			x := number.Parse(nil, "12345678901234567890."+strings.Repeat("1", 1<<20))
+			d := number.Digits{
+				MinimumIntegerDigits: 1,
+				RoundingType:         number.FractionDigits,
+				RoundingIncrement:    1,
+				RoundingMode:         "halfExpand",
+			}
+			s, _ := d.FormatToString(nil, x)
+			return weak.Make(unsafe.StringData(x.Coefficient())), s
+		})
+	})
+	t.Run("fraction", func(t *testing.T) {
+		check(t, func() (weak.Pointer[byte], string) {
+			f := number.NewFormatter(&number.Options{
+				Locale:          "en",
+				NumberingSystem: "latn",
+				Style:           "decimal",
+				UseGrouping:     "auto",
+				Notation:        "standard",
+			})
+			s := strings.Repeat("9", 1<<15) + "." + strings.Repeat("0", 20)
+			parts := f.DigitParts(s)
+			return weak.Make(unsafe.StringData(s)), parts[len(parts)-1].Value
+		})
+	})
 }
