@@ -1224,7 +1224,7 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 // SplitUnmodified returns the array of at most lim strings that splitting s by the matches of re
 // makes, when [Context.UnmodifiedRegExpMatcher] accepts r. It returns [heap.FastOverflow] when
 // the result would exceed [heap.MaxValueSliceLen], or [heap.FastDeclined] otherwise.
-func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value, lim uint32, unicodeMatching bool) (heap.Value, heap.FastResult) {
+func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value, lim uint32, unicodeMatching bool) (result heap.Value, status heap.FastResult) {
 	if qx.UnmodifiedRegExpMatcher(r) == nil {
 		return heap.Undefined, heap.FastDeclined
 	}
@@ -1251,10 +1251,16 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		}
 		return heap.ObjectValue(qx.newArray([]heap.Value{s})), heap.FastOK
 	}
+	var lastMatch heap.LegacyRegExpMatch
+	// The match precedes the append that can overflow. A declined split is retried.
+	defer func() {
+		if (status == heap.FastOK || status == heap.FastOverflow) && lastMatch.HasMatch() {
+			heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
+		}
+	}()
 	if qx.discard {
 		var count uint64
 		var pacer poll.Pacer
-		var lastMatch heap.LegacyRegExpMatch
 		p, q := 0, 0
 		for q < size {
 			pacer.Step(&qx.realm.Poller)
@@ -1277,7 +1283,6 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			}
 			count++
 			if count == uint64(lim) {
-				heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
 				return heap.Undefined, heap.FastOK
 			}
 			p = end
@@ -1288,7 +1293,6 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 				}
 				count += add
 				if count == uint64(lim) {
-					heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
 					return heap.Undefined, heap.FastOK
 				}
 			}
@@ -1297,14 +1301,10 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		if int64(count) >= maxLen {
 			return heap.Undefined, heap.FastOverflow
 		}
-		if lastMatch.HasMatch() {
-			heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
-		}
 		return heap.Undefined, heap.FastOK
 	}
 	var out []heap.Value
 	var pacer poll.Pacer
-	var lastMatch heap.LegacyRegExpMatch
 	p, q := 0, 0
 	for q < size {
 		pacer.Step(&qx.realm.Poller)
@@ -1327,7 +1327,6 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			return heap.Undefined, heap.FastOverflow
 		}
 		if uint32(len(out)) == lim {
-			heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
 			return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 		}
 		p = end
@@ -1337,7 +1336,6 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 				return heap.Undefined, heap.FastOverflow
 			}
 			if uint32(len(out)) == lim {
-				heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
 				return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 			}
 		}
@@ -1346,9 +1344,6 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 	var ok bool
 	if out, ok = heap.AppendValue(out, qx.substring(s, p, size)); !ok {
 		return heap.Undefined, heap.FastOverflow
-	}
-	if lastMatch.HasMatch() {
-		heap.RealmUpdateLegacyRegExpStaticPropertiesMatch(qx.realm, s, &lastMatch)
 	}
 	return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 }

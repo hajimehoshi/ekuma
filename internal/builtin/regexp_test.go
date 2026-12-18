@@ -656,11 +656,12 @@ func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
 
 	script, err := cx.ParseScript(nil, "regexp_split_limit.js", wtf8.String(`
 		function checkThrows(fn) {
+			/initial/.exec("initial");
 			try {
 				fn();
 				return false;
 			} catch (e) {
-				return e instanceof RangeError;
+				return e instanceof RangeError && RegExp.lastMatch === ",";
 			}
 		}
 		// 5 pieces > limit 4: both used and discarded (expression-statement) must throw RangeError.
