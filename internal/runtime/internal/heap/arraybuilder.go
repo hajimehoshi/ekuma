@@ -7,13 +7,14 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// ArrayBuilder collects the elements of a new array.
+// ArrayBuilder collects the elements of a new array. It must not be copied after the first append.
 type ArrayBuilder struct {
 	realm *RealmPart
 	room  int
@@ -23,6 +24,8 @@ type ArrayBuilder struct {
 	// with a narrower storage (a non-number for itemsBoxed, or a non-int32 number for
 	// itemsNums), or it has taken []float64 elements that are presumed not to be all int32.
 	noPromote bool
+	// filterPos counts input positions through the last accepted element, or zero outside filter.
+	filterPos uint32
 	ints      []int32
 	nums      []float64
 	vals      []Value
@@ -33,7 +36,7 @@ func growPackedCap(n int) int {
 	return packedCapacity(n, n+1)
 }
 
-// RealmNewArrayBuilder returns a builder of an array with room for n elements.
+// RealmNewArrayBuilder returns a builder for an array of approximately n elements.
 func RealmNewArrayBuilder(r *RealmPart, n int) ArrayBuilder {
 	b := ArrayBuilder{
 		realm: r,
@@ -166,6 +169,12 @@ func (b *ArrayBuilder) Append(v Value) bool {
 	return b.append(v)
 }
 
+// AppendFiltered is [ArrayBuilder.Append] for a value selected at array index i.
+func (b *ArrayBuilder) AppendFiltered(v Value, i uint32) bool {
+	b.filterPos = i + 1
+	return b.Append(v)
+}
+
 // append is Append when vals has no room.
 //
 //go:noinline
@@ -199,19 +208,14 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		if v.o == numberObject {
 			if iv, ok := isInt32Val(v.n); ok {
 				if cap(b.ints) == 0 {
-					b.ints = poll.MakeSliceCap[int32](p, 0, b.room)
-				} else if n := len(b.ints); n >= poll.Interval {
-					b.ints = appendSlice(p, b.ints, []int32{iv})
-					return true
-				} else if n >= packedGrowthThreshold && n < MaxPresizedElems {
-					grown := poll.MakeSliceCap[int32](p, n, min(2*n, MaxPresizedElems))
-					copy(grown, b.ints)
-					b.ints = grown
+					b.ints = filterInts.allocate(b, 0, b.initialRoom())
+				} else if len(b.ints) >= packedGrowthThreshold {
+					return b.appendInts([]int32{iv})
 				}
 				b.ints = append(b.ints, iv)
 				return true
 			}
-			nums := poll.MakeSliceCap[float64](p, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
+			nums := filterNums.allocate(b, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
 			widenInts(p, nums, b.ints)
 			b.nums = append(nums, v.n)
 			b.ints = nil
@@ -223,7 +227,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		if int64(len(b.ints)) >= limit {
 			return false
 		}
-		vals := poll.MakeSliceCap[Value](p, len(b.ints), b.growValueCap(cap(b.ints), len(b.ints)+1, limit))
+		vals := filterValues.allocate(b, len(b.ints), b.growValueCap(cap(b.ints), len(b.ints)+1, limit))
 		boxInts(p, vals, b.ints)
 		b.vals = append(vals, v)
 		b.ints = nil
@@ -245,14 +249,8 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 				}
 				b.noPromote = true
 			}
-			if n >= poll.Interval {
-				b.nums = appendSlice(p, b.nums, []float64{v.n})
-				return true
-			}
-			if n >= packedGrowthThreshold && n < MaxPresizedElems {
-				grown := poll.MakeSliceCap[float64](p, n, min(2*n, MaxPresizedElems))
-				copy(grown, b.nums)
-				b.nums = grown
+			if n >= packedGrowthThreshold {
+				return b.appendNums([]float64{v.n})
 			}
 			b.nums = append(b.nums, v.n)
 			return true
@@ -311,7 +309,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		return false
 	}
 	if cap(b.vals) == 0 {
-		room := b.room
+		room := b.initialRoom()
 		if int64(room) > limit {
 			room = int(limit)
 		}
@@ -320,16 +318,81 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		}
 		b.vals = poll.MakeSliceCap[Value](p, 0, room)
 	} else if n == cap(b.vals) {
-		grown := poll.MakeSliceCap[Value](p, n, b.growValueCap(cap(b.vals), n+1, limit))
-		Copy(p, grown, b.vals)
-		b.vals = grown
+		b.vals = filterValues.grow(b, b.vals, b.growValueCap(n, n+1, limit))
 	}
 	b.vals = append(b.vals, v)
 	return true
 }
 
+// Large filters can stop at any output length. Only the first block is
+// reusable, and only after the builder has copied it into a larger slice.
+type filterBlockPool[T any] struct {
+	blocks sync.Pool
+}
+
+var (
+	filterInts   filterBlockPool[int32]
+	filterNums   filterBlockPool[float64]
+	filterValues filterBlockPool[Value]
+)
+
+func (p *filterBlockPool[T]) allocate(b *ArrayBuilder, n, capacity int) []T {
+	if b.filterPos != 0 && b.room > MaxPresizedElems && capacity == MaxPresizedElems {
+		if block, ok := p.blocks.Get().(*[MaxPresizedElems]T); ok {
+			return block[:n]
+		}
+	}
+	return poll.MakeSliceCap[T](b.realm, n, capacity)
+}
+
+func (p *filterBlockPool[T]) grow(b *ArrayBuilder, src []T, capacity int) []T {
+	dst := poll.MakeSliceCap[T](b.realm, len(src), capacity)
+	Copy(&b.realm.Poller, dst, src)
+	if b.filterPos != 0 && b.room > MaxPresizedElems && cap(src) == MaxPresizedElems {
+		block := (*[MaxPresizedElems]T)(src[:cap(src)])
+		poll.Clear(b.realm, block[:])
+		p.blocks.Put(block)
+	}
+	return dst
+}
+
+// Map produces one result per input until the first hole. Start with
+// a fraction of the dense length, then grow toward it in bounded steps.
+const mapGrowthFactor = 16
+
+func (b *ArrayBuilder) initialRoom() int {
+	if b.room > MaxPresizedElems && b.filterPos == 0 {
+		return min(MaxPresizedElems, (b.room+mapGrowthFactor-1)/mapGrowthFactor)
+	}
+	return min(b.room, MaxPresizedElems)
+}
+
 func (b *ArrayBuilder) growCap(curCap, need int) int {
-	return max(b.room, packedCapacity(curCap, need))
+	if need <= curCap {
+		return curCap
+	}
+	grown := packedCapacity(curCap, need)
+	if curCap == 0 {
+		return max(grown, b.initialRoom())
+	}
+	if b.room <= MaxPresizedElems || curCap >= b.room {
+		return max(grown, b.room)
+	}
+	if b.filterPos == 0 {
+		return max(need, min(b.room, mapGrowthFactor*curCap))
+	}
+
+	// The preceding positions yielded curCap matches. Reestimate at
+	// each growth and leave room for at most the remaining input.
+	seen := uint64(b.filterPos - 1)
+	if seen < uint64(curCap) || seen >= uint64(b.room) {
+		return grown
+	}
+	// The array length and position fit in 32 bits. Round up so that a
+	// steady match rate fills the result without an extra growth.
+	estimate := (uint64(b.room)*uint64(curCap) + seen - 1) / seen
+	upper := uint64(b.room) - seen + uint64(curCap)
+	return max(need, int(min(upper, 4*uint64(curCap), max(estimate, uint64(grown)))))
 }
 
 func packedCapacity(room, need int) int {
@@ -337,17 +400,10 @@ func packedCapacity(room, need int) int {
 }
 
 func (b *ArrayBuilder) growValueCap(curCap, need int, limit int64) int {
-	c := int64(curCap)
-	var grown int64
-	if c == 0 {
-		grown = 8
-	} else if c < MaxPresizedElems {
-		grown = min(2*c, MaxPresizedElems)
-	} else {
-		grown = c + c/4
+	if curCap == 0 {
+		need = max(need, 8)
 	}
-	c = min(max(int64(need), int64(b.room), grown), limit)
-	return int(c)
+	return int(min(int64(b.growCap(curCap, need)), limit))
 }
 
 // AppendElementsOf appends all elements of src to b when src is an array with an own data
@@ -391,9 +447,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 		n := len(b.ints)
 		newLen := n + len(src)
 		if newLen > cap(b.ints) {
-			grown := poll.MakeSliceCap[int32](p, newLen, b.growCap(cap(b.ints), newLen))
-			Copy(p, grown, b.ints)
-			b.ints = grown
+			b.ints = filterInts.grow(b, b.ints, b.growCap(cap(b.ints), newLen))[:newLen]
 		} else {
 			b.ints = b.ints[:newLen]
 		}
@@ -401,7 +455,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 		return true
 	case itemsNums:
 		if cap(b.nums) == 0 {
-			b.nums = poll.MakeSliceCap[float64](p, len(src), max(len(src), b.room))
+			b.nums = poll.MakeSliceCap[float64](p, len(src), max(len(src), b.initialRoom()))
 			widenInts(p, b.nums, src)
 			return true
 		}
@@ -479,9 +533,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 		n := len(b.nums)
 		newLen := n + len(src)
 		if newLen > cap(b.nums) {
-			grown := poll.MakeSliceCap[float64](p, newLen, b.growCap(cap(b.nums), newLen))
-			Copy(p, grown, b.nums)
-			b.nums = grown
+			b.nums = filterNums.grow(b, b.nums, b.growCap(cap(b.nums), newLen))[:newLen]
 		} else {
 			b.nums = b.nums[:newLen]
 		}
@@ -731,19 +783,19 @@ func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
 		if int64(len(b.ints)) == int64(n) || int64(len(b.ints)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
-		room := keptRoom(len(b.ints), max(cap(b.ints), b.room))
+		room := keptRoom(len(b.ints), max(cap(b.ints), b.initialRoom()))
 		vals = poll.MakeSliceCap[Value](p, len(b.ints), valueRoom(len(b.ints), room))
 		boxInts(p, vals, b.ints)
 	case itemsNums:
 		if int64(len(b.nums)) == int64(n) || int64(len(b.nums)) > maxDenseValueSliceLen.Load() {
 			return b.Array(n)
 		}
-		room := keptRoom(len(b.nums), max(cap(b.nums), b.room))
+		room := keptRoom(len(b.nums), max(cap(b.nums), b.initialRoom()))
 		vals = poll.MakeSliceCap[Value](p, len(b.nums), valueRoom(len(b.nums), room))
 		boxNums(p, vals, b.nums)
 	default:
 		if cap(vals) == 0 {
-			vals = poll.MakeSliceCap[Value](p, 0, valueRoom(0, keptRoom(0, b.room)))
+			vals = poll.MakeSliceCap[Value](p, 0, valueRoom(0, keptRoom(0, b.initialRoom())))
 		}
 	}
 	return RealmNewArrayOfLength(b.realm, vals, n)

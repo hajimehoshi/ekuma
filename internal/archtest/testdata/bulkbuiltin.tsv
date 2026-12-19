@@ -50,7 +50,6 @@ runtime/engine.copyWithinSlow	overlapping copy in polled chunks
 runtime/engine.generator.closeUpvals	unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close
 runtime/engine.tryClearArgs	short argument lists below poll.Interval
 runtime/engine.tryCopyArgs	short argument lists below poll.Interval
-runtime/internal/heap.ArrayBuilder.appendSlow	copies n < MaxPresizedElems packed numbers
 runtime/internal/heap.NewBigIntFromWords	copies inline BigInt magnitude of at most BigIntInlineWords+1 words
 runtime/internal/heap.NewObjectLit	copies at most maxInstanceSlots (16) slots
 runtime/internal/heap.Object.appendNum	copies n < MaxPresizedElems packed numbers

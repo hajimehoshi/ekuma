@@ -48,7 +48,7 @@ func (q Context) ArraySpeciesCreatePlain(o *heap.Object, n int64) (*heap.Object,
 	return r.ArrayCreate(uint32(n), heap.RealmIntrinsic(r, heap.IntrinsicArrayPrototype)), true
 }
 
-// NewArrayBuilder returns a builder of an array with room for n elements.
+// NewArrayBuilder returns a builder for an array of approximately n elements.
 func (q Context) NewArrayBuilder(n int) heap.ArrayBuilder {
 	return heap.RealmNewArrayBuilder(q.realm, n)
 }

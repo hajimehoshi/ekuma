@@ -1,8 +1,6 @@
 # Non-test functions across runtime packages with bounded narrowing integer conversions.
 # Format: <symbol>\t<justification> (sorted lexicographically).
 builtin.arrayBufferResize	checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)
-builtin.arrayFilter	clamped to min(l.n, int64(storage.ElementCount(...))), an int
-builtin.arrayMap	clamped to min(l.n, int64(storage.ElementCount(...))), an int
 builtin.arraySort	clamped to min(n, int64(storage.ElementCount(...))), an int
 builtin.builtinExecRaw	checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)
 builtin.constructTypedArray	checked offset, newByteLength <= b.ByteLength() and n <= MaxBufferLength via newTypedArray
@@ -83,6 +81,7 @@ runtime/engine.agent.execQuiet	guarded by 0 <= j < int64(v.StringLength()) (an i
 runtime/engine.bigIntMagnitude	splits uint64 into 32-bit big.Word halves when bits.UintSize == 32
 runtime/engine.compareBigFloat	IEEE 754 float64 exponent bits (<= 2047)
 runtime/internal/heap.ArrayBuilder.appendSlow	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.ArrayBuilder.growCap	bounded by room - seen + curCap <= room since seen >= curCap
 runtime/internal/heap.ArrayBuilder.growValueCap	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 runtime/internal/heap.MakeValues	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
 runtime/internal/heap.MakeValuesCap	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)

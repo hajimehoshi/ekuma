@@ -1201,7 +1201,7 @@ func arrayMap(cx *engine.ExecutionContext, this value.Value, args []value.Value)
 			vals, r, hole = mapUntilHole(&l, small[:0])
 			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(l.n))
 		} else {
-			b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(value.ElementCount(value.ObjectValue(l.o))))))
+			b := l.arrayBuilder()
 			r, hole = mapUntilHoleInto(&l, &b)
 			if hole {
 				// The elements after a hole are stored one by one, into the room of b.
@@ -1276,7 +1276,7 @@ func arrayFilter(cx *engine.ExecutionContext, this value.Value, args []value.Val
 				}
 			}
 		}
-		b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(value.ElementCount(value.ObjectValue(l.o))))))
+		b := l.arrayBuilder()
 		var count uint32
 		for {
 			v, r, ok := l.next()
@@ -1284,7 +1284,7 @@ func arrayFilter(cx *engine.ExecutionContext, this value.Value, args []value.Val
 				return value.ObjectValue(b.Array(count))
 			}
 			if value.ToBoolean(r) {
-				if !b.Append(v) {
+				if !b.AppendFiltered(v, uint32(l.i)) {
 					cx.ThrowRangeError("invalid array length")
 				}
 				count++
@@ -2173,6 +2173,10 @@ func newEachLoop(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		skipHoles: skipHoles,
 		i:         -1,
 	}
+}
+
+func (l *eachLoop) arrayBuilder() value.ArrayBuilder {
+	return l.cx.Quiet().NewArrayBuilder(value.ElementCount(value.ObjectValue(l.o)))
 }
 
 // next calls the callback with the next element. It returns the element and the result of

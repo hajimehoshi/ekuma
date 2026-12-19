@@ -3166,6 +3166,26 @@ func BenchmarkPerfOptimizations(b *testing.B) {
 			run:   `Array.from(a);`,
 		},
 		{
+			name:  "ArrayMapLarge",
+			setup: `const a = Array(131072).fill(1);`,
+			run:   `a.map(x => x + 1);`,
+		},
+		{
+			name:  "ArrayFilterLarge",
+			setup: `const a = Array(131072).fill(1);`,
+			run:   `a.filter(x => x);`,
+		},
+		{
+			name:  "ArrayFilterPrefix",
+			setup: `const a = Array(131072).fill(1);`,
+			run:   `a.filter((_, i) => i < 20000);`,
+		},
+		{
+			name:  "ArrayFilterChangingRate",
+			setup: `const a = Array(131072).fill(1);`,
+			run:   `a.filter((_, i) => i % 16 === 0 || i >= 65536);`,
+		},
+		{
 			name:  "ArrayFilterInts",
 			setup: `const a = Array.from({ length: 1024 }, (_, i) => i);`,
 			run:   `a.filter(x => (x & 1) === 0);`,

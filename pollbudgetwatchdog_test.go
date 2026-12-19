@@ -337,6 +337,15 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "iterator", "words.values().includes(bKey)", 96, tightMaxGap, false)
 	})
 
+	t.Run("ArrayPresize", func(t *testing.T) {
+		evalSetup("presize.js", fmt.Sprintf(`
+			const boxedItems = Array(%d).fill(null);
+			function stopAtSecond(v, i) { if (i === 1) throw 0; return true }
+		`, pickSize(1000000, 400000)))
+		runJS(t, "map", "boxedItems.map(stopAtSecond)", 0, 2<<20, true)
+		runJS(t, "filter", "boxedItems.filter(stopAtSecond)", 0, 2<<20, true)
+	})
+
 	t.Run("Strings", func(t *testing.T) {
 		runJS(t, "isWellFormed_hangul", "S_HANGUL.isWellFormed()", 10, tightMaxGap, false)
 		runJS(t, "toWellFormed_surrogate", "S_SURROGATE.toWellFormed().length", 10, defaultMaxGap, false)
