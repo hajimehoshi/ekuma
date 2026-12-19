@@ -8,6 +8,7 @@ import (
 	"math/bits"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -125,45 +126,8 @@ func (cx *ExecutionContext) shiftBigInt(a, b *big.Int, right bool) heap.Value {
 	if !right {
 		cx.CheckBigIntBits(int64(a.BitLen()) + int64(n))
 	}
-	if len(a.Bits())+n/bits.UintSize > poll.Interval {
-		return cx.shiftLargeBigInt(a, n, right)
-	}
 	if right {
-		return cx.NewBigInt(new(big.Int).Rsh(a, uint(n)))
+		return cx.NewBigInt(numconv.RshBigInt(cx, new(big.Int), a, uint(n)))
 	}
-	return cx.NewBigInt(new(big.Int).Lsh(a, uint(n)))
-}
-
-func (cx *ExecutionContext) shiftLargeBigInt(a *big.Int, n int, right bool) heap.Value {
-	cx.Poll()
-	offset, shift := n/bits.UintSize, n%bits.UintSize
-	x := signedWords{
-		magnitude: a.Bits(),
-		negative:  a.Sign() < 0,
-	}
-	// For a right shift, consume even the discarded low words to propagate
-	// the borrow of a negative operand through any trailing zeros.
-	size := len(x.magnitude) + 1
-	if right {
-		z := make([]big.Word, size-offset)
-		var prev uint
-		for i := range size + 1 {
-			cx.PollAt(int64(i))
-			w := x.word(i)
-			if i > offset {
-				z[i-offset-1] = big.Word(prev>>shift | w<<(bits.UintSize-shift))
-			}
-			prev = w
-		}
-		return cx.fromSignedWords(z)
-	}
-	z := make([]big.Word, offset+size)
-	var prev uint
-	for i := range size {
-		cx.PollAt(int64(i))
-		w := x.word(i)
-		z[i+offset] = big.Word(w<<shift | prev>>(bits.UintSize-shift))
-		prev = w
-	}
-	return cx.fromSignedWords(z)
+	return cx.NewBigInt(numconv.LshBigInt(cx, new(big.Int), a, uint(n)))
 }

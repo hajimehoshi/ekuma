@@ -521,6 +521,9 @@ func TestFirstPollBudget(t *testing.T) {
 			code:  `["a",part].join(",")`,
 		},
 		{
+			code: `2n ** 40000000n`,
+		},
+		{
 			setup: fmt.Sprintf(`const view = new Uint8Array(%d)`, pickSize(400000, 80000)),
 			code:  `Reflect.ownKeys(view)`,
 		},

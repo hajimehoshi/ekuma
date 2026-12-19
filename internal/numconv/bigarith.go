@@ -76,6 +76,7 @@ func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
 	if len(x.Bits()) <= 2*arithLeafWords {
 		return new(big.Int).QuoRem(x, y, new(big.Int))
 	}
+	callPoll(poller)
 	q, r := quoRemAbs(poller, absOf(x), absOf(y), nil)
 	if x.Sign()*y.Sign() < 0 {
 		q.Neg(q)
@@ -115,12 +116,89 @@ func PowBitLen(a *big.Int, n int64) int64 {
 	}
 }
 
+// LshBigInt sets z to x << n and returns z. The result must fit in memory.
+func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
+	words := x.Bits()
+	offset, shift := n/bits.UintSize, n%bits.UintSize
+	if uint(len(words))+offset <= poll.Interval {
+		return z.Lsh(x, n)
+	}
+	if len(words) == 0 {
+		return z.SetInt64(0)
+	}
+	callPoll(poller)
+	negative := x.Sign() < 0
+	out := make([]big.Word, offset+uint(len(words))+1)
+	var carry big.Word
+	var pacer poll.Pacer
+	for i, w := range words {
+		pacer.Step(poller)
+		out[offset+uint(i)] = w<<shift | carry
+		carry = w >> (bits.UintSize - shift)
+	}
+	out[len(out)-1] = carry
+	z.SetBits(out)
+	if negative {
+		z.Neg(z)
+	}
+	return z
+}
+
+// RshBigInt sets z to x >> n and returns z.
+func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
+	words := x.Bits()
+	if len(words) <= poll.Interval {
+		return z.Rsh(x, n)
+	}
+	callPoll(poller)
+	negative := x.Sign() < 0
+	if n >= uint(x.BitLen()) {
+		if negative {
+			return z.SetInt64(-1)
+		}
+		return z.SetInt64(0)
+	}
+	offset, shift := n/bits.UintSize, n%bits.UintSize
+	var pacer poll.Pacer
+	var carry uint
+	// Rounding a negative result down adds one to its magnitude if any
+	// discarded bit is set.
+	if negative {
+		discarded := words[offset] << (bits.UintSize - shift)
+		for _, w := range words[:offset] {
+			pacer.Step(poller)
+			discarded |= w
+		}
+		if discarded != 0 {
+			carry = 1
+		}
+	}
+	words = words[offset:]
+	out := make([]big.Word, len(words)+1)
+	for i, w := range words {
+		pacer.Step(poller)
+		v := w >> shift
+		if i+1 < len(words) {
+			v |= words[i+1] << (bits.UintSize - shift)
+		}
+		var sum uint
+		sum, carry = bits.Add(uint(v), 0, carry)
+		out[i] = big.Word(sum)
+	}
+	out[len(words)] = big.Word(carry)
+	z.SetBits(out)
+	if negative {
+		z.Neg(z)
+	}
+	return z
+}
+
 // ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poller, which may be
 // nil, is called between the steps of a long exponentiation and may stop it by panicking.
 func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 	if k := a.TrailingZeroBits(); a.BitLen() == int(k)+1 {
 		// A power of two is a shift.
-		r.Lsh(big.NewInt(1), k*uint(n))
+		LshBigInt(poller, r, bigOne, k*uint(n))
 		if a.Sign() < 0 && n&1 != 0 {
 			r.Neg(r)
 		}
@@ -178,7 +256,7 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 	if ny <= k {
 		// x1 y 2^shift + x0 y.
 		z := mulAbs(poller, x1, y)
-		z.Lsh(z, shift)
+		LshBigInt(poller, z, z, shift)
 		return z.Add(z, mulAbs(poller, x0, y))
 	}
 	// Karatsuba: z2 2^(2 shift) + (z1 - z2 - z0) 2^shift + z0.
@@ -188,8 +266,8 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 	z1 := mulAbs(poller, new(big.Int).Add(x0, x1), new(big.Int).Add(y0, y1))
 	z1.Sub(z1, z0)
 	z1.Sub(z1, z2)
-	z2.Lsh(z2, 2*shift)
-	z1.Lsh(z1, shift)
+	LshBigInt(poller, z2, z2, 2*shift)
+	LshBigInt(poller, z1, z1, shift)
 	z2.Add(z2, z1)
 	return z2.Add(z2, z0)
 }
@@ -197,15 +275,15 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 var bigOne = big.NewInt(1)
 
 // pow2 returns 2 to the power of n.
-func pow2(n uint) *big.Int {
-	return new(big.Int).Lsh(bigOne, n)
+func pow2(poller poll.Poller, n uint) *big.Int {
+	return LshBigInt(poller, new(big.Int), bigOne, n)
 }
 
 // reciprocal returns ⌊2^(2m) / y⌋ for the positive y of m bits.
 func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
 	r := approxReciprocal(poller, y)
-	t := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(poller, y, r))
+	t := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
 	for t.Sign() < 0 {
 		r.Sub(r, bigOne)
 		t.Add(t, y)
@@ -221,7 +299,7 @@ func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
 	if len(y.Bits()) <= arithLeafWords {
-		return new(big.Int).Quo(pow2(2*uint(m)), y)
+		return new(big.Int).Quo(pow2(poller, 2*uint(m)), y)
 	}
 	if poller != nil {
 		poller.Poll()
@@ -231,12 +309,12 @@ func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	// 2^(2m) - y r is below 2^(2m-h+3) in magnitude, so the low bits of r and of the error
 	// change the step by less than a unit.
 	h := m/2 + 1
-	r := approxReciprocal(poller, new(big.Int).Rsh(y, uint(m-h)))
-	r.Lsh(r, uint(m-h))
-	e := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(poller, y, r))
+	r := approxReciprocal(poller, RshBigInt(poller, new(big.Int), y, uint(m-h)))
+	LshBigInt(poller, r, r, uint(m-h))
+	e := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
 	sr, se := uint(h-4), uint(m-3)
-	d := MulBigInt(poller, new(big.Int).Rsh(r, sr), e.Rsh(e, se))
-	return r.Add(r, d.Rsh(d, 2*uint(m)-sr-se))
+	d := MulBigInt(poller, RshBigInt(poller, new(big.Int), r, sr), RshBigInt(poller, e, e, se))
+	return r.Add(r, RshBigInt(poller, d, d, 2*uint(m)-sr-se))
 }
 
 // quoRemAbs returns the quotient and the remainder of x / y for the non-negative x and the
@@ -266,9 +344,9 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		lo := max(hi-nw, 0)
 		if hi-lo < nw {
 			// The bottom digit is narrower.
-			r.Lsh(r, uint((hi-lo)*bits.UintSize))
+			LshBigInt(poller, r, r, uint((hi-lo)*bits.UintSize))
 		} else {
-			r.Lsh(r, c)
+			LshBigInt(poller, r, r, c)
 		}
 		r.Add(r, new(big.Int).SetBits(xw[lo:hi]))
 		var q *big.Int
@@ -287,8 +365,8 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 // 2^(2m), where m is the number of bits of y and recip is ⌊2^(2m) / y⌋.
 func quoRemRecip(poller poll.Poller, n, y, recip *big.Int, m int) (*big.Int, *big.Int) {
 	// The low m-1 bits of n change the estimate by less than a unit.
-	q := mulAbs(poller, new(big.Int).Rsh(n, uint(m-1)), recip)
-	q.Rsh(q, uint(m+1))
+	q := mulAbs(poller, RshBigInt(poller, new(big.Int), n, uint(m-1)), recip)
+	RshBigInt(poller, q, q, uint(m+1))
 	r := new(big.Int).Sub(n, mulAbs(poller, q, y))
 	for r.Sign() < 0 {
 		q.Sub(q, bigOne)

@@ -199,7 +199,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 	switch rel {
 	case "runtime/engine", "runtime/quiet", "runtime/internal/heap", "runtime/value", "runtime/collection", "builtin", "builtin/intl",
 		"bytecode", "wtf8", "xstrings", "waiterlist", "srcpos",
-		"parser", "compiler", "regexp",
+		"parser", "compiler", "regexp", "numconv",
 		"json", "temporal", "datetime", "modulegraph":
 		return true
 	}
@@ -313,8 +313,13 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 						if matched == "" {
 							return true
 						}
-						if allowlist[owner] != "" {
-							usedAllow[owner] = true
+						// A bounded arithmetic leaf only justifies that particular operation.
+						key := owner
+						if p.path == modulePath+"/internal/numconv" && pkgPath == "math/big" {
+							key += "." + fobj.Name()
+						}
+						if allowlist[key] != "" {
+							usedAllow[key] = true
 						} else {
 							t.Errorf("%v: %s calls bulk stdlib %s without allowlist", p.fset.Position(call.Pos()), owner, matched)
 						}

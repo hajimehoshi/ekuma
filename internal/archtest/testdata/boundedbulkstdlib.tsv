@@ -134,6 +134,32 @@ intl/segment.isTrieHot	scans fixed-size MRU hot prefix (trieMRUHot = 4)
 intl/segment.propertiesTable	runs once via sync.Once to inflate fixed embedded properties table
 json.Stringifier.stringify	strings.Repeat bounded to maxGap (10 spaces)
 modulegraph.Node.Exports	sorts exports with polled comparator
+numconv.FormatBigInt	Grow capped at formatLeafBits
+numconv.FormatBigInt.Text	input <= formatLeafBits bits
+numconv.LshBigInt.Lsh	input words plus whole shift words <= poll.Interval, at most one carry word
+numconv.MulBigInt.Mul	both operands <= arithLeafWords
+numconv.NumberToRadixString	zero padding bounded by binary64 exponent range and significand precision
+numconv.ParseBigInt.SetString	input <= parseLeafDigits
+numconv.QuoRemBigInt.QuoRem	dividend <= 2*arithLeafWords, larger divisors give a zero quotient
+numconv.RshBigInt.Rsh	input <= poll.Interval words
+numconv.appendHalfUp	exponential float64 suffix with at most 101 fractional digits
+numconv.approxReciprocal.Quo	divisor <= arithLeafWords and dividend <= 2*arithLeafWords+1 words
+numconv.exponent	exponential float64 output with precision <= 100
+numconv.fixExponent	exponential float64 suffix with precision <= 100
+numconv.formatBigDigits.QuoRem	dividend <= 2*arithLeafWords
+numconv.formatBigDigits.Text	input <= formatLeafBits bits
+numconv.formatPow2Digits	Grow capped at formatLeafBits
+numconv.isTie	exponential float64 output with at most 101 fractional digits
+numconv.mulAbs.Mul	larger operand <= arithLeafWords
+numconv.parseBigDigits.SetString	input <= parseLeafDigits
+numconv.precisionFixed	fixed notation adds at most seven bytes for -6 <= e < 0 to at most 100 significant digits
+numconv.quoRemAbs.QuoRem	divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
+numconv.radixPower.Exp	base <= 36 and exponent <= max(parseLeafDigits, formatLeafBits)
+numconv.shortestRadixDigits	trims the significand of a binary64 value
+numconv.shortestRadixDigits.Exp	radix <= 36 and exponent magnitude bounded by the binary64 ULP range
+numconv.shortestRadixDigits.Lsh	shifts the remainder of a binary64 rounding comparison by one bit
+numconv.shortestRadixDigits.QuoRem	binary64 scaled to the first grid point within half an ULP, bounded by the binary64 exponent and precision
+numconv.shortestRadixDigits.Text	significand bounded by binary64 precision plus two radix digits
 parser.ParseFunction	pre-allocates builder bounded by parsed function source length
 parser.alloc	grows AST arena slab bounded by parsed source size
 parser.listStack.alloc	grows AST arena slab bounded by parsed source size
@@ -172,7 +198,6 @@ runtime/engine.ExecutionContext.concatStringASCIIBytes	bounded to short ASCII by
 runtime/engine.ExecutionContext.dynamicImportAttributes	sorts import attributes list
 runtime/engine.ExecutionContext.growNatives	grows native call frame slice capped to maxNatives
 runtime/engine.ExecutionContext.regExpLiteralFor	bounded to short literal cache
-runtime/engine.ExecutionContext.shiftBigInt	input words plus whole shift words <= poll.Interval, at most one extra carry word
 runtime/engine.ExecutionContext.sortIndexKeys	sorts object index keys
 runtime/engine.FinalizationRegistry.shrinkCells	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak
 runtime/engine.FinalizationRegistry.shrinkTokens	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak

@@ -257,6 +257,17 @@ func TestBigIntArithmetic(t *testing.T) {
 	}
 }
 
+func TestLargeNegativeRightShift(t *testing.T) {
+	// Rounding down carries across every retained word, including a new high word.
+	const n = poll.Interval * bits.UintSize
+	x := new(big.Int).Lsh(big.NewInt(-1), n+bits.UintSize)
+	x.Add(x, big.NewInt(1))
+	want := new(big.Int).Rsh(x, bits.UintSize)
+	if got := numconv.RshBigInt(nil, x, x, bits.UintSize); got.Cmp(want) != 0 {
+		t.Error("in-place arithmetic right shift differs from math/big")
+	}
+}
+
 func TestExpBigInt(t *testing.T) {
 	for _, a := range []int64{3, -7, -8} {
 		for _, n := range []int64{0, 1000, 1001} {
@@ -266,7 +277,7 @@ func TestExpBigInt(t *testing.T) {
 			if want := new(big.Int).Exp(big.NewInt(a), big.NewInt(n), nil); got.Cmp(want) != 0 {
 				t.Errorf("ExpBigInt(%d, %d) = %v, want %v", a, n, &got, want)
 			}
-			// A power of a power of two is a shift, which has no steps.
+			// Small powers of two need no intermediate polls.
 			if steps := bits.Len64(uint64(n)); a != -8 && polls < steps {
 				t.Errorf("ExpBigInt(%d, %d): got %d polls, want at least %d", a, n, polls, steps)
 			}

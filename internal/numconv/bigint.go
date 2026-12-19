@@ -163,9 +163,6 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 		return wtf8.String(x.Text(radix))
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
-		if poller == nil {
-			return wtf8.String(x.Text(radix))
-		}
 		return formatPow2Digits(poller, x, radix)
 	}
 	var sb strings.Builder
@@ -216,7 +213,7 @@ func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 		sb.Write(digits)
 		end = start
 		if end > 0 {
-			poller.Poll()
+			callPoll(poller)
 		}
 	}
 	return wtf8.String(sb.String())
