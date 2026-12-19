@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
 
 // rawWTF8BuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
@@ -818,21 +817,29 @@ func TestOwnedStringBoundary(t *testing.T) {
 	})
 }
 
-// dynamicValueSliceAllowlist lists non-test functions outside internal/runtime/internal/heap whose dynamic
-// make([]value.Value, ...) calls have been audited for MaxValueSliceLen and upfront-alloc caps.
-// dynamicValueSliceAllowlist is loaded from testdata/dynamicvalueslice.tsv.
+// checkedSlice reports whether a slice requires an audited allocation or variadic append.
+func checkedSlice(path string, typ types.Type, valueObj types.Object) bool {
+	sl, ok := typ.Underlying().(*types.Slice)
+	if !ok {
+		return false
+	}
+	elem := types.Unalias(sl.Elem())
+	if named, ok := elem.(*types.Named); ok && named.Obj() == valueObj {
+		return true
+	}
+	if path != storagePath && path != modulePath+"/internal/json" {
+		return false
+	}
+	// A generic allocation can instantiate any of the audited element types.
+	if _, ok := elem.(*types.TypeParam); ok {
+		return true
+	}
+	basic, ok := elem.Underlying().(*types.Basic)
+	return ok && (basic.Kind() == types.Int32 || basic.Kind() == types.Float64 || basic.Kind() == types.Uint8)
+}
 
-// bulkBuiltinAllowlist lists non-test functions in JS-input-facing runtime packages whose direct
-// copy(...) or clear(...) calls outside chunked loops/fixed arrays have been audited.
-// bulkBuiltinAllowlist is loaded from testdata/bulkbuiltin.tsv.
-
-// TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:
-//  1. Dynamic allocations and variadic appends of []value.Value outside the heap use checked
-//     helpers (value.MakeValues/MakeValuesCap, engine.MakeValues/MakeValuesCap/MakeValuesInitialCap)
-//     or are explicitly audited in dynamicValueSliceAllowlist.
-//  2. Direct copy(...) and clear(...) calls in JS-input-facing runtime packages operate on fixed
-//     arrays, small constant slices, chunked slices (<= value.PollChunk), or are explicitly
-//     audited in bulkBuiltinAllowlist.
+// TestDynamicValueSliceAndBulkBuiltinBoundary checks allocations, variadic appends,
+// copies and clears that need a polled helper or an audited bound.
 func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 	t.Parallel()
 	bulkBuiltinAllowlist := loadAllowlistTSV(t, "bulkbuiltin.tsv")
@@ -850,15 +857,6 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			t.Fatal("runtime/internal/heap.Value not found")
 		}
 
-		isValueSlice := func(typ types.Type) bool {
-			sl, ok := typ.Underlying().(*types.Slice)
-			if !ok {
-				return false
-			}
-			named, ok := types.Unalias(sl.Elem()).(*types.Named)
-			return ok && named.Obj() == storageValueObj
-		}
-
 		constInt := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
 			if expr == nil {
 				return 0, false
@@ -871,7 +869,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		}
 
 		isFixedSmallArg := func(p *checkedPackage, expr ast.Expr) bool {
-			const maxSmall = int64(value.PollChunk)
+			const maxSmall = int64(poll.Interval)
 			expr = ast.Unparen(expr)
 			// Fixed-size array or slice of fixed-size array (e.g. buf[:], a.buf[:n]).
 			checkArr := func(e ast.Expr) bool {
@@ -966,7 +964,17 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						continue
 					}
 					owner := shortOwner(p, fn)
+					var byteChunk token.Pos
+					var wideBulk bool
 					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if id, ok := n.(*ast.Ident); ok && (id.Name == "PollChunk" || id.Name == "Chunk") {
+							if c, ok := p.info.Uses[id].(*types.Const); ok && c.Pkg() != nil {
+								switch c.Pkg().Path() {
+								case storagePath, modulePath + "/internal/runtime/value", modulePath + "/internal/poll":
+									byteChunk = id.Pos()
+								}
+							}
+						}
 						call, ok := n.(*ast.CallExpr)
 						if !ok || len(call.Args) == 0 {
 							return true
@@ -979,16 +987,26 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						if !ok {
 							return true
 						}
+						if bi.Name() == "append" && !call.Ellipsis.IsValid() {
+							return true
+						}
+						// An audited operation must still use an element-aware bound.
+						switch bi.Name() {
+						case "make", "append", "copy", "clear":
+							if sl, ok := p.info.TypeOf(call.Args[0]).Underlying().(*types.Slice); ok {
+								b, ok := sl.Elem().Underlying().(*types.Basic)
+								if !ok || b.Kind() != types.Uint8 && b.Kind() != types.Int8 {
+									wideBulk = true
+								}
+							}
+						}
 						switch bi.Name() {
 						case "make", "append":
-							if p.path == storagePath || !isValueSlice(p.info.TypeOf(call)) {
+							if !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
 								return true
 							}
 							key := owner
 							if bi.Name() == "append" {
-								if !call.Ellipsis.IsValid() {
-									return true
-								}
 								key += ".append"
 							} else if !slices.ContainsFunc(call.Args[1:], func(arg ast.Expr) bool {
 								v, ok := constInt(p, arg)
@@ -1000,7 +1018,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 								usedAlloc[key] = true
 							} else {
 								allocCount++
-								t.Errorf("%v: %s calls %s on []value.Value without checked allocation and copy helpers or allowlist", p.fset.Position(call.Pos()), owner, bi.Name())
+								t.Errorf("%v: %s calls %s on %s without checked allocation and copy helpers or allowlist", p.fset.Position(call.Pos()), owner, bi.Name(), p.info.TypeOf(call))
 							}
 						case "copy":
 							if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0]) || isFixedSmallArg(p, call.Args[1])) {
@@ -1025,11 +1043,14 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						}
 						return true
 					})
+					if wideBulk && byteChunk.IsValid() {
+						t.Errorf("%v: %s uses a byte chunk with non-byte slice operations; use poll.Interval or poll.ChunkFor", p.fset.Position(byteChunk), owner)
+					}
 				}
 			}
 		}
 		if allocCount > 0 || bulkCount > 0 {
-			t.Logf("flagged dynamic []value.Value allocations: %d, bulk copy/clear: %d", allocCount, bulkCount)
+			t.Logf("flagged dynamic slice allocations: %d, bulk copy/clear: %d", allocCount, bulkCount)
 		}
 		for _, name := range slices.Sorted(maps.Keys(dynamicValueSliceAllowlist)) {
 			if !usedAlloc[name] {
