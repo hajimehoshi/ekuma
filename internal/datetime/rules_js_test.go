@@ -95,6 +95,24 @@ func TestThrowingSupportedValuesOf(t *testing.T) {
 	datetime.AddPlatformZoneIDs(make(map[string]string))
 }
 
+func TestJSZoneFractionalMinutes(t *testing.T) {
+	proto := js.Global().Get("Date").Get("prototype")
+	original := proto.Get("getTimezoneOffset")
+	var minutes float64
+	fn := js.FuncOf(func(js.Value, []js.Value) any { return minutes })
+	defer fn.Release()
+	proto.Set("getTimezoneOffset", fn)
+	defer proto.Set("getTimezoneOffset", original)
+
+	tz := datetime.NewJSZone("")
+	for _, seconds := range []float64{31, 62, -65, -67105} {
+		minutes = seconds / 60
+		if got, _ := tz.Offset(0); got != -seconds*1000 {
+			t.Errorf("getTimezoneOffset = %v: got %v ms, want %v", minutes, got, -seconds*1000)
+		}
+	}
+}
+
 func TestUTCJSZoneUsesHostOffsetNotTZData(t *testing.T) {
 	tz := datetime.NewJSZone("America/New_York")
 	if primary, z, ok := datetime.ZoneOf(tz); !ok || primary != "America/New_York" || z == nil {
