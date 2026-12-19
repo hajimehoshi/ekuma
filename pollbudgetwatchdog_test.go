@@ -484,6 +484,10 @@ func TestFirstPollBudget(t *testing.T) {
 		}
 		return full
 	}
+	weakRemaining := 240000
+	if testing.Short() {
+		weakRemaining = 66000
+	}
 	for _, tc := range []struct {
 		setup string
 		code  string
@@ -503,6 +507,40 @@ func TestFirstPollBudget(t *testing.T) {
 		{
 			setup: `const items=Array(400000).fill("x")`,
 			code:  `items.toSorted()`,
+		},
+		{
+			setup: `const sep = "x".repeat(5<<20)`,
+			code:  `["a","b"].join(sep)`,
+		},
+		{
+			setup: `const part = "x".repeat(5<<20)`,
+			code:  `["a",part].join("")`,
+		},
+		{
+			setup: `const part = "x".repeat(5<<20)`,
+			code:  `["a",part].join(",")`,
+		},
+		{
+			setup: fmt.Sprintf(`const view = new Uint8Array(%d)`, pickSize(400000, 80000)),
+			code:  `Reflect.ownKeys(view)`,
+		},
+		{
+			setup: fmt.Sprintf(`const set = new Set(); for (let i = 0; i < %d; i++) set.add(i)`, pickSize(400000, 80000)),
+			code:  `set.difference(set)`,
+		},
+		{
+			// Keep every key alive and use heap values so the last deletion
+			// takes the tracked key count just below a quarter of its peak.
+			setup: fmt.Sprintf(`
+				const map = new WeakMap(), keys = [], n = %d;
+				for (let i = 0; i < 4*n; i++) {
+					const key = {};
+					keys.push(key);
+					map.set(key, key);
+				}
+				for (let i = n; i < 4*n; i++) map.delete(keys[i]);
+			`, weakRemaining),
+			code: `map.delete(keys[0])`,
 		},
 		{
 			code: `1n << 40000000n`,

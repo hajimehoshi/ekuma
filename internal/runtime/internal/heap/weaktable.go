@@ -52,9 +52,20 @@ func weakMapOversized(n, room int) bool {
 }
 
 // shrunk returns a copy of m with room for n entries.
-func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
+func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
+	if p != nil {
+		poll.BeforeAlloc(p, n)
+	}
 	c := make(M, n)
-	maps.Copy(c, m)
+	if len(m) <= poll.Interval || p == nil {
+		maps.Copy(c, m)
+		return c
+	}
+	var pacer poll.Pacer
+	for k, v := range m {
+		pacer.Step(p)
+		c[k] = v
+	}
 	return c
 }
 
@@ -141,12 +152,12 @@ func (keys *weakTableKeys) add(p *Poller, w weak.Pointer[weakEntries]) {
 	}
 }
 
-func (keys *weakTableKeys) remove(w weak.Pointer[weakEntries]) {
+func (keys *weakTableKeys) remove(p *Poller, w weak.Pointer[weakEntries]) {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
 	delete(keys.entries, w)
 	if keys.room > minShrinkWeakMap && weakMapOversized(len(keys.entries), keys.room) {
-		keys.entries = shrunk(keys.entries, len(keys.entries))
+		keys.entries = shrunk(p, keys.entries, len(keys.entries))
 		keys.room = len(keys.entries)
 	}
 }
@@ -181,7 +192,7 @@ func (keys *weakTableKeys) check(p *Poller) {
 	}
 	keys.sweep(p)
 	if need := len(keys.entries) + recent; weakMapOversized(need, keys.room) {
-		keys.entries = shrunk(keys.entries, need)
+		keys.entries = shrunk(p, keys.entries, need)
 		keys.room = need
 	}
 }
@@ -209,7 +220,7 @@ func (keys *weakTableKeys) clear() {
 	defer keys.mu.Unlock()
 	for key := range keys.entries {
 		if w := key.Value(); w != nil {
-			w.delete(keys.table)
+			w.delete(nil, keys.table)
 			runtime.KeepAlive(w)
 		}
 	}
@@ -257,10 +268,10 @@ func (ex *weakExtra) setRest(table weak.Pointer[WeakTable], v Value) {
 	}
 }
 
-func (ex *weakExtra) deleteRest(table weak.Pointer[WeakTable]) {
+func (ex *weakExtra) deleteRest(p *Poller, table weak.Pointer[WeakTable]) {
 	delete(ex.rest, table)
 	if weakMapOversized(len(ex.rest), ex.restRoom) {
-		ex.rest = shrunk(ex.rest, len(ex.rest))
+		ex.rest = shrunk(p, ex.rest, len(ex.rest))
 		ex.restRoom = len(ex.rest)
 	}
 }
@@ -624,7 +635,7 @@ func (t *WeakTable) Set(k, v Value) {
 	wasTracked := w.set(poller, t, k.o, v, primitive)
 	if primitive {
 		if wasTracked {
-			t.keys.remove(w.extra.self)
+			t.keys.remove(poller, w.extra.self)
 		}
 	} else if !wasTracked {
 		ex := w.ensureExtra()
@@ -652,7 +663,7 @@ func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, prim
 		var wasTracked bool
 		if ex != nil && (t.prims != nil || ex.rest != nil) {
 			if _, wasTracked = ex.rest[t.self]; wasTracked {
-				ex.deleteRest(t.self)
+				ex.deleteRest(poller, t.self)
 			}
 			t.deletePrim(poller, ex)
 		}
@@ -665,7 +676,7 @@ func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, prim
 	_, wasTracked := ex.rest[t.self]
 	if primitive {
 		if wasTracked {
-			ex.deleteRest(t.self)
+			ex.deleteRest(poller, t.self)
 		}
 		if ex.keyHash == 0 {
 			ex.initKey(k)
@@ -685,15 +696,16 @@ func (t *WeakTable) Delete(k Value) bool {
 		return false
 	}
 	defer runtime.KeepAlive(t)
-	deleted, tracked := w.delete(t.self)
+	poller := objectPoller(k.o)
+	deleted, tracked := w.delete(poller, t.self)
 	if tracked {
-		t.keys.remove(w.extra.self)
+		t.keys.remove(poller, w.extra.self)
 	}
-	return deleted || t.deletePrim(objectPoller(k.o), w.extra)
+	return deleted || t.deletePrim(poller, w.extra)
 }
 
 // delete reports whether it deleted an entry and whether that entry needed table cleanup.
-func (w *weakEntries) delete(table weak.Pointer[WeakTable]) (bool, bool) {
+func (w *weakEntries) delete(poller *Poller, table weak.Pointer[WeakTable]) (bool, bool) {
 	ex := w.extra
 	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
 		ex.mu.Lock()
@@ -707,7 +719,7 @@ func (w *weakEntries) delete(table weak.Pointer[WeakTable]) (bool, bool) {
 	}
 	if ex != nil {
 		if _, ok := ex.rest[table]; ok {
-			ex.deleteRest(table)
+			ex.deleteRest(poller, table)
 			return true, true
 		}
 	}

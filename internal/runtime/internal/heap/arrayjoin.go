@@ -34,6 +34,10 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(ObjectElemCount(o)) != length {
 		return Value{}, FastDeclined
 	}
+	// The general join writes long separators in polled chunks.
+	if len(sep) > poll.Interval {
+		return Value{}, FastDeclined
+	}
 	if !wtf8.IsASCII(sep) {
 		if o.isPacked() && ObjectElemCount(o) > 0 {
 			sepMin := int64(minJoinedBytes(sep))
@@ -85,12 +89,12 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 		return r.joinShort(elems, sep, n), FastOK
 	}
 	var b strings.Builder
-	b.Grow(int(min(n, poll.Interval)))
+	growJoin(r, &b, n)
 	for i, e := range elems {
 		if i > 0 {
 			b.WriteString(string(sep))
 		}
-		b.WriteString(string(e.o.String()))
+		writeJoinPart(r, &b, e.o.String())
 		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
@@ -197,6 +201,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		return Value{}, FastOverflow
 	}
 	var b strings.Builder
+	poll.BeforeAlloc(r, sepBytes)
 	est := int64(n)*4 + sepBytes
 	b.Grow(int(min(est, poll.Interval)))
 	var buf [32]byte
@@ -302,7 +307,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 // joinShort handles short strings for [RealmJoinStrings]. n is the byte length of the result.
 func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	var w joinWriter
-	w.sb.Grow(int(n))
+	growJoin(r, &w.sb, n)
 	var sepData uint64
 	if len(sep) <= shortstrings.MaxBytes {
 		sepData = shortstrings.Pack(sep)
@@ -324,7 +329,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 			if w.k > 0 {
 				w.flush()
 			}
-			w.sb.WriteString(string(e.o.String()))
+			writeJoinPart(r, &w.sb, e.o.String())
 		}
 		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
@@ -332,6 +337,22 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	}
 	w.flush()
 	return r.NewASCIIBuilderString(&w.sb)
+}
+
+// RealmJoinStrings has checked the total against MaxStringLength.
+func growJoin(r *RealmPart, b *strings.Builder, n int64) {
+	poll.BeforeAlloc(r, n)
+	b.Grow(int(n))
+}
+
+func writeJoinPart(r *RealmPart, b *strings.Builder, s wtf8.String) {
+	if len(s) <= poll.Interval {
+		b.WriteString(string(s))
+		return
+	}
+	for part := range wtf8.Chunks(r, s, poll.Interval) {
+		b.WriteString(string(part))
+	}
 }
 
 // joinChunk is the number of bytes of packed strings that a joinWriter collects before it

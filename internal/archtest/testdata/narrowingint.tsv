@@ -101,14 +101,12 @@ runtime/internal/heap.RealmAppendElementsOf	total validated by checkedArrayLengt
 runtime/internal/heap.RealmCopyElementsSpliced	newLen bounded by denseSliceLimit and start+skip <= n == len(elems)
 runtime/internal/heap.RealmCopyElementsWithin	checked to, from, count against int64(o.ElemCount()) (an int)
 runtime/internal/heap.RealmFillElements	start bounded by o.ElemCount() and end by denseSliceLimit
-runtime/internal/heap.RealmJoinStrings	checked est against MaxStringLength and poll.Interval
 runtime/internal/heap.RealmJoinWouldOverflowFrom	checked start against int64(len(elems)) (an int)
 runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)
 runtime/internal/heap.RealmPart.ArrayCreate	guarded by length <= maxPresizedBoxedElems
 runtime/internal/heap.RealmPart.appendPackedJSONNumbers	est capped to min(est, 65536) and maxLen (<= MaxStringLength)
 runtime/internal/heap.RealmPart.densify	checked end <= maxDenseElems and count <= len(keys) (an int)
 runtime/internal/heap.RealmPart.joinPackedNumbers	checked est against MaxStringLength and poll.Interval
-runtime/internal/heap.RealmPart.joinShort	bounded to short joined strings (<= 256 bytes)
 runtime/internal/heap.RealmSetSparseIndex	growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
 runtime/internal/heap.RealmSpliceElements	checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 runtime/internal/heap.SharedDataBlock.byteLength	atomic byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
@@ -116,6 +114,7 @@ runtime/internal/heap.TypedArray.Length	byte length bounded by MaxBufferLength (
 runtime/internal/heap.TypedArrayElementBytes	guarded by uint(i) < uint(n) where n is an int <= MaxBufferLength
 runtime/internal/heap.TypedArrayGet	guarded by uint(i) < uint(t.fixedLength) (an int)
 runtime/internal/heap.appendValueSlow	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
+runtime/internal/heap.growJoin	RealmJoinStrings checks the total against MaxStringLength
 runtime/internal/heap.promoteReverseFill	guarded by o.length <= denseArrayIndices (1024)
 runtime/internal/heap.typedArrayGetSlow	guarded by uint64(i) <= math.MaxInt
 runtime/internal/heap.valueRoom	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)

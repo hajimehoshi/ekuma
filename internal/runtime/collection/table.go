@@ -651,6 +651,7 @@ func slotCount(n int) int {
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
 func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
+	poll.BeforeAlloc(poller, strRoom+objRoom)
 	t.strs = nil
 	if strRoom > 0 {
 		t.strs = make(map[wtf8.String]int32, strRoom)
@@ -700,7 +701,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
 		want = 4 * len(old)
 	}
-	slots := make([]slot, want)
+	slots := emptySlots(poller, nil, want)
 	mask := uint32(len(slots) - 1)
 	for i, sl := range old {
 		if poller != nil && i%poll.Interval == poll.Interval-1 {
@@ -726,6 +727,7 @@ func emptySlots(poller poll.Poller, slots []slot, n int) []slot {
 		poll.Clear(poller, slots)
 		return slots
 	}
+	poll.BeforeAlloc(poller, n)
 	return make([]slot, n)
 }
 
@@ -864,7 +866,7 @@ func (t *Table) appendHashed(poller poll.Poller, k, v heap.Value, h, s uint32) b
 		rebuilt = t.makeRoom(poller)
 	}
 	if len(t.slots) == 0 {
-		t.slots = make([]slot, slotCount(min(t.capacity(), maxEntries)))
+		t.slots = emptySlots(poller, nil, slotCount(min(t.capacity(), maxEntries)))
 		s = h & uint32(len(t.slots)-1)
 	} else if rebuilt {
 		s = t.findEmptySlot(h)
@@ -978,6 +980,7 @@ func (t *Table) oversized() bool {
 func (t *Table) compact(poller poll.Poller) {
 	var removed []int32
 	if t.gen != nil && t.live > 0 {
+		poll.BeforeAlloc(poller, t.n-t.live)
 		removed = make([]int32, 0, t.n-t.live)
 	}
 	var n int
@@ -1041,6 +1044,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 			prev.removed = nil
 			return
 		}
+		poll.BeforeAlloc(poller, len(prev.removed)+count)
 		merged := make([]int32, 0, len(prev.removed)+count)
 		var i int
 		for _, r2 := range removed[:count] {
@@ -1052,7 +1056,8 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 			}
 			merged = append(merged, r2+int32(i))
 		}
-		prev.removed = append(merged, prev.removed[i:]...)
+		poll.Copy(poller, merged[len(merged):cap(merged)], prev.removed[i:])
+		prev.removed = merged[:cap(merged)]
 		return
 	}
 	next := &generation{}
@@ -1124,6 +1129,7 @@ func (t *Table) Keys(poller poll.Poller) []heap.Value {
 	if t.live == 0 {
 		return nil
 	}
+	poll.BeforeAlloc(poller, t.live)
 	keys := make([]heap.Value, 0, t.live)
 	for i := t.head; i < t.n; i++ {
 		if poller != nil && i&(poll.Interval-1) == poll.Interval-1 {

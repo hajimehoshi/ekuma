@@ -4,7 +4,7 @@ builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
 ekuma.VM.mapProperties	bounded by maxValueElements
 ekuma.VM.objectOf	bounded by maxValueElements
 ekuma.VM.objectOfUnpolled	context-free ValueOf bounded by maxValueElements
-runtime/collection.Table.Keys	bounded by collection.MaxEntries
+runtime/collection.Table.Keys	live <= collection.MaxEntries and polls before reserving more than poll.Interval keys
 runtime/engine.ExecutionContext.TakeValueScratch	scratch pool bounded by caller <= MaxValueSliceLen
 runtime/engine.ExecutionContext.indexString	bounded by indexStringCount (1024)
 runtime/engine.ExecutionContext.linkFunc	template literal cooked/raw slices bounded by parser AST

@@ -1242,6 +1242,7 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 		return
 	}
 	// A radix sort by 16 bits at a time, which ends with the keys back in keys.
+	cx.Poll()
 	src, dst := keys, make([]heap.PropKey, len(keys))
 	count := make([]int, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
@@ -1387,6 +1388,7 @@ func (cx *ExecutionContext) reserveOwnKeys(keys []heap.PropKey, o *heap.Object, 
 	if room <= int64(cap(keys)) {
 		return keys
 	}
+	poll.BeforeAlloc(cx, room)
 	grown := make([]heap.PropKey, len(keys), room)
 	Copy(cx, grown, keys)
 	return grown

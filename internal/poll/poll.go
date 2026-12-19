@@ -46,6 +46,14 @@ func ChunkFor[T any]() int {
 	return min(Chunk, max(1, maxChunkBytes/size))
 }
 
+// BeforeAlloc polls before reserving more than [Interval] entries.
+// A nil poller is ignored.
+func BeforeAlloc[N ~int | ~int64](p Poller, n N) {
+	if n > Interval && p != nil {
+		p.Poll()
+	}
+}
+
 // Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {

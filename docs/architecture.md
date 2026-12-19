@@ -229,6 +229,8 @@ Long-running operations across parsing, compilation, execution, regular expressi
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk.
+Use `poll.BeforeAlloc` before reserving large buffers or tables. `TestFirstPollBudget` checks
+that the covered operations allocate at most 4 MiB before their first poll.
 `TestPollingThresholds` rejects manual `nextPoll` counters and narrow additions of polling
 constants. Bound the step by the remaining length before adding it to an index.
 
