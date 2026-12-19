@@ -340,7 +340,6 @@ numconv.parseBigDigits	finds power-of-two split shift k where parseLeafDigits<<(
 numconv.parseClingerFast	guarded by len(str) <= 32 and mantissa <= MaxSafeInteger
 numconv.precisionFixed	writes at most 6 leading zeros for fixed-notation exponent e >= -6
 numconv.quoRemRecip	adjusts reciprocal quotient estimate whose error is at most 2 units
-numconv.reciprocal	adjusts Newton approximation whose error is bounded by a small constant number of units
 numconv.shortestRadixDigits	refines IEEE 754 float64 radix grid starting near ulpExponent (bounded small constant iterations)
 numconv.skipRadixDigits	inner loop is chunked to scanStep and outer loop polls
 numconv.skipZeros	inner loop is chunked to scanStep and outer loop polls

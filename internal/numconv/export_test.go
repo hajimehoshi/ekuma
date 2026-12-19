@@ -5,6 +5,7 @@ package numconv
 
 import (
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,10 @@ func SetArithLeafWords(n int) func() {
 	return func() {
 		arithLeafWords = old
 	}
+}
+
+func ApproxReciprocal(y *big.Int) *big.Int {
+	return approxReciprocal(nil, y)
 }
 
 // NumberToRadixStringRef formats n using the reference big.Rat algorithm.

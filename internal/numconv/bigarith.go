@@ -285,10 +285,12 @@ func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	r := approxReciprocal(poller, y)
 	t := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
 	for t.Sign() < 0 {
+		callPoll(poller)
 		r.Sub(r, bigOne)
 		t.Add(t, y)
 	}
 	for t.Cmp(y) >= 0 {
+		callPoll(poller)
 		r.Add(r, bigOne)
 		t.Sub(t, y)
 	}
@@ -304,15 +306,19 @@ func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	if poller != nil {
 		poller.Poll()
 	}
-	// The reciprocal of the top h bits of y approximates that of y to about h bits, which a
-	// step of Newton's method, r + r (2^(2m) - y r) / 2^(2m), about doubles. The error
-	// 2^(2m) - y r is below 2^(2m-h+3) in magnitude, so the low bits of r and of the error
-	// change the step by less than a unit.
-	h := m/2 + 1
+	// Let R = 2^(2m)/y. Inductively the recursive result is within 2 of the
+	// exact reciprocal at h bits. Dropping the low bits of y costs less than
+	// 4 more units there, since the top h bits are at least 2^(h-1).
+	// Thus |r-R| < 6*2^(m-h) after scaling. The exact Newton step misses R
+	// by (r-R)^2/R < 36/128 since 2h-m >= 7 for either parity of m.
+	h := m/2 + 4
 	r := approxReciprocal(poller, RshBigInt(poller, new(big.Int), y, uint(m-h)))
 	LshBigInt(poller, r, r, uint(m-h))
 	e := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
-	sr, se := uint(h-4), uint(m-3)
+	// Since |e| < 6*2^(2m-h) and r < 3*2^m, truncating r and e changes
+	// r*e/2^(2m) by less than 6/32 + 3/16. Even after rounding down
+	// the correction, the total error stays below 2.
+	sr, se := uint(h-5), uint(m-4)
 	d := MulBigInt(poller, RshBigInt(poller, new(big.Int), r, sr), RshBigInt(poller, e, e, se))
 	return r.Add(r, RshBigInt(poller, d, d, 2*uint(m)-sr-se))
 }

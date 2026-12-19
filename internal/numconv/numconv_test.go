@@ -202,6 +202,28 @@ func TestFormatBigIntPowerOfTwoPoll(t *testing.T) {
 	}
 }
 
+func TestApproxReciprocalError(t *testing.T) {
+	defer numconv.SetArithLeafWords(2)()
+	// Discard an almost full low half at the first step, then only zero bits.
+	one := big.NewInt(1)
+	y := new(big.Int).Lsh(one, bits.UintSize)
+	y.Add(y, big.NewInt(2))
+	y.Lsh(y, bits.UintSize)
+	y.Sub(y, one)
+	for range 6 {
+		for _, divisor := range []*big.Int{y, new(big.Int).Lsh(y, 1)} {
+			m := divisor.BitLen()
+			scale := new(big.Int).Lsh(one, uint(2*m))
+			err := new(big.Int).Mul(numconv.ApproxReciprocal(divisor), divisor)
+			err.Sub(err, scale)
+			if err.CmpAbs(new(big.Int).Lsh(divisor, 1)) >= 0 {
+				t.Errorf("%d-bit reciprocal error is at least 2 units", m)
+			}
+		}
+		y.Lsh(y, uint(y.BitLen()-1))
+	}
+}
+
 // TestBigIntArithmetic checks MulBigInt and QuoRemBigInt with steps of a few words, so that
 // small integers take many steps.
 func TestBigIntArithmetic(t *testing.T) {
