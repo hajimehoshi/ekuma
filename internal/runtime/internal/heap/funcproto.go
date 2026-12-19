@@ -358,9 +358,9 @@ func sliceBytes[T any](s []T) int {
 	return cap(s) * int(unsafe.Sizeof(s[0]))
 }
 
-// DynamicCodeBytes estimates the cache charge for p alone, including lazy
-// execution storage. It may stop counting once the charge exceeds limit.
-func (p *FuncProto) DynamicCodeBytes(poller poll.Poller, limit int, includeLines bool) int {
+// DynamicCodeBytes estimates the cache charge for p, sharing seenShapes
+// across the compiled tree. It may stop once the charge exceeds limit.
+func (p *FuncProto) DynamicCodeBytes(poller poll.Poller, limit int, includeLines bool, seenShapes map[*Shape]bool) int {
 	f := p.Func
 	n := int(unsafe.Sizeof(*p)+unsafe.Sizeof(*f)) + len(f.Name) + len(f.File)
 	n += len(p.name)
@@ -385,6 +385,25 @@ func (p *FuncProto) DynamicCodeBytes(poller poll.Poller, limit int, includeLines
 		return limit + 1
 	}
 	var pacer poll.Pacer
+	// Each literal keeps its entire prefix chain alive. The realm owns the
+	// root, and the keys are charged separately below.
+	for _, shape := range p.objectLitShapes {
+		pacer.Step(poller)
+		for s := shape; s.parent != nil && !seenShapes[s]; s = s.parent {
+			pacer.Step(poller)
+			seenShapes[s] = true
+			n += int(unsafe.Sizeof(*s)) + sliceBytes(s.small)
+			// Charge the incoming transition's weak handle. Branching
+			// parents also store it in a swept table with spare capacity.
+			n += int(unsafe.Sizeof(uintptr(0)))
+			if s.parent.transitions.rest.entries != nil {
+				n += 2 * int(unsafe.Sizeof(transitionKey{})+unsafe.Sizeof(sweptRef[Shape]{}))
+			}
+			if n > limit {
+				return limit + 1
+			}
+		}
+	}
 	// A consuming link drops these slices. Charge any that remain with
 	// the linked prototype, including the payloads replaced by heap values.
 	n += sliceBytes(f.Consts) + sliceBytes(f.Keys) + sliceBytes(f.ObjectLits)

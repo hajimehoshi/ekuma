@@ -49,13 +49,14 @@ func (b *literalBudget[K]) chargeRegExp(size, available int) int {
 func compiledFuncBytes[K comparable](poller poll.Poller, fp *heap.FuncProto, owner *cache.SizedFIFO[K, *heap.FuncProto], limit int) int {
 	var total int
 	var budget *literalBudget[K]
+	seenShapes := make(map[*heap.Shape]bool)
 	work := []*heap.FuncProto{fp}
 	var pacer poll.Pacer
 	for len(work) > 0 {
 		pacer.Step(poller)
 		p := work[len(work)-1]
 		work = work[:len(work)-1]
-		total += p.DynamicCodeBytes(poller, limit-total, p == fp || p.Lines != fp.Lines)
+		total += p.DynamicCodeBytes(poller, limit-total, p == fp || p.Lines != fp.Lines, seenShapes)
 		if total > limit {
 			return total
 		}

@@ -71,7 +71,20 @@ func TestCompiledFuncBytesFields(t *testing.T) {
 		NumCaches NumGlobalCaches Templates ObjectLits RegExps EvalScopes Positions Lines
 		Length NumParams ShadowedParams ClearFrom NumClear NumRegs Shortcuts Strict IsArrow
 		IsEval IsGenerator IsAsync IsMethod IsScript IsConstructor IsClassConstructor IsDerived NeedsExtra`)
-	check(reflect.TypeFor[heap.FuncProto](), `
+	proto := reflect.TypeFor[heap.FuncProto]()
+	for field := range proto.Fields() {
+		if field.Type.Kind() != reflect.Slice || field.Type.Elem().Kind() != reflect.Pointer {
+			continue
+		}
+		switch field.Name {
+		case "keys": // Interned text in DynamicCodeBytes.
+		case "objectLitShapes": // Shared prefix chains in DynamicCodeBytes.
+		case "protos": // Child prototypes visited by compiledFuncBytes.
+		default:
+			t.Errorf("account for the graph retained by FuncProto.%s (%v)", field.Name, field.Type)
+		}
+	}
+	check(proto, `
 		Func name code consts keys caches protos templates regExps objectLitShapes ncopied
 		length nparams nclear nregs clearFrom strict isGenerator isAsync isConstructor
 		isClassConstructor isDerived needsExtra legacyCallerArguments script realm thisReg
@@ -110,4 +123,60 @@ func TestDynamicCacheReleasesOversizedCode(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestDynamicObjectLiteralBudget(t *testing.T) {
+	for i, suffix := range []string{"", ",a:0", ",a:0,b:0", ",a:0,b:0,c:0"} {
+		keys := i + 1
+		var body strings.Builder
+		for j := range 3200 / keys {
+			fmt.Fprintf(&body, "({k%d:0%s});", j, suffix)
+		}
+		for name, expr := range map[string]string{
+			"eval":        "eval(%q)",
+			"Function":    "new Function(\"return \" + %q)",
+			"ShadowRealm": "new ShadowRealm().evaluate(%q)",
+		} {
+			t.Run(fmt.Sprintf("%s/%d", name, keys), func(t *testing.T) {
+				cx := newTestContext(t)
+				src := fmt.Sprintf(expr, "(function(){"+body.String()+"})")
+				evalHelperTestScript(t, cx, "shapes.js", src)
+				if got := engine.CompiledCacheBytes(cx); got != 0 {
+					t.Errorf("cached %d bytes for oversized shape chains", got)
+				}
+			})
+		}
+	}
+}
+
+func TestDynamicObjectLiteralAgentBudget(t *testing.T) {
+	cx := newTestContext(t)
+	// Each direct eval site owns a separate cache. Keep all the sites alive
+	// while the shared budget evicts the first site's compiled code.
+	var first weak.Pointer[heap.FuncProto]
+	for site := range 48 {
+		var src strings.Builder
+		fmt.Fprintf(&src, "function compile%d() { return eval('(function(){", site)
+		for i := range 320 {
+			fmt.Fprintf(&src, "({k%d_%d:0,a:0,b:0,c:0});", site, i)
+		}
+		fmt.Fprintf(&src, "})') } compile%d()", site)
+		fn := evalHelperTestScript(t, cx, "shapes.js", src.String())
+		if site == 0 {
+			first = weak.Make(heap.ObjectFn(fn.Object()).Code())
+			if engine.CompiledCacheBytes(cx) == 0 {
+				t.Fatal("first entry did not fit in its own cache")
+			}
+		}
+	}
+	if got := engine.CompiledCacheBytes(cx); got > 8<<20 {
+		t.Errorf("agent retained %d bytes, want at most 8 MiB", got)
+	}
+	for range 3 {
+		runtime.GC()
+	}
+	if first.Value() != nil {
+		t.Error("first eval prototype survived agent-wide eviction")
+	}
+	runtime.KeepAlive(cx)
 }
