@@ -4,7 +4,6 @@
 package engine
 
 import (
-	"slices"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -31,6 +30,7 @@ type promiseData struct {
 	// reactions are the pairs of [[PromiseFulfillReactions]] and [[PromiseRejectReactions]]
 	// that PerformPromiseThen appends together, in order.
 	reactions []pendingReaction
+	detached  int
 }
 
 type reactionKind uint8
@@ -68,6 +68,7 @@ const (
 type pendingReaction struct {
 	action                  reactionAction
 	onFulfilled, onRejected *heap.Object
+	handle                  *reactionHandle
 	env                     jobEnvelope
 }
 
@@ -544,11 +545,17 @@ func (cx *ExecutionContext) enqueueThenableJob(p *heap.Object, thenable, then he
 	})
 }
 
+func (d *promiseData) takeReactions() []pendingReaction {
+	reactions := d.reactions
+	d.reactions = nil
+	d.detached = 0
+	return reactions
+}
+
 // fulfillPromise implements FulfillPromise.
 func (cx *ExecutionContext) fulfillPromise(p *heap.Object, v heap.Value) {
 	d := promiseOf(p)
-	reactions := d.reactions
-	d.reactions = nil
+	reactions := d.takeReactions()
 	d.result = v
 	d.state = PromiseFulfilled
 	cx.triggerPromiseReactions(reactions, v, false)
@@ -557,8 +564,7 @@ func (cx *ExecutionContext) fulfillPromise(p *heap.Object, v heap.Value) {
 // rejectPromise implements RejectPromise.
 func (cx *ExecutionContext) rejectPromise(p *heap.Object, reason heap.Value) {
 	d := promiseOf(p)
-	reactions := d.reactions
-	d.reactions = nil
+	reactions := d.takeReactions()
 	d.result = reason
 	d.state = PromiseRejected
 	if !d.isHandled {
@@ -632,15 +638,16 @@ func (cx *ExecutionContext) addNativeReaction(p *heap.Object, handler awaitHandl
 	})
 }
 
-// A pending promise only appends reactions, so a slot survives slice growth.
+// A detachable reaction points back to its handle so compaction can move it.
 // The waiter must not keep a completed input and its result alive.
 type reactionHandle struct {
 	data  weak.Pointer[promiseData]
 	index int
 }
 
-func (h reactionHandle) detach() {
+func (h *reactionHandle) detach(p poll.Poller) {
 	d := h.data.Value()
+	h.data = weak.Pointer[promiseData]{}
 	if d == nil || d.state != promisePending {
 		return
 	}
@@ -649,9 +656,43 @@ func (h reactionHandle) detach() {
 			kind: reactionDetached,
 		},
 	}
-	if h.index == len(d.reactions)-1 {
-		d.reactions = d.reactions[:h.index]
+	d.detached++
+	var pacer poll.Pacer
+	for len(d.reactions) > 0 && d.reactions[len(d.reactions)-1].action.kind == reactionDetached {
+		pacer.Step(p)
+		d.reactions = d.reactions[:len(d.reactions)-1]
+		d.detached--
 	}
+	if n := len(d.reactions); n >= 8 && d.detached >= n-d.detached {
+		d.compactReactions(p)
+	}
+	if len(d.reactions) == 0 {
+		d.reactions = nil
+	} else if cap(d.reactions) > 16 && len(d.reactions) <= cap(d.reactions)/4 {
+		live := make([]pendingReaction, len(d.reactions))
+		poll.Copy(p, live, d.reactions)
+		d.reactions = live
+	}
+}
+
+func (d *promiseData) compactReactions(p poll.Poller) {
+	var pacer poll.Pacer
+	var live int
+	for i := range d.reactions {
+		pacer.Step(p)
+		r := &d.reactions[i]
+		if r.action.kind == reactionDetached {
+			continue
+		}
+		if r.handle != nil {
+			r.handle.index = live
+		}
+		d.reactions[live] = *r
+		live++
+	}
+	poll.Clear(p, d.reactions[live:])
+	d.reactions = d.reactions[:live]
+	d.detached = 0
 }
 
 type promiseWaiter struct {
@@ -664,15 +705,19 @@ func (cx *ExecutionContext) waitForAll(c *PromiseCapability, promises []*heap.Ob
 	w := &promiseWaiter{
 		capability: c,
 		remaining:  len(promises),
+		// Each reaction needs a stable address for its handle.
+		pending: make([]reactionHandle, len(promises)),
 	}
 	handler := w.settle
 	for i, p := range promises {
 		cx.PollAt(int64(i))
 		if index := cx.addNativeReaction(p, handler); index >= 0 {
-			w.pending = append(w.pending, reactionHandle{
-				data:  weak.Make(promiseOf(p)),
+			d := promiseOf(p)
+			w.pending[i] = reactionHandle{
+				data:  weak.Make(d),
 				index: index,
-			})
+			}
+			d.reactions[index].handle = &w.pending[i]
 		}
 	}
 }
@@ -689,9 +734,9 @@ func (w *promiseWaiter) settle(cx *ExecutionContext, v heap.Value, rejected bool
 	}
 	w.capability = nil
 	if rejected {
-		for _, handle := range slices.Backward(w.pending) {
+		for i := len(w.pending) - 1; i >= 0; i-- {
 			cx.PollStep()
-			handle.detach()
+			w.pending[i].detach(cx)
 		}
 	}
 	w.pending = nil

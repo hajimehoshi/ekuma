@@ -898,6 +898,15 @@ func WeakModuleBodyAndFn(m *Module) (weak.Pointer[heap.FuncProto], weak.Pointer[
 	return weak.Make(m.body), weak.Make(m.fn)
 }
 
+func PromiseReactionStorage(p heap.Value) (int, int, weak.Pointer[pendingReaction]) {
+	r := promiseOf(heap.ValueRawObject(p)).reactions
+	var backing weak.Pointer[pendingReaction]
+	if len(r) > 0 {
+		backing = weak.Make(&r[0])
+	}
+	return len(r), cap(r), backing
+}
+
 // AddReaction attaches a native fulfillment/rejection callback to promise p.
 func (cx *ExecutionContext) AddReaction(p *heap.Object, fn func(*ExecutionContext, heap.Value, bool)) {
 	cx.addNativeReaction(p, fn)

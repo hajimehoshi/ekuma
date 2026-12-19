@@ -1122,6 +1122,44 @@ func TestFailedImporterReleasedWhileDependencyPending(t *testing.T) {
 	}
 }
 
+func TestDeferredImportReactionStorage(t *testing.T) {
+	f := newFailedSCCFixture(t, map[string]string{
+		"failure": `await __gate("fail"); throw 1`,
+		"both":    `import "pending"; import "failure"`,
+	})
+	p := f.evalModule("pending", `await __gate("pending")`)
+	f.cx.Run(func() {
+		f.cx.Set(heap.ValueRawObject(f.cx.GlobalObject()), heap.NamedKey(f.cx.Intern("pending")), p)
+	})
+	f.evalScript(`
+		function pair() { import.defer("both"); import.defer("both"); }
+		pending.then(() => __log("first"));
+		for (let i = 0; i < 32; i++) pair();
+	`)
+	n, _, peak := engine.PromiseReactionStorage(p)
+	if n < 65 {
+		t.Fatalf("only %d reactions registered before rejection", n)
+	}
+	f.evalScript(`pending.then(() => __log("second"))`)
+	f.resolveGate("fail")
+	runtime.GC()
+	if peak.Value() != nil {
+		t.Error("pending promise retained the peak reaction array")
+	}
+	for range 32 {
+		f.evalScript(`pair()`)
+	}
+	n, capacity, _ := engine.PromiseReactionStorage(p)
+	if n > 7 || capacity > 16 {
+		t.Errorf("pending reactions after rejection: len=%d cap=%d, want len<=7 cap<=16", n, capacity)
+	}
+	f.evalScript(`pending.then(() => __log("third"))`)
+	f.resolveGate("pending")
+	if got := strings.Join(f.logs, ","); got != "first,second,third" {
+		t.Errorf("reaction order = %q, want first,second,third", got)
+	}
+}
+
 func TestRejectedModuleReleasesTemporaryRealm(t *testing.T) {
 	for _, kind := range []string{"cycle", "import.defer"} {
 		t.Run(kind, func(t *testing.T) {
