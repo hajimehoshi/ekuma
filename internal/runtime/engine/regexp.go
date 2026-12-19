@@ -22,18 +22,19 @@ const maxRegExpCacheBytes = 256 << 10
 // maxRegExpCachePattern is the maximum pattern and flags byte length cached in regExpCache.
 const maxRegExpCachePattern = 128 << 10
 
+type compiledRegExp struct {
+	source  bytecode.RegExp
+	matcher *regexp.Regexp
+}
+
 type regExpCache struct {
-	cache cache.SizedFIFO[bytecode.RegExp, *regexp.Regexp]
+	cache cache.SizedFIFO[bytecode.RegExp, compiledRegExp]
 }
 
-func (c *regExpCache) get(k bytecode.RegExp) *regexp.Regexp {
-	re, _ := c.cache.Get(k)
-	return re
-}
-
-func (c *regExpCache) add(k bytecode.RegExp, re *regexp.Regexp) {
-	size := max(len(k.Pattern)+len(k.Flags), re.ByteSize())
-	c.cache.Add(k, re, size, regExpCacheLimit, maxRegExpCacheBytes)
+func (c *regExpCache) add(entry compiledRegExp) {
+	k := entry.source
+	size := max(len(k.Pattern)+len(k.Flags), entry.matcher.ByteSize())
+	c.cache.Add(k, entry, size, regExpCacheLimit, maxRegExpCacheBytes)
 }
 
 func (cx *ExecutionContext) regExpShape() *heap.Shape {
@@ -73,36 +74,41 @@ func (cx *ExecutionContext) RegExpInitialize(o *heap.Object, pattern, flags heap
 }
 
 func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm *heap.RealmPart) *heap.RegExpState {
-	r.Pattern = wtf8.Clone(cx, r.Pattern)
-	r.Flags = wtf8.Clone(cx, r.Flags)
-	re := cx.compileRegExp(r)
-	st := heap.NewRegExpState(re, r.Pattern, r.Flags, legacy, realm)
-	if literal, ok := re.WholeLiteral(); ok {
+	entry := cx.compileRegExp(r)
+	st := heap.NewRegExpState(entry.matcher, entry.source.Pattern, entry.source.Flags, legacy, realm)
+	if literal, ok := entry.matcher.WholeLiteral(); ok {
 		st.SetLiteral(literal, cx.NewString(literal))
 	}
 	return st
 }
 
 // compileRegExp compiles r or throws a SyntaxError.
-func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) *regexp.Regexp {
+func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) compiledRegExp {
 	cacheable := len(r.Pattern)+len(r.Flags) <= maxRegExpCachePattern
 	if cacheable {
-		if re := cx.regExps.get(r); re != nil {
-			return re
+		if entry, ok := cx.regExps.cache.Get(r); ok {
+			return entry
 		}
 	}
 	flags, err := regexp.ParseFlags(r.Flags)
 	if err != nil {
 		cx.ThrowSyntaxError(err.Error())
 	}
-	re, err := regexp.Compile(cx, r.Pattern, flags)
+	re, pattern, err := regexp.CompileWithSource(cx, r.Pattern, flags)
 	if err != nil {
 		cx.ThrowSyntaxError(err.Error())
 	}
-	if cacheable {
-		cx.regExps.add(r, re)
+	entry := compiledRegExp{
+		source: bytecode.RegExp{
+			Pattern: pattern,
+			Flags:   wtf8.Clone(cx, r.Flags),
+		},
+		matcher: re,
 	}
-	return re
+	if cacheable {
+		cx.regExps.add(entry)
+	}
+	return entry
 }
 
 // newRegExpLiteral evaluates the regular expression literal site: it returns a new RegExp object.

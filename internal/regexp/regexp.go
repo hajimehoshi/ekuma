@@ -112,10 +112,18 @@ const pollSteps = 1 << 16
 // Compile parses a pattern with flags and compiles it. poller, which may be nil, is called now
 // and then during a long pattern; it may stop the compilation by panicking.
 func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
+	re, _, err := CompileWithSource(poller, pattern, flags)
+	return re, err
+}
+
+// CompileWithSource is like Compile and also returns the detached pattern.
+func CompileWithSource(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
 	tree, err := parse(poller, pattern, flags)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	// The compiled literal prefix can share the detached pattern.
+	pattern = wtf8.Clone(poller, pattern)
 	re := &Regexp{
 		flags:             flags,
 		groupCount:        tree.groupCount,
@@ -133,7 +141,7 @@ func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, err
 		size += 32 + len(name) + len(idxs)*8
 	}
 	re.byteSize = size
-	return re, nil
+	return re, pattern, nil
 }
 
 // Validate reports the syntax error of pattern with the flags in flags, if any. poller, which
