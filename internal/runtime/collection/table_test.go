@@ -148,7 +148,7 @@ func TestSameValueZero(t *testing.T) {
 func TestSameValueZeroBigInts(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	big64 := func() heap.Value {
-		return heap.NewBigInt(new(big.Int).Lsh(big.NewInt(1), 64))
+		return heap.NewBigInt(nil, new(big.Int).Lsh(big.NewInt(1), 64))
 	}
 	// Below and above the size at which the table indexes its keys.
 	for _, filler := range []int{0, 20} {
@@ -160,10 +160,10 @@ func TestSameValueZeroBigInts(t *testing.T) {
 		tab.Set(nil, heap.BigIntFromInt64(-1), heap.Number(1))
 		tab.Set(nil, heap.BigIntFromInt64(math.MinInt64), heap.Number(2))
 		tab.Set(nil, big64(), heap.Number(3))
-		tab.Set(nil, heap.NewBigInt(new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))), heap.Number(4))
+		tab.Set(nil, heap.NewBigInt(nil, new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))), heap.Number(4))
 		// A key of many bits is stored and found quickly.
 		huge := new(big.Int).Lsh(big.NewInt(3), 1<<26)
-		tab.Set(nil, heap.NewBigInt(huge), heap.Number(5))
+		tab.Set(nil, heap.NewBigInt(nil, huge), heap.Number(5))
 
 		for _, tc := range []struct {
 			key  heap.Value
@@ -183,11 +183,11 @@ func TestSameValueZeroBigInts(t *testing.T) {
 				want: 3,
 			},
 			{
-				key:  heap.NewBigInt(new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))),
+				key:  heap.NewBigInt(nil, new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))),
 				want: 4,
 			},
 			{
-				key:  heap.NewBigInt(new(big.Int).Set(huge)),
+				key:  heap.NewBigInt(nil, new(big.Int).Set(huge)),
 				want: 5,
 			},
 		} {
@@ -816,12 +816,12 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
 	}
 	for i, n := range nums {
-		tab.Set(nil, heap.NewBigInt(new(big.Int).Set(n)), heap.Number(float64(100+i)))
+		tab.Set(nil, heap.NewBigInt(nil, new(big.Int).Set(n)), heap.Number(float64(100+i)))
 	}
 
 	// Look up each key with a freshly allocated *big.Int to verify hash and equality consistency.
 	for i, n := range nums {
-		probe := heap.NewBigInt(new(big.Int).Set(n))
+		probe := heap.NewBigInt(nil, new(big.Int).Set(n))
 		got, ok := tab.Get(nil, probe)
 		if !ok || got.Number() != float64(100+i) {
 			t.Errorf("Get(%s) = (%v, %t), want (%d, true)", n.String(), got, ok, 100+i)
@@ -832,12 +832,12 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 	}
 
 	// Distinct signs must not collide to the same entry.
-	if got, ok := tab.Get(nil, heap.NewBigInt(new(big.Int).Neg(hugePos))); ok {
+	if got, ok := tab.Get(nil, heap.NewBigInt(nil, new(big.Int).Neg(hugePos))); ok {
 		t.Errorf("Get(-hugePos) = (%v, true), want absent", got)
 	}
 
 	// Verify multi-word BigInt lookup allocates zero bytes on the heap.
-	probeHuge := heap.NewBigInt(new(big.Int).Set(hugePos))
+	probeHuge := heap.NewBigInt(nil, new(big.Int).Set(hugePos))
 	allocs := testing.AllocsPerRun(100, func() {
 		if _, ok := tab.Get(nil, probeHuge); !ok {
 			t.Fatal("probeHuge not found")

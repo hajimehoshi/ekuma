@@ -36,7 +36,7 @@ func (cx *ExecutionContext) NewBigInt(i *big.Int) heap.Value {
 	if i.IsInt64() {
 		return heap.BigIntFromInt64(i.Int64())
 	}
-	return heap.NewBigInt(i)
+	return heap.NewBigInt(cx, i)
 }
 
 // NewBigIntInt64 returns i as a BigInt, throwing a RangeError when its magnitude exceeds
@@ -59,7 +59,7 @@ func (cx *ExecutionContext) NewBigIntUint64(u uint64) heap.Value {
 	if u <= math.MaxInt64 {
 		return heap.BigIntFromInt64(int64(u))
 	}
-	return heap.NewBigInt(new(big.Int).SetUint64(u))
+	return heap.NewBigInt(cx, new(big.Int).SetUint64(u))
 }
 
 // HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds maxBigIntBits.
@@ -70,7 +70,7 @@ func HostBigIntValue(x *big.Int) heap.Value {
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
 	}
-	return heap.NewBigInt(new(big.Int).Set(x))
+	return heap.NewBigInt(nil, new(big.Int).Set(x))
 }
 
 // HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
@@ -83,7 +83,7 @@ func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) heap.Va
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
 	}
-	return heap.NewBigInt(new(big.Int).Set(x))
+	return heap.NewBigInt(cx, new(big.Int).Set(x))
 }
 
 const bigIntInlineWords = heap.BigIntInlineWords
@@ -248,7 +248,7 @@ func (cx *ExecutionContext) addSubBigInts(a, b heap.Value, subtract, accumulate 
 			z.Add(a.BigInt(), b.BigInt())
 		}
 		cx.CheckBigIntBits(int64(z.BitLen()))
-		return heap.NewBigInt(z)
+		return heap.NewBigInt(cx, z)
 	}
 
 	var result [bigIntInlineWords + 1]big.Word
@@ -291,7 +291,7 @@ func (cx *ExecutionContext) mulBigInts(a, b heap.Value) heap.Value {
 		cx.CheckBigIntBits(wordBitLen(x) + wordBitLen(y) - 1)
 		z := numconv.MulBigInt(cx, a.BigInt(), b.BigInt())
 		cx.CheckBigIntBits(int64(z.BitLen()))
-		return heap.NewBigInt(z)
+		return heap.NewBigInt(cx, z)
 	}
 
 	var result [bigIntInlineWords]big.Word

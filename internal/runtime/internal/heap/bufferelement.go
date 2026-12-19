@@ -45,7 +45,7 @@ func SpaceElementFromBits(sp *Space, t element.Type, x uint64) (Value, bool) {
 	if t == element.BigInt64 || x <= math.MaxInt64 {
 		return BigIntFromInt64(int64(x)), true
 	}
-	return NewBigInt(new(big.Int).SetUint64(x)), true
+	return NewBigInt(&sp.Poller, new(big.Int).SetUint64(x)), true
 }
 
 // SetValueInBuffer implements SetValueInBuffer for the bytes b, which hold at least one element of the type t.

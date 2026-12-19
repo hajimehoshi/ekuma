@@ -206,7 +206,6 @@ runtime/engine.compileScriptCode	clones host-supplied script file name
 runtime/engine.finalizationQueue.collectRegistry	runs in Go runtime.AddCleanup goroutine; cannot poll
 runtime/engine.joinGuard.enter	bounded by call stack recursion depth
 runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
-runtime/internal/heap.NewBigInt	clones shrunk BigInt words bounded by MaxBigIntBits
 runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
 runtime/internal/heap.RealmCloneOrdinaryObject	clones ordinary object property slot slice
 runtime/internal/heap.RealmPart.joinPackedNumbers	Grow capped to poll.Interval (64 KiB)

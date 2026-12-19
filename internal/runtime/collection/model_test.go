@@ -104,7 +104,7 @@ func (s *keySource) newKey(kind, id int) heap.Value {
 		if id&1 != 0 {
 			b.Neg(b).Sub(b, big.NewInt(1))
 		}
-		return heap.NewBigInt(b)
+		return heap.NewBigInt(nil, b)
 	default:
 		switch id {
 		case 0:

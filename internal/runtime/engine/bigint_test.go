@@ -585,7 +585,7 @@ func TestLargeLinearBigInt(t *testing.T) {
 		p := engine.PollerOf(cx)
 		heap.PollerStartPollWatchdog(p, 0, nil)
 		cx.Run(func() {
-			got = cx.Call(fn.Object(), heap.Undefined, heap.NewBigInt(x), heap.NewBigInt(b))
+			got = cx.Call(fn.Object(), heap.Undefined, heap.NewBigInt(nil, x), heap.NewBigInt(nil, b))
 		})
 		count, _ := heap.PollerStopPollWatchdog(p)
 		if count < 2 {

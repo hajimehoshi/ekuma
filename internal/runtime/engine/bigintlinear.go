@@ -9,7 +9,6 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -84,11 +83,6 @@ func (cx *ExecutionContext) fromSignedWords(z []big.Word) heap.Value {
 		}
 	}
 	z = z[:n]
-	if cap(z) > 4*n {
-		dst := make([]big.Word, n)
-		poll.Copy(cx, dst, z)
-		z = dst
-	}
 	r := new(big.Int).SetBits(z)
 	if words.negative {
 		r.Neg(r)

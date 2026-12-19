@@ -43,14 +43,14 @@ func TestDisplayBigIntLarge(t *testing.T) {
 				sign = "-"
 			}
 			want := sign + "0x" + lead.Text(16) + "... (" + strconv.Itoa(bitLen) + " bits)"
-			v := heap.NewBigInt(x)
+			v := heap.NewBigInt(nil, x)
 			if got := heap.DisplayString(v); got != want {
 				t.Errorf("DisplayString(bitLen=%d, neg=%t) = %q, want %q", bitLen, neg, got, want)
 			}
 		}
 	}
 
-	huge := heap.NewBigInt(new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 5000)))
+	huge := heap.NewBigInt(nil, new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 5000)))
 	if allocs := testing.AllocsPerRun(100, func() {
 		_ = heap.DisplayString(huge)
 	}); allocs > 1 {

@@ -34,6 +34,7 @@ runtime/engine.ExecutionContext.BindModule	context-free public Go API (BindModul
 runtime/engine.ExecutionContext.linkShared	context-free public Go API (BindScript) must run to completion without throwing InterruptSignal outside enter
 runtime/engine.ExecutionContext.trimShortString	bounded to shortstrings.MaxBytes (8 bytes)
 runtime/engine.GoString	context-free public Go API (Value.String)
+runtime/engine.HostBigIntValue	context-free ValueOf copies at most MaxBigIntBits into a fresh big.Int with at most four spare words
 runtime/engine.HostStringText	context-free public Go API (NewFunction, ValueOf)
 runtime/internal/heap.Error.Error	context-free public Go API (ScriptError.Error)
 runtime/internal/heap.ErrorData.stackStringUnpolled	context-free public Go API (Error.Error)

@@ -57,7 +57,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 			heap.ObjectCacheASCII(o, poller)
 			consts[i] = heap.ObjectValue(o)
 		case bytecode.ConstBigInt:
-			consts[i] = heap.NewBigInt(c.BigInt())
+			consts[i] = heap.NewBigInt(poller, c.BigInt())
 		}
 	}
 	keys := p.Keys()

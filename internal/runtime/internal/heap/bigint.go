@@ -9,6 +9,8 @@ import (
 	"math/bits"
 	"slices"
 	"unsafe"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // bigIntObject is the allocation behind every KindBigInt object except bigInt64Object.
@@ -55,7 +57,7 @@ func (v Value) BigInt() *big.Int {
 const maxSpareBigIntWords = 8
 
 // NewBigInt returns the BigInt i, which must not be modified afterward.
-func NewBigInt(i *big.Int) Value {
+func NewBigInt(p poll.Poller, i *big.Int) Value {
 	if i.IsInt64() {
 		return BigIntFromInt64(i.Int64())
 	}
@@ -67,7 +69,7 @@ func NewBigInt(i *big.Int) Value {
 		if len(words) <= BigIntInlineWords+1 {
 			return NewBigIntFromWords(words, negative)
 		}
-		words = slices.Clone(words)
+		words = poll.ShrinkSlice(p, words, maxSpareBigIntWords)
 	}
 	return (&bigIntObject{}).init(words, negative)
 }

@@ -202,7 +202,7 @@ func FuzzBigIntOperators(f *testing.F) {
 		for i, op := range bigIntOperators {
 			var got heap.Value
 			cx.Run(func() {
-				got = cx.Call(fns[i].Object(), heap.Undefined, heap.NewBigInt(new(big.Int).Set(x)), heap.NewBigInt(new(big.Int).Set(y)))
+				got = cx.Call(fns[i].Object(), heap.Undefined, heap.NewBigInt(nil, new(big.Int).Set(x)), heap.NewBigInt(nil, new(big.Int).Set(y)))
 			})
 			want := op.want(x, y)
 			if want != nil && want.BitLen() > maxFuzzBigIntBits {
@@ -366,7 +366,7 @@ func FuzzBigIntConversions(f *testing.F) {
 		x, n := bigIntFromBytes(xb), math.Float64frombits(nBits)
 		var result *heap.Object
 		cx.Run(func() {
-			result = cx.Call(fn.Object(), heap.Undefined, heap.NewBigInt(new(big.Int).Set(x)), heap.Number(n), heap.Number(float64(bits))).Object()
+			result = cx.Call(fn.Object(), heap.Undefined, heap.NewBigInt(nil, new(big.Int).Set(x)), heap.Number(n), heap.Number(float64(bits))).Object()
 		})
 		element := func(i int) heap.Value {
 			var v heap.Value

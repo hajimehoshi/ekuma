@@ -798,7 +798,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 	default:
 		panic("engine: not an arithmetic opcode")
 	}
-	return heap.NewBigInt(r)
+	return heap.NewBigInt(cx, r)
 }
 
 func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
@@ -821,9 +821,9 @@ func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
 		if a.Sign() > 0 {
 			r.Neg(r)
 		}
-		return heap.NewBigInt(r)
+		return heap.NewBigInt(cx, r)
 	}
-	return heap.NewBigInt(new(big.Int).Neg(a))
+	return heap.NewBigInt(cx, new(big.Int).Neg(a))
 }
 
 func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
@@ -841,7 +841,7 @@ func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
 	}
 	r := new(big.Int).Not(a)
 	cx.CheckBigIntBits(int64(r.BitLen()))
-	return heap.NewBigInt(r)
+	return heap.NewBigInt(cx, r)
 }
 
 // step implements ++ and -- for an operand that is not a number: it adds d to x.
