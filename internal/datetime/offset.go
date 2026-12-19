@@ -96,8 +96,17 @@ func (o MinuteOffset) ExactOffsetSec() ExactOffsetSec {
 
 // AppendGMT appends o formatted as +HHMM or -HHMM.
 func (o MinuteOffset) AppendGMT(b []byte) []byte {
-	m := int(o)
-	if m >= 0 {
+	return appendGMT(b, int(o), o < 0)
+}
+
+// appendGMTMilliseconds appends the signed HHMM offset for Date's TimeZoneString.
+func appendGMTMilliseconds(b []byte, ms float64) []byte {
+	minutes, _ := MinuteOffsetFromMilliseconds(ms)
+	return appendGMT(b, minutes.Minutes(), ms < 0)
+}
+
+func appendGMT(b []byte, m int, negative bool) []byte {
+	if !negative {
 		b = append(b, '+')
 	} else {
 		b = append(b, '-')

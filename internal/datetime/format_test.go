@@ -4,6 +4,7 @@
 package datetime_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -111,25 +112,46 @@ func TestFormatSubMinuteNegativeOffset(t *testing.T) {
 		wantTime string
 	}{
 		{
+			name:     "zero",
+			offset:   0,
+			zone:     "LMT",
+			wantStr:  "Thu Jan 01 1970 00:00:00 GMT+0000 (LMT)",
+			wantTime: "00:00:00 GMT+0000 (LMT)",
+		},
+		{
+			name:     "negative zero",
+			offset:   math.Copysign(0, -1),
+			zone:     "LMT",
+			wantStr:  "Thu Jan 01 1970 00:00:00 GMT+0000 (LMT)",
+			wantTime: "00:00:00 GMT+0000 (LMT)",
+		},
+		{
+			name:     "plus 52s",
+			offset:   52000,
+			zone:     "LMT",
+			wantStr:  "Thu Jan 01 1970 00:00:52 GMT+0000 (LMT)",
+			wantTime: "00:00:52 GMT+0000 (LMT)",
+		},
+		{
 			name:     "minus 1ms",
 			offset:   -1,
 			zone:     "LMT",
-			wantStr:  "Wed Dec 31 1969 23:59:59 GMT+0000 (LMT)",
-			wantTime: "23:59:59 GMT+0000 (LMT)",
+			wantStr:  "Wed Dec 31 1969 23:59:59 GMT-0000 (LMT)",
+			wantTime: "23:59:59 GMT-0000 (LMT)",
 		},
 		{
 			name:     "minus 52s",
 			offset:   -52000,
 			zone:     "LMT",
-			wantStr:  "Wed Dec 31 1969 23:59:08 GMT+0000 (LMT)",
-			wantTime: "23:59:08 GMT+0000 (LMT)",
+			wantStr:  "Wed Dec 31 1969 23:59:08 GMT-0000 (LMT)",
+			wantTime: "23:59:08 GMT-0000 (LMT)",
 		},
 		{
 			name:     "minus 59999ms",
 			offset:   -59999,
 			zone:     "LMT",
-			wantStr:  "Wed Dec 31 1969 23:59:00 GMT+0000 (LMT)",
-			wantTime: "23:59:00 GMT+0000 (LMT)",
+			wantStr:  "Wed Dec 31 1969 23:59:00 GMT-0000 (LMT)",
+			wantTime: "23:59:00 GMT-0000 (LMT)",
 		},
 		{
 			name:     "minus 60000ms",

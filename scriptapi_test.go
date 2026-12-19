@@ -1428,19 +1428,29 @@ func TestDateSubMinuteNegativeOffset(t *testing.T) {
 		wantOffset string
 	}{
 		{
+			name:       "Africa/Accra +0s",
+			loc:        time.FixedZone("Africa/Accra", 0),
+			wantOffset: "GMT+0000",
+		},
+		{
+			name:       "Africa/Accra +52s",
+			loc:        time.FixedZone("Africa/Accra", 52),
+			wantOffset: "GMT+0000",
+		},
+		{
 			name:       "Africa/Accra -52s",
 			loc:        time.FixedZone("Africa/Accra", -52),
-			wantOffset: "GMT+0000",
+			wantOffset: "GMT-0000",
 		},
 		{
 			name:       "Africa/Accra -1s",
 			loc:        time.FixedZone("Africa/Accra", -1),
-			wantOffset: "GMT+0000",
+			wantOffset: "GMT-0000",
 		},
 		{
 			name:       "Africa/Accra -59s",
 			loc:        time.FixedZone("Africa/Accra", -59),
-			wantOffset: "GMT+0000",
+			wantOffset: "GMT-0000",
 		},
 		{
 			name:       "Africa/Accra -60s",
@@ -1457,8 +1467,8 @@ func TestDateSubMinuteNegativeOffset(t *testing.T) {
 				[Date(), d.toString(), d.toTimeString()].join(" | ")
 			`)
 			for part := range strings.SplitSeq(got, " | ") {
-				if !strings.Contains(part, tc.wantOffset) || strings.Contains(part, "GMT-0000") {
-					t.Errorf("Date formatting = %q, want %s without GMT-0000", got, tc.wantOffset)
+				if !strings.Contains(part, tc.wantOffset) {
+					t.Errorf("Date formatting = %q, want %s", got, tc.wantOffset)
 					break
 				}
 			}

@@ -1,7 +1,9 @@
 # Notes on behavior
 
 - `Date`, `Temporal`, and `Intl.DateTimeFormat` use the rules of `time.Local` or the location
-  passed to `VM.SetTimeZone` when it has an IANA identifier. Otherwise, `Date` truncates offsets
+  passed to `VM.SetTimeZone` when it has an IANA identifier. For these locations, `Date` strings
+  preserve the offset sign even for offsets shorter than a minute (for example, `GMT-0000`
+  for 52 seconds west of UTC). Otherwise, `Date` truncates offsets
   to whole minutes and `Temporal` and `Intl` use the current offset as the default time zone.
 - Ekuma's generated Unicode tables (including JavaScript identifier tables and `internal/unorm`)
   pin Unicode 17.0.0, while some `RegExp` character property and case helpers and `Intl` character
