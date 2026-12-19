@@ -51,6 +51,37 @@ check("intersection with a method that changes the Set", [1, 3, 9], function () 
 	const s = new Set([1, 2, 3]);
 	return [...s.intersection({ size: 9, has() { s.delete(2); s.add(9); return true; }, keys() {} })];
 });
+check("intersection keeps the current value when has deletes it", [1, 2], function () {
+	const s = new Set([1, 2]);
+	return [...s.intersection({
+		size: 2,
+		has(x) {
+			if (x === 1) s.delete(x);
+			return true;
+		},
+		keys() {},
+	})];
+});
+check("intersection revisits a re-added value but includes it once", [[1, 2, 1], [1, 2]], function () {
+	const s = new Set([1, 2]);
+	const visited = [];
+	const result = s.intersection({
+		size: 2,
+		has(x) {
+			visited.push(x);
+			if (visited.length === 1) {
+				s.delete(x);
+				s.add(x);
+			}
+			return true;
+		},
+		keys() {},
+	});
+	return [visited, [...result]];
+});
+check("intersection of equal-sized Sets follows receiver order", [1, 2], function () {
+	return [...new Set([1, 2, 3]).intersection(new Set([2, 1, 4]))];
+});
 check("difference with a method that clears the Set", [2, 3], function () {
 	const s = new Set([1, 2, 3]);
 	return [...s.difference({ size: 9, has(x) { s.clear(); return x === 1; }, keys() {} })];
