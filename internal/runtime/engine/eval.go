@@ -676,7 +676,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 			for i, a := range args[:len(args)-1] {
 				cx.PollAt(int64(i))
 				if i > 0 {
-					if !b.TryWriteString(cx, ",") {
+					if !b.TryWriteByte(cx, ',') {
 						cx.ThrowRangeError("invalid string length")
 					}
 				}
@@ -685,7 +685,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 					cx.ThrowRangeError("invalid string length")
 				}
 			}
-			params = b.String()
+			params, _ = b.OwnString()
 			body = cx.ToString(args[len(args)-1])
 		}
 	}

@@ -1139,13 +1139,8 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	r := getIteratorDirect(cx, it)
 	sb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	first := true
-	lastPollBytes := 0
 	for {
 		cx.PollStep()
-		if sb.Len()-lastPollBytes >= poll.Interval {
-			cx.Poll()
-			lastPollBytes = sb.Len()
-		}
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
 			return cx.NewBuilderString(&sb.Builder)

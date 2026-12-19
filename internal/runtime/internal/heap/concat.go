@@ -636,20 +636,27 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	}
 	out := poll.MakeSlice[byte](r, total)
 	pos := copy(out, buf[:written])
-	if overflowIdx == -2 {
-		pos += poll.CopyString(&r.Poller, out[pos:], ObjectRawString(first.o))
-	}
-	for i, e := range elems[startIdx:] {
-		PollerPollAtIndex(&r.Space.Poller, int64(i))
-		m := len(ObjectRawString(e.o))
-		if m == 0 {
-			continue
+	var pace poll.Pacer
+	copyPart := func(s wtf8.String) {
+		for len(s) > poll.Interval {
+			pos += copy(out[pos:], s[:poll.Interval])
+			pace.Steps(r, poll.Interval)
+			s = s[poll.Interval:]
 		}
-		if m <= shortstrings.MaxBytes {
+		pos += poll.CopyString(r, out[pos:], s)
+		pace.Steps(r, len(s))
+	}
+	if overflowIdx == -2 {
+		copyPart(ObjectRawString(first.o))
+	}
+	for _, e := range elems[startIdx:] {
+		s := ObjectRawString(e.o)
+		if len(s) <= shortstrings.MaxBytes {
 			b := shortstrings.Bytes(math.Float64bits(e.n))
-			pos += copy(out[pos:], b[:m])
+			pos += copy(out[pos:], b[:len(s)])
+			pace.Steps(r, max(1, len(s)))
 		} else {
-			pos += poll.CopyString(&r.Poller, out[pos:], ObjectRawString(e.o))
+			copyPart(s)
 		}
 	}
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true

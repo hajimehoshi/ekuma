@@ -89,13 +89,15 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	}
 	var b strings.Builder
 	growJoin(r, &b, n)
+	var lastPoll int
 	for i, e := range elems {
 		if i > 0 {
 			b.WriteString(string(sep))
 		}
 		writeJoinPart(r, &b, e.o.String())
-		if i&(poll.Interval-1) == poll.Interval-1 {
+		if b.Len()-lastPoll >= poll.Interval {
 			r.Poll()
+			lastPoll = b.Len()
 		}
 	}
 	return r.NewASCIIBuilderString(&b), FastOK
@@ -203,6 +205,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	poll.BeforeAlloc(r, sepBytes)
 	est := int64(n)*4 + sepBytes
 	b.Grow(int(min(est, poll.Interval)))
+	var pace poll.Pacer
 	var buf [32]byte
 	if o.isPackedInts() {
 		ints := o.int32Elems()
@@ -218,9 +221,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				return Value{}, FastOverflow
 			}
 			b.Write(s)
-			if i&(poll.Interval-1) == poll.Interval-1 {
-				r.Poll()
-			}
+			pace.Steps(r, len(s)+sepLen)
 		}
 		return r.NewASCIIBuilderString(&b), FastOK
 	}
@@ -237,9 +238,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			return Value{}, FastOverflow
 		}
 		b.Write(s)
-		if i&(poll.Interval-1) == poll.Interval-1 {
-			r.Poll()
-		}
+		pace.Steps(r, len(s)+sepLen)
 	}
 	return r.NewASCIIBuilderString(&b), FastOK
 }
@@ -314,6 +313,7 @@ func growJSONNumbers(r *RealmPart, dst []byte, extra int) []byte {
 
 // joinShort handles short strings for [RealmJoinStrings]. n is the byte length of the result.
 func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
+	var lastPoll int
 	var w joinWriter
 	growJoin(r, &w.sb, n)
 	var sepData uint64
@@ -339,8 +339,9 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 			}
 			writeJoinPart(r, &w.sb, e.o.String())
 		}
-		if i&(poll.Interval-1) == poll.Interval-1 {
+		if w.sb.Len()+w.k-lastPoll >= poll.Interval || i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
+			lastPoll = w.sb.Len() + w.k
 		}
 	}
 	w.flush()

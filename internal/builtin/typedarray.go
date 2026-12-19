@@ -1646,13 +1646,8 @@ func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	lastPollBytes := 0
 	for i := range n {
 		cx.PollAt(int64(i))
-		if b.Len()-lastPollBytes >= poll.Interval {
-			cx.Poll()
-			lastPollBytes = b.Len()
-		}
 		if i > 0 {
 			if !b.TryWriteString(cx, sep) {
 				cx.ThrowRangeError("invalid string length")
@@ -1843,11 +1838,10 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		}
 	}
 	if len(sep) > 0 {
-		for k := live; k < n; k++ {
-			cx.PollAt(int64(k))
-			if k > 0 {
-				writeSep()
-			}
+		var pace poll.Pacer
+		for k := max(live, 1); k < n; k++ {
+			pace.Steps(cx, len(sep))
+			writeSep()
 		}
 	}
 	return cx.NewASCIIBuilderString(&sb)
@@ -2080,13 +2074,8 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, arg
 	overflow := n-1 > limits.MaxStringLength
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var length int64
-	lastPollBytes := 0
 	for i := range n {
 		cx.PollStep()
-		if b.Len()-lastPollBytes >= poll.Interval {
-			cx.Poll()
-			lastPollBytes = b.Len()
-		}
 		if i > 0 {
 			if overflow {
 				if length >= int64(limits.MaxStringLength) {

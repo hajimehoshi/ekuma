@@ -156,7 +156,7 @@ func isCanonical[S ~string | ~[]byte](s S) bool {
 
 // ChunkEnd returns the smallest index at or after stop, clamped to [0, len(s)], that does not
 // split a multi-byte UTF-8 or WTF-8 sequence in s.
-func ChunkEnd[S ~string](s S, stop int) int {
+func ChunkEnd[S ~string | ~[]byte](s S, stop int) int {
 	if stop <= 0 {
 		return 0
 	}
@@ -1165,7 +1165,8 @@ func (b *Builder) String() String {
 // the limit or confuse UTF-16 code unit counts with WTF-8 byte lengths.
 type LimitedBuilder struct {
 	Builder
-	Limit int
+	Limit    int
+	unpolled int
 }
 
 // Grow reserves room for up to n more bytes, clamped to the remaining space in b.Limit.
@@ -1181,60 +1182,58 @@ func (b *LimitedBuilder) Grow(n int) {
 	}
 }
 
-// TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit,
-// calling poller periodically during large writes.
+// TryWriteString appends s if the result fits in b.Limit.
 func (b *LimitedBuilder) TryWriteString(poller poll.Poller, s String) bool {
-	if !b.fitsString(s) {
+	if !fitsString(b, s) {
 		return false
 	}
-	for len(s) > pollChunk {
-		end := ChunkEnd(s, pollChunk)
-		b.WriteString(s[:end])
+	if len(s) < poll.Interval-b.unpolled {
+		b.unpolled += len(s)
+		b.WriteString(s)
+		return true
+	}
+	writeString(poller, b, s)
+	return true
+}
+
+// TryWriteStringBytes appends the WTF-8 bytes p if the result fits in b.Limit.
+func (b *LimitedBuilder) TryWriteStringBytes(poller poll.Poller, p []byte) bool {
+	if !fitsString(b, p) {
+		return false
+	}
+	writeString(poller, b, p)
+	return true
+}
+
+// TryWriteByte appends the ASCII byte c if the result fits in b.Limit.
+func (b *LimitedBuilder) TryWriteByte(poller poll.Poller, c byte) bool {
+	return b.TryWriteStringBytes(poller, []byte{c})
+}
+
+func fitsString[S ~string | ~[]byte](b *LimitedBuilder, s S) bool {
+	add := len(s)
+	if b.hasHigh && startsWithLow(s) {
+		add -= 2
+	}
+	return add <= b.Limit-b.Len()
+}
+
+func writeString[S ~string | ~[]byte](poller poll.Poller, b *LimitedBuilder, s S) {
+	for len(s) >= poll.Interval-b.unpolled {
+		end := ChunkEnd(s, poll.Interval-b.unpolled)
+		b.WriteString(String(s[:end]))
 		s = s[end:]
+		b.unpolled = 0
 		if poller != nil {
 			poller.Poll()
 		}
 	}
-	b.WriteString(s)
-	return true
-}
-
-// TryWriteStringBytes appends the WTF-8 bytes p to b when the resulting WTF-8 byte length
-// does not exceed b.Limit.
-func (b *LimitedBuilder) TryWriteStringBytes(p []byte) bool {
-	if len(p) == 0 {
-		return true
-	}
-	add := len(p)
-	if b.hasHigh && len(p) >= 3 && p[0] == 0xED && p[1] >= 0xB0 && p[1] <= 0xBF {
-		add -= 2
-	}
-	if add > b.Limit-b.Len() {
-		return false
-	}
-	if b.hasHigh {
-		if len(p) >= 3 && p[0] == 0xED && p[1] >= 0xB0 && p[1] <= 0xBF {
-			lo := decodeSurrogate(p[1], p[2])
-			b.hasHigh = false
-			b.sb.WriteRune(combine(b.high, lo))
-			p = p[3:]
-		} else {
-			b.flushHigh()
-		}
-	}
-	if len(p) >= 3 && p[len(p)-3] == 0xED && p[len(p)-2] >= 0xA0 && p[len(p)-2] <= 0xAF {
-		n := len(p)
-		b.sb.Write(p[:n-3])
-		b.high = decodeSurrogate(p[n-2], p[n-1])
-		b.hasHigh = true
-		return true
-	}
-	b.sb.Write(p)
-	return true
+	b.unpolled += len(s)
+	b.WriteString(String(s))
 }
 
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
-// not exceed b.Limit, calling poller periodically on large repetitions when poller is non-nil.
+// not exceed b.Limit.
 func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count int) bool {
 	if count <= 0 || len(s) == 0 {
 		return true
@@ -1253,26 +1252,12 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 		return false
 	}
 	if joins || len(s) > pollChunk {
-		var written int
 		for range count {
-			if written >= pollChunk && poller != nil {
-				poller.Poll()
-				written = 0
-			}
-			for rest := s; len(rest) > 0; {
-				if written >= pollChunk && poller != nil {
-					poller.Poll()
-					written = 0
-				}
-				end := ChunkEnd(rest, pollChunk)
-				b.WriteString(rest[:end])
-				written += end
-				rest = rest[end:]
-			}
+			writeString(poller, b, s)
 		}
 		return true
 	}
-	b.WriteString(s)
+	writeString(poller, b, s)
 	rem := count - 1
 	if rem == 0 {
 		return true
@@ -1283,30 +1268,13 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 		chunk = String(strings.Repeat(string(s), copiesPerChunk))
 	}
 	for rem >= copiesPerChunk {
-		if poller != nil {
-			poller.Poll()
-		}
-		b.WriteString(chunk)
+		writeString(poller, b, chunk)
 		rem -= copiesPerChunk
 	}
 	if rem > 0 {
-		if poller != nil {
-			poller.Poll()
-		}
-		b.WriteString(chunk[:rem*len(s)])
+		writeString(poller, b, chunk[:rem*len(s)])
 	}
 	return true
-}
-
-func (b *LimitedBuilder) fitsString(s String) bool {
-	if s == "" {
-		return true
-	}
-	add := len(s)
-	if b.hasHigh && startsWithLow(s) {
-		add -= 2
-	}
-	return add <= b.Limit-b.Len()
 }
 
 // tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not

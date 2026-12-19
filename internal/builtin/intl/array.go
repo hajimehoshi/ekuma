@@ -39,12 +39,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *value.Object, n int64, ar
 // holes follow, to b, and returns the index after the last one it wrote. When overflow is true,
 // lengths are counted in length without writing to b, throwing RangeError when length exceeds MaxStringLength.
 func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *value.Object, i, end, n int64, method *value.Object, locales, options value.Value, overflow bool) int64 {
-	lastPollBytes := b.Len()
 	for ; i < end; i++ {
-		if b.Len()-lastPollBytes >= poll.Interval {
-			cx.Poll()
-			lastPollBytes = b.Len()
-		}
 		if i > 0 {
 			if overflow {
 				if *length >= int64(limits.MaxStringLength) {

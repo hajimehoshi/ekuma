@@ -337,6 +337,27 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "iterator", "words.values().includes(bKey)", 96, tightMaxGap, false)
 	})
 
+	t.Run("BytePacing", func(t *testing.T) {
+		blocks := pickSize(512, 64)
+		var scale uint64 = 1
+		if limits.SmallAddressSpace && !testing.Short() {
+			blocks = 64
+			scale = 8
+		}
+		evalSetup("pacing.js", fmt.Sprintf(`
+			const replacementBlock = "a".repeat(65536);
+			const matches = "a".repeat(%d);
+			const span = "a".repeat(%d) + " ";
+		`, blocks, blocks<<16))
+		// Allow one backing array growth, but require polls during the writes themselves.
+		growthGap := uint64(blocks) * (96 << 10)
+		runJS(t, "replaceAll", "matches.replaceAll('a', replacementBlock).length", 900/scale, growthGap, false)
+		runJS(t, "substitution", "replacementBlock.replace(/a+/, '$&'.repeat(matches.length)).length", 900/scale, growthGap, false)
+		runJS(t, "encodeURIComponent", "encodeURIComponent(span).length", 900/scale, growthGap, false)
+		runJS(t, "RegExp_escape", "RegExp.escape(span).length", 1350/scale, growthGap, false)
+		runJS(t, "join", "Array(matches.length).fill(replacementBlock).join('').length", 500/scale, growthGap, false)
+	})
+
 	t.Run("ArrayPresize", func(t *testing.T) {
 		evalSetup("presize.js", fmt.Sprintf(`
 			const boxedItems = Array(%d).fill(null);

@@ -191,13 +191,13 @@ func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v value
 	if v.IsString() {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
-			return b.TryWriteStringBytes(buf[:n])
+			return b.TryWriteStringBytes(cx, buf[:n])
 		}
 		return b.TryWriteString(cx, v.String())
 	}
 	if v.IsNumber() {
 		var buf [32]byte
-		return b.TryWriteStringBytes(numconv.AppendNumber(buf[:0], v.Number()))
+		return b.TryWriteStringBytes(cx, numconv.AppendNumber(buf[:0], v.Number()))
 	}
 	return b.TryWriteString(cx, cx.ToString(v))
 }
@@ -287,12 +287,7 @@ func joinElements(cx *engine.ExecutionContext, o *value.Object, n int64, sep wtf
 // along with the updated overflow-check threshold. When overflow is true, elements are read and
 // counted in counter without writing to b, throwing RangeError when the length exceeds MaxStringLength.
 func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinLenCounter, o *value.Object, i, end, n int64, sep wtf8.String, method *value.Object, checkOverflowAt int, overflow bool) (int64, int) {
-	lastPollBytes := b.Len()
 	for ; i < end; i++ {
-		if b.Len()-lastPollBytes >= poll.Interval {
-			cx.Poll()
-			lastPollBytes = b.Len()
-		}
 		if i > 0 {
 			if overflow {
 				if !counter.addString(sep) {

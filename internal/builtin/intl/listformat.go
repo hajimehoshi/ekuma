@@ -146,27 +146,10 @@ func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []valu
 	}
 	b := wtf8.LimitedBuilder{Limit: maxStringLength}
 	b.Grow(min(n, poll.Interval))
-	var sincePoll int
 	for i, p := range parts {
 		cx.PollAt(int64(i))
-		v := p.Value
-		for len(v) > 0 {
-			if sincePoll >= poll.Interval {
-				cx.Poll()
-				sincePoll = 0
-			}
-			end := min(len(v), poll.Interval)
-			if end < len(v) {
-				// Keep multi-byte WTF-8 sequences intact across chunk boundaries.
-				for end > 0 && v[end]&0xC0 == 0x80 {
-					end--
-				}
-			}
-			if !b.TryWriteString(cx, v[:end]) {
-				cx.ThrowRangeError("invalid string length")
-			}
-			sincePoll += end
-			v = v[end:]
+		if !b.TryWriteString(cx, p.Value) {
+			cx.ThrowRangeError("invalid string length")
 		}
 	}
 	return cx.NewBuilderString(&b.Builder)

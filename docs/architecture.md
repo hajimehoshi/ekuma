@@ -233,6 +233,7 @@ Use `poll.MakeSlice` or `poll.MakeSliceCap` for dynamic slice allocations. They 
 reserving more than `poll.Interval` bytes. Use `poll.BeforeAlloc` for other large reservations.
 Bound bulk operations in elements with `poll.ChunkFor[T]()` or the smaller `poll.Interval`
 for values and packed numbers. Reserve `poll.Chunk` for bytes.
+`wtf8.LimitedBuilder` counts bytes across successive writes.
 `TestFirstPollBudget` checks that the covered operations allocate at most 4 MiB before their first poll.
 `TestPollingThresholds` rejects manual `nextPoll` counters and narrow additions of polling
 constants. Bound the step by the remaining length before adding it to an index.

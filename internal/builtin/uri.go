@@ -121,7 +121,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 	}
 	var b strings.Builder
 	b.Grow(min(len(s), uriRun))
-	b.WriteString(string(s[:i]))
+	writeStringChunks(cx, &b, string(s[:i]))
 	for i < len(s) {
 		n := wtf8.ChunkEnd(s, i+uriRun)
 		uriEncodeRun(cx, &b, s[i:n], extraUnescaped)

@@ -292,6 +292,24 @@ func TestLimitedBuffer(t *testing.T) {
 	}
 }
 
+func TestLimitedBuilderPollAcrossWrites(t *testing.T) {
+	var polls int
+	p := poll.Func(func() { polls++ })
+	b := wtf8.LimitedBuilder{
+		Limit: poll.Interval + 4,
+	}
+	prefix := wtf8.String(strings.Repeat("a", poll.Interval-2))
+	if !b.TryWriteString(p, prefix) || !b.TryWriteByte(p, 'b') || !b.TryWriteString(p, "😀c") {
+		t.Fatal("write within byte limit failed")
+	}
+	if polls != 1 {
+		t.Errorf("polls = %d, want 1", polls)
+	}
+	if got := b.String()[len(prefix):]; got != "b😀c" {
+		t.Errorf("suffix = %q, want b😀c", got)
+	}
+}
+
 func TestLimitedBuilder(t *testing.T) {
 	b := wtf8.LimitedBuilder{Limit: 10}
 	b.Grow(1 << 20) // Must clamp to Limit - Len() without huge allocation.

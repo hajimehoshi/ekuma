@@ -614,13 +614,11 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	n := len(src) + len(fl) + 2
-	if n > poll.Chunk {
-		cx.Poll()
-	}
+	poll.BeforeAlloc(cx, n)
 	b.Grow(n)
-	_ = b.WriteByte('/')
+	b.TryWriteByte(cx, '/')
 	b.TryWriteString(cx, src)
-	_ = b.WriteByte('/')
+	b.TryWriteByte(cx, '/')
 	b.TryWriteString(cx, fl)
 	return cx.NewBuilderString(&b.Builder)
 }
@@ -1083,7 +1081,8 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				writeLimited(cx, &b, s.Substring(cx, next, position))
-				writeLimited(cx, &b, rb.String())
+				replacement, _ := rb.OwnString()
+				writeLimited(cx, &b, replacement)
 			} else {
 				writeLimited(cx, &b, s.Substring(cx, next, position))
 				subst.write(cx, &b, matched, position, end, subCaptures, named)
@@ -1520,7 +1519,7 @@ func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, starte
 		b.Grow(grow)
 	}
 	if pos > last {
-		b.WriteString(string(s[last:pos]))
+		writeStringChunks(cx, b, string(s[last:pos]))
 	}
 }
 
@@ -1606,7 +1605,7 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool
 		return s, false
 	}
 	if last < len(s) {
-		b.WriteString(string(s[last:]))
+		writeStringChunks(cx, &b, string(s[last:]))
 	}
 	checkStringLength(cx, b.Len())
 	return wtf8.String(b.String()), true
