@@ -1388,8 +1388,7 @@ func (cx *ExecutionContext) reserveOwnKeys(keys []heap.PropKey, o *heap.Object, 
 	if room <= int64(cap(keys)) {
 		return keys
 	}
-	poll.BeforeAlloc(cx, room)
-	grown := make([]heap.PropKey, len(keys), room)
+	grown := poll.MakeSlice[heap.PropKey](cx, room)[:len(keys)]
 	Copy(cx, grown, keys)
 	return grown
 }

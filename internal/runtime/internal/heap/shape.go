@@ -300,7 +300,7 @@ func (s *Shape) Lookup(key *Object) (Prop, bool) {
 func (s *Shape) Keys() []*Object {
 	if s.private {
 		if len(s.order) != int(s.count) {
-			keys := make([]*Object, 0, s.count)
+			keys := poll.MakeSliceCap[*Object](&s.space.Poller, 0, int(s.count))
 			for i, k := range s.order {
 				PollerPollAtIndex(&s.space.Poller, int64(i))
 				if k != nil {
@@ -334,7 +334,7 @@ func (s *Shape) sharedKeys() []*Object {
 // StringKeys returns the property keys of s that are strings, in insertion order.
 func (s *Shape) StringKeys() []PropKey {
 	if s.private {
-		keys := make([]PropKey, 0, s.count)
+		keys := poll.MakeSliceCap[PropKey](&s.space.Poller, 0, int(s.count))
 		for i, k := range s.order {
 			PollerPollAtIndex(&s.space.Poller, int64(i))
 			if k != nil && k.kind == KindString {
@@ -343,7 +343,7 @@ func (s *Shape) StringKeys() []PropKey {
 		}
 		return keys
 	}
-	keys := make([]PropKey, s.count)
+	keys := poll.MakeSlice[PropKey](&s.space.Poller, int(s.count))
 	t := s
 	for ; t.parent != nil; t = t.parent {
 		keys[t.count-1] = NamedKey(t.key)
@@ -981,14 +981,8 @@ func (o *Object) shrinkPrivate() {
 	if cap(s.order) < minPrivateShrinkCap || len(s.order) > cap(s.order)/4 {
 		return
 	}
-	if len(s.order) == 0 {
-		s.order = nil
-	} else {
-		order := make([]*Object, len(s.order))
-		Copy(&s.space.Poller, order, s.order)
-		s.order = order
-	}
-	table := make(map[*Object]Prop, len(s.table))
+	s.order = poll.ShrinkSlice(&s.space.Poller, s.order, minPrivateShrinkCap-1)
+	table := poll.MakeMap[*Object, Prop](&s.space.Poller, len(s.table))
 	var n int64
 	for k, p := range s.table {
 		PollerPollAtIndex(&s.space.Poller, n)

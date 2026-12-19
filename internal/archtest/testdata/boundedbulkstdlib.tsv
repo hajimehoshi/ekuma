@@ -115,7 +115,7 @@ intl/number.isOnlyZeros	checks short CLDR compact pattern
 intl/number.parseAffix	scans short CLDR number affix
 intl/number.parseDecimal	Grow capped to scanStep (64 KiB)
 intl/number.parsePattern	scans short CLDR number pattern
-intl/number.shiftPointForPlural	bounded by compact exponent shift (<= 15)
+intl/number.shiftPointForPlural	strings.Repeat adds at most -e <= 402 zeros (mag >= -400, engineering exponent rounded down)
 intl/number.toRawPrecision	bounded by MaximumSignificantDigits (<= 21)
 intl/plural.indexDot	chunked by pollChunk (64 KiB)
 intl/plural.parseCondition	parses fixed CLDR plural rule
@@ -194,20 +194,16 @@ runtime/engine.ExecutionContext.dynamicImportAttributes	sorts import attributes 
 runtime/engine.ExecutionContext.growNatives	grows native call frame slice capped to maxNatives
 runtime/engine.ExecutionContext.regExpLiteralFor	bounded to short literal cache
 runtime/engine.ExecutionContext.sortIndexKeys	sorts object index keys
-runtime/engine.FinalizationRegistry.shrinkCells	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak
-runtime/engine.FinalizationRegistry.shrinkTokens	compacts shrunk FinalizationRegistry map when live entries drop below 1/4 peak
 runtime/engine.Module.asyncTransitiveDependencies	slices.Contains bounded to minListedSet (16)
 runtime/engine.Module.evaluationList	bounded by module graph size
 runtime/engine.ParseUnboundScript	clones host-supplied script file name
-runtime/engine.asyncWaiters.shrinkAll	compacts shrunk Atomics waiter map under mutex lock
-runtime/engine.asyncWaiters.shrinkIndefiniteBlocks	compacts shrunk Atomics waiter map under mutex lock
 runtime/engine.compileModuleCode	clones host-supplied module file name
 runtime/engine.compileScriptCode	clones host-supplied script file name
 runtime/engine.finalizationQueue.collectRegistry	runs in Go runtime.AddCleanup goroutine; cannot poll
 runtime/engine.joinGuard.enter	bounded by call stack recursion depth
 runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
 runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
-runtime/internal/heap.RealmCloneOrdinaryObject	clones ordinary object property slot slice
+runtime/internal/heap.RealmCloneOrdinaryObject	clones float64Elems() with len <= poll.Interval
 runtime/internal/heap.RealmPart.joinPackedNumbers	Grow capped to poll.Interval (64 KiB)
 runtime/internal/heap.Shape.AppendEnumerableKeys	grows key slice by shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.Shape.With	reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize

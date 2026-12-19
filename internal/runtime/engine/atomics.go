@@ -5,7 +5,6 @@ package engine
 
 import (
 	containerheap "container/heap"
-	"maps"
 	"math"
 	"runtime"
 	"sync"
@@ -780,10 +779,10 @@ func (s *asyncWaiterBlocks) sweepBlock(blk *heap.SharedDataBlock) {
 }
 
 const (
-	// minShrinkWaitersPeak is the smallest peak map size at which asyncWaiters reallocates s.all.
+	// minShrinkWaitersPeak is the peak map size above which asyncWaiters can shrink s.all.
 	minShrinkWaitersPeak = 64
 
-	// minShrinkTimedCap is the smallest slice capacity at which asyncWaiters shrinks s.timed.
+	// minShrinkTimedCap is the capacity above which asyncWaiters can shrink s.timed.
 	minShrinkTimedCap = 64
 )
 
@@ -825,7 +824,7 @@ type indefiniteWaiters struct {
 
 func (s *asyncWaiters) shrinkIndefinite(poller poll.Poller, ws *indefiniteWaiters) {
 	if n := len(ws.waiters); n > 0 && ws.peak > minShrinkWaitersPeak && n <= ws.peak/4 {
-		shrunk := make(map[*waiter]struct{}, n)
+		shrunk := poll.MakeMap[*waiter, struct{}](poller, n)
 		var pacer poll.Pacer
 		for w := range ws.waiters {
 			pacer.Step(poller)
@@ -914,7 +913,7 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 				s.clearCleanup()
 			}
 		}
-		s.shrinkAll()
+		s.shrinkAll(poller)
 	}
 	if w.Data.timedIndex >= 0 {
 		containerheap.Remove(&s.timed, w.Data.timedIndex)
@@ -937,7 +936,7 @@ func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap
 				delete(s.blocks.blockCleanups, wp)
 			}
 		}
-		s.shrinkIndefiniteBlocks()
+		s.shrinkIndefiniteBlocks(poller)
 	}
 }
 
@@ -981,64 +980,37 @@ func (ag *agent) pruneOrphanWaiters() {
 	if len(s.all) == 0 {
 		s.clearCleanup()
 	}
-	s.shrinkIndefiniteBlocks()
-	s.shrinkAll()
+	s.shrinkIndefiniteBlocks(ag)
+	s.shrinkAll(ag)
 }
 
-func (s *asyncWaiters) shrinkIndefiniteBlocks() {
+func (s *asyncWaiters) shrinkIndefiniteBlocks(p poll.Poller) {
 	n := len(s.indefiniteByBlock)
-	if n == 0 {
-		s.indefiniteByBlock = nil
-		s.indefiniteBlocksPeak = 0
-		if s.blocks != nil {
-			s.blocks.blockCleanups = nil
-		}
+	peak := s.indefiniteBlocksPeak
+	if !poll.ShouldShrinkMap(n, peak, minShrinkWaitersPeak) {
 		return
 	}
-	if s.indefiniteBlocksPeak >= minShrinkWaitersPeak && n*4 <= s.indefiniteBlocksPeak {
-		shrunk := make(map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters, n)
-		maps.Copy(shrunk, s.indefiniteByBlock)
-		s.indefiniteByBlock = shrunk
-		if s.blocks != nil && s.blocks.blockCleanups != nil {
-			shrunkCleanups := make(map[weak.Pointer[heap.SharedDataBlock]]runtime.Cleanup, n)
-			maps.Copy(shrunkCleanups, s.blocks.blockCleanups)
-			s.blocks.blockCleanups = shrunkCleanups
-		}
-		s.indefiniteBlocksPeak = n
+	s.indefiniteByBlock = poll.ShrinkMap(p, s.indefiniteByBlock, peak, minShrinkWaitersPeak)
+	if s.blocks != nil {
+		s.blocks.blockCleanups = poll.ShrinkMap(p, s.blocks.blockCleanups, peak, minShrinkWaitersPeak)
 	}
+	s.indefiniteBlocksPeak = n
 }
 
-func (s *asyncWaiters) shrinkAll() {
+func (s *asyncWaiters) shrinkAll(p poll.Poller) {
 	n := len(s.all)
-	if n == 0 {
-		s.all = nil
-		s.allPeak = 0
+	if !poll.ShouldShrinkMap(n, s.allPeak, minShrinkWaitersPeak) {
 		return
 	}
-	if s.allPeak >= minShrinkWaitersPeak && n*4 <= s.allPeak {
-		shrunk := make(map[*waiter]struct{}, n)
-		maps.Copy(shrunk, s.all)
-		s.all = shrunk
-		if s.blocks != nil && len(s.blocks.blocks) > 0 {
-			shrunkBlocks := make(map[weak.Pointer[heap.SharedDataBlock]]int, len(s.blocks.blocks))
-			maps.Copy(shrunkBlocks, s.blocks.blocks)
-			s.blocks.blocks = shrunkBlocks
-		}
-		s.allPeak = n
+	s.all = poll.ShrinkMap(p, s.all, s.allPeak, minShrinkWaitersPeak)
+	if s.blocks != nil {
+		s.blocks.blocks = poll.ShrinkMap(p, s.blocks.blocks, s.allPeak, minShrinkWaitersPeak)
 	}
+	s.allPeak = n
 }
 
 func (s *asyncWaiters) shrinkTimed(poller poll.Poller) {
-	n := len(s.timed)
-	if n == 0 {
-		s.timed = nil
-		return
-	}
-	if cap(s.timed) >= minShrinkTimedCap && n*4 <= cap(s.timed) {
-		shrunk := make(waiterHeap, n)
-		poll.Copy(poller, shrunk, s.timed)
-		s.timed = shrunk
-	}
+	s.timed = poll.ShrinkSlice(poller, s.timed, minShrinkTimedCap)
 }
 
 func (s *asyncWaiters) clearCleanup() {

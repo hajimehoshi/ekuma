@@ -34,7 +34,7 @@ func (c *sparseIndexCache) maybeShrink(p *Poller) {
 			c.indices = nil
 			return
 		}
-		dst := make([]uint32, len(c.indices))
+		dst := poll.MakeSlice[uint32](p, len(c.indices))
 		Copy(p, dst, c.indices)
 		c.indices = dst
 	}
@@ -98,7 +98,7 @@ func SortUint32(p *Poller, s []uint32) {
 		slices.Sort(s)
 		return
 	}
-	src, dst := s, make([]uint32, len(s))
+	src, dst := s, poll.MakeSlice[uint32](p, len(s))
 	count := make([]int, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
 		clear(count)

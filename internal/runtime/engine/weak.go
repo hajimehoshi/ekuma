@@ -268,14 +268,11 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *heap.Object, ca
 			registries: map[*cellCleanups]struct{}{},
 		}
 	}
-	cleanups := &cellCleanups{
-		m: map[uint64]runtime.Cleanup{},
-	}
+	cleanups := &cellCleanups{}
 	r := &FinalizationRegistry{
 		callback: callback,
 		env:      cx.currentJobEnvelope(),
 		queue:    cx.finalization,
-		cells:    map[uint64]*finalizationCell{},
 		cleanups: cleanups,
 	}
 	r.self = weak.Make(r)
@@ -327,6 +324,10 @@ func (r *FinalizationRegistry) Register(poller poll.Poller, target, held, token 
 			}
 		}
 	}
+	if r.cells == nil {
+		r.cells = map[uint64]*finalizationCell{}
+		r.cleanups.m = map[uint64]runtime.Cleanup{}
+	}
 	r.cleanups.m[id] = runtime.AddCleanup(heap.ValueRawObject(target), func(d deadCell) {
 		q.push(d)
 	}, deadCell{
@@ -364,8 +365,8 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token heap.Value) 
 		tc.Stop()
 		delete(r.cleanups.tokens, w)
 	}
-	r.shrinkCells()
-	r.shrinkTokens()
+	r.shrinkCells(poller)
+	r.shrinkTokens(poller)
 	return true
 }
 
@@ -387,7 +388,7 @@ func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointe
 	}
 	delete(r.tokens, w)
 	delete(r.cleanups.tokens, w)
-	r.shrinkTokens()
+	r.shrinkTokens(poller)
 }
 
 // remove removes the cell id, whose target was collected.
@@ -409,57 +410,31 @@ func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finaliza
 				tc.Stop()
 				delete(r.cleanups.tokens, c.token)
 			}
-			r.shrinkTokens()
+			r.shrinkTokens(poller)
 		} else {
-			ids = ids[:last]
-			r.tokens[c.token] = ids
-			if cap(ids) >= minShrinkMapPeak && len(ids)*4 < cap(ids) {
-				shrunk := make([]uint64, len(ids))
-				poll.Copy(poller, shrunk, ids)
-				r.tokens[c.token] = shrunk
-			}
+			r.tokens[c.token] = poll.ShrinkSlice(poller, ids[:last], minShrinkMapPeak)
 		}
 	}
-	r.shrinkCells()
+	r.shrinkCells(poller)
 }
 
-func (r *FinalizationRegistry) shrinkCells() {
+func (r *FinalizationRegistry) shrinkCells(p poll.Poller) {
 	n := len(r.cells)
-	if r.peakCells < minShrinkMapPeak || n*4 >= r.peakCells {
+	if !poll.ShouldShrinkMap(n, r.peakCells, minShrinkMapPeak) {
 		return
 	}
-	if n == 0 {
-		r.cells = map[uint64]*finalizationCell{}
-		r.cleanups.m = map[uint64]runtime.Cleanup{}
-		r.peakCells = 0
-		return
-	}
-	cells := make(map[uint64]*finalizationCell, n)
-	maps.Copy(cells, r.cells)
-	cleanups := make(map[uint64]runtime.Cleanup, n)
-	maps.Copy(cleanups, r.cleanups.m)
-	r.cells = cells
-	r.cleanups.m = cleanups
+	r.cells = poll.ShrinkMap(p, r.cells, r.peakCells, minShrinkMapPeak)
+	r.cleanups.m = poll.ShrinkMap(p, r.cleanups.m, r.peakCells, minShrinkMapPeak)
 	r.peakCells = n
 }
 
-func (r *FinalizationRegistry) shrinkTokens() {
+func (r *FinalizationRegistry) shrinkTokens(p poll.Poller) {
 	n := len(r.tokens)
-	if r.peakTokens < minShrinkMapPeak || n*4 >= r.peakTokens {
+	if !poll.ShouldShrinkMap(n, r.peakTokens, minShrinkMapPeak) {
 		return
 	}
-	if n == 0 {
-		r.tokens = nil
-		r.cleanups.tokens = nil
-		r.peakTokens = 0
-		return
-	}
-	tokens := make(map[weak.Pointer[heap.Object]][]uint64, n)
-	maps.Copy(tokens, r.tokens)
-	cleanups := make(map[weak.Pointer[heap.Object]]runtime.Cleanup, n)
-	maps.Copy(cleanups, r.cleanups.tokens)
-	r.tokens = tokens
-	r.cleanups.tokens = cleanups
+	r.tokens = poll.ShrinkMap(p, r.tokens, r.peakTokens, minShrinkMapPeak)
+	r.cleanups.tokens = poll.ShrinkMap(p, r.cleanups.tokens, r.peakTokens, minShrinkMapPeak)
 	r.peakTokens = n
 }
 

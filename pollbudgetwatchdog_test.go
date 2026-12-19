@@ -530,10 +530,59 @@ func TestFirstPollBudget(t *testing.T) {
 		cacheCount = 5000
 	}
 	floats := fmt.Sprintf(`const floats = Array(%d).fill(1.5)`, pickSize(600000, 100000))
+	const shape = `
+		const obj = {};
+		for (let i = 0; i < 20000; i++) obj["k" + i] = i;
+		delete obj.k1;
+	`
 	for _, tc := range []struct {
-		setup string
-		code  string
+		setup           string
+		code            string
+		deferRejections bool
+		polls           uint64
 	}{
+		{
+			setup: shape,
+			code:  `Object.keys(obj)`,
+		},
+		{
+			setup: shape,
+			code:  `Reflect.ownKeys(obj)`,
+			// Reserve the output, then collect the names across the deletion hole.
+			polls: 2,
+		},
+		{
+			setup: shape,
+			code:  `for (const k in obj) break`,
+		},
+		{
+			setup: `
+				const registry = new FinalizationRegistry(() => {}), targets = [];
+				for (let i = 0; i < 20000; i++) {
+					const target = {};
+					targets.push(target);
+					registry.register(target, i, target);
+				}
+				for (let i = 5000; i < 20000; i++) registry.unregister(targets[i]);
+			`,
+			code: `registry.unregister(targets[0])`,
+		},
+		{
+			setup: `
+				const view = new Int32Array(new SharedArrayBuffer(4));
+				for (let i = 0; i < 68000; i++) Atomics.waitAsync(view, 0, 0);
+				Atomics.notify(view, 0, 51000);
+			`,
+			code: `Atomics.notify(view, 0, 1)`,
+		},
+		{
+			deferRejections: true,
+			setup: `
+				const rejected = Array.from({length: 40000}, (_, i) => Promise.reject(i));
+				for (let i = 0; i < 19999; i++) rejected[i].catch(() => {});
+			`,
+			code: `rejected[19999].catch(() => {})`,
+		},
 		{
 			setup: fmt.Sprintf(`const ints = Array(%d).fill(1)`, pickSize(1<<20, 1<<17)),
 			code:  `JSON.stringify(ints)`,
@@ -719,6 +768,9 @@ func TestFirstPollBudget(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			var vm ekuma.VM
+			if tc.deferRejections {
+				ekuma.DeferUnhandledRejections(&vm)
+			}
 			if _, err := runScript(ctx, &vm, "setup", tc.setup); err != nil {
 				t.Fatal(err)
 			}
@@ -726,12 +778,12 @@ func TestFirstPollBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, gap := ekuma.MeasureVMPoll(&vm, 1, func() { _, err = script.Evaluate(ctx) })
+			_, gap := ekuma.MeasureVMPoll(&vm, max(1, tc.polls), func() { _, err = script.Evaluate(ctx) })
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("error = %v, want poll budget exceeded", err)
 			}
 			if gap > 4<<20 {
-				t.Errorf("allocated %d bytes before first poll, want <= 4 MiB", gap)
+				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
 			}
 		})
 	}

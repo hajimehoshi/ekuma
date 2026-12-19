@@ -157,15 +157,7 @@ func sweepWeakCaches[T any, PT interface {
 		}
 	}
 	poll.Clear(poller, list[w:])
-	list = list[:w]
-	if w == 0 {
-		list = nil
-	} else if cap(list) > 64 && w <= cap(list)/4 {
-		compact := make([]weak.Pointer[T], w)
-		poll.Copy(poller, compact, list)
-		list = compact
-	}
-	return list, total
+	return poll.ShrinkSlice(poller, list[:w], 64), total
 }
 
 func evictWeakCaches[T any, PT interface {
@@ -195,7 +187,7 @@ func evictWeakCaches[T any, PT interface {
 		if n == 0 {
 			list = nil
 		} else if cap(list) > 64 && n <= cap(list)/4 {
-			compact := make([]weak.Pointer[T], n)
+			compact := poll.MakeSlice[weak.Pointer[T]](poller, n)
 			poll.Copy(poller, compact, list[r:])
 			list = compact
 		} else {
