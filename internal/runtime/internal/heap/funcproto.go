@@ -524,8 +524,14 @@ const PollReturnCodeLen = 1024
 // Prepare allocates the inline caches of p, which a frame of p needs.
 func (p *FuncProto) Prepare() {
 	if p.caches == nil {
-		p.caches = make([]PropCache, p.NumCaches)
-		p.globals = make([]GlobalCache, p.NumGlobalCaches)
+		var poller poll.Poller
+		if p.realm != nil {
+			poller = p.realm
+		}
+		// A non-nil cache slice marks the prototype prepared. Either allocation can interrupt.
+		caches := poll.MakeSlice[PropCache](poller, p.NumCaches)
+		p.globals = poll.MakeSlice[GlobalCache](poller, p.NumGlobalCaches)
+		p.caches = caches
 		p.inlineFrames = !p.heapRegs && !p.isClassConstructor
 		p.inlineNew = !p.heapRegs
 		p.plainReturn = len(p.code) < PollReturnCodeLen

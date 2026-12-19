@@ -5,7 +5,6 @@ package number
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -828,7 +827,7 @@ func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxByt
 			if needParts > int64(maxPartSlice) {
 				return nil, false
 			}
-			parts = slices.Grow(parts, int(needParts))
+			parts = poll.MakeSliceCap[Part](poller, 0, int(needParts))
 			pos := 0
 			size := first
 			for g := range numGroups {
@@ -881,15 +880,23 @@ func (f *Formatter) exponentParts(e int) []Part {
 	})
 }
 
+// surroundParts returns body with the given affixes. The result may share body.
+func surroundParts(poller poll.Poller, prefix, body, suffix []Part) []Part {
+	if len(prefix) == 0 && len(suffix) == 0 {
+		return body
+	}
+	out := poll.MakeSlice[Part](poller, len(prefix)+len(body)+len(suffix))
+	n := poll.Copy(poller, out, prefix)
+	n += poll.Copy(poller, out[n:], body)
+	poll.Copy(poller, out[n:], suffix)
+	return out
+}
+
 // wrapMiddle returns body with the affix of the pattern, inserting the currency spacing.
-func (f *Formatter) wrapMiddle(prefix, body, suffix []Part) []Part {
+func (f *Formatter) wrapMiddle(poller poll.Poller, prefix, body, suffix []Part) []Part {
 	before, after := f.currencySpacing(prefix, body, suffix)
-	var out []Part
-	out = append(out, prefix...)
-	out = append(out, before...)
-	out = append(out, body...)
-	out = append(out, after...)
-	return append(out, suffix...)
+	prefix = append(prefix[:len(prefix):len(prefix)], before...)
+	return surroundParts(poller, prefix, body, append(after, suffix...))
 }
 
 // currencySpacing returns the spacing to insert between the affixes of the pattern and body,
@@ -929,17 +936,16 @@ func isSymbolOrSeparator(r rune) bool {
 func (f *Formatter) parts(poller poll.Poller, r *formatted) []Part {
 	if r.omitsNumber {
 		// The unit word expresses the magnitude and takes any sign on the number.
-		return mergeLiterals(poller, f.wrapMiddle(r.middlePrefix, r.outerPrefix, r.middleSuffix))
+		return mergeLiterals(poller, f.wrapMiddle(poller, r.middlePrefix, r.outerPrefix, r.middleSuffix))
 	}
-	body := append(r.number[:len(r.number):len(r.number)], r.exponent...)
-	body = f.wrapMiddle(r.middlePrefix, body, r.middleSuffix)
-	out := append(r.outerPrefix[:len(r.outerPrefix):len(r.outerPrefix)], body...)
-	return mergeLiterals(poller, append(out, r.outerSuffix...))
+	body := surroundParts(poller, nil, r.number, r.exponent)
+	body = f.wrapMiddle(poller, r.middlePrefix, body, r.middleSuffix)
+	return mergeLiterals(poller, surroundParts(poller, r.outerPrefix, body, r.outerSuffix))
 }
 
 // mergeLiterals merges adjacent literal parts.
 func mergeLiterals(poller poll.Poller, parts []Part) []Part {
-	var out []Part
+	out := poll.MakeSliceCap[Part](poller, 0, len(parts))
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()

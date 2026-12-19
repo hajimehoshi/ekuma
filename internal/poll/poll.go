@@ -54,15 +54,34 @@ func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
 	}
 }
 
+// allocLimit is the largest element count that needs no allocation poll.
+func allocLimit[T any]() int {
+	// Divide to avoid overflow. Zero-sized elements keep the entry-count limit.
+	return Interval / max(1, int(unsafe.Sizeof(*new(T))))
+}
+
+// Keep the allocation fast path inlineable.
+//
+//go:noinline
+func pollAlloc(p Poller) {
+	if p != nil {
+		p.Poll()
+	}
+}
+
 // MakeSlice allocates n elements, polling before large allocations.
 func MakeSlice[T any, N ~int | ~int64 | ~uint32](p Poller, n N) []T {
-	BeforeAlloc(p, n)
+	if n > N(allocLimit[T]()) {
+		pollAlloc(p)
+	}
 	return make([]T, n)
 }
 
 // MakeSliceCap allocates n elements with room for capacity, polling before large allocations.
 func MakeSliceCap[T any](p Poller, n, capacity int) []T {
-	BeforeAlloc(p, capacity)
+	if capacity > allocLimit[T]() {
+		pollAlloc(p)
+	}
 	return make([]T, n, capacity)
 }
 

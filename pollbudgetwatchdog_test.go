@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -446,6 +447,12 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			pickSize(1<<20, 128<<10),
 		)
 		evalSetup("setup_intl.js", setupIntl)
+		digits := 1000000
+		if testing.Short() || limits.SmallAddressSpace {
+			digits = 100000
+		}
+		evalSetup("digits.js", fmt.Sprintf(`const digits = 10n ** %dn; const nf = new Intl.NumberFormat("en")`, digits))
+		runJS(t, "NumberFormat_formatToParts", "nf.formatToParts(digits).length", 16, 32<<20, false)
 
 		evalSetup("long-options.js", `
             const calendar = "abc" + "-ABC".repeat(1 << 19);
@@ -488,6 +495,10 @@ func TestFirstPollBudget(t *testing.T) {
 	if testing.Short() {
 		weakRemaining = 66000
 	}
+	cacheCount := 50000
+	if testing.Short() || limits.SmallAddressSpace {
+		cacheCount = 5000
+	}
 	floats := fmt.Sprintf(`const floats = Array(%d).fill(1.5)`, pickSize(600000, 100000))
 	for _, tc := range []struct {
 		setup string
@@ -496,6 +507,10 @@ func TestFirstPollBudget(t *testing.T) {
 		{
 			setup: fmt.Sprintf(`const ints = Array(%d).fill(1)`, pickSize(1<<20, 1<<17)),
 			code:  `JSON.stringify(ints)`,
+		},
+		{
+			setup: "function read(o) {" + strings.Repeat("o.x;", cacheCount) + "}",
+			code:  `read({})`,
 		},
 		{
 			setup: floats,

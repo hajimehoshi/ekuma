@@ -22,7 +22,7 @@ type rangePart struct {
 }
 
 func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
-	out := make([]rangePart, 0, len(parts))
+	out := poll.MakeSliceCap[rangePart](poller, 0, len(parts))
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
@@ -158,12 +158,12 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	}
 
 	side := func(r *formatted) []Part {
-		body := append(r.number[:len(r.number):len(r.number)], r.exponent...)
+		body := surroundParts(poller, nil, r.number, r.exponent)
 		if !collapseMiddle {
-			body = f.wrapMiddle(r.middlePrefix, body, r.middleSuffix)
+			body = f.wrapMiddle(poller, r.middlePrefix, body, r.middleSuffix)
 		}
 		if !collapseOuter {
-			body = append(append(r.outerPrefix[:len(r.outerPrefix):len(r.outerPrefix)], body...), r.outerSuffix...)
+			body = surroundParts(poller, r.outerPrefix, body, r.outerSuffix)
 		}
 		return body
 	}
