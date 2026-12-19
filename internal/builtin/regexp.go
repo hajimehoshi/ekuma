@@ -1100,7 +1100,8 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 		}
 		callArgs := engine.MakeValuesCap(cx, int64(len(captures))+int64(extra))
 		callArgs = append(callArgs, matchedVal)
-		callArgs = append(callArgs, captures...)
+		callArgs = callArgs[:1+len(captures)]
+		engine.Copy(cx, callArgs[1:], captures)
 		callArgs = append(callArgs, value.Number(float64(position)), s)
 		if !named.IsUndefined() {
 			callArgs = append(callArgs, named)

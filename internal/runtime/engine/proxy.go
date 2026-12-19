@@ -546,7 +546,7 @@ func (cx *ExecutionContext) proxyCall(o *heap.Object, this heap.Value, args []he
 	if trap == nil {
 		return cx.Call(target, this, args...)
 	}
-	argArray := cx.NewArray(append([]heap.Value(nil), args...))
+	argArray := cx.NewArray(cloneValues(cx, args))
 	return cx.callTrap(trap, handler, heap.RawObjectValue(target), this, heap.RawObjectValue(argArray))
 }
 
@@ -558,7 +558,7 @@ func (cx *ExecutionContext) proxyConstruct(o *heap.Object, args []heap.Value, ne
 	if trap == nil {
 		return cx.Construct(target, args, newTarget)
 	}
-	argArray := cx.NewArray(append([]heap.Value(nil), args...))
+	argArray := cx.NewArray(cloneValues(cx, args))
 	r := cx.callTrap(trap, handler, heap.RawObjectValue(target), heap.RawObjectValue(argArray), heap.RawObjectValue(newTarget))
 	if !r.IsObject() {
 		cx.throwTrapError("construct", "trap returned non-object ('"+cx.DisplayString(r)+"')")

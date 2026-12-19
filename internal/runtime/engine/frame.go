@@ -607,9 +607,9 @@ func (cx *ExecutionContext) restArray(fr *frame, start int) *heap.Object {
 	if start >= n {
 		return cx.NewArrayCopy(extra[start-n:])
 	}
-	args := MakeValuesCap(cx, int64(fr.argc-start))
-	args = append(args, cx.frameRegs(fr)[start:n]...)
-	args = append(args, extra...)
+	args := MakeValues(cx, int64(fr.argc-start))
+	Copy(cx, args, cx.frameRegs(fr)[start:n])
+	Copy(cx, args[n-start:], extra)
 	return cx.NewArray(args)
 }
 
@@ -723,7 +723,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			}
 			var argArray *heap.Object
 			cx.Run(func() {
-				argArray = cx.NewArray(append([]heap.Value(nil), cx.stack[argBase:argBase+argc]...))
+				argArray = cx.NewArray(cloneValues(cx, cx.stack[argBase:argBase+argc]))
 			})
 			argBase = cx.sp
 			cx.ensureStack(argBase + 3)

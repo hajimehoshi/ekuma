@@ -827,7 +827,7 @@ func TestOwnedStringBoundary(t *testing.T) {
 // bulkBuiltinAllowlist is loaded from testdata/bulkbuiltin.tsv.
 
 // TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:
-//  1. Dynamic make([]value.Value, ...) allocations outside internal/runtime/internal/heap go through checked
+//  1. Dynamic allocations and variadic appends of []value.Value outside the heap use checked
 //     helpers (value.MakeValues/MakeValuesCap, engine.MakeValues/MakeValuesCap/MakeValuesInitialCap)
 //     or are explicitly audited in dynamicValueSliceAllowlist.
 //  2. Direct copy(...) and clear(...) calls in JS-input-facing runtime packages operate on fixed
@@ -851,7 +851,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		}
 
 		isValueSlice := func(typ types.Type) bool {
-			sl, ok := types.Unalias(typ).(*types.Slice)
+			sl, ok := typ.Underlying().(*types.Slice)
 			if !ok {
 				return false
 			}
@@ -947,9 +947,9 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			return false
 		}
 
-		usedMake := map[string]bool{}
+		usedAlloc := map[string]bool{}
 		usedBulk := map[string]bool{}
-		var makeCount, bulkCount int
+		var allocCount, bulkCount int
 
 		for i := range prog.pkgs {
 			p := &prog.pkgs[i]
@@ -980,30 +980,27 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 							return true
 						}
 						switch bi.Name() {
-						case "make":
-							if p.path == storagePath {
+						case "make", "append":
+							if p.path == storagePath || !isValueSlice(p.info.TypeOf(call)) {
 								return true
 							}
-							if !isValueSlice(p.info.TypeOf(call.Args[0])) {
-								return true
-							}
-							// Allow small constant length/capacity make([]value.Value, K).
-							allConstSmall := true
-							for _, arg := range call.Args[1:] {
-								v, ok := constInt(p, arg)
-								if !ok || v > int64(poll.Interval) {
-									allConstSmall = false
-									break
+							key := owner
+							if bi.Name() == "append" {
+								if !call.Ellipsis.IsValid() {
+									return true
 								}
-							}
-							if allConstSmall {
+								key += ".append"
+							} else if !slices.ContainsFunc(call.Args[1:], func(arg ast.Expr) bool {
+								v, ok := constInt(p, arg)
+								return !ok || v > poll.Interval
+							}) {
 								return true
 							}
-							if dynamicValueSliceAllowlist[owner] != "" {
-								usedMake[owner] = true
+							if dynamicValueSliceAllowlist[key] != "" {
+								usedAlloc[key] = true
 							} else {
-								makeCount++
-								t.Errorf("%v: %s calls dynamic make([]value.Value, ...); use engine.MakeValues*/value.MakeValues* or allowlist", p.fset.Position(call.Pos()), owner)
+								allocCount++
+								t.Errorf("%v: %s calls %s on []value.Value without checked allocation and copy helpers or allowlist", p.fset.Position(call.Pos()), owner, bi.Name())
 							}
 						case "copy":
 							if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0]) || isFixedSmallArg(p, call.Args[1])) {
@@ -1031,11 +1028,11 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 				}
 			}
 		}
-		if makeCount > 0 || bulkCount > 0 {
-			t.Logf("flagged dynamic make([]value.Value): %d, bulk copy/clear: %d", makeCount, bulkCount)
+		if allocCount > 0 || bulkCount > 0 {
+			t.Logf("flagged dynamic []value.Value allocations: %d, bulk copy/clear: %d", allocCount, bulkCount)
 		}
 		for _, name := range slices.Sorted(maps.Keys(dynamicValueSliceAllowlist)) {
-			if !usedMake[name] {
+			if !usedAlloc[name] {
 				t.Errorf("%s needs no dynamicValueSliceAllowlist entry", name)
 			}
 		}

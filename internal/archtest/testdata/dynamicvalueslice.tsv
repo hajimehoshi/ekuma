@@ -1,5 +1,6 @@
 # Non-test functions outside internal/runtime/internal/heap with bounded dynamic value slice allocations.
 # Format: <symbol>\t<justification> (sorted lexicographically).
+builtin.arrayToSpliced.append	newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
 ekuma.VM.mapProperties	bounded by maxValueElements
 ekuma.VM.objectOf	bounded by maxValueElements
@@ -7,6 +8,7 @@ ekuma.VM.objectOfUnpolled	context-free ValueOf bounded by maxValueElements
 runtime/collection.Table.Keys	live <= collection.MaxEntries and polls before reserving more than poll.Interval keys
 runtime/engine.ExecutionContext.TakeValueScratch	scratch pool bounded by caller <= MaxValueSliceLen
 runtime/engine.ExecutionContext.indexString	bounded by indexStringCount (1024)
+runtime/engine.ExecutionContext.indexString.append	i < indexStringCount bounds the appended zero values to 1024
 runtime/engine.ExecutionContext.linkFunc	template literal cooked/raw slices bounded by parser AST
 runtime/engine.agent.growStack	VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations
 runtime/engine.agent.releaseStack	VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack

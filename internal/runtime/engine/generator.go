@@ -140,7 +140,7 @@ func newGenerator(cx *ExecutionContext, f *heap.Object, this heap.Value, args []
 		poisonFrameRegs(g.regs, fp)
 	}
 	if len(args) > fp.Nparams() && fp.NeedsExtra() {
-		g.extra = append(g.extra, args[fp.Nparams():]...)
+		g.extra = cloneValues(cx, args[fp.Nparams():])
 	}
 	return g
 }

@@ -93,6 +93,12 @@ func MakeValues(cx *ExecutionContext, n int64) []heap.Value {
 	return vals
 }
 
+func cloneValues(cx *ExecutionContext, src []heap.Value) []heap.Value {
+	dst := MakeValues(cx, int64(len(src)))
+	Copy(cx, dst, src)
+	return dst
+}
+
 // MakeValuesCap allocates a zero-length []heap.Value with capacity n, throwing a RangeError
 // when n exceeds heap.MaxValueSliceLen.
 func MakeValuesCap(cx *ExecutionContext, n int64) []heap.Value {

@@ -1740,7 +1740,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			n := int(fp.Code()[pc].A)
 			pc++
 			o := ag.active.NewOrdinaryObject()
-			excluded := append([]heap.Value(nil), slices.Clip(regs)[i.C:int(i.C)+n]...)
+			excluded := cloneValues(ag.active, slices.Clip(regs)[i.C:int(i.C)+n])
 			ag.active.copyDataProperties(o, regs[i.B], excluded)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.RawObjectValue(o)

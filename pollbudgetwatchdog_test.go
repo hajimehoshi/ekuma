@@ -648,6 +648,28 @@ func TestFirstPollBudget(t *testing.T) {
 			}
 		})
 	}
+	t.Run("ProxyApply", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			const proxy = new Proxy(function(){}, {apply() { throw 1; }});
+			const args = Array(200000).fill(null);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "budget", `Reflect.apply(proxy, null, args)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Three hole scans and one stack growth precede the proxy. Stop
+		// at the next poll, before the argument copy and trap call.
+		_, gap := ekuma.MeasureVMPoll(&vm, 5, func() { _, err = script.Evaluate(ctx) })
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want poll budget exceeded", err)
+		}
+		if gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
 }
 
 func TestBufferCopyPolls(t *testing.T) {
