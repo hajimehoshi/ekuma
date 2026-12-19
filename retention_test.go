@@ -648,6 +648,65 @@ func TestRegExpSplitFlagsBackingLenPreserved(t *testing.T) {
 	runtime.KeepAlive(kept)
 }
 
+func TestFunctionNameNoSourceRetention(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		module bool
+	}{
+		{
+			name:   "ClassDeclaration",
+			source: `class LongFunctionName { /*%s*/ } LongFunctionName.name`,
+		},
+		{
+			name:   "ClassExpression",
+			source: `(class LongFunctionName { constructor() { /*%s*/ } }).name`,
+		},
+		{
+			name:   "FunctionDeclaration",
+			source: `export function LongFunctionName() { /*%s*/ } globalThis.result = LongFunctionName.name`,
+			module: true,
+		},
+		{
+			name:   "FunctionExpression",
+			source: `(function LongFunctionName() { /*%s*/ }).name`,
+		},
+		{
+			name:   "LocalArrow",
+			source: `(() => { const LongFunctionName = () => { /*%s*/ }; return LongFunctionName.name })()`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, name := func() (weak.Pointer[byte], string) {
+				ctx := t.Context()
+				var vm ekuma.VM
+				src := fmt.Sprintf(tc.source, strings.Repeat("x", 2<<20))
+				wp := weak.Make(unsafe.StringData(src))
+				if tc.module {
+					m, err := vm.ParseModule(ctx, "name.mjs", src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := m.Evaluate(ctx); err != nil {
+						t.Fatal(err)
+					}
+					src = "result"
+				}
+				v, err := runScript(ctx, &vm, "name.js", src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return wp, v.String()
+			}()
+			waitWeakCollected(t, source, "source retained by function name")
+			if name != "LongFunctionName" {
+				t.Errorf("name = %q, want LongFunctionName", name)
+			}
+			runtime.KeepAlive(name)
+		})
+	}
+}
+
 func TestFunctionToStringNoScriptRetention(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM

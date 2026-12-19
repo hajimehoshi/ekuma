@@ -867,7 +867,6 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 		c.detachedBytes += len(s)
 		return wtf8.Clone(c.poll, s)
 	}
-	b.Name = clone(b.Name)
 	var pacer poll.Pacer
 	for i := range b.Consts {
 		pacer.Step(c.poll)
@@ -917,7 +916,7 @@ func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
 	}
 	f.node = node
 	f.f = &bytecode.Func{
-		Name:      name,
+		Name:      wtf8.Clone(c.poll, name),
 		File:      c.file,
 		Code:      takeBuf(&sc.codeBufs),
 		Positions: takeBuf(&sc.posBufs),

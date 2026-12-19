@@ -14,7 +14,7 @@ import (
 // defaultConstructor returns the code of the constructor of a class that does not write one.
 func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.Func {
 	b := &bytecode.Func{
-		Name:               name,
+		Name:               wtf8.Clone(c.poll, name),
 		File:               c.file,
 		Strict:             true,
 		IsConstructor:      true,

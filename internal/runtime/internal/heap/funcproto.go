@@ -265,7 +265,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 	legacy := f.LegacyCallerArguments()
 	p := &FuncProto{
 		Func:                  f,
-		name:                  f.Name,
+		name:                  wtf8.Clone(poller, f.Name),
 		code:                  f.Code,
 		consts:                make([]Value, len(f.Consts)),
 		keys:                  make([]*Object, len(f.Keys)),
@@ -363,7 +363,8 @@ func sliceBytes[T any](s []T) int {
 func (p *FuncProto) DynamicCodeBytes(poller poll.Poller, limit int, includeLines bool) int {
 	f := p.Func
 	n := int(unsafe.Sizeof(*p)+unsafe.Sizeof(*f)) + len(f.Name) + len(f.File)
-	// Code and Name share storage with f. The prepared shortcuts and
+	n += len(p.name)
+	// Code shares storage with f. The prepared shortcuts and
 	// returnedProperty point into the same inline caches.
 	n += sliceBytes(p.code) + sliceBytes(p.consts) + sliceBytes(p.keys)
 	n += sliceBytes(p.protos) + sliceBytes(p.objectLitShapes) + sliceBytes(p.regExps)
