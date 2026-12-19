@@ -123,3 +123,20 @@ func TestPacerSteps(t *testing.T) {
 		t.Errorf("polls after nil poller = %d, want 2", polls)
 	}
 }
+
+func TestShrinkMap(t *testing.T) {
+	const n = poll.Interval
+	m := make(map[int]int, n)
+	for i := range n {
+		m[i] = i + 1
+	}
+	var polls int
+	p := poll.Func(func() { polls++ })
+	got := poll.ShrinkMap(p, m, 4*n+1, 64)
+	if polls < 2 {
+		t.Errorf("polls = %d, want checks before allocation and during copying", polls)
+	}
+	if len(got) != n || got[n-1] != n {
+		t.Error("rebuilt map lost entries")
+	}
+}

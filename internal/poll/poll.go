@@ -85,6 +85,54 @@ func MakeSliceCap[T any](p Poller, n, capacity int) []T {
 	return make([]T, n, capacity)
 }
 
+// ShrinkSlice releases empty slices and trims slices using at most a quarter
+// of a capacity greater than minCap.
+func ShrinkSlice[T any](p Poller, s []T, minCap int) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	if cap(s) <= minCap || len(s) > cap(s)/4 {
+		return s
+	}
+	dst := MakeSlice[T](p, len(s))
+	Copy(p, dst, s)
+	return dst
+}
+
+// MakeMap allocates a map with room for n entries, polling before large allocations.
+func MakeMap[K comparable, V any](p Poller, n int) map[K]V {
+	if n > allocLimit[struct {
+		key   K
+		value V
+	}]() {
+		pollAlloc(p)
+	}
+	return make(map[K]V, n)
+}
+
+// ShouldShrinkMap reports whether ShrinkMap will release or rebuild a map of size n.
+func ShouldShrinkMap(n, peak, minCap int) bool {
+	return n == 0 || peak > minCap && n <= (peak-1)/4
+}
+
+// ShrinkMap returns nil for an empty map and rebuilds a map below a quarter
+// of a peak greater than minCap.
+func ShrinkMap[K comparable, V any](p Poller, m map[K]V, peak, minCap int) map[K]V {
+	if len(m) == 0 {
+		return nil
+	}
+	if !ShouldShrinkMap(len(m), peak, minCap) {
+		return m
+	}
+	dst := MakeMap[K, V](p, len(m))
+	var pacer Pacer
+	for k, v := range m {
+		pacer.Step(p)
+		dst[k] = v
+	}
+	return dst
+}
+
 // Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {
