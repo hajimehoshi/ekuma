@@ -6,7 +6,6 @@ package ekuma_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -102,6 +101,12 @@ func (*nilHostError) Error() string { panic("unexpected Error") }
 func (*nilHostError) As(any) bool   { panic("unexpected As") }
 func (*nilHostError) Unwrap() error { panic("unexpected Unwrap") }
 
+// wrappedNilPathError wraps a nil *os.PathError without calling its Error method.
+type wrappedNilPathError struct{}
+
+func (wrappedNilPathError) Error() string { return "wrap: <nil>" }
+func (wrappedNilPathError) Unwrap() error { return (*os.PathError)(nil) }
+
 func TestTypedNilHostError(t *testing.T) {
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -122,7 +127,7 @@ func TestTypedNilHostError(t *testing.T) {
 		},
 		{
 			name:    "Wrapped",
-			err:     fmt.Errorf("wrap: %w", (*os.PathError)(nil)),
+			err:     wrappedNilPathError{},
 			message: "wrap: <nil>",
 			wrapped: true,
 		},
