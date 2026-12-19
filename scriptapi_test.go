@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +31,29 @@ func toString(t *testing.T, vm *ekuma.VM, v ekuma.Value) string {
 		t.Fatalf("String: %v", err)
 	}
 	return s.String()
+}
+
+// allocsPerIteration measures the cost of one loop iteration in fn, excluding the call itself.
+func allocsPerIteration(t *testing.T, fn ekuma.Value) float64 {
+	t.Helper()
+	// The VM periodically reads the GC cycle count when returning to Go.
+	// Keep the first read's allocations out of both measurements.
+	metrics.Read([]metrics.Sample{
+		{
+			Name: "/gc/cycles/total:gc-cycles",
+		},
+	})
+
+	ctx := t.Context()
+	allocs := func(n int) float64 {
+		return testing.AllocsPerRun(10, func() {
+			if _, err := fn.Invoke(ctx, n); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	const n = 100
+	return (allocs(n) - allocs(0)) / n
 }
 
 // TestAllocationsPerOperation covers the number of allocations of common operations.
@@ -148,22 +172,13 @@ func TestAllocationsPerOperation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := t.Context()
 			var vm ekuma.VM
 			src := tt.setup + "\n(function(n) { for (var i = 0; i < n; i++) { " + tt.body + " } })"
-			fn, err := runScript(ctx, &vm, tt.name, src)
+			fn, err := runScript(t.Context(), &vm, tt.name, src)
 			if err != nil {
 				t.Fatalf("runScript: %v", err)
 			}
-			const n = 100
-			allocs := func(n int) float64 {
-				return testing.AllocsPerRun(10, func() {
-					if _, err := fn.Invoke(ctx, n); err != nil {
-						t.Fatal(err)
-					}
-				})
-			}
-			if got := (allocs(n) - allocs(0)) / n; got != tt.want {
+			if got := allocsPerIteration(t, fn); got != tt.want {
 				t.Errorf("allocations per operation: got %v, want %v", got, tt.want)
 			}
 		})
@@ -198,15 +213,7 @@ func TestStringsOfAnotherRealmAllocateNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const n = 100
-	allocs := func(n int) float64 {
-		return testing.AllocsPerRun(10, func() {
-			if _, err := fn.Invoke(ctx, n); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-	if got := (allocs(n) - allocs(0)) / n; got != 0 {
+	if got := allocsPerIteration(t, fn); got != 0 {
 		t.Errorf("allocations per iteration: got %v, want 0", got)
 	}
 }
