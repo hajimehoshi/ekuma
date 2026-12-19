@@ -2527,6 +2527,35 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+func TestParseFunctionErrorPosition(t *testing.T) {
+	for _, tc := range []struct {
+		params, body wtf8.String
+		offset       int
+	}{
+		{
+			params: "α, )",
+			offset: len("async function anonymous(α, "),
+		},
+		{
+			params: "α,\u2028β\r",
+			body:   "let x =\r",
+			offset: len("async function anonymous(α,\u2028β\r\n) {\nlet x =\r"),
+		},
+	} {
+		_, err := parser.ParseFunction(tc.params, tc.body, parser.AsyncFunction, parser.Options{})
+		e, ok := errors.AsType[*parser.Error](err)
+		if !ok {
+			t.Errorf("ParseFunction error = %v, want *parser.Error", err)
+			continue
+		}
+		src := "async function anonymous(" + tc.params + "\n) {\n" + tc.body + "\n}"
+		line, col := srcpos.Position(nil, src, tc.offset)
+		if e.Offset != tc.offset || e.Line != line || e.Column != col {
+			t.Errorf("position = (%d, %d, %d), want (%d, %d, %d)", e.Offset, e.Line, e.Column, tc.offset, line, col)
+		}
+	}
+}
+
 func TestParseFunction(t *testing.T) {
 	prog, err := parser.ParseFunction("a, b = 1", "return a + b", parser.NormalFunction, parser.Options{})
 	if err != nil {

@@ -278,6 +278,8 @@ func (c *funcCache) add(cx *ExecutionContext, k funcKey, p *heap.FuncProto) {
 	if size > maxFuncCacheBytes || !b.reserve(cx, size) {
 		return
 	}
+	k.params = wtf8.Clone(cx, k.params)
+	k.body = wtf8.Clone(cx, k.body)
 	delta := c.cache.Add(k, p, size, maxFuncCache, maxFuncCacheBytes)
 	b.bytes += delta
 	if !c.tracked && c.cache.Bytes() > 0 {
@@ -717,12 +719,6 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 			cx.Poll()
 		}
 	} else {
-		params = wtf8.Clone(cx, params)
-		body = wtf8.Clone(cx, body)
-		if cacheable {
-			k.params = params
-			k.body = body
-		}
 		var err error
 		fp, err = cx.compileFunction("<anonymous>", params, body, pkind, script)
 		if err != nil {

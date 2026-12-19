@@ -187,6 +187,21 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 			Message: "source text is too large",
 		}
 	}
+	if err := parseFunctionPart(params, kind, &opts, true); err != nil {
+		err.Offset += len(prefix)
+		if err.Line == 1 {
+			err.Column += len(prefix)
+		}
+		return nil, err
+	}
+	if err := parseFunctionPart(body, kind, &opts, false); err != nil {
+		err.Offset += len(prefix) + len(params) + len(mid)
+		// The first LF of mid combines with a trailing CR in params.
+		last, _ := srcpos.Position(opts.Poll, params, len(strings.TrimSuffix(string(params), "\r")))
+		err.Line += last + 1
+		return nil, err
+	}
+
 	// Every join has an ASCII side, so the plain concatenation is canonical.
 	var src wtf8.String
 	total := fixedLen + len(params) + len(body)
@@ -194,7 +209,8 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 		src = wtf8.String(prefix) + params + mid + body + suffix
 	} else {
 		var b strings.Builder
-		b.Grow(pollBytes)
+		poll.BeforeAlloc(opts.Poll, total)
+		b.Grow(total)
 		b.WriteString(prefix)
 		writeString(opts.Poll, &b, string(params))
 		b.WriteString(mid)
@@ -203,12 +219,6 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 		src = wtf8.String(b.String())
 	}
 
-	if err := parseFunctionPart(src, len(prefix), params, kind, &opts, true); err != nil {
-		return nil, err
-	}
-	if err := parseFunctionPart(src, len(prefix)+len(params)+len(mid), body, kind, &opts, false); err != nil {
-		return nil, err
-	}
 	return parseFunctionSource(src, &opts)
 }
 
@@ -349,10 +359,6 @@ type parser struct {
 	propertyNameOnly bool
 	opts             Options
 
-	// offset is added to error offsets. src is then a part of fullSrc.
-	offset  int
-	fullSrc wtf8.String
-
 	// prevEnd is the end offset of the token before the current one.
 	prevEnd int32
 
@@ -448,10 +454,6 @@ func (p *parser) poll() {
 func (p *parser) fail(pos int, msg string) {
 	p.poll()
 	src := wtf8.String(p.src)
-	if p.fullSrc != "" {
-		src = p.fullSrc
-	}
-	pos += p.offset
 	line, col := srcpos.Position(p.opts.Poll, src, pos)
 	panic(&abort{
 		err: &Error{
@@ -733,18 +735,20 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 	return prog, nil
 }
 
-// parseFunctionPart checks that part, which is at offset in the function text full,
-// is on its own a parameter list or a function body.
-func parseFunctionPart(full wtf8.String, offset int, part wtf8.String, kind FunctionKind, opts *Options, params bool) (err error) {
+// parseFunctionPart checks a parameter list or function body in isolation.
+func parseFunctionPart(part wtf8.String, kind FunctionKind, opts *Options, params bool) (err *Error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = recovered(r)
+			// The synthesized LF after each part completes a trailing CRLF.
+			if err.Offset == len(part) && strings.HasSuffix(string(part), "\r") {
+				err.Line, err.Column = srcpos.Position(opts.Poll, part, len(part)-1)
+				err.Column++
+			}
 		}
 	}()
 
 	var p parser
-	p.offset = offset
-	p.fullSrc = full
 	p.init(string(part), opts, false)
 	defer p.release()
 	p.scan()
