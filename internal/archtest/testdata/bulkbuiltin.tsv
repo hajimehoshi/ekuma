@@ -44,42 +44,41 @@ runtime/engine.ExecutionContext.TransferArrayBuffer	chunked loop at value.PollCh
 runtime/engine.ExecutionContext.sortIndexKeys	clears fixed 1<<16 radix histogram slice
 runtime/engine.agent.appendFrame	bounded by maxFrames (10000)
 runtime/engine.agent.clearStale	exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)
-runtime/engine.agent.findUpval	in-place copy guarded by len(ag.openUpvals)-i <= value.PollChunk; larger shifts stage with value.Copy
+runtime/engine.agent.findUpval	in-place copy guarded by len(ag.openUpvals)-i <= poll.Interval; larger shifts stage with value.Copy
 runtime/engine.agent.releaseStack	guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)
 runtime/engine.copyWithinSlow	overlapping copy in polled chunks
 runtime/engine.generator.closeUpvals	unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close
 runtime/engine.tryClearArgs	short argument lists below poll.Interval
 runtime/engine.tryCopyArgs	short argument lists below poll.Interval
-runtime/internal/heap.ArrayBuilder.appendSlow	guarded by n < PollChunk and n < MaxPresizedElems
+runtime/internal/heap.ArrayBuilder.appendSlow	copies n < MaxPresizedElems packed numbers
 runtime/internal/heap.NewBigIntFromWords	copies inline BigInt magnitude of at most BigIntInlineWords+1 words
 runtime/internal/heap.NewObjectLit	copies at most maxInstanceSlots (16) slots
-runtime/internal/heap.Object.appendNum	guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy
-runtime/internal/heap.Object.leaveElems	pinnedElems is set only on bounded inline/combined storage (<= PollChunk)
+runtime/internal/heap.Object.appendNum	copies n < MaxPresizedElems packed numbers
+runtime/internal/heap.Object.leaveElems	pinnedElems is set only on inline storage or combined storage with at most poll.Interval elements
 runtime/internal/heap.Object.leaveSlots	reachable from context-free VM.ValueOf; clears detached slot storage
 runtime/internal/heap.Object.removeFirstElement	guarded by n < shiftCopyElems
 runtime/internal/heap.Object.removeSlot	called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)
-runtime/internal/heap.ObjectTakeDataProperties	guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.ObjectTakeDataProperties	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.Poller.CopyBufferBytes	guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
 runtime/internal/heap.PropCache.RememberRead	clears fixed-size inline cache map (len < 64)
-runtime/internal/heap.RealmCloneOrdinaryObject	guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)
+runtime/internal/heap.RealmCloneOrdinaryObject	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.RealmCopyElementsSpliced	guarded by newLen <= MaxInlineObjectValues
 runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)
-runtime/internal/heap.RealmPart.spliceBoxed	else branch guarded by n-start-del <= PollChunk and k <= PollChunk
+runtime/internal/heap.RealmPart.spliceBoxed	in-place tail shift and item copy each bounded by poll.Interval
 runtime/internal/heap.RealmPlainEnumerableOwn	non-private shared shape count (<= PrivateShapeThreshold)
-runtime/internal/heap.RealmPrependElements	guarded by n <= PollChunk && k <= PollChunk
+runtime/internal/heap.RealmPrependElements	in-place copies require n+k <= poll.Interval
 runtime/internal/heap.Shape.AppendEnumerableKeys	called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 runtime/internal/heap.SortUint32	clears fixed 1<<16 radix histogram slice
 runtime/internal/heap.StringBuf.growDouble	called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)
 runtime/internal/heap.Truncated	generic slice tail-zeroing helper used across bounded callers
 runtime/internal/heap.ValueAccumulateBigInt	copies inline BigInt magnitude of at most BigIntInlineWords+1 words
-runtime/internal/heap.appendValueSlow	AppendValue slow growth bounded by maxDenseValueSliceLen without poller parameter
 runtime/internal/heap.copySliceWithin	small overlapping copy bounded by poll.ChunkFor
 runtime/internal/heap.copySliceWithinSlow	overlapping copy in polled chunks
 runtime/internal/heap.copyString	polled bulk copy helper itself; final copy has len <= PollChunk
 runtime/internal/heap.copyWithOneShared	private chunk helper called only from CopyBufferBytes with n <= PollChunk
 runtime/internal/heap.copyWithin	private chunk helper called only from CopyBufferBytes with n <= PollChunk
 runtime/internal/heap.readBytes	private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk
-runtime/internal/heap.splicePacked	else branch guarded by len(tail) <= PollChunk
+runtime/internal/heap.splicePacked	in-place tail shift bounded by poll.Interval
 runtime/internal/heap.writeBytes	private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk
 unorm.countingSortBlock	bounded by orderSortBlock (4096)
 unorm.growNormChars	chunked loop at pollRunes with poller.Poll()

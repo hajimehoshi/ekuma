@@ -3,6 +3,8 @@
 
 package heap
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 // NewObjectWithState returns a new object with the shape s, the class c and the internal state
 // state, and no properties.
 func NewObjectWithState(s *Shape, c class, state any) *Object {
@@ -117,10 +119,11 @@ func RealmNewArgumentsObject(r *RealmPart, args, extra []Value) *Object {
 		w := &argumentsObjectWith[[4]Value]{}
 		a, elems = &w.argumentsObject, w.elems[:0]
 	default:
-		a, elems = &argumentsObject{}, make([]Value, 0, argc)
+		a, elems = &argumentsObject{}, poll.MakeSliceCap[Value](&r.Poller, 0, argc)
 	}
-	elems = append(elems, args...)
-	elems = append(elems, extra...)
+	elems = elems[:argc]
+	Copy(&r.Poller, elems, args)
+	Copy(&r.Poller, elems[len(args):], extra)
 	s := r.shapes.arguments
 	if s == nil {
 		s = r.shapes.object.With(r.Key(KeyLength), FlagsHidden).With(r.WellKnownSymbol(SymbolIterator), FlagsHidden)
@@ -151,6 +154,7 @@ type argumentsObject struct {
 // with the data properties keys[i]: vals[i] created in order as CreateDataProperty creates them.
 // A repeated key keeps its first position and takes the last value. It does not keep the slices.
 func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Object {
+	poll.BeforeAlloc(r, len(vals))
 	o, slots := newObjectWithStorage(len(vals))
 	o.kind = KindObject
 	o.shape = r.shapes.object

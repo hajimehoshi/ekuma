@@ -6,6 +6,7 @@ package heap
 import (
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 )
 
@@ -265,7 +266,7 @@ func RealmNewMatchResultStorage(r *RealmPart, elemCount int, index, input Value)
 	}
 	a, slots := newTailObjectWithStorage(3)
 	a.pinned = pinnedSlots
-	elems := make([]Value, elemCount)
+	elems := poll.MakeSlice[Value](&r.Poller, elemCount)
 	a.kind = KindArray
 	a.class = ClassArray
 	a.shape = r.matchResultShapesFor(r.shapes.array).plain

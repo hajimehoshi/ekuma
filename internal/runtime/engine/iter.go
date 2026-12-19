@@ -1044,7 +1044,7 @@ func (cx *ExecutionContext) IteratorToList(v heap.Value, method *heap.Object) []
 // AppendListValue appends v to the list vals, throwing a RangeError when the list would be longer
 // than [heap.MaxValueSliceLen].
 func (cx *ExecutionContext) AppendListValue(vals []heap.Value, v heap.Value) []heap.Value {
-	vals, ok := heap.AppendValue(vals, v)
+	vals, ok := heap.AppendValue(cx, vals, v)
 	if !ok {
 		cx.ThrowRangeError("invalid array length")
 	}

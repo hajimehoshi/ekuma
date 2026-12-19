@@ -501,7 +501,7 @@ func initIteratorZip(cx *engine.ExecutionContext, ctor *value.Object) {
 // appendZipIterator closes the new iterator on overflow. The caller closes the earlier ones.
 func appendZipIterator(cx *engine.ExecutionContext, open, next []value.Value, v value.Value) ([]value.Value, []value.Value) {
 	it, method := cx.GetIteratorFlattenable(v, false)
-	open, ok := value.AppendValue(open, it)
+	open, ok := value.AppendValue(cx, open, it)
 	if !ok {
 		closeAndThrowRangeError(cx, it, "invalid array length")
 	}
@@ -814,7 +814,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		}
 		if !h.windows {
 			var appended bool
-			h.buf, appended = value.AppendValue(h.buf, v)
+			h.buf, appended = value.AppendValue(cx, h.buf, v)
 			if !appended {
 				it := h.src.it
 				h.src = iterRecord{}
@@ -836,7 +836,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 			}
 		} else {
 			var appended bool
-			h.buf, appended = value.AppendValue(h.buf, v)
+			h.buf, appended = value.AppendValue(cx, h.buf, v)
 			if !appended {
 				it := h.src.it
 				h.src = iterRecord{}

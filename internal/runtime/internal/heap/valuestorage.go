@@ -212,7 +212,7 @@ func (o *Object) fillSlots(vals []Value) {
 		panic("storage: fillSlots on an object with slots")
 	}
 	old := o.slotsSlice()
-	o.setSlots(append(old[:0], vals...))
+	o.setSlots(appendSlice(&o.shape.space.Poller, old[:0], vals))
 }
 
 // appendSlot appends v to the slots of o.
@@ -228,7 +228,7 @@ func (o *Object) appendSlot(v Value) {
 // ObjectReserveSlots gives the slots of o room for n more values.
 func ObjectReserveSlots(o *Object, n int) {
 	if old := o.slotsSlice(); cap(old)-len(old) < n {
-		o.setSlots(slices.Grow(old, n))
+		o.setSlots(growValues(&o.shape.space.Poller, old, n))
 		o.leaveSlots(old)
 	}
 }
@@ -283,10 +283,7 @@ func (o *Object) ownElems() {
 //go:noinline
 func (o *Object) copySharedElems() {
 	src := o.valueElems()
-	if len(src) > PollChunk {
-		o.shape.space.Poll()
-	}
-	dst := make([]Value, len(src))
+	dst := poll.MakeSlice[Value](&o.shape.space.Poller, len(src))
 	Copy(&o.shape.space.Poller, dst, src)
 	o.ownTail().setValueElems(dst)
 	o.pinned &^= sharedElems
@@ -306,10 +303,7 @@ func (o *Object) ownNums() {
 //go:noinline
 func (o *Object) copySharedNums() {
 	src := o.float64Elems()
-	if len(src) > PollChunk {
-		o.shape.space.Poll()
-	}
-	dst := make([]float64, len(src))
+	dst := poll.MakeSlice[float64](&o.shape.space.Poller, len(src))
 	Copy(&o.shape.space.Poller, dst, src)
 	o.setSharedNums(dst)
 }
@@ -330,7 +324,10 @@ func (o *Object) replaceSlots(slots []Value) {
 // others.
 func (o *Object) detachSlots(n, room int) []Value {
 	old := o.slotsSlice()
-	o.setSlots(append(make([]Value, 0, room), old[:n]...))
+	p := &o.shape.space.Poller
+	slots := poll.MakeSliceCap[Value](p, n, room)
+	Copy(p, slots, old[:n])
+	o.setSlots(slots)
 	return old
 }
 
@@ -376,11 +373,11 @@ func isInt32Val(x float64) (int32, bool) {
 	return iv, float64(iv) == x && (iv != 0 || math.Float64bits(x) == 0)
 }
 
-func newPackedNums(n int) []float64 {
+func newPackedNums(p *Poller, n int) []float64 {
 	if n <= 2*packElemsThreshold {
-		return make([]float64, n, 2*packElemsThreshold)
+		return poll.MakeSliceCap[float64](p, n, 2*packElemsThreshold)
 	}
-	return make([]float64, n)
+	return poll.MakeSlice[float64](p, n)
 }
 
 func (o *Object) isPacked() bool {
@@ -515,7 +512,7 @@ func (o *Object) widenIntsToNums() {
 		panic("storage: widenIntsToNums on non-PackedInts array")
 	}
 	ints := o.int32Elems()
-	nums := make([]float64, len(ints), min(cap(ints), denseSliceLimit()))
+	nums := poll.MakeSliceCap[float64](&o.shape.space.Poller, len(ints), min(cap(ints), denseSliceLimit()))
 	for i, v := range ints {
 		PollerPollAtIndex(&o.shape.space.Poller, int64(i))
 		nums[i] = float64(v)
@@ -554,14 +551,14 @@ func valueRoom(need, want int) int {
 // when len(s)+n does.
 func growValues(p *Poller, s []Value, n int) []Value {
 	need := len(s) + n
-	if int64(need) <= maxDenseValueSliceLen.Load()/4 {
+	if need <= poll.Interval && int64(need) <= maxDenseValueSliceLen.Load()/4 {
 		// The growth of append stays well below the limit.
 		return slices.Grow(s, n)
 	}
 	if need <= cap(s) {
 		return s
 	}
-	grown := make([]Value, len(s), valueRoom(need, cap(s)+cap(s)/4))
+	grown := poll.MakeSliceCap[Value](p, len(s), valueRoom(need, cap(s)+cap(s)/4))
 	Copy(p, grown, s)
 	return grown
 }
@@ -569,15 +566,7 @@ func growValues(p *Poller, s []Value, n int) []Value {
 // appendValues is appendSlice for values, growing dst as growValues does.
 func appendValues(p *Poller, dst, src []Value) []Value {
 	n := len(dst)
-	if n+len(src) <= PollChunk {
-		return append(growValues(p, dst, len(src)), src...)
-	}
-	p.Poll()
-	if cap(dst)-n < len(src) {
-		grown := make([]Value, n, valueRoom(n+len(src), cap(dst)+cap(dst)/4))
-		Copy(p, grown, dst)
-		dst = grown
-	}
+	dst = growValues(p, dst, len(src))
 	dst = dst[:n+len(src)]
 	Copy(p, dst[n:], src)
 	return dst
@@ -630,7 +619,7 @@ func (o *Object) reserveElems(n int) {
 func (o *Object) moveElems(n int) {
 	elems := o.valueElems()
 	if cap(elems) == 0 {
-		o.setElems(make([]Value, 0, valueRoom(n, MinElems)))
+		o.setElems(poll.MakeSliceCap[Value](&o.shape.space.Poller, 0, valueRoom(n, MinElems)))
 		return
 	}
 	o.ownTail().setValueElems(growValues(&o.shape.space.Poller, elems, n))
@@ -671,7 +660,7 @@ func ObjectAppendElem(o *Object, v Value) bool {
 		if o.kind == KindObject {
 			initCap = packObjectElemsThreshold
 		}
-		o.setElems(make([]Value, 0, valueRoom(1, initCap)))
+		o.setElems(poll.MakeSliceCap[Value](&o.shape.space.Poller, 0, valueRoom(1, initCap)))
 		elems = o.valueElems()
 	}
 	grown := elems
@@ -692,11 +681,11 @@ func (o *Object) appendNum(v float64) {
 			n := len(ints)
 			if n == cap(ints) {
 				switch {
-				case n >= PollChunk:
+				case n >= poll.Interval:
 					o.setInt32Elems(appendSlice(&o.shape.space.Poller, ints, []int32{iv}))
 					return
 				case n >= packedGrowthThreshold && n < MaxPresizedElems:
-					grown := make([]int32, n, min(2*n, MaxPresizedElems))
+					grown := poll.MakeSliceCap[int32](&o.shape.space.Poller, n, min(2*n, MaxPresizedElems))
 					copy(grown, ints)
 					ints = grown
 				}
@@ -709,7 +698,7 @@ func (o *Object) appendNum(v float64) {
 	if o.pinned&sharedElems != 0 {
 		old := o.float64Elems()
 		n := len(old)
-		grown := make([]float64, n+1, min(denseSliceLimit(), max(2*n, 2*packElemsThreshold)))
+		grown := poll.MakeSliceCap[float64](&o.shape.space.Poller, n+1, min(denseSliceLimit(), max(2*n, 2*packElemsThreshold)))
 		Copy(&o.shape.space.Poller, grown, old)
 		grown[n] = v
 		o.setSharedNums(grown)
@@ -729,11 +718,11 @@ func (o *Object) appendNum(v float64) {
 			}
 		}
 		switch {
-		case n >= PollChunk:
+		case n >= poll.Interval:
 			o.setFloat64Elems(appendSlice(&o.shape.space.Poller, nums, []float64{v}))
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
-			grown := make([]float64, n, min(2*n, MaxPresizedElems))
+			grown := poll.MakeSliceCap[float64](&o.shape.space.Poller, n, min(2*n, MaxPresizedElems))
 			copy(grown, nums)
 			nums = grown
 		}
@@ -774,14 +763,14 @@ func (o *Object) tryPackNums(v float64) bool {
 	}
 	if o.kind == KindArray && kind == itemsInts && n >= packedIntThreshold {
 		if iv, ok := isInt32Val(v); ok {
-			ints := make([]int32, n+1, capHint)
+			ints := poll.MakeSliceCap[int32](p, n+1, capHint)
 			writeInts(p, ints[:n], elems)
 			ints[n] = iv
 			o.packInts(ints)
 			return true
 		}
 	}
-	nums := make([]float64, n+1, capHint)
+	nums := poll.MakeSliceCap[float64](p, n+1, capHint)
 	writeNums(p, nums[:n], elems)
 	nums[n] = v
 	o.packNums(nums)
@@ -857,11 +846,8 @@ func appendIntsToNums(p *Poller, dst []float64, src []int32) []float64 {
 	oldLen := len(dst)
 	newLen := oldLen + len(src)
 	if newLen > cap(dst) {
-		if newLen > PollChunk {
-			p.Poll()
-		}
 		room := cap(dst)
-		grown := make([]float64, newLen, packedCapacity(room, newLen))
+		grown := poll.MakeSliceCap[float64](p, newLen, packedCapacity(room, newLen))
 		Copy(p, grown, dst)
 		dst = grown
 	} else {
@@ -883,7 +869,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 				n, newLen := len(ints), len(ints)+len(vals)
 				if newLen > cap(ints) {
 					room := cap(ints)
-					grown := make([]int32, newLen, packedCapacity(room, newLen))
+					grown := poll.MakeSliceCap[int32](p, newLen, packedCapacity(room, newLen))
 					Copy(p, grown, ints)
 					ints = grown
 				}
@@ -899,7 +885,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		if o.pinned&sharedElems != 0 {
 			old := o.float64Elems()
 			n, newLen := len(old), len(old)+len(vals)
-			grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, 2*n, 2*packElemsThreshold)))
+			grown := poll.MakeSliceCap[float64](p, newLen, min(denseSliceLimit(), max(newLen, 2*n, 2*packElemsThreshold)))
 			Copy(p, grown, old)
 			writeNums(p, grown[n:], vals)
 			o.setSharedNums(grown)
@@ -909,7 +895,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		n, newLen := len(nums), len(nums)+len(vals)
 		if newLen > cap(nums) {
 			room := cap(nums)
-			grown := make([]float64, newLen, packedCapacity(room, newLen))
+			grown := poll.MakeSliceCap[float64](p, newLen, packedCapacity(room, newLen))
 			Copy(p, grown, nums)
 			nums = grown
 		}
@@ -933,7 +919,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 			return false
 		}
 		if vk == itemsInts && ek == itemsInts {
-			ints := make([]int32, n)
+			ints := poll.MakeSlice[int32](p, n)
 			writeInts(p, ints, elems)
 			writeInts(p, ints[len(elems):], vals)
 			o.packInts(ints)
@@ -942,7 +928,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 	} else if !allNumeric(p, vals) || !allNumeric(p, elems) {
 		return false
 	}
-	nums := newPackedNums(n)
+	nums := newPackedNums(p, n)
 	writeNums(p, nums, elems)
 	writeNums(p, nums[len(elems):], vals)
 	o.packNums(nums)
@@ -964,7 +950,7 @@ func (o *Object) unpackNums(extra int) {
 		if room-n < extra {
 			room = max(n+extra, room+room/4)
 		}
-		elems := make([]Value, n, valueRoom(n+extra, room))
+		elems := poll.MakeSliceCap[Value](&o.shape.space.Poller, n, valueRoom(n+extra, room))
 		boxInts(&o.shape.space.Poller, elems, ints)
 		o.setBoxedElems(elems)
 		return
@@ -975,7 +961,7 @@ func (o *Object) unpackNums(extra int) {
 	if room-n < extra {
 		room = max(n+extra, room+room/4)
 	}
-	elems := make([]Value, n, valueRoom(n+extra, room))
+	elems := poll.MakeSliceCap[Value](&o.shape.space.Poller, n, valueRoom(n+extra, room))
 	boxNums(&o.shape.space.Poller, elems, nums)
 	// Overwrite the element buffer with the boxed elements so the old float64 storage is released.
 	o.setBoxedElems(elems)
@@ -1025,7 +1011,7 @@ func (p *Poller) reallocElems(o *Object) {
 	if o.isPackedInts() {
 		old := o.int32Elems()
 		n := len(old)
-		ints := make([]int32, n, min(denseSliceLimit(), max(2*n, MinElems)))
+		ints := poll.MakeSliceCap[int32](p, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		Copy(p, ints, old)
 		o.setInt32Elems(ints)
 		o.clearShiftedElems()
@@ -1034,14 +1020,14 @@ func (p *Poller) reallocElems(o *Object) {
 	if o.isPackedNums() {
 		old := o.float64Elems()
 		n := len(old)
-		nums := make([]float64, n, min(denseSliceLimit(), max(2*n, MinElems)))
+		nums := poll.MakeSliceCap[float64](p, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		Copy(p, nums, old)
 		o.setSharedNums(nums)
 		o.clearShiftedElems()
 		return
 	}
 	old := o.valueElems()
-	elems := make([]Value, len(old), valueRoom(len(old), max(2*len(old), MinElems)))
+	elems := poll.MakeSliceCap[Value](p, len(old), valueRoom(len(old), max(2*len(old), MinElems)))
 	Copy(p, elems, old)
 	o.replaceElems(elems)
 }
@@ -1051,7 +1037,7 @@ func ObjectMoveElemsTo(o *Object, room int) {
 	room = min(room, denseSliceLimit())
 	if o.isPackedInts() {
 		old := o.int32Elems()
-		ints := make([]int32, len(old), room)
+		ints := poll.MakeSliceCap[int32](&o.shape.space.Poller, len(old), room)
 		Copy(&o.shape.space.Poller, ints, old)
 		o.setInt32Elems(ints)
 		o.clearShiftedElems()
@@ -1069,14 +1055,14 @@ func ObjectMoveElemsTo(o *Object, room int) {
 				return
 			}
 		}
-		nums := make([]float64, len(old), room)
+		nums := poll.MakeSliceCap[float64](&o.shape.space.Poller, len(old), room)
 		Copy(&o.shape.space.Poller, nums, old)
 		o.setSharedNums(nums)
 		o.clearShiftedElems()
 		return
 	}
 	old := o.valueElems()
-	elems := make([]Value, len(old), valueRoom(len(old), room))
+	elems := poll.MakeSliceCap[Value](&o.shape.space.Poller, len(old), valueRoom(len(old), room))
 	Copy(&o.shape.space.Poller, elems, old)
 	o.replaceElems(elems)
 }
@@ -1105,13 +1091,13 @@ func (o *Object) packElemsTo(room int) bool {
 	case itemsInts:
 		// As ArrayBuilder collects the elements of a long array.
 		if room >= packedIntThreshold {
-			ints := make([]int32, len(elems), room)
+			ints := poll.MakeSliceCap[int32](p, len(elems), room)
 			writeInts(p, ints, elems)
 			o.packInts(ints)
 			return true
 		}
 	}
-	nums := make([]float64, len(elems), room)
+	nums := poll.MakeSliceCap[float64](p, len(elems), room)
 	writeNums(p, nums, elems)
 	o.packNums(nums)
 	return true
@@ -1126,7 +1112,7 @@ func intsOf(p *Poller, nums []float64, room int) ([]int32, bool) {
 			return nil, false
 		}
 	}
-	ints := make([]int32, len(nums), room)
+	ints := poll.MakeSliceCap[int32](p, len(nums), room)
 	for i, x := range nums {
 		PollerPollAtIndex(p, int64(i))
 		ints[i] = int32(x)

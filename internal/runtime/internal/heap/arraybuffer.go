@@ -6,6 +6,8 @@ package heap
 import (
 	"sync/atomic"
 	"unsafe"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // ArrayBuffer is the data block of an ArrayBuffer or SharedArrayBuffer object.
@@ -156,10 +158,7 @@ func (p *Poller) ResizeBuffer(b *ArrayBuffer, n int) {
 	curCap := cap(data)
 	if n > curCap {
 		newCap := grownCap(n, curCap, b.max)
-		if newCap > PollChunk {
-			p.Poll()
-		}
-		d := make([]byte, n, newCap)
+		d := poll.MakeSliceCap[byte](p, n, newCap)
 		Copy(p, d, data)
 		b.data = d
 		b.backingCap = cap(d)
@@ -172,10 +171,7 @@ func (p *Poller) ResizeBuffer(b *ArrayBuffer, n int) {
 			return
 		}
 		newCap := 2 * n
-		if newCap > PollChunk {
-			p.Poll()
-		}
-		d := make([]byte, n, newCap)
+		d := poll.MakeSliceCap[byte](p, n, newCap)
 		Copy(p, d, data)
 		b.data = d
 		b.backingCap = cap(d)
@@ -204,10 +200,7 @@ func (p *Poller) GrowBuffer(b *ArrayBuffer, n int) bool {
 	if newCap == 0 {
 		return ok
 	}
-	if newCap > PollChunk {
-		p.Poll()
-	}
-	d := make([]byte, n, newCap)
+	d := poll.MakeSliceCap[byte](p, n, newCap)
 	if newCap > PollChunk {
 		p.Poll()
 	}

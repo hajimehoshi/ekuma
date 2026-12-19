@@ -6,7 +6,6 @@ package heap
 import (
 	"encoding/binary"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -260,17 +259,16 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	if int64(len(dst))+2*n-1 > int64(maxLen) {
 		return dst, FastOverflow
 	}
-	est := n * 4
-	if n > PollChunk {
-		est = min(est, 65536)
-	}
-	est = min(est, int64(maxLen)-int64(len(dst))+1)
+	est := min(n*4, poll.Interval, int64(maxLen)-int64(len(dst))+1)
 	if int64(cap(dst)-len(dst)) < est {
-		dst = slices.Grow(dst, int(est))
+		dst = growJSONNumbers(r, dst, int(est))
 	}
 	if o.isPackedInts() {
 		ints := o.int32Elems()
 		for i, v := range ints {
+			if cap(dst)-len(dst) < 12 && cap(dst) >= poll.Interval {
+				dst = growJSONNumbers(r, dst, 12)
+			}
 			if i > 0 {
 				dst = append(dst, ',')
 			}
@@ -286,6 +284,9 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	}
 	nums := o.float64Elems()
 	for i, v := range nums {
+		if cap(dst)-len(dst) < 32 && cap(dst) >= poll.Interval {
+			dst = growJSONNumbers(r, dst, 32)
+		}
 		if i > 0 {
 			dst = append(dst, ',')
 		}
@@ -302,6 +303,13 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 		}
 	}
 	return dst, FastOK
+}
+
+func growJSONNumbers(r *RealmPart, dst []byte, extra int) []byte {
+	room := max(len(dst)+extra, min(limits.MaxStringLength, cap(dst)+cap(dst)/2))
+	grown := poll.MakeSliceCap[byte](r, len(dst), room)
+	poll.Copy(r, grown, dst)
+	return grown
 }
 
 // joinShort handles short strings for [RealmJoinStrings]. n is the byte length of the result.

@@ -434,8 +434,8 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	ne := len(fromElems)
 	ns := int(s.count)
 	fromSlots := from.slotsSlice()[:ns]
-	if ne > 0 && ne <= PollChunk && dst.slotRoom() < ns {
-		buf := make([]Value, ne+ns)
+	if ne > 0 && ne <= poll.Interval && dst.slotRoom() < ns {
+		buf := poll.MakeSlice[Value](&s.space.Poller, ne+ns)
 		copy(buf[:ne], fromElems)
 		copy(buf[ne:], fromSlots)
 		dst.shape = s
@@ -443,7 +443,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 		return true
 	}
 	switch {
-	case ne > PollChunk:
+	case ne > poll.Interval:
 		dst.initElems(appendSlice(&s.space.Poller, nil, fromElems))
 	case ne > 0:
 		dst.initElems(slices.Clone(fromElems))
@@ -456,7 +456,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 // RealmCloneOrdinaryObject returns a new object of r with the shape, properties and elements of from,
 // and reports whether it made one. It makes one only for an ordinary object of r whose prototype
 // is %Object.prototype%, with at least one property, only plain data properties, and at most
-// [PollChunk] elements without holes.
+// [poll.Interval] elements without holes.
 func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	if from.kind != KindObject || from.class != ClassObject || from.flags&objSparse != 0 || from.hasSpecialNamedProperties() {
 		return nil, false
@@ -470,7 +470,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 			return nil, false
 		}
 		nums := from.float64Elems()
-		if len(nums) > PollChunk {
+		if len(nums) > poll.Interval {
 			return nil, false
 		}
 		ns := int(s.count)
@@ -485,7 +485,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	}
 	fromElems := from.valueElems()
 	ne := len(fromElems)
-	if ne > PollChunk || hasHole(&r.Poller, fromElems) {
+	if ne > poll.Interval || hasHole(&r.Poller, fromElems) {
 		return nil, false
 	}
 	ns := int(s.count)
@@ -510,7 +510,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		buf = w.storage[:total]
 	default:
 		o = (&PropertyObject{}).init()
-		buf = make([]Value, total)
+		buf = poll.MakeSlice[Value](&r.Poller, total)
 	}
 	o.kind = KindObject
 	o.shape = s
@@ -670,11 +670,11 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 	}
 	slots := o.slotsSlice()[:n]
 	if !entries {
-		out := make([]Value, n)
+		out := poll.MakeSlice[Value](&r.Poller, n)
 		copy(out, slots)
 		return out, true
 	}
-	out := make([]Value, n)
+	out := poll.MakeSlice[Value](&r.Poller, n)
 	var i int64
 	for t := s; t.parent != nil; t = t.parent {
 		PollerPollAtIndex(&r.Space.Poller, i)
@@ -985,7 +985,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		table:   make(map[*Object]Prop, old.count),
 		private: true,
 	}
-	slots := make([]Value, 0, ObjectSlotCount(o))
+	slots := poll.MakeSliceCap[Value](&sp.Poller, 0, ObjectSlotCount(o))
 	var pacer poll.Pacer
 	for _, k := range old.Keys() {
 		pacer.Step(&sp.Poller)

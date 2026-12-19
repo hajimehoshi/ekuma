@@ -1531,7 +1531,7 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 				undefs++
 				continue
 			}
-			if vals, ok = value.AppendValue(vals, v); !ok {
+			if vals, ok = value.AppendValue(cx, vals, v); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 		}

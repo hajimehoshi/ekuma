@@ -142,8 +142,7 @@ func PollerResumeInterruption(p *Poller) {
 	}
 }
 
-// PollChunk is the number of elements that a bulk copy moves between two checks for an
-// interruption.
+// PollChunk is the number of bytes processed between interruption checks.
 const PollChunk = poll.Chunk
 
 // compareBudget is the number of bytes that comparisons with one value read between two checks
@@ -181,16 +180,21 @@ func comparedBytes(v Value) int {
 // appendSlice returns append(dst, src...), checking for an interruption while it copies many
 // elements. src must not overlap the storage of dst past its length. When the call stops, dst is
 // unchanged except there.
-func appendSlice[T any](p *Poller, dst, src []T) []T {
-	if len(dst) <= PollChunk && len(src) <= PollChunk-len(dst) {
+func appendSlice[T Value | int32 | float64](p *Poller, dst, src []T) []T {
+	if len(src) <= poll.Interval-len(dst) {
 		return append(dst, src...)
 	}
-	p.Poll()
+	return appendSliceSlow(p, dst, src)
+}
+
+func appendSliceSlow[T Value | int32 | float64](p *Poller, dst, src []T) []T {
 	n := len(dst)
 	if cap(dst)-n < len(src) {
-		grown := make([]T, n, min(denseSliceLimit(), max(n+len(src), cap(dst)+cap(dst)/4)))
+		grown := poll.MakeSliceCap[T](p, n, min(denseSliceLimit(), max(n+len(src), cap(dst)+cap(dst)/4)))
 		Copy(p, grown, dst)
 		dst = grown
+	} else {
+		p.Poll()
 	}
 	dst = dst[:n+len(src)]
 	Copy(p, dst[n:], src)

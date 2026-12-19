@@ -315,7 +315,7 @@ outer:
 													heap.ObjectRaw(o).SetLength(n)
 													continue
 												}
-												if heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() && count-int(n) < heap.PollChunk &&
+												if heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() && count-int(n) < poll.Interval &&
 													!heap.ElemsStorageOversized(int(n), heap.ObjectRaw(o).NumRoom()) {
 													if heap.ObjectRaw(o).IsPackedInts() {
 														heap.ObjectRaw(o).ExtendInts(int(n))
@@ -331,7 +331,7 @@ outer:
 													heap.ObjectRaw(o).SetLength(n)
 													continue
 												}
-												if count-int(n) < heap.PollChunk && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
+												if count-int(n) < poll.Interval && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
 													!heap.ElemsStorageOversized(int(n), room) {
 													for j := int(n); j < count; j++ {
 														if e := heap.ObjectRaw(o).Elem(j); !e.IsNumber() && !e.IsHole() {

@@ -1241,7 +1241,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 			continue
 		}
 		var ok bool
-		if out, ok = value.AppendValue(out, cx.Substring(s, p, q)); !ok {
+		if out, ok = value.AppendValue(cx, out, cx.Substring(s, p, q)); !ok {
 			cx.ThrowRangeError("invalid array length")
 		}
 		if uint32(len(out)) == lim {
@@ -1250,7 +1250,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 		p = end
 		n := max(cx.LengthOfArrayLike(z.Object())-1, 0)
 		for i := int64(1); i <= n; i++ {
-			if out, ok = value.AppendValue(out, getAt(cx, z.Object(), i)); !ok {
+			if out, ok = value.AppendValue(cx, out, getAt(cx, z.Object(), i)); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			if uint32(len(out)) == lim {
@@ -1260,7 +1260,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 		q = p
 	}
 	var ok bool
-	if out, ok = value.AppendValue(out, cx.Substring(s, p, size)); !ok {
+	if out, ok = value.AppendValue(cx, out, cx.Substring(s, p, size)); !ok {
 		cx.ThrowRangeError("invalid array length")
 	}
 	return value.ObjectValue(cx.NewArray(out))

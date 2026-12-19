@@ -267,7 +267,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		Func:                  f,
 		name:                  wtf8.Clone(poller, f.Name),
 		code:                  f.Code,
-		consts:                make([]Value, len(f.Consts)),
+		consts:                poll.MakeSlice[Value](poller, len(f.Consts)),
 		keys:                  make([]*Object, len(f.Keys)),
 		protos:                make([]*FuncProto, len(f.Protos)),
 		templates:             make([]TemplateSite, len(f.Templates)),

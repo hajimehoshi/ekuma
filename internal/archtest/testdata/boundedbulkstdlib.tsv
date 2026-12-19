@@ -212,10 +212,8 @@ runtime/engine.finalizationQueue.collectRegistry	runs in Go runtime.AddCleanup g
 runtime/engine.joinGuard.enter	bounded by call stack recursion depth
 runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
 runtime/internal/heap.NewBigInt	clones shrunk BigInt words bounded by MaxBigIntBits
-runtime/internal/heap.ObjectReserveSlots	grows object property slot slice
 runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
 runtime/internal/heap.RealmCloneOrdinaryObject	clones ordinary object property slot slice
-runtime/internal/heap.RealmPart.appendPackedJSONNumbers	Grow capped to 65536 and maxLen before polled formatting loop
 runtime/internal/heap.RealmPart.joinPackedNumbers	Grow capped to poll.Interval (64 KiB)
 runtime/internal/heap.Shape.AppendEnumerableKeys	grows key slice by shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.Shape.With	reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize
@@ -223,7 +221,7 @@ runtime/internal/heap.SortUint32	sorts <= poll.Interval uint32 elements; larger 
 runtime/internal/heap.SpaceBuiltinHolders	clones fixed built-in holder table
 runtime/internal/heap.formatStack	exact sum of clipped fields bounded by MaxStringLength
 runtime/internal/heap.growJoin	exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
-runtime/internal/heap.growValues	grows by append only below maxDenseValueSliceLen/4 values
+runtime/internal/heap.growValues	slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
 runtime/internal/heap.hashLargeString	unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller
 runtime/internal/heap.largeStringTable.sweep	reachable from context-free VM.ValueOf; compacts shrunk weak string table
 runtime/internal/heap.shrunk	maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller

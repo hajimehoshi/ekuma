@@ -634,8 +634,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			return Value{}, false
 		}
 	}
-	poll.BeforeAlloc(r, total)
-	out := make([]byte, total)
+	out := poll.MakeSlice[byte](r, total)
 	pos := copy(out, buf[:written])
 	if overflowIdx == -2 {
 		pos += poll.CopyString(&r.Poller, out[pos:], ObjectRawString(first.o))

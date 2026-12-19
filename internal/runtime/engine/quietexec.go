@@ -1078,7 +1078,7 @@ func (cx *ExecutionContext) quietIterRest(fr *frame, pc int, it, array heap.Valu
 	}
 	o := heap.ValueRawObject(array)
 	j := uint32(it.Number())
-	if uint64(heap.ObjectLength(o)) > uint64(j)+heap.PollChunk {
+	if uint64(heap.ObjectLength(o)) > uint64(j)+poll.Interval {
 		fr.pc = pc
 	}
 	return heap.RealmNewArraySlice(cx.realmPart, o, j)

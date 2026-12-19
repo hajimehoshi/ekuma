@@ -48,10 +48,22 @@ func ChunkFor[T any]() int {
 
 // BeforeAlloc polls before reserving more than [Interval] entries.
 // A nil poller is ignored.
-func BeforeAlloc[N ~int | ~int64](p Poller, n N) {
+func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
 	if n > Interval && p != nil {
 		p.Poll()
 	}
+}
+
+// MakeSlice allocates n elements, polling before large allocations.
+func MakeSlice[T any, N ~int | ~int64 | ~uint32](p Poller, n N) []T {
+	BeforeAlloc(p, n)
+	return make([]T, n)
+}
+
+// MakeSliceCap allocates n elements with room for capacity, polling before large allocations.
+func MakeSliceCap[T any](p Poller, n, capacity int) []T {
+	BeforeAlloc(p, capacity)
+	return make([]T, n, capacity)
 }
 
 // Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.

@@ -129,7 +129,9 @@ func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
 	if n >= limit {
 		cx.ThrowRangeError("invalid array length")
 	}
-	grown := make([]S, len(list), min(limit, max(8, n+n/2)))
+	room := min(limit, max(8, n+n/2))
+	poll.BeforeAlloc(cx, room)
+	grown := make([]S, len(list), room)
 	Copy(cx, grown, list)
 	return grown
 }

@@ -488,10 +488,44 @@ func TestFirstPollBudget(t *testing.T) {
 	if testing.Short() {
 		weakRemaining = 66000
 	}
+	floats := fmt.Sprintf(`const floats = Array(%d).fill(1.5)`, pickSize(600000, 100000))
 	for _, tc := range []struct {
 		setup string
 		code  string
 	}{
+		{
+			setup: fmt.Sprintf(`const ints = Array(%d).fill(1)`, pickSize(1<<20, 1<<17)),
+			code:  `JSON.stringify(ints)`,
+		},
+		{
+			setup: floats,
+			code:  `floats.toReversed()`,
+		},
+		{
+			setup: fmt.Sprintf(`const text = "a".repeat(%d)`, pickSize(9<<20, 2<<20)),
+			code:  `JSON.stringify(text)`,
+		},
+		{
+			setup: floats,
+			code:  `[...floats]`,
+		},
+		{
+			setup: floats,
+			// A mapper forces IteratorToList to box the packed numbers.
+			code: `Float64Array.from(floats, x => x)`,
+		},
+		{
+			setup: floats,
+			code:  `floats[0] = "x"`,
+		},
+		{
+			setup: fmt.Sprintf(`const boxed = Array(%d).fill(null)`, pickSize(400000, 100000)),
+			code:  `boxed.unshift("x")`,
+		},
+		{
+			setup: floats,
+			code:  `floats.concat(floats)`,
+		},
 		{
 			setup: `const big="a".repeat(5<<20)`,
 			code:  `Error.prototype.toString.call({name:big,message:"x"})`,

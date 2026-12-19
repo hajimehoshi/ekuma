@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -249,7 +250,7 @@ func (w *writer) grow(n int) {
 		}
 	}
 	if dst == nil {
-		dst = make([]byte, len(w.buf), size)
+		dst = poll.MakeSliceCap[byte](w.cx, len(w.buf), size)
 	}
 	engine.Copy(w.cx, dst, w.buf)
 	w.buf = dst
@@ -317,7 +318,7 @@ func (w *writer) appendNumber(n float64) {
 		w.token("null")
 		return
 	}
-	if cap(w.buf)-len(w.buf) < 32 && (cap(w.buf) >= limits.MaxStringLength/2 || w.limit != limits.MaxStringLength) {
+	if cap(w.buf)-len(w.buf) < 32 && (cap(w.buf) >= poll.Interval || w.limit != limits.MaxStringLength) {
 		var buf [32]byte
 		w.token(string(numconv.AppendNumber(buf[:0], n)))
 		return
@@ -615,6 +616,12 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 		if !ok || e.IsObject() || e.IsBigInt() {
 			break
 		}
+		// Leave room for the comma and any single primitive token.
+		if cap(buf)-len(buf) < 32 && cap(buf) >= poll.Interval {
+			w.buf = buf
+			w.grow(32)
+			buf = w.buf
+		}
 		if i > 0 {
 			buf = append(buf, ',')
 			if i&0x3ff == 0 {
@@ -648,7 +655,7 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 					continue
 				}
 				buf = buf[:start]
-			case size <= quoteChunk:
+			case size <= quoteChunk && (cap(buf) < poll.Interval || size*6+2 <= cap(buf)-len(buf)):
 				buf = appendQuote(buf, e.String())
 				if len(buf)-w.lastPoll >= rtvalue.PollChunk {
 					w.cx.Poll()

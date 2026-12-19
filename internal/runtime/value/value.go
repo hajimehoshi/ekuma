@@ -87,8 +87,8 @@ func SymbolDescription(sym *Object) (wtf8.String, bool) {
 
 func Element(o *Object, i int64) (Value, bool) { return heap.Element(o, i) }
 func ElementCount(v Value) int                 { return heap.ElementCount(v) }
-func AppendValue(s []Value, v Value) ([]Value, bool) {
-	return heap.AppendValue(s, v)
+func AppendValue(p poll.Poller, s []Value, v Value) ([]Value, bool) {
+	return heap.AppendValue(p, s, v)
 }
 func MaxValueSliceLen() int64           { return heap.MaxValueSliceLen() }
 func MaxCollectionEntries() int         { return heap.MaxCollectionEntries() }

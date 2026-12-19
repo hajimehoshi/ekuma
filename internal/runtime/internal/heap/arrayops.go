@@ -76,14 +76,14 @@ func (r *RealmPart) fillPacking(o *Object, start, end int, x float64) bool {
 	n := len(elems)
 	room := filledRoom(0, max(n, start+min(poll.Interval, end-start)), end)
 	if iv, ok := isInt32Val(x); ok && kind == itemsInts && end >= packedIntThreshold {
-		ints := make([]int32, n, room)
+		ints := poll.MakeSliceCap[int32](p, n, room)
 		writeInts(p, ints, elems[:start])
 		fillPacked(p, nil, ints, start, n, iv)
 		o.packInts(ints)
 		fillPacked(p, o, o.int32Elems(), n, end, iv)
 		return true
 	}
-	nums := make([]float64, n, room)
+	nums := poll.MakeSliceCap[float64](p, n, room)
 	writeNums(p, nums, elems[:start])
 	fillPacked(p, nil, nums, start, n, x)
 	o.packNums(nums)
@@ -113,7 +113,7 @@ func fillPacked[T int32 | float64](p *Poller, o *Object, elems []T, start, end i
 		next := i + min(poll.Interval, end-i)
 		if next > len(elems) {
 			if next > cap(elems) {
-				grown := make([]T, len(elems), filledRoom(cap(elems), next, end))
+				grown := poll.MakeSliceCap[T](p, len(elems), filledRoom(cap(elems), next, end))
 				Copy(p, grown, elems)
 				elems = grown
 			}
@@ -138,7 +138,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 		elems := o.valueElems()
 		if next > len(elems) {
 			if next > cap(elems) {
-				grown := make([]Value, len(elems), filledRoom(cap(elems), next, end))
+				grown := poll.MakeSliceCap[Value](&r.Poller, len(elems), filledRoom(cap(elems), next, end))
 				Copy(&r.Poller, grown, elems)
 				o.setElems(grown)
 				o.leaveElems(elems)
@@ -478,17 +478,15 @@ func RealmCopyElementsReversed(r *RealmPart, o *Object) (*Object, bool) {
 	if hasHole(&r.Poller, elems) {
 		return nil, false
 	}
-	dst, ok := MakeValues(int64(n))
-	if !ok {
+	if int64(n) > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
-	reverseCopy(&r.Poller, dst, elems)
-	return newArray(r.shapes.array, dst), true
+	return newArray(r.shapes.array, reversed(&r.Poller, elems)), true
 }
 
 // reversed returns a copy of s in reverse order, polling between chunks.
-func reversed[T int32 | float64](p *Poller, s []T) []T {
-	dst := make([]T, len(s))
+func reversed[T int32 | float64 | Value](p *Poller, s []T) []T {
+	dst := poll.MakeSlice[T](p, len(s))
 	reverseCopy(p, dst, s)
 	return dst
 }
@@ -560,27 +558,27 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 	if kind == itemsBoxed {
 		return nil, false
 	}
-	if n >= poll.Interval || newLen >= poll.Interval {
+	if n >= poll.Interval && newLen <= poll.Interval {
 		p.Poll()
 	}
 	s, rest := int(start), int(start+skip)
 	if o.isPackedInts() {
 		src := o.int32Elems()
 		if kind == itemsInts {
-			ints := make([]int32, newLen)
+			ints := poll.MakeSlice[int32](p, newLen)
 			Copy(p, ints, src[:s])
 			writeInts(p, ints[s:], items)
 			Copy(p, ints[s+len(items):], src[rest:])
 			return r.newPackedIntArray(ints), true
 		}
-		nums := make([]float64, newLen)
+		nums := poll.MakeSlice[float64](p, newLen)
 		widenInts(p, nums, src[:s])
 		writeNums(p, nums[s:], items)
 		widenInts(p, nums[s+len(items):], src[rest:])
 		return r.newPackedNumArray(nums), true
 	}
 	src := o.float64Elems()
-	nums := make([]float64, newLen)
+	nums := poll.MakeSlice[float64](p, newLen)
 	Copy(p, nums, src[:s])
 	writeNums(p, nums[s:], items)
 	Copy(p, nums[s+len(items):], src[rest:])
@@ -673,7 +671,7 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 	tail := elems[end:]
 	newLen := newEnd + len(tail)
 	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(elems) || (end != newEnd && len(tail) > PollChunk) || len(items) > poll.Interval {
+	if newLen > cap(elems) || (end != newEnd && len(tail) > poll.Interval) || len(items) > poll.Interval {
 		room := cap(elems)
 		if newLen > room {
 			room += room / 4
@@ -681,7 +679,7 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 		if ElemsStorageOversized(newLen, room) {
 			room = max(2*newLen, MinElems)
 		}
-		grown := make([]T, newLen, min(denseSliceLimit(), max(newLen, room)))
+		grown := poll.MakeSliceCap[T](&r.Poller, newLen, min(denseSliceLimit(), max(newLen, room)))
 		Copy(&r.Poller, grown[:start], elems[:start])
 		Copy(&r.Poller, grown[newEnd:], tail)
 		writePacked(&r.Poller, grown[start:newEnd], items)
@@ -716,7 +714,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	o.ownElems()
 	elems := o.valueElems()
 	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(elems) || (del != k && n-start-del > PollChunk) || k > PollChunk {
+	if newLen > cap(elems) || (del != k && n-start-del > poll.Interval) || k > poll.Interval {
 		room := cap(elems)
 		if newLen > room {
 			room += room / 4
@@ -724,7 +722,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		if ElemsStorageOversized(newLen, room) {
 			room = max(2*newLen, MinElems)
 		}
-		grown := make([]Value, newLen, valueRoom(newLen, max(newLen, room)))
+		grown := poll.MakeSliceCap[Value](&r.Poller, newLen, valueRoom(newLen, max(newLen, room)))
 		Copy(&r.Poller, grown[:start], elems[:start])
 		Copy(&r.Poller, grown[start+k:], elems[start+del:n])
 		Copy(&r.Poller, grown[start:start+k], items)
@@ -732,7 +730,9 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		o.leaveElems(elems)
 	} else {
 		elems = elems[:max(n, newLen)]
-		copy(elems[start+k:], elems[start+del:n])
+		if del != k {
+			copy(elems[start+k:], elems[start+del:n])
+		}
 		copy(elems[start:], items)
 		// The storage that the elements keep still holds the values past the new length.
 		if tail := elems[newLen:]; len(tail) == 1 {
@@ -797,21 +797,21 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			switch classifyItems(&r.Poller, elems) {
 			case itemsInts:
 				if int(total) >= packedIntThreshold {
-					packed := make([]int32, int(total))
+					packed := poll.MakeSlice[int32](&r.Poller, int(total))
 					writeInts(&r.Poller, packed, elems)
 					Copy(&r.Poller, packed[len(elems):], ints)
 					dst.packInts(packed)
 					dst.length = total
 					return true
 				}
-				packed := newPackedNums(int(total))
+				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
 				dst.length = total
 				return true
 			case itemsNums:
-				packed := newPackedNums(int(total))
+				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
@@ -828,7 +828,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 		var elems []Value
 		if reallocated {
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
-			elems = make([]Value, int(total), room)
+			elems = poll.MakeSliceCap[Value](&r.Poller, int(total), room)
 			Copy(&r.Poller, elems, old)
 		} else {
 			elems = old[:int(total)]
@@ -868,7 +868,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			}
 			elems := dst.valueElems()
 			if allNumeric(&r.Poller, elems) {
-				packed := newPackedNums(int(total))
+				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				Copy(&r.Poller, packed[len(elems):], nums)
 				dst.packNums(packed)
@@ -885,7 +885,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 		var elems []Value
 		if reallocated {
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
-			elems = make([]Value, int(total), room)
+			elems = poll.MakeSliceCap[Value](&r.Poller, int(total), room)
 			Copy(&r.Poller, elems, old)
 		} else {
 			elems = old[:int(total)]

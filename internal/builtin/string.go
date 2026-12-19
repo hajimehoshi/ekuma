@@ -927,13 +927,13 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			idx := xstrings.Index(cx, sStr[start:], sepStr)
 			if idx < 0 {
 				var ok bool
-				if out, ok = value.AppendValue(out, cx.SliceString(s, sStr[start:])); !ok {
+				if out, ok = value.AppendValue(cx, out, cx.SliceString(s, sStr[start:])); !ok {
 					cx.ThrowRangeError("invalid array length")
 				}
 				break
 			}
 			var ok bool
-			if out, ok = value.AppendValue(out, cx.SliceString(s, sStr[start:start+idx])); !ok {
+			if out, ok = value.AppendValue(cx, out, cx.SliceString(s, sStr[start:start+idx])); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			pacer.Steps(cx, idx+sepBytes)
@@ -948,13 +948,13 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		pos := s.UnitIndexOf(cx, sep, start)
 		if pos < 0 {
 			var ok bool
-			if out, ok = value.AppendValue(out, cx.Substring(s, start, s.StringLength())); !ok {
+			if out, ok = value.AppendValue(cx, out, cx.Substring(s, start, s.StringLength())); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			break
 		}
 		var ok bool
-		if out, ok = value.AppendValue(out, cx.Substring(s, start, pos)); !ok {
+		if out, ok = value.AppendValue(cx, out, cx.Substring(s, start, pos)); !ok {
 			cx.ThrowRangeError("invalid array length")
 		}
 		// The search read what precedes the separator.

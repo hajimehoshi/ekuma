@@ -8,6 +8,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -980,6 +981,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 // RealmNewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
 // with room for n properties.
 func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
+	poll.BeforeAlloc(r, n)
 	o, slots := newObjectWithStorage(n)
 	o.kind = KindObject
 	o.shape = r.shapes.object
@@ -990,6 +992,7 @@ func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
 // RealmNewOrdinaryObjectWithTailRoom returns a new empty ordinary object with an inline objectTail
 // and inline room for n named properties, avoiding a second allocation when elements are added.
 func RealmNewOrdinaryObjectWithTailRoom(r *RealmPart, n int) *Object {
+	poll.BeforeAlloc(r, n)
 	o, slots := newTailObjectWithStorage(n)
 	o.kind = KindObject
 	o.pinned &^= pinnedElems

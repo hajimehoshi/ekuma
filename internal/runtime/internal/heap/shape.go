@@ -1000,7 +1000,7 @@ func (o *Object) shrinkPrivate() {
 		if len(slots) == 0 {
 			o.replaceSlots(nil)
 		} else {
-			next := make([]Value, len(slots))
+			next := poll.MakeSlice[Value](&s.space.Poller, len(slots))
 			Copy(&s.space.Poller, next, slots)
 			o.replaceSlots(next)
 		}

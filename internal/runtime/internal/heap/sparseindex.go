@@ -572,12 +572,9 @@ func (r *RealmPart) densify(o *Object) {
 		return
 	}
 
-	if end-int64(len(oldDenseElems)) >= poll.Interval {
-		r.Poll()
-	}
 	var newElems []Value
 	if end > 0 {
-		newElems = make([]Value, int(end))
+		newElems = poll.MakeSlice[Value](&r.Poller, int(end))
 		Copy(&r.Poller, newElems, oldDenseElems)
 		for i := len(oldDenseElems); i < int(end); i++ {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
@@ -592,7 +589,9 @@ func (r *RealmPart) densify(o *Object) {
 		objectTail: &zeroTail,
 	}
 	if room > 0 || base > 0 {
-		stage.setSlots(append(make([]Value, 0, max(room, base)), oldSlots[:base]...))
+		slots := poll.MakeSliceCap[Value](&r.Poller, base, max(room, base))
+		Copy(&r.Poller, slots, oldSlots[:base])
+		stage.setSlots(slots)
 	}
 	for j, k := range keys[base:] {
 		PollerPollAtIndex(&r.Space.Poller, int64(j))

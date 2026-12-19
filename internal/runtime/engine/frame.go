@@ -459,8 +459,9 @@ func (ag *agent) findUpval(index int) *heap.Upvalue {
 		return ag.openUpvals[i-1]
 	}
 	u := heap.NewOpenUpvalue(&ag.stack[index], index)
-	if len(ag.openUpvals)-i > heap.PollChunk {
-		next := make([]*heap.Upvalue, len(ag.openUpvals)+1)
+	n := len(ag.openUpvals)
+	if n-i > poll.Interval || n >= poll.Interval && n == cap(ag.openUpvals) {
+		next := poll.MakeSliceCap[*heap.Upvalue](&ag.Poller, n+1, max(n+1, n+n/4))
 		heap.Copy(&ag.Poller, next, ag.openUpvals[:i])
 		next[i] = u
 		heap.Copy(&ag.Poller, next[i+1:], ag.openUpvals[i:])

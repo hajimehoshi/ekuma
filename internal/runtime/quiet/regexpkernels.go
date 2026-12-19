@@ -1323,7 +1323,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			continue
 		}
 		var ok bool
-		if out, ok = heap.AppendValue(out, qx.substring(s, p, q)); !ok {
+		if out, ok = heap.AppendValue(&qx.realm.Poller, out, qx.substring(s, p, q)); !ok {
 			return heap.Undefined, heap.FastOverflow
 		}
 		if uint32(len(out)) == lim {
@@ -1332,7 +1332,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		p = end
 		for i := 1; i < len(caps)/2; i++ {
 			pacer.Step(&qx.realm.Poller)
-			if out, ok = heap.AppendValue(out, Capture(qx, s, caps, i)); !ok {
+			if out, ok = heap.AppendValue(&qx.realm.Poller, out, Capture(qx, s, caps, i)); !ok {
 				return heap.Undefined, heap.FastOverflow
 			}
 			if uint32(len(out)) == lim {
@@ -1342,7 +1342,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		q = p
 	}
 	var ok bool
-	if out, ok = heap.AppendValue(out, qx.substring(s, p, size)); !ok {
+	if out, ok = heap.AppendValue(&qx.realm.Poller, out, qx.substring(s, p, size)); !ok {
 		return heap.Undefined, heap.FastOverflow
 	}
 	return heap.ObjectValue(qx.newArray(out)), heap.FastOK

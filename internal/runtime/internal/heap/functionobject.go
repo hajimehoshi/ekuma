@@ -234,7 +234,7 @@ func NewBoundFunction(s *Shape, target *Object, this Value, args []Value) *Objec
 		bound: boundFunc{
 			target: target,
 			this:   this,
-			args:   append([]Value(nil), args...),
+			args:   appendSlice(&s.space.Poller, nil, args),
 		},
 	}
 	b.state = Function{

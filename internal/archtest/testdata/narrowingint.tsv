@@ -104,7 +104,7 @@ runtime/internal/heap.RealmFillElements	start bounded by o.ElemCount() and end b
 runtime/internal/heap.RealmJoinWouldOverflowFrom	checked start against int64(len(elems)) (an int)
 runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)
 runtime/internal/heap.RealmPart.ArrayCreate	guarded by length <= maxPresizedBoxedElems
-runtime/internal/heap.RealmPart.appendPackedJSONNumbers	est capped to min(est, 65536) and maxLen (<= MaxStringLength)
+runtime/internal/heap.RealmPart.appendPackedJSONNumbers	est <= poll.Interval and len(dst)+est <= maxLen+1
 runtime/internal/heap.RealmPart.densify	checked end <= maxDenseElems and count <= len(keys) (an int)
 runtime/internal/heap.RealmPart.joinPackedNumbers	checked est against MaxStringLength and poll.Interval
 runtime/internal/heap.RealmSetSparseIndex	growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)

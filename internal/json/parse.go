@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -202,10 +203,8 @@ func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
 	if int64(len(s)) >= limit {
 		cx.ThrowRangeError("invalid array length")
 	}
-	if len(s) == cap(s) && int64(cap(s))*2+8 > limit {
-		grown := make([]T, len(s), limit)
-		engine.Copy(cx, grown, s)
-		s = grown
+	if len(s) == cap(s) && (len(s) >= poll.Interval || int64(cap(s))*2+8 > limit) {
+		s = engine.GrowList(cx, s, limit)
 	}
 	return append(s, v)
 }
