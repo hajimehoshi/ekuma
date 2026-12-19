@@ -100,14 +100,15 @@ func asciiString(cx *engine.ExecutionContext, s wtf8.String, maxLen int) (string
 func ownedASCII(cx *engine.ExecutionContext, text value.Value, maxLen int) (string, bool) {
 	raw, backing := value.StringWithBacking(text)
 	s, ok := asciiString(cx, raw, maxLen)
-	if ok && limits.ShouldDetach(len(s), backing) {
+	// Option consumers may retain smaller substrings without a backing length.
+	if ok && backing > len(s) && backing >= limits.MinDetachBackingBytes {
 		s = wtf8.Clone(cx, s)
 	}
 	return s, ok
 }
 
 func localeTag(cx *engine.ExecutionContext, text value.Value) string {
-	tag, ok := ownedASCII(cx, text, 0)
+	tag, ok := asciiString(cx, text.String(), 0)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(text))
 	}

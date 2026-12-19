@@ -23,19 +23,14 @@ type localeData struct {
 	str string
 }
 
-func newLocaleData(cx *engine.ExecutionContext, t locale.Tag, ownedTag string) *localeData {
+func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
 	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
 	// Canonicalization and options can drop most of the input. Rebuild the
 	// subtag views from the freshly serialized tag before retaining them.
-	if len(ownedTag) <= poll.Interval && ownedTag == str {
-		str = ownedTag
-	} else {
-		var ok bool
-		t, ok = locale.Parse(cx, str)
-		if !ok {
-			cx.ThrowRangeError("invalid canonical language tag")
-		}
+	t, ok := locale.Parse(cx, str)
+	if !ok {
+		cx.ThrowRangeError("invalid canonical language tag")
 	}
 	return &localeData{
 		tag: t,
@@ -289,16 +284,12 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			}
 		}
 	}
-	// Options can supply substrings from a second backing buffer.
-	if !arg(args, 1).IsUndefined() {
-		tag = ""
-	}
-	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx), tag)))
+	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
 func localeFromTag(cx *engine.ExecutionContext, t locale.Tag) value.Value {
-	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlLocalePrototype), newLocaleData(cx, t, "")))
+	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlLocalePrototype), newLocaleData(cx, t)))
 }
 
 var (

@@ -1282,3 +1282,52 @@ func TestDetachedFunctionSourceBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestLocaleSliceLifetime(t *testing.T) {
+	for name, result := range map[string]string{
+		"toString":     "l.toString()",
+		"calendar":     "l.calendar",
+		"getCalendars": "l.getCalendars()[0]",
+		"canonical":    "Intl.getCanonicalLocales(l)[0]",
+		"supported":    "Intl.NumberFormat.supportedLocalesOf(l)[0]",
+		"single":       "l.calendar",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx := t.Context()
+			// A 4095-byte tag just misses the one-quarter cutoff for 16379 bytes.
+			const prefix = "en-u-ca-abcd-efgh-x"
+			original := prefix + strings.Repeat("-abc", 4090)
+			rounds := 5
+			if name == "single" {
+				rounds = 1
+			}
+			pair, err := runScript(ctx, &vm, "locale.js", fmt.Sprintf(`(() => {
+				const original = %q;
+				let s = original, l;
+				const rounds = %d;
+				for (let i = 0; i < rounds; i++) {
+					const length = rounds === 1 ? 4095 : %d + 4 * (2048 >> i);
+					l = new Intl.Locale(s.slice(0, length));
+					s = l.toString();
+				}
+				return [original, %s];
+			})()`, original, rounds, len(prefix), result))
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := pair.Get(ctx, "0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			part, err := pair.Get(ctx, "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWeakCollected(t, weak.Make(ekuma.RawStringData(input)), "locale slice retained its input")
+			if got := part.String(); got != "abcd-efgh" && !strings.HasPrefix(got, prefix) {
+				t.Errorf("unexpected part %q", part.String())
+			}
+		})
+	}
+}
