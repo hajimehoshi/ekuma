@@ -1069,17 +1069,10 @@ func (cx *ExecutionContext) funcNameOfKey(k heap.Value) wtf8.String {
 	switch {
 	case k.IsSymbol():
 		if heap.ObjectClass(heap.ValueRawObject(k)) == heap.ClassPrivateName {
-			raw := heap.ObjectRawString(heap.ValueRawObject(k))
-			if len(raw) > limits.MaxStringLength-1 {
-				cx.ThrowRangeError("invalid string length")
-			}
-			return "#" + raw
+			return cx.AffixString("#", heap.ObjectRawString(heap.ValueRawObject(k)), "")
 		}
 		if heap.ObjectExtState(heap.ValueRawObject(k)) != nil {
-			if len(heap.ObjectRawString(heap.ValueRawObject(k))) > limits.MaxStringLength-2 {
-				cx.ThrowRangeError("invalid string length")
-			}
-			return "[" + heap.ObjectRawString(heap.ValueRawObject(k)) + "]"
+			return cx.AffixString("[", heap.ObjectRawString(heap.ValueRawObject(k)), "]")
 		}
 		return ""
 	case k.IsString():
@@ -1103,15 +1096,9 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 		name := cx.funcNameOfKey(k)
 		switch prefix {
 		case bytecode.NamePrefixGet:
-			if len(name) > limits.MaxStringLength-len("get ") {
-				cx.ThrowRangeError("invalid string length")
-			}
-			name = "get " + name
+			name = cx.AffixString("get ", name, "")
 		case bytecode.NamePrefixSet:
-			if len(name) > limits.MaxStringLength-len("set ") {
-				cx.ThrowRangeError("invalid string length")
-			}
-			name = "set " + name
+			name = cx.AffixString("set ", name, "")
 		default:
 			if len(name) > limits.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")

@@ -4,7 +4,6 @@
 package engine
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -123,22 +122,7 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) heap.Value {
 			return v
 		}
 	}
-	if len(tag) > limits.MaxStringLength-9 {
-		cx.ThrowRangeError("invalid string length")
-	}
-	if len(tag) > heap.PollChunk {
-		b := wtf8.LimitedBuilder{
-			Limit: limits.MaxStringLength,
-		}
-		b.Grow(len(tag) + 9)
-		b.WriteString("[object ")
-		if !b.TryWriteString(cx, tag) {
-			cx.ThrowRangeError("invalid string length")
-		}
-		b.WriteByte(']')
-		return cx.NewBuilderString(&b.Builder)
-	}
-	s := "[object " + tag + "]"
+	s := cx.AffixString("[object ", tag, "]")
 	v := cx.NewString(s)
 	if len(tag) <= objectTagMaxLen && len(m) < objectTagStringsLimit {
 		if m == nil {

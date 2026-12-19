@@ -315,8 +315,7 @@ func symbolToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	s, ok := value.ThisSymbolValue(this)
 	requireThisSymbol(cx, ok, "toString")
 	desc, _ := value.SymbolDescription(s)
-	checkStringLength(cx, len(desc)+8)
-	return cx.NewString("Symbol(" + desc + ")")
+	return cx.NewString(cx.AffixString("Symbol(", desc, ")"))
 }
 
 func symbolValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

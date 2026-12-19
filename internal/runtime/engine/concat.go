@@ -14,6 +14,27 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+// AffixString adds an ASCII prefix and suffix to s, throwing if the result is too long.
+func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.String {
+	if len(s) > limits.MaxStringLength-len(prefix)-len(suffix) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	n := len(prefix) + len(s) + len(suffix)
+	if n <= poll.Interval {
+		return prefix + s + suffix
+	}
+	poll.BeforeAlloc(cx, n)
+	b := wtf8.LimitedBuilder{
+		Limit: n,
+	}
+	b.Grow(n)
+	b.TryWriteString(cx, prefix)
+	b.TryWriteString(cx, s)
+	b.TryWriteString(cx, suffix)
+	result, _ := b.OwnString()
+	return result
+}
+
 // [heap.ConcatCount] tracks repeated concatenations until a string is long enough
 // to buffer. Appends use [heap.StringBuf]. Prepends start a right-aligned
 // [heap.DequeBuf] with [heap.NewPrependBuf], and two-sided concatenations start

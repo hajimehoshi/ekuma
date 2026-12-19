@@ -71,7 +71,7 @@ var (
 )
 
 func (b *StringBuf) WriteByte(c byte) error {
-	return b.writeByte(c)
+	return b.writeByte(nil, c)
 }
 
 func (b *StringBuf) MarkShared(n int) {

@@ -109,9 +109,6 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	if cap(b.buf)-len(b.buf) >= n {
 		return
 	}
-	if p != nil && len(b.buf)+n > PollChunk {
-		p.Poll()
-	}
 	var newCap int
 	if cap(b.buf) < maxDoubleCap {
 		newCap = max(cap(b.buf)*2, len(b.buf)+n)
@@ -120,6 +117,9 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	}
 	if newCap > limits.MaxStringLength && len(b.buf)+n <= limits.MaxStringLength {
 		newCap = limits.MaxStringLength
+	}
+	if p != nil && newCap > poll.Interval {
+		p.Poll()
 	}
 	nb := make([]byte, len(b.buf), newCap)
 	Copy(p, nb, b.buf)
@@ -181,9 +181,9 @@ func (b *StringBuf) Write(poller *Poller, p []byte) {
 	Copy(poller, b.buf[oldLen:], p)
 }
 
-func (b *StringBuf) writeByte(c byte) error {
-	if cap(b.buf) == len(b.buf) && cap(b.buf) < maxDoubleCap {
-		b.growDouble(1)
+func (b *StringBuf) writeByte(p *Poller, c byte) error {
+	if cap(b.buf) == len(b.buf) {
+		b.Grow(p, 1)
 	}
 	b.buf = append(b.buf, c)
 	return nil
@@ -508,7 +508,7 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 		if data >= 0x80 {
 			return Value{}, false
 		}
-		sb.writeByte(byte(data))
+		sb.writeByte(&r.Poller, byte(data))
 	case bLen <= shortstrings.MaxBytes:
 		data := math.Float64bits(b.n)
 		if !shortstrings.IsASCII(data) {

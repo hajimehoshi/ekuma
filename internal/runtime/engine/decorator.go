@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
-	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -162,16 +161,13 @@ func (cx *ExecutionContext) addDecoratedElement(st *classDecoration, elem int, k
 // auto-accessor with the key k, which is a property key or a private name.
 func (cx *ExecutionContext) makeAutoAccessor(k heap.Value) (backing, getter, setter *heap.Object) {
 	name := cx.funcNameOfKey(k)
-	if len("get ")+len(name) > limits.MaxStringLength {
-		cx.ThrowRangeError("invalid string length")
-	}
 	storageName := name
 	if heap.ObjectClass(heap.ValueRawObject(k)) == heap.ClassPrivateName {
 		storageName = heap.ObjectRawString(heap.ValueRawObject(k))
 	}
 	backing = heap.NewPrivateName(heap.Clip(storageName, 1024, "") + " accessor storage")
-	getter = cx.NewNativeWithState("get "+name, 0, nativeAutoAccessorGetter, backing)
-	setter = cx.NewNativeWithState("set "+name, 1, nativeAutoAccessorSetter, backing)
+	getter = cx.NewNativeWithState(cx.AffixString("get ", name, ""), 0, nativeAutoAccessorGetter, backing)
+	setter = cx.NewNativeWithState(cx.AffixString("set ", name, ""), 1, nativeAutoAccessorSetter, backing)
 	return backing, getter, setter
 }
 
@@ -536,11 +532,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name heap.Val
 	if !isClass {
 		private := !name.IsUndefined() && heap.ObjectClass(heap.ValueRawObject(name)) == heap.ClassPrivateName
 		if private {
-			raw := heap.ObjectRawString(heap.ValueRawObject(name))
-			if len(raw)+1 > limits.MaxStringLength {
-				cx.ThrowRangeError("invalid string length")
-			}
-			def("name", cx.NewString("#"+raw))
+			def("name", cx.NewString(cx.funcNameOfKey(name)))
 		} else {
 			def("name", name)
 		}

@@ -539,6 +539,14 @@ func TestFirstPollBudget(t *testing.T) {
 			code:  `JSON.stringify(ints)`,
 		},
 		{
+			setup: `const sym = Symbol("a".repeat(5<<20))`,
+			code:  `sym.toString()`,
+		},
+		{
+			setup: `let tail = "a".repeat(5<<20); tail += "x"; tail += "x"; tail += "x"; tail += "x";`,
+			code:  `tail + "x"`,
+		},
+		{
 			setup: "function read(o) {" + strings.Repeat("o.x;", cacheCount) + "}",
 			code:  `read({})`,
 		},

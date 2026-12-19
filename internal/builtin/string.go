@@ -197,10 +197,7 @@ func stringConstructor(cx *engine.ExecutionContext, this value.Value, args []val
 	s := cx.NewString("")
 	if len(args) > 0 {
 		if cx.GetNewTarget() == nil && args[0].IsSymbol() {
-			sym, _ := value.ThisSymbolValue(args[0])
-			desc, _ := value.SymbolDescription(sym)
-			checkStringLength(cx, len(desc)+8)
-			return cx.NewString("Symbol(" + desc + ")")
+			return symbolToString(cx, args[0], nil)
 		}
 		s = cx.CopyString(cx.ToStringValue(args[0]))
 	}
