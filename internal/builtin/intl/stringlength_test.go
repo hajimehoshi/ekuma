@@ -49,9 +49,62 @@ func TestBigIntLocaleShortOutput(t *testing.T) {
 	}
 }
 
+func TestLocaleCaseFinalLength(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	for _, tc := range []struct {
+		src   wtf8.String
+		limit int
+		want  wtf8.String
+	}{
+		{
+			src:   `"iı".toLocaleUpperCase("tr")`,
+			limit: 3,
+			want:  "İI",
+		},
+		{
+			src:   `"KIΣ".toLocaleLowerCase("az")`,
+			limit: 6,
+			want:  "kıς",
+		},
+		{
+			src:   `"ÌKK".toLocaleLowerCase("lt")`,
+			limit: 8,
+			want:  "i\u0307\u0300kk",
+		},
+		{
+			src:   `"ևſſ".toLocaleUpperCase("hy")`,
+			limit: 6,
+			want:  "ԵՎSS",
+		},
+		{
+			src:   `"ᾳſ".toLocaleUpperCase("el")`,
+			limit: 5,
+			want:  "ΑΙS",
+		},
+	} {
+		t.Run(string(tc.src), func(t *testing.T) {
+			defer intl.SetMaxStringLengthForTest(tc.limit)()
+			script, err := cx.ParseScript(nil, "case.js", tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _, err := script.ScriptEvaluation()
+			if err != nil || !got.IsString() || got.String() != tc.want {
+				t.Errorf("got %v, %v, want %q, nil", value.DisplayString(got), err, tc.want)
+			}
+		})
+	}
+}
+
 func TestMaxStringLengthEnforcement(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
+
+	t.Run("locale case expansion exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(4)()
+		evalRangeError(t, cx, `"iﬃ".toLocaleUpperCase("tr")`)
+	})
 
 	t.Run("Intl.Locale options exceed limit", func(t *testing.T) {
 		defer intl.SetMaxStringLengthForTest(24)()

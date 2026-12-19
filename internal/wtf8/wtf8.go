@@ -156,7 +156,7 @@ func isCanonical[S ~string | ~[]byte](s S) bool {
 
 // ChunkEnd returns the smallest index at or after stop, clamped to [0, len(s)], that does not
 // split a multi-byte UTF-8 or WTF-8 sequence in s.
-func ChunkEnd(s String, stop int) int {
+func ChunkEnd[S ~string](s S, stop int) int {
 	if stop <= 0 {
 		return 0
 	}

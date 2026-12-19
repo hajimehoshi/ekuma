@@ -18,6 +18,7 @@
 - Without [Intl](../README.md#intl), `Temporal` supports only the `iso8601` calendar, the `toLocale*String`
   methods of `Date` use a fixed English format and those of numbers ignore the locale,
   `localeCompare` compares normalized code units, and case conversion ignores the locale.
+- Locale-sensitive case conversion applies the string length limit to the final mapped string.
 - `Intl.Collator` follows CLDR root collation and locale tailorings. In the root, Ekuma sorts
   Han by code point and ICU sorts by radical and stroke.
 - `Intl.Segmenter` uses dictionary word boundaries for Chinese, Japanese, Thai, Khmer and

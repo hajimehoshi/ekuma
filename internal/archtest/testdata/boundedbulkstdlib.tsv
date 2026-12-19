@@ -20,15 +20,10 @@ builtin.validateUnit	slices.Contains over fixed Temporal unit list
 builtin/intl.createCollator	clones short cached locale string (<= maxCachedLocaleLen)
 builtin/intl.createNumberFormat	currency code validated to 3 ASCII letters; small option list
 builtin/intl.displayNamesData.of	guarded by length bounds (region <= 3, script == 4, currency == 3)
-builtin/intl.greekUpper	ContainsRune over seven Greek vowels; Grow bounded by MaxStringLength after an explicit poll
-builtin/intl.lithuanianDots	Grow capped to caseChunk (64 KiB)
-builtin/intl.lithuanianUndot	Grow capped to caseChunk (64 KiB)
-builtin/intl.mapAtStarters	Grow capped to caseChunk (64 KiB)
+builtin/intl.greekUpper	ContainsRune over seven Greek vowels
 builtin/intl.newLocale	bounded subtag options (<= 4 chars) and small keyword slice
-builtin/intl.replaceAll	Grow capped to caseChunk (64 KiB)
 builtin/intl.setDigitOptions	slices.Contains over fixed rounding mode list
 builtin/intl.stringLocaleCaseNative	slices.Contains over fixed 2-letter language list
-builtin/intl.turkicLowerI	Grow capped to caseChunk (64 KiB)
 bytecode.validator.handlers	ekumavalidate-only bytecode verifier
 compiler.declaredFunctions	reverses hoisted function list once per scope
 compiler.fn.appends	checks small slice of candidate registers in single basic block
