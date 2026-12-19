@@ -68,6 +68,7 @@ func (s *RegExpSite) SetBudget(b any)              { s.budget = b }
 // SetState installs the compiled state and returns the site's dynamic cache budget.
 func (s *RegExpSite) SetState(st *RegExpState) any {
 	s.state = st
+	s.literal = bytecode.RegExp{}
 	b := s.budget
 	s.budget = nil
 	return b

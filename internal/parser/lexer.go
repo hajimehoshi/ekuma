@@ -956,6 +956,13 @@ func (p *parser) scanRadix(start int, base int) {
 	p.finishNumber(pos)
 }
 
+func literalText(s string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s
+}
+
 func (p *parser) scanString(start int, quote byte) {
 	src := p.src
 	t := &p.t
@@ -976,7 +983,7 @@ func (p *parser) scanString(start int, quote byte) {
 			if pos-(start+1) > maxTokenBytes {
 				p.fail(start, "string literal is too long")
 			}
-			t.str = src[start+1 : pos]
+			t.str = literalText(src[start+1 : pos])
 			p.pos = pos + 1
 			t.end = int32(p.pos)
 			return
@@ -1248,7 +1255,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		pos = p.pos
 	}
 
-	raw := src[contentStart:contentEnd]
+	raw := literalText(src[contentStart:contentEnd])
 	if hasCR {
 		raw = p.normalizeTemplateRaw(tokStart, raw)
 	} else if len(raw) > maxTokenBytes {
@@ -1355,7 +1362,7 @@ func (p *parser) rescanRegExp() {
 	}
 	t := &p.t
 	t.kind = tRegExp
-	t.str = src[start+1 : pos]
+	t.str = literalText(src[start+1 : pos])
 	pos++
 	flagStart := pos
 	lastPoll = pos
@@ -1381,7 +1388,7 @@ func (p *parser) rescanRegExp() {
 		}
 		pos += size
 	}
-	t.raw = src[flagStart:pos]
+	t.raw = literalText(src[flagStart:pos])
 	p.pos = pos
 	t.end = int32(pos)
 }

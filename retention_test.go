@@ -1199,3 +1199,86 @@ func TestIteratorWindowReleasesOldestOnYield(t *testing.T) {
 	waitWeakCollected(t, wp, "oldest item in suspended window")
 	runtime.KeepAlive(&vm)
 }
+
+func TestDetachedFunctionLiterals(t *testing.T) {
+	ctx := t.Context()
+	for name, expr := range map[string]string{
+		"script":          "/a/",
+		"module":          "/a/",
+		"eval":            "/a/",
+		"Function":        "/a/",
+		"unboundString":   "''",
+		"unboundKey":      "({'': 1})",
+		"unboundTemplate": "t``",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var vm ekuma.VM
+			source, fn := func() (weak.Pointer[byte], ekuma.Value) {
+				// The larger sibling spans most of the actual compiled source, including
+				// the private copies made by eval and the Function constructor.
+				src := "[(() => { /*" + strings.Repeat("x", 160<<10) + "*/ }).toString(), () => " + expr + "]"
+				var pair ekuma.Value
+				var err error
+				switch name {
+				case "module":
+					m, err := vm.ParseModule(ctx, "fn.mjs", "globalThis.pair = "+src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := m.Evaluate(ctx); err != nil {
+						t.Fatal(err)
+					}
+					pair, err = runScript(ctx, &vm, "get.js", "(() => { const p = pair; delete globalThis.pair; return p })()")
+				case "eval":
+					pair, err = runScript(ctx, &vm, "eval.js", fmt.Sprintf("eval(%q)", src))
+				case "Function":
+					pair, err = runScript(ctx, &vm, "function.js", fmt.Sprintf("new Function(%q)()", "return "+src))
+				case "script":
+					pair, err = runScript(ctx, &vm, "fn.js", src)
+				default:
+					u, err := ekuma.ParseUnboundScript(ctx, "fn.js", src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					pair, err = vm.BindScript(u).Evaluate(ctx)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				text, err := pair.Get(ctx, "0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				fn, err := pair.Get(ctx, "1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return weak.Make(ekuma.RawStringData(text)), fn
+			}()
+			waitWeakCollected(t, source, "parent source retained by "+expr)
+			runtime.KeepAlive(fn)
+		})
+	}
+}
+
+func TestDetachedFunctionSourceBudget(t *testing.T) {
+	for name, literal := range map[string]string{
+		"string": "'%s'",
+		"tagged": "t`%s`",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var vm ekuma.VM
+			count := 3
+			if name == "tagged" {
+				count = 2
+			}
+			src := "[" + strings.Repeat("() => "+fmt.Sprintf(literal, strings.Repeat("x", 512<<10))+",\n", count) + "() => 1][" + strconv.Itoa(count) + "]"
+			fn, err := runScript(t.Context(), &vm, "budget.js", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWeakCollected(t, weak.Make(unsafe.StringData(src)), "parent source retained by trailing arrow")
+			runtime.KeepAlive(fn)
+		})
+	}
+}

@@ -67,7 +67,6 @@ compiler.compiler.compileEval	validated JS identifier UTF-8
 compiler.compiler.compileFunction	validated JS identifier UTF-8
 compiler.compiler.compileModule	validated JS identifier UTF-8
 compiler.compiler.compileScript	validated JS identifier UTF-8
-compiler.compiler.detachFuncStrings	validated JS identifier UTF-8
 compiler.compiler.detachModuleStrings	validated JS identifier UTF-8
 compiler.fn.assign	validated JS identifier UTF-8
 compiler.fn.assignmentScope	validated JS identifier UTF-8

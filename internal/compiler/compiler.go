@@ -398,9 +398,11 @@ type compiler struct {
 	// errors.
 	lines *srcpos.Table
 
-	// detachedBytes tracks the total source bytes copied into detached sub-tables and sources
-	// during this compilation so total copying stays linear in len(prog.Source).
-	detachedBytes int
+	// sourceBudget bounds copying of overlapping source windows.
+	sourceBudget int
+
+	// A binding can appear in many eval scopes across detached functions.
+	detachedEvalNames map[string]string
 
 	// isExpression holds the named function expressions, whose names are bound inside them.
 	isExpression map[*ast.Function]bool
@@ -761,10 +763,11 @@ func validated(f *bytecode.Func) *bytecode.Func {
 // newCompiler returns a compiler of prog. The compiler must be released when it is done.
 func newCompiler(prog *ast.Program, file string) *compiler {
 	return &compiler{
-		prog:    prog,
-		file:    strings.Clone(file),
-		lines:   srcpos.NewTable(prog.Source),
-		scratch: getScratch(),
+		prog:         prog,
+		file:         strings.Clone(file),
+		lines:        srcpos.NewTable(prog.Source),
+		scratch:      getScratch(),
+		sourceBudget: len(prog.Source),
 	}
 }
 
@@ -833,16 +836,21 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	start, end := span.Start(), span.End()
 	spanLen := int(end - start)
 	parentLen := parentTable.SourceLen()
-	budget := len(c.prog.Source) - c.detachedBytes
+	budget := c.sourceBudget
+	// Once the window budget runs out, exact copies of bounded spans still
+	// cost linear space in the number of functions.
+	if spanLen <= detachMinParent && budget < spanLen {
+		budget = spanLen
+	}
 	if parentLen >= detachMinParent && spanLen <= parentLen/2 && spanLen <= budget {
 		if b.Lines == nil {
 			b.Source = wtf8.Clone(c.poll, parentTable.Slice(start, end))
 			b.SourceBackingLen = len(b.Source)
-			c.detachedBytes += len(b.Source)
+			c.sourceBudget = max(0, c.sourceBudget-len(b.Source))
 			return true
 		}
 		if sub, subSrc, ok := parentTable.SubTable(c.poll, start, end, min(parentLen/2, budget)); ok {
-			c.detachedBytes += sub.SourceLen()
+			c.sourceBudget = max(0, c.sourceBudget-sub.SourceLen())
 			b.Lines = sub
 			b.Source = subSrc
 			b.SourceBackingLen = sub.SourceLen()
@@ -860,11 +868,9 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
 // pin the parent program's backing source buffer.
 func (c *compiler) detachFuncStrings(b *bytecode.Func) {
+	// Literal and key text belongs to individual source occurrences. Only
+	// overlapping source windows need a separate byte budget.
 	clone := func(s wtf8.String) wtf8.String {
-		if len(s) == 0 {
-			return s
-		}
-		c.detachedBytes += len(s)
 		return wtf8.Clone(c.poll, s)
 	}
 	var pacer poll.Pacer
@@ -898,7 +904,16 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 		pacer.Step(c.poll)
 		for j := range b.EvalScopes[i].Vars {
 			pacer.Step(c.poll)
-			b.EvalScopes[i].Vars[j].Name = string(clone(wtf8.String(b.EvalScopes[i].Vars[j].Name)))
+			v := &b.EvalScopes[i].Vars[j]
+			name, ok := c.detachedEvalNames[v.Name]
+			if !ok {
+				if c.detachedEvalNames == nil {
+					c.detachedEvalNames = make(map[string]string)
+				}
+				name = wtf8.Clone(c.poll, v.Name)
+				c.detachedEvalNames[name] = name
+			}
+			v.Name = name
 		}
 	}
 }
