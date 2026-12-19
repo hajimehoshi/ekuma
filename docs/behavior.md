@@ -5,6 +5,8 @@
   preserve the offset sign even for offsets shorter than a minute (for example, `GMT-0000`
   for 52 seconds west of UTC). Otherwise, `Date` truncates offsets
   to whole minutes and `Temporal` and `Intl` use the current offset as the default time zone.
+  `Date.parse` recognizes custom zone names as rendered by `Date.prototype.toString`, including
+  replacement characters for invalid UTF-8.
 - Ekuma's generated Unicode tables (including JavaScript identifier tables and `internal/unorm`)
   pin Unicode 17.0.0, while some `RegExp` character property and case helpers and `Intl` character
   classification checks use Go's standard library `unicode` package (which also targets Unicode

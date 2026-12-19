@@ -582,7 +582,7 @@ func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
 
 // Equal reports whether a and b have identical bytes, checking for interruption along a long
 // common prefix.
-func Equal(poller poll.Poller, a, b String) bool {
+func Equal[S ~string](poller poll.Poller, a, b S) bool {
 	if len(a) != len(b) {
 		return false
 	}

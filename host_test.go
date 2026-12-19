@@ -103,6 +103,16 @@ func TestTimeZone(t *testing.T) {
 	}
 }
 
+func TestTimeZoneNameRoundTrip(t *testing.T) {
+	for _, name := range []string{"a)b\xff", "a)b\xff\xff\xff\xff"} {
+		var vm ekuma.VM
+		vm.SetTimeZone(time.FixedZone(name, 0))
+		if got := run(t, &vm, `Date.parse(new Date(0).toString())`); got != "0" {
+			t.Errorf("zone %q: Date.parse returned %s, want 0", name, got)
+		}
+	}
+}
+
 func TestTimeZoneOffsetBounds(t *testing.T) {
 	check := func(t *testing.T, loc *time.Location, wantDate, wantID string) {
 		t.Helper()

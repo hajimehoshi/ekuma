@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // ParseUTCOnly parses s without a local time zone. It reports false when s has no offset;
@@ -447,7 +448,12 @@ func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 					return 0, false
 				}
 				_, name := tz.Offset(tv)
-				if tail[2:len(tail)-1] != name {
+				label := tail[2 : len(tail)-1]
+				// Each run of invalid bytes becomes one U+FFFD, so a shorter
+				// label is possible only if it contains a replacement character.
+				if uint64(len(label)) > 3*uint64(len(name)) ||
+					len(label) < len(name) && wtf8.IndexByte(poll, label, "\uFFFD"[0]) < 0 ||
+					!wtf8.Equal(poll, label, string(wtf8.FromValidUTF8(poll, name))) {
 					return 0, false
 				}
 				return tv, true
