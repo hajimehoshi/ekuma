@@ -81,7 +81,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 	case "dateTimeField":
 		limit = len("timeZoneName")
 	}
-	code, ok := asciiString(cx, codeVal.String(), limit)
+	code, ok := wtf8.ASCIIString(cx, codeVal.String(), limit)
 	if !ok {
 		invalid()
 	}

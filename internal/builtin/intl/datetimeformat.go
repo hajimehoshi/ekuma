@@ -174,7 +174,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts value.Value
 			cx.ThrowTypeError("the timeZone option is not allowed in Temporal.ZonedDateTime.prototype.toLocaleString")
 		}
 		text := cx.ToStringValue(tzv)
-		name, ok := asciiString(cx, text.String(), 0)
+		name, ok := wtf8.ASCIIString(cx, text.String(), 0)
 		if !ok {
 			cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(text))
 		}

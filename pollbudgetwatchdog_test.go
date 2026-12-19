@@ -506,9 +506,23 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "Collator_compare_ru", "new Intl.Collator('ru').compare(LONG_RU, LONG_RU + 'б')", 5, defaultMaxGap, false)
 		runJS(t, "Segmenter_containing", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR).containing(0).segment.length", 5, defaultMaxGap, false)
 		runJS(t, "Segmenter_iterator_next", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR)[Symbol.iterator]().next().value.segment.length", 5, defaultMaxGap, false)
-		runJS(t, "Temporal_PlainDate_from_surrogate", "Temporal.PlainDate.from(S_SURROGATE)", 10, defaultMaxGap, true)
-		runJS(t, "Temporal_Duration_from_surrogate", "Temporal.Duration.from(S_SURROGATE)", 10, defaultMaxGap, true)
-		runJS(t, "Temporal_Instant_from_surrogate", "Temporal.Instant.from(S_SURROGATE)", 10, defaultMaxGap, true)
+		evalSetup("temporal.js", `const invalid = "0".repeat((8 << 20) - 3) + "\uD800";`)
+		for _, expr := range []string{
+			"Temporal.PlainDate.from(invalid)",
+			"Temporal.Duration.from(invalid)",
+			"Temporal.Instant.from(invalid)",
+			"new Temporal.ZonedDateTime(0n, invalid)",
+			"new Temporal.Duration(1).total({unit: 'days', relativeTo: invalid})",
+		} {
+			runJS(t, expr, expr, 10, 1<<20, true)
+		}
+		for _, expr := range []string{
+			"Temporal.PlainDate.from({monthCode: invalid})",
+			"Temporal.PlainDate.from({calendar: 'gregory', era: invalid, eraYear: 1, month: 1, day: 1})",
+			"Temporal.ZonedDateTime.from({offset: invalid})",
+		} {
+			runJS(t, expr, expr, 0, 1<<20, true)
+		}
 	})
 }
 

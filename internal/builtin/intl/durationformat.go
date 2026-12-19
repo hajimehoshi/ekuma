@@ -139,7 +139,7 @@ func toDurationRecord(cx *engine.ExecutionContext, v value.Value) duration.Durat
 		if !v.IsString() {
 			cx.ThrowTypeError("a duration must be an object or a string")
 		}
-		s, ok := asciiString(cx, v.String(), 0)
+		s, ok := wtf8.ASCIIString(cx, v.String(), 0)
 		if !ok {
 			cx.ThrowRangeError("invalid duration: " + cx.DisplayString(v))
 		}

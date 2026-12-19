@@ -207,6 +207,19 @@ func IsASCII(s String) bool {
 	return true
 }
 
+// ASCIIString returns s as a string if it is ASCII and fits the optional byte limit.
+func ASCIIString(p poll.Poller, s String, maxLen int) (string, bool) {
+	if maxLen > 0 && len(s) > maxLen {
+		return "", false
+	}
+	for chunk := range Chunks(p, s, poll.Interval) {
+		if !IsASCII(chunk) {
+			return "", false
+		}
+	}
+	return string(s), true
+}
+
 // IndexByte returns the index of the first instance of c in s, or -1,
 // calling poller periodically over long strings.
 func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {

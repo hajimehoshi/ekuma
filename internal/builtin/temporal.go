@@ -149,12 +149,20 @@ func get(cx *engine.ExecutionContext, o *value.Object, name string) value.Value 
 	return cx.Get(o, value.NamedKey(cx.Intern(wtf8.String(name))))
 }
 
-// requireString returns v as a Go string, or throws a TypeError when it is not a String.
+// requireString requires an ASCII Temporal string.
 func requireString(cx *engine.ExecutionContext, v value.Value, what string) string {
 	if !v.IsString() {
 		cx.ThrowTypeError(what + " must be a string, not " + cx.DisplayString(v))
 	}
-	return wtf8.ToValidUTF8(cx, cx.ToString(v))
+	return temporalASCII(cx, v.String(), what, 0)
+}
+
+func temporalASCII(cx *engine.ExecutionContext, raw wtf8.String, what string, maxLen int) string {
+	s, ok := wtf8.ASCIIString(cx, raw, maxLen)
+	if !ok {
+		cx.ThrowRangeError("invalid " + what + ": " + wtf8.DisplayUTF8(raw))
+	}
+	return s
 }
 
 // toIntegerWithTruncation implements ToIntegerWithTruncation.
@@ -550,7 +558,14 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *value.O
 		any = true
 		switch name {
 		case "era":
-			f.Era, f.HasEra = wtf8.ToValidUTF8(cx, cx.ToString(v)), true
+			// ResolveFields checks required fields before rejecting an unknown era.
+			raw := cx.ToString(v)
+			f.HasEra = true
+			if era, ok := wtf8.ASCIIString(cx, raw, 6); ok {
+				f.Era = era
+			} else {
+				f.Era = wtf8.DisplayUTF8(raw)
+			}
 		case "eraYear":
 			f.EraYear, f.HasEraYear = toIntegerWithTruncation(cx, v, name), true
 		case "year":
@@ -564,7 +579,7 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *value.O
 			if !p.IsString() {
 				cx.ThrowTypeError("monthCode must be a string")
 			}
-			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
+			s := temporalASCII(cx, p.String(), "month code", 4)
 			n, leap, err := temporal.ParseMonthCode(s)
 			check(cx, err)
 			f.MonthCode, f.HasMonthCode = temporal.CreateMonthCode(n, leap), true
@@ -585,7 +600,7 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *value.O
 			if !p.IsString() {
 				cx.ThrowTypeError("offset must be a string")
 			}
-			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
+			s := temporalASCII(cx, p.String(), "UTC offset", 19)
 			_, err := temporal.ParseDateTimeUTCOffset(s)
 			check(cx, err)
 			f.Offset, f.HasOffset = s, true

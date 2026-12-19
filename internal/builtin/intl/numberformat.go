@@ -321,7 +321,7 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) numbe
 		return bigIntDecimal(cx, p)
 	case p.IsString():
 		s, backingLen := rtvalue.StringWithBacking(p)
-		body, ok := asciiString(cx, xstrings.TrimWhiteSpace(cx, s, true, true), 0)
+		body, ok := wtf8.ASCIIString(cx, xstrings.TrimWhiteSpace(cx, s, true, true), 0)
 		if !ok {
 			return number.FromFloat(math.NaN())
 		}

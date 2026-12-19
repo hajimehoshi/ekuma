@@ -84,22 +84,9 @@ var sanctionedUnits = []string{
 	"terabyte", "week", "yard", "year",
 }
 
-// asciiString validates an ASCII identifier with an optional byte limit.
-func asciiString(cx *engine.ExecutionContext, s wtf8.String, maxLen int) (string, bool) {
-	if maxLen > 0 && len(s) > maxLen {
-		return "", false
-	}
-	for chunk := range wtf8.Chunks(cx, s, poll.Interval) {
-		if !wtf8.IsASCII(chunk) {
-			return "", false
-		}
-	}
-	return string(s), true
-}
-
 func ownedASCII(cx *engine.ExecutionContext, text value.Value, maxLen int) (string, bool) {
 	raw, backing := value.StringWithBacking(text)
-	s, ok := asciiString(cx, raw, maxLen)
+	s, ok := wtf8.ASCIIString(cx, raw, maxLen)
 	// Option consumers may retain smaller substrings without a backing length.
 	if ok && backing > len(s) && backing >= limits.MinDetachBackingBytes {
 		s = wtf8.Clone(cx, s)
@@ -108,7 +95,7 @@ func ownedASCII(cx *engine.ExecutionContext, text value.Value, maxLen int) (stri
 }
 
 func localeTag(cx *engine.ExecutionContext, text value.Value) string {
-	tag, ok := asciiString(cx, text.String(), 0)
+	tag, ok := wtf8.ASCIIString(cx, text.String(), 0)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(text))
 	}
