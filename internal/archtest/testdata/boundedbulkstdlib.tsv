@@ -168,7 +168,6 @@ regexp.Matcher.skipLong	scans chunks bounded by pollChunk inside polled matcher 
 regexp.ParseFlags	checks fixed 8-byte flag string
 regexp.Regexp.WholeLiteral	checks UTF-8 validity of compiled regexp literal
 regexp.buildFolds	runs once via sync.Once to build static Unicode case-fold table
-regexp.charSet.normalize	sorts Unicode range slices bounded by Unicode code point ranges
 regexp.foldClosure	clones small Unicode case-fold equivalence class (<= 4 runes)
 regexp.index	scans chunks bounded by pollChunk inside polled matcher loop
 regexp.indexByte2	scans chunks bounded by pollChunk inside polled matcher loop

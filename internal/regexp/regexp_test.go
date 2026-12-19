@@ -1649,6 +1649,20 @@ func TestValidateCompileSizeParity(t *testing.T) {
 	}
 }
 
+func TestClassCompactionAllocations(t *testing.T) {
+	allocs := func(n int) float64 {
+		pattern := wtf8.String("[" + strings.Repeat("a", n))
+		return testing.AllocsPerRun(1, func() {
+			if _, err := regexp.Compile(nil, pattern, 0); err == nil {
+				t.Error("unterminated class compiled successfully")
+			}
+		})
+	}
+	if small, large := allocs(16<<10), allocs(8<<20); large > small+1 {
+		t.Errorf("growing a repeated class increased allocations from %v to %v", small, large)
+	}
+}
+
 func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 	for _, flags := range []regexp.Flags{regexp.FlagUnicode, regexp.FlagUnicodeSets} {
 		pat := wtf8.String("[" + strings.Repeat(`\p{CWCM}`, 2000) + "]")

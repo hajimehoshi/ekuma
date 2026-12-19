@@ -582,6 +582,7 @@ func (c *compiler) first(n *node) firstInfo {
 		// The ranges are collected first and normalized incrementally when large.
 		var acc firstInfo
 		acc.empty = true
+		var scratch []charRange
 		compactAt := charSetCompactThreshold
 		for _, s := range n.subs {
 			c.step(1)
@@ -593,7 +594,7 @@ func (c *compiler) first(n *node) firstInfo {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
 				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalize(c.poll)
+					acc.set = acc.set.normalizeInto(c.poller, &scratch)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 				}
 			}
@@ -604,11 +605,12 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalize(c.poll)
+			acc.set = acc.set.normalizeInto(c.poller, &scratch)
 		}
 		return acc
 	case opAlt:
 		var acc firstInfo
+		var scratch []charRange
 		compactAt := charSetCompactThreshold
 		for _, s := range n.subs {
 			c.step(1)
@@ -620,7 +622,7 @@ func (c *compiler) first(n *node) firstInfo {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
 				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalize(c.poll)
+					acc.set = acc.set.normalizeInto(c.poller, &scratch)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 				}
 			}
@@ -631,7 +633,7 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalize(c.poll)
+			acc.set = acc.set.normalizeInto(c.poller, &scratch)
 		}
 		return acc
 	case opCapture, opGroup:

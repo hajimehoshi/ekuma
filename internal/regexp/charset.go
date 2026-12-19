@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"unicode"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // charSet is a set of characters: sorted, disjoint and non-adjacent inclusive ranges,
@@ -54,15 +56,22 @@ func (s charSet) find(c rune) int {
 }
 
 // normalize returns s with its pairs sorted and merged. It does not modify s, which may be shared.
-func (s charSet) normalize(poll func()) charSet {
+func (s charSet) normalize(check func()) charSet {
+	return s.normalizeInto(poll.Func(check), nil)
+}
+
+type charRange struct{ lo, hi rune }
+
+// normalizeInto may overwrite s when scratch is supplied by its sole owner.
+func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet {
 	n := len(s) / 2
 	if n <= 1 {
 		return s
 	}
 	ok := true
 	for i := 2; i < len(s); i += 2 {
-		if poll != nil && i&(pollSteps-1) == 0 {
-			poll()
+		if poller != nil && i&(pollSteps-1) == 0 {
+			poller.Poll()
 		}
 		if s[i] <= s[i-1]+1 {
 			ok = false
@@ -72,29 +81,34 @@ func (s charSet) normalize(poll func()) charSet {
 	if ok {
 		return s
 	}
-	type pair struct{ lo, hi rune }
-	ps := make([]pair, n)
-	for i := range ps {
-		if poll != nil && i&(pollSteps-1) == 0 {
-			poll()
-		}
-		ps[i] = pair{s[2*i], s[2*i+1]}
+	var ps []charRange
+	if scratch != nil && cap(*scratch) >= n {
+		ps = (*scratch)[:n]
+	} else {
+		ps = poll.MakeSlice[charRange](poller, n)
 	}
-	var cmpSteps int
-	slices.SortFunc(ps, func(a, b pair) int {
-		if poll != nil {
-			cmpSteps++
-			if cmpSteps >= pollSteps {
-				cmpSteps = 0
-				poll()
-			}
+	var out charSet
+	if scratch != nil {
+		*scratch = ps
+		out = s[:0]
+	} else {
+		out = poll.MakeSlice[rune](poller, len(s))[:0]
+	}
+	for i := range ps {
+		if poller != nil && i&(pollSteps-1) == 0 {
+			poller.Poll()
 		}
+		ps[i] = charRange{
+			lo: s[2*i],
+			hi: s[2*i+1],
+		}
+	}
+	poll.SortFunc(poller, ps, charSetCompactThreshold, func(a, b charRange) int {
 		return int(a.lo - b.lo)
 	})
-	out := make(charSet, 0, len(s))
 	for i, p := range ps {
-		if poll != nil && i&(pollSteps-1) == 0 {
-			poll()
+		if poller != nil && i&(pollSteps-1) == 0 {
+			poller.Poll()
 		}
 		if k := len(out); k > 0 && p.lo <= out[k-1]+1 {
 			out[k-1] = max(out[k-1], p.hi)

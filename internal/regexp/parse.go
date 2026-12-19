@@ -1377,7 +1377,7 @@ func (p *parser) characterEscape(inClass bool) rune {
 
 func (p *parser) classNode(set charSet) *node {
 	n := p.newNode(opClass)
-	n.set = set
+	n.set = poll.ShrinkSlice(p.poller, set, 64)
 	return n
 }
 
@@ -1411,6 +1411,7 @@ func (p *parser) parseClass() *node {
 	}
 	var set charSet
 	allFolded := true
+	var scratch []charRange
 	compactAt := charSetCompactThreshold
 	for {
 		p.step(1)
@@ -1434,7 +1435,7 @@ func (p *parser) parseClass() *node {
 				set = p.addClassAtom(set, classAtomValue{c: '-'})
 				set = p.addClassAtom(set, b)
 				if len(set) >= compactAt {
-					set = set.normalize(p.poll)
+					set = set.normalizeInto(p.poller, &scratch)
 					compactAt = max(charSetCompactThreshold, len(set)*2)
 				}
 				continue
@@ -1445,7 +1446,7 @@ func (p *parser) parseClass() *node {
 			allFolded = false
 			set = p.addClassRange(set, a.c, b.c)
 			if len(set) >= compactAt {
-				set = set.normalize(p.poll)
+				set = set.normalizeInto(p.poller, &scratch)
 				compactAt = max(charSetCompactThreshold, len(set)*2)
 			}
 			continue
@@ -1455,7 +1456,7 @@ func (p *parser) parseClass() *node {
 		}
 		set = p.addClassAtom(set, a)
 		if len(set) >= compactAt {
-			set = set.normalize(p.poll)
+			set = set.normalizeInto(p.poller, &scratch)
 			compactAt = max(charSetCompactThreshold, len(set)*2)
 		}
 	}
@@ -1464,7 +1465,7 @@ func (p *parser) parseClass() *node {
 		return nil
 	}
 	p.step(len(set) + 1)
-	set = set.normalize(p.poll)
+	set = set.normalizeInto(p.poller, &scratch)
 	if !allFolded && p.flags&FlagIgnoreCase != 0 {
 		p.step(len(set) + 1)
 		set = foldClosure(set, p.unicode)
@@ -1631,6 +1632,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		p.step(len(acc.set) + 1)
 		acc.set = slices.Clone(acc.set)
 	}
+	var scratch []charRange
 	compactAt := max(charSetCompactThreshold, len(acc.set)*2)
 	for p.peek() != ']' {
 		p.step(1)
@@ -1647,7 +1649,7 @@ func (p *parser) parseClassSetExpression() classValue {
 			p.step(len(b.set) + 1)
 			acc.set = append(acc.set, b.set...)
 			if len(acc.set) >= compactAt {
-				acc.set = acc.set.normalize(p.poll)
+				acc.set = acc.set.normalizeInto(p.poller, &scratch)
 				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 			}
 		}
@@ -1669,7 +1671,7 @@ func (p *parser) parseClassSetExpression() classValue {
 	p.pos++
 	if !p.validateOnly {
 		p.step(len(acc.set) + 1)
-		acc.set = acc.set.normalize(p.poll)
+		acc.set = acc.set.normalizeInto(p.poller, &scratch)
 	}
 	return acc
 }
