@@ -263,7 +263,8 @@ func (pf *PluralFormatter) FormatWithIdentity(poller poll.Poller, x Decimal) (st
 		o:       &pf.o,
 		compact: pf.compact,
 	}
-	exp, _, s, rounded, hasFormatted := f.computeExponent(poller, x)
+	exp, _, digits, rounded, hasFormatted := f.computeExponent(poller, x)
+	s := digits.Str
 	if !hasFormatted {
 		s, rounded = pf.o.Digits.FormatToString(poller, x.scale(-exp))
 	}

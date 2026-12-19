@@ -15,11 +15,33 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string
+
+// BackedString pairs a string with the size of the buffer it can retain.
+type BackedString struct {
+	Str     string
+	Backing int
+}
+
+// NewBackedString detaches small substrings and preserves the backing size of shared ones.
+func NewBackedString(poller poll.Poller, s string, backing int) BackedString {
+	if len(s) == 0 {
+		return BackedString{}
+	}
+	if limits.ShouldDetach(len(s), backing) {
+		s = Clone(poller, s)
+		backing = len(s)
+	}
+	return BackedString{
+		Str:     s,
+		Backing: max(len(s), backing),
+	}
+}
 
 // Clone returns a fresh copy of s, polling poller periodically on large inputs.
 func Clone[S ~string](poller poll.Poller, s S) S {

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -990,6 +992,13 @@ func TestNumberPartLifetime(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, options, kind, want string
 	}{
+		{
+			name:    "trimmed",
+			input:   strconv.Quote(strings.Repeat(" ", 12278) + "123456789" + strings.Repeat("1", 4086) + "e-4086"),
+			options: "maximumFractionDigits:0, useGrouping:false",
+			kind:    "integer",
+			want:    "123456789",
+		},
 		{
 			name:    "fraction",
 			input:   `"1." + "1".repeat(1500000) + "e0"`,

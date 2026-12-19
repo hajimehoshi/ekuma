@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Options holds the resolved options of an Intl.NumberFormat.
@@ -284,18 +285,18 @@ func (f *Formatter) signOf(x Decimal) signType {
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
 // of the compact pattern, or -1, and when the exponent did not change after rounding, the
 // already-formatted digits and rounded value.
-func (f *Formatter) computeExponent(poller poll.Poller, x Decimal) (exp, pmag int, digits string, rounded Decimal, hasFormatted bool) {
+func (f *Formatter) computeExponent(poller poll.Poller, x Decimal) (exp, pmag int, digits wtf8.BackedString, rounded Decimal, hasFormatted bool) {
 	if f.o.Notation == "standard" || x.isZero() {
-		return 0, -1, "", Decimal{}, false
+		return 0, -1, wtf8.BackedString{}, Decimal{}, false
 	}
 	mag := x.magnitude()
 	exp, pmag = f.exponentForMagnitude(mag)
-	digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
+	digits, rounded = f.o.Digits.formatToString(poller, x.scale(-exp))
 	if rounded.isZero() || rounded.magnitude() == mag-exp {
 		return exp, pmag, digits, rounded, true
 	}
 	exp, pmag = f.exponentForMagnitude(mag + 1)
-	return exp, pmag, "", Decimal{}, false
+	return exp, pmag, wtf8.BackedString{}, Decimal{}, false
 }
 
 // exponentForMagnitude implements ComputeExponentForMagnitude.
@@ -329,7 +330,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 		return r
 	}
 	rounded := x
-	var digits string
+	var digits wtf8.BackedString
 	switch {
 	case x.nan:
 		r.number = []Part{{
@@ -353,10 +354,10 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 		if hasFormatted {
 			digits, rounded = fmtDigits, fmtRounded
 		} else {
-			digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
+			digits, rounded = f.o.Digits.formatToString(poller, x.scale(-exp))
 		}
-		r.compactString = digits
-		r.pluralString = digits
+		r.compactString = digits.Str
+		r.pluralString = digits.Str
 		if f.o.Notation == "compact" {
 			if !rounded.isZero() {
 				r.pluralExponent = exp
@@ -370,7 +371,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 			r.exponent = f.exponentParts(exp)
 			if f.hasOuter() && !rounded.isZero() {
 				// The plural form is that of the number that the notation stands for.
-				r.pluralString = shiftPointForPlural(digits, exp)
+				r.pluralString = shiftPointForPlural(digits.Str, exp)
 			}
 		}
 	}
@@ -383,7 +384,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 			compactPattern, _ = f.compact.pattern(r.compactMag, f.pluralOf(poller, r.compactString, 0))
 		}
 	}
-	if hasNumber := f.setMiddle(r, approximately, compactPattern); hasNumber && digits != "" {
+	if hasNumber := f.setMiddle(r, approximately, compactPattern); hasNumber && digits.Str != "" {
 		var ok bool
 		r.number, ok = f.digitParts(poller, digits, joined, maxBytes, maxParts)
 		if !ok {
@@ -737,16 +738,16 @@ func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
 // formatting.
 const pollGroups = 1 << 14
 
-// digitParts returns the parts of the formatted string s of ASCII digits and a full stop. joined
+// digitParts returns the parts of the formatted string of ASCII digits and a full stop. joined
 // makes the integer digits and their group separators one part. maxBytes and maxParts bound the
 // output size and part count. poller, which may be nil, is called now and then during a long number.
-func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxBytes, maxParts int) ([]Part, bool) {
-	intDigits, frac, hasFrac := strings.Cut(s, ".")
+func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joined bool, maxBytes, maxParts int) ([]Part, bool) {
+	intDigits, frac, hasFrac := strings.Cut(text.Str, ".")
 	var parts []Part
 	// Both single values and range endpoints expose these slices independently.
 	appendDigits := func(typ, digits string) {
 		if f.digits == nil {
-			digits = detachDigits(poller, digits, len(s))
+			digits = wtf8.NewBackedString(poller, digits, text.Backing).Str
 		} else {
 			digits = Transliterate(poller, f.digits, digits)
 		}

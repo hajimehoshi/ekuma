@@ -1505,3 +1505,21 @@ func TestNumberPartBacking(t *testing.T) {
 		})
 	})
 }
+
+func TestNumberPartTrimmedCoefficient(t *testing.T) {
+	input := strings.Repeat(" ", 12278) + "123456789" + strings.Repeat("1", 4086) + "e-4086"
+	x := number.Parse(nil, input)
+	d := number.Digits{
+		RoundingIncrement: 1,
+	}
+	s, _ := d.FormatToString(nil, x)
+	ref := weak.Make(unsafe.StringData(input))
+	runtime.GC()
+	runtime.GC()
+	if ref.Value() != nil {
+		t.Error("rounded digits retained the untrimmed input")
+	}
+	if s != "123456789" {
+		t.Errorf("got %q, want 123456789", s)
+	}
+}

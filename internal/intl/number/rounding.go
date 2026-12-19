@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // roundingType is the [[roundingType]] of an Intl.NumberFormat or Intl.PluralRules.
@@ -38,6 +39,11 @@ type Digits struct {
 // FormatToString implements FormatNumericToString for the finite x, calling poller
 // periodically for large numbers.
 func (d *Digits) FormatToString(poller poll.Poller, x Decimal) (string, Decimal) {
+	text, rounded := d.formatToString(poller, x)
+	return text.Str, rounded
+}
+
+func (d *Digits) formatToString(poller poll.Poller, x Decimal) (wtf8.BackedString, Decimal) {
 	neg := x.neg
 	x = x.abs()
 	m := unsignedRoundingModeOf(d.RoundingMode, neg)
@@ -61,13 +67,13 @@ func (d *Digits) FormatToString(poller poll.Poller, x Decimal) (string, Decimal)
 		}
 	}
 	rounded := result.roundedNumber
-	s := result.formattedString
+	s := result.formattedString.Str
 	if d.StripIfInteger && rounded.exp >= 0 {
 		s, _, _ = strings.Cut(s, ".")
 	}
 	if n := d.MinimumIntegerDigits - result.integerDigits; n > 0 {
-		s = strings.Repeat("0", n) + s
+		s = concatLeadingZeros(poller, "", n, s)
 	}
 	rounded.neg = neg
-	return s, rounded
+	return wtf8.NewBackedString(poller, s, result.formattedString.Backing), rounded
 }

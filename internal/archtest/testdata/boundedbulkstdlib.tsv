@@ -99,7 +99,6 @@ intl/locale.matcher.bestAvailableLocale	truncates tag to maxAvailableLen before 
 intl/locale.regionOfSubdivision	uppercases 2-3 char subdivision prefix
 intl/locale.replacementRegion	slices.Contains over small CLDR region list
 intl/number.Decimal.plain	called only for small compact/plural decimals
-intl/number.Digits.FormatToString	pads bounded fraction digits (<= 100)
 intl/number.Formatter.digitParts	Grow capped to scanStep (64 KiB)
 intl/number.Formatter.formatRangeParts	checks short CLDR range pattern
 intl/number.Formatter.unitPattern	trims short CLDR unit pattern

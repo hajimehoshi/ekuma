@@ -3,14 +3,18 @@
 
 package number
 
-import "math"
+import (
+	"math"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
 
 func (d Decimal) Coefficient() string {
 	return d.digits
 }
 
 func (f *Formatter) DigitParts(s string) []Part {
-	parts, _ := f.digitParts(nil, s, false, math.MaxInt, math.MaxInt)
+	parts, _ := f.digitParts(nil, wtf8.NewBackedString(nil, s, len(s)), false, math.MaxInt, math.MaxInt)
 	return parts
 }
 
