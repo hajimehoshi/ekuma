@@ -241,9 +241,8 @@ temporal.Int128.quoRem	128-bit fixed-width integer arithmetic
 temporal.Int128FromBig	128-bit fixed-width integer arithmetic
 temporal.TimeZone.namedEpochNanoseconds	bounded to <= 2 IANA transition candidates
 waiterlist.Lists.compact	compacts shrunk waiter map under Atomics mutex lock
-wtf8.Builder.OwnString	clones small builder string (<= 4096 bytes) to detach backing buffer
 wtf8.Builder.grow	internal builder growth; LimitedBuilder caps growth to Limit
-wtf8.Clone	clones chunks bounded by pollChunk inside polled loop
+wtf8.Clone	strings.Clone for <= poll.Chunk bytes or a nil poller, otherwise Grow after polling
 wtf8.CloneUnpolled	explicit unpolled clone for context-free host APIs and bounded strings
 wtf8.FromValidUTF8	converts bounded or context-free Go string to WTF-8
 wtf8.IndexByte	scans chunks bounded by pollChunk inside polled loop

@@ -1081,7 +1081,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				writeLimited(cx, &b, s.Substring(cx, next, position))
-				replacement, _ := rb.OwnString()
+				replacement, _ := rb.OwnString(cx)
 				writeLimited(cx, &b, replacement)
 			} else {
 				writeLimited(cx, &b, s.Substring(cx, next, position))

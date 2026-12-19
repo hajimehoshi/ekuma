@@ -1133,13 +1133,13 @@ func (b *Builder) WriteString(s String) {
 const maxBuilderSlack = 64
 
 // OwnString returns the built string and the capacity in bytes of its backing allocation.
-func (b *Builder) OwnString() (String, int) {
+func (b *Builder) OwnString(p poll.Poller) (String, int) {
 	if b.hasHigh {
 		b.flushHigh()
 	}
 	s := b.sb.String()
 	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
-		res := String(strings.Clone(s))
+		res := String(Clone(p, s))
 		checkCanonical(res)
 		return res, len(res)
 	}

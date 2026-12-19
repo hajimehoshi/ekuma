@@ -824,14 +824,25 @@ func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 }
 
 func TestBuilderOwnString(t *testing.T) {
+	t.Run("LargeDetachmentPolls", func(t *testing.T) {
+		var b wtf8.Builder
+		b.Grow(4 * (poll.Chunk + 1))
+		b.WriteString(wtf8.String(strings.Repeat("a", poll.Chunk+1)))
+		var polls int
+		b.OwnString(poll.Func(func() { polls++ }))
+		if polls == 0 {
+			t.Error("detaching a large builder result did not poll")
+		}
+	})
+
 	t.Run("BoundedSlackRetainsBuffer", func(t *testing.T) {
 		var b wtf8.Builder
 		b.Grow(4096)
 		want := wtf8.String(strings.Repeat("a", 2000))
 		b.WriteString(want)
 
-		s1, c1 := b.OwnString()
-		s2, _ := b.OwnString()
+		s1, c1 := b.OwnString(nil)
+		s2, _ := b.OwnString(nil)
 		if s1 != want {
 			t.Errorf("got len=%d, want len=%d", len(s1), len(want))
 		}
@@ -849,8 +860,8 @@ func TestBuilderOwnString(t *testing.T) {
 		want := wtf8.String("é" + strings.Repeat("a", 200))
 		b.WriteString(want)
 
-		s1, c1 := b.OwnString()
-		s2, _ := b.OwnString()
+		s1, c1 := b.OwnString(nil)
+		s2, _ := b.OwnString(nil)
 		if s1 != want {
 			t.Errorf("got %q, want %q", s1, want)
 		}
@@ -868,8 +879,8 @@ func TestBuilderOwnString(t *testing.T) {
 		b.WriteString(wtf8.String(strings.Repeat("a", 2000)))
 		b.WriteRune(0xD800)
 
-		s1, c1 := b.OwnString()
-		s2, _ := b.OwnString()
+		s1, c1 := b.OwnString(nil)
+		s2, _ := b.OwnString(nil)
 		want := wtf8.String(strings.Repeat("a", 2000) + "\xed\xa0\x80")
 		if s1 != want {
 			t.Errorf("got len=%d, want len=%d", len(s1), len(want))
@@ -887,8 +898,8 @@ func TestBuilderOwnString(t *testing.T) {
 		b.Grow(4096)
 		b.WriteRune(0xD800)
 
-		s1, c1 := b.OwnString()
-		s2, _ := b.OwnString()
+		s1, c1 := b.OwnString(nil)
+		s2, _ := b.OwnString(nil)
 		want := wtf8.String("\xed\xa0\x80")
 		if s1 != want {
 			t.Errorf("got %q, want %q", s1, want)

@@ -31,7 +31,7 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 	b.TryWriteString(cx, prefix)
 	b.TryWriteString(cx, s)
 	b.TryWriteString(cx, suffix)
-	result, _ := b.OwnString()
+	result, _ := b.OwnString(cx)
 	return result
 }
 

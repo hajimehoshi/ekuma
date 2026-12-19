@@ -685,7 +685,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 					cx.ThrowRangeError("invalid string length")
 				}
 			}
-			params, _ = b.OwnString()
+			params, _ = b.OwnString(cx)
 			body = cx.ToString(args[len(args)-1])
 		}
 	}

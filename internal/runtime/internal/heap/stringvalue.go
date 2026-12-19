@@ -131,16 +131,16 @@ func RealmNewBufferString(r *RealmPart, b *wtf8.Buffer) Value {
 
 // NewBuilderString returns b's text as a string value.
 func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
-	s, c := b.OwnString()
+	var poller poll.Poller
+	if r.Space != nil {
+		poller = &r.Poller
+	}
+	s, c := b.OwnString(poller)
 	n := len(s)
 	if n <= shortstrings.MaxBytes {
 		return r.NewString(s)
 	}
 	if limits.ShouldDetach(n, c) {
-		var poller poll.Poller
-		if r.Space != nil {
-			poller = &r.Poller
-		}
 		return r.NewOwnedString(wtf8.Clone(poller, s))
 	}
 	if c >= limits.MinDetachBackingBytes && n < c {

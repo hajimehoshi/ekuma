@@ -106,7 +106,7 @@ func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poll
 		}
 		s = s[i:]
 	}
-	res, _ := b.OwnString()
+	res, _ := b.OwnString(p)
 	return res, true
 }
 
