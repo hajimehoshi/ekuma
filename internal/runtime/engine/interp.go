@@ -1577,7 +1577,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			g.pc = pc
 			g.scopes = cur.scopes
 			g.state = genSuspendedStart
+			cur.pc = pc
 			o := ag.active.newGeneratorObject(g)
+			cur = &ag.frames[n]
 			ret = cur.ret
 			*cur = frame{}
 			ag.frames = ag.frames[:n]
