@@ -29,10 +29,11 @@ func (cx *ExecutionContext) ValidateShadowRealmObject(o heap.Value) RealmRef {
 	return RealmRef{cx: &heap.ObjectExtState(heap.ValueRawObject(o)).(*realm).context}
 }
 
-// EvalInRealm evaluates the script src in the target realm as an indirect eval there would, as code
-// without a ScriptOrModule. It throws a SyntaxError of the current realm when src is not a valid
+// EvalInRealm evaluates the string text in the target realm as an indirect eval there would, as code
+// without a ScriptOrModule. It throws a SyntaxError of the current realm when text is not a valid
 // script. It reports false when the evaluation throws, and the result is the exception then.
-func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (heap.Value, bool) {
+func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.Value, bool) {
+	src, backingLen := heap.ValueStringWithBacking(text)
 	cacheable := len(src) <= maxEvalCacheSource
 	var k evalKey
 	var p *heap.FuncProto
@@ -45,14 +46,8 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (heap.
 	}
 	var bc *bytecode.Func
 	if p == nil {
-		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
-		// larger backing string.
-		src = wtf8.Clone(cx, src)
-		if cacheable {
-			k.src = src
-		}
 		// Compile in the caller's realm so any SyntaxError is created there.
-		bc = cx.compileEval(nil, 0, src)
+		bc, k.src = cx.compileEval(nil, 0, src, backingLen)
 	}
 	var result, e heap.Value
 	var ok bool

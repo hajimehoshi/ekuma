@@ -159,7 +159,7 @@ func TestErrorColumn(t *testing.T) {
 			{Name: "x", BlocksVar: true},
 		},
 	}
-	_, err = compiler.CompileEval(nil, prog, "<eval>", scope)
+	_, err = compiler.CompileEval(nil, prog, len(prog.Source), "<eval>", scope)
 	ce, ok := errors.AsType[*compiler.Error](err)
 	if !ok {
 		t.Fatalf("got %v, want *compiler.Error", err)

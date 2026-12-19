@@ -444,7 +444,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 		return x
 	}
 	fr := &cx.frames[len(cx.frames)-1]
-	p := cx.evalCode(fr.fp, site, x.String())
+	p := cx.evalCode(fr.fp, site, x)
 	if es := &fr.fp.EvalScopes[site]; es.LazyArguments {
 		cx.createLazyArguments(fr, es, p)
 	}
@@ -470,7 +470,7 @@ func (cx *ExecutionContext) PerformEval(x heap.Value) heap.Value {
 	if !x.IsString() {
 		return x
 	}
-	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.String())), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart)))
+	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x)), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart)))
 }
 
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the
@@ -499,9 +499,10 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 // indirectEvalScope is what the eval code of an indirect eval sees.
 var indirectEvalScope bytecode.EvalScope
 
-// evalCode returns the compiled code of the eval code src at the call site site of fp,
+// evalCode returns the compiled code of the eval code x at the call site site of fp,
 // or of an indirect eval when fp is nil.
-func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.String) *heap.FuncProto {
+func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value) *heap.FuncProto {
+	src, backingLen := heap.ValueStringWithBacking(x)
 	// The eval code has the ScriptOrModule of the code that calls eval: the caller of a direct
 	// eval, and the active one for an indirect eval.
 	if fp != nil {
@@ -519,13 +520,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 				}
 			}
 		}
-		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
-		// larger backing string.
-		src = wtf8.Clone(cx, src)
-		if cacheable {
-			k.src = src
-		}
-		bc := cx.compileEval(fp, site, src)
+		bc, owned := cx.compileEval(fp, site, src, backingLen)
 		p := cx.link(cx, bc, script)
 		// Every evaluation of a tagged template in new eval code has template objects of its own.
 		if cacheable && !funcProtoHasTemplates(p) {
@@ -534,6 +529,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 				dc = &directEvalCache{}
 				fp.SetDirectEvals(dc)
 			}
+			k.src = owned
 			dc.add(cx, k, p)
 		}
 		return p
@@ -552,17 +548,12 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 			}
 		}
 	}
-	// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
-	// larger backing string.
-	src = wtf8.Clone(cx, src)
-	if cacheable {
-		k.src = src
-	}
-	bc := cx.compileEval(nil, 0, src)
+	bc, owned := cx.compileEval(nil, 0, src, backingLen)
 	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !funcProtoHasTemplates(p) {
 		if cache := cx.evalCacheFor(script, true); cache != nil {
+			k.src = owned
 			cache.add(cx, k, p)
 		}
 	}
@@ -571,7 +562,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, src wtf8.Stri
 
 // compileEval compiles the eval code src of the call site site of fp, or of an indirect eval
 // when fp is nil. It throws a SyntaxError when src is not valid.
-func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.String) *bytecode.Func {
+func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.String, backingLen int) (*bytecode.Func, wtf8.String) {
 	es := &indirectEvalScope
 	if fp != nil {
 		es = &fp.EvalScopes[site]
@@ -594,11 +585,12 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}
-	bc, err := compiler.CompileEval(cx, prog, "<eval>", es)
+	bc, err := compiler.CompileEval(cx, prog, backingLen, "<eval>", es)
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}
-	return bc
+	// Cache keys share the root source table, including its detached copy for slices.
+	return bc, bc.Lines.Slice(0, int32(len(src)))
 }
 
 // pushEvalScope opens a new scope for the variables that direct evals declare in the running function.

@@ -398,6 +398,9 @@ type compiler struct {
 	// errors.
 	lines *srcpos.Table
 
+	// AST strings still refer to the input when the root table owns a copy.
+	detachedSource bool
+
 	// sourceBudget bounds copying of overlapping source windows.
 	sourceBudget int
 
@@ -862,7 +865,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	}
 	b.Source = parentTable.Slice(start, end)
 	b.SourceBackingLen = parentLen
-	return parentTable != c.lines
+	return c.detachedSource || parentTable != c.lines
 }
 
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings

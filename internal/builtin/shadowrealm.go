@@ -52,7 +52,7 @@ func shadowRealmEvaluate(cx *engine.ExecutionContext, this value.Value, args []v
 	if !src.IsString() {
 		cx.ThrowTypeError("ShadowRealm.prototype.evaluate requires a string")
 	}
-	return performShadowRealmEval(cx, src.String(), r)
+	return performShadowRealmEval(cx, src, r)
 }
 
 func shadowRealmImportValueMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -67,7 +67,7 @@ func shadowRealmImportValueMethod(cx *engine.ExecutionContext, this value.Value,
 
 // performShadowRealmEval implements PerformShadowRealmEval with the current realm as the
 // caller realm.
-func performShadowRealmEval(cx *engine.ExecutionContext, src wtf8.String, target engine.RealmRef) value.Value {
+func performShadowRealmEval(cx *engine.ExecutionContext, src value.Value, target engine.RealmRef) value.Value {
 	v, ok := cx.EvalInRealm(target, src)
 	if !ok {
 		cx.ThrowTypeError("the evaluation in the ShadowRealm threw")

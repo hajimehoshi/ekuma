@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,8 +19,8 @@ import (
 // that scope describes, or of an indirect eval when scope describes no variables. The returned
 // function reaches the variables of the call site as its upvalues and returns the completion
 // value of the code. poller, when not nil, is called now and then during a long compilation, and
-// may stop it by panicking.
-func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *bytecode.EvalScope) (f *bytecode.Func, err error) {
+// may stop it by panicking. backingLen is the byte length of the buffer holding prog.Source.
+func CompileEval(poller poll.Poller, prog *ast.Program, backingLen int, file string, scope *bytecode.EvalScope) (f *bytecode.Func, err error) {
 	c := newCompiler(prog, file)
 	defer c.release()
 	c.poll = poller
@@ -32,7 +33,15 @@ func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *byte
 			f, err = nil, e
 		}
 	}()
-	return validated(c.compileEval(scope)), nil
+	if backingLen > len(prog.Source) {
+		c.lines = srcpos.NewTable(wtf8.Clone(poller, prog.Source))
+		c.detachedSource = true
+	}
+	f = c.compileEval(scope)
+	if c.detachedSource {
+		c.detachFuncStrings(f)
+	}
+	return validated(f), nil
 }
 
 // evalOuter is what the eval code being compiled sees of its call site.

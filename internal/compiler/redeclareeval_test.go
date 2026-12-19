@@ -82,7 +82,7 @@ func TestCompileEvalAnnexB(t *testing.T) {
 	}
 
 	t.Run("indirect sloppy eval", func(t *testing.T) {
-		fn, err := compiler.CompileEval(nil, prog, "eval.js", &bytecode.EvalScope{})
+		fn, err := compiler.CompileEval(nil, prog, len(prog.Source), "eval.js", &bytecode.EvalScope{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestCompileEvalAnnexB(t *testing.T) {
 				{Name: "v1", Kind: bytecode.EvalVarVar, InVarEnv: true},
 			},
 		}
-		fn, err := compiler.CompileEval(nil, prog, "eval.js", es)
+		fn, err := compiler.CompileEval(nil, prog, len(prog.Source), "eval.js", es)
 		if err != nil {
 			t.Fatal(err)
 		}
