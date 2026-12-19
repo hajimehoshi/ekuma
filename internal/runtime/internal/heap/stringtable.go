@@ -568,7 +568,7 @@ func (t *stringTable) idleSweepDue() bool {
 		return false
 	}
 	t.idleCalls++
-	return t.idleCalls%16 == 0
+	return t.idleCalls%idleSweepInterval == 0
 }
 
 func (t *stringTable) sweepIfNewEpoch(ep uint32) {
@@ -592,6 +592,9 @@ const (
 
 	// internedMinSweep is the minSweep with which strings are put into the table.
 	internedMinSweep = 1 << 10
+
+	// idleSweepInterval is the number of idle calls between GC epoch checks for small tables.
+	idleSweepInterval = 16
 
 	// internedBytesMinSweep is the accumulated key byte budget that triggers a sweep of dead
 	// large interned strings even when the bucket count is below largeInternedMinSweep.

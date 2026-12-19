@@ -681,7 +681,10 @@ func TestInternedShortKeysShrinkAfterGCAndSweepStale(t *testing.T) {
 	}()
 	for range 6 {
 		runtime.GC()
-		heap.SpaceSweepStale(r.Space)
+		// A sweep can leave too few keys to check the GC epoch on every call.
+		for range heap.IdleSweepInterval {
+			heap.SpaceSweepStale(r.Space)
+		}
 		if heap.InternedCountForTest(r) == 0 {
 			break
 		}

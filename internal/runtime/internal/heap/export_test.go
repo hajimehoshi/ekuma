@@ -144,6 +144,7 @@ func ObjectReserveElems(o *Object, n int) {
 }
 
 const (
+	IdleSweepInterval   = idleSweepInterval
 	KindFunction        = kindFunction
 	KindHTMLDDA         = kindHTMLDDA
 	KindNumber          = kindNumber
