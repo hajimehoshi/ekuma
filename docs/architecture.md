@@ -132,6 +132,10 @@ acquire non-default attributes. The heap tracks GC cycles via `runtime/metrics`
 (`/gc/cycles/total:gc-cycles`) to schedule weak-table sweeps. The engine also uses this
 epoch to manage compiled code caches. The parser and compiler pool scratch storage.
 
+Large array maps plan bounded growth backwards from the dense length. A builder can pool an
+intermediate block of at most 1 MiB after copying its elements and clearing references. A block
+that becomes part of a returned array stays with that array.
+
 ### Strings
 
 Strings are stored in [WTF-8](https://simonsapin.github.io/wtf-8/), which preserves unpaired UTF-16

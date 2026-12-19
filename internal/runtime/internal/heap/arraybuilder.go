@@ -24,6 +24,9 @@ type ArrayBuilder struct {
 	// with a narrower storage (a non-number for itemsBoxed, or a non-int32 number for
 	// itemsNums), or it has taken []float64 elements that are presumed not to be all int32.
 	noPromote bool
+	// A map that converts an existing prefix uses private storage for
+	// the rest of the operation. Only stable representations share blocks.
+	converted bool
 	// filterPos counts input positions through the last accepted element, or zero outside filter.
 	filterPos uint32
 	ints      []int32
@@ -208,14 +211,15 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		if v.o == numberObject {
 			if iv, ok := isInt32Val(v.n); ok {
 				if cap(b.ints) == 0 {
-					b.ints = filterInts.allocate(b, 0, b.initialRoom())
+					b.ints = builderInts.allocate(b, 0, b.initialRoom())
 				} else if len(b.ints) >= packedGrowthThreshold {
 					return b.appendInts([]int32{iv})
 				}
 				b.ints = append(b.ints, iv)
 				return true
 			}
-			nums := filterNums.allocate(b, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
+			b.converted = len(b.ints) != 0
+			nums := builderNums.allocate(b, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
 			widenInts(p, nums, b.ints)
 			b.nums = append(nums, v.n)
 			b.ints = nil
@@ -227,7 +231,8 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		if int64(len(b.ints)) >= limit {
 			return false
 		}
-		vals := filterValues.allocate(b, len(b.ints), b.growValueCap(cap(b.ints), len(b.ints)+1, limit))
+		b.converted = len(b.ints) != 0
+		vals := builderValues.allocate(b, len(b.ints), b.growValueCap(cap(b.ints), len(b.ints)+1, limit))
 		boxInts(p, vals, b.ints)
 		b.vals = append(vals, v)
 		b.ints = nil
@@ -259,6 +264,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		if int64(len(b.nums)) >= limit {
 			return false
 		}
+		b.converted = true
 		vals := poll.MakeSliceCap[Value](p, len(b.nums), b.growValueCap(cap(b.nums), len(b.nums)+1, limit))
 		boxNums(p, vals, b.nums)
 		b.vals = append(vals, v)
@@ -318,51 +324,127 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 		}
 		b.vals = poll.MakeSliceCap[Value](p, 0, room)
 	} else if n == cap(b.vals) {
-		b.vals = filterValues.grow(b, b.vals, b.growValueCap(n, n+1, limit))
+		b.vals = builderValues.grow(b, b.vals, b.growValueCap(n, n+1, limit))
 	}
 	b.vals = append(b.vals, v)
 	return true
 }
 
-// Large filters can stop at any output length. Only the first block is
-// reusable, and only after the builder has copied it into a larger slice.
-type filterBlockPool[T any] struct {
-	blocks sync.Pool
+// Only a successful growth supplies a reusable block. The hint avoids
+// initializing a pool for maps that hit a hole, change type or throw.
+// A GC or another goroutine can still leave the pool empty.
+type mapBlock[T any] struct {
+	available atomic.Bool
+	blocks    sync.Pool
+}
+
+func (m *mapBlock[T]) take(capacity int) []T {
+	if !m.available.Swap(false) {
+		return nil
+	}
+	slot, _ := m.blocks.Get().(*[]T)
+	if slot == nil {
+		return nil
+	}
+	// The header can be reused independently of the backing array.
+	block := *slot
+	*slot = nil
+	m.blocks.Put(slot)
+	if cap(block) < capacity {
+		return nil
+	}
+	return block[:0:capacity]
+}
+
+func (m *mapBlock[T]) put(block []T) {
+	slot, _ := m.blocks.Get().(*[]T)
+	if slot == nil {
+		slot = new([]T)
+	}
+	*slot = block[:0]
+	m.blocks.Put(slot)
+	m.available.Store(true)
+}
+
+type builderBlockPool[T int32 | float64 | Value] struct {
+	filter               sync.Pool
+	small, medium, large mapBlock[T]
 }
 
 var (
-	filterInts   filterBlockPool[int32]
-	filterNums   filterBlockPool[float64]
-	filterValues filterBlockPool[Value]
+	builderInts   builderBlockPool[int32]
+	builderNums   builderBlockPool[float64]
+	builderValues builderBlockPool[Value]
 )
 
-func (p *filterBlockPool[T]) allocate(b *ArrayBuilder, n, capacity int) []T {
-	if b.filterPos != 0 && b.room > MaxPresizedElems && capacity == MaxPresizedElems {
-		if block, ok := p.blocks.Get().(*[MaxPresizedElems]T); ok {
-			return block[:n]
+// Only intermediate storage up to one MiB is eligible. Separate size
+// classes keep alternating input lengths from displacing each other.
+func (p *builderBlockPool[T]) mapSlot(b *ArrayBuilder, capacity int) *mapBlock[T] {
+	if b.filterPos != 0 || b.converted || capacity >= b.room {
+		return nil
+	}
+	var zero T
+	size := int(unsafe.Sizeof(zero))
+	switch {
+	case capacity <= (64<<10)/size:
+		return &p.small
+	case capacity <= (256<<10)/size:
+		return &p.medium
+	case capacity <= (1<<20)/size:
+		return &p.large
+	}
+	return nil
+}
+
+func (p *builderBlockPool[T]) allocate(b *ArrayBuilder, n, capacity int) []T {
+	if b.room > MaxPresizedElems {
+		if slot := p.mapSlot(b, capacity); slot != nil {
+			if block := slot.take(capacity); block != nil {
+				return block[:n]
+			}
+		} else if b.filterPos != 0 && capacity == MaxPresizedElems {
+			if block, ok := p.filter.Get().(*[MaxPresizedElems]T); ok {
+				return block[:n]
+			}
 		}
 	}
 	return poll.MakeSliceCap[T](b.realm, n, capacity)
 }
 
-func (p *filterBlockPool[T]) grow(b *ArrayBuilder, src []T, capacity int) []T {
-	dst := poll.MakeSliceCap[T](b.realm, len(src), capacity)
+func (p *builderBlockPool[T]) grow(b *ArrayBuilder, src []T, capacity int) []T {
+	dst := p.allocate(b, len(src), capacity)
 	Copy(&b.realm.Poller, dst, src)
-	if b.filterPos != 0 && b.room > MaxPresizedElems && cap(src) == MaxPresizedElems {
-		block := (*[MaxPresizedElems]T)(src[:cap(src)])
-		poll.Clear(b.realm, block[:])
-		p.blocks.Put(block)
+	if b.room <= MaxPresizedElems || cap(src) == 0 || cap(src) >= b.room {
+		return dst
+	}
+	if slot := p.mapSlot(b, cap(src)); slot != nil {
+		poll.Clear(b.realm, src)
+		slot.put(src)
+	} else if b.filterPos != 0 && cap(src) == MaxPresizedElems {
+		poll.Clear(b.realm, src)
+		p.filter.Put((*[MaxPresizedElems]T)(src[:cap(src)]))
 	}
 	return dst
 }
 
-// Map produces one result per input until the first hole. Start with
-// a fraction of the dense length, then grow toward it in bounded steps.
 const mapGrowthFactor = 16
+
+// Work backwards from the dense length so the last growth has room
+// for the full result. Four divisions bring even a 2^32-element hint
+// down to MaxPresizedElems.
+func mapRoom(room, limit int) int {
+	for range 4 {
+		if room <= limit {
+			break
+		}
+		room = (room-1)/mapGrowthFactor + 1
+	}
+	return room
+}
 
 func (b *ArrayBuilder) initialRoom() int {
 	if b.room > MaxPresizedElems && b.filterPos == 0 {
-		return min(MaxPresizedElems, (b.room+mapGrowthFactor-1)/mapGrowthFactor)
+		return mapRoom(b.room, MaxPresizedElems)
 	}
 	return min(b.room, MaxPresizedElems)
 }
@@ -379,7 +461,7 @@ func (b *ArrayBuilder) growCap(curCap, need int) int {
 		return max(grown, b.room)
 	}
 	if b.filterPos == 0 {
-		return max(need, min(b.room, mapGrowthFactor*curCap))
+		return max(need, mapRoom(b.room, mapGrowthFactor*curCap))
 	}
 
 	// The preceding positions yielded curCap matches. Reestimate at
@@ -447,7 +529,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 		n := len(b.ints)
 		newLen := n + len(src)
 		if newLen > cap(b.ints) {
-			b.ints = filterInts.grow(b, b.ints, b.growCap(cap(b.ints), newLen))[:newLen]
+			b.ints = builderInts.grow(b, b.ints, b.growCap(cap(b.ints), newLen))[:newLen]
 		} else {
 			b.ints = b.ints[:newLen]
 		}
@@ -533,7 +615,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 		n := len(b.nums)
 		newLen := n + len(src)
 		if newLen > cap(b.nums) {
-			b.nums = filterNums.grow(b, b.nums, b.growCap(cap(b.nums), newLen))[:newLen]
+			b.nums = builderNums.grow(b, b.nums, b.growCap(cap(b.nums), newLen))[:newLen]
 		} else {
 			b.nums = b.nums[:newLen]
 		}

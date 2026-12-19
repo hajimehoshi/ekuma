@@ -66,6 +66,7 @@ func FormatStack(poller poll.Poller, name, msg wtf8.String, limit int) wtf8.Stri
 }
 
 var (
+	MapRoom           = mapRoom
 	NewArray          = newArray
 	NewFunctionObject = newFunctionObject
 )

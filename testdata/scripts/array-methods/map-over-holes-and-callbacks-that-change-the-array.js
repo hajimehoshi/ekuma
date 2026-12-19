@@ -198,3 +198,27 @@ for (const { change, from = 0, n = 200, at } of changes) {
 	assert.sameValue(Array.isArray(mh), true);
 	assertElements(mh, elements(200, (i) => i === 5 ? hole : i));
 }
+
+{
+	// A nested map can reuse discarded storage while the outer map is
+	// changing element types. A hole ends the outer map's dense prefix.
+	const source = Array(65537).fill(1);
+	const marker = {};
+	const result = source.map((v, i) => {
+		if (i === 1000) return -0;
+		if (i === 2000) return marker;
+		if (i === 3000) {
+			const nested = source.map(() => marker);
+			nested[2000] = null;
+			delete source[4000];
+		}
+		return i;
+	});
+	source.map(() => null);
+	assert.sameValue(result[0], 0);
+	assert.sameValue(result[1000], -0);
+	assert.sameValue(result[2000], marker);
+	assert.sameValue(Object.hasOwn(result, 4000), false);
+	assert.sameValue(result[4001], 4001);
+	assert.sameValue(result[65536], 65536);
+}

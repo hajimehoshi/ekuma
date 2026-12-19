@@ -3171,6 +3171,21 @@ func BenchmarkPerfOptimizations(b *testing.B) {
 			run:   `a.map(x => x + 1);`,
 		},
 		{
+			name:  "ArrayMapGrowthBoundary",
+			setup: `const a = Array((1 << 20) + 1).fill(1);`,
+			run:   `a.map(x => x + 1);`,
+		},
+		{
+			name:  "ArrayMapIntToFloat",
+			setup: `const a = Array(131072).fill(1);`,
+			run:   `a.map((x, i) => i === 4200 ? 0.5 : x);`,
+		},
+		{
+			name:  "ArrayMapAlternatingSizes",
+			setup: `const a = Array(131072).fill(1), b = Array(524288).fill(1);`,
+			run:   `a.map(x => x + 1); b.map(x => x + 1);`,
+		},
+		{
 			name:  "ArrayFilterLarge",
 			setup: `const a = Array(131072).fill(1);`,
 			run:   `a.filter(x => x);`,
