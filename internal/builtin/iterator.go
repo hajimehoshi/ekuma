@@ -280,6 +280,7 @@ func iteratorFrom(cx *engine.ExecutionContext, this value.Value, args []value.Va
 
 // concatHelper is the helper that Iterator.concat returns.
 type concatHelper struct {
+	// Store inputs in reverse order so popping preserves the backing capacity.
 	inputs []concatInput
 	inner  iterRecord
 }
@@ -300,9 +301,10 @@ func (h *concatHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		if len(h.inputs) == 0 {
 			return value.Undefined, false
 		}
-		input := h.inputs[0]
-		h.inputs[0] = concatInput{}
-		h.inputs = h.inputs[1:]
+		last := len(h.inputs) - 1
+		input := h.inputs[last]
+		h.inputs[last] = concatInput{}
+		h.inputs = poll.ShrinkSlice(cx, h.inputs[:last], 64)
 		h.inner.it, h.inner.next = cx.GetIteratorFromMethod(input.iterable, input.method)
 	}
 }
@@ -321,7 +323,7 @@ func initIteratorConcat(cx *engine.ExecutionContext, ctor *value.Object) {
 
 func iteratorConcat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	h := &concatHelper{
-		inputs: make([]concatInput, len(args)),
+		inputs: poll.MakeSlice[concatInput](cx, len(args)),
 	}
 	for i, item := range args {
 		cx.PollStep()
@@ -332,7 +334,7 @@ func iteratorConcat(cx *engine.ExecutionContext, this value.Value, args []value.
 		if m == nil {
 			cx.ThrowTypeError(cx.DisplayString(item) + " is not iterable")
 		}
-		h.inputs[i] = concatInput{
+		h.inputs[len(args)-1-i] = concatInput{
 			iterable: item,
 			method:   m,
 		}

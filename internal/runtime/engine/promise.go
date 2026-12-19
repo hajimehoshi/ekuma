@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"slices"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -115,7 +116,7 @@ func (s *promiseResolvingState) watch(c *PromiseCapability) {
 			}
 		}
 		poll.Clear(&s.realm.Space.Poller, s.combinators[live:])
-		s.combinators = s.combinators[:live]
+		s.combinators = poll.ShrinkSlice(&s.realm.Space.Poller, s.combinators[:live], 16)
 	}
 	s.combinators = append(s.combinators, weak.Make(c))
 }
@@ -666,13 +667,7 @@ func (h *reactionHandle) detach(p poll.Poller) {
 	if n := len(d.reactions); n >= 8 && d.detached >= n-d.detached {
 		d.compactReactions(p)
 	}
-	if len(d.reactions) == 0 {
-		d.reactions = nil
-	} else if cap(d.reactions) > 16 && len(d.reactions) <= cap(d.reactions)/4 {
-		live := make([]pendingReaction, len(d.reactions))
-		poll.Copy(p, live, d.reactions)
-		d.reactions = live
-	}
+	d.reactions = poll.ShrinkSlice(p, d.reactions, 16)
 }
 
 func (d *promiseData) compactReactions(p poll.Poller) {
@@ -987,50 +982,36 @@ func (t *rejectionTracker) remove(poller poll.Poller, p *heap.Object) {
 		return
 	}
 	if last := len(t.promises) - 1; t.promises[last] == p {
-		if t.index != nil {
-			delete(t.index, p)
-		}
 		t.promises = heap.WithoutLast(t.promises)
-		t.live--
-		if t.live == 0 {
-			t.reset()
-		} else if len(t.promises) >= maxIdleRejections && t.live*2 <= len(t.promises) {
-			t.compact(poller)
-		}
-		return
-	}
-	if t.index != nil {
+	} else if t.index != nil {
 		i, ok := t.index[p]
 		if !ok {
 			return
 		}
-		delete(t.index, p)
 		t.promises[i] = nil
-		t.live--
-		if t.live == 0 {
-			t.reset()
-		} else if (len(t.promises) > smallRejections && t.live*4 <= len(t.promises)) || (len(t.promises) >= maxIdleRejections && t.live*2 <= len(t.promises)) {
-			t.compact(poller)
-		}
-		return
-	}
-	for i, q := range t.promises {
-		if q == p {
-			t.promises[i] = nil
-			t.live--
-			if t.live == 0 {
-				t.reset()
-			}
+	} else {
+		i := slices.Index(t.promises, p)
+		if i < 0 {
 			return
 		}
+		t.promises[i] = nil
+	}
+	delete(t.index, p)
+	t.live--
+	// Tail removals reduce the length while retaining both the array and the index.
+	if t.live == 0 {
+		t.reset()
+	} else if (cap(t.promises) > smallRejections && t.live <= cap(t.promises)/4) ||
+		(len(t.promises) >= maxIdleRejections && t.live <= len(t.promises)/2) {
+		t.compact(poller)
 	}
 }
 
 func (t *rejectionTracker) compact(poller poll.Poller) {
-	compacted := make([]*heap.Object, 0, t.live)
+	compacted := poll.MakeSliceCap[*heap.Object](poller, 0, t.live)
 	var index map[*heap.Object]int
 	if t.index != nil {
-		index = make(map[*heap.Object]int, t.live)
+		index = poll.MakeMap[*heap.Object, int](poller, t.live)
 	}
 	var pacer poll.Pacer
 	for _, p := range t.promises {
@@ -1131,7 +1112,7 @@ func (q *jobQueue) dequeue(p *heap.Poller) job {
 	if q.head >= maxIdleJobs && q.head*2 >= len(q.jobs) {
 		n := len(q.jobs) - q.head
 		if n < cap(q.jobs)/4 {
-			jobs := make([]job, n, 2*n)
+			jobs := poll.MakeSliceCap[job](p, n, 2*n)
 			heap.Copy(p, jobs, q.jobs[q.head:])
 			q.jobs = jobs
 			q.head = 0

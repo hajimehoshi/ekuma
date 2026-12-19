@@ -1195,3 +1195,16 @@ func CombinatorCount(reject heap.Value) int {
 	}
 	return n
 }
+
+func CombinatorStorage(reject heap.Value) (int, weak.Pointer[weak.Pointer[PromiseCapability]]) {
+	s := heap.ObjectExtState(reject.Object()).(*promiseResolvingState)
+	return cap(s.combinators) - len(s.combinators), weak.Make(&s.combinators[0])
+}
+
+func DisposeStackStorage(dc *DisposeCapability) weak.Pointer[disposableResource] {
+	return weak.Make(&dc.stack[0])
+}
+
+func RejectionStorage(cx *ExecutionContext) weak.Pointer[*heap.Object] {
+	return weak.Make(&cx.rejections.promises[0])
+}

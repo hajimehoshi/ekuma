@@ -440,7 +440,6 @@ runtime/engine.generator.closeUpvals	detaches generator open upvalues during com
 runtime/engine.generator.resumeAsyncFunction	each iteration resumes bytecode in g.resume which polls on backedges
 runtime/engine.mulWords	word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)
 runtime/engine.rejectionTracker.add	only runs when promoting slice to map at len(promises) == smallRejections+1 (9)
-runtime/engine.rejectionTracker.remove	linear scan only runs when index == nil, where len(promises) <= smallRejections (8)
 runtime/engine.requestKey	only called after allImportAttributesSupported rejects non-type keys (<= 1 unique attribute)
 runtime/engine.significantWords	word slice bounded by bigIntInlineWords+1 (<= 17 words)
 runtime/engine.subWords	word slices bounded by bigIntInlineWords (<= 16 words)

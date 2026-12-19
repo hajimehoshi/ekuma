@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -131,6 +132,7 @@ func (cx *ExecutionContext) disposeStep(dc *DisposeCapability) (heap.Value, bool
 		r := dc.stack[len(dc.stack)-1]
 		if r.hint == SyncDispose && dc.needsAwait && !dc.hasAwaited {
 			dc.needsAwait = false
+			dc.stack = poll.ShrinkSlice(cx, dc.stack, 64)
 			return heap.Undefined, true
 		}
 		dc.stack = heap.WithoutLast(dc.stack)
@@ -147,6 +149,7 @@ func (cx *ExecutionContext) disposeStep(dc *DisposeCapability) (heap.Value, bool
 		}
 		if r.hint == AsyncDispose {
 			dc.hasAwaited = true
+			dc.stack = poll.ShrinkSlice(cx, dc.stack, 64)
 			return result, true
 		}
 	}

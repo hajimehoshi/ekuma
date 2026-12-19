@@ -5,6 +5,7 @@ package builtin
 
 import (
 	"math"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -60,4 +61,9 @@ func ShadowRealmExportGetter(cx *engine.ExecutionContext, target engine.RealmRef
 		exportName: name,
 	}
 	return value.ObjectValue(cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st))
+}
+
+func ConcatInputStorage(iter value.Value) weak.Pointer[concatInput] {
+	h := value.IteratorState(iter).(*iteratorHelper).body.(*concatHelper)
+	return weak.Make(&h.inputs[0])
 }
