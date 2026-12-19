@@ -870,7 +870,7 @@ func CheckModuleEvaluatedInvariants(m *Module) string {
 		if m.cycleAsync != nil || len(m.asyncDeps) != 0 {
 			return "evaluated module retained async dependencies or cycle members"
 		}
-		if m.asyncParents.Len() != 0 {
+		if AsyncParentCount(m) != 0 {
 			return "evaluated module has non-empty asyncParents"
 		}
 	}
@@ -896,6 +896,10 @@ func ModuleCycleRoot(m *Module) *Module {
 // WeakModuleBodyAndFn returns weak pointers to m's top-level FuncProto and function object.
 func WeakModuleBodyAndFn(m *Module) (weak.Pointer[heap.FuncProto], weak.Pointer[heap.Object]) {
 	return weak.Make(m.body), weak.Make(m.fn)
+}
+
+func AsyncParentCount(m *Module) int {
+	return m.asyncParents.list.Len()
 }
 
 func PromiseReactionStorage(p heap.Value) (int, int, weak.Pointer[pendingReaction]) {

@@ -147,7 +147,7 @@ type Module struct {
 	cycleAsync []*Module
 
 	// asyncParents entries become weak when the parent's cycle fails.
-	asyncParents list.List
+	asyncParents asyncParentList
 	// asyncDeps maps each pending dependency to this module's entry in its parent list.
 	asyncDeps map[*Module]*list.Element
 

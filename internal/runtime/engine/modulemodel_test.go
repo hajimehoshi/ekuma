@@ -1160,6 +1160,38 @@ func TestDeferredImportReactionStorage(t *testing.T) {
 	}
 }
 
+func TestModuleFailedCycleSweepsDeadParents(t *testing.T) {
+	f := newFailedSCCFixture(t, map[string]string{
+		"pending": `await __gate("pending")`,
+	})
+	for range 8 {
+		for range 8 {
+			for name, src := range map[string]string{
+				"failure": `await 0; throw 1`,
+				"b":       `import "a"; import "pending"; await 0`,
+			} {
+				m, err := f.cx.ParseModule(nil, name, src, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.mods[name] = m
+			}
+			p := f.evalModule("a", `import "failure"; import "b"`)
+			if state, _ := engine.PromiseStateOf(p); state != engine.PromiseRejected {
+				t.Fatalf("cycle promise state = %v, want rejected", state)
+			}
+			delete(f.mods, "a")
+			delete(f.mods, "b")
+			delete(f.mods, "failure")
+		}
+		runtime.GC()
+	}
+	if n := engine.AsyncParentCount(f.mods["pending"]); n > 16 {
+		t.Errorf("pending module retained %d parents, want at most 16", n)
+	}
+	f.resolveGate("pending")
+}
+
 func TestRejectedModuleReleasesTemporaryRealm(t *testing.T) {
 	for _, kind := range []string{"cycle", "import.defer"} {
 		t.Run(kind, func(t *testing.T) {

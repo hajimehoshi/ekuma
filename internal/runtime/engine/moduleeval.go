@@ -6,6 +6,7 @@ package engine
 import (
 	"cmp"
 	"container/list"
+	"iter"
 	"slices"
 	"weak"
 
@@ -79,7 +80,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 			s.evalError = e
 			s.hasError = true
 			s.unlinkAsyncDeps(cx)
-			s.asyncParents.Init()
+			s.asyncParents.clear()
 		}
 		m.ref.realm.context.RejectCapability(m.topLevelCapability, e)
 	} else if m.asyncOrder <= 0 {
@@ -94,7 +95,86 @@ type moduleEvaluationFrame struct {
 	i    int
 }
 
-func (m *Module) waitForModule(dep *Module) {
+// asyncParentList keeps registration order across strong and retired parents.
+type asyncParentList struct {
+	list      list.List
+	weakCount int
+	sweepAt   int
+}
+
+const minWeakParentSweep = 8
+
+func (l *asyncParentList) push(cx *ExecutionContext, parent *Module) *list.Element {
+	l.sweep(cx)
+	return l.list.PushBack(parent)
+}
+
+func (l *asyncParentList) weaken(cx *ExecutionContext, link *list.Element) {
+	link.Value = weak.Make(link.Value.(*Module))
+	l.weakCount++
+	l.sweep(cx)
+}
+
+func asyncParent(link *list.Element) (parent *Module, isWeak bool) {
+	if m, ok := link.Value.(*Module); ok {
+		return m, false
+	}
+	return link.Value.(weak.Pointer[Module]).Value(), true
+}
+
+func (l *asyncParentList) remove(link *list.Element) *Module {
+	parent, isWeak := asyncParent(link)
+	l.list.Remove(link)
+	if isWeak {
+		l.weakCount--
+	}
+	return parent
+}
+
+func (l *asyncParentList) clear() {
+	l.list.Init()
+	l.weakCount = 0
+	l.sweepAt = 0
+}
+
+func (l *asyncParentList) sweep(cx *ExecutionContext) {
+	if l.weakCount < max(minWeakParentSweep, l.sweepAt) {
+		return
+	}
+	var pacer poll.Pacer
+	for link := l.list.Front(); link != nil; {
+		pacer.Step(cx)
+		next := link.Next()
+		if parent, _ := asyncParent(link); parent == nil {
+			l.remove(link)
+		}
+		link = next
+	}
+	// Live retired parents must still receive a later rejection. Wait for
+	// their number to double before paying to visit them all again.
+	l.sweepAt = max(minWeakParentSweep, l.weakCount*2)
+}
+
+func (l *asyncParentList) popFront() (*Module, bool) {
+	link := l.list.Front()
+	if link == nil {
+		return nil, false
+	}
+	return l.remove(link), true
+}
+
+func (l *asyncParentList) parents(cx *ExecutionContext) iter.Seq[*Module] {
+	return func(yield func(*Module) bool) {
+		for link := l.list.Front(); link != nil; link = link.Next() {
+			cx.PollStep()
+			if parent, _ := asyncParent(link); parent != nil && !yield(parent) {
+				return
+			}
+		}
+	}
+}
+
+func (m *Module) waitForModule(cx *ExecutionContext, dep *Module) {
 	// Distinct imports can resolve to the same cycle root.
 	if m.asyncDeps[dep] != nil {
 		return
@@ -102,24 +182,17 @@ func (m *Module) waitForModule(dep *Module) {
 	if m.asyncDeps == nil {
 		m.asyncDeps = make(map[*Module]*list.Element)
 	}
-	m.asyncDeps[dep] = dep.asyncParents.PushBack(m)
+	m.asyncDeps[dep] = dep.asyncParents.push(cx, m)
 }
 
 func (m *Module) unlinkAsyncDeps(cx *ExecutionContext) {
 	for dep, link := range m.asyncDeps {
 		cx.PollStep()
 		if dep.status != moduleEvaluated {
-			dep.asyncParents.Remove(link)
+			dep.asyncParents.remove(link)
 		}
 	}
 	m.asyncDeps = nil
-}
-
-func asyncParent(link *list.Element) *Module {
-	if m, ok := link.Value.(*Module); ok {
-		return m
-	}
-	return link.Value.(weak.Pointer[Module]).Value()
 }
 
 // retireFailedCycle releases code that can no longer run. A reachable member
@@ -134,10 +207,9 @@ func (root *Module) retireFailedCycle(cx *ExecutionContext) {
 			continue
 		}
 		m.releaseExecution()
-		parent := weak.Make(m)
-		for _, link := range m.asyncDeps {
+		for dep, link := range m.asyncDeps {
 			cx.PollStep()
-			link.Value = parent
+			dep.asyncParents.weaken(cx, link)
 		}
 	}
 }
@@ -199,7 +271,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.asyncOrder > 0 {
-			m.waitForModule(dep)
+			m.waitForModule(cx, dep)
 		}
 		return heap.Undefined, true
 	}
@@ -549,13 +621,8 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		pacer.Steps(cx, modulePollStep)
 		mod := work[len(work)-1]
 		work = work[:len(work)-1]
-		for link := mod.asyncParents.Front(); link != nil; link = link.Next() {
-			cx.PollStep()
+		for p := range mod.asyncParents.parents(cx) {
 			pacer.Steps(cx, modulePollStep)
-			p := asyncParent(link)
-			if p == nil {
-				continue
-			}
 			delete(p.asyncDeps, mod)
 			if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
 				continue
@@ -578,7 +645,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			}
 		}
 		if mod.status == moduleEvaluated || mod.asyncOrder == asyncOrderDone {
-			mod.asyncParents.Init()
+			mod.asyncParents.clear()
 		}
 	}
 	slices.SortFunc(execList, func(a, b *Module) int {
@@ -614,7 +681,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			p.markEvaluated()
 
 			p.resolveEvaluation()
-			p.asyncParents.Init()
+			p.asyncParents.clear()
 		}
 	}
 }
@@ -647,9 +714,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
 		top := frames[len(frames)-1]
-		if link := top.asyncParents.Front(); link != nil {
-			parent := asyncParent(link)
-			top.asyncParents.Remove(link)
+		if parent, ok := top.asyncParents.popFront(); ok {
 			if parent != nil {
 				reject(parent)
 			}
