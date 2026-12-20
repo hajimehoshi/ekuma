@@ -158,7 +158,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 
 // importMeta returns the object import.meta of the running module.
 func (cx *ExecutionContext) importMeta() heap.Value {
-	m := scriptOrModuleOf(cx.frames[len(cx.frames)-1].fp).module
+	m := scriptOrModuleOf(cx.frames.top().fp).module
 	if m.meta == nil {
 		// Reentrant reads during the host callback see the same object.
 		mcx := &m.ref.realm.context

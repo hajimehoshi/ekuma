@@ -42,7 +42,6 @@ runtime/engine.CopyWithin	small overlapping copy bounded by poll.ChunkFor
 runtime/engine.ExecutionContext.PutValueScratch	guarded by cap(buf) <= maxValueScratchCap
 runtime/engine.ExecutionContext.TransferArrayBuffer	chunked loop at value.PollChunk with cx.Poll()
 runtime/engine.ExecutionContext.sortIndexKeys	clears fixed 1<<16 radix histogram slice
-runtime/engine.agent.appendFrame	bounded by maxFrames (10000)
 runtime/engine.agent.clearStale	exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)
 runtime/engine.agent.findUpval	in-place copy guarded by len(ag.openUpvals)-i <= poll.Interval; larger shifts stage with value.Copy
 runtime/engine.agent.releaseStack	guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)

@@ -426,7 +426,6 @@ runtime/engine.agent.pushInlineNewFrame	1	copies frame parameters during inline 
 runtime/engine.agent.releaseStack	1	relocates active open upvalues on host exit; cannot interrupt mid-relocation
 runtime/engine.agent.trySimpleNewWrapper	1	copies SimpleNewWrapper args bounded by MaxInlineObjectValues
 runtime/engine.agent.unwind	2	unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind
-runtime/engine.agent.unwindTo	1	bounded by maxFrames call stack limit
 runtime/engine.allImportAttributesSupported	1	returns false on the first key != "type" (<= 2 iterations for unique keys)
 runtime/engine.asyncWaiters.clearCleanup	1	stops block cleanups during agent teardown or when last waiter is removed
 runtime/engine.callAt	1	steps back over at most 2 OpExtra instructions attached to a call
@@ -438,6 +437,8 @@ runtime/engine.finalizationQueue.detachAll	3	runs during agent.Discard when the 
 runtime/engine.finalizationQueue.detachRegistry	2	runs on Go runtime.Cleanup goroutine after GC with no execution context
 runtime/engine.finalizationQueue.discard	1	runs during agent.Discard when the VM is already unusable
 runtime/engine.frame.leaveScopes	1	pops dynamic scopes of one frame during block or exception unwind
+runtime/engine.frameStack.clearStale	1	clears stale frame blocks bounded by maxFrameBlocks (<= 157 iterations) during idle cleanup
+runtime/engine.frameStack.truncate	1	drops frames bounded by maxFrames call stack limit during unwind
 runtime/engine.generator.closeUpvals	1	detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind
 runtime/engine.generator.resumeAsyncFunction	1	each iteration resumes bytecode in g.resume which polls on backedges
 runtime/engine.mulWords	2	word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)

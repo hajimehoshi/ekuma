@@ -17,7 +17,7 @@ type argumentsMap struct {
 
 // forwardedArguments returns the arguments object shared by forwarding calls in the running frame.
 func (cx *ExecutionContext) forwardedArguments(argsReg int32) heap.Value {
-	fr := &cx.frames[len(cx.frames)-1]
+	fr := cx.frames.top()
 	regs := cx.frameRegs(fr)
 	if regs[argsReg].IsUndefined() {
 		// Only functions with a simple parameter list forward their arguments.

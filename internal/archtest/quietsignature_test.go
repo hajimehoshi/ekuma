@@ -13,7 +13,7 @@ import (
 // codeTypes are the types whose values running code takes or leads to.
 var codeTypes = []string{
 	"agent", "realm", "ExecutionContext", "RealmRef", "Host",
-	"frame", "nativeCall", "generator", "asyncState",
+	"frame", "frameStack", "nativeCall", "generator", "asyncState",
 	"job", "jobEnvelope", "Module", "waiterData",
 	"quietJobs", "Script", "scriptOrModule", "asyncWaiters", "asyncWaiterBlocks", "deadWaiterBlocks", "waiterHeap", "mailbox", "moduleEvaluations", "jobQueue", "rejectionTracker", "finalizationQueue", "FinalizationRegistry",
 }

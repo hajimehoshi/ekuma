@@ -94,13 +94,13 @@ outer:
 					continue
 				}
 			case bytecode.OpGetUpval:
-				regs[i.A] = heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.B].Get()
+				regs[i.A] = heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[i.B].Get()
 				continue
 			case bytecode.OpSetUpval:
-				heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.B].Set(regs[i.A])
+				heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[i.B].Set(regs[i.A])
 				continue
 			case bytecode.OpIncUpval:
-				if p := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.A].Ref(); p.IsNumber() {
+				if p := heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[i.A].Ref(); p.IsNumber() {
 					heap.ValueUpdateNumber(p, p.Number()+1)
 					if i.FuseNext() {
 						goto loopStep
@@ -108,7 +108,7 @@ outer:
 					continue
 				}
 			case bytecode.OpDecUpval:
-				if p := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.A].Ref(); p.IsNumber() {
+				if p := heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[i.A].Ref(); p.IsNumber() {
 					heap.ValueUpdateNumber(p, p.Number()-1)
 					if i.FuseNext() {
 						goto loopStep
@@ -373,7 +373,7 @@ outer:
 				// The argument count, while the arguments object is not materialized. Once it is,
 				// the length of the object, as in OpGetLength.
 				if a, fuse := &regs[i.A], i.FuseNext(); regs[i.B].IsUndefined() {
-					heap.SetNumber(a, float64(ag.frames[len(ag.frames)-1].argc))
+					heap.SetNumber(a, float64(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].argc))
 					if fuse {
 						goto addLoaded
 					}
@@ -1806,7 +1806,7 @@ outer:
 					if fuse3 && !heap.PollerInterrupted(&ag.space.Poller) {
 						n := &code[pc]
 						n2 := &code[pc+1]
-						if y := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[n.B].Get(); y.IsNumber() {
+						if y := heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[n.B].Get(); y.IsNumber() {
 							if validateExec {
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
@@ -2641,8 +2641,8 @@ outer:
 				}
 				if !fp.HeapRegs() && f != nil && heap.ObjectFn(f) != nil {
 					if c := heap.ObjectFn(f).Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
-						n := len(ag.frames)
-						if n < cap(ag.frames) {
+						n := ag.frames.depth
+						if uint(n) < maxFrames && ag.frames.blocks[uint(n)>>frameBlockShift] != nil {
 							if leaf := c.Leaf(); leaf != nil {
 								lk := leaf.Kind()
 								if lk <= heap.LeafReturnParam {
@@ -2956,14 +2956,14 @@ outer:
 						if c.SimpleNewWrapper() != nil {
 							break
 						}
-						base := ag.frames[n-1].base + first
+						base := ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask].base + first
 						if argc > c.Nparams() && c.NeedsExtra() {
 							// The callee's registers start above the arguments it needs to keep.
 							base += argc
 						}
 						end := base + c.Nregs() + 1
 						// The frames have room for at most maxFrames.
-						if end+stackHeadroom <= len(ag.stack) && n < cap(ag.frames) {
+						if end+stackHeadroom <= len(ag.stack) && uint(n) < maxFrames && ag.frames.blocks[uint(n)>>frameBlockShift] != nil {
 							var this heap.Value
 							if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
 								this = regs[first-1]
@@ -2994,7 +2994,7 @@ outer:
 							}
 							// Reuse the available stack and frame storage for a prepared call. This builds
 							// the same frame as pushFrame and the OpApplyFwd case in exec.
-							ag.frames[n-1].pc = pc
+							ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask].pc = pc
 							ag.stackHigh = max(ag.stackHigh, end)
 							extraBase := -1
 							if argc > c.Nparams() && c.NeedsExtra() {
@@ -3014,9 +3014,9 @@ outer:
 							if validateExec {
 								poisonFrameRegs(ag.stack[base:], c)
 							}
-							ag.frames = ag.frames[:n+1]
-							ag.framesHigh = max(ag.framesHigh, n+1)
-							fr := &ag.frames[n]
+							ag.frames.depth = n + 1
+							ag.frames.high = max(ag.frames.high, n+1)
+							fr := &ag.frames.blocks[uint(n)>>frameBlockShift][uint(n)&frameBlockMask]
 							fr.fp, fr.cl, fr.this = c, f, this
 							// The callee belongs to the current realm, which is that of the running frame.
 							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), argc, extraBase
@@ -3171,8 +3171,8 @@ outer:
 				if i.Op == bytecode.OpReturn {
 					r = regs[i.A]
 				}
-				n := len(ag.frames) - 1
-				if done := &ag.frames[n]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index() < done.base) {
+				n := ag.frames.depth - 1
+				if done := &ag.frames.blocks[uint(n)>>frameBlockShift][uint(n)&frameBlockMask]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index() < done.base) {
 					if validateExec {
 						if len(done.scopes) != 0 || done.gen != nil || len(done.fp.Code()) >= heap.PollReturnCodeLen {
 							panic("engine: plainReturn frame has active scopes, generator, or long code")
@@ -3186,8 +3186,8 @@ outer:
 						done.isNew, done.newTarget = false, nil
 					}
 					ret := done.ret
-					ag.frames = ag.frames[:n]
-					fr := &ag.frames[n-1]
+					ag.frames.depth = n
+					fr := &ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask]
 					fp, pc = fr.fp, fr.pc
 					if fp.HeapRegs() {
 						regs = fr.gen.regs
@@ -3318,7 +3318,7 @@ outer:
 				// is read before the tests and the argument after them, as in OpGetIndex.
 				if a, fuse, k := &regs[i.A], i.FuseNext(), regs[i.C]; k.IsNumber() {
 					if o := heap.ValueRawObject(regs[i.B]); o == nil {
-						fr := &ag.frames[len(ag.frames)-1]
+						fr := &ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask]
 						if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(fr.argc) {
 							if n := fp.Nparams(); j < n {
 								*a = regs[j]
@@ -3344,7 +3344,7 @@ outer:
 				// The fast paths of OpGetArgsIndex's case for the index c.
 				a, j, fuse := i.A, int(i.C), i.FuseNext()
 				if o := heap.ValueRawObject(regs[i.B]); o == nil {
-					fr := &ag.frames[len(ag.frames)-1]
+					fr := &ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask]
 					if uint(j) < uint(fr.argc) {
 						if n := fp.Nparams(); j < n {
 							regs[a] = regs[j]
@@ -3788,7 +3788,7 @@ outer:
 			}
 		slow:
 			// The fast loop may have pushed or popped stack frames since the last slow dispatch.
-			ag.sp = ag.frames[len(ag.frames)-1].top()
+			ag.sp = ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].top()
 			return fp, pc - 1, regs[:len(regs):len(regs)]
 
 		addLoadedIfAdd:

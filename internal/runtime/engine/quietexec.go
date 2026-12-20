@@ -49,7 +49,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 	if ag.execTier == execTierSlow {
 		return pc, tierRunSlow
 	}
-	curFr := &ag.frames[len(ag.frames)-1]
+	curFr := ag.frames.top()
 	code := fp.Code()
 	// execQuiet is entered right after an execQuiet-only operation ran in exec,
 	// so the current iteration has already executed one.
@@ -1165,7 +1165,7 @@ func (cx *ExecutionContext) concatPrimitive(x, y heap.Value, pc int) (heap.Value
 				return v, true
 			}
 			// A concatenation that exceeds the string length limit throws at this instruction.
-			cx.frames[len(cx.frames)-1].pc = pc
+			cx.frames.top().pc = pc
 			return cx.Concat(x, y), true
 		}
 		if y.IsNumber() && x.StringByteLength() == 0 {

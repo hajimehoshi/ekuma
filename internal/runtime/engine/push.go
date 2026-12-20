@@ -103,10 +103,10 @@ func observeUnpack(q quiet.Context) {
 // observeUnpack records that a push in the calling frame's closure boxed the numbers an array
 // stored unboxed.
 func (ag *agent) observeUnpack() {
-	if len(ag.frames) == 0 {
+	if ag.frames.len() == 0 {
 		return
 	}
-	fr := &ag.frames[len(ag.frames)-1]
+	fr := ag.frames.top()
 	if h, _ := heap.ObjectExtState(fr.cl).(*pushSizeHint); h != nil {
 		h.unpacked = true
 	}
@@ -114,11 +114,11 @@ func (ag *agent) observeUnpack() {
 
 // observePush samples the array after a single-element push at the calling frame's pc.
 func (ag *agent) observePush(o *heap.Object) {
-	if len(ag.frames) == 0 {
+	if ag.frames.len() == 0 {
 		return
 	}
 	n := heap.ObjectElemCount(o)
-	fr := &ag.frames[len(ag.frames)-1]
+	fr := ag.frames.top()
 	state := heap.ObjectExtState(fr.cl)
 	h, _ := state.(*pushSizeHint)
 	if h == nil || h.pc != fr.pc {

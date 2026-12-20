@@ -115,6 +115,121 @@ var primObjects = [...]*heap.Object{
 // maxFrames is the call depth at which a RangeError is thrown.
 const maxFrames = 10000
 
+const (
+	frameBlockShift    = 6
+	frameBlockSize     = 1 << frameBlockShift
+	frameBlockMask     = frameBlockSize - 1
+	maxFrameBlocks     = (maxFrames + frameBlockSize - 1) / frameBlockSize
+	maxIdleFrameBlocks = maxIdleFrames / frameBlockSize
+)
+
+// frameStack holds active JS call frames in fixed-size blocks so frame pointers
+// stay valid as call depth grows.
+type frameStack struct {
+	depth  int
+	high   int
+	blocks [maxFrameBlocks]*[frameBlockSize]frame
+}
+
+func (s *frameStack) len() int {
+	return s.depth
+}
+
+func (s *frameStack) at(i int) *frame {
+	return &s.blocks[uint(i)>>frameBlockShift][uint(i)&frameBlockMask]
+}
+
+func (s *frameStack) top() *frame {
+	i := uint(s.depth - 1)
+	return &s.blocks[i>>frameBlockShift][i&frameBlockMask]
+}
+
+func (s *frameStack) hasSlot(i int) bool {
+	return uint(i) < maxFrames && s.blocks[uint(i)>>frameBlockShift] != nil
+}
+
+// pushFast allocates the next frame slot in an already allocated block.
+func (s *frameStack) pushFast() *frame {
+	n := s.depth
+	s.depth = n + 1
+	s.high = max(s.high, n+1)
+	return &s.blocks[uint(n)>>frameBlockShift][uint(n)&frameBlockMask]
+}
+
+// push appends a new frame, allocating a block if needed.
+func (s *frameStack) push() *frame {
+	n := s.depth
+	if n >= maxFrames {
+		panic("engine: too many frames")
+	}
+	bi := uint(n) >> frameBlockShift
+	blk := s.blocks[bi]
+	if blk == nil {
+		blk = new([frameBlockSize]frame)
+		s.blocks[bi] = blk
+	}
+	s.depth = n + 1
+	s.high = max(s.high, n+1)
+	return &blk[uint(n)&frameBlockMask]
+}
+
+// pop removes the innermost frame without zeroing its slot.
+func (s *frameStack) pop() {
+	s.depth--
+}
+
+// truncate drops frames from index n onward and zeros their slots.
+func (s *frameStack) truncate(n int) {
+	for i := n; i < s.depth; i++ {
+		*s.at(i) = frame{}
+	}
+	s.depth = n
+}
+
+// clearStale zeros frames in [depth, high), resets high to depth, and reports whether
+// high exceeded maxIdleFrames.
+func (s *frameStack) clearStale() bool {
+	n := s.depth
+	high := s.high
+	deep := high > maxIdleFrames
+	for i := n; i < high; {
+		bi := uint(i) >> frameBlockShift
+		lo := i & frameBlockMask
+		hi := min(frameBlockSize, lo+(high-i))
+		clear(s.blocks[bi][lo:hi])
+		i += hi - lo
+	}
+	s.high = n
+	return deep
+}
+
+// releaseIdle drops allocated blocks beyond maxIdleFrames when no frames are active.
+func (s *frameStack) releaseIdle() {
+	if s.depth != 0 {
+		return
+	}
+	for i := maxIdleFrameBlocks; i < maxFrameBlocks; i++ {
+		s.blocks[i] = nil
+	}
+}
+
+// reset clears all active and idle frame blocks.
+func (s *frameStack) reset() {
+	*s = frameStack{}
+}
+
+// cap returns the number of frame slots backed by currently allocated blocks.
+func (s *frameStack) cap() int {
+	n := 0
+	for i := range s.blocks {
+		if s.blocks[i] == nil {
+			break
+		}
+		n += frameBlockSize
+	}
+	return min(n, maxFrames)
+}
+
 // MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
 const MaxCallArgs = min(1<<24, limits.DefaultMaxStackSlots)
 
@@ -289,12 +404,9 @@ func (ag *agent) clearStale() {
 		clear(ag.stack[ag.sp:min(ag.stackHigh+stackHeadroom, len(ag.stack))])
 		ag.stackHigh = ag.sp
 	}
-	n := len(ag.frames)
-	if ag.framesHigh > maxIdleFrames {
+	if ag.frames.clearStale() {
 		ag.deepCall = true
 	}
-	clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
-	ag.framesHigh = n
 }
 
 // maxIdleOpenUpvals is the largest openUpvals slice capacity retained at outermost exit.
@@ -304,9 +416,7 @@ const maxIdleOpenUpvals = 256
 // several times during the same call.
 func (ag *agent) releaseFrames() {
 	if !ag.deepCall && ag.lastCallShallow {
-		if len(ag.frames) == 0 && cap(ag.frames) > maxIdleFrames {
-			ag.frames = nil
-		}
+		ag.frames.releaseIdle()
 		if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
 			ag.natives = nil
 		}
@@ -325,19 +435,7 @@ func (ag *agent) releaseOpenUpvals() {
 // appendFrame appends a frame whose fields the caller must initialize. The frames have room for
 // at most maxFrames, which the caller does not exceed.
 func (ag *agent) appendFrame() *frame {
-	n := len(ag.frames)
-	if n >= maxFrames {
-		panic("engine: too many frames")
-	}
-	if n == cap(ag.frames) {
-		frames := make([]frame, n+1, min(max(2*n, 1), maxFrames))
-		copy(frames, ag.frames)
-		ag.frames = frames
-	} else {
-		ag.frames = ag.frames[:n+1]
-	}
-	ag.framesHigh = max(ag.framesHigh, len(ag.frames))
-	return &ag.frames[n]
+	return ag.frames.push()
 }
 
 // pushFrame starts the activation of the closure f, whose argc arguments are already at base.
@@ -372,8 +470,8 @@ func (ag *agent) pushFrame(f *heap.Object, this heap.Value, base, argc int, ret 
 	fr := ag.appendFrame()
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
-	n := len(ag.frames) - 1
-	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm() == fp.Realm() && fp.PlainReturn()
+	n := ag.frames.len() - 1
+	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames.at(n-1).fp.Realm() == fp.Realm() && fp.PlainReturn()
 	ag.sp = base + fp.Nregs() + 1
 	return base
 }
@@ -395,7 +493,10 @@ func (ag *agent) frameRegs(fr *frame) []heap.Value {
 // placeCallArgs returns the stack index of the argc outgoing arguments starting at firstReg.
 // The caller's register slice stays valid.
 func (ag *agent) placeCallArgs(firstReg, argc, pc int) int {
-	fr := &ag.frames[len(ag.frames)-1]
+	if validateExec {
+		ag.checkFramePC(pc)
+	}
+	fr := ag.frames.top()
 	if fr.gen == nil {
 		return fr.base + firstReg
 	}
@@ -408,7 +509,10 @@ func (ag *agent) placeCallArgs(firstReg, argc, pc int) int {
 
 // placeSpreadArgs copies the arguments in o onto the stack.
 func (ag *agent) placeSpreadArgs(cx *ExecutionContext, o *heap.Object, base, pc int) int {
-	ag.frames[len(ag.frames)-1].pc = pc
+	if validateExec {
+		ag.checkFramePC(pc)
+	}
+	ag.frames.top().pc = pc
 	argc := heap.ObjectElemCount(o)
 	if argc > MaxCallArgs {
 		cx.ThrowRangeError("too many arguments")
@@ -503,12 +607,12 @@ func (ag *agent) closeUpvals(from int) {
 // unwind finds the handler for the pending exception, dropping the frames that have none.
 // It returns execCatch at a handler, or the completion that left the frame at stop.
 func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
-	if len(ag.frames) <= stop {
+	if ag.frames.len() <= stop {
 		return heap.Undefined, execThrow
 	}
 	for {
-		n := len(ag.frames) - 1
-		fr := &ag.frames[n]
+		n := ag.frames.len() - 1
+		fr := ag.frames.at(n)
 		pc := int32(fr.pc - 1)
 		closing := heap.ValueRawObject(ag.thrown) == closeSignal
 		for _, h := range fr.fp.Handlers {
@@ -539,7 +643,7 @@ func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
 			ag.closeUpvals(fr.base)
 		}
 		*fr = frame{}
-		ag.frames = ag.frames[:n]
+		ag.frames.pop()
 		if n == stop {
 			if closing {
 				ag.thrown = heap.Undefined
@@ -592,7 +696,7 @@ func (cx *ExecutionContext) runFrame(stop int, r *heap.RealmPart) (heap.Value, b
 		if st == execPanic {
 			v, st = cx.unwind(stop)
 			if st == execCatch {
-				r = cx.frames[len(cx.frames)-1].fp.Realm()
+				r = cx.frames.top().fp.Realm()
 				continue
 			}
 		}
@@ -607,12 +711,13 @@ func (cx *ExecutionContext) runFrame(stop int, r *heap.RealmPart) (heap.Value, b
 func (cx *ExecutionContext) throwReturnError(stop, n, pc int, kind ErrorKind, msg string) {
 	r := cx.callerRealm
 	if n > stop {
-		r = cx.frames[n-1].fp.Realm()
+		r = cx.frames.at(n - 1).fp.Realm()
 	}
-	cx.frames[n].pc = pc
+	fr := cx.frames.at(n)
+	fr.pc = pc
 	cx.recordThrow(executionContextOf(r).NewError(kind, msg))
 	// The constructor has returned. Unwind from before its handlers.
-	cx.frames[n].pc = 0
+	fr.pc = 0
 	panic(errThrow)
 }
 
@@ -972,7 +1077,7 @@ func (cx *ExecutionContext) replaceFrame(f *heap.Object, this heap.Value, start,
 
 // frameBase returns the stack index of the registers of the running frame.
 func (ag *agent) frameBase() int {
-	return ag.frames[len(ag.frames)-1].base
+	return ag.frames.top().base
 }
 
 // reload returns the registers of the running frame after a call that may have moved the stack.

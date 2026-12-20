@@ -19,6 +19,8 @@ func (ag *agent) checkStep(fp *heap.FuncProto, pc int, regs []heap.Value) {}
 
 func (ag *agent) checkActive(fp *heap.FuncProto) {}
 
+func (ag *agent) checkFramePC(pc int) {}
+
 func (ag *agent) moveStack() {}
 
 func (ag *agent) abandonStack() {}

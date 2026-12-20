@@ -204,7 +204,7 @@ func (cx *ExecutionContext) pushNative(f *heap.Object, this heap.Value, newTarge
 	}
 	cx.natives = cx.natives[:n+1]
 	c := &cx.natives[n]
-	c.f, c.receiver, c.frames, c.newTarget = f, this, len(cx.frames), newTarget
+	c.f, c.receiver, c.frames, c.newTarget = f, this, cx.frames.len(), newTarget
 }
 
 // growNatives makes room for one more call of a native function, or throws a RangeError when
@@ -249,7 +249,7 @@ func (cx *ExecutionContext) invokeNative(f *heap.Object, this heap.Value, args [
 	}
 	ag.natives = ag.natives[:n+1]
 	c := &ag.natives[n]
-	c.f, c.receiver, c.frames, c.newTarget = f, this, len(ag.frames), newTarget
+	c.f, c.receiver, c.frames, c.newTarget = f, this, ag.frames.len(), newTarget
 	r := nativeCodeOf(heap.ObjectFn(f).Info().Native())(cx, this, args)
 	cx.popNative()
 	return r
@@ -292,8 +292,7 @@ type agent struct {
 	checks execChecks
 
 	// Hot interpreter fields kept in the first two cache lines (disp8 range).
-	stack  []heap.Value
-	frames []frame
+	stack []heap.Value
 
 	// sp is the first stack index that is not in use by the running function.
 	// The fast interpreter loop synchronizes it before handing off to slow dispatch.
@@ -314,10 +313,6 @@ type agent struct {
 
 	// maxStackSlots is the ceiling on len(stack) in value slots.
 	maxStackSlots int
-
-	// framesHigh is the number of elements of the array of frames that may remain from the
-	// calls since the outermost call into the engine started.
-	framesHigh int
 
 	// depth is the number of interpreter loops that are running.
 	depth int
@@ -372,6 +367,8 @@ type agent struct {
 	// space comes after the hot interpreter fields, which the interpreter loop reads most and
 	// which need the offsets that fit in load instructions.
 	space
+
+	frames frameStack
 
 	jobs jobQueue
 
@@ -586,8 +583,8 @@ func (ag *agent) Throw(v heap.Value) {
 func (ag *agent) recordThrow(v heap.Value) {
 	if ag.captureThrowSites {
 		ag.thrownAt = throwSite{}
-		if n := len(ag.frames); n > 0 {
-			fr := &ag.frames[n-1]
+		if n := ag.frames.len(); n > 0 {
+			fr := ag.frames.at(n - 1)
 			ag.thrownAt = throwSite{
 				code: fr.fp.Func,
 				pc:   fr.pc - 1,
@@ -655,7 +652,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *heap.Object {
 	}
 	w := heap.Clip(wtf8.FromValidUTF8(poller, clipped), limits.MaxStringLength, "")
 	cx.Define(e, cx.Key(heap.KeyMessage), cx.NewString(w), heap.FlagsHidden)
-	heap.ObjectSetExtState(e, cx.newErrorData(e, w, len(w), len(cx.frames), len(cx.natives)))
+	heap.ObjectSetExtState(e, cx.newErrorData(e, w, len(w), cx.frames.len(), len(cx.natives)))
 	return e
 }
 
@@ -688,10 +685,10 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 // the trace leaves out that function, and the frames up to the call of newTarget when newTarget
 // is running.
 func (ag *agent) RecordStack(e *heap.Object, msgVal heap.Value, newTarget *heap.Object) {
-	frames, natives := len(ag.frames), max(len(ag.natives)-1, 0)
+	frames, natives := ag.frames.len(), max(len(ag.natives)-1, 0)
 	if newTarget != nil && heap.ObjectFn(newTarget) != nil && heap.ObjectFn(newTarget).Code() != nil {
 		for i := frames - 1; i >= 0; i-- {
-			if ag.frames[i].cl == newTarget {
+			if ag.frames.at(i).cl == newTarget {
 				frames = i
 				for natives > 0 && ag.natives[natives-1].frames > i {
 					natives--
@@ -757,7 +754,7 @@ func (ag *agent) newErrorData(e *heap.Object, msg wtf8.String, msgBackingLen int
 		if i < 0 || len(calls) >= maxStackFrames {
 			break
 		}
-		fr := &ag.frames[i]
+		fr := ag.frames.at(i)
 		c := heap.StackCall{
 			File:     fr.fp.File,
 			Name:     heap.ClipFrameName(poller, fr.fp.Name()),
@@ -841,7 +838,7 @@ func (ag *agent) DisplayString(v heap.Value) string {
 // protect runs f and reports whether it completed without throwing.
 // When it reports false, the exception is in cx.thrown.
 func (cx *ExecutionContext) protect(f func()) (ok bool) {
-	frames := len(cx.frames)
+	frames := cx.frames.len()
 	natives := len(cx.natives)
 	sp := cx.sp
 	depth := cx.depth
@@ -865,14 +862,11 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 
 // unwindTo drops the frames above the first n, closing their upvalues.
 func (ag *agent) unwindTo(n int) {
-	if len(ag.frames) <= n {
+	if ag.frames.len() <= n {
 		return
 	}
 	if len(ag.openUpvals) > 0 {
-		ag.closeUpvals(ag.frames[n].base)
+		ag.closeUpvals(ag.frames.at(n).base)
 	}
-	for i := n; i < len(ag.frames); i++ {
-		ag.frames[i] = frame{}
-	}
-	ag.frames = ag.frames[:n]
+	ag.frames.truncate(n)
 }

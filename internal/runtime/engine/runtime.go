@@ -1290,7 +1290,7 @@ func (cx *ExecutionContext) CallWithArray(f *heap.Object, this, arr heap.Value) 
 	}
 	base := cx.sp
 	if fn := heap.ObjectFn(f); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !heap.PollerInterrupted(&cx.space.Poller) && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !heap.PollerInterrupted(&cx.space.Poller) && cx.frames.len() < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
 		if ta != nil {
@@ -1299,7 +1299,7 @@ func (cx *ExecutionContext) CallWithArray(f *heap.Object, this, arr heap.Value) 
 			heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[base:base+n], heap.ValueRawObject(arr))
 		}
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code().Realm())
+		r := cx.run(cx.frames.len()-1, fn.Code().Realm())
 		cx.sp = base
 		return r, true
 	}
@@ -1337,12 +1337,12 @@ func (cx *ExecutionContext) callOnStack(f *heap.Object, this heap.Value, args []
 	}
 	base := cx.sp
 	if fn := heap.ObjectFn(f); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !heap.PollerInterrupted(&cx.space.Poller) && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !heap.PollerInterrupted(&cx.space.Poller) && cx.frames.len() < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
 		Copy(cx, cx.stack[base:], args)
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code().Realm())
+		r := cx.run(cx.frames.len()-1, fn.Code().Realm())
 		cx.sp = base
 		return r
 	}
@@ -1385,14 +1385,14 @@ func (cx *ExecutionContext) callSlow(f *heap.Object, this heap.Value, args []hea
 	if c.IsGenerator() || c.IsAsync() {
 		return cx.callCoroutine(f, this, args)
 	}
-	if len(cx.frames) >= maxFrames {
+	if cx.frames.len() >= maxFrames {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	base := cx.sp
 	cx.ensureStack(base + len(args) + c.Nregs() + 1)
 	Copy(cx, cx.stack[base:], args)
 	cx.pushFrame(f, this, base, len(args), 0, isNew, newTarget)
-	r := cx.run(len(cx.frames)-1, c.Realm())
+	r := cx.run(cx.frames.len()-1, c.Realm())
 	cx.sp = base
 	return r
 }
@@ -1682,7 +1682,7 @@ func (ag *agent) ActiveNativeState() any {
 // function cl that has the variable key, or nil.
 func (cx *ExecutionContext) findScope(cl *heap.Object, key *heap.Object, depth int) *heap.Object {
 	k := heap.NamedKey(key)
-	for _, scopes := range [...][]*heap.Object{cx.frames[len(cx.frames)-1].scopes, heap.ObjectFn(cl).CapturedScopes()} {
+	for _, scopes := range [...][]*heap.Object{cx.frames.top().scopes, heap.ObjectFn(cl).CapturedScopes()} {
 		for _, o := range slices.Backward(scopes) {
 			if depth == 0 {
 				return nil
@@ -1708,7 +1708,7 @@ func (cx *ExecutionContext) findScope(cl *heap.Object, key *heap.Object, depth i
 // openScopes returns a copy of the dynamic scopes that are open in the running function cl,
 // innermost last, or nil when none are.
 func (ag *agent) openScopes(cl *heap.Object) *[]*heap.Object {
-	scopes := slices.Concat(heap.ObjectFn(cl).CapturedScopes(), ag.frames[len(ag.frames)-1].scopes)
+	scopes := slices.Concat(heap.ObjectFn(cl).CapturedScopes(), ag.frames.top().scopes)
 	if len(scopes) == 0 {
 		return nil
 	}

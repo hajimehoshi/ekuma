@@ -311,7 +311,7 @@ func (cx *ExecutionContext) tryMulAddBigInts(regs []heap.Value, code []bytecode.
 	if !x.IsBigInt() || !y.IsBigInt() || !z.IsBigInt() || add.Accumulate() && add.A != addend {
 		return false
 	}
-	cx.frames[len(cx.frames)-1].pc = pc + 1
+	cx.frames.top().pc = pc + 1
 	result, ok := cx.mulAddBigInts(x, y, z, pc+2, add.Accumulate())
 	if ok {
 		regs[add.A] = result
@@ -334,7 +334,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c heap.Value, addPC int, accumul
 		cx.Poll()
 	}
 	if !hasProduct {
-		cx.frames[len(cx.frames)-1].pc = addPC
+		cx.frames.top().pc = addPC
 		cx.CheckBigIntBits(wordBitLen(z))
 		if !accumulate {
 			heap.ValueSeal(c)
@@ -346,7 +346,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c heap.Value, addPC int, accumul
 	if int64(n)*bits.UintSize > heap.SpaceMaxBigIntResultBits(cx.space) {
 		cx.CheckBigIntBits(wordBitLen(product[:n]))
 	}
-	cx.frames[len(cx.frames)-1].pc = addPC
+	cx.frames.top().pc = addPC
 	var sum [bigIntInlineWords + 1]big.Word
 	n, negative := addSignedWords(sum[:], product[:n], z, xNegative != yNegative, zNegative)
 	var accumulator heap.Value

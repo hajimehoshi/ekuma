@@ -41,7 +41,6 @@ var execQuietSource string
 // conversions that compile to plain instructions, and helpers that the compiler inlines there.
 var fastPathCalls = map[string]bool{
 	"len":                                   true,
-	"cap":                                   true,
 	"min":                                   true,
 	"max":                                   true,
 	"byte":                                  true,

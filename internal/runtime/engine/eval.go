@@ -443,7 +443,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 	if !x.IsString() {
 		return x
 	}
-	fr := &cx.frames[len(cx.frames)-1]
+	fr := cx.frames.top()
 	p := cx.evalCode(fr.fp, site, x)
 	if es := &fr.fp.EvalScopes[site]; es.LazyArguments {
 		cx.createLazyArguments(fr, es, p)
@@ -596,7 +596,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 // pushEvalScope opens a new scope for the variables that direct evals declare in the running function.
 func (cx *ExecutionContext) pushEvalScope() {
 	o := heap.NewObjectWithState(heap.RealmShapeFor(cx.realmPart, nil), heap.ClassEvalScope, nil)
-	cur := &cx.frames[len(cx.frames)-1]
+	cur := cx.frames.top()
 	cur.pushScope(o)
 }
 
@@ -613,7 +613,7 @@ func scopeThis(s heap.Value) heap.Value {
 // register fn of regs holds.
 func (cx *ExecutionContext) declareEvalVar(cl *heap.Object, key *heap.Object, depth int, regs []heap.Value, fn int) {
 	var o *heap.Object
-	for _, scopes := range [...][]*heap.Object{cx.frames[len(cx.frames)-1].scopes, heap.ObjectFn(cl).CapturedScopes()} {
+	for _, scopes := range [...][]*heap.Object{cx.frames.top().scopes, heap.ObjectFn(cl).CapturedScopes()} {
 		if depth <= len(scopes) {
 			o = scopes[len(scopes)-depth]
 			break

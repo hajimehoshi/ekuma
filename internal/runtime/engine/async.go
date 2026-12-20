@@ -180,13 +180,13 @@ func (g *generator) underFrame(f func()) {
 // underFrameWith calls f with the frame of g, optionally hiding it from GetActiveScriptOrModule.
 func (g *generator) underFrameWith(skipActiveScript bool, f func()) {
 	cx := g.bodyContext()
-	n := len(cx.frames)
+	n := cx.frames.len()
 	if n >= maxFrames {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	state := g.state
 	cx.pushGenFrame(g, 0)
-	cx.frames[n].skipActiveScript = skipActiveScript
+	cx.frames.at(n).skipActiveScript = skipActiveScript
 	defer func() {
 		cx.unwindTo(n)
 		g.state = state

@@ -35,14 +35,14 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if r != any(errThrow) {
 				panic(r)
 			}
-			if len(ag.frames) > stop {
-				ag.sp = ag.frames[len(ag.frames)-1].top()
+			if ag.frames.len() > stop {
+				ag.sp = ag.frames.top().top()
 			}
 			status = execPanic
 		}
 	}()
 
-	fr := &ag.frames[len(ag.frames)-1]
+	fr := ag.frames.top()
 	fp := fr.fp
 	pc := fr.pc
 	// The active context is that of the running frame wherever exec reads it. runFrame installs it.
@@ -83,6 +83,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		}
 		i := &fp.Code()[pc]
 		pc++
+		curFr := ag.frames.top()
+		curFr.pc = pc
 
 		// The state of a call in preparation, shared by every instruction that ends in a call.
 		var (
@@ -125,21 +127,18 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				heap.ObjectShare(o)
 			}
 		case bytecode.OpGetUpval:
-			regs[i.A] = heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.B].Get()
+			regs[i.A] = heap.ObjectFn(curFr.cl).Upvals()[i.B].Get()
 		case bytecode.OpSetUpval:
-			heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.B].Set(regs[i.A])
+			heap.ObjectFn(curFr.cl).Upvals()[i.B].Set(regs[i.A])
 		case bytecode.OpGetUpvalChecked:
-			v := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Upvals()[i.B].Get()
+			v := heap.ObjectFn(curFr.cl).Upvals()[i.B].Get()
 			if heap.ValueRawObject(v) == tdzObject {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwTDZ(fp.Keys()[i.C])
 			}
 			regs[i.A] = v
 		case bytecode.OpIncUpval, bytecode.OpDecUpval:
-			fr := &ag.frames[len(ag.frames)-1]
-			u := heap.ObjectFn(fr.cl).Upvals()[i.A]
+			u := heap.ObjectFn(curFr.cl).Upvals()[i.A]
 			x := u.Get()
-			fr.pc = pc
 			if heap.ValueRawObject(x) == tdzObject {
 				ag.active.throwTDZ(fp.Keys()[i.B])
 			}
@@ -153,14 +152,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			u.Set(v)
 		case bytecode.OpCheckTDZ:
 			if heap.ValueRawObject(regs[i.A]) == tdzObject {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwTDZ(fp.Keys()[i.B])
 			}
 		case bytecode.OpThrowConstAssign:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(heap.ObjectRawString(fp.Keys()[i.A])) + "'")
 		case bytecode.OpThrowError:
-			ag.frames[len(ag.frames)-1].pc = pc
 			// Error text is an interned constant.
 			ag.active.throwError(thrownErrorKinds[i.A], wtf8.DisplayUTF8(heap.ObjectRawString(heap.ValueRawObject(fp.Consts()[i.B]))))
 
@@ -172,26 +168,26 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpCopyPropToGlobal, bytecode.OpResolveGlobal:
 			goto readProperty
 		case bytecode.OpDeclareGlobalVar:
-			ag.frames[len(ag.frames)-1].pc = pc
 			var fn heap.Value
 			if i.C >= 0 {
 				fn = regs[i.C]
 			}
 			ag.active.declareGlobalVar(fp.Keys()[i.A], int(i.B), fn)
+			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeclareGlobalLex:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.declareGlobalLex(fp.Keys()[i.A], i.B != 0)
 		case bytecode.OpInitGlobalLex:
 			ag.active.initGlobalLex(fp.Keys()[i.B], regs[i.A])
 		case bytecode.OpCheckGlobalDecl:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.checkGlobalDecl(fp.Keys()[i.A], int(i.B))
+			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeclareAnnexB:
-			ag.frames[len(ag.frames)-1].pc = pc
-			regs[i.A] = heap.Bool(ag.active.declareGlobalAnnexB(fp.Keys()[i.B], int(i.C)))
+			ok := ag.active.declareGlobalAnnexB(fp.Keys()[i.B], int(i.C))
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = heap.Bool(ok)
 
 		case bytecode.OpCloseUpvals:
-			ag.closeFrameUpvals(&ag.frames[len(ag.frames)-1], int(i.A))
+			ag.closeFrameUpvals(curFr, int(i.A))
 		case bytecode.OpClosure:
 			p := fp.Protos()[i.B]
 			o, copies := heap.NewClosure(p)
@@ -200,27 +196,26 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if p.IsGenerator() || p.IsAsync() {
 				heap.ObjectRaw(o).SetShape(heap.RealmFunctionShapeFor(ag.active.realmPart, ag.active.contextOf(p.Realm()).Intrinsic(p.ClosurePrototypeIntrinsic())))
 			}
-			cur := &ag.frames[len(ag.frames)-1]
 			fnUpvals := fn.Upvals()
 			for j, d := range p.Upvals {
 				switch {
 				case !d.Local:
-					fnUpvals[j] = heap.ObjectFn(cur.cl).Upvals()[d.Index]
+					fnUpvals[j] = heap.ObjectFn(curFr.cl).Upvals()[d.Index]
 				case d.ByValue:
 					u := &copies[0]
 					copies = copies[1:]
 					u.InitClosed(regs[d.Index])
 					fnUpvals[j] = u
 				default:
-					fnUpvals[j] = ag.captureRegister(cur, int(d.Index))
+					fnUpvals[j] = ag.captureRegister(curFr, int(d.Index))
 				}
 			}
 			regs[i.A] = heap.RawObjectValue(o)
 
 		case bytecode.OpLoadThis:
-			regs[i.A] = ag.frames[len(ag.frames)-1].this
+			regs[i.A] = curFr.this
 		case bytecode.OpLoadThisSloppy:
-			t := ag.frames[len(ag.frames)-1].this
+			t := curFr.this
 			if !t.IsObject() {
 				if t.IsNullish() {
 					t = heap.RawObjectValue(heap.RealmGlobalThis(&ag.active.realm.realmPart))
@@ -230,15 +225,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			regs[i.A] = t
 		case bytecode.OpLoadCallee:
-			regs[i.A] = heap.RawObjectValue(ag.frames[len(ag.frames)-1].cl)
+			regs[i.A] = heap.RawObjectValue(curFr.cl)
 		case bytecode.OpLoadNewTarget:
-			if nt := ag.frames[len(ag.frames)-1].newTarget; nt != nil {
+			if nt := curFr.newTarget; nt != nil {
 				regs[i.A] = heap.RawObjectValue(nt)
 			} else {
 				regs[i.A] = heap.Undefined
 			}
 		case bytecode.OpLoadHome:
-			h := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Home()
+			h := heap.ObjectFn(curFr.cl).Home()
 			checkHomeObject(h)
 			if h != nil {
 				regs[i.A] = heap.RawObjectValue(h)
@@ -246,13 +241,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = heap.Undefined
 			}
 		case bytecode.OpArguments:
-			cur := &ag.frames[len(ag.frames)-1]
-			regs[i.A] = heap.RawObjectValue(ag.active.newArguments(cur, i.B != 0))
+			regs[i.A] = heap.RawObjectValue(ag.active.newArguments(curFr, i.B != 0))
 		case bytecode.OpRestArgs:
-			cur := &ag.frames[len(ag.frames)-1]
 			var rest *heap.Object
-			if int(i.B) < cur.argc {
-				rest = ag.active.restArray(cur, int(i.B))
+			if int(i.B) < curFr.argc {
+				rest = ag.active.restArray(curFr, int(i.B))
 			} else {
 				rest = ag.active.NewArray(nil)
 			}
@@ -261,7 +254,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			receiver = regs[i.B]
 			if receiver.IsUndefined() {
 				// A prototype getter must see the arguments object shared by later reads.
-				ag.frames[len(ag.frames)-1].pc = pc
 				receiver = ag.active.forwardedArguments(i.B)
 			}
 			switch i.Op {
@@ -349,7 +341,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && fp.Keys()[i.B] == ag.Key(heap.KeyLength) {
 					// NaN fails the comparison.
 					if k := regs[i.C]; k.IsNumber() && k.Number() >= 0 && k.Number() <= float64(heap.ObjectLength(o)) && float64(uint32(k.Number())) == k.Number() {
-						ag.frames[len(ag.frames)-1].pc = pc
 						if ag.active.truncateArray(o, uint32(k.Number())) {
 							continue
 						}
@@ -391,7 +382,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						if validateExec {
 							ag.active.checkAppend(o)
 						}
-						ag.frames[len(ag.frames)-1].pc = pc
 						// The elements may not fit in boxed heap.
 						if heap.ObjectAppendElem(o, regs[i.C]) {
 							heap.ObjectRaw(o).SetLength(heap.ObjectLength(o) + 1)
@@ -402,7 +392,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						if validateExec {
 							ag.active.checkObjectAppend(o)
 						}
-						ag.frames[len(ag.frames)-1].pc = pc
 						if heap.ObjectAppendElem(o, regs[i.C]) {
 							continue
 						}
@@ -412,14 +401,17 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			receiver, key, rhs = v, k, regs[i.C]
 			goto writeProperty
 		case bytecode.OpSuperBase:
-			ag.frames[len(ag.frames)-1].pc = pc
-			regs[i.A] = ag.active.superBase(regs[i.B])
+			v := ag.active.superBase(regs[i.B])
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = v
 		case bytecode.OpGetSuper:
-			ag.frames[len(ag.frames)-1].pc = pc + 1
 			ext := fp.Code()[pc]
 			pc++
+			curFr.pc = pc
 			if ext.B == 0 {
-				v, _ := ag.active.getSuper(ag.active.superBase(regs[ext.A]), regs[i.C], regs[i.B])
+				base := ag.active.superBase(regs[ext.A])
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				v, _ := ag.active.getSuper(base, regs[i.C], regs[i.B])
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				regs[i.A] = v
 				continue
@@ -429,19 +421,17 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.C] = ag.active.KeyValue(key)
 			regs[i.A] = v
 		case bytecode.OpSetSuper:
-			ag.frames[len(ag.frames)-1].pc = pc + 1
 			superBase := regs[fp.Code()[pc].A]
 			pc++
+			curFr.pc = pc
 			ag.active.setSuper(superBase, regs[i.B], regs[i.C], regs[i.A], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeleteProp:
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.deleteValue(regs[i.B], regs[i.C], i.Strict())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 			enterQuiet = true
 		case bytecode.OpIn:
-			ag.frames[len(ag.frames)-1].pc = pc
 			o := regs[i.B]
 			if !o.IsObject() {
 				ag.active.ThrowTypeError("cannot use 'in' operator to search for a key in a non-object")
@@ -457,12 +447,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpInstanceof:
 			site := &fp.Caches()[fp.Code()[pc].A]
 			pc++
-			ag.frames[len(ag.frames)-1].pc = pc
+			curFr.pc = pc
 			r := ag.active.instanceOf(regs[i.B], regs[i.C], site)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(r)
 		case bytecode.OpHasPrivate:
-			ag.frames[len(ag.frames)-1].pc = pc
 			o := regs[i.B]
 			if !o.IsObject() {
 				ag.active.ThrowTypeError("cannot use 'in' operator to search for a private field in a non-object")
@@ -470,7 +459,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = heap.Bool(ag.active.hasPrivate(heap.ValueRawObject(o), heap.ValueRawObject(regs[i.C])))
 		case bytecode.OpGetPrivate:
 			v := regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			val, getter := ag.active.getPrivate(v, heap.ValueRawObject(regs[i.C]))
 			if getter != nil {
 				f, callThis, argc, ret = getter, v, 0, i.A
@@ -479,10 +467,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = val
 		case bytecode.OpSetPrivate:
 			v := regs[i.A]
-			ag.frames[len(ag.frames)-1].pc = pc
 			if setter := ag.active.setPrivate(v, heap.ValueRawObject(regs[i.B]), regs[i.C]); setter != nil {
 				val := regs[i.C]
-				argBase = ag.frames[len(ag.frames)-1].top()
+				argBase = curFr.top()
 				if !ag.hasStack(argBase + 1) {
 					ag.growStack(argBase + 1)
 				}
@@ -498,7 +485,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = v
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			if i.C >= 0 {
 				if b := regs[i.C]; b.IsNullish() {
 					ag.active.ThrowTypeError("cannot read properties of " + ag.DisplayString(b) + " (reading '" + ag.DisplayString(v) + "')")
@@ -515,7 +501,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			if x.IsBigInt() && y.IsBigInt() {
 				regs[i.A] = ag.active.addSubBigInts(x, y, false, i.Accumulate())
 				if i.Accumulate() {
@@ -528,7 +513,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpAppend:
 			x, y := regs[i.A], regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			if !x.IsUndefined() && !y.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(x)) == heap.KindString && heap.ObjectKind(heap.ValueRawObject(y)) == heap.KindString {
 				if heap.ObjectIsExclusive(heap.ValueRawObject(x)) {
 					// A string that grows in place stays in the register.
@@ -544,7 +528,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpAppendK:
 			x, y := regs[i.A], fp.Consts()[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			if !x.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(x)) == heap.KindString {
 				if heap.ObjectIsExclusive(heap.ValueRawObject(x)) {
 					// A string that grows in place stays in the register.
@@ -560,7 +543,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpPrepend:
 			x, y := regs[i.A], regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			if x.IsString() && y.IsString() {
 				if heap.ObjectIsExclusive(heap.ValueRawObject(x)) && ag.active.prependInPlace(x, y) {
 					continue
@@ -573,7 +555,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpPrependK:
 			x, y := regs[i.A], fp.Consts()[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			switch {
 			case x.IsString():
 				if i.C != 0 {
@@ -597,7 +578,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpConcatK:
 			x, suffix := regs[i.B], fp.Consts()[i.C]
-			ag.frames[len(ag.frames)-1].pc = pc
 			switch {
 			case x.IsString():
 				regs[i.A] = ag.active.Concat(x, suffix)
@@ -625,12 +605,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpSub:
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt() && y.IsBigInt() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				regs[i.A] = ag.active.subBigInts(x, y)
 				continue
 			}
 			if (x.IsNumber() || x.IsString()) && (y.IsNumber() || y.IsString()) {
-				ag.frames[len(ag.frames)-1].pc = pc
 				a := x.Number()
 				if !x.IsNumber() {
 					a = stringToNumberFast(ag.active, x)
@@ -655,7 +633,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					continue
 				}
-				ag.frames[len(ag.frames)-1].pc = pc
 				regs[i.A] = ag.active.mulBigInts(x, y)
 				continue
 			}
@@ -663,7 +640,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpBitOr:
 			x, y := regs[i.B], regs[i.C]
 			if (x.IsNumber() || x.IsString()) && (y.IsNumber() || y.IsString()) {
-				ag.frames[len(ag.frames)-1].pc = pc
 				a := x.Number()
 				if !x.IsNumber() {
 					a = stringToNumberFast(ag.active, x)
@@ -704,7 +680,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			goto arith
 		case bytecode.OpAddK:
 			x := regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.addValues(x, fp.Consts()[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
@@ -716,7 +691,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			goto arithK
 		case bytecode.OpSubK:
 			if x := regs[i.B]; x.IsString() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				heap.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x)-fp.Consts()[i.C].Number())
 				enterQuiet = true
 				continue
@@ -724,7 +698,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			goto arithK
 		case bytecode.OpBitOrK:
 			if x := regs[i.B]; x.IsString() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				a := stringToNumberFast(ag.active, x)
 				heap.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|i.C))
 				enterQuiet = true
@@ -742,7 +715,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					continue
 				}
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.negate(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
@@ -753,12 +725,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				continue
 			}
 			if x.IsString() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				heap.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x))
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			n := ag.active.ToNumber(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Number(n)
@@ -775,7 +745,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.bitNot(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
@@ -785,7 +754,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = x
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.ToNumeric(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
@@ -804,12 +772,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					continue
 				}
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.ToNumeric(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
-			// Stepping a number or a BigInt runs no JavaScript.
-			regs[i.B] = ag.active.step(v, d)
+			stepped := ag.active.step(v, d)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.B] = stepped
 		case bytecode.OpToString:
 			x := regs[i.B]
 			if !x.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(x)) == heap.KindString {
@@ -817,7 +785,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			if i.C > 0 {
 				ag.active.checkConcatLength(slices.Clip(regs)[i.A-i.C : i.A])
 			}
@@ -831,7 +798,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			if i.C > 0 {
 				ag.active.checkConcatLength(slices.Clip(regs)[i.A-i.C : i.A])
 			}
@@ -839,11 +805,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 		case bytecode.OpConcat:
-			ag.frames[len(ag.frames)-1].pc = pc
 			regs[i.A] = ag.active.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
 			enterQuiet = true
 		case bytecode.OpCheckConcat:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.checkConcatLength(slices.Clip(regs)[i.B : i.B+i.C])
 			enterQuiet = true
 		case bytecode.OpTypeof:
@@ -862,7 +826,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					continue
 				}
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.step(x, d)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
@@ -874,7 +837,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(x, y, true) == heap.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(r)
@@ -885,7 +847,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(y, x, false)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(c == heap.CmpGreater || c == heap.CmpEqual)
@@ -896,7 +857,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(y, x, false) == heap.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(r)
@@ -907,12 +867,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(x, y, true)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(c == heap.CmpGreater || c == heap.CmpEqual)
 		case bytecode.OpEq, bytecode.OpNe:
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.looseEquals(regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.Bool(r == (i.Op == bytecode.OpEq))
@@ -925,14 +883,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
 				// A loop whose condition is not tested at its end jumps backwards with this
 				// instruction.
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.Poll()
 			}
 			pc = int(i.A)
 		case bytecode.OpJumpIf, bytecode.OpJumpIfNot:
 			if heap.ToBoolean(regs[i.B]) == (i.Op == bytecode.OpJumpIf) {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -940,7 +896,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpIfNullish:
 			if x := regs[i.B]; x.IsNullish() || i.C != 0 && heap.ValueIsHTMLDDA(x) {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -948,7 +903,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpIfNotNullish:
 			if x := regs[i.B]; !x.IsNullish() && (i.C == 0 || !heap.ValueIsHTMLDDA(x)) {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -956,7 +910,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpIfUndef:
 			if regs[i.B].IsUndefined() {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -964,14 +917,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpIfNotUndef:
 			if !regs[i.B].IsUndefined() {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotLt:
 			x, y := regs[i.B], regs[i.C]
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(x, y, true) == heap.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !r {
@@ -979,7 +930,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpJumpNotLe:
 			x, y := regs[i.B], regs[i.C]
-			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(y, x, false)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !(c == heap.CmpGreater || c == heap.CmpEqual) {
@@ -987,7 +937,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpJumpNotGt:
 			x, y := regs[i.B], regs[i.C]
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(y, x, false) == heap.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !r {
@@ -995,14 +944,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpJumpNotGe:
 			x, y := regs[i.B], regs[i.C]
-			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(x, y, true)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !(c == heap.CmpGreater || c == heap.CmpEqual) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotEq, bytecode.OpJumpNotNe:
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.looseEquals(regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if r != (i.Op == bytecode.OpJumpNotEq) {
@@ -1019,7 +966,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotLtK:
 			x := regs[i.B]
 			if !x.IsNumber() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				if !x.IsNumber() {
@@ -1035,7 +981,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotLeK:
 			x := regs[i.B]
 			if !x.IsNumber() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				if !x.IsNumber() {
@@ -1051,7 +996,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotGtK:
 			x := regs[i.B]
 			if !x.IsNumber() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				if !x.IsNumber() {
@@ -1067,7 +1011,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotGeK:
 			x := regs[i.B]
 			if !x.IsNumber() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				if !x.IsNumber() {
@@ -1083,7 +1026,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotSEqK:
 			if x := regs[i.B]; !x.IsNumber() || x.Number() != fp.Consts()[i.C].Number() {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1091,7 +1033,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotSNeK:
 			if x := regs[i.B]; x.IsNumber() && x.Number() == fp.Consts()[i.C].Number() {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1099,7 +1040,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotSEqP:
 			if heap.ValueRawObject(regs[i.B]) != primObjects[i.C] {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1107,7 +1047,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpNotSNeP:
 			if heap.ValueRawObject(regs[i.B]) == primObjects[i.C] {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1115,7 +1054,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpJumpIfInt:
 			if x := regs[i.B]; x.IsNumber() && x.Number() == float64(i.C) {
 				if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1123,7 +1061,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpLoopIf:
 			if heap.ToBoolean(regs[i.B]) {
 				if heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1145,7 +1082,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 				if r {
 					if heap.PollerInterrupted(&ag.space.Poller) {
-						ag.frames[len(ag.frames)-1].pc = pc
 						ag.Poll()
 					}
 					pc = int(i.A)
@@ -1153,7 +1089,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				enterQuiet = true
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.loopHolds(i.Op, x, y)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if r {
@@ -1163,7 +1098,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				pc = int(i.A)
 			}
 		case bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.loopHoldsK(i.Op, regs[i.B], fp.Consts()[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if r {
@@ -1175,7 +1109,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpLoopSEqP, bytecode.OpLoopSNeP, bytecode.OpLoopNullish, bytecode.OpLoopNotNullish:
 			if ag.loopHoldsP(i.Op, regs[i.B], i.C) {
 				if heap.PollerInterrupted(&ag.space.Poller) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.Poll()
 				}
 				pc = int(i.A)
@@ -1192,14 +1125,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if f != nil && argc <= 1 && !ag.disableQuietKernels && !heap.PollerInterrupted(&ag.space.Poller) {
 				switch {
 				case argc == 1 && f == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayPrototypePush):
-					ag.frames[len(ag.frames)-1].pc = pc
 					if v, ok := ArrayPushKernel(ag.active.Quiet(), callThis, regs[firstArgReg]); ok {
 						regs[ret] = v
 						continue
 					}
 					methodDeclined = true
 				case argc == 0 && f == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayPrototypePop):
-					ag.frames[len(ag.frames)-1].pc = pc
 					if v, ok := quiet.ArrayPopKernel(ag.active.Quiet(), callThis); ok {
 						regs[ret] = v
 						continue
@@ -1222,6 +1153,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpApplyFwd, bytecode.OpTailApplyFwd:
 			argsReg := fp.Code()[pc].A
 			pc++
+			curFr.pc = pc
 			b := int(i.B)
 			if !regs[argsReg].IsUndefined() || regs[b].IsUndefined() || heap.ValueRawObject(regs[b]) != heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicFunctionPrototypeApply) {
 				// Once exposed, the arguments object's length and indexed properties can change.
@@ -1241,24 +1173,22 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				// that its tests do not add to the registers that the dispatch loop keeps live.
 				if f := heap.ValueRawObject(regs[b+1]); !fp.HeapRegs() && f != nil && heap.ObjectFn(f) != nil && !heap.PollerInterrupted(&ag.space.Poller) {
 					if c := heap.ObjectFn(f).Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
-						n := len(ag.frames)
-						cur := &ag.frames[n-1]
-						argc := cur.argc
+						n := ag.frames.len()
+						argc := curFr.argc
 						need := min(argc, c.Nparams())
-						argBase := cur.base + fp.Nregs() + 1
+						argBase := curFr.base + fp.Nregs() + 1
 						end := argBase + c.Nregs() + 1
 						// The frames have room for at most maxFrames.
-						if need <= poll.Interval && (need <= fp.Nparams() || cur.extraBase >= 0) && (argc <= c.Nparams() || !c.NeedsExtra()) && end+stackHeadroom <= len(ag.stack) && n < cap(ag.frames) {
+						if need <= poll.Interval && (need <= fp.Nparams() || curFr.extraBase >= 0) && (argc <= c.Nparams() || !c.NeedsExtra()) && end+stackHeadroom <= len(ag.stack) && ag.frames.hasSlot(n) {
 							k := min(need, fp.Nparams())
 							for j := range k {
 								ag.stack[argBase+j] = regs[j]
 							}
 							for j := k; j < need; j++ {
-								ag.stack[argBase+j] = ag.stack[cur.extraBase+j-k]
+								ag.stack[argBase+j] = ag.stack[curFr.extraBase+j-k]
 							}
 							// The frame is pushed as in OpCall's case in the fast switch.
 							this := regs[i.C]
-							cur.pc = pc
 							ag.stackHigh = max(ag.stackHigh, end)
 							if from, to := c.FirstCleared(need), c.Nclear(); from < to {
 								clearFrameRegs(ag.stack[argBase:], from, to)
@@ -1266,9 +1196,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							if validateExec {
 								poisonFrameRegs(ag.stack[argBase:], c)
 							}
-							ag.frames = ag.frames[:n+1]
-							ag.framesHigh = max(ag.framesHigh, n+1)
-							fr := &ag.frames[n]
+							fr := ag.frames.pushFast()
 							fr.fp, fr.cl, fr.this = c, f, this
 							// The callee belongs to the current realm, which is that of the running frame.
 							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, argBase, i.A, c.PlainReturn(), argc, -1
@@ -1293,9 +1221,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpCallEvalSpread:
 			// A direct eval, or the spread call of the case below for any other function.
 			pc++
-			ag.frames[len(ag.frames)-1].pc = pc
-			if v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), -1); ok {
-				regs = ag.reload(regs, ag.frameBase(), fp)
+			curFr.pc = pc
+			v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), -1)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			if ok {
 				regs[i.A] = v
 				continue
 			}
@@ -1304,21 +1233,19 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			b := int(i.B)
 			if i.Op == bytecode.OpSuperSpread && i.C != 0 {
 				f, newTarget, ret = heap.ValueRawObject(regs[b]), heap.ValueRawObject(regs[b+1]), i.A
-				cur := &ag.frames[len(ag.frames)-1]
-				argc = cur.argc
-				argBase = cur.top()
+				argc = curFr.argc
+				argBase = curFr.top()
 				if !ag.hasStack(argBase + argc) {
-					cur.pc = pc
 					ag.growStack(argBase + argc)
 				}
-				regs = ag.reload(regs, cur.base, fp)
+				regs = ag.reload(regs, curFr.base, fp)
 				n := min(argc, fp.Nparams())
 				heap.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
-				heap.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(cur))
+				heap.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(curFr))
 				goto superCall
 			}
 			f, callThis, ret, isNew, newTarget = heap.ValueRawObject(regs[b]), regs[b+1], i.A, false, nil
-			argBase = ag.frames[len(ag.frames)-1].top()
+			argBase = curFr.top()
 			argc = ag.placeSpreadArgs(ag.active, heap.ValueRawObject(regs[b+2]), argBase, pc)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			switch i.Op {
@@ -1332,9 +1259,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpCallEval, bytecode.OpTailCallEval:
 			b := int(i.B)
 			pc++
-			ag.frames[len(ag.frames)-1].pc = pc
-			if v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), int(i.C)); ok {
-				regs = ag.reload(regs, ag.frameBase(), fp)
+			curFr.pc = pc
+			v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), int(i.C))
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			if ok {
 				regs[i.A] = v
 				continue
 			}
@@ -1354,9 +1282,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpTailCallEvalSpread:
 			// A direct eval, or the spread call of the case below for any other function.
 			pc++
-			ag.frames[len(ag.frames)-1].pc = pc
-			if v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), -1); ok {
-				regs = ag.reload(regs, ag.frameBase(), fp)
+			curFr.pc = pc
+			v, ok := ag.active.callEval(slices.Clip(regs), i, int(fp.Code()[pc-1].A), -1)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			if ok {
 				regs[i.A] = v
 				continue
 			}
@@ -1372,6 +1301,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			b := int(i.B)
 			site := fp.Code()[pc].A
 			pc++
+			curFr = ag.frames.top()
+			curFr.pc = pc
 			f, argc, ret = heap.ValueRawObject(regs[b]), int(i.C), i.A
 			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && !heap.ObjectFn(f).IsDerived() {
 				// The common case: a plain constructor function, whose prototype property is cached.
@@ -1384,7 +1315,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					proto = heap.ObjectRaw(f).Slot(int(c.Slot()))
 				} else {
-					ag.frames[len(ag.frames)-1].pc = pc
 					proto, _ = ag.active.getNamed(heap.RawObjectValue(f), ag.Key(heap.KeyPrototype), c)
 					regs = ag.reload(regs, ag.frameBase(), fp)
 				}
@@ -1404,7 +1334,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if fnCode.Caches() == nil {
 					fnCode.Prepare()
 				}
-				if sc := fnCode.SimpleCtor(); sc != nil && !heap.ObjectFn(f).HasFields() && fnCode.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && len(ag.frames) < maxFrames {
+				if sc := fnCode.SimpleCtor(); sc != nil && !heap.ObjectFn(f).HasFields() && fnCode.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames {
 					finalShape := sc.CachedOut()
 					if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
 						finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
@@ -1418,7 +1348,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						goto afterSimpleNew
 					}
 				}
-				if fc := fnCode.ForwardCtor(); fc != nil && fnCode.Realm() == fp.Realm() && heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply) != nil && !heap.PollerInterrupted(&ag.space.Poller) && len(ag.frames)+1 < maxFrames {
+				if fc := fnCode.ForwardCtor(); fc != nil && fnCode.Realm() == fp.Realm() && heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply) != nil && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len()+1 < maxFrames {
 					applyFn := heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply)
 					if target, finalShape := fc.Resolve(shape, heap.ValueRawObject(proto), applyFn, heap.SpaceProtoEpoch(&ag.space)); target != nil {
 						tCode := heap.ObjectFn(target).Code()
@@ -1466,8 +1396,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			for pc < len(fp.Code()) {
 				next := &fp.Code()[pc]
 				if next.Op == bytecode.OpReturn {
-					n := len(ag.frames) - 1
-					done := &ag.frames[n]
+					n := ag.frames.len() - 1
+					done := ag.frames.at(n)
 					if !done.plainReturn || n == stop || (len(ag.openUpvals) != 0 && ag.openUpvals[len(ag.openUpvals)-1].Index() >= done.base) {
 						break
 					}
@@ -1485,8 +1415,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						done.isNew, done.newTarget = false, nil
 					}
 					callerRet := done.ret
-					ag.frames = ag.frames[:n]
-					fr := &ag.frames[n-1]
+					ag.frames.pop()
+					fr := ag.frames.at(n - 1)
 					fp, pc = fr.fp, fr.pc
 					if fp.HeapRegs() {
 						regs = fr.gen.regs
@@ -1517,16 +1447,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpReturn, bytecode.OpReturnUndef, bytecode.OpReturnDerived:
 			// The fast switch above pops the frame the same way for the returns that need none
 			// of the calls here.
-			n := len(ag.frames) - 1
+			n := ag.frames.len() - 1
 			if n != stop && heap.PollerInterrupted(&ag.space.Poller) {
-				ag.frames[n].pc = pc
 				ag.Poll()
 			}
 			r := heap.Undefined
 			if i.Op != bytecode.OpReturnUndef {
 				r = regs[i.A]
 			}
-			done := &ag.frames[n]
+			done := ag.frames.at(n)
 			if i.Op == bytecode.OpReturnDerived {
 				if !r.IsObject() {
 					if !r.IsUndefined() {
@@ -1547,7 +1476,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			ret = done.ret
 			*done = frame{}
-			ag.frames = ag.frames[:n]
+			ag.frames.pop()
 			if n == stop {
 				return r, execReturn
 			}
@@ -1573,18 +1502,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			goto throw
 
 		case bytecode.OpInitialYield:
-			n := len(ag.frames) - 1
-			cur := &ag.frames[n]
-			g := cur.gen
+			n := ag.frames.len() - 1
+			g := curFr.gen
 			g.pc = pc
-			g.scopes = cur.scopes
+			g.scopes = curFr.scopes
 			g.state = genSuspendedStart
-			cur.pc = pc
 			o := ag.active.newGeneratorObject(g)
-			cur = &ag.frames[n]
-			ret = cur.ret
-			*cur = frame{}
-			ag.frames = ag.frames[:n]
+			ret = curFr.ret
+			*curFr = frame{}
+			ag.frames.pop()
 			if n == stop {
 				return heap.RawObjectValue(o), execReturn
 			}
@@ -1593,23 +1519,21 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				goto enter
 			}
 		case bytecode.OpYield, bytecode.OpAwait:
-			n := len(ag.frames) - 1
-			cur := &ag.frames[n]
-			g := cur.gen
+			g := curFr.gen
 			v := regs[i.B]
 			g.resumeReg = i.A
 			g.pc = pc
-			g.scopes = cur.scopes
+			g.scopes = curFr.scopes
 			g.state = genSuspendedYield
 			g.awaiting = i.Op == bytecode.OpAwait
 			g.delegating = i.C != 0
-			*cur = frame{}
-			ag.frames = ag.frames[:n]
+			*curFr = frame{}
+			ag.frames.pop()
 			// A generator only ever runs as the frame its loop was started for.
 			return v, execYield
 		case bytecode.OpGenFinally:
 			if heap.ValueRawObject(regs[i.A+1]) == closeSignal {
-				g := ag.frames[len(ag.frames)-1].gen
+				g := curFr.gen
 				regs[i.A+1] = g.closeValue
 				g.closeValue = heap.Undefined
 				regs[i.A] = heap.Number(float64(i.B))
@@ -1617,11 +1541,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = heap.Number(1)
 			}
 		case bytecode.OpGenResumeMode:
-			g := ag.frames[len(ag.frames)-1].gen
+			g := curFr.gen
 			regs[i.A] = heap.Number(float64(g.mode))
 			g.mode = ResumeNext
 		case bytecode.OpYieldDelegateResult:
-			ag.frames[len(ag.frames)-1].pc = pc
 			r := regs[i.B]
 			if !r.IsObject() {
 				ag.active.ThrowTypeError("iterator result " + ag.DisplayString(r) + " is not an object")
@@ -1657,19 +1580,18 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			n := int(fp.Code()[pc].A)
 			base := int(i.C)
 			pc++
+			curFr.pc = pc
 			regs[i.A] = heap.RawObjectValue(heap.NewObjectLit(fp.ObjectLitShapes()[i.B], regs[base:base+n]))
 		case bytecode.OpNewArray:
 			regs[i.A] = heap.RawObjectValue(ag.active.NewEmptyArrayWithRoom(int(i.C)))
 		case bytecode.OpNewArrayK:
 			regs[i.A] = heap.RawObjectValue(heap.RealmNewArrayOfConstants(ag.active.realmPart, fp.Consts()[i.B:i.B+i.C]))
 		case bytecode.OpArrayPush:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.arrayAppend(heap.ValueRawObject(regs[i.A]), regs[i.B], heap.Undefined)
+			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpArrayHole:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.arrayHole(heap.ValueRawObject(regs[i.A]))
 		case bytecode.OpArraySpread:
-			ag.frames[len(ag.frames)-1].pc = pc
 			o := heap.ValueRawObject(regs[i.A])
 			limit := -1
 			if i.C != 0 {
@@ -1678,18 +1600,14 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			ag.active.appendIterable(o, regs[i.B], limit)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSpreadArgs:
-			ag.frames[len(ag.frames)-1].pc = pc
 			o := ag.active.spreadArgs(regs[i.B])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = heap.RawObjectValue(o)
 		case bytecode.OpRegExp:
-			ag.frames[len(ag.frames)-1].pc = pc
 			regs[i.A] = heap.RawObjectValue(ag.active.newRegExpLiteral(&fp.RegExps()[i.B]))
 		case bytecode.OpRegExpArg:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, &fp.RegExps()[i.B])
 		case bytecode.OpRegExpMethod:
-			ag.frames[len(ag.frames)-1].pc = pc
 			site := &fp.RegExps()[i.B]
 			key := fp.Keys()[i.C]
 			compiled := site.State() != nil
@@ -1697,15 +1615,14 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if !ok {
 				this = ag.active.newRegExpLiteral(site)
 				m = ag.active.GetV(heap.RawObjectValue(this), key)
-			}
-			if !compiled || !ok {
+				regs = ag.reload(regs, ag.frameBase(), fp)
+			} else if !compiled {
 				regs = ag.reload(regs, ag.frameBase(), fp)
 			}
 			regs[i.A], regs[i.A+1] = m, heap.RawObjectValue(this)
 		case bytecode.OpTemplate:
 			regs[i.A] = heap.RawObjectValue(ag.active.templateObject(&fp.Templates()[i.B]))
 		case bytecode.OpDefineField:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.defineField(heap.ValueRawObject(regs[i.A]), regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDefineFieldK:
@@ -1718,31 +1635,29 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				c.AddTo(o, regs[i.C])
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.defineFieldK(o, fp.Keys()[i.B], regs[i.C], c)
+			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDefineMethod:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.defineMethod(heap.ValueRawObject(regs[i.A]), regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDefineAccessor:
-			ag.frames[len(ag.frames)-1].pc = pc + 1
 			x := fp.Code()[pc]
 			pc++
+			curFr.pc = pc
 			ag.active.defineAccessor(heap.ValueRawObject(regs[i.A]), regs[i.B], heap.ValueRawObject(regs[i.C]), x.B != 0, x.A != 0)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSetFuncName:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.setFuncName(regs[i.A], regs[i.B], int(i.C))
+			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSetHome:
 			heap.ObjectOwnFunction(heap.ValueRawObject(regs[i.A])).SetHome(heap.ValueRawObject(regs[i.B]))
 		case bytecode.OpCopyProps:
-			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.copyDataProperties(heap.ValueRawObject(regs[i.A]), regs[i.B], nil)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpCopyPropsExcept:
-			ag.frames[len(ag.frames)-1].pc = pc + 1
 			n := int(fp.Code()[pc].A)
 			pc++
+			curFr.pc = pc
 			o := ag.active.NewOrdinaryObject()
 			excluded := cloneValues(ag.active, slices.Clip(regs)[i.C:int(i.C)+n])
 			ag.active.copyDataProperties(o, regs[i.B], excluded)
@@ -1761,12 +1676,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			pc, regs = ag.execClassDecorateImportOp(ag.active, fp, i, pc, regs)
 		case bytecode.OpCheckThisUninit:
 			if heap.ValueRawObject(regs[i.A]) != tdzObject {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.ThrowReferenceError("super constructor may only be called once")
 			}
 		case bytecode.OpRequireCoercible:
 			if regs[i.A].IsNullish() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				if regs[i.A].IsUndefined() {
 					ag.active.ThrowTypeError("cannot destructure 'undefined' as it is undefined")
 				}
@@ -1774,13 +1687,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 
 		case bytecode.OpForIn:
-			ag.frames[len(ag.frames)-1].pc = pc
 			it := ag.active.newForIn(regs[i.B])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = it
 			enterQuiet = true
 		case bytecode.OpForInNext:
-			ag.frames[len(ag.frames)-1].pc = pc
 			k, ok := ag.active.forInNext(heap.ValueRawObject(regs[i.B]))
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !ok {
@@ -1797,7 +1708,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A+1] = v
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			it, next := ag.active.getIterator(v, i.C == bytecode.IterAsync)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = it
@@ -1822,7 +1732,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					regs[i.A] = v
 					continue
 				}
-				ag.frames[len(ag.frames)-1].pc = pc
 				// A getter that throws finishes the iterator.
 				regs[i.B] = heap.Undefined
 				regs[i.B+1] = heap.Undefined
@@ -1833,7 +1742,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = v
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			{
 				// An iterator whose step throws counts as finished, so that it is not closed.
 				it := regs[i.B]
@@ -1856,7 +1764,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if it.IsUndefined() {
 				continue
 			}
-			ag.frames[len(ag.frames)-1].pc = pc
 			// A throw from next, done or an index getter finishes the iterator.
 			regs[i.A] = heap.Undefined
 			regs[i.A+1] = heap.Undefined
@@ -1879,7 +1786,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = it
 			regs[i.A+1] = next
 		case bytecode.OpIterRest:
-			ag.frames[len(ag.frames)-1].pc = pc
 			if heap.PollerInterrupted(&ag.space.Poller) {
 				ag.Poll()
 			}
@@ -1902,6 +1808,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			// step the iterator, which is already cleared when the step found it finished.
 			b := fp.Code()[pc].A
 			pc++
+			curFr.pc = pc
 			it, next := regs[i.B], regs[i.B+1]
 			if it.IsUndefined() {
 				continue
@@ -1954,7 +1861,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			if heap.ValueRawObject(next) == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayIteratorPrototypeNext) {
 				// Reading an array entry can run JavaScript. A throwing step finishes the iterator.
-				ag.frames[len(ag.frames)-1].pc = pc
 				regs[i.B] = heap.Undefined
 				x, y, st = ag.active.arrayIteratorPairStep(it, next)
 				regs = ag.reload(regs, ag.frameBase(), fp)
@@ -1984,7 +1890,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				continue
 			}
 			regs[i.A] = heap.Undefined
-			ag.frames[len(ag.frames)-1].pc = pc
 			pending := i.B >= 0 && heap.ValueRawObject(regs[i.B]) != closeSignal
 			if it.IsNumber() {
 				o := heap.ValueRawObject(regs[i.A+1])
@@ -1995,7 +1900,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpIterCall:
-			ag.frames[len(ag.frames)-1].pc = pc
 			{
 				it := regs[i.B]
 				m := ag.active.GetMethod(it, fp.Keys()[i.C])
@@ -2011,7 +1915,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A+1] = heap.True
 			}
 		case bytecode.OpIterReturn:
-			ag.frames[len(ag.frames)-1].pc = pc
 			{
 				it := regs[i.B]
 				regs[i.B] = heap.Undefined
@@ -2022,11 +1925,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpIterCheckResult:
 			if !regs[i.A].IsObject() {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwNotIterResult(regs[i.A])
 			}
 		case bytecode.OpIterResultValue:
-			ag.frames[len(ag.frames)-1].pc = pc
 			{
 				v, done := ag.active.iterResultValue(regs[i.B])
 				regs = ag.reload(regs, ag.frameBase(), fp)
@@ -2056,7 +1957,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	arith:
 		{
-			ag.frames[len(ag.frames)-1].pc = pc
 			op := i.Op
 			if op == bytecode.OpMulAdd || op == bytecode.OpMulSub {
 				op = bytecode.OpMul
@@ -2069,7 +1969,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	arithK:
 		{
-			ag.frames[len(ag.frames)-1].pc = pc
 			var rhs heap.Value
 			switch i.Op {
 			case bytecode.OpBitOrK, bytecode.OpBitAndK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
@@ -2085,9 +1984,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	readProperty:
 		{
-			fr := &ag.frames[len(ag.frames)-1]
-			base, dst := fr.base, i.A
-			fr.pc = pc
+			base, dst := curFr.base, i.A
 			var val heap.Value
 			var getter *heap.Object
 			switch i.Op {
@@ -2118,12 +2015,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	writeProperty:
 		{
-			fr := &ag.frames[len(ag.frames)-1]
-			base := fr.base
+			base := curFr.base
 			switch i.Op {
 			case bytecode.OpSetProp:
 				if setter == nil {
-					fr.pc = pc
 					var ok bool
 					setter, ok = ag.active.setNamed(receiver, name, rhs, site)
 					if !ok && i.Strict() {
@@ -2131,21 +2026,17 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 				}
 			case bytecode.OpSetGlobal:
-				fr.pc = pc
 				ag.active.setGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Strict())
 			case bytecode.OpPutGlobal:
-				fr.pc = pc
 				ag.active.putGlobal(fp.Keys()[i.B], rhs, &fp.Globals()[i.C], i.Strict())
 			case bytecode.OpSetIndex, bytecode.OpSetIndexInt:
-				fr.pc = pc
 				setter = ag.active.setValue(receiver, key, rhs, i.Strict())
 			default:
 				panic("engine: unexpected property write opcode: " + i.Op.String())
 			}
 			if setter != nil {
-				argBase = ag.frames[len(ag.frames)-1].top()
+				argBase = curFr.top()
 				if !ag.hasStack(argBase + 1) {
-					ag.frames[len(ag.frames)-1].pc = pc
 					ag.growStack(argBase + 1)
 				}
 				ag.stack[argBase] = rhs
@@ -2161,31 +2052,31 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	callAbove:
 		// A call without arguments, such as a getter.
-		argBase = ag.frames[len(ag.frames)-1].top()
+		argBase = curFr.top()
 		isNew, newTarget = false, nil
 		goto call
 
 	forward:
 		// A call with the arguments of the running function.
+		if validateExec {
+			ag.checkFramePC(pc)
+		}
 		if (i.Op == bytecode.OpCallFwd || i.Op == bytecode.OpTailCallFwd) && (!regs[i.C].IsUndefined() || !heap.SpaceArrayIterationUnmodified(&ag.space, ag.active.realmPart)) {
-			ag.frames[len(ag.frames)-1].pc = pc
 			args := ag.active.spreadArgs(ag.active.forwardedArguments(i.C))
 			ret, isNew, newTarget = i.A, false, nil
-			argBase = ag.frames[len(ag.frames)-1].top()
+			argBase = curFr.top()
 			argc = ag.placeSpreadArgs(ag.active, args, argBase, pc)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		} else {
-			cur := &ag.frames[len(ag.frames)-1]
-			argc, ret, isNew, newTarget = cur.argc, i.A, false, nil
-			argBase = cur.top()
+			argc, ret, isNew, newTarget = curFr.argc, i.A, false, nil
+			argBase = curFr.top()
 			if !ag.hasStack(argBase + argc) {
-				cur.pc = pc
 				ag.growStack(argBase + argc)
 			}
-			regs = ag.reload(regs, cur.base, fp)
+			regs = ag.reload(regs, curFr.base, fp)
 			n := min(argc, fp.Nparams())
 			heap.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
-			heap.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(cur))
+			heap.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(curFr))
 		}
 		if i.Op == bytecode.OpTailApplyFwd || i.Op == bytecode.OpTailCallFwd {
 			goto tailCall
@@ -2198,19 +2089,19 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	call:
 		// regs is current and the arguments are on the stack from argBase on.
 		{
+			if validateExec {
+				ag.checkFramePC(pc)
+			}
 			if heap.PollerInterrupted(&ag.space.Poller) {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.Poll()
 				regs = ag.reload(regs, ag.frameBase(), fp)
 			}
 			if f == nil || heap.ObjectFn(f) == nil {
-				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwNotCallable(fp, pc, slices.Clip(regs))
 			}
 			fn := heap.ObjectFn(f)
 			if c := fn.Code(); c != nil && !c.IsGenerator() && !c.IsAsync() && (!fn.IsClassConstructor() || isNew || newTarget != nil) {
-				if len(ag.frames) >= maxFrames {
-					ag.frames[len(ag.frames)-1].pc = pc
+				if ag.frames.len() >= maxFrames {
 					ag.active.ThrowRangeError("maximum call stack size exceeded")
 				}
 				if site := c.ReturnedProperty(); site != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && callThis.IsObject() {
@@ -2237,20 +2128,19 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						}
 					}
 				}
-				if c.SimpleNewWrapper() != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && len(ag.frames)+1 < maxFrames {
+				if c.SimpleNewWrapper() != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len()+1 < maxFrames {
 					if v, ok := ag.trySimpleNewWrapper(ag.active, fp, c, ag.stack[argBase:argBase+argc]); ok {
 						regs[ret] = v
 						continue
 					}
 				}
-				ag.frames[len(ag.frames)-1].pc = pc
 				base := ag.pushFrame(f, callThis, argBase, argc, ret, isNew, newTarget)
 				fp = c
 				regs = ag.stack[base : base+c.Nregs()+1]
 				pc = 0
 				if r := c.ThisReg(); r >= 0 {
 					// Do what the first instruction does, and start after it.
-					if t := ag.frames[len(ag.frames)-1].this; !c.ThisSloppy() || t.IsObject() {
+					if t := ag.frames.top().this; !c.ThisSloppy() || t.IsObject() {
 						regs[r] = t
 						pc = 1
 					}
@@ -2302,7 +2192,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						}
 					}
 					// Numeric kernels cannot observe the frame. Record the call for the other paths.
-					ag.frames[len(ag.frames)-1].pc = pc
 					if !methodDeclined && info.Realm() == ag.active.realmPart {
 						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.Discard()
 						if v, ok := k.callMethod(info.Realm(), callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
@@ -2314,7 +2203,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						}
 					}
 				} else {
-					ag.frames[len(ag.frames)-1].pc = pc
 				}
 				// A native function of the current realm and a proxy are called directly.
 				if info.Realm() == ag.active.realmPart || info.Realm() == nil {
@@ -2330,7 +2218,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					continue
 				}
 			} else {
-				ag.frames[len(ag.frames)-1].pc = pc
 			}
 			if fn.Bound() != nil && !isNew && newTarget == nil && len(fn.Bound().Args()) == 0 {
 				f, callThis = ag.unbindPlain(f)
@@ -2339,7 +2226,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if c := fn.Code(); c != nil && c.IsGenerator() && !c.IsAsync() && fn.Bound() == nil {
 				// Run the generator up to its initial suspension as an ordinary frame.
 				ag.active.pushGenerator(f, callThis, ag.stack[argBase:argBase+argc], ret)
-				fr := &ag.frames[len(ag.frames)-1]
+				fr := ag.frames.top()
 				fp = fr.fp
 				regs = fr.gen.regs
 				pc = 0
@@ -2363,9 +2250,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	tailCall:
 		// A call in tail position, whose arguments are on the stack from argBase on.
 		{
-			n := len(ag.frames) - 1
-			cur := &ag.frames[n]
-			cur.pc = pc
+			if validateExec {
+				ag.checkFramePC(pc)
+			}
+			n := ag.frames.len() - 1
+			cur := curFr
 			if f == nil || heap.ObjectFn(f) == nil || cur.isNew || cur.newTarget != nil {
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				goto call
@@ -2390,7 +2279,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 			}
 			*cur = frame{}
-			ag.frames = ag.frames[:n]
+			ag.frames.pop()
 			if validateExec {
 				ag.checks.forget(n)
 			}
@@ -2407,7 +2296,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				ag.install(ucx)
 			}
 			if ag.active.replaceFrame(f, callThis, start, argBase, argc, callerRet) {
-				fr := &ag.frames[len(ag.frames)-1]
+				fr := ag.frames.top()
 				fp = fr.fp
 				regs = ag.stack[fr.base : fr.base+fp.Nregs()+1]
 				pc = 0
@@ -2430,7 +2319,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				ag.sp = start
 				return r, execReturn
 			}
-			fr := &ag.frames[n-1]
+			fr := ag.frames.at(n - 1)
 			fp = fr.fp
 			pc = fr.pc
 			regs = fr.registers(ag.stack)
@@ -2445,7 +2334,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	construct:
 		// new f(...) for anything but a plain constructor function.
 		{
-			ag.frames[len(ag.frames)-1].pc = pc
+			if validateExec {
+				ag.checkFramePC(pc)
+			}
 			if f == nil || heap.ObjectFn(f) == nil || !ag.active.IsConstructor(f) {
 				ag.active.throwNotConstructor(fp, pc, slices.Clip(regs))
 			}
@@ -2464,14 +2355,16 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	superCall:
 		// super(...): f is the super constructor and newTarget the new.target of the running one.
 		{
-			ag.frames[len(ag.frames)-1].pc = pc
+			if validateExec {
+				ag.checkFramePC(pc)
+			}
 			parent := f
 			if parent == nil || heap.ObjectFn(parent) == nil || !ag.active.IsConstructor(parent) {
 				ag.active.ThrowTypeError("super constructor is not a constructor")
 			}
 			if pfn := heap.ObjectFn(parent); pfn.Code() != nil && pfn.Bound() == nil && pfn.Info() == nil &&
 				!pfn.Code().IsGenerator() && !pfn.Code().IsAsync() && pfn.Code().Realm() == fp.Realm() &&
-				!heap.PollerInterrupted(&ag.space.Poller) && len(ag.frames) < maxFrames {
+				!heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames {
 				pCode := pfn.Code()
 				if pCode.Caches() == nil {
 					pCode.Prepare()
@@ -2514,7 +2407,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		}
 
 	throw:
-		ag.frames[len(ag.frames)-1].pc = pc
 		if v, st := ag.unwind(stop); st != execCatch {
 			return v, st
 		}
@@ -2522,7 +2414,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			ag.Poll()
 		}
 		{
-			fr := &ag.frames[len(ag.frames)-1]
+			fr := ag.frames.top()
 			fp = fr.fp
 			pc = fr.pc
 			regs = fr.registers(ag.stack)

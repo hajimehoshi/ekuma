@@ -25,10 +25,10 @@ func (ag *agent) cacheFailure(fp *heap.FuncProto, pc int, cache string, key *hea
 	}
 	msg := heap.CacheMismatch(cache, got, want)
 	if fp == nil {
-		if len(ag.frames) == 0 {
+		if ag.frames.len() == 0 {
 			return "engine: " + msg
 		}
-		fr := &ag.frames[len(ag.frames)-1]
+		fr := ag.frames.top()
 		// A frame that runs slow code continues after its instruction.
 		fp, pc = fr.fp, max(fr.pc-1, 0)
 	}

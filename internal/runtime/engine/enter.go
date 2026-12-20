@@ -154,7 +154,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
 	if !outermost {
-		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
+		cx.entryFrames = append(cx.entryFrames, cx.frames.len())
 		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
 	}
 	var completed bool
@@ -327,8 +327,9 @@ func (ag *agent) discardStack(force bool) {
 	}
 	ag.closeUpvals(0)
 	ag.openUpvals = nil
-	ag.stack, ag.frames, ag.natives, ag.entryFrames, ag.entryNatives = nil, nil, nil, nil, nil
-	ag.sp, ag.stackHigh, ag.framesHigh, ag.depth = 0, 0, 0, 0
+	ag.frames.reset()
+	ag.stack, ag.natives, ag.entryFrames, ag.entryNatives = nil, nil, nil, nil
+	ag.sp, ag.stackHigh, ag.depth = 0, 0, 0
 	ag.callerRealm = nil
 	ag.thrown = heap.Undefined
 	heap.SpaceClearKeptObjects(&ag.space)

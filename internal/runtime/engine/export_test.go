@@ -222,12 +222,10 @@ type Registers struct {
 func NewRegisters(f *bytecode.Func) *Registers {
 	fp := heap.NewFuncProto(nil, f, nil)
 	ag := &agent{
-		frames: []frame{{
-			fp: fp,
-		}},
 		active:        &ExecutionContext{},
 		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
+	ag.frames.push().fp = fp
 	ag.ensureStack(fp.Nregs() + 1)
 	return &Registers{
 		ag:   ag,
@@ -265,13 +263,11 @@ func (r *Registers) Get(i int) heap.Value {
 func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 	fp := heap.NewFuncProto(nil, f, nil)
 	ag := &agent{
-		frames: []frame{{
-			fp: fp,
-		}},
 		active:        &ExecutionContext{},
 		stack:         make([]heap.Value, fp.Nregs()+1),
 		maxStackSlots: limits.DefaultMaxStackSlots,
 	}
+	ag.frames.push().fp = fp
 	for _, pc := range pcs {
 		ag.checkStep(fp, pc, ag.stack)
 	}
@@ -436,8 +432,8 @@ func InitAllBuiltins(cx *ExecutionContext) {
 
 // RunningFunction returns the innermost running function written in JavaScript, or undefined.
 func RunningFunction(cx *ExecutionContext) heap.Value {
-	if n := len(cx.frames); n > 0 {
-		return heap.RawObjectValue(cx.frames[n-1].cl)
+	if cx.frames.len() > 0 {
+		return heap.RawObjectValue(cx.frames.top().cl)
 	}
 	return heap.Undefined
 }
@@ -961,7 +957,7 @@ func StackState(cx *ExecutionContext) (stackLen, stackHigh int) {
 
 // FrameCaps returns the backing capacities of cx's JS frame and native call stacks.
 func FrameCaps(cx *ExecutionContext) (framesCap, nativesCap int) {
-	return cap(cx.frames), cap(cx.natives)
+	return cx.frames.cap(), cap(cx.natives)
 }
 
 // OpenUpvalsCap returns the backing capacity of cx's open upvalues slice.

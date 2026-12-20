@@ -88,14 +88,14 @@ type execStep struct {
 // enterChecks forgets the instructions of the running frame and of the frames after it, which
 // an interpreter loop that starts or resumes the running frame leaves unchecked.
 func (ag *agent) enterChecks() {
-	ag.checks.forget(len(ag.frames) - 1)
+	ag.checks.forget(ag.frames.len() - 1)
 }
 
 // leaveChecks forgets the instructions of the frames that have ended or been suspended when an
 // interpreter loop returns.
 func (ag *agent) leaveChecks() {
 	ag.checkAbandoned(ag.depth)
-	ag.checks.forget(len(ag.frames))
+	ag.checks.forget(ag.frames.len())
 }
 
 // forget forgets the instructions of the frames from the index n on, without keeping their
@@ -115,8 +115,8 @@ func (c *execChecks) forget(n int) {
 // with the registers regs, and records the instruction at pc. fp is the code of the frame.
 func (ag *agent) checkStep(fp *heap.FuncProto, pc int, regs []heap.Value) {
 	c := &ag.checks
-	n := len(ag.frames) - 1
-	fr := &ag.frames[n]
+	n := ag.frames.len() - 1
+	fr := ag.frames.at(n)
 	if want := fr.fp.Nregs() + 1; len(regs) != want {
 		panic(validationFailure(fp, pc, fmt.Sprintf("register count is %d, want %d", len(regs), want)))
 	}
@@ -524,6 +524,13 @@ func validationFailure(fp *heap.FuncProto, pc int, msg string) string {
 func (ag *agent) checkActive(fp *heap.FuncProto) {
 	if ag.active.realmPart != fp.Realm() {
 		panic(fmt.Sprintf("engine: active context is not that of the running frame of %s", fp.Name()))
+	}
+}
+
+// checkFramePC verifies that the running frame's saved PC matches the interpreter's local pc.
+func (ag *agent) checkFramePC(pc int) {
+	if fr := ag.frames.top(); fr.pc != pc {
+		panic(validationFailure(fr.fp, max(pc-1, 0), fmt.Sprintf("frame pc is %d, want %d", fr.pc, pc)))
 	}
 }
 

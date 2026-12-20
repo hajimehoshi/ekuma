@@ -172,7 +172,7 @@ func (cx *ExecutionContext) disposeError(dc *DisposeCapability, e heap.Value) {
 	cx.Define(s, cx.Key(heap.KeyError), e, heap.FlagsHidden)
 	suppressed, _ := unpackException(dc.completion)
 	cx.Define(s, cx.Key(heap.KeySuppressed), suppressed, heap.FlagsHidden)
-	heap.ObjectSetExtState(s, cx.newErrorData(s, "", 0, len(cx.frames), len(cx.natives)))
+	heap.ObjectSetExtState(s, cx.newErrorData(s, "", 0, cx.frames.len(), len(cx.natives)))
 	dc.completion = heap.RawObjectValue(s)
 }
 

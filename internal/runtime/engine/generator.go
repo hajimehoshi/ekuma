@@ -149,7 +149,7 @@ func newGenerator(cx *ExecutionContext, f *heap.Object, this heap.Value, args []
 // pushes its frame, so that the caller can run it up to its initial suspension, which creates
 // the generator object.
 func (cx *ExecutionContext) pushGenerator(f *heap.Object, this heap.Value, args []heap.Value, ret int32) {
-	if len(cx.frames) >= maxFrames {
+	if cx.frames.len() >= maxFrames {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	g := newGenerator(cx, f, this, args)
@@ -205,7 +205,7 @@ func (cx *ExecutionContext) callCoroutine(f *heap.Object, this heap.Value, args 
 	}
 	sp := cx.sp
 	cx.pushGenerator(f, this, args, 0)
-	r := cx.run(len(cx.frames)-1, c.Realm())
+	r := cx.run(cx.frames.len()-1, c.Realm())
 	cx.sp = sp
 	return r
 }
@@ -235,14 +235,14 @@ func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v heap.Val
 		}
 	}
 	// The limits are checked while g can still be resumed later.
-	if len(caller.frames) >= maxFrames || caller.depth >= limits.MaxEngineDepth {
+	if caller.frames.len() >= maxFrames || caller.depth >= limits.MaxEngineDepth {
 		caller.ThrowRangeError("maximum call stack size exceeded")
 	}
 	sp := caller.sp
 	started := g.state == genSuspendedYield
 	g.mode = mode
 	caller.pushGenFrame(g, 0)
-	stop := len(caller.frames) - 1
+	stop := caller.frames.len() - 1
 	if started {
 		if mode == ResumeNext || g.delegating {
 			g.regs[g.resumeReg] = v

@@ -41,8 +41,8 @@ func (cx *ExecutionContext) innermostCall(f heap.Value) int {
 	if n := len(cx.entryFrames); n > 0 {
 		minFrame = cx.entryFrames[n-1]
 	}
-	i := len(cx.frames) - 1
-	for i >= minFrame && cx.frames[i].cl != o {
+	i := cx.frames.len() - 1
+	for i >= minFrame && cx.frames.at(i).cl != o {
 		i--
 	}
 	if i < minFrame {
@@ -54,7 +54,7 @@ func (cx *ExecutionContext) innermostCall(f heap.Value) int {
 // callArguments returns a new arguments object with the current arguments of the call of
 // frames[i], which are not mapped to its parameters.
 func (cx *ExecutionContext) callArguments(i int) *heap.Object {
-	fr := &cx.frames[i]
+	fr := cx.frames.at(i)
 	params := cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams())]
 	// The parameters now share their values with the arguments object.
 	for i, v := range params {
@@ -74,7 +74,7 @@ func (cx *ExecutionContext) callArguments(i int) *heap.Object {
 func (ag *agent) callerOf(i int) heap.Value {
 	// Eval code runs on behalf of the code that calls eval.
 	j := i - 1
-	for j >= 0 && ag.frames[j].fp.IsEval {
+	for j >= 0 && ag.frames.at(j).fp.IsEval {
 		j--
 	}
 	if j < 0 {
@@ -93,9 +93,9 @@ func (ag *agent) callerOf(i int) heap.Value {
 			return heap.Null
 		}
 	}
-	fp := ag.frames[j].fp
+	fp := ag.frames.at(j).fp
 	if fp.IsScript || fp.Strict() || fp.IsGenerator() || fp.IsAsync() {
 		return heap.Null
 	}
-	return heap.RawObjectValue(ag.frames[j].cl)
+	return heap.RawObjectValue(ag.frames.at(j).cl)
 }

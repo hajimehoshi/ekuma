@@ -421,7 +421,7 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 		minNative = cx.entryNatives[n-1]
 	}
 	j := len(cx.natives) - 1
-	for i := len(cx.frames); i >= minFrame; i-- {
+	for i := cx.frames.len(); i >= minFrame; i-- {
 		for ; j >= minNative && cx.natives[j].frames >= i; j-- {
 			if fn := heap.ObjectFn(cx.natives[j].f); fn != nil {
 				if info := fn.Info(); info != nil {
@@ -437,7 +437,7 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 		if i == minFrame {
 			break
 		}
-		fr := &cx.frames[i-1]
+		fr := cx.frames.at(i - 1)
 		if fr.skipActiveScript {
 			continue
 		}
