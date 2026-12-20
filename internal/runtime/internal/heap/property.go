@@ -434,7 +434,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	ne := len(fromElems)
 	ns := int(s.count)
 	fromSlots := from.slotsSlice()[:ns]
-	if ne > 0 && ne <= poll.Interval && dst.slotRoom() < ns {
+	if ne > 0 && ne <= MaxInlineObjectValues && dst.slotRoom() < ns {
 		buf := poll.MakeSlice[Value](&s.space.Poller, ne+ns)
 		copy(buf[:ne], fromElems)
 		copy(buf[ne:], fromSlots)
@@ -496,6 +496,21 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.shape = s
 		copy(buf[:ns], fromSlots)
 		o.initSlots(buf[:ns])
+		return o, true
+	}
+	if ne > MaxInlineObjectValues {
+		// Keep named property slots separate from large element arrays so deleting
+		// elements can release the element backing storage independently.
+		poll.BeforeAlloc(r, ns)
+		o, slots := newTailObjectWithStorage(ns)
+		o.kind = KindObject
+		o.pinned &^= pinnedElems
+		o.shape = s
+		copy(slots[:ns], fromSlots)
+		o.initSlots(slots[:ns])
+		elems := poll.MakeSlice[Value](&r.Poller, ne)
+		copy(elems, fromElems)
+		o.initElems(elems)
 		return o, true
 	}
 	total := ne + ns
