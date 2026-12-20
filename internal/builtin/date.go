@@ -59,8 +59,8 @@ func makeDate(c *[dateComponentCount]float64) float64 {
 func dateStringOffset(cx *engine.ExecutionContext, tz datetime.TimeZone, tv float64) (float64, string) {
 	offset, name := tz.Offset(tv)
 	if h := intlHooksOf(cx); h.DateTimeZoneName != nil {
-		if tzOff, ok := datetime.MinuteOffsetFromMilliseconds(offset); ok {
-			if s := h.DateTimeZoneName(cx, tz, int64(tv), tzOff); s != "" {
+		if math.Trunc(offset) == offset && offset > -86400000 && offset < 86400000 {
+			if s := h.DateTimeZoneName(cx, tz, int64(tv), int64(offset)); s != "" {
 				name = s
 			}
 		}

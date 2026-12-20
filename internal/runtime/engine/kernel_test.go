@@ -404,7 +404,7 @@ func TestKernels(t *testing.T) {
 func TestDateNameHookPreservesNativeFrame(t *testing.T) {
 	var hook heap.Value
 	builtin.SetIntlHooks(builtin.IntlHooks{
-		DateTimeZoneName: func(cx *engine.ExecutionContext, _ datetime.TimeZone, _ int64, _ datetime.MinuteOffset) string {
+		DateTimeZoneName: func(cx *engine.ExecutionContext, _ datetime.TimeZone, _, _ int64) string {
 			return string(cx.Call(hook.Object(), heap.Undefined).String())
 		},
 	})

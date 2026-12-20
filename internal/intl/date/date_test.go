@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/intl/date"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
 
@@ -1134,6 +1136,29 @@ func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestDateTimeZoneNameSubMinuteOffset(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("no time zone database: %v", err)
+	}
+	tz := datetime.LocationZone(loc)
+	// In 1800, America/New_York observed local mean time (-04:56:02 = -17762000 ms).
+	instant := time.Date(1800, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	exactOff, _ := tz.Offset(float64(instant))
+	if exactOff != -17762000 {
+		t.Skipf("unexpected historical offset %v ms for America/New_York", exactOff)
+	}
+
+	l := locale.DataLocale("en-US")
+	if got := date.DateTimeZoneName(l, tz, instant, -17762000); got != "Eastern Standard Time" {
+		t.Errorf("DateTimeZoneName with exact offset = %q, want %q", got, "Eastern Standard Time")
+	}
+	// Truncating to whole minutes (-04:56:00 = -17760000 ms) must not match.
+	if got := date.DateTimeZoneName(l, tz, instant, -17760000); got != "" {
+		t.Errorf("DateTimeZoneName with truncated offset = %q, want empty", got)
+	}
 }
 
 func BenchmarkDateFormatGMT(b *testing.B) {
