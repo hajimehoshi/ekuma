@@ -207,6 +207,11 @@ func (c *PromiseCapability) SetOnSettle(reject bool, f func()) {
 	}
 }
 
+// ReleaseCombinator detaches any pending combinator reactions registered on c.
+func (c *PromiseCapability) ReleaseCombinator(p poll.Poller) {
+	c.releaseCombinator(p)
+}
+
 func (c *PromiseCapability) releaseCombinator(p poll.Poller) {
 	var pacer poll.Pacer
 	for c.pending != nil {
@@ -241,6 +246,15 @@ func (c *PromiseCapability) markResolved() (*heap.Object, *heap.RealmPart, bool)
 // Promise returns the [[Promise]] of c.
 func (c *PromiseCapability) Promise() heap.Value {
 	return heap.RawObjectValue(c.promise)
+}
+
+// TakePromise returns the [[Promise]] of c and clears it on non-intrinsic capabilities.
+func (c *PromiseCapability) TakePromise() heap.Value {
+	p := c.promise
+	if !c.intrinsic {
+		c.promise = nil
+	}
+	return heap.RawObjectValue(p)
 }
 
 type jobKind uint8
@@ -627,33 +641,60 @@ type combinatorReaction struct {
 	next  *combinatorReaction
 }
 
+func isIntrinsicPromiseCtor(o *heap.Object) bool {
+	if o == nil {
+		return false
+	}
+	fn := heap.ObjectFn(o)
+	if fn == nil || fn.Info() == nil {
+		return false
+	}
+	r := fn.Info().Realm()
+	return r != nil && o == heap.RealmIntrinsic(r, heap.IntrinsicPromise)
+}
+
 // InvokeCombinatorThen invokes then with the two handlers of a promise combinator.
+// allSettled indicates that both handlers become inert once the combinator is discarded.
 func (cx *ExecutionContext) InvokeCombinatorThen(c *PromiseCapability, input, fulfilled, rejected heap.Value,
-	nativeThen heap.Native, speciesConstructor func(*ExecutionContext, *heap.Object, *heap.Object) *heap.Object) {
+	nativeThen heap.Native, speciesConstructor func(*ExecutionContext, *heap.Object, *heap.Object) *heap.Object, allSettled bool) {
 	then := cx.GetV(input, cx.Key(heap.KeyThen))
 	p, f := heap.ValueRawObject(input), heap.ValueRawObject(then)
 	if !IsPromise(input) || !then.IsCallable() || !isIntrinsicNative(f, nativeThen) ||
-		heap.ObjectFn(f).Info().Realm() != cx.realmPart || heap.PollerInterrupted(&cx.space.Poller) {
+		heap.PollerInterrupted(&cx.space.Poller) {
 		cx.CallValue(then, input, fulfilled, rejected)
 		return
 	}
 
-	// Only a shared intrinsic pair makes both handlers inert on the first call.
+	// Only a shared intrinsic pair makes both handlers inert on the first call,
+	// unless allSettled guards both handlers with its own discard state.
 	var state *promiseResolvingState
 	if !c.intrinsic {
 		state = resolvingState(c.resolve)
-		if state == nil || state != resolvingState(c.reject) {
+		if !allSettled && (state == nil || state != resolvingState(c.reject)) {
 			cx.CallValue(then, input, fulfilled, rejected)
 			return
 		}
 	}
 
+	if r := heap.ObjectFn(f).Info().Realm(); r != nil && r != cx.realmPart {
+		thenCx := cx.functionContext(f)
+		thenCx.Run(func() {
+			thenCx.invokeCombinatorThenInRealm(c, state, p, f, input, fulfilled, rejected, speciesConstructor)
+		})
+		return
+	}
+	cx.invokeCombinatorThenInRealm(c, state, p, f, input, fulfilled, rejected, speciesConstructor)
+}
+
+func (cx *ExecutionContext) invokeCombinatorThenInRealm(c *PromiseCapability, state *promiseResolvingState,
+	p, f *heap.Object, input, fulfilled, rejected heap.Value,
+	speciesConstructor func(*ExecutionContext, *heap.Object, *heap.Object) *heap.Object) {
 	// SpeciesConstructor can run user code, including settling either promise.
 	cx.pushNative(f, input, nil)
 	ctor := cx.Intrinsic(heap.IntrinsicPromise)
 	species := speciesConstructor(cx, p, ctor)
 	switch {
-	case species != ctor:
+	case species != ctor && !isIntrinsicPromiseCtor(species):
 		derived := cx.NewPromiseCapability(heap.RawObjectValue(species))
 		cx.PerformPromiseThen(input, fulfilled, rejected, derived)
 	case promiseOf(p).state != promisePending:
@@ -691,7 +732,7 @@ func (cx *ExecutionContext) PerformPromiseThen(p heap.Value, onFulfilled, onReje
 	if c == nil {
 		return heap.Undefined
 	}
-	return heap.RawObjectValue(c.promise)
+	return c.TakePromise()
 }
 
 func (cx *ExecutionContext) addHandlerReaction(p *heap.Object, onFulfilled, onRejected heap.Value, c *PromiseCapability, handle *reactionHandle) {
@@ -886,7 +927,7 @@ func (cx *ExecutionContext) PromiseResolve(c *heap.Object, x heap.Value) heap.Va
 	}
 	pc := cx.NewPromiseCapability(heap.RawObjectValue(c))
 	cx.CallCapabilityResolve(pc, x)
-	return heap.RawObjectValue(pc.promise)
+	return pc.TakePromise()
 }
 
 // Await implements Await for a built-in async function: k continues the function in

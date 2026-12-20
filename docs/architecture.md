@@ -230,10 +230,10 @@ holding the shared data block lock for each batch. The waiting agent settles the
 when it runs jobs.
 
 Promise combinators release collected elements on abrupt iteration or when the intrinsic function
-that consumes them is claimed. Pending intrinsic reactions can be detached once both
-handlers become inert.
-Ekuma makes no general guarantee of early collection for user wrappers around cross-realm
-`PromiseResolve`.
+that consumes them is claimed. Pending intrinsic reactions (including cross-realm intrinsic
+`Promise.prototype.then` reactions) can be detached once both handlers become inert.
+Built-in `PromiseResolve` still wraps cross-realm promises per spec, and Ekuma makes no general
+guarantee of early collection for those wrappers.
 
 Long-running operations across parsing, compilation, execution, regular expressions, string and
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"runtime"
 	"testing"
+	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
 func TestReusedResolvingFunctionsReleaseCombinatorStorage(t *testing.T) {
@@ -77,5 +80,258 @@ func TestPromiseCombinatorDetachesPendingReactions(t *testing.T) {
 	evalHelperTestScript(t, cx, "late.js", "pending.reject(1)")
 	if _, ok := cx.TakeUnhandledRejection(); ok {
 		t.Error("detached input lost its handled status")
+	}
+}
+
+func TestNonIntrinsicPromiseCapabilityReleasesReturnedPromise(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "ThenSpecies",
+			src: `
+				var pending = Promise.withResolvers();
+				var settled = [];
+				function C(exec) {
+					exec(v => settled.push("resolve:" + v), r => settled.push("reject:" + r));
+					return {};
+				}
+				var base = pending.promise;
+				base.constructor = { [Symbol.species]: C };
+				var target = base.then(x => x + 1);
+				globalThis.resolvePending = () => pending.resolve(41);
+				target
+			`,
+		},
+		{
+			name: "Combinator",
+			src: `
+				var pending = Promise.withResolvers();
+				var settled = [];
+				function C(exec) {
+					exec(v => settled.push("resolve:" + v), r => settled.push("reject:" + r));
+					return {};
+				}
+				C.resolve = x => x;
+				var target = Promise.all.call(C, [pending.promise]);
+				globalThis.resolvePending = () => pending.resolve(42);
+				target
+			`,
+		},
+		{
+			name: "PromiseResolve",
+			src: `
+				var pending = Promise.withResolvers();
+				var settled = [];
+				function C(exec) {
+					exec(v => settled.push("resolve:" + v), r => settled.push("reject:" + r));
+					return {};
+				}
+				var target = Promise.resolve.call(C, pending.promise);
+				globalThis.resolvePending = () => pending.resolve(42);
+				target
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var wp weak.Pointer[heap.Object]
+			func() {
+				v := evalHelperTestScript(t, cx, "target.js", tc.src)
+				wp = weak.Make(v.Object())
+				evalHelperTestScript(t, cx, "drop.js", "target = null")
+			}()
+			for range 10 {
+				runtime.GC()
+				if wp.Value() == nil {
+					break
+				}
+			}
+			if wp.Value() != nil {
+				t.Errorf("%s: non-intrinsic capability promise was retained while reaction was pending", tc.name)
+			}
+			evalHelperTestScript(t, cx, "settle.js", "resolvePending()")
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+			got := string(cx.ToString(evalHelperTestScript(t, cx, "check.js", "settled.join(',')")))
+			if got == "" {
+				t.Errorf("%s: settling pending promise did not invoke capability resolve function", tc.name)
+			}
+		})
+	}
+}
+
+func TestPromiseAllSettledDetachesPendingReactions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  string
+		settle string
+	}{
+		{
+			name: "AllSettledSharedResolveOnly",
+			setup: `
+				const pending = Promise.withResolvers(), pair = Promise.withResolvers();
+				function C(exec) {
+					exec(pair.resolve, () => {});
+					return pair.promise;
+				}
+				C.resolve = x => x;
+				for (let i = 0; i < 32; i++) {
+					Promise.allSettled.call(C, [pending.promise]);
+				}
+				pending.promise
+			`,
+			settle: "pair.resolve(1)",
+		},
+		{
+			name: "AllSettledCustomAbruptIteration",
+			setup: `
+				const pending = Promise.withResolvers();
+				function C(exec) {
+					exec(() => {}, () => {});
+					return {};
+				}
+				C.resolve = x => x;
+				for (let i = 0; i < 32; i++) {
+					Promise.allSettled.call(C, {
+						[Symbol.iterator]() {
+							let step = 0;
+							return {
+								next() {
+									if (step++ === 0) return { value: pending.promise, done: false };
+									throw new Error("boom");
+								}
+							};
+						}
+					});
+				}
+				pending.promise
+			`,
+			settle: "",
+		},
+		{
+			name: "AllSettledKeyedSharedResolveOnly",
+			setup: `
+				const pending = Promise.withResolvers(), pair = Promise.withResolvers();
+				function C(exec) {
+					exec(pair.resolve, () => {});
+					return pair.promise;
+				}
+				C.resolve = x => x;
+				for (let i = 0; i < 32; i++) {
+					Promise.allSettledKeyed.call(C, { a: pending.promise });
+				}
+				pending.promise
+			`,
+			settle: "pair.resolve(1)",
+		},
+		{
+			name: "AllSettledKeyedCustomAbruptGet",
+			setup: `
+				const pending = Promise.withResolvers();
+				function C(exec) {
+					exec(() => {}, () => {});
+					return {};
+				}
+				C.resolve = x => x;
+				const input = {
+					a: pending.promise,
+					get b() { throw new Error("boom"); }
+				};
+				for (let i = 0; i < 32; i++) {
+					Promise.allSettledKeyed.call(C, input);
+				}
+				pending.promise
+			`,
+			settle: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			p := evalHelperTestScript(t, cx, "setup.js", tc.setup)
+			runtime.GC()
+			if tc.settle != "" {
+				evalHelperTestScript(t, cx, "settle.js", tc.settle)
+			}
+			if n, capacity, _ := engine.PromiseReactionStorage(p); n != 0 || capacity != 0 {
+				t.Errorf("%s: pending reaction storage has len=%d cap=%d, want both zero", tc.name, n, capacity)
+			}
+			cx.DeferUnhandledRejections()
+			evalHelperTestScript(t, cx, "late.js", "pending.reject(1)")
+			if _, ok := cx.TakeUnhandledRejection(); ok {
+				t.Errorf("%s: detached input lost its handled status", tc.name)
+			}
+		})
+	}
+}
+
+func TestCrossRealmPromiseCombinatorDetachesPendingReactions(t *testing.T) {
+	cx := newTestContext(t)
+	other := cx.CreateRealm(builtin.Install)
+	otherPromiseCtor := other.Intrinsic(heap.IntrinsicPromise)
+	var otherPending, otherWinner, otherResolveWinner heap.Value
+	other.Run(func() {
+		otherPending = evalHelperTestScript(t, other, "other-pending.js", `
+			var op = Promise.withResolvers();
+			globalThis.rejectPending = () => op.reject(1);
+			op.promise
+		`)
+		otherWinner = evalHelperTestScript(t, other, "other-winner.js", `
+			var ow = Promise.withResolvers();
+			globalThis.resolveWinner = () => ow.resolve(1);
+			ow.promise
+		`)
+		otherResolveWinner = other.Get(other.GlobalObject().Object(), heap.NamedKey(other.Intern("resolveWinner")))
+	})
+
+	g := cx.GlobalObject().Object()
+	cx.Define(g, cx.Intern("OtherPromise"), heap.ObjectValue(otherPromiseCtor), heap.FlagsData)
+	cx.Define(g, cx.Intern("otherPending"), otherPending, heap.FlagsData)
+	cx.Define(g, cx.Intern("otherWinner"), otherWinner, heap.FlagsData)
+	cx.Define(g, cx.Intern("resolveOtherWinner"), otherResolveWinner, heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "race-cross-realm.js", `
+		for (let i = 0; i < 32; i++) {
+			Promise.race.call(OtherPromise, [otherPending, otherWinner]);
+		}
+	`)
+	runtime.GC()
+	evalHelperTestScript(t, cx, "win.js", "resolveOtherWinner()")
+
+	if n, capacity, _ := engine.PromiseReactionStorage(otherPending); n != 0 || capacity != 0 {
+		t.Errorf("cross-realm pending reaction storage has len=%d cap=%d, want both zero", n, capacity)
+	}
+	cx.DeferUnhandledRejections()
+	other.Run(func() {
+		evalHelperTestScript(t, other, "reject-other.js", "rejectPending()")
+	})
+	if _, ok := cx.TakeUnhandledRejection(); ok {
+		t.Error("cross-realm detached input lost its handled status")
+	}
+
+	// Verify custom Symbol.species on a cross-realm promise is still observed.
+	got := evalHelperTestScript(t, cx, "species-check.js", `
+		let speciesCalled = false;
+		otherPending.constructor = {
+			[Symbol.species]: function(exec) {
+				speciesCalled = true;
+				return new OtherPromise(exec);
+			}
+		};
+		function C(exec) { return new OtherPromise(exec); }
+		C.resolve = x => x;
+		Promise.race.call(C, [otherPending]);
+		speciesCalled ? 1 : 0
+	`)
+	if got.Number() != 1 {
+		t.Error("cross-realm promise custom Symbol.species was not invoked")
 	}
 }
