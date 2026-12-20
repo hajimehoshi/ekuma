@@ -884,7 +884,7 @@ func (cx *ExecutionContext) tailTypedArray(r *heap.RealmPart, a heap.Value) (*he
 	if lr.Kind() != heap.LookupSlot {
 		return nil, 0, false
 	}
-	_, getter, _ := heap.SpaceReadNamedSlot(rcx.space, heap.ValueRawObject(a), lr.Holder(), lr.Prop(), nil)
+	_, getter, _ := heap.RealmReadNamedSlot(rcx.realmPart, heap.ValueRawObject(a), lr.Holder(), lr.Prop(), nil)
 	if getter != rcx.Intrinsic(heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 		return nil, 0, false
 	}

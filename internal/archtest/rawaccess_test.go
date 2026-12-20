@@ -4,6 +4,7 @@
 package archtest_test
 
 import (
+	"go/types"
 	"maps"
 	"slices"
 	"testing"
@@ -43,11 +44,6 @@ var unguardedUses = map[string]map[string]int{
 	"CacheEntry.OwnValue": {
 		"ExecutionContext.GetVCached": 1,
 		"agent.execQuiet":             1,
-	},
-	"GlobalCache.Remember": {
-		"ExecutionContext.getGlobal":        1,
-		"ExecutionContext.getGlobalLexical": 1,
-		"ExecutionContext.setGlobal":        2,
 	},
 	"ObjectAccessorAt": {
 		"ExecutionContext.GetVCached":     1,
@@ -100,11 +96,16 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.definePublicField": 1,
 		"agent.exec":                         1,
 	},
-	"PropCache.RememberAbsent": {
-		"ExecutionContext.getNamed": 1,
-	},
 	"RealmAddMappedElement": {
 		"ExecutionContext.newArguments": 1,
+	},
+	"RealmCacheAbsent": {
+		"ExecutionContext.getNamed": 1,
+	},
+	"RealmCacheGlobalSlot": {
+		"ExecutionContext.getGlobal":        1,
+		"ExecutionContext.getGlobalLexical": 1,
+		"ExecutionContext.setGlobal":        2,
 	},
 	"SpaceRemove": {
 		"ExecutionContext.deleteMappedArgument": 1,
@@ -167,6 +168,95 @@ func TestRawAccess(t *testing.T) {
 		}
 		for _, name := range slices.Sorted(maps.Keys(methods)) {
 			t.Errorf("Raw.%s is in neither list", name)
+		}
+	})
+}
+
+// TestInlineCacheBoundary checks that PropCache, CacheEntry, and GlobalCache expose no
+// exported cache-mutation methods, and that every exported heap function accepting
+// *PropCache or *GlobalCache takes *RealmPart as its first parameter.
+func TestInlineCacheBoundary(t *testing.T) {
+	t.Parallel()
+	allowedMethods := map[string]map[string]bool{
+		"PropCache": {
+			"AddTo":      true,
+			"Entry":      true,
+			"EntryPoly":  true,
+			"Epoch":      true,
+			"First":      true,
+			"Holder":     true,
+			"Kind":       true,
+			"LookupRead": true,
+			"Next":       true,
+			"Overflow":   true,
+			"Ref":        true,
+			"Second":     true,
+			"Shape":      true,
+			"Slot":       true,
+		},
+		"CacheEntry": {
+			"AddTo":    true,
+			"Epoch":    true,
+			"Holder":   true,
+			"Kind":     true,
+			"Next":     true,
+			"OwnValue": true,
+			"Ref":      true,
+			"Shape":    true,
+			"Slot":     true,
+		},
+		"GlobalCache": {
+			"Holder": true,
+			"Ref":    true,
+			"Shape":  true,
+		},
+	}
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for _, typeName := range slices.Sorted(maps.Keys(allowedMethods)) {
+			allow := allowedMethods[typeName]
+			seen := map[string]bool{}
+			for m := range prog.typ(t, typeName).Methods() {
+				if !m.Exported() {
+					continue
+				}
+				seen[m.Name()] = true
+				if !allow[m.Name()] {
+					t.Errorf("heap.%s.%s is an unexpected exported method (inline cache mutations must go through RealmPart)", typeName, m.Name())
+				}
+			}
+			for _, name := range slices.Sorted(maps.Keys(allow)) {
+				if !seen[name] {
+					t.Errorf("heap.%s.%s is listed in TestInlineCacheBoundary allowlist but does not exist", typeName, name)
+				}
+			}
+		}
+
+		propCachePtr := types.NewPointer(prog.typ(t, "PropCache"))
+		globalCachePtr := types.NewPointer(prog.typ(t, "GlobalCache"))
+		realmPartPtr := types.NewPointer(prog.typ(t, "RealmPart"))
+
+		scope := prog.typ(t, "PropCache").Obj().Pkg().Scope()
+		for _, name := range scope.Names() {
+			fn, ok := scope.Lookup(name).(*types.Func)
+			if !ok || !fn.Exported() {
+				continue
+			}
+			sig := fn.Signature()
+			params := sig.Params()
+			takesCache := false
+			for v := range params.Variables() {
+				pt := v.Type()
+				if types.Identical(pt, propCachePtr) || types.Identical(pt, globalCachePtr) {
+					takesCache = true
+					break
+				}
+			}
+			if !takesCache {
+				continue
+			}
+			if params.Len() == 0 || !types.Identical(params.At(0).Type(), realmPartPtr) {
+				t.Errorf("heap.%s accepts *PropCache or *GlobalCache without taking *RealmPart as its first parameter", fn.Name())
+			}
 		}
 	})
 }

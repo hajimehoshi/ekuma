@@ -235,10 +235,10 @@ func (cx *ExecutionContext) getNamedAtSite(v heap.Value, key *heap.Object, c *he
 			if validateExec {
 				cx.checkRememberedRead(v, key, h, prop)
 			}
-			if refill && heap.RealmCanCacheReadSlot(cx.realmPart, o, h, prop) {
-				return heap.SpaceRefillNamedSlot(cx.space, o, h, prop, c, rotate)
+			if refill {
+				return heap.RealmRefillNamedSlot(cx.realmPart, o, h, prop, c, rotate)
 			}
-			val, getter, _ := heap.SpaceReadNamedSlot(cx.space, o, h, prop, nil)
+			val, getter, _ := heap.RealmReadNamedSlot(cx.realmPart, o, h, prop, nil)
 			return val, getter
 		}
 	}
@@ -275,17 +275,15 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 	case heap.LookupLength:
 		return r.Length(cx, v), nil
 	case heap.LookupAbsent, heap.LookupNumericMiss:
-		if c != nil && heap.RealmCanCacheShape(cx.realmPart, heap.ObjectShape(start)) {
-			// Both misses are stable for this shape and prototype epoch.
-			c.RememberAbsent(cx.space, heap.ObjectShape(start))
-		}
+		// Both misses are stable for this shape and prototype epoch.
+		heap.RealmCacheAbsent(cx.realmPart, c, heap.ObjectShape(start))
 		return heap.Undefined, nil
 	case heap.LookupSlot:
 		pending := heap.ObjectIsPendingGlobalSlot(r.Holder(), r.Prop())
 		val, getter, displaced := cx.readNamedSlot(start, r.Holder(), r.Prop(), c)
 		if displaced && start == heap.ValueRawObject(v) && heap.ObjectKind(start) == heap.KindObject && heap.ObjectClass(start) == heap.ClassObject && !heap.ObjectIsExotic(start) &&
 			s == heap.ObjectShape(start) && s.Space() == cx.space && epoch == heap.SpaceProtoEpoch(cx.space) && !pending {
-			c.RememberRead(cx.space, start, r.Holder(), r.Prop())
+			heap.RealmCacheRememberRead(cx.realmPart, c, start, r.Holder(), r.Prop())
 		}
 		return val, getter
 	}
@@ -293,13 +291,10 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 }
 
 func (cx *ExecutionContext) readNamedSlot(start, holder *heap.Object, p heap.Prop, c *heap.PropCache) (heap.Value, *heap.Object, bool) {
-	if c != nil && !heap.RealmCanCacheReadSlot(cx.realmPart, start, holder, p) {
-		c = nil
-	}
-	val, getter, displaced := heap.SpaceReadNamedSlot(cx.space, start, holder, p, c)
+	val, getter, displaced := heap.RealmReadNamedSlot(cx.realmPart, start, holder, p, c)
 	if heap.ValueIsPendingGlobal(val) {
 		cx.contextOf(heap.ObjectCreationRealm(holder)).initBuiltinFamily(heap.ValuePendingGlobalFamily(val))
-		return heap.SpaceReadNamedSlot(cx.space, start, holder, p, c)
+		return heap.RealmReadNamedSlot(cx.realmPart, start, holder, p, c)
 	}
 	return val, getter, displaced
 }
@@ -774,11 +769,7 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 		p := r.Prop()
 		if p.Flags()&heap.FlagAccessor != 0 {
 			setter := heap.ObjectAccessorAt(r.Holder(), p.Slot()).Setter()
-			if setter != nil && c != nil && r.Holder() != o && !heap.ObjectShape(o).Private() &&
-				heap.RealmCanCacheShape(cx.realmPart, heap.ObjectShape(o)) && heap.RealmCanCacheObject(cx.realmPart, setter) {
-				c.Keep(heap.ObjectShape(o))
-				c.SetSetter(heap.ObjectShape(o), setter, heap.SpaceProtoEpoch(cx.space))
-			}
+			heap.RealmCacheSetter(cx.realmPart, c, o, r.Holder(), setter)
 			return setter, setter != nil
 		}
 		if p.Flags()&heap.FlagWritable == 0 {
@@ -786,10 +777,7 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 		}
 		if r.Holder() == o {
 			heap.ObjectStoreData(o, p, val)
-			if c != nil && heap.RealmCanCacheShape(cx.realmPart, heap.ObjectShape(o)) {
-				c.Keep(heap.ObjectShape(o))
-				c.SetOwn(heap.ObjectShape(o), p.Slot())
-			}
+			heap.RealmCacheOwn(cx.realmPart, c, heap.ObjectShape(o), p.Slot())
 			return nil, true
 		}
 	}
@@ -798,10 +786,8 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 	}
 	old := heap.ObjectShape(o)
 	heap.SpaceAdd(cx.space, o, key, val, heap.FlagsData)
-	if c != nil && !old.Private() && !heap.ObjectShape(o).Private() && !heap.ObjectIsProto(o) &&
-		heap.RealmCanCacheShape(cx.realmPart, old) && heap.RealmCanCacheShape(cx.realmPart, heap.ObjectShape(o)) {
-		c.Keep(old)
-		c.SetAdd(old, heap.ObjectShape(o), heap.SpaceProtoEpoch(cx.space))
+	if !heap.ObjectIsProto(o) {
+		heap.RealmCacheAdd(cx.realmPart, c, old, heap.ObjectShape(o))
 	}
 	return nil, true
 }

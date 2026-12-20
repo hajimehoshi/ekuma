@@ -455,7 +455,7 @@ runtime/internal/heap.FuncProto.Prepare	1	copies SimpleCtor fields bounded by Ma
 runtime/internal/heap.NewSimpleInstance	1	iterates simpleCtor fields bounded by MaxInlineObjectValues
 runtime/internal/heap.Object.shareShape	1	guarded by s.count <= smallShapeSize (8) during FinishBuiltins
 runtime/internal/heap.ObjectSealOrFreezePlain	1	guarded by s.count <= poll.Interval
-runtime/internal/heap.PropCache.Keep	1	shifts entries in fixed-size cacheOverflow.entries array
+runtime/internal/heap.PropCache.keep	1	shifts entries in fixed-size cacheOverflow.entries array
 runtime/internal/heap.RealmCopyElementsReversed	3	all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversed/reverseCopy
 runtime/internal/heap.RealmNumberToString	1	bounded to <= 8 decimal digits (integers in [-9_999_999, 99_999_999])
 runtime/internal/heap.RealmPart.CodePointsToString	1	unpolled loop guarded by len(points) <= shortstrings.MaxBytes (8)

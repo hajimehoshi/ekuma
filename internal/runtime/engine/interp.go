@@ -1399,9 +1399,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					shape = c.Next()
 				} else {
 					shape = heap.SpaceShapeForRealm(ag.active.space, heap.ValueRawObject(proto), fnCode.Realm())
-					if c.Kind() == heap.CacheOwn && heap.RealmCanCacheObject(fp.Realm(), heap.ValueRawObject(proto)) && heap.RealmCanCacheShape(fp.Realm(), shape) {
-						c.SetInstanceShape(heap.ValueRawObject(proto), shape)
-					}
+					heap.RealmCacheInstanceShape(fp.Realm(), c, heap.ValueRawObject(proto), shape)
 				}
 				if fnCode.Caches() == nil {
 					fnCode.Prepare()

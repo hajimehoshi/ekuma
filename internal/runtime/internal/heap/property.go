@@ -302,11 +302,14 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 	}
 }
 
-// SpaceReadNamedSlot reads p and returns its getter separately for the caller to invoke. It does not
+// RealmReadNamedSlot reads p and returns its getter separately for the caller to invoke. It does not
 // fill c for a pending global marker, which it returns, or for an inherited accessor without a
 // getter, which reads as undefined. displaced reports whether filling c displaced an entry for a
 // third distinct shape.
-func SpaceReadNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
+func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
+	if c != nil && !r.canCacheReadSlot(start, holder, p) {
+		c = nil
+	}
 	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
 		panic("storage: cached property holder is not marked as a prototype")
 	}
@@ -318,7 +321,7 @@ func SpaceReadNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache) 
 		// Objects of one shape can hold different own accessors, and replacing an own accessor
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
-			displaced = c.Keep(start.shape)
+			displaced = c.keep(start.shape)
 			c.setOwnGetter(start.shape, p.slot)
 		}
 		g := ObjectAccessorAt(holder, p.slot).getter
@@ -326,30 +329,34 @@ func SpaceReadNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache) 
 			return Undefined, nil, displaced
 		}
 		if c != nil && holder != start {
-			displaced = c.Keep(start.shape)
-			c.setGetter(start.shape, g, sp.protoEpoch)
+			displaced = c.keep(start.shape)
+			c.setGetter(start.shape, g, r.protoEpoch)
 		}
 		return Undefined, g, displaced
 	}
 	if c != nil {
-		displaced = c.Keep(start.shape)
+		displaced = c.keep(start.shape)
 		if holder == start {
-			c.SetOwn(start.shape, p.slot)
+			c.setOwn(start.shape, p.slot)
 		} else {
-			c.setProto(start.shape, holder.slotAt(int(p.slot)), sp.protoEpoch)
+			c.setProto(start.shape, holder.slotAt(int(p.slot)), r.protoEpoch)
 		}
 	}
 	return val, nil, displaced
 }
 
-// SpaceRefillNamedSlot reads p from holder and caches the result in c's primary entry.
+// RealmRefillNamedSlot reads p from holder and caches the result in c's primary entry.
 // When rotate is true, the displaced entry is rotated through the second and polymorphic entries.
-func SpaceRefillNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache, rotate bool) (val Value, getter *Object) {
-	if rotate {
-		val, getter, _ = SpaceReadNamedSlot(sp, start, holder, p, c)
+func RealmRefillNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCache, rotate bool) (val Value, getter *Object) {
+	if c == nil || !r.canCacheReadSlot(start, holder, p) {
+		val, getter, _ = RealmReadNamedSlot(r, start, holder, p, nil)
 		return val, getter
 	}
-	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
+	if rotate {
+		val, getter, _ = RealmReadNamedSlot(r, start, holder, p, c)
+		return val, getter
+	}
+	if ValidateExec && holder != start && !ObjectIsProto(holder) {
 		panic("storage: cached property holder is not marked as a prototype")
 	}
 	val = *holder.slotAt(int(p.slot))
@@ -365,14 +372,14 @@ func SpaceRefillNamedSlot(sp *Space, start, holder *Object, p Prop, c *PropCache
 			return Undefined, nil
 		}
 		if holder != start {
-			c.setGetter(start.shape, g, sp.protoEpoch)
+			c.setGetter(start.shape, g, r.protoEpoch)
 		}
 		return Undefined, g
 	}
 	if holder == start {
-		c.SetOwn(start.shape, p.slot)
+		c.setOwn(start.shape, p.slot)
 	} else {
-		c.setProto(start.shape, holder.slotAt(int(p.slot)), sp.protoEpoch)
+		c.setProto(start.shape, holder.slotAt(int(p.slot)), r.protoEpoch)
 	}
 	return val, nil
 }
@@ -770,20 +777,14 @@ func RealmGetVWithoutCall(r *RealmPart, v Value, key *Object, c *PropCache) (val
 	l := RealmLookup(r, start, key)
 	switch l.kind {
 	case LookupAbsent, LookupNumericMiss:
-		if c != nil && RealmCanCacheShape(r, start.shape) {
-			// Both misses are stable for this shape and prototype epoch.
-			c.RememberAbsent(r.Space, start.shape)
-		}
+		// Both misses are stable for this shape and prototype epoch.
+		RealmCacheAbsent(r, c, start.shape)
 		return Undefined, true
 	case LookupLength:
 		return l.Length(&r.Poller, v), true
 	case LookupSlot:
 		if l.prop.flags&FlagAccessor == 0 {
-			cache := c
-			if cache != nil && !RealmCanCacheReadSlot(r, start, l.holder, l.prop) {
-				cache = nil
-			}
-			val, _, _ = SpaceReadNamedSlot(r.Space, start, l.holder, l.prop, cache)
+			val, _, _ = RealmReadNamedSlot(r, start, l.holder, l.prop, c)
 			if !ValueIsPendingGlobal(val) {
 				return val, true
 			}
@@ -1092,12 +1093,17 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64)
 			return nil
 		}
 	}
-	if RealmCanCacheObject(r, proto) && RealmCanCacheShape(r, s) {
-		sc.cachedRoot = root
-		sc.cachedOut = s
-		sc.cachedEpoch = epoch
-	}
+	sc.cache(r, root, s, proto, epoch)
 	return s
+}
+
+func (sc *simpleCtor) cache(r *RealmPart, root, out *Shape, proto *Object, epoch uint64) {
+	if !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheShape(out) {
+		return
+	}
+	sc.cachedRoot = root
+	sc.cachedOut = out
+	sc.cachedEpoch = epoch
 }
 
 // Resolve resolves and caches the forwarding method of fc on fc itself, keyed by the instance
@@ -1130,34 +1136,39 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
-	if m.shape == r.shapes.function && RealmCanCacheObject(r, m) && RealmCanCacheShape(r, root) && RealmCanCacheObject(r, proto) && RealmCanCacheObject(r, applyFn) && RealmCanCacheShape(r, finalShape) {
-		fc.applyRef = applyRef
-		fc.applyEpoch = epoch
-		slot := -1
-		for i := range fc.entryCount {
-			if fc.entries[i].root == root {
-				slot = i
-				break
-			}
-		}
-		if slot < 0 {
-			if fc.entryCount < len(fc.entries) {
-				slot = fc.entryCount
-				fc.entryCount++
-			} else {
-				slot = fc.nextSlot
-				fc.nextSlot = (fc.nextSlot + 1) % len(fc.entries)
-			}
-		}
-		fc.entries[slot] = forwardCtorEntry{
-			root:   root,
-			final:  finalShape,
-			target: m,
-			ref:    methodRef,
-			epoch:  epoch,
+	slot := -1
+	for i := range fc.entryCount {
+		if fc.entries[i].root == root {
+			slot = i
+			break
 		}
 	}
+	fc.cache(r, slot, root, finalShape, proto, m, applyFn, methodRef, applyRef, epoch)
 	return m, finalShape
+}
+
+func (fc *forwardCtor) cache(r *RealmPart, slot int, root, finalShape *Shape, proto, m, applyFn *Object, methodRef, applyRef *Value, epoch uint64) {
+	if m.shape != r.shapes.function || !r.canCacheObject(m) || !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheObject(applyFn) || !r.canCacheShape(finalShape) {
+		return
+	}
+	fc.applyRef = applyRef
+	fc.applyEpoch = epoch
+	if slot < 0 {
+		if fc.entryCount < len(fc.entries) {
+			slot = fc.entryCount
+			fc.entryCount++
+		} else {
+			slot = fc.nextSlot
+			fc.nextSlot = (fc.nextSlot + 1) % len(fc.entries)
+		}
+	}
+	fc.entries[slot] = forwardCtorEntry{
+		root:   root,
+		final:  finalShape,
+		target: m,
+		ref:    methodRef,
+		epoch:  epoch,
+	}
 }
 
 func (fc *forwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Object, *Value, *Value) {

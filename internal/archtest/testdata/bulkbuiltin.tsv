@@ -59,7 +59,7 @@ runtime/internal/heap.Object.removeFirstElement	guarded by n < shiftCopyElems
 runtime/internal/heap.Object.removeSlot	called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)
 runtime/internal/heap.ObjectTakeDataProperties	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.Poller.CopyBufferBytes	guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
-runtime/internal/heap.PropCache.RememberRead	clears fixed-size inline cache map (len < 64)
+runtime/internal/heap.PropCache.rememberRead	clears fixed-size inline cache map (len < 64)
 runtime/internal/heap.RealmCloneOrdinaryObject	guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 runtime/internal/heap.RealmCopyElementsSpliced	guarded by newLen <= MaxInlineObjectValues
 runtime/internal/heap.RealmNewArrayCopyOfLength	called only with n <= MaxInlineObjectValues (16)

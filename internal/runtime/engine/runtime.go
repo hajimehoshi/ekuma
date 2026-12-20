@@ -92,7 +92,7 @@ func (cx *ExecutionContext) getGlobal(key *heap.Object, c *heap.GlobalCache, orU
 		if heap.ValueIsPendingGlobal(v) {
 			v = cx.readPendingGlobal(g, p, heap.ValuePendingGlobalFamily(v))
 		}
-		c.Remember(g, g, p)
+		heap.RealmCacheGlobalSlot(r, c, g, g, p)
 		return v
 	}
 	if _, id, ok := heap.RealmPendingBuiltinGlobal(r, key); ok {
@@ -144,7 +144,7 @@ func (cx *ExecutionContext) getGlobalLexical(key *heap.Object, c *heap.GlobalCac
 		cx.throwTDZ(key)
 	}
 	// Only initialized bindings enter the cache, and they stay initialized.
-	c.Remember(heap.RealmGlobal(r), heap.RealmGlobalLex(r), p)
+	heap.RealmCacheGlobalSlot(r, c, heap.RealmGlobal(r), heap.RealmGlobalLex(r), p)
 	return v, true
 }
 
@@ -153,9 +153,7 @@ func (cx *ExecutionContext) resolveGlobal(key *heap.Object, c *heap.GlobalCache)
 	g := heap.RealmGlobal(&cx.realm.realmPart)
 	_, lex := heap.ObjectShape(heap.RealmGlobalLex(&cx.realm.realmPart)).Lookup(key)
 	if _, own := heap.ObjectShape(g).Lookup(key); lex || own {
-		if c != nil {
-			c.SetGlobal(g, heap.ObjectShape(g))
-		}
+		heap.RealmCacheGlobal(cx.realmPart, c, g, heap.ObjectShape(g))
 		return heap.Undefined
 	}
 	if _, _, ok := heap.RealmPendingBuiltinGlobal(cx.realmPart, key); ok {
@@ -179,12 +177,12 @@ func (cx *ExecutionContext) setGlobal(key *heap.Object, val heap.Value, c *heap.
 			cx.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(heap.ObjectRawString(key)) + "'")
 		}
 		// As in getGlobal, c refers only to initialized bindings.
-		c.Remember(g, heap.RealmGlobalLex(&r.realmPart), p)
+		heap.RealmCacheGlobalSlot(&r.realmPart, c, g, heap.RealmGlobalLex(&r.realmPart), p)
 		return
 	}
 	if p, ok := heap.ObjectShape(g).Lookup(key); ok {
 		if heap.ObjectStoreData(g, p, val) {
-			c.Remember(g, g, p)
+			heap.RealmCacheGlobalSlot(&r.realmPart, c, g, g, p)
 			return
 		}
 	} else if spec, id, pending := heap.RealmPendingBuiltinGlobal(cx.realmPart, key); pending {
@@ -1018,9 +1016,7 @@ func (cx *ExecutionContext) defineFieldK(o *heap.Object, key *heap.Object, val h
 		if _, ok := heap.ObjectShape(o).Lookup(key); !ok {
 			old := heap.ObjectShape(o)
 			heap.SpaceAdd(cx.space, o, key, val, heap.FlagsData)
-			if !old.Private() && !heap.ObjectShape(o).Private() && heap.RealmCanCacheShape(cx.realmPart, old) && heap.RealmCanCacheShape(cx.realmPart, heap.ObjectShape(o)) {
-				c.SetAdd(old, heap.ObjectShape(o), 0)
-			}
+			heap.RealmCacheFieldAdd(cx.realmPart, c, old, heap.ObjectShape(o))
 			return
 		}
 	}
@@ -1261,7 +1257,7 @@ func (cx *ExecutionContext) CallWithArray(f *heap.Object, this, arr heap.Value) 
 		if lr.Kind() != heap.LookupSlot {
 			return heap.Undefined, false
 		}
-		_, getter, _ := heap.SpaceReadNamedSlot(cx.space, heap.ValueRawObject(arr), lr.Holder(), lr.Prop(), nil)
+		_, getter, _ := heap.RealmReadNamedSlot(cx.realmPart, heap.ValueRawObject(arr), lr.Holder(), lr.Prop(), nil)
 		if getter != cx.Intrinsic(heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 			return heap.Undefined, false
 		}

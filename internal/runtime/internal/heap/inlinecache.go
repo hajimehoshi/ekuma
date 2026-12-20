@@ -141,9 +141,9 @@ func (e *CacheEntry) setInstanceShape(proto *Object, next *Shape) {
 	e.next = next
 }
 
-// RealmCanCacheShape reports whether s may be stored in an inline cache belonging to r without
+// canCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
-func RealmCanCacheShape(r *RealmPart, s *Shape) bool {
+func (r *RealmPart) canCacheShape(s *Shape) bool {
 	var pacer poll.Pacer
 	for cur := s; cur != nil; {
 		if cur.realm != nil && cur.realm != r {
@@ -159,24 +159,109 @@ func RealmCanCacheShape(r *RealmPart, s *Shape) bool {
 	return true
 }
 
-// RealmCanCacheObject reports whether o may be referenced from an inline cache belonging to r without
+// canCacheObject reports whether o may be referenced from an inline cache belonging to r without
 // retaining a foreign realm.
-func RealmCanCacheObject(r *RealmPart, o *Object) bool {
-	return o == nil || RealmCanCacheShape(r, o.shape)
+func (r *RealmPart) canCacheObject(o *Object) bool {
+	return o == nil || r.canCacheShape(o.shape)
 }
 
-// RealmCanCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
+// canCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
 // belonging to r will not retain a foreign realm.
-func RealmCanCacheReadSlot(r *RealmPart, start, holder *Object, p Prop) bool {
-	if !RealmCanCacheShape(r, start.shape) || !RealmCanCacheObject(r, holder) {
+func (r *RealmPart) canCacheReadSlot(start, holder *Object, p Prop) bool {
+	if !r.canCacheShape(start.shape) || !r.canCacheObject(holder) {
 		return false
 	}
 	if p.flags&FlagAccessor != 0 && holder != start {
-		if g := ObjectAccessorAt(holder, p.slot).getter; g != nil && !RealmCanCacheObject(r, g) {
+		if g := ObjectAccessorAt(holder, p.slot).getter; g != nil && !r.canCacheObject(g) {
 			return false
 		}
 	}
 	return true
+}
+
+// RealmCacheOwn records an own property at slot for shape s in c.
+func RealmCacheOwn(r *RealmPart, c *PropCache, s *Shape, slot int32) {
+	if c == nil || !r.canCacheShape(s) {
+		return
+	}
+	c.keep(s)
+	c.setOwn(s, slot)
+}
+
+// RealmCacheSetter records an inherited setter for start's shape in c.
+func RealmCacheSetter(r *RealmPart, c *PropCache, start, holder, setter *Object) {
+	if c == nil || setter == nil || holder == start || start.shape.private {
+		return
+	}
+	if !r.canCacheShape(start.shape) || !r.canCacheObject(holder) || !r.canCacheObject(setter) {
+		return
+	}
+	if ValidateExec && !ObjectIsProto(holder) {
+		panic("storage: cached setter holder is not marked as a prototype")
+	}
+	c.keep(start.shape)
+	c.setSetter(start.shape, setter, r.protoEpoch)
+}
+
+// RealmCacheAdd records a property addition from old to next in c.
+func RealmCacheAdd(r *RealmPart, c *PropCache, old, next *Shape) {
+	if c == nil || old.private || next.private || !r.canCacheShape(old) || !r.canCacheShape(next) {
+		return
+	}
+	c.keep(old)
+	c.setAdd(old, next, r.protoEpoch)
+}
+
+// RealmCacheFieldAdd records a public field addition from old to next in c.
+func RealmCacheFieldAdd(r *RealmPart, c *PropCache, old, next *Shape) {
+	if c == nil || old.private || next.private || !r.canCacheShape(old) || !r.canCacheShape(next) {
+		return
+	}
+	c.setAdd(old, next, 0)
+}
+
+// RealmCacheInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.
+func RealmCacheInstanceShape(r *RealmPart, c *PropCache, proto *Object, next *Shape) {
+	if c == nil || c.first.kind != CacheOwn || !r.canCacheObject(proto) || !r.canCacheShape(next) {
+		return
+	}
+	c.setInstanceShape(proto, next)
+}
+
+// RealmCacheAbsent records that a receiver with shape s has no property of the cached name.
+func RealmCacheAbsent(r *RealmPart, c *PropCache, s *Shape) {
+	if c == nil || !r.canCacheShape(s) {
+		return
+	}
+	c.rememberAbsent(r.Space, s)
+}
+
+// RealmCacheRememberRead records the location of p for subsequent reads from start's shape.
+func RealmCacheRememberRead(r *RealmPart, c *PropCache, start, holder *Object, p Prop) {
+	if c == nil || !r.canCacheReadSlot(start, holder, p) {
+		return
+	}
+	if ValidateExec && holder != start && !ObjectIsProto(holder) {
+		panic("storage: cached property holder is not marked as a prototype")
+	}
+	c.rememberRead(r.Space, start, holder, p)
+}
+
+// RealmCacheGlobal records that a global binding exists on global with shape s.
+func RealmCacheGlobal(r *RealmPart, c *GlobalCache, global *Object, s *Shape) {
+	if c == nil || !r.canCacheObject(global) || !r.canCacheShape(s) {
+		return
+	}
+	c.setGlobal(global, s)
+}
+
+// RealmCacheGlobalSlot records that a binding of r's global object is p of holder,
+// which is global or the global lexical bindings.
+func RealmCacheGlobalSlot(r *RealmPart, c *GlobalCache, global, holder *Object, p Prop) {
+	if c == nil || !r.canCacheObject(global) || !r.canCacheObject(holder) {
+		return
+	}
+	c.remember(global, holder, p)
 }
 
 // PropCache holds two inline entries for a property access site and records additional
@@ -198,7 +283,7 @@ func (c *PropCache) Epoch() uint64   { return c.first.epoch }
 func (c *PropCache) Next() *Shape    { return c.first.next }
 func (c *PropCache) Ref() *Value     { return c.first.ref }
 
-func (c *PropCache) SetOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
+func (c *PropCache) setOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
 func (c *PropCache) setInheritedOwn(s *Shape, slot int32, epoch uint64) {
 	c.first.setInheritedOwn(s, slot, epoch)
 }
@@ -209,11 +294,11 @@ func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint64) {
 func (c *PropCache) setGetter(s *Shape, getter *Object, epoch uint64) {
 	c.first.setGetter(s, getter, epoch)
 }
-func (c *PropCache) SetSetter(s *Shape, setter *Object, epoch uint64) {
+func (c *PropCache) setSetter(s *Shape, setter *Object, epoch uint64) {
 	c.first.setSetter(s, setter, epoch)
 }
-func (c *PropCache) SetAdd(old, next *Shape, epoch uint64) { c.first.setAdd(old, next, epoch) }
-func (c *PropCache) SetInstanceShape(proto *Object, next *Shape) {
+func (c *PropCache) setAdd(old, next *Shape, epoch uint64) { c.first.setAdd(old, next, epoch) }
+func (c *PropCache) setInstanceShape(proto *Object, next *Shape) {
 	c.first.setInstanceShape(proto, next)
 }
 func (c *PropCache) AddTo(o *Object, v Value) { c.first.AddTo(o, v) }
@@ -327,17 +412,17 @@ func (c *GlobalCache) Shape() *Shape   { return c.shape }
 func (c *GlobalCache) Ref() *Value     { return c.ref }
 func (c *GlobalCache) Holder() *Object { return c.holder }
 
-// SetGlobal records that the global binding exists on global with shape s.
-func (c *GlobalCache) SetGlobal(global *Object, s *Shape) {
+// setGlobal records that the global binding exists on global with shape s.
+func (c *GlobalCache) setGlobal(global *Object, s *Shape) {
 	*c = GlobalCache{
 		shape:  s,
 		holder: global,
 	}
 }
 
-// Keep saves the current entry before c is filled for shape. It reports whether this
+// keep saves the current entry before c is filled for shape. It reports whether this
 // displaces an entry for a third distinct shape.
-func (c *PropCache) Keep(shape *Shape) bool {
+func (c *PropCache) keep(shape *Shape) bool {
 	if c.first.shape == nil || c.first.shape == shape {
 		return false
 	}
@@ -370,8 +455,8 @@ func (c *PropCache) Keep(shape *Shape) bool {
 	return previous != nil && previous != shape && previous != c.first.shape
 }
 
-// RememberRead records the location of p for subsequent reads from start's shape.
-func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
+// rememberRead records the location of p for subsequent reads from start's shape.
+func (c *PropCache) rememberRead(sp *Space, start, holder *Object, p Prop) {
 	s := start.shape
 	if s.readID == 0 {
 		if sp.lastReadShapeID == ^uint32(0) {
@@ -412,15 +497,15 @@ func (e *CacheEntry) OwnValue(o *Object) Value {
 	return *o.slotAt(int(e.slot))
 }
 
-// RememberAbsent records that a receiver with the shape s has no property of the name.
-func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
-	c.Keep(s)
+// rememberAbsent records that a receiver with the shape s has no property of the name.
+func (c *PropCache) rememberAbsent(sp *Space, s *Shape) {
+	c.keep(s)
 	c.first.setProto(s, sp.missHolder.slotAt(0), sp.protoEpoch)
 }
 
-// Remember records that a binding of the realm with the global object global is p of holder,
+// remember records that a binding of the realm with the global object global is p of holder,
 // which is global or the global lexical bindings.
-func (c *GlobalCache) Remember(global, holder *Object, p Prop) {
+func (c *GlobalCache) remember(global, holder *Object, p Prop) {
 	*c = GlobalCache{
 		shape:  global.shape,
 		ref:    holder.slotAt(int(p.slot)),
