@@ -201,3 +201,40 @@ func TestTypedArraySliceOverlappingSpeciesAcrossRunBoundary(t *testing.T) {
 		t.Errorf("first mismatched index = %v, want -1", got)
 	}
 }
+
+func TestInitializeTypedArrayFromTypedArrayCheckOrder(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	builtin.WithMaxTypedArrayBufferLength(64, func() {
+		for _, tc := range []struct {
+			name string
+			src  string
+			want string
+		}{
+			{
+				name: "buffer limit before content type",
+				src:  `try { new BigInt64Array(new Uint8Array(16)); "none"; } catch (e) { e.name; }`,
+				want: "RangeError",
+			},
+			{
+				name: "content type within buffer limit",
+				src:  `try { new BigInt64Array(new Uint8Array(8)); "none"; } catch (e) { e.name; }`,
+				want: "TypeError",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				script, err := cx.ParseScript(nil, "typedarray_order.js", wtf8.String(tc.src))
+				if err != nil {
+					t.Fatalf("ParseScript: %v", err)
+				}
+				v, _, err := script.ScriptEvaluation()
+				if err != nil {
+					t.Fatalf("ScriptEvaluation: %v", err)
+				}
+				if got := string(v.String()); got != tc.want {
+					t.Errorf("error name = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}

@@ -21,6 +21,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+// maxTypedArrayBufferLength is limits.MaxBufferLength in production and may be lowered in tests.
+var maxTypedArrayBufferLength int64 = limits.MaxBufferLength
+
 // typedArrayNames are the names of the typed array constructors, by element type.
 var typedArrayNames = [element.TypeCount]string{
 	"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
@@ -929,6 +932,9 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 		n, ok := src.Length()
 		if !ok {
 			cx.ThrowTypeError("cannot construct " + name + " from a detached or out of bounds typed array")
+		}
+		if int64(n)*int64(size) > maxTypedArrayBufferLength {
+			cx.ThrowRangeError("array buffer allocation failed")
 		}
 		if src.ElementType().IsBigInt() != typ.IsBigInt() {
 			cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
