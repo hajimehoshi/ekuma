@@ -938,3 +938,337 @@ func TestPrivateShapeAndSparseArrayPolling(t *testing.T) {
 		})
 	})
 }
+
+func TestAllocationPollingCancellation(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("DynamicImportNoLoaderSkipsRequestKey", func(t *testing.T) {
+		var vm ekuma.VM
+		ekuma.DeferUnhandledRejections(&vm)
+		size := 16 << 20
+		if testing.Short() || limits.SmallAddressSpace {
+			size = 2 << 20
+		}
+		if _, err := runScript(ctx, &vm, "setup.js", fmt.Sprintf(`const big = "x".repeat(%d);`, size)); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "import.js", `let rejected = false; import(big).catch(e => { rejected = e instanceof TypeError; });`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 0, func() {
+			if _, err = script.Evaluate(ctx); err != nil {
+				return
+			}
+			_, err = vm.AwaitJobs(ctx)
+		})
+		if err != nil {
+			t.Fatalf("Evaluate/AwaitJobs: %v", err)
+		}
+		v, err := runScript(ctx, &vm, "check.js", `rejected`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Bool() {
+			t.Errorf("rejected = false, want true")
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	t.Run("DynamicImportRequestKeyPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		ekuma.DeferUnhandledRejections(&vm)
+		vm.SetModuleLoader(func(_ context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, errors.New("not found")
+		})
+		size := 16 << 20
+		if testing.Short() || limits.SmallAddressSpace {
+			size = 2 << 20
+		}
+		if _, err := runScript(ctx, &vm, "setup.js", fmt.Sprintf(`const big = "x".repeat(%d);`, size)); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "import.js", `import(big)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	t.Run("AsyncGeneratorDequeueShrinkPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			let resolve1, resolve2;
+			const gate1 = new Promise(r => { resolve1 = r; });
+			const gate2 = new Promise(r => { resolve2 = r; });
+			async function* gen() {
+				await gate1;
+				for (let i = 0; i < 7499; i++) {
+					yield i;
+				}
+				await gate2;
+				while (true) {
+					yield 0;
+				}
+			}
+			const it = gen();
+			for (let i = 0; i < 10000; i++) {
+				it.next();
+			}
+			resolve1();
+		`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := vm.AwaitJobs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "drain.js", `resolve2();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			if _, err = script.Evaluate(ctx); err != nil {
+				return
+			}
+			_, err = vm.AwaitJobs(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	t.Run("ForInVisitReceiverPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		evalCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cancelFn := vm.ValueOf(ekuma.Func(func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			cancel()
+			return nil, nil
+		}))
+		if err := vm.Global().Set(ctx, "cancelNow", cancelFn); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const obj = Object.create({ inherited: 1 });
+			for (let i = 0; i < 6000; i++) {
+				obj["k" + i] = i;
+			}
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "forin.js", `
+			for (const k in obj) {
+				if (k === "k5999") {
+					cancelNow();
+				}
+			}
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = script.Evaluate(evalCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want %v", err, context.Canceled)
+		}
+	})
+
+	t.Run("WeakMapPrimitiveKeysPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const wm0 = new WeakMap();
+			const wm = new WeakMap();
+			const keys = [];
+			for (let i = 0; i < 4096; i++) {
+				const k = {};
+				keys.push(k);
+				wm0.set(k, 1);
+				wm.set(k, i);
+			}
+			const extra = {};
+			wm0.set(extra, 1);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "weakprim.js", `wm.set(extra, 1)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	t.Run("ModuleNamespaceCreateAndOwnKeysPolls", func(t *testing.T) {
+		makeBigModule := func(vm *ekuma.VM) *ekuma.Module {
+			exports := make(map[string]ekuma.Value, 5000)
+			one := vm.ValueOf(1)
+			for i := range 5000 {
+				exports["e"+strconv.Itoa(i)] = one
+			}
+			return vm.NewSyntheticModule("big", exports)
+		}
+
+		t.Run("create", func(t *testing.T) {
+			var vm ekuma.VM
+			big := makeBigModule(&vm)
+			vm.SetModuleLoader(func(_ context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return big, nil
+			})
+			mod, err := vm.ParseModule(ctx, "main.js", `import * as ns from "big"; ns.e0;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, err = mod.Evaluate(ctx)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+			}
+			if !raceEnabled && gap > 4<<20 {
+				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+			}
+		})
+
+		t.Run("ownKeys", func(t *testing.T) {
+			var vm ekuma.VM
+			big := makeBigModule(&vm)
+			vm.SetModuleLoader(func(_ context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return big, nil
+			})
+			mod, err := vm.ParseModule(ctx, "main.js", `import * as ns from "big"; globalThis.ns = ns;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mod.Evaluate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(ctx, "ownkeys.js", `Reflect.ownKeys(ns)`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+			}
+			if !raceEnabled && gap > 4<<20 {
+				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+			}
+		})
+	})
+
+	t.Run("ProxyOwnKeysByteBudgetPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		evalCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cancelFn := vm.ValueOf(ekuma.Func(func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			cancel()
+			return nil, nil
+		}))
+		if err := vm.Global().Set(ctx, "cancelNow", cancelFn); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const keys = [];
+			for (let i = 0; i < 5000; i++) {
+				keys.push("k" + i);
+			}
+			const proxy = new Proxy({}, {
+				ownKeys() {
+					cancelNow();
+					return keys;
+				},
+			});
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "proxy.js", `Reflect.ownKeys(proxy)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = script.Evaluate(evalCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want %v", err, context.Canceled)
+		}
+	})
+
+	t.Run("MapReindexByteBudgetPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const m = new Map();
+			for (let i = 0; i < 12000; i++) {
+				m.set("long_string_key_for_map_" + i, i);
+			}
+			for (let i = 6001; i < 12000; i++) {
+				m.delete("long_string_key_for_map_" + i);
+			}
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "shrink.js", `m.delete("long_string_key_for_map_6000")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	t.Run("WeakMapShrinkByteBudgetPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const wm = new WeakMap();
+			const keys = [];
+			const n = 9000;
+			for (let i = 0; i < 4*n; i++) {
+				const k = {};
+				keys.push(k);
+				wm.set(k, k);
+			}
+			for (let i = n; i < 4*n; i++) {
+				wm.delete(keys[i]);
+			}
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "weakshrink.js", `wm.delete(keys[0])`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+}
