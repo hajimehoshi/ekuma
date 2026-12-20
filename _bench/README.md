@@ -60,14 +60,14 @@ sums.
 ## Method
 
 - Each benchmark runs in its own process for each engine, with a target duration of 1 second
-  for the V8 suite and 200 milliseconds for microbench.js. This run used `GOMAXPROCS=2`.
+  for the V8 suite and 200 milliseconds for microbench.js. This run used `GOMAXPROCS=4`.
   The harness loads the benchmark programs and creates the VM. Timing starts after the VM
   parses the programs and runs their setup.
   Once per timed batch, the harness formats a short script with the iteration count (`b.N`).
   The engine parses and evaluates that script to run all `b.N` iterations. The same VM is
   reused as `go test` increases `b.N`, so a JIT can warm up.
 - A round runs each benchmark once on every engine, in an order that rotates with the round and
-  the benchmark. The published results use one round of each suite. By default the harness
+  the benchmark. The published results use three rounds of each suite. By default the harness
   runs 5 rounds of the V8 suite and 3 of microbench.js.
 - The tables give the median of the time ratios relative to Ekuma (lower is faster). Each ratio
   pairs results from the same round where both engines succeeded. A suite's row in the summary is
@@ -77,9 +77,9 @@ sums.
 - Only time is compared. V8, QuickJS in C, QJS, and go-spidermonkey can allocate memory
   outside the Go heap, so Go allocation counts are not comparable.
 - This measurement used an external watchdog that checked resident memory every 500 ms and
-  killed the benchmark process group above 2 GiB per process or 4 GiB overall. The watchdog
+  killed the benchmark process group above 3 GiB per process or 4 GiB overall. The watchdog
   was validated with a bounded allocation before the run.
-- Small timing differences can reflect noise in a single round. The recorded load averages
+- Small timing differences can reflect noise across rounds. The recorded load averages
   are in [Environment](RESULTS.md#environment).
 
 ## Results
@@ -89,24 +89,24 @@ sums.
 ```
                           V8 benchmark    QuickJS
                           suite v7        microbench      Version
-Ekuma                      1.00            1.00           v0.6.0-alpha.0.20261218130000-11d6c4507170
-goja                      12.0            11.5            v0.0.0-20261203221755-2444fb574d84
-Sobek                     12.1            11.9            v0.0.0-20261125131616-0e687e3d4abf
-moejs                      1.51            2.33           v0.1.1
-Paserati                   7.59            9.43  (72/74)  v0.10.1
-otto                      65.6    (9/10)    n/a           v0.5.1
-go-quickjs (interpreter)   1.21            1.18           v0.46.0
-go-quickjs (JIT)           0.448           0.663          v0.46.0
-modernc.org/quickjs        5.59            5.02           v0.28.0
-BeastJS                    1.48            1.35           v0.36.0
-QJS                       12.7    (6/10)  12.0   (69/74)  v0.0.6
-QuickJS (C)                2.67            2.10           v0.0.0-20260604125329-3d5e064e9dd6
-go-spidermonkey            6.71            7.18           v0.5.0
-v8go (interpreter)         1.27            1.34           v0.45.0
-v8go (JIT)                 0.0628          0.266          v0.45.0
+Ekuma                      1.00            1.00           v0.6.0-alpha.0.20261220050859-b0275bc747ad
+goja                       8.78           10.8            v0.0.0-20261218234239-9cb56fad7b37
+Sobek                     11.0            11.4            v0.0.0-20261214135830-32fe722227d3
+moejs                      1.44            2.33           v0.1.1
+Paserati                   7.20            9.17  (72/74)  v0.10.1
+otto                      52.4    (9/10)    n/a           v0.5.1
+go-quickjs (interpreter)   1.03            0.929          v0.48.0
+go-quickjs (JIT)           0.312           0.496          v0.48.0
+modernc.org/quickjs        4.67            5.28           v0.28.0
+BeastJS                    1.36            1.42           v0.36.0
+QJS                       11.0    (6/10)  12.3   (69/74)  v0.0.6
+QuickJS (C)                2.44            2.08           v0.0.0-20260604125329-3d5e064e9dd6
+go-spidermonkey            6.26            7.77           v0.5.0
+v8go (interpreter)         1.35            1.39           v0.46.0
+v8go (JIT)                 0.0731          0.262          v0.46.0
 ```
 
-Measured on 2026-12-18: Apple M3 Pro, macOS 27.2, go1.27.4.
+Measured on 2026-12-20: Apple M3 Pro, macOS 27.2, go1.27.4.
 
 <!-- END jsbench summary -->
 
@@ -131,9 +131,9 @@ go run ./cmd/jsbench
 It fetches the benchmark programs and builds QuickJS in C into `ekuma/bench` in the user cache
 directory, or into the directory that `EKUMA_BENCH` names. It writes the output of `go test` to
 `results/GOOS_GOARCH`, which [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat) can
-read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 14 minutes
-and the default round counts would take about 52 minutes. Use
-`GOMAXPROCS=2 go run ./cmd/jsbench -rounds 1` to repeat the published run.
+read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 33 minutes
+and the default round counts would take about 42 minutes. Use
+`GOMAXPROCS=4 go run ./cmd/jsbench -rounds 3` to repeat the published run.
 
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
   regular expression, and `-rounds` sets the number of rounds.

@@ -42,38 +42,38 @@ The zero value of `ekuma.VM` is ready to use. A `VM` must not be copied after fi
 
 <!-- BEGIN jsbench charts -->
 
-![Benchmark time relative to Ekuma in the V8 benchmark suite v7](_bench/results/darwin_arm64/v8-benchmark-suite-time.svg?v=F7DYS3GV3O)
+![Benchmark time relative to Ekuma in the V8 benchmark suite v7](_bench/results/darwin_arm64/v8-benchmark-suite-time.svg?v=DY6T5XDV3T)
 
-![Benchmark time relative to Ekuma in the QuickJS microbench](_bench/results/darwin_arm64/quickjs-microbench-time.svg?v=3UQV54RHII)
+![Benchmark time relative to Ekuma in the QuickJS microbench](_bench/results/darwin_arm64/quickjs-microbench-time.svg?v=JGFJXXCLCA)
 
 <!-- END jsbench charts -->
 
-Each value is the geometric mean of the benchmark times relative to Ekuma in one round of
-the suite. Lower is faster.
+Each value is the geometric mean of the median time ratios to Ekuma for each benchmark
+across three rounds of the suite. Lower is faster.
 
 <!-- BEGIN jsbench summary -->
 
 ```
                           V8 benchmark    QuickJS
                           suite v7        microbench      Version
-Ekuma                      1.00            1.00           v0.6.0-alpha.0.20261218130000-11d6c4507170
-goja                      12.0            11.5            v0.0.0-20261203221755-2444fb574d84
-Sobek                     12.1            11.9            v0.0.0-20261125131616-0e687e3d4abf
-moejs                      1.51            2.33           v0.1.1
-Paserati                   7.59            9.43  (72/74)  v0.10.1
-otto                      65.6    (9/10)    n/a           v0.5.1
-go-quickjs (interpreter)   1.21            1.18           v0.46.0
-go-quickjs (JIT)           0.448           0.663          v0.46.0
-modernc.org/quickjs        5.59            5.02           v0.28.0
-BeastJS                    1.48            1.35           v0.36.0
-QJS                       12.7    (6/10)  12.0   (69/74)  v0.0.6
-QuickJS (C)                2.67            2.10           v0.0.0-20260604125329-3d5e064e9dd6
-go-spidermonkey            6.71            7.18           v0.5.0
-v8go (interpreter)         1.27            1.34           v0.45.0
-v8go (JIT)                 0.0628          0.266          v0.45.0
+Ekuma                      1.00            1.00           v0.6.0-alpha.0.20261220050859-b0275bc747ad
+goja                       8.78           10.8            v0.0.0-20261218234239-9cb56fad7b37
+Sobek                     11.0            11.4            v0.0.0-20261214135830-32fe722227d3
+moejs                      1.44            2.33           v0.1.1
+Paserati                   7.20            9.17  (72/74)  v0.10.1
+otto                      52.4    (9/10)    n/a           v0.5.1
+go-quickjs (interpreter)   1.03            0.929          v0.48.0
+go-quickjs (JIT)           0.312           0.496          v0.48.0
+modernc.org/quickjs        4.67            5.28           v0.28.0
+BeastJS                    1.36            1.42           v0.36.0
+QJS                       11.0    (6/10)  12.3   (69/74)  v0.0.6
+QuickJS (C)                2.44            2.08           v0.0.0-20260604125329-3d5e064e9dd6
+go-spidermonkey            6.26            7.77           v0.5.0
+v8go (interpreter)         1.35            1.39           v0.46.0
+v8go (JIT)                 0.0731          0.262          v0.46.0
 ```
 
-Measured on 2026-12-18: Apple M3 Pro, macOS 27.2, go1.27.4.
+Measured on 2026-12-20: Apple M3 Pro, macOS 27.2, go1.27.4.
 
 <!-- END jsbench summary -->
 

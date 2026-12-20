@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="566" viewBox="0 0 720 566" role="img" aria-labelledby="title description">
   <title id="title">QuickJS microbench</title>
-  <desc id="description">Benchmark times relative to Ekuma, ranked from fastest to slowest. Bars start at zero and Ekuma's time is 1×. Measured on 2026-12-18: Apple M3 Pro, macOS 27.2, go1.27.4.</desc>
+  <desc id="description">Benchmark times relative to Ekuma, ranked from fastest to slowest. Bars start at zero and Ekuma's time is 1×. Measured on 2026-12-20: Apple M3 Pro, macOS 27.2, go1.27.4.</desc>
   <rect width="720" height="566" rx="12" fill="#f8fafc" />
   <g font-family="system-ui, sans-serif" fill="#18273a" font-size="14">
     <text x="24" y="36" font-size="22" font-weight="700">QuickJS microbench</text>
     <text x="24" y="60"><tspan fill="#475569">Time relative to Ekuma (1×) ·</tspan> <tspan font-weight="700">Shorter is better</tspan></text>
-    <text x="24" y="80" fill="#475569" font-size="13">Measured on 2026-12-18: Apple M3 Pro, macOS 27.2, go1.27.4.</text>
+    <text x="24" y="80" fill="#475569" font-size="13">Measured on 2026-12-20: Apple M3 Pro, macOS 27.2, go1.27.4.</text>
     <line x1="184.00" x2="184.00" y1="128" y2="551" stroke="#697d94" />
     <text x="184.00" y="119" text-anchor="middle" fill="#475569" font-size="12">0×</text>
     <line x1="314.67" x2="314.67" y1="128" y2="551" stroke="#d6dee8" />
@@ -17,100 +17,100 @@
     <g transform="translate(0 145)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">v8go<tspan dx="4" alignment-baseline="alphabetic" fill="#64748b" font-size="10">JIT</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="6.95" height="12" />
+        <rect x="184" y="-6" width="6.85" height="12" />
       </g>
-      <text x="198.95" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">0.266×</text>
+      <text x="198.85" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">0.262×</text>
     </g>
     <g transform="translate(0 173)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">go-quickjs<tspan dx="4" alignment-baseline="alphabetic" fill="#64748b" font-size="10">JIT</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="17.33" height="12" />
+        <rect x="184" y="-6" width="12.97" height="12" />
       </g>
-      <text x="209.33" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">0.663×</text>
+      <text x="204.97" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">0.496×</text>
     </g>
-    <g transform="translate(0 201)" font-weight="700">
+    <g transform="translate(0 201)">
+      <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">go-quickjs<tspan dx="4" alignment-baseline="alphabetic" fill="#64748b" font-size="10">Interp.</tspan></text>
+      <g fill="#72869f">
+        <rect x="184" y="-6" width="24.27" height="12" />
+      </g>
+      <text x="216.27" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">0.929×</text>
+    </g>
+    <g transform="translate(0 229)" font-weight="700">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">Ekuma</text>
       <g fill="#1677ff">
         <rect x="184" y="-6" width="26.13" height="12" />
       </g>
       <text x="218.13" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.00×</text>
     </g>
-    <g transform="translate(0 229)">
-      <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">go-quickjs<tspan dx="4" alignment-baseline="alphabetic" fill="#64748b" font-size="10">Interp.</tspan></text>
-      <g fill="#72869f">
-        <rect x="184" y="-6" width="30.93" height="12" />
-      </g>
-      <text x="222.93" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.18×</text>
-    </g>
     <g transform="translate(0 257)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">v8go<tspan dx="4" alignment-baseline="alphabetic" fill="#64748b" font-size="10">Interp.</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="35.10" height="12" />
+        <rect x="184" y="-6" width="36.29" height="12" />
       </g>
-      <text x="227.10" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.34×</text>
+      <text x="228.29" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.39×</text>
     </g>
     <g transform="translate(0 285)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">BeastJS</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="35.27" height="12" />
+        <rect x="184" y="-6" width="37.11" height="12" />
       </g>
-      <text x="227.27" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.35×</text>
+      <text x="229.11" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">1.42×</text>
     </g>
     <g transform="translate(0 313)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">QuickJS (C)</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="54.93" height="12" />
+        <rect x="184" y="-6" width="54.41" height="12" />
       </g>
-      <text x="246.93" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">2.10×</text>
+      <text x="246.41" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">2.08×</text>
     </g>
     <g transform="translate(0 341)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">moejs</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="61.02" height="12" />
+        <rect x="184" y="-6" width="60.96" height="12" />
       </g>
-      <text x="253.02" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">2.33×</text>
+      <text x="252.96" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">2.33×</text>
     </g>
     <g transform="translate(0 369)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">modernc.org/quickjs</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="131.20" height="12" />
+        <rect x="184" y="-6" width="138.10" height="12" />
       </g>
-      <text x="323.20" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">5.02×</text>
+      <text x="330.10" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">5.28×</text>
     </g>
     <g transform="translate(0 397)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">go-spidermonkey</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="187.67" height="12" />
+        <rect x="184" y="-6" width="203.11" height="12" />
       </g>
-      <text x="379.67" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">7.18×</text>
+      <text x="395.11" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">7.77×</text>
     </g>
     <g transform="translate(0 425)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">Paserati</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="246.55" height="12" />
+        <rect x="184" y="-6" width="239.64" height="12" />
       </g>
-      <text x="438.55" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">9.43× (72/74)</text>
+      <text x="431.64" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">9.17× (72/74)</text>
     </g>
     <g transform="translate(0 453)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">goja</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="300.38" height="12" />
+        <rect x="184" y="-6" width="281.68" height="12" />
       </g>
-      <text x="492.38" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">11.5×</text>
+      <text x="473.68" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">10.8×</text>
     </g>
     <g transform="translate(0 481)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">Sobek</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="311.22" height="12" />
+        <rect x="184" y="-6" width="298.35" height="12" />
       </g>
-      <text x="503.22" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">11.9×</text>
+      <text x="490.35" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">11.4×</text>
     </g>
     <g transform="translate(0 509)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">QJS</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="314.58" height="12" />
+        <rect x="184" y="-6" width="322.59" height="12" />
       </g>
-      <text x="506.58" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">12.0× (69/74)</text>
+      <text x="514.59" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round">12.3× (69/74)</text>
     </g>
     <g transform="translate(0 537)">
       <text x="176" y="4" dominant-baseline="alphabetic" text-anchor="end">otto</text>
