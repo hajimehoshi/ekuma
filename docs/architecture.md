@@ -279,7 +279,8 @@ Architectural invariants are enforced automatically by static AST, `go/types`, c
 and binary DWARF tests. The 19 Go files in `internal/archtest/` cover the following checks and helpers:
 
 - `program_test.go` loads cross-target `go/types` programs; `allowlist_test.go` loads and validates
-  strictly sorted, duplicate-free `testdata/*.tsv` allowlists; `validate_test.go` and
+  strictly sorted, duplicate-free `testdata/*.tsv` allowlists (including per-function count
+  ratchets for `unpolledloops.tsv` and `narrowingint.tsv`); `validate_test.go` and
   `novalidate_test.go` select the matching bytecode validation mode.
 - `quietboundary_test.go` and `quietsignature_test.go`: Verify that `internal/runtime/quiet` and
   quiet methods cannot reach code that executes JavaScript or host callbacks, cannot bypass exotic

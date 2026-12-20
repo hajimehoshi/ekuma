@@ -108,9 +108,9 @@ func TestFloatToInt64Conversions(t *testing.T) {
 // against 32-bit truncation and sign-wrap bugs.
 func TestNarrowingIntConversions(t *testing.T) {
 	t.Parallel()
-	narrowingIntAllowlist := loadAllowlistTSV(t, "narrowingint.tsv")
+	narrowingIntAllowlist := loadCountedAllowlistTSV(t, "narrowingint.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		usedAllow := map[string]bool{}
+		flaggedConvs := map[string][]string{}
 		for _, p := range prog.pkgs {
 			if !isRuntimeModulePkg(p.path) {
 				continue
@@ -145,8 +145,8 @@ func TestNarrowingIntConversions(t *testing.T) {
 						if !narrowing {
 							return true
 						}
-						if narrowingIntAllowlist[owner] != "" {
-							usedAllow[owner] = true
+						if _, ok := narrowingIntAllowlist[owner]; ok {
+							flaggedConvs[owner] = append(flaggedConvs[owner], p.fset.Position(call.Pos()).String())
 						} else {
 							t.Errorf("%v: %s narrows %s to %s; keep wider type or check/bound for 32-bit targets", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
 						}
@@ -156,8 +156,16 @@ func TestNarrowingIntConversions(t *testing.T) {
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(narrowingIntAllowlist)) {
-			if !usedAllow[name] {
+			want := narrowingIntAllowlist[name].count
+			gotPos := flaggedConvs[name]
+			got := len(gotPos)
+			switch {
+			case got == 0:
 				t.Errorf("%s needs no narrowingIntAllowlist entry", name)
+			case got > want:
+				t.Errorf("%s has %d narrowing conversion(s), but narrowingint.tsv allows %d:\n\t%s", name, got, want, strings.Join(gotPos, "\n\t"))
+			case got < want:
+				t.Errorf("%s has %d narrowing conversion(s), but narrowingint.tsv allows %d; tighten the count", name, got, want)
 			}
 		}
 	})

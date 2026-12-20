@@ -1373,19 +1373,37 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 
 // unpolledLoopAllowlistDarwin lists darwin-only functions whose loops have been verified to be
 // bounded by a constant or structural invariant without calling a cancellation poller directly.
-var unpolledLoopAllowlistDarwin = map[string]string{
-	"intl/locale.systemLocale": "scans NUL-terminated macOS CoreFoundation current locale identifier",
+var unpolledLoopAllowlistDarwin = map[string]countedAllowEntry{
+	"intl/locale.systemLocale": {
+		count:  1,
+		reason: "scans NUL-terminated macOS CoreFoundation current locale identifier",
+	},
 }
 
-var unpolledLoopAllowlistNotJS = map[string]string{
-	"datetime.parseZipIndex":         "scans host ZONEINFO zip EOCD and Central Directory once per archive",
-	"datetime.findZoneInDir":         "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
-	"datetime.asciiEqualFold":        "compares short host zoneinfo directory entry names",
-	"datetime.zoneNameFromSlashPath": "scans host zoneinfo file path for zoneinfo/ boundary",
+var unpolledLoopAllowlistNotJS = map[string]countedAllowEntry{
+	"datetime.parseZipIndex": {
+		count:  2,
+		reason: "scans host ZONEINFO zip EOCD and Central Directory once per archive",
+	},
+	"datetime.findZoneInDir": {
+		count:  2,
+		reason: "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
+	},
+	"datetime.asciiEqualFold": {
+		count:  1,
+		reason: "compares short host zoneinfo directory entry names",
+	},
+	"datetime.zoneNameFromSlashPath": {
+		count:  1,
+		reason: "scans host zoneinfo file path for zoneinfo/ boundary",
+	},
 }
 
-var unpolledLoopAllowlistJS = map[string]string{
-	"datetime.addPlatformZoneIDs": "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
+var unpolledLoopAllowlistJS = map[string]countedAllowEntry{
+	"datetime.addPlatformZoneIDs": {
+		count:  1,
+		reason: "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
+	},
 }
 
 // TestRuntimeLoopPolling enforces default-deny loop polling across JS-input-facing runtime
@@ -1394,12 +1412,12 @@ var unpolledLoopAllowlistJS = map[string]string{
 // to a function in unpolledLoopAllowlist with an explicit constant/structural bound.
 func TestRuntimeLoopPolling(t *testing.T) {
 	t.Parallel()
-	unpolledLoopAllowlist := loadAllowlistTSV(t, "unpolledloops.tsv")
-	checkJustification := func(listName string, list map[string]string) {
-		for name, reason := range list {
-			lower := strings.ToLower(reason)
+	unpolledLoopAllowlist := loadCountedAllowlistTSV(t, "unpolledloops.tsv")
+	checkJustification := func(listName string, list map[string]countedAllowEntry) {
+		for name, entry := range list {
+			lower := strings.ToLower(entry.reason)
 			if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
-				t.Errorf("%s[%q] uses forbidden justification %q", listName, name, reason)
+				t.Errorf("%s[%q] uses forbidden justification %q", listName, name, entry.reason)
 			}
 		}
 	}
@@ -1985,7 +2003,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			return polled
 		}
 
-		usedAllow := map[string]bool{}
+		flaggedLoops := map[string][]string{}
 		var unpolledCount int
 
 		for i := range prog.pkgs {
@@ -2062,11 +2080,12 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								walkFuncLits(s.Cond)
 								walkFuncLits(s.Post)
 								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
-									if allowlist[owner] != "" {
-										usedAllow[owner] = true
+									pos := p.fset.Position(s.Pos()).String()
+									if _, ok := allowlist[owner]; ok {
+										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
 									} else {
 										unpolledCount++
-										t.Errorf("%v: %s has unpolled for loop", p.fset.Position(s.Pos()), owner)
+										t.Errorf("%s: %s has unpolled for loop", pos, owner)
 									}
 								}
 								walkBlock(s.Body.List, blockVars)
@@ -2074,11 +2093,12 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							case *ast.RangeStmt:
 								walkFuncLits(s.X)
 								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
-									if allowlist[owner] != "" {
-										usedAllow[owner] = true
+									pos := p.fset.Position(s.Pos()).String()
+									if _, ok := allowlist[owner]; ok {
+										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
 									} else {
 										unpolledCount++
-										t.Errorf("%v: %s has unpolled range loop", p.fset.Position(s.Pos()), owner)
+										t.Errorf("%s: %s has unpolled range loop", pos, owner)
 									}
 								}
 								walkBlock(s.Body.List, blockVars)
@@ -2138,8 +2158,16 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			t.Logf("total unpolled loops flagged: %d", unpolledCount)
 		}
 		for _, name := range slices.Sorted(maps.Keys(allowlist)) {
-			if !usedAllow[name] {
+			want := allowlist[name].count
+			gotPos := flaggedLoops[name]
+			got := len(gotPos)
+			switch {
+			case got == 0:
 				t.Errorf("%s needs no unpolledLoopAllowlist entry", name)
+			case got > want:
+				t.Errorf("%s has %d unpolled loop(s), but unpolledloops.tsv allows %d:\n\t%s", name, got, want, strings.Join(gotPos, "\n\t"))
+			case got < want:
+				t.Errorf("%s has %d unpolled loop(s), but unpolledloops.tsv allows %d; tighten the count", name, got, want)
 			}
 		}
 	})

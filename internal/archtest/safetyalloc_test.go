@@ -175,8 +175,8 @@ func TestLimitedWTF8Builders(t *testing.T) {
 }
 
 // boundedBulkStdlibAllowlist lists non-test functions in JS-input-facing runtime packages whose
-// direct calls to bulk stdlib functions or Grow have been verified to operate on bounded inputs
-// or capped chunks.
+// direct calls to bulk stdlib functions, Grow, or dynamic WriteString have been verified to operate
+// on bounded inputs or capped chunks.
 // boundedBulkStdlibAllowlist is loaded from testdata/boundedbulkstdlib.tsv.
 
 var boundedBulkStdlibAllowlistNotJS = map[string]string{
@@ -206,7 +206,8 @@ func isBulkStdlibTargetPkg(path string) bool {
 }
 
 // TestBoundedBulkStdlibCalls checks that JS-input-facing runtime packages do not call unbounded
-// O(N) stdlib functions or pre-allocating Grow methods directly without an audited bound.
+// O(N) stdlib functions, pre-allocating Grow methods, or dynamic strings.Builder.WriteString
+// directly without an audited bound.
 func TestBoundedBulkStdlibCalls(t *testing.T) {
 	t.Parallel()
 	boundedBulkStdlibAllowlist := loadAllowlistTSV(t, "boundedbulkstdlib.tsv")
@@ -239,7 +240,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			},
 		}
 		flaggedMethods := map[string]map[string]bool{
-			"strings.Builder": {"Grow": true},
+			"strings.Builder": {"Grow": true, "WriteString": true},
 			"bytes.Buffer":    {"Grow": true},
 			"math/big.Int": {
 				"Lsh": true, "Rsh": true, "Mul": true, "Quo": true, "Rem": true, "QuoRem": true,
@@ -311,6 +312,11 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 						}
 						if matched == "" {
 							return true
+						}
+						if matched == "(*strings.Builder).WriteString" && len(call.Args) == 1 {
+							if tv, ok := p.info.Types[call.Args[0]]; ok && tv.Value != nil && tv.Value.Kind() == constant.String && len(constant.StringVal(tv.Value)) <= poll.Interval {
+								return true
+							}
 						}
 						// A bounded arithmetic leaf only justifies that particular operation.
 						key := owner
