@@ -988,7 +988,7 @@ func TestConcurrentPromiseStateShortStrings(t *testing.T) {
 	checkConcurrent()
 }
 
-func TestPromiseCombinatorReleasesSettledResult(t *testing.T) {
+func TestPromiseReleasesPayload(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		script string
@@ -1008,6 +1008,25 @@ func TestPromiseCombinatorReleasesSettledResult(t *testing.T) {
 		{
 			name:   "race",
 			script: `Promise.race([pending, payload])`,
+		},
+		{
+			name: "savedExecutor",
+			script: `
+				let saved;
+				function C(executor) {
+					saved = executor;
+					const value = payload;
+					executor(() => value, () => value);
+				}
+				Promise.withResolvers.call(C);`,
+		},
+		{
+			name: "lateExecutor",
+			script: `
+				let saved;
+				function C(executor) { saved = executor; }
+				try { Promise.withResolvers.call(C); } catch {}
+				((value) => saved(undefined, () => value))(payload);`,
 		},
 		{
 			name: "earlySubclass",
@@ -1067,7 +1086,7 @@ func TestPromiseCombinatorReleasesSettledResult(t *testing.T) {
 				runtime.GC()
 			}
 			if ref.Value() != nil {
-				t.Error("pending sibling retained the settled result or collected element")
+				t.Error("promise machinery retained the payload")
 			}
 			runtime.KeepAlive(&vm)
 		})

@@ -364,19 +364,24 @@ func argAt(args []heap.Value, i int) heap.Value {
 
 // NewPromiseCapability implements NewPromiseCapability.
 func (cx *ExecutionContext) NewPromiseCapability(c heap.Value) *PromiseCapability {
-	if !c.IsObject() || !cx.IsConstructor(heap.ValueRawObject(c)) {
-		cx.ThrowTypeError(cx.DisplayString(c) + " is not a constructor")
-	}
-	if heap.ValueRawObject(c) == cx.Intrinsic(heap.IntrinsicPromise) {
-		// Constructing %Promise% with an executor observes nothing that this does not.
+	ctor := heap.ValueRawObject(c)
+	if ctor != nil && ctor == heap.RealmIntrinsic(cx.realmPart, heap.IntrinsicPromise) {
 		return cx.newIntrinsicCapability()
 	}
+	if !c.IsObject() || !cx.IsConstructor(ctor) {
+		cx.ThrowTypeError(cx.DisplayString(c) + " is not a constructor")
+	}
+	return cx.constructPromiseCapability(ctor)
+}
+
+func (cx *ExecutionContext) constructPromiseCapability(ctor *heap.Object) *PromiseCapability {
 	fs := &resolvingFunctions{
 		resolve: heap.Undefined,
 		reject:  heap.Undefined,
 	}
+	defer fs.release()
 	executor := cx.NewNativeWithState("", 2, nativeCapabilityExecutor, fs)
-	p := cx.Construct(heap.ValueRawObject(c), []heap.Value{heap.RawObjectValue(executor)}, heap.ValueRawObject(c))
+	p := cx.Construct(ctor, []heap.Value{heap.RawObjectValue(executor)}, ctor)
 	if !fs.resolve.IsCallable() {
 		cx.ThrowTypeError("promise capability resolve function is not callable")
 	}
@@ -393,6 +398,18 @@ func (cx *ExecutionContext) NewPromiseCapability(c heap.Value) *PromiseCapabilit
 // resolvingFunctions is the Record that NewPromiseCapability collects the resolving functions in.
 type resolvingFunctions struct {
 	resolve, reject heap.Value
+	done            bool
+}
+
+// A saved executor only needs to remember which arguments were defined.
+func (fs *resolvingFunctions) release() {
+	fs.done = true
+	if !fs.resolve.IsUndefined() {
+		fs.resolve = heap.True
+	}
+	if !fs.reject.IsUndefined() {
+		fs.reject = heap.True
+	}
 }
 
 // capabilityExecutor is the code of the executors of NewPromiseCapability. Their state is a
@@ -406,6 +423,9 @@ func capabilityExecutor(cx *ExecutionContext, this heap.Value, args []heap.Value
 		cx.ThrowTypeError("promise capability reject function is already set")
 	}
 	fs.resolve, fs.reject = argAt(args, 0), argAt(args, 1)
+	if fs.done {
+		fs.release()
+	}
 	return heap.Undefined
 }
 
