@@ -1763,8 +1763,10 @@ func arrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.V
 			sortValues(cx, elems[:w], cmp)
 			engine.Clear(cx, elems[w:])
 			return value.ObjectValue(cx.Quiet().NewArrayCopy(elems))
-		} else {
+		} else if ok {
 			cx.PutValueScratch(got)
+		} else {
+			cx.PutValueScratch(elems)
 		}
 	}
 	vals := newArrayOfLength(cx, n)

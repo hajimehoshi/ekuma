@@ -2220,6 +2220,73 @@ func TestJSONStringifyPackedArrays(t *testing.T) {
 	}
 }
 
+func TestArrayToSortedValueScratchReuse(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	var wantPtr *value.Value
+	cx.Run(func() {
+		buf := cx.TakeValueScratch(16)
+		wantPtr = &buf[:1][0]
+		cx.PutValueScratch(buf)
+	})
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "sparse",
+			src: `(() => {
+				const a = [3, , 1];
+				const s = a.toSorted((x, y) => x - y);
+				return s.length + ":" + s[0] + "," + s[1] + "," + (2 in s) + "," + (s[2] === undefined);
+			})()`,
+			want: "3:1,3,true,true",
+		},
+		{
+			name: "array-like",
+			src: `(() => {
+				const a = { length: 3, 0: 3, 1: undefined, 2: 1 };
+				const s = Array.prototype.toSorted.call(a, (x, y) => x - y);
+				return s.length + ":" + s[0] + "," + s[1] + "," + (2 in s) + "," + (s[2] === undefined);
+			})()`,
+			want: "3:1,3,true,true",
+		},
+		{
+			name: "dense",
+			src: `(() => {
+				const a = [{ id: 3 }, { id: 1 }, { id: 2 }];
+				const s = a.toSorted((x, y) => x.id - y.id);
+				return s.map(o => o.id).join(",");
+			})()`,
+			want: "1,2,3",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := evalBuiltinScript(t, cx, "tosorted_scratch_"+tc.name+".js", tc.src)
+			if !v.IsString() || string(v.String()) != tc.want {
+				t.Errorf("got %v, want %q", v, tc.want)
+			}
+			cx.Run(func() {
+				reused := cx.TakeValueScratch(16)
+				defer cx.PutValueScratch(reused)
+				if &reused[:1][0] != wantPtr {
+					t.Error("value scratch slice was not reused")
+				}
+				for i, elem := range reused[:cap(reused)] {
+					if !elem.IsUndefined() {
+						t.Errorf("scratch slot %d was not cleared: %v", i, elem)
+					}
+				}
+			})
+		})
+	}
+}
+
 type arrayPacking struct {
 	packed, ints, nums bool
 }
