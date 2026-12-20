@@ -436,7 +436,20 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 
 // fieldInSkeleton reports whether the skeleton s has the calendar field.
 func fieldInSkeleton(field int, s string) bool {
-	return strings.IndexByte(s, calendarLetters[field]) >= 0
+	switch field {
+	case calYear:
+		return strings.ContainsAny(s, "yYuUr")
+	case calMonth:
+		return strings.ContainsAny(s, "ML")
+	default:
+		return strings.IndexByte(s, calendarLetters[field]) >= 0
+	}
+}
+
+// hasTimeField reports whether the time part of a split skeleton contains an actual time field
+// (as opposed to only time zone fields).
+func hasTimeField(s string) bool {
+	return strings.ContainsAny(s, "hHkKjmsSAabB")
 }
 
 // newRangeFormat returns the range format for the requested skeleton.
@@ -452,8 +465,9 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 		r.dateTime, _ = g.data.calendar("Cm")
 	}
 	r.setSeparate(normDate, normTime, date, time, monthDayOnly)
+	hasTime := hasTimeField(time)
 	switch {
-	case time != "" && date == "":
+	case hasTime && date == "":
 		full := g.bestPattern("yMd"+time, matchOptions{})
 		for _, f := range []int{calDate, calMonth, calYear} {
 			r.patterns[f] = intervalPattern{
@@ -463,7 +477,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 		r.patterns[calEra] = intervalPattern{
 			second: g.bestPattern("GyMd"+time, matchOptions{}),
 		}
-	case time != "" && date != "":
+	case hasTime && date != "":
 		s := skeleton
 		for _, f := range []struct {
 			field  int
