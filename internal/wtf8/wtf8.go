@@ -1242,7 +1242,18 @@ func (b *LimitedBuilder) TryWriteStringBytes(poller poll.Poller, p []byte) bool 
 
 // TryWriteByte appends the ASCII byte c if the result fits in b.Limit.
 func (b *LimitedBuilder) TryWriteByte(poller poll.Poller, c byte) bool {
-	return b.TryWriteStringBytes(poller, []byte{c})
+	if b.Len() >= b.Limit {
+		return false
+	}
+	b.WriteByte(c)
+	b.unpolled++
+	if b.unpolled >= poll.Interval {
+		b.unpolled = 0
+		if poller != nil {
+			poller.Poll()
+		}
+	}
+	return true
 }
 
 func fitsString[S ~string | ~[]byte](b *LimitedBuilder, s S) bool {

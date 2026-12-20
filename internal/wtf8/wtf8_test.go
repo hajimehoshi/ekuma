@@ -310,6 +310,56 @@ func TestLimitedBuilderPollAcrossWrites(t *testing.T) {
 	}
 }
 
+func TestLimitedBuilderTryWriteByte(t *testing.T) {
+	// Limit enforcement including a pending high surrogate (3 bytes).
+	b := wtf8.LimitedBuilder{
+		Limit: 4,
+	}
+	if !b.TryWriteString(nil, "\xed\xa0\xbd") {
+		t.Fatal("writing high surrogate failed")
+	}
+	if !b.TryWriteByte(nil, 'a') {
+		t.Error("TryWriteByte failed at exact byte limit")
+	}
+	if b.TryWriteByte(nil, 'b') {
+		t.Error("TryWriteByte succeeded past byte limit")
+	}
+	if got := b.String(); got != "\xed\xa0\xbda" {
+		t.Errorf("got %q, want %q", got, "\xed\xa0\xbda")
+	}
+
+	// Polling triggers once per poll.Interval bytes.
+	var polls int
+	p := poll.Func(func() { polls++ })
+	pb := wtf8.LimitedBuilder{
+		Limit: poll.Interval + 1,
+	}
+	pb.Grow(poll.Interval + 1)
+	for range poll.Interval {
+		if !pb.TryWriteByte(p, 'x') {
+			t.Fatal("TryWriteByte failed within limit")
+		}
+	}
+	if polls != 1 {
+		t.Errorf("polls = %d, want 1", polls)
+	}
+
+	// Zero heap allocations on the pre-grown fast path.
+	const runs = 100
+	ab := wtf8.LimitedBuilder{
+		Limit: runs + 10,
+	}
+	ab.Grow(runs + 10)
+	allocs := testing.AllocsPerRun(runs, func() {
+		if !ab.TryWriteByte(nil, 'a') {
+			t.Error("TryWriteByte failed")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("TryWriteByte allocs = %v, want 0", allocs)
+	}
+}
+
 func TestLimitedBuilder(t *testing.T) {
 	b := wtf8.LimitedBuilder{Limit: 10}
 	b.Grow(1 << 20) // Must clamp to Limit - Len() without huge allocation.
