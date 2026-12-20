@@ -284,6 +284,7 @@ func (ag *agent) execDynamicScopeOp(cx *ExecutionContext, fp *heap.FuncProto, i 
 	case bytecode.OpDeclareEvalVar:
 		ag.frames[len(ag.frames)-1].pc = pc
 		cx.declareEvalVar(ag.frames[len(ag.frames)-1].cl, fp.Keys()[i.A], int(i.B), slices.Clip(regs), int(i.C))
+		regs = ag.reload(regs, ag.frameBase(), fp)
 	}
 	return regs
 }

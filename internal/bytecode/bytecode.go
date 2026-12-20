@@ -399,6 +399,10 @@ type EvalScope struct {
 	// is the scope of [OpEvalScope] that the var declarations of non-strict eval code go to.
 	// It is 0 when they go to the global object.
 	VarDepth int32
+
+	// HasEvalScope reports whether a scope of [OpEvalScope] can be among the dynamic scopes
+	// open at the call.
+	HasEvalScope bool
 }
 
 // EvalVarKind is the kind of a variable that eval code sees.
