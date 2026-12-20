@@ -550,7 +550,7 @@ func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 		if proto := to.shape.proto; proto != nil {
 			for t := s; t.parent != nil; t = t.parent {
 				// The prototype chain can be long.
-				if r.interruptFlag.Load() {
+				if PollerInterrupted(&r.Poller) {
 					r.Poll()
 				}
 				switch l := RealmLookup(r, proto, t.key); l.kind {
@@ -609,7 +609,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 		if proto := to.shape.proto; proto != nil {
 			if fs.small != nil {
 				for _, e := range fs.small {
-					if r.interruptFlag.Load() {
+					if PollerInterrupted(&r.Poller) {
 						r.Poll()
 					}
 					if _, ok := to.shape.Lookup(e.key); ok {
@@ -627,7 +627,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 				}
 			} else {
 				for _, key := range keys {
-					if r.interruptFlag.Load() {
+					if PollerInterrupted(&r.Poller) {
 						r.Poll()
 					}
 					if _, ok := to.shape.Lookup(key); ok {

@@ -1116,21 +1116,23 @@ func IsASCII(v Value, s wtf8.String) bool {
 	return wtf8.IsASCII(s)
 }
 
+// shortStringSentinelObjs backs [shortStringSentinels] in static package storage.
+var shortStringSentinelObjs [shortstrings.MaxBytes + 1]textObject
+
 // shortStringSentinels are immutable process-wide sentinels for packed short strings.
 var shortStringSentinels = newShortStringSentinels()
 
 func newShortStringSentinels() [shortstrings.MaxBytes + 1]*Object {
-	sentinels := new([shortstrings.MaxBytes + 1]textObject)
 	var out [shortstrings.MaxBytes + 1]*Object
-	for i := range sentinels {
-		sentinels[i] = textObject{
+	for i := range shortStringSentinelObjs {
+		shortStringSentinelObjs[i] = textObject{
 			kind:       KindString,
 			flags:      objShortPlaceholder,
 			shape:      sharedStringShape,
 			objectTail: &zeroTail,
 			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
 		}
-		out[i] = newText(&sentinels[i])
+		out[i] = newText(&shortStringSentinelObjs[i])
 	}
 	return out
 }

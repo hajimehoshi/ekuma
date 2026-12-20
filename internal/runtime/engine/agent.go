@@ -126,9 +126,26 @@ func (ag *agent) ClearInterrupt() {
 	heap.PollerSetInterruptCause(&ag.space.Poller, nil)
 }
 
+// setFailure updates the pending internal failure and its attention bit.
+func (ag *agent) setFailure(v *xerrors.InternalError) {
+	if v != nil {
+		ag.failure.Store(v)
+		heap.PollerSetFailure(&ag.space.Poller, true)
+	} else {
+		heap.PollerSetFailure(&ag.space.Poller, false)
+		ag.failure.Store(nil)
+	}
+}
+
+// setUnusable marks the agent permanently unusable and sets its attention bit.
+func (ag *agent) setUnusable() {
+	ag.unusable.Store(true)
+	heap.PollerSetUnusable(&ag.space.Poller)
+}
+
 // Unusable reports whether the agent cannot run JavaScript.
 func (ag *agent) Unusable() bool {
-	return heap.PollerHasRaised(&ag.Poller) || ag.failure.Load() != nil || ag.unusable.Load()
+	return heap.PollerHasStop(&ag.space.Poller)
 }
 
 // CheckUsable panics if the agent has been discarded.
@@ -140,7 +157,14 @@ func (ag *agent) CheckUsable() {
 
 // ResumeInterruption resumes any interruption or internal failure.
 func (ag *agent) ResumeInterruption() {
-	heap.PollerResumeInterruption(&ag.Poller)
+	if heap.PollerHasStop(&ag.space.Poller) {
+		ag.resumeInterruptionSlow()
+	}
+}
+
+//go:noinline
+func (ag *agent) resumeInterruptionSlow() {
+	heap.PollerResumeInterruption(&ag.space.Poller)
 	if f := ag.failure.Load(); f != nil {
 		panic(f)
 	}
@@ -150,8 +174,15 @@ func (ag *agent) ResumeInterruption() {
 // CheckInterruption panics with any unwinding interruption, internal failure, or pending
 // interruption request, without recording a poll.
 func (ag *agent) CheckInterruption() {
+	if heap.PollerNeedsAttention(&ag.space.Poller) {
+		ag.checkInterruptionSlow()
+	}
+}
+
+//go:noinline
+func (ag *agent) checkInterruptionSlow() {
 	ag.ResumeInterruption()
-	if heap.PollerInterrupted(&ag.space.Poller) {
+	if heap.PollerHasInterrupt(&ag.space.Poller) {
 		heap.PollerSetInterrupted(&ag.space.Poller, false)
 		heap.PollerRaise(&ag.space.Poller)
 	}
@@ -160,10 +191,17 @@ func (ag *agent) CheckInterruption() {
 // Poll stops the script when an interruption was requested. A loop calls it only between
 // runs of many steps, such as [poll.Interval] steps.
 func (ag *agent) Poll() {
-	heap.PollerRecordPollIfTracking(&ag.space.Poller)
 	heap.PollerPollYield(&ag.space.Poller)
+	if heap.PollerNeedsAttention(&ag.space.Poller) {
+		ag.pollSlow()
+	}
+}
+
+//go:noinline
+func (ag *agent) pollSlow() {
+	heap.PollerRecordPollIfTracking(&ag.space.Poller)
 	ag.ResumeInterruption()
-	if heap.PollerInterrupted(&ag.space.Poller) {
+	if heap.PollerHasInterrupt(&ag.space.Poller) {
 		heap.PollerSetInterrupted(&ag.space.Poller, false)
 		heap.PollerRaise(&ag.space.Poller)
 	}
@@ -468,6 +506,7 @@ const (
 	maxValueScratchEntries = 8
 	maxValueScratchCap     = 4096
 	minValueScratchShrink  = 256
+	maxIdleValueScratchCap = 256
 )
 
 // TakeValueScratch returns a zero-length slice with capacity at least minCap. Callers must
@@ -508,6 +547,18 @@ func (cx *ExecutionContext) PutValueScratch(buf []heap.Value) {
 	}
 	clear(buf)
 	cx.valueScratch = append(cx.valueScratch, buf[:0])
+}
+
+// releaseValueScratch drops oversized or excess cached scratch slices at outermost exit so idle
+// agents retain at most one small scratch backing array.
+func (ag *agent) releaseValueScratch() {
+	if len(ag.valueScratch) == 0 {
+		return
+	}
+	if len(ag.valueScratch) == 1 && cap(ag.valueScratch[0]) <= maxIdleValueScratchCap {
+		return
+	}
+	ag.valueScratch = nil
 }
 
 // initialStackSize is the initial number of stack slots, the size of pooled idle stacks,

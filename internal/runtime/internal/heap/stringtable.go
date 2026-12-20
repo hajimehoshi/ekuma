@@ -447,26 +447,30 @@ type sharedStringObjects struct {
 // sharedKeyIDEnd is the highest monotonic property key ID assigned to [sharedStrings].
 var sharedKeyIDEnd uint64
 
+// sharedStringShapeObj backs [sharedStringShape] in static package storage.
+var sharedStringShapeObj = Shape{
+	family:    primitiveStringRoot,
+	small:     []shapeEntry{},
+	plainData: true,
+}
+
 // sharedStringShape is the shape of all JavaScript strings. It belongs to no agent and no
 // realm: property lookup on a string continues at the String.prototype of the executing realm.
 var sharedStringShape = newSharedStringShape()
 
 func newSharedStringShape() *Shape {
-	s := &Shape{
-		family:    primitiveStringRoot,
-		small:     []shapeEntry{},
-		plainData: true,
-	}
-	s.root = s
-	return s
+	sharedStringShapeObj.root = &sharedStringShapeObj
+	return &sharedStringShapeObj
 }
+
+// sharedStringObjs backs [sharedStrings] in static package storage.
+var sharedStringObjs sharedStringObjects
 
 // sharedStrings is the table of the strings that all agents share. Its entries are at fixed
 // addresses.
 var sharedStrings = newSharedStringTable()
 
 func newSharedStringTable() sharedStringTable {
-	objs := new(sharedStringObjects)
 	var t sharedStringTable
 	var nextID uint64
 	newString := func(o *keyTextObject, s wtf8.String) *Object {
@@ -485,15 +489,15 @@ func newSharedStringTable() sharedStringTable {
 		}
 		return newText(&o.textObject)
 	}
-	t.empty = ObjectValue(newString(&objs.empty, ""))
-	for i := range objs.ascii {
-		t.ascii[i] = ObjectValue(newString(&objs.ascii[i], asciiChars[i:i+1]))
+	t.empty = ObjectValue(newString(&sharedStringObjs.empty, ""))
+	for i := range sharedStringObjs.ascii {
+		t.ascii[i] = ObjectValue(newString(&sharedStringObjs.ascii[i], asciiChars[i:i+1]))
 	}
 	for i, name := range commonKeyNames {
-		t.common[i] = newString(&objs.common[i], name)
+		t.common[i] = newString(&sharedStringObjs.common[i], name)
 	}
 	for i, name := range typeofNames {
-		t.typeofs[i] = ObjectValue(newString(&objs.typeof[i], name))
+		t.typeofs[i] = ObjectValue(newString(&sharedStringObjs.typeof[i], name))
 	}
 	sharedKeyIDEnd = nextID
 	return t

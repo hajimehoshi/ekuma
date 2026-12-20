@@ -947,7 +947,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	}
 	// The callers check for an interruption only at some of the elements, which holes may separate,
 	// and the prototype chain can be long.
-	if r.interruptFlag.Load() {
+	if PollerInterrupted(&r.Poller) {
 		r.Poll()
 	}
 	if !ObjectHolesAreAbsent(o) {
@@ -991,7 +991,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 		return i
 	}
 	// See [RealmSkipHoles].
-	if r.interruptFlag.Load() {
+	if PollerInterrupted(&r.Poller) {
 		r.Poll()
 	}
 	if !ObjectHolesAreAbsent(o) {

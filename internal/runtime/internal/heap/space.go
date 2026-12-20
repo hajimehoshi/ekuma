@@ -137,7 +137,6 @@ func CurrentGCEpoch() uint32 {
 // SpaceSweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
 func SpaceSweepStale(sp *Space, p poll.Poller) {
-	sp.regExpMatcher.ReleaseIdle()
 	if cap(sp.sparseIndices.indices) <= maxIdleSparseIndices && !sp.symbolRegistry.hasEntries() && !sp.strings.idleSweepDue() {
 		return
 	}

@@ -15,9 +15,19 @@ type InterruptSignal struct {
 	Cause error
 }
 
+const (
+	attentionInterrupt uint32 = 1 << iota
+	attentionRaised
+	attentionFailure
+	attentionUnusable
+	attentionWatchdog
+)
+
+const attentionStop = attentionRaised | attentionFailure | attentionUnusable
+
 // Poller is what a long operation needs to stop at an interruption.
 type Poller struct {
-	interruptFlag interruptFlag
+	attention attentionFlag
 
 	// interruptCause is the cause of the pending interruption.
 	interruptCause atomic.Pointer[error]
@@ -27,6 +37,14 @@ type Poller struct {
 
 	// watchdog holds test-only poll and allocation-gap watchdog state when enabled.
 	watchdog *pollWatchdog
+}
+
+func (p *Poller) setAttention(mask uint32) {
+	p.attention.Or(mask)
+}
+
+func (p *Poller) clearAttention(mask uint32) {
+	p.attention.And(^mask)
 }
 
 // PollAllocCounter reads cumulative heap allocation bytes for the test poll watchdog.
@@ -42,12 +60,40 @@ type pollWatchdog struct {
 	allocCounter PollAllocCounter
 }
 
-func PollerInterrupted(p *Poller) bool                { return p.interruptFlag.Load() }
-func PollerSetInterrupted(p *Poller, v bool)          { p.interruptFlag.Store(v) }
+func PollerNeedsAttention(p *Poller) bool { return p.loadAttentionRaw() != 0 }
+func PollerHasStop(p *Poller) bool        { return p.loadAttentionRaw()&attentionStop != 0 }
+func PollerHasInterrupt(p *Poller) bool   { return p.loadAttentionRaw()&attentionInterrupt != 0 }
+func PollerInterrupted(p *Poller) bool    { return p.loadAttentionTick()&attentionInterrupt != 0 }
+
+func PollerSetInterrupted(p *Poller, v bool) {
+	if v {
+		p.setAttention(attentionInterrupt)
+	} else {
+		p.clearAttention(attentionInterrupt)
+	}
+}
+
+func PollerSetFailure(p *Poller, v bool) {
+	if v {
+		p.setAttention(attentionFailure)
+	} else {
+		p.clearAttention(attentionFailure)
+	}
+}
+
+func PollerSetUnusable(p *Poller) {
+	p.setAttention(attentionUnusable)
+}
+
 func PollerPendingInterruptCause(p *Poller) *error    { return p.interruptCause.Load() }
 func PollerSetInterruptCause(p *Poller, cause *error) { p.interruptCause.Store(cause) }
-func PollerClearRaised(p *Poller)                     { p.raised.Store(nil) }
-func PollerHasRaised(p *Poller) bool                  { return p.raised.Load() != nil }
+
+func PollerClearRaised(p *Poller) {
+	p.raised.Store(nil)
+	p.clearAttention(attentionRaised)
+}
+
+func PollerHasRaised(p *Poller) bool { return p.loadAttentionRaw()&attentionRaised != 0 }
 
 // PollerOwnsInterrupt reports whether sig is the pending interruption raised by p.
 func PollerOwnsInterrupt(p *Poller, sig *InterruptSignal) bool {
@@ -63,10 +109,19 @@ func PollerRecordPollIfTracking(p *Poller) {
 
 // Poll resumes a raised interruption or raises a pending request.
 func (p *Poller) Poll() {
-	PollerRecordPollIfTracking(p)
 	PollerPollYield(p)
+	if p.loadAttentionRaw() != 0 {
+		p.pollSlow()
+	}
+}
+
+//go:noinline
+func (p *Poller) pollSlow() {
+	if p.watchdog != nil {
+		p.recordPoll()
+	}
 	PollerResumeInterruption(p)
-	if p.interruptFlag.Load() {
+	if p.loadAttentionRaw()&attentionInterrupt != 0 {
 		PollerRaise(p)
 	}
 }
@@ -85,7 +140,7 @@ func (p *Poller) recordPoll() {
 		w.lastAlloc = cur
 	}
 	if w.pollLimit > 0 && w.pollCount >= w.pollLimit {
-		p.interruptFlag.Store(true)
+		p.setAttention(attentionInterrupt)
 	}
 }
 
@@ -101,6 +156,7 @@ func PollerStartPollWatchdog(p *Poller, limit uint64, allocCounter PollAllocCoun
 		pollLimit:    limit,
 		allocCounter: allocCounter,
 	}
+	p.setAttention(attentionWatchdog)
 }
 
 // PollerStopPollWatchdog disables poll tracking on p, incorporates the final tail allocation gap,
@@ -121,6 +177,7 @@ func PollerStopPollWatchdog(p *Poller) (pollCount, maxAllocGap uint64) {
 	pollCount = w.pollCount
 	maxAllocGap = w.maxAllocGap
 	p.watchdog = nil
+	p.clearAttention(attentionWatchdog)
 	return pollCount, maxAllocGap
 }
 
@@ -131,6 +188,7 @@ func PollerRaise(p *Poller) {
 			Cause: *c,
 		}
 		p.raised.Store(sig)
+		p.setAttention(attentionRaised)
 		panic(sig)
 	}
 }

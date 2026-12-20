@@ -448,3 +448,27 @@ func TestIdleRegExpMatcherShrink(t *testing.T) {
 	}
 	runtime.KeepAlive(cx)
 }
+
+func TestIdleValueScratchRelease(t *testing.T) {
+	cx := newTestContext(t)
+	wBuf := func() weak.Pointer[heap.Value] {
+		buf := cx.TakeValueScratch(512)
+		buf = append(buf, heap.Number(1))
+		w := weak.Make(&buf[0])
+		cx.PutValueScratch(buf)
+		return w
+	}()
+	if _, err := runScript(cx, "idle", "0"); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	for range 5 {
+		runtime.GC()
+		if wBuf.Value() == nil {
+			break
+		}
+	}
+	if wBuf.Value() != nil {
+		t.Error("agent retained oversized valueScratch backing array after outermost exit")
+	}
+	runtime.KeepAlive(cx)
+}

@@ -196,6 +196,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 			cx.clearStale()
 			cx.releaseFrames()
 			cx.releaseOpenUpvals()
+			cx.releaseValueScratch()
 			cx.releaseStack()
 			if cx.jobs.isEmpty() && (skipJobs == nil || !*skipJobs) {
 				if !cx.unusable.Load() {
@@ -276,11 +277,11 @@ func (ag *agent) prepareNestedFailure(r any) {
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
-			ag.failure.Store(v)
+			ag.setFailure(v)
 			return
 		}
 	}
-	ag.unusable.Store(true)
+	ag.setUnusable()
 	ag.mailbox.poke()
 }
 
@@ -291,8 +292,8 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 	switch v := r.(type) {
 	case *heap.InterruptSignal:
 		if heap.PollerOwnsInterrupt(&ag.space.Poller, v) {
+			ag.setUnusable()
 			heap.PollerClearRaised(&ag.space.Poller)
-			ag.unusable.Store(true)
 			return func() error {
 				ag.Discard()
 				return &InterruptedError{
@@ -302,15 +303,15 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
-			ag.failure.Store(nil)
-			ag.unusable.Store(true)
+			ag.setUnusable()
+			ag.setFailure(nil)
 			return func() error {
 				ag.Discard()
 				return v
 			}
 		}
 	}
-	ag.unusable.Store(true)
+	ag.setUnusable()
 	return func() error {
 		ag.Discard()
 		if r != nil {
@@ -332,6 +333,7 @@ func (ag *agent) discardStack(force bool) {
 	ag.sp, ag.stackHigh, ag.depth = 0, 0, 0
 	ag.callerRealm = nil
 	ag.thrown = heap.Undefined
+	ag.valueScratch = nil
 	heap.SpaceClearKeptObjects(&ag.space)
 	heap.SpaceReleaseTransCache(&ag.space)
 }
@@ -353,9 +355,9 @@ func (ag *agent) RecoverInterrupt(r any) error {
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
 			if ag.Running() {
-				ag.failure.Store(v)
+				ag.setFailure(v)
 			} else {
-				ag.failure.Store(nil)
+				ag.setFailure(nil)
 				ag.Discard()
 			}
 			return v
@@ -366,7 +368,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 
 // Discard permanently stops the agent and unregisters its asynchronous waiters.
 func (ag *agent) Discard() {
-	ag.unusable.Store(true)
+	ag.setUnusable()
 	ag.mailbox.poke()
 	if ag.Running() {
 		return

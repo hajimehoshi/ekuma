@@ -9,8 +9,16 @@ import (
 	"sync/atomic"
 )
 
-// interruptFlag is the flag of a pending interruption.
-type interruptFlag = atomic.Bool
+// attentionFlag is the atomic bitmask of pending poller attention conditions.
+type attentionFlag = atomic.Uint32
+
+func (p *Poller) loadAttentionTick() uint32 {
+	return p.attention.Load()
+}
+
+func (p *Poller) loadAttentionRaw() uint32 {
+	return p.attention.Load()
+}
 
 // PollerPollYield does nothing, as the other goroutines run without waiting for a yield.
 func PollerPollYield(p *Poller) {}
