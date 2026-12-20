@@ -1046,13 +1046,18 @@ func (cx *ExecutionContext) definePublicField(o *heap.Object, k, val heap.Value,
 
 // defineMethod defines the method f under the key k of o.
 func (cx *ExecutionContext) defineMethod(o *heap.Object, k, f heap.Value) {
-	heap.ObjectOwnFunction(heap.ValueRawObject(f)).SetHome(o)
+	fo := heap.ValueRawObject(f)
+	if fn := heap.ObjectFn(fo); fn != nil && fn.Code() != nil && fn.Code().NeedsHome {
+		heap.ObjectOwnFunction(fo).SetHome(o)
+	}
 	cx.DefinePropertyOrThrow(o, cx.ToPropertyKey(k), heap.DataDesc(f, heap.FlagsHidden))
 }
 
 // defineAccessor defines the getter or setter f under the key k of o.
 func (cx *ExecutionContext) defineAccessor(o *heap.Object, k heap.Value, f *heap.Object, isSetter, enumerable bool) {
-	heap.ObjectOwnFunction(f).SetHome(o)
+	if fn := heap.ObjectFn(f); fn != nil && fn.Code() != nil && fn.Code().NeedsHome {
+		heap.ObjectOwnFunction(f).SetHome(o)
+	}
 	var d heap.PropDesc
 	d.SetEnumerable(enumerable)
 	d.SetConfigurable(true)
@@ -1197,8 +1202,10 @@ func (cx *ExecutionContext) setupClass(ctor *heap.Object, parent heap.Value) *he
 	}
 	proto := cx.NewObject(protoParent)
 	fn := heap.ObjectStartMaterialized(ctor, heap.RealmShapeFor(cx.realmPart, ctorParent))
-	fn.SetHome(proto)
 	code := fn.Code()
+	if code.NeedsHome {
+		fn.SetHome(proto)
+	}
 	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyLength), heap.Number(float64(code.Length())), heap.FlagConfigurable)
 	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyName), cx.NewString(code.Name()), heap.FlagConfigurable)
 	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyPrototype), heap.RawObjectValue(proto), 0)

@@ -4,6 +4,8 @@
 package builtin
 
 import (
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
@@ -32,7 +34,7 @@ var nativeProxyRevoke = engine.RegisterNative(proxyRevoke)
 func proxyRevocable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := cx.ProxyCreate(arg(args, 0), arg(args, 1))
 	revoke := cx.NewNativeWithState("", 0, nativeProxyRevoke, &proxyRevocation{
-		revocableProxy: p,
+		revocableProxy: weak.Make(p),
 	})
 	r := cx.NewObjectFromProperties(
 		[]value.PropKey{value.NamedKey(cx.Intern("proxy")), value.NamedKey(cx.Intern("revoke"))},
@@ -43,16 +45,17 @@ func proxyRevocable(cx *engine.ExecutionContext, this value.Value, args []value.
 
 // proxyRevocation is the state of a proxy revocation function.
 type proxyRevocation struct {
-	// revocableProxy is nil when the proxy is revoked.
-	revocableProxy *value.Object
+	// revocableProxy is zero when the proxy is revoked, and its target may be nil once
+	// the proxy is unreachable.
+	revocableProxy weak.Pointer[value.Object]
 }
 
 // proxyRevoke is the code of the proxy revocation functions. Their state is a *proxyRevocation.
 func proxyRevoke(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := cx.ActiveNativeState().(*proxyRevocation)
-	if p := r.revocableProxy; p != nil {
+	if p := r.revocableProxy.Value(); p != nil {
 		engine.RevokeProxy(p)
-		r.revocableProxy = nil
 	}
+	r.revocableProxy = weak.Pointer[value.Object]{}
 	return value.Undefined
 }

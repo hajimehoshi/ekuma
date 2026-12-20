@@ -11,13 +11,14 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// closure compiles the function node and emits the creation of its closure into dst.
-// name is the value of the name property.
-func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) {
+// closure compiles the function node, emits the creation of its closure into dst, and returns
+// its compiled code. name is the value of the name property.
+func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) *bytecode.Func {
 	p := f.c.compileFunction(f, node, name, nil)
 	f.f.Protos = append(f.f.Protos, p)
 	f.emit(bytecode.OpClosure, dst, int32(len(f.f.Protos)-1), 0)
 	f.captureScopes(dst)
+	return p
 }
 
 // forwardsArguments reports whether f can forward its arguments, and read their count and
@@ -379,6 +380,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			f.emit(bytecode.OpLoadNewTarget, nt.reg, 0, 0)
 		}
 		if node.UsesSuperProperty || node.HasDirectEval && (node.Method || node.FieldInit || node.StaticBlock) {
+			b.NeedsHome = true
 			home := f.declare("%home", bindPseudo)
 			home.initialized = true
 			f.emit(bytecode.OpLoadHome, home.reg, 0, 0)

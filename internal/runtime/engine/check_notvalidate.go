@@ -25,6 +25,8 @@ func (ag *agent) abandonStack() {}
 
 func (ag *agent) checkIdleStack() {}
 
+func checkHomeObject(*heap.Object) {}
+
 func checkClearedStack([]heap.Value) {}
 
 func poisonFrameRegs([]heap.Value, *heap.FuncProto) {}

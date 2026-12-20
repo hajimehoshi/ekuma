@@ -527,6 +527,13 @@ func (ag *agent) checkActive(fp *heap.FuncProto) {
 	}
 }
 
+// checkHomeObject panics when OpLoadHome executes on a function without a [[HomeObject]].
+func checkHomeObject(h *heap.Object) {
+	if h == nil {
+		panic("engine: OpLoadHome executed on function without [[HomeObject]]")
+	}
+}
+
 // checkAppend checks that the conditions of the interpreter loop for an append to the array o agree
 // with those of the storage operations.
 func (cx *ExecutionContext) checkAppend(o *heap.Object) {

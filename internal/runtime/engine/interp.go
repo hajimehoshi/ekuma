@@ -238,7 +238,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = heap.Undefined
 			}
 		case bytecode.OpLoadHome:
-			if h := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Home(); h != nil {
+			h := heap.ObjectFn(ag.frames[len(ag.frames)-1].cl).Home()
+			checkHomeObject(h)
+			if h != nil {
 				regs[i.A] = heap.RawObjectValue(h)
 			} else {
 				regs[i.A] = heap.Undefined

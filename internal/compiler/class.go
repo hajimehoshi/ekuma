@@ -164,6 +164,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			f.c.detachFuncStrings(code)
 		}
 	}
+	if state >= 0 {
+		code.NeedsHome = true
+	}
 	f.f.Protos = append(f.f.Protos, code)
 	f.emit(bytecode.OpClosure, ctor, int32(len(f.f.Protos)-1), 0)
 	f.captureScopes(ctor)
@@ -247,8 +250,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				if m.Kind == ast.MemberGetter || m.Kind == ast.MemberSetter {
 					if idx, ok := staticPrivateAccessors[pname]; ok {
 						v := f.newReg()
-						f.closure(m.Value, v, fname)
-						f.emit(bytecode.OpSetHome, v, obj, 0)
+						if f.closure(m.Value, v, fname).NeedsHome {
+							f.emit(bytecode.OpSetHome, v, obj, 0)
+						}
 						if m.Kind == ast.MemberGetter {
 							staticPrivates[idx].getter = v
 						} else {
@@ -259,8 +263,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 					}
 					k := f.propertyKey(m.Key, false)
 					v := f.newReg()
-					f.closure(m.Value, v, fname)
-					f.emit(bytecode.OpSetHome, v, obj, 0)
+					if f.closure(m.Value, v, fname).NeedsHome {
+						f.emit(bytecode.OpSetHome, v, obj, 0)
+					}
 					g, s := int32(-1), int32(-1)
 					if m.Kind == ast.MemberGetter {
 						g = v
@@ -282,8 +287,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				}
 				k := f.propertyKey(m.Key, false)
 				v := f.newReg()
-				f.closure(m.Value, v, fname)
-				f.emit(bytecode.OpSetHome, v, obj, 0)
+				if f.closure(m.Value, v, fname).NeedsHome {
+					f.emit(bytecode.OpSetHome, v, obj, 0)
+				}
 				staticPrivates = append(staticPrivates, staticPrivate{
 					key:    k,
 					getter: v,
@@ -295,8 +301,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			}
 			k := f.propertyKey(m.Key, false)
 			v := f.newReg()
-			f.closure(m.Value, v, fname)
-			f.emit(bytecode.OpSetHome, v, obj, 0)
+			if f.closure(m.Value, v, fname).NeedsHome {
+				f.emit(bytecode.OpSetHome, v, obj, 0)
+			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
 			f.emit(bytecode.OpExtra, elem, -1, 0)
 			f.assertTop(elemMark+2, "before freeing private class method")
@@ -367,8 +374,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			f.free(elemMark)
 		case ast.MemberStaticBlock:
 			v := f.newReg()
-			f.closure(m.Value, v, "")
-			f.emit(bytecode.OpSetHome, v, ctor, 0)
+			if f.closure(m.Value, v, "").NeedsHome {
+				f.emit(bytecode.OpSetHome, v, ctor, 0)
+			}
 			statics = append(statics, static{
 				value: v,
 				block: true,
@@ -455,8 +463,9 @@ func (f *fn) fieldInit(m *ast.ClassMember, obj, k int32, private bool) int32 {
 		b, _ := f.lookupLocal(name)
 		f.emit(bytecode.OpMove, b.reg, k, 0)
 	}
-	f.closure(m.Value, v, "")
-	f.emit(bytecode.OpSetHome, v, obj, 0)
+	if f.closure(m.Value, v, "").NeedsHome {
+		f.emit(bytecode.OpSetHome, v, obj, 0)
+	}
 	return v
 }
 
@@ -523,11 +532,13 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 				kind = bytecode.ElemSetter
 			}
 			elem |= kind
-			f.closure(m.Value, v, name)
+			p := f.closure(m.Value, v, name)
 			if !static {
 				f.emit(bytecode.OpSetFuncName, v, k, prefix)
 			}
-			f.emit(bytecode.OpSetHome, v, obj, 0)
+			if p.NeedsHome {
+				f.emit(bytecode.OpSetHome, v, obj, 0)
+			}
 			want = mark + 2
 		case ast.MemberField:
 			k = f.propertyKey(m.Key, m.Computed)
@@ -547,8 +558,9 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 			}
 		case ast.MemberStaticBlock:
 			v = f.newReg()
-			f.closure(m.Value, v, "")
-			f.emit(bytecode.OpSetHome, v, ctor, 0)
+			if f.closure(m.Value, v, "").NeedsHome {
+				f.emit(bytecode.OpSetHome, v, ctor, 0)
+			}
 			elem |= bytecode.ElemStaticBlock
 			want = mark + 1
 		}

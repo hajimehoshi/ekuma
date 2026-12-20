@@ -1331,3 +1331,142 @@ func TestLocaleSliceLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestMethodWithoutSuperReleasesHomeObject(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("objectMethod", func(t *testing.T) {
+		var vm ekuma.VM
+		buf := make([]byte, 4096)
+		wp := weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "big", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		m, err := runScript(ctx, &vm, "objmethod.js", `(() => {
+			const m = ({ big, m() { return 1; } }).m;
+			big = null;
+			return m;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitWeakCollected(t, wp, "object literal retained by extracted method without super")
+		got, err := m.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Int() != 1 {
+			t.Errorf("m() = %v, want 1", got)
+		}
+	})
+
+	t.Run("objectGetter", func(t *testing.T) {
+		var vm ekuma.VM
+		buf := make([]byte, 4096)
+		wp := weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "big", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		g, err := runScript(ctx, &vm, "objgetter.js", `(() => {
+			const g = Object.getOwnPropertyDescriptor({ big, get g() { return 2; } }, "g").get;
+			big = null;
+			return g;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitWeakCollected(t, wp, "object literal retained by extracted getter without super")
+		got, err := g.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Int() != 2 {
+			t.Errorf("g() = %v, want 2", got)
+		}
+	})
+
+	t.Run("classMethod", func(t *testing.T) {
+		var vm ekuma.VM
+		buf := make([]byte, 4096)
+		wpBuf := weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "big", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		src := "(() => { class C { /*" + strings.Repeat("x", 64<<10) + "*/ m() { return 3; } } C.big = big; big = null; return C.prototype.m; })()"
+		wpSrc := weak.Make(unsafe.StringData(src))
+		m, err := runScript(ctx, &vm, "classmethod.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = ""
+		waitWeakCollected(t, wpBuf, "class retained by extracted prototype method without super")
+		waitWeakCollected(t, wpSrc, "class source retained by extracted prototype method without super")
+		got, err := m.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Int() != 3 {
+			t.Errorf("m() = %v, want 3", got)
+		}
+	})
+
+	t.Run("classGetter", func(t *testing.T) {
+		var vm ekuma.VM
+		buf := make([]byte, 4096)
+		wp := weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "big", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		g, err := runScript(ctx, &vm, "classgetter.js", `(() => {
+			class C { get g() { return 4; } }
+			C.big = big;
+			big = null;
+			return Object.getOwnPropertyDescriptor(C.prototype, "g").get;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitWeakCollected(t, wp, "class retained by extracted prototype getter without super")
+		got, err := g.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Int() != 4 {
+			t.Errorf("g() = %v, want 4", got)
+		}
+	})
+}
+
+func TestProxyRevocableReleasesProxy(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	buf := make([]byte, 4096)
+	wp := weak.Make(&buf[0])
+	if err := vm.Global().Set(ctx, "target", vm.NewArrayBuffer(buf)); err != nil {
+		t.Fatal(err)
+	}
+	buf = nil
+	revoke, err := runScript(ctx, &vm, "revocable.js", `(() => {
+		const { proxy, revoke } = Proxy.revocable(target, {});
+		void proxy;
+		target = null;
+		return revoke;
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitWeakCollected(t, wp, "revocable proxy target retained by revoke function")
+	for range 2 {
+		got, err := revoke.Invoke(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.IsUndefined() {
+			t.Errorf("revoke() = %v, want undefined", got)
+		}
+	}
+}

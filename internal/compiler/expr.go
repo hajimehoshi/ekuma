@@ -2710,7 +2710,7 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 		prefix = bytecode.NamePrefixSet
 		name = "set " + name
 	}
-	f.closure(fnNode, v, name)
+	p := f.closure(fnNode, v, name)
 	if !static {
 		f.emit(bytecode.OpSetFuncName, v, k, prefix)
 	}
@@ -2727,7 +2727,9 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 		f.emit(bytecode.OpExtra, flag, 1, 0)
 	default:
 		if enumerable {
-			f.emit(bytecode.OpSetHome, v, obj, 0)
+			if p.NeedsHome {
+				f.emit(bytecode.OpSetHome, v, obj, 0)
+			}
 			f.emit(bytecode.OpDefineField, obj, k, v)
 		} else {
 			f.emit(bytecode.OpDefineMethod, obj, k, v)

@@ -70,7 +70,7 @@ func TestCompiledFuncBytesFields(t *testing.T) {
 		Name File Source SourceBackingLen Code Consts Handlers Upvals Protos Keys
 		NumCaches NumGlobalCaches Templates ObjectLits RegExps EvalScopes Positions Lines
 		Length NumParams ShadowedParams ClearFrom NumClear NumRegs Shortcuts Strict IsArrow
-		IsEval IsGenerator IsAsync IsMethod IsScript IsConstructor IsClassConstructor IsDerived NeedsExtra`)
+		IsEval IsGenerator IsAsync IsMethod IsScript IsConstructor IsClassConstructor IsDerived NeedsExtra NeedsHome`)
 	proto := reflect.TypeFor[heap.FuncProto]()
 	for field := range proto.Fields() {
 		if field.Type.Kind() != reflect.Slice || field.Type.Elem().Kind() != reflect.Pointer {

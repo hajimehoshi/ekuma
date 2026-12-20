@@ -233,8 +233,7 @@ Promise combinators release collected elements on abrupt iteration or when the i
 that consumes them is claimed. Pending intrinsic reactions can be detached once both
 handlers become inert.
 Ekuma makes no general guarantee of early collection for user wrappers around cross-realm
-`PromiseResolve`, a proxy held by its `Proxy.revocable` revoker, or an ordinary method's
-`[[HomeObject]]`.
+`PromiseResolve`.
 
 Long-running operations across parsing, compilation, execution, regular expressions, string and
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check

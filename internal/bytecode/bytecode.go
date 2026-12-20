@@ -366,6 +366,9 @@ type Func struct {
 
 	// NeedsExtra is set when the function reads the arguments beyond its parameters.
 	NeedsExtra bool
+
+	// NeedsHome is set when the function needs its [[HomeObject]] internal slot.
+	NeedsHome bool
 }
 
 // LegacyCallerArguments reports whether functions have own caller and arguments properties.

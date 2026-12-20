@@ -456,6 +456,10 @@ func (v *validator) special(pc int, in Instr) error {
 		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
 	}
 	switch in.Op {
+	case OpLoadHome:
+		if !v.f.NeedsHome {
+			return v.errorf(pc, errValue, "OpLoadHome requires NeedsHome")
+		}
 	case OpNewObjectLit:
 		n := code[pc+1].A
 		if n < 1 || n > 4 {
