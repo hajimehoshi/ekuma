@@ -1523,3 +1523,32 @@ func TestNumberPartTrimmedCoefficient(t *testing.T) {
 		t.Errorf("got %q, want 123456789", s)
 	}
 }
+
+func TestNumberPartPreservesBacking(t *testing.T) {
+	f := number.NewFormatter(&number.Options{
+		Locale:                "en",
+		NumberingSystem:       "latn",
+		Style:                 "decimal",
+		UseGrouping:           "",
+		Notation:              "standard",
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 100,
+		MaximumFractionDigits: 100,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	})
+	x := number.FromInteger(nil, strings.Repeat("9", 5000))
+	parts, ok := f.FormatLimited(nil, x, 1<<20, 1<<20)
+	if !ok {
+		t.Fatal("FormatLimited returned ok=false")
+	}
+	if len(parts) != 3 {
+		t.Fatalf("len(parts) = %d, want 3", len(parts))
+	}
+	const wantBacking = 5000 + 1 + 100
+	if parts[0].Type != "integer" || len(parts[0].Value) != 5000 || parts[0].Backing < wantBacking {
+		t.Errorf("integer part = (%q, len=%d, backing=%d), want (\"integer\", len=5000, backing>=%d)",
+			parts[0].Type, len(parts[0].Value), parts[0].Backing, wantBacking)
+	}
+}

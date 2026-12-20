@@ -15,8 +15,9 @@ import (
 
 // rangePart is a part of a formatted range of numbers.
 type rangePart struct {
-	Type  string
-	Value string
+	Type    string
+	Value   string
+	Backing int
 	// Source is "startRange", "endRange" or "shared".
 	Source string
 }
@@ -28,9 +29,10 @@ func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
 			poller.Poll()
 		}
 		out = append(out, rangePart{
-			Type:   p.Type,
-			Value:  p.Value,
-			Source: source,
+			Type:    p.Type,
+			Value:   p.Value,
+			Backing: p.Backing,
+			Source:  source,
 		})
 	}
 	return out

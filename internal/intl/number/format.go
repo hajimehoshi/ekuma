@@ -49,8 +49,9 @@ type Options struct {
 
 // Part is a part of a formatted number.
 type Part struct {
-	Type  string
-	Value string
+	Type    string
+	Value   string
+	Backing int
 }
 
 // Formatter formats numbers as an Intl.NumberFormat does.
@@ -746,14 +747,17 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 	var parts []Part
 	// Both single values and range endpoints expose these slices independently.
 	appendDigits := func(typ, digits string) {
+		var backing int
 		if f.digits == nil {
-			digits = wtf8.NewBackedString(poller, digits, text.Backing).Str
+			bs := wtf8.NewBackedString(poller, digits, text.Backing)
+			digits, backing = bs.Str, bs.Backing
 		} else {
 			digits = Transliterate(poller, f.digits, digits)
 		}
 		part := Part{
-			Type:  typ,
-			Value: digits,
+			Type:    typ,
+			Value:   digits,
+			Backing: backing,
 		}
 		if typ == "fraction" {
 			parts = append(parts, Part{
@@ -824,7 +828,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				return nil, false
 			}
 			// Guard against 32-bit makeslice overflow on []Part.
-			const maxPartSlice = math.MaxInt / 32
+			const maxPartSlice = math.MaxInt / 48
 			if needParts > int64(maxPartSlice) {
 				return nil, false
 			}

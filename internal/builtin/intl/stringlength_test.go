@@ -275,3 +275,40 @@ func TestListFormatSub4KOwned(t *testing.T) {
 		t.Errorf("sub-4K ListFormat result did not share backing with slice (parent len=%d, child len=%d)", len(ps), len(cs))
 	}
 }
+
+func TestNumberFormatToPartsPreservesBacking(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	src := `(() => {
+		const nf = new Intl.NumberFormat('en', { useGrouping: false, minimumFractionDigits: 100 });
+		const n1 = BigInt('9'.repeat(5000));
+		const n2 = BigInt('8'.repeat(5000));
+		const parts = nf.formatToParts(n1);
+		const rangeParts = nf.formatRangeToParts(n1, n2);
+		return [parts[0].value, rangeParts[0].value];
+	})()`
+	script, err := cx.ParseScript(nil, "numberformat_backing.js", wtf8.String(src))
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	var partVal, rangeVal value.Value
+	cx.Run(func() {
+		arr := v.Object()
+		partVal = cx.Get(arr, value.IndexKey(0))
+		rangeVal = cx.Get(arr, value.IndexKey(1))
+	})
+	const wantBacking = 5000 + 1 + 100
+	for name, val := range map[string]value.Value{"formatToParts": partVal, "formatRangeToParts": rangeVal} {
+		text, backing := value.StringWithBacking(val)
+		if len(text) != 5000 {
+			t.Errorf("%s integer part len = %d, want 5000", name, len(text))
+		}
+		if backing < wantBacking {
+			t.Errorf("%s integer part backing = %d, want >= %d", name, backing, wantBacking)
+		}
+	}
+}
