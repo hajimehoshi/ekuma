@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "Duplicate __proto__ in an object literal reports a duplicate __proto__ SyntaxError"
-flags: [noStrict]
+description: "Duplicate __proto__ is a SyntaxError in an object literal but allowed in destructuring"
 ---*/
 
 let err;
@@ -13,7 +12,6 @@ try {
 	err = e;
 }
 assert.sameValue(err instanceof SyntaxError, true, "expected SyntaxError");
-assert.sameValue(err.message.includes("__proto__"), true, "expected __proto__ in message, got: " + err.message);
 
 // Destructuring pattern with duplicate __proto__ remains valid.
 let a, b;

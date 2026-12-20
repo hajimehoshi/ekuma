@@ -9,9 +9,8 @@ external suites. Add `-tags=ekumavalidate` to check bytecode generation and exec
 
 Add a regression test to the local regression tests rather than to Go tests when JavaScript can
 observe everything it checks, even for a change to an internal package. Tests that depend on
-Ekuma-specific limits, `Error.prototype.stack` formatting, or error message wording live under
-`testdata/scripts/ekuma/`; their [README](../testdata/scripts/README.md) describes the layout and
-what stays in Go.
+Ekuma-specific limits or `Error.prototype.stack` formatting live under `testdata/scripts/ekuma/`;
+their [README](../testdata/scripts/README.md) describes the layout and what stays in Go.
 
 ## Conformance tests
 
