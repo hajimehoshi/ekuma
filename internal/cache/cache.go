@@ -4,11 +4,7 @@
 // Package cache provides bounded generic caches.
 package cache
 
-import (
-	"iter"
-	"maps"
-	"sync"
-)
+import "sync"
 
 type twoGenEntry[K comparable, V any] struct {
 	key K
@@ -117,30 +113,6 @@ func (c *SizedFIFO[K, V]) Get(k K) (V, bool) {
 	return v, ok
 }
 
-// Values returns an iterator over the cached values.
-func (c *SizedFIFO[K, V]) Values() iter.Seq[V] {
-	return maps.Values(c.entries)
-}
-
-// Grow charges extra bytes to the first entry with value v, dropping it if
-// the charge exceeds available space. It returns the net change in Bytes.
-func Grow[K, V comparable](c *SizedFIFO[K, V], v V, extra, available int) int {
-	for i := c.head; i < len(c.order); i++ {
-		e := &c.order[i]
-		if c.entries[e.key] != v {
-			continue
-		}
-		if extra > available {
-			key := e.key
-			return -c.DeleteFunc(func(k K) bool { return k == key })
-		}
-		e.size += extra
-		c.bytes += extra
-		return extra
-	}
-	return 0
-}
-
 // Len returns the number of entries in c.
 func (c *SizedFIFO[K, V]) Len() int {
 	return len(c.entries)
@@ -205,44 +177,6 @@ func (c *SizedFIFO[K, V]) EvictOldest(need int) int {
 	}
 	c.compact()
 	return freed
-}
-
-// ClearAll removes all entries from c and returns the bytes freed.
-func (c *SizedFIFO[K, V]) ClearAll() int {
-	freed := c.bytes
-	c.entries = nil
-	c.order = nil
-	c.head = 0
-	c.bytes = 0
-	return freed
-}
-
-// DeleteFunc removes all entries whose key satisfies match and returns the bytes freed.
-func (c *SizedFIFO[K, V]) DeleteFunc(match func(K) bool) int {
-	if len(c.entries) == 0 {
-		return 0
-	}
-	before := c.bytes
-	w := c.head
-	for i := c.head; i < len(c.order); i++ {
-		e := c.order[i]
-		if match(e.key) {
-			delete(c.entries, e.key)
-			c.bytes -= e.size
-			continue
-		}
-		c.order[w] = e
-		w++
-	}
-	clear(c.order[w:])
-	c.order = c.order[:w]
-	if w == c.head {
-		c.order = nil
-		c.head = 0
-		c.entries = nil
-		c.bytes = 0
-	}
-	return before - c.bytes
 }
 
 func (c *SizedFIFO[K, V]) compact() {

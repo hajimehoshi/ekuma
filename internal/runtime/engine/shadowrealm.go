@@ -4,6 +4,8 @@
 package engine
 
 import (
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -35,19 +37,21 @@ func (cx *ExecutionContext) ValidateShadowRealmObject(o heap.Value) RealmRef {
 func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.Value, bool) {
 	src := text.String()
 	cacheable := len(src) <= maxEvalCacheSource
-	var k evalKey
+	var k codeCacheKey
 	var p *heap.FuncProto
 	if cacheable {
-		k = evalKey{
-			src:    src,
-			script: target.cx.realm.referrer,
+		k = codeCacheKey{
+			kind:   codeCacheIndirectEval,
+			realm:  weak.Make(target.cx.realm),
+			script: weak.Make(target.cx.realm.referrer),
+			body:   src,
 		}
-		p = target.cx.realm.evals.get(k)
+		p = cx.codeCache.get(k)
 	}
 	var bc *bytecode.Func
 	if p == nil {
 		// Compile in the caller's realm so any SyntaxError is created there.
-		bc, k.src = cx.compileEval(nil, 0, src)
+		bc, k.body = cx.compileEval(nil, 0, src)
 	}
 	var result, e heap.Value
 	var ok bool
@@ -55,7 +59,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.
 		if p == nil {
 			p = tcx.link(tcx, bc, tcx.realm.referrer)
 			if cacheable && !funcProtoHasTemplates(p) {
-				tcx.realm.evals.add(tcx, k, p)
+				tcx.codeCache.add(k, p, len(k.body)+len(tcx.realm.referrer.file))
 			}
 		}
 		f := tcx.newScriptFunction(p)

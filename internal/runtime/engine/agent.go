@@ -472,8 +472,8 @@ type agent struct {
 	// valueScratch is a LIFO free list of cleared []heap.Value scratch slices.
 	valueScratch [][]heap.Value
 
-	// compiledCaches tracks the agent-wide byte budget for eval and Function caches.
-	compiledCaches compiledCacheBudget
+	// codeCache caches compiled dynamic code (eval and Function) across the agent.
+	codeCache agentCodeCache
 
 	// lastSweepEpoch records the GC epoch of the most recent outermost exitReclaim sweep.
 	lastSweepEpoch uint32

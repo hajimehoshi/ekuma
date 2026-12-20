@@ -249,8 +249,14 @@ func TestEvalAndFunctionCacheCallerLifetime(t *testing.T) {
 				}
 				return weak.Make(m)
 			}()
-			for range 5 {
+			for range 10 {
 				runtime.GC()
+				if _, err := runScript(ctx, &vm, "idle.js", "0"); err != nil {
+					t.Fatal(err)
+				}
+				if wMod.Value() == nil {
+					break
+				}
 			}
 			if wMod.Value() != nil {
 				t.Errorf("%s: cache retained temporary module", tc.name)

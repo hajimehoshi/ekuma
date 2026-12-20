@@ -50,7 +50,6 @@ func (s *RegExpState) SetLiteral(lit wtf8.String, val Value) {
 // RegExpSite is a regular expression literal of a function.
 type RegExpSite struct {
 	literal bytecode.RegExp
-	budget  any
 
 	// state is the internal state that the RegExp objects of the literal share, once the
 	// pattern is compiled.
@@ -63,20 +62,11 @@ type RegExpSite struct {
 func (s *RegExpSite) Literal() bytecode.RegExp     { return s.literal }
 func (s *RegExpSite) SetLiteral(l bytecode.RegExp) { s.literal = l }
 func (s *RegExpSite) State() *RegExpState          { return s.state }
-func (s *RegExpSite) SetBudget(b any)              { s.budget = b }
 
-// SetState installs the compiled state and returns the site's dynamic cache budget.
-func (s *RegExpSite) SetState(st *RegExpState) any {
+// SetState installs the compiled state and clears the uncompiled literal source.
+func (s *RegExpSite) SetState(st *RegExpState) {
 	s.state = st
 	s.literal = bytecode.RegExp{}
-	b := s.budget
-	s.budget = nil
-	return b
-}
-
-// ByteSize estimates the bytes retained by the compiled literal.
-func (s *RegExpState) ByteSize() int {
-	return 128 + len(s.source) + len(s.flags) + s.matcher.ByteSize() + 24*s.matcher.GroupCount()
 }
 
 func (s *RegExpSite) Lent() *Object     { return s.lent }

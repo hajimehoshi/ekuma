@@ -54,12 +54,6 @@ type realm struct {
 	// regExpReceiverBorrowers those marked by [ExecutionContext.LendRegExpLiteralReceivers].
 	regExpBorrowers, regExpReceiverBorrowers []*heap.Object
 
-	// evals caches the compiled code of eval.
-	evals evalCache
-
-	// funcs caches the compiled code of CreateDynamicFunction.
-	funcs funcCache
-
 	// referrer is the referrer of the code of the realm that has no ScriptOrModule.
 	referrer *scriptOrModule
 

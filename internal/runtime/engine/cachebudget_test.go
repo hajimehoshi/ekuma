@@ -4,42 +4,269 @@
 package engine_test
 
 import (
-	"fmt"
-	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"weak"
 
-	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
-func TestCompiledCacheBudget(t *testing.T) {
-	engine.CheckCompiledCacheBudgetOversizedAndDelete(t)
-	engine.CheckCompiledCacheBudgetNoDuplicates(t)
-	engine.CheckCompiledCacheBudgetCompactsDeadEntries(t)
+func TestAgentCodeCacheHitsAndIsolation(t *testing.T) {
+	cx := newTestContext(t)
+	other := cx.CreateRealm(builtin.Install)
+
+	// Direct eval hits for the same site and isolates distinct call sites.
+	v := evalHelperTestScript(t, cx, "direct.js", `
+		function run() {
+			let x = 1;
+			const a = eval("() => x + 1");
+			let b;
+			{
+				let y = 2;
+				b = eval("() => x + 1");
+			}
+			return [a, b];
+		}
+		const first = run();
+		const second = run();
+		[first[0], first[1], second[0], second[1]];
+	`)
+	var directProtos [4]*heap.FuncProto
+	cx.Run(func() {
+		arr := v.Object()
+		for i := range directProtos {
+			elem := cx.Get(arr, heap.IndexKey(uint32(i)))
+			directProtos[i] = heap.ObjectFn(elem.Object()).Code()
+		}
+	})
+	if directProtos[0] != directProtos[2] {
+		t.Error("direct eval at site 0 missed cache on second call")
+	}
+	if directProtos[1] != directProtos[3] {
+		t.Error("direct eval at site 1 missed cache on second call")
+	}
+	if directProtos[0] == directProtos[1] {
+		t.Error("direct eval shared cache entry across distinct call sites")
+	}
+
+	// Indirect eval hits within the same script and isolates across scripts and realms.
+	v = evalHelperTestScript(t, cx, "indirect1.js", `
+		[(0, eval)("() => 1"), (0, eval)("() => 1")]
+	`)
+	var indA, indB *heap.FuncProto
+	cx.Run(func() {
+		arr := v.Object()
+		indA = heap.ObjectFn(cx.Get(arr, heap.IndexKey(0)).Object()).Code()
+		indB = heap.ObjectFn(cx.Get(arr, heap.IndexKey(1)).Object()).Code()
+	})
+	if indA != indB {
+		t.Error("indirect eval missed cache within the same script")
+	}
+	indOtherScript := heap.ObjectFn(evalHelperTestScript(t, cx, "indirect2.js", `(0, eval)("() => 1")`).Object()).Code()
+	if indA == indOtherScript {
+		t.Error("indirect eval shared cache entry across distinct scripts")
+	}
+	indOtherRealm := heap.ObjectFn(evalHelperTestScript(t, other, "indirect1.js", `(0, eval)("() => 1")`).Object()).Code()
+	if indA == indOtherRealm {
+		t.Error("indirect eval shared cache entry across distinct realms")
+	}
+
+	// Dynamic Function hits for the same kind and isolates across function kinds and realms.
+	v = evalHelperTestScript(t, cx, "func.js", `
+		const Gen = (function*() {}).constructor;
+		const Async = (async function() {}).constructor;
+		const AsyncGen = (async function*() {}).constructor;
+		[
+			new Function("a", "return a"),
+			new Function("a", "return a"),
+			new Gen("a", "return a"),
+			new Async("a", "return a"),
+			new AsyncGen("a", "return a"),
+		]
+	`)
+	var fnProtos [5]*heap.FuncProto
+	cx.Run(func() {
+		arr := v.Object()
+		for i := range fnProtos {
+			fnProtos[i] = heap.ObjectFn(cx.Get(arr, heap.IndexKey(uint32(i))).Object()).Code()
+		}
+	})
+	if fnProtos[0] != fnProtos[1] {
+		t.Error("new Function missed cache for identical params and body")
+	}
+	for i := 2; i < len(fnProtos); i++ {
+		if fnProtos[0] == fnProtos[i] {
+			t.Errorf("dynamic Function shared cache entry with functionKind index %d", i)
+		}
+	}
+	otherFn := heap.ObjectFn(evalHelperTestScript(t, other, "func.js", `new Function("a", "return a")`).Object()).Code()
+	if fnProtos[0] == otherFn {
+		t.Error("dynamic Function shared cache entry across distinct realms")
+	}
 }
 
-func TestLazyRegExpCacheBudget(t *testing.T) {
+func TestAgentCodeCacheOversizedDoesNotEvict(t *testing.T) {
 	cx := newTestContext(t)
-	evalHelperTestScript(t, cx, "lazy.js", `var f = new Function("return () => /a{1000}/")();`)
-	before := engine.CompiledCacheBytes(cx)
-	evalHelperTestScript(t, cx, "run.js", "f()")
-	after := engine.CompiledCacheBytes(cx)
-	if after <= before {
-		t.Errorf("cache charge after lazy compilation = %d, want more than %d", after, before)
+	evalHelperTestScript(t, cx, "seed.js", `
+		globalThis.keepEval = (0, eval)("() => 'eval'");
+		globalThis.keepFunc = new Function("return 'func'");
+	`)
+	wantLen := engine.CodeCacheLen(cx)
+	wantBytes := engine.CodeCacheBytes(cx)
+	if wantLen != 2 || wantBytes == 0 {
+		t.Fatalf("initial cache state: len=%d bytes=%d, want len=2 bytes>0", wantLen, wantBytes)
 	}
-	evalHelperTestScript(t, cx, "again.js", "f()")
-	if got := engine.CompiledCacheBytes(cx); got != after {
-		t.Errorf("cache bytes after reuse = %d, want %d", got, after)
+
+	// Oversized eval and Function sources must not evict existing entries.
+	evalHelperTestScript(t, cx, "oversized.js", `
+		const big = "/*" + "x".repeat(140000) + "*/0";
+		(0, eval)(big);
+		new Function("return " + big)();
+	`)
+	// Oversized script filename must also not cache or evict existing entries.
+	if _, err := runScript(cx, strings.Repeat("f", 200<<10), `(0, eval)("1"); new Function("return 1")()`); err != nil {
+		t.Fatal(err)
 	}
-	evalHelperTestScript(t, cx, "large.js", `(0, eval)("/" + "(a|b)".repeat(5000) + "/")`)
-	if got := engine.EvalCacheLen(cx); got != 0 {
-		t.Errorf("eval cache retained %d oversized entries", got)
+
+	if gotLen, gotBytes := engine.CodeCacheLen(cx), engine.CodeCacheBytes(cx); gotLen != wantLen || gotBytes != wantBytes {
+		t.Errorf("oversized entries altered cache: len=%d bytes=%d, want len=%d bytes=%d", gotLen, gotBytes, wantLen, wantBytes)
 	}
+}
+
+func TestAgentCodeCacheSkipsTaggedTemplates(t *testing.T) {
+	cx := newTestContext(t)
+	v := evalHelperTestScript(t, cx, "tpl.js", `
+		const tag = s => s;
+		const src = "tag" + String.fromCharCode(96) + "a" + String.fromCharCode(96);
+		const d1 = eval(src);
+		const d2 = eval(src);
+		const i1 = (0, eval)(src);
+		const i2 = (0, eval)(src);
+		const f1 = new Function("tag", "return " + src)(tag);
+		const f2 = new Function("tag", "return " + src)(tag);
+		[d1 !== d2, i1 !== i2, f1 !== f2].every(Boolean);
+	`)
+	if !heap.ToBoolean(v) {
+		t.Error("tagged templates reused template objects across eval or Function calls")
+	}
+	if got := engine.CodeCacheLen(cx); got != 0 {
+		t.Errorf("code cache retained %d entries with tagged templates, want 0", got)
+	}
+}
+
+func TestAgentCodeCacheGenerationalPromotionAndReclaim(t *testing.T) {
+	cx := newTestContext(t)
+
+	// 1. Promotion from cold back to hot keeps an accessed entry alive across a second sweep.
+	first := heap.ObjectFn(evalHelperTestScript(t, cx, "promo.js", `
+		globalThis.runPromo = () => new Function("return 42");
+		globalThis.runPromo();
+	`).Object()).Code()
+	runtime.GC()
+	evalHelperTestScript(t, cx, "idle1.js", "0")
+	hot, cold := engine.CodeCacheGenCounts(cx)
+	if hot != 0 || cold != 1 {
+		t.Fatalf("after 1st sweep: hot=%d cold=%d, want 0, 1", hot, cold)
+	}
+	second := heap.ObjectFn(evalHelperTestScript(t, cx, "hit.js", `globalThis.runPromo()`).Object()).Code()
+	if first != second {
+		t.Error("expected cache hit from cold generation")
+	}
+	hot, cold = engine.CodeCacheGenCounts(cx)
+	if hot != 1 || cold != 0 {
+		t.Fatalf("after cold hit promotion: hot=%d cold=%d, want 1, 0", hot, cold)
+	}
+	runtime.GC()
+	evalHelperTestScript(t, cx, "idle2.js", "0")
+	if got := engine.CodeCacheLen(cx); got != 1 {
+		t.Errorf("promoted entry dropped too early: len=%d, want 1", got)
+	}
+
+	// 2. Unaccessed entry is dropped on the next GC-epoch sweep.
+	runtime.GC()
+	evalHelperTestScript(t, cx, "idle3.js", "0")
+	if got := engine.CodeCacheLen(cx); got != 0 {
+		t.Errorf("cold entry survived second GC-epoch sweep: len=%d, want 0", got)
+	}
+}
+
+func TestAgentCodeCacheReclaimsRealmModuleAndFuncProto(t *testing.T) {
+	cx := newTestContext(t)
+
+	// Unreachable secondary Realm with cached indirect eval and Function.
+	wRealm := func() weak.Pointer[engine.ExecutionContext] {
+		r := cx.CreateRealm(builtin.Install)
+		evalHelperTestScript(t, r, "realm.js", `(0, eval)("1+1"); new Function("return 2")();`)
+		return weak.Make(r)
+	}()
+
+	// Unreachable Module with cached direct eval, indirect eval, and Function.
+	wMod := func() weak.Pointer[engine.Module] {
+		m, err := cx.ParseModule(nil, "temp.mjs", `
+			const x = 1;
+			eval("x + 1");
+			(0, eval)("2 + 2");
+			new Function("return 3")();
+		`, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(); err != nil {
+			t.Fatal(err)
+		}
+		return weak.Make(m)
+	}()
+
+	// Unreachable enclosing FuncProto and its cached direct-eval FuncProto.
+	wEncloser, wEvalProto := func() (weak.Pointer[heap.FuncProto], weak.Pointer[heap.FuncProto]) {
+		v := evalHelperTestScript(t, cx, "direct_gc.js", `
+			(() => {
+				function outer() {
+					let x = 7;
+					return [outer, eval("() => x")];
+				}
+				return outer();
+			})();
+		`)
+		var outerFP, evalFP *heap.FuncProto
+		cx.Run(func() {
+			arr := v.Object()
+			outerFP = heap.ObjectFn(cx.Get(arr, heap.IndexKey(0)).Object()).Code()
+			evalFP = heap.ObjectFn(cx.Get(arr, heap.IndexKey(1)).Object()).Code()
+		})
+		return weak.Make(outerFP), weak.Make(evalFP)
+	}()
+
+	if engine.CodeCacheLen(cx) == 0 {
+		t.Fatal("expected code cache to be populated before sweep")
+	}
+
+	for range 10 {
+		runtime.GC()
+		evalHelperTestScript(t, cx, "idle.js", "0")
+		if wRealm.Value() == nil && wMod.Value() == nil && wEncloser.Value() == nil && wEvalProto.Value() == nil {
+			break
+		}
+	}
+	if wRealm.Value() != nil {
+		t.Error("code cache retained unreachable Realm after GC-epoch sweeps")
+	}
+	if wMod.Value() != nil {
+		t.Error("code cache retained unreachable Module after GC-epoch sweeps")
+	}
+	if wEncloser.Value() != nil {
+		t.Error("code cache retained unreachable enclosing FuncProto after GC-epoch sweeps")
+	}
+	if wEvalProto.Value() != nil {
+		t.Error("code cache retained unreachable cached direct-eval FuncProto after GC-epoch sweeps")
+	}
+	if got := engine.CodeCacheLen(cx); got != 0 {
+		t.Errorf("code cache still has %d entries after GC-epoch sweeps, want 0", got)
+	}
+	runtime.KeepAlive(cx)
 }
 
 func TestDynamicCacheFilenameBudget(t *testing.T) {
@@ -47,136 +274,7 @@ func TestDynamicCacheFilenameBudget(t *testing.T) {
 	if _, err := runScript(cx, strings.Repeat("x", 513<<10), `new Function("return 1"); (0, eval)("1")`); err != nil {
 		t.Fatal(err)
 	}
-	if got := engine.CompiledCacheBytes(cx); got != 0 {
+	if got := engine.CodeCacheBytes(cx); got != 0 {
 		t.Errorf("cached %d bytes for oversized script filename", got)
 	}
-}
-
-func TestCompiledFuncBytesFields(t *testing.T) {
-	check := func(typ reflect.Type, fields string) {
-		t.Helper()
-		want := strings.Fields(fields)
-		got := make([]string, typ.NumField())
-		for i := range got {
-			got[i] = typ.Field(i).Name
-		}
-		slices.Sort(got)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%v fields changed, update compiledFuncBytes and its field list\ngot  %v\nwant %v", typ, got, want)
-		}
-	}
-	check(reflect.TypeFor[bytecode.Func](), `
-		Name File Source SourceBackingLen Code Consts Handlers Upvals Protos Keys
-		NumCaches NumGlobalCaches Templates ObjectLits RegExps EvalScopes Positions Lines
-		Length NumParams ShadowedParams ClearFrom NumClear NumRegs Shortcuts Strict IsArrow
-		IsEval IsGenerator IsAsync IsMethod IsScript IsConstructor IsClassConstructor IsDerived NeedsExtra NeedsHome`)
-	proto := reflect.TypeFor[heap.FuncProto]()
-	for field := range proto.Fields() {
-		if field.Type.Kind() != reflect.Slice || field.Type.Elem().Kind() != reflect.Pointer {
-			continue
-		}
-		switch field.Name {
-		case "keys": // Interned text in DynamicCodeBytes.
-		case "objectLitShapes": // Shared prefix chains in DynamicCodeBytes.
-		case "protos": // Child prototypes visited by compiledFuncBytes.
-		default:
-			t.Errorf("account for the graph retained by FuncProto.%s (%v)", field.Name, field.Type)
-		}
-	}
-	check(proto, `
-		Func name code consts keys caches protos templates regExps objectLitShapes ncopied
-		length nparams nclear nregs clearFrom strict isGenerator isAsync isConstructor
-		isClassConstructor isDerived needsExtra legacyCallerArguments script realm thisReg
-		thisSloppy heapRegs inlineFrames inlineNew plainReturn returnedProperty simpleCtor
-		forwardCtor simpleNewWrapper leaf globals plainFunction directEvals`)
-}
-
-func TestDynamicCacheReleasesOversizedCode(t *testing.T) {
-	var locals strings.Builder
-	for i := range 300 {
-		fmt.Fprintf(&locals, "let x%d;", i)
-	}
-	for name, body := range map[string]string{
-		// Calls in the same lexical scope share one EvalScope.
-		"scopes": locals.String() + strings.Repeat(`{ let y; eval(""); }`, 80),
-		"caches": "let x = {};" + strings.Repeat("x.y;", 6000),
-	} {
-		for kind, expr := range map[string]string{
-			"direct":   `eval("(function(){" + body + "})")`,
-			"indirect": `(0, eval)("(function(){" + body + "})")`,
-			"Function": "new Function(body)",
-		} {
-			t.Run(name+"/"+kind, func(t *testing.T) {
-				cx := newTestContext(t)
-				// Keep the direct eval site alive independently of the returned function.
-				src := fmt.Sprintf("function compile(body) { return %s } compile(%q)", expr, body)
-				v := evalHelperTestScript(t, cx, "cache.js", src)
-				code := weak.Make(heap.ObjectFn(v.Object()).Code())
-				for range 3 {
-					runtime.GC()
-				}
-				if code.Value() != nil {
-					t.Error("cache retained oversized function prototype")
-				}
-				runtime.KeepAlive(cx)
-			})
-		}
-	}
-}
-
-func TestDynamicObjectLiteralBudget(t *testing.T) {
-	for i, suffix := range []string{"", ",a:0", ",a:0,b:0", ",a:0,b:0,c:0"} {
-		keys := i + 1
-		var body strings.Builder
-		for j := range 3200 / keys {
-			fmt.Fprintf(&body, "({k%d:0%s});", j, suffix)
-		}
-		for name, expr := range map[string]string{
-			"eval":        "eval(%q)",
-			"Function":    "new Function(\"return \" + %q)",
-			"ShadowRealm": "new ShadowRealm().evaluate(%q)",
-		} {
-			t.Run(fmt.Sprintf("%s/%d", name, keys), func(t *testing.T) {
-				cx := newTestContext(t)
-				src := fmt.Sprintf(expr, "(function(){"+body.String()+"})")
-				evalHelperTestScript(t, cx, "shapes.js", src)
-				if got := engine.CompiledCacheBytes(cx); got != 0 {
-					t.Errorf("cached %d bytes for oversized shape chains", got)
-				}
-			})
-		}
-	}
-}
-
-func TestDynamicObjectLiteralAgentBudget(t *testing.T) {
-	cx := newTestContext(t)
-	// Each direct eval site owns a separate cache. Keep all the sites alive
-	// while the shared budget evicts the first site's compiled code.
-	var first weak.Pointer[heap.FuncProto]
-	for site := range 48 {
-		var src strings.Builder
-		fmt.Fprintf(&src, "function compile%d() { return eval('(function(){", site)
-		for i := range 320 {
-			fmt.Fprintf(&src, "({k%d_%d:0,a:0,b:0,c:0});", site, i)
-		}
-		fmt.Fprintf(&src, "})') } compile%d()", site)
-		fn := evalHelperTestScript(t, cx, "shapes.js", src.String())
-		if site == 0 {
-			first = weak.Make(heap.ObjectFn(fn.Object()).Code())
-			if engine.CompiledCacheBytes(cx) == 0 {
-				t.Fatal("first entry did not fit in its own cache")
-			}
-		}
-	}
-	if got := engine.CompiledCacheBytes(cx); got > 8<<20 {
-		t.Errorf("agent retained %d bytes, want at most 8 MiB", got)
-	}
-	for range 3 {
-		runtime.GC()
-	}
-	if first.Value() != nil {
-		t.Error("first eval prototype survived agent-wide eviction")
-	}
-	runtime.KeepAlive(cx)
 }

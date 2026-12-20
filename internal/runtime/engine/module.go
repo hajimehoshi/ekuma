@@ -164,15 +164,6 @@ type Module struct {
 
 	// source is the [[ModuleSource]], or nil when m has none.
 	source *heap.Object
-
-	// caches lazily holds compiled indirect eval and dynamic function caches whose
-	// referrer is this module, so the realm cache does not retain the module.
-	caches *moduleCaches
-}
-
-type moduleCaches struct {
-	evals evalCache
-	funcs funcCache
 }
 
 // HostDefined returns the [[HostDefined]] of m.
@@ -515,10 +506,6 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	}
 	if ref.loaded == nil {
 		ref.loaded = map[string]*Module{}
-		if ref.module == nil && ref != ref.realm.referrer {
-			ref.realm.evals.deleteScript(&ref.realm.context.compiledCaches, ref)
-			ref.realm.funcs.deleteScript(&ref.realm.context.compiledCaches, ref)
-		}
 	}
 	ref.loaded[k] = m
 	return m, heap.Undefined, true

@@ -116,18 +116,10 @@ func (cx *ExecutionContext) newRegExpLiteral(site *heap.RegExpSite) *heap.Object
 	return heap.NewRegExpObject(cx.regExpShape(), cx.regExpLiteralState(site))
 }
 
-type regExpBudget interface {
-	chargeRegExp(size, available int) int
-}
-
 // regExpLiteralState returns the state that the RegExp objects of the literal site share.
 func (cx *ExecutionContext) regExpLiteralState(site *heap.RegExpSite) *heap.RegExpState {
 	if site.State() == nil {
-		st := cx.newRegExpState(site.Literal(), true, cx.realmPart)
-		if budget := site.SetState(st); budget != nil {
-			b := &cx.compiledCaches
-			b.bytes += budget.(regExpBudget).chargeRegExp(st.ByteSize(), maxAgentCompiledCacheBytes-b.bytes)
-		}
+		site.SetState(cx.newRegExpState(site.Literal(), true, cx.realmPart))
 	}
 	return site.State()
 }

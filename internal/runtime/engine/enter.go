@@ -261,13 +261,13 @@ func (ag *agent) releaseIdle() {
 // sweepEpoch performs Phase 2 (single GC-epoch sweep) for weak tables and compiled caches.
 func (cx *ExecutionContext) sweepEpoch() {
 	needSpace := heap.SpaceNeedsSweep(cx.space)
-	hasCompiled := len(cx.compiledCaches.evals)+len(cx.compiledCaches.funcs)+len(cx.compiledCaches.direct) > 0
+	hasCompiled := cx.codeCache.hasEntries()
 	if !needSpace && !hasCompiled {
 		return
 	}
 	ep := heap.CurrentGCEpoch()
 	needSpace = needSpace && ep != cx.lastSweepEpoch
-	needCompiled := hasCompiled && ep != cx.compiledCaches.epoch
+	needCompiled := hasCompiled && ep != cx.codeCache.epoch
 	if !needSpace && !needCompiled {
 		return
 	}
@@ -276,7 +276,7 @@ func (cx *ExecutionContext) sweepEpoch() {
 			heap.SpaceSweepStaleEpoch(cx.space, cx, ep)
 		}
 		if needCompiled {
-			cx.compiledCaches.sweep(cx)
+			cx.sweepCodeCache(cx, ep)
 		}
 		cx.lastSweepEpoch = ep
 	})
@@ -430,6 +430,7 @@ func (ag *agent) Discard() {
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}
+	ag.codeCache = agentCodeCache{}
 	if ag.finalization != nil {
 		ag.finalization.discard()
 		ag.finalization = nil

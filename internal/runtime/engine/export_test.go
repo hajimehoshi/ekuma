@@ -733,14 +733,45 @@ const (
 	MemoSkip   = memoSkip
 )
 
-// EvalCacheLen returns the number of entries in the realm's eval cache.
-func EvalCacheLen(cx *ExecutionContext) int {
-	return cx.realm.evals.cache.Len()
+func countCodeCacheKind(c *agentCodeCache, r *realm, kind codeCacheKind) int {
+	wr := weak.Make(r)
+	n := 0
+	for k := range c.hot {
+		if k.kind == kind && k.realm == wr {
+			n++
+		}
+	}
+	for k := range c.cold {
+		if k.kind == kind && k.realm == wr {
+			n++
+		}
+	}
+	return n
 }
 
-// FuncCacheLen returns the number of entries in the realm's dynamic function cache.
+// EvalCacheLen returns the number of indirect-eval entries cached for cx's realm.
+func EvalCacheLen(cx *ExecutionContext) int {
+	return countCodeCacheKind(&cx.codeCache, cx.realm, codeCacheIndirectEval)
+}
+
+// FuncCacheLen returns the number of dynamic-function entries cached for cx's realm.
 func FuncCacheLen(cx *ExecutionContext) int {
-	return cx.realm.funcs.cache.Len()
+	return countCodeCacheKind(&cx.codeCache, cx.realm, codeCacheDynamicFunc)
+}
+
+// CodeCacheLen returns the total number of entries in the agent's dynamic code cache.
+func CodeCacheLen(cx *ExecutionContext) int {
+	return cx.codeCache.len()
+}
+
+// CodeCacheBytes returns the total tracked source bytes in the agent's dynamic code cache.
+func CodeCacheBytes(cx *ExecutionContext) int {
+	return cx.codeCache.bytes()
+}
+
+// CodeCacheGenCounts returns the entry counts in the hot and cold generations of cx's code cache.
+func CodeCacheGenCounts(cx *ExecutionContext) (hot, cold int) {
+	return len(cx.codeCache.hot), len(cx.codeCache.cold)
 }
 
 // RegExpCacheLen returns the number of entries in the agent's compiled RegExp cache.
@@ -1037,153 +1068,6 @@ func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src w
 	}, nil
 }
 
-// CheckCompiledCacheBudgetOversizedAndDelete exercises B-10: oversized entries must not evict
-// existing cached entries, and deleteScript must subtract freed bytes from compiledCacheBudget.
-func CheckCompiledCacheBudgetOversizedAndDelete(t *testing.T) {
-	t.Helper()
-	cx, _ := NewExecutionContext(nil)
-	budget := &cx.compiledCaches
-	var ec1, ec2 evalCache
-	var fc funcCache
-	scriptA := &scriptOrModule{file: "a.js"}
-	scriptB := &scriptOrModule{file: "b.js"}
-	smallProto := heap.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("x", 1024))}, nil)
-	// Fill budget near maxAgentCompiledCacheBytes using ec1 and fc.
-	ec1.add(cx, evalKey{src: "s1", script: scriptA}, smallProto)
-	fc.add(cx, funcKey{params: "a", body: "return a", script: scriptA}, smallProto)
-	beforeBytes := budget.bytes
-	if beforeBytes <= 0 || ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
-		t.Fatalf("unexpected initial cache state: bytes=%d ec1=%d fc=%d", beforeBytes, ec1.cache.Len(), fc.cache.Len())
-	}
-	// Make budget look nearly full so b.reserve would evict ec1/fc if called for an oversized entry.
-	budget.bytes = maxAgentCompiledCacheBytes - 100
-	oversizedProto := heap.NewFuncProto(nil, &bytecode.Func{Source: wtf8.String(strings.Repeat("y", maxEvalCacheBytes+1024))}, nil)
-	ec2.add(cx, evalKey{src: "big", script: scriptB}, oversizedProto)
-	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
-		t.Errorf("oversized evalCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
-	}
-	fc.add(cx, funcKey{params: "", body: "big", script: scriptB}, oversizedProto)
-	if ec1.cache.Len() != 1 || fc.cache.Len() != 1 {
-		t.Errorf("oversized funcCache entry evicted other caches: ec1=%d fc=%d, want 1, 1", ec1.cache.Len(), fc.cache.Len())
-	}
-
-	// Reset budget.bytes to the true live bytes and verify deleteScript decrements budget.bytes.
-	budget.bytes = beforeBytes
-	ec1.deleteScript(budget, scriptA)
-	fc.deleteScript(budget, scriptA)
-	if budget.bytes != 0 {
-		t.Errorf("budget.bytes after deleteScript = %d, want 0", budget.bytes)
-	}
-}
-
-// CheckCompiledCacheBudgetNoDuplicates exercises F-12: repeated add + deleteScript + add cycles
-// must not register duplicate weak.Pointers or inflate budget.bytes across sweeps and evictions.
-func CheckCompiledCacheBudgetNoDuplicates(t *testing.T) {
-	t.Helper()
-	cx, _ := NewExecutionContext(nil)
-	budget := &cx.compiledCaches
-	var ec evalCache
-	var fc funcCache
-	script := &scriptOrModule{
-		file: "dup.js",
-	}
-	proto := heap.NewFuncProto(nil, &bytecode.Func{
-		Source: wtf8.String(strings.Repeat("x", 4096)),
-	}, nil)
-
-	for i := range 10 {
-		ec.add(cx, evalKey{
-			src:    wtf8.String(strings.Repeat("a", 16)),
-			script: script,
-		}, proto)
-		fc.add(cx, funcKey{
-			params: "a",
-			body:   "return a",
-			script: script,
-		}, proto)
-		if len(budget.evals) != 1 || len(budget.funcs) != 1 {
-			t.Fatalf("cycle %d: len(evals)=%d len(funcs)=%d, want 1, 1", i, len(budget.evals), len(budget.funcs))
-		}
-		if i < 9 {
-			ec.deleteScript(budget, script)
-			fc.deleteScript(budget, script)
-		}
-	}
-
-	wantBytes := ec.cache.Bytes() + fc.cache.Bytes()
-	if budget.bytes != wantBytes {
-		t.Errorf("budget.bytes before sweep = %d, want %d", budget.bytes, wantBytes)
-	}
-
-	// Trigger a sweep (without evicting) by reserving a size that exceeds maxAgentCompiledCacheBytes - budget.bytes
-	// after temporarily inflating budget.bytes, then verify the sweep recomputes exact live bytes.
-	budget.bytes = maxAgentCompiledCacheBytes
-	if !budget.reserve(nil, 1) {
-		t.Fatal("reserve(1) failed after sweep")
-	}
-	if budget.bytes != wantBytes {
-		t.Errorf("budget.bytes after sweep = %d, want %d", budget.bytes, wantBytes)
-	}
-	if len(budget.evals) != 1 || len(budget.funcs) != 1 {
-		t.Errorf("after sweep: len(evals)=%d len(funcs)=%d, want 1, 1", len(budget.evals), len(budget.funcs))
-	}
-
-	// Empty both caches, trigger sweep to drop them and clear tracked, then re-add and verify tracking resumes.
-	ec.deleteScript(budget, script)
-	fc.deleteScript(budget, script)
-	budget.bytes = maxAgentCompiledCacheBytes
-	if !budget.reserve(nil, 1) {
-		t.Fatal("reserve(1) failed after emptying")
-	}
-	if budget.bytes != 0 || len(budget.evals) != 0 || len(budget.funcs) != 0 {
-		t.Errorf("after empty sweep: bytes=%d evals=%d funcs=%d, want 0, 0, 0", budget.bytes, len(budget.evals), len(budget.funcs))
-	}
-	ec.add(cx, evalKey{
-		src:    "readded",
-		script: script,
-	}, proto)
-	fc.add(cx, funcKey{
-		params: "b",
-		body:   "return b",
-		script: script,
-	}, proto)
-	if len(budget.evals) != 1 || len(budget.funcs) != 1 {
-		t.Errorf("after re-add: len(evals)=%d len(funcs)=%d, want 1, 1", len(budget.evals), len(budget.funcs))
-	}
-}
-
-// CheckCompiledCacheBudgetCompactsDeadEntries verifies that compiledCacheBudget compacts dead
-// weak.Pointer entries across many short-lived caches even when deleteScript reduces bytes to 0.
-func CheckCompiledCacheBudgetCompactsDeadEntries(t *testing.T) {
-	t.Helper()
-	cx, _ := NewExecutionContext(nil)
-	budget := &cx.compiledCaches
-	proto := heap.NewFuncProto(nil, &bytecode.Func{
-		Source: "x",
-	}, nil)
-	for range 300 {
-		var ec evalCache
-		var fc funcCache
-		script := &scriptOrModule{
-			file: "short.js",
-		}
-		ec.add(cx, evalKey{
-			src:    "1",
-			script: script,
-		}, proto)
-		fc.add(cx, funcKey{
-			params: "a",
-			body:   "return a",
-			script: script,
-		}, proto)
-		ec.deleteScript(budget, script)
-		fc.deleteScript(budget, script)
-	}
-	if len(budget.evals) > 64 || len(budget.funcs) > 64 {
-		t.Errorf("unbounded weak pointer accumulation: len(evals)=%d len(funcs)=%d, want <= 64", len(budget.evals), len(budget.funcs))
-	}
-}
-
 // FunctionSourceTextLimited calls functionSourceTextLimited with an explicit byte limit for testing.
 func FunctionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) wtf8.String {
 	s, _ := functionSourceTextLimited(cx, f, limit)
@@ -1201,16 +1085,25 @@ func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
 		}
 	}()
 	_, err = cx.enterNoJobs(func() heap.Value {
-		cx.compiledCaches.evals = make([]weak.Pointer[evalCache], poll.Interval)
-		cx.compiledCaches.epoch = ^heap.CurrentGCEpoch()
+		fp := heap.NewFuncProto(nil, &bytecode.Func{}, cx.realmPart)
+		wr := weak.Make(cx.realm)
+		cx.codeCache.hot = make(map[codeCacheKey]codeCacheEntry, poll.Interval)
+		for i := range poll.Interval {
+			k := codeCacheKey{
+				kind:  codeCacheDirectEval,
+				site:  i,
+				realm: wr,
+			}
+			cx.codeCache.hot[k] = codeCacheEntry{
+				key: k,
+				fp:  fp,
+			}
+		}
+		cx.codeCache.epoch = ^heap.CurrentGCEpoch()
 		cx.Interrupt(cause)
 		return heap.Undefined
 	})
 	return err
-}
-
-func CompiledCacheBytes(cx *ExecutionContext) int {
-	return cx.compiledCaches.bytes
 }
 
 func IndefiniteWaiterPeak(cx *ExecutionContext, block *heap.SharedDataBlock) int {

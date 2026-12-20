@@ -2949,8 +2949,14 @@ func TestShadowRealmPrimitiveLifetime(t *testing.T) {
 					t.Errorf("length = %v, want 4", n)
 				}
 			}
-			for range 5 {
+			for range 10 {
 				runtime.GC()
+				if _, err := runScript(t.Context(), &vm, "idle.js", "0"); err != nil {
+					t.Fatal(err)
+				}
+				if shadow.Value() == nil {
+					break
+				}
 			}
 			if shadow.Value() != nil {
 				t.Error("retaining the primitive kept the shadow realm alive")
