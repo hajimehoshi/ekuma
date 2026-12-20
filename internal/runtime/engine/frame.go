@@ -42,6 +42,10 @@ type frame struct {
 	// than heap.PollReturnCodeLen.
 	plainReturn bool
 
+	// skipActiveScript marks a synthetic frame that stays visible to stack traces and
+	// Function.prototype.caller without being reported by GetActiveScriptOrModule.
+	skipActiveScript bool
+
 	argc int
 
 	// extraBase is the stack index of the arguments beyond the parameters, which stay below

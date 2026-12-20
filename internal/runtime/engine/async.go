@@ -155,10 +155,11 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 			if body.quietJobs().tryResolvePromise(promise, r) {
 				return
 			}
-			// The code that reading then runs sees the function at its return, as does the error
-			// for a promise that resolves to itself.
+			// The code that reading then runs sees the function at its return for stack traces
+			// and Function.prototype.caller, as does the error for a promise that resolves to
+			// itself, while GetActiveScriptOrModule skips the already-popped frame.
 			g.f, g.fp, g.this = f, fp, this
-			g.underFrame(func() {
+			g.underFrameWith(true, func() {
 				body.resolvePromise(body.realmPart, promise, r)
 			})
 			g.complete()
@@ -171,8 +172,13 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 	}
 }
 
-// underFrame calls f with the frame of g at its suspension or return.
+// underFrame calls f with the frame of g at its suspension.
 func (g *generator) underFrame(f func()) {
+	g.underFrameWith(false, f)
+}
+
+// underFrameWith calls f with the frame of g, optionally hiding it from GetActiveScriptOrModule.
+func (g *generator) underFrameWith(skipActiveScript bool, f func()) {
 	cx := g.bodyContext()
 	n := len(cx.frames)
 	if n >= maxFrames {
@@ -180,6 +186,7 @@ func (g *generator) underFrame(f func()) {
 	}
 	state := g.state
 	cx.pushGenFrame(g, 0)
+	cx.frames[n].skipActiveScript = skipActiveScript
 	defer func() {
 		cx.unwindTo(n)
 		g.state = state
@@ -223,7 +230,9 @@ func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v hea
 			} else {
 				// AsyncGeneratorYield: the generator stays executing while it settles the request.
 				g.awaiting = true
-				g.completeAsyncStep(g.bodyContext(), r, false, false)
+				g.underFrame(func() {
+					g.completeAsyncStep(g.bodyContext(), r, false, false)
+				})
 			}
 			if a.isEmpty() {
 				g.awaiting = false

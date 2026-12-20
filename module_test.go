@@ -3974,3 +3974,173 @@ func TestImportDeferDuringCycle(t *testing.T) {
 		}
 	}
 }
+
+func TestModuleSyntaxErrorRealm(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name string
+		dep  string
+	}{
+		{
+			name: "unsupported import attribute",
+			dep:  `import "leaf" with { unsupported: "1" };`,
+		},
+		{
+			name: "unresolvable import",
+			dep:  `import { missing } from "leaf";`,
+		},
+		{
+			name: "ambiguous export",
+			dep:  `export * from "leaf"; export * from "leaf2"; import { dup } from "self";`,
+		},
+		{
+			name: "source phase import",
+			dep:  `import source s from "leaf";`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			other := vm.NewRealm()
+			leaf, err := other.ParseModule(ctx, "leaf", `export const dup = 1;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			leaf2, err := other.ParseModule(ctx, "leaf2", `export const dup = 2;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep, err := other.ParseModule(ctx, "dep", tc.dep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				switch req.Specifier {
+				case "dep":
+					return dep, nil
+				case "leaf":
+					return leaf, nil
+				case "leaf2":
+					return leaf2, nil
+				case "self":
+					return dep, nil
+				}
+				return nil, errors.New("unexpected specifier: " + req.Specifier)
+			})
+			if err := vm.Global().Set(ctx, "other", other.Global()); err != nil {
+				t.Fatal(err)
+			}
+			run(t, &vm, `var reason; import("dep").catch(e => { reason = e; });`)
+			if got := run(t, &vm, `Object.getPrototypeOf(reason) === SyntaxError.prototype`); got != "true" {
+				t.Errorf("reason prototype is not caller's SyntaxError.prototype (is other's: %s)", run(t, &vm, `Object.getPrototypeOf(reason) === other.SyntaxError.prototype`))
+			}
+		})
+	}
+}
+
+func TestAsyncGeneratorYieldActiveScriptOrModule(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var gotReferrer string
+	genMod, err := vm.ParseModule(ctx, "gen.js", `export async function* g() { await null; yield 1; }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relMod, err := vm.ParseModule(ctx, "rel.js", `export const ok = true;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callerMod, err := vm.ParseModule(ctx, "caller.js", `
+		import { g } from "gen.js";
+		Object.defineProperty(Object.prototype, "then", {
+			configurable: true,
+			get: eval.bind(null, 'delete Object.prototype.then; import("rel.js"); undefined'),
+		});
+		await g().next();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		switch req.Specifier {
+		case "gen.js":
+			return genMod, nil
+		case "rel.js":
+			gotReferrer = req.ReferrerName
+			return relMod, nil
+		}
+		return nil, errors.New("unexpected specifier: " + req.Specifier)
+	})
+	p, err := callerMod.Evaluate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Fatalf("evaluation state = %v, reason = %v", state, reason)
+	}
+	if gotReferrer != "gen.js" {
+		t.Errorf("ReferrerName = %q, want %q", gotReferrer, "gen.js")
+	}
+}
+
+func TestAsyncFunctionReturnSkipsActiveScriptOrModule(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name         string
+		body         string
+		wantReferrer string
+	}{
+		{
+			name:         "sync return sees caller module",
+			body:         `export async function f(x) { return x; }`,
+			wantReferrer: "caller.js",
+		},
+		{
+			name:         "return after await sees no module",
+			body:         `export async function f(x) { await null; return x; }`,
+			wantReferrer: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			var gotReferrer string
+			asyncMod, err := vm.ParseModule(ctx, "async.js", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relMod, err := vm.ParseModule(ctx, "rel.js", `export const ok = true;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			callerMod, err := vm.ParseModule(ctx, "caller.js", `
+				import { f } from "async.js";
+				const thenable = Object.defineProperty({}, "then", {
+					get: eval.bind(null, 'import("rel.js"); undefined'),
+				});
+				await f(thenable);
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				switch req.Specifier {
+				case "async.js":
+					return asyncMod, nil
+				case "rel.js":
+					gotReferrer = req.ReferrerName
+					return relMod, nil
+				}
+				return nil, errors.New("unexpected specifier: " + req.Specifier)
+			})
+			p, err := callerMod.Evaluate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
+				t.Fatalf("evaluation state = %v, reason = %v", state, reason)
+			}
+			if gotReferrer != tc.wantReferrer {
+				t.Errorf("ReferrerName = %q, want %q", gotReferrer, tc.wantReferrer)
+			}
+		})
+	}
+}

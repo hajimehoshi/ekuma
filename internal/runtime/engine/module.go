@@ -437,7 +437,11 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 		if i == minFrame {
 			break
 		}
-		fp := cx.frames[i-1].fp
+		fr := &cx.frames[i-1]
+		if fr.skipActiveScript {
+			continue
+		}
+		fp := fr.fp
 		frRealm := cx.contextOf(fp.Realm()).realm
 		if frRealm != cx.realm && (cx.realm.isShadow || frRealm.isShadow) {
 			return cx.realm.referrer
@@ -572,7 +576,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 		top.i++
 		req := moduleRequest(m.node.Code().Requests[i])
 		if !allImportAttributesSupported(req.Attributes) {
-			return m.ref.realm.context.NewError(ErrorKindSyntax, "unsupported import attribute"), false
+			return cx.NewError(ErrorKindSyntax, "unsupported import attribute"), false
 		}
 		dep, e, ok := cx.loadImportedModule(&m.ref, req)
 		if !ok {
@@ -660,7 +664,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 			continue
 		}
 		frames = frames[:len(frames)-1]
-		if e, ok := m.initializeEnvironment(); !ok {
+		if e, ok := cx.initializeEnvironment(m); !ok {
 			for _, s := range stack {
 				pacer.Steps(cx, modulePollStep)
 				s.status = moduleUnlinked
@@ -691,8 +695,8 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 }
 
 // initializeEnvironment implements InitializeEnvironment for the source text module m.
-func (m *Module) initializeEnvironment() (heap.Value, bool) {
-	cx := &m.ref.realm.context
+func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) {
+	modCX := &m.ref.realm.context
 	code := m.node.Code()
 	var pacer poll.Pacer
 	for _, e := range code.IndirectExports {
@@ -758,11 +762,11 @@ func (m *Module) initializeEnvironment() (heap.Value, bool) {
 		cx.PollAt(int64(j))
 		upvals[j] = m.env[d.Index]
 	}
-	m.fn = heap.NewScriptFunction(heap.RealmFunctionShape(&cx.realm.realmPart), m.body, upvals, nil)
+	m.fn = heap.NewScriptFunction(heap.RealmFunctionShape(&modCX.realm.realmPart), m.body, upvals, nil)
 	for _, f := range code.Funcs {
 		cx.PollStep()
 		pacer.Step(cx)
-		m.env[f.Binding].Set(heap.RawObjectValue(cx.newClosure(m.body.Protos()[f.Proto], upvals)))
+		m.env[f.Binding].Set(heap.RawObjectValue(modCX.newClosure(m.body.Protos()[f.Proto], upvals)))
 	}
 	return heap.Undefined, true
 }
@@ -771,9 +775,9 @@ func (m *Module) initializeEnvironment() (heap.Value, bool) {
 // resolution r failed.
 func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.Resolution[*Module]) heap.Value {
 	if r.Kind == modulegraph.Ambiguous {
-		return m.ref.realm.context.NewError(ErrorKindSyntax, "the export '"+n+"' is ambiguous ("+m.ref.file+")")
+		return cx.NewError(ErrorKindSyntax, "the export '"+n+"' is ambiguous ("+m.ref.file+")")
 	}
-	return m.ref.realm.context.NewError(ErrorKindSyntax, "the export '"+n+"' cannot be resolved ("+m.ref.file+")")
+	return cx.NewError(ErrorKindSyntax, "the export '"+n+"' cannot be resolved ("+m.ref.file+")")
 }
 
 // newClosure returns a closure of p whose enclosing function has the upvalues upvals. p must
