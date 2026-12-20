@@ -651,14 +651,13 @@ func slotCount(n int) int {
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
 func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
-	poll.BeforeAlloc(poller, strRoom+objRoom)
 	t.strs = nil
 	if strRoom > 0 {
-		t.strs = make(map[wtf8.String]int32, strRoom)
+		t.strs = poll.MakeMap[wtf8.String, int32](poller, strRoom)
 	}
 	t.objs = nil
 	if objRoom > 0 {
-		t.objs = make(map[*heap.Object]int32, objRoom)
+		t.objs = poll.MakeMap[*heap.Object, int32](poller, objRoom)
 	}
 	oldSlots := t.slots
 	t.slots = nil

@@ -51,12 +51,16 @@ func weakMapOversized(n, room int) bool {
 	return room > minShrinkWeakMap && n < room/4
 }
 
+func asPoller(p *Poller) poll.Poller {
+	if p == nil {
+		return nil
+	}
+	return p
+}
+
 // shrunk returns a copy of m with room for n entries.
 func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
-	if p != nil {
-		poll.BeforeAlloc(p, n)
-	}
-	c := make(M, n)
+	c := M(poll.MakeMap[K, V](asPoller(p), n))
 	if len(m) <= poll.Interval || p == nil {
 		maps.Copy(c, m)
 		return c
@@ -374,20 +378,19 @@ func (p *weakPrims) probe(key weak.Pointer[Object], hash uint32) (int, bool) {
 // entries that remain. When shrink is true, it also gives up the room beyond what the remaining
 // entries and recent insertions need.
 func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool) {
+	pp := asPoller(poller)
 	var pacer poll.Pacer
 	next := weakPrims{
 		usage: p.usage,
 	}
 	for index := range p.count {
-		if poller != nil {
-			pacer.Step(poller)
-		}
+		pacer.Step(pp)
 		entry := *p.at(index)
 		if entry.key.Value() == nil {
 			continue
 		}
 		if bits.Len(uint(next.count>>weakPrimBlockShift)) == len(next.blocks) {
-			block := make([]weakPrimEntry, max(1<<weakPrimBlockShift, next.count))
+			block := poll.MakeSlice[weakPrimEntry](pp, max(1<<weakPrimBlockShift, next.count))
 			next.blocks = append(next.blocks, block)
 		}
 		*next.at(next.count) = entry
@@ -407,11 +410,9 @@ func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool) {
 		// The smallest power of two above twice the entries and insertions.
 		size = max(minWeakPrimSlots, 1<<bits.Len(uint(2*(live+recent))))
 	}
-	next.slots = make([]int, size)
+	next.slots = poll.MakeSlice[int](pp, size)
 	for index := range live {
-		if poller != nil {
-			pacer.Step(poller)
-		}
+		pacer.Step(pp)
 		entry := next.at(index)
 		slot, _ := next.probe(entry.key, entry.hash)
 		next.slots[slot] = index + 1
@@ -504,7 +505,7 @@ func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
 		// The probe found a deleted entry to reuse.
 		p.deleted--
 	} else {
-		p.appendEntry(slot, entry)
+		p.appendEntry(poller, slot, entry)
 	}
 	if p.usage.inserted() {
 		p.check(poller)
@@ -512,10 +513,10 @@ func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
 }
 
 // appendEntry stores entry after the others and puts its index in slot.
-func (p *weakPrims) appendEntry(slot int, entry weakPrimEntry) {
+func (p *weakPrims) appendEntry(poller *Poller, slot int, entry weakPrimEntry) {
 	index := p.count
 	if bits.Len(uint(index>>weakPrimBlockShift)) == len(p.blocks) {
-		block := make([]weakPrimEntry, max(1<<weakPrimBlockShift, index))
+		block := poll.MakeSlice[weakPrimEntry](asPoller(poller), max(1<<weakPrimBlockShift, index))
 		p.blocks = append(p.blocks, block)
 	}
 	*p.at(index) = entry
