@@ -959,6 +959,11 @@ func FrameCaps(cx *ExecutionContext) (framesCap, nativesCap int) {
 	return cap(cx.frames), cap(cx.natives)
 }
 
+// OpenUpvalsCap returns the backing capacity of cx's open upvalues slice.
+func OpenUpvalsCap(cx *ExecutionContext) int {
+	return cap(cx.openUpvals)
+}
+
 // Execution tier constants for differential testing.
 const (
 	ExecTierDefault = execTierDefault

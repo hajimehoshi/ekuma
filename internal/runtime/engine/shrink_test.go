@@ -394,3 +394,22 @@ func TestObjectOwnPropertyArraysShrink(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleOpenUpvalsShrink(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "open-upvals", `
+		var fns = [];
+		function rec(n) {
+			let v = n;
+			fns.push(() => v);
+			if (n > 0) rec(n - 1);
+		}
+		rec(500);
+		fns[0]() + fns[500]();
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.OpenUpvalsCap(cx); got > 256 {
+		t.Errorf("OpenUpvalsCap = %d after outermost exit, want <= 256", got)
+	}
+}

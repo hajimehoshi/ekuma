@@ -293,6 +293,9 @@ func (ag *agent) clearStale() {
 	ag.framesHigh = n
 }
 
+// maxIdleOpenUpvals is the largest openUpvals slice capacity retained at outermost exit.
+const maxIdleOpenUpvals = 256
+
 // releaseFrames counts only outermost exits. Running jobs can clear stale frames
 // several times during the same call.
 func (ag *agent) releaseFrames() {
@@ -306,6 +309,13 @@ func (ag *agent) releaseFrames() {
 	}
 	ag.lastCallShallow = !ag.deepCall
 	ag.deepCall = false
+}
+
+// releaseOpenUpvals drops an oversized empty openUpvals backing slice at outermost exit.
+func (ag *agent) releaseOpenUpvals() {
+	if len(ag.openUpvals) == 0 && cap(ag.openUpvals) > maxIdleOpenUpvals {
+		ag.openUpvals = nil
+	}
 }
 
 // appendFrame appends a frame whose fields the caller must initialize. The frames have room for

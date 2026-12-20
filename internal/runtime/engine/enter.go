@@ -194,6 +194,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 			heap.SpaceReleaseTransCache(cx.space)
 			cx.clearStale()
 			cx.releaseFrames()
+			cx.releaseOpenUpvals()
 			cx.releaseStack()
 			if cx.jobs.isEmpty() && (skipJobs == nil || !*skipJobs) {
 				if !cx.unusable.Load() {
