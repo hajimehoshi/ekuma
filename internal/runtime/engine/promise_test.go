@@ -58,3 +58,24 @@ func TestDeferredRejectionsReleaseTailStorage(t *testing.T) {
 		t.Error("the first rejection was lost")
 	}
 }
+
+func TestPromiseCombinatorDetachesPendingReactions(t *testing.T) {
+	cx := newTestContext(t)
+	p := evalHelperTestScript(t, cx, "race.js", `
+		const pending = Promise.withResolvers(), winner = Promise.withResolvers();
+		for (let i = 0; i < 64; i++) {
+			Promise.race([pending.promise, winner.promise]);
+		}
+		pending.promise
+	`)
+	runtime.GC()
+	evalHelperTestScript(t, cx, "winner.js", "winner.resolve(1)")
+	if n, capacity, _ := engine.PromiseReactionStorage(p); n != 0 || capacity != 0 {
+		t.Errorf("pending reaction storage has len=%d cap=%d, want both zero", n, capacity)
+	}
+	cx.DeferUnhandledRejections()
+	evalHelperTestScript(t, cx, "late.js", "pending.reject(1)")
+	if _, ok := cx.TakeUnhandledRejection(); ok {
+		t.Error("detached input lost its handled status")
+	}
+}

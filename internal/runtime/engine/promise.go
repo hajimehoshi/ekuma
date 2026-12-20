@@ -131,13 +131,13 @@ func (s *promiseResolvingState) claim() (*heap.Object, *heap.RealmPart, bool) {
 	s.realm = nil
 	s.combinators = nil
 	if c := s.firstCombinator.Value(); c != nil {
-		c.discardElements()
+		c.releaseCombinator(&realm.Space.Poller)
 	}
 	s.firstCombinator = weak.Pointer[PromiseCapability]{}
 	for i, wp := range combinators {
 		heap.PollerPollAtIndex(&realm.Space.Poller, int64(i))
 		if c := wp.Value(); c != nil {
-			c.discardElements()
+			c.releaseCombinator(&realm.Space.Poller)
 		}
 	}
 	return p, realm, true
@@ -151,16 +151,21 @@ type PromiseCapability struct {
 	// newIntrinsicCapability, they are nil until something asks for them.
 	resolve, reject *heap.Object
 
-	// state is the shared resolving state of an intrinsic capability once its resolving
-	// functions are created.
-	state *promiseResolvingState
-
 	onSettle func()
+	pending  *combinatorReaction
 
 	// intrinsic is set when the agent created the promise and its resolving functions are
 	// the ones of CreateResolvingFunctions, which then share alreadyResolved.
 	intrinsic       bool
 	alreadyResolved bool
+}
+
+// intrinsicState returns the shared state once the intrinsic functions exist.
+func (c *PromiseCapability) intrinsicState() *promiseResolvingState {
+	if !c.intrinsic || c.resolve == nil {
+		return nil
+	}
+	return heap.ObjectExtState(c.resolve).(*promiseResolvingState)
 }
 
 func isIntrinsicNative(o *heap.Object, n heap.Native) bool {
@@ -171,16 +176,24 @@ func isIntrinsicNative(o *heap.Object, n heap.Native) bool {
 	return fn != nil && fn.Info() != nil && fn.Info().Native().Index() == n.Index()
 }
 
-// SetOnSettle registers a combinator's cleanup for intrinsic resolving functions.
-// Each capability can register one cleanup.
-func (c *PromiseCapability) SetOnSettle(f func()) {
-	s := c.state
+func resolvingState(f *heap.Object) *promiseResolvingState {
+	if !isIntrinsicNative(f, nativePromiseResolveFunction) && !isIntrinsicNative(f, nativePromiseRejectFunction) {
+		return nil
+	}
+	return heap.ObjectExtState(f).(*promiseResolvingState)
+}
+
+// SetOnSettle registers cleanup for the function that consumes the collected elements.
+// reject selects [[Reject]] for Promise.any and [[Resolve]] otherwise.
+func (c *PromiseCapability) SetOnSettle(reject bool, f func()) {
+	s := c.intrinsicState()
 	if !c.intrinsic {
-		if !isIntrinsicNative(c.resolve, nativePromiseResolveFunction) || !isIntrinsicNative(c.reject, nativePromiseRejectFunction) {
-			return
+		sink := c.resolve
+		if reject {
+			sink = c.reject
 		}
-		s, _ = heap.ObjectExtState(c.resolve).(*promiseResolvingState)
-		if s == nil || s != heap.ObjectExtState(c.reject) {
+		s = resolvingState(sink)
+		if s == nil {
 			return
 		}
 	}
@@ -194,7 +207,13 @@ func (c *PromiseCapability) SetOnSettle(f func()) {
 	}
 }
 
-func (c *PromiseCapability) discardElements() {
+func (c *PromiseCapability) releaseCombinator(p poll.Poller) {
+	var pacer poll.Pacer
+	for c.pending != nil {
+		pacer.Step(p)
+		c.pending.detach(p)
+		c.pending = c.pending.next
+	}
 	if f := c.onSettle; f != nil {
 		c.onSettle = nil
 		f()
@@ -202,23 +221,20 @@ func (c *PromiseCapability) discardElements() {
 }
 
 func (c *PromiseCapability) isAlreadyResolved() bool {
-	return c.alreadyResolved || (c.state != nil && c.state.alreadyResolved)
+	s := c.intrinsicState()
+	return c.alreadyResolved || (s != nil && s.alreadyResolved)
 }
 
 func (c *PromiseCapability) markResolved() (*heap.Object, *heap.RealmPart, bool) {
-	if c.state != nil {
-		p, realm, ok := c.state.claim()
-		if ok {
-			c.alreadyResolved = true
-		}
-		return p, realm, ok
+	if s := c.intrinsicState(); s != nil {
+		return s.claim()
 	}
 	if c.alreadyResolved {
 		return nil, nil, false
 	}
 	c.alreadyResolved = true
-	c.discardElements()
 	realm := heap.ObjectCreationRealm(c.promise)
+	c.releaseCombinator(&realm.Space.Poller)
 	return c.promise, realm, true
 }
 
@@ -326,11 +342,10 @@ func (cx *ExecutionContext) createResolvingFunctions(c *PromiseCapability) {
 	if !c.alreadyResolved {
 		s.promise = c.promise
 		s.realm = cx.realmPart
-		if c.onSettle != nil {
+		if c.onSettle != nil || c.pending != nil {
 			s.watch(c)
 		}
 	}
-	c.state = s
 	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, s)
 	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, s)
 }
@@ -604,10 +619,84 @@ func (cx *ExecutionContext) triggerPromiseReactions(reactions []pendingReaction,
 	}
 }
 
+type combinatorReaction struct {
+	reactionHandle
+	// Promise.race handlers retain only the resolving functions. Keep the
+	// weakly watched capability alive while an input can still react.
+	owner *PromiseCapability
+	next  *combinatorReaction
+}
+
+// InvokeCombinatorThen invokes then with the two handlers of a promise combinator.
+func (cx *ExecutionContext) InvokeCombinatorThen(c *PromiseCapability, input, fulfilled, rejected heap.Value,
+	nativeThen heap.Native, speciesConstructor func(*ExecutionContext, *heap.Object, *heap.Object) *heap.Object) {
+	then := cx.GetV(input, cx.Key(heap.KeyThen))
+	p, f := heap.ValueRawObject(input), heap.ValueRawObject(then)
+	if !IsPromise(input) || !then.IsCallable() || !isIntrinsicNative(f, nativeThen) ||
+		heap.ObjectFn(f).Info().Realm() != cx.realmPart || heap.PollerInterrupted(&cx.space.Poller) {
+		cx.CallValue(then, input, fulfilled, rejected)
+		return
+	}
+
+	// Only a shared intrinsic pair makes both handlers inert on the first call.
+	var state *promiseResolvingState
+	if !c.intrinsic {
+		state = resolvingState(c.resolve)
+		if state == nil || state != resolvingState(c.reject) {
+			cx.CallValue(then, input, fulfilled, rejected)
+			return
+		}
+	}
+
+	// SpeciesConstructor can run user code, including settling either promise.
+	cx.pushNative(f, input, nil)
+	ctor := cx.Intrinsic(heap.IntrinsicPromise)
+	species := speciesConstructor(cx, p, ctor)
+	switch {
+	case species != ctor:
+		derived := cx.NewPromiseCapability(heap.RawObjectValue(species))
+		cx.PerformPromiseThen(input, fulfilled, rejected, derived)
+	case promiseOf(p).state != promisePending:
+		// Settled inputs enqueue a job immediately and need no detachable handle.
+		cx.PerformPromiseThen(input, fulfilled, rejected, cx.newIntrinsicCapability())
+	default:
+		if c.intrinsic {
+			state = c.intrinsicState()
+		}
+		cx.addCombinatorReaction(c, state, p, fulfilled, rejected)
+	}
+	cx.popNative()
+}
+
+func (cx *ExecutionContext) addCombinatorReaction(c *PromiseCapability, state *promiseResolvingState, p *heap.Object, fulfilled, rejected heap.Value) {
+	if c.alreadyResolved || (state != nil && state.alreadyResolved) {
+		promiseOf(p).isHandled = true
+		return
+	}
+	if state != nil && c.onSettle == nil && c.pending == nil {
+		state.watch(c)
+	}
+	h := &combinatorReaction{
+		owner: c,
+		next:  c.pending,
+	}
+	c.pending = h
+	cx.addHandlerReaction(p, fulfilled, rejected, nil, &h.reactionHandle)
+}
+
 // PerformPromiseThen implements PerformPromiseThen for the promise p. c is nil when
 // the result capability is undefined, and the result is then undefined.
 func (cx *ExecutionContext) PerformPromiseThen(p heap.Value, onFulfilled, onRejected heap.Value, c *PromiseCapability) heap.Value {
+	cx.addHandlerReaction(heap.ValueRawObject(p), onFulfilled, onRejected, c, nil)
+	if c == nil {
+		return heap.Undefined
+	}
+	return heap.RawObjectValue(c.promise)
+}
+
+func (cx *ExecutionContext) addHandlerReaction(p *heap.Object, onFulfilled, onRejected heap.Value, c *PromiseCapability, handle *reactionHandle) {
 	r := pendingReaction{
+		handle: handle,
 		action: reactionAction{
 			kind:       reactionHandlers,
 			capability: c,
@@ -622,11 +711,7 @@ func (cx *ExecutionContext) PerformPromiseThen(p heap.Value, onFulfilled, onReje
 	if onRejected.IsCallable() {
 		r.onRejected = heap.ValueRawObject(onRejected)
 	}
-	cx.addReaction(heap.ValueRawObject(p), &r)
-	if c == nil {
-		return heap.Undefined
-	}
-	return heap.RawObjectValue(c.promise)
+	cx.addReaction(p, &r)
 }
 
 // addReaction returns the pending slot or -1 if the job was queued immediately.
@@ -634,6 +719,10 @@ func (cx *ExecutionContext) addReaction(p *heap.Object, r *pendingReaction) int 
 	d := promiseOf(p)
 	switch d.state {
 	case promisePending:
+		if r.handle != nil {
+			r.handle.data = weak.Make(d)
+			r.handle.index = len(d.reactions)
+		}
 		d.reactions = append(d.reactions, *r)
 		d.isHandled = true
 		return len(d.reactions) - 1

@@ -989,10 +989,11 @@ func TestConcurrentPromiseStateShortStrings(t *testing.T) {
 }
 
 func TestPromiseReleasesPayload(t *testing.T) {
-	for _, tc := range []struct {
+	type testCase struct {
 		name   string
 		script string
-	}{
+	}
+	cases := []testCase{
 		{
 			name:   "all",
 			script: `Promise.all([pending, Promise.reject(payload)]).catch(() => {})`,
@@ -1008,6 +1009,18 @@ func TestPromiseReleasesPayload(t *testing.T) {
 		{
 			name:   "race",
 			script: `Promise.race([pending, payload])`,
+		},
+		{
+			name: "splitPair",
+			script: `
+				const first = Promise.withResolvers(), second = Promise.withResolvers();
+				function C(executor) {
+					executor(first.resolve, second.reject);
+					return first.promise;
+				}
+				C.resolve = x => x;
+				Promise.all.call(C, [{then(f) { f(payload); }}, pending]);
+				first.resolve(1);`,
 		},
 		{
 			name: "savedExecutor",
@@ -1060,7 +1073,42 @@ func TestPromiseReleasesPayload(t *testing.T) {
 				C.resolve = v => Promise.resolve(v);
 				Promise.allSettledKeyed.call(C, {pending, payload})`,
 		},
-	} {
+	}
+	for _, name := range []string{"all", "allSettled", "allKeyed", "allSettledKeyed", "any"} {
+		// Arrays also supply enumerable keys to the keyed combinators.
+		cases = append(cases, testCase{
+			name: "abrupt/" + name,
+			script: fmt.Sprintf(`
+				let saved;
+				const any = %t;
+				function C(executor) { executor(() => {}, () => {}); }
+				C.resolve = x => x;
+				Promise.%s.call(C, [
+					{then(f, r) { (any ? r : f)(payload); }},
+					{then(f, r) { saved = any ? r : f; }},
+					{get then() { throw 1; }}
+				]);`, name == "any", name),
+		})
+		cases = append(cases, testCase{
+			name: "wrapped/" + name,
+			script: fmt.Sprintf(`
+				const any = %t;
+				let settle;
+				class C extends Promise {
+					constructor(executor) {
+						super((resolve, reject) => {
+							settle = resolve;
+							if (any) executor(x => resolve(x), reject);
+							else executor(resolve, x => reject(x));
+						});
+					}
+					static resolve(x) { return x; }
+				}
+				C.%s([{then(f, r) { (any ? r : f)(payload); }}, pending]);
+				settle(1);`, name == "any", name),
+		})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
 			buf := make([]byte, 64<<10)
@@ -1091,4 +1139,26 @@ func TestPromiseReleasesPayload(t *testing.T) {
 			runtime.KeepAlive(&vm)
 		})
 	}
+}
+
+func TestPromiseCombinatorReleasesContinuationData(t *testing.T) {
+	var vm ekuma.VM
+	run(t, &vm, "const never = new Promise(() => {})")
+	data := new([1024]byte)
+	ref := weak.Make(data)
+	vm.WithContinuationData(data, func() {
+		run(t, &vm, `
+			for (let i = 0; i < 32; i++) {
+				Promise.race([never, 1]);
+				Promise.any([never, 1]);
+				Promise.all([never, Promise.reject(1)]).catch(() => {});
+				Promise.allKeyed({never, fail: Promise.reject(1)}).catch(() => {});
+			}
+		`)
+	})
+	runtime.GC()
+	if ref.Value() != nil {
+		t.Error("pending input retained continuation data after early settlement")
+	}
+	runtime.KeepAlive(&vm)
 }
