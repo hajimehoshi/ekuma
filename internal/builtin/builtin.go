@@ -405,7 +405,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *value.Object, entries bool) [
 		}
 		out = cx.AppendListValue(out, v)
 	}
-	return out
+	return poll.ShrinkSlice(cx, out, 64)
 }
 
 func objectDefineProperties(cx *engine.ExecutionContext, o *value.Object, props value.Value) {
@@ -757,6 +757,7 @@ func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this value.Value, ar
 			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
+	out = poll.ShrinkSlice(cx, out, 64)
 	return value.ObjectValue(cx.NewArray(out))
 }
 

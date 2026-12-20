@@ -309,3 +309,88 @@ func TestCopyDataPropertiesShrinksOversizedSlots(t *testing.T) {
 		t.Errorf("SlotRoom = %d for 1 copied property, want < 64", got)
 	}
 }
+
+func TestObjectOwnPropertyArraysShrink(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     string
+		wantLen int
+	}{
+		{
+			name: "values-empty",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) Object.defineProperty(o, 'k' + i, { value: i, enumerable: false });
+				Object.values(o);
+			`,
+			wantLen: 0,
+		},
+		{
+			name: "values-one",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) Object.defineProperty(o, 'k' + i, { value: i, enumerable: false });
+				o.visible = 1;
+				Object.values(o);
+			`,
+			wantLen: 1,
+		},
+		{
+			name: "entries-empty",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) Object.defineProperty(o, 'k' + i, { value: i, enumerable: false });
+				Object.entries(o);
+			`,
+			wantLen: 0,
+		},
+		{
+			name: "entries-one",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) Object.defineProperty(o, 'k' + i, { value: i, enumerable: false });
+				o.visible = 1;
+				Object.entries(o);
+			`,
+			wantLen: 1,
+		},
+		{
+			name: "getOwnPropertyNames-empty",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) o[Symbol('s' + i)] = i;
+				Object.getOwnPropertyNames(o);
+			`,
+			wantLen: 0,
+		},
+		{
+			name: "getOwnPropertyNames-one",
+			src: `
+				var o = {};
+				for (var i = 0; i < 1200; i++) o[Symbol('s' + i)] = i;
+				o.only = 1;
+				Object.getOwnPropertyNames(o);
+			`,
+			wantLen: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			v, err := runScript(cx, tt.name, tt.src)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			if got := heap.ElementCount(v); got != tt.wantLen {
+				t.Fatalf("ElementCount = %d, want %d", got, tt.wantLen)
+			}
+			maxCap := 64
+			if tt.wantLen == 0 {
+				maxCap = 0
+			}
+			if got := engine.ElementStorage(v); got > maxCap {
+				t.Errorf("ElementStorage = %d for %d elements, want <= %d", got, tt.wantLen, maxCap)
+			}
+		})
+	}
+}
