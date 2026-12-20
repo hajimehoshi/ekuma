@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/MoeForge/moejs v0.1.1
-	github.com/dop251/goja v0.0.0-20261217183848-33019b5bd0fd
+	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
 	github.com/fastschema/qjs v0.0.6
 	github.com/go-quickjs/go-quickjs v0.48.0
 	github.com/goccy/go-spidermonkey v0.5.0
@@ -13,7 +13,7 @@ require (
 	github.com/liustack/beastjs v0.36.0
 	github.com/nooga/paserati v0.10.1
 	github.com/robertkrimen/otto v0.5.1
-	github.com/tommie/v8go v0.45.0
+	github.com/tommie/v8go v0.46.0
 	golang.org/x/mod v0.43.0
 	modernc.org/quickjs v0.28.0
 )
@@ -34,13 +34,13 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/tetratelabs/wazero v1.9.0 // indirect
-	github.com/tommie/v8go/deps/android_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/android_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/darwin_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/darwin_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/linux_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/linux_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
-	github.com/tommie/v8go/deps/windows_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/android_amd64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/android_arm64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/darwin_amd64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/darwin_arm64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/linux_amd64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/linux_arm64 v0.0.0-20261219184049-ce8b817686fd // indirect
+	github.com/tommie/v8go/deps/windows_amd64 v0.0.0-20261219184049-ce8b817686fd // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	gopkg.in/sourcemap.v1 v1.0.5 // indirect
