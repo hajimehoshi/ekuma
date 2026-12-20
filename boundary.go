@@ -96,8 +96,10 @@ func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject b
 	r.checkInit()
 	vm := r.realm.vm
 	vm.initIfNeeded()
-	if err := vm.resume(); err != nil {
-		return err
+	if vm.e.Unusable() {
+		if err := vm.resume(); err != nil {
+			return err
+		}
 	}
 	if v, ok := x.(Value); ok {
 		vm.acceptValue(v)

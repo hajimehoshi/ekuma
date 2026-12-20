@@ -749,3 +749,99 @@ func TestHostErrorMessageDAGPollBudgetAndClip(t *testing.T) {
 		}
 	})
 }
+
+func TestForeignValidationOrderUnderCancelledContext(t *testing.T) {
+	t.Run("IdleCancelledContext", func(t *testing.T) {
+		var vm, other ekuma.VM
+		foreign := other.Global()
+		_, r := vm.NewPromise()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		assertForeignPanic(t, recoverHostPanic(func() { _ = r.Resolve(ctx, foreign) }))
+		assertVMUsable(t, &vm)
+
+		assertForeignPanic(t, recoverHostPanic(func() {
+			_ = r.Reject(ctx, &ekuma.ScriptError{
+				Value: foreign,
+			})
+		}))
+		assertVMUsable(t, &vm)
+
+		assertForeignPanic(t, recoverHostPanic(func() { _ = vm.Global().Set(ctx, "x", foreign) }))
+		assertVMUsable(t, &vm)
+		assertVMUsable(t, &other)
+	})
+
+	t.Run("RunningOuterCancelNotRaised", func(t *testing.T) {
+		for _, op := range []string{"PromiseResolve", "PromiseReject", "ValueSet"} {
+			t.Run(op, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var vm, other ekuma.VM
+					foreign := other.Global()
+					_, r := vm.NewPromise()
+					outerCause := errors.New("outer done")
+					outerCtx, cancel := context.WithCancelCause(t.Context())
+					defer cancel(nil)
+
+					var panicVal any
+					trigger := vm.FuncOf("trigger", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						cancel(outerCause)
+						synctest.Wait()
+						panicVal = recoverHostPanic(func() {
+							switch op {
+							case "PromiseResolve":
+								_ = r.Resolve(context.Background(), foreign)
+							case "PromiseReject":
+								_ = r.Reject(context.Background(), &ekuma.ScriptError{
+									Value: foreign,
+								})
+							case "ValueSet":
+								_ = vm.Global().Set(context.Background(), "x", foreign)
+							}
+						})
+						return nil, nil
+					})
+					if _, err := trigger.Invoke(outerCtx); !errors.Is(err, outerCause) {
+						t.Errorf("outer Invoke err = %v, want %v", err, outerCause)
+					}
+					assertForeignPanic(t, panicVal)
+					assertVMUsable(t, &other)
+				})
+			})
+		}
+	})
+
+	t.Run("RunningAlreadyRaisedStop", func(t *testing.T) {
+		for _, op := range []string{"PromiseResolve", "ValueSet"} {
+			t.Run(op, func(t *testing.T) {
+				var vm, other ekuma.VM
+				foreign := other.Global()
+				_, r := vm.NewPromise()
+				child, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				var opErr error
+				trigger := vm.FuncOf("trigger", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+					if _, err := vm.Global().Get(child, "x"); !errors.Is(err, context.Canceled) {
+						t.Fatalf("nested Get err = %v, want context.Canceled", err)
+					}
+					switch op {
+					case "PromiseResolve":
+						opErr = r.Resolve(ctx, foreign)
+					case "ValueSet":
+						opErr = vm.Global().Set(ctx, "x", foreign)
+					}
+					return nil, nil
+				})
+				if _, err := trigger.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
+					t.Errorf("outer Invoke err = %v, want context.Canceled", err)
+				}
+				if !errors.Is(opErr, context.Canceled) {
+					t.Errorf("%s err = %v, want context.Canceled", op, opErr)
+				}
+				assertVMUsable(t, &other)
+			})
+		}
+	})
+}
