@@ -1463,6 +1463,44 @@ func TestParseLongFraction(t *testing.T) {
 	}
 }
 
+func TestFormatToStringLimitedPollsLargePart(t *testing.T) {
+	f := number.NewFormatter(&number.Options{
+		Locale:                "en-US",
+		NumberingSystem:       "latn",
+		Style:                 "decimal",
+		Notation:              "standard",
+		SignDisplay:           "auto",
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 0,
+		MaximumFractionDigits: 3,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	})
+	const n = 4 * poll.Interval
+	digits := "1" + strings.Repeat("0", n-1)
+	x := number.FromInteger(nil, digits)
+	y := number.FromInteger(nil, "2"+strings.Repeat("0", n-1))
+
+	var polls int
+	s, ok := f.FormatToStringLimited(poll.Func(func() { polls++ }), x, 2*n)
+	if !ok || len(s) != n {
+		t.Fatalf("FormatToStringLimited = (%d bytes, %v), want (%d, true)", len(s), ok, n)
+	}
+	if polls < 4 {
+		t.Errorf("FormatToStringLimited polled %d times, want >= 4", polls)
+	}
+
+	polls = 0
+	rs, ok := f.FormatRangeToStringLimited(poll.Func(func() { polls++ }), x, y, 4*n)
+	if !ok || len(rs) < 2*n {
+		t.Fatalf("FormatRangeToStringLimited = (%d bytes, %v), want (>= %d, true)", len(rs), ok, 2*n)
+	}
+	if polls < 8 {
+		t.Errorf("FormatRangeToStringLimited polled %d times, want >= 8", polls)
+	}
+}
+
 func TestNumberPartBacking(t *testing.T) {
 	check := func(t *testing.T, makePart func() (weak.Pointer[byte], string)) {
 		t.Helper()

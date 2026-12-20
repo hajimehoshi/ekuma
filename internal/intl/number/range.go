@@ -94,7 +94,7 @@ func (f *Formatter) FormatRangeToStringLimited(poller poll.Poller, x, y Decimal,
 		if len(p.Value) > maxBytes-b.Len() {
 			return "", false
 		}
-		b.WriteString(p.Value)
+		writeStringChunked(poller, &b, p.Value)
 	}
 	return b.String(), true
 }

@@ -1062,7 +1062,7 @@ func stringLimited(poller poll.Poller, parts []Part, maxBytes int) (string, bool
 		if len(p.Value) > maxBytes-b.Len() {
 			return "", false
 		}
-		b.WriteString(p.Value)
+		writeStringChunked(poller, &b, p.Value)
 	}
 	return b.String(), true
 }
