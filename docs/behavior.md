@@ -14,7 +14,7 @@
 - Built-in IANA time zone and link tables track a pinned tzdata release, while transition rules
   come from the host OS or Go's `time.LoadLocation` (`zoneinfo`) source. With `GOOS=js`, the host's
   `Intl.DateTimeFormat` must also recognize the zone, and local `Date` operations use the
-  JavaScript host's `Date` by default, rounding the host offset to the nearest millisecond.
+  JavaScript host's `Date` by default, deriving the host offset from its local date-time fields.
 - Without [Intl](../README.md#intl), `Temporal` supports only the `iso8601` calendar, the `toLocale*String`
   methods of `Date` use a fixed English format and those of numbers ignore the locale,
   `localeCompare` compares normalized code units, and case conversion ignores the locale.

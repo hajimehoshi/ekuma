@@ -125,10 +125,14 @@ func addPlatformZoneIDs(ids map[string]string) {
 	}
 }
 
-// localZoneName returns the IANA time zone identifier of time.Local, which is not the
-// zone of the host on GOOS=js.
+// localZoneName returns an empty string on GOOS=js because time.Local is a fixed-offset
+// zone without an IANA identifier.
 func localZoneName() string {
-	return "UTC"
+	return ""
+}
+
+func zoneNameFromPath(string) string {
+	return ""
 }
 
 func platformZoneName(tz TimeZone) string {

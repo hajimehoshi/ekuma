@@ -260,14 +260,19 @@ const (
 	maxZoneNameLength = 64
 )
 
+// originalLocal records the initial time.Local pointer without triggering its lazy initialization.
+var originalLocal = time.Local
+
 // ZoneName returns the identifier of tz, or an empty string if it is unknown.
 func ZoneName(tz TimeZone) string {
 	switch tz := tz.(type) {
 	case locationZone:
 		name := tz.loc.String()
-		// Only the host's placeholder and zoneinfo paths need platform resolution.
-		if tz.loc == time.Local && (name == "Local" || filepath.IsAbs(name)) {
+		if tz.loc == originalLocal && name == "Local" {
 			return localZoneName()
+		}
+		if filepath.IsAbs(name) {
+			return zoneNameFromPath(name)
 		}
 		return name
 	case *tzifZone:

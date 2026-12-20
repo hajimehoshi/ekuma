@@ -40,8 +40,24 @@ type jsZone struct {
 var jsDate = js.Global().Get("Date")
 
 func (jsZone) Offset(t float64) (float64, string) {
-	t = math.Max(-maxTime, math.Min(maxTime, t))
-	m := jsDate.New(t).Call("getTimezoneOffset").Float()
-	// getTimezoneOffset is positive west of UTC, and may have a fraction for local mean time.
-	return math.Round(-m*msPerMinute) + 0, ""
+	t = math.Trunc(math.Max(-maxTime, math.Min(maxTime, t))) + 0
+	d := jsDate.New(t)
+	local := MakeDate(
+		MakeDay(
+			d.Call("getFullYear").Float(),
+			d.Call("getMonth").Float(),
+			d.Call("getDate").Float(),
+		),
+		MakeTime(
+			d.Call("getHours").Float(),
+			d.Call("getMinutes").Float(),
+			d.Call("getSeconds").Float(),
+			d.Call("getMilliseconds").Float(),
+		),
+	)
+	off := local - t + 0
+	if !isFinite(off) || off <= -msPerDay || off >= msPerDay {
+		return 0, ""
+	}
+	return off, ""
 }

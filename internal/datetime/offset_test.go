@@ -135,3 +135,42 @@ func TestMinuteOffset(t *testing.T) {
 		t.Errorf("MinuteOffsetFromMillisecondsInt64(-60000) = (%d, %v), want (-1, true)", got, ok)
 	}
 }
+
+func TestAppendGMTMillisecondsOutOfRange(t *testing.T) {
+	for _, tc := range []struct {
+		offset float64
+		want   string
+	}{
+		{
+			offset: -52000,
+			want:   "23:59:08 GMT-0000",
+		},
+		{
+			offset: -86400000,
+			want:   "00:00:00 GMT+0000",
+		},
+		{
+			offset: 86400000,
+			want:   "00:00:00 GMT+0000",
+		},
+		{
+			offset: math.Inf(-1),
+			want:   "GMT+0000",
+		},
+		{
+			offset: math.NaN(),
+			want:   "GMT+0000",
+		},
+	} {
+		got := datetime.TimeString(0, tc.offset, "")
+		if tc.offset == -52000 || tc.offset == -86400000 || tc.offset == 86400000 {
+			if got != tc.want {
+				t.Errorf("TimeString(0, %v, \"\") = %q, want %q", tc.offset, got, tc.want)
+			}
+			continue
+		}
+		if len(got) < len(tc.want) || got[len(got)-len(tc.want):] != tc.want {
+			t.Errorf("TimeString(0, %v, \"\") = %q, want suffix %q", tc.offset, got, tc.want)
+		}
+	}
+}

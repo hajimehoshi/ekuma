@@ -480,3 +480,95 @@ func TestFindZoneInZipCreatedLater(t *testing.T) {
 		t.Errorf("OffsetSeconds(0) = %d, want %d", got, 9*3600)
 	}
 }
+
+func TestReassignedTimeLocal(t *testing.T) {
+	orig := time.Local
+	t.Cleanup(func() { time.Local = orig })
+
+	custom := time.FixedZone("Local", 9*3600)
+	time.Local = custom
+
+	if got := datetime.ZoneName(datetime.LocationZone(time.Local)); got != "Local" {
+		t.Errorf("ZoneName(reassigned time.Local) = %q, want %q", got, "Local")
+	}
+	if got := datetime.ZoneName(datetime.Local()); got != "Local" {
+		t.Errorf("ZoneName(datetime.Local()) = %q, want %q", got, "Local")
+	}
+	if primary, _, ok := datetime.ZoneOf(datetime.LocationZone(time.Local)); !ok || primary != "" {
+		t.Errorf("ZoneOf(reassigned time.Local) = (%q, %v), want (\"\", true)", primary, ok)
+	}
+}
+
+func TestPostInitTZEnvIgnored(t *testing.T) {
+	before := datetime.ZoneName(datetime.LocationZone(time.Local))
+	other := "Pacific/Kiritimati"
+	if before == other {
+		other = "America/New_York"
+	}
+	t.Setenv("TZ", other)
+	if got := datetime.ZoneName(datetime.LocationZone(time.Local)); got != before {
+		t.Errorf("ZoneName after TZ=%q = %q, want %q", other, got, before)
+	}
+}
+
+func TestZoneNameFromPath(t *testing.T) {
+	if got := datetime.ZoneNameFromPath("/usr/share/zoneinfo/America/New_York"); got != "America/New_York" {
+		t.Errorf("ZoneNameFromPath(direct) = %q, want %q", got, "America/New_York")
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "wasip1" || runtime.GOOS == "plan9" {
+		return
+	}
+	dir := t.TempDir()
+	zoneFile := filepath.Join(dir, "zoneinfo", "Europe", "Berlin")
+	if err := os.MkdirAll(filepath.Dir(zoneFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zoneFile, makeFixedTZif(3600), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link1 := filepath.Join(dir, "localtime")
+	if err := os.Symlink(zoneFile, link1); err != nil {
+		t.Fatal(err)
+	}
+	link2 := filepath.Join(dir, "chained")
+	if err := os.Symlink(link1, link2); err != nil {
+		t.Fatal(err)
+	}
+	if got := datetime.ZoneNameFromPath(link1); got != "Europe/Berlin" {
+		t.Errorf("ZoneNameFromPath(symlink) = %q, want %q", got, "Europe/Berlin")
+	}
+	if got := datetime.ZoneNameFromPath(link2); got != "Europe/Berlin" {
+		t.Errorf("ZoneNameFromPath(chained symlink) = %q, want %q", got, "Europe/Berlin")
+	}
+}
+
+func TestTZEtcLocaltimeSubprocess(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "wasip1" || runtime.GOOS == "plan9" || runtime.GOOS == "ios" {
+		t.Skip("requires Unix /etc/localtime and subprocess")
+	}
+	if os.Getenv("EKUMA_TEST_TZ_LOCALTIME") == "1" {
+		got := datetime.ZoneName(datetime.Local())
+		want := datetime.ZoneNameFromPath("/etc/localtime")
+		if got != want {
+			t.Errorf("ZoneName(Local()) with TZ=/etc/localtime = %q, want %q", got, want)
+		}
+		return
+	}
+	if datetime.ZoneNameFromPath("/etc/localtime") == "" {
+		t.Skip("/etc/localtime has no resolvable IANA zone name")
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "TZ=/etc/localtime", "EKUMA_TEST_TZ_LOCALTIME=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("subprocess with TZ=/etc/localtime: %v\n%s", err, output)
+	}
+}
+
+func TestLocalZoneNameForGOOS(t *testing.T) {
+	if got := datetime.LocalZoneNameForGOOS("wasip1"); got != "UTC" {
+		t.Errorf("LocalZoneNameForGOOS(wasip1) = %q, want %q", got, "UTC")
+	}
+	if got := datetime.LocalZoneNameForGOOS("plan9"); got != "" {
+		t.Errorf("LocalZoneNameForGOOS(plan9) = %q, want empty", got)
+	}
+}

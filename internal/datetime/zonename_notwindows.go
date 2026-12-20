@@ -8,11 +8,19 @@ package datetime
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 )
 
 func systemZoneName() string {
 	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if name := zoneNameFromPath(target); name != "" {
+		if name := zoneNameFromSlashPath(target); name != "" {
+			if id, _, _, ok := LoadZone(name); ok {
+				return id
+			}
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		if name := zoneNameFromSlashPath(resolved); name != "" {
 			if id, _, _, ok := LoadZone(name); ok {
 				return id
 			}

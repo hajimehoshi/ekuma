@@ -5,4 +5,8 @@
 
 package datetime
 
-var FindZoneInZip = findZoneInZip
+var (
+	FindZoneInZip        = findZoneInZip
+	LocalZoneNameForGOOS = localZoneNameForGOOS
+	ZoneNameFromPath     = zoneNameFromPath
+)

@@ -101,7 +101,10 @@ func (o MinuteOffset) AppendGMT(b []byte) []byte {
 
 // appendGMTMilliseconds appends the signed HHMM offset for Date's TimeZoneString.
 func appendGMTMilliseconds(b []byte, ms float64) []byte {
-	minutes, _ := MinuteOffsetFromMilliseconds(ms)
+	minutes, ok := MinuteOffsetFromMilliseconds(ms)
+	if !ok {
+		return appendGMT(b, 0, false)
+	}
 	return appendGMT(b, minutes.Minutes(), ms < 0)
 }
 

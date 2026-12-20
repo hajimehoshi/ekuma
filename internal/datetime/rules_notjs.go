@@ -360,19 +360,18 @@ var (
 	systemZoneID   string
 )
 
-// localZoneName returns the IANA time zone identifier of [time.Local], or an empty string
-// when it is not known.
+// localZoneName returns the IANA time zone identifier of the process's initial [time.Local],
+// or an empty string when it is not known.
 func localZoneName() string {
-	tz, ok := os.LookupEnv("TZ")
-	if ok {
-		tz = strings.TrimPrefix(tz, ":")
-		if tz == "" {
-			return "UTC"
-		}
-		if !filepath.IsAbs(tz) {
-			return tz
-		}
-		return zoneNameFromPath(tz)
+	return localZoneNameForGOOS(runtime.GOOS)
+}
+
+func localZoneNameForGOOS(goos string) string {
+	switch goos {
+	case "wasip1":
+		return "UTC"
+	case "plan9":
+		return ""
 	}
 	systemZoneOnce.Do(func() {
 		systemZoneID = systemZoneName()
@@ -381,8 +380,29 @@ func localZoneName() string {
 }
 
 // zoneNameFromPath returns the identifier of the time zone file at path, which is the part
-// after a directory named zoneinfo.
+// after a directory named zoneinfo, resolving symlinks when needed.
 func zoneNameFromPath(path string) string {
+	if name := zoneNameFromSlashPath(path); name != "" {
+		return name
+	}
+	if target, err := os.Readlink(path); err == nil {
+		if name := zoneNameFromSlashPath(target); name != "" {
+			return name
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		if name := zoneNameFromSlashPath(resolved); name != "" {
+			return name
+		}
+	}
+	if filepath.Clean(path) == "/etc/localtime" && runtime.GOOS != "windows" && runtime.GOOS != "wasip1" && runtime.GOOS != "plan9" {
+		return systemZoneName()
+	}
+	return ""
+}
+
+// zoneNameFromSlashPath returns the part of path after a directory named zoneinfo.
+func zoneNameFromSlashPath(path string) string {
 	path = filepath.ToSlash(path)
 	for end := len(path); ; {
 		i := strings.LastIndex(path[:end], "zoneinfo/")

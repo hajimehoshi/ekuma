@@ -1378,10 +1378,10 @@ var unpolledLoopAllowlistDarwin = map[string]string{
 }
 
 var unpolledLoopAllowlistNotJS = map[string]string{
-	"datetime.parseZipIndex":    "scans host ZONEINFO zip EOCD and Central Directory once per archive",
-	"datetime.findZoneInDir":    "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
-	"datetime.asciiEqualFold":   "compares short host zoneinfo directory entry names",
-	"datetime.zoneNameFromPath": "scans host TZ or zoneinfo file path for zoneinfo/ boundary",
+	"datetime.parseZipIndex":         "scans host ZONEINFO zip EOCD and Central Directory once per archive",
+	"datetime.findZoneInDir":         "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
+	"datetime.asciiEqualFold":        "compares short host zoneinfo directory entry names",
+	"datetime.zoneNameFromSlashPath": "scans host zoneinfo file path for zoneinfo/ boundary",
 }
 
 var unpolledLoopAllowlistJS = map[string]string{

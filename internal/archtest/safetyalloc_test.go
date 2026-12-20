@@ -180,7 +180,7 @@ func TestLimitedWTF8Builders(t *testing.T) {
 // boundedBulkStdlibAllowlist is loaded from testdata/boundedbulkstdlib.tsv.
 
 var boundedBulkStdlibAllowlistNotJS = map[string]string{
-	"datetime.zoneNameFromPath": "scans host TZ env var or time.Local zoneinfo path",
+	"datetime.zoneNameFromSlashPath": "scans host zoneinfo path for zoneinfo/ boundary",
 }
 
 var boundedBulkStdlibAllowlistJS = map[string]string{

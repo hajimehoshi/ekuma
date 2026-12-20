@@ -4,6 +4,7 @@
 package datetime_test
 
 import (
+	"math"
 	"syscall/js"
 	"testing"
 	"time"
@@ -95,21 +96,133 @@ func TestThrowingSupportedValuesOf(t *testing.T) {
 	datetime.AddPlatformZoneIDs(make(map[string]string))
 }
 
-func TestJSZoneFractionalMinutes(t *testing.T) {
+func mockJSDateWallClock(t *testing.T, offset func(tv float64) float64) {
+	t.Helper()
 	proto := js.Global().Get("Date").Get("prototype")
-	original := proto.Get("getTimezoneOffset")
-	var minutes float64
-	fn := js.FuncOf(func(js.Value, []js.Value) any { return minutes })
-	defer fn.Release()
-	proto.Set("getTimezoneOffset", fn)
-	defer proto.Set("getTimezoneOffset", original)
+	getters := []struct {
+		name string
+		read func(local float64) float64
+	}{
+		{
+			name: "getFullYear",
+			read: func(local float64) float64 {
+				y, _, _ := datetime.CalendarFromTime(local)
+				return y
+			},
+		},
+		{
+			name: "getMonth",
+			read: func(local float64) float64 {
+				_, m, _ := datetime.CalendarFromTime(local)
+				return float64(m)
+			},
+		},
+		{
+			name: "getDate",
+			read: func(local float64) float64 {
+				_, _, d := datetime.CalendarFromTime(local)
+				return d
+			},
+		},
+		{
+			name: "getHours",
+			read: datetime.HourFromTime,
+		},
+		{
+			name: "getMinutes",
+			read: datetime.MinFromTime,
+		},
+		{
+			name: "getSeconds",
+			read: datetime.SecFromTime,
+		},
+		{
+			name: "getMilliseconds",
+			read: datetime.MsFromTime,
+		},
+	}
+	for _, g := range getters {
+		orig := proto.Get(g.name)
+		t.Cleanup(func() { proto.Set(g.name, orig) })
+		read := g.read
+		fn := js.FuncOf(func(this js.Value, _ []js.Value) any {
+			tv := this.Call("getTime").Float()
+			off := offset(tv)
+			if math.IsNaN(off) || math.IsInf(off, 0) {
+				return off
+			}
+			return read(tv + off)
+		})
+		t.Cleanup(fn.Release)
+		proto.Set(g.name, fn)
+	}
+}
+
+func TestJSZoneFractionalMinutes(t *testing.T) {
+	var offsetMs float64
+	mockJSDateWallClock(t, func(float64) float64 { return offsetMs })
 
 	tz := datetime.NewJSZone("")
-	for _, seconds := range []float64{31, 62, -65, -67105} {
-		minutes = seconds / 60
-		if got, _ := tz.Offset(0); got != -seconds*1000 {
-			t.Errorf("getTimezoneOffset = %v: got %v ms, want %v", minutes, got, -seconds*1000)
+	for _, seconds := range []float64{-31, -62, 65, 67105, -17762, 33539} {
+		offsetMs = seconds * 1000
+		if got, _ := tz.Offset(0); got != offsetMs {
+			t.Errorf("offset %v s: got %v ms, want %v", seconds, got, offsetMs)
 		}
+	}
+}
+
+func TestJSZoneOutOfRangeOffset(t *testing.T) {
+	var offsetMs float64
+	mockJSDateWallClock(t, func(float64) float64 { return offsetMs })
+
+	tz := datetime.NewJSZone("")
+	for _, tc := range []struct {
+		off  float64
+		want float64
+	}{
+		{
+			off:  math.NaN(),
+			want: 0,
+		},
+		{
+			off:  math.Inf(1),
+			want: 0,
+		},
+		{
+			off:  math.Inf(-1),
+			want: 0,
+		},
+		{
+			off:  86400000,
+			want: 0,
+		},
+		{
+			off:  -86400000,
+			want: 0,
+		},
+		{
+			off:  90000000,
+			want: 0,
+		},
+		{
+			off:  86399999,
+			want: 86399999,
+		},
+		{
+			off:  -86399999,
+			want: -86399999,
+		},
+	} {
+		offsetMs = tc.off
+		if got, _ := tz.Offset(0); got != tc.want {
+			t.Errorf("Offset with host offset %v = %v, want %v", tc.off, got, tc.want)
+		}
+	}
+}
+
+func TestJSLocalZoneName(t *testing.T) {
+	if got := datetime.ZoneName(datetime.LocationZone(time.Local)); got != "" {
+		t.Errorf("ZoneName(LocationZone(time.Local)) = %q, want empty", got)
 	}
 }
 
@@ -119,20 +232,15 @@ func TestUTCJSZoneUsesHostOffsetNotTZData(t *testing.T) {
 		t.Fatalf("ZoneOf(jsZone) = (%q, %v, %v), want (America/New_York, non-nil, true)", primary, z, ok)
 	}
 
-	// Override Date.prototype.getTimezoneOffset so the JS host has a DST transition on
+	// Override Date.prototype wall-clock getters so the JS host has a DST transition on
 	// 2025-06-15T07:00:00Z (-5h -> -4h), where Go's embedded time/tzdata has no transition.
 	transitionMs := float64(time.Date(2025, 6, 15, 7, 0, 0, 0, time.UTC).UnixMilli())
-	proto := js.Global().Get("Date").Get("prototype")
-	original := proto.Get("getTimezoneOffset")
-	t.Cleanup(func() { proto.Set("getTimezoneOffset", original) })
-	fn := js.FuncOf(func(this js.Value, args []js.Value) any {
-		if this.Call("getTime").Float() < transitionMs {
-			return 300.0 // UTC-5
+	mockJSDateWallClock(t, func(tv float64) float64 {
+		if tv < transitionMs {
+			return -5 * 3600 * 1000 // UTC-5
 		}
-		return 240.0 // UTC-4
+		return -4 * 3600 * 1000 // UTC-4
 	})
-	t.Cleanup(fn.Release)
-	proto.Set("getTimezoneOffset", fn)
 
 	// Wall-clock 2025-06-15T03:30:00 local occurs at 2025-06-15T07:30:00Z under the host's -4h offset.
 	local := float64(time.Date(2025, 6, 15, 3, 30, 0, 0, time.UTC).UnixMilli())
