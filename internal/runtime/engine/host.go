@@ -317,12 +317,16 @@ func (cx *ExecutionContext) HostConstruct(f heap.Value, args []heap.Value) (heap
 	})
 }
 
-// HostSettlePromise runs a host promise settlement and drains jobs at the outermost entry.
-func (cx *ExecutionContext) HostSettlePromise(settle func()) error {
-	_, err := cx.enter(func() heap.Value {
-		settle()
+// HostSettlePromise runs a host promise settlement and drains jobs at the outermost entry
+// when settle returns true.
+func (cx *ExecutionContext) HostSettlePromise(settle func() bool) error {
+	var skipJobs bool
+	_, err := cx.enterWithJobs(func() heap.Value {
+		if !settle() {
+			skipJobs = true
+		}
 		return heap.Undefined
-	})
+	}, true, &skipJobs)
 	return err
 }
 

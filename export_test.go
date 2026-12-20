@@ -21,6 +21,12 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
+// HostErrorMessageWithLimit formats err with the given byte limit for testing.
+func HostErrorMessageWithLimit(vm *VM, err error, limit int) string {
+	vm.initIfNeeded()
+	return vm.hostErrorMessageWithLimit(nil, err, limit)
+}
+
 // SetUnobservedClock installs now directly on the engine without VM context-cancellation checks,
 // for testing cancellation paths that return without polling.
 func SetUnobservedClock(vm *VM, now func() time.Time) {

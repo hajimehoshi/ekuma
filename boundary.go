@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -164,6 +166,9 @@ func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (
 }
 
 func isNilError(err error) bool {
+	if err == nil {
+		return true
+	}
 	v := reflect.ValueOf(err)
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan, reflect.UnsafePointer:
@@ -190,25 +195,72 @@ func (p *pendingErrors) next() error {
 // own their formatting, even when they also implement Unwrap() []error.
 var joinedErrorType = reflect.TypeOf(errors.Join(ErrRunning))
 
+func clipUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	i := limit
+	for k := 0; k < 3 && i > 0 && !utf8.RuneStart(s[i]); k++ {
+		i--
+	}
+	return s[:i]
+}
+
+func writeClippedErrorMessage(p poll.Poller, pacer *poll.Pacer, b *strings.Builder, s string, limit int) bool {
+	room := limit - b.Len()
+	if room <= 0 {
+		return true
+	}
+	clipped := false
+	if len(s) > room {
+		s = clipUTF8(s, room)
+		clipped = true
+	}
+	for len(s) > 0 {
+		chunk := min(len(s), poll.Interval)
+		pacer.Steps(p, chunk)
+		b.WriteString(s[:chunk])
+		s = s[chunk:]
+	}
+	return clipped || b.Len() >= limit
+}
+
 func (vm *VM) hostErrorMessage(p poll.Poller, err error) string {
+	return vm.hostErrorMessageWithLimit(p, err, limits.MaxStringLength)
+}
+
+func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) string {
 	var pacer poll.Pacer
 	var pending pendingErrors
 	var b strings.Builder
 	for {
 		pacer.Step(p)
-		if reflect.TypeOf(err) == joinedErrorType {
-			pending = append(pending, err.(interface{ Unwrap() []error }).Unwrap())
+		var message string
+		if !isNilError(err) && reflect.TypeOf(err) == joinedErrorType {
+			if children := err.(interface{ Unwrap() []error }).Unwrap(); len(children) > 0 {
+				pending = append(pending, children)
+				err = pending.next()
+				continue
+			}
+		} else if isNilError(err) {
+			message = "<nil>"
 		} else {
-			message := "<nil>"
-			if !isNilError(err) {
-				message = err.Error()
-				vm.checkInterrupt()
-			}
-			if len(pending) == 0 {
-				return b.String() + message
-			}
-			b.WriteString(message)
-			b.WriteByte('\n')
+			message = err.Error()
+			vm.checkInterrupt()
+		}
+		if b.Len() == 0 && (len(pending) == 0 || len(message) >= limit) {
+			return clipUTF8(message, limit)
+		}
+		if len(pending) == 0 {
+			writeClippedErrorMessage(p, &pacer, &b, message, limit)
+			return b.String()
+		}
+		if writeClippedErrorMessage(p, &pacer, &b, message, limit) {
+			return b.String()
+		}
+		b.WriteByte('\n')
+		if b.Len() >= limit {
+			return b.String()
 		}
 		err = pending.next()
 	}

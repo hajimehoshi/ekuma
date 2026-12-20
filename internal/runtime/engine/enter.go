@@ -95,20 +95,20 @@ func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
 //
 // An interruption or internal failure stops the entire chain of calls.
 func (cx *ExecutionContext) enter(f func() heap.Value) (result heap.Value, err error) {
-	return cx.enterWithJobs(f, true)
+	return cx.enterWithJobs(f, true, nil)
 }
 
 // enterNoJobs runs f as a call from Go without draining jobs or reporting uncaught exceptions.
 func (cx *ExecutionContext) enterNoJobs(f func() heap.Value) (result heap.Value, err error) {
-	return cx.enterWithJobs(f, false)
+	return cx.enterWithJobs(f, false, nil)
 }
 
-func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool) (result heap.Value, err error) {
+func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool, skipJobs *bool) (result heap.Value, err error) {
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
 	}
 	if cx.entered.Load() > 0 {
-		return cx.enterBoundary(f, drainJobs)
+		return cx.enterBoundary(f, drainJobs, skipJobs)
 	}
 	cx.enteredRealm = cx.realm
 	cx.captureThrowSites = drainJobs && cx.realm.exceptionReporter != nil
@@ -120,7 +120,7 @@ func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool) (
 	// Data independent timing stays enabled for the goroutine across rescheduling, so the
 	// nested calls need nothing more.
 	subtle.WithDataIndependentTiming(func() {
-		result, err = cx.enterBoundary(f, drainJobs)
+		result, err = cx.enterBoundary(f, drainJobs, skipJobs)
 	})
 	return result, err
 }
@@ -150,7 +150,7 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 }
 
 // enterBoundary implements [ExecutionContext.enter] and [ExecutionContext.enterNoJobs].
-func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (result heap.Value, err error) {
+func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, skipJobs *bool) (result heap.Value, err error) {
 	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
 	if !outermost {
@@ -195,7 +195,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (
 			cx.clearStale()
 			cx.releaseFrames()
 			cx.releaseStack()
-			if cx.jobs.isEmpty() {
+			if cx.jobs.isEmpty() && (skipJobs == nil || !*skipJobs) {
 				heap.SpaceSweepStale(cx.space)
 				if !cx.unusable.Load() && cx.compiledCaches.needsEpochSweep() {
 					cx.protect(func() {
@@ -228,7 +228,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (
 			cx.reportUncaughtException(thrown, cx.thrownAt)
 		}
 	}
-	if outermost {
+	if outermost && (skipJobs == nil || !*skipJobs) {
 		heap.SpaceClearKeptObjects(cx.space)
 		cx.clearStale()
 		if !cx.protect(func() {

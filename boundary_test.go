@@ -6,10 +6,14 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -515,4 +519,233 @@ func TestForeignOwnerInPureCallback(t *testing.T) {
 	run(t, &owner, "Date.now()")
 	assertVMUsable(t, &owner)
 	checkUnusable(t, func() { other.Global() })
+}
+
+func TestPromiseRejectWrappedForeignSkipsPendingJobs(t *testing.T) {
+	for _, form := range []string{"fmt.Errorf", "errors.Join"} {
+		for _, state := range []string{"pending", "settled"} {
+			for _, jobAction := range []string{"record", "cancel", "panic"} {
+				t.Run(form+"/"+state+"/"+jobAction, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						var vm1, vm2 ekuma.VM
+						foreign := vm2.Global()
+						var wrapped error = &ekuma.ScriptError{
+							Value: foreign,
+						}
+						if form == "fmt.Errorf" {
+							wrapped = fmt.Errorf("wrap: %w", wrapped)
+						} else {
+							wrapped = errors.Join(errors.New("first"), wrapped)
+						}
+
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+
+						var jobRan bool
+						var inReject bool
+						onJob := vm1.FuncOf("onJob", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+							jobRan = true
+							if inReject {
+								switch jobAction {
+								case "cancel":
+									cancel()
+								case "panic":
+									panic("pending job must not run")
+								}
+							}
+							return nil, nil
+						})
+						if err := vm1.Global().Set(t.Context(), "onJob", onJob); err != nil {
+							t.Fatal(err)
+						}
+						// Queue an Atomics.waitAsync job whose deadline expires while vm1 is idle.
+						if _, err := runScript(t.Context(), &vm1, "wait.js", `
+							const ia = new Int32Array(new SharedArrayBuffer(4));
+							Atomics.waitAsync(ia, 0, 0, 1).value.then(() => { onJob(); });
+						`); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(2 * time.Millisecond)
+
+						p, r := vm1.NewPromise()
+						if state == "settled" {
+							// Settle without letting the timed-out waitAsync job run beforehand:
+							// create a fresh pending waitAsync after settling instead.
+							if err := r.Resolve(t.Context(), 1); err != nil {
+								t.Fatal(err)
+							}
+							jobRan = false
+							if _, err := runScript(t.Context(), &vm1, "wait2.js", `
+								Atomics.waitAsync(ia, 0, 0, 1).value.then(() => { onJob(); });
+							`); err != nil {
+								t.Fatal(err)
+							}
+							time.Sleep(2 * time.Millisecond)
+						}
+
+						before, _ := p.PromiseState()
+						inReject = true
+						panicVal := recoverHostPanic(func() {
+							_ = r.Reject(ctx, wrapped)
+						})
+						inReject = false
+						assertForeignPanic(t, panicVal)
+						if jobRan {
+							t.Error("pending job ran before foreign-value ownership panic")
+						}
+						if after, _ := p.PromiseState(); after != before {
+							t.Errorf("promise state changed from %v to %v", before, after)
+						}
+						assertVMUsable(t, &vm1)
+						assertVMUsable(t, &vm2)
+
+						if jobAction == "record" && !jobRan {
+							t.Error("pending waitAsync job did not run when vm1 subsequently executed")
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+func TestHostErrorJoinEdgeCases(t *testing.T) {
+	ctx := t.Context()
+	joinType := reflect.TypeOf(errors.Join(errors.New("x")))
+
+	typedNilJoin := reflect.Zero(joinType).Interface().(error)
+	emptyJoin := reflect.New(joinType.Elem()).Interface().(error)
+	mutatedJoin := errors.Join(errors.New("a"), errors.New("b"))
+	mutatedJoin.(interface{ Unwrap() []error }).Unwrap()[0] = nil
+
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantMsg   string
+		directRej bool
+	}{
+		{
+			name:      "TypedNilJoin",
+			err:       typedNilJoin,
+			wantMsg:   "<nil>",
+			directRej: false,
+		},
+		{
+			name:      "WrappedTypedNilJoin",
+			err:       errors.Join(errors.New("before"), typedNilJoin),
+			wantMsg:   "before\n<nil>",
+			directRej: true,
+		},
+		{
+			name:      "EmptyJoin",
+			err:       emptyJoin,
+			wantMsg:   "",
+			directRej: true,
+		},
+		{
+			name:      "NestedEmptyJoin",
+			err:       errors.Join(emptyJoin, errors.New("after")),
+			wantMsg:   "\nafter",
+			directRej: true,
+		},
+		{
+			name:      "MutatedNilChild",
+			err:       mutatedJoin,
+			wantMsg:   "<nil>\nb",
+			directRej: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			f := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, tc.err
+			})
+			_, err := f.Invoke(ctx)
+			se, ok := errors.AsType[*ekuma.ScriptError](err)
+			if !ok {
+				t.Fatalf("Invoke returned %T (%v), want *ScriptError", err, err)
+			}
+			msg, err := se.Value.Get(ctx, "message")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := msg.String(); got != tc.wantMsg {
+				t.Errorf("Func message = %q, want %q", got, tc.wantMsg)
+			}
+			assertVMUsable(t, &vm)
+
+			if tc.directRej {
+				p, r := vm.NewPromise()
+				vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {})
+				if err := r.Reject(ctx, tc.err); err != nil {
+					t.Fatalf("Reject: %v", err)
+				}
+				_, reason := p.PromiseState()
+				msg, err := reason.Get(ctx, "message")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := msg.String(); got != tc.wantMsg {
+					t.Errorf("Reject message = %q, want %q", got, tc.wantMsg)
+				}
+				assertVMUsable(t, &vm)
+			}
+		})
+	}
+}
+
+func TestHostErrorMessageDAGPollBudgetAndClip(t *testing.T) {
+	t.Run("DAGPollBudget", func(t *testing.T) {
+		var vm ekuma.VM
+		leaf := errors.New(strings.Repeat("a", 16<<10))
+		dag := leaf
+		for range 14 {
+			dag = errors.Join(dag, dag)
+		}
+		fn := vm.FuncOf("failDAG", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return nil, dag
+		})
+		if err := vm.Global().Set(t.Context(), "failDAG", fn); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(t.Context(), "dag.js", "failDAG()")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var evalErr error
+		polls, maxGap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, evalErr = script.Evaluate(t.Context())
+		})
+		if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Evaluate error = %v, want ErrPollBudgetExceeded", evalErr)
+		}
+		if polls < 1 {
+			t.Errorf("polls = %d, want >= 1", polls)
+		}
+		if !raceEnabled && maxGap > 4<<20 {
+			t.Errorf("maxAllocGap = %d MiB (%d), want <= 4 MiB", maxGap>>20, maxGap)
+		}
+	})
+
+	t.Run("ClipUTF8Boundary", func(t *testing.T) {
+		var vm ekuma.VM
+		// Each "あ" is 3 bytes in UTF-8; clipping at 7 bytes must produce "ああ" (6 bytes).
+		joined := errors.Join(errors.New("あああ"), errors.New("いいい"))
+		got := ekuma.HostErrorMessageWithLimit(&vm, joined, 7)
+		if !utf8.ValidString(got) {
+			t.Errorf("clipped string %q is not valid UTF-8", got)
+		}
+		if got != "ああ" {
+			t.Errorf("clipped string = %q, want %q", got, "ああ")
+		}
+		// Clipping across a newline and second leaf must stop at the limit.
+		joined2 := errors.Join(errors.New("ab"), errors.New("あああ"), errors.New("zzz"))
+		got2 := ekuma.HostErrorMessageWithLimit(&vm, joined2, 7)
+		if !utf8.ValidString(got2) {
+			t.Errorf("clipped string %q is not valid UTF-8", got2)
+		}
+		if got2 != "ab\nあ" {
+			t.Errorf("clipped string = %q, want %q", got2, "ab\nあ")
+		}
+	})
 }
