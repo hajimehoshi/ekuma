@@ -183,7 +183,7 @@ func (ag *agent) growStack(n int) {
 		ag.active.ThrowRangeError("maximum call stack size exceeded")
 	}
 	var s []heap.Value
-	if len(ag.stack) == 0 && n+stackHeadroom <= initialStackSize {
+	if len(ag.stack) == 0 && n+stackHeadroom <= initialStackSize && initialStackSize <= limit {
 		s = takeIdleStack()
 	}
 	if s == nil {

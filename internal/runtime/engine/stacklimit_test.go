@@ -56,6 +56,41 @@ func TestMaxStackSlotsLimit(t *testing.T) {
 	}
 }
 
+func TestMaxStackSlotsIgnoresOversizedIdleStack(t *testing.T) {
+	// Populate the idle stack pool with a default-sized (initialStackSize) stack.
+	warm, _ := engine.NewExecutionContext(nil)
+	if _, err := runScript(warm, "warm.js", `1 + 1`); err != nil {
+		t.Fatalf("warm runScript: %v", err)
+	}
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	engine.SetMaxStackSlots(cx, 1024)
+
+	// 1100 arguments exceeds maxStackSlots (1024) but fits inside initialStackSize (2048).
+	v, err := runScript(cx, "limit.js", `
+		function noop() {}
+		var caught = "no-throw";
+		try {
+			noop.apply(null, new Array(1100));
+		} catch (e) {
+			caught = e instanceof RangeError ? "ok" : "other";
+		}
+		caught;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsString() {
+		t.Errorf("got non-string %v, want \"ok\"", v)
+	} else if got := v.String(); got != "ok" {
+		t.Errorf("got %q, want \"ok\"", got)
+	}
+	if stackLen, _ := engine.StackState(cx); stackLen > 1024 {
+		t.Errorf("stackLen (%d) > maxStackSlots (1024)", stackLen)
+	}
+}
+
 func TestOversizedStackReleasedOnExit(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	v, err := runScript(cx, "release.js", `
@@ -305,8 +340,10 @@ func TestStackGrowthRangeErrorCatchRouting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runScript: %v", err)
 			}
-			if !v.IsString() || v.String() != "ok" {
-				t.Errorf("got %v, want \"ok\"", v)
+			if !v.IsString() {
+				t.Errorf("got non-string %v, want \"ok\"", v)
+			} else if got := v.String(); got != "ok" {
+				t.Errorf("got %q, want \"ok\"", got)
 			}
 		})
 	}
