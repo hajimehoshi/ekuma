@@ -2705,10 +2705,14 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 	switch kind {
 	case ast.PropertyGet:
 		prefix = bytecode.NamePrefixGet
-		name = "get " + name
+		if static {
+			name = "get " + name
+		}
 	case ast.PropertySet:
 		prefix = bytecode.NamePrefixSet
-		name = "set " + name
+		if static {
+			name = "set " + name
+		}
 	}
 	p := f.closure(fnNode, v, name)
 	if !static {

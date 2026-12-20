@@ -524,11 +524,15 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 			switch m.Kind {
 			case ast.MemberGetter:
 				prefix = bytecode.NamePrefixGet
-				name = "get " + name
+				if static {
+					name = "get " + name
+				}
 				kind = bytecode.ElemGetter
 			case ast.MemberSetter:
 				prefix = bytecode.NamePrefixSet
-				name = "set " + name
+				if static {
+					name = "set " + name
+				}
 				kind = bytecode.ElemSetter
 			}
 			elem |= kind
