@@ -188,6 +188,7 @@ intl/date.canonicalIndex	1	scans fixed fieldTypes table (~50 entries)
 intl/date.countryOf	1	builds zone-to-country map once over fixed IANA primary zones via sync.Once
 intl/date.dayPeriodRulesOf	2	walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
 intl/date.fallbackReversed	1	scans fixed CLDR interval fallback message pattern
+intl/date.fieldInSkeleton	1	scans a bounded ECMA-402/CLDR date skeleton
 intl/date.formatMessage	1	substitutes {0}/{1}/{2} in fixed CLDR GMT message pattern
 intl/date.fractionalSecondDiffers	1	scans items of a fixed CLDR date pattern
 intl/date.generator.add	2	deduplicates against fixed CLDR pattern list for one locale (cached)
@@ -197,6 +198,7 @@ intl/date.generator.bestRaw	1	scores fixed CLDR patterns for one locale
 intl/date.generator.mapHourLetters	1	maps hour letters of a bounded ECMA-402/CLDR skeleton
 intl/date.generator.timeStylePattern	1	rewrites hour letters in a fixed CLDR time-style skeleton
 intl/date.hasRule	1	scans fixed CLDR day period rules for one locale (<= 8 rules)
+intl/date.hasTimeField	1	scans a bounded ECMA-402/CLDR date skeleton
 intl/date.hourCycleOf	1	scans items of a fixed CLDR date-time pattern
 intl/date.intervalInfo.bestSkeleton	2	scores fixed CLDR interval skeletons for one locale
 intl/date.isFieldIgnored	1	scans items of a fixed CLDR date pattern

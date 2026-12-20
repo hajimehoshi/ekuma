@@ -26,25 +26,11 @@ var calendarLetters = [calCount]byte{'G', 'y', 'M', 'd', 'a', 'h', 'm', 's', 'S'
 
 // calendarFieldOfLetter returns the calendar field of the letter of an interval format, or -1.
 func calendarFieldOfLetter(c byte) int {
-	switch c {
-	case 'G':
-		return calEra
-	case 'y':
-		return calYear
-	case 'M':
-		return calMonth
-	case 'd':
-		return calDate
-	case 'a', 'b', 'B':
-		return calAmPm
-	case 'h', 'H', 'K', 'k':
-		return calHour
-	case 'm':
-		return calMinute
-	case 's':
-		return calSecond
+	m := metaOf(c)
+	if !m.intervalKey {
+		return -1
 	}
-	return -1
+	return int(m.calField)
 }
 
 // intervalPattern is the pattern of a range whose largest different field is a calendar
@@ -204,14 +190,14 @@ func (r *rangeFormat) normalizeHours(s string) string {
 scan:
 	for i := range len(s) {
 		c := s[i]
-		switch c {
-		case 'j', 'J', 'C', 'h', 'H', 'k', 'K':
+		switch metaOf(c).calField {
+		case calHour:
 			if hourChar == 0 {
 				hourChar = c
 				hourStart = i
 			}
 			hourLen++
-		case 'a', 'b', 'B':
+		case calAmPm:
 			if periodChar == 0 {
 				periodChar = c
 				periodStart = i
@@ -273,40 +259,40 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 	var hourChar byte
 	for i := range len(s) {
 		c := s[i]
-		switch c {
-		case 'E':
+		switch metaOf(c).splitNorm {
+		case splitDateWeekday:
 			d.WriteByte(c)
 			e++
-		case 'd':
+		case splitDateDay:
 			d.WriteByte(c)
 			dd++
-		case 'M':
+		case splitDateMonth:
 			d.WriteByte(c)
 			mm++
-		case 'y':
+		case splitDateYear:
 			d.WriteByte(c)
 			y++
-		case 'G', 'Y', 'u', 'Q', 'q', 'L', 'l', 'W', 'w', 'D', 'F', 'g', 'e', 'c', 'U', 'r':
+		case splitDateDirect:
 			nd.WriteByte(c)
 			d.WriteByte(c)
-		case 'h', 'H', 'k', 'K':
+		case splitTimeHour:
 			t.WriteByte(c)
 			if hourChar == 0 {
 				hourChar = c
 			}
-		case 'm':
+		case splitTimeMinute:
 			t.WriteByte(c)
 			m++
-		case 'z':
+		case splitZoneShort:
 			z++
 			t.WriteByte(c)
-		case 'v':
+		case splitZoneGeneric:
 			v++
 			t.WriteByte(c)
-		case 'a':
+		case splitTimeDayPeriod:
 			// The day period goes with the hour.
 			t.WriteByte(c)
-		case 'V', 'Z', 'O', 'j', 's', 'S', 'A', 'b', 'B':
+		case splitTimeDirect, splitZoneDirect:
 			t.WriteByte(c)
 			nt.WriteByte(c)
 		}
@@ -347,15 +333,8 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 // intervalField maps pattern letters that represent the same calendar field in interval
 // patterns (such as stand-alone and format variants) to a canonical letter.
 func intervalField(c byte) byte {
-	switch c {
-	case 'L':
-		return 'M'
-	case 'c', 'e':
-		return 'E'
-	case 'q':
-		return 'Q'
-	case 'Y', 'u':
-		return 'y'
+	if canon := metaOf(c).canonicalIntervalLetter; canon != 0 {
+		return canon
 	}
 	return c
 }
@@ -402,8 +381,10 @@ func adjustWidths(input, best string, p pattern, diff int) pattern {
 			continue
 		}
 		sc := it.ch
-		if sc == 'L' {
-			sc = 'M'
+		if bw[sc] == 0 && in[sc] == 0 {
+			if eq := metaOf(sc).widthEquiv; eq != 0 {
+				sc = eq
+			}
 		}
 		if n, w := bw[sc], in[sc]; n == it.n && w > n {
 			out[i].n = w
@@ -436,20 +417,23 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 
 // fieldInSkeleton reports whether the skeleton s has the calendar field.
 func fieldInSkeleton(field int, s string) bool {
-	switch field {
-	case calYear:
-		return strings.ContainsAny(s, "yYuUr")
-	case calMonth:
-		return strings.ContainsAny(s, "ML")
-	default:
-		return strings.IndexByte(s, calendarLetters[field]) >= 0
+	for i := range len(s) {
+		if int(metaOf(s[i]).calField) == field {
+			return true
+		}
 	}
+	return false
 }
 
 // hasTimeField reports whether the time part of a split skeleton contains an actual time field
 // (as opposed to only time zone fields).
 func hasTimeField(s string) bool {
-	return strings.ContainsAny(s, "hHkKjmsSAabB")
+	for i := range len(s) {
+		if metaOf(s[i]).skeletonGroup == groupTime {
+			return true
+		}
+	}
+	return false
 }
 
 // newRangeFormat returns the range format for the requested skeleton.
@@ -556,27 +540,7 @@ func isFieldIgnored(p pattern, field int) bool {
 
 // calendarFieldOfPattern returns the calendar field of the pattern letter c, or -1.
 func calendarFieldOfPattern(c byte) int {
-	switch c {
-	case 'G':
-		return calEra
-	case 'y', 'Y', 'u', 'U', 'r':
-		return calYear
-	case 'M', 'L', 'Q', 'q', 'w', 'W':
-		return calMonth
-	case 'd', 'D', 'E', 'c', 'e', 'F', 'g':
-		return calDate
-	case 'a', 'b', 'B':
-		return calAmPm
-	case 'h', 'H', 'k', 'K':
-		return calHour
-	case 'm':
-		return calMinute
-	case 's':
-		return calSecond
-	case 'S', 'A':
-		return calMillisecond
-	}
-	return -1
+	return int(metaOf(c).calField)
 }
 
 // setInterval sets the interval pattern of the calendar field from the interval formats of
@@ -710,15 +674,17 @@ func (fm *Formatter) timeZoneDiffers(p pattern, zx, zy zoneAt) bool {
 		return false
 	}
 	for _, it := range p {
-		switch it.ch {
-		case 'z', 'O', 'v', 'V':
-			if fm.zones.format(it.ch, it.n, zx) != fm.zones.format(it.ch, it.n, zy) {
-				return true
-			}
-		case 'Z':
+		if metaOf(it.ch).skeletonGroup != groupZone {
+			continue
+		}
+		if it.ch == 'Z' {
 			if zx.offset != zy.offset {
 				return true
 			}
+			continue
+		}
+		if fm.zones.format(it.ch, it.n, zx) != fm.zones.format(it.ch, it.n, zy) {
+			return true
 		}
 	}
 	return false

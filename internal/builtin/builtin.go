@@ -162,7 +162,7 @@ type IntlHooks struct {
 	DateToLocaleString       value.Native
 	DateToLocaleDateString   value.Native
 	DateToLocaleTimeString   value.Native
-	DateTimeZoneName         func(cx *engine.ExecutionContext, tz datetime.TimeZone, t, offsetMs int64) string
+	DateTimeZoneName         func(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.ExactOffsetMs) string
 	InitStringLocale         func(*engine.ExecutionContext, *value.Object, *value.Object, *value.Object)
 	InitTemporalLocale       func(*engine.ExecutionContext, *value.Object)
 }

@@ -40,12 +40,20 @@ var directRegionReads = map[string]string{
 	"builtin/intl.localeRegion":             "Intl.Locale.prototype.region getter",
 }
 
+// ldmlLetterSwitchAllow lists functions in internal/intl/date audited to dispatch on
+// LDML pattern letters outside fieldmeta.go.
+var ldmlLetterSwitchAllow = map[string]string{
+	"intl/date.Formatter.field":      "dispatches LDML field formatting",
+	"intl/date.zoneFormatter.format": "dispatches LDML time zone formatting",
+}
+
 // TestIntlBoundary enforces structural invariants across internal/intl/* and
 // internal/builtin/intl:
 //   - locale.Parse / localetag.Parse results never discard their boolean ok value.
 //   - cldr.absent is never referenced outside internal/unicode/cldr (use three-state Field / RecordFields).
 //   - No raw "-u-" tag string surgery or ad-hoc "Zzzz"/"ZZ" placeholder checks in Intl packages.
 //   - LDML date-pattern quote scanning/escaping is confined to internal/intl/date/pattern.go.
+//   - LDML date-pattern letter classification switches are confined to internal/intl/date/fieldmeta.go.
 //   - Direct LanguageID.Region reads are explicitly audited so regional preferences go through EffectiveRegion.
 func TestIntlBoundary(t *testing.T) {
 	t.Parallel()
@@ -81,6 +89,7 @@ func TestIntlBoundary(t *testing.T) {
 		}
 
 		usedRegionAllow := map[string]bool{}
+		usedLDMLSwitchAllow := map[string]bool{}
 		foundIntlPkg := false
 
 		for _, p := range prog.pkgs {
@@ -138,6 +147,14 @@ func TestIntlBoundary(t *testing.T) {
 									t.Errorf("%v: %s reads LanguageID.Region directly; use Tag.EffectiveRegion or audit in directRegionReads", p.fset.Position(node.Pos()), owner)
 								}
 							}
+						case *ast.SwitchStmt:
+							if isDate && base != "fieldmeta.go" && node.Tag != nil && isLDMLLetterSwitch(node) {
+								if ldmlLetterSwitchAllow[owner] != "" {
+									usedLDMLSwitchAllow[owner] = true
+								} else {
+									t.Errorf("%v: %s switches on LDML pattern letters outside fieldmeta.go; use fieldMetas", p.fset.Position(node.Pos()), owner)
+								}
+							}
 						case *ast.BasicLit:
 							if isIntl && node.Kind == token.STRING {
 								if s, err := strconv.Unquote(node.Value); err == nil {
@@ -167,12 +184,42 @@ func TestIntlBoundary(t *testing.T) {
 				t.Errorf("%s needs no directRegionReads entry", name)
 			}
 		}
+		for _, name := range slices.Sorted(maps.Keys(ldmlLetterSwitchAllow)) {
+			if !usedLDMLSwitchAllow[name] {
+				t.Errorf("%s needs no ldmlLetterSwitchAllow entry", name)
+			}
+		}
 	})
 }
 
-// TestOffsetBoundary enforces that UTC offset truncation to whole minutes goes through
-// the canonical datetime.ExactOffsetSec and datetime.MinuteOffset constructors in
-// internal/datetime/offset.go rather than ad-hoc division/multiplication arithmetic.
+func isLDMLLetterSwitch(sw *ast.SwitchStmt) bool {
+	if sw.Body == nil {
+		return false
+	}
+	letters := 0
+	for _, stmt := range sw.Body.List {
+		cc, ok := stmt.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		for _, expr := range cc.List {
+			lit, ok := ast.Unparen(expr).(*ast.BasicLit)
+			if !ok || lit.Kind != token.CHAR {
+				continue
+			}
+			r, _, _, err := strconv.UnquoteChar(lit.Value[1:len(lit.Value)-1], '\'')
+			if err == nil && ('A' <= r && r <= 'Z' || 'a' <= r && r <= 'z') {
+				letters++
+			}
+		}
+	}
+	return letters >= 4
+}
+
+// TestOffsetBoundary enforces that UTC offset truncation and millisecond-offset
+// boundaries go through the canonical datetime.ExactOffsetMs, datetime.ExactOffsetSec,
+// and datetime.MinuteOffset constructors in internal/datetime/offset.go rather than
+// ad-hoc division/multiplication arithmetic or raw integer parameters.
 func TestOffsetBoundary(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -185,9 +232,24 @@ func TestOffsetBoundary(t *testing.T) {
 			}
 			return false
 		}
+		isSecondDivisor := func(e ast.Expr) bool {
+			switch x := ast.Unparen(e).(type) {
+			case *ast.BasicLit:
+				return x.Kind == token.INT && x.Value == "1000"
+			case *ast.Ident:
+				return x.Name == "msPerSecond"
+			}
+			return false
+		}
 
 		var mathTrunc types.Object
+		var exactOffsetMsType types.Type
 		for _, p := range prog.pkgs {
+			if p.path == modulePath+"/internal/datetime" {
+				if obj := p.pkg.Scope().Lookup("ExactOffsetMs"); obj != nil {
+					exactOffsetMsType = obj.Type()
+				}
+			}
 			for _, imp := range p.pkg.Imports() {
 				if imp.Path() == "math" {
 					if obj := imp.Scope().Lookup("Trunc"); obj != nil {
@@ -195,6 +257,9 @@ func TestOffsetBoundary(t *testing.T) {
 					}
 				}
 			}
+		}
+		if exactOffsetMsType == nil {
+			t.Fatal("missing datetime.ExactOffsetMs type")
 		}
 
 		for _, p := range prog.pkgs {
@@ -209,6 +274,29 @@ func TestOffsetBoundary(t *testing.T) {
 				continue
 			}
 
+			if p.path == modulePath+"/internal/intl/date" {
+				if fn, ok := p.pkg.Scope().Lookup("DateTimeZoneName").(*types.Func); ok {
+					sig := fn.Type().(*types.Signature)
+					if sig.Params().Len() < 4 || !types.Identical(sig.Params().At(3).Type(), exactOffsetMsType) {
+						t.Errorf("intl/date.DateTimeZoneName offset parameter must be datetime.ExactOffsetMs")
+					}
+				}
+			}
+			if p.path == modulePath+"/internal/builtin" {
+				if tn, ok := p.pkg.Scope().Lookup("IntlHooks").(*types.TypeName); ok {
+					if st, ok := tn.Type().Underlying().(*types.Struct); ok {
+						for f := range st.Fields() {
+							if f.Name() == "DateTimeZoneName" {
+								sig, ok := f.Type().Underlying().(*types.Signature)
+								if !ok || sig.Params().Len() < 4 || !types.Identical(sig.Params().At(3).Type(), exactOffsetMsType) {
+									t.Errorf("builtin.IntlHooks.DateTimeZoneName offset parameter must be datetime.ExactOffsetMs")
+								}
+							}
+						}
+					}
+				}
+			}
+
 			for _, file := range p.files {
 				base := filepath.Base(p.fset.File(file.Pos()).Name())
 				if p.path == modulePath+"/internal/datetime" && base == "offset.go" {
@@ -216,6 +304,8 @@ func TestOffsetBoundary(t *testing.T) {
 				}
 				isZoneFile := (p.path == modulePath+"/internal/intl/date" && base == "zone.go") ||
 					(p.path == modulePath+"/internal/temporal" && base == "timezone.go")
+				isLocalOrFormat := p.path == modulePath+"/internal/datetime" &&
+					(strings.HasPrefix(base, "local_") || base == "format.go")
 
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
@@ -243,6 +333,12 @@ func TestOffsetBoundary(t *testing.T) {
 										p.fset.Position(node.Pos()), owner)
 								}
 							}
+							if node.Op == token.MUL && isSecondDivisor(node.Y) {
+								if div, ok := ast.Unparen(node.X).(*ast.BinaryExpr); ok && div.Op == token.QUO && isSecondDivisor(div.Y) {
+									t.Errorf("%v: %s uses ad-hoc /1000*1000 offset truncation; use datetime.ExactOffsetMs.TruncateToSeconds",
+										p.fset.Position(node.Pos()), owner)
+								}
+							}
 							if isZoneFile && node.Op == token.QUO && isMinuteDivisor(node.Y) {
 								if mod, ok := parent.(*ast.BinaryExpr); !ok || mod.Op != token.REM {
 									t.Errorf("%v: %s divides offset by minute unit directly; use datetime.MinuteOffset constructors",
@@ -250,6 +346,14 @@ func TestOffsetBoundary(t *testing.T) {
 								}
 							}
 						case *ast.CallExpr:
+							if isLocalOrFormat && len(node.Args) == 1 {
+								if id, ok := ast.Unparen(node.Fun).(*ast.Ident); ok && (id.Name == "int" || id.Name == "int64") {
+									if div, ok := ast.Unparen(node.Args[0]).(*ast.BinaryExpr); ok && div.Op == token.QUO && isSecondDivisor(div.Y) {
+										t.Errorf("%v: %s truncates offset to seconds via raw integer division; use datetime.ExactOffsetMs.TruncateToSeconds",
+											p.fset.Position(node.Pos()), owner)
+									}
+								}
+							}
 							if mathTrunc != nil && len(node.Args) == 1 {
 								if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok && p.info.Uses[sel.Sel] == mathTrunc {
 									if div, ok := ast.Unparen(node.Args[0]).(*ast.BinaryExpr); ok && div.Op == token.QUO && isMinuteDivisor(div.Y) {

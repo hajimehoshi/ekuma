@@ -16,20 +16,16 @@ func HourCycles(l string) (def, h12, h24 string) {
 	h12, h24 = "h12", "h23"
 	found12, found24 := false, false
 	for _, a := range allowed {
-		switch a[0] {
-		case 'K', 'h':
+		switch hc := metaOf(a[0]).hourCycle; hc {
+		case "h11", "h12":
 			if !found12 {
 				found12 = true
-				if a[0] == 'K' {
-					h12 = "h11"
-				}
+				h12 = hc
 			}
-		case 'H', 'k':
+		case "h23", "h24":
 			if !found24 {
 				found24 = true
-				if a[0] == 'k' {
-					h24 = "h24"
-				}
+				h24 = hc
 			}
 		}
 	}

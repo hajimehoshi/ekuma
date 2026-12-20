@@ -136,6 +136,120 @@ func TestMinuteOffset(t *testing.T) {
 	}
 }
 
+func TestExactOffsetMs(t *testing.T) {
+	for _, tc := range []struct {
+		ms        int64
+		wantOK    bool
+		wantNeg   bool
+		wantMin   datetime.MinuteOffset
+		wantSec   datetime.ExactOffsetSec
+		wantSecOK bool
+		wantGMT   string
+	}{
+		{
+			ms:        0,
+			wantOK:    true,
+			wantNeg:   false,
+			wantMin:   0,
+			wantSec:   0,
+			wantSecOK: true,
+			wantGMT:   "+0000",
+		},
+		{
+			ms:        -1,
+			wantOK:    true,
+			wantNeg:   true,
+			wantMin:   0,
+			wantSec:   0,
+			wantSecOK: true,
+			wantGMT:   "-0000",
+		},
+		{
+			ms:        -500,
+			wantOK:    true,
+			wantNeg:   true,
+			wantMin:   0,
+			wantSec:   0,
+			wantSecOK: true,
+			wantGMT:   "-0000",
+		},
+		{
+			ms:        -52000,
+			wantOK:    true,
+			wantNeg:   true,
+			wantMin:   0,
+			wantSec:   -52,
+			wantSecOK: true,
+			wantGMT:   "-0000",
+		},
+		{
+			ms:        -17762500,
+			wantOK:    true,
+			wantNeg:   true,
+			wantMin:   -296,
+			wantSec:   -17762,
+			wantSecOK: true,
+			wantGMT:   "-0456",
+		},
+		{
+			ms:        86399999,
+			wantOK:    true,
+			wantNeg:   false,
+			wantMin:   1439,
+			wantSecOK: false,
+			wantGMT:   "+2359",
+		},
+		{
+			ms:     86400000,
+			wantOK: false,
+		},
+		{
+			ms:     -86400000,
+			wantOK: false,
+		},
+	} {
+		got, ok := datetime.NewExactOffsetMs(tc.ms)
+		if ok != tc.wantOK {
+			t.Errorf("NewExactOffsetMs(%d) ok = %v, want %v", tc.ms, ok, tc.wantOK)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if got.Int64() != tc.ms || got.Milliseconds() != float64(tc.ms) {
+			t.Errorf("NewExactOffsetMs(%d) = (%d, %v)", tc.ms, got.Int64(), got.Milliseconds())
+		}
+		if got.IsNegative() != tc.wantNeg {
+			t.Errorf("ExactOffsetMs(%d).IsNegative() = %v, want %v", tc.ms, got.IsNegative(), tc.wantNeg)
+		}
+		if got.TruncateToMinutes() != tc.wantMin {
+			t.Errorf("ExactOffsetMs(%d).TruncateToMinutes() = %d, want %d", tc.ms, got.TruncateToMinutes(), tc.wantMin)
+		}
+		sec, secOK := got.TruncateToSeconds()
+		if secOK != tc.wantSecOK || (secOK && sec != tc.wantSec) {
+			t.Errorf("ExactOffsetMs(%d).TruncateToSeconds() = (%d, %v), want (%d, %v)", tc.ms, sec, secOK, tc.wantSec, tc.wantSecOK)
+		}
+		if gmt := string(got.AppendGMT(nil)); gmt != tc.wantGMT {
+			t.Errorf("ExactOffsetMs(%d).AppendGMT = %q, want %q", tc.ms, gmt, tc.wantGMT)
+		}
+	}
+
+	for _, f := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 0.5, -0.5, 86400000, -86400000} {
+		if _, ok := datetime.ExactOffsetMsFromFloat(f); ok {
+			t.Errorf("ExactOffsetMsFromFloat(%v) ok = true, want false", f)
+		}
+	}
+	if got, ok := datetime.ExactOffsetMsFromFloat(-500); !ok || got != -500 {
+		t.Errorf("ExactOffsetMsFromFloat(-500) = (%d, %v), want (-500, true)", got, ok)
+	}
+	if sec, ok := datetime.NewExactOffsetSec(-52); !ok || sec.ExactOffsetMs() != -52000 {
+		t.Errorf("ExactOffsetSec(-52).ExactOffsetMs() = %d, want -52000", sec.ExactOffsetMs())
+	}
+	if minOff, ok := datetime.NewMinuteOffset(-296); !ok || minOff.ExactOffsetMs() != -17760000 {
+		t.Errorf("MinuteOffset(-296).ExactOffsetMs() = %d, want -17760000", minOff.ExactOffsetMs())
+	}
+}
+
 func TestAppendGMTMillisecondsOutOfRange(t *testing.T) {
 	for _, tc := range []struct {
 		offset float64

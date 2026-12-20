@@ -69,10 +69,8 @@ intl/date.Formatter.field	pads fractional second to <= 9 digits
 intl/date.NewFormat	clones bounded CLDR format cache keys on miss
 intl/date.NewStyleFormat	clones bounded CLDR style format cache keys on miss
 intl/date.dayPeriodRulesOf	scans short CLDR day-period locale key
-intl/date.fieldInSkeleton	operates on short CLDR skeleton
 intl/date.formatMessage	substitutes short CLDR date-time or zone strings into a short CLDR message pattern
 intl/date.generatorFor	clones bounded CLDR generator cache keys on miss
-intl/date.hasTimeField	operates on short CLDR skeleton
 intl/date.intervalInfo.bestSkeleton	operates on short CLDR skeleton
 intl/date.localeChainFor	clones bounded CLDR locale cache key on miss
 intl/date.localeData.tables	scans short CLDR format pattern

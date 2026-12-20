@@ -1152,11 +1152,19 @@ func TestDateTimeZoneNameSubMinuteOffset(t *testing.T) {
 	}
 
 	l := locale.DataLocale("en-US")
-	if got := date.DateTimeZoneName(l, tz, instant, -17762000); got != "Eastern Standard Time" {
+	exactMs, ok := datetime.NewExactOffsetMs(-17762000)
+	if !ok {
+		t.Fatal("NewExactOffsetMs(-17762000) failed")
+	}
+	if got := date.DateTimeZoneName(l, tz, instant, exactMs); got != "Eastern Standard Time" {
 		t.Errorf("DateTimeZoneName with exact offset = %q, want %q", got, "Eastern Standard Time")
 	}
 	// Truncating to whole minutes (-04:56:00 = -17760000 ms) must not match.
-	if got := date.DateTimeZoneName(l, tz, instant, -17760000); got != "" {
+	truncMs, ok := datetime.NewExactOffsetMs(-17760000)
+	if !ok {
+		t.Fatal("NewExactOffsetMs(-17760000) failed")
+	}
+	if got := date.DateTimeZoneName(l, tz, instant, truncMs); got != "" {
 		t.Errorf("DateTimeZoneName with truncated offset = %q, want empty", got)
 	}
 }

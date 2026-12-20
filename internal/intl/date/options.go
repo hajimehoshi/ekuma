@@ -66,15 +66,8 @@ var hourLetters = map[string]byte{
 // string when it has none.
 func hourCycleOf(items pattern) string {
 	for _, it := range items {
-		switch it.ch {
-		case 'K':
-			return "h11"
-		case 'h':
-			return "h12"
-		case 'H':
-			return "h23"
-		case 'k':
-			return "h24"
+		if hc := metaOf(it.ch).hourCycle; hc != "" {
+			return hc
 		}
 	}
 	return ""
@@ -90,14 +83,13 @@ func replaceHourCycle(p pattern, hc string) pattern {
 	out := make(pattern, 0, len(p))
 	var last byte
 	for _, it := range p {
-		switch it.ch {
-		case 'H', 'h', 'K', 'k':
+		if metaOf(it.ch).hourCycle != "" {
 			if last == 'd' {
 				out = appendItem(out, item{lit: " "})
 			}
 			it.ch = c
 			out = appendItem(out, it)
-		default:
+		} else {
 			out = appendItem(out, it)
 		}
 		last = it.ch
@@ -383,9 +375,10 @@ func (g *generator) timeStylePattern(style, hc string) pattern {
 	c := hourLetters[hc]
 	var b strings.Builder
 	for i := range len(s) {
-		switch s[i] {
-		case 'a', 'b', 'B':
-		case 'h', 'H', 'K', 'k':
+		m := metaOf(s[i])
+		switch {
+		case m.calField == calAmPm:
+		case m.hourCycle != "":
 			b.WriteByte(c)
 		default:
 			b.WriteByte(s[i])
@@ -415,49 +408,51 @@ func (f *Format) Components() Components {
 		return "numeric"
 	}
 	for _, it := range f.items {
-		switch it.ch {
-		case 'E', 'c':
-			if it.ch == 'c' && it.n < 3 {
+		switch metaOf(it.ch).resolvedOptionKey {
+		case optWeekday:
+			c.Weekday = width(it.n)
+		case optWeekdayTextOnly:
+			if it.n < 3 {
 				continue
 			}
 			c.Weekday = width(it.n)
-		case 'G':
+		case optEra:
 			c.Era = width(it.n)
-		case 'y', 'Y':
+		case optYear:
 			c.Year = digits(it.n)
-		case 'u', 'U', 'r':
+		case optYearNumeric:
 			c.Year = "numeric"
-		case 'M', 'L':
+		case optMonth:
 			if it.n <= 2 {
 				c.Month = digits(it.n)
 			} else {
 				c.Month = width(it.n)
 			}
-		case 'd':
+		case optDay:
 			c.Day = digits(it.n)
-		case 'b', 'B':
+		case optDayPeriod:
 			c.DayPeriod = width(it.n)
-		case 'h', 'H', 'K', 'k':
+		case optHour:
 			c.Hour = digits(it.n)
-		case 'm':
+		case optMinute:
 			c.Minute = digits(it.n)
-		case 's':
+		case optSecond:
 			c.Second = digits(it.n)
-		case 'S':
+		case optFractionalSecond:
 			c.FractionalSecondDigits = it.n
-		case 'z':
+		case optTimeZoneSpecific:
 			if it.n == 4 {
 				c.TimeZoneName = "long"
 			} else {
 				c.TimeZoneName = "short"
 			}
-		case 'O':
+		case optTimeZoneOffset:
 			if it.n == 4 {
 				c.TimeZoneName = "longOffset"
 			} else {
 				c.TimeZoneName = "shortOffset"
 			}
-		case 'v':
+		case optTimeZoneGeneric:
 			if it.n == 4 {
 				c.TimeZoneName = "longGeneric"
 			} else {

@@ -21,10 +21,14 @@ var localZone = sync.OnceValue(func() TimeZone {
 		s: id,
 	}
 	if offset, ok := sc.utcOffset(true); ok && sc.done() {
-		return intlZone{
-			locationZone: locationZone{
-				loc: time.FixedZone(id, int(offset/msPerSecond)),
-			},
+		if offMs, ok := ExactOffsetMsFromFloat(offset); ok {
+			if sec, ok := offMs.TruncateToSeconds(); ok {
+				return intlZone{
+					locationZone: locationZone{
+						loc: time.FixedZone(id, sec.Seconds()),
+					},
+				}
+			}
 		}
 	}
 	return jsZone{
@@ -55,9 +59,9 @@ func (jsZone) Offset(t float64) (float64, string) {
 			d.Call("getMilliseconds").Float(),
 		),
 	)
-	off := local - t + 0
-	if !isFinite(off) || off <= -msPerDay || off >= msPerDay {
+	off, ok := ExactOffsetMsFromFloat(local - t + 0)
+	if !ok {
 		return 0, ""
 	}
-	return off, ""
+	return off.Milliseconds(), ""
 }
