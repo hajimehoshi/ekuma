@@ -19,6 +19,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -1157,6 +1158,19 @@ func TestDeferredImportReactionStorage(t *testing.T) {
 	f.resolveGate("pending")
 	if got := strings.Join(f.logs, ","); got != "first,second,third" {
 		t.Errorf("reaction order = %q, want first,second,third", got)
+	}
+}
+
+func TestAsyncParentSweep(t *testing.T) {
+	cx := newTestContext(t)
+	heap.PollerStartPollWatchdog(engine.PollerOf(cx), 0, nil)
+	before, after := engine.AsyncParentSweep(cx, poll.Interval, 32, 28)
+	polls, _ := heap.PollerStopPollWatchdog(engine.PollerOf(cx))
+	if polls != 0 {
+		t.Errorf("sweeping 32 weak parents crossed the polling interval %d times", polls)
+	}
+	if after >= before || after > 8 {
+		t.Errorf("sweep threshold after removing 28 of 32 parents = %d, previously %d", after, before)
 	}
 }
 

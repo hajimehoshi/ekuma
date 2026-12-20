@@ -95,68 +95,80 @@ type moduleEvaluationFrame struct {
 	i    int
 }
 
-// asyncParentList keeps registration order across strong and retired parents.
+// The registration list holds strong parents. Retiring a parent moves it
+// to the weak list, leaving a link in its place to preserve rejection order.
 type asyncParentList struct {
-	list      list.List
-	weakCount int
-	sweepAt   int
+	order   list.List
+	retired list.List
+	sweepAt int
+}
+
+type retiredParent struct {
+	parent   weak.Pointer[Module]
+	position *list.Element
 }
 
 const minWeakParentSweep = 8
 
-func (l *asyncParentList) push(cx *ExecutionContext, parent *Module) *list.Element {
-	l.sweep(cx)
-	return l.list.PushBack(parent)
+func (l *asyncParentList) push(parent *Module) *list.Element {
+	return l.order.PushBack(parent)
 }
 
 func (l *asyncParentList) weaken(cx *ExecutionContext, link *list.Element) {
-	link.Value = weak.Make(link.Value.(*Module))
-	l.weakCount++
-	l.sweep(cx)
+	link.Value = l.retired.PushBack(retiredParent{
+		parent:   weak.Make(link.Value.(*Module)),
+		position: link,
+	})
+	if l.retired.Len() >= max(minWeakParentSweep, l.sweepAt) {
+		l.sweep(cx)
+	}
 }
 
-func asyncParent(link *list.Element) (parent *Module, isWeak bool) {
+func asyncParent(link *list.Element) *Module {
 	if m, ok := link.Value.(*Module); ok {
-		return m, false
+		return m
 	}
-	return link.Value.(weak.Pointer[Module]).Value(), true
+	return link.Value.(*list.Element).Value.(retiredParent).parent.Value()
 }
 
 func (l *asyncParentList) remove(link *list.Element) *Module {
-	parent, isWeak := asyncParent(link)
-	l.list.Remove(link)
-	if isWeak {
-		l.weakCount--
+	parent := asyncParent(link)
+	l.order.Remove(link)
+	if retired, ok := link.Value.(*list.Element); ok {
+		l.retired.Remove(retired)
+		if n := l.retired.Len(); n == 0 {
+			l.sweepAt = 0
+		} else if n <= l.sweepAt/4 {
+			l.sweepAt = max(minWeakParentSweep, 2*n)
+		}
 	}
 	return parent
 }
 
 func (l *asyncParentList) clear() {
-	l.list.Init()
-	l.weakCount = 0
+	l.order.Init()
+	l.retired.Init()
 	l.sweepAt = 0
 }
 
 func (l *asyncParentList) sweep(cx *ExecutionContext) {
-	if l.weakCount < max(minWeakParentSweep, l.sweepAt) {
-		return
-	}
 	var pacer poll.Pacer
-	for link := l.list.Front(); link != nil; {
+	for link := l.retired.Front(); link != nil; {
 		pacer.Step(cx)
 		next := link.Next()
-		if parent, _ := asyncParent(link); parent == nil {
-			l.remove(link)
+		r := link.Value.(retiredParent)
+		if r.parent.Value() == nil {
+			l.order.Remove(r.position)
+			l.retired.Remove(link)
 		}
 		link = next
 	}
-	// Live retired parents must still receive a later rejection. Wait for
-	// their number to double before paying to visit them all again.
-	l.sweepAt = max(minWeakParentSweep, l.weakCount*2)
+	// Wait for the number of live retired parents to double.
+	l.sweepAt = max(minWeakParentSweep, l.retired.Len()*2)
 }
 
 func (l *asyncParentList) popFront() (*Module, bool) {
-	link := l.list.Front()
+	link := l.order.Front()
 	if link == nil {
 		return nil, false
 	}
@@ -165,16 +177,16 @@ func (l *asyncParentList) popFront() (*Module, bool) {
 
 func (l *asyncParentList) parents(cx *ExecutionContext) iter.Seq[*Module] {
 	return func(yield func(*Module) bool) {
-		for link := l.list.Front(); link != nil; link = link.Next() {
+		for link := l.order.Front(); link != nil; link = link.Next() {
 			cx.PollStep()
-			if parent, _ := asyncParent(link); parent != nil && !yield(parent) {
+			if parent := asyncParent(link); parent != nil && !yield(parent) {
 				return
 			}
 		}
 	}
 }
 
-func (m *Module) waitForModule(cx *ExecutionContext, dep *Module) {
+func (m *Module) waitForModule(dep *Module) {
 	// Distinct imports can resolve to the same cycle root.
 	if m.asyncDeps[dep] != nil {
 		return
@@ -182,7 +194,7 @@ func (m *Module) waitForModule(cx *ExecutionContext, dep *Module) {
 	if m.asyncDeps == nil {
 		m.asyncDeps = make(map[*Module]*list.Element)
 	}
-	m.asyncDeps[dep] = dep.asyncParents.push(cx, m)
+	m.asyncDeps[dep] = dep.asyncParents.push(m)
 }
 
 func (m *Module) unlinkAsyncDeps(cx *ExecutionContext) {
@@ -271,7 +283,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.asyncOrder > 0 {
-			m.waitForModule(cx, dep)
+			m.waitForModule(dep)
 		}
 		return heap.Undefined, true
 	}

@@ -899,7 +899,24 @@ func WeakModuleBodyAndFn(m *Module) (weak.Pointer[heap.FuncProto], weak.Pointer[
 }
 
 func AsyncParentCount(m *Module) int {
-	return m.asyncParents.list.Len()
+	return m.asyncParents.order.Len()
+}
+
+func AsyncParentSweep(cx *ExecutionContext, strong, retired, remove int) (before, after int) {
+	var l asyncParentList
+	var m Module
+	for range strong {
+		l.push(&m)
+	}
+	for range retired {
+		l.weaken(cx, l.push(&m))
+	}
+	before = l.sweepAt
+	for range remove {
+		l.remove(l.order.Back())
+	}
+	runtime.KeepAlive(&m)
+	return before, l.sweepAt
 }
 
 func PromiseReactionStorage(p heap.Value) (int, int, weak.Pointer[pendingReaction]) {
