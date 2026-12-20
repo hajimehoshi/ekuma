@@ -14,6 +14,8 @@ import (
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -941,6 +943,7 @@ func TestPrivateShapeAndSparseArrayPolling(t *testing.T) {
 
 func TestAllocationPollingCancellation(t *testing.T) {
 	ctx := t.Context()
+	propKeyPollCount := poll.AllocLimit[value.PropKey]() + 1
 
 	t.Run("DynamicImportNoLoaderSkipsRequestKey", func(t *testing.T) {
 		var vm ekuma.VM
@@ -1061,21 +1064,21 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if err := vm.Global().Set(ctx, "cancelNow", cancelFn); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runScript(ctx, &vm, "setup.js", `
+		if _, err := runScript(ctx, &vm, "setup.js", fmt.Sprintf(`
 			const obj = Object.create({ inherited: 1 });
-			for (let i = 0; i < 6000; i++) {
+			for (let i = 0; i < %d; i++) {
 				obj["k" + i] = i;
 			}
-		`); err != nil {
+		`, propKeyPollCount)); err != nil {
 			t.Fatal(err)
 		}
-		script, err := vm.ParseScript(ctx, "forin.js", `
+		script, err := vm.ParseScript(ctx, "forin.js", fmt.Sprintf(`
 			for (const k in obj) {
-				if (k === "k5999") {
+				if (k === "k%d") {
 					cancelNow();
 				}
 			}
-		`)
+		`, propKeyPollCount-1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1119,9 +1122,9 @@ func TestAllocationPollingCancellation(t *testing.T) {
 
 	t.Run("ModuleNamespaceCreateAndOwnKeysPolls", func(t *testing.T) {
 		makeBigModule := func(vm *ekuma.VM) *ekuma.Module {
-			exports := make(map[string]ekuma.Value, 5000)
+			exports := make(map[string]ekuma.Value, propKeyPollCount)
 			one := vm.ValueOf(1)
-			for i := range 5000 {
+			for i := range propKeyPollCount {
 				exports["e"+strconv.Itoa(i)] = one
 			}
 			return vm.NewSyntheticModule("big", exports)
@@ -1188,9 +1191,9 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if err := vm.Global().Set(ctx, "cancelNow", cancelFn); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runScript(ctx, &vm, "setup.js", `
+		if _, err := runScript(ctx, &vm, "setup.js", fmt.Sprintf(`
 			const keys = [];
-			for (let i = 0; i < 5000; i++) {
+			for (let i = 0; i < %d; i++) {
 				keys.push("k" + i);
 			}
 			const proxy = new Proxy({}, {
@@ -1199,7 +1202,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 					return keys;
 				},
 			});
-		`); err != nil {
+		`, propKeyPollCount)); err != nil {
 			t.Fatal(err)
 		}
 		script, err := vm.ParseScript(ctx, "proxy.js", `Reflect.ownKeys(proxy)`)

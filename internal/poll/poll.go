@@ -54,8 +54,8 @@ func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
 	}
 }
 
-// allocLimit is the largest element count that needs no allocation poll.
-func allocLimit[T any]() int {
+// AllocLimit returns the largest element count of type T that needs no allocation poll.
+func AllocLimit[T any]() int {
 	// Divide to avoid overflow. Zero-sized elements keep the entry-count limit.
 	return Interval / max(1, int(unsafe.Sizeof(*new(T))))
 }
@@ -71,7 +71,7 @@ func pollAlloc(p Poller) {
 
 // MakeSlice allocates n elements, polling before large allocations.
 func MakeSlice[T any, N ~int | ~int64 | ~uint32](p Poller, n N) []T {
-	if n > N(allocLimit[T]()) {
+	if n > N(AllocLimit[T]()) {
 		pollAlloc(p)
 	}
 	return make([]T, n)
@@ -79,7 +79,7 @@ func MakeSlice[T any, N ~int | ~int64 | ~uint32](p Poller, n N) []T {
 
 // MakeSliceCap allocates n elements with room for capacity, polling before large allocations.
 func MakeSliceCap[T any](p Poller, n, capacity int) []T {
-	if capacity > allocLimit[T]() {
+	if capacity > AllocLimit[T]() {
 		pollAlloc(p)
 	}
 	return make([]T, n, capacity)
@@ -101,7 +101,7 @@ func ShrinkSlice[T any](p Poller, s []T, minCap int) []T {
 
 // MakeMap allocates a map with room for n entries, polling before large allocations.
 func MakeMap[K comparable, V any](p Poller, n int) map[K]V {
-	if n > allocLimit[struct {
+	if n > AllocLimit[struct {
 		key   K
 		value V
 	}]() {
