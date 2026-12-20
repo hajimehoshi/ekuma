@@ -5,7 +5,6 @@ package engine
 
 import (
 	"cmp"
-	"container/list"
 	"iter"
 	"slices"
 	"weak"
@@ -16,9 +15,57 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
-// asyncDepsCache memoizes asyncTransitiveDependencies results for acyclic linked
-// non-TLA modules during a downward evaluation walk.
-type asyncDepsCache map[*Module][]*Module
+// epochDepsCache memoizes asyncTransitiveDependencies results for acyclic linked
+// non-TLA modules during a downward evaluation walk, invalidating automatically
+// whenever an external status transition advances the agent's statusEpoch.
+type epochDepsCache struct {
+	evals   *moduleEvaluations
+	epoch   uint64
+	entries map[*Module][]*Module
+}
+
+func newEpochDepsCache(cx *ExecutionContext) *epochDepsCache {
+	return &epochDepsCache{
+		evals: &cx.moduleEvaluations,
+		epoch: cx.moduleEvaluations.statusEpoch,
+	}
+}
+
+func (c *epochDepsCache) validate() {
+	if c.evals.statusEpoch != c.epoch {
+		c.entries = nil
+		c.epoch = c.evals.statusEpoch
+	}
+}
+
+func (c *epochDepsCache) get(m *Module) ([]*Module, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.validate()
+	deps, ok := c.entries[m]
+	return deps, ok
+}
+
+func (c *epochDepsCache) set(m *Module, deps []*Module) {
+	if c == nil {
+		return
+	}
+	c.validate()
+	if c.entries == nil {
+		c.entries = make(map[*Module][]*Module)
+	}
+	c.entries[m] = deps
+}
+
+func (c *epochDepsCache) transitionOwn(m *Module, fn func()) {
+	c.validate()
+	if _, stale := c.entries[m]; stale {
+		c.entries = nil
+	}
+	fn()
+	c.epoch = c.evals.statusEpoch
+}
 
 // moduleEvaluations tracks the evaluation order and status transitions of the modules of an agent.
 type moduleEvaluations struct {
@@ -78,14 +125,13 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			s.markEvaluated()
+			s.unlinkAsyncDeps(cx)
 			s.evalError = e
 			s.hasError = true
-			s.unlinkAsyncDeps(cx)
-			s.asyncParents.clear()
+			s.markEvaluated()
 		}
 		m.ref.realm.context.RejectCapability(m.topLevelCapability, e)
-	} else if m.asyncOrder <= 0 {
+	} else if m.async == nil || m.async.order <= 0 {
 		m.resolveEvaluation()
 	}
 	return promise
@@ -97,91 +143,157 @@ type moduleEvaluationFrame struct {
 	i    int
 }
 
-// The registration list holds strong parents. Retiring a parent moves it
-// to the weak list, leaving a link in its place to preserve rejection order.
-type asyncParentList struct {
-	order   list.List
-	retired list.List
-	sweepAt int
+// asyncParentNode is an intrusive doubly-linked node in an asyncParentList.
+// Active nodes hold a strong parent reference; retired nodes clear strong,
+// retain a weak reference, and link into the retired chain for GC sweeping.
+type asyncParentNode struct {
+	strong      *Module
+	weak        weak.Pointer[Module]
+	orderPrev   *asyncParentNode
+	orderNext   *asyncParentNode
+	retiredPrev *asyncParentNode
+	retiredNext *asyncParentNode
+	isRetired   bool
 }
 
-type retiredParent struct {
-	parent   weak.Pointer[Module]
-	position *list.Element
+func (n *asyncParentNode) parent() *Module {
+	if n.strong != nil {
+		return n.strong
+	}
+	return n.weak.Value()
+}
+
+// asyncParentList tracks modules awaiting an async dependency in registration
+// order. Retiring a parent weakens its reference in place while linking it
+// into the retired chain so unreachable failed cycles can be swept.
+type asyncParentList struct {
+	orderHead   *asyncParentNode
+	orderTail   *asyncParentNode
+	orderLen    int
+	retiredHead *asyncParentNode
+	retiredTail *asyncParentNode
+	retiredLen  int
+	sweepAt     int
 }
 
 const minWeakParentSweep = 8
 
-func (l *asyncParentList) push(parent *Module) *list.Element {
-	return l.order.PushBack(parent)
+func (l *asyncParentList) empty() bool {
+	return l.orderHead == nil
 }
 
-func (l *asyncParentList) weaken(cx *ExecutionContext, link *list.Element) {
-	link.Value = l.retired.PushBack(retiredParent{
-		parent:   weak.Make(link.Value.(*Module)),
-		position: link,
-	})
-	if l.retired.Len() >= max(minWeakParentSweep, l.sweepAt) {
+func (l *asyncParentList) push(parent *Module) *asyncParentNode {
+	n := &asyncParentNode{
+		strong:    parent,
+		orderPrev: l.orderTail,
+	}
+	if l.orderTail != nil {
+		l.orderTail.orderNext = n
+	} else {
+		l.orderHead = n
+	}
+	l.orderTail = n
+	l.orderLen++
+	return n
+}
+
+func (l *asyncParentList) unlinkOrder(n *asyncParentNode) {
+	if n.orderPrev != nil {
+		n.orderPrev.orderNext = n.orderNext
+	} else {
+		l.orderHead = n.orderNext
+	}
+	if n.orderNext != nil {
+		n.orderNext.orderPrev = n.orderPrev
+	} else {
+		l.orderTail = n.orderPrev
+	}
+	n.orderPrev = nil
+	n.orderNext = nil
+	l.orderLen--
+}
+
+func (l *asyncParentList) unlinkRetired(n *asyncParentNode) {
+	if n.retiredPrev != nil {
+		n.retiredPrev.retiredNext = n.retiredNext
+	} else {
+		l.retiredHead = n.retiredNext
+	}
+	if n.retiredNext != nil {
+		n.retiredNext.retiredPrev = n.retiredPrev
+	} else {
+		l.retiredTail = n.retiredPrev
+	}
+	n.retiredPrev = nil
+	n.retiredNext = nil
+	n.isRetired = false
+	l.retiredLen--
+}
+
+func (l *asyncParentList) weaken(cx *ExecutionContext, n *asyncParentNode) {
+	if n.isRetired {
+		return
+	}
+	n.weak = weak.Make(n.strong)
+	n.strong = nil
+	n.isRetired = true
+	n.retiredPrev = l.retiredTail
+	if l.retiredTail != nil {
+		l.retiredTail.retiredNext = n
+	} else {
+		l.retiredHead = n
+	}
+	l.retiredTail = n
+	l.retiredLen++
+	if l.retiredLen >= max(minWeakParentSweep, l.sweepAt) {
 		l.sweep(cx)
 	}
 }
 
-func asyncParent(link *list.Element) *Module {
-	if m, ok := link.Value.(*Module); ok {
-		return m
-	}
-	return link.Value.(*list.Element).Value.(retiredParent).parent.Value()
-}
-
-func (l *asyncParentList) remove(link *list.Element) *Module {
-	parent := asyncParent(link)
-	l.order.Remove(link)
-	if retired, ok := link.Value.(*list.Element); ok {
-		l.retired.Remove(retired)
-		if n := l.retired.Len(); n == 0 {
+func (l *asyncParentList) remove(n *asyncParentNode) *Module {
+	parent := n.parent()
+	l.unlinkOrder(n)
+	if n.isRetired {
+		l.unlinkRetired(n)
+		if l.retiredLen == 0 {
 			l.sweepAt = 0
-		} else if n <= l.sweepAt/4 {
-			l.sweepAt = max(minWeakParentSweep, 2*n)
+		} else if l.retiredLen <= l.sweepAt/4 {
+			l.sweepAt = max(minWeakParentSweep, 2*l.retiredLen)
 		}
 	}
+	n.strong = nil
+	n.weak = weak.Pointer[Module]{}
 	return parent
-}
-
-func (l *asyncParentList) clear() {
-	l.order.Init()
-	l.retired.Init()
-	l.sweepAt = 0
 }
 
 func (l *asyncParentList) sweep(cx *ExecutionContext) {
 	var pacer poll.Pacer
-	for link := l.retired.Front(); link != nil; {
+	for n := l.retiredHead; n != nil; {
 		pacer.Step(cx)
-		next := link.Next()
-		r := link.Value.(retiredParent)
-		if r.parent.Value() == nil {
-			l.order.Remove(r.position)
-			l.retired.Remove(link)
+		next := n.retiredNext
+		if n.weak.Value() == nil {
+			l.unlinkOrder(n)
+			l.unlinkRetired(n)
+			n.weak = weak.Pointer[Module]{}
 		}
-		link = next
+		n = next
 	}
 	// Wait for the number of live retired parents to double.
-	l.sweepAt = max(minWeakParentSweep, l.retired.Len()*2)
+	l.sweepAt = max(minWeakParentSweep, l.retiredLen*2)
 }
 
 func (l *asyncParentList) popFront() (*Module, bool) {
-	link := l.order.Front()
-	if link == nil {
+	if l.orderHead == nil {
 		return nil, false
 	}
-	return l.remove(link), true
+	return l.remove(l.orderHead), true
 }
 
 func (l *asyncParentList) parents(cx *ExecutionContext) iter.Seq[*Module] {
 	return func(yield func(*Module) bool) {
-		for link := l.order.Front(); link != nil; link = link.Next() {
+		for n := l.orderHead; n != nil; n = n.orderNext {
 			cx.PollStep()
-			if parent := asyncParent(link); parent != nil && !yield(parent) {
+			if parent := n.parent(); parent != nil && !yield(parent) {
 				return
 			}
 		}
@@ -189,41 +301,52 @@ func (l *asyncParentList) parents(cx *ExecutionContext) iter.Seq[*Module] {
 }
 
 func (m *Module) waitForModule(dep *Module) {
+	a := m.ensureAsync()
 	// Distinct imports can resolve to the same cycle root.
-	if m.asyncDeps[dep] != nil {
+	if a.deps[dep] != nil {
 		return
 	}
-	if m.asyncDeps == nil {
-		m.asyncDeps = make(map[*Module]*list.Element)
+	if a.deps == nil {
+		a.deps = make(map[*Module]*asyncParentNode)
 	}
-	m.asyncDeps[dep] = dep.asyncParents.push(m)
+	a.deps[dep] = dep.ensureAsync().parents.push(m)
 }
 
 func (m *Module) unlinkAsyncDeps(cx *ExecutionContext) {
-	for dep, link := range m.asyncDeps {
+	if m.async == nil {
+		return
+	}
+	for dep, node := range m.async.deps {
 		cx.PollStep()
-		if dep.status != moduleEvaluated {
-			dep.asyncParents.remove(link)
+		if dep.async != nil {
+			dep.async.parents.remove(node)
 		}
 	}
-	m.asyncDeps = nil
+	m.async.deps = nil
 }
 
-// retireFailedCycle releases code that can no longer run. A reachable member
-// must still observe its own dependencies' outcomes for static import defer.
-// The forward module graph keeps those members alive while observable.
+// retireFailedCycle releases code that can no longer run and transitions
+// unstarted members awaiting external dependencies to moduleFailedSCCWaiting.
+// A reachable member must still observe its own dependencies' outcomes for
+// static import defer.
 func (root *Module) retireFailedCycle(cx *ExecutionContext) {
-	for _, m := range root.cycleAsync {
+	if root.scc == nil {
+		return
+	}
+	for _, m := range root.scc.cycleAsync {
 		cx.PollStep()
 		// Members already scheduled by GatherAvailableAncestors still
 		// execute and can record their own failures.
-		if len(m.asyncDeps) == 0 {
+		if m.status != moduleEvaluatingAsync || !m.hasAsyncDeps() {
 			continue
 		}
+		m.setStatus(moduleFailedSCCWaiting)
 		m.releaseExecution()
-		for dep, link := range m.asyncDeps {
+		for dep, node := range m.async.deps {
 			cx.PollStep()
-			dep.asyncParents.weaken(cx, link)
+			if dep.async != nil {
+				dep.async.parents.weaken(cx, node)
+			}
 		}
 	}
 }
@@ -236,8 +359,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	// A deferred namespace read may evaluate a disjoint synchronous graph
 	// while this walk is suspended in a module body.
 	var dfsIndex int
-	cache := make(asyncDepsCache)
-	cacheEpoch := cx.moduleEvaluations.statusEpoch
+	cache := newEpochDepsCache(cx)
 	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
 	// when m was evaluated with an error, and reports in its last result whether it pushed a
 	// frame for m.
@@ -246,7 +368,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return heap.Undefined, true, false
 		}
 		switch m.status {
-		case moduleEvaluatingAsync, moduleEvaluated:
+		case moduleEvaluatingAsync, moduleFailedSCCWaiting, moduleEvaluated:
 			if m.hasError {
 				return m.evalError, false, false
 			}
@@ -254,16 +376,14 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		case moduleEvaluating:
 			return heap.Undefined, true, false
 		}
-		if _, stale := cache[m]; stale || cx.moduleEvaluations.statusEpoch != cacheEpoch {
-			cache = make(asyncDepsCache)
+		cache.transitionOwn(m, func() {
+			m.setStatus(moduleEvaluating)
+		})
+		m.scc = &moduleSCC{
+			dfsIndex:         dfsIndex,
+			dfsAncestorIndex: dfsIndex,
 		}
-		m.setEvalStatus(moduleEvaluating)
-		cacheEpoch = cx.moduleEvaluations.statusEpoch
-		m.dfsIndex = dfsIndex
-		m.dfsAncestorIndex = dfsIndex
 		dfsIndex++
-		m.asyncDeps = nil
-		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		*stack = append(*stack, m)
 		frames = append(frames, moduleEvaluationFrame{
 			m:    m,
@@ -278,14 +398,14 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}
 		m := f.m
 		if dep.status == moduleEvaluating {
-			m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
+			m.scc.dfsAncestorIndex = min(m.scc.dfsAncestorIndex, dep.scc.dfsAncestorIndex)
 		} else if dep.cycleRoot != nil {
 			dep = dep.cycleRoot
 			if dep.hasError {
 				return dep.evalError, false
 			}
 		}
-		if dep.asyncOrder > 0 {
+		if dep.async != nil && dep.async.order > 0 {
 			m.waitForModule(dep)
 		}
 		return heap.Undefined, true
@@ -315,9 +435,11 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			continue
 		}
 		frames = frames[:len(frames)-1]
-		if len(m.asyncDeps) > 0 || m.node.Code().HasTLA {
-			m.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
-			if len(m.asyncDeps) == 0 {
+		if m.hasAsyncDeps() || m.node.Code().HasTLA {
+			a := m.ensureAsync()
+			a.order = cx.moduleEvaluations.nextAsyncOrder()
+			a.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
+			if len(a.deps) == 0 {
 				cx.executeAsyncModule(m)
 			}
 		} else if e, ok := cx.Completion(func() {
@@ -325,28 +447,32 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}); !ok {
 			return e, false
 		}
-		if m.dfsAncestorIndex == m.dfsIndex {
+		if m.scc.dfsAncestorIndex == m.scc.dfsIndex {
 			for {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
 				s.cycleRoot = m
-				ownTransition := cx.moduleEvaluations.statusEpoch == cacheEpoch
-				if s.asyncOrder <= 0 {
-					s.markEvaluated()
+				if s.async == nil || s.async.order <= 0 {
+					cache.transitionOwn(s, func() {
+						s.markEvaluated()
+					})
 				} else {
-					s.setEvalStatus(moduleEvaluatingAsync)
+					cache.transitionOwn(s, func() {
+						s.setStatus(moduleEvaluatingAsync)
+					})
 					if s != m {
-						m.cycleAsync = append(m.cycleAsync, s)
+						m.scc.cycleAsync = append(m.scc.cycleAsync, s)
+						s.scc = nil
 					}
-				}
-				if ownTransition {
-					cacheEpoch = cx.moduleEvaluations.statusEpoch
 				}
 				if s == m {
 					break
 				}
+			}
+			if m.scc != nil && len(m.scc.cycleAsync) == 0 {
+				m.scc = nil
 			}
 		}
 		if n := len(frames); n > 0 {
@@ -364,7 +490,7 @@ const minListedSet = 16
 // evaluationList returns the modules that the evaluation of m evaluates first: those that it
 // requests, except that a source-phase import contributes none and a deferred import
 // contributes only the asynchronous transitive dependencies of the deferred module.
-func (m *Module) evaluationList(cx *ExecutionContext, cache asyncDepsCache) []*Module {
+func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*Module {
 	var list []*Module
 	// listed holds the modules of list once it is long.
 	var listed map[*Module]bool
@@ -420,7 +546,7 @@ func (m *Module) isAsyncActive() bool {
 
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
-func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache asyncDepsCache) []*Module {
+func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochDepsCache) []*Module {
 	if !m.isCyclic() {
 		return nil
 	}
@@ -435,7 +561,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache asyncDe
 	if m.isAsyncActive() {
 		return []*Module{m}
 	}
-	if cached, ok := cache[m]; ok {
+	if cached, ok := cache.get(m); ok {
 		return cached
 	}
 
@@ -517,8 +643,8 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache asyncDe
 				appendUnique(top, dep)
 				continue
 			}
-			if dep.status == moduleLinked && cache != nil {
-				if cached, ok := cache[dep]; ok {
+			if dep.status == moduleLinked {
+				if cached, ok := cache.get(dep); ok {
 					mergeRes(top, cached)
 					continue
 				}
@@ -539,8 +665,8 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache asyncDe
 		finished := *top
 		frames = frames[:len(frames)-1]
 		state[finished.m] = stateDone
-		if !finished.noCache && cache != nil {
-			cache[finished.m] = finished.res
+		if !finished.noCache {
+			cache.set(finished.m, finished.res)
 		}
 		if len(frames) == 0 {
 			return finished.res
@@ -625,83 +751,92 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	if m.status == moduleEvaluated {
 		return
 	}
-	m.asyncOrder = asyncOrderDone
-	m.markEvaluated()
+	parents := m.markEvaluated()
 	m.resolveEvaluation()
 
 	var pacer poll.Pacer
+	type parentWork struct {
+		m       *Module
+		parents *asyncParentList
+	}
 	// Retire failed-SCC dependents only after a dependency actually fulfills,
 	// so unexecuted synchronous modules in execList still propagate rejections
 	// into failed-SCC members if they throw.
-	retireFailedParents := func(root *Module) {
-		retireWork := []*Module{root}
+	retireFailedParents := func(root *Module, rootParents *asyncParentList) {
+		retireWork := []parentWork{
+			{
+				m:       root,
+				parents: rootParents,
+			},
+		}
 		for len(retireWork) > 0 {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			mod := retireWork[len(retireWork)-1]
+			item := retireWork[len(retireWork)-1]
 			retireWork = retireWork[:len(retireWork)-1]
-			for p := range mod.asyncParents.parents(cx) {
+			for p := range item.parents.parents(cx) {
 				pacer.Steps(cx, modulePollStep)
-				if p.hasError || p.asyncOrder == asyncOrderDone || p.status == moduleEvaluated {
+				if p.status != moduleFailedSCCWaiting {
 					continue
 				}
-				if p.cycleRoot == nil || !p.cycleRoot.hasError {
+				delete(p.async.deps, item.m)
+				if len(p.async.deps) != 0 {
 					continue
 				}
-				delete(p.asyncDeps, mod)
-				if len(p.asyncDeps) != 0 {
-					continue
+				pParents := p.markEvaluated()
+				if !pParents.empty() {
+					retireWork = append(retireWork, parentWork{
+						m:       p,
+						parents: &pParents,
+					})
 				}
-				p.asyncDeps = nil
-				p.asyncOrder = asyncOrderDone
-				p.markEvaluated()
-				retireWork = append(retireWork, p)
-			}
-			if mod != root {
-				mod.asyncParents.clear()
 			}
 		}
 	}
-	retireFailedParents(m)
+	retireFailedParents(m, &parents)
 
 	// GatherAvailableAncestors. Keep each ancestor's parents until its
 	// execution succeeds so rejection still reaches them if it throws.
-	work := []*Module{m}
+	work := []parentWork{
+		{
+			m:       m,
+			parents: &parents,
+		},
+	}
 	var execList []*Module
 	inList := map[*Module]bool{}
 	for len(work) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
-		mod := work[len(work)-1]
+		item := work[len(work)-1]
 		work = work[:len(work)-1]
-		for p := range mod.asyncParents.parents(cx) {
+		for p := range item.parents.parents(cx) {
 			pacer.Steps(cx, modulePollStep)
-			if p.cycleRoot != nil && p.cycleRoot.hasError {
+			if p.status != moduleEvaluatingAsync {
 				continue
 			}
-			delete(p.asyncDeps, mod)
-			if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
+			delete(p.async.deps, item.m)
+			if inList[p] || p.hasError {
 				continue
 			}
-
-			if len(p.asyncDeps) != 0 {
+			if len(p.async.deps) != 0 {
 				continue
 			}
-			p.asyncDeps = nil
+			p.async.deps = nil
 			execList = append(execList, p)
 			inList[p] = true
 			if !p.node.Code().HasTLA {
-				work = append(work, p)
+				work = append(work, parentWork{
+					m:       p,
+					parents: &p.async.parents,
+				})
 			}
-		}
-		if mod.status == moduleEvaluated || mod.asyncOrder == asyncOrderDone {
-			mod.asyncParents.clear()
 		}
 	}
 	slices.SortFunc(execList, func(a, b *Module) int {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
-		return cmp.Compare(a.asyncOrder, b.asyncOrder)
+		return cmp.Compare(a.async.order, b.async.order)
 	})
 	for _, p := range execList {
 		cx.PollStep()
@@ -710,14 +845,14 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
 		case p.node.Code().HasTLA:
-			env := p.evalEnv
+			env := p.async.evalEnv
 			env.enter(func(pcx *ExecutionContext) {
 				pcx.executeAsyncModule(p)
 			})
 		default:
 			var e heap.Value
 			var ok bool
-			env := p.evalEnv
+			env := p.async.evalEnv
 			env.enter(func(pcx *ExecutionContext) {
 				e, ok = pcx.Completion(func() {
 					pcx.Call(p.fn, heap.Undefined)
@@ -727,19 +862,16 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				cx.asyncModuleExecutionRejected(p, e)
 				continue
 			}
-			p.asyncOrder = asyncOrderDone
-			p.markEvaluated()
-
+			pParents := p.markEvaluated()
 			p.resolveEvaluation()
-			retireFailedParents(p)
-			p.asyncParents.clear()
+			retireFailedParents(p, &pParents)
 		}
 	}
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
 func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value) {
-	var frames []*Module
+	var frames []asyncParentList
 	reject := func(m *Module) {
 		if m.status == moduleEvaluated {
 			return
@@ -750,22 +882,22 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		if m == m.cycleRoot {
 			m.retireFailedCycle(cx)
 		}
-		m.markEvaluated()
-		m.asyncOrder = asyncOrderDone
+		parents := m.markEvaluated()
 		// The promise of a module is rejected before those of the modules that wait for it.
-
 		if c := m.topLevelCapability; c != nil {
 			m.ref.realm.context.RejectCapability(c, e)
 		}
-		frames = append(frames, m)
+		if !parents.empty() {
+			frames = append(frames, parents)
+		}
 	}
 	reject(m)
 	var pacer poll.Pacer
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
-		top := frames[len(frames)-1]
-		if parent, ok := top.asyncParents.popFront(); ok {
+		top := &frames[len(frames)-1]
+		if parent, ok := top.popFront(); ok {
 			if parent != nil {
 				reject(parent)
 			}

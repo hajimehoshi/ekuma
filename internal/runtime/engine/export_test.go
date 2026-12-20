@@ -861,15 +861,15 @@ func CheckModuleEvaluatedInvariants(m *Module) string {
 	if m.status == moduleEvaluatingAsync {
 		return "module remained in moduleEvaluatingAsync status after jobs drained"
 	}
+	if m.status == moduleFailedSCCWaiting {
+		return "module remained in moduleFailedSCCWaiting status after jobs drained"
+	}
 	if m.status == moduleEvaluated {
-		if m.evalEnv != (jobEnvelope{}) {
-			return "evaluated module has non-zero evalEnv"
+		if m.scc != nil {
+			return "evaluated module retained scc state"
 		}
-		if m.cycleAsync != nil || len(m.asyncDeps) != 0 {
-			return "evaluated module retained async dependencies or cycle members"
-		}
-		if AsyncParentCount(m) != 0 {
-			return "evaluated module has non-empty asyncParents"
+		if m.async != nil {
+			return "evaluated module retained async state"
 		}
 	}
 	if m.status == moduleEvaluated && m.topLevelCapability != nil {
@@ -886,6 +886,16 @@ func IsModuleEvaluated(m *Module) bool {
 	return m.status == moduleEvaluated
 }
 
+// HasActiveAsyncModules reports whether any module in mods is still actively evaluating.
+func HasActiveAsyncModules(mods []*Module) bool {
+	for _, m := range mods {
+		if m.status == moduleEvaluating || m.status == moduleEvaluatingAsync {
+			return true
+		}
+	}
+	return false
+}
+
 // ModuleCycleRoot returns the canonical SCC root of m, or nil if m has no SCC.
 func ModuleCycleRoot(m *Module) *Module {
 	return m.cycleRoot
@@ -897,7 +907,10 @@ func WeakModuleBodyAndFn(m *Module) (weak.Pointer[heap.FuncProto], weak.Pointer[
 }
 
 func AsyncParentCount(m *Module) int {
-	return m.asyncParents.order.Len()
+	if m.async == nil {
+		return 0
+	}
+	return m.async.parents.orderLen
 }
 
 func AsyncParentSweep(cx *ExecutionContext, strong, retired, remove int) (before, after int) {
@@ -911,7 +924,7 @@ func AsyncParentSweep(cx *ExecutionContext, strong, retired, remove int) (before
 	}
 	before = l.sweepAt
 	for range remove {
-		l.remove(l.order.Back())
+		l.remove(l.orderTail)
 	}
 	runtime.KeepAlive(&m)
 	return before, l.sweepAt

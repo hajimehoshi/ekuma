@@ -4,7 +4,6 @@
 package engine
 
 import (
-	"container/list"
 	"errors"
 	"slices"
 	"strconv"
@@ -107,14 +106,26 @@ const (
 	moduleLinked
 	moduleEvaluating
 	moduleEvaluatingAsync
+	moduleFailedSCCWaiting
 	moduleEvaluated
 )
 
-// The special values of Module.asyncOrder besides the positive orders.
-const (
-	asyncOrderUnset = 0
-	asyncOrderDone  = -1
-)
+// moduleSCC holds transient Tarjan SCC state while a module is linking or
+// evaluating, and while an async cycle root has non-root async members.
+type moduleSCC struct {
+	dfsIndex         int
+	dfsAncestorIndex int
+	cycleAsync       []*Module
+}
+
+// moduleAsyncState holds transient state for a module participating in
+// asynchronous evaluation or awaiting external dependencies after SCC failure.
+type moduleAsyncState struct {
+	order   int
+	parents asyncParentList
+	deps    map[*Module]*asyncParentNode
+	evalEnv jobEnvelope
+}
 
 // Module is a Source Text Module Record or a Synthetic Module Record.
 type Module struct {
@@ -141,24 +152,11 @@ type Module struct {
 	evalError heap.Value
 	hasError  bool
 
-	dfsIndex           int
-	dfsAncestorIndex   int
 	cycleRoot          *Module
 	topLevelCapability *PromiseCapability
 
-	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
-	asyncOrder int
-
-	// cycleAsync holds the non-root async members until the cycle root settles.
-	cycleAsync []*Module
-
-	// asyncParents entries become weak when the parent's cycle fails.
-	asyncParents asyncParentList
-	// asyncDeps maps each pending dependency to this module's entry in its parent list.
-	asyncDeps map[*Module]*list.Element
-
-	// evalEnv is the job envelope captured when evaluation begins.
-	evalEnv jobEnvelope
+	scc   *moduleSCC
+	async *moduleAsyncState
 
 	namespace         *heap.Object
 	deferredNamespace *heap.Object
@@ -328,19 +326,38 @@ func (m *Module) isCyclic() bool {
 	return m.node.Code() != nil
 }
 
-func (m *Module) setEvalStatus(status moduleStatus) {
+func (m *Module) setStatus(status moduleStatus) {
 	m.status = status
 	m.ref.realm.context.moduleEvaluations.statusEpoch++
 }
 
-func (m *Module) markEvaluated() {
-	m.setEvalStatus(moduleEvaluated)
-	m.cycleAsync = nil
+func (m *Module) ensureAsync() *moduleAsyncState {
+	if m.async == nil {
+		m.async = &moduleAsyncState{}
+	}
+	return m.async
+}
+
+func (m *Module) hasAsyncDeps() bool {
+	return m.async != nil && len(m.async.deps) > 0
+}
+
+func (m *Module) markEvaluated() asyncParentList {
+	m.setStatus(moduleEvaluated)
+	m.scc = nil
+	var parents asyncParentList
+	if m.async != nil {
+		parents = m.async.parents
+		m.async = nil
+	}
 	m.releaseExecution()
+	return parents
 }
 
 func (m *Module) releaseExecution() {
-	m.evalEnv = jobEnvelope{}
+	if m.async != nil {
+		m.async.evalEnv = jobEnvelope{}
+	}
 	m.fn = nil
 	m.body = nil
 }
@@ -594,7 +611,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
 		if m.status == moduleNew {
-			m.status = moduleUnlinked
+			m.setStatus(moduleUnlinked)
 		}
 	}
 	return heap.Undefined, true
@@ -633,9 +650,11 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 		if !m.isCyclic() || m.status != moduleUnlinked {
 			return
 		}
-		m.status = moduleLinking
-		m.dfsIndex = index
-		m.dfsAncestorIndex = index
+		m.setStatus(moduleLinking)
+		m.scc = &moduleSCC{
+			dfsIndex:         index,
+			dfsAncestorIndex: index,
+		}
 		index++
 		stack = append(stack, m)
 		frames = append(frames, frame{m: m})
@@ -659,7 +678,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 				continue
 			}
 			if dep.isCyclic() && dep.status == moduleLinking {
-				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
+				m.scc.dfsAncestorIndex = min(m.scc.dfsAncestorIndex, dep.scc.dfsAncestorIndex)
 			}
 			continue
 		}
@@ -667,17 +686,19 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 		if e, ok := cx.initializeEnvironment(m); !ok {
 			for _, s := range stack {
 				pacer.Steps(cx, modulePollStep)
-				s.status = moduleUnlinked
+				s.setStatus(moduleUnlinked)
+				s.scc = nil
 			}
 			return e, false
 		}
-		if m.dfsAncestorIndex == m.dfsIndex {
+		if m.scc.dfsAncestorIndex == m.scc.dfsIndex {
 			for {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				s := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
-				s.status = moduleLinked
+				s.setStatus(moduleLinked)
+				s.scc = nil
 				if s == m {
 					break
 				}
@@ -687,7 +708,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 		// recursive call of InnerModuleLinking.
 		if n := len(frames); n > 0 {
 			if p := frames[n-1].m; m.status == moduleLinking {
-				p.dfsAncestorIndex = min(p.dfsAncestorIndex, m.dfsAncestorIndex)
+				p.scc.dfsAncestorIndex = min(p.scc.dfsAncestorIndex, m.scc.dfsAncestorIndex)
 			}
 		}
 	}

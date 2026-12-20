@@ -15,7 +15,7 @@ var codeTypes = []string{
 	"agent", "realm", "ExecutionContext", "RealmRef", "Host",
 	"frame", "frameStack", "nativeCall", "generator", "asyncState",
 	"job", "jobEnvelope", "Module", "waiterData",
-	"quietJobs", "Script", "scriptOrModule", "asyncWaiters", "asyncWaiterBlocks", "cleanupChannel", "waiterHeap", "mailbox", "moduleEvaluations", "jobQueue", "rejectionTracker", "finalizationQueue", "FinalizationRegistry",
+	"quietJobs", "Script", "scriptOrModule", "asyncWaiters", "asyncWaiterBlocks", "cleanupChannel", "waiterHeap", "mailbox", "moduleEvaluations", "epochDepsCache", "jobQueue", "rejectionTracker", "finalizationQueue", "FinalizationRegistry",
 }
 
 // quietEngineOperations are the operations of quiet.Context that reach the engine, with the reasons.
