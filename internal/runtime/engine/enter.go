@@ -95,20 +95,20 @@ func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
 //
 // An interruption or internal failure stops the entire chain of calls.
 func (cx *ExecutionContext) enter(f func() heap.Value) (result heap.Value, err error) {
-	return cx.enterWithJobs(f, true, nil)
+	return cx.enterWithJobs(f, true)
 }
 
 // enterNoJobs runs f as a call from Go without draining jobs or reporting uncaught exceptions.
 func (cx *ExecutionContext) enterNoJobs(f func() heap.Value) (result heap.Value, err error) {
-	return cx.enterWithJobs(f, false, nil)
+	return cx.enterWithJobs(f, false)
 }
 
-func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool, skipJobs *bool) (result heap.Value, err error) {
+func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool) (result heap.Value, err error) {
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
 	}
 	if cx.entered.Load() > 0 {
-		return cx.enterBoundary(f, drainJobs, skipJobs)
+		return cx.enterBoundary(f, drainJobs)
 	}
 	cx.enteredRealm = cx.realm
 	cx.captureThrowSites = drainJobs && cx.realm.exceptionReporter != nil
@@ -120,7 +120,7 @@ func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool, s
 	// Data independent timing stays enabled for the goroutine across rescheduling, so the
 	// nested calls need nothing more.
 	subtle.WithDataIndependentTiming(func() {
-		result, err = cx.enterBoundary(f, drainJobs, skipJobs)
+		result, err = cx.enterBoundary(f, drainJobs)
 	})
 	return result, err
 }
@@ -150,7 +150,7 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 }
 
 // enterBoundary implements [ExecutionContext.enter] and [ExecutionContext.enterNoJobs].
-func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, skipJobs *bool) (result heap.Value, err error) {
+func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (result heap.Value, err error) {
 	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
 	if !outermost {
@@ -190,24 +190,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 			}
 		}()
 		if outermost {
-			heap.SpaceClearKeptObjects(cx.space)
-			heap.SpaceReleaseTransCache(cx.space)
-			heap.SpaceRegExpMatcher(cx.space).ReleaseIdle()
-			cx.clearStale()
-			cx.releaseFrames()
-			cx.releaseOpenUpvals()
-			cx.releaseValueScratch()
-			cx.releaseStack()
-			if cx.jobs.isEmpty() && (skipJobs == nil || !*skipJobs) {
-				if !cx.unusable.Load() {
-					cx.protect(func() {
-						heap.SpaceSweepStale(cx.space, cx)
-						if cx.compiledCaches.needsEpochSweep() {
-							cx.compiledCaches.sweep(cx)
-						}
-					})
-				}
-			}
+			cx.exitReclaim()
 		}
 	}()
 	// A nested call cannot resume a stopped execution.
@@ -233,7 +216,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 			cx.reportUncaughtException(thrown, cx.thrownAt)
 		}
 	}
-	if outermost && (skipJobs == nil || !*skipJobs) {
+	if outermost {
 		heap.SpaceClearKeptObjects(cx.space)
 		cx.clearStale()
 		if !cx.protect(func() {
@@ -253,6 +236,52 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 	return result, err
 }
 
+// exitReclaim runs outermost exit cleanup in two phases: O(1) non-polling idle buffer release,
+// followed by a single GC-epoch-gated weak-table and compiled-cache sweep when idle and usable.
+func (cx *ExecutionContext) exitReclaim() {
+	cx.releaseIdle()
+	if !cx.jobs.isEmpty() || cx.unusable.Load() {
+		return
+	}
+	cx.sweepEpoch()
+}
+
+// releaseIdle performs Phase 1 (O(1), non-polling) release of idle buffers and temporary pins.
+func (ag *agent) releaseIdle() {
+	heap.SpaceClearKeptObjects(&ag.space)
+	heap.SpaceReleaseTransCache(&ag.space)
+	heap.SpaceRegExpMatcher(&ag.space).ReleaseIdle()
+	ag.clearStale()
+	ag.releaseFrames()
+	ag.releaseOpenUpvals()
+	ag.releaseValueScratch()
+	ag.releaseStack()
+}
+
+// sweepEpoch performs Phase 2 (single GC-epoch sweep) for weak tables and compiled caches.
+func (cx *ExecutionContext) sweepEpoch() {
+	needSpace := heap.SpaceNeedsSweep(cx.space)
+	hasCompiled := len(cx.compiledCaches.evals)+len(cx.compiledCaches.funcs)+len(cx.compiledCaches.direct) > 0
+	if !needSpace && !hasCompiled {
+		return
+	}
+	ep := heap.CurrentGCEpoch()
+	needSpace = needSpace && ep != cx.lastSweepEpoch
+	needCompiled := hasCompiled && ep != cx.compiledCaches.epoch
+	if !needSpace && !needCompiled {
+		return
+	}
+	cx.protect(func() {
+		if needSpace {
+			heap.SpaceSweepStaleEpoch(cx.space, cx, ep)
+		}
+		if needCompiled {
+			cx.compiledCaches.sweep(cx)
+		}
+		cx.lastSweepEpoch = ep
+	})
+}
+
 // EnterPoll marks a host-side context-aware call that recovers interruption signals.
 func (h *Host) EnterPoll() {
 	h.pollDepth++
@@ -261,6 +290,16 @@ func (h *Host) EnterPoll() {
 // LeavePoll ends a host-side context-aware call started with [Host.EnterPoll].
 func (h *Host) LeavePoll() {
 	h.pollDepth--
+}
+
+// InHostCall reports whether the agent is inside an active host call or engine execution.
+func (h *Host) InHostCall() bool {
+	return h.Running() || h.pollDepth > 0
+}
+
+// inHostCall reports whether ag is inside an active host call or engine execution.
+func (ag *agent) inHostCall() bool {
+	return ag.Running() || ag.pollDepth > 0
 }
 
 // canPoll reports whether interruption polling is active for cx.
@@ -293,7 +332,9 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 	case *heap.InterruptSignal:
 		if heap.PollerOwnsInterrupt(&ag.space.Poller, v) {
 			ag.setUnusable()
-			heap.PollerClearRaised(&ag.space.Poller)
+			if ag.pollDepth <= 1 {
+				heap.PollerClearRaised(&ag.space.Poller)
+			}
 			return func() error {
 				ag.Discard()
 				return &InterruptedError{
@@ -304,7 +345,11 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
 			ag.setUnusable()
-			ag.setFailure(nil)
+			if ag.pollDepth <= 1 {
+				ag.setFailure(nil)
+			} else {
+				ag.setFailure(v)
+			}
 			return func() error {
 				ag.Discard()
 				return v
@@ -344,7 +389,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 	switch v := r.(type) {
 	case *heap.InterruptSignal:
 		if heap.PollerOwnsInterrupt(&ag.space.Poller, v) {
-			if !ag.Running() {
+			if !ag.inHostCall() {
 				heap.PollerClearRaised(&ag.space.Poller)
 				ag.Discard()
 			}
@@ -354,7 +399,7 @@ func (ag *agent) RecoverInterrupt(r any) error {
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
-			if ag.Running() {
+			if ag.inHostCall() {
 				ag.setFailure(v)
 			} else {
 				ag.setFailure(nil)

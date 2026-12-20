@@ -32,7 +32,16 @@ func (vm *VM) NewPromise() (Value, *PromiseResolver) {
 // callback.
 // If ctx stops resolution or its jobs, the VM becomes unusable.
 func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
-	return enterPromiseSettle(ctx, r, v, false)
+	r.checkInit()
+	_, err := enterContext(ctx, entrySpec{
+		vm:           r.realm.vm,
+		cx:           r.realm.cx,
+		singleArg:    v,
+		hasSingleArg: true,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
+		return value.Undefined, r.settle(v, false)
+	})
+	return err
 }
 
 // Reject is like [PromiseResolver.Resolve], but rejects the promise with v.
@@ -44,7 +53,17 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 // If the promise still has no handler after the jobs run, the callback set by
 // [VM.SetUnhandledRejection] receives the rejection unless ctx stops the jobs.
 func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
-	return enterPromiseSettle(ctx, r, v, true)
+	r.checkInit()
+	_, err := enterContext(ctx, entrySpec{
+		vm:           r.realm.vm,
+		cx:           r.realm.cx,
+		singleArg:    v,
+		hasSingleArg: true,
+		reject:       true,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
+		return value.Undefined, r.settle(v, true)
+	})
+	return err
 }
 
 func (r *PromiseResolver) checkInit() {
@@ -61,30 +80,24 @@ func checkRejection(x any) {
 
 func (r *PromiseResolver) settle(x any, reject bool) error {
 	vm, cx := r.realm.vm, r.realm.cx
-	// Validate ordinary Go values before entering the engine. Error methods can
-	// reenter the VM and must run inside the same boundary as the settlement.
+	// Complete value conversion, error-tree inspection, and ownership validation inside
+	// vm.run (pollDepth > 0) before entering enterBoundary so invalid inputs panic without
+	// draining pending jobs or poisoning an idle VM.
 	var v value.Value
-	err, isError := x.(error)
-	if !reject || !isError {
+	if reject {
+		if err, ok := x.(error); ok {
+			se, _, msg := vm.inspectHostError(cx, err, false)
+			v = vm.thrownValue(cx, se, err, msg)
+		} else {
+			v = vm.valueOf(cx, x)
+		}
+	} else {
 		v = vm.valueOf(cx, x)
 	}
-	var invalid Value
-	settleErr := cx.HostSettlePromise(func() bool {
-		if reject && isError {
-			se := findHostError[*ScriptError](vm, cx, err)
-			if se != nil {
-				// An ownership panic must unwind outside the engine without running
-				// pending jobs so that an idle VM remains usable.
-				if owner := se.Value.owner(); owner != nil && (owner != vm || owner.e.Unusable()) {
-					invalid = se.Value
-					return false
-				}
-			}
-			v = vm.thrownValue(cx, se, err)
-		}
-		vm.checkInterrupt()
+	vm.checkInterrupt()
+	return cx.HostSettlePromise(func() {
 		if r.settled {
-			return true
+			return
 		}
 		c := r.c
 		r.settled = true
@@ -94,10 +107,5 @@ func (r *PromiseResolver) settle(x any, reject bool) error {
 		} else {
 			cx.ResolveCapability(c, v)
 		}
-		return true
 	})
-	if settleErr == nil && invalid.owner() != nil {
-		vm.acceptValue(invalid)
-	}
-	return settleErr
 }

@@ -323,7 +323,11 @@ func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.Executio
 // If ctx is already done or interrupts the operation or its jobs, the VM becomes unusable and the
 // error is [context.Cause](ctx).
 func (v Value) Get(ctx context.Context, name string) (Value, error) {
-	return v.runOp(ctx, "Value.Get", valueReceiverProperty, Value{}, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		valueMethod: "Value.Get",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostGet(v.value, cx.StringFromGo(name))
 	})
 }
@@ -332,7 +336,12 @@ func (v Value) Get(ctx context.Context, name string) (Value, error) {
 // expression v[key] converts it, and a conversion that throws is a [*ScriptError]. It panics if key
 // belongs to a different VM from v.
 func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
-	return v.runOp(ctx, "Value.GetWithValueKey", valueReceiverProperty, key, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		direct:      key,
+		valueMethod: "Value.GetWithValueKey",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostGet(v.value, key.value)
 	})
 }
@@ -341,7 +350,13 @@ func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
 // strict mode does. It panics when name exceeds the maximum string length. The errors are those of
 // [Value.Get].
 func (v Value) Set(ctx context.Context, name string, x any) error {
-	_, err := v.runOp(ctx, "Value.Set", valueReceiverProperty, Value{}, []any{x}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		receiver:     v,
+		singleArg:    x,
+		hasSingleArg: true,
+		valueMethod:  "Value.Set",
+		valueKind:    valueReceiverProperty,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(cx, x))
 	})
 	return err
@@ -349,7 +364,14 @@ func (v Value) Set(ctx context.Context, name string, x any) error {
 
 // SetWithValueKey is like [Value.Set], but takes key as [Value.GetWithValueKey] does.
 func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
-	_, err := v.runOp(ctx, "Value.SetWithValueKey", valueReceiverProperty, key, []any{x}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		receiver:     v,
+		direct:       key,
+		singleArg:    x,
+		hasSingleArg: true,
+		valueMethod:  "Value.SetWithValueKey",
+		valueKind:    valueReceiverProperty,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, cx.HostSet(v.value, key.value, vm.valueOf(cx, x))
 	})
 	return err
@@ -358,7 +380,11 @@ func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
 // Delete deletes the property named name from v, as the delete operator in strict mode does.
 // It panics when name exceeds the maximum string length. The errors are those of [Value.Get].
 func (v Value) Delete(ctx context.Context, name string) error {
-	_, err := v.runOp(ctx, "Value.Delete", valueReceiverProperty, Value{}, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		receiver:    v,
+		valueMethod: "Value.Delete",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, cx.HostDelete(v.value, cx.StringFromGo(name))
 	})
 	return err
@@ -366,7 +392,12 @@ func (v Value) Delete(ctx context.Context, name string) error {
 
 // DeleteWithValueKey is like [Value.Delete], but takes key as [Value.GetWithValueKey] does.
 func (v Value) DeleteWithValueKey(ctx context.Context, key Value) error {
-	_, err := v.runOp(ctx, "Value.DeleteWithValueKey", valueReceiverProperty, key, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		receiver:    v,
+		direct:      key,
+		valueMethod: "Value.DeleteWithValueKey",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, cx.HostDelete(v.value, key.value)
 	})
 	return err
@@ -382,7 +413,11 @@ func indexKey(cx *engine.ExecutionContext, i int) value.Value {
 // Index returns the property of v named by the decimal representation of i.
 // The errors are those of [Value.Get].
 func (v Value) Index(ctx context.Context, i int) (Value, error) {
-	return v.runOp(ctx, "Value.Index", valueReceiverProperty, Value{}, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		valueMethod: "Value.Index",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostGet(v.value, indexKey(cx, i))
 	})
 }
@@ -390,7 +425,13 @@ func (v Value) Index(ctx context.Context, i int) (Value, error) {
 // SetIndex sets the property of v named by the decimal representation of i to [Realm.ValueOf](x) of
 // v's realm. The errors are those of [Value.Get].
 func (v Value) SetIndex(ctx context.Context, i int, x any) error {
-	_, err := v.runOp(ctx, "Value.SetIndex", valueReceiverProperty, Value{}, []any{x}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		receiver:     v,
+		singleArg:    x,
+		hasSingleArg: true,
+		valueMethod:  "Value.SetIndex",
+		valueKind:    valueReceiverProperty,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, cx.HostSet(v.value, indexKey(cx, i), vm.valueOf(cx, x))
 	})
 	return err
@@ -402,7 +443,12 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
 // TypeError.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
-	return v.runOp(ctx, "Value.Call", valueReceiverProperty, Value{}, args, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		args:        args,
+		valueMethod: "Value.Call",
+		valueKind:   valueReceiverProperty,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return vm.withArgs(cx, args, func(a []value.Value) (value.Value, error) {
 			return cx.HostCallMethod(v.value, cx.StringFromGo(name), a)
 		})
@@ -411,7 +457,13 @@ func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error
 
 // CallWithValueKey is like [Value.Call], but takes key as [Value.GetWithValueKey] does.
 func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Value, error) {
-	return v.runOp(ctx, "Value.CallWithValueKey", valueReceiverProperty, key, args, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		direct:      key,
+		args:        args,
+		valueMethod: "Value.CallWithValueKey",
+		valueKind:   valueReceiverProperty,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return vm.withArgs(cx, args, func(a []value.Value) (value.Value, error) {
 			return cx.HostCallMethod(v.value, key.value, a)
 		})
@@ -439,7 +491,13 @@ func (v Value) New(ctx context.Context, args ...any) (Value, error) {
 }
 
 func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
-	return v.runOp(ctx, method, valueReceiverFunction, this, args, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		receiver:    v,
+		direct:      this,
+		args:        args,
+		valueMethod: method,
+		valueKind:   valueReceiverFunction,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return vm.withArgs(cx, args, func(a []value.Value) (value.Value, error) {
 			if construct {
 				return cx.HostConstruct(v.value, a)
@@ -454,7 +512,12 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, this V
 // The errors are those of [Value.Get], for t. It panics if v
 // belongs to a different VM from t.
 func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
-	r, err := t.runOp(ctx, "Value.InstanceOf", valueReceiverProperty, v, nil, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+	r, err := enterContext(ctx, entrySpec{
+		receiver:    t,
+		direct:      v,
+		valueMethod: "Value.InstanceOf",
+		valueKind:   valueReceiverProperty,
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostInstanceOf(v.value, t.value)
 	})
 	return r.Truthy(), err

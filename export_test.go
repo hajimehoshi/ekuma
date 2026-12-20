@@ -43,7 +43,7 @@ func SetUnobservedRandomSource(vm *VM, src rand.Source) {
 
 func RunBeforeEntry(ctx context.Context, vm *VM, f func()) {
 	vm.initIfNeeded()
-	vm.run(ctx, vm.hostContext(), func() (value.Value, error) {
+	vm.run(ctx, vm.hostContext(), func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		f()
 		return value.Undefined, nil
 	})
@@ -59,7 +59,7 @@ func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
 			Type:   f.Type(),
 		}
 	}
-	_, err := r.vm.run(ctx, cx, func() (value.Value, error) {
+	_, err := r.vm.run(ctx, cx, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostCall(f.value, value.Undefined, nil)
 	})
 	return err

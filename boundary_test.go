@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -844,4 +846,219 @@ func TestForeignValidationOrderUnderCancelledContext(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPromiseRejectMidExecutionNestedCancel(t *testing.T) {
+	var vm ekuma.VM
+	p, r := vm.NewPromise()
+
+	innerCause := errors.New("inner mid-execution stop")
+	innerCtx, innerCancel := context.WithCancelCause(t.Context())
+	defer innerCancel(nil)
+
+	cancelFn := vm.FuncOf("cancelInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		innerCancel(innerCause)
+		return nil, nil
+	})
+	if err := vm.Global().Set(t.Context(), "cancelInner", cancelFn); err != nil {
+		t.Fatal(err)
+	}
+	script, err := vm.ParseScript(t.Context(), "mid.js", `cancelInner(); while (true) {}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var innerErr error
+	reason := callbackWrapper(func() {
+		// Swallow the nested cancellation error; the outer Reject must still observe it.
+		_, innerErr = script.Evaluate(innerCtx)
+	})
+
+	err = r.Reject(t.Context(), reason)
+	if !errors.Is(innerErr, innerCause) {
+		t.Errorf("inner Evaluate err = %v, want %v", innerErr, innerCause)
+	}
+	if !errors.Is(err, innerCause) {
+		t.Errorf("outer Reject err = %v, want %v", err, innerCause)
+	}
+	if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+		t.Errorf("promise state = %v, want pending", st)
+	}
+	checkUnusable(t, func() { vm.Global() })
+}
+
+type countingHostError struct {
+	inner         error
+	asScriptCalls int
+	asSyntaxCalls int
+	unwrapCalls   int
+	errorCalls    int
+}
+
+func (e *countingHostError) Error() string {
+	e.errorCalls++
+	return "counting host error"
+}
+
+func (e *countingHostError) As(target any) bool {
+	switch target.(type) {
+	case **ekuma.ScriptError:
+		e.asScriptCalls++
+	case **ekuma.SyntaxError:
+		e.asSyntaxCalls++
+	}
+	return false
+}
+
+func (e *countingHostError) Unwrap() error {
+	e.unwrapCalls++
+	return e.inner
+}
+
+func TestInspectHostErrorSinglePass(t *testing.T) {
+	t.Run("PlainError", func(t *testing.T) {
+		var vm ekuma.VM
+		ce := &countingHostError{
+			inner: errors.New("leaf"),
+		}
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, ce
+		})
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.LoadRequestedModules(t.Context())
+		if !errors.Is(err, ce) {
+			t.Fatalf("LoadRequestedModules err = %v, want wrapped countingHostError", err)
+		}
+		if ce.unwrapCalls != 1 {
+			t.Errorf("Unwrap calls = %d, want 1", ce.unwrapCalls)
+		}
+		if ce.asScriptCalls != 1 {
+			t.Errorf("As(*ScriptError) calls = %d, want 1", ce.asScriptCalls)
+		}
+		if ce.asSyntaxCalls != 1 {
+			t.Errorf("As(*SyntaxError) calls = %d, want 1", ce.asSyntaxCalls)
+		}
+		if ce.errorCalls != 1 {
+			t.Errorf("Error calls = %d, want 1", ce.errorCalls)
+		}
+	})
+
+	t.Run("WrappedSyntaxError", func(t *testing.T) {
+		var vm ekuma.VM
+		ce := &countingHostError{
+			inner: &ekuma.SyntaxError{
+				File:    "dep.js",
+				Line:    1,
+				Column:  1,
+				Message: "bad syntax",
+			},
+		}
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, ce
+		})
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.LoadRequestedModules(t.Context())
+		se, ok := errors.AsType[*ekuma.ScriptError](err)
+		if !ok {
+			t.Fatalf("LoadRequestedModules err = %T (%v), want *ScriptError", err, err)
+		}
+		ctor, err := vm.Global().Get(t.Context(), "SyntaxError")
+		if err != nil {
+			t.Fatal(err)
+		}
+		isSyntax, err := se.Value.InstanceOf(t.Context(), ctor)
+		if err != nil || !isSyntax {
+			t.Errorf("error instanceof SyntaxError = (%v, %v), want (true, nil)", isSyntax, err)
+		}
+		if ce.unwrapCalls != 1 {
+			t.Errorf("Unwrap calls = %d, want 1", ce.unwrapCalls)
+		}
+		if ce.errorCalls != 0 {
+			t.Errorf("Error calls = %d, want 0", ce.errorCalls)
+		}
+	})
+
+	t.Run("ScriptErrorPriorityOverSyntaxError", func(t *testing.T) {
+		var vm ekuma.VM
+		thrown := vm.ValueOf("priority")
+		ce := &countingHostError{
+			inner: &ekuma.ScriptError{
+				Value: thrown,
+			},
+		}
+		joined := errors.Join(
+			&ekuma.SyntaxError{
+				File:    "dep.js",
+				Line:    1,
+				Message: "ignored syntax",
+			},
+			ce,
+		)
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, joined
+		})
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.LoadRequestedModules(t.Context())
+		se, ok := errors.AsType[*ekuma.ScriptError](err)
+		if !ok {
+			t.Fatalf("LoadRequestedModules err = %T (%v), want *ScriptError", err, err)
+		}
+		if !se.Value.Equal(thrown) {
+			t.Errorf("thrown = %v, want %v", se.Value, thrown)
+		}
+		if ce.unwrapCalls != 1 {
+			t.Errorf("Unwrap calls = %d, want 1", ce.unwrapCalls)
+		}
+		if ce.errorCalls != 0 {
+			t.Errorf("Error calls = %d, want 0", ce.errorCalls)
+		}
+	})
+}
+
+func TestConcurrentMultiVMExitReclaim(t *testing.T) {
+	const workers = 4
+	const rounds = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			var vm ekuma.VM
+			ctx := t.Context()
+			for round := range rounds {
+				src := fmt.Sprintf(`
+					Symbol.for("k_%d_%d");
+					eval("1 + %d");
+					/foo(\d+)/.exec("foo%d")[1];
+				`, id, round, round, round)
+				v, err := runScript(ctx, &vm, "reclaim.js", src)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got := v.String(); got != fmt.Sprintf("%d", round) {
+					errs <- fmt.Errorf("worker %d round %d got %q, want %d", id, round, got, round)
+					return
+				}
+				if round%5 == 0 {
+					runtime.GC()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
 }

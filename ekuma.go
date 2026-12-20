@@ -288,9 +288,9 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 }
 
 // thrownValue returns the JavaScript exception for a host error.
-func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error) value.Value {
+func (vm *VM) thrownValue(cx *engine.ExecutionContext, se *ScriptError, err error, msg string) value.Value {
 	if se != nil {
 		return vm.acceptResult(se.Value)
 	}
-	return cx.NewGoError(err, vm.hostErrorMessage(cx, err))
+	return cx.NewGoError(err, msg)
 }

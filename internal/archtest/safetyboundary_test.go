@@ -688,14 +688,20 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 			t.Fatal("ekuma.VM is not a named type")
 		}
 		var callHostFn *types.Func
+		var callHostErrorFn *types.Func
 		for m := range vmNamed.Methods() {
-			if m.Name() == "callHost" {
+			switch m.Name() {
+			case "callHost":
 				callHostFn = m.Origin()
-				break
+			case "callHostError":
+				callHostErrorFn = m.Origin()
 			}
 		}
 		if callHostFn == nil {
 			t.Fatal("(*ekuma.VM).callHost not found")
+		}
+		if callHostErrorFn == nil {
+			t.Fatal("(*ekuma.VM).callHostError not found")
 		}
 
 		registerNativeFn, ok := enginePkg.pkg.Scope().Lookup("RegisterNative").(*types.Func)
@@ -841,8 +847,65 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 			})
 		}
 
-		if checkedSites < 6 {
-			t.Errorf("checked %d host callback registration sites, want at least 6", checkedSites)
+		// 7th callback boundary: all host error interface method calls (Error, As, Unwrap)
+		// must route through (*VM).callHostError -> (*VM).callHost.
+		if fd := funcDecls[callHostErrorFn]; fd == nil || !bodyCallsCallHost(fd.Body) {
+			t.Error("(*ekuma.VM).callHostError must invoke (*VM).callHost")
+		} else {
+			checkedSites++
+		}
+		hostErrorAllow := map[string]bool{
+			"ekuma.InternalError.Error": true,
+		}
+		usedHostErrorAllow := map[string]bool{}
+		seenTrampolineMethod := map[string]bool{}
+		for fObj, fd := range funcDecls {
+			owner := shortOwner(ekumaPkg, fd)
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				name := sel.Sel.Name
+				if name != "Error" && name != "As" && name != "Unwrap" {
+					return true
+				}
+				recvType := ekumaPkg.info.TypeOf(sel.X)
+				if recvType == nil {
+					return true
+				}
+				if _, isIface := recvType.Underlying().(*types.Interface); !isIface {
+					return true
+				}
+				if fObj == callHostErrorFn {
+					seenTrampolineMethod[name] = true
+					return true
+				}
+				if hostErrorAllow[owner] {
+					usedHostErrorAllow[owner] = true
+					return true
+				}
+				t.Errorf("%v: %s calls host error interface method %s directly; route through (*VM).callHostError", ekumaPkg.fset.Position(call.Pos()), owner, name)
+				return true
+			})
+		}
+		for _, method := range []string{"Error", "As", "Unwrap"} {
+			if !seenTrampolineMethod[method] {
+				t.Errorf("(*ekuma.VM).callHostError must handle host error interface method %s", method)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(hostErrorAllow)) {
+			if !usedHostErrorAllow[name] {
+				t.Errorf("%s needs no host error trampoline allowlist entry", name)
+			}
+		}
+
+		if checkedSites < 7 {
+			t.Errorf("checked %d host callback registration sites, want at least 7", checkedSites)
 		}
 		for _, name := range slices.Sorted(maps.Keys(nonCallbackSetters)) {
 			if !usedNonCallback[name] {
@@ -1153,14 +1216,14 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 		errorType := types.Universe.Lookup("error").Type()
 
 		callHostFn := lookupMethod(vmNamed, "callHost")
+		callHostErrorFn := lookupMethod(vmNamed, "callHostError")
 		discardFuncs := prog.function(t, "agent.Discard")
 
 		entryGates := map[*types.Func]bool{
-			lookupFunc("enterValueOf"):        true,
-			lookupFunc("enterSyncValue"):      true,
-			lookupFunc("enterSyncValueMap"):   true,
-			lookupFunc("enterPromiseSettle"):  true,
-			lookupMethod(valueNamed, "runOp"): true,
+			lookupFunc("enterValueOf"):      true,
+			lookupFunc("enterSyncValue"):    true,
+			lookupFunc("enterSyncValueMap"): true,
+			lookupFunc("enterContext"):      true,
 		}
 		returnGates := map[*types.Func]bool{
 			lookupMethod(vmNamed, "acceptHostResult"):   true,
@@ -1406,7 +1469,16 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 		var checkedCallHostSites int
 		var gatedCallHostSites int
 
-		for _, fd := range funcDecls {
+		if funcFiles[callHostErrorFn] != "boundary.go" {
+			t.Errorf("host error trampoline %s must be declared in boundary.go, found in %q", callHostErrorFn.FullName(), funcFiles[callHostErrorFn])
+		}
+		for caller, callees := range callGraph {
+			if slices.Contains(callees, callHostErrorFn) && funcFiles[caller] != "boundary.go" {
+				t.Errorf("callHostError caller %s must be declared in boundary.go, found in %q", caller.FullName(), funcFiles[caller])
+			}
+		}
+
+		for fObj, fd := range funcDecls {
 			owner := shortOwner(ekumaPkg, fd)
 			var inspectBlock func(body *ast.BlockStmt)
 			inspectBlock = func(body *ast.BlockStmt) {
@@ -1424,6 +1496,9 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 						return true
 					}
 					checkedCallHostSites++
+					if fObj == callHostErrorFn {
+						return false
+					}
 					if len(call.Args) != 1 {
 						return true
 					}
@@ -1467,8 +1542,8 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 			inspectBlock(fd.Body)
 		}
 
-		if checkedCallHostSites < 6 {
-			t.Errorf("checked %d callHost sites, want at least 6", checkedCallHostSites)
+		if checkedCallHostSites < 7 {
+			t.Errorf("checked %d callHost sites, want at least 7", checkedCallHostSites)
 		}
 		if gatedCallHostSites < 3 {
 			t.Errorf("verified %d gated callHost return sites, want at least 3", gatedCallHostSites)

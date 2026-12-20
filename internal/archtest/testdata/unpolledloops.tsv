@@ -137,7 +137,7 @@ ekuma.VM.leaveContainer	1	removes popped entries bounded by container nesting de
 ekuma.VM.objectOfUnpolled	3	context-free public Go API (VM.ValueOf) bounded by maxValueElements
 ekuma.VM.pushContainer	1	populates active container maps once at valuePathLinearLimit (32)
 ekuma.VM.run	1	scans active vm.ctxs bounded by reentrant Go-to-JS call stack depth
-ekuma.Value.runOp	1	checks direct Go operands before entering the execution boundary
+ekuma.enterContext	1	checks direct Go operands before entering the execution boundary
 ekuma.enterSyncValueMap	2	context-free public Go API for host module setup
 ekuma.hasSliceCycleInPath	1	iterates container path bounded by container nesting depth limit
 intl/calendar.Calendar.Date	1	scans months in a calendar year (<= 13 months)

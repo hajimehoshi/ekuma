@@ -71,7 +71,10 @@ func (s *Script) checkInit() {
 func (s *Script) evaluate(ctx context.Context) (Value, bool, error) {
 	s.checkInit()
 	var completed bool
-	v, err := s.vm.runIn(ctx, s.realm.cx, func() (value.Value, error) {
+	v, err := enterContext(ctx, entrySpec{
+		vm: s.vm,
+		cx: s.realm.cx,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		value, done, err := s.s.ScriptEvaluation()
 		completed = done
 		return value, err

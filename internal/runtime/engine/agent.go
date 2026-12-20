@@ -475,6 +475,9 @@ type agent struct {
 	// compiledCaches tracks the agent-wide byte budget for eval and Function caches.
 	compiledCaches compiledCacheBudget
 
+	// lastSweepEpoch records the GC epoch of the most recent outermost exitReclaim sweep.
+	lastSweepEpoch uint32
+
 	// intlHooks holds the per-agent snapshot of ECMA-402 hooks captured at Install.
 	intlHooks any
 

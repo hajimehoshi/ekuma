@@ -352,11 +352,11 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		}
 		pathIdx := vm.enterContainerUnpolled(containerID{})
 		defer vm.leaveContainer(pathIdx)
-		elems := make([]value.Value, len(x))
+		elems := make([]value.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
 			stepValueOf(steps, 1)
 			vm.setContainerElem(pathIdx, &x[i])
-			elems[i] = vm.valueOfUnpolledRec(cx, x[i], steps)
+			elems = append(elems, vm.valueOfUnpolledRec(cx, x[i], steps))
 		}
 		return cx.NewArrayOfUnpolled(elems)
 	case map[string]any:
@@ -367,17 +367,18 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		if len(x) > 0 {
 			defer vm.leaveContainer(vm.enterContainerUnpolled(mapContainerID(x)))
 		}
-		keys := make([]string, 0, len(x))
+		initCap := min(len(x), poll.Interval)
+		keys := make([]string, 0, initCap)
 		for k := range x {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		propKeys := make([]value.PropKey, len(keys))
-		propVals := make([]value.Value, len(keys))
-		for i, k := range keys {
+		propKeys := make([]value.PropKey, 0, initCap)
+		propVals := make([]value.Value, 0, initCap)
+		for _, k := range keys {
 			stepValueOf(steps, 1)
-			propKeys[i] = cx.HostPropKeyValue(k)
-			propVals[i] = vm.valueOfUnpolledRec(cx, x[k], steps)
+			propKeys = append(propKeys, cx.HostPropKeyValue(k))
+			propVals = append(propVals, vm.valueOfUnpolledRec(cx, x[k], steps))
 		}
 		return value.ObjectValue(cx.NewObjectFromPropertiesUnpolled(propKeys, propVals))
 	}
@@ -727,7 +728,7 @@ func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []va
 
 // run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
 // value of f are converted in cx.
-func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (value.Value, error)) (res Value, err error) {
+func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (res Value, err error) {
 	if err := vm.resume(); err != nil {
 		return Value{}, err
 	}
@@ -776,7 +777,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (va
 		}
 	}()
 	var v value.Value
-	v, err = f()
+	v, err = f(vm, cx)
 	finished = true
 	return vm.fromEngine(cx, v), vm.operationError(cx, err)
 }
@@ -792,7 +793,10 @@ func (vm *VM) currentCtx() context.Context {
 // interruption propagation.
 func (vm *VM) callHost(f func(ctx context.Context)) {
 	f(vm.currentCtx())
-	if vm.e.Running() {
+	if vm.e == nil {
+		return
+	}
+	if vm.e.InHostCall() {
 		vm.checkInterrupt()
 	} else {
 		vm.e.ResumeInterruption()
@@ -807,7 +811,7 @@ func (vm *VM) recoverStop(err *error) {
 }
 
 func (vm *VM) resume() (err error) {
-	if vm.e.Running() {
+	if vm.e.InHostCall() {
 		defer vm.recoverStop(&err)
 		vm.checkInterrupt()
 	}
@@ -816,7 +820,7 @@ func (vm *VM) resume() (err error) {
 
 // cancel stops the enclosing call, or ends the lifetime of an idle VM.
 func (vm *VM) cancel(cause error) (err error) {
-	if vm.e.Running() {
+	if vm.e.InHostCall() {
 		defer vm.recoverStop(&err)
 		vm.interrupt(cause)
 	}
@@ -874,16 +878,11 @@ var ErrRunning = errors.New("ekuma: VM is already running JavaScript")
 // It returns [ErrRunning] if the VM is running JavaScript, or the cause of ctx
 // if ctx is already done or stops the wait or a job. A stop makes the VM unusable.
 func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
-	vm.initIfNeeded()
-	if err := vm.resume(); err != nil {
-		return false, err
-	}
-	if vm.e.Running() {
-		return false, ErrRunning
-	}
 	var anyRan bool
-	cx := vm.hostContext()
-	_, err := vm.run(ctx, cx, func() (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		vm:           vm,
+		rejectActive: true,
+	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		for {
 			waited, err := vm.e.AwaitJobs()
 			if !waited {

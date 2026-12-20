@@ -190,7 +190,10 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 	r.checkInit()
 	m := r.newModule(name)
 	var em *engine.Module
-	_, err := r.vm.runIn(ctx, r.cx, func() (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		vm: r.vm,
+		cx: r.cx,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		var err error
 		em, err = r.cx.ParseJSONModule(src, m)
 		return value.Undefined, err

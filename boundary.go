@@ -92,28 +92,18 @@ func enterSyncValueMap(vm *VM, r *Realm, useRealm bool, exports map[string]Value
 	return realm, names, vals
 }
 
-func enterPromiseSettle(ctx context.Context, r *PromiseResolver, x any, reject bool) error {
-	r.checkInit()
-	vm := r.realm.vm
-	vm.initIfNeeded()
-	if vm.e.Unusable() {
-		if err := vm.resume(); err != nil {
-			return err
-		}
-	}
-	if v, ok := x.(Value); ok {
-		vm.acceptValue(v)
-	}
-	if reject {
-		checkRejection(x)
-		if se, ok := x.(*ScriptError); ok && se != nil {
-			vm.acceptValue(se.Value)
-		}
-	}
-	_, err := vm.run(ctx, r.realm.cx, func() (value.Value, error) {
-		return value.Undefined, r.settle(x, reject)
-	})
-	return err
+type entrySpec struct {
+	vm           *VM
+	cx           *engine.ExecutionContext
+	receiver     Value
+	direct       Value
+	args         []any
+	singleArg    any
+	hasSingleArg bool
+	reject       bool
+	rejectActive bool
+	valueMethod  string
+	valueKind    valueReceiverKind
 }
 
 // The first bound operand supplies the VM for entry and ownership checks.
@@ -133,38 +123,81 @@ func (v Value) checkOperand(host *VM) (*VM, error) {
 	return host, nil
 }
 
-func (v Value) runOp(ctx context.Context, method string, kind valueReceiverKind, direct Value, args []any, f func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
-	host, err := v.checkOperand(nil)
-	if err != nil {
-		return Value{}, err
+// enterContext is the single Go->VM entry gate for context-taking operations.
+// Callers validate receiver initialization (checkInit) before building spec.
+func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
+	vm := spec.vm
+	if vm != nil {
+		vm.initIfNeeded()
+		if vm.e.Unusable() {
+			if err := vm.resume(); err != nil {
+				return Value{}, err
+			}
+		}
+		if spec.hasSingleArg {
+			if v, ok := spec.singleArg.(Value); ok {
+				vm.acceptValue(v)
+			}
+			if spec.reject {
+				checkRejection(spec.singleArg)
+				if se, ok := spec.singleArg.(*ScriptError); ok && se != nil {
+					vm.acceptValue(se.Value)
+				}
+			}
+		}
+	} else {
+		var err error
+		vm, err = spec.receiver.checkOperand(nil)
+		if err != nil {
+			return Value{}, err
+		}
+		vm, err = spec.direct.checkOperand(vm)
+		if err != nil {
+			return Value{}, err
+		}
+		if spec.hasSingleArg {
+			if val, ok := spec.singleArg.(Value); ok {
+				vm, err = val.checkOperand(vm)
+				if err != nil {
+					return Value{}, err
+				}
+			}
+		}
 	}
-	host, err = direct.checkOperand(host)
-	if err != nil {
-		return Value{}, err
-	}
-	for _, arg := range args {
+	for _, arg := range spec.args {
 		if val, ok := arg.(Value); ok {
-			host, err = val.checkOperand(host)
+			var err error
+			vm, err = val.checkOperand(vm)
 			if err != nil {
 				return Value{}, err
 			}
 		}
 	}
-	if v.owner() == nil || v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {
-		return Value{}, &ValueError{
-			Method: method,
-			Type:   v.Type(),
+	if spec.valueMethod != "" {
+		if spec.receiver.owner() == nil || spec.receiver.value.IsSymbol() || (spec.valueKind == valueReceiverFunction && spec.receiver.Type() != TypeFunction) {
+			return Value{}, &ValueError{
+				Method: spec.valueMethod,
+				Type:   spec.receiver.Type(),
+			}
 		}
 	}
-	cx := v.resultContext(host.hostContext())
-	return host.runIn(ctx, cx, func() (value.Value, error) {
-		return f(host, cx)
-	})
-}
-
-func (vm *VM) runIn(ctx context.Context, cx *engine.ExecutionContext, f func() (value.Value, error)) (Value, error) {
-	vm.initIfNeeded()
-	return vm.run(ctx, cx, f)
+	if spec.rejectActive {
+		if err := vm.resume(); err != nil {
+			return Value{}, err
+		}
+		if vm.e.Running() {
+			return Value{}, ErrRunning
+		}
+	}
+	cx := spec.cx
+	if cx == nil {
+		if spec.valueMethod != "" {
+			cx = spec.receiver.resultContext(vm.hostContext())
+		} else {
+			cx = vm.hostContext()
+		}
+	}
+	return vm.run(ctx, cx, fn)
 }
 
 func isNilError(err error) bool {
@@ -227,6 +260,54 @@ func writeClippedErrorMessage(p poll.Poller, pacer *poll.Pacer, b *strings.Build
 	return clipped || b.Len() >= limit
 }
 
+type hostErrorOp uint8
+
+const (
+	hostErrorMessageOp hostErrorOp = iota
+	hostErrorAsScriptOp
+	hostErrorAsSyntaxOp
+	hostErrorUnwrapOp
+	hostErrorUnwrapMultiOp
+)
+
+type hostErrorResult struct {
+	message   string
+	script    *ScriptError
+	syntax    *SyntaxError
+	matched   bool
+	unwrapped error
+	children  []error
+}
+
+// callHostError invokes a host error interface method through callHost so interruption
+// checks apply uniformly across error inspection and formatting.
+func (vm *VM) callHostError(err error, op hostErrorOp) hostErrorResult {
+	var res hostErrorResult
+	vm.callHost(func(context.Context) {
+		switch op {
+		case hostErrorMessageOp:
+			res.message = err.Error()
+		case hostErrorAsScriptOp:
+			if a, ok := err.(interface{ As(any) bool }); ok {
+				res.matched = a.As(&res.script)
+			}
+		case hostErrorAsSyntaxOp:
+			if a, ok := err.(interface{ As(any) bool }); ok {
+				res.matched = a.As(&res.syntax)
+			}
+		case hostErrorUnwrapOp:
+			if u, ok := err.(interface{ Unwrap() error }); ok {
+				res.unwrapped = u.Unwrap()
+			}
+		case hostErrorUnwrapMultiOp:
+			if u, ok := err.(interface{ Unwrap() []error }); ok {
+				res.children = u.Unwrap()
+			}
+		}
+	})
+	return res
+}
+
 func (vm *VM) hostErrorMessage(p poll.Poller, err error) string {
 	return vm.hostErrorMessageWithLimit(p, err, limits.MaxStringLength)
 }
@@ -239,7 +320,7 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) str
 		pacer.Step(p)
 		var message string
 		if !isNilError(err) && reflect.TypeOf(err) == joinedErrorType {
-			if children := err.(interface{ Unwrap() []error }).Unwrap(); len(children) > 0 {
+			if children := vm.callHostError(err, hostErrorUnwrapMultiOp).children; len(children) > 0 {
 				pending = append(pending, children)
 				err = pending.next()
 				continue
@@ -247,8 +328,7 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) str
 		} else if isNilError(err) {
 			message = "<nil>"
 		} else {
-			message = err.Error()
-			vm.checkInterrupt()
+			message = vm.callHostError(err, hostErrorMessageOp).message
 		}
 		if b.Len() == 0 && (len(pending) == 0 || len(message) >= limit) {
 			return clipUTF8(message, limit)
@@ -268,71 +348,83 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) str
 	}
 }
 
-// findHostError follows errors.AsType's search order, ignoring nil matches.
-func findHostError[T *ScriptError | *SyntaxError](vm *VM, p poll.Poller, err error) T {
+// inspectHostError walks err once in errors.AsType order, returning the first non-nil
+// *ScriptError (highest priority), or else (when wantSyntax is true) the first non-nil
+// *SyntaxError, or else the formatted host error message.
+func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*ScriptError, *SyntaxError, string) {
 	var pacer poll.Pacer
 	var pending pendingErrors
-	for err != nil || len(pending) > 0 {
+	var sy *SyntaxError
+	cur := err
+	for cur != nil || len(pending) > 0 {
 		pacer.Step(p)
-		if err == nil {
-			err = pending.next()
+		if cur == nil {
+			cur = pending.next()
 		}
-		if match, ok := err.(T); ok && match != nil {
-			return match
+		if match, ok := cur.(*ScriptError); ok && match != nil {
+			return match, nil, ""
 		}
-		if isNilError(err) {
-			err = nil
-			continue
-		}
-		if a, ok := err.(interface{ As(any) bool }); ok {
-			var match T
-			matched := a.As(&match)
-			vm.checkInterrupt()
-			if matched && match != nil {
-				return match
+		if wantSyntax && sy == nil {
+			if match, ok := cur.(*SyntaxError); ok && match != nil {
+				sy = match
 			}
 		}
-		switch e := err.(type) {
+		if isNilError(cur) {
+			cur = nil
+			continue
+		}
+		if _, ok := cur.(interface{ As(any) bool }); ok {
+			res := vm.callHostError(cur, hostErrorAsScriptOp)
+			if res.matched && res.script != nil {
+				return res.script, nil, ""
+			}
+			if wantSyntax && sy == nil {
+				res = vm.callHostError(cur, hostErrorAsSyntaxOp)
+				if res.matched && res.syntax != nil {
+					sy = res.syntax
+				}
+			}
+		}
+		switch cur.(type) {
 		case interface{ Unwrap() error }:
-			err = e.Unwrap()
-			vm.checkInterrupt()
+			cur = vm.callHostError(cur, hostErrorUnwrapOp).unwrapped
 		case interface{ Unwrap() []error }:
-			children := e.Unwrap()
-			vm.checkInterrupt()
+			children := vm.callHostError(cur, hostErrorUnwrapMultiOp).children
 			if len(children) > 0 {
 				pending = append(pending, children)
 			}
-			err = nil
+			cur = nil
 		default:
-			err = nil
+			cur = nil
 		}
 	}
-	return nil
+	if wantSyntax && sy != nil {
+		return nil, sy, ""
+	}
+	return nil, nil, vm.hostErrorMessage(p, err)
 }
 
 func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) value.Value {
 	if err != nil {
-		se := findHostError[*ScriptError](vm, cx, err)
-		cx.Throw(vm.thrownValue(cx, se, err))
+		se, _, msg := vm.inspectHostError(cx, err, false)
+		cx.Throw(vm.thrownValue(cx, se, err, msg))
 	}
 	return vm.valueOfWith(cx, res, true)
 }
 
 func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err error) (*engine.Module, error) {
 	if err != nil {
-		se := findHostError[*ScriptError](vm, cx, err)
-		if se == nil {
-			if sy := findHostError[*SyntaxError](vm, cx, err); sy != nil {
-				return nil, &engine.SyntaxError{
-					File:    sy.File,
-					Line:    sy.Line,
-					Column:  sy.Column,
-					Message: sy.Message,
-				}
+		se, sy, msg := vm.inspectHostError(cx, err, true)
+		if se == nil && sy != nil {
+			return nil, &engine.SyntaxError{
+				File:    sy.File,
+				Line:    sy.Line,
+				Column:  sy.Column,
+				Message: sy.Message,
 			}
 		}
 		return nil, &value.Error{
-			Value: vm.thrownValue(cx, se, err),
+			Value: vm.thrownValue(cx, se, err, msg),
 		}
 	}
 	if m == nil {

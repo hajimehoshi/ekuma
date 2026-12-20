@@ -209,7 +209,10 @@ func (m *Module) Name() string {
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		vm: m.vm,
+		cx: m.realm.cx,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, m.m.LoadRequestedModules()
 	})
 	return err
@@ -222,7 +225,10 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
 	m.checkInit()
-	_, err := m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
+	_, err := enterContext(ctx, entrySpec{
+		vm: m.vm,
+		cx: m.realm.cx,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		return value.Undefined, m.m.Link()
 	})
 	return err
@@ -235,14 +241,11 @@ func (m *Module) Link(ctx context.Context) error {
 // Evaluate returns [ErrRunning] if JavaScript is running in the VM.
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	m.checkInit()
-	m.vm.initIfNeeded()
-	if err := m.vm.resume(); err != nil {
-		return Value{}, err
-	}
-	if m.vm.e.Running() {
-		return Value{}, ErrRunning
-	}
-	return m.vm.run(ctx, m.realm.cx, func() (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		vm:           m.vm,
+		cx:           m.realm.cx,
+		rejectActive: true,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		return m.m.Evaluate()
 	})
 }
@@ -252,7 +255,10 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // initialized yet throws a ReferenceError.
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.checkInit()
-	return m.vm.runIn(ctx, m.realm.cx, func() (value.Value, error) {
+	return enterContext(ctx, entrySpec{
+		vm: m.vm,
+		cx: m.realm.cx,
+	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
 		return m.m.GetModuleNamespace()
 	})
 }
