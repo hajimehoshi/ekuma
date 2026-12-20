@@ -800,6 +800,8 @@ func RunFinalizationCleanups(cx *ExecutionContext) bool {
 
 // FinalizationRegistryStats returns internal table counts and peak sizes of r.
 func FinalizationRegistryStats(r *FinalizationRegistry) (cells, tokens, tokenCleanups, peakCells, peakTokens int) {
+	r.queue.mu.Lock()
+	defer r.queue.mu.Unlock()
 	return len(r.cells), len(r.tokens), len(r.cleanups.tokens), r.peakCells, r.peakTokens
 }
 
@@ -832,12 +834,10 @@ func DiscardAgent(cx *ExecutionContext) {
 func DrainFinalizationBurst(n int) int {
 	// An exact capacity leaves a suffix at the idle limit after half the burst.
 	q := &finalizationQueue{
-		dead: make([]deadCell, 0, n),
+		dead: make([]weak.Pointer[heap.Object], 0, n),
 	}
-	for i := range n {
-		q.push(deadCell{
-			id: uint64(i + 1),
-		})
+	for range n {
+		q.push(weak.Pointer[heap.Object]{})
 	}
 	for {
 		if _, ok := q.pop(); !ok {

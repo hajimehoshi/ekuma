@@ -197,8 +197,8 @@ runtime/engine.Module.evaluationList	bounded by module graph size
 runtime/engine.ParseUnboundScript	clones host-supplied script file name
 runtime/engine.compileModuleCode	clones host-supplied module file name
 runtime/engine.compileScriptCode	clones host-supplied script file name
-runtime/engine.finalizationQueue.collectRegistry	runs in Go runtime.AddCleanup goroutine; cannot poll
 runtime/engine.joinGuard.enter	bounded by call stack recursion depth
+runtime/engine.shrinkGCMap	runs in Go runtime.AddCleanup goroutine; cannot poll
 runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
 runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
 runtime/internal/heap.RealmCloneOrdinaryObject	clones float64Elems() with len <= poll.Interval

@@ -430,10 +430,12 @@ runtime/engine.agent.unwindTo	bounded by maxFrames call stack limit
 runtime/engine.allImportAttributesSupported	returns false on the first key != "type" (<= 2 iterations for unique keys)
 runtime/engine.asyncWaiters.clearCleanup	stops block cleanups during agent teardown or when last waiter is removed
 runtime/engine.callAt	steps back over at most 2 OpExtra instructions attached to a call
-runtime/engine.cellCleanups.stopAll	runs on Go runtime.Cleanup goroutine after GC with no execution context
 runtime/engine.clearFrameRegs	clears frame registers during call frame setup; cannot interrupt mid-setup
 runtime/engine.compareWords	word slices bounded by bigIntInlineWords (<= 16 words)
 runtime/engine.diagnosticFunctionName	prefix length capped by const limit = 1000 (at most 167 iterations)
+runtime/engine.finalizationQueue.collectRegistry	runs on Go runtime.Cleanup goroutine after GC with no execution context
+runtime/engine.finalizationQueue.detachAll	runs during agent.Discard when the VM is already unusable
+runtime/engine.finalizationQueue.detachRegistry	runs on Go runtime.Cleanup goroutine after GC with no execution context
 runtime/engine.finalizationQueue.discard	runs during agent.Discard when the VM is already unusable
 runtime/engine.frame.leaveScopes	pops dynamic scopes of one frame during block or exception unwind
 runtime/engine.generator.closeUpvals	detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind

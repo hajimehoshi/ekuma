@@ -172,6 +172,190 @@ func TestFinalizationRegistryDiscardStopsCleanups(t *testing.T) {
 	runtime.KeepAlive(frObj)
 }
 
+func TestFinalizationRegistryDeduplicatedCleanups(t *testing.T) {
+	t.Run("MultiCellAndMultiRegistryCorrectness", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var got1, got2 []float64
+		cb1 := cx.NewFunction("cb1", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 {
+				got1 = append(got1, args[0].Number())
+			}
+			return heap.Undefined
+		})
+		cb2 := cx.NewFunction("cb2", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 {
+				got2 = append(got2, args[0].Number())
+			}
+			return heap.Undefined
+		})
+		frObj1 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb1.Object())
+		frObj2 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb2.Object())
+		fr1 := engine.FinalizationRegistryData(heap.ObjectValue(frObj1))
+		fr2 := engine.FinalizationRegistryData(heap.ObjectValue(frObj2))
+
+		tokKeep := cx.NewPlainObject()
+		tokDrop := cx.NewPlainObject()
+		func() {
+			target := cx.NewPlainObject()
+			fr1.Register(nil, target, heap.Number(1), tokKeep)
+			fr1.Register(nil, target, heap.Number(2), tokDrop)
+			fr1.Register(nil, target, heap.Number(3), heap.Undefined)
+			fr2.Register(nil, target, heap.Number(10), tokDrop)
+			fr2.Register(nil, target, heap.Number(20), tokKeep)
+			if !fr1.Unregister(nil, tokDrop) {
+				t.Errorf("fr1.Unregister(tokDrop) = false, want true")
+			}
+		}()
+
+		for range 40 {
+			runtime.GC()
+			engine.RunFinalizationCleanups(cx)
+			if len(got1) == 2 && len(got2) == 2 {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if len(got1) != 2 {
+			t.Errorf("fr1 callbacks = %v, want 2 calls (1 and 3)", got1)
+		}
+		if len(got2) != 2 {
+			t.Errorf("fr2 callbacks = %v, want 2 calls (10 and 20)", got2)
+		}
+		runtime.KeepAlive(tokKeep)
+		runtime.KeepAlive(tokDrop)
+		runtime.KeepAlive(frObj1)
+		runtime.KeepAlive(frObj2)
+	})
+
+	scale := func(full, short int) int {
+		if testing.Short() || runtime.GOARCH == "wasm" {
+			return short
+		}
+		return full
+	}
+
+	t.Run("ManyCellsSingleTargetDiscard", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+		target := cx.NewPlainObject()
+		n := scale(100000, 10000)
+		for i := range n {
+			fr.Register(nil, target, heap.Number(float64(i)), heap.Undefined)
+		}
+		engine.DiscardAgent(cx)
+		if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+			t.Errorf("active registries after discard = %d, want 0", got)
+		}
+		runtime.KeepAlive(target)
+		runtime.KeepAlive(frObj)
+	})
+
+	t.Run("ManyRegistriesSingleTargetDiscard", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		target := cx.NewPlainObject()
+		n := scale(50000, 5000)
+		regs := make([]*heap.Object, n)
+		for i := range n {
+			regs[i] = cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+			engine.FinalizationRegistryData(heap.ObjectValue(regs[i])).Register(nil, target, heap.Number(float64(i)), heap.Undefined)
+		}
+		engine.DiscardAgent(cx)
+		if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+			t.Errorf("active registries after discard = %d, want 0", got)
+		}
+		runtime.KeepAlive(target)
+		runtime.KeepAlive(regs)
+	})
+
+	t.Run("ManyRegistriesSingleTokenDiscard", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		tok := cx.NewPlainObject()
+		n := scale(50000, 5000)
+		regs := make([]*heap.Object, n)
+		targets := make([]heap.Value, n)
+		for i := range n {
+			regs[i] = cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+			targets[i] = cx.NewPlainObject()
+			engine.FinalizationRegistryData(heap.ObjectValue(regs[i])).Register(nil, targets[i], heap.Number(float64(i)), tok)
+		}
+		engine.DiscardAgent(cx)
+		if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+			t.Errorf("active registries after discard = %d, want 0", got)
+		}
+		runtime.KeepAlive(tok)
+		runtime.KeepAlive(targets)
+		runtime.KeepAlive(regs)
+	})
+
+	t.Run("UnregisterSubsetBehindManySameTargetCells", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+		target := cx.NewPlainObject()
+		tok1 := cx.NewPlainObject()
+		tok2 := cx.NewPlainObject()
+		n1 := scale(4000, 1000)
+		n2 := scale(50000, 5000)
+		for i := range n2 {
+			fr.Register(nil, target, heap.Number(float64(i)), tok2)
+		}
+		for i := range n1 {
+			fr.Register(nil, target, heap.Number(float64(i)), tok1)
+		}
+		if !fr.Unregister(nil, tok1) {
+			t.Fatalf("Unregister(tok1) = false, want true")
+		}
+		cells, tokens, tokenCleanups, _, _ := engine.FinalizationRegistryStats(fr)
+		if cells != n2 || tokens != 1 || tokenCleanups != 1 {
+			t.Errorf("after Unregister(tok1): cells=%d tokens=%d tokenCleanups=%d, want %d, 1, 1", cells, tokens, tokenCleanups, n2)
+		}
+		runtime.KeepAlive(target)
+		runtime.KeepAlive(tok1)
+		runtime.KeepAlive(tok2)
+		runtime.KeepAlive(frObj)
+	})
+
+	t.Run("GCRegistryWithManyCellsSingleTarget", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		target := cx.NewPlainObject()
+		n := scale(50000, 5000)
+		func() {
+			frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+			fr := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+			for i := range n {
+				fr.Register(nil, target, heap.Number(float64(i)), heap.Undefined)
+			}
+		}()
+		for range 40 {
+			runtime.GC()
+			if engine.FinalizationQueueActiveRegistries(cx) == 0 {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+			t.Errorf("active registries after registry GC = %d, want 0", got)
+		}
+		runtime.KeepAlive(target)
+	})
+}
+
 func TestEvaluatedModuleReleasesBodyAndFn(t *testing.T) {
 	for _, tc := range []struct {
 		name string
