@@ -1856,7 +1856,7 @@ func (f *fn) withsAround() int {
 // around the code being compiled.
 func (f *fn) evalScopesAround() bool {
 	for g := f; g != nil; g = g.parent {
-		if g.evalLevel > 0 || g.eval != nil && g.eval.scope.VarDepth > 0 {
+		if g.evalLevel > 0 || g.eval != nil && (g.eval.scope.HasEvalScope || g.eval.scope.VarDepth > 0) {
 			return true
 		}
 	}

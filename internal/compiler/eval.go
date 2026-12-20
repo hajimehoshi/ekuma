@@ -230,8 +230,9 @@ func (f *fn) evalSite() int32 {
 		return s.evalSiteIdx
 	}
 	es := bytecode.EvalScope{
-		Strict: f.strict(),
-		Depth:  int32(f.withsAround()),
+		Strict:       f.strict(),
+		Depth:        int32(f.withsAround()),
+		HasEvalScope: f.evalScopesAround(),
 	}
 	for g := f; g != nil; g = g.parent {
 		f.c.step()
