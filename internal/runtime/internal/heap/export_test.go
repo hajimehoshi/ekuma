@@ -407,3 +407,17 @@ func PopulateSparseIndexCacheForTest(o *Object) []uint32 {
 func ObjectSlotRoomForTest(o *Object) int {
 	return o.slotRoom()
 }
+
+// MapBlockTakeCapForTest stores a Value slice of backingCap in a fresh mapBlock and returns
+// the capacity of a slice taken for wantCap.
+func MapBlockTakeCapForTest(backingCap, wantCap int) (int, bool) {
+	var m mapBlock[Value]
+	buf := make([]Value, 0, backingCap)
+	for range 64 {
+		m.put(buf)
+		if got := m.take(wantCap); got != nil {
+			return cap(got), true
+		}
+	}
+	return 0, false
+}
