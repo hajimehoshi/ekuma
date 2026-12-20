@@ -828,3 +828,64 @@ func TestInterruptCacheSweep(t *testing.T) {
 		t.Error("agent still running after the interrupted sweep")
 	}
 }
+
+func TestApplyFwdLargeArgc(t *testing.T) {
+	t.Run("semantics", func(t *testing.T) {
+		cx := newTestContext(t)
+		v, err := runScript(cx, "applyfwd-large-argc", `
+			"use strict";
+			function noExtra(a, b) {
+				return a + b;
+			}
+			function withExtra(a) {
+				return a + arguments.length + arguments[arguments.length - 1];
+			}
+			function fwdNoExtra() {
+				return noExtra.apply(null, arguments);
+			}
+			function fwdWithExtra() {
+				return withExtra.apply(null, arguments);
+			}
+			const args = new Array(20000);
+			for (let i = 0; i < args.length; i++) args[i] = i;
+			const r1 = fwdNoExtra.apply(null, args);
+			const r2 = fwdWithExtra.apply(null, args);
+			r1 === 1 && r2 === 0 + 20000 + 19999;
+		`)
+		if err != nil {
+			t.Fatalf("runScript: %v", err)
+		}
+		if !heap.ToBoolean(v) {
+			t.Errorf("got %v, want true", v)
+		}
+	})
+
+	t.Run("interrupt", func(t *testing.T) {
+		for _, mode := range []string{"no-extra", "with-extra"} {
+			t.Run(mode, func(t *testing.T) {
+				cx := newTestContext(t)
+				cause := errors.New("stop during applyfwd")
+				body := `return a + b;`
+				if mode == "with-extra" {
+					body = `return a + arguments.length;`
+				}
+				setup := `
+					"use strict";
+					function target(a, b) { ` + body + ` }
+					function fwd() {
+						return target.apply(null, arguments);
+					}
+					const args = new Array(20000).fill(7);
+				`
+				if _, err := runScript(cx, "setup", setup); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				cx.Interrupt(cause)
+				_, err := runScript(cx, "call", `fwd.apply(null, args);`)
+				if !errors.Is(err, cause) {
+					t.Errorf("got %v, want %v", err, cause)
+				}
+			})
+		}
+	})
+}

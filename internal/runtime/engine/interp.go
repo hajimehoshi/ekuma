@@ -1244,22 +1244,23 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						n := len(ag.frames)
 						cur := &ag.frames[n-1]
 						argc := cur.argc
+						need := min(argc, c.Nparams())
 						argBase := cur.base + fp.Nregs() + 1
-						end := argBase + max(argc, c.Nregs()+1)
+						end := argBase + c.Nregs() + 1
 						// The frames have room for at most maxFrames.
-						if (argc <= fp.Nparams() || cur.extraBase >= 0) && (argc <= c.Nparams() || !c.NeedsExtra()) && end+stackHeadroom <= len(ag.stack) && n < cap(ag.frames) {
-							k := min(argc, fp.Nparams())
+						if need <= poll.Interval && (need <= fp.Nparams() || cur.extraBase >= 0) && (argc <= c.Nparams() || !c.NeedsExtra()) && end+stackHeadroom <= len(ag.stack) && n < cap(ag.frames) {
+							k := min(need, fp.Nparams())
 							for j := range k {
 								ag.stack[argBase+j] = regs[j]
 							}
-							for j := k; j < argc; j++ {
+							for j := k; j < need; j++ {
 								ag.stack[argBase+j] = ag.stack[cur.extraBase+j-k]
 							}
 							// The frame is pushed as in OpCall's case in the fast switch.
 							this := regs[i.C]
 							cur.pc = pc
 							ag.stackHigh = max(ag.stackHigh, end)
-							if from, to := c.FirstCleared(argc), c.Nclear(); from < to {
+							if from, to := c.FirstCleared(need), c.Nclear(); from < to {
 								clearFrameRegs(ag.stack[argBase:], from, to)
 							}
 							if validateExec {
@@ -1271,7 +1272,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							fr.fp, fr.cl, fr.this = c, f, this
 							// The callee belongs to the current realm, which is that of the running frame.
 							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, argBase, i.A, c.PlainReturn(), argc, -1
-							ag.sp = argBase + c.Nregs() + 1
+							ag.sp = end
 							fp, pc = c, 0
 							regs = ag.stack[argBase:ag.sp]
 							if r := c.ThisReg(); r >= 0 && (!c.ThisSloppy() || this.IsObject()) {
