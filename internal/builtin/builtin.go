@@ -173,7 +173,6 @@ var intlHooks atomic.Pointer[IntlHooks]
 // It must be called before any VM is created, typically from an init function.
 func SetIntlHooks(h IntlHooks) {
 	intlHooks.Store(&h)
-	quiet.SetDateTimeZoneNameHook(h.DateTimeZoneName != nil)
 }
 
 func currentIntlHooks() IntlHooks {
@@ -281,6 +280,7 @@ func Install(cx *engine.ExecutionContext) {
 	if cx.IntlHooks() == nil {
 		cx.SetIntlHooks(currentIntlHooks())
 	}
+	cx.SetHasDateTimeZoneNameHook(intlHooksOf(cx).DateTimeZoneName != nil)
 	cx.SetBuiltinInitializer(initFamily)
 	cx.SetJSONParser(parseJSONText)
 

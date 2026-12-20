@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 )
 
 // kernelProbes defines the operands that the shortcuts are tested with.
@@ -426,6 +428,68 @@ func TestDateNameHookPreservesNativeFrame(t *testing.T) {
 	}
 	if got := string(v.String()); !strings.HasSuffix(got, " (native caller)") {
 		t.Errorf("toString returned %q, want a name from a hook called in the native frame", got)
+	}
+}
+
+func TestDateTimeZoneNameHookScopedPerVM(t *testing.T) {
+	t.Cleanup(func() {
+		builtin.SetIntlHooks(builtin.IntlHooks{})
+	})
+
+	hook := builtin.IntlHooks{
+		DateTimeZoneName: func(*engine.ExecutionContext, datetime.TimeZone, int64, int64) string {
+			return "Custom VM A Zone"
+		},
+	}
+
+	builtin.SetIntlHooks(hook)
+	cxA := newTestContext(t)
+
+	builtin.SetIntlHooks(builtin.IntlHooks{})
+	cxB := newTestContext(t)
+
+	// Re-enabling the global hook after VM B is created must not affect VM B.
+	builtin.SetIntlHooks(hook)
+
+	gotA, err := runScript(cxA, "date-a.js", `new Date(0).toString()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(gotA.String()); !strings.HasSuffix(s, " (Custom VM A Zone)") {
+		t.Errorf("VM A Date.prototype.toString() = %q, want suffix %q", s, " (Custom VM A Zone)")
+	}
+
+	gotB, err := runScript(cxB, "date-b.js", `new Date(0).toString()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(gotB.String()); strings.HasSuffix(s, " (Custom VM A Zone)") {
+		t.Errorf("VM B Date.prototype.toString() = %q, must not use VM A hook", s)
+	}
+
+	dateA, err := runScript(cxA, "date-a-obj.js", `new Date(0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := quiet.DateToStringKernel(cxA.Quiet(), dateA); ok {
+		t.Error("DateToStringKernel succeeded on VM A with DateTimeZoneName hook, want decline")
+	}
+
+	invalidB, err := runScript(cxB, "date-b-nan.js", `new Date(NaN)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := quiet.DateToStringKernel(cxB.Quiet(), invalidB); !ok || v.String() != "Invalid Date" {
+		t.Errorf("DateToStringKernel(Invalid Date) on VM B = (%q, %v), want (\"Invalid Date\", true)", v.String(), ok)
+	}
+	if runtime.GOOS != "js" {
+		dateB, err := runScript(cxB, "date-b-obj.js", `new Date(0)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := quiet.DateToStringKernel(cxB.Quiet(), dateB); !ok || v.String() != gotB.String() {
+			t.Errorf("DateToStringKernel(Date(0)) on VM B = (%q, %v), want (%q, true)", v.String(), ok, gotB.String())
+		}
 	}
 }
 

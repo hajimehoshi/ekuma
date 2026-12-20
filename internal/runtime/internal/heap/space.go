@@ -81,6 +81,9 @@ type Space struct {
 	// hasHostTimeZone is set if the host configured the local time zone.
 	hasHostTimeZone bool
 
+	// hasDateTimeZoneNameHook is set if Date formatting calls an ECMA-402 time zone name hook.
+	hasDateTimeZoneNameHook bool
+
 	// regExpMatcher matches regular expressions. Nothing that a match runs starts another one.
 	regExpMatcher regexp.Matcher
 
@@ -105,19 +108,21 @@ func SpaceInitPrimitiveShapes(sp *Space) {
 	}
 }
 
-func SpaceMissHolder(sp *Space) *Object              { return sp.missHolder }
-func SpaceProtoEpoch(sp *Space) uint64               { return sp.protoEpoch }
-func SpaceProtoElemsDirty(sp *Space) bool            { return sp.protoElemsDirty }
-func SpaceIndexStrings(sp *Space) []Value            { return sp.indexStrings }
-func SpaceSetIndexStrings(sp *Space, s []Value)      { sp.indexStrings = s }
-func SpaceMaxBigIntResultBits(sp *Space) int64       { return sp.maxBigIntResultBits }
-func SpaceSetMaxBigIntResultBits(sp *Space, n int64) { sp.maxBigIntResultBits = n }
-func SpaceHasHostClock(sp *Space) bool               { return sp.hasHostClock }
-func SpaceSetHasHostClock(sp *Space, v bool)         { sp.hasHostClock = v }
-func SpaceHasHostTimeZone(sp *Space) bool            { return sp.hasHostTimeZone }
-func SpaceSetHasHostTimeZone(sp *Space, v bool)      { sp.hasHostTimeZone = v }
-func SpaceRegExpMatcher(sp *Space) *regexp.Matcher   { return &sp.regExpMatcher }
-func SpaceSetHostDefined(sp *Space, v any)           { sp.hostDefinedValue = v }
+func SpaceMissHolder(sp *Space) *Object                 { return sp.missHolder }
+func SpaceProtoEpoch(sp *Space) uint64                  { return sp.protoEpoch }
+func SpaceProtoElemsDirty(sp *Space) bool               { return sp.protoElemsDirty }
+func SpaceIndexStrings(sp *Space) []Value               { return sp.indexStrings }
+func SpaceSetIndexStrings(sp *Space, s []Value)         { sp.indexStrings = s }
+func SpaceMaxBigIntResultBits(sp *Space) int64          { return sp.maxBigIntResultBits }
+func SpaceSetMaxBigIntResultBits(sp *Space, n int64)    { sp.maxBigIntResultBits = n }
+func SpaceHasHostClock(sp *Space) bool                  { return sp.hasHostClock }
+func SpaceSetHasHostClock(sp *Space, v bool)            { sp.hasHostClock = v }
+func SpaceHasHostTimeZone(sp *Space) bool               { return sp.hasHostTimeZone }
+func SpaceSetHasHostTimeZone(sp *Space, v bool)         { sp.hasHostTimeZone = v }
+func SpaceHasDateTimeZoneNameHook(sp *Space) bool       { return sp.hasDateTimeZoneNameHook }
+func SpaceSetHasDateTimeZoneNameHook(sp *Space, v bool) { sp.hasDateTimeZoneNameHook = v }
+func SpaceRegExpMatcher(sp *Space) *regexp.Matcher      { return &sp.regExpMatcher }
+func SpaceSetHostDefined(sp *Space, v any)              { sp.hostDefinedValue = v }
 
 // SpaceReleaseTransCache drops the strong pin on the shape transition cache.
 func SpaceReleaseTransCache(sp *Space) {

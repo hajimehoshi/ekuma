@@ -5,19 +5,11 @@ package quiet
 
 import (
 	"math"
-	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
-
-var hasDateTimeZoneNameHook atomic.Bool
-
-// SetDateTimeZoneNameHook records whether Date formatting calls a name hook.
-func SetDateTimeZoneNameHook(present bool) {
-	hasDateTimeZoneNameHook.Store(present)
-}
 
 func DateNowKernel(q Context, this heap.Value) (heap.Value, bool) {
 	// A host clock can reenter JavaScript and observe the native call frame.
@@ -67,7 +59,7 @@ func DateToUTCStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 }
 
 func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
-	if hasDateTimeZoneNameHook.Load() {
+	if heap.SpaceHasDateTimeZoneNameHook(q.realm.Space) {
 		return heap.Undefined, false
 	}
 	t, ok := heap.ThisTimeValue(this)

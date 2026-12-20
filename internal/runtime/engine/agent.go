@@ -457,6 +457,11 @@ func (ag *agent) IntlHooks() any {
 	return ag.intlHooks
 }
 
+// SetHasDateTimeZoneNameHook records whether Date formatting in this agent calls a time zone name hook.
+func (ag *agent) SetHasDateTimeZoneNameHook(present bool) {
+	heap.SpaceSetHasDateTimeZoneNameHook(&ag.space, present)
+}
+
 // SetRealmExtension sets a per-agent callback run after built-in installation in each new realm.
 func (ag *agent) SetRealmExtension(install func(*ExecutionContext)) {
 	ag.realmExtension = install
