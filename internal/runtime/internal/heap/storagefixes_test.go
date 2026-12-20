@@ -369,3 +369,75 @@ func TestNewObjectFromPropertiesShrinksOversizedSlots(t *testing.T) {
 			t.Errorf("ObjectSlotRoom = %d for 0 live slots, want 0", got)
 		}
 	})
+}
+
+func TestClonedObjectReleasesLargeElemsAfterDelete(t *testing.T) {
+	const ne = 2048
+	makeSrc := func(r *heap.RealmPart) *heap.Object {
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		for i := range ne {
+			heap.RealmAddIndex(r, o, uint32(i), heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r))), heap.FlagsData)
+		}
+		heap.SpaceAdd(r.Space, o, r.Intern("a"), heap.Number(1), heap.FlagsData)
+		heap.SpaceAdd(r.Space, o, r.Intern("b"), heap.Number(2), heap.FlagsData)
+		return o
+	}
+
+	for _, tc := range []struct {
+		name  string
+		clone func(r *heap.RealmPart, src *heap.Object) *heap.Object
+	}{
+		{
+			name: "RealmCloneOrdinaryObject",
+			clone: func(r *heap.RealmPart, src *heap.Object) *heap.Object {
+				cloned, ok := heap.RealmCloneOrdinaryObject(r, src)
+				if !ok {
+					t.Fatal("RealmCloneOrdinaryObject returned false")
+				}
+				return cloned
+			},
+		},
+		{
+			name: "ObjectTakeDataProperties",
+			clone: func(r *heap.RealmPart, src *heap.Object) *heap.Object {
+				dst := heap.NewObject(heap.RealmObjectShape(r))
+				if !heap.ObjectTakeDataProperties(dst, src) {
+					t.Fatal("ObjectTakeDataProperties returned false")
+				}
+				return dst
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			cloned := tc.clone(r, makeSrc(r))
+			ref := heap.WeakElemsBackingForTest(cloned)
+			if ref.Value() == nil {
+				t.Fatal("WeakElemsBackingForTest returned nil before delete")
+			}
+			for i := range ne {
+				if heap.ObjectHasElementAt(cloned, uint32(i)) {
+					heap.RealmDeleteElement(r, cloned, uint32(i))
+				}
+			}
+			if got := heap.ObjectElemRoom(cloned); got != 0 {
+				t.Errorf("ObjectElemRoom after deleting all elements = %d, want 0", got)
+			}
+			collected := false
+			for range 15 {
+				runtime.GC()
+				if ref.Value() == nil {
+					collected = true
+					break
+				}
+			}
+			if !collected {
+				t.Error("cloned object retained large elems backing array after deleting all elements")
+			}
+			if got := heap.ObjectSlotCount(cloned); got < 2 {
+				t.Errorf("ObjectSlotCount = %d, want >= 2", got)
+			}
+			runtime.KeepAlive(cloned)
+		})
+	}
+}
