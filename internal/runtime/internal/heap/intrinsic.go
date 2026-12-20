@@ -306,7 +306,24 @@ func RealmIntrinsic(r *RealmPart, id Intrinsic) *Object {
 	return r.intrinsics[id]
 }
 
+// isPrimitivePrototype reports whether i is a primitive prototype that primitives inherit from
+// without creating a shape referencing it.
+func (i Intrinsic) isPrimitivePrototype() bool {
+	switch i {
+	case IntrinsicStringPrototype,
+		IntrinsicNumberPrototype,
+		IntrinsicBooleanPrototype,
+		IntrinsicSymbolPrototype,
+		IntrinsicBigIntPrototype:
+		return true
+	}
+	return false
+}
+
 // SetIntrinsic makes o the intrinsic object id.
 func (r *RealmPart) SetIntrinsic(id Intrinsic, o *Object) {
 	r.intrinsics[id] = o
+	if o != nil && id.isPrimitivePrototype() {
+		r.markPrototype(o)
+	}
 }
