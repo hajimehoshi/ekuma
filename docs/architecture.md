@@ -229,12 +229,21 @@ Ekuma spawns **zero production goroutines** (`TestNoGoroutine` in `internal/arch
 holding the shared data block lock for each batch. The waiting agent settles the promises
 when it runs jobs.
 
+Promise combinators release collected elements on abrupt iteration or when the intrinsic function
+that consumes them is claimed. Pending intrinsic reactions can be detached once both
+handlers become inert.
+Ekuma makes no general guarantee of early collection for user wrappers around cross-realm
+`PromiseResolve`, a proxy held by its `Proxy.revocable` revoker, or an ordinary method's
+`[[HomeObject]]`.
+
 Long-running operations across parsing, compilation, execution, regular expressions, string and
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk.
 Use `poll.MakeSlice` or `poll.MakeSliceCap` for dynamic slice allocations. They poll before
-reserving more than `poll.Interval` bytes. Use `poll.BeforeAlloc` for other large reservations.
+reserving more than `poll.Interval` bytes. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the
+same byte budget when rebuilding sparse storage and poll during copying.
+Use `poll.BeforeAlloc` for other large reservations.
 Bound bulk operations in elements with `poll.ChunkFor[T]()` or the smaller `poll.Interval`
 for values and packed numbers. Reserve `poll.Chunk` for bytes.
 `wtf8.LimitedBuilder` counts bytes across successive writes.
