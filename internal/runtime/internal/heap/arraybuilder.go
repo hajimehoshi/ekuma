@@ -353,7 +353,7 @@ func (m *mapBlock[T]) take(capacity int) []T {
 	if cap(block) < capacity {
 		return nil
 	}
-	return block[:0:capacity]
+	return block[:0]
 }
 
 func (m *mapBlock[T]) put(block []T) {
@@ -843,16 +843,16 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		a.length = n
 		return a
 	}
-	if b.noPromote && int64(len(b.vals)) == int64(n) {
-		vals := b.vals
-		if keptRoom(len(vals), cap(vals)) < cap(vals) {
-			fitted := poll.MakeSlice[Value](p, len(vals))
-			Copy(p, fitted, vals)
-			vals = fitted
-		}
+	vals := b.vals
+	if keptRoom(len(vals), cap(vals)) < cap(vals) {
+		fitted := poll.MakeSlice[Value](p, len(vals))
+		Copy(p, fitted, vals)
+		vals = fitted
+	}
+	if b.noPromote && int64(len(vals)) == int64(n) {
 		return newArray(r.shapes.array, vals)
 	}
-	return RealmNewArrayOfLength(r, b.vals, n)
+	return RealmNewArrayOfLength(r, vals, n)
 }
 
 // ArrayWithRoom is Array for an array to which elements are added later. Its storage has room for
