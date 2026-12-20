@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -185,7 +186,8 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		baseUTF16Col = t.baseUTF16Col
 	}
 	winLen := int(winEnd - winStart)
-	if winLen > maxLen || winLen >= len(t.src) {
+	spanLen := int(lEnd - lStart)
+	if winLen > maxLen || winLen >= len(t.src) || limits.ShouldDetach(spanLen, winLen) {
 		clipStart := lStart
 		for k := 0; k < 3 && clipStart > t.lineStarts[i] && clipStart < int32(len(t.src)) && !utf8.RuneStart(t.src[clipStart]); k++ {
 			clipStart--

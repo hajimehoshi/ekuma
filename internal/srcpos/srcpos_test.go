@@ -399,6 +399,60 @@ func TestSubTableAtEOF(t *testing.T) {
 	}
 }
 
+func TestSubTableClipsOversizedLineInMultiLineScript(t *testing.T) {
+	linePrefix := strings.Repeat("var a=1;", 4000)
+	target := "function f() { return '😀' + x; }"
+	lineSuffix := strings.Repeat("var b=2;", 4000)
+	normalLine := "function g() { return 2; }\n"
+	tail := strings.Repeat("// tail line\n", 10000)
+	full := wtf8.String(linePrefix + target + lineSuffix + "\n" + normalLine + tail)
+
+	parent := srcpos.NewTable(full)
+
+	// Tiny span on a huge line in a multi-line script must clip to the span instead of retaining the huge line.
+	start := int32(len(linePrefix))
+	end := start + int32(len(target))
+	sub, slice, ok := parent.SubTable(nil, start, end, len(full)/2)
+	if !ok {
+		t.Fatal("SubTable returned ok=false on huge line")
+	}
+	if got, want := slice, full[start:end]; got != want {
+		t.Errorf("SubTable slice = %q, want %q", got, want)
+	}
+	if sub.SourceLen() > 2*len(target) {
+		t.Errorf("sub.SourceLen() = %d, want <= %d", sub.SourceLen(), 2*len(target))
+	}
+	for off := start; off <= end; off++ {
+		if off < int32(len(full)) && (full[off]&0xc0) == 0x80 {
+			continue
+		}
+		gotLine, gotCol := sub.Position(nil, off)
+		wantLine, wantCol := parent.Position(nil, off)
+		if gotLine != wantLine || gotCol != wantCol {
+			t.Errorf("Position(%d) = (%d, %d), want (%d, %d)", off, gotLine, gotCol, wantLine, wantCol)
+		}
+		_, gotSLine, gotSCol := sub.SourceLine(nil, off)
+		_, wantSLine, wantSCol := parent.SourceLine(nil, off)
+		if gotSLine != wantSLine || gotSCol != wantSCol {
+			t.Errorf("SourceLine(%d) pos = (%d, %d), want (%d, %d)", off, gotSLine, gotSCol, wantSLine, wantSCol)
+		}
+	}
+
+	// Normal-length line in the same script keeps its full source line text.
+	gStart := int32(len(linePrefix) + len(target) + len(lineSuffix) + 1)
+	gEnd := gStart + int32(len("function g() { return 2; }"))
+	gSub, _, ok := parent.SubTable(nil, gStart, gEnd, len(full)/2)
+	if !ok {
+		t.Fatal("SubTable returned ok=false on normal line")
+	}
+	gotText, gotLine, gotCol := gSub.SourceLine(nil, gStart)
+	wantText, wantLine, wantCol := parent.SourceLine(nil, gStart)
+	if gotText != wantText || gotLine != wantLine || gotCol != wantCol {
+		t.Errorf("normal line SourceLine = (%q, %d, %d), want (%q, %d, %d)",
+			gotText, gotLine, gotCol, wantText, wantLine, wantCol)
+	}
+}
+
 func BenchmarkTableLocateASCII(b *testing.B) {
 	src := wtf8.String(strings.Repeat("var x = foo(bar, baz, 1234567890);\n", 2000))
 	mid := int32(len(src) / 2)
