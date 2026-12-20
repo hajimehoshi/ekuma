@@ -20,6 +20,9 @@ func (q Context) isArrayPlain(v heap.Value) (is, ok bool) {
 // ArrayCtorPlain reports whether creating the result of a method for the array o
 // makes a plain array, because o is an array with the original constructor of the current realm.
 func (q Context) ArrayCtorPlain(o *heap.Object) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.ObjectKind(o) == heap.KindArray && heap.RealmArrayCtorPlain(q.realm, o)
 }
 
@@ -27,6 +30,9 @@ func (q Context) ArrayCtorPlain(o *heap.Object) bool {
 // without running JavaScript, either because o is not an Array and not a Proxy, or because o is
 // an Array with the original constructor of the current realm.
 func (q Context) ArraySpeciesPlain(o *heap.Object) bool {
+	if q.bypass {
+		return false
+	}
 	if heap.ObjectClass(o) == heap.ClassProxy {
 		return false
 	}
@@ -66,11 +72,17 @@ func (q Context) NewArrayCopyOfLength(elems []heap.Value, n uint32) *heap.Object
 
 // AppendElement adds v at the end of the array o and returns the new length when it can do so directly.
 func (q Context) AppendElement(o *heap.Object, v heap.Value) (uint32, bool) {
+	if q.bypass {
+		return 0, false
+	}
 	return heap.RealmAppendElement(q.realm, o, v)
 }
 
 // AppendElementAt adds v at index n of the array o when o has length n and accepts it directly.
 func (q Context) AppendElementAt(o *heap.Object, n int64, v heap.Value) bool {
+	if q.bypass {
+		return false
+	}
 	if heap.ObjectKind(o) != heap.KindArray || int64(heap.ObjectLength(o)) != n {
 		return false
 	}
@@ -80,11 +92,17 @@ func (q Context) AppendElementAt(o *heap.Object, n int64, v heap.Value) bool {
 
 // AppendElements adds vals at the end of the array o and returns the new length.
 func (q Context) AppendElements(o *heap.Object, vals []heap.Value) (uint32, bool) {
+	if q.bypass {
+		return 0, false
+	}
 	return heap.RealmAppendElements(q.realm, o, vals)
 }
 
 // PrependElements adds vals at the start of the array o and returns the new length.
 func (q Context) PrependElements(o *heap.Object, vals []heap.Value) (uint32, bool) {
+	if q.bypass {
+		return 0, false
+	}
 	return heap.RealmPrependElements(q.realm, o, vals)
 }
 
@@ -92,6 +110,9 @@ func (q Context) PrependElements(o *heap.Object, vals []heap.Value) (uint32, boo
 // shape, shifts its remaining sparse indices down by one, and returns the removed value. It
 // reports false and leaves o unchanged when the general shift path is needed.
 func (q Context) ShiftSparseElements(o *heap.Object) (heap.Value, bool) {
+	if q.bypass {
+		return heap.Undefined, false
+	}
 	return heap.RealmShiftSparseElements(q.realm, o)
 }
 
@@ -99,17 +120,26 @@ func (q Context) ShiftSparseElements(o *heap.Object) (heap.Value, bool) {
 // Array.prototype.fill does when the length of o is n. It reports whether it filled the range
 // and whether the range exceeds the dense storage limit.
 func (q Context) FillElements(o *heap.Object, n, start, end int64, v heap.Value) (filled, overflow bool) {
+	if q.bypass {
+		return false, false
+	}
 	return heap.RealmFillElements(q.realm, o, n, start, end, v)
 }
 
 // AppendStringElements appends the code points of string v to the plain dense array o. It
 // reports false without changing o when the elements of o might not fit in boxed storage then.
 func (q Context) AppendStringElements(o *heap.Object, v heap.Value) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmAppendStringElements(q.realm, o, v)
 }
 
 // CopyElementList copies the dense elements of o into dst when o has no holes.
 func (q Context) CopyElementList(dst []heap.Value, o *heap.Object) ([]heap.Value, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmCopyElementList(q.realm, dst, o)
 }
 
@@ -117,12 +147,18 @@ func (q Context) CopyElementList(dst []heap.Value, o *heap.Object) ([]heap.Value
 // undefs undefined values when o is still a plain dense array whose length equals
 // len(vals)+undefs. It reports false and leaves o unchanged otherwise.
 func (q Context) SetDenseElements(o *heap.Object, vals []heap.Value, undefs int64) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmSetDenseElements(q.realm, o, vals, undefs)
 }
 
 // CopyElementsWithin copies count elements of the array o from from to to, as
 // Array.prototype.copyWithin does when the length of o is n. It reports false when it did nothing.
 func (q Context) CopyElementsWithin(o *heap.Object, n, to, from, count int64) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmCopyElementsWithin(q.realm, o, n, to, from, count)
 }
 
@@ -167,6 +203,9 @@ func (q Context) searchArrayBackward(v, target heap.Value) (int64, bool) {
 // that reading runs no JavaScript for, and returns -1 and the index after the run when the run
 // has no such element.
 func (q Context) SearchElements(o *heap.Object, i, end int64, target heap.Value, sameValueZero bool) (found, next int64) {
+	if q.bypass {
+		return -1, i
+	}
 	return heap.RealmSearchElements(q.realm, o, i, end, target, sameValueZero)
 }
 
@@ -174,6 +213,9 @@ func (q Context) SearchElements(o *heap.Object, i, end int64, target heap.Value,
 // ASCII strings or packed numbers, and the result fits in [limits.MaxStringLength] bytes. It
 // returns [heap.FastOverflow] when the result exceeds [limits.MaxStringLength] bytes.
 func (q Context) JoinStrings(o *heap.Object, length int64, sep wtf8.String) (heap.Value, heap.FastResult) {
+	if q.bypass {
+		return heap.Undefined, heap.FastDeclined
+	}
 	return heap.RealmJoinStrings(q.realm, o, length, sep)
 }
 
@@ -181,6 +223,9 @@ func (q Context) JoinStrings(o *heap.Object, length int64, sep wtf8.String) (hea
 // start with sep, after written bytes have already been emitted, is guaranteed to exceed
 // [limits.MaxStringLength] without observable side effects.
 func (q Context) JoinWouldOverflowFrom(o *heap.Object, length, start, written int64, sep wtf8.String) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmJoinWouldOverflowFrom(q.realm, o, length, start, written, sep)
 }
 
@@ -188,17 +233,26 @@ func (q Context) JoinWouldOverflowFrom(o *heap.Object, length, start, written in
 // o is a packed numeric array of length n. It returns [heap.FastOverflow] when the result exceeds
 // [limits.MaxStringLength] bytes.
 func (q Context) AppendPackedJSONNumbers(dst []byte, o *heap.Object, n int64) ([]byte, heap.FastResult) {
+	if q.bypass {
+		return dst, heap.FastDeclined
+	}
 	return heap.RealmAppendPackedJSONNumbers(q.realm, dst, o, n)
 }
 
 // ReverseElements reverses the order of the elements of the array o.
 func (q Context) ReverseElements(o *heap.Object) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmReverseElements(q.realm, o)
 }
 
 // CopyArrayFromPlain returns a new array with a copy of the elements of o when o is a dense plain
 // array whose iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
 func (q Context) CopyArrayFromPlain(o *heap.Object) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	if heap.ObjectKind(o) != heap.KindArray || !heap.RealmArrayIterationPlain(q.realm, o) {
 		return nil, false
 	}
@@ -208,12 +262,18 @@ func (q Context) CopyArrayFromPlain(o *heap.Object) (*heap.Object, bool) {
 // CopyElementRange returns a new array with the elements of the array o from start up to end,
 // as Array.prototype.slice creates it. A range that ends before it starts is empty.
 func (q Context) CopyElementRange(o *heap.Object, start, end int64) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmCopyElementRange(q.realm, o, start, end)
 }
 
 // CopyElementsReversed returns a new array with the elements of the array o in reverse order, as
 // Array.prototype.toReversed creates it. It reports false when it did nothing.
 func (q Context) CopyElementsReversed(o *heap.Object) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmCopyElementsReversed(q.realm, o)
 }
 
@@ -221,6 +281,9 @@ func (q Context) CopyElementsReversed(o *heap.Object) (*heap.Object, bool) {
 // where items replace skip elements from start, as Array.prototype.toSpliced creates it. start and
 // skip must be within the length. It reports false when it did nothing.
 func (q Context) CopyElementsSpliced(o *heap.Object, n, start, skip int64, items []heap.Value) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmCopyElementsSpliced(q.realm, o, n, start, skip, items)
 }
 
@@ -228,6 +291,9 @@ func (q Context) CopyElementsSpliced(o *heap.Object, n, start, skip int64, items
 // the removed elements as a new array, as Array.prototype.splice creates it.
 // length is the length of o that start and del were checked against.
 func (q Context) SpliceElements(o *heap.Object, length, start, del int64, items []heap.Value) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmSpliceElements(q.realm, o, length, start, del, items)
 }
 
@@ -238,6 +304,9 @@ func (q Context) SpliceElements(o *heap.Object, length, start, del int64, items 
 // new length is at most [heap.MaxArrayIndex]+1. It reports false and leaves dst as it is
 // otherwise.
 func (q Context) AppendElementsOf(dst *heap.Object, n int64, src *heap.Object) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmAppendElementsOf(q.realm, dst, n, src)
 }
 
@@ -245,6 +314,9 @@ func (q Context) AppendElementsOf(dst *heap.Object, n int64, src *heap.Object) b
 // property with an integer index from i to j-1. It returns i when that is not known without running
 // JavaScript, and an index below the greatest one when that is far from i.
 func (q Context) SkipHoles(o *heap.Object, i, end int64) int64 {
+	if q.bypass {
+		return i
+	}
 	return heap.RealmSkipHoles(q.realm, o, i, end)
 }
 
@@ -252,12 +324,18 @@ func (q Context) SkipHoles(o *heap.Object, i, end int64) int64 {
 // have a property with an integer index from j+1 to i. It returns i when that is not known without
 // running JavaScript, and an index above the least one when that is far from i.
 func (q Context) SkipHolesBackward(o *heap.Object, i, end int64) int64 {
+	if q.bypass {
+		return i
+	}
 	return heap.RealmSkipHolesBackward(q.realm, o, i, end)
 }
 
 // PlainDenseArray returns the object and element count of v when v is a plain dense array whose
 // iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
 func (q Context) PlainDenseArray(v heap.Value) (*heap.Object, int, bool) {
+	if q.bypass {
+		return nil, 0, false
+	}
 	o := heap.ValueRawObject(v)
 	if o == nil || heap.ObjectKind(o) != heap.KindArray || !heap.RealmArrayIterationPlain(q.realm, o) || !heap.ObjectElementsPlain(o) {
 		return nil, 0, false
@@ -269,5 +347,8 @@ func (q Context) PlainDenseArray(v heap.Value) (*heap.Object, int, bool) {
 // reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
 // as far as they reach, and returns how many it stored.
 func (q Context) StoreTypedArrayNumbers(t *heap.TypedArray, offset int, src *heap.Object, n int) int {
+	if q.bypass {
+		return 0
+	}
 	return heap.RealmStoreTypedArrayNumbers(q.realm, t, offset, src, n)
 }

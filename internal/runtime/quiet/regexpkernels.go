@@ -938,6 +938,9 @@ func StringMatchKernel(q Context, this, pat heap.Value) (heap.Value, bool) {
 // When kernel is true, failures decline without mutating r; otherwise lastIndex and legacy match
 // properties are committed even before returning UnmodifiedStackOverflow.
 func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, kernel bool) (heap.Value, UnmodifiedStatus) {
+	if q.bypass {
+		return heap.Undefined, UnmodifiedDeclined
+	}
 	size := s.StringLength()
 	maxLen := heap.MaxValueSliceLen()
 	if kernel && int64(size) >= maxLen {
@@ -1024,6 +1027,9 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 // It handles global and non-global (non-sticky) flags, UTF-16/WTF-8 subjects, and all
 // GetSubstitution sequences including named captures.
 func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Value, template wtf8.String) (heap.Value, UnmodifiedStatus) {
+	if q.bypass {
+		return heap.Undefined, UnmodifiedDeclined
+	}
 	if v, ok := q.RegExpLastIndex(rx); !ok || !v.IsNumber() {
 		return heap.Undefined, UnmodifiedDeclined
 	}
@@ -1225,7 +1231,7 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 // makes, when [Context.UnmodifiedRegExpMatcher] accepts r. It returns [heap.FastOverflow] when
 // the result would exceed [heap.MaxValueSliceLen], or [heap.FastDeclined] otherwise.
 func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value, lim uint32, unicodeMatching bool) (result heap.Value, status heap.FastResult) {
-	if qx.UnmodifiedRegExpMatcher(r) == nil {
+	if qx.bypass || qx.UnmodifiedRegExpMatcher(r) == nil {
 		return heap.Undefined, heap.FastDeclined
 	}
 	maxLen := heap.MaxValueSliceLen()

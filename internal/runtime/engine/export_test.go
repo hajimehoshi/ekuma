@@ -277,9 +277,14 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 	}
 }
 
-// SetDisableQuietKernels disables quiet native fast kernels on cx for differential tests.
+// SetBypassAllFastPaths disables interpreter quiet kernels and direct quiet fast paths on cx for differential tests.
+func SetBypassAllFastPaths(cx *ExecutionContext, bypass bool) {
+	cx.disableQuietKernels = bypass
+}
+
+// SetDisableQuietKernels disables quiet native fast kernels and direct quiet fast paths on cx for differential tests.
 func SetDisableQuietKernels(cx *ExecutionContext, disable bool) {
-	cx.disableQuietKernels = disable
+	SetBypassAllFastPaths(cx, disable)
 }
 
 // UnfuseFunc clones f and its nested Protos into an unoptimized reference form that still passes

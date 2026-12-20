@@ -335,7 +335,7 @@ func objectToString(cx *engine.ExecutionContext, o *value.Object) value.Value {
 
 // setIntegrity implements SetIntegrityLevel. frozen selects frozen over sealed.
 func setIntegrity(cx *engine.ExecutionContext, o *value.Object, frozen bool) {
-	if cx.Quiet().SealOrFreezePlain(o, frozen) {
+	if !cx.Quiet().Bypass() && cx.Quiet().SealOrFreezePlain(o, frozen) {
 		return
 	}
 	if !cx.PreventExtensions(o) {

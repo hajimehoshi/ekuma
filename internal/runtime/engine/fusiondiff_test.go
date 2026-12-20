@@ -1876,6 +1876,16 @@ func TestRegExpQuietDifferential(t *testing.T) {
 				return [e1 ? [e1[0], e1[1], e1[2], e1.index] : null, li1, t1, li2, srch, sp, RegExp.$1, RegExp.$2];
 			})()`,
 		},
+		{
+			name: "replaceAll_and_legacy_captures",
+			src: `(function() {
+				const r = /([a-z]+)(\d+)/g;
+				const s = "a1-b22-c333".replaceAll(r, "[$2:$1]");
+				const r2 = /(?<k>[a-z]+)=(?<v>\d+)/g;
+				const s2 = "x=10 y=20".replaceAll(r2, "$<v>/$<k>");
+				return [s, s2, r.lastIndex, r2.lastIndex, RegExp.$1, RegExp.$2, RegExp.lastMatch];
+			})()`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1889,6 +1899,98 @@ func TestRegExpQuietDifferential(t *testing.T) {
 			gotSlow := run(true)
 			if gotQuiet != gotSlow {
 				t.Errorf("%s diverged:\nquiet: %s\nslow:  %s", tc.name, gotQuiet, gotSlow)
+			}
+		})
+	}
+}
+
+func TestBuiltinFastPathDifferential(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "array_join_splice_reverse_slice",
+			src: `(function() {
+				const a = [1, 2, 3, 4, 5];
+				const j1 = a.join("-");
+				const j2 = ["a", "b", "c"].join(":");
+				const j3 = [1, , 3].join(",");
+				const sl = a.slice(1, 4);
+				const sp = a.splice(1, 2, 20, 30, 40);
+				a.reverse();
+				const tr = a.toReversed();
+				const ts = a.toSpliced(1, 2, 99);
+				return [j1, j2, j3, sl, sp, a, tr, ts];
+			})()`,
+		},
+		{
+			name: "array_mutators_and_search",
+			src: `(function() {
+				const a = [10, 20, 30];
+				const p = a.push(40, 50);
+				const u = a.unshift(1, 2);
+				const sh = a.shift();
+				a.copyWithin(1, 3, 5);
+				a.fill(7, 2, 4);
+				const idx = a.indexOf(7);
+				const lidx = a.lastIndexOf(7);
+				const inc = a.includes(40);
+				const cat = a.concat([100, 200]);
+				const fr = Array.from(cat);
+				return [p, u, sh, a, idx, lidx, inc, cat, fr];
+			})()`,
+		},
+		{
+			name: "typedarray_from_dense_array",
+			src: `(function() {
+				const src = [1, 2, 3, 4, 5];
+				const a = new Int32Array(src);
+				const b = Float64Array.from(src);
+				const c = new Uint8Array(6);
+				c.set(src, 1);
+				return [Array.from(a), Array.from(b), Array.from(c)];
+			})()`,
+		},
+		{
+			name: "object_assign_entries_values_freeze_seal",
+			src: `(function() {
+				const src = { a: 1, b: 2, c: 3 };
+				const dst = Object.assign({ a: 0, z: 9 }, src);
+				const ents = Object.entries(dst);
+				const vals = Object.values(dst);
+				const sealed = Object.seal({ x: 1, y: 2 });
+				const frozen = Object.freeze({ x: 1, y: 2 });
+				return [dst, ents, vals, Object.isSealed(sealed), Object.isFrozen(frozen)];
+			})()`,
+		},
+		{
+			name: "map_and_set_copy_and_groupby",
+			src: `(function() {
+				const m1 = new Map([["a", 1], ["b", 2]]);
+				const m2 = new Map(m1);
+				const s1 = new Set([10, 20, 30]);
+				const s2 = new Set(s1);
+				const g = Map.groupBy([1, 2, 3, 4], (x) => x % 2);
+				return [Array.from(m2.entries()), Array.from(s2.values()), Array.from(g.entries())];
+			})()`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(bypass bool) string {
+				cx := newDiffContextTier(t, engine.ExecTierDefault)
+				engine.SetBypassAllFastPaths(cx, bypass)
+				if cx.Quiet().Bypass() != bypass {
+					t.Fatalf("cx.Quiet().Bypass() = %v, want %v", cx.Quiet().Bypass(), bypass)
+				}
+				v, err := runScript(cx, "builtindiff.js", tc.src)
+				return snapshotOutcomeWithStack(cx, v, err)
+			}
+			gotFast := run(false)
+			gotBypass := run(true)
+			if gotFast != gotBypass {
+				t.Errorf("%s diverged:\nfast:   %s\nbypass: %s", tc.name, gotFast, gotBypass)
 			}
 		})
 	}

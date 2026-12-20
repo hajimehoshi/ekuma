@@ -29,6 +29,9 @@ type Context struct {
 	// discard says that the caller discards the return value of a method kernel, so the kernel
 	// may return Undefined after performing all observable effects.
 	discard bool
+
+	// bypass disables optional fast paths so differential tests exercise generic fallbacks.
+	bypass bool
 }
 
 // Realm returns the realm to which q is bound.
@@ -36,10 +39,23 @@ func (q Context) Realm() *heap.RealmPart {
 	return q.realm
 }
 
+// Bypass reports whether optional fast paths are disabled on q.
+func (q Context) Bypass() bool {
+	return q.bypass
+}
+
 // ContextOf returns the quiet context of the realm that embeds r.
 func ContextOf(r *heap.RealmPart) Context {
 	return Context{
 		realm: r,
+	}
+}
+
+// ContextOfBypass returns the quiet context of the realm that embeds r with the given bypass flag.
+func ContextOfBypass(r *heap.RealmPart, bypass bool) Context {
+	return Context{
+		realm:  r,
+		bypass: bypass,
 	}
 }
 

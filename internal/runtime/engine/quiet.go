@@ -9,7 +9,7 @@ import (
 
 // Quiet returns the quiet context of the realm of cx.
 func (cx *ExecutionContext) Quiet() quiet.Context {
-	return quiet.ContextOf(cx.realmPart)
+	return quiet.ContextOfBypass(cx.realmPart, cx.disableQuietKernels)
 }
 
 // quietDiscard returns the quiet context of the realm of cx with the given discard flag.

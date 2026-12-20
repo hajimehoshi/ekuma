@@ -91,6 +91,9 @@ func iterationUnobservable(q Context, o, proto, iter, iterProto, next *heap.Obje
 // NewMapCopy returns the Map that the constructor makes with proto from iterable when that calls
 // the original methods of a Map only. It reports false otherwise.
 func NewMapCopy(q Context, proto *heap.Object, iterable heap.Value) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	src := MapData(iterable)
 	if src == nil || proto != q.intrinsic(heap.IntrinsicMapPrototype) {
 		return nil, false
@@ -107,6 +110,9 @@ func NewMapCopy(q Context, proto *heap.Object, iterable heap.Value) (*heap.Objec
 // NewSetCopy returns the Set that the constructor makes with proto from iterable when that calls
 // the original methods of a Set only. It reports false otherwise.
 func NewSetCopy(q Context, proto *heap.Object, iterable heap.Value) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	src := SetData(iterable)
 	if src == nil || proto != q.intrinsic(heap.IntrinsicSetPrototype) {
 		return nil, false

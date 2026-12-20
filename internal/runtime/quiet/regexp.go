@@ -134,12 +134,18 @@ func (q Context) UpdateLegacyRegExpStaticProperties(s heap.Value, caps []int) {
 // RegExpLastIndex returns the value of the own lastIndex property of o, or false when o may not
 // have it as a writable data property where ExecutionContext.RegExpAlloc puts it.
 func (q Context) RegExpLastIndex(o *heap.Object) (heap.Value, bool) {
+	if q.bypass {
+		return heap.Undefined, false
+	}
 	return heap.RealmRegExpLastIndex(q.realm, o)
 }
 
 // SetRegExpLastIndex sets the own lastIndex property of o to v and reports true, or reports
 // false when o may not have it as a writable data property where ExecutionContext.RegExpAlloc puts it.
 func (q Context) SetRegExpLastIndex(o *heap.Object, v heap.Value) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmSetRegExpLastIndex(q.realm, o, v)
 }
 
@@ -149,5 +155,8 @@ func (q Context) SetRegExpLastIndex(o *heap.Object, v heap.Value) bool {
 // otherwise. When it is not nil, those properties are the only ones that reading the recorded keys
 // from o finds, and lastIndex is an ordinary data property.
 func (q Context) UnmodifiedRegExpMatcher(o *heap.Object) *regexp.Regexp {
+	if q.bypass {
+		return nil
+	}
 	return heap.RealmUnmodifiedRegExpMatcher(q.realm, o)
 }

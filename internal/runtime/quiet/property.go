@@ -10,6 +10,9 @@ import (
 // HasPropertyPlain is HasProperty of o and the named key when finding out runs no code. ok is
 // false otherwise.
 func (q Context) HasPropertyPlain(o, key *heap.Object) (has, ok bool) {
+	if q.bypass {
+		return false, false
+	}
 	switch heap.RealmLookup(q.realm, o, key).Kind() {
 	case heap.LookupSlot, heap.LookupLength:
 		return true, true
@@ -22,6 +25,9 @@ func (q Context) HasPropertyPlain(o, key *heap.Object) (has, ok bool) {
 // HasOwnPropertyPlain is HasOwnProperty of o and the key k when finding out neither throws nor
 // runs code, and takes a short time. It reports false as ok otherwise.
 func (q Context) HasOwnPropertyPlain(o *heap.Object, k heap.Value) (has, ok bool) {
+	if q.bypass {
+		return false, false
+	}
 	return heap.RealmHasOwnPropertyPlain(q.realm, o, k)
 }
 
@@ -46,6 +52,9 @@ func (q Context) Delegates(o *heap.Object) bool {
 // GetVWithoutCall is GetV(v, key) when that runs no code and does not throw. ok is false
 // otherwise.
 func (q Context) GetVWithoutCall(v heap.Value, key *heap.Object) (val heap.Value, ok bool) {
+	if q.bypass {
+		return heap.Undefined, false
+	}
 	return heap.RealmGetVWithoutCall(q.realm, v, key, nil)
 }
 
@@ -65,12 +74,18 @@ func (q Context) inheritsMethod(o, proto, key, method *heap.Object) bool {
 // AssignDataProperties copies the own enumerable properties of from to to as Object.assign does,
 // when that is known to run no code, and reports whether it did.
 func (q Context) AssignDataProperties(to, from *heap.Object) bool {
+	if q.bypass {
+		return false
+	}
 	return heap.RealmAssignDataProperties(q.realm, to, from)
 }
 
 // PlainEnumerableOwn returns the values or [key, value] pairs of the own enumerable string-keyed
 // properties of o when o is an ordinary object with only plain data properties and no elements.
 func (q Context) PlainEnumerableOwn(o *heap.Object, entries bool) ([]heap.Value, bool) {
+	if q.bypass {
+		return nil, false
+	}
 	return heap.RealmPlainEnumerableOwn(q.realm, o, entries)
 }
 
