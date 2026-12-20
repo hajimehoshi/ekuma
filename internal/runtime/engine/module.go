@@ -322,8 +322,13 @@ func (m *Module) isCyclic() bool {
 	return m.node.Code() != nil
 }
 
+func (m *Module) setEvalStatus(status moduleStatus) {
+	m.status = status
+	m.ref.realm.context.moduleEvaluations.statusEpoch++
+}
+
 func (m *Module) markEvaluated() {
-	m.status = moduleEvaluated
+	m.setEvalStatus(moduleEvaluated)
 	m.cycleAsync = nil
 	m.releaseExecution()
 }

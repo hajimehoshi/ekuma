@@ -20,10 +20,12 @@ import (
 // non-TLA modules during a downward evaluation walk.
 type asyncDepsCache map[*Module][]*Module
 
-// moduleEvaluations tracks the evaluation order of the modules of an agent.
+// moduleEvaluations tracks the evaluation order and status transitions of the modules of an agent.
 type moduleEvaluations struct {
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
 	asyncOrder int
+	// statusEpoch increments whenever a cyclic module changes evaluation status.
+	statusEpoch uint64
 }
 
 // nextAsyncOrder returns a new [[AsyncEvaluationOrder]], greater than all the earlier ones.
@@ -235,6 +237,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	// while this walk is suspended in a module body.
 	var dfsIndex int
 	cache := make(asyncDepsCache)
+	cacheEpoch := cx.moduleEvaluations.statusEpoch
 	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
 	// when m was evaluated with an error, and reports in its last result whether it pushed a
 	// frame for m.
@@ -251,11 +254,11 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		case moduleEvaluating:
 			return heap.Undefined, true, false
 		}
-		m.status = moduleEvaluating
-
-		if _, stale := cache[m]; stale {
+		if _, stale := cache[m]; stale || cx.moduleEvaluations.statusEpoch != cacheEpoch {
 			cache = make(asyncDepsCache)
 		}
+		m.setEvalStatus(moduleEvaluating)
+		cacheEpoch = cx.moduleEvaluations.statusEpoch
 		m.dfsIndex = dfsIndex
 		m.dfsAncestorIndex = dfsIndex
 		dfsIndex++
@@ -329,13 +332,17 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
 				s.cycleRoot = m
+				ownTransition := cx.moduleEvaluations.statusEpoch == cacheEpoch
 				if s.asyncOrder <= 0 {
 					s.markEvaluated()
 				} else {
-					s.status = moduleEvaluatingAsync
+					s.setEvalStatus(moduleEvaluatingAsync)
 					if s != m {
 						m.cycleAsync = append(m.cycleAsync, s)
 					}
+				}
+				if ownTransition {
+					cacheEpoch = cx.moduleEvaluations.statusEpoch
 				}
 				if s == m {
 					break
@@ -622,10 +629,44 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	m.markEvaluated()
 	m.resolveEvaluation()
 
+	var pacer poll.Pacer
+	// Retire failed-SCC dependents only after a dependency actually fulfills,
+	// so unexecuted synchronous modules in execList still propagate rejections
+	// into failed-SCC members if they throw.
+	retireFailedParents := func(root *Module) {
+		retireWork := []*Module{root}
+		for len(retireWork) > 0 {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
+			mod := retireWork[len(retireWork)-1]
+			retireWork = retireWork[:len(retireWork)-1]
+			for p := range mod.asyncParents.parents(cx) {
+				pacer.Steps(cx, modulePollStep)
+				if p.hasError || p.asyncOrder == asyncOrderDone || p.status == moduleEvaluated {
+					continue
+				}
+				if p.cycleRoot == nil || !p.cycleRoot.hasError {
+					continue
+				}
+				delete(p.asyncDeps, mod)
+				if len(p.asyncDeps) != 0 {
+					continue
+				}
+				p.asyncDeps = nil
+				p.asyncOrder = asyncOrderDone
+				p.markEvaluated()
+				retireWork = append(retireWork, p)
+			}
+			if mod != root {
+				mod.asyncParents.clear()
+			}
+		}
+	}
+	retireFailedParents(m)
+
 	// GatherAvailableAncestors. Keep each ancestor's parents until its
 	// execution succeeds so rejection still reaches them if it throws.
 	work := []*Module{m}
-	var pacer poll.Pacer
 	var execList []*Module
 	inList := map[*Module]bool{}
 	for len(work) > 0 {
@@ -635,6 +676,9 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		work = work[:len(work)-1]
 		for p := range mod.asyncParents.parents(cx) {
 			pacer.Steps(cx, modulePollStep)
+			if p.cycleRoot != nil && p.cycleRoot.hasError {
+				continue
+			}
 			delete(p.asyncDeps, mod)
 			if inList[p] || p.hasError || p.asyncOrder == asyncOrderDone {
 				continue
@@ -644,12 +688,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				continue
 			}
 			p.asyncDeps = nil
-			if p.cycleRoot != nil && p.cycleRoot.hasError {
-				p.asyncOrder = asyncOrderDone
-				p.markEvaluated()
-				work = append(work, p)
-				continue
-			}
 			execList = append(execList, p)
 			inList[p] = true
 			if !p.node.Code().HasTLA {
@@ -693,6 +731,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			p.markEvaluated()
 
 			p.resolveEvaluation()
+			retireFailedParents(p)
 			p.asyncParents.clear()
 		}
 	}

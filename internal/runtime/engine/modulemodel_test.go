@@ -1271,3 +1271,128 @@ func TestRejectedModuleReleasesTemporaryRealm(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleAsyncDepsCacheInvalidatedByNestedSyncEval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sSrc string
+	}{
+		{
+			name: "SyncBody",
+			sSrc: `try { globalThis.__dNS.x; } catch {}`,
+		},
+		{
+			name: "TLASyncPrefix",
+			sSrc: `try { globalThis.__dNS.x; } catch {} await Promise.resolve();`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFailedSCCFixture(t, map[string]string{
+				"t.mjs":      `import "./holder.mjs"; await __gate("t"); throw globalThis.__errT;`,
+				"holder.mjs": `import defer * as d from "./d.mjs"; globalThis.__dNS = d;`,
+				"d.mjs":      `import "./t.mjs"; export const x = 1;`,
+				"w.mjs":      `import "./d.mjs"; export const w = 2;`,
+				"s.mjs":      tc.sSrc,
+				"r2.mjs":     `import defer * as w2 from "./w.mjs"; __log("r2");`,
+				"entry.mjs":  `import "./s.mjs"; import "./r2.mjs"; import defer * as w1 from "./w.mjs";`,
+			})
+			errT := f.evalScript(`globalThis.__errT = new Error("errT"); globalThis.__errT;`)
+
+			// First evaluate t.mjs so holder.mjs captures d's deferred namespace
+			// and t.mjs ends in moduleEvaluated with HasTLA && hasError while
+			// d.mjs remains moduleLinked.
+			pT, err := f.mods["t.mjs"].Evaluate()
+			if err != nil {
+				t.Fatalf("Evaluate(t) failed: %v", err)
+			}
+			f.drain()
+			f.resolveGate("t")
+			if state, reason := engine.PromiseStateOf(pT); state != engine.PromiseRejected || !sameObject(reason, errT) {
+				t.Fatalf("t promise = (%v, %v), want rejected with errT", state, reason)
+			}
+
+			// entry.mjs caches w -> [t] and d -> [t] in its evaluationList,
+			// then s.mjs triggers evaluateModuleSync(d) which transitions d to
+			// moduleEvaluated. r2.mjs must not observe the stale cache entry
+			// for w and must execute before entry.mjs reaches t.
+			pEntry, err := f.mods["entry.mjs"].Evaluate()
+			if err != nil {
+				t.Fatalf("Evaluate(entry) failed: %v", err)
+			}
+			f.drain()
+			if state, reason := engine.PromiseStateOf(pEntry); state != engine.PromiseRejected || !sameObject(reason, errT) {
+				t.Errorf("entry promise = (%v, %v), want rejected with errT", state, reason)
+			}
+			var ranR2 bool
+			for _, entry := range f.logs {
+				if entry == "r2" {
+					ranR2 = true
+				}
+			}
+			if !ranR2 {
+				t.Error("r2.mjs did not execute after nested evaluateModuleSync transitioned d.mjs")
+			}
+		})
+	}
+}
+
+func TestModuleFailedSCCSyncDepThrows(t *testing.T) {
+	f := newFailedSCCFixture(t, map[string]string{
+		"m0.mjs":   `import "./m1.mjs"; import "./b.mjs"; import "./p2.mjs"; await Promise.resolve();`,
+		"m1.mjs":   `await __gate("m1"); throw globalThis.__err1;`,
+		"b.mjs":    `import "./m0.mjs"; import "./mod.mjs"; await Promise.resolve(); __log("b"); export const val = 2;`,
+		"p2.mjs":   `import "./m0.mjs"; import "./b.mjs"; await Promise.resolve(); __log("p2"); export const val = 3;`,
+		"mod.mjs":  `import "./slow.mjs"; throw globalThis.__errMod;`,
+		"slow.mjs": `await __gate("slow");`,
+	})
+	err1 := f.evalScript(`globalThis.__err1 = new Error("err1"); globalThis.__err1;`)
+	errMod := f.evalScript(`globalThis.__errMod = new Error("errMod"); globalThis.__errMod;`)
+
+	p0, err := f.mods["m0.mjs"].Evaluate()
+	if err != nil {
+		t.Fatalf("Evaluate(m0) failed: %v", err)
+	}
+	f.drain()
+
+	// Fail the SCC first, then let slow.mjs fulfill so mod.mjs runs and throws
+	// synchronously during asyncModuleExecutionFulfilled.
+	f.resolveGate("m1")
+	f.resolveGate("slow")
+
+	if state, reason := engine.PromiseStateOf(p0); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("m0 promise = (%v, %v), want rejected with err1", state, reason)
+	}
+	for _, entry := range f.logs {
+		if entry == "b" || entry == "p2" {
+			t.Errorf("unstarted module %s executed after its SCC failed", entry)
+		}
+	}
+	f.checkAllEvaluated("m0.mjs", "m1.mjs", "b.mjs", "p2.mjs", "mod.mjs", "slow.mjs")
+
+	// Static import enters b directly and observes b's [[EvaluationError]] (errMod).
+	pStaticB := f.evalModule("staticb.mjs", `import "./b.mjs";`)
+	if state, reason := engine.PromiseStateOf(pStaticB); state != engine.PromiseRejected || !sameObject(reason, errMod) {
+		t.Errorf("static import b = (%v, %v), want rejected with errMod", state, reason)
+	}
+
+	// Static import defer observes b's and p2's own [[EvaluationError]] (errMod).
+	pStaticDeferB := f.evalModule("staticdeferb.mjs", `import defer * as ns from "./b.mjs"; export { ns };`)
+	if state, reason := engine.PromiseStateOf(pStaticDeferB); state != engine.PromiseRejected || !sameObject(reason, errMod) {
+		t.Errorf("static import defer b = (%v, %v), want rejected with errMod", state, reason)
+	}
+	pStaticDeferP2 := f.evalModule("staticdeferp2.mjs", `import defer * as ns from "./p2.mjs"; export { ns };`)
+	if state, reason := engine.PromiseStateOf(pStaticDeferP2); state != engine.PromiseRejected || !sameObject(reason, errMod) {
+		t.Errorf("static import defer p2 = (%v, %v), want rejected with errMod", state, reason)
+	}
+
+	// Dynamic import.defer evaluates b (HasTLA && hasError), redirecting to m0 (err1).
+	pDynDeferB := f.evalScript(`import.defer("./b.mjs")`)
+	if state, reason := engine.PromiseStateOf(pDynDeferB); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("import.defer(b) = (%v, %v), want rejected with err1", state, reason)
+	}
+	// Dynamic import() redirects to m0 (err1).
+	pDynB := f.evalScript(`import("./b.mjs")`)
+	if state, reason := engine.PromiseStateOf(pDynB); state != engine.PromiseRejected || !sameObject(reason, err1) {
+		t.Errorf("import(b) = (%v, %v), want rejected with err1", state, reason)
+	}
+}
