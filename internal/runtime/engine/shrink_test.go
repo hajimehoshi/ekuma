@@ -4,10 +4,15 @@
 package engine_test
 
 import (
+	"runtime"
+	"strings"
 	"testing"
+	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // TestArrayStorageShrinks tests that removing most elements of an array gives up the storage
@@ -412,4 +417,34 @@ func TestIdleOpenUpvalsShrink(t *testing.T) {
 	if got := engine.OpenUpvalsCap(cx); got > 256 {
 		t.Errorf("OpenUpvalsCap = %d after outermost exit, want <= 256", got)
 	}
+}
+
+func TestIdleRegExpMatcherShrink(t *testing.T) {
+	cx := newTestContext(t)
+	m := heap.SpaceRegExpMatcher(engine.SpaceOf(cx))
+	re, err := regexp.Compile(nil, wtf8.String(strings.Repeat("(a)", 300)+"z"), 0)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	wOut := func() weak.Pointer[int] {
+		out, err := re.Match(nil, m, wtf8.String(strings.Repeat("a", 300)+"z"), 0)
+		if err != nil || len(out) == 0 {
+			t.Fatalf("Match: out=%d err=%v", len(out), err)
+		}
+		return weak.Make(&out[0])
+	}()
+	// Outermost exit must release oversized matcher buffers without requiring another match.
+	if _, err := runScript(cx, "idle", "0"); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	for range 5 {
+		runtime.GC()
+		if wOut.Value() == nil {
+			break
+		}
+	}
+	if wOut.Value() != nil {
+		t.Error("Space RegExp matcher retained oversized output buffer after outermost exit")
+	}
+	runtime.KeepAlive(cx)
 }

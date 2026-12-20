@@ -192,6 +192,7 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 		if outermost {
 			heap.SpaceClearKeptObjects(cx.space)
 			heap.SpaceReleaseTransCache(cx.space)
+			heap.SpaceRegExpMatcher(cx.space).ReleaseIdle()
 			cx.clearStale()
 			cx.releaseFrames()
 			cx.releaseOpenUpvals()

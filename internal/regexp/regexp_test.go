@@ -1767,12 +1767,25 @@ func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
 			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
 	}
 
-	// Match with >300 captures, verify Span works, then run a small match and verify caps shrink.
+	// Match with >300 captures, verify Span works, then ReleaseIdle drops oversized buffers.
 	if got := mustMatch(t, bigRe, nil, &m, wtf8.String(strings.Repeat("a", 300)+"z"), 0); got == nil {
 		t.Fatal("expected match")
 	}
 	if start, end := m.Span(300); start.Byte != 299 || end.Byte != 300 {
 		t.Errorf("Span(300) = (%v, %v), want (299, 300)", start, end)
+	}
+	m.ReleaseIdle()
+	_, capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap = regexp.MatcherCapacitiesForTest(&m)
+	if capsCap > regexp.MaxIdleCapturesForTest || outCap > regexp.MaxIdleCapturesForTest ||
+		orderCap > regexp.MaxIdleCapturesForTest || capsLowCap > regexp.MaxIdleCapturesForTest ||
+		regsCap > regexp.MaxIdleRegsForTest || looksCap > regexp.MaxIdleLooksForTest {
+		t.Errorf("oversized capacities after ReleaseIdle: caps=%d out=%d order=%d capsLow=%d regs=%d looks=%d",
+			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
+	}
+
+	// Match with >300 captures, then run a small match and verify caps shrink.
+	if got := mustMatch(t, bigRe, nil, &m, wtf8.String(strings.Repeat("a", 300)+"z"), 0); got == nil {
+		t.Fatal("expected match")
 	}
 	smallRe := mustCompile(t, "a", "")
 	if got := mustMatch(t, smallRe, nil, &m, "a", 0); got == nil {

@@ -148,6 +148,20 @@ func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, s
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
+// ReleaseIdle drops oversized capture and output buffers retained from a previous match.
+func (m *Matcher) ReleaseIdle() {
+	if cap(m.caps) > maxIdleCaptures {
+		m.caps = nil
+		m.dirty = 0
+	}
+	if cap(m.out) > maxIdleCaptures {
+		m.out = nil
+	}
+	if cap(m.capsLow) > maxIdleCaptures {
+		m.capsLow = nil
+	}
+}
+
 func (m *Matcher) release(matched bool) {
 	m.s = ""
 	m.asciiS = ""
@@ -166,16 +180,7 @@ func (m *Matcher) release(matched bool) {
 		m.order = nil
 	}
 	if !matched {
-		if cap(m.caps) > maxIdleCaptures {
-			m.caps = nil
-			m.dirty = 0
-		}
-		if cap(m.out) > maxIdleCaptures {
-			m.out = nil
-		}
-		if cap(m.capsLow) > maxIdleCaptures {
-			m.capsLow = nil
-		}
+		m.ReleaseIdle()
 	}
 }
 
@@ -204,16 +209,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	// matches still polls.
 	m.poller = poller
 	if prog.ncaps <= maxIdleCaptures {
-		if cap(m.caps) > maxIdleCaptures {
-			m.caps = nil
-			m.dirty = 0
-		}
-		if cap(m.out) > maxIdleCaptures {
-			m.out = nil
-		}
-		if cap(m.capsLow) > maxIdleCaptures {
-			m.capsLow = nil
-		}
+		m.ReleaseIdle()
 	}
 	if cap(m.caps) < prog.ncaps {
 		m.caps = make([]int, prog.ncaps)
