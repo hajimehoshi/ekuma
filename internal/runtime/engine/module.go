@@ -44,15 +44,21 @@ type ModuleRequest struct {
 }
 
 // requestKey returns the key of r in [[LoadedModules]]: requests are equal when their keys are.
-func requestKey(r ModuleRequest) string {
+func requestKey(p poll.Poller, r ModuleRequest) string {
 	var b strings.Builder
+	var pacer poll.Pacer
+	var lenBuf [24]byte
 	add := func(s wtf8.String) {
-		b.WriteString(strconv.Itoa(len(s)))
+		b.Write(strconv.AppendInt(lenBuf[:0], int64(len(s)), 10))
 		b.WriteByte(':')
-		b.WriteString(string(s))
+		for start, end := range poll.Ranges(p, len(s), poll.Interval) {
+			pacer.Steps(p, end-start)
+			b.WriteString(string(s[start:end]))
+		}
 	}
 	add(r.Specifier)
 	for _, a := range r.Attributes {
+		pacer.Step(p)
 		add(a.Key)
 		add(a.Value)
 	}
@@ -458,11 +464,14 @@ func (cx *ExecutionContext) errorValue(r *realm, err error) heap.Value {
 // [[LoadedModules]], or loads it with HostLoadImportedModule and records it. ok is false
 // when loading fails, and the result is the error to throw then.
 func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRequest) (m *Module, e heap.Value, ok bool) {
-	k := requestKey(req)
+	r := ref.realm
+	if len(ref.loaded) == 0 && cx.modules.load == nil {
+		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
+	}
+	k := requestKey(cx, req)
 	if m := ref.loaded[k]; m != nil {
 		return m, heap.Undefined, true
 	}
-	r := ref.realm
 	if cx.modules.load == nil {
 		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
 	}

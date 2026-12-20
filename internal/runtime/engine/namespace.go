@@ -65,13 +65,13 @@ func (m *Module) newNamespace(deferred bool) *heap.Object {
 	}
 	ns := &moduleNamespace{
 		module:   m,
-		keys:     make([]heap.PropKey, len(exports)),
-		targets:  make([]modulegraph.Resolution[*Module], len(exports)),
-		index:    make(map[heap.PropKey]int, len(exports)),
+		keys:     poll.MakeSlice[heap.PropKey](cx, len(exports)),
+		targets:  poll.MakeSlice[modulegraph.Resolution[*Module]](cx, len(exports)),
+		index:    poll.MakeMap[heap.PropKey, int](cx, len(exports)),
 		deferred: deferred,
 	}
 	for i, e := range exports {
-		pacer.Step(cx)
+		pacer.Steps(cx, modulePollStep+len(e.Name))
 		k := cx.ToPropertyKey(heap.ObjectValue(cx.Intern(wtf8.String(e.Name))))
 		ns.keys[i] = k
 		ns.targets[i] = e.Resolution
@@ -187,11 +187,11 @@ func (cx *ExecutionContext) namespaceDefineOwnProperty(o *heap.Object, k heap.Pr
 // namespaceOwnKeys implements [[OwnPropertyKeys]] of the module namespace object o.
 func (cx *ExecutionContext) namespaceOwnKeys(o *heap.Object) []heap.PropKey {
 	exports := cx.namespaceExports(o).keys
-	n := int64(len(exports)) + int64(heap.ObjectShape(o).Count())
-	if n > heap.MaxValueSliceLen() {
+	ownCount := heap.ObjectShape(o).Count()
+	if int64(len(exports))+int64(ownCount) > heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
-	keys := make([]heap.PropKey, len(exports), n)
+	keys := poll.MakeSliceCap[heap.PropKey](cx, len(exports), len(exports)+int(ownCount))
 	Copy(cx, keys, exports)
 	for i, k := range heap.ObjectShape(o).Keys() {
 		cx.PollAt(int64(i))

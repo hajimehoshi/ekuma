@@ -48,7 +48,7 @@ func (a *asyncState) dequeue(cx *ExecutionContext) asyncGeneratorRequest {
 	} else if a.head >= maxIdleAsyncRequests && a.head*2 >= len(a.queue) {
 		n := len(a.queue) - a.head
 		if n < cap(a.queue)/4 {
-			q := make([]asyncGeneratorRequest, n, 2*n)
+			q := poll.MakeSliceCap[asyncGeneratorRequest](cx, n, 2*n)
 			Copy(cx, q, a.queue[a.head:])
 			a.queue = q
 			a.head = 0

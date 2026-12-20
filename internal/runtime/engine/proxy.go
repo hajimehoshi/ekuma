@@ -460,8 +460,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *heap.Object) []heap.PropKey {
 	const name = "ownKeys"
 	keys := cx.propertyKeyList(cx.callTrap(trap, handler, heap.RawObjectValue(target)))
 	var p poll.Pacer
-	poll.BeforeAlloc(cx, len(keys))
-	unchecked := make(map[heap.PropKey]struct{}, len(keys))
+	unchecked := poll.MakeMap[heap.PropKey, struct{}](cx, len(keys))
 	for _, k := range keys {
 		p.Step(cx)
 		if _, dup := unchecked[k]; dup {

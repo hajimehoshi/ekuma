@@ -868,7 +868,7 @@ func (cx *ExecutionContext) forInAhead(o *heap.Object) *heap.Object {
 // which it is done with, for [forIn.hasVisited].
 func (ag *agent) forInVisitReceiver(it *forIn) {
 	it.receiverIndices = it.indices
-	it.visited = make(map[heap.PropKey]struct{}, len(it.keys)+1)
+	it.visited = poll.MakeMap[heap.PropKey, struct{}](&ag.Poller, len(it.keys)+1)
 	if it.length {
 		it.visited[heap.NamedKey(ag.Key(heap.KeyLength))] = struct{}{}
 	}
