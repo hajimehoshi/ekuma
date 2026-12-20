@@ -454,6 +454,9 @@ type objectMeta struct {
 	slotLen int
 	slotCap int
 
+	// deleteTick counts dense element deletions on this object to pace sparsification checks.
+	deleteTick uint32
+
 	// ext is the internal state of the object that has this side data.
 	ext any
 
@@ -470,6 +473,7 @@ func (m *objectMeta) isEmpty() bool {
 		m.shiftedCap == 0 &&
 		m.slotLen == 0 &&
 		m.slotCap == 0 &&
+		m.deleteTick == 0 &&
 		m.ext == nil &&
 		m.hostData == nil
 }

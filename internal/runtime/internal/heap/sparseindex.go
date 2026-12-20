@@ -231,20 +231,21 @@ func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
 	ObjectStoreElement(o, i, Hole)
 	n := o.elemsLen
 	if n >= minSparsifyElems {
-		r.deleteTick++
-		mask := uint32(1)<<(bits.Len(uint(n))-4) - 1
-		if r.deleteTick&mask == 0 {
-			r.sparsifyElems(o)
+		m := o.ensureMeta()
+		m.deleteTick++
+		mask := uint32(1)<<(bits.Len(uint(n))-5) - 1
+		if m.deleteTick&mask == 0 && r.sparsifyElems(o) {
+			m.deleteTick = 0
 		}
 	}
 	return true
 }
 
 // sparsifyElems moves the non-hole elements of o into o's shape and releases dense elements when
-// o is an extensible array or ordinary object and at most one in sparsifyFactor of the slots of
-// dense elements holds an element. It reports whether it sparsified o.
+// o is an array or ordinary object and at most one in sparsifyFactor of the slots of dense
+// elements holds an element. It reports whether it sparsified o.
 func (r *RealmPart) sparsifyElems(o *Object) bool {
-	if o.kind != KindArray && o.class != ClassObject || o.flags&(objExotic|objNotExtensible) != 0 {
+	if o.kind != KindArray && o.class != ClassObject || o.flags&objExotic != 0 {
 		return false
 	}
 	elems := o.valueElems()
@@ -259,15 +260,17 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 			}
 		}
 	}
-	o.flags |= objSparse
 	elems = o.detachElems()
-	if live > PrivateShapeThreshold && !o.shape.private {
-		ObjectMakePrivate(o)
-	}
-	for idx, e := range elems {
-		PollerPollAtIndex(&r.Space.Poller, int64(idx))
-		if !e.IsHole() {
-			SpaceAdd(r.Space, o, RealmIndexName(r, uint32(idx)), e, FlagsData)
+	if live > 0 {
+		o.flags |= objSparse
+		if live > PrivateShapeThreshold && !o.shape.private {
+			ObjectMakePrivate(o)
+		}
+		for idx, e := range elems {
+			PollerPollAtIndex(&r.Space.Poller, int64(idx))
+			if !e.IsHole() {
+				SpaceAdd(r.Space, o, RealmIndexName(r, uint32(idx)), e, FlagsData)
+			}
 		}
 	}
 	o.leaveElems(elems)

@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -205,6 +206,87 @@ func TestInternalValueConversion(t *testing.T) {
 				cx.ToString(v)
 			} else {
 				cx.ToNumber(v)
+			}
+		})
+	}
+}
+
+func TestInterleavedDeleteSparsifiesBoth(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "interleaved", `
+		var a = [], b = [];
+		for (var i = 0; i < 2048; i++) {
+			a.push(i);
+			b.push(i);
+		}
+		for (var i = 0; i < 2048; i++) {
+			delete a[i];
+			delete b[i];
+		}
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	for _, name := range []string{"a", "b"} {
+		v, err := runScript(cx, name, name)
+		if err != nil {
+			t.Fatalf("runScript(%s): %v", name, err)
+		}
+		el := v.Object()
+		if got := heap.ObjectElemCount(el); got != 0 {
+			t.Errorf("%s ElemCount = %d, want 0", name, got)
+		}
+		if got := heap.ObjectElemRoom(el); got != 0 {
+			t.Errorf("%s ElemRoom = %d, want 0", name, got)
+		}
+	}
+}
+
+func TestNonExtensibleDeleteReleasesDenseElems(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keep int
+	}{
+		{
+			name: "empty",
+			keep: 0,
+		},
+		{
+			name: "sparse",
+			keep: 10,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			v, err := runScript(cx, tc.name, `
+				var a = [];
+				for (var i = 0; i < 2048; i++) a.push(i);
+				Object.preventExtensions(a);
+				for (var i = `+strconv.Itoa(tc.keep)+`; i < 2048; i++) delete a[i];
+				a;
+			`)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			obj := v.Object()
+			if got := heap.ObjectElemCount(obj); got != 0 {
+				t.Errorf("ElemCount = %d, want 0", got)
+			}
+			if got := heap.ObjectElemRoom(obj); got != 0 {
+				t.Errorf("ElemRoom = %d, want 0", got)
+			}
+			check, err := runScript(cx, "check", `
+				!Object.isExtensible(a) &&
+				(function() {
+					"use strict";
+					try { a[2047] = 1; return false; } catch (e) { return e instanceof TypeError; }
+				})() &&
+				Object.keys(a).length === `+strconv.Itoa(tc.keep)+`;
+			`)
+			if err != nil {
+				t.Fatalf("check: %v", err)
+			}
+			if !heap.ToBoolean(check) {
+				t.Error("non-extensible semantics or remaining elements corrupted after dense storage release")
 			}
 		})
 	}

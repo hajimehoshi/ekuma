@@ -53,7 +53,6 @@ type Space struct {
 
 	sparseIndices  sparseIndexCache
 	lastSweepEpoch uint32
-	deleteTick     uint32
 
 	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
