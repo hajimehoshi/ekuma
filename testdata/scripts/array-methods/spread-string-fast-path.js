@@ -1,5 +1,5 @@
 /*---
-description: Spreading a string primitive handles ASCII, astral characters, lone surrogates, String objects, patched iterators, and call argument limits.
+description: Spreading a string primitive handles ASCII, astral characters, lone surrogates, String objects, and patched iterators.
 ---*/
 
 // Empty, ASCII, BMP, astral surrogate pair, and lone surrogates.
@@ -50,14 +50,3 @@ try {
 } finally {
   strIterProto.next = origNext;
 }
-
-// Call spread exceeding MaxCallArgs throws RangeError.
-function id() { return arguments.length; }
-var huge = "a".repeat((1 << 24) + 1);
-var threw = false;
-try {
-  id(...huge);
-} catch (e) {
-  threw = e instanceof RangeError;
-}
-assert.sameValue(threw, true);

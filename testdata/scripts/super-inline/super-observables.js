@@ -1,5 +1,5 @@
 /*---
-description: In-loop super() and default derived constructor forwarding preserve stack frames, new.target.prototype getters, TDZ, return override, and Array iterator.
+description: In-loop super() and default derived constructor forwarding preserve new.target.prototype getters, TDZ, return override, and Array iterator.
 ---*/
 
 // 1. Base constructor returning object vs primitive, explicit and default derived ctors.
@@ -98,27 +98,7 @@ try {
 }
 assert.sameValue(threw, true);
 
-// 5. Stack trace includes base and derived frames when base throws.
-class ThrowingBase {
-  constructor() {
-    throw new Error("boom");
-  }
-}
-class ThrowingDerived extends ThrowingBase {
-  constructor() {
-    super();
-  }
-}
-var stack = "";
-try {
-  new ThrowingDerived();
-} catch (e) {
-  stack = String(e.stack);
-}
-assert.sameValue(stack.indexOf("ThrowingBase") >= 0, true);
-assert.sameValue(stack.indexOf("ThrowingDerived") >= 0, true);
-
-// 6. Modified Array.prototype[Symbol.iterator] is NOT invoked by default derived constructor.
+// 5. Modified Array.prototype[Symbol.iterator] is NOT invoked by default derived constructor.
 var iterCalled = 0;
 var origIter = Array.prototype[Symbol.iterator];
 try {
@@ -133,7 +113,7 @@ try {
   Array.prototype[Symbol.iterator] = origIter;
 }
 
-// 7. Non-constructor super throws TypeError.
+// 6. Non-constructor super throws TypeError.
 class NullProto extends BasePrim {}
 Object.setPrototypeOf(NullProto, null);
 threw = false;

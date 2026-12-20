@@ -11,6 +11,12 @@ creating one-file micro-directories when a broader feature directory fits. Use `
 for assertions and `negative` metadata for expected uncaught errors. Cross-realm tests can include
 `realm-assertions.js`.
 
+Place tests that depend on Ekuma's own implementation choices rather than ECMA-262 or ECMA-402
+requirements under `ekuma/`: `ekuma/limits/` for recursion, stack-depth, and size/resource limits,
+`ekuma/stack-traces/` for `Error.prototype.stack` formatting and frame conventions, and
+`ekuma/error-messages/` for specific error message wording or clipping. Keep specification-mandated
+tests (such as proper tail calls and spec-required `RangeError` checks) in feature directories.
+
 Scripts run in both sloppy and strict mode by default. Set `noStrict`, `onlyStrict`, or
 `module` in `flags` to select a mode. Async tests add `async` and finish with `$DONE`.
 
@@ -21,10 +27,11 @@ by type. For repeated evaluation, the runner wraps top-level lexical declaration
 surrounding statements in a block after any directives. A script that requires a fresh realm sets
 `noRepeat` in `flags` and gives a `noRepeatReason`. Module tests run once.
 
-For example, run the local proxy tests with:
+For example, run the local proxy tests or Ekuma implementation tests with:
 
 ```sh
 go test . -run '^TestScripts$/^proxy$/'
+go test . -run '^TestScripts$/^ekuma/'
 ```
 
 Prefer a test here to a Go test in any package when JavaScript can observe
