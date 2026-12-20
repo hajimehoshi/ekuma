@@ -97,6 +97,14 @@ jobs:
           env GOOS=wasip1 GOARCH=wasm go test -v -short -exec "node $RUNNER_TEMP/wasi_exec.js" ./internal/datetime
           env GOOS=wasip1 GOARCH=wasm go test -v -exec "node $RUNNER_TEMP/wasi_exec.js" . -run '^(TestTimeZone|TestTemporalTimeZone|TestTemporalZonedFallbackNudge)$'
 
+      - name: go test (Node.js diff)
+        if: runner.os == 'Linux'
+        env:
+          EKUMA_NODE_DIFF: "1"
+        run: |
+          go test -count=1 ./intl -run '^TestIntlDiff'
+          go test -count=1 ./internal/runtime/engine -run '^TestModuleModelDiffNode$'
+
       - name: go test (_bench)
         if: runner.os == 'Linux'
         run: (cd _bench && go test ./cmd/... ./internal/...)

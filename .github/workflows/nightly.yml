@@ -175,4 +175,8 @@ jobs:
       - name: Differential Intl tests against Node.js
         env:
           EKUMA_NODE_DIFF: "1"
-        run: go test -count=1 ./intl -run '^TestIntlDiff'
+        run: |
+          go test -count=1 ./intl -run '^TestIntlDiff' -intl.diff.seed=1 -intl.diff.cases=500
+          seed=$(date -u +%Y%m%d)
+          echo "Running randomized Intl diff with UTC date seed: $seed"
+          go test -count=1 ./intl -run '^TestIntlDiffNode$' -intl.diff.seed="$seed" -intl.diff.cases=2000
