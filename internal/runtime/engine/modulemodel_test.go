@@ -54,19 +54,35 @@ type modelEdge struct {
 }
 
 type modelNode struct {
-	behavior modelModBehavior
-	edges    []modelEdge
+	behavior     modelModBehavior
+	edges        []modelEdge
+	realm        uint8 // 0 = primary realm, 1 = secondary realm (when multiRealm is true)
+	reenterDefer int   // > 0: read deferred namespace slot reenterDefer-1 before any await
+	syntaxFail   uint8 // 0 = none, 1 = unresolved import, 2 = unsupported import attribute
 }
 
 type modelGraph struct {
-	nodes     []modelNode
-	entry     int
-	gateOrder []int
+	nodes       []modelNode
+	entry       int
+	gateOrder   []int
+	multiRealm  bool
+	gcProbe     bool
+	pendingEdge int // when gcProbe is true, node index that also imports "pending.mjs"
 }
 
 func (g *modelGraph) moduleSource(i int) string {
 	n := g.nodes[i]
 	var b strings.Builder
+	if g.gcProbe && i == g.pendingEdge {
+		b.WriteString("import * as _pend from \"pending.mjs\";\n")
+	}
+	target := modName((i + 1) % len(g.nodes))
+	switch n.syntaxFail {
+	case 1:
+		fmt.Fprintf(&b, "import { __missing_export } from %q;\n", target)
+	case 2:
+		fmt.Fprintf(&b, "import * as _badAttr from %q with { unsupported: \"1\" };\n", target)
+	}
 	for ei, e := range n.edges {
 		switch e.phase {
 		case edgeEager:
@@ -77,6 +93,16 @@ func (g *modelGraph) moduleSource(i int) string {
 	}
 	fmt.Fprintf(&b, "__log(\"enter:%d\");\n", i)
 	fmt.Fprintf(&b, "void import.meta;\n")
+
+	for ei, e := range n.edges {
+		switch e.phase {
+		case edgeDeferNoRead, edgeDeferReadBefore, edgeDeferReadAfter:
+			fmt.Fprintf(&b, "__deferStore(%d, _d%d);\n", e.to, ei)
+		}
+	}
+	if n.reenterDefer > 0 {
+		fmt.Fprintf(&b, "__deferRead(%d);\n", n.reenterDefer-1)
+	}
 
 	for ei, e := range n.edges {
 		switch e.phase {
@@ -155,11 +181,253 @@ func decodeModelGraph(data []byte) modelGraph {
 		j := int(nextByte()) % (i + 1)
 		gateOrder[i], gateOrder[j] = gateOrder[j], gateOrder[i]
 	}
-	return modelGraph{
-		nodes:     nodes,
-		entry:     entry,
-		gateOrder: gateOrder,
+	flags := nextByte()
+	multiRealm := (flags & 0x01) != 0
+	gcProbe := (flags & 0x0e) == 0x0e
+	hasReenter := (flags & 0x10) != 0
+	hasSyntaxFail := (flags & 0x20) != 0
+	if multiRealm {
+		for i := range numMods {
+			nodes[i].realm = nextByte() & 1
+		}
 	}
+	if hasReenter {
+		idx := int(nextByte()) % numMods
+		tgt := int(nextByte()) % numMods
+		nodes[idx].reenterDefer = tgt + 1
+	}
+	if hasSyntaxFail && !gcProbe {
+		idx := int(nextByte()) % numMods
+		nodes[idx].syntaxFail = 1 + (nextByte() & 1)
+	}
+	var pendingEdge int
+	if gcProbe {
+		pendingEdge = int(nextByte()) % numMods
+	}
+	return modelGraph{
+		nodes:       nodes,
+		entry:       entry,
+		gateOrder:   gateOrder,
+		multiRealm:  multiRealm,
+		gcProbe:     gcProbe,
+		pendingEdge: pendingEdge,
+	}
+}
+
+func isSyntaxErrorInRealm(t testing.TB, r *engine.ExecutionContext, v heap.Value) bool {
+	t.Helper()
+	var isSE bool
+	r.Run(func() {
+		r.Set(heap.ValueRawObject(r.GlobalObject()), heap.NamedKey(r.Intern("__errCheck")), v)
+	})
+	u, err := engine.ParseUnboundScript(nil, "secheck.js", `globalThis.__errCheck instanceof SyntaxError`)
+	if err != nil {
+		t.Fatalf("ParseUnboundScript failed: %v", err)
+	}
+	res, _, err := r.BindScript(u).ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("SyntaxError check failed: %v", err)
+	}
+	isSE = res.IsBool() && heap.ToBoolean(res)
+	r.Run(func() {
+		r.Set(heap.ValueRawObject(r.GlobalObject()), heap.NamedKey(r.Intern("__errCheck")), heap.Undefined)
+	})
+	return isSE
+}
+
+func runModelGraphGCProbe(t testing.TB, g modelGraph) {
+	t.Helper()
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	var pendingGate *engine.PromiseCapability
+	installPendingGate := func(target *engine.ExecutionContext, tmpGates map[int]*engine.PromiseCapability) {
+		install := func(name string, fn engine.NativeFunc) {
+			target.Run(func() {
+				f := target.NewFunction(name, fn)
+				target.Set(heap.ValueRawObject(target.GlobalObject()), heap.NamedKey(target.Intern(wtf8.String(name))), f)
+			})
+		}
+		install("__gate", func(gcx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsString() && string(gcx.ToString(args[0])) == "pending" {
+				if pendingGate != nil {
+					return pendingGate.Promise()
+				}
+				pendingGate = cx.NewPromiseCapability(heap.RawObjectValue(cx.Intrinsic(heap.IntrinsicPromise)))
+				return pendingGate.Promise()
+			}
+			idx := 0
+			if len(args) > 0 && args[0].IsNumber() {
+				idx = int(args[0].Number())
+			}
+			if cap, ok := tmpGates[idx]; ok {
+				return cap.Promise()
+			}
+			cap := gcx.NewPromiseCapability(heap.RawObjectValue(gcx.Intrinsic(heap.IntrinsicPromise)))
+			tmpGates[idx] = cap
+			return cap.Promise()
+		})
+	}
+	installPendingGate(cx, nil)
+
+	pendingMod, err := cx.ParseModule(nil, "pending.mjs", `await __gate("pending"); export const val = -1;`, nil)
+	if err != nil {
+		t.Fatalf("ParseModule(pending.mjs) failed: %v", err)
+	}
+
+	drain := func() {
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatalf("RunJobs failed: %v", err)
+			}
+			if !ran {
+				break
+			}
+		}
+	}
+
+	var weakRealm weak.Pointer[engine.ExecutionContext]
+	var weakMods []weak.Pointer[engine.Module]
+	var checkGC bool
+
+	func() {
+		tmpCX := cx.CreateRealm(builtin.Install)
+		tmpGates := make(map[int]*engine.PromiseCapability)
+		deferred := make(map[int]heap.Value)
+		var tracked []heap.Value
+
+		install := func(name string, fn engine.NativeFunc) {
+			tmpCX.Run(func() {
+				f := tmpCX.NewFunction(name, fn)
+				tmpCX.Set(heap.ValueRawObject(tmpCX.GlobalObject()), heap.NamedKey(tmpCX.Intern(wtf8.String(name))), f)
+			})
+		}
+		install("__log", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		install("__track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = append(tracked, args[0])
+			}
+			return heap.Undefined
+		})
+		install("__deferStore", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) >= 2 && args[0].IsNumber() && args[1].IsObject() {
+				deferred[int(args[0].Number())] = args[1]
+			}
+			return heap.Undefined
+		})
+		install("__deferRead", func(rcx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsNumber() {
+				if ns, ok := deferred[int(args[0].Number())]; ok {
+					rcx.Completion(func() {
+						rcx.Get(heap.ValueRawObject(ns), heap.NamedKey(rcx.Intern("val")))
+					})
+				}
+			}
+			return heap.Undefined
+		})
+		installPendingGate(tmpCX, tmpGates)
+
+		mods := make([]*engine.Module, len(g.nodes))
+		byName := make(map[string]*engine.Module, len(g.nodes)+1)
+		byName["pending.mjs"] = pendingMod
+		for i := range g.nodes {
+			src := g.moduleSource(i)
+			m, err := tmpCX.ParseModule(nil, modName(i), src, nil)
+			if err != nil {
+				t.Fatalf("ParseModule(%s) failed: %v\nsource:\n%s", modName(i), err, src)
+			}
+			mods[i] = m
+			byName[modName(i)] = m
+		}
+		engine.SetModuleLoaderForTest(cx, func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+			name := string(req.Specifier)
+			if m, ok := byName[name]; ok {
+				return m, nil
+			}
+			return nil, errors.New("unknown module: " + name)
+		})
+
+		entryPromise, evalErr := mods[g.entry].Evaluate()
+		if evalErr != nil {
+			// Link/load error; nothing pending to test.
+			engine.SetModuleLoaderForTest(cx, nil)
+			return
+		}
+		drain()
+		for len(tmpGates) > 0 {
+			for _, idx := range g.gateOrder {
+				if cap, ok := tmpGates[idx]; ok {
+					delete(tmpGates, idx)
+					tmpCX.Run(func() { tmpCX.ResolveCapability(cap, heap.Undefined) })
+					drain()
+				}
+			}
+		}
+
+		// Clear the loader so it does not retain byName/mods/tmpCX.
+		engine.SetModuleLoaderForTest(cx, nil)
+
+		state, _ := engine.PromiseStateOf(entryPromise)
+		anyTrackedPending := false
+		for _, p := range tracked {
+			if st, _ := engine.PromiseStateOf(p); st == engine.PromisePending {
+				anyTrackedPending = true
+				break
+			}
+		}
+		if state == engine.PromiseRejected && pendingGate != nil && !anyTrackedPending && !engine.HasActiveAsyncModules(mods) {
+			checkGC = true
+			weakRealm = weak.Make(tmpCX)
+			weakMods = make([]weak.Pointer[engine.Module], len(mods))
+			for i, m := range mods {
+				weakMods[i] = weak.Make(m)
+			}
+		}
+	}()
+
+	if checkGC {
+		for range 6 {
+			runtime.GC()
+			allNil := weakRealm.Value() == nil
+			if allNil {
+				for _, wm := range weakMods {
+					if wm.Value() != nil {
+						allNil = false
+						break
+					}
+				}
+			}
+			if allNil {
+				break
+			}
+		}
+		if weakRealm.Value() != nil {
+			t.Error("gcProbe: pending dependency retained temporary realm of unreachable failed cycle")
+		}
+		for i, wm := range weakMods {
+			if wm.Value() != nil {
+				t.Errorf("gcProbe: pending dependency retained failed module %s", modName(i))
+			}
+		}
+	}
+
+	if pendingGate != nil {
+		cap := pendingGate
+		pendingGate = nil
+		cx.Run(func() { cx.ResolveCapability(cap, heap.Undefined) })
+		drain()
+		if diag := engine.CheckModuleEvaluatedInvariants(pendingMod); diag != "" {
+			t.Errorf("gcProbe: pending.mjs violated invariant after settlement: %s", diag)
+		}
+		if n := engine.AsyncParentCount(pendingMod); n != 0 {
+			t.Errorf("gcProbe: pending.mjs retained %d async parents after settlement", n)
+		}
+	}
+	runtime.KeepAlive(pendingMod)
+	runtime.KeepAlive(cx)
 }
 
 func randomModelGraph(rng *rand.Rand) modelGraph {
@@ -172,14 +440,44 @@ func randomModelGraph(rng *rand.Rand) modelGraph {
 
 func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome string) {
 	t.Helper()
+	if g.gcProbe {
+		runModelGraphGCProbe(t, g)
+		return nil, "GC_PROBE"
+	}
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
+
+	var cx2 *engine.ExecutionContext
+	if g.multiRealm {
+		cx2 = cx.CreateRealm(builtin.Install)
+	}
+	realmFor := func(i int) *engine.ExecutionContext {
+		if g.multiRealm && g.nodes[i].realm == 1 {
+			return cx2
+		}
+		return cx
+	}
+	otherRealmFor := func(r *engine.ExecutionContext) *engine.ExecutionContext {
+		if r == cx {
+			return cx2
+		}
+		return cx
+	}
+
+	hasSyntaxFail := false
+	for _, n := range g.nodes {
+		if n.syntaxFail != 0 {
+			hasSyntaxFail = true
+			break
+		}
+	}
 
 	mods := make([]*engine.Module, len(g.nodes))
 	byName := make(map[string]*engine.Module, len(g.nodes))
 	for i := range g.nodes {
 		src := g.moduleSource(i)
-		m, err := cx.ParseModule(nil, modName(i), src, nil)
+		owner := realmFor(i)
+		m, err := owner.ParseModule(nil, modName(i), src, nil)
 		if err != nil {
 			t.Fatalf("ParseModule(%s) failed: %v\nsource:\n%s", modName(i), err, src)
 		}
@@ -189,6 +487,7 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 
 	var tracked []heap.Value
 	gates := make(map[int]*engine.PromiseCapability)
+	deferred := make(map[int]heap.Value)
 	engine.SetModuleLoaderForTest(cx, func(lcx *engine.ExecutionContext, referrer *engine.Module, file string, referrerContext *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
 		name := string(req.Specifier)
 		m, ok := byName[name]
@@ -198,42 +497,58 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		return m, nil
 	})
 
-	installGlobalFunc := func(name string, fn engine.NativeFunc) {
-		cx.Run(func() {
-			f := cx.NewFunction(name, fn)
-			cx.Set(heap.ValueRawObject(cx.GlobalObject()), heap.NamedKey(cx.Intern(wtf8.String(name))), f)
+	installGlobals := func(target *engine.ExecutionContext) {
+		installGlobalFunc := func(name string, fn engine.NativeFunc) {
+			target.Run(func() {
+				f := target.NewFunction(name, fn)
+				target.Set(heap.ValueRawObject(target.GlobalObject()), heap.NamedKey(target.Intern(wtf8.String(name))), f)
+			})
+		}
+		installGlobalFunc("__log", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 {
+				logs = append(logs, string(cx.ToString(args[0])))
+			}
+			return heap.Undefined
+		})
+		installGlobalFunc("__track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = append(tracked, args[0])
+			}
+			return heap.Undefined
+		})
+		installGlobalFunc("__gate", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			idx := 0
+			if len(args) > 0 && args[0].IsNumber() {
+				idx = int(args[0].Number())
+			}
+			if cap, ok := gates[idx]; ok {
+				return cap.Promise()
+			}
+			cap := cx.NewPromiseCapability(heap.RawObjectValue(cx.Intrinsic(heap.IntrinsicPromise)))
+			gates[idx] = cap
+			return cap.Promise()
+		})
+		installGlobalFunc("__deferStore", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) >= 2 && args[0].IsNumber() && args[1].IsObject() {
+				deferred[int(args[0].Number())] = args[1]
+			}
+			return heap.Undefined
+		})
+		installGlobalFunc("__deferRead", func(rcx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsNumber() {
+				if ns, ok := deferred[int(args[0].Number())]; ok {
+					rcx.Completion(func() {
+						rcx.Get(heap.ValueRawObject(ns), heap.NamedKey(rcx.Intern("val")))
+					})
+				}
+			}
+			return heap.Undefined
 		})
 	}
-
-	installGlobalFunc("__log", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
-		if len(args) > 0 {
-			logs = append(logs, string(cx.ToString(args[0])))
-		}
-		return heap.Undefined
-	})
-	installGlobalFunc("__track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
-		if len(args) > 0 && args[0].IsObject() {
-			tracked = append(tracked, args[0])
-		}
-		return heap.Undefined
-	})
-	installGlobalFunc("__gate", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
-		idx := 0
-		if len(args) > 0 && args[0].IsNumber() {
-			idx = int(args[0].Number())
-		}
-		if cap, ok := gates[idx]; ok {
-			return cap.Promise()
-		}
-		cap := cx.NewPromiseCapability(heap.RawObjectValue(cx.Intrinsic(heap.IntrinsicPromise)))
-		gates[idx] = cap
-		return cap.Promise()
-	})
-	entryPromise, err := mods[g.entry].Evaluate()
-	if err != nil {
-		t.Fatalf("entry evaluation: %v", err)
+	installGlobals(cx)
+	if cx2 != nil {
+		installGlobals(cx2)
 	}
-	tracked = append(tracked, entryPromise)
 
 	drain := func() {
 		for {
@@ -245,6 +560,48 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 				break
 			}
 		}
+	}
+
+	// Axis 1: When multi-realm and syntaxFail are both active, test cross-realm
+	// dynamic import() first to verify SyntaxError is attributed to the caller realm.
+	if g.multiRealm && hasSyntaxFail {
+		owner := realmFor(g.entry)
+		caller := otherRealmFor(owner)
+		u, err := engine.ParseUnboundScript(nil, "crossrealm.js", fmt.Sprintf("import(%q)", modName(g.entry)))
+		if err != nil {
+			t.Fatalf("ParseUnboundScript failed: %v", err)
+		}
+		pCross, _, evalErr := caller.BindScript(u).ScriptEvaluation()
+		if evalErr != nil {
+			t.Fatalf("cross-realm dynamic import script failed: %v", evalErr)
+		}
+		drain()
+		if state, reason := engine.PromiseStateOf(pCross); state == engine.PromiseRejected && isSyntaxErrorInRealm(t, caller, reason) {
+			if isSyntaxErrorInRealm(t, owner, reason) {
+				t.Errorf("cross-realm SyntaxError belonged to both realms")
+			}
+		} else if state == engine.PromiseRejected && isSyntaxErrorInRealm(t, owner, reason) {
+			t.Errorf("cross-realm dynamic import(%s) attributed SyntaxError to module realm instead of caller realm", modName(g.entry))
+		}
+		tracked = append(tracked, pCross)
+	}
+
+	entryPromise, err := mods[g.entry].Evaluate()
+	if err != nil {
+		if !hasSyntaxFail {
+			t.Fatalf("entry evaluation: %v", err)
+		}
+		if he, ok := errors.AsType[*heap.Error](err); ok {
+			owner := realmFor(g.entry)
+			if !isSyntaxErrorInRealm(t, owner, he.Value) {
+				t.Errorf("Evaluate(%s) link/load error was not a SyntaxError of its own realm", modName(g.entry))
+			}
+			if g.multiRealm && isSyntaxErrorInRealm(t, otherRealmFor(owner), he.Value) {
+				t.Errorf("Evaluate(%s) link/load SyntaxError belonged to wrong realm", modName(g.entry))
+			}
+		}
+	} else {
+		tracked = append(tracked, entryPromise)
 	}
 
 	settle := func() {
@@ -266,7 +623,16 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 	for i, m := range mods {
 		p, err := m.Evaluate()
 		if err != nil {
-			t.Fatalf("Evaluate(%s): %v", modName(i), err)
+			if !hasSyntaxFail {
+				t.Fatalf("Evaluate(%s): %v", modName(i), err)
+			}
+			if he, ok := errors.AsType[*heap.Error](err); ok {
+				owner := realmFor(i)
+				if !isSyntaxErrorInRealm(t, owner, he.Value) {
+					t.Errorf("Evaluate(%s) link/load error was not a SyntaxError of its own realm", modName(i))
+				}
+			}
+			continue
 		}
 		tracked = append(tracked, p)
 		settle()
@@ -287,8 +653,8 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		}
 	}
 
-	// Invariant 3: Repeated Evaluate() and dynamic import() on any evaluated module
-	// return consistent settlement state and error across the cycle.
+	// Invariant 3: Repeated Evaluate(), dynamic import(), and static import defer
+	// on any evaluated module return consistent settlement state and error across the cycle.
 	cycleOutcome := map[*engine.Module]string{}
 	for i, m := range mods {
 		if !engine.IsModuleEvaluated(m) {
@@ -331,16 +697,39 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		if out1 != outDyn {
 			t.Errorf("module %s Evaluate()=%s disagrees with import()=%s", modName(i), out1, outDyn)
 		}
+
+		// Verify static import defer settles cleanly without leaving invariants broken.
+		deferMod, err := cx.ParseModule(nil, fmt.Sprintf("sdefer_%d.mjs", i), fmt.Sprintf("import defer * as ns from %q; export { ns };", modName(i)), nil)
+		if err != nil {
+			t.Fatalf("ParseModule(sdefer_%d) failed: %v", i, err)
+		}
+		pStaticDefer, err := deferMod.Evaluate()
+		if err != nil {
+			if !hasSyntaxFail {
+				t.Errorf("static import defer(%s) Evaluate error: %v", modName(i), err)
+			}
+		} else {
+			drain()
+			if state, _ := engine.PromiseStateOf(pStaticDefer); state == engine.PromisePending {
+				t.Errorf("static import defer(%s) remained pending", modName(i))
+			}
+			if diag := engine.CheckModuleEvaluatedInvariants(deferMod); diag != "" {
+				t.Errorf("static import defer(%s) violated invariant: %s", modName(i), diag)
+			}
+		}
 	}
 
 	if t.Failed() {
 		var b strings.Builder
-		fmt.Fprintf(&b, "entry=%d gateOrder=%v\n", g.entry, g.gateOrder)
+		fmt.Fprintf(&b, "entry=%d gateOrder=%v multiRealm=%t gcProbe=%t\n", g.entry, g.gateOrder, g.multiRealm, g.gcProbe)
 		for i := range g.nodes {
-			fmt.Fprintf(&b, "--- %s ---\n%s", modName(i), g.moduleSource(i))
+			fmt.Fprintf(&b, "--- %s (realm=%d reenter=%d syntaxFail=%d) ---\n%s", modName(i), g.nodes[i].realm, g.nodes[i].reenterDefer, g.nodes[i].syntaxFail, g.moduleSource(i))
 		}
 		fmt.Fprintf(&b, "logs=%v\n", logs)
 		t.Log(b.String())
+	}
+	if err != nil {
+		return logs, "SYNTAX_ERROR"
 	}
 	return logs, describePromiseOutcome(cx, entryPromise)
 }
@@ -423,6 +812,120 @@ func TestModuleModelDeterministic(t *testing.T) {
 				},
 				entry:     0,
 				gateOrder: []int{1, 2, 0},
+			},
+		},
+		{
+			name: "MultiRealmSyntaxError",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						realm:    0,
+						edges: []modelEdge{
+							{to: 1, phase: edgeEager},
+						},
+					},
+					{
+						behavior:   modSync,
+						realm:      1,
+						syntaxFail: 1,
+					},
+					{
+						behavior: modSync,
+						realm:    0,
+					},
+				},
+				entry:      0,
+				gateOrder:  []int{0, 1, 2},
+				multiRealm: true,
+			},
+		},
+		{
+			name: "FailedSCCWithSyncDepThrow",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modTLAMicrotask,
+						edges: []modelEdge{
+							{to: 1, phase: edgeEager},
+							{to: 2, phase: edgeEager},
+						},
+					},
+					{
+						behavior: modTLAGateThrow,
+					},
+					{
+						behavior: modTLAMicrotask,
+						edges: []modelEdge{
+							{to: 0, phase: edgeEager},
+							{to: 3, phase: edgeEager},
+						},
+					},
+					{
+						behavior: modSyncThrow,
+						edges: []modelEdge{
+							{to: 4, phase: edgeEager},
+						},
+					},
+					{
+						behavior: modTLAGate,
+					},
+				},
+				entry:     0,
+				gateOrder: []int{1, 4, 0, 2, 3},
+			},
+		},
+		{
+			name: "SyncReentrancyDuringEval",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{to: 1, phase: edgeEager},
+							{to: 2, phase: edgeDeferNoRead},
+						},
+					},
+					{
+						behavior:     modSync,
+						reenterDefer: 3,
+						edges: []modelEdge{
+							{to: 2, phase: edgeDeferReadAfter},
+						},
+					},
+					{
+						behavior: modSync,
+					},
+				},
+				entry:     0,
+				gateOrder: []int{0, 1, 2},
+			},
+		},
+		{
+			name: "GCProbeUnreachableFailedCycle",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{to: 1, phase: edgeEager},
+							{to: 2, phase: edgeEager},
+						},
+					},
+					{
+						behavior: modTLAGateThrow,
+					},
+					{
+						behavior: modTLAMicrotask,
+						edges: []modelEdge{
+							{to: 0, phase: edgeEager},
+						},
+					},
+				},
+				entry:       0,
+				gateOrder:   []int{1, 0, 2},
+				gcProbe:     true,
+				pendingEdge: 2,
 			},
 		},
 	}
@@ -599,6 +1102,9 @@ func FuzzModuleModel(f *testing.F) {
 	f.Add([]byte("22028090C000020000A01"))
 	f.Add([]byte("200290800020110Y000020010Y01"))
 	f.Add([]byte("200290100022000Y8101001800020101"))
+	f.Add([]byte{0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0x21, 0, 1, 0, 1, 0})
+	f.Add([]byte{0, 0, 2, 1, 0, 2, 1, 0, 1, 2, 2, 0, 0, 0, 0x10, 1, 2})
+	f.Add([]byte{0, 0, 2, 1, 0, 2, 0, 4, 0, 1, 1, 0, 0, 0, 1, 0, 0x0e, 2})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g := decodeModelGraph(data)
 		runModelGraph(t, g)
