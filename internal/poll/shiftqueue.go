@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package poll
+
+// ShiftQueue is a head-shifting FIFO queue that zeroes popped elements
+// and compacts or releases oversized backing storage.
+// The zero value is ready to use.
+type ShiftQueue[T any] struct {
+	buf  []T
+	head int
+}
+
+// Len returns the number of queued elements.
+func (q *ShiftQueue[T]) Len() int {
+	return len(q.buf) - q.head
+}
+
+// IsEmpty reports whether q has no queued elements.
+func (q *ShiftQueue[T]) IsEmpty() bool {
+	return q.head >= len(q.buf)
+}
+
+// BackingCap returns the total backing capacity retained by q.
+func (q *ShiftQueue[T]) BackingCap() int {
+	return cap(q.buf)
+}
+
+// Front returns a pointer to the oldest queued element.
+// The queue must not be empty.
+func (q *ShiftQueue[T]) Front() *T {
+	return &q.buf[q.head]
+}
+
+// Push appends v to the back of q.
+func (q *ShiftQueue[T]) Push(v T) {
+	q.buf = append(q.buf, v)
+}
+
+// Reset discards all queued elements and releases the backing buffer.
+func (q *ShiftQueue[T]) Reset() {
+	q.buf = nil
+	q.head = 0
+}
+
+// Pop removes and returns the oldest element from q, polling p during compaction.
+// When q drains, backing buffers larger than maxIdle are released.
+func (q *ShiftQueue[T]) Pop(p Poller, maxIdle int) (T, bool) {
+	if q.head >= len(q.buf) {
+		var zero T
+		return zero, false
+	}
+	v := q.buf[q.head]
+	var zero T
+	q.buf[q.head] = zero
+	q.head++
+	if maxIdle < 0 {
+		maxIdle = 0
+	}
+	if q.head == len(q.buf) {
+		if cap(q.buf) > maxIdle {
+			q.buf = nil
+		} else {
+			q.buf = q.buf[:0]
+		}
+		q.head = 0
+	} else if q.head > 0 && q.head >= maxIdle && q.head*2 >= len(q.buf) {
+		n := len(q.buf) - q.head
+		if n < cap(q.buf)/4 {
+			dst := MakeSliceCap[T](p, n, 2*n)
+			Copy(p, dst, q.buf[q.head:])
+			q.buf = dst
+			q.head = 0
+		} else {
+			Copy(p, q.buf[:n], q.buf[q.head:])
+			old := q.buf[n:]
+			q.buf = q.buf[:n]
+			q.head = 0
+			Clear(p, old)
+		}
+	}
+	return v, true
+}
