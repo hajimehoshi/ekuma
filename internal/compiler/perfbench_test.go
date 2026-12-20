@@ -122,7 +122,7 @@ func BenchmarkCompileEvalAnnexB(b *testing.B) {
 	es := &bytecode.EvalScope{}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileEval(nil, prog, len(prog.Source), "eval.js", es); err != nil {
+		if _, err := compiler.CompileEval(nil, prog, "eval.js", es); err != nil {
 			b.Fatal(err)
 		}
 	}

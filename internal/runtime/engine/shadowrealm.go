@@ -33,7 +33,7 @@ func (cx *ExecutionContext) ValidateShadowRealmObject(o heap.Value) RealmRef {
 // without a ScriptOrModule. It throws a SyntaxError of the current realm when text is not a valid
 // script. It reports false when the evaluation throws, and the result is the exception then.
 func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.Value, bool) {
-	src, backingLen := heap.ValueStringWithBacking(text)
+	src := text.String()
 	cacheable := len(src) <= maxEvalCacheSource
 	var k evalKey
 	var p *heap.FuncProto
@@ -47,7 +47,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.
 	var bc *bytecode.Func
 	if p == nil {
 		// Compile in the caller's realm so any SyntaxError is created there.
-		bc, k.src = cx.compileEval(nil, 0, src, backingLen)
+		bc, k.src = cx.compileEval(nil, 0, src)
 	}
 	var result, e heap.Value
 	var ok bool

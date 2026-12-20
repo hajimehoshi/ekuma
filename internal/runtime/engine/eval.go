@@ -502,7 +502,7 @@ var indirectEvalScope bytecode.EvalScope
 // evalCode returns the compiled code of the eval code x at the call site site of fp,
 // or of an indirect eval when fp is nil.
 func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value) *heap.FuncProto {
-	src, backingLen := heap.ValueStringWithBacking(x)
+	src := x.String()
 	// The eval code has the ScriptOrModule of the code that calls eval: the caller of a direct
 	// eval, and the active one for an indirect eval.
 	if fp != nil {
@@ -520,7 +520,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value)
 				}
 			}
 		}
-		bc, owned := cx.compileEval(fp, site, src, backingLen)
+		bc, owned := cx.compileEval(fp, site, src)
 		p := cx.link(cx, bc, script)
 		// Every evaluation of a tagged template in new eval code has template objects of its own.
 		if cacheable && !funcProtoHasTemplates(p) {
@@ -548,7 +548,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value)
 			}
 		}
 	}
-	bc, owned := cx.compileEval(nil, 0, src, backingLen)
+	bc, owned := cx.compileEval(nil, 0, src)
 	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !funcProtoHasTemplates(p) {
@@ -562,7 +562,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value)
 
 // compileEval compiles the eval code src of the call site site of fp, or of an indirect eval
 // when fp is nil. It throws a SyntaxError when src is not valid.
-func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.String, backingLen int) (*bytecode.Func, wtf8.String) {
+func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.String) (*bytecode.Func, wtf8.String) {
 	es := &indirectEvalScope
 	if fp != nil {
 		es = &fp.EvalScopes[site]
@@ -585,11 +585,11 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}
-	bc, err := compiler.CompileEval(cx, prog, backingLen, "<eval>", es)
+	bc, err := compiler.CompileEval(cx, prog, "<eval>", es)
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}
-	// Cache keys share the root source table, including its detached copy for slices.
+	// Cache keys share the root source table's detached copy.
 	return bc, bc.Lines.Slice(0, int32(len(src)))
 }
 
