@@ -67,10 +67,3 @@ func ConcatInputStorage(iter value.Value) weak.Pointer[concatInput] {
 	h := value.IteratorState(iter).(*iteratorHelper).body.(*concatHelper)
 	return weak.Make(&h.inputs[0])
 }
-
-func WithMaxTypedArrayBufferLength(limit int64, f func()) {
-	prev := maxTypedArrayBufferLength
-	maxTypedArrayBufferLength = limit
-	defer func() { maxTypedArrayBufferLength = prev }()
-	f()
-}

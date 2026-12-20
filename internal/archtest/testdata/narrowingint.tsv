@@ -1,5 +1,6 @@
 # Non-test functions across runtime packages with bounded narrowing integer conversions.
 # Format: <symbol>\t<count>\t<justification> (sorted lexicographically).
+builtin.JoinBuilder.WriteRepeatedSeparator	1	checked count <= int64(jb.b.Limit) (<= MaxStringLength)
 builtin.arrayBufferResize	1	checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)
 builtin.arraySort	1	clamped to min(n, int64(storage.ElementCount(...))), an int
 builtin.builtinExecRaw	1	checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)
@@ -17,8 +18,6 @@ builtin.stringSplit	1	clamped to min(uint64(s.StringLength()), uint64(limit)) (<
 builtin.truncateBigIntBits	4	checked width <= MaxBigIntBits via CheckBigIntBits
 builtin.typedArrayFrom	2	checked n <= constructed typed array length (<= MaxBufferLength) via createFromConstructor
 builtin.validateAtomicAccess	1	checked 0 <= i < int64(n) (typed array length <= MaxBufferLength)
-builtin.writeSeparators	1	checked count <= int64(b.Limit) (<= MaxStringLength)
-builtin/intl.joinLocaleRun	1	checked count <= int64(b.Limit) (<= MaxStringLength)
 bytecode.operands.readMask	2	register index bounded by bytecode register count (<= 65535)
 datetime.clockFields	3	clamped to ms/s/min/hour ranges (<= 1000)
 datetime.yearMonth	2	month remainder of a division by 12 (0 to 11)

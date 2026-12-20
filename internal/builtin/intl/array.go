@@ -4,11 +4,10 @@
 package intl
 
 import (
-	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // joinLocaleStrings implements the toLocaleString methods of arrays for the first n elements of
@@ -20,51 +19,28 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *value.Object, n int64, ar
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
 	method := cx.Key(value.KeyToLocaleString)
-	overflow := n-1 > int64(limits.MaxStringLength)
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	var length int64
+	jb := builtin.NewJoinBuilder(n, ",")
 	for i := int64(0); i < n; {
 		if i > 0 {
 			cx.Poll()
 		}
-		i = joinLocaleRun(cx, &b, &length, o, i, min(n, i+poll.Interval), n, method, locales, options, overflow)
+		i = joinLocaleRun(cx, &jb, o, i, min(n, i+poll.Interval), n, method, locales, options)
 	}
-	if overflow {
-		cx.ThrowRangeError("invalid string length")
-	}
-	return cx.NewBuilderString(&b.Builder)
+	return jb.Finish(cx)
 }
 
 // joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
-// holes follow, to b, and returns the index after the last one it wrote. When overflow is true,
-// lengths are counted in length without writing to b, throwing RangeError when length exceeds MaxStringLength.
-func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *value.Object, i, end, n int64, method *value.Object, locales, options value.Value, overflow bool) int64 {
+// holes follow, to jb, and returns the index after the last one it wrote.
+func joinLocaleRun(cx *engine.ExecutionContext, jb *builtin.JoinBuilder, o *value.Object, i, end, n int64, method *value.Object, locales, options value.Value) int64 {
 	for ; i < end; i++ {
 		if i > 0 {
-			if overflow {
-				if *length >= int64(limits.MaxStringLength) {
-					cx.ThrowRangeError("invalid string length")
-				}
-				*length++
-			} else if !b.TryWriteString(cx, ",") {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteSeparator(cx)
 		}
 		e, ok := value.Element(o, i)
 		if !ok {
-			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
-				// The indices from i to j-1 read as undefined.
-				if count := j - 1 - i; count > 0 {
-					if overflow {
-						if count > int64(limits.MaxStringLength)-*length {
-							cx.ThrowRangeError("invalid string length")
-						}
-						*length += count
-					} else if count > int64(b.Limit) || !b.TryWriteRepeated(cx, ",", int(count)) {
-						cx.ThrowRangeError("invalid string length")
-					}
-				}
-				i = j - 1
+			if lastHole, skipped := jb.SkipHoles(cx, o, i, n); skipped {
+				// The indices from i to lastHole read as undefined.
+				i = lastHole
 				e = value.Undefined
 			} else {
 				cx.Poll()
@@ -78,15 +54,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 			}
 		}
 		if !e.IsNullish() {
-			s := cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options))
-			if overflow {
-				if int64(len(s)) > int64(limits.MaxStringLength)-*length {
-					cx.ThrowRangeError("invalid string length")
-				}
-				*length += int64(len(s))
-			} else if !b.TryWriteString(cx, s) {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteString(cx, cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options)))
 		}
 	}
 	return i

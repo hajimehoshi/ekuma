@@ -21,9 +21,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// maxTypedArrayBufferLength is limits.MaxBufferLength in production and may be lowered in tests.
-var maxTypedArrayBufferLength int64 = limits.MaxBufferLength
-
 // typedArrayNames are the names of the typed array constructors, by element type.
 var typedArrayNames = [element.TypeCount]string{
 	"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
@@ -411,7 +408,7 @@ func countingSort16(cx *engine.ExecutionContext, t *value.TypedArray, n int, typ
 }
 
 func checkSortScratch(cx *engine.ExecutionContext, n, elemSize int) {
-	if n < 0 || elemSize <= 0 || n > limits.MaxBufferLength/elemSize || n > math.MaxInt/elemSize {
+	if n < 0 || elemSize <= 0 || int64(n) > limits.BufferLength()/int64(elemSize) || n > math.MaxInt/elemSize {
 		cx.ThrowRangeError("typed array is too large to sort")
 	}
 }
@@ -933,7 +930,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 		if !ok {
 			cx.ThrowTypeError("cannot construct " + name + " from a detached or out of bounds typed array")
 		}
-		if int64(n)*int64(size) > maxTypedArrayBufferLength {
+		if int64(n)*int64(size) > limits.BufferLength() {
 			cx.ThrowRangeError("array buffer allocation failed")
 		}
 		if src.ElementType().IsBigInt() != typ.IsBigInt() {
@@ -1651,21 +1648,17 @@ func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.
 			return joinIntTypedArray(cx, t, n, live, string(sep))
 		}
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	jb := NewJoinBuilder(int64(n), sep)
 	for i := range n {
 		cx.PollAt(int64(i))
 		if i > 0 {
-			if !b.TryWriteString(cx, sep) {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteSeparator(cx)
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsUndefined() {
-			if !tryWriteString(cx, &b, e) {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteValue(cx, e)
 		}
 	}
-	return cx.NewBuilderString(&b.Builder)
+	return jb.Finish(cx)
 }
 
 // typedArrayJoinOverflows reports whether joining a typed array of length n with live non-undefined
@@ -2077,37 +2070,17 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, arg
 		return cx.NewString("")
 	}
 	defer cx.LeaveLocaleJoin()
-	overflow := n-1 > limits.MaxStringLength
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	var length int64
+	jb := NewJoinBuilder(int64(n), ",")
 	for i := range n {
 		cx.PollStep()
 		if i > 0 {
-			if overflow {
-				if length >= int64(limits.MaxStringLength) {
-					cx.ThrowRangeError("invalid string length")
-				}
-				length++
-			} else if !b.TryWriteString(cx, ",") {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteSeparator(cx)
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsNullish() {
-			s := cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(value.KeyToLocaleString)), e))
-			if overflow {
-				if int64(len(s)) > int64(limits.MaxStringLength)-length {
-					cx.ThrowRangeError("invalid string length")
-				}
-				length += int64(len(s))
-			} else if !b.TryWriteString(cx, s) {
-				cx.ThrowRangeError("invalid string length")
-			}
+			jb.WriteString(cx, cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(value.KeyToLocaleString)), e)))
 		}
 	}
-	if overflow {
-		cx.ThrowRangeError("invalid string length")
-	}
-	return cx.NewBuilderString(&b.Builder)
+	return jb.Finish(cx)
 }
 
 func typedArrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

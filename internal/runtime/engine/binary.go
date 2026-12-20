@@ -150,7 +150,7 @@ func (cx *ExecutionContext) initIntrinsic(id heap.Intrinsic) *heap.Object {
 
 // checkBufferLength throws a RangeError when a data block of n bytes cannot be created.
 func (cx *ExecutionContext) checkBufferLength(n int64) {
-	if n > limits.MaxBufferLength {
+	if n > limits.BufferLength() {
 		cx.ThrowRangeError("array buffer allocation failed")
 	}
 }

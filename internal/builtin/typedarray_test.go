@@ -12,6 +12,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -205,36 +206,97 @@ func TestTypedArraySliceOverlappingSpeciesAcrossRunBoundary(t *testing.T) {
 func TestInitializeTypedArrayFromTypedArrayCheckOrder(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	builtin.WithMaxTypedArrayBufferLength(64, func() {
-		for _, tc := range []struct {
-			name string
-			src  string
-			want string
-		}{
-			{
-				name: "buffer limit before content type",
-				src:  `try { new BigInt64Array(new Uint8Array(16)); "none"; } catch (e) { e.name; }`,
-				want: "RangeError",
-			},
-			{
-				name: "content type within buffer limit",
-				src:  `try { new BigInt64Array(new Uint8Array(8)); "none"; } catch (e) { e.name; }`,
-				want: "TypeError",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				script, err := cx.ParseScript(nil, "typedarray_order.js", wtf8.String(tc.src))
-				if err != nil {
-					t.Fatalf("ParseScript: %v", err)
-				}
-				v, _, err := script.ScriptEvaluation()
-				if err != nil {
-					t.Fatalf("ScriptEvaluation: %v", err)
-				}
-				if got := string(v.String()); got != tc.want {
-					t.Errorf("error name = %q, want %q", got, tc.want)
-				}
-			})
-		}
-	})
+	prev := limits.SetBufferLength(64)
+	defer limits.SetBufferLength(prev)
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "buffer limit before content type",
+			src:  `try { new BigInt64Array(new Uint8Array(16)); "none"; } catch (e) { e.name; }`,
+			want: "RangeError",
+		},
+		{
+			name: "content type within buffer limit",
+			src:  `try { new BigInt64Array(new Uint8Array(8)); "none"; } catch (e) { e.name; }`,
+			want: "TypeError",
+		},
+		{
+			name: "ArrayBuffer respects unified buffer limit",
+			src:  `try { new ArrayBuffer(65); "none"; } catch (e) { e.name; }`,
+			want: "RangeError",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script, err := cx.ParseScript(nil, "typedarray_order.js", wtf8.String(tc.src))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			if got := string(v.String()); got != tc.want {
+				t.Errorf("error name = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckSortScratchRespectsBufferLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	script, err := cx.ParseScript(nil, "sort_setup.js", `globalThis.ta = new Int32Array(new SharedArrayBuffer(128));`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	if _, _, err := script.ScriptEvaluation(); err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	prev := limits.SetBufferLength(64)
+	defer limits.SetBufferLength(prev)
+	sortScript, err := cx.ParseScript(nil, "sort_check.js", `try { globalThis.ta.sort(); "none"; } catch (e) { e.name; }`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := sortScript.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got := string(v.String()); got != "RangeError" {
+		t.Errorf("sort error = %q, want RangeError", got)
+	}
+}
+
+func TestJoinBuilderOverflowIndex(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	prev := limits.SetStringLength(5)
+	defer limits.SetStringLength(prev)
+	// With limit=5 and sep=",", 7 elements need 6 separators (>5), entering overflow-counting mode.
+	// Index 0 ("ab", len 2) -> index 1 (+","+"cd", len 5) -> index 2 (+"," -> len 6 > 5 throws before reading index 2).
+	script, err := cx.ParseScript(nil, "join_overflow.js", `
+		let seen = [];
+		const arr = {
+			length: 7,
+			get 0() { seen.push(0); return "ab"; },
+			get 1() { seen.push(1); return "cd"; },
+			get 2() { seen.push(2); return "ef"; },
+		};
+		let errName = "none";
+		try { Array.prototype.join.call(arr, ","); } catch (e) { errName = e.name; }
+		errName + ":" + seen.join("-");
+	`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got := string(v.String()); got != "RangeError:0-1" {
+		t.Errorf("join overflow result = %q, want RangeError:0-1", got)
+	}
 }

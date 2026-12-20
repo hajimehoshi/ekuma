@@ -4,6 +4,8 @@
 // Package limits defines target-dependent memory and recursion ceilings shared across Ekuma.
 package limits
 
+import "sync/atomic"
+
 // SmallAddressSpace reports whether the target has a 32-bit or WebAssembly address space.
 const SmallAddressSpace = largeAddressSpace == 0
 
@@ -22,6 +24,50 @@ const (
 	// sub-slices are detached to avoid retaining oversized backing storage.
 	MinDetachBackingBytes = 4096
 )
+
+var (
+	activeBufferLength atomic.Int64
+	activeStringLength atomic.Int32
+)
+
+func init() {
+	activeBufferLength.Store(MaxBufferLength)
+	activeStringLength.Store(MaxStringLength)
+}
+
+// BufferLength returns the active maximum ArrayBuffer length in bytes.
+func BufferLength() int64 {
+	return activeBufferLength.Load()
+}
+
+// SetBufferLength overrides the active maximum ArrayBuffer length for testing and returns
+// the previous value. Values outside [0, MaxBufferLength] are clamped.
+func SetBufferLength(n int64) int64 {
+	if n < 0 {
+		n = 0
+	}
+	if n > MaxBufferLength {
+		n = MaxBufferLength
+	}
+	return activeBufferLength.Swap(n)
+}
+
+// StringLength returns the active maximum JavaScript string length in bytes.
+func StringLength() int {
+	return int(activeStringLength.Load())
+}
+
+// SetStringLength overrides the active maximum JavaScript string length for testing and
+// returns the previous value. Values outside [0, MaxStringLength] are clamped.
+func SetStringLength(n int) int {
+	if n < 0 {
+		n = 0
+	}
+	if n > MaxStringLength {
+		n = MaxStringLength
+	}
+	return int(activeStringLength.Swap(int32(n)))
+}
 
 // ShouldDetach reports whether a sub-slice of subLen bytes should be detached from a backing
 // buffer of backingLen bytes.
