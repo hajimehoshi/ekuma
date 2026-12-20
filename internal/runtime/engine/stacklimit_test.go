@@ -6,6 +6,7 @@ package engine_test
 import (
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
 
@@ -75,5 +76,238 @@ func TestOversizedStackReleasedOnExit(t *testing.T) {
 	stackLen, stackHigh := engine.StackState(cx)
 	if stackLen >= 1<<16 || stackHigh != 0 {
 		t.Errorf("after exit: stackLen=%d stackHigh=%d, want < 65536 and 0", stackLen, stackHigh)
+	}
+}
+
+func TestStackGrowthRangeErrorCatchRouting(t *testing.T) {
+	// Each case completes an earlier try/catch, then triggers stack growth at
+	// the limit inside a second try/catch (or in tail position with a caller
+	// try/catch). A stale fr.pc would misroute RangeError into the exited first
+	// catch or miss the enclosing second catch.
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "ApplyFwd",
+			src: `
+				function noop() {}
+				function f() {
+					var log = [];
+					try { noop(); } catch (e) { log.push("wrong"); }
+					try {
+						noop.apply(null, arguments);
+						log.push("no-throw");
+					} catch (e) {
+						log.push(e instanceof RangeError ? "ok" : "other");
+					}
+					return log.join(",");
+				}
+				var args = new Array(900);
+				f.apply(null, args);
+			`,
+		},
+		{
+			name: "CallFwd",
+			src: `
+				function noop() {}
+				function f() {
+					var log = [];
+					try { noop(); } catch (e) { log.push("wrong"); }
+					try {
+						noop(...arguments);
+						log.push("no-throw");
+					} catch (e) {
+						log.push(e instanceof RangeError ? "ok" : "other");
+					}
+					return log.join(",");
+				}
+				var args = new Array(900);
+				f.apply(null, args);
+			`,
+		},
+		{
+			name: "TailApplyFwd",
+			src: `
+				"use strict";
+				function noop() {}
+				var log = [];
+				function f() {
+					try { noop(); } catch (e) { log.push("wrong"); }
+					return noop.apply(null, arguments);
+				}
+				var args = new Array(900);
+				try {
+					f.apply(null, args);
+					log.push("no-throw");
+				} catch (e) {
+					log.push(e instanceof RangeError ? "ok" : "other");
+				}
+				log.join(",");
+			`,
+		},
+		{
+			name: "TailCallFwd",
+			src: `
+				"use strict";
+				function noop() {}
+				var log = [];
+				function f() {
+					try { noop(); } catch (e) { log.push("wrong"); }
+					return noop(...arguments);
+				}
+				var args = new Array(900);
+				try {
+					f.apply(null, args);
+					log.push("no-throw");
+				} catch (e) {
+					log.push(e instanceof RangeError ? "ok" : "other");
+				}
+				log.join(",");
+			`,
+		},
+		{
+			name: "CacheSetter",
+			src: `
+				function noop() {}
+				var obj = { set x(v) {} };
+				var log = [];
+				function trigger() {
+					try { noop(); } catch (e) { log.push("wrong"); }
+					try {
+						obj.x = 1;
+						return false;
+					} catch (e) {
+						log.push(e instanceof RangeError ? "ok" : "other");
+						return true;
+					}
+				}
+				// Warm CacheSetter first.
+				trigger();
+				// Pad the stack in steps of 1 extra argument until obj.x = 1 hits the ceiling.
+				function pad(n) {
+					if (n > 0) {
+						var args = new Array(n);
+						return (function() { return trigger(); }).apply(null, args);
+					}
+					return trigger();
+				}
+				for (var k = 700; k < 1024; k++) {
+					try {
+						if (pad(k)) break;
+					} catch (e) {}
+				}
+				log.join(",");
+			`,
+		},
+		{
+			name: "SuperSpread",
+			src: `
+				function noop() {}
+				class Base {
+					constructor() {}
+				}
+				var log = [];
+				class Derived extends Base {
+					constructor() {
+						try { noop(); } catch (e) { log.push("wrong"); }
+						try {
+							super(...arguments);
+							log.push("no-throw");
+						} catch (e) {
+							log.push(e instanceof RangeError ? "ok" : "other");
+						}
+						return {};
+					}
+				}
+				var args = new Array(900);
+				Reflect.construct(Derived, args);
+				log.join(",");
+			`,
+		},
+		{
+			name: "GeneratorCall",
+			src: `
+				function noop() {}
+				function* g() {
+					var log = [];
+					try { noop(); } catch (e) { log.push("wrong"); }
+					try {
+						noop(
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+						);
+						log.push("no-throw");
+					} catch (e) {
+						log.push(e instanceof RangeError ? "ok" : "other");
+					}
+					return log.join(",");
+				}
+				function pad(n) {
+					var a0 = 0, a1 = 1, a2 = 2, a3 = 3, a4 = 4, a5 = 5, a6 = 6, a7 = 7;
+					if (n <= 0) return g().next().value;
+					try {
+						var r = pad(n - 1);
+						if (r === "ok") return r;
+					} catch (e) {
+						return g().next().value;
+					}
+					return a0 + a7;
+				}
+				pad(500);
+			`,
+		},
+		{
+			name: "GeneratorNew",
+			src: `
+				function noop() {}
+				function Ctor() {}
+				function* g() {
+					var log = [];
+					try { noop(); } catch (e) { log.push("wrong"); }
+					try {
+						new Ctor(
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+							0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+						);
+						log.push("no-throw");
+					} catch (e) {
+						log.push(e instanceof RangeError ? "ok" : "other");
+					}
+					return log.join(",");
+				}
+				function pad(n) {
+					var a0 = 0, a1 = 1, a2 = 2, a3 = 3, a4 = 4, a5 = 5, a6 = 6, a7 = 7;
+					if (n <= 0) return g().next().value;
+					try {
+						var r = pad(n - 1);
+						if (r === "ok") return r;
+					} catch (e) {
+						return g().next().value;
+					}
+					return a0 + a7;
+				}
+				pad(500);
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			engine.SetMaxStackSlots(cx, 1024)
+			v, err := runScript(cx, tc.name+".js", tc.src)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			if !v.IsString() || v.String() != "ok" {
+				t.Errorf("got %v, want \"ok\"", v)
+			}
+		})
 	}
 }

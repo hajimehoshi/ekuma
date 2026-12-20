@@ -1307,6 +1307,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				argc = cur.argc
 				argBase = cur.top()
 				if !ag.hasStack(argBase + argc) {
+					cur.pc = pc
 					ag.growStack(argBase + argc)
 				}
 				regs = ag.reload(regs, cur.base, fp)
@@ -1445,7 +1446,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						continue
 					}
 				}
-				argBase = ag.placeCallArgs(b+2, argc)
+				argBase = ag.placeCallArgs(b+2, argc, pc)
 				isNew, newTarget = true, f
 				goto call
 			} else if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && heap.ObjectFn(f).IsDerived() {
@@ -1460,7 +1461,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 				}
 			}
-			argBase = ag.placeCallArgs(b+2, argc)
+			argBase = ag.placeCallArgs(b+2, argc, pc)
 			goto construct
 		afterSimpleNew:
 			for pc < len(fp.Code()) {
@@ -1511,7 +1512,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpSuperCall:
 			b := int(i.B)
 			f, newTarget, argc, ret = heap.ValueRawObject(regs[b]), heap.ValueRawObject(regs[b+1]), int(i.C), i.A
-			argBase = ag.placeCallArgs(b+2, argc)
+			argBase = ag.placeCallArgs(b+2, argc, pc)
 			goto superCall
 
 		case bytecode.OpReturn, bytecode.OpReturnUndef, bytecode.OpReturnDerived:
@@ -2145,6 +2146,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if setter != nil {
 				argBase = ag.frames[len(ag.frames)-1].top()
 				if !ag.hasStack(argBase + 1) {
+					ag.frames[len(ag.frames)-1].pc = pc
 					ag.growStack(argBase + 1)
 				}
 				ag.stack[argBase] = rhs
@@ -2178,6 +2180,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			argc, ret, isNew, newTarget = cur.argc, i.A, false, nil
 			argBase = cur.top()
 			if !ag.hasStack(argBase + argc) {
+				cur.pc = pc
 				ag.growStack(argBase + argc)
 			}
 			regs = ag.reload(regs, cur.base, fp)
@@ -2191,7 +2194,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		goto call
 
 	callRegs:
-		argBase = ag.placeCallArgs(firstArgReg, argc)
+		argBase = ag.placeCallArgs(firstArgReg, argc, pc)
 
 	call:
 		// regs is current and the arguments are on the stack from argBase on.

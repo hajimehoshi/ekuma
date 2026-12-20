@@ -380,11 +380,12 @@ func (ag *agent) frameRegs(fr *frame) []heap.Value {
 
 // placeCallArgs returns the stack index of the argc outgoing arguments starting at firstReg.
 // The caller's register slice stays valid.
-func (ag *agent) placeCallArgs(firstReg, argc int) int {
+func (ag *agent) placeCallArgs(firstReg, argc, pc int) int {
 	fr := &ag.frames[len(ag.frames)-1]
 	if fr.gen == nil {
 		return fr.base + firstReg
 	}
+	fr.pc = pc
 	base := fr.base
 	ag.ensureStack(base + argc)
 	heap.Copy(&ag.Poller, ag.stack[base:], slices.Clip(fr.gen.regs)[firstReg:firstReg+argc])
