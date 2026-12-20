@@ -188,6 +188,7 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 		}
 		r.Define(o, k.key, v, FlagsData)
 	}
+	ObjectShrinkSlots(o)
 	return o
 }
 
@@ -236,6 +237,11 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 			}
 		}
 		r.Define(o, k.key, v, FlagsData)
+	}
+	if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&objIsProto == 0 {
+		if slots := o.slotsSlice(); len(slots) == 0 && cap(slots) > 0 {
+			o.replaceSlots(nil)
+		}
 	}
 	return o
 }

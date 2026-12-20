@@ -1145,6 +1145,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 		skip = append(skip, cx.ToPropertyKey(e))
 	}
 	ks := cx.OwnKeys(from)
+	reserved := false
 	if !heap.ObjectIsExotic(dst) {
 		// The keys of the elements come first, and the other keys usually get slots.
 		elems := 0
@@ -1152,7 +1153,10 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 			cx.PollAt(int64(elems))
 			elems++
 		}
-		heap.ObjectReserveSlots(dst, len(ks)-elems)
+		if len(ks)-elems > 0 {
+			heap.ObjectReserveSlots(dst, len(ks)-elems)
+			reserved = true
+		}
 	}
 	var pacer poll.Pacer
 keys:
@@ -1173,6 +1177,9 @@ keys:
 			val = cx.getProp(from, k, heap.RawObjectValue(from))
 		}
 		cx.CreateDataPropertyOrThrow(dst, k, val)
+	}
+	if reserved {
+		heap.ObjectShrinkSlots(dst)
 	}
 }
 

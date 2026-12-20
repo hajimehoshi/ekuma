@@ -233,6 +233,27 @@ func ObjectReserveSlots(o *Object, n int) {
 	}
 }
 
+// ObjectShrinkSlots releases excess slot capacity on o when its slot backing is not pinned
+// and substantially larger than its live slot count.
+func ObjectShrinkSlots(o *Object) {
+	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
+		return
+	}
+	slots := o.slotsSlice()
+	if len(slots) == 0 {
+		if cap(slots) > 0 {
+			o.replaceSlots(nil)
+		}
+		return
+	}
+	if cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
+		p := &o.shape.space.Poller
+		next := poll.MakeSlice[Value](p, len(slots))
+		Copy(p, next, slots)
+		o.replaceSlots(next)
+	}
+}
+
 // slicesOverlap reports whether the backing storage of a and b up to their capacities overlap.
 func slicesOverlap(a, b []Value) bool {
 	if cap(a) == 0 || cap(b) == 0 {

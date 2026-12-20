@@ -287,3 +287,25 @@ func TestIdleFramesAndNativesShrink(t *testing.T) {
 		t.Errorf("idle natives cap = %d, want 200..2048", nc)
 	}
 }
+
+func TestCopyDataPropertiesShrinksOversizedSlots(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "spread", `
+		var src = {};
+		for (var i = 0; i < 2000; i++) {
+			Object.defineProperty(src, 'k' + i, { value: i, enumerable: false });
+		}
+		src.visible = 42;
+		({ ...src });
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	obj := v.Object()
+	if got := heap.ObjectSlotCount(obj); got != 1 {
+		t.Fatalf("ObjectSlotCount = %d, want 1", got)
+	}
+	if got := heap.ObjectRaw(obj).SlotRoom(); got >= 64 {
+		t.Errorf("SlotRoom = %d for 1 copied property, want < 64", got)
+	}
+}

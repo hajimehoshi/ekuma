@@ -386,3 +386,8 @@ func SparseIndexCacheCapForTest(sp *Space) int {
 func PopulateSparseIndexCacheForTest(o *Object) []uint32 {
 	return o.shape.space.sparseIndices.list(o)
 }
+
+// ObjectSlotRoomForTest returns the capacity of o's slot storage.
+func ObjectSlotRoomForTest(o *Object) int {
+	return o.slotRoom()
+}

@@ -332,3 +332,40 @@ func TestElemsDataGCLivenessAndRelease(t *testing.T) {
 	}
 	runtime.KeepAlive(arr)
 }
+
+func TestNewObjectFromPropertiesShrinksOversizedSlots(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	const n = 2000
+
+	t.Run("DuplicateKeys", func(t *testing.T) {
+		k := heap.NamedKey(r.Intern("dup"))
+		keys := make([]heap.PropKey, n)
+		vals := make([]heap.Value, n)
+		for i := range n {
+			keys[i] = k
+			vals[i] = heap.Number(float64(i))
+		}
+		o := r.NewObjectFromProperties(keys, vals)
+		if got := heap.ObjectSlotCount(o); got != 1 {
+			t.Fatalf("ObjectSlotCount = %d, want 1", got)
+		}
+		if got := heap.ObjectSlotRoomForTest(o); got >= heap.MinPrivateShrinkCap {
+			t.Errorf("ObjectSlotRoom = %d for 1 live slot, want < %d", got, heap.MinPrivateShrinkCap)
+		}
+	})
+
+	t.Run("IndexKeysOnly", func(t *testing.T) {
+		keys := make([]heap.PropKey, n)
+		vals := make([]heap.Value, n)
+		for i := range n {
+			keys[i] = heap.IndexKey(uint32(i))
+			vals[i] = heap.Number(float64(i))
+		}
+		o := r.NewObjectFromProperties(keys, vals)
+		if got := heap.ObjectSlotCount(o); got != 0 {
+			t.Fatalf("ObjectSlotCount = %d, want 0", got)
+		}
+		if got := heap.ObjectSlotRoomForTest(o); got != 0 {
+			t.Errorf("ObjectSlotRoom = %d for 0 live slots, want 0", got)
+		}
+	})
