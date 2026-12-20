@@ -99,14 +99,6 @@ var bufferExceptions = map[string]storageException{
 		count:  1,
 		reason: "clears the tail itself; storage.Truncated costs every completion spills",
 	},
-	"jobQueue.dequeue": {
-		count:  2,
-		reason: "clears each job as it leaves; storage.Truncated costs every job spills",
-	},
-	"asyncState.dequeue": {
-		count:  1,
-		reason: "clears the tail with polled Clear after Copy",
-	},
 	"ExecutionContext.growNatives": {
 		count:  1,
 		reason: "limits the capacity of new storage",

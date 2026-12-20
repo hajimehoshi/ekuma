@@ -695,54 +695,12 @@ type asyncWaiterToken struct {
 	_ [2]uint64
 }
 
-// deadWaiterBlocks receives weak pointers to shared data blocks that were collected while
-// an agent had indefinite asynchronous waiters on them.
-// The Go runtime cleanup goroutine pushes to it, and the owning agent drains it.
-type deadWaiterBlocks struct {
-	pending atomic.Bool
-	mailbox weak.Pointer[mailbox]
-
-	mu     sync.Mutex
-	closed bool
-	blocks []weak.Pointer[heap.SharedDataBlock]
-}
-
-func (q *deadWaiterBlocks) push(wp weak.Pointer[heap.SharedDataBlock]) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.closed {
-		return
-	}
-	q.blocks = append(q.blocks, wp)
-	q.pending.Store(true)
-	if mb := q.mailbox.Value(); mb != nil {
-		mb.poke()
-	}
-}
-
-func (q *deadWaiterBlocks) take() []weak.Pointer[heap.SharedDataBlock] {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	blocks := q.blocks
-	q.blocks = nil
-	q.pending.Store(false)
-	return blocks
-}
-
-func (q *deadWaiterBlocks) close() {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.closed = true
-	q.blocks = nil
-	q.pending.Store(false)
-}
-
 // asyncWaiterBlocks tracks the shared data blocks on which an agent has pending
 // asynchronous waiters, using weak pointers so unreachable blocks can still be collected.
 type asyncWaiterBlocks struct {
-	blocks        map[weak.Pointer[heap.SharedDataBlock]]int
-	blockCleanups map[weak.Pointer[heap.SharedDataBlock]]runtime.Cleanup
-	dead          *deadWaiterBlocks
+	blocks        poll.PeakMap[weak.Pointer[heap.SharedDataBlock], int]
+	blockCleanups poll.PeakMap[weak.Pointer[heap.SharedDataBlock], runtime.Cleanup]
+	dead          *cleanupChannel[weak.Pointer[heap.SharedDataBlock]]
 }
 
 func compareBlockValue(blk *heap.SharedDataBlock, byteIndex int, typ element.Type, expected uint64) bool {
@@ -752,12 +710,12 @@ func compareBlockValue(blk *heap.SharedDataBlock, byteIndex int, typ element.Typ
 }
 
 func sweepAgentBlocks(state *asyncWaiterBlocks) {
-	for wp := range state.blocks {
+	for wp := range state.blocks.All() {
 		if blk := wp.Value(); blk != nil {
 			state.sweepBlock(blk)
 		}
 	}
-	for _, c := range state.blockCleanups {
+	for _, c := range state.blockCleanups.All() {
 		c.Stop()
 	}
 	if state.dead != nil {
@@ -800,15 +758,12 @@ type asyncWaiters struct {
 	// all holds all the waiters. A waiter that popExpired returned stays in it until the job that
 	// resolves its promise is queued, which waits for the mailbox when another agent notified the
 	// waiter first.
-	all map[*waiter]struct{}
-
-	// allPeak is the largest len(all) since the map was allocated or shrunk.
+	all     map[*waiter]struct{}
 	allPeak int
 
 	// indefiniteByBlock groups indefinite waiters (hasDeadline == false) by their block's
 	// weak pointer so block collection can release them without scanning all waiters.
-	indefiniteByBlock    map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters
-	indefiniteBlocksPeak int
+	indefiniteByBlock poll.PeakMap[weak.Pointer[heap.SharedDataBlock], *indefiniteWaiters]
 
 	// cleanupToken, cleanup, and blocks register a single GC cleanup for the agent while it
 	// has pending asynchronous waiters so dead entries are swept from live shared data blocks.
@@ -818,21 +773,11 @@ type asyncWaiters struct {
 }
 
 type indefiniteWaiters struct {
-	waiters map[*waiter]struct{}
-	peak    int
+	waiters poll.PeakMap[*waiter, struct{}]
 }
 
 func (s *asyncWaiters) shrinkIndefinite(poller poll.Poller, ws *indefiniteWaiters) {
-	if n := len(ws.waiters); n > 0 && ws.peak > minShrinkWaitersPeak && n <= ws.peak/4 {
-		shrunk := poll.MakeMap[*waiter, struct{}](poller, n)
-		var pacer poll.Pacer
-		for w := range ws.waiters {
-			pacer.Step(poller)
-			shrunk[w] = struct{}{}
-		}
-		ws.waiters = shrunk
-		ws.peak = n
-	}
+	ws.waiters.ShrinkIfNeeded(poller, minShrinkWaitersPeak)
 }
 
 func (s *asyncWaiters) isEmpty() bool {
@@ -852,47 +797,32 @@ func (s *asyncWaiters) add(ag *agent, blk *heap.SharedDataBlock, w *waiter) {
 		s.allPeak = len(s.all)
 	}
 	if s.blocks == nil {
-		s.blocks = &asyncWaiterBlocks{
-			blocks: map[weak.Pointer[heap.SharedDataBlock]]int{},
-		}
+		s.blocks = &asyncWaiterBlocks{}
 		s.cleanupToken = &asyncWaiterToken{}
 		s.cleanup = runtime.AddCleanup(s.cleanupToken, sweepAgentBlocks, s.blocks)
 	}
 	wp := w.Data.block
-	s.blocks.blocks[wp]++
+	s.blocks.blocks.Set(wp, s.blocks.blocks.At(wp)+1)
 	if w.Data.hasDeadline {
 		w.Data.seq = s.seq
 		s.seq++
 		containerheap.Push(&s.timed, w)
 		return
 	}
-	if s.indefiniteByBlock == nil {
-		s.indefiniteByBlock = map[weak.Pointer[heap.SharedDataBlock]]*indefiniteWaiters{}
-	}
-	ws := s.indefiniteByBlock[wp]
+	ws := s.indefiniteByBlock.At(wp)
 	if ws == nil {
-		ws = &indefiniteWaiters{
-			waiters: make(map[*waiter]struct{}),
-		}
-		s.indefiniteByBlock[wp] = ws
-		if len(s.indefiniteByBlock) > s.indefiniteBlocksPeak {
-			s.indefiniteBlocksPeak = len(s.indefiniteByBlock)
-		}
+		ws = &indefiniteWaiters{}
+		s.indefiniteByBlock.Set(wp, ws)
 		if s.blocks.dead == nil {
-			s.blocks.dead = &deadWaiterBlocks{
-				mailbox: weak.Make(&ag.mailbox),
-			}
-		}
-		if s.blocks.blockCleanups == nil {
-			s.blocks.blockCleanups = map[weak.Pointer[heap.SharedDataBlock]]runtime.Cleanup{}
+			s.blocks.dead = &cleanupChannel[weak.Pointer[heap.SharedDataBlock]]{}
+			s.blocks.dead.init(&ag.mailbox)
 		}
 		q := s.blocks.dead
-		s.blocks.blockCleanups[wp] = runtime.AddCleanup(blk, func(wp weak.Pointer[heap.SharedDataBlock]) {
+		s.blocks.blockCleanups.Set(wp, runtime.AddCleanup(blk, func(wp weak.Pointer[heap.SharedDataBlock]) {
 			q.push(wp)
-		}, wp)
+		}, wp))
 	}
-	ws.waiters[w] = struct{}{}
-	ws.peak = max(ws.peak, len(ws.waiters))
+	ws.waiters.Set(w, struct{}{})
 }
 
 // remove removes w and its deadline, if it has one.
@@ -904,10 +834,10 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 			s.removeIndefinite(poller, wp, w)
 		}
 		if s.blocks != nil {
-			if n := s.blocks.blocks[wp] - 1; n > 0 {
-				s.blocks.blocks[wp] = n
+			if n := s.blocks.blocks.At(wp) - 1; n > 0 {
+				s.blocks.blocks.Set(wp, n)
 			} else {
-				delete(s.blocks.blocks, wp)
+				s.blocks.blocks.Delete(wp)
 			}
 			if len(s.all) == 0 {
 				s.clearCleanup()
@@ -922,18 +852,18 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 }
 
 func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap.SharedDataBlock], w *waiter) {
-	ws := s.indefiniteByBlock[wp]
+	ws := s.indefiniteByBlock.At(wp)
 	if ws == nil {
 		return
 	}
-	delete(ws.waiters, w)
+	ws.waiters.Delete(w)
 	s.shrinkIndefinite(poller, ws)
-	if len(ws.waiters) == 0 {
-		delete(s.indefiniteByBlock, wp)
-		if s.blocks != nil && s.blocks.blockCleanups != nil {
-			if c, ok := s.blocks.blockCleanups[wp]; ok {
+	if ws.waiters.Len() == 0 {
+		s.indefiniteByBlock.Delete(wp)
+		if s.blocks != nil {
+			if c, ok := s.blocks.blockCleanups.Get(wp); ok {
 				c.Stop()
-				delete(s.blocks.blockCleanups, wp)
+				s.blocks.blockCleanups.Delete(wp)
 			}
 		}
 		s.shrinkIndefiniteBlocks(poller)
@@ -944,37 +874,37 @@ func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap
 // been collected and that have no claimed or pending notification.
 func (ag *agent) pruneOrphanWaiters() {
 	s := &ag.asyncWaiters
-	if s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.pending.Load() {
+	if s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.isPending() {
 		return
 	}
 	var pacer poll.Pacer
 	for _, wp := range s.blocks.dead.take() {
 		pacer.Step(ag)
-		ws := s.indefiniteByBlock[wp]
+		ws := s.indefiniteByBlock.At(wp)
 		if ws == nil {
 			continue
 		}
-		if s.blocks != nil && s.blocks.blockCleanups != nil {
-			delete(s.blocks.blockCleanups, wp)
+		if s.blocks != nil {
+			s.blocks.blockCleanups.Delete(wp)
 		}
-		for w := range ws.waiters {
+		for w := range ws.waiters.All() {
 			pacer.Step(ag)
 			if w.Data.claimed.Load() {
 				continue
 			}
-			delete(ws.waiters, w)
+			ws.waiters.Delete(w)
 			delete(s.all, w)
 			if s.blocks != nil {
-				if n := s.blocks.blocks[wp] - 1; n > 0 {
-					s.blocks.blocks[wp] = n
+				if n := s.blocks.blocks.At(wp) - 1; n > 0 {
+					s.blocks.blocks.Set(wp, n)
 				} else {
-					delete(s.blocks.blocks, wp)
+					s.blocks.blocks.Delete(wp)
 				}
 			}
 		}
 		s.shrinkIndefinite(ag, ws)
-		if len(ws.waiters) == 0 {
-			delete(s.indefiniteByBlock, wp)
+		if ws.waiters.Len() == 0 {
+			s.indefiniteByBlock.Delete(wp)
 		}
 	}
 	if len(s.all) == 0 {
@@ -985,28 +915,21 @@ func (ag *agent) pruneOrphanWaiters() {
 }
 
 func (s *asyncWaiters) shrinkIndefiniteBlocks(p poll.Poller) {
-	n := len(s.indefiniteByBlock)
-	peak := s.indefiniteBlocksPeak
-	if !poll.ShouldShrinkMap(n, peak, minShrinkWaitersPeak) {
-		return
-	}
-	s.indefiniteByBlock = poll.ShrinkMap(p, s.indefiniteByBlock, peak, minShrinkWaitersPeak)
+	s.indefiniteByBlock.ShrinkIfNeeded(p, minShrinkWaitersPeak)
 	if s.blocks != nil {
-		s.blocks.blockCleanups = poll.ShrinkMap(p, s.blocks.blockCleanups, peak, minShrinkWaitersPeak)
+		s.blocks.blockCleanups.ShrinkIfNeeded(p, minShrinkWaitersPeak)
 	}
-	s.indefiniteBlocksPeak = n
 }
 
 func (s *asyncWaiters) shrinkAll(p poll.Poller) {
 	n := len(s.all)
-	if !poll.ShouldShrinkMap(n, s.allPeak, minShrinkWaitersPeak) {
-		return
+	if poll.ShouldShrinkMap(n, s.allPeak, minShrinkWaitersPeak) {
+		s.all = poll.ShrinkMap(p, s.all, s.allPeak, minShrinkWaitersPeak)
+		s.allPeak = n
 	}
-	s.all = poll.ShrinkMap(p, s.all, s.allPeak, minShrinkWaitersPeak)
 	if s.blocks != nil {
-		s.blocks.blocks = poll.ShrinkMap(p, s.blocks.blocks, s.allPeak, minShrinkWaitersPeak)
+		s.blocks.blocks.ShrinkIfNeeded(p, minShrinkWaitersPeak)
 	}
-	s.allPeak = n
 }
 
 func (s *asyncWaiters) shrinkTimed(poller poll.Poller) {
@@ -1020,10 +943,10 @@ func (s *asyncWaiters) clearCleanup() {
 	s.cleanup.Stop()
 	s.cleanup = runtime.Cleanup{}
 	s.cleanupToken = nil
-	for _, c := range s.blocks.blockCleanups {
+	for _, c := range s.blocks.blockCleanups.All() {
 		c.Stop()
 	}
-	s.blocks.blockCleanups = nil
+	s.blocks.blockCleanups.Reset()
 	if s.blocks.dead != nil {
 		s.blocks.dead.close()
 	}

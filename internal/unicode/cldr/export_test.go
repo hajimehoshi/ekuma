@@ -25,9 +25,7 @@ func BrokenMap() Map {
 }
 
 func ClearBlockMRU() {
-	blockMu.Lock()
-	defer blockMu.Unlock()
-	clear(blockMRU[:])
+	blockCache.Clear()
 }
 
 func BlockCached(m Map, key string) bool {
@@ -42,8 +40,7 @@ func BlockCached(m Map, key string) bool {
 	if !ok {
 		j--
 	}
-	s, _ := m.blocks.peekBlock(j)
-	return s != nil
+	return blockCache.Peek(&m.blocks.inflated[j]) != nil
 }
 
 const Absent = absent

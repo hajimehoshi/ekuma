@@ -20,9 +20,8 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
-	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -125,40 +124,9 @@ type blocks struct {
 	inflated []inflatedBlock
 }
 
-const (
-	blockMRUSize = 64
-	blockMRUHot  = 8
-)
+var blockCache = cache.NewWeakMRU[string](64, 8)
 
-var (
-	blockMu  sync.RWMutex
-	blockMRU [blockMRUSize]*string
-)
-
-func pinBlockLocked(s *string) {
-	if blockMRU[0] == s {
-		return
-	}
-	for i := 1; i < len(blockMRU); i++ {
-		if blockMRU[i] == s {
-			copy(blockMRU[1:i+1], blockMRU[0:i])
-			blockMRU[0] = s
-			return
-		}
-	}
-	copy(blockMRU[1:], blockMRU[:len(blockMRU)-1])
-	blockMRU[0] = s
-}
-
-func pinBlock(s *string) {
-	blockMu.Lock()
-	defer blockMu.Unlock()
-	pinBlockLocked(s)
-}
-
-type inflatedBlock struct {
-	wp weak.Pointer[string]
-}
+type inflatedBlock = cache.WeakEntry[string]
 
 // maxDictSize is the maximum size of a preset dictionary of DEFLATE.
 const maxDictSize = 32 << 10
@@ -178,43 +146,17 @@ func (b *blocks) value(i int, dict string) string {
 	return data[start:b.valueEnds[i]]
 }
 
-func (b *blocks) peekBlock(j int) (s *string, hot bool) {
-	blockMu.RLock()
-	defer blockMu.RUnlock()
-	s = b.inflated[j].wp.Value()
-	if s != nil {
-		hot = slices.Contains(blockMRU[:blockMRUHot], s)
-	}
-	return s, hot
-}
-
-func (b *blocks) storeBlock(j int, data string) string {
-	blockMu.Lock()
-	defer blockMu.Unlock()
-	if existing := b.inflated[j].wp.Value(); existing != nil {
-		pinBlockLocked(existing)
-		return *existing
-	}
-	s := new(string)
-	*s = data
-	b.inflated[j].wp = weak.Make(s)
-	pinBlockLocked(s)
-	return *s
-}
-
 // block returns the inflated block j.
 func (b *blocks) block(j int, dict string) string {
-	if s, hot := b.peekBlock(j); s != nil {
-		if !hot {
-			pinBlock(s)
+	return *blockCache.Get(&b.inflated[j], func() *string {
+		data, err := b.inflate(j, dict[max(0, len(dict)-maxDictSize):])
+		if err != nil {
+			panic(err)
 		}
-		return *s
-	}
-	data, err := b.inflate(j, dict[max(0, len(dict)-maxDictSize):])
-	if err != nil {
-		panic(err)
-	}
-	return b.storeBlock(j, data)
+		s := new(string)
+		*s = data
+		return s
+	})
 }
 
 // inflate inflates the block j with the preset dictionary dict.

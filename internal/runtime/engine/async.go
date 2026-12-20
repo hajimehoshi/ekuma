@@ -14,52 +14,27 @@ const maxIdleAsyncRequests = 64
 
 // asyncState is the state of an async generator beyond that of a generator.
 type asyncState struct {
-	// queue holds the pending [[AsyncGeneratorQueue]] requests from head on.
-	queue []asyncGeneratorRequest
-	head  int
+	// queue holds the pending [[AsyncGeneratorQueue]] requests.
+	queue poll.ShiftQueue[asyncGeneratorRequest]
 
 	// draining is set in the state draining-queue, while the generator is completed.
 	draining bool
 }
 
 func (a *asyncState) isEmpty() bool {
-	return a.head >= len(a.queue)
+	return a.queue.IsEmpty()
 }
 
 func (a *asyncState) front() *asyncGeneratorRequest {
-	return &a.queue[a.head]
+	return a.queue.Front()
 }
 
 func (a *asyncState) enqueue(r asyncGeneratorRequest) {
-	a.queue = append(a.queue, r)
+	a.queue.Push(r)
 }
 
 func (a *asyncState) dequeue(cx *ExecutionContext) asyncGeneratorRequest {
-	r := a.queue[a.head]
-	a.queue[a.head] = asyncGeneratorRequest{}
-	a.head++
-	if a.isEmpty() {
-		if cap(a.queue) > maxIdleAsyncRequests {
-			a.queue = nil
-		} else {
-			a.queue = heap.Truncated(a.queue, 0)
-		}
-		a.head = 0
-	} else if a.head >= maxIdleAsyncRequests && a.head*2 >= len(a.queue) {
-		n := len(a.queue) - a.head
-		if n < cap(a.queue)/4 {
-			q := poll.MakeSliceCap[asyncGeneratorRequest](cx, n, 2*n)
-			Copy(cx, q, a.queue[a.head:])
-			a.queue = q
-			a.head = 0
-		} else {
-			Copy(cx, a.queue[:n], a.queue[a.head:])
-			old := a.queue[n:]
-			a.queue = a.queue[:n]
-			a.head = 0
-			Clear(cx, old)
-		}
-	}
+	r, _ := a.queue.Pop(cx, maxIdleAsyncRequests)
 	return r
 }
 

@@ -8,12 +8,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strings"
-	"sync"
-	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -66,74 +64,23 @@ func loadTrie(data string) wordTrie {
 	return nodes
 }
 
-const (
-	trieMRUSize = 2
-	trieMRUHot  = 1
-)
-
-var (
-	trieMRUMu sync.RWMutex
-	trieMRU   [trieMRUSize]*wordTrie
-)
-
-func isTrieHot(t *wordTrie) bool {
-	trieMRUMu.RLock()
-	defer trieMRUMu.RUnlock()
-	return slices.Contains(trieMRU[:trieMRUHot], t)
-}
-
-func pinTrie(t *wordTrie) {
-	if isTrieHot(t) {
-		return
-	}
-	trieMRUMu.Lock()
-	defer trieMRUMu.Unlock()
-	if trieMRU[0] == t {
-		return
-	}
-	for i := 1; i < len(trieMRU); i++ {
-		if trieMRU[i] == t {
-			copy(trieMRU[1:i+1], trieMRU[0:i])
-			trieMRU[0] = t
-			return
-		}
-	}
-	copy(trieMRU[1:], trieMRU[:len(trieMRU)-1])
-	trieMRU[0] = t
-}
+var trieMRU = cache.NewWeakMRU[wordTrie](2, 1)
 
 type trieCache struct {
-	data string
-	mu   sync.RWMutex
-	wp   weak.Pointer[wordTrie]
+	data  string
+	entry cache.WeakEntry[wordTrie]
 }
 
 func (c *trieCache) peek() *wordTrie {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.wp.Value()
+	return trieMRU.Peek(&c.entry)
 }
 
 func (c *trieCache) get() wordTrie {
-	if t := c.peek(); t != nil {
-		pinTrie(t)
-		return *t
-	}
-	return *c.load()
-}
-
-func (c *trieCache) load() *wordTrie {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if t := c.wp.Value(); t != nil {
-		pinTrie(t)
+	return *trieMRU.Get(&c.entry, func() *wordTrie {
+		t := new(wordTrie)
+		*t = loadTrie(c.data)
 		return t
-	}
-	t := new(wordTrie)
-	*t = loadTrie(c.data)
-	c.wp = weak.Make(t)
-	pinTrie(t)
-	return t
+	})
 }
 
 var (

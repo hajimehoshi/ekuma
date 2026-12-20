@@ -18,9 +18,7 @@ type TailoringEntry = tailoringEntry
 func (e *tailoringEntry) Load(compressed string) { e.get(compressed) }
 
 func ClearTailoringMRU() {
-	tailoringMRUMu.Lock()
-	defer tailoringMRUMu.Unlock()
-	clear(tailoringMRU[:])
+	tailoringCache.Clear()
 }
 
 func TailoringCached(key string) bool {

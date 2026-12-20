@@ -431,10 +431,11 @@ runtime/engine.asyncWaiters.clearCleanup	1	stops block cleanups during agent tea
 runtime/engine.callAt	1	steps back over at most 2 OpExtra instructions attached to a call
 runtime/engine.clearFrameRegs	1	clears frame registers during call frame setup; cannot interrupt mid-setup
 runtime/engine.compareWords	1	word slices bounded by bigIntInlineWords (<= 16 words)
+runtime/engine.dedupCleanupTable.detachOwner	1	runs on Go runtime.Cleanup goroutine after GC with no execution context
+runtime/engine.dedupCleanupTable.drainCleanups	1	runs during agent.Discard when the VM is already unusable
 runtime/engine.diagnosticFunctionName	1	prefix length capped by const limit = 1000 (at most 167 iterations)
 runtime/engine.finalizationQueue.collectRegistry	1	runs on Go runtime.Cleanup goroutine after GC with no execution context
-runtime/engine.finalizationQueue.detachAll	3	runs during agent.Discard when the VM is already unusable
-runtime/engine.finalizationQueue.detachRegistry	2	runs on Go runtime.Cleanup goroutine after GC with no execution context
+runtime/engine.finalizationQueue.detachAll	1	runs during agent.Discard when the VM is already unusable
 runtime/engine.finalizationQueue.discard	1	runs during agent.Discard when the VM is already unusable
 runtime/engine.frame.leaveScopes	1	pops dynamic scopes of one frame during block or exception unwind
 runtime/engine.frameStack.clearStale	1	clears stale frame blocks bounded by maxFrameBlocks (<= 157 iterations) during idle cleanup

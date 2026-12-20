@@ -16,8 +16,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
-	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/collation"
@@ -184,77 +184,26 @@ type complexEntry struct {
 	ces  []ce
 }
 
-const (
-	tailoringMRUSize = 8
-	tailoringMRUHot  = 4
-)
-
-var (
-	tailoringMRUMu sync.RWMutex
-	tailoringMRU   [tailoringMRUSize]*tailoring
-)
-
-func isTailoringHot(t *tailoring) bool {
-	tailoringMRUMu.RLock()
-	defer tailoringMRUMu.RUnlock()
-	return slices.Contains(tailoringMRU[:tailoringMRUHot], t)
-}
-
-func pinTailoring(t *tailoring) {
-	if isTailoringHot(t) {
-		return
-	}
-	tailoringMRUMu.Lock()
-	defer tailoringMRUMu.Unlock()
-	if tailoringMRU[0] == t {
-		return
-	}
-	for i := 1; i < len(tailoringMRU); i++ {
-		if tailoringMRU[i] == t {
-			copy(tailoringMRU[1:i+1], tailoringMRU[0:i])
-			tailoringMRU[0] = t
-			return
-		}
-	}
-	copy(tailoringMRU[1:], tailoringMRU[:len(tailoringMRU)-1])
-	tailoringMRU[0] = t
-}
+var tailoringCache = cache.NewWeakMRU[tailoring](8, 4)
 
 type tailoringEntry struct {
-	mu sync.RWMutex
-	wp weak.Pointer[tailoring]
+	entry cache.WeakEntry[tailoring]
 }
 
 var tailorings = make([]tailoringEntry, len(collation.TailoringKeys))
 
 func (e *tailoringEntry) peek() *tailoring {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.wp.Value()
+	return tailoringCache.Peek(&e.entry)
 }
 
 func (e *tailoringEntry) get(compressed string) *tailoring {
-	if t := e.peek(); t != nil {
-		pinTailoring(t)
+	return tailoringCache.Get(&e.entry, func() *tailoring {
+		t, err := loadTailoring(compressed)
+		if err != nil {
+			panic(err)
+		}
 		return t
-	}
-	return e.load(compressed)
-}
-
-func (e *tailoringEntry) load(compressed string) *tailoring {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if t := e.wp.Value(); t != nil {
-		pinTailoring(t)
-		return t
-	}
-	t, err := loadTailoring(compressed)
-	if err != nil {
-		panic(err)
-	}
-	e.wp = weak.Make(t)
-	pinTailoring(t)
-	return t
+	})
 }
 
 // lookupTailoring returns the tailoring of key, or nil.

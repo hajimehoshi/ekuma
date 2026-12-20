@@ -5,17 +5,17 @@ package waiterlist
 
 // HasMap reports whether the internal index map is non-nil.
 func (s *Lists[T]) HasMap() bool {
-	return s.lists != nil
+	return s.lists.Allocated()
 }
 
 // Peak returns the peak map length tracked for compaction.
 func (s *Lists[T]) Peak() int {
-	return s.peak
+	return s.lists.Peak()
 }
 
 // ListBackingCap returns the total backing capacity pinned by the list at index, or 0 if absent.
 func (s *Lists[T]) ListBackingCap(index int) int {
-	l := s.lists[index]
+	l := s.lists.At(index)
 	if l == nil {
 		return 0
 	}

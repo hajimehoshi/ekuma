@@ -5,9 +5,10 @@
 package waiterlist
 
 import (
-	"maps"
 	"sync/atomic"
 	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // Waiter is a waiter with the data of its user, which is in at most one list.
@@ -28,10 +29,7 @@ type Waiter[T any] struct {
 // not be used concurrently except for MarkNeedsSweep.
 type Lists[T any] struct {
 	// lists holds only the lists in which waiters are listed, collected ones included.
-	lists map[int]*list[T]
-
-	// peak is the largest len(lists) since the map was allocated or compacted.
-	peak int
+	lists poll.PeakMap[int, *list[T]]
 
 	// addsSinceSweep is the number of Add calls since the last full Sweep.
 	addsSinceSweep int
@@ -56,16 +54,10 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	if s.needsSweep.Load() || s.addsSinceSweep >= 2*max(s.lastSweptTotal, minFullSweep) {
 		s.Sweep()
 	}
-	if s.lists == nil {
-		s.lists = map[int]*list[T]{}
-	}
-	l := s.lists[index]
+	l := s.lists.At(index)
 	if l == nil {
 		l = &list[T]{}
-		s.lists[index] = l
-		if len(s.lists) > s.peak {
-			s.peak = len(s.lists)
-		}
+		s.lists.Set(index, l)
 	}
 	if len(l.entries) >= 2*max(l.swept, minSweep) {
 		l.sweep()
@@ -91,7 +83,7 @@ func (s *Lists[T]) Remove(w *Waiter[T]) bool {
 	if !w.listed {
 		return false
 	}
-	l := s.lists[w.index]
+	l := s.lists.At(w.index)
 	l.remove(w)
 	s.compactList(w.index, l)
 	return true
@@ -109,7 +101,7 @@ func (s *Lists[T]) Sequence() uint64 { return s.sequence }
 // RemoveThrough is like RemoveFirst but excludes waiters added after sequence.
 func (s *Lists[T]) RemoveThrough(index int, count float64, sequence uint64) []*Waiter[T] {
 	s.sweepIfNeeded()
-	if s.lists[index] == nil {
+	if s.lists.At(index) == nil {
 		return nil
 	}
 	return s.removeFirst(index, count, sequence)
@@ -118,7 +110,7 @@ func (s *Lists[T]) RemoveThrough(index int, count float64, sequence uint64) []*W
 // removeFirst implements RemoveFirst for an index that has a list. The collected waiters do not
 // count.
 func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Waiter[T] {
-	l := s.lists[index]
+	l := s.lists.At(index)
 	var ws []*Waiter[T]
 	n := 0
 	for ; n < len(l.entries) && float64(len(ws)) < count; n++ {
@@ -146,14 +138,14 @@ func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Wai
 
 func (s *Lists[T]) compactList(index int, l *list[T]) {
 	if l.listed == 0 {
-		delete(s.lists, index)
+		s.lists.Delete(index)
 		s.compact()
 		return
 	}
 	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && l.listed*4 < backingCap {
 		l.sweep()
 		if l.listed == 0 {
-			delete(s.lists, index)
+			s.lists.Delete(index)
 			s.compact()
 		}
 	}
@@ -161,17 +153,17 @@ func (s *Lists[T]) compactList(index int, l *list[T]) {
 
 // Len returns the number of indices currently holding waiter lists.
 func (s *Lists[T]) Len() int {
-	return len(s.lists)
+	return s.lists.Len()
 }
 
 // Sweep removes collected waiters from all lists and reclaims empty lists.
 func (s *Lists[T]) Sweep() {
 	s.needsSweep.Store(false)
 	total := 0
-	for index, l := range s.lists {
+	for index, l := range s.lists.All() {
 		l.sweep()
 		if l.listed == 0 {
-			delete(s.lists, index)
+			s.lists.Delete(index)
 		} else {
 			total += l.listed
 		}
@@ -182,17 +174,7 @@ func (s *Lists[T]) Sweep() {
 }
 
 func (s *Lists[T]) compact() {
-	if len(s.lists) == 0 {
-		s.lists = nil
-		s.peak = 0
-		return
-	}
-	if s.peak >= minCompactPeak && len(s.lists)*4 <= s.peak {
-		compacted := make(map[int]*list[T], len(s.lists))
-		maps.Copy(compacted, s.lists)
-		s.lists = compacted
-		s.peak = len(s.lists)
-	}
+	s.lists.ShrinkIfNeeded(nil, minCompactPeak)
 }
 
 const (

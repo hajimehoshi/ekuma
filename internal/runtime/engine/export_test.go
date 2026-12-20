@@ -52,7 +52,7 @@ func StackSize(cx *ExecutionContext) int {
 
 // JobStorage returns the number of jobs that the storage of the job queue of cx has room for.
 func JobStorage(cx *ExecutionContext) int {
-	return cap(cx.jobs.jobs)
+	return cx.jobs.jobs.BackingCap()
 }
 
 // TraceShortcut records the distance to the next dispatched instruction of f after each
@@ -803,7 +803,7 @@ func RunFinalizationCleanups(cx *ExecutionContext) bool {
 func FinalizationRegistryStats(r *FinalizationRegistry) (cells, tokens, tokenCleanups, peakCells, peakTokens int) {
 	r.queue.mu.Lock()
 	defer r.queue.mu.Unlock()
-	return len(r.cells), len(r.tokens), len(r.cleanups.tokens), r.peakCells, r.peakTokens
+	return r.cells.Len(), r.tokens.Len(), r.cleanups.tokens.Len(), r.cells.Peak(), r.tokens.Peak()
 }
 
 // FinalizationQueueDeadCap returns the backing capacity of cx's dead-cell queue.
@@ -813,7 +813,7 @@ func FinalizationQueueDeadCap(cx *ExecutionContext) int {
 	}
 	cx.finalization.mu.Lock()
 	defer cx.finalization.mu.Unlock()
-	return cap(cx.finalization.dead)
+	return cx.finalization.dead.BackingCap()
 }
 
 // FinalizationQueueActiveRegistries returns the number of active registries tracked on cx's queue.
@@ -823,7 +823,7 @@ func FinalizationQueueActiveRegistries(cx *ExecutionContext) int {
 	}
 	cx.finalization.mu.Lock()
 	defer cx.finalization.mu.Unlock()
-	return len(cx.finalization.registries)
+	return cx.finalization.registries.Len()
 }
 
 // DiscardAgent discards cx's agent.
@@ -833,16 +833,13 @@ func DiscardAgent(cx *ExecutionContext) {
 
 // DrainFinalizationBurst returns the remaining capacity after draining n dead cells.
 func DrainFinalizationBurst(n int) int {
-	// An exact capacity leaves a suffix at the idle limit after half the burst.
-	q := &finalizationQueue{
-		dead: make([]weak.Pointer[heap.Object], 0, n),
-	}
+	q := &finalizationQueue{}
 	for range n {
 		q.push(weak.Pointer[heap.Object]{})
 	}
 	for {
 		if _, ok := q.pop(); !ok {
-			return cap(q.dead)
+			return q.dead.BackingCap()
 		}
 	}
 }
@@ -989,7 +986,7 @@ func FinalizationQueueRegistriesPeak(cx *ExecutionContext) int {
 	}
 	cx.finalization.mu.Lock()
 	defer cx.finalization.mu.Unlock()
-	return cx.finalization.registriesPeak
+	return cx.finalization.registries.Peak()
 }
 
 // ParseScriptWithTrailingReturnUndef compiles src, appends an unreachable OpReturnUndef to the
@@ -1204,16 +1201,16 @@ func CompiledCacheBytes(cx *ExecutionContext) int {
 }
 
 func IndefiniteWaiterPeak(cx *ExecutionContext, block *heap.SharedDataBlock) int {
-	if ws := cx.asyncWaiters.indefiniteByBlock[weak.Make(block)]; ws != nil {
-		return ws.peak
+	if ws := cx.asyncWaiters.indefiniteByBlock.At(weak.Make(block)); ws != nil {
+		return ws.waiters.Peak()
 	}
 	return 0
 }
 
 func CombinatorCount(reject heap.Value) int {
 	s := heap.ObjectExtState(reject.Object()).(*promiseResolvingState)
-	n := len(s.combinators)
-	if s.firstCombinator != (weak.Pointer[PromiseCapability]{}) {
+	n := len(s.combinators.rest)
+	if s.combinators.first != (weak.Pointer[PromiseCapability]{}) {
 		n++
 	}
 	return n
@@ -1221,7 +1218,7 @@ func CombinatorCount(reject heap.Value) int {
 
 func CombinatorStorage(reject heap.Value) (int, weak.Pointer[weak.Pointer[PromiseCapability]]) {
 	s := heap.ObjectExtState(reject.Object()).(*promiseResolvingState)
-	return cap(s.combinators) - len(s.combinators), weak.Make(&s.combinators[0])
+	return cap(s.combinators.rest) - len(s.combinators.rest), weak.Make(&s.combinators.rest[0])
 }
 
 func DisposeStackStorage(dc *DisposeCapability) weak.Pointer[disposableResource] {
@@ -1231,3 +1228,31 @@ func DisposeStackStorage(dc *DisposeCapability) weak.Pointer[disposableResource]
 func RejectionStorage(cx *ExecutionContext) weak.Pointer[*heap.Object] {
 	return weak.Make(&cx.rejections.promises[0])
 }
+
+// TestCleanupChannel exposes cleanupChannel for black-box unit tests.
+type TestCleanupChannel[T any] struct {
+	mb mailbox
+	ch cleanupChannel[T]
+}
+
+// NewTestCleanupChannel returns a TestCleanupChannel wired to a fresh mailbox.
+func NewTestCleanupChannel[T any]() *TestCleanupChannel[T] {
+	tc := &TestCleanupChannel[T]{}
+	tc.ch.init(&tc.mb)
+	return tc
+}
+
+func (tc *TestCleanupChannel[T]) WakeChan() <-chan struct{} { return tc.mb.wakeChan() }
+func (tc *TestCleanupChannel[T]) IsPending() bool           { return tc.ch.isPending() }
+func (tc *TestCleanupChannel[T]) Push(v T)                  { tc.ch.push(v) }
+func (tc *TestCleanupChannel[T]) Take() []T                 { return tc.ch.take() }
+func (tc *TestCleanupChannel[T]) Close()                    { tc.ch.close() }
+
+// TestWeakWatcherList exposes weakWatcherList for black-box unit tests.
+type TestWeakWatcherList[T any] struct {
+	list weakWatcherList[T]
+}
+
+func (l *TestWeakWatcherList[T]) Add(p poll.Poller, v *T)         { l.list.add(p, v) }
+func (l *TestWeakWatcherList[T]) Drain(p poll.Poller, f func(*T)) { l.list.drain(p, f) }
+func (l *TestWeakWatcherList[T]) RestLenCap() (int, int)          { return len(l.list.rest), cap(l.list.rest) }

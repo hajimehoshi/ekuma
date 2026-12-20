@@ -97,28 +97,11 @@ type promiseResolvingState struct {
 
 	// Only the element handlers need the accumulated results. A constructor
 	// can reuse this pair of resolving functions across many combinators.
-	firstCombinator weak.Pointer[PromiseCapability]
-	combinators     []weak.Pointer[PromiseCapability]
+	combinators weakWatcherList[PromiseCapability]
 }
 
 func (s *promiseResolvingState) watch(c *PromiseCapability) {
-	if s.firstCombinator.Value() == nil {
-		s.firstCombinator = weak.Make(c)
-		return
-	}
-	if len(s.combinators) == cap(s.combinators) {
-		var live int
-		for i, wp := range s.combinators {
-			heap.PollerPollAtIndex(&s.realm.Space.Poller, int64(i))
-			if wp.Value() != nil {
-				s.combinators[live] = wp
-				live++
-			}
-		}
-		poll.Clear(&s.realm.Space.Poller, s.combinators[live:])
-		s.combinators = poll.ShrinkSlice(&s.realm.Space.Poller, s.combinators[:live], 16)
-	}
-	s.combinators = append(s.combinators, weak.Make(c))
+	s.combinators.add(&s.realm.Space.Poller, c)
 }
 
 func (s *promiseResolvingState) claim() (*heap.Object, *heap.RealmPart, bool) {
@@ -126,20 +109,12 @@ func (s *promiseResolvingState) claim() (*heap.Object, *heap.RealmPart, bool) {
 		return nil, nil, false
 	}
 	s.alreadyResolved = true
-	p, realm, combinators := s.promise, s.realm, s.combinators
+	p, realm := s.promise, s.realm
 	s.promise = nil
 	s.realm = nil
-	s.combinators = nil
-	if c := s.firstCombinator.Value(); c != nil {
+	s.combinators.drain(&realm.Space.Poller, func(c *PromiseCapability) {
 		c.releaseCombinator(&realm.Space.Poller)
-	}
-	s.firstCombinator = weak.Pointer[PromiseCapability]{}
-	for i, wp := range combinators {
-		heap.PollerPollAtIndex(&realm.Space.Poller, int64(i))
-		if c := wp.Value(); c != nil {
-			c.releaseCombinator(&realm.Space.Poller)
-		}
-	}
+	})
 	return p, realm, true
 }
 
@@ -1244,47 +1219,20 @@ const maxIdleJobs = 1024
 
 // jobQueue is a queue of pending microtasks.
 type jobQueue struct {
-	// jobs holds the pending jobs from head on.
-	jobs []job
-	head int
+	jobs poll.ShiftQueue[job]
 }
 
 func (q *jobQueue) isEmpty() bool {
-	return q.head >= len(q.jobs)
+	return q.jobs.IsEmpty()
 }
 
 func (q *jobQueue) enqueue(j job) {
-	q.jobs = append(q.jobs, j)
+	q.jobs.Push(j)
 }
 
 // dequeue removes and returns the oldest job. The queue must not be empty.
 func (q *jobQueue) dequeue(p *heap.Poller) job {
-	if q.head >= maxIdleJobs && q.head*2 >= len(q.jobs) {
-		n := len(q.jobs) - q.head
-		if n < cap(q.jobs)/4 {
-			jobs := poll.MakeSliceCap[job](p, n, 2*n)
-			heap.Copy(p, jobs, q.jobs[q.head:])
-			q.jobs = jobs
-			q.head = 0
-		} else {
-			heap.Copy(p, q.jobs[:n], q.jobs[q.head:])
-			old := q.jobs[n:]
-			q.jobs = q.jobs[:n]
-			q.head = 0
-			heap.Clear(p, old)
-		}
-	}
-	j := q.jobs[q.head]
-	q.jobs[q.head] = job{}
-	q.head++
-	if q.isEmpty() {
-		if cap(q.jobs) > maxIdleJobs {
-			q.jobs = nil
-		} else {
-			q.jobs = q.jobs[:0]
-		}
-		q.head = 0
-	}
+	j, _ := q.jobs.Pop(p, maxIdleJobs)
 	return j
 }
 

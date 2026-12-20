@@ -63,7 +63,6 @@ intl/collate.appendNFD	Grow capped to maxGrow (64 KiB) before polled loop
 intl/collate.complexCandidates.find	compares short CLDR contraction entry (<= 8 runes)
 intl/collate.complexCandidates.longestPrefix	compares short CLDR contraction prefix (<= 8 runes)
 intl/collate.decodeTailoring	clones fixed CLDR tailoring table
-intl/collate.isTailoringHot	scans fixed-size MRU hot prefix (tailoringMRUHot = 4)
 intl/collate.matchComplex	compares short CLDR contraction entry (<= 8 runes)
 intl/date.Formatter.FormatLocaleText	concatenates short CLDR date-time parts for a single date
 intl/date.Formatter.field	pads fractional second to <= 9 digits
@@ -143,7 +142,6 @@ intl/plural.rules	clones bounded CLDR locale cache key on miss
 intl/plural.trimLeftZeros	chunked by pollChunk (64 KiB)
 intl/plural.trimRightZeros	chunked by pollChunk (64 KiB)
 intl/segment.Boundaries	clones small stack buffer (len < 32)
-intl/segment.isTrieHot	scans fixed-size MRU hot prefix (trieMRUHot = 4)
 intl/segment.propertiesTable	runs once via sync.Once to inflate fixed embedded properties table
 json.Stringifier.stringify	strings.Repeat bounded to maxGap (10 spaces)
 modulegraph.Node.Exports	sorts exports with polled comparator
@@ -220,7 +218,6 @@ runtime/engine.compileModuleCode	clones host-supplied module file name
 runtime/engine.compileScriptCode	clones host-supplied script file name
 runtime/engine.joinGuard.enter	bounded by call stack recursion depth
 runtime/engine.requestKey	chunks WriteString via poll.Ranges (<= poll.Interval) with pacer polling
-runtime/engine.shrinkGCMap	runs in Go runtime.AddCleanup goroutine; cannot poll
 runtime/internal/heap.ComparisonBudget.SameValueZero	compares at most poll.Interval bytes per call to slices.Equal
 runtime/internal/heap.ObjectTakeDataProperties	clones object property slot slice
 runtime/internal/heap.RealmCloneOrdinaryObject	clones float64Elems() with len <= poll.Interval
@@ -260,7 +257,6 @@ temporal.Int128.mul	128-bit fixed-width integer arithmetic
 temporal.Int128.quoRem	128-bit fixed-width integer arithmetic
 temporal.Int128FromBig	128-bit fixed-width integer arithmetic
 temporal.TimeZone.namedEpochNanoseconds	bounded to <= 2 IANA transition candidates
-waiterlist.Lists.compact	compacts shrunk waiter map under Atomics mutex lock
 wtf8.Builder.WriteString	internal builder write; LimitedBuilder caps growth to Limit and callers chunk large inputs
 wtf8.Builder.grow	internal builder growth; LimitedBuilder caps growth to Limit
 wtf8.Clone	strings.Clone for <= poll.Chunk bytes or a nil poller, otherwise Grow after polling

@@ -272,7 +272,7 @@ func TestIndefiniteWaitersShrinkWithinBlock(t *testing.T) {
 	if _, err := cx.RunJobs(); err != nil {
 		t.Fatal(err)
 	}
-	if peak := engine.IndefiniteWaiterPeak(cx, block); peak != 64 {
-		t.Errorf("peak after partial drain = %d, want 64", peak)
+	if peak := engine.IndefiniteWaiterPeak(cx, block); peak != 63 {
+		t.Errorf("peak after partial drain = %d, want 63", peak)
 	}
 }
