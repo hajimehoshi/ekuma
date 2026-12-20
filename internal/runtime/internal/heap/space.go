@@ -134,13 +134,22 @@ func CurrentGCEpoch() uint32 {
 	return currentGCEpoch()
 }
 
+// SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
+func SpaceNeedsSweep(sp *Space) bool {
+	return cap(sp.sparseIndices.indices) > maxIdleSparseIndices || sp.symbolRegistry.hasEntries() || sp.strings.idleSweepDue()
+}
+
 // SpaceSweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
 func SpaceSweepStale(sp *Space, p poll.Poller) {
-	if cap(sp.sparseIndices.indices) <= maxIdleSparseIndices && !sp.symbolRegistry.hasEntries() && !sp.strings.idleSweepDue() {
+	if !SpaceNeedsSweep(sp) {
 		return
 	}
-	ep := currentGCEpoch()
+	SpaceSweepStaleEpoch(sp, p, currentGCEpoch())
+}
+
+// SpaceSweepStaleEpoch advances weak-table sweeping for sp using a pre-fetched GC epoch.
+func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
 	if ep == sp.lastSweepEpoch {
 		return
 	}

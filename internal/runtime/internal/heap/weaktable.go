@@ -74,10 +74,12 @@ func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
 }
 
 // metrics.Read makes a local sample escape. Share one sample under the
-// lock so a collection check does not itself allocate.
+// lock so a collection check does not itself allocate, and fall back to the
+// last cached epoch under contention so concurrent VMs do not serialize.
 var (
-	gcSampleMu sync.Mutex
-	gcSample   = [1]metrics.Sample{
+	gcSampleMu    sync.Mutex
+	cachedGCEpoch atomic.Uint32
+	gcSample      = [1]metrics.Sample{
 		{
 			Name: "/gc/cycles/total:gc-cycles",
 		},
@@ -86,10 +88,26 @@ var (
 
 // currentGCEpoch returns the number of completed GC cycles plus one.
 func currentGCEpoch() uint32 {
+	if gcSampleMu.TryLock() {
+		defer gcSampleMu.Unlock()
+		metrics.Read(gcSample[:])
+		ep := uint32(gcSample[0].Value.Uint64()) + 1
+		cachedGCEpoch.Store(ep)
+		return ep
+	}
+	if ep := cachedGCEpoch.Load(); ep != 0 {
+		return ep
+	}
+	return currentGCEpochLocked()
+}
+
+func currentGCEpochLocked() uint32 {
 	gcSampleMu.Lock()
 	defer gcSampleMu.Unlock()
 	metrics.Read(gcSample[:])
-	return uint32(gcSample[0].Value.Uint64()) + 1
+	ep := uint32(gcSample[0].Value.Uint64()) + 1
+	cachedGCEpoch.Store(ep)
+	return ep
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
