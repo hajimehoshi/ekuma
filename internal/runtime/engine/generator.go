@@ -244,7 +244,9 @@ func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v heap.Val
 	caller.pushGenFrame(g, 0)
 	stop := len(caller.frames) - 1
 	if started {
-		g.regs[g.resumeReg] = v
+		if mode == ResumeNext || g.delegating {
+			g.regs[g.resumeReg] = v
+		}
 		caller.thrown = heap.Undefined
 	}
 	if started && mode != ResumeNext && !g.delegating {

@@ -232,6 +232,7 @@ func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v hea
 			}
 			next := a.front()
 			mode, v = next.mode, next.value
+			next.value = heap.Undefined
 			if mode == ResumeReturn {
 				// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
 				var awaited bool
@@ -277,8 +278,11 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 					stopped = true
 				}
 			case ResumeThrow:
-				g.completeAsyncStep(cx, next.value, true, true)
+				v := next.value
+				next.value = heap.Undefined
+				g.completeAsyncStep(cx, v, true, true)
 			default:
+				next.value = heap.Undefined
 				g.completeAsyncStep(cx, heap.Undefined, false, true)
 			}
 		})
@@ -294,7 +298,9 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) bool {
 	stepRealm.PollStep()
 	g.async.draining = true
-	v := g.async.front().value
+	next := g.async.front()
+	v := next.value
+	next.value = heap.Undefined
 	if !stepRealm.protect(func() {
 		stepRealm.awaitValue(v, reactionAction{
 			kind:   reactionAsyncGeneratorReturn,
@@ -335,9 +341,13 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen heap.Value, mode ResumeMode
 			return c.Promise()
 		}
 	}
+	queuedValue := v
+	if state == asyncGenSuspendedStart || state == asyncGenSuspendedYield || (state == asyncGenDrainingQueue && mode == ResumeNext) {
+		queuedValue = heap.Undefined
+	}
 	a.enqueue(asyncGeneratorRequest{
 		mode:       mode,
-		value:      v,
+		value:      queuedValue,
 		capability: c,
 		env:        cx.currentJobEnvelope(),
 	})
