@@ -6,6 +6,7 @@ package heap
 import (
 	"sync/atomic"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -75,13 +76,13 @@ func (r *symbolRegistry) hasEntries() bool {
 	return len(r.table.entries) > 0 || r.large != nil && len(r.large.entries) > 0
 }
 
-func (r *symbolRegistry) sweepIfNewEpoch(ep uint32) {
+func (r *symbolRegistry) sweepIfNewEpoch(p poll.Poller, ep uint32) {
 	if len(r.table.entries) > 0 && ep != r.table.epoch {
-		r.table.sweep(nil)
+		r.table.sweep(p, nil)
 	}
 	if r.large != nil && len(r.large.entries) > 0 && ep != r.large.epoch {
 		r.large.addedBytes = 0
-		r.large.sweep()
+		r.large.sweep(p)
 	}
 }
 
@@ -97,9 +98,9 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 		if sp.symbolRegistry.large == nil {
 			sp.symbolRegistry.large = new(largeStringTable)
 		}
-		sp.symbolRegistry.large.addHash(h, s)
+		sp.symbolRegistry.large.addHash(&sp.Poller, h, s)
 	} else {
-		sp.symbolRegistry.table.put(ObjectRawString(s), s, symbolRegistryMinSweep, true, nil)
+		sp.symbolRegistry.table.put(&sp.Poller, ObjectRawString(s), s, symbolRegistryMinSweep, true, nil)
 	}
 	return s
 }

@@ -192,8 +192,8 @@ func IsKeptForTest(o *Object) bool {
 
 // SyncStringTableEpochForTest sweeps r's string table once to align its epoch with the current GC epoch.
 func SyncStringTableEpochForTest(r *RealmPart) {
-	r.strings.interned.sweep(isKept)
-	r.strings.large.sweep()
+	r.strings.interned.sweep(nil, isKept)
+	r.strings.large.sweep(nil)
 }
 
 // LargeStringTableForTest wraps largeStringTable for deterministic hash-collision tests.
@@ -206,11 +206,11 @@ func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
 }
 
 func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {
-	l.t.addHash(h, o)
+	l.t.addHash(nil, h, o)
 }
 
 func (l *LargeStringTableForTest) Sweep() {
-	l.t.sweep()
+	l.t.sweep(nil)
 }
 
 func (l *LargeStringTableForTest) Count() int {
@@ -219,6 +219,14 @@ func (l *LargeStringTableForTest) Count() int {
 
 func (l *LargeStringTableForTest) BucketCount() int {
 	return len(l.t.entries)
+}
+
+func (l *LargeStringTableForTest) EntriesIsNil() bool {
+	return l.t.entries == nil
+}
+
+func (l *LargeStringTableForTest) Peak() int {
+	return l.t.peak
 }
 
 // NewLargeInternedObjectForTest creates an interned string object with cloned text for table tests.
@@ -258,16 +266,24 @@ func (s *SweptTableForTest) Get(key int) *int {
 }
 
 func (s *SweptTableForTest) Put(key int, v *int, minSweep int, storeWeak bool) {
-	s.t.put(key, v, minSweep, storeWeak, nil)
+	s.t.put(nil, key, v, minSweep, storeWeak, nil)
 }
 
 func (s *SweptTableForTest) Sweep() {
-	s.t.sweep(nil)
+	s.t.sweep(nil, nil)
 }
 
 func (s *SweptTableForTest) IsStrong(key int) bool {
 	ref, ok := s.t.entries[key]
 	return ok && ref.strong != nil
+}
+
+func (s *SweptTableForTest) EntriesIsNil() bool {
+	return s.t.entries == nil
+}
+
+func (s *SweptTableForTest) Peak() int {
+	return s.t.peak
 }
 
 // SparseIndicesCapForTest returns the capacity of r's sparseIndexCache.indices slice.

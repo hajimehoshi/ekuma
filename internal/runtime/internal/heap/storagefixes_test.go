@@ -244,7 +244,7 @@ func TestSparseIndexCacheReleasedOnInvalidationAndSweepStale(t *testing.T) {
 		}()
 		for range 5 {
 			runtime.GC()
-			heap.SpaceSweepStale(r.Space)
+			heap.SpaceSweepStale(r.Space, nil)
 			if heap.SparseIndexCacheCapForTest(r.Space) == 0 {
 				break
 			}

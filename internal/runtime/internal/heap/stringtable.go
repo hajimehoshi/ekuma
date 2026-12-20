@@ -50,6 +50,7 @@ type largeStringBucket struct {
 type largeStringTable struct {
 	entries    map[uint64]largeStringBucket
 	count      int
+	peak       int
 	sweepAt    int
 	addedBytes int64
 	inserts    uint32
@@ -130,32 +131,67 @@ func (t *largeStringTable) lookupHashPoller(p poll.Poller, h uint64, s wtf8.Stri
 	return nil
 }
 
-func (t *largeStringTable) addHash(h uint64, o *Object) bool {
+func (t *largeStringTable) addHash(p poll.Poller, h uint64, o *Object) bool {
 	var byteSwept bool
 	var swept bool
 	t.addedBytes += int64(len(ObjectRawString(o)))
 	if t.addedBytes >= internedBytesMinSweep {
 		if currentGCEpoch() != t.epoch {
 			t.addedBytes = 0
-			t.sweep()
+			t.sweep(p)
 			byteSwept = true
 			swept = true
 		}
 	}
 	if !swept {
 		if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
-			t.sweep()
+			t.sweep(p)
 		} else if len(t.entries) >= largeInternedMinSweep {
 			t.inserts++
 			if t.inserts >= sweptMinInserts {
 				t.inserts = 0
 				if currentGCEpoch() != t.epoch {
 					t.addedBytes = 0
-					t.sweep()
+					t.sweep(p)
 				}
 			}
 		}
 	}
+	t.storeHash(p, h, o)
+	return byteSwept
+}
+
+func (t *largeStringTable) addHashUnpolled(h uint64, o *Object) bool {
+	var byteSwept bool
+	var swept bool
+	t.addedBytes += int64(len(ObjectRawString(o)))
+	if t.addedBytes >= internedBytesMinSweep {
+		if currentGCEpoch() != t.epoch {
+			t.addedBytes = 0
+			t.sweepUnpolled()
+			byteSwept = true
+			swept = true
+		}
+	}
+	if !swept {
+		if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
+			t.sweepUnpolled()
+		} else if len(t.entries) >= largeInternedMinSweep {
+			t.inserts++
+			if t.inserts >= sweptMinInserts {
+				t.inserts = 0
+				if currentGCEpoch() != t.epoch {
+					t.addedBytes = 0
+					t.sweepUnpolled()
+				}
+			}
+		}
+	}
+	t.storeHashUnpolled(h, o)
+	return byteSwept
+}
+
+func (t *largeStringTable) storeHash(p poll.Poller, h uint64, o *Object) {
 	if t.entries == nil {
 		t.entries = map[uint64]largeStringBucket{}
 		t.epoch = currentGCEpoch()
@@ -176,24 +212,67 @@ func (t *largeStringTable) addHash(h uint64, o *Object) bool {
 			only: ref,
 		}
 		t.count++
-		return byteSwept
+		t.peak = max(t.peak, len(t.entries))
+		return
 	}
 	if b.only.value() == nil {
 		b.only = ref
 		t.entries[h] = b
-		return byteSwept
+		return
 	}
+	var pacer poll.Pacer
 	for i, r := range b.extra {
+		pacer.Step(p)
 		if r.value() == nil {
 			b.extra[i] = ref
 			t.entries[h] = b
-			return byteSwept
+			return
 		}
 	}
 	b.extra = append(b.extra, ref)
 	t.entries[h] = b
 	t.count++
-	return byteSwept
+}
+
+func (t *largeStringTable) storeHashUnpolled(h uint64, o *Object) {
+	if t.entries == nil {
+		t.entries = map[uint64]largeStringBucket{}
+		t.epoch = currentGCEpoch()
+	}
+	var ref sweptRef[Object]
+	if isKept(o) {
+		ref = sweptRef[Object]{
+			strong: o,
+		}
+	} else {
+		ref = sweptRef[Object]{
+			weak: weak.Make(o),
+		}
+	}
+	b, ok := t.entries[h]
+	if !ok {
+		t.entries[h] = largeStringBucket{
+			only: ref,
+		}
+		t.count++
+		t.peak = max(t.peak, len(t.entries))
+		return
+	}
+	if b.only.value() == nil {
+		b.only = ref
+		t.entries[h] = b
+		return
+	}
+	for i, r := range b.extra {
+		if r.value() == nil {
+			b.extra[i] = ref
+			t.entries[h] = b
+			return
+		}
+	}
+	b.extra = append(b.extra, ref)
+	t.entries[h] = b
+	t.count++
 }
 
 func (t *largeStringTable) keepHash(h uint64, o *Object) {
@@ -223,8 +302,69 @@ func (t *largeStringTable) keep(o *Object) {
 	t.keepHash(hashLargeString(ObjectRawString(o)), o)
 }
 
-func (t *largeStringTable) sweep() {
+func (t *largeStringTable) sweep(p poll.Poller) {
+	t.peak = max(t.peak, len(t.entries))
+	var liveCount int
+	var pacer poll.Pacer
+	for h, b := range t.entries {
+		pacer.Step(p)
+		changed := false
+		if len(b.extra) > 0 {
+			var w int
+			for i, r := range b.extra {
+				pacer.Step(p)
+				if r.value() != nil {
+					if w != i {
+						b.extra[w] = r
+						b.extra[i] = sweptRef[Object]{}
+					}
+					w++
+				} else {
+					b.extra[i] = sweptRef[Object]{}
+				}
+			}
+			if w < len(b.extra) {
+				if w == 0 {
+					b.extra = nil
+				} else {
+					b.extra = b.extra[:w]
+				}
+				changed = true
+			}
+		}
+		if b.only.value() == nil {
+			if len(b.extra) == 0 {
+				delete(t.entries, h)
+				continue
+			}
+			last := len(b.extra) - 1
+			b.only = b.extra[last]
+			b.extra[last] = sweptRef[Object]{}
+			if last == 0 {
+				b.extra = nil
+			} else {
+				b.extra = b.extra[:last]
+			}
+			changed = true
+		}
+		if changed {
+			t.entries[h] = b
+		}
+		liveCount += 1 + len(b.extra)
+	}
+	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
+		t.entries = poll.ShrinkMap(p, t.entries, t.peak, minShrinkSweptTable)
+		t.peak = len(t.entries)
+	}
 	n := len(t.entries)
+	t.count = liveCount
+	t.sweepAt = n + n/2
+	t.inserts = 0
+	t.epoch = currentGCEpoch()
+}
+
+func (t *largeStringTable) sweepUnpolled() {
+	t.peak = max(t.peak, len(t.entries))
 	var liveCount int
 	for h, b := range t.entries {
 		changed := false
@@ -270,7 +410,7 @@ func (t *largeStringTable) sweep() {
 		}
 		liveCount += 1 + len(b.extra)
 	}
-	if len(t.entries) < n/2 {
+	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
 		if len(t.entries) == 0 {
 			t.entries = nil
 		} else {
@@ -278,8 +418,9 @@ func (t *largeStringTable) sweep() {
 			maps.Copy(m, t.entries)
 			t.entries = m
 		}
+		t.peak = len(t.entries)
 	}
-	n = len(t.entries)
+	n := len(t.entries)
 	t.count = liveCount
 	t.sweepAt = n + n/2
 	t.inserts = 0
@@ -535,22 +676,42 @@ func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 }
 
 // add creates the property key of the detached string s, which must not be interned.
-func (t *stringTable) add(s wtf8.String) *Object {
+func (t *stringTable) add(p poll.Poller, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
 		panic("storage: large string requires addLargeHash")
 	}
 	o := t.newInternedObject(s)
-	t.interned.put(s, o, internedMinSweep, false, isKept)
+	t.interned.put(p, s, o, internedMinSweep, false, isKept)
 	return o
 }
 
-func (t *stringTable) addLargeHash(h uint64, s wtf8.String, units int) *Object {
+func (t *stringTable) addUnpolled(s wtf8.String) *Object {
+	if len(s) > largeInternedBytes {
+		panic("storage: large string requires addLargeHashUnpolled")
+	}
+	o := t.newInternedObject(s)
+	t.interned.putUnpolled(s, o, internedMinSweep, false, isKept)
+	return o
+}
+
+func (t *stringTable) addLargeHash(p poll.Poller, h uint64, s wtf8.String, units int) *Object {
 	o := t.newInternedObject(s)
 	if units != 0 {
 		o.cacheStringLength(units)
 	}
-	if t.large.addHash(h, o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
-		t.interned.sweep(isKept)
+	if t.large.addHash(p, h, o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
+		t.interned.sweep(p, isKept)
+	}
+	return o
+}
+
+func (t *stringTable) addLargeHashUnpolled(h uint64, s wtf8.String, units int) *Object {
+	o := t.newInternedObject(s)
+	if units != 0 {
+		o.cacheStringLength(units)
+	}
+	if t.large.addHashUnpolled(h, o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
+		t.interned.sweepUnpolled(isKept)
 	}
 	return o
 }
@@ -571,13 +732,13 @@ func (t *stringTable) idleSweepDue() bool {
 	return t.idleCalls%idleSweepInterval == 0
 }
 
-func (t *stringTable) sweepIfNewEpoch(ep uint32) {
+func (t *stringTable) sweepIfNewEpoch(p poll.Poller, ep uint32) {
 	if len(t.interned.entries) > 0 && ep != t.interned.epoch {
-		t.interned.sweep(isKept)
+		t.interned.sweep(p, isKept)
 	}
 	if len(t.large.entries) > 0 && ep != t.large.epoch {
 		t.large.addedBytes = 0
-		t.large.sweep()
+		t.large.sweep(p)
 	}
 }
 
@@ -637,7 +798,7 @@ func (r *RealmPart) internLarge(p poll.Poller, s wtf8.String) *Object {
 	if len(s) > poll.Chunk {
 		units = wtf8.Len(p, s)
 	}
-	return r.strings.addLargeHash(h, wtf8.Clone(p, s), units)
+	return r.strings.addLargeHash(p, h, wtf8.Clone(p, s), units)
 }
 
 // Intern returns the string s as a property key.
@@ -651,7 +812,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 		}
 		return o
 	}
-	return r.strings.add(wtf8.Clone(&r.Poller, s))
+	return r.strings.add(&r.Poller, wtf8.Clone(&r.Poller, s))
 }
 
 // RealmInternString returns the string s as a property key, polling poller on large strings.
@@ -665,7 +826,7 @@ func RealmInternString(r *RealmPart, poller poll.Poller, s wtf8.String) *Object 
 		}
 		return o
 	}
-	return r.strings.add(wtf8.Clone(poller, s))
+	return r.strings.add(poller, wtf8.Clone(poller, s))
 }
 
 // InternUnpolled returns the string s as a property key without polling for interruptions.
@@ -684,7 +845,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 		if len(s) > poll.Chunk {
 			units = wtf8.LenUnpolled(s)
 		}
-		return r.strings.addLargeHash(h, wtf8.CloneUnpolled(s), units)
+		return r.strings.addLargeHashUnpolled(h, wtf8.CloneUnpolled(s), units)
 	}
 	if o := r.lookupInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) {
@@ -692,7 +853,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 		}
 		return o
 	}
-	return r.strings.add(wtf8.CloneUnpolled(s))
+	return r.strings.addUnpolled(wtf8.CloneUnpolled(s))
 }
 
 // SpaceInternIndexString returns the kept, realm-independent interned string for array index i.
@@ -700,7 +861,7 @@ func SpaceInternIndexString(sp *Space, i uint32) Value {
 	s := wtf8.String(strconv.FormatUint(uint64(i), 10))
 	o := sp.lookupInterned(s)
 	if o == nil {
-		o = sp.strings.add(s)
+		o = sp.strings.add(&sp.Poller, s)
 	}
 	if !isKept(o) {
 		sp.strings.keep(o)

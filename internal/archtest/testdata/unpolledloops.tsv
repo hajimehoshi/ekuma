@@ -487,10 +487,10 @@ runtime/internal/heap.appendEnumerableNames	chunk helper called only with slices
 runtime/internal/heap.containsHole	helper always called on slices bounded by poll.Interval or MaxInlineObjectValues
 runtime/internal/heap.forwardCtor.Resolve	scans fixed-size forwardCtor.entries array
 runtime/internal/heap.forwardCtor.resolveSlow	scans fixed-size forwardCtor.entries array
-runtime/internal/heap.largeStringTable.addHash	reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain
 runtime/internal/heap.largeStringTable.keepHash	scans only 64-bit maphash collision chain
 runtime/internal/heap.largeStringTable.lookupHash	reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain
-runtime/internal/heap.largeStringTable.sweep	reachable from context-free VM.ValueOf; sweeps weak entries on byte budget or table growth
+runtime/internal/heap.largeStringTable.storeHashUnpolled	reachable from context-free VM.ValueOf; scans only 64-bit maphash collision chain
+runtime/internal/heap.largeStringTable.sweepUnpolled	reachable from context-free VM.ValueOf; sweeps weak entries on byte budget or table growth
 runtime/internal/heap.newSimpleCtor	guarded by len(fields) <= 4
 runtime/internal/heap.promoteReverseFill	guarded at its only call site by o.length <= denseArrayIndices (1024)
 runtime/internal/heap.sparseIndexCache.addedKeys	guarded by s.count-n <= maxSparseIndexInserts (16)
@@ -498,7 +498,7 @@ runtime/internal/heap.sparseIndexCache.list	unpolled loop runs on addedKeys boun
 runtime/internal/heap.storeFloat64SliceToTypedArray	chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 runtime/internal/heap.storeInt32SliceToTypedArray	chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 runtime/internal/heap.storeTypedArrayNumberRun	chunk helper called only from StoreTypedArrayNumbers with runs <= poll.Interval
-runtime/internal/heap.sweptTable.sweep	reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth
+runtime/internal/heap.sweptTable.sweepUnpolled	reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth
 runtime/internal/heap.weakPrims.grow	only called when len(p.slots) < 2048 and p.deleted == 0
 runtime/internal/heap.weakPrims.probe	open-addressed hash probe over pointer-hashed weak keys at <= 50% load factor
 runtime/internal/heap.weakTableKeys.clear	Go runtime.AddCleanup GC callback running outside JS execution

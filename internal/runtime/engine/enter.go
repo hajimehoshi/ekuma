@@ -196,10 +196,12 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool, s
 			cx.releaseFrames()
 			cx.releaseStack()
 			if cx.jobs.isEmpty() && (skipJobs == nil || !*skipJobs) {
-				heap.SpaceSweepStale(cx.space)
-				if !cx.unusable.Load() && cx.compiledCaches.needsEpochSweep() {
+				if !cx.unusable.Load() {
 					cx.protect(func() {
-						cx.compiledCaches.sweep(cx)
+						heap.SpaceSweepStale(cx.space, cx)
+						if cx.compiledCaches.needsEpochSweep() {
+							cx.compiledCaches.sweep(cx)
+						}
 					})
 				}
 			}

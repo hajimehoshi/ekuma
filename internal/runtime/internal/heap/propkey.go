@@ -73,7 +73,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
-	return r.strings.add(wtf8.CloneUnpolled(s))
+	return r.strings.addUnpolled(wtf8.CloneUnpolled(s))
 }
 
 // SpaceIndexKey returns the interned key for the index i, or nil when the key is not interned,

@@ -592,7 +592,7 @@ func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 			break
 		}
 	}
-	heap.SpaceSweepStale(r.Space)
+	heap.SpaceSweepStale(r.Space, nil)
 	if got := heap.SymbolRegistryCountForTest(r); got != 1 {
 		t.Errorf("symbolRegistry entry count = %d, want 1 (only live symbol)", got)
 	}
@@ -683,7 +683,7 @@ func TestInternedShortKeysShrinkAfterGCAndSweepStale(t *testing.T) {
 		runtime.GC()
 		// A sweep can leave too few keys to check the GC epoch on every call.
 		for range heap.IdleSweepInterval {
-			heap.SpaceSweepStale(r.Space)
+			heap.SpaceSweepStale(r.Space, nil)
 		}
 		if heap.InternedCountForTest(r) == 0 {
 			break
@@ -729,4 +729,147 @@ func TestSweptTablePutAfterFullSweep(t *testing.T) {
 		t.Errorf("Get(%d) = %v, want %v", minSweep, got, &live)
 	}
 	runtime.KeepAlive(&live)
+}
+
+func TestSweptTablePeakShrinkAndEmptyRelease(t *testing.T) {
+	t.Run("SweptTable_1_to_0", func(t *testing.T) {
+		var tbl heap.SweptTableForTest
+		func() {
+			// Allocate a slice larger than the tiny-allocator threshold so GC reliably collects it.
+			vals := make([]int, 16)
+			tbl.Put(1, &vals[0], 64, true)
+		}()
+		for range 20 {
+			runtime.GC()
+			if tbl.Get(1) == nil {
+				break
+			}
+		}
+		tbl.Sweep()
+		if !tbl.EntriesIsNil() {
+			t.Error("sweptTable.entries is non-nil after 1 -> 0 sweep")
+		}
+		if got := tbl.Peak(); got != 0 {
+			t.Errorf("sweptTable.peak = %d after empty sweep, want 0", got)
+		}
+	})
+
+	t.Run("SweptTable_GradualDecay", func(t *testing.T) {
+		var tbl heap.SweptTableForTest
+		const total = 200
+		const step = 40
+		// Each batch is a separate allocation so releasing a batch lets GC collect it cleanly.
+		batches := make([][]int, total/step)
+		for b := range batches {
+			batches[b] = make([]int, step)
+			for j := range step {
+				k := b*step + j
+				tbl.Put(k, &batches[b][j], 1000, true)
+			}
+		}
+		if got := tbl.Peak(); got != total {
+			t.Fatalf("initial peak = %d, want %d", got, total)
+		}
+		// Release 40 entries per round (200 -> 160 -> 120 -> 80 -> 40).
+		// Each step retains > 50% of the previous round, so shrinking requires peak tracking.
+		for b := range 4 {
+			batches[b] = nil
+			for range 10 {
+				runtime.GC()
+				if tbl.Get(b*step) == nil {
+					break
+				}
+			}
+			tbl.Sweep()
+		}
+		if got := tbl.Peak(); got != step {
+			t.Errorf("sweptTable.peak after gradual decay to %d = %d, want %d", step, got, step)
+		}
+		runtime.KeepAlive(batches)
+	})
+
+	t.Run("LargeStringTable_1_to_0_and_GradualDecay", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		pad := strings.Repeat("z", 1200)
+
+		var small heap.LargeStringTableForTest
+		var ref weak.Pointer[heap.Object]
+		func() {
+			o := heap.NewLargeInternedObjectForTest(r, wtf8.String("one"+pad), false)
+			ref = weak.Make(o)
+			small.AddHash(1, o)
+		}()
+		for range 20 {
+			runtime.GC()
+			if ref.Value() == nil {
+				break
+			}
+		}
+		small.Sweep()
+		if !small.EntriesIsNil() {
+			t.Error("largeStringTable.entries is non-nil after 1 -> 0 sweep")
+		}
+		if got := small.Peak(); got != 0 {
+			t.Errorf("largeStringTable.peak = %d after empty sweep, want 0", got)
+		}
+
+		var tbl heap.LargeStringTableForTest
+		const total = 200
+		const step = 40
+		batches := make([][]*heap.Object, total/step)
+		refs := make([]weak.Pointer[heap.Object], total/step)
+		for b := range batches {
+			batches[b] = make([]*heap.Object, step)
+			for j := range step {
+				k := uint64(b*step + j + 1)
+				o := heap.NewLargeInternedObjectForTest(r, wtf8.String(fmt.Sprintf("%d:%s", k, pad)), false)
+				batches[b][j] = o
+				tbl.AddHash(k, o)
+			}
+			refs[b] = weak.Make(batches[b][0])
+		}
+		for b := range 4 {
+			batches[b] = nil
+			for range 10 {
+				runtime.GC()
+				if refs[b].Value() == nil {
+					break
+				}
+			}
+			tbl.Sweep()
+		}
+		if got := tbl.Peak(); got != step {
+			t.Errorf("largeStringTable.peak after gradual decay to %d = %d, want %d", step, got, step)
+		}
+		runtime.KeepAlive(batches)
+	})
+}
+
+func TestSpaceSweepStalePolls(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	heap.SpaceInitPrimitiveShapes(r.Space)
+	const n = poll.Interval + 1024
+	held := make([]*heap.Object, n)
+	for i := range n {
+		held[i] = r.Intern(wtf8.String(fmt.Sprintf("poll_key_%d", i)))
+	}
+	runtime.GC()
+	var sentinel struct{}
+	polls := 0
+	func() {
+		defer func() {
+			if rec := recover(); rec != any(&sentinel) {
+				t.Errorf("unexpected recover value = %v, want sentinel", rec)
+			}
+		}()
+		heap.SpaceSweepStale(r.Space, poll.Func(func() {
+			polls++
+			panic(&sentinel)
+		}))
+		t.Error("SpaceSweepStale did not interrupt via poller")
+	}()
+	if polls == 0 {
+		t.Error("poller was not called during SpaceSweepStale")
+	}
+	runtime.KeepAlive(held)
 }

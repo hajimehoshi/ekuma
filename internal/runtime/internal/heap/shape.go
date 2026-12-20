@@ -240,15 +240,15 @@ func (t *transitionTable) put(s *Shape) {
 			return
 		}
 		t.only = weak.Pointer[Shape]{}
-		t.rest.put(transitionKey{
+		t.rest.putUnpolled(transitionKey{
 			keyID: only.key.propertyKeyID(),
 			flags: only.flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
 	if len(ObjectRawString(s.key)) > largeInternedBytes && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
-		t.rest.sweep(nil)
+		t.rest.sweepUnpolled(nil)
 	}
-	t.rest.put(transitionKey{
+	t.rest.putUnpolled(transitionKey{
 		keyID: s.key.propertyKeyID(),
 		flags: s.flags,
 	}, s, transitionsMinSweep, true, nil)

@@ -211,9 +211,9 @@ runtime/internal/heap.formatStack	exact sum of clipped fields bounded by MaxStri
 runtime/internal/heap.growJoin	exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
 runtime/internal/heap.growValues	slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
 runtime/internal/heap.hashLargeString	unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller
-runtime/internal/heap.largeStringTable.sweep	reachable from context-free VM.ValueOf; compacts shrunk weak string table
+runtime/internal/heap.largeStringTable.sweepUnpolled	reachable from context-free VM.ValueOf; compacts shrunk weak string table
 runtime/internal/heap.shrunk	maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
-runtime/internal/heap.sweptTable.sweep	reachable from context-free VM.ValueOf; compacts shrunk weak table
+runtime/internal/heap.sweptTable.sweepUnpolled	reachable from context-free VM.ValueOf; compacts shrunk weak table
 runtime/quiet.StringReplaceKernel	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.literalByteIndex	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.replaceLiteralRegExp	bounded to maxRegExpKernelBytes (64 KiB)

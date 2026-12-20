@@ -7,6 +7,7 @@ import (
 	"slices"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 )
 
@@ -130,7 +131,7 @@ func CurrentGCEpoch() uint32 {
 
 // SpaceSweepStale advances weak-table sweeping for interned strings and the symbol registry
 // when a garbage collection cycle has completed since the last sweep.
-func SpaceSweepStale(sp *Space) {
+func SpaceSweepStale(sp *Space, p poll.Poller) {
 	if cap(sp.sparseIndices.indices) <= maxIdleSparseIndices && !sp.symbolRegistry.hasEntries() && !sp.strings.idleSweepDue() {
 		return
 	}
@@ -138,13 +139,13 @@ func SpaceSweepStale(sp *Space) {
 	if ep == sp.lastSweepEpoch {
 		return
 	}
-	sp.lastSweepEpoch = ep
 	// Loading the weak pointer during marking keeps the shape alive for that cycle.
 	if cap(sp.sparseIndices.indices) > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
 		sp.sparseIndices = sparseIndexCache{}
 	}
-	sp.strings.sweepIfNewEpoch(ep)
-	sp.symbolRegistry.sweepIfNewEpoch(ep)
+	sp.strings.sweepIfNewEpoch(p, ep)
+	sp.symbolRegistry.sweepIfNewEpoch(p, ep)
+	sp.lastSweepEpoch = ep
 }
 
 // HostDefined returns the host-defined value of the agent.

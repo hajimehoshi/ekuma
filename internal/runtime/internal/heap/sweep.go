@@ -6,9 +6,14 @@ package heap
 import (
 	"maps"
 	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-const sweptMinInserts = 256
+const (
+	sweptMinInserts     = 256
+	minShrinkSweptTable = 64
+)
 
 // sweptTable maps keys to values without keeping alive for good the values that nothing else
 // refers to. The zero value is an empty table.
@@ -19,6 +24,9 @@ const sweptMinInserts = 256
 // the entry is removed when the table is swept.
 type sweptTable[K comparable, V any] struct {
 	entries map[K]sweptRef[V]
+
+	// peak is the largest entry count observed in the current backing map.
+	peak int
 
 	// sweepAt is the number of entries from which an insertion sweeps the table. An insertion
 	// into a table with fewer entries than the minimum that put is given does not sweep it.
@@ -58,29 +66,52 @@ func (t *sweptTable[K, V]) get(key K) *V {
 // fewer than minSweep entries. When storeWeak is true, entries for which keep reports false are
 // stored weak immediately; otherwise they are stored strong until the next sweep. The values for
 // which keep reports true are kept alive by the table; keep may be nil.
-func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
+func (t *sweptTable[K, V]) put(p poll.Poller, key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
 	if len(t.entries) > 0 {
 		if len(t.entries) >= max(t.sweepAt, minSweep) {
-			t.sweep(keep)
+			t.sweep(p, keep)
 		} else if len(t.entries) >= minSweep {
 			t.inserts++
 			if t.inserts >= sweptMinInserts {
 				t.inserts = 0
 				if ep := currentGCEpoch(); ep != t.epoch {
-					t.sweep(keep)
+					t.sweep(p, keep)
 				}
 			}
 		}
 	}
+	t.store(key, v, !storeWeak || (keep != nil && keep(v)))
+}
+
+// putUnpolled is [sweptTable.put] without polling, for context-free host paths.
+func (t *sweptTable[K, V]) putUnpolled(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
+	if len(t.entries) > 0 {
+		if len(t.entries) >= max(t.sweepAt, minSweep) {
+			t.sweepUnpolled(keep)
+		} else if len(t.entries) >= minSweep {
+			t.inserts++
+			if t.inserts >= sweptMinInserts {
+				t.inserts = 0
+				if ep := currentGCEpoch(); ep != t.epoch {
+					t.sweepUnpolled(keep)
+				}
+			}
+		}
+	}
+	t.store(key, v, !storeWeak || (keep != nil && keep(v)))
+}
+
+func (t *sweptTable[K, V]) store(key K, v *V, strong bool) {
 	if t.entries == nil {
 		// The first sweep establishes the epoch at the table's watermark.
 		t.entries = map[K]sweptRef[V]{}
 	}
-	if !storeWeak || (keep != nil && keep(v)) {
+	if strong {
 		t.entries[key] = sweptRef[V]{strong: v}
-		return
+	} else {
+		t.entries[key] = sweptRef[V]{weak: weak.Make(v)}
 	}
-	t.entries[key] = sweptRef[V]{weak: weak.Make(v)}
+	t.peak = max(t.peak, len(t.entries))
 }
 
 // keep promotes the entry under key to a strong reference to v.
@@ -89,13 +120,43 @@ func (t *sweptTable[K, V]) keep(key K, v *V) {
 		t.entries[key] = sweptRef[V]{
 			strong: v,
 		}
+		t.peak = max(t.peak, len(t.entries))
 	}
 }
 
 // sweep removes the entries whose values were collected, and stops keeping alive the values for
 // which keep no longer reports true.
-func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
+func (t *sweptTable[K, V]) sweep(p poll.Poller, keep func(*V) bool) {
+	t.peak = max(t.peak, len(t.entries))
+	var pacer poll.Pacer
+	for k, r := range t.entries {
+		pacer.Step(p)
+		if r.strong != nil {
+			if keep != nil && keep(r.strong) {
+				continue
+			}
+			t.entries[k] = sweptRef[V]{weak: weak.Make(r.strong)}
+			continue
+		}
+		if r.weak.Value() == nil {
+			delete(t.entries, k)
+		}
+	}
+	// A map keeps the memory of its largest size, so a table that dropped well below its
+	// peak is copied to a new map, and an empty table releases its map entirely.
+	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
+		t.entries = poll.ShrinkMap(p, t.entries, t.peak, minShrinkSweptTable)
+		t.peak = len(t.entries)
+	}
 	n := len(t.entries)
+	t.sweepAt = n + n/2
+	t.inserts = 0
+	t.epoch = currentGCEpoch()
+}
+
+// sweepUnpolled is [sweptTable.sweep] without polling, for context-free host paths.
+func (t *sweptTable[K, V]) sweepUnpolled(keep func(*V) bool) {
+	t.peak = max(t.peak, len(t.entries))
 	for k, r := range t.entries {
 		if r.strong != nil {
 			if keep != nil && keep(r.strong) {
@@ -108,9 +169,7 @@ func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 			delete(t.entries, k)
 		}
 	}
-	// A map keeps the memory of its largest size, so a table that lost most of its entries
-	// is copied to a new map.
-	if len(t.entries) < n/2 {
+	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
 		if len(t.entries) == 0 {
 			t.entries = nil
 		} else {
@@ -118,8 +177,9 @@ func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 			maps.Copy(m, t.entries)
 			t.entries = m
 		}
+		t.peak = len(t.entries)
 	}
-	n = len(t.entries)
+	n := len(t.entries)
 	t.sweepAt = n + n/2
 	t.inserts = 0
 	t.epoch = currentGCEpoch()

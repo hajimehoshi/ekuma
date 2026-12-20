@@ -2213,6 +2213,7 @@ var unpolledCallerAllowlist = map[string]string{
 	"runtime/internal/heap.RealmFlushPendingGlobals":       "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmAppendCanonicalGlobalKeys": "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmIndexName":                 "clones canonical array-index decimal string (<= 10 bytes)",
+	"runtime/internal/heap.transitionTable.put":            "reachable from context-free VM.ValueOf via Shape.With",
 	"runtime/engine.ExecutionContext.FillBuiltinGlobal":    "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.FillBinaryGlobal":     "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.HostPropKeyValue":     "context-free host API string key conversion",
