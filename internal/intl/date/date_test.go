@@ -1169,6 +1169,90 @@ func TestDateTimeZoneNameSubMinuteOffset(t *testing.T) {
 	}
 }
 
+func TestFormatRangeDateOnlyTimeZoneNameDST(t *testing.T) {
+	joinRange := func(parts []date.RangePart) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	ny := zone(t, "America/New_York")
+	d1 := time.Date(2024, 11, 3, 5, 30, 0, 0, time.UTC).UnixMilli() // 1:30 AM EDT
+	d2 := time.Date(2024, 11, 3, 6, 30, 0, 0, time.UTC).UnixMilli() // 1:30 AM EST
+	d3 := time.Date(2024, 11, 4, 6, 30, 0, 0, time.UTC).UnixMilli() // next day EST
+
+	dateOnly := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+		Year:         "numeric",
+		Month:        "numeric",
+		Day:          "numeric",
+		TimeZoneName: "short",
+	})
+	fmDateOnly := date.NewFormatter(dateOnly, "latn", ny)
+
+	for _, tc := range []struct {
+		name string
+		x, y int64
+		want string
+	}{
+		{
+			name: "same-day DST fall-back",
+			x:    d1,
+			y:    d2,
+			want: "11/3/2024, EDT – 11/3/2024, EST",
+		},
+		{
+			name: "different-day across DST fall-back",
+			x:    d1,
+			y:    d3,
+			want: "11/3/2024, EDT – 11/4/2024, EST",
+		},
+	} {
+		parts := fmDateOnly.FormatRange(tc.x, tc.y, false)
+		if got := joinRange(parts); got != tc.want {
+			t.Errorf("%s: FormatRange = %q, want %q", tc.name, got, tc.want)
+		}
+		var startBuf, sharedBuf, endBuf strings.Builder
+		for _, p := range parts {
+			switch p.Source {
+			case "startRange":
+				startBuf.WriteString(p.Value)
+			case "shared":
+				sharedBuf.WriteString(p.Value)
+			case "endRange":
+				endBuf.WriteString(p.Value)
+			default:
+				t.Errorf("%s: unexpected part source %q", tc.name, p.Source)
+			}
+		}
+		wantStart, wantEnd, _ := strings.Cut(tc.want, " – ")
+		if got := startBuf.String(); got != wantStart {
+			t.Errorf("%s: startRange = %q, want %q", tc.name, got, wantStart)
+		}
+		if got := sharedBuf.String(); got != " – " {
+			t.Errorf("%s: shared = %q, want %q", tc.name, got, " – ")
+		}
+		if got := endBuf.String(); got != wantEnd {
+			t.Errorf("%s: endRange = %q, want %q", tc.name, got, wantEnd)
+		}
+	}
+
+	// With an actual time field, same-day DST fall-back still shares the date once.
+	dateTime := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+		Year:         "numeric",
+		Month:        "numeric",
+		Day:          "numeric",
+		Hour:         "numeric",
+		Minute:       "2-digit",
+		TimeZoneName: "short",
+	})
+	fmDateTime := date.NewFormatter(dateTime, "latn", ny)
+	parts := fmDateTime.FormatRange(d1, d2, false)
+	if got, want := joinRange(parts), "11/3/2024, 1:30 AM EDT – 1:30 AM EST"; got != want {
+		t.Errorf("date+time same-day DST fall-back = %q, want %q", got, want)
+	}
+}
+
 func BenchmarkDateFormatGMT(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")

@@ -463,11 +463,11 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 	r.full = g.bestPattern(skeleton, matchOptions{})
 	skel := r.normalizeHours(skeleton)
 	date, normDate, time, normTime := splitSkeleton(skel)
-	if time != "" && date != "" {
+	hasTime := hasTimeField(time)
+	if hasTime && date != "" {
 		r.dateTime, _ = g.data.calendar("Cm")
 	}
-	r.setSeparate(normDate, normTime, date, time, monthDayOnly)
-	hasTime := hasTimeField(time)
+	r.setSeparate(normDate, normTime, date, time, hasTime, monthDayOnly)
 	switch {
 	case hasTime && date == "":
 		full := g.bestPattern("yMd"+time, matchOptions{})
@@ -504,7 +504,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 	return r
 }
 
-func (r *rangeFormat) setSeparate(normDate, normTime, date, time string, monthDayOnly bool) {
+func (r *rangeFormat) setSeparate(normDate, normTime, date, time string, hasTime, monthDayOnly bool) {
 	skel := normDate
 	if normTime != "" {
 		skel = normTime
@@ -516,7 +516,7 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string, monthDa
 	if date != "" {
 		r.datePattern = r.gen.bestPattern(date, matchOptions{})
 	}
-	if time != "" {
+	if hasTime {
 		r.timePattern = r.gen.bestPattern(time, matchOptions{})
 	}
 	if diff == -1 {
