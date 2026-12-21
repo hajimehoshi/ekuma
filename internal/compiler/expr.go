@@ -2656,20 +2656,43 @@ func (f *fn) objectLitIn(n *ast.ObjectLit, obj int32) {
 	}
 }
 
-// namedProperties returns the number of properties of n that have a name known at compile time.
+// namedProperties returns the number of distinct properties of n that have a name known at compile time.
 func namedProperties(c *compiler, n *ast.ObjectLit) int {
-	var count int
+	const small = 16
+	var seenBuf [small]wtf8.String
+	seen := seenBuf[:0]
+	var seenMap map[wtf8.String]struct{}
 	for i := range n.Properties {
 		c.step()
 		p := &n.Properties[i]
 		if p.Kind == ast.PropertySpread {
 			continue
 		}
-		if name, static := keyName(p.Key, p.Computed); static && name != "__proto__" && !isIndexString(name) {
-			count++
+		name, static := keyName(p.Key, p.Computed)
+		if !static || name == "__proto__" || isIndexString(name) {
+			continue
 		}
+		if seenMap != nil {
+			seenMap[name] = struct{}{}
+			continue
+		}
+		if slices.Contains(seen, name) {
+			continue
+		}
+		if len(seen) < len(seenBuf) {
+			seen = append(seen, name)
+			continue
+		}
+		seenMap = make(map[wtf8.String]struct{}, small+1)
+		for _, k := range seenBuf {
+			seenMap[k] = struct{}{}
+		}
+		seenMap[name] = struct{}{}
 	}
-	return count
+	if seenMap != nil {
+		return len(seenMap)
+	}
+	return len(seen)
 }
 
 // objectLitFused compiles n into a single OpNewObjectLit when n has 1-4 distinct static data

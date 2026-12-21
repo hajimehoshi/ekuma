@@ -38,6 +38,21 @@ func TestObjectLiteralCapacity(t *testing.T) {
 			body: "var o = {get g() {}, a: 1}; o.b = 2; o.c = 3;",
 			want: 2,
 		},
+		{
+			name: "duplicate static keys",
+			body: "var o = {a: 1, b: 2, a: 3, a: 4};",
+			want: 2,
+		},
+		{
+			name: "accessor pair counts once",
+			body: "var o = {get x() {}, set x(v) {}, a: 1};",
+			want: 2,
+		},
+		{
+			name: "many duplicate static keys",
+			body: "var o = {k0:0,k1:1,k2:2,k3:3,k4:4,k5:5,k6:6,k7:7,k8:8,k9:9,k10:10,k11:11,k12:12,k13:13,k14:14,k15:15,k16:16,k17:17,k0:18,k1:19,k17:20};",
+			want: 18,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
