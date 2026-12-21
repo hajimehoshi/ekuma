@@ -3,25 +3,9 @@
 # run, and an unexpected pass or a missing path fails the suite.
 # When Ekuma follows a specification, name the rule and what the test expects.
 
-# Ekuma follows ECMA-402's rules for primary identifiers in the IANA time zone
-# database. From 2024b through 2026c, CST6CDT, EST5EDT, MST7MDT and PST8PDT
-# linked to America/Chicago, America/New_York, America/Denver and America/Los_Angeles,
-# respectively. Since 2026d these are zones again. The test expects the old links.
-# Remove this entry when test262 updates the test.
-test/intl402/Temporal/ZonedDateTime/links.js
-
 # Ekuma follows ECMA-262, which leaves the approximation of Math.sinh to the
 # implementation. The test expects fdlibm's precision.
 test/staging/sm/Math/sinh-approx.js
-
-# Ekuma follows current ECMA-262 FunctionDeclarationInstantiation and Annex
-# B.3.2.1, where parameterNames contains only formal parameter names and not the
-# implicit arguments binding, so a sloppy block-level function named arguments
-# still assigns to the outer arguments binding when evaluated. This pinned 2017
-# test expects the old ES2017 rule that appended "arguments" to parameterNames
-# and suppressed the assignment. Remove this entry when test262 updates the test
-# (tc39/test262#5113).
-test/annexB/language/function-code/block-decl-func-skip-arguments.js
 
 # Ekuma follows ECMA-262 §11.2.2 ("All parts of a ClassDeclaration or a
 # ClassExpression are strict mode code") together with TC39 proposal-decorators,
@@ -46,10 +30,3 @@ test/language/statements/class/decorator/syntax/valid/decorator-parenthesized-ex
 test/built-ins/Error/prototype/stack/setter-no-argument.js
 test/built-ins/Error/prototype/stack/setter-non-string-value.js
 test/built-ins/Error/prototype/stack/setter-via-assignment.js
-
-# Ekuma implements the Stage 3 TC39 RegExp Buffer Boundaries proposal, where
-# \A, \z and \Z are valid assertions in Unicode-mode regular expressions. The
-# pinned test262 revision predates this proposal and expects them to throw a
-# SyntaxError in AtomEscape; upstream test262 updated this test to allow them.
-# Remove this entry when test262 is updated past that revision.
-test/built-ins/RegExp/unicode_restricted_identity_escape_alpha.js
