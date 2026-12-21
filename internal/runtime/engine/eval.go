@@ -223,7 +223,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 		return x
 	}
 	fr := cx.frames.top()
-	p := cx.evalCode(fr.fp, site, x)
+	p := cx.evalCode(fr.fp, cx.frameScriptOrModule(fr), site, x)
 	if es := &fr.fp.EvalScopes[site]; es.LazyArguments {
 		cx.createLazyArguments(fr, es, p)
 	}
@@ -249,7 +249,7 @@ func (cx *ExecutionContext) PerformEval(x heap.Value) heap.Value {
 	if !x.IsString() {
 		return x
 	}
-	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x)), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart)))
+	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, nil, 0, x)), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart)))
 }
 
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the
@@ -280,12 +280,11 @@ var indirectEvalScope bytecode.EvalScope
 
 // evalCode returns the compiled code of the eval code x at the call site site of fp,
 // or of an indirect eval when fp is nil.
-func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value) *heap.FuncProto {
+func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule, site int, x heap.Value) *heap.FuncProto {
 	src := x.String()
 	// The eval code has the ScriptOrModule of the code that calls eval: the caller of a direct
 	// eval, and the active one for an indirect eval.
 	if fp != nil {
-		script := scriptOrModuleOf(fp)
 		cacheable := len(src) <= maxEvalCacheSource && cx.canCacheScript(script)
 		var k codeCacheKey
 		if cacheable {
@@ -310,7 +309,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, site int, x heap.Value)
 		}
 		return p
 	}
-	script := cx.activeScriptOrModule()
+	script = cx.activeScriptOrModule()
 	cacheable := len(src) <= maxEvalCacheSource && cx.canCacheScript(script)
 	var k codeCacheKey
 	if cacheable {

@@ -3619,7 +3619,7 @@ func TestGetActiveScriptOrModule(t *testing.T) {
 
 			// 3. Outer null-ScriptOrModule Function called from inside a ShadowRealm module
 			// via a wrapped function must NOT inherit the ShadowRealm module as referrer.
-			const outerNullFn = (await Promise.resolve('return () => { import("./outer-dep.mjs"); return "called"; }').then(Function))();
+			const outerNullFn = await Promise.resolve('import("./outer-dep.mjs"); return "called";').then(Function);
 			const callOuter = await sr.importValue("./sr-mod.mjs", "callOuter");
 			const r3 = callOuter(outerNullFn);
 

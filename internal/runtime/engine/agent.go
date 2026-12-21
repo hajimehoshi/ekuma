@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
@@ -484,6 +485,11 @@ type agent struct {
 
 	// codeCache caches compiled dynamic code (eval and Function) across the agent.
 	codeCache agentCodeCache
+
+	// closureScripts records [[ScriptOrModule]] for closures whose FuncProto was linked
+	// without one while an active ScriptOrModule was on the stack.
+	closureScripts      poll.PeakMap[weak.Pointer[heap.Object], *scriptOrModule]
+	closureScriptsEpoch uint32
 
 	// lastSweepEpoch records the GC epoch of the most recent outermost exitReclaim sweep.
 	lastSweepEpoch uint32
