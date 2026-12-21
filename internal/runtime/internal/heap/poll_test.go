@@ -18,9 +18,9 @@ func TestPollerAllocDebt(t *testing.T) {
 		heap.PollerStartPollWatchdog(&p, 0, nil)
 		defer heap.PollerStopPollWatchdog(&p)
 
-		// Each call allocates 32 KiB (2048 * 16 B = half of poll.Interval),
-		// so every second call crosses the 64 KiB cumulative debt threshold.
-		const halfValues = poll.Interval / (2 * 16)
+		// Each call allocates just over half of poll.Interval bytes,
+		// so every second call crosses the cumulative debt threshold.
+		halfValues := poll.AllocLimit[heap.Value]()/2 + 1
 		for range 8 {
 			_ = poll.MakeSlice[heap.Value](&p, halfValues)
 		}
