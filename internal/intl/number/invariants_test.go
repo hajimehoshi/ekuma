@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 )
 
 var invariantLocales = []locale.CLDR{
@@ -414,58 +416,218 @@ func TestNumberFormatForPluralMatchesNotationScaling(t *testing.T) {
 	}
 }
 
+func checkPartBacking(t *testing.T, label, partType, value string, backing int) {
+	t.Helper()
+	if !utf8.ValidString(value) {
+		t.Errorf("%s (%s): invalid UTF-8 %q", label, partType, value)
+	}
+	if backing < 0 {
+		t.Errorf("%s (%s): negative Backing %d", label, partType, backing)
+	}
+	if backing > 0 {
+		if backing < len(value) {
+			t.Errorf("%s (%s): Backing %d < len(Value) %d", label, partType, backing, len(value))
+		}
+		if limits.ShouldDetach(len(value), backing) {
+			t.Errorf("%s (%s): oversized Backing %d for len(Value) %d", label, partType, backing, len(value))
+		}
+	}
+}
+
 func FuzzNumberFormat(f *testing.F) {
-	f.Add("1234.567", uint8(0), uint8(0), uint8(0))
-	f.Add("-0", uint8(1), uint8(1), uint8(2))
-	f.Add("1e21", uint8(2), uint8(2), uint8(3))
-	f.Add("999999.999", uint8(3), uint8(3), uint8(1))
-	f.Add("NaN", uint8(0), uint8(0), uint8(0))
-	f.Add("-Infinity", uint8(1), uint8(2), uint8(1))
+	f.Add("1234.567", "9876.543", []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	f.Add("-0", "0", []byte{1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 0, 1})
+	f.Add("-10", "-5", []byte{2, 2, 2, 2, 2, 0, 2, 2, 3, 1, 2, 3, 2, 2, 1, 0})
+	f.Add("3", "5000", []byte{3, 0, 3, 3, 3, 1, 3, 3, 3, 1, 3, 4, 3, 3, 1, 1})
+	f.Add("1e21", "1e25", []byte{4, 3, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0})
+	f.Add("999999.999", "1000000", []byte{5, 0, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 8, 2, 1, 1})
+	f.Add("-Infinity", "Infinity", []byte{6, 1, 1, 0, 2, 0, 2, 1, 0, 0, 1, 2, 4, 3, 0, 0})
+	f.Add("NaN", "1", []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 
-	locales := []locale.CLDR{"en-US", "ar-EG", "de-DE", "fr-FR", "ja-JP", "pl-PL", "sr-Cyrl-RS"}
+	locales := []locale.CLDR{"en-US", "ar-EG", "de-DE", "fr-FR", "ja-JP", "pl-PL", "sr-Cyrl-RS", "es-ES", "ru-RU", "hi-IN"}
+	numSystems := []string{"latn", "arab", "arabext", "hanidec"}
 	styles := []string{"decimal", "percent", "currency", "unit"}
+	currencies := []string{"USD", "EUR", "JPY", "KWD"}
+	currencyDisplays := []string{"symbol", "narrowSymbol", "code", "name"}
+	currencySigns := []string{"standard", "accounting"}
+	units := []string{"meter", "kilometer", "second", "kilogram", "percent"}
+	unitDisplays := []string{"short", "narrow", "long"}
 	notations := []string{"standard", "scientific", "engineering", "compact"}
+	compactDisplays := []string{"short", "long"}
+	groupings := []string{"", "auto", "always", "min2"}
+	signDisplays := []string{"auto", "never", "always", "exceptZero", "negative"}
+	roundingModes := []string{"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"}
+	roundingIncrements := []int{1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000}
 
-	f.Fuzz(func(t *testing.T, raw string, locIdx, styleIdx, notIdx uint8) {
-		if len(raw) > 64 {
+	const (
+		maxBytes = 1 << 16
+		maxParts = 1 << 14
+	)
+
+	f.Fuzz(func(t *testing.T, rawX, rawY string, cfg []byte) {
+		if len(rawX) > 64 || len(rawY) > 64 || len(cfg) > 64 {
 			return
 		}
-		x := number.Parse(nil, raw)
+		b := func(i int) byte {
+			if i < len(cfg) {
+				return cfg[i]
+			}
+			return 0
+		}
+
+		rt := number.FractionDigits
+		switch b(13) % 4 {
+		case 1:
+			rt = number.SignificantDigits
+		case 2:
+			rt = number.MorePrecision
+		case 3:
+			rt = number.LessPrecision
+		}
+
+		minInt := 1 + int(b(14)%5)
+		minFrac := int(b(15) % 4)
+		maxFrac := minFrac + int((b(15)>>2)%4)
+		minSig := 1 + int(b(16)%4)
+		maxSig := minSig + int((b(16)>>2)%4)
+		inc := 1
+		if rt == number.FractionDigits && b(17)%3 == 0 {
+			// RoundingIncrement != 1 requires MinimumFractionDigits == MaximumFractionDigits.
+			maxFrac = minFrac
+			inc = roundingIncrements[int(b(17)>>2)%len(roundingIncrements)]
+		}
+		stripIfInt := b(18)%2 == 1
+
 		opts := &number.Options{
-			Locale:                locales[int(locIdx)%len(locales)],
-			NumberingSystem:       "latn",
-			Style:                 styles[int(styleIdx)%len(styles)],
-			Currency:              "USD",
-			CurrencyDisplay:       "symbol",
-			CurrencySign:          "standard",
-			Unit:                  "meter",
-			UnitDisplay:           "short",
-			Notation:              notations[int(notIdx)%len(notations)],
-			CompactDisplay:        "short",
-			UseGrouping:           "auto",
-			SignDisplay:           "auto",
-			MinimumIntegerDigits:  1,
-			MinimumFractionDigits: 0,
-			MaximumFractionDigits: 3,
-			RoundingType:          number.FractionDigits,
-			RoundingIncrement:     1,
-			RoundingMode:          "halfExpand",
+			Locale:                   locales[int(b(0))%len(locales)],
+			NumberingSystem:          numSystems[int(b(1))%len(numSystems)],
+			Style:                    styles[int(b(2))%len(styles)],
+			Currency:                 currencies[int(b(3))%len(currencies)],
+			CurrencyDisplay:          currencyDisplays[int(b(4))%len(currencyDisplays)],
+			CurrencySign:             currencySigns[int(b(5))%len(currencySigns)],
+			Unit:                     units[int(b(6))%len(units)],
+			UnitDisplay:              unitDisplays[int(b(7))%len(unitDisplays)],
+			Notation:                 notations[int(b(8))%len(notations)],
+			CompactDisplay:           compactDisplays[int(b(9))%len(compactDisplays)],
+			UseGrouping:              groupings[int(b(10))%len(groupings)],
+			SignDisplay:              signDisplays[int(b(11))%len(signDisplays)],
+			MinimumIntegerDigits:     minInt,
+			MinimumFractionDigits:    minFrac,
+			MaximumFractionDigits:    maxFrac,
+			MinimumSignificantDigits: minSig,
+			MaximumSignificantDigits: maxSig,
+			RoundingType:             rt,
+			RoundingIncrement:        inc,
+			RoundingMode:             roundingModes[int(b(12))%len(roundingModes)],
+			StripIfInteger:           stripIfInt,
 		}
+
+		x := number.Parse(nil, rawX)
+		y := number.Parse(nil, rawY)
 		fm := number.NewFormatter(opts)
-		parts := fm.Format(nil, x)
-		joined := number.String(nil, parts)
-		if got := mustFormatToString(fm, nil, x); got != joined {
-			t.Fatalf("FormatToString(%q) = %q != join(Format) = %q", raw, got, joined)
+
+		// 1. Single-value FormatLimited vs FormatToStringLimited and Backing invariants.
+		if parts, ok := fm.FormatLimited(nil, x, maxBytes, maxParts); ok {
+			if len(parts) == 0 {
+				t.Fatalf("FormatLimited(%q): empty parts", rawX)
+			}
+			joined := number.String(nil, parts)
+			got, okStr := fm.FormatToStringLimited(nil, x, maxBytes)
+			if !okStr {
+				t.Fatalf("FormatToStringLimited(%q) failed while FormatLimited succeeded", rawX)
+			}
+			if got != joined {
+				t.Fatalf("FormatToStringLimited(%q) = %q != join(FormatLimited) = %q", rawX, got, joined)
+			}
+			for _, p := range parts {
+				checkPartBacking(t, "Format", p.Type, p.Value, p.Backing)
+				if p.Type == "percentSign" {
+					for _, r := range p.Value {
+						if isBidiControl(r) {
+							t.Errorf("bidi control %U inside percentSign %q", r, p.Value)
+						}
+					}
+				}
+			}
 		}
-		if !x.IsNaN() {
-			rparts, _ := fm.FormatRangeLimited(nil, x, x, math.MaxInt, math.MaxInt)
-			var b strings.Builder
-			for _, p := range rparts {
-				b.WriteString(p.Value)
+
+		if x.IsNaN() || y.IsNaN() {
+			return
+		}
+
+		// 2. Same-value range (x, x) must collapse to "shared".
+		if sameParts, ok := fm.FormatRangeLimited(nil, x, x, maxBytes, maxParts); ok {
+			if len(sameParts) == 0 {
+				t.Fatalf("FormatRangeLimited(%q, %q): empty parts", rawX, rawX)
 			}
-			if b.Len() == 0 {
-				t.Fatalf("FormatRange(%q, %q) produced empty output", raw, raw)
+			for i, p := range sameParts {
+				if p.Source != "shared" {
+					t.Errorf("FormatRangeLimited(%q, %q) part %d: source = %q, want shared", rawX, rawX, i, p.Source)
+				}
+				checkPartBacking(t, "FormatRange(x,x)", p.Type, p.Value, p.Backing)
 			}
+		}
+
+		// 3. Distinct-pair FormatRangeLimited vs FormatRangeToStringLimited and structural invariants.
+		rparts, ok := fm.FormatRangeLimited(nil, x, y, maxBytes, maxParts)
+		if !ok {
+			return
+		}
+		if len(rparts) == 0 {
+			t.Fatalf("FormatRangeLimited(%q, %q): empty parts", rawX, rawY)
+		}
+		var rb strings.Builder
+		var seenStart, leftStart, seenEnd, leftEnd bool
+		for i, p := range rparts {
+			if p.Value == "" {
+				t.Errorf("FormatRangeLimited(%q, %q) part %d: empty value", rawX, rawY, i)
+			}
+			if i > 0 && p.Type == "literal" && rparts[i-1].Type == "literal" && rparts[i-1].Source == p.Source {
+				t.Errorf("FormatRangeLimited(%q, %q): adjacent literals with same source %q at %d,%d", rawX, rawY, p.Source, i-1, i)
+			}
+			checkPartBacking(t, "FormatRange", p.Type, p.Value, p.Backing)
+			switch p.Source {
+			case "shared":
+				if seenStart {
+					leftStart = true
+				}
+				if seenEnd {
+					leftEnd = true
+				}
+			case "startRange":
+				if leftStart {
+					t.Errorf("FormatRangeLimited(%q, %q): non-contiguous startRange at %d", rawX, rawY, i)
+				}
+				if seenEnd {
+					t.Errorf("FormatRangeLimited(%q, %q): startRange after endRange at %d", rawX, rawY, i)
+				}
+				seenStart = true
+			case "endRange":
+				if leftEnd {
+					t.Errorf("FormatRangeLimited(%q, %q): non-contiguous endRange at %d", rawX, rawY, i)
+				}
+				if seenStart {
+					leftStart = true
+				}
+				seenEnd = true
+			default:
+				t.Errorf("FormatRangeLimited(%q, %q) part %d: invalid source %q", rawX, rawY, i, p.Source)
+			}
+			rb.WriteString(p.Value)
+		}
+		if seenStart != seenEnd {
+			t.Errorf("FormatRangeLimited(%q, %q): asymmetric range sources (start=%v, end=%v)", rawX, rawY, seenStart, seenEnd)
+		}
+		joinedRange := rb.String()
+		if len(joinedRange) == 0 {
+			t.Fatalf("FormatRangeLimited(%q, %q): empty joined string", rawX, rawY)
+		}
+		rstr, okStr := fm.FormatRangeToStringLimited(nil, x, y, maxBytes)
+		if !okStr {
+			t.Fatalf("FormatRangeToStringLimited(%q, %q) failed while FormatRangeLimited succeeded", rawX, rawY)
+		}
+		if rstr != joinedRange {
+			t.Errorf("FormatRangeToStringLimited(%q, %q) = %q != join(FormatRangeLimited) = %q", rawX, rawY, rstr, joinedRange)
 		}
 	})
 }

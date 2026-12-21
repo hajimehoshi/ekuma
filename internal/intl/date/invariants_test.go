@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/date"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -182,22 +183,78 @@ func FuzzDatePattern(f *testing.F) {
 	})
 }
 
-func FuzzDateFormat(f *testing.F) {
-	f.Add(uint8(0), uint8(0), uint8(0), int64(1704067200000), int64(1710460800000))
-	f.Add(uint8(1), uint8(2), uint8(3), int64(-62167219200000), int64(0))
-	f.Add(uint8(3), uint8(5), uint8(6), int64(-100000000000000), int64(100000000000000))
-
-	locales := []string{"en-US", "ja-JP", "zh-CN", "ar-EG", "fa-IR", "th-TH", "cs-CZ", "de-DE", "fr-FR"}
-	cals := []string{"gregory", "iso8601", "japanese", "buddhist", "chinese", "hebrew", "persian", "islamic-civil"}
-	compSets := []date.Components{
-		{Year: "numeric", Month: "numeric", Day: "numeric"},
-		{Year: "2-digit", Month: "2-digit", Day: "2-digit"},
-		{Era: "short", Year: "numeric", Month: "short", Day: "numeric"},
-		{Month: "long"},
-		{Month: "2-digit", Day: "2-digit"},
-		{Year: "numeric", Month: "long", Day: "numeric", Hour: "numeric", Minute: "numeric"},
-		{Hour: "2-digit", Minute: "2-digit", Second: "2-digit", FractionalSecondDigits: 3},
+func verifyDateRangeSources(t *testing.T, label string, parts []date.RangePart) {
+	t.Helper()
+	var seenStart, leftStart, seenEnd, leftEnd bool
+	for i, p := range parts {
+		if !utf8.ValidString(p.Value) {
+			t.Errorf("%s: part %d has invalid UTF-8 %q", label, i, p.Value)
+		}
+		if p.Type == "literal" && p.Value == "" {
+			t.Errorf("%s: part %d is an empty literal", label, i)
+		}
+		if i > 0 && p.Type == "literal" && parts[i-1].Type == "literal" {
+			t.Errorf("%s: adjacent literal parts at %d and %d (%q, %q)", label, i-1, i, parts[i-1].Value, p.Value)
+		}
+		switch p.Source {
+		case "shared":
+			if seenStart {
+				leftStart = true
+			}
+			if seenEnd {
+				leftEnd = true
+			}
+		case "startRange":
+			if leftStart {
+				t.Errorf("%s: non-contiguous startRange at part %d: %+v", label, i, parts)
+			}
+			seenStart = true
+			if seenEnd {
+				leftEnd = true
+			}
+		case "endRange":
+			if leftEnd {
+				t.Errorf("%s: non-contiguous endRange at part %d: %+v", label, i, parts)
+			}
+			seenEnd = true
+			if seenStart {
+				leftStart = true
+			}
+		default:
+			t.Errorf("%s: part %d has invalid source %q", label, i, p.Source)
+		}
 	}
+	if seenStart != seenEnd {
+		t.Errorf("%s: asymmetric range sources (seenStart=%v, seenEnd=%v): %+v", label, seenStart, seenEnd, parts)
+	}
+}
+
+func FuzzDateFormat(f *testing.F) {
+	f.Add([]byte{0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0}, int64(1704067200000), int64(1710460800000))
+	f.Add([]byte{1, 2, 1, 1, 2, 2, 3, 2, 1, 1, 1, 1, 3, 2, 0, 1}, int64(-62167219200000), int64(0))
+	f.Add([]byte{3, 5, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0}, int64(1709942400000), int64(1710201600000)) // zone-only across DST
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 1, 0}, int64(1704067200000), int64(1735689600000)) // monthDayOnly across years
+	f.Add([]byte{6, 7, 3, 3, 1, 1, 4, 2, 2, 2, 2, 2, 2, 5, 0, 2}, int64(-100000000000000), int64(100000000000000))
+
+	locales := []string{"en-US", "ja-JP", "zh-CN", "ar-EG", "fa-IR", "th-TH", "cs-CZ", "de-DE", "fr-FR", "he-IL"}
+	cals := []string{"gregory", "iso8601", "japanese", "buddhist", "chinese", "hebrew", "persian", "islamic-civil"}
+	hourCycles := []string{"", "h11", "h12", "h23", "h24"}
+	widths := []string{"", "narrow", "short", "long"}
+	digits := []string{"", "numeric", "2-digit"}
+	months := []string{"", "numeric", "2-digit", "narrow", "short", "long"}
+	tzNames := []string{"", "short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"}
+
+	zones := []temporal.TimeZone{
+		temporal.UTC,
+		temporal.OffsetTimeZone(330),
+		temporal.OffsetTimeZone(-660),
+	}
+	for _, id := range []string{"America/New_York", "Asia/Tokyo", "Pacific/Apia"} {
+		if z, ok := temporal.GetAvailableNamedTimeZone(id); ok {
+			zones = append(zones, z)
+		}
+	}
+
 	const maxMs = 8640000000000000
 	clampMs := func(x int64) int64 {
 		if x < -maxMs {
@@ -209,23 +266,137 @@ func FuzzDateFormat(f *testing.F) {
 		return x
 	}
 
-	f.Fuzz(func(t *testing.T, locIdx, calIdx, compIdx uint8, rawX, rawY int64) {
-		l := locales[int(locIdx)%len(locales)]
-		cal := cals[int(calIdx)%len(cals)]
-		c := compSets[int(compIdx)%len(compSets)]
+	f.Fuzz(func(t *testing.T, cfg []byte, rawX, rawY int64) {
+		if len(cfg) > 64 {
+			return
+		}
+		b := func(i int) byte {
+			if i < len(cfg) {
+				return cfg[i]
+			}
+			return 0
+		}
+
+		l := locales[int(b(0))%len(locales)]
+		cal := cals[int(b(1))%len(cals)]
+		hc := hourCycles[int(b(2))%len(hourCycles)]
+		if hc == "" {
+			hc, _, _ = date.HourCycles(l)
+		}
+		tz := zones[int(b(3))%len(zones)]
+
+		c := date.Components{
+			Weekday:                widths[int(b(4))%len(widths)],
+			Era:                    widths[int(b(5))%len(widths)],
+			Year:                   digits[int(b(6))%len(digits)],
+			Month:                  months[int(b(7))%len(months)],
+			Day:                    digits[int(b(8))%len(digits)],
+			DayPeriod:              widths[int(b(9))%len(widths)],
+			Hour:                   digits[int(b(10))%len(digits)],
+			Minute:                 digits[int(b(11))%len(digits)],
+			Second:                 digits[int(b(12))%len(digits)],
+			FractionalSecondDigits: int(b(13) % 4),
+			TimeZoneName:           tzNames[int(b(14))%len(tzNames)],
+		}
+		// Force zone-only or monthDayOnly modes on dedicated selector values so they get dense coverage.
+		monthDayOnly := false
+		switch b(15) % 8 {
+		case 1:
+			// Pure zone-only skeleton.
+			c = date.Components{
+				TimeZoneName: tzNames[1+int(b(14))%(len(tzNames)-1)],
+			}
+		case 2:
+			// PlainMonthDay mode: month and/or day only, with ForPlainMonthDay().
+			c = date.Components{
+				Month: months[1+int(b(7))%(len(months)-1)],
+				Day:   digits[1+int(b(8))%(len(digits)-1)],
+			}
+			monthDayOnly = true
+		}
+		if c == (date.Components{}) {
+			c = date.Components{Year: "numeric", Month: "numeric", Day: "numeric"}
+		}
+
+		zoneOnly := c.TimeZoneName != "" &&
+			c.Weekday == "" && c.Era == "" && c.Year == "" && c.Month == "" && c.Day == "" &&
+			c.DayPeriod == "" && c.Hour == "" && c.Minute == "" && c.Second == "" && c.FractionalSecondDigits == 0
+
 		x, y := clampMs(rawX), clampMs(rawY)
 		if x > y {
 			x, y = y, x
 		}
-		defHC, _, _ := date.HourCycles(l)
+
 		nu := locale.NumberingSystemOf(locale.DataLocale(l))
-		fmtObj := date.NewFormat(l, cal, defHC, nu, c)
-		fm := date.NewFormatter(fmtObj, nu, temporal.UTC)
-		if len(fm.Format(x, false)) == 0 {
-			t.Fatalf("%s/%s: empty Format", l, cal)
+		fmtObj := date.NewFormat(l, cal, hc, nu, c)
+		if monthDayOnly {
+			fmtObj = fmtObj.ForPlainMonthDay()
 		}
-		if len(fm.FormatRange(x, y, false)) == 0 {
-			t.Fatalf("%s/%s: empty FormatRange", l, cal)
+		fm := date.NewFormatter(fmtObj, nu, tz)
+
+		// 1. Single Format invariants.
+		single := fm.Format(x, false)
+		if len(single) == 0 {
+			t.Fatalf("%s/%s %+v: empty Format", l, cal, c)
+		}
+		var singleBuf strings.Builder
+		for i, p := range single {
+			if !utf8.ValidString(p.Value) {
+				t.Errorf("%s/%s: Format part %d invalid UTF-8 %q", l, cal, i, p.Value)
+			}
+			singleBuf.WriteString(p.Value)
+		}
+		if singleBuf.Len() == 0 {
+			t.Errorf("%s/%s %+v: Format produced empty string", l, cal, c)
+		}
+		if singleBuf.Len() > 1024 {
+			t.Errorf("%s/%s %+v: Format output unexpectedly large (%d bytes)", l, cal, c, singleBuf.Len())
+		}
+
+		// 2. Zone-only skeleton invariant: zone letters must not leak into time fields.
+		if zoneOnly {
+			if date.HasTimeFieldForTest("z") || date.HasTimeFieldForTest("zzzz") ||
+				date.HasTimeFieldForTest("O") || date.HasTimeFieldForTest("OOOO") ||
+				date.HasTimeFieldForTest("v") || date.HasTimeFieldForTest("vvvv") {
+				t.Errorf("zone-only skeleton reported hasTimeField=true")
+			}
+			for _, p := range single {
+				if p.Type == "hour" || p.Type == "minute" || p.Type == "second" || p.Type == "fractionalSecond" {
+					t.Errorf("%s/%s zone-only %+v: leaked time part %+v", l, cal, c, p)
+				}
+			}
+		}
+
+		// 3. Same-instant FormatRange(x, x) must collapse to "shared" matching Format(x).
+		same := fm.FormatRange(x, x, false)
+		if len(same) != len(single) {
+			t.Errorf("%s/%s %+v: FormatRange(x,x) len=%d, want %d", l, cal, c, len(same), len(single))
+		} else {
+			for i := range single {
+				if same[i].Type != single[i].Type || same[i].Value != single[i].Value || same[i].Source != "shared" {
+					t.Errorf("%s/%s %+v part %d: FormatRange(x,x)=%+v, want shared %+v", l, cal, c, i, same[i], single[i])
+				}
+			}
+		}
+
+		// 4. Distinct-instant FormatRange(x, y) structural invariants.
+		rparts := fm.FormatRange(x, y, false)
+		if len(rparts) == 0 {
+			t.Fatalf("%s/%s %+v: empty FormatRange", l, cal, c)
+		}
+		verifyDateRangeSources(t, l+"/"+cal, rparts)
+		var rangeBuf strings.Builder
+		for _, p := range rparts {
+			rangeBuf.WriteString(p.Value)
+			if monthDayOnly && (p.Type == "year" || p.Type == "era") {
+				t.Errorf("%s/%s monthDayOnly %+v: FormatRange leaked %q part (%+v)", l, cal, c, p.Type, rparts)
+			}
+		}
+		if rangeBuf.Len() == 0 {
+			t.Errorf("%s/%s %+v: FormatRange produced empty string", l, cal, c)
+		}
+		if rangeBuf.Len() > 2048 {
+			t.Errorf("%s/%s %+v: FormatRange output unexpectedly large (%d bytes)", l, cal, c, rangeBuf.Len())
 		}
 	})
 }
