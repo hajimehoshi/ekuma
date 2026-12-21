@@ -1595,6 +1595,34 @@ func argSignbit(a any) (neg bool, ok bool) {
 	return false, false
 }
 
+func argMagnitudeFloat(a any) (float64, bool) {
+	if m, isMap := a.(map[string]any); isMap && m["$t"] == "bigint" {
+		if s, isStr := m["v"].(string); isStr {
+			f, err := strconv.ParseFloat(s, 64)
+			return math.Abs(f), err == nil && !math.IsNaN(f)
+		}
+		return 0, false
+	}
+	f, ok := argFloat(a)
+	if !ok || math.IsNaN(f) {
+		return 0, false
+	}
+	return math.Abs(f), true
+}
+
+func argsEqualMagnitude(a, b any) bool {
+	if ma, okA := a.(map[string]any); okA && ma["$t"] == "bigint" {
+		if mb, okB := b.(map[string]any); okB && mb["$t"] == "bigint" {
+			sa, _ := ma["v"].(string)
+			sb, _ := mb["v"].(string)
+			return sa != "" && strings.TrimPrefix(sa, "-") == strings.TrimPrefix(sb, "-")
+		}
+	}
+	fa, okA := argMagnitudeFloat(a)
+	fb, okB := argMagnitudeFloat(b)
+	return okA && okB && fa == fb
+}
+
 func hasOnlyZeroDigits(s string) bool {
 	hasDigit := false
 	for _, r := range s {
@@ -1611,9 +1639,21 @@ func hasOnlyZeroDigits(s string) bool {
 	return hasDigit
 }
 
-// icuSignedZeroRangeNotCollapsed reports whether Ekuma collapsed an opposite-signed
-// zero-rounding range to FormatApproximately ("~0") while ICU formatted "0–0".
-func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeResult) bool {
+func extractDigits(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// icuSignDisplayRangeNotCollapsed reports whether Ekuma collapsed an opposite-signed range
+// whose endpoints format identically under signDisplay ("exceptZero"/"negative" for zero, or
+// "never" for any equal magnitude) to FormatApproximately ("~0", "~1") while ICU formatted
+// "0–0" or "1–1".
+func icuSignDisplayRangeNotCollapsed(method string, requireZeroDigits bool, ekumaRes, nodeRes diffNodeResult) bool {
 	switch method {
 	case "formatRange":
 		var es, ns string
@@ -1626,7 +1666,14 @@ func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeRes
 		hasApprox := strings.ContainsAny(es, "~≈≃")
 		nodeApprox := strings.ContainsAny(ns, "~≈≃")
 		nodeSep := strings.ContainsAny(ns, "–-")
-		return hasApprox && !nodeApprox && nodeSep && hasOnlyZeroDigits(es) && hasOnlyZeroDigits(ns)
+		if !hasApprox || nodeApprox || !nodeSep {
+			return false
+		}
+		if requireZeroDigits {
+			return hasOnlyZeroDigits(es) && hasOnlyZeroDigits(ns)
+		}
+		ed := extractDigits(es)
+		return ed != "" && extractDigits(ns) == ed+ed
 	case "formatRangeToParts":
 		type part struct {
 			Type   string `json:"type"`
@@ -1640,6 +1687,11 @@ func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeRes
 		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
 			return false
 		}
+		type tv struct {
+			Type  string
+			Value string
+		}
+		var ekumaIntFrac []tv
 		hasApprox := false
 		for _, p := range ep {
 			if p.Source != "shared" {
@@ -1648,16 +1700,15 @@ func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeRes
 			if p.Type == "approximatelySign" {
 				hasApprox = true
 			}
-			if (p.Type == "integer" || p.Type == "fraction") && !hasOnlyZeroDigits(p.Value) {
-				return false
+			if p.Type == "integer" || p.Type == "fraction" {
+				if requireZeroDigits && !hasOnlyZeroDigits(p.Value) {
+					return false
+				}
+				ekumaIntFrac = append(ekumaIntFrac, tv{Type: p.Type, Value: p.Value})
 			}
 		}
-		if !hasApprox {
+		if !hasApprox || len(ekumaIntFrac) == 0 {
 			return false
-		}
-		type tv struct {
-			Type  string
-			Value string
 		}
 		var startParts, endParts []tv
 		var nodeIntFrac []tv
@@ -1667,7 +1718,7 @@ func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeRes
 				return false
 			}
 			if p.Type == "integer" || p.Type == "fraction" {
-				if !hasOnlyZeroDigits(p.Value) {
+				if requireZeroDigits && !hasOnlyZeroDigits(p.Value) {
 					return false
 				}
 				nodeIntFrac = append(nodeIntFrac, tv{Type: p.Type, Value: p.Value})
@@ -1682,15 +1733,21 @@ func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeRes
 				endParts = append(endParts, tv{Type: p.Type, Value: p.Value})
 			}
 		}
+		nodeMatchesEkuma := len(nodeIntFrac) == 2*len(ekumaIntFrac) &&
+			reflect.DeepEqual(nodeIntFrac[:len(ekumaIntFrac)], ekumaIntFrac) &&
+			reflect.DeepEqual(nodeIntFrac[len(ekumaIntFrac):], ekumaIntFrac)
 		if len(startParts) > 0 && reflect.DeepEqual(startParts, endParts) {
-			return true
+			return requireZeroDigits || nodeMatchesEkuma
 		}
 		// ICU currency formatRangeToParts can misattribute sources (marking both "0" parts
 		// as "shared" and the range separator as "endRange"). Verify that Node emitted two
-		// identical zero-only numeric spans separated by a range dash.
+		// identical numeric spans separated by a range dash.
 		if hasRangeSep && len(nodeIntFrac) >= 2 && len(nodeIntFrac)%2 == 0 {
 			half := len(nodeIntFrac) / 2
-			return reflect.DeepEqual(nodeIntFrac[:half], nodeIntFrac[half:])
+			if requireZeroDigits {
+				return reflect.DeepEqual(nodeIntFrac[:half], nodeIntFrac[half:])
+			}
+			return nodeMatchesEkuma
 		}
 		return false
 	default:
@@ -2502,17 +2559,18 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if c.Method == "formatRangeToParts" && opts["style"] == "currency" && formatRangeToPartsSourceOnlyDiff(ekumaRes, nodeRes) {
 			return "icu-formatRangeToParts-currency-source-bug"
 		}
-		// ECMA-402 PartitionNumberRangePattern collapses opposite-signed inputs that both
-		// format to unsigned zero under signDisplay "exceptZero"/"never"/"negative" to
-		// FormatApproximately ("~0"), whereas ICU compares signs before suppression and
-		// formats "0–0".
+		// ECMA-402 PartitionNumberRangePattern collapses opposite-signed inputs whose
+		// PartitionNumberPattern outputs are identical under signDisplay "exceptZero"/"negative"
+		// (for zero) or "never" (for equal-magnitude inputs such as -1 and 1) to FormatApproximately
+		// ("~0", "~1"), whereas ICU compares signs before suppression and formats "0–0" / "1–1".
 		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
 			(opts["signDisplay"] == "exceptZero" || opts["signDisplay"] == "never" || opts["signDisplay"] == "negative") &&
 			len(c.Args) == 2 {
 			neg0, ok0 := argSignbit(c.Args[0])
 			neg1, ok1 := argSignbit(c.Args[1])
-			if ok0 && ok1 && neg0 != neg1 && icuSignedZeroRangeNotCollapsed(c.Method, ekumaRes, nodeRes) {
-				return "icu-formatRange-signed-zero-signDisplay"
+			requireZero := opts["signDisplay"] != "never" || !argsEqualMagnitude(c.Args[0], c.Args[1])
+			if ok0 && ok1 && neg0 != neg1 && icuSignDisplayRangeNotCollapsed(c.Method, requireZero, ekumaRes, nodeRes) {
+				return "icu-formatRange-signDisplay-approx"
 			}
 		}
 		// ECMA-402 FormatApproximately emits approximatelySign even for parenthesized
@@ -2543,6 +2601,13 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
 			numberFormatOuterPluralOnlyDiff(c.Method, ekumaRes, nodeRes) {
 			return "icu-compact-outer-plural-bug"
+		}
+		// UTS #35 Part 3 §5.1.3 defaults missing CLDR plural range pairs (e.g. de one..one
+		// on -1..1) to the end category, whereas ICU returns "other" (see intl/testdata/diff-known.txt).
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
+			numberFormatOuterPluralOnlyDiff(c.Method, ekumaRes, nodeRes) {
+			return "icu-formatRange-plural-range-default (diff-known.txt)"
 		}
 		// ECMA-402 §16.5.20 (CollapseNumberRange) and UTS #35 Part 3 forbid collapsing
 		// compact-notation affixes and single-code-point affixes (ignoring Bidi_Control),
@@ -2605,6 +2670,16 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					string(nodeRes.Value) == `"other"` {
 					return "pluralrules-selectRange-unsigned-identity (pluralrules.go)"
 				}
+			}
+		}
+		// UTS #35 Part 3 §5.1.3 defaults missing CLDR plural range pairs (e.g. French other..one
+		// or one..many) and all ordinal ranges to the end category, whereas ICU returns "other"
+		// (see intl/testdata/diff-known.txt).
+		if c.Method == "selectRange" && string(nodeRes.Value) == `"other"` &&
+			isNonOtherPluralCategory(string(ekumaRes.Value)) {
+			if opts["type"] == "ordinal" ||
+				(hasLanguagePrefix(locales, "fr") && (string(ekumaRes.Value) == `"one"` || string(ekumaRes.Value) == `"many"`)) {
+				return "pluralrules-selectRange-missing-cldr-pair (diff-known.txt)"
 			}
 		}
 		// V8 includes "jbo" (canonical form of "art-lojban") in PluralRules AvailableLocales
@@ -2773,9 +2848,23 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					if opts["usage"] == "search" && strings.Contains(nExt, "co-") && !strings.Contains(eExt, "co-") {
 						return true
 					}
+					// Older Node/V8 (e.g. Node 24) leaks -u-kf-* into resolvedOptions().locale even
+					// when options.caseFirst overrides it, and treats options.collation:"default" as
+					// overriding -u-co-* from the locale tag.
+					if optKf, _ := opts["caseFirst"].(string); optKf != "" && nExt != eExt && removeUnicodeExtKey(nExt, "kf") == eExt {
+						return true
+					}
+					if opts["collation"] == "default" && opts["usage"] != "search" && eExt != nExt && removeUnicodeExtKey(eExt, "co") == nExt {
+						return true
+					}
 				case "collation":
 					// V8 resolves default collation on zh to its concrete default ("pinyin" / "stroke").
 					if ev == "default" && hasLanguagePrefix(locales, "zh") && (nv == "pinyin" || nv == "stroke") {
+						return true
+					}
+					// Older Node/V8 (e.g. Node 24) treats options.collation:"default" as overriding
+					// a valid -u-co-* extension from the locale tag.
+					if opts["collation"] == "default" && opts["usage"] != "search" && nv == "default" && ev != "default" && hasLocaleUnicodeExt(locales, "co-"+es) {
 						return true
 					}
 				}
@@ -2875,7 +2964,29 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			return "icu-durationformat-ar-omits-number-sign"
 		}
 
+	case "Locale":
+		// Older Node/V8 (e.g. Node 24) returns undefined for Intl.Locale("und").language,
+		// whereas ECMA-402 and newer V8 return "und".
+		if c.Method == "inspect" && resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
+			if k != "language" || !eHas || !nHas || ev != "und" {
+				return false
+			}
+			m, ok := nv.(map[string]any)
+			return ok && len(m) == 1 && m["$t"] == "undef"
+		}) {
+			return "node-locale-und-language-undef"
+		}
+
 	case "DateTimeFormat":
+		// Ekuma (webCompatible in internal/intl/date/format.go) and Node 26+ replace CLDR's
+		// U+202F narrow no-break space before dayPeriod with an ASCII space, whereas older
+		// Node/ICU (e.g. Node 24) keeps U+202F.
+		if normNode, changed := normalizeDateTimeNNBSP(c.Method, nodeRes); changed {
+			if diffResultsMatch(ekumaRes, normNode) {
+				return "datetimeformat-nnbsp-space"
+			}
+			nodeRes = normNode
+		}
 		// Rule 6 (docs/behavior.md): Root metazone name resolution (e.g. London winter GMT) and
 		// formatRange interval pattern selection from resolved single-date patterns.
 		hasNamedTZ := isNamedTimeZoneStyle(opts["timeZoneName"]) || opts["timeStyle"] == "long" || opts["timeStyle"] == "full"
@@ -4460,6 +4571,218 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	if got := classifyDocumentedDiff(prCompactResolved, ekumaCompact, nodeCompactWrongType, metaNoNotation); got != "" {
 		t.Errorf("PluralRules compact resolvedOptions wrong type: expected no allowlist match, got %q", got)
 	}
+
+	dtfNNBSP := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatToParts",
+		Locales: "en-US-u-kf-upper-kn-true",
+		Options: map[string]any{
+			"localeMatcher": "lookup",
+			"timeStyle":     "full",
+			"timeZone":      "+00:00",
+		},
+	}
+	ekumaNNBSPParts := okJSON([]map[string]any{
+		{"type": "hour", "value": "7"},
+		{"type": "literal", "value": " "},
+		{"type": "dayPeriod", "value": "AM"},
+	})
+	nodeNNBSPParts := okJSON([]map[string]any{
+		{"type": "hour", "value": "7"},
+		{"type": "literal", "value": "\u202f"},
+		{"type": "dayPeriod", "value": "AM"},
+	})
+	nodeNNBSPWrongHour := okJSON([]map[string]any{
+		{"type": "hour", "value": "8"},
+		{"type": "literal", "value": "\u202f"},
+		{"type": "dayPeriod", "value": "AM"},
+	})
+	if got := classifyDocumentedDiff(dtfNNBSP, ekumaNNBSPParts, nodeNNBSPParts, meta48); got == "" {
+		t.Errorf("DateTimeFormat NNBSP before dayPeriod: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(dtfNNBSP, ekumaNNBSPParts, nodeNNBSPWrongHour, meta48); got != "" {
+		t.Errorf("DateTimeFormat NNBSP wrong hour: expected no allowlist match, got %q", got)
+	}
+
+	dtfNNBSPAndTZ := diffNodeCase{
+		API:    "DateTimeFormat",
+		Method: "formatToParts",
+		Options: map[string]any{
+			"dateStyle": "full",
+			"timeStyle": "long",
+			"timeZone":  "Europe/London",
+		},
+	}
+	ekumaNNBSPTZ := okJSON([]map[string]any{
+		{"type": "hour", "value": "11"},
+		{"type": "literal", "value": " "},
+		{"type": "dayPeriod", "value": "PM"},
+		{"type": "literal", "value": " "},
+		{"type": "timeZoneName", "value": "GMT+0"},
+	})
+	nodeNNBSPTZ := okJSON([]map[string]any{
+		{"type": "hour", "value": "11"},
+		{"type": "literal", "value": "\u202f"},
+		{"type": "dayPeriod", "value": "PM"},
+		{"type": "literal", "value": " "},
+		{"type": "timeZoneName", "value": "GMT"},
+	})
+	if got := classifyDocumentedDiff(dtfNNBSPAndTZ, ekumaNNBSPTZ, nodeNNBSPTZ, meta48); got == "" {
+		t.Errorf("DateTimeFormat NNBSP + root metazone: expected allowlist match")
+	}
+
+	locUnd := diffNodeCase{
+		API:     "Locale",
+		Method:  "inspect",
+		Locales: "und",
+	}
+	ekumaLocUnd := okJSON(map[string]any{
+		"baseName": "und",
+		"language": "und",
+		"toString": "und",
+	})
+	nodeLocUnd := okJSON(map[string]any{
+		"baseName": "und",
+		"language": map[string]any{"$t": "undef"},
+		"toString": "und",
+	})
+	nodeLocUndWrongBase := okJSON(map[string]any{
+		"baseName": "en",
+		"language": map[string]any{"$t": "undef"},
+		"toString": "und",
+	})
+	if got := classifyDocumentedDiff(locUnd, ekumaLocUnd, nodeLocUnd, meta48); got == "" {
+		t.Errorf("Locale und language undefined: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(locUnd, ekumaLocUnd, nodeLocUndWrongBase, meta48); got != "" {
+		t.Errorf("Locale und wrong baseName: expected no allowlist match, got %q", got)
+	}
+
+	collKf := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "en-US-u-kf-upper-kn-true",
+		Options: map[string]any{
+			"caseFirst": "false",
+			"collation": "default",
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collKf,
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "en-US-u-kn", "numeric": true}),
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "en-US-u-kf-upper-kn", "numeric": true}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions leaked -u-kf-*: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(
+		collKf,
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "en-US-u-kn", "numeric": true}),
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper-kn", "numeric": true}),
+		meta48,
+	); got != "" {
+		t.Errorf("Collator resolvedOptions wrong caseFirst: expected no allowlist match, got %q", got)
+	}
+
+	collCoDefault := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "th-u-co-emoji",
+		Options: map[string]any{
+			"caseFirst": "lower",
+			"collation": "default",
+			"usage":     "sort",
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collCoDefault,
+		okJSON(map[string]any{"caseFirst": "lower", "collation": "emoji", "locale": "th-u-co-emoji"}),
+		okJSON(map[string]any{"caseFirst": "lower", "collation": "default", "locale": "th"}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions collation default override: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(
+		collCoDefault,
+		okJSON(map[string]any{"caseFirst": "lower", "collation": "phonebk", "locale": "th-u-co-phonebk"}),
+		okJSON(map[string]any{"caseFirst": "lower", "collation": "default", "locale": "th"}),
+		meta48,
+	); got != "" {
+		t.Errorf("Collator resolvedOptions unrequested collation: expected no allowlist match, got %q", got)
+	}
+
+	nfSignNever := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRangeToParts",
+		Locales: "he-IL",
+		Options: map[string]any{
+			"signDisplay": "never",
+			"style":       "unit",
+			"unit":        "meter",
+			"unitDisplay": "long",
+		},
+		Args: []any{-1, jsBigInt("1")},
+	}
+	ekumaSignNever := okJSON([]map[string]any{
+		{"source": "shared", "type": "approximatelySign", "value": "~"},
+		{"source": "shared", "type": "integer", "value": "1"},
+		{"source": "shared", "type": "literal", "value": " "},
+		{"source": "shared", "type": "unit", "value": "מטר"},
+	})
+	nodeSignNever := okJSON([]map[string]any{
+		{"source": "startRange", "type": "integer", "value": "1"},
+		{"source": "shared", "type": "literal", "value": "–"},
+		{"source": "endRange", "type": "integer", "value": "1"},
+		{"source": "shared", "type": "literal", "value": " "},
+		{"source": "shared", "type": "unit", "value": "מטרים"},
+	})
+	ekumaSignNeverWrong := okJSON([]map[string]any{
+		{"source": "shared", "type": "approximatelySign", "value": "~"},
+		{"source": "shared", "type": "integer", "value": "2"},
+		{"source": "shared", "type": "literal", "value": " "},
+		{"source": "shared", "type": "unit", "value": "מטר"},
+	})
+	if got := classifyDocumentedDiff(nfSignNever, ekumaSignNever, nodeSignNever, meta48); got == "" {
+		t.Errorf("NumberFormat signDisplay never equal magnitude: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(nfSignNever, ekumaSignNeverWrong, nodeSignNever, meta48); got != "" {
+		t.Errorf("NumberFormat signDisplay never wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	nfPluralRange := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "de-DE-u-co-phonebk",
+		Options: map[string]any{
+			"style":       "unit",
+			"unit":        "second",
+			"unitDisplay": "long",
+		},
+		Args: []any{jsBigInt("-1"), jsBigInt("1")},
+	}
+	if got := classifyDocumentedDiff(nfPluralRange, okJSON("-1 – 1 Sekunde"), okJSON("-1 – 1 Sekunden"), meta48); got == "" {
+		t.Errorf("NumberFormat formatRange plural range default: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(nfPluralRange, okJSON("-1 – 2 Sekunde"), okJSON("-1 – 1 Sekunden"), meta48); got != "" {
+		t.Errorf("NumberFormat formatRange wrong number: expected no allowlist match, got %q", got)
+	}
+
+	prFrCompactRange := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "selectRange",
+		Locales: "fr-FR",
+		Options: map[string]any{
+			"compactDisplay": "long",
+			"notation":       "compact",
+		},
+		Args: []any{6561.783, -0.25},
+	}
+	if got := classifyDocumentedDiff(prFrCompactRange, okJSON("one"), okJSON("other"), meta48); got == "" {
+		t.Errorf("PluralRules fr-FR missing plural range pair: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(prFrCompactRange, okJSON("few"), okJSON("other"), meta48); got != "" {
+		t.Errorf("PluralRules fr-FR unexpected category: expected no allowlist match, got %q", got)
+	}
 }
 
 func icuAccountingApproximatelySignDropped(method string, ekumaRes, nodeRes diffNodeResult) bool {
@@ -4777,4 +5100,103 @@ func icuNumberRangeCollapseDiff(method string, opts map[string]any, ekumaRes, no
 		return hasBidiCtrl(affix) && nonBidiRunes(affix) == 1
 	}
 	return false
+}
+
+// normalizeDateTimeNNBSP replaces CLDR's U+202F narrow no-break space with an ASCII space
+// in DateTimeFormat string or literal-part outputs, returning the normalized result and
+// whether any change occurred.
+func normalizeDateTimeNNBSP(method string, res diffNodeResult) (diffNodeResult, bool) {
+	switch method {
+	case "format", "formatRange":
+		var s string
+		if json.Unmarshal(res.Value, &s) != nil || !strings.Contains(s, "\u202f") {
+			return res, false
+		}
+		b, err := json.Marshal(strings.ReplaceAll(s, "\u202f", " "))
+		if err != nil {
+			return res, false
+		}
+		res.Value = b
+		return res, true
+	case "formatToParts", "formatRangeToParts":
+		var parts []map[string]any
+		if json.Unmarshal(res.Value, &parts) != nil {
+			return res, false
+		}
+		changed := false
+		for _, p := range parts {
+			if p["type"] == "literal" {
+				if v, ok := p["value"].(string); ok && strings.Contains(v, "\u202f") {
+					p["value"] = strings.ReplaceAll(v, "\u202f", " ")
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			return res, false
+		}
+		b, err := json.Marshal(parts)
+		if err != nil {
+			return res, false
+		}
+		res.Value = b
+		return res, true
+	default:
+		return res, false
+	}
+}
+
+// removeUnicodeExtKey removes a single BCP 47 -u- extension key and its value subtags
+// from the extension suffix after "-u-".
+func removeUnicodeExtKey(ext, key string) string {
+	if ext == "" {
+		return ""
+	}
+	subs := strings.Split(ext, "-")
+	var kept []string
+	skipping := false
+	for _, s := range subs {
+		if len(s) == 2 {
+			skipping = s == key
+		}
+		if !skipping {
+			kept = append(kept, s)
+		}
+	}
+	return strings.Join(kept, "-")
+}
+
+// hasLocaleUnicodeExt reports whether any requested locale tag contains the given "-u-"
+// key-value subtag sequence (for example, "co-emoji").
+func hasLocaleUnicodeExt(locales []string, kv string) bool {
+	want := strings.ToLower(kv)
+	for _, loc := range locales {
+		_, ext, ok := strings.Cut(strings.ToLower(loc), "-u-")
+		if !ok {
+			continue
+		}
+		// Trim any subsequent singleton extension (e.g. "-t-", "-x-").
+		subs := strings.Split(ext, "-")
+		end := len(subs)
+		for i, s := range subs {
+			if len(s) == 1 {
+				end = i
+				break
+			}
+		}
+		uExt := "-" + strings.Join(subs[:end], "-") + "-"
+		if strings.Contains(uExt, "-"+want+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonOtherPluralCategory(raw string) bool {
+	switch raw {
+	case `"zero"`, `"one"`, `"two"`, `"few"`, `"many"`:
+		return true
+	default:
+		return false
+	}
 }
