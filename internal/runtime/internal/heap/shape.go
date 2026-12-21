@@ -244,8 +244,8 @@ func (t *transitionTable) get(key *Object, flags uint8) *Shape {
 	})
 }
 
-// put adds s under the key that s adds to its parent, which the table must not have.
-func (t *transitionTable) put(s *Shape) {
+// put adds s under the key that s adds to parent, which the table must not have.
+func (t *transitionTable) put(parent, s *Shape) {
 	if t.rest.entries == nil {
 		only := t.only.Value()
 		if only == nil {
@@ -253,18 +253,21 @@ func (t *transitionTable) put(s *Shape) {
 			return
 		}
 		t.only = weak.Pointer[Shape]{}
-		sweptTablePut(&t.rest, poll.Noop{}, transitionKey{
+		sweptTablePutWeakBounded(&t.rest, transitionKey{
 			keyID: only.key.propertyKeyID(),
 			flags: only.flags,
-		}, only, transitionsMinSweep, true, nil)
+		}, only, transitionsMinSweep)
+		if parent.space != nil {
+			sweptTablePutWeakBounded(&parent.space.transitionShapes, parent.id, parent, transitionShapesMinSweep)
+		}
 	}
 	if len(ObjectRawString(s.key)) > largeInternedBytes && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
-		sweptTableSweep(&t.rest, poll.Noop{}, nil)
+		sweptTableSweepWeakBounded(&t.rest)
 	}
-	sweptTablePut(&t.rest, poll.Noop{}, transitionKey{
+	sweptTablePutWeakBounded(&t.rest, transitionKey{
 		keyID: s.key.propertyKeyID(),
 		flags: s.flags,
-	}, s, transitionsMinSweep, true, nil)
+	}, s, transitionsMinSweep)
 }
 
 // empty reports whether no transition was ever added.
@@ -283,6 +286,10 @@ func (t *transitionTable) len() int {
 // transitionsMinSweep is the default minimum number of transitions from one shape before its
 // table is swept on insertion; long keys may trigger an earlier sweep.
 const transitionsMinSweep = 8
+
+// transitionShapesMinSweep is the minimum number of tracked shapes with multi-entry transition
+// tables before Space.transitionShapes is swept on registration.
+const transitionShapesMinSweep = 64
 
 // smallShapeSize is the number of properties up to which a shared shape is searched linearly.
 const smallShapeSize = 8
@@ -525,7 +532,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 			flags: flags,
 		}
 	}
-	s.transitions.put(t)
+	s.transitions.put(s, t)
 	d := 1
 	//ekuma:bounded-loop iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.parent {

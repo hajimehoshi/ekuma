@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	sweptMinInserts     = 256
-	minShrinkSweptTable = 64
+	sweptMinInserts           = 256
+	minShrinkSweptTable       = 64
+	sweptTableBoundedSweepMax = 256
 )
 
 // sweptTable maps keys to values without keeping alive for good the values that nothing else
@@ -141,4 +142,50 @@ func sweptTableSweep[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P,
 	t.sweepAt = n + n/2
 	t.inserts = 0
 	t.epoch = currentGCEpoch()
+}
+
+// sweptTablePutWeakBounded inserts a weak entry into t with at most [sweptTableBoundedSweepMax]
+// entries scanned inline so unpolled callers stay O(1). Full sweeps and shrinking of larger
+// tables run in [SpaceSweepStale].
+func sweptTablePutWeakBounded[K comparable, V any](t *sweptTable[K, V], key K, v *V, minSweep int) {
+	if len(t.entries) > 0 {
+		if len(t.entries) >= max(t.sweepAt, minSweep) {
+			sweptTableSweepWeakBounded(t)
+		} else if len(t.entries) >= minSweep {
+			t.inserts++
+			if t.inserts >= sweptMinInserts {
+				t.inserts = 0
+				if ep := currentGCEpoch(); ep != t.epoch {
+					sweptTableSweepWeakBounded(t)
+				}
+			}
+		}
+	}
+	t.store(key, v, false)
+}
+
+func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V]) {
+	if len(t.entries) <= sweptTableBoundedSweepMax {
+		sweptTableSweep(t, poll.Noop{}, nil)
+		return
+	}
+	t.peak = max(t.peak, len(t.entries))
+	var scanned int
+	//ekuma:bounded-loop scans at most sweptTableBoundedSweepMax (poll.Interval) entries per unpolled step
+	for k, r := range t.entries {
+		if r.strong != nil {
+			t.entries[k] = sweptRef[V]{weak: weak.Make(r.strong)}
+		} else if r.weak.Value() == nil {
+			delete(t.entries, k)
+		}
+		if scanned++; scanned >= sweptTableBoundedSweepMax {
+			break
+		}
+	}
+	if len(t.entries) == 0 {
+		t.entries = nil
+		t.peak = 0
+	}
+	t.sweepAt = len(t.entries) + sweptTableBoundedSweepMax/2
+	t.inserts = 0
 }

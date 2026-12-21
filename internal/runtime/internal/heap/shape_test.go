@@ -4,6 +4,7 @@
 package heap_test
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -395,4 +396,58 @@ func TestLargeSliceProportionalDetach(t *testing.T) {
 	if heap.SharesStringBacking(big, s) {
 		t.Error("gradually sliced 10 MiB string still shares backing with 10 MiB parent")
 	}
+}
+
+func TestSpaceSweepStaleSweepsShapeTransitions(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	parent := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+	anchorKey := r.Intern("anchor")
+	anchorChild := parent.With(anchorKey, heap.FlagsData)
+
+	const ephemeralCount = 1000
+	var sampleWeak weak.Pointer[heap.Shape]
+	func() {
+		ephem := make([]*heap.Shape, ephemeralCount)
+		for i := range ephemeralCount {
+			k := r.Intern(wtf8.String(fmt.Sprintf("ephem_%d", i)))
+			ephem[i] = parent.With(k, heap.FlagsData)
+		}
+		sampleWeak = weak.Make(ephem[ephemeralCount/2])
+		runtime.KeepAlive(ephem)
+	}()
+
+	var deadParentWeak weak.Pointer[heap.Shape]
+	func() {
+		deadParent := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+		_ = deadParent.With(r.Intern("d1"), heap.FlagsData)
+		_ = deadParent.With(r.Intern("d2"), heap.FlagsData)
+		deadParentWeak = weak.Make(deadParent)
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if sampleWeak.Value() == nil && deadParentWeak.Value() == nil {
+			break
+		}
+	}
+	if sampleWeak.Value() != nil {
+		t.Fatal("ephemeral child shape was not collected")
+	}
+	if deadParentWeak.Value() != nil {
+		t.Error("dead parent shape was pinned by transition sweep tracking")
+	}
+	if !heap.SpaceNeedsSweep(r.Space) {
+		t.Error("SpaceNeedsSweep = false with tracked shape transitions, want true")
+	}
+
+	heap.SpaceSweepStale(r.Space, nil)
+	if got := parent.TransitionCount(); got != 1 {
+		t.Errorf("parent.TransitionCount() after SpaceSweepStale = %d, want 1", got)
+	}
+	if got := parent.With(anchorKey, heap.FlagsData); got != anchorChild {
+		t.Error("live anchor transition was lost after SpaceSweepStale")
+	}
+
+	runtime.KeepAlive(parent)
+	runtime.KeepAlive(anchorChild)
 }

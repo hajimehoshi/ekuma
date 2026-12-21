@@ -52,8 +52,9 @@ type Space struct {
 	transCache           *[256]transCacheEntry
 	transCacheWeak       weak.Pointer[[256]transCacheEntry]
 
-	sparseIndices  sparseIndexCache
-	lastSweepEpoch uint32
+	sparseIndices    sparseIndexCache
+	transitionShapes sweptTable[uint64, Shape]
+	lastSweepEpoch   uint32
 
 	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
@@ -136,11 +137,14 @@ func CurrentGCEpoch() uint32 {
 
 // SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
 func SpaceNeedsSweep(sp *Space) bool {
-	return cap(sp.sparseIndices.indices) > maxIdleSparseIndices || sp.symbolRegistry.hasEntries() || sp.strings.idleSweepDue()
+	return cap(sp.sparseIndices.indices) > maxIdleSparseIndices ||
+		sp.symbolRegistry.hasEntries() ||
+		sp.strings.idleSweepDue() ||
+		len(sp.transitionShapes.entries) > 0
 }
 
-// SpaceSweepStale advances weak-table sweeping for interned strings and the symbol registry
-// when a garbage collection cycle has completed since the last sweep.
+// SpaceSweepStale advances weak-table sweeping for interned strings, the symbol registry, and
+// live shape transition tables when a garbage collection cycle has completed since the last sweep.
 func SpaceSweepStale(sp *Space, p poll.Poller) {
 	if !SpaceNeedsSweep(sp) {
 		return
@@ -159,7 +163,40 @@ func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
 	}
 	sp.strings.sweepIfNewEpoch(p, ep)
 	sp.symbolRegistry.sweepIfNewEpoch(p, ep)
+	sp.sweepTransitionShapes(p, ep)
 	sp.lastSweepEpoch = ep
+}
+
+func (sp *Space) sweepTransitionShapes(p poll.Poller, ep uint32) {
+	t := &sp.transitionShapes
+	if len(t.entries) == 0 {
+		return
+	}
+	t.peak = max(t.peak, len(t.entries))
+	mode := poll.Active{Poller: p}
+	var pacer poll.Pacer
+	for id, r := range t.entries {
+		poll.Step(&pacer, mode)
+		s := r.value()
+		if s == nil {
+			delete(t.entries, id)
+			continue
+		}
+		if len(s.transitions.rest.entries) > 0 && ep != s.transitions.rest.epoch {
+			sweptTableSweep(&s.transitions.rest, mode, nil)
+		}
+		if len(s.transitions.rest.entries) == 0 {
+			delete(t.entries, id)
+		}
+	}
+	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
+		t.entries = poll.ShrinkMapMode(mode, t.entries, t.peak, minShrinkSweptTable)
+		t.peak = len(t.entries)
+	}
+	n := len(t.entries)
+	t.sweepAt = n + n/2
+	t.inserts = 0
+	t.epoch = ep
 }
 
 // HostDefined returns the host-defined value of the agent.
