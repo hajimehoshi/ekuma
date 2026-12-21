@@ -391,21 +391,41 @@ func localZoneNameForGOOS(goos string) string {
 // zoneNameFromPath returns the identifier of the time zone file at path, which is the part
 // after a directory named zoneinfo, resolving symlinks when needed.
 func zoneNameFromPath(path string) string {
-	if name := zoneNameFromSlashPath(path); name != "" {
-		return name
+	if id := validatedZoneNameFromSlashPath(path); id != "" {
+		return id
 	}
 	if target, err := os.Readlink(path); err == nil {
-		if name := zoneNameFromSlashPath(target); name != "" {
-			return name
+		if id := validatedZoneNameFromSlashPath(target); id != "" {
+			return id
 		}
 	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		if name := zoneNameFromSlashPath(resolved); name != "" {
-			return name
+		if id := validatedZoneNameFromSlashPath(resolved); id != "" {
+			return id
 		}
 	}
 	if filepath.Clean(path) == "/etc/localtime" && runtime.GOOS != "windows" && runtime.GOOS != "wasip1" && runtime.GOOS != "plan9" {
 		return systemZoneName()
+	}
+	return ""
+}
+
+// validatedZoneNameFromSlashPath extracts the zone identifier after a zoneinfo/ directory
+// in path (stripping an optional posix/ or right/ prefix) and validates it with LoadZone.
+func validatedZoneNameFromSlashPath(path string) string {
+	name := zoneNameFromSlashPath(path)
+	if name == "" {
+		return ""
+	}
+	if id, _, _, ok := LoadZone(name); ok {
+		return id
+	}
+	for _, prefix := range [2]string{"posix/", "right/"} {
+		if trimmed, ok := strings.CutPrefix(name, prefix); ok {
+			if id, _, _, ok := LoadZone(trimmed); ok {
+				return id
+			}
+		}
 	}
 	return ""
 }

@@ -13,17 +13,13 @@ import (
 
 func systemZoneName() string {
 	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if name := zoneNameFromSlashPath(target); name != "" {
-			if id, _, _, ok := LoadZone(name); ok {
-				return id
-			}
+		if id := validatedZoneNameFromSlashPath(target); id != "" {
+			return id
 		}
 	}
 	if resolved, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
-		if name := zoneNameFromSlashPath(resolved); name != "" {
-			if id, _, _, ok := LoadZone(name); ok {
-				return id
-			}
+		if id := validatedZoneNameFromSlashPath(resolved); id != "" {
+			return id
 		}
 	}
 	data, err := os.ReadFile("/etc/timezone")

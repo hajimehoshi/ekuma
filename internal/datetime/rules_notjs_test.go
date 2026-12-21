@@ -511,9 +511,55 @@ func TestPostInitTZEnvIgnored(t *testing.T) {
 	}
 }
 
+func TestCustomLocationAbsPathNotResolved(t *testing.T) {
+	for _, name := range []string{
+		"/etc/localtime",
+		"/usr/share/zoneinfo/America/New_York",
+	} {
+		loc := time.FixedZone(name, 3600)
+		tz := datetime.LocationZone(loc)
+		if got := datetime.ZoneName(tz); got != name {
+			t.Errorf("ZoneName(FixedZone(%q)) = %q, want %q", name, got, name)
+		}
+		if primary, _, ok := datetime.ZoneOf(tz); !ok || primary != "" {
+			t.Errorf("ZoneOf(FixedZone(%q)) = (%q, %v), want (\"\", true)", name, primary, ok)
+		}
+	}
+}
+
 func TestZoneNameFromPath(t *testing.T) {
-	if got := datetime.ZoneNameFromPath("/usr/share/zoneinfo/America/New_York"); got != "America/New_York" {
-		t.Errorf("ZoneNameFromPath(direct) = %q, want %q", got, "America/New_York")
+	if _, _, _, ok := datetime.LoadZone("America/New_York"); !ok {
+		t.Skip("no time zone database")
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{
+			name: "direct",
+			path: "/usr/share/zoneinfo/America/New_York",
+			want: "America/New_York",
+		},
+		{
+			name: "posix prefix",
+			path: "/usr/share/zoneinfo/posix/America/New_York",
+			want: "America/New_York",
+		},
+		{
+			name: "right prefix",
+			path: "/usr/share/zoneinfo/right/Asia/Tokyo",
+			want: "Asia/Tokyo",
+		},
+		{
+			name: "unknown zone",
+			path: "/usr/share/zoneinfo/Not/A_Zone",
+			want: "",
+		},
+	} {
+		if got := datetime.ZoneNameFromPath(tc.path); got != tc.want {
+			t.Errorf("ZoneNameFromPath(%s: %q) = %q, want %q", tc.name, tc.path, got, tc.want)
+		}
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "wasip1" || runtime.GOOS == "plan9" {
 		return
@@ -534,11 +580,20 @@ func TestZoneNameFromPath(t *testing.T) {
 	if err := os.Symlink(link1, link2); err != nil {
 		t.Fatal(err)
 	}
+	// A symlink inside a zoneinfo/ directory with an invalid zone basename must fall through
+	// to symlink resolution instead of returning the unvalidated basename.
+	aliasInZoneinfo := filepath.Join(dir, "zoneinfo", "custom-alias")
+	if err := os.Symlink(zoneFile, aliasInZoneinfo); err != nil {
+		t.Fatal(err)
+	}
 	if got := datetime.ZoneNameFromPath(link1); got != "Europe/Berlin" {
 		t.Errorf("ZoneNameFromPath(symlink) = %q, want %q", got, "Europe/Berlin")
 	}
 	if got := datetime.ZoneNameFromPath(link2); got != "Europe/Berlin" {
 		t.Errorf("ZoneNameFromPath(chained symlink) = %q, want %q", got, "Europe/Berlin")
+	}
+	if got := datetime.ZoneNameFromPath(aliasInZoneinfo); got != "Europe/Berlin" {
+		t.Errorf("ZoneNameFromPath(zoneinfo alias symlink) = %q, want %q", got, "Europe/Berlin")
 	}
 }
 

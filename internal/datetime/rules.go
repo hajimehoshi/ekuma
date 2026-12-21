@@ -272,11 +272,13 @@ func ZoneName(tz TimeZone) string {
 	switch tz := tz.(type) {
 	case locationZone:
 		name := tz.loc.String()
-		if tz.loc == originalLocal && name == "Local" {
-			return localZoneName()
-		}
-		if filepath.IsAbs(name) {
-			return zoneNameFromPath(name)
+		if tz.loc == originalLocal {
+			if name == "Local" {
+				return localZoneName()
+			}
+			if filepath.IsAbs(name) {
+				return zoneNameFromPath(name)
+			}
 		}
 		return name
 	case *tzifZone:
