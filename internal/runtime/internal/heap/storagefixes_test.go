@@ -447,3 +447,73 @@ func TestClonedObjectReleasesLargeElemsAfterDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestRealmReplaceOwnReleasesElems(t *testing.T) {
+	const ne = 2048
+	r := heap.NewTestArrayRealm()
+	arr := heap.NewArray(heap.RealmArrayShape(r), nil)
+	for i := range ne {
+		heap.RealmAddIndex(r, arr, uint32(i), heap.Number(float64(i)), heap.FlagsData)
+	}
+	// Ensure boxed storage so WeakElemsBackingForTest tracks the dense Value slice.
+	heap.RealmAddIndex(r, arr, ne, heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r))), heap.FlagsData)
+	ref := heap.WeakElemsBackingForTest(arr)
+	if ref.Value() == nil {
+		t.Fatal("WeakElemsBackingForTest returned nil before replace")
+	}
+	for i := range ne + 1 {
+		heap.RealmReplaceOwn(r, arr, heap.IndexKey(uint32(i)), heap.Number(float64(i)), heap.FlagEnumerable)
+	}
+	if got := heap.ObjectElemRoom(arr); got != 0 {
+		t.Errorf("ObjectElemRoom after replacing all elements with non-FlagsData = %d, want 0", got)
+	}
+	collected := false
+	for range 15 {
+		runtime.GC()
+		if ref.Value() == nil {
+			collected = true
+			break
+		}
+	}
+	if !collected {
+		t.Error("RealmReplaceOwn retained dense elems backing array after moving all elements to shape")
+	}
+	if got := heap.ObjectSlotCount(arr); got != ne+1 {
+		t.Errorf("ObjectSlotCount = %d, want %d", got, ne+1)
+	}
+	runtime.KeepAlive(arr)
+}
+
+func TestSparsifyElemsNonPlainClass(t *testing.T) {
+	const ne = 2048
+	r := heap.NewTestArrayRealm()
+	o := heap.NewObjectWithState(heap.RealmObjectShape(r), heap.ClassDate, 0.0)
+	for i := range ne {
+		heap.RealmAddIndex(r, o, uint32(i), heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r))), heap.FlagsData)
+	}
+	ref := heap.WeakElemsBackingForTest(o)
+	if ref.Value() == nil {
+		t.Fatal("WeakElemsBackingForTest returned nil before delete")
+	}
+	for i := range ne {
+		if heap.ObjectHasElementAt(o, uint32(i)) {
+			heap.RealmDeleteElement(r, o, uint32(i))
+		}
+	}
+	if got := heap.ObjectElemRoom(o); got != 0 {
+		t.Errorf("ObjectElemRoom on ClassDate after deleting all elements = %d, want 0", got)
+	}
+	collected := false
+	for range 15 {
+		runtime.GC()
+		if ref.Value() == nil {
+			collected = true
+			break
+		}
+	}
+	if !collected {
+		t.Error("ClassDate object retained dense elems backing array after deleting all elements")
+	}
+	runtime.KeepAlive(o)
+}
+

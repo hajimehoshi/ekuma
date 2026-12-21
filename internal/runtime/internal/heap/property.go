@@ -171,6 +171,7 @@ func RealmReplaceOwn(r *RealmPart, o *Object, k PropKey, val Value, flags uint8)
 			o.valueElems()[k.idx] = Hole
 			o.flags |= objSparse
 			SpaceAdd(r.Space, o, RealmIndexName(r, k.idx), val, flags)
+			r.maybeSparsifyElems(o)
 			return
 		}
 		name = RealmIndexName(r, k.idx)

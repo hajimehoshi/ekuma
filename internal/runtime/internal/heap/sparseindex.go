@@ -233,6 +233,11 @@ func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
 		return false
 	}
 	ObjectStoreElement(o, i, Hole)
+	r.maybeSparsifyElems(o)
+	return true
+}
+
+func (r *RealmPart) maybeSparsifyElems(o *Object) {
 	n := o.elemsLen
 	if n >= minSparsifyElems {
 		m := o.ensureMeta()
@@ -242,14 +247,13 @@ func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
 			m.deleteTick = 0
 		}
 	}
-	return true
 }
 
 // sparsifyElems moves the non-hole elements of o into o's shape and releases dense elements when
-// o is an array or ordinary object and at most one in sparsifyFactor of the slots of dense
-// elements holds an element. It reports whether it sparsified o.
+// o is not exotic and at most one in sparsifyFactor of the slots of dense elements holds an
+// element. It reports whether it sparsified o.
 func (r *RealmPart) sparsifyElems(o *Object) bool {
-	if o.kind != KindArray && o.class != ClassObject || o.flags&objExotic != 0 {
+	if o.flags&objExotic != 0 {
 		return false
 	}
 	elems := o.valueElems()
