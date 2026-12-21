@@ -428,12 +428,11 @@ test/mjsunit/regress/regress-crbug-1459172.js
 
 # Date.parse uses implementation-defined fallback formats for these inputs. V8
 # accepts legacy dates with UT or GMT, padded fields, unsigned six-digit
-# years, and offsets without a colon.
+# years, and other legacy offset widths.
 test/mjsunit/date-parse.js
 test/mjsunit/json.js
 test/mjsunit/regress/regress-12256.js
 test/mjsunit/regress/regress-4640.js
-test/mjsunit/regress/regress-857.js
 test/mjsunit/regress/regress-crbug-422858.js
 
 # Object Environment Record HasBinding includes inherited properties. Ekuma's

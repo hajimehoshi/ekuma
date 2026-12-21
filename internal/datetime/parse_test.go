@@ -216,3 +216,24 @@ func TestParseUTCOnlyNeedsZoneForUnmatchedComment(t *testing.T) {
 		t.Errorf("ParseUTCOnly = (%v, %v), want (NaN, false)", got, ok)
 	}
 }
+
+func TestParseUTCOnlyCompactOffset(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  float64
+	}{
+		{
+			input: "2009-07-23T00:53:21.001-0700",
+			want:  1248335601001,
+		},
+		{
+			input: "2009-07-23T00:53:21.001+0530",
+			want:  1248290601001,
+		},
+	} {
+		got, ok := datetime.ParseUTCOnly(nil, tc.input)
+		if !ok || got != tc.want {
+			t.Errorf("ParseUTCOnly(%q) = (%v, %v), want (%v, true)", tc.input, got, ok, tc.want)
+		}
+	}
+}

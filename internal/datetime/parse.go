@@ -222,6 +222,18 @@ func (f *fields) validTime() bool {
 	return f.hour <= 23 && f.minute <= 59 && f.second <= 59
 }
 
+// signedUTCOffset validates signed offset hours and minutes and returns the offset in milliseconds.
+func signedUTCOffset(sign byte, h, m float64) (float64, bool) {
+	if h > 23 || m > 59 {
+		return 0, false
+	}
+	offset := h*msPerHour + m*msPerMinute
+	if sign == '-' {
+		offset = -offset
+	}
+	return offset, true
+}
+
 // utcOffset reads a signed UTC offset in milliseconds.
 func (sc *scanner) utcOffset(relaxed bool) (float64, bool) {
 	c := sc.peek()
@@ -230,23 +242,17 @@ func (sc *scanner) utcOffset(relaxed bool) (float64, bool) {
 	}
 	sc.pos++
 	h, ok := sc.fixed(2)
-	if !ok || h > 23 {
+	if !ok {
 		return 0, false
 	}
 	var m float64
 	if !relaxed || !sc.done() {
-		if !sc.accept(':') && !relaxed {
-			return 0, false
-		}
-		if m, ok = sc.fixed(2); !ok || m > 59 {
+		sc.accept(':')
+		if m, ok = sc.fixed(2); !ok {
 			return 0, false
 		}
 	}
-	offset := h*msPerHour + m*msPerMinute
-	if c == '-' {
-		offset = -offset
-	}
-	return offset, true
+	return signedUTCOffset(c, h, m)
 }
 
 // parseDateTime parses ISO and space-separated date-time strings.
@@ -423,16 +429,16 @@ func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 		}
 		sc.pos++
 		h, ok := sc.fixed(2)
-		if !ok || h > 23 {
+		if !ok {
 			return 0, false
 		}
 		m, ok := sc.fixed(2)
-		if !ok || m > 59 {
+		if !ok {
 			return 0, false
 		}
-		f.offset = h*msPerHour + m*msPerMinute
-		if sign == '-' {
-			f.offset = -f.offset
+		f.offset, ok = signedUTCOffset(sign, h, m)
+		if !ok {
+			return 0, false
 		}
 		if !sc.done() {
 			tail := s[sc.pos:]
@@ -713,12 +719,9 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 			default:
 				return nan
 			}
-			if h > 23 || m > 59 {
+			off, ok := signedUTCOffset(c, h, m)
+			if !ok {
 				return nan
-			}
-			off := h*msPerHour + m*msPerMinute
-			if c == '-' {
-				off = -off
 			}
 			f.offset = off
 			f.hasOffset = true
