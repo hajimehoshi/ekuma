@@ -53,3 +53,9 @@ assert.sameValue(fn(1), 1);
 assert.sameValue(afn(1) instanceof Promise, true);
 assert.sameValue(gfn(1).next().value, 1);
 assert.sameValue(typeof agfn(1).next, "function");
+
+var add = new Function("a", "b", "return a + b;");
+var addAgain = new Function("a", "b", "return a + b;");
+assert.sameValue(add === addAgain, false);
+assert.sameValue(add(2, 3), 5);
+assert.sameValue(addAgain(10, 20), 30);

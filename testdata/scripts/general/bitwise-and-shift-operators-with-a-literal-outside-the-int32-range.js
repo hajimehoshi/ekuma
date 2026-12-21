@@ -18,3 +18,7 @@ assert.sameValue(v & 1e21, 0);
 assert.sameValue(0 | 4294967301, 5);
 assert.sameValue(v | 1e400, 5);
 assert.sameValue(w, -2147483641);
+
+var sum = 0;
+for (var i = 0; i < 20; i++) sum += ~i;
+assert.sameValue(sum, -210);

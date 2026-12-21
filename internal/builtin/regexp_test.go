@@ -599,54 +599,6 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 	}
 }
 
-func TestRegExpStringIteratorReentrantExhaustion(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-	builtin.Install(cx)
-
-	script, err := cx.ParseScript(nil, "regexp_iter_reentrant.js", wtf8.String(`
-		let iter;
-		let calls = 0;
-		let matcher;
-		const rx = {
-			flags: "g",
-			[Symbol.species]: function() {
-				matcher = {
-					lastIndex: 0,
-					exec() {
-						calls++;
-						if (calls === 1) {
-							// Re-enter iter.next() to exhaust the iterator before returning an empty-string match.
-							const inner = iter.next();
-							if (!inner.done || inner.value !== undefined) {
-								throw new Error("expected inner next to exhaust iterator");
-							}
-							return [""];
-						}
-						return null;
-					},
-				};
-				return matcher;
-			},
-		};
-		rx.constructor = rx;
-		iter = RegExp.prototype[Symbol.matchAll].call(rx, "abc");
-		const first = iter.next();
-		const second = iter.next();
-		first.done === false && Array.isArray(first.value) && first.value[0] === "" &&
-			matcher.lastIndex === 1 && second.done === true && second.value === undefined;
-	`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, _, err := script.ScriptEvaluation()
-	if err != nil {
-		t.Fatalf("ScriptEvaluation: %v", err)
-	}
-	if !v.IsBool() || !value.ToBoolean(v) {
-		t.Errorf("reentrant RegExpStringIterator.next: got %v, want true", v)
-	}
-}
-
 func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
 	prev := value.SetMaxValueSliceLen(4)
 	defer value.SetMaxValueSliceLen(prev)

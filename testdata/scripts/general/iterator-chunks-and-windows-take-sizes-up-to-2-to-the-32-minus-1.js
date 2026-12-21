@@ -34,3 +34,12 @@ for (const size of [0, -1, 2 ** 32]) {
 for (const size of [1.5, NaN, Infinity]) {
 	assert.sameValue(thrown(() => [1].values().windows(size)), TypeError);
 }
+
+const windows = [1, 2, 3, 4, 5].values().windows(3).toArray();
+assert.sameValue(windows.length, 3);
+assert.compareArray(windows[0], [1, 2, 3]);
+assert.compareArray(windows[1], [2, 3, 4]);
+assert.compareArray(windows[2], [3, 4, 5]);
+const partial = [1, 2].values().windows(4, "allow-partial").toArray();
+assert.sameValue(partial.length, 1);
+assert.compareArray(partial[0], [1, 2]);

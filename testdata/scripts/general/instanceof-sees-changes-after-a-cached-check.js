@@ -48,3 +48,47 @@ F.prototype = 1;
 var caught;
 try { check({}, F); } catch (e) { caught = e; }
 assert.sameValue(caught instanceof TypeError, true, "a primitive prototype");
+
+// A single-parameter helper reads its constructor from a global binding.
+function Pair(car, cdr) {
+	this.car = car;
+	this.cdr = cdr;
+}
+function isPair(value) { return value instanceof Pair; }
+function Other() {}
+
+var pair = new Pair(1, 2);
+var sub = Object.create(Pair.prototype);
+var plain = {};
+for (var i = 0; i < 10; i++) {
+	assert.compareArray([
+		isPair(pair), isPair(sub), isPair(plain), isPair(42),
+		isPair("str"), isPair(null), isPair(undefined), isPair(),
+	], [true, true, false, false, false, false, false, false]);
+}
+var queried = false;
+var proxied = Object.create(new Proxy({}, {
+	getPrototypeOf() {
+		queried = true;
+		return Pair.prototype;
+	},
+}));
+assert.sameValue(isPair(proxied), true);
+assert.sameValue(queried, true);
+Pair.prototype = {};
+assert.sameValue(isPair(pair), false);
+assert.sameValue(isPair(Object.create(Pair.prototype)), true);
+Object.defineProperty(Pair, Symbol.hasInstance, {
+	value: value => value === 42,
+	configurable: true,
+});
+assert.sameValue(isPair(42), true);
+assert.sameValue(isPair(Object.create(Pair.prototype)), false);
+delete Pair[Symbol.hasInstance];
+Pair = Other.bind(null);
+assert.sameValue(isPair(new Other()), true);
+Pair = 123;
+assert.throws(TypeError, () => isPair(plain));
+Pair = function() {};
+Object.setPrototypeOf(Pair, {[Symbol.hasInstance]() { return true; }});
+assert.sameValue(isPair(999), true);

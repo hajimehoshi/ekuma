@@ -13,3 +13,6 @@ assert.sameValue(s.charCodeAt(2), 56832);
 assert.sameValue(s[3], "b");
 assert.sameValue([...s].length, 3);
 assert.sameValue(s.slice(1, 2).length, 1);
+
+assert.sameValue(String.fromCharCode(65, 66, 0x3042), "ABあ");
+assert.sameValue(String.fromCodePoint(65, 0x1f600), "A😀");

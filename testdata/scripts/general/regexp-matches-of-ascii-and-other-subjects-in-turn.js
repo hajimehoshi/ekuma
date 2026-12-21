@@ -18,3 +18,5 @@ for (var k = 0; k < 2; k++) {
 		assert.sameValue(s.split(re).length, 2);
 	}
 }
+
+assert.sameValue("ab".repeat(500).match(/a/g).length, 500);

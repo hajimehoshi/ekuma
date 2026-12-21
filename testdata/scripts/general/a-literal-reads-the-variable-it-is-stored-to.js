@@ -50,3 +50,48 @@ assert.sameValue((function() {
 	assert.sameValue(o.e, 4);
 	assert.sameValue(o.x2, 4);
 })();
+
+(function() {
+	let setterCalls = 0;
+	Object.defineProperty(Object.prototype, "a", {
+		set() { setterCalls++; },
+		configurable: true,
+	});
+	Object.prototype.inherited = 42;
+	try {
+		function make1(x) { return {a: x}; }
+		function make2(l, r) { return {left: l, right: r}; }
+		function make3(a, b, c) { return {c, a, b}; }
+		function make4(a, b, c, d) { return {a, b, c, d}; }
+		const one = make1(10);
+		const two = make2(1, 2);
+		const three = make3(1, 2, 3);
+		const four = make4(1, 2, 3, 4);
+		two.extra = 99;
+		const next = make2(3, 4);
+		const named = {myFn: function() {}};
+		let self = {a: 5, b: 6};
+		self = {a: self.a + 1, b: self.b + 2};
+
+		assert.sameValue(setterCalls, 0);
+		assert.sameValue(one.a, 10);
+		assert.sameValue(one.inherited, 42);
+		const desc = Object.getOwnPropertyDescriptor(one, "a");
+		assert.sameValue(desc.value, 10);
+		assert.sameValue(desc.writable, true);
+		assert.sameValue(desc.enumerable, true);
+		assert.sameValue(desc.configurable, true);
+		assert.compareArray(Object.keys(two), ["left", "right", "extra"]);
+		assert.compareArray(Object.keys(next), ["left", "right"]);
+		assert.sameValue(next.left, 3);
+		assert.sameValue(next.right, 4);
+		assert.compareArray(Object.keys(three), ["c", "a", "b"]);
+		assert.compareArray(Object.keys(four), ["a", "b", "c", "d"]);
+		assert.sameValue(named.myFn.name, "myFn");
+		assert.sameValue(self.a, 6);
+		assert.sameValue(self.b, 8);
+	} finally {
+		delete Object.prototype.a;
+		delete Object.prototype.inherited;
+	}
+})();

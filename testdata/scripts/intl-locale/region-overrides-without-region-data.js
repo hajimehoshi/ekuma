@@ -34,3 +34,14 @@ for (const rg of ["zz", "aa", "ab", "999"]) {
 	assert.compareArray(week.weekend, [5, 6], rg);
 	assert.compareArray(new Intl.Locale("en-US" + suffix).getHourCycles(), ["h12"], rg);
 }
+
+for (const [tag, cycle] of [
+	["ar-EG-u-rg-aqzzzz", "h23"],
+	["en-001", "h12"],
+	["en-GB-u-rg-001zzzz", "h12"],
+	["en-US-u-rg-gbzzzz", "h23"],
+	["en-GB-u-rg-uszzzz", "h12"],
+	["en-US-u-rg-xzzzzz", "h12"],
+]) {
+	assert.compareArray(new Intl.Locale(tag).getHourCycles(), [cycle], tag);
+}

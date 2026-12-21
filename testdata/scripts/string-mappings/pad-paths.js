@@ -60,3 +60,9 @@ assert.sameValue(cutEnd.charCodeAt(0), 0x78);
 assert.sameValue(cutEnd.charCodeAt(1), 0xD83D);
 assert.sameValue(cutEnd.charCodeAt(2), 0xDE00);
 assert.sameValue(cutEnd.charCodeAt(3), 0xD83D);
+
+assert.sameValue("42".padStart(16, "0"), "0000000000000042");
+assert.sameValue("42".padStart(16, "01"), "0101010101010142");
+assert.sameValue("42".padStart(16, "012"), "0120120120120142");
+assert.sameValue("42".padEnd(16, "012"), "4201201201201201");
+assert.sameValue("42".padStart(16, "é"), "éééééééééééééé42");

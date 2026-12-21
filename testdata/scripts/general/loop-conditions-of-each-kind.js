@@ -60,3 +60,7 @@ assert.sameValue(count(it => { var b = true; do { it(); b = !b; } while (b === f
 assert.sameValue(count(it => { var o = dda, k = 0; while (o == null) { it(); if (++k == 2) o = 0; } }), 2);
 assert.sameValue(count(it => { var o = 1, k = 0; while (o != null) { it(); if (++k == 2) o = dda; else if (k > 3) break; } }), 2);
 assert.sameValue(count(it => { var k = 1; while (k == true) { it(); k = 2; } }), 1);
+
+assert.sameValue(count(it => { var s = "abc"; do { it(); s = s.slice(1); } while (s); }), 3);
+assert.sameValue(!"", true);
+assert.sameValue(!"x", false);

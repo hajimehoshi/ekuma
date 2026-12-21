@@ -6,4 +6,6 @@ description: "date to instant"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);
+const instant = new Date(0).toTemporalInstant();
+assert.sameValue(instant instanceof Temporal.Instant, true);
+assert.sameValue(instant.toLocaleString("en-US", {timeZone: "UTC"}), "1/1/1970, 12:00:00 AM");

@@ -81,3 +81,15 @@ checkStores(new Int32Array(2), [-1.5, 2 ** 31, -(2 ** 31) - 1, NaN, "6", 7.9], [
 checkStores(new Uint32Array(2), [2 ** 32 - 1, -1, 2 ** 32 + 3, 2 ** 64], [4294967295, 4294967295, 3, 0]);
 checkStores(new Float32Array(2), [0.1, 2 ** 24 + 1, -0, 2 ** 128], [0.10000000149011612, 16777216, -0, Infinity]);
 checkStores(new Float64Array(2), [0.1, -0, NaN], [0.1, -0, NaN]);
+
+const f64 = new Float64Array(4);
+const f32 = new Float32Array(4);
+f64[0] = NaN;
+f64[1] = Infinity;
+f64[2] = -Infinity;
+f64[3] = 1e100;
+for (let i = 0; i < 4; i++) {
+	f32[i] = f64[i];
+}
+assert.compareArray(f64, [NaN, Infinity, -Infinity, 1e100]);
+assert.compareArray(f32, [NaN, Infinity, -Infinity, Infinity]);

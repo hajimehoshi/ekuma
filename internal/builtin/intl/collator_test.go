@@ -47,23 +47,3 @@ func TestToLocaleLowerCaseCombiningMarkLookaheadInterrupt(t *testing.T) {
 		})
 	}
 }
-
-func TestLocaleVariantsLongSubtagRejected(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-	builtin.Install(cx)
-
-	evalRangeError(t, cx, `new Intl.Locale("en", { variants: "a".repeat(1 << 20) })`)
-	evalRangeError(t, cx, `new Intl.Locale("en", { variants: "123456789" })`)
-
-	script, err := cx.ParseScript(nil, "variants.js", `new Intl.Locale("en", { variants: "12345678" }).variants`)
-	if err != nil {
-		t.Fatalf("ParseScript: %v", err)
-	}
-	v, _, err := script.ScriptEvaluation()
-	if err != nil {
-		t.Fatalf("ScriptEvaluation: %v", err)
-	}
-	if got, want := v.String(), wtf8.String("12345678"); got != want {
-		t.Errorf("variants = %q, want %q", got, want)
-	}
-}

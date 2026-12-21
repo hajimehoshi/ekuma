@@ -19,3 +19,6 @@ assert.sameValue(firstBad(new Array(60001).join("abcde"), "abcde", 0), -1);
 assert.sameValue(firstBad("é".padEnd(300000, "abc"), "abc", 1), -1);
 assert.sameValue("".padEnd(70000, "\ud800").length, 70000);
 assert.sameValue([..."".padEnd(65535, "\ud800")].length, 65535);
+
+const pattern = "あ".repeat(1 << 19) + "!";
+assert.sameValue(pattern.repeat(2), pattern + pattern);

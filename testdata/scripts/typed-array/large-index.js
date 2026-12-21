@@ -13,3 +13,10 @@ for (var i of [2 ** 29, 2 ** 31, 2 ** 32 - 2]) {
 	assert.sameValue(a[i], undefined);
 	assert.sameValue(a[0], 1.5);
 }
+
+const shared = new Uint8Array(new SharedArrayBuffer(16));
+shared[0] = 42;
+assert.sameValue(shared[0x80000000], undefined);
+shared[0x80000000] = 99;
+assert.sameValue(shared[0], 42);
+assert.sameValue(shared[0x80000000], undefined);

@@ -48,3 +48,10 @@ const r = {
 	},
 };
 assert.sameValue("a".replace(r, "$<k>"), "G");
+
+const unclosed = "(?<a>)" + "(".repeat(200000);
+assert.throws(SyntaxError, () => new RegExp(unclosed));
+assert.throws(SyntaxError, () => eval("/" + unclosed + "/"));
+const mixed = /(?<a>x)(y)/.exec("xy");
+assert.sameValue(mixed.groups.a, "x");
+assert.sameValue(mixed[2], "y");

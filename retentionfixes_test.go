@@ -64,18 +64,6 @@ func TestForeignValueSummaryValidUTF8Truncation(t *testing.T) {
 	}
 }
 
-func TestStringMatchKernelGlobalASCII(t *testing.T) {
-	var vm ekuma.VM
-	ctx := context.Background()
-	v, err := runScript(ctx, &vm, "match.js", `("ab".repeat(500)).match(/a/g).length`)
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-	if got := v.Float(); got != 500 {
-		t.Errorf("match length = %v, want 500", got)
-	}
-}
-
 func TestDisplayNamesFallbackCodeBoundary(t *testing.T) {
 	var vm ekuma.VM
 	ctx := context.Background()

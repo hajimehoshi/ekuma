@@ -97,3 +97,24 @@ try {
 	delete String.prototype.x;
 	delete Boolean.prototype.x;
 }
+
+// Deleting a property gives each object a private shape.
+const sealed = {tmp: 1, x: 42};
+delete sealed.tmp;
+assert.sameValue(readX(sealed), 42);
+Object.seal(sealed);
+assert.sameValue(readX(sealed), 42);
+
+const frozen = {tmp: 1};
+delete frozen.tmp;
+Object.defineProperty(frozen, "x", {value: 99, writable: false, configurable: true, enumerable: true});
+assert.sameValue(readX(frozen), 99);
+Object.freeze(frozen);
+assert.sameValue(readX(frozen), 99);
+
+const proto = {tmp: 1, x: 7};
+delete proto.tmp;
+const child = Object.create(proto);
+assert.sameValue(readX(child), 7);
+Object.seal(proto);
+assert.sameValue(readX(child), 7);
