@@ -383,8 +383,8 @@ func TestCompoundBigIntAccumulation(t *testing.T) {
 	for pc, in := range f.Code {
 		if in.Accumulate() {
 			accumulations++
-			if pc == 0 || f.Code[pc-1].Op != bytecode.OpMulAdd {
-				t.Errorf("accumulating add at %d has no annotated multiply", pc)
+			if in.Op != bytecode.OpMulAddAcc {
+				t.Errorf("accumulating instruction at %d is %s, want OpMulAddAcc", pc, in.Op)
 			}
 		}
 		if in.Op == bytecode.OpSeal {
@@ -425,15 +425,14 @@ func TestAppendLengthReads(t *testing.T) {
 	}
 }
 
-func TestPrependRefusesUnsealedRead(t *testing.T) {
+func TestPrependRefusesSelfPrepend(t *testing.T) {
 	f := compileF(t, `function f(n) {
-		var r = "", saved;
-		for (var i = 0; i < n; ) {
+		var r = "";
+		for (var i = 0; i < n; i++) {
 			r = "a" + r;
-			r = (i ? "b" : "c") + r;
-			saved = r[i++];
+			r = r + r;
 		}
-		return saved;
+		return r;
 	}`)
 	var constants, additions int
 	for _, in := range f.Code {
@@ -446,13 +445,13 @@ func TestPrependRefusesUnsealedRead(t *testing.T) {
 		case bytecode.OpPrepend:
 			t.Error("register prepend may grow the string in place")
 		case bytecode.OpAdd:
-			if in.C == in.A && in.B != in.A {
+			if in.C == in.A && in.B == in.A {
 				additions++
 			}
 		}
 	}
 	if constants != 1 || additions != 1 {
-		t.Errorf("got %d constant prepends and %d register additions, want one of each", constants, additions)
+		t.Errorf("got %d constant prepends and %d self additions, want one of each", constants, additions)
 	}
 }
 
@@ -1130,45 +1129,25 @@ func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
 	}
 }
 
-func TestExclusiveReadsPreservedAcrossFusedSkip(t *testing.T) {
+func TestExclusiveReadsSuperInstructions(t *testing.T) {
 	tests := []struct {
 		name string
 		code []bytecode.Instr
 	}{
 		{
-			name: "OpMulAdd temp reuses exclusive register",
+			name: "OpMulAddAcc reads exclusive accumulator",
 			code: []bytecode.Instr{
 				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
-				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpMulAddAcc, A: 3, B: 0, C: 1},
 				{Op: bytecode.OpReturn, A: 3},
 			},
 		},
 		{
-			name: "OpMulSub temp reuses exclusive register",
+			name: "OpBitAndShlAdd reads exclusive accumulator",
 			code: []bytecode.Instr{
 				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
-				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-		},
-		{
-			name: "FlagDiscard OpGetIndex reuses exclusive register",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
-				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 1, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-		},
-		{
-			name: "OpBitAndK + OpShlK(FlagDiscard) + OpAdd reuses exclusive register",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
-				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
-				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
+				{Op: bytecode.OpBitAndShlAdd, A: 3, B: 0, C: 0xff},
+				{Op: bytecode.OpExtra, A: 8, B: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},
 		},

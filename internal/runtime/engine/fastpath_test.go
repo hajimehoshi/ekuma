@@ -909,7 +909,7 @@ func TestTierDispatchSSOT(t *testing.T) {
 				ops = append(ops, op)
 			}
 			for _, op := range ops {
-				if !fuses || heads[op.String()] || op.IsCoupledHead() {
+				if !fuses || heads[op.String()] || op.IsCoupledHead() || op.Operands().Extra || op == bytecode.OpIncGetIndexAdd {
 					continue
 				}
 				// The shared call case reads the next instruction for GetMethod

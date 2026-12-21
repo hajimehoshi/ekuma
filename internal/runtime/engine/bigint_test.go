@@ -352,16 +352,12 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 	if pc < 0 {
 		t.Fatal("expected a multiply followed by an add")
 	}
-	// Give each instruction a distinct source position so the reporter identifies its PC.
-	mulPos, addPos := strings.IndexByte(src, '*'), strings.IndexByte(src, '+')
+	// Give OpMulAdd a distinct source position so the reporter identifies its PC.
+	mulPos := strings.IndexByte(src, '*')
 	code.Positions = []bytecode.Pos{
 		{
 			PC:     int32(pc),
 			Offset: int32(mulPos),
-		},
-		{
-			PC:     int32(pc + 1),
-			Offset: int32(addPos),
 		},
 	}
 
@@ -402,7 +398,7 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 			left:   max,
 			factor: 1,
 			addend: heap.BigIntFromInt64(1),
-			pos:    addPos,
+			pos:    mulPos,
 		},
 		{
 			name:   "int64 product exceeds a reduced limit",

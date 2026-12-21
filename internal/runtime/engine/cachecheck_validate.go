@@ -278,13 +278,6 @@ func (cx *ExecutionContext) checkLeafParamProp(c *heap.FuncProto, f *heap.Object
 	cx.contextOf(c.Realm()).checkEntryRead(c, 0, pv, po, c.Keys()[get.C], e)
 }
 
-func (cx *ExecutionContext) checkLeafParamInstanceof(c *heap.FuncProto, f *heap.Object, arg heap.Value, co *heap.Object, r bool) {
-	cx.checkLeafBasic(c, f)
-	rcx := cx.contextOf(c.Realm())
-	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], c.Leaf().Global(), false)
-	rcx.checkInstanceofHit(c, 1, arg, co, c.Leaf().Cache().Slot(), r)
-}
-
 func (cx *ExecutionContext) checkLeafThisPropLength(c *heap.FuncProto, f *heap.Object, tv heap.Value, to *heap.Object, e *heap.CacheEntry, ao *heap.Object) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())

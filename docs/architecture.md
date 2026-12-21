@@ -178,8 +178,10 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
 5. The `Flags` bits `FlagFuseNext`, `FlagFuseCompound`, and `FlagUnrollIncGetIndex` mark pairs,
    triples, and unrolled sequences that the interpreter can execute without intermediate dispatch.
    Step validation requires the corresponding flags except for structurally coupled instructions.
-   `bytecode.WritesAUnconditionally` accounts for discard flags and fused destination elision
-   when analyzing register lifetimes.
+   Self-contained super-instructions (`OpMulAddAcc`, `OpMulAdd`, `OpMulSubAcc`, `OpMulSub`,
+   `OpIncGetIndex`, `OpPostIncGetIndex`, `OpIncGetIndexAdd`, `OpBitAndShlAdd`) declare exact
+   register reads and writes directly, so `bytecode.WritesAUnconditionally` follows
+   `Opcode.UnconditionalDefA` without destination-elision special cases.
 6. Before finishing a function, the compiler computes `bytecode.ClearFrom`, runs
    `bytecode.TrimClear` to clear only registers that may be read before definition, and runs
    `AnalyzeShortcuts` for leaf/constructor fast paths.

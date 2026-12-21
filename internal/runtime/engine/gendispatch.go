@@ -1376,7 +1376,7 @@ if i.Op == bytecode.OpGetMethod {
 		f := heap.ValueRawObject(value)
 		argc := int(n.C)
 		first := int(n.B) + 2
-		if result, ok := cx.quietCall(curFr, f, v, regs[first:first+argc], pc+1, n.Discard()); ok {
+		if result, ok := cx.quietCall(curFr, f, v, regs[first:first+argc], pc+1, n.UnusedResult()); ok {
 			quietOp = true
 			regs[n.A] = result
 			pc++
@@ -1573,74 +1573,64 @@ if x.IsNumber() && suffix.StringByteLength() == 0 {
 goto retry`,
 		},
 		{
-			ops: []bytecode.Opcode{bytecode.OpMulAdd},
-			body: `x, y := regs[i.B], regs[i.C]
-if x.IsNumber() && y.IsNumber() {
-	prod := float64(x.Number() * y.Number())
-	n := &code[pc]
-	if n.B == i.A {
-		if z := regs[n.C]; z.IsNumber() {
-			heap.SetNumber(&regs[n.A], prod+z.Number())
-			pc++
-			continue
-		}
-	} else if z := regs[n.B]; z.IsNumber() {
-		heap.SetNumber(&regs[n.A], z.Number()+prod)
-		pc++
-		continue
-	}
-	heap.SetNumber(&regs[i.A], prod)
+			ops: []bytecode.Opcode{bytecode.OpMulAddAcc, bytecode.OpMulAdd},
+			body: `addend := i.A
+nextPC := pc
+accumulate := i.Accumulate()
+if i.Op == bytecode.OpMulAdd {
+	addend = code[pc].A
+	nextPC = pc + 1
+	accumulate = false
+}
+x, y, z := regs[i.B], regs[i.C], regs[addend]
+if x.IsNumber() && y.IsNumber() && z.IsNumber() {
+	heap.SetNumber(&regs[i.A], z.Number()+float64(x.Number()*y.Number()))
+	pc = nextPC
 	continue
 }
-if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
 	if prod, ok := heap.ArithBigInt64(heap.BigIntMul, heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)); ok {
-		// Leave the addition to its own dispatch, including overflow handling.
-		regs[i.A] = prod
-		continue
+		if sum, ok := heap.Add64(heap.ValueBigInt64Value(z), heap.ValueBigInt64Value(prod)); ok {
+			heap.SetBigInt64(&regs[i.A], sum)
+			pc = nextPC
+			continue
+		}
 	}
 }
 if x.IsBigInt() {
-	if !cx.tryMulAddBigInts(regs, code, pc-1) {
+	if !cx.tryMulAddBigInts(regs, i.A, i.B, i.C, addend, nextPC, accumulate) {
 		goto retry
 	}
 	quietOp = true
-	pc++
+	pc = nextPC
 	continue
 }
-fallthrough`,
+goto retry`,
 		},
 		{
-			ops: []bytecode.Opcode{bytecode.OpMulSub},
-			body: `if i.Op == bytecode.OpMulSub {
-	x, y := regs[i.B], regs[i.C]
-	if x.IsNumber() && y.IsNumber() {
-		prod := float64(x.Number() * y.Number())
-		n := &code[pc]
-		if z := regs[n.B]; z.IsNumber() {
-			heap.SetNumber(&regs[n.A], z.Number()-prod)
-			pc++
-			continue
-		}
-		heap.SetNumber(&regs[i.A], prod)
-		continue
-	}
-	if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
-		if prod, ok := heap.ArithBigInt64(heap.BigIntMul, heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)); ok {
-			n := &code[pc]
-			if z := regs[n.B]; heap.ValueIsBigInt64(z) {
-				if diff, ok := heap.Sub64(heap.ValueBigInt64Value(z), heap.ValueBigInt64Value(prod)); ok {
-					heap.SetBigInt64(&regs[n.A], diff)
-					pc++
-					continue
-				}
-			}
-			regs[i.A] = prod
-			continue
-		}
-	}
-	goto retry
+			ops: []bytecode.Opcode{bytecode.OpMulSubAcc, bytecode.OpMulSub},
+			body: `addend := i.A
+nextPC := pc
+if i.Op == bytecode.OpMulSub {
+	addend = code[pc].A
+	nextPC = pc + 1
 }
-fallthrough`,
+x, y, z := regs[i.B], regs[i.C], regs[addend]
+if x.IsNumber() && y.IsNumber() && z.IsNumber() {
+	heap.SetNumber(&regs[i.A], z.Number()-float64(x.Number()*y.Number()))
+	pc = nextPC
+	continue
+}
+if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+	if prod, ok := heap.ArithBigInt64(heap.BigIntMul, heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)); ok {
+		if diff, ok := heap.Sub64(heap.ValueBigInt64Value(z), heap.ValueBigInt64Value(prod)); ok {
+			heap.SetBigInt64(&regs[i.A], diff)
+			pc = nextPC
+			continue
+		}
+	}
+}
+goto retry`,
 		},
 		{
 			ops: []bytecode.Opcode{
@@ -1698,7 +1688,7 @@ case bytecode.OpAddK:
 	result = x.Number() + y
 case bytecode.OpSub, bytecode.OpSubK:
 	result = x.Number() - y
-case bytecode.OpMul, bytecode.OpMulAdd, bytecode.OpMulK:
+case bytecode.OpMul, bytecode.OpMulK:
 	result = float64(x.Number() * y)
 case bytecode.OpDiv, bytecode.OpDivK:
 	result = x.Number() / y
@@ -1989,7 +1979,7 @@ this := regs[b+1]
 if i.Op == bytecode.OpCallUndef {
 	this = heap.Undefined
 }
-result, ok := cx.quietCall(curFr, f, this, regs[b+2:b+2+argc], pc, i.Discard())
+result, ok := cx.quietCall(curFr, f, this, regs[b+2:b+2+argc], pc, i.UnusedResult())
 if !ok {
 	goto retry
 }

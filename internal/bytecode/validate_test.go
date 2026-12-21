@@ -98,11 +98,11 @@ func TestValidate(t *testing.T) {
 			err: bytecode.ErrValue,
 		},
 		{
-			name: "discard on non-call",
+			name: "unused result on non-call",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[0] = bytecode.Instr{
 					Op:    bytecode.OpMove,
-					Flags: bytecode.FlagDiscard,
+					Flags: bytecode.FlagUnusedResult,
 					A:     0,
 					B:     0,
 				}
@@ -335,51 +335,29 @@ func TestValidate(t *testing.T) {
 			pc:  3,
 		},
 		{
-			name: "increment without its index read",
+			name: "increment index aliases object",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[2] = bytecode.Instr{
 					Op: bytecode.OpIncGetIndex,
 					A:  1,
-					B:  0,
-				}
-			},
-			err: bytecode.ErrSequence,
-			pc:  2,
-		},
-		{
-			name: "increment before a read with another key",
-			breakFunc: func(f *bytecode.Func) {
-				f.Code[2] = bytecode.Instr{
-					Op: bytecode.OpIncGetIndex,
-					A:  1,
-					B:  0,
-				}
-				f.Code[3] = bytecode.Instr{
-					Op: bytecode.OpGetIndex,
-					A:  2,
 					B:  0,
 					C:  0,
 				}
 			},
-			err: bytecode.ErrSequence,
+			err: bytecode.ErrValue,
 			pc:  2,
 		},
 		{
-			name: "postfix increment whose key is the variable",
+			name: "postfix increment index aliases object",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[2] = bytecode.Instr{
 					Op: bytecode.OpPostIncGetIndex,
 					A:  1,
-					B:  1,
-				}
-				f.Code[3] = bytecode.Instr{
-					Op: bytecode.OpGetIndex,
-					A:  2,
 					B:  0,
-					C:  1,
+					C:  0,
 				}
 			},
-			err: bytecode.ErrSequence,
+			err: bytecode.ErrValue,
 			pc:  2,
 		},
 		{
@@ -575,17 +553,11 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 		return &bytecode.Func{
 			Name:    "unroll",
 			File:    "test.js",
-			NumRegs: 8,
+			NumRegs: 5,
 			Code: []bytecode.Instr{
-				{Op: bytecode.OpIncGetIndex, A: 1, B: 1},
-				{Op: bytecode.OpGetIndex, A: 5, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 5},
-				{Op: bytecode.OpIncGetIndex, A: 2, B: 2},
-				{Op: bytecode.OpGetIndex, A: 6, B: 0, C: 2},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 6},
-				{Op: bytecode.OpIncGetIndex, A: 3, B: 3},
-				{Op: bytecode.OpGetIndex, A: 7, B: 0, C: 3},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 7},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 1},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 2},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 3},
 				{Op: bytecode.OpReturn, A: 4},
 			},
 		}
@@ -604,145 +576,44 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 		name   string
 		mutate func(f *bytecode.Func)
 	}{
-		// Position 1 (n = seq[1]): writes arr (n.B).
 		{
-			name: "seq[1] writes arr (n.A == n.B)",
+			name: "acc aliases arr",
 			mutate: func(f *bytecode.Func) {
+				f.Code[0].A = 0
 				f.Code[1].A = 0
-				f.Code[2].C = 0
-			},
-		},
-		// Position 2 (n2 = seq[2]): writes arr (accReg == n.B).
-		{
-			name: "seq[2] writes arr (accReg == n.B)",
-			mutate: func(f *bytecode.Func) {
 				f.Code[2].A = 0
-				f.Code[2].B = 0
-				f.Code[5].A = 0
-				f.Code[5].B = 0
-				f.Code[8].B = 0
 			},
 		},
-		// Position 3 (m1 = seq[3]): writes arr, accReg, or m2.B.
 		{
-			name: "seq[3] writes arr (m1.B == n.B)",
+			name: "i0 aliases i1",
 			mutate: func(f *bytecode.Func) {
-				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
-				f.Code[4].C = 0
+				f.Code[1].C = 1
 			},
 		},
 		{
-			name: "seq[3] writes acc (m1.B == accReg)",
+			name: "i0 aliases i2",
 			mutate: func(f *bytecode.Func) {
-				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 4, B: 4}
-				f.Code[4].C = 4
+				f.Code[2].C = 1
 			},
 		},
 		{
-			name: "seq[3] writes m2.B (m1.B == m2.B)",
+			name: "i1 aliases i2",
 			mutate: func(f *bytecode.Func) {
-				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 3, B: 3}
-				f.Code[4].C = 3
+				f.Code[2].C = 2
 			},
 		},
-		// Position 4 (mn1 = seq[4]): writes arr, accReg, m1.B, or m2.B.
 		{
-			name: "seq[4] writes arr (mn1.A == n.B)",
+			name: "mismatched array",
 			mutate: func(f *bytecode.Func) {
-				f.Code[4].A = 0
-				f.Code[5].C = 0
+				f.Code[1].B = 3
+				f.Code[1].C = 2
 			},
 		},
 		{
-			name: "seq[4] writes acc (mn1.A == accReg)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[4].A = 4
-				f.Code[5].C = 4
-			},
-		},
-		{
-			name: "seq[4] writes m1.B (mn1.A == m1.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[4].A = 2
-				f.Code[5].C = 2
-			},
-		},
-		{
-			name: "seq[4] writes m2.B (mn1.A == m2.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[4].A = 3
-				f.Code[5].C = 3
-			},
-		},
-		// Position 5 (ma1 = seq[5]): writes m1.B or m2.B (via accReg).
-		{
-			name: "seq[5] writes m1.B (accReg == m1.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[2].A = 2
-				f.Code[2].B = 2
-				f.Code[5].A = 2
-				f.Code[5].B = 2
-				f.Code[8].B = 2
-			},
-		},
-		{
-			name: "seq[5] writes m2.B (accReg == m2.B)",
+			name: "mismatched accumulator",
 			mutate: func(f *bytecode.Func) {
 				f.Code[2].A = 3
-				f.Code[2].B = 3
-				f.Code[5].A = 3
-				f.Code[5].B = 3
-				f.Code[8].B = 3
-			},
-		},
-		// Position 6 (m2 = seq[6]): writes arr or accReg.
-		{
-			name: "seq[6] writes arr (m2.B == n.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[6] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
-				f.Code[7].C = 0
-			},
-		},
-		{
-			name: "seq[6] writes acc (m2.B == accReg)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[6] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 4, B: 4}
-				f.Code[7].C = 4
-			},
-		},
-		// Position 7 (mn2 = seq[7]): writes accReg, m1.B, or m2.B.
-		{
-			name: "seq[7] writes acc (mn2.A == accReg)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[7].A = 4
-				f.Code[8].C = 4
-			},
-		},
-		{
-			name: "seq[7] writes m1.B (mn2.A == m1.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[7].A = 2
-				f.Code[8].C = 2
-			},
-		},
-		{
-			name: "seq[7] writes m2.B (mn2.A == m2.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[7].A = 3
-				f.Code[8].C = 3
-			},
-		},
-		// Position 8 (ma2 = seq[8]): writes m1.B or m2.B.
-		{
-			name: "seq[8] writes m1.B (ma2.A == m1.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[8].A = 2
-			},
-		},
-		{
-			name: "seq[8] writes m2.B (ma2.A == m2.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[8].A = 3
+				f.Code[2].C = 4
 			},
 		},
 	}
@@ -760,38 +631,6 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 			f.Code[0].Flags |= bytecode.FlagUnrollIncGetIndex
 			if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
 				t.Fatalf("forced FlagUnrollIncGetIndex: got %v, want ErrSequence", err)
-			}
-		})
-	}
-
-	// Non-hazards after the last read of arr are still permitted.
-	for _, tc := range []struct {
-		name   string
-		mutate func(f *bytecode.Func)
-	}{
-		{
-			name: "seq[7] writes arr after last OpGetIndex read (mn2.A == n.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[7].A = 0
-				f.Code[8].C = 0
-			},
-		},
-		{
-			name: "seq[8] writes arr (ma2.A == n.B)",
-			mutate: func(f *bytecode.Func) {
-				f.Code[8].A = 0
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := makeFunc()
-			tc.mutate(f)
-			f.MarkFusions(nil)
-			if f.Code[0].Flags&bytecode.FlagUnrollIncGetIndex == 0 {
-				t.Fatalf("MarkFusions cleared FlagUnrollIncGetIndex on %s", tc.name)
-			}
-			if err := f.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
 			}
 		})
 	}
@@ -996,99 +835,31 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 		}
 	})
 
-	t.Run("FlagDiscardPostInc", func(t *testing.T) {
-		validPostIncGet := &bytecode.Func{
-			Name:    "postIncGet",
-			File:    "test.js",
-			NumRegs: 4,
-			Code: []bytecode.Instr{
-				{Op: bytecode.OpPostIncGetIndex, Flags: bytecode.FlagDiscard, A: 2, B: 1},
-				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 2},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-		}
-		if err := validPostIncGet.Validate(); err != nil {
-			t.Fatalf("valid OpPostIncGetIndex with FlagDiscard: %v", err)
-		}
-
-		validCompound := &bytecode.Func{
-			Name:    "postIncCompound",
-			File:    "test.js",
-			NumRegs: 5,
-			Code: []bytecode.Instr{
-				{Op: bytecode.OpPostInc, Flags: bytecode.FlagDiscard, A: 2, B: 1},
-				{Op: bytecode.OpBitAndK, A: 3, B: 4, C: 0xff},
-				{Op: bytecode.OpSetIndex, A: 0, B: 2, C: 3},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-		}
-		validCompound.MarkFusions(nil)
-		if !validCompound.Code[0].FuseCompound() {
-			t.Fatal("MarkFusions did not set FuseCompound on OpPostInc")
-		}
-		if err := validCompound.Validate(); err != nil {
-			t.Fatalf("valid compound OpPostInc with FlagDiscard: %v", err)
-		}
-
-		invalidNonCompound := &bytecode.Func{
-			Name:    "postIncNonCompound",
+	t.Run("SuperInstructionValidation", func(t *testing.T) {
+		validIncGet := &bytecode.Func{
+			Name:    "incGet",
 			File:    "test.js",
 			NumRegs: 3,
 			Code: []bytecode.Instr{
-				{Op: bytecode.OpPostInc, Flags: bytecode.FlagDiscard, A: 2, B: 1},
+				{Op: bytecode.OpIncGetIndex, A: 2, B: 0, C: 1},
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if err := invalidNonCompound.Validate(); !errors.Is(err, bytecode.ErrValue) {
-			t.Fatalf("non-compound OpPostInc with FlagDiscard: got %v, want ErrValue", err)
-		}
-	})
-
-	t.Run("FlagDiscardGetIndexAndShifts", func(t *testing.T) {
-		validGetIndex := &bytecode.Func{
-			Name:    "getIndexDiscard",
-			File:    "test.js",
-			NumRegs: 4,
-			Code: []bytecode.Instr{
-				{Op: bytecode.OpGetIndex, Flags: bytecode.FlagDiscard, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 2, B: 2, C: 3},
-				{Op: bytecode.OpReturn, A: 2},
-			},
-		}
-		if err := validGetIndex.Validate(); err != nil {
-			t.Fatalf("valid OpGetIndex with FlagDiscard: %v", err)
+		if err := validIncGet.Validate(); err != nil {
+			t.Fatalf("valid OpIncGetIndex: %v", err)
 		}
 
-		validShrAdd := &bytecode.Func{
-			Name:    "shrAdd",
-			File:    "test.js",
-			NumRegs: 4,
-			Code: []bytecode.Instr{
-				{Op: bytecode.OpShrK, A: 2, B: 0, C: 28},
-				{Op: bytecode.OpShrK, Flags: bytecode.FlagDiscard, A: 3, B: 1, C: 14},
-				{Op: bytecode.OpAdd, A: 2, B: 2, C: 3},
-				{Op: bytecode.OpReturn, A: 2},
-			},
-		}
-		validShrAdd.MarkFusions(nil)
-		if !validShrAdd.Code[0].FuseCompound() {
-			t.Fatal("MarkFusions did not set FuseCompound on OpShrK+OpShrK+OpAdd")
-		}
-		if err := validShrAdd.Validate(); err != nil {
-			t.Fatalf("valid OpShrK+OpShrK+OpAdd: %v", err)
-		}
-
-		invalidShr := &bytecode.Func{
-			Name:    "shrDiscardBad",
+		invalidAlias := &bytecode.Func{
+			Name:    "incGetAlias",
 			File:    "test.js",
 			NumRegs: 3,
 			Code: []bytecode.Instr{
-				{Op: bytecode.OpShrK, Flags: bytecode.FlagDiscard, A: 2, B: 0, C: 14},
-				{Op: bytecode.OpReturn, A: 2},
+				{Op: bytecode.OpIncGetIndexAdd, A: 1, B: 0, C: 1},
+				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if err := invalidShr.Validate(); !errors.Is(err, bytecode.ErrValue) {
-			t.Fatalf("invalid OpShrK with FlagDiscard: got %v, want ErrValue", err)
+		if err := invalidAlias.Validate(); !errors.Is(err, bytecode.ErrValue) {
+			t.Fatalf("aliased OpIncGetIndexAdd: got %v, want ErrValue", err)
 		}
 	})
 

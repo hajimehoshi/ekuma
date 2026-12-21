@@ -51,13 +51,10 @@ type Opcode uint16
 //     the rest, written x.a and x.b.
 //   - Some instructions work together with the next instruction. [OpResolveGlobal] and
 //     [OpCopyPropToGlobal] may run a following [OpGetProp]. [OpGetPropChain] may run the
-//     next named read and [OpGetMethod] may run the following [OpCall]. [OpIncGetIndex] and
-//     [OpPostIncGetIndex] may run the following [OpGetIndex]. [OpMulAdd] may run the
-//     following [OpAdd], [OpMulSub] may run the following [OpSub], and [OpGetPropAdd] may run
-//     the following [OpAdd], [OpAddK], [OpInc]
-//     or [OpDec] and its following [OpSetProp]. [OpIterNextPair]
-//     may supply the value of the following [OpIterNext]. [OpRegExpArg] and [OpSpreadArgs]
-//     prepare the call that follows them.
+//     next named read and [OpGetMethod] may run the following [OpCall]. [OpGetPropAdd] may run
+//     the following [OpAdd], [OpAddK], [OpInc] or [OpDec] and its following [OpSetProp].
+//     [OpIterNextPair] may supply the value of the following [OpIterNext]. [OpRegExpArg] and
+//     [OpSpreadArgs] prepare the call that follows them.
 //
 // The kinds of error that [OpThrowError] throws.
 const (
@@ -139,21 +136,15 @@ const (
 type InstrFlags uint16
 
 const (
-	// FlagAccumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
+	// FlagAccumulate allows an OpAdd with a == b or an OpMulAddAcc to grow a BigInt owned by a in place.
 	FlagAccumulate InstrFlags = 1 << iota
 
-	// FlagDiscard says that the destination register a is never read after the instruction
-	// (or its fused sequence): on OpCall, OpCallUndef, and OpCallCall with a == b, the call
-	// result is unused; on OpPostIncGetIndex and FuseCompound OpPostInc, the pre-increment
-	// value in a is consumed only by the fused indexing operation and need not be written
-	// when the fused fast path runs; on OpGetIndex, the loaded element in a is consumed only
-	// by the immediately following fused OpAdd, OpBitAndK, or OpShrK; on OpShlK and OpShrK,
-	// the shifted value in a is consumed only by the immediately following fused OpAdd.
-	FlagDiscard
+	// FlagUnusedResult says that the return value of OpCall, OpCallUndef, or OpCallCall (with a == b)
+	// is unused by the caller, allowing quiet method kernels to skip constructing a return value.
+	FlagUnusedResult
 
-	// FlagUnrollIncGetIndex allows an OpIncGetIndex with FuseCompound set to run two
-	// immediately following OpIncGetIndex + OpGetIndex + OpAdd triples on the same array
-	// in one unrolled fast path.
+	// FlagUnrollIncGetIndex allows an OpIncGetIndexAdd to run two immediately following
+	// OpIncGetIndexAdd instructions on the same array and accumulator in one unrolled fast path.
 	FlagUnrollIncGetIndex
 
 	// FlagStrict selects strict-mode semantics on opcodes where [Opcode.SupportsStrict] is true.
@@ -190,9 +181,9 @@ func (i Instr) Accumulate() bool {
 	return i.Flags&FlagAccumulate != 0
 }
 
-// Discard reports whether FlagDiscard is set on i.
-func (i Instr) Discard() bool {
-	return i.Flags&FlagDiscard != 0
+// UnusedResult reports whether FlagUnusedResult is set on i.
+func (i Instr) UnusedResult() bool {
+	return i.Flags&FlagUnusedResult != 0
 }
 
 // Strict reports whether FlagStrict is set on i.

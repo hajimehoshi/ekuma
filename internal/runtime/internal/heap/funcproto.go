@@ -18,7 +18,6 @@ const (
 	LeafStepUpval             = bytecode.LeafStepUpval
 	LeafBinaryNum             = bytecode.LeafBinaryNum
 	LeafParamProp             = bytecode.LeafParamProp
-	LeafParamInstanceof       = bytecode.LeafParamInstanceof
 	LeafThisPropLength        = bytecode.LeafThisPropLength
 	LeafThisPropIndex         = bytecode.LeafThisPropIndex
 	LeafThisPropSetGlobal     = bytecode.LeafThisPropSetGlobal

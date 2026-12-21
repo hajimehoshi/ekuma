@@ -194,8 +194,8 @@ func (d *disassembler) appendFlags(flags InstrFlags) {
 	if flags&FlagFuseCompound != 0 {
 		add("compound")
 	}
-	if flags&FlagDiscard != 0 {
-		add("discard")
+	if flags&FlagUnusedResult != 0 {
+		add("unused")
 	}
 	if flags&FlagAccumulate != 0 {
 		add("accum")

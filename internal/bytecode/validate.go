@@ -438,7 +438,7 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound
+	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound
 	if in.Flags&^knownFlags != 0 {
 		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint16(in.Flags&^knownFlags))
 	}
@@ -447,13 +447,13 @@ func (v *validator) special(pc int, in Instr) error {
 	}
 	code := v.f.Code
 	if in.Accumulate() && !canAccumulate(in) {
-		return v.errorf(pc, errValue, "accumulation requires an OpAdd with a == b")
+		return v.errorf(pc, errValue, "accumulation requires an OpAdd with a == b or OpMulAddAcc")
 	}
-	if in.Discard() && !canDiscard(code, pc) {
-		return v.errorf(pc, errValue, "invalid discard flag on %s", in.Op)
+	if in.UnusedResult() && !canUnusedResult(in) {
+		return v.errorf(pc, errValue, "invalid unused-result flag on %s", in.Op)
 	}
-	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound() || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
-		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
+	if in.Flags&FlagUnrollIncGetIndex != 0 && (pc+2 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+3])) {
+		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndexAdd instructions on the same array and accumulator")
 	}
 	switch in.Op {
 	case OpLoadHome:
@@ -489,20 +489,12 @@ func (v *validator) special(pc int, in Instr) error {
 			return v.errorf(pc, errSequence, "not followed by an OpGetProp of a")
 		}
 	case OpIncGetIndex, OpPostIncGetIndex:
-		// The instruction may run the next one with the value that it writes to a as the key.
-		if pc+1 >= len(code) || code[pc+1].Op != OpGetIndex || code[pc+1].C != in.A {
-			return v.errorf(pc, errSequence, "not followed by an OpGetIndex with the key a")
+		if in.B == in.C {
+			return v.errorf(pc, errValue, "index register c aliases object register b")
 		}
-		if in.Op == OpPostIncGetIndex && in.A == in.B {
-			return v.errorf(pc, errSequence, "a postfix increment whose key is the variable")
-		}
-	case OpMulAdd:
-		if pc+1 >= len(code) || code[pc+1].Op != OpAdd || (code[pc+1].B == in.A) == (code[pc+1].C == in.A) {
-			return v.errorf(pc, errSequence, "not followed by an OpAdd with exactly one operand a")
-		}
-	case OpMulSub:
-		if pc+1 >= len(code) || code[pc+1].Op != OpSub || code[pc+1].C != in.A || code[pc+1].B == in.A {
-			return v.errorf(pc, errSequence, "not followed by an OpSub with right operand a")
+	case OpIncGetIndexAdd:
+		if in.A == in.C || in.B == in.C {
+			return v.errorf(pc, errValue, "index register c aliases accumulator or object register")
 		}
 	case OpGetPropAdd:
 		if !CanPromoteGetPropAdd(code, pc) {
@@ -735,16 +727,6 @@ func (v *validator) shortcuts() error {
 				return err
 			}
 			if err := checkSite(d.Cache, "LeafParamProp"); err != nil {
-				return err
-			}
-		case LeafParamInstanceof:
-			if err := checkParam(d.Index, "LeafParamInstanceof"); err != nil {
-				return err
-			}
-			if err := checkGlobal(d.Global, "LeafParamInstanceof"); err != nil {
-				return err
-			}
-			if err := checkSite(d.Cache, "LeafParamInstanceof"); err != nil {
 				return err
 			}
 		case LeafThisPropLength:

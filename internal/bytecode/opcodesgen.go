@@ -67,8 +67,9 @@ const (
 	OpDec                               // a = b converted to a number or BigInt, minus 1
 	OpPostInc                           // a = b converted to a number or BigInt, then b = a + 1
 	OpPostDec                           // a = b converted to a number or BigInt, then b = a - 1
-	OpIncGetIndex                       // like [OpInc], followed by an [OpGetIndex] with the key a, which it may run too
-	OpPostIncGetIndex                   // like [OpPostInc], followed by an [OpGetIndex] with the key a, which it may run too
+	OpIncGetIndex                       // c = c converted to a number or BigInt, plus 1, then a = b[c]
+	OpPostIncGetIndex                   // k = c converted to a number or BigInt, c = k + 1, then a = b[k]
+	OpIncGetIndexAdd                    // c = c converted to a number or BigInt, plus 1, then a = a + b[c]
 	OpAppend                            // a = a + b. The next OpAppend to a may extend the string that it leaves there in place, so any other read of a must follow an [OpSeal] of a
 	OpSeal                              // share the string or BigInt in a before another register or object takes a reference to it
 	OpAppendK                           // like [OpAppend] with the string Consts[b] in place of the register b
@@ -131,8 +132,11 @@ const (
 	OpIterClose                         // close the iterator a, a+1, and set a to undefined; b is -1 or holds the pending exception, which is kept unless it makes a generator return
 	OpPrepend                           // a = b + a, with the same ownership rules as [OpAppend]
 	OpPrependK                          // a = Consts[b] + a, where Consts[b] is a string. c = 1 disables in-place growth
-	OpMulAdd                            // like [OpMul], followed by an [OpAdd] whose only use of the temporary a is one operand
-	OpMulSub                            // like [OpMul], followed by an [OpSub] whose only use of the temporary a is the right operand
+	OpMulAddAcc                         // a = a + b * c
+	OpMulAdd                            // a = x.a + b * c when x.b is 0, or a = b * c + x.a when x.b is 1
+	OpMulSubAcc                         // a = a - b * c
+	OpMulSub                            // a = x.a - b * c
+	OpBitAndShlAdd                      // a = a + ((b & c) << x.a) when x.b is 0, or a = ((b & c) << x.a) + a when x.b is 1
 	OpGetPropAdd                        // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] on b, which it may run too
 	OpCheckTDZ                          // throw a ReferenceError naming Keys[b] when a is uninitialized
 	OpThrowConstAssign                  // throw the TypeError for assigning to the constant Keys[a]
@@ -253,7 +257,7 @@ const (
 )
 
 // NumFastOpcodes is the number of contiguous opcodes handled by execFast (0 .. NumFastOpcodes-1).
-const NumFastOpcodes = 129
+const NumFastOpcodes = 133
 
 // NumOpcodes is the number of defined opcodes.
 const NumOpcodes = int(OpExtra) + 1
@@ -296,14 +300,6 @@ func (op Opcode) UnfuseTo() (Opcode, bool) {
 	switch op {
 	case OpGetPropChain:
 		return OpGetProp, true
-	case OpIncGetIndex:
-		return OpInc, true
-	case OpPostIncGetIndex:
-		return OpPostInc, true
-	case OpMulAdd:
-		return OpMul, true
-	case OpMulSub:
-		return OpMul, true
 	case OpGetPropAdd:
 		return OpGetProp, true
 	}
@@ -770,21 +766,40 @@ var opcodes = [NumOpcodes]struct {
 		meta: metaUnconditionalDefA | metaInExecQuiet,
 	},
 	OpIncGetIndex: {
-		name:     "OpIncGetIndex",
-		operands: unaryOperands,
-		flow:     FlowNextOrSkip,
-		meta:     metaUnconditionalDefA | metaCoupledHead,
+		name: "OpIncGetIndex",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Reads:  regBC,
+			Writes: regAC,
+		},
+		flow: flowNext,
+		meta: metaUnconditionalDefA,
 	},
 	OpPostIncGetIndex: {
 		name: "OpPostIncGetIndex",
 		operands: operands{
 			A:      operandReg,
 			B:      operandReg,
-			Reads:  regB,
-			Writes: regAB,
+			C:      operandReg,
+			Reads:  regBC,
+			Writes: regAC,
 		},
-		flow: FlowNextOrSkip,
-		meta: metaUnconditionalDefA | metaCoupledHead,
+		flow: flowNext,
+		meta: metaUnconditionalDefA,
+	},
+	OpIncGetIndexAdd: {
+		name: "OpIncGetIndexAdd",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Reads:  regABC,
+			Writes: regAC,
+		},
+		flow: flowNext,
+		meta: metaUnconditionalDefA,
 	},
 	OpAppend: {
 		name: "OpAppend",
@@ -1202,17 +1217,73 @@ var opcodes = [NumOpcodes]struct {
 		flow: flowNext,
 		meta: metaInExecQuiet,
 	},
+	OpMulAddAcc: {
+		name: "OpMulAddAcc",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Reads:  regABC,
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaNoBigIntEscape | metaUnconditionalDefA | metaInExecQuiet,
+	},
 	OpMulAdd: {
-		name:     "OpMulAdd",
-		operands: binaryOperands,
-		flow:     flowNext,
-		meta:     metaNoBigIntEscape | metaCoupledHead | metaInExecQuiet,
+		name: "OpMulAdd",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Extra:  true,
+			XA:     operandReg,
+			XB:     operandFlag,
+			Reads:  []Regs{{At: FieldB, Len: 1}, {At: FieldC, Len: 1}, {At: FieldXA, Len: 1}},
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaNoBigIntEscape | metaUnconditionalDefA | metaInExecQuiet,
+	},
+	OpMulSubAcc: {
+		name: "OpMulSubAcc",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Reads:  regABC,
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaNoBigIntEscape | metaUnconditionalDefA | metaInExecQuiet,
 	},
 	OpMulSub: {
-		name:     "OpMulSub",
-		operands: binaryOperands,
-		flow:     flowNext,
-		meta:     metaNoBigIntEscape | metaCoupledHead | metaInExecQuiet,
+		name: "OpMulSub",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
+			Extra:  true,
+			XA:     operandReg,
+			Reads:  []Regs{{At: FieldB, Len: 1}, {At: FieldC, Len: 1}, {At: FieldXA, Len: 1}},
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaNoBigIntEscape | metaUnconditionalDefA | metaInExecQuiet,
+	},
+	OpBitAndShlAdd: {
+		name: "OpBitAndShlAdd",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
+			Extra:  true,
+			XA:     operandInt,
+			XB:     operandFlag,
+			Reads:  regAB,
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaNoBigIntEscape | metaUnconditionalDefA,
 	},
 	OpGetPropAdd: {
 		name:     "OpGetPropAdd",

@@ -59,9 +59,6 @@ func TestIncGetIndex(t *testing.T) {
 				} else {
 					t.Errorf("instruction at %d: got %s, want %s", pc, i.Op, tc.op)
 				}
-				if next := f.Code[pc+1]; next.Op != bytecode.OpGetIndex || next.C != i.A {
-					t.Errorf("instruction after the %s at %d: got %s with the key %d, want an OpGetIndex with the key %d", i.Op, pc, next.Op, next.C, i.A)
-				}
 			}
 			if count != tc.count {
 				t.Errorf("%s instructions: got %d, want %d", tc.op, count, tc.count)
@@ -70,48 +67,31 @@ func TestIncGetIndex(t *testing.T) {
 	}
 }
 
-func TestPostIncFlagDiscard(t *testing.T) {
+func TestPostIncGetIndexEmission(t *testing.T) {
 	testCases := []struct {
-		name        string
-		src         string
-		wantOp      bytecode.Opcode
-		wantDiscard bool
+		name   string
+		src    string
+		wantOp bytecode.Opcode
 	}{
 		{
-			name:        "read index temp",
-			src:         `function f(a, i) { return a[i++]; }`,
-			wantOp:      bytecode.OpPostIncGetIndex,
-			wantDiscard: true,
+			name:   "read index temp",
+			src:    `function f(a, i) { return a[i++]; }`,
+			wantOp: bytecode.OpPostIncGetIndex,
 		},
 		{
-			name:        "read index shift temp",
-			src:         `function f(a, i) { return a[i++] >> 14; }`,
-			wantOp:      bytecode.OpPostIncGetIndex,
-			wantDiscard: true,
+			name:   "read index shift temp",
+			src:    `function f(a, i) { return a[i++] >> 14; }`,
+			wantOp: bytecode.OpPostIncGetIndex,
 		},
 		{
-			name:        "method callee temp",
-			src:         `function f(a, i) { return a[i++](); }`,
-			wantOp:      bytecode.OpPostIncGetIndex,
-			wantDiscard: true,
+			name:   "method callee temp",
+			src:    `function f(a, i) { return a[i++](); }`,
+			wantOp: bytecode.OpPostIncGetIndex,
 		},
 		{
-			name:        "read index assigned to local",
-			src:         `function f(a, i) { let x; const v = a[x = i++]; return v + x; }`,
-			wantOp:      bytecode.OpPostInc,
-			wantDiscard: false,
-		},
-		{
-			name:        "compound set index temp",
-			src:         `function f(w, j, l) { w[j++] = l & 0xfffffff; return j; }`,
-			wantOp:      bytecode.OpPostInc,
-			wantDiscard: true,
-		},
-		{
-			name:        "compound set index assigned to local",
-			src:         `function f(w, j, l) { let x; w[x = j++] = l & 0xfffffff; return x + j; }`,
-			wantOp:      bytecode.OpPostInc,
-			wantDiscard: false,
+			name:   "read index assigned to local stays OpPostInc",
+			src:    `function f(a, i) { let x; const v = a[x = i++]; return v + x; }`,
+			wantOp: bytecode.OpPostInc,
 		},
 	}
 	for _, tc := range testCases {
@@ -121,9 +101,6 @@ func TestPostIncFlagDiscard(t *testing.T) {
 			for _, in := range f.Code {
 				if in.Op == tc.wantOp {
 					found = true
-					if in.Discard() != tc.wantDiscard {
-						t.Errorf("%s Discard() = %t, want %t", in.Op, in.Discard(), tc.wantDiscard)
-					}
 				}
 			}
 			if !found {

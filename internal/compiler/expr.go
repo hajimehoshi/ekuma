@@ -446,11 +446,6 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	l := f.operandBefore(n.Left, n.Right)
 	if k, ok := numberLit(n.Right); ok {
 		if op := constOps[n.Op]; op != 0 {
-			if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
-				if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
-					p.Flags |= bytecode.FlagDiscard
-				}
-			}
 			f.emit(op, dst, l, f.constArg(op, k))
 			f.free(mark)
 			return
@@ -461,14 +456,16 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 		// OpIn takes the object before the key.
 		l, r = r, l
 	}
-	if n.Op == ast.OpAdd {
-		f.markMulAdd(mark, l, r)
-	} else if n.Op == ast.OpSub {
-		f.markMulSub(mark, l, r)
-	}
-	f.emit(binaryOps[n.Op], dst, l, r)
-	if n.Op == ast.OpInstanceof {
-		f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
+	switch n.Op {
+	case ast.OpAdd:
+		f.emitAdd(dst, l, r, mark, mark, n.Left, n.Right)
+	case ast.OpSub:
+		f.emitSub(dst, l, r, mark, n.Right)
+	default:
+		f.emit(binaryOps[n.Op], dst, l, r)
+		if n.Op == ast.OpInstanceof {
+			f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
+		}
 	}
 	f.free(mark)
 }
@@ -508,11 +505,6 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		rhsMark := f.top
 		if k, ok := numberLit(b.Right); ok {
 			if op := constOps[b.Op]; op != 0 {
-				if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
-					if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
-						p.Flags |= bytecode.FlagDiscard
-					}
-				}
 				f.emit(op, out, l, f.constArg(op, k))
 				f.free(rhsMark)
 				l = acc
@@ -525,14 +517,16 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 			// OpIn takes the object before the key.
 			lhs, rhs = rhs, lhs
 		}
-		if b.Op == ast.OpAdd {
-			f.markMulAdd(mark, lhs, rhs)
-		} else if b.Op == ast.OpSub {
-			f.markMulSub(mark, lhs, rhs)
-		}
-		f.emit(binaryOps[b.Op], out, lhs, rhs)
-		if b.Op == ast.OpInstanceof {
-			f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
+		switch b.Op {
+		case ast.OpAdd:
+			f.emitAdd(out, lhs, rhs, mark, rhsMark, b.Left, b.Right)
+		case ast.OpSub:
+			f.emitSub(out, lhs, rhs, rhsMark, b.Right)
+		default:
+			f.emit(binaryOps[b.Op], out, lhs, rhs)
+			if b.Op == ast.OpInstanceof {
+				f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
+			}
 		}
 		f.free(rhsMark)
 		l = acc
@@ -540,29 +534,101 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 	f.free(mark)
 }
 
-func (f *fn) markMulAdd(mark, left, right int32) {
-	if f.c.disableOpts || left == right || len(f.f.Code) == 0 {
-		return
-	}
-	// Only an operand allocated by this expression can be dead after the add.
-	if p := &f.f.Code[len(f.f.Code)-1]; p.A >= mark && (p.A == left || p.A == right) {
-		switch p.Op {
-		case bytecode.OpMul:
-			rewriteInstr(p, bytecode.OpMulAdd, p.A, p.B, p.C, 0)
-		case bytecode.OpGetIndex, bytecode.OpShrK, bytecode.OpShlK:
-			p.Flags |= bytecode.FlagDiscard
-		}
-	}
+func isMulExpr(e ast.Expr) bool {
+	b, ok := e.(*ast.BinaryExpr)
+	return ok && b.Op == ast.OpMul
 }
 
-func (f *fn) markMulSub(mark, left, right int32) {
-	if f.c.disableOpts || left == right || len(f.f.Code) == 0 {
-		return
+func isBitAndShlExpr(e ast.Expr) bool {
+	shl, ok := e.(*ast.BinaryExpr)
+	if !ok || shl.Op != ast.OpShl {
+		return false
 	}
-	// Only a right operand allocated by this expression can be dead after the sub.
-	if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpMul && p.A >= mark && p.A == right {
-		rewriteInstr(p, bytecode.OpMulSub, p.A, p.B, p.C, 0)
+	if _, ok := numberLit(shl.Right); !ok {
+		return false
 	}
+	and, ok := shl.Left.(*ast.BinaryExpr)
+	if !ok || and.Op != ast.OpBitAnd {
+		return false
+	}
+	_, ok = numberLit(and.Right)
+	return ok
+}
+
+func isIndexMemberExpr(e ast.Expr) bool {
+	m, ok := e.(*ast.MemberExpr)
+	return ok && m.Computed && !m.Optional
+}
+
+func (f *fn) emitAdd(dst, left, right, leftMark, rightMark int32, leftExpr, rightExpr ast.Expr) int {
+	if !f.c.disableOpts && left != right && len(f.f.Code) > 0 {
+		n := len(f.f.Code)
+		p := &f.f.Code[n-1]
+		switch p.Op {
+		case bytecode.OpMul:
+			if p.A >= rightMark && p.A == right && isMulExpr(rightExpr) {
+				if dst == left {
+					rewriteInstr(p, bytecode.OpMulAddAcc, dst, p.B, p.C, 0)
+					f.dropPosFrom(int32(n))
+					return n - 1
+				}
+				rewriteInstr(p, bytecode.OpMulAdd, dst, p.B, p.C, 0)
+				f.dropPosFrom(int32(n))
+				f.emit(bytecode.OpExtra, left, 0, 0)
+				return n - 1
+			}
+			if p.A >= leftMark && p.A == left && isMulExpr(leftExpr) {
+				rewriteInstr(p, bytecode.OpMulAdd, dst, p.B, p.C, 0)
+				f.dropPosFrom(int32(n))
+				f.emit(bytecode.OpExtra, right, 1, 0)
+				return n - 1
+			}
+		case bytecode.OpIncGetIndex:
+			if p.A >= rightMark && p.A == right && dst == left && dst != p.C && isIndexMemberExpr(rightExpr) {
+				rewriteInstr(p, bytecode.OpIncGetIndexAdd, dst, p.B, p.C, 0)
+				f.dropPosFrom(int32(n))
+				return n - 1
+			}
+		case bytecode.OpShlK:
+			if n >= 2 && p.B == p.A {
+				p1 := &f.f.Code[n-2]
+				if p1.Op == bytecode.OpBitAndK && p1.A == p.A {
+					if p.A >= rightMark && p.A == right && dst == left && dst != p.A && isBitAndShlExpr(rightExpr) {
+						rewriteInstr(p1, bytecode.OpBitAndShlAdd, dst, p1.B, p1.C, 0)
+						rewriteInstr(p, bytecode.OpExtra, p.C, 0, 0, 0)
+						f.dropPosFrom(int32(n - 1))
+						return n - 2
+					}
+					if p.A >= leftMark && p.A == left && dst == right && dst != p.A && isBitAndShlExpr(leftExpr) {
+						rewriteInstr(p1, bytecode.OpBitAndShlAdd, dst, p1.B, p1.C, 0)
+						rewriteInstr(p, bytecode.OpExtra, p.C, 1, 0, 0)
+						f.dropPosFrom(int32(n - 1))
+						return n - 2
+					}
+				}
+			}
+		}
+	}
+	return f.emit(bytecode.OpAdd, dst, left, right)
+}
+
+func (f *fn) emitSub(dst, left, right, rightMark int32, rightExpr ast.Expr) int {
+	if !f.c.disableOpts && left != right && len(f.f.Code) > 0 {
+		n := len(f.f.Code)
+		p := &f.f.Code[n-1]
+		if p.Op == bytecode.OpMul && p.A >= rightMark && p.A == right && isMulExpr(rightExpr) {
+			if dst == left {
+				rewriteInstr(p, bytecode.OpMulSubAcc, dst, p.B, p.C, 0)
+				f.dropPosFrom(int32(n))
+				return n - 1
+			}
+			rewriteInstr(p, bytecode.OpMulSub, dst, p.B, p.C, 0)
+			f.dropPosFrom(int32(n))
+			f.emit(bytecode.OpExtra, left, 0, 0)
+			return n - 1
+		}
+	}
+	return f.emit(bytecode.OpSub, dst, left, right)
 }
 
 // inertStringPart reports whether evaluating e and converting its result to a string
@@ -1195,6 +1261,7 @@ func (f *fn) delete(n *ast.UnaryExpr, dst int32) {
 func (f *fn) update(n *ast.UpdateExpr, dst int32) {
 	mark := f.top
 	defer f.free(mark)
+	f.setPos(n.Start())
 	op, postOp := bytecode.OpInc, bytecode.OpPostInc
 	if n.Op == ast.OpDec {
 		op, postOp = bytecode.OpDec, bytecode.OpPostDec
@@ -1284,10 +1351,6 @@ type memberTarget struct {
 	// keySrc is the register that loadTarget converts into key, or -1 when key holds the key.
 	keySrc int32
 
-	// postIncKeyPC is the PC of an OpPostInc that produced a temporary key dead after the store,
-	// or -1 otherwise.
-	postIncKeyPC int
-
 	// literal is set for a computed key that is a literal array index, which needs no register:
 	// index is that index.
 	literal bool
@@ -1312,10 +1375,9 @@ func (f *fn) target(n *ast.MemberExpr) memberTarget {
 // immediately after its evaluation.
 func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, readNext bool) memberTarget {
 	t := memberTarget{
-		node:         n,
-		key:          -1,
-		keySrc:       -1,
-		postIncKeyPC: -1,
+		node:   n,
+		key:    -1,
+		keySrc: -1,
 	}
 	if _, ok := n.Object.(*ast.SuperExpr); ok {
 		t.super = true
@@ -1348,13 +1410,7 @@ func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, r
 		}
 		if storeOnly {
 			// The store reads the key right after next.
-			keyMark := f.top
 			t.key = f.operandBefore(n.Property, next)
-			if t.key >= keyMark && len(f.f.Code) > 0 {
-				if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpPostInc && p.A == t.key && p.B != t.key {
-					t.postIncKeyPC = len(f.f.Code) - 1
-				}
-			}
 			return t
 		}
 		t.key = f.newReg()
@@ -1443,14 +1499,7 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 	case !n.Computed:
 		f.emit(bytecode.OpSetPrivate, t.obj, t.key, src)
 	default:
-		setPC := f.emitStrict(bytecode.OpSetIndex, t.obj, t.key, src)
-		if t.postIncKeyPC >= 0 && t.postIncKeyPC+2 == setPC {
-			if second := f.f.Code[t.postIncKeyPC+1]; second.Op == bytecode.OpBitAndK &&
-				second.A != t.key && second.B != t.key &&
-				src == second.A && t.obj != t.key && t.obj != second.A {
-				f.f.Code[t.postIncKeyPC].Flags |= bytecode.FlagDiscard
-			}
-		}
+		f.emitStrict(bytecode.OpSetIndex, t.obj, t.key, src)
 	}
 }
 
@@ -1594,7 +1643,7 @@ func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
 	keyMark := f.top
 	key := f.immediateOperand(m.Property)
 	f.setPos(m.Property.Start())
-	f.emitGetIndex(out, acc, key, key >= keyMark)
+	f.emitGetIndex(out, acc, key, key >= keyMark, m.Property)
 }
 
 func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
@@ -1660,7 +1709,7 @@ func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
 	keyMark := f.top
 	key := f.immediateOperand(n.Property)
 	f.setPos(n.Property.Start())
-	f.emitGetIndex(dst, obj, key, key >= keyMark)
+	f.emitGetIndex(dst, obj, key, key >= keyMark, n.Property)
 }
 
 // holdsForwardedArgs reports whether the variable name, where the code being compiled refers
@@ -1903,7 +1952,7 @@ func (f *fn) methodProperty(c *ast.MemberExpr, base int32) {
 	keyMark := f.top
 	key := f.immediateOperand(c.Property)
 	f.setPos(c.Property.Start())
-	f.emitGetIndex(base, base+1, key, key >= keyMark)
+	f.emitGetIndex(base, base+1, key, key >= keyMark, c.Property)
 }
 
 // call compiles the call n and leaves its result in dst, or drops it when dst is -1.
@@ -2088,7 +2137,7 @@ func (f *fn) finishCall(n *ast.CallExpr, dst, base int32, op bytecode.Opcode, po
 	}
 	callPC := f.emit(op, callDst(dst, base), base, int32(len(n.Args)))
 	if dst < 0 && (op == bytecode.OpCall || op == bytecode.OpCallUndef || op == bytecode.OpCallCall) {
-		f.f.Code[callPC].Flags |= bytecode.FlagDiscard
+		f.f.Code[callPC].Flags |= bytecode.FlagUnusedResult
 	}
 	if site >= 0 {
 		f.emit(bytecode.OpExtra, site, 0, 0)
@@ -2878,13 +2927,16 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 				}
 				r := f.immediateOperand(n.Value)
+				var pc int
 				if n.Op == ast.OpAdd {
-					f.markMulAdd(mark, local, r)
+					pc = f.emitAdd(local, local, r, mark, mark, nil, n.Value)
 				} else if n.Op == ast.OpSub {
-					f.markMulSub(mark, local, r)
+					pc = f.emitSub(local, local, r, mark, n.Value)
+				} else {
+					pc = f.emit(compoundOp(n.Op), local, local, r)
 				}
-				pc := f.emit(compoundOp(n.Op), local, local, r)
-				if n.Op == ast.OpAdd && !f.c.stringValued(n.Value) && f.canAccumulate(local) {
+				if n.Op == ast.OpAdd && (f.f.Code[pc].Op == bytecode.OpAdd || f.f.Code[pc].Op == bytecode.OpMulAddAcc) &&
+					!f.c.stringValued(n.Value) && f.canAccumulate(local) {
 					f.f.Code[pc].Flags |= bytecode.FlagAccumulate
 				}
 				if dst >= 0 && dst != local {

@@ -94,9 +94,6 @@ func (cx *ExecutionContext) checkLeafBasic(*heap.FuncProto, *heap.Object) {}
 func (cx *ExecutionContext) checkLeafParamProp(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, *heap.CacheEntry) {
 }
 
-func (cx *ExecutionContext) checkLeafParamInstanceof(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, bool) {
-}
-
 func (cx *ExecutionContext) checkLeafThisPropLength(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, *heap.CacheEntry, *heap.Object) {
 }
 

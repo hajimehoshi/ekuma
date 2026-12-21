@@ -1041,7 +1041,7 @@ func (f *fn) finish() *bytecode.Func {
 	} else {
 		for i := range b.Code {
 			f.c.step()
-			b.Code[i].Flags &^= bytecode.FlagDiscard | bytecode.FlagAccumulate
+			b.Code[i].Flags &^= bytecode.FlagUnusedResult | bytecode.FlagAccumulate
 		}
 		b.ClearFrom = b.NumParams
 		b.NumClear = b.NumRegs
@@ -1177,21 +1177,30 @@ func (f *fn) emitGetProp(dst, obj, site int32) {
 	f.emit(bytecode.OpGetProp, dst, obj, site)
 }
 
-// emitGetIndex emits OpGetIndex dst, obj, key.
-// discardKey reports whether key is a temporary register dead after the OpGetIndex.
-func (f *fn) emitGetIndex(dst, obj, key int32, discardKey bool) {
-	// An increment right before it that writes key becomes one that may run both, as in
-	// a[++i] and a[i++]. A jump to the new instruction still runs it on its own.
+// dropPosFrom removes trailing position entries at or after pc.
+func (f *fn) dropPosFrom(pc int32) {
+	for len(f.f.Positions) > 0 && f.f.Positions[len(f.f.Positions)-1].PC >= pc {
+		f.c.step()
+		f.f.Positions = f.f.Positions[:len(f.f.Positions)-1]
+	}
+}
+
+// emitGetIndex emits OpGetIndex dst, obj, key, or fuses a preceding ++i / i++ into
+// OpIncGetIndex / OpPostIncGetIndex.
+// discardKey reports whether key is a temporary register dead after the indexing operation.
+func (f *fn) emitGetIndex(dst, obj, key int32, discardKey bool, keyExpr ast.Expr) {
 	if n := len(f.f.Code); n > 0 && !f.c.disableOpts {
-		switch p := &f.f.Code[n-1]; {
-		case p.Op == bytecode.OpInc && p.A == key:
-			rewriteInstr(p, bytecode.OpIncGetIndex, p.A, p.B, p.C, 0)
-		case p.Op == bytecode.OpPostInc && p.A == key && p.B != key:
-			var flags bytecode.InstrFlags
-			if discardKey {
-				flags = bytecode.FlagDiscard
+		if _, isUpdate := keyExpr.(*ast.UpdateExpr); isUpdate {
+			switch p := &f.f.Code[n-1]; {
+			case p.Op == bytecode.OpInc && p.A == p.B && p.A == key && obj != key:
+				rewriteInstr(p, bytecode.OpIncGetIndex, dst, obj, key, 0)
+				f.dropPosFrom(int32(n))
+				return
+			case p.Op == bytecode.OpPostInc && discardKey && p.A == key && p.B != key && obj != p.B:
+				rewriteInstr(p, bytecode.OpPostIncGetIndex, dst, obj, p.B, 0)
+				f.dropPosFrom(int32(n))
+				return
 			}
-			rewriteInstr(p, bytecode.OpPostIncGetIndex, p.A, p.B, p.C, flags)
 		}
 	}
 	f.emit(bytecode.OpGetIndex, dst, obj, key)

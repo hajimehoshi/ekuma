@@ -18,7 +18,6 @@ const (
 	LeafStepUpval
 	LeafBinaryNum
 	LeafParamProp
-	LeafParamInstanceof
 	LeafThisPropLength
 	LeafThisPropIndex
 	LeafThisPropSetGlobal
@@ -574,20 +573,6 @@ func detectLeaf(f *Func, thisReg int32) *LeafDesc {
 			return d
 		}
 		return nil
-	}
-	if len(code) >= 4 {
-		g, inst, extra, ret := code[0], code[1], code[2], code[3]
-		if g.Op == OpGetGlobal &&
-			inst.Op == OpInstanceof && !inst.FuseCompound() &&
-			uint(inst.B) < uint(f.NumParams) && g.A != inst.B && inst.C == g.A &&
-			extra.Op == OpExtra &&
-			ret.Op == OpReturn && ret.A == inst.A {
-			d := newLeafDesc(LeafParamInstanceof)
-			d.Index = inst.B
-			d.Global = g.C
-			d.Cache = extra.A
-			return d
-		}
 	}
 	if len(code) < 2 {
 		return nil

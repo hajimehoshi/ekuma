@@ -1111,7 +1111,7 @@ func TestFusionDifferentialGlobalOrUndef(t *testing.T) {
 
 func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 	src := `
-		function unroll(a, i, j, k, s) { return s + a[++i] + a[++j] + a[++k]; }
+		function unroll(a, i, j, k, s) { s += a[++i]; s += a[++j]; s += a[++k]; return s; }
 		function post(a, i) { return a[i++] & 7; }
 		function chain(o) { return o.a.b; }
 		function propAdd(o, x) { o.x += x; return o.x; }
@@ -1159,24 +1159,13 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 					t.Errorf("%s[%d]: fusion flag remained set: %+v", name, pc, in)
 				}
 				switch in.Op {
-				case bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex, bytecode.OpMulAdd, bytecode.OpMulSub:
+				case bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
 					t.Errorf("%s[%d]: fused opcode %v was not demoted", name, pc, in.Op)
 				}
 			}
 			if fp.LeafKind() != heap.LeafNone || fp.ReturnedProperty() != nil || fp.SimpleCtor() != nil || fp.ForwardCtor() != nil || fp.SimpleNewWrapper() != nil {
 				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v SimpleNewWrapper=%v",
 					name, fp.LeafKind(), fp.ReturnedProperty() != nil, fp.SimpleCtor() != nil, fp.ForwardCtor() != nil, fp.SimpleNewWrapper() != nil)
-			}
-			if name == "mulSub" {
-				var hasMul bool
-				for _, in := range fp.Code() {
-					if in.Op == bytecode.OpMul {
-						hasMul = true
-					}
-				}
-				if !hasMul {
-					t.Error("expected unfused mulSub to contain OpMul")
-				}
 			}
 		}
 	})
@@ -1211,12 +1200,12 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 			t.Error("expected clone to have OpNewObject with FuseNext=true")
 		}
 		for _, in := range getFP("unroll").Code() {
-			if in.Op == bytecode.OpIncGetIndex && in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+			if in.Op == bytecode.OpIncGetIndexAdd && in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 				hasUnrollFlag = true
 			}
 		}
 		if !hasUnrollFlag {
-			t.Error("expected unroll to have OpIncGetIndex with FlagUnrollIncGetIndex set")
+			t.Error("expected unroll to have OpIncGetIndexAdd with FlagUnrollIncGetIndex set")
 		}
 		var hasMulSub bool
 		for _, in := range getFP("mulSub").Code() {

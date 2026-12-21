@@ -313,8 +313,10 @@ func TestPackedNumsPlainObject(t *testing.T) {
 		cx := newTestContext(t)
 		v, err := runScript(cx, "packed_obj_incgetindex", `
 			function sum3(obj, i0, i1, i2, s) {
-				const r = s + obj[++i0] + obj[++i1] + obj[++i2];
-				return [r, i0, i1, i2, obj.tag];
+				s += obj[++i0];
+				s += obj[++i1];
+				s += obj[++i2];
+				return [s, i0, i1, i2, obj.tag];
 			}
 			const obj = { tag: "plain" };
 			for (let k = 0; k < 30; k++) {

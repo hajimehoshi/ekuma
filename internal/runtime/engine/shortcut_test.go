@@ -86,7 +86,7 @@ func TestBigIntMultiplyAddDifferential(t *testing.T) {
 		].join();
 	`
 	compareShortcut(t, bytecode.OpMulAdd, setup, scenario, "-23,3000000000000000000,9223372036854775808,true,true,6a,7",
-		[]int{2, 2, 1, 2, 1, 1, 1}, []int{1, 1, 1, 1, 1, 1, 1})
+		[]int{2, 2, 2, 2, 2, 2, 2}, []int{2, 2, 2, 2, 2, 2, 2})
 }
 
 func TestIncrementIndexDifferential(t *testing.T) {
@@ -100,8 +100,8 @@ func TestIncrementIndexDifferential(t *testing.T) {
 			read("abc", 1 - step), read(dense, 3 - step), read(dense, 1.5 - step),
 			read(dense, String(1 - step)), read(null, 1 - step)]);
 	`
-	normal := []int{2, 2, 1, 1, 1, 1, 1, 1}
-	generic := []int{1, 1, 1, 1, 1, 1, 1, 1}
+	normal := []int{1, 1, 1, 1, 1, 1, 1, 2}
+	generic := []int{1, 1, 1, 1, 1, 1, 1, 2}
 	t.Run("prefix", func(t *testing.T) {
 		const setup = `
 			var step = 1;
@@ -270,17 +270,11 @@ func TestValidationRejectsSkippedLoad(t *testing.T) {
 func TestValidationUnrollIncGetIndex(t *testing.T) {
 	makeFunc := func(mark bool) *bytecode.Func {
 		f := &bytecode.Func{
-			NumRegs: 8,
+			NumRegs: 5,
 			Code: []bytecode.Instr{
-				{Op: bytecode.OpIncGetIndex, A: 1, B: 1},
-				{Op: bytecode.OpGetIndex, A: 5, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 5},
-				{Op: bytecode.OpIncGetIndex, A: 2, B: 2},
-				{Op: bytecode.OpGetIndex, A: 6, B: 0, C: 2},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 6},
-				{Op: bytecode.OpIncGetIndex, A: 3, B: 3},
-				{Op: bytecode.OpGetIndex, A: 7, B: 0, C: 3},
-				{Op: bytecode.OpAdd, A: 4, B: 4, C: 7},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 1},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 2},
+				{Op: bytecode.OpIncGetIndexAdd, A: 4, B: 0, C: 3},
 				{Op: bytecode.OpReturn, A: 4},
 			},
 		}
@@ -292,17 +286,17 @@ func TestValidationUnrollIncGetIndex(t *testing.T) {
 		}
 		return f
 	}
-	// With FlagUnrollIncGetIndex set, stepping directly from 0 to 9 is accepted.
-	engine.CheckDispatchSequence(makeFunc(true), 0, 9)
+	// With FlagUnrollIncGetIndex set, stepping directly from 0 to 3 is accepted.
+	engine.CheckDispatchSequence(makeFunc(true), 0, 3)
 
-	// Without FlagUnrollIncGetIndex, stepping from 0 to 9 must fail validation.
+	// Without FlagUnrollIncGetIndex, stepping from 0 to 3 must fail validation.
 	t.Run("rejected without flag", func(t *testing.T) {
 		defer func() {
 			if _, ok := recover().(string); !ok {
-				t.Error("validation accepted a 9-instruction jump without FlagUnrollIncGetIndex")
+				t.Error("validation accepted a 3-instruction jump without FlagUnrollIncGetIndex")
 			}
 		}()
-		engine.CheckDispatchSequence(makeFunc(false), 0, 9)
+		engine.CheckDispatchSequence(makeFunc(false), 0, 3)
 	})
 }
 

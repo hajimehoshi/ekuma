@@ -308,22 +308,17 @@ func (cx *ExecutionContext) mulBigInts(a, b heap.Value) heap.Value {
 	return cx.makeBigInt(result[:n], xNegative != yNegative)
 }
 
-// tryMulAddBigInts executes a multiply-add pair when all operands are BigInts and the
+// tryMulAddBigInts executes a multiply-add instruction when all operands are BigInts and the
 // operations fit in bounded scratch heap.
-func (cx *ExecutionContext) tryMulAddBigInts(regs []heap.Value, code []bytecode.Instr, pc int) bool {
-	mul, add := &code[pc], &code[pc+1]
-	addend := add.C
-	if addend == mul.A {
-		addend = add.B
-	}
-	x, y, z := regs[mul.B], regs[mul.C], regs[addend]
-	if !x.IsBigInt() || !y.IsBigInt() || !z.IsBigInt() || add.Accumulate() && add.A != addend {
+func (cx *ExecutionContext) tryMulAddBigInts(regs []heap.Value, dst, b, c, addend int32, pc int, accumulate bool) bool {
+	x, y, z := regs[b], regs[c], regs[addend]
+	if !x.IsBigInt() || !y.IsBigInt() || !z.IsBigInt() || accumulate && dst != addend {
 		return false
 	}
-	cx.frames.top().pc = pc + 1
-	result, ok := cx.mulAddBigInts(x, y, z, pc+2, add.Accumulate())
+	cx.frames.top().pc = pc
+	result, ok := cx.mulAddBigInts(x, y, z, pc, accumulate)
 	if ok {
-		regs[add.A] = result
+		regs[dst] = result
 	}
 	return ok
 }

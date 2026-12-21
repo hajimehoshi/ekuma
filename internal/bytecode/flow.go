@@ -152,32 +152,14 @@ func (ops *operands) count(in, x Instr) int {
 
 // canAccumulate reports whether in satisfies the structural preconditions for FlagAccumulate.
 func canAccumulate(in Instr) bool {
-	return in.Op == OpAdd && in.A == in.B
+	return in.Op == OpAdd && in.A == in.B || in.Op == OpMulAddAcc
 }
 
-// canDiscard reports whether code[pc] satisfies the structural preconditions for FlagDiscard.
-func canDiscard(code []Instr, pc int) bool {
-	in := code[pc]
+// canUnusedResult reports whether in satisfies the structural preconditions for FlagUnusedResult.
+func canUnusedResult(in Instr) bool {
 	switch in.Op {
 	case OpCall, OpCallUndef, OpCallCall:
 		return in.A == in.B
-	case OpPostIncGetIndex:
-		return in.A != in.B && pc+1 < len(code) && code[pc+1].Op == OpGetIndex && code[pc+1].C == in.A
-	case OpPostInc:
-		return in.FuseCompound()
-	case OpGetIndex:
-		if pc+1 >= len(code) {
-			return false
-		}
-		next := code[pc+1]
-		return next.Op == OpAdd && (next.B == in.A) != (next.C == in.A) ||
-			(next.Op == OpBitAndK || next.Op == OpShrK) && next.B == in.A
-	case OpShrK, OpShlK:
-		if pc+1 >= len(code) {
-			return false
-		}
-		next := code[pc+1]
-		return next.Op == OpAdd && (next.B == in.A) != (next.C == in.A)
 	default:
 		return false
 	}
@@ -200,54 +182,42 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
 			first.Flags &^= FlagAccumulate
 		}
-		if first.Flags&FlagDiscard != 0 && !canDiscard(f.Code, pc) {
-			first.Flags &^= FlagDiscard
+		if first.Flags&FlagUnusedResult != 0 && !canUnusedResult(*first) {
+			first.Flags &^= FlagUnusedResult
 		}
 	}
-	for pc := 0; pc+8 < len(f.Code); pc++ {
+	for pc := 0; pc+2 < len(f.Code); pc++ {
 		pacer.Step(poller)
-		if f.Code[pc].FuseCompound() && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
+		if canUnrollIncGetIndex(f.Code[pc : pc+3]) {
 			f.Code[pc].Flags |= FlagUnrollIncGetIndex
 		}
 	}
 }
 
-// canUnrollIncGetIndex reports whether the nine instructions of seq form three consecutive
-// OpIncGetIndex + OpGetIndex + OpAdd triples reading from the same array register with no
-// register aliasing that would invalidate reusing the first array lookup across all three.
+// canUnrollIncGetIndex reports whether the three instructions of seq form three consecutive
+// OpIncGetIndexAdd instructions reading from the same array register into the same accumulator
+// with no register aliasing that would invalidate reusing the array lookup across all three.
 func canUnrollIncGetIndex(seq []Instr) bool {
-	i, n, n2 := seq[0], seq[1], seq[2]
-	m1, mn1, ma1 := seq[3], seq[4], seq[5]
-	m2, mn2, ma2 := seq[6], seq[7], seq[8]
-	if i.Op != OpIncGetIndex || !fusionTriple(seq[0:3]) ||
-		m1.Op != OpIncGetIndex || m1.A != m1.B || !fusionTriple(seq[3:6]) ||
-		m2.Op != OpIncGetIndex || m2.A != m2.B || !fusionTriple(seq[6:9]) {
+	i0, i1, i2 := seq[0], seq[1], seq[2]
+	if i0.Op != OpIncGetIndexAdd || i1.Op != OpIncGetIndexAdd || i2.Op != OpIncGetIndexAdd {
 		return false
 	}
-	accReg := n2.A
-	if mn1.B != n.B || mn2.B != n.B ||
-		ma1.A != accReg || ma1.B != accReg || ma1.C != mn1.A ||
-		ma2.B != accReg || ma2.C != mn2.A {
+	acc, arr := i0.A, i0.B
+	if i1.A != acc || i1.B != arr || i2.A != acc || i2.B != arr {
 		return false
 	}
-	// Check MayWrite hazards across the 9-instruction window:
-	// - n.B (array receiver) is reused by mn1 (seq[4]) and mn2 (seq[7]), so seq[1:7] must not write it.
-	// - accReg is held in a local across seq[3:5] and seq[6:8], so neither range may write it.
-	// - m1.B is written at seq[3] and must not be clobbered by seq[4:9].
-	// - m2.B is read and written eagerly alongside seq[3], so seq[2:6] and seq[7:9] must not write it.
-	return !MayWriteRange(seq, 1, 7, int(n.B)) &&
-		!MayWriteRange(seq, 3, 5, int(accReg)) &&
-		!MayWriteRange(seq, 6, 8, int(accReg)) &&
-		!MayWriteRange(seq, 4, 9, int(m1.B)) &&
-		!MayWriteRange(seq, 2, 6, int(m2.B)) &&
-		!MayWriteRange(seq, 7, 9, int(m2.B))
+	return acc != arr &&
+		i0.C != acc && i0.C != arr &&
+		i1.C != acc && i1.C != arr &&
+		i2.C != acc && i2.C != arr &&
+		i0.C != i1.C && i0.C != i2.C && i1.C != i2.C
 }
 
 func fusionPair(first, second Instr, pc int) bool {
 	switch first.Op {
 	case OpGetGlobal, OpGetGlobalOrUndef,
 		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
-		OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
+		OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
 	case OpAdd:
@@ -255,6 +225,13 @@ func fusionPair(first, second Instr, pc int) bool {
 	case OpMul:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
 			(second.Op == OpSetIndex && second.C == first.A)
+	case OpMulAddAcc:
+		return (second.Op == OpSetIndex && second.C == first.A) ||
+			(second.Op == OpMul && (second.B == first.A) != (second.C == first.A))
+	case OpMulSubAcc:
+		return second.Op == OpSetIndex && second.C == first.A
+	case OpPostIncGetIndex:
+		return (second.Op == OpShrK || second.Op == OpBitAndK) && second.B == first.A
 	case OpGetIndex:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
 			((second.Op == OpBitAndK || second.Op == OpShrK) && second.B == first.A)
@@ -299,27 +276,20 @@ func fusionTriple(seq []Instr) bool {
 	case OpInc:
 		return second.Op == OpGetUpval && (third.Op == OpLoopLt || third.Op == OpLoopLe) &&
 			third.B == first.A && third.C == second.A && !MayWriteRange(seq, 1, 2, int(first.A))
-	case OpIncGetIndex:
-		return second.Op == OpGetIndex && second.C == first.A &&
-			third.Op == OpAdd && (third.B == second.A) != (third.C == second.A)
 	case OpPostInc:
 		return first.A != first.B &&
 			second.Op == OpBitAndK && !MayWriteRange(seq, 1, 2, int(first.A)) && !mayReadRange(seq, 1, 2, int(first.A)) &&
 			third.Op == OpSetIndex &&
 			third.B == first.A && third.C == second.A &&
 			third.A != first.A && third.A != second.A
-	case OpPostIncGetIndex:
-		return second.Op == OpGetIndex && second.C == first.A &&
-			(third.Op == OpShrK || third.Op == OpBitAndK) && third.B == second.A
 	case OpInstanceof:
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	case OpMulAdd:
-		return second.Op == OpAdd &&
-			(third.Op == OpSetIndex && third.C == second.A ||
-				third.Op == OpMul && (third.B == second.A) != (third.C == second.A))
+		return second.Op == OpExtra &&
+			(third.Op == OpSetIndex && third.C == first.A ||
+				third.Op == OpMul && (third.B == first.A) != (third.C == first.A))
 	case OpMulSub:
-		return second.Op == OpSub && second.C == first.A && second.B != first.A &&
-			third.Op == OpSetIndex && third.C == second.A
+		return second.Op == OpExtra && third.Op == OpSetIndex && third.C == first.A
 	case OpShrK:
 		return second.Op == OpShrK && second.B != first.A && second.A != first.A &&
 			third.Op == OpAdd &&
@@ -344,17 +314,11 @@ func CanFusePair(code []Instr, pc int) bool {
 		return next.Op == OpGetProp
 	case OpGetPropChain:
 		return (next.Op == OpGetProp || next.Op == OpGetPropChain) && next.B == first.A
-	case OpIncGetIndex, OpPostIncGetIndex:
-		return next.Op == OpGetIndex && next.C == first.A
-	case OpMulAdd:
-		return next.Op == OpAdd && (next.B == first.A) != (next.C == first.A)
-	case OpMulSub:
-		return next.Op == OpSub && next.C == first.A && next.B != first.A
 	case OpGetMethod:
 		return next.Op == OpCall && next.B == first.A
 	case OpIterNextPair:
 		return next.Op == OpIterNext && next.B == first.B
-	case OpInstanceof:
+	case OpInstanceof, OpMulAdd, OpMulSub:
 		return first.FuseCompound() && fusionTriple(code[pc:second+1])
 	}
 	return false
@@ -374,10 +338,10 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if second != pc+1 || third != pc+2 {
 		return false
 	}
-	if code[pc].Op == OpBitAndK {
-		return code[pc].FuseNext() && code[second].FuseNext() && canFuseBitAndShlAdd(code, pc)
-	}
 	if code[pc].FuseCompound() && fusionTriple(code[pc:pc+3]) {
+		return true
+	}
+	if code[pc].Flags&FlagUnrollIncGetIndex != 0 && canUnrollIncGetIndex(code[pc:pc+3]) {
 		return true
 	}
 	return code[pc].Op == OpGetPropAdd && CanPromoteGetPropAdd(code, pc)
@@ -403,42 +367,7 @@ func CanPromoteGetPropAdd(code []Instr, pc int) bool {
 
 // WritesAUnconditionally reports whether code[pc] always writes register A on normal completion.
 func WritesAUnconditionally(code []Instr, pc int) bool {
-	in := code[pc]
-	return in.Op.UnconditionalDefA() && !in.Discard() && !SkipsDestWriteWhenFused(code, pc)
-}
-
-// SkipsDestWriteWhenFused reports whether fusion may elide the destination write at pc.
-func SkipsDestWriteWhenFused(code []Instr, pc int) bool {
-	return fusedConsumer(code, pc) >= 0
-}
-
-// fusedConsumer returns the PC that consumes the elided result, or -1.
-func fusedConsumer(code []Instr, pc int) int {
-	if pc < 0 || pc >= len(code) {
-		return -1
-	}
-	switch code[pc].Op {
-	case OpMulAdd, OpMulSub:
-		return pc + 1
-	case OpBitAndK:
-		if IsBitAndShlAdd(code, pc) {
-			return pc + 2
-		}
-	}
-	return -1
-}
-
-func canFuseBitAndShlAdd(code []Instr, pc int) bool {
-	first, second := code[pc], code[pc+1]
-	return first.Op == OpBitAndK && second.Op == OpShlK &&
-		fusionPair(first, second, pc) && fusionPair(second, code[pc+2], pc+1)
-}
-
-// IsBitAndShlAdd reports whether a fused shift and addition can skip writing
-// the destination of the [OpBitAndK] at pc.
-func IsBitAndShlAdd(code []Instr, pc int) bool {
-	return pc >= 0 && pc+2 < len(code) && code[pc+1].A == code[pc].A &&
-		code[pc+1].Discard() && canFuseBitAndShlAdd(code, pc)
+	return code[pc].Op.UnconditionalDefA()
 }
 
 // ClearFrom returns the first register from [Func.NumParams] on that a new frame must clear.
@@ -582,19 +511,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			in, x, ops := instrAt(code, pc)
 			var out uint64
 			def := clearedDef(code, pc, nclear)
-			if consumer := fusedConsumer(code, pc); consumer >= 0 {
-				// The fallback writes A. The fused consumer reads the result directly
-				// and leaves the old A live unless the consumer overwrites it.
-				if consumer < len(code) {
-					defA := uint64(1) << uint(in.A)
-					out = live[NextPC(code, pc)] &^ defA
-					c, cx, cops := instrAt(code, consumer)
-					out |= cops.readMask(c, cx, nclear) &^ defA
-					if skip := NextPC(code, consumer); skip < len(code) {
-						out |= live[skip] &^ clearedDef(code, consumer, nclear)
-					}
-				}
-			} else if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
+			if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
 					out |= live[next]
 					if flow == FlowNextOrSkip {

@@ -17,12 +17,11 @@ func FuzzFuncValidateAndTrimClear(f *testing.F) {
 		byte(bytecode.OpLoadInt), 0, 0, 1, 0,
 		byte(bytecode.OpReturn), 0, 0, 0, 0,
 	})
-	// Valid function with OpBitAndK + OpShlK(FlagDiscard) + OpAdd + OpReturn.
+	// Valid function with OpBitAndShlAdd + OpExtra + OpReturn.
 	f.Add([]byte{
 		4, 1, 4, 0, 1, 1, 0,
-		byte(bytecode.OpBitAndK), 0, 1, 0, 7,
-		byte(bytecode.OpShlK), byte(bytecode.FlagDiscard), 1, 1, 2,
-		byte(bytecode.OpAdd), 0, 2, 1, 0,
+		byte(bytecode.OpBitAndShlAdd), 0, 2, 0, 7,
+		byte(bytecode.OpExtra), 0, 2, 0, 0,
 		byte(bytecode.OpReturn), 0, 2, 0, 0,
 	})
 	// Function with a handler and OpExtra.
@@ -116,7 +115,6 @@ func FuzzFuncValidateAndTrimClear(f *testing.F) {
 		for pc := 0; pc < len(fn.Code); pc = bytecode.NextPC(fn.Code, pc) {
 			_ = bytecode.CanFusePair(fn.Code, pc)
 			_ = bytecode.CanFuseTriple(fn.Code, pc)
-			_ = bytecode.IsBitAndShlAdd(fn.Code, pc)
 		}
 
 		clearFrom := bytecode.ClearFrom(nil, fn)

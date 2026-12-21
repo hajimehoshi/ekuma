@@ -89,28 +89,15 @@ func TraceShortcut(t *testing.T, f heap.Value, op bytecode.Opcode, bypass bool, 
 			t.Fatal("expected a call of the loaded method after OpGetMethod")
 		}
 	case bytecode.OpMulAdd:
-		if add := code[site+1]; add.Op != bytecode.OpAdd || (add.B == code[site].A) == (add.C == code[site].A) {
-			t.Fatal("expected an addition of the product after OpMulAdd")
+		if code[site+1].Op != bytecode.OpExtra {
+			t.Fatal("expected OpExtra after OpMulAdd")
 		}
 		if bypass {
-			code = slices.Clone(code)
-			code[site].Op = bytecode.OpMul
-			fp.SetCode(code)
+			SetBypassAllFastPaths(executionContextOf(fp.Realm()), true)
 		}
 	case bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex:
-		read := code[site+1]
-		if read.Op != bytecode.OpGetIndex || read.C != code[site].A {
-			t.Fatalf("expected an index read with the key of %v after it", op)
-		}
 		if bypass {
-			// Give this VM its own copy, where the increment does not run the read.
-			code = slices.Clone(code)
-			if op == bytecode.OpIncGetIndex {
-				code[site].Op = bytecode.OpInc
-			} else {
-				code[site].Op = bytecode.OpPostInc
-			}
-			fp.SetCode(code)
+			SetBypassAllFastPaths(executionContextOf(fp.Realm()), true)
 		}
 	case bytecode.OpIterNextPair:
 		if code[site+1].Op != bytecode.OpExtra || code[site+2].Op != bytecode.OpIterNext {
@@ -157,7 +144,7 @@ const ValidateExec = validateExec
 func TraceQuietMultiplications(f heap.Value, count *int) {
 	fp := heap.ObjectFn(heap.ValueRawObject(f)).Code()
 	executionContextOf(fp.Realm()).checks.observeSteps(func(current *heap.FuncProto, pc int) {
-		if current != fp || fp.Code()[pc].Op != bytecode.OpMulAdd {
+		if current != fp || (fp.Code()[pc].Op != bytecode.OpMulAdd && fp.Code()[pc].Op != bytecode.OpMulAddAcc) {
 			return
 		}
 		var callers [8]uintptr
@@ -297,7 +284,7 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 	for i := 0; i < len(cp.Code); i++ {
 		in := &cp.Code[i]
 		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex |
-			bytecode.FlagAccumulate | bytecode.FlagDiscard
+			bytecode.FlagAccumulate | bytecode.FlagUnusedResult
 		if base, ok := in.Op.UnfuseTo(); ok {
 			in.Op = base
 			continue

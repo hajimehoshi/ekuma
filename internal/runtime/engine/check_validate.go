@@ -417,15 +417,6 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []heap.Value) {
 			}
 		}
 	}
-	if code[s.pc].Flags&bytecode.FlagUnrollIncGetIndex != 0 && s.pc+8 < len(code) {
-		b, r := ag.fitsRange(s, regs, pc, s.pc, s.pc+8)
-		if r && b < 0 {
-			return
-		}
-		if r && !reached {
-			bad, reached = b, r
-		}
-	}
 	switch {
 	case !reached && code[s.pc].Op.IsTailCall():
 		// The callee took the place of the frame.

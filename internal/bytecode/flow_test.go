@@ -343,50 +343,6 @@ func TestTrimClear(t *testing.T) {
 	})
 }
 
-func TestMarkFusionsClearsStalePostIncDiscard(t *testing.T) {
-	f := &bytecode.Func{
-		NumRegs: 5,
-		Code: []bytecode.Instr{
-			{
-				Op:    bytecode.OpPostInc,
-				A:     2,
-				B:     1,
-				Flags: bytecode.FlagDiscard,
-			},
-			{
-				Op: bytecode.OpBitAndK,
-				A:  3,
-				B:  4,
-				C:  0,
-			},
-			{
-				Op: bytecode.OpSeal,
-				A:  3,
-			},
-			{
-				Op: bytecode.OpSetIndex,
-				A:  0,
-				B:  2,
-				C:  3,
-			},
-			{
-				Op: bytecode.OpReturn,
-				A:  0,
-			},
-		},
-	}
-	f.MarkFusions(nil)
-	if f.Code[0].FuseCompound() {
-		t.Errorf("Code[0].FuseCompound = true, want false")
-	}
-	if f.Code[0].Flags&bytecode.FlagDiscard != 0 {
-		t.Errorf("Code[0].Flags still has FlagDiscard after MarkFusions")
-	}
-	if err := f.Validate(); err != nil {
-		t.Errorf("Validate() = %v, want nil", err)
-	}
-}
-
 func TestFlowRegisterRangeOverflow(t *testing.T) {
 	code := []bytecode.Instr{
 		{
@@ -428,59 +384,43 @@ func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
 		wantFlags bytecode.InstrFlags
 	}{
 		{
-			name:    "OpCall_discard_mismatch",
+			name:    "OpCall_unused_mismatch",
 			numRegs: 4,
 			code: []bytecode.Instr{
-				{Op: bytecode.OpCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagUnusedResult},
 				{Op: bytecode.OpReturn, A: 0},
 			},
 		},
 		{
-			name:    "OpCallUndef_discard_mismatch",
+			name:    "OpCallUndef_unused_mismatch",
 			numRegs: 4,
 			code: []bytecode.Instr{
-				{Op: bytecode.OpCallUndef, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpCallUndef, A: 0, B: 1, C: 0, Flags: bytecode.FlagUnusedResult},
 				{Op: bytecode.OpReturn, A: 0},
 			},
 		},
 		{
-			name:    "OpCallCall_discard_mismatch",
+			name:    "OpCallCall_unused_mismatch",
 			numRegs: 4,
 			code: []bytecode.Instr{
-				{Op: bytecode.OpCallCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpCallCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagUnusedResult},
 				{Op: bytecode.OpReturn, A: 0},
 			},
 		},
 		{
-			name:    "OpGetIndex_discard_no_consumer",
+			name:    "OpCall_unused_kept_when_valid",
 			numRegs: 4,
 			code: []bytecode.Instr{
-				{Op: bytecode.OpGetIndex, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpReturn, A: 2},
+				{Op: bytecode.OpCall, A: 1, B: 1, C: 0, Flags: bytecode.FlagUnusedResult},
+				{Op: bytecode.OpReturn, A: 0},
 			},
+			wantFlags: bytecode.FlagUnusedResult,
 		},
 		{
-			name:    "OpShrK_discard_no_add",
-			numRegs: 4,
-			code: []bytecode.Instr{
-				{Op: bytecode.OpShrK, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpReturn, A: 2},
-			},
-		},
-		{
-			name:    "OpShlK_discard_both_same_operand",
-			numRegs: 4,
-			code: []bytecode.Instr{
-				{Op: bytecode.OpShlK, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 3, B: 2, C: 2},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-		},
-		{
-			name:    "OpMove_discard_unsupported",
+			name:    "OpMove_unused_unsupported",
 			numRegs: 3,
 			code: []bytecode.Instr{
-				{Op: bytecode.OpMove, A: 1, B: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpMove, A: 1, B: 0, Flags: bytecode.FlagUnusedResult},
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		},
@@ -493,22 +433,21 @@ func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
 			},
 		},
 		{
+			name:    "OpMulAddAcc_accumulate_kept",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMulAddAcc, A: 2, B: 0, C: 1, Flags: bytecode.FlagAccumulate},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+			wantFlags: bytecode.FlagAccumulate,
+		},
+		{
 			name:    "OpSub_accumulate_unsupported",
 			numRegs: 4,
 			code: []bytecode.Instr{
 				{Op: bytecode.OpSub, A: 0, B: 0, C: 1, Flags: bytecode.FlagAccumulate},
 				{Op: bytecode.OpReturn, A: 0},
 			},
-		},
-		{
-			name:    "OpPostIncGetIndex_discard_kept_when_valid",
-			numRegs: 4,
-			code: []bytecode.Instr{
-				{Op: bytecode.OpPostIncGetIndex, A: 2, B: 1, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 2},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-			wantFlags: bytecode.FlagDiscard,
 		},
 	}
 
@@ -529,109 +468,46 @@ func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
 	}
 }
 
-func TestTrimClearMulAddMulSub(t *testing.T) {
+func TestTrimClearSuperInstructions(t *testing.T) {
 	tests := []struct {
 		name      string
 		code      []bytecode.Instr
 		wantClear int
 	}{
 		{
-			name: "OpMulAdd dead temp is trimmed",
+			name: "OpMulAdd writes destination unconditionally",
 			code: []bytecode.Instr{
 				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 2},
+				{Op: bytecode.OpExtra, A: 0, B: 0},
+				{Op: bytecode.OpReturn, A: 3},
 			},
 			wantClear: 2,
 		},
 		{
-			name: "OpMulAdd live temp after OpAdd is preserved",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-			wantClear: 4,
-		},
-		{
-			name: "OpMulSub dead temp is trimmed",
+			name: "OpMulSub writes destination unconditionally",
 			code: []bytecode.Instr{
 				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
-				{Op: bytecode.OpReturn, A: 2},
-			},
-			wantClear: 2,
-		},
-		{
-			name: "OpMulSub live temp after OpSub is preserved",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
-				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
+				{Op: bytecode.OpExtra, A: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},
-			wantClear: 4,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &bytecode.Func{
-				NumParams: 2,
-				NumClear:  4,
-				NumRegs:   4,
-				Code:      tc.code,
-			}
-			if got := bytecode.TrimClear(nil, f, 2); got != tc.wantClear {
-				t.Errorf("TrimClear = %d, want %d", got, tc.wantClear)
-			}
-		})
-	}
-}
-
-func TestTrimClearBitAndKShlDiscardAdd(t *testing.T) {
-	tests := []struct {
-		name      string
-		code      []bytecode.Instr
-		wantClear int
-	}{
-		{
-			name: "fused dead temp is trimmed",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
-				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 0},
-			},
 			wantClear: 2,
 		},
 		{
-			name: "fused live temp after OpAdd is preserved",
+			name: "OpMulAddAcc reads accumulator before writing",
 			code: []bytecode.Instr{
-				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
-				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
+				{Op: bytecode.OpMulAddAcc, A: 3, B: 0, C: 1},
 				{Op: bytecode.OpReturn, A: 3},
 			},
 			wantClear: 4,
 		},
 		{
-			name: "shift without FlagDiscard writes the shared destination",
+			name: "OpBitAndShlAdd reads accumulator before writing",
 			code: []bytecode.Instr{
-				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
-				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8},
-				{Op: bytecode.OpAdd, A: 0, B: 3, C: 0},
+				{Op: bytecode.OpBitAndShlAdd, A: 3, B: 0, C: 0xff},
+				{Op: bytecode.OpExtra, A: 8, B: 0},
 				{Op: bytecode.OpReturn, A: 3},
 			},
-			wantClear: 2,
-		},
-		{
-			name: "non-accumulating OpAdd cannot skip the mask write",
-			code: []bytecode.Instr{
-				{Op: bytecode.OpBitAndK, A: 3, B: 0, C: 0xff},
-				{Op: bytecode.OpShlK, A: 3, B: 3, C: 8, Flags: bytecode.FlagDiscard},
-				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
-				{Op: bytecode.OpReturn, A: 3},
-			},
-			wantClear: 2,
+			wantClear: 4,
 		},
 	}
 	for _, tc := range tests {
@@ -676,12 +552,12 @@ func TestFusionStepFlags(t *testing.T) {
 				Op: bytecode.OpJumpIf,
 			},
 			{
-				Op: bytecode.OpMulSub,
+				Op: bytecode.OpGetPropChain,
 				A:  1,
 			},
 			{
-				Op: bytecode.OpSub,
-				C:  1,
+				Op: bytecode.OpGetProp,
+				B:  1,
 			},
 		},
 	}
@@ -693,6 +569,6 @@ func TestFusionStepFlags(t *testing.T) {
 		t.Error("marked instructions reject a fused step")
 	}
 	if f.Code[6].FuseNext() || !bytecode.CanFusePair(f.Code, 6) {
-		t.Error("OpMulSub must be coupled without FlagFuseNext")
+		t.Error("OpGetPropChain must be coupled without FlagFuseNext")
 	}
 }

@@ -168,6 +168,8 @@ func TestResultConvention(t *testing.T) {
 		"OpGetArgsLength":   true,
 		"OpGetArgsIndex":    true,
 		"OpGetArgsIndexInt": true,
+		"OpIncGetIndex":     true,
+		"OpIncGetIndexAdd":  true,
 		"OpTailCallFwd":     true,
 		"OpIterNext":        true,
 		"OpIterNextPair":    true,

@@ -12,31 +12,24 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// hasUnrollableIncGetIndex reports whether code contains the 3x OpIncGetIndex + OpGetIndex + OpAdd
-// sequence targeted by the unrolled fast path in (*agent).execFast, whether the first OpGetIndex
-// overwrites its own receiver register (n.A == n.B), and whether FlagUnrollIncGetIndex is set.
-func hasUnrollableIncGetIndex(code []bytecode.Instr) (found, receiverOverwritten, unrollFlag bool) {
-	for pc := 0; pc+8 < len(code); pc++ {
-		i := code[pc]
-		n := code[pc+1]
-		m1 := code[pc+3]
-		mn1 := code[pc+4]
-		m2 := code[pc+6]
-		mn2 := code[pc+7]
-		if i.Op == bytecode.OpIncGetIndex && i.FuseCompound() &&
-			m1.Op == bytecode.OpIncGetIndex && m1.FuseCompound() && m1.A == m1.B &&
-			m2.Op == bytecode.OpIncGetIndex && m2.FuseCompound() && m2.A == m2.B &&
-			mn1.B == n.B && mn2.B == n.B {
+// hasUnrollableIncGetIndex reports whether code contains three consecutive OpIncGetIndexAdd
+// instructions on the same array and accumulator, whether any register aliases, and whether
+// FlagUnrollIncGetIndex is set.
+func hasUnrollableIncGetIndex(code []bytecode.Instr) (found, aliased, unrollFlag bool) {
+	for pc := 0; pc+2 < len(code); pc++ {
+		i0, i1, i2 := code[pc], code[pc+1], code[pc+2]
+		if i0.Op == bytecode.OpIncGetIndexAdd && i1.Op == bytecode.OpIncGetIndexAdd && i2.Op == bytecode.OpIncGetIndexAdd &&
+			i1.A == i0.A && i1.B == i0.B && i2.A == i0.A && i2.B == i0.B {
 			found = true
-			if n.A == n.B {
-				receiverOverwritten = true
+			if i0.A == i0.B || i0.C == i1.C || i0.C == i2.C || i1.C == i2.C {
+				aliased = true
 			}
-			if i.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+			if i0.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 				unrollFlag = true
 			}
 		}
 	}
-	return found, receiverOverwritten, unrollFlag
+	return found, aliased, unrollFlag
 }
 
 func TestIncGetIndexUnrollAliasing(t *testing.T) {
@@ -61,8 +54,10 @@ func TestIncGetIndexUnrollAliasing(t *testing.T) {
 			return [r, a, i0, i2];
 		}
 		function control(a, i0, i1, i2, s) {
-			const r = s + a[++i0] + a[++i1] + a[++i2];
-			return [r, i0, i1, i2];
+			s += a[++i0];
+			s += a[++i1];
+			s += a[++i2];
+			return [s, i0, i1, i2];
 		}
 
 		const arr = [];
@@ -105,30 +100,14 @@ func TestIncGetIndexUnrollAliasing(t *testing.T) {
 		}
 	}
 
-	// Verify the functions without receiver self-mutation in the subscript compile to the
-	// 3x OpIncGetIndex sequence targeted by the unrolled fast path.
-	for _, tc := range []struct {
-		name      string
-		wantAlias bool
-	}{
-		{"fReturn", true},
-		{"fWithState", true},
-		{"control", false},
-	} {
-		fn := heap.ObjectFn(get(tc.name).Object())
-		if fn == nil || fn.Code() == nil {
-			t.Fatalf("%s: missing compiled bytecode", tc.name)
-		}
-		found, aliased, unrollFlag := hasUnrollableIncGetIndex(fn.Code().Code())
-		if !found {
-			t.Fatalf("%s: did not emit 3x OpIncGetIndex fused sequence", tc.name)
-		}
-		if aliased != tc.wantAlias {
-			t.Fatalf("%s: receiverOverwritten = %t, want %t", tc.name, aliased, tc.wantAlias)
-		}
-		if unrollFlag == tc.wantAlias {
-			t.Fatalf("%s: FlagUnrollIncGetIndex = %t, want %t", tc.name, unrollFlag, !tc.wantAlias)
-		}
+	// Verify control compiles to the 3x OpIncGetIndexAdd sequence targeted by the unrolled fast path.
+	fn := heap.ObjectFn(get("control").Object())
+	if fn == nil || fn.Code() == nil {
+		t.Fatal("control: missing compiled bytecode")
+	}
+	found, aliased, unrollFlag := hasUnrollableIncGetIndex(fn.Code().Code())
+	if !found || aliased || !unrollFlag {
+		t.Fatalf("control: unroll = (found=%t, aliased=%t, unroll=%t), want (true, false, true)", found, aliased, unrollFlag)
 	}
 
 	checkNaN := func(name string, val heap.Value) {

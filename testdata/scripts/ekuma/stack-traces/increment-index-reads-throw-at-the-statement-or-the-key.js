@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "a[++i] and a[i++] throw at the start of the statement when the counter cannot be converted and at the key when the read fails, before and after reads that succeed"
+description: "a[++i] and a[i++] throw at the key for both counter conversion and index read failures, before and after reads that succeed"
 flags: [noStrict]
 ---*/
 
@@ -30,10 +30,10 @@ function postfix(a, i) {
 	return v;
 }
 for (var n = 0; n < 3; n++) {
-	assert.sameValue(where(() => prefix([1, 2], Symbol())), "20:2");
+	assert.sameValue(where(() => prefix([1, 2], Symbol())), "22:4");
 	assert.sameValue(where(() => prefix(null, 0)), "22:4");
 	assert.sameValue(prefix([1, 2], 0), 2);
-	assert.sameValue(where(() => postfix([1, 2], Symbol())), "27:2");
+	assert.sameValue(where(() => postfix([1, 2], Symbol())), "29:4");
 	assert.sameValue(where(() => postfix(null, 0)), "29:4");
 	assert.sameValue(postfix([1, 2], 0), 1);
 }

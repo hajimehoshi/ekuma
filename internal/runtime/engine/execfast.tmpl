@@ -712,133 +712,101 @@ outer:
 						continue
 					}
 				}
-			case bytecode.OpMulAdd:
-				a, b, fuse, fuse3 := i.A, i.B, i.FuseNext(), i.FuseCompound()
-				if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
-					prod := float64(x.Number() * y.Number())
-					next := &code[pc]
-					other := next.C
-					if other == a {
-						other = next.B
-					}
-					if z := &regs[other]; z.IsNumber() {
-						combined := prod + z.Number()
-						if fuse3 {
-							n2 := &code[pc+1]
-							if n2.Op == bytecode.OpMul {
-								mulOther := n2.C
-								if mulOther == next.A {
-									mulOther = n2.B
-								}
-								if w := regs[mulOther]; w.IsNumber() {
-									prod2 := float64(combined * w.Number())
-									if next.A != n2.A {
-										if next.A == other {
-											heap.ValueUpdateNumber(z, combined)
-										} else {
-											heap.SetNumber(&regs[next.A], combined)
+			case bytecode.OpMulAddAcc:
+				a, b, fuse := i.A, i.B, i.FuseNext()
+				if x, y, z := regs[b], regs[i.C], &regs[a]; x.IsNumber() && y.IsNumber() && z.IsNumber() {
+					combined := z.Number() + float64(x.Number()*y.Number())
+					heap.ValueUpdateNumber(z, combined)
+					if fuse {
+						n := &code[pc]
+						if n.Op == bytecode.OpSetIndex {
+							if ao, ak := heap.ValueRawObject(regs[n.A]), regs[n.B]; ao != nil && ak.IsNumber() {
+								if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
+									if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
+										if validateExec {
+											ag.checkStep(fp, pc, slices.Clip(regs))
 										}
+										heap.ObjectRaw(ao).SetNum(j, combined)
+										pc++
+										continue
 									}
-									heap.SetNumber(&regs[n2.A], prod2)
-									if n2.FuseNext() {
-										n3 := &code[pc+2]
-										if n3.Op == bytecode.OpSetIndex {
-											if ao, ak := heap.ValueRawObject(regs[n3.A]), regs[n3.B]; ao != nil && ak.IsNumber() {
-												if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
-													if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
-														if validateExec {
-															ag.checkStep(fp, pc+2, slices.Clip(regs))
-														}
-														heap.ObjectRaw(ao).SetNum(j, prod2)
-														pc += 3
-														continue
+								}
+							}
+						} else if n.Op == bytecode.OpMul {
+							mulOther := n.C
+							if mulOther == a {
+								mulOther = n.B
+							}
+							if w := regs[mulOther]; w.IsNumber() {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								heap.SetNumber(&regs[n.A], float64(combined*w.Number()))
+								pc++
+								continue
+							}
+						}
+					}
+					continue
+				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+					xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
+					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
+					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
+					if product := int64(lo); hi == uint64(product>>63) {
+						if sum, ok := heap.Add64(product, heap.ValueBigInt64Value(*z)); ok {
+							heap.SetBigInt64(z, sum)
+							continue
+						}
+					}
+				}
+			case bytecode.OpMulAdd:
+				a, b, fuse3 := i.A, i.B, i.FuseCompound()
+				ex := code[pc]
+				if x, y, z := regs[b], regs[i.C], &regs[ex.A]; x.IsNumber() && y.IsNumber() && z.IsNumber() {
+					combined := float64(x.Number()*y.Number()) + z.Number()
+					if fuse3 {
+						n2 := &code[pc+1]
+						if n2.Op == bytecode.OpMul {
+							mulOther := n2.C
+							if mulOther == a {
+								mulOther = n2.B
+							}
+							if w := regs[mulOther]; w.IsNumber() {
+								prod2 := float64(combined * w.Number())
+								if a != n2.A {
+									if a == ex.A {
+										heap.ValueUpdateNumber(z, combined)
+									} else {
+										heap.SetNumber(&regs[a], combined)
+									}
+								}
+								heap.SetNumber(&regs[n2.A], prod2)
+								if n2.FuseNext() {
+									n3 := &code[pc+2]
+									if n3.Op == bytecode.OpSetIndex {
+										if ao, ak := heap.ValueRawObject(regs[n3.A]), regs[n3.B]; ao != nil && ak.IsNumber() {
+											if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
+												if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
+													if validateExec {
+														ag.checkStep(fp, pc+2, slices.Clip(regs))
 													}
+													heap.ObjectRaw(ao).SetNum(j, prod2)
+													pc += 3
+													continue
 												}
 											}
 										}
 									}
-									pc += 2
-									continue
 								}
+								pc += 2
+								continue
+							}
+						} else {
+							if a == ex.A {
+								heap.ValueUpdateNumber(z, combined)
 							} else {
-								if next.A == other {
-									heap.ValueUpdateNumber(z, combined)
-								} else {
-									heap.SetNumber(&regs[next.A], combined)
-								}
-								if ao, ak := heap.ValueRawObject(regs[n2.A]), regs[n2.B]; ao != nil && ak.IsNumber() {
-									if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
-										if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
-											if validateExec {
-												ag.checkStep(fp, pc+1, slices.Clip(regs))
-											}
-											heap.ObjectRaw(ao).SetNum(j, combined)
-											pc += 2
-											continue
-										}
-									}
-								}
-								pc++
-								continue
+								heap.SetNumber(&regs[a], combined)
 							}
-						}
-						if next.A == other {
-							heap.ValueUpdateNumber(z, combined)
-						} else {
-							heap.SetNumber(&regs[next.A], combined)
-						}
-						pc++
-						continue
-					}
-					if a == b {
-						heap.ValueUpdateNumber(x, prod)
-					} else {
-						heap.SetNumber(&regs[a], prod)
-					}
-					if fuse {
-						goto addLoaded
-					}
-					continue
-				} else if heap.ValueIsBigInt64(*x) && heap.ValueIsBigInt64(y) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
-					xa, xb := heap.ValueBigInt64Value(*x), heap.ValueBigInt64Value(y)
-					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
-					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
-					if product := int64(lo); hi == uint64(product>>63) {
-						next := &code[pc]
-						addend := next.C
-						if addend == a {
-							addend = next.B
-						}
-						if z := regs[addend]; heap.ValueIsBigInt64(z) {
-							if sum, ok := heap.Add64(product, heap.ValueBigInt64Value(z)); ok {
-								heap.SetBigInt64(&regs[next.A], sum)
-								pc++
-								continue
-							}
-						}
-						heap.SetBigInt64(&regs[a], product)
-						continue
-					}
-				}
-			case bytecode.OpMulSub:
-				a, b, fuse3 := i.A, i.B, i.FuseCompound()
-				if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
-					prod := float64(x.Number() * y.Number())
-					next := &code[pc]
-					if validateExec {
-						if next.C != a || next.B == a {
-							panic("engine: OpMulSub operand mismatch")
-						}
-					}
-					if z := &regs[next.B]; z.IsNumber() {
-						combined := z.Number() - prod
-						if next.A == next.B {
-							heap.ValueUpdateNumber(z, combined)
-						} else {
-							heap.SetNumber(&regs[next.A], combined)
-						}
-						if fuse3 {
-							n2 := &code[pc+1]
 							if ao, ak := heap.ValueRawObject(regs[n2.A]), regs[n2.B]; ao != nil && ak.IsNumber() {
 								if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
 									if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
@@ -851,32 +819,106 @@ outer:
 									}
 								}
 							}
+							pc++
+							continue
 						}
-						pc++
-						continue
 					}
-					if a == b {
-						heap.ValueUpdateNumber(x, prod)
+					if a == ex.A {
+						heap.ValueUpdateNumber(z, combined)
 					} else {
-						heap.SetNumber(&regs[a], prod)
+						heap.SetNumber(&regs[a], combined)
 					}
+					pc++
 					continue
-				} else if heap.ValueIsBigInt64(*x) && heap.ValueIsBigInt64(y) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
-					xa, xb := heap.ValueBigInt64Value(*x), heap.ValueBigInt64Value(y)
+				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+					xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
 					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
 					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
 					if product := int64(lo); hi == uint64(product>>63) {
-						next := &code[pc]
-						if z := regs[next.B]; heap.ValueIsBigInt64(z) {
-							if diff, ok := heap.Sub64(heap.ValueBigInt64Value(z), product); ok {
-								heap.SetBigInt64(&regs[next.A], diff)
-								pc++
-								continue
+						if sum, ok := heap.Add64(product, heap.ValueBigInt64Value(*z)); ok {
+							heap.SetBigInt64(&regs[a], sum)
+							pc++
+							continue
+						}
+					}
+				}
+			case bytecode.OpMulSubAcc:
+				a, b, fuse := i.A, i.B, i.FuseNext()
+				if x, y, z := regs[b], regs[i.C], &regs[a]; x.IsNumber() && y.IsNumber() && z.IsNumber() {
+					combined := z.Number() - float64(x.Number()*y.Number())
+					heap.ValueUpdateNumber(z, combined)
+					if fuse {
+						n := &code[pc]
+						if ao, ak := heap.ValueRawObject(regs[n.A]), regs[n.B]; ao != nil && ak.IsNumber() {
+							if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
+								if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.ObjectRaw(ao).SetNum(j, combined)
+									pc++
+									continue
+								}
 							}
 						}
-						heap.SetBigInt64(&regs[a], product)
-						continue
 					}
+					continue
+				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+					xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
+					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
+					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
+					if product := int64(lo); hi == uint64(product>>63) {
+						if diff, ok := heap.Sub64(heap.ValueBigInt64Value(*z), product); ok {
+							heap.SetBigInt64(z, diff)
+							continue
+						}
+					}
+				}
+			case bytecode.OpMulSub:
+				a, b, fuse3 := i.A, i.B, i.FuseCompound()
+				ex := code[pc]
+				if x, y, z := regs[b], regs[i.C], &regs[ex.A]; x.IsNumber() && y.IsNumber() && z.IsNumber() {
+					combined := z.Number() - float64(x.Number()*y.Number())
+					if a == ex.A {
+						heap.ValueUpdateNumber(z, combined)
+					} else {
+						heap.SetNumber(&regs[a], combined)
+					}
+					if fuse3 {
+						n2 := &code[pc+1]
+						if ao, ak := heap.ValueRawObject(regs[n2.A]), regs[n2.B]; ao != nil && ak.IsNumber() {
+							if j := int(ak.Number()); float64(j) == ak.Number() && heap.ObjectRaw(ao).HasWritableNums() {
+								if nums := heap.ObjectRaw(ao).Nums(); uint(j) < uint(len(nums)) {
+									if validateExec {
+										ag.checkStep(fp, pc+1, slices.Clip(regs))
+									}
+									heap.ObjectRaw(ao).SetNum(j, combined)
+									pc += 2
+									continue
+								}
+							}
+						}
+					}
+					pc++
+					continue
+				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+					xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
+					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
+					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
+					if product := int64(lo); hi == uint64(product>>63) {
+						if diff, ok := heap.Sub64(heap.ValueBigInt64Value(*z), product); ok {
+							heap.SetBigInt64(&regs[a], diff)
+							pc++
+							continue
+						}
+					}
+				}
+			case bytecode.OpBitAndShlAdd:
+				if x, y := regs[i.B], &regs[i.A]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) {
+					v := (int32(int64(x.Number())) & i.C) << (uint32(code[pc].A) & 31)
+					heap.ValueUpdateNumber(y, y.Number()+float64(v))
+					pc++
+					continue
 				}
 			case bytecode.OpDiv:
 				a, b := i.A, i.B
@@ -1046,21 +1088,6 @@ outer:
 								heap.SetNumber(&regs[a], float64(v))
 							}
 							shl := float64(v << (uint32(n.C) & 31))
-							if n.FuseNext() {
-								n2 := &code[pc+1]
-								other := n2.B
-								if other == nA {
-									other = n2.C
-								}
-								if y := &regs[other]; y.IsNumber() {
-									if n.Flags&bytecode.FlagDiscard == 0 {
-										heap.SetNumber(&regs[nA], shl)
-									}
-									heap.ValueUpdateNumber(y, y.Number()+shl)
-									pc += 2
-									continue
-								}
-							}
 							heap.SetNumber(&regs[nA], shl)
 							pc++
 							continue
@@ -1140,7 +1167,7 @@ outer:
 							if n2.A != a {
 								heap.SetNumber(&regs[a], res)
 							}
-							if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
+							if n2.A != n.A {
 								heap.SetNumber(&regs[n.A], res2)
 							}
 							heap.SetNumber(&regs[n2.A], res+res2)
@@ -1320,9 +1347,7 @@ outer:
 							if validateExec {
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
-							if n.Flags&bytecode.FlagDiscard == 0 {
-								heap.SetNumber(&regs[n.A], y.Number())
-							}
+							heap.SetNumber(&regs[n.A], y.Number())
 							if validateExec {
 								ag.checkStep(fp, pc+1, slices.Clip(regs))
 							}
@@ -1429,23 +1454,17 @@ outer:
 				if x := &regs[b]; x.IsNumber() {
 					k := x.Number()
 					heap.ValueUpdateNumber(x, k+1)
+					if a != b {
+						heap.SetNumber(&regs[a], k)
+					}
 					if !i.FuseCompound() {
-						if a != b {
-							heap.SetNumber(&regs[a], k)
-						}
 						if i.FuseNext() {
 							goto loopStep
 						}
 						continue
 					}
-					if i.Flags&bytecode.FlagDiscard == 0 && a != b {
-						heap.SetNumber(&regs[a], k)
-					}
 					j := int(k)
 					if float64(j) != k {
-						if i.Flags&bytecode.FlagDiscard != 0 && a != b {
-							heap.SetNumber(&regs[a], k)
-						}
 						continue
 					}
 					n := &code[pc]
@@ -1474,18 +1493,12 @@ outer:
 								continue
 							}
 						}
-						if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 && prev.A != prev.B {
-							heap.SetNumber(&regs[prev.A], float64(j))
-						}
 						if validateExec {
 							ag.checkStep(fp, pc, slices.Clip(regs))
 						}
 						heap.SetNumber(&regs[n.A], float64(v))
 						pc++
 						continue
-					}
-					if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 && prev.A != prev.B {
-						heap.SetNumber(&regs[prev.A], float64(j))
 					}
 					continue
 				}
@@ -1527,234 +1540,160 @@ outer:
 					goto loopStep
 				}
 			case bytecode.OpIncGetIndex:
-				fuse3, unroll := i.FuseCompound(), i.Flags&bytecode.FlagUnrollIncGetIndex != 0
-				if x := &regs[i.B]; x.IsNumber() {
+				if x := &regs[i.C]; x.IsNumber() {
 					k := x.Number() + 1
-					if i.A == i.B {
-						heap.ValueUpdateNumber(x, k)
-					} else {
-						heap.SetNumber(&regs[i.A], k)
-					}
-					// The next instruction is an OpGetIndex with the key k. It runs here only when it
-					// reads an element, as in its own fast path, and runs on its own otherwise.
-					n := &code[pc]
-					if o := heap.ValueRawObject(regs[n.B]); o != nil {
-						if j := int(k); float64(j) == k {
+					if j := int(k); float64(j) == k {
+						if o := heap.ValueRawObject(regs[i.B]); o != nil {
 							if heap.ObjectRaw(o).IsPackedNums() {
 								if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
-									val := nums[j]
-									if fuse3 {
-										n2 := &code[pc+1]
-										other := n2.B
-										if other == n.A {
-											other = n2.C
-										}
-										if y := &regs[other]; y.IsNumber() {
-											if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-												heap.SetNumber(&regs[n.A], val)
-											}
-											acc := y.Number() + val
-											accReg := n2.A
-											if unroll {
-												// fp.Code() is sliced so that the capacity of code need not stay live across the dispatch loop.
-												c := fp.Code()[pc+2 : pc+8]
-												x1, x2 := &regs[c[0].B], &regs[c[3].B]
-												if x1.IsNumber() && x2.IsNumber() {
-													k1, k2 := x1.Number()+1, x2.Number()+1
-													j1, j2 := int(k1), int(k2)
-													if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
-														heap.ValueUpdateNumber(x1, k1)
-														heap.ValueUpdateNumber(x2, k2)
-														v1, v2 := nums[j1], nums[j2]
-														acc1 := acc + v1
-														if c[1].Flags&bytecode.FlagDiscard == 0 {
-															heap.SetNumber(&regs[c[1].A], v1)
-														}
-														if c[4].Flags&bytecode.FlagDiscard == 0 {
-															heap.SetNumber(&regs[c[4].A], v2)
-														}
-														if ma2A := c[5].A; ma2A != accReg {
-															if accReg == other {
-																heap.ValueUpdateNumber(y, acc1)
-															} else {
-																heap.SetNumber(&regs[accReg], acc1)
-															}
-															heap.SetNumber(&regs[ma2A], acc1+v2)
-														} else if accReg == other {
-															heap.ValueUpdateNumber(y, acc1+v2)
-														} else {
-															heap.SetNumber(&regs[ma2A], acc1+v2)
-														}
-														pc += 8
-														continue
-													}
-												}
-											}
-											if accReg == other {
-												heap.ValueUpdateNumber(y, acc)
-											} else {
-												heap.SetNumber(&regs[accReg], acc)
-											}
-											pc += 2
-											continue
-										}
-									}
-									heap.SetNumber(&regs[n.A], val)
-									pc++
+									heap.ValueUpdateNumber(x, k)
+									heap.SetNumber(&regs[i.A], nums[j])
+									continue
 								}
 							} else if heap.ObjectRaw(o).IsPackedInts() {
-								// As for PackedNums.
 								if ints := heap.ObjectRaw(o).Ints(); uint(j) < uint(len(ints)) {
-									val := float64(ints[j])
-									if fuse3 {
-										n2 := &code[pc+1]
-										other := n2.B
-										if other == n.A {
-											other = n2.C
-										}
-										if y := &regs[other]; y.IsNumber() {
-											if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-												heap.SetNumber(&regs[n.A], val)
-											}
-											acc := y.Number() + val
-											accReg := n2.A
-											if unroll {
-												c := fp.Code()[pc+2 : pc+8]
-												x1, x2 := &regs[c[0].B], &regs[c[3].B]
-												if x1.IsNumber() && x2.IsNumber() {
-													k1, k2 := x1.Number()+1, x2.Number()+1
-													j1, j2 := int(k1), int(k2)
-													if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(ints)) && uint(j2) < uint(len(ints)) {
-														heap.ValueUpdateNumber(x1, k1)
-														heap.ValueUpdateNumber(x2, k2)
-														v1, v2 := float64(ints[j1]), float64(ints[j2])
-														acc1 := acc + v1
-														if c[1].Flags&bytecode.FlagDiscard == 0 {
-															heap.SetNumber(&regs[c[1].A], v1)
-														}
-														if c[4].Flags&bytecode.FlagDiscard == 0 {
-															heap.SetNumber(&regs[c[4].A], v2)
-														}
-														if ma2A := c[5].A; ma2A != accReg {
-															if accReg == other {
-																heap.ValueUpdateNumber(y, acc1)
-															} else {
-																heap.SetNumber(&regs[accReg], acc1)
-															}
-															heap.SetNumber(&regs[ma2A], acc1+v2)
-														} else if accReg == other {
-															heap.ValueUpdateNumber(y, acc1+v2)
-														} else {
-															heap.SetNumber(&regs[ma2A], acc1+v2)
-														}
-														pc += 8
-														continue
-													}
-												}
-											}
-											if accReg == other {
-												heap.ValueUpdateNumber(y, acc)
-											} else {
-												heap.SetNumber(&regs[accReg], acc)
-											}
-											pc += 2
-											continue
-										}
-									}
-									heap.SetNumber(&regs[n.A], val)
-									pc++
+									heap.ValueUpdateNumber(x, k)
+									heap.SetNumber(&regs[i.A], float64(ints[j]))
+									continue
 								}
 							} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 								if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
-									regs[n.A] = e
-									pc++
+									heap.ValueUpdateNumber(x, k)
+									regs[i.A] = e
+									continue
 								}
 							}
 						}
 					}
-					continue
+				}
+			case bytecode.OpIncGetIndexAdd:
+				unroll := i.Flags&bytecode.FlagUnrollIncGetIndex != 0
+				if x, y := &regs[i.C], &regs[i.A]; x.IsNumber() && y.IsNumber() {
+					k := x.Number() + 1
+					if j := int(k); float64(j) == k {
+						if o := heap.ValueRawObject(regs[i.B]); o != nil {
+							if heap.ObjectRaw(o).IsPackedNums() {
+								if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
+									heap.ValueUpdateNumber(x, k)
+									acc := y.Number() + nums[j]
+									if unroll {
+										c := fp.Code()[pc : pc+2]
+										x1, x2 := &regs[c[0].C], &regs[c[1].C]
+										if x1.IsNumber() && x2.IsNumber() {
+											k1, k2 := x1.Number()+1, x2.Number()+1
+											j1, j2 := int(k1), int(k2)
+											if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
+												heap.ValueUpdateNumber(x1, k1)
+												heap.ValueUpdateNumber(x2, k2)
+												heap.ValueUpdateNumber(y, acc+nums[j1]+nums[j2])
+												pc += 2
+												continue
+											}
+										}
+									}
+									heap.ValueUpdateNumber(y, acc)
+									continue
+								}
+							} else if heap.ObjectRaw(o).IsPackedInts() {
+								if ints := heap.ObjectRaw(o).Ints(); uint(j) < uint(len(ints)) {
+									heap.ValueUpdateNumber(x, k)
+									acc := y.Number() + float64(ints[j])
+									if unroll {
+										c := fp.Code()[pc : pc+2]
+										x1, x2 := &regs[c[0].C], &regs[c[1].C]
+										if x1.IsNumber() && x2.IsNumber() {
+											k1, k2 := x1.Number()+1, x2.Number()+1
+											j1, j2 := int(k1), int(k2)
+											if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(ints)) && uint(j2) < uint(len(ints)) {
+												heap.ValueUpdateNumber(x1, k1)
+												heap.ValueUpdateNumber(x2, k2)
+												heap.ValueUpdateNumber(y, acc+float64(ints[j1])+float64(ints[j2]))
+												pc += 2
+												continue
+											}
+										}
+									}
+									heap.ValueUpdateNumber(y, acc)
+									continue
+								}
+							} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
+								if e := heap.ObjectRaw(o).Elem(j); e.IsNumber() {
+									heap.ValueUpdateNumber(x, k)
+									heap.ValueUpdateNumber(y, y.Number()+e.Number())
+									continue
+								}
+							}
+						}
+					}
 				}
 			case bytecode.OpPostIncGetIndex:
-				// Only an integer key can read an element, and a counter that is not one takes the
-				// switch below. The test comes before the stores: a write barrier does not keep
-				// floating-point registers, so no float may be needed after the second store.
-				if x := &regs[i.B]; x.IsNumber() {
+				if x := &regs[i.C]; x.IsNumber() {
 					if k, j := x.Number(), int(x.Number()); float64(j) == k {
-						fuse3 := i.FuseCompound()
-						if i.Flags&bytecode.FlagDiscard == 0 {
-							heap.SetNumber(&regs[i.A], k)
-						}
-						heap.ValueUpdateNumber(x, k+1)
-						// As in OpIncGetIndex.
-						n := &code[pc]
-						if o := heap.ValueRawObject(regs[n.B]); o != nil {
+						if o := heap.ValueRawObject(regs[i.B]); o != nil {
+							fuse := i.FuseNext()
 							if heap.ObjectRaw(o).IsPackedNums() {
 								if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
 									val := nums[j]
-									if fuse3 && numconv.InInt64Range(val) {
-										n2 := &code[pc+1]
-										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-											heap.SetNumber(&regs[n.A], val)
+									heap.ValueUpdateNumber(x, k+1)
+									if fuse && numconv.InInt64Range(val) {
+										n := &code[pc]
+										if n.A != i.A {
+											heap.SetNumber(&regs[i.A], val)
 										}
 										iv := int32(int64(val))
-										if n2.Op == bytecode.OpShrK {
-											heap.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
+										if n.Op == bytecode.OpShrK {
+											heap.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
 										} else {
-											heap.SetNumber(&regs[n2.A], float64(iv&n2.C))
+											heap.SetNumber(&regs[n.A], float64(iv&n.C))
 										}
-										pc += 2
+										pc++
 										continue
 									}
-									heap.SetNumber(&regs[n.A], val)
-									pc++
+									heap.SetNumber(&regs[i.A], val)
 									continue
 								}
 							} else if heap.ObjectRaw(o).IsPackedInts() {
 								if ints := heap.ObjectRaw(o).Ints(); uint(j) < uint(len(ints)) {
 									iv := ints[j]
-									if fuse3 {
-										n2 := &code[pc+1]
-										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-											heap.SetNumber(&regs[n.A], float64(iv))
+									heap.ValueUpdateNumber(x, k+1)
+									if fuse {
+										n := &code[pc]
+										if n.A != i.A {
+											heap.SetNumber(&regs[i.A], float64(iv))
 										}
-										if n2.Op == bytecode.OpShrK {
-											heap.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
+										if n.Op == bytecode.OpShrK {
+											heap.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
 										} else {
-											heap.SetNumber(&regs[n2.A], float64(iv&n2.C))
+											heap.SetNumber(&regs[n.A], float64(iv&n.C))
 										}
-										pc += 2
+										pc++
 										continue
 									}
-									heap.SetNumber(&regs[n.A], float64(iv))
-									pc++
+									heap.SetNumber(&regs[i.A], float64(iv))
 									continue
 								}
 							} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 								if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
-									if fuse3 && e.IsNumber() && numconv.InInt64Range(e.Number()) {
-										n2 := &code[pc+1]
-										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-											heap.SetNumber(&regs[n.A], e.Number())
+									heap.ValueUpdateNumber(x, k+1)
+									if fuse && e.IsNumber() && numconv.InInt64Range(e.Number()) {
+										n := &code[pc]
+										if n.A != i.A {
+											heap.SetNumber(&regs[i.A], e.Number())
 										}
 										iv := int32(int64(e.Number()))
-										if n2.Op == bytecode.OpShrK {
-											heap.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
+										if n.Op == bytecode.OpShrK {
+											heap.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
 										} else {
-											heap.SetNumber(&regs[n2.A], float64(iv&n2.C))
+											heap.SetNumber(&regs[n.A], float64(iv&n.C))
 										}
-										pc += 2
+										pc++
 										continue
 									}
-									regs[n.A] = e
-									pc++
+									regs[i.A] = e
 									continue
 								}
 							}
 						}
-						if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 {
-							heap.SetNumber(&regs[prev.A], float64(j))
-						}
-						continue
 					}
 				}
 			// {{GEN:CMP_BRANCH_OPS}}
@@ -2016,51 +1955,6 @@ outer:
 															goto addLoaded
 														}
 														continue
-													}
-												}
-											}
-										}
-									case heap.LeafParamInstanceof:
-										if gc := leaf.Global(); gc.Holder() != nil && heap.ObjectShape(gc.Holder()) == gc.Shape() && !heap.PollerInterrupted(&ag.space.Poller) {
-											gv := *gc.Ref()
-											if co := heap.ValueRawObject(gv); co != nil {
-												lc := leaf.Cache()
-												if heap.ObjectShape(co) == lc.Shape() && lc.Kind() == heap.CacheOwn && lc.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ObjectClass(co) == heap.ClassFunction && heap.ObjectFn(co) != nil && heap.ObjectFn(co).Bound() == nil {
-													if p := heap.ObjectRaw(co).Slot(int(lc.Slot())); p.IsObject() {
-														r, known := false, true
-														if int(leaf.Index()) < argc {
-															if o := regs[first+int(leaf.Index())]; o.IsObject() {
-																//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
-																for steps, h := 0, heap.ValueRawObject(o); ; steps++ {
-																	if steps >= poll.Interval {
-																		known = false
-																		break
-																	}
-																	if heap.ObjectClass(h) == heap.ClassProxy {
-																		known = false
-																		break
-																	}
-																	if h = heap.ObjectShape(h).Proto(); h == nil {
-																		break
-																	}
-																	if h == heap.ValueRawObject(p) {
-																		r = true
-																		break
-																	}
-																}
-															}
-														}
-														if known {
-															if validateExec {
-																var arg heap.Value
-																if int(leaf.Index()) < argc {
-																	arg = regs[first+int(leaf.Index())]
-																}
-																ag.active.checkLeafParamInstanceof(c, f, arg, co, r)
-															}
-															regs[a] = heap.Bool(r)
-															continue
-														}
 													}
 												}
 											}

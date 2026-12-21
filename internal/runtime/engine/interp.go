@@ -623,21 +623,87 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				continue
 			}
 			goto arith
-		case bytecode.OpMul, bytecode.OpMulAdd, bytecode.OpMulSub:
+		case bytecode.OpMul:
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt() && y.IsBigInt() {
-				if i.Op == bytecode.OpMulAdd && ag.active.tryMulAddBigInts(regs, fp.Code(), pc-1) {
-					accumulate := fp.Code()[pc].Accumulate()
-					pc++
-					if accumulate {
-						enterQuiet = true
-					}
-					continue
-				}
 				regs[i.A] = ag.active.mulBigInts(x, y)
 				continue
 			}
 			goto arith
+		case bytecode.OpMulAddAcc:
+			if regs[i.B].IsBigInt() && regs[i.C].IsBigInt() && regs[i.A].IsBigInt() {
+				if ag.active.tryMulAddBigInts(regs, i.A, i.B, i.C, i.A, pc, i.Accumulate()) {
+					if i.Accumulate() {
+						enterQuiet = true
+					}
+					continue
+				}
+			}
+			lhs := regs[i.A]
+			prod := ag.active.arith(bytecode.OpMul, regs[i.B], regs[i.C])
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			res := ag.active.addValues(lhs, prod)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = res
+		case bytecode.OpMulAdd:
+			ex := fp.Code()[pc]
+			pc++
+			if regs[i.B].IsBigInt() && regs[i.C].IsBigInt() && regs[ex.A].IsBigInt() {
+				if ag.active.tryMulAddBigInts(regs, i.A, i.B, i.C, ex.A, pc, false) {
+					continue
+				}
+			}
+			if ex.B == 0 {
+				lhs := regs[ex.A]
+				prod := ag.active.arith(bytecode.OpMul, regs[i.B], regs[i.C])
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				res := ag.active.addValues(lhs, prod)
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				regs[i.A] = res
+			} else {
+				prod := ag.active.arith(bytecode.OpMul, regs[i.B], regs[i.C])
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				res := ag.active.addValues(prod, regs[ex.A])
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				regs[i.A] = res
+			}
+		case bytecode.OpMulSubAcc:
+			lhs := regs[i.A]
+			prod := ag.active.arith(bytecode.OpMul, regs[i.B], regs[i.C])
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			res := ag.active.arith(bytecode.OpSub, lhs, prod)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = res
+		case bytecode.OpMulSub:
+			ex := fp.Code()[pc]
+			pc++
+			lhs := regs[ex.A]
+			prod := ag.active.arith(bytecode.OpMul, regs[i.B], regs[i.C])
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			res := ag.active.arith(bytecode.OpSub, lhs, prod)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = res
+		case bytecode.OpBitAndShlAdd:
+			ex := fp.Code()[pc]
+			pc++
+			if ex.B == 0 {
+				lhs := regs[i.A]
+				bit := ag.active.arith(bytecode.OpBitAnd, regs[i.B], heap.Number(float64(i.C)))
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				shl := ag.active.arith(bytecode.OpShl, bit, heap.Number(float64(ex.A)))
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				res := ag.active.addValues(lhs, shl)
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				regs[i.A] = res
+			} else {
+				bit := ag.active.arith(bytecode.OpBitAnd, regs[i.B], heap.Number(float64(i.C)))
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				shl := ag.active.arith(bytecode.OpShl, bit, heap.Number(float64(ex.A)))
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				res := ag.active.addValues(shl, regs[i.A])
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				regs[i.A] = res
+			}
 		case bytecode.OpBitOr:
 			x, y := regs[i.B], regs[i.C]
 			if (x.IsNumber() || x.IsString()) && (y.IsNumber() || y.IsString()) {
@@ -758,8 +824,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			v := ag.active.ToNumeric(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
-		case bytecode.OpPostInc, bytecode.OpPostDec, bytecode.OpPostIncGetIndex:
-			// After an OpPostIncGetIndex, the next instruction runs on its own.
+		case bytecode.OpPostInc, bytecode.OpPostDec:
 			x := regs[i.B]
 			d := int64(1)
 			if i.Op == bytecode.OpPostDec {
@@ -779,6 +844,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			stepped := ag.active.step(v, d)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.B] = stepped
+		case bytecode.OpPostIncGetIndex:
+			obj := regs[i.B]
+			v := ag.active.ToNumeric(regs[i.C])
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			stepped := ag.active.step(v, 1)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.C] = stepped
+			receiver, key = obj, v
+			goto readProperty
 		case bytecode.OpToString:
 			x := regs[i.B]
 			if !x.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(x)) == heap.KindString {
@@ -813,8 +887,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			enterQuiet = true
 		case bytecode.OpTypeof:
 			regs[i.A] = heap.SpaceTypeofValue(&ag.space, regs[i.B])
-		case bytecode.OpInc, bytecode.OpDec, bytecode.OpIncGetIndex:
-			// After an OpIncGetIndex, the next instruction runs on its own.
+		case bytecode.OpInc, bytecode.OpDec:
 			x := regs[i.B]
 			d := int64(1)
 			if i.Op == bytecode.OpDec {
@@ -830,6 +903,26 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			v := ag.active.step(x, d)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
+		case bytecode.OpIncGetIndex:
+			obj := regs[i.B]
+			v := ag.active.step(regs[i.C], 1)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.C] = v
+			receiver, key = obj, v
+			goto readProperty
+		case bytecode.OpIncGetIndexAdd:
+			lhs, obj := regs[i.A], regs[i.B]
+			k := ag.active.step(regs[i.C], 1)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.C] = k
+			elem, getter := ag.active.getValue(obj, k)
+			if getter != nil {
+				elem = ag.active.Call(getter, obj)
+			}
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			res := ag.active.addValues(lhs, elem)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = res
 
 		case bytecode.OpLt:
 			x, y := regs[i.B], regs[i.C]
@@ -1961,11 +2054,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 	arith:
 		{
-			op := i.Op
-			if op == bytecode.OpMulAdd || op == bytecode.OpMulSub {
-				op = bytecode.OpMul
-			}
-			v := ag.active.arith(op, regs[i.B], regs[i.C])
+			v := ag.active.arith(i.Op, regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 			continue
@@ -1994,7 +2083,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			switch i.Op {
 			case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod, bytecode.OpGetLength, bytecode.OpGetArgsLength:
 				val, getter = ag.active.getNamedAtSite(receiver, name, site)
-			case bytecode.OpGetIndex, bytecode.OpGetArgsIndex:
+			case bytecode.OpGetIndex, bytecode.OpGetArgsIndex, bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex:
 				val, getter = ag.active.getValue(receiver, key)
 			case bytecode.OpGetIndexInt, bytecode.OpGetArgsIndexInt:
 				val, getter = ag.active.getIndex(receiver, uint32(i.C))
@@ -2197,7 +2286,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					// Numeric kernels cannot observe the frame. Record the call for the other paths.
 					if !methodDeclined && info.Realm() == ag.active.realmPart {
-						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.Discard()
+						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.UnusedResult()
 						if v, ok := k.callMethod(info.Realm(), callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
 							regs[ret] = v
 							if canQuiet {
