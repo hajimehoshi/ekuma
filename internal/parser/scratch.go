@@ -15,14 +15,12 @@ type scratch struct {
 	// scopes are free scope records, cleared.
 	scopes []*scope
 
-	stmts    []ast.Stmt
-	exprs    []ast.Expr
-	props    []ast.Property
-	pending  []*ast.Scope
-	assigned []string
-	deferred []string
-	labels   []label
-	hoist    []hoistCand
+	stmts   []ast.Stmt
+	exprs   []ast.Expr
+	props   []ast.Property
+	pending []*ast.Scope
+	labels  []label
+	hoist   []hoistCand
 }
 
 // Limits of what is kept for later parses, so that parsing a large program does not keep its
@@ -61,8 +59,6 @@ func (p *parser) takeScratch(s *scratch) {
 	p.props.items = s.props
 	p.props.high = 0
 	p.pending = s.pending
-	p.assigned = s.assigned
-	p.deferred = s.deferred
 	p.labels = s.labels
 	p.hoist = s.hoist
 }
@@ -84,15 +80,13 @@ func (p *parser) giveBack() *scratch {
 	}
 	p.scratch = nil
 	*s = scratch{
-		scopes:   keptScopes(p.pool),
-		stmts:    keptHigh(p.stmts.items, p.stmts.high, maxFreeItems),
-		exprs:    keptHigh(p.exprs.items, p.exprs.high, maxFreeItems),
-		props:    keptHigh(p.props.items, p.props.high, maxFreeList),
-		pending:  kept(p.pending, maxFreeList),
-		assigned: kept(p.assigned, maxFreeList),
-		deferred: kept(p.deferred, maxFreeList),
-		labels:   kept(p.labels, maxFreeList),
-		hoist:    kept(p.hoist, maxFreeList),
+		scopes:  keptScopes(p.pool),
+		stmts:   keptHigh(p.stmts.items, p.stmts.high, maxFreeItems),
+		exprs:   keptHigh(p.exprs.items, p.exprs.high, maxFreeItems),
+		props:   keptHigh(p.props.items, p.props.high, maxFreeList),
+		pending: kept(p.pending, maxFreeList),
+		labels:  kept(p.labels, maxFreeList),
+		hoist:   kept(p.hoist, maxFreeList),
 	}
 	return s
 }

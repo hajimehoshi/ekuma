@@ -54,12 +54,10 @@ func (p *parser) parseAssignIn() ast.Expr {
 
 // parseAssign parses an assignment expression.
 func (p *parser) parseAssign() ast.Expr {
-	deferred := len(p.deferred)
-	e, cover := p.parseAssignCover(false)
+	e, cover := p.parseAssignCover()
 	if cover != 0 {
 		p.failCover(cover)
 	}
-	p.commitDeferred(deferred)
 	return e
 }
 
@@ -67,9 +65,7 @@ func (p *parser) parseAssign() ast.Expr {
 // cover is zero for none, the offset plus one of a shorthand initializer, or the negation of the
 // offset plus one of a duplicate __proto__ (see failCover). The error applies unless the result
 // is converted to a pattern.
-// inPattern reports that the result can become part of a pattern, which defers the names that it
-// assigns to.
-func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32) {
+func (p *parser) parseAssignCover() (result ast.Expr, cover int32) {
 	p.enter()
 	savedCover := p.pushCover()
 
@@ -100,11 +96,6 @@ func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32)
 			node.Target = target
 			node.Value = value
 			result = node
-			if inPattern {
-				p.deferred = p.appendTargetNames(p.deferred, target)
-			} else {
-				p.noteAssigned(target)
-			}
 		}
 	}
 
@@ -293,7 +284,6 @@ func (p *parser) parseUnary() ast.Expr {
 		arg := p.parseUnary()
 		p.leave()
 		p.checkUpdateTarget(arg)
-		p.noteUpdate(arg)
 		return &ast.UpdateExpr{
 			Span:   span(start, p.prevEnd),
 			Op:     op,
@@ -355,7 +345,6 @@ func (p *parser) parsePostfix() ast.Expr {
 		return e
 	}
 	p.checkUpdateTarget(e)
-	p.noteUpdate(e)
 	op := ast.OpInc
 	if p.t.kind == tDec {
 		op = ast.OpDec
@@ -380,13 +369,6 @@ func (p *parser) checkUpdateTarget(e ast.Expr) {
 			return
 		}
 		p.fail(int(e.Start()), "invalid operand of an increment or decrement")
-	}
-}
-
-// noteUpdate notes the variable that an update expression of the operand e assigns to.
-func (p *parser) noteUpdate(e ast.Expr) {
-	if id, ok := e.(*ast.Identifier); ok {
-		p.noteAssigned(id)
 	}
 }
 
@@ -564,12 +546,6 @@ type arrowHead struct {
 	base *scope
 	mark int
 
-	// assigned and deferred are the lengths of parser.assigned and parser.deferred, and funcs is
-	// parser.funcs, at the start of the construct.
-	assigned int
-	deferred int
-	funcs    int32
-
 	use           usage
 	yieldPos      int32
 	awaitPos      int32
@@ -581,9 +557,6 @@ func (p *parser) beginArrowHead() arrowHead {
 	h := arrowHead{
 		base:          p.arrowBase,
 		mark:          len(p.pending),
-		assigned:      len(p.assigned),
-		deferred:      len(p.deferred),
-		funcs:         p.funcs,
 		use:           p.f.use,
 		yieldPos:      p.f.yieldPos,
 		awaitPos:      p.f.awaitPos,
@@ -618,9 +591,6 @@ func (p *parser) endArrowHead(h *arrowHead, arrow, async bool) usage {
 	if !arrow {
 		if h.base != p.scope {
 			p.pending = p.pending[:h.mark]
-		}
-		if p.skipsAssigned() {
-			p.assigned = p.assigned[:h.assigned]
 		}
 	}
 	p.f.use = h.use | inner
@@ -663,7 +633,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 		if p.t.kind == tEllipsis {
 			start := p.t.start
 			p.next()
-			arg, c := p.parseAssignCover(true)
+			arg, c := p.parseAssignCover()
 			if cover == 0 {
 				cover = c
 			}
@@ -678,7 +648,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 				patErr = p.t.start + 1
 			}
 		} else {
-			arg, c := p.parseAssignCover(true)
+			arg, c := p.parseAssignCover()
 			if cover == 0 {
 				cover = c
 			}
@@ -750,7 +720,7 @@ func (p *parser) parseParen() ast.Expr {
 			}
 			break
 		}
-		e, c := p.parseAssignCover(true)
+		e, c := p.parseAssignCover()
 		if cover == 0 {
 			cover = c
 		}
@@ -855,12 +825,6 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 		if registered {
 			p.pending = append(p.pending, fn.Scope)
 		}
-
-		// The parameters are code of the arrow function. The assignment expressions that became
-		// parameters assign to nothing.
-		p.f.assignedBase = h.assigned
-		p.f.funcsBefore = h.funcs
-		p.deferred = p.deferred[:h.deferred]
 	}
 	p.f.use = use
 	if use&useDirectEval != 0 {
@@ -1269,7 +1233,7 @@ func (p *parser) parseArray() ast.Expr {
 		if p.t.kind == tEllipsis {
 			start := p.t.start
 			p.next()
-			arg, c := p.parseAssignCover(true)
+			arg, c := p.parseAssignCover()
 			if cover == 0 {
 				cover = c
 			}
@@ -1284,7 +1248,7 @@ func (p *parser) parseArray() ast.Expr {
 				patErr = p.t.start + 1
 			}
 		} else {
-			e, c := p.parseAssignCover(true)
+			e, c := p.parseAssignCover()
 			if cover == 0 {
 				cover = c
 			}
@@ -1393,7 +1357,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 	start := p.t.start
 	if p.t.kind == tEllipsis {
 		p.next()
-		arg, c := p.parseAssignCover(true)
+		arg, c := p.parseAssignCover()
 		if *cover == 0 {
 			*cover = c
 		}
@@ -1448,7 +1412,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 		prop.Value = fn
 	case p.t.kind == tColon:
 		p.next()
-		value, c := p.parseAssignCover(true)
+		value, c := p.parseAssignCover()
 		if *cover == 0 {
 			*cover = c
 		}

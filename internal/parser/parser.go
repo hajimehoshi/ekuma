@@ -282,13 +282,6 @@ type fnState struct {
 	// labelBase is the index in parser.labels of the first label of the function.
 	labelBase int
 
-	// assignedBase is the index in parser.assigned of the first name that the own code of the
-	// function assigns to.
-	assignedBase int
-
-	// funcsBefore is the number of functions that end before the function starts.
-	funcsBefore int32
-
 	loopDepth  int
 	breakDepth int
 
@@ -414,22 +407,6 @@ type parser struct {
 
 	exported     map[string]struct{}
 	exportLocals []exportLocal
-
-	// assigned holds the names that the own code of the functions being parsed assigns to,
-	// innermost function last.
-	assigned []string
-
-	// deferred holds the names that assignment expressions assign to while the expressions may
-	// still become part of a pattern, which assigns to nothing.
-	deferred []string
-
-	// funcs is the number of functions that have ended.
-	funcs int32
-
-	// assignedIn becomes [ast.Program.Assigned]. lists is the storage that its lists are taken
-	// from; its length is the part in use.
-	assignedIn map[string][]int32
-	lists      []int32
 
 	nodes nodeSlabs
 	stmts listStack[ast.Stmt]
@@ -733,7 +710,6 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 		Strict:   p.f.strict,
 		Body:     body,
 		Scope:    s.ast,
-		Assigned: p.assignedIn,
 	}
 	p.popScope()
 	return prog, nil
@@ -803,8 +779,7 @@ func parseFunctionSource(src wtf8.String, opts *Options) (prog *ast.Program, err
 				Expr:     fn,
 			},
 		},
-		Scope:    s.ast,
-		Assigned: p.assignedIn,
+		Scope: s.ast,
 	}
 	p.popScope()
 	return prog, nil
