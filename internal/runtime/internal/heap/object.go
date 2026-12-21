@@ -258,11 +258,13 @@ func (o *Object) dequeBuf() *DequeBuf {
 
 // setBufText updates the text of an exclusive builder string to sb's current contents.
 func (o *Object) setBufText(sb *StringBuf) {
+	//ekuma:bounded-wtf8 canonical WTF-8 backing buffer
 	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(unsafe.SliceData(sb.buf), len(sb.buf)))
 }
 
 // setDequeText updates the text of an exclusive deque builder string to d's current contents.
 func (o *Object) setDequeText(d *DequeBuf) {
+	//ekuma:bounded-wtf8 canonical WTF-8 deque backing buffer
 	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
@@ -906,6 +908,7 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 	o, slots := newObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.kind = KindObject
 	o.shape = finalShape
+	//ekuma:bounded-loop iterates simpleCtor fields bounded by MaxInlineObjectValues
 	for i, f := range fields {
 		slots[i] = ctorFieldVal(f, args)
 	}
@@ -974,6 +977,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	o, slots := newObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.kind = KindObject
 	o.shape = finalShape
+	//ekuma:bounded-bulk copies at most maxInstanceSlots (16) slots
 	copy(slots, vals)
 	o.initSlots(slots[:nf])
 	if sample {
@@ -1064,6 +1068,7 @@ func newObjectWithStorage(n int) (*Object, []Value) {
 		w := &objectWith[[MaxInlineObjectValues]Value]{}
 		o, storage = w.init(), w.storage[:n]
 	default:
+		//ekuma:bounded-alloc large property lists and room hints poll before allocation except context-free NewObjectFromPropertiesUnpolled
 		return (&plainObject{}).init(), make([]Value, n)
 	}
 	// The storage becomes the slots, the elements or both.
@@ -1130,6 +1135,7 @@ func newTailObjectWithStorage(n int) (*Object, []Value) {
 		w := &tailObjectWith[[MaxInlineObjectValues + 1]Value]{}
 		o, storage = w.init(), w.storage[:n]
 	default:
+		//ekuma:bounded-alloc room hints poll before allocation, other calls bounded by inline, shared shape or presized array limits
 		return (&PropertyObject{}).init(), make([]Value, n)
 	}
 	// The storage becomes the slots, the elements or both.

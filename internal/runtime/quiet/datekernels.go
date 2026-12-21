@@ -80,6 +80,7 @@ func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 	}
 	var buf [64]byte
 	b := datetime.AppendString(buf[:0], t, offset, name)
+	//ekuma:bounded-wtf8 ASCII check on date formatting buffer
 	if wtf8.IsASCII(wtf8.String(b)) {
 		return q.newASCIIStringBytes(b), true
 	}

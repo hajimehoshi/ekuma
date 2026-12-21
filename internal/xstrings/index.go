@@ -32,6 +32,7 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 	if n <= shortSub {
 		// Include the suffix of a match starting at the last candidate in each range.
 		for i, end := range poll.Ranges(poller, len(s)-n+1, searchChunk) {
+			//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 			if j := strings.Index(string(s[i:end+(n-1)]), string(sub)); j >= 0 {
 				return i + j
 			}
@@ -85,6 +86,7 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 				poller.Poll()
 			}
 			start := max(0, end-searchChunk-n+1)
+			//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 			if j := strings.LastIndex(string(s[start:end]), string(sub)); j >= 0 {
 				return start + j
 			}
@@ -156,6 +158,7 @@ func lastIndexByte(poller poll.Poller, s wtf8.String, c byte) int {
 			poller.Poll()
 		}
 		start := max(0, end-searchChunk)
+		//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 		if j := strings.LastIndexByte(string(s[start:end]), c); j >= 0 {
 			return start + j
 		}

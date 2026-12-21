@@ -98,7 +98,9 @@ func rootValue(c rune) uint32 {
 	}
 	root := collation.Root()
 	mid := u16(root, int(c>>10)*2)
+	//ekuma:bounded-narrow index into static CLDR trie table
 	leaf := u16(root, collation.RootStage2+int(mid*32+uint32(c>>5)&31)*2)
+	//ekuma:bounded-narrow index into static CLDR trie table
 	return u32(root, collation.RootLeaves+int(leaf*32+uint32(c)&31)*4)
 }
 
@@ -109,6 +111,7 @@ func appendValue(ces []ce, v uint32) []ce {
 	}
 	root := collation.Root()
 	idx, n := int(v>>10), int(v>>2&0xFF)
+	//ekuma:bounded-loop appends CEs from fixed UCA root expansion table for a single code point (<= 255)
 	for i := range n {
 		ces = append(ces, rootCE(u32(root, collation.RootExpansions+(idx+i)*4)))
 	}
@@ -118,6 +121,7 @@ func appendValue(ces []ce, v uint32) []ce {
 // appendImplicit appends the implicit CEs of the code point c.
 func appendImplicit(ces []ce, c rune) []ce {
 	ims := collation.Implicits
+	//ekuma:bounded-loop scans fixed UCA implicit-weight range table
 	for i := 0; i < len(ims); i += 4 {
 		if rune(ims[i]) <= c && c <= rune(ims[i+1]) {
 			second := (0x8000 | (ims[i+3] + uint32(c) - ims[i])) & 0xFFFF
@@ -268,31 +272,43 @@ func decodeTailoring(data []byte) (t *tailoring, err error) {
 	}
 	t.shifted = flags&16 != 0
 	t.caseLevel = flags&32 != 0
+	//ekuma:bounded-narrow bitfields decoded from static CLDR tailoring entry
 	n := int(u())
+	//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 	for range n * 3 {
 		t.reorder = append(t.reorder, uint32(u()))
 	}
+	//ekuma:bounded-narrow bitfields decoded from static CLDR tailoring entry
 	count := int(u())
+	//ekuma:bounded-alloc decodes embedded CLDR tailoring table once via sync.Once
 	t.singles = make([]rune, 0, count)
+	//ekuma:bounded-alloc decodes embedded CLDR tailoring table once via sync.Once
 	t.singleEnds = make([]uint32, 0, count)
+	//ekuma:bounded-alloc decodes embedded CLDR tailoring table once via sync.Once
 	t.ces = make([]ce, 0, count)
 	runes := func() []rune {
+		//ekuma:bounded-narrow bitfields decoded from static CLDR tailoring entry
 		n := int(u())
 		if n == 0 {
 			return nil
 		}
+		//ekuma:bounded-alloc decodes embedded CLDR tailoring table once via sync.Once
 		rs := make([]rune, n)
+		//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 		for i := range rs {
 			rs[i] = rune(u())
 		}
 		return rs
 	}
 	var prev uint32
+	//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 	for range count {
 		prefix := runes()
 		str := runes()
+		//ekuma:bounded-narrow bitfields decoded from static CLDR tailoring entry
 		nc := int(u())
 		start := len(t.ces)
+		//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 		for range nc {
 			z := u()
 			d := int64(z>>1) ^ -int64(z&1)
@@ -310,6 +326,7 @@ func decodeTailoring(data []byte) (t *tailoring, err error) {
 			t.singleEnds = append(t.singleEnds, uint32(len(t.ces)))
 			continue
 		}
+		//ekuma:bounded-stdlib clones fixed CLDR tailoring table
 		ces := slices.Clone(t.ces[start:])
 		t.ces = t.ces[:start]
 		es := t.complex[str[0]]
@@ -329,11 +346,13 @@ func decodeTailoring(data []byte) (t *tailoring, err error) {
 		}
 	}
 	// The singles are sorted because the entries are sorted by their strings.
+	//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 	for _, c := range t.singles {
 		if c < lowLimit {
 			t.low[c] = 1
 		}
 	}
+	//ekuma:bounded-loop decodes embedded static CLDR collation tailoring table once per locale
 	for c := range t.complex {
 		if c < lowLimit {
 			t.low[c] = 2
@@ -391,6 +410,7 @@ type Collator struct {
 
 // find returns the tailoring of the type typ for the CLDR locale l or its parents.
 func find(l locale.CLDR, typ string) *tailoring {
+	//ekuma:bounded-loop walks resolved CLDR collation parent chain (at most ~4 steps)
 	for {
 		if t := lookupTailoring(string(l) + "/" + typ); t != nil {
 			return t
@@ -405,6 +425,8 @@ func find(l locale.CLDR, typ string) *tailoring {
 
 // tailoringOf returns the tailoring of the type typ for the CLDR locale l: "standard",
 // "search", or another type of collation.
+//
+//ekuma:bounded-recursion bounded by CLDR locale parent inheritance chain depth (<= 5)
 func tailoringOf(l locale.CLDR, typ string) *tailoring {
 	switch typ {
 	case "standard":
@@ -427,6 +449,7 @@ func tailoringOf(l locale.CLDR, typ string) *tailoring {
 // defaultType returns the default collation type of the CLDR locale l, or an empty string for
 // "standard".
 func defaultType(l locale.CLDR) string {
+	//ekuma:bounded-loop walks resolved CLDR collation parent chain (at most ~4 steps)
 	for {
 		if d, ok := collation.DefaultTypes[string(l)]; ok {
 			return d
@@ -1036,6 +1059,7 @@ func appendNFD(poller poll.Poller, buf *buffer, s string, p *poll.Pacer) {
 	if !ascii {
 		s = unorm.String(poller, unorm.NFD, s)
 	} else {
+		//ekuma:bounded-stdlib Grow capped to maxGrow (64 KiB) before polled loop
 		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
 	}
 	for _, r := range s {
@@ -1048,6 +1072,7 @@ func (t *tailoring) reorderCE(e ce) ce {
 	p := e.primary()
 	lead := p >> 15
 	r := t.reorder
+	//ekuma:bounded-loop scans fixed CLDR tailoring script-reordering ranges
 	for i := 0; i < len(r); i += 3 {
 		if r[i] <= lead && lead <= r[i+1] {
 			lead = r[i+2] + lead - r[i]
@@ -1063,6 +1088,7 @@ func (t *tailoring) reorderCE(e ce) ce {
 func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce {
 	const maxGrow = 1 << 16
 	rs := buf.runes
+	//ekuma:bounded-stdlib Grow capped to maxGrow (64 KiB) before polled loop
 	ces := slices.Grow(buf.ces, min(len(rs), maxGrow))
 	t := c.t
 	afterVariable := buf.afterVariable
@@ -1147,6 +1173,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		}
 		i += consumed
 		if c.shifted {
+			//ekuma:bounded-loop inner loop processes CEs emitted for a single rune or numeric segment (<= 255); outer loop polls
 			for j := start; j < len(ces); j++ {
 				e := ces[j]
 				if c.strength >= StrengthQuaternary {
@@ -1190,6 +1217,7 @@ func appendRootValue(ces []ce, v uint32, r rune) []ce {
 // CompareRootShiftedQuaternary breaks a tertiary tie at the quaternary level
 // of the shifted root collation.
 func CompareRootShiftedQuaternary(a, b wtf8.String) int {
+	//ekuma:bounded-stdlib used only by ICU conformance harness
 	return slices.Compare(rootShiftedQuaternaries(a), rootShiftedQuaternaries(b))
 }
 
@@ -1238,6 +1266,7 @@ func appendNumericSegment(poller poll.Poller, ces []ce, rs []rune, p *poll.Pacer
 	length = max(length, 1)
 	const base = collation.DigitZero << 15
 	ces = append(ces, makeCE(base|uint32(length), commonSecondary, commonTertiary, 0))
+	//ekuma:bounded-loop emits at most 254 numeric segment digits; preceding scan loop polls
 	for _, d := range digits[:length] {
 		ces = append(ces, makeCE(base|uint32(d), commonSecondary, commonTertiary, 0))
 	}
@@ -1455,6 +1484,7 @@ func (r rootCandidates) longestPrefix(poller poll.Poller, after []rune, live []r
 	scanPos := 0
 	pos := r.off
 	for range r.n {
+		//ekuma:bounded-narrow index into static CLDR contraction table
 		l := int(u32(r.root, pos))
 		pos += 4
 		if l > maxLen {
@@ -1464,6 +1494,7 @@ func (r rootCandidates) longestPrefix(poller poll.Poller, after []rune, live []r
 			live, livePos = extendLive(poller, after, l, live, livePos, &scanPos, p)
 			if l <= len(live) {
 				match := true
+				//ekuma:bounded-loop scans fixed UCA root contractions for a single starter rune
 				for x := range l {
 					if live[x] != rune(u32(r.root, pos+x*4)) {
 						match = false
@@ -1482,11 +1513,14 @@ func (r rootCandidates) longestPrefix(poller poll.Poller, after []rune, live []r
 
 func (r rootCandidates) find(want []rune) int {
 	pos := r.off
+	//ekuma:bounded-loop scans fixed UCA root contractions for a single starter rune
 	for range r.n {
+		//ekuma:bounded-narrow index into static CLDR contraction table
 		l := int(u32(r.root, pos))
 		pos += 4
 		if l == len(want) {
 			match := true
+			//ekuma:bounded-loop scans fixed UCA root contractions for a single starter rune
 			for x := range l {
 				if want[x] != rune(u32(r.root, pos+x*4)) {
 					match = false
@@ -1508,6 +1542,7 @@ func (r rootCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pac
 	pos := r.off
 	for range r.n {
 		p.Steps(poller, pollWeight)
+		//ekuma:bounded-narrow index into static CLDR contraction table
 		l := int(u32(r.root, pos))
 		pos += 4
 		if l == wantLen {
@@ -1539,7 +1574,8 @@ func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matche
 	cands := rootCandidates{
 		root: root,
 		off:  off + 8,
-		n:    int(u32(root, off+4)),
+		//ekuma:bounded-narrow index/length in static CLDR contraction table
+		n: int(u32(root, off+4)),
 	}
 	valOff, consumed, rs := matchContraction(poller, cands, rs, i, matchedBuf, run, p)
 	if valOff < 0 {
@@ -1560,6 +1596,7 @@ func (c complexCandidates) longestPrefix(poller poll.Poller, after []rune, live 
 		}
 		if len(rest) > bestLen {
 			live, livePos = extendLive(poller, after, len(rest), live, livePos, &scanPos, p)
+			//ekuma:bounded-stdlib compares short CLDR contraction prefix (<= 8 runes)
 			if len(rest) <= len(live) && slices.Equal(live[:len(rest)], rest) {
 				best, bestLen = k, len(rest)
 			}
@@ -1569,7 +1606,9 @@ func (c complexCandidates) longestPrefix(poller poll.Poller, after []rune, live 
 }
 
 func (c complexCandidates) find(want []rune) int {
+	//ekuma:bounded-loop scans fixed CLDR tailoring contractions for a single starter rune
 	for k := range c {
+		//ekuma:bounded-stdlib compares short CLDR contraction entry (<= 8 runes)
 		if slices.Equal(c[k].rest, want) {
 			return k
 		}

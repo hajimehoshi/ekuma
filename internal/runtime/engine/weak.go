@@ -193,6 +193,7 @@ func (q *finalizationQueue) detachRegistry(c *cellCleanups) []runtime.Cleanup {
 }
 
 func (q *finalizationQueue) collectRegistry(c *cellCleanups) {
+	//ekuma:bounded-loop runs on Go runtime.Cleanup goroutine after GC with no execution context
 	for _, cleanup := range q.detachRegistry(c) {
 		cleanup.Stop()
 	}
@@ -202,7 +203,9 @@ func (q *finalizationQueue) detachAll() []runtime.Cleanup {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.discarded = true
+	//ekuma:bounded-alloc VM teardown runs under mutex without a poller
 	toStop := make([]runtime.Cleanup, 0, q.registries.Len()+q.targets.len()+q.tokens.len())
+	//ekuma:bounded-loop runs during agent.Discard when the VM is already unusable
 	for c := range q.registries.All() {
 		toStop = append(toStop, c.regCleanup)
 		c.targets.Reset()
@@ -220,6 +223,7 @@ func (q *finalizationQueue) detachAll() []runtime.Cleanup {
 func (q *finalizationQueue) discard() {
 	q.activeTarget = weak.Pointer[heap.Object]{}
 	q.activeRegs = nil
+	//ekuma:bounded-loop runs during agent.Discard when the VM is already unusable
 	for _, cleanup := range q.detachAll() {
 		cleanup.Stop()
 	}

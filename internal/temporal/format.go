@@ -22,6 +22,7 @@ const digitPairs = "00010203040506070809" +
 func appendPad(b []byte, n int64, width int) []byte {
 	var tmp [24]byte
 	s := strconv.AppendInt(tmp[:0], n, 10)
+	//ekuma:bounded-loop only called with fixed small width (2 or 6)
 	for i := len(s); i < width; i++ {
 		b = append(b, '0')
 	}
@@ -72,12 +73,14 @@ func appendFractionalSeconds(b []byte, subSecondNanoseconds int64, precision Pre
 		return b
 	}
 	var frac [9]byte
+	//ekuma:bounded-narrow sub-second digits (< 1e9)
 	hi := int(subSecondNanoseconds / 1000000)
 	rem := int(subSecondNanoseconds % 1000000)
 	f := append3(append3(append3(frac[:0], hi), rem/1000), rem%1000)
 	end := int(precision)
 	if precision == PrecisionAuto {
 		end = 9
+		//ekuma:bounded-loop strips trailing zeros from at most 9 fractional nanosecond digits
 		for end > 0 && f[end-1] == '0' {
 			end--
 		}
@@ -133,6 +136,7 @@ func appendUTCOffsetNanoseconds(b []byte, offsetNs int64) []byte {
 	if second == 0 && sub == 0 {
 		precision = precisionMinute
 	}
+	//ekuma:bounded-narrow bounded UTC offset hours/minutes/seconds
 	return appendTimeString(b, int(hour), int(minute), int(second), sub, precision, false)
 }
 
@@ -144,6 +148,7 @@ func FormatUTCOffsetNanoseconds(offsetNs int64) string {
 
 func appendDateTimeUTCOffsetRounded(b []byte, offsetNs int64) []byte {
 	offsetNs = roundNumberToIncrement(offsetNs, nsPerMinute, RoundHalfExpand)
+	//ekuma:bounded-narrow bounded UTC offset hours/minutes/seconds
 	return appendOffsetTimeZoneIdentifier(b, int(offsetNs/nsPerMinute), false)
 }
 

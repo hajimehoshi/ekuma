@@ -116,10 +116,12 @@ func (g *generator) findUpval(index int) *heap.Upvalue {
 // closeUpvals detaches the upvalues that refer to the registers from index from on.
 func (g *generator) closeUpvals(from int) {
 	n := len(g.openUpvals)
+	//ekuma:bounded-loop detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind
 	for n > 0 && g.openUpvals[n-1].Index() >= from {
 		n--
 		g.openUpvals[n].Close()
 	}
+	//ekuma:bounded-bulk unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close
 	clear(g.openUpvals[n:])
 	g.openUpvals = g.openUpvals[:n]
 }
@@ -133,6 +135,7 @@ func newGenerator(cx *ExecutionContext, f *heap.Object, this heap.Value, args []
 		fp:   fp,
 		this: this,
 		argc: len(args),
+		//ekuma:bounded-alloc bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)
 		regs: make([]heap.Value, fp.Nregs()+1),
 	}
 	Copy(cx, g.regs[:fp.Nparams()], args)

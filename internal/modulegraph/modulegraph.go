@@ -375,8 +375,10 @@ func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
 			})
 		}
 	}
+	//ekuma:bounded-stdlib sorts exports with polled comparator
 	slices.SortFunc(exports, func(a, b Export[M]) int {
 		pacer.Steps(poller, pollStep)
+		//ekuma:bounded-wtf8 module export names from validated UTF-8/WTF-8 AST
 		return wtf8.Compare(poller, wtf8.String(a.Name), wtf8.String(b.Name))
 	})
 	return exports

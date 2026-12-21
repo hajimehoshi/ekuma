@@ -18,6 +18,7 @@ const (
 
 // Truncated returns the first n values of s, and clears the others.
 func Truncated[T any](s []T, n int) []T {
+	//ekuma:bounded-bulk generic slice tail-zeroing helper used across bounded callers
 	clear(s[n:])
 	return s[:n]
 }
@@ -270,6 +271,7 @@ func slicesOverlap(a, b []Value) bool {
 func (o *Object) leaveSlots(old []Value) {
 	// Inline caches point into the slots of global objects and of prototypes.
 	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
+		//ekuma:bounded-bulk reachable from context-free VM.ValueOf; clears detached slot storage
 		clear(old)
 	} else if ValidateExec && len(old) > 0 && !o.isPacked() && o.elemsCap > 0 && slicesOverlap(old, o.valueElems()) {
 		panic("storage: leaveSlots skipped clearing slots overlapping elems")
@@ -281,6 +283,7 @@ func (o *Object) leaveSlots(old []Value) {
 // so stays reachable. Shared storage stays as it is, and the new elements of o are its own.
 func (o *Object) leaveElems(old []Value) {
 	if o.pinned&pinnedElems != 0 {
+		//ekuma:bounded-bulk pinnedElems is set only on inline storage or combined storage with at most poll.Interval elements
 		clear(old)
 	} else if ValidateExec && o.pinned&sharedElems == 0 && len(old) > 0 && o.slotRoom() > 0 && slicesOverlap(old, o.slotsSlice()) {
 		panic("storage: leaveElems skipped clearing elems overlapping slots")
@@ -368,6 +371,7 @@ func (o *Object) truncateSlots(n int) {
 func (o *Object) removeSlot(i int) {
 	s := o.slotsSlice()
 	n := len(s) - 1
+	//ekuma:bounded-bulk called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)
 	copy(s[i:], s[i+1:])
 	s[n] = Value{}
 	o.setSlots(s[:n])
@@ -563,6 +567,7 @@ func (o *Object) initElems(storage []Value) {
 // more, but no more than MaxValueSliceLen unless need is.
 func valueRoom(need, want int) int {
 	if int64(want) > maxDenseValueSliceLen.Load() {
+		//ekuma:bounded-narrow clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 		want = int(maxDenseValueSliceLen.Load())
 	}
 	return max(need, want)
@@ -574,6 +579,7 @@ func growValues(p *Poller, s []Value, n int) []Value {
 	need := len(s) + n
 	if need <= poll.Interval && int64(need) <= maxDenseValueSliceLen.Load()/4 {
 		// The growth of append stays well below the limit.
+		//ekuma:bounded-stdlib slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
 		return slices.Grow(s, n)
 	}
 	if need <= cap(s) {
@@ -707,6 +713,7 @@ func (o *Object) appendNum(v float64) {
 					return
 				case n >= packedGrowthThreshold && n < MaxPresizedElems:
 					grown := poll.MakeSliceCap[int32](&o.shape.space.Poller, n, min(2*n, MaxPresizedElems))
+					//ekuma:bounded-bulk copies n < MaxPresizedElems packed numbers
 					copy(grown, ints)
 					ints = grown
 				}
@@ -744,6 +751,7 @@ func (o *Object) appendNum(v float64) {
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
 			grown := poll.MakeSliceCap[float64](&o.shape.space.Poller, n, min(2*n, MaxPresizedElems))
+			//ekuma:bounded-bulk copies n < MaxPresizedElems packed numbers
 			copy(grown, nums)
 			nums = grown
 		}
@@ -780,6 +788,7 @@ func (o *Object) tryPackNums(v float64) bool {
 	}
 	capHint := min(denseSliceLimit(), max(2*n, n+1))
 	if o.kind == KindArray && o.length > uint32(capHint) && o.length <= MaxPresizedElems {
+		//ekuma:bounded-narrow checked o.length <= MaxPresizedElems
 		capHint = int(o.length)
 	}
 	if o.kind == KindArray && kind == itemsInts && n >= packedIntThreshold {

@@ -274,6 +274,7 @@ func (c *Calendar) eastAsianReferenceYear(mc monthCode, day int) int {
 // whether there is one.
 func (c *Calendar) latestInISOYear(iy int64, mc monthCode, day int) (int64, bool) {
 	end := isoEpochDays(iy+1, 1, 1)
+	//ekuma:bounded-loop scans calendar years overlapping a single ISO year (<= 3 years)
 	for y := c.sys.yearOf(end - 1); ; y-- {
 		if c.sys.newYear(y+1) <= isoEpochDays(iy, 1, 1) {
 			return 0, false
@@ -293,6 +294,7 @@ func (c *Calendar) latestInISOYear(iy int64, mc monthCode, day int) (int64, bool
 // else the earliest from 1973 to 2035.
 func (c *Calendar) referenceDay(mc monthCode, day int) (int64, bool) {
 	lo, hi := isoEpochDays(1900, 1, 1), isoEpochDays(1973, 1, 1)
+	//ekuma:bounded-loop scans fixed 1900..1972 and 1973..2035 reference year ranges (<= 140 years)
 	for y := c.sys.yearOf(hi - 1); c.sys.newYear(y+1) > lo; y-- {
 		m, ok := c.sys.ordinal(y, mc.Number, mc.Leap)
 		if !ok || day > c.sys.daysInMonth(y, m) {
@@ -303,6 +305,7 @@ func (c *Calendar) referenceDay(mc monthCode, day int) (int64, bool) {
 		}
 	}
 	end := isoEpochDays(2036, 1, 1)
+	//ekuma:bounded-loop scans fixed 1900..1972 and 1973..2035 reference year ranges (<= 140 years)
 	for y := c.sys.yearOf(hi); c.sys.newYear(y) < end; y++ {
 		m, ok := c.sys.ordinal(y, mc.Number, mc.Leap)
 		if !ok || day > c.sys.daysInMonth(y, m) {
@@ -394,10 +397,12 @@ func (c *Calendar) balanceMonths(y int, m int64) (int, int, bool) {
 	}
 	ry := int(e)
 	mb := c.sys.monthsBefore(ry)
+	//ekuma:bounded-loop adjusts mean-months-per-year estimate by a few years
 	for mb > i {
 		ry--
 		mb = c.sys.monthsBefore(ry)
 	}
+	//ekuma:bounded-loop adjusts mean-months-per-year estimate by a few years
 	for {
 		next := c.sys.monthsBefore(ry + 1)
 		if next > i {
@@ -501,6 +506,7 @@ func (t temporalCalendar) DateUntil(one, two temporal.ISODate, largestUnit tempo
 		if limits.NarrowInt(years)*sign < 0 {
 			years = 0
 		}
+		//ekuma:bounded-loop adjusts year/month difference from within 2 years/months or 1 year (<= 14 steps)
 		for !t.surpasses(sign, parts, target, years+int64(sign), 0) {
 			years += int64(sign)
 		}
@@ -514,6 +520,7 @@ func (t temporalCalendar) DateUntil(one, two temporal.ISODate, largestUnit tempo
 		if largestUnit == temporal.UnitYear || months*int64(sign) < 0 {
 			months = 0
 		}
+		//ekuma:bounded-loop adjusts year/month difference from within 2 years/months or 1 year (<= 14 steps)
 		for !t.surpasses(sign, parts, target, years, months+int64(sign)) {
 			months += int64(sign)
 		}

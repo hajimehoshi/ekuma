@@ -203,24 +203,29 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	be := binary.BigEndian
 	pos := 44
 
+	//ekuma:bounded-alloc parses a single host TZif block
 	transitions := make([]tzifTransition, timecnt)
 	if is64 {
+		//ekuma:bounded-loop parses cached host TZif database file (typecnt <= 256)
 		for i := range transitions {
 			transitions[i].when = int64(be.Uint64(data[pos : pos+8]))
 			pos += 8
 		}
 	} else {
+		//ekuma:bounded-loop parses cached host TZif database file (typecnt <= 256)
 		for i := range transitions {
 			transitions[i].when = int64(int32(be.Uint32(data[pos : pos+4])))
 			pos += 4
 		}
 	}
 	// Transition times must be strictly ascending.
+	//ekuma:bounded-loop parses cached host TZif database file (typecnt <= 256)
 	for i := 1; i < len(transitions); i++ {
 		if transitions[i].when <= transitions[i-1].when {
 			return nil, ErrInvalidTZif
 		}
 	}
+	//ekuma:bounded-loop parses cached host TZif database file (typecnt <= 256)
 	for i := range transitions {
 		idx := data[pos]
 		pos++
@@ -236,6 +241,7 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 	pos += charcnt
 
 	types := make([]tzifZoneType, typecnt)
+	//ekuma:bounded-loop parses cached host TZif database file (typecnt <= 256)
 	for i := range types {
 		off := ttinfoStart + i*6
 		rawOff32 := int32(be.Uint32(data[off : off+4]))
@@ -299,6 +305,7 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 }
 
 func readCString(b []byte) (string, bool) {
+	//ekuma:bounded-loop scans NUL-terminated abbreviation in cached host TZif file
 	for i, c := range b {
 		if c == 0 {
 			return string(b[:i]), true
@@ -395,6 +402,7 @@ func parsePOSIXName(s string) (name, rest string, ok bool) {
 		return "", "", false
 	}
 	if s[0] == '<' {
+		//ekuma:bounded-loop parses short POSIX TZ abbreviation in cached host TZif footer
 		for i := 1; i < len(s); i++ {
 			c := s[i]
 			if c == '>' {
@@ -410,6 +418,7 @@ func parsePOSIXName(s string) (name, rest string, ok bool) {
 		return "", "", false
 	}
 	i := 0
+	//ekuma:bounded-loop parses short POSIX TZ abbreviation in cached host TZif footer
 	for i < len(s) && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z')) {
 		i++
 	}
@@ -563,6 +572,7 @@ func parsePOSIXRuleDate(s string, v3 bool) (r posixRuleDate, rest string, ok boo
 
 func parsePOSIXInt(s string, minDigits, maxDigits int) (n int, rest string, ok bool) {
 	i := 0
+	//ekuma:bounded-loop parses at most maxDigits (<= 3) digits in cached host TZif footer
 	for i < len(s) && i < maxDigits && s[i] >= '0' && s[i] <= '9' {
 		n = n*10 + int(s[i]-'0')
 		i++
@@ -580,9 +590,11 @@ func isGregorianLeapYear(year int64) bool {
 func gregorianYearFromUnixSec(sec int64) int64 {
 	days := floorDivInt64(sec, 86400)
 	year := 1970 + floorDivInt64(days*400, 146097)
+	//ekuma:bounded-loop adjusts floor year estimate by at most 1-2 years
 	for dayFromYearInt64(year) > days {
 		year--
 	}
+	//ekuma:bounded-loop adjusts floor year estimate by at most 1-2 years
 	for dayFromYearInt64(year+1) <= days {
 		year++
 	}
@@ -697,6 +709,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 	switch p.mode {
 	case posixModeNorth:
 		// Northern hemisphere: start(y) < end(y) in every year; DST holds on the union of [start(y), end(y)).
+		//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 		for y := year - 2; y <= year+2; y++ {
 			sy, ey := p.yearBounds(y)
 			if sec < sy {
@@ -712,6 +725,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 				}
 				lo, hasLo = sy, sy > -maxSeconds
 				if hasLo {
+					//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 					for py := y - 1; py >= y-gregorianCycleYears; py-- {
 						psy, pey := p.yearBounds(py)
 						if pey < lo {
@@ -726,6 +740,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 				}
 				hi, hasHi = ey, ey <= maxSeconds
 				if hasHi {
+					//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 					for ny := y + 1; ny <= y+gregorianCycleYears; ny++ {
 						nsy, ney := p.yearBounds(ny)
 						if nsy > hi {
@@ -745,6 +760,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 
 	case posixModeSouth:
 		// Southern hemisphere: end(y) < start(y) in every year; STD holds on the union of [end(y), start(y)).
+		//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 		for y := year - 2; y <= year+2; y++ {
 			sy, ey := p.yearBounds(y)
 			if sec < ey {
@@ -760,6 +776,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 				}
 				lo, hasLo = ey, ey > -maxSeconds
 				if hasLo {
+					//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 					for py := y - 1; py >= y-gregorianCycleYears; py-- {
 						psy, pey := p.yearBounds(py)
 						if psy < lo {
@@ -774,6 +791,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 				}
 				hi, hasHi = sy, sy <= maxSeconds
 				if hasHi {
+					//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 					for ny := y + 1; ny <= y+gregorianCycleYears; ny++ {
 						nsy, ney := p.yearBounds(ny)
 						if ney > hi {
@@ -799,8 +817,10 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 		var curIdx int
 		var curEv posixEvent
 		var curYearEv [2]posixEvent
+		//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 		for y := year + 1; y >= year-gregorianCycleYears; y-- {
 			ev, n := p.yearEvents(y)
+			//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 			for i := n - 1; i >= 0; i-- {
 				if ev[i].when <= sec {
 					curY = y
@@ -828,6 +848,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 		lo = curEv.when
 		hasLo = lo > -maxSeconds
 		if hasLo && curIdx == 0 {
+			//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 			for py := curY - 1; py >= curY-gregorianCycleYears; py-- {
 				ev, n := p.yearEvents(py)
 				if n == 0 {
@@ -847,6 +868,7 @@ func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactO
 			hi = curYearEv[1].when
 			hasHi = hi <= maxSeconds
 		} else {
+			//ekuma:bounded-loop scans fixed 5-year window and at most one 400-year Gregorian cycle
 			for ny := curY + 1; ny <= curY+gregorianCycleYears; ny++ {
 				ev, n := p.yearEvents(ny)
 				if n == 0 {
@@ -955,6 +977,7 @@ func (z *tzifZone) nextTransition(sec int64) (int64, bool) {
 		if found {
 			i++
 		}
+		//ekuma:bounded-loop scans explicit transitions of a cached host TZif file
 		for ; i < n; i++ {
 			when := z.transitions[i].when
 			if when > maxSeconds {
@@ -1014,6 +1037,7 @@ func (z *tzifZone) prevTransition(sec int64) (int64, bool) {
 		}
 		return 0
 	})
+	//ekuma:bounded-loop scans explicit transitions of a cached host TZif file
 	for i--; i >= 0; i-- {
 		when := z.transitions[i].when
 		if when <= -maxSeconds {

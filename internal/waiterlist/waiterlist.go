@@ -113,6 +113,7 @@ func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Wai
 	l := s.lists.At(index)
 	var ws []*Waiter[T]
 	n := 0
+	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for ; n < len(l.entries) && float64(len(ws)) < count; n++ {
 		e := l.entries[n]
 		if e == (weak.Pointer[Waiter[T]]{}) {
@@ -128,6 +129,7 @@ func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Wai
 			ws = append(ws, w)
 		}
 	}
+	//ekuma:bounded-bulk clears removed waiter slots under mutex lock during Atomics.notify
 	clear(l.entries[:n])
 	l.entries = l.entries[n:]
 	l.base += n
@@ -160,6 +162,7 @@ func (s *Lists[T]) Len() int {
 func (s *Lists[T]) Sweep() {
 	s.needsSweep.Store(false)
 	total := 0
+	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for index, l := range s.lists.All() {
 		l.sweep()
 		if l.listed == 0 {
@@ -216,6 +219,7 @@ func (l *list[T]) remove(w *Waiter[T]) {
 // sweep removes the empty entries and those of the collected waiters from l.
 func (l *list[T]) sweep() {
 	n := 0
+	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for _, e := range l.entries {
 		if e == (weak.Pointer[Waiter[T]]{}) {
 			continue
@@ -230,11 +234,14 @@ func (l *list[T]) sweep() {
 		n++
 	}
 	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && n*4 <= backingCap {
+		//ekuma:bounded-alloc runs under shared data block mutex without a poller
 		compacted := make([]weak.Pointer[Waiter[T]], n)
+		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
 		copy(compacted, l.entries[:n])
 		l.entries = compacted
 		l.head = 0
 	} else {
+		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
 		clear(l.entries[n:])
 		l.entries = l.entries[:n]
 	}

@@ -42,7 +42,9 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 	}
 	vs := filterVariants(poller, id.Variants, rule.Variants)
 	origLen := len(vs)
+	//ekuma:bounded-loop iterates over variants of a fixed CLDR language alias replacement
 	for _, v := range repl.Variants {
+		//ekuma:bounded-stdlib operates on CLDR alias replacement (bounded)
 		if _, found := slices.BinarySearch(vs[:origLen], v); !found && !slices.Contains(vs[origLen:], v) {
 			vs = append(vs, v)
 		}
@@ -145,6 +147,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 			if r, ok := cldr.VariantAliases.Lookup(v); ok {
 				for lo, hi := range poll.Ranges(poller, len(id.Variants)-1-i, sortChunk) {
 					j, end := i+lo, i+hi
+					//ekuma:bounded-bulk chunked left-shift loop at sortChunk (1<<14) with poller.Poll()
 					copy(id.Variants[j:end], id.Variants[j+1:end+1])
 				}
 				id.Variants[len(id.Variants)-1] = ""
@@ -172,6 +175,7 @@ func replacementRegion(id LanguageID, regions []string) string {
 			Language: id.Language,
 			Script:   id.Script,
 		})
+		//ekuma:bounded-stdlib slices.Contains over small CLDR region list
 		if ok && slices.Contains(regions, max.Region) {
 			return max.Region
 		}
@@ -250,6 +254,7 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	poll.SortFunc(poller, tfs, sortChunk, compareKeyword)
 	t.TFields = tfs
 
+	//ekuma:bounded-stdlib clones Others (<= 33 singletons)
 	t.Others = slices.Clone(t.Others)
 	poll.Sort(poller, t.Others, sortChunk)
 	return t
@@ -277,6 +282,7 @@ func filterVariants(poller poll.Poller, vs, remove []string) []string {
 		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
 			poller.Poll()
 		}
+		//ekuma:bounded-stdlib slices.Contains checks tiny CLDR alias rule variants inside polled loop
 		if !slices.Contains(remove, v) {
 			vs[out] = v
 			out++
@@ -295,6 +301,7 @@ func cloneStrings(poller poll.Poller, s []string) []string {
 	}
 	out := poll.MakeSlice[string](poller, len(s))
 	for i, end := range poll.Ranges(poller, len(s), sortChunk) {
+		//ekuma:bounded-bulk chunked loop at sortChunk (1<<14) with poller.Poll()
 		copy(out[i:end], s[i:end])
 	}
 	return out

@@ -217,6 +217,7 @@ func (m *caseMapper) write(cx *engine.ExecutionContext, s string) {
 	if len(s) > m.limit-m.out.Len() {
 		cx.ThrowRangeError("invalid string length")
 	}
+	//ekuma:bounded-stdlib callers pass chunked poll.Interval slices or single-rune replacements bounded by m.limit
 	m.out.WriteString(s)
 }
 

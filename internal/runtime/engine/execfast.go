@@ -22,8 +22,10 @@ import (
 //go:noinline
 func (ag *agent) execFast(stop int, fp *heap.FuncProto, pc int, regs []heap.Value) (*heap.FuncProto, int, []heap.Value) {
 outer:
+	//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 	for {
 		code := fp.Code()
+		//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 		for {
 			if validateExec {
 				ag.checkStep(fp, pc, slices.Clip(regs))
@@ -333,6 +335,7 @@ outer:
 												}
 												if count-int(n) < poll.Interval && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
 													!heap.ElemsStorageOversized(int(n), room) {
+													//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 													for j := int(n); j < count; j++ {
 														if e := heap.ObjectRaw(o).Elem(j); !e.IsNumber() && !e.IsHole() {
 															heap.ObjectRaw(o).SetElem(j, heap.Value{})
@@ -1080,6 +1083,7 @@ outer:
 												p[7] = byte(data >> 56)
 											} else {
 												p := dst[old : old+n]
+												//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 												for k := range p {
 													p[k] = byte(data)
 													data >>= 8
@@ -1091,6 +1095,7 @@ outer:
 									} else if heap.ObjectIsKnownASCII(bo) && n <= 16 {
 										ys := heap.ObjectRawString(bo)
 										p := sb.Extend(old + n)[old : old+n]
+										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 										for k := range p {
 											p[k] = ys[k]
 										}
@@ -1138,6 +1143,7 @@ outer:
 										p[6] = byte(data >> 48)
 										p[7] = byte(data >> 56)
 									} else {
+										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 										for k := range p {
 											p[k] = byte(data)
 											data >>= 8
@@ -1154,6 +1160,7 @@ outer:
 							} else if heap.ObjectIsKnownASCII(bo) && n <= 16 {
 								ys := heap.ObjectRawString(bo)
 								p := d.Buf()[off : off+n]
+								//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 								for k := range p {
 									p[k] = ys[k]
 								}
@@ -2487,6 +2494,7 @@ outer:
 						if p := heap.ObjectRaw(co).Slot(int(c.Slot())); p.IsObject() {
 							r, known := false, true
 							if o := regs[i.B]; o.IsObject() {
+								//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 								for steps, h := 0, heap.ValueRawObject(o); ; steps++ {
 									if steps >= poll.Interval {
 										known = false
@@ -2731,6 +2739,7 @@ outer:
 														r, known := false, true
 														if int(leaf.Index()) < argc {
 															if o := regs[first+int(leaf.Index())]; o.IsObject() {
+																//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 																for steps, h := 0, heap.ValueRawObject(o); ; steps++ {
 																	if steps >= poll.Interval {
 																		known = false
@@ -3000,11 +3009,13 @@ outer:
 							if argc > c.Nparams() && c.NeedsExtra() {
 								argBase := base - argc
 								extraBase = argBase + c.Nparams()
+								//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 								for j := range c.Nparams() {
 									ag.stack[base+j] = ag.stack[argBase+j]
 								}
 							}
 							if from, to := c.FirstCleared(argc), c.Nclear(); from < to {
+								//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 								for j := from; j < to; j++ {
 									if !ag.stack[base+j].IsUndefined() {
 										ag.stack[base+j] = heap.Value{}
@@ -3057,6 +3068,7 @@ outer:
 								if uint64(length) > heap.MaxArrayIndex || int64(length) >= math.MaxInt || heap.ObjectRaw(o).ElemsShared() {
 									break
 								}
+								//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
 								n := int(length)
 								if heap.SpaceProtoElemsDirty(&ag.space) {
 									// The summary may describe an indexed prototype in a different chain.
@@ -3125,6 +3137,7 @@ outer:
 								if int64(length) > math.MaxInt || heap.ObjectRaw(o).Ext() != nil {
 									break
 								}
+								//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
 								n := int(length)
 								if heap.ObjectRaw(o).HasWritableNums() {
 									nums := heap.ObjectRaw(o).Nums()
@@ -3291,6 +3304,7 @@ outer:
 					if heap.ObjectRaw(o).IsPacked() {
 						has = uint(j) < uint(heap.ObjectRaw(o).NumCount())
 					} else {
+						//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
 						has = uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) && !heap.ObjectRaw(o).Elem(int(j)).IsHole()
 					}
 					if has {

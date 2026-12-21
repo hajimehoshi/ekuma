@@ -71,6 +71,7 @@ func (cx *ExecutionContext) memoizedConcat(buf *[heap.MaxStackConcatBytes]byte, 
 	m := &cx.realm.concatMemo
 	if m.gate.skip != 0 {
 		m.gate.skip--
+		//ekuma:bounded-wtf8 canonical WTF-8 memoized concat buffer
 		return heap.RealmNewConcatenatedString(cx.realmPart, wtf8.String(buf[:n]), count)
 	}
 	k := buf[:n]
@@ -82,6 +83,7 @@ func (cx *ExecutionContext) memoizedConcat(buf *[heap.MaxStackConcatBytes]byte, 
 			return heap.RawObjectValue(s)
 		}
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 memoized concat buffer
 	v := heap.RealmNewConcatenatedString(cx.realmPart, wtf8.String(k), count)
 	m.recent[m.next&1] = heap.ValueRawObject(v)
 	m.next++

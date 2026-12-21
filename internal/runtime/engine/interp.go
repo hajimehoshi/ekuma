@@ -197,6 +197,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				heap.ObjectRaw(o).SetShape(heap.RealmFunctionShapeFor(ag.active.realmPart, ag.active.contextOf(p.Realm()).Intrinsic(p.ClosurePrototypeIntrinsic())))
 			}
 			fnUpvals := fn.Upvals()
+			//ekuma:bounded-loop bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
 			for j, d := range p.Upvals {
 				switch {
 				case !d.Local:
@@ -1181,9 +1182,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						// The frames have room for at most maxFrames.
 						if need <= poll.Interval && (need <= fp.Nparams() || curFr.extraBase >= 0) && (argc <= c.Nparams() || !c.NeedsExtra()) && end+stackHeadroom <= len(ag.stack) && ag.frames.hasSlot(n) {
 							k := min(need, fp.Nparams())
+							//ekuma:bounded-loop bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
 							for j := range k {
 								ag.stack[argBase+j] = regs[j]
 							}
+							//ekuma:bounded-loop bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
 							for j := k; j < need; j++ {
 								ag.stack[argBase+j] = ag.stack[curFr.extraBase+j-k]
 							}
@@ -1393,6 +1396,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			argBase = ag.placeCallArgs(b+2, argc, pc)
 			goto construct
 		afterSimpleNew:
+			//ekuma:bounded-loop bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
 			for pc < len(fp.Code()) {
 				next := &fp.Code()[pc]
 				if next.Op == bytecode.OpReturn {

@@ -75,6 +75,8 @@ func mappedParam(o *heap.Object, i uint32) *heap.Upvalue {
 
 // defineMappedArgument implements [[DefineOwnProperty]] of an arguments exotic object
 // for the index i, which is mapped to the parameter u.
+//
+//ekuma:bounded-recursion recurses at most once after updating mapped argument (depth <= 2)
 func (cx *ExecutionContext) defineMappedArgument(o *heap.Object, i uint32, u *heap.Upvalue, d heap.PropDesc) bool {
 	m := heap.ObjectExtState(o).(*argumentsMap)
 	// The ordinary definition validates against the value in the slot.

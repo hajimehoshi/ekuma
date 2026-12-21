@@ -14,6 +14,7 @@ import (
 func (t wordTrie) candidates(rs []rune, lengths []int) ([]int, int) {
 	lengths = lengths[:0]
 	var node int
+	//ekuma:bounded-loop walks fixed dictionary wordTrie; bounded by trie depth (max word length)
 	for i, r := range rs {
 		node = t.child(node, r)
 		if node < 0 {
@@ -41,12 +42,14 @@ func (t wordTrie) chooseWord(rs []rune) int {
 	if len(words) == 1 || best == len(rs) {
 		return best
 	}
+	//ekuma:bounded-loop iterates over dictionary word candidates at one position (bounded by trie depth)
 	for _, n := range slices.Backward(words) {
 		following, _ := t.candidates(rs[n:], second[:0])
 		if len(following) == 0 {
 			continue
 		}
 		best = n
+		//ekuma:bounded-loop iterates over dictionary word candidates at one position (bounded by trie depth)
 		for _, length := range slices.Backward(following) {
 			end := n + length
 			if end == len(rs) {

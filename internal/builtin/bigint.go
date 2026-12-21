@@ -19,6 +19,7 @@ import (
 // low64 returns i modulo 2^64.
 func low64(i *big.Int) uint64 {
 	var u uint64
+	//ekuma:bounded-loop breaks once k*bits.UintSize >= 64 (at most 2 iterations)
 	for k, w := range i.Bits() {
 		if k*bits.UintSize >= 64 {
 			break

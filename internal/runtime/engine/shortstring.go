@@ -26,6 +26,7 @@ func (cx *ExecutionContext) ToWellFormed(s heap.Value) heap.Value {
 		return cx.toWellFormedShort(s, heap.ValueShortStringBits(s), len(heap.ObjectRawString(heap.ValueRawObject(s))))
 	}
 	text := heap.ValueRawObject(s).String()
+	//ekuma:bounded-wtf8 valid UTF-8 from wtf8.ToValidUTF8
 	repaired := wtf8.String(wtf8.ToValidUTF8(cx, text))
 	if repaired == text {
 		return cx.CopyString(s)
@@ -179,6 +180,7 @@ func (cx *ExecutionContext) padShort(s, fill heap.Value, need int, atStart bool)
 		if end.Low {
 			var buf [3]byte
 			high := wtf8.At(text, wtf8.Pos{Byte: end.Byte})
+			//ekuma:bounded-wtf8 single surrogate from wtf8.AppendRune
 			tail := shortstrings.Pack(wtf8.String(wtf8.AppendRune(buf[:0], rune(high))))
 			fillData |= tail << (8 * end.Byte)
 		}

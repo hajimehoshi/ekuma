@@ -47,6 +47,7 @@ func parsePattern(p string) pattern {
 		}
 	}
 	inQuote := false
+	//ekuma:bounded-loop parses a fixed CLDR date-time pattern or bounded skeleton
 	for i := 0; i < len(p); i++ {
 		c := p[i]
 		switch {
@@ -68,6 +69,7 @@ func parsePattern(p string) pattern {
 		default:
 			flush(i)
 			n := 1
+			//ekuma:bounded-loop parses a fixed CLDR date-time pattern or bounded skeleton
 			for i+1 < len(p) && p[i+1] == c {
 				n++
 				i++
@@ -104,6 +106,7 @@ func appendItem(p pattern, it item) pattern {
 
 // appendItems appends items to p, preserving merged literals.
 func appendItems(p pattern, items pattern) pattern {
+	//ekuma:bounded-loop appends items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		p = appendItem(p, it)
 	}
@@ -112,6 +115,7 @@ func appendItems(p pattern, items pattern) pattern {
 
 // hasField reports whether p contains an unquoted field with the letter ch.
 func (p pattern) hasField(ch byte) bool {
+	//ekuma:bounded-loop scans items of a fixed CLDR date-time pattern
 	for _, it := range p {
 		if it.ch == ch {
 			return true
@@ -122,7 +126,9 @@ func (p pattern) hasField(ch byte) bool {
 
 // hasLiteralRune reports whether any literal item of p contains r.
 func (p pattern) hasLiteralRune(r rune) bool {
+	//ekuma:bounded-loop scans items of a fixed CLDR date-time pattern
 	for _, it := range p {
+		//ekuma:bounded-stdlib operates on short CLDR pattern
 		if it.ch == 0 && strings.ContainsRune(it.lit, r) {
 			return true
 		}
@@ -132,19 +138,23 @@ func (p pattern) hasLiteralRune(r rune) bool {
 
 // clone returns a shallow copy of p.
 func (p pattern) clone() pattern {
+	//ekuma:bounded-stdlib clones short CLDR pattern slice
 	return slices.Clone(p)
 }
 
 // String returns p serialized as an LDML date pattern, quoting the literals that need it.
 func (p pattern) String() string {
 	var b strings.Builder
+	//ekuma:bounded-loop serializes items of a fixed CLDR date-time pattern
 	for _, it := range p {
 		if it.ch != 0 {
+			//ekuma:bounded-loop serializes items of a fixed CLDR date-time pattern
 			for range it.n {
 				b.WriteByte(it.ch)
 			}
 			continue
 		}
+		//ekuma:bounded-stdlib serializes a short CLDR date-time pattern
 		b.WriteString(it.rawLiteral())
 	}
 	return b.String()
@@ -153,6 +163,7 @@ func (p pattern) String() string {
 // quoteLiteral returns the literal s quoted for a pattern.
 func quoteLiteral(s string) string {
 	need := false
+	//ekuma:bounded-loop quotes a literal segment of a fixed CLDR date-time pattern
 	for i := range len(s) {
 		if isLetter(s[i]) || s[i] == '\'' {
 			need = true
@@ -164,6 +175,7 @@ func quoteLiteral(s string) string {
 	}
 	var b strings.Builder
 	inQuote := false
+	//ekuma:bounded-loop quotes a literal segment of a fixed CLDR date-time pattern
 	for i := range len(s) {
 		c := s[i]
 		switch {
@@ -194,6 +206,7 @@ func quoteLiteral(s string) string {
 func substituteMessage(msg string, args ...pattern) pattern {
 	var out pattern
 	start := 0
+	//ekuma:bounded-loop substitutes {0}/{1}/{2} in fixed CLDR date-time message pattern
 	for i := 0; i < len(msg); i++ {
 		if msg[i] == '{' && i+2 < len(msg) && msg[i+2] == '}' && '0' <= msg[i+1] && msg[i+1] <= '9' {
 			if i > start {
@@ -215,9 +228,11 @@ func substituteMessage(msg string, args ...pattern) pattern {
 // formatMessage replaces "{0}", "{1}" and "{2}" in the plain message pattern p with args.
 func formatMessage(p string, args ...string) string {
 	var b strings.Builder
+	//ekuma:bounded-loop substitutes {0}/{1}/{2} in fixed CLDR GMT message pattern
 	for i := 0; i < len(p); i++ {
 		if p[i] == '{' && i+2 < len(p) && p[i+2] == '}' && '0' <= p[i+1] && p[i+1] <= '9' {
 			if n := int(p[i+1] - '0'); n < len(args) {
+				//ekuma:bounded-stdlib substitutes short CLDR date-time or zone strings into a short CLDR message pattern
 				b.WriteString(args[n])
 			}
 			i += 2

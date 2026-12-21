@@ -90,6 +90,7 @@ func ListLimit[T any]() int64 {
 // MaxCollectionEntries returns the maximum number of live entries in a keyed collection.
 func MaxCollectionEntries() int {
 	const maxEntries = 1 << 24
+	//ekuma:bounded-narrow bounded by the fixed table capacity of 1 << 24
 	return int(min(int64(maxEntries), MaxValueSliceLen()))
 }
 
@@ -101,6 +102,8 @@ func MakeValuesCap(n int64) ([]Value, bool) {
 	if n == 0 {
 		return nil, true
 	}
+	//ekuma:bounded-alloc capacity <= MaxValueSliceLen, engine caps at InitialArrayLikeCap
+	//ekuma:bounded-narrow guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
 	return make([]Value, 0, int(n)), true
 }
 
@@ -141,6 +144,7 @@ func appendValueSlow(p poll.Poller, s []Value, v Value) ([]Value, bool) {
 	if newCap > limit {
 		newCap = limit
 	}
+	//ekuma:bounded-narrow clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 	grown := poll.MakeSliceCap[Value](p, n+1, int(newCap))
 	poll.Copy(p, grown, s)
 	grown[n] = v
@@ -302,6 +306,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 	if cap(b.vals) == 0 {
 		room := b.initialRoom()
 		if int64(room) > limit {
+			//ekuma:bounded-narrow clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 			room = int(limit)
 		}
 		if room < 1 {
@@ -459,6 +464,7 @@ func (b *ArrayBuilder) growCap(curCap, need int) int {
 	// steady match rate fills the result without an extra growth.
 	estimate := (uint64(b.room)*uint64(curCap) + seen - 1) / seen
 	upper := uint64(b.room) - seen + uint64(curCap)
+	//ekuma:bounded-narrow bounded by room - seen + curCap <= room since seen >= curCap
 	return max(need, int(min(upper, 4*uint64(curCap), max(estimate, uint64(grown)))))
 }
 
@@ -470,6 +476,7 @@ func (b *ArrayBuilder) growValueCap(curCap, need int, limit int64) int {
 	if curCap == 0 {
 		need = max(need, 8)
 	}
+	//ekuma:bounded-narrow clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 	return int(min(int64(b.growCap(curCap, need)), limit))
 }
 

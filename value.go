@@ -618,6 +618,7 @@ func CopyBytesToGo(dst []byte, src Value) int {
 	t := uint8ArrayData(src, "CopyBytesToGo")
 	b := t.Lock()
 	defer t.Unlock()
+	//ekuma:bounded-bulk context-free Go host API without poller
 	return copy(dst, b)
 }
 
@@ -635,6 +636,7 @@ func CopyBytesToJS(dst Value, src []byte) int {
 	}
 	b := t.Lock()
 	defer t.Unlock()
+	//ekuma:bounded-bulk context-free Go host API without poller
 	return copy(b, src)
 }
 

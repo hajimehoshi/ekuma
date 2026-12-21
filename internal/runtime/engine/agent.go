@@ -262,6 +262,7 @@ func (cx *ExecutionContext) growNatives() {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	// The capacity never exceeds limits.MaxEngineNatives, so that a push checks only for a full slice.
+	//ekuma:bounded-stdlib grows native call frame slice capped to maxNatives
 	s := slices.Grow(cx.natives, 1)
 	cx.natives = s[:len(s):min(cap(s), limits.MaxEngineNatives)]
 }
@@ -324,6 +325,7 @@ func (ag *agent) truncateNatives(n int) {
 // frames frames, which an exception ended.
 func (ag *agent) dropNatives(frames int) {
 	n := len(ag.natives)
+	//ekuma:bounded-loop bounded by maxNatives call stack limit
 	for n > 0 && ag.natives[n-1].frames > frames {
 		n--
 		ag.natives[n] = nativeCall{}
@@ -535,11 +537,13 @@ func (cx *ExecutionContext) TakeValueScratch(minCap int) []heap.Value {
 		cx.valueScratch = cx.valueScratch[:n-1]
 		if cap(buf) >= minCap {
 			if cap(buf) > minValueScratchShrink && minCap <= cap(buf)/4 {
+				//ekuma:bounded-alloc scratch pool bounded by caller <= MaxValueSliceLen
 				return make([]heap.Value, 0, minCap)
 			}
 			return buf[:0]
 		}
 	}
+	//ekuma:bounded-alloc scratch pool bounded by caller <= MaxValueSliceLen
 	return make([]heap.Value, 0, minCap)
 }
 
@@ -550,6 +554,7 @@ func (cx *ExecutionContext) PutValueScratch(buf []heap.Value) {
 		return
 	}
 	total := cap(buf)
+	//ekuma:bounded-loop bounded by maxValueScratchEntries (8)
 	for _, b := range cx.valueScratch {
 		total += cap(b)
 	}
@@ -667,6 +672,7 @@ func (s throwSite) location(poller poll.Poller) ExceptionLocation {
 		loc.File = s.code.File
 		if offset := s.code.SourceOffset(s.pc); offset >= 0 {
 			line, lineNo, col := s.code.Lines.SourceLine(poller, offset)
+			//ekuma:bounded-wtf8 canonical WTF-8 source line from srcpos.Table
 			loc.SourceLine, loc.Line, loc.Column = wtf8.String(line.Str), lineNo, col
 		}
 	}
@@ -750,9 +756,11 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 func (ag *agent) RecordStack(e *heap.Object, msgVal heap.Value, newTarget *heap.Object) {
 	frames, natives := ag.frames.len(), max(len(ag.natives)-1, 0)
 	if newTarget != nil && heap.ObjectFn(newTarget) != nil && heap.ObjectFn(newTarget).Code() != nil {
+		//ekuma:bounded-loop bounded by maxFrames and maxNatives call stack limits
 		for i := frames - 1; i >= 0; i-- {
 			if ag.frames.at(i).cl == newTarget {
 				frames = i
+				//ekuma:bounded-loop bounded by maxFrames and maxNatives call stack limits
 				for natives > 0 && ag.natives[natives-1].frames > i {
 					natives--
 				}

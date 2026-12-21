@@ -74,6 +74,7 @@ func metazoneOf(id string, sec int64) metazone {
 	if !ok {
 		return metazone{}
 	}
+	//ekuma:bounded-loop scans fixed CLDR metazone usage intervals for a single time zone
 	for u := range strings.SplitSeq(v, ";") {
 		name, rest, _ := strings.Cut(u, " ")
 		fromStr, rest, _ := strings.Cut(rest, " ")
@@ -219,18 +220,23 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 	var b strings.Builder
 	var sep strings.Builder
 	seenH := false
+	//ekuma:bounded-loop formats fixed CLDR GMT offset pattern (+HH:mm)
 	for _, it := range pat {
 		switch it.ch {
 		case 0:
 			if seenH {
+				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 				sep.WriteString(it.lit)
 			}
+			//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 			b.WriteString(it.lit)
 		case 'H':
 			seenH = true
 			if short {
+				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 				b.WriteString(strconv.FormatInt(h, 10))
 			} else {
+				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 				b.WriteString(padUint(uint64(h), 2))
 			}
 		case 'm':
@@ -239,9 +245,12 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 				// The short format leaves out zero minutes with their separator.
 				return z.wrapGMT(strings.TrimSuffix(b.String(), sep.String()))
 			}
+			//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 			b.WriteString(padUint(uint64(m), 2))
 			if s != 0 {
+				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 				b.WriteString(sep.String())
+				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
 				b.WriteString(padUint(uint64(s), 2))
 			}
 		}
@@ -258,6 +267,7 @@ func (z *zoneFormatter) wrapGMT(s string) string {
 // padUint returns n in decimal with at least w digits.
 func padUint(n uint64, w int) string {
 	s := strconv.FormatUint(n, 10)
+	//ekuma:bounded-loop pads formatted date/time uint to width w (<= 4)
 	for len(s) < w {
 		s = "0" + s
 	}
@@ -272,10 +282,12 @@ func (z *zoneFormatter) exemplarCity(id string) string {
 	if strings.HasPrefix(id, "Etc/") || strings.HasPrefix(id, "SystemV/") {
 		return ""
 	}
+	//ekuma:bounded-stdlib operates on bounded IANA time zone ID
 	i := strings.LastIndexByte(id, '/')
 	if i < 0 {
 		return ""
 	}
+	//ekuma:bounded-stdlib operates on bounded IANA time zone ID
 	return strings.ReplaceAll(id[i+1:], "_", " ")
 }
 
@@ -304,9 +316,13 @@ func lookupSpecificZoneCache(k specificZoneKey) (string, bool) {
 }
 
 func storeSpecificZoneCache(k specificZoneKey, v string) {
+	//ekuma:bounded-stdlib clones bounded CLDR time zone cache keys and values on miss
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
+	//ekuma:bounded-stdlib clones bounded CLDR time zone cache keys and values on miss
 	k.id = strings.Clone(k.id)
+	//ekuma:bounded-stdlib clones bounded CLDR time zone cache keys and values on miss
 	k.mz = strings.Clone(k.mz)
+	//ekuma:bounded-stdlib clones bounded CLDR time zone cache keys and values on miss
 	specificZoneCache.Store(k, strings.Clone(v))
 }
 

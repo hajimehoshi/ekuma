@@ -425,6 +425,7 @@ func (x Int128) mul(y Int128) Int128 {
 	if v, ok := y.Int64(); ok {
 		return x.mulInt64(v)
 	}
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	r, _ := Int128FromBig(x.Big().Mul(x.Big(), y.Big()))
 	return r
 }

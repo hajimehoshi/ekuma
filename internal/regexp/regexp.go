@@ -54,6 +54,7 @@ func (e *syntaxError) Is(target error) bool {
 // ParseFlags parses the flags of a regular expression literal or of the RegExp constructor.
 func ParseFlags(s wtf8.String) (Flags, error) {
 	var f Flags
+	//ekuma:bounded-loop rejects invalid or duplicate flags from the 8-letter flag set (at most 8 iterations)
 	for i := 0; i < len(s); i++ {
 		j := strings.IndexByte(flagLetters, s[i])
 		if j < 0 || f&(1<<j) != 0 {
@@ -168,6 +169,7 @@ func (re *Regexp) ByteSize() int {
 // WholeLiteral returns the nonempty text of an unanchored literal pattern with no lone surrogates.
 func (re *Regexp) WholeLiteral() (wtf8.String, bool) {
 	p := re.prog
+	//ekuma:bounded-stdlib checks UTF-8 validity of compiled regexp literal
 	if !p.whole || p.anchored || (!p.plainASCII && !utf8.ValidString(string(p.prefix))) {
 		return "", false
 	}

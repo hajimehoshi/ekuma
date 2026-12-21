@@ -448,6 +448,7 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, 
 		*sequence = lists.Sequence()
 	}
 	ws := lists.RemoveThrough(byteIndex, count, *sequence)
+	//ekuma:bounded-loop bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock
 	for _, w := range ws {
 		w.Data.claimed.Store(true)
 		if w.Data.done != nil {
@@ -710,11 +711,13 @@ func compareBlockValue(blk *heap.SharedDataBlock, byteIndex int, typ element.Typ
 }
 
 func sweepAgentBlocks(state *asyncWaiterBlocks) {
+	//ekuma:bounded-loop GC cleanup goroutine with no execution context
 	for wp := range state.blocks.All() {
 		if blk := wp.Value(); blk != nil {
 			state.sweepBlock(blk)
 		}
 	}
+	//ekuma:bounded-loop GC cleanup goroutine with no execution context
 	for _, c := range state.blockCleanups.All() {
 		c.Stop()
 	}
@@ -943,6 +946,7 @@ func (s *asyncWaiters) clearCleanup() {
 	s.cleanup.Stop()
 	s.cleanup = runtime.Cleanup{}
 	s.cleanupToken = nil
+	//ekuma:bounded-loop stops block cleanups during agent teardown or when last waiter is removed
 	for _, c := range s.blocks.blockCleanups.All() {
 		c.Stop()
 	}

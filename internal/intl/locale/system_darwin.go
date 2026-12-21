@@ -76,11 +76,13 @@ func systemLocale() string {
 		return ""
 	}
 	// Each UTF-16 code unit requires at most three UTF-8 bytes.
+	//ekuma:bounded-alloc reads host CoreFoundation locale identifier once
 	buffer := make([]byte, 3*api.getLength(identifier)+1)
 	const utf8Encoding = 0x08000100
 	if !api.getCString(identifier, buffer, len(buffer), utf8Encoding) {
 		return ""
 	}
+	//ekuma:bounded-loop scans NUL-terminated macOS CoreFoundation current locale identifier
 	for i, b := range buffer {
 		if b == 0 {
 			return string(buffer[:i])

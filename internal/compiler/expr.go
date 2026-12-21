@@ -2016,6 +2016,7 @@ func (f *fn) finishCall(n *ast.CallExpr, dst, base int32, op bytecode.Opcode, po
 		}
 		this := f.immediateOperand(n.Args[0])
 		// An ordinary apply call takes its two arguments in base+2 and base+3.
+		//ekuma:bounded-loop register padding loop runs at most 4 iterations; argument loop calls f.exprNew (f.c.step()) on every iteration except at most one regExpArg
 		for f.top < base+4 {
 			f.newReg()
 		}
@@ -2583,6 +2584,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 	}
 	var names [4]wtf8.String
 	var keyIndices [4]int32
+	//ekuma:bounded-loop guarded by len(n.Properties) <= 4
 	for i := range n.Properties {
 		p := &n.Properties[i]
 		if p.Kind != ast.PropertyInit {
@@ -2592,6 +2594,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 		if !static || name == "__proto__" || isIndexString(name) {
 			return false
 		}
+		//ekuma:bounded-loop guarded by len(n.Properties) <= 4
 		for j := range i {
 			if names[j] == name {
 				return false
@@ -2652,6 +2655,7 @@ func (f *fn) presizeNewObjects() {
 					break scan
 				}
 				name := f.f.Keys[store.B]
+				//ekuma:bounded-loop inner loop scans seen[:count] where seen is a fixed MaxInlineObjectValues (16) array; outer loops call f.c.step()
 				for _, site := range seen[:count] {
 					if f.f.Keys[site] == name {
 						continue scan
@@ -2674,6 +2678,7 @@ func (f *fn) presizeNewObjects() {
 		// Look ahead up to 12 instructions for indexed writes on reg so OpNewObject allocates
 		// an inline objectTail upfront.
 		limit := min(next+12, len(code))
+		//ekuma:bounded-loop inner loop scans seen[:count] where seen is a fixed MaxInlineObjectValues (16) array; outer loops call f.c.step()
 		for k := next; k < limit; k++ {
 			st := code[k]
 			switch st.Op {
@@ -2699,6 +2704,7 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 	v := f.newReg()
 	name, static := keyName(key, computed)
 	if p, ok := key.(*ast.PrivateName); ok && !computed {
+		//ekuma:bounded-wtf8 validated JS private name UTF-8
 		name, static = wtf8.String("#"+p.Name), true
 	}
 	prefix := int32(bytecode.NamePrefixNone)
@@ -2985,6 +2991,7 @@ func (f *fn) unobserved(name string) bool {
 	if name == "arguments" || f.isParam(name) {
 		return false
 	}
+	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range f.control {
 		if c.kind == ctlFinally {
 			return false

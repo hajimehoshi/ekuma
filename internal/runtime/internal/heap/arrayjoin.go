@@ -139,6 +139,7 @@ func RealmJoinWouldOverflowFrom(r *RealmPart, o *Object, length, start, written 
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(ObjectElemCount(o)) != length || o.isPacked() || start < 0 || start >= length {
 		return false
 	}
+	//ekuma:bounded-narrow checked start against int64(len(elems)) (an int)
 	return r.joinWouldOverflowFrom(o, int(start), written, sep)
 }
 
@@ -204,6 +205,8 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	var b strings.Builder
 	poll.BeforeAllocBytes(r, sepBytes)
 	est := int64(n)*4 + sepBytes
+	//ekuma:bounded-narrow checked est against MaxStringLength and poll.Interval
+	//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
 	b.Grow(int(min(est, poll.Interval)))
 	var pace poll.Pacer
 	var buf [32]byte
@@ -214,6 +217,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 					return Value{}, FastOverflow
 				}
+				//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
 				b.WriteString(string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
@@ -231,6 +235,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
+			//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
 			b.WriteString(string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
@@ -260,6 +265,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	}
 	est := min(n*4, poll.Interval, int64(maxLen)-int64(len(dst))+1)
 	if int64(cap(dst)-len(dst)) < est {
+		//ekuma:bounded-narrow est <= poll.Interval and len(dst)+est <= maxLen+1
 		dst = growJSONNumbers(r, dst, int(est))
 	}
 	if o.isPackedInts() {
@@ -290,6 +296,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 			dst = append(dst, ',')
 		}
 		if v-v != 0 { // NaN or ±Inf
+			//ekuma:bounded-alloc four-byte null literal with 32 bytes reserved for large buffers
 			dst = append(dst, "null"...)
 		} else {
 			dst = numconv.AppendNumber(dst, v)
@@ -328,6 +335,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 				if w.k > 0 {
 					w.flush()
 				}
+				//ekuma:bounded-stdlib caller RealmJoinStrings guards len(sep) <= poll.Interval
 				w.sb.WriteString(string(sep))
 			}
 		}
@@ -351,6 +359,8 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 // RealmJoinStrings has checked the total against MaxStringLength.
 func growJoin(r *RealmPart, b *strings.Builder, n int64) {
 	poll.BeforeAllocBytes(r, n)
+	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
+	//ekuma:bounded-stdlib exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
 	b.Grow(int(n))
 }
 

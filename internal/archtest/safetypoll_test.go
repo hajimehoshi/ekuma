@@ -41,16 +41,10 @@ var packageLocalPollStepNames = map[string]bool{
 }
 
 // TestNoNilPoll checks that non-test code does not pass literal nil or poll.Func(nil) to a
-// poll.Poller parameter unless explicitly allowlisted, preventing uninterruptible loops on large inputs.
+// poll.Poller parameter unless annotated with //ekuma:bounded-nilpoll, preventing uninterruptible
+// loops on large inputs.
 func TestNoNilPoll(t *testing.T) {
 	t.Parallel()
-	nilPollAllowlist := loadAllowlistTSV(t, "nilpoll.tsv")
-	for name, reason := range nilPollAllowlist {
-		lower := strings.ToLower(reason)
-		if strings.Contains(lower, "wrapper") || strings.Contains(lower, "convenience") {
-			t.Errorf("nilPollAllowlist[%q] uses forbidden wrapper justification %q", name, reason)
-		}
-	}
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var pollerObj, pollFuncObj types.Object
 		for _, p := range prog.pkgs {
@@ -79,12 +73,16 @@ func TestNoNilPoll(t *testing.T) {
 			}
 			return p.info.Types[ast.Unparen(conv.Args[0])].IsNil()
 		}
-		usedAllow := map[string]bool{}
+		var dirs *directiveIndex
 		for _, p := range prog.pkgs {
 			if !strings.HasPrefix(p.path, modulePath) {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			for _, file := range p.files {
+				dirs.addFile(file)
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
 					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
@@ -107,10 +105,8 @@ func TestNoNilPoll(t *testing.T) {
 								continue
 							}
 							if isNilPollerExpr(&p, call.Args[i]) {
-								if nilPollAllowlist[owner] != "" {
-									usedAllow[owner] = true
-								} else {
-									t.Errorf("%v: %s passes nil to poll.Poller parameter", p.fset.Position(call.Args[i].Pos()), owner)
+								if !dirs.consumeEnclosingStmt(file, dirBoundedNilPoll, fn.Body, call) {
+									t.Errorf("%v: %s passes nil to poll.Poller parameter; use poll.Bounded or poll.Noop{}", p.fset.Position(call.Args[i].Pos()), owner)
 								}
 							}
 						}
@@ -119,10 +115,8 @@ func TestNoNilPoll(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(nilPollAllowlist)) {
-			if !usedAllow[name] {
-				t.Errorf("%s needs no nilPollAllowlist entry", name)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedNilPoll)
 		}
 	})
 }
@@ -549,17 +543,11 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 	})
 }
 
-// verifiedBoundedRecursion lists non-test functions participating in synchronous recursive call
-// cycles (not cut by a recursion-depth guard) whose Go call-stack depth has a verified bound
-// (constant <= k, O(log N) halving, or AST/function depth bounded by maxDepth, never maxLinks).
-// verifiedBoundedRecursion is loaded from testdata/boundedrecursion.tsv.
-
 // TestRecursiveFunctionDepthBound checks that every synchronous recursive strongly connected
 // component across non-test runtime packages either passes through an explicit recursion-depth
-// guard or is listed in verifiedBoundedRecursion with a documented Go-stack depth bound.
+// guard or is annotated with //ekuma:bounded-recursion on each participating function.
 func TestRecursiveFunctionDepthBound(t *testing.T) {
 	t.Parallel()
-	verifiedBoundedRecursion := loadAllowlistTSV(t, "boundedrecursion.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		// Functions that directly enforce an explicit recursion-depth counter on entry.
@@ -589,6 +577,8 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			obj     *types.Func
 			owner   string
 			pos     string
+			file    *ast.File
+			decl    *ast.FuncDecl
 			guarded bool
 			calls   []*types.Func
 		}
@@ -600,6 +590,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 		seenAsyncSinks := map[string]bool{}
 		var order []*types.Func
 
+		var dirs *directiveIndex
 		var resolveCapObj *types.Func
 		var heapUndefinedObj types.Object
 		for _, p := range prog.pkgs {
@@ -609,7 +600,11 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			if !isRuntimeModulePkg(p.path) {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			for _, file := range p.files {
+				dirs.addFile(file)
 				if p.isValidationFile(file) {
 					continue
 				}
@@ -641,6 +636,8 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 						obj:     fobj,
 						owner:   owner,
 						pos:     p.fset.Position(fn.Pos()).String(),
+						file:    file,
+						decl:    fn,
 						guarded: depthGuardBoundary[owner],
 					}
 					order = append(order, fobj)
@@ -870,7 +867,6 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			return false
 		}
 
-		usedAllow := map[string]bool{}
 		for _, scc := range sccs {
 			isRecursive := len(scc) > 1
 			if len(scc) == 1 && slices.Contains(nodes[scc[0]].calls, scc[0]) {
@@ -891,22 +887,18 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			}
 			var unallowed []string
 			for _, f := range scc {
-				owner := nodes[f].owner
-				if verifiedBoundedRecursion[owner] != "" {
-					usedAllow[owner] = true
-				} else {
-					unallowed = append(unallowed, owner)
+				nd := nodes[f]
+				if !dirs.consumeNode(nd.file, dirBoundedRecursion, nd.decl) {
+					unallowed = append(unallowed, nd.owner+" ("+nd.pos+")")
 				}
 			}
 			if len(unallowed) > 0 {
 				slices.Sort(unallowed)
-				t.Errorf("%s: unverified recursive SCC (not cut by a depth guard): %s", nodes[scc[0]].pos, strings.Join(unallowed, ", "))
+				t.Errorf("%s: unverified recursive SCC (not cut by a depth guard or //ekuma:bounded-recursion): %s", nodes[scc[0]].pos, strings.Join(unallowed, ", "))
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(verifiedBoundedRecursion)) {
-			if !usedAllow[name] {
-				t.Errorf("%s needs no verifiedBoundedRecursion entry", name)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedRecursion)
 		}
 	})
 }
@@ -1974,76 +1966,13 @@ func BadLeakyNoop(r *heap.Poller) {
 	}
 }
 
-// unpolledLoopAllowlist lists non-test functions across JS-input-facing runtime packages whose
-// loops have been verified to be bounded by a constant or structural invariant without calling
-// a cancellation poller directly.
-// unpolledLoopAllowlist is loaded from testdata/unpolledloops.tsv.
-
-// unpolledLoopAllowlistDarwin lists darwin-only functions whose loops have been verified to be
-// bounded by a constant or structural invariant without calling a cancellation poller directly.
-var unpolledLoopAllowlistDarwin = map[string]countedAllowEntry{
-	"intl/locale.systemLocale": {
-		count:  1,
-		reason: "scans NUL-terminated macOS CoreFoundation current locale identifier",
-	},
-}
-
-var unpolledLoopAllowlistNotJS = map[string]countedAllowEntry{
-	"datetime.parseZipIndex": {
-		count:  2,
-		reason: "scans host ZONEINFO zip EOCD and Central Directory once per archive",
-	},
-	"datetime.findZoneInDir": {
-		count:  2,
-		reason: "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
-	},
-	"datetime.asciiEqualFold": {
-		count:  1,
-		reason: "compares short host zoneinfo directory entry names",
-	},
-	"datetime.zoneNameFromSlashPath": {
-		count:  1,
-		reason: "scans host zoneinfo file path for zoneinfo/ boundary",
-	},
-}
-
-var unpolledLoopAllowlistJS = map[string]countedAllowEntry{
-	"datetime.addPlatformZoneIDs": {
-		count:  1,
-		reason: "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
-	},
-}
-
 // TestRuntimeLoopPolling enforces default-deny loop polling across JS-input-facing runtime
 // packages. Every ForStmt and RangeStmt must either call a recognized polling function/method
-// (or 1-hop polling helper), have a provably bounded iteration count in AST/types, or belong
-// to a function in unpolledLoopAllowlist with an explicit constant/structural bound.
+// (or 1-hop polling helper), have a provably bounded iteration count in AST/types, or carry a
+// statement-level //ekuma:bounded-loop directive directly above the loop.
 func TestRuntimeLoopPolling(t *testing.T) {
 	t.Parallel()
-	unpolledLoopAllowlist := loadCountedAllowlistTSV(t, "unpolledloops.tsv")
-	checkJustification := func(listName string, list map[string]countedAllowEntry) {
-		for name, entry := range list {
-			lower := strings.ToLower(entry.reason)
-			if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
-				t.Errorf("%s[%q] uses forbidden justification %q", listName, name, entry.reason)
-			}
-		}
-	}
-	checkJustification("unpolledLoopAllowlist", unpolledLoopAllowlist)
-	checkJustification("unpolledLoopAllowlistDarwin", unpolledLoopAllowlistDarwin)
-	checkJustification("unpolledLoopAllowlistNotJS", unpolledLoopAllowlistNotJS)
-	checkJustification("unpolledLoopAllowlistJS", unpolledLoopAllowlistJS)
-
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		allowlist := maps.Clone(unpolledLoopAllowlist)
-		if prog.goos == "darwin" || prog.goos == "ios" {
-			maps.Copy(allowlist, unpolledLoopAllowlistDarwin)
-		}
-		if prog.goos == "js" {
-			maps.Copy(allowlist, unpolledLoopAllowlistJS)
-		} else {
-			maps.Copy(allowlist, unpolledLoopAllowlistNotJS)
-		}
 
 		// Core polling functions and methods.
 		corePollFuncs := map[types.Object]bool{}
@@ -2928,7 +2857,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			return polled
 		}
 
-		flaggedLoops := map[string][]string{}
+		var dirs *directiveIndex
 		var unpolledCount int
 
 		for i := range prog.pkgs {
@@ -2936,9 +2865,13 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			if !isLoopPollingTargetPkg(p.path) {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			roTables := collectReadOnlyPkgTables(p)
 			onceOnly := collectOnceOnlyFuncs(p)
 			for _, file := range p.files {
+				dirs.addFile(file)
 				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
 					continue
 				}
@@ -3095,7 +3028,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 						return false
 					}
 
-					var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool)
+					var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool, labelLine int)
 					walkFuncLits := func(root ast.Node) {
 						if root == nil {
 							return
@@ -3105,7 +3038,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								return false
 							}
 							if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
-								walkBlock(lit.Body.List, nil, nil, nil, nil)
+								walkBlock(lit.Body.List, nil, nil, nil, nil, 0)
 								return false
 							}
 							return true
@@ -3117,7 +3050,16 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							delete(varBounds, v)
 						}
 					}
-					walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool) {
+					consumeLoopDirective := func(loop ast.Node, lblLine int) bool {
+						if dirs.consumeNode(file, dirBoundedLoop, loop) {
+							return true
+						}
+						if lblLine > 0 && dirs.consumeLine(file, dirBoundedLoop, lblLine) {
+							return true
+						}
+						return false
+					}
+					walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool, labelLine int) {
 						blockVars := maps.Clone(parentVars)
 						if blockVars == nil {
 							blockVars = map[*types.Var]ast.Expr{}
@@ -3135,6 +3077,8 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							chunkVars = map[*types.Var]bool{}
 						}
 						for _, stmt := range stmts {
+							lbl := labelLine
+							labelLine = 0
 							if as, ok := stmt.(*ast.AssignStmt); ok {
 								for _, rhs := range as.Rhs {
 									walkFuncLits(rhs)
@@ -3171,25 +3115,19 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								walkFuncLits(s.Cond)
 								walkFuncLits(s.Post)
 								if !loopPolls(p, s, pollClosures) && !isProvablyBoundedLoop(p, s, blockVars, roTables, varBounds, rangePairs, chunkVars) {
-									pos := p.fset.Position(s.Pos()).String()
-									if _, ok := allowlist[owner]; ok {
-										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
-									} else {
+									if !consumeLoopDirective(s, lbl) {
 										unpolledCount++
-										t.Errorf("%s: %s has unpolled for loop", pos, owner)
+										t.Errorf("%s: %s has unpolled for loop", p.fset.Position(s.Pos()).String(), owner)
 									}
 								}
-								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.RangeStmt:
 								walkFuncLits(s.X)
 								if !loopPolls(p, s, pollClosures) && !isProvablyBoundedLoop(p, s, blockVars, roTables, varBounds, rangePairs, chunkVars) {
-									pos := p.fset.Position(s.Pos()).String()
-									if _, ok := allowlist[owner]; ok {
-										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
-									} else {
+									if !consumeLoopDirective(s, lbl) {
 										unpolledCount++
-										t.Errorf("%s: %s has unpolled range loop", pos, owner)
+										t.Errorf("%s: %s has unpolled range loop", p.fset.Position(s.Pos()).String(), owner)
 									}
 								}
 								bodyRanges := maps.Clone(rangePairs)
@@ -3236,10 +3174,10 @@ func TestRuntimeLoopPolling(t *testing.T) {
 										}
 									}
 								}
-								walkBlock(s.Body.List, blockVars, varBounds, bodyRanges, bodyChunks)
+								walkBlock(s.Body.List, blockVars, varBounds, bodyRanges, bodyChunks, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.BlockStmt:
-								walkBlock(s.List, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.List, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.IfStmt:
 								walkFuncLits(s.Init)
@@ -3251,11 +3189,11 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								}
 								thenBounds := maps.Clone(ifBounds)
 								extractBounds(s.Cond, true, thenBounds)
-								walkBlock(s.Body.List, ifVars, thenBounds, rangePairs, chunkVars)
+								walkBlock(s.Body.List, ifVars, thenBounds, rangePairs, chunkVars, 0)
 								if s.Else != nil {
 									elseBounds := maps.Clone(ifBounds)
 									extractBounds(s.Cond, false, elseBounds)
-									walkBlock([]ast.Stmt{s.Else}, ifVars, elseBounds, rangePairs, chunkVars)
+									walkBlock([]ast.Stmt{s.Else}, ifVars, elseBounds, rangePairs, chunkVars, 0)
 								}
 								if bodyExits(s.Body) {
 									extractBounds(s.Cond, false, varBounds)
@@ -3264,28 +3202,28 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							case *ast.SwitchStmt:
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Tag)
-								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.TypeSwitchStmt:
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Assign)
-								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.CaseClause:
 								for _, expr := range s.List {
 									walkFuncLits(expr)
 								}
-								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.SelectStmt:
-								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.CommClause:
 								walkFuncLits(s.Comm)
-								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars, 0)
 								invalidate(blockVars, varBounds, s)
 							case *ast.LabeledStmt:
-								walkBlock([]ast.Stmt{s.Stmt}, blockVars, varBounds, rangePairs, chunkVars)
+								walkBlock([]ast.Stmt{s.Stmt}, blockVars, varBounds, rangePairs, chunkVars, p.fset.Position(s.Pos()).Line)
 								invalidate(blockVars, varBounds, s)
 							default:
 								walkFuncLits(stmt)
@@ -3293,25 +3231,15 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							}
 						}
 					}
-					walkBlock(fn.Body.List, nil, nil, nil, nil)
+					walkBlock(fn.Body.List, nil, nil, nil, nil, 0)
 				}
 			}
 		}
 		if unpolledCount > 0 {
 			t.Logf("total unpolled loops flagged: %d", unpolledCount)
 		}
-		for _, name := range slices.Sorted(maps.Keys(allowlist)) {
-			want := allowlist[name].count
-			gotPos := flaggedLoops[name]
-			got := len(gotPos)
-			switch {
-			case got == 0:
-				t.Errorf("%s needs no unpolledLoopAllowlist entry", name)
-			case got > want:
-				t.Errorf("%s has %d unpolled loop(s), but unpolledloops.tsv allows %d:\n\t%s", name, got, want, strings.Join(gotPos, "\n\t"))
-			case got < want:
-				t.Errorf("%s has %d unpolled loop(s), but unpolledloops.tsv allows %d; tighten the count", name, got, want)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedLoop)
 		}
 	})
 }

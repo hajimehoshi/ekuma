@@ -33,6 +33,7 @@ func AddLikelySubtags(id LanguageID) (LanguageID, bool) {
 		keys = append(keys, l+"-"+r)
 	}
 	keys = append(keys, l)
+	//ekuma:bounded-loop checks at most 4 likely-subtag lookup keys
 	for _, k := range keys {
 		if max, ok := lookupLikelySubtags(id, k); ok {
 			return max, true

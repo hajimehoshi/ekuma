@@ -282,6 +282,7 @@ func comparedBytes(v Value) int {
 // unchanged except there.
 func appendSlice[T Value | int32 | float64](p *Poller, dst, src []T) []T {
 	if len(src) <= poll.Interval-len(dst) {
+		//ekuma:bounded-alloc combined length <= poll.Interval, element type restricted to Value, int32 or float64
 		return append(dst, src...)
 	}
 	return appendSliceSlow(p, dst, src)
@@ -325,9 +326,11 @@ func copySliceWithinSlow[T any](p *Poller, dst, src []T, backward bool) {
 		n := min(len(src), chunk)
 		if backward {
 			i := len(src) - n
+			//ekuma:bounded-bulk overlapping copy in polled chunks
 			copy(dst[i:], src[i:])
 			dst, src = dst[:i], src[:i]
 		} else {
+			//ekuma:bounded-bulk overlapping copy in polled chunks
 			copy(dst, src[:n])
 			dst, src = dst[n:], src[n:]
 		}

@@ -15,6 +15,7 @@ func HourCycles(l string) (def, h12, h24 string) {
 	allowed, _ := allowedHours(t)
 	h12, h24 = "h12", "h23"
 	found12, found24 := false, false
+	//ekuma:bounded-loop scans fixed CLDR allowed hour symbols for a region (<= 4 entries)
 	for _, a := range allowed {
 		switch hc := metaOf(a[0]).hourCycle; hc {
 		case "h11", "h12":
@@ -154,6 +155,7 @@ func TemporalComponents(c Components, required, defaults, inherit string) (Compo
 		}
 	}
 	needDefaults := true
+	//ekuma:bounded-loop iterates over fixed ECMA-402 Temporal date-time component lists (<= 9 items)
 	for _, n := range requiredOptions {
 		if v := c.get(n); v != "" {
 			out.set(n, v)
@@ -164,6 +166,7 @@ func TemporalComponents(c Components, required, defaults, inherit string) (Compo
 		if anyPresent && inherit == InheritRelevant {
 			return Components{}, false
 		}
+		//ekuma:bounded-loop iterates over fixed ECMA-402 Temporal date-time component lists (<= 9 items)
 		for _, n := range defaultOptions {
 			out.set(n, "numeric")
 		}
@@ -186,6 +189,7 @@ func (f *Format) Adjust(hc string, allowed ...string) *Format {
 			continue
 		}
 		allow := false
+		//ekuma:bounded-loop iterates over 11 fixed ECMA-402 component names and allowed subset
 		for _, a := range allowed {
 			if a == n {
 				allow = true

@@ -74,6 +74,7 @@ func appendHalfUp(b []byte, n float64, fmt byte, prec int) []byte {
 	b = strconv.AppendFloat(b, n, fmt, prec+1, 64)
 	var exp []byte
 	if fmt == 'e' {
+		//ekuma:bounded-stdlib exponential float64 suffix with at most 101 fractional digits
 		i := bytes.IndexByte(b[start:], 'e') + start
 		exp = append([]byte(nil), b[i:]...)
 		b = b[:i]
@@ -84,6 +85,7 @@ func appendHalfUp(b []byte, n float64, fmt byte, prec int) []byte {
 		b = b[:len(b)-1]
 	}
 	carry := true
+	//ekuma:bounded-loop carry propagation over formatted IEEE 754 float64 digits bounded by NumberFormatBufSize
 	for i := len(b) - 1; i >= start && carry; i-- {
 		switch c := b[i]; {
 		case c == '9':
@@ -100,6 +102,7 @@ func appendHalfUp(b []byte, n float64, fmt byte, prec int) []byte {
 			i++
 		}
 		b = append(b, 0)
+		//ekuma:bounded-bulk shifts IEEE-754 float64 decimal digits (<= ~420 bytes)
 		copy(b[i+1:], b[i:])
 		b[i] = '1'
 		if fmt == 'e' {
@@ -376,19 +379,24 @@ func precisionFixed(s []byte, start, p, e int) []byte {
 	}
 	// Remove the point and exponent, leaving only the sign and significant digits.
 	if p > 1 {
+		//ekuma:bounded-bulk rewrites toPrecision float64 digits (p <= 100, -6 <= e < p, <= ~110 bytes)
 		copy(s[start+1:], s[start+2:start+p+1])
 	}
 	s = s[:start+p]
 	if e < 0 {
+		//ekuma:bounded-stdlib fixed notation adds at most seven bytes for -6 <= e < 0 to at most 100 significant digits
 		s = slices.Grow(s, 1-e)[:start+p+1-e]
+		//ekuma:bounded-bulk rewrites toPrecision float64 digits (p <= 100, -6 <= e < p, <= ~110 bytes)
 		copy(s[start+1-e:], s[start:start+p])
 		s[start], s[start+1] = '0', '.'
+		//ekuma:bounded-loop writes at most 6 leading zeros for fixed-notation exponent e >= -6
 		for i := start + 2; i < start+1-e; i++ {
 			s[i] = '0'
 		}
 	} else if e+1 < p {
 		s = s[:len(s)+1]
 		point := start + e + 1
+		//ekuma:bounded-bulk rewrites toPrecision float64 digits (p <= 100, -6 <= e < p, <= ~110 bytes)
 		copy(s[point+1:], s[point:len(s)-1])
 		s[point] = '.'
 	}
@@ -447,6 +455,7 @@ func isTie(n float64, fmt byte, prec int) bool {
 	// A tie shows as a trailing 5 with one more digit, and that string is then exactly n.
 	var buf [NumberFormatBufSize]byte
 	t := strconv.AppendFloat(buf[:0], n, 'e', prec+1, 64)
+	//ekuma:bounded-stdlib exponential float64 output with at most 101 fractional digits
 	if t[bytes.IndexByte(t, 'e')-1] != '5' {
 		return false
 	}
@@ -456,8 +465,10 @@ func isTie(n float64, fmt byte, prec int) bool {
 
 // exponent returns the exponent of the number s that [strconv.AppendFloat] formats with the format 'e'.
 func exponent(s []byte) int {
+	//ekuma:bounded-stdlib exponential float64 output with precision <= 100
 	i := bytes.IndexByte(s, 'e')
 	e := 0
+	//ekuma:bounded-loop parses IEEE 754 float64 decimal exponent (at most 3 digits)
 	for _, c := range s[i+2:] {
 		e = e*10 + int(c-'0')
 	}
@@ -469,9 +480,11 @@ func exponent(s []byte) int {
 
 // fixExponent rewrites in place the exponent that Go formats with at least two digits to the JavaScript form.
 func fixExponent(s []byte, start int) []byte {
+	//ekuma:bounded-stdlib exponential float64 suffix with precision <= 100
 	i := start + bytes.IndexByte(s[start:], 'e')
 	digits := s[i+2:]
 	j := 0
+	//ekuma:bounded-loop skips leading zeros in IEEE 754 float64 decimal exponent (at most 2 digits)
 	for j < len(digits)-1 && digits[j] == '0' {
 		j++
 	}

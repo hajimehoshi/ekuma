@@ -41,10 +41,12 @@ func String(data uint64, n int) wtf8.String {
 		return ""
 	}
 	if n == 1 && data < 128 {
+		//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 		return wtf8.String(ascii1[data : data+1])
 	}
 	// Keep the conversion separate from the byte fill so callers can inline it on wasm.
 	b := Bytes(data)
+	//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 	return wtf8.String(b[:n])
 }
 

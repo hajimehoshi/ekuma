@@ -17,6 +17,7 @@ type joinGuard struct {
 // enter adds o and reports whether it was not being joined. leave must be called when it
 // reports true.
 func (g *joinGuard) enter(o *heap.Object) bool {
+	//ekuma:bounded-stdlib bounded by call stack recursion depth
 	if slices.Contains(g.joining, o) {
 		return false
 	}

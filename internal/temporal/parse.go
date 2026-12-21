@@ -113,6 +113,7 @@ func (p *scanner) digits(n int) (int, bool) {
 		return 0, false
 	}
 	v := 0
+	//ekuma:bounded-loop only called with fixed ISO field widths n in {2, 4, 6}
 	for j := range n {
 		c := p.s[p.i+j]
 		if !isDigit(c) {
@@ -221,6 +222,7 @@ func (p *scanner) fraction() (string, bool) {
 		return "", false
 	}
 	start := p.i
+	//ekuma:bounded-loop capped at p.i-start < 9 fractional digits
 	for p.i < len(p.s) && isDigit(p.s[p.i]) && p.i-start < 9 {
 		p.i++
 	}
@@ -274,6 +276,7 @@ func (p *scanner) timeSpec() (Time, bool) {
 	t.Second = second
 	if f, ok := p.fraction(); ok {
 		ns := fractionNanoseconds(f)
+		//ekuma:bounded-narrow sub-second ms/us/ns (< 1000)
 		t.Millisecond = int(ns / 1_000_000)
 		t.Microsecond = int(ns / 1000 % 1000)
 		t.Nanosecond = int(ns % 1000)
@@ -660,6 +663,7 @@ func parseGoal(poller poll.Poller, s string, goal goal) (parseResult, bool, erro
 // ParseISODateTime implements ParseISODateTime. poller, which may be nil, is called now and then
 // over a long s and may stop the parsing by panicking.
 func ParseISODateTime(poller poll.Poller, s string, goals ...goal) (parseResult, error) {
+	//ekuma:bounded-loop iterates fixed small grammar goal list (at most 5 goals)
 	for _, g := range goals {
 		r, ok, err := parseGoal(poller, s, g)
 		if err != nil {
@@ -680,6 +684,7 @@ func ParseTimeZoneIdentifier(poller poll.Poller, s string) (name string, offsetM
 	}
 	if off, ok := p.utcOffset(false); ok && p.eof() {
 		ns, _ := ParseDateTimeUTCOffset(off)
+		//ekuma:bounded-narrow bounded UTC offset minutes/seconds
 		return "", int(ns / nsPerMinute), true, nil
 	}
 	p = scanner{

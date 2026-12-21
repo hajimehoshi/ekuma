@@ -38,7 +38,9 @@ func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
 }
 
 func hasNonSignAffix(parts ...[]Part) bool {
+	//ekuma:bounded-loop scans fixed CLDR middle affix parts (not digit parts)
 	for _, ps := range parts {
+		//ekuma:bounded-loop scans fixed CLDR middle affix parts (not digit parts)
 		for _, p := range ps {
 			switch p.Type {
 			case "minusSign", "plusSign", "literal":
@@ -53,8 +55,11 @@ func hasNonSignAffix(parts ...[]Part) bool {
 
 func codePoints(parts ...[]Part) int {
 	n := 0
+	//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 	for _, ps := range parts {
+		//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 		for _, p := range ps {
+			//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 			for _, r := range p.Value.Str {
 				if !isBidiControl(r) {
 					n++
@@ -141,6 +146,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		partsEqual(poller, xf.middleSuffix, yf.middleSuffix)
 
 	rangePattern := f.d.number("R")
+	//ekuma:bounded-stdlib checks short CLDR range pattern
 	if !strings.Contains(rangePattern, "{0}") {
 		rangePattern = "{0}–{1}"
 	}

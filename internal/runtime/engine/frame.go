@@ -93,6 +93,7 @@ func (fr *frame) attachGenerator(g *generator) {
 //
 //go:noinline
 func (fr *frame) leaveScopes(n int) {
+	//ekuma:bounded-loop pops dynamic scopes of one frame during block or exception unwind
 	for len(fr.scopes) > n {
 		fr.scopes = heap.WithoutLast(fr.scopes)
 	}
@@ -180,6 +181,7 @@ func (s *frameStack) pop() {
 
 // truncate drops frames from index n onward and zeros their slots.
 func (s *frameStack) truncate(n int) {
+	//ekuma:bounded-loop drops frames bounded by maxFrames call stack limit during unwind
 	for i := n; i < s.depth; i++ {
 		*s.at(i) = frame{}
 	}
@@ -192,6 +194,7 @@ func (s *frameStack) clearStale() bool {
 	n := s.depth
 	high := s.high
 	deep := high > maxIdleFrames
+	//ekuma:bounded-loop clears stale frame blocks bounded by maxFrameBlocks (<= 157 iterations) during idle cleanup
 	for i := n; i < high; {
 		bi := uint(i) >> frameBlockShift
 		lo := i & frameBlockMask
@@ -310,6 +313,7 @@ func (ag *agent) growStack(n int) {
 		if size > poll.Interval/16 {
 			ag.Poll()
 		}
+		//ekuma:bounded-alloc VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations
 		s = make([]heap.Value, size)
 		heap.Copy(&ag.Poller, s, ag.stack)
 	}
@@ -319,6 +323,7 @@ func (ag *agent) growStack(n int) {
 	ag.stack = s
 	ag.stackLimit = stackLimitFor(len(s))
 	// The open upvalues point into the old stack.
+	//ekuma:bounded-loop relocates active open upvalues after geometric stack growth; cannot interrupt mid-relocation
 	for _, u := range ag.openUpvals {
 		u.Relocate(&s[u.Index()])
 	}
@@ -381,7 +386,9 @@ func (ag *agent) releaseStack() {
 		ag.stackHigh = 0
 		return
 	}
+	//ekuma:bounded-alloc VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack
 	s := make([]heap.Value, max(ag.sp+stackHeadroom, initialStackSize))
+	//ekuma:bounded-bulk guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)
 	copy(s, ag.stack[:ag.sp])
 	if validateExec {
 		ag.abandonStack()
@@ -390,6 +397,7 @@ func (ag *agent) releaseStack() {
 	ag.stackLimit = stackLimitFor(len(s))
 	ag.stackHigh = ag.sp
 	// The open upvalues point into the old stack.
+	//ekuma:bounded-loop relocates active open upvalues on host exit; cannot interrupt mid-relocation
 	for _, u := range ag.openUpvals {
 		u.Relocate(&s[u.Index()])
 	}
@@ -401,6 +409,7 @@ func (ag *agent) clearStale() {
 	if len(ag.stack) > maxIdleStack && ag.sp+stackHeadroom <= maxIdleStack {
 		ag.releaseStack()
 	} else {
+		//ekuma:bounded-bulk exit/unwind cleanup; oversized stacks dropped via releaseStack before clearing, remaining clear bounded by maxIdleStack (1<<16) and maxFrames (10000)
 		clear(ag.stack[ag.sp:min(ag.stackHigh+stackHeadroom, len(ag.stack))])
 		ag.stackHigh = ag.sp
 	}
@@ -454,6 +463,7 @@ func (ag *agent) pushFrame(f *heap.Object, this heap.Value, base, argc int, ret 
 		ag.ensureStack(newBase + fp.Nregs() + 1)
 		// The parameters move above the surplus arguments, so the two places do not overlap.
 		stack := ag.stack
+		//ekuma:bounded-loop copies frame parameters during call frame setup; cannot interrupt mid-setup
 		for i := range fp.Nparams() {
 			stack[newBase+i] = stack[base+i]
 		}
@@ -477,6 +487,7 @@ func (ag *agent) pushFrame(f *heap.Object, this heap.Value, base, argc int, ret 
 }
 
 func clearFrameRegs(regs []heap.Value, first, end int) {
+	//ekuma:bounded-loop clears frame registers during call frame setup; cannot interrupt mid-setup
 	for j := first; j < end; j++ {
 		if !regs[j].IsUndefined() {
 			regs[j] = heap.Value{}
@@ -570,6 +581,7 @@ func (ag *agent) findUpval(index int) *heap.Upvalue {
 			return ag.openUpvals[j].Index() > index
 		})
 	} else {
+		//ekuma:bounded-loop linear tail scan only runs for at most 2*tail (8) elements before binary search
 		for i > 0 && ag.openUpvals[i-1].Index() > index {
 			i--
 		}
@@ -588,6 +600,7 @@ func (ag *agent) findUpval(index int) *heap.Upvalue {
 		return u
 	}
 	ag.openUpvals = append(ag.openUpvals, nil)
+	//ekuma:bounded-bulk in-place copy guarded by len(ag.openUpvals)-i <= poll.Interval; larger shifts stage with value.Copy
 	copy(ag.openUpvals[i+1:], ag.openUpvals[i:])
 	ag.openUpvals[i] = u
 	return u
@@ -596,6 +609,7 @@ func (ag *agent) findUpval(index int) *heap.Upvalue {
 // closeUpvals detaches the upvalues that refer to the stack from index from on.
 func (ag *agent) closeUpvals(from int) {
 	n := len(ag.openUpvals)
+	//ekuma:bounded-loop detaches stack open upvalues during frame exit or unwind; cannot interrupt mid-unwind
 	for n > 0 && ag.openUpvals[n-1].Index() >= from {
 		ag.openUpvals[n-1].Close()
 		ag.openUpvals[n-1] = nil
@@ -610,11 +624,13 @@ func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
 	if ag.frames.len() <= stop {
 		return heap.Undefined, execThrow
 	}
+	//ekuma:bounded-loop unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind
 	for {
 		n := ag.frames.len() - 1
 		fr := ag.frames.at(n)
 		pc := int32(fr.pc - 1)
 		closing := heap.ValueRawObject(ag.thrown) == closeSignal
+		//ekuma:bounded-loop unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind
 		for _, h := range fr.fp.Handlers {
 			if pc < h.Start || pc >= h.End || (closing && !h.Finally) {
 				continue
@@ -1021,6 +1037,7 @@ func (cx *ExecutionContext) tailArrayLike(r *heap.RealmPart, v heap.Value, dstBa
 	if n == 0 {
 		return 0
 	}
+	//ekuma:bounded-narrow clamped to MaxCallArgs (1<<24)
 	limit := int(min(n, int64(MaxCallArgs)))
 	prevSP := cx.sp
 	defer func() {

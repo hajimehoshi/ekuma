@@ -311,6 +311,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 			cx.Poll()
 		}
 		end := wtf8.ChunkEnd(src, i+min(mapChunk, len(src)-i))
+		//ekuma:bounded-stdlib chunked by mapChunk (64 KiB) with Grow capped to mapChunk
 		if strings.ContainsAny(string(src[i:end]), "/\n\r\u2028\u2029") {
 			needsEscape = true
 			break
@@ -381,6 +382,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		}
 		b.WriteByte(c)
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 pattern with ASCII escapes
 	return wtf8.String(b.String())
 }
 
@@ -526,6 +528,7 @@ func initRegExp(cx *engine.ExecutionContext) {
 	method(cx, ctor, "escape", 1, nativeRegExpEscapeMethod)
 
 	cx.InitLegacyRegExpStaticProperties()
+	//ekuma:bounded-loop fixed small slices flagProps (8) and legacyStatics (15) during realm init
 	for _, p := range legacyStatics {
 		cx.Define(ctor, cx.InternUnpolled(p.name), p.accessor, value.FlagConfigurable|value.FlagAccessor)
 	}
@@ -822,6 +825,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []va
 		if bits&0x8080808080808080 == 0 {
 			if c0 := byte(bits); !(c0 >= '0' && c0 <= '9' || c0 >= 'A' && c0 <= 'Z' || c0 >= 'a' && c0 <= 'z') {
 				unchanged := true
+				//ekuma:bounded-loop short string byte check bounded by n <= shortstrings.MaxBytes (7)
 				for j := range n {
 					if regExpEscapeASCII[byte(bits>>(8*j))] != regExpEscapeNone {
 						unchanged = false
@@ -906,6 +910,7 @@ func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []in
 		caps = caps[poll.Interval:]
 		cx.Poll()
 	}
+	//ekuma:bounded-bulk tail copy after poll.Interval-chunked loop (len <= poll.Interval)
 	copy(dst, caps)
 	b.matches[b.n] = m
 	b.n++
@@ -1608,6 +1613,7 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool
 		writeStringChunks(cx, &b, string(s[last:]))
 	}
 	checkStringLength(cx, b.Len())
+	//ekuma:bounded-wtf8 canonical WTF-8 input with ASCII escapes
 	return wtf8.String(b.String()), true
 }
 

@@ -218,7 +218,9 @@ func (t *Table) grow(next int) {
 
 // resizeSmall moves the entries of a table without blocks to storage with room for n entries.
 func (t *Table) resizeSmall(n int) {
+	//ekuma:bounded-alloc bounded by blockSize (128 entries)
 	small := make([]entry, n)
+	//ekuma:bounded-bulk bounded by blockSize (128)
 	copy(small, t.small[:t.n])
 	t.small = small
 }
@@ -235,6 +237,7 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 		return
 	}
 	blocks := poll.MakeSlice[*[blockSize]entry](poller, (n+blockSize-1)>>blockShift)
+	//ekuma:bounded-bulk block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)
 	first := copy(blocks, t.blocks)
 	if t.small != nil {
 		blocks[0] = new([blockSize]entry)
@@ -483,6 +486,7 @@ func (t *Table) probeNumber(n uint64, h uint32) (int, uint32) {
 	hasTomb := false
 	// The hash is compared first, so that a probe reads the entries only for a likely match.
 	// The number keys are stored as numberKey returns them.
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
 		if sl.index == 0 {
@@ -514,6 +518,7 @@ func (t *Table) probeShortString(data uint64, n int, h uint32) (int, uint32) {
 	mask := uint32(len(slots) - 1)
 	var firstTomb uint32
 	hasTomb := false
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
 		if sl.index == 0 {
@@ -545,6 +550,7 @@ func (t *Table) probeBigInt64(x int64, h uint32) (int, uint32) {
 	mask := uint32(len(slots) - 1)
 	var firstTomb uint32
 	hasTomb := false
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
 		if sl.index == 0 {
@@ -614,6 +620,7 @@ func (t *Table) scan(poller poll.Poller, k heap.Value) int {
 	switch {
 	case k.IsNumber():
 		n := numberKey(k.Number())
+		//ekuma:bounded-loop unindexed small table bounded by blockSize (128)
 		for i := range entries {
 			e := &entries[i]
 			if e.key.IsNumber() && numberKey(e.key.Number()) == n && !e.deleted() {
@@ -628,6 +635,7 @@ func (t *Table) scan(poller poll.Poller, k heap.Value) int {
 		}
 	default:
 		o := objKey(k)
+		//ekuma:bounded-loop unindexed small table bounded by blockSize (128)
 		for i := range entries {
 			if e := &entries[i]; !e.deleted() && !e.key.IsNumber() && !e.key.IsString() && !e.key.IsBigInt() && objKey(e.key) == o {
 				return i
@@ -678,6 +686,7 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 			}
 			h := hashKey(poller, e.key)
 			s := h & mask
+			//ekuma:bounded-loop inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
 			for t.slots[s].index != 0 {
 				s = (s + 1) & mask
 			}
@@ -710,6 +719,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 			continue
 		}
 		s := sl.hash & mask
+		//ekuma:bounded-loop inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
 		for slots[s].index != 0 {
 			s = (s + 1) & mask
 		}
@@ -755,6 +765,7 @@ func (t *Table) hashForInsert(poller poll.Poller, k heap.Value) uint32 {
 func (t *Table) findEmptySlot(h uint32) uint32 {
 	mask := uint32(len(t.slots) - 1)
 	s := h & mask
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed and >= 25% empty slots
 	for t.slots[s].index > 0 {
 		s = (s + 1) & mask
 	}
@@ -934,6 +945,7 @@ func (t *Table) deleteSlot(s uint32) {
 	mask := uint32(len(t.slots) - 1)
 	if t.slots[(s+1)&mask].index == 0 {
 		t.slots[s] = slot{}
+		//ekuma:bounded-loop clears trailing tombstones in one open-addressed probe cluster (seeded hash, <= 50% load)
 		for p := (s - 1) & mask; t.slots[p].index < 0; p = (p - 1) & mask {
 			t.slots[p] = slot{}
 		}
@@ -1097,9 +1109,11 @@ func (t *Table) trimBlocks(n int) {
 	k := (n + blockSize - 1) >> blockShift
 	if k <= cap(t.blocks)/4 {
 		// Most of the room for pointers to blocks would stay unused.
+		//ekuma:bounded-stdlib shrink-clones block pointer table when <= cap/4
 		t.blocks = slices.Clone(t.blocks[:k])
 		return
 	}
+	//ekuma:bounded-bulk block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)
 	clear(t.blocks[k:])
 	t.blocks = t.blocks[:k]
 }
@@ -1199,6 +1213,7 @@ func (t *Table) resize(poller poll.Poller, n int) {
 	next.resizeStorage(poller, n)
 	if t.indexed || next.blocks != nil {
 		share := func(kind int) int {
+			//ekuma:bounded-narrow proportional share n * kind / live where kind <= live and n is an int
 			return int(int64(n) * int64(kind) / int64(max(t.live, 1)))
 		}
 		next.slots = nil

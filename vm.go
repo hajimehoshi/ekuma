@@ -304,6 +304,7 @@ func mapContainerID(x map[string]any) containerID {
 func hasSliceCycleInPath(path []containerID, x []any) bool {
 	start := uintptr(unsafe.Pointer(&x[0]))
 	last := uintptr(unsafe.Pointer(&x[len(x)-1]))
+	//ekuma:bounded-loop iterates container path bounded by container nesting depth limit
 	for _, c := range path {
 		if c.elem != nil {
 			p := uintptr(unsafe.Pointer(c.elem))
@@ -319,6 +320,7 @@ func hasSliceCycleInPath(path []containerID, x []any) bool {
 // lies within x's element address range.
 func (vm *VM) hasSliceCycle(x []any) bool {
 	if vm.valueSliceElems != nil && len(x) <= len(vm.valuePath) {
+		//ekuma:bounded-loop scans at most len(vm.valuePath) <= maxValueDepth slice elements
 		for i := range x {
 			if _, ok := vm.valueSliceElems[&x[i]]; ok {
 				return true
@@ -352,6 +354,7 @@ func (vm *VM) checkContainerCycle(id containerID) {
 		}
 		return
 	}
+	//ekuma:bounded-stdlib bounded by maxValueDepth container nesting stack
 	if slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
 	}
@@ -362,6 +365,7 @@ func (vm *VM) pushContainer(id containerID) int {
 	if len(vm.valuePath) > valuePathLinearLimit && vm.valueMaps == nil {
 		vm.valueMaps = make(map[uintptr]struct{}, valuePathLinearLimit+1)
 		vm.valueSliceElems = make(map[*any]struct{}, valuePathLinearLimit+1)
+		//ekuma:bounded-loop populates active container maps once at valuePathLinearLimit (32)
 		for _, c := range vm.valuePath {
 			if c.mapPtr != 0 {
 				vm.valueMaps[c.mapPtr] = struct{}{}
@@ -452,6 +456,7 @@ func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, 
 		}
 		pathIdx := enterContainerMode(vm, cx, p, containerID{}, state.throwRangeError)
 		defer vm.leaveContainer(pathIdx)
+		//ekuma:bounded-alloc bounded by maxValueElements
 		elems := make([]value.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
 			stepValueOf(state, cx, p, 1)
@@ -484,6 +489,7 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		defer vm.leaveContainer(enterContainerMode(vm, cx, p, mapContainerID(x), state.throwRangeError))
 	}
 	initCap := min(len(x), poll.Interval)
+	//ekuma:bounded-alloc bounded by maxValueElements
 	keys := make([]string, 0, initCap)
 	var pacer poll.Pacer
 	for k := range x {
@@ -492,14 +498,18 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 	}
 	if poll.Enabled[P]() && len(keys) >= poll.Interval {
 		var cmpPacer poll.Pacer
+		//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
 		slices.SortFunc(keys, func(a, b string) int {
 			poll.Step(&cmpPacer, p)
 			return cmp.Compare(a, b)
 		})
 	} else {
+		//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
 		slices.Sort(keys)
 	}
+	//ekuma:bounded-alloc bounded by maxValueElements
 	propKeys := make([]value.PropKey, 0, initCap)
+	//ekuma:bounded-alloc bounded by maxValueElements
 	propVals := make([]value.Value, 0, initCap)
 	for _, k := range keys {
 		stepValueOf(state, cx, p, 1)
@@ -533,6 +543,7 @@ func (vm *VM) leaveContainer(i int) {
 			vm.valueMaps = nil
 			vm.valueSliceElems = nil
 		} else {
+			//ekuma:bounded-loop removes popped entries bounded by container nesting depth limit
 			for _, c := range vm.valuePath[i:] {
 				if c.mapPtr != 0 {
 					delete(vm.valueMaps, c.mapPtr)
@@ -543,6 +554,7 @@ func (vm *VM) leaveContainer(i int) {
 			}
 		}
 	}
+	//ekuma:bounded-bulk defer cleanup; vm.valuePath bounded by container nesting depth
 	clear(vm.valuePath[i:])
 	vm.valuePath = vm.valuePath[:i]
 	if i == 0 && cap(vm.valuePath) > maxIdleArgs {
@@ -640,6 +652,7 @@ func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []va
 		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
 			vm.callArgs = nil
 		} else {
+			//ekuma:bounded-bulk defer cleanup on Go-to-JS call return/unwind
 			clear(vm.callArgs[n:])
 			vm.callArgs = vm.callArgs[:n]
 		}
@@ -666,6 +679,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func(vm *V
 	var req *interruptRequest
 	if done := ctx.Done(); done != nil {
 		alreadyArmed := false
+		//ekuma:bounded-loop scans active vm.ctxs bounded by reentrant Go-to-JS call stack depth
 		for _, prev := range vm.ctxs[:len(vm.ctxs)-1] {
 			if prev.Done() == done {
 				alreadyArmed = true

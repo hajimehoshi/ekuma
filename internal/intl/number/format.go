@@ -120,15 +120,24 @@ func NewFormatter(o *Options) *Formatter {
 		return &tmpl
 	}
 	k = formatterKey{
-		locale:          locale.CLDR(strings.Clone(string(o.Locale))),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		locale: locale.CLDR(strings.Clone(string(o.Locale))),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
 		numberingSystem: strings.Clone(o.NumberingSystem),
-		style:           strings.Clone(o.Style),
-		currency:        strings.Clone(o.Currency),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		style: strings.Clone(o.Style),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		currency: strings.Clone(o.Currency),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
 		currencyDisplay: strings.Clone(o.CurrencyDisplay),
-		currencySign:    strings.Clone(o.CurrencySign),
-		notation:        strings.Clone(o.Notation),
-		compactDisplay:  strings.Clone(o.CompactDisplay),
-		useGrouping:     strings.Clone(o.UseGrouping),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		currencySign: strings.Clone(o.CurrencySign),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		notation: strings.Clone(o.Notation),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		compactDisplay: strings.Clone(o.CompactDisplay),
+		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
+		useGrouping: strings.Clone(o.UseGrouping),
 	}
 	d := newLocaleData(k.locale, k.numberingSystem)
 	f := Formatter{
@@ -417,6 +426,7 @@ const pluralShiftZeros = "00000000000000000000"
 
 // isZeroDecimal reports whether the ASCII decimal string s represents zero.
 func isZeroDecimal(s string) bool {
+	//ekuma:bounded-loop scans formatted scientific/compact decimal; exits within minIntDigits (<= 21) + maxFracDigits (<= 100) bytes
 	for i := range len(s) {
 		if c := s[i]; c != '0' && c != '.' {
 			return false
@@ -442,6 +452,7 @@ func shiftPointForPlural(s string, e int) string {
 		return i
 	}
 	n := min(-e, len(i))
+	//ekuma:bounded-stdlib strings.Repeat adds at most -e <= 402 zeros (mag >= -400, engineering exponent rounded down)
 	frac = strings.Repeat("0", -e-n) + i[len(i)-n:] + frac
 	if i = i[:len(i)-n]; i == "" {
 		i = "0"
@@ -496,11 +507,13 @@ func (f *Formatter) withStandardAffix(cp *pattern, kind tokenKind) *pattern {
 // withAffixOf returns the subpattern s with the tokens of the kind and the literals of the
 // subpattern std appended to its prefix and its suffix.
 func withAffixOf(s, std subpattern, kind tokenKind) subpattern {
+	//ekuma:bounded-loop copies tokens from fixed CLDR number pattern prefix/suffix
 	for _, t := range std.prefix {
 		if t.kind == kind || t.kind == tokenLiteral {
 			s.prefix = append(s.prefix[:len(s.prefix):len(s.prefix)], t)
 		}
 	}
+	//ekuma:bounded-loop copies tokens from fixed CLDR number pattern prefix/suffix
 	for _, t := range std.suffix {
 		if t.kind == kind || t.kind == tokenLiteral {
 			s.suffix = append(s.suffix[:len(s.suffix):len(s.suffix)], t)
@@ -513,6 +526,7 @@ func withAffixOf(s, std subpattern, kind tokenKind) subpattern {
 // the compact symbol.
 func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 	var parts []Part
+	//ekuma:bounded-loop converts tokens of a fixed CLDR number pattern affix
 	for _, t := range tokens {
 		switch t.kind {
 		case tokenLiteral:
@@ -681,6 +695,7 @@ func (f *Formatter) unitPattern(category string) string {
 	if !ok {
 		name = den
 	}
+	//ekuma:bounded-stdlib trims short CLDR unit pattern
 	name = strings.TrimSpace(strings.Replace(name, "{0}", "", 1))
 	return strings.Replace(strings.Replace(compound, "{0}", p, 1), "{1}", name, 1)
 }
@@ -693,6 +708,7 @@ func DigitsOf(nu string) []string {
 		return nil
 	}
 	var digits []string
+	//ekuma:bounded-loop extracts 10 digits of a CLDR numbering system
 	for _, r := range ds {
 		digits = append(digits, string(r))
 	}
@@ -712,6 +728,7 @@ func Transliterate(poller poll.Poller, digits []string, s string) string {
 			poller.Poll()
 		}
 		if c := s[i]; '0' <= c && c <= '9' {
+			//ekuma:bounded-stdlib Grow capped to scanStep (64 KiB)
 			b.WriteString(digits[c-'0'])
 		} else {
 			b.WriteByte(c)
@@ -722,11 +739,14 @@ func Transliterate(poller poll.Poller, digits []string, s string) string {
 
 func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
 	if f.digits == nil {
+		//ekuma:bounded-stdlib writes a single CLDR digit group (<= 4 digits) or transliterated digit (<= 4 bytes)
 		b.WriteString(s)
 		return
 	}
+	//ekuma:bounded-loop transliterates a single CLDR digit group (<= 4 digits); outer group loop polls
 	for i := range len(s) {
 		if c := s[i]; '0' <= c && c <= '9' {
+			//ekuma:bounded-stdlib writes a single CLDR digit group (<= 4 digits) or transliterated digit (<= 4 bytes)
 			b.WriteString(f.digits[c-'0'])
 		} else {
 			b.WriteByte(c)
@@ -795,6 +815,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				return nil, false
 			}
 			var b strings.Builder
+			//ekuma:bounded-narrow bounded digit/fraction counts (<= MaxStringLength)
 			b.Grow(min(int(totalIntBytes), scanStep))
 			pos := 0
 			size := first
@@ -808,6 +829,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				f.writeTransliterated(&b, intDigits[pos:pos+size])
 				pos += size
 				if g < numGroups-1 {
+					//ekuma:bounded-stdlib Grow capped to scanStep (64 KiB)
 					b.WriteString(f.group)
 				}
 				size = sec
@@ -829,6 +851,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			if needParts > int64(maxPartSlice) {
 				return nil, false
 			}
+			//ekuma:bounded-narrow bounded digit/fraction counts (<= MaxStringLength)
 			parts = poll.MakeSliceCap[Part](poller, 0, int(needParts))
 			pos := 0
 			size := first

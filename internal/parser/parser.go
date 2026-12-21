@@ -206,16 +206,19 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 	var src wtf8.String
 	total := fixedLen + len(params) + len(body)
 	if opts.Poll == nil || total <= pollBytes {
+		//ekuma:bounded-wtf8 ASCII wrapper concatenated with canonical WTF-8 params/body
 		src = wtf8.String(prefix) + params + mid + body + suffix
 	} else {
 		var b strings.Builder
 		poll.BeforeAllocBytes(opts.Poll, int64(total))
+		//ekuma:bounded-stdlib pre-allocates builder bounded by parsed function source length
 		b.Grow(total)
 		b.WriteString(prefix)
 		writeString(opts.Poll, &b, string(params))
 		b.WriteString(mid)
 		writeString(opts.Poll, &b, string(body))
 		b.WriteString(suffix)
+		//ekuma:bounded-wtf8 ASCII wrapper concatenated with canonical WTF-8 params/body
 		src = wtf8.String(b.String())
 	}
 
@@ -453,6 +456,7 @@ func (p *parser) poll() {
 
 func (p *parser) fail(pos int, msg string) {
 	p.poll()
+	//ekuma:bounded-wtf8 parser source converted from canonical WTF-8 input
 	src := wtf8.String(p.src)
 	line, col := srcpos.Position(p.opts.Poll, src, pos)
 	panic(&abort{
@@ -878,6 +882,7 @@ func (s *scope) lookup(name string) int {
 		}
 		return -1
 	}
+	//ekuma:bounded-loop linear scan only runs while s.index is nil with at most 16 names
 	for i := range s.names {
 		if s.names[i].name == name {
 			return i
@@ -897,6 +902,7 @@ func (s *scope) add(name string, flags nameFlags) {
 	}
 	if len(s.names) > 16 {
 		s.index = make(map[string]int32, 64)
+		//ekuma:bounded-loop map promotion only runs once at len(s.names) == 17
 		for i := range s.names {
 			s.index[s.names[i].name] = int32(i)
 		}
@@ -1246,6 +1252,7 @@ func (c *classState) declared(name string) int {
 		}
 		return -1
 	}
+	//ekuma:bounded-loop linear scan only runs while c.index is nil with at most 16 private names
 	for i := range c.names {
 		if c.names[i].name == name {
 			return i
@@ -1263,6 +1270,7 @@ func (c *classState) addRef(r privateRef) {
 		c.refs = append(c.refs, r)
 		return
 	}
+	//ekuma:bounded-loop linear scan and map promotion only run while c.refSet is nil with at most 16 private refs
 	for i := range c.refs {
 		if c.refs[i].name == r.name {
 			return
@@ -1270,6 +1278,7 @@ func (c *classState) addRef(r privateRef) {
 	}
 	if len(c.refs) == 16 {
 		c.refSet = make(map[string]struct{}, 17)
+		//ekuma:bounded-loop linear scan and map promotion only run while c.refSet is nil with at most 16 private refs
 		for i := range c.refs {
 			c.refSet[c.refs[i].name] = struct{}{}
 		}
@@ -1280,6 +1289,7 @@ func (c *classState) addRef(r privateRef) {
 
 func (p *parser) hasEvalPrivateName(name string) bool {
 	if len(p.opts.PrivateNames) <= 16 {
+		//ekuma:bounded-stdlib checks private names in enclosing class stack
 		return slices.Contains(p.opts.PrivateNames, name)
 	}
 	if p.privateNameSet == nil {
@@ -1335,6 +1345,7 @@ func (p *parser) privateDecl(name string, pos int32, flags uint8) {
 	}
 	if len(c.names) > 16 {
 		c.index = make(map[string]int, 64)
+		//ekuma:bounded-loop map promotion only runs once at len(c.names) == 17
 		for i := range c.names {
 			c.index[c.names[i].name] = i
 		}

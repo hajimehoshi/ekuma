@@ -93,10 +93,15 @@ func generatorFor(t locale.Tag, cal string) *generator {
 	if g, ok := generators.Get(k); ok {
 		return g
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR generator cache keys on miss
 	k.base = strings.Clone(k.base)
+	//ekuma:bounded-stdlib clones bounded CLDR generator cache keys on miss
 	k.region = strings.Clone(k.region)
+	//ekuma:bounded-stdlib clones bounded CLDR generator cache keys on miss
 	k.nu = strings.Clone(k.nu)
+	//ekuma:bounded-stdlib clones bounded CLDR generator cache keys on miss
 	k.hc = strings.Clone(k.hc)
+	//ekuma:bounded-stdlib clones bounded CLDR generator cache keys on miss
 	k.calendar = strings.Clone(k.calendar)
 	return generators.Store(k, newGenerator(t, cal))
 }
@@ -132,11 +137,13 @@ func newGenerator(t locale.Tag, cal string) *generator {
 		}
 	}
 	formats := d.calendarFields("S")
+	//ekuma:bounded-loop loads fixed CLDR available formats for a locale/calendar (cached)
 	for _, k := range sortedKeys(formats) {
 		g.add(formats[k], k, true)
 	}
 	// The patterns are searched by the first letter of their base, upper case first, and
 	// then in the order they were added.
+	//ekuma:bounded-stdlib sorts fixed CLDR available formats table
 	slices.SortStableFunc(g.patterns, func(a, b *genPattern) int {
 		return int(a.base[0]) - int(b.base[0])
 	})
@@ -197,12 +204,14 @@ func (g *generator) add(p, skel string, override bool) {
 	}
 	base := s.base()
 	if !override {
+		//ekuma:bounded-loop deduplicates against fixed CLDR pattern list for one locale (cached)
 		for _, e := range g.patterns {
 			if e.base == base && (e.specified == nil || skel != "") {
 				return
 			}
 		}
 	}
+	//ekuma:bounded-loop deduplicates against fixed CLDR pattern list for one locale (cached)
 	for _, e := range g.patterns {
 		if e.base == base && e.skel.types == s.types {
 			if !override || (skel != "" && e.specified != nil) {
@@ -234,6 +243,7 @@ func (g *generator) bestRaw(req *skeleton, mask int, info *distanceInfo) *genPat
 	bestMissing := -1
 	var best *genPattern
 	var tmp distanceInfo
+	//ekuma:bounded-loop scores fixed CLDR patterns for one locale
 	for _, e := range g.patterns {
 		// A two-digit year pattern can include a literal marking an abbreviated year.
 		numericYears := req.types[fieldYear] > 0 && e.skel.types[fieldYear] > 0
@@ -258,8 +268,10 @@ func (g *generator) bestRaw(req *skeleton, mask int, info *distanceInfo) *genPat
 // whether s has "J".
 func (g *generator) mapHourLetters(s string) (pattern, bool) {
 	items := parsePattern(s)
+	//ekuma:bounded-alloc CLDR date pattern has bounded token count
 	out := make(pattern, 0, len(items))
 	usesJ := false
+	//ekuma:bounded-loop maps hour letters of a bounded ECMA-402/CLDR skeleton
 	for _, it := range items {
 		if it.ch == 0 {
 			continue
@@ -374,6 +386,7 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 		return result
 	}
 	last := 0
+	//ekuma:bounded-loop clears at least one bit of the 16-bit missing-fields mask per iteration
 	for info.missing != 0 {
 		if last == info.missing {
 			break
@@ -404,7 +417,9 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 // to those of req. specified is the skeleton that p was given with, or nil. fixFractional
 // appends the fractional seconds of req to the seconds.
 func (g *generator) adjust(p pattern, specified, req *skeleton, usesJ, fixFractional bool, opts matchOptions) pattern {
+	//ekuma:bounded-alloc CLDR date pattern has bounded token count
 	out := make(pattern, 0, len(p))
+	//ekuma:bounded-loop adjusts items of a fixed CLDR date-time pattern
 	for _, it := range p {
 		if it.ch == 0 {
 			out = appendItem(out, it)

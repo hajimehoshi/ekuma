@@ -300,6 +300,7 @@ func containsHole(elems []Value) bool {
 	if ValidateExec && len(elems) > poll.Interval {
 		panic("storage: containsHole on oversized slice")
 	}
+	//ekuma:bounded-loop helper always called on slices bounded by poll.Interval or MaxInlineObjectValues
 	for i := range elems {
 		if elems[i].IsHole() {
 			return true
@@ -564,6 +565,7 @@ func RealmAppendElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) {
 		return RealmAppendElement(r, o, vals[0])
 	}
 	n := int64(o.length) + int64(len(vals))
+	//ekuma:bounded-narrow checked int64(int(n)) == n
 	if n > MaxArrayIndex+1 || int64(int(n)) != n || !ObjectElemsResizable(o) || !RealmNewElementsPlain(r, o) {
 		return 0, false
 	}
@@ -642,7 +644,9 @@ func RealmPrependElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) 
 	n := len(old)
 	if cap(old)-n >= k && o.pinned&sharedElems == 0 && n+k <= poll.Interval {
 		grown := old[:n+k]
+		//ekuma:bounded-bulk in-place copies require n+k <= poll.Interval
 		copy(grown[k:], old[:n])
+		//ekuma:bounded-bulk in-place copies require n+k <= poll.Interval
 		copy(grown, vals)
 		o.elemsLen = n + k
 	} else {
@@ -773,6 +777,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		}
 		v := Number(float64(ints[0]))
 		if n < shiftCopyElems {
+			//ekuma:bounded-bulk guarded by n < shiftCopyElems
 			copy(ints, ints[1:])
 			o.elemsLen = n
 		} else {
@@ -799,6 +804,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		}
 		v := Number(nums[0])
 		if n < shiftCopyElems {
+			//ekuma:bounded-bulk guarded by n < shiftCopyElems
 			copy(nums, nums[1:])
 			o.elemsLen = n
 		} else {
@@ -837,6 +843,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		elems = o.valueElems()
 	}
 	if n < shiftCopyElems {
+		//ekuma:bounded-bulk guarded by n < shiftCopyElems
 		copy(elems, elems[1:])
 		elems[n] = Value{}
 		o.elemsLen = n
@@ -1045,6 +1052,7 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 		o.ownElems()
 		elems := o.valueElems()
 		tail := elems[n:]
+		//ekuma:bounded-narrow guarded by uint64(n) < uint64(len(...)) (an int)
 		o.elemsLen = int(n)
 		oversized := o.elemsOversized()
 		o.length = n
@@ -1083,10 +1091,12 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 // RealmNewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
 // n must not be less than len(elems).
 func RealmNewArrayCopyOfLength(r *RealmPart, elems []Value, n uint32) *Object {
+	//ekuma:bounded-narrow called only with n <= MaxInlineObjectValues (16)
 	a, values := newTailObjectWithStorage(int(n))
 	a.kind = KindArray
 	a.class = ClassArray
 	a.shape = r.shapes.array
+	//ekuma:bounded-bulk called only with n <= MaxInlineObjectValues (16)
 	a.setValueElems(values[:copy(values, elems)])
 	a.length = n
 	return a

@@ -219,6 +219,7 @@ func (b *stackText) add(poller poll.Poller, s string) {
 		s = s[poll.Interval:]
 		poller.Poll()
 	}
+	//ekuma:bounded-stdlib chunks WriteString to <= poll.Interval with polling and enforces remaining limit
 	b.out.WriteString(s)
 }
 
@@ -233,6 +234,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 	b := stackText{
 		remaining: limit,
 	}
+	//ekuma:bounded-stdlib exact sum of clipped fields bounded by MaxStringLength
 	b.out.Grow(min(limit, min(len(name), 1024)+min(len(msg), 1024)+2+32*min(len(calls), 32)))
 	b.add(poller, string(name))
 	if msg != "" {
@@ -247,6 +249,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		}
 		calls[i].write(poller, &b)
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 stack frames separated by ASCII
 	return wtf8.String(b.out.String())
 }
 

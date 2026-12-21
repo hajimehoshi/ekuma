@@ -180,6 +180,7 @@ func (c *Calendar) Date(d int64) date {
 	months := c.sys.monthsInYear(y)
 	start := ny
 	m := 1
+	//ekuma:bounded-loop scans months in a calendar year (<= 13 months)
 	for ; m < months; m++ {
 		n := start + int64(c.sys.daysInMonth(y, m))
 		if d < n {
@@ -229,6 +230,7 @@ func (c *Calendar) eastAsianDate(ea eastAsian, d int64) date {
 	months := ey.monthsInYear()
 	start := ny
 	m := 1
+	//ekuma:bounded-loop scans months in an East Asian calendar year (<= 13 months)
 	for ; m < months; m++ {
 		n := start + int64(ey.daysInMonth(m))
 		if d < n {
@@ -289,12 +291,14 @@ func (c *Calendar) epochDays(y, m, day int) int64 {
 	if ea, ok := c.sys.(eastAsian); ok {
 		ey := ea.year(y)
 		d := ey.newYear(y)
+		//ekuma:bounded-loop sums days of preceding months in a calendar year (<= 12 months)
 		for i := 1; i < m; i++ {
 			d += int64(ey.daysInMonth(i))
 		}
 		return d + int64(day-1)
 	}
 	d := c.sys.newYear(y)
+	//ekuma:bounded-loop sums days of preceding months in a calendar year (<= 12 months)
 	for i := 1; i < m; i++ {
 		d += int64(c.sys.daysInMonth(y, i))
 	}
@@ -404,6 +408,7 @@ func (c *Calendar) maxDaysInMonth(mc monthCode) int {
 	// Every month length of these calendars occurs within 60 years.
 	y0 := c.sys.yearOf(isoEpochDays(1972, 1, 1))
 	n := 0
+	//ekuma:bounded-loop fixed 60-year window around 1972
 	for y := y0 - 30; y < y0+30; y++ {
 		if m, ok := c.sys.ordinal(y, mc.Number, mc.Leap); ok {
 			n = max(n, c.sys.daysInMonth(y, m))

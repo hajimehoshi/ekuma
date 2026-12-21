@@ -239,6 +239,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				break
 			}
 			pname := m.Key.(*ast.PrivateName).Name
+			//ekuma:bounded-wtf8 validated JS identifier / private name UTF-8
 			fname := wtf8.String("#" + pname)
 			switch m.Kind {
 			case ast.MemberGetter:
@@ -458,6 +459,7 @@ func (f *fn) fieldInit(m *ast.ClassMember, obj, k int32, private bool) int32 {
 	if fname, ok := keyName(m.Key, m.Computed); ok {
 		f.c.nameField(m.Value, fname)
 	} else if private {
+		//ekuma:bounded-wtf8 validated JS private name UTF-8
 		f.c.nameField(m.Value, wtf8.String("#"+m.Key.(*ast.PrivateName).Name))
 	} else if name, ok := f.c.fieldKeys[m.Value]; ok {
 		b, _ := f.lookupLocal(name)
@@ -517,6 +519,7 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 			v = f.newReg()
 			name, static := keyName(m.Key, m.Computed)
 			if private {
+				//ekuma:bounded-wtf8 validated JS private name UTF-8
 				name, static = wtf8.String("#"+m.Key.(*ast.PrivateName).Name), true
 			}
 			prefix := int32(bytecode.NamePrefixNone)

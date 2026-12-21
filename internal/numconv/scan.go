@@ -99,6 +99,7 @@ func ParseDecimal(poller poll.Poller, s string) float64 {
 			}
 		}
 		start := j
+		//ekuma:bounded-loop significant digits loop is capped at maxDecimalDigits (780); exponent loop multiplies by 10 until limit (at most 19 int64 digits)
 		for j < len(s) && s[j] >= '0' && s[j] <= '9' && len(b)-mantissa < maxDecimalDigits {
 			b = append(b, s[j])
 			j++
@@ -138,6 +139,7 @@ func ParseDecimal(poller poll.Poller, s string) float64 {
 		// The mantissa can offset at most count decimal places. Beyond that,
 		// 324 more places guarantee infinity or zero even if more digits follow.
 		limit := int64(count) + 324
+		//ekuma:bounded-loop significant digits loop is capped at maxDecimalDigits (780); exponent loop multiplies by 10 until limit (at most 19 int64 digits)
 		for ; i < len(s) && exp < limit; i++ {
 			exp = exp*10 + int64(s[i]-'0')
 		}

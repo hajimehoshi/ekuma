@@ -42,6 +42,7 @@ func ParseBigInt(poller poll.Poller, s string, radix int) (*big.Int, bool) {
 		return new(big.Int).SetUint64(u), true
 	}
 	if len(s) <= parseLeafDigits {
+		//ekuma:bounded-stdlib input <= parseLeafDigits
 		return new(big.Int).SetString(s, radix)
 	}
 	// pows[k] is radix to the power parseLeafDigits<<k.
@@ -78,6 +79,7 @@ func pow2WordCount(digitLen, shift, wordBits int, maxInt uint64) (int, bool) {
 	if words > maxWords {
 		return 0, false
 	}
+	//ekuma:bounded-narrow bit count bounded by MaxBigIntBits (<= math.MaxInt32)
 	return int(words), true
 }
 
@@ -117,12 +119,16 @@ func parsePow2Digits(poller poll.Poller, s string, shift int) *big.Int {
 }
 
 // parseBigDigits returns the integer that the valid digits s denote in the radix.
+//
+//ekuma:bounded-recursion divide-and-conquer base conversion halving digit count (O(log N) <= 32)
 func parseBigDigits(poller poll.Poller, s string, radix int, pows *[]*big.Int) *big.Int {
 	if len(s) <= parseLeafDigits {
+		//ekuma:bounded-stdlib input <= parseLeafDigits
 		z, _ := new(big.Int).SetString(s, radix)
 		return z
 	}
 	k := 0
+	//ekuma:bounded-loop finds power-of-two split shift k where parseLeafDigits<<(k+1) < len(s) (<= 63 iterations)
 	for parseLeafDigits<<(k+1) < len(s) {
 		k++
 	}
@@ -145,6 +151,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 		}
 		var p *big.Int
 		if len(*pows) == 0 {
+			//ekuma:bounded-stdlib base <= 36 and exponent <= max(parseLeafDigits, formatLeafBits)
 			p = new(big.Int).Exp(big.NewInt(int64(radix)), big.NewInt(int64(digits)), nil)
 		} else {
 			q := (*pows)[len(*pows)-1]
@@ -160,6 +167,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 // and may stop it by panicking.
 func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 	if x.BitLen() <= formatLeafBits {
+		//ekuma:bounded-stdlib input <= formatLeafBits bits
 		return wtf8.FromASCII(x.Text(radix))
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
@@ -206,6 +214,7 @@ func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 		start := (end - 1) / chunkWords * chunkWords
 		digits = chunk.SetBits(words[start:end]).Append(digits[:0], radix)
 		if end < len(words) {
+			//ekuma:bounded-loop zero-pads within one fixed-size chunk of at most width <= formatLeafBits; outer loop polls
 			for range width - len(digits) {
 				sb.WriteByte('0')
 			}
@@ -222,8 +231,11 @@ func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 // formatBigDigits writes the digits of the non-negative x in the radix to sb, padded with zeros
 // to width digits. pows[k] is radix to the power digits<<k, and recips[k], when it is not nil,
 // its reciprocal.
+//
+//ekuma:bounded-recursion divide-and-conquer base conversion halving digit count (O(log N) <= 32)
 func formatBigDigits(poller poll.Poller, sb *strings.Builder, x *big.Int, radix, digits, width int, pows, recips *[]*big.Int) {
 	if x.BitLen() <= formatLeafBits {
+		//ekuma:bounded-stdlib input <= formatLeafBits bits
 		s := x.Text(radix)
 		if x.Sign() == 0 {
 			s = ""
@@ -234,6 +246,7 @@ func formatBigDigits(poller poll.Poller, sb *strings.Builder, x *big.Int, radix,
 				callPoll(poller)
 			}
 		}
+		//ekuma:bounded-stdlib leaf WriteString bounded by x.BitLen() <= formatLeafBits (256 bits)
 		sb.WriteString(s)
 		return
 	}
@@ -250,8 +263,10 @@ func formatBigDigits(poller poll.Poller, sb *strings.Builder, x *big.Int, radix,
 	}
 	var hi, lo *big.Int
 	if len(x.Bits()) <= 2*arithLeafWords {
+		//ekuma:bounded-stdlib dividend <= 2*arithLeafWords
 		hi, lo = new(big.Int).QuoRem(x, p, new(big.Int))
 	} else {
+		//ekuma:bounded-loop grows recips table to length k+1 where k <= 63 (logarithmic in bit length)
 		for len(*recips) <= k {
 			*recips = append(*recips, nil)
 		}

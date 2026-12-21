@@ -60,10 +60,12 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 	}
 	fields := d.calendarFields("I")
 	lang, _, _ := strings.Cut(string(d.chain[0]), "-")
+	//ekuma:bounded-loop loads fixed CLDR interval formats for a locale/calendar (cached)
 	for _, k := range sortedKeys(fields) {
 		raw := fields[k]
 		if lang == "en" {
 			// English date ranges use ordinary spaces around the en dash for web compatibility.
+			//ekuma:bounded-stdlib operates on short CLDR interval pattern
 			raw = strings.ReplaceAll(raw, "\u2009–\u2009", " – ")
 		}
 		if k == "" {
@@ -105,6 +107,7 @@ func (info *intervalInfo) pattern(skel string, field int) pattern {
 // skeletonWidths returns the number of each letter in the skeleton s.
 func skeletonWidths(s string) [128]int {
 	var w [128]int
+	//ekuma:bounded-loop counts letters in a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
 		if s[i] < 128 {
 			w[s[i]]++
@@ -120,7 +123,9 @@ func (info *intervalInfo) bestSkeleton(skel string) (string, int) {
 	replaced := false
 	input := skel
 	for _, r := range [][2]string{{"z", "v"}, {"K", "h"}, {"k", "H"}, {"b", "a"}} {
+		//ekuma:bounded-stdlib operates on short CLDR skeleton
 		if strings.Contains(input, r[0]) {
+			//ekuma:bounded-stdlib operates on short CLDR skeleton
 			input = strings.ReplaceAll(input, r[0], r[1])
 			replaced = true
 		}
@@ -129,6 +134,7 @@ func (info *intervalInfo) bestSkeleton(skel string) (string, int) {
 	bestDistance := int(^uint(0) >> 1)
 	best := ""
 	diff := 0
+	//ekuma:bounded-loop scores fixed CLDR interval skeletons for one locale
 	for _, s := range info.skeletons {
 		w := skeletonWidths(s)
 		distance := 0
@@ -188,6 +194,7 @@ func (r *rangeFormat) normalizeHours(s string) string {
 	var hourChar, periodChar byte
 	hourStart, hourLen, periodStart, periodLen := 0, 0, 0, 0
 scan:
+	//ekuma:bounded-loop scans a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
 		c := s[i]
 		switch metaOf(c).calField {
@@ -239,6 +246,7 @@ scan:
 		case periodLen >= 3 || hourLen >= 3:
 			n = 3
 		}
+		//ekuma:bounded-stdlib operates on short CLDR skeleton
 		repl += strings.Repeat(string(periodChar), n)
 	}
 	out := s[:hourStart] + repl + s[hourStart+hourLen:]
@@ -257,6 +265,7 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 	var d, nd, t, nt strings.Builder
 	var e, dd, mm, y, m, v, z int
 	var hourChar byte
+	//ekuma:bounded-loop splits a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
 		c := s[i]
 		switch metaOf(c).splitNorm {
@@ -297,12 +306,14 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 			nt.WriteByte(c)
 		}
 	}
+	//ekuma:bounded-stdlib operates on short CLDR skeleton
 	nd.WriteString(strings.Repeat("y", y))
 	switch {
 	case mm == 0:
 	case mm < 3:
 		nd.WriteByte('M')
 	default:
+		//ekuma:bounded-stdlib operates on short CLDR skeleton
 		nd.WriteString(strings.Repeat("M", min(mm, 5)))
 	}
 	switch {
@@ -310,6 +321,7 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 	case e <= 3:
 		nd.WriteByte('E')
 	default:
+		//ekuma:bounded-stdlib operates on short CLDR skeleton
 		nd.WriteString(strings.Repeat("E", min(e, 6)))
 	}
 	if dd > 0 {
@@ -343,6 +355,7 @@ func intervalField(c byte) byte {
 // field repeats.
 func splitInterval(p pattern) intervalPattern {
 	var seen [128]bool
+	//ekuma:bounded-loop splits a fixed CLDR interval pattern
 	for i, it := range p {
 		if it.ch == 0 {
 			continue
@@ -376,6 +389,7 @@ func adjustWidths(input, best string, p pattern, diff int) pattern {
 	if out.hasField('b') && bw['b'] == 0 {
 		bw['b'] = 1
 	}
+	//ekuma:bounded-loop adjusts field widths of a fixed CLDR interval pattern
 	for i, it := range out {
 		if it.ch == 0 {
 			continue
@@ -399,6 +413,7 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 	var repl [128]byte
 	hasRepl := false
 	for _, r := range [][2]byte{{'z', 'v'}, {'K', 'h'}, {'k', 'H'}, {'b', 'a'}} {
+		//ekuma:bounded-stdlib operates on short CLDR pattern
 		if strings.IndexByte(input, r[0]) >= 0 {
 			repl[r[1]] = r[0]
 			hasRepl = true
@@ -407,6 +422,7 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 	if !hasRepl {
 		return p
 	}
+	//ekuma:bounded-loop checks 4 fixed letter replacements and updates a fixed CLDR interval pattern
 	for i, it := range p {
 		if it.ch != 0 && repl[it.ch] != 0 {
 			p[i].ch = repl[it.ch]
@@ -417,6 +433,7 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 
 // fieldInSkeleton reports whether the skeleton s has the calendar field.
 func fieldInSkeleton(field int, s string) bool {
+	//ekuma:bounded-loop scans a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
 		if int(metaOf(s[i]).calField) == field {
 			return true
@@ -428,6 +445,7 @@ func fieldInSkeleton(field int, s string) bool {
 // hasTimeField reports whether the time part of a split skeleton contains an actual time field
 // (as opposed to only time zone fields).
 func hasTimeField(s string) bool {
+	//ekuma:bounded-loop scans a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
 		if metaOf(s[i]).skeletonGroup == groupTime {
 			return true
@@ -526,6 +544,7 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string, monthDa
 // isFieldIgnored reports whether the pattern p has no field smaller than or equal to the
 // calendar field.
 func isFieldIgnored(p pattern, field int) bool {
+	//ekuma:bounded-loop scans items of a fixed CLDR date pattern
 	for _, it := range p {
 		if it.ch == 0 {
 			continue
@@ -624,6 +643,7 @@ type fieldPart struct {
 // value differs between a and b.
 func fractionalSecondDiffers(p pattern, a, b localTime) bool {
 	var width int
+	//ekuma:bounded-loop scans items of a fixed CLDR date pattern
 	for _, it := range p {
 		switch it.ch {
 		case 'A':
@@ -651,6 +671,7 @@ func fractionalSecondDiffers(p pattern, a, b localTime) bool {
 func (fm *Formatter) flexibleDayPeriodDiffers(p pattern, a, b localTime) bool {
 	var n int
 	hasMinute, hasSecond := false, false
+	//ekuma:bounded-loop scans items of a fixed CLDR date pattern
 	for _, it := range p {
 		switch it.ch {
 		case 'B':
@@ -673,6 +694,7 @@ func (fm *Formatter) timeZoneDiffers(p pattern, zx, zy zoneAt) bool {
 	if zx.t == zy.t {
 		return false
 	}
+	//ekuma:bounded-loop scans items of a fixed CLDR date pattern
 	for _, it := range p {
 		if metaOf(it.ch).skeletonGroup != groupZone {
 			continue
@@ -693,6 +715,7 @@ func (fm *Formatter) timeZoneDiffers(p pattern, zx, zy zoneAt) bool {
 // fallbackReversed reports whether the fallback message pattern places {1} before {0}.
 func fallbackReversed(p string) bool {
 	seen1 := false
+	//ekuma:bounded-loop scans fixed CLDR interval fallback message pattern
 	for i := 0; i+2 < len(p); i++ {
 		if p[i] != '{' || p[i+2] != '}' {
 			continue
@@ -724,6 +747,7 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 	}
 	shared := func() []RangePart {
 		var out []RangePart
+		//ekuma:bounded-loop wraps parts of a fixed CLDR date-time pattern with shared source
 		for _, p := range fm.Format(x, plain) {
 			out = append(out, RangePart{
 				Type:   p.Type,
@@ -780,7 +804,9 @@ func (fm *Formatter) rangeFormat() *rangeFormat {
 // the date once when both are on the same day.
 func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, sameDay bool) []fieldPart {
 	formatRange := func(p pattern) []fieldPart {
+		//ekuma:bounded-alloc CLDR date interval fallback pattern has bounded field parts
 		out := make([]fieldPart, 0, 2*len(p)+1)
+		//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern
 		for _, s := range splitMessage(r.info.fallback) {
 			switch s {
 			case "{0}":
@@ -795,6 +821,7 @@ func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, s
 	}
 	if sameDay && len(r.datePattern) > 0 && len(r.timePattern) > 0 {
 		var out []fieldPart
+		//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern
 		for _, s := range splitMessage(r.dateTime) {
 			switch s {
 			case "{0}":
@@ -802,6 +829,7 @@ func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, s
 			case "{1}":
 				out = append(out, fm.fieldParts(r.datePattern, x, plain)...)
 			default:
+				//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern
 				for _, it := range parsePattern(s) {
 					out = append(out, fieldPart{Type: "literal", Value: it.lit})
 				}
@@ -815,7 +843,9 @@ func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, s
 // splitMessage splits the message pattern p into its arguments and the texts between them.
 func splitMessage(p string) []string {
 	var out []string
+	//ekuma:bounded-loop splits fixed CLDR date-time message pattern on {0}/{1}
 	for len(p) > 0 {
+		//ekuma:bounded-stdlib operates on short CLDR message pattern
 		i := strings.IndexByte(p, '{')
 		if i < 0 || i+2 >= len(p) || p[i+2] != '}' {
 			out = append(out, p)
@@ -838,6 +868,7 @@ func (fm *Formatter) fieldParts(p pattern, t int64, plain bool) []fieldPart {
 // mergeLiterals merges adjacent literal parts.
 func mergeLiterals(parts []fieldPart) []fieldPart {
 	out := parts[:0]
+	//ekuma:bounded-loop merges adjacent literal parts of a formatted date range
 	for _, p := range parts {
 		if p.Value == "" && p.Type == "literal" {
 			continue
@@ -856,11 +887,13 @@ func mergeLiterals(parts []fieldPart) []fieldPart {
 // span comes from the end and the second from the start.
 func withSources(parts []fieldPart, reversed bool) []RangePart {
 	s1a, s1b, s2a, s2b := len(parts), -1, len(parts), -1
+	//ekuma:bounded-loop assigns startRange/endRange/shared sources over bounded date range parts
 	for i, p := range parts {
 		if p.letter == 0 {
 			continue
 		}
 		pf := intervalField(p.letter)
+		//ekuma:bounded-loop assigns startRange/endRange/shared sources over bounded date range parts
 		for j := i + 1; j < len(parts); j++ {
 			if intervalField(parts[j].letter) != pf {
 				continue
@@ -876,7 +909,9 @@ func withSources(parts []fieldPart, reversed bool) []RangePart {
 	if reversed {
 		firstSource, secondSource = "endRange", "startRange"
 	}
+	//ekuma:bounded-alloc CLDR date interval has bounded range parts
 	out := make([]RangePart, len(parts))
+	//ekuma:bounded-loop assigns startRange/endRange/shared sources over bounded date range parts
 	for i, p := range parts {
 		src := "shared"
 		switch {

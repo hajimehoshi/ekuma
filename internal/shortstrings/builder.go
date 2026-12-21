@@ -61,6 +61,7 @@ func (b *Builder) WriteRune(r rune) {
 		return
 	}
 	var buf [utf8.UTFMax]byte
+	//ekuma:bounded-wtf8 single code point from wtf8.AppendRune
 	b.writeString(wtf8.String(wtf8.AppendRune(buf[:0], r)))
 }
 

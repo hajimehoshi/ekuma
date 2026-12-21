@@ -58,8 +58,10 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 		if len(nw.Params()) <= len(argBuf) {
 			ctorArgs = argBuf[:len(nw.Params())]
 		} else {
+			//ekuma:bounded-alloc simple-new wrapper bounded by MaxInlineObjectValues
 			ctorArgs = make([]heap.Value, len(nw.Params()))
 		}
+		//ekuma:bounded-loop copies SimpleNewWrapper args bounded by MaxInlineObjectValues
 		for idx, pIdx := range nw.Params() {
 			if int(pIdx) < argc {
 				ctorArgs[idx] = callArgs[int(pIdx)]
@@ -104,6 +106,7 @@ func (ag *agent) pushForwardCtorFrames(cx *ExecutionContext, fp, fnCode, tCode *
 	outerExtraBase := -1
 	if outerBase != argSrc {
 		outerExtraBase = argSrc + fnCode.Nparams()
+		//ekuma:bounded-loop copies frame parameters during inline forwarding constructor setup; cannot interrupt mid-setup
 		for j := range fnCode.Nparams() {
 			ag.stack[outerBase+j] = ag.stack[argSrc+j]
 		}
@@ -112,13 +115,16 @@ func (ag *agent) pushForwardCtorFrames(cx *ExecutionContext, fp, fnCode, tCode *
 	if argc > tCode.Nparams() && tCode.NeedsExtra() {
 		tArgStart := tBase - argc
 		tExtraBase = tArgStart + tCode.Nparams()
+		//ekuma:bounded-loop copies frame parameters during inline forwarding constructor setup; cannot interrupt mid-setup
 		for j := range argc {
 			ag.stack[tArgStart+j] = ag.stack[argSrc+j]
 		}
+		//ekuma:bounded-loop copies frame parameters during inline forwarding constructor setup; cannot interrupt mid-setup
 		for j := range tCode.Nparams() {
 			ag.stack[tBase+j] = ag.stack[tArgStart+j]
 		}
 	} else {
+		//ekuma:bounded-loop copies frame parameters during inline forwarding constructor setup; cannot interrupt mid-setup
 		for j := range min(argc, tCode.Nparams()) {
 			ag.stack[tBase+j] = ag.stack[argSrc+j]
 		}
@@ -168,6 +174,7 @@ func (ag *agent) pushInlineNewFrame(fnCode *heap.FuncProto, f *heap.Object, call
 	if argc > fnCode.Nparams() && fnCode.NeedsExtra() {
 		argBase := base - argc
 		extraBase = argBase + fnCode.Nparams()
+		//ekuma:bounded-loop copies frame parameters during inline constructor setup; cannot interrupt mid-setup
 		for j := range fnCode.Nparams() {
 			ag.stack[base+j] = ag.stack[argBase+j]
 		}

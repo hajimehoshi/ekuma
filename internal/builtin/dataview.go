@@ -128,6 +128,7 @@ func dataViewConstructor(cx *engine.ExecutionContext, this value.Value, args []v
 	if !length.IsUndefined() && offset+viewLength > int64(b.ByteLength()) {
 		cx.ThrowRangeError("invalid DataView length " + itoa(viewLength))
 	}
+	//ekuma:bounded-narrow checked offset and viewLength against int64(b.ByteLength()) (<= MaxBufferLength)
 	return value.ObjectValue(cx.NewDataViewObject(p, buf.Object(), int(offset), int(viewLength)))
 }
 

@@ -370,6 +370,7 @@ func (p *FuncProto) ClearShortcuts() {
 	p.simpleCtor = nil
 	p.forwardCtor = nil
 	p.simpleNewWrapper = nil
+	//ekuma:bounded-loop test-only helper called only from internal/runtime/engine/export_test.go
 	for _, q := range p.protos {
 		q.ClearShortcuts()
 	}
@@ -459,6 +460,7 @@ func (p *FuncProto) Prepare() {
 					poller = &p.realm.Poller
 				}
 				fields := poll.MakeSlice[ctorField](poller, len(sc.SimpleCtor))
+				//ekuma:bounded-loop copies SimpleCtor fields bounded by MaxInlineObjectValues (16)
 				for i, spec := range sc.SimpleCtor {
 					fields[i] = ctorField{
 						key:   p.keys[spec.Key],

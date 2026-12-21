@@ -42,6 +42,7 @@ func (cx *ExecutionContext) innermostCall(f heap.Value) int {
 		minFrame = cx.entryFrames[n-1]
 	}
 	i := cx.frames.len() - 1
+	//ekuma:bounded-loop scans frames bounded by maxFrames
 	for i >= minFrame && cx.frames.at(i).cl != o {
 		i--
 	}
@@ -74,6 +75,7 @@ func (cx *ExecutionContext) callArguments(i int) *heap.Object {
 func (ag *agent) callerOf(i int) heap.Value {
 	// Eval code runs on behalf of the code that calls eval.
 	j := i - 1
+	//ekuma:bounded-loop scans frames, natives, and entryFrames bounded by maxFrames and maxNatives
 	for j >= 0 && ag.frames.at(j).fp.IsEval {
 		j--
 	}
@@ -82,12 +84,14 @@ func (ag *agent) callerOf(i int) heap.Value {
 	}
 	// A native function called by the frame j or an eval frame above it made the call, unless
 	// it shows no frame.
+	//ekuma:bounded-loop scans frames, natives, and entryFrames bounded by maxFrames and maxNatives
 	for k := len(ag.natives) - 1; k >= 0 && ag.natives[k].frames > j; k-- {
 		if c := &ag.natives[k]; c.frames <= i && c.showsFrame() {
 			return heap.Null
 		}
 	}
 	// A reentrant host entry starts a new call boundary with no ECMAScript caller.
+	//ekuma:bounded-loop scans frames, natives, and entryFrames bounded by maxFrames and maxNatives
 	for k := len(ag.entryFrames) - 1; k >= 0 && ag.entryFrames[k] > j; k-- {
 		if ag.entryFrames[k] <= i {
 			return heap.Null

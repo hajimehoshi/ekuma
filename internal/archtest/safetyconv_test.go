@@ -101,17 +101,11 @@ func TestFloatToInt64Conversions(t *testing.T) {
 	})
 }
 
-// narrowingIntAllowlist lists non-test functions across runtime packages whose explicit
-// int(int64|uint64|uint32) or uint(int64|uint64) conversions have been verified against explicit
-// bounds that fit within 32 bits on GOARCH=386 and GOARCH=wasm.
-// narrowingIntAllowlist is loaded from testdata/narrowingint.tsv.
-
 // TestNarrowingIntConversions checks that explicit int(int64|uint64|uint32) and
 // uint(int64|uint64) conversions across all non-test runtime packages in the module are audited
-// against 32-bit truncation and sign-wrap bugs.
+// against 32-bit truncation and sign-wrap bugs via //ekuma:bounded-narrow directives.
 func TestNarrowingIntConversions(t *testing.T) {
 	t.Parallel()
-	narrowingIntAllowlist := loadCountedAllowlistTSV(t, "narrowingint.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		const (
 			maxTargetInt  int64  = math.MaxInt32
@@ -505,12 +499,16 @@ func TestNarrowingIntConversions(t *testing.T) {
 			return false
 		}
 
-		flaggedConvs := map[string][]string{}
+		var dirs *directiveIndex
 		for _, p := range prog.pkgs {
 			if !isRuntimeModulePkg(p.path) || p.path == modulePath+"/internal/limits" {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			for _, file := range p.files {
+				dirs.addFile(file)
 				if isDebugOrValidateFunc(&p, file, &ast.FuncDecl{Name: ast.NewIdent("")}) {
 					continue
 				}
@@ -551,11 +549,10 @@ func TestNarrowingIntConversions(t *testing.T) {
 							if isBoundedIntExpr(&p, call.Args[0], dst.Kind(), safeVars, nonNegVars, 0) {
 								return true
 							}
-							if _, ok := narrowingIntAllowlist[owner]; ok {
-								flaggedConvs[owner] = append(flaggedConvs[owner], p.fset.Position(call.Pos()).String())
-							} else {
-								t.Errorf("%v: %s narrows %s to %s; keep wider type or check/bound for 32-bit targets", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
+							if dirs.consumeEnclosingStmt(file, dirBoundedNarrow, fn.Body, call) {
+								return true
 							}
+							t.Errorf("%v: %s narrows %s to %s; use limits.NarrowInt/ClampInt or annotate with //ekuma:bounded-narrow", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
 							return true
 						})
 					}
@@ -716,18 +713,8 @@ func TestNarrowingIntConversions(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(narrowingIntAllowlist)) {
-			want := narrowingIntAllowlist[name].count
-			gotPos := flaggedConvs[name]
-			got := len(gotPos)
-			switch {
-			case got == 0:
-				t.Errorf("%s needs no narrowingIntAllowlist entry", name)
-			case got > want:
-				t.Errorf("%s has %d narrowing conversion(s), but narrowingint.tsv allows %d:\n\t%s", name, got, want, strings.Join(gotPos, "\n\t"))
-			case got < want:
-				t.Errorf("%s has %d narrowing conversion(s), but narrowingint.tsv allows %d; tighten the count", name, got, want)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedNarrow)
 		}
 	})
 }

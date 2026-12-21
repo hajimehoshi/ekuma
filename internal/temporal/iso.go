@@ -143,6 +143,7 @@ func IsValidTime(t Time) bool {
 // balanceISOYearMonth implements BalanceISOYearMonth.
 func balanceISOYearMonth(year, month int64) (int64, int) {
 	m := month - 1
+	//ekuma:bounded-narrow bounded Temporal ISO month/year range
 	return year + floorDiv(m, 12), int(floorMod(m, 12)) + 1
 }
 
@@ -186,9 +187,12 @@ func EpochDaysToISODate(days int64) ISODate {
 		y++
 	}
 	return ISODate{
-		Year:  int(y),
+		//ekuma:bounded-narrow bounded Temporal epoch days (<= +-1e8)
+		Year: int(y),
+		//ekuma:bounded-narrow bounded Temporal epoch days (<= +-1e8)
 		Month: int(m),
-		Day:   int(d),
+		//ekuma:bounded-narrow bounded Temporal epoch days (<= +-1e8)
+		Day: int(d),
 	}
 }
 
@@ -260,6 +264,7 @@ func (t Time) subSecondNanoseconds() int {
 // timeFromNanosecondOfDay returns the time ns nanoseconds after midnight, 0 ≤ ns < NsPerDay.
 func timeFromNanosecondOfDay(ns int64) Time {
 	return Time{
+		//ekuma:bounded-narrow time-of-day fields (hour/min/sec/ms/us/ns < 1000)
 		Hour:        int(ns / nsPerHour),
 		Minute:      int(ns / nsPerMinute % 60),
 		Second:      int(ns / NsPerSecond % 60),
@@ -438,11 +443,13 @@ func CheckISODaysRange(d ISODate) error {
 // DayOfWeek returns the ISO day of the week of d, 1 for Monday to 7 for Sunday.
 func (d ISODate) DayOfWeek() int {
 	// 1970-01-01 was a Thursday.
+	//ekuma:bounded-narrow modulo 7 result in [1, 7]
 	return int(floorMod(d.EpochDays()+3, 7)) + 1
 }
 
 // dayOfYear returns the ordinal day of d in its year.
 func (d ISODate) dayOfYear() int {
+	//ekuma:bounded-narrow day of year in [1, 366]
 	return int(d.EpochDays()-isoDateToEpochDays(int64(d.Year), 1, 1)) + 1
 }
 

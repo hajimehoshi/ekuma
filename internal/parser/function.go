@@ -604,6 +604,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 	if !m.Computed {
 		switch k := key.(type) {
 		case *ast.Identifier:
+			//ekuma:bounded-wtf8 validated JS identifier UTF-8
 			name = wtf8.String(k.Name)
 		case *ast.StringLit:
 			name = k.Value

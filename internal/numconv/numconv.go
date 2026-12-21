@@ -75,6 +75,7 @@ func ParseRadixDigits(poller poll.Poller, s string, radix int) (f float64, ok bo
 	s = s[skipZeros(poller, s, 0):]
 	var n uint64
 	var i int
+	//ekuma:bounded-loop breaks once n > (1<<53)/radix (at most 54 iterations)
 	for ; i < len(s); i++ {
 		d := DigitValue(s[i])
 		if d >= radix {
@@ -155,6 +156,7 @@ func parseClingerFast(str wtf8.String) (float64, bool) {
 	}
 	var mant uint64
 	digits := 0
+	//ekuma:bounded-loop guarded by len(str) <= 32 and mantissa <= MaxSafeInteger
 	for i < n {
 		c := str[i]
 		if c < '0' || c > '9' {
@@ -171,6 +173,7 @@ func parseClingerFast(str wtf8.String) (float64, bool) {
 	frac := 0
 	if i < n && str[i] == '.' {
 		i++
+		//ekuma:bounded-loop guarded by len(str) <= 32 and mantissa <= MaxSafeInteger
 		for i < n {
 			c := str[i]
 			if c < '0' || c > '9' {
@@ -202,6 +205,7 @@ func parseClingerFast(str wtf8.String) (float64, bool) {
 			}
 		}
 		expDigits := 0
+		//ekuma:bounded-loop guarded by len(str) <= 32 and mantissa <= MaxSafeInteger
 		for i < n {
 			c := str[i]
 			if c < '0' || c > '9' {
@@ -306,6 +310,8 @@ func StringToNumber(poller poll.Poller, str wtf8.String) float64 {
 }
 
 // NumberToRadixString implements Number::toString for a radix other than 10.
+//
+//ekuma:bounded-recursion recurses at most once for negative numbers (depth <= 2)
 func NumberToRadixString(n float64, radix int) wtf8.String {
 	switch {
 	case n != n:
@@ -331,10 +337,12 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 	}
 	digits, exponent := shortestRadixDigits(n, radix)
 	if exponent >= 0 {
+		//ekuma:bounded-stdlib zero padding bounded by binary64 exponent range and significand precision
 		return wtf8.FromASCII(digits + strings.Repeat("0", exponent))
 	}
 	point := len(digits) + exponent
 	if point <= 0 {
+		//ekuma:bounded-stdlib zero padding bounded by binary64 exponent range and significand precision
 		return wtf8.FromASCII("0." + strings.Repeat("0", -point) + digits)
 	}
 	return wtf8.FromASCII(digits[:point] + "." + digits[point:])
@@ -371,6 +379,7 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 
 	var d [64]byte
 	pos := len(d)
+	//ekuma:bounded-loop formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]
 	for sig > 0 {
 		pos--
 		d[pos] = radixDigits[sig&mask]
@@ -384,9 +393,12 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 		if total <= len(stack) {
 			out = stack[:total]
 		} else {
+			//ekuma:bounded-alloc IEEE-754 float64 in base 2..32 is at most 1080 bytes
 			out = make([]byte, total)
 		}
+		//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 		copy(out, digits)
+		//ekuma:bounded-loop formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]
 		for i := len(digits); i < total; i++ {
 			out[i] = '0'
 		}
@@ -401,21 +413,26 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 		if total <= len(stack) {
 			out = stack[:total]
 		} else {
+			//ekuma:bounded-alloc IEEE-754 float64 in base 2..32 is at most 1080 bytes
 			out = make([]byte, total)
 		}
 		out[0] = '0'
 		out[1] = '.'
+		//ekuma:bounded-loop formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]
 		for i := 2; i < 2+zeros; i++ {
 			out[i] = '0'
 		}
+		//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 		copy(out[2+zeros:], digits)
 		return wtf8.FromASCII(string(out))
 	}
 	total := len(digits) + 1
 	var stack [128]byte
 	out := stack[:total]
+	//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 	copy(out, digits[:point])
 	out[point] = '.'
+	//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 	copy(out[point+1:], digits[point:])
 	return wtf8.FromASCII(string(out))
 }
@@ -455,6 +472,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 
 	var fracBuf [96]byte
 	nf := 0
+	//ekuma:bounded-loop bounded by fixed fracBuf[96] and uint64 integer part < 2^53
 	for {
 		if deltaHi > math.MaxUint64/r || nf >= len(fracBuf) {
 			return "", false
@@ -492,6 +510,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 			}
 			if digit == r {
 				carry := uint64(1)
+				//ekuma:bounded-loop bounded by fixed fracBuf[96] and uint64 integer part < 2^53
 				for k := nf - 1; k >= 0 && carry > 0; k-- {
 					d := uint64(fracBuf[k]) + carry
 					if d == r {
@@ -508,6 +527,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 				fracBuf[nf] = byte(digit)
 				nf++
 			}
+			//ekuma:bounded-loop bounded by fixed fracBuf[96] and uint64 integer part < 2^53
 			for nf > 0 && fracBuf[nf-1] == 0 {
 				nf--
 			}
@@ -524,6 +544,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 		ip--
 		intBuf[ip] = '0'
 	} else {
+		//ekuma:bounded-loop bounded by fixed fracBuf[96] and uint64 integer part < 2^53
 		for intPart > 0 {
 			ip--
 			intBuf[ip] = radixDigits[intPart%r]
@@ -537,6 +558,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 	var out [160]byte
 	copy(out[:], intBuf[ip:])
 	out[intLen] = '.'
+	//ekuma:bounded-loop bounded by fixed fracBuf[96] and uint64 integer part < 2^53
 	for i := range nf {
 		out[intLen+1+i] = radixDigits[fracBuf[i]]
 	}
@@ -552,8 +574,10 @@ func shortestRadixDigits(n float64, radix int) (string, int) {
 	base := big.NewRat(int64(radix), 1)
 	var quantum big.Rat
 	if exponent >= 0 {
+		//ekuma:bounded-stdlib radix <= 36 and exponent magnitude bounded by the binary64 ULP range
 		quantum.SetInt(new(big.Int).Exp(base.Num(), big.NewInt(int64(exponent)), nil))
 	} else {
+		//ekuma:bounded-stdlib radix <= 36 and exponent magnitude bounded by the binary64 ULP range
 		quantum.SetFrac(big.NewInt(1), new(big.Int).Exp(base.Num(), big.NewInt(int64(-exponent)), nil))
 	}
 	var scaled big.Rat
@@ -561,13 +585,16 @@ func shortestRadixDigits(n float64, radix int) (string, int) {
 	one := big.NewInt(1)
 	var below, above, remainder big.Int
 	var candidate big.Rat
+	//ekuma:bounded-loop refines IEEE 754 float64 radix grid starting near ulpExponent (bounded small constant iterations)
 	for {
+		//ekuma:bounded-stdlib binary64 scaled to the first grid point within half an ULP, bounded by the binary64 exponent and precision
 		below.QuoRem(scaled.Num(), scaled.Denom(), &remainder)
 		// A subnormal can round from one digit on either side of a radix
 		// power. Compare both at the position of its first nonzero digit.
 		if below.Sign() > 0 {
 			above.Add(&below, one)
 			near, far := &below, &above
+			//ekuma:bounded-stdlib shifts the remainder of a binary64 rounding comparison by one bit
 			half := remainder.Lsh(&remainder, 1).Cmp(scaled.Denom())
 			if half > 0 || half == 0 && below.Bit(0) != 0 {
 				near, far = far, near
@@ -576,7 +603,9 @@ func shortestRadixDigits(n float64, radix int) (string, int) {
 			for _, significand := range [...]*big.Int{near, far} {
 				candidate.Mul(candidate.SetInt(significand), &quantum)
 				if rounded, _ := candidate.Float64(); rounded == n {
+					//ekuma:bounded-stdlib significand bounded by binary64 precision plus two radix digits
 					digits := significand.Text(radix)
+					//ekuma:bounded-stdlib trims the significand of a binary64 value
 					significant := strings.TrimRight(digits, "0")
 					return significant, exponent + len(digits) - len(significant)
 				}
@@ -718,9 +747,11 @@ func ParseSmallBigInt(str wtf8.String) (int64, bool) {
 		return 0, false
 	}
 	i, j := 0, len(str)
+	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
 	for i < j && (str[i] == ' ' || str[i] == '\t' || str[i] == '\n' || str[i] == '\r') {
 		i++
 	}
+	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
 	for j > i && (str[j-1] == ' ' || str[j-1] == '\t' || str[j-1] == '\n' || str[j-1] == '\r') {
 		j--
 	}
@@ -739,6 +770,7 @@ func ParseSmallBigInt(str wtf8.String) (int64, bool) {
 		return 0, false
 	}
 	var u uint64
+	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
 	for k := i; k < j; k++ {
 		c := str[k]
 		if c < '0' || c > '9' {

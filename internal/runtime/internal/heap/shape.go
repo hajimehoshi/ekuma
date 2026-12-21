@@ -158,24 +158,30 @@ func (s *Shape) AppendEnumerableKeys(keys []PropKey) []PropKey {
 	}
 	// The chain of a shared shape lists its keys from the last one.
 	base := len(keys)
+	//ekuma:bounded-stdlib grows key slice by shared shape count (<= PrivateShapeThreshold)
 	keys = slices.Grow(keys, int(s.count))[:base+int(s.count)]
 	t := s
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for ; t.parent != nil; t = t.parent {
 		keys[base+int(t.count)-1] = enumerableKey(t.key, t.flags)
 	}
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for _, e := range t.small {
 		keys[base+int(e.slot)] = enumerableKey(e.key, e.flags)
 	}
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for key, p := range t.table {
 		keys[base+int(p.slot)] = enumerableKey(key, p.flags)
 	}
 	n := base
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for _, k := range keys[base:] {
 		if k.key != nil {
 			keys[n] = k
 			n++
 		}
 	}
+	//ekuma:bounded-bulk called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	clear(keys[n:])
 	return keys[:n]
 }
@@ -277,7 +283,9 @@ const smallShapeSize = 8
 func (s *Shape) Lookup(key *Object) (Prop, bool) {
 	if s.small == nil {
 		if s.table == nil {
+			//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 			s.table = make(map[*Object]Prop, s.count)
+			//ekuma:bounded-loop walks shared shape chain (<= PrivateShapeThreshold) or small slice (<= smallShapeSize)
 			for t := s; t.parent != nil; t = t.parent {
 				s.table[t.key] = Prop{
 					slot:  t.count - 1,
@@ -288,6 +296,7 @@ func (s *Shape) Lookup(key *Object) (Prop, bool) {
 		p, ok := s.table[key]
 		return p, ok
 	}
+	//ekuma:bounded-loop walks shared shape chain (<= PrivateShapeThreshold) or small slice (<= smallShapeSize)
 	for _, e := range s.small {
 		if e.key == key {
 			return e.Prop, true
@@ -316,15 +325,19 @@ func (s *Shape) Keys() []*Object {
 
 // sharedKeys returns the property keys of a shared shape in insertion order.
 func (s *Shape) sharedKeys() []*Object {
+	//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 	keys := make([]*Object, s.count)
 	t := s
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for ; t.parent != nil; t = t.parent {
 		keys[t.count-1] = t.key
 	}
 	// A shared shape without parent may have properties of its own: see [SpaceFinishBuiltins].
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for _, e := range t.small {
 		keys[e.slot] = e.key
 	}
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for k, p := range t.table {
 		keys[p.slot] = k
 	}
@@ -345,12 +358,15 @@ func (s *Shape) StringKeys() []PropKey {
 	}
 	keys := poll.MakeSlice[PropKey](&s.space.Poller, int(s.count))
 	t := s
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for ; t.parent != nil; t = t.parent {
 		keys[t.count-1] = NamedKey(t.key)
 	}
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for _, e := range t.small {
 		keys[e.slot] = NamedKey(e.key)
 	}
+	//ekuma:bounded-loop private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for k, p := range t.table {
 		keys[p.slot] = NamedKey(k)
 	}
@@ -396,17 +412,20 @@ func (s *Shape) HasEnumerableString() bool {
 // whose key is a string.
 func (s *Shape) sharedHasEnumerableString() bool {
 	t := s
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for ; t.parent != nil; t = t.parent {
 		if isEnumerableString(t.key, t.flags) {
 			return true
 		}
 	}
 	// A shared shape without parent may have properties of its own: see [SpaceFinishBuiltins].
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for _, e := range t.small {
 		if isEnumerableString(e.key, e.flags) {
 			return true
 		}
 	}
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for k, p := range t.table {
 		if isEnumerableString(k, p.flags) {
 			return true
@@ -463,6 +482,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		transSlot: transSlot,
 	}
 	if t.count <= smallShapeSize {
+		//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 		t.small = append(make([]shapeEntry, 0, t.count), s.small...)
 		t.small = append(t.small, shapeEntry{
 			key:   key,
@@ -476,8 +496,11 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		if t.small == nil {
 			// The chain of t does not list the properties of its base, so t cannot build its
 			// table from the chain.
+			//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 			t.table = make(map[*Object]Prop, t.count)
+			//ekuma:bounded-stdlib reachable from context-free VM/Realm APIs; copies flat-based shape table when transitioning past smallShapeSize
 			maps.Copy(t.table, s.table)
+			//ekuma:bounded-loop iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors
 			for _, e := range s.small {
 				t.table[e.key] = e.Prop
 			}
@@ -497,6 +520,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	}
 	s.transitions.put(t)
 	d := 1
+	//ekuma:bounded-loop iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.parent {
 		p.extraSlots = max(p.extraSlots, uint8(d))
 		d++
@@ -560,6 +584,7 @@ func (sp *Space) putTransCache(from *Shape, key *Object, to *Shape, flags uint8)
 // recordSamplePeak records oldCount on an ancestor shape whose sampled instance is o,
 // so deleting a temporary property does not understate the peak slot count reached by o.
 func (s *Shape) recordSamplePeak(o *Object, oldCount int32) {
+	//ekuma:bounded-loop walks <= maxInstanceSlots ancestor shapes
 	for p := s; p != nil && oldCount-p.count <= maxInstanceSlots; p = p.parent {
 		if p.sample != (weak.Pointer[Object]{}) && p.sample.Value() == o {
 			p.samplePeak = max(p.samplePeak, uint8(min(oldCount, maxInstanceSlots)))
@@ -651,6 +676,7 @@ func (s *Shape) without(key *Object) *Shape {
 	var buf [maxReadded]shapeKey
 	later := buf[:0]
 	p := s
+	//ekuma:bounded-loop bounded by maxReadded (16)
 	for p != nil && p.key != key {
 		if len(later) == maxReadded {
 			return nil
@@ -665,6 +691,7 @@ func (s *Shape) without(key *Object) *Shape {
 		return nil
 	}
 	t := p.parent
+	//ekuma:bounded-loop bounded by maxReadded (16)
 	for _, k := range slices.Backward(later) {
 		t = t.With(k.key, k.flags)
 	}
@@ -692,20 +719,23 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 		hint += 8
 	}
 	t := &Shape{
-		id:      s.space.allocShapeID(),
-		space:   s.space,
-		realm:   s.realm,
-		proto:   s.proto,
-		family:  s.family,
-		count:   s.count,
+		id:     s.space.allocShapeID(),
+		space:  s.space,
+		realm:  s.realm,
+		proto:  s.proto,
+		family: s.family,
+		count:  s.count,
+		//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 		table:   make(map[*Object]Prop, hint),
 		private: true,
 	}
 	if s.count == 0 {
 		return t
 	}
+	//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
 	order := make([]*Object, s.count)
 	cur := s
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for ; cur.parent != nil; cur = cur.parent {
 		idx := cur.count - 1
 		order[idx] = cur.key
@@ -721,6 +751,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 			flags: f,
 		}
 	}
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for _, e := range cur.small {
 		order[e.slot] = e.key
 		f := e.flags
@@ -735,6 +766,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 			flags: f,
 		}
 	}
+	//ekuma:bounded-loop shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)
 	for key, p := range cur.table {
 		order[p.slot] = key
 		if seal && key.class != ClassPrivateName {
@@ -775,6 +807,7 @@ func ObjectSealOrFreezePlain(o *Object, frozen bool) bool {
 		return true
 	}
 	changed := false
+	//ekuma:bounded-loop guarded by s.count <= poll.Interval
 	for k, p := range s.table {
 		if k.class == ClassPrivateName {
 			continue
@@ -1015,6 +1048,7 @@ func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 		return
 	}
 	s := SpaceRootShape(sp, proto, old.realm, family)
+	//ekuma:bounded-loop unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for _, k := range old.sharedKeys() {
 		p, _ := old.Lookup(k)
 		s = s.With(k, p.flags)
@@ -1051,6 +1085,7 @@ func SpaceStartBuiltins(sp *Space) bool {
 
 // SpaceFinishBuiltins ends the creation of the built-in objects.
 func SpaceFinishBuiltins(sp *Space) {
+	//ekuma:bounded-loop realm initialization over fixed set of built-in objects
 	for _, o := range sp.builtins.objects {
 		o.shareShape()
 	}
@@ -1075,7 +1110,9 @@ func (o *Object) shareShape() {
 	order := s.order
 	s.order = nil
 	if s.count <= smallShapeSize {
+		//ekuma:bounded-alloc bounded by smallShapeSize (8)
 		s.small = make([]shapeEntry, len(order))
+		//ekuma:bounded-loop guarded by s.count <= smallShapeSize (8) during FinishBuiltins
 		for i, k := range order {
 			s.small[i] = shapeEntry{
 				key:  k,

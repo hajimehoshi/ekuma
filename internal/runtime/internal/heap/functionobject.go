@@ -110,6 +110,8 @@ func newClosureObject(poller poll.Poller, n, ncopied int) (*Object, []Upvalue) {
 }
 
 // newLargeClosureObject is newClosureObject for more than three upvalues.
+//
+//ekuma:bounded-recursion recurses at most once when ncopied > 8 (depth <= 2)
 func newLargeClosureObject(poller poll.Poller, n, ncopied int) (*closureObject, []*Upvalue, []Upvalue) {
 	// Up to 32 upvalues and up to 8 copies share the allocation of the closure. The capacities
 	// fill an allocation size class up to 512 bytes. A larger block also carries a malloc header,

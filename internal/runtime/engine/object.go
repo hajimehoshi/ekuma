@@ -33,6 +33,7 @@ func (cx *ExecutionContext) indexString(i uint32) heap.Value {
 	}
 	t := heap.SpaceIndexStrings(cx.space)
 	if int(i) >= len(t) {
+		//ekuma:bounded-alloc bounded by indexStringCount (1024)
 		t = append(t, make([]heap.Value, int(i)+1-len(t))...)
 		t = t[:cap(t)]
 		heap.SpaceSetIndexStrings(cx.space, t)

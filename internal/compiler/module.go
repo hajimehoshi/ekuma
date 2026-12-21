@@ -58,12 +58,14 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 			Value: a.Value.Value,
 		})
 	}
+	//ekuma:bounded-stdlib sorts and compares module import attributes per import declaration
 	slices.SortFunc(req.Attributes, func(a, b bytecode.ImportAttribute) int {
 		return wtf8.Compare(poller, a.Key, b.Key)
 	})
 	indices := r.bySpecifier[req.Specifier]
 	for _, i := range indices {
 		pacer.Step(poller)
+		//ekuma:bounded-stdlib sorts and compares module import attributes per import declaration
 		if q := r.list[i]; slices.Equal(q.Attributes, req.Attributes) && q.Phase == req.Phase {
 			return i
 		}

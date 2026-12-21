@@ -1,2 +1,0 @@
-# Non-test terminal callers that intentionally pass nil to a poll.Poller parameter.
-# Format: <symbol>\t<justification> (sorted lexicographically).

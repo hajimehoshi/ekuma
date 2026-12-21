@@ -135,6 +135,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 	RealmRegExpShape(r)
 	o.props = o.props[:0]
 	record := func(holder *Object, keys []*Object) {
+		//ekuma:bounded-loop realm initialization over fixed set of RegExp intrinsic properties
 		for _, k := range keys {
 			p, ok := holder.shape.Lookup(k)
 			if !ok || p.slot < 0 {
@@ -180,6 +181,7 @@ func RealmUnmodifiedRegExpMatcher(r *RealmPart, o *Object) *regexp.Regexp {
 	if !rec.checked || rec.epoch != r.protoEpoch {
 		rec.found = true
 		rec.data = rec.data[:0]
+		//ekuma:bounded-loop checks fixed set of RegExp intrinsic properties recorded at realm setup
 		for i := range rec.props {
 			p := &rec.props[i]
 			if !p.find() {
@@ -199,6 +201,7 @@ func RealmUnmodifiedRegExpMatcher(r *RealmPart, o *Object) *regexp.Regexp {
 	if !rec.found {
 		return nil
 	}
+	//ekuma:bounded-loop checks fixed set of RegExp intrinsic properties recorded at realm setup
 	for _, d := range rec.data {
 		if d.ref.o != d.value {
 			return nil

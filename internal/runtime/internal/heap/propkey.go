@@ -119,6 +119,7 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 	data := shortstrings.Bytes(math.Float64bits(v.n))
 	n := len(ObjectRawString(v.o))
 	// s does not escape through StringIndex or lookupInterned.
+	//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 	s := wtf8.String(unsafe.String(&data[0], n))
 	if i, ok := StringIndex(s); ok {
 		return QueryKey{idx: i}
@@ -132,6 +133,7 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 		objectTail: &zeroTail,
 		buf:        data,
 	}
+	//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 	t.text = wtf8.String(unsafe.String(&t.buf[0], n))
 	return QueryKey{
 		key: newText(&t.textObject),
@@ -203,6 +205,7 @@ func IsCanonicalNumericString(key *Object) bool {
 
 // AppendIndexRun appends the keys of the indices from i up to j to keys.
 func AppendIndexRun(keys []PropKey, i, j int) []PropKey {
+	//ekuma:bounded-loop chunk helper called only with runs bounded by poll.Interval
 	for ; i < j; i++ {
 		keys = append(keys, IndexKey(uint32(i)))
 	}
@@ -214,6 +217,7 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 	if o.isPacked() {
 		return AppendIndexRun(keys, start, end)
 	}
+	//ekuma:bounded-loop chunk helper called only with runs bounded by poll.Interval
 	for i, e := range o.valueElems()[start:end] {
 		if !e.IsHole() {
 			keys = append(keys, IndexKey(uint32(start+i)))
@@ -225,6 +229,7 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 // appendEnumerableNames appends the enumerable string keys among names, which are keys of the
 // private shape s, to keys.
 func appendEnumerableNames(keys []PropKey, s *Shape, names []*Object) []PropKey {
+	//ekuma:bounded-loop chunk helper called only with slices bounded by poll.Interval
 	for _, k := range names {
 		if k != nil && k.kind == KindString && s.table[k].flags&FlagEnumerable != 0 {
 			keys = append(keys, NamedKey(k))

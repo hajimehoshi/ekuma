@@ -58,6 +58,7 @@ func appendCJBreaks(poller poll.Poller, out []Boundary, input []rune, start int,
 		if node < 0 || trie[node].cost == 0 {
 			add(1, 255)
 		}
+		//ekuma:bounded-loop inner loops bounded by maxWord constant; outer loop polls
 		for n := 1; node >= 0; n++ {
 			if cost := trie[node].cost; cost != 0 {
 				add(n, int(cost))

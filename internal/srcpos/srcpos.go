@@ -253,6 +253,7 @@ func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.BackedSt
 	if i == 0 && t.baseUTF16Col > 0 {
 		return wtf8.BackedString{}, int(t.baseLine) + 1, column + int(t.baseUTF16Col)
 	}
+	//ekuma:bounded-stdlib trims CR/LF from diagnostic source line
 	return wtf8.NewBackedString(poller, strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029"), len(t.src)), int(t.baseLine) + i + 1, column
 }
 
@@ -395,6 +396,7 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 			}
 			end := base + min(pollBytes, len(src)-base)
 			chunk := src[base:end]
+			//ekuma:bounded-loop inner loop scans a chunk bounded by pollBytes (64 KiB); outer loop polls between chunks
 			for i := 0; ; {
 				j := strings.IndexByte(string(chunk[i:]), '\n')
 				if j < 0 {

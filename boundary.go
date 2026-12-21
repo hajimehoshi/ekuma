@@ -78,12 +78,17 @@ func enterSyncValue(vm *VM, r *Realm, useRealm bool, v Value) *Realm {
 
 func enterSyncValueMap(vm *VM, r *Realm, useRealm bool, exports map[string]Value) (*Realm, []string, []Value) {
 	realm := entryRealm(vm, r, useRealm)
+	//ekuma:bounded-alloc context-free host API (no poller)
 	names := make([]string, 0, len(exports))
+	//ekuma:bounded-loop context-free public Go API for host module setup
 	for exportName := range exports {
 		names = append(names, exportName)
 	}
+	//ekuma:bounded-stdlib host-supplied synthetic module export names
 	slices.Sort(names)
+	//ekuma:bounded-alloc context-free host API (no poller)
 	vals := make([]Value, len(names))
+	//ekuma:bounded-loop context-free public Go API for host module setup
 	for i, exportName := range names {
 		vals[i] = exports[exportName]
 		realm.vm.acceptValue(vals[i])
@@ -164,6 +169,7 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 			}
 		}
 	}
+	//ekuma:bounded-loop checks direct Go operands before entering the execution boundary
 	for _, arg := range spec.args {
 		if val, ok := arg.(Value); ok {
 			var err error

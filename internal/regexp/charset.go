@@ -29,6 +29,7 @@ func (s charSet) has(c rune) bool {
 func (s charSet) find(c rune) int {
 	// The sets are usually short, so a linear scan of the first pairs beats a binary search.
 	if len(s) <= 8 {
+		//ekuma:bounded-loop linear scan guarded by len(s) <= 8; binary search over disjoint Unicode ranges takes at most 21 iterations
 		for i := 0; i+1 < len(s); i += 2 {
 			if c < s[i] {
 				return -1
@@ -120,6 +121,7 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 }
 
 func (s charSet) union(t charSet) charSet {
+	//ekuma:bounded-alloc builds static Unicode property charSet tables
 	out := make(charSet, 0, len(s)+len(t))
 	out = append(out, s...)
 	out = append(out, t...)
@@ -178,7 +180,9 @@ func (s charSet) subtract(t charSet, poll func()) charSet {
 }
 
 func setOf(r ...rune) charSet {
+	//ekuma:bounded-alloc builds small case-fold equivalence sets (<= 4 runes)
 	s := make(charSet, 0, 2*len(r))
+	//ekuma:bounded-loop internal helper only called on fixed small rune lists for static character sets
 	for _, c := range r {
 		s = append(s, c, c)
 	}
@@ -187,20 +191,24 @@ func setOf(r ...rune) charSet {
 
 func fromTable(t *unicode.RangeTable) charSet {
 	var s charSet
+	//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
 	for _, r := range t.R16 {
 		if r.Stride == 1 {
 			s = append(s, rune(r.Lo), rune(r.Hi))
 			continue
 		}
+		//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
 		for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
 			s = append(s, c, c)
 		}
 	}
+	//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
 	for _, r := range t.R32 {
 		if r.Stride == 1 {
 			s = append(s, rune(r.Lo), rune(r.Hi))
 			continue
 		}
+		//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
 		for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
 			s = append(s, c, c)
 		}
@@ -349,9 +357,13 @@ func foldClosure(s charSet, unicodeMode bool) charSet {
 	if len(common) == 0 {
 		return s
 	}
+	//ekuma:bounded-stdlib clones small Unicode case-fold equivalence class (<= 4 runes)
 	out := slices.Clone(s)
+	//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 	for i := 0; i < len(common); i += 2 {
+		//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 		for c := common[i]; c <= common[i+1]; c++ {
+			//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 			for _, e := range f.classOf[c] {
 				out = append(out, e, e)
 			}

@@ -294,7 +294,7 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 			},
 		}
 		for _, name := range sp.GoFiles {
-			file, err := parser.ParseFile(fset, filepath.Join(sp.Dir, name), nil, parser.SkipObjectResolution)
+			file, err := parser.ParseFile(fset, filepath.Join(sp.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
 				return nil, err
 			}

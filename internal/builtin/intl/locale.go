@@ -79,6 +79,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 	if len(s) <= chunk {
 		buf := poll.MakeSlice[byte](cx, len(s))
 		copy(buf[:firstUpper], s[:firstUpper])
+		//ekuma:bounded-loop chunked inner loops bounded by chunk (<= 65536 bytes); outer loop polls
 		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
 			if 'A' <= c && c <= 'Z' {
@@ -98,6 +99,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
 		end := i + min(chunk, len(s)-i)
+		//ekuma:bounded-loop chunked inner loops bounded by chunk (<= 65536 bytes); outer loop polls
 		for pos := i; pos < end; {
 			n := min(len(tmp), end-pos)
 			for j := range n {
@@ -128,6 +130,7 @@ func subtagOption(cx *engine.ExecutionContext, options *value.Object, name strin
 	}
 	l, ok := asciiLower(cx, s)
 	if !ok || !valid(l) {
+		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
 	return l
@@ -147,6 +150,7 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 			cx.Poll()
 		}
 		end := start
+		//ekuma:bounded-loop inner loop scans at most 9 bytes per variant subtag; outer loop polls
 		for end < len(s) && s[end] != '-' && end-start <= 8 {
 			end++
 		}
@@ -206,23 +210,28 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	t, ok := locale.Parse(cx, tag)
 	if !ok {
+		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
 	}
 	t = t.Canonicalize(cx)
 
 	// UpdateLanguageId.
 	t.Language = subtagOption(cx, options, "language", localetag.IsLanguageSubtag, t.Language)
+	//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
 	if s := subtagOption(cx, options, "script", localetag.IsScriptSubtag, strings.ToLower(t.Script)); s != "" {
 		t.Script = strings.ToUpper(s[:1]) + s[1:]
 	}
+	//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
 	t.Region = strings.ToUpper(subtagOption(cx, options, "region", localetag.IsRegionSubtag, t.Region))
 	if s, ok := getOption(cx, options, "variants"); ok {
 		l, ok := asciiLower(cx, s)
 		if !ok {
+			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
 		}
 		vs, ok := parseVariants(cx, l)
 		if !ok {
+			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
 		}
 		t.Variants = vs
@@ -240,6 +249,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 		}
 		l, ok := asciiLower(cx, s)
 		if !ok || !localetag.IsType(cx, l) {
+			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{
@@ -275,7 +285,9 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	// MakeLocaleRecord.
 	if len(kws) > 0 {
 		t.HasUnicode = true
+		//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
 		t.Keywords = slices.Clone(t.Keywords)
+		//ekuma:bounded-loop merges at most 7 Intl.Locale option keywords into tag
 		for _, k := range kws {
 			if i := slices.IndexFunc(t.Keywords, func(e locale.Keyword) bool { return e.Key == k.Key }); i >= 0 {
 				t.Keywords[i] = k
@@ -415,6 +427,7 @@ func localeVariants(cx *engine.ExecutionContext, this value.Value, args []value.
 		if i > 0 {
 			b.WriteByte('-')
 		}
+		//ekuma:bounded-stdlib writes validated BCP 47 variant subtags (<= 8 bytes each) with per-variant polling
 		b.WriteString(v)
 	}
 	return newString(cx, b.String())
@@ -459,7 +472,9 @@ func localeGetTextInfo(cx *engine.ExecutionContext, this value.Value, args []val
 
 func localeGetWeekInfo(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	firstDay, weekend := locale.WeekInfoOf(thisLocale(cx, this, "getWeekInfo").tag)
+	//ekuma:bounded-alloc bounded by <= 7 weekday entries
 	days := make([]value.Value, len(weekend))
+	//ekuma:bounded-loop copies at most 7 weekend day numbers
 	for i, d := range weekend {
 		days[i] = value.Number(float64(d))
 	}

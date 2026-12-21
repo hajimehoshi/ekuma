@@ -79,6 +79,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			p.unexpected()
 		}
 		a := ast.ImportAttribute{
+			//ekuma:bounded-wtf8 canonical WTF-8 attribute key from lexer
 			Key:      wtf8.String(key),
 			StartOff: startOff,
 		}
@@ -88,6 +89,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			}
 			seen[a.Key] = struct{}{}
 		} else {
+			//ekuma:bounded-loop linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
 			for i := range attrs {
 				if attrs[i].Key == a.Key {
 					p.fail(int(startOff), "duplicate import attribute '"+wtf8.DisplayUTF8(a.Key)+"'")
@@ -95,6 +97,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			}
 			if len(attrs) == 16 {
 				seen = make(map[wtf8.String]struct{}, 32)
+				//ekuma:bounded-loop linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
 				for i := range attrs {
 					seen[attrs[i].Key] = struct{}{}
 				}

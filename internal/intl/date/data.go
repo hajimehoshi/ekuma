@@ -106,7 +106,9 @@ func localeDataFor(l locale.CLDR, cal string) *localeData {
 	if d, ok := localeDataCache.Get(k); ok {
 		return d
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR locale and calendar cache keys on miss
 	k.locale = locale.CLDR(strings.Clone(string(k.locale)))
+	//ekuma:bounded-stdlib clones bounded CLDR locale and calendar cache keys on miss
 	k.calendar = strings.Clone(k.calendar)
 	return localeDataCache.Store(k, newLocaleData(k.locale, k.calendar))
 }
@@ -126,8 +128,10 @@ func localeChainFor(l locale.CLDR) []locale.CLDR {
 	if c, ok := localeChainCache.Get(l); ok {
 		return c
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR locale cache key on miss
 	key := locale.CLDR(strings.Clone(string(l)))
 	var chain []locale.CLDR
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for c, ok := key, true; ok; c, ok = locale.Parent(c) {
 		chain = append(chain, c)
 	}
@@ -137,6 +141,7 @@ func localeChainFor(l locale.CLDR) []locale.CLDR {
 // lookupStatus returns the field key of the records in m for the locale and its three-state
 // status.
 func (d *localeData) lookupStatus(m cldr.Map, key string) (string, cldr.FieldStatus) {
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for _, l := range d.chain {
 		r, ok := m.Lookup(string(l))
 		if !ok {
@@ -169,6 +174,7 @@ func (d *localeData) tables(key string) []cldr.Map {
 
 // calendar returns the field key of the calendar data.
 func (d *localeData) calendar(key string) (string, bool) {
+	//ekuma:bounded-loop checks <= 2 fixed CLDR calendar tables
 	for _, m := range d.tables(key) {
 		switch v, st := d.lookupStatus(m, key); st {
 		case cldr.FieldPresent:
@@ -185,12 +191,15 @@ func (d *localeData) calendar(key string) (string, bool) {
 func (d *localeData) calendarFields(prefix string) map[string]string {
 	out := map[string]string{}
 	var blocked map[string]bool
+	//ekuma:bounded-loop reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales
 	for _, m := range d.tables(prefix) {
+		//ekuma:bounded-loop reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales
 		for _, l := range d.chain {
 			r, ok := m.Lookup(string(l))
 			if !ok {
 				continue
 			}
+			//ekuma:bounded-loop reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales
 			for k, fv := range cldr.RecordFields(r) {
 				k, ok := strings.CutPrefix(k, prefix)
 				if !ok || blocked[k] {
@@ -215,10 +224,13 @@ func (d *localeData) calendarFields(prefix string) map[string]string {
 
 // sortedKeys returns the keys of m sorted.
 func sortedKeys(m map[string]string) []string {
+	//ekuma:bounded-alloc sorts static CLDR calendar/skeleton map keys
 	keys := make([]string, 0, len(m))
+	//ekuma:bounded-loop copies keys of fixed CLDR date/interval format map for one locale
 	for k := range m {
 		keys = append(keys, k)
 	}
+	//ekuma:bounded-stdlib sorts small CLDR pattern table keys
 	slices.Sort(keys)
 	return keys
 }

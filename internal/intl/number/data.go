@@ -23,6 +23,7 @@ type localeData struct {
 
 func newLocaleData(l locale.CLDR, nu string) *localeData {
 	var chain []locale.CLDR
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for ok := true; ok; l, ok = locale.Parent(l) {
 		chain = append(chain, l)
 	}
@@ -34,6 +35,7 @@ func newLocaleData(l locale.CLDR, nu string) *localeData {
 
 // lookup returns the field key of the records in m for the locale.
 func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for _, l := range d.chain {
 		r, ok := m.Lookup(string(l))
 		if !ok {
@@ -142,11 +144,13 @@ const maxCompactMagnitude = 19
 // exponentForMagnitude implements ComputeExponentForMagnitude for compact notation. It also
 // returns the magnitude of the pattern to use, or -1 when no pattern applies.
 func (c compact) exponentForMagnitude(mag int) (exponent, patternMag int) {
+	//ekuma:bounded-loop scans magnitudes from min(mag, 19) down to 3 (<= 17 iterations)
 	for k := min(mag, maxCompactMagnitude); k >= 3; k-- {
 		p, ok := c.pattern(k, "other")
 		if !ok {
 			continue
 		}
+		//ekuma:bounded-stdlib counts zeros in short CLDR compact pattern
 		zeros := strings.Count(positiveSubpattern(p), "0")
 		if zeros == 0 || isOnlyZeros(p) {
 			return 0, -1
@@ -159,12 +163,14 @@ func (c compact) exponentForMagnitude(mag int) (exponent, patternMag int) {
 // isOnlyZeros reports whether the positive subpattern of the pattern p has nothing but
 // zeros, which means that numbers are not compacted.
 func isOnlyZeros(p string) bool {
+	//ekuma:bounded-stdlib checks short CLDR compact pattern
 	return strings.Trim(positiveSubpattern(p), "0") == ""
 }
 
 // positiveSubpattern returns the positive subpattern of the pattern p.
 func positiveSubpattern(p string) string {
 	quoted := false
+	//ekuma:bounded-loop scans fixed CLDR number pattern string
 	for i := range len(p) {
 		switch p[i] {
 		case '\'':
@@ -207,6 +213,7 @@ func defaultCompactFor(dataLocale locale.CLDR, long bool) *compact {
 	if c, ok := lookupDefaultCompact(k); ok {
 		return c
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR locale cache key on miss
 	k.locale = locale.CLDR(strings.Clone(string(dataLocale)))
 	d := newLocaleData(k.locale, locale.NumberingSystemOf(k.locale))
 	kind := "s"

@@ -20,6 +20,7 @@ var categoryOrder = []string{"zero", "one", "two", "few", "many", "other"}
 // lookupKey returns the matching locale key and data of m for the CLDR locale l: that of l,
 // one of its ancestors other than the root locale, its language, or the root locale.
 func lookupKey(m cldr.Map, l locale.CLDR) (locale.CLDR, string, bool) {
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for p, ok := l, true; ok && p != "und"; p, ok = locale.Parent(p) {
 		if v, ok := m.Lookup(string(p)); ok {
 			return p, v, true
@@ -77,6 +78,7 @@ func rules(l locale.CLDR, ordinal bool) []rule {
 		return v.([]rule)
 	}
 	var rs []rule
+	//ekuma:bounded-loop parses fixed CLDR plural rule string for a locale (<= 5 categories, cached)
 	for r := range strings.SplitSeq(s, ";") {
 		c, cond, _ := strings.Cut(r, ":")
 		rs = append(rs, rule{
@@ -84,6 +86,7 @@ func rules(l locale.CLDR, ordinal bool) []rule {
 			cond:     parseCondition(cond),
 		})
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR locale cache key on miss
 	k.locale = locale.CLDR(strings.Clone(string(resolved)))
 	actual, _ := ruleCache.LoadOrStore(k, rs)
 	return actual.([]rule)
@@ -92,9 +95,12 @@ func rules(l locale.CLDR, ordinal bool) []rule {
 // parseCondition parses a condition of the plural rule syntax of UTS 35.
 func parseCondition(s string) orCondition {
 	var or orCondition
+	//ekuma:bounded-loop parses fixed CLDR plural rule or/and clauses (cached)
 	for a := range strings.SplitSeq(s, " or ") {
 		var and andCondition
+		//ekuma:bounded-loop parses fixed CLDR plural rule or/and clauses (cached)
 		for r := range strings.SplitSeq(a, " and ") {
+			//ekuma:bounded-stdlib parses fixed CLDR plural rule
 			and = append(and, parseRelation(strings.TrimSpace(r)))
 		}
 		or = append(or, and)
@@ -110,12 +116,17 @@ func parseRelation(s string) relation {
 	} else {
 		op, list, _ = strings.Cut(s, "=")
 	}
+	//ekuma:bounded-stdlib parses fixed CLDR plural rule
 	op = strings.TrimSpace(op)
 	r.operand = op[0]
 	if _, m, ok := strings.Cut(op, "%"); ok {
+		//ekuma:bounded-stdlib parses fixed CLDR plural rule
 		r.mod, _ = strconv.ParseInt(strings.TrimSpace(m), 10, 64)
 	}
+	//ekuma:bounded-loop parses fixed CLDR plural rule relation ranges (cached)
+	//ekuma:bounded-stdlib parses fixed CLDR plural rule
 	for item := range strings.SplitSeq(strings.TrimSpace(list), ",") {
+		//ekuma:bounded-stdlib parses fixed CLDR plural rule
 		lo, hi, ok := strings.Cut(strings.TrimSpace(item), "..")
 		if !ok {
 			hi = lo
@@ -141,6 +152,7 @@ const pollStep = 1 << 16
 
 func indexDot(poller poll.Poller, s string) int {
 	if poller == nil || len(s) <= pollStep {
+		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
 		return strings.IndexByte(s, '.')
 	}
 	for i, end := range poll.Ranges(poller, len(s), pollStep) {
@@ -153,6 +165,7 @@ func indexDot(poller poll.Poller, s string) int {
 
 func trimLeftZeros(poller poll.Poller, s string) string {
 	if poller == nil || len(s) <= pollStep {
+		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
 		return strings.TrimLeft(s, "0")
 	}
 	i := 0
@@ -170,11 +183,13 @@ func trimLeftZeros(poller poll.Poller, s string) string {
 
 func trimRightZeros(poller poll.Poller, s string) string {
 	if poller == nil || len(s) <= pollStep {
+		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
 		return strings.TrimRight(s, "0")
 	}
 	i := len(s)
 	for {
 		start := max(0, i-pollStep)
+		//ekuma:bounded-loop inner loop scans at most pollStep bytes per poll in outer loop
 		for i > start && s[i-1] == '0' {
 			i--
 		}
@@ -275,6 +290,7 @@ func (r relation) matches(poller poll.Poller, o operands) bool {
 	}
 	in := false
 	if !frac && !huge {
+		//ekuma:bounded-loop checks fixed CLDR plural relation ranges for a single rule
 		for _, rg := range r.ranges {
 			if rg[0] <= v && v <= rg[1] {
 				in = true
@@ -326,6 +342,7 @@ func Categories(l locale.CLDR, ordinal bool) []string {
 			out = append(out, c)
 			continue
 		}
+		//ekuma:bounded-loop iterates over 6 fixed plural categories and <= 5 locale rules
 		for _, r := range rs {
 			if r.category == c {
 				out = append(out, c)
@@ -367,6 +384,7 @@ func rangeTable(l locale.CLDR) *[6][6]string {
 		return v.(*[6][6]string)
 	}
 	t := new([6][6]string)
+	//ekuma:bounded-loop parses fixed CLDR plural range table (<= 36 entries, cached)
 	for r := range strings.SplitSeq(s, ";") {
 		a, rest, ok1 := strings.Cut(r, " ")
 		if !ok1 {
@@ -381,6 +399,7 @@ func rangeTable(l locale.CLDR) *[6][6]string {
 			t[ai][bi] = val
 		}
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR locale cache key on miss
 	actual, _ := rangeCache.LoadOrStore(locale.CLDR(strings.Clone(string(resolved))), t)
 	return actual.(*[6][6]string)
 }

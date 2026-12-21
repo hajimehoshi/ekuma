@@ -59,6 +59,7 @@ func intlSupportedValuesOf(cx *engine.ExecutionContext, this value.Value, args [
 		values = locale.Collations()
 	case "currency":
 		values = poll.MakeSlice[string](cx, cldr.Currencies.Len())
+		//ekuma:bounded-loop copies fixed CLDR currency code table (~300 entries)
 		for i := range values {
 			values[i] = cldr.Currencies.At(i)
 		}
@@ -170,6 +171,7 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 // newString returns s as a String, throwing a RangeError when it exceeds MaxStringLength.
 func newString(cx *engine.ExecutionContext, s string) value.Value {
 	checkStringLength(cx, len(s))
+	//ekuma:bounded-wtf8 valid UTF-8 CLDR/locale string
 	return cx.NewString(wtf8.String(s))
 }
 

@@ -117,6 +117,7 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 	}
 	promise := g.object
 	f, fp, this := g.f, g.fp, g.this
+	//ekuma:bounded-loop each iteration resumes bytecode in g.resume which polls on backedges
 	for {
 		var r heap.Value
 		var done bool

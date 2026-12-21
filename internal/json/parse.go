@@ -48,6 +48,7 @@ func (r *record) entry(k value.PropKey) *record {
 	if r.index != nil {
 		return r.index[k]
 	}
+	//ekuma:bounded-loop linear scan only runs when r.index is nil, which holds at most 16 keys
 	for i, v := range r.keys {
 		if v == k {
 			return r.entries[i]
@@ -143,6 +144,7 @@ func releaseScratch[S ~[]E, E any](s S, maxCap int) S {
 	if cap(s) > maxCap {
 		return nil
 	}
+	//ekuma:bounded-bulk guarded by cap(s) <= maxRetainedScratch (1<<16 << PollChunk)
 	clear(s)
 	return s[:0]
 }

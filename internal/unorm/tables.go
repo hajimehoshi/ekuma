@@ -79,6 +79,7 @@ func (p property) quickYes(form Form) bool {
 
 // BoundaryBefore reports whether normalization can split immediately before r.
 func BoundaryBefore(form Form, r rune) bool {
+	//ekuma:bounded-loop follows single-rune Unicode decomposition chain (fixed depth <= 4)
 	for {
 		p := lookup(r)
 		s := p.mapping(form)
@@ -100,6 +101,7 @@ const (
 	hangulCount = lCount * vCount * tCount
 )
 
+//ekuma:bounded-recursion bounded by Unicode canonical/compatibility decomposition depth (<= 4)
 func appendDecomposed(chars []normChar, r rune, form Form) []normChar {
 	if index := r - hangulBase; 0 <= index && index < hangulCount {
 		chars = append(chars, newNormChar(lBase+index/(vCount*tCount), 0), newNormChar(vBase+index/tCount%vCount, 0))
@@ -113,6 +115,7 @@ func appendDecomposed(chars []normChar, r rune, form Form) []normChar {
 	if mapping == "" {
 		return append(chars, newNormChar(r, uint8(p)))
 	}
+	//ekuma:bounded-loop iterates single-rune Unicode decomposition mapping (<= maxDecompLen = 18)
 	for _, d := range mapping {
 		chars = appendDecomposed(chars, d, form)
 	}

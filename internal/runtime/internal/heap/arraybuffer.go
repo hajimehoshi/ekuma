@@ -253,6 +253,7 @@ func grownCap(n, curCap, maxLen int) int {
 // two have the same data block. Both ranges must be within the buffers, which are not detached.
 func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOffset, n int) {
 	if dst.block == nil && src.block == nil && n <= PollChunk {
+		//ekuma:bounded-bulk guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
 		copy(dst.data[dstOffset:dstOffset+n], src.data[srcOffset:srcOffset+n])
 		return
 	}
@@ -272,6 +273,7 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 	var scratch []byte
 	if !same && dst.block != nil && src.block != nil {
 		// Only one shared block may be locked at a time.
+		//ekuma:bounded-alloc scratch capacity capped at PollChunk bytes
 		scratch = make([]byte, min(n, PollChunk))
 	}
 	for left := n; left > 0; {
@@ -283,6 +285,7 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 		d, s := dstOffset+off, srcOffset+off
 		switch {
 		case dst.block == nil && src.block == nil:
+			//ekuma:bounded-bulk guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
 			copy(dst.data[d:d+size], src.data[s:s+size])
 		case same:
 			copyWithin(dst, d, s, size)
@@ -302,6 +305,7 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 func readBytes(dst []byte, b *ArrayBuffer, offset int) {
 	data := b.Lock()
 	defer b.Unlock()
+	//ekuma:bounded-bulk private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk
 	copy(dst, data[offset:])
 }
 
@@ -311,6 +315,7 @@ func copyWithOneShared(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOff
 	defer src.Unlock()
 	d := dst.Lock()
 	defer dst.Unlock()
+	//ekuma:bounded-bulk private chunk helper called only from CopyBufferBytes with n <= PollChunk
 	copy(d[dstOffset:dstOffset+n], s[srcOffset:srcOffset+n])
 }
 
@@ -318,6 +323,7 @@ func copyWithOneShared(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOff
 func writeBytes(b *ArrayBuffer, offset int, src []byte) {
 	d := b.Lock()
 	defer b.Unlock()
+	//ekuma:bounded-bulk private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk
 	copy(d[offset:offset+len(src)], src)
 }
 
@@ -325,6 +331,7 @@ func writeBytes(b *ArrayBuffer, offset int, src []byte) {
 func copyWithin(b *ArrayBuffer, dstOffset, srcOffset, n int) {
 	d := b.Lock()
 	defer b.Unlock()
+	//ekuma:bounded-bulk private chunk helper called only from CopyBufferBytes with n <= PollChunk
 	copy(d[dstOffset:dstOffset+n], d[srcOffset:srcOffset+n])
 }
 

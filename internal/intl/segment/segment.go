@@ -219,6 +219,7 @@ func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []B
 	// Collect those on the stack and allocate the result at its final size.
 	var small [32]Boundary
 	if len(rs) < len(small) {
+		//ekuma:bounded-stdlib clones small stack buffer (len < 32)
 		return slices.Clone(appendBoundaries(poller, small[:0], g, rs, locale))
 	}
 	return appendBoundaries(poller, nil, g, rs, locale)

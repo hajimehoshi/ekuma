@@ -67,6 +67,7 @@ func NewNamespaceObject(s *Shape, state any) *Object {
 // properties. The inline caches of global variables point into its slots.
 func NewGlobalObject(s *Shape, n int) *Object {
 	o := NewObject(s)
+	//ekuma:bounded-alloc context-free realm initialization requests zero or PrivateShapeThreshold slots
 	o.initSlots(make([]Value, 0, n))
 	o.pinned = pinnedGlobalSlots
 	ObjectMakePrivate(o)
@@ -207,6 +208,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 				continue
 			}
 			if growElems(elems, k.idx) {
+				//ekuma:bounded-loop context-free unpolled branch fills dense holes bounded by maxValueElements
 				for uint32(len(elems)) < k.idx {
 					elems = append(elems, Hole)
 				}

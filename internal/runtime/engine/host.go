@@ -31,6 +31,7 @@ func nativeFunctionSourceName(cx *ExecutionContext, fn *heap.Function) wtf8.Stri
 	} else if rest, ok := strings.CutPrefix(n, "set "); ok {
 		n = rest
 	}
+	//ekuma:bounded-wtf8 ASCII prefix stripped from canonical WTF-8 function name
 	if !parser.IsPropertyName(cx, wtf8.String(n)) {
 		return ""
 	}
@@ -190,6 +191,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 	const limit = 1000
 	var prefix wtf8.Buffer
+	//ekuma:bounded-loop prefix length capped by const limit = 1000 (at most 167 iterations)
 	for fn.Bound() != nil {
 		prefix.WriteString("bound ")
 		if prefix.Len() >= limit {

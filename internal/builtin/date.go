@@ -471,6 +471,7 @@ func dateSetComponent(cx *engine.ExecutionContext, this value.Value, args []valu
 	t := thisDate(cx, this, string(spec.name))
 	var vals [dateComponentCount]float64
 	n := max(1, min(len(args), spec.count))
+	//ekuma:bounded-loop bounded by count <= 4 Date components
 	for i := range n {
 		vals[i] = cx.ToNumber(arg(args, i))
 	}

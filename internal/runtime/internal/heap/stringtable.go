@@ -57,6 +57,7 @@ type largeStringTable struct {
 }
 
 func hashLargeString(s wtf8.String) uint64 {
+	//ekuma:bounded-stdlib unpolled helper for context-free string table operations; polled paths use hashLargeStringMode
 	return maphash.String(largeStringSeed, string(s))
 }
 
@@ -200,6 +201,7 @@ func (t *largeStringTable) keepHash(h uint64, o *Object) {
 		t.entries[h] = b
 		return
 	}
+	//ekuma:bounded-loop scans only 64-bit maphash collision chain
 	for i, r := range b.extra {
 		if r.value() == o {
 			b.extra[i] = sweptRef[Object]{

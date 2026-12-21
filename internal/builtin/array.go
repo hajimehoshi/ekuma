@@ -1735,6 +1735,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		for i := range start {
 			vals = append(vals, getAt(cx, o, i))
 		}
+		//ekuma:bounded-alloc newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 		vals = append(vals, items...)
 		for i := start + skip; i < n; i++ {
 			vals = append(vals, getAt(cx, o, i))
@@ -1937,6 +1938,8 @@ func mergeSortRun[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E
 }
 
 // mergeSortBuf is mergeSort with buf, which has room for half of s, as scratch.
+//
+//ekuma:bounded-recursion top-down merge sort halving slice length (O(log N) <= 32)
 func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a, b E) int) {
 	cx.PollStep()
 	if len(s) <= insertionSortLength {
@@ -1954,6 +1957,7 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 	// overwritten before it is taken.
 	left := buf[:engine.Copy(cx, buf, s[:mid])]
 	i, j := 0, mid
+	//ekuma:bounded-loop bounded by <= sortRunLength (65536) for Go comparators and polls via cx.Call for JS comparators
 	for len(left) > 0 && j < len(s) {
 		if compare(s[j], left[0]) < 0 {
 			s[i] = s[j]
@@ -1969,6 +1973,7 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 
 // insertionSort sorts s stably in the order of compare by binary insertion.
 func insertionSort[E any](s []E, compare func(a, b E) int) {
+	//ekuma:bounded-loop only called when len(s) <= insertionSortLength (12)
 	for i := 1; i < len(s); i++ {
 		x := s[i]
 		if compare(x, s[i-1]) >= 0 {
@@ -1984,6 +1989,7 @@ func insertionSort[E any](s []E, compare func(a, b E) int) {
 				lo = m + 1
 			}
 		}
+		//ekuma:bounded-bulk called only on small merge-sort runs (<= mergeSortMinRun)
 		copy(s[lo+1:i+1], s[lo:i])
 		s[lo] = x
 	}

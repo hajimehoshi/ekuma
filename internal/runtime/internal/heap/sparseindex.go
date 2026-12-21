@@ -54,6 +54,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 	var buf [maxSparseIndexInserts]*Object
 	if added, ok := c.addedKeys(s, buf[:0]); ok {
 		idxs := c.indices
+		//ekuma:bounded-loop unpolled loop runs on addedKeys bounded by maxSparseIndexInserts (16); full rebuild polls
 		for _, k := range added {
 			if k.kind != KindString {
 				continue
@@ -101,12 +102,14 @@ func SortUint32(p *Poller, s []uint32) {
 	src, dst := s, poll.MakeSlice[uint32](p, len(s))
 	count := poll.MakeSlice[int](p, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
+		//ekuma:bounded-bulk clears fixed 1<<16 radix histogram slice
 		clear(count)
 		for i, v := range src {
 			PollerPollAtIndex(p, int64(i))
 			count[(v>>shift)&0xFFFF]++
 		}
 		sum := 0
+		//ekuma:bounded-loop fixed 65536-entry radix-16 bucket prefix sum; data loops poll
 		for d, c := range count {
 			count[d] = sum
 			sum += c
@@ -181,6 +184,7 @@ func (c *sparseIndexCache) addedKeys(s *Shape, buf []*Object) ([]*Object, bool) 
 	}
 	added := buf
 	t := s
+	//ekuma:bounded-loop guarded by s.count-n <= maxSparseIndexInserts (16)
 	for ; t.count > n; t = t.parent {
 		if t.parent == nil {
 			return nil, false
@@ -325,6 +329,7 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 			if int64(i) >= int64(o.elemsCap) && o.elemsLen >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
+				//ekuma:bounded-narrow growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
 				o.reserveElems(int(i) + 1 - n)
 				var pacer poll.Pacer
 				for uint32(o.elemsLen) < i {
@@ -395,6 +400,7 @@ func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, 
 			// Dense elems were mostly holes and moved to sparse storage; fall through.
 		} else {
 			ValueSeal(val)
+			//ekuma:bounded-narrow growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
 			o.reserveElems(int(i) + 1 - n)
 			var pacer poll.Pacer
 			for uint32(o.elemsLen) < i {
@@ -435,7 +441,9 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	}
 	prevVal := *o.slotAt(int(p.slot))
 	ValueSeal(val)
+	//ekuma:bounded-narrow guarded by o.length <= denseArrayIndices (1024)
 	o.reserveElems(int(o.length))
+	//ekuma:bounded-loop guarded at its only call site by o.length <= denseArrayIndices (1024)
 	for uint32(o.elemsLen) < i {
 		o.pushElem(Hole)
 	}
@@ -534,6 +542,7 @@ func (r *RealmPart) densify(o *Object) {
 		root = SpaceRootShape(r.Space, s.proto, s.realm, s.family)
 	} else {
 		root = s
+		//ekuma:bounded-loop unpolled loop walks shared shape parent chain (<= PrivateShapeThreshold); key loop polls
 		for root.parent != nil {
 			root = root.parent
 		}
@@ -577,14 +586,17 @@ func (r *RealmPart) densify(o *Object) {
 
 	var newElems []Value
 	if end > 0 {
+		//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
 		newElems = poll.MakeSlice[Value](&r.Poller, int(end))
 		Copy(&r.Poller, newElems, oldDenseElems)
+		//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
 		for i := len(oldDenseElems); i < int(end); i++ {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			newElems[i] = Hole
 		}
 	}
 	oldSlots := o.slotsSlice()
+	//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
 	room := ObjectSlotCount(o) - int(count)
 	stage := Object{
 		kind:       KindObject,

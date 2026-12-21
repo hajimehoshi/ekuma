@@ -48,6 +48,7 @@ func pad(b []byte, n float64, width int) []byte {
 	} else {
 		s = strconv.AppendFloat(buf[:0], n, 'f', 0, 64)
 	}
+	//ekuma:bounded-loop zero-pads date/time fields to fixed width <= 6
 	for i := len(s); i < width; i++ {
 		b = append(b, '0')
 	}
@@ -203,10 +204,13 @@ func LocaleDateString(tv float64, tz TimeZone) string {
 	t := LocalTime(tv, tz)
 	year, month, date := CalendarFromTime(t)
 	var b strings.Builder
+	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
 	b.WriteString(strconv.FormatFloat(float64(month)+1, 'f', 0, 64))
 	b.WriteByte('/')
+	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
 	b.WriteString(strconv.FormatFloat(date, 'f', 0, 64))
 	b.WriteByte('/')
+	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
 	b.WriteString(strconv.FormatFloat(year, 'f', 0, 64))
 	return b.String()
 }

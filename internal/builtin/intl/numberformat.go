@@ -245,6 +245,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 			cx.ThrowTypeError("currency is required with the currency style")
 		}
 	} else if !isWellFormedCurrencyCode(currency) {
+		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError("invalid currency code: " + cx.DisplayString(cx.NewString(wtf8.String(currency))))
 	}
 	currencyDisplay := getStringOption(cx, options, "currencyDisplay", "symbol", "code", "symbol", "narrowSymbol", "name")
@@ -255,10 +256,12 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 			cx.ThrowTypeError("unit is required with the unit style")
 		}
 	} else if !isWellFormedUnitIdentifier(unit) {
+		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError("invalid unit: " + cx.DisplayString(cx.NewString(wtf8.String(unit))))
 	}
 	unitDisplay := getStringOption(cx, options, "unitDisplay", "short", "short", "narrow", "long")
 	if o.Style == "currency" {
+		//ekuma:bounded-stdlib currency code validated to 3 ASCII letters; small option list
 		o.Currency = strings.ToUpper(currency)
 		o.CurrencyDisplay = currencyDisplay
 		o.CurrencySign = currencySign
@@ -552,6 +555,7 @@ func (nf *numberFormatData) resolvedOptions(cx *engine.ExecutionContext) rtvalue
 // longer than MaxStringLength.
 func formattedString(cx *engine.ExecutionContext, s string) rtvalue.Value {
 	checkStringLength(cx, len(s))
+	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted number
 	return cx.NewString(wtf8.String(s))
 }
 

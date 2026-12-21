@@ -97,15 +97,19 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		code = ct.String(cx)
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
+		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		if len(code) != 2 && len(code) != 3 || !localetag.IsRegionSubtag(strings.ToLower(code)) {
 			invalid()
 		}
+		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		code = strings.ToUpper(code)
 		name, ok = dn.names.Region(code)
 	case "script":
+		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		if len(code) != 4 || !localetag.IsScriptSubtag(strings.ToLower(code)) {
 			invalid()
 		}
+		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
 		name, ok = dn.names.Script(code)
 	case "calendar":
@@ -124,6 +128,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		if !isWellFormedCurrencyCode(code) {
 			invalid()
 		}
+		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		code = strings.ToUpper(code)
 		name, ok = dn.names.Currency(code)
 	}

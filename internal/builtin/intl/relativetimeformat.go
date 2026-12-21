@@ -110,6 +110,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	pattern := patterns.pattern(past, category)
 	formatted := rtf.nf.Format(cx, x)
 	var out []relativeTimePart
+	//ekuma:bounded-loop substitutes formatted float64 parts into fixed CLDR relative-time pattern
 	for pattern != "" {
 		before, after, ok := strings.Cut(pattern, "{0}")
 		if before != "" {
@@ -118,6 +119,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 		if !ok {
 			break
 		}
+		//ekuma:bounded-loop substitutes formatted float64 parts into fixed CLDR relative-time pattern
 		for _, p := range formatted {
 			out = append(out, relativeTimePart{typ: p.Type, value: p.Value, unit: unit})
 		}
@@ -155,7 +157,9 @@ func initRelativeTimeFormat(cx *engine.ExecutionContext, ns *rtvalue.Object) {
 func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "format")
 	var b strings.Builder
+	//ekuma:bounded-loop concatenates parts of a single formatted relative time
 	for _, p := range rtf.partitionArgs(cx, args) {
+		//ekuma:bounded-stdlib concatenates parts of a single formatted relative time
 		b.WriteString(p.value.Str)
 	}
 	return newString(cx, b.String())

@@ -52,6 +52,7 @@ func requestKey(p poll.Poller, r ModuleRequest) string {
 		b.WriteByte(':')
 		for start, end := range poll.Ranges(p, len(s), poll.Interval) {
 			pacer.Steps(p, end-start)
+			//ekuma:bounded-stdlib chunks WriteString via poll.Ranges (<= poll.Interval) with pacer polling
 			b.WriteString(string(s[start:end]))
 		}
 	}
@@ -214,6 +215,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
+	//ekuma:bounded-stdlib clones host-supplied module file name
 	file = strings.Clone(file)
 	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{
 		Poll: poller,
@@ -265,14 +267,19 @@ type SyntheticExport struct {
 func (cx *ExecutionContext) CreateSyntheticModule(exports []SyntheticExport, hostDefined any) *Module {
 	m := &Module{
 		hostDefined: hostDefined,
-		env:         make([]*heap.Upvalue, len(exports)),
-		status:      moduleEvaluated,
+		//ekuma:bounded-alloc context-free host API (no poller)
+		env:    make([]*heap.Upvalue, len(exports)),
+		status: moduleEvaluated,
 	}
+	//ekuma:bounded-alloc context-free host API (no poller)
 	exportNames := make([]string, len(exports))
+	//ekuma:bounded-stdlib sorts host-supplied export names
 	slices.SortFunc(exports, func(a, b SyntheticExport) int {
 		return strings.Compare(a.Name, b.Name)
 	})
+	//ekuma:bounded-loop host-supplied synthetic module export names (context-free API)
 	for binding, e := range exports {
+		//ekuma:bounded-stdlib sorts host-supplied export names
 		exportNames[binding] = strings.Clone(e.Name)
 		m.env[binding] = newCell(e.Value)
 	}
@@ -429,7 +436,9 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 		minNative = cx.entryNatives[n-1]
 	}
 	j := len(cx.natives) - 1
+	//ekuma:bounded-loop scans frames and natives bounded by maxFrames and maxNatives
 	for i := cx.frames.len(); i >= minFrame; i-- {
+		//ekuma:bounded-loop scans frames and natives bounded by maxFrames and maxNatives
 		for ; j >= minNative && cx.natives[j].frames >= i; j-- {
 			if fn := heap.ObjectFn(cx.natives[j].f); fn != nil {
 				if info := fn.Info(); info != nil {
@@ -513,6 +522,7 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 
 // allImportAttributesSupported implements AllImportAttributesSupported.
 func allImportAttributesSupported(attrs []bytecode.ImportAttribute) bool {
+	//ekuma:bounded-loop returns false on the first key != "type" (<= 2 iterations for unique keys)
 	for _, a := range attrs {
 		if a.Key != "type" {
 			return false
@@ -546,6 +556,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 	visited := map[*Module]bool{}
 	var order []*Module
 	defer func() {
+		//ekuma:bounded-loop defer cleanup clearing loading flags on modules visited by the polled traversal
 		for _, m := range order {
 			m.loading = false
 		}

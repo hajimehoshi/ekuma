@@ -142,6 +142,7 @@ func differenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUn
 	}
 	var intermediate ISODateTime
 	found := false
+	//ekuma:bounded-loop correction runs from 0 or 1 up to maxCorrection <= 2 (at most 3 iterations)
 	for ; correction <= maxCorrection; correction++ {
 		intermediate = ISODateTime{
 			Date: AddDaysToISODate(end.Date, int64(correction*sign)),
@@ -495,6 +496,7 @@ func bubbleRelativeDuration(sign int, d InternalDuration, nudgedEpochNs Int128, 
 		return d, nil
 	}
 	s := int64(sign)
+	//ekuma:bounded-loop iterates over at most 4 calendar date units (Year, Month, Week, Day)
 	for unit := smallestUnit - 1; unit >= largestUnit; unit-- {
 		if unit == UnitWeek && largestUnit != UnitWeek {
 			continue
@@ -697,6 +699,7 @@ func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour of
 	if err != nil {
 		return Int128{}, err
 	}
+	//ekuma:bounded-loop possible instants for one local date-time has at most 2 entries
 	for _, cand := range possible {
 		off, _ := utc.Sub(cand).Int64()
 		if off == offsetNs {

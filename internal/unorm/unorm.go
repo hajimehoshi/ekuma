@@ -204,6 +204,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 		}
 		prevLen := len(chars)
 		chars = appendDecomposed(chars, r, form)
+		//ekuma:bounded-loop inner loop iterates single-rune decomposition (<= maxDecompLen = 18); outer loop polls
 		for _, c := range chars[prevLen:] {
 			if !composes {
 				minFinalBytes += int64(utf8.RuneLen(c.r()))
@@ -252,6 +253,7 @@ func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
 	newCap := max(cap(chars)+cap(chars)/2, need, 64)
 	grown := poll.MakeSliceCap[normChar](poller, len(chars), newCap)
 	for i, end := range poll.Ranges(poller, len(chars), pollRunes) {
+		//ekuma:bounded-bulk chunked loop at pollRunes with poller.Poll()
 		copy(grown[i:end], chars[i:end])
 	}
 	return grown
@@ -332,6 +334,7 @@ func isCanonicallyOrdered(poller poll.Poller, run []normChar) bool {
 
 func countingSortBlock(run, scratch []normChar) {
 	var counts [256]int
+	//ekuma:bounded-loop called only with blocks bounded by orderSortBlock; caller polls between blocks
 	for _, c := range run {
 		counts[c.ccc()]++
 	}
@@ -340,10 +343,12 @@ func countingSortBlock(run, scratch []normChar) {
 		counts[k] = pos
 		pos += n
 	}
+	//ekuma:bounded-loop called only with blocks bounded by orderSortBlock; caller polls between blocks
 	for _, c := range run {
 		scratch[counts[c.ccc()]] = c
 		counts[c.ccc()]++
 	}
+	//ekuma:bounded-bulk bounded by orderSortBlock (4096)
 	copy(run, scratch)
 }
 
@@ -370,6 +375,7 @@ func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 	// Each split halves the span, so 64 entries cover slices up to 2^64 elements.
 	var stack [64]mergeTask
 	sp := 0
+	//ekuma:bounded-loop unpolled inner loops are binary searches (<= 64 iterations); copy/rotate loops poll
 	for {
 		if m-a == 0 || b-m == 0 || data[m-1].ccc() <= data[m].ccc() {
 			if sp == 0 {
@@ -393,6 +399,7 @@ func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 			x := data[a]
 			for lo, hi := range poll.Ranges(poller, i-1-a, pollRunes) {
 				k, end := a+lo, a+hi
+				//ekuma:bounded-bulk chunked loops at pollRunes with poller.Poll()
 				copy(data[k:end], data[k+1:end+1])
 			}
 			data[i-1] = x
@@ -420,6 +427,7 @@ func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 					poller.Poll()
 				}
 				start := max(end-pollRunes, i)
+				//ekuma:bounded-bulk chunked loops at pollRunes with poller.Poll()
 				copy(data[start+1:end+1], data[start:end])
 			}
 			data[i] = x
@@ -529,6 +537,7 @@ const boundaryWindow = 256
 // boundaries normalize independently.
 func LastBoundary(form Form, s string) int {
 	end := max(1, len(s)-boundaryWindow)
+	//ekuma:bounded-loop bounded by boundaryWindow (256 bytes)
 	for i := len(s) - 1; i >= end; i-- {
 		// A boundary is before a whole character that cannot combine with what precedes it.
 		if utf8.RuneStart(s[i]) && utf8.FullRuneInString(s[i:]) {

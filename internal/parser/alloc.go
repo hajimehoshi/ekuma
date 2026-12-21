@@ -38,6 +38,7 @@ func alloc[T any](s *slab[T]) *T {
 		// The chunks start small so that a short source does not pay for large ones.
 		s.next = min(max(s.next*2, minSlabChunk), maxSlabChunk)
 		// slices.Grow rounds the capacity up to what the allocation can hold.
+		//ekuma:bounded-stdlib grows AST arena slab bounded by parsed source size
 		s.chunk = slices.Grow([]T(nil), s.next)
 		s.chunk = s.chunk[:cap(s.chunk)]
 		s.used = 0
@@ -127,6 +128,7 @@ func (s *listStack[T]) alloc(poller poll.Poller, n int) []T {
 		}
 		s.next = size
 		// slices.Grow rounds the capacity up to what the allocation can hold.
+		//ekuma:bounded-stdlib grows AST arena slab bounded by parsed source size
 		s.chunk = slices.Grow([]T(nil), size)
 		s.chunk = s.chunk[:cap(s.chunk)]
 		s.used = 0

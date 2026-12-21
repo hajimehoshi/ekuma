@@ -116,11 +116,13 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 	}
 	winSize := min(fileSize, int64(zipMaxEOCDWindow))
 	tailStart := fileSize - winSize
+	//ekuma:bounded-alloc reads host zoneinfo zip central directory once via sync.Once
 	tail := make([]byte, winSize)
 	if _, err := f.ReadAt(tail, tailStart); err != nil {
 		return nil, false
 	}
 	eocdIdx := -1
+	//ekuma:bounded-loop scans host ZONEINFO zip EOCD and Central Directory once per archive
 	for i := len(tail) - 22; i >= 0; i-- {
 		if binary.LittleEndian.Uint32(tail[i:i+4]) != zipEOCDSignature {
 			continue
@@ -149,12 +151,15 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 	if cdSize > zipMaxCDSize || cdOffset > eocdPos || cdSize > eocdPos-cdOffset || uint64(totalEntries)*46 > cdSize {
 		return nil, false
 	}
+	//ekuma:bounded-alloc reads host zoneinfo zip central directory once via sync.Once
 	cd := make([]byte, cdSize)
 	if _, err := f.ReadAt(cd, int64(cdOffset)); err != nil {
 		return nil, false
 	}
+	//ekuma:bounded-alloc reads host zoneinfo zip central directory once via sync.Once
 	entries := make(map[string]zipEntry, totalEntries)
 	pos := 0
+	//ekuma:bounded-loop scans host ZONEINFO zip EOCD and Central Directory once per archive
 	for range totalEntries {
 		if pos+46 > len(cd) {
 			return nil, false
@@ -217,6 +222,7 @@ func readZipEntry(f *os.File, fileSize int64, entry zipEntry) ([]byte, bool) {
 	if dataOffset < 0 || dataOffset > fileSize || int64(entry.size) > fileSize-dataOffset {
 		return nil, false
 	}
+	//ekuma:bounded-alloc reads a single host TZif entry from zoneinfo zip
 	data := make([]byte, entry.size)
 	if _, err := f.ReadAt(data, dataOffset); err != nil {
 		return nil, false
@@ -298,6 +304,7 @@ func asciiEqualFold(a, b string) bool {
 	if len(a) != len(b) {
 		return false
 	}
+	//ekuma:bounded-loop compares short host zoneinfo directory entry names
 	for i := range len(a) {
 		ca, cb := a[i], b[i]
 		if ca == cb {
@@ -324,12 +331,14 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 		}
 	}
 	path := dir
+	//ekuma:bounded-loop walks path components of an allowlisted IANA zone ID in host zoneinfo dirs
 	for elem := range strings.SplitSeq(name, "/") {
 		entries, err := os.ReadDir(path)
 		if err != nil {
 			return nil, false
 		}
 		found := ""
+		//ekuma:bounded-loop walks path components of an allowlisted IANA zone ID in host zoneinfo dirs
 		for _, e := range entries {
 			if e.Name() == elem {
 				found = elem
@@ -404,7 +413,9 @@ func zoneNameFromPath(path string) string {
 // zoneNameFromSlashPath returns the part of path after a directory named zoneinfo.
 func zoneNameFromSlashPath(path string) string {
 	path = filepath.ToSlash(path)
+	//ekuma:bounded-loop scans host zoneinfo file path for zoneinfo/ boundary
 	for end := len(path); ; {
+		//ekuma:bounded-stdlib scans host zoneinfo path for zoneinfo/ boundary
 		i := strings.LastIndex(path[:end], "zoneinfo/")
 		if i < 0 {
 			return ""

@@ -25,6 +25,7 @@ const (
 
 func byteSet(chars string) [256]bool {
 	var set [256]bool
+	//ekuma:bounded-loop package init helper over small ASCII constant strings (<= 80 bytes)
 	for i := range len(chars) {
 		set[chars[i]] = true
 	}
@@ -140,6 +141,7 @@ const uriRun = 1 << 16
 // extraUnescaped.
 func unescapedLen(s wtf8.String, extraUnescaped *[256]bool) int {
 	var i int
+	//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun and calls cx.Poll() between chunks
 	for i < len(s) && extraUnescaped[s[i]] {
 		i++
 	}
@@ -149,6 +151,7 @@ func unescapedLen(s wtf8.String, extraUnescaped *[256]bool) int {
 // uriEncodeRun writes s to b as uriEncode encodes it.
 func uriEncodeRun(cx *engine.ExecutionContext, b *strings.Builder, s wtf8.String, extraUnescaped *[256]bool) {
 	var buf [utf8.UTFMax]byte
+	//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i := 0; i < len(s); {
 		if c := s[i]; extraUnescaped[c] {
 			b.WriteByte(c)
@@ -161,6 +164,7 @@ func uriEncodeRun(cx *engine.ExecutionContext, b *strings.Builder, s wtf8.String
 			throwURIError(cx, "URI malformed")
 		}
 		n := utf8.EncodeRune(buf[:], r)
+		//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 		for _, o := range buf[:n] {
 			b.WriteByte('%')
 			b.WriteByte(upperHex[o>>4])
@@ -210,7 +214,9 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
 	limit := wtf8.ChunkEnd(s, stop)
+	//ekuma:bounded-loop caller uriDecode chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i < limit {
+		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
 			b.WriteString(s[i:limit])
@@ -223,6 +229,7 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i
 			throwURIError(cx, "URI malformed")
 		}
 		if o < 0x80 {
+			//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 			if strings.IndexByte(preserveEscapeSet, o) >= 0 {
 				b.WriteString(s[i : i+3])
 			} else {
@@ -244,6 +251,7 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i
 		}
 		octets[0] = o
 		i += 3
+		//ekuma:bounded-loop caller uriDecode chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 		for k := 1; k < n; k++ {
 			if i >= len(s) || s[i] != '%' {
 				throwURIError(cx, "URI malformed")
@@ -286,6 +294,7 @@ const escapeRun = 1 << 16
 
 // escapeUnits writes the escapes of the code units us to b.
 func escapeUnits(b *strings.Builder, us []uint16) {
+	//ekuma:bounded-loop caller escape chunks len(us) <= escapeRun and calls cx.Poll() between chunks
 	for _, u := range us {
 		switch {
 		case u < 0x80 && escapeSet[u]:
@@ -322,7 +331,9 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 // stop, and returns the index after the part it converted.
 func unescapeRun(b *wtf8.Builder, s wtf8.String, i, stop int) int {
 	limit := wtf8.ChunkEnd(s, stop)
+	//ekuma:bounded-loop caller unescape chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i < limit {
+		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by unescape
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
 			b.WriteString(s[i:limit])

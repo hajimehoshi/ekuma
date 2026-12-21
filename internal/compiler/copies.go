@@ -152,10 +152,13 @@ func (s *copyScratch) trim() {
 		return
 	}
 	// Clear references and dirty state left behind if compilation panicked mid-pass.
+	//ekuma:bounded-bulk defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands
 	clear(s.runs[:cap(s.runs)])
 	s.runs = s.runs[:0]
+	//ekuma:bounded-bulk defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands
 	clear(s.checked[:cap(s.checked)])
 	s.checked = s.checked[:0]
+	//ekuma:bounded-bulk defer scratch cleanup in putScratch; slices guarded by cap <= maxFreeCode / maxFreeCands
 	clear(s.wanted[:cap(s.wanted)])
 	s.wanted = s.wanted[:0]
 }
@@ -195,6 +198,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 	s.setCands(f.c, cands, f.f.Protos)
 	// The runs refer to the code of the closures, which the scratch must not keep.
 	defer func() {
+		//ekuma:bounded-bulk defer cleanup clearing s.runs on unwind
 		clear(s.runs)
 		s.runs = s.runs[:0]
 	}()

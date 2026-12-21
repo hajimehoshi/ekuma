@@ -171,6 +171,7 @@ func isLogical(e ast.Expr, coalesce bool) bool {
 	return ok && (l.Op == ast.OpCoalesce) == coalesce
 }
 
+//ekuma:bounded-recursion precedence climbing bounded by fixed operator precedence levels (<= 12)
 func (p *parser) parseBinary(minPrec int) ast.Expr {
 	var left ast.Expr
 	if p.t.kind == tPrivateName {
@@ -1097,7 +1098,8 @@ func (p *parser) checkOctal() {
 func (p *parser) parseStringLit() *ast.StringLit {
 	start, end := p.t.start, p.t.end
 	lit := newNode(&p.nodes.str, ast.StringLit{
-		Span:  span(start, end),
+		Span: span(start, end),
+		//ekuma:bounded-wtf8 canonical WTF-8 string literal from lexer
 		Value: wtf8.String(p.consumeString()),
 	})
 	return lit
@@ -1126,6 +1128,7 @@ func (p *parser) parsePrimary() ast.Expr {
 		return p.parseTemplate(false)
 	case tDiv, tDivAssign:
 		p.rescanRegExp()
+		//ekuma:bounded-wtf8 canonical WTF-8 regexp pattern and flags from lexer
 		pattern, flags := wtf8.String(p.t.str), wtf8.String(p.t.raw)
 		if err := regexp.Validate(p.opts.Poll, pattern, flags); err != nil {
 			p.fail(int(start), err.Error())
@@ -1227,8 +1230,10 @@ func (p *parser) parseTemplate(tagged bool) *ast.TemplateLit {
 			p.failTok("invalid escape sequence in template literal")
 		}
 		t.Quasis = append(t.Quasis, ast.TemplateElement{
-			Span:      span(p.t.start, p.t.end),
-			Cooked:    wtf8.String(p.t.str),
+			Span: span(p.t.start, p.t.end),
+			//ekuma:bounded-wtf8 canonical WTF-8 template cooked/raw text from lexer
+			Cooked: wtf8.String(p.t.str),
+			//ekuma:bounded-wtf8 canonical WTF-8 template cooked/raw text from lexer
 			Raw:       wtf8.String(p.t.raw),
 			HasCooked: p.t.cooked,
 		})

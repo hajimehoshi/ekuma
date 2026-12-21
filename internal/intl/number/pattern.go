@@ -33,11 +33,13 @@ type subpattern struct {
 }
 
 func (s subpattern) has(kind tokenKind) bool {
+	//ekuma:bounded-loop scans tokens of a fixed CLDR number subpattern
 	for _, t := range s.prefix {
 		if t.kind == kind {
 			return true
 		}
 	}
+	//ekuma:bounded-loop scans tokens of a fixed CLDR number subpattern
 	for _, t := range s.suffix {
 		if t.kind == kind {
 			return true
@@ -72,9 +74,11 @@ func parsePattern(p string) *pattern {
 	}
 	intPart, _, _ := strings.Cut(number, ".")
 	intPart, _, _ = strings.Cut(intPart, "E")
+	//ekuma:bounded-stdlib scans short CLDR number pattern
 	if i := strings.LastIndexByte(intPart, ','); i >= 0 {
 		pat.primary = len(intPart) - i - 1
 		pat.secondary = pat.primary
+		//ekuma:bounded-stdlib scans short CLDR number pattern
 		if j := strings.LastIndexByte(intPart[:i], ','); j >= 0 {
 			pat.secondary = i - j - 1
 		}
@@ -87,6 +91,7 @@ func splitUnquoted(s string, sep byte) []string {
 	var out []string
 	quoted := false
 	start := 0
+	//ekuma:bounded-loop splits a fixed CLDR number pattern string
 	for i := range len(s) {
 		switch s[i] {
 		case '\'':
@@ -111,6 +116,7 @@ func parseSubpattern(s string) (subpattern, string) {
 	// Find the number part outside quotes.
 	quoted := false
 	start, end := -1, len(s)
+	//ekuma:bounded-loop parses a fixed CLDR number subpattern string
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == '\'' {
@@ -135,6 +141,7 @@ func parseSubpattern(s string) (subpattern, string) {
 			if j < len(s) && s[j] == '+' {
 				j++
 			}
+			//ekuma:bounded-loop parses a fixed CLDR number subpattern string
 			for j < len(s) && s[j] == '0' {
 				j++
 			}
@@ -174,6 +181,7 @@ func parseAffix(s string) []token {
 			kind: k,
 		})
 	}
+	//ekuma:bounded-loop parses a fixed CLDR number affix string
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
@@ -183,12 +191,15 @@ func parseAffix(s string) []token {
 				i++
 				continue
 			}
+			//ekuma:bounded-stdlib scans short CLDR number affix
 			j := strings.IndexByte(s[i+1:], '\'')
 			if j < 0 {
+				//ekuma:bounded-stdlib scans short CLDR number affix
 				lit.WriteString(s[i+1:])
 				i = len(s)
 				continue
 			}
+			//ekuma:bounded-stdlib scans short CLDR number affix
 			lit.WriteString(s[i+1 : i+1+j])
 			i += j + 1
 		case c == '-':
@@ -205,6 +216,7 @@ func parseAffix(s string) []token {
 		case strings.HasPrefix(s[i:], "¤"):
 			add(tokenCurrency)
 			// A sequence of currency signs stands for one currency.
+			//ekuma:bounded-loop parses a fixed CLDR number affix string
 			for strings.HasPrefix(s[i+len("¤"):], "¤") {
 				i += len("¤")
 			}
@@ -240,6 +252,7 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 		tokens = src.prefix
 	}
 	if prefix && useNegative && approximately && !p.negative.has(tokenMinus) {
+		//ekuma:bounded-alloc CLDR number pattern affix has bounded token count
 		out := make([]token, 0, len(tokens)+1)
 		out = append(out, token{
 			kind: tokenApproximately,
@@ -249,6 +262,7 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 	prependSign := prefix && !useNegative && (sign == signMinus || plusReplacesMinus || approximately)
 	if !prependSign {
 		hasMinus := false
+		//ekuma:bounded-loop processes tokens of a fixed CLDR number pattern affix
 		for _, t := range tokens {
 			if t.kind == tokenMinus {
 				hasMinus = true
@@ -273,19 +287,23 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 	default:
 		signs[0] = tokenMinus
 	}
+	//ekuma:bounded-alloc CLDR number pattern affix has bounded token count
 	out := make([]token, 0, len(tokens)+nsigns)
 	if prependSign {
+		//ekuma:bounded-loop processes tokens of a fixed CLDR number pattern affix
 		for _, k := range signs[:nsigns] {
 			out = append(out, token{
 				kind: k,
 			})
 		}
 	}
+	//ekuma:bounded-loop processes tokens of a fixed CLDR number pattern affix
 	for _, t := range tokens {
 		if t.kind != tokenMinus {
 			out = append(out, t)
 			continue
 		}
+		//ekuma:bounded-loop processes tokens of a fixed CLDR number pattern affix
 		for _, k := range signs[:nsigns] {
 			out = append(out, token{
 				kind: k,

@@ -198,6 +198,7 @@ func (z TimeZone) possibleEpochNanoseconds(dt ISODateTime) ([]Int128, error) {
 	} else {
 		result = z.namedEpochNanoseconds(dt)
 	}
+	//ekuma:bounded-loop validates instants for one local date-time (bounded by transitions within +-24h in tzdb)
 	for _, ns := range result {
 		if !IsValidEpochNanoseconds(ns) {
 			return nil, rangeErrorf("date-time is out of range")
@@ -215,6 +216,7 @@ func (z TimeZone) namedEpochNanoseconds(dt ISODateTime) []Int128 {
 	// of the local time read as UTC.
 	from, to := s-86400, s+86400
 	offsets := []datetime.ExactOffsetSec{z.zone.OffsetSeconds(from)}
+	//ekuma:bounded-loop scans IANA tzdb transitions within a 48-hour window around one local date-time
 	for t := from; ; {
 		next, ok := z.zone.Transition(t, true)
 		if !ok || next > to {
@@ -226,12 +228,14 @@ func (z TimeZone) namedEpochNanoseconds(dt ISODateTime) []Int128 {
 		t = next
 	}
 	var result []Int128
+	//ekuma:bounded-loop scans IANA tzdb transitions within a 48-hour window around one local date-time
 	for _, off := range offsets {
 		cand := ns.Sub(Mul64(int64(off), NsPerSecond))
 		if z.OffsetNanosecondsFor(cand) == int64(off)*NsPerSecond {
 			result = append(result, cand)
 		}
 	}
+	//ekuma:bounded-stdlib bounded to <= 2 IANA transition candidates
 	slices.SortFunc(result, Int128.Cmp)
 	return slices.CompactFunc(result, func(a, b Int128) bool { return a.Cmp(b) == 0 })
 }
@@ -265,6 +269,7 @@ func (z TimeZone) disambiguatePossibleEpochNanoseconds(possible []Int128, dt ISO
 	}
 	// Shifting by one gap can land in another. Each shift moves the
 	// local time past the current gap in the requested direction.
+	//ekuma:bounded-loop shifts past consecutive DST gaps in IANA tzdb
 	for len(possible) == 0 {
 		_, delta, ok := z.gapTransition(dt)
 		if !ok {
@@ -316,6 +321,7 @@ func (z TimeZone) gapTransition(dt ISODateTime) (Int128, int64, bool) {
 	s, _ := sec.Int64()
 	from := s - 86400
 	before := z.zone.OffsetSeconds(from)
+	//ekuma:bounded-loop scans IANA tzdb transitions within a 48-hour window around one local date-time
 	for {
 		tr, ok := z.zone.Transition(from, true)
 		if !ok || tr > s+86400 {

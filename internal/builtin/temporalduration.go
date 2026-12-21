@@ -122,6 +122,7 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *value.Object) relati
 		p, err := temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime, temporal.GoalDateTime)
 		check(cx, err)
 		if p.TimeZoneAnnotation != "" {
+			//ekuma:bounded-wtf8 validated UTF-8 Temporal time zone annotation
 			tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
 			hasTZ = true
 			switch {

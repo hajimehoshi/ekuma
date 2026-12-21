@@ -254,6 +254,7 @@ func script(value string, extensions bool) (charSet, bool) {
 	switch long {
 	case "Unknown":
 		var all charSet
+		//ekuma:bounded-loop iterates fixed static unicode.Scripts map
 		for _, t := range unicode.Scripts {
 			all = append(all, fromTable(t)...)
 		}
@@ -302,6 +303,7 @@ func putCachedStringPropertyData(key stringPropKey, data *stringPropData) *strin
 	if existing, ok := stringPropDataCache[key]; ok {
 		return existing
 	}
+	//ekuma:bounded-stdlib clones short Unicode property name key for bounded cache
 	key.name = strings.Clone(key.name)
 	stringPropDataCache[key] = data
 	return data
@@ -325,9 +327,12 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 		raw = putCachedRawStringProperty(name, computeStringProperty(name))
 	}
 	v := classValue{}
+	//ekuma:bounded-loop cached per (name, folded) over the fixed set of 7 Unicode properties of strings
 	for _, s := range raw {
 		if folded && len(s) != 1 {
+			//ekuma:bounded-alloc builds cached static Unicode string property data
 			f := make([]rune, len(s))
+			//ekuma:bounded-loop cached per (name, folded) over the fixed set of 7 Unicode properties of strings
 			for i, c := range s {
 				f[i] = canonUnicode(c)
 			}
@@ -344,7 +349,9 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 	var totalRunes int
 	var hasEmpty bool
 	if len(v.strs) > 0 {
+		//ekuma:bounded-alloc builds cached static Unicode string property data
 		sorted = make([][]rune, 0, len(v.strs))
+		//ekuma:bounded-loop cached per (name, folded) over the fixed set of 7 Unicode properties of strings
 		for _, s := range v.strs {
 			sorted = append(sorted, s)
 			if len(s) == 0 {
@@ -353,10 +360,12 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 				totalRunes += len(s)
 			}
 		}
+		//ekuma:bounded-stdlib sorts and deduplicates static Unicode property-of-strings table
 		slices.SortStableFunc(sorted, func(a, b []rune) int {
 			if len(a) != len(b) {
 				return len(b) - len(a)
 			}
+			//ekuma:bounded-stdlib sorts and deduplicates static Unicode property-of-strings table
 			return slices.Compare(a, b)
 		})
 	}
@@ -376,8 +385,10 @@ func computeStringProperty(name string) [][]rune {
 		for _, n := range rgiEmojiComponents {
 			total += len(stringProperties[n])
 		}
+		//ekuma:bounded-alloc builds cached static Unicode string property data
 		out := make([][]rune, 0, total)
 		for _, n := range rgiEmojiComponents {
+			//ekuma:bounded-loop cached over the fixed set of 7 Unicode properties of strings
 			for _, s := range stringProperties[n] {
 				out = append(out, []rune(s))
 			}
@@ -385,7 +396,9 @@ func computeStringProperty(name string) [][]rune {
 		return out
 	}
 	list := stringProperties[name]
+	//ekuma:bounded-alloc builds cached static Unicode string property data
 	out := make([][]rune, 0, len(list))
+	//ekuma:bounded-loop cached over the fixed set of 7 Unicode properties of strings
 	for _, s := range list {
 		out = append(out, []rune(s))
 	}

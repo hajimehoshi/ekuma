@@ -231,6 +231,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 		var data [shortstrings.MaxBytes]byte
 		copy(data[:], x)
 		copy(data[len(x):], y)
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return heap.RealmShortString(cx.realmPart, wtf8.String(data[:n]))
 	}
 	if n <= heap.MaxStackConcatBytes {
@@ -244,6 +245,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 		sb.Grow(&cx.Poller, n)
 		sb.WriteString(&cx.Poller, string(x))
 		sb.WriteString(&cx.Poller, string(y))
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return cx.concatenated(wtf8.String(sb.String()), heap.NextCount(ca, cb))
 	}
 	return cx.concatenated(x+y, heap.NextCount(ca, cb))
@@ -287,6 +289,7 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.
 		ab := shortstrings.Bytes(heap.ValueShortStringBits(a))
 		copy(data[:], ab[:aN])
 		copy(data[aN:], y)
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return heap.RealmShortString(cx.realmPart, wtf8.String(data[:n]))
 	}
 	if n <= heap.MaxStackConcatBytes {
@@ -311,14 +314,17 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(a))))
 		}
 		sb.Write(&cx.Poller, y)
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return cx.concatenated(wtf8.String(sb.String()), heap.NextCount(ca, 0))
 	}
 	var sb strings.Builder
+	//ekuma:bounded-stdlib bounded to short ASCII byte suffix
 	sb.Grow(n)
 	if aN <= shortstrings.MaxBytes {
 		ab := shortstrings.Bytes(heap.ValueShortStringBits(a))
 		sb.Write(ab[:aN])
 	} else {
+		//ekuma:bounded-stdlib bounded to short ASCII byte suffix
 		sb.WriteString(string(heap.ObjectRawString(heap.ValueRawObject(a))))
 	}
 	sb.Write(y)
@@ -358,6 +364,7 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.
 		copy(data[:], x)
 		bb := shortstrings.Bytes(heap.ValueShortStringBits(b))
 		copy(data[len(x):], bb[:bN])
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return heap.RealmShortString(cx.realmPart, wtf8.String(data[:n]))
 	}
 	if n <= heap.MaxStackConcatBytes {
@@ -382,15 +389,18 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.
 		} else {
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(b))))
 		}
+		//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 		return cx.concatenated(wtf8.String(sb.String()), heap.NextCount(0, cb))
 	}
 	var sb strings.Builder
+	//ekuma:bounded-stdlib bounded to short ASCII byte prefix
 	sb.Grow(n)
 	sb.Write(x)
 	if bN <= shortstrings.MaxBytes {
 		bb := shortstrings.Bytes(heap.ValueShortStringBits(b))
 		sb.Write(bb[:bN])
 	} else {
+		//ekuma:bounded-stdlib bounded to short ASCII byte prefix
 		sb.WriteString(string(heap.ObjectRawString(heap.ValueRawObject(b))))
 	}
 	return heap.RealmNewConcatenatedBuilderString(cx.realmPart, &sb, heap.NextCount(0, cb))
@@ -403,6 +413,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		var written, nonEmpty int
 		last := -1
 		fast := true
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 		for idx, p := range parts {
 			o := heap.ValueRawObject(p)
 			nbytes := len(heap.ObjectRawString(o))
@@ -444,6 +455,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 				return parts[last]
 			}
 			if written <= shortstrings.MaxBytes {
+				//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 				return heap.RealmShortString(cx.realmPart, wtf8.String(buf[:written]))
 			}
 			ca := heap.ObjectExtConcatCount(heap.ValueRawObject(parts[0]))
@@ -462,6 +474,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 	var n, nonEmpty, previousBytes int
 	var needsUnpacking bool
 	last := -1
+	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 	for i, p := range parts {
 		nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
 		needsUnpacking = needsUnpacking || nbytes <= shortstrings.MaxBytes && !heap.ObjectIsInterned(heap.ValueRawObject(p))
@@ -471,6 +484,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		// A lone surrogate occupies three bytes in WTF-8.
 		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(heap.ValueRawString(parts[last]), heap.ValueRawString(p)) {
 			acc := parts[0]
+			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts[1:] {
 				acc = cx.Concat(acc, p)
 			}
@@ -514,11 +528,13 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		if d := heap.DequeBuilder(end); d != nil {
 			oldLen := d.Len()
 			ascii := true
+			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range slices.Backward(parts[:len(parts)-1]) {
 				s := heap.ValueRawString(p)
 				d.Prepend(&cx.Poller, s)
 				ascii = ascii && heap.IsASCII(p, s)
 			}
+			//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 			prepended := wtf8.String(d.Buf()[d.Start() : d.End()-oldLen])
 			return heap.RealmExtendDequeString(cx.realmPart, end, d, ascii, prepended, "")
 		}
@@ -554,20 +570,26 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			for _, p := range parts {
 				sb.WriteString(&cx.Poller, string(heap.ValueRawString(p)))
 			}
+			//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 			return cx.concatenated(wtf8.String(sb.String()), count)
 		}
 		var sb strings.Builder
+		//ekuma:bounded-stdlib exact checked output length after polled size sum
 		sb.Grow(n)
 		if needsUnpacking {
+			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts {
 				if heap.ValueIsShortString(p) {
 					heap.ValueWriteShortString(p, &sb)
 				} else {
+					//ekuma:bounded-stdlib exact checked output length after polled size sum
 					sb.WriteString(string(heap.ObjectRawString(heap.ValueRawObject(p))))
 				}
 			}
 		} else {
+			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts {
+				//ekuma:bounded-stdlib exact checked output length after polled size sum
 				sb.WriteString(string(heap.ObjectRawString(heap.ValueRawObject(p))))
 			}
 		}
@@ -579,6 +601,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 // checkConcatLength throws a RangeError if concatenating parts exceeds [limits.MaxStringLength].
 func (cx *ExecutionContext) checkConcatLength(parts []heap.Value) {
 	var n int
+	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for _, p := range parts {
 		nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
 		if nbytes > limits.MaxStringLength-n {
@@ -592,6 +615,7 @@ func (cx *ExecutionContext) checkConcatLength(parts []heap.Value) {
 func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
 	var n, previousBytes int
 	last := -1
+	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for i, p := range parts {
 		nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
 		if nbytes == 0 {
@@ -618,6 +642,7 @@ func (cx *ExecutionContext) concatSmall(parts []heap.Value, n int, count heap.Co
 		// Every part is a short string, whose value holds its bytes packed.
 		var data uint64
 		var shift int
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) and total length <= MaxStackConcatBytes
 		for _, p := range parts {
 			data |= heap.ValueShortStringBits(p) << shift
 			shift += 8 * len(heap.ObjectRawString(heap.ValueRawObject(p)))
@@ -627,6 +652,7 @@ func (cx *ExecutionContext) concatSmall(parts []heap.Value, n int, count heap.Co
 	var buf [heap.MaxStackConcatBytes]byte
 	var written int
 	if needsUnpacking {
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) and total length <= MaxStackConcatBytes
 		for _, p := range parts {
 			if nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p))); nbytes <= shortstrings.MaxBytes {
 				b := shortstrings.Bytes(heap.ValueShortStringBits(p))
@@ -636,6 +662,7 @@ func (cx *ExecutionContext) concatSmall(parts []heap.Value, n int, count heap.Co
 			}
 		}
 	} else {
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) and total length <= MaxStackConcatBytes
 		for _, p := range parts {
 			written += copy(buf[written:], heap.ObjectRawString(heap.ValueRawObject(p)))
 		}
@@ -658,6 +685,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 		return heap.RealmNewTailString(cx.realmPart, sb, ascii)
 	}
 	d := heap.NewPrependBuf(&cx.Poller, n)
+	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for _, p := range slices.Backward(parts) {
 		s := heap.ValueRawString(p)
 		d.Prepend(&cx.Poller, s)

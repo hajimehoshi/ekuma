@@ -199,6 +199,7 @@ func resolvedOptions(cx *engine.ExecutionContext, kv ...string) value.Value {
 	var valueStorage [32]value.Value
 	keys := keyStorage[:0]
 	vals := valueStorage[:0]
+	//ekuma:bounded-loop populates fixed small list of resolvedOptions key-value pairs (<= 16 pairs)
 	for i := 0; i < len(kv); i += 2 {
 		if kv[i+1] != "" {
 			keys = append(keys, value.NamedKey(cx.Intern(wtf8.FromASCII(kv[i]))))

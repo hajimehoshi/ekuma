@@ -159,6 +159,7 @@ func (cx *ExecutionContext) lendRegExpLiteral(regs []heap.Value, dst, callee int
 // regExpLiteralFor returns the lent object of the literal site, as new, when f is one of
 // borrowers and [quiet.Context.UnmodifiedRegExpMatcher] accepts it, or else a new RegExp object.
 func (cx *ExecutionContext) regExpLiteralFor(f *heap.Object, site *heap.RegExpSite, borrowers []*heap.Object) *heap.Object {
+	//ekuma:bounded-stdlib bounded to short literal cache
 	if f == nil || !slices.Contains(borrowers, f) {
 		return cx.newRegExpLiteral(site)
 	}

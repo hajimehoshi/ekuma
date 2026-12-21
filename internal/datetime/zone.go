@@ -113,6 +113,7 @@ func UTC(t float64, tz TimeZone) float64 {
 	// Use UTC if a custom TimeZone supplies no match or gap in the window.
 	fallback := t
 	var foundGap bool
+	//ekuma:bounded-loop advances across transitions in a fixed 48-hour window
 	for {
 		end := limit + 1
 		if z == nil {
@@ -140,6 +141,7 @@ func UTC(t float64, tz TimeZone) float64 {
 // Without zone rules, sample the two-day window at hourly intervals.
 // Two changes between consecutive samples can cancel each other out.
 func nextOffsetChange(tz TimeZone, start, limit int64, off float64) int64 {
+	//ekuma:bounded-loop samples a fixed 48-hour window in 1-hour steps (<= 48 iterations)
 	for start < limit {
 		end := min(start+3600, limit)
 		after, _ := tz.Offset(float64(end) * msPerSecond)
@@ -154,6 +156,7 @@ func nextOffsetChange(tz TimeZone, start, limit int64, off float64) int64 {
 // offsetChange narrows a pair of seconds with different offsets to
 // consecutive seconds on opposite sides of a transition.
 func offsetChange(tz TimeZone, lo, hi int64, off float64) int64 {
+	//ekuma:bounded-loop binary-searches a 3600-second interval (<= 12 iterations)
 	for hi-lo > 1 {
 		mid := lo + (hi-lo)/2
 		if v, _ := tz.Offset(float64(mid) * msPerSecond); v == off {

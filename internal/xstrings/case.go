@@ -82,6 +82,7 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 			if b.Cap() == 0 {
 				b.Grow(min(end-start, pollRunes))
 			}
+			//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 			b.WriteString(s[copied:i])
 			b.WriteByte(mapped)
 			copied = i + 1
@@ -95,11 +96,13 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 		if b.Cap() == 0 {
 			b.Grow(min(end-start, pollRunes))
 		}
+		//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 		b.WriteString(s[copied:i])
 		switch {
 		case !upper && r == 'Σ' && isFinalSigma(poller, s, i):
 			b.WriteRune('ς')
 		case m.expansion != "":
+			//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 			b.WriteString(m.expansion)
 		default:
 			b.WriteRune(r + m.delta)
@@ -109,6 +112,7 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 	if copied == start {
 		return s[start:end]
 	}
+	//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 	b.WriteString(s[copied:end])
 	return b.String()
 }

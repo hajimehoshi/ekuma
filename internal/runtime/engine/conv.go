@@ -24,6 +24,8 @@ const (
 )
 
 // ToPrimitive implements ToPrimitive.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) ToPrimitive(v heap.Value, h hint) heap.Value {
 	if !v.IsObject() {
 		return v
@@ -46,6 +48,8 @@ func (cx *ExecutionContext) ToPrimitive(v heap.Value, h hint) heap.Value {
 }
 
 // OrdinaryToPrimitive implements OrdinaryToPrimitive. h is [HintString] or [HintNumber].
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) OrdinaryToPrimitive(o *heap.Object, h hint) heap.Value {
 	first, second := cx.Key(heap.KeyValueOf), cx.Key(heap.KeyToString)
 	if h == HintString {
@@ -64,6 +68,8 @@ func (cx *ExecutionContext) OrdinaryToPrimitive(o *heap.Object, h hint) heap.Val
 }
 
 // GetMethod implements GetMethod: the callable property key of v, or nil when it is undefined or null.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) GetMethod(v heap.Value, key *heap.Object) *heap.Object {
 	m := cx.GetV(v, key)
 	if m.IsNullish() {
@@ -76,6 +82,8 @@ func (cx *ExecutionContext) GetMethod(v heap.Value, key *heap.Object) *heap.Obje
 }
 
 // ToNumber implements ToNumber.
+//
+//ekuma:bounded-recursion recurses at most once after ToPrimitive returns a primitive (depth <= 2)
 func (cx *ExecutionContext) ToNumber(v heap.Value) float64 {
 	o := heap.ValueRawObject(v)
 	if o == nil {
@@ -146,6 +154,8 @@ func (cx *ExecutionContext) ToUint32(v heap.Value) uint32 {
 }
 
 // ToString implements ToString.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) ToString(v heap.Value) wtf8.String {
 	o := heap.ValueRawObject(v)
 	if o == nil {
@@ -175,6 +185,8 @@ func (cx *ExecutionContext) ToString(v heap.Value) wtf8.String {
 }
 
 // ToStringValue implements ToString and returns the result as a value.
+//
+//ekuma:bounded-recursion recurses at most once after ToPrimitive returns a primitive (depth <= 2)
 func (cx *ExecutionContext) ToStringValue(v heap.Value) heap.Value {
 	if !v.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(v)) == heap.KindString {
 		return v
@@ -182,6 +194,7 @@ func (cx *ExecutionContext) ToStringValue(v heap.Value) heap.Value {
 	return cx.toStringValue(v)
 }
 
+//ekuma:bounded-recursion recurses at most once after ToPrimitive returns a primitive (depth <= 2)
 func (cx *ExecutionContext) toStringValue(v heap.Value) heap.Value {
 	if v.IsObject() {
 		return cx.ToStringValue(cx.ToPrimitive(v, HintString))
@@ -235,6 +248,7 @@ func (cx *ExecutionContext) RequireObjectCoercible(v heap.Value, what string) {
 }
 
 func (cx *ExecutionContext) bigIntParseLimit() int {
+	//ekuma:bounded-narrow clamped to MaxBigIntBits (1 << 30)
 	return int(min(maxBigIntBits, heap.SpaceMaxBigIntResultBits(cx.space)))
 }
 

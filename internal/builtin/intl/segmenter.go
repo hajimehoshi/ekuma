@@ -209,6 +209,7 @@ func (d *segmentsData) unitToByte(cx *engine.ExecutionContext, n int) int {
 	s := d.str.String()
 	off := int(d.blockBytes[bi])
 	u := int(d.blockUnits[bi])
+	//ekuma:bounded-loop binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block
 	for off < len(s) {
 		r, size := wtf8.DecodeRune(s[off:])
 		ru := 1
@@ -239,6 +240,7 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 	s := d.str.String()
 	off := int(d.blockBytes[bi])
 	u := int(d.blockUnits[bi])
+	//ekuma:bounded-loop binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block
 	for off < byteOff {
 		r, size := wtf8.DecodeRune(s[off:])
 		off += size

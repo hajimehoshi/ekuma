@@ -44,6 +44,7 @@ func scanLiteral(s wtf8.String, i int, word wtf8.String) (int, bool) {
 	if strings.HasPrefix(string(s[i:]), string(word)) {
 		return i + len(word), true
 	}
+	//ekuma:bounded-loop word is a JSON keyword literal (true, false, null; len <= 5)
 	for k := 0; k < len(word) && i < len(s) && s[i] == word[k]; k++ {
 		i++
 	}
@@ -343,6 +344,7 @@ func appendQuote(dst []byte, s wtf8.String) []byte {
 // without the quotes.
 func appendEscaped(dst []byte, s wtf8.String) []byte {
 	run := 0
+	//ekuma:bounded-loop only called on chunks of length <= quoteChunk (value.PollChunk/8)
 	for i := 0; i < len(s); {
 		if plain[s[i]] {
 			i++
@@ -356,6 +358,7 @@ func appendEscaped(dst []byte, s wtf8.String) []byte {
 				i++
 				continue
 			}
+			//ekuma:bounded-alloc input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
 			dst = append(dst, s[run:i]...)
 			r, _ := wtf8.DecodeRune(s[i:])
 			dst = append(dst, '\\', 'u', hexDigits[r>>12], hexDigits[r>>8&0xf], hexDigits[r>>4&0xf], hexDigits[r&0xf])
@@ -363,6 +366,7 @@ func appendEscaped(dst []byte, s wtf8.String) []byte {
 			run = i
 			continue
 		}
+		//ekuma:bounded-alloc input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
 		dst = append(dst, s[run:i]...)
 		switch c {
 		case '"':
@@ -385,5 +389,6 @@ func appendEscaped(dst []byte, s wtf8.String) []byte {
 		i++
 		run = i
 	}
+	//ekuma:bounded-alloc input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
 	return append(dst, s[run:]...)
 }

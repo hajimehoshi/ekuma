@@ -73,6 +73,7 @@ type Tag struct {
 }
 
 func isAlpha(s string) bool {
+	//ekuma:bounded-loop unexported helper only called on validated subtags of length <= 8
 	for i := range len(s) {
 		c := s[i]
 		if !('a' <= c && c <= 'z') {
@@ -83,6 +84,7 @@ func isAlpha(s string) bool {
 }
 
 func isDigit(s string) bool {
+	//ekuma:bounded-loop unexported helper only called on validated subtags of length <= 3
 	for i := range len(s) {
 		c := s[i]
 		if !('0' <= c && c <= '9') {
@@ -93,6 +95,7 @@ func isDigit(s string) bool {
 }
 
 func isAlphanum(s string) bool {
+	//ekuma:bounded-loop unexported helper only called on validated subtags of length <= 8
 	for i := range len(s) {
 		c := s[i]
 		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9') {
@@ -135,7 +138,9 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	}
 	if len(s) <= pollStep || poller == nil {
 		buf := poll.MakeSlice[byte](poller, len(s))
+		//ekuma:bounded-bulk guarded by len(s) <= pollStep || poller == nil
 		copy(buf[:firstUpper], s[:firstUpper])
+		//ekuma:bounded-loop unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
 		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
 			if 'A' <= c && c <= 'Z' {
@@ -157,6 +162,7 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
 		end := i + min(pollStep, len(s)-i)
+		//ekuma:bounded-loop unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
 		for pos := i; pos < end; {
 			n := min(len(tmp), end-pos)
 			for j := range n {
@@ -205,6 +211,7 @@ func IsType(poller poll.Poller, s string) bool {
 	for start := 0; ; {
 		p.Steps(poller, pollWeight)
 		end := start
+		//ekuma:bounded-loop inner subtag scan is capped at end-start <= 8 and outer loop polls via p.Steps
 		for end < len(s) && s[end] != '-' && end-start <= 8 {
 			end++
 		}
@@ -262,6 +269,7 @@ func (sc *subtagScanner) advance() {
 	start := sc.pos
 	i := start
 	hasUpper := false
+	//ekuma:bounded-loop subtag scan fails once i-start >= 8 so both loops run at most 8 iterations
 	for i < len(sc.s) && sc.s[i] != '-' {
 		c := sc.s[i]
 		if c >= 0x80 || i-start >= 8 {
@@ -286,6 +294,7 @@ func (sc *subtagScanner) advance() {
 	raw := sc.s[start:i]
 	if hasUpper {
 		var buf [8]byte
+		//ekuma:bounded-loop subtag scan fails once i-start >= 8 so both loops run at most 8 iterations
 		for j := range len(raw) {
 			c := raw[j]
 			if 'A' <= c && c <= 'Z' {
@@ -649,6 +658,7 @@ func (t Tag) writeTransformed(poller poll.Poller, b *strings.Builder, p *poll.Pa
 // Keyword returns the value of the keyword key of the Unicode locale extension of t, and
 // reports whether t has the keyword.
 func (t Tag) Keyword(key string) (string, bool) {
+	//ekuma:bounded-loop called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
 	for _, k := range t.Keywords {
 		if k.Key == key {
 			return k.Value, true
@@ -669,8 +679,10 @@ func (t Tag) WithoutUnicode() Tag {
 // mutating t's keyword slice. It preserves sorted key order when t.Keywords is already sorted.
 func (t Tag) WithKeyword(key, value string) Tag {
 	t.HasUnicode = true
+	//ekuma:bounded-alloc Unicode locale extension keyword list
 	kws := make([]Keyword, 0, len(t.Keywords)+1)
 	inserted := false
+	//ekuma:bounded-loop called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
 	for _, k := range t.Keywords {
 		if k.Key == key {
 			if !inserted {
@@ -699,6 +711,7 @@ func (t Tag) WithoutKeyword(key string) Tag {
 		return t
 	}
 	first := -1
+	//ekuma:bounded-loop called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
 	for i, k := range t.Keywords {
 		if k.Key == key {
 			first = i
@@ -710,8 +723,10 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	}
 	var kws []Keyword
 	if len(t.Keywords) > 1 {
+		//ekuma:bounded-alloc Unicode locale extension keyword list
 		kws = make([]Keyword, 0, len(t.Keywords)-1)
 		kws = append(kws, t.Keywords[:first]...)
+		//ekuma:bounded-loop called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
 		for _, k := range t.Keywords[first+1:] {
 			if k.Key != key {
 				kws = append(kws, k)
@@ -743,6 +758,7 @@ func HasDuplicate(seen *map[string]struct{}, list []string, v string) bool {
 			return slices.Contains(list, v)
 		}
 		*seen = make(map[string]struct{}, short)
+		//ekuma:bounded-loop map initialization loop only runs once when len(list) reaches short (8)
 		for _, w := range list {
 			(*seen)[w] = struct{}{}
 		}

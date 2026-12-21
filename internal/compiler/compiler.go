@@ -578,6 +578,7 @@ func trimChunks[T any](chunks []*[chunkSize]T, n int) []*[chunkSize]T {
 		n -= len(ch)
 	}
 	if len(chunks) > maxFreeChunks {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks
 		clear(chunks[maxFreeChunks:])
 		chunks = chunks[:maxFreeChunks]
 	}
@@ -587,6 +588,7 @@ func trimChunks[T any](chunks []*[chunkSize]T, n int) []*[chunkSize]T {
 // trim empties s for reuse and drops what it holds beyond the limits.
 func (s *scratch) trim() {
 	if n := len(s.syms); keepMaps(n, s.symsPeak) {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(s.syms)
 		s.symsPeak = max(s.symsPeak, n)
 	} else {
@@ -599,9 +601,13 @@ func (s *scratch) trim() {
 	rt := &s.resolved
 	rn := max(len(rt.refs), len(rt.decls), len(rt.fnNames), len(rt.active))
 	if keepMaps(rn, rt.refsPeak) {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.refs)
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.decls)
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.fnNames)
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.active)
 		rt.refsPeak = max(rt.refsPeak, rn)
 	} else {
@@ -614,12 +620,14 @@ func (s *scratch) trim() {
 	if cap(rt.bindings) > maxFreeCands {
 		rt.bindings = nil
 	} else {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.bindings)
 		rt.bindings = rt.bindings[:0]
 	}
 	if cap(rt.links) > maxFreeCands {
 		rt.links = nil
 	} else {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.links)
 		rt.links = rt.links[:0]
 	}
@@ -636,6 +644,7 @@ func (s *scratch) trim() {
 	s.constBufs = trimBufs(s.constBufs, maxFreeConsts)
 	s.candBufs = trimBufs(s.candBufs, maxFreeCands)
 	if len(s.fns) > maxFreeFns {
+		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(s.fns[maxFreeFns:])
 		s.fns = s.fns[:maxFreeFns]
 	}
@@ -645,6 +654,7 @@ func (s *scratch) trim() {
 func trimBufs[T any](bufs [][]T, limit int) [][]T {
 	kept := bufs[:0]
 	var total int
+	//ekuma:bounded-loop free buffer slice length is bounded by simultaneous function nesting depth (parser maxDepth) as sibling functions reuse buffers
 	for _, b := range bufs {
 		if total+cap(b) > limit {
 			continue
@@ -652,6 +662,7 @@ func trimBufs[T any](bufs [][]T, limit int) [][]T {
 		total += cap(b)
 		kept = append(kept, b)
 	}
+	//ekuma:bounded-bulk defer scratch cleanup in putScratch; buffer list bounded by function nesting depth
 	clear(bufs[len(kept):])
 	return kept
 }
@@ -766,7 +777,8 @@ func validated(f *bytecode.Func) *bytecode.Func {
 // newCompiler returns a compiler of prog. The compiler must be released when it is done.
 func newCompiler(prog *ast.Program, file string) *compiler {
 	return &compiler{
-		prog:         prog,
+		prog: prog,
+		//ekuma:bounded-stdlib clones filename string for stack traces
 		file:         strings.Clone(file),
 		lines:        srcpos.NewTable(prog.Source),
 		scratch:      getScratch(),
@@ -849,8 +861,10 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		if b.Lines == nil {
 			s := parentTable.Slice(c.poll, start, end)
 			if s.IsDetached() {
+				//ekuma:bounded-wtf8 canonical WTF-8 source slice from srcpos.Table
 				b.Source = wtf8.String(s.Str)
 			} else {
+				//ekuma:bounded-wtf8 canonical WTF-8 source slice from srcpos.Table
 				b.Source = wtf8.Clone(c.poll, wtf8.String(s.Str))
 			}
 			b.SourceBackingLen = len(b.Source)
@@ -860,6 +874,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		if sub, subSrc, ok := parentTable.SubTable(c.poll, start, end, min(parentLen/2, budget)); ok {
 			c.sourceBudget = max(0, c.sourceBudget-sub.SourceLen())
 			b.Lines = sub
+			//ekuma:bounded-wtf8 canonical WTF-8 source slice from srcpos.Table
 			b.Source = wtf8.String(subSrc.Str)
 			b.SourceBackingLen = subSrc.Backing
 			return true
@@ -869,6 +884,7 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		b.Lines = parentTable
 	}
 	s := parentTable.Slice(c.poll, start, end)
+	//ekuma:bounded-wtf8 canonical WTF-8 source slice from srcpos.Table
 	b.Source = wtf8.String(s.Str)
 	b.SourceBackingLen = s.Backing
 	return c.detachedSource || parentTable != c.lines
@@ -1074,11 +1090,17 @@ func (f *fn) finish() *bytecode.Func {
 	*root = scope{
 		binds: rootBinds,
 	}
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.numConsts)
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.strConsts)
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.bigConsts)
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.keys)
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.mutated)
+	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.hoistedUpvals)
 	var upvals []*binding
 	if cap(f.upvals) <= maxFreeFnSlice {
@@ -1352,6 +1374,7 @@ const maxScanned = 16
 // a BigInt.
 func (f *fn) constant(c bytecode.Const) int32 {
 	if !f.constsMapped {
+		//ekuma:bounded-loop linear scan only runs while unmapped with at most maxScanned (16) constants
 		for _, i := range f.scannedConsts[:f.numScannedConsts] {
 			if sameConst(f.f.Consts[i], c) {
 				return i
@@ -1390,6 +1413,7 @@ func sameConst(a, b bytecode.Const) bool {
 		return math.Float64bits(a.Num) == math.Float64bits(b.Num)
 	}
 	if a.Kind == bytecode.ConstBigInt {
+		//ekuma:bounded-stdlib compares constant pool payloads
 		return bytes.Equal(a.Bytes, b.Bytes)
 	}
 	return a.Str == b.Str
@@ -1433,6 +1457,7 @@ func (f *fn) mapConst(c bytecode.Const, i int32) {
 
 // identWTF8 converts a validated UTF-8 AST identifier or private name to a canonical WTF-8 string.
 func identWTF8(s string) wtf8.String {
+	//ekuma:bounded-wtf8 validated UTF-8 JS identifier or private name from internal/ast
 	return wtf8.String(s)
 }
 
@@ -1441,6 +1466,7 @@ func identWTF8(s string) wtf8.String {
 // adjusts OperandKey indices by NumCaches.
 func (f *fn) key(s wtf8.String) int32 {
 	if !f.keysMapped {
+		//ekuma:bounded-loop linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys
 		for i, k := range f.plainKeys {
 			if k == s {
 				return int32(i)
@@ -1455,6 +1481,7 @@ func (f *fn) key(s wtf8.String) int32 {
 			if f.keys == nil {
 				f.keys = poll.MakeMap[wtf8.String, int32](f.c.poll, len(f.plainKeys))
 			}
+			//ekuma:bounded-loop linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys
 			for j, k := range f.plainKeys {
 				f.keys[k] = int32(j)
 			}
@@ -1552,6 +1579,7 @@ func (b *binding) unlink() {
 		return
 	}
 	p := sym.top
+	//ekuma:bounded-loop walks shadowed binding chain of one name with at most one entry per open enclosing scope (bounded by parser maxDepth)
 	for p.shadowed != b {
 		p = p.shadowed
 	}
@@ -1578,6 +1606,7 @@ func (s *scope) reopen() {
 
 // lookup returns the binding of name that s declares, or nil. s must be open.
 func (s *scope) lookup(name string) *binding {
+	//ekuma:bounded-loop walks shadowed binding chain within current function (bounded by parser maxDepth)
 	for b := s.fn.c.symbol(name).top; b != nil; b = b.shadowed {
 		if b.scope == s {
 			return b
@@ -1597,6 +1626,7 @@ func (s *scope) sortedBinds() []*binding {
 	if s.sortedBindsCache != nil {
 		return s.sortedBindsCache
 	}
+	//ekuma:bounded-stdlib clones local scope binding slice for deterministic eval-scope emission
 	bs := slices.Clone(s.binds)
 	poll.SortFunc(s.fn.c.poll, bs, poll.Interval, func(a, b *binding) int {
 		return strings.Compare(a.name, b.name)
@@ -1629,6 +1659,7 @@ func (f *fn) popScope() {
 
 // lookupLocal finds the variable name in the scopes of f.
 func (f *fn) lookupLocal(name string) (*binding, *scope) {
+	//ekuma:bounded-loop walks shadowed binding chain within current function (bounded by parser maxDepth)
 	for b := f.c.symbol(name).top; b != nil; b = b.shadowed {
 		g := b.scope.fn
 		if g == f {
@@ -1758,6 +1789,7 @@ func (f *fn) isBindingByValue(b *binding) bool {
 func (f *fn) upvalIndex(b *binding) (int32, bool) {
 	// The upvalues of b form a chain from the innermost function that has one outwards.
 	g, i := b.capFn, b.capIndex
+	//ekuma:bounded-loop walks enclosing function upvalue chain bounded by function nesting depth (parser maxDepth)
 	for g != nil && g.depth > f.depth {
 		s := g.upvalSaves[i]
 		g, i = s.fn, s.index
@@ -1866,6 +1898,7 @@ func (f *fn) withsAround() int {
 // evalScopesAround reports whether a scope of OpEvalScope can be among the dynamic scopes
 // around the code being compiled.
 func (f *fn) evalScopesAround() bool {
+	//ekuma:bounded-loop walks enclosing function parent chain bounded by parser maxDepth
 	for g := f; g != nil; g = g.parent {
 		if g.evalLevel > 0 || g.eval != nil && (g.eval.scope.HasEvalScope || g.eval.scope.VarDepth > 0) {
 			return true
@@ -1881,6 +1914,7 @@ func (f *fn) dynDepth(name string) int32 {
 		return 0
 	}
 	var n int32
+	//ekuma:bounded-loop walks enclosing function parent chain bounded by parser maxDepth
 	for g := f; g != nil; g = g.parent {
 		if _, s := g.lookupLocal(name); s != nil {
 			return n + int32(g.withDepth-s.withs)
@@ -2215,6 +2249,7 @@ func declaredFunctions(c *compiler, decls []ast.Decl) (map[string]*ast.Function,
 			order = append(order, d.Name)
 		}
 	}
+	//ekuma:bounded-stdlib reverses hoisted function list once per scope
 	slices.Reverse(order)
 	return funcs, order
 }

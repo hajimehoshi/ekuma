@@ -77,6 +77,7 @@ var hexValues = func() [256]int8 {
 // skipASCIIWhitespaceBounded implements SkipAsciiWhitespace up to stop.
 func skipASCIIWhitespaceBounded(s wtf8.String, i, stop int) int {
 	limit := min(len(s), stop)
+	//ekuma:bounded-loop callers chunk stop - i <= decodeRun and call cx.Poll() between chunks
 	for i < limit {
 		switch s[i] {
 		case '\t', '\n', '\f', '\r', ' ':
@@ -162,6 +163,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 		if len(chunk) == 0 {
 			// Whole chunks of four characters of the alphabet decode as the state machine
 			// below does while three bytes or more remain.
+			//ekuma:bounded-loop caller fromBase64 chunks stop - i <= decodeRun and calls cx.Poll() between chunks
 			for i+4 <= len(s) && i < stop && maxLength-len(r.bytes) >= 3 {
 				a, b, c, d := values[s[i]], values[s[i+1]], values[s[i+2]], values[s[i+3]]
 				if a|b|c|d < 0 {
@@ -299,6 +301,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 
 // fromHexRun is fromHex from the index r.read up to stop.
 func fromHexRun(s wtf8.String, stop, maxLength int, r *decodeResult) {
+	//ekuma:bounded-loop caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks
 	for r.read < len(s) && r.read < stop && len(r.bytes) < maxLength {
 		hi, lo := hexValues[s[r.read]], hexValues[s[r.read+1]]
 		if hi|lo < 0 {
@@ -332,6 +335,7 @@ func stringOption(cx *engine.ExecutionContext, opts *value.Object, name string, 
 	}
 	if v.IsString() {
 		s := v.String()
+		//ekuma:bounded-stdlib slices.Contains over small fixed option list
 		if slices.Contains(choices, s) {
 			return s
 		}
@@ -527,6 +531,7 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		cx.Poll()
 	}
 	var sb strings.Builder
+	//ekuma:bounded-stdlib Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk
 	sb.Grow(min(size, encodeChunk))
 	const outChunk = 64 << 10
 	tmp := make([]byte, min(size, outChunk))

@@ -204,6 +204,7 @@ func literalByteIndex(s, literal wtf8.String, sticky bool) int {
 		}
 		return -1
 	}
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	return strings.Index(string(s), string(literal))
 }
 
@@ -213,6 +214,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		return heap.Undefined, false
 	}
 	rep := heap.RealmCachedStr(q.realm, replacement)
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	hasDollar := strings.IndexByte(string(rep), '$') >= 0
 	ascii := this.IsASCII() && replacement.IsASCII()
 	if hasDollar && !ascii {
@@ -232,6 +234,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		if q.discard && !hasDollar {
 			return heap.Undefined, true
 		}
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		start := strings.Index(string(text), string(literal))
 		if start < 0 {
 			return this, true
@@ -338,9 +341,13 @@ func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, a
 		return replacedString(q, out, ascii)
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(n)
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[:start]))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(rep))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[end:]))
 	return replacedBuilder(q, &b, ascii)
 }
@@ -383,6 +390,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 	}
 	if q.discard {
 		lastStart, next := firstStart, firstEnd
+		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 		for {
 			gap = literalByteIndex(text[next:], literal, sticky)
 			if gap < 0 {
@@ -403,12 +411,18 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(literalReplaceCapacity(len(text), len(literal), len(rep)))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[:firstStart]))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(rep))
+	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 	for {
 		lastStart = next + gap
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		b.WriteString(string(text[next:lastStart]))
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		b.WriteString(string(rep))
 		next = lastStart + len(literal)
 		gap = literalByteIndex(text[next:], literal, sticky)
@@ -416,6 +430,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 			break
 		}
 	}
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[next:]))
 	q.SetRegExpLastIndex(r, heap.Number(0))
 	recordLiteralMatch(q, r, s, text, lastStart, next)
@@ -468,6 +483,7 @@ func replaceRegExp(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, t
 		pos++
 	}
 	if q.discard {
+		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 		for pos <= len(text) {
 			m.SetASCII(text, true)
 			caps, err = re.Match(q.realm, m, text, pos)
@@ -502,13 +518,19 @@ func replaceRegExp(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, t
 		return replaceOnce(q, text, firstStart, firstEnd, rep, true), true
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(max(len(text), len(text)-(firstEnd-firstStart)-(caps[1]-caps[0])+2*len(rep)))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[:firstStart]))
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(rep))
+	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 	for {
 		snapshotRegExpMatch(&lastMatch, groupCount, caps)
 		lastStart := caps[0]
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		b.WriteString(string(text[next:lastStart]))
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		b.WriteString(string(rep))
 		next = caps[1]
 		pos = next
@@ -527,6 +549,7 @@ func replaceRegExp(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, t
 			break
 		}
 	}
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(text[next:]))
 	q.SetRegExpLastIndex(r, heap.Number(0))
 	q.recordRegExpMatchSnapshot(r, s, &lastMatch)
@@ -537,6 +560,7 @@ func writeLimitedASCII(b *strings.Builder, s wtf8.String) bool {
 	if len(s) > maxRegExpKernelBytes-b.Len() {
 		return false
 	}
+	//ekuma:bounded-stdlib guarded by len(s) <= maxRegExpKernelBytes - b.Len() (<= poll.Interval)
 	b.WriteString(string(s))
 	return true
 }
@@ -557,8 +581,10 @@ func emitSubstChunk(b *strings.Builder, remain int, out *int, chunk wtf8.String)
 // maxRegExpKernelBytes; when b is nil it returns the total byte length bounded by remain.
 func scanSubstitutionASCII(b *strings.Builder, remain int, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) (int, bool) {
 	var out int
+	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) template and output length
 	for i := 0; i < len(template); {
 		if template[i] != '$' || i+1 >= len(template) {
+			//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 			j := strings.IndexByte(string(template[i+1:]), '$')
 			if j < 0 {
 				if !emitSubstChunk(b, remain, &out, template[i:]) {
@@ -651,6 +677,7 @@ func replaceOnceSubst(q Context, text wtf8.String, start, end int, caps []int, g
 		return heap.Undefined, true
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(len(text))
 	if !writeLimitedASCII(&b, text[:start]) ||
 		!appendSubstitutionASCII(&b, text, start, end, caps, groupCount, rep) ||
@@ -688,6 +715,7 @@ func replaceLiteralRegExpSubst(q Context, r *heap.Object, s heap.Value, text, li
 		}
 		remain -= n
 		lastStart, next := firstStart, firstEnd
+		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length
 		for {
 			gap = literalByteIndex(text[next:], literal, sticky)
 			if gap < 0 {
@@ -712,11 +740,13 @@ func replaceLiteralRegExpSubst(q Context, r *heap.Object, s heap.Value, text, li
 		return heap.Undefined, true
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(len(text))
 	lastStart, next := firstStart, firstEnd
 	if !writeLimitedASCII(&b, text[:firstStart]) || !appendSubstitutionASCII(&b, text, firstStart, firstEnd, nil, 0, rep) {
 		return heap.Undefined, false
 	}
+	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length
 	for {
 		gap = literalByteIndex(text[next:], literal, sticky)
 		if gap < 0 {
@@ -775,6 +805,7 @@ func replaceRegExpSubst(q Context, r *heap.Object, re *regexp.Regexp, s heap.Val
 		}
 		remain -= n
 		lastStart, next := firstStart, firstEnd
+		//ekuma:bounded-loop bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes
 		for {
 			pos := next
 			if lastStart == next {
@@ -811,11 +842,13 @@ func replaceRegExpSubst(q Context, r *heap.Object, re *regexp.Regexp, s heap.Val
 		return heap.Undefined, true
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.Grow(len(text))
 	lastStart, next := firstStart, firstEnd
 	if !writeLimitedASCII(&b, text[:firstStart]) || !appendSubstitutionASCII(&b, text, firstStart, firstEnd, caps, groupCount, rep) {
 		return heap.Undefined, false
 	}
+	//ekuma:bounded-loop bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes
 	for {
 		pos := next
 		if lastStart == next {
@@ -1281,6 +1314,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			q = caps[0]
 			end := caps[1]
 			if end == p {
+				//ekuma:bounded-narrow clamped to int64(size) and AdvanceStringIndex (<= MaxStringLength + 1)
 				q = int(AdvanceStringIndex(qx.realm, s, int64(q), unicodeMatching))
 				continue
 			}
@@ -1325,6 +1359,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		q = caps[0]
 		end := caps[1]
 		if end == p {
+			//ekuma:bounded-narrow clamped to int64(size) and AdvanceStringIndex (<= MaxStringLength + 1)
 			q = int(AdvanceStringIndex(qx.realm, s, int64(q), unicodeMatching))
 			continue
 		}

@@ -60,6 +60,7 @@ var arithLeafWords = (1 << 20) / bits.UintSize
 // multiplication and may stop it by panicking.
 func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+		//ekuma:bounded-stdlib both operands <= arithLeafWords
 		return new(big.Int).Mul(x, y)
 	}
 	z := mulAbs(poller, absOf(x), absOf(y))
@@ -74,6 +75,7 @@ func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 // the steps of a long division and may stop it by panicking.
 func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
 	if len(x.Bits()) <= 2*arithLeafWords {
+		//ekuma:bounded-stdlib dividend <= 2*arithLeafWords, larger divisors give a zero quotient
 		return new(big.Int).QuoRem(x, y, new(big.Int))
 	}
 	callPoll(poller)
@@ -105,6 +107,7 @@ func PowBitLen(a *big.Int, n int64) int64 {
 	w := a.Bits()
 	k := max(0, len(w)-3)
 	var top float64
+	//ekuma:bounded-loop reads at most the top 3 words (k := max(0, len(w)-3))
 	for i := len(w) - 1; i >= k; i-- {
 		top = top*(1<<bits.UintSize) + float64(w[i])
 	}
@@ -121,6 +124,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	words := x.Bits()
 	offset, shift := n/bits.UintSize, n%bits.UintSize
 	if uint(len(words))+offset <= poll.Interval {
+		//ekuma:bounded-stdlib input words plus whole shift words <= poll.Interval, at most one carry word
 		return z.Lsh(x, n)
 	}
 	if len(words) == 0 {
@@ -148,6 +152,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	words := x.Bits()
 	if len(words) <= poll.Interval {
+		//ekuma:bounded-stdlib input <= poll.Interval words
 		return z.Rsh(x, n)
 	}
 	callPoll(poller)
@@ -198,6 +203,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 	if k := a.TrailingZeroBits(); a.BitLen() == int(k)+1 {
 		// A power of two is a shift.
+		//ekuma:bounded-narrow caller checks ExpBigIntBits <= MaxBigIntBits (<= math.MaxInt32)
 		LshBigInt(poller, r, bigOne, k*uint(n))
 		if a.Sign() < 0 && n&1 != 0 {
 			r.Neg(r)
@@ -236,6 +242,8 @@ func highWords(x *big.Int, n int) *big.Int {
 
 // mulAbs returns x × y for the non-negative x and y. The steps of math/big that it takes
 // multiply integers of at most arithLeafWords words.
+//
+//ekuma:bounded-recursion divide-and-conquer Karatsuba halving operand length (O(log N) <= 32)
 func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 	nx, ny := len(x.Bits()), len(y.Bits())
 	if nx < ny {
@@ -245,6 +253,7 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 		return new(big.Int)
 	}
 	if nx <= arithLeafWords {
+		//ekuma:bounded-stdlib larger operand <= arithLeafWords
 		return new(big.Int).Mul(x, y)
 	}
 	if poller != nil {
@@ -298,9 +307,12 @@ func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 }
 
 // approxReciprocal returns ⌊2^(2m) / y⌋ give or take a few units for the positive y of m bits.
+//
+//ekuma:bounded-recursion divide-and-conquer reciprocal halving precision (O(log N) <= 32)
 func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
 	if len(y.Bits()) <= arithLeafWords {
+		//ekuma:bounded-stdlib divisor <= arithLeafWords and dividend <= 2*arithLeafWords+1 words
 		return new(big.Int).Quo(pow2(poller, 2*uint(m)), y)
 	}
 	if poller != nil {
@@ -357,10 +369,12 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		r.Add(r, new(big.Int).SetBits(xw[lo:hi]))
 		var q *big.Int
 		if recip == nil {
+			//ekuma:bounded-stdlib divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
 			q, r = new(big.Int).QuoRem(r, y, new(big.Int))
 		} else {
 			q, r = quoRemRecip(poller, r, y, recip, m)
 		}
+		//ekuma:bounded-bulk copies at most one divisor-width word chunk per polled division iteration
 		copy(qw[lo:hi], q.Bits())
 		hi = lo
 	}
@@ -374,10 +388,12 @@ func quoRemRecip(poller poll.Poller, n, y, recip *big.Int, m int) (*big.Int, *bi
 	q := mulAbs(poller, RshBigInt(poller, new(big.Int), n, uint(m-1)), recip)
 	RshBigInt(poller, q, q, uint(m+1))
 	r := new(big.Int).Sub(n, mulAbs(poller, q, y))
+	//ekuma:bounded-loop adjusts reciprocal quotient estimate whose error is at most 2 units
 	for r.Sign() < 0 {
 		q.Sub(q, bigOne)
 		r.Add(r, y)
 	}
+	//ekuma:bounded-loop adjusts reciprocal quotient estimate whose error is at most 2 units
 	for r.Cmp(y) >= 0 {
 		q.Add(q, bigOne)
 		r.Sub(r, y)

@@ -169,6 +169,7 @@ func (cx *ExecutionContext) NewArrayBufferObject(proto *heap.Object, byteLength,
 	if shared {
 		return cx.NewSharedArrayBufferObject(proto, heap.NewSharedDataBlock(byteLength, maxByteLength))
 	}
+	//ekuma:bounded-narrow checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 	return heap.RealmNewArrayBufferFromBytes(cx.realmPart, proto, poll.MakeSlice[byte](cx, byteLength), int(maxByteLength))
 }
 
@@ -192,6 +193,7 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *heap.Object, proto *heap.Obje
 	cx.checkBufferLength(newByteLength)
 	cx.checkBufferLength(maxByteLength)
 	b := heap.ObjectExtState(o).(*heap.ArrayBuffer)
+	//ekuma:bounded-narrow checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 	n := int(newByteLength)
 	var data []byte
 	buf := b.Bytes()
@@ -201,6 +203,7 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *heap.Object, proto *heap.Obje
 		if n > old {
 			for old < n {
 				end := old + min(n-old, heap.PollChunk)
+				//ekuma:bounded-bulk chunked loop at value.PollChunk with cx.Poll()
 				clear(data[old:end])
 				old = end
 				if old < n {
@@ -216,6 +219,7 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *heap.Object, proto *heap.Obje
 		Copy(cx, data, buf)
 	}
 	b.Detach()
+	//ekuma:bounded-narrow checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 	r := heap.RealmNewArrayBufferFromBytes(cx.realmPart, proto, data, int(maxByteLength))
 	heap.ArrayBufferSetImmutable(heap.ObjectExtState(r).(*heap.ArrayBuffer), immutable)
 	return r

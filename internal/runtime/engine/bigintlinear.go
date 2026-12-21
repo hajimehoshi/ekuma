@@ -108,6 +108,7 @@ func (cx *ExecutionContext) shiftBigInt(a, b *big.Int, right bool) heap.Value {
 		}
 		return cx.NewBigIntInt64(0)
 	}
+	//ekuma:bounded-narrow shift count checked in [-MaxBigIntBits, MaxBigIntBits] before conversion
 	n := int(b.Int64())
 	if n < 0 {
 		n = -n

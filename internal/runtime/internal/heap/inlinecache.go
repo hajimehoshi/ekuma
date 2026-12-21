@@ -446,6 +446,7 @@ func (c *PropCache) keep(shape *Shape) bool {
 				break
 			}
 		}
+		//ekuma:bounded-loop shifts entries in fixed-size cacheOverflow.entries array
 		for j := idx; j > 0; j-- {
 			p.entries[j] = p.entries[j-1]
 		}
@@ -475,6 +476,7 @@ func (c *PropCache) rememberRead(sp *Space, start, holder *Object, p Prop) {
 		r.shapes = make(map[uint32]namedRead)
 	}
 	if r.space != sp || r.epoch != sp.protoEpoch || len(r.shapes) >= 64 {
+		//ekuma:bounded-bulk clears fixed-size inline cache map (len < 64)
 		clear(r.shapes)
 		r.space = sp
 		r.epoch = sp.protoEpoch
@@ -523,6 +525,7 @@ func (e *CacheEntry) AddTo(o *Object, v Value) {
 
 // CorruptCaches modifies the inline caches of p so that validation checks fail.
 func (p *FuncProto) CorruptCaches(f *Object) {
+	//ekuma:bounded-loop test-only helper called only from internal/runtime/engine/export_test.go
 	for i := range p.caches {
 		e := &p.caches[i].first
 		switch e.kind {
@@ -537,6 +540,7 @@ func (p *FuncProto) CorruptCaches(f *Object) {
 			e.next = e.shape
 		}
 	}
+	//ekuma:bounded-loop test-only helper called only from internal/runtime/engine/export_test.go
 	for i := range p.globals {
 		if c := &p.globals[i]; c.ref != nil {
 			v := *c.ref

@@ -1093,6 +1093,7 @@ func (t *rejectionTracker) add(p *heap.Object) {
 		t.index[p] = idx
 	} else if len(t.promises) > smallRejections {
 		t.index = make(map[*heap.Object]int, smallRejections+1)
+		//ekuma:bounded-loop only runs when promoting slice to map at len(promises) == smallRejections+1 (9)
 		for i, q := range t.promises {
 			if q != nil {
 				t.index[q] = i

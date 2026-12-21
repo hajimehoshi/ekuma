@@ -72,6 +72,7 @@ type writer struct {
 
 // cacheAt returns the cache i of caches, growing caches as needed.
 func cacheAt(caches *[]engine.PropertyCache, i int) *engine.PropertyCache {
+	//ekuma:bounded-loop index is bounded by nesting depth <= maxDepth or cacheIdx < maxRetainedScratch
 	for len(*caches) <= i {
 		*caches = append(*caches, engine.PropertyCache{})
 	}
@@ -135,6 +136,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 				s.stackSet = nil
 			} else {
 				if len(w.stackSet) > 0 {
+					//ekuma:bounded-bulk defer cleanup when cap(w.stack) <= maxRetainedScratch (1<<16)
 					clear(w.stackSet)
 				}
 				s.stackSet = w.stackSet
@@ -206,6 +208,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 	if space.IsNumber() {
 		n := min(10, numconv.ToIntegerOrInfinity(space.Number()))
 		if n >= 1 {
+			//ekuma:bounded-stdlib strings.Repeat bounded to maxGap (10 spaces)
 			w.gap = wtf8.FromASCII(strings.Repeat(" ", int(n)))
 		}
 	} else if space.IsString() {
@@ -260,6 +263,7 @@ func (w *writer) token(s string) {
 	if len(s) > cap(w.buf)-len(w.buf) {
 		w.grow(len(s))
 	}
+	//ekuma:bounded-alloc punctuation, keywords and formatted numbers up to 32 bytes after reserving space
 	w.buf = append(w.buf, s...)
 }
 
@@ -304,6 +308,7 @@ func (w *writer) appendQuote(s wtf8.String) {
 		} else {
 			scratch = appendEscaped(scratch[:0], s[:n])
 			w.reserve(len(scratch))
+			//ekuma:bounded-alloc scratch holds at most 6*quoteChunk bytes and reserve covers the entire copy
 			w.buf = append(w.buf, scratch...)
 		}
 		s = s[n:]
@@ -331,6 +336,7 @@ func (w *writer) appendString(value rtvalue.Value) {
 	var buf [shortstrings.MaxBytes]byte
 	var s wtf8.String
 	if value.StringByteLength() <= shortstrings.MaxBytes {
+		//ekuma:bounded-wtf8 canonical WTF-8 bytes from Value.AppendStringBytes
 		s = wtf8.String(value.AppendStringBytes(buf[:0]))
 	} else {
 		s = value.String()
@@ -402,10 +408,12 @@ func (w *writer) writeResolved(value rtvalue.Value, raw wtf8.String, isRaw bool)
 	if isRaw {
 		w.reserve(len(raw))
 		for len(raw) > rtvalue.PollChunk {
+			//ekuma:bounded-alloc reserves the full raw JSON length and copies at most PollChunk bytes per step
 			w.buf = append(w.buf, raw[:rtvalue.PollChunk]...)
 			raw = raw[rtvalue.PollChunk:]
 			w.pollOutput()
 		}
+		//ekuma:bounded-alloc reserves the full raw JSON length and copies at most PollChunk bytes per step
 		w.buf = append(w.buf, raw...)
 		w.pollOutput()
 		return
@@ -450,6 +458,7 @@ func (w *writer) enter(o *rtvalue.Object) {
 			cx.ThrowTypeError("converting circular structure to JSON")
 		}
 	} else {
+		//ekuma:bounded-loop linear cycle scan and stackSet migration only run while !useStackSet with len(w.stack) <= stackSetThreshold+1 (129)
 		for _, s := range w.stack {
 			if s == o {
 				cx.ThrowTypeError("converting circular structure to JSON")
@@ -469,6 +478,7 @@ func (w *writer) enter(o *rtvalue.Object) {
 		if w.stackSet == nil {
 			w.stackSet = poll.MakeMap[*rtvalue.Object, struct{}](cx, len(w.stack)*2)
 		}
+		//ekuma:bounded-loop linear cycle scan and stackSet migration only run while !useStackSet with len(w.stack) <= stackSetThreshold+1 (129)
 		for _, s := range w.stack {
 			w.stackSet[s] = struct{}{}
 		}
@@ -500,19 +510,24 @@ func (w *writer) newline(n int) {
 	if len(w.indent) == 0 {
 		w.indent = append(w.indent, '\n')
 	}
+	//ekuma:bounded-loop indentation depth n is bounded by JSON nesting maxDepth
 	for w.indentDepth < n {
 		if w.gapJoins && w.indentDepth > 0 {
 			w.indent = wtf8.AppendJoinedPair(w.indent, w.gap)
 		} else {
+			//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 			w.indent = append(w.indent, w.gap...)
 		}
 		w.indentDepth++
 	}
 	if w.gapJoins && n > 0 && n < w.indentDepth {
 		// The cached high surrogate at this depth joined the next copy's low surrogate.
+		//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 		w.buf = append(w.buf, w.indent[:need-3]...)
+		//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 		w.buf = append(w.buf, w.gap[len(w.gap)-3:]...)
 	} else {
+		//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 		w.buf = append(w.buf, w.indent[:need]...)
 	}
 	w.pollOutput()
@@ -632,6 +647,7 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 		case e.IsNumber():
 			v := e.Number()
 			if v-v != 0 {
+				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "null"...)
 			} else {
 				buf = numconv.AppendNumber(buf, v)
@@ -644,6 +660,7 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 				buf = append(buf, '"')
 				buf = e.AppendStringBytes(buf)
 				plainText := true
+				//ekuma:bounded-loop inner byte scan only runs on packed strings of length <= shortstrings.MaxBytes (15)
 				for _, c := range buf[start+1:] {
 					if !plain[c] {
 						plainText = false
@@ -668,11 +685,14 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 			buf = w.buf
 		case e.IsBool():
 			if rtvalue.ToBoolean(e) {
+				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "true"...)
 			} else {
+				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "false"...)
 			}
 		default:
+			//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 			buf = append(buf, "null"...)
 		}
 	}

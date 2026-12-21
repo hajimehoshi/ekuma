@@ -205,6 +205,7 @@ func declMode(k ast.DeclKind) patMode {
 
 // findTarget returns the construct that a break or continue with the given label targets.
 func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl {
+	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range slices.Backward(f.control) {
 		if c.kind != ctlLoop {
 			continue
@@ -215,6 +216,7 @@ func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl
 			}
 			continue
 		}
+		//ekuma:bounded-stdlib checks label slice on enclosing statement stack
 		if slices.Contains(c.labels, label.Name) {
 			return c
 		}
@@ -226,6 +228,7 @@ func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl
 // exit emits the jump out of the constructs above target on the control stack.
 // For exitReturn, target is nil and value is the register of the result.
 func (f *fn) exit(kind exitKind, target *ctl, value int32) {
+	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range slices.Backward(f.control) {
 		if c.hasIter && (c != target || kind == exitBreak) {
 			if kind == exitReturn && value != c.valueReg {
@@ -296,6 +299,7 @@ func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
 		c.pendingIdx[key] = idx
 		return idx
 	}
+	//ekuma:bounded-loop linear scan and map promotion only run while pendingIdx is nil with at most 8 entries
 	for i, p := range c.pending {
 		if p.kind == kind && p.target == target {
 			return i
@@ -308,6 +312,7 @@ func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
 	})
 	if len(c.pending) >= 8 {
 		c.pendingIdx = make(map[pendingExitKey]int, 16)
+		//ekuma:bounded-loop linear scan and map promotion only run while pendingIdx is nil with at most 8 entries
 		for i, p := range c.pending {
 			c.pendingIdx[pendingExitKey{
 				kind:   p.kind,
@@ -1382,6 +1387,7 @@ func (f *fn) canTailCall() bool {
 	if !f.f.Strict || f.f.IsGenerator || f.f.IsAsync || f.node == nil || f.node.ClassConstructor || f.node.FieldInit || f.catchDepth > 0 {
 		return false
 	}
+	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range f.control {
 		if c.hasIter {
 			return false
@@ -1420,5 +1426,6 @@ func (f *fn) markTails(e ast.Expr) {
 
 // isTail reports whether the call e is in tail position.
 func (f *fn) isTail(e ast.Expr) bool {
+	//ekuma:bounded-stdlib checks small tail-position expression list
 	return len(f.tails) > 0 && slices.Contains(f.tails, e)
 }

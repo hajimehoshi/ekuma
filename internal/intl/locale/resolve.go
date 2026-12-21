@@ -51,6 +51,7 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 		DataLocale: DataLocale(found),
 	}
 	var supported []Keyword
+	//ekuma:bounded-loop iterates over fixed ECMA-402 relevant extension keys (<= 5 keys)
 	for _, k := range keys {
 		var values []string
 		if k.ValuesWithResolved != nil {
@@ -71,6 +72,7 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 						Value: canon,
 					}
 				}
+			//ekuma:bounded-stdlib slices.Contains over small supported extension values
 			case v == "" && slices.Contains(values, "true"):
 				value = "true"
 				keyword = &Keyword{

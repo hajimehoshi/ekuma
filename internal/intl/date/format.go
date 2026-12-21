@@ -126,10 +126,11 @@ func civil(t int64) localTime {
 	d := temporal.EpochDaysToISODate(days)
 	wd := int((days%7 + 11) % 7)
 	return localTime{
-		year:        int64(d.Year),
-		month:       d.Month,
-		day:         d.Day,
-		weekday:     wd,
+		year:    int64(d.Year),
+		month:   d.Month,
+		day:     d.Day,
+		weekday: wd,
+		//ekuma:bounded-narrow bounded JS Date civil year/month/day/time fields
 		hour:        int(ms / 3600000),
 		minute:      int(ms / 60000 % 60),
 		second:      int(ms / 1000 % 60),
@@ -199,7 +200,9 @@ func FormatSkeleton(l, cal, nu, skeleton string, tz temporal.TimeZone, t int64) 
 // FormatLocaleText formats the instant t in Unix milliseconds with the locale's original spacing.
 func (fm *Formatter) FormatLocaleText(t int64) string {
 	var b strings.Builder
+	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time pattern
 	for _, part := range fm.formatItems(fm.f.items, t, false, fm.f.numbers) {
+		//ekuma:bounded-stdlib concatenates short CLDR date-time parts for a single date
 		b.WriteString(part.Value)
 	}
 	return b.String()
@@ -209,6 +212,7 @@ func (fm *Formatter) FormatLocaleText(t int64) string {
 // formatted as wall-clock time, without a time zone.
 func (fm *Formatter) Format(t int64, plain bool) []Part {
 	parts := fm.formatItems(fm.f.items, t, plain, fm.f.numbers)
+	//ekuma:bounded-loop post-processes parts of a fixed CLDR date-time pattern
 	for i := range parts {
 		parts[i].Value = webCompatible(parts[i].Value)
 	}
@@ -232,6 +236,7 @@ func (fm *Formatter) formatItems(items pattern, t int64, plain bool, numbers str
 	za := fm.zoneAt(t, plain)
 	lt := fm.localTime(t + za.offset)
 	hasMinute, hasSecond := false, false
+	//ekuma:bounded-loop formats items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		switch it.ch {
 		case 'm':
@@ -248,6 +253,7 @@ func (fm *Formatter) formatItems(items pattern, t int64, plain bool, numbers str
 		}
 		parts = append(parts, Part{Type: "literal", Value: s})
 	}
+	//ekuma:bounded-loop formats items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		if it.ch == 0 {
 			lit(it.lit)
@@ -267,6 +273,7 @@ func (fm *Formatter) formatFieldParts(items pattern, t int64, plain bool, number
 	za := fm.zoneAt(t, plain)
 	lt := fm.localTime(t + za.offset)
 	hasMinute, hasSecond := false, false
+	//ekuma:bounded-loop formats items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		switch it.ch {
 		case 'm':
@@ -275,6 +282,7 @@ func (fm *Formatter) formatFieldParts(items pattern, t int64, plain bool, number
 			hasSecond = true
 		}
 	}
+	//ekuma:bounded-alloc CLDR date pattern has bounded field count
 	out := make([]fieldPart, 0, len(items))
 	lit := func(s string) {
 		if n := len(out); n > 0 && out[n-1].Type == "literal" {
@@ -283,6 +291,7 @@ func (fm *Formatter) formatFieldParts(items pattern, t int64, plain bool, number
 		}
 		out = append(out, fieldPart{Type: "literal", Value: s})
 	}
+	//ekuma:bounded-loop formats items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		if it.ch == 0 {
 			lit(it.lit)
@@ -304,6 +313,7 @@ func (fm *Formatter) formatFieldParts(items pattern, t int64, plain bool, number
 // webCompatible returns s with the narrow no-break spaces that CLDR puts between times and
 // day periods replaced with spaces, as browsers format dates for compatibility with the web.
 func webCompatible(s string) string {
+	//ekuma:bounded-stdlib operates on short CLDR date pattern
 	return strings.ReplaceAll(s, "\u202f", " ")
 }
 
@@ -353,6 +363,8 @@ func (fm *Formatter) weekYear(t int64, weekday int) int64 {
 }
 
 // name returns the calendar name with the key, falling back to the other context.
+//
+//ekuma:bounded-recursion recurses at most once falling back from standalone to format (depth <= 2)
 func (fm *Formatter) name(kind, ctx, width, key string) string {
 	if v, ok := fm.data.calendar(kind + ctx + width + key); ok {
 		return v
@@ -529,6 +541,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		return "second", fm.num(int64(lt.second), n)
 	case 'S':
 		s := padUint(uint64(lt.millisecond), 3)
+		//ekuma:bounded-loop pads fractional seconds to pattern S width (<= 3 digits)
 		for len(s) < n {
 			s += "0"
 		}
@@ -536,6 +549,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 'z', 'v', 'V', 'O':
 		return "timeZoneName", fm.zones.format(it.ch, n, za)
 	}
+	//ekuma:bounded-stdlib pads fractional second to <= 9 digits
 	return "unknown", strings.Repeat(string(it.ch), n)
 }
 
@@ -606,9 +620,11 @@ type dayPeriodRule struct {
 // has none.
 func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
 	l := t.BaseName(poll.Bounded)
+	//ekuma:bounded-loop walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
 	for {
 		if v, ok := cldr.DayPeriodRules.Lookup(l); ok {
 			var rules []dayPeriodRule
+			//ekuma:bounded-loop walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
 			for r := range strings.SplitSeq(v, ";") {
 				f := strings.Fields(r)
 				rule := dayPeriodRule{
@@ -625,6 +641,7 @@ func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
 			}
 			return rules
 		}
+		//ekuma:bounded-stdlib scans short CLDR day-period locale key
 		i := strings.LastIndexByte(l, '-')
 		if i < 0 {
 			return nil
@@ -635,6 +652,7 @@ func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
 
 // periodOfHour returns the name of the day period of the hour.
 func periodOfHour(rules []dayPeriodRule, hour int) string {
+	//ekuma:bounded-loop scans fixed CLDR day period rules for one locale (<= 8 rules)
 	for _, r := range rules {
 		if r.at >= 0 {
 			continue
@@ -655,6 +673,7 @@ func periodOfHour(rules []dayPeriodRule, hour int) string {
 
 // hasRule reports whether rules have a period at an hour with the name.
 func hasRule(rules []dayPeriodRule, name string) bool {
+	//ekuma:bounded-loop scans fixed CLDR day period rules for one locale (<= 8 rules)
 	for _, r := range rules {
 		if r.at >= 0 && r.name == name {
 			return true

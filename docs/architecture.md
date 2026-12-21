@@ -284,12 +284,16 @@ available.
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 19 Go files in `internal/archtest/` cover the following checks and helpers:
+and binary DWARF tests. The 23 Go files in `internal/archtest/` cover the following checks and helpers:
 
-- `program_test.go` loads cross-target `go/types` programs; `allowlist_test.go` loads and validates
-  strictly sorted, duplicate-free `testdata/*.tsv` allowlists (including per-function count
-  ratchets for `unpolledloops.tsv` and `narrowingint.tsv`); `validate_test.go` and
-  `novalidate_test.go` select the matching bytecode validation mode.
+- `program_test.go` loads cross-target `go/types` programs; `bounds_test.go` provides shared
+  static bound analysis (read-only package tables, `sync.Once`/`init` setup, `poll.Span`/`wtf8.Chunk`,
+  and debug/validation helpers); `directive_test.go` parses and validates statement-level
+  `//ekuma:bounded-* <reason>` directives (`bounded-loop`, `bounded-stdlib`, `bounded-alloc`,
+  `bounded-bulk`, `bounded-narrow`, `bounded-recursion`, `bounded-wtf8`, `bounded-nilpoll`) placed
+  directly above exempted statements or recursive `func` declarations, failing on empty reasons,
+  unknown directives, or stale/misattached directives; `validate_test.go` and `novalidate_test.go`
+  select the matching bytecode validation mode.
 - `quietboundary_test.go` and `quietsignature_test.go`: Verify that `internal/runtime/quiet` and
   quiet methods cannot reach code that executes JavaScript or host callbacks, cannot bypass exotic
   property lookup semantics, and only expose allowlisted engine operations on `quiet.Context`.
@@ -308,8 +312,8 @@ and binary DWARF tests. The 19 Go files in `internal/archtest/` cover the follow
   Enforce zero production goroutines (`TestNoGoroutine`), frame invariants, polling coverage on
   unbounded loops and bulk operations, recursion depth guards, allocation bounds, numeric conversion
   boundaries, string/value ownership, standard-library dependencies (`TestStdlibDepsBoundary`), and
-  restrictions on `unsafe` imports and `reflect` (`TestUnsafeBoundary`), with audited allowlists
-  externalized to sorted `internal/archtest/testdata/*.tsv` files.
+  restrictions on `unsafe` imports and `reflect` (`TestUnsafeBoundary`), using self-ratcheting
+  statement-level `//ekuma:bounded-*` directives for audited exceptions.
 - `intlboundary_test.go`: Enforces `Intl` isolation and audited locale/region access patterns across
   `internal/intl/*` and `internal/builtin/intl`.
 - `vet_test.go`: Runs `go vet` across representative non-host OS/architecture targets.

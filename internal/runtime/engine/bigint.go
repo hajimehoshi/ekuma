@@ -97,6 +97,7 @@ func bigIntMagnitude(v heap.Value, buf *[64 / bits.UintSize]big.Word) (words []b
 		if i < 0 {
 			magnitude = -magnitude
 		}
+		//ekuma:bounded-narrow splits uint64 into 32-bit big.Word halves when bits.UintSize == 32
 		buf[0] = big.Word(magnitude)
 		if bits.UintSize == 32 && magnitude>>32 != 0 {
 			buf[len(buf)-1] = big.Word(magnitude >> 32)
@@ -117,10 +118,12 @@ func wordBitLen(words []big.Word) int64 {
 
 func addWords(dst, x, y []big.Word) int {
 	var carry uint
+	//ekuma:bounded-loop word slices bounded by bigIntInlineWords (<= 16 words)
 	for i, word := range y {
 		sum, c := bits.Add(uint(x[i]), uint(word), carry)
 		dst[i], carry = big.Word(sum), c
 	}
+	//ekuma:bounded-loop word slices bounded by bigIntInlineWords (<= 16 words)
 	for i := len(y); i < len(x); i++ {
 		sum, c := bits.Add(uint(x[i]), 0, carry)
 		dst[i], carry = big.Word(sum), c
@@ -136,6 +139,7 @@ func compareWords(x, y []big.Word) int {
 	if len(x) != len(y) {
 		return len(x) - len(y)
 	}
+	//ekuma:bounded-loop word slices bounded by bigIntInlineWords (<= 16 words)
 	for i, word := range slices.Backward(x) {
 		if word < y[i] {
 			return -1
@@ -149,10 +153,12 @@ func compareWords(x, y []big.Word) int {
 
 func subWords(dst, x, y []big.Word) int {
 	var borrow uint
+	//ekuma:bounded-loop word slices bounded by bigIntInlineWords (<= 16 words)
 	for i, word := range y {
 		diff, b := bits.Sub(uint(x[i]), uint(word), borrow)
 		dst[i], borrow = big.Word(diff), b
 	}
+	//ekuma:bounded-loop word slices bounded by bigIntInlineWords (<= 16 words)
 	for i := len(y); i < len(x); i++ {
 		diff, b := bits.Sub(uint(x[i]), 0, borrow)
 		dst[i], borrow = big.Word(diff), b
@@ -161,12 +167,14 @@ func subWords(dst, x, y []big.Word) int {
 }
 
 func mulWords(dst, x, y []big.Word) int {
+	//ekuma:bounded-loop word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)
 	for i, a := range x {
 		if a == 0 {
 			continue
 		}
 		row := dst[i : i+len(y)+1]
 		var carry uint
+		//ekuma:bounded-loop word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)
 		for j, b := range y {
 			hi, lo := bits.Mul(uint(a), uint(b))
 			lo, c := bits.Add(lo, uint(row[j]), 0)
@@ -182,6 +190,7 @@ func mulWords(dst, x, y []big.Word) int {
 
 func significantWords(words []big.Word) int {
 	n := len(words)
+	//ekuma:bounded-loop word slice bounded by bigIntInlineWords+1 (<= 17 words)
 	for n > 0 && words[n-1] == 0 {
 		n--
 	}

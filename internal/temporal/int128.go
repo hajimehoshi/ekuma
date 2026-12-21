@@ -162,6 +162,7 @@ func (x Int128) quoRem(d Int128) (Int128, Int128) {
 		q, r := x.QuoRemInt64(dd)
 		return q, I128(r)
 	}
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	q, r := new(big.Int).QuoRem(x.Big(), d.Big(), new(big.Int))
 	qq, _ := Int128FromBig(q)
 	rr, _ := Int128FromBig(r)
@@ -171,7 +172,9 @@ func (x Int128) quoRem(d Int128) (Int128, Int128) {
 // Big returns x as a big.Int.
 func (x Int128) Big() *big.Int {
 	b := new(big.Int).SetUint64(uint64(x.abs().hi))
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	b.Lsh(b, 64)
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	b.Or(b, new(big.Int).SetUint64(x.abs().lo))
 	if x.hi < 0 {
 		b.Neg(b)
@@ -191,7 +194,9 @@ func Int128FromBig(b *big.Int) (Int128, bool) {
 		return Int128{}, false
 	}
 	a := new(big.Int).Abs(b)
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	lo := new(big.Int).And(a, new(big.Int).SetUint64(^uint64(0))).Uint64()
+	//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 	hi := new(big.Int).Rsh(a, 64).Uint64()
 	x := Int128{
 		hi: int64(hi),

@@ -109,6 +109,7 @@ func (t *dedupCleanupTable[K, Owner]) detach(poller poll.Poller, key K, owner Ow
 }
 
 func (t *dedupCleanupTable[K, Owner]) detachOwner(owner Owner, ownerKeys *poll.PeakMap[K, struct{}], minShrink int, toStop []runtime.Cleanup) []runtime.Cleanup {
+	//ekuma:bounded-loop runs on Go runtime.Cleanup goroutine after GC with no execution context
 	for key := range ownerKeys.All() {
 		e := t.entries.At(key)
 		if e == nil {
@@ -138,6 +139,7 @@ func (t *dedupCleanupTable[K, Owner]) take(poller poll.Poller, key K, minShrink 
 }
 
 func (t *dedupCleanupTable[K, Owner]) drainCleanups(toStop []runtime.Cleanup) []runtime.Cleanup {
+	//ekuma:bounded-loop runs during agent.Discard when the VM is already unusable
 	for _, e := range t.entries.All() {
 		toStop = append(toStop, e.cleanup)
 	}

@@ -46,6 +46,7 @@ const maxMessageArg = 1 << 10
 
 // clipArgs shortens the long strings of args in place and returns args.
 func clipArgs(args []any) []any {
+	//ekuma:bounded-loop iterates fixed small format args and backs up at most 3 UTF-8 continuation bytes
 	for i, a := range args {
 		s, ok := a.(string)
 		if !ok || len(s) <= maxMessageArg {
@@ -430,6 +431,7 @@ func ToSecondsStringPrecisionRecord(smallestUnit Unit, digits Precision) seconds
 
 func pow10(n int) int64 {
 	p := int64(1)
+	//ekuma:bounded-loop only called with n = 9 - digits (0 <= n <= 9)
 	for range n {
 		p *= 10
 	}

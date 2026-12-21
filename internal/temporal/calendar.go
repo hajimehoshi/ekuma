@@ -65,6 +65,7 @@ const maxCalendarIDLen = 32
 // CanonicalizeCalendar implements CanonicalizeCalendar.
 func CanonicalizeCalendar(id string) (string, error) {
 	if len(id) > maxCalendarIDLen {
+		//ekuma:bounded-wtf8 valid UTF-8 calendar identifier from caller
 		return "", rangeErrorf("unknown calendar %s", wtf8.DisplayUTF8(wtf8.String(id)))
 	}
 	l := wtf8.ToLowerASCII(poll.Bounded, id)
@@ -442,11 +443,13 @@ func CalendarDateUntil(cal string, one, two ISODate, largestUnit Unit) DateDurat
 		if candidate != 0 {
 			candidate -= int64(sign)
 		}
+		//ekuma:bounded-loop year adjustment runs at most 2 iterations from two.Year-one.Year-sign and month adjustment runs at most 12 iterations
 		for !isoDateSurpasses(sign, one, candidate, 0, two) {
 			years = candidate
 			candidate += int64(sign)
 		}
 		candidateMonths := int64(sign)
+		//ekuma:bounded-loop year adjustment runs at most 2 iterations from two.Year-one.Year-sign and month adjustment runs at most 12 iterations
 		for !isoDateSurpasses(sign, one, years, candidateMonths, two) {
 			months = candidateMonths
 			candidateMonths += int64(sign)
@@ -458,9 +461,11 @@ func CalendarDateUntil(cal string, one, two ISODate, largestUnit Unit) DateDurat
 	}
 	y, m := balanceISOYearMonth(int64(one.Year)+years, int64(one.Month)+months)
 	constrained := ISODate{
+		//ekuma:bounded-narrow bounded Temporal ISO year/month/day range
 		Year:  int(y),
 		Month: m,
-		Day:   min(one.Day, isoDaysInMonth(int(y), m)),
+		//ekuma:bounded-narrow bounded Temporal ISO year/month/day range
+		Day: min(one.Day, isoDaysInMonth(int(y), m)),
 	}
 	days := two.EpochDays() - constrained.EpochDays()
 	var weeks int64

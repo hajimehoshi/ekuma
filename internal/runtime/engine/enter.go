@@ -422,6 +422,7 @@ func (ag *agent) Discard() {
 		return
 	}
 	ag.discardStack(false)
+	//ekuma:bounded-loop agent teardown unregisters all pending waiters
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}

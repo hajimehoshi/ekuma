@@ -75,6 +75,7 @@ func displayBigInt(v Value) string {
 	if x.Sign() < 0 {
 		b = append(b, '-')
 	}
+	//ekuma:bounded-alloc fixed 64-byte buffer holds sign, prefix, up to 17 hex digits, bit count and punctuation
 	b = append(b, "0x"...)
 	if hi != 0 {
 		const hexDigits = "0123456789abcdef"
@@ -85,8 +86,10 @@ func displayBigInt(v Value) string {
 	} else {
 		b = strconv.AppendUint(b, lo, 16)
 	}
+	//ekuma:bounded-alloc fixed 64-byte buffer holds sign, prefix, up to 17 hex digits, bit count and punctuation
 	b = append(b, "... ("...)
 	b = strconv.AppendInt(b, int64(n), 10)
+	//ekuma:bounded-alloc fixed 64-byte buffer holds sign, prefix, up to 17 hex digits, bit count and punctuation
 	b = append(b, " bits)"...)
 	return string(b)
 }

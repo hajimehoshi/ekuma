@@ -327,6 +327,7 @@ const (
 
 // validateUnit implements ValidateTemporalUnitValue.
 func validateUnit(cx *engine.ExecutionContext, u temporal.Unit, group unitGroup, extra ...temporal.Unit) {
+	//ekuma:bounded-stdlib slices.Contains over fixed Temporal unit list
 	if u == temporal.UnitUnset || slices.Contains(extra, u) {
 		return
 	}
@@ -358,6 +359,7 @@ func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *value.
 	if largest == temporal.UnitUnset {
 		largest = temporal.UnitAuto
 	}
+	//ekuma:bounded-stdlib slices.Contains over fixed Temporal unit list
 	if slices.Contains(disallowed, largest) {
 		cx.ThrowRangeError(largest.String() + " is not a valid value for largestUnit")
 	}
@@ -365,6 +367,7 @@ func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *value.
 	if smallest == temporal.UnitUnset {
 		smallest = fallbackSmallest
 	}
+	//ekuma:bounded-stdlib slices.Contains over fixed Temporal unit list
 	if slices.Contains(disallowed, smallest) {
 		cx.ThrowRangeError(smallest.String() + " is not a valid value for smallestUnit")
 	}
@@ -465,6 +468,7 @@ func parseCalendarString(cx *engine.ExecutionContext, s string) string {
 		return r.Calendar
 	}
 	if !temporal.IsAnnotationValue(cx, s) {
+		//ekuma:bounded-wtf8 valid UTF-8 from requireString (ToValidUTF8Poll)
 		cx.ThrowRangeError("invalid calendar: " + cx.DisplayString(cx.NewString(wtf8.String(s))))
 	}
 	return s

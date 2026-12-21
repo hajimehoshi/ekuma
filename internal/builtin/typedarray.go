@@ -145,6 +145,7 @@ func elementsOf(cx *engine.ExecutionContext, t *value.TypedArray) []byte {
 func readElements(t *value.TypedArray, dst []byte, offset int) {
 	b := t.Lock()
 	defer t.Unlock()
+	//ekuma:bounded-bulk private chunk helper called only from snapshotElements with len(dst) <= value.PollChunk
 	copy(dst, b[offset:])
 }
 
@@ -187,10 +188,12 @@ func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 		}
 		switch size {
 		case 1:
+			//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 			for k, r := i, m-1-i; k < end; k, r = k+1, r-1 {
 				b[k], b[r] = b[r], b[k]
 			}
 		case 2:
+			//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 			for k, r := i*2, (m-1-i)*2; k < end*2; k, r = k+2, r-2 {
 				x := binary.LittleEndian.Uint16(b[k:])
 				y := binary.LittleEndian.Uint16(b[r:])
@@ -198,6 +201,7 @@ func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 				binary.LittleEndian.PutUint16(b[r:], x)
 			}
 		case 4:
+			//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 			for k, r := i*4, (m-1-i)*4; k < end*4; k, r = k+4, r-4 {
 				x := binary.LittleEndian.Uint32(b[k:])
 				y := binary.LittleEndian.Uint32(b[r:])
@@ -205,6 +209,7 @@ func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 				binary.LittleEndian.PutUint32(b[r:], x)
 			}
 		case 8:
+			//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 			for k, r := i*8, (m-1-i)*8; k < end*8; k, r = k+8, r-8 {
 				x := binary.LittleEndian.Uint64(b[k:])
 				y := binary.LittleEndian.Uint64(b[r:])
@@ -230,6 +235,7 @@ func sortFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 			if j > len(b) {
 				j = len(b)
 			}
+			//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values
 			for _, v := range b[i:j] {
 				counts[v]++
 			}
@@ -246,7 +252,9 @@ func sortFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 			if j > len(b) {
 				j = len(b)
 			}
+			//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values
 			for k := i; k < j && written < total; {
+				//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values
 				for rem == 0 {
 					cur = (cur + 1) & 0xff
 					rem = counts[cur]
@@ -254,6 +262,7 @@ func sortFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 				take := min(rem, j-k, total-written)
 				dst := b[k : k+take]
 				val := byte(cur)
+				//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values
 				for idx := range dst {
 					dst[idx] = val
 				}
@@ -696,6 +705,7 @@ func loadElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, n int
 	}
 	vals := poll.MakeSlice[E](cx, n)
 	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
+		//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 		for k := i; k < j; k++ {
 			vals[k] = decode(element.Load(b[k*size:], typ))
 		}
@@ -709,6 +719,7 @@ func storeElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, vals
 	typ := t.ElementType()
 	size := typ.Size()
 	lockedRuns(cx, t, 0, len(vals), false, func(b []byte, i, j int) bool {
+		//ekuma:bounded-loop runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks
 		for k := i; k < j; k++ {
 			element.Store(b[k*size:], typ, encode(vals[k]))
 		}
@@ -731,6 +742,7 @@ func fillRange(cx *engine.ExecutionContext, t *value.TypedArray, start, end int,
 	pattern := poll.MakeSlice[byte](cx, poll.Interval*size)
 	fillElements(pattern, typ, x)
 	lockedRuns(cx, t, start, end, false, func(b []byte, i, j int) bool {
+		//ekuma:bounded-bulk inside lockedRuns callback; pattern length <= poll.Interval*8 (<= 128 KiB << PollChunk)
 		copy(b[i*size:min(j*size, len(b))], pattern)
 		return true
 	})
@@ -773,12 +785,14 @@ func copyBytesForwardRun(dstBuf *value.ArrayBuffer, dstOff int, srcBuf *value.Ar
 	if dstBuf.SameDataBlock(srcBuf) {
 		data := srcBuf.Lock()
 		defer srcBuf.Unlock()
+		//ekuma:bounded-loop caller copyBytesForward chunks n <= poll.Interval and calls cx.Poll() between chunks
 		for i := range n {
 			data[dstOff+i] = data[srcOff+i]
 		}
 		return
 	}
 	dstData, srcData := dstBuf.Bytes(), srcBuf.Bytes()
+	//ekuma:bounded-loop caller copyBytesForward chunks n <= poll.Interval and calls cx.Poll() between chunks
 	for i := range n {
 		dstData[dstOff+i] = srcData[srcOff+i]
 	}
@@ -814,6 +828,7 @@ func storeNumberRange(t *value.TypedArray, vals []value.Value, start, end int) i
 	defer t.Unlock()
 	size := typ.Size()
 	end = max(start, min(end, len(b)/size))
+	//ekuma:bounded-loop caller storeNumberValues chunks end - start <= poll.Interval and calls cx.Poll() between chunks
 	for i, v := range vals[start:end] {
 		if !v.IsNumber() {
 			return start + i
@@ -859,10 +874,12 @@ func typedArrayCreateSameType(cx *engine.ExecutionContext, t *value.TypedArray, 
 // copyConverted stores the n elements of the type from in src as elements of the type to in dst.
 func copyConverted(dst []byte, to element.Type, src []byte, from element.Type, n int) {
 	if from == to {
+		//ekuma:bounded-bulk called only inside lockedRuns callback with n <= poll.Interval
 		copy(dst[:n*to.Size()], src)
 		return
 	}
 	fs, ts := from.Size(), to.Size()
+	//ekuma:bounded-loop caller storeConverted runs inside lockedRuns (<= poll.Interval per chunk with polling)
 	for i := range n {
 		x := element.Load(src[i*fs:], from)
 		element.Store(dst[i*ts:], to, element.Convert(from, to, x))
@@ -1063,6 +1080,7 @@ func searchElements(b []byte, typ element.Type, x value.Value, from, to int, bac
 		return f == x.Number() || sameValueZero && f != f && x.Number() != x.Number()
 	}
 	if backward {
+		//ekuma:bounded-loop caller searchRange runs inside lockedRuns (<= poll.Interval per chunk with polling)
 		for i := from; i >= to; i-- {
 			if match(i) {
 				return i
@@ -1070,6 +1088,7 @@ func searchElements(b []byte, typ element.Type, x value.Value, from, to int, bac
 		}
 		return -1
 	}
+	//ekuma:bounded-loop caller searchRange runs inside lockedRuns (<= poll.Interval per chunk with polling)
 	for i := from; i < to; i++ {
 		if match(i) {
 			return i
@@ -1097,6 +1116,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 		if from >= to {
 			return -1
 		}
+		//ekuma:bounded-stdlib chunked by PollChunk in typed array search
 		if i := bytes.IndexByte(b[from:to], byte(bits)); i >= 0 {
 			return from + i
 		}
@@ -1109,6 +1129,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			}
 			s := b[:(from+1)*2]
 			end := to * 2
+			//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 			for off := from * 2; off >= end; off -= 2 {
 				if binary.LittleEndian.Uint16(s[off:off+2]) == want {
 					return off >> 1
@@ -1120,6 +1141,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			return -1
 		}
 		s := b[from*2 : to*2]
+		//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 		for off := 0; len(s) >= 2; off++ {
 			if binary.LittleEndian.Uint16(s) == want {
 				return from + off
@@ -1135,6 +1157,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			}
 			s := b[:(from+1)*4]
 			end := to * 4
+			//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 			for off := from * 4; off >= end; off -= 4 {
 				if binary.LittleEndian.Uint32(s[off:off+4]) == want {
 					return off >> 2
@@ -1146,6 +1169,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			return -1
 		}
 		s := b[from*4 : to*4]
+		//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 		for off := 0; len(s) >= 4; off++ {
 			if binary.LittleEndian.Uint32(s) == want {
 				return from + off
@@ -1160,6 +1184,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			}
 			s := b[:(from+1)*8]
 			end := to * 8
+			//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 			for off := from * 8; off >= end; off -= 8 {
 				if binary.LittleEndian.Uint64(s[off:off+8]) == bits {
 					return off >> 3
@@ -1171,6 +1196,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			return -1
 		}
 		s := b[from*8 : to*8]
+		//ekuma:bounded-loop caller searchElements is chunked by lockedRuns to <= poll.Interval elements
 		for off := 0; len(s) >= 8; off++ {
 			if binary.LittleEndian.Uint64(s) == bits {
 				return from + off
@@ -1190,6 +1216,7 @@ func fillElements(b []byte, typ element.Type, x uint64) {
 	}
 	element.Store(b, typ, x)
 	for n := size; n < len(b); n *= 2 {
+		//ekuma:bounded-bulk called only from fillRange with len(b) <= poll.Interval*8 (<= 128 KiB << PollChunk)
 		copy(b[n:], b[:n])
 	}
 }
@@ -1750,10 +1777,12 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 			cx.ThrowRangeError("invalid string length")
 		}
 		if len(sep) <= poll.Interval {
+			//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
 			sb.WriteString(sep)
 			return
 		}
 		for off, end := range poll.Ranges(cx, len(sep), poll.Interval) {
+			//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
 			sb.WriteString(sep[off:end])
 		}
 	}
@@ -1801,6 +1830,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 						if hasSep {
 							sepByte = sep[0]
 						}
+						//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
 						for k := i; k < end; k++ {
 							if len(buf) > len(chunk)-5 {
 								sb.Write(buf)
@@ -1815,6 +1845,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 							sb.Write(buf)
 						}
 					} else {
+						//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
 						for k := i; k < end; k++ {
 							if k > 0 {
 								sb.WriteString(sep)
@@ -1823,6 +1854,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 						}
 					}
 				} else {
+					//ekuma:bounded-loop runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
 					for k := i; k < end; k++ {
 						appendNum(k, appendIntElem(numBuf[:0], b, typ, k))
 					}
@@ -1852,12 +1884,14 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n,
 	if live > 0 {
 		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
 			end := min(j, len(b)/size)
+			//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 			for k := i; k < end; k++ {
 				if k > 0 {
 					buf = append(buf, sep...)
 				}
 				buf = appendIntElem(buf, b, typ, k)
 			}
+			//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 			for k := max(i, end); k < j; k++ {
 				if k > 0 {
 					buf = append(buf, sep...)
@@ -1867,6 +1901,7 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n,
 		})
 	}
 	if len(sep) > 0 {
+		//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 		for k := live; k < n; k++ {
 			if k > 0 {
 				buf = append(buf, sep...)
@@ -2189,6 +2224,7 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *value.Object, t *val
 		cx.ThrowRangeError("offset is out of bounds")
 	}
 	off := int(offset)
+	//ekuma:bounded-narrow checked float64(srcLen)+offset <= float64(targetLen) (<= MaxBufferLength)
 	n := int(srcLen)
 	if !typ.IsBigInt() {
 		// The elements that are numbers that reading runs no JavaScript for are stored directly.

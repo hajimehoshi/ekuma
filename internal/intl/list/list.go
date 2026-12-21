@@ -229,7 +229,9 @@ type nestedPat struct {
 // nextPlaceable returns the index of the first "{0}" or "{1}" in p and its digit ('0' or '1'),
 // or (-1, 0) if p contains neither.
 func nextPlaceable(p string) (int, byte) {
+	//ekuma:bounded-loop scans fixed CLDR list pattern string
 	for off := 0; off < len(p); {
+		//ekuma:bounded-stdlib operates on short CLDR list pattern
 		rel := strings.IndexByte(p[off:], '{')
 		if rel < 0 {
 			return -1, 0
@@ -245,6 +247,7 @@ func nextPlaceable(p string) (int, byte) {
 
 func parseNestedPattern(p string) nestedPat {
 	var np nestedPat
+	//ekuma:bounded-loop parses fixed CLDR list pattern string
 	for p != "" {
 		i, which := nextPlaceable(p)
 		if i < 0 {
@@ -281,6 +284,7 @@ func parseNestedPattern(p string) nestedPat {
 }
 
 func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String, index int) []part {
+	//ekuma:bounded-loop appends pieces of a fixed CLDR list pattern (<= 3 pieces)
 	for _, pc := range pieces {
 		if pc.elem {
 			out = append(out, part{
@@ -290,7 +294,8 @@ func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String, inde
 			})
 		} else {
 			out = append(out, part{
-				Type:  "literal",
+				Type: "literal",
+				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 				Value: wtf8.String(pc.lit),
 				Index: -1,
 			})
@@ -397,10 +402,12 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 // {1}. It sets ok on the result when p has {0} followed by {1} and no other "{".
 func makeSplitPattern(p string) splitPat {
 	pre, rest, ok := strings.Cut(p, "{0}")
+	//ekuma:bounded-stdlib operates on short CLDR list pattern
 	if !ok || strings.Contains(pre, "{") {
 		return splitPat{}
 	}
 	mid, post, ok := strings.Cut(rest, "{1}")
+	//ekuma:bounded-stdlib operates on short CLDR list pattern
 	if !ok || strings.Contains(mid, "{") || strings.Contains(post, "{") {
 		return splitPat{}
 	}
@@ -413,7 +420,8 @@ func appendLiteral(parts []part, s string) []part {
 		return parts
 	}
 	return append(parts, part{
-		Type:  "literal",
+		Type: "literal",
+		//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 		Value: wtf8.String(s),
 		Index: -1,
 	})
@@ -490,11 +498,13 @@ func changesToU(s wtf8.String) bool {
 // deconstruct implements DeconstructPattern for a pattern with the placeables {0} and {1}.
 func deconstruct(p string, first, second []part) []part {
 	var out []part
+	//ekuma:bounded-loop deconstructs fixed CLDR list pattern string
 	for p != "" {
 		i, which := nextPlaceable(p)
 		if i < 0 {
 			out = append(out, part{
-				Type:  "literal",
+				Type: "literal",
+				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 				Value: wtf8.String(p),
 				Index: -1,
 			})
@@ -502,7 +512,8 @@ func deconstruct(p string, first, second []part) []part {
 		}
 		if i > 0 {
 			out = append(out, part{
-				Type:  "literal",
+				Type: "literal",
+				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 				Value: wtf8.String(p[:i]),
 				Index: -1,
 			})

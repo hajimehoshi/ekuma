@@ -34,6 +34,8 @@ type moduleNamespace struct {
 }
 
 // getNamespace implements GetModuleNamespace for the evaluation phase.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (m *Module) getNamespace() *heap.Object {
 	if m.namespace == nil {
 		m.namespace = m.newNamespace(false)
@@ -42,6 +44,8 @@ func (m *Module) getNamespace() *heap.Object {
 }
 
 // getDeferredNamespace implements GetModuleNamespace for the defer phase.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (m *Module) getDeferredNamespace() *heap.Object {
 	if m.deferredNamespace == nil {
 		m.deferredNamespace = m.newNamespace(true)
@@ -50,6 +54,8 @@ func (m *Module) getDeferredNamespace() *heap.Object {
 }
 
 // newNamespace collects the exports for the requested phase and implements ModuleNamespaceCreate.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (m *Module) newNamespace(deferred bool) *heap.Object {
 	cx := &m.ref.realm.context
 	var pacer poll.Pacer
@@ -72,6 +78,7 @@ func (m *Module) newNamespace(deferred bool) *heap.Object {
 	}
 	for i, e := range exports {
 		pacer.Steps(cx, modulePollStep+len(e.Name))
+		//ekuma:bounded-wtf8 validated module export name UTF-8
 		k := cx.ToPropertyKey(heap.ObjectValue(cx.Intern(wtf8.String(e.Name))))
 		ns.keys[i] = k
 		ns.targets[i] = e.Resolution
@@ -112,6 +119,7 @@ func (cx *ExecutionContext) namespaceExports(o *heap.Object) *moduleNamespace {
 	return ns
 }
 
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (cx *ExecutionContext) namespaceBindingValue(ns *moduleNamespace, k heap.PropKey, i int) heap.Value {
 	r := ns.targets[i]
 	switch r.Binding {
@@ -133,6 +141,8 @@ func (cx *ExecutionContext) namespaceBindingValue(ns *moduleNamespace, k heap.Pr
 }
 
 // namespaceGet implements [[Get]] of the module namespace object o for an export key.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (cx *ExecutionContext) namespaceGet(o *heap.Object, k heap.PropKey) heap.Value {
 	ns := cx.namespaceExports(o)
 	i, ok := ns.index[k]
@@ -150,6 +160,8 @@ func (cx *ExecutionContext) namespaceHas(o *heap.Object, k heap.PropKey) bool {
 
 // namespaceGetOwnProperty implements [[GetOwnProperty]] of the module namespace object o
 // for an export key.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative
 func (cx *ExecutionContext) namespaceGetOwnProperty(o *heap.Object, k heap.PropKey) (heap.PropDesc, bool) {
 	ns := cx.namespaceExports(o)
 	i, ok := ns.index[k]

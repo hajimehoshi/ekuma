@@ -444,6 +444,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	if ne > 0 && ne <= MaxInlineObjectValues && dst.slotRoom() < ns {
 		buf := poll.MakeSlice[Value](&s.space.Poller, ne+ns)
 		copy(buf[:ne], fromElems)
+		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 		copy(buf[ne:], fromSlots)
 		dst.shape = s
 		dst.initCombinedElemsAndSlots(buf, ne, ns)
@@ -453,6 +454,7 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	case ne > poll.Interval:
 		dst.initElems(appendSlice(&s.space.Poller, nil, fromElems))
 	case ne > 0:
+		//ekuma:bounded-stdlib clones object property slot slice
 		dst.initElems(slices.Clone(fromElems))
 	}
 	dst.shape = s
@@ -485,6 +487,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.kind = KindObject
 		o.pinned &^= pinnedElems
 		o.shape = s
+		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 		copy(buf[:ns], from.slotsSlice()[:ns])
 		o.initSlots(buf[:ns])
 		o.packNums(slices.Clone(nums))
@@ -501,6 +504,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o, buf := newObjectWithStorage(ns)
 		o.kind = KindObject
 		o.shape = s
+		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 		copy(buf[:ns], fromSlots)
 		o.initSlots(buf[:ns])
 		return o, true
@@ -513,9 +517,11 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.kind = KindObject
 		o.pinned &^= pinnedElems
 		o.shape = s
+		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 		copy(slots[:ns], fromSlots)
 		o.initSlots(slots[:ns])
 		elems := poll.MakeSlice[Value](&r.Poller, ne)
+		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 		copy(elems, fromElems)
 		o.initElems(elems)
 		return o, true
@@ -537,6 +543,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	o.kind = KindObject
 	o.shape = s
 	copy(buf[:ne], fromElems)
+	//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 	copy(buf[ne:total], fromSlots)
 	o.initCombinedElemsAndSlots(buf, ne, ns)
 	return o, true
@@ -601,6 +608,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 	var keys []*Object
 	if fs.small == nil {
 		keys = stackKeys[:n]
+		//ekuma:bounded-loop operates only on shared shapes bounded by PrivateShapeThreshold (128)
 		for t := fs; t.parent != nil; t = t.parent {
 			keys[t.count-1] = t.key
 		}
@@ -649,6 +657,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 	fromSlots := from.slotsSlice()[:n]
 	ObjectReserveSlots(to, n)
 	if fs.small != nil {
+		//ekuma:bounded-loop operates only on shared shapes bounded by PrivateShapeThreshold (128)
 		for idx, e := range fs.small {
 			val := fromSlots[idx]
 			if p, ok := to.shape.Lookup(e.key); ok {
@@ -659,6 +668,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 			}
 		}
 	} else {
+		//ekuma:bounded-loop operates only on shared shapes bounded by PrivateShapeThreshold (128)
 		for idx, key := range keys {
 			val := fromSlots[idx]
 			if p, ok := to.shape.Lookup(key); ok {
@@ -693,6 +703,7 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 	slots := o.slotsSlice()[:n]
 	if !entries {
 		out := poll.MakeSlice[Value](&r.Poller, n)
+		//ekuma:bounded-bulk non-private shared shape count (<= PrivateShapeThreshold)
 		copy(out, slots)
 		return out, true
 	}
@@ -820,6 +831,7 @@ const maxDiagnosticProtoDepth = 1024
 // DiagnosticDataProperty reads stored properties for stack traces and exception descriptions.
 // It skips the property operations of exotic objects.
 func DiagnosticDataProperty(o, key *Object) (Value, bool) {
+	//ekuma:bounded-loop bounded by maxDiagnosticProtoDepth (1024); runs outside script interrupt recovery
 	for i, h := 0, o; h != nil && i < maxDiagnosticProtoDepth; i, h = i+1, h.shape.proto {
 		if p, ok := h.shape.Lookup(key); ok {
 			if p.flags&FlagAccessor != 0 {
@@ -847,6 +859,7 @@ func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 			data := shortstrings.Bytes(math.Float64bits(k.n))
 			n := len(ObjectRawString(k.o))
 			// s does not escape through StringIndex, lookupInterned, or pendingBuiltinGlobalName.
+			//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 			s := wtf8.String(unsafe.String(&data[0], n))
 			if i, ok := StringIndex(s); ok {
 				key = QueryKey{idx: i}
@@ -1087,6 +1100,7 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64)
 		}
 	}
 	s := root
+	//ekuma:bounded-loop iterates simpleCtor fields bounded by MaxInlineObjectValues
 	for _, f := range sc.fields {
 		s = s.With(f.key, FlagsData)
 		if s.private {
@@ -1112,6 +1126,7 @@ func (sc *simpleCtor) cache(r *RealmPart, root, out *Shape, proto *Object, epoch
 func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
 	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
 		fnShape := root.realm.shapes.function
+		//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
 		for i := range fc.entryCount {
 			e := &fc.entries[i]
 			if e.root == root && e.epoch == epoch && e.target != nil &&
@@ -1137,6 +1152,7 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 		}
 	}
 	slot := -1
+	//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
 	for i := range fc.entryCount {
 		if fc.entries[i].root == root {
 			slot = i

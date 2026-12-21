@@ -121,6 +121,7 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	if p != nil && newCap > poll.Interval {
 		p.Poll()
 	}
+	//ekuma:bounded-alloc polls for required length > PollChunk, otherwise capacity <= 2*PollChunk
 	nb := make([]byte, len(b.buf), newCap)
 	Copy(p, nb, b.buf)
 	b.buf = nb
@@ -135,7 +136,9 @@ func (b *StringBuf) growDouble(need int) {
 	if newCap > limits.MaxStringLength && len(b.buf)+need <= limits.MaxStringLength {
 		newCap = limits.MaxStringLength
 	}
+	//ekuma:bounded-alloc doubled capacity <= 2*maxDoubleCap, callers poll for larger requests when a poller is supplied
 	nb := make([]byte, len(b.buf), newCap)
+	//ekuma:bounded-bulk called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)
 	copy(nb, b.buf)
 	b.buf = nb
 	b.sharedLen = 0
@@ -143,6 +146,7 @@ func (b *StringBuf) growDouble(need int) {
 
 func (b *StringBuf) WriteString(p *Poller, s string) {
 	if len(s) <= PollChunk && cap(b.buf)-len(b.buf) >= len(s) {
+		//ekuma:bounded-alloc len(s) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, s...)
 		return
 	}
@@ -163,6 +167,7 @@ func (b *StringBuf) WriteString(p *Poller, s string) {
 
 func (b *StringBuf) Write(poller *Poller, p []byte) {
 	if len(p) <= PollChunk && cap(b.buf)-len(b.buf) >= len(p) {
+		//ekuma:bounded-alloc len(p) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, p...)
 		return
 	}
@@ -264,6 +269,7 @@ func ObjectExtendExclusive(o *Object, poller poll.Poller, sb *StringBuf, ascii b
 	if sb.Room() >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 exclusive string builder contents
 	o.extendExclusive(poller, wtf8.String(sb.String()), ascii)
 }
 
@@ -275,6 +281,7 @@ func ObjectExtendExclusiveJoined(o *Object, poller poll.Poller, sb *StringBuf, o
 	if sb.Room() >= limits.MinDetachBackingBytes {
 		o.flags &^= objOwnedText
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 exclusive string builder contents
 	o.setRawString(wtf8.String(sb.String()))
 	o.flags &^= objASCII
 	if m := o.stringMeta(); m != nil {
@@ -392,12 +399,14 @@ func sameStringsMode[P poll.Mode](p P, a, b *Object) bool {
 
 func copyString[S ~string](p *Poller, dst []byte, src S) {
 	for len(src) > PollChunk && len(dst) > PollChunk {
+		//ekuma:bounded-bulk polled bulk copy helper itself; final copy has len <= PollChunk
 		copy(dst, src[:PollChunk])
 		dst, src = dst[PollChunk:], src[PollChunk:]
 		if p != nil {
 			p.Poll()
 		}
 	}
+	//ekuma:bounded-bulk polled bulk copy helper itself; final copy has len <= PollChunk
 	copy(dst, src)
 }
 
@@ -420,6 +429,7 @@ func RealmNewConcatenatedString(r *RealmPart, s wtf8.String, count ConcatCount) 
 // RealmNewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
 // string, with the concatenation count count.
 func RealmNewConcatenatedBuilderString(r *RealmPart, sb *strings.Builder, count ConcatCount) Value {
+	//ekuma:bounded-wtf8 canonical WTF-8 concatenated builder contents
 	s := wtf8.String(sb.String())
 	n := len(s)
 	c := sb.Cap()
@@ -457,6 +467,7 @@ func asciiFlags(ascii bool) uint8 {
 
 // RealmNewTailString returns the contents of sb as its current tail.
 func RealmNewTailString(r *RealmPart, sb *StringBuf, ascii bool) Value {
+	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 	return r.newTailString(wtf8.String(sb.String()), asciiFlags(ascii), sb)
 }
 
@@ -660,6 +671,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 // RealmExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
 func RealmExtendTailString(r *RealmPart, prev *Object, sb *StringBuf, ascii bool) Value {
 	ObjectClearBuilder(prev)
+	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && ObjectIsASCII(prev)), sb)
 }
 
@@ -740,6 +752,7 @@ func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 	}
 	start := (c - initialLen) / 2
 	return &DequeBuf{
+		//ekuma:bounded-alloc polls for capacity > PollChunk when a poller is supplied
 		buf:         make([]byte, c),
 		start:       start,
 		end:         start,
@@ -757,6 +770,7 @@ func NewPrependBuf(p *Poller, initialLen int) *DequeBuf {
 		p.Poll()
 	}
 	return &DequeBuf{
+		//ekuma:bounded-alloc polls for capacity > PollChunk when a poller is supplied
 		buf:         make([]byte, c),
 		start:       c,
 		end:         c,
@@ -796,6 +810,7 @@ func (d *DequeBuf) stringValue() wtf8.String {
 	if d.end == d.start {
 		return ""
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 deque buffer contents
 	return wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
@@ -814,6 +829,7 @@ func (d *DequeBuf) grow(p *Poller, pre, suf int) {
 	if p != nil && newCap > PollChunk {
 		p.Poll()
 	}
+	//ekuma:bounded-alloc polls for newCap > PollChunk when a poller is supplied
 	nb := make([]byte, newCap)
 	var newStart int
 	switch {

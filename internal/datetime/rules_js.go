@@ -116,8 +116,10 @@ func addPlatformZoneIDs(ids map[string]string) {
 		return
 	}
 	list := supported.Call("call", intl, "timeZone")
+	//ekuma:bounded-loop runs once via sync.Once over host Intl.supportedValuesOf("timeZone")
 	for i := range list.Length() {
 		id := list.Index(i).String()
+		//ekuma:bounded-stdlib runs once via sync.Once over host Intl.supportedValuesOf("timeZone")
 		key := strings.ToLower(id)
 		if _, ok := ids[key]; !ok {
 			ids[key] = id

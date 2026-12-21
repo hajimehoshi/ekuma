@@ -129,6 +129,7 @@ func simpleEastAsianYear(offset int64, relatedISO int) eastAsianYear {
 	// The solstice is in month 11 of the previous year.
 	solarTerm := -2
 	hadLeap := false
+	//ekuma:bounded-loop advances across at most 3 pre-new-year and 13 in-year lunar months
 	for solarTerm < 0 || next.day <= term.day && !hadLeap {
 		if next.day <= term.day && !hadLeap {
 			hadLeap = true
@@ -142,6 +143,7 @@ func simpleEastAsianYear(offset int64, relatedISO int) eastAsianYear {
 	newYear := newMoon.day
 	var long [13]bool
 	leap := 0
+	//ekuma:bounded-loop advances across at most 3 pre-new-year and 13 in-year lunar months
 	for solarTerm < 12 || next.day <= term.day && !hadLeap {
 		i := solarTerm
 		if leap != 0 {

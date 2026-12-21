@@ -120,6 +120,7 @@ func (r *RealmPart) NewStringBacked(s wtf8.String, backingLen int) Value {
 
 // NewBackedString returns s as a string value, detaching or preserving its backing size as needed.
 func (r *RealmPart) NewBackedString(s wtf8.BackedString) Value {
+	//ekuma:bounded-wtf8 canonical WTF-8 or valid UTF-8 BackedString
 	return r.NewStringBacked(wtf8.String(s.Str), s.Backing)
 }
 
@@ -178,12 +179,14 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 		return Character(raw[0])
 	}
 	if n <= shortstrings.MaxBytes {
+		//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 		s := wtf8.String(raw)
 		if ValidateExec && ascii && !wtf8.IsASCII(s) {
 			panic("storage: NewStringBuilder non-ASCII string with ascii=true")
 		}
 		return RealmShortString(r, s)
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 	s := wtf8.String(raw)
 	c := b.Cap()
 	if (c > maxBuilderSlack && n <= c/4) || limits.ShouldDetach(n, c) {
@@ -244,6 +247,7 @@ func (r *RealmPart) UnitString(u uint16) Value {
 		return Character(byte(u))
 	}
 	var buf [utf8.UTFMax]byte
+	//ekuma:bounded-wtf8 single code unit from wtf8.AppendRune
 	return RealmShortString(r, wtf8.String(wtf8.AppendRune(buf[:0], rune(u))))
 }
 
@@ -414,8 +418,10 @@ func (r *RealmPart) NewStringBytes(b []byte) Value {
 		}
 	}
 	if len(b) <= shortstrings.MaxBytes {
+		//ekuma:bounded-wtf8 canonical WTF-8 byte slice
 		return RealmShortString(r, wtf8.String(b))
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 byte slice
 	return r.NewOwnedString(wtf8.String(b))
 }
 
@@ -1058,6 +1064,7 @@ func (v Value) shortStringIndex(poller poll.Poller, sub Value, from int, backwar
 	if n > shortstrings.MaxBytes {
 		// The dispatch requires a packed operand, so sub is packed here.
 		data := shortstrings.Bytes(math.Float64bits(sub.n))
+		//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 		text := wtf8.String(data[:subN])
 		if backward {
 			return v.o.unitLastIndexOf(poller, text, from)
@@ -1095,8 +1102,10 @@ func (s Value) isASCIISlow() bool {
 func (v Value) AppendStringBytes(dst []byte) []byte {
 	if ValueIsShortString(v) {
 		data := shortstrings.Bytes(math.Float64bits(v.n))
+		//ekuma:bounded-alloc JSON and collection callers check shortstrings.MaxBytes or shortKeyBytes and reserve space
 		return append(dst, data[:len(ObjectRawString(v.o))]...)
 	}
+	//ekuma:bounded-alloc JSON and collection callers check shortstrings.MaxBytes or shortKeyBytes and reserve space
 	return append(dst, v.o.String()...)
 }
 

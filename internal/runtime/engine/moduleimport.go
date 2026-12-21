@@ -86,6 +86,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 	if !allImportAttributesSupported(attrs) {
 		cx.ThrowTypeError("unsupported import attribute")
 	}
+	//ekuma:bounded-stdlib sorts import attributes list
 	slices.SortFunc(attrs, func(a, b bytecode.ImportAttribute) int {
 		return wtf8.Compare(cx, a.Key, b.Key)
 	})

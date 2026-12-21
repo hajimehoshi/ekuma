@@ -66,11 +66,14 @@ func DigitalFormatOf(l locale.CLDR) DigitalFormat {
 
 // separator returns the text between the last a and the first b of the pattern p.
 func separator(p string, a, b byte) string {
+	//ekuma:bounded-stdlib operates on short CLDR time separator pattern
 	i := strings.LastIndexByte(p, a)
+	//ekuma:bounded-stdlib operates on short CLDR time separator pattern
 	j := strings.IndexByte(p, b)
 	if i < 0 || j <= i {
 		return ":"
 	}
+	//ekuma:bounded-stdlib operates on short CLDR time separator pattern
 	return strings.Trim(p[i+1:j], "'")
 }
 
@@ -101,6 +104,7 @@ type Duration [len(Units)]float64
 
 // sign implements DurationSign.
 func (d *Duration) sign() int {
+	//ekuma:bounded-loop scans 10 fixed duration unit fields
 	for _, v := range d {
 		if v < 0 {
 			return -1
@@ -186,6 +190,7 @@ func (o *Options) nextUnitFractional(unit int) bool {
 
 // decimal returns the exact decimal value of r, which has a denominator that divides 10^9.
 func decimal(r *big.Rat) number.Decimal {
+	//ekuma:bounded-stdlib trims bounded float decimal string
 	s := strings.TrimRight(r.FloatString(9), "0")
 	return number.Parse(poll.Bounded, strings.TrimSuffix(s, "."))
 }
@@ -222,7 +227,9 @@ func (o *Options) setFractionDigits(no *number.Options) {
 
 // withUnit returns the parts of the number with the singular unit.
 func withUnit(parts []number.Part, unit string) []part {
+	//ekuma:bounded-alloc formats one finite float64 unit with bounded parts
 	out := make([]part, len(parts))
+	//ekuma:bounded-loop tags parts of a single formatted float64 duration unit
 	for i, p := range parts {
 		out[i] = part{
 			Type:  p.Type,
@@ -258,6 +265,7 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 	if separator != "" {
 		extra = 1
 	}
+	//ekuma:bounded-alloc formats one finite float64 unit with bounded parts
 	out := make([]part, 0, extra+len(numParts))
 	if separator != "" {
 		out = append(out, part{
@@ -265,6 +273,7 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 			Value: separator,
 		})
 	}
+	//ekuma:bounded-loop tags parts of a single ungrouped numeric duration unit (<= 5 parts)
 	for _, p := range numParts {
 		out = append(out, part{
 			Type:  p.Type,
@@ -429,16 +438,22 @@ func (f *Formatter) listParts(partitioned [][]part) []part {
 	case 1:
 		return partitioned[0]
 	}
+	//ekuma:bounded-alloc bounded by at most 10 duration units
 	strs := make([]wtf8.String, len(partitioned))
+	//ekuma:bounded-loop formats list of at most 10 duration units
 	for i, parts := range partitioned {
 		var b strings.Builder
+		//ekuma:bounded-loop formats list of at most 10 duration units
 		for _, p := range parts {
+			//ekuma:bounded-stdlib concatenates formatted parts of at most 10 duration units
 			b.WriteString(p.Value)
 		}
+		//ekuma:bounded-wtf8 valid UTF-8 formatted duration part
 		strs[i] = wtf8.String(b.String())
 	}
 	var out []part
 	j := 0
+	//ekuma:bounded-loop formats list of at most 10 duration units
 	for _, lp := range f.listFmt.Format(poll.Bounded, strs) {
 		if lp.Type == "element" {
 			out = append(out, partitioned[j]...)

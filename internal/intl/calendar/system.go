@@ -208,9 +208,11 @@ func (persian) newYear(y int) int64 {
 
 func (c persian) yearOf(d int64) int {
 	y := limits.NarrowInt(1 + floorDiv(33*(d-persianEpoch)+3, 12053))
+	//ekuma:bounded-loop adjusts linear Persian year estimate by at most 1-2 years
 	for d < c.newYear(y) {
 		y--
 	}
+	//ekuma:bounded-loop adjusts linear Persian year estimate by at most 1-2 years
 	for d >= c.newYear(y+1) {
 		y++
 	}
@@ -260,9 +262,11 @@ func (c tabularHijri) newYear(y int) int64 {
 
 func (c tabularHijri) yearOf(d int64) int {
 	y := limits.NarrowInt(floorDiv(30*(d-c.epoch)+10646, 10631))
+	//ekuma:bounded-loop adjusts linear Hijri year estimate by at most 1-2 years
 	for d < c.newYear(y) {
 		y--
 	}
+	//ekuma:bounded-loop adjusts linear Hijri year estimate by at most 1-2 years
 	for d >= c.newYear(y+1) {
 		y++
 	}
@@ -316,9 +320,11 @@ func (umalqura) newYear(y int) int64 {
 
 func (c umalqura) yearOf(d int64) int {
 	y := umalquraTabular.yearOf(d)
+	//ekuma:bounded-loop adjusts tabular Hijri year estimate by at most 1-2 years
 	for d < c.newYear(y) {
 		y--
 	}
+	//ekuma:bounded-loop adjusts tabular Hijri year estimate by at most 1-2 years
 	for d >= c.newYear(y+1) {
 		y++
 	}

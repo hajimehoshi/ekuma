@@ -174,19 +174,6 @@ func TestLimitedWTF8Builders(t *testing.T) {
 	})
 }
 
-// boundedBulkStdlibAllowlist lists non-test functions in JS-input-facing runtime packages whose
-// direct calls to bulk stdlib functions, Grow, or dynamic WriteString have been verified to operate
-// on bounded inputs or capped chunks.
-// boundedBulkStdlibAllowlist is loaded from testdata/boundedbulkstdlib.tsv.
-
-var boundedBulkStdlibAllowlistNotJS = map[string]string{
-	"datetime.zoneNameFromSlashPath": "scans host zoneinfo path for zoneinfo/ boundary",
-}
-
-var boundedBulkStdlibAllowlistJS = map[string]string{
-	"datetime.addPlatformZoneIDs": "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
-}
-
 func isBulkStdlibTargetPkg(path string) bool {
 	if path == modulePath || path == modulePath+"/intl" {
 		return true
@@ -207,10 +194,9 @@ func isBulkStdlibTargetPkg(path string) bool {
 
 // TestBoundedBulkStdlibCalls checks that JS-input-facing runtime packages do not call unbounded
 // O(N) stdlib functions, pre-allocating Grow methods, or dynamic strings.Builder.WriteString
-// directly without an audited bound.
+// directly without an audited //ekuma:bounded-stdlib directive.
 func TestBoundedBulkStdlibCalls(t *testing.T) {
 	t.Parallel()
-	boundedBulkStdlibAllowlist := loadAllowlistTSV(t, "boundedbulkstdlib.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 
 		flaggedFuncs := map[string]map[string]bool{
@@ -249,18 +235,14 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			},
 		}
 
-		allowlist := maps.Clone(boundedBulkStdlibAllowlist)
-		if prog.goos == "js" {
-			maps.Copy(allowlist, boundedBulkStdlibAllowlistJS)
-		} else {
-			maps.Copy(allowlist, boundedBulkStdlibAllowlistNotJS)
-		}
-
-		usedAllow := map[string]bool{}
+		var dirs *directiveIndex
 		for i := range prog.pkgs {
 			p := &prog.pkgs[i]
 			if !isBulkStdlibTargetPkg(p.path) {
 				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
 			}
 			roTables := collectReadOnlyPkgTables(p)
 			onceOnly := collectOnceOnlyFuncs(p)
@@ -438,6 +420,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			}
 
 			for _, file := range p.files {
+				dirs.addFile(file)
 				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
 					continue
 				}
@@ -537,16 +520,10 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 									return true
 								}
 							}
-							// A bounded arithmetic leaf only justifies that particular operation.
-							key := owner
-							if p.path == modulePath+"/internal/numconv" && pkgPath == "math/big" {
-								key += "." + fobj.Name()
+							if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, call) {
+								return true
 							}
-							if allowlist[key] != "" {
-								usedAllow[key] = true
-							} else {
-								t.Errorf("%v: %s calls bulk stdlib %s without allowlist", p.fset.Position(call.Pos()), owner, matched)
-							}
+							t.Errorf("%v: %s calls bulk stdlib %s without //ekuma:bounded-stdlib", p.fset.Position(call.Pos()), owner, matched)
 							return true
 						})
 					}
@@ -793,24 +770,17 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(allowlist)) {
-			if !usedAllow[name] {
-				t.Errorf("%s needs no boundedBulkStdlibAllowlist entry", name)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedStdlib)
 		}
 	})
 }
 
-// wtf8StringConversionAllowlist lists non-test functions outside internal/wtf8 whose dynamic
-// wtf8.String(...) conversions have been audited to produce canonical WTF-8.
-// wtf8StringConversionAllowlist is loaded from testdata/wtf8stringconv.tsv.
-
 // TestWTF8StringConversions checks that dynamic wtf8.String(...) conversions outside
-// internal/wtf8 either use safe wtf8 constructors or are explicitly allowlisted with an
-// invariant justification. Compile-time constant strings that are valid UTF-8 are always allowed.
+// internal/wtf8 either use safe wtf8 constructors or are annotated with //ekuma:bounded-wtf8.
+// Compile-time constant strings that are valid UTF-8 are always allowed.
 func TestWTF8StringConversions(t *testing.T) {
 	t.Parallel()
-	wtf8StringConversionAllowlist := loadAllowlistTSV(t, "wtf8stringconv.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		var wtf8StringObj types.Object
 		for _, p := range prog.pkgs {
@@ -823,8 +793,8 @@ func TestWTF8StringConversions(t *testing.T) {
 			t.Fatal("wtf8.String not found")
 		}
 
-		usedAllow := map[string]bool{}
-		inspect := func(p *checkedPackage, node ast.Node, owner string) {
+		var dirs *directiveIndex
+		inspect := func(p *checkedPackage, file *ast.File, root ast.Node, node ast.Node, owner string) {
 			ast.Inspect(node, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
@@ -843,12 +813,11 @@ func TestWTF8StringConversions(t *testing.T) {
 				if src, ok := types.Unalias(p.info.TypeOf(arg)).(*types.Named); ok && src.Obj() == wtf8StringObj {
 					return true
 				}
-				if wtf8StringConversionAllowlist[owner] != "" {
-					usedAllow[owner] = true
-				} else {
-					t.Errorf("%v: %s converts %s directly to wtf8.String; use wtf8.FromValidUTF8/Buffer/Builder or audit and allowlist",
-						p.fset.Position(call.Pos()), owner, p.info.TypeOf(arg))
+				if dirs.consumeEnclosingStmt(file, dirBoundedWTF8, root, call) {
+					return true
 				}
+				t.Errorf("%v: %s converts %s directly to wtf8.String; use wtf8.FromASCII/FromValidUTF8/Buffer/Builder or annotate with //ekuma:bounded-wtf8",
+					p.fset.Position(call.Pos()), owner, p.info.TypeOf(arg))
 				return true
 			})
 		}
@@ -857,11 +826,15 @@ func TestWTF8StringConversions(t *testing.T) {
 			if !strings.HasPrefix(p.path, modulePath) || p.path == modulePath+"/internal/wtf8" {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			pkgOwner := "ekuma.init"
 			if p.path != modulePath {
 				pkgOwner = strings.TrimPrefix(strings.TrimPrefix(p.path, modulePath+"/"), "internal/") + ".init"
 			}
 			for _, file := range p.files {
+				dirs.addFile(file)
 				for _, decl := range file.Decls {
 					switch d := decl.(type) {
 					case *ast.GenDecl:
@@ -871,22 +844,20 @@ func TestWTF8StringConversions(t *testing.T) {
 								continue
 							}
 							for _, val := range vs.Values {
-								inspect(&p, val, pkgOwner)
+								inspect(&p, file, d, val, pkgOwner)
 							}
 						}
 					case *ast.FuncDecl:
 						if d.Body == nil {
 							continue
 						}
-						inspect(&p, d.Body, shortOwner(&p, d))
+						inspect(&p, file, d.Body, d.Body, shortOwner(&p, d))
 					}
 				}
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(wtf8StringConversionAllowlist)) {
-			if !usedAllow[name] {
-				t.Errorf("%s needs no wtf8StringConversionAllowlist entry", name)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedWTF8)
 		}
 	})
 }
@@ -1356,30 +1327,12 @@ func makeAllocLimit(sizes types.Sizes, typ types.Type, numArgs int) (int64, bool
 	}
 }
 
-var dynamicAllocAllowlistNotJS = map[string]string{
-	"datetime.parseZipIndex": "reads host zoneinfo zip central directory once via sync.Once",
-	"datetime.readZipEntry":  "reads a single host TZif entry from zoneinfo zip",
-}
-
-var dynamicAllocAllowlistDarwin = map[string]string{
-	"intl/locale.systemLocale": "reads host CoreFoundation locale identifier once",
-}
-
 // TestDynamicValueSliceAndBulkBuiltinBoundary checks allocations, variadic appends,
-// copies and clears that need a polled helper or an audited bound.
+// copies and clears that need a polled helper or an audited //ekuma:bounded-alloc / //ekuma:bounded-bulk directive.
 func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 	t.Parallel()
-	bulkBuiltinAllowlist := loadAllowlistTSV(t, "bulkbuiltin.tsv")
-	baseDynamicValueSliceAllowlist := loadAllowlistTSV(t, "dynamicvalueslice.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		sizes := types.SizesFor("gc", prog.goarch)
-		dynamicValueSliceAllowlist := maps.Clone(baseDynamicValueSliceAllowlist)
-		if prog.goos != "js" {
-			maps.Copy(dynamicValueSliceAllowlist, dynamicAllocAllowlistNotJS)
-		}
-		if prog.goos == "darwin" {
-			maps.Copy(dynamicValueSliceAllowlist, dynamicAllocAllowlistDarwin)
-		}
 
 		var storageValueObj types.Object
 		for _, p := range prog.pkgs {
@@ -1579,8 +1532,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			return false
 		}
 
-		usedAlloc := map[string]bool{}
-		usedBulk := map[string]bool{}
+		var dirs *directiveIndex
 		var allocCount, bulkCount int
 
 		for i := range prog.pkgs {
@@ -1588,9 +1540,13 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			if !isLoopPollingTargetPkg(p.path) {
 				continue
 			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
 			roTables := collectReadOnlyPkgTables(p)
 			onceOnly := collectOnceOnlyFuncs(p)
 			for _, file := range p.files {
+				dirs.addFile(file)
 				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
 					continue
 				}
@@ -1769,43 +1725,38 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 								}) {
 									return true
 								}
-								if dynamicValueSliceAllowlist[owner] != "" {
-									usedAlloc[owner] = true
-								} else {
-									allocCount++
-									t.Errorf("%v: %s calls make on %s without poll.MakeSlice/MakeSliceCap/MakeMap or allowlist", p.fset.Position(call.Pos()), owner, typ)
+								if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) {
+									return true
 								}
+								allocCount++
+								t.Errorf("%v: %s calls make on %s without poll.MakeSlice/MakeSliceCap/MakeMap or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, typ)
 							case "append":
 								if !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
 									return true
 								}
-								key := owner + ".append"
-								if dynamicValueSliceAllowlist[key] != "" {
-									usedAlloc[key] = true
-								} else {
-									allocCount++
-									t.Errorf("%v: %s calls %s on %s without checked allocation and copy helpers or allowlist", p.fset.Position(call.Pos()), owner, bi.Name(), p.info.TypeOf(call))
+								if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) {
+									return true
 								}
+								allocCount++
+								t.Errorf("%v: %s calls %s on %s without checked allocation and copy helpers or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, bi.Name(), p.info.TypeOf(call))
 							case "copy":
 								if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0], roTables, smallVars) || isFixedSmallArg(p, call.Args[1], roTables, smallVars)) {
 									return true
 								}
-								if bulkBuiltinAllowlist[owner] != "" {
-									usedBulk[owner] = true
-								} else {
-									bulkCount++
-									t.Errorf("%v: %s calls copy(...) without chunked helper or allowlist", p.fset.Position(call.Pos()), owner)
+								if dirs.consumeEnclosingStmt(file, dirBoundedBulk, fn.Body, call) {
+									return true
 								}
+								bulkCount++
+								t.Errorf("%v: %s calls copy(...) without chunked helper or //ekuma:bounded-bulk", p.fset.Position(call.Pos()), owner)
 							case "clear":
 								if len(call.Args) == 1 && isFixedSmallArg(p, call.Args[0], roTables, smallVars) {
 									return true
 								}
-								if bulkBuiltinAllowlist[owner] != "" {
-									usedBulk[owner] = true
-								} else {
-									bulkCount++
-									t.Errorf("%v: %s calls clear(...) without chunked helper or allowlist", p.fset.Position(call.Pos()), owner)
+								if dirs.consumeEnclosingStmt(file, dirBoundedBulk, fn.Body, call) {
+									return true
 								}
+								bulkCount++
+								t.Errorf("%v: %s calls clear(...) without chunked helper or //ekuma:bounded-bulk", p.fset.Position(call.Pos()), owner)
 							}
 							return true
 						})
@@ -1896,15 +1847,8 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		if allocCount > 0 || bulkCount > 0 {
 			t.Logf("flagged dynamic slice allocations: %d, bulk copy/clear: %d", allocCount, bulkCount)
 		}
-		for _, name := range slices.Sorted(maps.Keys(dynamicValueSliceAllowlist)) {
-			if !usedAlloc[name] {
-				t.Errorf("%s needs no dynamicValueSliceAllowlist entry", name)
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(bulkBuiltinAllowlist)) {
-			if !usedBulk[name] {
-				t.Errorf("%s needs no bulkBuiltinAllowlist entry", name)
-			}
+		if dirs != nil {
+			dirs.reportErrors(t, dirBoundedAlloc, dirBoundedBulk)
 		}
 	})
 }

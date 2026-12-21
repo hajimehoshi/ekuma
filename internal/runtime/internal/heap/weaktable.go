@@ -62,6 +62,7 @@ func asPoller(p *Poller) poll.Poller {
 func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
 	c := M(poll.MakeMap[K, V](asPoller(p), n))
 	if len(m) <= poll.Interval || p == nil {
+		//ekuma:bounded-stdlib maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
 		maps.Copy(c, m)
 		return c
 	}
@@ -223,6 +224,7 @@ func (keys *weakTableKeys) check(p *Poller) {
 func (keys *weakTableKeys) sampledLive() int {
 	const samples = 8
 	var seen, alive int
+	//ekuma:bounded-loop bounded by const samples = 8
 	for key := range keys.entries {
 		if key.Value() != nil {
 			alive++
@@ -240,6 +242,7 @@ func (keys *weakTableKeys) sampledLive() int {
 func (keys *weakTableKeys) clear() {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
+	//ekuma:bounded-loop Go runtime.AddCleanup GC callback running outside JS execution
 	for key := range keys.entries {
 		if w := key.Value(); w != nil {
 			w.delete(nil, keys.table)
@@ -374,6 +377,8 @@ func (p *weakPrims) probe(key weak.Pointer[Object], hash uint32) (int, bool) {
 	}
 	mask := len(p.slots) - 1
 	free := -1
+	//ekuma:bounded-loop open-addressed hash probe over pointer-hashed weak keys at <= 50% load factor
+	//ekuma:bounded-narrow masked by uint32(len(slots)-1) where len(slots) is an int
 	for slot := int(hash) & mask; ; slot = (slot + 1) & mask {
 		index := p.slots[slot]
 		if index == 0 {
@@ -475,11 +480,15 @@ func (p *weakPrims) grow() {
 	if len(p.slots) <= 256 {
 		size = 4 * len(p.slots)
 	}
+	//ekuma:bounded-alloc small weak primitive tables below weakPrimPollThreshold
 	p.slots = make([]int, size)
 	mask := size - 1
+	//ekuma:bounded-loop only called when len(p.slots) < 2048 and p.deleted == 0
 	for index := range p.count {
 		entry := p.at(index)
+		//ekuma:bounded-narrow masked by uint32(len(slots)-1) where len(slots) is an int
 		slot := int(entry.hash) & mask
+		//ekuma:bounded-loop only called when len(p.slots) < 2048 and p.deleted == 0
 		for p.slots[slot] != 0 {
 			slot = (slot + 1) & mask
 		}

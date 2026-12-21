@@ -276,6 +276,7 @@ func (p *parser) peekAt(i int) rune {
 
 func (p *parser) lookingAt(s string) bool {
 	i := 0
+	//ekuma:bounded-loop only called with 2-byte operators (&& and --)
 	for _, c := range s {
 		if p.peekAt(i) != c {
 			return false
@@ -526,6 +527,7 @@ func (p *parser) parseAlternative() *node {
 						last.set = charSet{last.r, term.r}
 					} else {
 						if len(last.set) == 4096 && p.length-p.pos >= sourcePage {
+							//ekuma:bounded-stdlib grows alternative slice proportionally to parsed pattern tokens
 							last.set = slices.Grow(last.set, sourcePage-len(last.set))
 						}
 						last.set = append(last.set, term.r)
@@ -729,6 +731,7 @@ func (p *parser) decimal(i int) (int, int, bool) {
 	v := 0
 	for i < p.length && p.at(i) >= '0' && p.at(i) <= '9' {
 		p.step(1)
+		//ekuma:bounded-narrow clamped to math.MaxInt32 before converting to int
 		v = int(min(int64(v)*10+int64(p.at(i)-'0'), countLimit))
 		i++
 	}
@@ -895,6 +898,7 @@ func (p *parser) parseModifiers() *node {
 		}
 		return 0
 	}
+	//ekuma:bounded-loop accepts only distinct flags from {i, m, s} (at most 3 iterations per loop)
 	for {
 		f := letter(p.peek())
 		if f == 0 {
@@ -911,6 +915,7 @@ func (p *parser) parseModifiers() *node {
 	if p.peek() == '-' {
 		dash = true
 		p.pos++
+		//ekuma:bounded-loop accepts only distinct flags from {i, m, s} (at most 3 iterations per loop)
 		for {
 			f := letter(p.peek())
 			if f == 0 {
@@ -1020,6 +1025,7 @@ func hexVal(c rune) int {
 // hex parses n hexadecimal digits at the current position.
 func (p *parser) hex(n int) (rune, bool) {
 	v := rune(0)
+	//ekuma:bounded-loop only called with fixed digit count n <= 4
 	for i := range n {
 		d := hexVal(p.peekAt(i))
 		if d < 0 {
@@ -1630,6 +1636,7 @@ func (p *parser) parseClassSetExpression() classValue {
 	strsCloned := false
 	if !p.validateOnly {
 		p.step(len(acc.set) + 1)
+		//ekuma:bounded-stdlib clones character class set/strings after calling p.step
 		acc.set = slices.Clone(acc.set)
 	}
 	var scratch []charRange
@@ -1659,6 +1666,7 @@ func (p *parser) parseClassSetExpression() classValue {
 				strsCloned = true
 			} else if !strsCloned {
 				p.step(len(acc.strs) + 1)
+				//ekuma:bounded-stdlib clones character class set/strings after calling p.step
 				acc.strs = maps.Clone(acc.strs)
 				strsCloned = true
 			}
@@ -2074,6 +2082,7 @@ func (p *parser) classValueNode(v classValue) *node {
 func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 	p.step(len(strs) + 1)
 	var cmpSteps int
+	//ekuma:bounded-stdlib sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table
 	slices.SortStableFunc(strs, func(a, b []rune) int {
 		cmpSteps++
 		if cmpSteps >= pollSteps {
@@ -2085,6 +2094,7 @@ func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 		}
 		for off := 0; off < len(a); {
 			chunk := min(len(a)-off, pollSteps-cmpSteps)
+			//ekuma:bounded-stdlib sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table
 			c := slices.Compare(a[off:off+chunk], b[off:off+chunk])
 			cmpSteps += chunk
 			if cmpSteps >= pollSteps {

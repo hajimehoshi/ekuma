@@ -150,6 +150,7 @@ func (sc *scanner) fixed(n int) (float64, bool) {
 		return float64(1000*int(a) + 100*int(b) + 10*int(c) + int(d)), true
 	}
 	var v float64
+	//ekuma:bounded-loop reads fixed-width digit fields (n <= 6)
 	for i := range len(s) {
 		c := s[i]
 		if !isDigit(c) {
@@ -576,6 +577,7 @@ func (sc *scanner) legacyWord() string {
 	if sc.pos-start > len("september") {
 		return ""
 	}
+	//ekuma:bounded-stdlib guarded by sc.pos-start <= len("september") (9 bytes)
 	return strings.ToLower(sc.s[start:sc.pos])
 }
 

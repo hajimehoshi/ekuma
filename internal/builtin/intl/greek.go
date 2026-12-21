@@ -100,6 +100,7 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 		var marks greekDiacritics
 		d := unorm.String(cx, unorm.NFD, s[i:i+size])
 		r, baseSize := utf8.DecodeRuneInString(d)
+		//ekuma:bounded-loop iterates over NFD combining marks of a single rune (<= 4 marks); outer loop polls
 		for _, mark := range d[baseSize:] {
 			marks.add(mark, precomposedMark)
 		}

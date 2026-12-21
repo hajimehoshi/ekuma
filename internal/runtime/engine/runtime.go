@@ -32,6 +32,7 @@ func (cx *ExecutionContext) throwReadOnly(v heap.Value, k heap.PropKey) {
 // callAt returns the index of the call instruction of fp that ends before pc, past its extra.
 func callAt(fp *heap.FuncProto, pc int) int {
 	pc--
+	//ekuma:bounded-loop steps back over at most 2 OpExtra instructions attached to a call
 	for fp.Code()[pc].Op == bytecode.OpExtra {
 		pc--
 	}
@@ -41,6 +42,7 @@ func callAt(fp *heap.FuncProto, pc int) int {
 // calleeName names the function that the call instruction at pc calls, for an error message.
 func (ag *agent) calleeName(fp *heap.FuncProto, pc int) wtf8.String {
 	target := fp.Code()[pc].B
+	//ekuma:bounded-loop explicitly bounded to at most 64 preceding instructions (j >= pc-64)
 	for j := pc - 1; j >= 0 && j >= pc-64; j-- {
 		in := fp.Code()[j]
 		if in.Op == bytecode.OpExtra || in.A != target {
@@ -81,6 +83,8 @@ func (cx *ExecutionContext) throwNotConstructor(fp *heap.FuncProto, pc int, regs
 
 // getGlobal reads the global variable key, as strict code does when strict is set. When it does
 // not exist, it throws a ReferenceError unless orUndef is set.
+//
+//ekuma:bounded-recursion recurses at most once after materializing a pending built-in global (depth <= 2)
 func (cx *ExecutionContext) getGlobal(key *heap.Object, c *heap.GlobalCache, orUndef, strict bool) heap.Value {
 	r := cx.realmPart
 	g := heap.RealmGlobal(r)
@@ -436,6 +440,8 @@ func (cx *ExecutionContext) setSuper(base, k, val, this heap.Value, strict bool)
 
 // instanceOf implements InstanceofOperator with cx active. site is the inline cache of the
 // OpInstanceof that evaluates it, or nil.
+//
+//ekuma:bounded-recursion delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)
 func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bool {
 	if !c.IsObject() {
 		cx.ThrowTypeError("right-hand side of 'instanceof' is not an object")
@@ -488,6 +494,7 @@ func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *heap
 	}
 }
 
+//ekuma:bounded-recursion unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing
 func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site *heap.PropCache) bool {
 	ctor := call.receiver
 	for i := int64(0); heap.ObjectFn(ctor) != nil && heap.ObjectFn(ctor).Bound() != nil; i++ {
@@ -526,6 +533,8 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 }
 
 // OrdinaryHasInstance implements OrdinaryHasInstance.
+//
+//ekuma:bounded-recursion delegates at most once to instanceOf before iterative bound unroll or pushNative (depth <= 2)
 func (cx *ExecutionContext) OrdinaryHasInstance(c, v heap.Value) bool {
 	if !c.IsCallable() {
 		return false
@@ -760,6 +769,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			cx.ThrowRangeError("exponent must be non-negative")
 		}
 		if a.CmpAbs(big.NewInt(1)) <= 0 {
+			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Exp(a, b, nil)
 			break
 		}
@@ -773,6 +783,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		if size > bigExpStepBits {
 			numconv.ExpBigInt(cx, r, a, n)
 		} else {
+			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Exp(a, b, nil)
 		}
 		cx.CheckBigIntBits(int64(r.BitLen()))
@@ -782,10 +793,13 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		}
 		switch op {
 		case bytecode.OpBitOr:
+			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Or(a, b)
 		case bytecode.OpBitAnd:
+			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.And(a, b)
 		case bytecode.OpBitXor:
+			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Xor(a, b)
 		}
 		cx.CheckBigIntBits(int64(r.BitLen()))

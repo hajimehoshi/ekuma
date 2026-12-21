@@ -194,6 +194,7 @@ func newSkeleton(p string) *skeleton {
 
 func newSkeletonItems(items []item) *skeleton {
 	s := &skeleton{}
+	//ekuma:bounded-loop processes items of a fixed CLDR pattern or bounded skeleton
 	for _, it := range items {
 		if it.ch == 0 {
 			continue
@@ -268,6 +269,7 @@ func (s *skeleton) fieldMask() int {
 func (s *skeleton) base() string {
 	var b strings.Builder
 	for i := range fieldCount {
+		//ekuma:bounded-loop emits base letters for fixed fieldCount (16) skeleton fields
 		for range s.baseLens[i] {
 			b.WriteByte(s.baseChars[i])
 		}
@@ -279,6 +281,7 @@ func (s *skeleton) base() string {
 func (s *skeleton) String() string {
 	var b strings.Builder
 	for i := range fieldCount {
+		//ekuma:bounded-loop emits letters for fixed fieldCount (16) skeleton fields
 		for range s.lens[i] {
 			b.WriteByte(s.chars[i])
 		}

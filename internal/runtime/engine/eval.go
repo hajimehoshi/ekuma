@@ -364,6 +364,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		cx.throwCompileError("<eval>", err)
 	}
 	// Cache keys share the root source table's detached copy.
+	//ekuma:bounded-wtf8 canonical WTF-8 source slice from srcpos.Table
 	return bc, wtf8.String(bc.Lines.Slice(cx, 0, int32(len(src))).Str)
 }
 

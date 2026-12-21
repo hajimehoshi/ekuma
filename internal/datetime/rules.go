@@ -208,6 +208,7 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 	if !isZoneName(name) {
 		return "", "", nil, false
 	}
+	//ekuma:bounded-stdlib guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
 	key := strings.ToLower(name)
 	if v, ok := loadedZones.Load(key); ok {
 		l := v.(loadedZone)
@@ -221,6 +222,7 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 	if !l.ok {
 		return "", "", nil, false
 	}
+	//ekuma:bounded-stdlib guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
 	v, _ := loadedZones.LoadOrStore(strings.Clone(key), l)
 	l = v.(loadedZone)
 	return l.id, l.primary, l.zone, l.ok
@@ -234,10 +236,12 @@ func isZoneName(name string) bool {
 	if name == "" || len(name) > maxZoneNameLength {
 		return false
 	}
+	//ekuma:bounded-loop guarded by len(name) <= maxZoneNameLength (64 bytes)
 	for c := range strings.SplitSeq(name, "/") {
 		if c == "" || len(c) > maxZoneComponentLength || c[0] == '.' || c[0] == '-' {
 			return false
 		}
+		//ekuma:bounded-loop guarded by len(name) <= maxZoneNameLength (64 bytes)
 		for i := range len(c) {
 			switch b := c[i]; {
 			case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9':
@@ -286,6 +290,7 @@ func primaryZoneID(name string) string {
 	if !isZoneName(name) {
 		return ""
 	}
+	//ekuma:bounded-stdlib guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
 	id := zoneIDs()[strings.ToLower(name)]
 	if target, ok := zoneLinks[id]; ok {
 		id = target

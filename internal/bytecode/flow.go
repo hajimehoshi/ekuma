@@ -80,6 +80,7 @@ func MayWrite(code []Instr, pc, r int) bool {
 // mayReadRange reports whether any instruction in code[from:to] may read register r.
 // The instructions in code[from:to] must be valid.
 func mayReadRange(code []Instr, from, to, r int) bool {
+	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for pc := from; pc < to; pc = NextPC(code, pc) {
 		if MayRead(code, pc, r) {
 			return true
@@ -91,6 +92,7 @@ func mayReadRange(code []Instr, from, to, r int) bool {
 // MayWriteRange reports whether any instruction in code[from:to] may write register r.
 // The instructions in code[from:to] must be valid.
 func MayWriteRange(code []Instr, from, to, r int) bool {
+	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for pc := from; pc < to; pc = NextPC(code, pc) {
 		if MayWrite(code, pc, r) {
 			return true
@@ -102,6 +104,7 @@ func MayWriteRange(code []Instr, from, to, r int) bool {
 // covers reports whether one of the runs of registers rs of the instruction in, followed by x,
 // holds the register r.
 func (ops *operands) covers(in, x Instr, rs []Regs, r int) bool {
+	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for _, w := range rs {
 		start := operand(in, x, w.At)
 		if start < 0 {
@@ -549,6 +552,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 				}
 			}
 			if hasHandlers {
+				//ekuma:bounded-loop compiler basic-block clear trimming bounded by basic block length
 				for ; evPC >= pc; evPC-- {
 					for hi := enterHead[evPC]; hi >= 0; hi = enterNext[hi] {
 						pacer.Step(poller)
@@ -624,6 +628,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		return nclear
 	}
 	needed := live[0] | captured
+	//ekuma:bounded-loop compiler basic-block clear trimming bounded by basic block length
 	for nclear > clearFrom && needed&(uint64(1)<<uint(nclear-1)) == 0 {
 		nclear--
 	}
@@ -642,6 +647,7 @@ func clearedDef(code []Instr, pc, limit int) uint64 {
 
 func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 	var mask uint64
+	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for _, r := range ops.Reads {
 		start := operand(in, x, r.At)
 		if start < 0 {
@@ -659,8 +665,11 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 			if r.Counted {
 				n += int64(ops.count(in, x))
 			}
+			//ekuma:bounded-narrow register index bounded by bytecode register count (<= 65535)
 			end = int(min(max(first+n, 0), int64(limit)))
 		}
+		//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+		//ekuma:bounded-narrow register index bounded by bytecode register count (<= 65535)
 		for reg := int(max(first, 0)); reg < end; reg++ {
 			mask |= 1 << uint(reg)
 		}
@@ -672,6 +681,7 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 		}
 	}
 	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
+		//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
 			mask |= 1 << uint(reg)
 		}

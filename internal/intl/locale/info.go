@@ -38,6 +38,7 @@ func isSubdivisionSuffix(s string) bool {
 	if len(s) < 1 || len(s) > 4 {
 		return false
 	}
+	//ekuma:bounded-loop checks at most 4 bytes of a subdivision suffix
 	for i := range len(s) {
 		c := s[i]
 		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9') {
@@ -145,8 +146,10 @@ func CalendarsOf(t Tag) []string {
 	}
 	region, override := t.regionPreference()
 	var cals []string
+	//ekuma:bounded-loop iterates over fixed CLDR calendar preference list for a region
 	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, region, override)) {
 		c = preferredCalendar(c)
+		//ekuma:bounded-stdlib slices.Contains over small CLDR calendar preference list
 		if _, ok := slices.BinarySearch(Calendars, c); ok && !slices.Contains(cals, c) {
 			cals = append(cals, c)
 		}
@@ -167,7 +170,9 @@ func collationsOf(poller poll.Poller, l CLDR) []string {
 			}
 		}
 		if v, ok := cldr.Collations.Lookup(string(l)); ok {
+			//ekuma:bounded-loop inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls
 			for c := range strings.FieldsSeq(v) {
+				//ekuma:bounded-stdlib sorts small CLDR collation list (<= 16 items)
 				if !slices.Contains(types, c) {
 					types = append(types, c)
 				}
@@ -179,6 +184,7 @@ func collationsOf(poller poll.Poller, l CLDR) []string {
 		}
 		l = p
 	}
+	//ekuma:bounded-stdlib sorts small CLDR collation list (<= 16 items)
 	slices.Sort(types)
 	return types
 }
@@ -239,6 +245,7 @@ var allCollations = sync.OnceValue(func() []string {
 
 // Collations returns a new slice containing the collation types of all locales, sorted.
 func Collations() []string {
+	//ekuma:bounded-stdlib clones small CLDR collation list
 	return slices.Clone(allCollations())
 }
 
@@ -303,7 +310,9 @@ func NumberingSystemsOf(poller poll.Poller, t Tag) []string {
 
 // NumberingSystems returns the numbering systems that have digits, sorted.
 func NumberingSystems() []string {
+	//ekuma:bounded-alloc copies static CLDR numbering system list
 	out := make([]string, cldr.NumberingSystemDigits.Len())
+	//ekuma:bounded-loop copies fixed CLDR numbering system table (~70 entries)
 	for i := range out {
 		out[i] = cldr.NumberingSystemDigits.Key(i)
 	}
@@ -370,12 +379,14 @@ func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
 	firstDay = firstDayOfWeek(t, region, override)
 	start := weekday(regionData(cldr.WeekendStarts, region, override))
 	end := weekday(regionData(cldr.WeekendEnds, region, override))
+	//ekuma:bounded-loop at most 7 iterations for days of the week
 	for d := start; ; d = d%7 + 1 {
 		weekend = append(weekend, d)
 		if d == end || len(weekend) == 7 {
 			break
 		}
 	}
+	//ekuma:bounded-stdlib sorts <= 7 weekday entries
 	slices.Sort(weekend)
 	return firstDay, weekend
 }
@@ -394,5 +405,6 @@ var allTimeZones = sync.OnceValue(func() []string {
 // TimeZones returns a new slice containing the primary identifiers of the available time
 // zones, sorted.
 func TimeZones() []string {
+	//ekuma:bounded-stdlib clones fixed IANA time zone list
 	return slices.Clone(allTimeZones())
 }

@@ -115,6 +115,7 @@ func (it *ArrayIterator) stepShared(q Context, t *heap.TypedArray) (key, value h
 		it.Release()
 		return heap.Undefined, heap.Undefined, PairDone
 	}
+	//ekuma:bounded-narrow guarded by i < int64(n) where n is typed array int length
 	x, ok := heap.TypedArrayLoadElement(t, int(i))
 	if !ok {
 		return heap.Undefined, heap.Undefined, PairDeclined

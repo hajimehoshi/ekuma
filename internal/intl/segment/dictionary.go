@@ -44,8 +44,10 @@ func loadTrie(data string) wordTrie {
 	}
 	// A sentinel delimits the last child range.
 	n := len(b) / 5
+	//ekuma:bounded-alloc decodes embedded CLDR CJ word dictionary once via sync.Once
 	nodes := make(wordTrie, n+1)
 	first := uint32(1)
+	//ekuma:bounded-loop decompresses embedded static word-break dictionary once per process via sync.OnceValue
 	for i := range n {
 		nodes[i] = trieNode{
 			firstChild: first,

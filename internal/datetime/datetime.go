@@ -53,6 +53,7 @@ func dayNumber(t float64) float64 {
 func clockFields(t float64) (hour, minute, second int, millisecond float64) {
 	if -maxExactInt <= t && t <= maxExactInt && t == math.Trunc(t) {
 		ms := millisecondsSinceMidnight(int64(t))
+		//ekuma:bounded-narrow clamped to ms/s/min/hour ranges (<= 1000)
 		return int(ms / msPerHour), int(ms / msPerMinute % 60), int(ms / msPerSecond % 60), float64(ms % msPerSecond)
 	}
 	return int(HourFromTime(t)), int(MinFromTime(t)), int(SecFromTime(t)), MsFromTime(t)
@@ -94,9 +95,11 @@ func timeFromYear(y float64) float64 {
 // YearFromTime returns the calendar year containing the finite time value t.
 func YearFromTime(t float64) float64 {
 	y := math.Floor(t/(msPerDay*365.2425)) + 1970
+	//ekuma:bounded-loop adjusts floor year estimate by at most 1-2 years
 	for timeFromYear(y) > t {
 		y--
 	}
+	//ekuma:bounded-loop adjusts floor year estimate by at most 1-2 years
 	for timeFromYear(y+1) <= t {
 		y++
 	}
@@ -278,17 +281,21 @@ func dayFromYearInt64(y int64) int64 {
 func dayFromYearBig(y *big.Int) *big.Int {
 	var d, t big.Int
 	d.Sub(y, bigInt1970)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	d.Mul(&d, bigInt365)
 
 	t.Sub(y, bigInt1969)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	t.Div(&t, bigInt4)
 	d.Add(&d, &t)
 
 	t.Sub(y, bigInt1901)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	t.Div(&t, bigInt100)
 	d.Sub(&d, &t)
 
 	t.Sub(y, bigInt1601)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	t.Div(&t, bigInt400)
 	d.Add(&d, &t)
 	return &d
@@ -322,7 +329,9 @@ func makeDayLarge(ym float64, mn int, dt float64) float64 {
 	dJan1Next := dayFromYearBig(&yNextBig)
 
 	var tStartBig, tEndBig big.Int
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	tStartBig.Mul(dJan1, bigMsPerDay)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	tEndBig.Mul(dJan1Next, bigMsPerDay)
 	tStart, _ := new(big.Float).SetInt(&tStartBig).Float64()
 	tEnd, _ := new(big.Float).SetInt(&tEndBig).Float64()
@@ -337,7 +346,9 @@ func makeDayLarge(ym float64, mn int, dt float64) float64 {
 	var d, dNext, loBound, hiBound big.Int
 	d.Add(dJan1, big.NewInt(daysBeforeMonthInt64(mn, leap)))
 	dNext.Add(&d, bigInt1)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	loBound.Mul(&d, bigMsPerDay)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	hiBound.Mul(&dNext, bigMsPerDay)
 
 	tv, ok := ceilFloat64(&loBound)
@@ -377,6 +388,7 @@ func yearMonth(y, m float64) (float64, int, bool) {
 		if !isFinite(ym) {
 			return 0, 0, false
 		}
+		//ekuma:bounded-narrow month remainder of a division by 12 (0 to 11)
 		return ym, int(r), true
 	}
 	var bm, q, r big.Int
@@ -388,6 +400,7 @@ func yearMonth(y, m float64) (float64, int, bool) {
 	if !isFinite(ym) {
 		return 0, 0, false
 	}
+	//ekuma:bounded-narrow month remainder of a division by 12 (0 to 11)
 	return ym, int(r.Int64()), true
 }
 

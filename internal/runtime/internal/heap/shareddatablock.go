@@ -38,8 +38,10 @@ func (blk *SharedDataBlock) SetWaiterLists(v any) { blk.waiterLists.Store(v) }
 // length is fixed.
 func NewSharedDataBlock(byteLength, maxByteLength int64) *SharedDataBlock {
 	blk := &SharedDataBlock{
+		//ekuma:bounded-alloc NewArrayBufferObject checks MaxBufferLength and polls before byteLength > PollChunk
 		data: make([]byte, byteLength),
-		max:  int(maxByteLength),
+		//ekuma:bounded-narrow byteLength/maxByteLength checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
+		max: int(maxByteLength),
 	}
 	blk.length.Store(byteLength)
 	return blk
@@ -64,5 +66,6 @@ func (blk *SharedDataBlock) Unlock() {
 }
 
 func (blk *SharedDataBlock) byteLength() int {
+	//ekuma:bounded-narrow atomic byte length bounded by MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 	return int(blk.length.Load())
 }

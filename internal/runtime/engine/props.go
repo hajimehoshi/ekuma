@@ -34,6 +34,8 @@ func (ag *agent) KeyString(k heap.PropKey) wtf8.String {
 }
 
 // ToPropertyKey implements ToPropertyKey.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) ToPropertyKey(v heap.Value) heap.PropKey {
 	if heap.ValueIsShortString(v) && !heap.ObjectIsInterned(heap.ValueRawObject(v)) {
 		return cx.KeyOfString(heap.ValueShortText(v))
@@ -248,6 +250,8 @@ func (cx *ExecutionContext) getNamedAtSite(v heap.Value, key *heap.Object, c *he
 // getNamed returns the named property key of v. A non-nil getter is one that getNamed did not
 // call; the caller has to call it with v as this.
 // getNamed fills c, which may be nil, when the lookup can be repeated from the cache.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.PropCache) (val heap.Value, getter *heap.Object) {
 	if o := heap.ValueRawObject(v); o != nil && heap.ObjectClass(o) == heap.ClassProxy {
 		return cx.proxyGet(o, heap.NamedKey(key), v), nil
@@ -305,6 +309,8 @@ func (cx *ExecutionContext) readPendingGlobal(holder *heap.Object, p heap.Prop, 
 }
 
 // GetV returns the named property key of v, calling a getter.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) GetV(v heap.Value, key *heap.Object) heap.Value {
 	if v.IsObject() && heap.ObjectShape(heap.ValueRawObject(v)).Family() == heap.OrdinaryRoot {
 		return cx.getProp(heap.ValueRawObject(v), heap.NamedKey(key), v)
@@ -442,6 +448,8 @@ func (cx *ExecutionContext) getIndex(v heap.Value, i uint32) (heap.Value, *heap.
 }
 
 // GetOwnProperty implements [[GetOwnProperty]].
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) GetOwnProperty(o *heap.Object, k heap.PropKey) (heap.PropDesc, bool) {
 	return cx.getOwnProperty(o, k, true)
 }
@@ -483,6 +491,8 @@ func (cx *ExecutionContext) getOwnPropertyUnresolved(o *heap.Object, k heap.Prop
 }
 
 // getOwnProperty can leave a global value pending for operations that use only its attributes.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getOwnProperty(o *heap.Object, k heap.PropKey, resolvePending bool) (heap.PropDesc, bool) {
 	if validateExec && k.Key() != nil && heap.ObjectKind(k.Key()) == heap.KindString && !heap.ObjectIsInterned(k.Key()) {
 		panic("engine: property key that is not interned")
@@ -517,6 +527,7 @@ func (cx *ExecutionContext) getOwnProperty(o *heap.Object, k heap.PropKey, resol
 		case heap.ClassString:
 			s := heap.ObjectExtState(o).(*heap.Object)
 			if uint(k.Idx()) < uint(heap.ObjectStringLength(s)) {
+				//ekuma:bounded-narrow guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 				return heap.DataDesc(cx.UnitString(heap.ObjectUnitAt(s, cx, int(k.Idx()))), heap.FlagEnumerable), true
 			}
 		}
@@ -627,6 +638,8 @@ func (cx *ExecutionContext) ProtoOf(o *heap.Object) *heap.Object {
 }
 
 // getProp implements [[Get]] with a receiver.
+//
+//ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver heap.Value) heap.Value {
 	for i, h := int64(0), o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
 		cx.PollAt(i)
@@ -928,6 +941,8 @@ func (cx *ExecutionContext) Set(o *heap.Object, k heap.PropKey, val heap.Value) 
 }
 
 // defineOwnProperty implements [[DefineOwnProperty]]. It reports false when the definition is refused.
+//
+//ekuma:bounded-recursion recurses at most once via defineMappedArgument (depth <= 2)
 func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d heap.PropDesc) bool {
 	if heap.ObjectClass(o) == heap.ClassProxy {
 		return cx.proxyDefineOwnProperty(o, k, d)
@@ -941,6 +956,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d 
 	if heap.ObjectClass(o) == heap.ClassString && k.Key() == nil {
 		s := heap.ObjectExtState(o).(*heap.Object)
 		if uint(k.Idx()) < uint(heap.ObjectStringLength(s)) {
+			//ekuma:bounded-narrow guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 			cur := heap.DataDesc(cx.UnitString(heap.ObjectUnitAt(s, cx, int(k.Idx()))), heap.FlagEnumerable)
 			return heap.NonConfigurableCompatible(cx, &cur, &d)
 		}
@@ -1232,12 +1248,14 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 	src, dst := keys, poll.MakeSlice[heap.PropKey](cx, len(keys))
 	count := poll.MakeSlice[int](cx, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
+		//ekuma:bounded-bulk clears fixed 1<<16 radix histogram slice
 		clear(count)
 		for i, k := range src {
 			cx.pollAt(i)
 			count[k.Idx()>>shift&0xFFFF]++
 		}
 		sum := 0
+		//ekuma:bounded-loop fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.pollAt
 		for d, c := range count {
 			count[d] = sum
 			sum += c

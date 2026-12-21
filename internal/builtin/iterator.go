@@ -517,6 +517,7 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 	input, inputNext := cx.GetIterator(iterables)
 	open := []value.Value{input}
 	var next []value.Value
+	//ekuma:bounded-loop both loops call cx.IteratorStepValue on every iteration which polls when interrupted
 	for {
 		var v value.Value
 		var ok bool
@@ -538,6 +539,7 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			padIt, padNext = cx.GetIterator(pad)
 		})
 		using := true
+		//ekuma:bounded-loop both loops call cx.IteratorStepValue on every iteration which polls when interrupted
 		for i := range h.padding {
 			var v value.Value
 			cx.IfAbruptCloseIterators(h.open, func() {

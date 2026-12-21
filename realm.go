@@ -215,15 +215,19 @@ func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Modul
 }
 
 func (r *Realm) newSyntheticModule(name string, names []string, vals []Value) *Module {
+	//ekuma:bounded-loop context-free public Go API for host module setup
 	for _, exportName := range names {
 		if len(exportName) > limits.MaxStringLength {
 			panic("ekuma: NewSyntheticModule: export name too long")
 		}
+		//ekuma:bounded-stdlib host-supplied synthetic module export names
 		if !utf8.ValidString(exportName) {
 			panic("ekuma: NewSyntheticModule: invalid UTF-8 export name")
 		}
 	}
+	//ekuma:bounded-alloc context-free host API (no poller)
 	bindings := make([]engine.SyntheticExport, len(names))
+	//ekuma:bounded-loop context-free public Go API for host module setup
 	for i, exportName := range names {
 		bindings[i] = engine.SyntheticExport{
 			Name:  exportName,
@@ -253,6 +257,7 @@ func (r *Realm) newModule(name string) *Module {
 	return &Module{
 		vm:    r.vm,
 		realm: r,
-		name:  strings.Clone(name),
+		//ekuma:bounded-stdlib clones host-supplied module name
+		name: strings.Clone(name),
 	}
 }

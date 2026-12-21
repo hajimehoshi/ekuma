@@ -82,7 +82,9 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		if poller != nil && i&1023 == 1023 {
 			poller.Poll()
 		}
+		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
 		cooked := make([]heap.Value, len(t.Cooked))
+		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
 		raw := make([]heap.Value, len(t.Raw))
 		for j, s := range t.Cooked {
 			pacer.Step(poller)

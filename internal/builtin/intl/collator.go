@@ -187,11 +187,14 @@ func createCollator(cx *engine.ExecutionContext, locales, opts value.Value, shar
 		if cache.collators == nil {
 			cache.collators = make(map[collatorCacheKey]*collatorData)
 		} else if len(cache.collators) >= maxCachedCollators {
+			//ekuma:bounded-bulk clears fixed-size realm cache map (maxCachedCollators)
 			clear(cache.collators)
 		}
 		cached := *cd
 		cached.boundCompare = nil
+		//ekuma:bounded-stdlib clones short cached locale string (<= maxCachedLocaleLen)
 		cacheKey.requested = strings.Clone(cacheKey.requested)
+		//ekuma:bounded-stdlib clones short cached locale string (<= maxCachedLocaleLen)
 		cacheKey.co = strings.Clone(cacheKey.co)
 		cache.collators[cacheKey] = &cached
 	}

@@ -208,6 +208,7 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if f.node.Nested != 0 && (b.id == NoBinding || f.c.resolved.isCaptured(b.id)) {
 		return false
 	}
+	//ekuma:bounded-stdlib checks small slice of candidate registers in single basic block
 	if !slices.Contains(f.appendRegs, b.reg) {
 		if len(f.appendRegs) >= 64 {
 			return false
@@ -221,6 +222,7 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 
 // inLoop reports whether the code being compiled is in a loop of f.
 func (f *fn) inLoop() bool {
+	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range f.control {
 		if c.isLoop {
 			return true
@@ -437,6 +439,7 @@ func (f *fn) canAccumulate(reg int32) bool {
 		f.anyMutated || f.withsAround() > 0 || !f.inLoop() {
 		return false
 	}
+	//ekuma:bounded-stdlib checks small slice of candidate registers in single basic block
 	if slices.Contains(f.accumRegs, reg) {
 		return true
 	}
@@ -678,6 +681,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	handlers := f.f.Handlers
 	var maxReg int32
 	var paramMask uint64
+	//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 	for k, r := range regs {
 		if r > maxReg {
 			maxReg = r
@@ -687,6 +691,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 	}
 	regIdx := poll.MakeSlice[int8](f.c.poll, int(maxReg)+1)
+	//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 	for k, r := range regs {
 		regIdx[r] = int8(k + 1)
 	}
@@ -714,12 +719,14 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		var m uint64
 		if end-first <= int32(len(regs)) {
+			//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 			for r := first; r < end; r++ {
 				if idx := regIdx[r]; idx != 0 {
 					m |= uint64(1) << (idx - 1)
 				}
 			}
 		} else {
+			//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 			for k, r := range regs {
 				if r >= first && r < end {
 					m |= uint64(1) << k
@@ -741,6 +748,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			return 0
 		}
 		var m uint64
+		//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 		for _, w := range reads {
 			m |= runMask(pc, extra, countMask, w)
 		}
@@ -757,6 +765,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			return bitOf(code[pc].A)
 		}
 		var m uint64
+		//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 		for _, w := range writes {
 			if w.Len == bytecode.RegsToEnd {
 				continue

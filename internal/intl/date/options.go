@@ -66,6 +66,7 @@ var hourLetters = map[string]byte{
 // hourCycleOf returns the hour cycle of the first hour field of the pattern items, or an empty
 // string when it has none.
 func hourCycleOf(items pattern) string {
+	//ekuma:bounded-loop scans items of a fixed CLDR date-time pattern
 	for _, it := range items {
 		if hc := metaOf(it.ch).hourCycle; hc != "" {
 			return hc
@@ -81,8 +82,10 @@ func replaceHourCycle(p pattern, hc string) pattern {
 	if !ok {
 		return p
 	}
+	//ekuma:bounded-alloc CLDR date pattern has bounded token count
 	out := make(pattern, 0, len(p))
 	var last byte
+	//ekuma:bounded-loop replaces hour letters in a fixed CLDR date-time pattern
 	for _, it := range p {
 		if metaOf(it.ch).hourCycle != "" {
 			if last == 'd' {
@@ -170,6 +173,7 @@ func skeletonFor(c Components, hc string) string {
 	case "numeric":
 		b.WriteByte('s')
 	}
+	//ekuma:bounded-loop emits FractionalSecondDigits 'S' letters (<= 3)
 	for range c.FractionalSecondDigits {
 		b.WriteByte('S')
 	}
@@ -231,9 +235,13 @@ func NewFormat(l, cal, hc, nu string, c Components) *Format {
 	if f, ok := formatCache.Get(k); ok {
 		return f
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
 	l = strings.Clone(l)
+	//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
 	cal = strings.Clone(cal)
+	//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
 	hc = strings.Clone(hc)
+	//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
 	nu = strings.Clone(nu)
 	k = formatCacheKey{
 		locale: l,
@@ -241,17 +249,27 @@ func NewFormat(l, cal, hc, nu string, c Components) *Format {
 		hc:     hc,
 		nu:     nu,
 		comp: Components{
-			Weekday:                strings.Clone(c.Weekday),
-			Era:                    strings.Clone(c.Era),
-			Year:                   strings.Clone(c.Year),
-			Month:                  strings.Clone(c.Month),
-			Day:                    strings.Clone(c.Day),
-			DayPeriod:              strings.Clone(c.DayPeriod),
-			Hour:                   strings.Clone(c.Hour),
-			Minute:                 strings.Clone(c.Minute),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Weekday: strings.Clone(c.Weekday),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Era: strings.Clone(c.Era),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Year: strings.Clone(c.Year),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Month: strings.Clone(c.Month),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Day: strings.Clone(c.Day),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			DayPeriod: strings.Clone(c.DayPeriod),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Hour: strings.Clone(c.Hour),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			Minute: strings.Clone(c.Minute),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
 			Second:                 strings.Clone(c.Second),
 			FractionalSecondDigits: c.FractionalSecondDigits,
-			TimeZoneName:           strings.Clone(c.TimeZoneName),
+			//ekuma:bounded-stdlib clones bounded CLDR format cache keys on miss
+			TimeZoneName: strings.Clone(c.TimeZoneName),
 		},
 	}
 	t := parseLocale(l)
@@ -316,11 +334,17 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	if f, ok := styleFormatCache.Get(k); ok {
 		return f
 	}
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	l = strings.Clone(l)
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	cal = strings.Clone(cal)
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	hc = strings.Clone(hc)
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	nu = strings.Clone(nu)
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	dateStyle = strings.Clone(dateStyle)
+	//ekuma:bounded-stdlib clones bounded CLDR style format cache keys on miss
 	timeStyle = strings.Clone(timeStyle)
 	k = styleFormatCacheKey{
 		locale:    l,
@@ -375,6 +399,7 @@ func (g *generator) timeStylePattern(style, hc string) pattern {
 	s := newSkeletonItems(p).String()
 	c := hourLetters[hc]
 	var b strings.Builder
+	//ekuma:bounded-loop rewrites hour letters in a fixed CLDR time-style skeleton
 	for i := range len(s) {
 		m := metaOf(s[i])
 		switch {
@@ -408,6 +433,7 @@ func (f *Format) Components() Components {
 		}
 		return "numeric"
 	}
+	//ekuma:bounded-loop extracts ECMA-402 components from a fixed CLDR date-time pattern
 	for _, it := range f.items {
 		switch metaOf(it.ch).resolvedOptionKey {
 		case optWeekday:

@@ -104,6 +104,7 @@ func keptHigh[T any](list []T, high, limit int) []T {
 		return nil
 	}
 	if high = min(high, cap(list)); high > 0 {
+		//ekuma:bounded-bulk guarded by cap(list) <= limit and clears only up to high-water mark
 		clear(list[:high])
 	}
 	return list[:0]
@@ -116,6 +117,7 @@ func kept[T any](list []T, limit int) []T {
 	}
 	// The elements beyond the length can still point into the tree of the parse.
 	list = list[:cap(list)]
+	//ekuma:bounded-bulk guarded by cap(list) <= maxFreeList
 	clear(list)
 	return list[:0]
 }
@@ -124,10 +126,12 @@ func kept[T any](list []T, limit int) []T {
 func keptScopes(pool []*scope) []*scope {
 	// The elements beyond the length are records that were taken out of the pool, which can
 	// still point into the tree.
+	//ekuma:bounded-bulk scope pool bounded by parser nesting depth
 	clear(pool[len(pool):cap(pool)])
 	if cap(pool) > maxFreeScopes {
 		pool = append(make([]*scope, 0, maxFreeScopes), pool[:min(len(pool), maxFreeScopes)]...)
 	}
+	//ekuma:bounded-loop slice is capped to maxFreeScopes before the loop
 	for _, s := range pool {
 		if cap(s.names) > maxFreeNames {
 			s.names = nil

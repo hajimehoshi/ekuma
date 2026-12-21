@@ -95,9 +95,11 @@ var allLocales matcher
 // NewMatcher returns a matcher for an ordered subset of the available canonical locale identifiers.
 func NewMatcher(supported []string) matcher {
 	m := matcher{
+		//ekuma:bounded-alloc builds matcher over static CLDR locale list at init
 		available: make(map[string]bool, len(supported)),
 		likely:    likelyIndex{},
 	}
+	//ekuma:bounded-loop test-only constructor indexing an ordered subset of available CLDR locale identifiers
 	for _, name := range supported {
 		m.available[name] = true
 		m.likely.add(name)
@@ -124,8 +126,10 @@ func (m matcher) bestAvailableLocale(poller poll.Poller, s string) (string, bool
 			}
 		}
 		if m.contains(s) {
+			//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
 			return strings.Clone(s), true
 		}
+		//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
 		pos := strings.LastIndexByte(s, '-')
 		if pos < 0 {
 			return "", false
@@ -279,6 +283,7 @@ func (locales *languageLocales) exactForm(want LanguageID, language string, expl
 		script: want.Script,
 		region: want.Region,
 	}]
+	//ekuma:bounded-loop scans supported CLDR spellings of a single (language, script, region) tuple
 	for _, form := range forms {
 		if want.Language != language {
 			return form.name
@@ -323,6 +328,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 	if locales == nil {
 		return best.name, bestDistance
 	}
+	//ekuma:bounded-loop scans fixed CLDR supported locales for a single language
 	for _, candidate := range locales.ordered {
 		distance := candidate.distance(want, language)
 		if distance < bestDistance || distance == bestDistance && best.name != "" && candidate.preferredTo(best) {
@@ -368,6 +374,7 @@ func (m matcher) matchingLocale(poller poll.Poller, t Tag, bestFit bool) (string
 	if bestDistance == 0 {
 		return best, bestDistance
 	}
+	//ekuma:bounded-loop scans fixed CLDR related-languages distance list for one language
 	for lang, languageDistance := range cldr.RelatedLanguages(want.Language) {
 		if languageDistance >= bestDistance {
 			break
@@ -538,6 +545,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 // LookupField returns the field key of the records in m for the CLDR locale l, inheriting
 // the field from its ancestors.
 func LookupField(m cldr.Map, l CLDR, key string) (string, bool) {
+	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
 	for ok := true; ok; l, ok = Parent(l) {
 		r, ok := m.Lookup(string(l))
 		if !ok {

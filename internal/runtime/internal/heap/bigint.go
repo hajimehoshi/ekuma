@@ -108,6 +108,7 @@ func NewBigIntFromWords(words []big.Word, negative bool) Value {
 	}
 	o, magnitude := newBigIntObject(len(words))
 	magnitude = slices.Clip(magnitude)
+	//ekuma:bounded-bulk copies inline BigInt magnitude of at most BigIntInlineWords+1 words
 	copy(magnitude, words)
 	return o.init(magnitude, negative)
 }
@@ -148,12 +149,14 @@ func ValueAccumulateBigInt(v Value, words []big.Word, negative bool) Value {
 		// Exclusive BigInts retain the capacity of their own backing array across updates.
 		if room := i.Bits(); cap(room) >= len(words) {
 			magnitude := room[:len(words)]
+			//ekuma:bounded-bulk copies inline BigInt magnitude of at most BigIntInlineWords+1 words
 			copy(magnitude, words)
 			setBigIntWords(i, magnitude, negative)
 			return v
 		}
 	}
 	o, magnitude := newBigIntObject(len(words))
+	//ekuma:bounded-bulk copies inline BigInt magnitude of at most BigIntInlineWords+1 words
 	copy(magnitude, words)
 	o.flags = objExclusive
 	return o.init(magnitude, negative)
@@ -222,6 +225,7 @@ func ArithBigInt64(op BigIntOp, x, y int64) (Value, bool) {
 			return Value{}, false
 		}
 		r = 1
+		//ekuma:bounded-loop int64 exponentiation by squaring, at most 63 iterations
 		for b := x; ; {
 			if y&1 != 0 {
 				if r, ok = mul64(r, b); !ok {

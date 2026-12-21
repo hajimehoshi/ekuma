@@ -86,6 +86,7 @@ func typeOption(cx *engine.ExecutionContext, options *value.Object, name string)
 	}
 	c, okASCII := asciiLower(cx, s)
 	if !okASCII || !localetag.IsType(cx, c) {
+		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
 	return c, true
@@ -556,7 +557,9 @@ func (dtf *dateTimeFormatData) partitionDateTimePattern(cx *engine.ExecutionCont
 // formatDateTime implements FormatDateTime.
 func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x formattable) value.Value {
 	var b strings.Builder
+	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time pattern
 	for _, p := range dtf.partitionDateTimePattern(cx, x) {
+		//ekuma:bounded-stdlib concatenates short CLDR date-time parts for a single date
 		b.WriteString(p.Value)
 	}
 	return cx.NewStringBuilder(&b, false)
@@ -685,7 +688,9 @@ func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this value.Value, ar
 	dtf := thisDateTimeFormat(cx, this, "formatRange")
 	x, y := rangeArgs(cx, args)
 	var b strings.Builder
+	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time range pattern
 	for _, p := range dtf.partitionDateTimeRangePattern(cx, x, y) {
+		//ekuma:bounded-stdlib concatenates short CLDR date-time range parts
 		b.WriteString(p.Value)
 	}
 	return cx.NewStringBuilder(&b, false)

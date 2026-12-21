@@ -158,6 +158,7 @@ func trimRightZeros(poller poll.Poller, s string) string {
 	i := len(s)
 	for {
 		start := max(0, i-scanStep)
+		//ekuma:bounded-loop inner loop scans at most scanStep bytes per poll in outer loop
 		for i > start && s[i-1] == '0' {
 			i--
 		}
@@ -183,6 +184,7 @@ func Parse(poller poll.Poller, s string) Decimal {
 // ParseBacked is Parse for a string with an explicit backing buffer size.
 func ParseBacked(poller poll.Poller, text wtf8.BackedString) Decimal {
 	s := text.Str
+	//ekuma:bounded-wtf8 valid UTF-8 input or ASCII decimal digits
 	t := string(trimWhiteSpace(poller, wtf8.String(s), true, true))
 	if t == "" {
 		return Decimal{}
@@ -207,6 +209,7 @@ func ParseBacked(poller poll.Poller, text wtf8.BackedString) Decimal {
 			if len(digits)-1 > maxBits/bits.Len(uint(radix-1)) {
 				return inf(false)
 			}
+			//ekuma:bounded-stdlib SetString bounded to maxBits = 1100 bits
 			i, ok := new(big.Int).SetString("0"+digits, radix)
 			if !ok {
 				return nan()
@@ -270,7 +273,8 @@ func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
 	}
 	return Decimal{
 		digits: wtf8.OwnedBackedString(digits),
-		exp:    int(finalExp),
+		//ekuma:bounded-narrow bounded decimal exponent range
+		exp: int(finalExp),
 	}
 }
 
@@ -358,6 +362,7 @@ func roundedToNumber(poller poll.Poller, d Decimal, s string) Decimal {
 			neg: d.neg,
 		}
 	}
+	//ekuma:bounded-wtf8 validated ASCII numeric string
 	f := numconv.StringToNumber(poller, wtf8.String(s))
 	switch {
 	case math.IsInf(f, 0):
@@ -396,6 +401,7 @@ func (d Decimal) String() string {
 	if d.neg {
 		b.WriteByte('-')
 	}
+	//ekuma:bounded-stdlib Go fmt.Stringer helper used only for small decimals and tests
 	b.WriteString(d.plain())
 	return b.String()
 }
@@ -406,12 +412,14 @@ func (d Decimal) plain() string {
 		return "0"
 	}
 	if d.exp >= 0 {
+		//ekuma:bounded-stdlib called only for small compact/plural decimals
 		return d.digits.Str + strings.Repeat("0", d.exp)
 	}
 	n := len(d.digits.Str) + d.exp
 	if n > 0 {
 		return d.digits.Str[:n] + "." + d.digits.Str[n:]
 	}
+	//ekuma:bounded-stdlib called only for small compact/plural decimals
 	return "0." + strings.Repeat("0", -n) + d.digits.Str
 }
 
@@ -466,6 +474,7 @@ func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 		return prefix
 	}
 	if poller == nil || len(prefix)+zeros <= scanStep {
+		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
 		return prefix + strings.Repeat("0", zeros)
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -521,6 +530,7 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix str
 		return sb.String()
 	}
 	if poller == nil || len(prefix)+zeros+len(suffix) <= scanStep {
+		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
 		return prefix + strings.Repeat("0", zeros) + suffix
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -705,6 +715,7 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 	var e int
 	var final Decimal
 	if x.digits.Str == "" {
+		//ekuma:bounded-stdlib bounded by MaximumSignificantDigits (<= 21)
 		coefficient = wtf8.OwnedBackedString(strings.Repeat("0", p))
 	} else {
 		e = x.magnitude()
@@ -732,6 +743,7 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 	}
 	if e < p-1 && maxP > minP {
 		cut := maxP - minP
+		//ekuma:bounded-loop trims at most maxP - minP trailing zeros (<= 20 significant digits)
 		for cut > 0 && s[len(s)-1] == '0' {
 			s = s[:len(s)-1]
 			cut--
@@ -769,6 +781,7 @@ func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRo
 		intDigits = len(s)
 	}
 	cut := maxF - minF
+	//ekuma:bounded-loop trims at most maxF - minF trailing zeros (<= 100 fraction digits)
 	for cut > 0 && s[len(s)-1] == '0' {
 		s = s[:len(s)-1]
 		cut--

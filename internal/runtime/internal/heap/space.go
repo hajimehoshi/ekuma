@@ -212,5 +212,6 @@ func SpaceInternedStringCount(sp *Space) int {
 // SpaceBuiltinHolders returns a copy of the objects that received a private shape during built-in
 // initialization.
 func SpaceBuiltinHolders(sp *Space) []*Object {
+	//ekuma:bounded-stdlib clones fixed built-in holder table
 	return slices.Clone(sp.builtins.objects)
 }

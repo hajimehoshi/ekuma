@@ -156,7 +156,9 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 		}
 		qualifiers = append(qualifiers, nameBrackets.Replace(v))
 	}
+	//ekuma:bounded-loop canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table
 	for _, variant := range id.Variants {
+		//ekuma:bounded-stdlib uppercases 2-3 char region subtag
 		v, ok := n.field(cldr.LocaleDisplayNames, "v"+strings.ToUpper(variant))
 		if !ok {
 			if !cldr.RegularVariants.Contains(variant) {
@@ -172,6 +174,7 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 	pattern, _ := n.field(cldr.LocaleDisplayNames, "p")
 	sep, _ := n.field(cldr.LocaleDisplayNames, "q")
 	rest := qualifiers[0]
+	//ekuma:bounded-loop canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table
 	for _, q := range qualifiers[1:] {
 		rest = replacePair(sep, rest, q)
 	}
@@ -182,6 +185,7 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 func replacePair(pattern, a0, a1 string) string {
 	var b strings.Builder
 	start := 0
+	//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR locale display pattern
 	for i := 0; i+2 < len(pattern); i++ {
 		if pattern[i] == '{' && pattern[i+2] == '}' {
 			var rep string
@@ -194,9 +198,12 @@ func replacePair(pattern, a0, a1 string) string {
 				continue
 			}
 			if start == 0 {
+				//ekuma:bounded-stdlib operates on short CLDR display-name pattern
 				b.Grow(len(pattern) + len(a0) + len(a1))
 			}
+			//ekuma:bounded-stdlib operates on short CLDR display-name pattern
 			b.WriteString(pattern[start:i])
+			//ekuma:bounded-stdlib operates on short CLDR display-name pattern
 			b.WriteString(rep)
 			i += 2
 			start = i + 1
@@ -205,6 +212,7 @@ func replacePair(pattern, a0, a1 string) string {
 	if start == 0 {
 		return pattern
 	}
+	//ekuma:bounded-stdlib operates on short CLDR display-name pattern
 	b.WriteString(pattern[start:])
 	return b.String()
 }

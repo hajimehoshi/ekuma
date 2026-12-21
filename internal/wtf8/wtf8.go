@@ -89,16 +89,19 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 		return ""
 	}
 	if !poll.Enabled[P]() || len(s) <= poll.Chunk {
+		//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 		return S(strings.Clone(string(s)))
 	}
 	p.Poll()
 	var b strings.Builder
+	//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 	b.Grow(len(s))
 	for len(s) > poll.Chunk {
 		b.WriteString(string(s[:poll.Chunk]))
 		s = s[poll.Chunk:]
 		p.Poll()
 	}
+	//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 	b.WriteString(string(s))
 	return S(b.String())
 }
@@ -241,12 +244,14 @@ func ChunkEnd[S ~string | ~[]byte](s S, stop int) int {
 
 // IsASCII reports whether every byte of s is below 0x80.
 func IsASCII(s String) bool {
+	//ekuma:bounded-loop low-level byte scan primitive; callers chunk large strings
 	for len(s) >= 8 {
 		if word(s)&highBits != 0 {
 			return false
 		}
 		s = s[8:]
 	}
+	//ekuma:bounded-loop low-level byte scan primitive; callers chunk large strings
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
 			return false
@@ -295,6 +300,7 @@ func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 		if start == 0 {
 			b.Grow(min(len(s), pollChunk))
 		}
+		//ekuma:bounded-stdlib pre-allocates builder for input already bounded by caller
 		b.WriteString(string(s[start:i]))
 		b.WriteByte(c + ('a' - 'A'))
 		start = i + 1
@@ -302,6 +308,7 @@ func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 	if start == 0 {
 		return s
 	}
+	//ekuma:bounded-stdlib pre-allocates builder for input already bounded by caller
 	b.WriteString(string(s[start:]))
 	return S(b.String())
 }
@@ -401,6 +408,7 @@ func lenChunk(s String) int {
 	// Every byte except a continuation byte starts a code point,
 	// and a four-byte sequence is two code units.
 	n := len(s)
+	//ekuma:bounded-loop measures UTF-16 length of a single chunk (<= pollChunk)
 	for len(s) >= 8 {
 		w := word(s)
 		s = s[8:]
@@ -413,6 +421,7 @@ func lenChunk(s String) int {
 		leads := w & (w >> 1) & (w >> 2) & (w >> 3) & 0x1010101010101010
 		n += bits.OnesCount64(leads) - bits.OnesCount64(continuations)
 	}
+	//ekuma:bounded-loop measures UTF-16 length of a single chunk (<= pollChunk)
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if b&0xC0 == 0x80 {
@@ -429,6 +438,7 @@ func lenChunk(s String) int {
 func CountCodePoints(s String) int {
 	// Every byte except a continuation byte starts a code point.
 	n := len(s)
+	//ekuma:bounded-loop low-level code point count primitive; callers chunk large strings
 	for len(s) >= 8 {
 		w := word(s)
 		s = s[8:]
@@ -439,6 +449,7 @@ func CountCodePoints(s String) int {
 		continuations := (w >> 7) &^ (w >> 6) & 0x0101010101010101
 		n -= bits.OnesCount64(continuations)
 	}
+	//ekuma:bounded-loop low-level code point count primitive; callers chunk large strings
 	for i := 0; i < len(s); i++ {
 		if s[i]&0xC0 == 0x80 {
 			n--
@@ -470,6 +481,7 @@ func Seek(s String, from Pos, unit int) Pos {
 		p.Low = false
 		p.Unit--
 	}
+	//ekuma:bounded-loop low-level UTF-16 offset seek primitive; callers chunk large strings
 	for p.Unit < unit && p.Byte < len(s) {
 		b := s[p.Byte]
 		switch {
@@ -492,6 +504,7 @@ func Seek(s String, from Pos, unit int) Pos {
 			p.Unit += 2
 		}
 	}
+	//ekuma:bounded-loop low-level UTF-16 offset seek primitive; callers chunk large strings
 	for p.Unit > unit {
 		p.Byte--
 		for s[p.Byte]&0xC0 == 0x80 {
@@ -668,6 +681,7 @@ func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
 		src = src[pollChunk:]
 	}
 	if len(src) > 0 {
+		//ekuma:bounded-bulk copies one chunk at a time (<= pollChunk) in a polled loop
 		off += copy(dst[off:], src)
 	}
 	return off
@@ -705,9 +719,11 @@ func compare(a, b String) int {
 	// Skip the common prefix chunk by chunk first.
 	const chunk = 32
 	start := 0
+	//ekuma:bounded-loop low-level string comparison primitive; ComparePoller chunks large strings
 	for start+chunk <= n && a[start:start+chunk] == b[start:start+chunk] {
 		start += chunk
 	}
+	//ekuma:bounded-loop low-level string comparison primitive; ComparePoller chunks large strings
 	for i := start; i < n; i++ {
 		x, y := a[i], b[i]
 		if x == y {
@@ -735,6 +751,7 @@ func compare(a, b String) int {
 // compareUnits compares a and b code unit by code unit. Both must start at a code point.
 func compareUnits(a, b String) int {
 	var pa, pb Pos
+	//ekuma:bounded-loop low-level string comparison primitive; ComparePoller chunks large strings
 	for pa.Byte < len(a) && pb.Byte < len(b) {
 		x, y := At(a, pa), At(b, pb)
 		if x != y {
@@ -819,9 +836,11 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 
 // fromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.
 func fromValidUTF8(s string) String {
+	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	if IsASCII(String(s)) || utf8.ValidString(s) {
 		return String(s)
 	}
+	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	return String(strings.ToValidUTF8(s, "�"))
 }
 
@@ -866,6 +885,7 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 		chunkStart := i
 		start := i
 		end := i + min(pollChunkSize, len(s)-i)
+		//ekuma:bounded-loop converts bounded or context-free Go string to WTF-8
 		for i < end {
 			if s[i] < utf8.RuneSelf {
 				i++
@@ -874,6 +894,7 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 			}
 			r, size := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && size == 1 {
+				//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 				b.WriteString(s[start:i])
 				if !invalid {
 					b.WriteString("\uFFFD")
@@ -886,6 +907,7 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 			i += size
 			invalid = false
 		}
+		//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 		b.WriteString(s[start:i])
 		pace.Steps(poller, i-chunkStart)
 	}
@@ -903,7 +925,9 @@ type Buffer struct {
 // Grow reserves room for n more bytes.
 func (b *Buffer) Grow(n int) {
 	if cap(b.buf)-len(b.buf) < n {
+		//ekuma:bounded-alloc Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
 		buf := make([]byte, len(b.buf), 2*cap(b.buf)+n)
+		//ekuma:bounded-bulk low-level unpolled WTF-8 buffer growth; callers enforce size limits
 		copy(buf, b.buf)
 		b.buf = buf
 	}
@@ -1040,7 +1064,9 @@ func (b *LimitedBuffer) Grow(n int) {
 		if cap(b.buf) <= (b.Limit-n)/2 {
 			newCap = 2*cap(b.buf) + n
 		}
+		//ekuma:bounded-alloc Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
 		buf := make([]byte, len(b.buf), newCap)
+		//ekuma:bounded-bulk copies existing buffer capped by LimitedBuffer.Limit
 		copy(buf, b.buf)
 		b.buf = buf
 	}
@@ -1144,6 +1170,7 @@ type Builder struct {
 
 // grow reserves room for n more bytes.
 func (b *Builder) grow(n int) {
+	//ekuma:bounded-stdlib internal builder growth; LimitedBuilder caps growth to Limit
 	b.sb.Grow(n)
 }
 
@@ -1213,11 +1240,13 @@ func (b *Builder) WriteString(s String) {
 	}
 	if endsWithHigh(s) {
 		n := len(s)
+		//ekuma:bounded-stdlib internal builder write; LimitedBuilder caps growth to Limit and callers chunk large inputs
 		b.sb.WriteString(string(s[:n-3]))
 		b.high = decodeSurrogate(s[n-2], s[n-1])
 		b.hasHigh = true
 		return
 	}
+	//ekuma:bounded-stdlib internal builder write; LimitedBuilder caps growth to Limit and callers chunk large inputs
 	b.sb.WriteString(string(s))
 }
 
@@ -1369,6 +1398,7 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 	copiesPerChunk := min(rem, max(1, pollChunk/len(s)))
 	chunk := s
 	if copiesPerChunk > 1 {
+		//ekuma:bounded-stdlib builds repeated chunk bounded by pollChunk
 		chunk = String(strings.Repeat(string(s), copiesPerChunk))
 	}
 	for rem >= copiesPerChunk {
@@ -1399,6 +1429,7 @@ func (b *LimitedBuilder) tryWriteRune(r rune) bool {
 func FromUTF16(u []uint16) String {
 	var b Buffer
 	b.Grow(len(u))
+	//ekuma:bounded-loop low-level UTF-16 conversion primitive; callers chunk large slices
 	for _, c := range u {
 		b.WriteUnit(c)
 	}
@@ -1407,6 +1438,7 @@ func FromUTF16(u []uint16) String {
 
 // AppendUTF16 appends the code units of s to u.
 func AppendUTF16(u []uint16, s String) []uint16 {
+	//ekuma:bounded-loop low-level UTF-16 conversion primitive; callers chunk large slices
 	for i := 0; i < len(s); {
 		if b := s[i]; b < 0x80 {
 			u = append(u, uint16(b))

@@ -18,6 +18,8 @@ import (
 )
 
 // getIterator implements GetIterator and returns the iterator and its next method.
+//
+//ekuma:bounded-recursion recurses at most once from async=true to async=false (depth <= 2)
 func (cx *ExecutionContext) getIterator(v heap.Value, async bool) (it, next heap.Value) {
 	var m *heap.Object
 	if async {
@@ -553,6 +555,7 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 	// Only a callback that stops or throws closes the iterator.
 	var closeNeeded bool
 	ok := cx.protect(func() {
+		//ekuma:bounded-loop calls cx.iteratorStep on every iteration which polls when interrupted
 		for {
 			e, ok := step()
 			if !ok {

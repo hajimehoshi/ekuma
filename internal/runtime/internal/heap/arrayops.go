@@ -25,6 +25,7 @@ func RealmFillElements(r *RealmPart, o *Object, n, start, end int64, v Value) (f
 	if end > int64(denseSliceLimit()) {
 		return false, true
 	}
+	//ekuma:bounded-narrow start bounded by o.ElemCount() and end by denseSliceLimit
 	s, e := int(start), int(end)
 	if !o.elemsFit(int64(max(e, ObjectElemCount(o))), v.o == numberObject) {
 		return false, false
@@ -183,6 +184,7 @@ func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) 
 	if count == 0 {
 		return true
 	}
+	//ekuma:bounded-narrow checked to, from, count against int64(o.ElemCount()) (an int)
 	t, f, c := int(to), int(from), int(count)
 	if o.isPackedInts() {
 		if t != f {
@@ -245,6 +247,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 	if end < i {
 		for i > end && i < int64(len(elems)) {
 			stop := max(end, (i&^(poll.Interval-1))-1)
+			//ekuma:bounded-loop inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
 			for ; i > stop; i-- {
 				e := elems[i]
 				if e.IsHole() {
@@ -262,6 +265,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 	}
 	for i < end && i < int64(len(elems)) {
 		stop := min(end, int64(len(elems)), (i|(poll.Interval-1))+1)
+		//ekuma:bounded-loop inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
 		for ; i < stop; i++ {
 			e := elems[i]
 			if e.IsHole() {
@@ -444,6 +448,7 @@ func RealmCopyElementsReversed(r *RealmPart, o *Object) (*Object, bool) {
 		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(n, 0)
 			dst := a.valueElems()
+			//ekuma:bounded-loop all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversed/reverseCopy
 			for i := range dst {
 				dst[i] = Number(float64(ints[n-1-i]))
 			}
@@ -456,6 +461,7 @@ func RealmCopyElementsReversed(r *RealmPart, o *Object) (*Object, bool) {
 		if n <= MaxInlineObjectValues && int64(n) <= maxDenseValueSliceLen.Load() {
 			a := r.NewArrayWithRoom(n, 0)
 			dst := a.valueElems()
+			//ekuma:bounded-loop all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversed/reverseCopy
 			for i := range dst {
 				dst[i] = Number(nums[n-1-i])
 			}
@@ -470,6 +476,7 @@ func RealmCopyElementsReversed(r *RealmPart, o *Object) (*Object, bool) {
 		}
 		a := r.NewArrayWithRoom(n, 0)
 		dst := a.valueElems()
+		//ekuma:bounded-loop all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversed/reverseCopy
 		for i := range dst {
 			dst[i] = elems[n-1-i]
 		}
@@ -521,12 +528,14 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 	}
 	p := &r.Poller
 	if newLen <= MaxInlineObjectValues && newLen <= maxDenseValueSliceLen.Load() {
+		//ekuma:bounded-narrow newLen bounded by denseSliceLimit and start+skip <= n == len(elems)
 		s, rest := int(start), int(start+skip)
 		if o.isPackedInts() {
 			src := o.int32Elems()
 			a := r.NewArrayWithRoom(int(newLen), 0)
 			dst := a.valueElems()
 			boxInts(p, dst[:s], src[:s])
+			//ekuma:bounded-bulk guarded by newLen <= MaxInlineObjectValues
 			copy(dst[s:], items)
 			boxInts(p, dst[s+len(items):], src[rest:])
 			return a, true
@@ -536,6 +545,7 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 			a := r.NewArrayWithRoom(int(newLen), 0)
 			dst := a.valueElems()
 			boxNums(p, dst[:s], src[:s])
+			//ekuma:bounded-bulk guarded by newLen <= MaxInlineObjectValues
 			copy(dst[s:], items)
 			boxNums(p, dst[s+len(items):], src[rest:])
 			return a, true
@@ -546,8 +556,11 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 		}
 		a := r.NewArrayWithRoom(int(newLen), 0)
 		dst := a.valueElems()
+		//ekuma:bounded-bulk guarded by newLen <= MaxInlineObjectValues
 		copy(dst[:s], elems[:s])
+		//ekuma:bounded-bulk guarded by newLen <= MaxInlineObjectValues
 		copy(dst[s:], items)
+		//ekuma:bounded-bulk guarded by newLen <= MaxInlineObjectValues
 		copy(dst[s+len(items):], elems[rest:])
 		return a, true
 	}
@@ -561,6 +574,7 @@ func RealmCopyElementsSpliced(r *RealmPart, o *Object, n, start, skip int64, ite
 	if n >= poll.Interval && newLen <= poll.Interval {
 		p.Poll()
 	}
+	//ekuma:bounded-narrow newLen bounded by denseSliceLimit and start+skip <= n == len(elems)
 	s, rest := int(start), int(start+skip)
 	if o.isPackedInts() {
 		src := o.int32Elems()
@@ -591,6 +605,7 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		return nil, false
 	}
 	n := length - del + int64(len(items))
+	//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 	if n > MaxArrayIndex+1 || int64(int(n)) != n {
 		return nil, false
 	}
@@ -612,6 +627,7 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		case del == 0:
 			removed = r.NewArray(nil)
 		case del <= MaxInlineObjectValues:
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			removed = r.NewArrayWithRoom(int(del), 0)
 			boxInts(&r.Poller, removed.valueElems(), ints[start:start+del])
 		default:
@@ -619,13 +635,17 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		}
 		switch kind {
 		case itemsInts:
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			splicePacked(r, o, ints, int(start), int(del), items)
 		case itemsNums:
 			o.widenIntsToNums()
 			o.ownNums()
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			splicePacked(r, o, o.float64Elems(), int(start), int(del), items)
 		default:
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			o.unpackNums(max(len(items)-int(del), 0))
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			r.spliceBoxed(o, int(start), int(del), items)
 		}
 		return removed, true
@@ -638,6 +658,7 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		case del == 0:
 			removed = r.NewArray(nil)
 		case del <= MaxInlineObjectValues:
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			removed = r.NewArrayWithRoom(int(del), 0)
 			boxNums(&r.Poller, removed.valueElems(), nums[start:start+del])
 		default:
@@ -645,9 +666,12 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		}
 		if numeric {
 			o.ownNums()
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			splicePacked(r, o, o.float64Elems(), int(start), int(del), items)
 		} else {
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			o.unpackNums(max(len(items)-int(del), 0))
+			//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 			r.spliceBoxed(o, int(start), int(del), items)
 		}
 		return removed, true
@@ -662,6 +686,7 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 	default:
 		removed = r.NewArray(appendSlice(&r.Poller, nil, elems[start:start+del]))
 	}
+	//ekuma:bounded-narrow checked int64(int(n)) == n and start+del <= length == o.ElemCount()
 	r.spliceBoxed(o, int(start), int(del), items)
 	return removed, true
 }
@@ -688,6 +713,7 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 	} else {
 		elems = elems[:max(len(elems), newLen)]
 		if end != newEnd {
+			//ekuma:bounded-bulk in-place tail shift bounded by poll.Interval
 			copy(elems[newEnd:], tail)
 		}
 		writePacked(&r.Poller, elems[start:newEnd], items)
@@ -731,8 +757,10 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	} else {
 		elems = elems[:max(n, newLen)]
 		if del != k {
+			//ekuma:bounded-bulk in-place tail shift and item copy each bounded by poll.Interval
 			copy(elems[start+k:], elems[start+del:n])
 		}
+		//ekuma:bounded-bulk in-place tail shift and item copy each bounded by poll.Interval
 		copy(elems[start:], items)
 		// The storage that the elements keep still holds the values past the new length.
 		if tail := elems[newLen:]; len(tail) == 1 {
@@ -796,7 +824,9 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			elems := dst.valueElems()
 			switch classifyItems(&r.Poller, elems) {
 			case itemsInts:
+				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				if int(total) >= packedIntThreshold {
+					//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 					packed := poll.MakeSlice[int32](&r.Poller, int(total))
 					writeInts(&r.Poller, packed, elems)
 					Copy(&r.Poller, packed[len(elems):], ints)
@@ -804,6 +834,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 					dst.length = total
 					return true
 				}
+				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				widenInts(&r.Poller, packed[len(elems):], ints)
@@ -811,6 +842,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 				dst.length = total
 				return true
 			case itemsNums:
+				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				widenInts(&r.Poller, packed[len(elems):], ints)
@@ -824,13 +856,17 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 		}
 		old := dst.valueElems()
 		oldLen := len(old)
+		//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 		reallocated := int(total) > cap(old) || dst.pinned&sharedElems != 0
 		var elems []Value
 		if reallocated {
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			elems = poll.MakeSliceCap[Value](&r.Poller, int(total), room)
 			Copy(&r.Poller, elems, old)
 		} else {
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			elems = old[:int(total)]
 		}
 		boxInts(&r.Poller, elems[oldLen:], ints)
@@ -868,6 +904,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			}
 			elems := dst.valueElems()
 			if allNumeric(&r.Poller, elems) {
+				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				Copy(&r.Poller, packed[len(elems):], nums)
@@ -881,13 +918,17 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 		}
 		old := dst.valueElems()
 		oldLen := len(old)
+		//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 		reallocated := int(total) > cap(old) || dst.pinned&sharedElems != 0
 		var elems []Value
 		if reallocated {
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			elems = poll.MakeSliceCap[Value](&r.Poller, int(total), room)
 			Copy(&r.Poller, elems, old)
 		} else {
+			//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 			elems = old[:int(total)]
 		}
 		boxNums(&r.Poller, elems[oldLen:], nums)
@@ -970,6 +1011,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 		// The caller continues from there.
 		j, n = stop, stop
 	}
+	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
 	for k := i; k < n; k++ {
 		if !elems[k].IsHole() {
 			return k
@@ -1014,6 +1056,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	elems := o.valueElems()
 	k := min(i, int64(len(elems))-1)
 	j := max(end, k-poll.Interval, -1)
+	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
 	for ; k > j; k-- {
 		if !elems[k].IsHole() {
 			return k

@@ -130,6 +130,7 @@ func write4Digits(buf []byte, v uint32) {
 // formatDigitsU64 writes the decimal digits of d right-aligned into buf and returns the start index.
 func formatDigitsU64(buf *[20]byte, d uint64) int {
 	pos := 20
+	//ekuma:bounded-loop divides uint64 by 10^8 per iteration (at most 2 iterations)
 	for d >= 100000000 {
 		q := d / 100000000
 		rem := uint32(d - q*100000000)

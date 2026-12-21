@@ -282,6 +282,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		e = p.parseExpressionIn()
 	}
 	if id, ok := e.(*ast.Identifier); ok && p.t.kind == tColon && !id.Parenthesized && id.EndOff == p.prevEnd {
+		//ekuma:bounded-loop walks active label stack bounded by parser maxDepth
 		for _, l := range p.labels[p.f.labelBase:] {
 			if l.name == id.Name {
 				p.fail(int(id.StartOff), "label '"+id.Name+"' has already been declared")
@@ -343,6 +344,7 @@ func (p *parser) checkUsingAllowed(ctx stmtCtx) {
 
 // markLoopLabels marks the last run labels as labels of an iteration statement.
 func (p *parser) markLoopLabels(run int) {
+	//ekuma:bounded-loop marks consecutive labels on one loop bounded by parser maxDepth
 	for i := len(p.labels) - run; i < len(p.labels); i++ {
 		p.labels[i].loop = true
 	}
@@ -619,6 +621,7 @@ func (p *parser) parseBreakContinue() ast.Stmt {
 		})
 		p.checkIdent(id.Name, id.StartOff, false)
 		found := false
+		//ekuma:bounded-loop walks active label stack bounded by parser maxDepth
 		for _, l := range p.labels[p.f.labelBase:] {
 			if l.name != id.Name {
 				continue

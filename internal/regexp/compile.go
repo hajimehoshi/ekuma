@@ -60,7 +60,9 @@ type class struct {
 
 func newClass(s charSet) *class {
 	c := &class{set: s}
+	//ekuma:bounded-loop breaks as soon as s[i+1] >= 0x80 so both loops visit at most 128 ASCII code points
 	for i := 0; i < len(s); i += 2 {
+		//ekuma:bounded-loop breaks as soon as s[i+1] >= 0x80 so both loops visit at most 128 ASCII code points
 		for r := s[i]; r <= s[i+1] && r < 0x80; r++ {
 			c.ascii[r>>6] |= 1 << (r & 63)
 		}
@@ -437,12 +439,14 @@ func (c *compiler) literalRun(run []rune) {
 			c.emit(inst{op: iChar, n: int32(first)})
 		default:
 			idx := len(c.prog.strs)
+			//ekuma:bounded-wtf8 surrogate-pair-merged literal run via wtf8.AppendRune
 			c.prog.strs = append(c.prog.strs, wtf8.String(b))
 			c.emit(inst{op: iStr, n: int32(idx)})
 		}
 		b = b[:0]
 		nchars = 0
 	}
+	//ekuma:bounded-loop only called from seq with len(run) capped at sourcePage
 	for k := 0; k < len(run); k++ {
 		r := run[k]
 		if !c.unicode && isHigh(r) && k+1 < len(run) && isLow(run[k+1]) {
@@ -728,6 +732,7 @@ func (c *compiler) analyze(root *node) {
 		case iStr:
 			c.prog.whole = c.prog.strs[i.n] == c.prog.prefix
 		case iChar:
+			//ekuma:bounded-wtf8 single code point from wtf8.AppendRune
 			c.prog.whole = wtf8.String(wtf8.AppendRune(nil, rune(i.n))) == c.prog.prefix
 		}
 	}
@@ -776,6 +781,7 @@ done:
 	if len(b) <= len(c.prog.prefix) {
 		return
 	}
+	//ekuma:bounded-wtf8 ASCII case-folded literal bytes
 	c.prog.foldPrefix = wtf8.String(b)
 	c.prog.foldPrefixKey = c.rareByte(c.prog.foldPrefix)
 	if allConsumed && c.prog.ncaps == 2 {
@@ -828,6 +834,7 @@ func (c *compiler) analyzeNeed(root *node) {
 	var b []byte
 	end := func() {
 		if len(b) > len(c.prog.need) {
+			//ekuma:bounded-wtf8 non-surrogate scalar run encoded via wtf8.AppendRune
 			c.prog.need, c.prog.needMin, c.prog.needMax = wtf8.String(b), runLo, runHi
 		}
 		b = b[:0]
@@ -961,11 +968,13 @@ func mulMax(a, n int) int {
 // markLeads marks the bytes that a position holding a character from lo to hi can start with.
 func markLeads(t *[256]bool, lo, hi rune, unicodeMode bool) {
 	segs := [][2]rune{{0, 0x7F}, {0x80, 0x7FF}, {0x800, 0xFFFF}, {0x10000, maxRune}}
+	//ekuma:bounded-loop iterates 4 fixed UTF-8 byte-length segments and byte range lead(a)..lead(b) (<= 256)
 	for _, sg := range segs {
 		a, b := max(lo, sg[0]), min(hi, sg[1])
 		if a > b {
 			continue
 		}
+		//ekuma:bounded-loop iterates 4 fixed UTF-8 byte-length segments and byte range lead(a)..lead(b) (<= 256)
 		for x := lead(a); x <= lead(b); x++ {
 			t[x] = true
 		}

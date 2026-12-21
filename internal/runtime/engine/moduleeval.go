@@ -496,6 +496,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 	var listed map[*Module]bool
 	add := func(dep *Module) {
 		if listed == nil && len(list) < minListedSet {
+			//ekuma:bounded-stdlib bounded by module graph size
 			if !slices.Contains(list, dep) {
 				list = append(list, dep)
 			}
@@ -503,6 +504,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 		}
 		if listed == nil {
 			listed = make(map[*Module]bool, 2*minListedSet)
+			//ekuma:bounded-loop copies at most minListedSet (16) elements when promoting slice to set
 			for _, m := range list {
 				listed[m] = true
 			}
@@ -578,6 +580,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 	}
 	appendUnique := func(f *frame, dep *Module) {
 		if f.resSet == nil && len(f.res) < minListedSet {
+			//ekuma:bounded-stdlib slices.Contains bounded to minListedSet (16)
 			if !slices.Contains(f.res, dep) {
 				f.res = append(f.res, dep)
 			}
@@ -585,6 +588,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 		}
 		if f.resSet == nil {
 			f.resSet = make(map[*Module]bool, 2*minListedSet)
+			//ekuma:bounded-loop copies at most minListedSet (16) elements when promoting slice to set
 			for _, d := range f.res {
 				f.resSet[d] = true
 			}
@@ -833,6 +837,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			}
 		}
 	}
+	//ekuma:bounded-stdlib sorts async parent module list
 	slices.SortFunc(execList, func(a, b *Module) int {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)

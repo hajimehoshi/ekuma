@@ -523,6 +523,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		text := fill.String()
 		fl := int64(fill.StringLength())
 		reps := need / fl
+		//ekuma:bounded-narrow checked target <= MaxStringLength (need, reps, rem <= MaxStringLength)
 		if int64(int(reps)) != reps {
 			cx.ThrowRangeError("invalid string length")
 		}
@@ -556,6 +557,7 @@ func copyASCIIString(dst []byte, s value.Value) int {
 		b := shortstrings.Bytes(data)
 		return copy(dst, b[:n])
 	}
+	//ekuma:bounded-bulk called only on stack buffers <= chunkSize (4096)
 	return copy(dst, s.String())
 }
 
@@ -565,6 +567,7 @@ func fillASCIIBytes(dst []byte, fill value.Value) {
 	}
 	n := copyASCIIString(dst, fill)
 	for k := n; k < len(dst); k *= 2 {
+		//ekuma:bounded-bulk called only on stack buffers <= chunkSize (4096)
 		copy(dst[k:], dst[:k])
 	}
 }
@@ -575,6 +578,7 @@ func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
 		text = text[poll.Interval:]
 		poller.Poll()
 	}
+	//ekuma:bounded-stdlib chunks WriteString to <= poll.Interval with polling between chunks
 	b.WriteString(text)
 }
 
@@ -700,6 +704,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 			for i := 0; i < len(v); {
 				pacer.Step(cx)
 				end := wtf8.ChunkEnd(v, i+min(mapChunk, len(v)-i))
+				//ekuma:bounded-stdlib chunked by mapChunk (64 KiB)
 				j := strings.IndexByte(string(v[i:end]), '"')
 				if j < 0 {
 					if !b.TryWriteString(cx, v[i:end]) {
@@ -1194,6 +1199,7 @@ func appendStringPart(cx *engine.ExecutionContext, parts []value.Value, length i
 // unitStrings sets the elements of out to the strings of the code units of s from the index start
 // on.
 func unitStrings(cx *engine.ExecutionContext, out []value.Value, s value.Value, start int) {
+	//ekuma:bounded-loop caller chunks len(out) <= poll.Interval and calls cx.Poll() between chunks
 	for i := range out {
 		out[i] = cx.UnitString(s.UnitAt(cx, start+i))
 	}
@@ -1237,6 +1243,7 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 		end := pos + min(mapChunk, n-pos)
 		i := pos
 		if toUpper {
+			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; end-i >= 8; i += 8 {
 				s := src[i : i+8]
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
@@ -1245,12 +1252,14 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 					return i
 				}
 			}
+			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; i < end; i++ {
 				if c := src[i]; c >= 'a' && c <= 'z' {
 					return i
 				}
 			}
 		} else {
+			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; end-i >= 8; i += 8 {
 				s := src[i : i+8]
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
@@ -1259,6 +1268,7 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 					return i
 				}
 			}
+			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; i < end; i++ {
 				if c := src[i]; c >= 'A' && c <= 'Z' {
 					return i
@@ -1273,12 +1283,14 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 func mapASCIICaseBytes(dst []byte, src string, toUpper bool) {
 	i := 0
 	if toUpper {
+		//ekuma:bounded-loop callers chunk len(src) <= 1024 and poll every mapChunk bytes
 		for ; i+8 <= len(src); i += 8 {
 			s := src[i : i+8]
 			w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 				uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
 			binary.LittleEndian.PutUint64(dst[i:], shortstrings.ToUpperASCII(w))
 		}
+		//ekuma:bounded-loop callers chunk len(src) <= 1024 and poll every mapChunk bytes
 		for ; i < len(src); i++ {
 			c := src[i]
 			if c >= 'a' && c <= 'z' {
@@ -1287,12 +1299,14 @@ func mapASCIICaseBytes(dst []byte, src string, toUpper bool) {
 			dst[i] = c
 		}
 	} else {
+		//ekuma:bounded-loop callers chunk len(src) <= 1024 and poll every mapChunk bytes
 		for ; i+8 <= len(src); i += 8 {
 			s := src[i : i+8]
 			w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 				uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
 			binary.LittleEndian.PutUint64(dst[i:], shortstrings.ToLowerASCII(w))
 		}
+		//ekuma:bounded-loop callers chunk len(src) <= 1024 and poll every mapChunk bytes
 		for ; i < len(src); i++ {
 			c := src[i]
 			if c >= 'A' && c <= 'Z' {
@@ -1433,6 +1447,7 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 		if !ok || b.Len()+len(out) > limit {
 			return "", false
 		}
+		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
 		b.WriteString(out)
 		start += n
 		cx.Poll()
@@ -1446,6 +1461,7 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 		if !ok || b.Len()+len(out) > limit {
 			return "", false
 		}
+		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
 		b.WriteString(out)
 	}
 	return b.String(), true
@@ -1484,9 +1500,12 @@ const repeatChunk = 1 << 20
 func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.String {
 	total := len(s) * count
 	if total <= repeatChunk {
+		//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
+		//ekuma:bounded-wtf8 non-pair-joining repetition of canonical WTF-8 string
 		return wtf8.String(strings.Repeat(string(s), count))
 	}
 	var b strings.Builder
+	//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
 	b.Grow(repeatChunk)
 	for b.Len() < total {
 		if b.Len() > 0 {
@@ -1497,6 +1516,7 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 			// and a maximum-length result fit together in wasm memory.
 			prefix := b.String()
 			b.Reset()
+			//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
 			b.Grow(min(2*len(prefix), total))
 			writeStringChunks(cx, &b, prefix)
 			cx.Poll()
@@ -1512,5 +1532,6 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 		n := min(len(src)-offset, total-b.Len(), b.Cap()-b.Len(), poll.Interval)
 		b.WriteString(src[offset : offset+n])
 	}
+	//ekuma:bounded-wtf8 non-pair-joining repetition of canonical WTF-8 string
 	return wtf8.String(b.String())
 }

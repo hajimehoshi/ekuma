@@ -45,9 +45,11 @@ func (hebrew) newYear(y int) int64 {
 
 func (c hebrew) yearOf(d int64) int {
 	y := limits.NarrowInt(floorDiv((d-hebrewEpoch)*98496, 35975351)) + 1
+	//ekuma:bounded-loop adjusts linear Hebrew year estimate by at most 1-2 years
 	for d < c.newYear(y) {
 		y--
 	}
+	//ekuma:bounded-loop adjusts linear Hebrew year estimate by at most 1-2 years
 	for d >= c.newYear(y+1) {
 		y++
 	}

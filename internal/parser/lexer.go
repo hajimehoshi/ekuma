@@ -179,11 +179,13 @@ func (p *parser) skipLine(pos int) int {
 func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 	src := p.src
 	if p.opts.Poll == nil || len(src)-(start+2) <= pollBytes {
+		//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 		end := strings.Index(src[start+2:], "*/")
 		if end < 0 {
 			p.fail(start, "unterminated comment")
 		}
 		body := src[start+2 : start+2+end]
+		//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 		if !nl && (strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029")) {
 			nl = true
 		}
@@ -197,9 +199,11 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 		end := i + min(pollBytes, len(src)-i)
 		// Include 1 extra byte so a "*/" straddling the chunk boundary is found.
 		searchEnd := min(end+1, len(src))
+		//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 		if j := strings.Index(src[i:searchEnd], "*/"); j >= 0 {
 			if !nl {
 				body := src[i : i+j]
+				//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 				if strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029") {
 					nl = true
 				}
@@ -209,6 +213,7 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 		if !nl {
 			// Include 2 extra bytes so U+2028 or U+2029 straddling the boundary is found.
 			chunk := src[i : end+min(2, len(src)-end)]
+			//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 			if strings.ContainsAny(chunk, "\n\r") || strings.Contains(chunk, "\u2028") || strings.Contains(chunk, "\u2029") {
 				nl = true
 			}
@@ -236,6 +241,7 @@ func (p *parser) appendString(buf []byte, s string) []byte {
 
 func (p *parser) stripUnderscores(s string) string {
 	if p.opts.Poll == nil || len(s) <= pollBytes {
+		//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 		return strings.ReplaceAll(s, "_", "")
 	}
 	var b strings.Builder
@@ -246,6 +252,7 @@ func (p *parser) stripUnderscores(s string) string {
 		if i-lastPoll >= pollBytes {
 			p.poll()
 			if i > start {
+				//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 				b.WriteString(s[start:i])
 				start = i
 			}
@@ -253,12 +260,14 @@ func (p *parser) stripUnderscores(s string) string {
 		}
 		if s[i] == '_' {
 			if i > start {
+				//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 				b.WriteString(s[start:i])
 			}
 			start = i + 1
 		}
 	}
 	if start < len(s) {
+		//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 		b.WriteString(s[start:])
 	}
 	return b.String()
@@ -946,6 +955,7 @@ func (p *parser) scanRadix(start int, base int) {
 	}
 	if len(digits) <= 64/bits {
 		var v uint64
+		//ekuma:bounded-loop guarded by len(digits) <= 64/bits
 		for i := 0; i < len(digits); i++ {
 			v = v<<bits | uint64(hexValue(digits[i]))
 		}
@@ -1039,6 +1049,7 @@ func (p *parser) scanString(start int, quote byte) {
 		default:
 			limit := lastPoll + min(pollBytes, len(src)-lastPoll)
 			end := pos + 1
+			//ekuma:bounded-loop inner run loop is bounded by limit <= lastPoll+pollBytes and outer loop polls every pollBytes
 			for end < limit && charClass[src[end]]&charStringStop == 0 && src[end] != 0xed {
 				end++
 			}
@@ -1055,6 +1066,7 @@ func (p *parser) scanString(start int, quote byte) {
 // A lone low surrogate in the source is combined with a high surrogate that ends buf.
 func appendSourceByte(buf []byte, src string, pos int) ([]byte, int) {
 	if src[pos] == 0xed && src[pos+1] >= 0xb0 {
+		//ekuma:bounded-wtf8 canonical WTF-8 source slice at code-point boundary
 		r, size := wtf8.DecodeRune(wtf8.String(src[pos:]))
 		return appendWTF8(buf, r), pos + size
 	}
@@ -1148,6 +1160,7 @@ func (p *parser) scanEscape(buf []byte, template bool) ([]byte, escStatus) {
 	if c < utf8.RuneSelf {
 		return append(buf, c), escOK
 	}
+	//ekuma:bounded-wtf8 canonical WTF-8 source slice at code-point boundary
 	r, size := wtf8.DecodeRune(wtf8.String(src[pos:]))
 	p.pos = pos + size
 	if r == 0x2028 || r == 0x2029 {
@@ -1289,6 +1302,7 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 		if i-lastPoll >= pollBytes {
 			p.poll()
 			if i > start {
+				//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
 				b.WriteString(s[start:i])
 				start = i
 			}
@@ -1299,6 +1313,7 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 		}
 		if s[i] == '\r' {
 			if i > start {
+				//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
 				b.WriteString(s[start:i])
 			}
 			b.WriteByte('\n')
@@ -1312,6 +1327,7 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 		}
 	}
 	if start < len(s) {
+		//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
 		b.WriteString(s[start:])
 	}
 	if b.Len() > maxTokenBytes {

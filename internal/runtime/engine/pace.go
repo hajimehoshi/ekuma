@@ -66,9 +66,11 @@ func copyWithinSlow[T any](cx *ExecutionContext, dst, src []T, backward bool) {
 		n := min(len(src), chunk)
 		if backward {
 			i := len(src) - n
+			//ekuma:bounded-bulk overlapping copy in polled chunks
 			copy(dst[i:], src[i:])
 			dst, src = dst[:i], src[:i]
 		} else {
+			//ekuma:bounded-bulk overlapping copy in polled chunks
 			copy(dst, src[:n])
 			dst, src = dst[n:], src[n:]
 		}
