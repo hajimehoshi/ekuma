@@ -179,8 +179,14 @@ var sliceValSink heap.Value
 func TestSliceStringOwnedBacking(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 	// Non-ASCII strings distinguish detaching (wtf8.Clone + textObject = 2 allocs) from sharing (1 alloc).
-	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096)))    // 8192 bytes (>= limits.MinDetachBackingBytes)
-	midFromLarge := r.SliceString(large, large.String()[:3000])          // 3000 bytes (> 25% of 8192, still shares large)
+	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 8192))) // 16384 bytes (>= limits.MinDetachBackingBytes)
+	midFromLarge := r.SliceString(large, large.String()[:6000])       // 6000 bytes (> 4096 and > 25% of 16384, shares large via stringMeta)
+	if !heap.SharesStringBacking(large, midFromLarge) {
+		t.Fatal("expected 6000B slice of 16384B string to share backing")
+	}
+	if smallFromLarge := r.SliceString(large, large.String()[:3000]); heap.SharesStringBacking(large, smallFromLarge) {
+		t.Error("3000B slice (<= 4096B) of 16384B string unexpectedly shared backing")
+	}
 	midUnmarked := r.NewString(wtf8.String(strings.Repeat("é", 1000)))   // 2000 bytes, unknown backing
 	midOwned := r.NewOwnedString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes, owned backing
 	midOwnedSlice := r.SliceString(midOwned, midOwned.String()[:1000])   // 1000 bytes, inherits owned backing
@@ -222,8 +228,14 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 	}
 
 	// ASCII branch: verify content and backing sharing deterministically.
-	largeASCII := heap.RealmNewOwnedASCIIString(r, wtf8.String(strings.Repeat("a", 8192)))
-	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:3000])
+	largeASCII := heap.RealmNewOwnedASCIIString(r, wtf8.String(strings.Repeat("a", 16384)))
+	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:6000])
+	if !heap.SharesStringBacking(largeASCII, midASCIIFromLarge) {
+		t.Fatal("expected 6000B ASCII slice of 16384B string to share backing")
+	}
+	if smallASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:3000]); heap.SharesStringBacking(largeASCII, smallASCIIFromLarge) {
+		t.Error("3000B ASCII slice (<= 4096B) of 16384B string unexpectedly shared backing")
+	}
 	midASCIIUnmarked := heap.RealmNewASCIIString(r, wtf8.String(strings.Repeat("a", 2000)))
 	midASCIIOwned := heap.RealmNewOwnedASCIIString(r, wtf8.String(strings.Repeat("a", 2000)))
 	midInterned := heap.ObjectValue(r.Intern(wtf8.String(strings.Repeat("b", 2000))))

@@ -381,7 +381,7 @@ func localeKeywordNative(name, key string) engine.NativeFunc {
 		if !ok {
 			return value.Undefined
 		}
-		return newStringBacked(cx, v, len(l.str))
+		return newBackedString(cx, wtf8.NewBackedString(cx, v, len(l.str)))
 	}
 }
 

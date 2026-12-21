@@ -49,9 +49,8 @@ type Options struct {
 
 // Part is a part of a formatted number.
 type Part struct {
-	Type    string
-	Value   string
-	Backing int
+	Type  string
+	Value wtf8.BackedString
 }
 
 // Formatter formats numbers as an Intl.NumberFormat does.
@@ -252,8 +251,8 @@ type formatted struct {
 
 // signOf returns the sign that the pattern shows for x, a rounded value.
 func (f *Formatter) signOf(x Decimal) signType {
-	negNonZero := x.neg && !x.nan && (x.inf || x.digits != "")
-	posNonZero := !x.neg && !x.nan && (x.inf || x.digits != "")
+	negNonZero := x.neg && !x.nan && (x.inf || x.digits.Str != "")
+	posNonZero := !x.neg && !x.nan && (x.inf || x.digits.Str != "")
 	negZero := x.neg && x.isZero()
 	switch f.o.SignDisplay {
 	case "never":
@@ -336,7 +335,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 	case x.nan:
 		r.number = []Part{{
 			Type:  "nan",
-			Value: f.nan,
+			Value: wtf8.OwnedBackedString(f.nan),
 		}}
 		r.compactString = "0"
 		// Not-a-number has the pattern of positive zero.
@@ -344,7 +343,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 	case x.inf:
 		r.number = []Part{{
 			Type:  "infinity",
-			Value: f.infinity,
+			Value: wtf8.OwnedBackedString(f.infinity),
 		}}
 		r.compactString = "0"
 	default:
@@ -524,7 +523,7 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 			} else {
 				parts = append(parts, Part{
 					Type:  "literal",
-					Value: t.text,
+					Value: wtf8.OwnedBackedString(t.text),
 				})
 			}
 		case tokenMinus:
@@ -534,7 +533,7 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 		case tokenApproximately:
 			parts = append(parts, Part{
 				Type:  "approximatelySign",
-				Value: f.approximately,
+				Value: wtf8.OwnedBackedString(f.approximately),
 			})
 		case tokenPercent:
 			if f.o.Style == "percent" {
@@ -563,15 +562,15 @@ func appendAffixParts(parts []Part, typ, s string, isLiteral func(rune) bool) []
 	trail := trimmed[len(core):]
 	for _, p := range []Part{{
 		Type:  "literal",
-		Value: lead,
+		Value: wtf8.OwnedBackedString(lead),
 	}, {
 		Type:  typ,
-		Value: core,
+		Value: wtf8.OwnedBackedString(core),
 	}, {
 		Type:  "literal",
-		Value: trail,
+		Value: wtf8.OwnedBackedString(trail),
 	}} {
-		if p.Value != "" {
+		if p.Value.Str != "" {
 			parts = append(parts, p)
 		}
 	}
@@ -631,18 +630,18 @@ func currencyNameParts(s, name string) []Part {
 	if before != "" {
 		parts = append(parts, Part{
 			Type:  "literal",
-			Value: before,
+			Value: wtf8.OwnedBackedString(before),
 		})
 	}
 	if ok {
 		parts = append(parts, Part{
 			Type:  "currency",
-			Value: name,
+			Value: wtf8.OwnedBackedString(name),
 		})
 		if after != "" {
 			parts = append(parts, Part{
 				Type:  "literal",
-				Value: after,
+				Value: wtf8.OwnedBackedString(after),
 			})
 		}
 	}
@@ -747,22 +746,20 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 	var parts []Part
 	// Both single values and range endpoints expose these slices independently.
 	appendDigits := func(typ, digits string) {
-		var backing int
+		var val wtf8.BackedString
 		if f.digits == nil {
-			bs := wtf8.NewBackedString(poller, digits, text.Backing)
-			digits, backing = bs.Str, bs.Backing
+			val = text.Sub(poller, digits)
 		} else {
-			digits = Transliterate(poller, f.digits, digits)
+			val = wtf8.OwnedBackedString(Transliterate(poller, f.digits, digits))
 		}
 		part := Part{
-			Type:    typ,
-			Value:   digits,
-			Backing: backing,
+			Type:  typ,
+			Value: val,
 		}
 		if typ == "fraction" {
 			parts = append(parts, Part{
 				Type:  "decimal",
-				Value: f.decimal,
+				Value: wtf8.OwnedBackedString(f.decimal),
 			}, part)
 		} else {
 			parts = append(parts, part)
@@ -817,7 +814,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			}
 			parts = append(parts, Part{
 				Type:  "integer",
-				Value: b.String(),
+				Value: wtf8.OwnedBackedString(b.String()),
 			})
 		} else {
 			needParts := 2*int64(numGroups) - 1
@@ -847,7 +844,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				if g < numGroups-1 {
 					parts = append(parts, Part{
 						Type:  "group",
-						Value: f.group,
+						Value: wtf8.OwnedBackedString(f.group),
 					})
 				}
 				size = sec
@@ -873,7 +870,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 func (f *Formatter) exponentParts(e int) []Part {
 	parts := []Part{{
 		Type:  "exponentSeparator",
-		Value: f.exponential,
+		Value: wtf8.OwnedBackedString(f.exponential),
 	}}
 	if e < 0 {
 		parts = appendAffixParts(parts, "exponentMinusSign", f.minus, isBidiControl)
@@ -881,7 +878,7 @@ func (f *Formatter) exponentParts(e int) []Part {
 	}
 	return append(parts, Part{
 		Type:  "exponentInteger",
-		Value: Transliterate(nil, f.digits, strconv.Itoa(e)),
+		Value: wtf8.OwnedBackedString(Transliterate(nil, f.digits, strconv.Itoa(e))),
 	})
 }
 
@@ -911,22 +908,22 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 		return nil, nil
 	}
 	if len(prefix) > 0 && prefix[len(prefix)-1].Type == "currency" {
-		r, _ := utf8.DecodeLastRuneInString(prefix[len(prefix)-1].Value)
-		d, _ := utf8.DecodeRuneInString(body[0].Value)
+		r, _ := utf8.DecodeLastRuneInString(prefix[len(prefix)-1].Value.Str)
+		d, _ := utf8.DecodeRuneInString(body[0].Value.Str)
 		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
 			before = []Part{{
 				Type:  "literal",
-				Value: f.currencySpaceBefore,
+				Value: wtf8.OwnedBackedString(f.currencySpaceBefore),
 			}}
 		}
 	}
 	if len(suffix) > 0 && suffix[0].Type == "currency" {
-		r, _ := utf8.DecodeRuneInString(suffix[0].Value)
-		d, _ := utf8.DecodeLastRuneInString(body[len(body)-1].Value)
+		r, _ := utf8.DecodeRuneInString(suffix[0].Value.Str)
+		d, _ := utf8.DecodeLastRuneInString(body[len(body)-1].Value.Str)
 		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
 			after = []Part{{
 				Type:  "literal",
-				Value: f.currencySpaceAfter,
+				Value: wtf8.OwnedBackedString(f.currencySpaceAfter),
 			}}
 		}
 	}
@@ -955,11 +952,11 @@ func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		if p.Value == "" {
+		if p.Value.Str == "" {
 			continue
 		}
 		if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" {
-			out[n-1].Value += p.Value
+			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)
 			continue
 		}
 		out = append(out, p)
@@ -993,7 +990,7 @@ func (f *Formatter) FormatLimited(poller poll.Poller, x Decimal, maxBytes, maxPa
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		total += int64(len(p.Value))
+		total += int64(len(p.Value.Str))
 		if total > int64(maxBytes) {
 			return nil, false
 		}
@@ -1059,10 +1056,10 @@ func stringLimited(poller poll.Poller, parts []Part, maxBytes int) (string, bool
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		if len(p.Value) > maxBytes-b.Len() {
+		if len(p.Value.Str) > maxBytes-b.Len() {
 			return "", false
 		}
-		writeStringChunked(poller, &b, p.Value)
+		writeStringChunked(poller, &b, p.Value.Str)
 	}
 	return b.String(), true
 }

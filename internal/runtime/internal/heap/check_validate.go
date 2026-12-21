@@ -77,6 +77,12 @@ func CheckStringInvariants(v Value) {
 	if v.o.flags&objOwnedText != 0 && v.o.backingLen() >= limits.MinDetachBackingBytes {
 		panic("storage: string has objOwnedText set with backingLen >= MinDetachBackingBytes")
 	}
+	if m := v.o.stringMeta(); m != nil && m.backingLen > 0 {
+		n := len(ObjectRawString(v.o))
+		if m.backingLen <= n || n <= limits.MinDetachBackingBytes || limits.ShouldDetach(n, m.backingLen) {
+			panic("storage: string has invalid stringMeta backingLen")
+		}
+	}
 }
 
 // ObjectCheckArrayInvariants panics if o violates internal array storage invariants.

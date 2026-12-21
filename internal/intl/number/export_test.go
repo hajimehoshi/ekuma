@@ -10,7 +10,7 @@ import (
 )
 
 func (d Decimal) Coefficient() string {
-	return d.digits
+	return d.digits.Str
 }
 
 func (f *Formatter) DigitParts(s string) []Part {

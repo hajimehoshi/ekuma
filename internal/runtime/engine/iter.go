@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -924,7 +925,11 @@ func (cx *ExecutionContext) templateObject(t *heap.TemplateSite) *heap.Object {
 // HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostStringValue(s string) heap.Value {
-	return cx.NewStringUnpolled(HostStringText(s))
+	w := HostStringText(s)
+	if len(w) > shortstrings.MaxBytes && len(w) <= limits.MinDetachBackingBytes {
+		return cx.NewStringUnpolled(wtf8.CloneUnpolled(w))
+	}
+	return cx.NewStringUnpolled(w)
 }
 
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
@@ -955,7 +960,15 @@ func (cx *ExecutionContext) StringFromGo(s string) heap.Value {
 // throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength] bytes
 // throws a RangeError; otherwise it panics.
 func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) heap.Value {
-	return cx.NewString(cx.hostWTF8(s, throwOnOverflow))
+	w := cx.hostWTF8(s, throwOnOverflow)
+	if len(w) > shortstrings.MaxBytes && len(w) <= limits.MinDetachBackingBytes {
+		var poller poll.Poller
+		if cx.entered.Load() > 0 || cx.canPoll() {
+			poller = cx
+		}
+		return cx.NewString(wtf8.Clone(poller, w))
+	}
+	return cx.NewString(w)
 }
 
 // HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.

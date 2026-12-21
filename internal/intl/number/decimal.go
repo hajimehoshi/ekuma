@@ -27,8 +27,7 @@ type Decimal struct {
 	neg bool
 	// digits are the decimal digits of the coefficient without leading or trailing zeros. They
 	// are empty for zero.
-	digits     string
-	backingLen int
+	digits wtf8.BackedString
 	// exp is the power of ten that the coefficient is multiplied by.
 	exp int
 }
@@ -60,7 +59,7 @@ func (d Decimal) IsInf() bool {
 
 // isZero reports whether d is zero or negative zero.
 func (d Decimal) isZero() bool {
-	return !d.nan && !d.inf && d.digits == ""
+	return !d.nan && !d.inf && d.digits.Str == ""
 }
 
 // newDecimal returns the value of the digits in text, which may have leading and trailing zeros,
@@ -73,12 +72,10 @@ func newDecimal(poller poll.Poller, neg bool, text wtf8.BackedString, exp int) D
 	if s == "" {
 		exp = 0
 	}
-	digits := wtf8.NewBackedString(poller, s, text.Backing)
 	return Decimal{
-		neg:        neg,
-		digits:     digits.Str,
-		backingLen: digits.Backing,
-		exp:        exp,
+		neg:    neg,
+		digits: text.Sub(poller, s),
+		exp:    exp,
 	}
 }
 
@@ -180,11 +177,12 @@ func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 // and an infinity or zero for a value that rounds to one as a Number. poller, which may be nil,
 // is called now and then during a long string, and may stop it by panicking.
 func Parse(poller poll.Poller, s string) Decimal {
-	return ParseBacked(poller, s, len(s))
+	return ParseBacked(poller, wtf8.OwnedBackedString(s))
 }
 
-// ParseBacked is Parse for a string backed by a buffer of backingLen bytes.
-func ParseBacked(poller poll.Poller, s string, backingLen int) Decimal {
+// ParseBacked is Parse for a string with an explicit backing buffer size.
+func ParseBacked(poller poll.Poller, text wtf8.BackedString) Decimal {
+	s := text.Str
 	t := string(trimWhiteSpace(poller, wtf8.String(s), true, true))
 	if t == "" {
 		return Decimal{}
@@ -232,8 +230,7 @@ func ParseBacked(poller poll.Poller, s string, backingLen int) Decimal {
 	if !ok {
 		return nan()
 	}
-	digits := wtf8.NewBackedString(poller, d.digits, max(len(s), backingLen))
-	d.digits, d.backingLen = digits.Str, digits.Backing
+	d.digits = text.Sub(poller, d.digits.Str)
 	d.neg = neg
 	return roundedToNumber(poller, d, s)
 }
@@ -272,7 +269,7 @@ func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
 		return Decimal{}
 	}
 	return Decimal{
-		digits: digits,
+		digits: wtf8.OwnedBackedString(digits),
 		exp:    int(finalExp),
 	}
 }
@@ -349,7 +346,7 @@ func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
 // roundedToNumber returns d, or the infinity or zero that d rounds to as a Number. s is the
 // string that d was parsed from.
 func roundedToNumber(poller poll.Poller, d Decimal, s string) Decimal {
-	if d.digits == "" {
+	if d.digits.Str == "" {
 		return d
 	}
 	// The magnitude decides the cases far from the range of Numbers without parsing s.
@@ -376,7 +373,7 @@ func roundedToNumber(poller poll.Poller, d Decimal, s string) Decimal {
 // magnitude returns the power of ten of the most significant digit of d, which is finite
 // and not zero.
 func (d Decimal) magnitude() int {
-	return len(d.digits) - 1 + d.exp
+	return len(d.digits.Str) - 1 + d.exp
 }
 
 // abs returns the absolute value of d.
@@ -387,7 +384,7 @@ func (d Decimal) abs() Decimal {
 
 // scale returns d times ten to the power of n, for d that is finite.
 func (d Decimal) scale(n int) Decimal {
-	if d.digits != "" {
+	if d.digits.Str != "" {
 		d.exp += n
 	}
 	return d
@@ -405,17 +402,17 @@ func (d Decimal) String() string {
 
 // plain returns the absolute value of the finite d as a decimal string without an exponent.
 func (d Decimal) plain() string {
-	if d.digits == "" {
+	if d.digits.Str == "" {
 		return "0"
 	}
 	if d.exp >= 0 {
-		return d.digits + strings.Repeat("0", d.exp)
+		return d.digits.Str + strings.Repeat("0", d.exp)
 	}
-	n := len(d.digits) + d.exp
+	n := len(d.digits.Str) + d.exp
 	if n > 0 {
-		return d.digits[:n] + "." + d.digits[n:]
+		return d.digits.Str[:n] + "." + d.digits.Str[n:]
 	}
-	return "0." + strings.Repeat("0", -n) + d.digits
+	return "0." + strings.Repeat("0", -n) + d.digits.Str
 }
 
 // unsignedRoundingMode is an unsigned rounding mode of ECMA-402.
@@ -549,8 +546,8 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix str
 // power of mag with the mode m, as the decimal digits of the coefficient of that multiple
 // without leading zeros. inc is from 1 to 5000.
 func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundingMode) wtf8.BackedString {
-	if x.digits == "" {
-		return wtf8.NewBackedString(poller, "0", 1)
+	if x.digits.Str == "" {
+		return wtf8.OwnedBackedString("0")
 	}
 	// x / 10^mag = n + f with the digits n of an integer and the digits f of a fraction below 1
 	// without trailing zeros. lead is the number of the zeros between the point and f.
@@ -558,22 +555,24 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 	var lead int
 	switch e := x.exp - mag; {
 	case e >= 0:
-		n = concatZeros(poller, x.digits, e)
-	case len(x.digits)+e > 0:
-		k := len(x.digits) + e
-		n, f = x.digits[:k], x.digits[k:]
+		n = concatZeros(poller, x.digits.Str, e)
+	case len(x.digits.Str)+e > 0:
+		k := len(x.digits.Str) + e
+		n, f = x.digits.Str[:k], x.digits.Str[k:]
 	default:
-		n, f = "0", x.digits
-		lead = -(len(x.digits) + e)
+		n, f = "0", x.digits.Str
+		lead = -(len(x.digits.Str) + e)
 	}
 	q, rem := divSmall(poller, n, inc)
-	backing := max(x.backingLen, len(x.digits))
+	var out wtf8.BackedString
 	if inc != 1 || x.exp > mag {
 		// Division and zero padding produce independent digits.
-		backing = len(q)
+		out = wtf8.OwnedBackedString(q)
+	} else {
+		out = x.digits.Sub(poller, q)
 	}
 	if rem == 0 && f == "" {
-		return wtf8.NewBackedString(poller, q, backing)
+		return out
 	}
 	up := false
 	switch m {
@@ -610,10 +609,9 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 		}
 	}
 	if up {
-		q = addOne(poller, q)
-		backing = len(q)
+		return wtf8.OwnedBackedString(addOne(poller, q))
 	}
-	return wtf8.NewBackedString(poller, q, backing)
+	return out
 }
 
 func cmpInt(a, b int64) int {
@@ -706,15 +704,15 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 	var coefficient wtf8.BackedString
 	var e int
 	var final Decimal
-	if x.digits == "" {
-		coefficient = wtf8.NewBackedString(poller, strings.Repeat("0", p), p)
+	if x.digits.Str == "" {
+		coefficient = wtf8.OwnedBackedString(strings.Repeat("0", p))
 	} else {
 		e = x.magnitude()
 		coefficient = roundTo(poller, x, e-p+1, 1, m)
 		if len(coefficient.Str) > p {
 			// The value rounded up to the next power of ten.
 			e++
-			coefficient = wtf8.NewBackedString(poller, coefficient.Str[:p], coefficient.Backing)
+			coefficient = coefficient.Slice(poller, 0, p)
 		}
 		final = newDecimal(poller, false, coefficient, e-p+1)
 	}
@@ -741,7 +739,7 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 		s = strings.TrimSuffix(s, ".")
 	}
 	return rawResult{
-		formattedString:   wtf8.NewBackedString(poller, s, coefficient.Backing),
+		formattedString:   coefficient.Sub(poller, s),
 		roundedNumber:     final,
 		integerDigits:     intDigits,
 		roundingMagnitude: e - p + 1,
@@ -753,7 +751,7 @@ func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRo
 	f := maxF
 	coefficient := roundTo(poller, x, -f, int64(inc), m)
 	if inc != 1 {
-		coefficient = wtf8.NewBackedString(poller, mulSmall(poller, coefficient.Str, int64(inc)), 0)
+		coefficient = wtf8.OwnedBackedString(mulSmall(poller, coefficient.Str, int64(inc)))
 	}
 	final := newDecimal(poller, false, coefficient, -f)
 	s := coefficient.Str
@@ -777,7 +775,7 @@ func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRo
 	}
 	s = strings.TrimSuffix(s, ".")
 	return rawResult{
-		formattedString:   wtf8.NewBackedString(poller, s, coefficient.Backing),
+		formattedString:   coefficient.Sub(poller, s),
 		roundedNumber:     final,
 		integerDigits:     intDigits,
 		roundingMagnitude: -f,

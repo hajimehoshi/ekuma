@@ -140,7 +140,8 @@ that becomes part of a returned array stays with that array.
 
 Strings are stored in [WTF-8](https://simonsapin.github.io/wtf-8/), which preserves unpaired UTF-16
 surrogates. All JavaScript strings share a realm-free `sharedStringShape`. Object flags cache
-ASCII status, and optional `stringMeta` holds UTF-16 indexing data and a cached property key.
+ASCII status, and optional `stringMeta` holds UTF-16 indexing data, a cached property key, and
+optional backing buffer length for shared large slices.
 `Value.String` can return well-formed text without copying. Both extraction and substring
 operations use `limits.ShouldDetach` to copy small slices of oversized backing buffers.
 

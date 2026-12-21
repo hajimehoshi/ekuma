@@ -52,3 +52,49 @@ func TestShrinkableStringLength(t *testing.T) {
 		t.Errorf("StringLength() after overflow = %d, want %d", got, limits.MaxStringLength)
 	}
 }
+
+func TestShouldDetach(t *testing.T) {
+	const minBacking = limits.MinDetachBackingBytes
+	cases := []struct {
+		name       string
+		subLen     int
+		backingLen int
+		want       bool
+	}{
+		{
+			name:       "small backing never detaches",
+			subLen:     100,
+			backingLen: minBacking - 1,
+			want:       false,
+		},
+		{
+			name:       "full buffer never detaches",
+			subLen:     minBacking,
+			backingLen: minBacking,
+			want:       false,
+		},
+		{
+			name:       "sub at threshold detaches from larger backing",
+			subLen:     minBacking,
+			backingLen: minBacking + 1,
+			want:       true,
+		},
+		{
+			name:       "sub above threshold and above quarter stays shared",
+			subLen:     minBacking + 1,
+			backingLen: 2 * minBacking,
+			want:       false,
+		},
+		{
+			name:       "sub above threshold at quarter detaches",
+			subLen:     minBacking + 1,
+			backingLen: 4 * (minBacking + 1),
+			want:       true,
+		},
+	}
+	for _, tc := range cases {
+		if got := limits.ShouldDetach(tc.subLen, tc.backingLen); got != tc.want {
+			t.Errorf("%s: ShouldDetach(%d, %d) = %v, want %v", tc.name, tc.subLen, tc.backingLen, got, tc.want)
+		}
+	}
+}

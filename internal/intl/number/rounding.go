@@ -75,5 +75,5 @@ func (d *Digits) formatToString(poller poll.Poller, x Decimal) (wtf8.BackedStrin
 		s = concatLeadingZeros(poller, "", n, s)
 	}
 	rounded.neg = neg
-	return wtf8.NewBackedString(poller, s, result.formattedString.Backing), rounded
+	return result.formattedString.Sub(poller, s), rounded
 }

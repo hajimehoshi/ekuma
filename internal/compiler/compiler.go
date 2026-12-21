@@ -847,7 +847,12 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	}
 	if parentLen >= detachMinParent && spanLen <= parentLen/2 && spanLen <= budget {
 		if b.Lines == nil {
-			b.Source = wtf8.Clone(c.poll, parentTable.Slice(start, end))
+			s := parentTable.Slice(c.poll, start, end)
+			if s.IsDetached() {
+				b.Source = wtf8.String(s.Str)
+			} else {
+				b.Source = wtf8.Clone(c.poll, wtf8.String(s.Str))
+			}
 			b.SourceBackingLen = len(b.Source)
 			c.sourceBudget = max(0, c.sourceBudget-len(b.Source))
 			return true
@@ -855,16 +860,17 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 		if sub, subSrc, ok := parentTable.SubTable(c.poll, start, end, min(parentLen/2, budget)); ok {
 			c.sourceBudget = max(0, c.sourceBudget-sub.SourceLen())
 			b.Lines = sub
-			b.Source = subSrc
-			b.SourceBackingLen = sub.SourceLen()
+			b.Source = wtf8.String(subSrc.Str)
+			b.SourceBackingLen = subSrc.Backing
 			return true
 		}
 	}
 	if b.Lines != nil {
 		b.Lines = parentTable
 	}
-	b.Source = parentTable.Slice(start, end)
-	b.SourceBackingLen = parentLen
+	s := parentTable.Slice(c.poll, start, end)
+	b.Source = wtf8.String(s.Str)
+	b.SourceBackingLen = s.Backing
 	return c.detachedSource || parentTable != c.lines
 }
 

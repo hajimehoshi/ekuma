@@ -393,37 +393,37 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		},
 		{
 			name:      "replaceAll large builder detached",
-			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), '')`,
+			expr:      `('a'.repeat(4200) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replaceAll single-char large builder detached",
-			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z', '')`,
+			expr:      `('a'.repeat(4200) + 'Z'.repeat(9600)).replaceAll('Z', '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replaceAll callback large builder detached",
-			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), () => '')`,
+			expr:      `('a'.repeat(4200) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), () => '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replace regexp non-ASCII large builder detached",
-			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
+			expr:      `('é' + 'a'.repeat(4200) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replace regexp callback large builder detached",
-			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, () => '')`,
+			expr:      `('é' + 'a'.repeat(4200) + 'Z'.repeat(9600)).replace(/Z+/g, () => '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replace regexp callback trailing large builder detached",
-			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600) + 'tail').replace(/Z+/g, () => '')`,
+			expr:      `('é' + 'a'.repeat(4200) + 'Z'.repeat(9600) + 'tail').replace(/Z+/g, () => '')`,
 			wantShare: false,
 		},
 		{
 			name:      "replace regexp ASCII kernel large builder detached",
-			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
+			expr:      `('a'.repeat(4200) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
 			wantShare: false,
 		},
 		{
@@ -443,37 +443,37 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		},
 		{
 			name:      "encodeURI large builder detached",
-			expr:      `encodeURI('a'.repeat(3200) + ' '.repeat(200))`,
+			expr:      `encodeURI('a'.repeat(3600) + ' '.repeat(200))`,
 			wantShare: false,
 		},
 		{
 			name:      "encodeURIComponent large builder detached",
-			expr:      `encodeURIComponent('a'.repeat(3200) + ' '.repeat(200))`,
+			expr:      `encodeURIComponent('a'.repeat(3600) + ' '.repeat(200))`,
 			wantShare: false,
 		},
 		{
 			name:      "escape large builder detached",
-			expr:      `escape('a'.repeat(3200) + ' '.repeat(200))`,
+			expr:      `escape('a'.repeat(3600) + ' '.repeat(200))`,
 			wantShare: false,
 		},
 		{
 			name:      "padStart ASCII large builder detached",
-			expr:      `'x'.padStart(3800, 'a')`,
+			expr:      `'x'.padStart(4200, 'a')`,
 			wantShare: false,
 		},
 		{
 			name:      "padEnd ASCII large builder detached",
-			expr:      `'x'.padEnd(3800, 'a')`,
+			expr:      `'x'.padEnd(4200, 'a')`,
 			wantShare: false,
 		},
 		{
 			name:      "toLowerCase ASCII large builder detached",
-			expr:      `('A'.repeat(3800)).toLowerCase()`,
+			expr:      `('A'.repeat(4200)).toLowerCase()`,
 			wantShare: false,
 		},
 		{
 			name:      "toUpperCase ASCII large builder detached",
-			expr:      `('a'.repeat(3800)).toUpperCase()`,
+			expr:      `('a'.repeat(4200)).toUpperCase()`,
 			wantShare: false,
 		},
 		{
@@ -488,12 +488,12 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		},
 		{
 			name:      "join packed int32 large builder detached",
-			expr:      `new Array(1900).fill(10).join('')`,
+			expr:      `new Array(2100).fill(10).join('')`,
 			wantShare: false,
 		},
 		{
 			name:      "join packed int32 threshold builder detached",
-			expr:      `new Array(1024).fill(10).join('')`,
+			expr:      `new Array(2049).fill(10).join('')`,
 			wantShare: false,
 		},
 		{
@@ -508,7 +508,7 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		},
 		{
 			name:      "Int32Array join large builder detached",
-			expr:      `new Int32Array(1024).fill(10).join('')`,
+			expr:      `new Int32Array(2049).fill(10).join('')`,
 			wantShare: false,
 		},
 		{
@@ -518,37 +518,37 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		},
 		{
 			name:      "join packed float64 large builder detached",
-			expr:      `new Array(1024).fill(1.5).join('')`,
+			expr:      `new Array(1400).fill(1.5).join('')`,
 			wantShare: false,
 		},
 		{
 			name:      "join short strings large builder detached",
-			expr:      `new Array(1900).fill('a').join(',')`,
+			expr:      `new Array(2100).fill('a').join(',')`,
 			wantShare: false,
 		},
 		{
 			name:      "join non-short ASCII strings large builder detached",
-			expr:      `['a'.repeat(1899), 'b'.repeat(1900)].join(',')`,
+			expr:      `['a'.repeat(2100), 'b'.repeat(2100)].join(',')`,
 			wantShare: false,
 		},
 		{
 			name:      "concat three strings large builder detached",
-			expr:      `'c' + 'a'.repeat(1900) + 'b'.repeat(1899)`,
+			expr:      `'c' + 'a'.repeat(2100) + 'b'.repeat(2100)`,
 			wantShare: false,
 		},
 		{
 			name:      "String.prototype.concat large builder detached",
-			expr:      `('a'.repeat(1900)).concat('b'.repeat(1899), 'c')`,
+			expr:      `('a'.repeat(2100)).concat('b'.repeat(2100), 'c')`,
 			wantShare: false,
 		},
 		{
 			name:      "string plus number large builder detached",
-			expr:      `'a'.repeat(3790) + 1234567890`,
+			expr:      `'a'.repeat(4200) + 1234567890`,
 			wantShare: false,
 		},
 		{
 			name:      "number plus string large builder detached",
-			expr:      `1234567890 + 'a'.repeat(3790)`,
+			expr:      `1234567890 + 'a'.repeat(4200)`,
 			wantShare: false,
 		},
 	}

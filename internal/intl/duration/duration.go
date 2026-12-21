@@ -225,7 +225,7 @@ func withUnit(parts []number.Part, unit string) []part {
 	for i, p := range parts {
 		out[i] = part{
 			Type:  p.Type,
-			Value: p.Value,
+			Value: p.Value.Str,
 			Unit:  unit,
 		}
 	}
@@ -267,7 +267,7 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 	for _, p := range numParts {
 		out = append(out, part{
 			Type:  p.Type,
-			Value: p.Value,
+			Value: p.Value.Str,
 			Unit:  unit,
 		})
 	}

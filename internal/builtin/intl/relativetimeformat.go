@@ -83,7 +83,8 @@ func thisRelativeTimeFormat(cx *engine.ExecutionContext, this rtvalue.Value, nam
 
 // relativeTimePart is a part of a formatted relative time.
 type relativeTimePart struct {
-	typ, value string
+	typ   string
+	value wtf8.BackedString
 	// unit is the unit of a part of the number, or empty.
 	unit string
 }
@@ -99,7 +100,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	patterns := relTimePatternsOf(rtf.dataLocale, unit, rtf.style)
 	if rtf.numeric == "auto" {
 		if s, ok := patterns.named(string(cx.ToString(rtvalue.Number(value)))); ok {
-			return []relativeTimePart{{typ: "literal", value: s}}
+			return []relativeTimePart{{typ: "literal", value: wtf8.OwnedBackedString(s)}}
 		}
 	}
 	past := math.Signbit(value)
@@ -112,7 +113,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	for pattern != "" {
 		before, after, ok := strings.Cut(pattern, "{0}")
 		if before != "" {
-			out = append(out, relativeTimePart{typ: "literal", value: before})
+			out = append(out, relativeTimePart{typ: "literal", value: wtf8.OwnedBackedString(before)})
 		}
 		if !ok {
 			break
@@ -155,7 +156,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, a
 	rtf := thisRelativeTimeFormat(cx, this, "format")
 	var b strings.Builder
 	for _, p := range rtf.partitionArgs(cx, args) {
-		b.WriteString(p.value)
+		b.WriteString(p.value.Str)
 	}
 	return newString(cx, b.String())
 }
@@ -163,7 +164,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, a
 func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "formatToParts")
 	parts := rtf.partitionArgs(cx, args)
-	return unitPartsArray(cx, len(parts), func(i int) (string, string, string) {
+	return unitPartsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].typ, parts[i].value, parts[i].unit
 	})
 }
@@ -175,7 +176,7 @@ func relativeTimeFormatResolvedOptions(cx *engine.ExecutionContext, this rtvalue
 
 // unitPartsArray returns the parts as an array of objects with the properties "type" and
 // "value", and "unit" for the parts with a unit.
-func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, value, unit string)) rtvalue.Value {
+func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string, value wtf8.BackedString, unit string)) rtvalue.Value {
 	keys := [...]rtvalue.PropKey{
 		rtvalue.NamedKey(cx.Intern("type")),
 		rtvalue.NamedKey(cx.Intern("value")),
@@ -186,8 +187,7 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 	for i := range n {
 		p.Step(cx)
 		typ, value, unit := part(i)
-		checkStringLength(cx, len(value))
-		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), cx.NewString(wtf8.String(value))}
+		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), newBackedString(cx, value)}
 		propertyCount := 2
 		if unit != "" {
 			props[2] = cx.NewString(wtf8.String(unit))

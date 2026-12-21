@@ -610,7 +610,7 @@ func TestRegExpSplitFlagsBackingLenPreserved(t *testing.T) {
 	func() {
 		res, err := runScript(ctx, &vm, "split_flags.js", `(() => {
 			const big = "y" + "a".repeat((1 << 20) - 1);
-			// 300 KiB > 25% of 1 MiB, so flags stays a sliceText with backingLen = 1 MiB.
+			// 300 KiB > 25% of 1 MiB, so flags stays shared with backingLen = 1 MiB in stringMeta.
 			const flags = big.slice(0, 300 * 1024);
 			let captured;
 			const rx = {
@@ -1469,4 +1469,23 @@ func TestProxyRevocableReleasesProxy(t *testing.T) {
 			t.Errorf("revoke() = %v, want undefined", got)
 		}
 	}
+}
+
+func TestHostStringCopyOnEscape(t *testing.T) {
+	var vm ekuma.VM
+	for _, subLen := range []int{100, 4096} {
+		var wp weak.Pointer[byte]
+		var kept ekuma.Value
+		func() {
+			big := strings.Repeat("a", 1<<20)
+			wp = weak.Make(unsafe.StringData(big))
+			kept = vm.ValueOf(big[:subLen])
+		}()
+		waitWeakCollected(t, wp, fmt.Sprintf("1 MiB host string retained via ValueOf(big[:%d])", subLen))
+		if got := len(kept.String()); got != subLen {
+			t.Errorf("len(ValueOf(big[:%d])) = %d, want %d", subLen, got, subLen)
+		}
+		runtime.KeepAlive(kept)
+	}
+	runtime.KeepAlive(&vm)
 }

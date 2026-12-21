@@ -325,7 +325,7 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) numbe
 		if !ok {
 			return number.FromFloat(math.NaN())
 		}
-		return number.ParseBacked(cx, body, backingLen)
+		return number.ParseBacked(cx, wtf8.NewBackedString(cx, body, backingLen))
 	}
 	return number.FromFloat(cx.ToNumber(p))
 }
@@ -377,7 +377,7 @@ func thisNumberFormat(cx *engine.ExecutionContext, this rtvalue.Value, name stri
 
 // partsArray returns the parts as an array of objects with the properties "type" and
 // "value", and "source" for range parts.
-func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) (typ string, value S, backing int, source string)) rtvalue.Value {
+func partsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string, value wtf8.BackedString, source string)) rtvalue.Value {
 	keys := [...]rtvalue.PropKey{
 		rtvalue.NamedKey(cx.Intern("type")),
 		rtvalue.NamedKey(cx.Intern("value")),
@@ -387,9 +387,8 @@ func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) 
 	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)
-		typ, value, backing, source := part(i)
-		checkStringLength(cx, len(value))
-		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), cx.NewStringBacked(wtf8.String(value), backing)}
+		typ, value, source := part(i)
+		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), newBackedString(cx, value)}
 		propertyCount := 2
 		if source != "" {
 			props[2] = cx.NewString(wtf8.String(source))
@@ -481,8 +480,8 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Va
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return partsArray(cx, len(parts), func(i int) (string, string, int, string) {
-		return parts[i].Type, parts[i].Value, parts[i].Backing, parts[i].Source
+	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+		return parts[i].Type, parts[i].Value, parts[i].Source
 	})
 }
 
@@ -492,8 +491,8 @@ func numberFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, 
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return partsArray(cx, len(parts), func(i int) (string, string, int, string) {
-		return parts[i].Type, parts[i].Value, parts[i].Backing, ""
+	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+		return parts[i].Type, parts[i].Value, ""
 	})
 }
 

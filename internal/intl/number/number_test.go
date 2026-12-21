@@ -1273,7 +1273,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 		parts := f.Format(nil, number.FromFloat(0.004))
 		last := parts[len(parts)-1]
 		prev := parts[len(parts)-2]
-		if prev.Type != "literal" || prev.Value != "\u200e " || last.Type != "unit" || last.Value != "km/h" {
+		if prev.Type != "literal" || prev.Value.Str != "\u200e " || last.Type != "unit" || last.Value.Str != "km/h" {
 			t.Errorf("got trailing parts %+v, %+v; want literal %q + unit %q", prev, last, "\u200e ", "km/h")
 		}
 	})
@@ -1290,7 +1290,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 			Digits:          digits,
 		})
 		parts := f.Format(nil, number.FromFloat(-0.001))
-		if parts[0].Type != "unit" || parts[0].Value != "B" || parts[1].Type != "literal" || parts[1].Value != "\u200f\u200e" {
+		if parts[0].Type != "unit" || parts[0].Value.Str != "B" || parts[1].Type != "literal" || parts[1].Value.Str != "\u200f\u200e" {
 			t.Errorf("got leading parts %+v, %+v; want unit %q + literal %q", parts[0], parts[1], "B", "\u200f\u200e")
 		}
 	})
@@ -1311,7 +1311,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 		parts := f.Format(nil, number.FromFloat(-1234.5))
 		last := parts[len(parts)-1]
 		prev := parts[len(parts)-2]
-		if prev.Type != "currency" || prev.Value != "د.ك." || last.Type != "literal" || last.Value != "\u200f" {
+		if prev.Type != "currency" || prev.Value.Str != "د.ك." || last.Type != "literal" || last.Value.Str != "\u200f" {
 			t.Errorf("got trailing parts %+v, %+v; want currency %q + literal %q", prev, last, "د.ك.", "\u200f")
 		}
 	})
@@ -1383,7 +1383,7 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 			parts, _ := f.FormatRangeLimited(nil, number.Parse(nil, tc.x), number.Parse(nil, tc.y), math.MaxInt, math.MaxInt)
 			var b strings.Builder
 			for _, p := range parts {
-				b.WriteString(p.Value)
+				b.WriteString(p.Value.Str)
 			}
 			if got := b.String(); got != tc.want {
 				t.Errorf("FormatRange(%s, %s) = %q, want %q", tc.x, tc.y, got, tc.want)
@@ -1539,7 +1539,7 @@ func TestNumberPartBacking(t *testing.T) {
 			})
 			s := strings.Repeat("9", 1<<15) + "." + strings.Repeat("0", 20)
 			parts := f.DigitParts(s)
-			return weak.Make(unsafe.StringData(s)), parts[len(parts)-1].Value
+			return weak.Make(unsafe.StringData(s)), parts[len(parts)-1].Value.Str
 		})
 	})
 }
@@ -1585,8 +1585,8 @@ func TestNumberPartPreservesBacking(t *testing.T) {
 		t.Fatalf("len(parts) = %d, want 3", len(parts))
 	}
 	const wantBacking = 5000 + 1 + 100
-	if parts[0].Type != "integer" || len(parts[0].Value) != 5000 || parts[0].Backing < wantBacking {
+	if parts[0].Type != "integer" || len(parts[0].Value.Str) != 5000 || parts[0].Value.Backing < wantBacking {
 		t.Errorf("integer part = (%q, len=%d, backing=%d), want (\"integer\", len=5000, backing>=%d)",
-			parts[0].Type, len(parts[0].Value), parts[0].Backing, wantBacking)
+			parts[0].Type, len(parts[0].Value.Str), parts[0].Value.Backing, wantBacking)
 	}
 }

@@ -658,7 +658,8 @@ func (s throwSite) location(poller poll.Poller) ExceptionLocation {
 	if s.code != nil {
 		loc.File = s.code.File
 		if offset := s.code.SourceOffset(s.pc); offset >= 0 {
-			loc.SourceLine, loc.Line, loc.Column = s.code.Lines.SourceLine(poller, offset)
+			line, lineNo, col := s.code.Lines.SourceLine(poller, offset)
+			loc.SourceLine, loc.Line, loc.Column = wtf8.String(line.Str), lineNo, col
 		}
 	}
 	return loc

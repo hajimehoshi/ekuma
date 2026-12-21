@@ -423,7 +423,7 @@ func RealmNewConcatenatedBuilderString(r *RealmPart, sb *strings.Builder, count 
 	s := wtf8.String(sb.String())
 	n := len(s)
 	c := sb.Cap()
-	if c > maxBuilderSlack && n <= c/4 {
+	if (c > maxBuilderSlack && n <= c/4) || limits.ShouldDetach(n, c) {
 		var poller poll.Poller
 		if r.Space != nil {
 			poller = &r.Poller

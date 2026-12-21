@@ -364,7 +364,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		cx.throwCompileError("<eval>", err)
 	}
 	// Cache keys share the root source table's detached copy.
-	return bc, bc.Lines.Slice(0, int32(len(src)))
+	return bc, wtf8.String(bc.Lines.Slice(cx, 0, int32(len(src))).Str)
 }
 
 // pushEvalScope opens a new scope for the variables that direct evals declare in the running function.

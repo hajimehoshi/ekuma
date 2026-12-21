@@ -43,6 +43,29 @@ func NewBackedString(poller poll.Poller, s string, backing int) BackedString {
 	}
 }
 
+// OwnedBackedString returns s as a detached BackedString whose backing size equals its length.
+func OwnedBackedString(s string) BackedString {
+	return BackedString{
+		Str:     s,
+		Backing: len(s),
+	}
+}
+
+// Slice returns the byte sub-slice b.Str[lo:hi], detaching it when required by its backing size.
+func (b BackedString) Slice(poller poll.Poller, lo, hi int) BackedString {
+	return NewBackedString(poller, b.Str[lo:hi], max(len(b.Str), b.Backing))
+}
+
+// Sub returns sub, a substring of b.Str, detaching it when required by b's backing size.
+func (b BackedString) Sub(poller poll.Poller, sub string) BackedString {
+	return NewBackedString(poller, sub, max(len(b.Str), b.Backing))
+}
+
+// IsDetached reports whether b does not retain a backing buffer larger than its length.
+func (b BackedString) IsDetached() bool {
+	return b.Backing <= len(b.Str)
+}
+
 // CloneMode returns a fresh copy of s, polling p periodically on large inputs when polling is enabled.
 func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	if len(s) == 0 {

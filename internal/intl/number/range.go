@@ -11,13 +11,13 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // rangePart is a part of a formatted range of numbers.
 type rangePart struct {
-	Type    string
-	Value   string
-	Backing int
+	Type  string
+	Value wtf8.BackedString
 	// Source is "startRange", "endRange" or "shared".
 	Source string
 }
@@ -29,10 +29,9 @@ func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
 			poller.Poll()
 		}
 		out = append(out, rangePart{
-			Type:    p.Type,
-			Value:   p.Value,
-			Backing: p.Backing,
-			Source:  source,
+			Type:   p.Type,
+			Value:  p.Value,
+			Source: source,
 		})
 	}
 	return out
@@ -56,7 +55,7 @@ func codePoints(parts ...[]Part) int {
 	n := 0
 	for _, ps := range parts {
 		for _, p := range ps {
-			for _, r := range p.Value {
+			for _, r := range p.Value.Str {
 				if !isBidiControl(r) {
 					n++
 				}
@@ -91,10 +90,10 @@ func (f *Formatter) FormatRangeToStringLimited(poller poll.Poller, x, y Decimal,
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		if len(p.Value) > maxBytes-b.Len() {
+		if len(p.Value.Str) > maxBytes-b.Len() {
 			return "", false
 		}
-		writeStringChunked(poller, &b, p.Value)
+		writeStringChunked(poller, &b, p.Value.Str)
 	}
 	return b.String(), true
 }
@@ -214,7 +213,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	out = append(out, withSource(poller, start, "startRange")...)
 	out = append(out, rangePart{
 		Type:   "literal",
-		Value:  sep,
+		Value:  wtf8.OwnedBackedString(sep),
 		Source: "shared",
 	})
 	out = append(out, withSource(poller, end, "endRange")...)
@@ -230,12 +229,12 @@ func partsEqual(poller poll.Poller, a, b []Part) bool {
 	var ia, ib, oa, ob int
 	var pacer poll.Pacer
 	for {
-		for ia < len(a) && oa == len(a[ia].Value) {
+		for ia < len(a) && oa == len(a[ia].Value.Str) {
 			pacer.Step(poller)
 			ia++
 			oa = 0
 		}
-		for ib < len(b) && ob == len(b[ib].Value) {
+		for ib < len(b) && ob == len(b[ib].Value.Str) {
 			pacer.Step(poller)
 			ib++
 			ob = 0
@@ -243,7 +242,7 @@ func partsEqual(poller poll.Poller, a, b []Part) bool {
 		if ia == len(a) || ib == len(b) {
 			return ia == len(a) && ib == len(b)
 		}
-		sa, sb := a[ia].Value[oa:], b[ib].Value[ob:]
+		sa, sb := a[ia].Value.Str[oa:], b[ib].Value.Str[ob:]
 		n := min(min(len(sa), len(sb)), scanStep)
 		if sa[:n] != sb[:n] {
 			return false
@@ -263,7 +262,7 @@ func rangeBytesWithin(poller poll.Poller, parts []rangePart, maxBytes int) bool 
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		total += int64(len(p.Value))
+		total += int64(len(p.Value.Str))
 		if total > int64(maxBytes) {
 			return false
 		}
@@ -278,11 +277,11 @@ func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		if p.Value == "" {
+		if p.Value.Str == "" {
 			continue
 		}
 		if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" && out[n-1].Source == p.Source {
-			out[n-1].Value += p.Value
+			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)
 			continue
 		}
 		out = append(out, p)

@@ -149,17 +149,17 @@ func (t *Table) LineIndexBytes(poller poll.Poller) int {
 }
 
 // Slice returns the substring of t's source covering the parent byte range [start, end).
-func (t *Table) Slice(start, end int32) wtf8.String {
+func (t *Table) Slice(poller poll.Poller, start, end int32) wtf8.BackedString {
 	s := t.clamp(start)
 	e := max(t.clamp(end), s)
-	return t.src[s:e]
+	return wtf8.NewBackedString(poller, string(t.src[s:e]), len(t.src))
 }
 
 // SubTable returns a detached Table covering [start, end) and the slice of that Table
 // corresponding to [start, end), when the detached window is strictly smaller than t's source
 // and at most maxLen bytes. It prefers a line-aligned window and falls back to a span-clipped
 // window when the enclosing lines exceed maxLen or are not smaller than t's source.
-func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub *Table, slice wtf8.String, ok bool) {
+func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub *Table, slice wtf8.BackedString, ok bool) {
 	if !t.linesDone.Load() {
 		t.initLines(poller)
 	}
@@ -198,7 +198,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		}
 		clipLen := int(clipEnd - clipStart)
 		if clipLen > maxLen || clipLen >= len(t.src) {
-			return nil, "", false
+			return nil, wtf8.BackedString{}, false
 		}
 		if clipStart > t.lineStarts[i] {
 			baseCol += int32(t.column(poller, t.lineStarts[i], clipStart, t.ascii) - 1)
@@ -225,7 +225,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		ascii:        t.ascii,
 	}
 	sub.linesDone.Store(true)
-	return sub, win[lStart-winStart : lEnd-winStart], true
+	return sub, wtf8.NewBackedString(poller, string(win[lStart-winStart:lEnd-winStart]), len(win)), true
 }
 
 // Position converts a byte offset into a 1-based line and a 1-based column counted in code points,
@@ -243,7 +243,7 @@ func (t *Table) Position(poller poll.Poller, offset int32) (line, column int) {
 // calling a non-nil poller periodically during long scans. When t is a span-clipped sub-table
 // whose first line omits a prefix, text is empty for offsets on that line so text and column
 // remain consistent.
-func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.String, line, column int) {
+func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.BackedString, line, column int) {
 	i, at := t.locate(poller, offset)
 	start, end := t.lineStarts[i], int32(len(t.src))
 	if i+1 < len(t.lineStarts) {
@@ -251,9 +251,9 @@ func (t *Table) SourceLine(poller poll.Poller, offset int32) (text wtf8.String, 
 	}
 	column = t.utf16Column(poller, start, at, t.ascii)
 	if i == 0 && t.baseUTF16Col > 0 {
-		return "", int(t.baseLine) + 1, column + int(t.baseUTF16Col)
+		return wtf8.BackedString{}, int(t.baseLine) + 1, column + int(t.baseUTF16Col)
 	}
-	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), int(t.baseLine) + i + 1, column
+	return wtf8.NewBackedString(poller, strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029"), len(t.src)), int(t.baseLine) + i + 1, column
 }
 
 // column returns the 1-based column of offset on the line starting at lineStart. ascii reports

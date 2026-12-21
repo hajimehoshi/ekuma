@@ -36,22 +36,19 @@ func nativeFunctionSourceName(cx *ExecutionContext, fn *heap.Function) wtf8.Stri
 	return name
 }
 
-// FunctionSourceText returns the result of Function.prototype.toString for f and its backing byte length.
-func FunctionSourceText(cx *ExecutionContext, f *heap.Object) (wtf8.String, int) {
+// FunctionSourceText returns the result of Function.prototype.toString for f.
+func FunctionSourceText(cx *ExecutionContext, f *heap.Object) wtf8.BackedString {
 	return functionSourceTextLimited(cx, f, limits.MaxStringLength)
 }
 
-func functionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) (wtf8.String, int) {
+func functionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) wtf8.BackedString {
 	fn := heap.ObjectFn(f)
 	if code := fn.Code(); code != nil && code.Source != "" {
 		parentLen := code.SourceBackingLen
 		if code.Lines != nil {
 			parentLen = max(parentLen, code.Lines.SourceLen())
 		}
-		if limits.ShouldDetach(len(code.Source), parentLen) {
-			return wtf8.Clone(cx, code.Source), len(code.Source)
-		}
-		return code.Source, max(parentLen, len(code.Source))
+		return wtf8.NewBackedString(cx, string(code.Source), parentLen)
 	}
 	name := nativeFunctionSourceName(cx, fn)
 	if len(name) > limit-len(nativeFuncSourcePrefix)-len(nativeFuncSourceSuffix) {
@@ -64,7 +61,7 @@ func functionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) 
 		!b.TryWriteString(cx, nativeFuncSourceSuffix) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return b.String(), b.Len()
+	return wtf8.OwnedBackedString(string(b.String()))
 }
 
 func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {

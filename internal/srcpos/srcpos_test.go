@@ -147,8 +147,8 @@ func TestSourceLineASCIIAndSeparators(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tbl := srcpos.NewTable(tc.src)
 			text, line, col := tbl.SourceLine(nil, tc.offset)
-			if text != tc.wantText || line != tc.wantLine || col != tc.wantCol {
-				t.Errorf("SourceLine(%d): got (%q, %d, %d), want (%q, %d, %d)", tc.offset, text, line, col, tc.wantText, tc.wantLine, tc.wantCol)
+			if wtf8.String(text.Str) != tc.wantText || line != tc.wantLine || col != tc.wantCol {
+				t.Errorf("SourceLine(%d): got (%q, %d, %d), want (%q, %d, %d)", tc.offset, text.Str, line, col, tc.wantText, tc.wantLine, tc.wantCol)
 			}
 		})
 	}
@@ -176,8 +176,8 @@ func TestTablePollInterruptAndRetry(t *testing.T) {
 		t.Errorf("Position after interrupted init: got (%d, %d), want (2, 40000)", line, col)
 	}
 	text, sline, scol := tbl.SourceLine(nil, int32(len(src)-1))
-	if len(text) != 40000 || sline != 2 || scol != 40000 {
-		t.Errorf("SourceLine after interrupted init: got (len=%d, %d, %d), want (len=40000, 2, 40000)", len(text), sline, scol)
+	if len(text.Str) != 40000 || sline != 2 || scol != 40000 {
+		t.Errorf("SourceLine after interrupted init: got (len=%d, %d, %d), want (len=40000, 2, 40000)", len(text.Str), sline, scol)
 	}
 }
 
@@ -240,7 +240,7 @@ func TestSubTablePositionsAndSourceLine(t *testing.T) {
 	if !ok {
 		t.Fatal("SubTable returned ok=false, want true")
 	}
-	if got, want := slice, full[start:end]; got != want {
+	if got, want := wtf8.String(slice.Str), full[start:end]; got != want {
 		t.Errorf("SubTable slice = %q, want %q", got, want)
 	}
 	for off := start; off <= end; off++ {
@@ -254,8 +254,8 @@ func TestSubTablePositionsAndSourceLine(t *testing.T) {
 		}
 		gotText, gotSLine, gotSCol := sub.SourceLine(nil, off)
 		wantText, wantSLine, wantSCol := parent.SourceLine(nil, off)
-		if gotText != wantText || gotSLine != wantSLine || gotSCol != wantSCol {
-			t.Errorf("SourceLine(%d) = (%q, %d, %d), want (%q, %d, %d)", off, gotText, gotSLine, gotSCol, wantText, wantSLine, wantSCol)
+		if gotText.Str != wantText.Str || gotSLine != wantSLine || gotSCol != wantSCol {
+			t.Errorf("SourceLine(%d) = (%q, %d, %d), want (%q, %d, %d)", off, gotText.Str, gotSLine, gotSCol, wantText.Str, wantSLine, wantSCol)
 		}
 	}
 
@@ -299,7 +299,7 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 	if !ok {
 		t.Fatal("SubTable returned ok=false on clipped single-line span")
 	}
-	if got, want := slice, full[start:end]; got != want {
+	if got, want := wtf8.String(slice.Str), full[start:end]; got != want {
 		t.Errorf("SubTable slice = %q, want %q", got, want)
 	}
 	if sub.SourceLen() > 256 {
@@ -317,8 +317,8 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 		}
 		gotText, gotSLine, gotSCol := sub.SourceLine(nil, off)
 		_, wantSLine, wantSCol := parent.SourceLine(nil, off)
-		if gotText != "" {
-			t.Errorf("clipped SourceLine(%d) text = %q, want empty", off, gotText)
+		if gotText.Str != "" {
+			t.Errorf("clipped SourceLine(%d) text = %q, want empty", off, gotText.Str)
 		}
 		if gotSLine != wantSLine || gotSCol != wantSCol {
 			t.Errorf("SourceLine(%d) = (%d, %d), want (%d, %d)", off, gotSLine, gotSCol, wantSLine, wantSCol)
@@ -332,7 +332,7 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 	if !ok {
 		t.Fatal("nested SubTable returned ok=false")
 	}
-	if got, want := innerSlice, full[innerStart:innerEnd]; got != want {
+	if got, want := wtf8.String(innerSlice.Str), full[innerStart:innerEnd]; got != want {
 		t.Errorf("nested SubTable slice = %q, want %q", got, want)
 	}
 	gotLine, gotCol := inner.Position(nil, innerStart)
@@ -347,8 +347,8 @@ func TestSubTableClippedSingleLine(t *testing.T) {
 	}
 
 	// Negative offset on a SubTable with positive baseOffset must clamp to 0 without int32 underflow.
-	if got := sub.Slice(math.MinInt32, start+8); got != full[start:start+8] {
-		t.Errorf("Slice(MinInt32) = %q, want %q", got, full[start:start+8])
+	if got := sub.Slice(nil, math.MinInt32, start+8); wtf8.String(got.Str) != full[start:start+8] {
+		t.Errorf("Slice(MinInt32) = %q, want %q", got.Str, full[start:start+8])
 	}
 	if line, col := sub.Position(nil, math.MinInt32); line != wantLine || col != wantCol {
 		// math.MinInt32 clamps to the start of sub, matching parent.Position(start).
@@ -390,8 +390,8 @@ func TestSubTableAtEOF(t *testing.T) {
 			t.Errorf("SubTable(%d, %d) returned ok=false, want true", start, start)
 			continue
 		}
-		if slice != "" {
-			t.Errorf("SubTable(%d, %d) slice = %q, want empty", start, start, slice)
+		if slice.Str != "" {
+			t.Errorf("SubTable(%d, %d) slice = %q, want empty", start, start, slice.Str)
 		}
 		if sub == nil {
 			t.Errorf("SubTable(%d, %d) returned nil table", start, start)
@@ -416,7 +416,7 @@ func TestSubTableClipsOversizedLineInMultiLineScript(t *testing.T) {
 	if !ok {
 		t.Fatal("SubTable returned ok=false on huge line")
 	}
-	if got, want := slice, full[start:end]; got != want {
+	if got, want := wtf8.String(slice.Str), full[start:end]; got != want {
 		t.Errorf("SubTable slice = %q, want %q", got, want)
 	}
 	if sub.SourceLen() > 2*len(target) {
@@ -447,9 +447,12 @@ func TestSubTableClipsOversizedLineInMultiLineScript(t *testing.T) {
 	}
 	gotText, gotLine, gotCol := gSub.SourceLine(nil, gStart)
 	wantText, wantLine, wantCol := parent.SourceLine(nil, gStart)
-	if gotText != wantText || gotLine != wantLine || gotCol != wantCol {
+	if gotText.Str != wantText.Str || gotLine != wantLine || gotCol != wantCol {
 		t.Errorf("normal line SourceLine = (%q, %d, %d), want (%q, %d, %d)",
-			gotText, gotLine, gotCol, wantText, wantLine, wantCol)
+			gotText.Str, gotLine, gotCol, wantText.Str, wantLine, wantCol)
+	}
+	if !wantText.IsDetached() || unsafe.StringData(wantText.Str) == unsafe.StringData(string(full)) {
+		t.Error("SourceLine did not detach small line from large source")
 	}
 }
 

@@ -97,10 +97,6 @@ const sharedTail = packedInts << 1
 // sampled instance.
 const pinnedSampled = sharedTail << 1
 
-// pinnedSliceText marks a string allocated as a [sliceText] that records its backing buffer
-// byte length. It occupies bit 7 of [Object.pinned], above [ConcatCount]'s 6 bits.
-const pinnedSliceText uint8 = 1 << 7
-
 // concatCountMask masks the 6 bits of [Object.pinned] used by [ConcatCount] on strings.
 const concatCountMask uint8 = 1<<6 - 1
 
@@ -411,7 +407,8 @@ type weakTail struct {
 	entries weakEntries
 }
 
-// stringMeta caches UTF-16 indexing information and the interned key of a string.
+// stringMeta caches UTF-16 indexing information, the interned key, and optional backing
+// buffer size of a string.
 type stringMeta struct {
 	// length and cursor are the cached UTF-16 view of a string that is not ASCII:
 	// its length, or 0 before it is known, and the position of the most recent access.
@@ -426,6 +423,10 @@ type stringMeta struct {
 
 	// cachedKey holds the interned property key matching this string once looked up.
 	cachedKey *Object
+
+	// backingLen is the byte length of the backing buffer retained by a shared slice,
+	// or 0 when the string owns its backing buffer at its own length.
+	backingLen int
 }
 
 // objectMeta is the side data that few non-string objects need:

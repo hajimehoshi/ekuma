@@ -82,11 +82,11 @@ func TestDisplayNamesFallbackCodeBoundary(t *testing.T) {
 
 	t.Run("UnchangedCodePreservesBackingLen", func(t *testing.T) {
 		res, err := runScript(ctx, &vm, "dn_unchanged.js", `(() => {
-			const big = ("abcd-").repeat(1600) + "abcd";
-			const mid = big.slice(0, 3999);
+			const big = ("abcd-").repeat(4800) + "abcd";
+			const mid = big.slice(0, 10004);
 			const dn = new Intl.DisplayNames("en", { type: "calendar", fallback: "code" });
 			const out = dn.of(mid);
-			return { big, mid, out, sub: out.slice(0, 1000) };
+			return { big, mid, out, sub: out.slice(0, 5000) };
 		})()`)
 		if err != nil {
 			t.Fatalf("Eval: %v", err)
@@ -171,8 +171,8 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 	t.Run("SameRealm", func(t *testing.T) {
 		var vm ekuma.VM
 		res, err := runScript(ctx, &vm, "transfer.js", `(() => {
-			const big = "a".repeat(8192);
-			const mid = big.slice(0, 4000);
+			const big = "a".repeat(24576);
+			const mid = big.slice(0, 12288);
 			const e = new Error(mid);
 			const errMsg = e.message;
 			e.name = "";
@@ -180,8 +180,8 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 			const obj = { [mid]() {} };
 			const fnName = obj[mid].name;
 
-			const calBig = ("abcd-").repeat(1600) + "abcd";
-			const calMid = calBig.slice(0, 3999);
+			const calBig = ("abcd-").repeat(4800) + "abcd";
+			const calMid = calBig.slice(0, 10004);
 			const dn = new Intl.DisplayNames("en", { type: "calendar", fallback: "code" });
 			const dnVal = dn.of(calMid);
 
@@ -194,8 +194,8 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 			/a/.test(mid);
 			const regexpInput = RegExp.$_;
 
-			const nonASCIIBig = "\u3042".repeat(4000);
-			const nonASCIIMid = nonASCIIBig.slice(0, 2000);
+			const nonASCIIBig = "\u3042".repeat(8000);
+			const nonASCIIMid = nonASCIIBig.slice(0, 4000);
 			const upperNonASCII = nonASCIIMid.toUpperCase();
 			const upperTR = nonASCIIMid.toLocaleUpperCase("tr");
 			const upperEL = nonASCIIMid.toLocaleUpperCase("el");
@@ -209,21 +209,21 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 				calBig, calMid,
 				nonASCIIBig, nonASCIIMid,
 				cases: [
-					["Error.message", big, mid, errMsg, errMsg.slice(0, 1000)],
-					["Error.toString", big, mid, errStr, errStr.slice(0, 1000)],
-					["setFuncName", big, mid, fnName, fnName.slice(0, 1000)],
-					["DisplayNames.of", calBig, calMid, dnVal, dnVal.slice(0, 1000)],
-					["ListFormat.formatToParts", big, mid, lfVal, lfVal.slice(0, 1000)],
-					["toLowerCase", big, mid, lowerVal, lowerVal.slice(0, 1000)],
-					["toLocaleLowerCase(en)", big, mid, localeLowerVal, localeLowerVal.slice(0, 1000)],
-					["RegExp.$_", big, mid, regexpInput, regexpInput.slice(0, 1000)],
-					["toUpperCase(non-ASCII)", nonASCIIBig, nonASCIIMid, upperNonASCII, upperNonASCII.slice(0, 500)],
-					["toLocaleUpperCase(tr)", nonASCIIBig, nonASCIIMid, upperTR, upperTR.slice(0, 500)],
-					["toLocaleUpperCase(el)", nonASCIIBig, nonASCIIMid, upperEL, upperEL.slice(0, 500)],
-					["toLocaleUpperCase(hy)", nonASCIIBig, nonASCIIMid, upperHY, upperHY.slice(0, 500)],
-					["toLowerCase(non-ASCII)", nonASCIIBig, nonASCIIMid, lowerNonASCII, lowerNonASCII.slice(0, 500)],
-					["toLocaleLowerCase(tr)", nonASCIIBig, nonASCIIMid, lowerTR, lowerTR.slice(0, 500)],
-					["toLocaleLowerCase(lt)", nonASCIIBig, nonASCIIMid, lowerLT, lowerLT.slice(0, 500)],
+					["Error.message", big, mid, errMsg, errMsg.slice(0, 5000)],
+					["Error.toString", big, mid, errStr, errStr.slice(0, 5000)],
+					["setFuncName", big, mid, fnName, fnName.slice(0, 5000)],
+					["DisplayNames.of", calBig, calMid, dnVal, dnVal.slice(0, 5000)],
+					["ListFormat.formatToParts", big, mid, lfVal, lfVal.slice(0, 5000)],
+					["toLowerCase", big, mid, lowerVal, lowerVal.slice(0, 5000)],
+					["toLocaleLowerCase(en)", big, mid, localeLowerVal, localeLowerVal.slice(0, 5000)],
+					["RegExp.$_", big, mid, regexpInput, regexpInput.slice(0, 5000)],
+					["toUpperCase(non-ASCII)", nonASCIIBig, nonASCIIMid, upperNonASCII, upperNonASCII.slice(0, 1800)],
+					["toLocaleUpperCase(tr)", nonASCIIBig, nonASCIIMid, upperTR, upperTR.slice(0, 1800)],
+					["toLocaleUpperCase(el)", nonASCIIBig, nonASCIIMid, upperEL, upperEL.slice(0, 1800)],
+					["toLocaleUpperCase(hy)", nonASCIIBig, nonASCIIMid, upperHY, upperHY.slice(0, 1800)],
+					["toLowerCase(non-ASCII)", nonASCIIBig, nonASCIIMid, lowerNonASCII, lowerNonASCII.slice(0, 1800)],
+					["toLocaleLowerCase(tr)", nonASCIIBig, nonASCIIMid, lowerTR, lowerTR.slice(0, 1800)],
+					["toLocaleLowerCase(lt)", nonASCIIBig, nonASCIIMid, lowerLT, lowerLT.slice(0, 1800)],
 				],
 			};
 		})()`)
@@ -277,10 +277,10 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 		r2 := vm.NewRealm()
 
 		srcVals, err := evalInRealm(r1, "r1.js", `(() => {
-			const big = "a".repeat(8192);
-			const mid = big.slice(0, 4000);
-			const calBig = ("abcd-").repeat(1600) + "abcd";
-			const calMid = calBig.slice(0, 3999);
+			const big = "a".repeat(24576);
+			const mid = big.slice(0, 12288);
+			const calBig = ("abcd-").repeat(4800) + "abcd";
+			const calMid = calBig.slice(0, 10004);
 			return { big, mid, calBig, calMid };
 		})()`)
 		if err != nil {
@@ -314,13 +314,13 @@ func TestStringTransferPathsSmoke(t *testing.T) {
 			/a/.test(mid);
 			const regexpInput = RegExp.$_;
 			return [
-				["Error.message", errMsg, errMsg.slice(0, 1000), false],
-				["setFuncName", fnName, fnName.slice(0, 1000), false],
-				["DisplayNames.of", dnVal, dnVal.slice(0, 1000), true],
-				["ListFormat.formatToParts", lfVal, lfVal.slice(0, 1000), false],
-				["toLowerCase", lowerVal, lowerVal.slice(0, 1000), false],
-				["toLocaleLowerCase(en)", localeLowerVal, localeLowerVal.slice(0, 1000), false],
-				["RegExp.$_", regexpInput, regexpInput.slice(0, 1000), false],
+				["Error.message", errMsg, errMsg.slice(0, 5000), false],
+				["setFuncName", fnName, fnName.slice(0, 5000), false],
+				["DisplayNames.of", dnVal, dnVal.slice(0, 5000), true],
+				["ListFormat.formatToParts", lfVal, lfVal.slice(0, 5000), false],
+				["toLowerCase", lowerVal, lowerVal.slice(0, 5000), false],
+				["toLocaleLowerCase(en)", localeLowerVal, localeLowerVal.slice(0, 5000), false],
+				["RegExp.$_", regexpInput, regexpInput.slice(0, 5000), false],
 			];
 		})()`)
 		if err != nil {

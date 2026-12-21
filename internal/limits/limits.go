@@ -72,5 +72,5 @@ func SetStringLength(n int) int {
 // ShouldDetach reports whether a sub-slice of subLen bytes should be detached from a backing
 // buffer of backingLen bytes.
 func ShouldDetach(subLen, backingLen int) bool {
-	return backingLen >= MinDetachBackingBytes && subLen <= backingLen/4
+	return backingLen >= MinDetachBackingBytes && subLen < backingLen && (subLen <= MinDetachBackingBytes || subLen <= backingLen/4)
 }

@@ -51,7 +51,7 @@ builtin/intl.getOptionValue	ASCII option property name
 builtin/intl.getter	ASCII accessor property name
 builtin/intl.method	ASCII method property name
 builtin/intl.newLocale	ASCII option values validated by getOption
-builtin/intl.newStringBacked	valid UTF-8 CLDR/locale string
+builtin/intl.newString	valid UTF-8 CLDR/locale string
 builtin/intl.numberFormatData.resolvedOptions	ASCII option names and valid UTF-8 resolved values
 builtin/intl.partsArray	valid UTF-8 CLDR formatted number part
 builtin/intl.pluralRulesResolvedOptions	ASCII option names and valid UTF-8 resolved values
@@ -63,6 +63,7 @@ builtin/intl.subtagOption	ASCII option values validated by getOption
 builtin/intl.toDurationRecord	ASCII duration unit property names
 builtin/intl.typeOption	ASCII option values validated by getOption
 builtin/intl.unitPartsArray	valid UTF-8 CLDR formatted relative time part
+compiler.compiler.attachSource	canonical WTF-8 source slice from srcpos.Table
 compiler.compiler.compileEval	validated JS identifier UTF-8
 compiler.compiler.compileFunction	validated JS identifier UTF-8
 compiler.compiler.compileModule	validated JS identifier UTF-8
@@ -137,6 +138,7 @@ runtime/engine.ExecutionContext.BigIntToString	ASCII radix digits from strconv.F
 runtime/engine.ExecutionContext.ConcatStrings	canonical WTF-8 short concat buffer
 runtime/engine.ExecutionContext.RegExpFlagsString	ASCII regexp flags string
 runtime/engine.ExecutionContext.ToWellFormed	valid UTF-8 from wtf8.ToValidUTF8
+runtime/engine.ExecutionContext.compileEval	canonical WTF-8 source slice from srcpos.Table
 runtime/engine.ExecutionContext.concat	canonical WTF-8 short concat buffer
 runtime/engine.ExecutionContext.concatASCIIBytesString	canonical WTF-8 short concat buffer
 runtime/engine.ExecutionContext.concatStringASCIIBytes	canonical WTF-8 short concat buffer
@@ -146,6 +148,7 @@ runtime/engine.ExecutionContext.padShort	single surrogate from wtf8.AppendRune
 runtime/engine.Module.newNamespace	validated module export name UTF-8
 runtime/engine.agent.KeyString	ASCII uint32 index digits
 runtime/engine.nativeFunctionSourceName	ASCII prefix stripped from canonical WTF-8 function name
+runtime/engine.throwSite.location	canonical WTF-8 source line from srcpos.Table
 runtime/internal/heap.DequeBuf.stringValue	canonical WTF-8 deque buffer contents
 runtime/internal/heap.Object.setBufText	canonical WTF-8 backing buffer
 runtime/internal/heap.Object.setDequeText	canonical WTF-8 deque backing buffer
@@ -158,6 +161,7 @@ runtime/internal/heap.RealmIndexName	ASCII uint32 index digits
 runtime/internal/heap.RealmNewConcatenatedBuilderString	canonical WTF-8 concatenated builder contents
 runtime/internal/heap.RealmNewTailString	canonical WTF-8 string builder contents
 runtime/internal/heap.RealmPart.NewASCIIStringBytes	validated ASCII bytes
+runtime/internal/heap.RealmPart.NewBackedString	canonical WTF-8 or valid UTF-8 BackedString
 runtime/internal/heap.RealmPart.NewStringBuilder	canonical WTF-8 string builder contents
 runtime/internal/heap.RealmPart.NewStringBytes	canonical WTF-8 byte slice
 runtime/internal/heap.RealmPart.UnitString	single code unit from wtf8.AppendRune
@@ -171,5 +175,4 @@ runtime/internal/heap.formatStack	canonical WTF-8 stack frames separated by ASCI
 runtime/quiet.DateToStringKernel	ASCII check on date formatting buffer
 shortstrings.Builder.WriteRune	single code point from wtf8.AppendRune
 shortstrings.String	packed canonical WTF-8 short string bytes
-srcpos.Table.SourceLine	line trimmed of line terminators from canonical WTF-8 source
 temporal.CanonicalizeCalendar	valid UTF-8 calendar identifier from caller

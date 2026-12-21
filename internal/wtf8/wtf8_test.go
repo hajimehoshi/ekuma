@@ -1014,3 +1014,55 @@ func TestSurrogateConversionAllocation(t *testing.T) {
 		}
 	}
 }
+
+var backedSink wtf8.BackedString
+
+func TestBackedStringSliceAndAllocs(t *testing.T) {
+	// Small or threshold substrings of a large backing detach immediately.
+	parent := strings.Repeat("a", 16384)
+	bs := wtf8.OwnedBackedString(parent)
+
+	small := bs.Slice(nil, 0, 4096)
+	if !small.IsDetached() || small.Backing != 4096 || len(small.Str) != 4096 {
+		t.Errorf("Slice(0, 4096) = {len=%d, backing=%d}, want detached 4096", len(small.Str), small.Backing)
+	}
+	if unsafe.StringData(small.Str) == unsafe.StringData(parent) {
+		t.Error("Slice(0, 4096) still aliases 16384-byte parent")
+	}
+
+	// Large substring (> 4096 and > backing/4) stays shared and preserves backing.
+	large := bs.Slice(nil, 0, 8192)
+	if large.IsDetached() || large.Backing != 16384 || len(large.Str) != 8192 {
+		t.Errorf("Slice(0, 8192) = {len=%d, backing=%d}, want shared len=8192 backing=16384", len(large.Str), large.Backing)
+	}
+	if unsafe.StringData(large.Str) != unsafe.StringData(parent) {
+		t.Error("Slice(0, 8192) unexpectedly detached")
+	}
+
+	// Chained Sub from shared large slice detaches when <= 4096 or <= backing/4.
+	chained := large.Sub(nil, large.Str[:4096])
+	if !chained.IsDetached() || chained.Backing != 4096 {
+		t.Errorf("chained Sub(4096) = {len=%d, backing=%d}, want detached 4096", len(chained.Str), chained.Backing)
+	}
+	if unsafe.StringData(chained.Str) == unsafe.StringData(parent) {
+		t.Error("chained Sub(4096) still aliases 16384-byte parent")
+	}
+
+	// Already-detached strings incur 0 allocations on full Slice/Sub/NewBackedString.
+	detached := wtf8.OwnedBackedString(strings.Repeat("b", 128))
+	if n := testing.AllocsPerRun(100, func() {
+		backedSink = detached.Slice(nil, 0, len(detached.Str))
+	}); n != 0 {
+		t.Errorf("Slice(full) on detached string allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		backedSink = detached.Slice(nil, 0, 64)
+	}); n != 0 {
+		t.Errorf("Slice(64B) on small detached string allocs = %v, want 0", n)
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		backedSink = wtf8.NewBackedString(nil, parent, len(parent))
+	}); n != 0 {
+		t.Errorf("NewBackedString(full large) allocs = %v, want 0", n)
+	}
+}

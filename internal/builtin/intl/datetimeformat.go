@@ -675,8 +675,8 @@ func dateTimeFormatFormat(cx *engine.ExecutionContext, this value.Value, args []
 func dateTimeFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := thisDateTimeFormat(cx, this, "formatToParts")
 	parts := dtf.partitionDateTimePattern(cx, dateArg(cx, arg(args, 0)))
-	return partsArray(cx, len(parts), func(i int) (string, string, int, string) {
-		return parts[i].Type, parts[i].Value, 0, ""
+	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+		return parts[i].Type, wtf8.OwnedBackedString(parts[i].Value), ""
 	})
 }
 
@@ -694,8 +694,8 @@ func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this value.Va
 	dtf := thisDateTimeFormat(cx, this, "formatRangeToParts")
 	x, y := rangeArgs(cx, args)
 	parts := dtf.partitionDateTimeRangePattern(cx, x, y)
-	return partsArray(cx, len(parts), func(i int) (string, string, int, string) {
-		return parts[i].Type, parts[i].Value, 0, parts[i].Source
+	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+		return parts[i].Type, wtf8.OwnedBackedString(parts[i].Value), parts[i].Source
 	})
 }
 

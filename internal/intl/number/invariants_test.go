@@ -95,9 +95,9 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 					// Bidi controls must be emitted as literal parts, never inside percentSign.
 					for _, p := range parts {
 						if p.Type == "percentSign" {
-							for _, r := range p.Value {
+							for _, r := range p.Value.Str {
 								if isBidiControl(r) {
-									t.Errorf("%s/%s/%s (%s): bidi control %U inside percentSign %q", l, style, notation, in.name, r, p.Value)
+									t.Errorf("%s/%s/%s (%s): bidi control %U inside percentSign %q", l, style, notation, in.name, r, p.Value.Str)
 								}
 							}
 						}
@@ -540,11 +540,11 @@ func FuzzNumberFormat(f *testing.F) {
 				t.Fatalf("FormatToStringLimited(%q) = %q != join(FormatLimited) = %q", rawX, got, joined)
 			}
 			for _, p := range parts {
-				checkPartBacking(t, "Format", p.Type, p.Value, p.Backing)
+				checkPartBacking(t, "Format", p.Type, p.Value.Str, p.Value.Backing)
 				if p.Type == "percentSign" {
-					for _, r := range p.Value {
+					for _, r := range p.Value.Str {
 						if isBidiControl(r) {
-							t.Errorf("bidi control %U inside percentSign %q", r, p.Value)
+							t.Errorf("bidi control %U inside percentSign %q", r, p.Value.Str)
 						}
 					}
 				}
@@ -564,7 +564,7 @@ func FuzzNumberFormat(f *testing.F) {
 				if p.Source != "shared" {
 					t.Errorf("FormatRangeLimited(%q, %q) part %d: source = %q, want shared", rawX, rawX, i, p.Source)
 				}
-				checkPartBacking(t, "FormatRange(x,x)", p.Type, p.Value, p.Backing)
+				checkPartBacking(t, "FormatRange(x,x)", p.Type, p.Value.Str, p.Value.Backing)
 			}
 		}
 
@@ -579,13 +579,13 @@ func FuzzNumberFormat(f *testing.F) {
 		var rb strings.Builder
 		var seenStart, leftStart, seenEnd, leftEnd bool
 		for i, p := range rparts {
-			if p.Value == "" {
+			if p.Value.Str == "" {
 				t.Errorf("FormatRangeLimited(%q, %q) part %d: empty value", rawX, rawY, i)
 			}
 			if i > 0 && p.Type == "literal" && rparts[i-1].Type == "literal" && rparts[i-1].Source == p.Source {
 				t.Errorf("FormatRangeLimited(%q, %q): adjacent literals with same source %q at %d,%d", rawX, rawY, p.Source, i-1, i)
 			}
-			checkPartBacking(t, "FormatRange", p.Type, p.Value, p.Backing)
+			checkPartBacking(t, "FormatRange", p.Type, p.Value.Str, p.Value.Backing)
 			switch p.Source {
 			case "shared":
 				if seenStart {
@@ -613,7 +613,7 @@ func FuzzNumberFormat(f *testing.F) {
 			default:
 				t.Errorf("FormatRangeLimited(%q, %q) part %d: invalid source %q", rawX, rawY, i, p.Source)
 			}
-			rb.WriteString(p.Value)
+			rb.WriteString(p.Value.Str)
 		}
 		if seenStart != seenEnd {
 			t.Errorf("FormatRangeLimited(%q, %q): asymmetric range sources (start=%v, end=%v)", rawX, rawY, seenStart, seenEnd)

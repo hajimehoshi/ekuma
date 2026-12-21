@@ -109,9 +109,18 @@ func (r *RealmPart) NewStringBacked(s wtf8.String, backingLen int) Value {
 		return r.NewString(s)
 	}
 	if limits.ShouldDetach(len(s), backingLen) {
-		return r.NewString(wtf8.Clone(&r.Poller, s))
+		var poller poll.Poller
+		if r.Space != nil {
+			poller = &r.Poller
+		}
+		return r.NewString(wtf8.Clone(poller, s))
 	}
 	return r.newSlicedString(s, backingLen)
+}
+
+// NewBackedString returns s as a string value, detaching or preserving its backing size as needed.
+func (r *RealmPart) NewBackedString(s wtf8.BackedString) Value {
+	return r.NewStringBacked(wtf8.String(s.Str), s.Backing)
 }
 
 // CopyString returns the realm-independent string v.
@@ -177,7 +186,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 	}
 	s := wtf8.String(raw)
 	c := b.Cap()
-	if c > maxBuilderSlack && n <= c/4 {
+	if (c > maxBuilderSlack && n <= c/4) || limits.ShouldDetach(n, c) {
 		if ascii && n <= maxDetachBytes {
 			if ValidateExec && !wtf8.IsASCII(s) {
 				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
@@ -419,26 +428,15 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	}
 }
 
-type nonASCIIText struct {
+type metaText struct {
 	textObject
-	tail objectTail
-	meta stringMeta
-}
-
-type sliceText struct {
-	textObject
-	backingLen int
-}
-
-type nonASCIISliceText struct {
-	sliceText
 	tail objectTail
 	meta stringMeta
 }
 
 func (o *Object) backingLen() int {
-	if o.pinned&pinnedSliceText != 0 {
-		return (*sliceText)(unsafe.Pointer(o)).backingLen
+	if m := o.stringMeta(); m != nil && m.backingLen > 0 {
+		return m.backingLen
 	}
 	if p := o.stringBuilder(); p != nil {
 		if o.flags&objDeque != 0 {
@@ -450,15 +448,17 @@ func (o *Object) backingLen() int {
 }
 
 func (r *RealmPart) newSlicedASCIIString(s wtf8.String, backingLen int) Value {
-	a := &sliceText{
-		kind:       KindString,
-		flags:      objASCIIKnown | objASCII,
-		pinned:     pinnedSliceText,
-		shape:      sharedStringShape,
-		text:       s,
-		objectTail: &zeroTail,
-		backingLen: backingLen,
+	a := &metaText{
+		kind:  KindString,
+		flags: objASCIIKnown | objASCII,
+		shape: sharedStringShape,
+		text:  s,
+		meta: stringMeta{
+			backingLen: backingLen,
+		},
 	}
+	a.tail.ext = &a.meta
+	a.textObject.objectTail = &a.tail
 	return Value{o: newText(&a.textObject)}
 }
 
@@ -495,43 +495,32 @@ func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
 	if len(s) > poll.Chunk {
 		return r.largeString(s, backingLen)
 	}
-	a := &sliceText{
-		kind:       KindString,
-		pinned:     pinnedSliceText,
-		shape:      sharedStringShape,
-		text:       s,
-		objectTail: &zeroTail,
-		backingLen: backingLen,
+	a := &metaText{
+		kind:  KindString,
+		shape: sharedStringShape,
+		text:  s,
+		meta: stringMeta{
+			backingLen: backingLen,
+		},
 	}
+	a.tail.ext = &a.meta
+	a.textObject.objectTail = &a.tail
 	return Value{o: newText(&a.textObject)}
 }
 
 func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, backingLen int) Value {
-	if len(s) > maxUncachedLength {
-		a := &nonASCIISliceText{
-			kind:       KindString,
-			flags:      objASCIIKnown,
-			pinned:     pinnedSliceText,
-			shape:      sharedStringShape,
-			text:       s,
+	a := &metaText{
+		kind:  KindString,
+		flags: objASCIIKnown,
+		shape: sharedStringShape,
+		text:  s,
+		meta: stringMeta{
+			length:     unitLen,
 			backingLen: backingLen,
-			meta: stringMeta{
-				length: unitLen,
-			},
-		}
-		a.tail.ext = &a.meta
-		a.textObject.objectTail = &a.tail
-		return Value{o: newText(&a.textObject)}
+		},
 	}
-	a := &sliceText{
-		kind:       KindString,
-		flags:      objASCIIKnown,
-		pinned:     pinnedSliceText,
-		shape:      sharedStringShape,
-		text:       s,
-		objectTail: &zeroTail,
-		backingLen: backingLen,
-	}
+	a.tail.ext = &a.meta
+	a.textObject.objectTail = &a.tail
 	return Value{o: newText(&a.textObject)}
 }
 
@@ -540,7 +529,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 		return RealmShortString(r, s)
 	}
 	if len(s) > maxUncachedLength {
-		a := &nonASCIIText{
+		a := &metaText{
 			kind:  KindString,
 			flags: objASCIIKnown,
 			shape: sharedStringShape,

@@ -257,17 +257,22 @@ func TestSparseIndexCacheReleasedOnInvalidationAndSweepStale(t *testing.T) {
 
 func TestCopyStringPreservesSliceBackingLen(t *testing.T) {
 	realmA, realmB := heap.NewTestTwoRealms()
-	big := realmA.NewString(wtf8.String(strings.Repeat("a", 8192)))
-	// Substring of 4000 bytes (> 8192/4) creates a sliceText with backingLen=8192.
-	mid := realmA.Substring(big, 0, 4000)
+	big := realmA.NewString(wtf8.String(strings.Repeat("a", 32768)))
+	// Substring <= 4096 bytes detaches immediately.
+	if detached := realmA.Substring(big, 0, 4096); heap.SharesStringBacking(big, detached) {
+		t.Error("4096-byte substring still shares 32768-byte backing buffer")
+	}
+	// Substring of 16384 bytes (> 4096 and > 32768/4) stays shared with backingLen=32768 in stringMeta.
+	mid := realmA.Substring(big, 0, 16384)
 	if !heap.SharesStringBacking(big, mid) {
 		t.Fatal("expected mid to share backing with big")
 	}
 	copied := realmB.CopyString(mid)
-	// Taking a 1000-byte substring (<= 8192/4) in realmB must detach because backingLen=8192 was preserved.
-	small := realmB.Substring(copied, 0, 1000)
-	if heap.SharesStringBacking(big, small) {
-		t.Error("small substring after CopyString still shares 8192-byte backing buffer")
+	// Taking a 5000-byte substring (> 4096, > 16384/4, <= 32768/4) in realmB must detach because
+	// backingLen=32768 was preserved.
+	sub := realmB.Substring(copied, 0, 5000)
+	if heap.SharesStringBacking(big, sub) {
+		t.Error("5000-byte substring after CopyString still shares 32768-byte backing buffer")
 	}
 }
 
@@ -288,12 +293,13 @@ func TestLegacyRegExpStaticsCopyForeignString(t *testing.T) {
 func TestBuilderBackingLenDetach(t *testing.T) {
 	r, _ := heap.NewTestTwoRealms()
 	var sb strings.Builder
-	sb.Grow(16384)
-	sb.WriteString(strings.Repeat("a", 4100))
+	sb.Grow(32768)
+	sb.WriteString(strings.Repeat("a", 10000))
 	built := r.NewStringBuilder(&sb, true)
-	sub := r.Substring(built, 0, 1024)
+	// 5000 bytes > 4096 and > 10000/4, so it only detaches if the 32768-byte builder backing was preserved.
+	sub := r.Substring(built, 0, 5000)
 	if heap.SharesStringBacking(built, sub) {
-		t.Error("1024-byte substring of 4100-byte string built in 16384-byte builder still shares backing array")
+		t.Error("5000-byte substring of 10000-byte string built in 32768-byte builder still shares backing array")
 	}
 }
 

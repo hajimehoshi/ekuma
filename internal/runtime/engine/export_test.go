@@ -1070,8 +1070,7 @@ func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src w
 
 // FunctionSourceTextLimited calls functionSourceTextLimited with an explicit byte limit for testing.
 func FunctionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) wtf8.String {
-	s, _ := functionSourceTextLimited(cx, f, limit)
-	return s
+	return wtf8.String(functionSourceTextLimited(cx, f, limit).Str)
 }
 
 func RealmPartOf(cx *ExecutionContext) *heap.RealmPart { return cx.realmPart }

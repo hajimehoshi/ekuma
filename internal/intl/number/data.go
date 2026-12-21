@@ -128,7 +128,7 @@ func (c compact) exactPattern(mag int, rounded Decimal) (string, bool) {
 	switch {
 	case rounded.isZero():
 		count = "0"
-	case rounded.digits == "1" && rounded.exp == 0:
+	case rounded.digits.Str == "1" && rounded.exp == 0:
 		count = "1"
 	default:
 		return "", false
