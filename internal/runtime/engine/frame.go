@@ -128,6 +128,7 @@ const (
 // stay valid as call depth grows.
 type frameStack struct {
 	depth  int
+	limit  int
 	high   int
 	blocks [maxFrameBlocks]*[frameBlockSize]frame
 }
@@ -146,7 +147,7 @@ func (s *frameStack) top() *frame {
 }
 
 func (s *frameStack) hasSlot(i int) bool {
-	return uint(i) < maxFrames && s.blocks[uint(i)>>frameBlockShift] != nil
+	return uint(i) < uint(s.limit)
 }
 
 // pushFast allocates the next frame slot in an already allocated block.
@@ -168,6 +169,7 @@ func (s *frameStack) push() *frame {
 	if blk == nil {
 		blk = new([frameBlockSize]frame)
 		s.blocks[bi] = blk
+		s.limit = min(int(bi+1)<<frameBlockShift, maxFrames)
 	}
 	s.depth = n + 1
 	s.high = max(s.high, n+1)
@@ -214,6 +216,9 @@ func (s *frameStack) releaseIdle() {
 	for i := maxIdleFrameBlocks; i < maxFrameBlocks; i++ {
 		s.blocks[i] = nil
 	}
+	if s.limit > maxIdleFrames {
+		s.limit = maxIdleFrames
+	}
 }
 
 // reset clears all active and idle frame blocks.
@@ -223,14 +228,7 @@ func (s *frameStack) reset() {
 
 // cap returns the number of frame slots backed by currently allocated blocks.
 func (s *frameStack) cap() int {
-	n := 0
-	for i := range s.blocks {
-		if s.blocks[i] == nil {
-			break
-		}
-		n += frameBlockSize
-	}
-	return min(n, maxFrames)
+	return s.limit
 }
 
 // MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
