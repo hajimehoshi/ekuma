@@ -23,6 +23,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetLength":    {"agent.exec": 1, "agent.execFast": 15},
 	"SetShape":     {"agent.exec": 2, "agent.execFast": 2},
 	"SetSlot":      {"agent.execFast": 5},
+	"SetNumSlot":   {"agent.execFast": 6},
 	"Nums":         {"agent.exec": 1, "agent.execFast": 12},
 	"Ints":         {"agent.exec": 1, "agent.execFast": 7},
 	"SlotRef":      {"agent.execFast": 3},
@@ -33,7 +34,7 @@ var rawStoreCalls = map[string]map[string]int{
 }
 
 // rawLoadMethods are the other methods.
-var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "HasWritableNums", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "Num", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
+var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "HasWritableNums", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "Num", "NumCount", "NumRoom", "NumSlot", "Slot", "SlotCount", "SlotRoom"}
 
 // unguardedUses are the operations of heap that skip the checks of the property operations,
 // with the functions outside heap that use them and how often they do.

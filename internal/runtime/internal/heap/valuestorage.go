@@ -47,16 +47,98 @@ func shapeSlotCount(s *Shape) int {
 	return int(s.count)
 }
 
+// numSlotPtr returns a pointer to the packed float64 slot i of o.
+func (o *Object) numSlotPtr(i int) *float64 {
+	if ValidateExec && (o.kind != KindObject || o.flags&objPackedNumSlots == 0 || i < 0 || i >= int(uint16(o.length))) {
+		panic("storage: numSlotPtr out of range or non-packed object")
+	}
+	return (*float64)(unsafe.Add(unsafe.Pointer(o), numSlotsOffset+uintptr(i)*unsafe.Sizeof(float64(0))))
+}
+
+// readSlot returns the value of slot i of o, supporting both boxed and packed numeric slots.
+func (o *Object) readSlot(i int) Value {
+	if o.flags&objPackedNumSlots != 0 {
+		return Number(*o.numSlotPtr(i))
+	}
+	return *o.slotAt(i)
+}
+
+// writeSlot stores v in slot i of o, unpacking numeric slots if v is not a number.
+func (o *Object) writeSlot(i int, v Value) {
+	if o.flags&objPackedNumSlots != 0 {
+		if v.o == numberObject {
+			*o.numSlotPtr(i) = v.n
+			return
+		}
+		o.unpackNumSlots()
+	}
+	*o.slotAt(i) = v
+}
+
+// unpackNumSlots transitions o from inline packed float64 slots to boxed []Value slots without
+// polling (at most 4 inline slots).
+//
+//go:noinline
+func (o *Object) unpackNumSlots() {
+	if ValidateExec && (o.kind != KindObject || o.flags&objPackedNumSlots == 0) {
+		panic("storage: unpackNumSlots on non-packed object")
+	}
+	n := int(uint16(o.length))
+	//ekuma:bounded-alloc packed numeric objects have at most 4 inline slots
+	slots := make([]Value, n)
+	//ekuma:bounded-loop packed numeric objects have at most 4 inline slots
+	for i := range n {
+		slots[i] = Number(*o.numSlotPtr(i))
+	}
+	o.flags &^= objPackedNumSlots
+	o.setSlots(slots)
+}
+
+// unpackNumSlotsWithExtra transitions o from inline packed float64 slots to boxed []Value slots
+// with room for len + extra slots.
+//
+//go:noinline
+func (o *Object) unpackNumSlotsWithExtra(extra int) {
+	if ValidateExec && (o.kind != KindObject || o.flags&objPackedNumSlots == 0) {
+		panic("storage: unpackNumSlotsWithExtra on non-packed object")
+	}
+	n := int(uint16(o.length))
+	need := n + max(extra, 0)
+	slots := poll.MakeSliceCap[Value](&o.shape.space.Poller, n, valueRoom(need, need))
+	//ekuma:bounded-loop packed numeric objects have at most 4 inline slots
+	for i := range n {
+		slots[i] = Number(*o.numSlotPtr(i))
+	}
+	o.flags &^= objPackedNumSlots
+	o.setSlots(slots)
+}
+
+// copySlotsInto copies the first n slots of o into dst, supporting both boxed and packed slots.
+func (o *Object) copySlotsInto(dst []Value, n int) {
+	if o.flags&objPackedNumSlots != 0 {
+		//ekuma:bounded-loop packed numeric objects have at most 4 inline slots
+		for i := range n {
+			dst[i] = Number(*o.numSlotPtr(i))
+		}
+		return
+	}
+	//ekuma:bounded-bulk callers bound n by non-private shared shape count (<= PrivateShapeThreshold)
+	copy(dst[:n], o.slotsSlice()[:n])
+}
+
 // slotAt returns a pointer to slot i of o.
 func (o *Object) slotAt(i int) *Value {
-	if ValidateExec && (i < 0 || i >= ObjectSlotCount(o)) {
-		panic("storage: slot index out of range")
+	if ValidateExec && (o.flags&objPackedNumSlots != 0 || i < 0 || i >= ObjectSlotCount(o)) {
+		panic("storage: slot index out of range or packed numeric slots")
 	}
 	return (*Value)(unsafe.Add(unsafe.Pointer(o.slots), uintptr(i)*unsafe.Sizeof(Value{})))
 }
 
 // slotCount returns the number of active named property slots of o.
 func (o *Object) slotCount() int {
+	if o.flags&objPackedNumSlots != 0 {
+		return int(uint16(o.length))
+	}
 	if o.slots == nil {
 		return 0
 	}
@@ -74,6 +156,9 @@ func (o *Object) slotCount() int {
 
 // slotRoom returns the allocated slot capacity of o.
 func (o *Object) slotRoom() int {
+	if o.flags&objPackedNumSlots != 0 {
+		return int(o.length >> 16)
+	}
 	if o.slots == nil {
 		return 0
 	}
@@ -91,6 +176,9 @@ func (o *Object) slotRoom() int {
 
 // slotsSlice returns the current slots of o as a slice with accurate len and cap.
 func (o *Object) slotsSlice() []Value {
+	if ValidateExec && o.flags&objPackedNumSlots != 0 {
+		panic("storage: slotsSlice on packed numeric slots")
+	}
 	if o.slots == nil {
 		return nil
 	}
@@ -199,7 +287,9 @@ func (o *Object) initCombinedElemsAndSlots(buf []Value, ne, ns int) {
 	if ValidateExec && (ne < 0 || ns < 0 || ne+ns > len(buf)) {
 		panic("storage: invalid initCombinedElemsAndSlots")
 	}
-	if o.slots != nil {
+	if o.flags&objPackedNumSlots != 0 {
+		o.flags &^= objPackedNumSlots
+	} else if o.slots != nil {
 		o.leaveSlots(o.slotsSlice())
 	}
 	o.pinned |= pinnedSlots | pinnedElems
@@ -218,6 +308,9 @@ func (o *Object) fillSlots(vals []Value) {
 
 // appendSlot appends v to the slots of o.
 func (o *Object) appendSlot(v Value) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	old := o.slotsSlice()
 	next := append(old, v)
 	o.setSlots(next)
@@ -228,6 +321,10 @@ func (o *Object) appendSlot(v Value) {
 
 // ObjectReserveSlots gives the slots of o room for n more values.
 func ObjectReserveSlots(o *Object, n int) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlotsWithExtra(n)
+		return
+	}
 	if old := o.slotsSlice(); cap(old)-len(old) < n {
 		o.setSlots(growValues(&o.shape.space.Poller, old, n))
 		o.leaveSlots(old)
@@ -237,7 +334,7 @@ func ObjectReserveSlots(o *Object, n int) {
 // ObjectShrinkSlots releases excess slot capacity on o when its slot backing is not pinned
 // and substantially larger than its live slot count.
 func ObjectShrinkSlots(o *Object) {
-	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
+	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&(objIsProto|objPackedNumSlots) != 0 {
 		return
 	}
 	slots := o.slotsSlice()
@@ -285,7 +382,7 @@ func (o *Object) leaveElems(old []Value) {
 	if o.pinned&pinnedElems != 0 {
 		//ekuma:bounded-bulk pinnedElems is set only on inline storage or combined storage with at most poll.Interval elements
 		clear(old)
-	} else if ValidateExec && o.pinned&sharedElems == 0 && len(old) > 0 && o.slotRoom() > 0 && slicesOverlap(old, o.slotsSlice()) {
+	} else if ValidateExec && o.pinned&sharedElems == 0 && len(old) > 0 && o.flags&objPackedNumSlots == 0 && o.slotRoom() > 0 && slicesOverlap(old, o.slotsSlice()) {
 		panic("storage: leaveElems skipped clearing elems overlapping slots")
 	}
 	// The elements of o are no longer shared, if they were.
@@ -339,6 +436,11 @@ func (o *Object) setSharedNums(nums []float64) {
 
 // replaceSlots makes slots, which holds the values that remain, the slots of o.
 func (o *Object) replaceSlots(slots []Value) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.flags &^= objPackedNumSlots
+		o.setSlots(slots)
+		return
+	}
 	o.leaveSlots(o.slotsSlice())
 	o.setSlots(slots)
 }
@@ -347,6 +449,9 @@ func (o *Object) replaceSlots(slots []Value) {
 // the old storage with all the slots. The caller must call leaveSlots with it after reading the
 // others.
 func (o *Object) detachSlots(n, room int) []Value {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	old := o.slotsSlice()
 	p := &o.shape.space.Poller
 	slots := poll.MakeSliceCap[Value](p, n, room)
@@ -364,11 +469,17 @@ func (o *Object) detachElems() []Value {
 
 // truncateSlots removes the slots beyond the first n.
 func (o *Object) truncateSlots(n int) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	o.setSlots(Truncated(o.slotsSlice(), n))
 }
 
 // removeSlot removes the slot i, moving the later ones down.
 func (o *Object) removeSlot(i int) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	s := o.slotsSlice()
 	n := len(s) - 1
 	//ekuma:bounded-bulk called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)

@@ -60,6 +60,16 @@ func (cx *ExecutionContext) checkReadHit(fp *heap.FuncProto, pc int, v heap.Valu
 // heap.CacheProto for the shape of o, where reading key from v starts at o.
 func (cx *ExecutionContext) checkEntryRead(fp *heap.FuncProto, pc int, v heap.Value, o, key *heap.Object, e *heap.CacheEntry) {
 	if e.Kind() == heap.CacheOwn {
+		if heap.ObjectHasPackedNumSlots(o) {
+			p := heap.RealmPeek(cx.realmPart, v, key)
+			if p.Kind() == peekData && p.Holder() == o && p.Prop().Slot() == e.Slot() {
+				got := heap.Number(heap.ObjectRaw(o).NumSlot(int(e.Slot())))
+				if sameBits(got, p.Value()) {
+					return
+				}
+			}
+			panic(cx.cacheFailure(fp, pc, "the read cache", key, fmt.Sprintf("the packed slot %d of %p", e.Slot(), o), p.String()))
+		}
 		cx.checkReadHit(fp, pc, v, key, heap.ObjectRaw(o).SlotRef(int(e.Slot())))
 		return
 	}
@@ -68,7 +78,7 @@ func (cx *ExecutionContext) checkEntryRead(fp *heap.FuncProto, pc int, v heap.Va
 
 // checkRememberedRead checks that the property key of v is the property q of holder.
 func (cx *ExecutionContext) checkRememberedRead(v heap.Value, key, holder *heap.Object, q heap.Prop) {
-	if p := heap.RealmPeek(cx.realmPart, v, key); p.Kind() != peekData && p.Kind() != peekAccessor || p.Holder() != holder || p.Prop() != q || heap.ValueIsPendingGlobal(*p.Slot()) {
+	if p := heap.RealmPeek(cx.realmPart, v, key); p.Kind() != peekData && p.Kind() != peekAccessor || p.Holder() != holder || p.Prop() != q || heap.ValueIsPendingGlobal(p.Value()) {
 		panic(cx.cacheFailure(nil, 0, "the cache of further shapes", key, fmt.Sprintf("the slot %d of the object %p", q.Slot(), holder), p.String()))
 	}
 }
@@ -115,8 +125,14 @@ func (cx *ExecutionContext) checkTypedArrayLengthHit(fp *heap.FuncProto, pc int,
 // checkStoreHit checks that a store to the property key of v goes to the own writable data
 // property in the slot of o.
 func (cx *ExecutionContext) checkStoreHit(fp *heap.FuncProto, pc int, v heap.Value, key *heap.Object, o *heap.Object, slot int32) {
-	ref := heap.ObjectRaw(o).SlotRef(int(slot))
 	p := heap.RealmPeek(cx.realmPart, v, key)
+	if heap.ObjectHasPackedNumSlots(o) {
+		if !v.IsObject() || p.Kind() != peekData || p.Holder() != heap.ValueRawObject(v) || p.Prop().Flags()&heap.FlagWritable == 0 || p.Prop().Slot() != slot {
+			panic(cx.cacheFailure(fp, pc, "the store cache", key, fmt.Sprintf("the packed own data property in slot %d of %p", slot, o), p.String()))
+		}
+		return
+	}
+	ref := heap.ObjectRaw(o).SlotRef(int(slot))
 	if !v.IsObject() || p.Kind() != peekData || p.Holder() != heap.ValueRawObject(v) || p.Prop().Flags()&heap.FlagWritable == 0 || p.Slot() != ref {
 		panic(cx.cacheFailure(fp, pc, "the store cache", key, fmt.Sprintf("the own data property at %p", ref), p.String()))
 	}

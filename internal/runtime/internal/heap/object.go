@@ -60,6 +60,11 @@ const objShortPlaceholder = objNotExtensible
 // and not a slice of a larger string. Its bit is that of objExotic, which strings never use.
 const objOwnedText = objExotic
 
+// objPackedNumSlots marks an ordinary object allocated as [objectWithNums], whose 1..4 named
+// property slots are stored as inline float64 values at [numSlotsOffset] rather than in
+// [Object.slots]. Its bit is that of objInterned, which only strings use.
+const objPackedNumSlots = objInterned
+
 // [Object] pinned bits, which mark storage that stays reachable after the slots or the elements
 // of the object move out of it.
 const (
@@ -844,6 +849,16 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 			}
+			if v0.o == numberObject {
+				w := &objectWithNums[[1]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  1 | 1<<16,
+					shape:   finalShape,
+					storage: [1]float64{v0.n},
+				}
+				return &w.Object
+			}
 			w := &objectWith[[1]Value]{
 				kind:    KindObject,
 				pinned:  pinnedSlots | pinnedElems,
@@ -862,6 +877,16 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 				v1 = ctorFieldVal(fields[1], args)
+			}
+			if v0.o == numberObject && v1.o == numberObject {
+				w := &objectWithNums[[2]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  2 | 2<<16,
+					shape:   finalShape,
+					storage: [2]float64{v0.n, v1.n},
+				}
+				return &w.Object
 			}
 			w := &objectWith[[2]Value]{
 				kind:    KindObject,
@@ -883,6 +908,16 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v0 = ctorFieldVal(fields[0], args)
 				v1 = ctorFieldVal(fields[1], args)
 				v2 = ctorFieldVal(fields[2], args)
+			}
+			if v0.o == numberObject && v1.o == numberObject && v2.o == numberObject {
+				w := &objectWithNums[[3]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  3 | 3<<16,
+					shape:   finalShape,
+					storage: [3]float64{v0.n, v1.n, v2.n},
+				}
+				return &w.Object
 			}
 			w := &objectWith[[3]Value]{
 				kind:    KindObject,
@@ -906,6 +941,16 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v1 = ctorFieldVal(fields[1], args)
 				v2 = ctorFieldVal(fields[2], args)
 				v3 = ctorFieldVal(fields[3], args)
+			}
+			if v0.o == numberObject && v1.o == numberObject && v2.o == numberObject && v3.o == numberObject {
+				w := &objectWithNums[[4]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  4 | 4<<16,
+					shape:   finalShape,
+					storage: [4]float64{v0.n, v1.n, v2.n, v3.n},
+				}
+				return &w.Object
 			}
 			w := &objectWith[[4]Value]{
 				kind:    KindObject,
@@ -945,6 +990,16 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	if finalShape.extraSlots == 0 {
 		switch nf {
 		case 1:
+			if vals[0].o == numberObject {
+				w := &objectWithNums[[1]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  1 | 1<<16,
+					shape:   finalShape,
+					storage: [1]float64{vals[0].n},
+				}
+				return &w.Object
+			}
 			w := &objectWith[[1]Value]{
 				kind:    KindObject,
 				pinned:  pinnedSlots | pinnedElems,
@@ -954,6 +1009,16 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			w.initInlineSlots(&w.storage[0], 1, 1)
 			return &w.Object
 		case 2:
+			if vals[0].o == numberObject && vals[1].o == numberObject {
+				w := &objectWithNums[[2]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  2 | 2<<16,
+					shape:   finalShape,
+					storage: [2]float64{vals[0].n, vals[1].n},
+				}
+				return &w.Object
+			}
 			w := &objectWith[[2]Value]{
 				kind:    KindObject,
 				pinned:  pinnedSlots | pinnedElems,
@@ -963,6 +1028,16 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			w.initInlineSlots(&w.storage[0], 2, 2)
 			return &w.Object
 		case 3:
+			if vals[0].o == numberObject && vals[1].o == numberObject && vals[2].o == numberObject {
+				w := &objectWithNums[[3]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  3 | 3<<16,
+					shape:   finalShape,
+					storage: [3]float64{vals[0].n, vals[1].n, vals[2].n},
+				}
+				return &w.Object
+			}
 			w := &objectWith[[3]Value]{
 				kind:    KindObject,
 				pinned:  pinnedSlots | pinnedElems,
@@ -972,6 +1047,16 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			w.initInlineSlots(&w.storage[0], 3, 3)
 			return &w.Object
 		case 4:
+			if vals[0].o == numberObject && vals[1].o == numberObject && vals[2].o == numberObject && vals[3].o == numberObject {
+				w := &objectWithNums[[4]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  4 | 4<<16,
+					shape:   finalShape,
+					storage: [4]float64{vals[0].n, vals[1].n, vals[2].n, vals[3].n},
+				}
+				return &w.Object
+			}
 			w := &objectWith[[4]Value]{
 				kind:    KindObject,
 				pinned:  pinnedSlots | pinnedElems,
@@ -1097,6 +1182,21 @@ type objectWith[S any] struct {
 	storage S
 }
 
+// objectWithNums is an ordinary object without a tail of its own whose 1..4 named property slots
+// are stored as inline float64 values in the noscan tail of the allocation.
+type objectWithNums[S [1]float64 | [2]float64 | [3]float64 | [4]float64] struct {
+	plainObject
+	storage S
+}
+
+const numSlotsOffset = unsafe.Offsetof(objectWithNums[[1]float64]{}.storage)
+
+const (
+	_ = -uint(unsafe.Offsetof(objectWithNums[[2]float64]{}.storage) ^ numSlotsOffset)
+	_ = -uint(unsafe.Offsetof(objectWithNums[[3]float64]{}.storage) ^ numSlotsOffset)
+	_ = -uint(unsafe.Offsetof(objectWithNums[[4]float64]{}.storage) ^ numSlotsOffset)
+)
+
 // newTailObjectWithStorage is [newObjectWithStorage] for an object with a tail of its own, such as
 // an array.
 func newTailObjectWithStorage(n int) (*Object, []Value) {
@@ -1180,6 +1280,9 @@ func (sp *Space) touchProto(o *Object) {
 func (sp *Space) markPrototype(o *Object) {
 	if o.flags&objIsProto != 0 {
 		return
+	}
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
 	}
 	o.flags |= objIsProto
 	if ObjectElemCount(o) != 0 || o.flags&objSparse != 0 {

@@ -79,6 +79,11 @@ func (p *Peeked) Slot() *Value {
 	return p.holder.slotAt(int(p.prop.slot))
 }
 
+// Value returns the value of a data property, supporting both boxed and packed numeric slots.
+func (p *Peeked) Value() Value {
+	return p.holder.readSlot(int(p.prop.slot))
+}
+
 func (p *Peeked) String() string {
 	switch p.kind {
 	case PeekMiss:

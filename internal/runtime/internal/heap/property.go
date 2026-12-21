@@ -66,7 +66,7 @@ func RealmFillPendingGlobal(r *RealmPart, key *Object, v Value) {
 
 // ObjectIsPendingGlobalSlot reports whether p is an uninitialized global property of o.
 func ObjectIsPendingGlobalSlot(o *Object, p Prop) bool {
-	return ValueIsPendingGlobal(*o.slotAt(int(p.slot)))
+	return o.flags&objPackedNumSlots == 0 && ValueIsPendingGlobal(*o.slotAt(int(p.slot)))
 }
 
 // getOwn returns the own named property key of o.
@@ -133,7 +133,7 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 	if p.flags != flags {
 		r.setFlags(o, key, p, flags)
 	}
-	*o.slotAt(int(p.slot)) = val
+	o.writeSlot(int(p.slot), val)
 	r.touchProto(o)
 }
 
@@ -186,7 +186,7 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	i := s.table[key].slot
 	delete(s.table, key)
 	s.order[i] = nil
-	*o.slotAt(int(i)) = Value{}
+	o.writeSlot(int(i), Value{})
 	// Trailing deleted slots go at once, and the others once they outnumber the keys, which
 	// bounds the cost of compacting by that of the deletions.
 	n := len(s.order)
@@ -313,7 +313,7 @@ func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCach
 	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
 		panic("storage: cached property holder is not marked as a prototype")
 	}
-	val = *holder.slotAt(int(p.slot))
+	val = holder.readSlot(int(p.slot))
 	if ValueIsPendingGlobal(val) {
 		return val, nil, false
 	}
@@ -359,7 +359,7 @@ func RealmRefillNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCa
 	if ValidateExec && holder != start && !ObjectIsProto(holder) {
 		panic("storage: cached property holder is not marked as a prototype")
 	}
-	val = *holder.slotAt(int(p.slot))
+	val = holder.readSlot(int(p.slot))
 	if ValueIsPendingGlobal(val) {
 		return val, nil
 	}
@@ -407,7 +407,7 @@ func RealmLookupDataSlot(r *RealmPart, o, key *Object) dataSlot {
 
 // Value returns the current value of the slot.
 func (d *dataSlot) Value() Value {
-	return *d.holder.slotAt(int(d.slot))
+	return d.holder.readSlot(int(d.slot))
 }
 
 // ObjectTakeDataProperties gives the empty ordinary object dst the properties and elements of from, as
@@ -424,12 +424,17 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 		}
 		nums := from.float64Elems()
 		ns := int(s.count)
-		fromSlots := from.slotsSlice()[:ns]
 		if len(nums) > 0 {
 			dst.packNums(appendSlice(&s.space.Poller, nil, nums))
 		}
 		dst.shape = s
-		dst.fillSlots(fromSlots)
+		if from.flags&objPackedNumSlots != 0 {
+			var tmp [4]Value
+			from.copySlotsInto(tmp[:ns], ns)
+			dst.fillSlots(tmp[:ns])
+		} else {
+			dst.fillSlots(from.slotsSlice()[:ns])
+		}
 		return true
 	}
 	fromElems := from.valueElems()
@@ -440,7 +445,14 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	// from.
 	ne := len(fromElems)
 	ns := int(s.count)
-	fromSlots := from.slotsSlice()[:ns]
+	var packedBuf [4]Value
+	var fromSlots []Value
+	if from.flags&objPackedNumSlots != 0 {
+		from.copySlotsInto(packedBuf[:ns], ns)
+		fromSlots = packedBuf[:ns]
+	} else {
+		fromSlots = from.slotsSlice()[:ns]
+	}
 	if ne > 0 && ne <= MaxInlineObjectValues && dst.slotRoom() < ns {
 		buf := poll.MakeSlice[Value](&s.space.Poller, ne+ns)
 		copy(buf[:ne], fromElems)
@@ -487,8 +499,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.kind = KindObject
 		o.pinned &^= pinnedElems
 		o.shape = s
-		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
-		copy(buf[:ns], from.slotsSlice()[:ns])
+		from.copySlotsInto(buf[:ns], ns)
 		o.initSlots(buf[:ns])
 		o.packNums(slices.Clone(nums))
 		return o, true
@@ -499,7 +510,54 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		return nil, false
 	}
 	ns := int(s.count)
-	fromSlots := from.slotsSlice()[:ns]
+	if ne == 0 && from.flags&objPackedNumSlots != 0 {
+		switch ns {
+		case 1:
+			w := &objectWithNums[[1]float64]{
+				kind:    KindObject,
+				flags:   objPackedNumSlots,
+				length:  1 | 1<<16,
+				shape:   s,
+				storage: [1]float64{*from.numSlotPtr(0)},
+			}
+			return &w.Object, true
+		case 2:
+			w := &objectWithNums[[2]float64]{
+				kind:    KindObject,
+				flags:   objPackedNumSlots,
+				length:  2 | 2<<16,
+				shape:   s,
+				storage: [2]float64{*from.numSlotPtr(0), *from.numSlotPtr(1)},
+			}
+			return &w.Object, true
+		case 3:
+			w := &objectWithNums[[3]float64]{
+				kind:    KindObject,
+				flags:   objPackedNumSlots,
+				length:  3 | 3<<16,
+				shape:   s,
+				storage: [3]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2)},
+			}
+			return &w.Object, true
+		case 4:
+			w := &objectWithNums[[4]float64]{
+				kind:    KindObject,
+				flags:   objPackedNumSlots,
+				length:  4 | 4<<16,
+				shape:   s,
+				storage: [4]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2), *from.numSlotPtr(3)},
+			}
+			return &w.Object, true
+		}
+	}
+	var packedBuf [4]Value
+	var fromSlots []Value
+	if from.flags&objPackedNumSlots != 0 {
+		from.copySlotsInto(packedBuf[:ns], ns)
+		fromSlots = packedBuf[:ns]
+	} else {
+		fromSlots = from.slotsSlice()[:ns]
+	}
 	if ne == 0 {
 		o, buf := newObjectWithStorage(ns)
 		o.kind = KindObject
@@ -572,7 +630,13 @@ func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 			}
 		}
 		to.shape = s
-		to.fillSlots(from.slotsSlice()[:s.count])
+		if from.flags&objPackedNumSlots != 0 {
+			var tmp [4]Value
+			from.copySlotsInto(tmp[:s.count], int(s.count))
+			to.fillSlots(tmp[:s.count])
+		} else {
+			to.fillSlots(from.slotsSlice()[:s.count])
+		}
 		return true
 	}
 	return r.mergePlainData(to, from, true)
@@ -654,7 +718,14 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 			}
 		}
 	}
-	fromSlots := from.slotsSlice()[:n]
+	var packedBuf [4]Value
+	var fromSlots []Value
+	if from.flags&objPackedNumSlots != 0 {
+		from.copySlotsInto(packedBuf[:n], n)
+		fromSlots = packedBuf[:n]
+	} else {
+		fromSlots = from.slotsSlice()[:n]
+	}
 	ObjectReserveSlots(to, n)
 	if fs.small != nil {
 		//ekuma:bounded-loop operates only on shared shapes bounded by PrivateShapeThreshold (128)
@@ -662,7 +733,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 			val := fromSlots[idx]
 			if p, ok := to.shape.Lookup(e.key); ok {
 				ValueSeal(val)
-				*to.slotAt(int(p.slot)) = val
+				to.writeSlot(int(p.slot), val)
 			} else {
 				SpaceAdd(r.Space, to, e.key, val, FlagsData)
 			}
@@ -673,7 +744,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 			val := fromSlots[idx]
 			if p, ok := to.shape.Lookup(key); ok {
 				ValueSeal(val)
-				*to.slotAt(int(p.slot)) = val
+				to.writeSlot(int(p.slot), val)
 			} else {
 				SpaceAdd(r.Space, to, key, val, FlagsData)
 			}
@@ -700,11 +771,9 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 	if n == 0 {
 		return nil, true
 	}
-	slots := o.slotsSlice()[:n]
 	if !entries {
 		out := poll.MakeSlice[Value](&r.Poller, n)
-		//ekuma:bounded-bulk non-private shared shape count (<= PrivateShapeThreshold)
-		copy(out, slots)
+		o.copySlotsInto(out, n)
 		return out, true
 	}
 	out := poll.MakeSlice[Value](&r.Poller, n)
@@ -713,7 +782,7 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 		PollerPollAtIndex(&r.Space.Poller, i)
 		i++
 		idx := int(t.count) - 1
-		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.key), slots[idx]))
+		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.key), o.readSlot(idx)))
 	}
 	return out, true
 }
@@ -806,7 +875,7 @@ func RealmGetVWithoutCall(r *RealmPart, v Value, key *Object, c *PropCache) (val
 
 // ObjectHasOwnMethod reports whether o directly stores method under key as a data property.
 func ObjectHasOwnMethod(o *Object, key, method *Object) bool {
-	if o.flags&objExotic != 0 {
+	if o.flags&(objExotic|objPackedNumSlots) != 0 {
 		return false
 	}
 	p, ok := o.shape.Lookup(key)
@@ -837,7 +906,7 @@ func DiagnosticDataProperty(o, key *Object) (Value, bool) {
 			if p.flags&FlagAccessor != 0 {
 				break
 			}
-			return *h.slotAt(int(p.slot)), true
+			return h.readSlot(int(p.slot)), true
 		}
 	}
 	return Undefined, false
@@ -952,7 +1021,7 @@ func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 
 // ObjectSlotValue returns the value or the accessors of p, an own property of o.
 func ObjectSlotValue(o *Object, p Prop) Value {
-	return *o.slotAt(int(p.slot))
+	return o.readSlot(int(p.slot))
 }
 
 // ObjectSlotCount returns the number of slots of o.
@@ -966,7 +1035,7 @@ func ObjectStoreData(o *Object, p Prop, v Value) bool {
 	if p.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 		return false
 	}
-	*o.slotAt(int(p.slot)) = v
+	o.writeSlot(int(p.slot), v)
 	return true
 }
 
@@ -1028,7 +1097,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		}
 		s.order = append(s.order, k)
 		s.count++
-		slots = append(slots, *o.slotAt(int(q.slot)))
+		slots = append(slots, o.readSlot(int(q.slot)))
 	}
 	o.replaceSlots(slots)
 	o.shape = s

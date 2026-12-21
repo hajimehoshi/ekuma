@@ -496,7 +496,7 @@ func (c *PropCache) rememberRead(sp *Space, start, holder *Object, p Prop) {
 // OwnValue returns the value or the accessors that e, an entry for an own property, remembers
 // of o, whose shape is that of e.
 func (e *CacheEntry) OwnValue(o *Object) Value {
-	return *o.slotAt(int(e.slot))
+	return o.readSlot(int(e.slot))
 }
 
 // rememberAbsent records that a receiver with the shape s has no property of the name.

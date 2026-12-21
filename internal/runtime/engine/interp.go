@@ -283,7 +283,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-1, v, o, fp.Keys()[i.C], c.First())
 					}
-					regs[i.A] = heap.ObjectRaw(o).Slot(int(c.Slot()))
+					regs[i.A] = heap.ObjectSlot(o, int(c.Slot()))
 					continue
 				}
 			}
@@ -2121,7 +2121,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
 							}
-							regs[ret] = heap.ObjectRaw(heap.ValueRawObject(callThis)).Slot(int(e.Slot()))
+							regs[ret] = heap.ObjectSlot(heap.ValueRawObject(callThis), int(e.Slot()))
 							continue
 						} else if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 							if validateExec {

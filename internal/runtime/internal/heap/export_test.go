@@ -332,6 +332,27 @@ func ObjectTailIsNilForTest(o *Object) bool {
 	return o.objectTail == nil
 }
 
+// ObjectWithNumsLayoutForTest returns (objectSize, numSlotsOffset, boxedSizes, numSizes,
+// numSlotsPtrEnd) for verifying that [1..4]float64 storage sits past the pointer prefix of
+// objectWithNums.
+func ObjectWithNumsLayoutForTest() (objSize, storageOff uintptr, boxedSizes, numSizes [4]uintptr) {
+	objSize = unsafe.Sizeof(Object{})
+	storageOff = numSlotsOffset
+	boxedSizes = [4]uintptr{
+		unsafe.Sizeof(objectWith[[1]Value]{}),
+		unsafe.Sizeof(objectWith[[2]Value]{}),
+		unsafe.Sizeof(objectWith[[3]Value]{}),
+		unsafe.Sizeof(objectWith[[4]Value]{}),
+	}
+	numSizes = [4]uintptr{
+		unsafe.Sizeof(objectWithNums[[1]float64]{}),
+		unsafe.Sizeof(objectWithNums[[2]float64]{}),
+		unsafe.Sizeof(objectWithNums[[3]float64]{}),
+		unsafe.Sizeof(objectWithNums[[4]float64]{}),
+	}
+	return objSize, storageOff, boxedSizes, numSizes
+}
+
 // WeakElemsBackingForTest returns a weak pointer to the backing allocation of o's elements.
 func WeakElemsBackingForTest(o *Object) weak.Pointer[byte] {
 	if o.objectTail == nil || o.elemsLen == 0 || o.elemsData == nil {

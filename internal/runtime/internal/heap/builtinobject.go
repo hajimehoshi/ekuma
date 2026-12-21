@@ -231,7 +231,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 	}
 	if poll.Enabled[P]() {
 		ObjectShrinkSlots(o)
-	} else if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&objIsProto == 0 {
+	} else if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&(objIsProto|objPackedNumSlots) == 0 {
 		if slots := o.slotsSlice(); len(slots) == 0 && cap(slots) > 0 {
 			o.replaceSlots(nil)
 		}

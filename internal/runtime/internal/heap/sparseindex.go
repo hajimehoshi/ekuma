@@ -371,7 +371,7 @@ func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, 
 		if p, ok := o.shape.Lookup(key); ok {
 			if p.flags&(FlagAccessor|FlagWritable) == FlagWritable {
 				ValueSeal(val)
-				*o.slotAt(int(p.slot)) = val
+				o.writeSlot(int(p.slot), val)
 				return true, true
 			}
 			return false, false
@@ -594,6 +594,9 @@ func (r *RealmPart) densify(o *Object) {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			newElems[i] = Hole
 		}
+	}
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
 	}
 	oldSlots := o.slotsSlice()
 	//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)

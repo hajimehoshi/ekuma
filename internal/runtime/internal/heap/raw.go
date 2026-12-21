@@ -192,8 +192,28 @@ func (r Raw) ExtendInts(n int) {
 	r.o.elemsLen = n
 }
 
+// ObjectHasPackedNumSlots reports whether o stores its 1..4 named property slots as inline
+// float64 values.
+func ObjectHasPackedNumSlots(o *Object) bool {
+	return o.flags&objPackedNumSlots != 0
+}
+
+// ObjectSlot returns the value of slot i of o, supporting both boxed and packed numeric slots.
+func ObjectSlot(o *Object, i int) Value {
+	return o.readSlot(i)
+}
+
+// ObjectSlotRoom returns how many boxed slots o has room for, or 0 for arrays, packed numeric
+// objects, and objects with overflowed slot capacity.
+func ObjectSlotRoom(o *Object) int {
+	if o.kind == KindArray || o.flags&objPackedNumSlots != 0 {
+		return 0
+	}
+	return int(o.length >> 16)
+}
+
 // SlotCount returns the number of slots. Only meaningful on non-array, non-overflowed objects
-// when checked against [Raw.SlotRoom].
+// when checked against [ObjectSlotRoom].
 func (r Raw) SlotCount() int {
 	if ValidateExec && (!ObjectHasProperties(r.o) || r.o.kind == KindArray) {
 		panic("storage: Raw.SlotCount on array or non-object")
@@ -201,27 +221,35 @@ func (r Raw) SlotCount() int {
 	return int(uint16(r.o.length))
 }
 
-// SlotRoom returns how many slots the storage of the slots has room for, or 0 for arrays and
-// objects with overflowed slot capacity so the fast path falls back to the slow path.
+// SlotRoom returns how many slots the storage of the slots has room for, or 0 for arrays, packed
+// numeric objects, and objects with overflowed slot capacity so the fast path falls back to the
+// slow path.
 func (r Raw) SlotRoom() int {
-	if r.o.kind == KindArray {
-		return 0
-	}
-	return int(r.o.length >> 16)
+	return ObjectSlotRoom(r.o)
 }
 
-// Slot returns the value of the slot i.
+// Slot returns the value of the boxed slot i.
 func (r Raw) Slot(i int) Value {
 	return *r.o.slotAt(i)
 }
 
-// SlotRef returns a pointer to the slot i, which the caller may update in place only when the
-// slot is known to hold a writable own data property.
+// NumSlot returns the packed float64 value of slot i.
+func (r Raw) NumSlot(i int) float64 {
+	return *r.o.numSlotPtr(i)
+}
+
+// SetNumSlot stores n into the packed float64 slot i.
+func (r Raw) SetNumSlot(i int, n float64) {
+	*r.o.numSlotPtr(i) = n
+}
+
+// SlotRef returns a pointer to the boxed slot i, which the caller may update in place only when
+// the slot is known to hold a writable own data property.
 func (r Raw) SlotRef(i int) *Value {
 	return r.o.slotAt(i)
 }
 
-// SetSlot makes v the value of the slot i.
+// SetSlot makes v the value of the boxed slot i.
 func (r Raw) SetSlot(i int, v Value) {
 	*r.o.slotAt(i) = v
 }
@@ -229,8 +257,8 @@ func (r Raw) SetSlot(i int, v Value) {
 // ExtendSlots makes the first n values of the storage of the slots the slots. The storage must
 // have room for them.
 func (r Raw) ExtendSlots(n int) {
-	if ValidateExec && (r.o.kind == KindArray || r.o.length == slotCapOverflow || n > int(r.o.length>>16)) {
-		panic("storage: ExtendSlots on array or full/overflowed slots")
+	if ValidateExec && (r.o.kind == KindArray || r.o.flags&objPackedNumSlots != 0 || r.o.length == slotCapOverflow || n > int(r.o.length>>16)) {
+		panic("storage: ExtendSlots on array or full/overflowed/packed slots")
 	}
 	r.o.length = (r.o.length & 0xffff0000) | uint32(n)
 }
