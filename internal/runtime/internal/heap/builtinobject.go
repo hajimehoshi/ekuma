@@ -3,7 +3,11 @@
 
 package heap
 
-import "github.com/hajimehoshi/ekuma/internal/poll"
+import (
+	"math/bits"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 // NewObjectWithState returns a new object with the shape s, the class c and the internal state
 // state, and no properties.
@@ -207,16 +211,27 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 				continue
 			}
 			if growElems(elems, k.idx) {
+				oldLen := len(elems)
 				//ekuma:bounded-loop context-free unpolled branch fills dense holes bounded by maxValueElements
 				for uint32(len(elems)) < k.idx {
 					elems = append(elems, Hole)
 				}
 				elems = append(elems, v)
 				o.setElems(elems)
+				if o.flags&objSparse != 0 && bits.Len(uint(oldLen)) != bits.Len(uint(len(elems))) {
+					if densifyWithRoot(r, p, o, r.shapes.object, 0) {
+						o.flags &^= objSparse
+					}
+				}
 				continue
 			}
 			o.flags |= objSparse
 			r.Define(o, RealmIndexName(r, k.idx), v, FlagsData)
+			if c := int64(o.shape.count); c&(c-1) == 0 && (int64(ObjectElemCount(o))+c)*denseFactor > int64(k.idx) {
+				if densifyWithRoot(r, p, o, r.shapes.object, 0) {
+					o.flags &^= objSparse
+				}
+			}
 			continue
 		}
 		// A transition exists only for a key that the shape does not have.
@@ -229,12 +244,9 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 		}
 		r.Define(o, k.key, v, FlagsData)
 	}
-	if poll.Enabled[P]() {
-		ObjectShrinkSlots(o)
-	} else if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&(objIsProto|objPackedNumSlots) == 0 {
-		if slots := o.slotsSlice(); len(slots) == 0 && cap(slots) > 0 {
-			o.replaceSlots(nil)
-		}
+	if o.flags&objSparse != 0 && densifyWithRoot(r, p, o, r.shapes.object, 0) {
+		o.flags &^= objSparse
 	}
+	shrinkSlotsMode(o, p)
 	return o
 }

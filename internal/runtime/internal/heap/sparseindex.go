@@ -552,12 +552,30 @@ func (r *RealmPart) densify(o *Object) {
 		}
 		base = int(root.count)
 	}
-	keys := s.Keys()
+	if densifyWithRoot(r, &r.Space.Poller, o, root, base) {
+		o.flags &^= objSparse
+		if o.kind != KindArray {
+			// The shape may be one that o had before, with other slots. The inline caches of
+			// global variables point into the slots of the global object while it keeps its
+			// shape, so o gets a new one.
+			ObjectMakePrivate(o)
+		}
+		r.touchProto(o)
+	}
+}
+
+func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, base int) bool {
+	if o.kind != KindArray && o.class != ClassObject || o.flags&(objExotic|objNotExtensible) != 0 {
+		return false
+	}
+	s := o.shape
+	keys := keysMode(s, p)
 	var count int64
 	oldDenseElems := o.valueElems()
 	end := int64(len(oldDenseElems))
+	var pacer poll.Pacer
 	for j, k := range keys {
-		PollerPollAtIndex(&r.Space.Poller, int64(j))
+		poll.Step(&pacer, p)
 		if k.kind != KindString {
 			continue
 		}
@@ -566,36 +584,44 @@ func (r *RealmPart) densify(o *Object) {
 			continue
 		}
 		if j < base {
-			return
+			return false
 		}
-		if p, _ := s.Lookup(k); p.flags != FlagsData {
-			return
+		if prop, _ := s.Lookup(k); prop.flags != FlagsData {
+			return false
 		}
 		count++
 		end = max(end, int64(i)+1)
 	}
 	if end > maxDenseValueSliceLen.Load() || (int64(len(oldDenseElems))+count)*denseFactor < end {
-		return
+		return false
 	}
 	present := count
-	for j, e := range oldDenseElems {
-		PollerPollAtIndex(&r.Space.Poller, int64(j))
+	for _, e := range oldDenseElems {
+		poll.Step(&pacer, p)
 		if !e.IsHole() {
 			present++
 		}
 	}
 	if present*denseFactor < end {
-		return
+		return false
 	}
 
 	var newElems []Value
 	if end > 0 {
-		//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
-		newElems = poll.MakeSlice[Value](&r.Poller, int(end))
-		Copy(&r.Poller, newElems, oldDenseElems)
+		if poll.Enabled[P]() {
+			//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
+			newElems = poll.MakeSlice[Value](p, int(end))
+			Copy(&r.Poller, newElems, oldDenseElems)
+		} else {
+			//ekuma:bounded-alloc context-free unpolled densify bounded by maxDenseValueSliceLen
+			//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
+			newElems = make([]Value, int(end))
+			//ekuma:bounded-bulk context-free unpolled densify copies existing elements
+			copy(newElems, oldDenseElems)
+		}
 		//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
 		for i := len(oldDenseElems); i < int(end); i++ {
-			PollerPollAtIndex(&r.Space.Poller, int64(i))
+			poll.Step(&pacer, p)
 			newElems[i] = Hole
 		}
 	}
@@ -610,20 +636,28 @@ func (r *RealmPart) densify(o *Object) {
 		shape: root,
 	}
 	if room > 0 || base > 0 {
-		slots := poll.MakeSliceCap[Value](&r.Poller, base, max(room, base))
-		Copy(&r.Poller, slots, oldSlots[:base])
+		var slots []Value
+		if poll.Enabled[P]() {
+			slots = poll.MakeSliceCap[Value](p, base, max(room, base))
+			Copy(&r.Poller, slots, oldSlots[:base])
+		} else {
+			//ekuma:bounded-alloc context-free unpolled densify sizes named slots to live count
+			slots = make([]Value, base, max(room, base))
+			//ekuma:bounded-bulk context-free unpolled densify copies base slots
+			copy(slots, oldSlots[:base])
+		}
 		stage.setSlots(slots)
 	}
-	for j, k := range keys[base:] {
-		PollerPollAtIndex(&r.Space.Poller, int64(j))
-		p, _ := s.Lookup(k)
+	for _, k := range keys[base:] {
+		poll.Step(&pacer, p)
+		prop, _ := s.Lookup(k)
 		if k.kind == KindString {
 			if i, ok := StringIndex(ObjectRawString(k)); ok {
-				newElems[i] = oldSlots[p.slot]
+				newElems[i] = oldSlots[prop.slot]
 				continue
 			}
 		}
-		SpaceAdd(r.Space, &stage, k, oldSlots[p.slot], p.flags)
+		SpaceAdd(r.Space, &stage, k, oldSlots[prop.slot], prop.flags)
 	}
 	// All polled work and allocations have succeeded; commit to o atomically.
 	o.ensureArraySlotMeta()
@@ -633,12 +667,5 @@ func (r *RealmPart) densify(o *Object) {
 	}
 	o.shape = stage.shape
 	o.replaceSlots(stage.slotsSlice())
-	o.flags &^= objSparse
-	if o.kind != KindArray {
-		// The shape may be one that o had before, with other slots. The inline caches of
-		// global variables point into the slots of the global object while it keeps its
-		// shape, so o gets a new one.
-		ObjectMakePrivate(o)
-	}
-	r.touchProto(o)
+	return true
 }

@@ -517,3 +517,55 @@ func TestSparsifyElemsNonPlainClass(t *testing.T) {
 	runtime.KeepAlive(o)
 }
 
+func TestNewObjectFromPropertiesUnpolledShrinksAndDensifies(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+
+	t.Run("DuplicateKeysShrinksSlots", func(t *testing.T) {
+		const n = 2000
+		k := heap.NamedKey(r.Intern("dup"))
+		keys := make([]heap.PropKey, n)
+		vals := make([]heap.Value, n)
+		for i := range n {
+			keys[i] = k
+			vals[i] = heap.Number(float64(i))
+		}
+		o := r.NewObjectFromPropertiesUnpolled(keys, vals)
+		if got := heap.ObjectSlotCount(o); got != 1 {
+			t.Fatalf("ObjectSlotCount = %d, want 1", got)
+		}
+		if got := heap.ObjectSlotRoomForTest(o); got >= heap.MinPrivateShrinkCap {
+			t.Errorf("ObjectSlotRoom = %d for 1 live slot, want < %d", got, heap.MinPrivateShrinkCap)
+		}
+	})
+
+	t.Run("ReverseIndexKeysDensifies", func(t *testing.T) {
+		const n = 100
+		keys := make([]heap.PropKey, n)
+		vals := make([]heap.Value, n)
+		for i := range n {
+			idx := uint32(n - 1 - i)
+			keys[i] = heap.IndexKey(idx)
+			vals[i] = heap.Number(float64(idx))
+		}
+		o := r.NewObjectFromPropertiesUnpolled(keys, vals)
+		if got := heap.ObjectElemCount(o); got != n {
+			t.Errorf("ObjectElemCount = %d, want %d", got, n)
+		}
+		if got := heap.ObjectSlotCount(o); got != 0 {
+			t.Errorf("ObjectSlotCount = %d, want 0", got)
+		}
+		if got := heap.ObjectSlotRoomForTest(o); got != 0 {
+			t.Errorf("ObjectSlotRoom = %d, want 0", got)
+		}
+		for i := range n {
+			v, ok := heap.ObjectElementAt(o, uint32(i))
+			if !ok {
+				t.Fatalf("missing dense element at %d", i)
+			}
+			if got := v.Number(); got != float64(i) {
+				t.Errorf("element[%d] = %v, want %d", i, got, i)
+				break
+			}
+		}
+	})
+}

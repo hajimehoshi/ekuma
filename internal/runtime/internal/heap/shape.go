@@ -321,11 +321,22 @@ func (s *Shape) Lookup(key *Object) (Prop, bool) {
 
 // Keys returns the property keys in insertion order. The result must not be modified.
 func (s *Shape) Keys() []*Object {
+	return keysMode(s, &s.space.Poller)
+}
+
+func keysMode[P poll.Mode](s *Shape, p P) []*Object {
 	if s.private {
 		if len(s.order) != int(s.count) {
-			keys := poll.MakeSliceCap[*Object](&s.space.Poller, 0, int(s.count))
-			for i, k := range s.order {
-				PollerPollAtIndex(&s.space.Poller, int64(i))
+			var keys []*Object
+			if poll.Enabled[P]() {
+				keys = poll.MakeSliceCap[*Object](p, 0, int(s.count))
+			} else {
+				//ekuma:bounded-alloc context-free unpolled key compaction sizes to live property count
+				keys = make([]*Object, 0, int(s.count))
+			}
+			var pacer poll.Pacer
+			for _, k := range s.order {
+				poll.Step(&pacer, p)
 				if k != nil {
 					keys = append(keys, k)
 				}

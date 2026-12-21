@@ -343,6 +343,10 @@ func ObjectReserveSlots(o *Object, n int) {
 // ObjectShrinkSlots releases excess slot capacity on o when its slot backing is not pinned
 // and substantially larger than its live slot count.
 func ObjectShrinkSlots(o *Object) {
+	shrinkSlotsMode(o, &o.shape.space.Poller)
+}
+
+func shrinkSlotsMode[P poll.Mode](o *Object, p P) {
 	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&(objIsProto|objPackedNumSlots) != 0 {
 		return
 	}
@@ -354,9 +358,16 @@ func ObjectShrinkSlots(o *Object) {
 		return
 	}
 	if cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
-		p := &o.shape.space.Poller
-		next := poll.MakeSlice[Value](p, len(slots))
-		Copy(p, next, slots)
+		if poll.Enabled[P]() {
+			next := poll.MakeSlice[Value](p, len(slots))
+			Copy(&o.shape.space.Poller, next, slots)
+			o.replaceSlots(next)
+			return
+		}
+		//ekuma:bounded-alloc context-free unpolled shrink copies only live slots (<= cap/4)
+		next := make([]Value, len(slots))
+		//ekuma:bounded-bulk context-free unpolled shrink copies only live slots
+		copy(next, slots)
 		o.replaceSlots(next)
 	}
 }
