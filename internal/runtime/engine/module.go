@@ -576,7 +576,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 		return true
 	}
 	if !visit(root) {
-		return cx.loadingError(root.ref.realm, root), false
+		return cx.loadingError(root), false
 	}
 	var pacer poll.Pacer
 	for len(stack) > 0 {
@@ -602,7 +602,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 			continue
 		}
 		if !visit(dep) {
-			return cx.loadingError(m.ref.realm, dep), false
+			return cx.loadingError(dep), false
 		}
 	}
 	for _, m := range order {
@@ -616,8 +616,8 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 }
 
 // loadingError returns the TypeError of loading m while an unfinished call is loading it.
-func (cx *ExecutionContext) loadingError(r *realm, m *Module) heap.Value {
-	return r.context.NewError(ErrorKindType, "cannot load '"+m.ref.file+"' while it is being loaded")
+func (cx *ExecutionContext) loadingError(m *Module) heap.Value {
+	return cx.NewError(ErrorKindType, "cannot load '"+m.ref.file+"' while it is being loaded")
 }
 
 // loadRequestedModules implements LoadRequestedModules: it returns its promise.

@@ -193,3 +193,47 @@ func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 	}
 	_ = mods
 }
+
+func TestCrossRealmReentrantModuleLoadingErrorRealm(t *testing.T) {
+	cx := newTestContext(t)
+	other := cx.CreateRealm(builtin.Install)
+
+	var modB *engine.Module
+	other.Run(func() {
+		var err error
+		modB, err = other.ParseModule(nil, "b.mjs", `import "./trigger.mjs"; export const x = 1;`, nil)
+		if err != nil {
+			t.Fatalf("ParseModule(b.mjs): %v", err)
+		}
+	})
+
+	reentered := false
+	cx.SetHostLoadImportedModule(func(callCx *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		switch string(req.Specifier) {
+		case "./b.mjs":
+			return modB, nil
+		case "./trigger.mjs":
+			if !reentered {
+				reentered = true
+				// Reentrantly dynamically import b.mjs from main realm (cx) while b.mjs is loading.
+				evalHelperTestScript(t, cx, "reenter.js", `
+					globalThis.reentrantResult = null;
+					import("./b.mjs").catch(e => {
+						globalThis.reentrantResult = e instanceof TypeError ? "caller-typeerror" : "wrong-realm:" + e.name;
+					});
+				`)
+			}
+			m, err := other.ParseModule(nil, "trigger.mjs", `export const y = 2;`, nil)
+			return m, err
+		}
+		return nil, nil
+	})
+
+	if err := modB.Link(); err != nil {
+		t.Fatalf("modB.Link(): %v", err)
+	}
+	got := string(cx.ToString(evalHelperTestScript(t, cx, "check-reentrant.js", `globalThis.reentrantResult`)))
+	if got != "caller-typeerror" {
+		t.Errorf("reentrant cross-realm import() error = %q, want %q", got, "caller-typeerror")
+	}
+}
