@@ -11,6 +11,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -873,4 +874,72 @@ func TestReusedResolvingFunctionsPruneDeadCombinators(t *testing.T) {
 		t.Errorf("reused pair kept %d hooks after collection", got)
 	}
 	runtime.KeepAlive(cx)
+}
+
+type countdownPoller struct {
+	remaining int
+}
+
+type testPollInterrupt struct{}
+
+func (p *countdownPoller) Poll() {
+	p.remaining--
+	if p.remaining == 0 {
+		panic(testPollInterrupt{})
+	}
+}
+
+var _ poll.Poller = (*countdownPoller)(nil)
+
+func TestFinalizationRegistryUnregisterPollInterrupt(t *testing.T) {
+	// Register enough cells on shared and distinct targets so Unregister polls across
+	// pacer.Step, poll.ShrinkSlice (last > 0), and removeTarget (last == 0).
+	for interruptAt := 1; interruptAt <= 16; interruptAt++ {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+
+		tok := cx.NewPlainObject()
+		sharedTarget := cx.NewPlainObject()
+		// 128 cells on sharedTarget trigger poll.ShrinkSlice during removal.
+		for i := range 128 {
+			fr.Register(nil, sharedTarget, heap.Number(float64(i)), tok)
+		}
+		// 128 distinct targets trigger removeTarget and map shrinking.
+		distinctTargets := make([]heap.Value, 128)
+		for i := range distinctTargets {
+			distinctTargets[i] = cx.NewPlainObject()
+			fr.Register(nil, distinctTargets[i], heap.Number(float64(i)), tok)
+		}
+
+		p := &countdownPoller{remaining: interruptAt}
+		var interrupted bool
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(testPollInterrupt); ok {
+						interrupted = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			fr.Unregister(p, tok)
+		}()
+
+		// Re-invoking Unregister after interruption must complete cleanly without panicking.
+		fr.Unregister(nil, tok)
+		cells, tokens, tokenCleanups, _, _ := engine.FinalizationRegistryStats(fr)
+		if cells != 0 || tokens != 0 || tokenCleanups != 0 {
+			t.Errorf("interruptAt=%d (interrupted=%v): after retry cells=%d tokens=%d tokenCleanups=%d, want all 0",
+				interruptAt, interrupted, cells, tokens, tokenCleanups)
+		}
+		runtime.KeepAlive(tok)
+		runtime.KeepAlive(sharedTarget)
+		runtime.KeepAlive(distinctTargets)
+		runtime.KeepAlive(frObj)
+	}
 }

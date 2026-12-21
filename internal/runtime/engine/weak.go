@@ -420,11 +420,11 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token heap.Value) 
 	var pacer poll.Pacer
 	for i, id := range slices.Backward(ids) {
 		pacer.Step(poller)
-		if c, ok := r.cells.Get(id); ok {
-			r.removeCellTarget(poller, id, c)
-			r.cells.Delete(id)
-		}
 		r.tokens.Set(w, ids[:i])
+		if c, ok := r.cells.Get(id); ok {
+			r.cells.Delete(id)
+			r.removeCellTarget(poller, id, c)
+		}
 	}
 	r.tokens.Delete(w)
 	r.queue.removeToken(poller, w, r.cleanups)
@@ -454,7 +454,7 @@ func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointe
 	r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 }
 
-func (r *FinalizationRegistry) removeCellTarget(poller poll.Poller, id uint64, c *finalizationCell) {
+func (r *FinalizationRegistry) detachCellTarget(id uint64, c *finalizationCell) ([]uint64, bool) {
 	ids := r.targets.At(c.target)
 	last := len(ids) - 1
 	if moved := ids[last]; moved != id {
@@ -464,16 +464,32 @@ func (r *FinalizationRegistry) removeCellTarget(poller poll.Poller, id uint64, c
 	ids[last] = 0
 	if last == 0 {
 		r.targets.Delete(c.target)
-		r.queue.removeTarget(poller, c.target, r.cleanups)
-	} else {
-		r.targets.Set(c.target, poll.ShrinkSlice(poller, ids[:last], minShrinkMapPeak))
+		return nil, true
 	}
+	ids = ids[:last]
+	r.targets.Set(c.target, ids)
+	return ids, false
+}
+
+func (r *FinalizationRegistry) finishDetachCellTarget(poller poll.Poller, target weak.Pointer[heap.Object], ids []uint64, empty bool) {
+	if empty {
+		r.queue.removeTarget(poller, target, r.cleanups)
+	} else {
+		r.targets.Set(target, poll.ShrinkSlice(poller, ids, minShrinkMapPeak))
+	}
+}
+
+func (r *FinalizationRegistry) removeCellTarget(poller poll.Poller, id uint64, c *finalizationCell) {
+	ids, empty := r.detachCellTarget(id, c)
+	r.finishDetachCellTarget(poller, c.target, ids, empty)
 }
 
 // remove removes the cell id, whose target was collected.
 func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finalizationCell) {
 	r.cells.Delete(id)
-	r.removeCellTarget(poller, id, c)
+	targetIDs, targetEmpty := r.detachCellTarget(id, c)
+	var tokenIDs []uint64
+	var tokenEmpty bool
 	if c.hasToken {
 		// The last cell of the token takes the place of the removed one.
 		ids := r.tokens.At(c.token)
@@ -485,10 +501,19 @@ func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finaliza
 		ids[last] = 0
 		if last == 0 {
 			r.tokens.Delete(c.token)
+			tokenEmpty = true
+		} else {
+			tokenIDs = ids[:last]
+			r.tokens.Set(c.token, tokenIDs)
+		}
+	}
+	r.finishDetachCellTarget(poller, c.target, targetIDs, targetEmpty)
+	if c.hasToken {
+		if tokenEmpty {
 			r.queue.removeToken(poller, c.token, r.cleanups)
 			r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 		} else {
-			r.tokens.Set(c.token, poll.ShrinkSlice(poller, ids[:last], minShrinkMapPeak))
+			r.tokens.Set(c.token, poll.ShrinkSlice(poller, tokenIDs, minShrinkMapPeak))
 		}
 	}
 	r.targets.ShrinkIfNeeded(poller, minShrinkMapPeak)
