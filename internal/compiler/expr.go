@@ -176,7 +176,17 @@ func (f *fn) clobbers(name string, e ast.Expr) bool {
 // otherCodeAssigns reports whether code run by an operation, such as a getter or a function
 // called from it, can change the local variable name.
 func (f *fn) otherCodeAssigns(name string) bool {
-	return f.mutated[name] || f.anyMutated || f.nestedAssigns(name)
+	if f.anyMutated {
+		return true
+	}
+	b, _ := f.lookupLocal(name)
+	if b == nil {
+		return true
+	}
+	if b.kind == bindPseudo {
+		return false
+	}
+	return b.id == NoBinding || f.c.resolved.isOtherCodeAssigned(b.id)
 }
 
 // bindingOperand evaluates e in a local binding when possible. A negative register
@@ -2985,7 +2995,7 @@ func (f *fn) unobserved(name string) bool {
 	// registers of the variables they capture, a direct eval, and the arguments object or
 	// Function.prototype.arguments for a parameter. Code run after a throw reads it only in
 	// a catch or finally block of the function.
-	if f.node == nil || f.node.Nested != 0 || f.anyMutated || f.catchDepth > 0 {
+	if f.node == nil || f.c.resolved.funcInfoOf(f.node).hasNestedFuncs || f.anyMutated || f.catchDepth > 0 {
 		return false
 	}
 	if name == "arguments" || f.isParam(name) {

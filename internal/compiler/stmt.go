@@ -761,8 +761,8 @@ func (f *fn) forLoop(s *ast.ForStmt, labels []string, scoped bool) {
 	f.stmt(s.Body, nil)
 	f.patchAll(c.continues)
 	// The update and the condition are compiled after the copy, so the closures and direct
-	// evals in them are not known from the scope yet.
-	if scoped && (f.scope.captured || f.c.mayCapture(s.Update) || f.c.mayCapture(s.Test)) {
+	// evals in them are not yet reflected in f.scope.captured.
+	if scoped && (f.scope.captured || f.scopeHasCaptured()) {
 		// Every iteration has its own copy of the loop variables.
 		f.emit(bytecode.OpCloseUpvals, f.scope.firstReg, 0, 0)
 	}
@@ -776,6 +776,18 @@ func (f *fn) forLoop(s *ast.ForStmt, labels []string, scoped bool) {
 	f.loopEnd(t, s.Test)
 	f.popLoop(c)
 	f.unhoistLoopUpvals(upvalMark, hoisted)
+}
+
+// scopeHasCaptured reports whether any binding in the current scope is captured by a nested
+// function or reachable from a direct eval.
+func (f *fn) scopeHasCaptured() bool {
+	for _, b := range f.scope.binds {
+		f.c.step()
+		if b.id == NoBinding || f.c.resolved.isCaptured(b.id) {
+			return true
+		}
+	}
+	return false
 }
 
 const maxHoistedUpvals = 8

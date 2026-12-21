@@ -145,70 +145,6 @@ func (e *evalOuter) resolveVarEnv(f *fn, name string) (ref, bool) {
 	}, true
 }
 
-// The functions nested in the nodes that hasDirectEval searches.
-const (
-	evalOwn    = iota // none
-	evalArrows        // the arrow functions, and those nested in them
-	evalAll           // all
-)
-
-// hasDirectEval reports whether a direct eval call occurs in the nodes, or in the functions
-// nested in them that nested, one of the eval constants, says.
-func (c *compiler) hasDirectEval(nested int, nodes ...ast.Node) bool {
-	found := false
-	var visit func(ast.Node) bool
-	visit = func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.Function:
-			return nested == evalAll || nested == evalArrows && n.Arrow
-		case *ast.CallExpr:
-			if id, ok := n.Callee.(*ast.Identifier); ok && id.Name == "eval" && !n.Optional {
-				found = true
-			}
-		}
-		return !found
-	}
-	for _, n := range nodes {
-		if !isNil(n) {
-			c.walk(n, visit)
-		}
-	}
-	return found
-}
-
-// mayCapture reports whether e can create a closure or run a direct eval.
-func (c *compiler) mayCapture(e ast.Expr) bool {
-	found := false
-	c.walk(e, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.Function, *ast.Class:
-			found = true
-		case *ast.CallExpr:
-			if id, ok := n.Callee.(*ast.Identifier); ok && id.Name == "eval" && !n.Optional {
-				found = true
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-// arrowsHaveDirectEval reports whether a direct eval call occurs in an arrow function
-// nested in the function node, or in one nested in such an arrow function.
-func (c *compiler) arrowsHaveDirectEval(node *ast.Function) bool {
-	found := false
-	c.walk(node, func(n ast.Node) bool {
-		if g, ok := n.(*ast.Function); ok && g != node {
-			if g.Arrow && g.HasDirectEval {
-				found = true
-			}
-			return false
-		}
-		return !found
-	})
-	return found
-}
-
 // pushEvalScope emits the scope that the direct evals of the code that follows declare
 // their variables in.
 func (f *fn) pushEvalScope() {
@@ -448,6 +384,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 				kind = bindClass
 			}
 			lb := f.declare(d.Name, kind)
+			lb.id = c.resolved.bindingOf(prog.Scope, d.Name, false)
 			lb.tdz = true
 			lexicals = append(lexicals, lb)
 		}
@@ -469,11 +406,13 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	case strict:
 		for _, name := range funcOrder {
 			c.step()
-			f.declare(name, bindVar)
+			b := f.declare(name, bindVar)
+			b.id = c.resolved.bindingOf(prog.Scope, name, false)
 		}
 		for _, name := range varNames {
 			c.step()
-			f.declare(name, bindVar)
+			b := f.declare(name, bindVar)
+			b.id = c.resolved.bindingOf(prog.Scope, name, false)
 		}
 		f.f.NumClear = int(f.top)
 		for _, lb := range lexicals {

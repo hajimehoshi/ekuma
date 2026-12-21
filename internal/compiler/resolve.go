@@ -15,7 +15,7 @@ type BindingID uint32
 // NoBinding indicates no statically resolved binding.
 const NoBinding BindingID = 0
 
-type bindingFlag uint8
+type bindingFlag uint16
 
 const (
 	bfAssigned bindingFlag = 1 << iota
@@ -24,7 +24,22 @@ const (
 	bfDynamic
 	bfRedeclared
 	bfModule
+	bfArgsMutated
+	bfEarlyCaptured
+	bfParamPending
 )
+
+type funcInfo struct {
+	nameBinding     BindingID
+	argsBinding     BindingID
+	hasParamExprs   bool
+	needsArgs       bool
+	hasNestedFuncs  bool
+	ownEvalInParams bool
+	ownEvalInBody   bool
+	anyEvalInParams bool
+	arrowDirectEval bool
+}
 
 type resolvedBinding struct {
 	name    string
@@ -57,7 +72,7 @@ type scopeTable struct {
 	bindings []resolvedBinding
 	refs     map[*ast.Identifier]BindingID
 	decls    map[scopeDeclKey]BindingID
-	fnNames  map[*ast.Function]BindingID
+	funcs    map[*ast.Function]funcInfo
 
 	// Transient resolution state, cleared at the end of resolveProgram.
 	active   map[string]BindingID
@@ -84,11 +99,11 @@ func (t *scopeTable) bindingOf(sc *ast.Scope, name string, param bool) BindingID
 	}]
 }
 
-func (t *scopeTable) funcNameBinding(fn *ast.Function) BindingID {
-	if t == nil || fn == nil || len(t.fnNames) == 0 {
-		return NoBinding
+func (t *scopeTable) funcInfoOf(fn *ast.Function) funcInfo {
+	if t == nil || fn == nil || len(t.funcs) == 0 {
+		return funcInfo{}
 	}
-	return t.fnNames[fn]
+	return t.funcs[fn]
 }
 
 func (t *scopeTable) isCaptured(id BindingID) bool {
@@ -98,11 +113,32 @@ func (t *scopeTable) isCaptured(id BindingID) bool {
 	return t.bindings[id].flags&bfCaptured != 0
 }
 
-func (t *scopeTable) isNestedAssigned(id BindingID) bool {
+func (t *scopeTable) isOtherCodeAssigned(id BindingID) bool {
 	if t == nil || id == NoBinding || uint64(id) >= uint64(len(t.bindings)) {
 		return false
 	}
-	return t.bindings[id].flags&(bfNestedAssigned|bfDynamic) != 0
+	return t.bindings[id].flags&(bfNestedAssigned|bfDynamic|bfArgsMutated) != 0
+}
+
+func (t *scopeTable) isMutated(id BindingID) bool {
+	if t == nil || id == NoBinding || uint64(id) >= uint64(len(t.bindings)) {
+		return false
+	}
+	return t.bindings[id].flags&(bfAssigned|bfNestedAssigned|bfDynamic|bfRedeclared|bfArgsMutated) != 0
+}
+
+func (t *scopeTable) isAssignedOrRedeclared(id BindingID) bool {
+	if t == nil || id == NoBinding || uint64(id) >= uint64(len(t.bindings)) {
+		return false
+	}
+	return t.bindings[id].flags&(bfAssigned|bfRedeclared|bfDynamic) != 0
+}
+
+func (t *scopeTable) isEarlyCaptured(id BindingID) bool {
+	if t == nil || id == NoBinding || uint64(id) >= uint64(len(t.bindings)) {
+		return false
+	}
+	return t.bindings[id].flags&bfEarlyCaptured != 0
 }
 
 func (t *scopeTable) info(id BindingID) *resolvedBinding {
@@ -128,6 +164,9 @@ func (c *compiler) resolveProgram(prog *ast.Program, dynamic *ast.Function, isMo
 	}
 	if t.decls == nil {
 		t.decls = map[scopeDeclKey]BindingID{}
+	}
+	if t.funcs == nil {
+		t.funcs = map[*ast.Function]funcInfo{}
 	}
 	if t.active == nil {
 		t.active = map[string]BindingID{}
@@ -171,6 +210,10 @@ func (c *compiler) resolveProgram(prog *ast.Program, dynamic *ast.Function, isMo
 				case ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing:
 					flags := bfDynamic
 					r.declare(prog.Scope, d.Name, declBindKind(d.Kind, false), false, 0, flags)
+				case ast.DeclVar, ast.DeclFunction:
+					if prog.Strict {
+						r.declare(prog.Scope, d.Name, bindVar, false, 0, bfDynamic)
+					}
 				}
 			}
 			for _, s := range prog.Body {
@@ -211,14 +254,17 @@ func declBindKind(k ast.DeclKind, isModule bool) bindKind {
 }
 
 type scopeResolver struct {
-	c         *compiler
-	t         *scopeTable
-	dynamic   *ast.Function
-	isModule  bool
-	isEval    bool
-	fnDepth   int32
-	withDepth int32
-	declFunc  *ast.Function
+	c               *compiler
+	t               *scopeTable
+	dynamic         *ast.Function
+	isModule        bool
+	isEval          bool
+	fnDepth         int32
+	withDepth       int32
+	directEvalCount int32
+	inParams        bool
+	curInfo         *funcInfo
+	declFunc        *ast.Function
 }
 
 func (r *scopeResolver) pushScope(fnDepth int32) {
@@ -346,6 +392,9 @@ func (r *scopeResolver) recordRef(id *ast.Identifier) {
 	if r.fnDepth > b.fnDepth {
 		if !(b.flags&bfModule != 0 && r.fnDepth == 1) {
 			b.flags |= bfCaptured
+			if b.flags&bfParamPending != 0 {
+				b.flags |= bfEarlyCaptured
+			}
 		}
 	}
 	if r.withDepth > 0 {
@@ -509,6 +558,14 @@ func (r *scopeResolver) visit(n ast.Node) bool {
 	case *ast.CallExpr:
 		if !n.Optional {
 			if id, ok := n.Callee.(*ast.Identifier); ok && id.Name == "eval" {
+				r.directEvalCount++
+				if r.curInfo != nil {
+					if r.inParams {
+						r.curInfo.ownEvalInParams = true
+					} else {
+						r.curInfo.ownEvalInBody = true
+					}
+				}
 				r.markAllOpenDynamic()
 			}
 		}
@@ -539,29 +596,50 @@ func (r *scopeResolver) visit(n ast.Node) bool {
 }
 
 func (r *scopeResolver) visitFunction(n *ast.Function) {
+	var fi funcInfo
+	prevInfo := r.curInfo
+	if prevInfo != nil {
+		prevInfo.hasNestedFuncs = true
+		if n.Arrow && n.HasDirectEval {
+			prevInfo.arrowDirectEval = true
+		}
+	}
+	r.curInfo = &fi
+	prevInParams := r.inParams
 	r.fnDepth++
 	defer func() {
+		r.t.funcs[n] = fi
+		r.curInfo = prevInfo
+		r.inParams = prevInParams
 		r.fnDepth--
 	}()
+
+	hasParamExprs := r.c.hasParamExprs(n)
+	needsArgs := hasParamExprs || !bodyDeclaresArguments(r.c, n)
+	fi.hasParamExprs = hasParamExprs
+	fi.needsArgs = needsArgs
 
 	hasNameScope := n.Name != nil && n != r.declFunc && n != r.dynamic
 	if hasNameScope {
 		r.pushScope(r.fnDepth)
-		id := r.declare(nil, n.Name.Name, bindFuncName, false, r.fnDepth, 0)
-		if r.t.fnNames == nil {
-			r.t.fnNames = map[*ast.Function]BindingID{}
-		}
-		r.t.fnNames[n] = id
+		fi.nameBinding = r.declare(nil, n.Name.Name, bindFuncName, false, r.fnDepth, 0)
 	}
 
 	sc := n.Scope
 	r.pushScope(r.fnDepth)
+	var paramFlags bindingFlag
+	if !n.Arrow && needsArgs && n.UsesArguments && mappedArguments(n) != 0 {
+		paramFlags |= bfArgsMutated
+	}
+	if !n.SimpleParams {
+		paramFlags |= bfParamPending
+	}
 	var paramNames map[string]bool
 	if sc != nil {
 		for _, d := range sc.Decls {
 			r.c.step()
 			if d.Kind == ast.DeclParam {
-				r.declare(sc, d.Name, bindVar, true, r.fnDepth, 0)
+				r.declare(sc, d.Name, bindVar, true, r.fnDepth, paramFlags)
 				if paramNames == nil {
 					paramNames = map[string]bool{}
 				}
@@ -569,15 +647,28 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 			}
 		}
 	}
+	if !n.Arrow && needsArgs && (n.UsesArguments || n.HasDirectEval && !n.FieldInit && !n.StaticBlock) && !paramNames["arguments"] {
+		fi.argsBinding = r.declare(nil, "arguments", bindVar, true, r.fnDepth, 0)
+	}
 	if sc != nil && sc.ContainsDirectEval {
 		r.markAllOpenDynamic()
 	}
+	r.inParams = true
+	evalBefore := r.directEvalCount
 	for _, p := range n.Params {
 		r.c.step()
 		r.walk(p)
+		if !n.SimpleParams && sc != nil {
+			r.c.patternNames(p, func(id *ast.Identifier) {
+				if pid := r.t.bindingOf(sc, id.Name, true); pid != NoBinding {
+					r.t.bindings[pid].flags &^= bfParamPending
+				}
+			})
+		}
 	}
+	fi.anyEvalInParams = r.directEvalCount > evalBefore
+	r.inParams = false
 
-	hasParamExprs := r.c.hasParamExprs(n)
 	if sc != nil {
 		if hasParamExprs {
 			r.pushScope(r.fnDepth)
@@ -603,6 +694,16 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 							name:  d.Name,
 							param: false,
 						}] = r.t.bindingOf(sc, d.Name, true)
+						continue
+					}
+				} else if fi.argsBinding != NoBinding && d.Name == "arguments" && d.Kind == ast.DeclVar {
+					r.t.bindings[fi.argsBinding].flags |= bfRedeclared
+					if !hasParamExprs {
+						r.t.decls[scopeDeclKey{
+							scope: sc,
+							name:  d.Name,
+							param: false,
+						}] = fi.argsBinding
 						continue
 					}
 				}

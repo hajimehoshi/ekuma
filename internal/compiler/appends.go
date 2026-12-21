@@ -201,11 +201,11 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 		return false
 	}
 	// An arguments object can read and write a parameter.
-	if f.isParam(name) && (f.node.UsesArguments || f.mutated[name]) {
+	if f.isParam(name) && f.node.UsesArguments {
 		return false
 	}
 	// A nested function can read the variable through an upvalue.
-	if f.node.Nested != 0 && (b.id == NoBinding || f.c.resolved.isCaptured(b.id)) {
+	if f.c.resolved.funcInfoOf(f.node).hasNestedFuncs && (b.id == NoBinding || f.c.resolved.isCaptured(b.id)) {
 		return false
 	}
 	//ekuma:bounded-stdlib checks small slice of candidate registers in single basic block

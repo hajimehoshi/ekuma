@@ -243,12 +243,10 @@ func (f *fn) promote(cands []copyCandidate, list []int32, state uint8) {
 			// register.
 			s.checked[r] = c.b
 			var nestedAssigned bool
-			if c.b.id != NoBinding {
-				nestedAssigned = f.c.resolved.isNestedAssigned(c.b.id)
-			} else {
-				nestedAssigned = f.nestedAssigns(c.b.name)
+			if c.b.kind != bindPseudo {
+				nestedAssigned = c.b.id == NoBinding || f.c.resolved.isOtherCodeAssigned(c.b.id)
 			}
-			s.nameOK[r] = !f.mutated[c.b.name] && !nestedAssigned
+			s.nameOK[r] = !nestedAssigned
 		}
 		if s.nameOK[r] {
 			c.fn.Upvals[c.index].ByValue = true

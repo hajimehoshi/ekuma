@@ -34,7 +34,9 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 	for _, p := range node.Params {
 		f.c.step()
 		// A var or function declaration of a parameter's name assigns to the parameter.
-		if name := p.(*ast.Identifier).Name; f.assigns(name) || f.redeclares(name) {
+		name := p.(*ast.Identifier).Name
+		bid := f.c.resolved.bindingOf(node.Scope, name, true)
+		if bid == NoBinding || f.c.resolved.isAssignedOrRedeclared(bid) {
 			return "", false
 		}
 	}
@@ -245,27 +247,16 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	detached := c.attachSource(b, parent, sourceNode)
 	f.setPos(node.Start())
 
-	hasParamExprs := c.hasParamExprs(node)
-	needsArgs := hasParamExprs || !bodyDeclaresArguments(c, node)
-	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
-		// The arguments object can change the parameters.
-		for _, p := range node.Params {
-			c.step()
-			if id, ok := p.(*ast.Identifier); ok {
-				if f.mutated == nil {
-					f.mutated = map[string]bool{}
-				}
-				f.mutated[id.Name] = true
-			}
-		}
-	}
+	fi := c.resolved.funcInfoOf(node)
+	hasParamExprs := fi.hasParamExprs
+	needsArgs := fi.needsArgs
 	f.anyMutated = node.Scope.ContainsDirectEval
 
 	// A non-strict function that calls eval directly has a dynamic scope for the variables that
 	// eval code declares. Only parameter expressions need a scope separate from the body.
 	sloppyEval := node.HasDirectEval && !node.Strict
-	evalInParams := sloppyEval && hasParamExprs && f.c.hasDirectEval(evalOwn, paramNodes(c, node.Params)...)
-	evalInBody := sloppyEval && f.c.hasDirectEval(evalOwn, bodyNodes(c, node)...)
+	evalInParams := sloppyEval && hasParamExprs && fi.ownEvalInParams
+	evalInBody := sloppyEval && fi.ownEvalInBody
 	if evalInParams || !hasParamExprs && evalInBody {
 		f.pushEvalScope()
 		f.scope.withs = f.withDepth
@@ -304,25 +295,18 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	// The parameters of a list that is not simple are in their temporal dead zone until bound.
 	// A binding that a nested function can capture before then holds the TDZ marker. Any other
 	// access before then is known at compile time.
-	var early map[string]bool
+	isEarly := func(id BindingID) bool {
+		return fi.anyEvalInParams || c.resolved.isEarlyCaptured(id)
+	}
 	paramTDZ := func(pb *binding) {
 		pb.tdz = true
-		if early[pb.name] {
+		if isEarly(pb.id) {
 			f.emit(bytecode.OpLoadTDZ, pb.reg, 0, 0)
 		} else {
 			pb.unset = true
 		}
 	}
 	if !node.SimpleParams {
-		early = f.c.earlyCaptures(node.Params)
-		if node.Scope.ContainsDirectEval && f.c.hasDirectEval(evalAll, paramNodes(c, node.Params)...) {
-			// Eval code can see any parameter before it is bound.
-			for _, p := range node.Params {
-				f.c.patternNames(p, func(id *ast.Identifier) {
-					early[id.Name] = true
-				})
-			}
-		}
 		for i, p := range node.Params[:nparams] {
 			c.step()
 			id, ok := p.(*ast.Identifier)
@@ -334,13 +318,14 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			if !ok {
 				continue
 			}
+			pid := c.resolved.bindingOf(node.Scope, id.Name, true)
 			var pb *binding
-			if keepRawParamSlots || early[id.Name] {
+			if keepRawParamSlots || isEarly(pid) {
 				pb = f.declare(id.Name, bindVar)
 			} else {
 				pb = f.declareAt(id.Name, bindVar, slots+int32(i))
 			}
-			pb.id = c.resolved.bindingOf(node.Scope, id.Name, true)
+			pb.id = pid
 			paramTDZ(pb)
 		}
 	}
@@ -405,15 +390,18 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				switch {
 				case forwards:
 					f.forwardedArgs = f.declare("arguments", bindVar)
+					f.forwardedArgs.id = fi.argsBinding
 				case !node.UsesArguments && mappedArguments(node) != 0 &&
-					!f.c.arrowsHaveDirectEval(node):
+					!fi.arrowDirectEval:
 					// Only the direct evals of the function itself can see the arguments object,
 					// which the first of them that needs it creates.
 					args := f.declare("arguments", bindVar)
+					args.id = fi.argsBinding
 					f.emit(bytecode.OpLoadTDZ, args.reg, 0, 0)
 					f.lazyArgs = args
 				default:
 					args := f.declare("arguments", bindVar)
+					args.id = fi.argsBinding
 					f.emit(bytecode.OpArguments, args.reg, mappedArguments(node), 0)
 				}
 				b.NeedsExtra = true
@@ -444,7 +432,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				self.name = n
 				self.reg = f.newReg()
 				self.kind = bindFuncName
-				self.id = c.resolved.funcNameBinding(node)
+				self.id = fi.nameBinding
 				sc.bind(c.symbol(n), self)
 				self.initialized = true
 				f.emit(bytecode.OpLoadCallee, self.reg, 0, 0)
@@ -607,6 +595,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			self.name = node.Name.Name
 			self.reg = f.newReg()
 			self.kind = bindFuncName
+			self.id = fi.nameBinding
 			sc.bind(c.symbol(self.name), self)
 			self.initialized = true
 			f.emit(bytecode.OpLoadCallee, self.reg, 0, 0)
@@ -705,29 +694,6 @@ func (f *fn) endsWithFlowEnd() bool {
 	return true
 }
 
-// paramNodes returns the parameters params as nodes.
-func paramNodes(c *compiler, params []ast.Pattern) []ast.Node {
-	nodes := poll.MakeSlice[ast.Node](c.poll, len(params))
-	for i, p := range params {
-		c.step()
-		nodes[i] = p
-	}
-	return nodes
-}
-
-// bodyNodes returns the body of the function node as nodes.
-func bodyNodes(c *compiler, node *ast.Function) []ast.Node {
-	nodes := poll.MakeSliceCap[ast.Node](c.poll, 0, len(node.Body)+1)
-	for _, s := range node.Body {
-		c.step()
-		nodes = append(nodes, s)
-	}
-	if node.ExprBody != nil {
-		nodes = append(nodes, node.ExprBody)
-	}
-	return nodes
-}
-
 func (c *compiler) hasParamExprs(node *ast.Function) bool {
 	return !node.SimpleParams && slices.ContainsFunc(node.Params, c.patternHasExpr)
 }
@@ -777,42 +743,4 @@ func bodyDeclaresArguments(c *compiler, node *ast.Function) bool {
 		}
 	}
 	return false
-}
-
-// earlyCaptures returns the names of the parameters in params that a function nested in
-// the parameter list can refer to before the parameter is bound.
-func (c *compiler) earlyCaptures(params []ast.Pattern) map[string]bool {
-	seen := map[string]bool{}
-	early := map[string]bool{}
-	depth := 0
-	var visit func(ast.Node) bool
-	visit = func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.Function:
-			depth++
-			for _, p := range n.Params {
-				c.walk(p, visit)
-			}
-			for _, s := range n.Body {
-				c.walk(s, visit)
-			}
-			c.walk(n.ExprBody, visit)
-			depth--
-			return false
-		case *ast.Identifier:
-			if depth > 0 {
-				seen[n.Name] = true
-			}
-		}
-		return true
-	}
-	for _, p := range params {
-		c.walk(p, visit)
-		c.patternNames(p, func(id *ast.Identifier) {
-			if seen[id.Name] {
-				early[id.Name] = true
-			}
-		})
-	}
-	return early
 }

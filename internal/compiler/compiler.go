@@ -315,9 +315,6 @@ type fn struct {
 	// outside its own code, which stays the same while f is compiled.
 	outerWiths int
 
-	// mutated holds the parameters that an arguments object can change.
-	mutated map[string]bool
-
 	// mapsPeak is the largest number of entries that one of the maps of this state held when a
 	// function compiled with it finished.
 	mapsPeak int
@@ -379,9 +376,6 @@ type fn struct {
 	// loopSeals holds the bindings that loops being compiled set loopSealed of.
 	loopSeals []*binding
 	loopScan  loopScan
-
-	// nonParamDecls indexes non-parameter declarations of f.node.Scope.Decls when there are many.
-	nonParamDecls map[string]bool
 }
 
 type compiler struct {
@@ -599,21 +593,21 @@ func (s *scratch) trim() {
 	s.bindChunks = trimChunks(s.bindChunks, s.bindsUsed)
 	s.copies.trim()
 	rt := &s.resolved
-	rn := max(len(rt.refs), len(rt.decls), len(rt.fnNames), len(rt.active))
+	rn := max(len(rt.refs), len(rt.decls), len(rt.funcs), len(rt.active))
 	if keepMaps(rn, rt.refsPeak) {
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.refs)
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.decls)
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
-		clear(rt.fnNames)
+		clear(rt.funcs)
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.active)
 		rt.refsPeak = max(rt.refsPeak, rn)
 	} else {
 		rt.refs = nil
 		rt.decls = nil
-		rt.fnNames = nil
+		rt.funcs = nil
 		rt.active = nil
 		rt.refsPeak = 0
 	}
@@ -1078,7 +1072,7 @@ func (f *fn) finish() *bytecode.Func {
 		sc.candBufs = append(sc.candBufs, f.copyCands[:0])
 		f.copyCands = nil
 	}
-	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.mutated), len(f.hoistedUpvals))
+	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.hoistedUpvals))
 	if !keepMaps(n, f.mapsPeak) {
 		return b
 	}
@@ -1098,8 +1092,6 @@ func (f *fn) finish() *bytecode.Func {
 	clear(f.bigConsts)
 	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.keys)
-	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
-	clear(f.mutated)
 	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.hoistedUpvals)
 	var upvals []*binding
@@ -1123,7 +1115,6 @@ func (f *fn) finish() *bytecode.Func {
 		strConsts:     f.strConsts,
 		bigConsts:     f.bigConsts,
 		keys:          f.keys,
-		mutated:       f.mutated,
 		hoistedUpvals: f.hoistedUpvals,
 		scope:         root,
 		upvals:        upvals,
@@ -1814,75 +1805,19 @@ func (f *fn) addUpval(b *binding, d bytecode.UpvalDesc) int32 {
 	return i
 }
 
-// assigns reports whether the code of the function f, or of a function nested in it, assigns
-// to the variable name other than by a declaration, as recorded in [ast.Program.Assigned]. It is
-// false for a script, a module or eval code.
-func (f *fn) assigns(name string) bool {
-	n := f.node
-	return n != nil && f.c.assignedIn(name, n.Order-n.Nested, n.Order)
-}
-
-// nestedAssigns reports whether the code of a function nested in the function f assigns to the
-// variable name. For a script, a module or eval code, every function of the program is nested.
-func (f *fn) nestedAssigns(name string) bool {
-	n := f.node
-	if n == nil {
-		return len(f.c.prog.Assigned[name]) > 0
-	}
-	if n.Nested == 0 {
-		return false
-	}
-	return f.c.assignedIn(name, n.Order-n.Nested, n.Order-1)
-}
-
-// assignedIn reports whether the own code of a function whose [ast.Function.Order] is from lo
-// to hi assigns to the variable name.
-func (c *compiler) assignedIn(name string, lo, hi int32) bool {
-	orders := c.prog.Assigned[name]
-	i, _ := slices.BinarySearch(orders, lo)
-	return i < len(orders) && orders[i] <= hi
-}
-
 // isFinal reports whether the local binding b of f holds its final value from now on, so that
 // a closure created at this point can copy it.
 func (f *fn) isFinal(b *binding) bool {
 	if f.node == nil || f.anyMutated || !b.initialized || b.alwaysCheck {
 		return false
 	}
-	if f.assigns(b.name) || f.mutated[b.name] {
+	if b.kind == bindPseudo {
+		return true
+	}
+	if b.id == NoBinding {
 		return false
 	}
-	// A parameter can also be declared by var or function declarations, and a catch parameter
-	// by var declarations in the catch block (Annex B.3.4), which assign to it.
-	if (b.kind == bindVar || b.catch) && f.redeclares(b.name) {
-		return false
-	}
-	return true
-}
-
-// redeclares reports whether the function scope of f has a declaration of name other than a
-// parameter.
-func (f *fn) redeclares(name string) bool {
-	decls := f.node.Scope.Decls
-	if len(decls) > 16 {
-		if f.nonParamDecls == nil {
-			f.nonParamDecls = make(map[string]bool)
-			for _, d := range decls {
-				f.c.step()
-				if d.Kind != ast.DeclParam {
-					f.nonParamDecls[d.Name] = true
-				}
-			}
-		}
-		return f.nonParamDecls[name]
-	}
-	for _, d := range decls {
-		f.c.step()
-		if d.Name == name && d.Kind != ast.DeclParam {
-			return true
-		}
-	}
-	return false
+	return !f.c.resolved.isMutated(b.id)
 }
 
 // withsAround returns the number of with statements and dynamic scopes of eval code around
