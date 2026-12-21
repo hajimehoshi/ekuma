@@ -31,11 +31,10 @@ func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 		}).init()
 	}
 	o := &keyTextObject{
-		kind:       KindSymbol,
-		shape:      sp.symbolShape,
-		text:       desc,
-		objectTail: &zeroTail,
-		keyID:      keyID,
+		kind:  KindSymbol,
+		shape: sp.symbolShape,
+		text:  desc,
+		keyID: keyID,
 	}
 	return newText(&o.textObject)
 }
@@ -43,11 +42,10 @@ func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 // NewPrivateName returns a new private name whose description is desc.
 func NewPrivateName(desc wtf8.String) *Object {
 	o := &keyTextObject{
-		kind:       KindSymbol,
-		class:      ClassPrivateName,
-		text:       desc,
-		objectTail: &zeroTail,
-		keyID:      privateNameKeyIDBit | nextPrivateNameID.Add(1),
+		kind:  KindSymbol,
+		class: ClassPrivateName,
+		text:  desc,
+		keyID: privateNameKeyIDBit | nextPrivateNameID.Add(1),
 	}
 	return newText(&o.textObject)
 }

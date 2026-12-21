@@ -326,7 +326,7 @@ func Element(o *Object, i int64) (Value, bool) {
 		}
 		return Value{}, false
 	}
-	if i >= 0 && i < int64(o.elemsLen) {
+	if i >= 0 && i < int64(ObjectElemCount(o)) {
 		if e := o.valueElems()[i]; !e.IsHole() {
 			return e, true
 		}
@@ -371,7 +371,7 @@ func (o *Object) SetElement(i int64, v Value) bool {
 		}
 		return false
 	}
-	if i >= 0 && i < int64(o.elemsLen) && o.pinned&sharedElems == 0 {
+	if i >= 0 && i < int64(ObjectElemCount(o)) && o.pinned&sharedElems == 0 {
 		elems := o.valueElems()
 		if !elems[i].IsHole() {
 			elems[i] = v
@@ -859,11 +859,17 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 
 // ObjectElemCount returns how many elements o holds in memory, holes included.
 func ObjectElemCount(o *Object) int {
+	if o.objectTail == nil {
+		return 0
+	}
 	return o.elemsLen
 }
 
 // ObjectElemRoom returns how many elements the storage of the elements of o has room for.
 func ObjectElemRoom(o *Object) int {
+	if o.objectTail == nil {
+		return 0
+	}
 	return o.elemsCap
 }
 
@@ -883,7 +889,7 @@ func ObjectElementAt(o *Object, i uint32) (Value, bool) {
 		}
 		return Value{}, false
 	}
-	if int64(i) < int64(o.elemsLen) {
+	if int64(i) < int64(ObjectElemCount(o)) {
 		if e := o.valueElems()[i]; !e.IsHole() {
 			return e, true
 		}
@@ -896,7 +902,7 @@ func ObjectHasElementAt(o *Object, i uint32) bool {
 	if o.isPacked() {
 		return uint(i) < uint(o.elemsLen)
 	}
-	return int64(i) < int64(o.elemsLen) && !o.valueElems()[i].IsHole()
+	return int64(i) < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole()
 }
 
 // ObjectStoreElement stores v, which can be a hole, at index i of o.

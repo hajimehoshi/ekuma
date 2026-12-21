@@ -983,7 +983,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 		if i < int64(o.elemsLen) {
 			return i
 		}
-	} else if i < int64(o.elemsLen) && !o.valueElems()[i].IsHole() {
+	} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
 		return i
 	}
 	// The callers check for an interruption only at some of the elements, which holes may separate,
@@ -1029,7 +1029,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 		if i < int64(o.elemsLen) {
 			return i
 		}
-	} else if i < int64(o.elemsLen) && !o.valueElems()[i].IsHole() {
+	} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
 		return i
 	}
 	// See [RealmSkipHoles].

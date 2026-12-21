@@ -45,7 +45,7 @@ func DisplayString(v Value) string {
 	case KindArray:
 		return "[object Array]"
 	}
-	if o.fn != nil {
+	if ObjectFn(o) != nil {
 		return "[object Function]"
 	}
 	return "[object Object]"

@@ -72,19 +72,19 @@ type Value struct {
 	o *Object
 }
 
-var numberObject = &Object{kind: kindNumber, objectTail: &zeroTail}
+var numberObject = &Object{kind: kindNumber}
 
-var nullObject = &Object{kind: KindNull, objectTail: &zeroTail}
+var nullObject = &Object{kind: KindNull}
 
-var falseObject = &Object{kind: KindFalse, objectTail: &zeroTail}
+var falseObject = &Object{kind: KindFalse}
 
-var trueObject = &Object{kind: KindTrue, objectTail: &zeroTail}
+var trueObject = &Object{kind: KindTrue}
 
-var holeObject = &Object{kind: KindHole, objectTail: &zeroTail}
+var holeObject = &Object{kind: KindHole}
 
 // bigInt64Object is the o of every BigInt that fits in an int64. Every other BigInt is an
 // object of its own, so each BigInt has exactly one representation.
-var bigInt64Object = &Object{kind: KindBigInt, objectTail: &zeroTail}
+var bigInt64Object = &Object{kind: KindBigInt}
 
 // Undefined is the value undefined.
 var Undefined Value
@@ -272,7 +272,7 @@ func (v Value) IsHole() bool {
 
 // IsCallable implements IsCallable.
 func (v Value) IsCallable() bool {
-	return v.o != nil && v.o.fn != nil
+	return v.o != nil && v.o.objectTail != nil && v.o.fn != nil
 }
 
 // ToBoolean implements ToBoolean.
@@ -330,7 +330,7 @@ func typeOf(v Value) int {
 	case KindBigInt:
 		return typeofBigInt
 	}
-	if o.fn != nil {
+	if o.objectTail != nil && o.fn != nil {
 		return typeofFunction
 	}
 	return typeofObject

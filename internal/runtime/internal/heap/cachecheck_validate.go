@@ -168,7 +168,7 @@ func SpacePeekOwn(sp *Space, h, key *Object) (p Peeked, why string) {
 			return Peeked{kind: PeekMiss}, ""
 		}
 		return Peeked{}, "a prototype whose properties are not defined yet"
-	case h.fn != nil && !h.fn.materialized && SpaceIsLazyKey(sp, key):
+	case ObjectFn(h) != nil && !h.fn.materialized && SpaceIsLazyKey(sp, key):
 		return Peeked{}, "a function whose initial properties are not stored yet"
 	case h.kind == KindArray && key == sp.Key(KeyLength):
 		return Peeked{

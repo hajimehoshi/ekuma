@@ -59,10 +59,6 @@ var objectStorageExceptions = map[string]storageException{
 		count:  1,
 		reason: "creates the object",
 	},
-	"plainObject.init": {
-		count:  1,
-		reason: "creates the object",
-	},
 	"Object.newTail": {
 		count:  4,
 		reason: "gives the object a tail of its own and copies its element buffer",

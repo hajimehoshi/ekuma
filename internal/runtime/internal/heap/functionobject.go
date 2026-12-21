@@ -358,7 +358,7 @@ func SpaceIsLazyKey(sp *Space, key *Object) bool {
 // ObjectNeedsFunctionIntrinsics reports whether [RealmMaterialize] needs %Function% intrinsics
 // that are not initialized yet.
 func ObjectNeedsFunctionIntrinsics(o *Object) bool {
-	if o.fn == nil || o.fn.materialized || o.fn.code == nil {
+	if ObjectFn(o) == nil || o.fn.materialized || o.fn.code == nil {
 		return false
 	}
 	c := o.fn.code

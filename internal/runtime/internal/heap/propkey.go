@@ -128,10 +128,9 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 		return QueryKey{key: o}
 	}
 	t := &shortText{
-		kind:       KindString,
-		shape:      v.o.shape,
-		objectTail: &zeroTail,
-		buf:        data,
+		kind:  KindString,
+		shape: v.o.shape,
+		buf:   data,
 	}
 	//ekuma:bounded-wtf8 packed canonical WTF-8 short string bytes
 	t.text = wtf8.String(unsafe.String(&t.buf[0], n))

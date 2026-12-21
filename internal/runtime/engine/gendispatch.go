@@ -532,7 +532,7 @@ continue
 	b.WriteString("}\nbreak\n}\n")
 
 	// Boxed elements.
-	b.WriteString(`if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+	b.WriteString(`if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 	if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 `)
 	if !isInt {
@@ -799,7 +799,7 @@ func renderSetIndex(isInt bool) string {
 	}
 	break
 }
-if n := heap.ObjectRaw(o).BoxedElemCount(); uint(j) < uint(n) {
+if n := heap.ObjectBoxedElemCount(o); uint(j) < uint(n) {
 	if !heap.ObjectRaw(o).ElemsShared() && (!heap.ObjectRaw(o).Elem(j).IsHole() ||
 		heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart)) {
 		if x := regs[rhsReg]; x.IsNumber() {
@@ -810,7 +810,7 @@ if n := heap.ObjectRaw(o).BoxedElemCount(); uint(j) < uint(n) {
 		continue
 	}
 	break
-} else if j == n && j < heap.ObjectRaw(o).BoxedElemRoom() && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+} else if j == n && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 	heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
 	if validateExec {
 		ag.active.checkObjectAppend(o)
@@ -830,7 +830,7 @@ if n := heap.ObjectRaw(o).BoxedElemCount(); uint(j) < uint(n) {
 	if !isInt {
 		objBound = " && uint(j) < math.MaxUint32"
 	}
-	fmt.Fprintf(&b, `if j == heap.ObjectRaw(o).BoxedElemCount() && j < heap.ObjectRaw(o).BoxedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+	fmt.Fprintf(&b, `if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
 	switch {
 	case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
 		if validateExec {

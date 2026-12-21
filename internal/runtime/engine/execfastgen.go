@@ -331,8 +331,8 @@ outer:
 													heap.ObjectRaw(o).SetLength(n)
 													continue
 												}
-											} else if room := heap.ObjectRaw(o).BoxedElemRoom(); room != 0 {
-												count := heap.ObjectRaw(o).BoxedElemCount()
+											} else if room := heap.ObjectBoxedElemRoom(o); room != 0 {
+												count := heap.ObjectBoxedElemCount(o)
 												if uint(n) >= uint(count) {
 													heap.ObjectRaw(o).SetLength(n)
 													continue
@@ -573,7 +573,7 @@ outer:
 						}
 						break
 					}
-					if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+					if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							if !fuse {
 								regs[a] = e
@@ -702,7 +702,7 @@ outer:
 						}
 						break
 					}
-					if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+					if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							if !fuse3 {
 								regs[a] = e
@@ -866,7 +866,7 @@ outer:
 						}
 						break
 					}
-					if n := heap.ObjectRaw(o).BoxedElemCount(); uint(j) < uint(n) {
+					if n := heap.ObjectBoxedElemCount(o); uint(j) < uint(n) {
 						if !heap.ObjectRaw(o).ElemsShared() && (!heap.ObjectRaw(o).Elem(j).IsHole() ||
 							heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart)) {
 							if x := regs[rhsReg]; x.IsNumber() {
@@ -877,7 +877,7 @@ outer:
 							continue
 						}
 						break
-					} else if j == n && j < heap.ObjectRaw(o).BoxedElemRoom() && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+					} else if j == n && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 						heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
 						if validateExec {
 							ag.active.checkObjectAppend(o)
@@ -948,7 +948,7 @@ outer:
 						}
 						break
 					}
-					if j == heap.ObjectRaw(o).BoxedElemCount() && j < heap.ObjectRaw(o).BoxedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+					if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
 						switch {
 						case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
 							if validateExec {
@@ -1615,7 +1615,7 @@ outer:
 											pc++
 											continue
 										}
-									} else if uint(j) < uint(heap.ObjectRaw(ao).BoxedElemCount()) && !heap.ObjectRaw(ao).Elem(j).IsHole() && !heap.ObjectRaw(ao).ElemsShared() {
+									} else if uint(j) < uint(heap.ObjectBoxedElemCount(ao)) && !heap.ObjectRaw(ao).Elem(j).IsHole() && !heap.ObjectRaw(ao).ElemsShared() {
 										heap.SetNumber(heap.ObjectRaw(ao).ElemRef(j), float64(v))
 										pc++
 										continue
@@ -1997,7 +1997,7 @@ outer:
 									pc += 2
 									continue
 								}
-							} else if uint(j) < uint(heap.ObjectRaw(ao).BoxedElemCount()) && !heap.ObjectRaw(ao).Elem(j).IsHole() && !heap.ObjectRaw(ao).ElemsShared() {
+							} else if uint(j) < uint(heap.ObjectBoxedElemCount(ao)) && !heap.ObjectRaw(ao).Elem(j).IsHole() && !heap.ObjectRaw(ao).ElemsShared() {
 								heap.SetNumber(&regs[n.A], float64(v))
 								heap.SetNumber(heap.ObjectRaw(ao).ElemRef(j), float64(v))
 								pc += 2
@@ -2194,7 +2194,7 @@ outer:
 									heap.SetNumber(&regs[n.A], val)
 									pc++
 								}
-							} else if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+							} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 								if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 									regs[n.A] = e
 									pc++
@@ -2259,7 +2259,7 @@ outer:
 									pc++
 									continue
 								}
-							} else if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+							} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 								if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 									if fuse3 && e.IsNumber() && numconv.InInt64Range(e.Number()) {
 										n2 := &code[pc+1]
@@ -2628,7 +2628,7 @@ outer:
 							}
 						}
 					}
-				} else if n := heap.ObjectRaw(o).BoxedElemCount(); n < heap.ObjectRaw(o).BoxedElemRoom() && uint32(n+1) != 0 {
+				} else if n := heap.ObjectBoxedElemCount(o); n < heap.ObjectBoxedElemRoom(o) && uint32(n+1) != 0 {
 					heap.ObjectRaw(o).ExtendElems(n + 1)
 					heap.ObjectRaw(o).SetElem(n, regs[i.B])
 					heap.ObjectRaw(o).SetLength(uint32(n + 1))
@@ -2898,7 +2898,7 @@ outer:
 																			}
 																			continue
 																		}
-																	} else if uint(j) < uint(heap.ObjectRaw(ao).BoxedElemCount()) {
+																	} else if uint(j) < uint(heap.ObjectBoxedElemCount(ao)) {
 																		if ev := heap.ObjectRaw(ao).Elem(j); !ev.IsHole() {
 																			if validateExec {
 																				ag.active.checkLeafThisPropIndex(c, f, tv, to, e)
@@ -3154,7 +3154,7 @@ outer:
 									a := heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicArrayPrototype)
 									p := heap.ObjectShape(a).Proto()
 									if p != heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicObjectPrototype) || heap.ObjectShape(p).Proto() != nil ||
-										heap.ObjectRaw(a).BoxedElemCount() != 0 || heap.ObjectRaw(p).BoxedElemCount() != 0 || heap.ObjectRaw(a).NumCount() != 0 || heap.ObjectRaw(p).NumCount() != 0 ||
+										heap.ObjectBoxedElemCount(a) != 0 || heap.ObjectBoxedElemCount(p) != 0 || heap.ObjectRaw(a).NumCount() != 0 || heap.ObjectRaw(p).NumCount() != 0 ||
 										heap.ObjectIsSparse(a) || heap.ObjectIsSparse(p) {
 										break
 									}
@@ -3191,8 +3191,8 @@ outer:
 									heap.ObjectRaw(o).ExtendInts(n + 1)
 									heap.ObjectRaw(o).SetInt(n, iv)
 								} else {
-									room := heap.ObjectRaw(o).BoxedElemRoom()
-									if n != heap.ObjectRaw(o).BoxedElemCount() || n >= room {
+									room := heap.ObjectBoxedElemRoom(o)
+									if n != heap.ObjectBoxedElemCount(o) || n >= room {
 										break
 									}
 									if n+1 > heap.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
@@ -3233,7 +3233,7 @@ outer:
 									heap.SetNumber(&regs[a], float64(ints[n-1]))
 									heap.ObjectRaw(o).ExtendInts(n - 1)
 								} else {
-									if n != heap.ObjectRaw(o).BoxedElemCount() || heap.ObjectRaw(o).ElemsShared() || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(o).BoxedElemRoom()) {
+									if n != heap.ObjectBoxedElemCount(o) || heap.ObjectRaw(o).ElemsShared() || heap.ElemsStorageOversized(n-1, heap.ObjectBoxedElemRoom(o)) {
 										break
 									}
 									v := heap.ObjectRaw(o).Elem(n - 1)
@@ -3357,7 +3357,7 @@ outer:
 							}
 							continue
 						}
-					} else if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+					} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 						if e := heap.ObjectRaw(o).Elem(int(j)); !e.IsHole() {
 							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
 							regs[a] = e
@@ -3384,7 +3384,7 @@ outer:
 						has = uint(j) < uint(heap.ObjectRaw(o).NumCount())
 					} else {
 						//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
-						has = uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) && !heap.ObjectRaw(o).Elem(int(j)).IsHole()
+						has = uint(j) < uint(heap.ObjectBoxedElemCount(o)) && !heap.ObjectRaw(o).Elem(int(j)).IsHole()
 					}
 					if has {
 						heap.ValueUpdateNumber(&regs[i.A], idx.Number()+1)
@@ -3423,7 +3423,7 @@ outer:
 							}
 							continue
 						}
-					} else if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+					} else if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							*a = e
 							if fuse {
@@ -3449,7 +3449,7 @@ outer:
 						}
 						continue
 					}
-				} else if uint(j) < uint(heap.ObjectRaw(o).BoxedElemCount()) {
+				} else if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
 					if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 						regs[a] = e
 						if fuse {
@@ -3518,7 +3518,7 @@ outer:
 						}
 						break
 					}
-					if n := heap.ObjectRaw(o).BoxedElemCount(); uint(j) < uint(n) {
+					if n := heap.ObjectBoxedElemCount(o); uint(j) < uint(n) {
 						if !heap.ObjectRaw(o).ElemsShared() && (!heap.ObjectRaw(o).Elem(j).IsHole() ||
 							heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart)) {
 							if x := regs[rhsReg]; x.IsNumber() {
@@ -3529,7 +3529,7 @@ outer:
 							continue
 						}
 						break
-					} else if j == n && j < heap.ObjectRaw(o).BoxedElemRoom() && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+					} else if j == n && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 						heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
 						if validateExec {
 							ag.active.checkObjectAppend(o)
@@ -3637,7 +3637,7 @@ outer:
 						}
 						break
 					}
-					if j == heap.ObjectRaw(o).BoxedElemCount() && j < heap.ObjectRaw(o).BoxedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+					if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
 						switch {
 						case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
 							if validateExec {

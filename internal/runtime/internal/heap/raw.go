@@ -22,20 +22,30 @@ func (r Raw) ElemsShared() bool {
 	return r.o.pinned&sharedElems != 0
 }
 
-// BoxedElemCount returns the number of boxed elements, or 0 for packed arrays.
-func (r Raw) BoxedElemCount() int {
-	if r.o.pinned&packedMask != 0 {
+// ObjectBoxedElemCount returns the number of boxed elements of o, or 0 for packed arrays.
+func ObjectBoxedElemCount(o *Object) int {
+	if o.objectTail == nil || o.pinned&packedMask != 0 {
 		return 0
 	}
-	return r.o.elemsLen
+	return o.elemsLen
+}
+
+// ObjectBoxedElemRoom returns the capacity of the boxed elements of o, or 0 for packed arrays.
+func ObjectBoxedElemRoom(o *Object) int {
+	if o.objectTail == nil || o.pinned&packedMask != 0 {
+		return 0
+	}
+	return o.elemsCap
+}
+
+// BoxedElemCount returns the number of boxed elements, or 0 for packed arrays.
+func (r Raw) BoxedElemCount() int {
+	return ObjectBoxedElemCount(r.o)
 }
 
 // BoxedElemRoom returns the capacity of the boxed elements, or 0 for packed arrays.
 func (r Raw) BoxedElemRoom() int {
-	if r.o.pinned&packedMask != 0 {
-		return 0
-	}
-	return r.o.elemsCap
+	return ObjectBoxedElemRoom(r.o)
 }
 
 // Elem returns the element i, which can be a hole.
@@ -78,22 +88,22 @@ func ArrayPacking(o *Object) (bool, bool, bool) {
 
 // IsPacked reports whether the object holds packed numeric elements (float64 or int32).
 func (r Raw) IsPacked() bool {
-	return r.o.pinned&packedMask != 0
+	return r.o.objectTail != nil && r.o.pinned&packedMask != 0
 }
 
 // IsPackedNums reports whether the object holds packed float64 elements.
 func (r Raw) IsPackedNums() bool {
-	return r.o.pinned&packedNums != 0
+	return r.o.objectTail != nil && r.o.pinned&packedNums != 0
 }
 
 // HasWritableNums reports whether r's packed float64 elements can be written directly.
 func (r Raw) HasWritableNums() bool {
-	return r.o.pinned&(packedNums|sharedElems) == packedNums
+	return r.o.objectTail != nil && r.o.pinned&(packedNums|sharedElems) == packedNums
 }
 
 // IsPackedInts reports whether the object holds packed int32 elements.
 func (r Raw) IsPackedInts() bool {
-	return r.o.pinned&packedInts != 0
+	return r.o.objectTail != nil && r.o.pinned&packedInts != 0
 }
 
 // NumCount returns the number of packed numeric elements.
@@ -114,7 +124,7 @@ func (r Raw) NumRoom() int {
 
 // Nums returns the packed float64 elements, clipped to their length, which the caller must not change.
 func (r Raw) Nums() []float64 {
-	if ValidateExec && !ObjectHasProperties(r.o) && (r.o.elemsLen != 0 || r.o.elemsCap != 0) {
+	if ValidateExec && !ObjectHasProperties(r.o) && r.o.objectTail != nil && (r.o.elemsLen != 0 || r.o.elemsCap != 0) {
 		panic("storage: Raw.Nums on non-object")
 	}
 	if r.o.pinned&packedNums == 0 {
@@ -149,7 +159,7 @@ func (r Raw) ExtendNums(n int) {
 
 // Ints returns the packed int32 elements, clipped to their length, which the caller must not change.
 func (r Raw) Ints() []int32 {
-	if ValidateExec && !ObjectHasProperties(r.o) && (r.o.elemsLen != 0 || r.o.elemsCap != 0) {
+	if ValidateExec && !ObjectHasProperties(r.o) && r.o.objectTail != nil && (r.o.elemsLen != 0 || r.o.elemsCap != 0) {
 		panic("storage: Raw.Ints on non-object")
 	}
 	if r.o.pinned&packedInts == 0 {
@@ -265,6 +275,9 @@ func (r Raw) SetShape(s *Shape) {
 
 // Ext returns the raw internal state of o without unwrapping side metadata.
 func (r Raw) Ext() any {
+	if r.o.objectTail == nil {
+		return nil
+	}
 	return r.o.ext
 }
 

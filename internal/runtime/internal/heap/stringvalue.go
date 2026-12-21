@@ -95,10 +95,9 @@ func (r *RealmPart) smallString(s wtf8.String) Value {
 	}
 	return Value{
 		o: newText(&textObject{
-			kind:       KindString,
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			shape: sharedStringShape,
+			text:  s,
 		}),
 	}
 }
@@ -365,40 +364,36 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 	switch {
 	case n <= 32:
 		a := &asciiText32{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], b)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], b)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], b)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 256:
 		a := &asciiText256{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], b)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
@@ -550,11 +545,10 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 	}
 	return Value{
 		o: newText(&textObject{
-			kind:       KindString,
-			flags:      objASCIIKnown,
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown,
+			shape: sharedStringShape,
+			text:  s,
 		}),
 	}
 }
@@ -562,11 +556,10 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 	return Value{
 		o: newText(&textObject{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII,
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII,
+			shape: sharedStringShape,
+			text:  s,
 		}),
 	}
 }
@@ -748,10 +741,9 @@ func ValueMaterializeString(v Value) *Object {
 		return v.o
 	}
 	return newText(&textObject{
-		kind:       KindString,
-		shape:      v.o.shape,
-		text:       ValueShortText(v),
-		objectTail: &zeroTail,
+		kind:  KindString,
+		shape: v.o.shape,
+		text:  ValueShortText(v),
 	})
 }
 
@@ -845,40 +837,36 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 	switch {
 	case n <= 32:
 		a := &asciiText32{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], s)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], s)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], s)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	default:
 		a := &asciiText256{
-			kind:       KindString,
-			flags:      objASCIIKnown | objASCII | objOwnedText,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
 		}
 		copy(a.buf[:], s)
 		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
@@ -1128,11 +1116,10 @@ func newShortStringSentinels() [shortstrings.MaxBytes + 1]*Object {
 	var out [shortstrings.MaxBytes + 1]*Object
 	for i := range shortStringSentinelObjs {
 		shortStringSentinelObjs[i] = textObject{
-			kind:       KindString,
-			flags:      objShortPlaceholder,
-			shape:      sharedStringShape,
-			objectTail: &zeroTail,
-			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
+			kind:  KindString,
+			flags: objShortPlaceholder,
+			shape: sharedStringShape,
+			text:  wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
 		}
 		out[i] = newText(&shortStringSentinelObjs[i])
 	}

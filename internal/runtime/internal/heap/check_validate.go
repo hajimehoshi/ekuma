@@ -23,8 +23,7 @@ const ValidateExec = true
 var StalePoison = Value{
 	n: math.Inf(-1),
 	o: &Object{
-		kind:       KindObject,
-		objectTail: &zeroTail,
+		kind: KindObject,
 	},
 }
 
@@ -33,8 +32,7 @@ var StalePoison = Value{
 var UninitPoison = Value{
 	n: math.Inf(-1),
 	o: &Object{
-		kind:       KindObject,
-		objectTail: &zeroTail,
+		kind: KindObject,
 	},
 }
 

@@ -236,12 +236,11 @@ func NewLargeInternedObjectForTest(r *RealmPart, s wtf8.String, kept bool) *Obje
 		flags |= objKept
 	}
 	o := &keyTextObject{
-		kind:       KindString,
-		flags:      flags,
-		shape:      sharedStringShape,
-		text:       wtf8.Clone(&r.Poller, s),
-		objectTail: &zeroTail,
-		keyID:      r.strings.allocKeyID(),
+		kind:  KindString,
+		flags: flags,
+		shape: sharedStringShape,
+		text:  wtf8.Clone(&r.Poller, s),
+		keyID: r.strings.allocKeyID(),
 	}
 	return newText(&o.textObject)
 }
@@ -325,12 +324,17 @@ func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
 
 // ElemsLenAndSparseForTest returns o.elemsLen and whether objSparse is set on o.
 func ElemsLenAndSparseForTest(o *Object) (int, bool) {
-	return o.elemsLen, o.flags&objSparse != 0
+	return ObjectElemCount(o), o.flags&objSparse != 0
+}
+
+// ObjectTailIsNilForTest reports whether o has a nil objectTail.
+func ObjectTailIsNilForTest(o *Object) bool {
+	return o.objectTail == nil
 }
 
 // WeakElemsBackingForTest returns a weak pointer to the backing allocation of o's elements.
 func WeakElemsBackingForTest(o *Object) weak.Pointer[byte] {
-	if o.elemsLen == 0 || o.elemsData == nil {
+	if o.objectTail == nil || o.elemsLen == 0 || o.elemsData == nil {
 		return weak.Pointer[byte]{}
 	}
 	return weak.Make((*byte)(o.elemsData))

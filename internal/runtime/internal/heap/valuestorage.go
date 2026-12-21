@@ -273,7 +273,7 @@ func (o *Object) leaveSlots(old []Value) {
 	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
 		//ekuma:bounded-bulk reachable from context-free VM.ValueOf; clears detached slot storage
 		clear(old)
-	} else if ValidateExec && len(old) > 0 && !o.isPacked() && o.elemsCap > 0 && slicesOverlap(old, o.valueElems()) {
+	} else if ValidateExec && len(old) > 0 && !o.isPacked() && ObjectElemRoom(o) > 0 && slicesOverlap(old, o.valueElems()) {
 		panic("storage: leaveSlots skipped clearing slots overlapping elems")
 	}
 	o.pinned &^= pinnedSlots
@@ -446,6 +446,9 @@ func (o *Object) valueElems() []Value {
 	if ValidateExec && o.isPacked() {
 		panic("storage: valueElems on a packed array")
 	}
+	if o.objectTail == nil {
+		return nil
+	}
 	return unsafe.Slice((*Value)(o.elemsData), o.elemsCap)[:o.elemsLen]
 }
 
@@ -557,7 +560,7 @@ func (o *Object) setElems(elems []Value) {
 
 // initElems makes storage the elements of an object that has none.
 func (o *Object) initElems(storage []Value) {
-	if ValidateExec && (o.isPacked() || o.elemsLen != 0) {
+	if ValidateExec && (o.isPacked() || ObjectElemCount(o) != 0) {
 		panic("storage: InitElems on an object with elements")
 	}
 	o.setElems(storage)
@@ -634,7 +637,7 @@ func (o *Object) reserveElems(n int) {
 	if o.isPacked() {
 		o.unpackNums(n)
 	}
-	if o.elemsCap-o.elemsLen < n {
+	if ObjectElemRoom(o)-ObjectElemCount(o) < n {
 		o.moveElems(n)
 	}
 }
@@ -1197,7 +1200,7 @@ func (o *Object) recordShift(room int) {
 func (o *Object) clipElems() {
 	old := ObjectElemRoom(o)
 	if old != 0 && o.pinned&sharedTail == 0 {
-		// An object without elements may share zeroTail, and a sharedTail array's template is already clipped.
+		// An object without elements may have a nil objectTail, and a sharedTail array's template is already clipped.
 		o.elemsCap = o.elemsLen
 	}
 	m := o.meta()

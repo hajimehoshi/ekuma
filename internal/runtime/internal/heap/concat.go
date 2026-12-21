@@ -694,12 +694,11 @@ func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, s
 func plainBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer) Value {
 	return Value{
 		o: newText(&textObject{
-			kind:       KindString,
-			flags:      flags,
-			shape:      sharedStringShape,
-			text:       s,
-			builder:    b,
-			objectTail: &zeroTail,
+			kind:    KindString,
+			flags:   flags,
+			shape:   sharedStringShape,
+			text:    s,
+			builder: b,
 		}),
 	}
 }

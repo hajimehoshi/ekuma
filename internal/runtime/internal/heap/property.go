@@ -115,7 +115,7 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && (o.class == ClassLazy || ObjectIsLazyPrototype(o)) {
 		panic("storage: property definition on an uninitialized lazy object")
 	}
-	if o.flags&objExotic != 0 && o.fn != nil {
+	if o.flags&objExotic != 0 && ObjectFn(o) != nil {
 		RealmMaterialize(r, o)
 	}
 	if o.pinned&pinnedGlobalSlots != 0 {
@@ -552,7 +552,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 // RealmAssignDataProperties is quiet.Context.AssignDataProperties.
 func RealmAssignDataProperties(r *RealmPart, to, from *Object) bool {
 	s := takenShape(to, from)
-	if s != nil && s.count <= PrivateShapeThreshold && from.elemsLen == 0 {
+	if s != nil && s.count <= PrivateShapeThreshold && ObjectElemCount(from) == 0 {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
 		if proto := to.shape.proto; proto != nil {
 			for t := s; t.parent != nil; t = t.parent {
@@ -587,7 +587,7 @@ func RealmMergeDataProperties(r *RealmPart, dst, from *Object) bool {
 }
 
 func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
-	if from.kind != KindObject || from.class != ClassObject || from.flags&(objExotic|objSparse) != 0 || from.elemsLen != 0 || from.isPacked() || from.pinned&pinnedGlobalSlots != 0 {
+	if from.kind != KindObject || from.class != ClassObject || from.flags&(objExotic|objSparse) != 0 || ObjectElemCount(from) != 0 || from.isPacked() || from.pinned&pinnedGlobalSlots != 0 {
 		return false
 	}
 	fs := from.shape
@@ -686,7 +686,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 // or their [key, value] pairs when entries is set, if o is an ordinary object with only plain
 // data properties and no elements.
 func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bool) {
-	if o.kind != KindObject || o.class != ClassObject || o.flags&(objExotic|objSparse) != 0 || o.elemsLen != 0 || o.pinned&pinnedGlobalSlots != 0 {
+	if o.kind != KindObject || o.class != ClassObject || o.flags&(objExotic|objSparse) != 0 || ObjectElemCount(o) != 0 || o.pinned&pinnedGlobalSlots != 0 {
 		return nil, false
 	}
 	s := o.shape
@@ -723,7 +723,7 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 // it one by one, and from then has only enumerable, writable and configurable data properties
 // with string keys besides its elements.
 func takenShape(dst, from *Object) *Shape {
-	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(objNotExtensible|objIsProto|objExotic|objSparse) != 0 || dst.shape.count != 0 || dst.elemsLen != 0 {
+	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(objNotExtensible|objIsProto|objExotic|objSparse) != 0 || dst.shape.count != 0 || ObjectElemCount(dst) != 0 {
 		return nil
 	}
 	// An ordinary object that is not sparse has the properties with array index keys in its
@@ -1194,7 +1194,7 @@ func (fc *forwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 	}
 	methodRef := lm.holder.slotAt(int(lm.prop.slot))
 	m := methodRef.o
-	if m == nil || m.fn == nil || m.fn.code == nil || m.fn.bound != nil {
+	if m == nil || ObjectFn(m) == nil || m.fn.code == nil || m.fn.bound != nil {
 		return nil, nil, nil
 	}
 	if m.fn.code.caches == nil {

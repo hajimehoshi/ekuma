@@ -89,11 +89,10 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 		r.shapes.iterResult = s
 	}
 	result := &iterResult{
-		kind:       KindObject,
-		pinned:     pinnedSlots,
-		shape:      s,
-		objectTail: &zeroTail,
-		props:      [2]Value{v, Bool(done)},
+		kind:   KindObject,
+		pinned: pinnedSlots,
+		shape:  s,
+		props:  [2]Value{v, Bool(done)},
 	}
 	result.initInlineSlots(&result.props[0], 2, 2)
 	return Value{o: &result.Object}

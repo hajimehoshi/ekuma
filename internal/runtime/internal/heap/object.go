@@ -171,9 +171,10 @@ type Object struct {
 	// shape is the layout of slots. Only the singletons and internal values have none.
 	shape *Shape
 
-	// objectTail holds what plain objects and most strings do not need. It is never nil: such an
-	// object shares zeroTail (or a shared template tail when [sharedTail] is set), which is never
-	// written. See [Object.ownTail].
+	// objectTail holds what plain objects and most strings do not need. It is nil when an
+	// object has no elements, function state, or internal state (or points to a shared
+	// template tail when [sharedTail] is set), and is allocated on first write via
+	// [Object.ownTail].
 	*objectTail
 
 	// slots points to the values of the named properties in the order of the shape. Primitive
@@ -356,12 +357,9 @@ type objectTail struct {
 	ext any
 }
 
-// zeroTail is the tail of the objects that have no elements, function state or internal state.
-var zeroTail objectTail
-
-// ownTail returns the tail of o, which it gives o first if o shares zeroTail or a shared tail.
+// ownTail returns the tail of o, allocating one first if o has none or shares a read-only tail.
 func (o *Object) ownTail() *objectTail {
-	if o.objectTail == &zeroTail || (o.kind != KindString && o.pinned&sharedTail != 0) {
+	if o.objectTail == nil || (o.kind != KindString && o.pinned&sharedTail != 0) {
 		o.newTail()
 	}
 	return o.objectTail
@@ -399,7 +397,6 @@ type plainObject struct {
 }
 
 func (o *plainObject) init() *Object {
-	o.Object.objectTail = &zeroTail
 	return &o.Object
 }
 
@@ -502,6 +499,9 @@ func (o *Object) SetHostData(data any) {
 
 // ObjectExtState returns the internal state of o.
 func ObjectExtState(o *Object) any {
+	if o.objectTail == nil {
+		return nil
+	}
 	switch ext := o.ext.(type) {
 	case *objectMeta:
 		return ext.ext
@@ -521,6 +521,12 @@ func ObjectExtState(o *Object) any {
 func ObjectSetExtState(o *Object, v any) {
 	if ValidateExec && o.isShortPlaceholder() {
 		panic("storage: SetExtState on short-string placeholder")
+	}
+	if o.objectTail == nil {
+		if v != nil {
+			o.ownTail().ext = v
+		}
+		return
 	}
 	switch ext := o.ext.(type) {
 	case *objectMeta:
@@ -542,7 +548,7 @@ func ObjectSetExtState(o *Object, v any) {
 		}
 		return
 	}
-	if v != nil || o.objectTail != &zeroTail {
+	if v != nil || o.ext != nil {
 		o.ownTail().ext = v
 	}
 }
@@ -561,6 +567,9 @@ func ObjectCachedKey(o *Object) (*Object, bool) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: CachedKey on non-string or short-string placeholder")
 	}
+	if o.objectTail == nil {
+		return nil, false
+	}
 	if k, ok := o.ext.(*Object); ok {
 		return k, true
 	}
@@ -575,6 +584,9 @@ func (o *Object) meta() *objectMeta {
 	if ValidateExec && o.kind == KindString {
 		panic("storage: meta on KindString")
 	}
+	if o.objectTail == nil {
+		return nil
+	}
 	m, _ := o.ext.(*objectMeta)
 	return m
 }
@@ -588,10 +600,12 @@ func (o *Object) ensureMeta() *objectMeta {
 		return m
 	}
 	m := &objectMeta{}
-	if w, ok := o.ext.(*weakEntries); ok {
-		m.weak = w
-	} else {
-		m.ext = o.ext
+	if o.objectTail != nil {
+		if w, ok := o.ext.(*weakEntries); ok {
+			m.weak = w
+		} else {
+			m.ext = o.ext
+		}
 	}
 	o.ownTail().ext = m
 	return m
@@ -601,6 +615,9 @@ func (o *Object) ensureMeta() *objectMeta {
 func (o *Object) stringMeta() *stringMeta {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: stringMeta on non-string")
+	}
+	if o.objectTail == nil {
+		return nil
 	}
 	m, _ := o.ext.(*stringMeta)
 	return m
@@ -615,14 +632,19 @@ func (o *Object) ensureStringMeta() *stringMeta {
 		return m
 	}
 	m := &stringMeta{}
-	if k, ok := o.ext.(*Object); ok {
-		m.cachedKey = k
+	if o.objectTail != nil {
+		if k, ok := o.ext.(*Object); ok {
+			m.cachedKey = k
+		}
 	}
 	o.ownTail().ext = m
 	return m
 }
 
 func (o *Object) weak() *weakEntries {
+	if o.objectTail == nil {
+		return nil
+	}
 	switch ext := o.ext.(type) {
 	case *weakEntries:
 		return ext
@@ -634,16 +656,16 @@ func (o *Object) weak() *weakEntries {
 }
 
 func (o *Object) ensureWeak() *weakEntries {
+	if o.objectTail == nil {
+		t := &weakTail{}
+		t.ext = &t.entries
+		o.objectTail = &t.objectTail
+		return &t.entries
+	}
 	switch ext := o.ext.(type) {
 	case *weakEntries:
 		return ext
 	case nil:
-		if o.objectTail == &zeroTail {
-			t := &weakTail{}
-			t.ext = &t.entries
-			o.objectTail = &t.objectTail
-			return &t.entries
-		}
 		w := &weakEntries{}
 		o.ownTail().ext = w
 		return w
@@ -823,11 +845,10 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v0 = ctorFieldVal(fields[0], args)
 			}
 			w := &objectWith[[1]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [1]Value{v0},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [1]Value{v0},
 			}
 			w.initInlineSlots(&w.storage[0], 1, 1)
 			return &w.Object
@@ -843,11 +864,10 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v1 = ctorFieldVal(fields[1], args)
 			}
 			w := &objectWith[[2]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [2]Value{v0, v1},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [2]Value{v0, v1},
 			}
 			w.initInlineSlots(&w.storage[0], 2, 2)
 			return &w.Object
@@ -865,11 +885,10 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v2 = ctorFieldVal(fields[2], args)
 			}
 			w := &objectWith[[3]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [3]Value{v0, v1, v2},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [3]Value{v0, v1, v2},
 			}
 			w.initInlineSlots(&w.storage[0], 3, 3)
 			return &w.Object
@@ -889,11 +908,10 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 				v3 = ctorFieldVal(fields[3], args)
 			}
 			w := &objectWith[[4]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [4]Value{v0, v1, v2, v3},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [4]Value{v0, v1, v2, v3},
 			}
 			w.initInlineSlots(&w.storage[0], 4, 4)
 			return &w.Object
@@ -928,41 +946,37 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 		switch nf {
 		case 1:
 			w := &objectWith[[1]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [1]Value{vals[0]},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [1]Value{vals[0]},
 			}
 			w.initInlineSlots(&w.storage[0], 1, 1)
 			return &w.Object
 		case 2:
 			w := &objectWith[[2]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [2]Value{vals[0], vals[1]},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [2]Value{vals[0], vals[1]},
 			}
 			w.initInlineSlots(&w.storage[0], 2, 2)
 			return &w.Object
 		case 3:
 			w := &objectWith[[3]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [3]Value{vals[0], vals[1], vals[2]},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [3]Value{vals[0], vals[1], vals[2]},
 			}
 			w.initInlineSlots(&w.storage[0], 3, 3)
 			return &w.Object
 		case 4:
 			w := &objectWith[[4]Value]{
-				kind:       KindObject,
-				pinned:     pinnedSlots | pinnedElems,
-				shape:      finalShape,
-				objectTail: &zeroTail,
-				storage:    [4]Value{vals[0], vals[1], vals[2], vals[3]},
+				kind:    KindObject,
+				pinned:  pinnedSlots | pinnedElems,
+				shape:   finalShape,
+				storage: [4]Value{vals[0], vals[1], vals[2], vals[3]},
 			}
 			w.initInlineSlots(&w.storage[0], 4, 4)
 			return &w.Object
@@ -1287,6 +1301,9 @@ func ObjectSharesElements(o *Object) bool {
 
 // ObjectFn returns the function state of o, or nil when o is not callable.
 func ObjectFn(o *Object) *Function {
+	if o.objectTail == nil {
+		return nil
+	}
 	return o.fn
 }
 

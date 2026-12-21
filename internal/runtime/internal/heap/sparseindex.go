@@ -229,7 +229,7 @@ func growElemsCap(elemsLen, elemsCap int, i uint32) bool {
 // RealmDeleteElement deletes the dense element at index i of o, which must exist.
 // It returns false without changing o if boxing would exceed [MaxValueSliceLen].
 func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
-	if !o.elemsFit(int64(o.elemsLen), false) {
+	if !o.elemsFit(int64(ObjectElemCount(o)), false) {
 		return false
 	}
 	ObjectStoreElement(o, i, Hole)
@@ -314,19 +314,19 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 		}
 		o.length = i + 1
 	}
-	n := o.elemsLen
+	n := ObjectElemCount(o)
 	if flags == FlagsData {
 		if uint(i) < uint(n) {
 			o.valueElems()[i] = val
 			return true
 		}
-		if uint(i) == uint(n) && n == o.elemsCap && val.o == numberObject &&
+		if uint(i) == uint(n) && n == ObjectElemRoom(o) && val.o == numberObject &&
 			(n >= packElemsThreshold || o.kind == KindObject && n == packObjectElemsThreshold) &&
 			o.tryPackNums(val.n) {
 			return true
 		}
-		if growElemsCap(o.elemsLen, o.elemsCap, i) {
-			if int64(i) >= int64(o.elemsCap) && o.elemsLen >= minSparsifyElems && r.sparsifyElems(o) {
+		if growElemsCap(n, ObjectElemRoom(o), i) {
+			if int64(i) >= int64(ObjectElemRoom(o)) && n >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
 				//ekuma:bounded-narrow growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)
@@ -351,7 +351,7 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 	// Checking only when the number of properties in the shape reaches a power of two bounds
 	// the cost of the checks by that of the additions. The elements would need more than i
 	// slots.
-	if c := int64(o.shape.count); flags == FlagsData && c&(c-1) == 0 && (int64(o.elemsLen)+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); flags == FlagsData && c&(c-1) == 0 && (int64(ObjectElemCount(o))+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true
@@ -363,7 +363,7 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, handled bool) {
 	if o.flags&(objSparse|objExotic|objIsProto) != objSparse ||
 		(o.class != ClassArray && o.class != ClassObject) ||
-		uint(i) < uint(o.elemsLen) || !ObjectInheritsNoIndex(o) {
+		uint(i) < uint(ObjectElemCount(o)) || !ObjectInheritsNoIndex(o) {
 		return false, false
 	}
 	key := SpaceIndexKey(r.Space, i)
@@ -391,12 +391,12 @@ func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, 
 			return true, true
 		}
 	}
-	if growElemsCap(o.elemsLen, o.elemsCap, i) {
+	if growElemsCap(ObjectElemCount(o), ObjectElemRoom(o), i) {
 		if o.isPacked() {
 			o.unpackNums(0)
 		}
-		n := o.elemsLen
-		if int64(i) >= int64(o.elemsCap) && n >= minSparsifyElems && r.sparsifyElems(o) {
+		n := ObjectElemCount(o)
+		if int64(i) >= int64(ObjectElemRoom(o)) && n >= minSparsifyElems && r.sparsifyElems(o) {
 			// Dense elems were mostly holes and moved to sparse storage; fall through.
 		} else {
 			ValueSeal(val)
@@ -418,7 +418,7 @@ func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, 
 		key = RealmIndexName(r, i)
 	}
 	SpaceAdd(r.Space, o, key, val, FlagsData)
-	if c := int64(o.shape.count); c&(c-1) == 0 && (int64(o.elemsLen)+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); c&(c-1) == 0 && (int64(ObjectElemCount(o))+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true, true
@@ -599,9 +599,8 @@ func (r *RealmPart) densify(o *Object) {
 	//ekuma:bounded-narrow checked end <= maxDenseElems and count <= len(keys) (an int)
 	room := ObjectSlotCount(o) - int(count)
 	stage := Object{
-		kind:       KindObject,
-		shape:      root,
-		objectTail: &zeroTail,
+		kind:  KindObject,
+		shape: root,
 	}
 	if room > 0 || base > 0 {
 		slots := poll.MakeSliceCap[Value](&r.Poller, base, max(room, base))

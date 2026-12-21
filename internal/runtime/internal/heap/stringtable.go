@@ -327,12 +327,11 @@ func newSharedStringTable() sharedStringTable {
 	newString := func(o *keyTextObject, s wtf8.String) *Object {
 		nextID++
 		*o = keyTextObject{
-			kind:       KindString,
-			flags:      objInterned | objKept | objASCIIKnown | objASCII,
-			shape:      sharedStringShape,
-			text:       s,
-			objectTail: &zeroTail,
-			keyID:      nextID,
+			kind:  KindString,
+			flags: objInterned | objKept | objASCIIKnown | objASCII,
+			shape: sharedStringShape,
+			text:  s,
+			keyID: nextID,
 		}
 		// The array index is known from the start, so that no agent writes it.
 		if i, ok := StringIndex(s); ok {
@@ -520,12 +519,11 @@ func (t *stringTable) newInternedObject(s wtf8.String) *Object {
 		flags |= objKept
 	}
 	o := &keyTextObject{
-		kind:       KindString,
-		flags:      flags,
-		shape:      sharedStringShape,
-		text:       s,
-		objectTail: &zeroTail,
-		keyID:      t.allocKeyID(),
+		kind:  KindString,
+		flags: flags,
+		shape: sharedStringShape,
+		text:  s,
+		keyID: t.allocKeyID(),
 	}
 	return newText(&o.textObject)
 }
