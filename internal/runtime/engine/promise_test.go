@@ -335,3 +335,99 @@ func TestCrossRealmPromiseCombinatorDetachesPendingReactions(t *testing.T) {
 		t.Error("cross-realm promise custom Symbol.species was not invoked")
 	}
 }
+
+func TestPromiseAllSettledCustomResolveAndCrossRealmDerived(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+	}{
+		{
+			name: "AllSettledPendingThrow",
+			setup: `
+				const d = Promise.withResolvers();
+				function C(exec) {
+					exec(() => { throw new Error("boom"); }, () => {});
+					return {};
+				}
+				C.resolve = x => x;
+				Promise.allSettled.call(C, [d.promise]);
+				d.resolve(1);
+			`,
+		},
+		{
+			name: "AllSettledKeyedPendingThrow",
+			setup: `
+				const d = Promise.withResolvers();
+				function C(exec) {
+					exec(() => { throw new Error("boom"); }, () => {});
+					return {};
+				}
+				C.resolve = x => x;
+				Promise.allSettledKeyed.call(C, { a: d.promise });
+				d.reject(1);
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var rejectedPromise heap.Value
+			cx.SetHostUnhandledRejection(func(_ *engine.ExecutionContext, p, _ heap.Value) {
+				rejectedPromise = p
+			})
+			evalHelperTestScript(t, cx, tc.name+".js", tc.setup)
+			if !rejectedPromise.IsObject() {
+				t.Fatalf("%s: expected unhandled rejection from custom resolve throw", tc.name)
+			}
+			if got, want := cx.ProtoOf(rejectedPromise.Object()), cx.Intrinsic(heap.IntrinsicPromisePrototype); got != want {
+				t.Errorf("%s: derived promise prototype = %v, want caller Promise.prototype", tc.name, got)
+			}
+		})
+	}
+
+	for _, settled := range []bool{false, true} {
+		name := "CrossRealmSpeciesPending"
+		if settled {
+			name = "CrossRealmSpeciesSettled"
+		}
+		t.Run(name, func(t *testing.T) {
+			cx := newTestContext(t)
+			other := cx.CreateRealm(builtin.Install)
+			g := cx.GlobalObject().Object()
+			cx.Define(g, cx.Intern("OtherPromise"), heap.ObjectValue(other.Intrinsic(heap.IntrinsicPromise)), heap.FlagsData)
+			var rejectedPromise heap.Value
+			cx.SetHostUnhandledRejection(func(_ *engine.ExecutionContext, p, _ heap.Value) {
+				rejectedPromise = p
+			})
+			src := `
+				const d = Promise.withResolvers();
+				d.promise.constructor = { [Symbol.species]: OtherPromise };
+				function C(exec) {
+					exec(() => { throw new Error("boom"); }, () => {});
+					return {};
+				}
+				C.resolve = x => x;
+				Promise.allSettled.call(C, [d.promise]);
+				d.resolve(1);
+			`
+			if settled {
+				src = `
+					const p = Promise.resolve(1);
+					p.constructor = { [Symbol.species]: OtherPromise };
+					function C(exec) {
+						exec(() => { throw new Error("boom"); }, () => {});
+						return {};
+					}
+					C.resolve = x => x;
+					Promise.allSettled.call(C, [p]);
+				`
+			}
+			evalHelperTestScript(t, cx, name+".js", src)
+			if !rejectedPromise.IsObject() {
+				t.Fatalf("%s: expected unhandled rejection on derived promise", name)
+			}
+			if got, want := cx.ProtoOf(rejectedPromise.Object()), other.Intrinsic(heap.IntrinsicPromisePrototype); got != want {
+				t.Errorf("%s: derived promise prototype = %v, want OtherPromise.prototype (%v)", name, got, want)
+			}
+		})
+	}
+}

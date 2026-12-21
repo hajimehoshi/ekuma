@@ -661,6 +661,13 @@ func (cx *ExecutionContext) InvokeCombinatorThen(c *PromiseCapability, input, fu
 	cx.invokeCombinatorThenInRealm(c, state, p, f, input, fulfilled, rejected, speciesConstructor)
 }
 
+func (cx *ExecutionContext) intrinsicCapabilityFor(species, ctor *heap.Object) *PromiseCapability {
+	if species != ctor {
+		return cx.contextOf(heap.ObjectFn(species).Info().Realm()).newIntrinsicCapability()
+	}
+	return cx.newIntrinsicCapability()
+}
+
 func (cx *ExecutionContext) invokeCombinatorThenInRealm(c *PromiseCapability, state *promiseResolvingState,
 	p, f *heap.Object, input, fulfilled, rejected heap.Value,
 	speciesConstructor func(*ExecutionContext, *heap.Object, *heap.Object) *heap.Object) {
@@ -674,17 +681,20 @@ func (cx *ExecutionContext) invokeCombinatorThenInRealm(c *PromiseCapability, st
 		cx.PerformPromiseThen(input, fulfilled, rejected, derived)
 	case promiseOf(p).state != promisePending:
 		// Settled inputs enqueue a job immediately and need no detachable handle.
-		cx.PerformPromiseThen(input, fulfilled, rejected, cx.newIntrinsicCapability())
+		cx.PerformPromiseThen(input, fulfilled, rejected, cx.intrinsicCapabilityFor(species, ctor))
 	default:
+		var derived *PromiseCapability
 		if c.intrinsic {
 			state = c.intrinsicState()
+		} else if state == nil {
+			derived = cx.intrinsicCapabilityFor(species, ctor)
 		}
-		cx.addCombinatorReaction(c, state, p, fulfilled, rejected)
+		cx.addCombinatorReaction(c, state, p, fulfilled, rejected, derived)
 	}
 	cx.popNative()
 }
 
-func (cx *ExecutionContext) addCombinatorReaction(c *PromiseCapability, state *promiseResolvingState, p *heap.Object, fulfilled, rejected heap.Value) {
+func (cx *ExecutionContext) addCombinatorReaction(c *PromiseCapability, state *promiseResolvingState, p *heap.Object, fulfilled, rejected heap.Value, derived *PromiseCapability) {
 	if c.alreadyResolved || (state != nil && state.alreadyResolved) {
 		promiseOf(p).isHandled = true
 		return
@@ -697,7 +707,7 @@ func (cx *ExecutionContext) addCombinatorReaction(c *PromiseCapability, state *p
 		next:  c.pending,
 	}
 	c.pending = h
-	cx.addHandlerReaction(p, fulfilled, rejected, nil, &h.reactionHandle)
+	cx.addHandlerReaction(p, fulfilled, rejected, derived, &h.reactionHandle)
 }
 
 // PerformPromiseThen implements PerformPromiseThen for the promise p. c is nil when
