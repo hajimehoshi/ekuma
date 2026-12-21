@@ -29,7 +29,8 @@ func (vm *VM) NewPromise() (Value, *PromiseResolver) {
 // Resolve resolves the promise with [VM.ValueOf](v), or with [Realm.ValueOf](v) of its realm for
 // a promise of another realm. A thenable is adopted, and reading its then property can run
 // JavaScript. The pending jobs run before Resolve returns, unless it is called from a host
-// callback.
+// callback. Top-level [Value] ownership is checked before entering the VM boundary; nested
+// values inside []any or map[string]any are validated during interrupt-polled conversion.
 // If ctx stops resolution or its jobs, the VM becomes unusable.
 func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 	r.checkInit()
@@ -48,7 +49,9 @@ func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 // For an error, Reject uses the value of the first non-nil [*ScriptError] matched as
 // for [Func]. If there is no match, it uses a new Error object of the promise's realm
 // whose [ScriptError.Unwrap] returns v. Reject panics if v itself is a typed-nil error
-// or if the matched [*ScriptError] holds a value from another VM.
+// or if the matched [*ScriptError] holds a value from another VM. Top-level [Value] and
+// [*ScriptError] ownership is checked before entering the VM boundary; nested values and
+// wrapped [*ScriptError] chains are validated during interrupt-polled conversion.
 //
 // If the promise still has no handler after the jobs run, the callback set by
 // [VM.SetUnhandledRejection] receives the rejection unless ctx stops the jobs.

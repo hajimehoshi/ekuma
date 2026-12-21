@@ -74,3 +74,9 @@
   as the key is alive.
 - When a `Map` or `Set` is compacted, an unfinished iterator keeps the positions of deleted
   entries until its next step so it can resume in insertion order.
+- Top-level `Value` and `*ScriptError` ownership checks run before entering the VM boundary, while
+  values nested inside `[]any` or `map[string]any` and wrapped `*ScriptError` chains are validated
+  during interrupt-polled conversion inside the boundary.
+- `ParseScript`, `ParseUnboundScript`, `ParseModule`, `ParseUnboundModule`, and `ParseJSONModule`
+  may retain slices of the input `src` string. Callers passing a small slice of a much larger
+  backing string can pass `strings.Clone(src)` to release the backing array.

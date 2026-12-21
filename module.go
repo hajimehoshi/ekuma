@@ -42,7 +42,8 @@ type UnboundModule struct {
 }
 
 // ParseUnboundModule parses src as the source text of a module for no particular VM.
-// name identifies the bound module as in [Realm.ParseModule].
+// name identifies the bound module as in [Realm.ParseModule]. The parsed module may retain
+// slices of src; pass strings.Clone(src) to release a larger backing string.
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
@@ -160,7 +161,8 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	})
 }
 
-// ParseModule is [Realm.ParseModule] of the initial realm.
+// ParseModule is [Realm.ParseModule] of the initial realm. The parsed module may retain slices
+// of src; pass strings.Clone(src) to release a larger backing string.
 func (vm *VM) ParseModule(ctx context.Context, name, src string) (*Module, error) {
 	vm.initIfNeeded()
 	return vm.initialRealm.ParseModule(ctx, name, src)
@@ -172,7 +174,8 @@ func (vm *VM) BindModule(u *UnboundModule) *Module {
 	return vm.initialRealm.BindModule(u)
 }
 
-// ParseJSONModule is [Realm.ParseJSONModule] of the initial realm.
+// ParseJSONModule is [Realm.ParseJSONModule] of the initial realm. The parsed module may retain
+// slices of src; pass strings.Clone(src) to release a larger backing string.
 func (vm *VM) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
 	vm.initIfNeeded()
 	return vm.initialRealm.ParseJSONModule(ctx, name, src)

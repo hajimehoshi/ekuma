@@ -26,7 +26,8 @@ type UnboundScript struct {
 }
 
 // ParseUnboundScript parses src as the source text of a script, as [Realm.ParseScript] does,
-// but for no particular VM. The error is a [*SyntaxError] when src is not a valid script.
+// but for no particular VM. The parsed script may retain slices of src; pass strings.Clone(src)
+// to release a larger backing string. The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, error) {
 	s, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundScript, error) {
@@ -40,7 +41,8 @@ func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, 
 	}, nil
 }
 
-// ParseScript is [Realm.ParseScript] of the initial realm.
+// ParseScript is [Realm.ParseScript] of the initial realm. The parsed script may retain slices
+// of src; pass strings.Clone(src) to release a larger backing string.
 func (vm *VM) ParseScript(ctx context.Context, name, src string) (*Script, error) {
 	vm.initIfNeeded()
 	return vm.initialRealm.ParseScript(ctx, name, src)

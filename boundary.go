@@ -130,6 +130,9 @@ func (v Value) checkOperand(host *VM) (*VM, error) {
 
 // enterContext is the single Go->VM entry gate for context-taking operations.
 // Callers validate receiver initialization (checkInit) before building spec.
+// Top-level Value and *ScriptError ownership checks run here before entering vm.run;
+// nested values inside []any or map[string]any and wrapped *ScriptError chains are
+// validated during interrupt-polled conversion inside the boundary.
 func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engine.ExecutionContext) (value.Value, error)) (Value, error) {
 	vm := spec.vm
 	if vm != nil {
