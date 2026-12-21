@@ -4,6 +4,7 @@
 package builtin
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -224,7 +225,7 @@ func arrayBufferResize(cx *engine.ExecutionContext, this value.Value, args []val
 	if n > int64(b.MaxByteLength()) {
 		cx.ThrowRangeError("new length exceeds maxByteLength")
 	}
-	cx.ResizeBuffer(b, int(n))
+	cx.ResizeBuffer(b, limits.NarrowInt(n))
 	return value.Undefined
 }
 
@@ -324,7 +325,7 @@ func sharedArrayBufferGrow(cx *engine.ExecutionContext, this value.Value, args [
 	if n > int64(b.MaxByteLength()) {
 		cx.ThrowRangeError("new length exceeds maxByteLength")
 	}
-	if !cx.GrowBuffer(b, int(n)) {
+	if !cx.GrowBuffer(b, limits.NarrowInt(n)) {
 		cx.ThrowRangeError("SharedArrayBuffer cannot shrink")
 	}
 	return value.Undefined

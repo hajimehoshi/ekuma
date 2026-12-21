@@ -93,20 +93,20 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this value.Value, a
 	pr := thisPluralRules(cx, this, "resolvedOptions")
 	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	set := func(name string, v value.Value) {
-		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.FromASCII(name))), v)
 	}
 	num := func(name string, v int) {
 		set(name, value.Number(float64(v)))
 	}
-	set("locale", cx.NewString(wtf8.String(pr.locale)))
+	set("locale", cx.NewString(wtf8.FromASCII(pr.locale)))
 	typ := "cardinal"
 	if pr.ordinal {
 		typ = "ordinal"
 	}
-	set("type", cx.NewString(wtf8.String(typ)))
-	set("notation", cx.NewString(wtf8.String(pr.notation)))
+	set("type", cx.NewString(wtf8.FromASCII(typ)))
+	set("notation", cx.NewString(wtf8.FromASCII(pr.notation)))
 	if pr.compactDisplay != "" {
-		set("compactDisplay", cx.NewString(wtf8.String(pr.compactDisplay)))
+		set("compactDisplay", cx.NewString(wtf8.FromASCII(pr.compactDisplay)))
 	}
 	d := &pr.digits
 	num("minimumIntegerDigits", d.MinimumIntegerDigits)
@@ -120,13 +120,13 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this value.Value, a
 	}
 	set("pluralCategories", stringArray(cx, plural.Categories(pr.dataLocale, pr.ordinal)))
 	num("roundingIncrement", d.RoundingIncrement)
-	set("roundingMode", cx.NewString(wtf8.String(d.RoundingMode)))
-	set("roundingPriority", cx.NewString(wtf8.String(pr.slots.priority)))
+	set("roundingMode", cx.NewString(wtf8.FromASCII(d.RoundingMode)))
+	set("roundingPriority", cx.NewString(wtf8.FromASCII(pr.slots.priority)))
 	tzd := "auto"
 	if d.StripIfInteger {
 		tzd = "stripIfInteger"
 	}
-	set("trailingZeroDisplay", cx.NewString(wtf8.String(tzd)))
+	set("trailingZeroDisplay", cx.NewString(wtf8.FromASCII(tzd)))
 	return value.ObjectValue(out)
 }
 
@@ -134,7 +134,7 @@ func pluralRulesSelect(cx *engine.ExecutionContext, this value.Value, args []val
 	pr := thisPluralRules(cx, this, "select")
 	n := toIntlMathematicalValue(cx, arg(args, 0))
 	c, _ := pr.resolvePlural(cx, n)
-	return cx.NewString(wtf8.String(c))
+	return cx.NewString(wtf8.FromASCII(c))
 }
 
 func pluralRulesSelectRange(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -155,11 +155,11 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this value.Value, args 
 	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values
 	// instead, whereas Ekuma follows the specification.
 	if xid == yid && !x.IsInf() && !y.IsInf() {
-		return cx.NewString(wtf8.String(xc))
+		return cx.NewString(wtf8.FromASCII(xc))
 	}
 	// CLDR range overrides apply only to cardinal rules.
 	if pr.ordinal {
-		return cx.NewString(wtf8.String(yc))
+		return cx.NewString(wtf8.FromASCII(yc))
 	}
-	return cx.NewString(wtf8.String(plural.SelectRange(pr.dataLocale, xc, yc)))
+	return cx.NewString(wtf8.FromASCII(plural.SelectRange(pr.dataLocale, xc, yc)))
 }

@@ -272,7 +272,7 @@ func initSymbol(cx *engine.ExecutionContext) {
 		value.SymbolDispose: "dispose", value.SymbolAsyncDispose: "asyncDispose",
 		value.SymbolMetadata: "metadata",
 	} {
-		constant(cx, ctor, wtf8.String(name), value.ObjectValue(cx.WellKnownSymbol(value.WellKnownSymbol(sym))))
+		constant(cx, ctor, wtf8.FromASCII(name), value.ObjectValue(cx.WellKnownSymbol(value.WellKnownSymbol(sym))))
 	}
 	method(cx, ctor, "for", 1, nativeSymbolFor)
 	method(cx, ctor, "keyFor", 1, nativeSymbolKeyFor)
@@ -374,7 +374,7 @@ func initMathProperties(cx *engine.ExecutionContext, m *value.Object) {
 		{name: "SQRT1_2", value: math.Sqrt2 / 2},
 		{name: "SQRT2", value: math.Sqrt2},
 	} {
-		constant(cx, m, wtf8.String(c.name), value.Number(c.value))
+		constant(cx, m, wtf8.FromASCII(c.name), value.Number(c.value))
 	}
 	method(cx, m, "abs", 1, nativeMathAbs)
 	method(cx, m, "acos", 1, nativeMathAcos)

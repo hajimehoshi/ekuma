@@ -160,7 +160,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 // and may stop it by panicking.
 func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 	if x.BitLen() <= formatLeafBits {
-		return wtf8.String(x.Text(radix))
+		return wtf8.FromASCII(x.Text(radix))
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
 		return formatPow2Digits(poller, x, radix)
@@ -182,7 +182,7 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 		poller.Poll()
 	}
 	formatBigDigits(poller, &sb, new(big.Int).Abs(x), radix, digits, 0, &pows, &recips)
-	return wtf8.String(sb.String())
+	return wtf8.FromASCII(sb.String())
 }
 
 // formatPow2Digits formats chunks of whole words whose bit lengths are also whole radix digits.
@@ -216,7 +216,7 @@ func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 			callPoll(poller)
 		}
 	}
-	return wtf8.String(sb.String())
+	return wtf8.FromASCII(sb.String())
 }
 
 // formatBigDigits writes the digits of the non-negative x in the radix to sb, padded with zeros

@@ -95,7 +95,7 @@ func FromFloat(f float64) Decimal {
 	mant, e, _ := strings.Cut(s, "e")
 	exp, _ := strconv.Atoi(e)
 	whole, frac, _ := strings.Cut(mant, ".")
-	return newDecimal(nil, f < 0, wtf8.NewBackedString(nil, whole+frac, len(s)), exp-len(frac))
+	return newDecimal(poll.Bounded, f < 0, wtf8.NewBackedString(poll.Bounded, whole+frac, len(s)), exp-len(frac))
 }
 
 // FromInteger returns the decimal value of the base-10 integer string s, which may start

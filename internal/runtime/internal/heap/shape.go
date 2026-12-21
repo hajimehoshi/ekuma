@@ -1067,7 +1067,7 @@ func (o *Object) shareShape() {
 	if !s.private || o.flags&objNotExtensible != 0 {
 		return
 	}
-	o.compact(nil)
+	o.compact(poll.Bounded)
 	s = o.shape
 	// The keys of a private shape are in the order of their slots.
 	s.private = false

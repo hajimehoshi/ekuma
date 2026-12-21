@@ -10,6 +10,8 @@ package calendar
 
 import (
 	"strconv"
+
+	"github.com/hajimehoshi/ekuma/internal/limits"
 )
 
 // leapShift is the Leap to Common Month Transformation of a calendar.
@@ -185,12 +187,12 @@ func (c *Calendar) Date(d int64) date {
 		}
 		start = n
 	}
-	days := int(c.sys.newYear(y+1) - ny)
+	days := limits.NarrowInt(c.sys.newYear(y+1) - ny)
 	r := date{
 		Year:         y,
 		Month:        m,
-		Day:          int(d-start) + 1,
-		DayOfYear:    int(d-ny) + 1,
+		Day:          limits.NarrowInt(d-start) + 1,
+		DayOfYear:    limits.NarrowInt(d-ny) + 1,
 		DaysInMonth:  c.sys.daysInMonth(y, m),
 		DaysInYear:   days,
 		MonthsInYear: months,
@@ -212,7 +214,7 @@ func (c *Calendar) Date(d int64) date {
 // eastAsianDate is Date specialized for eastAsian calendars, fetching eastAsianYear once per year.
 func (c *Calendar) eastAsianDate(ea eastAsian, d int64) date {
 	iy, _, _ := isoDate(d)
-	y := int(iy)
+	y := limits.NarrowInt(iy)
 	ey := ea.year(y)
 	ny := ey.newYear(y)
 	var nyNext int64
@@ -234,12 +236,12 @@ func (c *Calendar) eastAsianDate(ea eastAsian, d int64) date {
 		}
 		start = n
 	}
-	days := int(nyNext - ny)
+	days := limits.NarrowInt(nyNext - ny)
 	r := date{
 		Year:         y,
 		Month:        m,
-		Day:          int(d-start) + 1,
-		DayOfYear:    int(d-ny) + 1,
+		Day:          limits.NarrowInt(d-start) + 1,
+		DayOfYear:    limits.NarrowInt(d-ny) + 1,
 		DaysInMonth:  ey.daysInMonth(m),
 		DaysInYear:   days,
 		MonthsInYear: months,

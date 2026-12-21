@@ -223,7 +223,7 @@ func plainYearMonthUntilNative(name string) engine.NativeFunc {
 func plainYearMonthToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainYearMonth(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.TemporalYearMonthToString(s.date, s.cal, temporal.ShowCalendarAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalYearMonthToString(s.date, s.cal, temporal.ShowCalendarAuto)))
 	}
 }
 
@@ -280,7 +280,7 @@ func plainYearMonthEquals(cx *engine.ExecutionContext, this value.Value, args []
 func plainYearMonthToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainYearMonth(cx, this, "toString")
 	show := getShowCalendarOption(cx, getOptionsObject(cx, arg(args, 0)))
-	return cx.NewString(wtf8.String(temporal.TemporalYearMonthToString(s.date, s.cal, show)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalYearMonthToString(s.date, s.cal, show)))
 }
 
 func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -329,7 +329,7 @@ var (
 func plainMonthDayToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainMonthDay(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.TemporalMonthDayToString(s.date, s.cal, temporal.ShowCalendarAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalMonthDayToString(s.date, s.cal, temporal.ShowCalendarAuto)))
 	}
 }
 
@@ -380,7 +380,7 @@ func plainMonthDayEquals(cx *engine.ExecutionContext, this value.Value, args []v
 func plainMonthDayToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainMonthDay(cx, this, "toString")
 	show := getShowCalendarOption(cx, getOptionsObject(cx, arg(args, 0)))
-	return cx.NewString(wtf8.String(temporal.TemporalMonthDayToString(s.date, s.cal, show)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalMonthDayToString(s.date, s.cal, show)))
 }
 
 func plainMonthDayToPlainDate(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

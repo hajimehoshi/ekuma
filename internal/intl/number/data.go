@@ -249,7 +249,7 @@ type PluralIdentity struct {
 // rule selection, the compact exponent (0 for other notations), and an uncapped identity for
 // equality comparison in ResolvePluralRange.
 func (pf *PluralFormatter) formatWithIdentity(x Decimal) (string, int, PluralIdentity) {
-	return pf.FormatWithIdentity(nil, x)
+	return pf.FormatWithIdentity(poll.Bounded, x)
 }
 
 // FormatWithIdentity is [PluralFormatter.formatWithIdentity] with periodic cancellation

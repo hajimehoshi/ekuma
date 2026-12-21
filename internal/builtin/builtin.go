@@ -1068,12 +1068,12 @@ func initError(cx *engine.ExecutionContext) {
 		}
 		var ctor *value.Object
 		if kind == engine.ErrorKindError {
-			ctor = lazyConstructorWithState(cx, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
+			ctor = lazyConstructorWithState(cx, wtf8.FromASCII(name), length, protoID, nativeErrorConstructor, kind)
 			base = ctor
 		} else {
-			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.String(name), length, protoID, nativeErrorConstructor, kind)
+			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.FromASCII(name), length, protoID, nativeErrorConstructor, kind)
 		}
-		cx.Define(proto, cx.Key(value.KeyName), cx.SharedString(wtf8.String(name)), value.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyName), cx.SharedString(wtf8.FromASCII(name)), value.FlagsHidden)
 		cx.Define(proto, cx.Key(value.KeyMessage), cx.SharedString(""), value.FlagsHidden)
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)

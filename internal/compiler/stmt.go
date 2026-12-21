@@ -9,7 +9,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func (f *fn) stmts(list []ast.Stmt) {
@@ -76,7 +75,7 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 	for _, name := range order {
 		f.c.step()
 		b, _ := f.lookupLocal(name)
-		f.closure(funcs[name], b.reg, wtf8.String(name))
+		f.closure(funcs[name], b.reg, identWTF8(name))
 	}
 }
 
@@ -118,7 +117,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				break
 			}
 			if b := f.uncheckedLocal(id.Name); b != nil {
-				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
+				f.assignLocal(d.Init, b.reg, identWTF8(id.Name), true)
 				if f.c.stringValued(d.Init) {
 					b.stringInit = true
 				} else if f.c.nonStringValued(d.Init) {
@@ -128,11 +127,11 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 			}
 			scope := f.assignmentScope(id, id.Name, f.inert(d.Init))
 			t := f.newReg()
-			f.named(d.Init, t, wtf8.String(id.Name))
+			f.named(d.Init, t, identWTF8(id.Name))
 			f.storeVarTo(d, id.Name, t, false, scope)
 		case n.Kind == ast.DeclUsing || n.Kind == ast.DeclAwaitUsing:
 			t := f.newReg()
-			f.named(d.Init, t, wtf8.String(id.Name))
+			f.named(d.Init, t, identWTF8(id.Name))
 			f.initUsing(d, n.Kind, id.Name, t)
 		default:
 			b, _ := f.lookupLocal(id.Name)
@@ -141,7 +140,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				// A lexical declaration at the top level of a script.
 				t := f.newReg()
 				if d.Init != nil {
-					f.named(d.Init, t, wtf8.String(id.Name))
+					f.named(d.Init, t, identWTF8(id.Name))
 				} else {
 					f.emit(bytecode.OpLoadUndef, t, 0, 0)
 				}
@@ -152,7 +151,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				b.initialized = true
 				b.stringInit = false
 			default:
-				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
+				f.assignLocal(d.Init, b.reg, identWTF8(id.Name), true)
 				b.tdz = false
 				b.initialized = true
 				if f.c.stringValued(d.Init) {
@@ -508,7 +507,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 	case *ast.ClassDecl:
 		name := s.Class.Name.Name
 		t := f.newReg()
-		f.class(s.Class, t, wtf8.String(name), true, -1)
+		f.class(s.Class, t, identWTF8(name), true, -1)
 		f.initBinding(s, name, t)
 		f.free(t)
 	case *ast.ImportDecl, *ast.ExportAllDecl:
@@ -715,7 +714,7 @@ func (f *fn) setAnnexBGlobal(name string, src int32) {
 	if r, ok := f.annexBRegs[name]; ok {
 		j = f.emit(bytecode.OpJumpIfNot, 0, r, 0)
 	}
-	f.emit(bytecode.OpSetGlobal, src, f.key(wtf8.String(name)), f.globalCache())
+	f.emit(bytecode.OpSetGlobal, src, f.key(identWTF8(name)), f.globalCache())
 	if j >= 0 {
 		f.patch(j)
 	}
@@ -870,7 +869,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		r := f.resolve(name)
 		reg := f.newReg()
 		if needsCheck {
-			f.emit(bytecode.OpGetUpvalChecked, reg, r.index, f.key(wtf8.String(name)))
+			f.emit(bytecode.OpGetUpvalChecked, reg, r.index, f.key(identWTF8(name)))
 		} else {
 			f.emit(bytecode.OpGetUpval, reg, r.index, 0)
 		}

@@ -21,7 +21,7 @@ const maxAliasSteps = 16
 // parseReplacement parses the replacement of an alias rule, ignoring a private use part.
 func parseReplacement(s string) LanguageID {
 	s, _, _ = strings.Cut(s, "-x-")
-	t, ok := Parse(nil, s)
+	t, ok := Parse(poll.Bounded, s)
 	if !ok {
 		return LanguageID{}
 	}

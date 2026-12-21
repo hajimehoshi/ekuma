@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/date"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
@@ -53,7 +54,7 @@ func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64
 // its default first.
 func calendarsOf(l string) []string {
 	def := "gregory"
-	if t, ok := locale.Parse(nil, l); ok {
+	if t, ok := locale.Parse(poll.Bounded, l); ok {
 		if cals := locale.CalendarsOf(t); len(cals) > 0 {
 			def = cals[0]
 		}
@@ -704,11 +705,11 @@ func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this value.Va
 func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) value.Value {
 	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	set := func(name string, v value.Value) {
-		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.FromASCII(name))), v)
 	}
 	str := func(name, v string) {
 		if v != "" {
-			set(name, cx.NewString(wtf8.String(v)))
+			set(name, cx.NewString(wtf8.FromASCII(v)))
 		}
 	}
 	str("locale", dtf.locale)

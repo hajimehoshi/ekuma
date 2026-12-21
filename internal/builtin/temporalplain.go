@@ -278,7 +278,7 @@ func calendarField(cx *engine.ExecutionContext, this value.Value, args []value.V
 		d, cal = s.localDateTime().Date, s.cal
 	}
 	if name == "calendarId" {
-		return cx.NewString(wtf8.String(cal))
+		return cx.NewString(wtf8.FromASCII(cal))
 	}
 	c := temporal.CalendarISOToDate(cal, d)
 	switch name {
@@ -286,7 +286,7 @@ func calendarField(cx *engine.ExecutionContext, this value.Value, args []value.V
 		if c.Era == "" {
 			return value.Undefined
 		}
-		return cx.NewString(wtf8.String(c.Era))
+		return cx.NewString(wtf8.FromASCII(c.Era))
 	case "eraYear":
 		if c.Era == "" {
 			return value.Undefined
@@ -297,7 +297,7 @@ func calendarField(cx *engine.ExecutionContext, this value.Value, args []value.V
 	case "month":
 		return value.Number(float64(c.Month))
 	case "monthCode":
-		return cx.NewString(wtf8.String(c.MonthCode))
+		return cx.NewString(wtf8.FromASCII(c.MonthCode))
 	case "day":
 		return value.Number(float64(c.Day))
 	case "dayOfWeek":
@@ -484,7 +484,7 @@ func plainDateUntilNative(name string) engine.NativeFunc {
 func plainDateToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainDate(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.TemporalDateToString(s.date, s.cal, temporal.ShowCalendarAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalDateToString(s.date, s.cal, temporal.ShowCalendarAuto)))
 	}
 }
 
@@ -591,7 +591,7 @@ func plainDateEquals(cx *engine.ExecutionContext, this value.Value, args []value
 func plainDateToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisPlainDate(cx, this, "toString")
 	show := getShowCalendarOption(cx, getOptionsObject(cx, arg(args, 0)))
-	return cx.NewString(wtf8.String(temporal.TemporalDateToString(s.date, s.cal, show)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalDateToString(s.date, s.cal, show)))
 }
 
 // maximumTimeIncrements are the maximum rounding increments of the time units within a day.
@@ -718,7 +718,7 @@ func plainTimeUntilNative(name string) engine.NativeFunc {
 //go:noinline
 func plainTimeToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-		return cx.NewString(wtf8.String(temporal.TimeRecordToString(thisPlainTime(cx, this, name).t, temporal.PrecisionAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TimeRecordToString(thisPlainTime(cx, this, name).t, temporal.PrecisionAuto)))
 	}
 }
 
@@ -780,7 +780,7 @@ func plainTimeToString(cx *engine.ExecutionContext, this value.Value, args []val
 	checkToStringUnit(cx, unit)
 	p := temporal.ToSecondsStringPrecisionRecord(unit, digits)
 	t, _ := temporal.RoundTime(s.t, p.Increment, p.Unit, mode)
-	return cx.NewString(wtf8.String(temporal.TimeRecordToString(t, p.Precision)))
+	return cx.NewString(wtf8.FromASCII(temporal.TimeRecordToString(t, p.Precision)))
 }
 
 func initTemporalPlainDateTime(cx *engine.ExecutionContext, ns *value.Object) {
@@ -887,7 +887,7 @@ func plainDateTimeUntilNative(name string) engine.NativeFunc {
 func plainDateTimeToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisPlainDateTime(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.ISODateTimeToString(s.dt, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.ISODateTimeToString(s.dt, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto)))
 	}
 }
 
@@ -983,7 +983,7 @@ func plainDateTimeToString(cx *engine.ExecutionContext, this value.Value, args [
 	if !temporal.ISODateTimeWithinLimits(dt) {
 		cx.ThrowRangeError("date-time is out of range")
 	}
-	return cx.NewString(wtf8.String(temporal.ISODateTimeToString(dt, s.cal, p.Precision, show)))
+	return cx.NewString(wtf8.FromASCII(temporal.ISODateTimeToString(dt, s.cal, p.Precision, show)))
 }
 
 func plainDateTimeToZonedDateTime(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

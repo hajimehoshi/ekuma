@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -62,7 +63,7 @@ func displayBigInt(v Value) string {
 	x := v.BigInt()
 	n := x.BitLen()
 	if n <= maxDisplayBigIntBits {
-		return string(numconv.FormatBigInt(nil, x, 10))
+		return string(numconv.FormatBigInt(poll.Bounded, x, 10))
 	}
 	// The shift is a multiple of 4, so the digits are those of x.
 	shift := uint(n-64) &^ 3

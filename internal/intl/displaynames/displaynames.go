@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -63,7 +64,7 @@ func (n Names) Calendar(code string) (string, bool) {
 	if len(code) > len("ethiopic-amete-alem") {
 		return "", false
 	}
-	return n.field(cldr.LocaleDisplayNames, "c"+locale.CanonicalizeUValue(nil, "ca", code))
+	return n.field(cldr.LocaleDisplayNames, "c"+locale.CanonicalizeUValue(poll.Bounded, "ca", code))
 }
 
 // Currency returns the name of the currency code in upper case.

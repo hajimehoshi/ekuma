@@ -508,7 +508,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			cx.ThrowRangeError("invalid string length")
 		}
 		need := target - n
-		if padded, ok := cx.PadShort(s, fill, int(target), int(need), atStart); ok {
+		if padded, ok := cx.PadShort(s, fill, limits.NarrowInt(target), limits.NarrowInt(need), atStart); ok {
 			return padded
 		}
 		if need == int64(fill.StringLength()) {
@@ -518,7 +518,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			return cx.Concat(s, fill)
 		}
 		if s.IsASCII() && fill.IsASCII() {
-			return padASCIIString(cx, s, fill, int(target), int(need), atStart)
+			return padASCIIString(cx, s, fill, limits.NarrowInt(target), limits.NarrowInt(need), atStart)
 		}
 		text := fill.String()
 		fl := int64(fill.StringLength())
@@ -526,19 +526,19 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if int64(int(reps)) != reps {
 			cx.ThrowRangeError("invalid string length")
 		}
-		rem := int(need % fl)
+		rem := limits.NarrowInt(need % fl)
 		var remSub wtf8.String
 		if rem != 0 {
 			remSub = fill.Substring(cx, 0, rem)
 		}
 		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= limits.MaxStringLength {
-			b.Grow(min(int(est), poll.Interval))
+			b.Grow(limits.ClampInt(est, 0, poll.Interval))
 		}
 		if !atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if !b.TryWriteRepeated(cx, text, int(reps)) {
+		if !b.TryWriteRepeated(cx, text, limits.NarrowInt(reps)) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if rem != 0 && !b.TryWriteRepeated(cx, remSub, 1) {

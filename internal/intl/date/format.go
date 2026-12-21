@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
@@ -160,7 +161,7 @@ type Formatter struct {
 // NewFormatter returns a formatter of f with the numbering system nu in the time zone tz.
 func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 	t := f.tag
-	d := localeDataFor(locale.DataLocale(t.BaseName(nil)), f.calendar)
+	d := localeDataFor(locale.DataLocale(t.BaseName(poll.Bounded)), f.calendar)
 	digits := number.DigitsOf(nu)
 	var rules []dayPeriodRule
 	var rulesLoaded bool
@@ -320,7 +321,7 @@ func (fm *Formatter) minusSign() string {
 // signedNum returns mag in decimal with at least w digits in the numbering system, prefixed
 // with the locale's minus sign when neg is true.
 func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
-	s := number.Transliterate(nil, fm.digits, padUint(mag, w))
+	s := number.Transliterate(poll.Bounded, fm.digits, padUint(mag, w))
 	if neg {
 		return fm.minusSign() + s
 	}
@@ -531,7 +532,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		for len(s) < n {
 			s += "0"
 		}
-		return "fractionalSecond", number.Transliterate(nil, fm.digits, s[:n])
+		return "fractionalSecond", number.Transliterate(poll.Bounded, fm.digits, s[:n])
 	case 'z', 'v', 'V', 'O':
 		return "timeZoneName", fm.zones.format(it.ch, n, za)
 	}
@@ -604,7 +605,7 @@ type dayPeriodRule struct {
 // dayPeriodRulesOf returns the rules of the day periods of the locale tag t, or nil when it
 // has none.
 func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
-	l := t.BaseName(nil)
+	l := t.BaseName(poll.Bounded)
 	for {
 		if v, ok := cldr.DayPeriodRules.Lookup(l); ok {
 			var rules []dayPeriodRule

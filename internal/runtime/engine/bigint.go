@@ -70,7 +70,7 @@ func HostBigIntValue(x *big.Int) heap.Value {
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
 	}
-	return heap.NewBigInt(nil, new(big.Int).Set(x))
+	return heap.NewBigInt(poll.Bounded, new(big.Int).Set(x))
 }
 
 // HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
@@ -360,7 +360,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c heap.Value, addPC int, accumul
 // longer than MaxStringLength.
 func (cx *ExecutionContext) BigIntToString(v heap.Value, radix int) wtf8.String {
 	if i, ok := v.BigInt64(); ok {
-		return wtf8.String(strconv.FormatInt(i, radix))
+		return wtf8.FromASCII(strconv.FormatInt(i, radix))
 	}
 	x := v.BigInt()
 	n := x.BitLen()

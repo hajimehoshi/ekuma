@@ -551,7 +551,7 @@ func dateToISOString(cx *engine.ExecutionContext, this value.Value, args []value
 	if math.IsNaN(tv) {
 		cx.ThrowRangeError("invalid time value")
 	}
-	return cx.NewString(wtf8.String(datetime.ISOString(tv)))
+	return cx.NewString(wtf8.FromASCII(datetime.ISOString(tv)))
 }
 
 func dateToJSON(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

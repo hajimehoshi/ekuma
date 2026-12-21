@@ -253,7 +253,7 @@ func newFlatCollector(cx *engine.ExecutionContext, o *value.Object, l int64) fla
 		// until flat/flatMap returns.
 		room := max(min(l, int64(value.ElementCount(value.ObjectValue(o))), maxArrayFromPresize), 8)
 		return flatCollector{
-			b: cx.Quiet().NewArrayBuilder(int(room)),
+			b: cx.Quiet().NewArrayBuilder(limits.NarrowInt(room)),
 		}
 	}
 	return flatCollector{
@@ -326,7 +326,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *value.
 			t.i = i + 1
 		} else {
 			if next := cx.Quiet().SkipHoles(t.src, i, t.l); next > i {
-				pacer.Steps(cx, int(min(next-i, poll.Interval)))
+				pacer.Steps(cx, limits.ClampInt(next-i, 0, poll.Interval))
 				i = next
 			}
 			if i >= t.l {
@@ -1370,7 +1370,7 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	capHint := int(min(n, int64(value.ElementCount(value.ObjectValue(o))), value.MaxValueSliceLen()))
+	capHint := limits.NarrowInt(min(n, int64(value.ElementCount(value.ObjectValue(o))), value.MaxValueSliceLen()))
 	vals := cx.TakeValueScratch(capHint)
 	defer func() { cx.PutValueScratch(vals) }()
 	var undefs int64

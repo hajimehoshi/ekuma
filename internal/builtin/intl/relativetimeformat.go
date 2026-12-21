@@ -187,10 +187,10 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ st
 	for i := range n {
 		p.Step(cx)
 		typ, value, unit := part(i)
-		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), newBackedString(cx, value)}
+		props := [3]rtvalue.Value{cx.NewString(wtf8.FromASCII(typ)), newBackedString(cx, value)}
 		propertyCount := 2
 		if unit != "" {
-			props[2] = cx.NewString(wtf8.String(unit))
+			props[2] = cx.NewString(wtf8.FromASCII(unit))
 			propertyCount++
 		}
 		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))

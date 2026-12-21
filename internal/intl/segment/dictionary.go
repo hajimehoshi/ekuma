@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/cache"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -113,7 +114,7 @@ func (t wordTrie) child(parent int, r rune) int {
 	if i == len(children) || children[i].label != uint16(r) {
 		return -1
 	}
-	return int(start) + i
+	return limits.NarrowInt(start) + i
 }
 
 type wordScript int

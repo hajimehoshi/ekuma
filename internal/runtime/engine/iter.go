@@ -943,7 +943,7 @@ func HostStringText(s string) wtf8.String {
 	if len(s) > limits.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
 	}
-	w := wtf8.FromValidUTF8(nil, s)
+	w := wtf8.FromValidUTF8(poll.Noop{}, s)
 	if len(w) > limits.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), limits.MaxStringLength))
 	}

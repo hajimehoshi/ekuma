@@ -7,6 +7,7 @@ import (
 	"math"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
 
@@ -408,7 +409,7 @@ func (c *Calendar) balanceMonths(y int, m int64) (int, int, bool) {
 	if ry < -maxYear || ry > maxYear {
 		return 0, 0, false
 	}
-	return ry, int(i-mb) + 1, true
+	return ry, limits.NarrowInt(i-mb) + 1, true
 }
 
 // DateAdd implements NonISODateAdd.
@@ -422,11 +423,11 @@ func (t temporalCalendar) DateAdd(d temporal.ISODate, dd temporal.DateDuration, 
 	if y0 < -maxYear || y0 > maxYear {
 		return temporal.ISODate{}, errOutOfRange
 	}
-	m0, err := t.constrainMonthCode(int(y0), parts.MonthCode, overflow)
+	m0, err := t.constrainMonthCode(limits.NarrowInt(y0), parts.MonthCode, overflow)
 	if err != nil {
 		return temporal.ISODate{}, err
 	}
-	y, m, ok := c.balanceMonths(int(y0), int64(m0)+dd.Months)
+	y, m, ok := c.balanceMonths(limits.NarrowInt(y0), int64(m0)+dd.Months)
 	if !ok {
 		return temporal.ISODate{}, errOutOfRange
 	}
@@ -471,7 +472,7 @@ func compareSurpasses(sign int, year int, mc monthCode, month int, byCode bool, 
 // surpasses implements NonISODateSurpasses without weeks and days.
 func (t temporalCalendar) surpasses(sign int, parts, target date, years, months int64) bool {
 	c := t.c
-	y0 := parts.Year + int(years)
+	y0 := parts.Year + limits.NarrowInt(years)
 	if compareSurpasses(sign, y0, parts.MonthCode, 0, true, parts.Day, target) {
 		return true
 	}
@@ -497,7 +498,7 @@ func (t temporalCalendar) DateUntil(one, two temporal.ISODate, largestUnit tempo
 	if largestUnit == temporal.UnitYear {
 		// Any count of years two years short of the difference of the years does not surpass.
 		years = int64(target.Year - parts.Year - 2*sign)
-		if int(years)*sign < 0 {
+		if limits.NarrowInt(years)*sign < 0 {
 			years = 0
 		}
 		for !t.surpasses(sign, parts, target, years+int64(sign), 0) {
@@ -518,7 +519,7 @@ func (t temporalCalendar) DateUntil(one, two temporal.ISODate, largestUnit tempo
 		}
 	}
 	// The remaining days count from the regulated day after the years and the months.
-	y0 := parts.Year + int(years)
+	y0 := parts.Year + limits.NarrowInt(years)
 	m0, _ := t.constrainMonthCode(y0, parts.MonthCode, temporal.OverflowConstrain)
 	y, m, _ := c.balanceMonths(y0, int64(m0)+months)
 	day := min(parts.Day, c.daysInMonth(y, m))

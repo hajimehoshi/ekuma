@@ -69,7 +69,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
-	s := wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10))
+	s := wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10)))
 	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
@@ -83,7 +83,7 @@ func SpaceIndexKey(sp *Space, i uint32) *Object {
 		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
-	return sp.strings.lookup(wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10)))
+	return sp.strings.lookup(wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10))))
 }
 
 // QueryKey is a property key for an operation that only reads properties. It may be a string that
@@ -198,7 +198,7 @@ func IsCanonicalNumericString(key *Object) bool {
 	if len(s) > maxNumberStringLen {
 		return false
 	}
-	return numconv.NumberToString(numconv.StringToNumber(nil, s)) == s
+	return numconv.NumberToString(numconv.StringToNumber(poll.Bounded, s)) == s
 }
 
 // AppendIndexRun appends the keys of the indices from i up to j to keys.

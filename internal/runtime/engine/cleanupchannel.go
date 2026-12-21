@@ -119,11 +119,11 @@ func (t *dedupCleanupTable[K, Owner]) detachOwner(owner Owner, ownerKeys *poll.P
 			t.entries.Delete(key)
 			toStop = append(toStop, e.cleanup)
 		} else {
-			e.owners.ShrinkIfNeeded(nil, minShrink)
+			e.owners.ShrinkIfNeeded(poll.Noop{}, minShrink)
 		}
 	}
 	ownerKeys.Reset()
-	t.entries.ShrinkIfNeeded(nil, minShrink)
+	t.entries.ShrinkIfNeeded(poll.Noop{}, minShrink)
 	return toStop
 }
 

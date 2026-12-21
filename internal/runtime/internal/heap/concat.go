@@ -527,12 +527,12 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 		if sb.Room() >= limits.MinDetachBackingBytes {
 			a.flags &^= objOwnedText
 		}
-		a.setRawString(wtf8.String(sb.String()))
+		a.setRawString(wtf8.FromASCII(sb.String()))
 		return Value{o: a}, true
 	}
 	ObjectClearBuilder(a)
 	sb.markShared(old)
-	return plainTailString(wtf8.String(sb.String()), objASCIIKnown|objASCII, sb), true
+	return plainTailString(wtf8.FromASCII(sb.String()), objASCIIKnown|objASCII, sb), true
 }
 
 // RealmConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
@@ -654,7 +654,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			copyPart(s)
 		}
 	}
-	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
+	return r.newLongASCIIString(wtf8.FromASCII(unsafe.String(&out[0], len(out)))), true
 }
 
 // RealmExtendTailString replaces prev as the tail of sb. ascii describes the appended text.

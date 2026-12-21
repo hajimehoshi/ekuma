@@ -51,7 +51,7 @@ func getNumberOption(cx *engine.ExecutionContext, options *rtvalue.Object, name 
 	if options == nil {
 		return fallback
 	}
-	return defaultNumberOption(cx, cx.Get(options, rtvalue.NamedKey(cx.Intern(wtf8.String(name)))), name, minimum, maximum, fallback)
+	return defaultNumberOption(cx, cx.Get(options, rtvalue.NamedKey(cx.Intern(wtf8.FromASCII(name)))), name, minimum, maximum, fallback)
 }
 
 // defaultNumberOption implements DefaultNumberOption, with -1 for an undefined fallback.
@@ -388,10 +388,10 @@ func partsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string
 	for i := range n {
 		p.Step(cx)
 		typ, value, source := part(i)
-		props := [3]rtvalue.Value{cx.NewString(wtf8.String(typ)), newBackedString(cx, value)}
+		props := [3]rtvalue.Value{cx.NewString(wtf8.FromASCII(typ)), newBackedString(cx, value)}
 		propertyCount := 2
 		if source != "" {
-			props[2] = cx.NewString(wtf8.String(source))
+			props[2] = cx.NewString(wtf8.FromASCII(source))
 			propertyCount++
 		}
 		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
@@ -502,11 +502,11 @@ func (nf *numberFormatData) resolvedOptions(cx *engine.ExecutionContext) rtvalue
 	o := &nf.opts
 	out := cx.NewObject(cx.Intrinsic(rtvalue.IntrinsicObjectPrototype))
 	set := func(name string, v rtvalue.Value) {
-		cx.CreateDataPropertyOrThrow(out, rtvalue.NamedKey(cx.Intern(wtf8.String(name))), v)
+		cx.CreateDataPropertyOrThrow(out, rtvalue.NamedKey(cx.Intern(wtf8.FromASCII(name))), v)
 	}
 	str := func(name, v string) {
 		if v != "" {
-			set(name, cx.NewString(wtf8.String(v)))
+			set(name, cx.NewString(wtf8.FromASCII(v)))
 		}
 	}
 	num := func(name string, v int) {

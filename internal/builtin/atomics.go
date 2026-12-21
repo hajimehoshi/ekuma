@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 )
@@ -34,7 +35,7 @@ func validateAtomicAccess(cx *engine.ExecutionContext, n int, index rtvalue.Valu
 	if i >= int64(n) {
 		cx.ThrowRangeError("invalid atomic access index")
 	}
-	return int(i)
+	return limits.NarrowInt(i)
 }
 
 // revalidateAtomicAccess implements RevalidateAtomicAccess for the element i.

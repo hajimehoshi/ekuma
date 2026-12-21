@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -71,7 +72,7 @@ func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
 		hc = ""
 	}
 	return generatorKey{
-		base:     t.BaseName(nil),
+		base:     t.BaseName(poll.Bounded),
 		region:   t.EffectiveRegion(),
 		nu:       nu,
 		hc:       hc,
@@ -114,7 +115,7 @@ var (
 var styleLetters = [4]string{"f", "l", "m", "s"}
 
 func newGenerator(t locale.Tag, cal string) *generator {
-	cldrLocale := locale.DataLocale(t.BaseName(nil))
+	cldrLocale := locale.DataLocale(t.BaseName(poll.Bounded))
 	d := localeDataFor(cldrLocale, cal)
 	g := &generator{
 		data: d,

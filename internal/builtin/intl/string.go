@@ -73,12 +73,12 @@ func InitStringLocale(cx *engine.ExecutionContext, proto, baseUpper, baseLower *
 	f := cx.NewNativeWithState("localeCompare", 1, nativeStringLocaleCompare, &localeCompareState{})
 	cx.Define(proto, cx.InternUnpolled("localeCompare"), value.ObjectValue(f), value.FlagsHidden)
 	define := func(name string, fn value.Native, base *value.Object) {
-		key := cx.InternUnpolled(wtf8.String(name))
+		key := cx.InternUnpolled(wtf8.FromASCII(name))
 		// The state holds the base method and a one-entry case-language cache.
 		st := &localeCaseState{
 			base: base,
 		}
-		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, st)
+		wrapped := cx.NewNativeWithState(wtf8.FromASCII(name), 0, fn, st)
 		cx.Define(proto, key, value.ObjectValue(wrapped), value.FlagsHidden)
 	}
 	define("toLocaleUpperCase", nativeStringToLocaleUpperCase, baseUpper)

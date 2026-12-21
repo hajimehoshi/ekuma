@@ -47,7 +47,7 @@ func (cx *ExecutionContext) indexString(i uint32) heap.Value {
 
 // newIndexString returns a new string of the array index i, which is at least 10.
 func (cx *ExecutionContext) newIndexString(i uint32) heap.Value {
-	v := cx.NewString(wtf8.String(strconv.FormatUint(uint64(i), 10)))
+	v := cx.NewString(wtf8.FromASCII(strconv.FormatUint(uint64(i), 10)))
 	if !heap.ValueIsShortString(v) {
 		heap.ObjectSetArrayIndex(heap.ValueRawObject(v), i)
 	}

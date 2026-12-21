@@ -8,3 +8,7 @@ package wtf8
 func checkCanonical(String) {}
 
 func checkCanonicalBytes([]byte) {}
+
+func checkASCII(string) {}
+
+func checkChunk(String) {}

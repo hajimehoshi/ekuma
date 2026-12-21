@@ -61,7 +61,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		f.classDepth--
 	}()
 	if n.Name != nil {
-		name = wtf8.String(n.Name.Name)
+		name = identWTF8(n.Name.Name)
 		hasName = true
 		nameKey = -1
 	}
@@ -127,7 +127,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		if m.Kind == ast.MemberMethod {
 			isMethod = 1
 		}
-		f.emit(bytecode.OpPrivateName, b.reg, f.key(wtf8.String(p.Name)), isMethod)
+		f.emit(bytecode.OpPrivateName, b.reg, f.key(identWTF8(p.Name)), isMethod)
 	}
 	// The key of a field whose name is known only at run time is a variable of the class
 	// scope, so that its initializer can name an anonymous function after it.

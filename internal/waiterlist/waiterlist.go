@@ -174,7 +174,7 @@ func (s *Lists[T]) Sweep() {
 }
 
 func (s *Lists[T]) compact() {
-	s.lists.ShrinkIfNeeded(nil, minCompactPeak)
+	s.lists.ShrinkIfNeeded(poll.Noop{}, minCompactPeak)
 }
 
 const (

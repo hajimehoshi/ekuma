@@ -25,10 +25,10 @@ const MaxSafeInteger = 1<<53 - 1
 func NumberToString(n float64) wtf8.String {
 	if i := int64(n); float64(i) == n && i > -1e15 && i < 1e15 {
 		// This also turns -0 into "0".
-		return wtf8.String(strconv.FormatInt(i, 10))
+		return wtf8.FromASCII(strconv.FormatInt(i, 10))
 	}
 	var buf [32]byte
-	return wtf8.String(AppendNumber(buf[:0], n))
+	return wtf8.FromASCII(string(AppendNumber(buf[:0], n)))
 }
 
 // AppendNumber appends the result of Number::toString for radix 10 to dst.
@@ -321,7 +321,7 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 		return "-" + NumberToRadixString(-n, radix)
 	}
 	if n <= MaxSafeInteger && math.Trunc(n) == n {
-		return wtf8.String(strconv.FormatUint(uint64(n), radix))
+		return wtf8.FromASCII(strconv.FormatUint(uint64(n), radix))
 	}
 	if radix&(radix-1) == 0 {
 		return formatPow2Radix(n, radix)
@@ -331,13 +331,13 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 	}
 	digits, exponent := shortestRadixDigits(n, radix)
 	if exponent >= 0 {
-		return wtf8.String(digits + strings.Repeat("0", exponent))
+		return wtf8.FromASCII(digits + strings.Repeat("0", exponent))
 	}
 	point := len(digits) + exponent
 	if point <= 0 {
-		return wtf8.String("0." + strings.Repeat("0", -point) + digits)
+		return wtf8.FromASCII("0." + strings.Repeat("0", -point) + digits)
 	}
-	return wtf8.String(digits[:point] + "." + digits[point:])
+	return wtf8.FromASCII(digits[:point] + "." + digits[point:])
 }
 
 const radixDigits = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -390,7 +390,7 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 		for i := len(digits); i < total; i++ {
 			out[i] = '0'
 		}
-		return wtf8.String(out)
+		return wtf8.FromASCII(string(out))
 	}
 	point := len(digits) + digitExp
 	if point <= 0 {
@@ -409,7 +409,7 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 			out[i] = '0'
 		}
 		copy(out[2+zeros:], digits)
-		return wtf8.String(out)
+		return wtf8.FromASCII(string(out))
 	}
 	total := len(digits) + 1
 	var stack [128]byte
@@ -417,7 +417,7 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 	copy(out, digits[:point])
 	out[point] = '.'
 	copy(out[point+1:], digits[point:])
-	return wtf8.String(out)
+	return wtf8.FromASCII(string(out))
 }
 
 // formatSmallRadix formats a positive non-integer float64 in a non-power-of-two radix using
@@ -532,7 +532,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 	}
 	intLen := len(intBuf) - ip
 	if nf == 0 {
-		return wtf8.String(intBuf[ip:]), true
+		return wtf8.FromASCII(string(intBuf[ip:])), true
 	}
 	var out [160]byte
 	copy(out[:], intBuf[ip:])
@@ -540,7 +540,7 @@ func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 	for i := range nf {
 		out[intLen+1+i] = radixDigits[fracBuf[i]]
 	}
-	return wtf8.String(out[:intLen+1+nf]), true
+	return wtf8.FromASCII(string(out[:intLen+1+nf])), true
 }
 
 // shortestRadixDigits returns the digits and exponent of the closest shortest radix representation of n.
@@ -894,7 +894,7 @@ func ParseFloat(poller poll.Poller, str wtf8.String) float64 {
 // Infinity, rounded to the nearest number. It tries the fast exact conversion before falling
 // back to [ParseDecimal]. poller is as for [StringToNumber].
 func ParseValidatedDecimal(poller poll.Poller, s string) float64 {
-	if f, ok := parseClingerFast(wtf8.String(s)); ok {
+	if f, ok := parseClingerFast(wtf8.FromASCII(s)); ok {
 		return f
 	}
 	return ParseDecimal(poller, s)

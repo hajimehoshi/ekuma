@@ -194,12 +194,12 @@ func constructor(cx *engine.ExecutionContext, ns *value.Object, name wtf8.String
 
 // method defines the non-enumerable function name on o.
 func method(cx *engine.ExecutionContext, o *value.Object, name string, length int, f value.Native) {
-	cx.Define(o, cx.InternUnpolled(wtf8.String(name)), value.ObjectValue(cx.NewNative(wtf8.String(name), length, f)), value.FlagsHidden)
+	cx.Define(o, cx.InternUnpolled(wtf8.FromASCII(name)), value.ObjectValue(cx.NewNative(wtf8.FromASCII(name), length, f)), value.FlagsHidden)
 }
 
 // getter defines the accessor property name on o with the getter f.
 func getter(cx *engine.ExecutionContext, o *value.Object, name string, f value.Native) {
-	cx.DefineAccessor(o, cx.InternUnpolled(wtf8.String(name)), cx.NewNative(wtf8.String("get "+name), 0, f), nil, value.FlagConfigurable)
+	cx.DefineAccessor(o, cx.InternUnpolled(wtf8.FromASCII(name)), cx.NewNative(wtf8.FromASCII("get "+name), 0, f), nil, value.FlagConfigurable)
 }
 
 // stringArray returns a new array of the strings ss.
@@ -231,7 +231,7 @@ func getOptionValue(cx *engine.ExecutionContext, options *value.Object, name str
 	if options == nil {
 		return value.Undefined
 	}
-	return cx.Get(options, value.NamedKey(cx.Intern(wtf8.String(name))))
+	return cx.Get(options, value.NamedKey(cx.Intern(wtf8.FromASCII(name))))
 }
 
 func enumString(cx *engine.ExecutionContext, text value.Value, name string, values ...string) string {
@@ -254,7 +254,7 @@ func getOption(cx *engine.ExecutionContext, options *value.Object, name string, 
 	if options == nil {
 		return "", false
 	}
-	v := cx.Get(options, value.NamedKey(cx.Intern(wtf8.String(name))))
+	v := cx.Get(options, value.NamedKey(cx.Intern(wtf8.FromASCII(name))))
 	if v.IsUndefined() {
 		return "", false
 	}

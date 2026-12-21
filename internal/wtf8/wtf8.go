@@ -22,6 +22,23 @@ import (
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string
 
+// Chunk is a canonical WTF-8 [String] bounded to at most one polling chunk.
+type Chunk String
+
+// NewChunk wraps s as a bounded [Chunk].
+// Callers must ensure len(s) does not exceed the polling chunk size.
+func NewChunk(s String) Chunk {
+	checkChunk(s)
+	return Chunk(s)
+}
+
+// FromASCII converts an ASCII Go string to a canonical WTF-8 [String].
+// Callers must ensure every byte of s is less than 0x80.
+func FromASCII(s string) String {
+	checkASCII(s)
+	return String(s)
+}
+
 // BackedString pairs a string with the size of the buffer it can retain.
 type BackedString struct {
 	Str     string
@@ -88,7 +105,7 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 
 // Clone returns a fresh copy of s, polling poller periodically on large inputs.
 func Clone[S ~string](poller poll.Poller, s S) S {
-	if poller == nil {
+	if poller == nil || poller == poll.Bounded {
 		return CloneMode(poll.Noop{}, s)
 	}
 	return CloneMode(poll.Active{Poller: poller}, s)
@@ -612,7 +629,7 @@ func Concat(poller poll.Poller, a, b String) String {
 			checkCanonical(res)
 			return res
 		}
-		buf := make([]byte, len(a)+len(b))
+		buf := poll.MakeSlice[byte](poller, len(a)+len(b))
 		off := copyStringChunks(poller, buf, a)
 		copyStringChunks(poller, buf[off:], b)
 		res := String(buf)
@@ -624,7 +641,7 @@ func Concat(poller poll.Poller, a, b String) String {
 	prefix := a[:len(a)-3]
 	suffix := b[3:]
 	if len(prefix) <= pollChunk && len(suffix) <= pollChunk-len(prefix) {
-		buf := make([]byte, 0, len(prefix)+4+len(suffix))
+		buf := poll.MakeSliceCap[byte](poller, 0, len(prefix)+4+len(suffix))
 		buf = append(buf, prefix...)
 		buf = utf8.AppendRune(buf, combine(hi, lo))
 		buf = append(buf, suffix...)
@@ -632,7 +649,7 @@ func Concat(poller poll.Poller, a, b String) String {
 		checkCanonical(res)
 		return res
 	}
-	buf := make([]byte, len(prefix)+4+len(suffix))
+	buf := poll.MakeSlice[byte](poller, len(prefix)+4+len(suffix))
 	off := copyStringChunks(poller, buf, prefix)
 	off += utf8.EncodeRune(buf[off:], combine(hi, lo))
 	copyStringChunks(poller, buf[off:], suffix)
@@ -754,7 +771,7 @@ func DisplayUTF8(s String) string {
 		}
 		s = s[:i] + "..."
 	}
-	return ToValidUTF8(nil, s)
+	return ToValidUTF8(poll.Bounded, s)
 }
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.
@@ -813,7 +830,7 @@ const pollChunkSize = 64 * 1024
 // FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD
 // and calling poller periodically on large inputs.
 func FromValidUTF8(poller poll.Poller, s string) String {
-	if poller == nil || len(s) <= pollChunkSize {
+	if poller == nil || poller == poll.Bounded || len(s) <= pollChunkSize {
 		return fromValidUTF8(s)
 	}
 	i := 0

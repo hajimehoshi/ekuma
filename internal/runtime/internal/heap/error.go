@@ -41,9 +41,9 @@ func (e *Error) Error() string {
 	e.once.Do(func() {
 		switch e.kind {
 		case errorKindWTF8:
-			e.msg = wtf8.ToClonedValidUTF8(nil, e.raw)
+			e.msg = wtf8.ToClonedValidUTF8(poll.Noop{}, e.raw)
 		case errorKindErrorData:
-			e.msg = wtf8.ToClonedValidUTF8(nil, errorStackString(e.data, poll.Noop{}))
+			e.msg = wtf8.ToClonedValidUTF8(poll.Noop{}, errorStackString(e.data, poll.Noop{}))
 		case errorKindString:
 			e.msg = "uncaught " + wtf8.DisplayUTF8(e.raw)
 		case errorKindPrimitive:
@@ -131,7 +131,7 @@ func errorStackString[P poll.Mode](d *ErrorData, p P) wtf8.String {
 		if poll.Enabled[P]() {
 			d.stack = formatStack(p, d.name, d.msg, d.calls, limits.MaxStringLength)
 		} else {
-			d.stack = formatStack(nil, d.name, d.msg, d.calls, limits.MaxStringLength)
+			d.stack = formatStack(poll.Noop{}, d.name, d.msg, d.calls, limits.MaxStringLength)
 		}
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil

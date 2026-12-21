@@ -87,7 +87,7 @@ func TestNoNilPoll(t *testing.T) {
 			for _, file := range p.files {
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					owner := shortOwner(&p, fn)
@@ -185,7 +185,7 @@ func TestChainWalkPolling(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					owner := shortOwner(&p, fn)
@@ -280,8 +280,6 @@ func TestChainWalkPolling(t *testing.T) {
 // recursion depth is provably bounded without calling a cancellation poller.
 var recursivePollAllowlist = map[string]string{
 	"numconv.NumberToRadixString":                    "recurses at most once for negative numbers (depth <= 2)",
-	"bytecode.disassemble":                           "debug bytecode disassembler",
-	"bytecode.validate":                              "internal bytecode validator bounded by function nesting depth",
 	"runtime/internal/heap.FuncProto.ClearShortcuts": "bounded by compiled function nesting depth",
 	"runtime/internal/heap.newLargeClosureObject":    "recurses at most once when ncopied > 8 (depth <= 2)",
 	"runtime/engine.ExecutionContext.invokeNative":   "bounded by maxNatives call stack limit",
@@ -355,7 +353,7 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -392,7 +390,7 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -400,6 +398,9 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 						continue
 					}
 					nd := nodes[fobj]
+					if nd == nil {
+						continue
+					}
 					seenCall := map[*types.Func]bool{}
 					ast.Inspect(fn.Body, func(n ast.Node) bool {
 						call, ok := n.(*ast.CallExpr)
@@ -599,7 +600,12 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 		seenAsyncSinks := map[string]bool{}
 		var order []*types.Func
 
+		var resolveCapObj *types.Func
+		var heapUndefinedObj types.Object
 		for _, p := range prog.pkgs {
+			if p.path == storagePath {
+				heapUndefinedObj = p.pkg.Scope().Lookup("Undefined")
+			}
 			if !isRuntimeModulePkg(p.path) {
 				continue
 			}
@@ -609,7 +615,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -617,6 +623,9 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 						continue
 					}
 					owner := shortOwner(&p, fn)
+					if owner == "runtime/engine.ExecutionContext.ResolveCapability" {
+						resolveCapObj = fobj
+					}
 					if depthGuardBoundary[owner] {
 						seenBoundary[owner] = true
 					}
@@ -664,7 +673,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -672,6 +681,9 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 						continue
 					}
 					nd := nodes[fobj]
+					if nd == nil {
+						continue
+					}
 					seenCall := map[*types.Func]bool{}
 					var inspectNode func(root ast.Node)
 					inspectNode = func(root ast.Node) {
@@ -708,6 +720,20 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 							}
 							if helperObjs[callee] {
 								nd.guarded = true
+							}
+							// ResolveCapability(c, heap.Undefined) settles with a primitive and
+							// never reads .then, so it cannot form an unguarded synchronous cycle.
+							if callee == resolveCapObj && heapUndefinedObj != nil && len(call.Args) >= 2 {
+								var valID *ast.Ident
+								switch a := ast.Unparen(call.Args[1]).(type) {
+								case *ast.Ident:
+									valID = a
+								case *ast.SelectorExpr:
+									valID = a.Sel
+								}
+								if valID != nil && used(p.info.Uses[valID]) == heapUndefinedObj {
+									return true
+								}
 							}
 							if nodes[callee] != nil && !seenCall[callee] {
 								seenCall[callee] = true
@@ -784,6 +810,66 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			}
 		}
 
+		// isMaxDepthTreeType reports whether t is a parser/regexp maxDepth-bounded IR tree type.
+		var isMaxDepthTreeType func(t types.Type) bool
+		isMaxDepthTreeType = func(t types.Type) bool {
+			if t == nil {
+				return false
+			}
+			t = types.Unalias(t)
+			switch u := t.(type) {
+			case *types.Pointer:
+				return isMaxDepthTreeType(u.Elem())
+			case *types.Slice:
+				return isMaxDepthTreeType(u.Elem())
+			case *types.Named:
+				obj := u.Obj()
+				if obj == nil || obj.Pkg() == nil {
+					return false
+				}
+				pkg := obj.Pkg().Path()
+				name := obj.Name()
+				if pkg == modulePath+"/internal/ast" {
+					return true
+				}
+				if pkg == modulePath+"/internal/regexp" && name == "node" {
+					return true
+				}
+				if pkg == modulePath+"/internal/bytecode" && name == "Func" {
+					return true
+				}
+				if pkg == storagePath && name == "FuncProto" {
+					return true
+				}
+			}
+			return false
+		}
+		isMaxDepthTreeWalkFunc := func(f *types.Func) bool {
+			sig, ok := f.Type().(*types.Signature)
+			if !ok {
+				return false
+			}
+			if recv := sig.Recv(); recv != nil {
+				if isMaxDepthTreeType(recv.Type()) {
+					return true
+				}
+				if nt := namedType(recv.Type()); nt != nil && nt.Obj().Pkg() != nil {
+					pkg := nt.Obj().Pkg().Path()
+					name := nt.Obj().Name()
+					if (pkg == modulePath+"/internal/compiler" && (name == "fn" || name == "compiler")) ||
+						(pkg == modulePath+"/internal/regexp" && name == "compiler") {
+						return true
+					}
+				}
+			}
+			for param := range sig.Params().Variables() {
+				if isMaxDepthTreeType(param.Type()) {
+					return true
+				}
+			}
+			return false
+		}
+
 		usedAllow := map[string]bool{}
 		for _, scc := range sccs {
 			isRecursive := len(scc) > 1
@@ -791,6 +877,16 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 				isRecursive = true
 			}
 			if !isRecursive {
+				continue
+			}
+			allTreeWalk := true
+			for _, f := range scc {
+				if !isMaxDepthTreeWalkFunc(f) {
+					allTreeWalk = false
+					break
+				}
+			}
+			if allTreeWalk {
 				continue
 			}
 			var unallowed []string
@@ -1960,6 +2056,14 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			"ExecutionContext.proxyEnter",
 			"ExecutionContext.pushNative",
 			"agent.pushFrame",
+			"ExecutionContext.Call",
+			"ExecutionContext.CallValue",
+			"ExecutionContext.IteratorStep",
+			"ExecutionContext.IteratorStepValue",
+			"ExecutionContext.iteratorStep",
+			"ExecutionContext.GetIteratorFromMethod",
+			"ExecutionContext.RunJobs",
+			"generator.resume",
 		} {
 			for _, obj := range prog.function(t, name) {
 				corePollFuncs[used(obj)] = true
@@ -2052,7 +2156,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -2060,6 +2164,13 @@ func TestRuntimeLoopPolling(t *testing.T) {
 						continue
 					}
 					if packageLocalPollStepNames[shortOwner(p, fn)] {
+						corePollFuncs[used(fobj)] = true
+					}
+					switch shortOwner(p, fn) {
+					case "parser.parser.next", "parser.parser.eat",
+						"compiler.fn.expr", "compiler.fn.exprInto", "compiler.fn.exprNew",
+						"compiler.compiler.walk",
+						"json.reviver.internalize", "json.writer.pollOutput":
 						corePollFuncs[used(fobj)] = true
 					}
 				}
@@ -2079,7 +2190,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
 						continue
 					}
 					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
@@ -2359,10 +2470,207 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			return found
 		}
 
-		isProvablyBoundedLoop := func(p *checkedPackage, loop ast.Node, blockVars map[*types.Var]ast.Expr) bool {
+		// isLogOrUTF8BackstepLoop recognizes loops that are provably O(log N) (halving/doubling,
+		// bit-clearing, binary search) or UTF-8 continuation-byte back-steps (<= 3 bytes).
+		isLogOrUTF8BackstepLoop := func(p *checkedPackage, l *ast.ForStmt) bool {
+			// Check UTF-8 continuation-byte backstep: condition checks !utf8.RuneStart(...) or & 0xc0 == 0x80.
+			if l.Cond != nil {
+				hasUTF8Cont := false
+				ast.Inspect(l.Cond, func(n ast.Node) bool {
+					if hasUTF8Cont {
+						return false
+					}
+					switch e := n.(type) {
+					case *ast.CallExpr:
+						if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok {
+							if fn, ok := used(p.info.Uses[sel.Sel]).(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "unicode/utf8" && fn.Name() == "RuneStart" {
+								hasUTF8Cont = true
+								return false
+							}
+						}
+					case *ast.BinaryExpr:
+						if e.Op == token.EQL {
+							checkMask := func(a, b ast.Expr) bool {
+								bv, ok := constIntVal(p, b)
+								if !ok || bv != 0x80 {
+									return false
+								}
+								andBin, ok := ast.Unparen(a).(*ast.BinaryExpr)
+								if !ok || andBin.Op != token.AND {
+									return false
+								}
+								if mv, ok := constIntVal(p, andBin.Y); ok && mv == 0xc0 {
+									return true
+								}
+								if mv, ok := constIntVal(p, andBin.X); ok && mv == 0xc0 {
+									return true
+								}
+								return false
+							}
+							if checkMask(e.X, e.Y) || checkMask(e.Y, e.X) {
+								hasUTF8Cont = true
+								return false
+							}
+						}
+					}
+					return true
+				})
+				if hasUTF8Cont {
+					return true
+				}
+			}
+
+			// Check multiplicative/shift/bit-clearing progression in Post or top-level Body statements.
+			isLogAssign := func(s ast.Stmt) bool {
+				as, ok := s.(*ast.AssignStmt)
+				if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+					return false
+				}
+				switch as.Tok {
+				case token.SHR_ASSIGN, token.SHL_ASSIGN:
+					if v, ok := constIntVal(p, as.Rhs[0]); ok && v >= 1 {
+						return true
+					}
+				case token.QUO_ASSIGN, token.MUL_ASSIGN:
+					if v, ok := constIntVal(p, as.Rhs[0]); ok && v >= 2 {
+						return true
+					}
+				case token.AND_ASSIGN:
+					// mask &= mask - 1
+					if lhsID, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident); ok {
+						if lv, ok := p.info.Uses[lhsID].(*types.Var); ok {
+							if bin, ok := ast.Unparen(as.Rhs[0]).(*ast.BinaryExpr); ok && bin.Op == token.SUB {
+								if xid, ok := ast.Unparen(bin.X).(*ast.Ident); ok && p.info.Uses[xid] == lv {
+									if v, ok := constIntVal(p, bin.Y); ok && v == 1 {
+										return true
+									}
+								}
+							}
+						}
+					}
+				case token.ASSIGN:
+					lhsID, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident)
+					if !ok {
+						return false
+					}
+					lv, ok := p.info.Uses[lhsID].(*types.Var)
+					if !ok {
+						return false
+					}
+					bin, ok := ast.Unparen(as.Rhs[0]).(*ast.BinaryExpr)
+					if !ok {
+						return false
+					}
+					if xid, ok := ast.Unparen(bin.X).(*ast.Ident); ok && p.info.Uses[xid] == lv {
+						switch bin.Op {
+						case token.SHR, token.SHL:
+							if v, ok := constIntVal(p, bin.Y); ok && v >= 1 {
+								return true
+							}
+						case token.QUO, token.MUL:
+							if v, ok := constIntVal(p, bin.Y); ok && v >= 2 {
+								return true
+							}
+						}
+					}
+				}
+				return false
+			}
+			if l.Post != nil && isLogAssign(l.Post) {
+				return true
+			}
+			if l.Body != nil {
+				if slices.ContainsFunc(l.Body.List, isLogAssign) {
+					return true
+				}
+			}
+
+			// Check binary search: for lo < hi { mid := ... >> 1 or / 2; if ... { lo = mid + 1 } else { hi = mid } }
+			if l.Cond != nil && l.Body != nil && len(l.Body.List) >= 2 {
+				if condBin, ok := ast.Unparen(l.Cond).(*ast.BinaryExpr); ok && (condBin.Op == token.LSS || condBin.Op == token.LEQ) {
+					loID, ok1 := ast.Unparen(condBin.X).(*ast.Ident)
+					hiID, ok2 := ast.Unparen(condBin.Y).(*ast.Ident)
+					if ok1 && ok2 {
+						loVar, _ := p.info.Uses[loID].(*types.Var)
+						hiVar, _ := p.info.Uses[hiID].(*types.Var)
+						if loVar != nil && hiVar != nil {
+							var midVar *types.Var
+							if first, ok := l.Body.List[0].(*ast.AssignStmt); ok && len(first.Lhs) == 1 && len(first.Rhs) == 1 {
+								if midID, ok := ast.Unparen(first.Lhs[0]).(*ast.Ident); ok {
+									if def, ok := p.info.Defs[midID].(*types.Var); ok {
+										midVar = def
+									}
+									if midVar != nil {
+										hasMidHalving := false
+										ast.Inspect(first.Rhs[0], func(n ast.Node) bool {
+											if bin, ok := n.(*ast.BinaryExpr); ok {
+												if (bin.Op == token.SHR && func() bool { v, ok := constIntVal(p, bin.Y); return ok && v == 1 }()) ||
+													(bin.Op == token.QUO && func() bool { v, ok := constIntVal(p, bin.Y); return ok && v == 2 }()) {
+													hasMidHalving = true
+													return false
+												}
+											}
+											return true
+										})
+										if hasMidHalving {
+											updatesLo, updatesHi := false, false
+											ast.Inspect(l.Body, func(n ast.Node) bool {
+												if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.ASSIGN && len(as.Lhs) == 1 {
+													if id, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident); ok {
+														if p.info.Uses[id] == loVar {
+															updatesLo = true
+														}
+														if p.info.Uses[id] == hiVar {
+															updatesHi = true
+														}
+													}
+												}
+												return true
+											})
+											if updatesLo && updatesHi {
+												return true
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			return false
+		}
+
+		isProvablyBoundedLoop := func(p *checkedPackage, loop ast.Node, blockVars map[*types.Var]ast.Expr, roTables map[*types.Var]int64, varBounds map[*types.Var]int64, rangePairs map[*types.Var]*types.Var, chunkVars map[*types.Var]bool) bool {
 			const maxIter = int64(poll.Interval)
+			isVarOrExprBounded := func(expr ast.Expr) bool {
+				expr = ast.Unparen(expr)
+				if isBoundedSpanType(p.info.TypeOf(expr)) {
+					return true
+				}
+				if n, ok := compositeLitLen(p, expr); ok && n <= maxIter {
+					return true
+				}
+				if id, ok := expr.(*ast.Ident); ok {
+					if v, ok := p.info.Uses[id].(*types.Var); ok {
+						if chunkVars[v] {
+							return true
+						}
+						if n, ok := roTables[v]; ok && n <= maxIter {
+							return true
+						}
+						if b, ok := varBounds[v]; ok && b <= maxIter {
+							return true
+						}
+					}
+				}
+				return false
+			}
 			switch l := loop.(type) {
 			case *ast.RangeStmt:
+				if isVarOrExprBounded(l.X) {
+					return true
+				}
 				if n, ok := fixedArrayBound(p, l.X); ok && n <= maxIter {
 					return true
 				}
@@ -2372,8 +2680,73 @@ func TestRuntimeLoopPolling(t *testing.T) {
 				if isChunkSliceExpr(p, l.X, blockVars) {
 					return true
 				}
+				// range s[start:end] where (start, end) came from poll.Ranges
+				if se, ok := ast.Unparen(l.X).(*ast.SliceExpr); ok && se.Low != nil && se.High != nil {
+					if loID, ok := ast.Unparen(se.Low).(*ast.Ident); ok {
+						if hiID, ok := ast.Unparen(se.High).(*ast.Ident); ok {
+							loV, _ := p.info.Uses[loID].(*types.Var)
+							hiV, _ := p.info.Uses[hiID].(*types.Var)
+							if loV != nil && hiV != nil && rangePairs[loV] == hiV {
+								return true
+							}
+						}
+					}
+				}
 				return false
 			case *ast.ForStmt:
+				if isLogOrUTF8BackstepLoop(p, l) {
+					return true
+				}
+				// Recognize while-style chunked scan loops: for i < end && ... { i++ }
+				// where end = i + min(K, ...) or (i, end) is offset-bounded, and i strictly advances.
+				if l.Init == nil && l.Post == nil && l.Cond != nil && l.Body != nil {
+					for _, conj := range conjuncts(l.Cond) {
+						condBin, ok := ast.Unparen(conj).(*ast.BinaryExpr)
+						if !ok {
+							continue
+						}
+						lhsID, ok := ast.Unparen(condBin.X).(*ast.Ident)
+						if !ok {
+							continue
+						}
+						lv, ok := p.info.Uses[lhsID].(*types.Var)
+						if !ok {
+							continue
+						}
+						// Check that the last top-level statement of Body is lv++ or lv-- (or lv += const).
+						if len(l.Body.List) == 0 {
+							continue
+						}
+						lastStmt := l.Body.List[len(l.Body.List)-1]
+						incBody, decBody := false, false
+						switch st := lastStmt.(type) {
+						case *ast.IncDecStmt:
+							if pid, ok := ast.Unparen(st.X).(*ast.Ident); ok && p.info.Uses[pid] == lv {
+								incBody = st.Tok == token.INC
+								decBody = st.Tok == token.DEC
+							}
+						case *ast.AssignStmt:
+							if len(st.Lhs) == 1 && len(st.Rhs) == 1 {
+								if pid, ok := ast.Unparen(st.Lhs[0]).(*ast.Ident); ok && p.info.Uses[pid] == lv {
+									if step, ok := constIntVal(p, st.Rhs[0]); ok && step > 0 {
+										incBody = st.Tok == token.ADD_ASSIGN
+										decBody = st.Tok == token.SUB_ASSIGN
+									}
+								}
+							}
+						}
+						if (condBin.Op == token.LSS || condBin.Op == token.LEQ) && incBody {
+							if isOffsetBounded(p, condBin.X, condBin.Y, maxIter, blockVars) || isBoundedBy(p, condBin.Y, maxIter, blockVars, 0) {
+								return true
+							}
+						}
+						if (condBin.Op == token.GTR || condBin.Op == token.GEQ) && decBody {
+							if isOffsetBounded(p, condBin.Y, condBin.X, maxIter, blockVars) {
+								return true
+							}
+						}
+					}
+				}
 				if l.Init == nil || l.Cond == nil || l.Post == nil {
 					return false
 				}
@@ -2439,6 +2812,16 @@ func TestRuntimeLoopPolling(t *testing.T) {
 						if !incOK {
 							continue
 						}
+						// for i := start; i < end; i++ where (start, end) came from poll.Ranges
+						if loID, ok := ast.Unparen(initAssign.Rhs[0]).(*ast.Ident); ok {
+							if hiID, ok := ast.Unparen(condBin.Y).(*ast.Ident); ok {
+								loV, _ := p.info.Uses[loID].(*types.Var)
+								hiV, _ := p.info.Uses[hiID].(*types.Var)
+								if loV != nil && hiV != nil && rangePairs[loV] == hiV {
+									return true
+								}
+							}
+						}
 						if initIsConst {
 							if bound, ok := constIntVal(p, condBin.Y); ok {
 								span := bound - initVal
@@ -2452,11 +2835,16 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							if initVal >= 0 && isBoundedBy(p, condBin.Y, maxIter, blockVars, 0) {
 								return true
 							}
+							if initVal >= 0 && isVarOrExprBounded(condBin.Y) {
+								return true
+							}
 							if initVal >= 0 {
 								if call, ok := ast.Unparen(condBin.Y).(*ast.CallExpr); ok && len(call.Args) == 1 {
 									if cid, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
-										if bi, ok := p.info.Uses[cid].(*types.Builtin); ok && bi.Name() == "len" && isChunkSliceExpr(p, call.Args[0], blockVars) {
-											return true
+										if bi, ok := p.info.Uses[cid].(*types.Builtin); ok && bi.Name() == "len" {
+											if isChunkSliceExpr(p, call.Args[0], blockVars) || isVarOrExprBounded(call.Args[0]) {
+												return true
+											}
 										}
 									}
 								}
@@ -2481,13 +2869,25 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								}
 							}
 						}
+						// for i := len(small)-1; i >= 0; i--
+						if bound, ok := constIntVal(p, condBin.Y); ok && bound >= 0 {
+							if bin, ok := ast.Unparen(initAssign.Rhs[0]).(*ast.BinaryExpr); ok && bin.Op == token.SUB {
+								if call, ok := ast.Unparen(bin.X).(*ast.CallExpr); ok && len(call.Args) == 1 {
+									if cid, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+										if bi, ok := p.info.Uses[cid].(*types.Builtin); ok && bi.Name() == "len" && isVarOrExprBounded(call.Args[0]) {
+											return true
+										}
+									}
+								}
+							}
+						}
 					}
 				}
 			}
 			return false
 		}
 
-		loopPolls := func(p *checkedPackage, loop ast.Node) bool {
+		loopPolls := func(p *checkedPackage, loop ast.Node, pollClosures map[*types.Var]bool) bool {
 			var roots []ast.Node
 			switch l := loop.(type) {
 			case *ast.ForStmt:
@@ -2510,9 +2910,17 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							return false
 						}
 					}
-					if call, ok := n.(*ast.CallExpr); ok && isDirectPollCall(p, call, pollFuncs) {
-						polled = true
-						return false
+					if call, ok := n.(*ast.CallExpr); ok {
+						if isDirectPollCall(p, call, pollFuncs) {
+							polled = true
+							return false
+						}
+						if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+							if v, ok := p.info.Uses[id].(*types.Var); ok && pollClosures[v] {
+								polled = true
+								return false
+							}
+						}
 					}
 					return true
 				})
@@ -2528,45 +2936,209 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			if !isLoopPollingTargetPkg(p.path) {
 				continue
 			}
+			roTables := collectReadOnlyPkgTables(p)
+			onceOnly := collectOnceOnlyFuncs(p)
 			for _, file := range p.files {
 				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
 					continue
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+						continue
+					}
+					if fn.Name.Name == "init" {
+						continue
+					}
+					if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok && onceOnly[fobj] {
 						continue
 					}
 					owner := shortOwner(p, fn)
 
-					var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr)
+					// Collect local closure variables whose FuncLit body calls a poller.
+					pollClosures := map[*types.Var]bool{}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						as, ok := n.(*ast.AssignStmt)
+						if !ok || len(as.Lhs) != len(as.Rhs) {
+							return true
+						}
+						for j, rhs := range as.Rhs {
+							lit, ok := ast.Unparen(rhs).(*ast.FuncLit)
+							if !ok || lit.Body == nil {
+								continue
+							}
+							callsPoll := false
+							ast.Inspect(lit.Body, func(cn ast.Node) bool {
+								if callsPoll {
+									return false
+								}
+								if call, ok := cn.(*ast.CallExpr); ok && isDirectPollCall(p, call, pollFuncs) {
+									callsPoll = true
+									return false
+								}
+								return true
+							})
+							if callsPoll {
+								if id, ok := ast.Unparen(as.Lhs[j]).(*ast.Ident); ok {
+									if v, ok := p.info.Defs[id].(*types.Var); ok {
+										pollClosures[v] = true
+									} else if v, ok := p.info.Uses[id].(*types.Var); ok {
+										pollClosures[v] = true
+									}
+								}
+							}
+						}
+						return true
+					})
+
+					extractBounds := func(cond ast.Expr, positive bool, varBounds map[*types.Var]int64) {
+						var flatten func(e ast.Expr, op token.Token) []ast.Expr
+						flatten = func(e ast.Expr, op token.Token) []ast.Expr {
+							e = ast.Unparen(e)
+							if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == op {
+								return append(flatten(bin.X, op), flatten(bin.Y, op)...)
+							}
+							return []ast.Expr{e}
+						}
+						var parts []ast.Expr
+						if positive {
+							parts = flatten(cond, token.LAND)
+						} else {
+							parts = flatten(cond, token.LOR)
+						}
+						for _, part := range parts {
+							bin, ok := ast.Unparen(part).(*ast.BinaryExpr)
+							if !ok {
+								continue
+							}
+							op := bin.Op
+							if !positive {
+								switch op {
+								case token.LSS:
+									op = token.GEQ
+								case token.LEQ:
+									op = token.GTR
+								case token.GTR:
+									op = token.LEQ
+								case token.GEQ:
+									op = token.LSS
+								default:
+									continue
+								}
+							}
+							extractTarget := func(e ast.Expr) *types.Var {
+								e = ast.Unparen(e)
+								if id, ok := e.(*ast.Ident); ok {
+									v, _ := p.info.Uses[id].(*types.Var)
+									return v
+								}
+								if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 {
+									if cid, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+										if bi, ok := p.info.Uses[cid].(*types.Builtin); ok && (bi.Name() == "len" || bi.Name() == "cap") {
+											if aid, ok := ast.Unparen(call.Args[0]).(*ast.Ident); ok {
+												v, _ := p.info.Uses[aid].(*types.Var)
+												return v
+											}
+										}
+									}
+								}
+								return nil
+							}
+							var target *types.Var
+							var bound int64
+							var hasBound bool
+							switch op {
+							case token.LSS, token.LEQ:
+								target = extractTarget(bin.X)
+								if v, ok := constIntVal(p, bin.Y); ok && v >= 0 {
+									bound = v
+									if op == token.LSS && bound > 0 {
+										bound--
+									}
+									hasBound = true
+								}
+							case token.GTR, token.GEQ:
+								target = extractTarget(bin.Y)
+								if v, ok := constIntVal(p, bin.X); ok && v >= 0 {
+									bound = v
+									if op == token.GTR && bound > 0 {
+										bound--
+									}
+									hasBound = true
+								}
+							}
+							if target != nil && hasBound {
+								if prev, exists := varBounds[target]; !exists || bound < prev {
+									varBounds[target] = bound
+								}
+							}
+						}
+					}
+
+					bodyExits := func(body *ast.BlockStmt) bool {
+						if body == nil || len(body.List) == 0 {
+							return false
+						}
+						switch last := body.List[len(body.List)-1].(type) {
+						case *ast.ReturnStmt, *ast.BranchStmt:
+							return true
+						case *ast.ExprStmt:
+							if call, ok := ast.Unparen(last.X).(*ast.CallExpr); ok {
+								switch fun := ast.Unparen(call.Fun).(type) {
+								case *ast.Ident:
+									return fun.Name == "panic"
+								case *ast.SelectorExpr:
+									return strings.HasPrefix(fun.Sel.Name, "Throw")
+								}
+							}
+						}
+						return false
+					}
+
+					var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool)
 					walkFuncLits := func(root ast.Node) {
 						if root == nil {
 							return
 						}
 						ast.Inspect(root, func(n ast.Node) bool {
+							if call, ok := n.(*ast.CallExpr); ok && isSyncOnceCall(p, call) {
+								return false
+							}
 							if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
-								walkBlock(lit.Body.List, nil)
+								walkBlock(lit.Body.List, nil, nil, nil, nil)
 								return false
 							}
 							return true
 						})
 					}
-					invalidate := func(blockVars map[*types.Var]ast.Expr, root ast.Node) {
+					invalidate := func(blockVars map[*types.Var]ast.Expr, varBounds map[*types.Var]int64, root ast.Node) {
 						for v := range mutatedVars(p, root) {
 							delete(blockVars, v)
+							delete(varBounds, v)
 						}
 					}
-					walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr) {
+					walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentBounds map[*types.Var]int64, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool) {
 						blockVars := maps.Clone(parentVars)
 						if blockVars == nil {
 							blockVars = map[*types.Var]ast.Expr{}
+						}
+						varBounds := maps.Clone(parentBounds)
+						if varBounds == nil {
+							varBounds = map[*types.Var]int64{}
+						}
+						rangePairs := maps.Clone(parentRanges)
+						if rangePairs == nil {
+							rangePairs = map[*types.Var]*types.Var{}
+						}
+						chunkVars := maps.Clone(parentChunks)
+						if chunkVars == nil {
+							chunkVars = map[*types.Var]bool{}
 						}
 						for _, stmt := range stmts {
 							if as, ok := stmt.(*ast.AssignStmt); ok {
 								for _, rhs := range as.Rhs {
 									walkFuncLits(rhs)
-									invalidate(blockVars, rhs)
+									invalidate(blockVars, varBounds, rhs)
 								}
 								if (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
 									for j, lhs := range as.Lhs {
@@ -2580,14 +3152,16 @@ func TestRuntimeLoopPolling(t *testing.T) {
 											if v != nil {
 												if exprMentionsAnyVar(p, as.Rhs[j], map[*types.Var]bool{v: true}) {
 													delete(blockVars, v)
+													delete(varBounds, v)
 												} else {
 													blockVars[v] = as.Rhs[j]
+													delete(varBounds, v)
 												}
 											}
 										}
 									}
 								} else {
-									invalidate(blockVars, as)
+									invalidate(blockVars, varBounds, as)
 								}
 								continue
 							}
@@ -2596,7 +3170,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Cond)
 								walkFuncLits(s.Post)
-								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
+								if !loopPolls(p, s, pollClosures) && !isProvablyBoundedLoop(p, s, blockVars, roTables, varBounds, rangePairs, chunkVars) {
 									pos := p.fset.Position(s.Pos()).String()
 									if _, ok := allowlist[owner]; ok {
 										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
@@ -2605,11 +3179,11 @@ func TestRuntimeLoopPolling(t *testing.T) {
 										t.Errorf("%s: %s has unpolled for loop", pos, owner)
 									}
 								}
-								walkBlock(s.Body.List, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.RangeStmt:
 								walkFuncLits(s.X)
-								if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
+								if !loopPolls(p, s, pollClosures) && !isProvablyBoundedLoop(p, s, blockVars, roTables, varBounds, rangePairs, chunkVars) {
 									pos := p.fset.Position(s.Pos()).String()
 									if _, ok := allowlist[owner]; ok {
 										flaggedLoops[owner] = append(flaggedLoops[owner], pos)
@@ -2618,56 +3192,108 @@ func TestRuntimeLoopPolling(t *testing.T) {
 										t.Errorf("%s: %s has unpolled range loop", pos, owner)
 									}
 								}
-								walkBlock(s.Body.List, blockVars)
-								invalidate(blockVars, s)
+								bodyRanges := maps.Clone(rangePairs)
+								bodyChunks := maps.Clone(chunkVars)
+								if call, ok := ast.Unparen(s.X).(*ast.CallExpr); ok {
+									if cid := calleeIdent(call.Fun); cid != nil {
+										if fobj, ok := used(p.info.Uses[cid]).(*types.Func); ok && fobj.Pkg() != nil {
+											if fobj.Pkg().Path() == modulePath+"/internal/poll" && fobj.Name() == "Ranges" && len(call.Args) == 3 {
+												if isBoundedBy(p, call.Args[2], int64(poll.Chunk), blockVars, 0) {
+													var kVar, vVar *types.Var
+													if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
+														if def, ok := p.info.Defs[kid].(*types.Var); ok {
+															kVar = def
+														} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
+															kVar = use
+														}
+													}
+													if vid, ok := ast.Unparen(s.Value).(*ast.Ident); ok {
+														if def, ok := p.info.Defs[vid].(*types.Var); ok {
+															vVar = def
+														} else if use, ok := p.info.Uses[vid].(*types.Var); ok {
+															vVar = use
+														}
+													}
+													if kVar != nil && vVar != nil {
+														bodyRanges[kVar] = vVar
+													}
+												}
+											} else if fobj.Pkg().Path() == modulePath+"/internal/wtf8" && fobj.Name() == "Chunks" && len(call.Args) == 3 {
+												if isBoundedBy(p, call.Args[2], int64(poll.Chunk), blockVars, 0) {
+													if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
+														var kVar *types.Var
+														if def, ok := p.info.Defs[kid].(*types.Var); ok {
+															kVar = def
+														} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
+															kVar = use
+														}
+														if kVar != nil {
+															bodyChunks[kVar] = true
+														}
+													}
+												}
+											}
+										}
+									}
+								}
+								walkBlock(s.Body.List, blockVars, varBounds, bodyRanges, bodyChunks)
+								invalidate(blockVars, varBounds, s)
 							case *ast.BlockStmt:
-								walkBlock(s.List, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.List, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.IfStmt:
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Cond)
 								ifVars := maps.Clone(blockVars)
+								ifBounds := maps.Clone(varBounds)
 								if s.Init != nil {
-									invalidate(ifVars, s.Init)
+									invalidate(ifVars, ifBounds, s.Init)
 								}
-								walkBlock(s.Body.List, ifVars)
+								thenBounds := maps.Clone(ifBounds)
+								extractBounds(s.Cond, true, thenBounds)
+								walkBlock(s.Body.List, ifVars, thenBounds, rangePairs, chunkVars)
 								if s.Else != nil {
-									walkBlock([]ast.Stmt{s.Else}, ifVars)
+									elseBounds := maps.Clone(ifBounds)
+									extractBounds(s.Cond, false, elseBounds)
+									walkBlock([]ast.Stmt{s.Else}, ifVars, elseBounds, rangePairs, chunkVars)
 								}
-								invalidate(blockVars, s)
+								if bodyExits(s.Body) {
+									extractBounds(s.Cond, false, varBounds)
+								}
+								invalidate(blockVars, varBounds, s)
 							case *ast.SwitchStmt:
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Tag)
-								walkBlock(s.Body.List, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.TypeSwitchStmt:
 								walkFuncLits(s.Init)
 								walkFuncLits(s.Assign)
-								walkBlock(s.Body.List, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.CaseClause:
 								for _, expr := range s.List {
 									walkFuncLits(expr)
 								}
-								walkBlock(s.Body, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.SelectStmt:
-								walkBlock(s.Body.List, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body.List, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.CommClause:
 								walkFuncLits(s.Comm)
-								walkBlock(s.Body, blockVars)
-								invalidate(blockVars, s)
+								walkBlock(s.Body, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							case *ast.LabeledStmt:
-								walkBlock([]ast.Stmt{s.Stmt}, blockVars)
-								invalidate(blockVars, s)
+								walkBlock([]ast.Stmt{s.Stmt}, blockVars, varBounds, rangePairs, chunkVars)
+								invalidate(blockVars, varBounds, s)
 							default:
 								walkFuncLits(stmt)
-								invalidate(blockVars, stmt)
+								invalidate(blockVars, varBounds, stmt)
 							}
 						}
 					}
-					walkBlock(fn.Body.List, nil)
+					walkBlock(fn.Body.List, nil, nil, nil, nil)
 				}
 			}
 		}
@@ -2790,7 +3416,7 @@ func TestUnpolledCallerBoundary(t *testing.T) {
 				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
 						continue
 					}
 					if strings.HasSuffix(fn.Name.Name, "Unpolled") {

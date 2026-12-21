@@ -146,7 +146,7 @@ func get(cx *engine.ExecutionContext, o *value.Object, name string) value.Value 
 	if o == nil {
 		return value.Undefined
 	}
-	return cx.Get(o, value.NamedKey(cx.Intern(wtf8.String(name))))
+	return cx.Get(o, value.NamedKey(cx.Intern(wtf8.FromASCII(name))))
 }
 
 // requireString requires an ASCII Temporal string.
@@ -397,7 +397,7 @@ func roundToOptions(cx *engine.ExecutionContext, v value.Value, key string) *val
 	}
 	if v.IsString() {
 		o := cx.NewObject(nil)
-		cx.CreateDataPropertyOrThrow(o, value.NamedKey(cx.Intern(wtf8.String(key))), v)
+		cx.CreateDataPropertyOrThrow(o, value.NamedKey(cx.Intern(wtf8.FromASCII(key))), v)
 		return o
 	}
 	return getOptionsObject(cx, v)

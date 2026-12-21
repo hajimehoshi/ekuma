@@ -74,3 +74,23 @@ func SetStringLength(n int) int {
 func ShouldDetach(subLen, backingLen int) bool {
 	return backingLen >= MinDetachBackingBytes && subLen < backingLen && (subLen <= MinDetachBackingBytes || subLen <= backingLen/4)
 }
+
+// NarrowInt converts n to int.
+// Callers must ensure n fits in [math.MinInt, math.MaxInt].
+func NarrowInt[T ~int64 | ~uint64 | ~uint32](n T) int {
+	checkNarrowInt(n)
+	return int(n)
+}
+
+// ClampInt clamps n to [lo, hi] and converts it to int.
+// Requires lo <= hi.
+func ClampInt(n int64, lo, hi int) int {
+	checkClampBounds(lo, hi)
+	if n <= int64(lo) {
+		return lo
+	}
+	if n >= int64(hi) {
+		return hi
+	}
+	return int(n)
+}

@@ -3,6 +3,8 @@
 
 package calendar
 
+import "github.com/hajimehoshi/ekuma/internal/limits"
+
 // hebrewEpoch is the first day of year 1 of the Hebrew calendar before postponements, 3761 BCE
 // October 7 in the Julian calendar.
 const hebrewEpoch = -2092590
@@ -42,7 +44,7 @@ func (hebrew) newYear(y int) int64 {
 }
 
 func (c hebrew) yearOf(d int64) int {
-	y := int(floorDiv((d-hebrewEpoch)*98496, 35975351)) + 1
+	y := limits.NarrowInt(floorDiv((d-hebrewEpoch)*98496, 35975351)) + 1
 	for d < c.newYear(y) {
 		y--
 	}

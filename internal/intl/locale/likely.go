@@ -4,6 +4,7 @@
 package locale
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -46,7 +47,7 @@ func lookupLikelySubtags(id LanguageID, key string) (LanguageID, bool) {
 	if !ok {
 		return id, false
 	}
-	t, ok := Parse(nil, v)
+	t, ok := Parse(poll.Bounded, v)
 	if !ok {
 		return id, false
 	}

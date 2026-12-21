@@ -1431,6 +1431,11 @@ func (f *fn) mapConst(c bytecode.Const, i int32) {
 	}
 }
 
+// identWTF8 converts a validated UTF-8 AST identifier or private name to a canonical WTF-8 string.
+func identWTF8(s string) wtf8.String {
+	return wtf8.String(s)
+}
+
 // key returns the index of the property or variable name s, which does not need an inline cache.
 // Plain keys are stored in plainKeys and appended after inline-cache sites in finish, which
 // adjusts OperandKey indices by NumCaches.
@@ -1900,7 +1905,7 @@ func (f *fn) resolveName(name string) int32 {
 		return -1
 	}
 	s := f.newReg()
-	f.emit(bytecode.OpResolveName, s, f.key(wtf8.String(name)), d)
+	f.emit(bytecode.OpResolveName, s, f.key(identWTF8(name)), d)
 	return s
 }
 
@@ -1953,7 +1958,7 @@ func (f *fn) loadVarFrom(name string, r ref, dst int32, orUndef bool, scope int3
 	end := -1
 	if scope >= 0 {
 		skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-		f.emitStrict(bytecode.OpGetScoped, dst, scope, f.key(wtf8.String(name)))
+		f.emitStrict(bytecode.OpGetScoped, dst, scope, f.key(identWTF8(name)))
 		end = f.jump()
 		f.patch(skip)
 	}
@@ -1973,7 +1978,7 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 			break
 		}
 		if r.needsCheck() {
-			f.emit(bytecode.OpCheckTDZ, r.b.reg, f.key(wtf8.String(name)), 0)
+			f.emit(bytecode.OpCheckTDZ, r.b.reg, f.key(identWTF8(name)), 0)
 		}
 		if r.b.reg != dst {
 			f.emit(bytecode.OpMove, dst, r.b.reg, 0)
@@ -1986,7 +1991,7 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 			return
 		}
 		if r.needsCheck() {
-			f.emit(bytecode.OpGetUpvalChecked, dst, r.index, f.key(wtf8.String(name)))
+			f.emit(bytecode.OpGetUpvalChecked, dst, r.index, f.key(identWTF8(name)))
 		} else {
 			f.emit(bytecode.OpGetUpval, dst, r.index, 0)
 		}
@@ -1995,7 +2000,7 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 		if orUndef {
 			op = bytecode.OpGetGlobalOrUndef
 		}
-		f.emitStrict(op, dst, f.key(wtf8.String(name)), f.globalCache())
+		f.emitStrict(op, dst, f.key(identWTF8(name)), f.globalCache())
 	}
 }
 
@@ -2016,7 +2021,7 @@ func (f *fn) assignmentScope(n ast.Node, name string, immediate bool) int32 {
 		return storeResolves
 	}
 	f.setPos(n.Start())
-	key := f.key(wtf8.String(name))
+	key := f.key(identWTF8(name))
 	if scope < 0 {
 		scope = f.newReg()
 		f.emit(bytecode.OpResolveGlobal, scope, key, f.globalCache())
@@ -2057,13 +2062,13 @@ func (f *fn) storeVarTo(n ast.Node, name string, src int32, init bool, scope int
 		f.setRefPos(n, name, r)
 	}
 	if scope == storeResolves {
-		f.emitStrict(bytecode.OpPutGlobal, src, f.key(wtf8.String(name)), f.globalCache())
+		f.emitStrict(bytecode.OpPutGlobal, src, f.key(identWTF8(name)), f.globalCache())
 		return
 	}
 	end := -1
 	if scope >= 0 {
 		skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-		f.emitStrict(bytecode.OpSetScoped, src, scope, f.key(wtf8.String(name)))
+		f.emitStrict(bytecode.OpSetScoped, src, scope, f.key(identWTF8(name)))
 		end = f.jump()
 		f.patch(skip)
 	}
@@ -2082,12 +2087,12 @@ func (f *fn) storeStatic(n ast.Node, name string, r ref, src int32, init bool) {
 			if r.b.kind == bindConst && r.needsCheck() {
 				f.checkTDZ(r, name)
 			}
-			f.emit(bytecode.OpThrowConstAssign, f.key(wtf8.String(name)), 0, 0)
+			f.emit(bytecode.OpThrowConstAssign, f.key(identWTF8(name)), 0, 0)
 			return
 		case bindFuncName:
 			// Assigning to the name of a function expression is an error in strict code only.
 			if f.strict() {
-				f.emit(bytecode.OpThrowConstAssign, f.key(wtf8.String(name)), 0, 0)
+				f.emit(bytecode.OpThrowConstAssign, f.key(identWTF8(name)), 0, 0)
 			}
 			return
 		}
@@ -2104,9 +2109,9 @@ func (f *fn) storeStatic(n ast.Node, name string, r ref, src int32, init bool) {
 		f.emit(bytecode.OpSetUpval, src, r.index, 0)
 	case refGlobal:
 		if init && f.isScript && f.c.globalLexical(name) {
-			f.emit(bytecode.OpInitGlobalLex, src, f.key(wtf8.String(name)), 0)
+			f.emit(bytecode.OpInitGlobalLex, src, f.key(identWTF8(name)), 0)
 		} else {
-			f.emitStrict(bytecode.OpSetGlobal, src, f.key(wtf8.String(name)), f.globalCache())
+			f.emitStrict(bytecode.OpSetGlobal, src, f.key(identWTF8(name)), f.globalCache())
 		}
 	}
 }
@@ -2118,14 +2123,14 @@ func (f *fn) checkTDZ(r ref, name string) {
 		if r.b.unset {
 			t := f.newReg()
 			f.emit(bytecode.OpLoadTDZ, t, 0, 0)
-			f.emit(bytecode.OpCheckTDZ, t, f.key(wtf8.String(name)), 0)
+			f.emit(bytecode.OpCheckTDZ, t, f.key(identWTF8(name)), 0)
 			f.free(t)
 			break
 		}
-		f.emit(bytecode.OpCheckTDZ, r.b.reg, f.key(wtf8.String(name)), 0)
+		f.emit(bytecode.OpCheckTDZ, r.b.reg, f.key(identWTF8(name)), 0)
 	case refUpval:
 		t := f.newReg()
-		f.emit(bytecode.OpGetUpvalChecked, t, r.index, f.key(wtf8.String(name)))
+		f.emit(bytecode.OpGetUpvalChecked, t, r.index, f.key(identWTF8(name)))
 		f.free(t)
 	}
 }
@@ -2192,7 +2197,7 @@ func (f *fn) uncheckedLocal(name string) *binding {
 // flags is a set of the bytecode GlobalVar flags.
 func (f *fn) declareAnnexBGlobal(name string, flags int32) {
 	r := f.newReg()
-	f.emit(bytecode.OpDeclareAnnexB, r, f.key(wtf8.String(name)), flags)
+	f.emit(bytecode.OpDeclareAnnexB, r, f.key(identWTF8(name)), flags)
 	if f.annexBRegs == nil {
 		f.annexBRegs = map[string]int32{}
 	}
@@ -2223,17 +2228,17 @@ func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, f
 		f.c.step()
 		if (d.Kind == ast.DeclVar || d.Kind == ast.DeclFunction) && !names[d.Name] {
 			names[d.Name] = true
-			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVarName, 0)
+			f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclVarName, 0)
 		}
 	}
 	for _, name := range slices.Backward(funcOrder) {
 		f.c.step()
-		f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
+		f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(name)), bytecode.DeclFunction, 0)
 	}
 	for _, d := range decls {
 		f.c.step()
 		if d.Kind == ast.DeclVar && funcs[d.Name] == nil {
-			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVar, 0)
+			f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclVar, 0)
 		}
 	}
 	return names
@@ -2259,7 +2264,7 @@ func (c *compiler) compileScript() *bytecode.Func {
 		c.step()
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
-			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclLexical, 0)
+			f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclLexical, 0)
 		}
 	}
 	funcs, funcOrder := declaredFunctions(c, prog.Scope.Decls)
@@ -2268,23 +2273,23 @@ func (c *compiler) compileScript() *bytecode.Func {
 		c.step()
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclClass:
-			f.emit(bytecode.OpDeclareGlobalLex, f.key(wtf8.String(d.Name)), 0, 0)
+			f.emit(bytecode.OpDeclareGlobalLex, f.key(identWTF8(d.Name)), 0, 0)
 		case ast.DeclConst:
-			f.emit(bytecode.OpDeclareGlobalLex, f.key(wtf8.String(d.Name)), 1, 0)
+			f.emit(bytecode.OpDeclareGlobalLex, f.key(identWTF8(d.Name)), 1, 0)
 		}
 	}
 	for _, name := range funcOrder {
 		c.step()
 		t := f.newReg()
-		f.closure(funcs[name], t, wtf8.String(name))
-		f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarFunc, t)
+		f.closure(funcs[name], t, identWTF8(name))
+		f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarFunc, t)
 		f.free(t)
 	}
 	for _, d := range prog.Scope.Decls {
 		c.step()
 		if d.Kind == ast.DeclVar {
 			if _, ok := funcs[d.Name]; !ok {
-				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(d.Name)), 0, -1)
+				f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(d.Name)), 0, -1)
 			}
 		}
 	}

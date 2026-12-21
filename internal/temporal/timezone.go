@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // TimeZone is an available time zone: UTC, an offset time zone, or a named time zone.
@@ -72,7 +73,7 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 	if !ok {
 		id := datetime.ZoneName(tz)
 		if strings.HasPrefix(id, "+") || strings.HasPrefix(id, "-") {
-			if _, offset, isOffset, err := ParseTimeZoneIdentifier(nil, id); err == nil && isOffset {
+			if _, offset, isOffset, err := ParseTimeZoneIdentifier(poll.Bounded, id); err == nil && isOffset {
 				if offset == 0 {
 					return UTC, true
 				}

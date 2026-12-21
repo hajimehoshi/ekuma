@@ -158,7 +158,7 @@ func instantUntilNative(name string) engine.NativeFunc {
 func instantToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisInstant(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.TemporalInstantToString(s.ns, nil, temporal.PrecisionAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalInstantToString(s.ns, nil, temporal.PrecisionAuto)))
 	}
 }
 
@@ -234,7 +234,7 @@ func instantToString(cx *engine.ExecutionContext, this value.Value, args []value
 	}
 	p := temporal.ToSecondsStringPrecisionRecord(unit, digits)
 	rounded := temporal.RoundTemporalInstant(s.ns, p.Increment, p.Unit, mode)
-	return cx.NewString(wtf8.String(temporal.TemporalInstantToString(rounded, tz, p.Precision)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalInstantToString(rounded, tz, p.Precision)))
 }
 
 func instantToZonedDateTimeISO(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -367,7 +367,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
@@ -377,7 +377,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
@@ -387,7 +387,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 256:
 		a := &asciiText256{
@@ -397,10 +397,10 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	}
-	return r.newOwnedASCIIString(wtf8.String(b))
+	return r.newOwnedASCIIString(wtf8.FromASCII(string(b)))
 }
 
 // NewStringBytes returns the string value for the canonical WTF-8 bytes b.
@@ -845,7 +845,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
@@ -855,7 +855,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
@@ -865,7 +865,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	default:
 		a := &asciiText256{
@@ -875,7 +875,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
-		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
 		return Value{o: newText(&a.textObject)}
 	}
 }

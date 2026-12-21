@@ -121,7 +121,7 @@ func (jb *JoinBuilder) WriteRepeatedSeparator(cx *engine.ExecutionContext, count
 		}
 		return
 	}
-	if count > int64(jb.b.Limit) || !jb.b.TryWriteRepeated(cx, jb.sep, int(count)) {
+	if count > int64(jb.b.Limit) || !jb.b.TryWriteRepeated(cx, jb.sep, limits.NarrowInt(count)) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }

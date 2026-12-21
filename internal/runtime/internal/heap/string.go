@@ -133,7 +133,7 @@ func (o *Object) cacheLargeString(p poll.Poller) {
 
 // ObjectStringLength returns the length of the string o in UTF-16 code units.
 func ObjectStringLength(o *Object) int {
-	return o.stringLength(nil)
+	return o.stringLength(poll.Bounded)
 }
 
 func (o *Object) stringLength(poller poll.Poller) int {

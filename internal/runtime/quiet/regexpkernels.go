@@ -39,7 +39,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.Null, true
 		}
-		from = int(index)
+		from = limits.NarrowInt(index)
 	}
 	text := heap.RealmCachedStr(q.realm, s)
 	if literal, matched, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
@@ -121,7 +121,7 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.False, true
 		}
-		from = int(index)
+		from = limits.NarrowInt(index)
 	}
 	text := heap.RealmCachedStr(q.realm, s)
 	if literal, _, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
@@ -193,8 +193,8 @@ func findLiteral(s, literal wtf8.String, ascii bool, from int, flags regexp.Flag
 		start := from + gap
 		return start, start + len(literal)
 	}
-	start := from + wtf8.Len(nil, s[byteOffset:byteOffset+gap])
-	return start, start + wtf8.Len(nil, literal)
+	start := from + wtf8.Len(poll.Bounded, s[byteOffset:byteOffset+gap])
+	return start, start + wtf8.Len(poll.Bounded, literal)
 }
 
 func literalByteIndex(s, literal wtf8.String, sticky bool) int {
@@ -301,7 +301,7 @@ func isWellFormedBounded(s heap.Value) bool {
 	if s.StringByteLength() > maxRegExpKernelBytes {
 		return false
 	}
-	return wtf8.IsWellFormed(nil, heap.ValueRawObject(s).String())
+	return wtf8.IsWellFormed(poll.Bounded, heap.ValueRawObject(s).String())
 }
 
 // wellFormedReplace reports whether s and its replacement text are well formed and within
@@ -870,8 +870,8 @@ func AdvanceStringIndex(poller poll.Poller, s heap.Value, index int64, unicode b
 	if index+1 >= n {
 		return index + 1
 	}
-	if u := s.UnitAt(poller, int(index)); wtf8.IsHighSurrogate(rune(u)) {
-		if lo := s.UnitAt(poller, int(index)+1); wtf8.IsLowSurrogate(rune(lo)) {
+	if u := s.UnitAt(poller, limits.NarrowInt(index)); wtf8.IsHighSurrogate(rune(u)) {
+		if lo := s.UnitAt(poller, limits.NarrowInt(index)+1); wtf8.IsLowSurrogate(rune(lo)) {
 			return index + 2
 		}
 	}
@@ -1007,7 +1007,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 		}
 		pos = caps[1]
 		if caps[0] == pos {
-			pos = int(AdvanceStringIndex(q.realm, s, int64(pos), unicodeMatching))
+			pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), unicodeMatching))
 		}
 	}
 	q.SetRegExpLastIndex(r, heap.Number(0))
@@ -1084,7 +1084,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		}
 		pos = caps[1]
 		if caps[0] == caps[1] {
-			pos = int(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
+			pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
 		}
 		q.SetRegExpLastIndex(rx, heap.Number(float64(pos)))
 	}

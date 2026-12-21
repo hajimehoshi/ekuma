@@ -539,10 +539,10 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				if id, ok := p.Target.(*ast.Identifier); ok && !keepRawParamSlots {
 					skip := f.emit(bytecode.OpJumpIfNotUndef, 0, slot, 0)
 					if f.singleWrite(p.Default) {
-						f.named(p.Default, slot, wtf8.String(id.Name))
+						f.named(p.Default, slot, identWTF8(id.Name))
 					} else {
 						t := f.newReg()
-						f.named(p.Default, t, wtf8.String(id.Name))
+						f.named(p.Default, t, identWTF8(id.Name))
 						f.emit(bytecode.OpMove, slot, t, 0)
 						f.free(t)
 					}
@@ -620,7 +620,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	for _, fname := range funcOrder {
 		c.step()
 		fb, _ := f.lookupLocal(fname)
-		f.closure(funcs[fname], fb.reg, wtf8.String(fname))
+		f.closure(funcs[fname], fb.reg, identWTF8(fname))
 	}
 	if node.Generator {
 		f.emit(bytecode.OpInitialYield, 0, 0, 0)

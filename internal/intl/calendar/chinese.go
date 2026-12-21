@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -253,7 +254,7 @@ func (c eastAsian) newYear(y int) int64 {
 
 func (c eastAsian) yearOf(d int64) int {
 	iy, _, _ := isoDate(d)
-	y := int(iy)
+	y := limits.NarrowInt(iy)
 	if d < c.newYear(y) {
 		y--
 	}

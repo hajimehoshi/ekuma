@@ -231,7 +231,7 @@ func (cx *ExecutionContext) RegExpFlagsString(f regexp.Flags) heap.Value {
 	}
 	v := &t[f]
 	if !v.IsString() {
-		*v = cx.NewString(wtf8.String(f.String()))
+		*v = cx.NewString(wtf8.FromASCII(f.String()))
 	}
 	return *v
 }

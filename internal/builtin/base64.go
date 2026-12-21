@@ -326,7 +326,7 @@ func stringOption(cx *engine.ExecutionContext, opts *value.Object, name string, 
 	if opts == nil {
 		return choices[0]
 	}
-	v := cx.Get(opts, value.NamedKey(cx.Intern(wtf8.String(name))))
+	v := cx.Get(opts, value.NamedKey(cx.Intern(wtf8.FromASCII(name))))
 	if v.IsUndefined() {
 		return choices[0]
 	}

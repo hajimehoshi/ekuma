@@ -570,7 +570,7 @@ func segmenterResolvedOptions(cx *engine.ExecutionContext, this value.Value, arg
 	requireSegmenter(cx, sd, "resolvedOptions")
 	out := cx.NewObjectFromProperties(
 		[]value.PropKey{value.NamedKey(cx.Intern("locale")), value.NamedKey(cx.Intern("granularity"))},
-		[]value.Value{cx.NewString(wtf8.String(sd.locale)), cx.NewString(wtf8.String(sd.granularity))},
+		[]value.Value{cx.NewString(wtf8.FromASCII(sd.locale)), cx.NewString(wtf8.FromASCII(sd.granularity))},
 	)
 	return value.ObjectValue(out)
 }

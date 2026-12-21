@@ -832,11 +832,11 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 func (vm *VM) SetLocale(locale string) error {
 	vm.initIfNeeded()
 	if locale != "" {
-		t, ok := localetag.Parse(nil, locale)
+		t, ok := localetag.Parse(poll.Noop{}, locale)
 		if !ok {
 			return fmt.Errorf("ekuma: invalid locale %q", locale)
 		}
-		locale = t.String(nil)
+		locale = t.String(poll.Noop{})
 	}
 	vm.e.SetDefaultLocale(locale)
 	return nil

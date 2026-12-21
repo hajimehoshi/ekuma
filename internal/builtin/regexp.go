@@ -78,7 +78,7 @@ func builtinExecRaw(cx *engine.ExecutionContext, r *value.Object, s value.Value,
 		}
 		return nil
 	}
-	caps, err := cx.Quiet().MatchRegExp(re, s, int(lastIndex))
+	caps, err := cx.Quiet().MatchRegExp(re, s, limits.NarrowInt(lastIndex))
 	if err != nil {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
@@ -506,7 +506,7 @@ func initRegExp(cx *engine.ExecutionContext) {
 	method(cx, proto, "toString", 0, nativeRegExpToString)
 	method(cx, proto, "compile", 2, nativeRegExpCompile)
 	for _, fp := range flagProps {
-		getter(cx, proto, cx.Key(fp.key), wtf8.String(fp.name), fp.getter)
+		getter(cx, proto, cx.Key(fp.key), wtf8.FromASCII(fp.name), fp.getter)
 	}
 	getter(cx, proto, cx.Key(value.KeyFlags), "flags", nativeRegExpFlags)
 	getter(cx, proto, cx.Key(value.KeySource), "source", nativeRegExpSource)
@@ -1231,12 +1231,12 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 		setLastIndex(cx, splitter, int64(q))
 		z := regExpExec(cx, splitter, s)
 		if z.IsNull() {
-			q = int(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
+			q = limits.NarrowInt(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
 			continue
 		}
-		end := int(min(getLastIndex(cx, splitter), int64(size)))
+		end := limits.NarrowInt(min(getLastIndex(cx, splitter), int64(size)))
 		if end == p {
-			q = int(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
+			q = limits.NarrowInt(quiet.AdvanceStringIndex(cx, s, int64(q), unicodeMatching))
 			continue
 		}
 		var ok bool
@@ -1745,7 +1745,7 @@ var legacyStatics = func() []legacyStatic {
 	}
 	for i := 1; i <= 9; i++ {
 		properties = append(properties, legacyStatic{
-			name:  wtf8.String("$" + strconv.Itoa(i)),
+			name:  wtf8.FromASCII("$" + strconv.Itoa(i)),
 			span:  groupSpan,
 			group: i,
 		})

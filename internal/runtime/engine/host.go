@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -248,9 +249,9 @@ func (cx *ExecutionContext) NewArrayOfUnpolled(elems []heap.Value) heap.Value {
 func GoString(v heap.Value) string {
 	s, backingLen := heap.ValueStringWithBacking(v)
 	if backingLen > len(s) && backingLen >= limits.MinDetachBackingBytes {
-		return wtf8.ToClonedValidUTF8(nil, s)
+		return wtf8.ToClonedValidUTF8(poll.Noop{}, s)
 	}
-	return wtf8.ToValidUTF8(nil, s)
+	return wtf8.ToValidUTF8(poll.Noop{}, s)
 }
 
 // HostGet returns v[key].

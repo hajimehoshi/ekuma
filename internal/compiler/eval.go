@@ -483,7 +483,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			fb, _ := f.lookupLocal(name)
-			f.closure(funcs[name], fb.reg, wtf8.String(name))
+			f.closure(funcs[name], fb.reg, identWTF8(name))
 		}
 	case es.VarDepth == 0:
 		f.f.NumClear = int(f.top)
@@ -495,14 +495,14 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			t := f.newReg()
-			f.closure(funcs[name], t, wtf8.String(name))
-			f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarFunc|bytecode.GlobalVarDeletable, t)
+			f.closure(funcs[name], t, identWTF8(name))
+			f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarFunc|bytecode.GlobalVarDeletable, t)
 			f.free(t)
 		}
 		for _, name := range varNames {
 			c.step()
 			if funcs[name] == nil && !annexBOnly[name] {
-				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarDeletable, -1)
+				f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarDeletable, -1)
 			}
 		}
 		for _, name := range varNames {
@@ -520,7 +520,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			t := f.newReg()
-			f.closure(funcs[name], t, wtf8.String(name))
+			f.closure(funcs[name], t, identWTF8(name))
 			f.storeEvalVar(name, t)
 			f.free(t)
 		}
@@ -532,7 +532,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			if v := ev.vars[name]; v != nil && v.InVarEnv {
 				continue
 			}
-			f.emit(bytecode.OpDeclareEvalVar, f.key(wtf8.String(name)), es.VarDepth, -1)
+			f.emit(bytecode.OpDeclareEvalVar, f.key(identWTF8(name)), es.VarDepth, -1)
 		}
 	}
 
@@ -552,7 +552,7 @@ func (f *fn) storeEvalVar(name string, src int32) {
 		f.emit(bytecode.OpSetUpval, src, r.index, 0)
 		return
 	}
-	f.emit(bytecode.OpDeclareEvalVar, f.key(wtf8.String(name)), int32(f.withDepth)+f.eval.scope.VarDepth, src)
+	f.emit(bytecode.OpDeclareEvalVar, f.key(identWTF8(name)), int32(f.withDepth)+f.eval.scope.VarDepth, src)
 }
 
 // failAt aborts the compilation with an error at the byte offset pos.

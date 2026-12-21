@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -34,11 +35,11 @@ func (cd *collatorData) compare(cx *engine.ExecutionContext, x, y wtf8.String) i
 
 // sortCollationTypes returns the sort collations supported by l, with the default first.
 func sortCollationTypes(l string) []string {
-	t, ok := locale.Parse(nil, l)
+	t, ok := locale.Parse(poll.Bounded, l)
 	if !ok {
 		return []string{""}
 	}
-	return append([]string{""}, locale.CollationsOf(nil, t)...)
+	return append([]string{""}, locale.CollationsOf(poll.Bounded, t)...)
 }
 
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.
@@ -253,14 +254,14 @@ func collatorResolvedOptions(cx *engine.ExecutionContext, this value.Value, args
 	cd := thisCollator(cx, this, "resolvedOptions")
 	out := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
 	set := func(name string, v value.Value) {
-		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.String(name))), v)
+		cx.CreateDataPropertyOrThrow(out, value.NamedKey(cx.Intern(wtf8.FromASCII(name))), v)
 	}
-	set("locale", cx.NewString(wtf8.String(cd.locale)))
-	set("usage", cx.NewString(wtf8.String(cd.usage)))
-	set("sensitivity", cx.NewString(wtf8.String(cd.sensitivity)))
+	set("locale", cx.NewString(wtf8.FromASCII(cd.locale)))
+	set("usage", cx.NewString(wtf8.FromASCII(cd.usage)))
+	set("sensitivity", cx.NewString(wtf8.FromASCII(cd.sensitivity)))
 	set("ignorePunctuation", value.Bool(cd.ignorePunctuation))
-	set("collation", cx.NewString(wtf8.String(cd.collation)))
+	set("collation", cx.NewString(wtf8.FromASCII(cd.collation)))
 	set("numeric", value.Bool(cd.numeric))
-	set("caseFirst", cx.NewString(wtf8.String(cd.caseFirst)))
+	set("caseFirst", cx.NewString(wtf8.FromASCII(cd.caseFirst)))
 	return value.ObjectValue(out)
 }

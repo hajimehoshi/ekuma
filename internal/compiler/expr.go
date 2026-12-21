@@ -349,7 +349,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 				f.c.isExpression[e] = true
 			}
 		}
-		f.closure(e, dst, wtf8.String(name))
+		f.closure(e, dst, identWTF8(name))
 	case *ast.Class:
 		f.class(e, dst, "", false, -1)
 	case *ast.UnaryExpr:
@@ -1137,7 +1137,7 @@ func (f *fn) delete(n *ast.UnaryExpr, dst int32) {
 		if arg.Computed {
 			f.expr(arg.Property, key)
 		} else {
-			f.emit(bytecode.OpLoadK, key, f.constStr(wtf8.String(arg.Property.(*ast.Identifier).Name)), 0)
+			f.emit(bytecode.OpLoadK, key, f.constStr(identWTF8(arg.Property.(*ast.Identifier).Name)), 0)
 		}
 		f.setPos(arg.Property.Start())
 		f.emitStrict(bytecode.OpDeleteProp, dst, obj, key)
@@ -1163,14 +1163,14 @@ func (f *fn) delete(n *ast.UnaryExpr, dst int32) {
 		end := -1
 		if scope := f.resolveName(arg.Name); scope >= 0 {
 			skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-			f.emit(bytecode.OpDeleteScoped, dst, scope, f.key(wtf8.String(arg.Name)))
+			f.emit(bytecode.OpDeleteScoped, dst, scope, f.key(identWTF8(arg.Name)))
 			end = f.jump()
 			f.patch(skip)
 		}
 		if r := f.resolve(arg.Name); r.kind != refGlobal {
 			f.emit(bytecode.OpLoadFalse, dst, 0, 0)
 		} else {
-			f.emit(bytecode.OpDeleteName, dst, f.key(wtf8.String(arg.Name)), 0)
+			f.emit(bytecode.OpDeleteName, dst, f.key(identWTF8(arg.Name)), 0)
 		}
 		if end >= 0 {
 			f.patch(end)
@@ -1212,7 +1212,7 @@ func (f *fn) update(n *ast.UpdateExpr, dst int32) {
 					upvalOp = bytecode.OpDecUpval
 				}
 				f.setRefPos(n, arg.Name, r)
-				f.emit(upvalOp, r.index, f.key(wtf8.String(arg.Name)), 0)
+				f.emit(upvalOp, r.index, f.key(identWTF8(arg.Name)), 0)
 				return
 			}
 		}
@@ -1315,7 +1315,7 @@ func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, r
 		if n.Computed {
 			f.expr(n.Property, t.key)
 		} else {
-			f.emit(bytecode.OpLoadK, t.key, f.constStr(wtf8.String(n.Property.(*ast.Identifier).Name)), 0)
+			f.emit(bytecode.OpLoadK, t.key, f.constStr(identWTF8(n.Property.(*ast.Identifier).Name)), 0)
 		}
 		t.home = f.newReg()
 		f.loadVar("%home", t.home, false)
@@ -1400,7 +1400,7 @@ func (f *fn) loadTarget(t memberTarget, dst int32) {
 		f.emit(bytecode.OpGetIndexInt, dst, t.obj, t.index)
 	case t.key < 0:
 		name := n.Property.(*ast.Identifier).Name
-		f.emitGetProp(dst, t.obj, f.site(wtf8.String(name)))
+		f.emitGetProp(dst, t.obj, f.site(identWTF8(name)))
 	case !n.Computed:
 		f.emit(bytecode.OpGetPrivate, dst, t.obj, t.key)
 	default:
@@ -1429,7 +1429,7 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 		f.emitStrict(bytecode.OpSetIndexInt, t.obj, t.index, src)
 	case t.key < 0:
 		name := n.Property.(*ast.Identifier).Name
-		f.emitStrict(bytecode.OpSetProp, t.obj, f.site(wtf8.String(name)), src)
+		f.emitStrict(bytecode.OpSetProp, t.obj, f.site(identWTF8(name)), src)
 	case !n.Computed:
 		f.emit(bytecode.OpSetPrivate, t.obj, t.key, src)
 	default:
@@ -1565,9 +1565,9 @@ func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
 		name := m.Property.(*ast.Identifier).Name
 		f.setPos(m.Property.Start())
 		if name == "length" {
-			f.emit(bytecode.OpGetLength, out, acc, f.site(wtf8.String(name)))
+			f.emit(bytecode.OpGetLength, out, acc, f.site(identWTF8(name)))
 		} else {
-			f.emitGetProp(out, acc, f.site(wtf8.String(name)))
+			f.emitGetProp(out, acc, f.site(identWTF8(name)))
 		}
 		return
 	}
@@ -1629,10 +1629,10 @@ func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
 		f.chainCheck(n.Optional, obj)
 		f.setPos(n.Property.Start())
 		if name == "length" {
-			f.emit(bytecode.OpGetLength, dst, obj, f.site(wtf8.String(name)))
+			f.emit(bytecode.OpGetLength, dst, obj, f.site(identWTF8(name)))
 			return
 		}
-		f.emitGetProp(dst, obj, f.site(wtf8.String(name)))
+		f.emitGetProp(dst, obj, f.site(identWTF8(name)))
 		return
 	}
 	obj := f.operandBefore(n.Object, n.Property)
@@ -1830,7 +1830,7 @@ func (f *fn) callReference(callee ast.Expr, base int32) bool {
 		mark := f.top
 		if scope := f.resolveName(id.Name); scope >= 0 {
 			skip := f.emit(bytecode.OpJumpIfUndef, 0, scope, 0)
-			f.emitStrict(bytecode.OpGetScoped, base, scope, f.key(wtf8.String(id.Name)))
+			f.emitStrict(bytecode.OpGetScoped, base, scope, f.key(identWTF8(id.Name)))
 			if f.evalScopesAround() {
 				f.emit(bytecode.OpScopeThis, base+1, scope, 0)
 			} else {
@@ -1863,7 +1863,7 @@ func (f *fn) methodReference(c *ast.MemberExpr, base int32) {
 		if obj := f.localReceiver(c.Object); obj >= 0 {
 			f.chainCheck(c.Optional, obj)
 			f.setPos(p.Start())
-			f.emit(bytecode.OpGetMethod, base, obj, f.site(wtf8.String(p.Name)))
+			f.emit(bytecode.OpGetMethod, base, obj, f.site(identWTF8(p.Name)))
 			return
 		}
 	}
@@ -1886,7 +1886,7 @@ func (f *fn) methodProperty(c *ast.MemberExpr, base int32) {
 	case *ast.Identifier:
 		if !c.Computed {
 			f.setPos(p.Start())
-			f.emitGetProp(base, base+1, f.site(wtf8.String(p.Name)))
+			f.emitGetProp(base, base+1, f.site(identWTF8(p.Name)))
 			return
 		}
 	}
@@ -1933,7 +1933,7 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 				// The call decides whether the literal's object needs to be made.
 				receiver = f.regExpSite(lit)
 				f.setPos(pos)
-				f.emit(bytecode.OpRegExpMethod, base, receiver, f.site(wtf8.String(p.Name)))
+				f.emit(bytecode.OpRegExpMethod, base, receiver, f.site(identWTF8(p.Name)))
 			}
 			if !c.Optional && !n.Optional && !chained && p.Name != "call" && p.Name != "apply" && f.localReceiver(c.Object) >= 0 && f.earlyArgs(n) {
 				// The call can follow the method read right away.
@@ -2404,7 +2404,7 @@ func keyName(key ast.Expr, computed bool) (wtf8.String, bool) {
 	}
 	switch k := key.(type) {
 	case *ast.Identifier:
-		return wtf8.String(k.Name), true
+		return identWTF8(k.Name), true
 	case *ast.StringLit:
 		return k.Value, true
 	}
@@ -2489,7 +2489,7 @@ func (f *fn) propertyKey(key ast.Expr, computed bool) int32 {
 	}
 	switch key := key.(type) {
 	case *ast.Identifier:
-		f.emit(bytecode.OpLoadK, k, f.constStr(wtf8.String(key.Name)), 0)
+		f.emit(bytecode.OpLoadK, k, f.constStr(identWTF8(key.Name)), 0)
 	case *ast.PrivateName:
 		f.loadVar("#"+key.Name, k, false)
 	default:
@@ -2802,7 +2802,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 					return
 				}
-				f.assignLocal(n.Value, local, wtf8.String(name), hasName)
+				f.assignLocal(n.Value, local, identWTF8(name), hasName)
 				if f.c.stringValued(n.Value) {
 					lb.stringInit = true
 				} else if f.c.nonStringValued(n.Value) {
@@ -2824,7 +2824,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			if t < 0 {
 				t = f.newReg()
 			}
-			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
+			f.maybeNamed(n.Value, t, identWTF8(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 		case logical:
 			if lb != nil && f.c.nonStringValued(n.Value) {
@@ -2836,7 +2836,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			}
 			scope := f.readAssignment(n, name, t)
 			skip := shortCircuit(t)
-			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
+			f.maybeNamed(n.Value, t, identWTF8(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 			f.patch(skip)
 		default:

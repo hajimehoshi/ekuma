@@ -321,7 +321,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 
 	for _, d := range funcs {
 		c.step()
-		name := wtf8.String(d.Name)
+		name := identWTF8(d.Name)
 		if name == defaultBinding {
 			name = "default"
 		}
@@ -369,20 +369,20 @@ func (c *compiler) detachModuleStrings(m *bytecode.Module) {
 	}
 	for i := range m.Bindings {
 		pacer.Step(c.poll)
-		m.Bindings[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.Bindings[i].Name)))
+		m.Bindings[i].Name = wtf8.Clone(c.poll, m.Bindings[i].Name)
 	}
 	for i := range m.Imports {
 		pacer.Step(c.poll)
-		m.Imports[i].ImportName = string(wtf8.Clone(c.poll, wtf8.String(m.Imports[i].ImportName)))
+		m.Imports[i].ImportName = wtf8.Clone(c.poll, m.Imports[i].ImportName)
 	}
 	for i := range m.LocalExports {
 		pacer.Step(c.poll)
-		m.LocalExports[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.LocalExports[i].Name)))
+		m.LocalExports[i].Name = wtf8.Clone(c.poll, m.LocalExports[i].Name)
 	}
 	for i := range m.IndirectExports {
 		pacer.Step(c.poll)
-		m.IndirectExports[i].Name = string(wtf8.Clone(c.poll, wtf8.String(m.IndirectExports[i].Name)))
-		m.IndirectExports[i].ImportName = string(wtf8.Clone(c.poll, wtf8.String(m.IndirectExports[i].ImportName)))
+		m.IndirectExports[i].Name = wtf8.Clone(c.poll, m.IndirectExports[i].Name)
+		m.IndirectExports[i].ImportName = wtf8.Clone(c.poll, m.IndirectExports[i].ImportName)
 	}
 }
 

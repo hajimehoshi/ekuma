@@ -5,8 +5,11 @@ package archtest_test
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -110,48 +113,606 @@ func TestNarrowingIntConversions(t *testing.T) {
 	t.Parallel()
 	narrowingIntAllowlist := loadCountedAllowlistTSV(t, "narrowingint.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		const (
+			maxTargetInt  int64  = math.MaxInt32
+			minTargetInt  int64  = math.MinInt32
+			maxTargetUint uint64 = math.MaxUint32
+		)
+
+		// isSafeWidthType reports whether t always fits within a target int (for non-negative or signed).
+		isSmallSignedOrInt := func(t types.Type) bool {
+			b, ok := t.Underlying().(*types.Basic)
+			if !ok {
+				return false
+			}
+			switch b.Kind() {
+			case types.Int, types.Int8, types.Int16, types.Int32, types.Uint8, types.Uint16:
+				return true
+			}
+			return false
+		}
+
+		isSmallIntConst := func(p *checkedPackage, expr ast.Expr, dstKind types.BasicKind) bool {
+			// Recognize math.MaxInt / math.MinInt / math.MaxUint as target-safe bounds on all GOARCH.
+			if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok {
+				if c, ok := used(p.info.Uses[sel.Sel]).(*types.Const); ok && c.Pkg() != nil && c.Pkg().Path() == "math" {
+					switch c.Name() {
+					case "MaxInt", "MinInt":
+						return dstKind == types.Int
+					case "MaxUint":
+						return dstKind == types.Uint
+					}
+				}
+			}
+			tv, ok := p.info.Types[expr]
+			if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+				return false
+			}
+			if dstKind == types.Uint {
+				u, ok := constant.Uint64Val(tv.Value)
+				return ok && u <= maxTargetUint
+			}
+			v, ok := constant.Int64Val(tv.Value)
+			return ok && v >= minTargetInt && v <= maxTargetInt
+		}
+
+		isNonNegExpr := func(p *checkedPackage, expr ast.Expr, nonNegVars map[*types.Var]bool) bool {
+			expr = ast.Unparen(expr)
+			if t := p.info.TypeOf(expr); t != nil {
+				if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsUnsigned != 0 {
+					return true
+				}
+			}
+			if tv, ok := p.info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+				if v, ok := constant.Int64Val(tv.Value); ok && v >= 0 {
+					return true
+				}
+			}
+			if id, ok := expr.(*ast.Ident); ok {
+				if v, ok := p.info.Uses[id].(*types.Var); ok && nonNegVars[v] {
+					return true
+				}
+			}
+			if call, ok := expr.(*ast.CallExpr); ok {
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+					if bi, ok := p.info.Uses[id].(*types.Builtin); ok && (bi.Name() == "len" || bi.Name() == "cap") {
+						return true
+					}
+					if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "max" {
+						for _, arg := range call.Args {
+							if tv, ok := p.info.Types[arg]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+								if v, ok := constant.Int64Val(tv.Value); ok && v >= 0 {
+									return true
+								}
+							}
+						}
+					}
+				}
+			}
+			return false
+		}
+
+		// isBoundedIntExpr reports whether expr is provably within [minTargetInt, maxTargetInt]
+		// (or [0, maxTargetUint] when dstKind == types.Uint).
+		var isBoundedIntExpr func(p *checkedPackage, expr ast.Expr, dstKind types.BasicKind, safeVars map[*types.Var]bool, nonNegVars map[*types.Var]bool, depth int) bool
+		isBoundedIntExpr = func(p *checkedPackage, expr ast.Expr, dstKind types.BasicKind, safeVars map[*types.Var]bool, nonNegVars map[*types.Var]bool, depth int) bool {
+			if expr == nil || depth > 4 {
+				return false
+			}
+			expr = ast.Unparen(expr)
+			if isSmallIntConst(p, expr, dstKind) {
+				return true
+			}
+			if t := p.info.TypeOf(expr); t != nil && isSmallSignedOrInt(t) {
+				return true
+			}
+			if id, ok := expr.(*ast.Ident); ok {
+				if v, ok := p.info.Uses[id].(*types.Var); ok && safeVars[v] {
+					return true
+				}
+			}
+			switch e := expr.(type) {
+			case *ast.BinaryExpr:
+				switch e.Op {
+				case token.AND:
+					// x & mask where mask is a non-negative constant <= maxTargetInt or uint32/uint64(len(s)-1).
+					for _, side := range []ast.Expr{e.X, e.Y} {
+						if tv, ok := p.info.Types[side]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+							if u, ok := constant.Uint64Val(tv.Value); ok {
+								if dstKind == types.Uint && u <= maxTargetUint {
+									return true
+								}
+								if dstKind == types.Int && u <= uint64(maxTargetInt) {
+									return true
+								}
+							}
+						}
+						if call, ok := ast.Unparen(side).(*ast.CallExpr); ok && len(call.Args) == 1 && p.info.Types[call.Fun].IsType() {
+							if isSmallSignedOrInt(p.info.TypeOf(call.Args[0])) {
+								return true
+							}
+						}
+					}
+				case token.SHR:
+					// Unsigned right shift that reduces bit width below target int width.
+					if tv, ok := p.info.Types[e.Y]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+						if shift, ok := constant.Int64Val(tv.Value); ok && shift > 0 {
+							if xt, ok := p.info.TypeOf(e.X).Underlying().(*types.Basic); ok {
+								switch xt.Kind() {
+								case types.Uint64:
+									if (dstKind == types.Int && shift >= 33) || (dstKind == types.Uint && shift >= 32) {
+										return true
+									}
+								case types.Uint32:
+									if dstKind == types.Int && shift >= 1 {
+										return true
+									}
+								case types.Int64:
+									if dstKind == types.Int && shift >= 33 {
+										return true
+									}
+								}
+							}
+						}
+					}
+				case token.REM:
+					// x % K where |K| <= maxTargetInt.
+					if tv, ok := p.info.Types[e.Y]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+						if v, ok := constant.Int64Val(tv.Value); ok && v != 0 && v >= minTargetInt && v <= maxTargetInt {
+							return true
+						}
+					}
+				}
+			case *ast.CallExpr:
+				// Type conversion from a smaller/int type: int64(intExpr), uint64(intExpr).
+				if len(e.Args) == 1 && p.info.Types[e.Fun].IsType() {
+					if t := p.info.TypeOf(e.Args[0]); t != nil && isSmallSignedOrInt(t) {
+						return true
+					}
+				}
+				if id, ok := ast.Unparen(e.Fun).(*ast.Ident); ok {
+					if bi, ok := p.info.Uses[id].(*types.Builtin); ok {
+						switch bi.Name() {
+						case "min":
+							// min(args...) has upper bound <= maxTargetInt if any arg does;
+							// for signed int, also require non-negativity (unsigned type or all args >= 0 or wrapped in max(0, ...)).
+							hasUpper := false
+							for _, arg := range e.Args {
+								if isBoundedIntExpr(p, arg, dstKind, safeVars, nonNegVars, depth+1) {
+									hasUpper = true
+									break
+								}
+							}
+							if hasUpper {
+								if isNonNegExpr(p, e, nonNegVars) {
+									return true
+								}
+								allNonNeg := true
+								for _, arg := range e.Args {
+									if !isNonNegExpr(p, arg, nonNegVars) {
+										allNonNeg = false
+										break
+									}
+								}
+								if allNonNeg {
+									return true
+								}
+							}
+						case "max":
+							// max(lo, min(..., hi)) where every arg is bounded or lo >= 0 and another arg has upper bound.
+							allBounded := len(e.Args) > 0
+							for _, arg := range e.Args {
+								if !isBoundedIntExpr(p, arg, dstKind, safeVars, nonNegVars, depth+1) {
+									allBounded = false
+									break
+								}
+							}
+							if allBounded {
+								return true
+							}
+						}
+					}
+				}
+			}
+			return false
+		}
+
+		// extractGuardedVars inspects a condition expr and records variables proved to fit in int
+		// when the condition is true (positive=true) or false (positive=false, e.g. after early return).
+		extractGuardedVars := func(p *checkedPackage, cond ast.Expr, positive bool, safeVars map[*types.Var]bool, nonNegVars map[*types.Var]bool) {
+			var flatten func(e ast.Expr, op token.Token) []ast.Expr
+			flatten = func(e ast.Expr, op token.Token) []ast.Expr {
+				e = ast.Unparen(e)
+				if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == op {
+					return append(flatten(bin.X, op), flatten(bin.Y, op)...)
+				}
+				return []ast.Expr{e}
+			}
+			var parts []ast.Expr
+			if positive {
+				parts = flatten(cond, token.LAND)
+			} else {
+				parts = flatten(cond, token.LOR)
+			}
+
+			// Track per-var lower/upper bounds seen in this condition.
+			hasUpper := map[*types.Var]bool{}
+			hasLower := map[*types.Var]bool{}
+			for _, part := range parts {
+				bin, ok := ast.Unparen(part).(*ast.BinaryExpr)
+				if !ok {
+					continue
+				}
+				op := bin.Op
+				if !positive {
+					switch op {
+					case token.LSS:
+						op = token.GEQ
+					case token.LEQ:
+						op = token.GTR
+					case token.GTR:
+						op = token.LEQ
+					case token.GEQ:
+						op = token.LSS
+					case token.EQL:
+						op = token.NEQ
+					case token.NEQ:
+						op = token.EQL
+					default:
+						continue
+					}
+				}
+				// Check int64(int(v)) == v or v == int64(int(v)).
+				if op == token.EQL {
+					checkRoundTrip := func(a, b ast.Expr) {
+						id, ok := ast.Unparen(b).(*ast.Ident)
+						if !ok {
+							return
+						}
+						v, ok := p.info.Uses[id].(*types.Var)
+						if !ok {
+							return
+						}
+						outer, ok := ast.Unparen(a).(*ast.CallExpr)
+						if !ok || len(outer.Args) != 1 || !p.info.Types[outer.Fun].IsType() {
+							return
+						}
+						inner, ok := ast.Unparen(outer.Args[0]).(*ast.CallExpr)
+						if !ok || len(inner.Args) != 1 || !p.info.Types[inner.Fun].IsType() {
+							return
+						}
+						if innerID, ok := ast.Unparen(inner.Args[0]).(*ast.Ident); ok && p.info.Uses[innerID] == v {
+							if bt, ok := p.info.TypeOf(inner.Fun).Underlying().(*types.Basic); ok && bt.Kind() == types.Int {
+								safeVars[v] = true
+							}
+						}
+					}
+					checkRoundTrip(bin.X, bin.Y)
+					checkRoundTrip(bin.Y, bin.X)
+					continue
+				}
+
+				// Unwrap uint(v) or uint64(v) in comparisons like uint(i) < uint(n) or uint64(i) <= math.MaxInt.
+				unwrapVar := func(e ast.Expr) (*types.Var, bool) {
+					e = ast.Unparen(e)
+					unsignedWrap := false
+					if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 && p.info.Types[call.Fun].IsType() {
+						if bt, ok := p.info.TypeOf(call.Fun).Underlying().(*types.Basic); ok && bt.Info()&types.IsUnsigned != 0 {
+							unsignedWrap = true
+							e = ast.Unparen(call.Args[0])
+						}
+					}
+					id, ok := e.(*ast.Ident)
+					if !ok {
+						return nil, false
+					}
+					v, ok := p.info.Uses[id].(*types.Var)
+					if !ok {
+						return nil, false
+					}
+					if !unsignedWrap {
+						if bt, ok := v.Type().Underlying().(*types.Basic); ok && bt.Info()&types.IsUnsigned != 0 {
+							unsignedWrap = true
+						}
+					}
+					return v, unsignedWrap
+				}
+
+				isUpperBoundExpr := func(e ast.Expr) bool {
+					e = ast.Unparen(e)
+					if isSmallIntConst(p, e, types.Int) {
+						return true
+					}
+					if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 && p.info.Types[call.Fun].IsType() {
+						if t := p.info.TypeOf(call.Args[0]); t != nil && isSmallSignedOrInt(t) {
+							return true
+						}
+					}
+					return false
+				}
+
+				isLowerBoundExpr := func(e ast.Expr) bool {
+					return isSmallIntConst(p, e, types.Int)
+				}
+
+				handleRel := func(lhs, rhs ast.Expr, rel token.Token) {
+					v, unsignedWrap := unwrapVar(lhs)
+					if v == nil {
+						return
+					}
+					switch rel {
+					case token.LSS, token.LEQ:
+						if isUpperBoundExpr(rhs) {
+							hasUpper[v] = true
+							if unsignedWrap || nonNegVars[v] {
+								hasLower[v] = true
+								nonNegVars[v] = true
+							}
+						}
+					case token.GTR, token.GEQ:
+						if isLowerBoundExpr(rhs) {
+							hasLower[v] = true
+							if tv, ok := p.info.Types[rhs]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+								if val, ok := constant.Int64Val(tv.Value); ok && val >= 0 {
+									nonNegVars[v] = true
+								}
+							}
+						}
+					}
+				}
+				handleRel(bin.X, bin.Y, op)
+				// Also handle flipped comparisons: bound > v -> v < bound.
+				var flipped token.Token
+				switch op {
+				case token.LSS:
+					flipped = token.GTR
+				case token.LEQ:
+					flipped = token.GEQ
+				case token.GTR:
+					flipped = token.LSS
+				case token.GEQ:
+					flipped = token.LEQ
+				}
+				if flipped != 0 {
+					handleRel(bin.Y, bin.X, flipped)
+				}
+			}
+			for v := range hasUpper {
+				if hasLower[v] || nonNegVars[v] {
+					safeVars[v] = true
+				}
+			}
+		}
+
+		bodyExits := func(body *ast.BlockStmt) bool {
+			if body == nil || len(body.List) == 0 {
+				return false
+			}
+			switch last := body.List[len(body.List)-1].(type) {
+			case *ast.ReturnStmt, *ast.BranchStmt:
+				return true
+			case *ast.ExprStmt:
+				// cx.Throw* or panic
+				if call, ok := ast.Unparen(last.X).(*ast.CallExpr); ok {
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						return fun.Name == "panic"
+					case *ast.SelectorExpr:
+						return strings.HasPrefix(fun.Sel.Name, "Throw")
+					}
+				}
+			}
+			return false
+		}
+
 		flaggedConvs := map[string][]string{}
 		for _, p := range prog.pkgs {
-			if !isRuntimeModulePkg(p.path) {
+			if !isRuntimeModulePkg(p.path) || p.path == modulePath+"/internal/limits" {
 				continue
 			}
 			for _, file := range p.files {
+				if isDebugOrValidateFunc(&p, file, &ast.FuncDecl{Name: ast.NewIdent("")}) {
+					continue
+				}
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(&p, file, fn) {
 						continue
 					}
 					owner := shortOwner(&p, fn)
-					ast.Inspect(fn.Body, func(n ast.Node) bool {
-						call, ok := n.(*ast.CallExpr)
-						if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
+
+					checkExprs := func(root ast.Node, safeVars, nonNegVars map[*types.Var]bool) {
+						if root == nil {
+							return
+						}
+						ast.Inspect(root, func(n ast.Node) bool {
+							call, ok := n.(*ast.CallExpr)
+							if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
+								return true
+							}
+							dst, ok := p.info.TypeOf(call.Fun).Underlying().(*types.Basic)
+							if !ok || (dst.Kind() != types.Int && dst.Kind() != types.Uint) {
+								return true
+							}
+							src, ok := p.info.TypeOf(call.Args[0]).Underlying().(*types.Basic)
+							if !ok {
+								return true
+							}
+							narrowing := false
+							switch dst.Kind() {
+							case types.Int:
+								narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64 || src.Kind() == types.Uint32
+							case types.Uint:
+								narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64
+							}
+							if !narrowing {
+								return true
+							}
+							if isBoundedIntExpr(&p, call.Args[0], dst.Kind(), safeVars, nonNegVars, 0) {
+								return true
+							}
+							if _, ok := narrowingIntAllowlist[owner]; ok {
+								flaggedConvs[owner] = append(flaggedConvs[owner], p.fset.Position(call.Pos()).String())
+							} else {
+								t.Errorf("%v: %s narrows %s to %s; keep wider type or check/bound for 32-bit targets", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
+							}
 							return true
+						})
+					}
+
+					invalidate := func(safeVars, nonNegVars map[*types.Var]bool, root ast.Node) {
+						if root == nil {
+							return
 						}
-						dst, ok := p.info.TypeOf(call.Fun).Underlying().(*types.Basic)
-						if !ok || (dst.Kind() != types.Int && dst.Kind() != types.Uint) {
+						ast.Inspect(root, func(n ast.Node) bool {
+							switch s := n.(type) {
+							case *ast.AssignStmt:
+								for _, lhs := range s.Lhs {
+									if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+										if v, ok := p.info.Uses[id].(*types.Var); ok {
+											delete(safeVars, v)
+											delete(nonNegVars, v)
+										}
+									}
+								}
+							case *ast.IncDecStmt:
+								if id, ok := ast.Unparen(s.X).(*ast.Ident); ok {
+									if v, ok := p.info.Uses[id].(*types.Var); ok {
+										delete(safeVars, v)
+										delete(nonNegVars, v)
+									}
+								}
+							}
 							return true
+						})
+					}
+
+					var walkStmts func(stmts []ast.Stmt, parentSafe, parentNonNeg map[*types.Var]bool)
+					walkStmts = func(stmts []ast.Stmt, parentSafe, parentNonNeg map[*types.Var]bool) {
+						safeVars := maps.Clone(parentSafe)
+						if safeVars == nil {
+							safeVars = map[*types.Var]bool{}
 						}
-						src, ok := p.info.TypeOf(call.Args[0]).Underlying().(*types.Basic)
-						if !ok {
-							return true
+						nonNegVars := maps.Clone(parentNonNeg)
+						if nonNegVars == nil {
+							nonNegVars = map[*types.Var]bool{}
 						}
-						narrowing := false
-						switch dst.Kind() {
-						case types.Int:
-							narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64 || src.Kind() == types.Uint32
-						case types.Uint:
-							narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64
+						for _, stmt := range stmts {
+							switch s := stmt.(type) {
+							case *ast.AssignStmt:
+								for _, rhs := range s.Rhs {
+									checkExprs(rhs, safeVars, nonNegVars)
+								}
+								if (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) && len(s.Lhs) == len(s.Rhs) {
+									for j, lhs := range s.Lhs {
+										if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+											var v *types.Var
+											if def, ok := p.info.Defs[id].(*types.Var); ok {
+												v = def
+											} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+												v = use
+											}
+											if v != nil {
+												delete(safeVars, v)
+												delete(nonNegVars, v)
+												if isBoundedIntExpr(&p, s.Rhs[j], types.Int, safeVars, nonNegVars, 0) {
+													safeVars[v] = true
+												}
+												if isNonNegExpr(&p, s.Rhs[j], nonNegVars) {
+													nonNegVars[v] = true
+												}
+											}
+										}
+									}
+								} else {
+									invalidate(safeVars, nonNegVars, s)
+								}
+							case *ast.IfStmt:
+								if s.Init != nil {
+									walkStmts([]ast.Stmt{s.Init}, safeVars, nonNegVars)
+									invalidate(safeVars, nonNegVars, s.Init)
+								}
+								checkExprs(s.Cond, safeVars, nonNegVars)
+								thenSafe := maps.Clone(safeVars)
+								thenNonNeg := maps.Clone(nonNegVars)
+								extractGuardedVars(&p, s.Cond, true, thenSafe, thenNonNeg)
+								walkStmts(s.Body.List, thenSafe, thenNonNeg)
+								if s.Else != nil {
+									elseSafe := maps.Clone(safeVars)
+									elseNonNeg := maps.Clone(nonNegVars)
+									extractGuardedVars(&p, s.Cond, false, elseSafe, elseNonNeg)
+									if blk, ok := s.Else.(*ast.BlockStmt); ok {
+										walkStmts(blk.List, elseSafe, elseNonNeg)
+									} else {
+										walkStmts([]ast.Stmt{s.Else}, elseSafe, elseNonNeg)
+									}
+								}
+								if bodyExits(s.Body) {
+									extractGuardedVars(&p, s.Cond, false, safeVars, nonNegVars)
+								}
+								invalidate(safeVars, nonNegVars, s.Body)
+								if s.Else != nil {
+									invalidate(safeVars, nonNegVars, s.Else)
+								}
+							case *ast.BlockStmt:
+								walkStmts(s.List, safeVars, nonNegVars)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.ForStmt:
+								loopSafe := maps.Clone(safeVars)
+								loopNonNeg := maps.Clone(nonNegVars)
+								invalidate(loopSafe, loopNonNeg, s.Body)
+								invalidate(loopSafe, loopNonNeg, s.Post)
+								if s.Init != nil {
+									walkStmts([]ast.Stmt{s.Init}, loopSafe, loopNonNeg)
+								}
+								checkExprs(s.Cond, loopSafe, loopNonNeg)
+								if s.Cond != nil {
+									extractGuardedVars(&p, s.Cond, true, loopSafe, loopNonNeg)
+								}
+								checkExprs(s.Post, loopSafe, loopNonNeg)
+								walkStmts(s.Body.List, loopSafe, loopNonNeg)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.RangeStmt:
+								checkExprs(s.X, safeVars, nonNegVars)
+								loopSafe := maps.Clone(safeVars)
+								loopNonNeg := maps.Clone(nonNegVars)
+								invalidate(loopSafe, loopNonNeg, s.Body)
+								walkStmts(s.Body.List, loopSafe, loopNonNeg)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.SwitchStmt:
+								if s.Init != nil {
+									checkExprs(s.Init, safeVars, nonNegVars)
+								}
+								checkExprs(s.Tag, safeVars, nonNegVars)
+								walkStmts(s.Body.List, safeVars, nonNegVars)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.TypeSwitchStmt:
+								if s.Init != nil {
+									checkExprs(s.Init, safeVars, nonNegVars)
+								}
+								checkExprs(s.Assign, safeVars, nonNegVars)
+								walkStmts(s.Body.List, safeVars, nonNegVars)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.CaseClause:
+								for _, e := range s.List {
+									checkExprs(e, safeVars, nonNegVars)
+								}
+								walkStmts(s.Body, safeVars, nonNegVars)
+							case *ast.SelectStmt:
+								walkStmts(s.Body.List, safeVars, nonNegVars)
+								invalidate(safeVars, nonNegVars, s)
+							case *ast.CommClause:
+								checkExprs(s.Comm, safeVars, nonNegVars)
+								walkStmts(s.Body, safeVars, nonNegVars)
+							case *ast.LabeledStmt:
+								walkStmts([]ast.Stmt{s.Stmt}, safeVars, nonNegVars)
+							default:
+								checkExprs(stmt, safeVars, nonNegVars)
+								invalidate(safeVars, nonNegVars, stmt)
+							}
 						}
-						if !narrowing {
-							return true
-						}
-						if _, ok := narrowingIntAllowlist[owner]; ok {
-							flaggedConvs[owner] = append(flaggedConvs[owner], p.fset.Position(call.Pos()).String())
-						} else {
-							t.Errorf("%v: %s narrows %s to %s; keep wider type or check/bound for 32-bit targets", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
-						}
-						return true
-					})
+					}
+					walkStmts(fn.Body.List, nil, nil)
 				}
 			}
 		}

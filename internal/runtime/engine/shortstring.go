@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -93,7 +94,7 @@ func (cx *ExecutionContext) trimShortString(s heap.Value, start, end bool) heap.
 		trimmed, trimmedN = shortstrings.TrimASCII(data, n, start, end)
 	} else {
 		text := shortstrings.String(data, n)
-		part := xstrings.TrimWhiteSpace(nil, text, start, end)
+		part := xstrings.TrimWhiteSpace(poll.Bounded, text, start, end)
 		trimmedN = len(part)
 		if trimmedN == n {
 			return s

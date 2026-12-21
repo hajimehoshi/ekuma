@@ -17,7 +17,7 @@ import (
 var defaultRegionLocales = sync.OnceValue(func() map[string]string {
 	m := map[string]string{}
 	for i := range cldr.AvailableLocales.Len() {
-		t, ok := Parse(nil, cldr.AvailableLocales.At(i))
+		t, ok := Parse(poll.Bounded, cldr.AvailableLocales.At(i))
 		if !ok || t.Script == "" || t.Region == "" || len(t.Variants) > 0 {
 			continue
 		}
@@ -26,7 +26,7 @@ var defaultRegionLocales = sync.OnceValue(func() map[string]string {
 			Region:   t.Region,
 		}
 		if max, ok := AddLikelySubtags(short); ok && max.Script == t.Script {
-			m[short.String(nil)] = t.String(nil)
+			m[short.String(poll.Bounded)] = t.String(poll.Bounded)
 		}
 	}
 	return m
@@ -199,7 +199,7 @@ func newRegionalLocale(name string, id LanguageID) regionalLocale {
 		name:         name,
 		script:       id.Script,
 		region:       id.Region,
-		paradigm:     paradigmLocales()[id.String(nil)],
+		paradigm:     paradigmLocales()[id.String(poll.Bounded)],
 		likelyRegion: ok && id.Region == likely.Region,
 	}
 }
@@ -221,18 +221,18 @@ type likelyIndex map[string]*languageLocales
 var paradigmLocales = sync.OnceValue(func() map[string]bool {
 	locales := map[string]bool{}
 	for i := range cldr.ParadigmLocales.Len() {
-		t, ok := Parse(nil, cldr.ParadigmLocales.At(i))
+		t, ok := Parse(poll.Bounded, cldr.ParadigmLocales.At(i))
 		if !ok {
 			continue
 		}
 		max, _ := AddLikelySubtags(t.LanguageID)
-		locales[max.String(nil)] = true
+		locales[max.String(poll.Bounded)] = true
 	}
 	return locales
 })
 
 func (index likelyIndex) add(name string) {
-	t, ok := Parse(nil, name)
+	t, ok := Parse(poll.Bounded, name)
 	if !ok || t.Language == "und" || len(t.Variants) != 0 {
 		return
 	}
@@ -297,7 +297,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 	bestDistance := cldr.DefaultScriptDistance
 	var best regionalLocale
 	if prefix != "" {
-		if p, ok := Parse(nil, prefix); ok {
+		if p, ok := Parse(poll.Bounded, prefix); ok {
 			have, ok := AddLikelySubtags(p.LanguageID)
 			if ok && have.Language == language {
 				candidate := scriptRegion{
@@ -477,7 +477,7 @@ func fromHost(s string) (string, bool) {
 	if base == "" || base == "C" || base == "POSIX" {
 		return "", false
 	}
-	t, ok := Parse(nil, base)
+	t, ok := Parse(poll.Bounded, base)
 	if !ok {
 		return "", false
 	}
@@ -489,7 +489,7 @@ func fromHost(s string) (string, bool) {
 			t.LanguageID.Script = "Cyrl"
 		}
 	}
-	return BestAvailableLocale(nil, t.Canonicalize(nil).WithoutUnicode().String(nil))
+	return BestAvailableLocale(poll.Bounded, t.Canonicalize(poll.Bounded).WithoutUnicode().String(poll.Bounded))
 }
 
 // parent returns the parent locale of the CLDR locale l in the inheritance chain of CLDR,
@@ -509,7 +509,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 	if p, ok := cldr.ParentLocales.Lookup(s); ok && (!collation || p != "und") {
 		return CLDR(p), true
 	}
-	t, ok := Parse(nil, s)
+	t, ok := Parse(poll.Bounded, s)
 	if !ok {
 		return "und", true
 	}
@@ -532,7 +532,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 	default:
 		return "und", true
 	}
-	return CLDR(id.String(nil)), true
+	return CLDR(id.String(poll.Bounded)), true
 }
 
 // LookupField returns the field key of the records in m for the CLDR locale l, inheriting

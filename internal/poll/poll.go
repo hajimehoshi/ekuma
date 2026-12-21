@@ -29,6 +29,19 @@ type Noop struct{}
 func (Noop) Poll()       {}
 func (Noop) isPollMode() {}
 
+// Bounded is a no-op [Poller] for operations whose input size is statically bounded.
+var Bounded Poller = Noop{}
+
+// Span is a slice bounded to at most [ChunkFor] elements.
+type Span[T any] []T
+
+// NewSpan wraps s as a bounded [Span].
+// Callers must ensure len(s) <= [ChunkFor][T]().
+func NewSpan[T any](s []T) Span[T] {
+	checkSpan(s)
+	return Span[T](s)
+}
+
 // Active wraps a [Poller] to satisfy [Mode]. A nil Poller is a no-op.
 type Active struct {
 	Poller Poller
@@ -108,7 +121,7 @@ func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
 // BeforeAllocBytes polls before reserving bytes bytes.
 // A nil poller is ignored.
 func BeforeAllocBytes(p Poller, bytes int64) {
-	if p != nil {
+	if p != nil && p != Bounded {
 		chargeAllocBytes(p, bytes)
 	}
 }
@@ -116,7 +129,7 @@ func BeforeAllocBytes(p Poller, bytes int64) {
 // BeforeAllocFor polls before reserving n elements of type T.
 // A nil poller is ignored.
 func BeforeAllocFor[T any, N ~int | ~int64 | ~uint32](p Poller, n N) {
-	if p != nil {
+	if p != nil && p != Bounded {
 		chargeAllocElems(p, int64(n), int(unsafe.Sizeof(*new(T))))
 	}
 }
@@ -248,7 +261,7 @@ func Copy[T any](poller Poller, dst, src []T) int {
 func copySlow[T any](poller Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
 	chunk := ChunkFor[T]()
-	if poller == nil || n <= chunk {
+	if poller == nil || poller == Bounded || n <= chunk {
 		return copy(dst, src)
 	}
 	for len(src) > chunk && len(dst) > chunk {
@@ -264,7 +277,7 @@ func copySlow[T any](poller Poller, dst, src []T) int {
 // A nil poller is ignored.
 func CopyString[S ~string](poller Poller, dst []byte, src S) int {
 	n := min(len(dst), len(src))
-	if poller == nil || n <= Chunk {
+	if poller == nil || poller == Bounded || n <= Chunk {
 		return copy(dst, src)
 	}
 	for len(src) > Chunk && len(dst) > Chunk {
@@ -314,7 +327,7 @@ func Clear[T any](poller Poller, s []T) {
 
 //go:noinline
 func clearSlow[T any](poller Poller, s []T) {
-	if poller == nil {
+	if poller == nil || poller == Bounded {
 		clear(s)
 		return
 	}

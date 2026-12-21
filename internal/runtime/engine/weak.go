@@ -185,7 +185,7 @@ func (q *finalizationQueue) detachRegistry(c *cellCleanups) []runtime.Cleanup {
 		return nil
 	}
 	q.registries.Delete(c)
-	q.registries.ShrinkIfNeeded(nil, minShrinkMapPeak)
+	q.registries.ShrinkIfNeeded(poll.Noop{}, minShrinkMapPeak)
 	var toStop []runtime.Cleanup
 	toStop = q.targets.detachOwner(c, &c.targets, minShrinkMapPeak, toStop)
 	toStop = q.tokens.detachOwner(c, &c.tokens, minShrinkMapPeak, toStop)
@@ -277,7 +277,7 @@ func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 func (q *finalizationQueue) pop() (weak.Pointer[heap.Object], bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	w, ok := q.dead.Pop(nil, maxIdleDeadCells)
+	w, ok := q.dead.Pop(poll.Noop{}, maxIdleDeadCells)
 	if !ok {
 		q.pending.Store(false)
 		return weak.Pointer[heap.Object]{}, false

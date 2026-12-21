@@ -2,10 +2,6 @@
 # Format: <symbol>\t<justification> (sorted lexicographically).
 builtin.arrayToSpliced.append	newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
-bytecode.disassembler.code	debug disassembler only (not invoked on JS execution)
-bytecode.validateFunc	bytecode validator only
-bytecode.validator.handlers	bytecode validator only
-datetime.PrimaryZones	bounded by static IANA primary time zone list
 datetime.parseTZifBlock	parses a single host TZif block
 ekuma.Realm.newSyntheticModule	context-free host API (no poller)
 ekuma.enterSyncValueMap	context-free host API (no poller)
@@ -75,5 +71,4 @@ runtime/internal/heap.newTailObjectWithStorage	room hints poll before allocation
 runtime/internal/heap.weakPrims.grow	small weak primitive tables below weakPrimPollThreshold
 waiterlist.list.sweep	runs under shared data block mutex without a poller
 wtf8.Buffer.Grow	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
-wtf8.Concat	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
 wtf8.LimitedBuffer.Grow	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E

@@ -236,7 +236,7 @@ func zonedDateTimeUntilNative(name string) engine.NativeFunc {
 func zonedDateTimeToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisZonedDateTime(cx, this, name)
-		return cx.NewString(wtf8.String(temporal.TemporalZonedDateTimeToString(s.ns, s.tz, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto, temporal.ShowTimeZoneAuto, true)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalZonedDateTimeToString(s.ns, s.tz, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto, temporal.ShowTimeZoneAuto, true)))
 	}
 }
 
@@ -271,7 +271,7 @@ func zonedDateTimeCompare(cx *engine.ExecutionContext, this value.Value, args []
 }
 
 func zonedDateTimeTimeZoneId(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	return cx.NewString(wtf8.String(thisZonedDateTime(cx, this, "timeZoneId").tz.ID()))
+	return cx.NewString(wtf8.FromASCII(thisZonedDateTime(cx, this, "timeZoneId").tz.ID()))
 }
 
 func zonedDateTimeEpochMilliseconds(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -301,7 +301,7 @@ func zonedDateTimeOffsetNanoseconds(cx *engine.ExecutionContext, this value.Valu
 
 func zonedDateTimeOffset(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisZonedDateTime(cx, this, "offset")
-	return cx.NewString(wtf8.String(temporal.FormatUTCOffsetNanoseconds(s.tz.OffsetNanosecondsFor(s.ns))))
+	return cx.NewString(wtf8.FromASCII(temporal.FormatUTCOffsetNanoseconds(s.tz.OffsetNanosecondsFor(s.ns))))
 }
 
 func zonedDateTimeWith(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -416,7 +416,7 @@ func zonedDateTimeToString(cx *engine.ExecutionContext, this value.Value, args [
 	checkToStringUnit(cx, unit)
 	p := temporal.ToSecondsStringPrecisionRecord(unit, digits)
 	epochNs := temporal.RoundTemporalInstant(s.ns, p.Increment, p.Unit, mode)
-	return cx.NewString(wtf8.String(temporal.TemporalZonedDateTimeToString(epochNs, s.tz, s.cal, p.Precision, showCalendar, showTimeZone, showOffset)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalZonedDateTimeToString(epochNs, s.tz, s.cal, p.Precision, showCalendar, showTimeZone, showOffset)))
 }
 
 func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -496,7 +496,7 @@ var (
 )
 
 func temporalNowTimeZoneId(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	return cx.NewString(wtf8.String(SystemTimeZone(cx).ID()))
+	return cx.NewString(wtf8.FromASCII(SystemTimeZone(cx).ID()))
 }
 
 func temporalNowInstant(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

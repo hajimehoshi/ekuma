@@ -8,11 +8,12 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // parseLocale parses l as a BCP 47 locale tag, falling back to "und" if invalid.
 func parseLocale(l string) locale.Tag {
-	if t, ok := locale.Parse(nil, l); ok {
+	if t, ok := locale.Parse(poll.Bounded, l); ok {
 		return t
 	}
 	return locale.Tag{Language: "und"}
@@ -339,7 +340,7 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 		g = generatorFor(t, cal)
 		d = g.data
 	} else {
-		d = localeDataFor(locale.DataLocale(t.BaseName(nil)), cal)
+		d = localeDataFor(locale.DataLocale(t.BaseName(poll.Bounded)), cal)
 	}
 	var p pattern
 	if dateStyle != "" {

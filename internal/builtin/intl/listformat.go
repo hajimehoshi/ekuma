@@ -201,8 +201,8 @@ func resolvedOptions(cx *engine.ExecutionContext, kv ...string) value.Value {
 	vals := valueStorage[:0]
 	for i := 0; i < len(kv); i += 2 {
 		if kv[i+1] != "" {
-			keys = append(keys, value.NamedKey(cx.Intern(wtf8.String(kv[i]))))
-			vals = append(vals, cx.NewString(wtf8.String(kv[i+1])))
+			keys = append(keys, value.NamedKey(cx.Intern(wtf8.FromASCII(kv[i]))))
+			vals = append(vals, cx.NewString(wtf8.FromASCII(kv[i+1])))
 		}
 	}
 	return value.ObjectValue(cx.NewObjectFromProperties(keys, vals))

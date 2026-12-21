@@ -157,7 +157,7 @@ func toDurationRecord(cx *engine.ExecutionContext, v value.Value) duration.Durat
 	any := false
 	// The fields in the alphabetical order of their names.
 	for _, i := range []int{duration.Days, duration.Hours, duration.Microseconds, duration.Milliseconds, duration.Minutes, duration.Months, duration.Nanoseconds, duration.Seconds, duration.Weeks, duration.Years} {
-		x := cx.Get(o, value.NamedKey(cx.Intern(wtf8.String(duration.Units[i]))))
+		x := cx.Get(o, value.NamedKey(cx.Intern(wtf8.FromASCII(duration.Units[i]))))
 		if x.IsUndefined() {
 			continue
 		}

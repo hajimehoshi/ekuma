@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
@@ -251,7 +252,7 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 // wrapGMT returns the offset s in the GMT format of the locale.
 func (z *zoneFormatter) wrapGMT(s string) string {
 	z.initGMT()
-	return formatMessage(z.gmtFormat, number.Transliterate(nil, z.digits, s))
+	return formatMessage(z.gmtFormat, number.Transliterate(poll.Bounded, z.digits, s))
 }
 
 // padUint returns n in decimal with at least w digits.

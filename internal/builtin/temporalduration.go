@@ -325,7 +325,7 @@ func durationAddNative(name string) engine.NativeFunc {
 //go:noinline
 func durationToJSONNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-		return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&thisDuration(cx, this, name).d, temporal.PrecisionAuto)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalDurationToString(&thisDuration(cx, this, name).d, temporal.PrecisionAuto)))
 	}
 }
 
@@ -538,7 +538,7 @@ func durationToString(cx *engine.ExecutionContext, this value.Value, args []valu
 	}
 	p := temporal.ToSecondsStringPrecisionRecord(unit, digits)
 	if p.Unit == temporal.UnitNanosecond && p.Increment == 1 {
-		return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&d, p.Precision)))
+		return cx.NewString(wtf8.FromASCII(temporal.TemporalDurationToString(&d, p.Precision)))
 	}
 	largest := temporal.DefaultTemporalLargestUnit(&d)
 	id := temporal.ToInternalDurationRecord(&d)
@@ -547,5 +547,5 @@ func durationToString(cx *engine.ExecutionContext, this value.Value, args []valu
 	id = temporal.CombineDateAndTimeDuration(id.Date, t)
 	rd, err := temporal.TemporalDurationFromInternal(id, temporal.LargerOfTwoTemporalUnits(largest, temporal.UnitSecond))
 	check(cx, err)
-	return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&rd, p.Precision)))
+	return cx.NewString(wtf8.FromASCII(temporal.TemporalDurationToString(&rd, p.Precision)))
 }

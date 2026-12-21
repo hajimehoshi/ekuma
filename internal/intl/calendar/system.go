@@ -6,6 +6,7 @@ package calendar
 import (
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
 
@@ -84,7 +85,7 @@ func (g gregorian) newYear(y int) int64 {
 
 func (g gregorian) yearOf(d int64) int {
 	y, _, _ := isoDate(d)
-	return int(y) + g.offset
+	return limits.NarrowInt(y) + g.offset
 }
 
 func (g gregorian) monthsInYear(y int) int {
@@ -114,7 +115,7 @@ func (c coptic) newYear(y int) int64 {
 }
 
 func (c coptic) yearOf(d int64) int {
-	return int(floorDiv(4*(d-c.epoch)+1463, 1461))
+	return limits.NarrowInt(floorDiv(4*(d-c.epoch)+1463, 1461))
 }
 
 func (c coptic) monthsInYear(y int) int {
@@ -155,7 +156,7 @@ func (indian) newYear(y int) int64 {
 
 func (c indian) yearOf(d int64) int {
 	iy, _, _ := isoDate(d)
-	y := int(iy) - 78
+	y := limits.NarrowInt(iy) - 78
 	if d < c.newYear(y) {
 		y--
 	}
@@ -206,7 +207,7 @@ func (persian) newYear(y int) int64 {
 }
 
 func (c persian) yearOf(d int64) int {
-	y := int(1 + floorDiv(33*(d-persianEpoch)+3, 12053))
+	y := limits.NarrowInt(1 + floorDiv(33*(d-persianEpoch)+3, 12053))
 	for d < c.newYear(y) {
 		y--
 	}
@@ -258,7 +259,7 @@ func (c tabularHijri) newYear(y int) int64 {
 }
 
 func (c tabularHijri) yearOf(d int64) int {
-	y := int(floorDiv(30*(d-c.epoch)+10646, 10631))
+	y := limits.NarrowInt(floorDiv(30*(d-c.epoch)+10646, 10631))
 	for d < c.newYear(y) {
 		y--
 	}

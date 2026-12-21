@@ -1199,8 +1199,8 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 	var p poll.Pacer
 	var weights []uint32
 	var afterVariable bool
-	for _, e := range root.appendCEs(nil, &buf, s, &p) {
-		p.Steps(nil, pollWeight)
+	for _, e := range root.appendCEs(poll.Noop{}, &buf, s, &p) {
+		p.Steps(poll.Noop{}, pollWeight)
 		if e.primary() != 0 {
 			afterVariable = e.variable()
 		}

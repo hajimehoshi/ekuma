@@ -25,7 +25,7 @@ func (cx *ExecutionContext) KeyValue(k heap.PropKey) heap.Value {
 // KeyString describes the key k for messages.
 func (ag *agent) KeyString(k heap.PropKey) wtf8.String {
 	if k.Key() == nil {
-		return wtf8.String(strconv.FormatUint(uint64(k.Idx()), 10))
+		return wtf8.FromASCII(strconv.FormatUint(uint64(k.Idx()), 10))
 	}
 	if heap.ObjectKind(k.Key()) == heap.KindSymbol {
 		return "Symbol(" + heap.ObjectRawString(k.Key()) + ")"

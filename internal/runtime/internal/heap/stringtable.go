@@ -663,7 +663,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 
 // SpaceInternIndexString returns the kept, realm-independent interned string for array index i.
 func SpaceInternIndexString(sp *Space, i uint32) Value {
-	s := wtf8.String(strconv.FormatUint(uint64(i), 10))
+	s := wtf8.FromASCII(strconv.FormatUint(uint64(i), 10))
 	o := sp.lookupInterned(s)
 	if o == nil {
 		o = stringTableAdd(&sp.strings, &sp.Poller, s)

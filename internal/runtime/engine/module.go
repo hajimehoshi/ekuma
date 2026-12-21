@@ -207,7 +207,7 @@ func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, e
 
 // BindModule creates a fresh module record of u in the current realm.
 func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Module {
-	return cx.newSourceTextModule(nil, *u, hostDefined, false)
+	return cx.newSourceTextModule(poll.Noop{}, *u, hostDefined, false)
 }
 
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src

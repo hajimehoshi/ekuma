@@ -826,7 +826,7 @@ func storeNumberRange(t *value.TypedArray, vals []value.Value, start, end int) i
 // newTypedArray returns a new typed array of n elements of the type typ on a new ArrayBuffer.
 func newTypedArray(cx *engine.ExecutionContext, proto *value.Object, typ element.Type, n int64) *value.Object {
 	buf := cx.NewArrayBufferObject(cx.Intrinsic(value.IntrinsicArrayBufferPrototype), n*int64(typ.Size()), -1, false)
-	return cx.NewTypedArrayObject(proto, typ, buf, 0, int(n))
+	return cx.NewTypedArrayObject(proto, typ, buf, 0, limits.NarrowInt(n))
 }
 
 // createFromConstructor implements TypedArrayCreateFromConstructor. The access mode is write when write is set.
@@ -965,7 +965,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 			if offset > bl {
 				cx.ThrowRangeError("start offset " + itoa(offset) + " is outside the bounds of the buffer")
 			}
-			return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), -1))
+			return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), limits.NarrowInt(offset), -1))
 		}
 		var newByteLength int64
 		if length.IsUndefined() {
@@ -982,7 +982,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 				cx.ThrowRangeError("invalid typed array length: " + itoa(newLength))
 			}
 		}
-		return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), int(offset), int(newByteLength/int64(size))))
+		return value.ObjectValue(cx.NewTypedArrayObject(proto, typ, first.Object(), limits.NarrowInt(offset), limits.NarrowInt(newByteLength/int64(size))))
 	}
 	if m := cx.GetMethod(first, cx.WellKnownSymbol(value.SymbolIterator)); m != nil {
 		if !typ.IsBigInt() && m == cx.Intrinsic(value.IntrinsicArrayPrototypeValues) {
@@ -1006,7 +1006,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 	o := newTypedArray(cx, proto, typ, n)
 	t := value.TypedArrayData(value.ObjectValue(o))
 	for i := range n {
-		storeAt(cx, o, t, int(i), getAt(cx, src, i))
+		storeAt(cx, o, t, limits.NarrowInt(i), getAt(cx, src, i))
 	}
 	return value.ObjectValue(o)
 }
@@ -1292,11 +1292,11 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 		name := typedArrayNames[typ]
 		p := cx.NewObject(proto)
 		cx.SetIntrinsic(engine.TypedArrayPrototypeIntrinsic(typ), p)
-		c := cx.NewNativeConstructorWithProtoAndState(ctor, wtf8.String(name), 3, nativeTypedArraySubtypeConstructor, typ)
+		c := cx.NewNativeConstructorWithProtoAndState(ctor, wtf8.FromASCII(name), 3, nativeTypedArraySubtypeConstructor, typ)
 		cx.SetIntrinsic(engine.TypedArrayConstructorIntrinsic(typ), c)
 		cx.DefineConstructorPrototype(c, engine.TypedArrayPrototypeIntrinsic(typ))
 		cx.Define(p, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
-		cx.FillBinaryGlobal(wtf8.String(name), c)
+		cx.FillBinaryGlobal(wtf8.FromASCII(name), c)
 		bpe := value.Number(float64(typ.Size()))
 		constant(cx, c, "BYTES_PER_ELEMENT", bpe)
 		constant(cx, p, "BYTES_PER_ELEMENT", bpe)
@@ -1350,7 +1350,7 @@ func typedArrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.
 	n := cx.LengthOfArrayLike(src)
 	o, t := createFromConstructor(cx, c, []value.Value{value.Number(float64(n))}, true)
 	for i := range n {
-		storeAt(cx, o, t, int(i), mapped(getAt(cx, src, i), int(i)))
+		storeAt(cx, o, t, limits.NarrowInt(i), mapped(getAt(cx, src, i), limits.NarrowInt(i)))
 	}
 	return value.ObjectValue(o)
 }
@@ -1400,7 +1400,7 @@ func typedArrayToStringTag(cx *engine.ExecutionContext, this value.Value, args [
 	if t == nil {
 		return value.Undefined
 	}
-	return cx.NewString(wtf8.String(typedArrayNames[t.ElementType()]))
+	return cx.NewString(wtf8.FromASCII(typedArrayNames[t.ElementType()]))
 }
 
 func typedArrayAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

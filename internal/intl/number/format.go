@@ -878,7 +878,7 @@ func (f *Formatter) exponentParts(e int) []Part {
 	}
 	return append(parts, Part{
 		Type:  "exponentInteger",
-		Value: wtf8.OwnedBackedString(Transliterate(nil, f.digits, strconv.Itoa(e))),
+		Value: wtf8.OwnedBackedString(Transliterate(poll.Bounded, f.digits, strconv.Itoa(e))),
 	})
 }
 

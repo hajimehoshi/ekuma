@@ -46,7 +46,7 @@ func (f *fn) destructure(p ast.Pattern, src int32, mode patMode) {
 		f.emit(bytecode.OpMove, v, src, 0)
 		skip := f.emit(bytecode.OpJumpIfNotUndef, 0, v, 0)
 		if id, ok := p.Target.(*ast.Identifier); ok && !id.Parenthesized {
-			f.named(p.Default, v, wtf8.String(id.Name))
+			f.named(p.Default, v, identWTF8(id.Name))
 		} else {
 			f.expr(p.Default, v)
 		}
@@ -308,7 +308,7 @@ func (f *fn) storeElement(ref elementRef, v int32) {
 		if ref.isMember || ref.id.Parenthesized {
 			f.expr(ref.def, v)
 		} else {
-			f.named(ref.def, v, wtf8.String(ref.id.Name))
+			f.named(ref.def, v, identWTF8(ref.id.Name))
 		}
 		f.patch(skip)
 	}

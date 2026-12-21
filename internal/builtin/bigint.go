@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"math/bits"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -147,7 +148,7 @@ func bigIntAsUintN(cx *engine.ExecutionContext, this value.Value, args []value.V
 // truncateBigIntBits returns the low width bits of i in two's complement, interpreted as signed
 // or unsigned, polling periodically over large word slices.
 func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, signed bool) *big.Int {
-	nWords := int((width + bits.UintSize - 1) / bits.UintSize)
+	nWords := limits.NarrowInt((width + bits.UintSize - 1) / bits.UintSize)
 	rem := uint(width % bits.UintSize)
 	topMask := ^big.Word(0)
 	if rem != 0 {
@@ -191,7 +192,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	if !signed {
 		return new(big.Int).SetBits(out)
 	}
-	signWord := int((width - 1) / bits.UintSize)
+	signWord := limits.NarrowInt((width - 1) / bits.UintSize)
 	signBit := big.Word(1) << uint((width-1)%bits.UintSize)
 	if len(out) <= signWord || out[signWord]&signBit == 0 {
 		return new(big.Int).SetBits(out)

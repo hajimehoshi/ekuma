@@ -25,7 +25,7 @@ func (cx *ExecutionContext) link(poller poll.Poller, f *bytecode.Func, script *s
 // linkShared is like [ExecutionContext.link], but leaves f unchanged, so that any number of agents can link f,
 // also at the same time.
 func (cx *ExecutionContext) linkShared(f *bytecode.Func, script *scriptOrModule) *heap.FuncProto {
-	return cx.linkFunc(nil, f, script, false)
+	return cx.linkFunc(poll.Noop{}, f, script, false)
 }
 
 // linkFunc implements [ExecutionContext.link] and [ExecutionContext.linkShared]. consume says
