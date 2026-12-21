@@ -10,4 +10,9 @@ function f() { return f.caller; }
 function g() { return f(); }
 var a = () => f();
 var o = { m() { return f(); } };
-assert.sameValue(String([f.caller === null, f() === null, g() === g, a() === a, o.m() === o.m, f.caller === null].join()), "true,true,true,true,true,true");
+assert.sameValue(f.caller === null, true);
+assert.sameValue(f() === null, true);
+assert.sameValue(g() === g, true);
+assert.sameValue(a() === a, true);
+assert.sameValue(o.m() === o.m, true);
+assert.sameValue(f.caller === null, true);

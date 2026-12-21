@@ -19,4 +19,4 @@ class C {
 	static { out.push("block " + (this[Symbol.metadata] === m)); }
 }
 out.push(has(orig), C[Symbol.metadata] === m);
-assert.sameValue(String(out.join()), "class false,method init true,field true,block true,class init true,false,true");
+assert.compareArray(out, ["class false", "method init true", "field true", "block true", "class init true", false, true]);

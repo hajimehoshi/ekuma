@@ -76,7 +76,7 @@ var vu8 = new Uint8Array(vab);
 var order = [];
 vu8[0] = { valueOf: function () { order.push("v0"); return 7; } };
 vu8[1] = { valueOf: function () { order.push("v1"); vab.transfer(); return 9; } };
-assert.sameValue(order.join(","), "v0,v1");
+assert.compareArray(order, ["v0", "v1"]);
 assert.sameValue(vu8[0], undefined);
 
 // Typed array on a prototype chain.

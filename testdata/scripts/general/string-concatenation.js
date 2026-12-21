@@ -6,7 +6,7 @@ description: "string concatenation"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String("a" + 1 + 2 + "b" + (1 + 2)), "a12b3");
+assert.sameValue("a" + 1 + 2 + "b" + (1 + 2), "a12b3");
 
 const packed = "abcd\u0000xyz";
 const long = packed.concat("12345678", "!");

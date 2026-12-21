@@ -7,4 +7,8 @@ flags: [noStrict]
 ---*/
 
 var o = JSON.parse('{"9999999":1,"1":2,"x":3,"0":4,"9999999":5,"1":6}');
-assert.sameValue(String(Object.keys(o).map(function(k) { return k + "=" + o[k]; }).join()), "0=4,1=6,9999999=5,x=3");
+assert.compareArray(Object.keys(o), ["0", "1", "9999999", "x"]);
+assert.sameValue(o[0], 4);
+assert.sameValue(o[1], 6);
+assert.sameValue(o[9999999], 5);
+assert.sameValue(o.x, 3);

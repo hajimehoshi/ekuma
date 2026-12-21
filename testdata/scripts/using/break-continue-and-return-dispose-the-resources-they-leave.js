@@ -16,4 +16,4 @@ for (var i = 0; i < 2; i++) {
 	break;
 }
 (function () { using b = res("b"); { using c = res("c"); return; } })();
-assert.sameValue(String(log.join()), "a0,a1,c,b");
+assert.compareArray(log, ["a0", "a1", "c", "b"]);

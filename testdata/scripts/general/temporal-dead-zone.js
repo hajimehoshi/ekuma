@@ -6,4 +6,5 @@ description: "temporal dead zone"
 flags: [noStrict]
 ---*/
 
-var r; try { x; let x = 1; } catch (e) { r = e instanceof ReferenceError; } assert.sameValue(String(r), "true");
+var r; try { x; let x = 1; } catch (e) { r = e instanceof ReferenceError; }
+assert.sameValue(r, true);

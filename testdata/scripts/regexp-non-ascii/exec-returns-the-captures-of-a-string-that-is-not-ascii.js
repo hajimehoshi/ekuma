@@ -11,11 +11,18 @@ assert.sameValue(m[0], "the quick brown ᶠᵒˣ");
 assert.sameValue(m.index, 0);
 
 m = /(ᵒ)(z)?(ˣ)/.exec(u);
-assert.sameValue([m[0], m[1], m[2], m[3], m.index].join("|"), "ᵒˣ|ᵒ||ˣ|17");
+assert.sameValue(m[0], "ᵒˣ");
+assert.sameValue(m[1], "ᵒ");
+assert.sameValue(m[2], undefined);
+assert.sameValue(m[3], "ˣ");
+assert.sameValue(m.index, 17);
 assert.sameValue(m[2], undefined);
 
 m = /(ᵍ)()$/.exec(u);
-assert.sameValue([m[1], m[2], m[2].length, m.index].join("|"), "ᵍ||0|43");
+assert.sameValue(m[1], "ᵍ");
+assert.sameValue(m[2], "");
+assert.sameValue(m[2].length, 0);
+assert.sameValue(m.index, 43);
 
 m = /[^]*/.exec(u);
 assert.sameValue(m[0], u);
@@ -23,7 +30,9 @@ assert.sameValue(m[0], u);
 // Code unit indices count a supplementary character as two.
 var t = "ab😀cd😀efghij";
 m = /(c)(d😀e)/.exec(t);
-assert.sameValue([m[1], m[2], m.index].join("|"), "c|d😀e|4");
+assert.sameValue(m[1], "c");
+assert.sameValue(m[2], "d😀e");
+assert.sameValue(m.index, 4);
 
 var g = /ᵒ/g;
 assert.sameValue(g.exec(u).index, 17);

@@ -26,8 +26,6 @@ var strings = [
 	prepended,
 	appended + "é",
 ];
-var r = [];
 for (var k = 0; k < 3; k++) {
-	r.push(strings.map(len).join());
+	assert.compareArray(strings.map(len), [44, 31, 38, 3, 3, 0, 80, 80, 81]);
 }
-assert.sameValue(r.join(" "), "44,31,38,3,3,0,80,80,81 44,31,38,3,3,0,80,80,81 44,31,38,3,3,0,80,80,81");

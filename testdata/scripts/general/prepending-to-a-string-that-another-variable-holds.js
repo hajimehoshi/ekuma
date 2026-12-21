@@ -19,6 +19,15 @@ r = "Q" + r;
 var q = "";
 for (var i = 0; i < 40; i++) q = "cd" + q;
 var qq = q + q;
-assert.sameValue(String([t.slice(0, 3), u.slice(0, 3), g.slice(-2), r.slice(0, 3), s.slice(0, 2), w.slice(-3), v.length,
-	v.slice(79, 84), t === "X" + s, u === "Y" + "ab".repeat(40),
-	e === "ab".repeat(40) + "X" + "ab".repeat(40), qq === "cd".repeat(80)].join(" ")), "Xab Yab bG Qab ab abZ 162 abXab true true true true");
+assert.sameValue(t.slice(0, 3), "Xab");
+assert.sameValue(u.slice(0, 3), "Yab");
+assert.sameValue(g.slice(-2), "bG");
+assert.sameValue(r.slice(0, 3), "Qab");
+assert.sameValue(s.slice(0, 2), "ab");
+assert.sameValue(w.slice(-3), "abZ");
+assert.sameValue(v.length, 162);
+assert.sameValue(v.slice(79, 84), "abXab");
+assert.sameValue(t === "X" + s, true);
+assert.sameValue(u === "Y" + "ab".repeat(40), true);
+assert.sameValue(e === "ab".repeat(40) + "X" + "ab".repeat(40), true);
+assert.sameValue(qq === "cd".repeat(80), true);

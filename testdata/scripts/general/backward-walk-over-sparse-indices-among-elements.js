@@ -17,6 +17,6 @@ var visited = [];
 a.reduceRight(function (_, v, i) {
   visited.push(i + ":" + v);
 }, 0);
-assert.sameValue(visited.join(), "1000:z,6:6,5:y,2:x,1:1,0:0");
+assert.compareArray(visited, ["1000:z", "6:6", "5:y", "2:x", "1:1", "0:0"]);
 assert.sameValue(a.lastIndexOf("y"), 5);
 assert.sameValue(a.lastIndexOf("x"), 2);

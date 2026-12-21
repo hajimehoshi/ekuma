@@ -8,4 +8,5 @@ flags: [noStrict]
 
 var g;
 switch (1) { case 0: let x = 1; case 1: g = () => x; }
-var r; try { g(); } catch (e) { r = e.name; } assert.sameValue(String(r), "ReferenceError");
+var r; try { g(); } catch (e) { r = e.name; }
+assert.sameValue(r, "ReferenceError");

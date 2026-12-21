@@ -5,13 +5,6 @@
 description: "Calls of exec, replace, match, and split whose results are unused leave lastIndex and the legacy RegExp properties as the calls whose results are stored do"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 function runExec(discard) {
 	var re = /(a+)(b+)/g;
 	var s = "xxaabbb yyab zz";
@@ -24,7 +17,7 @@ function runExec(discard) {
 			var _ = re.exec(s);
 		}
 		indices.push(re.lastIndex);
-		statics.push([RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":"));
+		statics.push(RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext);
 	}
 	return indices.concat(statics);
 }
@@ -59,6 +52,6 @@ function runMatchSplit(discard) {
 	return [reG.lastIndex, RegExp.$1, RegExp.lastMatch, RegExp.input];
 }
 
-assertArray(runExec(true), runExec(false));
-assertArray(runReplace(true), runReplace(false));
-assertArray(runMatchSplit(true), runMatchSplit(false));
+assert.compareArray(runExec(true), runExec(false));
+assert.compareArray(runReplace(true), runReplace(false));
+assert.compareArray(runMatchSplit(true), runMatchSplit(false));

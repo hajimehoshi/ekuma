@@ -6,4 +6,6 @@ description: "this in sloppy and strict functions"
 flags: [noStrict]
 ---*/
 
-function s() { return this === globalThis; } function t() { "use strict"; return this === undefined; } assert.sameValue(String(s() + ":" + t()), "true:true");
+function s() { return this === globalThis; } function t() { "use strict"; return this === undefined; }
+assert.sameValue(s(), true);
+assert.sameValue(t(), true);

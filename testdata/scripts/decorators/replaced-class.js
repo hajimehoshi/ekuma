@@ -16,4 +16,4 @@ class C {
 	static { inner = C; out.push(this === C); }
 }
 out.push(C === inner, C !== orig, Object.hasOwn(C, "s"), Object.hasOwn(orig, "s"));
-assert.sameValue(String(out.join()), "true,true,true,true,true,false");
+assert.compareArray(out, [true, true, true, true, true, false]);

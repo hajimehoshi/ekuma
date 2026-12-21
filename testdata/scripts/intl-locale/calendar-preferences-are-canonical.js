@@ -6,4 +6,4 @@ description: "Intl.Locale.prototype.getCalendars canonicalizes the calendars of 
 ---*/
 
 const calendars = new Intl.Locale("ar-SA").getCalendars();
-assert.sameValue(calendars.join(), "gregory,islamic-umalqura,islamic-civil");
+assert.compareArray(calendars, ["gregory", "islamic-umalqura", "islamic-civil"]);

@@ -7,4 +7,8 @@ flags: [noStrict]
 ---*/
 
 try { JSON.parse('[1,{"a":[2,'); } catch (e) {}
-assert.sameValue(String(JSON.stringify(JSON.parse('[3,{"b":4}]'))), "[3,{\"b\":4}]");
+const result = JSON.parse('[3,{"b":4}]');
+assert.sameValue(result.length, 2);
+assert.sameValue(result[0], 3);
+assert.compareArray(Object.keys(result[1]), ["b"]);
+assert.sameValue(result[1].b, 4);

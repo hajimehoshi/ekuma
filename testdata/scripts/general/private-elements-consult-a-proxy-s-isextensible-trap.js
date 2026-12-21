@@ -13,8 +13,12 @@ class C extends function (o) { return o; } {
 	static has(o) { return #a in o && #b in o && #f in o && #g in o; } }
 var p = new Proxy({}, trap("x"));
 new C(p);
-var r = log.join() + " " + C.has(p);
+assert.compareArray(log, ["x", "x", "f", "x", "x"]);
+assert.sameValue(C.has(p), true);
 log = [];
 var q = new Proxy(Object.preventExtensions({}), trap("y"));
-try { new C(q); } catch (e) { r += " " + e.name; }
-assert.sameValue(String(r + " " + log.join() + " " + C.has(q)), "x,x,f,x,x true TypeError y false");
+var error;
+try { new C(q); } catch (e) { error = e; }
+assert.sameValue(error instanceof TypeError, true);
+assert.compareArray(log, ["y"]);
+assert.sameValue(C.has(q), false);

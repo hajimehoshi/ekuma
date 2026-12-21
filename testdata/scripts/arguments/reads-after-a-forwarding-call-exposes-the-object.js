@@ -14,6 +14,7 @@ const receiver = {
 
 function invoke(x) {
 	receiver.apply(null, arguments);
-	return [arguments[0], arguments.length].join();
+	assert.sameValue(arguments[0], 7);
+	assert.sameValue(arguments.length, 5);
 }
-assert.sameValue(invoke(1), "7,5");
+invoke(1);

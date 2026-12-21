@@ -9,4 +9,5 @@ flags: [noStrict]
 var log = [];
 function f() { try { return "r"; } finally { log.push("f1"); } }
 out: for (var i = 0; i < 3; i++) { try { if (i == 1) break out; } finally { log.push("i" + i); } }
-assert.sameValue(String(f() + ":" + log.join()), "r:i0,i1,f1");
+assert.sameValue(f(), "r");
+assert.compareArray(log, ["i0", "i1", "f1"]);

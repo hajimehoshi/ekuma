@@ -15,6 +15,6 @@ var keys = [];
 for (var i = 0; i < 100; i++) {
 	keys.push(i);
 }
-assert.sameValue([...s].join(), keys.join(), "the keys of the Set");
-assert.sameValue([...m.keys()].join(), keys.join(), "the keys of the Map");
+assert.compareArray([...s], keys, "the keys of the Set");
+assert.compareArray([...m.keys()], keys, "the keys of the Map");
 assert.sameValue(m.get(99), 999, "the last value of the last key");

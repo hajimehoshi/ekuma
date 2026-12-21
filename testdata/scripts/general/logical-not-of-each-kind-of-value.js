@@ -13,9 +13,9 @@ var values = [
 function not(v) {
 	return !v;
 }
-var r = [];
 for (var k = 0; k < 3; k++) {
-	r.push(values.map(not).join());
+	assert.compareArray(values.map(not), [
+		true, true, true, true, true, true, true, true,
+		false, false, false, false, false, false, false, false, false, false, false, false,
+	]);
 }
-var want = "true,true,true,true,true,true,true,true,false,false,false,false,false,false,false,false,false,false,false,false";
-assert.sameValue(r.join(" "), [want, want, want].join(" "));

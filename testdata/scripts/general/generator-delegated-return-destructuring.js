@@ -22,7 +22,7 @@ function* values() {
 const it = values();
 assert.sameValue(it.next().value, 1);
 assert.sameValue(it.return(3).value, 2);
-assert.sameValue(log.join(), "close,finally");
+assert.compareArray(log, ["close", "finally"]);
 const result = it.next();
 assert.sameValue(result.value, 3);
 assert.sameValue(result.done, true);

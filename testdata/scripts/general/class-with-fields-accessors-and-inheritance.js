@@ -12,4 +12,5 @@ class P { #secret = 7; base = 1; static count = 0;
 	sum() { return this.x + this.base; } }
 class Q extends P { extra = 10; constructor(x) { super(x); }
 	sum() { return super.sum() + this.extra + this.secret; } }
-assert.sameValue(String(new Q(5).sum() + ":" + P.count), "23:1");
+assert.sameValue(new Q(5).sum(), 23);
+assert.sameValue(P.count, 1);

@@ -7,4 +7,5 @@ flags: [noStrict]
 ---*/
 
 function counter() { var n = 0; return function() { n++; return n; }; }
-var c = counter(); c(); c(); assert.sameValue(String(c()), "3");
+var c = counter(); c(); c();
+assert.sameValue(c(), 3);

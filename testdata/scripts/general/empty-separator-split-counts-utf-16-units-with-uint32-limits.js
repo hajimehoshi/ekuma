@@ -7,5 +7,5 @@ flags: [noStrict]
 ---*/
 
 var s = "😀x";
-assert.sameValue(String([s.split("", 4294967297).map(c => c.charCodeAt(0)).join(),
-	s.split("", -1).map(c => c.charCodeAt(0)).join()].join(";")), "55357;55357,56832,120");
+assert.compareArray(s.split("", 4294967297).map(c => c.charCodeAt(0)), [55357]);
+assert.compareArray(s.split("", -1).map(c => c.charCodeAt(0)), [55357, 56832, 120]);

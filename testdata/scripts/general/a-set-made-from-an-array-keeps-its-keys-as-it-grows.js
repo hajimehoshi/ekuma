@@ -18,4 +18,4 @@ for (var i = 0; i < 150; i++) {
 	keys.push(i);
 	assert.sameValue(s.has(i), true, "has " + i);
 }
-assert.sameValue([...s].join(), keys.join(), "the keys in order");
+assert.compareArray([...s], keys, "the keys in order");

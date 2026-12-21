@@ -6,8 +6,8 @@ description: "A callback that adds the empty string to either side of a number g
 ---*/
 
 const numbers = [9, 10, 105, 999, 1000, 99999999, -9999999, -10000000, -0, 12.5];
-const rightEmpty = numbers.map(n => n + "").join(",");
-const leftEmpty = numbers.map(n => "" + n).join(",");
-const strings = "9,10,105,999,1000,99999999,-9999999,-10000000,0,12.5";
-assert.sameValue(rightEmpty, strings, "the empty string on the right");
-assert.sameValue(leftEmpty, strings, "the empty string on the left");
+const rightEmpty = numbers.map(n => n + "");
+const leftEmpty = numbers.map(n => "" + n);
+const strings = ["9", "10", "105", "999", "1000", "99999999", "-9999999", "-10000000", "0", "12.5"];
+assert.compareArray(rightEmpty, strings, "the empty string on the right");
+assert.compareArray(leftEmpty, strings, "the empty string on the left");

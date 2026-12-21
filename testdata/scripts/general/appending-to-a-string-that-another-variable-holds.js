@@ -13,5 +13,11 @@ var t = r + "X";
 var u = s + "Y";
 var v = t + t;
 r += "Z";
-assert.sameValue(String([t.slice(78), u.slice(78), r.slice(78), s.slice(78), v.length, v.slice(79, 83),
-	t === s + "X", u === r.slice(0, 80) + "Y"].join(" ")), "abX abY abZ ab 162 bXab true true");
+assert.sameValue(t.slice(78), "abX");
+assert.sameValue(u.slice(78), "abY");
+assert.sameValue(r.slice(78), "abZ");
+assert.sameValue(s.slice(78), "ab");
+assert.sameValue(v.length, 162);
+assert.sameValue(v.slice(79, 83), "bXab");
+assert.sameValue(t === s + "X", true);
+assert.sameValue(u === r.slice(0, 80) + "Y", true);

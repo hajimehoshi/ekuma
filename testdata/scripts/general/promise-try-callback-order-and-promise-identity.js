@@ -42,4 +42,4 @@ assert.sameValue(nonObjRan, false);
 assert.sameValue(nonObjErr, "TypeError");
 assert.sameValue(nonCtorRan, true);
 assert.sameValue(nonCtorErr, "TypeError");
-assert.sameValue(order.join("/"), "cb/C");
+assert.compareArray(order, ["cb", "C"]);

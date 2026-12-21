@@ -6,4 +6,6 @@ description: "Number.parseFloat and Number.parseInt are the globals"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String((Number.parseFloat === parseFloat) + ":" + (Number.parseInt === parseInt) + ":" + Number.parseInt("ff", 16)), "true:true:255");
+assert.sameValue(Number.parseFloat === parseFloat, true);
+assert.sameValue(Number.parseInt === parseInt, true);
+assert.sameValue(Number.parseInt("ff", 16), 255);

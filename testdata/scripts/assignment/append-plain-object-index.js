@@ -22,7 +22,7 @@ assert.sameValue(Object.hasOwn(o, 1), false);
 
 store(o, 1, "dynamic");
 o[2] = "literal";
-assert.sameValue(Object.keys(o).join(), "0,1,2,1.5");
+assert.compareArray(Object.keys(o), ["0", "1", "2", "1.5"]);
 assert.sameValue(o[1], "dynamic");
 assert.sameValue(o[2], "literal");
 assert.sameValue(Object.hasOwn(o, "length"), false);

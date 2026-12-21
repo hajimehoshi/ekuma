@@ -6,11 +6,11 @@ description: "Reads of the length and the elements of arguments see the argument
 ---*/
 
 function elements(a, b) {
-	return [arguments.length, arguments[0], arguments[1], arguments[2], arguments[3], arguments[-0]].join();
+	return [arguments.length, arguments[0], arguments[1], arguments[2], arguments[3], arguments[-0]];
 }
-assert.sameValue(elements(), "0,,,,,");
-assert.sameValue(elements(1), "1,1,,,,1");
-assert.sameValue(elements(1, 2, 3, 4), "4,1,2,3,4,1");
+assert.compareArray(elements(), [0, undefined, undefined, undefined, undefined, undefined]);
+assert.compareArray(elements(1), [1, 1, undefined, undefined, undefined, 1]);
+assert.compareArray(elements(1, 2, 3, 4), [4, 1, 2, 3, 4, 1]);
 
 // Each call reads one key, since a key that is not the index of an argument can make the
 // reads after it take another path.

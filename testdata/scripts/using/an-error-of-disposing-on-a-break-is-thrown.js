@@ -13,4 +13,4 @@ function res(name, error) {
 var r;
 try { for (;;) { using a = res("a", "boom"); break; } } catch (e) { r = e; }
 log.push(r);
-assert.sameValue(String(log.join()), "a,boom");
+assert.compareArray(log, ["a", "boom"]);

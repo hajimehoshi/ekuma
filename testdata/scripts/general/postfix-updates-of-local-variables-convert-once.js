@@ -6,11 +6,16 @@ description: "postfix updates of local variables convert once"
 flags: [noStrict]
 ---*/
 
-assert.sameValue((function () {
+(function () {
 	let calls = 0;
 	let x = { valueOf() { calls++; return 5; } };
 	const oldX = x++;
 	let y = 1n;
 	const oldY = y--;
-	return [oldX, x, calls, typeof oldY, oldY, y].join();
-})(), "5,6,1,bigint,1,0");
+	assert.sameValue(oldX, 5);
+	assert.sameValue(x, 6);
+	assert.sameValue(calls, 1);
+	assert.sameValue(typeof oldY, "bigint");
+	assert.sameValue(oldY, 1n);
+	assert.sameValue(y, 0n);
+})();

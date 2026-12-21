@@ -8,4 +8,8 @@ flags: [noStrict]
 
 var ts = Object.prototype.toString;
 Object.defineProperty(String.prototype, Symbol.toStringTag, { value: "Str" });
-assert.sameValue(String([ts.call(1), ts.call("s"), ts.call(true), ts.call(Symbol()), ts.call(1n)].join()), "[object Number],[object Str],[object Boolean],[object Symbol],[object BigInt]");
+assert.sameValue(ts.call(1), "[object Number]");
+assert.sameValue(ts.call("s"), "[object Str]");
+assert.sameValue(ts.call(true), "[object Boolean]");
+assert.sameValue(ts.call(Symbol()), "[object Symbol]");
+assert.sameValue(ts.call(1n), "[object BigInt]");

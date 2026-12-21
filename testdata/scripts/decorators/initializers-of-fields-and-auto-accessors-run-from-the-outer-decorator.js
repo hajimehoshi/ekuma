@@ -18,4 +18,4 @@ class Order {
 const inst = new Order();
 assert.sameValue(inst.f, 9, "the field");
 assert.sameValue(inst.a, 202, "the auto-accessor");
-assert.sameValue(extraLog.join(), "f-inner,f-outer,a-inner,a-outer", "the added initializers");
+assert.compareArray(extraLog, ["f-inner", "f-outer", "a-inner", "a-outer"], "the added initializers");

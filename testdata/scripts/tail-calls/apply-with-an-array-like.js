@@ -13,4 +13,6 @@ function g() { return f.apply(null, args); }
 var r = g();
 function h() { return f.apply(null, { get length() { throw "x"; } }); }
 var e = (function () { try { return h(); } catch (e) { return e; } })();
-assert.sameValue(String(log.join() + " " + r + " " + e), "length,0,f 7 x");
+assert.compareArray(log, ["length", 0, "f"]);
+assert.sameValue(r, 7);
+assert.sameValue(e, "x");

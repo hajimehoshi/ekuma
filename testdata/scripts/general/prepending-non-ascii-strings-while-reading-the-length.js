@@ -15,4 +15,8 @@ for (var i = 0; i < 60; i++) {
 	n += p.length;
 	if (s.length !== n) bad.push(i);
 }
-assert.sameValue(String(bad.length + " " + s.length + " " + (s.slice(0, 4) === "\u{1F600}xé") + " " + s.indexOf("a") + " " + s.codePointAt(0).toString(16)), "0 120 true 80 1f600");
+assert.sameValue(bad.length, 0);
+assert.sameValue(s.length, 120);
+assert.sameValue(s.slice(0, 4) === "\u{1F600}xé", true);
+assert.sameValue(s.indexOf("a"), 80);
+assert.sameValue(s.codePointAt(0), 0x1F600);

@@ -8,4 +8,5 @@ flags: [noStrict]
 
 var a = [1, 2, 3, 4, 5, 6, 7, 8];
 var r = a.slice({ valueOf() { a.length = 0; a.unshift(1); return 7; } }, { valueOf() { return 0; } });
-assert.sameValue(String([r.length, a.join()].join("|")), "0|1");
+assert.sameValue(r.length, 0);
+assert.compareArray(a, [1]);

@@ -72,9 +72,9 @@ function trace(x) {
 	case t(2): log.push("body 2"); break;
 	case t(3): log.push("body 3");
 	}
-	return log.join();
+	return log;
 }
-assert.sameValue(trace(1), "1,body 1,default,body 2");
-assert.sameValue(trace(2), "1,2,body 2");
-assert.sameValue(trace(3), "1,2,3,body 3");
-assert.sameValue(trace(4), "1,2,3,default,body 2");
+assert.compareArray(trace(1), [1, "body 1", "default", "body 2"]);
+assert.compareArray(trace(2), [1, 2, "body 2"]);
+assert.compareArray(trace(3), [1, 2, 3, "body 3"]);
+assert.compareArray(trace(4), [1, 2, 3, "default", "body 2"]);

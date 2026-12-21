@@ -7,4 +7,5 @@ flags: [noStrict]
 ---*/
 
 var log = []; function* g() { try { yield 1; yield 2; } finally { log.push("cleanup"); } }
-for (var v of g()) { log.push(v); break; } assert.sameValue(String(log.join()), "1,cleanup");
+for (var v of g()) { log.push(v); break; }
+assert.compareArray(log, [1, "cleanup"]);

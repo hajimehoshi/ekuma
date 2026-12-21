@@ -7,5 +7,9 @@ flags: [noStrict]
 ---*/
 
 var s = "😀", h = "\ud83d", l = "\ude00";
-assert.sameValue(String([s.startsWith(h), s.startsWith(l, 1), s.endsWith(l), s.endsWith(h, 1),
-	s.startsWith(s, 1), s.endsWith(s, 1)].join()), "true,true,true,true,false,false");
+assert.sameValue(s.startsWith(h), true);
+assert.sameValue(s.startsWith(l, 1), true);
+assert.sameValue(s.endsWith(l), true);
+assert.sameValue(s.endsWith(h, 1), true);
+assert.sameValue(s.startsWith(s, 1), false);
+assert.sameValue(s.endsWith(s, 1), false);

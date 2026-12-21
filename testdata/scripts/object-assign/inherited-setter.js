@@ -9,5 +9,5 @@ flags: [noStrict]
 const log = [];
 Object.defineProperty(Object.prototype, "b", {set(v) { log.push(v); }, configurable: true});
 const r = Object.assign({}, {a: 1, b: 2});
-assert.sameValue(Object.keys(r).join(), "a");
-assert.sameValue(log.join(), "2");
+assert.compareArray(Object.keys(r), ["a"]);
+assert.compareArray(log, [2]);

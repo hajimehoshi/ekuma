@@ -15,4 +15,4 @@ function capture(a, b, c, d, e, f, g, h, i, j) {
 const [write, writeB, read] = capture(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 write();
 writeB();
-assert.sameValue(read().join(","), "1,2,3,4,5,6,7,8,9,10");
+assert.compareArray(read(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);

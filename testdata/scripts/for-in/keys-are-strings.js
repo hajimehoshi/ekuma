@@ -18,4 +18,6 @@ for (var round = 0; round < 2; round++) {
 var o = {7: 0, 2000: 0};
 var cat = [];
 for (var k in o) cat.push(k + 1);
-assert.sameValue(String([n, bad, cat.join()].join()), "2200,0,71,20001");
+assert.sameValue(n, 2200);
+assert.sameValue(bad, 0);
+assert.compareArray(cat, ["71", "20001"]);

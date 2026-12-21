@@ -6,4 +6,5 @@ description: "function own keys after an assignment"
 flags: [noStrict]
 ---*/
 
-function f() {} f.x = 1; assert.sameValue(String(Object.getOwnPropertyNames(f).join()), "length,name,arguments,caller,prototype,x");
+function f() {} f.x = 1;
+assert.compareArray(Object.getOwnPropertyNames(f), ["length", "name", "arguments", "caller", "prototype", "x"]);

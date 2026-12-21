@@ -6,4 +6,10 @@ description: "string as UTF-16"
 flags: [noStrict]
 ---*/
 
-var s = "a\u{1F600}b"; assert.sameValue(String([s.length, s.charCodeAt(1), s.charCodeAt(2), s[3], [...s].length, s.slice(1, 2).length].join()), "4,55357,56832,b,3,1");
+var s = "a\u{1F600}b";
+assert.sameValue(s.length, 4);
+assert.sameValue(s.charCodeAt(1), 55357);
+assert.sameValue(s.charCodeAt(2), 56832);
+assert.sameValue(s[3], "b");
+assert.sameValue([...s].length, 3);
+assert.sameValue(s.slice(1, 2).length, 1);

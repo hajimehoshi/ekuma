@@ -32,8 +32,8 @@ function lengths() {
 		r.push(arguments.length);
 		arguments[9];
 	}
-	return r.join();
+	return r;
 }
-assert.sameValue(lengths(1, 2), "2,2,7,accessor,");
+assert.compareArray(lengths(1, 2), [2, 2, 7, "accessor", undefined]);
 
 delete Object.prototype[9];

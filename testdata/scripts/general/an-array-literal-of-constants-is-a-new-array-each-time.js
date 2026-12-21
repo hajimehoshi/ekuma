@@ -38,9 +38,9 @@ assert.sameValue(d.writable && d.enumerable && d.configurable, true);
 c.push(12);
 assert.sameValue(c.length, 11);
 
-assert.sameValue((function () {
+assert.compareArray((function () {
 	var undefined = 1;
-	return [undefined, 2].join();
-})(), "1,2");
+	return [undefined, 2];
+})(), [1, 2]);
 
-assert.sameValue(Function("o", "with (o) { return [undefined, 2].join(); }")({undefined: 3}), "3,2");
+assert.compareArray(Function("o", "with (o) { return [undefined, 2]; }")({undefined: 3}), [3, 2]);

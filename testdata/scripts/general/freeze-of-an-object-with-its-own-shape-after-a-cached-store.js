@@ -11,4 +11,8 @@ function set(v) { o.k5 = v; }
 set(1); set(2);
 Object.freeze(o);
 try { set(3); } catch (e) { r = e.constructor.name; }
-assert.sameValue(String([o.k5, r, Object.isFrozen(o), Object.keys(o).length, Object.getOwnPropertyDescriptor(o, "k199").writable].join()), "2,TypeError,true,200,false");
+assert.sameValue(o.k5, 2);
+assert.sameValue(r, "TypeError");
+assert.sameValue(Object.isFrozen(o), true);
+assert.sameValue(Object.keys(o).length, 200);
+assert.sameValue(Object.getOwnPropertyDescriptor(o, "k199").writable, false);

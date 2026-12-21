@@ -9,12 +9,13 @@ flags: [noStrict]
 var other = $262.createRealm().global;
 function check(g, flags) {
 	const m = g.RegExp.prototype.exec.call(new g.RegExp("(?<x>b)", flags), "ab");
-	return (Object.getPrototypeOf(m) === g.Array.prototype) + ":" + Object.keys(m);
+	assert.sameValue(Object.getPrototypeOf(m), g.Array.prototype);
+	const keys = ["0", "1", "index", "input", "groups"];
+	if (flags === "d") keys.push("indices");
+	assert.compareArray(Object.keys(m), keys);
 }
-var plain = "true:0,1,index,input,groups";
-var withIndices = "true:0,1,index,input,groups,indices";
-assert.sameValue(check(globalThis, ""), plain);
-assert.sameValue(check(other, ""), plain);
-assert.sameValue(check(globalThis, "d"), withIndices);
-assert.sameValue(check(other, "d"), withIndices);
-assert.sameValue(check(globalThis, ""), plain);
+check(globalThis, "");
+check(other, "");
+check(globalThis, "d");
+check(other, "d");
+check(globalThis, "");

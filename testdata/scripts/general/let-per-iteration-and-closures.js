@@ -6,4 +6,5 @@ description: "let per iteration and closures"
 flags: [noStrict]
 ---*/
 
-var fs = []; for (let i = 0; i < 3; i++) fs.push(() => i); assert.sameValue(String(fs.map(f => f()).join()), "0,1,2");
+var fs = []; for (let i = 0; i < 3; i++) fs.push(() => i);
+assert.compareArray(fs.map(f => f()), [0, 1, 2]);

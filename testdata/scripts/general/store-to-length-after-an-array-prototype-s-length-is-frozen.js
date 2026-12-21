@@ -11,4 +11,5 @@ function set(o) { o.length = 5; }
 set(new G());
 Object.defineProperty(a, "length", { writable: false });
 var g = new G(); set(g);
-assert.sameValue(String(Object.getOwnPropertyNames(g).length + "," + g.length), "0,1");
+assert.sameValue(Object.getOwnPropertyNames(g).length, 0);
+assert.sameValue(g.length, 1);

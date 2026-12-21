@@ -23,12 +23,12 @@ async function trace(constructor) {
 	events.push("returned");
 	Promise.resolve().then(() => events.push("tick"));
 	await completion;
-	return events.join();
+	return events;
 }
 
 (async () => {
 	// The getter forces the ordinary path through PromiseResolve.
 	const ordinary = await trace({ get() { return null; } });
-	assert.sameValue(ordinary, "returned,then,tick,wrapped");
-	assert.sameValue(await trace({ value: null }), ordinary);
+	assert.compareArray(ordinary, ["returned", "then", "tick", "wrapped"]);
+	assert.compareArray(await trace({ value: null }), ordinary);
 })().then(() => $DONE(), $DONE);

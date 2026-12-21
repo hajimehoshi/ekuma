@@ -7,4 +7,6 @@ flags: [noStrict]
 ---*/
 
 var o = {x: 1, y: 2}, ks = []; for (var k in o) ks.push(k);
-var s = 0; for (const v of [1, 2, 3]) s += v; assert.sameValue(String(ks.join() + s), "x,y6");
+var s = 0; for (const v of [1, 2, 3]) s += v;
+assert.compareArray(ks, ["x", "y"]);
+assert.sameValue(s, 6);

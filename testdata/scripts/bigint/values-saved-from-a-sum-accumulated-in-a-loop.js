@@ -5,13 +5,6 @@
 description: "Values saved from a BigInt sum accumulated in a loop, directly or through another addition, keep their values after later additions to the sum"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 function snapshots(wide) {
 	let sum = wide;
 	const values = [];
@@ -31,4 +24,4 @@ function snapshots(wide) {
 	return values;
 }
 const wide = 1n << 80n;
-assertArray(snapshots(wide).map(x => x - wide), [1n, 2n, 3n, 4n, 5n]);
+assert.compareArray(snapshots(wide).map(x => x - wide), [1n, 2n, 3n, 4n, 5n]);

@@ -33,5 +33,5 @@ for (const [Collection, adder] of [[Map, "set"], [Set, "add"]]) {
 	const filled = copy(function (destination) {
 		destination[adder]("kept", 1);
 	});
-	assert.sameValue([...filled.keys()].join(), "kept,copied", Collection.name);
+	assert.compareArray([...filled.keys()], ["kept", "copied"], Collection.name);
 }

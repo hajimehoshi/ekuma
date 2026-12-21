@@ -33,5 +33,5 @@ store(Object.create(proto), value);
 store(view, value);
 const child = Object.create(view);
 store(child, value);
-assert.sameValue(calls.join(), "setter,convert");
+assert.compareArray(calls, ["setter", "convert"]);
 assert.sameValue(Object.hasOwn(child, "-1"), false);

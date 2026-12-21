@@ -6,4 +6,6 @@ description: "freeze"
 flags: [noStrict]
 ---*/
 
-Object.freeze(Temporal); assert.sameValue(String([Object.isFrozen(Temporal), typeof Temporal.Instant].join()), "true,function");
+Object.freeze(Temporal);
+assert.sameValue(Object.isFrozen(Temporal), true);
+assert.sameValue(typeof Temporal.Instant, "function");

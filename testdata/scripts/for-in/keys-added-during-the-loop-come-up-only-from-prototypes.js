@@ -15,4 +15,4 @@ for (var k in a) {
 		a[3] = 40;
 	}
 }
-assert.sameValue(String(keys.join()), "0,1,3");
+assert.compareArray(keys, ["0", "1", "3"]);

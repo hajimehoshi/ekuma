@@ -10,5 +10,7 @@ flags: [noStrict]
 @(() => {}) class A {}
 class B { accessor x; static {} }
 class C extends A { accessor x; }
-assert.sameValue(String([Object.hasOwn(B, Symbol.metadata), B[Symbol.metadata], Object.hasOwn(C, Symbol.metadata),
-	C[Symbol.metadata] === A[Symbol.metadata]].join()), "false,,false,true");
+assert.sameValue(Object.hasOwn(B, Symbol.metadata), false);
+assert.sameValue(B[Symbol.metadata], null);
+assert.sameValue(Object.hasOwn(C, Symbol.metadata), false);
+assert.sameValue(C[Symbol.metadata] === A[Symbol.metadata], true);

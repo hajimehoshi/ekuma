@@ -8,4 +8,4 @@ flags: [onlyStrict]
 
 var c = Function.prototype.call.bind(f, "t");
 function f(n) { return n === 0 ? this : c(n - 1); }
-assert.sameValue(String(c(1e6)), "t");
+assert.sameValue(c(1e6), "t");

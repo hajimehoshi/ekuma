@@ -16,7 +16,10 @@ a[0] = -0;
 a[1] = NaN;
 assert.sameValue(a.includes(NaN), true);
 assert.sameValue(a.indexOf(NaN), -1);
-assert.sameValue(Object.keys(a).join(), "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19");
+assert.compareArray(Object.keys(a), [
+	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+	"17", "18", "19",
+]);
 
 const copy = a.slice(0, 3);
 copy[2] = 20;

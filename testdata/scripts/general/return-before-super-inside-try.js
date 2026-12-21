@@ -9,4 +9,4 @@ flags: [noStrict]
 var log = [];
 class D extends Object { constructor() { try { return; } catch (e) { log.push("caught"); } } }
 try { new D(); } catch (e) { log.push(e.name); }
-assert.sameValue(String(log.join()), "ReferenceError");
+assert.compareArray(log, ["ReferenceError"]);

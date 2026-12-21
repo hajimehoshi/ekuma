@@ -76,7 +76,7 @@ function observe(install, op, strict, warm) {
 		${warmUp}
 		${install}
 		const result = completion(operate);
-		({events: events.join(), result, own: ownState(), lexical: lexicalState()});
+		({events, result, own: ownState(), lexical: lexicalState()});
 	`);
 }
 
@@ -103,125 +103,125 @@ const cases = [
 		name: "read/missing property is created",
 		install: missingOwn,
 		op: "return binding;",
-		want: {events: "has", result: "ReferenceError", own: 2, lexical: "absent"},
+		want: {events: ["has"], result: "ReferenceError", own: 2, lexical: "absent"},
 	},
 	{
 		name: "read/found property is shadowed by an own one",
 		install: foundOwn,
 		op: "return binding;",
-		want: {events: "has", result: 2, own: 2, lexical: "absent"},
+		want: {events: ["has"], result: 2, own: 2, lexical: "absent"},
 	},
 	{
 		name: "read/found property vanishes",
 		install: vanishing,
 		op: "return binding;",
-		want: {events: "has", result: undefined, own: "absent", lexical: "absent"},
-		strict: {events: "has", result: "ReferenceError", own: "absent", lexical: "absent"},
+		want: {events: ["has"], result: undefined, own: "absent", lexical: "absent"},
+		strict: {events: ["has"], result: "ReferenceError", own: "absent", lexical: "absent"},
 	},
 	{
 		name: "read/lexical created by the second lookup",
 		install: lateLexical,
 		op: "return binding;",
-		want: {events: "has,has,get", result: 1, own: "absent", lexical: "lexical"},
+		want: {events: ["has", "has", "get"], result: 1, own: "absent", lexical: "lexical"},
 	},
 	{
 		name: "typeof/missing property is created",
 		install: missingOwn,
 		op: "return typeof binding;",
-		want: {events: "has", result: "undefined", own: 2, lexical: "absent"},
+		want: {events: ["has"], result: "undefined", own: 2, lexical: "absent"},
 	},
 	{
 		name: "typeof/found property vanishes",
 		install: vanishing,
 		op: "return typeof binding;",
-		want: {events: "has", result: "undefined", own: "absent", lexical: "absent"},
-		strict: {events: "has", result: "ReferenceError", own: "absent", lexical: "absent"},
+		want: {events: ["has"], result: "undefined", own: "absent", lexical: "absent"},
+		strict: {events: ["has"], result: "ReferenceError", own: "absent", lexical: "absent"},
 	},
 	{
 		name: "typeof/uninitialized lexical is created",
 		install: foundUninitialized,
 		op: "return typeof binding;",
-		want: {events: "has", result: "ReferenceError", own: "absent", lexical: "uninitialized"},
+		want: {events: ["has"], result: "ReferenceError", own: "absent", lexical: "uninitialized"},
 	},
 	{
 		name: "assign/missing property is created",
 		install: missingOwn,
 		op: "return binding = 3;",
-		want: {events: "has", result: 3, own: 3, lexical: "absent"},
-		strict: {events: "has", result: "ReferenceError", own: 2, lexical: "absent"},
+		want: {events: ["has"], result: 3, own: 3, lexical: "absent"},
+		strict: {events: ["has"], result: "ReferenceError", own: 2, lexical: "absent"},
 	},
 	{
 		name: "assign/missing lexical is created",
 		install: missingLexical,
 		op: "return binding = 3;",
-		want: {events: "has,set", result: 3, own: 3, lexical: "lexical"},
-		strict: {events: "has", result: "ReferenceError", own: "absent", lexical: "lexical"},
+		want: {events: ["has", "set"], result: 3, own: 3, lexical: "lexical"},
+		strict: {events: ["has"], result: "ReferenceError", own: "absent", lexical: "lexical"},
 	},
 	{
 		name: "assign/found property vanishes",
 		install: vanishing,
 		op: "return binding = 3;",
-		want: {events: "has", result: 3, own: 3, lexical: "absent"},
-		strict: {events: "has", result: "ReferenceError", own: "absent", lexical: "absent"},
+		want: {events: ["has"], result: 3, own: 3, lexical: "absent"},
+		strict: {events: ["has"], result: "ReferenceError", own: "absent", lexical: "absent"},
 	},
 	{
 		name: "assign/lexical created by the second lookup",
 		install: lateLexical,
 		op: "return binding = 3;",
-		want: {events: "has,has,set", result: 3, own: 3, lexical: "lexical"},
+		want: {events: ["has", "has", "set"], result: 3, own: 3, lexical: "lexical"},
 	},
 	{
 		name: "assign/value creates a lexical",
 		install: valueLexical,
 		op: "return binding = rhs();",
-		want: {events: "rhs", result: 3, own: 0, lexical: 3},
+		want: {events: ["rhs"], result: 3, own: 0, lexical: 3},
 	},
 	{
 		name: "destructure/missing property is created",
 		install: missingOwn,
 		op: '({field: binding} = source); return "done";',
-		want: {events: "has", result: "done", own: 1, lexical: "absent"},
-		strict: {events: "has", result: "ReferenceError", own: 2, lexical: "absent"},
+		want: {events: ["has"], result: "done", own: 1, lexical: "absent"},
+		strict: {events: ["has"], result: "ReferenceError", own: 2, lexical: "absent"},
 	},
 	{
 		name: "update/coercion creates a lexical",
 		install: coercion,
 		op: "return binding++;",
-		want: {events: "valueOf", result: 4, own: "object", lexical: 5},
+		want: {events: ["valueOf"], result: 4, own: "object", lexical: 5},
 	},
 	{
 		name: "delete/missing property is created",
 		install: missingOwn,
 		op: "return delete binding;",
-		want: {events: "has", result: true, own: 2, lexical: "absent"},
+		want: {events: ["has"], result: true, own: 2, lexical: "absent"},
 		sloppyOnly: true,
 	},
 	{
 		name: "delete/missing lexical is created",
 		install: missingLexical,
 		op: "return delete binding;",
-		want: {events: "has", result: true, own: "absent", lexical: "lexical"},
+		want: {events: ["has"], result: true, own: "absent", lexical: "lexical"},
 		sloppyOnly: true,
 	},
 	{
 		name: "delete/found property is shadowed by an own one",
 		install: foundOwn,
 		op: "return delete binding;",
-		want: {events: "has", result: true, own: "absent", lexical: "absent"},
+		want: {events: ["has"], result: true, own: "absent", lexical: "absent"},
 		sloppyOnly: true,
 	},
 	{
 		name: "with/value creates a missing lexical",
 		install: remove + valueLexical,
 		op: "with (source) { return binding = rhs(); }",
-		want: {events: "rhs", result: 3, own: 3, lexical: "lexical"},
+		want: {events: ["rhs"], result: 3, own: 3, lexical: "lexical"},
 		sloppyOnly: true,
 	},
 	{
 		name: "with/delete of a missing property that is created",
 		install: missingOwn,
 		op: "with (source) { return delete binding; }",
-		want: {events: "has", result: true, own: 2, lexical: "absent"},
+		want: {events: ["has"], result: true, own: 2, lexical: "absent"},
 		sloppyOnly: true,
 	},
 ];
@@ -233,7 +233,7 @@ for (const c of cases) {
 		for (const warm of c.op.includes("delete binding") ? [false] : [false, true]) {
 			const got = observe(c.install, c.op, strict, warm);
 			const label = `${c.name} (${strict ? "strict" : "sloppy"}, ${warm ? "warm" : "cold"})`;
-			assert.sameValue(got.events, want.events, label + ": events");
+			assert.compareArray(got.events, want.events, label + ": events");
 			assert.sameValue(got.result, want.result, label + ": result");
 			assert.sameValue(got.own, want.own, label + ": own property");
 			assert.sameValue(got.lexical, want.lexical, label + ": lexical binding");

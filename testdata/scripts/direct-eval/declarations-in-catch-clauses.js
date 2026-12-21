@@ -6,10 +6,6 @@ description: "Sloppy eval in catch clauses distinguishes catch bindings from enc
 flags: [noStrict]
 ---*/
 
-function throws(fn) {
-	try { fn(); return "no-throw"; }
-	catch (e) { return e.name; }
-}
 function c1() {
 	var e = 1;
 	let inner;
@@ -17,20 +13,24 @@ function c1() {
 		eval("function e() { return 99; }");
 		inner = e;
 	}
-	return inner + ":" + typeof e + ":" + e();
+	assert.sameValue(inner, 2);
+	assert.sameValue(typeof e, "function");
+	assert.sameValue(e(), 99);
 }
 function c2() {
 	var e = 1;
 	try { throw 2; } catch (e) {
 		eval("{ function e() { return 88; } }");
 	}
-	return typeof e + ":" + e();
+	assert.sameValue(typeof e, "function");
+	assert.sameValue(e(), 88);
 }
 function c3(e) {
 	try { throw 2; } catch (e) {
 		eval("function e() { return 77; }");
 	}
-	return typeof e + ":" + e();
+	assert.sameValue(typeof e, "function");
+	assert.sameValue(e(), 77);
 }
 function c4() {
 	var e = 1;
@@ -38,14 +38,16 @@ function c4() {
 	try { throw 2; } catch (e) {
 		eval("var e = 3; inner = e;");
 	}
-	return inner + ":" + e;
+	assert.sameValue(inner, 3);
+	assert.sameValue(e, 1);
 }
 function c5() {
 	var e = 1;
 	try { throw 2; } catch (e) {
 		eval("eval('function e() { return 66; }')");
 	}
-	return typeof e + ":" + e();
+	assert.sameValue(typeof e, "function");
+	assert.sameValue(e(), 66);
 }
 function c6() {
 	var e = 1;
@@ -54,7 +56,8 @@ function c6() {
 			eval("function e() { return 55; }");
 		}
 	}
-	return typeof e + ":" + e();
+	assert.sameValue(typeof e, "function");
+	assert.sameValue(e(), 55);
 }
 function c7() {
 	try { throw { e: 1 }; } catch ({ e }) {
@@ -70,11 +73,11 @@ function c8() {
 	}
 }
 
-assert.sameValue(c1(), "2:function:99");
-assert.sameValue(c2(), "function:88");
-assert.sameValue(c3(1), "function:77");
-assert.sameValue(c4(), "3:1");
-assert.sameValue(c5(), "function:66");
-assert.sameValue(c6(), "function:55");
-assert.sameValue(throws(c7), "SyntaxError");
-assert.sameValue(throws(c8), "SyntaxError");
+c1();
+c2();
+c3(1);
+c4();
+c5();
+c6();
+assert.throws(SyntaxError, c7);
+assert.throws(SyntaxError, c8);

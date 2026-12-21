@@ -9,4 +9,4 @@ flags: [noStrict]
 function f() { throw new Error(); }
 function stack(g) { try { g(); } catch (e) { return e.stack.split("\n").length; } }
 var p = new Proxy(f, {});
-assert.sameValue(String(stack(function() { p(); }) === stack(function() { f(); })), "true");
+assert.sameValue(stack(function() { p(); }) === stack(function() { f(); }), true);

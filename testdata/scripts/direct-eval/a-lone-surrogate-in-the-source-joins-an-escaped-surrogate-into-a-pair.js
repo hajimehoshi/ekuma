@@ -6,13 +6,6 @@ description: "a lone surrogate in the source joins an escaped surrogate into a p
 flags: [noStrict]
 ---*/
 
-var r = [
-	eval("'\\uD83D" + "\uDE00'") === "\u{1F600}",
-	eval("'\uD83D" + "\\uDE00'") === "\u{1F600}",
-];
-try {
-	eval("var a\uD83D;");
-} catch (e) {
-	r.push(e instanceof SyntaxError);
-}
-assert.sameValue(String(r.join()), "true,true,true");
+assert.sameValue(eval("'\\uD83D" + "\uDE00'"), "\u{1F600}");
+assert.sameValue(eval("'\uD83D" + "\\uDE00'"), "\u{1F600}");
+assert.throws(SyntaxError, () => eval("var a\uD83D;"));

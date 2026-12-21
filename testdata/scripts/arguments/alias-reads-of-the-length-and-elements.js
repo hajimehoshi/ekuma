@@ -25,6 +25,8 @@ assert.sameValue(pair[1][1], null);
 // declaration.
 function elements(x) {
 	const a = arguments;
-	return [a.length, a[0], a[1]].join();
+	assert.sameValue(a.length, 2);
+	assert.sameValue(a[0], 1);
+	assert.sameValue(a[1], 2);
 }
-assert.sameValue(elements(1, 2), "2,1,2");
+elements(1, 2);

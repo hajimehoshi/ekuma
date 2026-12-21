@@ -6,4 +6,5 @@ description: "yield delegation"
 flags: [noStrict]
 ---*/
 
-function* a() { yield 1; return 2; } function* b() { var r = yield* a(); yield r; } assert.sameValue(String([...b()].join()), "1,2");
+function* a() { yield 1; return 2; } function* b() { var r = yield* a(); yield r; }
+assert.compareArray([...b()], [1, 2]);

@@ -23,11 +23,11 @@ const rSuper = ({
 	__proto__: { x: 99 }
 }).m();
 function WithCtor() {
-	let seen;
-	@eval("seen = (this instanceof WithCtor) + ':' + (new.target === WithCtor), () => {}")
+	@eval("this.receiver = this, this.target = new.target, () => {}")
 	class C {}
-	this.seen = seen;
 }
 assert.sameValue(withLocal(), 15);
 assert.sameValue(rSuper, 99);
-assert.sameValue(new WithCtor().seen, "true:true");
+const instance = new WithCtor();
+assert.sameValue(instance.receiver, instance);
+assert.sameValue(instance.target, WithCtor);

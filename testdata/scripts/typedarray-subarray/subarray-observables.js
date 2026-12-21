@@ -19,7 +19,7 @@ Object.defineProperty(u, "constructor", {
   },
 });
 var sub = u.subarray(1, 3);
-assert.sameValue(log.join(","), "ctor,species");
+assert.compareArray(log, ["ctor", "species"]);
 assert.sameValue(sub.length, 2);
 assert.sameValue(sub[0], 2);
 assert.sameValue(sub[1], 3);

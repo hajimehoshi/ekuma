@@ -17,14 +17,16 @@ function ownCounterPostfix(a, i) { i = a[i++]; return i; }
 function ownCounterPrefix(a, i) { i = a[++i]; return i; }
 function assignment(a, i) {
 	var r = a[i++] += a[i++];
-	return a.join() + " r=" + r + " i=" + i;
+	assert.compareArray(a, [3, 2, 3]);
+	assert.sameValue(r, 3);
+	assert.sameValue(i, 2);
 }
-function nested(a, i) { return [a[++i][++i], a[i++][i++], i].join(); }
+function nested(a, i) { return [a[++i][++i], a[i++][i++], i]; }
 for (var n = 0; n < 3; n++) {
-	assert.sameValue(calls(0).join(), "m0 4,m2,2");
-	assert.sameValue(calls(1).join(), "m1 true,m3,3");
+	assert.compareArray(calls(0), ["m0 4", "m2", 2]);
+	assert.compareArray(calls(1), ["m1 true", "m3", 3]);
 	assert.sameValue(ownCounterPostfix([10, 20], 0), 10);
 	assert.sameValue(ownCounterPrefix([10, 20], 0), 20);
-	assert.sameValue(assignment([1, 2, 3], 0), "3,2,3 r=3 i=2");
-	assert.sameValue(nested([[1, 2], [3, 4, 5], [6, 7, 8, 9], [10]], -1), "2,5,3");
+	assignment([1, 2, 3], 0);
+	assert.compareArray(nested([[1, 2], [3, 4, 5], [6, 7, 8, 9], [10]], -1), [2, 5, 3]);
 }

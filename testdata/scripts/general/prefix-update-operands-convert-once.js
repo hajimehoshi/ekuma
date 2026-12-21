@@ -6,10 +6,14 @@ description: "prefix update operands convert once"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String((function () {
+(function () {
 	let calls = 0;
 	let i = { valueOf() { calls++; return "1"; } };
 	let j = 3n;
 	const a = [10, 20, 30];
-	return [a[++i], a[--j], i, j, calls].join();
-})()), "30,30,2,2,1");
+	assert.sameValue(a[++i], 30);
+	assert.sameValue(a[--j], 30);
+	assert.sameValue(i, 2);
+	assert.sameValue(j, 2n);
+	assert.sameValue(calls, 1);
+})();

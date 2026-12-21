@@ -23,4 +23,4 @@ class S extends Set {
 }
 new S(new Set([3]));
 
-assert.sameValue(calls.join(), "1,3");
+assert.compareArray(calls, [1, 3]);

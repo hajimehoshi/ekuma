@@ -8,4 +8,4 @@ flags: [noStrict]
 
 var re = /a/;
 re.lastIndex = { valueOf() { re.compile("b"); return 0; } };
-assert.sameValue(String(re[Symbol.match]("b") !== null), "true");
+assert.sameValue(re[Symbol.match]("b") !== null, true);

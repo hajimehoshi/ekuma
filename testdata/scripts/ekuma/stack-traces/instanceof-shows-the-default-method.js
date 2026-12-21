@@ -8,10 +8,10 @@ flags: [noStrict]
 
 let seen;
 function frames(error) {
-	return error.stack.split("\n").filter((line) => line.includes("[Symbol.hasInstance]")).join("\n");
+	return error.stack.split("\n").filter((line) => line.includes("[Symbol.hasInstance]"));
 }
 function observer() {
-	seen = observer.caller + frames(new Error());
+	seen = [observer.caller, ...frames(new Error())];
 	return null;
 }
 function outcome(f) {
@@ -41,14 +41,14 @@ const inheritsProxy = Object.create(proxy);
 
 for (const [v, f] of [[proxy, C], [inheritsProxy, C], [object, getter], [object, bad], [object, proxied]]) {
 	const want = outcome(() => Function.prototype[Symbol.hasInstance].call(f, v));
-	assert.sameValue(want === "" || want === undefined, false);
+	assert.sameValue(want.length > 0, true);
 	// The second evaluation at the site finds its cache filled.
 	for (let i = 0; i < 2; i++) {
-		assert.sameValue(outcome(() => v instanceof f), want);
+		assert.compareArray(outcome(() => v instanceof f), want);
 	}
 	// A bound function shows the method once more.
 	const bound = f.bind();
-	assert.sameValue(
+	assert.compareArray(
 		outcome(() => v instanceof bound),
 		outcome(() => Function.prototype[Symbol.hasInstance].call(bound, v)));
 }
@@ -61,17 +61,17 @@ class D {
 	}
 }
 const boundD = D.bind();
-assert.sameValue(outcome(() => object instanceof boundD), outcome(() => Function.prototype[Symbol.hasInstance].call(boundD, object)));
-assert.sameValue(outcome(() => object instanceof boundD) === outcome(() => object instanceof D), false);
+assert.compareArray(outcome(() => object instanceof boundD), outcome(() => Function.prototype[Symbol.hasInstance].call(boundD, object)));
+assert.sameValue(outcome(() => object instanceof boundD).length, outcome(() => object instanceof D).length + 1);
 
 // A missing method falls back to OrdinaryHasInstance without a call.
 const fallback = () => {};
 Object.defineProperty(fallback, Symbol.hasInstance, {value: null});
-assert.sameValue(outcome(() => object instanceof fallback), "");
+assert.compareArray(outcome(() => object instanceof fallback), []);
 
 // The target still calls its own method when the bound function has none.
 Object.defineProperty(boundD, Symbol.hasInstance, {value: undefined});
-assert.sameValue(outcome(() => object instanceof boundD), outcome(() => object instanceof D));
+assert.compareArray(outcome(() => object instanceof boundD), outcome(() => object instanceof D));
 
 // The frames end with the operation.
-assert.sameValue(frames(new Error()), "");
+assert.compareArray(frames(new Error()), []);

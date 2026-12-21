@@ -7,13 +7,6 @@ flags: [noStrict, noRepeat]
 noRepeatReason: "it replaces the prototype of the global object"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 const events = [];
 function assign() { "use strict"; volatile ||= (events.push("rhs"), 3); }
 globalThis.volatile = 1;
@@ -28,4 +21,4 @@ Object.setPrototypeOf(globalThis, new Proxy({}, {
 }));
 try { assign(); } catch (e) { events.push(e instanceof ReferenceError); }
 events.push(Object.hasOwn(globalThis, "volatile"));
-assertArray(events, ["has", true, false]);
+assert.compareArray(events, ["has", true, false]);

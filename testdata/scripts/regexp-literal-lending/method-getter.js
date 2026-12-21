@@ -8,8 +8,9 @@ noRepeatReason: "it replaces RegExp.prototype.test for good"
 ---*/
 
 var seen = [];
-function check() {
-	return new Set(seen).size + " " + seen.every(function (r) { return r instanceof RegExp; });
+function check(count) {
+	assert.sameValue(new Set(seen).size, count);
+	assert.sameValue(seen.every(function (r) { return r instanceof RegExp; }), true);
 }
 var exec = RegExp.prototype.exec;
 // patchExec makes the next call of exec record its RegExp object.
@@ -18,6 +19,7 @@ function patchExec() {
 }
 var test = RegExp.prototype.test;
 Object.defineProperty(RegExp.prototype, "test", {get() { seen.push(this); return test; }});
-var r = [];
-for (var i = 0; i < 2; i++) r.push(/b/.test("ab"));
-assert.sameValue(String(r.join() + " " + check()), "true,true 2 true");
+for (var i = 0; i < 2; i++) {
+	assert.sameValue(/b/.test("ab"), true);
+}
+check(2);

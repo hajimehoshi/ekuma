@@ -39,7 +39,7 @@ function check(forwardNext) {
 
 	let caught;
 	try { const [value] = gen; } catch (e) { caught = e; }
-	assert.sameValue(events.join(), "done,done,finally,value");
+	assert.compareArray(events, ["done", "done", "finally", "value"]);
 	assert.sameValue(caught, getterError);
 	assert.sameValue(closing.value, "cleanup");
 	assert.sameValue(closing.done, false);

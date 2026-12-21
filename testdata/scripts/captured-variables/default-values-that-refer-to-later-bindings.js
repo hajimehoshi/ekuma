@@ -8,4 +8,5 @@ flags: [noStrict]
 
 function f(a = () => b, b = 2) { return a(); }
 var r; try { throw {}; } catch ({c = () => d, d = 3}) { r = c(); }
-assert.sameValue(String(f() + r), "5");
+assert.sameValue(f(), 2);
+assert.sameValue(r, 3);

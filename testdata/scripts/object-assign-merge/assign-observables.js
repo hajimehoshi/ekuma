@@ -16,14 +16,14 @@ function expectThrows(ctor, fn) {
 var a = { x: 1, y: 2, z: 3 };
 var b = { w: 4, y: 5 };
 var r1 = Object.assign({}, a, b);
-assert.sameValue(Object.keys(r1).join(","), "x,y,z,w");
+assert.compareArray(Object.keys(r1), ["x", "y", "z", "w"]);
 assert.sameValue(r1.x, 1);
 assert.sameValue(r1.y, 5);
 assert.sameValue(r1.z, 3);
 assert.sameValue(r1.w, 4);
 
 var r2 = { k: 0, ...a, ...b };
-assert.sameValue(Object.keys(r2).join(","), "k,x,y,z,w");
+assert.compareArray(Object.keys(r2), ["k", "x", "y", "z", "w"]);
 assert.sameValue(r2.k, 0);
 assert.sameValue(r2.y, 5);
 assert.sameValue(r2.w, 4);
@@ -52,7 +52,7 @@ Object.defineProperty(proto, "w", {
 var targetWithProto = Object.create(proto);
 targetWithProto.k = 0;
 Object.assign(targetWithProto, a, b);
-assert.sameValue(setterLog.join(","), "4");
+assert.compareArray(setterLog, [4]);
 assert.sameValue(Object.prototype.hasOwnProperty.call(targetWithProto, "w"), false);
 
 // Inherited read-only property on target prototype must throw TypeError in Object.assign.
@@ -103,4 +103,4 @@ var pt = new Proxy({ k: 0 }, {
   },
 });
 Object.assign(pt, b);
-assert.sameValue(proxySets.join(","), "w=4,y=5");
+assert.compareArray(proxySets, ["w=4", "y=5"]);

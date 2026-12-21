@@ -12,5 +12,5 @@ assert.sameValue((function() {
 	try { x = o.p = x + 1; } catch (e) {
 		if (e !== marker) throw e;
 	}
-	return String(x);
-})(), "3");
+	return x;
+})(), 3);

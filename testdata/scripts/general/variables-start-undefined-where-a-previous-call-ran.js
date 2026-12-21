@@ -15,11 +15,11 @@ for (var n = 0; n < 3; n++) {
 	fill(1, 2, 3, 4, 5, 6, 7, 8);
 	assert.sameValue(plain(0), undefined);
 	fill(1, 2, 3, 4, 5, 6, 7, 8);
-	assert.sameValue(named(0).join(), ",function");
+	assert.compareArray(named(0), [undefined, "function"]);
 	fill(1, 2, 3, 4, 5, 6, 7, 8);
-	assert.sameValue(lexical(0).join(), ",1");
+	assert.compareArray(lexical(0), [undefined, 1]);
 	fill(1, 2, 3, 4, 5, 6, 7, 8);
-	assert.sameValue(o.usesThis(0).join(), ",true");
+	assert.compareArray(o.usesThis(0), [undefined, true]);
 	fill(1, 2, 3, 4, 5, 6, 7, 8);
-	assert.sameValue(o.usesThis().join(), ",true");
+	assert.compareArray(o.usesThis(), [undefined, true]);
 }

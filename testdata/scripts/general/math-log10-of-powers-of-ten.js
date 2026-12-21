@@ -6,8 +6,6 @@ description: "Math.log10 of powers of ten"
 flags: [noStrict]
 ---*/
 
-var bad = [];
 for (var e = -307; e <= 308; e++) {
-	if (Math.log10(Number("1e" + e)) !== e) bad.push(e);
+	assert.sameValue(Math.log10(Number("1e" + e)), e);
 }
-assert.sameValue(String(bad.join()), "");

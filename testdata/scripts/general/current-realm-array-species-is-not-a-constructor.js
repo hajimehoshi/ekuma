@@ -9,4 +9,4 @@ flags: [noStrict]
 Object.defineProperty(Array, Symbol.species, {value: {}});
 var caught;
 try { [1].map(x => x); } catch (e) { caught = e; }
-assert.sameValue(String(caught instanceof TypeError), "true");
+assert.sameValue(caught instanceof TypeError, true);

@@ -13,5 +13,5 @@ function* counters() {
 }
 
 const [first, second] = [...counters()];
-assert.sameValue(first().join(","), "1,1");
-assert.sameValue(second().join(","), "2,2");
+assert.compareArray(first(), [1, 1]);
+assert.compareArray(second(), [2, 2]);

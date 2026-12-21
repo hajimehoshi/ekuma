@@ -26,10 +26,10 @@ for (var round = 0; round < 3; round++) {
 			return 2;
 		},
 	});
-	assert.sameValue(log.join(), "valueOf,valueOf");
-	assert.sameValue(a.join(), "0,1");
+	assert.compareArray(log, ["valueOf", "valueOf"]);
+	assert.compareArray(a, [0, 1]);
 	setLength(a, "1");
-	assert.sameValue(a.join(), "0");
+	assert.compareArray(a, [0]);
 	setLength(a, true);
 	assert.sameValue(a.length, 1);
 	setLength(a, null);
@@ -43,7 +43,7 @@ for (var round = 0; round < 3; round++) {
 	setLength(b, 6);
 	assert.sameValue(b.length, 6);
 	assert.sameValue(5 in b, false);
-	assert.sameValue(b.join(), "0,1,2,3,,");
+	assert.compareArray(b, [0, 1, 2, 3, undefined, undefined]);
 
 	// The conversion runs before the store and can change the array.
 	var c = [0, 1, 2, 3];

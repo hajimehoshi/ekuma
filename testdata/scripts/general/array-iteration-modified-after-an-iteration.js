@@ -8,4 +8,4 @@ flags: [noStrict]
 
 [...[1, 2]];
 Array.prototype[Symbol.iterator] = function* () { yield "X"; };
-assert.sameValue(String(String([...[1, 2]])), "X");
+assert.compareArray([...[1, 2]], ["X"]);

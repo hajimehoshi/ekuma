@@ -7,6 +7,7 @@ description: "A use of a variable declared with the value of arguments other tha
 
 function pass() {
 	var a = arguments;
-	return [a.length, Object.prototype.toString.call(a)].join();
+	assert.sameValue(a.length, 1);
+	assert.sameValue(Object.prototype.toString.call(a), "[object Arguments]");
 }
-assert.sameValue(pass(1), "1,[object Arguments]");
+pass(1);

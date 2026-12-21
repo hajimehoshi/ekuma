@@ -13,14 +13,16 @@ function self() {
 }
 
 function method() {
-	return [arguments.length, isArguments(arguments[0]())].join();
+	assert.sameValue(arguments.length, 1);
+	assert.sameValue(isArguments(arguments[0]()), true);
 }
-assert.sameValue(method(self), "1,true");
+method(self);
 
 function tag() {
-	return [arguments.length, isArguments(arguments[0]``)].join();
+	assert.sameValue(arguments.length, 1);
+	assert.sameValue(isArguments(arguments[0]``), true);
 }
-assert.sameValue(tag(self), "1,true");
+tag(self);
 
 function assign() {
 	arguments[0] += 2;
@@ -53,21 +55,24 @@ function forOf() {
 assert.sameValue(forOf(1), 2);
 
 function remove() {
-	return [delete arguments[0], arguments[0]].join();
+	assert.sameValue(delete arguments[0], true);
+	assert.sameValue(arguments[0], undefined);
 }
-assert.sameValue(remove(1), "true,");
+remove(1);
 
 function optional() {
-	return [arguments[0], arguments?.[1]].join();
+	assert.sameValue(arguments[0], 1);
+	assert.sameValue(arguments?.[1], 2);
 }
-assert.sameValue(optional(1, 2), "1,2");
+optional(1, 2);
 
 function arrow() {
-	return [arguments[0], (() => arguments[1])()].join();
+	assert.sameValue(arguments[0], 1);
+	assert.sameValue((() => arguments[1])(), 2);
 }
-assert.sameValue(arrow(1, 2), "1,2");
+arrow(1, 2);
 
 function* generator() {
-	yield [arguments.length, arguments[1]].join();
+	yield [arguments.length, arguments[1]];
 }
-assert.sameValue(generator(1, 2).next().value, "2,2");
+assert.compareArray(generator(1, 2).next().value, [2, 2]);

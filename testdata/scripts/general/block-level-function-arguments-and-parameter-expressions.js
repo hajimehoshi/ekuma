@@ -18,4 +18,5 @@ function g({a}) {
 	{ function arguments() { return "block"; } }
 	return arguments();
 }
-assert.sameValue(String(f() + " " + g({})), "top block");
+assert.sameValue(f(), "top");
+assert.sameValue(g({}), "block");

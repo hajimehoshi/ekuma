@@ -10,4 +10,5 @@ var created, seen;
 class C extends Array { static get [Symbol.species]() { return function() { return created = new Array(5); }; } }
 var c = new C(); c.push(1, 2);
 var r = c.concat({ get [Symbol.isConcatSpreadable]() { seen = created.length; return false; } });
-assert.sameValue(String([seen, r.length].join()), "5,3");
+assert.sameValue(seen, 5);
+assert.sameValue(r.length, 3);

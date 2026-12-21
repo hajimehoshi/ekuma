@@ -7,8 +7,9 @@ flags: [noStrict]
 ---*/
 
 var seen = [];
-function check() {
-	return new Set(seen).size + " " + seen.every(function (r) { return r instanceof RegExp; });
+function check(count) {
+	assert.sameValue(new Set(seen).size, count);
+	assert.sameValue(seen.every(function (r) { return r instanceof RegExp; }), true);
 }
 var exec = RegExp.prototype.exec;
 // patchExec makes the next call of exec record its RegExp object.
@@ -20,4 +21,4 @@ for (var i = 0; i < 2; i++) {
 	"ab".replace(/b/g, "x"); "ab".replace(/b/, function () { return "x"; });
 	"ab".match(/b/); "ab".search(/b/);
 }
-assert.sameValue(String(check()), "8 true");
+check(8);

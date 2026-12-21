@@ -7,9 +7,13 @@ selected scripts across four compilation and execution modes.
 
 Group `.js` files by feature into existing feature directories (or a new directory when adding a
 cohesive group of tests for a feature). Avoid adding new catch-all files to `general/` and avoid
-creating one-file micro-directories when a broader feature directory fits. Use `assert.sameValue`
-for assertions and `negative` metadata for expected uncaught errors. Cross-realm tests can include
-`realm-assertions.js`.
+creating one-file micro-directories when a broader feature directory fits. Use `negative` metadata
+for expected uncaught errors. Cross-realm tests can include `realm-assertions.js`.
+
+Check individual results directly with `assert.sameValue`. When the result is an array, a typed
+array, or a sequence of events, use `assert.compareArray` to check its length and each element.
+Use `assert.throws` for a call that must throw a specific error type.
+Keep string conversions and joins only when the test needs their behavior.
 
 Place tests that depend on Ekuma's own implementation choices rather than ECMA-262 or ECMA-402
 requirements under `ekuma/`: `ekuma/limits/` for recursion, stack-depth, and size/resource limits,

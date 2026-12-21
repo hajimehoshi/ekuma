@@ -9,7 +9,8 @@ flags: [onlyStrict]
 function g(x) { return x; }
 function f(a) { a = 2; return g.apply(null, arguments); }
 function h(a) { (() => { a = 2; })(); return g(...arguments); }
-assert.sameValue(String([f(1), h(1)].join()), "1,1");
+assert.sameValue(f(1), 1);
+assert.sameValue(h(1), 1);
 
 function nestedEval(a) {
 	function change() { eval("a = 2"); }

@@ -6,4 +6,5 @@ description: "parameter assigned through arguments"
 flags: [noStrict]
 ---*/
 
-function f(a) { const g = () => a; (() => { arguments[0] = 7; })(); return g(); } assert.sameValue(String(f(1)), "7");
+function f(a) { const g = () => a; (() => { arguments[0] = 7; })(); return g(); }
+assert.sameValue(f(1), 7);

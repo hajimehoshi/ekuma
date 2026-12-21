@@ -7,9 +7,9 @@ description: "Region overrides and subdivisions with an invalid suffix are ignor
 
 assert.sameValue(new Intl.Locale("en-GB-u-rg-usd-abc").getWeekInfo().firstDay, 1);
 assert.sameValue(new Intl.Locale("en-GB-u-rg-us12345").getWeekInfo().firstDay, 1);
-assert.sameValue(new Intl.Locale("en-u-sd-jp13456").getCalendars().join(), "gregory");
+assert.compareArray(new Intl.Locale("en-u-sd-jp13456").getCalendars(), ["gregory"]);
 assert.sameValue(new Intl.Locale("en-GB-u-rg-840zzzz").getWeekInfo().firstDay, 7);
-assert.sameValue(new Intl.Locale("en-u-sd-764zzzz").getCalendars().join(), "buddhist,gregory");
+assert.compareArray(new Intl.Locale("en-u-sd-764zzzz").getCalendars(), ["buddhist", "gregory"]);
 assert.sameValue(new Intl.Locale("en-US-u-rg-ukzzzz").getWeekInfo().firstDay, 1);
 assert.sameValue(new Intl.Locale("en-US-u-rg-cn71").toString(), "en-US-u-rg-twzzzz");
 

@@ -19,4 +19,10 @@ class S {
 }
 var s = new S(), a = s.a;
 s.a = 5;
-assert.sameValue(String([s.m(), s.g, S.sm(), a, s.a, s.b(), s.f].join()), "2,4,6,6,12,202,9");
+assert.sameValue(s.m(), 2);
+assert.sameValue(s.g, 4);
+assert.sameValue(S.sm(), 6);
+assert.sameValue(a, 6);
+assert.sameValue(s.a, 12);
+assert.sameValue(s.b(), 202);
+assert.sameValue(s.f, 9);

@@ -9,4 +9,6 @@ flags: [noStrict]
 class Other extends Array {}
 Object.defineProperty(Array, Symbol.species, {value: Other, configurable: true});
 var result = [1].map(x => x + 1);
-assert.sameValue(String([result instanceof Other, result.length, result[0]].join()), "true,1,2");
+assert.sameValue(result instanceof Other, true);
+assert.sameValue(result.length, 1);
+assert.sameValue(result[0], 2);

@@ -5,36 +5,40 @@
 description: "the result of an assignment to a variable, used as an operand or assigned on, is the assigned value"
 ---*/
 
-assert.sameValue((function() {
+(function() {
 	let x = 0;
 	const sum = (x = 1) + (x = 2);
-	return [sum, x].join();
-})(), "3,2");
+	assert.sameValue(sum, 3);
+	assert.sameValue(x, 2);
+})();
 
-assert.sameValue((function() {
+(function() {
 	let x, o = {p: 1};
 	const same = (x = o.p) === (x = 2, 1);
-	return [same, x].join();
-})(), "true,2");
+	assert.sameValue(same, true);
+	assert.sameValue(x, 2);
+})();
 
-assert.sameValue((function() {
+(function() {
 	let a = 1, b = 2;
 	a = (b = a + 10);
-	return [a, b].join();
-})(), "11,11");
+	assert.sameValue(a, 11);
+	assert.sameValue(b, 11);
+})();
 
-assert.sameValue((function() {
+(function() {
 	let a = 1, b = 0;
 	a = (b ||= a + 1);
-	return [a, b].join();
-})(), "2,2");
+	assert.sameValue(a, 2);
+	assert.sameValue(b, 2);
+})();
 
-assert.sameValue((function() {
+assert.compareArray((function() {
 	"use strict";
 	let a = 1;
 	try {
 		a = (notDeclaredAnywhere = 5);
 	} catch (e) {
-		return [a, e.constructor.name].join();
+		return [a, e.constructor.name];
 	}
-})(), "1,ReferenceError");
+})(), [1, "ReferenceError"]);

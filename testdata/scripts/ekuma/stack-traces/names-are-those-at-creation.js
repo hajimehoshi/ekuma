@@ -13,12 +13,12 @@ Thing.prototype.make = function make() {
 };
 var thing = new Thing();
 function head(e) {
-	return e.stack.split("\n").slice(0, 2).join("\n");
+	return e.stack.split("\n").slice(0, 2);
 }
 
 var early = thing.make();
 var reference = head(thing.make());
 Object.defineProperty(Thing, "name", {value: "Renamed"});
 Error.prototype.name = "Renamed";
-assert.sameValue(head(early), reference);
-assert.sameValue(head(thing.make()) === reference, false);
+assert.compareArray(head(early), reference);
+assert.sameValue(head(thing.make()).every((line, i) => line === reference[i]), false);

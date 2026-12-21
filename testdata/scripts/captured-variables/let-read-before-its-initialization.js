@@ -9,10 +9,10 @@ flags: [noStrict]
 function f() {
 	const g = () => x;
 	function h() { return x; }
-	let r = [];
-	try { g(); } catch (e) { r.push(e.name); }
-	try { h(); } catch (e) { r.push(e.name); }
+	assert.throws(ReferenceError, g);
+	assert.throws(ReferenceError, h);
 	let x = 1;
-	return r.concat(g(), h()).join();
+	assert.sameValue(g(), 1);
+	assert.sameValue(h(), 1);
 }
-assert.sameValue(String(f()), "ReferenceError,ReferenceError,1,1");
+f();

@@ -7,4 +7,4 @@ flags: [noStrict]
 ---*/
 
 var s = "\u00e9" + "a".repeat(65532) + "\u20ac" + "b".repeat(10);
-assert.sameValue(String(s.toLowerCase() === s), "true");
+assert.sameValue(s.toLowerCase() === s, true);

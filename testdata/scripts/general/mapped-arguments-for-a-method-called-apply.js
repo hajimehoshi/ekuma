@@ -7,4 +7,8 @@ flags: [noStrict]
 ---*/
 
 var o = { apply(t, args) { args[0] = 2; return args.callee === f; } };
-function f(a) { return o.apply(this, arguments) + "," + a; } assert.sameValue(String(f(1)), "true,2");
+function f(a) {
+	assert.sameValue(o.apply(this, arguments), true);
+	assert.sameValue(a, 2);
+}
+f(1);

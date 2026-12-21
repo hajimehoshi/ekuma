@@ -99,6 +99,26 @@ func (suite *Test262) CheckLocalScriptHarness(t *testing.T) {
 			negativeType: "Test262Error",
 		},
 		{
+			name:         "different array lengths",
+			src:          `assert.compareArray([1, 2], [1]);`,
+			negativeType: "Test262Error",
+		},
+		{
+			name:         "different array elements",
+			src:          `assert.compareArray([1, undefined], [1, null]);`,
+			negativeType: "Test262Error",
+		},
+		{
+			name:         "missing exception",
+			src:          `assert.throws(TypeError, () => {});`,
+			negativeType: "Test262Error",
+		},
+		{
+			name:         "wrong exception",
+			src:          `assert.throws(TypeError, () => { throw new RangeError(); });`,
+			negativeType: "Test262Error",
+		},
+		{
 			name:  "async rejection",
 			src:   `Promise.reject(new Test262Error("rejected")).then(() => $DONE(), $DONE);`,
 			async: true,

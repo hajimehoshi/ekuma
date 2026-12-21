@@ -8,6 +8,10 @@ flags: [noStrict]
 
 var a = [, 1, 2]; var b = [1, , ];
 Array.prototype[1] = "p";
-var r = [a.pop(), a.length, 0 in a, b.pop(), b.length, b.hasOwnProperty(1)];
+assert.sameValue(a.pop(), 2);
+assert.sameValue(a.length, 2);
+assert.sameValue(0 in a, false);
+assert.sameValue(b.pop(), "p");
+assert.sameValue(b.length, 1);
+assert.sameValue(b.hasOwnProperty(1), false);
 delete Array.prototype[1];
-assert.sameValue(String(r.join("|")), "2|2|false|p|1|false");

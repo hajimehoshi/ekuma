@@ -6,4 +6,5 @@ description: "bigint"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String((2n ** 64n + 1n).toString === undefined ? "" : String(2n ** 64n + 1n) + typeof 1n), "18446744073709551617bigint");
+assert.sameValue(String(2n ** 64n + 1n), "18446744073709551617");
+assert.sameValue(typeof 1n, "bigint");

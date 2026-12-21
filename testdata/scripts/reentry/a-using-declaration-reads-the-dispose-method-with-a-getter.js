@@ -22,4 +22,4 @@ function f() {
   return v;
 }
 assert.sameValue(f(), "local");
-assert.sameValue(log.join(), "get,local,dispose");
+assert.compareArray(log, ["get", "local", "dispose"]);

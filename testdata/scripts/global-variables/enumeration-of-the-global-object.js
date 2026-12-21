@@ -17,14 +17,14 @@ assert.sameValue(leaked.length, 0, "the inherited WeakSet in for-in");
 
 globalThis.aaaCustom = 1;
 Object.defineProperty(globalThis, "Set", { enumerable: true, value: 99 });
-assert.sameValue(Object.keys(globalThis).filter(k => k === "Set" || k === "aaaCustom").join(), "Set,aaaCustom", "Object.keys");
+assert.compareArray(Object.keys(globalThis).filter(k => k === "Set" || k === "aaaCustom"), ["Set", "aaaCustom"], "Object.keys");
 const forInOrder = [];
 for (const k in globalThis) {
 	if (k === "Set" || k === "aaaCustom") {
 		forInOrder.push(k);
 	}
 }
-assert.sameValue(forInOrder.join(), "Set,aaaCustom", "for-in");
+assert.compareArray(forInOrder, ["Set", "aaaCustom"], "for-in");
 // $262 refers to the global object.
 const json = JSON.stringify(globalThis, (k, v) => k === "$262" ? undefined : v);
 assert.sameValue(json.indexOf('"Set"') < json.indexOf('"aaaCustom"'), true, "JSON.stringify");

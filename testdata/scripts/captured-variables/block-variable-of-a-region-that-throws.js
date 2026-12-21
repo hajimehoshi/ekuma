@@ -8,4 +8,4 @@ flags: [noStrict]
 
 var f;
 try { let v = 1; f = () => v; v = 2; throw "T"; } catch (e) {}
-assert.sameValue(String(f()), "2");
+assert.sameValue(f(), 2);

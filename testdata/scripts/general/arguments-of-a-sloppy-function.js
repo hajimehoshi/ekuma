@@ -12,7 +12,17 @@ function f(a) {
 	var args = f.arguments;
 	var first = args[0];
 	args[0] = 9;
-	return [args.length, first, args[1], a, args.callee === f, args === f.arguments].join();
+	assert.sameValue(args.length, 2);
+	assert.sameValue(first, 3);
+	assert.sameValue(args[1], 2);
+	assert.sameValue(a, 3);
+	assert.sameValue(args.callee === f, true);
+	assert.sameValue(args === f.arguments, false);
 }
-function r(n) { var inner = n ? r(n - 1) : ""; return r.arguments[0] + inner; }
-assert.sameValue(String([String(f.arguments), f(1, 2), r(2)].join("|")), "null|2,3,2,3,true,false|210");
+function r(n) {
+	if (n) r(n - 1);
+	assert.sameValue(r.arguments[0], n);
+}
+assert.sameValue(f.arguments, null);
+f(1, 2);
+r(2);

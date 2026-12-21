@@ -6,9 +6,9 @@ description: "an index store to a primitive calls an inherited setter"
 flags: [noStrict]
 ---*/
 
-var log = "";
-Object.defineProperty(Object.prototype, "5", { set(v) { log += "setter:" + v; }, configurable: true });
+var log = [];
+Object.defineProperty(Object.prototype, "5", { set(v) { log.push(v); }, configurable: true });
 (1)[5] = "a";
 "abcdefg"[5] = "b";
 delete Object.prototype[5];
-assert.sameValue(String(log), "setter:a");
+assert.compareArray(log, ["a"]);

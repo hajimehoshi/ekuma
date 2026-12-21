@@ -22,4 +22,9 @@ class C {
 	@dec static accessor #pa = 1;
 }
 var m = C[Symbol.metadata];
-assert.sameValue(String([seen.length, seen.every(x => x === m), Object.keys(m).sort().join("|")].join()), "12,true,accessor|accessor static private|class|field|field private|field static|getter|method|method private|method static|setter");
+assert.sameValue(seen.length, 12);
+assert.sameValue(seen.every(x => x === m), true);
+assert.compareArray(Object.keys(m).sort(), [
+	"accessor", "accessor static private", "class", "field", "field private", "field static",
+	"getter", "method", "method private", "method static", "setter",
+]);

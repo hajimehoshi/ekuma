@@ -12,4 +12,5 @@ var o = {
 	set lastIndex(v) { log.push("set"); },
 	exec() { log.push("exec"); return { get index() { log.push("index"); return 3; } }; },
 };
-assert.sameValue(String(RegExp.prototype[Symbol.search].call(o, "x") + ":" + log.join()), "3:get,exec,get,set,index");
+assert.sameValue(RegExp.prototype[Symbol.search].call(o, "x"), 3);
+assert.compareArray(log, ["get", "exec", "get", "set", "index"]);

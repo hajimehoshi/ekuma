@@ -34,7 +34,7 @@ flags: [async]
 		},
 	});
 	const [cleanup, end] = await Promise.all([closing, queued]);
-	assert.sameValue(events.join(), "get then,resolve,finally");
+	assert.compareArray(events, ["get then", "resolve", "finally"]);
 	assert.sameValue(cleanup.value, "cleanup");
 	assert.sameValue(cleanup.done, false);
 	assert.sameValue(caught, throwValue);

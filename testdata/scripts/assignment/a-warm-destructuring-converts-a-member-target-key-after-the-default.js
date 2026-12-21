@@ -17,5 +17,5 @@ bind(src, dest, k => {
 	events.push("expr " + k);
 	return {toString() { events.push("key " + k); return k; }};
 });
-assert.sameValue(events.join(), "expr source,key source,expr target,get,default,key target", "events");
+assert.compareArray(events, ["expr source", "key source", "expr target", "get", "default", "key target"], "events");
 assert.sameValue(dest.target, 7, "stored value");

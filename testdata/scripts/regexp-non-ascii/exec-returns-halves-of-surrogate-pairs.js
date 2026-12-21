@@ -16,7 +16,10 @@ assert.sameValue(m[0], "\uDE00k");
 assert.sameValue(m.index, 11);
 
 m = /(j\uD83D)(\uDE00)(kl)/.exec(t);
-assert.sameValue([m[1] === "j\uD83D", m[2] === "\uDE00", m[3], m.index].join("|"), "true|true|kl|9");
+assert.sameValue(m[1] === "j\uD83D", true);
+assert.sameValue(m[2] === "\uDE00", true);
+assert.sameValue(m[3], "kl");
+assert.sameValue(m.index, 9);
 
 m = /(😀)/.exec(t);
 assert.sameValue(m[1], "😀");
@@ -24,4 +27,6 @@ assert.sameValue(m[1], "😀");
 // Short enough to be packed.
 var s = "a😀b";
 m = /(\uD83D)(\uDE00b)/.exec(s);
-assert.sameValue([m[1] === "\uD83D", m[2] === "\uDE00b", m.index].join("|"), "true|true|1");
+assert.sameValue(m[1] === "\uD83D", true);
+assert.sameValue(m[2] === "\uDE00b", true);
+assert.sameValue(m.index, 1);

@@ -5,24 +5,18 @@
 description: "BigInt called with one argument of each kind"
 ---*/
 
-assert.sameValue([BigInt(5), BigInt(-0), BigInt(-(2 ** 63)), BigInt(2 ** 63), BigInt(2 ** 64), BigInt("12"),
-  BigInt(true), BigInt(10n)].join(), "5,0,-9223372036854775808,9223372036854775808,18446744073709551616,12,1,10");
-var errors = [];
+assert.sameValue(BigInt(5), 5n);
+assert.sameValue(BigInt(-0), 0n);
+assert.sameValue(BigInt(-(2 ** 63)), -9223372036854775808n);
+assert.sameValue(BigInt(2 ** 63), 9223372036854775808n);
+assert.sameValue(BigInt(2 ** 64), 18446744073709551616n);
+assert.sameValue(BigInt("12"), 12n);
+assert.sameValue(BigInt(true), 1n);
+assert.sameValue(BigInt(10n), 10n);
 for (var x of [1.5, NaN, Infinity, -Infinity]) {
-  try {
-    BigInt(x);
-  } catch (e) {
-    errors.push(e.constructor.name);
-  }
+  assert.throws(RangeError, () => BigInt(x));
 }
-assert.sameValue(errors.join(), "RangeError,RangeError,RangeError,RangeError");
-try {
-  new BigInt(1);
-} catch (e) {
-  errors.push(e.constructor.name);
-}
-assert.sameValue(errors.length, 5);
-assert.sameValue(errors[4], "TypeError");
+assert.throws(TypeError, () => new BigInt(1));
 
 // A conversion that runs code runs inside BigInt.
 var line;

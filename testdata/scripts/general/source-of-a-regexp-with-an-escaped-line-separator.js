@@ -7,4 +7,6 @@ flags: [noStrict]
 ---*/
 
 var r = RegExp("\\\u2028");
-assert.sameValue(String([r.source, RegExp("\\\u2029").source, eval("/" + r.source + "/").test("\u2028")].join()), "\\u2028,\\u2029,true");
+assert.sameValue(r.source, "\\u2028");
+assert.sameValue(RegExp("\\\u2029").source, "\\u2029");
+assert.sameValue(eval("/" + r.source + "/").test("\u2028"), true);

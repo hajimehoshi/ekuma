@@ -6,4 +6,4 @@ description: "islamic calendar resolution"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(new Intl.DateTimeFormat("en-u-ca-islamic").resolvedOptions().calendar), "islamic-tbla");
+assert.sameValue(new Intl.DateTimeFormat("en-u-ca-islamic").resolvedOptions().calendar, "islamic-tbla");

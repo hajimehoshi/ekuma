@@ -9,4 +9,4 @@ flags: [noStrict]
 const r = Object.assign({}, {a: 1, ["__proto__"]: {z: 3}});
 assert.sameValue(Object.getPrototypeOf(r).z, 3);
 assert.sameValue(Object.hasOwn(r, "__proto__"), false);
-assert.sameValue(Object.keys(r).join(), "a");
+assert.compareArray(Object.keys(r), ["a"]);

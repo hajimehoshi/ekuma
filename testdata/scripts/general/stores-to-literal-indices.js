@@ -21,14 +21,19 @@ var a = [0, 1, 2];
 a[1] = "in bounds";
 a[3] = "append";
 a[5] = "beyond";
-assert.sameValue([a.length, a[1], a[3], a[4], a[5]].join(), "6,in bounds,append,,beyond");
+assert.sameValue(a.length, 6);
+assert.sameValue(a[1], "in bounds");
+assert.sameValue(a[3], "append");
+assert.sameValue(a[4], undefined);
+assert.sameValue(a[5], "beyond");
 
 // The first store makes room for more elements.
 var b = [];
 b[0] = "x";
 b[1] = "y";
 b[2] = "z";
-assert.sameValue([b.length, b.join()].join(), "3,x,y,z");
+assert.sameValue(b.length, 3);
+assert.compareArray(b, ["x", "y", "z"]);
 
 // An accessor leaves the indices of Array.prototype sparse for good, so this comes after the
 // stores to arrays.
@@ -40,12 +45,14 @@ Object.defineProperty(Object.getPrototypeOf(holes), 1, {
 });
 holes[1] = "set";
 delete Array.prototype[1];
-assert.sameValue([log.join(), holes.hasOwnProperty(1)].join(), "set,false");
+assert.compareArray(log, ["set"]);
+assert.sameValue(holes.hasOwnProperty(1), false);
 
 var t = new Uint8Array(2);
 t[1] = 300;
 t[2] = 9;
-assert.sameValue([t.join(), t[2]].join(), "0,44,");
+assert.compareArray(t, [0, 44]);
+assert.sameValue(t[2], undefined);
 
 var frozen = Object.freeze([1]);
 assert.sameValue(refused(function () { "use strict"; frozen[0] = 2; }), "TypeError");
@@ -56,5 +63,6 @@ assert.sameValue(refused(function () { "abc"[0] = "x"; }), refusal);
 var o = {};
 o[0] = "zero";
 o["7"] = "seven";
-assert.sameValue(Object.keys(o).join(), "0,7");
-assert.sameValue([o[0], o[7]].join(), "zero,seven");
+assert.compareArray(Object.keys(o), ["0", "7"]);
+assert.sameValue(o[0], "zero");
+assert.sameValue(o[7], "seven");

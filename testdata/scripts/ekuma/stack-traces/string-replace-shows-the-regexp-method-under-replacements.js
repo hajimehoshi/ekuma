@@ -9,15 +9,15 @@ function below(f) {
 	try {
 		f();
 	} catch (e) {
-		return e.stack.split("\n").slice(2, 4).join("|");
+		return e.stack.split("\n").slice(2, 4);
 	}
 }
 
-var want = "    at RegExp.[Symbol.replace] (<anonymous>)|    at String.replace (<anonymous>)";
-assert.sameValue(below(() => "abc".replace(/b/, () => {
+var want = ["    at RegExp.[Symbol.replace] (<anonymous>)", "    at String.replace (<anonymous>)"];
+assert.compareArray(below(() => "abc".replace(/b/, () => {
 	throw new Error("m");
 })), want);
-assert.sameValue(below(() => "abc".replace(/b/, {
+assert.compareArray(below(() => "abc".replace(/b/, {
 	toString() {
 		throw new Error("m");
 	},

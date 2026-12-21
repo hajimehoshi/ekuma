@@ -15,4 +15,8 @@ for (var i = 0; i < 200; i++) {
 		s !== t || s === "x" || s === "q".repeat(i)) bad.push(i);
 }
 s = "é" + s;
-assert.sameValue(String(bad.length + " " + s.length + " " + s.slice(0, 4) + " " + s.charCodeAt(0).toString(16) + " " + (s === "é" + t)), "0 201 érqp e9 true");
+assert.sameValue(bad.length, 0);
+assert.sameValue(s.length, 201);
+assert.sameValue(s.slice(0, 4), "érqp");
+assert.sameValue(s.charCodeAt(0), 0xE9);
+assert.sameValue(s === "é" + t, true);

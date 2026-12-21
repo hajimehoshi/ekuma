@@ -6,10 +6,11 @@ description: "destructuring RHS retains result"
 flags: [noStrict]
 ---*/
 
-assert.sameValue((function() {
+(function() {
 	let x = [2, 3], seen;
 	const o = {set p(v) { seen = x; x = [99]; }};
 	const source = [5, 7];
 	x = o.p = ([x] = source);
-	return [x === source, seen].join();
-})(), "true,5");
+	assert.sameValue(x === source, true);
+	assert.sameValue(seen, 5);
+})();

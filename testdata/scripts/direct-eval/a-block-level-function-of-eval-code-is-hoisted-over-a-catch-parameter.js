@@ -6,7 +6,7 @@ description: "a block-level function of eval code is hoisted over a catch parame
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String((function () {
+assert.sameValue((function () {
 	try { throw 1; } catch (g) { eval("{ function g() {} }"); }
 	return typeof g;
-})()), "function");
+})(), "function");

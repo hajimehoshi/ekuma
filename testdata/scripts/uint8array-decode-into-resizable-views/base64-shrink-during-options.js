@@ -15,4 +15,4 @@ try {
 		get lastChunkHandling() { calls.push("last"); return "loose"; }
 	});
 } catch (e) { calls.push(e instanceof TypeError); }
-assert.sameValue(String(calls.join()), "alphabet,last,true");
+assert.compareArray(calls, ["alphabet", "last", true]);

@@ -8,5 +8,13 @@ flags: [noStrict]
 
 var d = Object.getOwnPropertyDescriptor(Symbol, "metadata");
 var f = Object.getOwnPropertyDescriptor(Function.prototype, Symbol.metadata);
-assert.sameValue(String([typeof Symbol.metadata, Symbol.metadata.description, d.writable, d.enumerable, d.configurable,
-	f.value, f.writable, f.enumerable, f.configurable, (function () {})[Symbol.metadata]].join()), "symbol,Symbol.metadata,false,false,false,,false,false,false,");
+assert.sameValue(typeof Symbol.metadata, "symbol");
+assert.sameValue(Symbol.metadata.description, "Symbol.metadata");
+assert.sameValue(d.writable, false);
+assert.sameValue(d.enumerable, false);
+assert.sameValue(d.configurable, false);
+assert.sameValue(f.value, null);
+assert.sameValue(f.writable, false);
+assert.sameValue(f.enumerable, false);
+assert.sameValue(f.configurable, false);
+assert.sameValue((function () {})[Symbol.metadata], null);

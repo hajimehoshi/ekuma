@@ -6,10 +6,11 @@ description: "appending to an array whose prototype inherits from a proxy"
 flags: [noStrict]
 ---*/
 
-var log = "";
+var calls = 0;
 var arr = [1, 2];
 arr[2] = 3;
-Object.setPrototypeOf(Array.prototype, new Proxy({}, { set(t, k, v, r) { log += "set:" + k; return true; } }));
+Object.setPrototypeOf(Array.prototype, new Proxy({}, { set(t, k, v, r) { calls++; assert.sameValue(k, "3"); return true; } }));
 arr[3] = 4;
 Object.setPrototypeOf(Array.prototype, Object.prototype);
-assert.sameValue(String(log + " " + arr.length), "set:3 3");
+assert.sameValue(calls, 1);
+assert.sameValue(arr.length, 3);

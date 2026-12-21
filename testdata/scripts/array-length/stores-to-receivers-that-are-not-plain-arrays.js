@@ -31,13 +31,13 @@ for (var round = 0; round < 3; round++) {
 	var log = [];
 	var proxy = new Proxy(target, {
 		set(t, k, v, r) {
-			log.push(String(k) + "=" + v);
+			log.push(k, v);
 			return Reflect.set(t, k, v, r);
 		},
 	});
 	setStrict(proxy, 1);
 	setStrict(proxy, 0);
-	assert.sameValue(log.join(), "length=1,length=0");
+	assert.compareArray(log, ["length", 1, "length", 0]);
 	assert.sameValue(target.length, 0);
 	var refusing = new Proxy([0, 1], {
 		set() {
@@ -50,7 +50,7 @@ for (var round = 0; round < 3; round++) {
 
 	var sub = Sub.of(0, 1, 2);
 	setStrict(sub, 1);
-	assert.sameValue(sub.join(), "0");
+	assert.compareArray(sub, [0]);
 	assert.sameValue(sub instanceof Sub, true);
 
 	var protoless = Object.setPrototypeOf([0, 1, 2], null);
@@ -65,7 +65,7 @@ for (var round = 0; round < 3; round++) {
 
 	var foreign = other.Array.of(0, 1, 2);
 	setStrict(foreign, 1);
-	assert.sameValue(foreign.join(), "0");
+	assert.compareArray(foreign, [0]);
 	var foreignFrozen = other.Object.freeze(other.Array.of(0, 1));
 	setSloppy(foreignFrozen, 0);
 	assert.sameValue(thrown(() => setStrict(foreignFrozen, 0)), TypeError);
@@ -78,7 +78,7 @@ for (var round = 0; round < 3; round++) {
 		},
 	};
 	setStrict(withSetter, 1);
-	assert.sameValue(calls.join(), "1");
+	assert.compareArray(calls, [1]);
 	var plain = { length: 5, 0: 0 };
 	setStrict(plain, 0);
 	assert.sameValue(plain.length, 0);

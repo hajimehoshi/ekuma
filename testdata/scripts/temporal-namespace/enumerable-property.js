@@ -6,4 +6,6 @@ description: "enumerable property"
 flags: [noStrict]
 ---*/
 
-Temporal.x = 1; assert.sameValue(String(Object.keys(Temporal).join() + " " + Object.getOwnPropertyNames(Temporal).indexOf("x")), "x 9");
+Temporal.x = 1;
+assert.compareArray(Object.keys(Temporal), ["x"]);
+assert.sameValue(Object.getOwnPropertyNames(Temporal).indexOf("x"), 9);

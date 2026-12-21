@@ -20,7 +20,7 @@ const key = {
 	},
 };
 assert.sameValue({ a: 1 }.hasOwnProperty(key), true);
-assert.sameValue(log.join(), "trap,toString");
+assert.compareArray(log, ["trap", "toString"]);
 let line;
 try {
 	({}).hasOwnProperty({

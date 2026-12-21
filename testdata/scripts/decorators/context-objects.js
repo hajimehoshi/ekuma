@@ -6,10 +6,27 @@ description: "context objects"
 flags: [noStrict]
 ---*/
 
-var out = [], s = Symbol("s");
+var s = Symbol("s");
+var expected = [
+	["method", "#m", true, true, ["has", "get"]],
+	["getter", "g", false, false, ["has", "get"]],
+	["setter", s, false, false, ["has", "set"]],
+	["accessor", "#a", false, true, ["has", "get", "set"]],
+	["field", "1", false, false, ["has", "get", "set"]],
+	["class", "C", undefined, undefined, []],
+];
+var index = 0;
 function dec(value, ctx) {
-	out.push(Object.keys(ctx).join("/") + ":" + ctx.kind + ":" + String(ctx.name) + ":" + ctx.static + ":" + ctx.private +
-		":" + Object.keys(ctx.access ?? {}).join("/"));
+	const [kind, name, isStatic, isPrivate, access] = expected[index++];
+	const keys = ["kind", "name"];
+	if (kind !== "class") keys.push("static", "private", "access");
+	keys.push("addInitializer", "metadata");
+	assert.compareArray(Object.keys(ctx), keys);
+	assert.sameValue(ctx.kind, kind);
+	assert.sameValue(ctx.name, name);
+	assert.sameValue(ctx.static, isStatic);
+	assert.sameValue(ctx.private, isPrivate);
+	assert.compareArray(Object.keys(ctx.access ?? {}), access);
 }
 @dec class C {
 	@dec static #m() {}
@@ -18,4 +35,4 @@ function dec(value, ctx) {
 	@dec accessor #a;
 	@dec 1 = 0;
 }
-assert.sameValue(String(out.join(" ")), "kind/name/static/private/access/addInitializer/metadata:method:#m:true:true:has/get kind/name/static/private/access/addInitializer/metadata:getter:g:false:false:has/get kind/name/static/private/access/addInitializer/metadata:setter:Symbol(s):false:false:has/set kind/name/static/private/access/addInitializer/metadata:accessor:#a:false:true:has/get/set kind/name/static/private/access/addInitializer/metadata:field:1:false:false:has/get/set kind/name/addInitializer/metadata:class:C:undefined:undefined:");
+assert.sameValue(index, expected.length);

@@ -6,4 +6,6 @@ description: "order of the constants of Math"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(Object.getOwnPropertyNames(Math).slice(0, 8).join()), "E,LN10,LN2,LOG10E,LOG2E,PI,SQRT1_2,SQRT2");
+assert.compareArray(Object.getOwnPropertyNames(Math).slice(0, 8), [
+	"E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2",
+]);

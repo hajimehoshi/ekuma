@@ -12,8 +12,9 @@ var warm = ["abab".replace(/b/g, "x"), "a,b".split(/,/), "abab".match(/b/g), /b/
 function C(p, f) { log.push("C " + f); return new RegExp(p, f); }
 C[Symbol.species] = C;
 RegExp.prototype.constructor = C;
-var r = ["a,b".split(/,/), [..."abab".matchAll(/b/g)].length];
+assert.compareArray("a,b".split(/,/), ["a", "b"]);
+assert.sameValue([..."abab".matchAll(/b/g)].length, 2);
 delete RegExp.prototype.constructor;
 Object.defineProperty(RegExp, Symbol.species, {get() { log.push("species"); return C; }});
-r.push(Object.getPrototypeOf(/b/g).constructor === Object, log.join());
-assert.sameValue(String(r.join(" ")), "a,b 2 true C y,C g");
+assert.sameValue(Object.getPrototypeOf(/b/g).constructor, Object);
+assert.compareArray(log, ["C y", "C g"]);

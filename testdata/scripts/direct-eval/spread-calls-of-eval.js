@@ -18,14 +18,15 @@ function directInTailPosition() {
 }
 function other() {
 	var eval = function (...args) {
-		return args.join();
+		return args;
 	};
 	var inTailPosition = function () {
 		"use strict";
 		return eval(...[3, 4]);
 	};
-	return [eval(...[1, 2]), inTailPosition()].join(";");
+	assert.compareArray(eval(...[1, 2]), [1, 2]);
+	assert.compareArray(inTailPosition(), [3, 4]);
 }
 assert.sameValue(direct(), "local");
 assert.sameValue(directInTailPosition(), "strict local");
-assert.sameValue(other(), "1,2;3,4");
+other();

@@ -19,4 +19,4 @@ for (var k in o) {
 		delete last.z;
 	}
 }
-assert.sameValue(String(keys.join()), "a,x,w,added");
+assert.compareArray(keys, ["a", "x", "w", "added"]);

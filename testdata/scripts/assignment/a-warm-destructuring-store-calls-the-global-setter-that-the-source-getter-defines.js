@@ -6,13 +6,6 @@ description: "A destructuring assignment to a global identifier in a warmed-up s
 flags: [noStrict]
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 let events = [];
 const proto = {field: 1}, child = Object.create(proto);
 globalThis.target = 0;
@@ -27,4 +20,4 @@ Object.defineProperty(proto, "field", {get() {
 }});
 copy(); copy();
 events.push(target);
-assertArray(events, [true, true, 4, true, true, 4, undefined]);
+assert.compareArray(events, [true, true, 4, true, true, 4, undefined]);

@@ -9,4 +9,8 @@ flags: [noStrict]
 var a = new Uint8Array(70000);
 for (var i = 0; i < a.length; i++) a[i] = i & 0xff;
 a.set(a.subarray(0, 69999), 1);
-assert.sameValue(String([a[0], a[1], a[65536], a[65537], a[69999]].join()), "0,0,255,0,110");
+assert.sameValue(a[0], 0);
+assert.sameValue(a[1], 0);
+assert.sameValue(a[65536], 255);
+assert.sameValue(a[65537], 0);
+assert.sameValue(a[69999], 110);

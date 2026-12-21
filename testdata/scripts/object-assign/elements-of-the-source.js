@@ -10,7 +10,7 @@ for (let i = 0; i < 4; i++) {
 	src[i] = i * 10;
 }
 const copy = { ...src };
-assert.sameValue(Object.keys(copy).join(), "0,1,2,3,a,b");
+assert.compareArray(Object.keys(copy), ["0", "1", "2", "3", "a", "b"]);
 assert.sameValue(copy[2], 20);
 copy[0] = 99;
 copy[4] = 40;
@@ -26,5 +26,5 @@ Object.defineProperty(Object.prototype, "1", {
 });
 assert.sameValue({ ...src }.hasOwnProperty(1), true);
 assert.sameValue(Object.assign({}, src).hasOwnProperty(1), false);
-assert.sameValue(log.join(), "10");
+assert.compareArray(log, [10]);
 delete Object.prototype[1];

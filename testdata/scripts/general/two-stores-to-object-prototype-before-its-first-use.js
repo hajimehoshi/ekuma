@@ -17,4 +17,4 @@ assert.sameValue(op.foo, 456, "the property of Object.prototype");
 assert.sameValue(({}).foo, 456, "the inherited property");
 assert.sameValue(Object.hasOwn(op, "foo"), true, "Object.hasOwn");
 assert.sameValue(keys.indexOf("foo") >= 12, true, "the position in Reflect.ownKeys");
-assert.sameValue(forInKeys.join(), "foo", "for-in");
+assert.compareArray(forInKeys, ["foo"], "for-in");

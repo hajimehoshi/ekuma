@@ -9,6 +9,9 @@ flags: [noStrict]
 function f(a, b) {
 	for (var i = 99; i >= 2; i--) arguments[i] = i;
 	a = "a"; arguments[1] = "b";
-	return [arguments[0], b, arguments.length, arguments[50]].join();
+	assert.sameValue(arguments[0], "a");
+	assert.sameValue(b, "b");
+	assert.sameValue(arguments.length, 2);
+	assert.sameValue(arguments[50], 50);
 }
-assert.sameValue(String(f(1, 2)), "a,b,2,50");
+f(1, 2);

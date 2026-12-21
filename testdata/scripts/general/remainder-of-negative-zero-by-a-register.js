@@ -6,4 +6,5 @@ description: "remainder of negative zero by a register"
 flags: [noStrict]
 ---*/
 
-var x = -0, y = 1; assert.sameValue(String(1 / (x % y)), "-Infinity");
+var x = -0, y = 1;
+assert.sameValue(1 / (x % y), -Infinity);

@@ -5,15 +5,8 @@
 description: "difference copies the set before a has method of a larger other set changes it, and symmetricDifference skips repeated keys of the other set and sees a deletion from the set during the iteration"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 const s = new Set([1, 2, 3]);
-assertArray([...s.difference({
+assert.compareArray([...s.difference({
 	size: 5,
 	has(v) {
 		if (v === 1) {
@@ -28,7 +21,7 @@ assertArray([...s.difference({
 })], [2, 3]);
 
 const a = new Set([1, 2, 3]);
-assertArray([...a.symmetricDifference({
+assert.compareArray([...a.symmetricDifference({
 	size: 4,
 	has() {
 		throw new Test262Error("has is called");

@@ -70,14 +70,14 @@ function thrown(f) {
 	assert.sameValue(m.get("m:key"), "m:mutated");
 	const o = Object.fromEntries([entryWithGetter("o")]);
 	assert.sameValue(o["o:key"], "o:mutated");
-	assert.sameValue(log.join(), "m:0,o:0");
+	assert.compareArray(log, ["m:0", "o:0"]);
 }
 
 {
 	const traps = [];
 	const entryProxy = (k, v) => new Proxy([k, v], {
 		get(target, prop, receiver) {
-			traps.push(String(prop));
+			traps.push(prop);
 			return Reflect.get(target, prop, receiver);
 		},
 	});
@@ -85,7 +85,7 @@ function thrown(f) {
 	const o = Object.fromEntries([entryProxy("ok", "ov")]);
 	assert.sameValue(m.get("pk"), "pv");
 	assert.sameValue(o.ok, "ov");
-	assert.sameValue(traps.join(), "0,1,0,1");
+	assert.compareArray(traps, ["0", "1", "0", "1"]);
 }
 
 assert.sameValue(thrown(() => new Map([42])), TypeError);

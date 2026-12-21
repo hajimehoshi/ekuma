@@ -8,4 +8,9 @@ flags: [noStrict]
 
 var f = function g() {}, a = f.bind(null), b = a.bind(null), c = a.bind(null);
 for (var i = 0; i < 200000; i++) f = f.bind(null);
-assert.sameValue(String([f.name.length, f.name.slice(0, 12), f.name.slice(-7), a.name, b.name, c.name].join()), "1200001,bound bound ,bound g,bound g,bound bound g,bound bound g");
+assert.sameValue(f.name.length, 1200001);
+assert.sameValue(f.name.slice(0, 12), "bound bound ");
+assert.sameValue(f.name.slice(-7), "bound g");
+assert.sameValue(a.name, "bound g");
+assert.sameValue(b.name, "bound bound g");
+assert.sameValue(c.name, "bound bound g");

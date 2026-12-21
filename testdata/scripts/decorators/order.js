@@ -29,4 +29,9 @@ class C {
 }
 log.push("new");
 new C();
-assert.sameValue(String(log.join()), "eval c1,eval c2,eval m1,eval m2,key,eval f,eval sf,eval a,eval sm,sm,m2,m1,a,sf,f,c2,c1,init sm,static field sf,init sf,static block,init c2,init c1,new,init m2,init m1,field f,init f,init a");
+assert.compareArray(log, [
+	"eval c1", "eval c2", "eval m1", "eval m2", "key", "eval f", "eval sf", "eval a", "eval sm",
+	"sm", "m2", "m1", "a", "sf", "f", "c2", "c1", "init sm", "static field sf", "init sf",
+	"static block", "init c2", "init c1", "new", "init m2", "init m1", "field f", "init f",
+	"init a",
+]);

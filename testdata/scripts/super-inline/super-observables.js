@@ -50,7 +50,7 @@ Object.defineProperty(NewTarget, "prototype", {
   },
 });
 var inst = Reflect.construct(SubDefault, [9], NewTarget);
-assert.sameValue(log.join(","), "proto-get");
+assert.compareArray(log, ["proto-get"]);
 assert.sameValue(Object.getPrototypeOf(inst), protoObj);
 assert.sameValue(inst.x, 9);
 

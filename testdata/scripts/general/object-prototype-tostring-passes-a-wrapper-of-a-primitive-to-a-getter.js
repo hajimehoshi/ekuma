@@ -10,4 +10,4 @@ noRepeatReason: "it adds accessors to built-in prototypes for good"
 Object.defineProperty(Number.prototype, Symbol.toStringTag, {
 	get() { "use strict"; return typeof this; },
 });
-assert.sameValue(String(Object.prototype.toString.call(1)), "[object object]");
+assert.sameValue(Object.prototype.toString.call(1), "[object object]");

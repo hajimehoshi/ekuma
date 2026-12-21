@@ -5,13 +5,6 @@
 description: "Decorator context.name for unnamed class expressions, context/access key order, and builtin function names"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 let unnamedInfo;
 (@((v, ctx) => {
 	unnamedInfo = {
@@ -23,7 +16,7 @@ let unnamedInfo;
 }) class {});
 assert.sameValue(unnamedInfo.type, "undefined");
 assert.sameValue(unnamedInfo.val, undefined);
-assertArray(unnamedInfo.keys, ["kind", "name", "addInitializer", "metadata"]);
+assert.compareArray(unnamedInfo.keys, ["kind", "name", "addInitializer", "metadata"]);
 assert.sameValue(unnamedInfo.addInitName, "addInitializer");
 
 // An anonymous class named after an empty-string property key gets ctx.name === "".
@@ -66,15 +59,15 @@ class C {
 void C;
 
 const memberCtxKeys = ["kind", "name", "static", "private", "access", "addInitializer", "metadata"];
-assertArray(seen.field.ctxKeys, memberCtxKeys);
-assertArray(seen.field.accessKeys, ["has", "get", "set"]);
+assert.compareArray(seen.field.ctxKeys, memberCtxKeys);
+assert.compareArray(seen.field.accessKeys, ["has", "get", "set"]);
 assert.sameValue(seen.field.addInitName, "addInitializer");
 assert.sameValue(seen.field.hasName, "has");
 assert.sameValue(seen.field.getName, "");
 assert.sameValue(seen.field.setName, "");
 
-assertArray(seen.method.ctxKeys, memberCtxKeys);
-assertArray(seen.method.accessKeys, ["has", "get"]);
+assert.compareArray(seen.method.ctxKeys, memberCtxKeys);
+assert.compareArray(seen.method.accessKeys, ["has", "get"]);
 
-assertArray(seen.setter.ctxKeys, memberCtxKeys);
-assertArray(seen.setter.accessKeys, ["has", "set"]);
+assert.compareArray(seen.setter.ctxKeys, memberCtxKeys);
+assert.compareArray(seen.setter.accessKeys, ["has", "set"]);

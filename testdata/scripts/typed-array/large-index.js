@@ -7,9 +7,9 @@ flags: [noStrict]
 ---*/
 
 // An index whose byte offset does not fit in 32 bits is out of bounds.
-var a = new Float64Array([1.5]), r = [];
+var a = new Float64Array([1.5]);
 for (var i of [2 ** 29, 2 ** 31, 2 ** 32 - 2]) {
 	a[i] = 2;
-	r.push(a[i], a[0]);
+	assert.sameValue(a[i], undefined);
+	assert.sameValue(a[0], 1.5);
 }
-assert.sameValue(String(r.join()), ",1.5,,1.5,,1.5");

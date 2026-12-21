@@ -18,4 +18,4 @@ var inner = {
 };
 function* g() { yield* inner; }
 for (var x of g()) { reads.push(x); break; }
-assert.sameValue(String(reads.join()), "done,done,value,1");
+assert.compareArray(reads, ["done", "done", "value", 1]);

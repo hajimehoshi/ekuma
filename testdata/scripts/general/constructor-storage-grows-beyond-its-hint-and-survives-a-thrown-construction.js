@@ -17,5 +17,9 @@ let large = make(40, false);
 try { make(20, true); } catch (_) {}
 let empty = make(0, false), small = make(1, false);
 small.p0 = 100;
-assert.sameValue(String([Object.keys(large).length, large.p39, Object.keys(escaped).length,
-	escaped.p0, Object.keys(empty).length, small.p0].join()), "40,39,20,0,0,100");
+assert.sameValue(Object.keys(large).length, 40);
+assert.sameValue(large.p39, 39);
+assert.sameValue(Object.keys(escaped).length, 20);
+assert.sameValue(escaped.p0, 0);
+assert.sameValue(Object.keys(empty).length, 0);
+assert.sameValue(small.p0, 100);

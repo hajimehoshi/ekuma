@@ -21,15 +21,19 @@ function strictArgs() {
 function Proto() {}
 Proto.prototype.length = 5;
 var inherits = new Proto();
-var r = [];
 for (var k = 0; k < 3; k++) {
-	r.push([args(), args(1, 2), strictArgs(1, 2, 3), len({length: 4}), len({a: 1, length: 6}), len(function (a, b) {}), len(inherits)].join());
+	assert.sameValue(args(), 0);
+	assert.sameValue(args(1, 2), 2);
+	assert.sameValue(strictArgs(1, 2, 3), 3);
+	assert.sameValue(len({length: 4}), 4);
+	assert.sameValue(len({a: 1, length: 6}), 6);
+	assert.sameValue(len(function (a, b) {}), 2);
+	assert.sameValue(len(inherits), 5);
 }
 Proto.prototype.length = 7;
-r.push(len(inherits));
+assert.sameValue(len(inherits), 7);
 Object.defineProperty(Proto.prototype, "length", {get() { return 8; }});
-r.push(len(inherits));
-assert.sameValue(r.join(" "), "0,2,3,4,6,2,5 0,2,3,4,6,2,5 0,2,3,4,6,2,5 7 8");
+assert.sameValue(len(inherits), 8);
 
 assert.sameValue(len(Object.create(String.prototype)), 0);
 assert.sameValue(len("é"), 1);

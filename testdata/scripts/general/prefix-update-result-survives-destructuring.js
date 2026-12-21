@@ -6,8 +6,9 @@ description: "prefix update result survives destructuring"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String((function () {
+(function () {
 	let i = 0, j;
 	const result = ({ constructor: i, toFixed: j } = ++i);
-	return [result, j === Number.prototype.toFixed].join();
-})()), "1,true");
+	assert.sameValue(result, 1);
+	assert.sameValue(j === Number.prototype.toFixed, true);
+})();

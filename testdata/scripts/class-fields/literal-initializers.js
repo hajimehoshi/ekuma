@@ -16,7 +16,13 @@ class C {
 	[Symbol.iterator] = 0;
 }
 var c = new C();
-assert.sameValue([c.n, c.s, c.t, c.z, c.u, C.k, c[Symbol.iterator]].join(), "1.5,s,true,,,static,0");
+assert.sameValue(c.n, 1.5);
+assert.sameValue(c.s, "s");
+assert.sameValue(c.t, true);
+assert.sameValue(c.z, null);
+assert.sameValue(c.u, undefined);
+assert.sameValue(C.k, "static");
+assert.sameValue(c[Symbol.iterator], 0);
 assert.sameValue("u" in c, true);
 
 assert.sameValue((function() {

@@ -6,13 +6,6 @@ description: "A compound member assignment of a warmed-up function adds the righ
 flags: [noStrict]
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 const events = [];
 const proto = {value: 1}, o = Object.create(proto);
 function add(right, change) {
@@ -32,4 +25,4 @@ function add(right, change) {
 }
 add(2); add(3); delete o.value;
 events.push(...add(5, true), Object.hasOwn(o, "value"));
-assertArray(events, ["get", "convert", true, 15, 15, 99, false]);
+assert.compareArray(events, ["get", "convert", true, 15, 15, 99, false]);

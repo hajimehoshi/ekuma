@@ -6,13 +6,6 @@ description: "A logical OR assignment in a with statement over a proxy, in a war
 flags: [noStrict]
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 const events = [], object = {x: 1};
 const scope = new Proxy(object, {
 	has(o, k) { if (k === "x") events.push("has"); return Reflect.has(o, k); },
@@ -29,4 +22,7 @@ assign(); assign(); events.length = 0;
 events.push(assign());
 object.x = 0;
 events.push(assign(), object.x);
-assertArray(events, ["has", "unscopables", "has", "get", 1, "has", "unscopables", "has", "get", "rhs", "has", "set", 3, 3]);
+assert.compareArray(events, [
+	"has", "unscopables", "has", "get", 1, "has", "unscopables", "has", "get", "rhs", "has",
+	"set", 3, 3,
+]);

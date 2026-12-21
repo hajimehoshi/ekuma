@@ -8,4 +8,6 @@ flags: [noStrict]
 
 class A { m() { return this; } set x(v) { this.y = v; } }
 class B extends A { m() { return super.m(); } setX() { super.x = 1; } }
-var b = new B(); b.setX(); assert.sameValue(String((b.m() === b) + ":" + b.y), "true:1");
+var b = new B(); b.setX();
+assert.sameValue(b.m() === b, true);
+assert.sameValue(b.y, 1);

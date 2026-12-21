@@ -10,33 +10,38 @@ function iterable(f) {
 	return {[Symbol.iterator]() { return {next() { f(); return {value: 1, done: false}; }, return() { return {}; }}; }};
 }
 
-assert.sameValue((function() {
+(function() {
 	var a = {}, old = a;
 	Object.defineProperty(a, "k", {get() { a = {}; return 1; }, set(v) { this.v = v; }});
 	a.k++;
-	return [old.v, a.v].join();
-})(), "2,");
+	assert.sameValue(old.v, 2);
+	assert.sameValue(a.v, undefined);
+})();
 
-assert.sameValue((function() {
+(function() {
 	var a = {}, old = a;
 	[a.k] = iterable(() => { a = {}; });
-	return [old.k, a.k].join();
-})(), "1,");
+	assert.sameValue(old.k, 1);
+	assert.sameValue(a.k, undefined);
+})();
 
-assert.sameValue((function() {
+(function() {
 	var a = {}, old = a, j = "k";
 	[a[j] = (a = {}, 1)] = [];
-	return [old.k, a.k].join();
-})(), "1,");
+	assert.sameValue(old.k, 1);
+	assert.sameValue(a.k, undefined);
+})();
 
-assert.sameValue((function() {
+(function() {
 	var a = {}, old = a, j = "k";
 	({p: a[j]} = {get p() { a = {}; return 1; }});
-	return [old.k, a.k].join();
-})(), "1,");
+	assert.sameValue(old.k, 1);
+	assert.sameValue(a.k, undefined);
+})();
 
-assert.sameValue((function() {
+(function() {
 	var a = {}, old = a;
 	for ([a.k] of [iterable(() => { a = {}; })]);
-	return [old.k, a.k].join();
-})(), "1,");
+	assert.sameValue(old.k, 1);
+	assert.sameValue(a.k, undefined);
+})();

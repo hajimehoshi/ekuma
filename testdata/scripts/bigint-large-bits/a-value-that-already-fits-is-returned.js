@@ -6,4 +6,5 @@ description: "a value that already fits is returned"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String([BigInt.asIntN(2 ** 53 - 1, -5n), BigInt.asUintN(2 ** 53 - 1, 5n)].join()), "-5,5");
+assert.sameValue(BigInt.asIntN(2 ** 53 - 1, -5n), -5n);
+assert.sameValue(BigInt.asUintN(2 ** 53 - 1, 5n), 5n);

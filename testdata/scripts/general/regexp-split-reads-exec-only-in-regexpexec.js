@@ -8,4 +8,5 @@ flags: [noStrict]
 
 var gets = 0;
 class R extends RegExp { get exec() { gets++; return RegExp.prototype.exec; } }
-assert.sameValue(String("abc".split(new R("b")).join() + ":" + gets), "a,c:3");
+assert.compareArray("abc".split(new R("b")), ["a", "c"]);
+assert.sameValue(gets, 3);

@@ -4,7 +4,7 @@ description: Spreading a string primitive handles ASCII, astral characters, lone
 
 // Empty, ASCII, BMP, astral surrogate pair, and lone surrogates.
 assert.sameValue([..."",].length, 0);
-assert.sameValue([..."abc"].join(","), "a,b,c");
+assert.compareArray([..."abc"], ["a", "b", "c"]);
 var mixed = "a\uD800\uDC00\uD800x\uDC00\uD83D\uDE00";
 var parts = [...mixed];
 assert.sameValue(parts.length, 6);
@@ -22,7 +22,7 @@ so[Symbol.iterator] = function () {
   var vals = ["X", "Y"];
   return { next: function () { return i < vals.length ? { value: vals[i++], done: false } : { value: undefined, done: true }; } };
 };
-assert.sameValue([...so].join(","), "X,Y");
+assert.compareArray([...so], ["X", "Y"]);
 
 // Patched String.prototype[Symbol.iterator] must be called.
 var origIter = String.prototype[Symbol.iterator];
@@ -31,7 +31,7 @@ try {
     var done = false;
     return { next: function () { if (done) return { value: undefined, done: true }; done = true; return { value: "patched", done: false }; } };
   };
-  assert.sameValue([..."abc"].join(","), "patched");
+  assert.compareArray([..."abc"], ["patched"]);
 } finally {
   String.prototype[Symbol.iterator] = origIter;
 }
@@ -45,7 +45,7 @@ try {
     calls++;
     return origNext.call(this);
   };
-  assert.sameValue([..."hi"].join(","), "h,i");
+  assert.compareArray([..."hi"], ["h", "i"]);
   assert.sameValue(calls, 3);
 } finally {
   strIterProto.next = origNext;

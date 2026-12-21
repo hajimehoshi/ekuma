@@ -36,16 +36,18 @@ assert.sameValue(throwsReference(() => {
 
 // A getter or an iterator step sees the old value of an assigned variable, and one that throws
 // leaves it alone.
-assert.sameValue((function() {
+(function() {
 	var x = 1, seen;
 	({a: x} = {get a() { seen = x; return 2; }});
-	return [seen, x].join();
-})(), "1,2");
-assert.sameValue((function() {
+	assert.sameValue(seen, 1);
+	assert.sameValue(x, 2);
+})();
+(function() {
 	var x = 1, seen;
 	[x] = iterable([2], () => { seen = x; });
-	return [seen, x].join();
-})(), "1,2");
+	assert.sameValue(seen, 1);
+	assert.sameValue(x, 2);
+})();
 assert.sameValue((function() {
 	let x = 1;
 	try {
@@ -58,34 +60,39 @@ assert.sameValue((function() {
 })(), 1);
 
 // A const binding cannot be assigned.
-assert.sameValue((function() {
+assert.compareArray((function() {
 	const c = 1;
 	try {
 		({a: c} = {a: 2});
 	} catch (e) {
-		return [e instanceof TypeError, c].join();
+		return [e instanceof TypeError, c];
 	}
-})(), "true,1");
+})(), [true, 1]);
 
 // The step after the iterator is done stores undefined, also for an array iterated by index.
-assert.sameValue((function() {
+(function() {
 	var x = 1, y = 2, z = 3;
 	[x, y, z] = [5];
-	return [x, y, z].map(String).join();
-})(), "5,undefined,undefined");
-assert.sameValue((function() {
+	assert.sameValue(x, 5);
+	assert.sameValue(y, undefined);
+	assert.sameValue(z, undefined);
+})();
+(function() {
 	let x = 1, y = 2, z = 3;
 	[x, y, z] = iterable([5], () => {});
-	return [x, y, z].map(String).join();
-})(), "5,undefined,undefined");
-assert.sameValue((function() {
+	assert.sameValue(x, 5);
+	assert.sameValue(y, undefined);
+	assert.sameValue(z, undefined);
+})();
+(function() {
 	var a = 1, b = 2;
 	[a, b] = [b, a];
-	return [a, b].join();
-})(), "2,1");
+	assert.sameValue(a, 2);
+	assert.sameValue(b, 1);
+})();
 
 // Closures see the stored values, one binding per iteration of a loop.
-assert.sameValue((function() {
+(function() {
 	let x;
 	const get = () => x;
 	({a: x} = {a: 3});
@@ -93,9 +100,12 @@ assert.sameValue((function() {
 	for (const [k, v] of new Map([["a", 1], ["b", 2]])) {
 		fs.push(() => k + v);
 	}
-	return [get(), ...fs.map(f => f())].join();
-})(), "3,a1,b2");
+	assert.sameValue(get(), 3);
+	assert.compareArray(fs.map(f => f()), ["a1", "b2"]);
+})();
 
-assert.sameValue((function({a: x}, [y, z]) {
-	return [x, y, String(z)].join();
-})({a: 1}, [2]), "1,2,undefined");
+(function({a: x}, [y, z]) {
+	assert.sameValue(x, 1);
+	assert.sameValue(y, 2);
+	assert.sameValue(z, undefined);
+})({a: 1}, [2]);

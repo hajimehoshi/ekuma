@@ -11,5 +11,10 @@ for (var i = 0; i < 50; i++) out = `${i % 10}-${out}`;
 var mid = `<${out}>`;
 var dbl = `${out}|${out}`;
 var same = `${''}${out}`;
-assert.sameValue(String([out.length, out.slice(0, 6), mid.slice(0, 4), mid.slice(-3), dbl.length, same === out,
-	out === Array.from({length: 50}, (_, i) => (49 - i) % 10 + "-").join("")].join(" ")), "100 9-8-7- \u003c9-8 0-\u003e 201 true true");
+assert.sameValue(out.length, 100);
+assert.sameValue(out.slice(0, 6), "9-8-7-");
+assert.sameValue(mid.slice(0, 4), "<9-8");
+assert.sameValue(mid.slice(-3), "0->");
+assert.sameValue(dbl.length, 201);
+assert.sameValue(same === out, true);
+assert.sameValue(out, "9-8-7-6-5-4-3-2-1-0-".repeat(5));

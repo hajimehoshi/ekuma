@@ -20,8 +20,8 @@ Object.setPrototypeOf(globalThis, new Proxy({}, {
 }));
 const source = { get value() { log.push("get"); return 2; } };
 inheritedBinding = source.value;
-assert.sameValue(log.join(), "has,get,has,set 2");
+assert.compareArray(log, ["has", "get", "has", "set 2"]);
 
 log.length = 0;
 inheritedBinding += source.value;
-assert.sameValue(log.join(), "has,has,read,get,has,set 3");
+assert.compareArray(log, ["has", "has", "read", "get", "has", "set 3"]);

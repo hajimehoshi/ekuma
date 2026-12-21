@@ -10,8 +10,12 @@ noRepeatReason: "it starts with the original RegExp.prototype.exec"
 // The built-ins see an exec assigned after RegExp.prototype got new properties, which may move
 // the storage of its properties.
 var log = [];
-var warm = ["abab".replace(/b/g, "x"), /b/.test("ab")];
+assert.sameValue("abab".replace(/b/g, "x"), "axax");
+assert.sameValue(/b/.test("ab"), true);
 for (var i = 0; i < 20; i++) RegExp.prototype["extra" + i] = i;
-var again = ["abab".replace(/b/g, "x"), /b/.test("ab")];
+assert.sameValue("abab".replace(/b/g, "x"), "axax");
+assert.sameValue(/b/.test("ab"), true);
 RegExp.prototype.exec = function (s) { log.push("exec"); return null; };
-assert.sameValue(String([warm.join(), again.join(), "abab".replace(/b/g, "x"), /b/.test("ab"), log.length].join(" ")), "axax,true axax,true abab false 2");
+assert.sameValue("abab".replace(/b/g, "x"), "abab");
+assert.sameValue(/b/.test("ab"), false);
+assert.sameValue(log.length, 2);

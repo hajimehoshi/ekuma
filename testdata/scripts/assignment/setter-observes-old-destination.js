@@ -6,9 +6,10 @@ description: "setter observes old destination"
 flags: [noStrict]
 ---*/
 
-assert.sameValue((function() {
+(function() {
 	let x = 3, seen;
 	const o = {set p(v) { seen = [x, v]; x = 99; }};
 	x = o.p = x * 2;
-	return [x, ...seen].join();
-})(), "6,3,6");
+	assert.sameValue(x, 6);
+	assert.compareArray(seen, [3, 6]);
+})();

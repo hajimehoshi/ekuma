@@ -14,14 +14,14 @@ for (var round = 0; round < 3; round++) {
 	var a = [0, 1, 2, 3, 4];
 	setLength(a, 3);
 	assert.sameValue(a.length, 3);
-	assert.sameValue(a.join(), "0,1,2");
+	assert.compareArray(a, [0, 1, 2]);
 	assert.sameValue(3 in a, false);
 	setLength(a, 3);
-	assert.sameValue(a.join(), "0,1,2");
+	assert.compareArray(a, [0, 1, 2]);
 	setLength(a, -0);
 	assert.sameValue(a.length, 0);
 	a.push(5);
-	assert.sameValue(a.join(), "5");
+	assert.compareArray(a, [5]);
 
 	// Holes past the new length go, and the elements of prototypes show through the others.
 	Object.prototype[3] = "proto";
@@ -32,7 +32,7 @@ for (var round = 0; round < 3; round++) {
 	assert.sameValue(holes[3], "proto");
 	setLength(holes, 2);
 	assert.sameValue(holes[1], undefined);
-	assert.sameValue(Object.keys(holes).join(), "0");
+	assert.compareArray(Object.keys(holes), ["0"]);
 	delete Object.prototype[3];
 
 	// A copy shares its elements with the original until it changes.
@@ -56,7 +56,7 @@ for (var round = 0; round < 3; round++) {
 
 	var nonExtensible = Object.preventExtensions([0, 1, 2]);
 	setLength(nonExtensible, 1);
-	assert.sameValue(nonExtensible.join(), "0");
+	assert.compareArray(nonExtensible, [0]);
 
 	// A length that only grew has no elements to remove.
 	var grown = [0, 1];

@@ -18,7 +18,7 @@ function prepare() {
 	return "rest";
 }
 [, ...target[prepare()]] = source;
-assert.sameValue(target.rest.join(), "1,2,3");
+assert.compareArray(target.rest, [1, 2, 3]);
 assert.sameValue(reads, 1);
 
 var marker = {}, caught, closed = false, rest = "previous";

@@ -14,4 +14,4 @@ try { for (var x of it); } catch (e) {
 	assert.sameValue(e.stack.includes(".next ("), false);
 }
 try { [...it]; } catch (e) { log.push(e instanceof TypeError); }
-assert.sameValue(String(log.join()), "true,true,true");
+assert.compareArray(log, [true, true, true]);

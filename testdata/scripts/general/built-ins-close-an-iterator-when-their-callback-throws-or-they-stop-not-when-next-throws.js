@@ -15,4 +15,4 @@ try { new Set(mk(true)); } catch (e) { log.push(e); }
 Set.prototype.add = add;
 var other = { size: 1, has() {}, keys() { return mk(false)[Symbol.iterator](); } };
 try { new Set([1, 2, 3]).isSupersetOf(other); } catch (e) { log.push(e); }
-assert.sameValue(String(log.join()), "return,add,next,return,ret");
+assert.compareArray(log, ["return", "add", "next", "return", "ret"]);

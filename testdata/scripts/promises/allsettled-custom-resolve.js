@@ -40,9 +40,9 @@ p2.reject(2);
 Promise.resolve()
 	.then(() => Promise.resolve())
 	.then(() => {
-		assert.sameValue(
-			events.join(","),
-			"allSettled:get-then,allSettledKeyed:get-then,allSettled:call-then,allSettledKeyed:call-then"
-		);
+		assert.compareArray(events, [
+			"allSettled:get-then", "allSettledKeyed:get-then", "allSettled:call-then",
+			"allSettledKeyed:call-then",
+		]);
 	})
 	.then($DONE, $DONE);

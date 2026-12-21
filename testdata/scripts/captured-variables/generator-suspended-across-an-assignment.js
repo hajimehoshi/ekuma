@@ -7,4 +7,4 @@ flags: [noStrict]
 ---*/
 
 function* gen(a) { let x = a; const g = () => x + a; yield g(); x = 10; yield g(); }
-assert.sameValue(String([...gen(1)].join()), "2,11");
+assert.compareArray([...gen(1)], [2, 11]);

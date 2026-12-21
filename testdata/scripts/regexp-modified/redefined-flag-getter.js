@@ -11,4 +11,6 @@ noRepeatReason: "it starts with the original RegExp.prototype.global"
 var log = [];
 var warm = ["abab".replace(/b/g, "x"), "a,b".split(/,/), "abab".match(/b/g), /b/g.flags, [..."ab".matchAll(/b/g)]];
 Object.defineProperty(RegExp.prototype, "global", {get() { log.push("global"); return false; }});
-assert.sameValue(String([/b/g.flags, "abab".replace(/b/g, "x"), log.length].join(" ")), " axab 2");
+assert.sameValue(/b/g.flags, "");
+assert.sameValue("abab".replace(/b/g, "x"), "axab");
+assert.sameValue(log.length, 2);

@@ -20,5 +20,5 @@ assert.sameValue(r, "ac", "string operand");
 { let o = {}; const orig = o; let f = () => { o = {}; return 1; }; o.x = f(); r = orig.x; }
 assert.sameValue(r, 1, "member object");
 
-{ let a = [0, 0]; let i = 0; let g = () => { i = 1; return 5; }; a[i] = g(); r = a.join(); }
-assert.sameValue(r, "5,0", "computed key");
+{ let a = [0, 0]; let i = 0; let g = () => { i = 1; return 5; }; a[i] = g(); r = a; }
+assert.compareArray(r, [5, 0], "computed key");

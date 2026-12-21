@@ -10,4 +10,4 @@ var n = 0;
 var it = { [Symbol.iterator]() { return { next() { return { done: false }; }, return() { n++; throw 1; } }; } };
 try { for (var x of it) break; } catch (e) {}
 outer: for (var i = 0; i < 2; i++) { try { for (var x of it) continue outer; } catch (e) {} }
-assert.sameValue(String(n), "3");
+assert.sameValue(n, 3);

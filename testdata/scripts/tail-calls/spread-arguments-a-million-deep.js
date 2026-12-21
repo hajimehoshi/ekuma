@@ -8,4 +8,4 @@ flags: [onlyStrict]
 
 function f(n) { return g(...arguments); }
 function g(n, a, b) { return n === 0 ? a + b : f(n - 1, a, b); }
-assert.sameValue(String(f(1e6, 1, 2)), "3");
+assert.sameValue(f(1e6, 1, 2), 3);

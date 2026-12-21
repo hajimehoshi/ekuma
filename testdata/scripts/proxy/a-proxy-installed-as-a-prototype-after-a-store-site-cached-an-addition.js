@@ -6,11 +6,12 @@ description: "a proxy installed as a prototype after a store site cached an addi
 flags: [noStrict]
 ---*/
 
-var log = "";
+var calls = 0;
 function g(o) { o.y = 1; }
 var proto = {};
 g(Object.create(proto));
-Object.setPrototypeOf(proto, new Proxy({}, { set(t, k, v, r) { log += "set:" + k; return true; } }));
+Object.setPrototypeOf(proto, new Proxy({}, { set(t, k, v, r) { calls++; assert.sameValue(k, "y"); return true; } }));
 var o = Object.create(proto);
 g(o);
-assert.sameValue(String(log + " " + Object.hasOwn(o, "y")), "set:y false");
+assert.sameValue(calls, 1);
+assert.sameValue(Object.hasOwn(o, "y"), false);

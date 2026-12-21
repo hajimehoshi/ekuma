@@ -12,12 +12,20 @@ function iter(log) {
 		return() { log.push("ret"); return {}; },
 	}; }};
 }
-var out = [], log = [], a;
-var [,] = iter(log); out.push(log.join()); log = [];
-[a, , ] = iter(log); out.push(log.join()); log = [];
-(function([, x]) {})(iter(log)); out.push(log.join()); log = [];
-for (var [,] of [iter(log)]); out.push(log.join()); log = [];
+var log = [], a;
+var [,] = iter(log);
+assert.compareArray(log, ["n", "done", "ret"]);
+log = [];
+[a, , ] = iter(log);
+assert.compareArray(log, ["n", "done", "val", "n", "done", "ret"]);
+log = [];
+(function([, x]) {})(iter(log));
+assert.compareArray(log, ["n", "done", "n", "done", "val", "ret"]);
+log = [];
+for (var [,] of [iter(log)]);
+assert.compareArray(log, ["n", "done", "ret"]);
+log = [];
 try { var [,] = {[Symbol.iterator]() { return {next() { throw 1; }, return() { log.push("ret"); }}; }}; } catch (e) { log.push("caught"); }
 var [, , b] = [1, 2, 3];
-out.push(log.join(), b);
-assert.sameValue(String(out.join("|")), "n,done,ret|n,done,val,n,done,ret|n,done,n,done,val,ret|n,done,ret|caught|3");
+assert.compareArray(log, ["caught"]);
+assert.sameValue(b, 3);

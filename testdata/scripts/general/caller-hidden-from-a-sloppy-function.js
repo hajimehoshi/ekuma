@@ -12,4 +12,7 @@ function* gen() { yield f(); }
 var r;
 (async function() { r = f(); })();
 function n() { return [0].map(f)[0]; }
-assert.sameValue(String([s(), gen().next().value, r, n()].map(v => v === null).join()), "true,true,true,true");
+assert.sameValue(s(), null);
+assert.sameValue(gen().next().value, null);
+assert.sameValue(r, null);
+assert.sameValue(n(), null);

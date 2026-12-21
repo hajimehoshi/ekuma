@@ -14,5 +14,10 @@ var t2 = l + s;
 var x = e + t2;
 var w = `${h}${t}`;
 var u = h + t;
-assert.sameValue(String([t.length, u.length, u.codePointAt(0).toString(16), u === "\u{1F600}" + s, w === u,
-	x.length, x === "a".repeat(40) + "\u{1F600}" + "a".repeat(40)].join(" ")), "41 42 1f600 true true 82 true");
+assert.sameValue(t.length, 41);
+assert.sameValue(u.length, 42);
+assert.sameValue(u.codePointAt(0), 0x1F600);
+assert.sameValue(u === "\u{1F600}" + s, true);
+assert.sameValue(w === u, true);
+assert.sameValue(x.length, 82);
+assert.sameValue(x === "a".repeat(40) + "\u{1F600}" + "a".repeat(40), true);

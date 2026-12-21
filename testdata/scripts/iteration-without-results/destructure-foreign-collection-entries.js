@@ -13,8 +13,10 @@ foreign.Array.prototype[Symbol.iterator] = function* () {
 	yield this[1];
 	yield this[0];
 };
-let seen;
+let count = 0;
 for (const [a, b] of entries) {
-	seen = a + "," + b;
+	assert.sameValue(a, "value");
+	assert.sameValue(b, "key");
+	count++;
 }
-assert.sameValue(seen, "value,key");
+assert.sameValue(count, 1);

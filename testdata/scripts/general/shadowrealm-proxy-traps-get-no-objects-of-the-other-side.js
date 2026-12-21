@@ -16,7 +16,7 @@ const p = sr.evaluate(`
 		}
 	});
 `);
-assert.sameValue(String(p()), "undefined", "the arguments of an inner apply trap");
+assert.sameValue(p(), undefined, "the arguments of an inner apply trap");
 
 const f = sr.evaluate("x => 1");
 let leaked;
@@ -29,31 +29,31 @@ const outerProxy = new Proxy(() => {}, {
 	})
 });
 f(outerProxy);
-assert.sameValue(String(leaked.constructor.constructor("return globalThis.INNER_SECRET")()), "undefined", "the arguments of a nested trap of an outer proxy argument");
+assert.sameValue(leaked.constructor.constructor("return globalThis.INNER_SECRET")(), undefined, "the arguments of a nested trap of an outer proxy argument");
 
 sr.evaluate(`
 	globalThis.probe = "none";
 	new Proxy(() => {}, {
 		getOwnPropertyDescriptor: new Proxy(() => {}, {
 			apply(t, th, args) {
-				globalThis.probe = String(args.constructor.constructor("return globalThis.OUTER_SECRET")());
+				globalThis.probe = args.constructor.constructor("return globalThis.OUTER_SECRET")();
 				return undefined;
 			}
 		})
 	});
 `);
-assert.sameValue(sr.evaluate("globalThis.probe"), "undefined", "the arguments of a nested trap of an inner proxy that evaluate returns");
+assert.sameValue(sr.evaluate("globalThis.probe"), undefined, "the arguments of a nested trap of an inner proxy that evaluate returns");
 
 const retFn = sr.evaluate(`
 	globalThis.retProbe = "none";
 	() => new Proxy(() => {}, {
 		getOwnPropertyDescriptor: new Proxy(() => {}, {
 			apply(t, th, args) {
-				globalThis.retProbe = String(args.constructor.constructor("return globalThis.OUTER_SECRET")());
+				globalThis.retProbe = args.constructor.constructor("return globalThis.OUTER_SECRET")();
 				return undefined;
 			}
 		})
 	});
 `);
 retFn();
-assert.sameValue(sr.evaluate("globalThis.retProbe"), "undefined", "the arguments of a nested trap of an inner proxy that a wrapped function returns");
+assert.sameValue(sr.evaluate("globalThis.retProbe"), undefined, "the arguments of a nested trap of an inner proxy that a wrapped function returns");

@@ -6,11 +6,10 @@ description: "one source at one site sees the current values"
 flags: [noStrict]
 ---*/
 
-function f(x) {
-	var out = [];
+function f(x, expected) {
 	for (let i = 0; i < 3; i++) {
-		out.push(eval("x + i"));
+		assert.sameValue(eval("x + i"), expected[i]);
 	}
-	return out.join();
 }
-assert.sameValue(String([f(1), f(10)].join("/")), "1,2,3/10,11,12");
+f(1, [1, 2, 3]);
+f(10, [10, 11, 12]);

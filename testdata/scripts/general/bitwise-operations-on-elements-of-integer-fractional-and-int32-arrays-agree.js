@@ -5,13 +5,6 @@
 description: "Masks, shifts, and sums of the elements of an integer array, a fractional array, and an Int32Array give the same results"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 function bitOps(src, dst, n) {
 	var acc = 0;
 	var i = 0, j = 0;
@@ -38,5 +31,5 @@ var rBit3 = bitOps(ta, dstTa, 3);
 
 assert.sameValue(rBit2, rBit1, "the sum from a fractional array");
 assert.sameValue(rBit3, rBit1, "the sum from an Int32Array");
-assertArray(dstFloat, dstInt);
-assertArray(dstTa, dstInt);
+assert.compareArray(dstFloat, dstInt);
+assert.compareArray(dstTa, dstInt);

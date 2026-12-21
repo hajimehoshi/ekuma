@@ -15,16 +15,20 @@ class C {
 	@dec accessor #b = 2;
 }
 var c = new C(), [a, b] = accesses;
-assert.sameValue([a.get(c), b.get(c)].join(), "1,2");
+assert.sameValue(a.get(c), 1);
+assert.sameValue(b.get(c), 2);
 a.set(c, 3);
 b.set(c, 4);
-assert.sameValue([a.get(c), b.get(c)].join(), "3,4");
-assert.sameValue([a.has(c), b.has(c), a.has({ a: 1 }), b.has({ b: 1 })].join(), "true,true,true,false");
+assert.sameValue(a.get(c), 3);
+assert.sameValue(b.get(c), 4);
+assert.sameValue(a.has(c), true);
+assert.sameValue(b.has(c), true);
+assert.sameValue(a.has({ a: 1 }), true);
+assert.sameValue(b.has({ b: 1 }), false);
 // The functions do not depend on their receiver.
 var { get, set, has } = b;
 set(c, 5);
-assert.sameValue([get(c), has(c), a.get(c)].join(), "5,true,3");
-var errors = [get, set, has].map(f => {
-	try { f(1); } catch (e) { return e.constructor.name; }
-});
-assert.sameValue(errors.join(), "TypeError,TypeError,TypeError");
+assert.sameValue(get(c), 5);
+assert.sameValue(has(c), true);
+assert.sameValue(a.get(c), 3);
+for (const f of [get, set, has]) assert.throws(TypeError, () => f(1));

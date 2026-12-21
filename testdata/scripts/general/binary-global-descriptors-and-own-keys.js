@@ -12,8 +12,8 @@ const names = [
     "Float64Array", "BigInt64Array", "BigUint64Array", "DataView",
 ];
 const start = Object.getOwnPropertyNames(foreign).indexOf("ArrayBuffer");
-const expected = names.concat("Atomics").join();
-assert.sameValue(Object.getOwnPropertyNames(foreign).slice(start, start + names.length + 1).join(), expected);
+const expected = names.concat("Atomics");
+assert.compareArray(Object.getOwnPropertyNames(foreign).slice(start, start + names.length + 1), expected);
 
 for (const name of names) {
     const desc = Object.getOwnPropertyDescriptor(foreign, name);
@@ -24,6 +24,6 @@ for (const name of names) {
     assert.sameValue(desc.enumerable, false, name);
     assert.sameValue(desc.configurable, true, name);
 }
-assert.sameValue(Object.getOwnPropertyNames(foreign).slice(start, start + names.length + 1).join(), expected);
+assert.compareArray(Object.getOwnPropertyNames(foreign).slice(start, start + names.length + 1), expected);
 assert.sameValue(Object.getPrototypeOf(foreign.ArrayBuffer), foreign.Function.prototype);
 assert.sameValue(foreign.ArrayBuffer === ArrayBuffer, false);

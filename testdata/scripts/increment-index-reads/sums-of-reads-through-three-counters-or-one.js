@@ -5,13 +5,6 @@
 description: "A sum of reads through three prefix-incremented counters, or through one counter three times, adds the elements in order and leaves each counter incremented"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 // 3-term stencil fusion: last + x[++i] + x[++j] + x[++k].
 function stencil(x, i, j, k, last) {
 	let sum = last + x[++i] + x[++j] + x[++k];
@@ -25,9 +18,9 @@ function testStencil() {
 	// Same index variable reused must not mis-fuse.
 	let idx = 0;
 	const same = 10 + f[++idx] + f[++idx] + f[++idx]; // 10 + 2.5 + 3.5 + 4.5 = 20.5, idx=3
-	assertArray(r1, [20.5, 1, 2, 3]);
-	assertArray(r2, [NaN, 1, 2, 6]);
-	assertArray(r3, ["s2.53.54.5", 1, 2, 3]);
+	assert.compareArray(r1, [20.5, 1, 2, 3]);
+	assert.compareArray(r2, [NaN, 1, 2, 6]);
+	assert.compareArray(r3, ["s2.53.54.5", 1, 2, 3]);
 	assert.sameValue(same, 20.5, "the sum through one counter");
 	assert.sameValue(idx, 3, "the counter incremented three times");
 }

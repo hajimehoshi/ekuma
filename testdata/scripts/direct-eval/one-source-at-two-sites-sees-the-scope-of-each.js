@@ -8,12 +8,11 @@ flags: [noStrict]
 
 var src = "var v = typeof x == 'undefined' ? 'none' : x; v";
 function f(x) {
-	let r = [eval(src)];
+	assert.sameValue(eval(src), "param");
 	{
 		let x = "block";
-		r.push(eval(src));
+		assert.sameValue(eval(src), "block");
 	}
-	r.push(v);
-	return r.join();
+	assert.sameValue(v, "block");
 }
-assert.sameValue(String(f("param")), "param,block,block");
+f("param");

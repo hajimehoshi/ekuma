@@ -14,4 +14,5 @@ Object.defineProperty(re, "exec", {get() {
 	if (++n < 3) return RegExp.prototype.exec;
 	return function (s) { log.push("exec"); return n === 3 ? {0: "c", index: 5, length: 1} : null; };
 }});
-assert.sameValue(String(["abcabc".replace(re, "[$&]"), log.join()].join(" ")), "a[b]ca[b][c] exec,exec");
+assert.sameValue("abcabc".replace(re, "[$&]"), "a[b]ca[b][c]");
+assert.compareArray(log, ["exec", "exec"]);

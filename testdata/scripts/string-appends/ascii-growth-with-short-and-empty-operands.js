@@ -22,12 +22,19 @@ function build() {
 		aliased += "z";
 		seen.push(aliased.length);
 	}
-	return [
-		a.length, a.slice(0, 4), a.slice(-4),
-		b.length, b.slice(0, 4), b.slice(-4),
-		c.length, c.slice(0, 12), c.slice(-12),
-		d.length, d.slice(0, 12), d.slice(-12),
-		aliased.length, seen[39],
-	].join(",");
+	assert.sameValue(a.length, 80);
+	assert.sameValue(a.slice(0, 4), "abab");
+	assert.sameValue(a.slice(-4), "abab");
+	assert.sameValue(b.length, 80);
+	assert.sameValue(b.slice(0, 4), "xyxy");
+	assert.sameValue(b.slice(-4), "xyxy");
+	assert.sameValue(c.length, 480);
+	assert.sameValue(c.slice(0, 12), "0123456789ab");
+	assert.sameValue(c.slice(-12), "0123456789ab");
+	assert.sameValue(d.length, 480);
+	assert.sameValue(d.slice(0, 12), "abcdefghijkl");
+	assert.sameValue(d.slice(-12), "abcdefghijkl");
+	assert.sameValue(aliased.length, 40);
+	assert.sameValue(seen[39], 40);
 }
-assert.sameValue(build(), "80,abab,abab,80,xyxy,xyxy,480,0123456789ab,0123456789ab,480,abcdefghijkl,abcdefghijkl,40,40");
+build();

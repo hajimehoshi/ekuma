@@ -7,9 +7,6 @@ flags: [noStrict]
 ---*/
 
 var seen = [];
-function check() {
-	return new Set(seen).size + " " + seen.every(function (r) { return r instanceof RegExp; });
-}
 var exec = RegExp.prototype.exec;
 // patchExec makes the next call of exec record its RegExp object.
 function patchExec() {
@@ -18,4 +15,4 @@ function patchExec() {
 var out = [];
 function f(depth) { out.push(/a/g.test(depth > 0 ? (f(depth - 1), "a") : "a"), /a/y.exec("aa").index); }
 f(2);
-assert.sameValue(String(out.join()), "true,0,true,0,true,0");
+assert.compareArray(out, [true, 0, true, 0, true, 0]);

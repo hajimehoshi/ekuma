@@ -6,4 +6,4 @@ description: "arithmetic"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(1 + 2 * 3 - 4 / 2), "5");
+assert.sameValue(1 + 2 * 3 - 4 / 2, 5);

@@ -9,4 +9,5 @@ flags: [noStrict]
 var it = { [Symbol.iterator]() { return { next() { return { done: false }; }, return() { throw "closed"; } }; } };
 function* g() { for (var x of it) yield 1; }
 var r = g(); r.next();
-var e; try { r.return(); } catch (x) { e = x; } assert.sameValue(String(e), "closed");
+var e; try { r.return(); } catch (x) { e = x; }
+assert.sameValue(e, "closed");

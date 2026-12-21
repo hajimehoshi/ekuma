@@ -23,9 +23,9 @@ assert.sameValue(make(C2).x, 20, "the second of two constructors at one site");
 // The init method has more parameters than the frame of the caller has registers.
 function Many() { this.init.apply(this, arguments); }
 Many.prototype.init = function (a, b, c, d, e, f, g, h, i, j, k, l) {
-	this.sum = [a, b, c, d, e, f, g, h, i, j, k, l].join(",");
+	this.args = [a, b, c, d, e, f, g, h, i, j, k, l];
 };
-assert.sameValue(new Many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).sum, "1,2,3,4,5,6,7,8,9,10,11,12", "twelve arguments");
+assert.compareArray(new Many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).args, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "twelve arguments");
 
 function RetThis() { this.init.apply(this, arguments); return this; }
 RetThis.prototype.init = function (v) { this.v = v; return { wrong: true }; };
@@ -46,7 +46,7 @@ const extra = new ManyExtra(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
 assert.sameValue(extra.length, 12, "the length of the arguments of an init method with a rest parameter");
 assert.sameValue(extra.a, 0, "the first parameter before a rest parameter");
 assert.sameValue(extra.b, 1, "the second parameter before a rest parameter");
-assert.sameValue(extra.rest.join(), "2,3,4,5,6,7,8,9,10,11", "a rest parameter");
+assert.compareArray(extra.rest, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "a rest parameter");
 
 function StrictC() { "use strict"; this.init.apply(this, arguments); }
 StrictC.prototype.init = function () {

@@ -11,4 +11,6 @@ Object.defineProperty(Array, Symbol.species, {get() {
 	calls++; receiver = this; return Array;
 }, configurable: true});
 var result = [1, 2].slice(1);
-assert.sameValue(String([calls, receiver === Array, result.join()].join()), "1,true,2");
+assert.sameValue(calls, 1);
+assert.sameValue(receiver === Array, true);
+assert.compareArray(result, [2]);

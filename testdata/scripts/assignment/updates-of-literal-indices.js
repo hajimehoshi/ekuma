@@ -16,14 +16,18 @@ a[1] += 5;
 a[0] *= 7;
 a["2"]++;
 --a[3];
-assert.sameValue(log.join(), "get,set 15");
-assert.sameValue([a[0], a[2], a[3]].join(), "7,4,3");
+assert.compareArray(log, ["get", "set 15"]);
+assert.sameValue(a[0], 7);
+assert.sameValue(a[2], 4);
+assert.sameValue(a[3], 3);
 
 var t = new Int8Array(2);
 t[1] -= 3;
-assert.sameValue(t.join(), "0,-3");
+assert.compareArray(t, [0, -3]);
 
 var proto = {0: "p"};
 var o = Object.create(proto);
 o[0] += "q";
-assert.sameValue([o[0], proto[0], o.hasOwnProperty(0)].join(), "pq,p,true");
+assert.sameValue(o[0], "pq");
+assert.sameValue(proto[0], "p");
+assert.sameValue(o.hasOwnProperty(0), true);

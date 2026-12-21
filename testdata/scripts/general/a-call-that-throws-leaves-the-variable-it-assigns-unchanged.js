@@ -76,14 +76,14 @@ assert.sameValue((function () {
 	}
 })(), 2, "a sequence");
 
-assert.sameValue((function () {
+assert.compareArray((function () {
 	var x = 1, y = 1;
 	try {
 		x = y = thrower();
 	} catch (e) {
-		return [x, y].join();
+		return [x, y];
 	}
-})(), "1,1", "an assignment to another variable");
+})(), [1, 1], "an assignment to another variable");
 
 assert.sameValue((function () {
 	var x = 1;

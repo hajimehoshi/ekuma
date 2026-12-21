@@ -29,11 +29,9 @@ function compare(a, b) {
 	if (a !== b) r.push(false); else r.push(true);
 	return r;
 }
-var wrong = [];
 for (var k = 0; k < 3; k++) {
 	for (var p of pairs) {
 		var r = compare(p[0], p[1]);
-		if (r.some(function (x) { return x !== p[2]; })) wrong.push(String(p[0]) + " " + String(p[1]) + ": " + r.join());
+		for (var result of r) assert.sameValue(result, p[2]);
 	}
 }
-assert.sameValue(wrong.join("; "), "");

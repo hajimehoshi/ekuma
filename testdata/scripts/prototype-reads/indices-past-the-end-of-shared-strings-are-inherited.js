@@ -28,7 +28,7 @@ try {
 
 	""[3] = 8;
 	"a"[3] = 9;
-	assert.sameValue(stored.join(), "8,9");
+	assert.compareArray(stored, [8, 9]);
 } finally {
 	delete Object.prototype[1];
 	delete Object.prototype[20];

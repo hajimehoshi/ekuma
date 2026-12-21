@@ -8,4 +8,10 @@ flags: [noStrict]
 
 function make(n) { var o = {}; for (var i = 0; i < n; i++) o["q" + i] = i; return o; }
 var a = make(12), b = make(11), c = make(10);
-assert.sameValue(String([a.q11, b.q10, b.q11, c.q9, c.q10, c.q3, a.q0].map(String).join()), "11,10,undefined,9,undefined,3,0");
+assert.sameValue(a.q11, 11);
+assert.sameValue(b.q10, 10);
+assert.sameValue(b.q11, undefined);
+assert.sameValue(c.q9, 9);
+assert.sameValue(c.q10, undefined);
+assert.sameValue(c.q3, 3);
+assert.sameValue(a.q0, 0);

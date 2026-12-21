@@ -6,4 +6,7 @@ description: "fill of holes and past the elements"
 flags: [noStrict]
 ---*/
 
-var a = [1, , 3]; a.length = 6; a.fill(0, 1, 5); assert.sameValue(String([a.join(), 5 in a, new Array(3000).fill(2).lastIndexOf(2)].join("|")), "1,0,0,0,0,|false|2999");
+var a = [1, , 3]; a.length = 6; a.fill(0, 1, 5);
+assert.compareArray(a, [1, 0, 0, 0, 0, undefined]);
+assert.sameValue(5 in a, false);
+assert.sameValue(new Array(3000).fill(2).lastIndexOf(2), 2999);

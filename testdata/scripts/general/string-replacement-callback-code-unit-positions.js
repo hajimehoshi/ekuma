@@ -9,4 +9,4 @@ flags: [noStrict]
 var positions = [];
 "😀".replaceAll("", (match, pos) => { positions.push(pos); return ""; });
 "😀😀".replaceAll("\ude00", (match, pos) => { positions.push(pos); return ""; });
-assert.sameValue(String(positions.join()), "0,1,2,1,3");
+assert.compareArray(positions, [0, 1, 2, 1, 3]);

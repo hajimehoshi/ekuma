@@ -13,4 +13,5 @@ function make(n) {
 }
 var a = make(1), b = make(2);
 a(); a(); b();
-assert.sameValue(String([a(), b()].join()), "31,22");
+assert.sameValue(a(), 31);
+assert.sameValue(b(), 22);

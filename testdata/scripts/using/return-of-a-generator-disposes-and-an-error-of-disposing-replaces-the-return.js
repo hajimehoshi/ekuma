@@ -21,4 +21,4 @@ it = g("boom");
 it.next();
 try { it.return(2); } catch (e) { log.push(e); }
 log.push(it.next().done);
-assert.sameValue(log.join(), "a,returned,a,boom,true");
+assert.compareArray(log, ["a", "returned", "a", "boom", true]);

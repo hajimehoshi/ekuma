@@ -8,5 +8,5 @@ flags: [noStrict]
 
 const s = Symbol("s");
 const src = {b: 1, 2: 2, [s]: 3, a: 4, 1: 5};
-assert.sameValue(Reflect.ownKeys(Object.assign({}, src)).map(String).join(), "1,2,b,a,Symbol(s)");
-assert.sameValue(Object.keys(src).join(), "1,2,b,a");
+assert.compareArray(Reflect.ownKeys(Object.assign({}, src)), ["1", "2", "b", "a", s]);
+assert.compareArray(Object.keys(src), ["1", "2", "b", "a"]);

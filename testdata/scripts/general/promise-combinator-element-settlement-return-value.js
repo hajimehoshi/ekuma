@@ -94,7 +94,7 @@ function makeThenable() {
 	assert.sameValue(t2.onFulfilled("c"), sentinel);
 	assert.sameValue(resolveCalls.length, 1);
 	assert.sameValue(rejectCalls.length, 0);
-	assert.sameValue(resolveCalls[0].join(","), "a,b,c");
+	assert.compareArray(resolveCalls[0], ["a", "b", "c"]);
 
 	assert.sameValue(t2.onFulfilled("c-dup"), undefined);
 	assert.sameValue(t0.onFulfilled("a-dup"), undefined);
@@ -226,7 +226,7 @@ function makeThenable() {
 	assert.sameValue(resolveCalls.length, 0);
 	assert.sameValue(rejectCalls.length, 1);
 	assert.sameValue(rejectCalls[0] instanceof AggregateError, true);
-	assert.sameValue(rejectCalls[0].errors.join(","), "e0,e1,e2");
+	assert.compareArray(rejectCalls[0].errors, ["e0", "e1", "e2"]);
 
 	assert.sameValue(t1.onRejected("e1-dup"), undefined);
 	assert.sameValue(t0.onRejected("e0-dup"), undefined);

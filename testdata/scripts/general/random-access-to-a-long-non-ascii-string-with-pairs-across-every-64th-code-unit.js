@@ -19,4 +19,7 @@ for (var k = n; k >= 0; k -= 61) {
 	for (var j = Math.min(k, n - 2); j >= 0 && want < 0; j--) if (u[j] === 0x61 && u[j + 1] === 0xD83D) want = j;
 	if (s.lastIndexOf("a\u{1F600}", k) !== want) bad++;
 }
-assert.sameValue(String([n, bad, s.lastIndexOf("日"), s.lastIndexOf("日\uD800")].join(" ")), "1203 0 1201 1201");
+assert.sameValue(n, 1203);
+assert.sameValue(bad, 0);
+assert.sameValue(s.lastIndexOf("日"), 1201);
+assert.sameValue(s.lastIndexOf("日\uD800"), 1201);

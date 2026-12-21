@@ -10,4 +10,6 @@ function g() { return arguments[arguments.length - 1]; }
 function f(a = 1) { return g.apply(null, arguments); }
 function h(a, b = a) { return g(...arguments); }
 var o = { set s(a = 1) { this.r = g(...arguments); } }; o.s = undefined;
-assert.sameValue(String([f(undefined), h(1, undefined), o.r].join()), ",,");
+assert.sameValue(f(undefined), undefined);
+assert.sameValue(h(1, undefined), undefined);
+assert.sameValue(o.r, undefined);

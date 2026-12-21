@@ -11,4 +11,4 @@ class A extends Array {}
 Object.defineProperty(A.prototype, 0, { set(v) { log.push(v); }, get() { return "G"; } });
 new A().push(1);
 new A().unshift(2);
-assert.sameValue(String(log.join()), "1,2");
+assert.compareArray(log, [1, 2]);

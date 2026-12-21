@@ -80,7 +80,7 @@ function check(actual, expected, msg) {
     check(g.eval("Array.isArray(Object.getPrototypeOf([]))"), true, "Array.prototype isArray");
     Object.setPrototypeOf(arrProto, customProto);
     check(g.eval("[].inherited"), 77, "inherited from customProto");
-    check(g.eval("[1, 2].map(x => x * 2).join(',')"), "2,4", "Array.prototype methods work");
+    assert.compareArray(g.eval("[1, 2].map(x => x * 2)"), [2, 4], "Array.prototype methods work");
     check(Object.getPrototypeOf(arrProto), customProto, "customProto preserved");
 }
 

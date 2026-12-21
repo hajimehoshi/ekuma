@@ -7,4 +7,10 @@ flags: [noStrict]
 ---*/
 
 const d = Temporal.PlainDate.from("2024-03-15[u-ca=hebrew]");
-assert.sameValue(String([d.era, d.eraYear, d.year, d.monthCode, d.day, d.weekOfYear, d.monthsInYear].join(" ")), "am 5784 5784 M06 5  13");
+assert.sameValue(d.era, "am");
+assert.sameValue(d.eraYear, 5784);
+assert.sameValue(d.year, 5784);
+assert.sameValue(d.monthCode, "M06");
+assert.sameValue(d.day, 5);
+assert.sameValue(d.weekOfYear, undefined);
+assert.sameValue(d.monthsInYear, 13);

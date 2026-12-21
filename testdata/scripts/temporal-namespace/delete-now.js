@@ -6,4 +6,5 @@ description: "delete now"
 flags: [noStrict]
 ---*/
 
-delete Temporal.Now; assert.sameValue(String("Now" in Temporal), "false");
+delete Temporal.Now;
+assert.sameValue("Now" in Temporal, false);

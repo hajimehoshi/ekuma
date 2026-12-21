@@ -13,5 +13,11 @@ function loop() {
 		if (i === 1) return done(7, 8, 9);
 	}
 }
-function done(a, b, c) { var x = a, y = b, z = c; return fns.map(f => f()).join() + x + y + z; }
-assert.sameValue(String(loop()), "0,1789");
+function done(a, b, c) {
+	var x = a, y = b, z = c;
+	assert.compareArray(fns.map(f => f()), [0, 1]);
+	assert.sameValue(x, 7);
+	assert.sameValue(y, 8);
+	assert.sameValue(z, 9);
+}
+loop();

@@ -19,4 +19,7 @@ class C extends Base {
 	static hasY(o) { return #y in o; }
 }
 var c = new C();
-assert.sameValue(String(log.join() + " " + C.y(c) + " " + C.hasY(c) + " " + Reflect.ownKeys(c).join()), "x 2 true x");
+assert.compareArray(log, ["x"]);
+assert.sameValue(C.y(c), 2);
+assert.sameValue(C.hasY(c), true);
+assert.compareArray(Reflect.ownKeys(c), ["x"]);

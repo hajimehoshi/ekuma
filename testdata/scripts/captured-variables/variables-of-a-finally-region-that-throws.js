@@ -39,5 +39,5 @@ clobber(1, 2, 3, 4, 5, 6, 7, 8);
 try { tryFinally(); } catch (e) { thrown.push(e); }
 clobber(1, 2, 3, 4, 5, 6, 7, 8);
 emptyUsingLoop([res("d")]);
-assert.sameValue(thrown.join(), "using,finally");
-assert.sameValue(fns.map(function (g) { return g(); }).join(), "a,b,c");
+assert.compareArray(thrown, ["using", "finally"]);
+assert.compareArray(fns.map(function (g) { return g(); }), ["a", "b", "c"]);

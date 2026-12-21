@@ -17,4 +17,7 @@ inherited;
 typeof missing;
 inherited = 2;
 (function() { "use strict"; inherited = 3; })();
-assert.sameValue(String(log.join()), "has:inherited,has:inherited,get:inherited,has:missing,has:inherited,has:inherited,set:inherited,has:inherited,has:inherited,set:inherited");
+assert.compareArray(log, [
+	"has:inherited", "has:inherited", "get:inherited", "has:missing", "has:inherited",
+	"has:inherited", "set:inherited", "has:inherited", "has:inherited", "set:inherited",
+]);

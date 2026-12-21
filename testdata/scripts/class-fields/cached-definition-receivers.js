@@ -22,7 +22,7 @@ receiver = {};
 new C();
 receiver = {};
 var o = new C();
-assert.sameValue(Object.keys(o).join(), "a,b");
+assert.compareArray(Object.keys(o), ["a", "b"]);
 assert.sameValue(o.b, undefined);
 
 receiver = Object.preventExtensions({});
@@ -43,17 +43,17 @@ receiver = new Proxy({}, {
 	}
 });
 new C();
-assert.sameValue(log.join(), "a,b");
+assert.compareArray(log, ["a", "b"]);
 
 receiver = [];
 var a = new C();
 assert.sameValue(a.a, 1);
-assert.sameValue(Object.keys(a).join(), "a,b");
+assert.compareArray(Object.keys(a), ["a", "b"]);
 
 receiver = {a: 0};
 var p = new C();
 assert.sameValue(p.a, 1);
-assert.sameValue(Object.keys(p).join(), "a,b");
+assert.compareArray(Object.keys(p), ["a", "b"]);
 
 receiver = {};
 var child = Object.create(receiver);

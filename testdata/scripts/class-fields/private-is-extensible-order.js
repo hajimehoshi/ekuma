@@ -233,7 +233,7 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(NonAdjacent.read(proxy), "trap");
 	NonAdjacent.write(proxy, "after");
 	assert.sameValue(NonAdjacent.read(proxy), "after");
-	assert.sameValue(log.join(","), "set:trap,get:trap,set:after,get:after");
+	assert.compareArray(log, ["set:trap", "get:trap", "set:after", "get:after"]);
 	assertThrows(TypeError, () => {
 		NonAdjacent.callM(proxy);
 	});
@@ -312,10 +312,10 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(DecoratedNonAdjacent.read(proxy), "trap");
 	DecoratedNonAdjacent.write(proxy, "after");
 	assert.sameValue(DecoratedNonAdjacent.read(proxy), "after");
-	assert.sameValue(
-		log.join(","),
-		"wrapped-get:init,wrapped-set:trap,wrapped-get:trap,wrapped-set:after,wrapped-get:after"
-	);
+	assert.compareArray(log, [
+		"wrapped-get:init", "wrapped-set:trap", "wrapped-get:trap", "wrapped-set:after",
+		"wrapped-get:after",
+	]);
 	assert.sameValue(inits.length, 0);
 	assertThrows(TypeError, () => {
 		DecoratedNonAdjacent.callM(proxy);
@@ -323,7 +323,7 @@ function assertThrows(Ctor, fn) {
 
 	// On a normal extensible instance, method initializers run in declaration order.
 	const ok = new DecoratedNonAdjacent({});
-	assert.sameValue(inits.join(","), "set,m,get");
+	assert.compareArray(inits, ["set", "m", "get"]);
 	assert.sameValue(DecoratedNonAdjacent.callM(ok), "m");
 }
 
@@ -344,7 +344,7 @@ function assertThrows(Ctor, fn) {
 			return [before, after, this.#m(), a0, this.#a];
 		}
 	}
-	assert.sameValue(StaticOrdinary.check().join(","), "1,3,2,10,20");
+	assert.compareArray(StaticOrdinary.check(), [1, 3, 2, 10, 20]);
 
 	let dv = "a";
 	@((c) => c)
@@ -356,10 +356,11 @@ function assertThrows(Ctor, fn) {
 		static get #x() { return dv; }
 		static check() {
 			this.#x = "b";
-			return this.#x + ":" + this.#m();
+			assert.sameValue(this.#x, "[b!]");
+			assert.sameValue(this.#m(), "m");
 		}
 	}
-	assert.sameValue(StaticDecorated.check(), "[b!]:m");
+	StaticDecorated.check();
 
 	class Base {
 		constructor(o) { return o; }

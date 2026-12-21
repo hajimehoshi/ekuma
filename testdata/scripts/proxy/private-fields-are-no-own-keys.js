@@ -14,4 +14,5 @@ var a = new A();
 Object.freeze(a);
 var keys = [];
 Object.getOwnPropertySymbols(new Proxy(a, { ownKeys(t) { var k = Reflect.ownKeys(t); keys = k; return k; } }));
-assert.sameValue(String(A.setX(a) + " " + keys.length), "2 0");
+assert.sameValue(A.setX(a), 2);
+assert.sameValue(keys.length, 0);

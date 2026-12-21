@@ -11,27 +11,28 @@ description: "Math functions of numbers match their general calls"
 var numbers = [0, -0, 0.5, -0.5, 1.5, -2.5, 2.5, 1, -1, 3, 1e-310, 2 ** 31, -(2 ** 31) - 1, 2 ** 53 + 2, 1e300, Infinity, -Infinity, NaN];
 var unary = ["abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "clz32", "cos", "cosh", "exp", "expm1", "floor", "fround", "f16round", "log", "log1p", "log10", "log2", "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc"];
 var binary = ["atan2", "pow", "imul", "max", "min"];
-var wrong = [];
 for (var k = 0; k < 2; k++) {
 	for (var name of unary) {
 		for (var x of numbers) {
-			if (!Object.is(Math[name](x), Math[name](Object(x)))) wrong.push(name + "(" + x + ")");
+			assert.sameValue(Math[name](x), Math[name](Object(x)), name);
 		}
 	}
 	for (var name of binary) {
 		for (var x of numbers) {
 			for (var y of numbers) {
-				if (!Object.is(Math[name](x, y), Math[name](Object(x), y))) wrong.push(name + "(" + x + ", " + y + ")");
+				assert.sameValue(Math[name](x, y), Math[name](Object(x), y), name);
 			}
 		}
 	}
 }
-assert.sameValue(wrong.join(" "), "");
 
-var r = [];
 for (var k = 0; k < 2; k++) {
-	var notConstructor;
-	try { new Math.floor(1); notConstructor = "no error"; } catch (e) { notConstructor = e.constructor.name; }
-	r.push(Math.min(1, 2, 0), Math.max(1, 2, 3), Math.floor(1.5, 9), Math.pow(2), Object.is(Math.min(0, -0), -0), Object.is(Math.max(-0, 0), 0), Math.imul(2 ** 31, 3), notConstructor);
+	assert.throws(TypeError, () => new Math.floor(1));
+	assert.sameValue(Math.min(1, 2, 0), 0);
+	assert.sameValue(Math.max(1, 2, 3), 3);
+	assert.sameValue(Math.floor(1.5, 9), 1);
+	assert.sameValue(Math.pow(2), NaN);
+	assert.sameValue(Math.min(0, -0), -0);
+	assert.sameValue(Math.max(-0, 0), 0);
+	assert.sameValue(Math.imul(2 ** 31, 3), -2147483648);
 }
-assert.sameValue(r.join(), "0,3,1,NaN,true,true,-2147483648,TypeError,0,3,1,NaN,true,true,-2147483648,TypeError");

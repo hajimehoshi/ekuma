@@ -9,4 +9,4 @@ flags: [noStrict]
 var log = [];
 class A { x = log.push("field"); constructor(a = log.push("param")) {} }
 new A();
-assert.sameValue(String(log.join()), "field,param");
+assert.compareArray(log, ["field", "param"]);

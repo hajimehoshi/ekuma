@@ -6,4 +6,5 @@ description: "parameter assigned after the closure is created"
 flags: [noStrict]
 ---*/
 
-function f(a) { const g = () => a; a = 2; return g(); } assert.sameValue(String(f(1)), "2");
+function f(a) { const g = () => a; a = 2; return g(); }
+assert.sameValue(f(1), 2);

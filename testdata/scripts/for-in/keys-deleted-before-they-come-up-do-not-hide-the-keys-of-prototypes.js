@@ -18,4 +18,4 @@ for (var k in a) {
 		delete a.y;
 	}
 }
-assert.sameValue(String(keys.join()), "0,2,x,1,y");
+assert.compareArray(keys, ["0", "2", "x", "1", "y"]);

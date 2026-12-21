@@ -22,4 +22,4 @@ function decorateMember() {
 const calls = [];
 decorateClass(record, calls);
 decorateMember(record, calls);
-assert.sameValue(calls.join(), "class,method");
+assert.compareArray(calls, ["class", "method"]);

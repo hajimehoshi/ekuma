@@ -6,4 +6,4 @@ description: "date to instant"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(new Date(0).toTemporalInstant() instanceof Temporal.Instant), "true");
+assert.sameValue(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);

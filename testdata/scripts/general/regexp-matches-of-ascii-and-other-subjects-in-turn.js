@@ -9,11 +9,12 @@ description: "regexp matches of ASCII and other subjects in turn"
 // enough to be packed in the value or not. A character of the others spans several bytes.
 var re = /..c/, g = /..c/g;
 var subjects = ["abc", "ééc", "xyc", "ééc", "a longer string that ends in abc", "a longer string that ends in ééc"];
-var r = [];
+var matches = ["abc", "ééc", "xyc", "ééc", "abc", "ééc"];
 for (var k = 0; k < 2; k++) {
-	for (var s of subjects) {
-		r.push(re.exec(s)[0], s.replace(g, "-").slice(-2), s.split(re).length);
+	for (var i = 0; i < subjects.length; i++) {
+		var s = subjects[i];
+		assert.sameValue(re.exec(s)[0], matches[i]);
+		assert.sameValue(s.replace(g, "-").slice(-2), i < 4 ? "-" : " -");
+		assert.sameValue(s.split(re).length, 2);
 	}
 }
-var want = "abc,-,2,ééc,-,2,xyc,-,2,ééc,-,2,abc, -,2,ééc, -,2";
-assert.sameValue(r.join(), want + "," + want);

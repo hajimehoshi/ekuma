@@ -18,5 +18,11 @@ C.prototype = { set a(v) { seen.push(v); } };
 let third = make(false);
 delete second.b;
 second.b = 3;
-assert.sameValue(String([Object.keys(first), order, Object.keys(second), Object.keys(third), seen,
-	Object.getPrototypeOf(third) === C.prototype, first.b, second.b].join("|")), "a,b|b,a|a,b|b|1|true|2|3");
+assert.compareArray(Object.keys(first), ["a", "b"]);
+assert.compareArray(order, ["b", "a"]);
+assert.compareArray(Object.keys(second), ["a", "b"]);
+assert.compareArray(Object.keys(third), ["b"]);
+assert.compareArray(seen, [1]);
+assert.sameValue(Object.getPrototypeOf(third) === C.prototype, true);
+assert.sameValue(first.b, 2);
+assert.sameValue(second.b, 3);

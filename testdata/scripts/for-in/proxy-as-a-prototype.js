@@ -15,4 +15,5 @@ var p = new Proxy({a: 1, b: 2}, {
 var o = Object.setPrototypeOf({a: 0}, p);
 var keys = [];
 for (var k in o) keys.push(k);
-assert.sameValue(String(keys.join() + " " + log.join()), "a,b ownKeys,gopd:b,getPrototypeOf");
+assert.compareArray(keys, ["a", "b"]);
+assert.compareArray(log, ["ownKeys", "gopd:b", "getPrototypeOf"]);

@@ -20,4 +20,4 @@ var iterable = {
 };
 for (using v of iterable) break;
 try { for (using v of iterable) throw "body"; } catch (e) { log.push(e); }
-assert.sameValue(String(log.join()), "v,close,v,close,body");
+assert.compareArray(log, ["v", "close", "v", "close", "body"]);

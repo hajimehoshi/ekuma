@@ -5,13 +5,13 @@
 description: "apply forwards the parameters and the extra arguments of the running function"
 ---*/
 
-function g(x, y, z, w) { return this.p + arguments.length + ":" + [x, y, z, w].join(); }
+function g(x, y, z, w) { return [this.p, arguments.length, x, y, z, w]; }
 function none() { return g.apply(this, arguments); }
 function one(a) { return g.apply(this, arguments); }
 function two(a, b) { return g.apply(this, arguments); }
 var o = { p: "o", none: none, one: one, two: two };
-assert.sameValue(o.none("a", "b", "c"), "o3:a,b,c,");
-assert.sameValue(o.one(), "o0:,,,");
-assert.sameValue(o.one("d", "e", "f"), "o3:d,e,f,");
-assert.sameValue(o.two("g"), "o1:g,,,");
-assert.sameValue(o.two("h", "i", "j", "k"), "o4:h,i,j,k");
+assert.compareArray(o.none("a", "b", "c"), ["o", 3, "a", "b", "c", undefined]);
+assert.compareArray(o.one(), ["o", 0, undefined, undefined, undefined, undefined]);
+assert.compareArray(o.one("d", "e", "f"), ["o", 3, "d", "e", "f", undefined]);
+assert.compareArray(o.two("g"), ["o", 1, "g", undefined, undefined, undefined]);
+assert.compareArray(o.two("h", "i", "j", "k"), ["o", 4, "h", "i", "j", "k"]);

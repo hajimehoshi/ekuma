@@ -17,4 +17,7 @@ for (var i = 0; i < 60; i++) {
 		bad.push(i);
 	}
 }
-assert.sameValue(String(bad.length + " " + s.length + " " + (s.slice(-4) === "\u00e9x\u{1F600}") + " " + s.indexOf("\u00e9")), "0 120 true 40");
+assert.sameValue(bad.length, 0);
+assert.sameValue(s.length, 120);
+assert.sameValue(s.slice(-4) === "\u00e9x\u{1F600}", true);
+assert.sameValue(s.indexOf("\u00e9"), 40);

@@ -51,7 +51,7 @@ try {
   c[0] = 10;
   c[1] = 20;
   c[2] = 30;
-  assert.sameValue(log.join(","), "20");
+  assert.compareArray(log, [20]);
   assert.sameValue(Object.prototype.hasOwnProperty.call(c, 1), false);
   assert.sameValue(c[0], 10);
   assert.sameValue(c[2], 30);

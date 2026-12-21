@@ -23,7 +23,7 @@ assert.sameValue(nums[99], 0.5);
 
 const strings = ["a", "b", "c"];
 assert.sameValue(strings.reverse(), strings);
-assert.sameValue(strings.join(), "c,b,a");
+assert.compareArray(strings, ["c", "b", "a"]);
 
 const holey = [1, , 3];
 holey.reverse();
@@ -48,12 +48,12 @@ assert.sameValue(f1[99], 7);
 
 const f2 = [1, 2, 3, 4, 5];
 assert.sameValue(f2.fill(9, -2), f2);
-assert.sameValue(f2.join(), "1,2,3,9,9");
+assert.compareArray(f2, [1, 2, 3, 9, 9]);
 
 const f2String = [1, 2, 3, 4];
 assert.sameValue(f2String.fill(8, "2"), f2String);
-assert.sameValue(f2String.join(), "1,2,8,8");
+assert.compareArray(f2String, [1, 2, 8, 8]);
 
 const f3 = [1, 2, 3, 4, 5];
 assert.sameValue(f3.fill(0, 1, 4), f3);
-assert.sameValue(f3.join(), "1,0,0,0,5");
+assert.compareArray(f3, [1, 0, 0, 0, 5]);

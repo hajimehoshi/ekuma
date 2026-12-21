@@ -9,4 +9,5 @@ flags: [noStrict]
 var sentinel = {}, caught, a = [1, 2];
 Object.defineProperty(Array, Symbol.species, {get() { throw sentinel; }});
 try { a.splice(0, 1); } catch (e) { caught = e; }
-assert.sameValue(String([caught === sentinel, a.join()].join("|")), "true|1,2");
+assert.sameValue(caught === sentinel, true);
+assert.compareArray(a, [1, 2]);

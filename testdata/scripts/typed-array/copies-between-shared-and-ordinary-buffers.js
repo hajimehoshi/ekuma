@@ -17,28 +17,28 @@ function sliceInto(src, dst) {
     [Symbol.species]: function () { return new Uint8Array(dst, 3); }
   };
   view.slice(1, 4);
-  return new Uint8Array(dst).join();
+  return new Uint8Array(dst);
 }
 
 var ordinary = filled(new ArrayBuffer(8));
 var shared = filled(new SharedArrayBuffer(8));
 
-assert.sameValue(sliceInto(shared, new ArrayBuffer(8)), "0,0,0,3,4,5,0,0");
-assert.sameValue(sliceInto(ordinary, new SharedArrayBuffer(8)), "0,0,0,3,4,5,0,0");
-assert.sameValue(sliceInto(shared, new SharedArrayBuffer(8)), "0,0,0,3,4,5,0,0");
+assert.compareArray(sliceInto(shared, new ArrayBuffer(8)), [0, 0, 0, 3, 4, 5, 0, 0]);
+assert.compareArray(sliceInto(ordinary, new SharedArrayBuffer(8)), [0, 0, 0, 3, 4, 5, 0, 0]);
+assert.compareArray(sliceInto(shared, new SharedArrayBuffer(8)), [0, 0, 0, 3, 4, 5, 0, 0]);
 
 var target = new Uint8Array(8);
 target.subarray(1).set(new Uint8Array(shared, 2, 3), 2);
-assert.sameValue(target.join(), "0,0,0,3,4,5,0,0");
-assert.sameValue(new Uint8Array(new Uint8Array(shared, 2, 3)).join(), "3,4,5");
+assert.compareArray(target, [0, 0, 0, 3, 4, 5, 0, 0]);
+assert.compareArray(new Uint8Array(new Uint8Array(shared, 2, 3)), [3, 4, 5]);
 
 // Elements of more than one byte, and elements that are converted.
 var wide = new Uint16Array(shared, 2, 2);
-assert.sameValue(new Uint16Array(wide).join(), "1027,1541");
-assert.sameValue(new Uint8Array(wide).join(), "3,5");
+assert.compareArray(new Uint16Array(wide), [1027, 1541]);
+assert.compareArray(new Uint8Array(wide), [3, 5]);
 var wideTarget = new Uint16Array(4);
 wideTarget.set(wide, 1);
-assert.sameValue(wideTarget.join(), "0,1027,1541,0");
+assert.compareArray(wideTarget, [0, 1027, 1541, 0]);
 target.fill(0);
 target.set(wide, 1);
-assert.sameValue(target.join(), "0,3,5,0,0,0,0,0");
+assert.compareArray(target, [0, 3, 5, 0, 0, 0, 0, 0]);

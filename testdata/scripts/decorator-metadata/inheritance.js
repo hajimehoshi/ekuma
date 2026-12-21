@@ -14,5 +14,11 @@ class B extends A {}
 @append("z")
 class C extends B { @meta("b", "z") m() {} }
 var am = A[Symbol.metadata], cm = C[Symbol.metadata];
-assert.sameValue(String([Object.getPrototypeOf(cm) === am, B[Symbol.metadata] === am, Object.hasOwn(B, Symbol.metadata),
-	cm.a, cm.b, am.b, cm.list.join(" "), am.list.join(" ")].join()), "true,true,false,x,z,y,x z,x");
+assert.sameValue(Object.getPrototypeOf(cm) === am, true);
+assert.sameValue(B[Symbol.metadata] === am, true);
+assert.sameValue(Object.hasOwn(B, Symbol.metadata), false);
+assert.sameValue(cm.a, "x");
+assert.sameValue(cm.b, "z");
+assert.sameValue(am.b, "y");
+assert.compareArray(cm.list, ["x", "z"]);
+assert.compareArray(am.list, ["x"]);

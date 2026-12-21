@@ -9,4 +9,5 @@ flags: [noStrict]
 function f() { return f.caller; }
 function g() { return eval("f()"); }
 function h() { return eval("eval('f()')"); }
-assert.sameValue(String([g() === g, h() === h].join()), "true,true");
+assert.sameValue(g() === g, true);
+assert.sameValue(h() === h, true);

@@ -28,8 +28,9 @@ function store(a, v) {
   return "done";
 }
 
-function own(a) {
-  return [a.length, a.hasOwnProperty(5)].join();
+function checkOwn(a, length, hasElement) {
+  assert.sameValue(a.length, length);
+  assert.sameValue(a.hasOwnProperty(5), hasElement);
 }
 
 var log = [];
@@ -42,39 +43,39 @@ function withSetter(o, name) {
 
 var a = five();
 assert.sameValue(store(a, 0), "done");
-assert.sameValue(String(a), "0,1,2,3,4,0");
+assert.compareArray(a, [0, 1, 2, 3, 4, 0]);
 
 a = five();
 Object.preventExtensions(a);
 assert.sameValue(store(a, 1), refused);
-assert.sameValue(own(a), "5,false");
+checkOwn(a, 5, false);
 
 a = five();
 Object.defineProperty(a, "length", {writable: false});
 assert.sameValue(store(a, 2), refused);
-assert.sameValue(own(a), "5,false");
+checkOwn(a, 5, false);
 
 a = five();
 a.length = 8;
 assert.sameValue(store(a, 3), "done");
-assert.sameValue(own(a), "8,true");
+checkOwn(a, 8, true);
 
 a = five();
 Object.setPrototypeOf(a, withSetter(Object.create(Array.prototype), "own prototype"));
 assert.sameValue(store(a, 4), "done");
-assert.sameValue(own(a), "5,false");
+checkOwn(a, 5, false);
 
 // Array.prototype inherits the setter from an object between it and Object.prototype.
 a = five();
 Object.setPrototypeOf(Array.prototype, Object.create(withSetter({}, "between")));
 assert.sameValue(store(a, 5), "done");
 Object.setPrototypeOf(Array.prototype, Object.prototype);
-assert.sameValue(own(a), "5,false");
+checkOwn(a, 5, false);
 
 // An accessor leaves the indices of Array.prototype sparse for good, so this comes last.
 a = five();
 withSetter(Array.prototype, "Array.prototype");
 assert.sameValue(store(a, 6), "done");
-assert.sameValue(own(a), "5,false");
+checkOwn(a, 5, false);
 
-assert.sameValue(log.join(), "own prototype 4,between 5,Array.prototype 6");
+assert.compareArray(log, ["own prototype 4", "between 5", "Array.prototype 6"]);

@@ -8,4 +8,5 @@ flags: [noStrict]
 
 var a = new Uint8Array([255]), syntaxError = false;
 try { a.setFromHex("00é"); } catch (e) { syntaxError = e instanceof SyntaxError; }
-assert.sameValue(String([syntaxError, a[0]].join()), "true,255");
+assert.sameValue(syntaxError, true);
+assert.sameValue(a[0], 255);

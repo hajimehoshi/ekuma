@@ -15,9 +15,11 @@ for (var i = 0; i < 100; i += 3) {
 	s.delete(i);
 }
 var mc = new Map(m), sc = new Set(s);
-assert.sameValue([...mc].join(), [...m].join(), "the entries of the Map");
-assert.sameValue([...sc].join(), [...s].join(), "the values of the Set");
-assert.sameValue(mc.size + ":" + sc.size, "66:66", "the sizes");
+assert.compareArray([...mc.keys()], [...m.keys()]);
+assert.compareArray([...mc.values()], [...m.values()]);
+assert.compareArray([...sc], [...s], "the values of the Set");
+assert.sameValue(mc.size, 66, "the sizes");
+assert.sameValue(sc.size, 66, "the sizes");
 assert.sameValue(mc.get("k1"), 1, "a kept key of the Map");
 assert.sameValue(mc.has("k3"), false, "a deleted key of the Map");
 assert.sameValue(sc.has(98), true, "a kept value of the Set");

@@ -6,4 +6,4 @@ description: "lone surrogates join into a pair"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(("\uD83D" + "\uDE00") === "\u{1F600}"), "true");
+assert.sameValue(("\uD83D" + "\uDE00") === "\u{1F600}", true);

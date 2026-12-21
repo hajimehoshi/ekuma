@@ -21,5 +21,5 @@ var first = it.next().then(() => it.return(1)).then(r => {
 });
 var second = it2.next().then(() => it2.return(2)).catch(e => log.push(e));
 Promise.all([first, second]).then(() => {
-	assert.sameValue(log.join(), "disposed,disposed,returned,boom");
+	assert.compareArray(log, ["disposed", "disposed", "returned", "boom"]);
 }).then(() => $DONE(), $DONE);

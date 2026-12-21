@@ -19,7 +19,7 @@ store(1);
 store(2);
 storeStrict(3);
 storeStrict(4);
-assert.sameValue(calls.join(), "1,true,2,true,3,true,4,true");
+assert.compareArray(calls, [1, true, 2, true, 3, true, 4, true]);
 
 function storeLater(v) { laterLexical = v; }
 var beforeInitialization;

@@ -8,4 +8,5 @@ flags: [noStrict]
 
 var n = 0;
 var o = { get [Symbol.iterator]() { n++; return function() { return [1, 2].values(); }; } };
-assert.sameValue(String(Array.from(o).join() + "|" + n), "1,2|1");
+assert.compareArray(Array.from(o), [1, 2]);
+assert.sameValue(n, 1);

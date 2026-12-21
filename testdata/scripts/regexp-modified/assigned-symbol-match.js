@@ -11,4 +11,4 @@ noRepeatReason: "it starts with the original RegExp.prototype[Symbol.match]"
 var log = [];
 var warm = ["abab".replace(/b/g, "x"), "a,b".split(/,/), "abab".match(/b/g), /b/g.flags, [..."ab".matchAll(/b/g)]];
 RegExp.prototype[Symbol.match] = 0;
-assert.sameValue(String("abab".replaceAll(/b/, "x")), "axab");
+assert.sameValue("abab".replaceAll(/b/, "x"), "axab");

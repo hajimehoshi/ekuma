@@ -16,8 +16,10 @@ function expose(a) {
 	const args = arguments[5];
 	args[0] = 9;
 	args.length = 3;
-	return [args === arguments[5], arguments[0], arguments.length].join();
+	assert.sameValue(args === arguments[5], true);
+	assert.sameValue(arguments[0], 9);
+	assert.sameValue(arguments.length, 3);
 }
-assert.sameValue(expose(1), "true,9,3");
+expose(1);
 
 delete Object.prototype[5];

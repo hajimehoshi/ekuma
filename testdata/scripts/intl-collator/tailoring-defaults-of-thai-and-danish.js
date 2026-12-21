@@ -37,8 +37,11 @@ assert.sameValue(new Intl.Collator("da-u-kn-true-kf-upper-co-emoji").resolvedOpt
 const reads = [];
 new Intl.Collator("da-u-co-emoji", new Proxy({}, {
 	get(target, prop) {
-		reads.push(String(prop));
+		reads.push(prop);
 		return undefined;
 	},
 }));
-assert.sameValue(reads.join(), "usage,localeMatcher,collation,numeric,caseFirst,sensitivity,ignorePunctuation");
+assert.compareArray(reads, [
+	"usage", "localeMatcher", "collation", "numeric", "caseFirst", "sensitivity",
+	"ignorePunctuation",
+]);

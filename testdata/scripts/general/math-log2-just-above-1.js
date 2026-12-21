@@ -6,4 +6,4 @@ description: "Math.log2 just above 1"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(Math.log2(1.0000000000000002)), "3.203426503814917e-16");
+assert.sameValue(Math.log2(1.0000000000000002), 3.203426503814917e-16);

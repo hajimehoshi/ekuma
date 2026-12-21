@@ -13,4 +13,6 @@ for (var i = 0; i < 2; i++) {
 	classes.push(class { @((v, c) => { c.metadata.i = i; }) m() {} });
 }
 var a = classes[0][Symbol.metadata], b = classes[1][Symbol.metadata];
-assert.sameValue(String([a !== b, a.i, b.i].join()), "true,0,1");
+assert.sameValue(a !== b, true);
+assert.sameValue(a.i, 0);
+assert.sameValue(b.i, 1);

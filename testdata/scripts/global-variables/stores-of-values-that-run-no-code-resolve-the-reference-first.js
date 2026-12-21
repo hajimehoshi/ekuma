@@ -32,4 +32,4 @@ assert.sameValue(globalThis.closure, 2);
 })(1);
 assert.sameValue(globalThis.mapped, 2);
 
-assert.sameValue(log.join(), "has closure,has mapped");
+assert.compareArray(log, ["has closure", "has mapped"]);

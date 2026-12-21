@@ -6,4 +6,5 @@ description: "arrow function own keys"
 flags: [noStrict]
 ---*/
 
-var f = () => {}; f.x = 1; assert.sameValue(String(Object.getOwnPropertyNames(f).join()), "length,name,x");
+var f = () => {}; f.x = 1;
+assert.compareArray(Object.getOwnPropertyNames(f), ["length", "name", "x"]);

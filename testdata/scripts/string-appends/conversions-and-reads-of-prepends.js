@@ -49,7 +49,7 @@ function order() {
 	return [kept, calls];
 }
 result = order();
-assert.sameValue(result[0].join(), "<,XR,<7,<<7,XR,<7,<<7,XR,<7");
+assert.compareArray(result[0], ["<", "XR", "<7", "<<7", "XR", "<7", "<<7", "XR", "<7"]);
 assert.sameValue(result[1].length, 9);
 for (var i = 0; i < 9; i++) {
 	assert.sameValue(result[1][i], ["x", "r", "r"][i % 3] + ":default", "conversion " + i);
@@ -134,7 +134,7 @@ var yielded = [], step, it = sealedYields();
 while (!(step = it.next()).done) {
 	yielded.push(step.value);
 }
-assert.sameValue(yielded.join(), ["xxxx" + long, "xxxx" + long].join());
+assert.compareArray(yielded, ["xxxx" + long, "xxxx" + long]);
 assert.sameValue(step.value, "yyyyxxxx" + long);
 
 // A read that comes before the prepends in a loop keeps the value that it read, and the prepends
@@ -173,7 +173,7 @@ function siblings() {
 	}
 	return kept;
 }
-assert.sameValue(siblings().join(), "<,a<,b<,<,a<,b<");
+assert.compareArray(siblings(), ["<", "a<", "b<", "<", "a<", "b<"]);
 
 // Runs of prepends and appends to one variable, and additions of the variable to itself.
 function alternating() {
@@ -209,7 +209,7 @@ for (var i = 0; i < 12; i++) {
 	}
 }
 result = alternating();
-assert.sameValue(result.slice(0, 144).join(), lengths.join());
+assert.compareArray(result.slice(0, 144), lengths);
 assert.sameValue(result[144], want);
 
 // The variable is read after the value, which may assign to it.

@@ -15,7 +15,7 @@ assert.sameValue("😀x".replace(/(?<日本語>😀.)/u, "($<日本語>-$1-$$-$&
 
 {
 	const m = /(?<a>x)(?<b>y)?/d.exec("x");
-	assert.sameValue(Object.keys(m.groups).join(), "a,b");
+	assert.compareArray(Object.keys(m.groups), ["a", "b"]);
 	assert.sameValue(m.groups.a, "x");
 	assert.sameValue(m.groups.b, undefined);
 	assert.sameValue(m.indices.groups.a[0], 0);
@@ -26,7 +26,7 @@ assert.sameValue("😀x".replace(/(?<日本語>😀.)/u, "($<日本語>-$1-$$-$&
 
 {
 	const m = /(?:(?<x>a)|(?<x>b))(?<y>c)/d.exec("bc");
-	assert.sameValue(Object.keys(m.groups).join(), "x,y");
+	assert.compareArray(Object.keys(m.groups), ["x", "y"]);
 	assert.sameValue(m.groups.x, "b");
 	assert.sameValue(m.groups.y, "c");
 	assert.sameValue(m.indices.groups.x[0], 0);

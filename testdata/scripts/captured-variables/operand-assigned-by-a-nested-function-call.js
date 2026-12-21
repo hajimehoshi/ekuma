@@ -6,4 +6,5 @@ description: "operand assigned by a call of a nested function"
 flags: [noStrict]
 ---*/
 
-function f(a) { function g() { a = 1; return 0; } return a + g(); } assert.sameValue(String(f(5)), "5");
+function f(a) { function g() { a = 1; return 0; } return a + g(); }
+assert.sameValue(f(5), 5);

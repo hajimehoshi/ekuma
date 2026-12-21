@@ -7,9 +7,6 @@ flags: [noStrict]
 ---*/
 
 var seen = [];
-function check() {
-	return new Set(seen).size + " " + seen.every(function (r) { return r instanceof RegExp; });
-}
 var exec = RegExp.prototype.exec;
 // patchExec makes the next call of exec record its RegExp object.
 function patchExec() {
@@ -22,4 +19,4 @@ function f(s, depth) {
 		return "[" + (this === undefined) + arguments.length + pos + inner + "]";
 	});
 }
-assert.sameValue(String(f("abab", 1)), "a[true41a[true41]a[true43]]a[true43a[true41]a[true43]]");
+assert.sameValue(f("abab", 1), "a[true41a[true41]a[true43]]a[true43a[true41]a[true43]]");

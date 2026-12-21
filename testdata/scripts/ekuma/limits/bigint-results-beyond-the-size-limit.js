@@ -7,13 +7,6 @@ flags: [noStrict]
 ---*/
 
 var x = 1n << 2n ** 29n;
-var results = [];
 for (var f of [() => x * x, () => -x * x, () => 1n << 2n ** 30n, () => x << 2n ** 29n]) {
-  try {
-    f();
-    results.push("no error");
-  } catch (e) {
-    results.push(e instanceof RangeError);
-  }
+  assert.throws(RangeError, f);
 }
-assert.sameValue(results.join(), "true,true,true,true");

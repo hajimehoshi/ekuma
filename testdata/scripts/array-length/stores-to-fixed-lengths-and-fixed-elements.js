@@ -33,9 +33,9 @@ for (var round = 0; round < 3; round++) {
 	var fixed = [0, 1, 2];
 	Object.defineProperty(fixed, "length", { writable: false });
 	setSloppy(fixed, 0);
-	assert.sameValue(fixed.join(), "0,1,2");
+	assert.compareArray(fixed, [0, 1, 2]);
 	assert.sameValue(thrown(() => setStrict(fixed, 0)), TypeError);
-	assert.sameValue(fixed.join(), "0,1,2");
+	assert.compareArray(fixed, [0, 1, 2]);
 	var converted = false;
 	setSloppy(fixed, {
 		valueOf() {
@@ -47,7 +47,7 @@ for (var round = 0; round < 3; round++) {
 
 	var sealed = Object.seal([0, 1, 2]);
 	setSloppy(sealed, 1);
-	assert.sameValue(sealed.join(), "0,1,2");
+	assert.compareArray(sealed, [0, 1, 2]);
 	assert.sameValue(thrown(() => setStrict(sealed, 1)), TypeError);
 	assert.sameValue(sealed.length, 3);
 
@@ -55,7 +55,7 @@ for (var round = 0; round < 3; round++) {
 	Object.defineProperty(partial, 1, { value: 1, configurable: false });
 	setSloppy(partial, 0);
 	assert.sameValue(partial.length, 2);
-	assert.sameValue(partial.join(), "0,1");
+	assert.compareArray(partial, [0, 1]);
 	partial.push(2);
 	assert.sameValue(thrown(() => setStrict(partial, 0)), TypeError);
 	assert.sameValue(partial.length, 2);

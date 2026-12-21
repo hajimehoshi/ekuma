@@ -7,6 +7,14 @@ flags: [noStrict]
 ---*/
 
 var s = "😀x😀", h = "\ud83d", l = "\ude00";
-assert.sameValue(String([s.indexOf(h), s.indexOf(l, 1), s.indexOf(h, 1), s.indexOf(l + "x" + h),
-	s.lastIndexOf(h), s.lastIndexOf(l, 3), s.lastIndexOf(l + "x" + h),
-	s.includes(h), s.indexOf("😀", 1), s.indexOf("x", 1), s.indexOf(h + "x")].join()), "0,1,3,1,3,1,1,true,3,2,-1");
+assert.sameValue(s.indexOf(h), 0);
+assert.sameValue(s.indexOf(l, 1), 1);
+assert.sameValue(s.indexOf(h, 1), 3);
+assert.sameValue(s.indexOf(l + "x" + h), 1);
+assert.sameValue(s.lastIndexOf(h), 3);
+assert.sameValue(s.lastIndexOf(l, 3), 1);
+assert.sameValue(s.lastIndexOf(l + "x" + h), 1);
+assert.sameValue(s.includes(h), true);
+assert.sameValue(s.indexOf("😀", 1), 3);
+assert.sameValue(s.indexOf("x", 1), 2);
+assert.sameValue(s.indexOf(h + "x"), -1);

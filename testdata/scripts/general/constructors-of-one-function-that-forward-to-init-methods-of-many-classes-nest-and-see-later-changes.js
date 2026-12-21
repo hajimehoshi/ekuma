@@ -5,13 +5,6 @@
 description: "Constructors made by one function that forward their arguments to init methods construct nested instances and more than eight classes, and see a replaced init method and a setter added to the prototype"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length);
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i]);
-	}
-}
-
 var Class = {
 	create: function() {
 		return function() {
@@ -81,9 +74,9 @@ Object.defineProperty(Col.prototype, "r", {
 });
 var c2 = new Col(7, 2, 3);
 
-assertArray(out[0], [1, 0, 3]);
-assertArray(out[1], [0.5, 2, 0.5]);
-assertArray(out[2], [4, 6]);
+assert.compareArray(out[0], [1, 0, 3]);
+assert.compareArray(out[1], [0.5, 2, 0.5]);
+assert.compareArray(out[2], [4, 6]);
 assert.sameValue(sum, 55, "the sum of the instances of the ten classes");
 assert.sameValue(v2.x, 50, "a replaced init method");
 assert.sameValue(setterHit, 7, "the value passed to the setter on the prototype");

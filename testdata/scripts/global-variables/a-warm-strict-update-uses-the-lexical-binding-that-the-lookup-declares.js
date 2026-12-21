@@ -7,13 +7,6 @@ flags: [noStrict, noRepeat]
 noRepeatReason: "it declares a global lexical binding and replaces the prototype of the global object"
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 const events = [];
 function step() { "use strict"; return counter++; }
 globalThis.counter = 1;
@@ -29,4 +22,4 @@ Object.setPrototypeOf(globalThis, new Proxy({counter: 10}, {
 	get(o, k, r) { events.push("get"); return Reflect.get(o, k, r); }
 }));
 events.push(step(), counter);
-assertArray(events, ["has", 20, 21]);
+assert.compareArray(events, ["has", 20, 21]);

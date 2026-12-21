@@ -9,10 +9,9 @@ flags: [noStrict]
 class B extends Object {
 	constructor() {
 		const f = () => this;
-		let r;
-		try { f(); } catch (e) { r = e.name; }
+		assert.throws(ReferenceError, f);
 		super();
-		this.r = r + (f() === this);
+		assert.sameValue(f(), this);
 	}
 }
-assert.sameValue(String(new B().r), "ReferenceErrortrue");
+new B();

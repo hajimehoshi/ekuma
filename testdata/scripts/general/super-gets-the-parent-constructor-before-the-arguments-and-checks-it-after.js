@@ -13,4 +13,5 @@ class E extends B { constructor() { super((() => { throw token; })()); } }
 Object.setPrototypeOf(E, Math.sin);
 var r;
 try { new E(); } catch (e) { r = e === token; }
-assert.sameValue(String((new D() instanceof B) + "," + r), "true,true");
+assert.sameValue(new D() instanceof B, true);
+assert.sameValue(r, true);

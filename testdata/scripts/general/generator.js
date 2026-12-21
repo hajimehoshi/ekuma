@@ -7,5 +7,9 @@ flags: [noStrict]
 ---*/
 
 function* g(n) { for (var i = 0; i < n; i++) { var x = yield i; if (x) i += x; } return "done"; }
-var it = g(5), out = []; out.push(it.next().value); out.push(it.next(2).value); out.push(it.next().value);
-out.push(it.next().value); assert.sameValue(String(out.join() + [...g(3)].join("")), "0,3,4,done012");
+var it = g(5);
+assert.sameValue(it.next().value, 0);
+assert.sameValue(it.next(2).value, 3);
+assert.sameValue(it.next().value, 4);
+assert.sameValue(it.next().value, "done");
+assert.compareArray([...g(3)], [0, 1, 2]);

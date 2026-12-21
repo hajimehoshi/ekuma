@@ -21,4 +21,6 @@ Object.defineProperty(Object.prototype, 5, {
   configurable: true,
 });
 a[5] = "stored";
-assert.sameValue([a.length, a.hasOwnProperty(5), log.join()].join(), "5,false,stored");
+assert.sameValue(a.length, 5);
+assert.sameValue(a.hasOwnProperty(5), false);
+assert.compareArray(log, ["stored"]);

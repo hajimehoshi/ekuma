@@ -6,16 +6,17 @@ description: "for-of with two bindings over entries observes what replaces the i
 ---*/
 
 function pairs(iterable) {
+	// Array.prototype[1] can be a getter without a setter.
 	var out = [];
 	for (const [a, b] of iterable) {
-		out.push(a + "" + b);
+		out = out.concat([a, b]);
 	}
-	return out.join();
+	return out;
 }
 
-assert.sameValue(pairs(new Map([["xy", 1]]).keys()), "xy", "the keys of a Map");
-assert.sameValue(pairs(new Set(["xy"]).values()), "xy", "the values of a Set");
-assert.sameValue(pairs(["xy"].values()), "xy", "the values of an array");
+assert.compareArray(pairs(new Map([["xy", 1]]).keys()), ["x", "y"], "the keys of a Map");
+assert.compareArray(pairs(new Set(["xy"]).values()), ["x", "y"], "the values of a Set");
+assert.compareArray(pairs(["xy"].values()), ["x", "y"], "the values of an array");
 
 var map = new Map([[1, 2]]);
 var arrayIteratorProto = Object.getPrototypeOf([][Symbol.iterator]());
@@ -32,7 +33,7 @@ var arrayIterator = Array.prototype[Symbol.iterator];
 Array.prototype[Symbol.iterator] = function* () { yield "r"; yield "s"; };
 var replaced = pairs(map);
 Array.prototype[Symbol.iterator] = arrayIterator;
-assert.sameValue(replaced, "rs", "a replaced Array.prototype[Symbol.iterator]");
+assert.compareArray(replaced, ["r", "s"], "a replaced Array.prototype[Symbol.iterator]");
 
 var setEntries = new Set([1]).entries();
 calls = 0;
@@ -60,7 +61,7 @@ var lookups = [];
 var objectProto = Object.getPrototypeOf(iteratorProto);
 Object.setPrototypeOf(iteratorProto, new Proxy(objectProto, {
 	get: function (t, k, r) {
-		lookups.push(String(k));
+		lookups.push(k);
 		return Reflect.get(t, k, r);
 	},
 }));
@@ -77,7 +78,7 @@ mapIteratorProto.next = function () {
 };
 replaced = pairs(kv);
 mapIteratorProto.next = mapNext;
-assert.sameValue(replaced, "vk", "a replaced next method of Map iterators");
+assert.compareArray(replaced, ["v", "k"], "a replaced next method of Map iterators");
 
 Object.defineProperty(Array.prototype, 1, {
 	get: function () {
@@ -87,11 +88,12 @@ Object.defineProperty(Array.prototype, 1, {
 });
 replaced = pairs([[1, , 3]]);
 delete Array.prototype[1];
-assert.sameValue(replaced, "1g", "a pair with a hole");
+assert.compareArray(replaced, [1, "g"], "a pair with a hole");
 
 var own = [1, 2];
 own[Symbol.iterator] = function* () { yield "o"; yield "p"; };
-assert.sameValue(pairs([own]) + ";" + pairs([[1]]), "op;1undefined", "pairs with their own iterator or one element");
+assert.compareArray(pairs([own]), ["o", "p"], "pairs with their own iterator or one element");
+assert.compareArray(pairs([[1]]), [1, undefined], "pairs with their own iterator or one element");
 
 var getters = 0;
 var holder = [0, 0];
@@ -101,7 +103,8 @@ Object.defineProperty(holder, 1, {
 		return 2;
 	},
 });
-assert.sameValue(pairs(holder.entries()) + ":" + getters, "00,12:1", "array entries with a getter");
+assert.compareArray(pairs(holder.entries()), [0, 0, 1, 2], "array entries with a getter");
+assert.sameValue(getters, 1, "array entries with a getter");
 
 var lengths = 0;
 var arrayLike = {
@@ -111,7 +114,8 @@ var arrayLike = {
 		return 1;
 	},
 };
-assert.sameValue(pairs(Array.prototype.entries.call(arrayLike)) + ":" + lengths, "0a:2", "the entries of an array-like object");
+assert.compareArray(pairs(Array.prototype.entries.call(arrayLike)), [0, "a"], "the entries of an array-like object");
+assert.sameValue(lengths, 2, "the entries of an array-like object");
 
 // A length getter can change how the entry it is about to yield is destructured.
 var marker = {}, closed = false;

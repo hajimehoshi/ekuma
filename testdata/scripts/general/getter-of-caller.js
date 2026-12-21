@@ -9,6 +9,6 @@ flags: [noStrict]
 function f() {}
 function g() {}
 var get = Object.getOwnPropertyDescriptor(f, "caller").get;
-var r = [typeof get, get === Object.getOwnPropertyDescriptor(g, "caller").get];
-try { get.call(function() { "use strict"; }); } catch (e) { r.push(e.constructor.name); }
-assert.sameValue(String(r.join()), "function,true,TypeError");
+assert.sameValue(typeof get, "function");
+assert.sameValue(get, Object.getOwnPropertyDescriptor(g, "caller").get);
+assert.throws(TypeError, () => get.call(function() { "use strict"; }));

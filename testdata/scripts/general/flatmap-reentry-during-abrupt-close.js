@@ -29,7 +29,7 @@ const helper = Iterator.prototype.flatMap.call(outer, () => inner);
 helper.next();
 let caught;
 try { helper.return(); } catch (e) { caught = e; }
-assert.sameValue(events.join(), "inner,outer");
+assert.compareArray(events, ["inner", "outer"]);
 assert.sameValue(reentryError instanceof TypeError, true);
 assert.sameValue(caught, innerError);
 assert.sameValue(helper.next().done, true);

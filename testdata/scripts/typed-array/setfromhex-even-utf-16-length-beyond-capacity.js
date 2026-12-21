@@ -8,4 +8,6 @@ flags: [noStrict]
 
 var a = new Uint8Array([255]);
 var r = a.setFromHex("00éa");
-assert.sameValue(String([r.read, r.written, a[0]].join()), "2,1,0");
+assert.sameValue(r.read, 2);
+assert.sameValue(r.written, 1);
+assert.sameValue(a[0], 0);

@@ -6,4 +6,6 @@ description: "const assignment"
 flags: [noStrict]
 ---*/
 
-var r; const k = 1; try { k = 2; } catch (e) { r = e.constructor.name; } assert.sameValue(String(r + k), "TypeError1");
+var r; const k = 1; try { k = 2; } catch (e) { r = e.constructor.name; }
+assert.sameValue(r, "TypeError");
+assert.sameValue(k, 1);

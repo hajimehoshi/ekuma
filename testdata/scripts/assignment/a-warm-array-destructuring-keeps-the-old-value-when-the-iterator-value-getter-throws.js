@@ -6,13 +6,6 @@ description: "An array destructuring assignment of a warmed-up function keeps th
 flags: [noStrict]
 ---*/
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 const marker = {}, events = [];
 function bind(it) {
 	let first = "old", second = "old";
@@ -31,4 +24,4 @@ const it = {
 	return() { events.push("close"); return {}; }
 };
 events.push(...bind(it));
-assertArray(events, [true, true, true, "value", true, 5, "old"]);
+assert.compareArray(events, [true, true, true, "value", true, 5, "old"]);

@@ -7,4 +7,4 @@ description: "a closure created in the condition of a for loop sees the bindings
 
 var fs = [];
 for (let i = 0; fs.push(() => i), i < 3; i++) {}
-assert.sameValue(fs.map(f => f()).join(), "0,1,2,3");
+assert.compareArray(fs.map(f => f()), [0, 1, 2, 3]);

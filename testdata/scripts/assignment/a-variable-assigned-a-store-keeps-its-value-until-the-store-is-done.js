@@ -32,12 +32,13 @@ try {
 }
 assert.sameValue(seen, 1, "a finally block");
 
-assert.sameValue((function () {
+(function () {
 	var x = 1, read;
 	var o = {set p(v) { read = x; }};
 	x = o.p = 2;
-	return [read, x].join();
-})(), "1,2", "a closure");
+	assert.sameValue(read, 1, "a closure");
+	assert.sameValue(x, 2, "a closure");
+})();
 
 var argument;
 var reader = {set p(v) { argument = withParameter.arguments[0]; }};
@@ -45,10 +46,12 @@ function withParameter(x) {
 	x = reader.p = 2;
 	return x;
 }
-assert.sameValue([withParameter(1), argument].join(), "2,1", "the arguments of the function");
+assert.sameValue(withParameter(1), 2, "the arguments of the function");
+assert.sameValue(argument, 1, "the arguments of the function");
 
-assert.sameValue((function () {
+(function () {
 	var x = 1, a = [0];
 	x = a[0] = x + 5;
-	return [x, a[0]].join();
-})(), "6,6", "a store that reads the variable");
+	assert.sameValue(x, 6, "a store that reads the variable");
+	assert.sameValue(a[0], 6, "a store that reads the variable");
+})();

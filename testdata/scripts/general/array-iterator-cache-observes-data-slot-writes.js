@@ -24,4 +24,4 @@ var values = Array.prototype[Symbol.iterator];
 Array.prototype[Symbol.iterator] = function* () { yield 3; };
 var replaced = collect(source);
 Array.prototype[Symbol.iterator] = values;
-assert.sameValue(replaced.join(), "3");
+assert.compareArray(replaced, [3]);

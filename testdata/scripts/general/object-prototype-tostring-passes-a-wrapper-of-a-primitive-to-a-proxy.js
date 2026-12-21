@@ -9,4 +9,4 @@ flags: [noStrict]
 Object.setPrototypeOf(Boolean.prototype, new Proxy({}, {
 	get(t, k, r) { return typeof r; },
 }));
-assert.sameValue(String(Object.prototype.toString.call(true)), "[object object]");
+assert.sameValue(Object.prototype.toString.call(true), "[object object]");

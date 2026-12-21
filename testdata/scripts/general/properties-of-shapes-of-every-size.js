@@ -6,7 +6,6 @@ description: "properties of shapes of every size"
 flags: [noStrict]
 ---*/
 
-var out = [];
 for (var n = 1; n <= 10; n++) {
 	var o = {};
 	for (var i = 0; i < n; i++) o["p" + i] = i;
@@ -15,6 +14,8 @@ for (var n = 1; n <= 10; n++) {
 	var a = Object.assign({}, o), b = Object.assign({}, o);
 	Object.defineProperty(a, "p0", {enumerable: false});
 	delete b["p" + (n - 1)];
-	out.push(s + ":" + ("q" in o) + ":" + Object.keys(a).length + ":" + Object.keys(b).join(""));
+	assert.sameValue(s, n * (n - 1) / 2);
+	assert.sameValue("q" in o, false);
+	assert.sameValue(Object.keys(a).length, n - 1);
+	assert.compareArray(Object.keys(b), Array.from({length: n - 1}, (_, i) => "p" + i));
 }
-assert.sameValue(String(out.join(" ")), "0:false:0: 1:false:1:p0 3:false:2:p0p1 6:false:3:p0p1p2 10:false:4:p0p1p2p3 15:false:5:p0p1p2p3p4 21:false:6:p0p1p2p3p4p5 28:false:7:p0p1p2p3p4p5p6 36:false:8:p0p1p2p3p4p5p6p7 45:false:9:p0p1p2p3p4p5p6p7p8");

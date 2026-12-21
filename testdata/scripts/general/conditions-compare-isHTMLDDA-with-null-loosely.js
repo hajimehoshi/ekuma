@@ -12,4 +12,4 @@ if (dda == null) r.push("== null");
 if (dda != undefined) r.push("!= undefined");
 if (dda === null) r.push("=== null");
 if (!(dda !== undefined)) r.push("!== undefined");
-assert.sameValue(r.join(), "== null");
+assert.compareArray(r, ["== null"]);

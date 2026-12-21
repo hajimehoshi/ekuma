@@ -7,4 +7,6 @@ flags: [noStrict]
 ---*/
 
 var o = { a: undefined };
-assert.sameValue(String([delete undefined?.x, delete o.a?.["x"], delete o?.a].join()), "true,true,true");
+assert.sameValue(delete undefined?.x, true);
+assert.sameValue(delete o.a?.["x"], true);
+assert.sameValue(delete o?.a, true);

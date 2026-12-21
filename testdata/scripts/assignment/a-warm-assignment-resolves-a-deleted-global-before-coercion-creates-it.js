@@ -7,13 +7,6 @@ description: "An assignment of a warmed-up function resolves a deleted global ta
 
 var strict = (function () { return this === undefined; })();
 
-function assertArray(actual, expected) {
-	assert.sameValue(actual.length, expected.length, "length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], "element " + i);
-	}
-}
-
 let events = [];
 function assign(v) { late = -v; }
 globalThis.late = 0;
@@ -26,4 +19,4 @@ let v = {valueOf() {
 }};
 try { assign(v); } catch (e) { events.push(e instanceof ReferenceError); }
 events.push(globalThis.late);
-assertArray(events, strict ? [true, true, 12] : [true, -3]);
+assert.compareArray(events, strict ? [true, true, 12] : [true, -3]);

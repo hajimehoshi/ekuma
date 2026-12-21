@@ -6,4 +6,9 @@ description: "sparse array"
 flags: [noStrict]
 ---*/
 
-var a = []; a[5] = 1; a[100000] = 2; assert.sameValue(String([a.length, 3 in a, 5 in a, a[100000], Object.keys(a).join()].join("|")), "100001|false|true|2|5,100000");
+var a = []; a[5] = 1; a[100000] = 2;
+assert.sameValue(a.length, 100001);
+assert.sameValue(3 in a, false);
+assert.sameValue(5 in a, true);
+assert.sameValue(a[100000], 2);
+assert.compareArray(Object.keys(a), ["5", "100000"]);

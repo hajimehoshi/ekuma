@@ -18,5 +18,5 @@ assert.sameValue(Atomics.notify(ia, 0), 0, "an index without waiters");
 assert.sameValue(Atomics.notify(ia, 1), 1, "the last waiter");
 assert.sameValue(Atomics.notify(ia, 1), 0, "no waiter left");
 Promise.all(woken).then(() => {
-	assert.sameValue(log.join(), "0ok,1ok,2ok", "the resolutions");
+	assert.compareArray(log, ["0ok", "1ok", "2ok"], "the resolutions");
 }).then($DONE, $DONE);

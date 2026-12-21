@@ -9,7 +9,8 @@ function f() {
 	var a = arguments;
 	{
 		class a {}
-		return [a.length, a[0]].join();
+		assert.sameValue(a.length, 0);
+		assert.sameValue(a[0], undefined);
 	}
 }
-assert.sameValue(f(1, 2), "0,");
+f(1, 2);

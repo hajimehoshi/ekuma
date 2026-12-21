@@ -17,5 +17,5 @@ const parts = nf.formatRangeToParts(-1.002, -1.001);
 assert.sameValue(parts[0].type, "approximatelySign");
 assert.sameValue(parts[0].value, "~");
 assert.sameValue(parts[0].source, "shared");
-assert.sameValue(parts.map(p => p.value).join(""), "~($1.00)");
+assert.compareArray(parts.map(p => p.value), ["~", "(", "$", "1", ".", "00", ")"]);
 assert.sameValue(parts.every(p => p.source === "shared"), true);

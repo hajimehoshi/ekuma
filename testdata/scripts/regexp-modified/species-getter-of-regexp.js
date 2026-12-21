@@ -11,4 +11,6 @@ noRepeatReason: "it starts with the original RegExp[Symbol.species]"
 var log = [];
 var warm = ["abab".replace(/b/g, "x"), "a,b".split(/,/), "abab".match(/b/g), /b/g.flags, [..."ab".matchAll(/b/g)]];
 Object.defineProperty(RegExp, Symbol.species, {get() { log.push("species"); return RegExp; }});
-assert.sameValue(String(["a,b".split(/,/), [..."abab".matchAll(/b/g)].length, log.join()].join(" ")), "a,b 2 species,species");
+assert.compareArray("a,b".split(/,/), ["a", "b"]);
+assert.sameValue([..."abab".matchAll(/b/g)].length, 2);
+assert.compareArray(log, ["species", "species"]);

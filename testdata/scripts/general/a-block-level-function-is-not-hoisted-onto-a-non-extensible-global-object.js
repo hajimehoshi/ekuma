@@ -6,7 +6,5 @@ description: "a block-level function of sloppy code gets no global variable on a
 flags: [noStrict]
 ---*/
 
-var r = [];
 Object.preventExtensions(globalThis);
-$262.evalScript("{ function g() {} r.push(typeof g); } r.push(typeof g);");
-assert.sameValue(r.join(), "function,undefined");
+$262.evalScript('{ function g() {} assert.sameValue(typeof g, "function"); } assert.sameValue(typeof g, "undefined");');

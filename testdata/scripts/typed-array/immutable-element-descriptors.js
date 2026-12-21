@@ -8,15 +8,16 @@ flags: [noStrict]
 
 // The elements of an immutable buffer are non-writable and non-configurable,
 // so a typed array on one can be frozen.
-var ta = new Uint8Array(new ArrayBuffer(2).transferToImmutable()), r = [];
+var ta = new Uint8Array(new ArrayBuffer(2).transferToImmutable());
 var d = Object.getOwnPropertyDescriptor(ta, 0);
-r.push(d.writable, d.enumerable, d.configurable);
-r.push(
-	Reflect.defineProperty(ta, 0, {value: 0}),
-	Reflect.defineProperty(ta, 0, {value: 1}),
-	Reflect.defineProperty(ta, 0, {value: "0"}),
-	Reflect.defineProperty(ta, 0, {writable: true}),
-	Reflect.defineProperty(ta, 0, {writable: false, enumerable: true, configurable: false}));
-r.push(Object.isFrozen(ta), Object.isFrozen(Object.freeze(ta)));
-try { Object.freeze(new Uint8Array(2)); r.push("no error"); } catch (e) { r.push(e.constructor.name); }
-assert.sameValue(String(r.join()), "false,true,false,true,false,false,false,true,false,true,TypeError");
+assert.sameValue(d.writable, false);
+assert.sameValue(d.enumerable, true);
+assert.sameValue(d.configurable, false);
+assert.sameValue(Reflect.defineProperty(ta, 0, {value: 0}), true);
+assert.sameValue(Reflect.defineProperty(ta, 0, {value: 1}), false);
+assert.sameValue(Reflect.defineProperty(ta, 0, {value: "0"}), false);
+assert.sameValue(Reflect.defineProperty(ta, 0, {writable: true}), false);
+assert.sameValue(Reflect.defineProperty(ta, 0, {writable: false, enumerable: true, configurable: false}), true);
+assert.sameValue(Object.isFrozen(ta), false);
+assert.sameValue(Object.isFrozen(Object.freeze(ta)), true);
+assert.throws(TypeError, () => Object.freeze(new Uint8Array(2)));

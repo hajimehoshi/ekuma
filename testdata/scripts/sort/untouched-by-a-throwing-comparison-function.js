@@ -19,7 +19,7 @@ function items(n) {
 	return a;
 }
 
-var a = items(1000), before = a.map(x => x.id).join(), calls = 0;
+var a = items(1000), before = a.map(x => x.id), calls = 0;
 try {
 	a.sort((x, y) => {
 		if (++calls === 3000) {
@@ -30,4 +30,4 @@ try {
 } catch (e) {
 }
 assert.sameValue(calls, 3000);
-assert.sameValue(a.map(x => x.id).join(), before);
+assert.compareArray(a.map(x => x.id), before);

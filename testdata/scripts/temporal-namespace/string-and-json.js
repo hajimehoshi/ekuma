@@ -6,4 +6,5 @@ description: "string and json"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(Object.prototype.toString.call(Temporal) + " " + JSON.stringify(Temporal)), "[object Temporal] {}");
+assert.sameValue(Object.prototype.toString.call(Temporal), "[object Temporal]");
+assert.sameValue(JSON.stringify(Temporal), "{}");

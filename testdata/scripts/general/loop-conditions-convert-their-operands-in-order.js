@@ -25,4 +25,4 @@ k = 0;
 while (value("g", k) >= value("h", 0)) k--;
 k = 0;
 while (value("i", k) < 1) k++;
-assert.sameValue(log.join(""), "ababcdcdefefghghii");
+assert.compareArray(log, ["a", "b", "a", "b", "c", "d", "c", "d", "e", "f", "e", "f", "g", "h", "g", "h", "i", "i"]);

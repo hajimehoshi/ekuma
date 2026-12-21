@@ -12,10 +12,10 @@ assert.sameValue(words.segment("々").containing(0).isWordLike, false);
 // The dictionary splits after 漢. The final combining mark changes the
 // status of both segments.
 function statuses(input) {
-    return Array.from(words.segment(input), part => part.isWordLike).join(",");
+    return Array.from(words.segment(input), part => part.isWordLike);
 }
-assert.sameValue(statuses("漢々"), "true,true");
-assert.sameValue(statuses("漢々\u0301"), "false,false");
+assert.compareArray(statuses("漢々"), [true, true]);
+assert.compareArray(statuses("漢々\u0301"), [false, false]);
 
 // A Vietnamese alternate reading mark belongs to the Han script.
 const mark = words.segment("a\u{16FF0}b").containing(2);

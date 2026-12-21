@@ -13,5 +13,13 @@ var ctx;
 class C {}
 var m = C[Symbol.metadata], d = Object.getOwnPropertyDescriptor(C, Symbol.metadata);
 var cd = Object.getOwnPropertyDescriptor(ctx, "metadata");
-assert.sameValue(String([Object.keys(ctx).join(" "), cd.value === m, cd.writable, cd.enumerable, cd.configurable,
-	d.writable, d.enumerable, d.configurable, Object.getPrototypeOf(m), Reflect.ownKeys(m).length].join()), "kind name addInitializer metadata,true,true,true,true,true,false,true,,0");
+assert.compareArray(Object.keys(ctx), ["kind", "name", "addInitializer", "metadata"]);
+assert.sameValue(cd.value === m, true);
+assert.sameValue(cd.writable, true);
+assert.sameValue(cd.enumerable, true);
+assert.sameValue(cd.configurable, true);
+assert.sameValue(d.writable, true);
+assert.sameValue(d.enumerable, false);
+assert.sameValue(d.configurable, true);
+assert.sameValue(Object.getPrototypeOf(m), null);
+assert.sameValue(Reflect.ownKeys(m).length, 0);

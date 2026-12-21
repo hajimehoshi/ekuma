@@ -45,4 +45,4 @@ try {
 	caught = error;
 }
 assert.sameValue(caught instanceof foreign.TypeError, true);
-assert.sameValue(log.join(), "outer2,middle3,target3,prototype4");
+assert.compareArray(log, ["outer2", "middle3", "target3", "prototype4"]);

@@ -12,4 +12,4 @@ var a = Object.setPrototypeOf([10, 20, 30], p1);
 a.n = 0;
 var keys = [];
 for (var k in a) keys.push(k);
-assert.sameValue(String(keys.join()), "0,1,2,n,p");
+assert.compareArray(keys, ["0", "1", "2", "n", "p"]);

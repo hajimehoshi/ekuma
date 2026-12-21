@@ -14,5 +14,6 @@ var mid = Object.create(Object.prototype);
 mid.x = "mid";
 Object.setPrototypeOf(proto, mid);
 var before = f(o);
-Object.setPrototypeOf(proto, new Proxy({}, { get(t, k, r) { return k + ":" + (r === o); } }));
-assert.sameValue(String(before + " " + f(o)), "mid x:true");
+Object.setPrototypeOf(proto, new Proxy({}, { get(t, k, r) { assert.sameValue(r, o); return k; } }));
+assert.sameValue(before, "mid");
+assert.sameValue(f(o), "x");

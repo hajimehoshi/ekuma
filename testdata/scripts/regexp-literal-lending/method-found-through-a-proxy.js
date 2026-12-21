@@ -8,8 +8,9 @@ noRepeatReason: "it deletes RegExp.prototype.exec"
 ---*/
 
 var seen = [];
-function check() {
-	return new Set(seen).size + " " + seen.every(function (r) { return r instanceof RegExp; });
+function check(count) {
+	assert.sameValue(new Set(seen).size, count);
+	assert.sameValue(seen.every(function (r) { return r instanceof RegExp; }), true);
 }
 var exec = RegExp.prototype.exec;
 // patchExec makes the next call of exec record its RegExp object.
@@ -18,6 +19,7 @@ function patchExec() {
 }
 delete RegExp.prototype.exec;
 Object.setPrototypeOf(RegExp.prototype, new Proxy({}, {get(t, k, r) { seen.push(r); return function () { return 1; }; }}));
-var r = [];
-for (var i = 0; i < 2; i++) r.push(/b/.exec("ab"));
-assert.sameValue(String(r.join() + " " + check()), "1,1 2 true");
+for (var i = 0; i < 2; i++) {
+	assert.sameValue(/b/.exec("ab"), 1);
+}
+check(2);

@@ -16,7 +16,14 @@ second.indices[1][0] = 99;
 first.push("tail");
 first.indices.push([7, 8]);
 for (let i = 0; i < 10; i++) first["extra" + i] = i;
-assert.sameValue([first[0] === input, first[1], first[16 + 1] === undefined,
-	first.at(-1), first.index, first.input === input, first.groups.first,
-	first.indices[1].join(), first.indices.groups.first === first.indices[1],
-	first.indices[16 + 1] === undefined, first.indices.at(-1).join()].join("|"), "true|a|true|tail|0|true|a|0,1|true|true|7,8");
+assert.sameValue(first[0] === input, true);
+assert.sameValue(first[1], "a");
+assert.sameValue(first[16 + 1] === undefined, true);
+assert.sameValue(first.at(-1), "tail");
+assert.sameValue(first.index, 0);
+assert.sameValue(first.input === input, true);
+assert.sameValue(first.groups.first, "a");
+assert.compareArray(first.indices[1], [0, 1]);
+assert.sameValue(first.indices.groups.first === first.indices[1], true);
+assert.sameValue(first.indices[16 + 1] === undefined, true);
+assert.compareArray(first.indices.at(-1), [7, 8]);

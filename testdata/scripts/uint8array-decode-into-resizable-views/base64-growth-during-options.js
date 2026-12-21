@@ -13,5 +13,8 @@ const result = tracking.setFromBase64("AQID", {
 	get lastChunkHandling() { buffer.grow(4); return "loose"; }
 });
 const limited = fixed.setFromBase64("BA==");
-assert.sameValue(String([result.read, result.written, limited.read, limited.written,
-	new Uint8Array(buffer).join()].join(";")), "4;3;4;1;0,4,2,3");
+assert.sameValue(result.read, 4);
+assert.sameValue(result.written, 3);
+assert.sameValue(limited.read, 4);
+assert.sameValue(limited.written, 1);
+assert.compareArray(new Uint8Array(buffer), [0, 4, 2, 3]);

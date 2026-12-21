@@ -10,6 +10,7 @@ function outer() {
 	function inner() {
 		return a[0];
 	}
-	return [a.length, inner()].join();
+	assert.sameValue(a.length, 2);
+	assert.sameValue(inner(), 1);
 }
-assert.sameValue(outer(1, 2), "2,1");
+outer(1, 2);

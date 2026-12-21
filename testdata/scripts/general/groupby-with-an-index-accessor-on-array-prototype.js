@@ -10,4 +10,6 @@ noRepeatReason: "it adds an accessor to Array.prototype for good"
 Object.defineProperty(Array.prototype, "0", { get() { throw 1; }, set(v) { throw 2; } });
 var m = Map.groupBy(["a", "b"], () => "k");
 var o = Object.groupBy(["a"], () => "k");
-assert.sameValue(String([m.get("k").length, Object.getOwnPropertyDescriptor(m.get("k"), "1").value, o.k.length].join()), "2,b,1");
+assert.sameValue(m.get("k").length, 2);
+assert.sameValue(Object.getOwnPropertyDescriptor(m.get("k"), "1").value, "b");
+assert.sameValue(o.k.length, 1);

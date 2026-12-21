@@ -66,7 +66,7 @@ checkFresh("init");
 {
 	const a = makeLit();
 	a.splice(1, 1, 21, 22);
-	assert.sameValue(a.join(","), "10,21,22,30", "splice");
+	assert.compareArray(a, [10, 21, 22, 30], "splice");
 	checkFresh("splice");
 }
 {
@@ -114,6 +114,6 @@ checkFresh("init");
 {
 	const a = makeLit();
 	a.push(...[40, 50]);
-	assert.sameValue(a.join(","), "10,20,30,40,50", "append");
+	assert.compareArray(a, [10, 20, 30, 40, 50], "append");
 	checkFresh("append");
 }

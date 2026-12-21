@@ -16,7 +16,7 @@ description: "for-in does not replay Proxy getPrototypeOf when lookahead resolve
 	const keys = [];
 	for (const k in p) keys.push(k);
 	assert.sameValue(calls, 1, "first prototype retained on lookahead retry");
-	assert.sameValue(keys.join(","), "", "no keys leaked from second trap result");
+	assert.compareArray(keys, [], "no keys leaked from second trap result");
 }
 
 {
@@ -31,7 +31,7 @@ description: "for-in does not replay Proxy getPrototypeOf when lookahead resolve
 	const keys = [];
 	for (const k in p) keys.push(k);
 	assert.sameValue(calls, 1, "repeated fresh lazy prototypes do not replay trap");
-	assert.sameValue(keys.join(","), "", "no keys enumerated");
+	assert.compareArray(keys, [], "no keys enumerated");
 }
 
 {
@@ -50,7 +50,7 @@ description: "for-in does not replay Proxy getPrototypeOf when lookahead resolve
 	const keys = [];
 	for (const k in p) keys.push(k);
 	assert.sameValue(calls, 1, "shadowing chain calls getPrototypeOf once");
-	assert.sameValue(keys.join(","), "visible", "non-enumerable mid key still shadows base key");
+	assert.compareArray(keys, ["visible"], "non-enumerable mid key still shadows base key");
 }
 
 {

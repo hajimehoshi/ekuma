@@ -10,4 +10,4 @@ var it = new Set([1]).values();
 it.next = new Map().keys().next;
 var r;
 try { for (var x of it) {} r = "no error"; } catch (e) { r = e instanceof TypeError; }
-assert.sameValue(String(r), "true");
+assert.sameValue(r, true);

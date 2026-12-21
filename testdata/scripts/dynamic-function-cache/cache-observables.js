@@ -22,7 +22,7 @@ Object.defineProperty(NewTarget, "prototype", {
 // First call (cache miss) and second call (cache hit) have identical observable order.
 var f1 = Reflect.construct(Function, [P("p1", "a"), P("p2", "b"), P("body", "return a + b")], NewTarget);
 var f2 = Reflect.construct(Function, [P("p1", "a"), P("p2", "b"), P("body", "return a + b")], NewTarget);
-assert.sameValue(log.join(","), "p1,p2,body,proto,p1,p2,body,proto");
+assert.compareArray(log, ["p1", "p2", "body", "proto", "p1", "p2", "body", "proto"]);
 assert.sameValue(f1 !== f2, true);
 assert.sameValue(f1.prototype !== f2.prototype, true);
 assert.sameValue(f1(2, 3), 5);
@@ -37,7 +37,7 @@ try {
   threw = e instanceof SyntaxError;
 }
 assert.sameValue(threw, true);
-assert.sameValue(log.join(","), "p,body");
+assert.compareArray(log, ["p", "body"]);
 
 // Same params and body across function kinds do not collide in the cache.
 var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;

@@ -16,14 +16,36 @@ var o = {};
 o[d] = 1;
 var o2 = {};
 o2[pre(d)] = 2;
-assert.sameValue(String([pre(d).length, o[pre(d)], o2[d], pre(d) in o, o.hasOwnProperty(pre(d)),
-	new Map([[d, "m"]]).get(pre(d)), new Set([pre(d)]).has(d),
-	pre(d) === d, d === pre(d), pre(d) == d, "9876" < pre(d), pre(d) < "9877",
-	[pre(d), "99", "9"].sort()[1] === d,
-	pre(d)[1], pre(d).charCodeAt(39), pre(d).at(-2), pre(d).slice(10, 13), pre(d).substring(37),
-	pre(d).indexOf("10", 5), pre(d).lastIndexOf("98"), pre(d).startsWith("987"), pre(d).split("0").length,
-	/(\d)0(\d)/.exec(pre(d)).index, pre(d).replace(/0/g, "").length, pre(d).match(/9/g).length,
-	JSON.stringify(pre(d)) === '"' + d + '"', JSON.parse(pre('{"a":[1,2,3],"b":"xyzxyzxyzxyzxyz"}')).b,
-	+pre("1234567890123456789012345678901234"), BigInt(pre(d)) === BigInt(d), pre(d) == BigInt(d),
-	BigInt(d) - 1n < pre(d), eval(pre("1+2+3+4+5+6+7+8+9+10+11+12+13+14")),
-	(0, eval)(pre("'abcdefghij' + 'klmnopqrstuvwxyz'.length"))].join(" ")), "40 1 2 true true m true true true true true true true 8 48 1 987 210 8 30 true 5 8 36 4 true xyzxyzxyzxyzxyz 1.2345678901234568e+33 true true true 105 abcdefghij16");
+assert.sameValue(pre(d).length, 40);
+assert.sameValue(o[pre(d)], 1);
+assert.sameValue(o2[d], 2);
+assert.sameValue(pre(d) in o, true);
+assert.sameValue(o.hasOwnProperty(pre(d)), true);
+assert.sameValue(new Map([[d, "m"]]).get(pre(d)), "m");
+assert.sameValue(new Set([pre(d)]).has(d), true);
+assert.sameValue(pre(d) === d, true);
+assert.sameValue(d === pre(d), true);
+assert.sameValue(pre(d) == d, true);
+assert.sameValue("9876" < pre(d), true);
+assert.sameValue(pre(d) < "9877", true);
+assert.sameValue([pre(d), "99", "9"].sort()[1] === d, true);
+assert.sameValue(pre(d)[1], "8");
+assert.sameValue(pre(d).charCodeAt(39), 48);
+assert.sameValue(pre(d).at(-2), "1");
+assert.sameValue(pre(d).slice(10, 13), "987");
+assert.sameValue(pre(d).substring(37), "210");
+assert.sameValue(pre(d).indexOf("10", 5), 8);
+assert.sameValue(pre(d).lastIndexOf("98"), 30);
+assert.sameValue(pre(d).startsWith("987"), true);
+assert.sameValue(pre(d).split("0").length, 5);
+assert.sameValue(/(\d)0(\d)/.exec(pre(d)).index, 8);
+assert.sameValue(pre(d).replace(/0/g, "").length, 36);
+assert.sameValue(pre(d).match(/9/g).length, 4);
+assert.sameValue(JSON.stringify(pre(d)) === '"' + d + '"', true);
+assert.sameValue(JSON.parse(pre('{"a":[1,2,3],"b":"xyzxyzxyzxyzxyz"}')).b, "xyzxyzxyzxyzxyz");
+assert.sameValue(+pre("1234567890123456789012345678901234"), 1.2345678901234568e+33);
+assert.sameValue(BigInt(pre(d)) === BigInt(d), true);
+assert.sameValue(pre(d) == BigInt(d), true);
+assert.sameValue(BigInt(d) - 1n < pre(d), true);
+assert.sameValue(eval(pre("1+2+3+4+5+6+7+8+9+10+11+12+13+14")), 105);
+assert.sameValue((0, eval)(pre("'abcdefghij' + 'klmnopqrstuvwxyz'.length")), "abcdefghij16");

@@ -36,11 +36,8 @@ var opts = {
 };
 "item2".localeCompare("item10", "en", opts);
 "item2".localeCompare("item10", "en", opts);
-assert.sameValue(
-  log.join(","),
-  "usage,localeMatcher,collation,numeric,caseFirst,sensitivity,ignorePunctuation," +
-  "usage,localeMatcher,collation,numeric,caseFirst,sensitivity,ignorePunctuation"
-);
+const options = ["usage", "localeMatcher", "collation", "numeric", "caseFirst", "sensitivity", "ignorePunctuation"];
+assert.compareArray(log, [...options, ...options]);
 
 // Each Intl.Collator instance must have its own bound compare function.
 var c1 = new Intl.Collator("en", { numeric: true });

@@ -6,4 +6,5 @@ description: "empty string search inside surrogate pair"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(["😀".indexOf("", 1), "😀".lastIndexOf("", 1)].join()), "1,1");
+assert.sameValue("😀".indexOf("", 1), 1);
+assert.sameValue("😀".lastIndexOf("", 1), 1);

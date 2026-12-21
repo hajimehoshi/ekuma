@@ -9,4 +9,4 @@ flags: [noStrict]
 var deleted = [];
 var p = new Proxy([, , 0], { deleteProperty(t, k) { deleted.push(k); return delete t[k]; } });
 Array.prototype.sort.call(p);
-assert.sameValue(String(deleted.join()), "1,2");
+assert.compareArray(deleted, ["1", "2"]);

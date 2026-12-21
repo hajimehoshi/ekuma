@@ -6,4 +6,5 @@ description: "named function expression and arguments"
 flags: [noStrict]
 ---*/
 
-var f = function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); }; assert.sameValue(String((function() { return arguments.length + f(arguments[0]); })(4, 5)), "26");
+var f = function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); };
+assert.sameValue((function() { return arguments.length + f(arguments[0]); })(4, 5), 26);

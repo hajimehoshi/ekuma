@@ -40,4 +40,4 @@ function A(name, val) {
 }
 var s = String.fromCharCode(A("a", 65), A("b", 66), A("c", 0x3042), A("d", 67));
 assert.sameValue(s, "ABあC");
-assert.sameValue(log.join(","), "a,b,c,d");
+assert.compareArray(log, ["a", "b", "c", "d"]);

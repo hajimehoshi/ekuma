@@ -25,7 +25,7 @@ for (const cal of calendars) {
 
 	// d1.until(d2) roundtrips through d1.add(diff).
 	const diff = d1.until(d2, { largestUnit: "year" });
-	assert.sameValue(d1.add(diff).toString(), d2.toString());
+	assert.sameValue(d1.add(diff).equals(d2), true);
 
 	// Rounding until with smallestUnit: "year" calls DateAdd internally (use a target
 	// whose next year bracket still stays within Temporal limits).

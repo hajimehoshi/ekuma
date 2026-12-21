@@ -23,25 +23,23 @@ class C extends P {
 	[(log.push("key"), "k")]() {}
 	@dec("m") m() {}
 }
-var out = [log.join()];
+assert.compareArray(log, ["eval c", "eval f", "key", "eval m", "get true", "m 1", "f 1", "c 1"]);
 for (var parent of [undefined, null]) {
 	class Q { static [Symbol.metadata] = parent; }
 	class R extends Q { @(() => {}) m() {} }
-	out.push(Object.getPrototypeOf(R[Symbol.metadata]));
+	assert.sameValue(Object.getPrototypeOf(R[Symbol.metadata]), null);
 }
 for (var parent of [1, "s", true, Symbol(), 1n]) {
 	var called = false;
+	let error;
 	class Q { static [Symbol.metadata] = parent; }
 	try {
 		class R extends Q { @(() => { called = true; }) m() {} }
-		out.push("none");
 	} catch (e) {
-		out.push(e.constructor.name + ":" + called);
+		error = e;
 	}
+	assert.sameValue(error instanceof TypeError, true);
+	assert.sameValue(called, false);
 }
 @(() => {}) class N extends null {}
-out.push(Object.getPrototypeOf(N[Symbol.metadata]));
-assert.sameValue(
-	String(out.join(";")),
-	"eval c,eval f,key,eval m,get true,m 1,f 1,c 1;;;TypeError:false;TypeError:false;TypeError:false;TypeError:false;TypeError:false;",
-);
+assert.sameValue(Object.getPrototypeOf(N[Symbol.metadata]), null);

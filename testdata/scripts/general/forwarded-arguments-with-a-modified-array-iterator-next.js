@@ -9,4 +9,4 @@ flags: [noStrict]
 function g(...r) { return r.length; }
 (function (a, b) { return g(...arguments); })(1, 2);
 Object.getPrototypeOf([][Symbol.iterator]()).next = function () { return { done: true }; };
-assert.sameValue(String((function (a, b) { return g(...arguments); })(1, 2)), "0");
+assert.sameValue((function (a, b) { return g(...arguments); })(1, 2), 0);

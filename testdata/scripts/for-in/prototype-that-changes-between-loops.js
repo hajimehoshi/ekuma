@@ -9,14 +9,17 @@ flags: [noStrict]
 var p = Object.defineProperty({}, "h", {value: 0, configurable: true});
 var o = Object.create(p);
 o.a = 0;
-function keys() { var s = ""; for (var k in o) s += k; return s; }
-var r = [keys()];
+function keys() {
+	var result = [];
+	for (var k in o) result.push(k);
+	return result;
+}
+assert.compareArray(keys(), ["a"]);
 p.x = 0;
-r.push(keys());
+assert.compareArray(keys(), ["a", "x"]);
 delete p.x;
-r.push(keys());
+assert.compareArray(keys(), ["a"]);
 p.y = 0;
-r.push(keys());
+assert.compareArray(keys(), ["a", "y"]);
 Object.defineProperty(p, "h", {enumerable: true});
-r.push(keys());
-assert.sameValue(String(r.join()), "a,ax,a,ay,ahy");
+assert.compareArray(keys(), ["a", "h", "y"]);

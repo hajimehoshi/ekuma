@@ -25,10 +25,6 @@ var calls = {
 	copyForward: o => Array.prototype.copyWithin.call(o, 100, 3),
 	copyBackward: o => Array.prototype.copyWithin.call(o, 3, 100),
 };
-function show(o, keys) {
-	const entries = keys.map(k => k + "=" + o[k]);
-	return o.length + ":" + entries.join();
-}
 
 const layouts = [
 	[5, 255, 1],
@@ -40,16 +36,15 @@ const layouts = [
 	[3, 300, 200, 300],
 	[1, 1, 1, 900, 1],
 ];
-const failures = [];
 for (const runs of layouts) {
 	for (const name in calls) {
 		const array = fill(new Sub(), runs);
 		const object = fill({}, runs);
 		calls[name](array);
 		calls[name](object);
-		const got = show(array, Object.keys(array));
-		const want = show(object, Object.keys(object).filter(k => k !== "length"));
-		if (got !== want) failures.push(name + " " + runs);
+		const keys = Object.keys(object).filter(k => k !== "length");
+		assert.sameValue(array.length, object.length, name);
+		assert.compareArray(Object.keys(array), keys, name);
+		for (const k of keys) assert.sameValue(array[k], object[k], name);
 	}
 }
-assert.sameValue(failures.join("; "), "");
