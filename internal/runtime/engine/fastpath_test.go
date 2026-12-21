@@ -31,10 +31,10 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
 
-//go:embed execfast.go
+//go:embed execfastgen.go
 var execFastSource string
 
-//go:embed quietexec.go
+//go:embed quietexecgen.go
 var execQuietSource string
 
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
@@ -252,7 +252,7 @@ var fastPathMethods = map[string]bool{
 func TestExecFastPathsCallNothing(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "execfast.go", execFastSource, 0)
+	f, err := parser.ParseFile(fset, "execfastgen.go", execFastSource, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,8 +418,8 @@ func checkFastPathTarget(t *testing.T, gocmd, goos, goarch string) {
 			continue
 		}
 		line := execLine(inlined, in)
-		msg := fmt.Sprintf("execfast.go:%d: call of %s", line, in.args)
-		if in.pos != "execfast.go:"+strconv.Itoa(line) {
+		msg := fmt.Sprintf("execfastgen.go:%d: call of %s", line, in.args)
+		if in.pos != "execfastgen.go:"+strconv.Itoa(line) {
 			msg += " at " + in.pos
 		}
 		if !reported[msg] {
@@ -651,7 +651,7 @@ func inlinedCalls(d *dwarf.Data, fn string) ([]inlinedCall, uint64, error) {
 	}
 }
 
-// execLine returns the line of execfast.go that the instruction in belongs to, outside every
+// execLine returns the line of execfastgen.go that the instruction in belongs to, outside every
 // function inlined into its function, or 0. inlined is the result of inlinedCalls for its
 // function.
 func execLine(inlined []inlinedCall, in objdumpInstruction) int {
@@ -662,7 +662,7 @@ func execLine(inlined []inlinedCall, in objdumpInstruction) int {
 		return inlined[i-1].line
 	}
 	file, line, ok := strings.Cut(in.pos, ":")
-	if !ok || file != "execfast.go" {
+	if !ok || file != "execfastgen.go" {
 		return 0
 	}
 	n, _ := strconv.Atoi(line)
@@ -921,14 +921,14 @@ func TestTierDispatchSSOT(t *testing.T) {
 		return seen, clauses
 	}
 
-	fastOps, _ := collectSwitchOps("execfast.go", execFastSource, "execFast")
+	fastOps, _ := collectSwitchOps("execfastgen.go", execFastSource, "execFast")
 	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
 		if fastOps[op] != op.InExecFast() {
 			t.Errorf("execFast vs InExecFast mismatch for %s: switch=%v, SSOT=%v", op, fastOps[op], op.InExecFast())
 		}
 	}
 
-	quietOps, quietClauses := collectSwitchOps("quietexec.go", execQuietSource, "execQuiet")
+	quietOps, quietClauses := collectSwitchOps("quietexecgen.go", execQuietSource, "execQuiet")
 	for op := range bytecode.Opcode(bytecode.NumOpcodes) {
 		if quietOps[op] != op.InExecQuiet() {
 			t.Errorf("execQuiet vs InExecQuiet mismatch for %s: switch=%v, SSOT=%v", op, quietOps[op], op.InExecQuiet())
