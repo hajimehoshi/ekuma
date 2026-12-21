@@ -295,6 +295,15 @@ func (ag *agent) ensureStack(n int) {
 	ag.growStack(n)
 }
 
+func (cx *ExecutionContext) ensureStackInRealm(n int) {
+	if cx.hasStack(n) {
+		return
+	}
+	cx.Run(func() {
+		cx.growStack(n)
+	})
+}
+
 // growStack replaces the stack with a larger one that has room for n values and the headroom.
 func (ag *agent) growStack(n int) {
 	limit := ag.maxStackSlots
@@ -810,7 +819,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 					})
 				}
 				dst := max(argBase, cx.sp)
-				cx.ensureStack(dst + argc + boundTotal)
+				cx.ensureStackInRealm(dst + argc + boundTotal)
 				CopyWithin(cx, cx.stack[dst+boundTotal:dst+boundTotal+argc], cx.stack[argBase:argBase+argc], true)
 				pos := boundTotal
 				for i, cur := int64(0), head; cur != f; i++ {
@@ -846,7 +855,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			target, handler := st.Target(), st.Handler()
 			prevSP := cx.sp
 			if argBase+argc > cx.sp {
-				cx.ensureStack(argBase + argc)
+				cx.ensureStackInRealm(argBase + argc)
 				cx.sp = argBase + argc
 			}
 			var trap *heap.Object
@@ -863,7 +872,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 				argArray = cx.NewArray(cloneValues(cx, cx.stack[argBase:argBase+argc]))
 			})
 			argBase = cx.sp
-			cx.ensureStack(argBase + 3)
+			cx.ensureStackInRealm(argBase + 3)
 			cx.stack[argBase] = heap.RawObjectValue(target)
 			cx.stack[argBase+1] = this
 			cx.stack[argBase+2] = heap.RawObjectValue(argArray)
@@ -924,7 +933,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 						cx.ThrowRangeError("too many arguments")
 					})
 				}
-				cx.ensureStack(argBase + argc + extra)
+				cx.ensureStackInRealm(argBase + argc + extra)
 				heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[argBase:argBase+argc], o)
 			} else if !heap.ObjectIsSparse(o) && heap.ObjectHolesAreAbsent(o) && heap.ObjectLength(o) > MaxCallArgs {
 				cx.Run(func() {
@@ -932,7 +941,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 				})
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
-				cx.ensureStack(argBase + argc + extra)
+				cx.ensureStackInRealm(argBase + argc + extra)
 				heap.RealmCopyTypedArrayTo(cx.realmPart, cx.stack[argBase:argBase+argc], ta)
 			} else {
 				argc = cx.tailArrayLike(r, a, argBase, extra)
@@ -961,7 +970,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 						cx.ThrowRangeError("too many arguments")
 					})
 				}
-				cx.ensureStack(argBase + argc + extra)
+				cx.ensureStackInRealm(argBase + argc + extra)
 				heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[argBase:argBase+argc], o)
 			} else if !heap.ObjectIsSparse(o) && heap.ObjectHolesAreAbsent(o) && heap.ObjectLength(o) > MaxCallArgs {
 				cx.Run(func() {
@@ -969,7 +978,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 				})
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
-				cx.ensureStack(argBase + argc + extra)
+				cx.ensureStackInRealm(argBase + argc + extra)
 				heap.RealmCopyTypedArrayTo(cx.realmPart, cx.stack[argBase:argBase+argc], ta)
 			} else {
 				argc = cx.tailArrayLike(r, a, argBase, extra)

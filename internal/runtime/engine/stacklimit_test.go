@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
 func TestMaxStackSlotsLimit(t *testing.T) {
@@ -344,6 +345,83 @@ func TestStackGrowthRangeErrorCatchRouting(t *testing.T) {
 				t.Errorf("got non-string %v, want \"ok\"", v)
 			} else if got := v.String(); got != "ok" {
 				t.Errorf("got %q, want \"ok\"", got)
+			}
+		})
+	}
+}
+
+func TestStrictTailCallStackOverflowRealm(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "FunctionPrototypeApplyPlainArray",
+			src: `
+				"use strict";
+				function target() {}
+				function f() { return otherApply.call(target, null, bigArray); }
+				try { f(); "no-throw"; } catch (e) { e instanceof OtherRangeError ? "ok" : "wrong-realm"; }
+			`,
+		},
+		{
+			name: "FunctionPrototypeApplyTypedArray",
+			src: `
+				"use strict";
+				function target() {}
+				function f() { return otherApply.call(target, null, bigTyped); }
+				try { f(); "no-throw"; } catch (e) { e instanceof OtherRangeError ? "ok" : "wrong-realm"; }
+			`,
+		},
+		{
+			name: "ReflectApplyPlainArray",
+			src: `
+				"use strict";
+				function target() {}
+				function f() { return otherReflectApply(target, null, bigArray); }
+				try { f(); "no-throw"; } catch (e) { e instanceof OtherRangeError ? "ok" : "wrong-realm"; }
+			`,
+		},
+		{
+			name: "ReflectApplyTypedArray",
+			src: `
+				"use strict";
+				function target() {}
+				function f() { return otherReflectApply(target, null, bigTyped); }
+				try { f(); "no-throw"; } catch (e) { e instanceof OtherRangeError ? "ok" : "wrong-realm"; }
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			other := cx.CreateRealm(builtin.Install)
+			engine.SetMaxStackSlots(cx, 1024)
+
+			g := cx.GlobalObject().Object()
+			cx.Define(g, cx.Intern("otherApply"), heap.ObjectValue(other.Intrinsic(heap.IntrinsicFunctionPrototypeApply)), heap.FlagsData)
+			cx.Define(g, cx.Intern("otherReflectApply"), heap.ObjectValue(other.Intrinsic(heap.IntrinsicReflectApply)), heap.FlagsData)
+			var otherRangeError heap.Value
+			other.Run(func() {
+				otherRangeError = other.Get(other.GlobalObject().Object(), heap.NamedKey(other.Intern("RangeError")))
+			})
+			cx.Define(g, cx.Intern("OtherRangeError"), otherRangeError, heap.FlagsData)
+
+			if _, err := runScript(cx, "setup.js", `
+				var bigArray = new Array(1100);
+				var bigTyped = new Int32Array(1100);
+			`); err != nil {
+				t.Fatalf("setup runScript: %v", err)
+			}
+
+			v, err := runScript(cx, tc.name+".js", tc.src)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			if !v.IsString() || v.String() != "ok" {
+				t.Errorf("%s: got %v, want \"ok\"", tc.name, v)
 			}
 		})
 	}
