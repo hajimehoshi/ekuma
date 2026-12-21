@@ -657,8 +657,299 @@ func TestTZifOracleRandomProperty(t *testing.T) {
 	}
 }
 
+// byteReader decodes deterministic structured fuzz inputs from a byte slice.
+type byteReader struct {
+	b []byte
+	i int
+}
+
+func (r *byteReader) u8() uint8 {
+	if r.i >= len(r.b) {
+		return 0
+	}
+	v := r.b[r.i]
+	r.i++
+	return v
+}
+
+func (r *byteReader) u16() uint16 {
+	return uint16(r.u8())<<8 | uint16(r.u8())
+}
+
+func (r *byteReader) u32() uint32 {
+	return uint32(r.u16())<<16 | uint32(r.u16())
+}
+
+func formatPOSIXOffset(sec int) string {
+	// POSIX TZ offset sign is inverted from UTC offset: UTC-5 is "5", UTC+2 is "-2".
+	neg := false
+	if sec < 0 {
+		neg = true
+		sec = -sec
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	var b []byte
+	if neg {
+		b = append(b, '-')
+	}
+	b = appendInt(b, h)
+	if m != 0 || s != 0 {
+		b = append(b, ':')
+		b = appendTwoDigits(b, m)
+		if s != 0 {
+			b = append(b, ':')
+			b = appendTwoDigits(b, s)
+		}
+	}
+	return string(b)
+}
+
+func appendInt(b []byte, v int) []byte {
+	if v == 0 {
+		return append(b, '0')
+	}
+	var tmp [16]byte
+	i := len(tmp)
+	for v > 0 {
+		i--
+		tmp[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return append(b, tmp[i:]...)
+}
+
+func appendTwoDigits(b []byte, v int) []byte {
+	return append(b, byte('0'+v/10), byte('0'+v%10))
+}
+
+func formatPOSIXTime(sec int) string {
+	var b []byte
+	if sec < 0 {
+		b = append(b, '-')
+		sec = -sec
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	b = appendInt(b, h)
+	if m != 0 || s != 0 {
+		b = append(b, ':')
+		b = appendTwoDigits(b, m)
+		if s != 0 {
+			b = append(b, ':')
+			b = appendTwoDigits(b, s)
+		}
+	}
+	return string(b)
+}
+
+func buildStructuredTZif(data []byte, nearClass bool) (payload []byte, extra []int64, from, to, lastExplicit int64, hasFooter, comparable bool) {
+	r := &byteReader{b: data}
+	version := byte('3')
+	if !nearClass && r.u8()%2 == 0 {
+		version = '2'
+	}
+
+	// Select zone types.
+	offsetPool := []int32{
+		-50400, -43200, -36000, -18000, -14400, -3600, -1800, -60, -52, -1,
+		0, 1, 30, 60, 1800, 3600, 7200, 19800, 36000, 50400, 86369, -86369,
+	}
+	abbrPool := []string{"STD", "DST", "LMT", "ALT", "+05", "-03"}
+	numTypes := 1 + int(r.u8()%4)
+	types := make([]synthType, numTypes)
+	for i := range types {
+		off := offsetPool[int(r.u8())%len(offsetPool)]
+		types[i] = synthType{
+			offset: off,
+			isDST:  i > 0 && r.u8()%2 == 1,
+			abbr:   abbrPool[i%len(abbrPool)],
+		}
+	}
+	// Keep type 0 non-DST so RFC 9636 and Go's lookupFirstZone agree before the first transition.
+	types[0].isDST = false
+
+	// Build strictly ascending explicit transitions.
+	numTr := int(r.u8() % 6)
+	var transitions []synthTransition
+	baseYear := int64(2022)
+	switch r.u8() % 3 {
+	case 0:
+		baseYear = 1968
+	case 1:
+		baseYear = 2000
+	}
+	cur := time.Date(int(baseYear), 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	for range numTr {
+		step := int64(3600) + int64(r.u16()%4096)*900
+		cur += step
+		transitions = append(transitions, synthTransition{
+			when:  cur,
+			index: uint8(int(r.u8()) % numTypes),
+		})
+	}
+	lastExplicit = math.MinInt64
+	if len(transitions) > 0 {
+		lastExplicit = transitions[len(transitions)-1].when
+		extra = make([]int64, len(transitions))
+		for i, tr := range transitions {
+			extra[i] = tr.when
+		}
+	}
+
+	// Build POSIX TZ footer.
+	var footer string
+	comparable = true
+	if nearClass {
+		// Near-class POSIX rules: start and end within <= 20 days of each other, or year-spanning
+		// rules (including RFC 9636 v3 extended times < 0 or >= 24h).
+		comparable = false
+		stdOff := int(offsetPool[int(r.u8())%len(offsetPool)])
+		dstOff := stdOff + 3600
+		if r.u8()%3 == 0 {
+			dstOff = stdOff - 3600
+		}
+		// Keep POSIX offsets strictly within (-24h, +24h).
+		if stdOff <= -86400 || stdOff >= 86400 {
+			stdOff = 0
+		}
+		if dstOff <= -86400 || dstOff >= 86400 {
+			dstOff = 3600
+		}
+		// POSIX sign is inverted from UTC offset.
+		prefix := "STD" + formatPOSIXOffset(-stdOff) + "DST" + formatPOSIXOffset(-dstOff)
+		switch r.u8() % 5 {
+		case 0:
+			// Permanent-DST / year-spanning 0/0,J365/25 or 0/0,365/25.
+			if r.u8()%2 == 0 {
+				footer = prefix + ",0/0,J365/25"
+			} else {
+				footer = prefix + ",0/0,365/25"
+			}
+		case 1:
+			// Same-month or adjacent-day zero-based Julian rules within +-15 days.
+			d1 := int(r.u16() % 366)
+			delta := int(r.u8()%31) - 15
+			d2 := max(0, min(365, d1+delta))
+			t1 := (int(r.u8()%60) - 10) * 3600
+			t2 := (int(r.u8()%60) - 10) * 3600
+			footer = prefix + "," + string(appendInt(nil, d1)) + "/" + formatPOSIXTime(t1) +
+				"," + string(appendInt(nil, d2)) + "/" + formatPOSIXTime(t2)
+		case 2:
+			// Julian Jn rules within +-15 days.
+			d1 := 1 + int(r.u16()%365)
+			delta := int(r.u8()%31) - 15
+			d2 := max(1, min(365, d1+delta))
+			t1 := (int(r.u8()%48) - 6) * 3600
+			t2 := (int(r.u8()%48) - 6) * 3600
+			footer = prefix + ",J" + string(appendInt(nil, d1)) + "/" + formatPOSIXTime(t1) +
+				",J" + string(appendInt(nil, d2)) + "/" + formatPOSIXTime(t2)
+		case 3:
+			// Month-week rules in the same month (guaranteed Near).
+			m := 1 + int(r.u8()%12)
+			w1 := 1 + int(r.u8()%5)
+			w2 := 1 + int(r.u8()%5)
+			wd1 := int(r.u8() % 7)
+			wd2 := int(r.u8() % 7)
+			t1 := (int(r.u8()%30) - 3) * 3600
+			t2 := (int(r.u8()%30) - 3) * 3600
+			footer = prefix + ",M" + string(appendInt(nil, m)) + "." + string(appendInt(nil, w1)) + "." + string(appendInt(nil, wd1)) + "/" + formatPOSIXTime(t1) +
+				",M" + string(appendInt(nil, m)) + "." + string(appendInt(nil, w2)) + "." + string(appendInt(nil, wd2)) + "/" + formatPOSIXTime(t2)
+		case 4:
+			// Year-boundary straddling rules (Dec -> Jan or Jan -> Dec).
+			t1 := int(r.u8()%30) * 3600
+			t2 := (int(r.u8()%30) - 4) * 3600
+			footer = prefix + ",M12.5.0/" + formatPOSIXTime(t1) + ",M1.1.0/" + formatPOSIXTime(t2)
+		}
+		hasFooter = true
+	} else {
+		footerKind := r.u8() % 6
+		stdOff := int(offsetPool[int(r.u8())%len(offsetPool)])
+		if stdOff <= -86400 || stdOff >= 86400 {
+			stdOff = 0
+		}
+		dstOff := stdOff + 3600
+		if r.u8()%4 == 0 {
+			dstOff = stdOff - 3600
+		}
+		if dstOff <= -86400 || dstOff >= 86400 {
+			dstOff = stdOff
+		}
+		switch footerKind {
+		case 0:
+			footer = ""
+		case 1:
+			footer = "STD" + formatPOSIXOffset(-stdOff)
+			hasFooter = true
+		case 2:
+			// Northern hemisphere month-week rule.
+			m1 := 2 + int(r.u8()%4) // Feb..May
+			m2 := 8 + int(r.u8()%4) // Aug..Nov
+			w1 := 1 + int(r.u8()%5)
+			w2 := 1 + int(r.u8()%5)
+			wd1 := int(r.u8() % 7)
+			wd2 := int(r.u8() % 7)
+			t1 := int(r.u8()%20) * 3600
+			t2 := int(r.u8()%20) * 3600
+			footer = "STD" + formatPOSIXOffset(-stdOff) + "DST" + formatPOSIXOffset(-dstOff) +
+				",M" + string(appendInt(nil, m1)) + "." + string(appendInt(nil, w1)) + "." + string(appendInt(nil, wd1)) + "/" + formatPOSIXTime(t1) +
+				",M" + string(appendInt(nil, m2)) + "." + string(appendInt(nil, w2)) + "." + string(appendInt(nil, wd2)) + "/" + formatPOSIXTime(t2)
+			hasFooter = true
+		case 3:
+			// Southern hemisphere month-week rule.
+			m1 := 9 + int(r.u8()%3) // Sep..Nov
+			m2 := 2 + int(r.u8()%3) // Feb..Apr
+			w1 := 1 + int(r.u8()%5)
+			w2 := 1 + int(r.u8()%5)
+			wd1 := int(r.u8() % 7)
+			wd2 := int(r.u8() % 7)
+			t1 := int(r.u8()%20) * 3600
+			t2 := int(r.u8()%20) * 3600
+			footer = "STD" + formatPOSIXOffset(-stdOff) + "DST" + formatPOSIXOffset(-dstOff) +
+				",M" + string(appendInt(nil, m1)) + "." + string(appendInt(nil, w1)) + "." + string(appendInt(nil, wd1)) + "/" + formatPOSIXTime(t1) +
+				",M" + string(appendInt(nil, m2)) + "." + string(appendInt(nil, w2)) + "." + string(appendInt(nil, wd2)) + "/" + formatPOSIXTime(t2)
+			hasFooter = true
+		case 4:
+			// Mid-year Julian Jn rule.
+			d1 := 30 + int(r.u8()%90)
+			d2 := 200 + int(r.u8()%120)
+			t1 := int(r.u8()%20) * 3600
+			t2 := int(r.u8()%20) * 3600
+			footer = "STD" + formatPOSIXOffset(-stdOff) + "DST" + formatPOSIXOffset(-dstOff) +
+				",J" + string(appendInt(nil, d1)) + "/" + formatPOSIXTime(t1) +
+				",J" + string(appendInt(nil, d2)) + "/" + formatPOSIXTime(t2)
+			hasFooter = true
+		case 5:
+			// Mid-year zero-based Julian rule.
+			d1 := 30 + int(r.u8()%90)
+			d2 := 200 + int(r.u8()%120)
+			t1 := int(r.u8()%20) * 3600
+			t2 := int(r.u8()%20) * 3600
+			footer = "STD" + formatPOSIXOffset(-stdOff) + "DST" + formatPOSIXOffset(-dstOff) +
+				"," + string(appendInt(nil, d1)) + "/" + formatPOSIXTime(t1) +
+				"," + string(appendInt(nil, d2)) + "/" + formatPOSIXTime(t2)
+			hasFooter = true
+		}
+		// Offsets >= 24h or extreme offsets near +-24h can shift a rule across a year boundary
+		// where Go stdlib diverges from RFC 9636.
+		if stdOff < -50400 || stdOff > 50400 || dstOff < -50400 || dstOff > 50400 {
+			comparable = false
+		}
+	}
+
+	payload = buildTZifVersion(version, types, transitions, footer)
+	from = time.Date(int(baseYear), 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	to = time.Date(int(baseYear)+3, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	if lastExplicit > to-2*365*86400 {
+		to = lastExplicit + 2*365*86400
+	}
+	return payload, extra, from, to, lastExplicit, hasFooter, comparable
+}
+
 func FuzzTZifOracle(f *testing.F) {
-	f.Add(buildTZif(
+	f.Add(uint8(0), buildTZif(
 		[]synthType{
 			{offset: -18000, abbr: "EST"},
 			{offset: -14400, isDST: true, abbr: "EDT"},
@@ -669,17 +960,101 @@ func FuzzTZifOracle(f *testing.F) {
 		},
 		"EST5EDT,M3.2.0,M11.1.0",
 	))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		tzifZ, err := datetime.ParseTZif(data)
+	f.Add(uint8(1), []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20})
+	f.Add(uint8(1), []byte{0, 3, 10, 11, 12, 2, 1, 0, 50, 1, 20, 4, 3, 5, 2, 1, 4, 3, 2, 1})
+	f.Add(uint8(2), []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19})
+	f.Add(uint8(2), []byte{1, 0, 5, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
+	f.Add(uint8(2), []byte{3, 2, 7, 1, 2, 2, 10, 20, 30, 40, 50, 60, 70, 80})
+
+	f.Fuzz(func(t *testing.T, mode uint8, data []byte) {
+		if len(data) > 4096 {
+			return
+		}
+		var (
+			payload      []byte
+			extra        []int64
+			from, to     int64
+			lastExplicit int64
+			hasFooter    bool
+			comparable   bool
+		)
+		switch mode % 3 {
+		case 0:
+			payload = data
+			from = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+			to = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+		case 1:
+			payload, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, false)
+		case 2:
+			payload, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, true)
+		}
+
+		tzifZ, err := datetime.ParseTZif(payload)
 		if err != nil {
 			return
 		}
-		// Never panic on arbitrary valid TZif payloads.
+
+		// Never panic on arbitrary valid TZif payloads, including extreme timestamps.
 		for _, sec := range []int64{-8.64e12, -86400, -1, 0, 1, 86400, 1700000000, 8.64e12} {
 			_ = tzifZ.OffsetSeconds(sec)
 			_ = tzifZ.IsDST(sec)
 			_, _ = tzifZ.Transition(sec, true)
 			_, _ = tzifZ.Transition(sec, false)
+		}
+
+		// Algebraic self-consistency: Transition(cur, true/false) must agree 100% with
+		// scanning OffsetSeconds across [from, to).
+		tzifTr := verifyZoneSelfConsistency(t, "tzif", tzifZ, from, to, extra...)
+		for _, tr := range tzifTr {
+			if tzifZ.OffsetSeconds(tr-1) == tzifZ.OffsetSeconds(tr) {
+				t.Errorf("transition %d did not change OffsetSeconds (%d)", tr, tzifZ.OffsetSeconds(tr))
+			}
+		}
+
+		// Differential comparison against Go stdlib time.LoadLocationFromTZData on
+		// comparable structured TZif payloads.
+		if !comparable {
+			return
+		}
+		loc, err := time.LoadLocationFromTZData("America/New_York", payload)
+		if err != nil {
+			return
+		}
+		_, locZ, ok := datetime.ZoneOf(datetime.LocationZone(loc))
+		if !ok {
+			return
+		}
+		locTr := verifyZoneSelfConsistency(t, "loc", locZ, from, to, extra...)
+
+		// Go's time package has a known pre-1970 bug when evaluating POSIX extend rules
+		// at negative Unix timestamps (switching a day late with a 1-second midnight blip).
+		filterComparable := func(trs []int64) []int64 {
+			var out []int64
+			for _, tr := range trs {
+				if tr >= 0 || tr < lastExplicit || !hasFooter {
+					out = append(out, tr)
+				}
+			}
+			return out
+		}
+		gotTr, wantTr := filterComparable(tzifTr), filterComparable(locTr)
+		if !slices.Equal(gotTr, wantTr) {
+			t.Errorf("transitions mismatch:\ntzif: %v\nloc:  %v", gotTr, wantTr)
+		}
+		probes := []int64{from, to - 1}
+		for _, tr := range gotTr {
+			probes = append(probes, tr-1, tr, tr+1)
+		}
+		for _, sec := range probes {
+			if sec < 0 && sec >= lastExplicit && hasFooter {
+				continue
+			}
+			if g, w := tzifZ.OffsetSeconds(sec), locZ.OffsetSeconds(sec); g != w {
+				t.Errorf("sec=%d: tzif OffsetSeconds=%d != loc=%d", sec, g, w)
+			}
+			if g, w := tzifZ.IsDST(sec), locZ.IsDST(sec); g != w {
+				t.Errorf("sec=%d: tzif IsDST=%v != loc=%v", sec, g, w)
+			}
 		}
 	})
 }
