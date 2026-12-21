@@ -63,8 +63,16 @@ func (p Peeked) Holder() *Object { return p.holder }
 func (p Peeked) Prop() Prop      { return p.prop }
 func (p Peeked) Length() float64 { return p.length }
 
+// Unpacked returns the boxed sibling shape when s is a packedNum shape, or nil.
+func (s *Shape) Unpacked() *Shape {
+	return s.unpacked
+}
+
 // IsAddedDataShape reports whether next is the shared shape that adds the data property key to s.
 func (s *Shape) IsAddedDataShape(key *Object, next *Shape) bool {
+	if s.unpacked != nil {
+		s = s.unpacked
+	}
 	return next.parent == s && next.key == key && next.flags == FlagsData && next.count == s.count+1 &&
 		!next.private && next.proto == s.proto && next.realm == s.realm && next.family == s.family
 }

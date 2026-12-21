@@ -88,8 +88,8 @@ func TestObjectWithNumsLifecycle(t *testing.T) {
 	if !vY.IsNumber() || math.Float64bits(vY.Number()) != math.Float64bits(math.Copysign(0, -1)) {
 		t.Errorf("read y = %v (bits=%x), want -0", vY, math.Float64bits(vY.Number()))
 	}
-	if cache.Kind() != heap.CacheOwn || cache.Shape() != s4 {
-		t.Errorf("cache after read = (%v, %v), want (CacheOwn, s4)", cache.Kind(), cache.Shape())
+	if cache.Kind() != heap.CacheOwnNum || cache.Shape() != heap.ObjectShape(o) {
+		t.Errorf("cache after read = (%v, %v), want (CacheOwnNum, %v)", cache.Kind(), cache.Shape(), heap.ObjectShape(o))
 	}
 
 	// Overwriting with another number stays packed.

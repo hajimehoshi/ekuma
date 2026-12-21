@@ -79,6 +79,9 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && ObjectIsLazyPrototype(o) && key.class != ClassPrivateName {
 		panic("storage: property addition on an uninitialized lazy prototype")
 	}
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	o.ensureArraySlotMeta()
 	s := o.shape
 	if !s.private && (s.count >= PrivateShapeThreshold || sp.builtins.building) {
@@ -450,6 +453,9 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 	if from.flags&objPackedNumSlots != 0 {
 		from.copySlotsInto(packedBuf[:ns], ns)
 		fromSlots = packedBuf[:ns]
+		if s.unpacked != nil {
+			s = s.unpacked
+		}
 	} else {
 		fromSlots = from.slotsSlice()[:ns]
 	}
@@ -493,6 +499,9 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		nums := from.float64Elems()
 		if len(nums) > poll.Interval {
 			return nil, false
+		}
+		if s.unpacked != nil {
+			s = s.unpacked
 		}
 		ns := int(s.count)
 		o, buf := newTailObjectWithStorage(ns)
@@ -555,6 +564,9 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	if from.flags&objPackedNumSlots != 0 {
 		from.copySlotsInto(packedBuf[:ns], ns)
 		fromSlots = packedBuf[:ns]
+		if s.unpacked != nil {
+			s = s.unpacked
+		}
 	} else {
 		fromSlots = from.slotsSlice()[:ns]
 	}
@@ -804,6 +816,9 @@ func takenShape(dst, from *Object) *Shape {
 	s := from.shape
 	if s.private || s.flatBased || s.count == 0 || from.pinned&pinnedGlobalSlots != 0 || !s.plainData || s.root != dst.shape {
 		return nil
+	}
+	if s.unpacked != nil {
+		return s.unpacked
 	}
 	return s
 }
@@ -1055,6 +1070,9 @@ func ObjectStoreMapped(o *Object, p Prop, v Value) {
 
 // SpaceRemove deletes the own named property key of o, which must exist.
 func SpaceRemove(sp *Space, o, key *Object) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	o.ensureArraySlotMeta()
 	old := o.shape
 	if old.private {
@@ -1112,6 +1130,9 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 	}
 	if o.kind == KindArray && key == sp.Key(KeyLength) {
 		return false, true
+	}
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
 	}
 	old := o.shape
 	if !old.private {

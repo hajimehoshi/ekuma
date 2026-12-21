@@ -279,7 +279,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				// getNamed starts at Number.prototype for a number. Its own slot
 				// stays valid for its shape, and the method receives v as this.
 				o = heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicNumberPrototype)
-				if c.Kind() == heap.CacheOwn && c.Shape() == heap.ObjectShape(o) {
+				if (c.Kind() == heap.CacheOwn || c.Kind() == heap.CacheOwnNum) && c.Shape() == heap.ObjectShape(o) {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-1, v, o, fp.Keys()[i.C], c.First())
 					}
@@ -2117,7 +2117,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						}
 					}
 					if e != nil {
-						if e.Kind() == heap.CacheOwn {
+						if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
 							}

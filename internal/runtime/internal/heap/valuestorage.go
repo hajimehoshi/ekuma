@@ -91,6 +91,9 @@ func (o *Object) unpackNumSlots() {
 		slots[i] = Number(*o.numSlotPtr(i))
 	}
 	o.flags &^= objPackedNumSlots
+	if o.shape != nil && o.shape.unpacked != nil {
+		o.shape = o.shape.unpacked
+	}
 	o.setSlots(slots)
 }
 
@@ -110,6 +113,9 @@ func (o *Object) unpackNumSlotsWithExtra(extra int) {
 		slots[i] = Number(*o.numSlotPtr(i))
 	}
 	o.flags &^= objPackedNumSlots
+	if o.shape != nil && o.shape.unpacked != nil {
+		o.shape = o.shape.unpacked
+	}
 	o.setSlots(slots)
 }
 
@@ -289,6 +295,9 @@ func (o *Object) initCombinedElemsAndSlots(buf []Value, ne, ns int) {
 	}
 	if o.flags&objPackedNumSlots != 0 {
 		o.flags &^= objPackedNumSlots
+		if o.shape != nil && o.shape.unpacked != nil {
+			o.shape = o.shape.unpacked
+		}
 	} else if o.slots != nil {
 		o.leaveSlots(o.slotsSlice())
 	}
@@ -438,6 +447,9 @@ func (o *Object) setSharedNums(nums []float64) {
 func (o *Object) replaceSlots(slots []Value) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.flags &^= objPackedNumSlots
+		if o.shape != nil && o.shape.unpacked != nil {
+			o.shape = o.shape.unpacked
+		}
 		o.setSlots(slots)
 		return
 	}

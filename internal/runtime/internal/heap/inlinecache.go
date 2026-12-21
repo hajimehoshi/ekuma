@@ -9,8 +9,11 @@ import "github.com/hajimehoshi/ekuma/internal/poll"
 const (
 	cacheNone uint8 = iota
 
-	// CacheOwn: the property is in slot of the receiver.
+	// CacheOwn: the property is in boxed slot of the receiver.
 	CacheOwn
+
+	// CacheOwnNum: the property is in packed float64 slot of an objectWithNums receiver.
+	CacheOwnNum
 
 	// CacheProto: ref points to an inherited data slot or the undefined slot for a cached miss.
 	CacheProto
@@ -53,9 +56,13 @@ func (e *CacheEntry) Ref() *Value     { return e.ref }
 
 // setOwn records an own property at slot for shape s.
 func (e *CacheEntry) setOwn(s *Shape, slot int32) {
+	kind := CacheOwn
+	if s.unpacked != nil {
+		kind = CacheOwnNum
+	}
 	*e = CacheEntry{
 		shape: s,
-		kind:  CacheOwn,
+		kind:  kind,
 		slot:  slot,
 	}
 }
@@ -518,6 +525,9 @@ func (c *GlobalCache) remember(global, holder *Object, p Prop) {
 // AddTo adds the property that e, an entry that adds one, remembers to o, whose shape is that of
 // e, with the value v.
 func (e *CacheEntry) AddTo(o *Object, v Value) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	o.ensureArraySlotMeta()
 	o.shape = e.next
 	o.appendSlot(v)
@@ -529,7 +539,7 @@ func (p *FuncProto) CorruptCaches(f *Object) {
 	for i := range p.caches {
 		e := &p.caches[i].first
 		switch e.kind {
-		case CacheOwn:
+		case CacheOwn, CacheOwnNum:
 			e.slot ^= 1
 		case CacheProto:
 			v := *e.ref

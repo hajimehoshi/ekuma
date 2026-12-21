@@ -348,7 +348,7 @@ func (cx *ExecutionContext) GetVCached(v heap.Value, k heap.PropKey, c *Property
 			e = c.c.Second()
 		}
 		if heap.ObjectShape(o) == e.Shape() {
-			if e.Kind() == heap.CacheOwn {
+			if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 				if validateExec {
 					cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
 				}

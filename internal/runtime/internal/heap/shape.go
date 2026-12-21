@@ -86,6 +86,13 @@ type Shape struct {
 	// transitions maps a property to the shared shape that adds it to this one.
 	transitions transitionTable
 
+	// packedNum is the sibling shared shape used by objectWithNums instances with the same
+	// property layout as this shape (1 <= count <= 4, !private).
+	packedNum *Shape
+
+	// unpacked points to the boxed shared shape when this shape is a packedNum sibling.
+	unpacked *Shape
+
 	// small lists the properties of a shared shape with at most smallShapeSize properties,
 	// by slot. It is nil for any other shape.
 	small []shapeEntry
@@ -794,6 +801,9 @@ func ObjectSealOrFreezePlain(o *Object, frozen bool) bool {
 	if o.flags&(objExotic|objSparse) != 0 || ObjectElemCount(o) != 0 || o.pinned&pinnedGlobalSlots != 0 {
 		return false
 	}
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	s := o.shape
 	if s.count > poll.Interval {
 		return false
@@ -966,9 +976,41 @@ func RealmFunctionShapeFor(r *RealmPart, proto *Object) *Shape {
 	return SpaceRootShape(r.Space, proto, r, LazyFunctionRoot)
 }
 
+// packedNumShape returns the sibling shared shape for objectWithNums instances with the same
+// property layout as s.
+func (s *Shape) packedNumShape() *Shape {
+	if s.packedNum != nil {
+		return s.packedNum
+	}
+	s.space.nextShapeID++
+	ps := &Shape{
+		id:         s.space.nextShapeID,
+		space:      s.space,
+		realm:      s.realm,
+		proto:      s.proto,
+		parent:     s.parent,
+		root:       s.root,
+		key:        s.key,
+		flags:      s.flags,
+		family:     s.family,
+		enumerable: s.enumerable,
+		count:      s.count,
+		table:      s.table,
+		small:      s.small,
+		flatBased:  s.flatBased,
+		plainData:  s.plainData,
+		unpacked:   s,
+	}
+	s.packedNum = ps
+	return ps
+}
+
 // ObjectRenewShape gives o a private shape with the properties of its shape, which no inline cache
 // has seen.
 func ObjectRenewShape(o *Object) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	if o.shape.private {
 		o.shape = o.shape.handOver()
 	} else {
@@ -1036,6 +1078,9 @@ func (o *Object) shrinkPrivate() {
 
 // rebuildShape preserves the slots of o when its prototype or named property behavior changes.
 func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	old := o.shape
 	if old.private {
 		s := old.handOver()
@@ -1058,6 +1103,9 @@ func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 
 // ObjectMakePrivate gives o a shape of its own, so that no inline cache filled for another object applies to it.
 func ObjectMakePrivate(o *Object) {
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	if !o.shape.private {
 		o.shape = o.shape.privateCopy()
 	}

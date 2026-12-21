@@ -82,25 +82,26 @@ const (
 // elements.
 const sharedElems = pinnedGlobalSlots << 1
 
-// packedNums is the bit of [Object.pinned] that marks arrays and plain objects whose elements are
-// stored as float64 values in [objectTail.elemsData].
-const packedNums = sharedElems << 1
-
-// packedInts is the bit of [Object.pinned] that marks arrays whose elements are stored as
-// int32 values in [objectTail.elemsData].
-const packedInts = packedNums << 1
-
-// packedMask matches either packed numeric array representation.
-const packedMask = packedNums | packedInts
-
 // sharedTail is the bit of [Object.pinned] that marks an object sharing another object's
 // read-only [objectTail] (in particular [RealmNewArrayOfConstants] sharing the template's
 // tail). Any write to the tail must give the object a tail of its own first via [Object.ownTail].
-const sharedTail = packedInts << 1
+const sharedTail = sharedElems << 1
 
 // pinnedSampled is the bit of [Object.pinned] that marks an object recorded as a shape's
 // sampled instance.
 const pinnedSampled = sharedTail << 1
+
+// packedNums is the bit of [Object.pinned] that marks arrays and plain objects whose elements are
+// stored as float64 values in [objectTail.elemsData]. Placed above [concatCountMask] so strings
+// never set it.
+const packedNums = pinnedSampled << 1
+
+// packedInts is the bit of [Object.pinned] that marks arrays whose elements are stored as
+// int32 values in [objectTail.elemsData]. Placed above [concatCountMask] so strings never set it.
+const packedInts = packedNums << 1
+
+// packedMask matches either packed numeric array representation.
+const packedMask = packedNums | packedInts
 
 // concatCountMask masks the 6 bits of [Object.pinned] used by [ConcatCount] on strings.
 const concatCountMask uint8 = 1<<6 - 1
@@ -854,7 +855,7 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  1 | 1<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [1]float64{v0.n},
 				}
 				return &w.Object
@@ -883,7 +884,7 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  2 | 2<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [2]float64{v0.n, v1.n},
 				}
 				return &w.Object
@@ -914,7 +915,7 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  3 | 3<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [3]float64{v0.n, v1.n, v2.n},
 				}
 				return &w.Object
@@ -947,7 +948,7 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  4 | 4<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [4]float64{v0.n, v1.n, v2.n, v3.n},
 				}
 				return &w.Object
@@ -995,7 +996,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  1 | 1<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [1]float64{vals[0].n},
 				}
 				return &w.Object
@@ -1014,7 +1015,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  2 | 2<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [2]float64{vals[0].n, vals[1].n},
 				}
 				return &w.Object
@@ -1033,7 +1034,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  3 | 3<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [3]float64{vals[0].n, vals[1].n, vals[2].n},
 				}
 				return &w.Object
@@ -1052,7 +1053,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 					kind:    KindObject,
 					flags:   objPackedNumSlots,
 					length:  4 | 4<<16,
-					shape:   finalShape,
+					shape:   finalShape.packedNumShape(),
 					storage: [4]float64{vals[0].n, vals[1].n, vals[2].n, vals[3].n},
 				}
 				return &w.Object
@@ -1313,6 +1314,9 @@ func ObjectMakeNonExtensible(o *Object) {
 		panic("storage: MakeNonExtensible on non-object")
 	}
 	o.ensureUnpacked()
+	if o.flags&objPackedNumSlots != 0 {
+		o.unpackNumSlots()
+	}
 	o.flags |= objNotExtensible
 	// The inline caches that add properties are keyed by shared shapes.
 	if !o.shape.private {

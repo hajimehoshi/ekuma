@@ -59,7 +59,7 @@ func (cx *ExecutionContext) checkReadHit(fp *heap.FuncProto, pc int, v heap.Valu
 // checkEntryRead checks the answer of e, an entry of the kind heap.CacheOwn or
 // heap.CacheProto for the shape of o, where reading key from v starts at o.
 func (cx *ExecutionContext) checkEntryRead(fp *heap.FuncProto, pc int, v heap.Value, o, key *heap.Object, e *heap.CacheEntry) {
-	if e.Kind() == heap.CacheOwn {
+	if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 		if heap.ObjectHasPackedNumSlots(o) {
 			p := heap.RealmPeek(cx.realmPart, v, key)
 			if p.Kind() == peekData && p.Holder() == o && p.Prop().Slot() == e.Slot() {
@@ -371,7 +371,7 @@ func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, 
 		}
 		s = next
 	}
-	if s != finalShape || heap.ObjectShape(inst) != finalShape {
+	if s != finalShape || (heap.ObjectShape(inst) != finalShape && heap.ObjectShape(inst).Unpacked() != finalShape) {
 		panic(validationFailure(fp, pc, "SimpleCtor final shape mismatch"))
 	}
 	if heap.ObjectSlotCount(inst) != sc.FieldCount() {

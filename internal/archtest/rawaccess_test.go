@@ -23,7 +23,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetLength":    {"agent.exec": 1, "agent.execFast": 15},
 	"SetShape":     {"agent.exec": 2, "agent.execFast": 2},
 	"SetSlot":      {"agent.execFast": 5},
-	"SetNumSlot":   {"agent.execFast": 6},
+	"SetNumSlot":   {"agent.execFast": 2},
 	"Nums":         {"agent.exec": 1, "agent.execFast": 12},
 	"Ints":         {"agent.exec": 1, "agent.execFast": 7},
 	"SlotRef":      {"agent.execFast": 3},

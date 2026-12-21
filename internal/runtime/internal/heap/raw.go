@@ -88,22 +88,22 @@ func ArrayPacking(o *Object) (bool, bool, bool) {
 
 // IsPacked reports whether the object holds packed numeric elements (float64 or int32).
 func (r Raw) IsPacked() bool {
-	return r.o.objectTail != nil && r.o.pinned&packedMask != 0
+	return r.o.pinned&packedMask != 0
 }
 
 // IsPackedNums reports whether the object holds packed float64 elements.
 func (r Raw) IsPackedNums() bool {
-	return r.o.objectTail != nil && r.o.pinned&packedNums != 0
+	return r.o.pinned&packedNums != 0
 }
 
 // HasWritableNums reports whether r's packed float64 elements can be written directly.
 func (r Raw) HasWritableNums() bool {
-	return r.o.objectTail != nil && r.o.pinned&(packedNums|sharedElems) == packedNums
+	return r.o.pinned&(packedNums|sharedElems) == packedNums
 }
 
 // IsPackedInts reports whether the object holds packed int32 elements.
 func (r Raw) IsPackedInts() bool {
-	return r.o.objectTail != nil && r.o.pinned&packedInts != 0
+	return r.o.pinned&packedInts != 0
 }
 
 // NumCount returns the number of packed numeric elements.
