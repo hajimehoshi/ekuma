@@ -15,11 +15,14 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	intlbuiltin "github.com/hajimehoshi/ekuma/internal/builtin/intl"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -213,7 +216,7 @@ func snapshotValue(cx *engine.ExecutionContext, v heap.Value, seen map[*heap.Obj
 func newSlowRefContext(tb testing.TB) *engine.ExecutionContext {
 	tb.Helper()
 	cx := newDiffContextTier(tb, engine.ExecTierSlow)
-	engine.SetDisableQuietKernels(cx, true)
+	engine.SetBypassAllFastPaths(cx, true)
 	return cx
 }
 
@@ -1617,24 +1620,52 @@ assert.compareArray = function(actual, expected, msg) {
 `
 
 func TestFusionDifferentialScripts(t *testing.T) {
-	dirs := []string{
-		"arguments",
-		"assignment",
-		"array-methods",
-		"bigint",
-		"captured-variables",
-		"concatenation-deque",
-		"destructuring",
-		"for-in",
-		"general",
-		"increment-index-reads",
+	// Register Intl hooks and Temporal calendars only for the duration of this test so
+	// other tests in package engine_test (such as TestLocaleComparePollsWithoutIntl) keep
+	// observing the default no-Intl configuration.
+	temporal.SetCalendars(calendar.Temporal)
+	builtin.SetIntlHooks(builtin.IntlHooks{
+		InitNamespace:            intlbuiltin.InstallNamespace,
+		NumberToLocaleString:     intlbuiltin.NumberToLocaleString,
+		BigIntToLocaleString:     intlbuiltin.BigIntToLocaleString,
+		ArrayToLocaleString:      intlbuiltin.ArrayToLocaleString,
+		TypedArrayToLocaleString: intlbuiltin.TypedArrayToLocaleString,
+		DateToLocaleString:       intlbuiltin.DateToLocaleString,
+		DateToLocaleDateString:   intlbuiltin.DateToLocaleDateString,
+		DateToLocaleTimeString:   intlbuiltin.DateToLocaleTimeString,
+		DateTimeZoneName:         intlbuiltin.DateTimeZoneName,
+		InitStringLocale:         intlbuiltin.InitStringLocale,
+		InitTemporalLocale:       intlbuiltin.InitTemporalToLocaleString,
+	})
+	defer func() {
+		builtin.SetIntlHooks(builtin.IntlHooks{})
+		temporal.SetCalendars(nil)
+	}()
+
+	scriptsRoot := filepath.Join("..", "..", "..", "testdata", "scripts")
+	dirEntries, err := os.ReadDir(scriptsRoot)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", scriptsRoot, err)
 	}
+	var dirs []string
+	for _, de := range dirEntries {
+		if !de.IsDir() || de.Name() == "ekuma" {
+			continue
+		}
+		dirs = append(dirs, de.Name())
+	}
+	if len(dirs) == 0 {
+		t.Fatal("no script directories discovered")
+	}
+
+	shortMode := testing.Short()
 	for _, dir := range dirs {
-		root := filepath.Join("..", "..", "..", "testdata", "scripts", dir)
+		root := filepath.Join(scriptsRoot, dir)
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			t.Fatalf("ReadDir(%s): %v", root, err)
 		}
+		var ranInDir int
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
 				continue
@@ -1645,10 +1676,18 @@ func TestFusionDifferentialScripts(t *testing.T) {
 				t.Fatalf("ReadFile(%s): %v", path, err)
 			}
 			src := string(data)
-			// Skip module-only, async, or parse-negative fixtures.
+			// Skip module-only, async, parse-negative, or cross-realm harness fixtures.
 			if strings.Contains(src, "flags: [module") || strings.Contains(src, "flags: [async") ||
-				strings.Contains(src, "negative:") || strings.Contains(src, "$262") {
+				strings.Contains(src, "negative:") || strings.Contains(src, "$262") ||
+				strings.Contains(src, "includes: [realm-assertions.js]") {
 				continue
+			}
+			if shortMode && ranInDir >= 2 {
+				break
+			}
+			ranInDir++
+			if strings.Contains(src, "onlyStrict") {
+				src = "\"use strict\";\n" + src
 			}
 			t.Run(dir+"/"+e.Name(), func(t *testing.T) {
 				cxFast := newDiffContextTier(t, engine.ExecTierDefault)
