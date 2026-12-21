@@ -487,15 +487,19 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 	}
 	// cur is e0; links holds [outermost, ..., innermost].
 	mark := f.top
-	acc := f.newReg()
+	acc := dst
+	if !f.isTempReg(dst) {
+		acc = f.newReg()
+	}
 	first := links[len(links)-1]
 	var l int32
-	if _, isIdent := cur.(*ast.Identifier); isIdent {
+	if _, isIdent := cur.(*ast.Identifier); isIdent && !(first.Op == ast.OpAdd && isPrefixIncIndexExpr(first.Right)) {
 		l = f.operandBefore(cur, first.Right)
 	} else {
 		f.expr(cur, acc)
 		l = acc
 	}
+	leftMark := min(mark, acc)
 	for i, b := range slices.Backward(links) {
 		f.c.step()
 		out := acc
@@ -519,7 +523,7 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		}
 		switch b.Op {
 		case ast.OpAdd:
-			f.emitAdd(out, lhs, rhs, mark, rhsMark, b.Left, b.Right)
+			f.emitAdd(out, lhs, rhs, leftMark, rhsMark, b.Left, b.Right)
 		case ast.OpSub:
 			f.emitSub(out, lhs, rhs, rhsMark, b.Right)
 		default:
@@ -532,6 +536,40 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		l = acc
 	}
 	f.free(mark)
+}
+
+func (f *fn) isTempReg(reg int32) bool {
+	if reg <= 0 || reg < int32(f.f.NumParams) || reg == f.completion {
+		return false
+	}
+	for s := f.scope; s != nil; s = s.parent {
+		f.c.step()
+		if s.hasDispose && reg == s.dispose {
+			return false
+		}
+		for _, b := range s.binds {
+			f.c.step()
+			if b.reg == reg {
+				return false
+			}
+		}
+	}
+	for _, c := range f.control {
+		f.c.step()
+		if reg == c.reg || reg == c.kindReg || reg == c.valueReg {
+			return false
+		}
+	}
+	return true
+}
+
+func isPrefixIncIndexExpr(e ast.Expr) bool {
+	m, ok := e.(*ast.MemberExpr)
+	if !ok || !m.Computed || m.Optional {
+		return false
+	}
+	u, ok := m.Property.(*ast.UpdateExpr)
+	return ok && u.Prefix && u.Op == ast.OpInc
 }
 
 func isMulExpr(e ast.Expr) bool {

@@ -109,3 +109,24 @@ func TestPostIncGetIndexEmission(t *testing.T) {
 		})
 	}
 }
+
+func TestIncGetIndexAddUnroll(t *testing.T) {
+	f := compileF(t, `function f(a, x, lastX, i, j, k) {
+		return a * (lastX + x[++i] + x[++j] + x[++k]);
+	}`)
+	var incAdds, unrolls int
+	for _, in := range f.Code {
+		if in.Op == bytecode.OpIncGetIndexAdd {
+			incAdds++
+			if in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+				unrolls++
+			}
+		}
+	}
+	if incAdds != 3 {
+		t.Errorf("OpIncGetIndexAdd count = %d, want 3", incAdds)
+	}
+	if unrolls != 1 {
+		t.Errorf("FlagUnrollIncGetIndex count = %d, want 1", unrolls)
+	}
+}
