@@ -838,7 +838,7 @@ func main() {
 			digits[name] = str(v["_digits"])
 		}
 	}
-	defaults := map[string]string{}
+	numberingSystems := map[string]string{}
 	numberTree := newLocaleTree(likely, parents)
 	for l := range locales {
 		// A locale without its own numbers, such as a default content locale, inherits the
@@ -858,17 +858,32 @@ func main() {
 		if _, ok := numbers[name]; !ok {
 			continue
 		}
-		nu := str(decode(numbers, name, "main", src, "numbers", "defaultNumberingSystem"))
+		nums := object(decode(numbers, name, "main", src, "numbers"))
+		nu := str(nums["defaultNumberingSystem"])
 		if _, ok := digits[nu]; !ok {
 			log.Fatalf("%s: the numbering system %s has no digits", l, nu)
 		}
-		if nu != "latn" {
-			defaults[l] = nu
+		list := []string{nu}
+		if other, ok := nums["otherNumberingSystems"]; ok {
+			o := object(other)
+			for _, k := range []string{"native", "traditional", "finance"} {
+				v, ok := o[k]
+				if !ok {
+					continue
+				}
+				s := str(v)
+				if _, ok := digits[s]; ok && !slices.Contains(list, s) {
+					list = append(list, s)
+				}
+			}
+		}
+		if joined := strings.Join(list, " "); joined != "latn" {
+			numberingSystems[l] = joined
 		}
 	}
 	f = newFile("numberingsystems.go", jsonSource)
 	f.mapping("maps the numbering systems that have digits to their digits from zero to nine.", "NumberingSystemDigits", digits)
-	f.mapping(`maps available locales to their default numbering systems, which are "latn" for the locales that it does not have.`, "DefaultNumberingSystems", defaults)
+	f.mapping(`maps available locales to their numbering systems in common use, default first and separated by spaces, which are "latn" for the locales that it does not have.`, "NumberingSystems", numberingSystems)
 	f.write()
 
 	// Currencies.

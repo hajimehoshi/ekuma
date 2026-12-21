@@ -290,8 +290,9 @@ func preferredHours(lang, r string) (string, bool) {
 
 // NumberingSystemOf returns the default numbering system of the CLDR locale l.
 func NumberingSystemOf(l CLDR) string {
-	if v, ok := cldr.DefaultNumberingSystems.Lookup(string(l)); ok {
-		return v
+	if v, ok := cldr.NumberingSystems.Lookup(string(l)); ok {
+		first, _, _ := strings.Cut(v, " ")
+		return first
 	}
 	return "latn"
 }
@@ -303,7 +304,10 @@ func NumberingSystemsOf(poller poll.Poller, t Tag) []string {
 		return []string{v}
 	}
 	if l, ok := BestAvailableLocale(poller, t.BaseName(poller)); ok {
-		return []string{NumberingSystemOf(DataLocale(l))}
+		if v, ok := cldr.NumberingSystems.Lookup(string(DataLocale(l))); ok {
+			//ekuma:bounded-stdlib splits small CLDR numbering system list
+			return strings.Split(v, " ")
+		}
 	}
 	return []string{"latn"}
 }

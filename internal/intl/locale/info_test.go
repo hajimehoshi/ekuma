@@ -41,8 +41,9 @@ func TestTimeZones(t *testing.T) {
 
 func TestNumberingSystemOf(t *testing.T) {
 	for _, tc := range []struct {
-		locale string
-		want   string
+		locale  string
+		want    string
+		wantAll []string
 	}{
 		{
 			// as-IN has no numbers of its own and inherits those of as.
@@ -50,9 +51,21 @@ func TestNumberingSystemOf(t *testing.T) {
 			want:   "beng",
 		},
 		{
-			// bn-IN has its own numbering system, unlike its parent bn.
-			locale: "bn-IN",
-			want:   "latn",
+			// bn-IN has its own default numbering system, unlike its parent bn, while keeping native beng.
+			locale:  "bn-IN",
+			want:    "latn",
+			wantAll: []string{"latn", "beng"},
+		},
+		{
+			// ar uses latn by default and arab as its native numbering system.
+			locale:  "ar",
+			want:    "latn",
+			wantAll: []string{"latn", "arab"},
+		},
+		{
+			// ar-SA overrides default latn with arab, matching its native numbering system.
+			locale: "ar-SA",
+			want:   "arab",
 		},
 		{
 			// Scriptless available locales map through DataLocale to their CLDR data locale.
@@ -64,12 +77,14 @@ func TestNumberingSystemOf(t *testing.T) {
 			want:   "arabext",
 		},
 		{
-			locale: "mni-IN",
-			want:   "beng",
+			locale:  "mni-IN",
+			want:    "beng",
+			wantAll: []string{"beng", "latn"},
 		},
 		{
-			locale: "sat-IN",
-			want:   "olck",
+			locale:  "sat-IN",
+			want:    "olck",
+			wantAll: []string{"olck", "latn"},
 		},
 		{
 			locale: "sd-PK",
@@ -87,8 +102,12 @@ func TestNumberingSystemOf(t *testing.T) {
 		if !ok {
 			t.Fatalf("Parse(%q) failed", tc.locale)
 		}
-		if got := locale.NumberingSystemsOf(nil, tag.Canonicalize(nil)); !slices.Equal(got, []string{tc.want}) {
-			t.Errorf("NumberingSystemsOf(%q): got %q, want [%q]", tc.locale, got, tc.want)
+		wantAll := tc.wantAll
+		if wantAll == nil {
+			wantAll = []string{tc.want}
+		}
+		if got := locale.NumberingSystemsOf(nil, tag.Canonicalize(nil)); !slices.Equal(got, wantAll) {
+			t.Errorf("NumberingSystemsOf(%q): got %q, want %q", tc.locale, got, wantAll)
 		}
 	}
 }

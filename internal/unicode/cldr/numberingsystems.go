@@ -59,37 +59,61 @@ var NumberingSystemDigits = Map{
 	},
 }
 
-// DefaultNumberingSystems maps available locales to their default numbering systems, which are "latn" for the locales that it does not have.
-var DefaultNumberingSystems = Map{
+// NumberingSystems maps available locales to their numbering systems in common use, default first and separated by spaces, which are "latn" for the locales that it does not have.
+var NumberingSystems = Map{
 	keys: stringTable{
-		data: "ar-BHar-DJar-EGar-ERar-ILar-IQar-JOar-KMar-KWar-LBar-MRar-OMar-PSar-QAar-SAar-SDar-SOar-SSar-SYa" +
-			"r-TDar-YEasas-INbgcbgc-INbhobho-INbnbn-BDccpccp-BDccp-INckbckb-IQckb-IRdzdz-BTfafa-AFfa-IRff-Adl" +
-			"mff-Adlm-BFff-Adlm-CMff-Adlm-GHff-Adlm-GMff-Adlm-GNff-Adlm-GWff-Adlm-LRff-Adlm-MRff-Adlm-NEff-Ad" +
-			"lm-NGff-Adlm-SLff-Adlm-SNksks-Arabks-Arab-INlrclrc-IQlrc-IRmnimni-Bengmni-Beng-INmrmr-INmymy-MMm" +
-			"znmzn-IRnene-INne-NPnqonqo-GNpa-Arabpa-Arab-PKpsps-AFps-PKrajraj-INsasa-INsatsat-Olcksat-Olck-IN" +
-			"sdsd-Arabsd-Arab-PKur-INuz-Arabuz-Arab-AF",
+		data: "arar-001ar-AEar-BHar-DJar-DZar-EGar-EHar-ERar-ILar-IQar-JOar-KMar-KWar-LBar-LYar-MAar-MRar-OMar-" +
+			"PSar-QAar-SAar-SDar-SOar-SSar-SYar-TDar-TNar-YEasas-INbgcbgc-INbhobho-INbnbn-BDbn-INbobo-CNbo-IN" +
+			"brxbrx-INccpccp-BDccp-INckbckb-IQckb-IRdoidoi-INdzdz-BTfafa-AFfa-IRff-Adlmff-Adlm-BFff-Adlm-CMff" +
+			"-Adlm-GHff-Adlm-GMff-Adlm-GNff-Adlm-GWff-Adlm-LRff-Adlm-MRff-Adlm-NEff-Adlm-NGff-Adlm-SLff-Adlm-" +
+			"SNgugu-INhihi-INkmkm-KHknkn-INkokkok-Devakok-Deva-INksks-Arabks-Arab-INkxv-Devakxv-Deva-INkxv-Or" +
+			"yakxv-Orya-INkxv-Telukxv-Telu-INlolo-LAlrclrc-IQlrc-IRmaimai-INmlml-INmnimni-Bengmni-Beng-INmrmr" +
+			"-INmymy-MMmznmzn-IRnene-INne-NPnqonqo-GNoror-INpapa-Arabpa-Arab-PKpa-Gurupa-Guru-INpsps-AFps-PKr" +
+			"ajraj-INsasa-INsatsat-Olcksat-Olck-INsdsd-Arabsd-Arab-PKtata-INta-LKta-MYta-SGtete-INthth-THugug" +
+			"-CNurur-INur-PKuz-Arabuz-Arab-AFvaivai-Latnvai-Latn-LRvai-Vaiivai-Vaii-LRxnrxnr-INyueyue-Hansyue" +
+			"-Hans-CNyue-Hantyue-Hant-CNyue-Hant-HKyue-Hant-MOzhzh-Hanszh-Hans-CNzh-Hans-HKzh-Hans-MOzh-Hans-" +
+			"MYzh-Hans-SGzh-Hantzh-Hant-HKzh-Hant-MOzh-Hant-MYzh-Hant-TW",
 		ends: []uint32{
-			5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80,
-			85, 90, 95, 100, 105, 107, 112, 115, 121, 124, 130, 132, 137, 140, 146, 152,
-			155, 161, 167, 169, 174, 176, 181, 186, 193, 203, 213, 223, 233, 243, 253, 263,
-			273, 283, 293, 303, 313, 315, 322, 332, 335, 341, 347, 350, 358, 369, 371, 376,
-			378, 383, 386, 392, 394, 399, 404, 407, 413, 420, 430, 432, 437, 442, 445, 451,
-			453, 458, 461, 469, 480, 482, 489, 499, 504, 511, 521,
+			2, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58, 63, 68, 73, 78,
+			83, 88, 93, 98, 103, 108, 113, 118, 123, 128, 133, 138, 143, 145, 150, 153,
+			159, 162, 168, 170, 175, 180, 182, 187, 192, 195, 201, 204, 210, 216, 219, 225,
+			231, 234, 240, 242, 247, 249, 254, 259, 266, 276, 286, 296, 306, 316, 326, 336,
+			346, 356, 366, 376, 386, 388, 393, 395, 400, 402, 407, 409, 414, 417, 425, 436,
+			438, 445, 455, 463, 474, 482, 493, 501, 512, 514, 519, 522, 528, 534, 537, 543,
+			545, 550, 553, 561, 572, 574, 579, 581, 586, 589, 595, 597, 602, 607, 610, 616,
+			618, 623, 625, 632, 642, 649, 659, 661, 666, 671, 674, 680, 682, 687, 690, 698,
+			709, 711, 718, 728, 730, 735, 740, 745, 750, 752, 757, 759, 764, 766, 771, 773,
+			778, 783, 790, 800, 803, 811, 822, 830, 841, 844, 850, 853, 861, 872, 880, 891,
+			902, 913, 915, 922, 932, 942, 952, 962, 972, 979, 989, 999, 1009, 1019,
 		},
 	},
 	values: stringTable{
-		data: "arabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabbengbengdeva" +
-			"devadevadevabengbengcakmcakmcakmarabarabarabtibttibtarabextarabextarabextadlmadlmadlmadlmadlmadl" +
-			"madlmadlmadlmadlmadlmadlmadlmarabextarabextarabextarabextarabextarabextbengbengbengdevadevamymrm" +
-			"ymrarabextarabextdevadevadevankoonkooarabextarabextarabextarabextarabextdevadevadevadevaolckolck" +
-			"olckarabarabarabarabextarabextarabext",
+		data: "latn arablatn arablatn arabarabarablatn arabarablatn arabarabarabarabarabarabarabarablatn arabla" +
+			"tn arabarabarabarabarabarabarabarabarabarabarablatn arabarabbengbengdeva latndeva latndeva latnd" +
+			"eva latnbengbenglatn benglatn tibtlatn tibtlatn tibtlatn devalatn devacakmcakmcakmarabarabarabla" +
+			"tn devalatn devatibttibtarabextarabextarabextadlmadlmadlmadlmadlmadlmadlmadlmadlmadlmadlmadlmadl" +
+			"mlatn gujrlatn gujrlatn devalatn devalatn khmrlatn khmrlatn kndalatn kndalatn devalatn devalatn " +
+			"devaarabextarabextarabextlatn devalatn devalatn oryalatn oryalatn telulatn telulatn laoolatn lao" +
+			"oarabextarabextarabextlatn devalatn devalatn mlymlatn mlymbeng latnbeng latnbeng latndevadevamym" +
+			"rmymrarabextarabextdevadevadevankoonkoolatn oryalatn oryalatn guruarabextarabextlatn gurulatn gu" +
+			"ruarabextarabextarabextdeva latndeva latndevadevaolck latnolck latnolck latnarabarabarablatn tam" +
+			"ldeclatn tamldeclatn tamldeclatn tamldeclatn tamldeclatn telulatn telulatn thailatn thailatn ara" +
+			"bextlatn arabextlatn arabextarabextlatn arabextarabextarabextlatn vaiilatn vaiilatn vaiilatn vai" +
+			"ilatn vaiilatn devalatn devalatn hanideclatn hanideclatn hanideclatn hanideclatn hanideclatn han" +
+			"ideclatn hanideclatn hanideclatn hanideclatn hanideclatn hanideclatn hanideclatn hanideclatn han" +
+			"ideclatn hanideclatn hanideclatn hanideclatn hanideclatn hanidec",
 		ends: []uint32{
-			4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64,
-			68, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116, 120, 124, 128,
-			132, 136, 140, 144, 148, 155, 162, 169, 173, 177, 181, 185, 189, 193, 197, 201,
-			205, 209, 213, 217, 221, 228, 235, 242, 249, 256, 263, 267, 271, 275, 279, 283,
-			287, 291, 298, 305, 309, 313, 317, 321, 325, 332, 339, 346, 353, 360, 364, 368,
-			372, 376, 380, 384, 388, 392, 396, 400, 407, 414, 421,
+			9, 18, 27, 31, 35, 44, 48, 57, 61, 65, 69, 73, 77, 81, 85, 94,
+			103, 107, 111, 115, 119, 123, 127, 131, 135, 139, 143, 152, 156, 160, 164, 173,
+			182, 191, 200, 204, 208, 217, 226, 235, 244, 253, 262, 266, 270, 274, 278, 282,
+			286, 295, 304, 308, 312, 319, 326, 333, 337, 341, 345, 349, 353, 357, 361, 365,
+			369, 373, 377, 381, 385, 394, 403, 412, 421, 430, 439, 448, 457, 466, 475, 484,
+			491, 498, 505, 514, 523, 532, 541, 550, 559, 568, 577, 584, 591, 598, 607, 616,
+			625, 634, 643, 652, 661, 665, 669, 673, 677, 684, 691, 695, 699, 703, 707, 711,
+			720, 729, 738, 745, 752, 761, 770, 777, 784, 791, 800, 809, 813, 817, 826, 835,
+			844, 848, 852, 856, 868, 880, 892, 904, 916, 925, 934, 943, 952, 964, 976, 988,
+			995, 1007, 1014, 1021, 1030, 1039, 1048, 1057, 1066, 1075, 1084, 1096, 1108, 1120, 1132, 1144,
+			1156, 1168, 1180, 1192, 1204, 1216, 1228, 1240, 1252, 1264, 1276, 1288, 1300, 1312,
 		},
 	},
 }

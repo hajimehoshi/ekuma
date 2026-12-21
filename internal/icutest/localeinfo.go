@@ -51,11 +51,12 @@ func runLocaleInfo(t *testing.T, root string) {
 			entry := readResource(f.t, f.path).child("NumberElements").child("default")
 			want := resourceValue(f, entry)
 			locale := strings.ReplaceAll(file, "_", "-")
-			fn := f.function(`tag => new Intl.Locale(tag).getNumberingSystems().join(" ")`)
-			f.check(entry.line, "getNumberingSystems", fn, want, locale)
+			fn := f.function(`tag => new Intl.Locale(tag).getNumberingSystems()[0]`)
+			f.check(entry.line, "getNumberingSystems()[0]", fn, want, locale)
 			if file == "bn" {
-				f.check(entry.line, "getNumberingSystems", fn, want, "bn-BD-1996")
-				f.check(entry.line, "getNumberingSystems", fn, want, "ar-EG-u-nu-"+want)
+				f.check(entry.line, "getNumberingSystems()[0]", fn, want, "bn-BD-1996")
+				all := f.function(`tag => new Intl.Locale(tag).getNumberingSystems().join(" ")`)
+				f.check(entry.line, "getNumberingSystems", all, want, "ar-EG-u-nu-"+want)
 			}
 		})
 	}
