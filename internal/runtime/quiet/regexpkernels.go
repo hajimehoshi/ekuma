@@ -214,86 +214,57 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		return heap.Undefined, false
 	}
 	rep := heap.RealmCachedStr(q.realm, replacement)
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	hasDollar := strings.IndexByte(string(rep), '$') >= 0
-	ascii := this.IsASCII() && replacement.IsASCII()
-	if hasDollar && !ascii {
-		return heap.Undefined, false
-	}
-	text := heap.RealmCachedStr(q.realm, this)
 	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
 	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
-		if pattern.StringByteLength() > maxRegExpKernelBytes || !isWellFormedBounded(pattern) || !ascii && !wellFormedReplace(this, replacement) {
+		if pattern.StringByteLength() > maxRegExpKernelBytes || !isWellFormedBounded(pattern) {
 			return heap.Undefined, false
 		}
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
+		hasDollar := strings.IndexByte(string(rep), '$') >= 0
+		ascii := this.IsASCII() && replacement.IsASCII()
+		if !ascii && (hasDollar || !wellFormedReplace(this, replacement)) {
+			return heap.Undefined, false
+		}
+		text := heap.RealmCachedStr(q.realm, this)
 		literal := heap.RealmCachedStr(q.realm, pattern)
 		if !hasDollar && !shortReplacement(len(text), len(literal), len(rep), 1) {
 			return heap.Undefined, false
 		}
-		if q.discard && !hasDollar {
-			return heap.Undefined, true
+		if q.discard {
+			if !hasDollar || int64(len(text))+int64(len(rep))*int64(max(len(text), 1)) <= int64(limits.MaxStringLength) {
+				return heap.Undefined, true
+			}
+			return heap.Undefined, false
 		}
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		start := strings.Index(string(text), string(literal))
 		if start < 0 {
 			return this, true
 		}
-		if hasDollar {
-			return replaceOnceSubst(q, text, start, start+len(literal), nil, 0, rep)
+		if !hasDollar {
+			return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
 		}
-		return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
+		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+		b.Grow(len(text))
+		var pacer poll.Pacer
+		span := [2]int{start, start + len(literal)}
+		next := substituteDirectMatch(q.realm, &pacer, &b, this, text, true, len(text), rep, nil, span[:], 0)
+		if next < 0 || !b.TryWriteString(q.realm, text[next:]) {
+			return heap.Undefined, false
+		}
+		return q.realm.NewBuilderString(&b.Builder), true
 	}
 	if !pattern.IsObject() {
 		return heap.Undefined, false
 	}
 	r := pattern.Object()
-	literal, _, hasLiteral := r.RegExpLiteral()
-	if !ascii && !hasLiteral {
-		return heap.Undefined, false
-	}
 	re := q.UnmodifiedRegExpMatcher(r)
-	if re == nil || !plainMatchResult(re) {
+	if re == nil {
 		return heap.Undefined, false
 	}
-	if lastIndex, _ := q.RegExpLastIndex(r); !lastIndex.IsNumber() {
-		return heap.Undefined, false
-	}
-	flags := re.Flags()
-	global, sticky := flags&regexp.FlagGlobal != 0, flags&regexp.FlagSticky != 0
-	if sticky && !global {
-		return heap.Undefined, false
-	}
-	if hasLiteral && len(literal) <= maxRegExpKernelBytes {
-		if hasDollar {
-			return replaceLiteralRegExpSubst(q, r, this, text, literal, rep, global, sticky)
-		}
-		maxMatches := 1
-		if global {
-			maxMatches = len(text) / len(literal)
-		}
-		if !shortReplacement(len(text), len(literal), len(rep), maxMatches) || !ascii && !wellFormedReplace(this, replacement) {
-			return heap.Undefined, false
-		}
-		return replaceLiteralRegExp(q, r, this, text, literal, rep, ascii, global, sticky), true
-	}
-	if !ascii {
-		return heap.Undefined, false
-	}
-	if hasDollar {
-		if global && int64(len(text))*int64(len(rep)) > maxRegExpKernelBytes*4 {
-			return heap.Undefined, false
-		}
-		return replaceRegExpSubst(q, r, re, this, text, rep, global)
-	}
-	maxMatches := 1
-	if global {
-		maxMatches = len(text) + 1
-	}
-	if !shortReplacement(len(text), 0, len(rep), maxMatches) {
-		return heap.Undefined, false
-	}
-	return replaceRegExp(q, r, re, this, text, rep, global)
+	v, st := ReplaceUnmodified(q, r, re, this, rep, true)
+	return v, st == UnmodifiedOK
 }
 
 // isWellFormedBounded reports whether s is well formed and within maxRegExpKernelBytes.
@@ -451,436 +422,6 @@ func snapshotRegExpMatch(dst *heap.LegacyRegExpMatch, groupCount int, caps []int
 		return
 	}
 	heap.LegacyRegExpMatchSet(dst, caps)
-}
-
-func replaceRegExp(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, text, rep wtf8.String, global bool) (heap.Value, bool) {
-	m := heap.SpaceRegExpMatcher(q.realm.Space)
-	m.SetASCII(text, true)
-	caps, err := re.Match(q.realm, m, text, 0)
-	if err != nil {
-		return heap.Undefined, false
-	}
-	if caps == nil {
-		if global {
-			q.SetRegExpLastIndex(r, heap.Number(0))
-		}
-		return s, true
-	}
-	firstStart, firstEnd := caps[0], caps[1]
-	groupCount := re.GroupCount()
-	if !global {
-		recordRegExpMatch(q, r, s, groupCount, caps, firstStart, firstEnd)
-		if q.discard {
-			return heap.Undefined, true
-		}
-		return replaceOnce(q, text, firstStart, firstEnd, rep, true), true
-	}
-	var lastMatch heap.LegacyRegExpMatch
-	snapshotRegExpMatch(&lastMatch, groupCount, caps)
-	next := firstEnd
-	pos := next
-	if firstStart == next {
-		pos++
-	}
-	if q.discard {
-		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
-		for pos <= len(text) {
-			m.SetASCII(text, true)
-			caps, err = re.Match(q.realm, m, text, pos)
-			if err != nil {
-				return heap.Undefined, false
-			}
-			if caps == nil {
-				break
-			}
-			snapshotRegExpMatch(&lastMatch, groupCount, caps)
-			pos = caps[1]
-			if caps[0] == pos {
-				pos++
-			}
-		}
-		q.SetRegExpLastIndex(r, heap.Number(0))
-		q.recordRegExpMatchSnapshot(r, s, &lastMatch)
-		return heap.Undefined, true
-	}
-	if pos <= len(text) {
-		m.SetASCII(text, true)
-		caps, err = re.Match(q.realm, m, text, pos)
-		if err != nil {
-			return heap.Undefined, false
-		}
-	} else {
-		caps = nil
-	}
-	if caps == nil {
-		q.SetRegExpLastIndex(r, heap.Number(0))
-		q.recordRegExpMatchSnapshot(r, s, &lastMatch)
-		return replaceOnce(q, text, firstStart, firstEnd, rep, true), true
-	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.Grow(max(len(text), len(text)-(firstEnd-firstStart)-(caps[1]-caps[0])+2*len(rep)))
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(text[:firstStart]))
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(rep))
-	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
-	for {
-		snapshotRegExpMatch(&lastMatch, groupCount, caps)
-		lastStart := caps[0]
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.WriteString(string(text[next:lastStart]))
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.WriteString(string(rep))
-		next = caps[1]
-		pos = next
-		if lastStart == next {
-			pos++
-		}
-		if pos > len(text) {
-			break
-		}
-		m.SetASCII(text, true)
-		caps, err = re.Match(q.realm, m, text, pos)
-		if err != nil {
-			return heap.Undefined, false
-		}
-		if caps == nil {
-			break
-		}
-	}
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(text[next:]))
-	q.SetRegExpLastIndex(r, heap.Number(0))
-	q.recordRegExpMatchSnapshot(r, s, &lastMatch)
-	return replacedBuilder(q, &b, true), true
-}
-
-func writeLimitedASCII(b *strings.Builder, s wtf8.String) bool {
-	if len(s) > maxRegExpKernelBytes-b.Len() {
-		return false
-	}
-	//ekuma:bounded-stdlib guarded by len(s) <= maxRegExpKernelBytes - b.Len() (<= poll.Interval)
-	b.WriteString(string(s))
-	return true
-}
-
-func emitSubstChunk(b *strings.Builder, remain int, out *int, chunk wtf8.String) bool {
-	if b != nil {
-		return writeLimitedASCII(b, chunk)
-	}
-	if len(chunk) > remain-*out {
-		return false
-	}
-	*out += len(chunk)
-	return true
-}
-
-// scanSubstitutionASCII expands or measures ECMAScript GetSubstitution for ASCII subject and
-// template with no named capturing groups. When b is non-nil it writes chunks bounded by
-// maxRegExpKernelBytes; when b is nil it returns the total byte length bounded by remain.
-func scanSubstitutionASCII(b *strings.Builder, remain int, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) (int, bool) {
-	var out int
-	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) template and output length
-	for i := 0; i < len(template); {
-		if template[i] != '$' || i+1 >= len(template) {
-			//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-			j := strings.IndexByte(string(template[i+1:]), '$')
-			if j < 0 {
-				if !emitSubstChunk(b, remain, &out, template[i:]) {
-					return 0, false
-				}
-				return out, true
-			}
-			if !emitSubstChunk(b, remain, &out, template[i:i+1+j]) {
-				return 0, false
-			}
-			i += 1 + j
-			continue
-		}
-		switch next := template[i+1]; {
-		case next == '$':
-			if !emitSubstChunk(b, remain, &out, "$") {
-				return 0, false
-			}
-			i += 2
-		case next == '&':
-			if !emitSubstChunk(b, remain, &out, text[start:end]) {
-				return 0, false
-			}
-			i += 2
-		case next == '`':
-			if !emitSubstChunk(b, remain, &out, text[:start]) {
-				return 0, false
-			}
-			i += 2
-		case next == '\'':
-			if !emitSubstChunk(b, remain, &out, text[end:]) {
-				return 0, false
-			}
-			i += 2
-		case next >= '0' && next <= '9':
-			digits := 1
-			index := int(next - '0')
-			if i+2 < len(template) && template[i+2] >= '0' && template[i+2] <= '9' {
-				digits = 2
-				index = index*10 + int(template[i+2]-'0')
-			}
-			if index > groupCount && digits == 2 {
-				digits = 1
-				index = int(next - '0')
-			}
-			if index >= 1 && index <= groupCount {
-				if cs := caps[2*index]; cs >= 0 {
-					if !emitSubstChunk(b, remain, &out, text[cs:caps[2*index+1]]) {
-						return 0, false
-					}
-				}
-			} else {
-				if !emitSubstChunk(b, remain, &out, template[i:i+1+digits]) {
-					return 0, false
-				}
-			}
-			i += 1 + digits
-		default:
-			if !emitSubstChunk(b, remain, &out, "$") {
-				return 0, false
-			}
-			i++
-		}
-	}
-	return out, true
-}
-
-// appendSubstitutionASCII expands ECMAScript GetSubstitution for ASCII subject and template
-// with no named capturing groups, returning false if the output exceeds maxRegExpKernelBytes.
-func appendSubstitutionASCII(b *strings.Builder, text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String) bool {
-	_, ok := scanSubstitutionASCII(b, 0, text, start, end, caps, groupCount, template)
-	return ok
-}
-
-// substLenASCII computes the byte length of ECMAScript GetSubstitution for ASCII subject and
-// template with no named capturing groups, returning false if it exceeds remain.
-func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int, template wtf8.String, remain int) (int, bool) {
-	return scanSubstitutionASCII(nil, remain, text, start, end, caps, groupCount, template)
-}
-
-func replaceOnceSubst(q Context, text wtf8.String, start, end int, caps []int, groupCount int, rep wtf8.String) (heap.Value, bool) {
-	if q.discard {
-		remain := maxRegExpKernelBytes - start - (len(text) - end)
-		if remain < 0 {
-			return heap.Undefined, false
-		}
-		if _, ok := substLenASCII(text, start, end, caps, groupCount, rep, remain); !ok {
-			return heap.Undefined, false
-		}
-		return heap.Undefined, true
-	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.Grow(len(text))
-	if !writeLimitedASCII(&b, text[:start]) ||
-		!appendSubstitutionASCII(&b, text, start, end, caps, groupCount, rep) ||
-		!writeLimitedASCII(&b, text[end:]) {
-		return heap.Undefined, false
-	}
-	return replacedBuilder(q, &b, true), true
-}
-
-func replaceLiteralRegExpSubst(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, global, sticky bool) (heap.Value, bool) {
-	gap := literalByteIndex(text, literal, sticky)
-	if gap < 0 {
-		if global {
-			q.SetRegExpLastIndex(r, heap.Number(0))
-		}
-		return s, true
-	}
-	firstStart, firstEnd := gap, gap+len(literal)
-	if !global {
-		v, ok := replaceOnceSubst(q, text, firstStart, firstEnd, nil, 0, rep)
-		if !ok {
-			return heap.Undefined, false
-		}
-		q.recordRegExpMatch2(r, s, firstStart, firstEnd)
-		return v, true
-	}
-	if q.discard {
-		remain := maxRegExpKernelBytes - firstStart
-		if remain < 0 {
-			return heap.Undefined, false
-		}
-		n, ok := substLenASCII(text, firstStart, firstEnd, nil, 0, rep, remain)
-		if !ok {
-			return heap.Undefined, false
-		}
-		remain -= n
-		lastStart, next := firstStart, firstEnd
-		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length
-		for {
-			gap = literalByteIndex(text[next:], literal, sticky)
-			if gap < 0 {
-				break
-			}
-			lastStart = next + gap
-			if remain -= lastStart - next; remain < 0 {
-				return heap.Undefined, false
-			}
-			next = lastStart + len(literal)
-			n, ok = substLenASCII(text, lastStart, next, nil, 0, rep, remain)
-			if !ok {
-				return heap.Undefined, false
-			}
-			remain -= n
-		}
-		if len(text)-next > remain {
-			return heap.Undefined, false
-		}
-		q.SetRegExpLastIndex(r, heap.Number(0))
-		q.recordRegExpMatch2(r, s, lastStart, next)
-		return heap.Undefined, true
-	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.Grow(len(text))
-	lastStart, next := firstStart, firstEnd
-	if !writeLimitedASCII(&b, text[:firstStart]) || !appendSubstitutionASCII(&b, text, firstStart, firstEnd, nil, 0, rep) {
-		return heap.Undefined, false
-	}
-	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length
-	for {
-		gap = literalByteIndex(text[next:], literal, sticky)
-		if gap < 0 {
-			break
-		}
-		lastStart = next + gap
-		if !writeLimitedASCII(&b, text[next:lastStart]) {
-			return heap.Undefined, false
-		}
-		next = lastStart + len(literal)
-		if !appendSubstitutionASCII(&b, text, lastStart, next, nil, 0, rep) {
-			return heap.Undefined, false
-		}
-	}
-	if !writeLimitedASCII(&b, text[next:]) {
-		return heap.Undefined, false
-	}
-	q.SetRegExpLastIndex(r, heap.Number(0))
-	q.recordRegExpMatch2(r, s, lastStart, next)
-	return replacedBuilder(q, &b, true), true
-}
-
-func replaceRegExpSubst(q Context, r *heap.Object, re *regexp.Regexp, s heap.Value, text, rep wtf8.String, global bool) (heap.Value, bool) {
-	m := heap.SpaceRegExpMatcher(q.realm.Space)
-	m.SetASCII(text, true)
-	caps, err := re.Match(q.realm, m, text, 0)
-	if err != nil {
-		return heap.Undefined, false
-	}
-	if caps == nil {
-		if global {
-			q.SetRegExpLastIndex(r, heap.Number(0))
-		}
-		return s, true
-	}
-	firstStart, firstEnd := caps[0], caps[1]
-	groupCount := re.GroupCount()
-	if !global {
-		v, ok := replaceOnceSubst(q, text, firstStart, firstEnd, caps, groupCount, rep)
-		if !ok {
-			return heap.Undefined, false
-		}
-		recordRegExpMatch(q, r, s, groupCount, caps, firstStart, firstEnd)
-		return v, true
-	}
-	var lastMatch heap.LegacyRegExpMatch
-	snapshotRegExpMatch(&lastMatch, groupCount, caps)
-	if q.discard {
-		remain := maxRegExpKernelBytes - firstStart
-		if remain < 0 {
-			return heap.Undefined, false
-		}
-		n, ok := substLenASCII(text, firstStart, firstEnd, caps, groupCount, rep, remain)
-		if !ok {
-			return heap.Undefined, false
-		}
-		remain -= n
-		lastStart, next := firstStart, firstEnd
-		//ekuma:bounded-loop bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes
-		for {
-			pos := next
-			if lastStart == next {
-				pos++
-			}
-			if pos > len(text) {
-				break
-			}
-			m.SetASCII(text, true)
-			caps, err = re.Match(q.realm, m, text, pos)
-			if err != nil {
-				return heap.Undefined, false
-			}
-			if caps == nil {
-				break
-			}
-			lastStart = caps[0]
-			if remain -= lastStart - next; remain < 0 {
-				return heap.Undefined, false
-			}
-			next = caps[1]
-			n, ok = substLenASCII(text, lastStart, next, caps, groupCount, rep, remain)
-			if !ok {
-				return heap.Undefined, false
-			}
-			remain -= n
-			snapshotRegExpMatch(&lastMatch, groupCount, caps)
-		}
-		if len(text)-next > remain {
-			return heap.Undefined, false
-		}
-		q.SetRegExpLastIndex(r, heap.Number(0))
-		q.recordRegExpMatchSnapshot(r, s, &lastMatch)
-		return heap.Undefined, true
-	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.Grow(len(text))
-	lastStart, next := firstStart, firstEnd
-	if !writeLimitedASCII(&b, text[:firstStart]) || !appendSubstitutionASCII(&b, text, firstStart, firstEnd, caps, groupCount, rep) {
-		return heap.Undefined, false
-	}
-	//ekuma:bounded-loop bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes
-	for {
-		pos := next
-		if lastStart == next {
-			pos++
-		}
-		if pos > len(text) {
-			break
-		}
-		m.SetASCII(text, true)
-		caps, err = re.Match(q.realm, m, text, pos)
-		if err != nil {
-			return heap.Undefined, false
-		}
-		if caps == nil {
-			break
-		}
-		lastStart = caps[0]
-		if !writeLimitedASCII(&b, text[next:lastStart]) {
-			return heap.Undefined, false
-		}
-		next = caps[1]
-		if !appendSubstitutionASCII(&b, text, lastStart, next, caps, groupCount, rep) {
-			return heap.Undefined, false
-		}
-		snapshotRegExpMatch(&lastMatch, groupCount, caps)
-	}
-	if !writeLimitedASCII(&b, text[next:]) {
-		return heap.Undefined, false
-	}
-	q.SetRegExpLastIndex(r, heap.Number(0))
-	q.recordRegExpMatchSnapshot(r, s, &lastMatch)
-	return replacedBuilder(q, &b, true), true
 }
 
 // UnmodifiedPattern returns the source and matcher of r when [Context.UnmodifiedRegExpMatcher]
@@ -1057,9 +598,8 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 }
 
 // ReplaceUnmodified replaces matches of an unmodified RegExp rx in s using string template.
-// It handles global and non-global (non-sticky) flags, UTF-16/WTF-8 subjects, and all
-// GetSubstitution sequences including named captures.
-func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Value, template wtf8.String) (heap.Value, UnmodifiedStatus) {
+// When kernel is true, failures decline without mutating rx or legacy match properties.
+func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Value, template wtf8.String, kernel bool) (heap.Value, UnmodifiedStatus) {
 	if q.bypass {
 		return heap.Undefined, UnmodifiedDeclined
 	}
@@ -1068,47 +608,127 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 	}
 	f := re.Flags()
 	global := f&regexp.FlagGlobal != 0
-	if !global && f&regexp.FlagSticky != 0 {
+	sticky := f&regexp.FlagSticky != 0
+	if !global && sticky {
 		return heap.Undefined, UnmodifiedDeclined
 	}
-	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	if global {
-		q.SetRegExpLastIndex(rx, heap.Number(0))
+	text := heap.RealmCachedStr(q.realm, s)
+	ascii := heap.RealmIsASCII(q.realm, s)
+	var hasDollar bool
+	if len(template) <= maxRegExpKernelBytes {
+		hasDollar = strings.IndexByte(string(template), '$') >= 0
+	} else {
+		hasDollar = wtf8.IndexByte(q.realm, template, '$') >= 0
 	}
+	templateASCII := ascii && len(template) <= maxRegExpKernelBytes && wtf8.IsASCII(template)
+	if !hasDollar {
+		if literal, _, ok := rx.RegExpLiteral(); ok &&
+			len(text) <= maxRegExpKernelBytes && len(literal) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes {
+			maxMatches := 1
+			if global {
+				maxMatches = len(text) / len(literal)
+			}
+			if shortReplacement(len(text), len(literal), len(template), maxMatches) &&
+				(templateASCII || (isWellFormedBounded(s) && wtf8.IsWellFormed(poll.Bounded, template))) {
+				return replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky), UnmodifiedOK
+			}
+		}
+	}
+	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	length := s.StringLength()
-	hasDollar := wtf8.IndexByte(q.realm, template, '$') >= 0
+	m := heap.SpaceRegExpMatcher(q.realm.Space)
+	groupCount := re.GroupCount()
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var pacer poll.Pacer
+	var lastMatch heap.LegacyRegExpMatch
+	var curPos wtf8.Pos
+	var hasCurPos bool
 	next := 0
-	found := false
+	// When the caller discards the result of a bounded kernel call, track a strict upper bound
+	// on output bytes instead of building the string; decline on potential overflow.
+	discardBounded := q.discard && kernel && len(text) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes
+	discardBytes := int64(len(text)) + 2
+	var maxMatchBytes int64
+	if discardBounded {
+		if hasDollar {
+			maxMatchBytes = int64(len(template))*int64(max(len(text)+2, 2)) + 2
+		} else {
+			maxMatchBytes = int64(len(template)) + 2
+		}
+	}
 	for pos := 0; pos <= length; {
 		pacer.Step(q.realm)
-		caps, err := q.MatchRegExp(re, s, pos)
+		m.SetASCII(text, ascii)
+		if !ascii && pos > 0 {
+			if hasCurPos && curPos.Unit == pos {
+				m.SetPosition(text, curPos)
+			} else if hasCurPos && pos > curPos.Unit && pos-curPos.Unit <= 2 {
+				curPos = wtf8.Seek(text, curPos, pos)
+				m.SetPosition(text, curPos)
+			} else if !heap.ValueIsShortString(s) {
+				curPos = heap.ObjectSeek(heap.ValueRawObject(s), q.realm, pos)
+				hasCurPos = true
+				m.SetPosition(text, curPos)
+			}
+		}
+		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
+			if kernel {
+				return heap.Undefined, UnmodifiedDeclined
+			}
+			if lastMatch.HasMatch() {
+				q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+			}
+			if global {
+				q.SetRegExpLastIndex(rx, heap.Number(float64(pos)))
+			}
 			return heap.Undefined, UnmodifiedStackOverflow
 		}
 		if caps == nil {
 			break
 		}
-		if !found {
-			b.Grow(min(s.StringByteLength(), poll.Interval))
-			found = true
+		if !ascii {
+			_, curPos = m.Span(0)
+			hasCurPos = true
 		}
-		q.RecordRegExpMatch(rx, s, caps)
+		firstMatch := !lastMatch.HasMatch()
+		snapshotRegExpMatch(&lastMatch, groupCount, caps)
+		if !global && !hasDollar && !q.discard && templateASCII &&
+			len(text) <= maxRegExpKernelBytes && shortReplacement(len(text), caps[1]-caps[0], len(template), 1) {
+			q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+			return replaceOnce(q, text, caps[0], caps[1], template, true), UnmodifiedOK
+		}
 		if next >= 0 {
-			if !hasDollar {
-				if caps[0] >= next {
-					if !b.TryWriteString(q.realm, s.Substring(q.realm, next, caps[0])) || !b.TryWriteString(q.realm, template) {
-						next = -1
-						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-					} else {
-						next = caps[1]
-					}
+			if discardBounded {
+				discardBytes += maxMatchBytes
+				if discardBytes > int64(limits.MaxStringLength) {
+					return heap.Undefined, UnmodifiedDeclined
 				}
 			} else {
-				next = substituteDirectMatch(q.realm, &pacer, &b, s, length, template, re, caps, next)
-				if next < 0 {
-					b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+				if firstMatch {
+					b.Grow(min(len(text), poll.Interval))
+				}
+				if !hasDollar {
+					if caps[0] >= next {
+						prefix := substrAt(q.realm, s, text, ascii, next, caps[0])
+						if !b.TryWriteString(q.realm, prefix) || !b.TryWriteString(q.realm, template) {
+							if kernel {
+								return heap.Undefined, UnmodifiedDeclined
+							}
+							next = -1
+							b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+						} else {
+							next = caps[1]
+						}
+					}
+				} else {
+					next = substituteDirectMatch(q.realm, &pacer, &b, s, text, ascii, length, template, re, caps, next)
+					if next < 0 {
+						if kernel {
+							return heap.Undefined, UnmodifiedDeclined
+						}
+						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+					}
 				}
 			}
 		}
@@ -1116,37 +736,73 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 			break
 		}
 		pos = caps[1]
-		if caps[0] == caps[1] {
-			pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
+		if caps[0] == pos {
+			if ascii {
+				pos++
+			} else {
+				pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
+			}
 		}
-		q.SetRegExpLastIndex(rx, heap.Number(float64(pos)))
+	}
+	if !lastMatch.HasMatch() {
+		if global {
+			q.SetRegExpLastIndex(rx, heap.Number(0))
+		}
+		return s, UnmodifiedOK
+	}
+	if next < 0 {
+		if global {
+			q.SetRegExpLastIndex(rx, heap.Number(0))
+		}
+		q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+		return heap.Undefined, UnmodifiedLengthOverflow
+	}
+	if discardBounded {
+		if global {
+			q.SetRegExpLastIndex(rx, heap.Number(0))
+		}
+		q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+		return heap.Undefined, UnmodifiedOK
+	}
+	if next < length {
+		tail := substrAt(q.realm, s, text, ascii, next, length)
+		if !b.TryWriteString(q.realm, tail) {
+			if kernel {
+				return heap.Undefined, UnmodifiedDeclined
+			}
+			if global {
+				q.SetRegExpLastIndex(rx, heap.Number(0))
+			}
+			q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+			return heap.Undefined, UnmodifiedLengthOverflow
+		}
 	}
 	if global {
 		q.SetRegExpLastIndex(rx, heap.Number(0))
 	}
-	if !found {
-		return s, UnmodifiedOK
-	}
-	if next < 0 {
-		return heap.Undefined, UnmodifiedLengthOverflow
-	}
-	if next < length {
-		if !b.TryWriteString(q.realm, s.Substring(q.realm, next, length)) {
-			return heap.Undefined, UnmodifiedLengthOverflow
-		}
+	q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+	if q.discard {
+		return heap.Undefined, UnmodifiedOK
 	}
 	return q.realm.NewBuilderString(&b.Builder), UnmodifiedOK
 }
 
+func substrAt(poller poll.Poller, s heap.Value, text wtf8.String, ascii bool, start, end int) wtf8.String {
+	if ascii {
+		return text[start:end]
+	}
+	return s.Substring(poller, start, end)
+}
+
 // substituteDirectMatch writes the unmatched prefix [next, caps[0]) and the GetSubstitution
 // expansion of template for caps into b, returning the index after the match or -1 on overflow.
-func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.LimitedBuilder, s heap.Value, length int, template wtf8.String, re *regexp.Regexp, caps []int, next int) int {
+func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.LimitedBuilder, s heap.Value, text wtf8.String, ascii bool, length int, template wtf8.String, re *regexp.Regexp, caps []int, next int) int {
 	start, end := caps[0], caps[1]
 	if start < next {
 		return next
 	}
 	if start > next {
-		if !b.TryWriteString(poller, s.Substring(poller, next, start)) {
+		if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, next, start)) {
 			return -1
 		}
 	}
@@ -1180,18 +836,18 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 			}
 			i += 2
 		case nextCh == '&':
-			if !b.TryWriteString(poller, s.Substring(poller, start, end)) {
+			if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, start, end)) {
 				return -1
 			}
 			i += 2
 		case nextCh == '`':
-			if !b.TryWriteString(poller, s.Substring(poller, 0, start)) {
+			if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, 0, start)) {
 				return -1
 			}
 			i += 2
 		case nextCh == '\'':
 			if end < length {
-				if !b.TryWriteString(poller, s.Substring(poller, end, length)) {
+				if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, end, length)) {
 					return -1
 				}
 			}
@@ -1210,7 +866,7 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 			ref := template[i : i+1+digits]
 			if index >= 1 && index <= ncaps {
 				if a := caps[2*index]; a >= 0 {
-					if !b.TryWriteString(poller, s.Substring(poller, a, caps[2*index+1])) {
+					if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, a, caps[2*index+1])) {
 						return -1
 					}
 				}
@@ -1243,7 +899,7 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 			for _, gi := range re.GroupIndices(name) {
 				pacer.Step(poller)
 				if a := caps[2*gi]; a >= 0 {
-					if !b.TryWriteString(poller, s.Substring(poller, a, caps[2*gi+1])) {
+					if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, a, caps[2*gi+1])) {
 						return -1
 					}
 					break

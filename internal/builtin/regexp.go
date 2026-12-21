@@ -1135,7 +1135,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *value.Object, s value.Va
 	if re == nil {
 		return value.Undefined, false
 	}
-	v, st := quiet.ReplaceUnmodified(cx.Quiet(), rx, re, s, template)
+	v, st := quiet.ReplaceUnmodified(cx.Quiet(), rx, re, s, template, false)
 	switch st {
 	case quiet.UnmodifiedOK:
 		return v, true
