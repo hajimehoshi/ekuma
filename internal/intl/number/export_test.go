@@ -5,8 +5,15 @@ package number
 
 import (
 	"math"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+const (
+	MaxPartSlice      = maxPartSlice
+	MaxRangePartSlice = maxRangePartSlice
+	RangePartSize     = unsafe.Sizeof(rangePart{})
 )
 
 func (d Decimal) Coefficient() string {

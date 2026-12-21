@@ -1449,6 +1449,29 @@ func TestFormatLimitedStrictBounds(t *testing.T) {
 	if got, _ := f.FormatRangeLimited(nil, x, y, math.MaxInt, math.MaxInt); len(got) == 0 {
 		t.Errorf("FormatRangeLimited(1234.5, 6789.5) returned empty parts")
 	}
+
+	// Slice-length caps must never overflow makeslice byte size on either 32-bit or 64-bit targets.
+	if got, want := number.MaxPartSlice, math.MaxInt/int(unsafe.Sizeof(number.Part{})); got != want {
+		t.Errorf("MaxPartSlice = %d, want %d", got, want)
+	}
+	if got, want := number.MaxRangePartSlice, math.MaxInt/int(number.RangePartSize); got != want {
+		t.Errorf("MaxRangePartSlice = %d, want %d", got, want)
+	}
+	if number.MaxRangePartSlice > number.MaxPartSlice {
+		t.Errorf("MaxRangePartSlice (%d) > MaxPartSlice (%d)", number.MaxRangePartSlice, number.MaxPartSlice)
+	}
+	if uint64(number.MaxRangePartSlice)*uint64(number.RangePartSize) > uint64(math.MaxInt) {
+		t.Errorf("MaxRangePartSlice * RangePartSize overflows math.MaxInt")
+	}
+
+	// Combined start + separator + end parts must be rejected when exceeding maxParts even
+	// when each endpoint fits within maxParts individually (each is 5 parts: 1,234.5).
+	if ps, ok := f.FormatRangeLimited(nil, x, y, math.MaxInt, 10); ok || ps != nil {
+		t.Errorf("FormatRangeLimited(1234.5, 6789.5, maxParts=10) = (%d parts, %v), want (nil, false)", len(ps), ok)
+	}
+	if ps, ok := f.FormatRangeLimited(nil, x, y, math.MaxInt, 11); !ok || len(ps) != 11 {
+		t.Errorf("FormatRangeLimited(1234.5, 6789.5, maxParts=11) = (%d parts, %v), want (11, true)", len(ps), ok)
+	}
 }
 
 func TestParseLongFraction(t *testing.T) {

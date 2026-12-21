@@ -5,6 +5,7 @@ package number
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,19 +23,26 @@ type rangePart struct {
 	Source string
 }
 
-func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
-	out := poll.MakeSliceCap[rangePart](poller, 0, len(parts))
+// maxRangePartSlice bounds the length of a []rangePart slice against makeslice byte-size overflow.
+// rangePart holds two strings (4 words) and a wtf8.BackedString (3 words), totaling 7 words.
+const maxRangePartSlice = math.MaxInt / (7 * (strconv.IntSize / 8))
+
+func appendWithSource(poller poll.Poller, dst []rangePart, parts []Part, source string) []rangePart {
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
 		}
-		out = append(out, rangePart{
+		dst = append(dst, rangePart{
 			Type:   p.Type,
 			Value:  p.Value,
 			Source: source,
 		})
 	}
-	return out
+	return dst
+}
+
+func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
+	return appendWithSource(poller, poll.MakeSliceCap[rangePart](poller, 0, len(parts)), parts, source)
 }
 
 func hasNonSignAffix(parts ...[]Part) bool {
@@ -107,23 +115,25 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	if maxBytes <= 0 || maxParts <= 0 {
 		return nil, false
 	}
-	xf := f.format(poller, x, false, joined, maxBytes, maxParts)
+	partLimit := min(maxParts, maxRangePartSlice)
+	xf := f.format(poller, x, false, joined, maxBytes, partLimit)
 	if xf.tooLarge {
 		return nil, false
 	}
-	yf := f.format(poller, y, false, joined, maxBytes, maxParts)
+	yf := f.format(poller, y, false, joined, maxBytes, partLimit)
 	if yf.tooLarge {
 		return nil, false
 	}
 	if partsEqual(poller, f.parts(poller, xf), f.parts(poller, yf)) {
-		af := f.format(poller, x, true, joined, maxBytes, maxParts)
+		af := f.format(poller, x, true, joined, maxBytes, partLimit)
 		if af.tooLarge {
 			return nil, false
 		}
-		out := withSource(poller, f.parts(poller, af), "shared")
-		if len(out) > maxParts {
+		afParts := f.parts(poller, af)
+		if len(afParts) > partLimit {
 			return nil, false
 		}
+		out := withSource(poller, afParts, "shared")
 		if !rangeBytesWithin(poller, out, maxBytes) {
 			return nil, false
 		}
@@ -210,20 +220,22 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		suffix = append(suffix, o.outerSuffix...)
 	}
 
-	if int64(len(prefix))+int64(len(start))+1+int64(len(end))+int64(len(suffix)) > int64(maxParts) {
+	totalParts := int64(len(prefix)) + int64(len(start)) + 1 + int64(len(end)) + int64(len(suffix))
+	if totalParts > int64(partLimit) {
 		return nil, false
 	}
 
-	var out []rangePart
-	out = append(out, withSource(poller, prefix, "shared")...)
-	out = append(out, withSource(poller, start, "startRange")...)
+	//ekuma:bounded-narrow totalParts <= partLimit <= maxRangePartSlice <= math.MaxInt
+	out := poll.MakeSliceCap[rangePart](poller, 0, int(totalParts))
+	out = appendWithSource(poller, out, prefix, "shared")
+	out = appendWithSource(poller, out, start, "startRange")
 	out = append(out, rangePart{
 		Type:   "literal",
 		Value:  wtf8.OwnedBackedString(sep),
 		Source: "shared",
 	})
-	out = append(out, withSource(poller, end, "endRange")...)
-	out = append(out, withSource(poller, suffix, "shared")...)
+	out = appendWithSource(poller, out, end, "endRange")
+	out = appendWithSource(poller, out, suffix, "shared")
 	out = mergeRangeLiterals(poller, out)
 	if !rangeBytesWithin(poller, out, maxBytes) {
 		return nil, false
@@ -276,9 +288,9 @@ func rangeBytesWithin(poller poll.Poller, parts []rangePart, maxBytes int) bool 
 	return true
 }
 
-// mergeRangeLiterals merges adjacent literal parts of the same source.
+// mergeRangeLiterals merges adjacent literal parts of the same source in place.
 func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
-	var out []rangePart
+	out := parts[:0]
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()

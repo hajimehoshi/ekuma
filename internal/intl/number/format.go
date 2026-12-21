@@ -53,6 +53,10 @@ type Part struct {
 	Value wtf8.BackedString
 }
 
+// maxPartSlice bounds the length of a []Part slice against makeslice byte-size overflow.
+// Part holds a string (2 words) and a wtf8.BackedString (3 words), totaling 5 words.
+const maxPartSlice = math.MaxInt / (5 * (strconv.IntSize / 8))
+
 // Formatter formats numbers as an Intl.NumberFormat does.
 type Formatter struct {
 	o *Options
@@ -846,8 +850,6 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			if needParts > int64(maxParts) {
 				return nil, false
 			}
-			// Guard against 32-bit makeslice overflow on []Part.
-			const maxPartSlice = math.MaxInt / 48
 			if needParts > int64(maxPartSlice) {
 				return nil, false
 			}
@@ -1000,6 +1002,7 @@ func (f *Formatter) FormatLimited(poller poll.Poller, x Decimal, maxBytes, maxPa
 	if maxBytes <= 0 || maxParts <= 0 {
 		return nil, false
 	}
+	maxParts = min(maxParts, maxPartSlice)
 	r := f.format(poller, x, false, false, maxBytes, maxParts)
 	if r.tooLarge {
 		return nil, false
