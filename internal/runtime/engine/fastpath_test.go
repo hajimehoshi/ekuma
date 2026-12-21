@@ -68,6 +68,7 @@ var fastPathCalls = map[string]bool{
 	"heap.ObjectAllowsDirectElementChanges": true,
 	"heap.ObjectClass":                      true,
 	"heap.ObjectFn":                         true,
+	"heap.ObjectHasBoxedElem":               true,
 	"heap.ObjectHasProperties":              true,
 	"heap.ObjectIsDeque":                    true,
 	"heap.ObjectIsExclusive":                true,

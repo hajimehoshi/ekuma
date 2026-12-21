@@ -22,6 +22,11 @@ func (r Raw) ElemsShared() bool {
 	return r.o.pinned&sharedElems != 0
 }
 
+// ObjectHasBoxedElem reports whether o has a boxed element slot at index i.
+func ObjectHasBoxedElem(o *Object, i uint) bool {
+	return o.objectTail != nil && o.pinned&packedMask == 0 && i < uint(o.elemsLen)
+}
+
 // ObjectBoxedElemCount returns the number of boxed elements of o, or 0 for packed arrays.
 func ObjectBoxedElemCount(o *Object) int {
 	if o.objectTail == nil || o.pinned&packedMask != 0 {

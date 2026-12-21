@@ -532,7 +532,7 @@ continue
 	b.WriteString("}\nbreak\n}\n")
 
 	// Boxed elements.
-	b.WriteString(`if uint(j) < uint(heap.ObjectBoxedElemCount(o)) {
+	b.WriteString(`if heap.ObjectHasBoxedElem(o, uint(j)) {
 	if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 `)
 	if !isInt {
@@ -799,7 +799,7 @@ func renderSetIndex(isInt bool) string {
 	}
 	break
 }
-if n := heap.ObjectBoxedElemCount(o); uint(j) < uint(n) {
+if heap.ObjectHasBoxedElem(o, uint(j)) {
 	if !heap.ObjectRaw(o).ElemsShared() && (!heap.ObjectRaw(o).Elem(j).IsHole() ||
 		heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart)) {
 		if x := regs[rhsReg]; x.IsNumber() {
@@ -810,7 +810,7 @@ if n := heap.ObjectBoxedElemCount(o); uint(j) < uint(n) {
 		continue
 	}
 	break
-} else if j == n && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+} else if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 	heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
 	if validateExec {
 		ag.active.checkObjectAppend(o)

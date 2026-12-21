@@ -30,6 +30,9 @@ func TestNullableObjectTail(t *testing.T) {
 	if n := heap.ObjectBoxedElemCount(obj); n != 0 {
 		t.Errorf("ObjectBoxedElemCount(plain) = %d, want 0", n)
 	}
+	if heap.ObjectHasBoxedElem(obj, 0) {
+		t.Error("ObjectHasBoxedElem(plain, 0) = true, want false")
+	}
 	if ext := heap.ObjectExtState(obj); ext != nil {
 		t.Errorf("ObjectExtState(plain) = %v, want nil", ext)
 	}
@@ -55,6 +58,12 @@ func TestNullableObjectTail(t *testing.T) {
 	}
 	if got, ok := heap.ObjectElementAt(obj, 0); !ok || !got.IsNumber() || got.Number() != 42 {
 		t.Errorf("ObjectElementAt(0) = (%v, %t), want (42, true)", got, ok)
+	}
+	if !heap.ObjectHasBoxedElem(obj, 0) {
+		t.Error("ObjectHasBoxedElem(obj, 0) = false, want true")
+	}
+	if heap.ObjectHasBoxedElem(obj, 1) {
+		t.Error("ObjectHasBoxedElem(obj, 1) = true, want false")
 	}
 
 	// Setting non-nil ext state allocates an own tail cleanly.
@@ -89,5 +98,19 @@ func TestNullableObjectTail(t *testing.T) {
 	arr := heap.NewArray(heap.RealmArrayShape(r), []heap.Value{heap.Number(1)})
 	if heap.ObjectTailIsNilForTest(arr) {
 		t.Error("array has nil objectTail")
+	}
+	if !heap.ObjectHasBoxedElem(arr, 0) {
+		t.Error("ObjectHasBoxedElem(boxed array, 0) = false, want true")
+	}
+	nums := make([]heap.Value, 32)
+	for i := range nums {
+		nums[i] = heap.Number(float64(i))
+	}
+	packedArr := r.NewArray(nums)
+	if !heap.ObjectHasPackedElements(packedArr) {
+		t.Fatal("r.NewArray(nums) did not produce a packed array")
+	}
+	if heap.ObjectHasBoxedElem(packedArr, 0) {
+		t.Error("ObjectHasBoxedElem(packed array, 0) = true, want false")
 	}
 }
