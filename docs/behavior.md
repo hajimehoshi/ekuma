@@ -56,6 +56,9 @@
 - A `RegExp` match whose backtracking state grows past a fixed limit throws a RangeError; a
   pattern that repeats a group or an alternation over a subject of several hundred thousand
   characters can reach it.
+- Unicode-aware (`u` and `v`) regular expressions enable `\A`, `\z`, and `\Z` buffer boundary
+  assertions per the Stage 3 RegExp Buffer Boundaries proposal, while non-Unicode patterns
+  preserve legacy Annex B identity escapes.
 - Source phase imports and `%AbstractModuleSource%` exist, but importing the source of any
   module throws a SyntaxError, since no host API gives a module a module source.
 - `Function.prototype[Symbol.metadata]` is `null`, as the spec text of the decorator metadata

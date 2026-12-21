@@ -46,3 +46,10 @@ test/language/statements/class/decorator/syntax/valid/decorator-parenthesized-ex
 test/built-ins/Error/prototype/stack/setter-no-argument.js
 test/built-ins/Error/prototype/stack/setter-non-string-value.js
 test/built-ins/Error/prototype/stack/setter-via-assignment.js
+
+# Ekuma implements the Stage 3 TC39 RegExp Buffer Boundaries proposal, where
+# \A, \z and \Z are valid assertions in Unicode-mode regular expressions. The
+# pinned test262 revision predates this proposal and expects them to throw a
+# SyntaxError in AtomEscape; upstream test262 updated this test to allow them.
+# Remove this entry when test262 is updated past that revision.
+test/built-ins/RegExp/unicode_restricted_identity_escape_alpha.js

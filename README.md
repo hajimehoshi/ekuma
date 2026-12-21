@@ -174,8 +174,8 @@ per-VM resource controls.
 
 ## Status
 
-53,782 of the 53,795 tests of [test262](https://github.com/tc39/test262) pass (99.98%). The other
-13 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
+53,781 of the 53,795 tests of [test262](https://github.com/tc39/test262) pass (99.97%). The other
+14 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
 
 Ekuma also checks `Intl`, Unicode normalization, and `Temporal` against ICU 78.3 and 79.1
 fixtures. The ICU run had no unexpected failures. See the [conformance results](docs/testing.md#icu-conformance-results)
@@ -197,6 +197,8 @@ and [coverage inventory](internal/icutest/upstream-inventory.md).
   - The `Error.prototype.stack` accessor (Error Stack Accessor)
   - `RegExp.$1` to `RegExp.$9`, and the `input`, `lastMatch`, `lastParen`, `leftContext` and
     `rightContext` properties of `RegExp` with their `$` aliases (Legacy RegExp features)
+  - `\A`, `\z` and `\Z` assertions in Unicode-mode (`u` and `v`) regular expressions (RegExp
+    Buffer Boundaries)
   - `ShadowRealm`
   - Decorators, auto-accessors (`accessor`) and decorator metadata (`Symbol.metadata`)
   - Private fields, methods and accessors cannot be added to an object that is not extensible

@@ -28,6 +28,7 @@ const (
 	opRepeat           // subs[0] repeated from min to max (-1 is unbounded), captures from cap to capEnd
 	opLineStart        // ^
 	opLineEnd          // $
+	opBufferEnd        // \Z
 	opWordB            // \b, or \B when neg
 	opLook             // subs[0] as a lookaround: behind, neg
 	opBackref          // refs
@@ -593,15 +594,36 @@ func (p *parser) parseTerm() (*node, rune, bool) {
 		}
 		return p.newNode(opLineEnd), 0, false
 	case '\\':
-		if p.peekAt(1) == 'b' || p.peekAt(1) == 'B' {
+		switch e := p.peekAt(1); e {
+		case 'b', 'B':
 			p.pos += 2
 			p.charge(1, 1)
 			if p.validateOnly {
 				return nil, 0, false
 			}
 			n := p.newNode(opWordB)
-			n.neg = p.at(p.pos-1) == 'B'
+			n.neg = e == 'B'
 			return n, 0, false
+		case 'A', 'z', 'Z':
+			if p.unicode {
+				p.pos += 2
+				p.charge(1, 1)
+				if p.validateOnly {
+					return nil, 0, false
+				}
+				switch e {
+				case 'A':
+					n := p.newNode(opLineStart)
+					n.flags &^= FlagMultiline
+					return n, 0, false
+				case 'z':
+					n := p.newNode(opLineEnd)
+					n.flags &^= FlagMultiline
+					return n, 0, false
+				default:
+					return p.newNode(opBufferEnd), 0, false
+				}
+			}
 		}
 		atom, ch, isChar = p.parseAtomEscape()
 	case '(':

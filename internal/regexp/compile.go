@@ -23,7 +23,7 @@ const (
 	iSplit            // try x, then y
 	iSave             // caps[n] = pos
 	iLineStart        // ^; multiline when n is 1
-	iLineEnd          // $; multiline when n is 1
+	iLineEnd          // $; multiline when n is 1, \Z when n is 2
 	iWordB            // \b, or \B when neg; n is 1 when the word characters include ſ and K
 	iBackref          // the groups refs[n]; fold
 	iLookStart        // neg, back; x is the instruction after the matching iLookEnd
@@ -376,6 +376,8 @@ func (c *compiler) node(n *node, back bool) {
 		c.emit(inst{op: iLineStart, n: int32(boolInt(n.flags&FlagMultiline != 0))})
 	case opLineEnd:
 		c.emit(inst{op: iLineEnd, n: int32(boolInt(n.flags&FlagMultiline != 0))})
+	case opBufferEnd:
+		c.emit(inst{op: iLineEnd, n: 2})
 	case opWordB:
 		c.emit(inst{op: iWordB, neg: n.neg, n: int32(boolInt(c.unicode && n.flags&FlagIgnoreCase != 0))})
 	case opLook:
@@ -569,7 +571,7 @@ type firstInfo struct {
 
 func (c *compiler) first(n *node) firstInfo {
 	switch n.op {
-	case opEmpty, opLineStart, opLineEnd, opWordB:
+	case opEmpty, opLineStart, opLineEnd, opBufferEnd, opWordB:
 		return firstInfo{empty: true}
 	case opChar, opLit:
 		r := n.r

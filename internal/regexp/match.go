@@ -917,6 +917,38 @@ func isLineTerminator(r rune) bool {
 	return r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029
 }
 
+//go:noinline
+func atBufferEnd(s wtf8.String, pos int) bool {
+	switch len(s) - pos {
+	case 0:
+		return true
+	case 1:
+		b := s[pos]
+		return b == '\n' || b == '\r'
+	case 2:
+		return s[pos] == '\r' && s[pos+1] == '\n'
+	case 3:
+		return s[pos] == 0xE2 && s[pos+1] == 0x80 && (s[pos+2] == 0xA8 || s[pos+2] == 0xA9)
+	default:
+		return false
+	}
+}
+
+//go:noinline
+func atBufferEndASCII(s wtf8.String, pos int) bool {
+	switch len(s) - pos {
+	case 0:
+		return true
+	case 1:
+		b := s[pos]
+		return b == '\n' || b == '\r'
+	case 2:
+		return s[pos] == '\r' && s[pos+1] == '\n'
+	default:
+		return false
+	}
+}
+
 func (m *Matcher) isWordAt(r rune, extended bool) bool {
 	if r < 0x80 {
 		return wordASCII[r>>6]&(1<<(r&63)) != 0
@@ -1097,7 +1129,11 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				if in.n == 0 {
 					goto fail
 				}
-				if r, _ := m.next(pos, uni); !isLineTerminator(r) {
+				if in.n == 2 {
+					if !atBufferEnd(s, pos) {
+						goto fail
+					}
+				} else if r, _ := m.next(pos, uni); !isLineTerminator(r) {
 					goto fail
 				}
 			}
@@ -1462,8 +1498,11 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				if in.n == 0 {
 					goto fail
 				}
-				b := s[pos]
-				if b != '\n' && b != '\r' {
+				if in.n == 2 {
+					if !atBufferEndASCII(s, pos) {
+						goto fail
+					}
+				} else if b := s[pos]; b != '\n' && b != '\r' {
 					goto fail
 				}
 			}
