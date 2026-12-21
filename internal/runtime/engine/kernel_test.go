@@ -216,6 +216,7 @@ func (k *kernelTest) probe(t *testing.T, s *engine.Shortcut, f, site heap.Value,
 // starts stops the run.
 func (k *kernelTest) interrupted(t *testing.T, s *engine.Shortcut, f, site heap.Value, args ...heap.Value) bool {
 	t.Helper()
+	k.cx.Poll()
 	k.raise = true
 	_, err := k.run(s, f, site, args...)
 	if _, ok := errors.AsType[*heap.Error](err); err != nil && !ok && !errors.Is(err, errKernelInterrupt) {

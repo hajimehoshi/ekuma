@@ -293,7 +293,7 @@ func cloneStrings(poller poll.Poller, s []string) []string {
 	if poller != nil && len(s) > sortChunk {
 		poller.Poll()
 	}
-	out := make([]string, len(s))
+	out := poll.MakeSlice[string](poller, len(s))
 	for i, end := range poll.Ranges(poller, len(s), sortChunk) {
 		copy(out[i:end], s[i:end])
 	}

@@ -161,7 +161,7 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 		return nil, false
 	}
 	capHint := min(initialPartsCap(len(list)), maxParts)
-	parts := make([]part, 0, capHint)
+	parts := poll.MakeSliceCap[part](poller, 0, capHint)
 	last := len(list) - 1
 	for i := range last {
 		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
@@ -355,7 +355,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		return endNP
 	}
 	capHint := min(initialPartsCap(len(list)), maxParts)
-	parts := make([]part, 0, capHint)
+	parts := poll.MakeSliceCap[part](poller, 0, capHint)
 	depth := last
 	for i := range last {
 		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {

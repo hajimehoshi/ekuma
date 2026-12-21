@@ -107,7 +107,7 @@ func (s *listStack[T]) push(v T) {
 // nil when there are none.
 func (s *listStack[T]) take(poller poll.Poller, mark int) []T {
 	items := s.items[mark:]
-	list := s.alloc(len(items))
+	list := s.alloc(poller, len(items))
 	poll.Copy(poller, list, items)
 	// The items from mark on stay in the storage, which goes away with the parser.
 	s.items = s.items[:mark]
@@ -115,7 +115,7 @@ func (s *listStack[T]) take(poller poll.Poller, mark int) []T {
 }
 
 // alloc returns a slice of n zero values with no spare capacity, or nil when n is 0.
-func (s *listStack[T]) alloc(n int) []T {
+func (s *listStack[T]) alloc(poller poll.Poller, n int) []T {
 	if n == 0 {
 		return nil
 	}
@@ -123,7 +123,7 @@ func (s *listStack[T]) alloc(n int) []T {
 		// The chunks start small so that a short source does not pay for large ones.
 		size := min(max(s.next*2, minListStackChunk), maxListStackChunk)
 		if n > size {
-			return make([]T, n)
+			return poll.MakeSlice[T](poller, n)
 		}
 		s.next = size
 		// slices.Grow rounds the capacity up to what the allocation can hold.

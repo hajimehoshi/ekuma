@@ -3,6 +3,8 @@
 
 package heap
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 // closureObject is a function object together with its function state.
 type closureObject struct {
 	PropertyObject
@@ -37,7 +39,11 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 			fn:    p.plainFunction,
 		}).init(), nil
 	}
-	o, copies := newClosureObject(len(p.Upvals), p.ncopied)
+	var poller poll.Poller
+	if p.realm != nil {
+		poller = &p.realm.Poller
+	}
+	o, copies := newClosureObject(poller, len(p.Upvals), p.ncopied)
 	o.kind = kindFunction
 	o.class = ClassFunction
 	o.flags = objExotic
@@ -61,7 +67,7 @@ func ObjectOwnFunction(o *Object) *Function {
 // newClosureObject returns a zero object whose function state has n nil upvalues, and
 // storage for the ncopied of them that hold copies of variables. Small closures are a single
 // allocation.
-func newClosureObject(n, ncopied int) (*Object, []Upvalue) {
+func newClosureObject(poller poll.Poller, n, ncopied int) (*Object, []Upvalue) {
 	var c *closureObject
 	var upvals []*Upvalue
 	var copies []Upvalue
@@ -96,7 +102,7 @@ func newClosureObject(n, ncopied int) (*Object, []Upvalue) {
 		w := &closureObjectWith[[3]*Upvalue, [3]Upvalue]{}
 		c, upvals, copies = &w.closureObject, w.upvals[:], w.copies[:]
 	default:
-		c, upvals, copies = newLargeClosureObject(n, ncopied)
+		c, upvals, copies = newLargeClosureObject(poller, n, ncopied)
 	}
 	c.state.upvals = upvals
 	c.fn = &c.state
@@ -104,7 +110,7 @@ func newClosureObject(n, ncopied int) (*Object, []Upvalue) {
 }
 
 // newLargeClosureObject is newClosureObject for more than three upvalues.
-func newLargeClosureObject(n, ncopied int) (*closureObject, []*Upvalue, []Upvalue) {
+func newLargeClosureObject(poller poll.Poller, n, ncopied int) (*closureObject, []*Upvalue, []Upvalue) {
 	// Up to 32 upvalues and up to 8 copies share the allocation of the closure. The capacities
 	// fill an allocation size class up to 512 bytes. A larger block also carries a malloc header,
 	// so it leaves part of its size class unused.
@@ -112,12 +118,12 @@ func newLargeClosureObject(n, ncopied int) (*closureObject, []*Upvalue, []Upvalu
 	case n > 32:
 		var copies []Upvalue
 		if ncopied > 0 {
-			copies = make([]Upvalue, ncopied)
+			copies = poll.MakeSlice[Upvalue](poller, ncopied)
 		}
-		return &closureObject{}, make([]*Upvalue, n), copies
+		return &closureObject{}, poll.MakeSlice[*Upvalue](poller, n), copies
 	case ncopied > 8:
-		c, upvals, _ := newLargeClosureObject(n, 0)
-		return c, upvals, make([]Upvalue, ncopied)
+		c, upvals, _ := newLargeClosureObject(poller, n, 0)
+		return c, upvals, poll.MakeSlice[Upvalue](poller, ncopied)
 	case ncopied == 0:
 		switch {
 		case n <= 6:

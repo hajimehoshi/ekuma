@@ -77,7 +77,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 		return s, true
 	}
 	if len(s) <= chunk {
-		buf := make([]byte, len(s))
+		buf := poll.MakeSlice[byte](cx, len(s))
 		copy(buf[:firstUpper], s[:firstUpper])
 		for j := firstUpper; j < len(s); j++ {
 			c := s[j]

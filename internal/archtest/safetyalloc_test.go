@@ -844,13 +844,82 @@ func checkedSlice(path string, typ types.Type, valueObj types.Object) bool {
 	return ok && (basic.Kind() == types.Int32 || basic.Kind() == types.Float64 || basic.Kind() == types.Uint8)
 }
 
+// hasUnboundedTypeParam reports whether the memory size of t depends on an
+// uninstantiated type parameter.
+func hasUnboundedTypeParam(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	if _, ok := t.(*types.TypeParam); ok {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return hasUnboundedTypeParam(u.Elem())
+	case *types.Struct:
+		for field := range u.Fields() {
+			if hasUnboundedTypeParam(field.Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// makeAllocLimit returns the maximum constant element or entry count allowed for a
+// direct make call of type typ without polling, matching poll.AllocLimit.
+func makeAllocLimit(sizes types.Sizes, typ types.Type, numArgs int) (int64, bool) {
+	if typ == nil {
+		return 0, false
+	}
+	switch u := typ.Underlying().(type) {
+	case *types.Slice:
+		if hasUnboundedTypeParam(u.Elem()) {
+			return 0, true
+		}
+		return int64(poll.Interval) / max(int64(1), sizes.Sizeof(u.Elem())), true
+	case *types.Map:
+		if numArgs < 2 {
+			return 0, false
+		}
+		entry := types.NewStruct([]*types.Var{
+			types.NewField(0, nil, "key", u.Key(), false),
+			types.NewField(0, nil, "value", u.Elem(), false),
+		}, nil)
+		if hasUnboundedTypeParam(entry) {
+			return 0, true
+		}
+		return int64(poll.Interval) / max(int64(1), sizes.Sizeof(entry)), true
+	default:
+		return 0, false
+	}
+}
+
+var dynamicAllocAllowlistNotJS = map[string]string{
+	"datetime.parseZipIndex": "reads host zoneinfo zip central directory once via sync.Once",
+	"datetime.readZipEntry":  "reads a single host TZif entry from zoneinfo zip",
+}
+
+var dynamicAllocAllowlistDarwin = map[string]string{
+	"intl/locale.systemLocale": "reads host CoreFoundation locale identifier once",
+}
+
 // TestDynamicValueSliceAndBulkBuiltinBoundary checks allocations, variadic appends,
 // copies and clears that need a polled helper or an audited bound.
 func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 	t.Parallel()
 	bulkBuiltinAllowlist := loadAllowlistTSV(t, "bulkbuiltin.tsv")
-	dynamicValueSliceAllowlist := loadAllowlistTSV(t, "dynamicvalueslice.tsv")
+	baseDynamicValueSliceAllowlist := loadAllowlistTSV(t, "dynamicvalueslice.tsv")
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		sizes := types.SizesFor("gc", prog.goarch)
+		dynamicValueSliceAllowlist := maps.Clone(baseDynamicValueSliceAllowlist)
+		if prog.goos != "js" {
+			maps.Copy(dynamicValueSliceAllowlist, dynamicAllocAllowlistNotJS)
+		}
+		if prog.goos == "darwin" {
+			maps.Copy(dynamicValueSliceAllowlist, dynamicAllocAllowlistDarwin)
+		}
 
 		var storageValueObj types.Object
 		for _, p := range prog.pkgs {
@@ -951,6 +1020,45 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			return false
 		}
 
+		isBoundedAllocArg := func(p *checkedPackage, expr ast.Expr, limit int64) bool {
+			expr = ast.Unparen(expr)
+			if v, ok := constInt(p, expr); ok && v <= limit {
+				return true
+			}
+			call, ok := expr.(*ast.CallExpr)
+			if !ok {
+				return false
+			}
+			id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+			if !ok {
+				return false
+			}
+			bi, ok := p.info.Uses[id].(*types.Builtin)
+			if !ok {
+				return false
+			}
+			if bi.Name() == "min" {
+				for _, arg := range call.Args {
+					if v, ok := constInt(p, arg); ok && v >= 0 && v <= limit {
+						return true
+					}
+				}
+			}
+			if bi.Name() == "len" && len(call.Args) == 1 {
+				t := p.info.TypeOf(call.Args[0])
+				if t != nil {
+					t = types.Unalias(t)
+					if ptr, ok := t.(*types.Pointer); ok {
+						t = types.Unalias(ptr.Elem())
+					}
+					if arr, ok := t.(*types.Array); ok && arr.Len() <= limit {
+						return true
+					}
+				}
+			}
+			return false
+		}
+
 		usedAlloc := map[string]bool{}
 		usedBulk := map[string]bool{}
 		var allocCount, bulkCount int
@@ -1007,19 +1115,28 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 							}
 						}
 						switch bi.Name() {
-						case "make", "append":
-							if !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
+						case "make":
+							typ := p.info.TypeOf(call)
+							limit, check := makeAllocLimit(sizes, typ, len(call.Args))
+							if !check {
 								return true
 							}
-							key := owner
-							if bi.Name() == "append" {
-								key += ".append"
-							} else if !slices.ContainsFunc(call.Args[1:], func(arg ast.Expr) bool {
-								v, ok := constInt(p, arg)
-								return !ok || v > poll.Interval
+							if !slices.ContainsFunc(call.Args[1:], func(arg ast.Expr) bool {
+								return !isBoundedAllocArg(p, arg, limit)
 							}) {
 								return true
 							}
+							if dynamicValueSliceAllowlist[owner] != "" {
+								usedAlloc[owner] = true
+							} else {
+								allocCount++
+								t.Errorf("%v: %s calls make on %s without poll.MakeSlice/MakeSliceCap/MakeMap or allowlist", p.fset.Position(call.Pos()), owner, typ)
+							}
+						case "append":
+							if !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
+								return true
+							}
+							key := owner + ".append"
 							if dynamicValueSliceAllowlist[key] != "" {
 								usedAlloc[key] = true
 							} else {

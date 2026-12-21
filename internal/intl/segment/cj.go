@@ -43,7 +43,7 @@ func appendCJBreaks(poller poll.Poller, out []Boundary, input []rune, start int,
 	// last word. Dictionary matches and Katakana runs span at most 20 runes.
 	const maxWord = 20
 	var costs [maxWord + 1]int64
-	lengths := make([]byte, len(rs)+1)
+	lengths := poll.MakeSlice[byte](poller, len(rs)+1)
 	for i, r := range rs {
 		p.Steps(poller, pollWeight)
 		add := func(length, cost int) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -168,7 +169,7 @@ func (cx *ExecutionContext) NewArrayBufferObject(proto *heap.Object, byteLength,
 	if shared {
 		return cx.NewSharedArrayBufferObject(proto, heap.NewSharedDataBlock(byteLength, maxByteLength))
 	}
-	return heap.RealmNewArrayBufferFromBytes(cx.realmPart, proto, make([]byte, byteLength), int(maxByteLength))
+	return heap.RealmNewArrayBufferFromBytes(cx.realmPart, proto, poll.MakeSlice[byte](cx, byteLength), int(maxByteLength))
 }
 
 // NewOwnedArrayBufferObject returns a fixed-length ArrayBuffer with the prototype proto whose data
@@ -211,7 +212,7 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *heap.Object, proto *heap.Obje
 		if n > heap.PollChunk {
 			cx.Poll()
 		}
-		data = make([]byte, n)
+		data = poll.MakeSlice[byte](cx, n)
 		Copy(cx, data, buf)
 	}
 	b.Detach()

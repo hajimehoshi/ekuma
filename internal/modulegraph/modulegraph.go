@@ -34,11 +34,11 @@ type Node[M comparable] struct {
 }
 
 // NewSourceNode returns a source text module node for module and code.
-func NewSourceNode[M comparable](module M, code *bytecode.Module) Node[M] {
+func NewSourceNode[M comparable](poller poll.Poller, module M, code *bytecode.Module) Node[M] {
 	return Node[M]{
 		module:    module,
 		code:      code,
-		requested: make([]*Node[M], len(code.Requests)),
+		requested: poll.MakeSlice[*Node[M]](poller, len(code.Requests)),
 	}
 }
 
@@ -86,7 +86,7 @@ func (n *Node[M]) ownExport(poller poll.Poller, pacer *poll.Pacer, name string) 
 		})
 	}
 	if n.exportIndex == nil {
-		n.exportIndex = make(map[string]int, len(code.LocalExports)+len(code.IndirectExports))
+		n.exportIndex = poll.MakeMap[string, int](poller, len(code.LocalExports)+len(code.IndirectExports))
 		// An export name is unique in a module.
 		for i, e := range code.LocalExports {
 			pacer.Steps(poller, pollStep)

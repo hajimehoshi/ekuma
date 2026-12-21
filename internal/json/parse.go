@@ -344,7 +344,7 @@ func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 		rec = &record{value: v}
 		rawRecs := p.recs[f.base:]
 		if f.array {
-			recs := make([]*record, len(vals))
+			recs := poll.MakeSlice[*record](cx, len(vals))
 			engine.Copy(cx, recs, rawRecs)
 			rec.elems = recs
 		} else {
@@ -357,8 +357,8 @@ func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 				}
 				rec.index = index
 			} else {
-				ukeys := make([]value.PropKey, 0, len(keys))
-				uentries := make([]*record, 0, len(keys))
+				ukeys := poll.MakeSliceCap[value.PropKey](cx, 0, len(keys))
+				uentries := poll.MakeSliceCap[*record](cx, 0, len(keys))
 				for i, k := range keys {
 					if pos := slices.Index(ukeys, k); pos >= 0 {
 						uentries[pos] = rawRecs[i]

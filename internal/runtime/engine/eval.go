@@ -231,7 +231,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 	// The eval code is a closure of the calling function, made at the call.
 	var upvals []*heap.Upvalue
 	if n := len(p.Upvals); n > 0 {
-		upvals = make([]*heap.Upvalue, n)
+		upvals = poll.MakeSlice[*heap.Upvalue](cx, n)
 		for j, d := range p.Upvals {
 			cx.PollAt(int64(j))
 			if d.Local {

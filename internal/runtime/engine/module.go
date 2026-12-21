@@ -234,9 +234,9 @@ func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, err
 func (cx *ExecutionContext) newSourceTextModule(poller poll.Poller, u UnboundModule, hostDefined any, consume bool) *Module {
 	m := &Module{
 		hostDefined: hostDefined,
-		env:         make([]*heap.Upvalue, len(u.code.Bindings)),
+		env:         poll.MakeSlice[*heap.Upvalue](poller, len(u.code.Bindings)),
 	}
-	m.node = modulegraph.NewSourceNode(m, u.code)
+	m.node = modulegraph.NewSourceNode(poller, m, u.code)
 	m.ref = scriptOrModule{
 		file:   u.body.File,
 		module: m,
@@ -765,7 +765,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		}
 	}
 
-	upvals := make([]*heap.Upvalue, len(m.body.Upvals))
+	upvals := poll.MakeSlice[*heap.Upvalue](cx, len(m.body.Upvals))
 	for j, d := range m.body.Upvals {
 		cx.PollAt(int64(j))
 		upvals[j] = m.env[d.Index]
@@ -797,7 +797,7 @@ func (cx *ExecutionContext) newClosure(p *heap.FuncProto, upvals []*heap.Upvalue
 	}
 	var fnUpvals []*heap.Upvalue
 	if n := len(p.Upvals); n > 0 {
-		fnUpvals = make([]*heap.Upvalue, n)
+		fnUpvals = poll.MakeSlice[*heap.Upvalue](cx, n)
 		for j, d := range p.Upvals {
 			cx.PollAt(int64(j))
 			fnUpvals[j] = upvals[d.Index]

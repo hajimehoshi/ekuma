@@ -263,10 +263,10 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		name:                  wtf8.Clone(poller, f.Name),
 		code:                  f.Code,
 		consts:                poll.MakeSlice[Value](poller, len(f.Consts)),
-		keys:                  make([]*Object, len(f.Keys)),
-		protos:                make([]*FuncProto, len(f.Protos)),
-		templates:             make([]TemplateSite, len(f.Templates)),
-		regExps:               make([]RegExpSite, len(f.RegExps)),
+		keys:                  poll.MakeSlice[*Object](poller, len(f.Keys)),
+		protos:                poll.MakeSlice[*FuncProto](poller, len(f.Protos)),
+		templates:             poll.MakeSlice[TemplateSite](poller, len(f.Templates)),
+		regExps:               poll.MakeSlice[RegExpSite](poller, len(f.RegExps)),
 		length:                f.Length,
 		nparams:               f.NumParams,
 		nclear:                f.NumClear,
@@ -284,7 +284,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		heapRegs:              f.IsGenerator || f.IsAsync,
 	}
 	if len(f.ObjectLits) > 0 {
-		p.objectLitShapes = make([]*Shape, len(f.ObjectLits))
+		p.objectLitShapes = poll.MakeSlice[*Shape](poller, len(f.ObjectLits))
 	}
 	if len(f.Code) > 0 {
 		switch i := f.Code[0]; i.Op {
@@ -454,7 +454,11 @@ func (p *FuncProto) Prepare() {
 				p.returnedProperty = &p.caches[sc.ReturnedPropertySite]
 			}
 			if len(sc.SimpleCtor) > 0 {
-				fields := make([]ctorField, len(sc.SimpleCtor))
+				var poller poll.Poller
+				if p.realm != nil {
+					poller = &p.realm.Poller
+				}
+				fields := poll.MakeSlice[ctorField](poller, len(sc.SimpleCtor))
 				for i, spec := range sc.SimpleCtor {
 					fields[i] = ctorField{
 						key:   p.keys[spec.Key],

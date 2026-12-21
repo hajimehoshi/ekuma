@@ -191,9 +191,17 @@ func (ag *agent) checkInterruptionSlow() {
 // Poll stops the script when an interruption was requested. A loop calls it only between
 // runs of many steps, such as [poll.Interval] steps.
 func (ag *agent) Poll() {
+	heap.PollerResetAllocDebt(&ag.space.Poller)
 	heap.PollerPollYield(&ag.space.Poller)
 	if heap.PollerNeedsAttention(&ag.space.Poller) {
 		ag.pollSlow()
+	}
+}
+
+// ChargeAlloc adds bytes to the agent's cumulative allocation debt and polls when the budget is reached.
+func (ag *agent) ChargeAlloc(bytes int) {
+	if heap.PollerChargeAlloc(&ag.space.Poller, bytes) {
+		ag.Poll()
 	}
 }
 
@@ -786,7 +794,7 @@ func (ag *agent) newErrorData(e *heap.Object, msg wtf8.String, msgBackingLen int
 	d := heap.NewErrorData(name, msg)
 	var calls []heap.StackCall
 	if n := min(frames+natives, maxStackFrames); n > 0 {
-		calls = make([]heap.StackCall, 0, n)
+		calls = poll.MakeSliceCap[heap.StackCall](poller, 0, n)
 	}
 	globalThis := heap.RealmGlobalThis(heap.ObjectCreationRealm(e))
 	j := natives - 1

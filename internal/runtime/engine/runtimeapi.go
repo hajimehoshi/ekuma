@@ -55,6 +55,11 @@ func (w *WatchdogPoller) Poll() {
 	w.p.Poll()
 }
 
+// ChargeAlloc implements poll.AllocCharger.
+func (w *WatchdogPoller) ChargeAlloc(bytes int) {
+	w.p.ChargeAlloc(bytes)
+}
+
 // Interrupted reports whether the watchdog hit its poll limit.
 func (w *WatchdogPoller) Interrupted() bool {
 	return heap.PollerInterrupted(&w.p)

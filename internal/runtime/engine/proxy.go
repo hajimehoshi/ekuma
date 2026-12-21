@@ -510,7 +510,7 @@ func (cx *ExecutionContext) propertyKeyList(v heap.Value) []heap.PropKey {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := cx.LengthOfArrayLike(heap.ValueRawObject(v))
-	keys := make([]heap.PropKey, 0, InitialArrayLikeCap(min(n, heap.MaxValueSliceLen())))
+	keys := poll.MakeSliceCap[heap.PropKey](cx, 0, InitialArrayLikeCap(min(n, heap.MaxValueSliceLen())))
 	for i := range n {
 		cx.PollStep()
 		var k heap.PropKey

@@ -58,7 +58,7 @@ func intlSupportedValuesOf(cx *engine.ExecutionContext, this value.Value, args [
 	case "collation":
 		values = locale.Collations()
 	case "currency":
-		values = make([]string, cldr.Currencies.Len())
+		values = poll.MakeSlice[string](cx, cldr.Currencies.Len())
 		for i := range values {
 			values[i] = cldr.Currencies.At(i)
 		}

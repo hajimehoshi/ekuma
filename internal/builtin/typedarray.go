@@ -112,7 +112,7 @@ func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
 	if len(src) > value.PollChunk {
 		cx.Poll()
 	}
-	dst := make([]byte, len(src))
+	dst := poll.MakeSlice[byte](cx, len(src))
 	engine.Copy(cx, dst, src)
 	return dst
 }
@@ -130,7 +130,7 @@ func elementsOf(cx *engine.ExecutionContext, t *value.TypedArray) []byte {
 	if size > value.PollChunk {
 		cx.Poll()
 	}
-	out := make([]byte, size)
+	out := poll.MakeSlice[byte](cx, size)
 	for i := 0; i < size; {
 		end := i + min(size-i, value.PollChunk)
 		readElements(t, out[i:end], i)
@@ -694,7 +694,7 @@ func loadElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, n int
 	if n >= poll.ChunkFor[E]() {
 		cx.Poll()
 	}
-	vals := make([]E, n)
+	vals := poll.MakeSlice[E](cx, n)
 	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
 		for k := i; k < j; k++ {
 			vals[k] = decode(element.Load(b[k*size:], typ))
@@ -728,7 +728,7 @@ func fillRange(cx *engine.ExecutionContext, t *value.TypedArray, start, end int,
 		return
 	}
 	// Every run is a copy of one pattern.
-	pattern := make([]byte, poll.Interval*size)
+	pattern := poll.MakeSlice[byte](cx, poll.Interval*size)
 	fillElements(pattern, typ, x)
 	lockedRuns(cx, t, start, end, false, func(b []byte, i, j int) bool {
 		copy(b[i*size:min(j*size, len(b))], pattern)

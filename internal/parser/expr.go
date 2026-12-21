@@ -6,6 +6,7 @@ package parser
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -707,7 +708,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 	if patErr != 0 {
 		p.fail(int(patErr-1), "invalid destructuring target")
 	}
-	params := make([]ast.Pattern, len(args))
+	params := poll.MakeSlice[ast.Pattern](p.opts.Poll, len(args))
 	for i, a := range args {
 		if s, ok := a.(*ast.SpreadElement); ok {
 			if i != len(args)-1 {
@@ -782,7 +783,7 @@ func (p *parser) parseParen() ast.Expr {
 		}
 		var params []ast.Pattern
 		if exprs != nil {
-			params = make([]ast.Pattern, 0, len(exprs)+1)
+			params = poll.MakeSliceCap[ast.Pattern](p.opts.Poll, 0, len(exprs)+1)
 			for _, e := range exprs {
 				params = append(params, p.toElement(e, true))
 			}

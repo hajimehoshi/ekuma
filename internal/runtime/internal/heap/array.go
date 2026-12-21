@@ -1180,7 +1180,7 @@ func RealmNewArrayOfConstants(r *RealmPart, run []Value) *Object {
 
 // NewEmptyArrayWithRoom returns a new empty array with room for n elements.
 func (r *RealmPart) NewEmptyArrayWithRoom(n int) *Object {
-	poll.BeforeAlloc(r, n)
+	poll.BeforeAllocFor[Value](r, n)
 	a, values := newTailObjectWithStorage(n)
 	a.kind = KindArray
 	a.class = ClassArray
@@ -1200,7 +1200,7 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 	} else {
 		// Keep the named properties with the object so they cannot retain the elements
 		// after the array shrinks.
-		poll.BeforeAlloc(r, n)
+		poll.BeforeAllocFor[Value](r, n)
 		a, values = newTailObjectWithStorage(n)
 		a.initElems(poll.MakeSlice[Value](&r.Poller, length))
 		a.pinned &^= pinnedElems

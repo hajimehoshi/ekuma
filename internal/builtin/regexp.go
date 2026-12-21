@@ -614,7 +614,7 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	n := len(src) + len(fl) + 2
-	poll.BeforeAlloc(cx, n)
+	poll.BeforeAllocBytes(cx, int64(n))
 	b.Grow(n)
 	b.TryWriteByte(cx, '/')
 	b.TryWriteString(cx, src)
@@ -890,8 +890,8 @@ func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []in
 			cx.Poll()
 		}
 		b.next = &matchBatch{
-			matches:   make([]match, room),
-			caps:      make([]int, room*int64(len(caps))),
+			matches:   poll.MakeSlice[match](cx, room),
+			caps:      poll.MakeSlice[int](cx, room*int64(len(caps))),
 			remaining: b.remaining - room*words,
 		}
 		b = b.next

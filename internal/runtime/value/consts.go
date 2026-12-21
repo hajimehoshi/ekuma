@@ -3,7 +3,10 @@
 
 package value
 
-import "github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+import (
+	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+)
 
 const (
 	AtomicAdd                                = heap.AtomicAdd
@@ -234,7 +237,7 @@ const (
 	MaxInlineObjectValues                    = heap.MaxInlineObjectValues
 	MinElems                                 = heap.MinElems
 	PollChunk                                = heap.PollChunk
-	SmallAddressSpace                        = heap.SmallAddressSpace
+	SmallAddressSpace                        = limits.SmallAddressSpace
 	SymbolAsyncDispose                       = heap.SymbolAsyncDispose
 	SymbolAsyncIterator                      = heap.SymbolAsyncIterator
 	SymbolDispose                            = heap.SymbolDispose

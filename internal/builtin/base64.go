@@ -406,7 +406,7 @@ func newUint8Array(cx *engine.ExecutionContext, b []byte) value.Value {
 	if len(b) == 0 {
 		b = nil
 	} else if cap(b) >= 4096 && len(b)*4 <= cap(b) {
-		trimmed := make([]byte, len(b))
+		trimmed := poll.MakeSlice[byte](cx, len(b))
 		poll.Copy(cx, trimmed, b)
 		b = trimmed
 	}

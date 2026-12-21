@@ -202,7 +202,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		return Value{}, FastOverflow
 	}
 	var b strings.Builder
-	poll.BeforeAlloc(r, sepBytes)
+	poll.BeforeAllocBytes(r, sepBytes)
 	est := int64(n)*4 + sepBytes
 	b.Grow(int(min(est, poll.Interval)))
 	var pace poll.Pacer
@@ -350,7 +350,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 
 // RealmJoinStrings has checked the total against MaxStringLength.
 func growJoin(r *RealmPart, b *strings.Builder, n int64) {
-	poll.BeforeAlloc(r, n)
+	poll.BeforeAllocBytes(r, n)
 	b.Grow(int(n))
 }
 

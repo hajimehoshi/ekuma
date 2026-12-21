@@ -209,7 +209,7 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 		src = wtf8.String(prefix) + params + mid + body + suffix
 	} else {
 		var b strings.Builder
-		poll.BeforeAlloc(opts.Poll, total)
+		poll.BeforeAllocBytes(opts.Poll, int64(total))
 		b.Grow(total)
 		b.WriteString(prefix)
 		writeString(opts.Poll, &b, string(params))
@@ -1269,7 +1269,7 @@ func (c *classState) addRef(r privateRef) {
 		}
 	}
 	if len(c.refs) == 16 {
-		c.refSet = make(map[string]struct{}, len(c.refs)+1)
+		c.refSet = make(map[string]struct{}, 17)
 		for i := range c.refs {
 			c.refSet[c.refs[i].name] = struct{}{}
 		}
@@ -1283,7 +1283,7 @@ func (p *parser) hasEvalPrivateName(name string) bool {
 		return slices.Contains(p.opts.PrivateNames, name)
 	}
 	if p.privateNameSet == nil {
-		p.privateNameSet = make(map[string]struct{}, len(p.opts.PrivateNames))
+		p.privateNameSet = poll.MakeMap[string, struct{}](p.opts.Poll, len(p.opts.PrivateNames))
 		for _, n := range p.opts.PrivateNames {
 			p.step()
 			p.privateNameSet[n] = struct{}{}

@@ -128,7 +128,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	}
 	callPoll(poller)
 	negative := x.Sign() < 0
-	out := make([]big.Word, offset+uint(len(words))+1)
+	out := poll.MakeSlice[big.Word](poller, int(offset+uint(len(words))+1))
 	var carry big.Word
 	var pacer poll.Pacer
 	for i, w := range words {
@@ -174,7 +174,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 		}
 	}
 	words = words[offset:]
-	out := make([]big.Word, len(words)+1)
+	out := poll.MakeSlice[big.Word](poller, len(words)+1)
 	for i, w := range words {
 		pacer.Step(poller)
 		v := w >> shift
@@ -340,7 +340,7 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		recip = reciprocal(poller, y)
 	}
 	xw := x.Bits()
-	qw := make([]big.Word, len(xw))
+	qw := poll.MakeSlice[big.Word](poller, len(xw))
 	r := new(big.Int)
 	c := uint(nw * bits.UintSize)
 	for hi := len(xw); hi > 0; {

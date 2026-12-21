@@ -41,7 +41,20 @@ func (a Active) Poll() {
 	}
 }
 
+// ChargeAlloc forwards cumulative allocation bytes to a.Poller when supported.
+func (a Active) ChargeAlloc(bytes int) {
+	if bp, ok := a.Poller.(AllocCharger); ok {
+		bp.ChargeAlloc(bytes)
+	}
+}
+
 func (Active) isPollMode() {}
+
+// AllocCharger is an optional interface implemented by pollers that track
+// cumulative allocation bytes across calls.
+type AllocCharger interface {
+	ChargeAlloc(bytes int)
+}
 
 // Enabled reports whether polling is enabled for mode P.
 func Enabled[P Mode]() bool {
@@ -87,10 +100,24 @@ func ChunkFor[T any]() int {
 }
 
 // BeforeAlloc polls before reserving more than [Interval] entries.
-// A nil poller is ignored.
+// Deprecated: use [BeforeAllocFor] or [BeforeAllocBytes]. Kept temporarily for Wave 2E cleanup.
 func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
-	if n > Interval && p != nil {
-		p.Poll()
+	BeforeAllocBytes(p, int64(n))
+}
+
+// BeforeAllocBytes polls before reserving bytes bytes.
+// A nil poller is ignored.
+func BeforeAllocBytes(p Poller, bytes int64) {
+	if p != nil {
+		chargeAllocBytes(p, bytes)
+	}
+}
+
+// BeforeAllocFor polls before reserving n elements of type T.
+// A nil poller is ignored.
+func BeforeAllocFor[T any, N ~int | ~int64 | ~uint32](p Poller, n N) {
+	if p != nil {
+		chargeAllocElems(p, int64(n), int(unsafe.Sizeof(*new(T))))
 	}
 }
 
@@ -103,25 +130,45 @@ func AllocLimit[T any]() int {
 // Keep the allocation fast path inlineable.
 //
 //go:noinline
-func pollAlloc(p Poller) {
-	if p != nil {
+func chargeAllocBytes(p Poller, bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes > Interval {
 		p.Poll()
+		return
+	}
+	if bp, ok := p.(AllocCharger); ok {
+		bp.ChargeAlloc(int(bytes))
+	}
+}
+
+//go:noinline
+func chargeAllocElems(p Poller, n int64, elemSize int) {
+	if n <= 0 {
+		return
+	}
+	if elemSize < 1 {
+		elemSize = 1
+	}
+	if n > int64(Interval/elemSize) {
+		p.Poll()
+		return
+	}
+	if bp, ok := p.(AllocCharger); ok {
+		bp.ChargeAlloc(int(n) * elemSize)
 	}
 }
 
 // MakeSlice allocates n elements, polling before large allocations.
 func MakeSlice[T any, N ~int | ~int64 | ~uint32](p Poller, n N) []T {
-	if n > N(AllocLimit[T]()) {
-		pollAlloc(p)
-	}
+	BeforeAllocFor[T](p, n)
 	return make([]T, n)
 }
 
 // MakeSliceCap allocates n elements with room for capacity, polling before large allocations.
-func MakeSliceCap[T any](p Poller, n, capacity int) []T {
-	if capacity > AllocLimit[T]() {
-		pollAlloc(p)
-	}
+func MakeSliceCap[T any, N ~int | ~int64 | ~uint32](p Poller, n int, capacity N) []T {
+	BeforeAllocFor[T](p, capacity)
 	return make([]T, n, capacity)
 }
 
@@ -141,12 +188,10 @@ func ShrinkSlice[T any](p Poller, s []T, minCap int) []T {
 
 // MakeMap allocates a map with room for n entries, polling before large allocations.
 func MakeMap[K comparable, V any](p Poller, n int) map[K]V {
-	if n > AllocLimit[struct {
+	BeforeAllocFor[struct {
 		key   K
 		value V
-	}]() {
-		pollAlloc(p)
-	}
+	}](p, n)
 	return make(map[K]V, n)
 }
 

@@ -826,7 +826,7 @@ func (cx *ExecutionContext) waitForAll(c *PromiseCapability, promises []*heap.Ob
 		capability: c,
 		remaining:  len(promises),
 		// Each reaction needs a stable address for its handle.
-		pending: make([]reactionHandle, len(promises)),
+		pending: poll.MakeSlice[reactionHandle](cx, len(promises)),
 	}
 	handler := w.settle
 	for i, p := range promises {
@@ -1092,7 +1092,7 @@ func (t *rejectionTracker) add(p *heap.Object) {
 	if t.index != nil {
 		t.index[p] = idx
 	} else if len(t.promises) > smallRejections {
-		t.index = make(map[*heap.Object]int, len(t.promises))
+		t.index = make(map[*heap.Object]int, smallRejections+1)
 		for i, q := range t.promises {
 			if q != nil {
 				t.index[q] = i

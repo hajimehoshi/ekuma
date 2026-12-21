@@ -48,13 +48,13 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 	if ls.nodes >= maxLoopScanNodes {
 		return mark
 	}
-	byName := make(map[string]int, len(candidates))
+	byName := poll.MakeMap[string, int](f.c.poll, len(candidates))
 	for i, b := range candidates {
 		f.c.step()
 		byName[b.name] = i
 	}
-	mentioned := make([]bool, len(candidates))
-	appended := make([]bool, len(candidates))
+	mentioned := poll.MakeSlice[bool](f.c.poll, len(candidates))
+	appended := poll.MakeSlice[bool](f.c.poll, len(candidates))
 	f.c.walk(s, func(n ast.Node) bool {
 		ls.nodes++
 		if ls.nodes >= maxLoopScanNodes {
@@ -496,9 +496,9 @@ func (f *fn) insertSeals(a, b sealPlan) {
 		return
 	}
 	fn := f.f
-	code := make([]bytecode.Instr, 0, len(fn.Code)+count)
+	code := poll.MakeSliceCap[bytecode.Instr](f.c.poll, 0, len(fn.Code)+count)
 	// A jump to an instruction must run any seals immediately before it.
-	newPCs := make([]int32, len(fn.Code)+1)
+	newPCs := poll.MakeSlice[int32](f.c.poll, len(fn.Code)+1)
 	for pc, in := range fn.Code {
 		f.c.step()
 		newPCs[pc] = int32(len(code))
@@ -593,8 +593,8 @@ func (f *fn) pruneDeadOps() {
 			return
 		}
 	}
-	newPCs := make([]int32, len(code)+1)
-	out := make([]bytecode.Instr, 0, len(code))
+	newPCs := poll.MakeSlice[int32](f.c.poll, len(code)+1)
+	out := poll.MakeSliceCap[bytecode.Instr](f.c.poll, 0, len(code))
 	removed := 0
 	for pc, in := range code {
 		f.c.step()
@@ -686,7 +686,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			paramMask |= uint64(1) << k
 		}
 	}
-	regIdx := make([]int8, maxReg+1)
+	regIdx := poll.MakeSlice[int8](f.c.poll, int(maxReg)+1)
 	for k, r := range regs {
 		regIdx[r] = int8(k + 1)
 	}
@@ -771,8 +771,8 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	}
 
 	// in holds, by instruction, the set of the registers that may own a value before it.
-	in := make([]uint64, len(code))
-	seen := make([]bool, len(code))
+	in := poll.MakeSlice[uint64](f.c.poll, len(code))
+	seen := poll.MakeSlice[bool](f.c.poll, len(code))
 	var reused uint64
 	stack := []int32{0}
 	seen[0] = true
@@ -837,7 +837,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				if esc := mask & escapeMask(pc, ops.Extra, countMask, ops.Reads); esc != 0 {
 					if canInsertSeal(code, pc) {
 						if seals == nil {
-							seals = make([]uint64, len(code))
+							seals = poll.MakeSlice[uint64](poller, len(code))
 						}
 						seals[pc] |= esc
 						after &^= esc

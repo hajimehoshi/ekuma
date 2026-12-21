@@ -211,7 +211,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 		// candidates stay shared.
 		return
 	}
-	s.wanted = resize(s.wanted, int(s.top)+1)
+	s.wanted = resize(poller, s.wanted, int(s.top)+1)
 	poll.Clear(poller, s.wanted)
 	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(f.c, s.innerHandlers, s.innerFinals, s.handlerNext, f.f.Handlers, len(code))
 	for _, pc := range s.sites {
@@ -224,8 +224,8 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 // unless an arguments object or a nested function can change their variables.
 func (f *fn) promote(cands []copyCandidate, list []int32, state uint8) {
 	s := &f.c.scratch.copies
-	s.checked = resize(s.checked, int(s.top)+1)
-	s.nameOK = resize(s.nameOK, int(s.top)+1)
+	s.checked = resize(f.c.poll, s.checked, int(s.top)+1)
+	s.nameOK = resize(f.c.poll, s.nameOK, int(s.top)+1)
 	for _, i := range list {
 		f.c.step()
 		if s.states[i] != state {
@@ -284,7 +284,7 @@ func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*byt
 	})
 	s.top = top
 
-	s.protoRuns = resize(s.protoRuns, len(protos))
+	s.protoRuns = resize(c.poll, s.protoRuns, len(protos))
 	for k := range s.protoRuns {
 		c.step()
 		s.protoRuns[k] = -1
@@ -310,7 +310,7 @@ func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*byt
 		var k int
 		if len(protos) > 16 {
 			if protoIdx == nil {
-				protoIdx = make(map[*bytecode.Func]int32, len(protos))
+				protoIdx = poll.MakeMap[*bytecode.Func, int32](c.poll, len(protos))
 				for idx, p := range protos {
 					c.step()
 					if _, exists := protoIdx[p]; !exists {
@@ -339,7 +339,7 @@ func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*byt
 // candidates, or -1 when a dynamic scope can reach the variables by name.
 func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, first int) int {
 	var pacer poll.Pacer
-	writes := resize(s.writes, int(s.top)+1)
+	writes := resize(poller, s.writes, int(s.top)+1)
 	s.writes = writes
 	for r := range writes {
 		pacer.Step(poller)
@@ -348,7 +348,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 			last: -1,
 		}
 	}
-	states := resize(s.states, len(cands))
+	states := resize(poller, s.states, len(cands))
 	s.states = states
 	poll.Clear(poller, states)
 	s.sites = s.sites[:0]
@@ -545,7 +545,7 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		return
 	}
 
-	seen := resize(s.seen, (len(code)+63)/64)
+	seen := resize(poller, s.seen, (len(code)+63)/64)
 	s.seen = seen
 	poll.Clear(poller, seen)
 	stack := s.stack[:0]
@@ -700,9 +700,9 @@ func writtenRegs(code []bytecode.Instr, pc int, extra bool, countMask uint8, r b
 	return first, min(end, top+1)
 }
 
-func resize[T any](s []T, n int) []T {
+func resize[T any](poller poll.Poller, s []T, n int) []T {
 	if cap(s) < n {
-		return make([]T, n)
+		return poll.MakeSlice[T](poller, n)
 	}
 	return s[:n]
 }

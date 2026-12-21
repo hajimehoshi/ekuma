@@ -684,7 +684,7 @@ func releaseBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	}
 	var out []T
 	if len(work) > 0 {
-		out = make([]T, len(work))
+		out = poll.MakeSlice[T](poller, len(work))
 		poll.Copy(poller, out, work)
 		// A free buffer must not keep what its elements point to alive.
 		poll.Clear(poller, work)
@@ -700,7 +700,7 @@ func releasePlainBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	}
 	var out []T
 	if len(work) > 0 {
-		out = make([]T, len(work))
+		out = poll.MakeSlice[T](poller, len(work))
 		poll.Copy(poller, out, work)
 	}
 	*bufs = append(*bufs, work[:0])
@@ -1448,7 +1448,7 @@ func (f *fn) key(s wtf8.String) int32 {
 		f.plainKeys = append(f.plainKeys, s)
 		if len(f.plainKeys) > maxScanned {
 			if f.keys == nil {
-				f.keys = make(map[wtf8.String]int32, len(f.plainKeys))
+				f.keys = poll.MakeMap[wtf8.String, int32](f.c.poll, len(f.plainKeys))
 			}
 			for j, k := range f.plainKeys {
 				f.keys[k] = int32(j)

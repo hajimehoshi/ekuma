@@ -94,11 +94,11 @@ func buildHandlerCovers(c *compiler, inner, innerFin, next []int32, handlers []b
 			hasNonFin = true
 		}
 	}
-	outInner = resize(inner, codeLen)
-	outNext = resize(next, codeLen+1)
+	outInner = resize(c.poll, inner, codeLen)
+	outNext = resize(c.poll, next, codeLen+1)
 	paintHandlers(c, outInner, outNext, handlers, codeLen, false)
 	if hasFin && hasNonFin {
-		outInnerFin = resize(innerFin, codeLen)
+		outInnerFin = resize(c.poll, innerFin, codeLen)
 		paintHandlers(c, outInnerFin, outNext, handlers, codeLen, true)
 	}
 	return outInner, outInnerFin, outNext

@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -42,7 +43,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 	}
 	if n := min(fr.argc, fr.fp.Nparams()); n > 0 {
 		m := &argumentsMap{
-			params: make([]*heap.Upvalue, n),
+			params: poll.MakeSlice[*heap.Upvalue](cx, n),
 		}
 		shadowed := fr.fp.ShadowedParams
 		for i := range n {

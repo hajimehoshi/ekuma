@@ -1,16 +1,46 @@
-# Audited dynamic slice allocations and variadic appends.
+# Audited dynamic slice/map allocations and variadic appends.
 # Format: <symbol>\t<justification> (sorted lexicographically).
 builtin.arrayToSpliced.append	newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
+bytecode.disassembler.code	debug disassembler only (not invoked on JS execution)
+bytecode.validateFunc	bytecode validator only
+bytecode.validator.handlers	bytecode validator only
+datetime.PrimaryZones	bounded by static IANA primary time zone list
+datetime.parseTZifBlock	parses a single host TZif block
+ekuma.Realm.newSyntheticModule	context-free host API (no poller)
+ekuma.enterSyncValueMap	context-free host API (no poller)
 ekuma.mapPropertiesMode	bounded by maxValueElements
 ekuma.objectOfMode	bounded by maxValueElements
+intl/collate.decodeTailoring	decodes embedded CLDR tailoring table once via sync.Once
+intl/date.Formatter.fallback	CLDR date interval fallback pattern has bounded field parts
+intl/date.Formatter.formatFieldParts	CLDR date pattern has bounded field count
+intl/date.generator.adjust	CLDR date pattern has bounded token count
+intl/date.generator.mapHourLetters	CLDR date pattern has bounded token count
+intl/date.replaceHourCycle	CLDR date pattern has bounded token count
+intl/date.sortedKeys	sorts static CLDR calendar/skeleton map keys
+intl/date.withSources	CLDR date interval has bounded range parts
+intl/duration.Formatter.formatNumeric	formats one finite float64 unit with bounded parts
+intl/duration.Formatter.listParts	bounded by at most 10 duration units
+intl/duration.withUnit	formats one finite float64 unit with bounded parts
+intl/locale.NewMatcher	builds matcher over static CLDR locale list at init
+intl/locale.NumberingSystems	copies static CLDR numbering system list
+intl/number.pattern.affix	CLDR number pattern affix has bounded token count
+intl/segment.loadTrie	decodes embedded CLDR CJ word dictionary once via sync.Once
 json.appendEscaped.append	input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
 json.writer.appendPrimitives.append	literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 json.writer.appendQuote.append	scratch holds at most 6*quoteChunk bytes and reserve covers the entire copy
 json.writer.newline.append	at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 json.writer.token.append	punctuation, keywords and formatted numbers up to 32 bytes after reserving space
 json.writer.writeResolved.append	reserves the full raw JSON length and copies at most PollChunk bytes per step
-runtime/collection.Table.Keys	live <= collection.MaxEntries and polls before reserving more than poll.Interval keys
+localetag.Tag.WithKeyword	Unicode locale extension keyword list
+localetag.Tag.WithoutKeyword	Unicode locale extension keyword list
+numconv.formatPow2Radix	IEEE-754 float64 in base 2..32 is at most 1080 bytes
+regexp.charSet.union	builds static Unicode property charSet tables
+regexp.computeStringProperty	builds cached static Unicode string property data
+regexp.lookupStringPropertyData	builds cached static Unicode string property data
+regexp.setOf	builds small case-fold equivalence sets (<= 4 runes)
+runtime/collection.Table.resizeSmall	bounded by blockSize (128 entries)
+runtime/engine.ExecutionContext.CreateSyntheticModule	context-free host API (no poller)
 runtime/engine.ExecutionContext.TakeValueScratch	scratch pool bounded by caller <= MaxValueSliceLen
 runtime/engine.ExecutionContext.indexString	bounded by indexStringCount (1024)
 runtime/engine.ExecutionContext.indexString.append	i < indexStringCount bounds the appended zero values to 1024
@@ -18,16 +48,21 @@ runtime/engine.ExecutionContext.linkFunc	template literal cooked/raw slices boun
 runtime/engine.agent.growStack	VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations
 runtime/engine.agent.releaseStack	VM value stack shrink bounded by ag.sp+stackHeadroom <= maxIdleStack
 runtime/engine.agent.trySimpleNewWrapper	simple-new wrapper bounded by MaxInlineObjectValues
+runtime/engine.finalizationQueue.detachAll	VM teardown runs under mutex without a poller
 runtime/engine.newGenerator	bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)
 runtime/internal/heap.DequeBuf.grow	polls for newCap > PollChunk when a poller is supplied
-runtime/internal/heap.MakeValues	length <= MaxValueSliceLen, engine.MakeValues polls at poll.Interval
-runtime/internal/heap.MakeValuesCap	capacity <= MaxValueSliceLen, engine polls at poll.Interval or caps at InitialArrayLikeCap
+runtime/internal/heap.MakeValuesCap	capacity <= MaxValueSliceLen, engine caps at InitialArrayLikeCap
 runtime/internal/heap.NewDequeBuf	polls for capacity > PollChunk when a poller is supplied
 runtime/internal/heap.NewGlobalObject	context-free realm initialization requests zero or PrivateShapeThreshold slots
 runtime/internal/heap.NewPrependBuf	polls for capacity > PollChunk when a poller is supplied
 runtime/internal/heap.NewSharedDataBlock	NewArrayBufferObject checks MaxBufferLength and polls before byteLength > PollChunk
+runtime/internal/heap.Object.shareShape	bounded by smallShapeSize (8)
 runtime/internal/heap.Poller.CopyBufferBytes	scratch capacity capped at PollChunk bytes
 runtime/internal/heap.RealmPart.appendPackedJSONNumbers.append	four-byte null literal with 32 bytes reserved for large buffers
+runtime/internal/heap.Shape.Lookup	shared shape bounded by PrivateShapeThreshold (128)
+runtime/internal/heap.Shape.With	shared shape bounded by PrivateShapeThreshold (128)
+runtime/internal/heap.Shape.privateCopyBuilt	shared shape bounded by PrivateShapeThreshold (128)
+runtime/internal/heap.Shape.sharedKeys	shared shape bounded by PrivateShapeThreshold (128)
 runtime/internal/heap.StringBuf.Grow	polls for required length > PollChunk, otherwise capacity <= 2*PollChunk
 runtime/internal/heap.StringBuf.Write.append	len(p) <= PollChunk bytes and fits in spare capacity
 runtime/internal/heap.StringBuf.WriteString.append	len(s) <= PollChunk bytes and fits in spare capacity
@@ -37,3 +72,8 @@ runtime/internal/heap.appendSlice.append	combined length <= poll.Interval, eleme
 runtime/internal/heap.displayBigInt.append	fixed 64-byte buffer holds sign, prefix, up to 17 hex digits, bit count and punctuation
 runtime/internal/heap.newObjectWithStorage	large property lists and room hints poll before allocation except context-free NewObjectFromPropertiesUnpolled
 runtime/internal/heap.newTailObjectWithStorage	room hints poll before allocation, other calls bounded by inline, shared shape or presized array limits
+runtime/internal/heap.weakPrims.grow	small weak primitive tables below weakPrimPollThreshold
+waiterlist.list.sweep	runs under shared data block mutex without a poller
+wtf8.Buffer.Grow	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
+wtf8.Concat	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
+wtf8.LimitedBuffer.Grow	Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E

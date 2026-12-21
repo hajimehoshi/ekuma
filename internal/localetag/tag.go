@@ -134,7 +134,7 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 		return s
 	}
 	if len(s) <= pollStep || poller == nil {
-		buf := make([]byte, len(s))
+		buf := poll.MakeSlice[byte](poller, len(s))
 		copy(buf[:firstUpper], s[:firstUpper])
 		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
@@ -742,7 +742,7 @@ func HasDuplicate(seen *map[string]struct{}, list []string, v string) bool {
 		if len(list) < short {
 			return slices.Contains(list, v)
 		}
-		*seen = make(map[string]struct{}, len(list))
+		*seen = make(map[string]struct{}, short)
 		for _, w := range list {
 			(*seen)[w] = struct{}{}
 		}

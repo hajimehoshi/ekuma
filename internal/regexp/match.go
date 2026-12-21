@@ -212,12 +212,12 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		m.ReleaseIdle()
 	}
 	if cap(m.caps) < prog.ncaps {
-		m.caps = make([]int, prog.ncaps)
+		m.caps = poll.MakeSlice[int](poller, prog.ncaps)
 		m.dirty = prog.ncaps
 	}
 	m.caps = m.caps[:prog.ncaps]
 	if cap(m.regs) < 2*prog.nregs {
-		m.regs = make([]int, 2*prog.nregs)
+		m.regs = poll.MakeSlice[int](poller, 2*prog.nregs)
 	}
 	m.regs = m.regs[:2*prog.nregs]
 
@@ -722,7 +722,7 @@ func (m *Matcher) results() []int {
 func (m *Matcher) resultsSlow() []int {
 	n := len(m.caps)
 	if cap(m.out) < n {
-		m.out = make([]int, n)
+		m.out = poll.MakeSlice[int](m.poller, n)
 	}
 	m.out = m.out[:n]
 	if m.ascii {
@@ -739,7 +739,7 @@ func (m *Matcher) resultsSlow() []int {
 		return m.out
 	}
 	if cap(m.capsLow) < n {
-		m.capsLow = make([]bool, n)
+		m.capsLow = poll.MakeSlice[bool](m.poller, n)
 	}
 	m.capsLow = m.capsLow[:n]
 	if n == 2 {
@@ -924,7 +924,7 @@ func (m *Matcher) growStack(need int) bool {
 		return false
 	}
 	c := max(min(max(cap(m.stack)*2, 64), m.maxStack), need)
-	ns := make([]frame, len(m.stack), c)
+	ns := poll.MakeSliceCap[frame](m.poller, len(m.stack), c)
 	copy(ns, m.stack)
 	m.stack = ns
 	return true

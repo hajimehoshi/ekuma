@@ -86,8 +86,8 @@ func (t *Table) initCodePoints(poller poll.Poller) {
 	if t.codePointsDone.Load() {
 		return
 	}
-	cp := make([]int32, len(t.src)/codePointBlock+1)
-	u16 := make([]int32, len(cp))
+	cp := poll.MakeSlice[int32](poller, len(t.src)/codePointBlock+1)
+	u16 := poll.MakeSlice[int32](poller, len(cp))
 	const pollBlocks = pollBytes / codePointBlock
 	for i := 1; i < len(cp); i++ {
 		if poller != nil && i%pollBlocks == 0 {
@@ -209,7 +209,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 	}
 	win := wtf8.Clone(poller, t.src[winStart:winEnd])
 	n := j - i + 1
-	subStarts := make([]int32, n)
+	subStarts := poll.MakeSlice[int32](poller, n)
 	var pacer poll.Pacer
 	for k := 1; k < n; k++ {
 		pacer.Step(poller)

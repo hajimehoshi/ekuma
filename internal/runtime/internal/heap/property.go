@@ -508,7 +508,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	if ne > MaxInlineObjectValues {
 		// Keep named property slots separate from large element arrays so deleting
 		// elements can release the element backing storage independently.
-		poll.BeforeAlloc(r, ns)
+		poll.BeforeAllocFor[Value](r, ns)
 		o, slots := newTailObjectWithStorage(ns)
 		o.kind = KindObject
 		o.pinned &^= pinnedElems
@@ -998,7 +998,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		realm:   old.realm,
 		proto:   old.proto,
 		family:  old.family,
-		table:   make(map[*Object]Prop, old.count),
+		table:   poll.MakeMap[*Object, Prop](&sp.Poller, int(old.count)),
 		private: true,
 	}
 	slots := poll.MakeSliceCap[Value](&sp.Poller, 0, ObjectSlotCount(o))

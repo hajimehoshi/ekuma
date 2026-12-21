@@ -480,7 +480,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 		}
 	}
-	pcs := make([]int, 0, len(code))
+	pcs := poll.MakeSliceCap[int](poller, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
 		if poller != nil && len(pcs)&1023 == 1023 {
 			poller.Poll()
@@ -503,16 +503,16 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	var hMask []uint64
 	hasHandlers := false
 	if len(f.Handlers) > 0 {
-		enterHead = make([]int32, len(code))
-		leaveHead = make([]int32, len(code))
+		enterHead = poll.MakeSlice[int32](poller, len(code))
+		leaveHead = poll.MakeSlice[int32](poller, len(code))
 		for i := range enterHead {
 			pacer.Step(poller)
 			enterHead[i] = -1
 			leaveHead[i] = -1
 		}
-		enterNext = make([]int32, len(f.Handlers))
-		leaveNext = make([]int32, len(f.Handlers))
-		hMask = make([]uint64, len(f.Handlers))
+		enterNext = poll.MakeSlice[int32](poller, len(f.Handlers))
+		leaveNext = poll.MakeSlice[int32](poller, len(f.Handlers))
+		hMask = poll.MakeSlice[uint64](poller, len(f.Handlers))
 		for i, h := range f.Handlers {
 			if poller != nil && i&1023 == 1023 {
 				poller.Poll()
@@ -532,7 +532,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		}
 	}
 	const maxTrimClearIters = 16
-	live := make([]uint64, len(code))
+	live := poll.MakeSlice[uint64](poller, len(code))
 	var steps int
 	converged := false
 	for range maxTrimClearIters {

@@ -189,7 +189,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 	if len(s)+maxDecompLen <= len(stackChars) {
 		chars = stackChars[:0]
 	} else {
-		chars = make([]normChar, 0, min(len(s)+maxDecompLen, chunk))
+		chars = poll.MakeSliceCap[normChar](poller, 0, min(len(s)+maxDecompLen, chunk))
 	}
 	var n int
 	var minFinalBytes int64
@@ -250,7 +250,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
 	newCap := max(cap(chars)+cap(chars)/2, need, 64)
-	grown := make([]normChar, len(chars), newCap)
+	grown := poll.MakeSliceCap[normChar](poller, len(chars), newCap)
 	for i, end := range poll.Ranges(poller, len(chars), pollRunes) {
 		copy(grown[i:end], chars[i:end])
 	}

@@ -416,7 +416,7 @@ func objectDefineProperties(cx *engine.ExecutionContext, o *value.Object, props 
 	}
 	ks := cx.OwnKeys(src)
 	limit := value.ListLimit[entry]()
-	list := make([]entry, 0, engine.InitialArrayLikeCap(min(int64(len(ks)), limit)))
+	list := poll.MakeSliceCap[entry](cx, 0, engine.InitialArrayLikeCap(min(int64(len(ks)), limit)))
 	for _, k := range ks {
 		cx.PollStep()
 		d, ok := cx.GetOwnProperty(src, k)

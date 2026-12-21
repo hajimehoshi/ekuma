@@ -125,9 +125,9 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 	d := &segmentsData{
 		segmenter: sd,
 		str:       str,
-		runes:     make([]rune, 0, n),
-		units:     make([]int32, 0, n+1),
-		bytes:     make([]int32, 0, n+1),
+		runes:     poll.MakeSliceCap[rune](cx, 0, n),
+		units:     poll.MakeSliceCap[int32](cx, 0, n+1),
+		bytes:     poll.MakeSliceCap[int32](cx, 0, n+1),
 	}
 	var u, off int32
 	var p poll.Pacer
@@ -169,8 +169,8 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 		return
 	}
 	estBlocks := len(s)/segmentBlockBytes + 2
-	d.blockBytes = make([]int32, 0, estBlocks)
-	d.blockUnits = make([]int32, 0, estBlocks)
+	d.blockBytes = poll.MakeSliceCap[int32](cx, 0, estBlocks)
+	d.blockUnits = poll.MakeSliceCap[int32](cx, 0, estBlocks)
 	var off, u int32
 	nextBlock := int32(0)
 	var p poll.Pacer
@@ -254,7 +254,7 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 	const smallWindow = 1 << 17
 	if len(s) <= smallWindow {
-		runes := make([]rune, len(s))
+		runes := poll.MakeSlice[rune](cx, len(s))
 		var p poll.Pacer
 		for i := range len(s) {
 			p.Step(cx)
@@ -263,7 +263,7 @@ func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 		return runes
 	}
 	const chunk = 1 << 14
-	runes := make([]rune, 0, smallWindow)
+	runes := poll.MakeSliceCap[rune](cx, 0, smallWindow)
 	for i := 0; i < len(s); {
 		cx.Poll()
 		end := i + min(chunk, len(s)-i)

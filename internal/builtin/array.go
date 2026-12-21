@@ -1866,7 +1866,7 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 		if int64(len(vals)) > value.ListLimit[keyedValue]() {
 			cx.ThrowRangeError("invalid array length")
 		}
-		keyed := make([]keyedValue, len(vals))
+		keyed := poll.MakeSlice[keyedValue](cx, len(vals))
 		for i, end := range poll.Ranges(cx, len(vals), poll.Interval) {
 			lengths |= keyValues(cx, keyed[i:], vals[i:end])
 		}
@@ -1933,7 +1933,7 @@ func mergeSortRun[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E
 		insertionSort(s, compare)
 		return
 	}
-	mergeSortBuf(cx, s, make([]E, len(s)/2), compare)
+	mergeSortBuf(cx, s, poll.MakeSlice[E](cx, len(s)/2), compare)
 }
 
 // mergeSortBuf is mergeSort with buf, which has room for half of s, as scratch.

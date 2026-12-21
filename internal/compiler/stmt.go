@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -307,7 +308,7 @@ func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
 		target: target,
 	})
 	if len(c.pending) >= 8 {
-		c.pendingIdx = make(map[pendingExitKey]int, len(c.pending)*2)
+		c.pendingIdx = make(map[pendingExitKey]int, 16)
 		for i, p := range c.pending {
 			c.pendingIdx[pendingExitKey{
 				kind:   p.kind,
@@ -452,7 +453,7 @@ func (f *fn) enterFinally(fin *ctl, start int32, done []int) {
 // leaveFinally continues after the finally block of fin with whatever led to it.
 func (f *fn) leaveFinally(fin *ctl) {
 	completed := f.emit(bytecode.OpJumpIfInt, 0, fin.kindReg, 0)
-	dispatch := make([]int, len(fin.pending))
+	dispatch := poll.MakeSlice[int](f.c.poll, len(fin.pending))
 	for i := range fin.pending {
 		f.c.step()
 		dispatch[i] = f.emit(bytecode.OpJumpIfInt, 0, fin.kindReg, int32(i)+firstPendingExit)
@@ -1259,7 +1260,7 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 	f.control = append(f.control, c)
 	scoped := f.enterScope(s.Scope, true)
 
-	jumps := make([]int, len(s.Cases))
+	jumps := poll.MakeSlice[int](f.c.poll, len(s.Cases))
 	def := -1
 	for i := range s.Cases {
 		f.c.step()

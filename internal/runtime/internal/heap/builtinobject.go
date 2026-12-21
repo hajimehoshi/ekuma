@@ -166,7 +166,7 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 
 func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, vals []Value) *Object {
 	if poll.Enabled[P]() {
-		poll.BeforeAlloc(p, len(vals))
+		poll.BeforeAllocFor[Value](p, len(vals))
 	}
 	o, slots := newObjectWithStorage(len(vals))
 	o.kind = KindObject

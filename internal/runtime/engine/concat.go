@@ -23,7 +23,7 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 	if n <= poll.Interval {
 		return prefix + s + suffix
 	}
-	poll.BeforeAlloc(cx, n)
+	poll.BeforeAllocBytes(cx, int64(n))
 	b := wtf8.LimitedBuilder{
 		Limit: n,
 	}

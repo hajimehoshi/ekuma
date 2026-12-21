@@ -60,6 +60,8 @@ numconv.formatSmallRadix	1	IEEE 754 float64 exponent bits (<= 2047)
 numconv.isTie	1	IEEE 754 float64 exponent/shift (<= 2047)
 numconv.pow2WordCount	1	bit count bounded by MaxBigIntBits (<= math.MaxInt32)
 numconv.schubfach	1	IEEE 754 float64 exponent bits (<= 2047)
+poll.chargeAllocBytes	1	guarded by 0 < bytes <= Interval
+poll.chargeAllocElems	1	guarded by 0 < n <= Interval/elemSize
 regexp.parser.decimal	1	clamped to math.MaxInt32 before converting to int
 runtime/collection.Table.resize	1	proportional share n * kind / live where kind <= live and n is an int
 runtime/engine.ExecutionContext.NewArrayBufferObject	1	checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
@@ -82,7 +84,6 @@ runtime/engine.compareBigFloat	1	IEEE 754 float64 exponent bits (<= 2047)
 runtime/internal/heap.ArrayBuilder.appendSlow	1	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
 runtime/internal/heap.ArrayBuilder.growCap	1	bounded by room - seen + curCap <= room since seen >= curCap
 runtime/internal/heap.ArrayBuilder.growValueCap	1	clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)
-runtime/internal/heap.MakeValues	1	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
 runtime/internal/heap.MakeValuesCap	1	guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
 runtime/internal/heap.MaxCollectionEntries	1	bounded by the fixed table capacity of 1 << 24
 runtime/internal/heap.NewSharedDataBlock	1	byteLength/maxByteLength checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)

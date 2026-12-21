@@ -18,7 +18,7 @@ type graph map[string]*modulegraph.Node[string]
 // module returns the node of the source text module name, which it creates.
 func (g graph) module(name string) *modulegraph.Node[string] {
 	if g[name] == nil {
-		n := modulegraph.NewSourceNode(name, &bytecode.Module{})
+		n := modulegraph.NewSourceNode(nil, name, &bytecode.Module{})
 		g[name] = &n
 	}
 	return g[name]

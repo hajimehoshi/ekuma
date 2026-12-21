@@ -99,7 +99,7 @@ func SortUint32(p *Poller, s []uint32) {
 		return
 	}
 	src, dst := s, poll.MakeSlice[uint32](p, len(s))
-	count := make([]int, 1<<16)
+	count := poll.MakeSlice[int](p, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
 		clear(count)
 		for i, v := range src {

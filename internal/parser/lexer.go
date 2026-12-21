@@ -651,7 +651,7 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			if !esc {
 				esc = true
 				if pos-start <= pollBytes {
-					buf = append(make([]byte, 0, pos-start+16), src[start:pos]...)
+					buf = append(poll.MakeSliceCap[byte](p.opts.Poll, 0, pos-start+16), src[start:pos]...)
 				} else {
 					buf = p.appendString(nil, src[start:pos])
 				}
@@ -1215,7 +1215,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		if plain {
 			plain = false
 			if pos-contentStart <= pollBytes {
-				buf = append(make([]byte, 0, pos-contentStart+16), src[contentStart:pos]...)
+				buf = append(poll.MakeSliceCap[byte](p.opts.Poll, 0, pos-contentStart+16), src[contentStart:pos]...)
 			} else {
 				buf = p.appendString(nil, src[contentStart:pos])
 			}

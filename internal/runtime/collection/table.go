@@ -234,7 +234,7 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 		t.resizeSmall(n)
 		return
 	}
-	blocks := make([]*[blockSize]entry, (n+blockSize-1)>>blockShift)
+	blocks := poll.MakeSlice[*[blockSize]entry](poller, (n+blockSize-1)>>blockShift)
 	first := copy(blocks, t.blocks)
 	if t.small != nil {
 		blocks[0] = new([blockSize]entry)
@@ -726,8 +726,7 @@ func emptySlots(poller poll.Poller, slots []slot, n int) []slot {
 		poll.Clear(poller, slots)
 		return slots
 	}
-	poll.BeforeAlloc(poller, n)
-	return make([]slot, n)
+	return poll.MakeSlice[slot](poller, n)
 }
 
 // Get returns the value of the entry with the key k.
@@ -979,8 +978,7 @@ func (t *Table) oversized() bool {
 func (t *Table) compact(poller poll.Poller) {
 	var removed []int32
 	if t.gen != nil && t.live > 0 {
-		poll.BeforeAlloc(poller, t.n-t.live)
-		removed = make([]int32, 0, t.n-t.live)
+		removed = poll.MakeSliceCap[int32](poller, 0, t.n-t.live)
 	}
 	var n int
 	var pacer poll.Pacer
@@ -1043,8 +1041,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 			prev.removed = nil
 			return
 		}
-		poll.BeforeAlloc(poller, len(prev.removed)+count)
-		merged := make([]int32, 0, len(prev.removed)+count)
+		merged := poll.MakeSliceCap[int32](poller, 0, len(prev.removed)+count)
 		var i int
 		for _, r2 := range removed[:count] {
 			pacer.Step(poller)
@@ -1128,8 +1125,7 @@ func (t *Table) Keys(poller poll.Poller) []heap.Value {
 	if t.live == 0 {
 		return nil
 	}
-	poll.BeforeAlloc(poller, t.live)
-	keys := make([]heap.Value, 0, t.live)
+	keys := poll.MakeSliceCap[heap.Value](poller, 0, t.live)
 	for i := t.head; i < t.n; i++ {
 		if poller != nil && i&(poll.Interval-1) == poll.Interval-1 {
 			poller.Poll()

@@ -177,7 +177,7 @@ func (p *parser) readSource(source wtf8.String) {
 	}
 	add := func(r rune) {
 		if p.length%sourcePage == 0 {
-			p.pages = append(p.pages, make([]rune, 0, min(sourcePage, len(source)-p.length)))
+			p.pages = append(p.pages, poll.MakeSliceCap[rune](p.poller, 0, min(sourcePage, len(source)-p.length)))
 		}
 		last := len(p.pages) - 1
 		p.pages[last] = append(p.pages[last], r)
@@ -350,7 +350,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	}
 	groupNames := p.groupNames
 	if len(groupNames) < p.groupCount+1 {
-		padded := make([]wtf8.String, p.groupCount+1)
+		padded := poll.MakeSlice[wtf8.String](p.poller, p.groupCount+1)
 		poll.Copy(p.poller, padded, groupNames)
 		groupNames = padded
 	}
@@ -370,10 +370,10 @@ func (p *parser) nameGroup(idx int, name wtf8.String) {
 		need := idx + 1
 		if cap(p.groupNames) < need {
 			newCap := max(need, cap(p.groupNames)*2, 8)
-			names := make([]wtf8.String, need, newCap)
+			names := poll.MakeSliceCap[wtf8.String](p.poller, need, newCap)
 			poll.Copy(p.poller, names, p.groupNames)
 			p.groupNames = names
-			paths := make([]int32, need, newCap)
+			paths := poll.MakeSliceCap[int32](p.poller, need, newCap)
 			poll.Copy(p.poller, paths, p.groupPathNode)
 			p.groupPathNode = paths
 		} else {
@@ -1562,12 +1562,12 @@ type classValue struct {
 	hasSet            bool
 }
 
-func strKey(s []rune, poll func()) string {
-	b := make([]byte, 0, 3*len(s))
-	for i, c := range s {
-		if poll != nil && i > 0 && i&(pollSteps-1) == 0 {
-			poll()
-		}
+func strKey(s []rune, pollFn func()) string {
+	poller := poll.Func(pollFn)
+	b := poll.MakeSliceCap[byte](poller, 0, 3*len(s))
+	var pacer poll.Pacer
+	for _, c := range s {
+		pacer.Step(poller)
 		b = append(b, byte(c>>16), byte(c>>8), byte(c))
 	}
 	return string(b)
@@ -1655,7 +1655,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		if len(b.strs) > 0 {
 			if acc.strs == nil {
-				acc.strs = make(map[string][]rune, len(b.strs))
+				acc.strs = poll.MakeMap[string, []rune](p.poller, len(b.strs))
 				strsCloned = true
 			} else if !strsCloned {
 				p.step(len(acc.strs) + 1)
@@ -1785,7 +1785,7 @@ func (p *parser) foldValue(v classValue) classValue {
 		v.strs = nil
 		for _, s := range strs {
 			p.step(len(s) + 1)
-			f := make([]rune, len(s))
+			f := poll.MakeSlice[rune](p.poller, len(s))
 			for i, c := range s {
 				p.step(1)
 				f[i] = canonUnicode(c)
@@ -2061,7 +2061,7 @@ func (p *parser) classValueNode(v classValue) *node {
 	if len(v.strs) == 0 {
 		return p.classNode(set)
 	}
-	strs := make([][]rune, 0, len(v.strs))
+	strs := poll.MakeSliceCap[[]rune](p.poller, 0, len(v.strs))
 	for _, s := range v.strs {
 		p.step(1)
 		strs = append(strs, s)
@@ -2107,7 +2107,7 @@ func (p *parser) stringsNodeSorted(strs [][]rune, set charSet) *node {
 		return p.classNode(set)
 	}
 	alt := p.newNode(opAlt)
-	alt.subs = make([]*node, 0, len(strs)+2)
+	alt.subs = poll.MakeSliceCap[*node](p.poller, 0, len(strs)+2)
 	hasEmpty := false
 	for _, s := range strs {
 		p.step(len(s) + 1)

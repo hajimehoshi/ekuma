@@ -191,3 +191,53 @@ func TestMode(t *testing.T) {
 		t.Errorf("custom.polls = %d, want 1", custom.polls)
 	}
 }
+
+type debtPoller struct {
+	debt  int
+	polls int
+}
+
+func (d *debtPoller) Poll() {
+	d.debt = 0
+	d.polls++
+}
+
+func (d *debtPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-d.debt {
+		d.Poll()
+		return
+	}
+	d.debt += bytes
+}
+
+func TestBeforeAllocAndAllocCharger(t *testing.T) {
+	t.Parallel()
+	dp := &debtPoller{}
+
+	// Sub-threshold calls accumulate until reaching poll.Interval.
+	for range 4 {
+		poll.BeforeAllocBytes(dp, poll.Interval/2)
+	}
+	if dp.polls != 2 {
+		t.Errorf("polls after BeforeAllocBytes = %d, want 2", dp.polls)
+	}
+
+	// Single over-threshold call polls immediately.
+	poll.BeforeAllocFor[uint64](dp, poll.AllocLimit[uint64]()+1)
+	if dp.polls != 3 {
+		t.Errorf("polls after over-limit BeforeAllocFor = %d, want 3", dp.polls)
+	}
+
+	// poll.Active forwards ChargeAlloc.
+	active := poll.Active{
+		Poller: dp,
+	}
+	poll.BeforeAllocBytes(active, poll.Interval/2)
+	poll.BeforeAllocBytes(active, poll.Interval/2)
+	if dp.polls != 4 {
+		t.Errorf("polls through Active = %d, want 4", dp.polls)
+	}
+}

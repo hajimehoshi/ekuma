@@ -502,7 +502,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 			return
 		}
 		if listed == nil {
-			listed = make(map[*Module]bool, 2*len(list))
+			listed = make(map[*Module]bool, 2*minListedSet)
 			for _, m := range list {
 				listed[m] = true
 			}
@@ -584,7 +584,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 			return
 		}
 		if f.resSet == nil {
-			f.resSet = make(map[*Module]bool, 2*len(f.res))
+			f.resSet = make(map[*Module]bool, 2*minListedSet)
 			for _, d := range f.res {
 				f.resSet[d] = true
 			}
@@ -916,7 +916,7 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) heap.Value {
 		return heap.RawObjectValue(c.promise)
 	}
 	// Evaluation can enqueue jobs that must precede even the first reaction.
-	promises := make([]*heap.Object, len(modules))
+	promises := poll.MakeSlice[*heap.Object](cx, len(modules))
 	for i, m := range modules {
 		cx.PollAt(int64(i))
 		promises[i] = heap.ValueRawObject(cx.evaluateModule(m))

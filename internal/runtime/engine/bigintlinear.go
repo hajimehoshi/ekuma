@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -42,7 +43,7 @@ func (cx *ExecutionContext) linearBigInt(op bytecode.Opcode, x, y []big.Word, xN
 		negative:  yNegative,
 	}
 	// One sign extension word covers the carry or borrow of a sum or difference.
-	z := make([]big.Word, max(len(x), len(y))+1)
+	z := poll.MakeSlice[big.Word](cx, max(len(x), len(y))+1)
 	var carry uint
 	for i := range len(z) {
 		cx.PollAt(int64(i))

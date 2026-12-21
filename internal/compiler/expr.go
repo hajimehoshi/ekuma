@@ -624,7 +624,7 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	if _, ok := e.(*ast.StringLit); !ok || adds < 2 {
 		return false
 	}
-	parts := make([]ast.Expr, adds+1)
+	parts := poll.MakeSlice[ast.Expr](f.c.poll, adds+1)
 	cur := ast.Expr(n)
 	for i := adds; i > 0; i-- {
 		f.c.step()
@@ -2615,7 +2615,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 		f.free(m)
 	}
 	litIdx := int32(len(f.f.ObjectLits))
-	keys := make([]int32, len(n.Properties))
+	keys := poll.MakeSlice[int32](f.c.poll, len(n.Properties))
 	copy(keys, keyIndices[:len(n.Properties)])
 	f.f.ObjectLits = append(f.f.ObjectLits, keys)
 	f.emit(bytecode.OpNewObjectLit, dst, litIdx, base)

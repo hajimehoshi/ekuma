@@ -630,7 +630,7 @@ func divSmall(poller poll.Poller, n string, d int64) (string, int64) {
 	if d == 1 {
 		return n, 0
 	}
-	q := make([]byte, 0, len(n))
+	q := poll.MakeSliceCap[byte](poller, 0, len(n))
 	var r int64
 	for i := 0; i < len(n); i++ {
 		if poller != nil && i&(scanStep-1) == scanStep-1 {
@@ -654,7 +654,7 @@ func mulSmall(poller poll.Poller, n string, m int64) string {
 	if m == 1 || n == "0" {
 		return n
 	}
-	out := make([]byte, len(n)+4)
+	out := poll.MakeSlice[byte](poller, len(n)+4)
 	var carry int64
 	for i := len(n) - 1; i >= 0; i-- {
 		if poller != nil && (len(n)-1-i)&(scanStep-1) == scanStep-1 {

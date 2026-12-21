@@ -5,6 +5,7 @@ package parser
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // toAssignTarget converts the left side of a plain assignment, or the head of a for-in or for-of
@@ -71,7 +72,7 @@ func (p *parser) toPattern(e ast.Expr, binding bool) ast.Pattern {
 			Span: e.Span,
 		}
 		if len(e.Elements) > 0 {
-			pat.Elements = make([]ast.Pattern, len(e.Elements))
+			pat.Elements = poll.MakeSlice[ast.Pattern](p.opts.Poll, len(e.Elements))
 		}
 		for i, elem := range e.Elements {
 			if elem == nil {

@@ -124,6 +124,11 @@ func (q Context) Poll() {
 	q.realm.Poll()
 }
 
+// ChargeAlloc is [heap.Poller.ChargeAlloc].
+func (q Context) ChargeAlloc(bytes int) {
+	q.realm.ChargeAlloc(bytes)
+}
+
 // intrinsic returns the intrinsic object id of q's realm, or nil when it is not initialized yet.
 // It does not initialize built-ins on demand.
 func (q Context) intrinsic(id heap.Intrinsic) *heap.Object {

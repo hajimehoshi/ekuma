@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -291,7 +292,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			name := p.(*ast.Identifier).Name
 			if prev := f.scope.lookup(name); prev != nil && prev.reg >= slots {
 				if b.ShadowedParams == nil {
-					b.ShadowedParams = make([]bool, nparams)
+					b.ShadowedParams = poll.MakeSlice[bool](c.poll, nparams)
 				}
 				b.ShadowedParams[prev.reg-slots] = true
 			}
@@ -706,7 +707,7 @@ func (f *fn) endsWithFlowEnd() bool {
 
 // paramNodes returns the parameters params as nodes.
 func paramNodes(c *compiler, params []ast.Pattern) []ast.Node {
-	nodes := make([]ast.Node, len(params))
+	nodes := poll.MakeSlice[ast.Node](c.poll, len(params))
 	for i, p := range params {
 		c.step()
 		nodes[i] = p
@@ -716,7 +717,7 @@ func paramNodes(c *compiler, params []ast.Pattern) []ast.Node {
 
 // bodyNodes returns the body of the function node as nodes.
 func bodyNodes(c *compiler, node *ast.Function) []ast.Node {
-	nodes := make([]ast.Node, 0, len(node.Body)+1)
+	nodes := poll.MakeSliceCap[ast.Node](c.poll, 0, len(node.Body)+1)
 	for _, s := range node.Body {
 		c.step()
 		nodes = append(nodes, s)

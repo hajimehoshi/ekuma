@@ -803,6 +803,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		return value.Undefined, false
 	}
 	for {
+		cx.PollStep()
 		v, ok := h.src.stepValue(cx)
 		if !ok {
 			h.src = iterRecord{}

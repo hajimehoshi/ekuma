@@ -277,7 +277,7 @@ const (
 // unit shifted left by one, with the low bit set when the code unit is the low surrogate of
 // the four-byte sequence at that byte.
 func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
-	cs := make([]uint32, 0, min(poll.Interval, len(s)/(3*checkpointInterval)+1))
+	cs := poll.MakeSliceCap[uint32](p, 0, min(poll.Interval, len(s)/(3*checkpointInterval)+1))
 	var pace poll.Pacer
 	var unit int
 	for i := 0; i < len(s); {

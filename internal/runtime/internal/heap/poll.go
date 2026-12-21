@@ -32,6 +32,10 @@ type Poller struct {
 	// Token lets *Poller satisfy poll.Mode without adding size (non-trailing zero-size field).
 	poll.Token
 
+	// allocDebt tracks cumulative allocation bytes since the last poll.
+	// Owned exclusively by the single JS agent goroutine.
+	allocDebt int
+
 	// interruptCause is the cause of the pending interruption.
 	interruptCause atomic.Pointer[error]
 
@@ -112,10 +116,45 @@ func PollerRecordPollIfTracking(p *Poller) {
 
 // Poll resumes a raised interruption or raises a pending request.
 func (p *Poller) Poll() {
+	p.allocDebt = 0
 	PollerPollYield(p)
 	if p.loadAttentionRaw() != 0 {
 		p.pollSlow()
 	}
+}
+
+// ChargeAlloc adds bytes to p's cumulative allocation debt and polls when the budget is reached.
+func (p *Poller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-p.allocDebt {
+		p.pollForAlloc()
+		return
+	}
+	p.allocDebt += bytes
+}
+
+//go:noinline
+func (p *Poller) pollForAlloc() {
+	p.Poll()
+}
+
+// PollerResetAllocDebt resets p's cumulative allocation debt after a poll.
+func PollerResetAllocDebt(p *Poller) {
+	p.allocDebt = 0
+}
+
+// PollerChargeAlloc adds bytes to p's cumulative allocation debt and reports whether a poll is due.
+func PollerChargeAlloc(p *Poller, bytes int) bool {
+	if bytes <= 0 {
+		return false
+	}
+	if bytes >= poll.Interval-p.allocDebt {
+		return true
+	}
+	p.allocDebt += bytes
+	return false
 }
 
 //go:noinline

@@ -1229,8 +1229,8 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 	}
 	// A radix sort by 16 bits at a time, which ends with the keys back in keys.
 	cx.Poll()
-	src, dst := keys, make([]heap.PropKey, len(keys))
-	count := make([]int, 1<<16)
+	src, dst := keys, poll.MakeSlice[heap.PropKey](cx, len(keys))
+	count := poll.MakeSlice[int](cx, 1<<16)
 	for shift := 0; shift < 32; shift += 16 {
 		clear(count)
 		for i, k := range src {

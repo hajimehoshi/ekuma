@@ -240,10 +240,11 @@ Long-running operations across parsing, compilation, execution, regular expressi
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk.
-Use `poll.MakeSlice` or `poll.MakeSliceCap` for dynamic slice allocations. They poll before
-reserving more than `poll.Interval` bytes. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the
-same byte budget when rebuilding sparse storage and poll during copying.
-Use `poll.BeforeAlloc` for other large reservations.
+Use `poll.MakeSlice`, `poll.MakeSliceCap`, or `poll.MakeMap` for dynamic allocations. They poll
+before reserving more than `poll.Interval` bytes and charge cumulative allocation debt on
+`heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget
+when rebuilding sparse storage and poll during copying.
+Use `poll.BeforeAllocFor` or `poll.BeforeAllocBytes` for other large reservations.
 Bound bulk operations in elements with `poll.ChunkFor[T]()` or the smaller `poll.Interval`
 for values and packed numbers. Reserve `poll.Chunk` for bytes.
 `wtf8.LimitedBuilder` counts bytes across successive writes.

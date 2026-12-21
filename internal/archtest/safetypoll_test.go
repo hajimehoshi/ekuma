@@ -850,6 +850,7 @@ func analyzeContextFreeAPINoPoll(
 
 	var pollerIfaceObj types.Object
 	var pollerPollMethod *types.Func
+	var allocChargerMethod *types.Func
 	var modePollMethod *types.Func
 	var noopTypeObj types.Object
 	var activeTypeObj types.Object
@@ -862,6 +863,15 @@ func analyzeContextFreeAPINoPoll(
 				for m := range iface.Methods() {
 					if m.Name() == "Poll" {
 						pollerPollMethod = m.Origin()
+					}
+				}
+			}
+		}
+		if tn, ok := pp.pkg.Scope().Lookup("AllocCharger").(*types.TypeName); ok {
+			if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+				for m := range iface.Methods() {
+					if m.Name() == "ChargeAlloc" {
+						allocChargerMethod = m.Origin()
 					}
 				}
 			}
@@ -1229,7 +1239,7 @@ func analyzeContextFreeAPINoPoll(
 				return
 			}
 			if obj, _, _ := types.LookupFieldOrMethod(typ, true, p.pkg, "Poll"); obj != nil {
-				if target, ok := used(obj).(*types.Func); ok && target != pollerPollMethod {
+				if target, ok := used(obj).(*types.Func); ok && target != pollerPollMethod && target != allocChargerMethod {
 					if target == modePollMethod {
 						for _, impl := range ifaceImpls(modePollMethod) {
 							addEdge(nd, pollNodeKey{fn: impl})
@@ -1532,7 +1542,7 @@ func analyzeContextFreeAPINoPoll(
 								ensureNode(targetKey)
 							}
 						}
-						if target != pollerPollMethod {
+						if target != pollerPollMethod && target != allocChargerMethod {
 							if recv := target.Signature().Recv(); recv != nil {
 								if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
 									for _, impl := range ifaceImpls(target) {
@@ -1650,9 +1660,11 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 		// ResumeInterruption propagates an already raised signal without observing pending requests.
 		forbiddenNames := []string{
 			"Poller.Poll",
+			"Poller.ChargeAlloc",
 			"PollerPollAtIndex",
 			"PollerRaise",
 			"agent.Poll",
+			"agent.ChargeAlloc",
 			"agent.PollAt",
 			"agent.PollStep",
 			"agent.Throw",

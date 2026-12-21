@@ -92,7 +92,7 @@ func parsePow2Digits(poller poll.Poller, s string, shift int) *big.Int {
 	if !ok {
 		return nil
 	}
-	words := make([]big.Word, wordCount)
+	words := poll.MakeSlice[big.Word](poller, wordCount)
 	var w big.Word
 	var n, wi int
 	for i := len(s) - 1; i >= 0; i-- {

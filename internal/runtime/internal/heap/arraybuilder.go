@@ -5,12 +5,11 @@ package heap
 
 import (
 	"math"
-	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
@@ -52,13 +51,10 @@ func RealmNewArrayBuilder(r *RealmPart, n int) ArrayBuilder {
 	return b
 }
 
-// SmallAddressSpace reports whether allocations must fit in a 32-bit address space.
-const SmallAddressSpace = strconv.IntSize == 32 || runtime.GOARCH == "wasm"
-
 // Use the same physical limit for both packed formats so any int32 array can
 // widen to float64 and two []Value buffers fit comfortably within a 32-bit address space.
 func denseSliceLimit() int {
-	if SmallAddressSpace {
+	if limits.SmallAddressSpace {
 		return 1 << 25
 	}
 	return min(math.MaxInt, MaxArrayIndex+1)
@@ -78,7 +74,7 @@ func MaxValueSliceLen() int64 {
 // ListLimit returns the maximum length for a slice of T within the active address-space budget.
 func ListLimit[T any]() int64 {
 	limit := MaxValueSliceLen()
-	if SmallAddressSpace {
+	if limits.SmallAddressSpace {
 		var item T
 		size := int64(unsafe.Sizeof(item))
 		if size == 0 {
@@ -95,17 +91,6 @@ func ListLimit[T any]() int64 {
 func MaxCollectionEntries() int {
 	const maxEntries = 1 << 24
 	return int(min(int64(maxEntries), MaxValueSliceLen()))
-}
-
-// MakeValues allocates a []Value slice of length n if 0 <= n <= MaxValueSliceLen.
-func MakeValues(n int64) ([]Value, bool) {
-	if n < 0 || n > maxDenseValueSliceLen.Load() {
-		return nil, false
-	}
-	if n == 0 {
-		return nil, true
-	}
-	return make([]Value, int(n)), true
 }
 
 // MakeValuesCap allocates a zero-length []Value slice with capacity n if 0 <= n <= MaxValueSliceLen.

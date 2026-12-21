@@ -83,14 +83,13 @@ func Clear[T any](cx *ExecutionContext, s []T) {
 // MakeValues allocates a []heap.Value of length n, throwing a RangeError when n exceeds
 // heap.MaxValueSliceLen.
 func MakeValues(cx *ExecutionContext, n int64) []heap.Value {
-	if n >= poll.Interval {
-		cx.Poll()
-	}
-	vals, ok := heap.MakeValues(n)
-	if !ok {
+	if n < 0 || n > heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
-	return vals
+	if n == 0 {
+		return nil
+	}
+	return poll.MakeSlice[heap.Value](cx, n)
 }
 
 func cloneValues(cx *ExecutionContext, src []heap.Value) []heap.Value {
@@ -102,14 +101,13 @@ func cloneValues(cx *ExecutionContext, src []heap.Value) []heap.Value {
 // MakeValuesCap allocates a zero-length []heap.Value with capacity n, throwing a RangeError
 // when n exceeds heap.MaxValueSliceLen.
 func MakeValuesCap(cx *ExecutionContext, n int64) []heap.Value {
-	if n >= poll.Interval {
-		cx.Poll()
-	}
-	vals, ok := heap.MakeValuesCap(n)
-	if !ok {
+	if n < 0 || n > heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
-	return vals
+	if n == 0 {
+		return nil
+	}
+	return poll.MakeSliceCap[heap.Value](cx, 0, n)
 }
 
 // MakeValuesInitialCap allocates a zero-length []heap.Value with a bounded initial capacity
@@ -130,8 +128,7 @@ func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
 		cx.ThrowRangeError("invalid array length")
 	}
 	room := min(limit, max(8, n+n/2))
-	poll.BeforeAlloc(cx, room)
-	grown := make([]S, len(list), room)
+	grown := poll.MakeSliceCap[S](cx, len(list), room)
 	Copy(cx, grown, list)
 	return grown
 }

@@ -360,8 +360,8 @@ func (vm *VM) checkContainerCycle(id containerID) {
 func (vm *VM) pushContainer(id containerID) int {
 	vm.valuePath = append(vm.valuePath, id)
 	if len(vm.valuePath) > valuePathLinearLimit && vm.valueMaps == nil {
-		vm.valueMaps = make(map[uintptr]struct{}, len(vm.valuePath))
-		vm.valueSliceElems = make(map[*any]struct{}, len(vm.valuePath))
+		vm.valueMaps = make(map[uintptr]struct{}, valuePathLinearLimit+1)
+		vm.valueSliceElems = make(map[*any]struct{}, valuePathLinearLimit+1)
 		for _, c := range vm.valuePath {
 			if c.mapPtr != 0 {
 				vm.valueMaps[c.mapPtr] = struct{}{}

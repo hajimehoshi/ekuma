@@ -811,7 +811,7 @@ func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
 	a := x.BigInt()
 	if len(a.Bits()) > poll.Interval {
 		cx.Poll()
-		z := make([]big.Word, len(a.Bits()))
+		z := poll.MakeSlice[big.Word](cx, len(a.Bits()))
 		for start, end := range poll.Ranges(cx, len(z), poll.Interval) {
 			poll.Copy(cx, z[start:end], a.Bits()[start:end])
 		}

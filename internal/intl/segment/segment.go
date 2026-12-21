@@ -231,7 +231,7 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 	const smallProps = 1 << 17
 	var ps []propertyIndex
 	if len(rs) <= smallProps || poller == nil {
-		ps = make([]propertyIndex, len(rs))
+		ps = poll.MakeSlice[propertyIndex](poller, len(rs))
 		for i, r := range rs {
 			if poller != nil && i%pollSteps == pollSteps-1 {
 				poller.Poll()
@@ -246,7 +246,7 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 			ps[i] = p
 		}
 	} else {
-		ps = make([]propertyIndex, 0, smallProps)
+		ps = poll.MakeSliceCap[propertyIndex](poller, 0, smallProps)
 		for i, r := range rs {
 			if i%pollSteps == 0 {
 				poller.Poll()

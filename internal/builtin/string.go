@@ -248,7 +248,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 			var ubuf [charactersOnStack]uint16
 			units := ubuf[:0]
 			if len(args) > len(ubuf) {
-				units = make([]uint16, 0, min(len(args), poll.Interval))
+				units = poll.MakeSliceCap[uint16](cx, 0, min(len(args), poll.Interval))
 			}
 			for j := range i {
 				cx.PollAt(int64(j))
@@ -272,7 +272,7 @@ func stringFromCodePoint(cx *engine.ExecutionContext, this value.Value, args []v
 	var buf [charactersOnStack]rune
 	points := buf[:0]
 	if len(args) > len(buf) {
-		points = make([]rune, 0, min(len(args), poll.Interval))
+		points = poll.MakeSliceCap[rune](cx, 0, min(len(args), poll.Interval))
 	}
 	for i, a := range args {
 		cx.PollAt(int64(i))

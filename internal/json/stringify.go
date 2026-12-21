@@ -467,7 +467,7 @@ func (w *writer) enter(o *rtvalue.Object) {
 		}
 	} else if len(w.stack) > stackSetThreshold {
 		if w.stackSet == nil {
-			w.stackSet = make(map[*rtvalue.Object]struct{}, len(w.stack)*2)
+			w.stackSet = poll.MakeMap[*rtvalue.Object, struct{}](cx, len(w.stack)*2)
 		}
 		for _, s := range w.stack {
 			w.stackSet[s] = struct{}{}
