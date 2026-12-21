@@ -983,11 +983,9 @@ func renderToBoolBranch(isLoop bool) string {
 		b.WriteString(`		if !t {
 			continue
 		}
-		if !heap.PollerInterrupted(&ag.space.Poller) {
-			pc = int(i.A)
-			continue
-		}
-	}
+`)
+		b.WriteString(renderFastBackedge("i.A"))
+		b.WriteString(`	}
 `)
 	} else {
 		b.WriteString(`		if t == (i.Op == bytecode.OpJumpIf) {
@@ -1031,10 +1029,11 @@ case bytecode.OpBitNot:
 		continue
 	}
 case bytecode.OpJump:
-	if int(i.A) >= pc || !heap.PollerInterrupted(&ag.space.Poller) {
+	if int(i.A) >= pc {
 		pc = int(i.A)
 		continue
 	}
+` + renderFastBackedge("i.A") + `
 `)
 	b.WriteString(renderToBoolBranch(false))
 	b.WriteString(`case bytecode.OpJumpIfNullish:
@@ -1111,21 +1110,35 @@ case bytecode.OpJumpIfInt:
 	return b.String()
 }
 
+func renderFastBackedge(target string) string {
+	return fmt.Sprintf(`if execFastBackedgeBudget > 0 {
+		backedgeBudget--
+		if backedgeBudget == 0 {
+			backedgeTarget = int(%s)
+			goto backedgePoll
+		}
+		pc = int(%s)
+		continue
+	}
+	if !heap.PollerInterrupted(&ag.space.Poller) {
+		pc = int(%s)
+		continue
+	}
+`, target, target, target)
+}
+
 func renderFastLoopCmpOps() string {
 	var b bytes.Buffer
 	b.WriteString(renderToBoolBranch(true))
+	backedge := renderFastBackedge("i.A")
 	for _, c := range cmpOps {
 		fmt.Fprintf(&b, `case bytecode.OpLoop%s:
 	if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
 		if !(x.Number() %s y.Number()) {
 			continue
 		}
-		if !heap.PollerInterrupted(&ag.space.Poller) {
-			pc = int(i.A)
-			continue
-		}
-	}
-`, c.suffix, c.goOp)
+		%s	}
+`, c.suffix, c.goOp, backedge)
 	}
 	for _, c := range cmpOps {
 		fmt.Fprintf(&b, `case bytecode.OpLoop%sK:
@@ -1133,46 +1146,26 @@ func renderFastLoopCmpOps() string {
 		if !(x.Number() %s fp.Consts()[i.C].Number()) {
 			continue
 		}
-		if !heap.PollerInterrupted(&ag.space.Poller) {
-			pc = int(i.A)
-			continue
-		}
-	}
-`, c.suffix, c.goOp)
+		%s	}
+`, c.suffix, c.goOp, backedge)
 	}
 	b.WriteString(`case bytecode.OpLoopSEqP:
 	if heap.ValueRawObject(regs[i.B]) != primObjects[i.C] {
 		continue
 	}
-	if !heap.PollerInterrupted(&ag.space.Poller) {
-		pc = int(i.A)
-		continue
-	}
-case bytecode.OpLoopSNeP:
+	` + backedge + `case bytecode.OpLoopSNeP:
 	if heap.ValueRawObject(regs[i.B]) == primObjects[i.C] {
 		continue
 	}
-	if !heap.PollerInterrupted(&ag.space.Poller) {
-		pc = int(i.A)
-		continue
-	}
-case bytecode.OpLoopNullish:
+	` + backedge + `case bytecode.OpLoopNullish:
 	if x := regs[i.B]; !x.IsNullish() && (i.C == 0 || !ag.madeHTMLDDA || !heap.ValueIsHTMLDDA(x)) {
 		continue
 	}
-	if !heap.PollerInterrupted(&ag.space.Poller) {
-		pc = int(i.A)
-		continue
-	}
-case bytecode.OpLoopNotNullish:
+	` + backedge + `case bytecode.OpLoopNotNullish:
 	if x := regs[i.B]; x.IsNullish() || i.C != 0 && ag.madeHTMLDDA && heap.ValueIsHTMLDDA(x) {
 		continue
 	}
-	if !heap.PollerInterrupted(&ag.space.Poller) {
-		pc = int(i.A)
-		continue
-	}
-`)
+	` + backedge)
 	return b.String()
 }
 

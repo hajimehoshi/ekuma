@@ -22,6 +22,8 @@ import (
 //
 //go:noinline
 func (ag *agent) execFast(stop int, fp *heap.FuncProto, pc int, regs []heap.Value) (*heap.FuncProto, int, []heap.Value) {
+	backedgeBudget := 1
+	var backedgeTarget int
 outer:
 	//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 	for {
@@ -1742,6 +1744,15 @@ outer:
 								}
 								pc++
 								if k < y.Number() {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
 									if heap.PollerInterrupted(&ag.space.Poller) {
 										goto slow
 									}
@@ -1758,6 +1769,15 @@ outer:
 									}
 									pc++
 									if k <= y.Number() {
+										if execFastBackedgeBudget > 0 {
+											backedgeBudget--
+											if backedgeBudget == 0 {
+												backedgeTarget = int(n.A)
+												goto backedgePoll
+											}
+											pc = int(n.A)
+											continue
+										}
 										if heap.PollerInterrupted(&ag.space.Poller) {
 											goto slow
 										}
@@ -1771,6 +1791,15 @@ outer:
 								}
 								pc++
 								if k < fp.Consts()[n.C].Number() {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
 									if heap.PollerInterrupted(&ag.space.Poller) {
 										goto slow
 									}
@@ -1783,6 +1812,15 @@ outer:
 								}
 								pc++
 								if k <= fp.Consts()[n.C].Number() {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
 									if heap.PollerInterrupted(&ag.space.Poller) {
 										goto slow
 									}
@@ -1793,7 +1831,19 @@ outer:
 						}
 						goto loopStep
 					}
-					if fuse3 && !heap.PollerInterrupted(&ag.space.Poller) {
+					if fuse3 {
+						if execFastBackedgeBudget > 0 {
+							backedgeBudget--
+							if backedgeBudget == 0 {
+								if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+									backedgeBudget = 1
+									continue
+								}
+								backedgeBudget = execFastBackedgeBudget
+							}
+						} else if heap.PollerInterrupted(&ag.space.Poller) {
+							continue
+						}
 						n := &code[pc]
 						n2 := &code[pc+1]
 						if y := heap.ObjectFn(ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].cl).Upvals()[n.B].Get(); y.IsNumber() {
@@ -1843,6 +1893,15 @@ outer:
 							}
 							pc++
 							if k >= fp.Consts()[n.C].Number() {
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										backedgeTarget = int(n.A)
+										goto backedgePoll
+									}
+									pc = int(n.A)
+									continue
+								}
 								if heap.PollerInterrupted(&ag.space.Poller) {
 									goto slow
 								}
@@ -1855,6 +1914,15 @@ outer:
 							}
 							pc++
 							if k > fp.Consts()[n.C].Number() {
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										backedgeTarget = int(n.A)
+										goto backedgePoll
+									}
+									pc = int(n.A)
+									continue
+								}
 								if heap.PollerInterrupted(&ag.space.Poller) {
 									goto slow
 								}
@@ -1867,6 +1935,15 @@ outer:
 							}
 							pc++
 							if k != 0 && k == k {
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										backedgeTarget = int(n.A)
+										goto backedgePoll
+									}
+									pc = int(n.A)
+									continue
+								}
 								if heap.PollerInterrupted(&ag.space.Poller) {
 									goto slow
 								}
@@ -1961,6 +2038,15 @@ outer:
 						}
 						pc++
 						if k > fp.Consts()[n.C].Number() {
+							if execFastBackedgeBudget > 0 {
+								backedgeBudget--
+								if backedgeBudget == 0 {
+									backedgeTarget = int(n.A)
+									goto backedgePoll
+								}
+								pc = int(n.A)
+								continue
+							}
 							if heap.PollerInterrupted(&ag.space.Poller) {
 								goto slow
 							}
@@ -2259,10 +2345,24 @@ outer:
 					continue
 				}
 			case bytecode.OpJump:
-				if int(i.A) >= pc || !heap.PollerInterrupted(&ag.space.Poller) {
+				if int(i.A) >= pc {
 					pc = int(i.A)
 					continue
 				}
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(i.A)
+						goto backedgePoll
+					}
+					pc = int(i.A)
+					continue
+				}
+				if !heap.PollerInterrupted(&ag.space.Poller) {
+					pc = int(i.A)
+					continue
+				}
+
 			case bytecode.OpJumpIf, bytecode.OpJumpIfNot:
 				v := regs[i.B]
 				t, known := false, true
@@ -2604,7 +2704,15 @@ outer:
 					op, a, b, cArg, fuse = bytecode.OpCall, n.A, n.B, n.C, n.FuseNext()
 					pc++
 				}
-				if heap.PollerInterrupted(&ag.space.Poller) {
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+							break
+						}
+						backedgeBudget = execFastBackedgeBudget
+					}
+				} else if heap.PollerInterrupted(&ag.space.Poller) {
 					break
 				}
 				// f is the callee and first the register of its first argument. The this value is in
@@ -3574,6 +3682,15 @@ outer:
 					if !t {
 						continue
 					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
+						continue
+					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
 						pc = int(i.A)
 						continue
@@ -3582,6 +3699,15 @@ outer:
 			case bytecode.OpLoopLt:
 				if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
 					if !(x.Number() < y.Number()) {
+						continue
+					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
 						continue
 					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3594,6 +3720,15 @@ outer:
 					if !(x.Number() <= y.Number()) {
 						continue
 					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
+						continue
+					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
 						pc = int(i.A)
 						continue
@@ -3602,6 +3737,15 @@ outer:
 			case bytecode.OpLoopGt:
 				if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
 					if !(x.Number() > y.Number()) {
+						continue
+					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
 						continue
 					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3614,6 +3758,15 @@ outer:
 					if !(x.Number() >= y.Number()) {
 						continue
 					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
+						continue
+					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
 						pc = int(i.A)
 						continue
@@ -3622,6 +3775,15 @@ outer:
 			case bytecode.OpLoopLtK:
 				if x := regs[i.B]; x.IsNumber() {
 					if !(x.Number() < fp.Consts()[i.C].Number()) {
+						continue
+					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
 						continue
 					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3634,6 +3796,15 @@ outer:
 					if !(x.Number() <= fp.Consts()[i.C].Number()) {
 						continue
 					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
+						continue
+					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
 						pc = int(i.A)
 						continue
@@ -3642,6 +3813,15 @@ outer:
 			case bytecode.OpLoopGtK:
 				if x := regs[i.B]; x.IsNumber() {
 					if !(x.Number() > fp.Consts()[i.C].Number()) {
+						continue
+					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
 						continue
 					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3654,6 +3834,15 @@ outer:
 					if !(x.Number() >= fp.Consts()[i.C].Number()) {
 						continue
 					}
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = int(i.A)
+							goto backedgePoll
+						}
+						pc = int(i.A)
+						continue
+					}
 					if !heap.PollerInterrupted(&ag.space.Poller) {
 						pc = int(i.A)
 						continue
@@ -3661,6 +3850,15 @@ outer:
 				}
 			case bytecode.OpLoopSEqP:
 				if heap.ValueRawObject(regs[i.B]) != primObjects[i.C] {
+					continue
+				}
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(i.A)
+						goto backedgePoll
+					}
+					pc = int(i.A)
 					continue
 				}
 				if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3671,6 +3869,15 @@ outer:
 				if heap.ValueRawObject(regs[i.B]) == primObjects[i.C] {
 					continue
 				}
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(i.A)
+						goto backedgePoll
+					}
+					pc = int(i.A)
+					continue
+				}
 				if !heap.PollerInterrupted(&ag.space.Poller) {
 					pc = int(i.A)
 					continue
@@ -3679,12 +3886,30 @@ outer:
 				if x := regs[i.B]; !x.IsNullish() && (i.C == 0 || !ag.madeHTMLDDA || !heap.ValueIsHTMLDDA(x)) {
 					continue
 				}
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(i.A)
+						goto backedgePoll
+					}
+					pc = int(i.A)
+					continue
+				}
 				if !heap.PollerInterrupted(&ag.space.Poller) {
 					pc = int(i.A)
 					continue
 				}
 			case bytecode.OpLoopNotNullish:
 				if x := regs[i.B]; x.IsNullish() || i.C != 0 && ag.madeHTMLDDA && heap.ValueIsHTMLDDA(x) {
+					continue
+				}
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(i.A)
+						goto backedgePoll
+					}
+					pc = int(i.A)
 					continue
 				}
 				if !heap.PollerInterrupted(&ag.space.Poller) {
@@ -3774,6 +3999,14 @@ outer:
 			ag.sp = ag.frames.blocks[uint(ag.frames.depth-1)>>frameBlockShift][uint(ag.frames.depth-1)&frameBlockMask].top()
 			return fp, pc - 1, regs[:len(regs):len(regs)]
 
+		backedgePoll:
+			backedgeBudget = execFastBackedgeBudget
+			if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+				goto slow
+			}
+			pc = backedgeTarget
+			continue
+
 		addLoadedIfAdd:
 			if code[pc].Op != bytecode.OpAdd {
 				continue
@@ -3845,6 +4078,15 @@ outer:
 			}
 			pc++
 			if taken {
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						backedgeTarget = int(n.A)
+						goto backedgePoll
+					}
+					pc = int(n.A)
+					continue
+				}
 				if heap.PollerInterrupted(&ag.space.Poller) {
 					goto slow
 				}

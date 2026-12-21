@@ -72,6 +72,12 @@ func PollerHasStop(p *Poller) bool        { return p.loadAttentionRaw()&attentio
 func PollerHasInterrupt(p *Poller) bool   { return p.loadAttentionRaw()&attentionInterrupt != 0 }
 func PollerInterrupted(p *Poller) bool    { return p.loadAttentionTick()&attentionInterrupt != 0 }
 
+// PollerBackedgeInterrupted yields when required by the platform and reports whether an interruption is pending.
+func PollerBackedgeInterrupted(p *Poller) bool {
+	PollerPollYield(p)
+	return p.loadAttentionRaw()&attentionInterrupt != 0
+}
+
 func PollerSetInterrupted(p *Poller, v bool) {
 	if v {
 		p.setAttention(attentionInterrupt)

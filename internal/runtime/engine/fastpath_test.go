@@ -64,6 +64,7 @@ var fastPathCalls = map[string]bool{
 	"heap.HasElem4":                         true,
 	"heap.HasElem8":                         true,
 	"heap.PollerInterrupted":                true,
+	"heap.PollerBackedgeInterrupted":        true,
 	"heap.ObjectAllowsDirectElementChanges": true,
 	"heap.ObjectClass":                      true,
 	"heap.ObjectFn":                         true,
