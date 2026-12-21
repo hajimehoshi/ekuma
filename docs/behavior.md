@@ -82,3 +82,7 @@
 - `ParseScript`, `ParseUnboundScript`, `ParseModule`, `ParseUnboundModule`, and `ParseJSONModule`
   may retain slices of the input `src` string. Callers passing a small slice of a much larger
   backing string can pass `strings.Clone(src)` to release the backing array.
+- `Array.prototype.sort` returns the converted receiver immediately after reading `length` when
+  the length is less than two, without reading, writing, or deleting indexed properties, per
+  ECMA-262 `Array.prototype.sort` step 4 (`Array.prototype.toSorted` still reads element `0` to
+  build the returned array).

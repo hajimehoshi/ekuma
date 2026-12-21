@@ -1282,7 +1282,3 @@ test/webkit/fast/js/basic-strict-mode.js
 # Ekuma parses "1 January -1 UTC" as year -1. V8 expects an invalid date
 # and a RangeError from toISOString().
 test/webkit/fast/js/date-toisostring.js
-
-# Array.prototype.sort writes the sorted element back with Set. V8 leaves
-# index 0 inherited when sorting an array-like object with one element.
-test/webkit/fast/js/array-functions-non-arrays.js

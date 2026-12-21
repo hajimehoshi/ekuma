@@ -1370,6 +1370,9 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
+	if n < 2 {
+		return value.ObjectValue(o)
+	}
 	capHint := limits.NarrowInt(min(n, int64(value.ElementCount(value.ObjectValue(o))), value.MaxValueSliceLen()))
 	vals := cx.TakeValueScratch(capHint)
 	defer func() { cx.PutValueScratch(vals) }()
