@@ -440,11 +440,11 @@ test/mjsunit/regress/regress-crbug-422858.js
 # property. d8 throws ReferenceError and leaves the property inherited.
 test/mjsunit/regress/regress-crbug-1105383.js
 
-# Annex B.3.2.1 preserves the arguments binding outside a block declaring a
-# function named arguments. V8 expects the function to replace the arguments
-# object.
+# The shadowArguments case passes, but noHoistingThroughNestedFunctions expects
+# an inner sloppy block function to hoist through an outer sloppy block
+# function (B.3.2.6), and the file also asserts V8's BUG(v8:4451) and
+# BUG(v8:4452) behavior on global properties.
 test/mjsunit/es6/block-sloppy-function.js
-test/mjsunit/regress/regress-declare-arguments-maybe-assigned.js
 
 # Sloppy functions have implementation-defined legacy arguments and caller
 # properties. V8 expects the original argument value through f.arguments and

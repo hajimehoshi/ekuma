@@ -6,8 +6,9 @@ description: "block-level function arguments and parameter expressions"
 flags: [noStrict]
 ---*/
 
-// A parameter expression keeps the arguments object even with a function named
-// arguments, and so stops the block-level function from being hoisted.
+// Under current ECMA-262 FunctionDeclarationInstantiation and Annex B.3.2.1,
+// only a formal parameter named arguments suppresses block-level hoisting; the
+// implicit arguments object does not, even with parameter expressions.
 function f(a = 0) {
 	function arguments() { return "top"; }
 	{ function arguments() { return "block"; } }
@@ -18,5 +19,5 @@ function g({a}) {
 	{ function arguments() { return "block"; } }
 	return arguments();
 }
-assert.sameValue(f(), "top");
+assert.sameValue(f(), "block");
 assert.sameValue(g({}), "block");

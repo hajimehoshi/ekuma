@@ -14,12 +14,14 @@ test/intl402/Temporal/ZonedDateTime/links.js
 # implementation. The test expects fdlibm's precision.
 test/staging/sm/Math/sinh-approx.js
 
-# Ekuma follows ECMA-262 Annex B and preserves the arguments object when a block
-# declares a function named arguments. These tests expect the function to replace
-# the arguments object, as in SpiderMonkey. The Annex B behavior is checked by
-# test/annexB/language/function-code/block-decl-func-skip-arguments.js.
-test/staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js
-test/staging/sm/regress/regress-602621.js
+# Ekuma follows current ECMA-262 FunctionDeclarationInstantiation and Annex
+# B.3.2.1, where parameterNames contains only formal parameter names and not the
+# implicit arguments binding, so a sloppy block-level function named arguments
+# still assigns to the outer arguments binding when evaluated. This pinned 2017
+# test expects the old ES2017 rule that appended "arguments" to parameterNames
+# and suppressed the assignment. Remove this entry when test262 updates the test
+# (tc39/test262#5113).
+test/annexB/language/function-code/block-decl-func-skip-arguments.js
 
 # Ekuma follows ECMA-262 §11.2.2 ("All parts of a ClassDeclaration or a
 # ClassExpression are strict mode code") together with TC39 proposal-decorators,

@@ -682,6 +682,20 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 				if paramNames[d.Name] {
 					continue
 				}
+				if !n.Arrow && needsArgs && d.Name == "arguments" {
+					if fi.argsBinding == NoBinding {
+						continue
+					}
+					r.t.bindings[fi.argsBinding].flags |= bfRedeclared
+					if !hasParamExprs {
+						r.t.decls[scopeDeclKey{
+							scope: sc,
+							name:  d.Name,
+							param: false,
+						}] = fi.argsBinding
+						continue
+					}
+				}
 				r.declare(sc, d.Name, bindVar, false, r.fnDepth, 0)
 			case ast.DeclVar, ast.DeclFunction:
 				if paramNames[d.Name] {

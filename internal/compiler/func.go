@@ -464,6 +464,12 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			if paramNames[d.Name] {
 				break
 			}
+			// Annex B.3.2.1 does not create a new var binding named "arguments" when the
+			// function has an implicit arguments object. If nothing can observe arguments,
+			// skip creating an outer binding.
+			if !node.Arrow && needsArgs && d.Name == "arguments" && fi.argsBinding == NoBinding {
+				break
+			}
 			b := f.declare(d.Name, bindVar)
 			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclVar:

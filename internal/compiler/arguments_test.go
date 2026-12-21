@@ -152,6 +152,18 @@ func TestNonSimpleParamsNeedsArgs(t *testing.T) {
 			wantOpArgs: true,
 			wantExtra:  true,
 		},
+		{
+			name:       "sloppy block function arguments without reference",
+			src:        `function f() { { function arguments() {} } return 1; }`,
+			wantOpArgs: false,
+			wantExtra:  false,
+		},
+		{
+			name:       "sloppy block function arguments with parameter expression without reference",
+			src:        `function f(a = 0) { { function arguments() {} } return a; }`,
+			wantOpArgs: false,
+			wantExtra:  false,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
