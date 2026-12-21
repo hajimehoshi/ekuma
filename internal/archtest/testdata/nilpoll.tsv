@@ -40,11 +40,11 @@ runtime/engine.dedupCleanupTable.detachOwner	runs on Go runtime.Cleanup goroutin
 runtime/engine.finalizationQueue.detachRegistry	runs on Go runtime.Cleanup goroutine after GC with no execution context
 runtime/engine.finalizationQueue.pop	runs under finalizationQueue.mu lock; cannot panic with InterruptSignal
 runtime/internal/heap.Error.Error	context-free public Go API (ScriptError.Error)
-runtime/internal/heap.ErrorData.stackStringUnpolled	context-free public Go API (Error.Error)
 runtime/internal/heap.IsCanonicalNumericString	bounded numeric property key string
 runtime/internal/heap.Object.shareShape	FinishBuiltins realm initialization on bounded built-in shapes
 runtime/internal/heap.ObjectStringLength	lazy scans are bounded to poll.Chunk bytes; larger strings cache ASCII and UTF-16 length on construction and extension
 runtime/internal/heap.displayBigInt	bounded to maxDisplayBigIntBits
+runtime/internal/heap.errorStackString	context-free public Go API (Error.Error)
 runtime/quiet.findLiteral	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.isWellFormedBounded	bounded to maxRegExpKernelBytes (64 KiB)
 temporal.CanonicalizeCalendar	bounded to maxCalendarIDLen (32 bytes)

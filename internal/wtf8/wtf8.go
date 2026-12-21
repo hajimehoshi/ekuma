@@ -43,29 +43,37 @@ func NewBackedString(poller poll.Poller, s string, backing int) BackedString {
 	}
 }
 
-// Clone returns a fresh copy of s, polling poller periodically on large inputs.
-func Clone[S ~string](poller poll.Poller, s S) S {
+// CloneMode returns a fresh copy of s, polling p periodically on large inputs when polling is enabled.
+func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	if len(s) == 0 {
 		return ""
 	}
-	if poller == nil || len(s) <= poll.Chunk {
+	if !poll.Enabled[P]() || len(s) <= poll.Chunk {
 		return S(strings.Clone(string(s)))
 	}
-	poller.Poll()
+	p.Poll()
 	var b strings.Builder
 	b.Grow(len(s))
 	for len(s) > poll.Chunk {
 		b.WriteString(string(s[:poll.Chunk]))
 		s = s[poll.Chunk:]
-		poller.Poll()
+		p.Poll()
 	}
 	b.WriteString(string(s))
 	return S(b.String())
 }
 
+// Clone returns a fresh copy of s, polling poller periodically on large inputs.
+func Clone[S ~string](poller poll.Poller, s S) S {
+	if poller == nil {
+		return CloneMode(poll.Noop{}, s)
+	}
+	return CloneMode(poll.Active{Poller: poller}, s)
+}
+
 // CloneUnpolled returns a fresh copy of s without polling for interruptions.
 func CloneUnpolled(s String) String {
-	return String(strings.Clone(string(s)))
+	return CloneMode(poll.Noop{}, s)
 }
 
 const (
@@ -323,20 +331,30 @@ func AppendRune(b []byte, r rune) []byte {
 	return utf8.AppendRune(b, r)
 }
 
-// Len returns the length of s in UTF-16 code units, checking for interruption during long scans.
-func Len(poller poll.Poller, s String) int {
+// LenMode returns the length of s in UTF-16 code units, polling p during long scans when enabled.
+func LenMode[P poll.Mode](p P, s String) int {
 	var n int
-	// lenChunk counts leading and continuation bytes independently, even across a cut.
-	for len(s) > pollChunk && poller != nil {
-		n += lenChunk(s[:pollChunk])
-		s = s[pollChunk:]
-		poller.Poll()
+	if poll.Enabled[P]() {
+		// lenChunk counts leading and continuation bytes independently, even across a cut.
+		for len(s) > pollChunk {
+			n += lenChunk(s[:pollChunk])
+			s = s[pollChunk:]
+			p.Poll()
+		}
 	}
 	return n + lenChunk(s)
 }
 
+// Len returns the length of s in UTF-16 code units, checking for interruption during long scans.
+func Len(poller poll.Poller, s String) int {
+	if poller == nil {
+		return LenMode(poll.Noop{}, s)
+	}
+	return LenMode(poll.Active{Poller: poller}, s)
+}
+
 // LenUnpolled returns the UTF-16 length of s without polling.
-func LenUnpolled(s String) int { return lenChunk(s) }
+func LenUnpolled(s String) int { return LenMode(poll.Noop{}, s) }
 
 // lenChunk returns the length of s in UTF-16 code units.
 func lenChunk(s String) int {

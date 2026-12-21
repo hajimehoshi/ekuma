@@ -13,20 +13,20 @@ import (
 // callableExceptions are the fields and parameters of TestQuietCallables that can hold a function or
 // a value with methods, with the reasons. The caller of a function answers for what it passes.
 var callableExceptions = map[string]string{
-	"runtime/internal/heap.Error.goErr":                            "kept for the host",
-	"runtime/internal/heap.ErrorData.goErr":                        "kept for the host",
-	"(*runtime/internal/heap.ErrorData).SetGoErr.err":              "kept for the host",
-	"runtime/internal/heap.Poller.interruptCause":                  "kept for the host",
-	"runtime/internal/heap.PollerSetInterruptCause.cause":          "kept for the host",
-	"runtime/internal/heap.PollAllocCounter":                       "test-only poll watchdog allocation reader",
-	"runtime/internal/heap.pollWatchdog.allocCounter":              "test-only poll watchdog allocation reader",
-	"runtime/internal/heap.PollerStartPollWatchdog.allocCounter":   "test-only poll watchdog allocation reader",
-	"runtime/internal/heap.InterruptSignal.Cause":                  "kept for the host",
-	"regexp.Matcher.poller":                                        "quiet passes the context of each match",
-	"(*runtime/internal/heap.sweptTable[K, V]).put.keep":           "the storage package passes it",
-	"(*runtime/internal/heap.sweptTable[K, V]).putUnpolled.keep":   "the storage package passes it",
-	"(*runtime/internal/heap.sweptTable[K, V]).sweep.keep":         "the storage package passes it",
-	"(*runtime/internal/heap.sweptTable[K, V]).sweepUnpolled.keep": "the storage package passes it",
+	"runtime/internal/heap.Error.goErr":                          "kept for the host",
+	"runtime/internal/heap.ErrorData.goErr":                      "kept for the host",
+	"(*runtime/internal/heap.ErrorData).SetGoErr.err":            "kept for the host",
+	"runtime/internal/heap.Poller.interruptCause":                "kept for the host",
+	"runtime/internal/heap.PollerSetInterruptCause.cause":        "kept for the host",
+	"runtime/internal/heap.PollAllocCounter":                     "test-only poll watchdog allocation reader",
+	"runtime/internal/heap.pollWatchdog.allocCounter":            "test-only poll watchdog allocation reader",
+	"runtime/internal/heap.PollerStartPollWatchdog.allocCounter": "test-only poll watchdog allocation reader",
+	"runtime/internal/heap.InterruptSignal.Cause":                "kept for the host",
+	"regexp.Matcher.poller":                                      "quiet passes the context of each match",
+	"(*runtime/internal/heap.sweptTable[K, V]).put.keep":         "the storage package passes it",
+	"(*runtime/internal/heap.sweptTable[K, V]).sweep.keep":       "the storage package passes it",
+	"runtime/internal/heap.sweptTablePut.keep":                   "the storage package passes it",
+	"runtime/internal/heap.sweptTableSweep.keep":                 "the storage package passes it",
 }
 
 func isPollPoller(typ types.Type) bool {

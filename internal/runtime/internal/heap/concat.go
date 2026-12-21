@@ -381,18 +381,13 @@ func ObjectExtendDequeExclusiveJoined(o *Object, poller poll.Poller, d *DequeBuf
 	o.cacheLargeString(poller)
 }
 
-// sameStrings reports whether the strings a and b have the same contents.
-func sameStrings(p poll.Poller, a, b *Object) bool {
+// sameStringsMode reports whether the strings a and b have the same contents.
+func sameStringsMode[P poll.Mode](p P, a, b *Object) bool {
 	x, y := ObjectRawString(a), ObjectRawString(b)
-	if len(x) <= PollChunk || p == nil {
+	if !poll.Enabled[P]() || len(x) <= PollChunk {
 		return x == y
 	}
 	return wtf8.Equal(p, x, y)
-}
-
-// sameStringsUnpolled reports whether the strings a and b have the same contents.
-func sameStringsUnpolled(a, b *Object) bool {
-	return ObjectRawString(a) == ObjectRawString(b)
 }
 
 func copyString[S ~string](p *Poller, dst []byte, src S) {

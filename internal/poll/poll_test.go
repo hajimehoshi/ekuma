@@ -140,3 +140,54 @@ func TestShrinkMap(t *testing.T) {
 		t.Error("rebuilt map lost entries")
 	}
 }
+
+type customMode struct {
+	poll.Token
+	polls int
+}
+
+func (c *customMode) Poll() {
+	c.polls++
+}
+
+func TestMode(t *testing.T) {
+	t.Parallel()
+	if poll.Enabled[poll.Noop]() {
+		t.Error("Enabled[Noop]() = true, want false")
+	}
+	if !poll.Enabled[poll.Active]() {
+		t.Error("Enabled[Active]() = false, want true")
+	}
+	if !poll.Enabled[*customMode]() {
+		t.Error("Enabled[*customMode]() = false, want true")
+	}
+
+	var noop poll.Noop
+	noop.Poll()
+
+	var nilActive poll.Active
+	nilActive.Poll()
+
+	var activeCalls int
+	active := poll.Active{
+		Poller: poll.Func(func() {
+			activeCalls++
+		}),
+	}
+	var pacer poll.Pacer
+	for range poll.Interval {
+		poll.Step(&pacer, active)
+	}
+	if activeCalls != 1 {
+		t.Errorf("activeCalls = %d, want 1", activeCalls)
+	}
+
+	custom := &customMode{}
+	var customPacer poll.Pacer
+	for range poll.Interval {
+		poll.Step(&customPacer, custom)
+	}
+	if custom.polls != 1 {
+		t.Errorf("custom.polls = %d, want 1", custom.polls)
+	}
+}

@@ -17,30 +17,18 @@ import (
 
 // IsStrictlyEqual implements IsStrictlyEqual.
 func IsStrictlyEqual(p poll.Poller, a, b Value) bool {
-	if a.o == numberObject || b.o == numberObject {
-		return a.o == b.o && a.n == b.n
+	if p == nil {
+		return isStrictlyEqual(poll.Noop{}, a, b)
 	}
-	if ValueIsShortString(a) || ValueIsShortString(b) {
-		return a.IsString() && b.IsString() && len(ObjectRawString(a.o)) == len(ObjectRawString(b.o)) && math.Float64bits(a.n) == math.Float64bits(b.n)
-	}
-	if a.o == b.o {
-		return a.o != bigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
-	}
-	if a.o == nil || b.o == nil || a.o.kind != b.o.kind {
-		return false
-	}
-	switch a.o.kind {
-	case KindString:
-		return sameStrings(p, a.o, b.o)
-	case KindBigInt:
-		// A BigInt that fits in an int64 never equals one that does not.
-		return a.o != bigInt64Object && b.o != bigInt64Object && CompareBigInts(p, a.o.heapBigInt(), b.o.heapBigInt()) == 0
-	}
-	return false
+	return isStrictlyEqual(poll.Active{Poller: p}, a, b)
 }
 
 // IsStrictlyEqualUnpolled implements IsStrictlyEqual without mutating or polling strings.
 func IsStrictlyEqualUnpolled(a, b Value) bool {
+	return isStrictlyEqual(poll.Noop{}, a, b)
+}
+
+func isStrictlyEqual[P poll.Mode](p P, a, b Value) bool {
 	if a.o == numberObject || b.o == numberObject {
 		return a.o == b.o && a.n == b.n
 	}
@@ -55,10 +43,10 @@ func IsStrictlyEqualUnpolled(a, b Value) bool {
 	}
 	switch a.o.kind {
 	case KindString:
-		return sameStringsUnpolled(a.o, b.o)
+		return sameStringsMode(p, a.o, b.o)
 	case KindBigInt:
 		// A BigInt that fits in an int64 never equals one that does not.
-		return a.o != bigInt64Object && b.o != bigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
+		return a.o != bigInt64Object && b.o != bigInt64Object && compareBigInts(p, a.o.heapBigInt(), b.o.heapBigInt()) == 0
 	}
 	return false
 }
@@ -215,8 +203,15 @@ func CompareStrings(poller poll.Poller, a, b Value) int {
 
 // CompareBigInts returns the sign of x minus y.
 func CompareBigInts(p poll.Poller, x, y *big.Int) int {
+	if p == nil {
+		return compareBigInts(poll.Noop{}, x, y)
+	}
+	return compareBigInts(poll.Active{Poller: p}, x, y)
+}
+
+func compareBigInts[P poll.Mode](p P, x, y *big.Int) int {
 	a, b := x.Bits(), y.Bits()
-	if len(a) <= poll.Interval || len(a) != len(b) || x.Sign() != y.Sign() || p == nil {
+	if !poll.Enabled[P]() || len(a) <= poll.Interval || len(a) != len(b) || x.Sign() != y.Sign() {
 		return x.Cmp(y)
 	}
 	for i, v := range slices.Backward(a) {

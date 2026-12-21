@@ -44,8 +44,8 @@ Supporting packages follow the same layering:
 - **Leaf primitives and utilities**: `internal/limits` defines target-dependent memory and recursion
   ceilings (`MaxBufferLength`, `SmallAddressSpace`, `ShouldDetach`); `internal/cache` provides
   generic bounded caches (`TwoGen`, `SizedFIFO`);
-  `internal/poll` defines cooperative interruption polling (`Poller`, `Pacer`, `Copy`, `Clear`,
-  `Ranges`, `SortFunc`); `internal/wtf8` implements WTF-8 strings (`Slice`, `Chunks`,
+  `internal/poll` defines cooperative interruption polling (`Poller`, `Mode`, `Noop`, `Active`,
+  `Token`, `Enabled`, `Pacer`, `Step`, `Copy`, `Clear`, `Ranges`, `SortFunc`); `internal/wtf8` implements WTF-8 strings (`Slice`, `Chunks`,
   `LimitedBuilder`); `internal/shortstrings` packs short strings into a 64-bit word;
   `internal/xstrings` holds string casing and search helpers; `internal/xmath` and
   `internal/numconv` implement ECMAScript math and number parsing/formatting; `internal/element`
@@ -253,10 +253,16 @@ constants. Bound the step by the remaining length before adding it to an index.
 The default function or method name is always the polled version (taking `poll.Poller` as its first
 parameter in lower-level packages such as `internal/wtf8`, or using the realm/context poller in
 `internal/runtime/internal/heap` and `internal/runtime/engine`). Do not add `*Poll` or `*Polled`
-variants of operations. When a context-free exported Go API (or lazy built-in initialization
-reachable from one) requires a statically poll-free path (enforced by `TestContextFreeAPINoPoll`),
-name the dedicated helper with an `Unpolled` suffix (such as `wtf8.CloneUnpolled` or
-`RealmPart.InternUnpolled`) and restrict its use to those context-free paths.
+variants of operations. When an operation is shared between polled paths and a statically poll-free
+context-free exported Go API (or lazy built-in initialization reachable from one), implement it once
+as a generic helper parameterized by `[P poll.Mode]` rather than duplicating the body: polled paths
+instantiate `P` with `*heap.Poller`, `*engine.ExecutionContext`, or `poll.Active`, while context-free
+paths instantiate `P` with `poll.Noop{}` and guard polling-only branches with `poll.Enabled[P]()`.
+`TestContextFreeAPINoPoll` resolves generic `poll.Mode` instantiations via `go/types`
+`info.Instances`, permitting `poll.Noop` while keeping non-`Noop` instantiations forbidden on
+context-free paths. Thin `*Unpolled` wrappers (such as `wtf8.CloneUnpolled` or
+`RealmPart.InternUnpolled`) may be retained only where a named entry point improves call-site
+clarity, and remain restricted to context-free paths (`TestUnpolledCallerBoundary`).
 
 Ekuma trusts the Go host. The entry points in `boundary.go` check ownership in a single
 pass over arguments or callback results. A foreign `Value` or `*Module` causes a panic

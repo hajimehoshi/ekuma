@@ -7,8 +7,48 @@ package poll
 
 import (
 	"iter"
+	"maps"
 	"unsafe"
 )
+
+// Mode is a compile-time polling capability.
+// Concrete pollers embed [Token] or wrap a [Poller] with [Active]; [Noop] disables polling.
+type Mode interface {
+	Poll()
+	isPollMode()
+}
+
+// Token may be embedded by concrete pollers to satisfy [Mode].
+type Token struct{}
+
+func (Token) isPollMode() {}
+
+// Noop is a zero-size [Mode] that never polls.
+type Noop struct{}
+
+func (Noop) Poll()       {}
+func (Noop) isPollMode() {}
+
+// Active wraps a [Poller] to satisfy [Mode]. A nil Poller is a no-op.
+type Active struct {
+	Poller Poller
+}
+
+// Poll calls a.Poller.Poll when a.Poller is non-nil.
+func (a Active) Poll() {
+	if a.Poller != nil {
+		a.Poller.Poll()
+	}
+}
+
+func (Active) isPollMode() {}
+
+// Enabled reports whether polling is enabled for mode P.
+func Enabled[P Mode]() bool {
+	var zero P
+	_, noop := any(zero).(Noop)
+	return !noop
+}
 
 // Poller checks whether a long-running operation should stop.
 // Poll may panic with an interruption signal.
@@ -133,6 +173,22 @@ func ShrinkMap[K comparable, V any](p Poller, m map[K]V, peak, minCap int) map[K
 	return dst
 }
 
+// ShrinkMapMode is [ShrinkMap] parameterized by [Mode].
+func ShrinkMapMode[K comparable, V any, P Mode](p P, m map[K]V, peak, minCap int) map[K]V {
+	if len(m) == 0 {
+		return nil
+	}
+	if !ShouldShrinkMap(len(m), peak, minCap) {
+		return m
+	}
+	if !Enabled[P]() {
+		dst := make(map[K]V, len(m))
+		maps.Copy(dst, m)
+		return dst
+	}
+	return ShrinkMap(p, m, peak, minCap)
+}
+
 // Copy is copy for non-overlapping slices, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {
@@ -232,6 +288,15 @@ func clearSlow[T any](poller Poller, s []T) {
 // The zero value is ready to use.
 type Pacer struct {
 	steps int
+}
+
+// Step counts one step on pacer and polls p when a check is due.
+func Step[P Mode](pacer *Pacer, p P) {
+	pacer.steps++
+	if pacer.steps >= Interval {
+		pacer.steps = 0
+		p.Poll()
+	}
 }
 
 // Step counts one step and polls poller when a check is due.

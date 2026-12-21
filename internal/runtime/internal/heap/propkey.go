@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -44,22 +45,21 @@ func (k PropKey) IsSymbol() bool {
 // KeyOfString returns the property key for the string s.
 // It does not keep s.
 func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
-	if i, ok := StringIndex(s); ok {
-		return PropKey{idx: i}
-	}
-	return PropKey{
-		key: r.Intern(s),
-	}
+	return realmKeyOfString(r, &r.Poller, s)
 }
 
 // RealmKeyOfStringUnpolled returns the property key for the string s without polling for interruptions.
 // It does not keep s.
 func RealmKeyOfStringUnpolled(r *RealmPart, s wtf8.String) PropKey {
+	return realmKeyOfString(r, poll.Noop{}, s)
+}
+
+func realmKeyOfString[P poll.Mode](r *RealmPart, p P, s wtf8.String) PropKey {
 	if i, ok := StringIndex(s); ok {
 		return PropKey{idx: i}
 	}
 	return PropKey{
-		key: r.InternUnpolled(s),
+		key: realmIntern(r, p, s),
 	}
 }
 
@@ -73,7 +73,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
-	return r.strings.addUnpolled(wtf8.CloneUnpolled(s))
+	return stringTableAdd(&r.strings, poll.Noop{}, wtf8.CloneMode(poll.Noop{}, s))
 }
 
 // SpaceIndexKey returns the interned key for the index i, or nil when the key is not interned,

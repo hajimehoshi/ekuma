@@ -286,9 +286,11 @@ func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, er
 			path: sp.ImportPath,
 			fset: fset,
 			info: types.Info{
-				Types: map[ast.Expr]types.TypeAndValue{},
-				Defs:  map[*ast.Ident]types.Object{},
-				Uses:  map[*ast.Ident]types.Object{},
+				Types:      map[ast.Expr]types.TypeAndValue{},
+				Defs:       map[*ast.Ident]types.Object{},
+				Uses:       map[*ast.Ident]types.Object{},
+				Selections: map[*ast.SelectorExpr]*types.Selection{},
+				Instances:  map[*ast.Ident]types.Instance{},
 			},
 		}
 		for _, name := range sp.GoFiles {

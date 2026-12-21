@@ -29,6 +29,9 @@ const attentionStop = attentionRaised | attentionFailure | attentionUnusable
 type Poller struct {
 	attention attentionFlag
 
+	// Token lets *Poller satisfy poll.Mode without adding size (non-trailing zero-size field).
+	poll.Token
+
 	// interruptCause is the cause of the pending interruption.
 	interruptCause atomic.Pointer[error]
 

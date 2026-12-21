@@ -60,16 +60,20 @@ func RealmShortString(r *RealmPart, s wtf8.String) Value {
 
 // NewString returns the string s as a value.
 func (r *RealmPart) NewString(s wtf8.String) Value {
-	if len(s) > poll.Chunk {
-		return r.largeString(s, len(s))
+	if r != nil && r.Space != nil {
+		return realmNewString(r, &r.Poller, s)
 	}
-	return r.smallString(s)
+	return realmNewString(r, poll.Noop{}, s)
 }
 
 // NewStringUnpolled returns the string s as a value without polling.
 func (r *RealmPart) NewStringUnpolled(s wtf8.String) Value {
+	return realmNewString(r, poll.Noop{}, s)
+}
+
+func realmNewString[P poll.Mode](r *RealmPart, p P, s wtf8.String) Value {
 	if len(s) > poll.Chunk {
-		return r.stringWithLength(s, wtf8.LenUnpolled(s), len(s))
+		return r.stringWithLength(s, wtf8.LenMode(p, s), len(s))
 	}
 	return r.smallString(s)
 }

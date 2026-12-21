@@ -43,7 +43,7 @@ func (e *Error) Error() string {
 		case errorKindWTF8:
 			e.msg = wtf8.ToClonedValidUTF8(nil, e.raw)
 		case errorKindErrorData:
-			e.msg = wtf8.ToClonedValidUTF8(nil, e.data.stackStringUnpolled())
+			e.msg = wtf8.ToClonedValidUTF8(nil, errorStackString(e.data, poll.Noop{}))
 		case errorKindString:
 			e.msg = "uncaught " + wtf8.DisplayUTF8(e.raw)
 		case errorKindPrimitive:
@@ -124,26 +124,15 @@ func IsError(v Value) bool {
 	return v.IsObject() && v.o.class == ClassError
 }
 
-func (d *ErrorData) stackString(r *RealmPart) wtf8.String {
+func errorStackString[P poll.Mode](d *ErrorData, p P) wtf8.String {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.pending {
-		var poller poll.Poller
-		if r != nil {
-			poller = r
+		if poll.Enabled[P]() {
+			d.stack = formatStack(p, d.name, d.msg, d.calls, limits.MaxStringLength)
+		} else {
+			d.stack = formatStack(nil, d.name, d.msg, d.calls, limits.MaxStringLength)
 		}
-		d.stack = formatStack(poller, d.name, d.msg, d.calls, limits.MaxStringLength)
-		d.pending = false
-		d.name, d.msg, d.calls = "", "", nil
-	}
-	return d.stack
-}
-
-func (d *ErrorData) stackStringUnpolled() wtf8.String {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.pending {
-		d.stack = formatStack(nil, d.name, d.msg, d.calls, limits.MaxStringLength)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}
@@ -169,7 +158,10 @@ func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
 	if !ok {
 		return "", false
 	}
-	return d.stackString(r), true
+	if r == nil {
+		return errorStackString(d, poll.Noop{}), true
+	}
+	return errorStackString(d, &r.Poller), true
 }
 
 // GoError returns the Go error that v was made from by ExecutionContext.NewGoError, or nil when it was not.

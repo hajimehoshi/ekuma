@@ -209,38 +209,26 @@ type valueOfState struct {
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
 const maxValueElements = 1 << 24
 
-// stepValueOf advances the element counter for ValueOf calls that do not take a context.Context,
-// without polling or throwing JavaScript exceptions.
-func stepValueOf(steps *int64, n int64) {
-	*steps += n
-	if *steps > maxValueElements {
-		panic("ekuma: ValueOf: maximum value size exceeded")
-	}
-}
-
-func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
+func stepValueOf[P poll.Mode](s *valueOfState, cx *engine.ExecutionContext, p P, n int64) {
 	s.steps += n
 	if s.steps > maxValueElements {
-		if s.throwRangeError {
+		if poll.Enabled[P]() && s.throwRangeError {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
-	const valueOfPollInterval = 1 << 13
-	if s.steps&(valueOfPollInterval-1) == 0 {
-		cx.Poll()
+	if poll.Enabled[P]() {
+		const valueOfPollInterval = 1 << 13
+		if s.steps&(valueOfPollInterval-1) == 0 {
+			p.Poll()
+		}
 	}
 }
 
 // valueOfUnpolled converts x into a JavaScript value in cx without polling or throwing JavaScript
-// exceptions. It is kept separate from valueOfWith so APIs without a context.Context (VM.ValueOf
-// and Realm.ValueOf) remain statically isolated from polling paths.
+// exceptions.
 func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) value.Value {
-	if v, ok := valueOfPrimitive(x); ok {
-		return v
-	}
-	var steps int64
-	return vm.valueOfUnpolledRec(cx, x, &steps)
+	return valueOfMode(vm, cx, poll.Noop{}, x, false)
 }
 
 // valueOfPrimitive converts a Go nil, bool, or numeric value into a value.Value without
@@ -309,80 +297,6 @@ func mapContainerID(x map[string]any) containerID {
 	return containerID{
 		mapPtr: reflect.ValueOf(x).Pointer(),
 	}
-}
-
-func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int64) value.Value {
-	if v, ok := valueOfPrimitive(x); ok {
-		return v
-	}
-	if v, ok := objectOfLeaf(cx, x); ok {
-		return v
-	}
-	switch x := x.(type) {
-	case Value:
-		return vm.acceptValue(x)
-	case *big.Int:
-		if x == nil {
-			panic("ekuma: ValueOf: nil *big.Int")
-		}
-		return engine.HostBigIntValue(x)
-	case string:
-		return cx.HostStringValue(x)
-	case []any, map[string]any:
-		return vm.objectOfUnpolled(cx, x, steps)
-	}
-	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
-}
-
-// objectOfUnpolled converts a host container value into an object of the execution realm without
-// polling or throwing. It is kept separate from objectOf so APIs without a context.Context
-// (VM.ValueOf and Realm.ValueOf) remain statically isolated from polling paths.
-func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64) value.Value {
-	switch x := x.(type) {
-	case []any:
-		stepValueOf(steps, 1)
-		if int64(len(x)) > maxValueElements-*steps {
-			panic("ekuma: ValueOf: maximum value size exceeded")
-		}
-		if len(x) == 0 {
-			return cx.NewArrayOfUnpolled(nil)
-		}
-		if vm.hasSliceCycle(x) {
-			panic("ekuma: ValueOf: cyclic value")
-		}
-		pathIdx := vm.enterContainerUnpolled(containerID{})
-		defer vm.leaveContainer(pathIdx)
-		elems := make([]value.Value, 0, min(len(x), poll.Interval))
-		for i := range x {
-			stepValueOf(steps, 1)
-			vm.setContainerElem(pathIdx, &x[i])
-			elems = append(elems, vm.valueOfUnpolledRec(cx, x[i], steps))
-		}
-		return cx.NewArrayOfUnpolled(elems)
-	case map[string]any:
-		stepValueOf(steps, 1)
-		if int64(len(x)) > maxValueElements-*steps {
-			panic("ekuma: ValueOf: maximum value size exceeded")
-		}
-		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainerUnpolled(mapContainerID(x)))
-		}
-		initCap := min(len(x), poll.Interval)
-		keys := make([]string, 0, initCap)
-		for k := range x {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		propKeys := make([]value.PropKey, 0, initCap)
-		propVals := make([]value.Value, 0, initCap)
-		for _, k := range keys {
-			stepValueOf(steps, 1)
-			propKeys = append(propKeys, cx.HostPropKeyValue(k))
-			propVals = append(propVals, vm.valueOfUnpolledRec(cx, x[k], steps))
-		}
-		return value.ObjectValue(cx.NewObjectFromPropertiesUnpolled(propKeys, propVals))
-	}
-	panic("not reached")
 }
 
 // hasSliceCycleInPath reports whether any active ancestor slice element slot on path lies within
@@ -467,32 +381,24 @@ func (vm *VM) pushContainer(id containerID) int {
 	return len(vm.valuePath) - 1
 }
 
-// enterContainerUnpolled adds id to vm.valuePath and returns its index there. It panics when id is
-// already on the path or when the nesting depth limit is exceeded. It is kept separate from
-// enterContainer so APIs without a context.Context remain statically isolated from
-// cx.ThrowRangeError.
-func (vm *VM) enterContainerUnpolled(id containerID) int {
-	vm.checkContainerCycle(id)
-	if len(vm.valuePath) >= limits.MaxValueDepth {
-		panic("ekuma: ValueOf: nesting depth exceeded")
-	}
-	return vm.pushContainer(id)
-}
-
 // valueOfWith converts x into a JavaScript value in cx inside an interrupt-protected execution
 // boundary. When throwRangeError is true, an oversized *big.Int, string, or excessive container
 // size/nesting anywhere in x throws a JavaScript RangeError on cx instead of panicking.
 func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) value.Value {
+	return valueOfMode(vm, cx, cx, x, throwRangeError)
+}
+
+func valueOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, throwRangeError bool) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
 	state := valueOfState{
 		throwRangeError: throwRangeError,
 	}
-	return vm.valueOfRec(cx, x, &state)
+	return valueOfRecMode(vm, cx, p, x, &state)
 }
 
-func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState) value.Value {
+func valueOfRecMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, state *valueOfState) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
@@ -501,99 +407,118 @@ func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState
 	}
 	switch x := x.(type) {
 	case Value:
-		return vm.acceptResult(x)
+		if poll.Enabled[P]() {
+			return vm.acceptResult(x)
+		}
+		return vm.acceptValue(x)
 	case *big.Int:
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
-		return cx.HostBigInt(x, state.throwRangeError)
+		if poll.Enabled[P]() {
+			return cx.HostBigInt(x, state.throwRangeError)
+		}
+		return engine.HostBigIntValue(x)
 	case string:
-		return cx.HostString(x, state.throwRangeError)
+		if poll.Enabled[P]() {
+			return cx.HostString(x, state.throwRangeError)
+		}
+		return cx.HostStringValue(x)
 	case []any, map[string]any:
-		return vm.objectOf(cx, x, state)
+		return objectOfMode(vm, cx, p, x, state)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
 
-// objectOf converts a host container value into an object of the execution realm inside an
-// interrupt-protected execution boundary.
-func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) value.Value {
+// objectOfMode converts a host container value into an object of the execution realm.
+func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, state *valueOfState) value.Value {
 	switch x := x.(type) {
 	case []any:
-		state.step(cx, 1)
+		stepValueOf(state, cx, p, 1)
 		if int64(len(x)) > maxValueElements-state.steps {
-			if state.throwRangeError {
+			if poll.Enabled[P]() && state.throwRangeError {
 				cx.ThrowRangeError("maximum value size exceeded")
 			}
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
 		if len(x) == 0 {
-			return cx.NewArrayOf(nil)
+			if poll.Enabled[P]() {
+				return cx.NewArrayOf(nil)
+			}
+			return cx.NewArrayOfUnpolled(nil)
 		}
 		if vm.hasSliceCycle(x) {
 			panic("ekuma: ValueOf: cyclic value")
 		}
-		pathIdx := vm.enterContainer(cx, containerID{}, state.throwRangeError)
+		pathIdx := enterContainerMode(vm, cx, p, containerID{}, state.throwRangeError)
 		defer vm.leaveContainer(pathIdx)
 		elems := make([]value.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
-			state.step(cx, 1)
+			stepValueOf(state, cx, p, 1)
 			vm.setContainerElem(pathIdx, &x[i])
-			elems = append(elems, vm.valueOfRec(cx, x[i], state))
+			elems = append(elems, valueOfRecMode(vm, cx, p, x[i], state))
 		}
-		return cx.NewArrayOf(elems)
+		if poll.Enabled[P]() {
+			return cx.NewArrayOf(elems)
+		}
+		return cx.NewArrayOfUnpolled(elems)
 	case map[string]any:
-		propKeys, propVals := vm.mapProperties(cx, x, state)
-		return value.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
+		propKeys, propVals := mapPropertiesMode(vm, cx, p, x, state)
+		if poll.Enabled[P]() {
+			return value.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
+		}
+		return value.ObjectValue(cx.NewObjectFromPropertiesUnpolled(propKeys, propVals))
 	}
 	panic("not reached")
 }
 
-func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state *valueOfState) ([]value.PropKey, []value.Value) {
-	state.step(cx, 1)
+func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x map[string]any, state *valueOfState) ([]value.PropKey, []value.Value) {
+	stepValueOf(state, cx, p, 1)
 	if int64(len(x)) > maxValueElements-state.steps {
-		if state.throwRangeError {
+		if poll.Enabled[P]() && state.throwRangeError {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
 	if len(x) > 0 {
-		defer vm.leaveContainer(vm.enterContainer(cx, mapContainerID(x), state.throwRangeError))
+		defer vm.leaveContainer(enterContainerMode(vm, cx, p, mapContainerID(x), state.throwRangeError))
 	}
-	keys := make([]string, 0, min(len(x), poll.Interval))
-	var idx int64
+	initCap := min(len(x), poll.Interval)
+	keys := make([]string, 0, initCap)
+	var pacer poll.Pacer
 	for k := range x {
-		cx.PollAt(idx)
-		idx++
+		poll.Step(&pacer, p)
 		keys = append(keys, k)
 	}
-	if len(keys) >= poll.Interval {
-		var cmpCount int64
+	if poll.Enabled[P]() && len(keys) >= poll.Interval {
+		var cmpPacer poll.Pacer
 		slices.SortFunc(keys, func(a, b string) int {
-			cx.PollAt(cmpCount)
-			cmpCount++
+			poll.Step(&cmpPacer, p)
 			return cmp.Compare(a, b)
 		})
 	} else {
 		slices.Sort(keys)
 	}
-	initCap := min(len(keys), poll.Interval)
 	propKeys := make([]value.PropKey, 0, initCap)
 	propVals := make([]value.Value, 0, initCap)
 	for _, k := range keys {
-		state.step(cx, 1)
-		propKeys = append(propKeys, cx.HostPropKey(k, state.throwRangeError))
-		propVals = append(propVals, vm.valueOfRec(cx, x[k], state))
+		stepValueOf(state, cx, p, 1)
+		if poll.Enabled[P]() {
+			propKeys = append(propKeys, cx.HostPropKey(k, state.throwRangeError))
+		} else {
+			propKeys = append(propKeys, cx.HostPropKeyValue(k))
+		}
+		propVals = append(propVals, valueOfRecMode(vm, cx, p, x[k], state))
 	}
 	return propKeys, propVals
 }
 
-// enterContainer adds id to vm.valuePath and returns its index there. It panics when id is
+// enterContainerMode adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
-func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwRangeError bool) int {
+func enterContainerMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, _ P, id containerID, throwRangeError bool) int {
 	vm.checkContainerCycle(id)
 	if len(vm.valuePath) >= limits.MaxValueDepth {
-		if throwRangeError {
+		if poll.Enabled[P]() && throwRangeError {
 			cx.ThrowRangeError("maximum nesting depth exceeded")
 		}
 		panic("ekuma: ValueOf: nesting depth exceeded")

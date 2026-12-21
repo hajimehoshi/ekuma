@@ -65,11 +65,11 @@ func (r *symbolRegistry) lookup(p *Poller, key wtf8.String) (*Object, uint64) {
 	if len(key) <= largeInternedBytes {
 		return r.table.get(key), 0
 	}
-	h := hashLargeStringPoller(p, key)
+	h := hashLargeStringMode(p, key)
 	if r.large == nil {
 		return nil, h
 	}
-	return r.large.lookupHashPoller(p, h, key), h
+	return largeStringLookupHash(r.large, p, h, key), h
 }
 
 func (r *symbolRegistry) hasEntries() bool {
@@ -82,7 +82,7 @@ func (r *symbolRegistry) sweepIfNewEpoch(p poll.Poller, ep uint32) {
 	}
 	if r.large != nil && len(r.large.entries) > 0 && ep != r.large.epoch {
 		r.large.addedBytes = 0
-		r.large.sweep(p)
+		largeStringSweep(r.large, poll.Active{Poller: p})
 	}
 }
 
@@ -98,9 +98,9 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 		if sp.symbolRegistry.large == nil {
 			sp.symbolRegistry.large = new(largeStringTable)
 		}
-		sp.symbolRegistry.large.addHash(&sp.Poller, h, s)
+		largeStringAddHash(sp.symbolRegistry.large, &sp.Poller, h, s)
 	} else {
-		sp.symbolRegistry.table.put(&sp.Poller, ObjectRawString(s), s, symbolRegistryMinSweep, true, nil)
+		sweptTablePut(&sp.symbolRegistry.table, &sp.Poller, ObjectRawString(s), s, symbolRegistryMinSweep, true, nil)
 	}
 	return s
 }

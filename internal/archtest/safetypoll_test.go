@@ -6,6 +6,7 @@ package archtest_test
 import (
 	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"maps"
@@ -25,18 +26,18 @@ import (
 // packageLocalPollStepNames lists package-local polling helpers recognized by static
 // polling checks. Every listed symbol must exist in the checked program.
 var packageLocalPollStepNames = map[string]bool{
-	"poll.Ranges":             true,
-	"wtf8.Chunks":             true,
-	"parser.parser.step":      true,
-	"parser.parser.enter":     true,
-	"compiler.compiler.step":  true,
-	"intl/number.callPoll":    true,
-	"numconv.callPoll":        true,
-	"regexp.compiler.step":    true,
-	"regexp.parser.step":      true,
-	"regexp.Matcher.poll":     true,
-	"datetime.scanner.step":   true,
-	"ekuma.valueOfState.step": true,
+	"poll.Ranges":            true,
+	"wtf8.Chunks":            true,
+	"parser.parser.step":     true,
+	"parser.parser.enter":    true,
+	"compiler.compiler.step": true,
+	"intl/number.callPoll":   true,
+	"numconv.callPoll":       true,
+	"regexp.compiler.step":   true,
+	"regexp.parser.step":     true,
+	"regexp.Matcher.poll":    true,
+	"datetime.scanner.step":  true,
+	"ekuma.stepValueOf":      true,
 }
 
 // TestNoNilPoll checks that non-test code does not pass literal nil or poll.Func(nil) to a
@@ -278,8 +279,6 @@ func TestChainWalkPolling(t *testing.T) {
 // recursivePollAllowlist lists non-test functions participating in recursive call cycles whose
 // recursion depth is provably bounded without calling a cancellation poller.
 var recursivePollAllowlist = map[string]string{
-	"ekuma.VM.valueOfUnpolledRec":                    "context-free ValueOf bounded by maxValueDepth and maxValueElements",
-	"ekuma.VM.objectOfUnpolled":                      "context-free ValueOf bounded by maxValueDepth and maxValueElements",
 	"numconv.NumberToRadixString":                    "recurses at most once for negative numbers (depth <= 2)",
 	"bytecode.disassemble":                           "debug bytecode disassembler",
 	"bytecode.validate":                              "internal bytecode validator bounded by function nesting depth",
@@ -314,17 +313,22 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 		for _, fn := range pollPacerMethods(t, prog) {
 			pollFuncs[used(fn)] = true
 		}
-		// Also recognize interface poll.Poller.Poll calls as polling.
+		// Also recognize interface poll.Poller.Poll, poll.Mode.Poll, and poll.Step calls as polling.
 		for _, p := range prog.pkgs {
 			if p.path == modulePath+"/internal/poll" {
-				if tn, ok := p.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
-					if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
-						for m := range iface.Methods() {
-							if m.Name() == "Poll" {
-								pollFuncs[used(m)] = true
+				for _, ifaceName := range []string{"Poller", "Mode"} {
+					if tn, ok := p.pkg.Scope().Lookup(ifaceName).(*types.TypeName); ok {
+						if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+							for m := range iface.Methods() {
+								if m.Name() == "Poll" {
+									pollFuncs[used(m)] = true
+								}
 							}
 						}
 					}
+				}
+				if fn, ok := p.pkg.Scope().Lookup("Step").(*types.Func); ok {
+					pollFuncs[used(fn)] = true
 				}
 				break
 			}
@@ -572,8 +576,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			"runtime/engine.ExecutionContext.proxyEnter": true,
 			"runtime/engine.generator.resume":            true,
 			"json.writer.enter":                          true,
-			"ekuma.VM.enterContainer":                    true,
-			"ekuma.VM.enterContainerUnpolled":            true,
+			"ekuma.enterContainerMode":                   true,
 		}
 		// Async job-queuing sinks whose callback arguments run in a later job, not on the current Go stack.
 		asyncCallbackSinks := map[string]bool{
@@ -812,13 +815,821 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 	})
 }
 
+type contextFreeNoPollViolation struct {
+	root      string
+	forbidden string
+	chain     []string
+}
+
+type triState uint8
+
+const (
+	triUnknown triState = iota
+	triTrue
+	triFalse
+)
+
+// analyzeContextFreeAPINoPoll runs static call-graph reachability from context-free exported APIs
+// in modulePath to forbidden polling/execution targets, resolving generic poll.Mode instantiations
+// with poll.Noop via go/types info.Instances.
+func analyzeContextFreeAPINoPoll(
+	t *testing.T,
+	prog *program,
+	forbidden map[*types.Func]string,
+	storedCallbackSinks map[*types.Func]string,
+	storedCallbackSinkNames []string,
+	extraEdges map[*types.Func][]*types.Func,
+	minRoots int,
+) []contextFreeNoPollViolation {
+	t.Helper()
+
+	pkgByPath := map[string]*checkedPackage{}
+	for i := range prog.pkgs {
+		pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
+	}
+
+	var pollerIfaceObj types.Object
+	var pollerPollMethod *types.Func
+	var modePollMethod *types.Func
+	var noopTypeObj types.Object
+	var activeTypeObj types.Object
+	var activePollMethod *types.Func
+	var enabledFuncObj *types.Func
+	if pp := pkgByPath[modulePath+"/internal/poll"]; pp != nil {
+		if tn, ok := pp.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
+			pollerIfaceObj = tn
+			if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+				for m := range iface.Methods() {
+					if m.Name() == "Poll" {
+						pollerPollMethod = m.Origin()
+					}
+				}
+			}
+		}
+		if tn, ok := pp.pkg.Scope().Lookup("Mode").(*types.TypeName); ok {
+			if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+				for m := range iface.Methods() {
+					if m.Name() == "Poll" {
+						modePollMethod = m.Origin()
+					}
+				}
+			}
+		}
+		if tn, ok := pp.pkg.Scope().Lookup("Noop").(*types.TypeName); ok {
+			noopTypeObj = tn
+		}
+		if tn, ok := pp.pkg.Scope().Lookup("Active").(*types.TypeName); ok {
+			activeTypeObj = tn
+			if named, ok := tn.Type().(*types.Named); ok {
+				for m := range named.Methods() {
+					if m.Name() == "Poll" {
+						activePollMethod = m.Origin()
+					}
+				}
+			}
+		}
+		if fn, ok := pp.pkg.Scope().Lookup("Enabled").(*types.Func); ok {
+			enabledFuncObj = fn.Origin()
+		}
+	}
+
+	isContextParam := func(typ types.Type) bool {
+		named, ok := types.Unalias(typ).(*types.Named)
+		return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" && named.Obj().Name() == "Context"
+	}
+
+	type pollNodeKey struct {
+		fn         *types.Func
+		noopMask   uint64
+		activeMask uint64
+	}
+	type funcDeclInfo struct {
+		pkg   *checkedPackage
+		decl  *ast.FuncDecl
+		obj   *types.Func
+		owner string
+	}
+	type funcNode struct {
+		key   pollNodeKey
+		owner string
+		calls []pollNodeKey
+		seen  map[pollNodeKey]bool
+	}
+
+	decls := map[*types.Func]*funcDeclInfo{}
+	var declOrder []*types.Func
+	nodes := map[pollNodeKey]*funcNode{}
+	addEdge := func(from *funcNode, to pollNodeKey) {
+		if to.fn == nil || from.seen[to] {
+			return
+		}
+		from.seen[to] = true
+		from.calls = append(from.calls, to)
+	}
+
+	var concreteTypes []types.Type
+	var roots []*types.Func
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			filename := p.fset.Position(file.Pos()).Filename
+			if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						ts, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						tn, ok := p.info.Defs[ts.Name].(*types.TypeName)
+						if !ok {
+							continue
+						}
+						if _, isIface := tn.Type().Underlying().(*types.Interface); !isIface {
+							concreteTypes = append(concreteTypes, tn.Type())
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					fobj, ok := p.info.Defs[d.Name].(*types.Func)
+					if !ok {
+						continue
+					}
+					fobj = fobj.Origin()
+					owner := shortOwner(p, d)
+					decls[fobj] = &funcDeclInfo{
+						pkg:   p,
+						decl:  d,
+						obj:   fobj,
+						owner: owner,
+					}
+					declOrder = append(declOrder, fobj)
+					if p.path == modulePath && ast.IsExported(d.Name.Name) {
+						sig := fobj.Signature()
+						exportedRoot := true
+						if recv := sig.Recv(); recv != nil {
+							if nt := namedType(recv.Type()); nt == nil || !ast.IsExported(nt.Obj().Name()) {
+								exportedRoot = false
+							}
+						}
+						if exportedRoot {
+							hasCtx := false
+							for v := range sig.Params().Variables() {
+								if isContextParam(v.Type()) {
+									hasCtx = true
+									break
+								}
+							}
+							if !hasCtx {
+								roots = append(roots, fobj)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(roots) < minRoots {
+		t.Fatalf("discovered only %d context-free ekuma roots, want >= %d", len(roots), minRoots)
+	}
+
+	ifaceImplCache := map[*types.Func][]*types.Func{}
+	ifaceImpls := func(m *types.Func) []*types.Func {
+		if impls, ok := ifaceImplCache[m]; ok {
+			return impls
+		}
+		recv := m.Signature().Recv()
+		if recv == nil {
+			ifaceImplCache[m] = nil
+			return nil
+		}
+		iface, ok := recv.Type().Underlying().(*types.Interface)
+		if !ok {
+			ifaceImplCache[m] = nil
+			return nil
+		}
+		var impls []*types.Func
+		seenImpl := map[*types.Func]bool{}
+		addCandidate := func(typ types.Type) {
+			if !types.Implements(typ, iface) {
+				return
+			}
+			obj, _, _ := types.LookupFieldOrMethod(typ, false, m.Pkg(), m.Name())
+			fn, ok := used(obj).(*types.Func)
+			if !ok || (decls[fn] == nil && forbidden[fn] == "") || seenImpl[fn] {
+				return
+			}
+			seenImpl[fn] = true
+			impls = append(impls, fn)
+		}
+		for _, ct := range concreteTypes {
+			addCandidate(ct)
+			addCandidate(types.NewPointer(ct))
+		}
+		ifaceImplCache[m] = impls
+		return impls
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	usedStoredSinks := map[string]bool{}
+
+	isPollerIface := func(typ types.Type) bool {
+		if pollerIfaceObj == nil || typ == nil {
+			return false
+		}
+		named, ok := types.Unalias(typ).(*types.Named)
+		return ok && named.Obj() == pollerIfaceObj
+	}
+
+	blockAlwaysReturns := func(b *ast.BlockStmt) bool {
+		if b == nil || len(b.List) == 0 {
+			return false
+		}
+		_, ok := b.List[len(b.List)-1].(*ast.ReturnStmt)
+		return ok
+	}
+
+	var buildWorklist []pollNodeKey
+	ensureNode := func(key pollNodeKey) *funcNode {
+		if nd := nodes[key]; nd != nil {
+			return nd
+		}
+		info := decls[key.fn]
+		if info == nil {
+			return nil
+		}
+		owner := info.owner
+		if key.noopMask != 0 {
+			owner += "[Noop]"
+		} else if key.activeMask != 0 {
+			owner += "[Active]"
+		}
+		nd := &funcNode{
+			key:   key,
+			owner: owner,
+			seen:  map[pollNodeKey]bool{},
+		}
+		nodes[key] = nd
+		buildWorklist = append(buildWorklist, key)
+		return nd
+	}
+
+	for _, fobj := range declOrder {
+		ensureNode(pollNodeKey{fn: fobj})
+	}
+
+	for len(buildWorklist) > 0 {
+		key := buildWorklist[0]
+		buildWorklist = buildWorklist[1:]
+		nd := nodes[key]
+		info := decls[key.fn]
+		p := info.pkg
+		fn := info.decl
+		fobj := info.obj
+
+		var noopParams map[*types.TypeParam]bool
+		var activeParams map[*types.TypeParam]bool
+		if tparams := fobj.Signature().TypeParams(); tparams != nil && (key.noopMask != 0 || key.activeMask != 0) {
+			noopParams = map[*types.TypeParam]bool{}
+			activeParams = map[*types.TypeParam]bool{}
+			for idx := range min(tparams.Len(), 64) {
+				if key.noopMask&(1<<uint(idx)) != 0 {
+					noopParams[tparams.At(idx)] = true
+				}
+				if key.activeMask&(1<<uint(idx)) != 0 {
+					activeParams[tparams.At(idx)] = true
+				}
+			}
+		}
+
+		isNoopType := func(typ types.Type) bool {
+			if typ == nil {
+				return false
+			}
+			typ = types.Unalias(typ)
+			if named, ok := typ.(*types.Named); ok {
+				return noopTypeObj != nil && named.Obj() == noopTypeObj
+			}
+			if tp, ok := typ.(*types.TypeParam); ok {
+				return noopParams[tp]
+			}
+			return false
+		}
+
+		isActiveType := func(typ types.Type) bool {
+			if typ == nil {
+				return false
+			}
+			typ = types.Unalias(typ)
+			if named, ok := typ.(*types.Named); ok {
+				return activeTypeObj != nil && named.Obj() == activeTypeObj
+			}
+			if tp, ok := typ.(*types.TypeParam); ok {
+				return activeParams[tp]
+			}
+			return false
+		}
+
+		var evalPollCond func(expr ast.Expr) triState
+		evalPollCond = func(expr ast.Expr) triState {
+			switch e := ast.Unparen(expr).(type) {
+			case *ast.CallExpr:
+				if enabledFuncObj != nil {
+					if id := calleeIdent(e.Fun); id != nil {
+						if target, ok := used(p.info.Uses[id]).(*types.Func); ok && target == enabledFuncObj {
+							if inst, ok := p.info.Instances[id]; ok && inst.TypeArgs != nil && inst.TypeArgs.Len() == 1 {
+								if isNoopType(inst.TypeArgs.At(0)) {
+									return triFalse
+								}
+							}
+						}
+					}
+				}
+			case *ast.UnaryExpr:
+				if e.Op == token.NOT {
+					switch evalPollCond(e.X) {
+					case triTrue:
+						return triFalse
+					case triFalse:
+						return triTrue
+					}
+				}
+			case *ast.BinaryExpr:
+				switch e.Op {
+				case token.LAND:
+					l := evalPollCond(e.X)
+					if l == triFalse {
+						return triFalse
+					}
+					r := evalPollCond(e.Y)
+					if r == triFalse {
+						return triFalse
+					}
+					if l == triTrue && r == triTrue {
+						return triTrue
+					}
+				case token.LOR:
+					l := evalPollCond(e.X)
+					if l == triTrue {
+						return triTrue
+					}
+					r := evalPollCond(e.Y)
+					if r == triTrue {
+						return triTrue
+					}
+					if l == triFalse && r == triFalse {
+						return triFalse
+					}
+				}
+			}
+			return triUnknown
+		}
+
+		addPollerType := func(typ types.Type) {
+			if typ == nil || isPollerIface(typ) || isNoopType(typ) {
+				return
+			}
+			if isActiveType(typ) {
+				if activePollMethod != nil {
+					addEdge(nd, pollNodeKey{fn: activePollMethod})
+				}
+				return
+			}
+			if obj, _, _ := types.LookupFieldOrMethod(typ, true, p.pkg, "Poll"); obj != nil {
+				if target, ok := used(obj).(*types.Func); ok && target != pollerPollMethod {
+					if target == modePollMethod {
+						for _, impl := range ifaceImpls(modePollMethod) {
+							addEdge(nd, pollNodeKey{fn: impl})
+						}
+						return
+					}
+					addEdge(nd, pollNodeKey{fn: target})
+				}
+			}
+		}
+		addPollerExpr := func(expr ast.Expr) {
+			if expr == nil {
+				return
+			}
+			tv := p.info.Types[expr]
+			if tv.IsNil() || tv.Type == nil {
+				return
+			}
+			addPollerType(tv.Type)
+		}
+
+		var walk func(node ast.Node, curSig *types.Signature)
+		walk = func(node ast.Node, curSig *types.Signature) {
+			ast.Inspect(node, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.BlockStmt:
+					for idx, stmt := range n.List {
+						walk(stmt, curSig)
+						ifStmt, ok := stmt.(*ast.IfStmt)
+						if !ok {
+							continue
+						}
+						var terminated bool
+						switch evalPollCond(ifStmt.Cond) {
+						case triTrue:
+							terminated = blockAlwaysReturns(ifStmt.Body)
+						case triFalse:
+							if elseBlock, ok := ifStmt.Else.(*ast.BlockStmt); ok {
+								terminated = blockAlwaysReturns(elseBlock)
+							}
+						}
+						if terminated {
+							hasLabel := false
+							for _, rest := range n.List[idx+1:] {
+								if _, ok := rest.(*ast.LabeledStmt); ok {
+									hasLabel = true
+									break
+								}
+							}
+							if !hasLabel {
+								break
+							}
+						}
+					}
+					return false
+				case *ast.IfStmt:
+					if n.Init != nil {
+						walk(n.Init, curSig)
+					}
+					walk(n.Cond, curSig)
+					switch evalPollCond(n.Cond) {
+					case triFalse:
+						if n.Else != nil {
+							walk(n.Else, curSig)
+						}
+					case triTrue:
+						walk(n.Body, curSig)
+					default:
+						walk(n.Body, curSig)
+						if n.Else != nil {
+							walk(n.Else, curSig)
+						}
+					}
+					return false
+				case *ast.ForStmt:
+					if n.Init != nil {
+						walk(n.Init, curSig)
+					}
+					if n.Cond != nil {
+						walk(n.Cond, curSig)
+						if evalPollCond(n.Cond) == triFalse {
+							return false
+						}
+					}
+					if n.Post != nil {
+						walk(n.Post, curSig)
+					}
+					walk(n.Body, curSig)
+					return false
+				case *ast.BinaryExpr:
+					if n.Op == token.LAND && evalPollCond(n.X) == triFalse {
+						walk(n.X, curSig)
+						return false
+					}
+					if n.Op == token.LOR && evalPollCond(n.X) == triTrue {
+						walk(n.X, curSig)
+						return false
+					}
+				case *ast.FuncLit:
+					sig, _ := p.info.TypeOf(n).Underlying().(*types.Signature)
+					walk(n.Body, sig)
+					return false
+				case *ast.SelectorExpr:
+					if modePollMethod != nil {
+						if sel, ok := p.info.Selections[n]; ok {
+							if target, ok := used(sel.Obj()).(*types.Func); ok && target == modePollMethod {
+								walk(n.X, curSig)
+								if isNoopType(sel.Recv()) {
+									return false
+								}
+								if isActiveType(sel.Recv()) {
+									if activePollMethod != nil {
+										addEdge(nd, pollNodeKey{fn: activePollMethod})
+									}
+									return false
+								}
+								for _, impl := range ifaceImpls(modePollMethod) {
+									addEdge(nd, pollNodeKey{fn: impl})
+								}
+								return false
+							}
+						}
+					}
+				case *ast.CallExpr:
+					if id := calleeIdent(n.Fun); id != nil {
+						if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
+							if sinkName := storedCallbackSinks[callee]; sinkName != "" {
+								usedStoredSinks[sinkName] = true
+								addEdge(nd, pollNodeKey{fn: callee})
+								// Inspect the receiver/callee expression but skip stored callback arguments.
+								walk(n.Fun, curSig)
+								return false
+							}
+						}
+					}
+					// Widening a concrete non-nil value to poll.Poller (via conversion or call argument)
+					// can invoke its Poll method.
+					if pollerIfaceObj != nil {
+						if p.info.Types[n.Fun].IsType() {
+							if isPollerIface(p.info.TypeOf(n.Fun)) && len(n.Args) == 1 {
+								addPollerExpr(n.Args[0])
+							}
+						} else if sig, ok := p.info.TypeOf(n.Fun).Underlying().(*types.Signature); ok {
+							params := sig.Params()
+							if len(n.Args) == 1 && params.Len() > 1 {
+								if tup, ok := p.info.TypeOf(n.Args[0]).(*types.Tuple); ok {
+									for idx := range min(params.Len(), tup.Len()) {
+										if isPollerIface(params.At(idx).Type()) {
+											addPollerType(tup.At(idx).Type())
+										}
+									}
+								}
+							} else {
+								for idx, arg := range n.Args {
+									var pt types.Type
+									if sig.Variadic() && idx >= params.Len()-1 {
+										if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
+											pt = sl.Elem()
+										}
+									} else if idx < params.Len() {
+										pt = params.At(idx).Type()
+									}
+									if isPollerIface(pt) {
+										addPollerExpr(arg)
+									}
+								}
+							}
+						}
+					}
+				case *ast.AssignStmt:
+					if pollerIfaceObj != nil {
+						if len(n.Lhs) == len(n.Rhs) {
+							for idx := range n.Lhs {
+								if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
+									addPollerExpr(n.Rhs[idx])
+								}
+							}
+						} else if len(n.Rhs) == 1 {
+							if tup, ok := p.info.TypeOf(n.Rhs[0]).(*types.Tuple); ok {
+								for idx := range min(len(n.Lhs), tup.Len()) {
+									if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
+										addPollerType(tup.At(idx).Type())
+									}
+								}
+							}
+						}
+					}
+				case *ast.ValueSpec:
+					if pollerIfaceObj != nil && n.Type != nil && isPollerIface(p.info.TypeOf(n.Type)) {
+						if len(n.Names) == len(n.Values) {
+							for _, val := range n.Values {
+								addPollerExpr(val)
+							}
+						} else if len(n.Values) == 1 {
+							if tup, ok := p.info.TypeOf(n.Values[0]).(*types.Tuple); ok {
+								for idx := range min(len(n.Names), tup.Len()) {
+									addPollerType(tup.At(idx).Type())
+								}
+							}
+						}
+					}
+				case *ast.ReturnStmt:
+					if pollerIfaceObj != nil && curSig != nil {
+						res := curSig.Results()
+						if len(n.Results) == res.Len() {
+							for idx, expr := range n.Results {
+								if isPollerIface(res.At(idx).Type()) {
+									addPollerExpr(expr)
+								}
+							}
+						} else if len(n.Results) == 1 && res.Len() > 1 {
+							if tup, ok := p.info.TypeOf(n.Results[0]).(*types.Tuple); ok {
+								for idx := range min(res.Len(), tup.Len()) {
+									if isPollerIface(res.At(idx).Type()) {
+										addPollerType(tup.At(idx).Type())
+									}
+								}
+							}
+						}
+					}
+				case *ast.CompositeLit:
+					if pollerIfaceObj != nil {
+						if typ := p.info.TypeOf(n); typ != nil {
+							switch ut := typ.Underlying().(type) {
+							case *types.Struct:
+								for idx, elt := range n.Elts {
+									if kv, ok := elt.(*ast.KeyValueExpr); ok {
+										if isPollerIface(p.info.TypeOf(kv.Key)) {
+											addPollerExpr(kv.Value)
+										}
+									} else if idx < ut.NumFields() && isPollerIface(ut.Field(idx).Type()) {
+										addPollerExpr(elt)
+									}
+								}
+							case *types.Slice:
+								if isPollerIface(ut.Elem()) {
+									for _, elt := range n.Elts {
+										if kv, ok := elt.(*ast.KeyValueExpr); ok {
+											addPollerExpr(kv.Value)
+										} else {
+											addPollerExpr(elt)
+										}
+									}
+								}
+							case *types.Array:
+								if isPollerIface(ut.Elem()) {
+									for _, elt := range n.Elts {
+										if kv, ok := elt.(*ast.KeyValueExpr); ok {
+											addPollerExpr(kv.Value)
+										} else {
+											addPollerExpr(elt)
+										}
+									}
+								}
+							case *types.Map:
+								keyPoller := isPollerIface(ut.Key())
+								valPoller := isPollerIface(ut.Elem())
+								if keyPoller || valPoller {
+									for _, elt := range n.Elts {
+										if kv, ok := elt.(*ast.KeyValueExpr); ok {
+											if keyPoller {
+												addPollerExpr(kv.Key)
+											}
+											if valPoller {
+												addPollerExpr(kv.Value)
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				case *ast.SendStmt:
+					if pollerIfaceObj != nil {
+						if ch, ok := p.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok && isPollerIface(ch.Elem()) {
+							addPollerExpr(n.Value)
+						}
+					}
+				case *ast.Ident:
+					if target, ok := used(p.info.Uses[n]).(*types.Func); ok {
+						var targetMask uint64
+						var targetActiveMask uint64
+						if inst, ok := p.info.Instances[n]; ok && inst.TypeArgs != nil {
+							for idx := range min(inst.TypeArgs.Len(), 64) {
+								if isNoopType(inst.TypeArgs.At(idx)) {
+									targetMask |= 1 << uint(idx)
+								} else if isActiveType(inst.TypeArgs.At(idx)) {
+									targetActiveMask |= 1 << uint(idx)
+								}
+							}
+						}
+						targetKey := pollNodeKey{
+							fn:         target,
+							noopMask:   targetMask,
+							activeMask: targetActiveMask,
+						}
+						if decls[target] != nil || forbidden[target] != "" {
+							addEdge(nd, targetKey)
+							if decls[target] != nil {
+								ensureNode(targetKey)
+							}
+						}
+						if target != pollerPollMethod {
+							if recv := target.Signature().Recv(); recv != nil {
+								if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
+									for _, impl := range ifaceImpls(target) {
+										addEdge(nd, pollNodeKey{fn: impl})
+									}
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+		walk(fn.Body, fobj.Signature())
+	}
+
+	for _, name := range storedCallbackSinkNames {
+		if !usedStoredSinks[name] {
+			t.Errorf("%s needs no storedCallbackSinks entry", name)
+		}
+	}
+
+	for from, targets := range extraEdges {
+		nd := nodes[pollNodeKey{fn: from}]
+		if nd == nil {
+			t.Fatalf("node missing for %s", from.FullName())
+		}
+		for _, target := range targets {
+			addEdge(nd, pollNodeKey{fn: target})
+		}
+	}
+
+	nameOf := func(k pollNodeKey) string {
+		if nd := nodes[k]; nd != nil {
+			return nd.owner
+		}
+		if name := forbidden[k.fn]; name != "" {
+			return name
+		}
+		return k.fn.FullName()
+	}
+
+	slices.SortFunc(roots, func(a, b *types.Func) int {
+		return strings.Compare(nameOf(pollNodeKey{fn: a}), nameOf(pollNodeKey{fn: b}))
+	})
+
+	var violations []contextFreeNoPollViolation
+	for _, root := range roots {
+		rootKey := pollNodeKey{fn: root}
+		parent := map[pollNodeKey]pollNodeKey{rootKey: {}}
+		queue := []pollNodeKey{rootKey}
+		var hit pollNodeKey
+		for len(queue) > 0 && hit.fn == nil {
+			cur := queue[0]
+			queue = queue[1:]
+			if forbidden[cur.fn] != "" {
+				hit = cur
+				break
+			}
+			nd := nodes[cur]
+			if nd == nil {
+				continue
+			}
+			for _, next := range nd.calls {
+				if _, seen := parent[next]; seen {
+					continue
+				}
+				parent[next] = cur
+				if forbidden[next.fn] != "" {
+					hit = next
+					break
+				}
+				queue = append(queue, next)
+			}
+		}
+		if hit.fn != nil {
+			var chain []string
+			for cur := hit; cur.fn != nil; cur = parent[cur] {
+				chain = append(chain, nameOf(cur))
+			}
+			slices.Reverse(chain)
+			violations = append(violations, contextFreeNoPollViolation{
+				root:      nameOf(rootKey),
+				forbidden: forbidden[hit.fn],
+				chain:     chain,
+			})
+		}
+	}
+	return violations
+}
+
 // TestContextFreeAPINoPoll proves via static call-graph reachability that exported ekuma
 // functions and methods without a context.Context parameter cannot synchronously poll for
 // cancellation, throw a JavaScript exception, or enter JavaScript execution.
 func TestContextFreeAPINoPoll(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-
 		pkgByPath := map[string]*checkedPackage{}
 		for i := range prog.pkgs {
 			pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
@@ -834,21 +1645,6 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 				t.Fatalf("%s.%s not found", relPkg, name)
 			}
 			return fn.Origin()
-		}
-
-		var pollerIfaceObj types.Object
-		var pollerPollMethod *types.Func
-		if pp := pkgByPath[modulePath+"/internal/poll"]; pp != nil {
-			if tn, ok := pp.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
-				pollerIfaceObj = tn
-				if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
-					for m := range iface.Methods() {
-						if m.Name() == "Poll" {
-							pollerPollMethod = m.Origin()
-						}
-					}
-				}
-			}
 		}
 
 		// ResumeInterruption propagates an already raised signal without observing pending requests.
@@ -892,407 +1688,6 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 			}
 		}
 
-		isContextParam := func(typ types.Type) bool {
-			named, ok := types.Unalias(typ).(*types.Named)
-			return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" && named.Obj().Name() == "Context"
-		}
-
-		type funcNode struct {
-			obj   *types.Func
-			owner string
-			calls []*types.Func
-			seen  map[*types.Func]bool
-		}
-		nodes := map[*types.Func]*funcNode{}
-		addEdge := func(from *funcNode, to *types.Func) {
-			if to == nil || from.seen[to] {
-				return
-			}
-			from.seen[to] = true
-			from.calls = append(from.calls, to)
-		}
-
-		var concreteTypes []types.Type
-		var roots []*types.Func
-
-		for i := range prog.pkgs {
-			p := &prog.pkgs[i]
-			if !strings.HasPrefix(p.path, modulePath) {
-				continue
-			}
-			for _, file := range p.files {
-				filename := p.fset.Position(file.Pos()).Filename
-				if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
-					continue
-				}
-				for _, decl := range file.Decls {
-					switch d := decl.(type) {
-					case *ast.GenDecl:
-						for _, spec := range d.Specs {
-							ts, ok := spec.(*ast.TypeSpec)
-							if !ok {
-								continue
-							}
-							tn, ok := p.info.Defs[ts.Name].(*types.TypeName)
-							if !ok {
-								continue
-							}
-							if _, isIface := tn.Type().Underlying().(*types.Interface); !isIface {
-								concreteTypes = append(concreteTypes, tn.Type())
-							}
-						}
-					case *ast.FuncDecl:
-						if d.Body == nil {
-							continue
-						}
-						fobj, ok := p.info.Defs[d.Name].(*types.Func)
-						if !ok {
-							continue
-						}
-						fobj = fobj.Origin()
-						owner := shortOwner(p, d)
-						nodes[fobj] = &funcNode{
-							obj:   fobj,
-							owner: owner,
-							seen:  map[*types.Func]bool{},
-						}
-						if p.path == modulePath && ast.IsExported(d.Name.Name) {
-							sig := fobj.Signature()
-							exportedRoot := true
-							if recv := sig.Recv(); recv != nil {
-								if nt := namedType(recv.Type()); nt == nil || !ast.IsExported(nt.Obj().Name()) {
-									exportedRoot = false
-								}
-							}
-							if exportedRoot {
-								hasCtx := false
-								for v := range sig.Params().Variables() {
-									if isContextParam(v.Type()) {
-										hasCtx = true
-										break
-									}
-								}
-								if !hasCtx {
-									roots = append(roots, fobj)
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-
-		if len(roots) < 50 {
-			t.Fatalf("discovered only %d context-free ekuma roots, want >= 50", len(roots))
-		}
-
-		ifaceImplCache := map[*types.Func][]*types.Func{}
-		ifaceImpls := func(m *types.Func) []*types.Func {
-			if impls, ok := ifaceImplCache[m]; ok {
-				return impls
-			}
-			recv := m.Signature().Recv()
-			if recv == nil {
-				ifaceImplCache[m] = nil
-				return nil
-			}
-			iface, ok := recv.Type().Underlying().(*types.Interface)
-			if !ok {
-				ifaceImplCache[m] = nil
-				return nil
-			}
-			var impls []*types.Func
-			seenImpl := map[*types.Func]bool{}
-			addCandidate := func(t types.Type) {
-				if !types.Implements(t, iface) {
-					return
-				}
-				obj, _, _ := types.LookupFieldOrMethod(t, false, m.Pkg(), m.Name())
-				fn, ok := used(obj).(*types.Func)
-				if !ok || nodes[fn] == nil || seenImpl[fn] {
-					return
-				}
-				seenImpl[fn] = true
-				impls = append(impls, fn)
-			}
-			for _, ct := range concreteTypes {
-				addCandidate(ct)
-				addCandidate(types.NewPointer(ct))
-			}
-			ifaceImplCache[m] = impls
-			return impls
-		}
-
-		calleeIdent := func(expr ast.Expr) *ast.Ident {
-			switch fun := ast.Unparen(expr).(type) {
-			case *ast.Ident:
-				return fun
-			case *ast.SelectorExpr:
-				return fun.Sel
-			case *ast.IndexExpr:
-				switch x := ast.Unparen(fun.X).(type) {
-				case *ast.Ident:
-					return x
-				case *ast.SelectorExpr:
-					return x.Sel
-				}
-			case *ast.IndexListExpr:
-				switch x := ast.Unparen(fun.X).(type) {
-				case *ast.Ident:
-					return x
-				case *ast.SelectorExpr:
-					return x.Sel
-				}
-			}
-			return nil
-		}
-
-		usedStoredSinks := map[string]bool{}
-
-		isPollerIface := func(t types.Type) bool {
-			if pollerIfaceObj == nil || t == nil {
-				return false
-			}
-			named, ok := types.Unalias(t).(*types.Named)
-			return ok && named.Obj() == pollerIfaceObj
-		}
-
-		for i := range prog.pkgs {
-			p := &prog.pkgs[i]
-			if !strings.HasPrefix(p.path, modulePath) {
-				continue
-			}
-			for _, file := range p.files {
-				filename := p.fset.Position(file.Pos()).Filename
-				if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
-					continue
-				}
-				for _, decl := range file.Decls {
-					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil {
-						continue
-					}
-					fobj, ok := p.info.Defs[fn.Name].(*types.Func)
-					if !ok {
-						continue
-					}
-					nd := nodes[fobj.Origin()]
-					if nd == nil {
-						continue
-					}
-					addPollerType := func(t types.Type) {
-						if t == nil || isPollerIface(t) {
-							return
-						}
-						if obj, _, _ := types.LookupFieldOrMethod(t, true, p.pkg, "Poll"); obj != nil {
-							if fn, ok := used(obj).(*types.Func); ok && fn != pollerPollMethod {
-								addEdge(nd, fn)
-							}
-						}
-					}
-					addPollerExpr := func(expr ast.Expr) {
-						if expr == nil {
-							return
-						}
-						tv := p.info.Types[expr]
-						if tv.IsNil() || tv.Type == nil {
-							return
-						}
-						addPollerType(tv.Type)
-					}
-					var walk func(node ast.Node, curSig *types.Signature)
-					walk = func(node ast.Node, curSig *types.Signature) {
-						ast.Inspect(node, func(n ast.Node) bool {
-							switch n := n.(type) {
-							case *ast.FuncLit:
-								sig, _ := p.info.TypeOf(n).Underlying().(*types.Signature)
-								walk(n.Body, sig)
-								return false
-							case *ast.CallExpr:
-								if id := calleeIdent(n.Fun); id != nil {
-									if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
-										if sinkName := storedCallbackSinks[callee]; sinkName != "" {
-											usedStoredSinks[sinkName] = true
-											addEdge(nd, callee)
-											// Inspect the receiver/callee expression but skip stored callback arguments.
-											walk(n.Fun, curSig)
-											return false
-										}
-									}
-								}
-								// Widening a concrete non-nil value to poll.Poller (via conversion or call argument)
-								// can invoke its Poll method.
-								if pollerIfaceObj != nil {
-									if p.info.Types[n.Fun].IsType() {
-										if isPollerIface(p.info.TypeOf(n.Fun)) && len(n.Args) == 1 {
-											addPollerExpr(n.Args[0])
-										}
-									} else if sig, ok := p.info.TypeOf(n.Fun).Underlying().(*types.Signature); ok {
-										params := sig.Params()
-										if len(n.Args) == 1 && params.Len() > 1 {
-											if tup, ok := p.info.TypeOf(n.Args[0]).(*types.Tuple); ok {
-												for idx := range min(params.Len(), tup.Len()) {
-													if isPollerIface(params.At(idx).Type()) {
-														addPollerType(tup.At(idx).Type())
-													}
-												}
-											}
-										} else {
-											for idx, arg := range n.Args {
-												var pt types.Type
-												if sig.Variadic() && idx >= params.Len()-1 {
-													if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
-														pt = sl.Elem()
-													}
-												} else if idx < params.Len() {
-													pt = params.At(idx).Type()
-												}
-												if isPollerIface(pt) {
-													addPollerExpr(arg)
-												}
-											}
-										}
-									}
-								}
-							case *ast.AssignStmt:
-								if pollerIfaceObj != nil {
-									if len(n.Lhs) == len(n.Rhs) {
-										for idx := range n.Lhs {
-											if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
-												addPollerExpr(n.Rhs[idx])
-											}
-										}
-									} else if len(n.Rhs) == 1 {
-										if tup, ok := p.info.TypeOf(n.Rhs[0]).(*types.Tuple); ok {
-											for idx := range min(len(n.Lhs), tup.Len()) {
-												if isPollerIface(p.info.TypeOf(n.Lhs[idx])) {
-													addPollerType(tup.At(idx).Type())
-												}
-											}
-										}
-									}
-								}
-							case *ast.ValueSpec:
-								if pollerIfaceObj != nil && n.Type != nil && isPollerIface(p.info.TypeOf(n.Type)) {
-									if len(n.Names) == len(n.Values) {
-										for _, val := range n.Values {
-											addPollerExpr(val)
-										}
-									} else if len(n.Values) == 1 {
-										if tup, ok := p.info.TypeOf(n.Values[0]).(*types.Tuple); ok {
-											for idx := range min(len(n.Names), tup.Len()) {
-												addPollerType(tup.At(idx).Type())
-											}
-										}
-									}
-								}
-							case *ast.ReturnStmt:
-								if pollerIfaceObj != nil && curSig != nil {
-									res := curSig.Results()
-									if len(n.Results) == res.Len() {
-										for idx, expr := range n.Results {
-											if isPollerIface(res.At(idx).Type()) {
-												addPollerExpr(expr)
-											}
-										}
-									} else if len(n.Results) == 1 && res.Len() > 1 {
-										if tup, ok := p.info.TypeOf(n.Results[0]).(*types.Tuple); ok {
-											for idx := range min(res.Len(), tup.Len()) {
-												if isPollerIface(res.At(idx).Type()) {
-													addPollerType(tup.At(idx).Type())
-												}
-											}
-										}
-									}
-								}
-							case *ast.CompositeLit:
-								if pollerIfaceObj != nil {
-									if typ := p.info.TypeOf(n); typ != nil {
-										switch ut := typ.Underlying().(type) {
-										case *types.Struct:
-											for idx, elt := range n.Elts {
-												if kv, ok := elt.(*ast.KeyValueExpr); ok {
-													if isPollerIface(p.info.TypeOf(kv.Key)) {
-														addPollerExpr(kv.Value)
-													}
-												} else if idx < ut.NumFields() && isPollerIface(ut.Field(idx).Type()) {
-													addPollerExpr(elt)
-												}
-											}
-										case *types.Slice:
-											if isPollerIface(ut.Elem()) {
-												for _, elt := range n.Elts {
-													if kv, ok := elt.(*ast.KeyValueExpr); ok {
-														addPollerExpr(kv.Value)
-													} else {
-														addPollerExpr(elt)
-													}
-												}
-											}
-										case *types.Array:
-											if isPollerIface(ut.Elem()) {
-												for _, elt := range n.Elts {
-													if kv, ok := elt.(*ast.KeyValueExpr); ok {
-														addPollerExpr(kv.Value)
-													} else {
-														addPollerExpr(elt)
-													}
-												}
-											}
-										case *types.Map:
-											keyPoller := isPollerIface(ut.Key())
-											valPoller := isPollerIface(ut.Elem())
-											if keyPoller || valPoller {
-												for _, elt := range n.Elts {
-													if kv, ok := elt.(*ast.KeyValueExpr); ok {
-														if keyPoller {
-															addPollerExpr(kv.Key)
-														}
-														if valPoller {
-															addPollerExpr(kv.Value)
-														}
-													}
-												}
-											}
-										}
-									}
-								}
-							case *ast.SendStmt:
-								if pollerIfaceObj != nil {
-									if ch, ok := p.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok && isPollerIface(ch.Elem()) {
-										addPollerExpr(n.Value)
-									}
-								}
-							case *ast.Ident:
-								if target, ok := used(p.info.Uses[n]).(*types.Func); ok {
-									if nodes[target] != nil || forbidden[target] != "" {
-										addEdge(nd, target)
-									}
-									if target != pollerPollMethod {
-										if recv := target.Signature().Recv(); recv != nil {
-											if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
-												for _, impl := range ifaceImpls(target) {
-													addEdge(nd, impl)
-												}
-											}
-										}
-									}
-								}
-							}
-							return true
-						})
-					}
-					walk(fn.Body, fobj.Signature())
-				}
-			}
-		}
-
-		for _, name := range storedCallbackSinkNames {
-			if !usedStoredSinks[name] {
-				t.Errorf("%s needs no storedCallbackSinks entry", name)
-			}
-		}
-
 		// Wire lazy built-in initialization hooks explicitly from ExecutionContext.initBuiltinFamily.
 		lazyInitTargets := []*types.Func{
 			lookupPkgFunc("internal/builtin", "Install"),
@@ -1301,69 +1696,174 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 			lookupPkgFunc("internal/builtin/intl", "InitStringLocale"),
 			lookupPkgFunc("internal/builtin/intl", "InitTemporalToLocaleString"),
 		}
+		extraEdges := map[*types.Func][]*types.Func{}
 		for _, obj := range prog.function(t, "ExecutionContext.initBuiltinFamily") {
 			if fn, ok := used(obj).(*types.Func); ok {
-				nd := nodes[fn]
-				if nd == nil {
-					t.Fatalf("node missing for ExecutionContext.initBuiltinFamily")
-				}
-				for _, target := range lazyInitTargets {
-					addEdge(nd, target)
-				}
+				extraEdges[fn] = lazyInitTargets
 			}
 		}
 
-		nameOf := func(f *types.Func) string {
-			if nd := nodes[f]; nd != nil {
-				return nd.owner
-			}
-			if name := forbidden[f]; name != "" {
-				return name
-			}
-			return f.FullName()
-		}
-
-		slices.SortFunc(roots, func(a, b *types.Func) int {
-			return strings.Compare(nameOf(a), nameOf(b))
-		})
-
-		for _, root := range roots {
-			parent := map[*types.Func]*types.Func{root: nil}
-			queue := []*types.Func{root}
-			var hit *types.Func
-			for len(queue) > 0 && hit == nil {
-				cur := queue[0]
-				queue = queue[1:]
-				if forbidden[cur] != "" {
-					hit = cur
-					break
-				}
-				nd := nodes[cur]
-				if nd == nil {
-					continue
-				}
-				for _, next := range nd.calls {
-					if _, seen := parent[next]; seen {
-						continue
-					}
-					parent[next] = cur
-					if forbidden[next] != "" {
-						hit = next
-						break
-					}
-					queue = append(queue, next)
-				}
-			}
-			if hit != nil {
-				var chain []string
-				for cur := hit; cur != nil; cur = parent[cur] {
-					chain = append(chain, nameOf(cur))
-				}
-				slices.Reverse(chain)
-				t.Errorf("context-free API %s reaches forbidden %s: %s", nameOf(root), forbidden[hit], strings.Join(chain, " > "))
-			}
+		for _, v := range analyzeContextFreeAPINoPoll(t, prog, forbidden, storedCallbackSinks, storedCallbackSinkNames, extraEdges, 50) {
+			t.Errorf("context-free API %s reaches forbidden %s: %s", v.root, v.forbidden, strings.Join(v.chain, " > "))
 		}
 	})
+}
+
+type mapImporter map[string]*types.Package
+
+func (m mapImporter) Import(path string) (*types.Package, error) {
+	return m[path], nil
+}
+
+// TestContextFreeAPINoPollGenerics verifies that analyzeContextFreeAPINoPoll accepts generic
+// poll.Mode helpers instantiated with poll.Noop while still rejecting instantiations with
+// concrete pollers, poll.Active, or unconditional forbidden calls.
+func TestContextFreeAPINoPollGenerics(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+type Mode interface { Poll(); isPollMode() }
+type Token struct{}
+func (Token) isPollMode() {}
+type Noop struct{}
+func (Noop) Poll() {}
+func (Noop) isPollMode() {}
+type Active struct { Poller Poller }
+func (a Active) Poll() { if a.Poller != nil { a.Poller.Poll() } }
+func (Active) isPollMode() {}
+func Enabled[P Mode]() bool {
+	var zero P
+	_, noop := any(zero).(Noop)
+	return !noop
+}
+`,
+		},
+		{
+			path: modulePath + "/internal/heap",
+			src: `package heap
+import "github.com/hajimehoshi/ekuma/internal/poll"
+type Poller struct { poll.Token }
+func (p *Poller) Poll() {}
+func RealHelper(p *Poller) { p.Poll() }
+func SubGeneric[P poll.Mode](p P) {
+	if !poll.Enabled[P]() {
+		return
+	}
+	p.Poll()
+}
+func GenericHelper[P poll.Mode](p P, real *Poller) {
+	p.Poll()
+	if poll.Enabled[P]() {
+		RealHelper(real)
+	}
+	SubGeneric(p)
+}
+func LeakyGenericHelper[P poll.Mode](p P, real *Poller) {
+	p.Poll()
+	RealHelper(real)
+}
+`,
+		},
+		{
+			path: modulePath,
+			src: `package ekuma
+import (
+	"github.com/hajimehoshi/ekuma/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
+func SafeNoop(r *heap.Poller) {
+	heap.GenericHelper(poll.Noop{}, r)
+}
+func BadConcretePoller(r *heap.Poller) {
+	heap.GenericHelper(r, r)
+}
+func BadActivePoller(r *heap.Poller) {
+	heap.GenericHelper(poll.Active{Poller: r}, r)
+}
+func BadEmptyActive(r *heap.Poller) {
+	heap.GenericHelper(poll.Active{}, r)
+}
+func BadLeakyNoop(r *heap.Poller) {
+	heap.LeakyGenericHelper(poll.Noop{}, r)
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	heapPkg := imported[modulePath+"/internal/heap"]
+	pollerType := heapPkg.Scope().Lookup("Poller").Type()
+	pollObj, _, _ := types.LookupFieldOrMethod(types.NewPointer(pollerType), false, heapPkg, "Poll")
+	pollerPollFn := used(pollObj).(*types.Func)
+
+	prog := &program{pkgs: pkgs}
+	violations := analyzeContextFreeAPINoPoll(
+		t,
+		prog,
+		map[*types.Func]string{pollerPollFn: "Poller.Poll"},
+		nil,
+		nil,
+		nil,
+		5,
+	)
+
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.root] = true
+	}
+	wantFail := []string{
+		"ekuma.BadConcretePoller",
+		"ekuma.BadActivePoller",
+		"ekuma.BadEmptyActive",
+		"ekuma.BadLeakyNoop",
+	}
+	for _, name := range wantFail {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	if got["ekuma.SafeNoop"] {
+		t.Errorf("unexpected violation for ekuma.SafeNoop (violations: %+v)", violations)
+	}
 }
 
 // unpolledLoopAllowlist lists non-test functions across JS-input-facing runtime packages whose
@@ -1460,14 +1960,19 @@ func TestRuntimeLoopPolling(t *testing.T) {
 			if p.path != modulePath+"/internal/poll" {
 				continue
 			}
-			if tn, ok := p.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
-				if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
-					for m := range iface.Methods() {
-						if m.Name() == "Poll" {
-							corePollFuncs[used(m)] = true
+			for _, ifaceName := range []string{"Poller", "Mode"} {
+				if tn, ok := p.pkg.Scope().Lookup(ifaceName).(*types.TypeName); ok {
+					if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+						for m := range iface.Methods() {
+							if m.Name() == "Poll" {
+								corePollFuncs[used(m)] = true
+							}
 						}
 					}
 				}
+			}
+			if fn, ok := p.pkg.Scope().Lookup("Step").(*types.Func); ok {
+				corePollFuncs[used(fn)] = true
 			}
 			if tn, ok := p.pkg.Scope().Lookup("Func").(*types.TypeName); ok {
 				if named, ok := tn.Type().(*types.Named); ok {
@@ -2237,11 +2742,8 @@ func TestPollingAPINaming(t *testing.T) {
 var unpolledCallerAllowlist = map[string]string{
 	"runtime/internal/heap.RealmPart.SharedString":         "builtin initialization and context-free host function names",
 	"runtime/engine.ExecutionContext.HostStringValue":      "context-free host API string conversion",
-	"runtime/internal/heap.Error.Error":                    "context-free Go error string formatting",
 	"runtime/internal/heap.RealmFlushPendingGlobals":       "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmAppendCanonicalGlobalKeys": "materializes fixed built-in global names",
-	"runtime/internal/heap.RealmIndexName":                 "clones canonical array-index decimal string (<= 10 bytes)",
-	"runtime/internal/heap.transitionTable.put":            "reachable from context-free VM.ValueOf via Shape.With",
 	"runtime/engine.ExecutionContext.FillBuiltinGlobal":    "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.FillBinaryGlobal":     "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.HostPropKeyValue":     "context-free host API string key conversion",

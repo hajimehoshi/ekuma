@@ -53,9 +53,8 @@ ekuma.ParseUnboundModule	clones host-supplied module name
 ekuma.Realm.newModule	clones host-supplied module name
 ekuma.Realm.newSyntheticModule	host-supplied synthetic module export names
 ekuma.VM.checkContainerCycle	bounded by maxValueDepth container nesting stack
-ekuma.VM.mapProperties	sorts Go map keys bounded by maxValueElements
-ekuma.VM.objectOfUnpolled	sorts Go map keys bounded by maxValueElements
 ekuma.enterSyncValueMap	host-supplied synthetic module export names
+ekuma.mapPropertiesMode	sorts Go map keys bounded by maxValueElements
 ekuma.writeClippedErrorMessage	chunks WriteString to <= poll.Interval with pacer polling and enforces limit
 intl/collate.Collator.generate	Grow capped to maxGrow (64 KiB) before polled loop
 intl/collate.CompareRootShiftedQuaternary	used only by ICU conformance harness
@@ -229,11 +228,9 @@ runtime/internal/heap.SpaceBuiltinHolders	clones fixed built-in holder table
 runtime/internal/heap.formatStack	exact sum of clipped fields bounded by MaxStringLength
 runtime/internal/heap.growJoin	exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
 runtime/internal/heap.growValues	slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
-runtime/internal/heap.hashLargeString	unpolled helper for context-free string table operations; polled paths use hashLargeStringPoller
-runtime/internal/heap.largeStringTable.sweepUnpolled	reachable from context-free VM.ValueOf; compacts shrunk weak string table
+runtime/internal/heap.hashLargeString	unpolled helper for context-free string table operations; polled paths use hashLargeStringMode
 runtime/internal/heap.shrunk	maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
 runtime/internal/heap.stackText.add	chunks WriteString to <= poll.Interval with polling and enforces remaining limit
-runtime/internal/heap.sweptTable.sweepUnpolled	reachable from context-free VM.ValueOf; compacts shrunk weak table
 runtime/internal/heap.writeJoinPart	chunks WriteString via wtf8.Chunks (<= poll.Interval) with polling
 runtime/quiet.StringReplaceKernel	bounded to maxRegExpKernelBytes (64 KiB)
 runtime/quiet.literalByteIndex	bounded to maxRegExpKernelBytes (64 KiB)
@@ -257,8 +254,7 @@ temporal.Int128FromBig	128-bit fixed-width integer arithmetic
 temporal.TimeZone.namedEpochNanoseconds	bounded to <= 2 IANA transition candidates
 wtf8.Builder.WriteString	internal builder write; LimitedBuilder caps growth to Limit and callers chunk large inputs
 wtf8.Builder.grow	internal builder growth; LimitedBuilder caps growth to Limit
-wtf8.Clone	strings.Clone for <= poll.Chunk bytes or a nil poller, otherwise Grow after polling
-wtf8.CloneUnpolled	explicit unpolled clone for context-free host APIs and bounded strings
+wtf8.CloneMode	strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 wtf8.FromValidUTF8	converts bounded or context-free Go string to WTF-8
 wtf8.IndexByte	scans chunks bounded by pollChunk inside polled loop
 wtf8.LimitedBuilder.TryWriteRepeated	builds repeated chunk bounded by pollChunk

@@ -2,9 +2,8 @@
 # Format: <symbol>\t<justification> (sorted lexicographically).
 builtin.arrayToSpliced.append	newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 builtin/intl.localeGetWeekInfo	bounded by <= 7 weekday entries
-ekuma.VM.mapProperties	bounded by maxValueElements
-ekuma.VM.objectOf	bounded by maxValueElements
-ekuma.VM.objectOfUnpolled	context-free ValueOf bounded by maxValueElements
+ekuma.mapPropertiesMode	bounded by maxValueElements
+ekuma.objectOfMode	bounded by maxValueElements
 json.appendEscaped.append	input <= quoteChunk bytes, producing at most 6*quoteChunk bytes in scratch or reserved output
 json.writer.appendPrimitives.append	literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 json.writer.appendQuote.append	scratch holds at most 6*quoteChunk bytes and reserve covers the entire copy

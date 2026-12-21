@@ -192,8 +192,8 @@ func IsKeptForTest(o *Object) bool {
 
 // SyncStringTableEpochForTest sweeps r's string table once to align its epoch with the current GC epoch.
 func SyncStringTableEpochForTest(r *RealmPart) {
-	r.strings.interned.sweep(nil, isKept)
-	r.strings.large.sweep(nil)
+	sweptTableSweep(&r.strings.interned, poll.Noop{}, isKept)
+	largeStringSweep(&r.strings.large, poll.Noop{})
 }
 
 // LargeStringTableForTest wraps largeStringTable for deterministic hash-collision tests.
@@ -202,15 +202,15 @@ type LargeStringTableForTest struct {
 }
 
 func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
-	return l.t.lookupHash(h, s)
+	return largeStringLookupHash(&l.t, poll.Noop{}, h, s)
 }
 
 func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {
-	l.t.addHash(nil, h, o)
+	largeStringAddHash(&l.t, poll.Noop{}, h, o)
 }
 
 func (l *LargeStringTableForTest) Sweep() {
-	l.t.sweep(nil)
+	largeStringSweep(&l.t, poll.Noop{})
 }
 
 func (l *LargeStringTableForTest) Count() int {

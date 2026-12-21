@@ -154,56 +154,45 @@ type argumentsObject struct {
 // with the data properties keys[i]: vals[i] created in order as CreateDataProperty creates them.
 // A repeated key keeps its first position and takes the last value. It does not keep the slices.
 func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Object {
-	poll.BeforeAlloc(r, len(vals))
-	o, slots := newObjectWithStorage(len(vals))
-	o.kind = KindObject
-	o.shape = r.shapes.object
-	o.initSlots(slots[:0])
-	for i, k := range keys {
-		PollerPollAtIndex(&r.Space.Poller, int64(i))
-		v := vals[i]
-		if k.key == nil {
-			if ObjectHasElementAt(o, k.idx) {
-				o.storeElem(k.idx, v)
-				continue
-			}
-			if o.flags&objSparse != 0 {
-				if key := SpaceIndexKey(r.Space, k.idx); key != nil {
-					if _, ok := o.shape.Lookup(key); ok {
-						r.Define(o, key, v, FlagsData)
-						continue
-					}
-				}
-			}
-			RealmAddIndex(r, o, k.idx, v, FlagsData)
-			continue
-		}
-		// A transition exists only for a key that the shape does not have.
-		if s := o.shape; !s.private {
-			if t := s.transitions.get(k.key, FlagsData); t != nil {
-				o.shape = t
-				o.appendSlot(v)
-				continue
-			}
-		}
-		r.Define(o, k.key, v, FlagsData)
-	}
-	ObjectShrinkSlots(o)
-	return o
+	return newObjectFromProperties(r, &r.Poller, keys, vals)
 }
 
 // NewObjectFromPropertiesUnpolled is [RealmPart.NewObjectFromProperties] without polling for
 // interruptions. It is intended for host APIs that do not take a context.Context and must remain
 // statically poll-free.
 func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value) *Object {
-	// Separate from NewObjectFromProperties so unpolled host APIs cannot statically reach r.Poller.
+	return newObjectFromProperties(r, poll.Noop{}, keys, vals)
+}
+
+func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, vals []Value) *Object {
+	if poll.Enabled[P]() {
+		poll.BeforeAlloc(p, len(vals))
+	}
 	o, slots := newObjectWithStorage(len(vals))
 	o.kind = KindObject
 	o.shape = r.shapes.object
 	o.initSlots(slots[:0])
+	var pacer poll.Pacer
 	for i, k := range keys {
+		poll.Step(&pacer, p)
 		v := vals[i]
 		if k.key == nil {
+			if poll.Enabled[P]() {
+				if ObjectHasElementAt(o, k.idx) {
+					o.storeElem(k.idx, v)
+					continue
+				}
+				if o.flags&objSparse != 0 {
+					if key := SpaceIndexKey(r.Space, k.idx); key != nil {
+						if _, ok := o.shape.Lookup(key); ok {
+							r.Define(o, key, v, FlagsData)
+							continue
+						}
+					}
+				}
+				RealmAddIndex(r, o, k.idx, v, FlagsData)
+				continue
+			}
 			if o.flags&objSparse != 0 {
 				if key := SpaceIndexKey(r.Space, k.idx); key != nil {
 					if _, ok := o.shape.Lookup(key); ok {
@@ -229,6 +218,7 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 			r.Define(o, RealmIndexName(r, k.idx), v, FlagsData)
 			continue
 		}
+		// A transition exists only for a key that the shape does not have.
 		if s := o.shape; !s.private {
 			if t := s.transitions.get(k.key, FlagsData); t != nil {
 				o.shape = t
@@ -238,7 +228,9 @@ func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value
 		}
 		r.Define(o, k.key, v, FlagsData)
 	}
-	if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&objIsProto == 0 {
+	if poll.Enabled[P]() {
+		ObjectShrinkSlots(o)
+	} else if o.pinned&(pinnedSlots|pinnedGlobalSlots) == 0 && o.flags&objIsProto == 0 {
 		if slots := o.slotsSlice(); len(slots) == 0 && cap(slots) > 0 {
 			o.replaceSlots(nil)
 		}
