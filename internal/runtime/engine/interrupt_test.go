@@ -929,3 +929,124 @@ func TestInterruptSubChunkStringIndexOf(t *testing.T) {
 		t.Errorf("cancellation took %v, want <= 2s", elapsed)
 	}
 }
+
+func TestInterruptSubChunkKernels(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup string
+		loop  string
+	}{
+		{
+			name:  "ArrayFillPackedInts",
+			setup: `var a = new Array(32768).fill(1);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.fill(2); }`,
+		},
+		{
+			name:  "ArrayFillPackedNums",
+			setup: `var a = new Array(32768).fill(1.5);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.fill(2.5); }`,
+		},
+		{
+			name:  "ArrayFillBoxed",
+			setup: `var o = {}; var a = new Array(32768).fill(o);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.fill(o); }`,
+		},
+		{
+			name:  "ArrayIncludes",
+			setup: `var a = new Array(32768).fill(1);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.includes(2); }`,
+		},
+		{
+			name:  "ArrayIndexOf",
+			setup: `var a = new Array(32768).fill(1.5);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.indexOf(2.5); }`,
+		},
+		{
+			name:  "ArrayIndexOfLongStrings",
+			setup: `var x = "a".repeat(256); var y = "a".repeat(255) + "b"; var a = new Array(1024).fill(x);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.indexOf(y); }`,
+		},
+		{
+			name:  "ArrayLastIndexOf",
+			setup: `var a = new Array(32768).fill("x");`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.lastIndexOf("y"); }`,
+		},
+		{
+			name:  "ArrayReverse",
+			setup: `var a = new Array(65536).fill(1);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.reverse(); }`,
+		},
+		{
+			name:  "ArrayCopyWithin",
+			setup: `var a = new Array(32768).fill(1);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.copyWithin(0, 1); }`,
+		},
+		{
+			name:  "ArraySlice",
+			setup: `var a = new Array(32768).fill(1);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { a.slice(); }`,
+		},
+		{
+			name:  "RegExpExecLiteral",
+			setup: `var s = "a".repeat(65536); var re = /xyz/;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { re.exec(s); }`,
+		},
+		{
+			name:  "RegExpExecPattern",
+			setup: `var s = "a".repeat(65536); var re = /x+y/;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { re.exec(s); }`,
+		},
+		{
+			name:  "RegExpTestLiteral",
+			setup: `var s = "a".repeat(65536); var re = /xyz/;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { re.test(s); }`,
+		},
+		{
+			name:  "RegExpTestPattern",
+			setup: `var s = "a".repeat(65536); var re = /x+y/;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { re.test(s); }`,
+		},
+		{
+			name:  "StringReplaceString",
+			setup: `var s = "a".repeat(65536);`,
+			loop:  `for (let i = 0; i < 1000000; i++) { s.replace("xyz", "b"); }`,
+		},
+		{
+			name:  "StringReplacePattern",
+			setup: `var s = "a".repeat(65536); var re = /x+y/g;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { s.replace(re, "b"); }`,
+		},
+		{
+			name:  "StringSplitRegExp",
+			setup: `var s = "a".repeat(65536); var re = /xyz/;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { s.split(re); }`,
+		},
+		{
+			name:  "StringMatchRegExp",
+			setup: `var s = "a".repeat(65536); var re = /xyz/g;`,
+			loop:  `for (let i = 0; i < 1000000; i++) { s.match(re); }`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			if _, err := runScript(cx, "setup", tc.setup); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			go func() {
+				time.Sleep(20 * time.Millisecond)
+				cx.Interrupt(nil)
+			}()
+			start := time.Now()
+			_, err := runScript(cx, "loop", tc.loop)
+			elapsed := time.Since(start)
+			if _, ok := errors.AsType[*engine.InterruptedError](err); !ok {
+				t.Errorf("got %v, want *engine.InterruptedError", err)
+			}
+			if elapsed > 2*time.Second {
+				t.Errorf("cancellation took %v, want <= 2s", elapsed)
+			}
+		})
+	}
+}

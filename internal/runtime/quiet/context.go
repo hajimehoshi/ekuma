@@ -129,6 +129,11 @@ func (q Context) ChargeAlloc(bytes int) {
 	q.realm.ChargeAlloc(bytes)
 }
 
+// ChargeWork is [heap.Poller.ChargeWork].
+func (q Context) ChargeWork(n int) {
+	q.realm.ChargeWork(n)
+}
+
 // intrinsic returns the intrinsic object id of q's realm, or nil when it is not initialized yet.
 // It does not initialize built-ins on demand.
 func (q Context) intrinsic(id heap.Intrinsic) *heap.Object {

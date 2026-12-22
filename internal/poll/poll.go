@@ -102,6 +102,9 @@ const Chunk = 1 << 20
 // maxChunkBytes caps the bytes processed between polls for wider element types.
 const maxChunkBytes = 4 << 20
 
+// workThreshold is the minimum element or byte count before bulk helpers charge cumulative work.
+const workThreshold = 1 << 10
+
 // ChunkFor returns the number of elements of type T to process between polls.
 func ChunkFor[T any]() int {
 	var zero T
@@ -273,7 +276,7 @@ func ShrinkMapMode[K comparable, V any, P Mode](p P, m map[K]V, peak, minCap int
 // A nil poller is ignored.
 func Copy[T any](poller Poller, dst, src []T) int {
 	// This conservative bound keeps the common case within the inlining budget.
-	if len(src) <= Interval && unsafe.Sizeof(src[0]) <= maxChunkBytes/Interval {
+	if len(src) < workThreshold && unsafe.Sizeof(src[0]) <= maxChunkBytes/Interval {
 		return copy(dst, src)
 	}
 	return copySlow(poller, dst, src)
@@ -282,8 +285,14 @@ func Copy[T any](poller Poller, dst, src []T) int {
 //go:noinline
 func copySlow[T any](poller Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
+	if poller == nil || poller == Bounded {
+		return copy(dst, src)
+	}
 	chunk := ChunkFor[T]()
-	if poller == nil || poller == Bounded || n <= chunk {
+	if n <= chunk {
+		if n >= workThreshold {
+			chargeWork(poller, n)
+		}
 		return copy(dst, src)
 	}
 	for len(src) > chunk && len(dst) > chunk {
@@ -299,7 +308,13 @@ func copySlow[T any](poller Poller, dst, src []T) int {
 // A nil poller is ignored.
 func CopyString[S ~string](poller Poller, dst []byte, src S) int {
 	n := min(len(dst), len(src))
-	if poller == nil || poller == Bounded || n <= Chunk {
+	if poller == nil || poller == Bounded {
+		return copy(dst, src)
+	}
+	if n <= Chunk {
+		if n >= workThreshold {
+			chargeWork(poller, n)
+		}
 		return copy(dst, src)
 	}
 	for len(src) > Chunk && len(dst) > Chunk {
@@ -332,6 +347,9 @@ func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
 			if !yield(start, end) {
 				return
 			}
+			if start == 0 && end == n && n >= workThreshold && p != nil {
+				chargeWork(p, n)
+			}
 			start = end
 		}
 	}
@@ -340,7 +358,7 @@ func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
 // Clear is clear, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Clear[T any](poller Poller, s []T) {
-	if len(s) <= Interval && unsafe.Sizeof(s[0]) <= maxChunkBytes/Interval {
+	if len(s) < workThreshold && unsafe.Sizeof(s[0]) <= maxChunkBytes/Interval {
 		clear(s)
 		return
 	}
@@ -354,6 +372,13 @@ func clearSlow[T any](poller Poller, s []T) {
 		return
 	}
 	chunk := ChunkFor[T]()
+	if len(s) <= chunk {
+		if len(s) >= workThreshold {
+			chargeWork(poller, len(s))
+		}
+		clear(s)
+		return
+	}
 	for i := 0; i < len(s); {
 		if i > 0 {
 			poller.Poll()

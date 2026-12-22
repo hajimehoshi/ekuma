@@ -107,6 +107,7 @@ func filledRoom(room, next, end int) int {
 // It checks for an interruption between runs of poll.Interval stores, when o covers the indices
 // stored so far.
 func fillPacked[T int32 | float64](p *Poller, o *Object, elems []T, start, end int, v T) {
+	p.ChargeWork(end - start)
 	for i := start; i < end; {
 		if i > start {
 			p.Poll()
@@ -131,6 +132,7 @@ func fillPacked[T int32 | float64](p *Poller, o *Object, elems []T, start, end i
 
 // fillBoxed is fillPacked for the boxed elements of o, which are its own.
 func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
+	r.ChargeWork(end - start)
 	for i := start; i < end; {
 		if i > start {
 			r.Poll()
@@ -158,6 +160,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 
 func hasHole(p *Poller, s []Value) bool {
 	if len(s) <= poll.Interval {
+		p.ChargeWork(len(s))
 		return containsHole(s)
 	}
 	for base := 0; base < len(s); {
@@ -242,6 +245,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 		eq = SameValueZero
 	}
 	elems := o.valueElems()
+	start := i
 	// The runs between two checks for an interruption end at multiples of poll.Interval, so that
 	// the checks keep their pace when the callers resume a search after a hole.
 	if end < i {
@@ -251,9 +255,11 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 			for ; i > stop; i-- {
 				e := elems[i]
 				if e.IsHole() {
+					r.ChargeWork(searchWork(start - i + 1))
 					return -1, i
 				}
 				if eq(&r.Poller, e, target) {
+					r.ChargeWork(searchWork(start - i + 1))
 					return i, i
 				}
 			}
@@ -261,6 +267,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 				r.Poll()
 			}
 		}
+		r.ChargeWork(searchWork(start - i))
 		return -1, i
 	}
 	for i < end && i < int64(len(elems)) {
@@ -269,9 +276,11 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 		for ; i < stop; i++ {
 			e := elems[i]
 			if e.IsHole() {
+				r.ChargeWork(searchWork(i - start + 1))
 				return -1, i
 			}
 			if eq(&r.Poller, e, target) {
+				r.ChargeWork(searchWork(i - start + 1))
 				return i, i
 			}
 		}
@@ -279,7 +288,18 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 			r.Poll()
 		}
 	}
+	r.ChargeWork(searchWork(i - start))
 	return -1, i
+}
+
+func searchWork(n int64) int {
+	if n <= 0 {
+		return 0
+	}
+	if n >= poll.Interval {
+		return poll.Interval
+	}
+	return int(n)
 }
 
 func clampSearchEnd(length int, i, end int64) int64 {
@@ -296,6 +316,7 @@ func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameV
 	if target.o != numberObject {
 		return -1, clampSearchEnd(len(nums), i, end)
 	}
+	start := i
 	step := int64(1)
 	if end < i {
 		step = -1
@@ -304,12 +325,14 @@ func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameV
 	for ; i != end && uint64(i) < uint64(len(nums)); i += step {
 		n := nums[i]
 		if n == target.n || isNaN && math.IsNaN(n) {
+			r.ChargeWork(searchWork((i-start)*step + 1))
 			return i, i
 		}
 		if (i+step)&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
+	r.ChargeWork(searchWork((i - start) * step))
 	return -1, i
 }
 
@@ -332,12 +355,16 @@ func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (f
 			return -1, i
 		}
 		if IsStrictlyEqual(&r.Poller, e, target) {
+			r.ChargeWork(max(1, (read+n)/maxQuickCompare))
 			return i, i
 		}
 		if read += n; read >= compareBudget {
 			read = 0
 			r.Poll()
 		}
+	}
+	if read > 0 {
+		r.ChargeWork(max(1, read/maxQuickCompare))
 	}
 	return -1, i
 }
@@ -350,18 +377,21 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 	if float64(iv) != target.n {
 		return -1, clampSearchEnd(len(ints), i, end)
 	}
+	start := i
 	step := int64(1)
 	if end < i {
 		step = -1
 	}
 	for ; i != end && uint64(i) < uint64(len(ints)); i += step {
 		if ints[i] == iv {
+			r.ChargeWork(searchWork((i-start)*step + 1))
 			return i, i
 		}
 		if (i+step)&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
+	r.ChargeWork(searchWork((i - start) * step))
 	return -1, i
 }
 
@@ -372,6 +402,7 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 	}
 	if o.isPackedInts() {
 		ints := o.int32Elems()
+		r.ChargeWork(len(ints))
 		for i, j := 0, len(ints)-1; i < j; i, j = i+1, j-1 {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			ints[i], ints[j] = ints[j], ints[i]
@@ -383,6 +414,7 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 			o.ownNums()
 		}
 		nums := o.float64Elems()
+		r.ChargeWork(len(nums))
 		for i, j := 0, len(nums)-1; i < j; i, j = i+1, j-1 {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			nums[i], nums[j] = nums[j], nums[i]
@@ -391,6 +423,7 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 	}
 	o.ownElems()
 	elems := o.valueElems()
+	r.ChargeWork(len(elems))
 	for i, j := 0, len(elems)-1; i < j; i, j = i+1, j-1 {
 		PollerPollAtIndex(&r.Space.Poller, int64(i))
 		elems[i], elems[j] = elems[j], elems[i]
@@ -507,6 +540,7 @@ func reversed[T int32 | float64 | Value](p *Poller, s []T) []T {
 // reverseCopy copies s into dst in reverse order, polling between chunks.
 func reverseCopy[T int32 | float64 | Value](p *Poller, dst, s []T) {
 	n := len(s)
+	p.ChargeWork(n)
 	for base := 0; base < n; {
 		if base > 0 {
 			p.Poll()
@@ -717,6 +751,7 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 		elems = grown
 		o.clearShiftedElems()
 	} else {
+		r.ChargeWork(len(tail) + len(items))
 		elems = elems[:max(len(elems), newLen)]
 		if end != newEnd {
 			//ekuma:bounded-bulk in-place tail shift bounded by poll.Interval
@@ -761,6 +796,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		o.setElems(grown)
 		o.leaveElems(elems)
 	} else {
+		r.ChargeWork(n - start - del + k)
 		elems = elems[:max(n, newLen)]
 		if del != k {
 			//ekuma:bounded-bulk in-place tail shift and item copy each bounded by poll.Interval
@@ -1020,9 +1056,11 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
 	for k := i; k < n; k++ {
 		if !elems[k].IsHole() {
+			r.ChargeWork(searchWork(k - i + 1))
 			return k
 		}
 	}
+	r.ChargeWork(searchWork(n - i))
 	return j
 }
 
@@ -1061,12 +1099,15 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	}
 	elems := o.valueElems()
 	k := min(i, int64(len(elems))-1)
+	start := k
 	j := max(end, k-poll.Interval, -1)
 	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
 	for ; k > j; k-- {
 		if !elems[k].IsHole() {
+			r.ChargeWork(searchWork(start - k + 1))
 			return k
 		}
 	}
+	r.ChargeWork(searchWork(start - j))
 	return j
 }

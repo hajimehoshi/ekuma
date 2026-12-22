@@ -42,14 +42,17 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		from = limits.NarrowInt(index)
 	}
 	text := heap.RealmCachedStr(q.realm, s)
+	sticky := flags&regexp.FlagSticky != 0
 	if literal, matched, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
+			chargeRegExpScan(q, len(text), from, 0, false, sticky)
 			if stateful {
 				q.SetRegExpLastIndex(r, heap.Number(0))
 			}
 			return heap.Null, true
 		}
+		chargeRegExpScan(q, len(text), from, end, true, sticky)
 		if stateful {
 			q.SetRegExpLastIndex(r, heap.Number(float64(end)))
 		}
@@ -70,11 +73,13 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	if caps == nil {
+		chargeRegExpScan(q, len(text), from, 0, false, sticky)
 		if stateful {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 		}
 		return heap.Null, true
 	}
+	chargeRegExpScan(q, len(text), from, caps[1], true, sticky)
 	if stateful {
 		q.SetRegExpLastIndex(r, heap.Number(float64(caps[1])))
 	}
@@ -124,14 +129,17 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		from = limits.NarrowInt(index)
 	}
 	text := heap.RealmCachedStr(q.realm, s)
+	sticky := flags&regexp.FlagSticky != 0
 	if literal, _, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
+			chargeRegExpScan(q, len(text), from, 0, false, sticky)
 			if stateful {
 				q.SetRegExpLastIndex(r, heap.Number(0))
 			}
 			return heap.False, true
 		}
+		chargeRegExpScan(q, len(text), from, end, true, sticky)
 		if stateful {
 			q.SetRegExpLastIndex(r, heap.Number(float64(end)))
 		}
@@ -149,16 +157,30 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	if caps == nil {
+		chargeRegExpScan(q, len(text), from, 0, false, sticky)
 		if stateful {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 		}
 		return heap.False, true
 	}
+	chargeRegExpScan(q, len(text), from, caps[1], true, sticky)
 	if stateful {
 		q.SetRegExpLastIndex(r, heap.Number(float64(caps[1])))
 	}
 	recordRegExpMatch(q, r, s, re.GroupCount(), caps, caps[0], caps[1])
 	return heap.True, true
+}
+
+func chargeRegExpScan(q Context, textLen, from, end int, matched, sticky bool) {
+	if matched {
+		q.ChargeWork(max(1, end-from))
+		return
+	}
+	if sticky {
+		q.ChargeWork(1)
+		return
+	}
+	q.ChargeWork(max(1, textLen-from))
 }
 
 func plainMatchResult(re *regexp.Regexp) bool {
@@ -227,6 +249,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 			return heap.Undefined, false
 		}
 		text := heap.RealmCachedStr(q.realm, this)
+		q.ChargeWork(len(text))
 		literal := heap.RealmCachedStr(q.realm, pattern)
 		if !hasDollar && !shortReplacement(len(text), len(literal), len(rep), 1) {
 			return heap.Undefined, false
@@ -344,7 +367,6 @@ func recordLiteralMatch(q Context, r *heap.Object, s heap.Value, text wtf8.Strin
 }
 
 func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) heap.Value {
-	q.ChargeAlloc(len(text))
 	gap := literalByteIndex(text, literal, sticky)
 	if gap < 0 {
 		if global {
@@ -522,6 +544,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 		return heap.Undefined, UnmodifiedDeclined
 	}
 	text := heap.RealmCachedStr(q.realm, s)
+	q.ChargeWork(len(text))
 	ascii := s.IsASCII()
 	flags := re.Flags()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
@@ -614,6 +637,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		return heap.Undefined, UnmodifiedDeclined
 	}
 	text := heap.RealmCachedStr(q.realm, s)
+	q.ChargeWork(len(text))
 	ascii := heap.RealmIsASCII(q.realm, s)
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
 	literal, _, hasLiteral := rx.RegExpLiteral()
@@ -998,6 +1022,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			}
 			count++
 			if count == uint64(lim) {
+				qx.ChargeWork(max(1, end))
 				return heap.Undefined, heap.FastOK
 			}
 			p = end
@@ -1008,11 +1033,13 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 				}
 				count += add
 				if count == uint64(lim) {
+					qx.ChargeWork(max(1, p))
 					return heap.Undefined, heap.FastOK
 				}
 			}
 			q = p
 		}
+		qx.ChargeWork(s.StringByteLength())
 		if int64(count) >= maxLen {
 			return heap.Undefined, heap.FastOverflow
 		}
@@ -1043,6 +1070,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			return heap.Undefined, heap.FastOverflow
 		}
 		if uint32(len(out)) == lim {
+			qx.ChargeWork(max(1, end))
 			return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 		}
 		p = end
@@ -1052,11 +1080,13 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 				return heap.Undefined, heap.FastOverflow
 			}
 			if uint32(len(out)) == lim {
+				qx.ChargeWork(max(1, p))
 				return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 			}
 		}
 		q = p
 	}
+	qx.ChargeWork(s.StringByteLength())
 	var ok bool
 	if out, ok = heap.AppendValue(&qx.realm.Poller, out, qx.substring(s, p, size)); !ok {
 		return heap.Undefined, heap.FastOverflow

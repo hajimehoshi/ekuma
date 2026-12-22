@@ -60,4 +60,21 @@ func TestPollerAllocDebt(t *testing.T) {
 			t.Errorf("polls = %d, want 1", polls)
 		}
 	})
+
+	t.Run("ChargeWork shares debt with ChargeAlloc and handles nil", func(t *testing.T) {
+		var nilPoller *heap.Poller
+		nilPoller.ChargeWork(poll.Interval)
+		nilPoller.ChargeAlloc(poll.Interval)
+
+		var p heap.Poller
+		heap.PollerStartPollWatchdog(&p, 0, nil)
+		defer heap.PollerStopPollWatchdog(&p)
+
+		p.ChargeWork(poll.Interval / 2)
+		p.ChargeAlloc(poll.Interval / 2)
+		polls, _ := heap.PollerStopPollWatchdog(&p)
+		if polls != 1 {
+			t.Errorf("polls = %d, want 1", polls)
+		}
+	})
 }

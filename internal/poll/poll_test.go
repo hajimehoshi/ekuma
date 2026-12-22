@@ -241,3 +241,65 @@ func TestBeforeAllocAndAllocCharger(t *testing.T) {
 		t.Errorf("polls through Active = %d, want 4", dp.polls)
 	}
 }
+
+func TestSubChunkWorkCharging(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Copy", func(t *testing.T) {
+		dp := &debtPoller{}
+		src := make([]byte, poll.Interval/2)
+		dst := make([]byte, poll.Interval/2)
+		poll.Copy(dp, dst, src)
+		poll.Copy(dp, dst, src)
+		if dp.polls != 1 {
+			t.Errorf("polls after two half-interval Copy calls = %d, want 1", dp.polls)
+		}
+	})
+
+	t.Run("CopyString", func(t *testing.T) {
+		dp := &debtPoller{}
+		src := string(make([]byte, poll.Interval/2))
+		dst := make([]byte, poll.Interval/2)
+		poll.CopyString(dp, dst, src)
+		poll.CopyString(dp, dst, src)
+		if dp.polls != 1 {
+			t.Errorf("polls after two half-interval CopyString calls = %d, want 1", dp.polls)
+		}
+	})
+
+	t.Run("Clear", func(t *testing.T) {
+		dp := &debtPoller{}
+		s := make([]byte, poll.Interval/2)
+		poll.Clear(dp, s)
+		poll.Clear(dp, s)
+		if dp.polls != 1 {
+			t.Errorf("polls after two half-interval Clear calls = %d, want 1", dp.polls)
+		}
+	})
+
+	t.Run("Ranges", func(t *testing.T) {
+		dp := &debtPoller{}
+		for range 2 {
+			for range poll.Ranges(dp, poll.Interval/2, poll.Interval) {
+			}
+		}
+		if dp.polls != 1 {
+			t.Errorf("polls after two half-interval Ranges calls = %d, want 1", dp.polls)
+		}
+	})
+
+	t.Run("small slices skip work charging", func(t *testing.T) {
+		dp := &debtPoller{}
+		src := make([]byte, 256)
+		dst := make([]byte, 256)
+		for range 1024 {
+			poll.Copy(dp, dst, src)
+			poll.Clear(dp, dst)
+			for range poll.Ranges(dp, 256, poll.Interval) {
+			}
+		}
+		if dp.polls != 0 || dp.debt != 0 {
+			t.Errorf("small operations charged work: polls=%d debt=%d, want 0/0", dp.polls, dp.debt)
+		}
+	})
+}

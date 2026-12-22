@@ -131,7 +131,7 @@ func (p *Poller) Poll() {
 
 // ChargeAlloc adds bytes to p's cumulative allocation debt and polls when the budget is reached.
 func (p *Poller) ChargeAlloc(bytes int) {
-	if bytes <= 0 {
+	if p == nil || bytes <= 0 {
 		return
 	}
 	if bytes >= poll.Interval-p.allocDebt {
@@ -139,6 +139,11 @@ func (p *Poller) ChargeAlloc(bytes int) {
 		return
 	}
 	p.allocDebt += bytes
+}
+
+// ChargeWork adds n units of linear work to p's cumulative debt and polls when the budget is reached.
+func (p *Poller) ChargeWork(n int) {
+	p.ChargeAlloc(n)
 }
 
 //go:noinline
@@ -288,6 +293,7 @@ func comparedBytes(v Value) int {
 // unchanged except there.
 func appendSlice[T Value | int32 | float64](p *Poller, dst, src []T) []T {
 	if len(src) <= poll.Interval-len(dst) {
+		p.ChargeWork(len(src))
 		//ekuma:bounded-alloc combined length <= poll.Interval, element type restricted to Value, int32 or float64
 		return append(dst, src...)
 	}
@@ -311,6 +317,9 @@ func appendSliceSlow[T Value | int32 | float64](p *Poller, dst, src []T) []T {
 // Copy is copy for slices that do not overlap, checking for an interruption while it
 // copies many elements.
 func Copy[T any](p *Poller, dst, src []T) int {
+	if p == nil {
+		return poll.Copy(poll.Bounded, dst, src)
+	}
 	return poll.Copy(p, dst, src)
 }
 
@@ -318,6 +327,7 @@ func Copy[T any](p *Poller, dst, src []T) int {
 // Set backward when dst starts after src in the same slice.
 func copySliceWithin[T Value | int32 | float64](p *Poller, dst, src []T, backward bool) {
 	if len(src) < poll.Interval {
+		p.ChargeWork(len(src))
 		copy(dst, src)
 	} else {
 		copySliceWithinSlow(p, dst, src, backward)
@@ -345,5 +355,9 @@ func copySliceWithinSlow[T any](p *Poller, dst, src []T, backward bool) {
 
 // Clear is clear, checking for an interruption while it clears many elements.
 func Clear[T any](p *Poller, s []T) {
+	if p == nil {
+		poll.Clear(poll.Bounded, s)
+		return
+	}
 	poll.Clear(p, s)
 }

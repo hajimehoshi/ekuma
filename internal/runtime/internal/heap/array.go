@@ -433,6 +433,7 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 		return false
 	}
 	o.reserveElems(unitLen)
+	r.ChargeWork(len(text))
 	if v.IsASCII() {
 		for i := 0; i < len(text); i++ {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
@@ -643,6 +644,7 @@ func RealmPrependElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) 
 	old := o.valueElems()
 	n := len(old)
 	if cap(old)-n >= k && o.pinned&sharedElems == 0 && n+k <= poll.Interval {
+		r.ChargeWork(n + k)
 		grown := old[:n+k]
 		//ekuma:bounded-bulk in-place copies require n+k <= poll.Interval
 		copy(grown[k:], old[:n])
@@ -1150,15 +1152,8 @@ func RealmNewArraySlice(r *RealmPart, o *Object, from uint32) (*Object, bool) {
 		return nil, false
 	}
 	suffix := elems[from:end]
-	for base := 0; base < len(suffix); {
-		if base > 0 {
-			r.Poll()
-		}
-		limit := base + min(len(suffix)-base, poll.Interval)
-		if containsHole(suffix[base:limit]) {
-			return nil, false
-		}
-		base = limit
+	if hasHole(&r.Poller, suffix) {
+		return nil, false
 	}
 	if len(suffix) <= MaxInlineObjectValues {
 		return r.NewArrayCopy(suffix), true

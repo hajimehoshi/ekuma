@@ -1749,6 +1749,7 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 		forbiddenNames := []string{
 			"Poller.Poll",
 			"Poller.ChargeAlloc",
+			"Poller.ChargeWork",
 			"PollerPollAtIndex",
 			"PollerRaise",
 			"agent.Poll",
