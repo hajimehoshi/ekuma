@@ -1548,6 +1548,15 @@ func hasExtremeTimestamp(args []any) bool {
 	return false
 }
 
+func hasUndefArg(args []any) bool {
+	for _, a := range args {
+		if m, ok := a.(map[string]any); ok && m["$t"] == "undef" {
+			return true
+		}
+	}
+	return false
+}
+
 func hasBigIntArg(args []any) bool {
 	for _, a := range args {
 		if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
@@ -2474,7 +2483,8 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		// Older Node/V8 (e.g. Node 24) does not support Intl.PluralRules notation/compactDisplay
 		// and ignores invalid notation values instead of throwing RangeError.
 		if meta.PluralRulesNoNotation && opts["notation"] == "bogus" &&
-			!ekumaRes.OK && ekumaRes.ErrorName == "RangeError" && nodeRes.OK {
+			!ekumaRes.OK && ekumaRes.ErrorName == "RangeError" &&
+			(nodeRes.OK || (c.Method == "selectRange" && hasUndefArg(c.Args) && nodeRes.ErrorName == "TypeError")) {
 			return "node-pluralrules-no-notation"
 		}
 	}
@@ -2657,8 +2667,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					slices.Equal(digitRuns(esSpace), digitRuns(strings.ReplaceAll(nsSpace, "1 millier", "mille"))) {
 					return "icu-compact-huge-number-plural"
 				}
-				// ICU tests the unrounded number for the exact-value pattern of CLDR (count="1"),
-				// so that 999.9 is "1 millier" and 1000 is "mille" in French.
+				// ICU matches the CLDR exact-value compact pattern (count="1") only against
+				// positive values, so negative -1000, -999.9, and -1000.1 format as "-1 millier"
+				// in French instead of "-mille" (whereas positive 999.9 and 1000 format as "mille").
 				if opts["compactDisplay"] == "long" && hasLanguagePrefix(locales, "fr") &&
 					strings.Contains(nsSpace, "1 millier") {
 					// The unit of a range can also have the plural form of a missing CLDR pair.
@@ -2905,13 +2916,16 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if c.Method == "resolvedOptions" {
 			tagCollationDropped := v8CollationOptionDropsTag(locales, opts, ekumaRes, nodeRes)
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
-				es, eOK := ev.(string)
-				ns, nOK := nv.(string)
-				if !eHas || !nHas || !eOK || !nOK {
+				if !eHas || !nHas {
 					return false
 				}
 				switch k {
 				case "locale":
+					es, eOK := ev.(string)
+					ns, nOK := nv.(string)
+					if !eOK || !nOK {
+						return false
+					}
 					eBase, eExt, _ := strings.Cut(es, "-u-")
 					nBase, nExt, _ := strings.Cut(ns, "-u-")
 					baseOK := eBase == nBase || isMoreSpecificLocaleTag(eBase, nBase)
@@ -2929,12 +2943,20 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					if opts["usage"] == "search" && strings.Contains(nExt, "co-") && !strings.Contains(eExt, "co-") {
 						return true
 					}
-					// Older Node/V8 (e.g. Node 24) leaks -u-kf-* into resolvedOptions().locale even
-					// when options.caseFirst overrides it.
-					if optKf, _ := opts["caseFirst"].(string); optKf != "" && nExt != eExt && removeUnicodeExtKey(nExt, "kf") == eExt {
-						return true
+					// Older Node/V8 (e.g. Node 24) leaks -u-kf-* / -u-kn* into resolvedOptions().locale even
+					// when options.caseFirst or options.numeric overrides them.
+					strippedN := nExt
+					if optKf, _ := opts["caseFirst"].(string); optKf != "" {
+						strippedN = removeUnicodeExtKey(strippedN, "kf")
 					}
-					if tagCollationDropped && removeUnicodeExtKey(eExt, "co") == nExt {
+					if opts["numeric"] != nil {
+						strippedN = removeUnicodeExtKey(strippedN, "kn")
+					}
+					strippedE := eExt
+					if tagCollationDropped {
+						strippedE = removeUnicodeExtKey(strippedE, "co")
+					}
+					if (strippedN != nExt || strippedE != eExt) && strippedN == strippedE {
 						return true
 					}
 				case "collation":
@@ -2950,6 +2972,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				case "caseFirst":
 					// Danish sorts uppercase first only in its default collation, which V8 falls back to.
 					return tagCollationDropped && hasLanguagePrefix(locales, "da") && opts["caseFirst"] == nil && ev == "false" && nv == "upper"
+				case "ignorePunctuation":
+					// Thai ignores punctuation only in its default collation, which V8 falls back to.
+					return tagCollationDropped && hasLanguagePrefix(locales, "th") && opts["ignorePunctuation"] == nil && ev == false && nv == true
 				}
 				return false
 			}) {
@@ -4751,6 +4776,21 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	if got := classifyDocumentedDiff(prBogusNotation, errRange, okJSON(map[string]any{"locale": "sv"}), meta48); got != "" {
 		t.Errorf("PluralRules bogus notation with notation support: expected no allowlist match, got %q", got)
 	}
+	prBogusNotationUndefRange := diffNodeCase{
+		API:     "PluralRules",
+		Method:  "selectRange",
+		Locales: "sv-SE",
+		Options: map[string]any{
+			"notation": "bogus",
+		},
+		Args: []any{jsUndef(), 1},
+	}
+	if got := classifyDocumentedDiff(prBogusNotationUndefRange, errRange, errType, metaNoNotation); got == "" {
+		t.Errorf("PluralRules selectRange bogus notation with undefined endpoint without notation support: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(prBogusNotationUndefRange, errRange, errType, meta48); got != "" {
+		t.Errorf("PluralRules selectRange bogus notation with undefined endpoint with notation support: expected no allowlist match, got %q", got)
+	}
 
 	prCompactResolved := diffNodeCase{
 		API:     "PluralRules",
@@ -4910,6 +4950,23 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		t.Errorf("Collator resolvedOptions wrong caseFirst: expected no allowlist match, got %q", got)
 	}
 
+	collKn := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "en-US-u-kf-upper-kn-true",
+		Options: map[string]any{
+			"numeric": false,
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collKn,
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper", "numeric": false}),
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper-kn", "numeric": false}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions leaked -u-kn: expected allowlist match")
+	}
+
 	collCoDefault := diffNodeCase{
 		API:     "Collator",
 		Method:  "resolvedOptions",
@@ -4962,6 +5019,24 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		meta48,
 	); got != "" {
 		t.Errorf("Collator resolvedOptions wrong default caseFirst: expected no allowlist match, got %q", got)
+	}
+
+	collThUnsupported := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "th-u-co-emoji",
+		Options: map[string]any{
+			"collation": "phonebk",
+			"usage":     "sort",
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collThUnsupported,
+		okJSON(map[string]any{"collation": "emoji", "ignorePunctuation": false, "locale": "th-u-co-emoji"}),
+		okJSON(map[string]any{"collation": "default", "ignorePunctuation": true, "locale": "th"}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions th unsupported collation ignorePunctuation: expected allowlist match")
 	}
 
 	collPinyin := diffNodeCase{
