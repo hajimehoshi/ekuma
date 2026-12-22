@@ -68,7 +68,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.
 			script: weak.Make(target.cx.realm.referrer),
 			body:   src,
 		}
-		p = cx.codeCache.get(k)
+		p = cx.getCodeCache(cx, k)
 	}
 	var bc *bytecode.Func
 	if p == nil {
@@ -81,7 +81,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, text heap.Value) (heap.
 		if p == nil {
 			p = tcx.link(tcx, bc, tcx.realm.referrer)
 			if cacheable && !funcProtoHasTemplates(p) {
-				tcx.codeCache.add(k, p, len(k.body)+len(tcx.realm.referrer.file))
+				tcx.addCodeCache(tcx, tcx.realm.referrer, k, p, len(k.body)+len(tcx.realm.referrer.file))
 			}
 		}
 		f := tcx.newScriptFunction(p)

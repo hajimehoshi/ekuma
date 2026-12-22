@@ -278,3 +278,84 @@ func TestDynamicCacheFilenameBudget(t *testing.T) {
 		t.Errorf("cached %d bytes for oversized script filename", got)
 	}
 }
+
+func TestAgentCodeCacheReclaimsShadowRealmsDuringSingleEvaluate(t *testing.T) {
+	cx := newTestContext(t)
+
+	var tracked []weak.Pointer[heap.Object]
+	var liveDuringEval int
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			tracked = append(tracked, weak.Make(args[0].Object()))
+		}
+		return heap.Undefined
+	}), heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("checkCollected"), cx.NewFunction("checkCollected", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		for range 10 {
+			runtime.GC()
+			alive := 0
+			for _, wp := range tracked {
+				if wp.Value() != nil {
+					alive++
+				}
+			}
+			liveDuringEval = alive
+			if alive == 0 {
+				break
+			}
+		}
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "shadowrealm-loop.js", `
+		for (let i = 0; i < 200; i++) {
+			let sr = new ShadowRealm();
+			if (i < 32) {
+				track(sr);
+			}
+			sr.evaluate("1 + 1");
+			sr = null;
+		}
+		((a, b, c, d, e, f, g, h) => {})(0, 0, 0, 0, 0, 0, 0, 0);
+		checkCollected();
+	`)
+
+	if len(tracked) != 32 {
+		t.Fatalf("tracked %d ShadowRealms, want 32", len(tracked))
+	}
+	if liveDuringEval != 0 {
+		t.Errorf("%d/%d discarded ShadowRealms were still live during single Evaluate", liveDuringEval, len(tracked))
+	}
+	runtime.KeepAlive(cx)
+}
+
+func TestAgentCodeCacheReclaimsModuleWithoutSweep(t *testing.T) {
+	cx := newTestContext(t)
+
+	wMod := func() weak.Pointer[engine.Module] {
+		m, err := cx.ParseModule(nil, "ephemeral-cache.mjs", `
+			const x = 1;
+			eval("x + 1");
+			(0, eval)("2 + 2");
+			new Function("return 3")();
+		`, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(); err != nil {
+			t.Fatal(err)
+		}
+		return weak.Make(m)
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if wMod.Value() == nil {
+			break
+		}
+	}
+	if wMod.Value() != nil {
+		t.Error("code cache retained unreachable Module before any exitReclaim sweep")
+	}
+	runtime.KeepAlive(cx)
+}

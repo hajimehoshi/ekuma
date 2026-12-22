@@ -34,6 +34,10 @@ type scriptOrModule struct {
 
 	// loaded is the [[LoadedModules]], by requestKey.
 	loaded map[string]*Module
+
+	// cachedCode pins compiled dynamic code entries in agentCodeCache while this
+	// scriptOrModule is reachable.
+	cachedCode map[*heap.FuncProto]struct{}
 }
 
 // ModuleRequest is a ModuleRequest Record. [ModuleRequest.Attributes] are sorted by key.

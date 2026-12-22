@@ -825,6 +825,7 @@ func TestTruncateElementsReleasesBackingAtQuarter(t *testing.T) {
 func TestCachedFunctionReleasesInheritedValue(t *testing.T) {
 	cx := newTestContext(t)
 	v := evalHelperTestScript(t, cx, "holder.js", `
+		globalThis.keepScript = () => {};
 		(() => {
 			const value = {};
 			new Function("o", "return (() => o.x)()")(Object.create({x: value}));

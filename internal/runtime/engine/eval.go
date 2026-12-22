@@ -52,7 +52,7 @@ type codeCacheKey struct {
 
 type codeCacheEntry struct {
 	key  codeCacheKey
-	fp   *heap.FuncProto
+	fp   weak.Pointer[heap.FuncProto]
 	size int
 }
 
@@ -77,16 +77,76 @@ func (c *agentCodeCache) bytes() int {
 	return c.hotBytes + c.coldBytes
 }
 
-func (c *agentCodeCache) rotate() {
+func pinCodeCacheEntry(script *scriptOrModule, fp *heap.FuncProto) {
+	if script.cachedCode == nil {
+		script.cachedCode = make(map[*heap.FuncProto]struct{})
+	}
+	script.cachedCode[fp] = struct{}{}
+}
+
+func (ag *agent) unpinCodeCacheEntry(e codeCacheEntry) {
+	if s := e.key.script.Value(); s != nil {
+		if fp := e.fp.Value(); fp != nil {
+			delete(s.cachedCode, fp)
+			if len(s.cachedCode) == 0 {
+				s.cachedCode = nil
+			}
+		}
+	}
+}
+
+func (ag *agent) codeCacheEntryDead(e codeCacheEntry) bool {
+	k := e.key
+	return k.realm.Value() == nil ||
+		(k.script != (weak.Pointer[scriptOrModule]{}) && k.script.Value() == nil) ||
+		(k.encloser != (weak.Pointer[heap.FuncProto]{}) && k.encloser.Value() == nil) ||
+		e.fp.Value() == nil
+}
+
+func (ag *agent) dropColdCodeCache(poller poll.Poller) {
+	c := &ag.codeCache
+	var pacer poll.Pacer
+	for _, e := range c.cold {
+		pacer.Step(poller)
+		ag.unpinCodeCacheEntry(e)
+	}
+	c.cold = nil
+	c.coldBytes = 0
+}
+
+func (ag *agent) pruneHotCodeCache(poller poll.Poller) {
+	c := &ag.codeCache
+	var pacer poll.Pacer
+	for k, e := range c.hot {
+		pacer.Step(poller)
+		if ag.codeCacheEntryDead(e) {
+			ag.unpinCodeCacheEntry(e)
+			delete(c.hot, k)
+			c.hotBytes -= e.size
+		}
+	}
+	if len(c.hot) == 0 {
+		c.hot = nil
+		c.hotBytes = 0
+	}
+}
+
+func (ag *agent) rotateCodeCache(poller poll.Poller) {
+	c := &ag.codeCache
+	ag.dropColdCodeCache(poller)
 	c.cold = c.hot
 	c.coldBytes = c.hotBytes
 	c.hot = nil
 	c.hotBytes = 0
 }
 
-func (c *agentCodeCache) insertHot(e codeCacheEntry) {
+func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
+	c := &ag.codeCache
 	if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
-		c.rotate()
+		ag.pruneHotCodeCache(poller)
+		if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
+			ag.rotateCodeCache(poller)
+		}
 	}
 	if c.hot == nil {
 		c.hot = make(map[codeCacheKey]codeCacheEntry)
@@ -95,9 +155,19 @@ func (c *agentCodeCache) insertHot(e codeCacheEntry) {
 	c.hotBytes += e.size
 }
 
-func (c *agentCodeCache) get(k codeCacheKey) *heap.FuncProto {
+func (ag *agent) getCodeCache(poller poll.Poller, k codeCacheKey) *heap.FuncProto {
+	c := &ag.codeCache
 	if e, ok := c.hot[k]; ok {
-		return e.fp
+		if fp := e.fp.Value(); fp != nil {
+			return fp
+		}
+		delete(c.hot, k)
+		c.hotBytes -= e.size
+		if len(c.hot) == 0 {
+			c.hot = nil
+			c.hotBytes = 0
+		}
+		return nil
 	}
 	if e, ok := c.cold[k]; ok {
 		delete(c.cold, k)
@@ -106,18 +176,26 @@ func (c *agentCodeCache) get(k codeCacheKey) *heap.FuncProto {
 			c.cold = nil
 			c.coldBytes = 0
 		}
-		c.insertHot(e)
-		return e.fp
+		if fp := e.fp.Value(); fp != nil {
+			ag.insertHotCodeCache(poller, e)
+			return fp
+		}
+		return nil
 	}
 	return nil
 }
 
-func (c *agentCodeCache) add(k codeCacheKey, fp *heap.FuncProto, size int) {
+func (ag *agent) addCodeCache(poller poll.Poller, script *scriptOrModule, k codeCacheKey, fp *heap.FuncProto, size int) {
+	c := &ag.codeCache
 	if size > maxCodeCacheGenBytes {
 		return
 	}
-	if _, ok := c.hot[k]; ok {
-		return
+	if e, ok := c.hot[k]; ok {
+		if e.fp.Value() != nil {
+			return
+		}
+		delete(c.hot, k)
+		c.hotBytes -= e.size
 	}
 	if e, ok := c.cold[k]; ok {
 		delete(c.cold, k)
@@ -126,35 +204,42 @@ func (c *agentCodeCache) add(k codeCacheKey, fp *heap.FuncProto, size int) {
 			c.cold = nil
 			c.coldBytes = 0
 		}
-		c.insertHot(e)
-		return
+		if e.fp.Value() != nil {
+			ag.insertHotCodeCache(poller, e)
+			return
+		}
 	}
 	if !c.hasEntries() {
 		c.epoch = heap.CurrentGCEpoch()
 	}
-	c.insertHot(codeCacheEntry{
+	ag.insertHotCodeCache(poller, codeCacheEntry{
 		key:  k,
-		fp:   fp,
+		fp:   weak.Make(fp),
 		size: size,
 	})
+	pinCodeCacheEntry(script, fp)
 }
 
 func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 	c := &ag.codeCache
-	c.cold = nil
-	c.coldBytes = 0
+	ag.dropColdCodeCache(poller)
 	var pacer poll.Pacer
 	var work []*heap.FuncProto
 	for k, e := range c.hot {
 		pacer.Step(poller)
-		if k.realm.Value() == nil ||
-			(k.script != (weak.Pointer[scriptOrModule]{}) && k.script.Value() == nil) ||
-			(k.encloser != (weak.Pointer[heap.FuncProto]{}) && k.encloser.Value() == nil) {
+		if ag.codeCacheEntryDead(e) {
+			ag.unpinCodeCacheEntry(e)
 			delete(c.hot, k)
 			c.hotBytes -= e.size
 			continue
 		}
-		work = append(work[:0], e.fp)
+		fp := e.fp.Value()
+		if fp == nil {
+			delete(c.hot, k)
+			c.hotBytes -= e.size
+			continue
+		}
+		work = append(work[:0], fp)
 		for len(work) > 0 {
 			pacer.Step(poller)
 			p := work[len(work)-1]
@@ -296,7 +381,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 				encloser: weak.Make(fp),
 				body:     src,
 			}
-			if p := cx.codeCache.get(k); p != nil {
+			if p := cx.getCodeCache(cx, k); p != nil {
 				return p
 			}
 		}
@@ -305,7 +390,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 		// Every evaluation of a tagged template in new eval code has template objects of its own.
 		if cacheable && !funcProtoHasTemplates(p) {
 			k.body = owned
-			cx.codeCache.add(k, p, len(owned)+len(script.file))
+			cx.addCodeCache(cx, script, k, p, len(owned)+len(script.file))
 		}
 		return p
 	}
@@ -319,7 +404,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 			script: weak.Make(script),
 			body:   src,
 		}
-		if p := cx.codeCache.get(k); p != nil {
+		if p := cx.getCodeCache(cx, k); p != nil {
 			return p
 		}
 	}
@@ -328,7 +413,7 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !funcProtoHasTemplates(p) {
 		k.body = owned
-		cx.codeCache.add(k, p, len(owned)+len(script.file))
+		cx.addCodeCache(cx, script, k, p, len(owned)+len(script.file))
 	}
 	return p
 }
@@ -477,7 +562,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 			params:   params,
 			body:     body,
 		}
-		fp = cx.codeCache.get(k)
+		fp = cx.getCodeCache(cx, k)
 	}
 	if fp != nil {
 		if heap.PollerInterrupted(&cx.space.Poller) {
@@ -492,7 +577,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 		if cacheable && !funcProtoHasTemplates(fp) {
 			k.params = wtf8.Clone(cx, k.params)
 			k.body = wtf8.Clone(cx, k.body)
-			cx.codeCache.add(k, fp, len(k.params)+len(k.body)+len(script.file))
+			cx.addCodeCache(cx, script, k, fp, len(k.params)+len(k.body)+len(script.file))
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
