@@ -14,12 +14,13 @@ import (
 // defaultConstructor returns the code of the constructor of a class that does not write one.
 func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.Func {
 	b := &bytecode.Func{
-		Name:               wtf8.Clone(c.poll, name),
-		File:               c.file,
-		Strict:             true,
-		IsConstructor:      true,
-		IsClassConstructor: true,
-		IsDerived:          derived,
+		Name:                 wtf8.Clone(c.poll, name),
+		File:                 c.file,
+		Strict:               true,
+		IsConstructor:        true,
+		IsClassConstructor:   true,
+		IsDerived:            derived,
+		IsDefaultConstructor: true,
 	}
 	emit := func(op bytecode.Opcode, a, b2, c2 int32) {
 		b.Code = append(b.Code, bytecode.Instr{

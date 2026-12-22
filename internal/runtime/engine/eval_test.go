@@ -766,3 +766,177 @@ func TestCrossRealmReentrantModuleLoadingErrorRealm(t *testing.T) {
 		t.Errorf("reentrant cross-realm import() error = %q, want %q", got, "caller-typeerror")
 	}
 }
+
+func TestDefaultClassConstructorScriptOrModule(t *testing.T) {
+	cx := newTestContext(t)
+
+	// Create null-[[ScriptOrModule]] helpers via EvalInRealm with no script.
+	var nullBase, nullAddInit heap.Value
+	ok := false
+	cx.Run(func() {
+		var helpers heap.Value
+		helpers, ok = cx.EvalInRealm(cx.RealmRef(), cx.HostString(`
+			(() => {
+				const nullCallback = function () {
+					globalThis.__onDefaultCtorImport(import("./dep.mjs"));
+				};
+				return {
+					NullSuper: class NullSuper {
+						constructor(onImport) {
+							onImport(import("./dep.mjs"));
+						}
+					},
+					addNullInit(value, ctx) {
+						ctx.addInitializer(nullCallback);
+					},
+				};
+			})()
+		`, true))
+		if ok {
+			nullBase = cx.Get(helpers.Object(), heap.NamedKey(cx.Intern("NullSuper")))
+			nullAddInit = cx.Get(helpers.Object(), heap.NamedKey(cx.Intern("addNullInit")))
+		}
+	})
+	if !ok {
+		t.Fatal("EvalInRealm failed to create null-ScriptOrModule helpers")
+	}
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("NullSuper"), nullBase, heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("addNullInit"), nullAddInit, heap.FlagsData)
+
+	var referrers []string
+	cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, file string, refCx *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		if string(req.Specifier) == "./dep.mjs" {
+			referrers = append(referrers, file)
+			return refCx.ParseModule(nil, "dep-"+file, `export const from = `+`"`+file+`"`+`;`, nil)
+		}
+		return nil, nil
+	})
+
+	defMod, err := cx.ParseModule(nil, "def.mjs", `
+		export class DefaultDerived extends NullSuper {}
+		export class DefaultDecorated {
+			@addNullInit
+			x = 1;
+		}
+		export class ExplicitDerived extends NullSuper {
+			constructor(onImport) {
+				super(onImport);
+			}
+		}
+		export class FieldImport {
+			p = import("./dep.mjs");
+		}
+		export class ThrowingDerived extends NullSuper {}
+	`, nil)
+	if err != nil {
+		t.Fatalf("ParseModule(def.mjs): %v", err)
+	}
+	cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, file string, refCx *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+		switch string(req.Specifier) {
+		case "./def.mjs":
+			return defMod, nil
+		case "./dep.mjs":
+			referrers = append(referrers, file)
+			return refCx.ParseModule(nil, "dep-"+file, `export const from = "`+file+`";`, nil)
+		}
+		return nil, nil
+	})
+
+	callerMod, err := cx.ParseModule(nil, "caller.mjs", `
+		import {
+			DefaultDerived,
+			DefaultDecorated,
+			ExplicitDerived,
+			FieldImport,
+		} from "./def.mjs";
+
+		const seen = [];
+		const record = (p) => p.then(m => seen.push(m.from));
+		globalThis.__onDefaultCtorImport = record;
+
+		new DefaultDerived(record);
+		new DefaultDecorated();
+		new ExplicitDerived(record);
+		record(new FieldImport().p);
+
+		globalThis.seenReferrers = seen;
+	`, nil)
+	if err != nil {
+		t.Fatalf("ParseModule(caller.mjs): %v", err)
+	}
+	if err := callerMod.Link(); err != nil {
+		t.Fatalf("callerMod.Link: %v", err)
+	}
+	if _, err := callerMod.Evaluate(); err != nil {
+		t.Fatalf("callerMod.Evaluate: %v", err)
+	}
+
+	// DefaultDerived and DefaultDecorated skipped def.mjs -> caller.mjs; ExplicitDerived and FieldImport -> def.mjs.
+	gotSeen := string(cx.ToString(evalHelperTestScript(t, cx, "check-seen.js", `globalThis.seenReferrers.join(",")`)))
+	if wantSeen := "caller.mjs,caller.mjs,def.mjs,def.mjs"; gotSeen != wantSeen {
+		t.Errorf("seenReferrers = %q, want %q (loader calls: %v)", gotSeen, wantSeen, referrers)
+	}
+
+	// Verify stack trace for a default constructor still includes its name and defining file.
+	stackVal := evalHelperTestScript(t, cx, "trace.js", `
+		let stack = "";
+		try {
+			new (class NamedDefault extends (class { constructor() { throw new Error("boom"); } }) {})();
+		} catch (e) {
+			stack = String(e.stack);
+		}
+		stack;
+	`)
+	stack := string(cx.ToString(stackVal))
+	if !strings.Contains(stack, "NamedDefault") || !strings.Contains(stack, "trace.js") {
+		t.Errorf("default constructor stack trace missing name or file: %q", stack)
+	}
+}
+
+func TestDefaultClassConstructorDoesNotPinModule(t *testing.T) {
+	cx := newTestContext(t)
+
+	var keepBase, keepDerived, keepInst heap.Value
+	var wMod weak.Pointer[engine.Module]
+	func() {
+		mod, err := cx.ParseModule(nil, "ephemeral-class.mjs", `
+			const big = new Uint8Array(1024);
+			export class Base {}
+			export class Derived extends Base {}
+			globalThis.keepBase = Base;
+			globalThis.keepDerived = Derived;
+			globalThis.keepInst = new Derived();
+			void big;
+		`, nil)
+		if err != nil {
+			t.Fatalf("ParseModule: %v", err)
+		}
+		wMod = weak.Make(mod)
+		if err := mod.Link(); err != nil {
+			t.Fatalf("Link: %v", err)
+		}
+		if _, err := mod.Evaluate(); err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		cx.Run(func() {
+			keepBase = cx.Get(cx.GlobalObject().Object(), heap.NamedKey(cx.Intern("keepBase")))
+			keepDerived = cx.Get(cx.GlobalObject().Object(), heap.NamedKey(cx.Intern("keepDerived")))
+			keepInst = cx.Get(cx.GlobalObject().Object(), heap.NamedKey(cx.Intern("keepInst")))
+		})
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if wMod.Value() == nil {
+			break
+		}
+	}
+	if wMod.Value() != nil {
+		t.Error("retained default class constructors/instance pinned defining *Module")
+	}
+	runtime.KeepAlive(keepBase)
+	runtime.KeepAlive(keepDerived)
+	runtime.KeepAlive(keepInst)
+	runtime.KeepAlive(cx)
+}
+

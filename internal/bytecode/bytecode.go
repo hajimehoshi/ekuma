@@ -351,9 +351,10 @@ type Func struct {
 	IsScript bool
 
 	// IsConstructor says whether closures of the function can be called with new.
-	IsConstructor      bool
-	IsClassConstructor bool
-	IsDerived          bool
+	IsConstructor        bool
+	IsClassConstructor   bool
+	IsDerived            bool
+	IsDefaultConstructor bool
 
 	// NeedsExtra is set when the function reads the arguments beyond its parameters.
 	NeedsExtra bool

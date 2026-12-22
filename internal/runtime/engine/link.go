@@ -46,7 +46,12 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		poller.Poll()
 	}
 	p := heap.NewFuncProto(poller, f, cx.realmPart)
-	p.SetScript(script)
+	if f.IsDefaultConstructor {
+		// Default class constructors are created via CreateBuiltinFunction and have no [[ScriptOrModule]].
+		p.SetScript(cx.realm.referrer)
+	} else {
+		p.SetScript(script)
+	}
 	consts := p.Consts()
 	for i, c := range f.Consts {
 		if poller != nil && i&1023 == 1023 {
