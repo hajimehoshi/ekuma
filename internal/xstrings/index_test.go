@@ -111,3 +111,67 @@ func TestIndexPolls(t *testing.T) {
 		t.Error("LastIndex did not poll during long needle equality comparison")
 	}
 }
+
+type workDebtPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *workDebtPoller) Poll() {
+	p.debt = 0
+	p.polls++
+}
+
+func (p *workDebtPoller) ChargeAlloc(bytes int) {
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}
+
+func TestIndexSubChunkWorkCharging(t *testing.T) {
+	hay := wtf8.String(strings.Repeat("a", 16<<10))
+	var p workDebtPoller
+	for range 8 {
+		if got := xstrings.Index(&p, hay, "xyz"); got != -1 {
+			t.Fatalf("Index = %d, want -1", got)
+		}
+	}
+	if p.polls == 0 {
+		t.Error("repeated sub-chunk Index calls did not trigger Poll")
+	}
+
+	p = workDebtPoller{}
+	for range 8 {
+		if got := xstrings.LastIndex(&p, hay, "xyz"); got != -1 {
+			t.Fatalf("LastIndex = %d, want -1", got)
+		}
+	}
+	if p.polls == 0 {
+		t.Error("repeated sub-chunk LastIndex calls did not trigger Poll")
+	}
+
+	// Long needle (> shortSub) using indexByte/lastIndexByte must also charge sub-chunk work.
+	longSub := wtf8.String("z" + strings.Repeat("b", 40))
+	p = workDebtPoller{}
+	for range 8 {
+		if got := xstrings.Index(&p, hay, longSub); got != -1 {
+			t.Fatalf("Index(longSub) = %d, want -1", got)
+		}
+	}
+	if p.polls == 0 {
+		t.Error("repeated sub-chunk Index(longSub) calls did not trigger Poll")
+	}
+
+	// Small strings below the work-charge threshold must not charge or poll.
+	small := wtf8.String(strings.Repeat("a", 256))
+	p = workDebtPoller{}
+	for range 1024 {
+		xstrings.Index(&p, small, "xyz")
+		xstrings.LastIndex(&p, small, "xyz")
+	}
+	if p.polls != 0 || p.debt != 0 {
+		t.Errorf("small string searches charged work: polls=%d debt=%d, want 0/0", p.polls, p.debt)
+	}
+}

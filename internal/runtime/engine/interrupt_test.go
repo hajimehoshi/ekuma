@@ -889,3 +889,43 @@ func TestApplyFwdLargeArgc(t *testing.T) {
 		}
 	})
 }
+
+func TestInterruptSubChunkLiteralRegExpReplace(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "setup", `var s = "a".repeat(65536);`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cx.Interrupt(nil)
+	}()
+	start := time.Now()
+	_, err := runScript(cx, "replace", `for (let i = 0; i < 100000; i++) { s.replace(/a/g, "b"); }`)
+	elapsed := time.Since(start)
+	if _, ok := errors.AsType[*engine.InterruptedError](err); !ok {
+		t.Errorf("got %v, want *engine.InterruptedError", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("cancellation took %v, want <= 2s", elapsed)
+	}
+}
+
+func TestInterruptSubChunkStringIndexOf(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "setup", `var s = "a".repeat(512 * 1024);`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cx.Interrupt(nil)
+	}()
+	start := time.Now()
+	_, err := runScript(cx, "indexOf", `for (let i = 0; i < 100000; i++) { s.indexOf("xyz"); }`)
+	elapsed := time.Since(start)
+	if _, ok := errors.AsType[*engine.InterruptedError](err); !ok {
+		t.Errorf("got %v, want *engine.InterruptedError", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("cancellation took %v, want <= 2s", elapsed)
+	}
+}

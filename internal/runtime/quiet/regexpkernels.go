@@ -344,6 +344,7 @@ func recordLiteralMatch(q Context, r *heap.Object, s heap.Value, text wtf8.Strin
 }
 
 func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) heap.Value {
+	q.ChargeAlloc(len(text))
 	gap := literalByteIndex(text, literal, sticky)
 	if gap < 0 {
 		if global {

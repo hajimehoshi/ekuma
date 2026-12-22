@@ -18,6 +18,9 @@ const shortSub = 32
 // poll function.
 const searchChunk = 1 << 20
 
+// workChargeThreshold is the minimum scanned byte count before charging cumulative poll work.
+const workChargeThreshold = 1 << 10
+
 // Index returns the index of the first instance of sub in s, or -1, in time linear in the lengths
 // of s and sub. poller, which may be nil, is called now and then during a long search, and may stop
 // the search by panicking.
@@ -34,8 +37,14 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 		for i, end := range poll.Ranges(poller, len(s)-n+1, searchChunk) {
 			//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 			if j := strings.Index(string(s[i:end+(n-1)]), string(sub)); j >= 0 {
+				if scanned := j + n; scanned >= workChargeThreshold {
+					poll.Work(poller, scanned)
+				}
 				return i + j
 			}
+		}
+		if len(s) >= workChargeThreshold {
+			poll.Work(poller, len(s))
 		}
 		return -1
 	}
@@ -88,9 +97,15 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 			start := max(0, end-searchChunk-n+1)
 			//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 			if j := strings.LastIndex(string(s[start:end]), string(sub)); j >= 0 {
+				if scanned := end - (start + j); scanned >= workChargeThreshold {
+					poll.Work(poller, scanned)
+				}
 				return start + j
 			}
 			if start == 0 {
+				if end >= workChargeThreshold {
+					poll.Work(poller, end)
+				}
 				return -1
 			}
 		}
@@ -131,6 +146,9 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 // equalStrings reports whether a == b, polling between chunks for long strings.
 func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 	if poller == nil || len(a) <= poll.Interval {
+		if len(a) >= workChargeThreshold {
+			poll.Work(poller, len(a))
+		}
 		return a == b
 	}
 	for i, end := range poll.Ranges(poller, len(a), poll.Interval) {
@@ -145,8 +163,14 @@ func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	for i, end := range poll.Ranges(poller, len(s), searchChunk) {
 		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
+			if j >= workChargeThreshold {
+				poll.Work(poller, j)
+			}
 			return i + j
 		}
+	}
+	if len(s) >= workChargeThreshold {
+		poll.Work(poller, len(s))
 	}
 	return -1
 }
@@ -160,7 +184,13 @@ func lastIndexByte(poller poll.Poller, s wtf8.String, c byte) int {
 		start := max(0, end-searchChunk)
 		//ekuma:bounded-stdlib searches chunks bounded by pollChunk inside polled loop
 		if j := strings.LastIndexByte(string(s[start:end]), c); j >= 0 {
+			if scanned := end - (start + j); scanned >= workChargeThreshold {
+				poll.Work(poller, scanned)
+			}
 			return start + j
+		}
+		if start == 0 && end >= workChargeThreshold {
+			poll.Work(poller, end)
 		}
 	}
 	return -1

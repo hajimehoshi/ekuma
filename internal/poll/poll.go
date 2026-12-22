@@ -126,6 +126,28 @@ func BeforeAllocBytes(p Poller, bytes int64) {
 	}
 }
 
+// Work accounts for bytes of linear work and polls when cumulative work reaches [Interval].
+// A nil poller is ignored.
+func Work(p Poller, bytes int) {
+	if p != nil && bytes > 0 {
+		chargeWork(p, bytes)
+	}
+}
+
+//go:noinline
+func chargeWork(p Poller, bytes int) {
+	if p == Bounded {
+		return
+	}
+	if bytes >= Interval {
+		p.Poll()
+		return
+	}
+	if bp, ok := p.(AllocCharger); ok {
+		bp.ChargeAlloc(bytes)
+	}
+}
+
 // BeforeAllocFor polls before reserving n elements of type T.
 // A nil poller is ignored.
 func BeforeAllocFor[T any, N ~int | ~int64 | ~uint32](p Poller, n N) {
