@@ -27,6 +27,8 @@ var protoReads = useCounts{
 	protoDeclines: {
 		"RealmLookup":                 1,
 		"RealmInheritsHasInstance":    1,
+		"RealmSkipHoles":              2,
+		"RealmSkipHolesBackward":      2,
 		"ObjectInheritsMethod":        1,
 		"ObjectInheritsNoIndex":       2,
 		"SpaceArrayForInPlain":        1,

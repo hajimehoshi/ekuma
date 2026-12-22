@@ -1098,6 +1098,71 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) Fast
 	return FastOK
 }
 
+// isPlainIndexObject reports whether o's own array-index properties are stored solely in its
+// elements and shape, with no exotic index interception.
+func isPlainIndexObject(o *Object) bool {
+	return (o.flags&objExotic == 0 || ObjectIsLazyPrototype(o)) &&
+		(o.class == ClassObject || o.class == ClassArray || o.class == ClassFunction)
+}
+
+// nextDenseIndex returns the smallest index in [i, end) present in h's dense elements, or a
+// capped upper bound in (i, end] when no present element is found within poll.Interval steps.
+func nextDenseIndex(r *RealmPart, h *Object, i, end int64) int64 {
+	if h.isPacked() {
+		if i < int64(h.elemsLen) {
+			return i
+		}
+		return end
+	}
+	elems := h.valueElems()
+	j, n := end, min(end, int64(len(elems)))
+	if stop := i + poll.Interval; n > stop {
+		// The caller continues from there.
+		j, n = stop, stop
+	}
+	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
+	for k := i; k < n; k++ {
+		if !elems[k].IsHole() {
+			r.ChargeWork(searchWork(k - i + 1))
+			return k
+		}
+	}
+	if n > i {
+		r.ChargeWork(searchWork(n - i))
+	}
+	return j
+}
+
+// prevDenseIndex returns the largest index in (end, i] present in h's dense elements, or a
+// capped lower bound in [end, i) when no present element is found within poll.Interval steps.
+func prevDenseIndex(r *RealmPart, h *Object, i, end int64) int64 {
+	if h.isPacked() {
+		if i < int64(h.elemsLen) {
+			return i
+		}
+		return max(end, int64(h.elemsLen)-1)
+	}
+	elems := h.valueElems()
+	if len(elems) == 0 {
+		return end
+	}
+	k := min(i, int64(len(elems))-1)
+	if k <= end {
+		return end
+	}
+	start := k
+	j := max(end, k-poll.Interval, -1)
+	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
+	for ; k > j; k-- {
+		if !elems[k].IsHole() {
+			r.ChargeWork(searchWork(start - k + 1))
+			return k
+		}
+	}
+	r.ChargeWork(searchWork(start - j))
+	return j
+}
+
 // RealmSkipHoles is quiet.Context.SkipHoles.
 func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if i < 0 || i >= end || i > MaxArrayIndex {
@@ -1118,8 +1183,36 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if PollerInterrupted(&r.Poller) {
 		r.Poll()
 	}
-	if !ObjectHolesAreAbsent(o) {
+	if !isPlainIndexObject(o) {
 		return i
+	}
+	for depth, h := int64(0), o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
+		PollerPollAtIndex(&r.Poller, depth)
+		if !isPlainIndexObject(h) {
+			return i
+		}
+		if h.flags&objSparse != 0 {
+			for kIdx, k := range h.shape.Keys() {
+				PollerPollAtIndex(&r.Poller, int64(kIdx))
+				if k.kind != KindString {
+					continue
+				}
+				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) >= i && int64(idx) < end {
+					end = int64(idx)
+					if end == i {
+						return i
+					}
+				}
+			}
+		}
+		if ObjectElemCount(h) != 0 {
+			if next := nextDenseIndex(r, h, i, end); next < end {
+				end = next
+				if end == i {
+					return i
+				}
+			}
+		}
 	}
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only up to the next index in the shape, so that a walk over
@@ -1127,26 +1220,12 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 		idxs := r.sparseIndices.list(o)
 		if p, _ := slices.BinarySearch(idxs, uint32(i)); p < len(idxs) {
 			end = min(end, int64(idxs[p]))
+			if end == i {
+				return i
+			}
 		}
 	}
-	if o.isPacked() {
-		return end
-	}
-	elems := o.valueElems()
-	j, n := end, min(end, int64(len(elems)))
-	if stop := i + poll.Interval; n > stop {
-		// The caller continues from there.
-		j, n = stop, stop
-	}
-	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
-	for k := i; k < n; k++ {
-		if !elems[k].IsHole() {
-			r.ChargeWork(searchWork(k - i + 1))
-			return k
-		}
-	}
-	r.ChargeWork(searchWork(n - i))
-	return j
+	return nextDenseIndex(r, o, i, end)
 }
 
 // RealmSkipHolesBackward is quiet.Context.SkipHolesBackward.
@@ -1165,8 +1244,36 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	if PollerInterrupted(&r.Poller) {
 		r.Poll()
 	}
-	if !ObjectHolesAreAbsent(o) {
+	if !isPlainIndexObject(o) {
 		return i
+	}
+	for depth, h := int64(0), o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
+		PollerPollAtIndex(&r.Poller, depth)
+		if !isPlainIndexObject(h) {
+			return i
+		}
+		if h.flags&objSparse != 0 {
+			for kIdx, k := range h.shape.Keys() {
+				PollerPollAtIndex(&r.Poller, int64(kIdx))
+				if k.kind != KindString {
+					continue
+				}
+				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) <= i && int64(idx) > end {
+					end = int64(idx)
+					if end == i {
+						return i
+					}
+				}
+			}
+		}
+		if ObjectElemCount(h) != 0 {
+			if prev := prevDenseIndex(r, h, i, end); prev > end {
+				end = prev
+				if end == i {
+					return i
+				}
+			}
+		}
 	}
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].
@@ -1177,22 +1284,10 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 		}
 		if p > 0 {
 			end = max(end, int64(idxs[p-1]))
+			if end == i {
+				return i
+			}
 		}
 	}
-	if o.isPacked() {
-		return max(end, int64(o.elemsLen)-1)
-	}
-	elems := o.valueElems()
-	k := min(i, int64(len(elems))-1)
-	start := k
-	j := max(end, k-poll.Interval, -1)
-	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
-	for ; k > j; k-- {
-		if !elems[k].IsHole() {
-			r.ChargeWork(searchWork(start - k + 1))
-			return k
-		}
-	}
-	r.ChargeWork(searchWork(start - j))
-	return j
+	return prevDenseIndex(r, o, i, end)
 }

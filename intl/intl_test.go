@@ -129,9 +129,9 @@ func TestCancelFormatting(t *testing.T) {
 			src:  `Intl.getCanonicalLocales({length: 2 ** 53})`,
 		},
 		{
-			// A prototype index prevents SkipHoles from short-circuiting the huge sparse length.
+			// A Proxy prototype prevents SkipHoles from short-circuiting the huge sparse length.
 			name: "Array.prototype.toLocaleString of holes",
-			src:  `var a = Object.create({0: ""}); a.length = 2 ** 32 - 1; Array.prototype.toLocaleString.call(a)`,
+			src:  `var a = Object.create(new Proxy({}, {})); a.length = 2 ** 32 - 1; Array.prototype.toLocaleString.call(a)`,
 		},
 		{
 			name: "Greek uppercasing",
