@@ -39,8 +39,8 @@ func foreignValueSummary(v Value) string {
 	return "<" + valueType(v.value).String() + ">"
 }
 
-// acceptValue checks ownership before passing v to the engine.
-func (vm *VM) acceptValue(v Value) value.Value {
+// acceptVMValue checks VM ownership before passing v to the engine.
+func (vm *VM) acceptVMValue(v Value) value.Value {
 	if owner := v.owner(); owner != nil {
 		owner.e.CheckUsable()
 		if owner != vm {
@@ -50,9 +50,18 @@ func (vm *VM) acceptValue(v Value) value.Value {
 	return v.value
 }
 
+// acceptValue checks VM ownership and ShadowRealm isolation before passing v into cx.
+func (vm *VM) acceptValue(cx *engine.ExecutionContext, v Value) value.Value {
+	val := vm.acceptVMValue(v)
+	if cx != nil && cx.CrossesShadowRealmBoundary(val) {
+		panic("ekuma: value crosses a ShadowRealm boundary")
+	}
+	return val
+}
+
 // acceptResult checks a host result inside an interrupt-protected call.
-func (vm *VM) acceptResult(v Value) value.Value {
-	return vm.acceptValue(v)
+func (vm *VM) acceptResult(cx *engine.ExecutionContext, v Value) value.Value {
+	return vm.acceptValue(cx, v)
 }
 
 func entryRealm(vm *VM, r *Realm, useRealm bool) *Realm {
@@ -70,9 +79,13 @@ func enterValueOf(vm *VM, r *Realm, useRealm bool, x any) Value {
 	return realm.vm.fromEngine(realm.cx, realm.vm.valueOfUnpolled(realm.cx, x))
 }
 
-func enterSyncValue(vm *VM, r *Realm, useRealm bool, v Value) *Realm {
+func enterSyncValue(vm *VM, r *Realm, useRealm bool, v Value, checkShadowRealm bool) *Realm {
 	realm := entryRealm(vm, r, useRealm)
-	realm.vm.acceptValue(v)
+	if checkShadowRealm {
+		realm.vm.acceptValue(realm.cx, v)
+	} else {
+		realm.vm.acceptVMValue(v)
+	}
 	return realm
 }
 
@@ -91,7 +104,7 @@ func enterSyncValueMap(vm *VM, r *Realm, useRealm bool, exports map[string]Value
 	//ekuma:bounded-loop context-free public Go API for host module setup
 	for i, exportName := range names {
 		vals[i] = exports[exportName]
-		realm.vm.acceptValue(vals[i])
+		realm.vm.acceptValue(realm.cx, vals[i])
 	}
 
 	return realm, names, vals
@@ -114,7 +127,7 @@ type entrySpec struct {
 // The first bound operand supplies the VM for entry and ownership checks.
 func (v Value) checkOperand(host *VM) (*VM, error) {
 	if host != nil {
-		host.acceptValue(v)
+		host.acceptVMValue(v)
 		return host, nil
 	}
 	host = v.owner()
@@ -144,12 +157,12 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 		}
 		if spec.hasSingleArg {
 			if v, ok := spec.singleArg.(Value); ok {
-				vm.acceptValue(v)
+				vm.acceptValue(spec.cx, v)
 			}
 			if spec.reject {
 				checkRejection(spec.singleArg)
 				if se, ok := spec.singleArg.(*ScriptError); ok && se != nil {
-					vm.acceptValue(se.Value)
+					vm.acceptValue(spec.cx, se.Value)
 				}
 			}
 		}
@@ -206,7 +219,31 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 			cx = vm.hostContext()
 		}
 	}
+	vm.checkEntryShadowRealm(cx, spec)
 	return vm.run(ctx, cx, fn)
+}
+
+func (vm *VM) checkEntryShadowRealm(cx *engine.ExecutionContext, spec entrySpec) {
+	if cx == nil {
+		return
+	}
+	vm.acceptValue(cx, spec.direct)
+	if spec.hasSingleArg {
+		if v, ok := spec.singleArg.(Value); ok {
+			vm.acceptValue(cx, v)
+		}
+		if spec.reject {
+			if se, ok := spec.singleArg.(*ScriptError); ok && se != nil {
+				vm.acceptValue(cx, se.Value)
+			}
+		}
+	}
+	//ekuma:bounded-loop checks direct Go operands before entering the execution boundary
+	for _, arg := range spec.args {
+		if v, ok := arg.(Value); ok {
+			vm.acceptValue(cx, v)
+		}
+	}
 }
 
 func isNilError(err error) bool {
@@ -432,8 +469,14 @@ func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err err
 				Message: sy.Message,
 			}
 		}
+		var v value.Value
+		if se != nil {
+			v = vm.acceptVMValue(se.Value)
+		} else {
+			v = cx.NewGoError(err, msg)
+		}
 		return nil, &value.Error{
-			Value: vm.thrownValue(cx, se, err, msg),
+			Value: v,
 		}
 	}
 	if m == nil {
@@ -450,8 +493,6 @@ func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err err
 }
 
 func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]value.PropKey, []value.Value) {
-	state := valueOfState{
-		forbidCrossShadowRealm: true,
-	}
+	var state valueOfState
 	return mapPropertiesMode(vm, cx, cx, props, &state)
 }

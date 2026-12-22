@@ -659,7 +659,7 @@ func (vm *VM) NewArrayBuffer(b []byte) Value {
 // Detaching a detached ArrayBuffer does nothing. DetachArrayBuffer panics with a [*ValueError]
 // when v is not a mutable ArrayBuffer.
 func (vm *VM) DetachArrayBuffer(v Value) {
-	enterSyncValue(vm, nil, false, v)
+	enterSyncValue(vm, nil, false, v, false)
 	if b := value.ArrayBufferData(v.value); b != nil && !b.IsShared() && !b.IsImmutable() {
 		b.Detach()
 		return

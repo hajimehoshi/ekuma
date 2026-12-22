@@ -1062,3 +1062,291 @@ func TestConcurrentMultiVMExitReclaim(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestShadowRealmHostAPIIsolation(t *testing.T) {
+	newShadowFixture := func(t *testing.T) (vm *ekuma.VM, shadowRealm *ekuma.Realm, outerObj, shadowObj, shadowFn, shadowCtor ekuma.Value) {
+		t.Helper()
+		vm = &ekuma.VM{}
+		ctx := t.Context()
+		outerObj = vm.ValueOf(map[string]any{
+			"secret": 1,
+		})
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			shadowRealm = req.Realm
+			return req.Realm.ParseModule(ctx, req.Specifier, `export const ok = 1;`)
+		})
+		if _, err := runScript(ctx, vm, "seed", `
+			const sr = new ShadowRealm();
+			sr.importValue("seed", "ok");
+		`); err != nil {
+			t.Fatal(err)
+		}
+		if shadowRealm == nil {
+			t.Fatal("ShadowRealm was not captured")
+		}
+		shadowObj = shadowRealm.ValueOf(map[string]any{
+			"k": 1,
+		})
+		var err error
+		shadowFn, err = runScriptInRealm(ctx, shadowRealm, "fn", `(function(x) { return x; })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shadowCtor, err = runScriptInRealm(ctx, shadowRealm, "ctor", `(class C {})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vm, shadowRealm, outerObj, shadowObj, shadowFn, shadowCtor
+	}
+
+	t.Run("IdleVMPanicsLeaveVMUsable", func(t *testing.T) {
+		ctx := t.Context()
+		cases := []struct {
+			name string
+			call func(vm *ekuma.VM, sr *ekuma.Realm, outerObj, shadowObj, shadowFn, shadowCtor ekuma.Value)
+		}{
+			{
+				name: "ShadowRealm.ValueOf direct",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					sr.ValueOf(outerObj)
+				},
+			},
+			{
+				name: "ShadowRealm.ValueOf nested map",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					sr.ValueOf(map[string]any{
+						"leak": outerObj,
+					})
+				},
+			},
+			{
+				name: "ShadowRealm.ValueOf nested slice",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					sr.ValueOf([]any{outerObj})
+				},
+			},
+			{
+				name: "VM.ValueOf shadow object",
+				call: func(vm *ekuma.VM, _ *ekuma.Realm, _, shadowObj, _, _ ekuma.Value) {
+					vm.ValueOf(shadowObj)
+				},
+			},
+			{
+				name: "ShadowRealm.NewSyntheticModule",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					sr.NewSyntheticModule("syn", map[string]ekuma.Value{
+						"leak": outerObj,
+					})
+				},
+			},
+			{
+				name: "ShadowRealm.NewDefaultExportSyntheticModule",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					sr.NewDefaultExportSyntheticModule("syn", outerObj)
+				},
+			},
+			{
+				name: "VM.NewDefaultExportSyntheticModule shadow object",
+				call: func(vm *ekuma.VM, _ *ekuma.Realm, _, shadowObj, _, _ ekuma.Value) {
+					vm.NewDefaultExportSyntheticModule("syn", shadowObj)
+				},
+			},
+			{
+				name: "Value.Set direct",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, shadowObj, _, _ ekuma.Value) {
+					_ = shadowObj.Set(ctx, "leak", outerObj)
+				},
+			},
+			{
+				name: "Value.Set nested",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, shadowObj, _, _ ekuma.Value) {
+					_ = shadowObj.Set(ctx, "leak", map[string]any{
+						"x": outerObj,
+					})
+				},
+			},
+			{
+				name: "Value.GetWithValueKey",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, shadowObj, _, _ ekuma.Value) {
+					_, _ = shadowObj.GetWithValueKey(ctx, outerObj)
+				},
+			},
+			{
+				name: "Value.Invoke direct",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, _, shadowFn, _ ekuma.Value) {
+					_, _ = shadowFn.Invoke(ctx, outerObj)
+				},
+			},
+			{
+				name: "Value.Invoke nested",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, _, shadowFn, _ ekuma.Value) {
+					_, _ = shadowFn.Invoke(ctx, []any{outerObj})
+				},
+			},
+			{
+				name: "Value.InvokeWithThis",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, _, shadowFn, _ ekuma.Value) {
+					_, _ = shadowFn.InvokeWithThis(ctx, outerObj)
+				},
+			},
+			{
+				name: "Value.InstanceOf",
+				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, _, _, shadowCtor ekuma.Value) {
+					_, _ = outerObj.InstanceOf(ctx, shadowCtor)
+				},
+			},
+			{
+				name: "PromiseResolver.Resolve direct",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					_, r := sr.NewPromise()
+					_ = r.Resolve(ctx, outerObj)
+				},
+			},
+			{
+				name: "PromiseResolver.Resolve nested",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					_, r := sr.NewPromise()
+					_ = r.Resolve(ctx, map[string]any{
+						"leak": outerObj,
+					})
+				},
+			},
+			{
+				name: "PromiseResolver.Reject direct ScriptError",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					_, r := sr.NewPromise()
+					_ = r.Reject(ctx, &ekuma.ScriptError{
+						Value: outerObj,
+					})
+				},
+			},
+			{
+				name: "PromiseResolver.Reject wrapped ScriptError",
+				call: func(_ *ekuma.VM, sr *ekuma.Realm, outerObj, _, _, _ ekuma.Value) {
+					_, r := sr.NewPromise()
+					_ = r.Reject(ctx, fmt.Errorf("wrap: %w", &ekuma.ScriptError{
+						Value: outerObj,
+					}))
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				vm, sr, outerObj, shadowObj, shadowFn, shadowCtor := newShadowFixture(t)
+				p := recoverHostPanic(func() {
+					tc.call(vm, sr, outerObj, shadowObj, shadowFn, shadowCtor)
+				})
+				if p == nil {
+					t.Errorf("%s: expected panic on cross-ShadowRealm object", tc.name)
+					return
+				}
+				v, err := runScript(ctx, vm, "usable", `1 + 2`)
+				if err != nil {
+					t.Errorf("%s: VM became unusable after pre-execution panic: %v", tc.name, err)
+					return
+				}
+				if v.Int() != 3 {
+					t.Errorf("%s: got %d, want 3", tc.name, v.Int())
+				}
+			})
+		}
+	})
+
+	t.Run("SetImportMetaFuncAndRealmFuncOf", func(t *testing.T) {
+		ctx := t.Context()
+		cases := []struct {
+			name string
+			fn   func(outerObj ekuma.Value) ekuma.Func
+		}{
+			{
+				name: "return direct",
+				fn: func(outerObj ekuma.Value) ekuma.Func {
+					return func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return outerObj, nil
+					}
+				},
+			},
+			{
+				name: "return nested",
+				fn: func(outerObj ekuma.Value) ekuma.Func {
+					return func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return map[string]any{
+							"leak": []any{outerObj},
+						}, nil
+					}
+				},
+			},
+			{
+				name: "throw direct ScriptError",
+				fn: func(outerObj ekuma.Value) ekuma.Func {
+					return func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return nil, &ekuma.ScriptError{
+							Value: outerObj,
+						}
+					}
+				},
+			},
+			{
+				name: "throw wrapped ScriptError",
+				fn: func(outerObj ekuma.Value) ekuma.Func {
+					return func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return nil, fmt.Errorf("wrap: %w", &ekuma.ScriptError{
+							Value: outerObj,
+						})
+					}
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run("SetImportMeta/"+tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				outerObj := vm.ValueOf(map[string]any{
+					"secret": 1,
+				})
+				vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					return req.Realm.ParseModule(ctx, req.Specifier, `export const v = import.meta.leak();`)
+				})
+				vm.SetImportMeta(func(_ context.Context, _ *ekuma.Module) map[string]any {
+					return map[string]any{
+						"leak": tc.fn(outerObj),
+					}
+				})
+				p := recoverHostPanic(func() {
+					_, _ = runScript(ctx, &vm, "main", `new ShadowRealm().importValue("mod", "v");`)
+				})
+				if p == nil {
+					t.Errorf("SetImportMeta/%s: expected panic", tc.name)
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+
+			t.Run("RealmFuncOf/"+tc.name, func(t *testing.T) {
+				vm, sr, outerObj, _, _, _ := newShadowFixture(t)
+				fn := sr.FuncOf("leak", tc.fn(outerObj))
+				p := recoverHostPanic(func() {
+					_, _ = fn.Invoke(ctx)
+				})
+				if p == nil {
+					t.Errorf("RealmFuncOf/%s: expected panic", tc.name)
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	})
+
+	t.Run("AllowedSameRealmPrimitivesAndDetach", func(t *testing.T) {
+		vm, sr, _, shadowObj, _, _ := newShadowFixture(t)
+		outerPrim := vm.ValueOf("ok")
+		if got := sr.ValueOf(outerPrim); got.String() != "ok" {
+			t.Errorf("sr.ValueOf(primitive) = %q, want %q", got.String(), "ok")
+		}
+		if got := sr.ValueOf(shadowObj); !got.Equal(shadowObj) {
+			t.Error("sr.ValueOf(sameShadowObj) did not preserve object identity")
+		}
+		ab := sr.NewArrayBuffer([]byte{1, 2, 3})
+		vm.DetachArrayBuffer(ab)
+	})
+}
+

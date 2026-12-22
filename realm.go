@@ -214,7 +214,7 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 // NewSyntheticModule returns a module of r with the given exports, including a default
 // export if exports contains "default". The bindings are fixed at construction.
 // It panics if an export name is invalid UTF-8 or exceeds the maximum string length,
-// or if an exported value belongs to another VM.
+// or if an exported value belongs to another VM or crosses a ShadowRealm boundary.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
 	realm, names, vals := enterSyncValueMap(nil, r, true, exports)
 	return realm.newSyntheticModule(name, names, vals)
@@ -246,9 +246,9 @@ func (r *Realm) newSyntheticModule(name string, names []string, vals []Value) *M
 }
 
 // NewDefaultExportSyntheticModule returns a module of r whose only export is default, with the value v.
-// It panics if v belongs to another VM.
+// It panics if v belongs to another VM or crosses a ShadowRealm boundary.
 func (r *Realm) NewDefaultExportSyntheticModule(name string, v Value) *Module {
-	realm := enterSyncValue(nil, r, true, v)
+	realm := enterSyncValue(nil, r, true, v, true)
 	return realm.newDefaultExportSyntheticModule(name, v)
 }
 

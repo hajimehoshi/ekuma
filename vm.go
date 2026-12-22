@@ -185,6 +185,7 @@ func (vm *VM) initIfNeeded() {
 // a pointer to a zero [SharedDataBlock], a *big.Int of more than 2^30 bits, the largest BigInt,
 // or a string exceeding the maximum string length.
 // It panics for a string, symbol, object or function of another VM,
+// for an object or function from another realm across a ShadowRealm boundary,
 // including values nested in arrays and maps,
 // for a map or slice that contains itself,
 // for containers nested beyond the nesting depth limit, or for more than 2^24
@@ -202,9 +203,8 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) value.Value {
 
 // valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
-	steps                  int64
-	throwRangeError        bool
-	forbidCrossShadowRealm bool
+	steps           int64
+	throwRangeError bool
 }
 
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
@@ -412,16 +412,10 @@ func valueOfRecMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any
 	}
 	switch x := x.(type) {
 	case Value:
-		var v value.Value
 		if poll.Enabled[P]() {
-			v = vm.acceptResult(x)
-		} else {
-			v = vm.acceptValue(x)
+			return vm.acceptResult(cx, x)
 		}
-		if state.forbidCrossShadowRealm && cx.CrossesShadowRealmBoundary(v) {
-			panic("ekuma: import.meta property crosses a ShadowRealm boundary")
-		}
-		return v
+		return vm.acceptValue(cx, x)
 	case *big.Int:
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")

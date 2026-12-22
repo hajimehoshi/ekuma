@@ -52,7 +52,7 @@ func RunBeforeEntry(ctx context.Context, vm *VM, f func()) {
 // InvokeInRealm calls f with r as the entered realm.
 func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {
 	cx := r.context()
-	r.vm.acceptValue(f)
+	r.vm.acceptValue(cx, f)
 	if f.Type() != TypeFunction {
 		return &ValueError{
 			Method: "Value.Invoke",

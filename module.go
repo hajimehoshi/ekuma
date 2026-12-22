@@ -191,7 +191,7 @@ func (vm *VM) NewSyntheticModule(name string, exports map[string]Value) *Module 
 
 // NewDefaultExportSyntheticModule is [Realm.NewDefaultExportSyntheticModule] of the initial realm.
 func (vm *VM) NewDefaultExportSyntheticModule(name string, v Value) *Module {
-	r := enterSyncValue(vm, nil, false, v)
+	r := enterSyncValue(vm, nil, false, v, true)
 	return r.newDefaultExportSyntheticModule(name, v)
 }
 
