@@ -4,9 +4,11 @@
 package heap_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -37,4 +39,51 @@ func TestCachedKeyWithStringMeta(t *testing.T) {
 	if got != interned {
 		t.Errorf("CachedKey = %p, want %p", got, interned)
 	}
+}
+
+func TestLargeStringLookupPolls(t *testing.T) {
+	assertInterrupted := func(name string, fn func()) {
+		t.Helper()
+		var got any
+		func() {
+			defer func() {
+				got = recover()
+			}()
+			fn()
+		}()
+		if _, ok := got.(*heap.InterruptSignal); !ok {
+			t.Errorf("%s: expected *heap.InterruptSignal panic, got %T (%v)", name, got, got)
+		}
+	}
+
+	r := heap.NewTestArrayRealm()
+	// Populate largeStringTable so lookup enters largeStringLookup.
+	r.Intern(wtf8.String(strings.Repeat("a", 2048)))
+
+	// Use a string longer than poll.Chunk so hashLargeStringMode polls.
+	bigRaw := wtf8.String(strings.Repeat("b", poll.Chunk+1))
+	o := heap.NewObject(heap.RealmObjectShape(r))
+
+	setCanceled := func() func() {
+		cause := context.Canceled
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+		return func() {
+			heap.PollerSetInterrupted(&r.Space.Poller, false)
+			heap.PollerSetInterruptCause(&r.Space.Poller, nil)
+			heap.PollerClearRaised(&r.Space.Poller)
+		}
+	}
+
+	assertInterrupted("SpaceQueryStringKey", func() {
+		k := heap.ValueRawObject(r.NewString(bigRaw))
+		defer setCanceled()()
+		heap.SpaceQueryStringKey(r.Space, k)
+	})
+
+	assertInterrupted("RealmHasOwnPropertyPlain", func() {
+		kv := r.NewString(bigRaw)
+		defer setCanceled()()
+		heap.RealmHasOwnPropertyPlain(r, o, kv)
+	})
 }

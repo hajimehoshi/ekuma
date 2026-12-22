@@ -948,7 +948,7 @@ func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 			s := wtf8.String(unsafe.String(&data[0], n))
 			if i, ok := StringIndex(s); ok {
 				key = QueryKey{idx: i}
-			} else if interned := r.lookupInterned(s); interned != nil {
+			} else if interned := r.lookupShortInterned(s); interned != nil {
 				key = QueryKey{key: interned}
 			} else {
 				switch o.shape.family {

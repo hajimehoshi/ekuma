@@ -70,7 +70,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 	}
 	var buf [10]byte
 	s := wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10)))
-	if o := r.strings.lookup(s); o != nil {
+	if o := r.strings.interned.get(s); o != nil {
 		return o
 	}
 	return stringTableAdd(&r.strings, poll.Noop{}, wtf8.CloneMode(poll.Noop{}, s))
@@ -83,7 +83,7 @@ func SpaceIndexKey(sp *Space, i uint32) *Object {
 		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
-	return sp.strings.lookup(wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10))))
+	return sp.strings.interned.get(wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10))))
 }
 
 // QueryKey is a property key for an operation that only reads properties. It may be a string that
@@ -124,7 +124,7 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 	if i, ok := StringIndex(s); ok {
 		return QueryKey{idx: i}
 	}
-	if o := sp.lookupInterned(s); o != nil {
+	if o := sp.lookupShortInterned(s); o != nil {
 		return QueryKey{key: o}
 	}
 	t := &shortText{

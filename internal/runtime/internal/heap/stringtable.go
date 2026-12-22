@@ -56,14 +56,10 @@ type largeStringTable struct {
 	epoch      uint32
 }
 
-func hashLargeString(s wtf8.String) uint64 {
-	//ekuma:bounded-stdlib unpolled helper for context-free string table operations; polled paths use hashLargeStringMode
-	return maphash.String(largeStringSeed, string(s))
-}
-
 func hashLargeStringMode[P poll.Mode](p P, s wtf8.String) uint64 {
 	if !poll.Enabled[P]() || len(s) <= poll.Chunk {
-		return hashLargeString(s)
+		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs) or chunks <= poll.Chunk
+		return maphash.String(largeStringSeed, string(s))
 	}
 	var h maphash.Hash
 	h.SetSeed(largeStringSeed)
@@ -93,11 +89,11 @@ func equalLargeStringMode[P poll.Mode](p P, a, b wtf8.String) bool {
 	return a == b
 }
 
-func (t *largeStringTable) lookup(s wtf8.String) *Object {
+func largeStringLookup[P poll.Mode](t *largeStringTable, p P, s wtf8.String) *Object {
 	if len(t.entries) == 0 {
 		return nil
 	}
-	return largeStringLookupHash(t, poll.Noop{}, hashLargeString(s), s)
+	return largeStringLookupHash(t, p, hashLargeStringMode(p, s), s)
 }
 
 func largeStringLookupHash[P poll.Mode](t *largeStringTable, p P, h uint64, s wtf8.String) *Object {
@@ -211,10 +207,6 @@ func (t *largeStringTable) keepHash(h uint64, o *Object) {
 			return
 		}
 	}
-}
-
-func (t *largeStringTable) keep(o *Object) {
-	t.keepHash(hashLargeString(ObjectRawString(o)), o)
 }
 
 func largeStringSweep[P poll.Mode](t *largeStringTable, p P) {
@@ -487,20 +479,11 @@ func EmptyString() Value {
 	return sharedStrings.empty
 }
 
-// lookup returns the property key of the string s, or nil if s is not interned.
-func (t *stringTable) lookup(s wtf8.String) *Object {
-	if len(s) > largeInternedBytes {
-		return t.large.lookup(s)
-	}
-	return t.interned.get(s)
-}
-
 func (t *stringTable) keep(o *Object) {
 	o.flags |= objKept
 	s := ObjectRawString(o)
 	if len(s) > largeInternedBytes {
-		t.large.keep(o)
-		return
+		panic("storage: large string requires keepLargeHash")
 	}
 	t.interned.keep(s, o)
 }
@@ -595,15 +578,16 @@ const (
 	internedBytesMinSweep = 4 << 20
 )
 
-// lookupInterned returns the interned property key for s, or nil if s is not interned.
-func (sp *Space) lookupInterned(s wtf8.String) *Object {
+// lookupShortInterned returns the interned property key for s, which must have at most
+// largeInternedBytes bytes, or nil if s is not interned.
+func (sp *Space) lookupShortInterned(s wtf8.String) *Object {
 	if len(s) == 0 {
 		return sharedStrings.empty.o
 	}
 	if len(s) == 1 && s[0] < 0x80 {
 		return sharedStrings.ascii[s[0]].o
 	}
-	if o := sp.strings.lookup(s); o != nil {
+	if o := sp.strings.interned.get(s); o != nil {
 		return o
 	}
 	if len(s) <= maxFixedStringLen {
@@ -615,6 +599,24 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 		}
 	}
 	return nil
+}
+
+// spaceLookupInterned returns the interned property key for s, or nil if s is not interned.
+func spaceLookupInterned[P poll.Mode](sp *Space, p P, s wtf8.String) *Object {
+	if len(s) > largeInternedBytes {
+		return largeStringLookup(&sp.strings.large, p, s)
+	}
+	return sp.lookupShortInterned(s)
+}
+
+// lookupInterned returns the interned property key for s, or nil if s is not interned.
+func (sp *Space) lookupInterned(s wtf8.String) *Object {
+	return spaceLookupInterned(sp, &sp.Poller, s)
+}
+
+// lookupInternedUnpolled returns the interned property key for s without polling for interruptions.
+func (sp *Space) lookupInternedUnpolled(s wtf8.String) *Object {
+	return spaceLookupInterned(sp, poll.Noop{}, s)
 }
 
 func realmIntern[P poll.Mode](r *RealmPart, p P, s wtf8.String) *Object {
@@ -634,7 +636,7 @@ func realmIntern[P poll.Mode](r *RealmPart, p P, s wtf8.String) *Object {
 		}
 		return stringTableAddLargeHash(&r.strings, p, h, wtf8.CloneMode(p, s), units)
 	}
-	if o := r.lookupInterned(s); o != nil {
+	if o := r.lookupShortInterned(s); o != nil {
 		if r.strings.keepNew && !isKept(o) {
 			r.strings.keep(o)
 		}
@@ -664,7 +666,7 @@ func (r *RealmPart) InternUnpolled(s wtf8.String) *Object {
 // SpaceInternIndexString returns the kept, realm-independent interned string for array index i.
 func SpaceInternIndexString(sp *Space, i uint32) Value {
 	s := wtf8.FromASCII(strconv.FormatUint(uint64(i), 10))
-	o := sp.lookupInterned(s)
+	o := sp.lookupShortInterned(s)
 	if o == nil {
 		o = stringTableAdd(&sp.strings, &sp.Poller, s)
 	}

@@ -234,7 +234,7 @@ func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
 // SharedString returns the string s as a value that may be the same object as a property key
 // with the same contents.
 func (r *RealmPart) SharedString(s wtf8.String) Value {
-	if o := r.lookupInterned(s); o != nil {
+	if o := r.lookupInternedUnpolled(s); o != nil {
 		return ObjectValue(o)
 	}
 	return r.NewStringUnpolled(s)

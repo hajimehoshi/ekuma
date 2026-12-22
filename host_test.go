@@ -2966,3 +2966,50 @@ func TestClockFractionalNanosecondWait(t *testing.T) {
 		t.Errorf("after 2 ns got %q, want timed-out", got)
 	}
 }
+
+func TestLargeStringLookupCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		expr string
+	}{
+		{
+			name: "in",
+			expr: "k in o",
+		},
+		{
+			name: "Object.hasOwn",
+			expr: "Object.hasOwn(o, k)",
+		},
+		{
+			name: "bracket_get",
+			expr: "o[k]",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			cancelNow := vm.FuncOf("cancelNow", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel()
+				return nil, nil
+			})
+			if err := vm.Global().Set(ctx, "cancelNow", cancelNow); err != nil {
+				t.Fatalf("Global.Set: %v", err)
+			}
+
+			// Seed largeStringTable with a large key and build a separate non-interned
+			// multi-megabyte key so lookup must hash and poll across poll.Chunk boundaries.
+			src := `
+				const seed = "a".repeat(2048);
+				const o = { [seed]: 1 };
+				const k = "b".repeat(4 * 1024 * 1024);
+				cancelNow();
+			` + tc.expr
+			_, err := runScript(ctx, &vm, "cancel_large_lookup", src)
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: got err = %v, want context.Canceled", tc.name, err)
+			}
+		})
+	}
+}
