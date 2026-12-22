@@ -32,7 +32,8 @@ func (g *joinGuard) leave() {
 	g.joining = g.joining[:last]
 }
 
-// EnterJoin starts Array.prototype.join for o and reports whether it was not running for o.
+// EnterJoin starts joining o in Array.prototype.join, Array.prototype.toLocaleString, or
+// TypedArray.prototype.toLocaleString and reports whether o was not already active.
 // [ExecutionContext.LeaveJoin] must be called when it reports true.
 func (cx *ExecutionContext) EnterJoin(o *heap.Object) bool {
 	return cx.agent.joins.enter(o)
@@ -41,16 +42,4 @@ func (cx *ExecutionContext) EnterJoin(o *heap.Object) bool {
 // LeaveJoin ends what the last successful call of [ExecutionContext.EnterJoin] started.
 func (cx *ExecutionContext) LeaveJoin() {
 	cx.agent.joins.leave()
-}
-
-// EnterLocaleJoin is [ExecutionContext.EnterJoin] for Array.prototype.toLocaleString and
-// TypedArray.prototype.toLocaleString.
-func (cx *ExecutionContext) EnterLocaleJoin(o *heap.Object) bool {
-	return cx.agent.localeJoins.enter(o)
-}
-
-// LeaveLocaleJoin is [ExecutionContext.LeaveJoin] for Array.prototype.toLocaleString and
-// TypedArray.prototype.toLocaleString.
-func (cx *ExecutionContext) LeaveLocaleJoin() {
-	cx.agent.localeJoins.leave()
 }

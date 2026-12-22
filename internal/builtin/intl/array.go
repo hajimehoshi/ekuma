@@ -13,10 +13,10 @@ import (
 // joinLocaleStrings implements the toLocaleString methods of arrays for the first n elements of
 // the object o.
 func joinLocaleStrings(cx *engine.ExecutionContext, o *value.Object, n int64, args []value.Value) value.Value {
-	if !cx.EnterLocaleJoin(o) {
+	if !cx.EnterJoin(o) {
 		return cx.NewString("")
 	}
-	defer cx.LeaveLocaleJoin()
+	defer cx.LeaveJoin()
 	locales, options := arg(args, 0), arg(args, 1)
 	method := cx.Key(value.KeyToLocaleString)
 	jb := builtin.NewJoinBuilder(n, ",")

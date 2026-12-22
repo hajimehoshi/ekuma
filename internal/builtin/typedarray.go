@@ -2101,10 +2101,10 @@ func typedArraySubarray(cx *engine.ExecutionContext, this value.Value, args []va
 
 func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toLocaleString")
-	if !cx.EnterLocaleJoin(o) {
+	if !cx.EnterJoin(o) {
 		return cx.NewString("")
 	}
-	defer cx.LeaveLocaleJoin()
+	defer cx.LeaveJoin()
 	jb := NewJoinBuilder(int64(n), ",")
 	for i := range n {
 		cx.PollStep()

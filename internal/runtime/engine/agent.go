@@ -478,9 +478,9 @@ type agent struct {
 	// jsonDepth is the active JSON recursion depth shared across nested Stringify and Revive calls.
 	jsonDepth int
 
-	// joins are the objects that Array.prototype.join is joining, and localeJoins those that
-	// Array.prototype.toLocaleString or TypedArray.prototype.toLocaleString is.
-	joins, localeJoins joinGuard
+	// joins holds the objects being joined by Array.prototype.join,
+	// Array.prototype.toLocaleString, or TypedArray.prototype.toLocaleString.
+	joins joinGuard
 
 	// timeZoneGen increments whenever SetDefaultTimeZone is called.
 	timeZoneGen uint64

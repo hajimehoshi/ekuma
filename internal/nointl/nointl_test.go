@@ -105,7 +105,7 @@ func TestArrayToLocaleStringCallsJoinWithoutIntl(t *testing.T) {
 	var vm ekuma.VM
 	v, err := runScript(&vm, `
 		const element = {
-			toLocaleString() { return array; },
+			toLocaleString() { return [1, array]; },
 			toString() { return "element"; }
 		};
 		const array = [element];
@@ -114,7 +114,7 @@ func TestArrayToLocaleStringCallsJoinWithoutIntl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.String(), "element"; got != want {
+	if got, want := v.String(), "1,"; got != want {
 		t.Errorf("array.toLocaleString() = %q, want %q", got, want)
 	}
 }
