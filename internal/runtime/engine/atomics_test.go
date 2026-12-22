@@ -276,3 +276,106 @@ func TestIndefiniteWaitersShrinkWithinBlock(t *testing.T) {
 		t.Errorf("peak after partial drain = %d, want 63", peak)
 	}
 }
+
+func TestReceiveNotificationsPollInterrupt(t *testing.T) {
+	for interruptAt := 1; interruptAt <= 6; interruptAt++ {
+		cx := newTestContext(t)
+		block := heap.NewSharedDataBlock(4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+		ab := heap.ObjectExtState(b).(*heap.ArrayBuffer)
+
+		const total = 300
+		for i := range total {
+			timeout := math.Inf(1)
+			if i%2 == 0 {
+				timeout = 60_000
+			}
+			if _, ok := cx.Wait(ta, 0, 0, timeout, true); !ok {
+				t.Fatal("waitAsync did not register a waiter")
+			}
+		}
+		if n := cx.NotifyWaiters(ab, 0, total); n != total {
+			t.Fatalf("notified %d waiters, want %d", n, total)
+		}
+
+		p := &countdownPoller{remaining: interruptAt}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(testPollInterrupt); ok {
+						return
+					}
+					panic(r)
+				}
+			}()
+			engine.ReceiveNotifications(cx, p)
+		}()
+
+		// Resume draining after interruption; all remaining notifications must be delivered.
+		engine.ReceiveNotifications(cx, nil)
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatalf("interruptAt=%d: RunJobs: %v", interruptAt, err)
+		}
+		allLen, _, timedLen, _, _ := engine.AsyncWaitersStats(cx)
+		if allLen != 0 || timedLen != 0 {
+			t.Errorf("interruptAt=%d: AsyncWaitersStats all=%d timed=%d, want 0/0", interruptAt, allLen, timedLen)
+		}
+		if engine.HasPendingNotifications(cx) {
+			t.Errorf("interruptAt=%d: HasPendingNotifications = true after resume, want false", interruptAt)
+		}
+	}
+}
+
+func TestPruneOrphanWaitersPollInterrupt(t *testing.T) {
+	for interruptAt := 1; interruptAt <= 6; interruptAt++ {
+		cx := newTestContext(t)
+		// Keep one live block with waiters so shrinking polls on indefiniteByBlock/all.
+		liveBlock := heap.NewSharedDataBlock(4, -1)
+		liveBuf := cx.NewSharedArrayBufferObject(nil, liveBlock)
+		liveTA := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, liveBuf, 0, 1)).(*heap.TypedArray)
+		if _, ok := cx.Wait(liveTA, 0, 0, math.Inf(1), true); !ok {
+			t.Fatal("waitAsync did not register live waiter")
+		}
+
+		const deadBlocks = 128
+		func() {
+			for range deadBlocks {
+				blk := heap.NewSharedDataBlock(4, -1)
+				buf := cx.NewSharedArrayBufferObject(nil, blk)
+				ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, buf, 0, 1)).(*heap.TypedArray)
+				if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
+					t.Fatal("waitAsync did not register orphan waiter")
+				}
+			}
+		}()
+
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			runtime.GC()
+			p := &countdownPoller{remaining: interruptAt}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, ok := r.(testPollInterrupt); ok {
+							return
+						}
+						panic(r)
+					}
+				}()
+				engine.PruneOrphanWaiters(cx, p)
+			}()
+			engine.PruneOrphanWaiters(cx, nil)
+			allLen, _, _, _, _ := engine.AsyncWaitersStats(cx)
+			if allLen == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("interruptAt=%d: orphan waiters not pruned after resume: allLen = %d, want 1", interruptAt, allLen)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		runtime.KeepAlive(liveBlock)
+		runtime.KeepAlive(liveBuf)
+	}
+}

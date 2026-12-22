@@ -473,6 +473,10 @@ func (ag *agent) post(w *waiter) bool {
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
 // no longer in its list.
 func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
+	ag.resolveWaiterWith(ag, w, result)
+}
+
+func (ag *agent) resolveWaiterWith(poller poll.Poller, w *waiter, result wtf8.String) {
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
@@ -483,21 +487,36 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 			context: w.Data.promiseContext,
 		},
 	})
-	ag.asyncWaiters.remove(ag, w)
+	ag.asyncWaiters.remove(poller, w)
+}
+
+// hasPendingNotifications reports whether any notified waiters are waiting to be resolved.
+func (ag *agent) hasPendingNotifications() bool {
+	return ag.pendingNotifications != nil || !ag.mailbox.isEmpty()
 }
 
 // receiveNotifications queues resolve jobs for waiters posted to the mailbox.
 func (ag *agent) receiveNotifications() {
-	if ag.mailbox.isEmpty() {
-		return
-	}
-	head := ag.mailbox.take()
-	for i := int64(0); head != nil; i++ {
-		ag.PollAt(i)
-		w := head
-		head = w.Data.mailboxNext
+	ag.receiveNotificationsWith(ag)
+}
+
+func (ag *agent) receiveNotificationsWith(poller poll.Poller) {
+	var pacer poll.Pacer
+	for {
+		if ag.pendingNotifications == nil {
+			if ag.mailbox.isEmpty() {
+				return
+			}
+			ag.pendingNotifications = ag.mailbox.take()
+			if ag.pendingNotifications == nil {
+				return
+			}
+		}
+		pacer.Step(poller)
+		w := ag.pendingNotifications
+		ag.pendingNotifications = w.Data.mailboxNext
 		w.Data.mailboxNext = nil
-		ag.resolveWaiter(w, "ok")
+		ag.resolveWaiterWith(poller, w, "ok")
 	}
 }
 
@@ -558,7 +577,7 @@ func (ag *agent) asyncWorkReadiness() workReadiness {
 	deadline, hasDeadline := ag.asyncWaiters.earliestDeadline()
 	r := workReadiness{
 		hasJobs:          !ag.jobs.isEmpty(),
-		hasMailbox:       !ag.mailbox.isEmpty(),
+		hasMailbox:       ag.hasPendingNotifications(),
 		hasRejections:    ag.rejections.hasReportable(),
 		hasFinalizations: ag.finalizationPending(),
 		hasAsyncWaiters:  !ag.asyncWaiters.isEmpty(),
@@ -679,13 +698,16 @@ func (cx *ExecutionContext) expireWaiters() {
 	now := cx.Now()
 	for {
 		pacer.Step(cx)
-		w, ok := cx.asyncWaiters.popExpired(cx, now)
+		w, ok := cx.asyncWaiters.popExpired(now)
 		if !ok {
+			cx.asyncWaiters.shrinkTimed(cx)
 			return
 		}
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
 			cx.resolveWaiter(w, "timed-out")
+		} else {
+			cx.asyncWaiters.shrinkTimed(cx)
 		}
 	}
 }
@@ -773,6 +795,9 @@ type asyncWaiters struct {
 	cleanupToken *asyncWaiterToken
 	cleanup      runtime.Cleanup
 	blocks       *asyncWaiterBlocks
+
+	// pendingDeadBlocks retains dead block weak pointers taken from blocks.dead across poll interrupts.
+	pendingDeadBlocks []weak.Pointer[heap.SharedDataBlock]
 }
 
 type indefiniteWaiters struct {
@@ -830,11 +855,15 @@ func (s *asyncWaiters) add(ag *agent, blk *heap.SharedDataBlock, w *waiter) {
 
 // remove removes w and its deadline, if it has one.
 func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
+	var removedAll bool
+	var shrinkWS *indefiniteWaiters
+	var removedIndefiniteBlock bool
 	if _, ok := s.all[w]; ok {
+		removedAll = true
 		delete(s.all, w)
 		wp := w.Data.block
 		if !w.Data.hasDeadline {
-			s.removeIndefinite(poller, wp, w)
+			shrinkWS, removedIndefiniteBlock = s.detachIndefinite(wp, w)
 		}
 		if s.blocks != nil {
 			if n := s.blocks.blocks.At(wp) - 1; n > 0 {
@@ -846,21 +875,32 @@ func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 				s.clearCleanup()
 			}
 		}
-		s.shrinkAll(poller)
 	}
+	var removedTimed bool
 	if w.Data.timedIndex >= 0 {
 		containerheap.Remove(&s.timed, w.Data.timedIndex)
+		removedTimed = true
+	}
+	if shrinkWS != nil {
+		s.shrinkIndefinite(poller, shrinkWS)
+	}
+	if removedIndefiniteBlock {
+		s.shrinkIndefiniteBlocks(poller)
+	}
+	if removedAll {
+		s.shrinkAll(poller)
+	}
+	if removedTimed {
 		s.shrinkTimed(poller)
 	}
 }
 
-func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap.SharedDataBlock], w *waiter) {
+func (s *asyncWaiters) detachIndefinite(wp weak.Pointer[heap.SharedDataBlock], w *waiter) (*indefiniteWaiters, bool) {
 	ws := s.indefiniteByBlock.At(wp)
 	if ws == nil {
-		return
+		return nil, false
 	}
 	ws.waiters.Delete(w)
-	s.shrinkIndefinite(poller, ws)
 	if ws.waiters.Len() == 0 {
 		s.indefiniteByBlock.Delete(wp)
 		if s.blocks != nil {
@@ -869,52 +909,73 @@ func (s *asyncWaiters) removeIndefinite(poller poll.Poller, wp weak.Pointer[heap
 				s.blocks.blockCleanups.Delete(wp)
 			}
 		}
-		s.shrinkIndefiniteBlocks(poller)
+		return nil, true
 	}
+	return ws, false
 }
 
 // pruneOrphanWaiters releases indefinite asynchronous waiters whose shared data blocks have
 // been collected and that have no claimed or pending notification.
 func (ag *agent) pruneOrphanWaiters() {
-	s := &ag.asyncWaiters
-	if s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.isPending() {
+	ag.asyncWaiters.pruneOrphanWaiters(ag)
+}
+
+func (s *asyncWaiters) pruneOrphanWaiters(poller poll.Poller) {
+	if len(s.pendingDeadBlocks) == 0 && (s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.isPending()) {
 		return
 	}
 	var pacer poll.Pacer
-	for _, wp := range s.blocks.dead.take() {
-		pacer.Step(ag)
-		ws := s.indefiniteByBlock.At(wp)
-		if ws == nil {
-			continue
-		}
-		if s.blocks != nil {
-			s.blocks.blockCleanups.Delete(wp)
-		}
-		for w := range ws.waiters.All() {
-			pacer.Step(ag)
-			if w.Data.claimed.Load() {
-				continue
+	for {
+		if len(s.pendingDeadBlocks) == 0 {
+			if s.blocks == nil || s.blocks.dead == nil || !s.blocks.dead.isPending() {
+				break
 			}
-			ws.waiters.Delete(w)
-			delete(s.all, w)
+			s.pendingDeadBlocks = s.blocks.dead.take()
+			if len(s.pendingDeadBlocks) == 0 {
+				break
+			}
+		}
+		pacer.Step(poller)
+		last := len(s.pendingDeadBlocks) - 1
+		wp := s.pendingDeadBlocks[last]
+		ws := s.indefiniteByBlock.At(wp)
+		if ws != nil {
 			if s.blocks != nil {
-				if n := s.blocks.blocks.At(wp) - 1; n > 0 {
-					s.blocks.blocks.Set(wp, n)
-				} else {
-					s.blocks.blocks.Delete(wp)
+				s.blocks.blockCleanups.Delete(wp)
+			}
+			for w := range ws.waiters.All() {
+				pacer.Step(poller)
+				if w.Data.claimed.Load() {
+					continue
+				}
+				ws.waiters.Delete(w)
+				delete(s.all, w)
+				if s.blocks != nil {
+					if n := s.blocks.blocks.At(wp) - 1; n > 0 {
+						s.blocks.blocks.Set(wp, n)
+					} else {
+						s.blocks.blocks.Delete(wp)
+					}
 				}
 			}
+			if ws.waiters.Len() == 0 {
+				s.indefiniteByBlock.Delete(wp)
+			}
 		}
-		s.shrinkIndefinite(ag, ws)
-		if ws.waiters.Len() == 0 {
-			s.indefiniteByBlock.Delete(wp)
+		s.pendingDeadBlocks[last] = weak.Pointer[heap.SharedDataBlock]{}
+		s.pendingDeadBlocks = s.pendingDeadBlocks[:last]
+		if last == 0 {
+			s.pendingDeadBlocks = nil
+		}
+		if len(s.all) == 0 {
+			s.clearCleanup()
+		}
+		if ws != nil && ws.waiters.Len() > 0 {
+			s.shrinkIndefinite(poller, ws)
 		}
 	}
-	if len(s.all) == 0 {
-		s.clearCleanup()
-	}
-	s.shrinkIndefiniteBlocks(ag)
-	s.shrinkAll(ag)
+	s.shrinkIndefiniteBlocks(poller)
+	s.shrinkAll(poller)
 }
 
 func (s *asyncWaiters) shrinkIndefiniteBlocks(p poll.Poller) {
@@ -940,6 +1001,7 @@ func (s *asyncWaiters) shrinkTimed(poller poll.Poller) {
 }
 
 func (s *asyncWaiters) clearCleanup() {
+	s.pendingDeadBlocks = nil
 	if s.blocks == nil {
 		return
 	}
@@ -967,11 +1029,9 @@ func (s *asyncWaiters) earliestDeadline() (time.Time, bool) {
 
 // popExpired returns the waiter with the earliest deadline, if that is not after now. It removes
 // the deadline but not the waiter.
-func (s *asyncWaiters) popExpired(poller poll.Poller, now time.Time) (*waiter, bool) {
+func (s *asyncWaiters) popExpired(now time.Time) (*waiter, bool) {
 	if len(s.timed) == 0 || s.timed[0].Data.deadline.After(now) {
 		return nil, false
 	}
-	w := containerheap.Pop(&s.timed).(*waiter)
-	s.shrinkTimed(poller)
-	return w, true
+	return containerheap.Pop(&s.timed).(*waiter), true
 }

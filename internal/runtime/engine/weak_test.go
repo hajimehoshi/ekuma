@@ -944,6 +944,95 @@ func TestFinalizationRegistryUnregisterPollInterrupt(t *testing.T) {
 	}
 }
 
+func TestFinalizationQueueNextDeadCellPollInterrupt(t *testing.T) {
+	for interruptAt := 1; interruptAt <= 6; interruptAt++ {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj1 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		frObj2 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr1 := engine.FinalizationRegistryData(heap.ObjectValue(frObj1))
+		fr2 := engine.FinalizationRegistryData(heap.ObjectValue(frObj2))
+
+		// Keep enough live targets to push the target table peak above minShrinkMapPeak
+		// so shrinkTargetEntries polls when the dead target is taken.
+		const extraTargets = 256
+		liveTargets := make([]heap.Value, extraTargets)
+		for i := range liveTargets {
+			liveTargets[i] = cx.NewPlainObject()
+			fr1.Register(nil, liveTargets[i], heap.Number(float64(i)), heap.Undefined)
+		}
+		// Unregister most live targets via a token so the next target removal shrinks entries.
+		bulkTok := cx.NewPlainObject()
+		for range 300 {
+			fr1.Register(nil, cx.NewPlainObject(), heap.Undefined, bulkTok)
+		}
+		fr1.Unregister(nil, bulkTok)
+
+		// Register a target across both registries, then drop it so GC queues it.
+		func() {
+			deadTarget := cx.NewPlainObject()
+			fr1.Register(nil, deadTarget, heap.Number(1), heap.Undefined)
+			fr1.Register(nil, deadTarget, heap.Number(2), heap.Undefined)
+			fr2.Register(nil, deadTarget, heap.Number(3), heap.Undefined)
+		}()
+
+		for range 40 {
+			runtime.GC()
+			if engine.FinalizationPending(cx) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if !engine.FinalizationPending(cx) {
+			t.Fatalf("interruptAt=%d: dead target was not queued after GC", interruptAt)
+		}
+
+		p := &countdownPoller{remaining: interruptAt}
+		got := map[float64]bool{}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(testPollInterrupt); ok {
+						return
+					}
+					panic(r)
+				}
+			}()
+			for {
+				r, id, held, ok := engine.NextDeadCell(cx, p)
+				if !ok {
+					return
+				}
+				got[held.Number()] = true
+				engine.RemoveFinalizationCell(r, p, id)
+			}
+		}()
+
+		// Resume with a non-failing poller; all 3 dead cells must still be delivered.
+		for {
+			r, id, held, ok := engine.NextDeadCell(cx, nil)
+			if !ok {
+				break
+			}
+			got[held.Number()] = true
+			engine.RemoveFinalizationCell(r, nil, id)
+		}
+		for _, want := range []float64{1, 2, 3} {
+			if !got[want] {
+				t.Errorf("interruptAt=%d: dead cell held=%v was lost across poll interrupt", interruptAt, want)
+			}
+		}
+		if engine.FinalizationPending(cx) {
+			t.Errorf("interruptAt=%d: FinalizationPending = true after draining all dead cells", interruptAt)
+		}
+		runtime.KeepAlive(liveTargets)
+		runtime.KeepAlive(frObj1)
+		runtime.KeepAlive(frObj2)
+	}
+}
+
 func TestFinalizationQueueDrainDeadTokensPollInterrupt(t *testing.T) {
 	for interruptAt := 1; interruptAt <= 16; interruptAt++ {
 		cx, _ := engine.NewExecutionContext(nil)

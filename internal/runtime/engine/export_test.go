@@ -1160,6 +1160,35 @@ func FinalizationPending(cx *ExecutionContext) bool {
 	return cx.finalizationPending()
 }
 
+func NextDeadCell(cx *ExecutionContext, poller poll.Poller) (*FinalizationRegistry, uint64, heap.Value, bool) {
+	if cx.finalization == nil {
+		return nil, 0, heap.Undefined, false
+	}
+	r, id, c, ok := cx.finalization.nextDeadCell(poller)
+	if !ok {
+		return nil, 0, heap.Undefined, false
+	}
+	return r, id, c.held, true
+}
+
+func RemoveFinalizationCell(r *FinalizationRegistry, poller poll.Poller, id uint64) {
+	if c, ok := r.cells.Get(id); ok {
+		r.remove(poller, id, c)
+	}
+}
+
+func ReceiveNotifications(cx *ExecutionContext, poller poll.Poller) {
+	cx.receiveNotificationsWith(poller)
+}
+
+func HasPendingNotifications(cx *ExecutionContext) bool {
+	return cx.hasPendingNotifications()
+}
+
+func PruneOrphanWaiters(cx *ExecutionContext, poller poll.Poller) {
+	cx.asyncWaiters.pruneOrphanWaiters(poller)
+}
+
 // TestDedupCleanupTable exposes dedupCleanupTable for black-box unit tests.
 type TestDedupCleanupTable[K comparable, Owner comparable] struct {
 	table dedupCleanupTable[K, Owner]

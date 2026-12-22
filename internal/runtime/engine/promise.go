@@ -1432,7 +1432,7 @@ func (cx *ExecutionContext) runJobs() {
 				cx.expireWaiters()
 				cx.receiveNotifications()
 			}
-			if cx.jobs.isEmpty() && cx.mailbox.isEmpty() {
+			if cx.jobs.isEmpty() && !cx.hasPendingNotifications() {
 				break
 			}
 		}

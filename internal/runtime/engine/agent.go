@@ -437,6 +437,9 @@ type agent struct {
 	// mailbox holds waiters notified by other agents.
 	mailbox mailbox
 
+	// pendingNotifications holds waiters taken from mailbox that have not yet been resolved.
+	pendingNotifications *waiter
+
 	// finalization receives the cells of FinalizationRegistry objects whose target was collected,
 	// or is nil until the first registry is created.
 	finalization *finalizationQueue

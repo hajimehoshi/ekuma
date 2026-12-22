@@ -427,6 +427,7 @@ func (ag *agent) Discard() {
 		unlist(w)
 	}
 	ag.mailbox.close()
+	ag.pendingNotifications = nil
 	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}

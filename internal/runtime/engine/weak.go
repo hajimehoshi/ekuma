@@ -107,8 +107,8 @@ type finalizationQueue struct {
 	dead       poll.ShiftQueue[weak.Pointer[heap.Object]]
 
 	// Agent-owned state for draining the currently active dead target across registries.
-	activeTarget weak.Pointer[heap.Object]
-	activeRegs   []*cellCleanups
+	activeTarget      weak.Pointer[heap.Object]
+	activeTargetEntry *cleanupEntry[*cellCleanups]
 
 	// Agent-owned state for draining dead unregister tokens across registries.
 	pendingDeadTokens    []weak.Pointer[heap.Object]
@@ -164,13 +164,6 @@ func (q *finalizationQueue) shrinkTarget(poller poll.Poller, tw weak.Pointer[hea
 	q.targets.shrink(poller, tw, &c.targets, minShrinkMapPeak)
 }
 
-func (q *finalizationQueue) removeTarget(poller poll.Poller, tw weak.Pointer[heap.Object], c *cellCleanups) {
-	if cleanup, stop := q.detachTarget(tw, c); stop {
-		cleanup.Stop()
-	}
-	q.shrinkTarget(poller, tw, c)
-}
-
 func (q *finalizationQueue) detachToken(w weak.Pointer[heap.Object], c *cellCleanups) (runtime.Cleanup, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -181,13 +174,6 @@ func (q *finalizationQueue) shrinkToken(poller poll.Poller, w weak.Pointer[heap.
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.tokens.shrink(poller, w, &c.tokens, minShrinkMapPeak)
-}
-
-func (q *finalizationQueue) removeToken(poller poll.Poller, w weak.Pointer[heap.Object], c *cellCleanups) {
-	if cleanup, stop := q.detachToken(w, c); stop {
-		cleanup.Stop()
-	}
-	q.shrinkToken(poller, w, c)
 }
 
 func (q *finalizationQueue) deleteCellToken(poller poll.Poller, c *cellCleanups, w weak.Pointer[heap.Object]) {
@@ -241,7 +227,7 @@ func (q *finalizationQueue) detachAll() []runtime.Cleanup {
 
 func (q *finalizationQueue) discard() {
 	q.activeTarget = weak.Pointer[heap.Object]{}
-	q.activeRegs = nil
+	q.activeTargetEntry = nil
 	q.pendingDeadTokens = nil
 	q.activeDeadToken = weak.Pointer[heap.Object]{}
 	q.activeDeadTokenEntry = nil
@@ -359,27 +345,25 @@ func (q *finalizationQueue) nextDeadCell(poller poll.Poller) (*FinalizationRegis
 	var pacer poll.Pacer
 	for {
 		pacer.Step(poller)
-		for len(q.activeRegs) > 0 {
-			pacer.Step(poller)
-			last := len(q.activeRegs) - 1
-			c := q.activeRegs[last]
-			r := c.reg.Value()
-			if r == nil {
-				q.activeRegs[last] = nil
-				q.activeRegs = q.activeRegs[:last]
-				continue
+		if q.activeTargetEntry != nil {
+			for c := range q.activeTargetEntry.owners.All() {
+				pacer.Step(poller)
+				r := c.reg.Value()
+				if r == nil {
+					q.activeTargetEntry.owners.Delete(c)
+					continue
+				}
+				ids := r.targets.At(q.activeTarget)
+				if len(ids) == 0 {
+					q.activeTargetEntry.owners.Delete(c)
+					continue
+				}
+				id := ids[len(ids)-1]
+				return r, id, r.cells.At(id), true
 			}
-			ids := r.targets.At(q.activeTarget)
-			if len(ids) == 0 {
-				q.activeRegs[last] = nil
-				q.activeRegs = q.activeRegs[:last]
-				continue
-			}
-			id := ids[len(ids)-1]
-			return r, id, r.cells.At(id), true
+			q.activeTarget = weak.Pointer[heap.Object]{}
+			q.activeTargetEntry = nil
 		}
-		q.activeTarget = weak.Pointer[heap.Object]{}
-		q.activeRegs = nil
 		tw, ok := q.pop()
 		if !ok {
 			return nil, 0, nil, false
@@ -388,15 +372,9 @@ func (q *finalizationQueue) nextDeadCell(poller poll.Poller) (*FinalizationRegis
 			continue
 		}
 		entry := q.takeTargetEntry(tw)
-		if entry == nil || entry.owners.Len() == 0 {
-			q.shrinkTargetEntries(poller)
-			continue
-		}
-		q.activeTarget = tw
-		q.activeRegs = poll.MakeSliceCap[*cellCleanups](poller, 0, entry.owners.Len())
-		for c := range entry.owners.All() {
-			pacer.Step(poller)
-			q.activeRegs = append(q.activeRegs, c)
+		if entry != nil && entry.owners.Len() > 0 {
+			q.activeTarget = tw
+			q.activeTargetEntry = entry
 		}
 		q.shrinkTargetEntries(poller)
 	}
@@ -485,14 +463,38 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token heap.Value) 
 	var pacer poll.Pacer
 	for i, id := range slices.Backward(ids) {
 		pacer.Step(poller)
-		r.tokens.Set(w, ids[:i])
+		var hasCell bool
+		var target weak.Pointer[heap.Object]
+		var targetIDs []uint64
+		var targetEmpty bool
 		if c, ok := r.cells.Get(id); ok {
+			hasCell = true
+			target = c.target
 			r.cells.Delete(id)
-			r.removeCellTarget(poller, id, c)
+			targetIDs, targetEmpty = r.detachCellTarget(id, c)
+			if targetEmpty {
+				if cleanup, stop := r.queue.detachTarget(target, r.cleanups); stop {
+					cleanup.Stop()
+				}
+			}
+		}
+		if i == 0 {
+			r.tokens.Delete(w)
+			if cleanup, stop := r.queue.detachToken(w, r.cleanups); stop {
+				cleanup.Stop()
+			}
+		} else {
+			r.tokens.Set(w, ids[:i])
+		}
+		if hasCell {
+			if targetEmpty {
+				r.queue.shrinkTarget(poller, target, r.cleanups)
+			} else {
+				r.targets.Set(target, poll.ShrinkSlice(poller, targetIDs, minShrinkMapPeak))
+			}
 		}
 	}
-	r.tokens.Delete(w)
-	r.queue.removeToken(poller, w, r.cleanups)
+	r.queue.shrinkToken(poller, w, r.cleanups)
 	r.cells.ShrinkIfNeeded(poller, minShrinkMapPeak)
 	r.targets.ShrinkIfNeeded(poller, minShrinkMapPeak)
 	r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
@@ -536,23 +538,15 @@ func (r *FinalizationRegistry) detachCellTarget(id uint64, c *finalizationCell) 
 	return ids, false
 }
 
-func (r *FinalizationRegistry) finishDetachCellTarget(poller poll.Poller, target weak.Pointer[heap.Object], ids []uint64, empty bool) {
-	if empty {
-		r.queue.removeTarget(poller, target, r.cleanups)
-	} else {
-		r.targets.Set(target, poll.ShrinkSlice(poller, ids, minShrinkMapPeak))
-	}
-}
-
-func (r *FinalizationRegistry) removeCellTarget(poller poll.Poller, id uint64, c *finalizationCell) {
-	ids, empty := r.detachCellTarget(id, c)
-	r.finishDetachCellTarget(poller, c.target, ids, empty)
-}
-
 // remove removes the cell id, whose target was collected.
 func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finalizationCell) {
 	r.cells.Delete(id)
 	targetIDs, targetEmpty := r.detachCellTarget(id, c)
+	if targetEmpty {
+		if cleanup, stop := r.queue.detachTarget(c.target, r.cleanups); stop {
+			cleanup.Stop()
+		}
+	}
 	var tokenIDs []uint64
 	var tokenEmpty bool
 	if c.hasToken {
@@ -567,15 +561,22 @@ func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finaliza
 		if last == 0 {
 			r.tokens.Delete(c.token)
 			tokenEmpty = true
+			if cleanup, stop := r.queue.detachToken(c.token, r.cleanups); stop {
+				cleanup.Stop()
+			}
 		} else {
 			tokenIDs = ids[:last]
 			r.tokens.Set(c.token, tokenIDs)
 		}
 	}
-	r.finishDetachCellTarget(poller, c.target, targetIDs, targetEmpty)
+	if targetEmpty {
+		r.queue.shrinkTarget(poller, c.target, r.cleanups)
+	} else {
+		r.targets.Set(c.target, poll.ShrinkSlice(poller, targetIDs, minShrinkMapPeak))
+	}
 	if c.hasToken {
 		if tokenEmpty {
-			r.queue.removeToken(poller, c.token, r.cleanups)
+			r.queue.shrinkToken(poller, c.token, r.cleanups)
 			r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 		} else {
 			r.tokens.Set(c.token, poll.ShrinkSlice(poller, tokenIDs, minShrinkMapPeak))
@@ -589,7 +590,7 @@ func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finaliza
 // have been collected without being processed yet.
 func (ag *agent) finalizationPending() bool {
 	q := ag.finalization
-	return q != nil && (q.pending.Load() || q.deadTokens.isPending() || len(q.pendingDeadTokens) > 0 || q.activeDeadTokenEntry != nil || len(q.activeRegs) > 0)
+	return q != nil && (q.pending.Load() || q.deadTokens.isPending() || len(q.pendingDeadTokens) > 0 || q.activeDeadTokenEntry != nil || q.activeTargetEntry != nil)
 }
 
 // runFinalizationCleanups calls the cleanup callbacks for the targets that were collected,
@@ -625,7 +626,7 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		cx.ResumeInterruption()
 		heap.SpaceClearKeptObjects(cx.space)
 		cx.clearStale()
-		if !cx.jobs.isEmpty() || !cx.mailbox.isEmpty() {
+		if !cx.jobs.isEmpty() || cx.hasPendingNotifications() {
 			return true
 		}
 	}
