@@ -156,6 +156,9 @@ func (f *fn) pushEvalScope() {
 // evalSite records what a direct eval at the code being compiled sees, and returns the
 // index of the record.
 func (f *fn) evalSite() int32 {
+	if int32(f.outerWiths) > f.outerScopeDepth {
+		f.outerScopeDepth = int32(f.outerWiths)
+	}
 	if s := f.scope; s.evalSiteValid &&
 		s.evalSiteWith == f.withDepth &&
 		s.evalSiteLevel == f.evalLevel &&

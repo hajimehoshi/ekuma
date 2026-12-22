@@ -940,3 +940,62 @@ func TestDefaultClassConstructorDoesNotPinModule(t *testing.T) {
 	runtime.KeepAlive(cx)
 }
 
+func TestClosureWithoutDynamicScopeDoesNotPinWithObject(t *testing.T) {
+	cx := newTestContext(t)
+
+	var tracked []weak.Pointer[heap.Object]
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			tracked = append(tracked, weak.Make(args[0].Object()))
+		}
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "with-retention.js", `
+		(function () {
+			let o1 = { tag: "with-closure" };
+			track(o1);
+			with (o1) {
+				globalThis.keptClosure = (a, b) => a + b;
+			}
+			o1 = null;
+
+			let o2 = { tag: "with-default-ctor" };
+			track(o2);
+			with (o2) {
+				globalThis.keptClass = class Empty {};
+			}
+			o2 = null;
+
+			let o3 = { tag: "sloppy-eval" };
+			track(o3);
+			(function (arg) {
+				eval("var held = arg;");
+				globalThis.keptEvalSibling = () => 42;
+			})(o3);
+			o3 = null;
+		})();
+	`)
+
+	if len(tracked) != 3 {
+		t.Fatalf("tracked %d objects, want 3", len(tracked))
+	}
+	for range 10 {
+		runtime.GC()
+		alive := 0
+		for _, wp := range tracked {
+			if wp.Value() != nil {
+				alive++
+			}
+		}
+		if alive == 0 {
+			break
+		}
+	}
+	for i, wp := range tracked {
+		if wp.Value() != nil {
+			t.Errorf("tracked object %d was retained by closure/default constructor that does not access dynamic scopes", i)
+		}
+	}
+	runtime.KeepAlive(cx)
+}

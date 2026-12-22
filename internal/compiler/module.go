@@ -327,7 +327,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		if name == defaultBinding {
 			name = "default"
 		}
-		p := c.compileFunction(f, d.Func, name, nil)
+		p, _ := c.compileFunction(f, d.Func, name, nil)
 		for _, u := range p.Upvals {
 			c.step()
 			if u.Local {

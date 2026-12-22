@@ -315,6 +315,10 @@ type fn struct {
 	// outside its own code, which stays the same while f is compiled.
 	outerWiths int
 
+	// outerScopeDepth is the maximum number of dynamic scopes from outerWiths that f or any
+	// nested closure compiled inside f accesses.
+	outerScopeDepth int32
+
 	// mapsPeak is the largest number of entries that one of the maps of this state held when a
 	// function compiled with it finished.
 	mapsPeak int
@@ -1881,6 +1885,9 @@ func (f *fn) resolveName(name string) int32 {
 	d := f.dynDepth(name)
 	if d == 0 {
 		return -1
+	}
+	if need := d - int32(f.withDepth); need > f.outerScopeDepth {
+		f.outerScopeDepth = need
 	}
 	s := f.newReg()
 	f.emit(bytecode.OpResolveName, s, f.key(identWTF8(name)), d)

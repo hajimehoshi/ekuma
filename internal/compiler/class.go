@@ -155,9 +155,10 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	// ctor holds the constructor and ctor+1 the prototype object.
 	ctor := f.newRegs(2)
 	var code *bytecode.Func
+	var needScopes bool
 	if n.Constructor != nil {
 		// The source text of a class constructor is the whole class.
-		code = f.c.compileFunction(f, n.Constructor, name, n)
+		code, needScopes = f.c.compileFunction(f, n.Constructor, name, n)
 	} else {
 		code = f.c.defaultConstructor(name, n.Super != nil)
 		// The source text of a class constructor is the whole class.
@@ -170,7 +171,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	}
 	f.f.Protos = append(f.f.Protos, code)
 	f.emit(bytecode.OpClosure, ctor, int32(len(f.f.Protos)-1), 0)
-	f.captureScopes(ctor)
+	if needScopes {
+		f.captureScopes(ctor)
+	}
 	f.emit(bytecode.OpClass, ctor+1, ctor, parent)
 	if nameKey >= 0 {
 		f.emit(bytecode.OpSetFuncName, ctor, nameKey, bytecode.NamePrefixNone)

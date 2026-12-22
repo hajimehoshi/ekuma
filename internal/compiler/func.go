@@ -15,10 +15,12 @@ import (
 // closure compiles the function node, emits the creation of its closure into dst, and returns
 // its compiled code. name is the value of the name property.
 func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) *bytecode.Func {
-	p := f.c.compileFunction(f, node, name, nil)
+	p, needScopes := f.c.compileFunction(f, node, name, nil)
 	f.f.Protos = append(f.f.Protos, p)
 	f.emit(bytecode.OpClosure, dst, int32(len(f.f.Protos)-1), 0)
-	f.captureScopes(dst)
+	if needScopes {
+		f.captureScopes(dst)
+	}
 	return p
 }
 
@@ -228,7 +230,7 @@ func isSuperCallee(e ast.Expr) bool {
 	return ok
 }
 
-func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String, sourceNode ast.Node) *bytecode.Func {
+func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String, sourceNode ast.Node) (*bytecode.Func, bool) {
 	if sourceNode == nil {
 		sourceNode = node
 	}
@@ -662,11 +664,17 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			}
 		}
 	}
+	needScopes := f.outerScopeDepth
 	out := f.finish()
 	if detached {
 		c.detachFuncStrings(out)
 	}
-	return out
+	if parent != nil && needScopes > 0 {
+		if need := needScopes - int32(parent.withDepth); need > parent.outerScopeDepth {
+			parent.outerScopeDepth = need
+		}
+	}
+	return out, needScopes > 0
 }
 
 // endsWithFlowEnd reports whether the last emitted instruction has [bytecode.FlowEnd] and the
