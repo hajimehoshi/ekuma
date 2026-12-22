@@ -84,7 +84,10 @@
   change the accessors of `Function.prototype`, which the specification defines to throw. As in
   SpiderMonkey, `caller` is `null` for a call from a strict function, a generator, an async
   function or a built-in function; a strict direct `eval` inside a sloppy function reports that
-  enclosing sloppy function instead. A proper tail call from strict code leaves no frame of the
+  enclosing sloppy function instead. Frameless built-in forwarding functions
+  (`Function.prototype.call`, `Function.prototype.apply`, `Reflect.apply`, and
+  `Reflect.construct`) are transparent to `caller` lookup rather than causing `caller` to return
+  `null`. A proper tail call from strict code leaves no frame of the
   strict function, so the function that it calls sees the caller of the strict function instead.
 - A `WeakMap` or `WeakSet` entry is stored with its key, since Go's garbage collector has no
   ephemerons. A value that refers back to its `WeakMap` therefore keeps the map alive for as long
