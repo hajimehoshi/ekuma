@@ -1085,14 +1085,19 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			if !named.IsUndefined() && hasDollar {
 				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
-				writeLimited(cx, &b, s.Substring(cx, next, position))
 				replacement, _ := rb.OwnString(cx)
-				writeLimited(cx, &b, replacement)
+				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
+					next = -1
+				} else {
+					next = end
+				}
 			} else {
-				writeLimited(cx, &b, s.Substring(cx, next, position))
-				subst.write(cx, &b, matched, position, end, subCaptures, named)
+				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !subst.tryWrite(cx, &b, matched, position, end, subCaptures, named) {
+					next = -1
+				} else {
+					next = end
+				}
 			}
-			next = end
 			continue
 		}
 		extra := 3
@@ -1112,9 +1117,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 		}
 		replacement := cx.ToString(cx.Call(replaceValue.Object(), value.Undefined, callArgs...))
 		if next >= 0 && position >= next {
-			writeLimited(cx, &b, s.Substring(cx, next, position))
-			writeLimited(cx, &b, replacement)
-			next = position + matchedUnits
+			if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
+				next = -1
+			} else {
+				next = position + matchedUnits
+			}
 		}
 	}
 	if next < 0 {
