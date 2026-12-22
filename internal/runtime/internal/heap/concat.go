@@ -555,51 +555,52 @@ func RealmConcatASCIIStringsFromArray(r *RealmPart, first Value, arr *Object) (V
 	return r.concatASCIIParts(first, true, arr.valueElems())
 }
 
-func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) (Value, bool) {
-	var buf [256]byte
-	written := 0
-	appendPart := func(v Value) (int, bool) {
-		o := v.o
-		if o == nil || o.kind != KindString {
+func appendASCIIPartToBuf(buf *[256]byte, written *int, v Value) (int, bool) {
+	o := v.o
+	if o == nil || o.kind != KindString {
+		return -1, false
+	}
+	m := len(ObjectRawString(o))
+	if m == 0 {
+		return 0, true
+	}
+	w := *written
+	if m <= shortstrings.MaxBytes {
+		data := math.Float64bits(v.n)
+		if !shortstrings.IsASCII(data) {
 			return -1, false
 		}
-		m := len(ObjectRawString(o))
-		if m == 0 {
-			return 0, true
-		}
-		if m <= shortstrings.MaxBytes {
-			data := math.Float64bits(v.n)
-			if !shortstrings.IsASCII(data) {
-				return -1, false
-			}
-			if written+m > len(buf) {
-				return m, false
-			}
-			if m == 1 {
-				buf[written] = byte(data)
-			} else if written+8 <= len(buf) {
-				binary.LittleEndian.PutUint64(buf[written:], data)
-			} else {
-				b := shortstrings.Bytes(data)
-				copy(buf[written:], b[:m])
-			}
-			written += m
-			return m, true
-		}
-		if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
-			return -1, false
-		}
-		if written+m > len(buf) {
+		if w+m > len(buf) {
 			return m, false
 		}
-		copy(buf[written:], ObjectRawString(o))
-		written += m
+		if m == 1 {
+			buf[w] = byte(data)
+		} else if w+8 <= len(buf) {
+			binary.LittleEndian.PutUint64(buf[w:], data)
+		} else {
+			b := shortstrings.Bytes(data)
+			copy(buf[w:], b[:m])
+		}
+		*written = w + m
 		return m, true
 	}
+	if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
+		return -1, false
+	}
+	if w+m > len(buf) {
+		return m, false
+	}
+	copy(buf[w:], ObjectRawString(o))
+	*written = w + m
+	return m, true
+}
 
+func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) (Value, bool) {
+	var buf [256]byte
+	var written int
 	overflowIdx := -1
 	if hasFirst {
-		m, ok := appendPart(first)
+		m, ok := appendASCIIPartToBuf(&buf, &written, first)
 		if !ok {
 			if m < 0 {
 				return Value{}, false
@@ -610,14 +611,43 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	if overflowIdx == -1 {
 		for i, e := range elems {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
-			m, ok := appendPart(e)
-			if !ok {
-				if m < 0 {
+			o := e.o
+			if o == nil || o.kind != KindString {
+				return Value{}, false
+			}
+			m := len(ObjectRawString(o))
+			if m == 0 {
+				continue
+			}
+			if m <= shortstrings.MaxBytes {
+				data := math.Float64bits(e.n)
+				if !shortstrings.IsASCII(data) {
 					return Value{}, false
 				}
+				if written+m > len(buf) {
+					overflowIdx = i
+					break
+				}
+				if m == 1 {
+					buf[written] = byte(data)
+				} else if written+8 <= len(buf) {
+					binary.LittleEndian.PutUint64(buf[written:], data)
+				} else {
+					b := shortstrings.Bytes(data)
+					copy(buf[written:], b[:m])
+				}
+				written += m
+				continue
+			}
+			if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
+				return Value{}, false
+			}
+			if written+m > len(buf) {
 				overflowIdx = i
 				break
 			}
+			copy(buf[written:], ObjectRawString(o))
+			written += m
 		}
 	}
 	if overflowIdx == -1 {

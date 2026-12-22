@@ -102,14 +102,19 @@ func (ag *agent) quietBigInt64(i *bytecode.Instr, regs []heap.Value) bool {
 }
 
 // quietCall runs a fixed-arity native kernel on arguments already in place.
+// Callers must check for pending interrupts before invoking quietCall.
 func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value, args []heap.Value, pc int, discard bool) (heap.Value, bool) {
-	if len(args) > 2 || f == nil || heap.ObjectFn(f) == nil || heap.PollerInterrupted(&cx.space.Poller) {
+	if len(args) > 2 || f == nil {
+		return heap.Value{}, false
+	}
+	fn := heap.ObjectFn(f)
+	if fn == nil {
 		return heap.Value{}, false
 	}
 	if len(args) == 0 && this.IsNumber() && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototypeToString) {
 		return heap.RealmNumberToString(cx.realmPart, this.Number()), true
 	}
-	info := heap.ObjectFn(f).Info()
+	info := fn.Info()
 	if info == nil {
 		return heap.Value{}, false
 	}
@@ -130,7 +135,7 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 		return heap.Value{}, false
 	}
 	k := nativeFastOf(info.Native())
-	if k.contract.Frame != FrameUnobservable || (k.contract.Pace != PaceShort && k.contract.Pace != PacePolled) {
+	if !k.quietEligible {
 		return heap.Value{}, false
 	}
 	// A polled kernel needs the continuation PC of the call itself.

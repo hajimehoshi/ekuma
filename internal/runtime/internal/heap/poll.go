@@ -135,14 +135,14 @@ func (p *Poller) ChargeAlloc(bytes int) {
 		return
 	}
 	if bytes >= poll.Interval-p.allocDebt {
-		p.pollForAlloc()
+		p.pollOutOfLine()
 		return
 	}
 	p.allocDebt += bytes
 }
 
 //go:noinline
-func (p *Poller) pollForAlloc() {
+func (p *Poller) pollOutOfLine() {
 	p.Poll()
 }
 
@@ -261,7 +261,7 @@ const maxQuickCompare = compareBudget / poll.Interval
 // PollerPollAtIndex is agent.PollAt with [Poller.Poll].
 func PollerPollAtIndex(p *Poller, i int64) {
 	if i&(poll.Interval-1) == poll.Interval-1 {
-		p.Poll()
+		p.pollOutOfLine()
 	}
 }
 

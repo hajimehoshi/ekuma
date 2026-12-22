@@ -27,6 +27,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 	// execQuiet is entered right after an execQuiet-only operation ran in exec,
 	// so the current iteration has already executed one.
 	quietOp := true
+	backedgeBudget := 1
 	// Keep uncommon operations in helpers. A large loop can prevent the
 	// compiler from inlining property cache and element lookups here.
 	for {
@@ -159,6 +160,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				regs[i.A+1] = v
 				n := &code[pc]
 				if n.Op == bytecode.OpCall && n.B == i.A {
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+								return pc, tierRunSlow
+							}
+							backedgeBudget = execFastBackedgeBudget
+						}
+					} else if heap.PollerInterrupted(&ag.space.Poller) {
+						return pc, tierRunSlow
+					}
 					f := heap.ValueRawObject(value)
 					argc := int(n.C)
 					first := int(n.B) + 2
@@ -706,7 +718,15 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 
 		case bytecode.OpJump:
 			if int(i.A) < pc {
-				if heap.PollerInterrupted(&ag.space.Poller) {
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+							goto retry
+						}
+						backedgeBudget = execFastBackedgeBudget
+					}
+				} else if heap.PollerInterrupted(&ag.space.Poller) {
 					goto retry
 				}
 				pc = int(i.A)
@@ -727,7 +747,15 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			if heap.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
 				target := int(i.A)
 				if i.Op == bytecode.OpLoopIf || target < pc {
-					if heap.PollerInterrupted(&ag.space.Poller) {
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+								goto retry
+							}
+							backedgeBudget = execFastBackedgeBudget
+						}
+					} else if heap.PollerInterrupted(&ag.space.Poller) {
 						goto retry
 					}
 					pc = target
@@ -745,6 +773,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe, bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 			goto loopCompare
 		case bytecode.OpCall, bytecode.OpCallUndef:
+			if execFastBackedgeBudget > 0 {
+				backedgeBudget--
+				if backedgeBudget == 0 {
+					if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+						goto retry
+					}
+					backedgeBudget = execFastBackedgeBudget
+				}
+			} else if heap.PollerInterrupted(&ag.space.Poller) {
+				goto retry
+			}
 			b := int(i.B)
 			argc := int(i.C)
 			f := heap.ValueRawObject(regs[b])
@@ -941,7 +980,15 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 								taken = cmp != heap.CmpLess
 							}
 							if taken {
-								if heap.PollerInterrupted(&ag.space.Poller) {
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+											goto retry
+										}
+										backedgeBudget = execFastBackedgeBudget
+									}
+								} else if heap.PollerInterrupted(&ag.space.Poller) {
 									goto retry
 								}
 								pc = int(i.A)
@@ -976,7 +1023,15 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				taken = x.Number() >= y
 			}
 			if taken {
-				if heap.PollerInterrupted(&ag.space.Poller) {
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+							goto retry
+						}
+						backedgeBudget = execFastBackedgeBudget
+					}
+				} else if heap.PollerInterrupted(&ag.space.Poller) {
 					goto retry
 				}
 				pc = int(i.A)

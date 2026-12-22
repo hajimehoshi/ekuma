@@ -57,6 +57,9 @@ type nativeFast struct {
 	// contract holds for all of the forms, and for what the interpreter computes for the
 	// extremum of the function.
 	contract ShortcutContract
+
+	// quietEligible caches whether contract allows quietCall to invoke this native's kernels.
+	quietEligible bool
 }
 
 // callMethod calls the method kernel in the realm r for this and the arguments args. It reports false when

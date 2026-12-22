@@ -78,6 +78,7 @@ func addNativeFast(fast *nativeFast) uint8 {
 	if i >= maxNativeFasts {
 		panic("engine: too many native functions with fast forms")
 	}
+	fast.quietEligible = fast.contract.Frame == FrameUnobservable && (fast.contract.Pace == PaceShort || fast.contract.Pace == PacePolled)
 	nativeTable.fasts[i] = fast
 	nativeFastCount = i
 	return uint8(i)

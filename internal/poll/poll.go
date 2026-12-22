@@ -121,7 +121,7 @@ func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
 // BeforeAllocBytes polls before reserving bytes bytes.
 // A nil poller is ignored.
 func BeforeAllocBytes(p Poller, bytes int64) {
-	if p != nil && p != Bounded {
+	if p != nil {
 		chargeAllocBytes(p, bytes)
 	}
 }
@@ -129,7 +129,7 @@ func BeforeAllocBytes(p Poller, bytes int64) {
 // BeforeAllocFor polls before reserving n elements of type T.
 // A nil poller is ignored.
 func BeforeAllocFor[T any, N ~int | ~int64 | ~uint32](p Poller, n N) {
-	if p != nil && p != Bounded {
+	if p != nil {
 		chargeAllocElems(p, int64(n), int(unsafe.Sizeof(*new(T))))
 	}
 }
@@ -144,7 +144,7 @@ func AllocLimit[T any]() int {
 //
 //go:noinline
 func chargeAllocBytes(p Poller, bytes int64) {
-	if bytes <= 0 {
+	if p == Bounded || bytes <= 0 {
 		return
 	}
 	if bytes > Interval {
@@ -158,7 +158,7 @@ func chargeAllocBytes(p Poller, bytes int64) {
 
 //go:noinline
 func chargeAllocElems(p Poller, n int64, elemSize int) {
-	if n <= 0 {
+	if p == Bounded || n <= 0 {
 		return
 	}
 	if elemSize < 1 {

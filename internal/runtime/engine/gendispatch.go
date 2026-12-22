@@ -1230,7 +1230,15 @@ func renderQuietLoopCompare() string {
 	}
 	b.WriteString(`							}
 							if taken {
-								if heap.PollerInterrupted(&ag.space.Poller) {
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+											goto retry
+										}
+										backedgeBudget = execFastBackedgeBudget
+									}
+								} else if heap.PollerInterrupted(&ag.space.Poller) {
 									goto retry
 								}
 								pc = int(i.A)
@@ -1261,7 +1269,15 @@ func renderQuietLoopCompare() string {
 	}
 	b.WriteString(`			}
 			if taken {
-				if heap.PollerInterrupted(&ag.space.Poller) {
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+							goto retry
+						}
+						backedgeBudget = execFastBackedgeBudget
+					}
+				} else if heap.PollerInterrupted(&ag.space.Poller) {
 					goto retry
 				}
 				pc = int(i.A)
@@ -1373,6 +1389,17 @@ if i.Op == bytecode.OpGetMethod {
 	regs[i.A+1] = v
 	n := &code[pc]
 	if n.Op == bytecode.OpCall && n.B == i.A {
+		if execFastBackedgeBudget > 0 {
+			backedgeBudget--
+			if backedgeBudget == 0 {
+				if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+					return pc, tierRunSlow
+				}
+				backedgeBudget = execFastBackedgeBudget
+			}
+		} else if heap.PollerInterrupted(&ag.space.Poller) {
+			return pc, tierRunSlow
+		}
 		f := heap.ValueRawObject(value)
 		argc := int(n.C)
 		first := int(n.B) + 2
@@ -1924,7 +1951,15 @@ if i.FuseNext() {
 		{
 			ops: []bytecode.Opcode{bytecode.OpJump},
 			body: `if int(i.A) < pc {
-	if heap.PollerInterrupted(&ag.space.Poller) {
+	if execFastBackedgeBudget > 0 {
+		backedgeBudget--
+		if backedgeBudget == 0 {
+			if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+				goto retry
+			}
+			backedgeBudget = execFastBackedgeBudget
+		}
+	} else if heap.PollerInterrupted(&ag.space.Poller) {
 		goto retry
 	}
 	pc = int(i.A)
@@ -1947,7 +1982,15 @@ pc = int(i.A)`,
 if heap.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
 	target := int(i.A)
 	if i.Op == bytecode.OpLoopIf || target < pc {
-		if heap.PollerInterrupted(&ag.space.Poller) {
+		if execFastBackedgeBudget > 0 {
+			backedgeBudget--
+			if backedgeBudget == 0 {
+				if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+					goto retry
+				}
+				backedgeBudget = execFastBackedgeBudget
+			}
+		} else if heap.PollerInterrupted(&ag.space.Poller) {
 			goto retry
 		}
 		pc = target
@@ -1972,7 +2015,18 @@ if heap.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpCall, bytecode.OpCallUndef},
-			body: `b := int(i.B)
+			body: `if execFastBackedgeBudget > 0 {
+	backedgeBudget--
+	if backedgeBudget == 0 {
+		if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+			goto retry
+		}
+		backedgeBudget = execFastBackedgeBudget
+	}
+} else if heap.PollerInterrupted(&ag.space.Poller) {
+	goto retry
+}
+b := int(i.B)
 argc := int(i.C)
 f := heap.ValueRawObject(regs[b])
 this := regs[b+1]
@@ -2215,6 +2269,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 	// execQuiet is entered right after an execQuiet-only operation ran in exec,
 	// so the current iteration has already executed one.
 	quietOp := true
+	backedgeBudget := 1
 	// Keep uncommon operations in helpers. A large loop can prevent the
 	// compiler from inlining property cache and element lookups here.
 	for {
