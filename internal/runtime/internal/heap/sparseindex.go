@@ -237,6 +237,12 @@ func RealmDeleteElement(r *RealmPart, o *Object, i uint32) bool {
 	return true
 }
 
+// RealmMaybeSparsifyElems checks whether o's dense elements have become mostly holes and moves
+// them to sparse storage when so.
+func RealmMaybeSparsifyElems(r *RealmPart, o *Object) {
+	r.maybeSparsifyElems(o)
+}
+
 func (r *RealmPart) maybeSparsifyElems(o *Object) {
 	n := o.elemsLen
 	if n >= minSparsifyElems {

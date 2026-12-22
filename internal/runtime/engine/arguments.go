@@ -14,6 +14,8 @@ type argumentsMap struct {
 	// or nil for a property that is not mapped. The slot of a mapped property holds undefined, so
 	// that it does not keep a value alive that the parameter no longer has.
 	params []*heap.Upvalue
+	// remaining is the number of non-nil entries in params.
+	remaining int
 }
 
 // forwardedArguments returns the arguments object shared by forwarding calls in the running frame.
@@ -79,6 +81,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 			continue
 		}
 		m.params[i] = cx.captureRegister(fr, i)
+		m.remaining++
 		heap.RealmAddMappedElement(cx.realmPart, o, uint32(i))
 	}
 	if sparseAll {
@@ -87,7 +90,9 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 			heap.SpaceAdd(cx.space, o, heap.RealmIndexName(cx.realmPart, uint32(n+i)), v, heap.FlagsData)
 		}
 	}
-	heap.ObjectSetExtState(o, m)
+	if m.remaining > 0 {
+		heap.ObjectSetExtState(o, m)
+	}
 	heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RawObjectValue(fr.cl), heap.FlagsHidden)
 	return o
 }
@@ -103,6 +108,26 @@ func mappedParam(o *heap.Object, i uint32) *heap.Upvalue {
 		return nil
 	}
 	return m.params[i]
+}
+
+// unmapArgument removes the parameter mapping for index i of o and releases or shrinks the
+// parameter map once it is no longer needed.
+func (cx *ExecutionContext) unmapArgument(o *heap.Object, m *argumentsMap, i uint32) {
+	m.params[i] = nil
+	m.remaining--
+	if m.remaining == 0 {
+		m.params = nil
+		heap.ObjectSetExtState(o, nil)
+		return
+	}
+	if int64(i) == int64(len(m.params)-1) {
+		n := len(m.params) - 1
+		for n > 0 && m.params[n-1] == nil {
+			cx.PollAt(int64(len(m.params) - n))
+			n--
+		}
+		m.params = poll.ShrinkSlice(cx, m.params[:n], 64)
+	}
 }
 
 // defineMappedArgument implements [[DefineOwnProperty]] of an arguments exotic object
@@ -128,15 +153,18 @@ func (cx *ExecutionContext) defineMappedArgument(o *heap.Object, i uint32, u *he
 		return false
 	}
 	if d.IsAccessor() {
+		cx.unmapArgument(o, m, i)
 		return true
 	}
 	if d.HasValue() {
 		u.Set(d.Value())
 	}
-	if !readOnly {
-		m.params[i] = u
-		heap.ObjectStoreMapped(o, p, heap.Undefined)
+	if readOnly {
+		cx.unmapArgument(o, m, i)
+		return true
 	}
+	m.params[i] = u
+	heap.ObjectStoreMapped(o, p, heap.Undefined)
 	return true
 }
 
@@ -152,6 +180,8 @@ func (cx *ExecutionContext) deleteMappedArgument(o *heap.Object, i uint32) bool 
 		return false
 	}
 	heap.SpaceRemove(cx.space, o, key)
-	heap.ObjectExtState(o).(*argumentsMap).params[i] = nil
+	m := heap.ObjectExtState(o).(*argumentsMap)
+	cx.unmapArgument(o, m, i)
+	heap.RealmMaybeSparsifyElems(cx.realmPart, o)
 	return true
 }

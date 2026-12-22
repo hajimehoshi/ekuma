@@ -1195,3 +1195,13 @@ const MaxBigIntBits = maxBigIntBits
 func WordBitLen(words []big.Word) int64 {
 	return wordBitLen(words)
 }
+
+// ArgumentsMapStats reports whether o has an attached argumentsMap and the length and capacity
+// of its params slice.
+func ArgumentsMapStats(o *heap.Object) (hasMap bool, length, capacity int) {
+	m, ok := heap.ObjectExtState(o).(*argumentsMap)
+	if !ok || m == nil {
+		return false, 0, 0
+	}
+	return true, len(m.params), cap(m.params)
+}

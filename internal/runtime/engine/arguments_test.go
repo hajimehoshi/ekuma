@@ -158,3 +158,113 @@ func TestMappedArgumentsNoDenseElems(t *testing.T) {
 		}
 	})
 }
+
+func TestMappedArgumentsUnmapCleanup(t *testing.T) {
+	t.Run("DetachMapOnDeleteAll", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 200
+		params := buildParamList(n, false)
+		src := fmt.Sprintf(`
+			function f(%s) {
+				return arguments;
+			}
+			const args = Array.from({ length: %d }, (_, i) => i);
+			const res = f.apply(null, args);
+			for (let i = 0; i < %d; i++) {
+				delete res[i];
+			}
+			res;
+		`, params, n, n)
+		v := evalHelperTestScript(t, cx, "detach_delete_all.js", src)
+		o := heap.ValueRawObject(v)
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+		}
+	})
+
+	t.Run("DetachMapOnDefineProperty", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		src := `
+			function f(a, b, c) {
+				Object.defineProperty(arguments, 0, { value: 10, writable: false });
+				Object.defineProperty(arguments, 1, { get() { return 20; } });
+				delete arguments[2];
+				if (a !== 10 || arguments[0] !== 10 || arguments[1] !== 20 || (2 in arguments)) {
+					throw new Error("define/delete semantics broken");
+				}
+				return arguments;
+			}
+			f(1, 2, 3);
+		`
+		v := evalHelperTestScript(t, cx, "detach_define.js", src)
+		o := heap.ValueRawObject(v)
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+		}
+	})
+
+	t.Run("ShrinkParamsOnTailDelete", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 300
+		params := buildParamList(n, false)
+		src := fmt.Sprintf(`
+			function f(%s) {
+				for (let i = %d; i >= 1; i--) {
+					delete arguments[i];
+				}
+				p0 = 777;
+				if (arguments[0] !== 777) {
+					throw new Error("remaining mapped param broken");
+				}
+				return arguments;
+			}
+			const args = Array.from({ length: %d }, (_, i) => i);
+			f.apply(null, args);
+		`, params, n-1, n)
+		v := evalHelperTestScript(t, cx, "shrink_tail.js", src)
+		o := heap.ValueRawObject(v)
+		hasMap, length, capacity := engine.ArgumentsMapStats(o)
+		if !hasMap || length != 1 || capacity > 64 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (true, 1, <=64)", hasMap, length, capacity)
+		}
+	})
+
+	t.Run("SparsifyDenseElemsOnMappedDelete", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 2000
+		const total = 2200
+		params := buildParamList(n, false)
+		src := fmt.Sprintf(`
+			function f(%s) {
+				return arguments;
+			}
+			const args = Array.from({ length: %d }, (_, i) => i);
+			const res = f.apply(null, args);
+			for (let i = %d; i < %d; i++) {
+				delete res[i];
+			}
+			for (let i = 0; i < %d; i++) {
+				delete res[i];
+			}
+			if (res.length !== %d || res[2070] !== 2070 || res[2199] !== 2199 || (0 in res) || (2000 in res)) {
+				throw new Error("remaining unmapped elements broken");
+			}
+			res;
+		`, params, total, n, n+70, n, total)
+		v := evalHelperTestScript(t, cx, "sparsify_mapped_delete.js", src)
+		o := heap.ValueRawObject(v)
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+		}
+		if got := heap.ObjectElemCount(o); got != 0 {
+			t.Errorf("ObjectElemCount = %d, want 0", got)
+		}
+		if got := heap.ObjectElemRoom(o); got != 0 {
+			t.Errorf("ObjectElemRoom = %d, want 0", got)
+		}
+	})
+}
