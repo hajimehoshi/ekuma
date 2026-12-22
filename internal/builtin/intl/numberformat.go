@@ -316,13 +316,22 @@ func bigIntDecimal(cx *engine.ExecutionContext, x rtvalue.Value) number.Decimal 
 	return number.FromInteger(cx, string(numconv.FormatBigInt(cx, x.BigInt(), 10)))
 }
 
-// toIntlMathematicalValue implements ToIntlMathematicalValue.
-func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) number.Decimal {
-	p := cx.ToPrimitive(v, engine.HintNumber)
-	switch {
-	case p.IsBigInt():
-		return bigIntDecimal(cx, p)
-	case p.IsString():
+// minBigIntDecimalDigits returns a conservative lower bound on the decimal digit count of x.
+func minBigIntDecimalDigits(x rtvalue.Value) int {
+	if _, ok := x.BigInt64(); ok {
+		return 1
+	}
+	bitLen := x.BigInt().BitLen()
+	if bitLen <= 1 {
+		return 1
+	}
+	// |x| >= 2^(bitLen-1), so decimal digits >= floor((bitLen-1)*log10(2)) + 1.
+	// Dropping the +1 absorbs any float64 rounding up of log10(2).
+	return max(1, int(math.Floor(float64(bitLen-1)*math.Log10(2))))
+}
+
+func primitiveToDecimal(cx *engine.ExecutionContext, p rtvalue.Value) number.Decimal {
+	if p.IsString() {
 		s, backingLen := rtvalue.StringWithBacking(p)
 		body, ok := wtf8.ASCIIString(cx, xstrings.TrimWhiteSpace(cx, s, true, true), 0)
 		if !ok {
@@ -331,6 +340,29 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) numbe
 		return number.ParseBacked(cx, wtf8.NewBackedString(cx, body, backingLen))
 	}
 	return number.FromFloat(cx.ToNumber(p))
+}
+
+// toIntlMathematicalValue implements ToIntlMathematicalValue.
+func toIntlMathematicalValue(cx *engine.ExecutionContext, v rtvalue.Value) number.Decimal {
+	p := cx.ToPrimitive(v, engine.HintNumber)
+	if p.IsBigInt() {
+		return bigIntDecimal(cx, p)
+	}
+	return primitiveToDecimal(cx, p)
+}
+
+// toIntlMathematicalValueLimited implements ToIntlMathematicalValue for NumberFormat,
+// rejecting BigInts whose formatted decimal output is guaranteed to exceed the limits
+// before converting them to decimal digits.
+func toIntlMathematicalValueLimited(cx *engine.ExecutionContext, nf *numberFormatData, v rtvalue.Value, maxBytes, maxParts int, joined bool) number.Decimal {
+	p := cx.ToPrimitive(v, engine.HintNumber)
+	if p.IsBigInt() {
+		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(p), maxBytes, maxParts, joined) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return bigIntDecimal(cx, p)
+	}
+	return primitiveToDecimal(cx, p)
 }
 
 // newNumberFormat implements the Intl.NumberFormat constructor.
@@ -407,15 +439,35 @@ func partsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string
 const maxNumberFormatParts = 1 << 20
 
 // parseRangeArgs validates and converts the start and end arguments of formatRange / formatRangeToParts.
-func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []rtvalue.Value) (number.Decimal, number.Decimal) {
+func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []rtvalue.Value, maxBytes, maxParts int, joined bool) (number.Decimal, number.Decimal) {
 	start, end := arg(args, 0), arg(args, 1)
 	if start.IsUndefined() || end.IsUndefined() {
 		cx.ThrowTypeError("formatRange requires a start and an end")
 	}
-	x := toIntlMathematicalValue(cx, start)
-	y := toIntlMathematicalValue(cx, end)
+	pStart := cx.ToPrimitive(start, engine.HintNumber)
+	var x number.Decimal
+	if !pStart.IsBigInt() {
+		x = primitiveToDecimal(cx, pStart)
+	}
+	pEnd := cx.ToPrimitive(end, engine.HintNumber)
+	var y number.Decimal
+	if !pEnd.IsBigInt() {
+		y = primitiveToDecimal(cx, pEnd)
+	}
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
+	}
+	if pStart.IsBigInt() {
+		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(pStart), maxBytes, maxParts, joined) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		x = bigIntDecimal(cx, pStart)
+	}
+	if pEnd.IsBigInt() {
+		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(pEnd), maxBytes, maxParts, joined) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		y = bigIntDecimal(cx, pEnd)
 	}
 	return x, y
 }
@@ -424,7 +476,7 @@ func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []r
 // *numberFormatData.
 func numberFormatFunction(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := cx.ActiveNativeState().(*numberFormatData)
-	x := toIntlMathematicalValue(cx, arg(args, 0))
+	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxStringLength, math.MaxInt, true)
 	return formatNumberString(cx, nf, x)
 }
 
@@ -468,7 +520,7 @@ func numberFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []
 
 func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatRange")
-	x, y := nf.parseRangeArgs(cx, args)
+	x, y := nf.parseRangeArgs(cx, args, maxStringLength, math.MaxInt, true)
 	s, ok := nf.f.FormatRangeToStringLimited(cx, x, y, maxStringLength)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
@@ -478,7 +530,7 @@ func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, ar
 
 func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatRangeToParts")
-	x, y := nf.parseRangeArgs(cx, args)
+	x, y := nf.parseRangeArgs(cx, args, maxStringLength, maxNumberFormatParts, false)
 	parts, ok := nf.f.FormatRangeLimited(cx, x, y, maxStringLength, maxNumberFormatParts)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
@@ -490,7 +542,8 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Va
 
 func numberFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatToParts")
-	parts, ok := nf.f.FormatLimited(cx, toIntlMathematicalValue(cx, arg(args, 0)), maxStringLength, maxNumberFormatParts)
+	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxStringLength, maxNumberFormatParts, false)
+	parts, ok := nf.f.FormatLimited(cx, x, maxStringLength, maxNumberFormatParts)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -621,5 +674,8 @@ func bigIntToLocaleString(cx *engine.ExecutionContext, this rtvalue.Value, args 
 		cx.ThrowTypeError("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
 	}
 	nf := localeNumberFormat(cx, args)
+	if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(x), maxStringLength, math.MaxInt, true) {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return formatNumberString(cx, nf, bigIntDecimal(cx, x))
 }

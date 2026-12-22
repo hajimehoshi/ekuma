@@ -1053,6 +1053,46 @@ func (f *Formatter) FormatWithOptions(poller poll.Poller, o *Options, x Decimal)
 	return nf.Format(poller, x)
 }
 
+// ExceedsLimitsForIntegerDigits reports whether formatting a non-zero integer with at least
+// minDigits decimal digits is guaranteed to exceed maxBytes or maxParts.
+func (f *Formatter) ExceedsLimitsForIntegerDigits(minDigits, maxBytes, maxParts int, joined bool) bool {
+	if maxBytes <= 0 || maxParts <= 0 {
+		return true
+	}
+	n := minDigits
+	switch f.o.Notation {
+	case "scientific", "engineering":
+		return false
+	case "compact":
+		n -= maxCompactMagnitude
+	}
+	if n <= 0 {
+		return false
+	}
+	digitBytes := 1
+	if f.digits != nil {
+		digitBytes = len(f.digits[0])
+	}
+	totalIntBytes := int64(n) * int64(digitBytes)
+	p := f.standard
+	if f.o.UseGrouping != "" && p.primary > 0 && n-p.primary >= f.minGrouping {
+		sec := p.secondary
+		if sec <= 0 {
+			sec = p.primary
+		}
+		rem := n - p.primary
+		numGroups := 1 + (rem+sec-1)/sec
+		totalIntBytes += int64(numGroups-1) * int64(len(f.group))
+		if !joined {
+			needParts := 2*int64(numGroups) - 1
+			if needParts > int64(maxParts) || needParts > int64(maxPartSlice) {
+				return true
+			}
+		}
+	}
+	return totalIntBytes > int64(maxBytes)
+}
+
 // FormatToStringLimited formats x as a string bounded to at most maxBytes bytes.
 // It reports false when the formatted string would exceed maxBytes.
 func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxBytes int) (string, bool) {

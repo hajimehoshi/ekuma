@@ -49,6 +49,85 @@ func TestBigIntLocaleShortOutput(t *testing.T) {
 	}
 }
 
+func TestBigIntPrecheckAndEvaluationOrder(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	defer intl.SetMaxStringLengthForTest(1000)()
+
+	for _, src := range []string{
+		`new Intl.NumberFormat("en").format(1n << 200000n)`,
+		`new Intl.NumberFormat("en").formatToParts(1n << 200000n)`,
+		`new Intl.NumberFormat("en").formatRange(1n << 200000n, 1n << 200001n)`,
+		`new Intl.NumberFormat("en").formatRangeToParts(1n << 200000n, 1n << 200001n)`,
+		`new Intl.NumberFormat("en", { notation: "compact" }).format(1n << 200000n)`,
+		`(1n << 200000n).toLocaleString("en")`,
+	} {
+		evalRangeError(t, cx, src)
+	}
+
+	// Scientific, engineering, compact (within compact range), and PluralRules.select still work.
+	script, err := cx.ParseScript(nil, "bigint_ok.js", `
+		const x = 1n << 20000n;
+		const sci = new Intl.NumberFormat("en", { notation: "scientific" }).format(x);
+		const eng = new Intl.NumberFormat("en", { notation: "engineering" }).format(x);
+		const cmp = new Intl.NumberFormat("en", { notation: "compact" }).format(10n ** 15n);
+		const pr = new Intl.PluralRules("en").select(x);
+		sci.includes("E") && eng.includes("E") && cmp.length > 0 && pr === "other";
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := script.ScriptEvaluation()
+	if err != nil || !value.ToBoolean(got) {
+		t.Errorf("non-standard notation / PluralRules = %v, %v, want true, nil", got, err)
+	}
+
+	// formatRange and formatRangeToParts must run ToPrimitive on both endpoints before
+	// throwing RangeError for string length overflow.
+	orderScript, err := cx.ParseScript(nil, "bigint_range_order.js", `
+		const nf = new Intl.NumberFormat("en");
+		const huge = 1n << 200000n;
+		const results = [];
+		for (const method of ["formatRange", "formatRangeToParts"]) {
+			let endCalled = false;
+			let errName = "";
+			try {
+				nf[method](huge, {
+					valueOf() {
+						endCalled = true;
+						throw new TypeError("end boom");
+					},
+				});
+			} catch (e) {
+				errName = e.name;
+			}
+			results.push(endCalled && errName === "TypeError");
+
+			let endCalled2 = false;
+			let errName2 = "";
+			try {
+				nf[method](huge, {
+					valueOf() {
+						endCalled2 = true;
+						return 1;
+					},
+				});
+			} catch (e) {
+				errName2 = e.name;
+			}
+			results.push(endCalled2 && errName2 === "RangeError");
+		}
+		results.every(Boolean);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = orderScript.ScriptEvaluation()
+	if err != nil || !value.ToBoolean(got) {
+		t.Errorf("formatRange evaluation order = %v, %v, want true, nil", got, err)
+	}
+}
+
 func TestLocaleCaseFinalLength(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
