@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
@@ -156,8 +157,10 @@ func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 		t.Errorf("host loader calls = %v (len %d), want 2 (1 for s1.js, 1 for s2.js)", calls, len(calls))
 	}
 
-	// Verify error realm when loader fails: closure created during s1.js rejects with main realm's TypeError,
-	// while closure created during s2.js rejects with other realm's TypeError.
+	// Verify referrer capture and error realm when loader fails: failMain captures s1-fail.js
+	// (main realm) and failOther captures s2-fail.js (other realm), while both execute import()
+	// in other realm so both reject with other realm's TypeError.
+	calls = nil
 	var failFactory heap.Value
 	cx.Run(func() {
 		failFactory, ok = cx.EvalInRealm(other.RealmRef(), cx.HostString(`(() => () => () => import("./fail.mjs"))()`, true))
@@ -184,14 +187,131 @@ func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 	evalHelperTestScript(t, cx, "check-err.js", `
 		var errChecks = [];
 		Promise.all([
-			failMain().catch(e => errChecks.push(e instanceof TypeError ? "main-ok" : "main-bad")),
+			failMain().catch(e => errChecks.push(e instanceof OtherTypeError ? "main-ok" : "main-bad")),
 			failOther().catch(e => errChecks.push(e instanceof OtherTypeError ? "other-ok" : "other-bad")),
 		]);
 	`)
 	if got := string(cx.ToString(evalHelperTestScript(t, cx, "check-err-res.js", `errChecks.join(",")`))); got != "main-ok,other-ok" {
 		t.Errorf("error realm checks = %q, want %q", got, "main-ok,other-ok")
 	}
+	if got := strings.Join(calls, ","); got != "main:s1-fail.js:./fail.mjs,other:s2-fail.js:./fail.mjs" {
+		t.Errorf("failed import loader calls = %q, want %q", got, "main:s1-fail.js:./fail.mjs,other:s2-fail.js:./fail.mjs")
+	}
 	_ = mods
+}
+
+func TestCrossRealmModuleLoadErrorRealm(t *testing.T) {
+	cases := []struct {
+		name      string
+		wantCtor  string
+		setupLoad func(t *testing.T, cx, other *engine.ExecutionContext, modB *engine.Module)
+	}{
+		{
+			name:     "missing loader",
+			wantCtor: "TypeError",
+			setupLoad: func(t *testing.T, cx, _ *engine.ExecutionContext, modB *engine.Module) {
+				cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+					if string(req.Specifier) == "./b.mjs" {
+						// Clear loader before loadModuleGraph loads modB's dependency.
+						cx.SetHostLoadImportedModule(nil)
+						return modB, nil
+					}
+					return nil, nil
+				})
+			},
+		},
+		{
+			name:     "host error",
+			wantCtor: "Error",
+			setupLoad: func(_ *testing.T, cx, _ *engine.ExecutionContext, modB *engine.Module) {
+				cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+					if string(req.Specifier) == "./b.mjs" {
+						return modB, nil
+					}
+					return nil, errors.New("load failed")
+				})
+			},
+		},
+		{
+			name:     "host syntax error",
+			wantCtor: "SyntaxError",
+			setupLoad: func(_ *testing.T, cx, _ *engine.ExecutionContext, modB *engine.Module) {
+				cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+					if string(req.Specifier) == "./b.mjs" {
+						return modB, nil
+					}
+					return nil, &engine.SyntaxError{
+						File:    "dep.mjs",
+						Line:    1,
+						Column:  1,
+						Message: "bad syntax",
+					}
+				})
+			},
+		},
+		{
+			name:     "nil module",
+			wantCtor: "TypeError",
+			setupLoad: func(_ *testing.T, cx, _ *engine.ExecutionContext, modB *engine.Module) {
+				cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+					if string(req.Specifier) == "./b.mjs" {
+						return modB, nil
+					}
+					return nil, nil
+				})
+			},
+		},
+		{
+			name:     "shadowrealm boundary",
+			wantCtor: "TypeError",
+			setupLoad: func(t *testing.T, cx, other *engine.ExecutionContext, modB *engine.Module) {
+				shadow := cx.CreateShadowRealm(builtin.Install)
+				var shadowMod *engine.Module
+				shadow.Enter(func(scx *engine.ExecutionContext) {
+					var err error
+					shadowMod, err = scx.ParseModule(nil, "shadow.mjs", `export const s = 1;`, nil)
+					if err != nil {
+						t.Fatalf("ParseModule(shadow.mjs): %v", err)
+					}
+				})
+				cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+					if string(req.Specifier) == "./b.mjs" {
+						return modB, nil
+					}
+					return shadowMod, nil
+				})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			other := cx.CreateRealm(builtin.Install)
+
+			var modB *engine.Module
+			other.Run(func() {
+				var err error
+				modB, err = other.ParseModule(nil, "b.mjs", `import "./dep.mjs"; export const x = 1;`, nil)
+				if err != nil {
+					t.Fatalf("ParseModule(b.mjs): %v", err)
+				}
+			})
+
+			tc.setupLoad(t, cx, other, modB)
+
+			evalHelperTestScript(t, cx, "a.js", `
+				globalThis.loadErr = null;
+				import("./b.mjs").catch(e => { globalThis.loadErr = e; });
+			`)
+			got := string(cx.ToString(evalHelperTestScript(t, cx, "check.js", `
+				globalThis.loadErr instanceof `+tc.wantCtor+` ? "caller-ok" : "wrong-realm:" + (globalThis.loadErr && globalThis.loadErr.name)
+			`)))
+			if got != "caller-ok" {
+				t.Errorf("%s: got %q, want %q", tc.name, got, "caller-ok")
+			}
+		})
+	}
 }
 
 func TestCrossRealmReentrantModuleLoadingErrorRealm(t *testing.T) {

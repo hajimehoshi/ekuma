@@ -471,14 +471,14 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 }
 
 // errorValue returns the value to throw for an error of the host.
-func (cx *ExecutionContext) errorValue(r *realm, err error) heap.Value {
+func (cx *ExecutionContext) errorValue(err error) heap.Value {
 	if e, ok := errors.AsType[*heap.Error](err); ok {
 		return e.Value
 	}
 	if e, ok := errors.AsType[*SyntaxError](err); ok {
-		return r.context.NewError(ErrorKindSyntax, e.messageWithPosition())
+		return cx.NewError(ErrorKindSyntax, e.messageWithPosition())
 	}
-	return r.context.NewGoError(err, err.Error())
+	return cx.NewGoError(err, err.Error())
 }
 
 // loadImportedModule returns the module of the request req of the referrer ref from its
@@ -487,29 +487,29 @@ func (cx *ExecutionContext) errorValue(r *realm, err error) heap.Value {
 func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRequest) (m *Module, e heap.Value, ok bool) {
 	r := ref.realm
 	if len(ref.loaded) == 0 && cx.modules.load == nil {
-		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
+		return nil, cx.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
 	}
 	k := requestKey(cx, req)
 	if m := ref.loaded[k]; m != nil {
 		return m, heap.Undefined, true
 	}
 	if cx.modules.load == nil {
-		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
+		return nil, cx.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
 	}
 	m, err := cx.modules.load(cx, ref.module, ref.file, &r.context, req)
 	cx.ResumeInterruption()
 	if err != nil {
-		return nil, cx.errorValue(r, err), false
+		return nil, cx.errorValue(err), false
 	}
 	if m == nil {
-		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
+		return nil, cx.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
 	}
 	if (r.isShadow || m.ref.realm.isShadow) && m.ref.realm != r {
-		return nil, r.context.NewError(ErrorKindType, "cannot import module from another realm across a ShadowRealm boundary"), false
+		return nil, cx.NewError(ErrorKindType, "cannot import module from another realm across a ShadowRealm boundary"), false
 	}
 	if prev := ref.loaded[k]; prev != nil {
 		if prev != m {
-			return nil, r.context.NewError(ErrorKindType, "module loader returned a different module for '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
+			return nil, cx.NewError(ErrorKindType, "module loader returned a different module for '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
 		}
 		return prev, heap.Undefined, true
 	}
