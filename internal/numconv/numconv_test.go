@@ -740,7 +740,7 @@ func TestPowBitLenSaturation(t *testing.T) {
 		{name: "negative general overflow", a: big.NewInt(-1000), n: 1 << 60},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := numconv.PowBitLen(tc.a, tc.n); got != math.MaxInt64 {
+			if got := numconv.PowBitLen(nil, tc.a, tc.n); got != math.MaxInt64 {
 				t.Errorf("PowBitLen(%v, %d) = %d, want math.MaxInt64", tc.a, tc.n, got)
 			}
 		})
@@ -766,7 +766,95 @@ func TestMulBigIntZeroAndFormatBigInt(t *testing.T) {
 		if got, want := string(numconv.FormatBigInt(nil, neg, radix)), neg.Text(radix); got != want {
 			t.Errorf("FormatBigInt(-x, radix=%d): len %d != %d", radix, len(got), len(want))
 		}
+		if neg.Sign() >= 0 {
+			t.Errorf("FormatBigInt mutated negative input sign for radix=%d", radix)
+		}
 	}
+}
+
+func TestBigArithPollingAndCancellation(t *testing.T) {
+	defer numconv.SetArithLeafWords(16)()
+
+	type cancelSentinel struct{}
+	runCanceled := func(name string, limit int, fn func(p poll.Poller)) {
+		t.Helper()
+		polls := 0
+		var stopped bool
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(cancelSentinel); ok {
+						stopped = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			fn(poll.Func(func() {
+				polls++
+				if polls >= limit {
+					panic(cancelSentinel{})
+				}
+			}))
+		}()
+		if !stopped {
+			t.Errorf("%s did not stop via poller (polls=%d)", name, polls)
+		}
+	}
+
+	// Power-of-two with > poll.Interval zero words to trigger trailingZeroBits polling.
+	shiftBits := uint(poll.Interval+16) * uint(bits.UintSize)
+	hugePow2 := new(big.Int).Lsh(big.NewInt(1), shiftBits)
+	runCanceled("PowBitLen trailingZeroBits", 1, func(p poll.Poller) {
+		_ = numconv.PowBitLen(p, hugePow2, 2)
+	})
+	runCanceled("ExpBigInt trailingZeroBits", 1, func(p poll.Poller) {
+		numconv.ExpBigInt(p, new(big.Int), hugePow2, 2)
+	})
+
+	// Non-power-of-two ExpBigInt correctness and cancellation.
+	base := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 600), big.NewInt(3))
+	var expGot big.Int
+	numconv.ExpBigInt(nil, &expGot, base, 5)
+	expWant := new(big.Int).Exp(base, big.NewInt(5), nil)
+	if expGot.Cmp(expWant) != 0 {
+		t.Errorf("ExpBigInt(base, 5) mismatch")
+	}
+	runCanceled("ExpBigInt non-power-of-two", 2, func(p poll.Poller) {
+		numconv.ExpBigInt(p, new(big.Int), base, 7)
+	})
+
+	// QuoRemBigInt with |x| < |y| and both > arithLeafWords (exercises cmpAbs + setBigInt).
+	yLarge := new(big.Int).Lsh(big.NewInt(1), 2*poll.Interval*bits.UintSize)
+	xSmaller := new(big.Int).Sub(yLarge, big.NewInt(1))
+	runCanceled("QuoRemBigInt |x| < |y|", 2, func(p poll.Poller) {
+		_, _ = numconv.QuoRemBigInt(p, xSmaller, yLarge)
+	})
+
+	// QuoRemBigInt with |x| > |y| > arithLeafWords (exercises quoRemAbs, quoRemRecip, poll.Copy).
+	divY := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 2048), big.NewInt(12345))
+	divX := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 6000), big.NewInt(67890))
+	qGot, rGot := numconv.QuoRemBigInt(nil, divX, divY)
+	qWant, rWant := new(big.Int).QuoRem(divX, divY, new(big.Int))
+	if qGot.Cmp(qWant) != 0 || rGot.Cmp(rWant) != 0 {
+		t.Errorf("QuoRemBigInt(divX, divY) mismatch")
+	}
+	runCanceled("QuoRemBigInt |x| > |y|", 2, func(p poll.Poller) {
+		_, _ = numconv.QuoRemBigInt(p, divX, divY)
+	})
+
+	// FormatBigInt cancellation and input immutability on negative multi-word BigInt.
+	negX := new(big.Int).Neg(divX)
+	negCopy := new(big.Int).Set(negX)
+	if got, want := string(numconv.FormatBigInt(nil, negX, 10)), negX.Text(10); got != want {
+		t.Errorf("FormatBigInt(negX, 10) mismatch")
+	}
+	if negX.Cmp(negCopy) != 0 {
+		t.Errorf("FormatBigInt mutated input")
+	}
+	runCanceled("FormatBigInt", 2, func(p poll.Poller) {
+		_ = numconv.FormatBigInt(p, new(big.Int).Lsh(big.NewInt(1), 50000), 10)
+	})
 }
 
 func BenchmarkMulBigIntByZero(b *testing.B) {

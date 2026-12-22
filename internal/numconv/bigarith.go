@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
@@ -91,11 +92,11 @@ func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
 
 // PowBitLen returns an estimate of the bit length of a to the power of n, for |a| > 1 and
 // n ≥ 0, saturated at [math.MaxInt64]. It is exact when a is a power of two and the result
-// fits in int64. When the result is below 2^50, it is exact or at most two below; larger
-// non-power-of-two results have float64 rounding error.
-func PowBitLen(a *big.Int, n int64) int64 {
+// fits in int64. poller, which may be nil, is called between the steps of a long check and
+// may stop it by panicking.
+func PowBitLen(poller poll.Poller, a *big.Int, n int64) int64 {
 	l := int64(a.BitLen())
-	if int64(a.TrailingZeroBits()) == l-1 {
+	if int64(trailingZeroBits(poller, a)) == l-1 {
 		hi, lo := bits.Mul64(uint64(l-1), uint64(n))
 		if hi != 0 || lo >= math.MaxInt64 {
 			return math.MaxInt64
@@ -201,7 +202,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 // ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poller, which may be
 // nil, is called between the steps of a long exponentiation and may stop it by panicking.
 func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
-	if k := a.TrailingZeroBits(); a.BitLen() == int(k)+1 {
+	if k := trailingZeroBits(poller, a); a.BitLen() == int(k)+1 {
 		// A power of two is a shift.
 		//ekuma:bounded-narrow caller checks ExpBigIntBits <= MaxBigIntBits (<= math.MaxInt32)
 		LshBigInt(poller, r, bigOne, k*uint(n))
@@ -210,16 +211,201 @@ func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 		}
 		return
 	}
-	r.SetInt64(1)
+	cur := big.NewInt(1)
 	for i := bits.Len64(uint64(n)) - 1; i >= 0; i-- {
 		if poller != nil {
 			poller.Poll()
 		}
-		r.Set(MulBigInt(poller, r, r))
+		cur = MulBigInt(poller, cur, cur)
 		if n>>i&1 != 0 {
-			r.Set(MulBigInt(poller, r, a))
+			cur = MulBigInt(poller, cur, a)
 		}
 	}
+	neg := cur.Sign() < 0
+	r.SetBits(cur.Bits())
+	if neg {
+		r.Neg(r)
+	}
+}
+
+// trailingZeroBits returns the number of consecutive least significant zero bits of x.
+func trailingZeroBits(poller poll.Poller, x *big.Int) uint {
+	words := x.Bits()
+	var pacer poll.Pacer
+	for i, w := range words {
+		pacer.Step(poller)
+		if w != 0 {
+			return uint(i)*bits.UintSize + uint(bits.TrailingZeros(uint(w)))
+		}
+	}
+	return 0
+}
+
+// cmpAbs compares |x| and |y|, polling for large operands.
+func cmpAbs(poller poll.Poller, x, y *big.Int) int {
+	xw, yw := x.Bits(), y.Bits()
+	if len(xw) != len(yw) {
+		if len(xw) < len(yw) {
+			return -1
+		}
+		return 1
+	}
+	if len(xw) <= arithLeafWords {
+		return x.CmpAbs(y)
+	}
+	var pacer poll.Pacer
+	for i, w := range slices.Backward(xw) {
+		pacer.Step(poller)
+		if w != yw[i] {
+			if w < yw[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// cmpBigInt compares x and y, polling for large operands.
+func cmpBigInt(poller poll.Poller, x, y *big.Int) int {
+	sx, sy := x.Sign(), y.Sign()
+	if sx != sy {
+		if sx < sy {
+			return -1
+		}
+		return 1
+	}
+	if sx == 0 {
+		return 0
+	}
+	c := cmpAbs(poller, x, y)
+	if sx < 0 {
+		return -c
+	}
+	return c
+}
+
+// setBigInt sets dst to src and returns dst, polling for large operands.
+func setBigInt(poller poll.Poller, dst, src *big.Int) *big.Int {
+	if dst == src {
+		return dst
+	}
+	sw := src.Bits()
+	if len(sw) <= arithLeafWords {
+		return dst.Set(src)
+	}
+	neg := src.Sign() < 0
+	out := poll.MakeSlice[big.Word](poller, len(sw))
+	poll.Copy(poller, out, sw)
+	dst.SetBits(out)
+	if neg {
+		dst.Neg(dst)
+	}
+	return dst
+}
+
+// addAbsWords returns xw + yw as a normalized little-endian word slice.
+func addAbsWords(poller poll.Poller, xw, yw []big.Word) []big.Word {
+	if len(xw) < len(yw) {
+		xw, yw = yw, xw
+	}
+	out := poll.MakeSlice[big.Word](poller, len(xw)+1)
+	var carry uint
+	var pacer poll.Pacer
+	for i := range len(xw) {
+		pacer.Step(poller)
+		var yv uint
+		if i < len(yw) {
+			yv = uint(yw[i])
+		}
+		var sum uint
+		sum, carry = bits.Add(uint(xw[i]), yv, carry)
+		out[i] = big.Word(sum)
+	}
+	if carry != 0 {
+		out[len(xw)] = big.Word(carry)
+		return out
+	}
+	return out[:len(xw)]
+}
+
+// subAbsWords returns xw - yw as a normalized little-endian word slice, for xw >= yw.
+func subAbsWords(poller poll.Poller, xw, yw []big.Word) []big.Word {
+	out := poll.MakeSlice[big.Word](poller, len(xw))
+	var borrow uint
+	var n int
+	var pacer poll.Pacer
+	for i := range len(xw) {
+		pacer.Step(poller)
+		var yv uint
+		if i < len(yw) {
+			yv = uint(yw[i])
+		}
+		var diff uint
+		diff, borrow = bits.Sub(uint(xw[i]), yv, borrow)
+		out[i] = big.Word(diff)
+		if diff != 0 {
+			n = i + 1
+		}
+	}
+	return out[:n]
+}
+
+// addSigned sets z to x + sign(ySign)*|y| and returns z, polling for large operands.
+func addSigned(poller poll.Poller, z, x, y *big.Int, ySign int) *big.Int {
+	sx := x.Sign()
+	if sx == 0 {
+		setBigInt(poller, z, y)
+		if ySign != y.Sign() {
+			z.Neg(z)
+		}
+		return z
+	}
+	if ySign == 0 {
+		return setBigInt(poller, z, x)
+	}
+	if sx == ySign {
+		words := addAbsWords(poller, x.Bits(), y.Bits())
+		z.SetBits(words)
+		if sx < 0 {
+			z.Neg(z)
+		}
+		return z
+	}
+	c := cmpAbs(poller, x, y)
+	if c == 0 {
+		return z.SetInt64(0)
+	}
+	if c > 0 {
+		words := subAbsWords(poller, x.Bits(), y.Bits())
+		z.SetBits(words)
+		if sx < 0 {
+			z.Neg(z)
+		}
+		return z
+	}
+	words := subAbsWords(poller, y.Bits(), x.Bits())
+	z.SetBits(words)
+	if ySign < 0 {
+		z.Neg(z)
+	}
+	return z
+}
+
+// addBigInt sets z to x + y and returns z, polling for large operands.
+func addBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
+	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+		return z.Add(x, y)
+	}
+	return addSigned(poller, z, x, y, y.Sign())
+}
+
+// subBigInt sets z to x - y and returns z, polling for large operands.
+func subBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
+	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+		return z.Sub(x, y)
+	}
+	return addSigned(poller, z, x, y, -y.Sign())
 }
 
 // absOf returns the absolute value of x, which shares the magnitude of x.
@@ -266,19 +452,19 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 		// x1 y 2^shift + x0 y.
 		z := mulAbs(poller, x1, y)
 		LshBigInt(poller, z, z, shift)
-		return z.Add(z, mulAbs(poller, x0, y))
+		return addBigInt(poller, z, z, mulAbs(poller, x0, y))
 	}
 	// Karatsuba: z2 2^(2 shift) + (z1 - z2 - z0) 2^shift + z0.
 	y0, y1 := lowWords(y, k), highWords(y, k)
 	z0 := mulAbs(poller, x0, y0)
 	z2 := mulAbs(poller, x1, y1)
-	z1 := mulAbs(poller, new(big.Int).Add(x0, x1), new(big.Int).Add(y0, y1))
-	z1.Sub(z1, z0)
-	z1.Sub(z1, z2)
+	z1 := mulAbs(poller, addBigInt(poller, new(big.Int), x0, x1), addBigInt(poller, new(big.Int), y0, y1))
+	subBigInt(poller, z1, z1, z0)
+	subBigInt(poller, z1, z1, z2)
 	LshBigInt(poller, z2, z2, 2*shift)
 	LshBigInt(poller, z1, z1, shift)
-	z2.Add(z2, z1)
-	return z2.Add(z2, z0)
+	addBigInt(poller, z2, z2, z1)
+	return addBigInt(poller, z2, z2, z0)
 }
 
 var bigOne = big.NewInt(1)
@@ -292,16 +478,16 @@ func pow2(poller poll.Poller, n uint) *big.Int {
 func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
 	r := approxReciprocal(poller, y)
-	t := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
+	t := subBigInt(poller, new(big.Int), pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
 	for t.Sign() < 0 {
 		callPoll(poller)
-		r.Sub(r, bigOne)
-		t.Add(t, y)
+		subBigInt(poller, r, r, bigOne)
+		addBigInt(poller, t, t, y)
 	}
-	for t.Cmp(y) >= 0 {
+	for cmpBigInt(poller, t, y) >= 0 {
 		callPoll(poller)
-		r.Add(r, bigOne)
-		t.Sub(t, y)
+		addBigInt(poller, r, r, bigOne)
+		subBigInt(poller, t, t, y)
 	}
 	return r
 }
@@ -326,13 +512,13 @@ func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	h := m/2 + 4
 	r := approxReciprocal(poller, RshBigInt(poller, new(big.Int), y, uint(m-h)))
 	LshBigInt(poller, r, r, uint(m-h))
-	e := new(big.Int).Sub(pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
+	e := subBigInt(poller, new(big.Int), pow2(poller, 2*uint(m)), mulAbs(poller, y, r))
 	// Since |e| < 6*2^(2m-h) and r < 3*2^m, truncating r and e changes
 	// r*e/2^(2m) by less than 6/32 + 3/16. Even after rounding down
 	// the correction, the total error stays below 2.
 	sr, se := uint(h-5), uint(m-4)
 	d := MulBigInt(poller, RshBigInt(poller, new(big.Int), r, sr), RshBigInt(poller, e, e, se))
-	return r.Add(r, RshBigInt(poller, d, d, 2*uint(m)-sr-se))
+	return addBigInt(poller, r, r, RshBigInt(poller, d, d, 2*uint(m)-sr-se))
 }
 
 // quoRemAbs returns the quotient and the remainder of x / y for the non-negative x and the
@@ -340,8 +526,8 @@ func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 // divides in the base 2^c by digits of c bits, so that a step of math/big
 // divides an integer of about twice the size of y, or at most twice arithLeafWords words.
 func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
-	if x.CmpAbs(y) < 0 {
-		return new(big.Int), new(big.Int).Set(x)
+	if cmpAbs(poller, x, y) < 0 {
+		return new(big.Int), setBigInt(poller, new(big.Int), x)
 	}
 	// The digits are whole words, and a digit with a remainder below y is below y 2^c.
 	nw := max(len(y.Bits())-1, arithLeafWords)
@@ -366,7 +552,7 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		} else {
 			LshBigInt(poller, r, r, c)
 		}
-		r.Add(r, new(big.Int).SetBits(xw[lo:hi]))
+		addBigInt(poller, r, r, new(big.Int).SetBits(xw[lo:hi]))
 		var q *big.Int
 		if recip == nil {
 			//ekuma:bounded-stdlib divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
@@ -374,8 +560,7 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		} else {
 			q, r = quoRemRecip(poller, r, y, recip, m)
 		}
-		//ekuma:bounded-bulk copies at most one divisor-width word chunk per polled division iteration
-		copy(qw[lo:hi], q.Bits())
+		poll.Copy(poller, qw[lo:hi], q.Bits())
 		hi = lo
 	}
 	return new(big.Int).SetBits(qw), r
@@ -387,16 +572,16 @@ func quoRemRecip(poller poll.Poller, n, y, recip *big.Int, m int) (*big.Int, *bi
 	// The low m-1 bits of n change the estimate by less than a unit.
 	q := mulAbs(poller, RshBigInt(poller, new(big.Int), n, uint(m-1)), recip)
 	RshBigInt(poller, q, q, uint(m+1))
-	r := new(big.Int).Sub(n, mulAbs(poller, q, y))
+	r := subBigInt(poller, new(big.Int), n, mulAbs(poller, q, y))
 	//ekuma:bounded-loop adjusts reciprocal quotient estimate whose error is at most 2 units
 	for r.Sign() < 0 {
-		q.Sub(q, bigOne)
-		r.Add(r, y)
+		subBigInt(poller, q, q, bigOne)
+		addBigInt(poller, r, r, y)
 	}
 	//ekuma:bounded-loop adjusts reciprocal quotient estimate whose error is at most 2 units
-	for r.Cmp(y) >= 0 {
-		q.Add(q, bigOne)
-		r.Sub(r, y)
+	for cmpBigInt(poller, r, y) >= 0 {
+		addBigInt(poller, q, q, bigOne)
+		subBigInt(poller, r, r, y)
 	}
 	return q, r
 }

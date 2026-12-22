@@ -140,7 +140,7 @@ func parseBigDigits(poller poll.Poller, s string, radix int, pows *[]*big.Int) *
 		poller.Poll()
 	}
 	hi = MulBigInt(poller, hi, p)
-	return hi.Add(hi, lo)
+	return addBigInt(poller, hi, hi, lo)
 }
 
 // radixPower returns radix to the power digits<<k, extending the table pows of such powers.
@@ -189,7 +189,7 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 	if poller != nil {
 		poller.Poll()
 	}
-	formatBigDigits(poller, &sb, new(big.Int).Abs(x), radix, digits, 0, &pows, &recips)
+	formatBigDigits(poller, &sb, absOf(x), radix, digits, 0, &pows, &recips)
 	return wtf8.FromASCII(sb.String())
 }
 

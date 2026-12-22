@@ -778,7 +778,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			cx.ThrowRangeError("maximum BigInt size exceeded")
 		}
 		n := b.Int64()
-		size := numconv.PowBitLen(a, n)
+		size := numconv.PowBitLen(cx, a, n)
 		cx.CheckBigIntBits(size)
 		if size > bigExpStepBits {
 			numconv.ExpBigInt(cx, r, a, n)
