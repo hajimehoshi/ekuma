@@ -92,18 +92,20 @@ type ModuleRequest struct {
 //
 // If f returns an error, its other result is ignored. The loader throws the value of the
 // first non-nil [*ScriptError] matched as for [Func]. A value from another VM causes a panic.
-// Without a match, the first non-nil [*SyntaxError] found in the same order becomes
-// a JavaScript SyntaxError. Other errors become Error objects as for [Func].
-// Unwrap must not form cycles. import() rejects its promise with the exception, and
-// [Module] methods return it as a [*ScriptError].
+// A non-primitive value from another realm across a ShadowRealm boundary becomes a TypeError
+// of the calling realm. Without a match, the first non-nil [*SyntaxError] found in the same
+// order becomes a JavaScript SyntaxError of the calling realm. Other errors become Error
+// objects of the calling realm as for [Func]. Unwrap must not form cycles. import() rejects
+// its promise with the exception, and [Module] methods return it as a [*ScriptError].
 //
 // Only the "type" import attribute is supported; unsupported attributes cause a SyntaxError when
 // loading a static import and cause import() to reject its promise with a TypeError.
 // Unpaired UTF-16 surrogates in Go string specifiers and attribute values in req are replaced with
 // U+FFFD.
 //
-// An import fails with a TypeError when there is no loader, when f returns a nil [*Module]
-// without an error, or when the module is being loaded by a call that has not finished.
+// An import fails with a TypeError of the calling realm when there is no loader, when f returns
+// a nil [*Module] without an error, when f returns a module from another realm across a
+// ShadowRealm boundary, or when the module is being loaded by a call that has not finished.
 // A nil f removes the loader. The loader applies to subsequent module loads. Already loaded
 // modules retain their loaded dependencies.
 func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*Module, error)) {
@@ -130,13 +132,14 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		vm.callHost(func(ctx context.Context) {
 			m, err = f(ctx, r)
 		})
-		return vm.acceptLoadedModule(referrerContext, m, err)
+		return vm.acceptLoadedModule(cx, m, err)
 	})
 }
 
 // SetImportMeta sets f as the implementation of HostGetImportMetaProperties. On first use of
 // import.meta in a module, f supplies its properties, which are converted with [Realm.ValueOf]
-// in the module's realm; a value that Realm.ValueOf does not accept panics. ctx is the context
+// in the module's realm; a value that Realm.ValueOf does not accept or a non-primitive value
+// from another realm across a ShadowRealm boundary panics. ctx is the context
 // of the innermost active Go call into the VM. A nil f supplies no properties.
 //
 // f has no error result, as HostGetImportMetaProperties cannot fail in the specification. A value

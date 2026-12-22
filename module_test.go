@@ -544,6 +544,153 @@ func TestShadowRealmModuleRealmIsolation(t *testing.T) {
 			t.Errorf("got %q, want %q", got.String(), "TypeError")
 		}
 	})
+
+	t.Run("OuterScriptErrorObjectInShadowDynamicImport", func(t *testing.T) {
+		var vm ekuma.VM
+		outerSecret := vm.ValueOf(map[string]any{
+			"secret": "leaked",
+		})
+		primVal := vm.ValueOf("ok-primitive")
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			if req.Specifier == "prim" {
+				return nil, &ekuma.ScriptError{
+					Value: primVal,
+				}
+			}
+			return nil, &ekuma.ScriptError{
+				Value: outerSecret,
+			}
+		})
+		if _, err := runScript(t.Context(), &vm, "main", `
+			var objResult, primResult;
+			const sr = new ShadowRealm();
+			const checkObj = sr.evaluate("(cb) => { import('leak-obj').then(() => cb('resolved'), e => cb((e instanceof TypeError) + ':' + ('secret' in e))); }");
+			const checkPrim = sr.evaluate("(cb) => { import('prim').then(() => cb('resolved'), e => cb(String(e))); }");
+			checkObj(r => { objResult = r; });
+			checkPrim(r => { primResult = r; });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runScript(t.Context(), &vm, "check", `objResult + "|" + primResult`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "true:false|ok-primitive" {
+			t.Errorf("got %q, want %q", got.String(), "true:false|ok-primitive")
+		}
+	})
+
+	t.Run("ShadowScriptErrorObjectInOuterImport", func(t *testing.T) {
+		var vm ekuma.VM
+		var shadowSecret ekuma.Value
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			if req.Specifier == "seed" {
+				shadowSecret = req.Realm.ValueOf(map[string]any{
+					"secret": "shadow",
+				})
+				return req.Realm.ParseModule(ctx, "seed.mjs", `export const ok = 1;`)
+			}
+			return nil, &ekuma.ScriptError{
+				Value: shadowSecret,
+			}
+		})
+		if _, err := runScript(t.Context(), &vm, "main", `
+			var result;
+			const sr = new ShadowRealm();
+			sr.importValue("seed", "ok").then(() => import("leak-shadow")).then(
+				() => { result = "resolved"; },
+				e => { result = (e instanceof TypeError) + ":" + ("secret" in e); },
+			);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runScript(t.Context(), &vm, "check", `result`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "true:false" {
+			t.Errorf("got %q, want %q", got.String(), "true:false")
+		}
+	})
+
+	t.Run("SetImportMetaCrossShadowRealmObject", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			props func(outerObj ekuma.Value) map[string]any
+		}{
+			{
+				name: "top-level",
+				props: func(outerObj ekuma.Value) map[string]any {
+					return map[string]any{
+						"leak": outerObj,
+					}
+				},
+			},
+			{
+				name: "nested",
+				props: func(outerObj ekuma.Value) map[string]any {
+					return map[string]any{
+						"nested": []any{
+							map[string]any{
+								"leak": outerObj,
+							},
+						},
+					}
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				outerObj := vm.ValueOf(map[string]any{
+					"secret": 1,
+				})
+				vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					return req.Realm.ParseModule(ctx, req.Specifier, `export const leaked = import.meta.leak;`)
+				})
+				vm.SetImportMeta(func(_ context.Context, _ *ekuma.Module) map[string]any {
+					return tc.props(outerObj)
+				})
+				p := recoverHostPanic(func() {
+					_, _ = runScript(t.Context(), &vm, "main", `new ShadowRealm().importValue("mod", "leaked");`)
+				})
+				if p == nil {
+					t.Fatal("expected panic when import.meta attaches an object across a ShadowRealm boundary")
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+
+		t.Run("same-shadow-realm-and-primitive-allowed", func(t *testing.T) {
+			var vm ekuma.VM
+			var shadowRealm *ekuma.Realm
+			vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				shadowRealm = req.Realm
+				return req.Realm.ParseModule(ctx, req.Specifier, `export const ok = import.meta.tag + ":" + import.meta.box.v;`)
+			})
+			vm.SetImportMeta(func(_ context.Context, _ *ekuma.Module) map[string]any {
+				return map[string]any{
+					"tag": "meta",
+					"box": shadowRealm.ValueOf(map[string]any{
+						"v": 42,
+					}),
+				}
+			})
+			if _, err := runScript(t.Context(), &vm, "main", `
+				var result;
+				new ShadowRealm().importValue("mod", "ok").then(v => { result = v; });
+			`); err != nil {
+				t.Fatal(err)
+			}
+			got, err := runScript(t.Context(), &vm, "check", `result`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != "meta:42" {
+				t.Errorf("got %q, want %q", got.String(), "meta:42")
+			}
+		})
+	})
 }
 
 func TestShadowRealmImportThenableNamespace(t *testing.T) {
@@ -873,26 +1020,57 @@ func TestModuleLoaderSyntaxErrorColumn(t *testing.T) {
 }
 
 func TestModuleLoaderErrorRealm(t *testing.T) {
-	var vm ekuma.VM
-	r := vm.NewRealm()
-	dep, err := r.ParseModule(t.Context(), "dep", `import "missing";`)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name      string
+		loaderErr error
+		wantCtor  string
+	}{
+		{
+			name:      "plain Go error",
+			loaderErr: errors.New("missing module"),
+			wantCtor:  "Error",
+		},
+		{
+			name: "SyntaxError",
+			loaderErr: &ekuma.SyntaxError{
+				File:    "missing.js",
+				Line:    1,
+				Column:  1,
+				Message: "unexpected token",
+			},
+			wantCtor: "SyntaxError",
+		},
+		{
+			name:      "nil module and nil error",
+			loaderErr: nil,
+			wantCtor:  "TypeError",
+		},
 	}
-	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
-		if req.Specifier == "dep" {
-			return dep, nil
-		}
-		return nil, errors.New("missing module")
-	})
-	if err := vm.Global().Set(t.Context(), "other", r.Global()); err != nil {
-		t.Fatal(err)
-	}
-	run(t, &vm, `var reason; import("dep").catch(e => { reason = e; });`)
-	if got := run(t, &vm, `Object.getPrototypeOf(reason) === other.Error.prototype`); got != "true" {
-		t.Error("the loader error did not inherit from the importing module's Error.prototype")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			r := vm.NewRealm()
+			dep, err := r.ParseModule(t.Context(), "dep", `import "missing";`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				if req.Specifier == "dep" {
+					return dep, nil
+				}
+				return nil, tc.loaderErr
+			})
+			if err := vm.Global().Set(t.Context(), "other", r.Global()); err != nil {
+				t.Fatal(err)
+			}
+			run(t, &vm, `var reason; import("dep").catch(e => { reason = e; });`)
+			if got := run(t, &vm, `Object.getPrototypeOf(reason) === `+tc.wantCtor+`.prototype && Object.getPrototypeOf(reason) !== other.`+tc.wantCtor+`.prototype`); got != "true" {
+				t.Errorf("loader error did not inherit from caller realm %s.prototype", tc.wantCtor)
+			}
+		})
 	}
 }
+
 
 // TestModuleLinkRetry checks that a Link that failed can be taken again, and that an import
 // that does not resolve is an error of Link.

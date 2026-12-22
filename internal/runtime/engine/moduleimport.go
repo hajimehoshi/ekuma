@@ -169,6 +169,9 @@ func (cx *ExecutionContext) importMeta() heap.Value {
 			cx.ResumeInterruption()
 			for i, key := range keys {
 				cx.PollAt(int64(i))
+				if mcx.CrossesShadowRealmBoundary(values[i]) {
+					panic("engine: import.meta property crosses a ShadowRealm boundary")
+				}
 				mcx.CreateDataProperty(m.meta, key, values[i])
 			}
 		}

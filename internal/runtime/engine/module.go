@@ -499,12 +499,16 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	m, err := cx.modules.load(cx, ref.module, ref.file, &r.context, req)
 	cx.ResumeInterruption()
 	if err != nil {
-		return nil, cx.errorValue(err), false
+		ev := cx.errorValue(err)
+		if cx.crossesShadowRealmBoundary(cx.realm, ev) || cx.crossesShadowRealmBoundary(r, ev) {
+			return nil, cx.NewError(ErrorKindType, "cannot pass object from another realm across a ShadowRealm boundary"), false
+		}
+		return nil, ev, false
 	}
 	if m == nil {
 		return nil, cx.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
 	}
-	if (r.isShadow || m.ref.realm.isShadow) && m.ref.realm != r {
+	if crossesShadowRealm(r, m.ref.realm) {
 		return nil, cx.NewError(ErrorKindType, "cannot import module from another realm across a ShadowRealm boundary"), false
 	}
 	if prev := ref.loaded[k]; prev != nil {

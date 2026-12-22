@@ -450,6 +450,8 @@ func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err err
 }
 
 func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]value.PropKey, []value.Value) {
-	var state valueOfState
+	state := valueOfState{
+		forbidCrossShadowRealm: true,
+	}
 	return mapPropertiesMode(vm, cx, cx, props, &state)
 }

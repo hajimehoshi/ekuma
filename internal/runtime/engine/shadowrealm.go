@@ -31,6 +31,28 @@ func (cx *ExecutionContext) ValidateShadowRealmObject(o heap.Value) RealmRef {
 	return RealmRef{cx: &heap.ObjectExtState(heap.ValueRawObject(o)).(*realm).context}
 }
 
+// crossesShadowRealm reports whether a and b are distinct realms and at least one is a ShadowRealm.
+func crossesShadowRealm(a, b *realm) bool {
+	return (a.isShadow || b.isShadow) && a != b
+}
+
+// CrossesShadowRealmBoundary reports whether v is an object whose creation realm differs from
+// cx's realm when either realm is a ShadowRealm.
+func (cx *ExecutionContext) CrossesShadowRealmBoundary(v heap.Value) bool {
+	return cx.crossesShadowRealmBoundary(cx.realm, v)
+}
+
+func (cx *ExecutionContext) crossesShadowRealmBoundary(dst *realm, v heap.Value) bool {
+	if !v.IsObject() {
+		return false
+	}
+	rp := heap.ObjectCreationRealm(heap.ValueRawObject(v))
+	if rp == nil {
+		return dst.isShadow
+	}
+	return crossesShadowRealm(dst, cx.contextOf(rp).realm)
+}
+
 // EvalInRealm evaluates the string text in the target realm as an indirect eval there would, as code
 // without a ScriptOrModule. It throws a SyntaxError of the current realm when text is not a valid
 // script. It reports false when the evaluation throws, and the result is the exception then.

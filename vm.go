@@ -202,8 +202,9 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) value.Value {
 
 // valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
-	steps           int64
-	throwRangeError bool
+	steps                  int64
+	throwRangeError        bool
+	forbidCrossShadowRealm bool
 }
 
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
@@ -411,10 +412,16 @@ func valueOfRecMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any
 	}
 	switch x := x.(type) {
 	case Value:
+		var v value.Value
 		if poll.Enabled[P]() {
-			return vm.acceptResult(x)
+			v = vm.acceptResult(x)
+		} else {
+			v = vm.acceptValue(x)
 		}
-		return vm.acceptValue(x)
+		if state.forbidCrossShadowRealm && cx.CrossesShadowRealmBoundary(v) {
+			panic("ekuma: import.meta property crosses a ShadowRealm boundary")
+		}
+		return v
 	case *big.Int:
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
