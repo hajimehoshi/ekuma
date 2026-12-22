@@ -728,6 +728,32 @@ func (cx *ExecutionContext) newForIn(v heap.Value) heap.Value {
 	return heap.RawObjectValue(o)
 }
 
+// materializeForInArray creates a for-in iterator for a plain array whose indices below nextIndex
+// have already been yielded by the fast cursor and whose initial index count was limit.
+func (cx *ExecutionContext) materializeForInArray(o *heap.Object, nextIndex, limit uint32) heap.Value {
+	it := &forIn{
+		obj:    o,
+		length: true,
+	}
+	obj := it.InitWithState(nil, heap.ClassForIn, it)
+	if heap.ObjectIsPlainForInTarget(o) && int64(heap.ObjectElemCount(o))+int64(heap.ObjectShape(o).Count()) <= heap.MaxValueSliceLen() {
+		it.index = nextIndex
+		it.indices = min(limit, uint32(heap.ObjectElemCount(o)))
+		return heap.RawObjectValue(obj)
+	}
+	keys := cx.OwnKeys(o)
+	var remaining []heap.PropKey
+	for i, k := range keys {
+		cx.PollAt(int64(i))
+		if k.IsIndex() && k.Idx() >= nextIndex && k.Idx() < limit {
+			remaining = append(remaining, k)
+		}
+	}
+	it.keys = remaining
+	it.receiverIndices = nextIndex
+	return heap.RawObjectValue(obj)
+}
+
 // forInOwnKeys returns the own property keys of the receiver o of a for-in loop in the order of
 // [ExecutionContext.OwnKeys], where symbols may be left out: the indices below indices, then the key length
 // if length is set, then keys.

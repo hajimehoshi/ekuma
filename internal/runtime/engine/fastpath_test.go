@@ -71,6 +71,7 @@ var fastPathCalls = map[string]bool{
 	"heap.ObjectFn":                         true,
 	"heap.ObjectHasBoxedElem":               true,
 	"heap.ObjectHasProperties":              true,
+	"heap.ObjectHeapBigInt":                 true,
 	"heap.ObjectIsDeque":                    true,
 	"heap.ObjectIsExclusive":                true,
 	"heap.ObjectIsExclusiveASCII":           true,
@@ -86,6 +87,7 @@ var fastPathCalls = map[string]bool{
 	"heap.ObjectRawString":                  true,
 	"heap.ObjectShape":                      true,
 	"heap.ObjectShare":                      true,
+	"heap.RealmArrayForInFast":              true,
 	"heap.RealmArrayIterEpoch":              true,
 	"heap.RealmArrayIterFastNoReturn":       true,
 	"heap.RealmArrayIterNext":               true,
@@ -104,6 +106,8 @@ var fastPathCalls = map[string]bool{
 	"heap.ValueRawObject":                   true,
 	"heap.ValueShortStringBits":             true,
 	"heap.ValueUpdateNumber":                true,
+	"big.Word":                              true,
+	"bits.Add64":                            true,
 	"bits.Mul64":                            true,
 	"numconv.InInt64Range":                  true,
 	"shortstrings.IsASCII":                  true,
@@ -124,6 +128,8 @@ var fastPathCalls = map[string]bool{
 
 // fastPathMethods are the methods that the fast paths may call on a value of any name.
 var fastPathMethods = map[string]bool{
+	"Bits":            true,
+	"Sign":            true,
 	"Entry":           true,
 	"HasWritableNums": true,
 	"Overflow":        true,

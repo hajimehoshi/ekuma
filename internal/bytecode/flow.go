@@ -176,7 +176,7 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 		if pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc) {
 			first.Flags |= FlagFuseNext
 		}
-		if pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3]) {
+		if pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3], pc) {
 			first.Flags |= FlagFuseCompound
 		}
 		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
@@ -262,9 +262,16 @@ func isCompoundIndexStep(first, second Instr) bool {
 		second.Op == OpSubK && second.B == first.A
 }
 
-func fusionTriple(seq []Instr) bool {
+func fusionTriple(seq []Instr, pc int) bool {
 	first, second, third := seq[0], seq[1], seq[2]
 	switch first.Op {
+	case OpIterNext:
+		return second.Op == OpAdd &&
+			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A) &&
+			third.Op == OpJump && int(third.A) <= pc
+	case OpGetGlobal:
+		return second.Op == OpMove && second.A == first.A+2 && second.B != first.A &&
+			third.Op == OpCallUndef && third.B == first.A && third.C == 1
 	case OpGetIndex:
 		return isCompoundIndexStep(first, second) &&
 			!MayWriteRange(seq, 0, 2, int(first.B)) && !MayWriteRange(seq, 0, 2, int(first.C)) &&
@@ -319,7 +326,7 @@ func CanFusePair(code []Instr, pc int) bool {
 	case OpIterNextPair:
 		return next.Op == OpIterNext && next.B == first.B
 	case OpInstanceof, OpMulAdd, OpMulSub:
-		return first.FuseCompound() && fusionTriple(code[pc:second+1])
+		return first.FuseCompound() && fusionTriple(code[pc:second+1], pc)
 	}
 	return false
 }
@@ -338,7 +345,7 @@ func CanFuseTriple(code []Instr, pc int) bool {
 	if second != pc+1 || third != pc+2 {
 		return false
 	}
-	if code[pc].FuseCompound() && fusionTriple(code[pc:pc+3]) {
+	if code[pc].FuseCompound() && fusionTriple(code[pc:pc+3], pc) {
 		return true
 	}
 	if code[pc].Flags&FlagUnrollIncGetIndex != 0 && canUnrollIncGetIndex(code[pc:pc+3]) {

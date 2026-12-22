@@ -29,6 +29,7 @@ var protoReads = useCounts{
 		"RealmInheritsHasInstance":    1,
 		"ObjectInheritsMethod":        1,
 		"ObjectInheritsNoIndex":       2,
+		"SpaceArrayForInPlain":        1,
 		"SpaceNoArrayIteratorReturn":  1,
 		"Context.delegates":           1,
 		"RealmAssignDataProperties":   1,

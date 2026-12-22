@@ -126,8 +126,10 @@ const (
 	OpReturnUndef                       // return undefined
 	OpArrayPush                         // append b to the array a
 	OpDefineFieldK                      // define the enumerable data property Keys[b] of a as c; b is a site
+	OpForIn                             // a, a+1 receive the for-in iterator over b, or the next index and the array for plain array enumeration
+	OpForInNext                         // a = the next key of the for-in iterator b, b+1; jump to c when it is exhausted
 	OpGetIterator                       // c selects the Iter kind. a, a+1 receive the iterator of b and its next property, or the next index and the array for indexed iteration
-	OpIterNext                          // a = the next value of the iterator b, b+1; a = undefined and jump to c when it is done
+	OpIterNext                          // a = the next value of the iterator b, b+1; jump to c when it is done, setting a = undefined when c is the next instruction
 	OpIterElision                       // step the iterator a, a+1 without reading the value of the result
 	OpIterClose                         // close the iterator a, a+1, and set a to undefined; b is -1 or holds the pending exception, which is kept unless it makes a generator return
 	OpPrepend                           // a = b + a, with the same ownership rules as [OpAppend]
@@ -228,8 +230,6 @@ const (
 	OpDecorateElement                   // add to the state a the class element with the key b and the value or initializer c, each of which may be -1; x.a is its Elem kind
 	OpDecorateApply                     // apply the decorators of the elements of the state b, define the elements on the class c and its prototype, and set a to the result of the decorators of the class
 	OpDecorateFinish                    // run the static elements and the initializers of the class b of the state a
-	OpForIn                             // a = the for-in iterator over b
-	OpForInNext                         // a = the next key of the for-in iterator b; jump to c when it is exhausted
 	OpIterRest                          // a = a new array of the remaining values of the iterator b, b+1, which is then done
 	OpIterCall                          // a, a+1 = the result of calling the method Keys[c] of the iterator b with the argument a and true, or undefined and false when there is no such method
 	OpIterReturn                        // a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b becomes undefined
@@ -257,7 +257,7 @@ const (
 )
 
 // NumFastOpcodes is the number of contiguous opcodes handled by execFast (0 .. NumFastOpcodes-1).
-const NumFastOpcodes = 133
+const NumFastOpcodes = 135
 
 // NumOpcodes is the number of defined opcodes.
 const NumOpcodes = int(OpExtra) + 1
@@ -1150,6 +1150,29 @@ var opcodes = [NumOpcodes]struct {
 		operands: setPropOperands,
 		flow:     flowNext,
 	},
+	OpForIn: {
+		name: "OpForIn",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			Reads:  regB,
+			Writes: regPairA,
+		},
+		flow: flowNext,
+		meta: metaUnconditionalDefA,
+	},
+	OpForInNext: {
+		name: "OpForInNext",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      OperandTarget,
+			Reads:  []Regs{{At: FieldB, Len: 2}},
+			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
+		},
+		flow: flowNext,
+		meta: metaInExecQuiet,
+	},
 	OpGetIterator: {
 		name: "OpGetIterator",
 		operands: operands{
@@ -1172,7 +1195,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaInExecQuiet,
 	},
 	OpIterElision: {
 		name: "OpIterElision",
@@ -1997,18 +2020,6 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpDecorateFinish",
 		operands: usePairOperands,
 		flow:     flowNext,
-	},
-	OpForIn: {
-		name:     "OpForIn",
-		operands: unaryOperands,
-		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
-	},
-	OpForInNext: {
-		name:     "OpForInNext",
-		operands: valueOrJumpOperands,
-		flow:     flowNext,
-		meta:     metaInExecQuiet,
 	},
 	OpIterRest: {
 		name: "OpIterRest",

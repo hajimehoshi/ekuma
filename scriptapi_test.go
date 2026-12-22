@@ -161,7 +161,7 @@ func TestAllocationsPerOperation(t *testing.T) {
 			name:  "for-in over an array",
 			setup: `var src = [], s = 0; for (var j = 0; j < 16; j++) src.push(j);`,
 			body:  `for (var k in src) s += src[k];`,
-			want:  1,
+			want:  0,
 		},
 		{
 			name:  "for-in over an object with index keys",

@@ -162,6 +162,11 @@ func ValueAccumulateBigInt(v Value, words []big.Word, negative bool) Value {
 	return o.init(magnitude, negative)
 }
 
+// ObjectHeapBigInt returns the *big.Int of a heap BigInt object o (not bigInt64Object).
+func ObjectHeapBigInt(o *Object) *big.Int {
+	return &(*bigIntObject)(unsafe.Pointer(o)).integer
+}
+
 // Add64 returns x + y, and reports whether it does not overflow.
 func Add64(x, y int64) (int64, bool) {
 	s := x + y

@@ -6,6 +6,7 @@ package engine
 
 import (
 	"math"
+	"math/big"
 	"math/bits"
 	"slices"
 
@@ -75,7 +76,7 @@ outer:
 					regs[i.A] = v
 					continue
 				}
-			case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
+			case bytecode.OpGetGlobalOrUndef:
 				c := &fp.Globals()[i.C]
 				if h := c.Holder(); h != nil && heap.ObjectShape(h) == c.Shape() {
 					if validateExec {
@@ -509,9 +510,43 @@ outer:
 				}
 			case bytecode.OpGetIndex:
 				a, fuse, fuse3, v, k := i.A, i.FuseNext(), i.FuseCompound(), regs[i.B], regs[i.C]
-				if o := heap.ValueRawObject(v); o != nil && k.IsNumber() {
-					j := int(k.Number())
-					if float64(j) != k.Number() {
+				if o := heap.ValueRawObject(v); o != nil {
+					var j int
+					if k.IsNumber() {
+						j = int(k.Number())
+						if float64(j) != k.Number() {
+							break
+						}
+					} else if ko := heap.ValueRawObject(k); ko != nil && heap.ObjectKind(ko) == heap.KindString {
+						if n := len(heap.ObjectRawString(ko)); n == 1 {
+							d0 := heap.ValueShortStringBits(k) - '0'
+							if d0 > 9 {
+								break
+							}
+							j = int(d0)
+						} else if n == 2 {
+							bits := heap.ValueShortStringBits(k)
+							d0 := (bits & 0xff) - '0'
+							d1 := ((bits >> 8) & 0xff) - '0'
+							if d0 == 0 || d0 > 9 || d1 > 9 {
+								break
+							}
+							//ekuma:bounded-narrow 2-digit ASCII index in [10, 99]
+							j = int(d0*10 + d1)
+						} else if n == 3 {
+							bits := heap.ValueShortStringBits(k)
+							d0 := (bits & 0xff) - '0'
+							d1 := ((bits >> 8) & 0xff) - '0'
+							d2 := ((bits >> 16) & 0xff) - '0'
+							if d0 == 0 || d0 > 9 || d1 > 9 || d2 > 9 {
+								break
+							}
+							//ekuma:bounded-narrow 3-digit ASCII index in [100, 999]
+							j = int(d0*100 + d1*10 + d2)
+						} else {
+							break
+						}
+					} else {
 						break
 					}
 					if heap.ObjectRaw(o).IsPacked() {
@@ -835,7 +870,18 @@ outer:
 							}
 							heap.SetNumber(r, x)
 							if fuse {
-								goto addLoaded
+								n := &code[pc]
+								other := n.B
+								if other == a {
+									other = n.C
+								}
+								if y := &regs[other]; y.IsNumber() {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.ValueUpdateNumber(&regs[n.A], y.Number()+x)
+									pc++
+								}
 							}
 							continue
 						}
@@ -1032,10 +1078,38 @@ outer:
 						heap.SetNumber(&regs[a], res)
 					}
 					continue
-				} else if heap.ValueIsBigInt64(*x) && heap.ValueIsBigInt64(y) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
-					if result, ok := heap.Add64(heap.ValueBigInt64Value(*x), heap.ValueBigInt64Value(y)); ok {
-						heap.SetBigInt64(&regs[a], result)
-						continue
+				} else if heap.ValueIsBigInt64(y) {
+					if heap.ValueIsBigInt64(*x) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+						if result, ok := heap.Add64(heap.ValueBigInt64Value(*x), heap.ValueBigInt64Value(y)); ok {
+							heap.SetBigInt64(&regs[a], result)
+							continue
+						}
+					} else if a == b && i.Flags&bytecode.FlagAccumulate != 0 && !i.FuseNext() && bits.UintSize == 64 && heap.SpaceMaxBigIntResultBits(&ag.space) >= 128 {
+						if zo := heap.ValueRawObject(*x); zo != nil && !heap.ValueIsBigInt64(*x) && heap.ObjectKind(zo) == heap.KindBigInt && heap.ObjectIsExclusive(zo) {
+							bi := heap.ObjectHeapBigInt(zo)
+							yv := heap.ValueBigInt64Value(y)
+							if (yv < 0) == (bi.Sign() < 0) {
+								words := bi.Bits()
+								mag := uint64(yv)
+								if yv < 0 {
+									mag = -mag
+								}
+								if len(words) == 1 {
+									if sum0, c0 := bits.Add64(uint64(words[0]), mag, 0); c0 == 0 {
+										//ekuma:bounded-narrow guarded by bits.UintSize == 64
+										words[0] = big.Word(sum0)
+										continue
+									}
+								} else if len(words) == 2 {
+									sum0, c0 := bits.Add64(uint64(words[0]), mag, 0)
+									if sum1, c1 := bits.Add64(uint64(words[1]), 0, c0); c1 == 0 {
+										//ekuma:bounded-narrow guarded by bits.UintSize == 64
+										words[0], words[1] = big.Word(sum0), big.Word(sum1)
+										continue
+									}
+								}
+							}
+						}
 					}
 				}
 			case bytecode.OpConcatK:
@@ -1314,14 +1388,48 @@ outer:
 						}
 					}
 					continue
-				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) && heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
-					xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
-					hi, lo := bits.Mul64(uint64(xa), uint64(xb))
-					hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
-					if product := int64(lo); hi == uint64(product>>63) {
-						if sum, ok := heap.Add64(product, heap.ValueBigInt64Value(*z)); ok {
-							heap.SetBigInt64(z, sum)
-							continue
+				} else if heap.ValueIsBigInt64(x) && heap.ValueIsBigInt64(y) {
+					if heap.ValueIsBigInt64(*z) && heap.SpaceMaxBigIntResultBits(&ag.space) >= heap.MaxBigInt64Bits {
+						xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
+						hi, lo := bits.Mul64(uint64(xa), uint64(xb))
+						hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
+						if product := int64(lo); hi == uint64(product>>63) {
+							if sum, ok := heap.Add64(product, heap.ValueBigInt64Value(*z)); ok {
+								heap.SetBigInt64(z, sum)
+								continue
+							}
+						}
+					} else if i.Flags&bytecode.FlagAccumulate != 0 && !fuse && bits.UintSize == 64 && heap.SpaceMaxBigIntResultBits(&ag.space) >= 128 {
+						if zo := heap.ValueRawObject(*z); zo != nil && heap.ObjectKind(zo) == heap.KindBigInt && heap.ObjectIsExclusive(zo) {
+							bi := heap.ObjectHeapBigInt(zo)
+							xa, xb := heap.ValueBigInt64Value(x), heap.ValueBigInt64Value(y)
+							if ((xa < 0) != (xb < 0)) == (bi.Sign() < 0) {
+								words := bi.Bits()
+								ua, ub := uint64(xa), uint64(xb)
+								if xa < 0 {
+									ua = -ua
+								}
+								if xb < 0 {
+									ub = -ub
+								}
+								pHi, pLo := bits.Mul64(ua, ub)
+								if len(words) == 1 {
+									if pHi == 0 {
+										if sum0, c0 := bits.Add64(uint64(words[0]), pLo, 0); c0 == 0 {
+											//ekuma:bounded-narrow guarded by bits.UintSize == 64
+											words[0] = big.Word(sum0)
+											continue
+										}
+									}
+								} else if len(words) == 2 {
+									sum0, c0 := bits.Add64(uint64(words[0]), pLo, 0)
+									if sum1, c1 := bits.Add64(uint64(words[1]), pHi, c0); c1 == 0 {
+										//ekuma:bounded-narrow guarded by bits.UintSize == 64
+										words[0], words[1] = big.Word(sum0), big.Word(sum1)
+										continue
+									}
+								}
+							}
 						}
 					}
 				}
@@ -2624,9 +2732,35 @@ outer:
 						continue
 					}
 				}
-			case bytecode.OpGetMethod, bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCallCall:
+			case bytecode.OpGetGlobal, bytecode.OpGetMethod, bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCallCall:
 				op, a, b, cArg, fuse := i.Op, i.A, i.B, i.C, i.FuseNext()
-				if op == bytecode.OpGetMethod {
+				if op == bytecode.OpGetGlobal {
+					c := &fp.Globals()[cArg]
+					if h := c.Holder(); h == nil || heap.ObjectShape(h) != c.Shape() {
+						break
+					}
+					if validateExec {
+						ag.active.checkGlobalHit(fp, pc-1, fp.Keys()[b], c, false)
+					}
+					regs[a] = *c.Ref()
+					if fuse {
+						goto addLoaded
+					}
+					if !i.FuseCompound() {
+						continue
+					}
+					if validateExec {
+						ag.checkStep(fp, pc, slices.Clip(regs))
+					}
+					m := &code[pc]
+					regs[m.A] = regs[m.B]
+					if validateExec {
+						ag.checkStep(fp, pc+1, slices.Clip(regs))
+					}
+					n := &code[pc+1]
+					op, a, b, cArg, fuse = bytecode.OpCallUndef, n.A, n.B, n.C, n.FuseNext()
+					pc += 2
+				} else if op == bytecode.OpGetMethod {
 					// A data property read through the cache, as in OpGetProp's case. An immediately
 					// following OpCall on the same register runs here too.
 					// The this value goes in place first, as the case in exec does too, so that it
@@ -3325,6 +3459,66 @@ outer:
 					}
 					continue outer
 				}
+			case bytecode.OpForIn:
+				v := regs[i.B]
+				r := ag.active.realm
+				if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
+					if heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) {
+						var limit uint32
+						if heap.ObjectRaw(o).IsPacked() {
+							limit = uint32(heap.ObjectRaw(o).NumCount())
+						} else {
+							limit = uint32(heap.ObjectBoxedElemCount(o))
+						}
+						if limit <= 0x3ffffff {
+							heap.SetNumber(&regs[i.A], float64(uint64(limit)<<26))
+							regs[i.A+1] = v
+							continue
+						}
+					}
+				}
+			case bytecode.OpForInNext:
+				if idx := regs[i.B]; idx.IsUndefined() {
+					pc = int(i.C)
+					continue
+				} else if idx.IsNumber() {
+					r := ag.active.realm
+					if o := heap.ValueRawObject(regs[i.B+1]); heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
+						state := uint64(idx.Number())
+						j := uint32(state & 0x3ffffff)
+						limit := uint32(state >> 26)
+						var count uint32
+						if heap.ObjectRaw(o).IsPacked() {
+							count = uint32(heap.ObjectRaw(o).NumCount())
+						} else {
+							count = uint32(heap.ObjectBoxedElemCount(o))
+						}
+						if j >= limit || j >= count {
+							regs[i.B] = heap.Undefined
+							regs[i.B+1] = heap.Undefined
+							pc = int(i.C)
+							continue
+						}
+						//ekuma:bounded-narrow j < 1000 fits in int on all targets
+						if j < 1000 && (heap.ObjectRaw(o).IsPacked() || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
+							heap.ValueUpdateNumber(&regs[i.B], idx.Number()+1)
+							if j < 10 {
+								regs[i.A] = heap.Character('0' + byte(j))
+								continue
+							}
+							n := uint64(j)
+							tens := n / 10
+							data := (n%10+'0')<<8 | (tens%10 + '0')
+							length := 2
+							if tens >= 10 {
+								data = data<<8 | (tens/10 + '0')
+								length = 3
+							}
+							regs[i.A] = heap.RealmPackedShortString(&r.realmPart, data, length)
+							continue
+						}
+					}
+				}
 			case bytecode.OpGetIterator:
 				v := regs[i.B]
 				r := ag.active.realm
@@ -3342,9 +3536,11 @@ outer:
 					}
 				}
 			case bytecode.OpIterNext:
-				a, b, c, fuse := i.A, i.B, i.C, i.FuseNext()
+				a, b, c, fuse, fuse3 := i.A, i.B, i.C, i.FuseNext(), i.FuseCompound()
 				if idx := regs[b]; idx.IsUndefined() {
-					regs[a] = heap.Undefined
+					if int(c) == pc {
+						regs[a] = heap.Undefined
+					}
 					pc = int(c)
 					continue
 				} else if idx.IsNumber() {
@@ -3354,7 +3550,9 @@ outer:
 						// Closing an exhausted iterator does nothing.
 						regs[b] = heap.Undefined
 						regs[b+1] = heap.Undefined
-						regs[a] = heap.Undefined
+						if int(c) == pc {
+							regs[a] = heap.Undefined
+						}
 						pc = int(c)
 						continue
 					}
@@ -3362,6 +3560,9 @@ outer:
 						if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
 							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
 							heap.SetNumber(&regs[a], nums[j])
+							if fuse3 {
+								goto addLoadedJump
+							}
 							if fuse {
 								goto addLoaded
 							}
@@ -3371,6 +3572,9 @@ outer:
 						if ints := heap.ObjectRaw(o).Ints(); uint(j) < uint(len(ints)) {
 							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
 							heap.SetNumber(&regs[a], float64(ints[j]))
+							if fuse3 {
+								goto addLoadedJump
+							}
 							if fuse {
 								goto addLoaded
 							}
@@ -3381,6 +3585,9 @@ outer:
 						if e := heap.ObjectRaw(o).Elem(int(j)); !e.IsHole() {
 							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
 							regs[a] = e
+							if fuse3 {
+								goto addLoadedJump
+							}
 							if fuse {
 								goto addLoaded
 							}
@@ -4068,6 +4275,36 @@ outer:
 					// The accumulator is one of the addends, so it already has the number tag.
 					heap.ValueUpdateNumber(&regs[n.A], x.Number()+y.Number())
 					pc++
+				}
+			}
+			continue
+
+		addLoadedJump:
+			{
+				n := &code[pc]
+				if x, y := regs[n.B], regs[n.C]; x.IsNumber() && y.IsNumber() {
+					if validateExec {
+						ag.checkStep(fp, pc, slices.Clip(regs))
+					}
+					heap.ValueUpdateNumber(&regs[n.A], x.Number()+y.Number())
+					if validateExec {
+						ag.checkStep(fp, pc+1, slices.Clip(regs))
+					}
+					target := int(code[pc+1].A)
+					pc += 2
+					if execFastBackedgeBudget > 0 {
+						backedgeBudget--
+						if backedgeBudget == 0 {
+							backedgeTarget = target
+							goto backedgePoll
+						}
+						pc = target
+						continue
+					}
+					if heap.PollerInterrupted(&ag.space.Poller) {
+						goto slow
+					}
+					pc = target
 				}
 			}
 			continue

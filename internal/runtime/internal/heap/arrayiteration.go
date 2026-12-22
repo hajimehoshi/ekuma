@@ -15,6 +15,11 @@ type arrayIterCache struct {
 	checked bool
 	// noReturn reports whether array iterators had no return method at epoch.
 	noReturn bool
+
+	// forInEpoch is the value of [SpaceProtoEpoch] at which forInPlain was checked.
+	forInEpoch   uint64
+	forInChecked bool
+	forInPlain   bool
 }
 
 // hasOriginalMethods reports whether the cached slots still hold the original iterator methods.
@@ -49,6 +54,37 @@ func RealmArrayIterNext(r *RealmPart) *Object {
 func RealmArrayIterFastNoReturn(r *RealmPart, epoch uint64) bool {
 	c := &r.arrayIter
 	return c.epoch == epoch && c.noReturn
+}
+
+// RealmArrayForInFast reports whether arrays with the initial shape have no enumerable
+// prototype properties or indexed prototype elements at epoch.
+func RealmArrayForInFast(r *RealmPart, epoch uint64) bool {
+	c := &r.arrayIter
+	return c.forInEpoch == epoch && c.forInPlain && !r.protoElemsDirty
+}
+
+// SpaceArrayForInPlain reports whether arrays with the initial shape have no enumerable
+// prototype properties or indexed prototype elements.
+func SpaceArrayForInPlain(sp *Space, r *RealmPart) bool {
+	c := &r.arrayIter
+	if c.forInEpoch != sp.protoEpoch || !c.forInChecked {
+		plain := true
+		for i, p := int64(0), r.intrinsics[IntrinsicArrayPrototype]; p != nil; i, p = i+1, p.shape.proto {
+			PollerPollAtIndex(&sp.Poller, i)
+			sp.markPrototype(p)
+			if p.class == ClassProxy || p.class == ClassModuleNamespace ||
+				(p.flags&objExotic != 0 && !ObjectIsLazyPrototype(p)) ||
+				(p.class == ClassString && ObjectStringLength(ObjectExtState(p).(*Object)) > 0) ||
+				ObjectHasElement(p) || p.shape.HasEnumerableString() {
+				plain = false
+				break
+			}
+		}
+		c.forInPlain = plain
+		c.forInChecked = true
+		c.forInEpoch = sp.protoEpoch
+	}
+	return c.forInPlain && !sp.protoElemsDirty
 }
 
 // RealmArrayIterationPlain reports whether o uses the original array values and next methods.

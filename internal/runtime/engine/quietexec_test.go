@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"math/bits"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -37,7 +38,13 @@ func TestQuietBigIntAccumulation(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := count, 14; got != want {
+	want := 14
+	if bits.UintSize == 64 {
+		// On 64-bit targets, 1..2-word exclusive BigInt multiply-add stays in execFast after the
+		// first iteration allocates the exclusive accumulator in execQuiet.
+		want = 8
+	}
+	if got := count; got != want {
 		t.Errorf("annotated multiplies in execQuiet: got %d, want %d", got, want)
 	}
 }

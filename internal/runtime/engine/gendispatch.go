@@ -212,7 +212,7 @@ case bytecode.OpSetUpval:
 		return b.String()
 	}
 
-	b.WriteString(`case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
+	b.WriteString(`case bytecode.OpGetGlobalOrUndef:
 	c := &fp.Globals()[i.C]
 	if h := c.Holder(); h != nil && heap.ObjectShape(h) == c.Shape() {
 		if validateExec {
@@ -306,7 +306,18 @@ func renderTypedArrayLoad(isInt bool) string {
 		}
 		heap.SetNumber(r, x)
 		if fuse {
-			goto addLoaded
+			n := &code[pc]
+			other := n.B
+			if other == a {
+				other = n.C
+			}
+			if y := &regs[other]; y.IsNumber() {
+				if validateExec {
+					ag.checkStep(fp, pc, slices.Clip(regs))
+				}
+				heap.ValueUpdateNumber(&regs[n.A], y.Number()+x)
+				pc++
+			}
 		}
 		continue
 	}
@@ -391,9 +402,43 @@ func renderGetIndex(isInt bool) string {
 	if !isInt {
 		b.WriteString(`case bytecode.OpGetIndex:
 	a, fuse, fuse3, v, k := i.A, i.FuseNext(), i.FuseCompound(), regs[i.B], regs[i.C]
-	if o := heap.ValueRawObject(v); o != nil && k.IsNumber() {
-		j := int(k.Number())
-		if float64(j) != k.Number() {
+	if o := heap.ValueRawObject(v); o != nil {
+		var j int
+		if k.IsNumber() {
+			j = int(k.Number())
+			if float64(j) != k.Number() {
+				break
+			}
+		} else if ko := heap.ValueRawObject(k); ko != nil && heap.ObjectKind(ko) == heap.KindString {
+			if n := len(heap.ObjectRawString(ko)); n == 1 {
+				d0 := heap.ValueShortStringBits(k) - '0'
+				if d0 > 9 {
+					break
+				}
+				j = int(d0)
+			} else if n == 2 {
+				bits := heap.ValueShortStringBits(k)
+				d0 := (bits & 0xff) - '0'
+				d1 := ((bits >> 8) & 0xff) - '0'
+				if d0 == 0 || d0 > 9 || d1 > 9 {
+					break
+				}
+				//ekuma:bounded-narrow 2-digit ASCII index in [10, 99]
+				j = int(d0*10 + d1)
+			} else if n == 3 {
+				bits := heap.ValueShortStringBits(k)
+				d0 := (bits & 0xff) - '0'
+				d1 := ((bits >> 8) & 0xff) - '0'
+				d2 := ((bits >> 16) & 0xff) - '0'
+				if d0 == 0 || d0 > 9 || d1 > 9 || d2 > 9 {
+					break
+				}
+				//ekuma:bounded-narrow 3-digit ASCII index in [100, 999]
+				j = int(d0*100 + d1*10 + d2)
+			} else {
+				break
+			}
+		} else {
 			break
 		}
 `)
@@ -1620,7 +1665,11 @@ if x.IsBigInt() {
 	if !cx.tryMulAddBigInts(regs, i.A, i.B, i.C, addend, nextPC, accumulate) {
 		goto retry
 	}
-	quietOp = true
+	zo := heap.ValueRawObject(regs[i.A])
+	if !accumulate || i.FuseNext() || !heap.ValueIsBigInt64(x) || !heap.ValueIsBigInt64(y) || bits.UintSize != 64 || heap.SpaceMaxBigIntResultBits(&ag.space) < 128 ||
+		zo == nil || heap.ValueIsBigInt64(regs[i.A]) || !heap.ObjectIsExclusive(zo) || len(heap.ObjectHeapBigInt(zo).Bits()) > 2 {
+		quietOp = true
+	}
 	pc = nextPC
 	continue
 }
@@ -2070,13 +2119,17 @@ for _, p := range regs[i.B : i.B+i.C] {
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpForInNext},
-			guard: `it := heap.ObjectExtState(heap.ValueRawObject(regs[i.B])).(*forIn)
+			guard: `if regs[i.B].IsUndefined() || regs[i.B].IsNumber() {
+	goto retry
+}
+it := heap.ObjectExtState(heap.ValueRawObject(regs[i.B])).(*forIn)
 if it.obj == nil || it.index >= it.indices || !heap.ObjectHasElementAt(it.obj, it.index) {
 	goto retry
 }`,
 			body: `idx := it.index
 it.index++
-regs[i.A] = cx.indexString(idx)`,
+regs[i.A] = cx.indexString(idx)
+quietOp = true`,
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpRequireCoercible},
@@ -2106,7 +2159,9 @@ goto retry`,
 			ops: []bytecode.Opcode{bytecode.OpIterNext},
 			body: `it := regs[i.B]
 if it.IsUndefined() {
-	regs[i.A] = heap.Undefined
+	if int(i.C) == pc {
+		regs[i.A] = heap.Undefined
+	}
 	pc = int(i.C)
 	continue
 }
@@ -2114,7 +2169,9 @@ if it.IsNumber() {
 	o := heap.ValueRawObject(regs[i.B+1])
 	j := uint32(it.Number())
 	if j >= heap.ObjectLength(o) {
-		regs[i.A] = heap.Undefined
+		if int(i.C) == pc {
+			regs[i.A] = heap.Undefined
+		}
 		regs[i.B] = heap.Undefined
 		regs[i.B+1] = heap.Undefined
 		pc = int(i.C)
@@ -2240,6 +2297,7 @@ package engine
 
 import (
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"

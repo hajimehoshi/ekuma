@@ -1079,7 +1079,7 @@ func (f *fn) bindLoopVar(decl *ast.VarDecl, target ast.Pattern, v int32) {
 func (f *fn) forIn(s *ast.ForInStmt, labels []string) {
 	mark := f.top
 	defer f.free(mark)
-	it := f.newReg()
+	it := f.newRegs(2)
 	{
 		// The loop variables are in their dead zone while the object expression is evaluated.
 		scoped := f.enterScope(s.Scope, false)
@@ -1095,7 +1095,7 @@ func (f *fn) forIn(s *ast.ForInStmt, labels []string) {
 	c := f.pushLoop(labels)
 	top := f.pc()
 	scoped := f.enterScope(s.Scope, false)
-	v := f.newReg()
+	v := f.loopValueReg(s.Decl, s.Target, f.newReg())
 	next := f.emit(bytecode.OpForInNext, v, it, 0)
 	f.bindLoopVar(s.Decl, s.Target, v)
 	f.stmt(s.Body, nil)
@@ -1135,7 +1135,7 @@ func (f *fn) forOf(s *ast.ForOfStmt, labels []string) {
 	top := f.pc()
 	base := f.top
 	scoped := f.enterScope(s.Scope, false)
-	v := f.forOfValueReg(s.Decl, c.valueReg)
+	v := f.loopValueReg(s.Decl, s.Target, c.valueReg)
 	pair := -1
 	if a, b, ok := f.pairTargets(s); ok {
 		// The step for the binding [a, b] skips the value and its destructuring below when it can.
@@ -1164,13 +1164,20 @@ func (f *fn) forOf(s *ast.ForOfStmt, labels []string) {
 	f.endForOf(c, next)
 }
 
-// forOfValueReg selects the destination of the iterator step. An exhausted
-// step can write directly to a binding whose scope ends with the iteration.
-func (f *fn) forOfValueReg(decl *ast.VarDecl, scratch int32) int32 {
-	if decl != nil && (decl.Kind == ast.DeclLet || decl.Kind == ast.DeclConst) {
-		if r := f.targetReg(decl.Decls[0].Target, patInit); r >= 0 {
+// loopValueReg selects the destination of a for-in or for-of step. When the loop variable is a
+// plain local register, the step writes directly to it without an intermediate move.
+func (f *fn) loopValueReg(decl *ast.VarDecl, target ast.Pattern, scratch int32) int32 {
+	if decl != nil {
+		if decl.Kind == ast.DeclUsing || decl.Kind == ast.DeclAwaitUsing {
+			return scratch
+		}
+		if r := f.targetReg(decl.Decls[0].Target, declMode(decl.Kind)); r >= 0 {
 			return r
 		}
+		return scratch
+	}
+	if r := f.targetReg(target, patAssign); r >= 0 {
+		return r
 	}
 	return scratch
 }
@@ -1224,7 +1231,7 @@ func (f *fn) forAwaitOf(s *ast.ForOfStmt, labels []string, it int32) {
 	top := f.pc()
 	base := f.top
 	scoped := f.enterScope(s.Scope, false)
-	v := f.forOfValueReg(s.Decl, c.valueReg)
+	v := f.loopValueReg(s.Decl, s.Target, c.valueReg)
 	call := f.newRegs(2)
 	f.emit(bytecode.OpMove, call, it+1, 0)
 	f.emit(bytecode.OpMove, call+1, it, 0)

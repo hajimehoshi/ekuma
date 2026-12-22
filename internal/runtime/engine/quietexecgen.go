@@ -6,6 +6,7 @@ package engine
 
 import (
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -387,7 +388,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				if !cx.tryMulAddBigInts(regs, i.A, i.B, i.C, addend, nextPC, accumulate) {
 					goto retry
 				}
-				quietOp = true
+				zo := heap.ValueRawObject(regs[i.A])
+				if !accumulate || i.FuseNext() || !heap.ValueIsBigInt64(x) || !heap.ValueIsBigInt64(y) || bits.UintSize != 64 || heap.SpaceMaxBigIntResultBits(&ag.space) < 128 ||
+					zo == nil || heap.ValueIsBigInt64(regs[i.A]) || !heap.ObjectIsExclusive(zo) || len(heap.ObjectHeapBigInt(zo).Bits()) > 2 {
+					quietOp = true
+				}
 				pc = nextPC
 				continue
 			}
@@ -830,14 +835,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			}
 			quietOp = true
 		case bytecode.OpForInNext:
+			if regs[i.B].IsUndefined() || regs[i.B].IsNumber() {
+				goto retry
+			}
 			it := heap.ObjectExtState(heap.ValueRawObject(regs[i.B])).(*forIn)
 			if it.obj == nil || it.index >= it.indices || !heap.ObjectHasElementAt(it.obj, it.index) {
 				goto retry
 			}
-			quietOp = true
 			idx := it.index
 			it.index++
 			regs[i.A] = cx.indexString(idx)
+			quietOp = true
 		case bytecode.OpRequireCoercible:
 			if regs[i.A].IsNullish() {
 				goto retry
@@ -860,7 +868,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 		case bytecode.OpIterNext:
 			it := regs[i.B]
 			if it.IsUndefined() {
-				regs[i.A] = heap.Undefined
+				if int(i.C) == pc {
+					regs[i.A] = heap.Undefined
+				}
 				pc = int(i.C)
 				continue
 			}
@@ -868,7 +878,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				o := heap.ValueRawObject(regs[i.B+1])
 				j := uint32(it.Number())
 				if j >= heap.ObjectLength(o) {
-					regs[i.A] = heap.Undefined
+					if int(i.C) == pc {
+						regs[i.A] = heap.Undefined
+					}
 					regs[i.B] = heap.Undefined
 					regs[i.B+1] = heap.Undefined
 					pc = int(i.C)

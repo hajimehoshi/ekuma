@@ -267,7 +267,7 @@ func (v *validator) instr(pc int, in Instr) error {
 	if in.FuseNext() && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
 		return v.errorf(pc, errSequence, "invalid instruction for fusion")
 	}
-	if in.FuseCompound() && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3])) {
+	if in.FuseCompound() && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3], pc)) {
 		return v.errorf(pc, errSequence, "invalid instruction for compound fusion")
 	}
 	ops := &opcodes[in.Op].operands

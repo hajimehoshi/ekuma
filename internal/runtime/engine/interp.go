@@ -1790,11 +1790,49 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 
 		case bytecode.OpForIn:
-			it := ag.active.newForIn(regs[i.B])
+			v := regs[i.B]
+			if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(ag.active.realmPart) && heap.ObjectAllowsDirectElementChanges(o) && heap.SpaceArrayForInPlain(&ag.space, ag.active.realmPart) {
+				if limit := uint32(heap.ObjectElemCount(o)); limit <= 0x3ffffff {
+					regs[i.A] = heap.Number(float64(uint64(limit) << 26))
+					regs[i.A+1] = v
+					continue
+				}
+			}
+			it := ag.active.newForIn(v)
 			regs = ag.reload(regs, curFr.base, fp)
 			regs[i.A] = it
+			regs[i.A+1] = heap.Undefined
 			enterQuiet = true
 		case bytecode.OpForInNext:
+			if idx := regs[i.B]; idx.IsUndefined() {
+				pc = int(i.C)
+				continue
+			} else if idx.IsNumber() {
+				o := heap.ValueRawObject(regs[i.B+1])
+				state := uint64(idx.Number())
+				j := uint32(state & 0x3ffffff)
+				limit := uint32(state >> 26)
+				if heap.ObjectShape(o) == heap.RealmArrayShape(ag.active.realmPart) && heap.ObjectAllowsDirectElementChanges(o) && heap.SpaceArrayForInPlain(&ag.space, ag.active.realmPart) {
+					end := min(limit, uint32(heap.ObjectElemCount(o)))
+					for j < end && !heap.ObjectHasElementAt(o, j) {
+						ag.active.PollAt(int64(j))
+						j++
+					}
+					if j >= end {
+						regs[i.B] = heap.Undefined
+						regs[i.B+1] = heap.Undefined
+						pc = int(i.C)
+						continue
+					}
+					heap.ValueUpdateNumber(&regs[i.B], float64(uint64(limit)<<26|uint64(j+1)))
+					regs[i.A] = ag.active.indexString(j)
+					continue
+				}
+				it := ag.active.materializeForInArray(o, j, limit)
+				regs = ag.reload(regs, curFr.base, fp)
+				regs[i.B] = it
+				regs[i.B+1] = heap.Undefined
+			}
 			k, ok := ag.active.forInNext(heap.ValueRawObject(regs[i.B]))
 			regs = ag.reload(regs, curFr.base, fp)
 			if !ok {
@@ -1817,7 +1855,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A+1] = next
 		case bytecode.OpIterNext:
 			if idx := regs[i.B]; idx.IsUndefined() {
-				regs[i.A] = heap.Undefined
+				if int(i.C) == pc {
+					regs[i.A] = heap.Undefined
+				}
 				pc = int(i.C)
 				continue
 			} else if idx.IsNumber() {
@@ -1826,7 +1866,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if j >= heap.ObjectLength(o) {
 					regs[i.B] = heap.Undefined
 					regs[i.B+1] = heap.Undefined
-					regs[i.A] = heap.Undefined
+					if int(i.C) == pc {
+						regs[i.A] = heap.Undefined
+					}
 					pc = int(i.C)
 					continue
 				}
@@ -1856,7 +1898,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					regs[i.B] = it
 					regs[i.A] = v
 				case iterDone:
-					regs[i.A] = heap.Undefined
+					if int(i.C) == pc {
+						regs[i.A] = heap.Undefined
+					}
 					pc = int(i.C)
 				default:
 					goto throw
