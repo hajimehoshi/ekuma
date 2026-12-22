@@ -38,6 +38,11 @@
   do, such as `1.02.03` in Serbian, where ICU uses the time separator.
 - `Intl.DateTimeFormat` uses the names that CLDR's root locale gives a metazone through
   another one, such as `Greenwich Mean Time` for London in winter, where ICU uses the offset.
+  It also resolves `availableFormats` through standard CLDR locale inheritance up to the root
+  locale (matching CLDR's resolved JSON data and UTS #35 Part 4 skeleton matching), so a
+  root-inherited exact skeleton takes precedence over a distance-1 locale-specific skeleton
+  where ICU's `DateTimePatternGenerator` skips root entries whose base skeleton is already
+  present in the locale.
 - `Intl.DateTimeFormat.prototype.formatRange` selects interval patterns from the resolved
   single-date pattern (as ECMA-402 requires and browsers do), whereas ICU's `DateIntervalFormat`
   fixtures test raw input skeletons directly. It also preserves `shortOffset`/`longOffset` time
