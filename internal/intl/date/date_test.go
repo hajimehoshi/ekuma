@@ -1284,6 +1284,83 @@ func TestCustomLocationDSTMismatch(t *testing.T) {
 			t.Errorf("FixedZone(-5h) winter %s: got %q, want %q", tc.style, got, tc.want)
 		}
 	}
+
+	// America/Vancouver has explicit standard/daylight offsets in cldr.MetaZoneUsages;
+	// raw IsDST must still reject a FixedZone whose offset happens to match summer PDT.
+	fixedVancouver := datetime.LocationZone(time.FixedZone("America/Vancouver", -7*3600))
+	tzVancouver, ok := temporal.SystemTimeZone(fixedVancouver)
+	if !ok {
+		t.Fatal("SystemTimeZone(FixedZone America/Vancouver -7h) failed")
+	}
+	for _, tc := range []struct {
+		style string
+		want  string
+	}{
+		{
+			style: "short",
+			want:  "GMT-7",
+		},
+		{
+			style: "long",
+			want:  "GMT-07:00",
+		},
+		{
+			style: "shortGeneric",
+			want:  "GMT-7",
+		},
+		{
+			style: "longGeneric",
+			want:  "GMT-07:00",
+		},
+	} {
+		f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+			TimeZoneName: tc.style,
+		})
+		fm := date.NewFormatter(f, "latn", tzVancouver)
+		if got := joinParts(fm.Format(summer, false)); got != tc.want {
+			t.Errorf("FixedZone(America/Vancouver -7h) summer %s: got %q, want %q", tc.style, got, tc.want)
+		}
+	}
+	off7, ok := datetime.NewExactOffsetMs(-7 * 3600 * 1000)
+	if !ok {
+		t.Fatal("NewExactOffsetMs(-7h) failed")
+	}
+	if got := date.DateTimeZoneName(l, fixedVancouver, summer, off7); got != "" {
+		t.Errorf("DateTimeZoneName(FixedZone America/Vancouver -7h, summer) = %q, want empty", got)
+	}
+
+	// Canonical Europe/Dublin (negative DST) must continue to format via metazone offsets.
+	if dublinLoc, err := time.LoadLocation("Europe/Dublin"); err == nil {
+		dublinDZ := datetime.LocationZone(dublinLoc)
+		dublinTZ, ok := temporal.SystemTimeZone(dublinDZ)
+		if !ok {
+			t.Fatal("SystemTimeZone(Europe/Dublin) failed")
+		}
+		fLong := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+			TimeZoneName: "long",
+		})
+		fmDublin := date.NewFormatter(fLong, "latn", dublinTZ)
+		if got, want := joinParts(fmDublin.Format(summer, false)), "Irish Standard Time"; got != want {
+			t.Errorf("Europe/Dublin summer long: got %q, want %q", got, want)
+		}
+		if got, want := joinParts(fmDublin.Format(winter, false)), "Greenwich Mean Time"; got != want {
+			t.Errorf("Europe/Dublin winter long: got %q, want %q", got, want)
+		}
+		offPlus1, ok := datetime.NewExactOffsetMs(3600 * 1000)
+		if !ok {
+			t.Fatal("NewExactOffsetMs(+1h) failed")
+		}
+		off0, ok := datetime.NewExactOffsetMs(0)
+		if !ok {
+			t.Fatal("NewExactOffsetMs(0) failed")
+		}
+		if got, want := date.DateTimeZoneName(l, dublinDZ, summer, offPlus1), "Irish Standard Time"; got != want {
+			t.Errorf("DateTimeZoneName(Europe/Dublin, summer) = %q, want %q", got, want)
+		}
+		if got, want := date.DateTimeZoneName(l, dublinDZ, winter, off0), "Greenwich Mean Time"; got != want {
+			t.Errorf("DateTimeZoneName(Europe/Dublin, winter) = %q, want %q", got, want)
+		}
+	}
 }
 
 func TestFormatRangeDateOnlyTimeZoneNameDST(t *testing.T) {

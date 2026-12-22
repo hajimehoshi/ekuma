@@ -391,18 +391,15 @@ func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t int64, offset datet
 		return ""
 	}
 	// An application-supplied location can share a zone's name but use different rules.
-	if offsetAt(z, t) != offset.Int64() {
+	sec := temporal.FloorDiv(t, 1000)
+	if offsetAt(z, t) != offset.Int64() || (dz != nil && dz.IsDST(sec) != z.IsDST(sec)) {
 		return ""
 	}
 	id := cldrZoneID(z.ID())
-	sec := temporal.FloorDiv(t, 1000)
 	mz := metazoneOf(id, sec)
 	dst, ok := mz.offsetDST(offset.Int64())
 	if !ok {
 		dst = z.IsDST(sec)
-		if dz != nil && dz.IsDST(sec) != dst {
-			return ""
-		}
 	}
 	k := specificZoneKey{
 		locale: l,
@@ -534,7 +531,8 @@ func hasCustomRules(za zoneAt, checkDSTAround bool) bool {
 	if !ok {
 		return false
 	}
-	if offsetAt(canon, za.t) != za.offset || isDST(canon, za.t) != isDST(za.tz, za.t) {
+	sec := temporal.FloorDiv(za.t, 1000)
+	if offsetAt(canon, za.t) != za.offset || canon.IsDST(sec) != za.tz.IsDST(sec) {
 		return true
 	}
 	if checkDSTAround && usesDSTAround(canon, za.t) != usesDSTAround(za.tz, za.t) {
