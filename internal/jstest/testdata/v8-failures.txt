@@ -77,10 +77,11 @@ test/intl/regress-364374.js
 
 # mjsunit
 
+# Exercises V8's atomic-loop drain omission and parked-position search-loop
+# dispatch on 2^20-char runs (e.g. /^y|\s*$/ and /a+(9)\1/). Without parked
+# unanchored retry across greedy loops, those cases degrade to O(n^2).
 # SKIP: exceeds the isolated test timeout
-test/mjsunit/array-concat.js
 test/mjsunit/regexp/drain.js
-test/mjsunit/regress/regress-576897250.js
 
 # SKIP: exceeds the memory budget for parallel tests
 test/mjsunit/regress/regress-1006670.js
@@ -88,12 +89,17 @@ test/mjsunit/regress/regress-10931.js
 test/mjsunit/regress/regress-1432470.js
 test/mjsunit/regress/regress-331074427.js
 test/mjsunit/regress/regress-500980.js
-test/mjsunit/regress/regress-599414-array-concat-fast-path.js
 test/mjsunit/regress/regress-7558019.js
 test/mjsunit/regress/regress-crbug-357052.js
 test/mjsunit/regress/regress-crbug-627934.js
 test/mjsunit/regress/regress-crbug-902672.js
 test/mjsunit/string-oom-concat.js
+
+# Repeatedly multiplies a 999-element string array by 6 until RangeError. By
+# ECMA-262, dense results up to 2^32 - 1 (including 46.6M, 279.7M, and 1.68B
+# elements on 64-bit) must be materialized before length overflow throws.
+# SKIP: exceeds the memory budget for parallel tests
+test/mjsunit/regress/regress-599414-array-concat-fast-path.js
 
 # SKIP(64-bit): the requested string fits the 64-bit length limit and exceeds the parallel memory budget
 test/mjsunit/compiler/regress-445907.js
@@ -296,6 +302,7 @@ test/mjsunit/harmony/modules-import-attributes-4.mjs
 # For source with multiple early errors, V8's SyntaxError can name a
 # different violation from Ekuma's.
 # SKIP: compares V8-specific exception message wording
+test/mjsunit/array-tolocalestring.js
 test/mjsunit/duplicate-parameters.js
 test/mjsunit/error-tostring-omit.js
 test/mjsunit/es6/iteration-semantics.js
@@ -383,6 +390,10 @@ test/mjsunit/modules-init3.mjs
 # limit to trigger a RangeError along the way.
 test/mjsunit/array-isarray.js
 
+# Array.prototype.sort skips sparse holes on plain array-like objects and sorts
+# {length: 2**31, 0: 1} per ECMA-262. V8 expects RangeError for that length.
+test/mjsunit/regress/regress-576897250.js
+
 # These tests expect V8's implementation limits on parameter or argument
 # counts. Ekuma accepts the generated function and arrow parameter lists,
 # spread arguments to bind and ordinary calls, and the captures passed to a
@@ -449,11 +460,6 @@ test/mjsunit/arguments-indirect.js
 # V8's Function.prototype.caller getter returns null for a foreign sloppy
 # function. Ekuma's getter throws a TypeError.
 test/mjsunit/regress/regress-523431532.js
-
-# The element's toLocaleString returns an array. ToString of that result calls
-# join, which can finish by converting the element to [object Object]. V8
-# elides the nested array as a cycle.
-test/mjsunit/array-tolocalestring.js
 
 # Number::toString uses the shortest significand that rounds to the original
 # Number. V8's expected base-5 string rounds to a different Number.
@@ -1274,6 +1280,7 @@ test/webkit/regexp-compile.js
 # and prints the caller getter as a named native function.
 test/webkit/fast/js/basic-strict-mode.js
 
-# Ekuma parses "1 January -1 UTC" as year -1. V8 expects an invalid date
-# and a RangeError from toISOString().
+# Ekuma passes WebKit's assertion by parsing "1 January -1 UTC" as year -1
+# (-000001-01-01T00:00:00.000Z). The output differs only from V8's checked-in
+# expected file, which records V8's own FAIL (RangeError: Invalid time value).
 test/webkit/fast/js/date-toisostring.js
