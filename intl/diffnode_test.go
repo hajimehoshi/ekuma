@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +27,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -1954,7 +1957,8 @@ func numberFormatOuterPluralOnlyDiff(method string, ekumaRes, nodeRes diffNodeRe
 		for prefix > 0 && er[prefix-1] != ' ' && er[prefix-1] != '\u00a0' {
 			prefix--
 		}
-		if prefix == 0 {
+		// A unit before the number has no space before it (e.g. Hausa "bytes 1").
+		if prefix == 0 && (!unicode.IsLetter(er[0]) || !unicode.IsLetter(nr[0])) {
 			return false
 		}
 		suffix := 0
@@ -2125,7 +2129,7 @@ func trYMDZeroPadOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
 		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
 			return false
 		}
-		return es != ns && stripDateZeroPad(ns) == es
+		return es != ns && stripDateZeroPad(ns) == stripDateZeroPad(es)
 	case "formatToParts", "formatRangeToParts":
 		type part struct {
 			Type   string `json:"type"`
@@ -2572,12 +2576,18 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if ok0 && ok1 && neg0 != neg1 && icuSignDisplayRangeNotCollapsed(c.Method, requireZero, ekumaRes, nodeRes) {
 				return "icu-formatRange-signDisplay-approx"
 			}
+			m0, _ := argMagnitudeFloat(c.Args[0])
+			m1, _ := argMagnitudeFloat(c.Args[1])
+			mustBeZero := opts["signDisplay"] != "never" || max(m0, m1) < 1e-9
+			if ok0 && ok1 && neg0 != neg1 && icuRangeKeepsSuppressedSigns(c.Method, mustBeZero, ekumaRes, nodeRes) {
+				return "icu-formatRange-signDisplay-approx"
+			}
 		}
 		// ECMA-402 FormatApproximately emits approximatelySign even for parenthesized
 		// negative accounting currency patterns (e.g. "~($1.00)"), whereas ICU drops it ("($1.00)").
 		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
 			opts["style"] == "currency" && opts["currencySign"] == "accounting" &&
-			icuAccountingApproximatelySignDropped(c.Method, ekumaRes, nodeRes) {
+			icuApproximatelySignDropped(c.Method, ekumaRes, nodeRes) {
 			return "icu-formatRange-accounting-approximately-sign"
 		}
 		// V8/ICU collapses formatRange on a high-precision decimal string whose float64 value
@@ -2587,13 +2597,13 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			v8FormatRangeStringDecimalCollapse(c.Method, c.Args, ekumaRes, nodeRes) {
 			return "v8-formatRange-string-decimal-precision"
 		}
-		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
-		// operand e, affecting unit/currency plural selection (e.g. French 5e-324 -> "many" instead of "one").
+		// ICU passes scientific/engineering exponents into LDML's compact-exponent operand e,
+		// affecting unit/currency plural selection (e.g. French 5e-324 -> "many" instead of "one").
 		if c.Method != "resolvedOptions" &&
 			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
 			(opts["notation"] == "scientific" || opts["notation"] == "engineering") &&
-			hasSubUnitNonZeroFloat(c.Args) {
-			return "icu-unit-scientific-negative-exp-plural"
+			(hasSubUnitNonZeroFloat(c.Args) || hasMillionMagnitude(c.Args)) {
+			return "icu-unit-scientific-exp-plural"
 		}
 		// ICU compact NumberFormatter selects outer unit/currency plurals from unshifted/unrounded
 		// operands (diverging from Intl.PluralRules, e.g. sl-SI "evri" vs "evrov", ru-RU "метр" vs "метров").
@@ -2614,14 +2624,73 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		// whereas ICU's UNUM_RANGE_COLLAPSE_AUTO collapses compact affixes (e.g. "3–5 thousand")
 		// and counts Bidi_Control marks as code points (collapsing "\u061c-", "\u200e-", "\u200e¥", "٪\u061c").
 		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
-			icuNumberRangeCollapseDiff(c.Method, opts, ekumaRes, nodeRes) {
+			(icuNumberRangeCollapseDiff(c.Method, opts, ekumaRes, nodeRes) || icuCompactRangeCollapsed(c.Method, opts, ekumaRes, nodeRes)) {
 			return "icu-formatRange-ambiguous-collapse (docs/behavior.md)"
 		}
 		// ICU NumberRangeFormatter swaps leading collapsed unit+RLM and LRM+sign on Hebrew narrow unit ranges.
 		if hasHebrewPrefix(locales) && opts["style"] == "unit" &&
 			(c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
-			hebrewUnitSignOrderDiff(c.Method, ekumaRes, nodeRes) {
+			(hebrewUnitSignOrderDiff(c.Method, ekumaRes, nodeRes) || sameTokens(c.Method, ekumaRes, nodeRes)) {
 			return "icu-formatRange-he-unit-sign-order"
+		}
+		// A collapsed sign and the plural form of a missing CLDR plural range pair can combine
+		// (e.g. "+0.5 – +0.04" with the singular unit vs "+0.5–0.04" with the plural), and some
+		// plural forms differ only in their space (e.g. Turkish Celsius).
+		if opts["style"] == "unit" &&
+			(c.Method == "formatRange" || c.Method == "formatRangeToParts") {
+			es, eOK := formattedText(c.Method, ekumaRes)
+			ns, nOK := formattedText(c.Method, nodeRes)
+			if eOK && nOK && slices.Equal(digitRuns(es), digitRuns(ns)) &&
+				(hasHebrewPrefix(locales) || strings.ReplaceAll(asciiSpaces(es), " ", "") == strings.ReplaceAll(asciiSpaces(ns), " ", "")) {
+				return "icu-formatRange-plural-range-default (diff-known.txt)"
+			}
+		}
+		if opts["notation"] == "compact" && c.Method != "resolvedOptions" {
+			es, eOK := formattedText(c.Method, ekumaRes)
+			ns, nOK := formattedText(c.Method, nodeRes)
+			if eOK && nOK && es != ns {
+				esSpace, nsSpace := asciiSpaces(es), asciiSpaces(ns)
+				// ICU DecimalQuantity overflows on huge floats when selecting the plural form of a
+				// long compact pattern (e.g. French "billions" vs "billion"), and V8 loses the
+				// precision of huge BigInts.
+				if opts["compactDisplay"] == "long" && (hasHugeFloat(c.Args) || hasHugeBigInt(c.Args)) &&
+					slices.Equal(digitRuns(esSpace), digitRuns(strings.ReplaceAll(nsSpace, "1 millier", "mille"))) {
+					return "icu-compact-huge-number-plural"
+				}
+				// ICU tests the unrounded number for the exact-value pattern of CLDR (count="1"),
+				// so that 999.9 is "1 millier" and 1000 is "mille" in French.
+				if opts["compactDisplay"] == "long" && hasLanguagePrefix(locales, "fr") &&
+					strings.Contains(nsSpace, "1 millier") {
+					// The unit of a range can also have the plural form of a missing CLDR pair.
+					exact := strings.ReplaceAll(nsSpace, "1 millier", "mille")
+					if exact == esSpace || opts["style"] == "unit" && pluralWordOnlyDiff(esSpace, exact) {
+						return "icu-compact-exact-pattern-unrounded"
+					}
+				}
+				if nodeOlderThanCLDR49 && opts["style"] == "currency" {
+					// CLDR 49 vs Node CLDR < 49: Hausa (ha) compact currency dropped the space ("¤0T").
+					if hasLanguagePrefix(locales, "ha") && strings.ReplaceAll(esSpace, " ", "") == strings.ReplaceAll(nsSpace, " ", "") {
+						return "cldr49-drift-ha-compact-currency-space"
+					}
+					// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) compact currency for one thousand
+					// updated from "0K" to "0 \u05d0\u05f3".
+					if hasHebrewPrefix(locales) && strings.ReplaceAll(es, "\u00a0\u05d0\u05f3", "K") == ns {
+						return "cldr49-drift-he-compact-currency-thousand"
+					}
+					// CLDR 49 vs Node CLDR < 49: Persian (fa) compact currency for one thousand
+					// updated to "0K¤".
+					if hasLanguagePrefix(locales, "fa") && strings.Count(es, "K") > strings.Count(ns, "K") &&
+						slices.Equal(digitRuns(es), digitRuns(ns)) {
+						return "cldr49-drift-fa-compact-currency-thousand"
+					}
+				}
+			}
+		}
+		// Arabic and Hebrew unit patterns for one or two omit "{0}" (e.g. "ثانية"); ICU drops the
+		// sign with the number whereas Ekuma preserves it.
+		if opts["style"] == "unit" && (hasLanguagePrefix(locales, "ar") || hasHebrewPrefix(locales)) &&
+			omitsLeadingSigns(c.Method, ekumaRes, nodeRes) {
+			return "icu-numberformat-omits-number-sign"
 		}
 		// CLDR 49 vs Node CLDR < 49: Persian (fa) currency accounting pattern moved currency
 		// symbol after the number.
@@ -2661,7 +2730,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			a, okA := argFloat(c.Args[0])
 			b, okB := argFloat(c.Args[1])
 			if okA && okB && !math.IsNaN(a) && !math.IsNaN(b) && !math.IsInf(a, 0) && !math.IsInf(b, 0) {
-				if math.Abs(a) == math.Abs(b) {
+				maxFraction := 3
+				if m, ok := argFloat(opts["maximumFractionDigits"]); ok {
+					maxFraction = int(m)
+				}
+				if math.Abs(a) == math.Abs(b) ||
+					opts["maximumSignificantDigits"] == nil && opts["minimumSignificantDigits"] == nil &&
+						opts["notation"] != "scientific" && opts["notation"] != "engineering" &&
+						math.Abs(math.Abs(a)-math.Abs(b)) <= math.Pow10(-maxFraction) && string(nodeRes.Value) == `"other"` {
 					return "pluralrules-selectRange-unsigned-identity (pluralrules.go)"
 				}
 				if math.Abs(a) <= 1e-100 && math.Abs(b) <= 1e-100 &&
@@ -2672,15 +2748,19 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				}
 			}
 		}
-		// UTS #35 Part 3 §5.1.3 defaults missing CLDR plural range pairs (e.g. French other..one
-		// or one..many) and all ordinal ranges to the end category, whereas ICU returns "other"
+		// UTS #35 Part 3 §5.1.3 defaults missing CLDR plural range pairs (e.g. French one..many
+		// or Hindi other..one) and all ordinal ranges to the end category, whereas ICU returns "other"
 		// (see intl/testdata/diff-known.txt).
 		if c.Method == "selectRange" && string(nodeRes.Value) == `"other"` &&
 			isNonOtherPluralCategory(string(ekumaRes.Value)) {
-			if opts["type"] == "ordinal" ||
-				(hasLanguagePrefix(locales, "fr") && (string(ekumaRes.Value) == `"one"` || string(ekumaRes.Value) == `"many"`)) {
+			if opts["type"] == "ordinal" || lacksPluralRangePair(locales, strings.Trim(string(ekumaRes.Value), `"`)) {
 				return "pluralrules-selectRange-missing-cldr-pair (diff-known.txt)"
 			}
+		}
+		// V8 converts a decimal string to a float64 before selecting its plural category, losing
+		// digits that maximumFractionDigits keeps (e.g. "1.00000000000000000001" -> "one").
+		if (c.Method == "select" || c.Method == "selectRange") && hasInexactDecimalString(c.Args) {
+			return "v8-pluralrules-string-decimal-precision"
 		}
 		// V8 includes "jbo" (canonical form of "art-lojban") in PluralRules AvailableLocales
 		// even though CLDR has no main locale for jbo; Ekuma falls back to default locale.
@@ -2695,12 +2775,12 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if (c.Method == "select" || c.Method == "selectRange") && hasHugeFloat(c.Args) {
 			return "icu-pluralrules-huge-float-overflow"
 		}
-		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
-		// operand e, causing "e != 0..5" rules (fr/es/ca) to return "many" for |x| < 1.
+		// ICU passes scientific/engineering exponents into LDML's compact-exponent operand e,
+		// causing "e != 0..5" rules (fr/es/ca) to return "many" for |x| < 1 and |x| >= 1e6.
 		if (c.Method == "select" || c.Method == "selectRange") &&
 			(opts["notation"] == "scientific" || opts["notation"] == "engineering") &&
-			hasSubUnitNonZeroFloat(c.Args) {
-			return "icu-pluralrules-scientific-negative-exp"
+			(hasSubUnitNonZeroFloat(c.Args) || hasMillionMagnitude(c.Args)) {
+			return "icu-pluralrules-scientific-exp"
 		}
 		// Implementation-defined AvailableLocales granularity in PluralRules (V8 strips to
 		// language-only tags like "pl", "fr", "sr"), plus V8 omitting
@@ -2780,18 +2860,18 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				(opts["style"] == "short" || opts["style"] == "narrow") {
 				return "cldr49-drift-he-second-short"
 			}
-			// CLDR 49 vs Node CLDR < 49: Hebrew numeric:"auto" +1 year/month updated across styles
-			// ("בשנה הבאה" vs "השנה הבאה", "בחודש הבא" vs "החודש הבא").
-			if hasHebrewPrefix(locales) && opts["numeric"] == "auto" &&
-				(unit == "year" || unit == "years" || unit == "month" || unit == "months") {
-				if f, ok := argFloat(c.Args[0]); ok && f == 1 {
-					ev := string(ekumaRes.Value)
-					nv := string(nodeRes.Value)
-					if strings.ReplaceAll(ev, "בחודש הבא", "החודש הבא") == nv ||
-						strings.ReplaceAll(ev, "בשנה הבאה", "השנה הבאה") == nv {
-						return "cldr49-drift-he-auto-next-year-month"
-					}
+			// CLDR 49 vs Node CLDR < 49: Hebrew numeric:"auto" names of the last and next year, month
+			// and week updated across styles ("בשנה הבאה" vs "השנה הבאה").
+			if hasHebrewPrefix(locales) && opts["numeric"] == "auto" {
+				if f, ok := argFloat(c.Args[0]); ok && (f == 1 || f == -1) &&
+					strings.NewReplacer("בשנה", "השנה", "בחודש", "החודש", "בשבוע", "השבוע").Replace(string(ekumaRes.Value)) == string(nodeRes.Value) {
+					return "cldr49-drift-he-auto-adjacent-period"
 				}
+			}
+			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) short name of the next year updated.
+			if hasLanguagePrefix(locales, "sl") && opts["style"] == "short" && opts["numeric"] == "auto" &&
+				strings.ReplaceAll(string(ekumaRes.Value), "nasl. leto", "naslednje leto") == string(nodeRes.Value) {
+				return "cldr49-drift-sl-short-next-year"
 			}
 			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) narrow/short year updated to "l.".
 			if hasLanguagePrefix(locales, "sl") && opts["style"] == "narrow" &&
@@ -2823,6 +2903,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			return "cldr49-drift-de-eor-collation"
 		}
 		if c.Method == "resolvedOptions" {
+			tagCollationDropped := v8CollationOptionDropsTag(locales, opts, ekumaRes, nodeRes)
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
 				es, eOK := ev.(string)
 				ns, nOK := nv.(string)
@@ -2849,12 +2930,11 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 						return true
 					}
 					// Older Node/V8 (e.g. Node 24) leaks -u-kf-* into resolvedOptions().locale even
-					// when options.caseFirst overrides it, and treats options.collation:"default" as
-					// overriding -u-co-* from the locale tag.
+					// when options.caseFirst overrides it.
 					if optKf, _ := opts["caseFirst"].(string); optKf != "" && nExt != eExt && removeUnicodeExtKey(nExt, "kf") == eExt {
 						return true
 					}
-					if opts["collation"] == "default" && opts["usage"] != "search" && eExt != nExt && removeUnicodeExtKey(eExt, "co") == nExt {
+					if tagCollationDropped && removeUnicodeExtKey(eExt, "co") == nExt {
 						return true
 					}
 				case "collation":
@@ -2862,11 +2942,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					if ev == "default" && hasLanguagePrefix(locales, "zh") && (nv == "pinyin" || nv == "stroke") {
 						return true
 					}
-					// Older Node/V8 (e.g. Node 24) treats options.collation:"default" as overriding
-					// a valid -u-co-* extension from the locale tag.
-					if opts["collation"] == "default" && opts["usage"] != "search" && nv == "default" && ev != "default" && hasLocaleUnicodeExt(locales, "co-"+es) {
+					// Older Node/V8 (e.g. Node 24) reports an explicitly requested "pinyin" as "default" on zh.
+					if opts["collation"] == "pinyin" && opts["usage"] != "search" && ev == "pinyin" && nv == "default" && hasLanguagePrefix(locales, "zh") {
 						return true
 					}
+					return tagCollationDropped
+				case "caseFirst":
+					// Danish sorts uppercase first only in its default collation, which V8 falls back to.
+					return tagCollationDropped && hasLanguagePrefix(locales, "da") && opts["caseFirst"] == nil && ev == "false" && nv == "upper"
 				}
 				return false
 			}) {
@@ -3014,11 +3097,57 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if c.Method == "formatRangeToParts" && formatRangeToPartsLiteralMergeOnly(ekumaRes, nodeRes) {
 				return "datetimeformat-formatRangeToParts-literal-merge"
 			}
+			// ICU marks a field that only the end has (e.g. its month) as shared.
+			if c.Method == "formatRangeToParts" && formatRangeToPartsSourceOnlyDiff(ekumaRes, nodeRes) {
+				return "icu-formatRangeToParts-date-source-bug"
+			}
 			if hasNamedTZ && hasExtremeTimestamp(c.Args) && isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, true) {
 				return "datetimeformat-formatRange-extreme-date-metazone"
 			}
 			if formatRangePunctuationOrSpaceOnly(c.Method, ekumaRes, nodeRes) {
 				return "datetimeformat-formatRange-punctuation-or-space (docs/behavior.md)"
+			}
+			// ICU formats the endpoints with the locale's own width of a field whereas Ekuma keeps
+			// the requested "2-digit" as in the resolved single-date pattern.
+			if opts["month"] == "2-digit" || opts["day"] == "2-digit" || opts["dateStyle"] != nil {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && es != ns && stripZeroPad(asciiSpaces(es)) == stripZeroPad(asciiSpaces(ns)) {
+					return "datetimeformat-formatRange-requested-width (docs/behavior.md)"
+				}
+			}
+			// Ekuma appends a missing day to a year with CLDR's appendItems pattern ("’19 (day: 13)")
+			// whereas ICU writes the bare number ("13 19").
+			if hasEnglishOrDefault(locales) && opts["year"] != nil && opts["month"] == nil && opts["day"] == nil {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && strings.Contains(es, "(day: ") &&
+					slices.Equal(tokens(strings.ReplaceAll(es, "(day: ", "(")), tokens(ns)) {
+					return "icu-formatRange-day-append-item"
+				}
+			}
+			// ICU writes the short name of a zone in a same-day range of a date and a time that
+			// requests the long one ("UTC" vs "Coordinated Universal Time").
+			if (opts["timeStyle"] == "full" || opts["timeZoneName"] == "long") && hasEnglishOrDefault(locales) {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && strings.Contains(es, "Coordinated Universal Time") &&
+					strings.ReplaceAll(asciiSpaces(es), "Coordinated Universal Time", "UTC") == asciiSpaces(ns) {
+					return "icu-formatRange-same-day-short-zone"
+				}
+			}
+			// ICU adds the day to Polish ranges of a month with a time.
+			if hasLanguagePrefix(locales, "pl") && opts["month"] != nil && opts["day"] == nil && opts["hour"] != nil &&
+				addsDays(c, opts, ekumaRes, nodeRes) {
+				return "icu-formatRange-pl-adds-day"
+			}
+			// ICU omits the end month of Persian calendar ranges of a month name and a year.
+			if hasLanguagePrefix(locales, "fa") && opts["year"] != nil && opts["day"] == nil && opts["month"] != nil &&
+				lacksOnlyTokens(c.Method, ekumaRes, nodeRes) {
+				return "icu-formatRange-persian-omits-end-month"
+			}
+			if icuFormatRangeSecondsOmitsDateFields(c, opts, ekumaRes, nodeRes) {
+				return "icu-formatRange-seconds-omits-date-fields (docs/behavior.md)"
 			}
 		}
 		// Ekuma returns modern canonical IANA time zone names (Asia/Kolkata), whereas ICU
@@ -3035,6 +3164,10 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					es, eOK := ev.(string)
 					ns, nOK := nv.(string)
 					return eOK && nOK && isMoreSpecificLocaleTag(es, ns)
+				}
+				// V8 omits the year from resolvedOptions where the CLDR pattern has the week-year "Y".
+				if k == "year" && eHas && !nHas && opts["year"] != nil && hasLanguagePrefix(locales, "de") {
+					return true
 				}
 				// V8 omits era from resolvedOptions on ja-JP-u-ca-japanese even when formatted.
 				if k == "era" && eHas && !nHas && ev == "short" && hasLanguagePrefix(locales, "ja") {
@@ -3061,6 +3194,15 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			}
 		}
 		if nodeOlderThanCLDR49 {
+			// CLDR 49 vs Node CLDR < 49: many locales added a generic long name of the British
+			// metazone ("British Time") where CLDR 48 used the region ("United Kingdom Time").
+			if opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && slices.Equal(digitRuns(es), digitRuns(ns)) {
+					return "cldr49-drift-london-generic"
+				}
+			}
 			// CLDR 49 vs Node CLDR < 49: English 2-digit year patterns added leading U+2019 ("’yy").
 			// art-lojban / jbo is unsupported in DateTimeFormat and falls back to default en-US.
 			if opts["year"] == "2-digit" &&
@@ -3068,12 +3210,22 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				enTwoDigitYearApostropheOnly(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-en-two-digit-year"
 			}
+			// The offset name of London in winter can differ at the same time (docs/behavior.md).
+			if opts["year"] == "2-digit" && opts["timeZone"] == "Europe/London" && hasNamedTZ {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && strings.NewReplacer("\u2019", "", "GMT+0", "GMT").Replace(asciiSpaces(es)) == asciiSpaces(ns) {
+					return "cldr49-drift-en-two-digit-year"
+				}
+			}
 			// CLDR 49 vs Node CLDR < 49: Serbian (sr/sh) weekday separator, yMMMMd ("d. MMM y."),
 			// M ("L."), MMdd ("d.M."), MMMdd ("d.MMM"), and GyM/GyMd ("d.M.y. GGGGG") patterns.
 			if (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) &&
 				(opts["weekday"] != nil || opts["era"] != nil || opts["month"] == "2-digit" ||
 					(opts["month"] == "short" && opts["day"] == "2-digit") ||
 					(opts["month"] == "numeric" && opts["day"] == "2-digit" && trYMDZeroPadOnly(c.Method, ekumaRes, nodeRes)) ||
+					(opts["month"] == "narrow" && opts["day"] == "2-digit" && sameTokens(c.Method, ekumaRes, nodeRes)) ||
+					(opts["month"] == "numeric" && opts["day"] == nil && opts["year"] == nil && sameTokens(c.Method, ekumaRes, nodeRes)) ||
 					(opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil) ||
 					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["dateStyle"] == "long") ||
 					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && hasExtremeTimestamp(c.Args) && trYMDZeroPadOnly(c.Method, ekumaRes, nodeRes))) {
@@ -3086,6 +3238,10 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			// CLDR 49 vs Node CLDR < 49: Korean (ko) Ehm "(E)" and yMd ("y/M/d" vs "y. M. d.").
 			if hasLanguagePrefix(locales, "ko") && ((opts["weekday"] != nil && opts["hour"] != nil) || (opts["dateStyle"] == nil && opts["timeStyle"] == nil && opts["month"] != "long" && opts["month"] != "short" && opts["month"] != "narrow")) {
 				return "cldr49-drift-ko-date-pattern"
+			}
+			// CLDR 49 vs Node CLDR < 49: Korean (ko) yMMMEd and yMMMMEd ("(E)").
+			if hasLanguagePrefix(locales, "ko") && opts["weekday"] != nil && sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-ko-weekday-parentheses"
 			}
 			// CLDR 49 vs Node CLDR < 49: Catalan (ca) yMMMd uses "'del' y" and Europe/London daylight name.
 			if hasLanguagePrefix(locales, "ca") && opts["month"] != nil {
@@ -3102,6 +3258,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if hasLanguagePrefix(locales, "ar") && opts["era"] != nil && opts["year"] != nil {
 				return "cldr49-drift-ar-era-order"
 			}
+			if hasLanguagePrefix(locales, "ar") && rangeCrossesEras(c, opts) && sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-ar-era-order"
+			}
 			// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) interval patterns added "ב" before month,
 			// and Europe/London daylight name updated ("שעון בריטניה (קיץ)").
 			if hasHebrewPrefix(locales) {
@@ -3114,6 +3273,10 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			}
 			// CLDR 49 vs Node CLDR < 49: Greek (el) GyMMMM uses "MMMM y G" (genitive month)
 			// and GyM added "M/y G" (CLDR 48 inherited root "G y-MM").
+			// GyMEd changed to "E dd/MM/y G".
+			if hasLanguagePrefix(locales, "el") && opts["era"] != nil && opts["weekday"] != nil && sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-el-gyMEd"
+			}
 			if hasLanguagePrefix(locales, "el") && opts["era"] != nil && opts["month"] == "long" && opts["year"] != nil {
 				return "cldr49-drift-el-gyMMMM"
 			}
@@ -3140,6 +3303,15 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, c.Method == "formatRange" || c.Method == "formatRangeToParts") {
 				return "cldr49-drift-zh-hant-short-tz"
 			}
+			// The short generic abbreviations (ET/CT/MT/PT) fall back to the location ("紐約時間").
+			if hasLanguagePrefix(locales, "zh-hant") && opts["timeZoneName"] == "shortGeneric" {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && es != ns &&
+					regexp.MustCompile(`\p{Han}+時間`).ReplaceAllString(es, "ZONE") == regexp.MustCompile(`\b[ECMP]T\b`).ReplaceAllString(ns, "ZONE") {
+					return "cldr49-drift-zh-hant-short-generic-tz"
+				}
+			}
 			// CLDR 49 vs Node CLDR < 49: de-CH Europe/London longGeneric ("Britische Zeit").
 			if hasLanguagePrefix(locales, "de") && opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" {
 				return "cldr49-drift-de-ch-london-generic"
@@ -3157,10 +3329,46 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				haYearCommaOnly(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-ha-gyMMMMd-comma"
 			}
+			// CLDR 49 vs Node CLDR < 49: Hausa (ha) added GyMd ("d/M/y G").
+			if hasLanguagePrefix(locales, "ha") && (opts["era"] != nil || rangeCrossesEras(c, opts)) && sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-ha-gyMd"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hausa (ha) yMMMMd reordered to "y, MMMM d", which only ranges
+			// of a date and a time use for dateStyle:"long".
+			if hasLanguagePrefix(locales, "ha") && (opts["dateStyle"] == "long" || opts["month"] == "long") &&
+				sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-ha-yMMMMd-order"
+			}
+			// CLDR 49 vs Node CLDR < 49: Polish (pl) generic location format dropped the colon
+			// ("czas {0}" vs "czas: {0}").
+			if hasLanguagePrefix(locales, "pl") && hasNamedTZ &&
+				strings.ReplaceAll(string(nodeRes.Value), "czas: ", "czas ") == string(ekumaRes.Value) {
+				return "cldr49-drift-pl-region-format"
+			}
 			// CLDR 49 vs Node CLDR < 49: Polish (pl) Europe/London daylight name lowercased ("brytyjski czas letni").
 			if hasLanguagePrefix(locales, "pl") && opts["timeZone"] == "Europe/London" && hasNamedTZ &&
 				strings.ReplaceAll(string(ekumaRes.Value), "brytyjski czas letni", "Brytyjski czas letni") == string(nodeRes.Value) {
 				return "cldr49-drift-pl-london-daylight"
+			}
+			// CLDR 49 vs Node CLDR < 49: Greek (el) GyMMM uses the genitive "MMM" ("Ιουν" vs "Ιούν").
+			if hasLanguagePrefix(locales, "el") && opts["era"] != nil && opts["month"] == "short" {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				if eOK && nOK && strings.NewReplacer("Μάρ", "Μαρ", "Μάι", "Μαΐ", "Ιούν", "Ιουν", "Ιούλ", "Ιουλ", "Αύγ", "Αυγ", "Νοέ", "Νοε").Replace(ns) == es {
+					return "cldr49-drift-el-gyMMM"
+				}
+			}
+			// CLDR 49 vs Node CLDR < 49: Russian (ru) date ranges with an era use an em dash and
+			// repeat "г." instead of ending in "гг.".
+			if hasLanguagePrefix(locales, "ru") && opts["era"] != nil && (c.Method == "formatRange" || c.Method == "formatRangeToParts") {
+				es, eOK := formattedText(c.Method, ekumaRes)
+				ns, nOK := formattedText(c.Method, nodeRes)
+				normalize := func(s string) string {
+					return strings.NewReplacer(" г. — ", " – ", " — ", " – ", " гг. ", " г. ").Replace(asciiSpaces(s))
+				}
+				if eOK && nOK && normalize(es) == normalize(ns) {
+					return "cldr49-drift-ru-era-range"
+				}
 			}
 			// CLDR 49 vs Node CLDR < 49: Greek (el) Europe/London longGeneric ("Ώρα Βρετανίας").
 			if hasLanguagePrefix(locales, "el") && opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" &&
@@ -3169,11 +3377,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			}
 			// CLDR 49 vs Node CLDR < 49: Traditional Chinese (zh-Hant) yMMMMEd added space before weekday ("y年M月d日 E").
 			if hasLanguagePrefix(locales, "zh") && opts["month"] == "long" && opts["day"] != nil && opts["weekday"] != nil && opts["year"] != nil &&
-				strings.ReplaceAll(string(ekumaRes.Value), "日 星期", "日星期") == string(nodeRes.Value) {
+				sameTextWithoutSpaces(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-zh-hant-yMMMMEd-space"
 			}
 			// CLDR 49 vs Node CLDR < 49: Swedish (sv) GyMEd updated to "E, y-MM-dd GGGGG".
 			if hasLanguagePrefix(locales, "sv") && opts["era"] != nil && opts["year"] != nil && opts["month"] != nil && opts["day"] != nil && opts["weekday"] != nil {
+				return "cldr49-drift-sv-gyMEd"
+			}
+			if hasLanguagePrefix(locales, "sv") && opts["weekday"] != nil && rangeCrossesEras(c, opts) && sameTokens(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-sv-gyMEd"
 			}
 			// CLDR 49 vs Node CLDR < 49: Turkish (tr) GyM era moved before month/year ("G M/y").
@@ -3184,11 +3395,26 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if hasLanguagePrefix(locales, "de") && opts["era"] != nil && opts["year"] != nil && opts["month"] == "long" && opts["day"] != nil && opts["weekday"] != nil {
 				return "cldr49-drift-de-gyMMMMEd"
 			}
+			// CLDR 49 vs Node CLDR < 49: Swiss German (de-CH) added GyMEd ("E, MM.dd.Y G").
+			if hasLanguagePrefix(locales, "de-ch") && opts["weekday"] != nil && (opts["month"] == "numeric" || opts["month"] == "2-digit") &&
+				(opts["era"] != nil || rangeCrossesEras(c, opts)) && strings.Contains(string(ekumaRes.Value), "Chr.") {
+				return "cldr49-drift-de-ch-gyMEd"
+			}
+			// The same pattern applies to a range across eras of a full date with a time.
+			if hasLanguagePrefix(locales, "de") && (opts["dateStyle"] == "full" || opts["month"] == "long" && opts["weekday"] != nil) &&
+				rangeCrossesEras(c, opts) && strings.Contains(string(ekumaRes.Value), "Chr.") {
+				return "cldr49-drift-de-gyMMMMEd"
+			}
 			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) updated GyM to "M/y G" (CLDR 48 used "MMM y G").
 			if hasLanguagePrefix(locales, "sl") && opts["era"] != nil && opts["year"] != nil &&
 				(opts["month"] == "numeric" || opts["month"] == "2-digit") && opts["day"] == nil && opts["weekday"] == nil &&
-				slGyMNumericVsAbbrevMonth(c.Method, ekumaRes, nodeRes) {
+				(slGyMNumericVsAbbrevMonth(c.Method, ekumaRes, nodeRes) || slGyMRange(c.Method, ekumaRes, nodeRes)) {
 				return "cldr49-drift-sl-gyM"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hindi (hi) GyMMMM moved the era to the end ("MMMM y G").
+			if hasLanguagePrefix(locales, "hi") && opts["era"] != nil && opts["month"] == "long" && opts["day"] == nil &&
+				sameTokens(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-hi-gyMMMM-era-order"
 			}
 			// CLDR 49 vs Node CLDR < 49: Hindi (hi) added comma after month in yMMMMd/GyMMMMd ("d MMMM, y").
 			if hasLanguagePrefix(locales, "hi") && opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil &&
@@ -4711,6 +4937,78 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		t.Errorf("Collator resolvedOptions unrequested collation: expected no allowlist match, got %q", got)
 	}
 
+	collUnsupported := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "da-u-co-eor",
+		Options: map[string]any{
+			"collation": "phonebk",
+			"usage":     "sort",
+		},
+	}
+	collUnsupportedNode := okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "da"})
+	if got := classifyDocumentedDiff(
+		collUnsupported,
+		okJSON(map[string]any{"caseFirst": "false", "collation": "eor", "locale": "da-u-co-eor"}),
+		collUnsupportedNode,
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions unsupported collation option: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(
+		collUnsupported,
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "da"}),
+		collUnsupportedNode,
+		meta48,
+	); got != "" {
+		t.Errorf("Collator resolvedOptions wrong default caseFirst: expected no allowlist match, got %q", got)
+	}
+
+	collPinyin := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "zh-Hans-CN",
+		Options: map[string]any{
+			"collation": "pinyin",
+			"usage":     "sort",
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collPinyin,
+		okJSON(map[string]any{"collation": "pinyin", "locale": "zh-Hans-CN"}),
+		okJSON(map[string]any{"collation": "default", "locale": "zh-Hans-CN"}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions requested pinyin: expected allowlist match")
+	}
+
+	rangeSeconds := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatRange",
+		Locales: "en-GB",
+		Options: map[string]any{
+			"year":     "2-digit",
+			"month":    "2-digit",
+			"day":      "numeric",
+			"hour":     "numeric",
+			"minute":   "2-digit",
+			"second":   "2-digit",
+			"timeZone": "-04:00",
+		},
+		Args: []any{-8640000000000000.0, 2504991173805.0},
+	}
+	rangeSecondsNode := okJSON("19/04/22, 20:00:00 \u2013 18/05/49, 18:52:53")
+	if got := classifyDocumentedDiff(rangeSeconds, okJSON("19/04/22 BC, 20:00:00 \u2013 18/05/49 AD, 18:52:53"), rangeSecondsNode, meta48); got == "" {
+		t.Errorf("formatRange seconds across eras: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(rangeSeconds, okJSON("19/04/22 BC, 20:00:00 \u2013 18/05/49 AD, 18:52:54"), rangeSecondsNode, meta48); got != "" {
+		t.Errorf("formatRange seconds with a wrong time: expected no allowlist match, got %q", got)
+	}
+	rangeSeconds.Args = []any{0.0, 2504991173805.0}
+	if got := classifyDocumentedDiff(rangeSeconds, okJSON("19/04/22 AD, 20:00:00 \u2013 18/05/49 AD, 18:52:53"), rangeSecondsNode, meta48); got != "" {
+		t.Errorf("formatRange seconds within an era: expected no allowlist match, got %q", got)
+	}
+
 	nfSignNever := diffNodeCase{
 		API:     "NumberFormat",
 		Method:  "formatRangeToParts",
@@ -4783,16 +5081,149 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	if got := classifyDocumentedDiff(prFrCompactRange, okJSON("few"), okJSON("other"), meta48); got != "" {
 		t.Errorf("PluralRules fr-FR unexpected category: expected no allowlist match, got %q", got)
 	}
+
+	// 10. Rules that compare the words and numbers of the outputs must reject a wrong one.
+	for _, tt := range []struct {
+		name    string
+		api     string
+		method  string
+		locales string
+		options map[string]any
+		args    []any
+		ekuma   string
+		node    string
+		wrong   string
+	}{
+		{
+			name:    "plural rules exponent",
+			api:     "PluralRules",
+			method:  "select",
+			locales: "fr",
+			options: map[string]any{
+				"notation": "engineering",
+			},
+			args:  []any{1234567},
+			ekuma: "other",
+			node:  "many",
+		},
+		{
+			name:    "plural rules string precision",
+			api:     "PluralRules",
+			method:  "select",
+			locales: "en",
+			options: map[string]any{
+				"maximumFractionDigits": 20,
+			},
+			args:  []any{"1.00000000000000000001"},
+			ekuma: "other",
+			node:  "one",
+		},
+		{
+			name:    "suppressed signs",
+			api:     "NumberFormat",
+			method:  "formatRange",
+			locales: "th",
+			options: map[string]any{
+				"signDisplay": "never",
+				"style":       "unit",
+				"unit":        "meter",
+			},
+			args:  []any{-1, 1.005},
+			ekuma: "~1ม.",
+			node:  "1-1ม.",
+			wrong: "~2ม.",
+		},
+		{
+			name:    "approximately sign",
+			api:     "NumberFormat",
+			method:  "formatRange",
+			locales: "fr",
+			options: map[string]any{
+				"currency":     "EUR",
+				"currencySign": "accounting",
+				"style":        "currency",
+			},
+			args:  []any{-1, -1},
+			ekuma: "≃(1,00 €)",
+			node:  "(1,00 €)",
+			wrong: "≃(2,00 €)",
+		},
+		{
+			name:    "requested width",
+			api:     "DateTimeFormat",
+			method:  "formatRange",
+			locales: "en",
+			options: map[string]any{
+				"day":      "2-digit",
+				"hour":     "numeric",
+				"timeZone": "UTC",
+			},
+			args:  []any{0, 3600000},
+			ekuma: "01, 12 – 1 AM",
+			node:  "1, 12 – 1 AM",
+			wrong: "02, 12 – 1 AM",
+		},
+		{
+			name:    "Polish day",
+			api:     "DateTimeFormat",
+			method:  "formatRange",
+			locales: "pl",
+			options: map[string]any{
+				"hour":     "numeric",
+				"minute":   "numeric",
+				"month":    "short",
+				"timeZone": "UTC",
+				"year":     "numeric",
+			},
+			args:  []any{0, 2678400000.0},
+			ekuma: "sty 1970, 00:00 – lut 1970, 00:00",
+			node:  "1 sty 1970, 00:00 – 1 lut 1970, 00:00",
+			wrong: "sty 1970, 02:00 – lut 1970, 00:00",
+		},
+		{
+			name:    "London generic name",
+			api:     "DateTimeFormat",
+			method:  "format",
+			locales: "sv",
+			options: map[string]any{
+				"day":          "numeric",
+				"timeZone":     "Europe/London",
+				"timeZoneName": "longGeneric",
+			},
+			args:  []any{0},
+			ekuma: "1 brittisk tid",
+			node:  "1 Storbritannientid",
+			wrong: "2 brittisk tid",
+		},
+	} {
+		c := diffNodeCase{
+			API:     tt.api,
+			Method:  tt.method,
+			Locales: tt.locales,
+			Options: tt.options,
+			Args:    tt.args,
+		}
+		if got := classifyDocumentedDiff(c, okJSON(tt.ekuma), okJSON(tt.node), meta48); got == "" {
+			t.Errorf("%s: expected allowlist match", tt.name)
+		}
+		if tt.wrong == "" {
+			continue
+		}
+		if got := classifyDocumentedDiff(c, okJSON(tt.wrong), okJSON(tt.node), meta48); got != "" {
+			t.Errorf("%s: wrong output: expected no allowlist match, got %q", tt.name, got)
+		}
+	}
 }
 
-func icuAccountingApproximatelySignDropped(method string, ekumaRes, nodeRes diffNodeResult) bool {
+func icuApproximatelySignDropped(method string, ekumaRes, nodeRes diffNodeResult) bool {
 	switch method {
 	case "formatRange":
 		var es, ns string
 		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
 			return false
 		}
-		return strings.HasPrefix(es, "~") && es[1:] == ns
+		sign, ok := strings.CutSuffix(es, ns)
+		return ok && isApproximatelySign(sign)
 	case "formatRangeToParts":
 		var ep, np []map[string]any
 		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
@@ -4813,7 +5244,10 @@ func icuFormatRangeDropsOffsetZone(method string, ekumaRes, nodeRes diffNodeResu
 		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
 			return false
 		}
-		return strings.Contains(es, "GMT") && !strings.Contains(ns, "GMT")
+		// The GMT formats of the generated locales.
+		return slices.ContainsFunc([]string{"GMT", "UTC", "غرينتش", "گرینویچ"}, func(gmt string) bool {
+			return strings.Contains(es, gmt) && !strings.Contains(ns, gmt)
+		})
 	case "formatRangeToParts":
 		var ep, np []map[string]any
 		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
@@ -5199,4 +5633,378 @@ func isNonOtherPluralCategory(raw string) bool {
 	default:
 		return false
 	}
+}
+
+// v8CollationOptionDropsTag reports whether Node resolved the default collation where Ekuma
+// kept the -u-co-* value of the locale tag. Older Node/V8 (e.g. Node 24) lets any
+// options.collation override the tag, even one that the locale does not support.
+func v8CollationOptionDropsTag(locales []string, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	optCo, _ := opts["collation"].(string)
+	if optCo == "" || opts["usage"] == "search" {
+		return false
+	}
+	var e, n struct {
+		Collation string `json:"collation"`
+	}
+	if json.Unmarshal(ekumaRes.Value, &e) != nil || json.Unmarshal(nodeRes.Value, &n) != nil {
+		return false
+	}
+	return n.Collation == "default" && e.Collation != "default" && e.Collation != optCo &&
+		hasLocaleUnicodeExt(locales, "co-"+e.Collation)
+}
+
+// icuFormatRangeSecondsOmitsDateFields reports whether Node lacks only the date fields that
+// distinguish the endpoints of a range with seconds. CLDR has no interval skeleton with
+// seconds, and without one ICU does not add the differing fields that were not requested.
+func icuFormatRangeSecondsOmitsDateFields(c diffNodeCase, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	switch opts["timeStyle"] {
+	case "medium", "long", "full":
+	default:
+		if opts["second"] == nil {
+			return false
+		}
+	}
+	if opts["dateStyle"] == nil && opts["year"] == nil && opts["month"] == nil && opts["day"] == nil && opts["weekday"] == nil {
+		return false
+	}
+	x, y, ok := rangeEndpoints(c, opts)
+	if !ok {
+		return false
+	}
+	requested := func(field string) bool {
+		return opts["dateStyle"] != nil || opts[field] != nil
+	}
+	differs := x.Year() != y.Year()
+	omitted := rangeCrossesEras(c, opts) && opts["era"] == nil ||
+		differs && !requested("year")
+	differs = differs || x.Month() != y.Month()
+	omitted = omitted || differs && !requested("month")
+	differs = differs || x.Day() != y.Day()
+	omitted = omitted || differs && !requested("day")
+	if !omitted {
+		return false
+	}
+
+	es, eOK := formattedText(c.Method, ekumaRes)
+	ns, nOK := formattedText(c.Method, nodeRes)
+	if !eOK || !nOK {
+		return false
+	}
+	// Every number of Node, including the whole time, must also be in Ekuma's output.
+	nodeNumbers := digitRuns(ns)
+	return len(nodeNumbers) > 0 && containsAll(digitRuns(es), nodeNumbers) &&
+		(len(tokens(es)) > len(tokens(ns)) || len([]rune(es)) > len([]rune(ns)))
+}
+
+// rangeEndpoints returns the endpoints of a range of dates in the requested time zone.
+func rangeEndpoints(c diffNodeCase, opts map[string]any) (x, y time.Time, ok bool) {
+	if len(c.Args) != 2 {
+		return time.Time{}, time.Time{}, false
+	}
+	tz, _ := opts["timeZone"].(string)
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		t, err := time.Parse("-07:00", tz)
+		if err != nil {
+			return time.Time{}, time.Time{}, false
+		}
+		loc = t.Location()
+	}
+	var dates [2]time.Time
+	for i, a := range c.Args {
+		ms, ok := argFloat(a)
+		if !ok {
+			return time.Time{}, time.Time{}, false
+		}
+		dates[i] = time.UnixMilli(int64(ms)).In(loc)
+	}
+	return dates[0], dates[1], true
+}
+
+// rangeCrossesEras reports whether the endpoints of a range of dates are in different
+// Gregorian eras.
+func rangeCrossesEras(c diffNodeCase, opts map[string]any) bool {
+	x, y, ok := rangeEndpoints(c, opts)
+	return ok && (x.Year() <= 0) != (y.Year() <= 0)
+}
+
+// formattedText returns the text of a format or formatRange result, or the joined parts of a
+// formatToParts or formatRangeToParts result.
+func formattedText(method string, res diffNodeResult) (string, bool) {
+	if method == "format" || method == "formatRange" {
+		var s string
+		err := json.Unmarshal(res.Value, &s)
+		return s, err == nil
+	}
+	var parts []struct {
+		Value string `json:"value"`
+	}
+	if json.Unmarshal(res.Value, &parts) != nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(p.Value)
+	}
+	return b.String(), true
+}
+
+// zeroDigits are the zeros of the numbering systems of the generated locales.
+const zeroDigits = "0\u0660\u06f0"
+
+// digitRuns returns the runs of digits in s without leading zeros.
+func digitRuns(s string) []string {
+	runs := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsDigit(r)
+	})
+	for i, r := range runs {
+		runs[i] = strings.TrimLeft(r, zeroDigits)
+	}
+	return runs
+}
+
+// tokens returns the runs of letters and digits in s without leading zeros, sorted.
+func tokens(s string) []string {
+	ts := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.In(r, unicode.L, unicode.M, unicode.Nd)
+	})
+	for i, t := range ts {
+		ts[i] = strings.TrimLeft(t, zeroDigits)
+	}
+	slices.Sort(ts)
+	return ts
+}
+
+// stripZeroPad removes the leading zeros of the runs of digits in s.
+func stripZeroPad(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i, r := range rs {
+		if strings.ContainsRune(zeroDigits, r) && (i == 0 || !unicode.IsDigit(rs[i-1])) &&
+			i+1 < len(rs) && unicode.IsDigit(rs[i+1]) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// asciiSpaces replaces the no-break spaces of s with ASCII spaces.
+func asciiSpaces(s string) string {
+	return strings.NewReplacer("\u00a0", " ", "\u202f", " ", "\u2009", " ").Replace(s)
+}
+
+// containsAll reports whether xs has every element of ys, counting duplicates.
+func containsAll(xs, ys []string) bool {
+	counts := map[string]int{}
+	for _, x := range xs {
+		counts[x]++
+	}
+	for _, y := range ys {
+		counts[y]--
+		if counts[y] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// sameTokens reports whether two outputs have the same words and numbers, and so differ only
+// in their order, punctuation, spacing or zero padding.
+func sameTokens(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	return eOK && nOK && es != ns && slices.Equal(tokens(es), tokens(ns))
+}
+
+// sameTextWithoutSpaces reports whether two outputs differ only in their spaces.
+func sameTextWithoutSpaces(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	return eOK && nOK && strings.ReplaceAll(es, " ", "") == strings.ReplaceAll(ns, " ", "")
+}
+
+// slGyMRange reports whether a Slovenian range has numeric months where Node has names, which
+// may share one year.
+func slGyMRange(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	if method != "formatRange" && method != "formatRangeToParts" {
+		return false
+	}
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	if !eOK || !nOK {
+		return false
+	}
+	en, nn := digitRuns(es), digitRuns(ns)
+	return (len(en) == len(nn)+2 || len(en) == 4 && len(nn) == 1) && containsAll(en, nn)
+}
+
+// approximatelySigns are the approximately signs of the generated locales.
+const approximatelySigns = "~≈≃約"
+
+func isApproximatelySign(s string) bool {
+	return len([]rune(s)) == 1 && strings.Contains(approximatelySigns, s)
+}
+
+// icuRangeKeepsSuppressedSigns reports whether Ekuma has one approximate number for a range
+// where Node has the same number twice. If zero is true, the number must be zero.
+func icuRangeKeepsSuppressedSigns(method string, zero bool, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	if !eOK || !nOK || !strings.ContainsAny(es, approximatelySigns) {
+		return false
+	}
+	es = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(approximatelySigns, r) {
+			return -1
+		}
+		return r
+	}, es)
+	numbers := func(s string) []string {
+		return digitRuns(strings.ReplaceAll(s, "∞", " 8 "))
+	}
+	en := numbers(es)
+	if zero {
+		// The zero may have an exponent, as in "0×10^0".
+		mantissa, _, _ := strings.Cut(es, "×")
+		if !hasOnlyZeroDigits(mantissa) {
+			return false
+		}
+	}
+	return len(en) > 0 && slices.Equal(slices.Concat(en, en), numbers(ns)) &&
+		slices.Equal(slices.Compact(letterRuns(es)), slices.Compact(letterRuns(ns)))
+}
+
+// icuCompactRangeCollapsed reports whether Node writes the affixes that both compact
+// endpoints of Ekuma have only once.
+func icuCompactRangeCollapsed(method string, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	if opts["notation"] != "compact" {
+		return false
+	}
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	if !eOK || !nOK {
+		return false
+	}
+	es, ns = asciiSpaces(es), asciiSpaces(ns)
+	if opts["style"] == "unit" && opts["unitDisplay"] == "long" {
+		// The last word can also have the plural form of a missing CLDR plural range pair.
+		es = es[:max(strings.LastIndex(es, " "), 0)]
+		ns = ns[:max(strings.LastIndex(ns, " "), 0)]
+	}
+	return len([]rune(es)) > len([]rune(ns)) && slices.Equal(digitRuns(es), digitRuns(ns)) &&
+		slices.Equal(slices.Compact(letterRuns(es)), slices.Compact(letterRuns(ns)))
+}
+
+// letterRuns returns the sorted runs of letters in s.
+func letterRuns(s string) []string {
+	runs := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.In(r, unicode.L, unicode.M)
+	})
+	slices.Sort(runs)
+	return runs
+}
+
+// hasMillionMagnitude reports whether the absolute value of an argument is at least a million.
+func hasMillionMagnitude(args []any) bool {
+	for _, a := range args {
+		if m, ok := argMagnitudeFloat(a); ok && !math.IsInf(m, 0) && m >= 1e6 {
+			return true
+		}
+	}
+	return false
+}
+
+// lacksOnlyTokens reports whether Node's output has only words and numbers of Ekuma's, but
+// not all of them.
+func lacksOnlyTokens(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	if !eOK || !nOK {
+		return false
+	}
+	et, nt := tokens(es), tokens(ns)
+	return len(nt) > 0 && len(et) > len(nt) && containsAll(et, nt)
+}
+
+// pluralWordOnlyDiff reports whether two texts differ only in the plural "s" of words.
+func pluralWordOnlyDiff(x, y string) bool {
+	xs, ys := strings.Split(x, " "), strings.Split(y, " ")
+	return x != y && slices.EqualFunc(xs, ys, func(a, b string) bool {
+		return strings.TrimSuffix(a, "s") == strings.TrimSuffix(b, "s")
+	})
+}
+
+// omitsLeadingSigns reports whether Node's output is Ekuma's without its leading signs.
+func omitsLeadingSigns(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(method, ekumaRes)
+	ns, nOK := formattedText(method, nodeRes)
+	return eOK && nOK && es != ns && strings.TrimLeft(es, approximatelySigns+"\u061c\u200e+-") == ns
+}
+
+// addsDays reports whether the numbers of Node's range are those of Ekuma's and the days of
+// the endpoints.
+func addsDays(c diffNodeCase, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	es, eOK := formattedText(c.Method, ekumaRes)
+	ns, nOK := formattedText(c.Method, nodeRes)
+	x, y, ok := rangeEndpoints(c, opts)
+	if !eOK || !nOK || !ok {
+		return false
+	}
+	want := append(digitRuns(es), strconv.Itoa(x.Day()), strconv.Itoa(y.Day()))
+	got := digitRuns(ns)
+	return len(got) == len(want) && containsAll(want, got)
+}
+
+// hasInexactDecimalString reports whether an argument is a decimal string that differs from
+// the shortest decimal of its float64 value.
+func hasInexactDecimalString(args []any) bool {
+	for _, a := range args {
+		s, ok := a.(string)
+		if !ok {
+			continue
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			continue
+		}
+		want, ok1 := new(big.Rat).SetString(s)
+		got, ok2 := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
+		if ok1 && ok2 && want.Cmp(got) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// lacksPluralRangePair reports whether end is a plural category to which CLDR lacks a range
+// from some category, in the first of locales that has plural ranges.
+func lacksPluralRangePair(locales []string, end string) bool {
+	for _, loc := range append(slices.Clone(locales), "en") {
+		lang, _, _ := strings.Cut(strings.ToLower(loc), "-")
+		if lang == "iw" {
+			lang = "he"
+		}
+		ranges, ok := cldr.PluralRanges.Lookup(lang)
+		if !ok {
+			continue
+		}
+		categories := map[string]bool{
+			"other": true,
+		}
+		rules, _ := cldr.PluralRules.Lookup(lang)
+		for r := range strings.SplitSeq(rules, ";") {
+			category, _, _ := strings.Cut(r, ":")
+			categories[category] = true
+		}
+		listed := map[string]bool{}
+		for r := range strings.SplitSeq(ranges, ";") {
+			f := strings.Fields(r)
+			if f[1] == end {
+				listed[f[0]] = true
+			}
+		}
+		return categories[end] && len(listed) < len(categories)
+	}
+	return false
 }

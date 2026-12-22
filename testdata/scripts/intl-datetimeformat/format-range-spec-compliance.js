@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "DateTimeFormat.prototype.formatRange handles reversed fallback sources, offset zone names, DST fall-back zones, and flexible day periods"
+description: "DateTimeFormat.prototype.formatRange handles reversed fallback sources, offset zone names, DST fall-back zones, flexible day periods, and date fields that distinguish endpoints with seconds"
 ---*/
 
 // 1. Reversed {1}-first intervalFormatFallback (kek) assigns endRange to {1} and startRange to {0}.
@@ -103,4 +103,28 @@ assert.sameValue(
 	dp.formatRangeToParts(new Date("2024-06-01T13:00:00Z"), new Date("2024-06-01T14:00:00Z"))
 		.every(p => p.source === "shared"),
 	true
+);
+
+// 5. Date fields that distinguish the endpoints are added to formats with seconds.
+const seconds = {
+	hour: "numeric",
+	minute: "2-digit",
+	second: "2-digit",
+	timeZone: "UTC",
+};
+assert.sameValue(
+	new Intl.DateTimeFormat("en-GB", {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		...seconds,
+	}).formatRange(new Date(-8.64e15), new Date("2049-05-18T22:52:53Z")),
+	"20/04/271822 BC, 00:00:00 \u2013 18/05/2049 AD, 22:52:53"
+);
+assert.sameValue(
+	new Intl.DateTimeFormat("en-US", {
+		day: "numeric",
+		...seconds,
+	}).formatRange(new Date("2023-07-06T18:51:39Z"), new Date("2024-01-15T08:05:03Z")),
+	"7/6/2023, 6:51:39 PM \u2013 1/15/2024, 8:05:03 AM"
 );
