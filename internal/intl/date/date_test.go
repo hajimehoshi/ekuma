@@ -1158,6 +1158,134 @@ func TestDateTimeZoneNameSubMinuteOffset(t *testing.T) {
 	}
 }
 
+func TestCustomLocationDSTMismatch(t *testing.T) {
+	if _, err := time.LoadLocation("America/New_York"); err != nil {
+		t.Skipf("no time zone database: %v", err)
+	}
+	joinParts := func(parts []date.Part) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+
+	summer := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	winter := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC).UnixMilli()
+
+	fixedEDT := datetime.LocationZone(time.FixedZone("America/New_York", -4*3600))
+	tzEDT, ok := temporal.SystemTimeZone(fixedEDT)
+	if !ok {
+		t.Fatal("SystemTimeZone(FixedZone -4h) failed")
+	}
+
+	for _, tc := range []struct {
+		name  string
+		epoch int64
+		style string
+		want  string
+	}{
+		{
+			name:  "summer short",
+			epoch: summer,
+			style: "short",
+			want:  "GMT-4",
+		},
+		{
+			name:  "summer long",
+			epoch: summer,
+			style: "long",
+			want:  "GMT-04:00",
+		},
+		{
+			name:  "summer shortGeneric",
+			epoch: summer,
+			style: "shortGeneric",
+			want:  "GMT-4",
+		},
+		{
+			name:  "summer longGeneric",
+			epoch: summer,
+			style: "longGeneric",
+			want:  "GMT-04:00",
+		},
+		{
+			name:  "winter short",
+			epoch: winter,
+			style: "short",
+			want:  "GMT-4",
+		},
+		{
+			name:  "winter long",
+			epoch: winter,
+			style: "long",
+			want:  "GMT-04:00",
+		},
+		{
+			name:  "winter shortGeneric",
+			epoch: winter,
+			style: "shortGeneric",
+			want:  "GMT-4",
+		},
+		{
+			name:  "winter longGeneric",
+			epoch: winter,
+			style: "longGeneric",
+			want:  "GMT-04:00",
+		},
+	} {
+		f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+			TimeZoneName: tc.style,
+		})
+		fm := date.NewFormatter(f, "latn", tzEDT)
+		if got := joinParts(fm.Format(tc.epoch, false)); got != tc.want {
+			t.Errorf("FixedZone(-4h) %s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// DateTimeZoneName must also reject the DST-mismatched FixedZone in summer and winter.
+	l := locale.DataLocale("en-US")
+	off4, ok := datetime.NewExactOffsetMs(-4 * 3600 * 1000)
+	if !ok {
+		t.Fatal("NewExactOffsetMs(-4h) failed")
+	}
+	if got := date.DateTimeZoneName(l, fixedEDT, summer, off4); got != "" {
+		t.Errorf("DateTimeZoneName(FixedZone -4h, summer) = %q, want empty", got)
+	}
+	if got := date.DateTimeZoneName(l, fixedEDT, winter, off4); got != "" {
+		t.Errorf("DateTimeZoneName(FixedZone -4h, winter) = %q, want empty", got)
+	}
+
+	// FixedZone(-5h) matches winter offset and isDST=false, but lacks nearby DST transitions,
+	// so generic non-location formatting must fall back to GMT offset rather than "EST".
+	fixedEST := datetime.LocationZone(time.FixedZone("America/New_York", -5*3600))
+	tzEST, ok := temporal.SystemTimeZone(fixedEST)
+	if !ok {
+		t.Fatal("SystemTimeZone(FixedZone -5h) failed")
+	}
+	for _, tc := range []struct {
+		style string
+		want  string
+	}{
+		{
+			style: "shortGeneric",
+			want:  "GMT-5",
+		},
+		{
+			style: "longGeneric",
+			want:  "GMT-05:00",
+		},
+	} {
+		f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+			TimeZoneName: tc.style,
+		})
+		fm := date.NewFormatter(f, "latn", tzEST)
+		if got := joinParts(fm.Format(winter, false)); got != tc.want {
+			t.Errorf("FixedZone(-5h) winter %s: got %q, want %q", tc.style, got, tc.want)
+		}
+	}
+}
+
 func TestFormatRangeDateOnlyTimeZoneNameDST(t *testing.T) {
 	joinRange := func(parts []date.RangePart) string {
 		var b strings.Builder

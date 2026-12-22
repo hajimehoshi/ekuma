@@ -142,14 +142,21 @@ func isDST(tz temporal.TimeZone, t int64) bool {
 	return mz.isDST(tz, t)
 }
 
-func (mz metazone) isDST(tz temporal.TimeZone, t int64) bool {
+func (mz metazone) offsetDST(offsetMs int64) (dst, ok bool) {
 	if mz.standard != mz.daylight {
-		switch offsetAt(tz, t) / 1000 {
+		switch offsetMs / 1000 {
 		case mz.standard:
-			return false
+			return false, true
 		case mz.daylight:
-			return true
+			return true, true
 		}
+	}
+	return false, false
+}
+
+func (mz metazone) isDST(tz temporal.TimeZone, t int64) bool {
+	if dst, ok := mz.offsetDST(offsetAt(tz, t)); ok {
+		return dst
 	}
 	return tz.IsDST(temporal.FloorDiv(t, 1000))
 }
@@ -375,7 +382,7 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 // DateTimeZoneName returns a localized name for tz at Unix millisecond t with the given
 // UTC offset, or empty if unavailable.
 func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t int64, offset datetime.ExactOffsetMs) string {
-	primary, _, ok := datetime.ZoneOf(tz)
+	primary, dz, ok := datetime.ZoneOf(tz)
 	if !ok || primary == "" {
 		return ""
 	}
@@ -388,8 +395,15 @@ func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t int64, offset datet
 		return ""
 	}
 	id := cldrZoneID(z.ID())
-	mz := metazoneOf(id, temporal.FloorDiv(t, 1000))
-	dst := mz.isDST(z, t)
+	sec := temporal.FloorDiv(t, 1000)
+	mz := metazoneOf(id, sec)
+	dst, ok := mz.offsetDST(offset.Int64())
+	if !ok {
+		dst = z.IsDST(sec)
+		if dz != nil && dz.IsDST(sec) != dst {
+			return ""
+		}
+	}
 	k := specificZoneKey{
 		locale: l,
 		id:     id,
@@ -510,9 +524,9 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 	return mzGeneric
 }
 
-// hasCustomRules reports whether a non-offset zone's offset at za.t disagrees with the
+// hasCustomRules reports whether a non-offset zone's rules at za.t disagree with the
 // canonical IANA zone of the same identifier.
-func hasCustomRules(za zoneAt) bool {
+func hasCustomRules(za zoneAt, checkDSTAround bool) bool {
 	if za.tz.IsOffset() {
 		return false
 	}
@@ -520,7 +534,13 @@ func hasCustomRules(za zoneAt) bool {
 	if !ok {
 		return false
 	}
-	return offsetAt(canon, za.t) != za.offset
+	if offsetAt(canon, za.t) != za.offset || isDST(canon, za.t) != isDST(za.tz, za.t) {
+		return true
+	}
+	if checkDSTAround && usesDSTAround(canon, za.t) != usesDSTAround(za.tz, za.t) {
+		return true
+	}
+	return false
 }
 
 // format returns the time zone of za formatted with the pattern field of the letter c and the
@@ -537,18 +557,18 @@ func (z *zoneFormatter) format(c byte, n int, za zoneAt) string {
 	var s string
 	switch c {
 	case 'z':
-		if !hasCustomRules(za) {
+		if !hasCustomRules(za, false) {
 			s = z.specific(za.tz, za.t, long)
 		}
 	case 'v':
-		if id != "" && !hasCustomRules(za) {
+		if id != "" && !hasCustomRules(za, true) {
 			s = z.genericNonLocation(id, za, long)
 			if s == "" {
 				s = z.genericLocation(id)
 			}
 		}
 	case 'V':
-		if id != "" && n == 4 && !hasCustomRules(za) {
+		if id != "" && n == 4 && !hasCustomRules(za, false) {
 			s = z.genericLocation(id)
 		}
 	case 'O':
