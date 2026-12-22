@@ -4,6 +4,7 @@
 package heap_test
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"runtime/debug"
@@ -872,4 +873,122 @@ func TestSpaceSweepStalePolls(t *testing.T) {
 		t.Error("poller was not called during SpaceSweepStale")
 	}
 	runtime.KeepAlive(held)
+}
+
+func runWithPollInterrupt(poller *heap.Poller, limit uint64, fn func()) (interrupted bool) {
+	cause := errors.New("test poll interrupt")
+	heap.PollerResetAllocDebt(poller)
+	heap.PollerStartPollWatchdog(poller, limit, nil)
+	heap.PollerSetInterruptCause(poller, &cause)
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(*heap.InterruptSignal); ok {
+				interrupted = true
+			} else {
+				panic(r)
+			}
+		}
+		heap.PollerStopPollWatchdog(poller)
+		heap.PollerSetInterrupted(poller, false)
+		heap.PollerSetInterruptCause(poller, nil)
+		heap.PollerClearRaised(poller)
+		heap.PollerResetAllocDebt(poller)
+	}()
+	fn()
+	return false
+}
+
+func TestWeakTablePollInterruptConsistency(t *testing.T) {
+	newSpaceKeys := func(r *heap.RealmPart, n int) []heap.Value {
+		keys := make([]heap.Value, n)
+		for i := range keys {
+			keys[i] = heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r)))
+		}
+		return keys
+	}
+
+	t.Run("SetHeapToPrimAndDelete", func(t *testing.T) {
+		for limit := uint64(1); limit <= 6; limit++ {
+			r := heap.NewTestArrayRealm()
+			first, table := heap.NewWeakTable(), heap.NewWeakTable()
+			// Populate enough tracked keys so deleting most of them triggers a polled shrink in t.keys.
+			const n = 2000
+			keys := newSpaceKeys(r, n)
+			for _, k := range keys {
+				first.Set(k, heap.Number(0))
+				table.Set(k, heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r))))
+			}
+			// Keep 1 + 499 keys (n/4 = 500), so removing one more makes len(entries) < room/4.
+			for i := 500; i < n; i++ {
+				table.Delete(keys[i])
+			}
+			target := keys[0]
+			oldVal, ok := table.Get(target)
+			if !ok {
+				t.Fatalf("limit=%d: missing target before Set", limit)
+			}
+
+			// Transition target from heap value to primitive while t.keys is poised to shrink.
+			runWithPollInterrupt(&r.Space.Poller, limit, func() {
+				table.Set(target, heap.Number(42))
+			})
+			if err := heap.WeakTableConsistentForTest(table, keys[:500]); err != nil {
+				t.Errorf("limit=%d after Set(heap->prim) interrupt: %v", limit, err)
+			}
+			if got, ok := table.Get(target); !ok || (!heap.SameValue(nil, got, oldVal) && !heap.SameValue(nil, got, heap.Number(42))) {
+				t.Errorf("limit=%d: target value corrupted after Set interrupt: got (%v, %v)", limit, got, ok)
+			}
+
+			// Complete the transition with a clean poller and verify Delete also stays consistent on interrupt.
+			table.Set(target, heap.Number(42))
+			if err := heap.WeakTableConsistentForTest(table, keys[:500]); err != nil {
+				t.Errorf("limit=%d after retry Set: %v", limit, err)
+			}
+			runWithPollInterrupt(&r.Space.Poller, limit, func() {
+				table.Delete(keys[1])
+			})
+			if err := heap.WeakTableConsistentForTest(table, keys[:500]); err != nil {
+				t.Errorf("limit=%d after Delete interrupt: %v", limit, err)
+			}
+			runtime.KeepAlive(first)
+			runtime.KeepAlive(keys)
+		}
+	})
+
+	t.Run("SetPrimToHeap", func(t *testing.T) {
+		for limit := uint64(1); limit <= 6; limit++ {
+			r := heap.NewTestArrayRealm()
+			first, table := heap.NewWeakTable(), heap.NewWeakTable()
+			// Populate enough secondary primitive entries so deleting one triggers a polled weakPrims.rebuild.
+			const n = 2200
+			keys := newSpaceKeys(r, n)
+			for i, k := range keys {
+				first.Set(k, heap.Number(0))
+				table.Set(k, heap.Number(float64(i)))
+			}
+			// Delete enough entries so live is right at the oversized threshold.
+			for i := 600; i < n; i++ {
+				table.Delete(keys[i])
+			}
+			target := keys[0]
+			newVal := heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r)))
+
+			runWithPollInterrupt(&r.Space.Poller, limit, func() {
+				table.Set(target, newVal)
+			})
+			if err := heap.WeakTableConsistentForTest(table, keys[:600]); err != nil {
+				t.Errorf("limit=%d after Set(prim->heap) interrupt: %v", limit, err)
+			}
+			if got, ok := table.Get(target); !ok || (!heap.SameValue(nil, got, heap.Number(0)) && !heap.SameValue(nil, got, newVal)) {
+				t.Errorf("limit=%d: target value corrupted after Set(prim->heap) interrupt: got (%v, %v)", limit, got, ok)
+			}
+
+			table.Set(target, newVal)
+			if err := heap.WeakTableConsistentForTest(table, keys[:600]); err != nil {
+				t.Errorf("limit=%d after retry Set(prim->heap): %v", limit, err)
+			}
+			runtime.KeepAlive(first)
+			runtime.KeepAlive(keys)
+		}
+	})
 }

@@ -176,10 +176,15 @@ func (q *finalizationQueue) shrinkToken(poller poll.Poller, w weak.Pointer[heap.
 	q.tokens.shrink(poller, w, &c.tokens, minShrinkMapPeak)
 }
 
-func (q *finalizationQueue) deleteCellToken(poller poll.Poller, c *cellCleanups, w weak.Pointer[heap.Object]) {
+func (q *finalizationQueue) detachCellToken(c *cellCleanups, w weak.Pointer[heap.Object]) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	c.tokens.Delete(w)
+}
+
+func (q *finalizationQueue) shrinkCellTokens(poller poll.Poller, c *cellCleanups) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	c.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 }
 
@@ -287,8 +292,9 @@ func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 				if r := c.reg.Value(); r != nil {
 					r.removeDeadToken(poller, w)
 				}
-				q.deleteCellToken(poller, c, w)
+				q.detachCellToken(c, w)
 				q.activeDeadTokenEntry.owners.Delete(c)
+				q.shrinkCellTokens(poller, c)
 			}
 			q.activeDeadToken = weak.Pointer[heap.Object]{}
 			q.activeDeadTokenEntry = nil
@@ -507,6 +513,11 @@ func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointe
 	if !ok {
 		return
 	}
+	if len(ids) == 0 {
+		r.tokens.Delete(w)
+		r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
+		return
+	}
 	var pacer poll.Pacer
 	for i, id := range slices.Backward(ids) {
 		pacer.Step(poller)
@@ -515,9 +526,12 @@ func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointe
 			c.token = weak.Pointer[heap.Object]{}
 			c.tokenIndex = 0
 		}
-		r.tokens.Set(w, ids[:i])
+		if i == 0 {
+			r.tokens.Delete(w)
+		} else {
+			r.tokens.Set(w, ids[:i])
+		}
 	}
-	r.tokens.Delete(w)
 	r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 }
 

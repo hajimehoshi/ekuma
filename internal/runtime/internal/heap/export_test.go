@@ -4,6 +4,7 @@
 package heap
 
 import (
+	"fmt"
 	"hash/maphash"
 	"unsafe"
 	"weak"
@@ -320,6 +321,69 @@ func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
 		return 0
 	}
 	return len(t.prims.slots)
+}
+
+// WeakTableConsistentForTest checks internal invariants across t, t.keys, t.prims, and keys.
+func WeakTableConsistentForTest(t *WeakTable, keys []Value) error {
+	if t.keys != nil {
+		t.keys.mu.Lock()
+		n, room := len(t.keys.entries), t.keys.room
+		t.keys.mu.Unlock()
+		if room < n {
+			return fmt.Errorf("weakTableKeys.room=%d < len(entries)=%d", room, n)
+		}
+	}
+	for i, k := range keys {
+		w := k.o.weak()
+		if w == nil {
+			continue
+		}
+		var inFirst, inRest bool
+		var stored Value
+		if ex := w.extra; ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
+			ex.mu.Lock()
+			if w.firstTable == t.self {
+				inFirst = true
+				stored = w.first
+			}
+			if v, ok := ex.rest[t.self]; ok {
+				inRest = true
+				stored = v
+			}
+			ex.mu.Unlock()
+		} else if w.firstTable == t.self {
+			inFirst = true
+			stored = w.first
+		}
+		inPrim := t.findPrim(w.extra) != nil
+		locations := 0
+		if inFirst {
+			locations++
+		}
+		if inRest {
+			locations++
+		}
+		if inPrim {
+			locations++
+		}
+		if locations > 1 {
+			return fmt.Errorf("key %d stored in multiple locations: first=%v rest=%v prim=%v", i, inFirst, inRest, inPrim)
+		}
+		needsTracking := (inFirst || inRest) && !isWeakPrimitive(stored)
+		var tracked bool
+		if t.keys != nil && w.extra != nil && w.extra.self != (weak.Pointer[weakEntries]{}) {
+			t.keys.mu.Lock()
+			_, tracked = t.keys.entries[w.extra.self]
+			t.keys.mu.Unlock()
+		}
+		if needsTracking && !tracked {
+			return fmt.Errorf("key %d has heap value in table but is not tracked in t.keys", i)
+		}
+		if !needsTracking && tracked {
+			return fmt.Errorf("key %d has no heap value in table but is still tracked in t.keys", i)
+		}
+	}
+	return nil
 }
 
 // ElemsLenAndSparseForTest returns o.elemsLen and whether objSparse is set on o.

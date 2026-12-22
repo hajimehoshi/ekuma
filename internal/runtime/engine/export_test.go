@@ -1285,3 +1285,55 @@ func ArgumentsMapConsistent(o *heap.Object) error {
 	}
 	return nil
 }
+
+// RemoveDeadToken runs r.removeDeadToken for the given weak token pointer.
+func RemoveDeadToken(r *FinalizationRegistry, poller poll.Poller, w weak.Pointer[heap.Object]) {
+	r.removeDeadToken(poller, w)
+}
+
+// FinalizationRegistryConsistent checks internal invariants of r's cells, targets, and tokens maps.
+func FinalizationRegistryConsistent(r *FinalizationRegistry) error {
+	for w, ids := range r.tokens.All() {
+		if len(ids) == 0 {
+			return fmt.Errorf("r.tokens contains empty slice for token %v", w)
+		}
+		for idx, id := range ids {
+			c, ok := r.cells.Get(id)
+			if !ok {
+				return fmt.Errorf("r.tokens references missing cell %d", id)
+			}
+			if !c.hasToken || c.token != w || c.tokenIndex != idx {
+				return fmt.Errorf("cell %d token mismatch: hasToken=%v tokenMatch=%v tokenIndex=%d want %d",
+					id, c.hasToken, c.token == w, c.tokenIndex, idx)
+			}
+		}
+	}
+	for tw, ids := range r.targets.All() {
+		if len(ids) == 0 {
+			return fmt.Errorf("r.targets contains empty slice for target %v", tw)
+		}
+		for idx, id := range ids {
+			c, ok := r.cells.Get(id)
+			if !ok {
+				return fmt.Errorf("r.targets references missing cell %d", id)
+			}
+			if c.target != tw || c.targetIndex != idx {
+				return fmt.Errorf("cell %d target mismatch: targetMatch=%v targetIndex=%d want %d",
+					id, c.target == tw, c.targetIndex, idx)
+			}
+		}
+	}
+	for id, c := range r.cells.All() {
+		tids, ok := r.targets.Get(c.target)
+		if !ok || c.targetIndex < 0 || c.targetIndex >= len(tids) || tids[c.targetIndex] != id {
+			return fmt.Errorf("cell %d missing from r.targets at index %d", id, c.targetIndex)
+		}
+		if c.hasToken {
+			ids, ok := r.tokens.Get(c.token)
+			if !ok || c.tokenIndex < 0 || c.tokenIndex >= len(ids) || ids[c.tokenIndex] != id {
+				return fmt.Errorf("cell %d missing from r.tokens at index %d", id, c.tokenIndex)
+			}
+		}
+	}
+	return nil
+}

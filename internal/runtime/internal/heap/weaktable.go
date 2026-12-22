@@ -148,7 +148,7 @@ func objectPoller(o *Object) *Poller {
 	return nil
 }
 
-func (t *WeakTable) addKey(p *Poller, w weak.Pointer[weakEntries]) {
+func (t *WeakTable) addKeyEntry(w weak.Pointer[weakEntries]) (needSweep, needCheck bool) {
 	if t.keys == nil {
 		t.keys = &weakTableKeys{
 			table:   t.self,
@@ -157,28 +157,49 @@ func (t *WeakTable) addKey(p *Poller, w weak.Pointer[weakEntries]) {
 		}
 		runtime.AddCleanup(t, (*weakTableKeys).clear, t.keys)
 	}
-	t.keys.add(p, w)
+	return t.keys.addEntry(w)
 }
 
-func (keys *weakTableKeys) add(p *Poller, w weak.Pointer[weakEntries]) {
+func (keys *weakTableKeys) addEntry(w weak.Pointer[weakEntries]) (needSweep, needCheck bool) {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
-	if len(keys.entries) >= keys.sweepAt {
-		keys.sweep(p)
-	}
+	needSweep = len(keys.entries) >= keys.sweepAt
 	keys.entries[w] = struct{}{}
 	if len(keys.entries) > keys.room {
 		keys.room = len(keys.entries)
 	}
-	if keys.usage.inserted() {
+	needCheck = keys.usage.inserted()
+	return needSweep, needCheck
+}
+
+func (keys *weakTableKeys) maintain(p *Poller, needSweep, needCheck bool) {
+	keys.mu.Lock()
+	defer keys.mu.Unlock()
+	if needSweep && len(keys.entries) >= keys.sweepAt {
+		keys.sweep(p)
+	}
+	if needCheck {
 		keys.check(p)
 	}
 }
 
-func (keys *weakTableKeys) remove(p *Poller, w weak.Pointer[weakEntries]) {
+func (t *WeakTable) removeKeyEntry(w weak.Pointer[weakEntries]) bool {
+	if t.keys == nil {
+		return false
+	}
+	return t.keys.removeEntry(w)
+}
+
+func (keys *weakTableKeys) removeEntry(w weak.Pointer[weakEntries]) bool {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
 	delete(keys.entries, w)
+	return keys.room > minShrinkWeakMap && weakMapOversized(len(keys.entries), keys.room)
+}
+
+func (keys *weakTableKeys) shrink(p *Poller) {
+	keys.mu.Lock()
+	defer keys.mu.Unlock()
 	if keys.room > minShrinkWeakMap && weakMapOversized(len(keys.entries), keys.room) {
 		keys.entries = shrunk(p, keys.entries, len(keys.entries))
 		keys.room = len(keys.entries)
@@ -245,7 +266,9 @@ func (keys *weakTableKeys) clear() {
 	//ekuma:bounded-loop Go runtime.AddCleanup GC callback running outside JS execution
 	for key := range keys.entries {
 		if w := key.Value(); w != nil {
-			w.delete(nil, keys.table)
+			if _, _, shrinkRest := w.deleteEntry(keys.table); shrinkRest {
+				w.shrinkRest(nil)
+			}
 			runtime.KeepAlive(w)
 		}
 	}
@@ -293,8 +316,20 @@ func (ex *weakExtra) setRest(table weak.Pointer[WeakTable], v Value) {
 	}
 }
 
-func (ex *weakExtra) deleteRest(p *Poller, table weak.Pointer[WeakTable]) {
+func (ex *weakExtra) deleteRestEntry(table weak.Pointer[WeakTable]) bool {
 	delete(ex.rest, table)
+	return weakMapOversized(len(ex.rest), ex.restRoom)
+}
+
+func (w *weakEntries) shrinkRest(p *Poller) {
+	ex := w.extra
+	if ex == nil {
+		return
+	}
+	if ex.self != (weak.Pointer[weakEntries]{}) {
+		ex.mu.Lock()
+		defer ex.mu.Unlock()
+	}
 	if weakMapOversized(len(ex.rest), ex.restRoom) {
 		ex.rest = shrunk(p, ex.rest, len(ex.rest))
 		ex.restRoom = len(ex.rest)
@@ -496,7 +531,9 @@ func (p *weakPrims) grow() {
 	}
 }
 
-func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
+// prepareSet ensures p has room to store an entry for ex without mutating any existing entries.
+// It returns the target slot and whether ex is already present.
+func (p *weakPrims) prepareSet(poller *Poller, ex *weakExtra) (int, bool) {
 	if len(p.slots) == 0 {
 		p.rebuild(poller, 0, false)
 	}
@@ -514,6 +551,19 @@ func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
 		}
 		slot, _ = p.probe(ex.key, ex.keyHash)
 	}
+	if !found && p.slots[slot] == 0 {
+		index := p.count
+		if bits.Len(uint(index>>weakPrimBlockShift)) == len(p.blocks) {
+			block := poll.MakeSlice[weakPrimEntry](asPoller(poller), max(1<<weakPrimBlockShift, index))
+			p.blocks = append(p.blocks, block)
+		}
+	}
+	return slot, found
+}
+
+// setPrepared stores v at the slot returned by prepareSet without polling.
+// It reports whether p.check should run afterward.
+func (p *weakPrims) setPrepared(slot int, found bool, ex *weakExtra, v Value) bool {
 	kind := KindUndefined
 	if v.o != nil {
 		kind = v.o.kind
@@ -527,35 +577,24 @@ func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
 	if index := p.slots[slot]; index != 0 {
 		*p.at(index - 1) = entry
 		if found {
-			return
+			return false
 		}
 		// The probe found a deleted entry to reuse.
 		p.deleted--
 	} else {
-		p.appendEntry(poller, slot, entry)
+		index := p.count
+		*p.at(index) = entry
+		p.count++
+		p.slots[slot] = index + 1
 	}
-	if p.usage.inserted() {
-		p.check(poller)
-	}
+	return p.usage.inserted()
 }
 
-// appendEntry stores entry after the others and puts its index in slot.
-func (p *weakPrims) appendEntry(poller *Poller, slot int, entry weakPrimEntry) {
-	index := p.count
-	if bits.Len(uint(index>>weakPrimBlockShift)) == len(p.blocks) {
-		block := poll.MakeSlice[weakPrimEntry](asPoller(poller), max(1<<weakPrimBlockShift, index))
-		p.blocks = append(p.blocks, block)
-	}
-	*p.at(index) = entry
-	p.count++
-	p.slots[slot] = index + 1
-}
-
-func (t *WeakTable) setPrim(poller *Poller, ex *weakExtra, v Value) {
+func (t *WeakTable) preparePrimSet(poller *Poller, ex *weakExtra) (int, bool) {
 	if t.prims == nil {
 		t.prims = &weakPrims{}
 	}
-	t.prims.set(poller, ex, v)
+	return t.prims.prepareSet(poller, ex)
 }
 
 func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
@@ -567,35 +606,44 @@ func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
 	return nil
 }
 
-func (t *WeakTable) deletePrim(poller *Poller, ex *weakExtra) bool {
+func (t *WeakTable) deletePrimEntry(ex *weakExtra) (deleted, shouldShrink bool) {
 	if t.prims == nil {
-		return false
+		return false, false
 	}
-	deleted := t.prims.delete(poller, ex)
+	deleted, shouldShrink = t.prims.deleteEntry(ex)
 	if len(t.prims.slots) == 0 {
 		t.prims = nil
 	}
-	return deleted
+	return deleted, shouldShrink
 }
 
-// delete deletes the entry of the key of ex and reports whether there was one.
-func (p *weakPrims) delete(poller *Poller, ex *weakExtra) bool {
+func (t *WeakTable) shrinkPrims(poller *Poller) {
+	if p := t.prims; p != nil && len(p.slots) > minShrinkWeakPrimSlots && p.oversized(p.count-p.deleted) {
+		p.rebuild(poller, 0, true)
+		if len(p.slots) == 0 {
+			t.prims = nil
+		}
+	}
+}
+
+// deleteEntry deletes the entry of the key of ex, reporting whether there was one and whether
+// the backing storage should be shrunk.
+func (p *weakPrims) deleteEntry(ex *weakExtra) (deleted, shouldShrink bool) {
 	if ex == nil || ex.keyHash == 0 || len(p.slots) == 0 {
-		return false
+		return false, false
 	}
 	slot, found := p.probe(ex.key, ex.keyHash)
 	if !found {
-		return false
+		return false, false
 	}
 	*p.at(p.slots[slot] - 1) = weakPrimEntry{}
 	p.deleted++
 	live := p.count - p.deleted
 	if live == 0 && len(p.slots) > minShrinkWeakPrimSlots {
 		*p = weakPrims{}
-	} else if len(p.slots) > minShrinkWeakPrimSlots && p.oversized(live) {
-		p.rebuild(poller, 0, true)
+		return true, false
 	}
-	return true
+	return true, len(p.slots) > minShrinkWeakPrimSlots && p.oversized(live)
 }
 
 func NewWeakTable() *WeakTable {
@@ -660,61 +708,127 @@ func (t *WeakTable) Set(k, v Value) {
 	poller := objectPoller(k.o)
 	w := k.o.ensureWeak()
 	primitive := isWeakPrimitive(v)
-	wasTracked := w.set(poller, t, k.o, v, primitive)
+
+	if primitive && (w.extra == nil || w.extra.self == (weak.Pointer[weakEntries]{})) {
+		if w.firstTable == t.self {
+			w.first = v
+			return
+		}
+		if w.firstTable.Value() == nil {
+			var shrinkPrims bool
+			if w.extra != nil && t.prims != nil {
+				_, shrinkPrims = t.deletePrimEntry(w.extra)
+			}
+			w.firstTable = t.self
+			w.first = v
+			if shrinkPrims {
+				t.shrinkPrims(poller)
+			}
+			return
+		}
+		ex := w.ensureExtra()
+		if ex.keyHash == 0 {
+			ex.initKey(k.o)
+		}
+		slot, found := t.preparePrimSet(poller, ex)
+		if t.prims.setPrepared(slot, found, ex, v) {
+			t.prims.check(poller)
+		}
+		return
+	}
+
+	// Prepare secondary primitive storage before any state mutation so a poll panic leaves
+	// w, t.prims, and t.keys untouched.
+	var primSlot int
+	var primFound bool
+	if primitive && w.needsPrimSet(t.self) {
+		ex := w.ensureExtra()
+		if ex.keyHash == 0 {
+			ex.initKey(k.o)
+		}
+		primSlot, primFound = t.preparePrimSet(poller, ex)
+	}
+
+	// Commit all logical mutations across w, t.prims, and t.keys without polling.
+	wasTracked, shrinkRest, shrinkPrims, checkPrims := w.setEntry(t, v, primitive, primSlot, primFound)
+	var shrinkKeys, needSweep, needCheck bool
 	if primitive {
 		if wasTracked {
-			t.keys.remove(poller, w.extra.self)
+			shrinkKeys = t.removeKeyEntry(w.extra.self)
 		}
 	} else if !wasTracked {
 		ex := w.ensureExtra()
 		if ex.self == (weak.Pointer[weakEntries]{}) {
 			ex.self = weak.Make(w)
 		}
-		t.addKey(poller, ex.self)
+		needSweep, needCheck = t.addKeyEntry(ex.self)
+	}
+
+	// Perform polled shrinks and maintenance after all invariants hold.
+	if shrinkRest {
+		w.shrinkRest(poller)
+	}
+	if shrinkPrims {
+		t.shrinkPrims(poller)
+	}
+	if checkPrims && t.prims != nil {
+		t.prims.check(poller)
+	}
+	if shrinkKeys {
+		t.keys.shrink(poller)
+	}
+	if needSweep || needCheck {
+		t.keys.maintain(poller, needSweep, needCheck)
 	}
 }
 
-// set reports whether the previous value needed table cleanup.
-func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, primitive bool) bool {
+func (w *weakEntries) needsPrimSet(table weak.Pointer[WeakTable]) bool {
+	ex := w.extra
+	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
+		ex.mu.Lock()
+		defer ex.mu.Unlock()
+	}
+	return w.firstTable != table && w.firstTable.Value() != nil
+}
+
+// setEntry updates w and t.prims without polling, reporting whether the previous value needed
+// table cleanup and which polled maintenance steps are needed afterward.
+func (w *weakEntries) setEntry(t *WeakTable, v Value, primitive bool, primSlot int, primFound bool) (wasTracked, shrinkRest, shrinkPrims, checkPrims bool) {
 	ex := w.extra
 	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
 		ex.mu.Lock()
 		defer ex.mu.Unlock()
 	}
 	if w.firstTable == t.self {
-		wasTracked := !isWeakPrimitive(w.first)
+		wasTracked = !isWeakPrimitive(w.first)
 		w.first = v
-		return wasTracked
+		return wasTracked, false, false, false
 	}
 	if w.firstTable.Value() == nil {
 		// This table might already have an entry outside the inline slot.
-		var wasTracked bool
 		if ex != nil && (t.prims != nil || ex.rest != nil) {
 			if _, wasTracked = ex.rest[t.self]; wasTracked {
-				ex.deleteRest(poller, t.self)
+				shrinkRest = ex.deleteRestEntry(t.self)
 			}
-			t.deletePrim(poller, ex)
+			_, shrinkPrims = t.deletePrimEntry(ex)
 		}
 		w.firstTable = t.self
 		w.first = v
-		return wasTracked
+		return wasTracked, shrinkRest, shrinkPrims, false
 	}
 
 	ex = w.ensureExtra()
-	_, wasTracked := ex.rest[t.self]
+	_, wasTracked = ex.rest[t.self]
 	if primitive {
 		if wasTracked {
-			ex.deleteRest(poller, t.self)
+			shrinkRest = ex.deleteRestEntry(t.self)
 		}
-		if ex.keyHash == 0 {
-			ex.initKey(k)
-		}
-		t.setPrim(poller, ex, v)
-		return wasTracked
+		checkPrims = t.prims.setPrepared(primSlot, primFound, ex, v)
+		return wasTracked, shrinkRest, false, checkPrims
 	}
-	t.deletePrim(poller, ex)
+	_, shrinkPrims = t.deletePrimEntry(ex)
 	ex.setRest(t.self, v)
-	return wasTracked
+	return wasTracked, false, shrinkPrims, false
 }
 
 // Delete deletes the entry with the key k and reports whether there was one.
@@ -725,31 +839,45 @@ func (t *WeakTable) Delete(k Value) bool {
 	}
 	defer runtime.KeepAlive(t)
 	poller := objectPoller(k.o)
-	deleted, tracked := w.delete(poller, t.self)
+
+	deleted, tracked, shrinkRest := w.deleteEntry(t.self)
+	var shrinkKeys bool
 	if tracked {
-		t.keys.remove(poller, w.extra.self)
+		shrinkKeys = t.removeKeyEntry(w.extra.self)
 	}
-	return deleted || t.deletePrim(poller, w.extra)
+	primDeleted, shrinkPrims := t.deletePrimEntry(w.extra)
+
+	if shrinkRest {
+		w.shrinkRest(poller)
+	}
+	if shrinkKeys {
+		t.keys.shrink(poller)
+	}
+	if shrinkPrims {
+		t.shrinkPrims(poller)
+	}
+	return deleted || primDeleted
 }
 
-// delete reports whether it deleted an entry and whether that entry needed table cleanup.
-func (w *weakEntries) delete(poller *Poller, table weak.Pointer[WeakTable]) (bool, bool) {
+// deleteEntry removes table's entry from w without polling, reporting whether an entry was
+// deleted, whether that entry needed table cleanup, and whether ex.rest should be shrunk.
+func (w *weakEntries) deleteEntry(table weak.Pointer[WeakTable]) (deleted, tracked, shrinkRest bool) {
 	ex := w.extra
 	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
 		ex.mu.Lock()
 		defer ex.mu.Unlock()
 	}
 	if w.firstTable == table {
-		tracked := !isWeakPrimitive(w.first)
+		tracked = !isWeakPrimitive(w.first)
 		w.firstTable = weak.Pointer[WeakTable]{}
 		w.first = Undefined
-		return true, tracked
+		return true, tracked, false
 	}
 	if ex != nil {
 		if _, ok := ex.rest[table]; ok {
-			ex.deleteRest(poller, table)
-			return true, true
+			shrinkRest = ex.deleteRestEntry(table)
+			return true, true, shrinkRest
 		}
 	}
-	return false, false
+	return false, false, false
 }

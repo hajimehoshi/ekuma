@@ -931,8 +931,15 @@ func TestFinalizationRegistryUnregisterPollInterrupt(t *testing.T) {
 			fr.Unregister(p, tok)
 		}()
 
+		if err := engine.FinalizationRegistryConsistent(fr); err != nil {
+			t.Errorf("interruptAt=%d (interrupted=%v): inconsistent after Unregister interrupt: %v", interruptAt, interrupted, err)
+		}
+
 		// Re-invoking Unregister after interruption must complete cleanly without panicking.
 		fr.Unregister(nil, tok)
+		if err := engine.FinalizationRegistryConsistent(fr); err != nil {
+			t.Errorf("interruptAt=%d: inconsistent after Unregister retry: %v", interruptAt, err)
+		}
 		cells, tokens, tokenCleanups, _, _ := engine.FinalizationRegistryStats(fr)
 		if cells != 0 || tokens != 0 || tokenCleanups != 0 {
 			t.Errorf("interruptAt=%d (interrupted=%v): after retry cells=%d tokens=%d tokenCleanups=%d, want all 0",
@@ -1082,6 +1089,13 @@ func TestFinalizationQueueDrainDeadTokensPollInterrupt(t *testing.T) {
 			engine.DrainDeadTokens(cx, p)
 		}()
 
+		if err := engine.FinalizationRegistryConsistent(fr1); err != nil {
+			t.Errorf("interruptAt=%d: fr1 inconsistent after DrainDeadTokens interrupt: %v", interruptAt, err)
+		}
+		if err := engine.FinalizationRegistryConsistent(fr2); err != nil {
+			t.Errorf("interruptAt=%d: fr2 inconsistent after DrainDeadTokens interrupt: %v", interruptAt, err)
+		}
+
 		// Resume draining after interruption; all remaining tokens and owners must be cleaned up.
 		for range 40 {
 			runtime.GC()
@@ -1199,4 +1213,68 @@ func TestDedupCleanupTableDetachPollInterrupt(t *testing.T) {
 		t.Errorf("table.Len() after final detach = %d, want 0", got)
 	}
 	runtime.KeepAlive(objs)
+}
+
+func TestFinalizationRegistryRemoveDeadTokenPollInterrupt(t *testing.T) {
+	// Register enough distinct tokens so deleting one triggers r.tokens.ShrinkIfNeeded,
+	// and enough cells on one token so removeDeadToken polls inside slices.Backward as well.
+	const otherTokens = 100
+	const cellsOnDead = poll.Interval + 4
+	for interruptAt := 1; interruptAt <= 4; interruptAt++ {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+
+		target := cx.NewPlainObject()
+		deadTok := cx.NewPlainObject()
+		for i := range cellsOnDead {
+			fr.Register(nil, target, heap.Number(float64(i)), deadTok)
+		}
+		liveToks := make([]heap.Value, otherTokens)
+		for i := range liveToks {
+			liveToks[i] = cx.NewPlainObject()
+			fr.Register(nil, target, heap.Number(float64(i)), liveToks[i])
+		}
+		// Unregister most live tokens so removing deadTok triggers ShrinkIfNeeded on r.tokens.
+		for i := 10; i < otherTokens; i++ {
+			fr.Unregister(nil, liveToks[i])
+		}
+
+		w := weak.Make(heap.ValueRawObject(deadTok))
+		p := &countdownPoller{
+			remaining: interruptAt,
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(testPollInterrupt); ok {
+						return
+					}
+					panic(r)
+				}
+			}()
+			engine.RemoveDeadToken(fr, p, w)
+		}()
+
+		if err := engine.FinalizationRegistryConsistent(fr); err != nil {
+			t.Errorf("interruptAt=%d: inconsistent after RemoveDeadToken interrupt: %v", interruptAt, err)
+		}
+
+		// Resuming RemoveDeadToken must complete cleanly and leave no empty token slice.
+		engine.RemoveDeadToken(fr, nil, w)
+		if err := engine.FinalizationRegistryConsistent(fr); err != nil {
+			t.Errorf("interruptAt=%d: inconsistent after RemoveDeadToken resume: %v", interruptAt, err)
+		}
+		cells, tokens, _, _, _ := engine.FinalizationRegistryStats(fr)
+		if cells != cellsOnDead+10 || tokens != 10 {
+			t.Errorf("interruptAt=%d: cells=%d tokens=%d, want %d, 10", interruptAt, cells, tokens, cellsOnDead+10)
+		}
+		runtime.KeepAlive(target)
+		runtime.KeepAlive(deadTok)
+		runtime.KeepAlive(liveToks)
+		runtime.KeepAlive(frObj)
+	}
 }
