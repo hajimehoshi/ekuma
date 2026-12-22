@@ -1242,6 +1242,48 @@ func TestFormatRangeDateOnlyTimeZoneNameDST(t *testing.T) {
 	}
 }
 
+func TestFormatRangeZoneOnlySkeleton(t *testing.T) {
+	joinRange := func(parts []date.RangePart) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	ny := zone(t, "America/New_York")
+	d1 := time.Date(2024, 11, 3, 5, 30, 0, 0, time.UTC).UnixMilli() // 2024-11-03 01:30 EDT
+	d2 := time.Date(2024, 11, 3, 6, 30, 0, 0, time.UTC).UnixMilli() // 2024-11-03 01:30 EST
+	d3 := time.Date(2024, 11, 4, 6, 30, 0, 0, time.UTC).UnixMilli() // 2024-11-04 01:30 EST
+
+	f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+		TimeZoneName: "short",
+	})
+	fm := date.NewFormatter(f, "latn", ny)
+
+	for _, tc := range []struct {
+		name string
+		x, y int64
+		want string
+	}{
+		{
+			name: "same-day DST fall-back",
+			x:    d1,
+			y:    d2,
+			want: "EDT – EST",
+		},
+		{
+			name: "different-day across DST fall-back",
+			x:    d1,
+			y:    d3,
+			want: "11/3/2024, EDT – 11/4/2024, EST",
+		},
+	} {
+		if got := joinRange(fm.FormatRange(tc.x, tc.y, false)); got != tc.want {
+			t.Errorf("%s: FormatRange = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func BenchmarkDateFormatGMT(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")

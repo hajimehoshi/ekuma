@@ -469,7 +469,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 	}
 	r.setSeparate(normDate, normTime, date, time, hasTime, monthDayOnly)
 	switch {
-	case hasTime && date == "":
+	case time != "" && date == "":
 		full := g.bestPattern("yMd"+time, matchOptions{})
 		for _, f := range []int{calDate, calMonth, calYear} {
 			r.patterns[f] = intervalPattern{
