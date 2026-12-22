@@ -60,6 +60,11 @@
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale.
 - Property inline caches on live functions may retain a small bounded number of the most recently
   observed object shapes and prototypes in the same realm.
+- Iterative prototype walks (`for-in`, `Object.prototype.isPrototypeOf`, `instanceof`,
+  `Object.prototype.__lookupGetter__`, and `Object.prototype.__lookupSetter__`) cap the number of
+  `Proxy` hops at the engine depth limit (`MaxEngineDepth`, 400 on non-Wasm targets and 300 on
+  Wasm) and throw a `RangeError` once exceeded, stopping cyclic or unbounded `Proxy` prototype
+  chains; ordinary non-`Proxy` prototype chains are not subject to this cap.
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
   larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
   larger `*big.Int`, and a `Func` that returns one throws a RangeError.
