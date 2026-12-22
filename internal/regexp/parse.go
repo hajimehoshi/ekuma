@@ -63,6 +63,7 @@ const countLimit = math.MaxInt32
 type tree struct {
 	root              *node
 	groupCount        int
+	insts             int
 	groupNames        []wtf8.String
 	names             []wtf8.String
 	namedGroups       map[wtf8.String][]int
@@ -359,6 +360,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	return &tree{
 		root:              root,
 		groupCount:        p.groupCount,
+		insts:             p.insts,
 		groupNames:        groupNames,
 		names:             names,
 		namedGroups:       byName,

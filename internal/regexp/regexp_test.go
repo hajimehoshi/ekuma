@@ -14,6 +14,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -1846,5 +1847,69 @@ func TestAltDispatchByteSizeAndNoASCIIPoll(t *testing.T) {
 	if dispatchedAlt.ByteSize() <= smallAlt.ByteSize()+1024 {
 		t.Errorf("dispatched ByteSize = %d, expected at least 1024 bytes above small alt (%d)",
 			dispatchedAlt.ByteSize(), smallAlt.ByteSize())
+	}
+	if regexp.AltTableCountForTest(dispatchedAlt) == 0 {
+		t.Error("expected dispatchedAlt to emit at least one alt dispatch table")
+	}
+}
+
+func TestAltDispatchBoundedAmplification(t *testing.T) {
+	// buildAmp constructs an alternation with k distinct single-byte lead branches
+	// plus one branch matching any of those k lead bytes followed by sub, so naive
+	// lead-byte dispatch would duplicate sub k times.
+	buildAmp := func(k int, sub string) string {
+		var b strings.Builder
+		b.WriteString("(?:")
+		for i := range k {
+			fmt.Fprintf(&b, "\\x%02x!|", i)
+		}
+		fmt.Fprintf(&b, "[\\x00-\\x%02x]%s)", k-1, sub)
+		return b.String()
+	}
+
+	leaf := strings.Repeat("(?:xy|zw)", 12) + "END"
+	cases := []struct {
+		name  string
+		outer int
+		inner int
+	}{
+		{
+			name:  "40x40",
+			outer: 40,
+			inner: 40,
+		},
+		{
+			name:  "128x128",
+			outer: 128,
+			inner: 128,
+		},
+	}
+	var m regexp.Matcher
+	wantLeaf := strings.Repeat("xy", 12) + "END"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pat := wtf8.String(buildAmp(tc.outer, buildAmp(tc.inner, leaf)))
+			re := mustCompile(t, pat, "")
+			if insts := regexp.InstCountForTest(re); insts > limits.MaxRegExpInsts {
+				t.Errorf("InstCount = %d, want <= %d", insts, limits.MaxRegExpInsts)
+			}
+			if bs := re.ByteSize(); bs > limits.MaxRegExpInsts*64 {
+				t.Errorf("ByteSize = %d, unexpectedly large", bs)
+			}
+			// Match through the shared nested branch.
+			hit := wtf8.String("\x05\x06" + wantLeaf)
+			if got := mustMatch(t, re, nil, &m, hit, 0); !slices.Equal(got, []int{0, len(hit)}) {
+				t.Errorf("Match(hit) = %v, want [0 %d]", got, len(hit))
+			}
+			// Match through a distinct outer branch.
+			outerHit := wtf8.String("\x05!")
+			if got := mustMatch(t, re, nil, &m, outerHit, 0); !slices.Equal(got, []int{0, 2}) {
+				t.Errorf("Match(outerHit) = %v, want [0 2]", got)
+			}
+			// Non-match.
+			if got := mustMatch(t, re, nil, &m, "\x05\x06nope", 0); got != nil {
+				t.Errorf("Match(non-match) = %v, want nil", got)
+			}
+		})
 	}
 }

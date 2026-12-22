@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -172,6 +173,20 @@ type compiler struct {
 	// asciiOK memoizes whether compound AST nodes can match on a pure-ASCII subject.
 	asciiOK map[*node]bool
 
+	// instCost memoizes linear instruction-cost estimates for compound AST nodes.
+	instCost map[*node]int
+
+	// altDupBudget is the remaining compiler-wide budget of extra instructions that
+	// compileAltDispatch may emit across all dispatch tables in a single compile.
+	altDupBudget int
+
+	// dispatchLimit, when positive, is the hard len(prog.insts) ceiling during a
+	// speculative compileAltDispatch; exceeding it sets dispatchOverflow so the dispatch
+	// rolls back and falls back to compileAltLinear.
+	dispatchLimit    int
+	dispatchStartPC  int
+	dispatchOverflow bool
+
 	// inNoASCII is set while compiling a subtree already guarded by prog.noASCII or iNoASCII.
 	inNoASCII bool
 }
@@ -188,8 +203,9 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 			ncaps:   2 * (t.groupCount + 1),
 			unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		},
-		unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
-		poller:  poller,
+		unicode:      flags&(FlagUnicode|FlagUnicodeSets) != 0,
+		poller:       poller,
+		altDupBudget: min(maxAltDispatchExtraInsts, max(0, limits.MaxRegExpInsts-t.insts)),
 	}
 	rootASCII := c.canMatchASCII(t.root)
 	c.prog.noASCII = !rootASCII
@@ -273,6 +289,12 @@ func (c *compiler) step(n int) {
 }
 
 func (c *compiler) emit(i inst) int {
+	if c.dispatchLimit > 0 {
+		if c.dispatchOverflow || len(c.prog.insts) >= c.dispatchLimit {
+			c.dispatchOverflow = true
+			return c.dispatchStartPC
+		}
+	}
 	c.prog.insts = append(c.prog.insts, i)
 	return len(c.prog.insts) - 1
 }
@@ -339,6 +361,9 @@ func chars(n *node) ([]rune, bool) {
 }
 
 func (c *compiler) node(n *node, back bool) {
+	if c.dispatchOverflow {
+		return
+	}
 	c.step(1)
 	if !c.inNoASCII && isCompoundNode(n.op) && !c.canMatchASCII(n) {
 		c.emit(inst{op: iNoASCII})
@@ -434,9 +459,10 @@ func boolInt(b bool) int {
 }
 
 const (
-	altDispatchMin    = 8
-	maxAltFactorDepth = 64
-	maxAltTables      = 256
+	altDispatchMin           = 8
+	maxAltFactorDepth        = 64
+	maxAltTables             = 256
+	maxAltDispatchExtraInsts = 65536
 )
 
 var emptyNode = node{op: opEmpty}
@@ -491,6 +517,9 @@ func (c *compiler) compileAlt(subs []*node, back bool, depth int, canDispatch bo
 func (c *compiler) compileAltLinear(subs []*node, back bool) {
 	var jumps []int
 	for i, s := range subs {
+		if c.dispatchOverflow {
+			return
+		}
 		if i == len(subs)-1 {
 			c.node(s, back)
 			break
@@ -500,6 +529,9 @@ func (c *compiler) compileAltLinear(subs []*node, back bool) {
 		c.node(s, back)
 		jumps = append(jumps, c.emit(inst{op: iJmp}))
 		c.prog.insts[split].y = int32(c.pc())
+	}
+	if c.dispatchOverflow {
+		return
 	}
 	for _, j := range jumps {
 		c.step(1)
@@ -781,6 +813,75 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	if len(unique) <= 1 {
 		return false
 	}
+	dupEst := 0
+	if uniqueRefs > len(subs) {
+		extraCtrl := max(0, (2*uniqueRefs-len(unique))-(2*len(subs)-2))
+		dupEst = extraCtrl
+		if dupEst > c.altDupBudget {
+			return false
+		}
+		useCount := poll.MakeSlice[int](c.poller, len(subs))
+		for _, u := range unique {
+			c.step(1)
+			for _, idx := range u.idxs {
+				c.step(1)
+				useCount[idx]++
+			}
+		}
+		for i, count := range useCount {
+			c.step(1)
+			if count <= 1 {
+				continue
+			}
+			cost := c.nodeInstCost(subs[i])
+			dupEst += (count - 1) * cost
+			if dupEst > c.altDupBudget {
+				return false
+			}
+		}
+	}
+	// Reserve 2 instructions for the trailing iSave(1) and iMatch.
+	hardLimit := limits.MaxRegExpInsts - 2
+	savedInsts := len(c.prog.insts)
+	if savedInsts >= hardLimit {
+		return false
+	}
+	limit := hardLimit
+	if c.dispatchLimit > 0 && c.dispatchLimit < limit {
+		limit = c.dispatchLimit
+	}
+	if savedInsts >= limit {
+		return false
+	}
+	savedStrs := len(c.prog.strs)
+	savedRuns := len(c.prog.runs)
+	savedRefs := len(c.prog.refs)
+	savedAltTables := len(c.prog.altTables)
+	savedNregs := c.prog.nregs
+	savedInNoASCII := c.inNoASCII
+	savedDupBudget := c.altDupBudget
+	savedDispatchLimit := c.dispatchLimit
+	savedDispatchStartPC := c.dispatchStartPC
+	rollback := func() {
+		poll.Clear(c.poller, c.prog.insts[savedInsts:])
+		c.prog.insts = c.prog.insts[:savedInsts]
+		poll.Clear(c.poller, c.prog.strs[savedStrs:])
+		c.prog.strs = c.prog.strs[:savedStrs]
+		poll.Clear(c.poller, c.prog.runs[savedRuns:])
+		c.prog.runs = c.prog.runs[:savedRuns]
+		poll.Clear(c.poller, c.prog.refs[savedRefs:])
+		c.prog.refs = c.prog.refs[:savedRefs]
+		c.prog.altTables = c.prog.altTables[:savedAltTables]
+		c.prog.nregs = savedNregs
+		c.inNoASCII = savedInNoASCII
+		c.altDupBudget = savedDupBudget
+		c.dispatchLimit = savedDispatchLimit
+		c.dispatchStartPC = savedDispatchStartPC
+		c.dispatchOverflow = false
+	}
+	c.altDupBudget -= dupEst
+	c.dispatchLimit = limit
+	c.dispatchStartPC = savedInsts
 	tableIdx := len(c.prog.altTables)
 	var tbl [256]int32
 	for b := range 256 {
@@ -809,12 +910,71 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		if ui < len(unique)-1 {
 			jumps = append(jumps, c.emit(inst{op: iJmp}))
 		}
+		if c.dispatchOverflow {
+			rollback()
+			return false
+		}
 	}
 	for _, j := range jumps {
 		c.step(1)
 		c.prog.insts[j].x = int32(c.pc())
 	}
+	c.dispatchLimit = savedDispatchLimit
+	c.dispatchStartPC = savedDispatchStartPC
 	return true
+}
+
+func (c *compiler) nodeInstCost(n *node) int {
+	const costCap = limits.MaxRegExpInsts + 1
+	switch n.op {
+	case opEmpty:
+		return 0
+	case opChar, opClass, opLineStart, opLineEnd, opBufferEnd, opWordB, opBackref:
+		return 1
+	case opLit:
+		// Account for both the instruction and copied literal bytes in prog.strs.
+		return min(costCap, 1+len(n.set)/32)
+	case opSeq, opAlt, opCapture, opGroup, opRepeat, opLook:
+		if cost, ok := c.instCost[n]; ok {
+			return cost
+		}
+		c.step(1)
+		var cost int
+		switch n.op {
+		case opSeq:
+			cost = 1
+			for _, s := range n.subs {
+				c.step(1)
+				cost += c.nodeInstCost(s)
+				if cost >= costCap {
+					cost = costCap
+					break
+				}
+			}
+		case opAlt:
+			cost = 1 + 2*max(0, len(n.subs)-1)
+			for _, s := range n.subs {
+				c.step(1)
+				cost += c.nodeInstCost(s)
+				if cost >= costCap {
+					cost = costCap
+					break
+				}
+			}
+		case opCapture, opLook:
+			cost = min(costCap, c.nodeInstCost(n.subs[0])+3)
+		case opGroup:
+			cost = min(costCap, c.nodeInstCost(n.subs[0])+1)
+		case opRepeat:
+			cost = min(costCap, c.nodeInstCost(n.subs[0])+5)
+		}
+		if c.instCost == nil {
+			c.instCost = map[*node]int{}
+		}
+		c.instCost[n] = cost
+		return cost
+	}
+	return 1
 }
 
 func (c *compiler) equalInts(a, b []int) bool {
@@ -905,6 +1065,9 @@ func (c *compiler) canMatchASCII(n *node) bool {
 func (c *compiler) seq(subs []*node) {
 	var run []rune
 	for _, n := range subs {
+		if c.dispatchOverflow {
+			return
+		}
 		rs, ok := chars(n)
 		if !ok || n.op == opLit && n.flags&FlagIgnoreCase != 0 {
 			c.literalRun(run)

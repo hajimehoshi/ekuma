@@ -22,6 +22,14 @@ func MatcherCapacitiesForTest(m *Matcher) (stack, caps, out, order, capsLow, reg
 	return cap(m.stack), cap(m.caps), cap(m.out), cap(m.order), cap(m.capsLow), cap(m.regs), cap(m.looks)
 }
 
+func InstCountForTest(re *Regexp) int {
+	return len(re.prog.insts)
+}
+
+func AltTableCountForTest(re *Regexp) int {
+	return len(re.prog.altTables)
+}
+
 const (
 	MaxIdleStackForTest    = maxIdleStack
 	MaxIdleCapturesForTest = maxIdleCaptures
