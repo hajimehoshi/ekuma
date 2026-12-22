@@ -406,27 +406,24 @@ func FuzzTemporalZonedTransitions(f *testing.F) {
 		}
 
 		// 4. Until / Since / Add / Subtract algebraic round-trip invariants.
-		// Check whether the synthetic zone has an extreme (>24h) multi-transition jump
+		// Check whether the synthetic zone has an extreme (>24h) offset jump
 		// that can legitimately trigger Temporal's "inconsistent offsets" RangeError.
-		extremeMultiJump := len(sz.transitions) >= 2
-		if extremeMultiJump {
-			extremeMultiJump = false
-			prevOff := int64(sz.initial)
-			for _, tr := range sz.transitions {
-				diff := int64(tr.offset) - prevOff
-				if diff > 86400 || diff < -86400 {
-					extremeMultiJump = true
-					break
-				}
-				prevOff = int64(tr.offset)
+		extremeJump := false
+		prevOff = int64(sz.initial)
+		for _, tr := range sz.transitions {
+			diff := int64(tr.offset) - prevOff
+			if diff > 86400 || diff < -86400 {
+				extremeJump = true
+				break
 			}
+			prevOff = int64(tr.offset)
 		}
 		for _, largest := range []temporal.Unit{temporal.UnitHour, temporal.UnitDay, temporal.UnitMonth, temporal.UnitYear} {
 			dur, err := temporal.DifferenceZonedDateTimeWithRounding(
 				ns1, ns2, tz, "iso8601", largest, 1, temporal.UnitNanosecond, temporal.RoundTrunc,
 			)
 			if err != nil {
-				if extremeMultiJump && largest != temporal.UnitHour {
+				if extremeJump && largest != temporal.UnitHour {
 					assertRangeError(t, "DifferenceZonedDateTimeWithRounding extreme jump", err)
 					continue
 				}
@@ -472,4 +469,49 @@ func FuzzTemporalZonedTransitions(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDifferenceZonedDateTimeSingleExtremeJump(t *testing.T) {
+	// A single +46h forward offset jump (-23:00 -> +23:00) skips nearly two full
+	// local days, which exceeds TC39 DifferenceZonedDateTime's maxCorrection = 2 bound.
+	initOff, _ := datetime.NewExactOffsetSec(-82800) // -23:00
+	afterOff, _ := datetime.NewExactOffsetSec(82800) // +23:00
+	const transSec int64 = 1717200000                // 2024-06-01T00:00:00Z
+	sz := &synthZone{
+		initial: initOff,
+		transitions: []synthZoneTransition{
+			{
+				when:   transSec,
+				offset: afterOff,
+				isDST:  false,
+			},
+		},
+	}
+	tz := temporal.NamedTimeZone("Synth/ExtremeJump", sz)
+
+	// The skipped gap is [2024-05-31 01:00, 2024-06-01 23:00).
+	// ns1 is 2024-05-30 22:00 (-23:00) and ns2 is 2024-06-02 00:30 (+23:00):
+	// end.Time < start.Time starts correction at 1, and both 2024-06-01 22:00
+	// and 2024-05-31 22:00 fall inside the 46-hour gap and disambiguate past ns2.
+	ns1 := temporal.Mul64(transSec-3*3600, temporal.NsPerSecond)
+	ns2 := temporal.Mul64(transSec+5400, temporal.NsPerSecond)
+
+	// Time-only (largestUnit = hour) succeeds without day correction.
+	dur, err := temporal.DifferenceZonedDateTimeWithRounding(
+		ns1, ns2, tz, "iso8601", temporal.UnitHour, 1, temporal.UnitNanosecond, temporal.RoundTrunc,
+	)
+	if err != nil {
+		t.Errorf("UnitHour: unexpected error: %v", err)
+	} else {
+		rebuilt, err := temporal.AddZonedDateTime(ns1, tz, "iso8601", dur, temporal.OverflowConstrain)
+		if err != nil || rebuilt.Cmp(ns2) != 0 {
+			t.Errorf("UnitHour round-trip = (%v, %v), want %v", rebuilt, err, ns2)
+		}
+	}
+
+	// Day-based difference across a >24h gap exceeding maxCorrection = 2 returns RangeError.
+	_, err = temporal.DifferenceZonedDateTimeWithRounding(
+		ns1, ns2, tz, "iso8601", temporal.UnitDay, 1, temporal.UnitNanosecond, temporal.RoundTrunc,
+	)
+	assertRangeError(t, "UnitDay single +46h jump", err)
 }
