@@ -91,9 +91,8 @@ func (t *dedupCleanupTable[K, Owner]) add(key K, owner Owner, ownerKeys *poll.Pe
 	e.owners.Set(owner, struct{}{})
 }
 
-func (t *dedupCleanupTable[K, Owner]) detach(poller poll.Poller, key K, owner Owner, ownerKeys *poll.PeakMap[K, struct{}], minShrink int) (runtime.Cleanup, bool) {
+func (t *dedupCleanupTable[K, Owner]) detach(key K, owner Owner, ownerKeys *poll.PeakMap[K, struct{}]) (runtime.Cleanup, bool) {
 	ownerKeys.Delete(key)
-	ownerKeys.ShrinkIfNeeded(poller, minShrink)
 	e := t.entries.At(key)
 	if e == nil {
 		return runtime.Cleanup{}, false
@@ -101,11 +100,17 @@ func (t *dedupCleanupTable[K, Owner]) detach(poller poll.Poller, key K, owner Ow
 	e.owners.Delete(owner)
 	if e.owners.Len() == 0 {
 		t.entries.Delete(key)
-		t.entries.ShrinkIfNeeded(poller, minShrink)
 		return e.cleanup, true
 	}
-	e.owners.ShrinkIfNeeded(poller, minShrink)
 	return runtime.Cleanup{}, false
+}
+
+func (t *dedupCleanupTable[K, Owner]) shrink(poller poll.Poller, key K, ownerKeys *poll.PeakMap[K, struct{}], minShrink int) {
+	ownerKeys.ShrinkIfNeeded(poller, minShrink)
+	if e := t.entries.At(key); e != nil {
+		e.owners.ShrinkIfNeeded(poller, minShrink)
+	}
+	t.entries.ShrinkIfNeeded(poller, minShrink)
 }
 
 func (t *dedupCleanupTable[K, Owner]) detachOwner(owner Owner, ownerKeys *poll.PeakMap[K, struct{}], minShrink int, toStop []runtime.Cleanup) []runtime.Cleanup {
@@ -128,14 +133,17 @@ func (t *dedupCleanupTable[K, Owner]) detachOwner(owner Owner, ownerKeys *poll.P
 	return toStop
 }
 
-func (t *dedupCleanupTable[K, Owner]) take(poller poll.Poller, key K, minShrink int) *cleanupEntry[Owner] {
+func (t *dedupCleanupTable[K, Owner]) take(key K) *cleanupEntry[Owner] {
 	e := t.entries.At(key)
 	if e == nil {
 		return nil
 	}
 	t.entries.Delete(key)
-	t.entries.ShrinkIfNeeded(poller, minShrink)
 	return e
+}
+
+func (t *dedupCleanupTable[K, Owner]) shrinkEntries(poller poll.Poller, minShrink int) {
+	t.entries.ShrinkIfNeeded(poller, minShrink)
 }
 
 func (t *dedupCleanupTable[K, Owner]) drainCleanups(toStop []runtime.Cleanup) []runtime.Cleanup {

@@ -943,3 +943,170 @@ func TestFinalizationRegistryUnregisterPollInterrupt(t *testing.T) {
 		runtime.KeepAlive(frObj)
 	}
 }
+
+func TestFinalizationQueueDrainDeadTokensPollInterrupt(t *testing.T) {
+	for interruptAt := 1; interruptAt <= 16; interruptAt++ {
+		cx, _ := engine.NewExecutionContext(nil)
+		cb := cx.NewFunction("cb", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return heap.Undefined
+		})
+		frObj1 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		frObj2 := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+		fr1 := engine.FinalizationRegistryData(heap.ObjectValue(frObj1))
+		fr2 := engine.FinalizationRegistryData(heap.ObjectValue(frObj2))
+
+		target := cx.NewPlainObject()
+		const tokenCount = 4
+		const cellsPerToken = 16
+		func() {
+			for range tokenCount {
+				tok := cx.NewPlainObject()
+				for i := range cellsPerToken {
+					fr1.Register(nil, target, heap.Number(float64(i)), tok)
+					fr2.Register(nil, target, heap.Number(float64(i)), tok)
+				}
+			}
+		}()
+
+		for range 40 {
+			runtime.GC()
+			if engine.FinalizationPending(cx) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if !engine.FinalizationPending(cx) {
+			t.Fatalf("interruptAt=%d: dead tokens were not queued after GC", interruptAt)
+		}
+
+		p := &countdownPoller{remaining: interruptAt}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(testPollInterrupt); ok {
+						return
+					}
+					panic(r)
+				}
+			}()
+			engine.DrainDeadTokens(cx, p)
+		}()
+
+		// Resume draining after interruption; all remaining tokens and owners must be cleaned up.
+		for range 40 {
+			runtime.GC()
+			engine.DrainDeadTokens(cx, nil)
+			_, tok1, tc1, _, _ := engine.FinalizationRegistryStats(fr1)
+			_, tok2, tc2, _, _ := engine.FinalizationRegistryStats(fr2)
+			if tok1 == 0 && tc1 == 0 && tok2 == 0 && tc2 == 0 && !engine.FinalizationPending(cx) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		wantCells := tokenCount * cellsPerToken
+		cells1, tok1, tc1, _, _ := engine.FinalizationRegistryStats(fr1)
+		cells2, tok2, tc2, _, _ := engine.FinalizationRegistryStats(fr2)
+		if cells1 != wantCells || tok1 != 0 || tc1 != 0 {
+			t.Errorf("interruptAt=%d fr1: cells=%d tokens=%d tokenCleanups=%d, want %d/0/0",
+				interruptAt, cells1, tok1, tc1, wantCells)
+		}
+		if cells2 != wantCells || tok2 != 0 || tc2 != 0 {
+			t.Errorf("interruptAt=%d fr2: cells=%d tokens=%d tokenCleanups=%d, want %d/0/0",
+				interruptAt, cells2, tok2, tc2, wantCells)
+		}
+		if engine.FinalizationPending(cx) {
+			t.Errorf("interruptAt=%d: FinalizationPending = true after resume drain, want false", interruptAt)
+		}
+		runtime.KeepAlive(target)
+		runtime.KeepAlive(frObj1)
+		runtime.KeepAlive(frObj2)
+	}
+}
+
+func TestDedupCleanupTableDetachPollInterrupt(t *testing.T) {
+	// Populate enough keys so shrinking ownerKeys and entries polls, then verify detach
+	// keeps maps consistent and returns cleanup to stop before any polled shrink can panic.
+	const keep = 9000
+	const peak = keep*4 + 2
+	const minShrink = 64
+
+	var table engine.TestDedupCleanupTable[int, int]
+	var owner1Keys poll.PeakMap[int, struct{}]
+	var owner2Keys poll.PeakMap[int, struct{}]
+
+	objs := make([]*int, peak)
+	for i := range peak {
+		objs[i] = new(int)
+		table.Add(i, 1, &owner1Keys, func() runtime.Cleanup {
+			return runtime.AddCleanup(objs[i], func(int) {}, i)
+		})
+	}
+	// Share key 0 with owner 2 so owner 1 detaching leaves owner 2 attached.
+	table.Add(0, 2, &owner2Keys, func() runtime.Cleanup {
+		t.Fatal("shared key must not register a second cleanup")
+		return runtime.Cleanup{}
+	})
+
+	// Detach keys keep..peak-2 so the next detach triggers ShrinkIfNeeded on both maps.
+	for i := keep; i < peak-1; i++ {
+		if c, stop := table.Detach(i, 1, &owner1Keys); stop {
+			c.Stop()
+		}
+	}
+
+	// Detach key peak-1 (last owner) and interrupt during Shrink.
+	c, stop := table.Detach(peak-1, 1, &owner1Keys)
+	if !stop {
+		t.Fatalf("Detach(last owner) stop = false, want true")
+	}
+	c.Stop()
+	if table.OwnerCount(peak-1) != 0 {
+		t.Errorf("OwnerCount(peak-1) = %d, want 0", table.OwnerCount(peak-1))
+	}
+	var interrupted bool
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(testPollInterrupt); ok {
+					interrupted = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		table.Shrink(&countdownPoller{remaining: 1}, peak-1, &owner1Keys, minShrink)
+	}()
+	if !interrupted {
+		t.Error("expected Shrink to poll and interrupt")
+	}
+
+	// Detach remaining keys 1..keep-1 so only shared key 0 remains.
+	for i := 1; i < keep; i++ {
+		if c, stop := table.Detach(i, 1, &owner1Keys); stop {
+			c.Stop()
+		}
+	}
+
+	// Detach shared key 0 from owner 1: owner 2 must remain, stop must be false.
+	if _, stop := table.Detach(0, 1, &owner1Keys); stop {
+		t.Errorf("Detach(shared key, owner 1) stop = true, want false")
+	}
+	if got := table.OwnerCount(0); got != 1 {
+		t.Errorf("OwnerCount(0) after owner 1 detach = %d, want 1", got)
+	}
+	if got := table.Len(); got != 1 {
+		t.Errorf("table.Len() = %d, want 1", got)
+	}
+
+	// Detach shared key 0 from owner 2: cleanup must be returned to stop and table becomes empty.
+	if c, stop := table.Detach(0, 2, &owner2Keys); !stop {
+		t.Errorf("Detach(shared key, owner 2) stop = false, want true")
+	} else {
+		c.Stop()
+	}
+	if got := table.Len(); got != 0 {
+		t.Errorf("table.Len() after final detach = %d, want 0", got)
+	}
+	runtime.KeepAlive(objs)
+}

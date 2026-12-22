@@ -1148,3 +1148,41 @@ type TestWeakWatcherList[T any] struct {
 func (l *TestWeakWatcherList[T]) Add(p poll.Poller, v *T)         { l.list.add(p, v) }
 func (l *TestWeakWatcherList[T]) Drain(p poll.Poller, f func(*T)) { l.list.drain(p, f) }
 func (l *TestWeakWatcherList[T]) RestLenCap() (int, int)          { return len(l.list.rest), cap(l.list.rest) }
+
+func DrainDeadTokens(cx *ExecutionContext, poller poll.Poller) {
+	if cx.finalization != nil {
+		cx.finalization.drainDeadTokens(poller)
+	}
+}
+
+func FinalizationPending(cx *ExecutionContext) bool {
+	return cx.finalizationPending()
+}
+
+// TestDedupCleanupTable exposes dedupCleanupTable for black-box unit tests.
+type TestDedupCleanupTable[K comparable, Owner comparable] struct {
+	table dedupCleanupTable[K, Owner]
+}
+
+func (t *TestDedupCleanupTable[K, Owner]) Add(key K, owner Owner, ownerKeys *poll.PeakMap[K, struct{}], register func() runtime.Cleanup) {
+	t.table.add(key, owner, ownerKeys, register)
+}
+
+func (t *TestDedupCleanupTable[K, Owner]) Detach(key K, owner Owner, ownerKeys *poll.PeakMap[K, struct{}]) (runtime.Cleanup, bool) {
+	return t.table.detach(key, owner, ownerKeys)
+}
+
+func (t *TestDedupCleanupTable[K, Owner]) Shrink(poller poll.Poller, key K, ownerKeys *poll.PeakMap[K, struct{}], minShrink int) {
+	t.table.shrink(poller, key, ownerKeys, minShrink)
+}
+
+func (t *TestDedupCleanupTable[K, Owner]) Len() int {
+	return t.table.len()
+}
+
+func (t *TestDedupCleanupTable[K, Owner]) OwnerCount(key K) int {
+	if e := t.table.entries.At(key); e != nil {
+		return e.owners.Len()
+	}
+	return 0
+}
