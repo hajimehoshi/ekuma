@@ -500,12 +500,18 @@ func (w *writer) leave() {
 	w.cx.LeaveJSON()
 }
 
-// newline starts a new line indented for the nesting depth n, when there is a gap.
-func (w *writer) newline(n int) {
+// newlineLen returns the byte length of a newline indented for nesting depth n.
+func (w *writer) newlineLen(n int) int {
 	need := 1 + n*len(w.gap)
 	if w.gapJoins && n > 1 {
 		need -= 2 * (n - 1)
 	}
+	return need
+}
+
+// newline starts a new line indented for the nesting depth n, when there is a gap.
+func (w *writer) newline(n int) {
+	need := w.newlineLen(n)
 	w.reserve(need)
 	if len(w.indent) == 0 {
 		w.indent = append(w.indent, '\n')
@@ -705,6 +711,23 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	n := cx.LengthOfArrayLike(o)
+	if n > 0 {
+		// Every array element emits at least 1 byte, plus "[", n-1 commas, and "]".
+		avail := int64(w.limit - len(w.buf))
+		if w.gap == "" {
+			if avail < 3 || n > (avail-1)/2 {
+				cx.ThrowRangeError("invalid string length")
+			}
+		} else {
+			elemIndent := int64(w.newlineLen(depth))
+			closeIndent := int64(w.newlineLen(depth - 1))
+			fixed := 1 + closeIndent
+			perElem := 2 + elemIndent
+			if avail < fixed+perElem || n > (avail-fixed)/perElem {
+				cx.ThrowRangeError("invalid string length")
+			}
+		}
+	}
 	w.token("[")
 	var start int64
 	// Allow 32 bytes per number including its comma and room for slice growth.

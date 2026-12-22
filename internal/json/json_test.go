@@ -1385,3 +1385,121 @@ func TestParseDetachesUnescapedStringFromLargeSource(t *testing.T) {
 		t.Error("Parser.Parse unescaped string retained large JSON source backing buffer")
 	}
 }
+
+func TestStringifyArrayLengthLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	isRangeError := func(err error) bool {
+		e, ok := errors.AsType[*value.Error](err)
+		return ok && e.Value.IsObject() && cx.ProtoOf(e.Value.Object()) == cx.Intrinsic(value.IntrinsicRangeErrorPrototype)
+	}
+
+	evalProxy := func(length int64) (proxy value.Value, getCount func() int) {
+		sc, err := cx.ParseScript(nil, "proxy.js", wtf8.String(fmt.Sprintf(`
+			(() => {
+				let count = 0;
+				const proxy = new Proxy([], {
+					get(target, prop) {
+						if (prop === "length") return %d;
+						if (prop === "toJSON") return undefined;
+						count++;
+						return 0;
+					},
+				});
+				return { proxy, getCount() { return count; } };
+			})();
+		`, length)))
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		res, _, err := sc.ScriptEvaluation()
+		if err != nil {
+			t.Fatalf("ScriptEvaluation: %v", err)
+		}
+		proxy = cx.GetV(res, cx.Intern("proxy"))
+		getCountFn := cx.GetV(res, cx.Intern("getCount"))
+		return proxy, func() int {
+			v, err := cx.HostCall(getCountFn, value.Undefined, nil)
+			if err != nil {
+				t.Fatalf("getCount: %v", err)
+			}
+			return int(v.Number())
+		}
+	}
+
+	// Compact output: 2*n + 1 == avail succeeds; 2*n + 1 > avail fails without element get traps.
+	proxy3, gets3 := evalProxy(3)
+	got := json.StringifyLimit(cx, proxy3, value.Undefined, 7).String()
+	if want := wtf8.String("[0,0,0]"); got != want {
+		t.Errorf("exact compact limit: got %q, want %q", got, want)
+	}
+	if n := gets3(); n != 3 {
+		t.Errorf("exact compact limit: element gets = %d, want 3", n)
+	}
+
+	proxy3Fail, gets3Fail := evalProxy(3)
+	fn := cx.NewFunction("stringify", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+		return json.StringifyLimit(cx, proxy3Fail, value.Undefined, 6)
+	})
+	if _, err := cx.HostCall(fn, value.Undefined, nil); !isRangeError(err) {
+		t.Errorf("compact over limit: got %v, want RangeError", err)
+	}
+	if n := gets3Fail(); n != 0 {
+		t.Errorf("compact over limit: element gets = %d, want 0", n)
+	}
+
+	// Empty array at exact limit (len(w.buf) == w.limit - 2) succeeds, including when nested.
+	empty := value.ObjectValue(cx.NewArray(nil))
+	if got := json.StringifyLimit(cx, empty, value.Undefined, 2).String(); got != "[]" {
+		t.Errorf("empty array at limit 2: got %q, want \"[]\"", got)
+	}
+	nestedEmpty := value.ObjectValue(cx.NewArray([]value.Value{empty}))
+	if got := json.StringifyLimit(cx, nestedEmpty, value.Undefined, 4).String(); got != "[[]]" {
+		t.Errorf("nested empty array at limit 4: got %q, want \"[[]]\"", got)
+	}
+
+	// Indented output: exact limit succeeds; one byte short fails without element get traps.
+	space := cx.NewString("  ")
+	proxy2, gets2 := evalProxy(2)
+	wantIndented := wtf8.String("[\n  0,\n  0\n]")
+	if got := json.StringifyLimit(cx, proxy2, space, len(wantIndented)).String(); got != wantIndented {
+		t.Errorf("exact indented limit: got %q, want %q", got, wantIndented)
+	}
+	if n := gets2(); n != 2 {
+		t.Errorf("exact indented limit: element gets = %d, want 2", n)
+	}
+
+	proxy2Fail, gets2Fail := evalProxy(2)
+	fnIndented := cx.NewFunction("stringify", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+		return json.StringifyLimit(cx, proxy2Fail, space, len(wantIndented)-1)
+	})
+	if _, err := cx.HostCall(fnIndented, value.Undefined, nil); !isRangeError(err) {
+		t.Errorf("indented over limit: got %v, want RangeError", err)
+	}
+	if n := gets2Fail(); n != 0 {
+		t.Errorf("indented over limit: element gets = %d, want 0", n)
+	}
+
+	// Surrogate-joining gap at nesting depth 2: exact limit succeeds; one byte short of the inner
+	// array's output (excluding the outer closing "\n]") fails fast without element get traps.
+	joinSpace := cx.NewString(wtf8Of(0xDC00, 0xD800))
+	innerOK, _ := evalProxy(1)
+	outerOK := value.ObjectValue(cx.NewArray([]value.Value{innerOK}))
+	var s json.Stringifier
+	wantJoin := s.Stringify(cx, outerOK, value.Undefined, joinSpace).String()
+	if got := json.StringifyLimit(cx, outerOK, joinSpace, len(wantJoin)).String(); got != wantJoin {
+		t.Errorf("exact surrogate-join limit: got %q, want %q", got, wantJoin)
+	}
+	innerFail, getsInnerFail := evalProxy(1)
+	outerFail := value.ObjectValue(cx.NewArray([]value.Value{innerFail}))
+	fnJoin := cx.NewFunction("stringify", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+		return json.StringifyLimit(cx, outerFail, joinSpace, len(wantJoin)-3)
+	})
+	if _, err := cx.HostCall(fnJoin, value.Undefined, nil); !isRangeError(err) {
+		t.Errorf("surrogate-join over limit: got %v, want RangeError", err)
+	}
+	if n := getsInnerFail(); n != 0 {
+		t.Errorf("surrogate-join over limit: element gets = %d, want 0", n)
+	}
+}
