@@ -32,7 +32,7 @@ func (cx *ExecutionContext) CheckBigIntBits(n int64) {
 // NewBigInt returns i as a BigInt, throwing a RangeError when its magnitude exceeds the
 // BigInt bit limit. The caller must not modify i afterward.
 func (cx *ExecutionContext) NewBigInt(i *big.Int) heap.Value {
-	cx.CheckBigIntBits(int64(i.BitLen()))
+	cx.CheckBigIntBits(wordBitLen(i.Bits()))
 	if i.IsInt64() {
 		return heap.BigIntFromInt64(i.Int64())
 	}
@@ -64,8 +64,8 @@ func (cx *ExecutionContext) NewBigIntUint64(u uint64) heap.Value {
 
 // HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds maxBigIntBits.
 func HostBigIntValue(x *big.Int) heap.Value {
-	if x.BitLen() > maxBigIntBits {
-		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), maxBigIntBits))
+	if n := wordBitLen(x.Bits()); n > maxBigIntBits {
+		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", n, maxBigIntBits))
 	}
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
@@ -76,14 +76,23 @@ func HostBigIntValue(x *big.Int) heap.Value {
 // HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
 // MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding maxBigIntBits panics.
 func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) heap.Value {
-	if !throwOnOverflow {
-		return HostBigIntValue(x)
+	words := x.Bits()
+	n := wordBitLen(words)
+	if throwOnOverflow {
+		cx.CheckBigIntBits(n)
+	} else if n > maxBigIntBits {
+		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", n, maxBigIntBits))
 	}
-	cx.CheckBigIntBits(int64(x.BitLen()))
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
 	}
-	return heap.NewBigInt(cx, new(big.Int).Set(x))
+	dst := poll.MakeSlice[big.Word](cx, len(words))
+	poll.Copy(cx, dst, words)
+	z := new(big.Int).SetBits(dst)
+	if x.Sign() < 0 {
+		z.Neg(z)
+	}
+	return heap.NewBigInt(cx, z)
 }
 
 const bigIntInlineWords = heap.BigIntInlineWords
@@ -256,7 +265,7 @@ func (cx *ExecutionContext) addSubBigInts(a, b heap.Value, subtract, accumulate 
 		} else {
 			z.Add(a.BigInt(), b.BigInt())
 		}
-		cx.CheckBigIntBits(int64(z.BitLen()))
+		cx.CheckBigIntBits(wordBitLen(z.Bits()))
 		return heap.NewBigInt(cx, z)
 	}
 
@@ -299,7 +308,7 @@ func (cx *ExecutionContext) mulBigInts(a, b heap.Value) heap.Value {
 		// The product has the sum of the bits of x and y, or one less.
 		cx.CheckBigIntBits(wordBitLen(x) + wordBitLen(y) - 1)
 		z := numconv.MulBigInt(cx, a.BigInt(), b.BigInt())
-		cx.CheckBigIntBits(int64(z.BitLen()))
+		cx.CheckBigIntBits(wordBitLen(z.Bits()))
 		return heap.NewBigInt(cx, z)
 	}
 
@@ -367,12 +376,12 @@ func (cx *ExecutionContext) BigIntToString(v heap.Value, radix int) wtf8.String 
 		return wtf8.FromASCII(strconv.FormatInt(i, radix))
 	}
 	x := v.BigInt()
-	n := x.BitLen()
+	n := wordBitLen(x.Bits())
 	// In a power-of-two radix 2^k, x has ceil(BitLen(x)/k) digits. In any other radix, it has
 	// more than (BitLen(x)-1)/log2(radix) digits.
 	if bits.OnesCount(uint(radix)) == 1 {
-		k := bits.TrailingZeros(uint(radix))
-		var sign int
+		k := int64(bits.TrailingZeros(uint(radix)))
+		var sign int64
 		if x.Sign() < 0 {
 			sign = 1
 		}

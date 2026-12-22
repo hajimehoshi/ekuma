@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"math/big"
 	"reflect"
 	"runtime"
 	"slices"
@@ -1185,4 +1186,12 @@ func (t *TestDedupCleanupTable[K, Owner]) OwnerCount(key K) int {
 		return e.owners.Len()
 	}
 	return 0
+}
+
+// MaxBigIntBits exposes maxBigIntBits for black-box unit tests.
+const MaxBigIntBits = maxBigIntBits
+
+// WordBitLen exposes wordBitLen for black-box unit tests.
+func WordBitLen(words []big.Word) int64 {
+	return wordBitLen(words)
 }

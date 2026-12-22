@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"math/bits"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -590,5 +592,178 @@ func TestLargeLinearBigInt(t *testing.T) {
 		if got.BigInt().Cmp(op.want(x, b)) != 0 {
 			t.Errorf("%s differs from math/big", op.expr)
 		}
+	}
+}
+
+func TestBigIntBitLenOverflowAndLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		words []big.Word
+		want  int64
+	}{
+		{
+			name:  "zero",
+			words: nil,
+			want:  0,
+		},
+		{
+			name:  "one",
+			words: []big.Word{1},
+			want:  1,
+		},
+		{
+			name:  "two words low bit",
+			words: []big.Word{0, 1},
+			want:  int64(bits.UintSize) + 1,
+		},
+		{
+			name:  "two words high bit",
+			words: []big.Word{0, 1 << (bits.UintSize - 1)},
+			want:  2 * int64(bits.UintSize),
+		},
+	} {
+		if got := engine.WordBitLen(tc.words); got != tc.want {
+			t.Errorf("WordBitLen(%s) = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	callInContext := func(cx *engine.ExecutionContext, fn func() heap.Value) (heap.Value, error) {
+		f := cx.NewFunction("test", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			return fn()
+		})
+		return cx.HostCall(f, heap.Undefined, nil)
+	}
+
+	assertRangeError := func(t *testing.T, cx *engine.ExecutionContext, label string, fn func()) {
+		t.Helper()
+		var gotRangeError bool
+		cx.SetExceptionReporter(func(thrown heap.Value, _ engine.ExceptionLocation) {
+			gotRangeError = cx.ProtoOf(heap.ValueRawObject(thrown)) == cx.Intrinsic(heap.IntrinsicRangeErrorPrototype)
+		})
+		defer cx.SetExceptionReporter(nil)
+		if _, err := callInContext(cx, func() heap.Value {
+			fn()
+			return heap.Undefined
+		}); err == nil {
+			t.Errorf("%s: expected RangeError, got nil", label)
+		} else if !gotRangeError {
+			t.Errorf("%s: expected RangeError, got %v", label, err)
+		}
+	}
+
+	assertPanics := func(t *testing.T, label string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected panic, got none", label)
+			}
+		}()
+		fn()
+	}
+
+	// Small-limit check (safe on every target including 386 and js/wasm).
+	cx := engine.NewExecutionContextWithBigIntResultLimit(128)
+	builtin.Install(cx)
+	ok128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	over128 := new(big.Int).Lsh(big.NewInt(1), 128)
+	if v, err := callInContext(cx, func() heap.Value {
+		return cx.HostBigInt(ok128, true)
+	}); err != nil {
+		t.Errorf("HostBigInt(128-bit, true): unexpected error: %v", err)
+	} else if v.BigInt().Cmp(ok128) != 0 {
+		t.Errorf("HostBigInt(128-bit, true) = %v, want %v", v.BigInt(), ok128)
+	}
+	assertRangeError(t, cx, "NewBigInt(129-bit)", func() {
+		cx.NewBigInt(over128)
+	})
+	assertRangeError(t, cx, "HostBigInt(129-bit, true)", func() {
+		cx.HostBigInt(over128, true)
+	})
+
+	// Huge word-count boundaries covering MaxBigIntBits+1 and 2^31 bits (which overflows 32-bit int
+	// in math/big.Int.BitLen on GOARCH=386). Skip on wasm where linear memory is tighter.
+	if runtime.GOARCH == "wasm" {
+		return
+	}
+	for _, tc := range []struct {
+		name     string
+		wordLen  int
+		topWord  big.Word
+		wantBits int64
+	}{
+		{
+			name:     "MaxBigIntBits+1",
+			wordLen:  engine.MaxBigIntBits/bits.UintSize + 1,
+			topWord:  1,
+			wantBits: engine.MaxBigIntBits + 1,
+		},
+		{
+			name:     "int32 BitLen overflow (2^31 bits)",
+			wordLen:  (1 << 31) / bits.UintSize,
+			topWord:  1 << (bits.UintSize - 1),
+			wantBits: 1 << 31,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			words := make([]big.Word, tc.wordLen)
+			words[len(words)-1] = tc.topWord
+			if got := engine.WordBitLen(words); got != tc.wantBits {
+				t.Errorf("WordBitLen = %d, want %d", got, tc.wantBits)
+			}
+			huge := new(big.Int).SetBits(words)
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			assertPanics(t, "HostBigIntValue", func() {
+				engine.HostBigIntValue(huge)
+			})
+			assertPanics(t, "HostBigInt(false)", func() {
+				cx.HostBigInt(huge, false)
+			})
+			assertRangeError(t, cx, "HostBigInt(true)", func() {
+				cx.HostBigInt(huge, true)
+			})
+			assertRangeError(t, cx, "NewBigInt", func() {
+				cx.NewBigInt(huge)
+			})
+		})
+	}
+}
+
+func TestHostBigIntCanceledContext(t *testing.T) {
+	large := new(big.Int).Lsh(big.NewInt(1), 1<<20)
+	cause := errors.New("canceled before HostBigInt copy")
+
+	for _, throwOnOverflow := range []bool{false, true} {
+		cx, _ := engine.NewExecutionContext(nil)
+		f := cx.NewFunction("hostBigInt", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			cx.Interrupt(cause)
+			return cx.HostBigInt(large, throwOnOverflow)
+		})
+		if _, err := cx.HostCall(f, heap.Undefined, nil); !errors.Is(err, cause) {
+			t.Errorf("HostBigInt(throwOnOverflow=%t) with canceled context: got %v, want %v", throwOnOverflow, err, cause)
+		}
+	}
+
+	// Verify positive and negative copies are independent of subsequent caller mutation.
+	cx, _ := engine.NewExecutionContext(nil)
+	srcPos := new(big.Int).Set(large)
+	srcNeg := new(big.Int).Neg(large)
+	var gotPos, gotNeg heap.Value
+	f := cx.NewFunction("copy", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		gotPos = cx.HostBigInt(srcPos, true)
+		gotNeg = cx.HostBigInt(srcNeg, false)
+		return heap.Undefined
+	})
+	if _, err := cx.HostCall(f, heap.Undefined, nil); err != nil {
+		t.Fatalf("HostBigInt: %v", err)
+	}
+	srcPos.SetInt64(0)
+	srcNeg.SetInt64(0)
+	if gotPos.BigInt().Cmp(large) != 0 {
+		t.Error("positive HostBigInt copy was mutated or unequal")
+	}
+	wantNeg := new(big.Int).Neg(large)
+	if gotNeg.BigInt().Cmp(wantNeg) != 0 {
+		t.Error("negative HostBigInt copy was mutated or unequal")
 	}
 }

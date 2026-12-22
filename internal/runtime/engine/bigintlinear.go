@@ -113,14 +113,14 @@ func (cx *ExecutionContext) shiftBigInt(a, b *big.Int, right bool) heap.Value {
 	if n < 0 {
 		n = -n
 	}
-	if right && n >= a.BitLen() {
+	if right && int64(n) >= wordBitLen(a.Bits()) {
 		if a.Sign() < 0 {
 			return cx.NewBigIntInt64(-1)
 		}
 		return cx.NewBigIntInt64(0)
 	}
 	if !right {
-		cx.CheckBigIntBits(int64(a.BitLen()) + int64(n))
+		cx.CheckBigIntBits(wordBitLen(a.Bits()) + int64(n))
 	}
 	if right {
 		return cx.NewBigInt(numconv.RshBigInt(cx, new(big.Int), a, uint(n)))

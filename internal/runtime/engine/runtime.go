@@ -786,7 +786,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Exp(a, b, nil)
 		}
-		cx.CheckBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(wordBitLen(r.Bits()))
 	case bytecode.OpBitOr, bytecode.OpBitAnd, bytecode.OpBitXor:
 		if max(len(a.Bits()), len(b.Bits())) > poll.Interval {
 			return cx.linearBigInt(op, a.Bits(), b.Bits(), a.Sign() < 0, b.Sign() < 0)
@@ -802,7 +802,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
 			r.Xor(a, b)
 		}
-		cx.CheckBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(wordBitLen(r.Bits()))
 	case bytecode.OpShl, bytecode.OpShr:
 		return cx.shiftBigInt(a, b, op == bytecode.OpShr)
 	case bytecode.OpUShr:
@@ -852,7 +852,7 @@ func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
 		return cx.linearBigInt(bytecode.OpBitNot, a.Bits(), nil, a.Sign() < 0, false)
 	}
 	r := new(big.Int).Not(a)
-	cx.CheckBigIntBits(int64(r.BitLen()))
+	cx.CheckBigIntBits(wordBitLen(r.Bits()))
 	return heap.NewBigInt(cx, r)
 }
 

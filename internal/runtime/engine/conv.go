@@ -397,7 +397,7 @@ func compareBigFloat(x *big.Int, f float64) heap.CmpResult {
 			return heap.CmpGreater
 		}
 	}
-	bl := x.BitLen()
+	bl := wordBitLen(x.Bits())
 	if bl > 1024 {
 		if xs > 0 {
 			return heap.CmpGreater
@@ -405,7 +405,7 @@ func compareBigFloat(x *big.Int, f float64) heap.CmpResult {
 		return heap.CmpLess
 	}
 	// |f| >= 1 and finite, so 2^exp <= |f| < 2^(exp+1), while 2^(bl-1) <= |x| < 2^bl.
-	exp := int((math.Float64bits(f)>>52)&0x7ff) - 1023
+	exp := int64((math.Float64bits(f)>>52)&0x7ff) - 1023
 	if bl != exp+1 {
 		if (bl > exp+1) == (xs > 0) {
 			return heap.CmpGreater
