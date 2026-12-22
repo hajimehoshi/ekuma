@@ -83,6 +83,10 @@ type execStep struct {
 
 	pc   int
 	regs []heap.Value
+
+	// detached are the registers whose upvalues the unwinding to a handler of the frame has closed
+	// since the instruction started.
+	detached []int
 }
 
 // enterChecks forgets the instructions of the running frame and of the frames after it, which
@@ -105,7 +109,8 @@ func (c *execChecks) forget(n int) {
 		step := &c.steps[k]
 		clear(step.regs)
 		*step = execStep{
-			regs: step.regs[:0],
+			regs:     step.regs[:0],
+			detached: step.detached[:0],
 		}
 	}
 	c.top = min(c.top, n)
@@ -154,6 +159,7 @@ func (ag *agent) checkStep(fp *heap.FuncProto, pc int, regs []heap.Value) {
 	s.fp, s.base, s.gen, s.pc = fp, fr.base, fr.gen, pc
 	// The slot after the registers receives the results that the loop discards.
 	s.regs = append(s.regs[:0], regs[:fp.Nregs()]...)
+	s.detached = s.detached[:0]
 	if c.observe != nil {
 		c.observe(fp, pc)
 	}
@@ -433,7 +439,7 @@ func (ag *agent) fits3(s *execStep, regs []heap.Value, to, first, second, third 
 		return -1, false
 	}
 	for r := range regs {
-		if sameBits(s.regs[r], regs[r]) || bytecode.MayWrite(code, first, r) || bytecode.MayWrite(code, second, r) || bytecode.MayWrite(code, third, r) || ag.hasOpenUpval(s, r) {
+		if sameBits(s.regs[r], regs[r]) || bytecode.MayWrite(code, first, r) || bytecode.MayWrite(code, second, r) || bytecode.MayWrite(code, third, r) || ag.sharesReg(s, r) {
 			continue
 		}
 		return r, true
@@ -447,7 +453,7 @@ func (ag *agent) fitsRange(s *execStep, regs []heap.Value, to, first, last int) 
 		return -1, false
 	}
 	for r := range regs {
-		if sameBits(s.regs[r], regs[r]) || bytecode.MayWriteRange(code, first, last+1, r) || ag.hasOpenUpval(s, r) {
+		if sameBits(s.regs[r], regs[r]) || bytecode.MayWriteRange(code, first, last+1, r) || ag.sharesReg(s, r) {
 			continue
 		}
 		return r, true
@@ -484,7 +490,7 @@ func (ag *agent) fits(s *execStep, regs []heap.Value, to, first, second int) (ba
 		}
 	}
 	for r := range regs {
-		if sameBits(s.regs[r], regs[r]) || r == handlerReg || bytecode.MayWrite(code, first, r) || second >= 0 && bytecode.MayWrite(code, second, r) || ag.hasOpenUpval(s, r) {
+		if sameBits(s.regs[r], regs[r]) || r == handlerReg || bytecode.MayWrite(code, first, r) || second >= 0 && bytecode.MayWrite(code, second, r) || ag.sharesReg(s, r) {
 			continue
 		}
 		return r, true
@@ -492,8 +498,29 @@ func (ag *agent) fits(s *execStep, regs []heap.Value, to, first, second int) (ba
 	return -1, true
 }
 
+// recordDetached records the registers from the index from on of the frame at the index n whose
+// upvalues are open, before the unwinding to a handler of the frame closes them.
+func (ag *agent) recordDetached(n, from int) {
+	c := &ag.checks
+	if n >= c.top || !c.steps[n].valid {
+		return
+	}
+	s := &c.steps[n]
+	for r := from; r < len(s.regs); r++ {
+		if ag.hasOpenUpval(s, r) {
+			s.detached = append(s.detached, r)
+		}
+	}
+}
+
+// sharesReg reports whether code other than the instruction of s may have changed the register r
+// of its frame through an upvalue, which a throw may have closed since.
+func (ag *agent) sharesReg(s *execStep, r int) bool {
+	return ag.hasOpenUpval(s, r) || slices.Contains(s.detached, r)
+}
+
 // hasOpenUpval reports whether a closure or an arguments object shares the register r of the
-// frame of s, so that code other than the instruction of s may have changed it.
+// frame of s.
 func (ag *agent) hasOpenUpval(s *execStep, r int) bool {
 	ups, index := ag.openUpvals, s.base+r
 	if s.gen != nil {

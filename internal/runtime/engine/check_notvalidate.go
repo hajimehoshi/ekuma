@@ -21,6 +21,8 @@ func (ag *agent) checkActive(fp *heap.FuncProto) {}
 
 func (ag *agent) checkFramePC(pc int) {}
 
+func (ag *agent) recordDetached(n, from int) {}
+
 func (ag *agent) moveStack() {}
 
 func (ag *agent) abandonStack() {}

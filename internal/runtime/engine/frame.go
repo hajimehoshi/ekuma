@@ -644,6 +644,9 @@ func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
 			}
 			// The registers from h.Reg on belong to the scopes the handler leaves,
 			// so their captured variables are detached before h.Reg is overwritten.
+			if validateExec {
+				ag.recordDetached(n, int(h.Reg))
+			}
 			ag.closeFrameUpvals(fr, int(h.Reg))
 			regs := ag.frameRegs(fr)
 			regs[h.Reg] = ag.thrown
