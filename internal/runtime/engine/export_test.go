@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"fmt"
 	"math/big"
 	"reflect"
 	"runtime"
@@ -1235,4 +1236,52 @@ func ArgumentsMapStats(o *heap.Object) (hasMap bool, length, capacity int) {
 		return false, 0, 0
 	}
 	return true, len(m.params), cap(m.params)
+}
+
+// ArgumentsMapParamsBacking returns a weak pointer to the backing array of o's argumentsMap.params.
+func ArgumentsMapParamsBacking(o *heap.Object) weak.Pointer[*heap.Upvalue] {
+	m, ok := heap.ObjectExtState(o).(*argumentsMap)
+	if !ok || m == nil || len(m.params) == 0 {
+		return weak.Pointer[*heap.Upvalue]{}
+	}
+	return weak.Make(&m.params[0])
+}
+
+// ArgumentsMapSparseStats returns the remaining count and sparse map length and peak of o's argumentsMap.
+func ArgumentsMapSparseStats(o *heap.Object) (remaining, sparseLen, sparsePeak int) {
+	m, ok := heap.ObjectExtState(o).(*argumentsMap)
+	if !ok || m == nil {
+		return 0, 0, 0
+	}
+	return m.remaining, m.sparse.Len(), m.sparse.Peak()
+}
+
+// ArgumentsMapConsistent checks internal invariants of o's argumentsMap.
+func ArgumentsMapConsistent(o *heap.Object) error {
+	m, ok := heap.ObjectExtState(o).(*argumentsMap)
+	if !ok || m == nil {
+		return nil
+	}
+	if m.remaining <= 0 {
+		return fmt.Errorf("argumentsMap attached with remaining=%d", m.remaining)
+	}
+	if m.params != nil {
+		if m.sparse.Len() != 0 {
+			return fmt.Errorf("argumentsMap has both params (len=%d) and sparse (len=%d)", len(m.params), m.sparse.Len())
+		}
+		live := 0
+		for _, u := range m.params {
+			if u != nil {
+				live++
+			}
+		}
+		if live != m.remaining {
+			return fmt.Errorf("argumentsMap live params=%d, remaining=%d", live, m.remaining)
+		}
+		return nil
+	}
+	if m.sparse.Len() != m.remaining {
+		return fmt.Errorf("argumentsMap sparse.Len()=%d, remaining=%d", m.sparse.Len(), m.remaining)
+	}
+	return nil
 }

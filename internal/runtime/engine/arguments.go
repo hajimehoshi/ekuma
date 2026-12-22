@@ -8,13 +8,20 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
+// minShrinkArgumentsParams is the minimum capacity of argumentsMap.params above which
+// unmapArgument shrinks or sparsifies the parameter slice.
+const minShrinkArgumentsParams = 64
+
 // argumentsMap is the parameter map of a mapped arguments object.
 type argumentsMap struct {
 	// params holds, by index, the storage of the parameter that the index property is mapped to,
 	// or nil for a property that is not mapped. The slot of a mapped property holds undefined, so
 	// that it does not keep a value alive that the parameter no longer has.
+	// Once params becomes heavily sparse, live entries move to sparse and params becomes nil.
 	params []*heap.Upvalue
-	// remaining is the number of non-nil entries in params.
+	// sparse holds mapped parameters after params is released due to sparsity.
+	sparse poll.PeakMap[uint32, *heap.Upvalue]
+	// remaining is the number of live mapped parameters in params or sparse.
 	remaining int
 }
 
@@ -104,15 +111,32 @@ func mappedParam(o *heap.Object, i uint32) *heap.Upvalue {
 		return nil
 	}
 	m, _ := heap.ObjectExtState(o).(*argumentsMap)
-	if m == nil || int64(i) >= int64(len(m.params)) {
+	if m == nil {
 		return nil
 	}
-	return m.params[i]
+	if m.params != nil {
+		if int64(i) >= int64(len(m.params)) {
+			return nil
+		}
+		return m.params[i]
+	}
+	return m.sparse.At(i)
 }
 
 // unmapArgument removes the parameter mapping for index i of o and releases or shrinks the
 // parameter map once it is no longer needed.
 func (cx *ExecutionContext) unmapArgument(o *heap.Object, m *argumentsMap, i uint32) {
+	if m.params == nil {
+		m.sparse.Delete(i)
+		m.remaining--
+		if m.remaining == 0 {
+			m.sparse.Reset()
+			heap.ObjectSetExtState(o, nil)
+			return
+		}
+		m.sparse.ShrinkIfNeeded(cx, minShrinkArgumentsParams)
+		return
+	}
 	m.params[i] = nil
 	m.remaining--
 	if m.remaining == 0 {
@@ -126,30 +150,41 @@ func (cx *ExecutionContext) unmapArgument(o *heap.Object, m *argumentsMap, i uin
 			cx.PollAt(int64(len(m.params) - n))
 			n--
 		}
-		m.params = poll.ShrinkSlice(cx, m.params[:n], 64)
+		m.params = m.params[:n]
+		m.params = poll.ShrinkSlice(cx, m.params, minShrinkArgumentsParams)
 	}
+	if cap(m.params) > minShrinkArgumentsParams && m.remaining <= cap(m.params)/4 {
+		cx.sparsifyArgumentsMap(m)
+	}
+}
+
+// sparsifyArgumentsMap moves live parameter mappings from m.params into m.sparse so the
+// oversized m.params backing slice can be collected.
+func (cx *ExecutionContext) sparsifyArgumentsMap(m *argumentsMap) {
+	poll.BeforeAllocFor[struct {
+		key uint32
+		val *heap.Upvalue
+	}](cx, m.remaining)
+	var sparse poll.PeakMap[uint32, *heap.Upvalue]
+	for idx, u := range m.params {
+		cx.PollAt(int64(idx))
+		if u != nil {
+			sparse.Set(uint32(idx), u)
+		}
+	}
+	m.sparse = sparse
+	m.params = nil
 }
 
 // defineMappedArgument implements [[DefineOwnProperty]] of an arguments exotic object
 // for the index i, which is mapped to the parameter u.
-//
-//ekuma:bounded-recursion recurses at most once after updating mapped argument (depth <= 2)
 func (cx *ExecutionContext) defineMappedArgument(o *heap.Object, i uint32, u *heap.Upvalue, d heap.PropDesc) bool {
 	m := heap.ObjectExtState(o).(*argumentsMap)
-	// The ordinary definition validates against the value in the slot.
-	p, ok := heap.ObjectShape(o).Lookup(heap.RealmIndexName(cx.realmPart, i))
-	if validateExec && !ok {
-		panic("engine: mapped argument missing from shape")
-	}
-	heap.ObjectStoreMapped(o, p, u.Get())
 	readOnly := d.HasWritable() && !d.Writable()
 	if d.IsData() && !d.HasValue() && readOnly {
 		d.SetValue(u.Get())
 	}
-	m.params[i] = nil
-	if !cx.defineOwnProperty(o, heap.IndexKey(i), d) {
-		m.params[i] = u
-		heap.ObjectStoreMapped(o, p, heap.Undefined)
+	if !cx.defineOrdinaryOwnProperty(o, heap.IndexKey(i), d) {
 		return false
 	}
 	if d.IsAccessor() {
@@ -163,7 +198,10 @@ func (cx *ExecutionContext) defineMappedArgument(o *heap.Object, i uint32, u *he
 		cx.unmapArgument(o, m, i)
 		return true
 	}
-	m.params[i] = u
+	p, ok := heap.ObjectShape(o).Lookup(heap.RealmIndexName(cx.realmPart, i))
+	if validateExec && !ok {
+		panic("engine: mapped argument missing from shape")
+	}
 	heap.ObjectStoreMapped(o, p, heap.Undefined)
 	return true
 }

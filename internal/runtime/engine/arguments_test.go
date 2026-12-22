@@ -4,11 +4,14 @@
 package engine_test
 
 import (
+	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -267,4 +270,158 @@ func TestMappedArgumentsUnmapCleanup(t *testing.T) {
 			t.Errorf("ObjectElemRoom = %d, want 0", got)
 		}
 	})
+
+	t.Run("ReleaseParamsOnLeadingDelete", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 400
+		params := buildParamList(n, false)
+		src := fmt.Sprintf(`
+			var setLast, getLast;
+			function f(%s) {
+				setLast = function(v) { p%d = v; };
+				getLast = function() { return p%d; };
+				return arguments;
+			}
+			const args = Array.from({ length: %d }, (_, i) => i);
+			f.apply(null, args);
+		`, params, n-1, n-1, n)
+		v := evalHelperTestScript(t, cx, "leading_delete_setup.js", src)
+		o := heap.ValueRawObject(v)
+		cx.Define(heap.RealmGlobal(engine.RealmPartOf(cx)), cx.Intern("targetArgs"), v, heap.FlagsData)
+
+		backing := engine.ArgumentsMapParamsBacking(o)
+		if backing.Value() == nil {
+			t.Fatal("expected non-nil params backing array before leading deletes")
+		}
+
+		// Delete 0..n-2 while leaving n-1 mapped.
+		evalHelperTestScript(t, cx, "leading_delete.js", fmt.Sprintf(`
+			for (let i = 0; i < %d; i++) {
+				delete targetArgs[i];
+			}
+			setLast(12345);
+			if (targetArgs[%d] !== 12345) {
+				throw new Error("remaining trailing mapped param broken after leading deletes");
+			}
+			targetArgs[%d] = 54321;
+			if (getLast() !== 54321) {
+				throw new Error("write to remaining trailing mapped param broken");
+			}
+		`, n-1, n-1, n-1))
+
+		hasMap, length, capacity := engine.ArgumentsMapStats(o)
+		if !hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats after leading deletes = (%t, %d, %d), want (true, 0, 0)", hasMap, length, capacity)
+		}
+		remaining, sparseLen, sparsePeak := engine.ArgumentsMapSparseStats(o)
+		if remaining != 1 || sparseLen != 1 || sparsePeak >= 64 {
+			t.Errorf("ArgumentsMapSparseStats = (%d, %d, %d), want (1, 1, <64)", remaining, sparseLen, sparsePeak)
+		}
+		if err := engine.ArgumentsMapConsistent(o); err != nil {
+			t.Errorf("ArgumentsMapConsistent after leading deletes: %v", err)
+		}
+
+		for range 20 {
+			runtime.GC()
+			if backing.Value() == nil {
+				break
+			}
+		}
+		if backing.Value() != nil {
+			t.Error("oversized argumentsMap.params backing slice was not released after deleting 0..N-2")
+		}
+
+		// Deleting the last remaining mapped parameter detaches argumentsMap.
+		evalHelperTestScript(t, cx, "leading_delete_last.js", fmt.Sprintf(`delete targetArgs[%d];`, n-1))
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats after final delete = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+		}
+		runtime.KeepAlive(o)
+	})
+}
+
+func TestDefineMappedArgumentPollInterrupt(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	// Create 400 mapped parameters and delete 1..299 so remaining is 101 (> 400/4).
+	// Unmapping index 0 via Object.defineProperty drops remaining to 100 (<= 400/4) and
+	// triggers sparsifyArgumentsMap, which polls before allocating the sparse map.
+	const n = 400
+	params := buildParamList(n, false)
+	v := evalHelperTestScript(t, cx, "define_interrupt_setup.js", fmt.Sprintf(`
+		var setFirst, setLast;
+		function f(%s) {
+			setFirst = function(x) { p0 = x; };
+			setLast = function(x) { p%d = x; };
+			return arguments;
+		}
+		var args = f.apply(null, Array.from({ length: %d }, (_, i) => i));
+		for (let i = 1; i < 300; i++) {
+			delete args[i];
+		}
+		args;
+	`, params, n-1, n))
+	o := heap.ValueRawObject(v)
+
+	poller := engine.PollerOf(cx)
+	cause := errors.New("test defineMappedArgument poll interrupt")
+	heap.PollerResetAllocDebt(poller)
+	heap.PollerChargeAlloc(poller, poll.Interval-1)
+	heap.PollerStartPollWatchdog(poller, 1, nil)
+	heap.PollerSetInterruptCause(poller, &cause)
+
+	var interrupted bool
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(*heap.InterruptSignal); ok {
+					interrupted = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		defineProp := cx.Get(
+			cx.Get(heap.RealmGlobal(engine.RealmPartOf(cx)), heap.NamedKey(cx.Intern("Object"))).Object(),
+			heap.NamedKey(cx.Intern("defineProperty")),
+		).Object()
+		desc := cx.NewPlainObject()
+		cx.Define(desc.Object(), cx.Intern("value"), heap.Number(99), heap.FlagsData)
+		cx.Define(desc.Object(), cx.Intern("writable"), heap.False, heap.FlagsData)
+		cx.Call(defineProp, heap.Undefined, v, heap.Number(0), desc)
+	}()
+
+	heap.PollerStopPollWatchdog(poller)
+	heap.PollerSetInterrupted(poller, false)
+	heap.PollerSetInterruptCause(poller, nil)
+	heap.PollerClearRaised(poller)
+	heap.PollerResetAllocDebt(poller)
+
+	if !interrupted {
+		t.Fatal("expected Object.defineProperty on mapped argument to poll and interrupt")
+	}
+	if err := engine.ArgumentsMapConsistent(o); err != nil {
+		t.Errorf("ArgumentsMapConsistent after poll interrupt: %v", err)
+	}
+
+	// Parameter 0 was unmapped before sparsify polled, parameter n-1 stays mapped, and
+	// deleting all remaining mapped parameters must cleanly detach argumentsMap.
+	evalHelperTestScript(t, cx, "define_interrupt_verify.js", fmt.Sprintf(`
+		setFirst(777);
+		if (args[0] !== 99) {
+			throw new Error("unmapped parameter 0 unexpectedly stayed mapped");
+		}
+		setLast(888);
+		if (args[%d] !== 888) {
+			throw new Error("remaining mapped parameter broken after poll interrupt");
+		}
+		for (let i = 300; i < %d; i++) {
+			delete args[i];
+		}
+	`, n-1, n))
+	if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+		t.Errorf("ArgumentsMapStats after unmapping all params = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+	}
 }

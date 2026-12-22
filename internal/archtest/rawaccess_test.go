@@ -87,7 +87,7 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.storeValue": 1,
 	},
 	"ObjectStoreMapped": {
-		"ExecutionContext.defineMappedArgument": 3,
+		"ExecutionContext.defineMappedArgument": 1,
 	},
 	"PollerTruncateElements": {
 		"ExecutionContext.setArrayLength": 1,

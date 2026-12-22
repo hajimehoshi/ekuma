@@ -941,8 +941,6 @@ func (cx *ExecutionContext) Set(o *heap.Object, k heap.PropKey, val heap.Value) 
 }
 
 // defineOwnProperty implements [[DefineOwnProperty]]. It reports false when the definition is refused.
-//
-//ekuma:bounded-recursion recurses at most once via defineMappedArgument (depth <= 2)
 func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d heap.PropDesc) bool {
 	if heap.ObjectClass(o) == heap.ClassProxy {
 		return cx.proxyDefineOwnProperty(o, k, d)
@@ -969,6 +967,11 @@ func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d 
 			return cx.defineMappedArgument(o, k.Idx(), u, d)
 		}
 	}
+	return cx.defineOrdinaryOwnProperty(o, k, d)
+}
+
+// defineOrdinaryOwnProperty implements OrdinaryDefineOwnProperty for o.
+func (cx *ExecutionContext) defineOrdinaryOwnProperty(o *heap.Object, k heap.PropKey, d heap.PropDesc) bool {
 	cur, exists := cx.getOwnPropertyUnresolved(o, k)
 	if !exists {
 		if !heap.ObjectIsExtensible(o) {
