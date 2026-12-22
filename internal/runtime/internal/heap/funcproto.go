@@ -18,6 +18,7 @@ const (
 	LeafStepUpval             = bytecode.LeafStepUpval
 	LeafBinaryNum             = bytecode.LeafBinaryNum
 	LeafParamProp             = bytecode.LeafParamProp
+	LeafThisProp              = bytecode.LeafThisProp
 	LeafThisPropLength        = bytecode.LeafThisPropLength
 	LeafThisPropIndex         = bytecode.LeafThisPropIndex
 	LeafThisPropSetGlobal     = bytecode.LeafThisPropSetGlobal
@@ -26,6 +27,7 @@ const (
 	LeafThisPropCmpGlobalProp = bytecode.LeafThisPropCmpGlobalProp
 	LeafThisPropSelect        = bytecode.LeafThisPropSelect
 	LeafThisPropSetConst      = bytecode.LeafThisPropSetConst
+	LeafThisPropCall          = bytecode.LeafThisPropCall
 )
 
 // LeafInfo holds runtime-resolved metadata for a frameless leaf function shortcut.
@@ -338,6 +340,10 @@ func (p *FuncProto) SimpleCtor() *simpleCtor             { return p.simpleCtor }
 func (p *FuncProto) ForwardCtor() *forwardCtor           { return p.forwardCtor }
 func (p *FuncProto) SimpleNewWrapper() *simpleNewWrapper { return p.simpleNewWrapper }
 func (p *FuncProto) Leaf() *LeafInfo                     { return p.leaf }
+
+// DropLeaf makes every later call of p run in a frame.
+func (p *FuncProto) DropLeaf() { p.leaf = nil }
+
 func (p *FuncProto) LeafKind() LeafKind {
 	if p.leaf == nil {
 		return LeafNone

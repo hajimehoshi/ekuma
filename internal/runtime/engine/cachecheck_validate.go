@@ -326,6 +326,13 @@ func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(c *heap.FuncProto, f 
 	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
 }
 
+func (cx *ExecutionContext) checkLeafThisPropCall(c *heap.FuncProto, f *heap.Object, tv heap.Value, to *heap.Object, e *heap.CacheEntry, po *heap.Object, e2 *heap.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
+	rcx.checkEntryRead(c, 2, heap.RawObjectValue(po), po, c.Keys()[c.Code()[2].C], e2)
+}
+
 func (cx *ExecutionContext) checkLeafThisPropSelect(c *heap.FuncProto, f *heap.Object, tv heap.Value, to *heap.Object, e1 *heap.CacheEntry, gv heap.Value, goObj *heap.Object, e2 *heap.CacheEntry, eq bool, e3 *heap.CacheEntry) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())

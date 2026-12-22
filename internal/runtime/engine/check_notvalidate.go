@@ -117,6 +117,9 @@ func (cx *ExecutionContext) checkLeafThisPropBitOrEqGlobal(*heap.FuncProto, *hea
 func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, *heap.CacheEntry, heap.Value, *heap.Object, *heap.CacheEntry) {
 }
 
+func (cx *ExecutionContext) checkLeafThisPropCall(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, *heap.CacheEntry, *heap.Object, *heap.CacheEntry) {
+}
+
 func (cx *ExecutionContext) checkLeafThisPropSelect(*heap.FuncProto, *heap.Object, heap.Value, *heap.Object, *heap.CacheEntry, heap.Value, *heap.Object, *heap.CacheEntry, bool, *heap.CacheEntry) {
 }
 

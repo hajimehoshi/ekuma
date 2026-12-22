@@ -18,6 +18,7 @@ const (
 	LeafStepUpval
 	LeafBinaryNum
 	LeafParamProp
+	LeafThisProp
 	LeafThisPropLength
 	LeafThisPropIndex
 	LeafThisPropSetGlobal
@@ -26,6 +27,7 @@ const (
 	LeafThisPropCmpGlobalProp
 	LeafThisPropSelect
 	LeafThisPropSetConst
+	LeafThisPropCall
 )
 
 // ConstSpecKind identifies how a static shortcut constant is encoded.
@@ -124,7 +126,7 @@ func (f *Func) AnalyzeShortcuts(poller poll.Poller) {
 
 	var leaf *LeafDesc
 	if inlineFrames && !f.NeedsExtra {
-		leaf = detectLeaf(f, thisReg)
+		leaf = detectLeaf(poller, f, thisReg)
 	}
 
 	retPropSite := int32(-1)
@@ -445,9 +447,19 @@ func newLeafDesc(kind LeafKind) *LeafDesc {
 	}
 }
 
-func detectLeaf(f *Func, thisReg int32) *LeafDesc {
+func detectLeaf(poller poll.Poller, f *Func, thisReg int32) *LeafDesc {
 	code := f.Code
 	if thisReg >= 0 {
+		if d := detectLeafThisPropCall(poller, f, thisReg); d != nil {
+			return d
+		}
+		if len(code) >= 3 {
+			if get, ret := code[1], code[2]; get.Op == OpGetProp && get.B == thisReg && ret.Op == OpReturn && ret.A == get.A {
+				d := newLeafDesc(LeafThisProp)
+				d.Cache = get.C
+				return d
+			}
+		}
 		// The shortcuts take this and the arguments from the call, so no instruction may write
 		// thisReg or a parameter that a later one reads.
 		if len(code) >= 4 {
@@ -625,6 +637,42 @@ func detectLeaf(f *Func, thisReg int32) *LeafDesc {
 		}
 	}
 	return nil
+}
+
+// detectLeafThisPropCall detects a function whose body is `return this.p.m(arg0, ...)`, where the
+// arguments are the leading parameters in order.
+func detectLeafThisPropCall(poller poll.Poller, f *Func, thisReg int32) *LeafDesc {
+	code := f.Code
+	if len(code) < 5 || int(thisReg) < f.NumParams {
+		return nil
+	}
+	get, method := code[1], code[2]
+	if (get.Op != OpGetProp && get.Op != OpGetPropChain) || get.B != thisReg ||
+		method.Op != OpGetProp || method.B != get.A || get.A != method.A+1 || int(method.A) < f.NumParams {
+		return nil
+	}
+	n := 0
+	var pacer poll.Pacer
+	for n < f.NumParams && 3+n < len(code) && code[3+n].Op == OpMove {
+		pacer.Step(poller)
+		if mv := code[3+n]; mv.A != method.A+2+int32(n) || mv.B != int32(n) {
+			return nil
+		}
+		n++
+	}
+	if 4+n >= len(code) {
+		return nil
+	}
+	call, ret := code[3+n], code[4+n]
+	if (call.Op != OpCall && call.Op != OpTailCall) || call.B != method.A || int(call.C) != n ||
+		ret.Op != OpReturn || ret.A != call.A {
+		return nil
+	}
+	d := newLeafDesc(LeafThisPropCall)
+	d.Cache = get.C
+	d.Cache2 = method.C
+	d.Index = int32(n)
+	return d
 }
 
 func detectSimpleNewWrapper(poller poll.Poller, f *Func) *SimpleNewWrapperSpec {

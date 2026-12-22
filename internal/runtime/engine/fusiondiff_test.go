@@ -918,6 +918,11 @@ func TestFusionDifferential(t *testing.T) {
 				function thisPropSetC() { this.tag = 55; }
 				function thisPropBitOrEq() { return (this.bits & __leafG1) !== 0 || this.bits === __leafG2; }
 				function thisPropCmpG() { return this.val === __leafObj.limit; }
+				function forwardLen() { return this.inner.len(); }
+				function forwardIdx(i) { return this.inner.idx(i); }
+				function forwardGet() { return this.inner.get(); }
+				function forwardTwice() { return this.outer.fwd(); }
+				function forwardFramed(i) { return this.inner.framed(i); }
 				function thisPropSel() { return this.val === __leafObj.limit ? this.left : this.right; }
 
 				const proto = { v: 99 };
@@ -931,6 +936,8 @@ func TestFusionDifferential(t *testing.T) {
 					left: "L",
 					right: "R",
 				};
+				recv.inner = { items: recv.items, len: thisPropLen, idx: thisPropIdx, get() { return this.items; }, framed(i) { return [i, this.items.length]; } };
+				recv.outer = { inner: recv.inner, fwd: forwardLen };
 				const out = [];
 				for (let iter = 0; iter < 4; iter++) {
 					stepUp();
@@ -956,7 +963,14 @@ func TestFusionDifferential(t *testing.T) {
 						recv.tag,
 						thisPropBitOrEq.call(recv),
 						thisPropCmpG.call(recv),
-						thisPropSel.call(recv)
+						thisPropSel.call(recv),
+						forwardLen.call(recv),
+						forwardIdx.call(recv, iter),
+						forwardIdx.call(recv, iter, 1),
+						forwardIdx.call(recv),
+						forwardGet.call(recv),
+						forwardTwice.call(recv),
+						forwardFramed.call(recv, iter)
 					);
 					recv.val = iter;
 				}

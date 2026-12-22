@@ -729,6 +729,10 @@ func (v *validator) shortcuts() error {
 			if err := checkSite(d.Cache, "LeafParamProp"); err != nil {
 				return err
 			}
+		case LeafThisProp:
+			if err := checkSite(d.Cache, "LeafThisProp"); err != nil {
+				return err
+			}
 		case LeafThisPropLength:
 			if err := checkSite(d.Cache, "LeafThisPropLength"); err != nil {
 				return err
@@ -772,6 +776,16 @@ func (v *validator) shortcuts() error {
 				return err
 			}
 			if err := checkSite(d.Cache2, "LeafThisPropCmpGlobalProp.Cache2"); err != nil {
+				return err
+			}
+		case LeafThisPropCall:
+			if d.Index < 0 || int(d.Index) > f.NumParams {
+				return v.errorf(-1, errIndex, "shortcut LeafThisPropCall argument count %d out of range [0, %d]", d.Index, f.NumParams)
+			}
+			if err := checkSite(d.Cache, "LeafThisPropCall.Cache"); err != nil {
+				return err
+			}
+			if err := checkSite(d.Cache2, "LeafThisPropCall.Cache2"); err != nil {
 				return err
 			}
 		case LeafThisPropSelect:
