@@ -1504,3 +1504,52 @@ func TestParseNamePollingAndSyntaxErrorClipping(t *testing.T) {
 	})
 }
 
+func TestMapPropertiesModeLargeKeyComparisonPolling(t *testing.T) {
+	prefix := strings.Repeat("k", 512<<10)
+	largeMap := map[string]any{
+		prefix + "d": 4,
+		prefix + "b": 2,
+		prefix + "c": 3,
+		prefix + "a": 1,
+	}
+
+	t.Run("CancelsDuringKeySort", func(t *testing.T) {
+		var vm ekuma.VM
+		obj := vm.ValueOf(map[string]any{})
+		var gotErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 2, func() {
+			gotErr = obj.Set(t.Context(), "m", largeMap)
+		})
+		if polls == 0 {
+			t.Error("expected polls during large-key map sorting")
+		}
+		if !errors.Is(gotErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Set err = %v, want %v", gotErr, ekuma.ErrPollBudgetExceeded)
+		}
+	})
+
+	t.Run("PreservesSortedKeyOrder", func(t *testing.T) {
+		var vm ekuma.VM
+		obj := vm.ValueOf(map[string]any{})
+		var setErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+			setErr = obj.Set(t.Context(), "m", largeMap)
+		})
+		if setErr != nil {
+			t.Fatal(setErr)
+		}
+		if polls < 8 {
+			t.Errorf("polls = %d, want >= 8 for multi-chunk large-key comparison", polls)
+		}
+		if err := vm.Global().Set(t.Context(), "obj", obj); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runScript(t.Context(), &vm, "check", `Object.keys(obj.m).map(k => k[k.length - 1]).join("")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "abcd" {
+			t.Errorf("sorted key suffixes = %q, want %q", got.String(), "abcd")
+		}
+	})
+}

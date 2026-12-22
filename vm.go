@@ -497,16 +497,16 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		poll.Step(&pacer, p)
 		keys = append(keys, k)
 	}
-	if poll.Enabled[P]() && len(keys) >= poll.Interval {
-		var cmpPacer poll.Pacer
-		//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
-		slices.SortFunc(keys, func(a, b string) int {
-			poll.Step(&cmpPacer, p)
-			return cmp.Compare(a, b)
-		})
-	} else {
-		//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
-		slices.Sort(keys)
+	if len(keys) > 1 {
+		if poll.Enabled[P]() {
+			var cmpPacer poll.Pacer
+			poll.SortFunc(p, keys, poll.Interval, func(a, b string) int {
+				return compareStringsMode(p, &cmpPacer, a, b)
+			})
+		} else {
+			//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
+			slices.Sort(keys)
+		}
 	}
 	//ekuma:bounded-alloc bounded by maxValueElements
 	propKeys := make([]value.PropKey, 0, initCap)
@@ -522,6 +522,24 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		propVals = append(propVals, valueOfRecMode(vm, cx, p, x[k], state))
 	}
 	return propKeys, propVals
+}
+
+// compareStringsMode compares a and b lexicographically, polling p in chunks of poll.Interval bytes.
+func compareStringsMode[P poll.Mode](p P, pacer *poll.Pacer, a, b string) int {
+	n := min(len(a), len(b))
+	if n <= poll.Interval {
+		poll.Steps(pacer, p, n+1)
+		return cmp.Compare(a, b)
+	}
+	for i := 0; i < n; {
+		end := i + min(poll.Interval, n-i)
+		poll.Steps(pacer, p, end-i)
+		if c := cmp.Compare(a[i:end], b[i:end]); c != 0 {
+			return c
+		}
+		i = end
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // enterContainerMode adds id to vm.valuePath and returns its index there. It panics when id is

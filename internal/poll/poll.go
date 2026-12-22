@@ -404,6 +404,19 @@ func Step[P Mode](pacer *Pacer, p P) {
 	}
 }
 
+// Steps counts n steps on pacer and polls p when a check is due.
+func Steps[P Mode](pacer *Pacer, p P, n int) {
+	if n <= 0 {
+		return
+	}
+	if n >= Interval-pacer.steps {
+		pacer.steps = 0
+		p.Poll()
+		return
+	}
+	pacer.steps += n
+}
+
 // Step counts one step and polls poller when a check is due.
 // A nil poller is ignored.
 func (p *Pacer) Step(poller Poller) {
