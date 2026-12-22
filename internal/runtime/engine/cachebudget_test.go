@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"weak"
@@ -109,6 +110,12 @@ func TestAgentCodeCacheHitsAndIsolation(t *testing.T) {
 }
 
 func TestAgentCodeCacheOversizedDoesNotEvict(t *testing.T) {
+	// Disable automatic GC and drain any in-flight cycle so background GC
+	// cannot advance the epoch and evict seeded entries during the test.
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
 	cx := newTestContext(t)
 	evalHelperTestScript(t, cx, "seed.js", `
 		globalThis.keepEval = (0, eval)("() => 'eval'");
@@ -158,6 +165,12 @@ func TestAgentCodeCacheSkipsTaggedTemplates(t *testing.T) {
 }
 
 func TestAgentCodeCacheGenerationalPromotionAndReclaim(t *testing.T) {
+	// Disable automatic GC and drain any in-flight cycle so only the test's
+	// explicit runtime.GC calls advance the cache sweep epoch.
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
 	cx := newTestContext(t)
 
 	// 1. Promotion from cold back to hot keeps an accessed entry alive across a second sweep.

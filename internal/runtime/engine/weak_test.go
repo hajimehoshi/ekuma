@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -823,6 +824,13 @@ func TestTruncateElementsReleasesBackingAtQuarter(t *testing.T) {
 }
 
 func TestCachedFunctionReleasesInheritedValue(t *testing.T) {
+	// Disable automatic GC and drain any in-flight cycle so background GC
+	// cannot advance the epoch and rotate the code cache before the test's
+	// explicit sweep.
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
 	cx := newTestContext(t)
 	v := evalHelperTestScript(t, cx, "holder.js", `
 		globalThis.keepScript = () => {};
