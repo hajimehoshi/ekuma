@@ -426,7 +426,13 @@ func RealmCopyElementRange(r *RealmPart, o *Object, start, end int64) (*Object, 
 	}
 	elems := o.valueElems()[start:end]
 	if hasHole(&r.Poller, elems) {
-		return nil, false
+		if !ObjectHolesAreAbsent(o) {
+			return nil, false
+		}
+		if len(elems) <= MaxInlineObjectValues {
+			return r.NewArrayCopy(elems), true
+		}
+		return newArray(r.shapes.array, appendSlice(&r.Poller, nil, elems)), true
 	}
 	if len(elems) <= MaxInlineObjectValues {
 		return r.NewArrayCopy(elems), true
