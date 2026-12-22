@@ -117,7 +117,7 @@ func initAtomics(cx *engine.ExecutionContext) {
 }
 
 func initAtomicsProperties(cx *engine.ExecutionContext, atomics *rtvalue.Object) {
-	cx.Define(atomics, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Atomics"), rtvalue.FlagConfigurable)
+	cx.Define(atomics, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedStringUnpolled("Atomics"), rtvalue.FlagConfigurable)
 
 	method(cx, atomics, "add", 3, nativeAtomicsAdd)
 	method(cx, atomics, "and", 3, nativeAtomicsAnd)

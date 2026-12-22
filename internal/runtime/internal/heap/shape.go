@@ -810,8 +810,17 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
 // object, and has at most [poll.Interval] properties.
 func ObjectSealOrFreezePlain(o *Object, frozen bool) bool {
+	return objectSealOrFreezePlain(&o.shape.space.Poller, o, frozen)
+}
+
+// ObjectSealOrFreezePlainUnpolled seals or freezes o in one pass without polling.
+func ObjectSealOrFreezePlainUnpolled(o *Object, frozen bool) bool {
+	return objectSealOrFreezePlain(poll.Noop{}, o, frozen)
+}
+
+func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 	if o.kind == kindFunction && o.class == ClassFunction && o.flags&objExotic != 0 && ObjectFn(o) != nil && o.fn.code == nil && !ObjectIsLazyPrototype(o) {
-		RealmMaterialize(o.shape.realm, o)
+		realmMaterialize(o.shape.realm, p, o)
 	}
 	if (o.kind != KindObject || o.class != ClassObject) && (o.kind != kindFunction || o.class != ClassFunction) {
 		return false

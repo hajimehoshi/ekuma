@@ -223,7 +223,7 @@ func initDurationFormat(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, proto, "resolvedOptions", 0, nativeDurationFormatResolvedOptions)
 	method(cx, proto, "format", 1, nativeDurationFormatFormat)
 	method(cx, proto, "formatToParts", 1, nativeDurationFormatFormatToParts)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DurationFormat"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.DurationFormat"), value.FlagConfigurable)
 }
 
 func durationFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

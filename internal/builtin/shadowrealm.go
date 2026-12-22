@@ -31,7 +31,7 @@ func initShadowRealm(cx *engine.ExecutionContext) {
 	lazyConstructor(cx, "ShadowRealm", 0, value.IntrinsicShadowRealmPrototype, nativeShadowRealmConstructor)
 	method(cx, proto, "evaluate", 1, nativeShadowRealmEvaluate)
 	method(cx, proto, "importValue", 2, nativeShadowRealmImportValueMethod)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("ShadowRealm"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("ShadowRealm"), value.FlagConfigurable)
 }
 
 func shadowRealmConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

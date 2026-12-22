@@ -240,7 +240,7 @@ func initCollator(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	getter(cx, proto, "compare", nativeCollatorCompareGetter)
 	method(cx, proto, "resolvedOptions", 0, nativeCollatorResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Collator"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.Collator"), value.FlagConfigurable)
 }
 
 var nativeCollatorCompare = engine.RegisterNative(collatorCompare)

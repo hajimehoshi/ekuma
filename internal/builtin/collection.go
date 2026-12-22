@@ -174,11 +174,11 @@ func initMap(cx *engine.ExecutionContext) {
 	entries := method(cx, proto, "entries", 0, nativeMapEntries)
 	cx.SetIntrinsic(value.IntrinsicMapPrototypeEntries, entries)
 	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(entries), value.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Map"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Map"), value.FlagConfigurable)
 
 	next := method(cx, iterProto, "next", 0, nativeMapIteratorNext)
 	cx.SetIntrinsic(value.IntrinsicMapIteratorPrototypeNext, next)
-	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Map Iterator"), value.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Map Iterator"), value.FlagConfigurable)
 }
 
 func mapConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -459,11 +459,11 @@ func initSet(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(value.IntrinsicSetPrototypeValues, values)
 	cx.Define(proto, cx.Key(value.KeyKeys), value.ObjectValue(values), value.FlagsHidden)
 	cx.Define(proto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(values), value.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Set"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Set"), value.FlagConfigurable)
 
 	next := method(cx, iterProto, "next", 0, nativeSetIteratorNext)
 	cx.SetIntrinsic(value.IntrinsicSetIteratorPrototypeNext, next)
-	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Set Iterator"), value.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Set Iterator"), value.FlagConfigurable)
 }
 
 func setConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

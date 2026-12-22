@@ -31,7 +31,7 @@ var (
 
 // initNamespace defines the properties of the Intl namespace ns.
 func initNamespace(cx *engine.ExecutionContext, ns *value.Object) {
-	cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl"), value.FlagConfigurable)
+	cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl"), value.FlagConfigurable)
 	method(cx, ns, "getCanonicalLocales", 1, nativeIntlGetCanonicalLocales)
 	method(cx, ns, "supportedValuesOf", 1, nativeIntlSupportedValuesOf)
 	initLocale(cx, ns)

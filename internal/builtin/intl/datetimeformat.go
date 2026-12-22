@@ -659,7 +659,7 @@ func initDateTimeFormat(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, proto, "formatToParts", 1, nativeDateTimeFormatFormatToParts)
 	method(cx, proto, "formatRange", 2, nativeDateTimeFormatFormatRange)
 	method(cx, proto, "formatRangeToParts", 2, nativeDateTimeFormatFormatRangeToParts)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DateTimeFormat"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.DateTimeFormat"), value.FlagConfigurable)
 }
 
 func dateTimeFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

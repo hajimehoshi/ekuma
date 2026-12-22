@@ -77,7 +77,7 @@ func initBigInt(cx *engine.ExecutionContext) {
 	}
 	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "valueOf", 0, nativeBigIntValueOf)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("BigInt"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("BigInt"), value.FlagConfigurable)
 }
 
 func bigIntConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

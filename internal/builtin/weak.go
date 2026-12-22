@@ -58,7 +58,7 @@ func initWeakMap(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(value.IntrinsicWeakMapPrototypeSet, set)
 	method(cx, proto, "getOrInsert", 2, nativeWeakMapGetOrInsert)
 	method(cx, proto, "getOrInsertComputed", 2, nativeWeakMapGetOrInsertComputed)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakMap"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("WeakMap"), value.FlagConfigurable)
 }
 
 func weakMapConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -177,7 +177,7 @@ func initWeakSet(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(value.IntrinsicWeakSetPrototypeAdd, add)
 	method(cx, proto, "delete", 1, nativeWeakSetDelete)
 	method(cx, proto, "has", 1, nativeWeakSetHas)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakSet"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("WeakSet"), value.FlagConfigurable)
 }
 
 func weakSetConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -235,7 +235,7 @@ func initWeakRef(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(value.IntrinsicWeakRefPrototype, proto)
 	lazyConstructor(cx, "WeakRef", 1, value.IntrinsicWeakRefPrototype, nativeWeakRefConstructor)
 	method(cx, proto, "deref", 0, nativeWeakRefDeref)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("WeakRef"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("WeakRef"), value.FlagConfigurable)
 }
 
 func weakRefConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -283,7 +283,7 @@ func initFinalizationRegistry(cx *engine.ExecutionContext) {
 
 	method(cx, proto, "register", 2, nativeFinalizationRegistryRegister)
 	method(cx, proto, "unregister", 1, nativeFinalizationRegistryUnregister)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("FinalizationRegistry"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("FinalizationRegistry"), value.FlagConfigurable)
 }
 
 func finalizationRegistryConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

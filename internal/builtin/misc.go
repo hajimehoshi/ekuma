@@ -279,7 +279,7 @@ func initSymbol(cx *engine.ExecutionContext) {
 	method(cx, proto, "toString", 0, nativeSymbolToString)
 	method(cx, proto, "valueOf", 0, nativeSymbolValueOf)
 	getter(cx, proto, cx.InternUnpolled("description"), "description", nativeSymbolDescription)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Symbol"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Symbol"), value.FlagConfigurable)
 	fn := cx.NewNative("[Symbol.toPrimitive]", 1, nativeSymbolToPrimitive)
 	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToPrimitive), value.ObjectValue(fn), value.FlagConfigurable)
 }
@@ -360,7 +360,7 @@ func initMath(cx *engine.ExecutionContext) {
 }
 
 func initMathProperties(cx *engine.ExecutionContext, m *value.Object) {
-	cx.Define(m, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Math"), value.FlagConfigurable)
+	cx.Define(m, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Math"), value.FlagConfigurable)
 	for _, c := range []struct {
 		name  string
 		value float64
@@ -638,15 +638,15 @@ func initIterators(cx *engine.ExecutionContext) {
 	arrayIterNext := cx.NewArrayIteratorNext()
 	cx.Define(arrayIterProto, cx.InternUnpolled("next"), value.ObjectValue(arrayIterNext), value.FlagsHidden)
 	cx.SetIntrinsic(value.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
-	cx.Define(arrayIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Array Iterator"), value.FlagConfigurable)
+	cx.Define(arrayIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Array Iterator"), value.FlagConfigurable)
 
 	cx.SetIntrinsic(value.IntrinsicStringIteratorPrototypeNext, method(cx, stringIterProto, "next", 0, nativeStringIteratorNext))
-	cx.Define(stringIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("String Iterator"), value.FlagConfigurable)
+	cx.Define(stringIterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("String Iterator"), value.FlagConfigurable)
 
 	cx.SetIntrinsic(value.IntrinsicGeneratorPrototypeNext, method(cx, gp, "next", 1, nativeGeneratorNext))
 	method(cx, gp, "return", 1, nativeGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeGeneratorThrow)
-	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Generator"), value.FlagConfigurable)
+	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Generator"), value.FlagConfigurable)
 
 	// The prototype chain of generator functions.
 	cx.Define(gf, cx.Key(value.KeyPrototype), value.ObjectValue(gp), value.FlagConfigurable)

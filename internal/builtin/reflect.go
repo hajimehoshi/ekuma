@@ -59,7 +59,7 @@ func initReflect(cx *engine.ExecutionContext) {
 }
 
 func initReflectProperties(cx *engine.ExecutionContext, r *value.Object) {
-	cx.Define(r, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Reflect"), value.FlagConfigurable)
+	cx.Define(r, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Reflect"), value.FlagConfigurable)
 
 	// Reflect.apply and Reflect.construct show no frame, as Function.prototype.call and apply.
 	cx.Define(r, cx.InternUnpolled("apply"), value.ObjectValue(cx.Intrinsic(value.IntrinsicReflectApply)), value.FlagsHidden)

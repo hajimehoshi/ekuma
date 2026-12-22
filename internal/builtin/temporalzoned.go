@@ -477,7 +477,7 @@ func temporalNowTimeZone(cx *engine.ExecutionContext, v value.Value) temporal.Ti
 func initTemporalNow(cx *engine.ExecutionContext, ns *value.Object) {
 	now := cx.NewOrdinaryObject()
 	cx.Define(ns, cx.InternUnpolled("Now"), value.ObjectValue(now), value.FlagsHidden)
-	cx.Define(now, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal.Now"), value.FlagConfigurable)
+	cx.Define(now, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Temporal.Now"), value.FlagConfigurable)
 	method(cx, now, "timeZoneId", 0, nativeTemporalNowTimeZoneId)
 	method(cx, now, "instant", 0, nativeTemporalNowInstant)
 	method(cx, now, "plainDateTimeISO", 0, nativeTemporalNowPlainDateTimeISO)

@@ -118,7 +118,7 @@ func initListFormat(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, proto, "format", 1, nativeListFormatFormat)
 	method(cx, proto, "formatToParts", 1, nativeListFormatFormatToParts)
 	method(cx, proto, "resolvedOptions", 0, nativeListFormatResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.ListFormat"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.ListFormat"), value.FlagConfigurable)
 }
 
 func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -151,7 +151,7 @@ func initRelativeTimeFormat(cx *engine.ExecutionContext, ns *rtvalue.Object) {
 	method(cx, proto, "format", 2, nativeRelativeTimeFormatFormat)
 	method(cx, proto, "formatToParts", 2, nativeRelativeTimeFormatFormatToParts)
 	method(cx, proto, "resolvedOptions", 0, nativeRelativeTimeFormatResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Intl.RelativeTimeFormat"), rtvalue.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedStringUnpolled("Intl.RelativeTimeFormat"), rtvalue.FlagConfigurable)
 }
 
 func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

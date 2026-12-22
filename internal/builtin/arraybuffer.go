@@ -99,7 +99,7 @@ func initArrayBuffer(cx *engine.ExecutionContext) {
 	method(cx, proto, "transfer", 0, nativeArrayBufferTransfer)
 	method(cx, proto, "transferToFixedLength", 0, nativeArrayBufferTransferToFixedLength)
 	method(cx, proto, "transferToImmutable", 0, nativeArrayBufferTransferToImmutable)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("ArrayBuffer"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("ArrayBuffer"), value.FlagConfigurable)
 }
 
 func arrayBufferConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -291,7 +291,7 @@ func initSharedArrayBuffer(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("growable"), "growable", nativeSharedArrayBufferGrowable)
 	method(cx, proto, "grow", 1, nativeSharedArrayBufferGrow)
 	method(cx, proto, "slice", 2, nativeSharedArrayBufferSlice)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("SharedArrayBuffer"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("SharedArrayBuffer"), value.FlagConfigurable)
 }
 
 func sharedArrayBufferConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -20,7 +20,7 @@ var (
 func initJSON(cx *engine.ExecutionContext) {
 	j := cx.NewOrdinaryObject()
 	cx.FillBuiltinGlobal("JSON", value.ObjectValue(j))
-	cx.Define(j, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("JSON"), value.FlagConfigurable)
+	cx.Define(j, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("JSON"), value.FlagConfigurable)
 
 	parse := methodWithState(cx, j, "parse", 2, nativeJsonParse, &json.Parser{})
 	cx.SetIntrinsic(value.IntrinsicJSONParse, parse)

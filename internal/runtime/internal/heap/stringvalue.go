@@ -231,13 +231,27 @@ func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
 	return r.NewStringBuilder(b, true)
 }
 
+func realmSharedString[P poll.Mode](r *RealmPart, p P, s wtf8.String) Value {
+	if r != nil && r.Space != nil {
+		if o := spaceLookupInterned(r.Space, p, s); o != nil {
+			return ObjectValue(o)
+		}
+	}
+	return realmNewString(r, p, s)
+}
+
 // SharedString returns the string s as a value that may be the same object as a property key
 // with the same contents.
 func (r *RealmPart) SharedString(s wtf8.String) Value {
-	if o := r.lookupInternedUnpolled(s); o != nil {
-		return ObjectValue(o)
+	if r != nil && r.Space != nil {
+		return realmSharedString(r, &r.Poller, s)
 	}
-	return r.NewStringUnpolled(s)
+	return realmSharedString(r, poll.Noop{}, s)
+}
+
+// SharedStringUnpolled returns the string s as a shared string value without polling.
+func (r *RealmPart) SharedStringUnpolled(s wtf8.String) Value {
+	return realmSharedString(r, poll.Noop{}, s)
 }
 
 // UnitString returns the string that consists of the code unit u.

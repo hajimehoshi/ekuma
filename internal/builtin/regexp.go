@@ -518,7 +518,7 @@ func initRegExp(cx *engine.ExecutionContext) {
 	iterProto := cx.NewObject(cx.Intrinsic(value.IntrinsicIteratorPrototype))
 	cx.SetIntrinsic(value.IntrinsicRegExpStringIteratorPrototype, iterProto)
 	method(cx, iterProto, "next", 0, nativeRegExpStringIteratorNext)
-	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("RegExp String Iterator"), value.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("RegExp String Iterator"), value.FlagConfigurable)
 
 	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolMatchAll), "[Symbol.matchAll]", 1, nativeRegExpMatchAll)
 	symMethod(cx, proto, cx.WellKnownSymbol(value.SymbolReplace), "[Symbol.replace]", 2, nativeRegExpReplaceMethod)

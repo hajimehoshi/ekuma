@@ -148,7 +148,7 @@ func initIteratorHelpers(cx *engine.ExecutionContext) {
 		cx.NewNative("get constructor", 0, nativeIteratorConstructorGetter),
 		cx.NewNative("set constructor", 1, nativeIteratorConstructorSetter),
 		value.FlagConfigurable)
-	tag := cx.SharedString("Iterator")
+	tag := cx.SharedStringUnpolled("Iterator")
 	cx.DefineAccessor(proto, cx.WellKnownSymbol(value.SymbolToStringTag),
 		cx.NewNativeWithState("get [Symbol.toStringTag]", 0, nativeIteratorToStringTagGetter, &tag),
 		cx.NewNative("set [Symbol.toStringTag]", 1, nativeIteratorToStringTagSetter),
@@ -160,7 +160,7 @@ func initIteratorHelpers(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(value.IntrinsicIteratorHelperPrototype, helperProto)
 	method(cx, helperProto, "next", 0, nativeIteratorHelperNext)
 	method(cx, helperProto, "return", 0, nativeIteratorHelperReturn)
-	cx.Define(helperProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Iterator Helper"), value.FlagConfigurable)
+	cx.Define(helperProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Iterator Helper"), value.FlagConfigurable)
 
 	initIteratorFrom(cx, ctor)
 	initIteratorConcat(cx, ctor)

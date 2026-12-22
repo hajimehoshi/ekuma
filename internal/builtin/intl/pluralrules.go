@@ -86,7 +86,7 @@ func initPluralRules(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, proto, "resolvedOptions", 0, nativePluralRulesResolvedOptions)
 	method(cx, proto, "select", 1, nativePluralRulesSelect)
 	method(cx, proto, "selectRange", 2, nativePluralRulesSelectRange)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.PluralRules"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.PluralRules"), value.FlagConfigurable)
 }
 
 func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -3306,7 +3306,7 @@ func TestPollingAPINaming(t *testing.T) {
 // unpolledCallerAllowlist lists non-test functions outside root ekuma and builtin initialization
 // that may call *Unpolled helpers (context-free API paths, fixed-constant keys, or error formatting).
 var unpolledCallerAllowlist = map[string]string{
-	"runtime/internal/heap.RealmPart.SharedString":         "builtin initialization and context-free host function names",
+	"runtime/internal/heap.RealmPart.Define":               "builtin initialization defines properties on fixed-name builtin functions",
 	"runtime/engine.ExecutionContext.HostStringValue":      "context-free host API string conversion",
 	"runtime/internal/heap.RealmFlushPendingGlobals":       "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmAppendCanonicalGlobalKeys": "materializes fixed built-in global names",
@@ -3314,14 +3314,15 @@ var unpolledCallerAllowlist = map[string]string{
 	"runtime/engine.ExecutionContext.FillBinaryGlobal":     "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.HostPropKeyValue":     "context-free host API string key conversion",
 	"runtime/engine.ExecutionContext.NewFunction":          "context-free host API function creation",
-	"builtin.method":                "builtin initialization helper with constant name",
-	"builtin.methodWithState":       "builtin initialization helper with constant name",
-	"builtin.constant":              "builtin initialization helper with constant name",
-	"builtin.constructor":           "builtin initialization helper with constant name",
-	"builtin.temporalConstructor":   "builtin initialization helper with constant name",
-	"builtin/intl.InitStringLocale": "builtin initialization with constant name",
-	"builtin/intl.constructor":      "builtin initialization helper with constant name",
-	"builtin/intl.method":           "builtin initialization helper with constant name",
+	"builtin.initThrowTypeError":                           "builtin initialization freezes %ThrowTypeError% with fixed empty name",
+	"builtin.method":                                       "builtin initialization helper with constant name",
+	"builtin.methodWithState":                              "builtin initialization helper with constant name",
+	"builtin.constant":                                     "builtin initialization helper with constant name",
+	"builtin.constructor":                                  "builtin initialization helper with constant name",
+	"builtin.temporalConstructor":                          "builtin initialization helper with constant name",
+	"builtin/intl.InitStringLocale":                        "builtin initialization with constant name",
+	"builtin/intl.constructor":                             "builtin initialization helper with constant name",
+	"builtin/intl.method":                                  "builtin initialization helper with constant name",
 }
 
 // TestUnpolledCallerBoundary verifies that *Unpolled helpers are called only from other *Unpolled
@@ -3376,14 +3377,14 @@ func TestUnpolledCallerBoundary(t *testing.T) {
 						if p.path == modulePath {
 							return true
 						}
-						// Builtin initialization may intern constant literal names via InternUnpolled.
-						if isBuiltinInitPkg(p.path) && callee.Name() == "InternUnpolled" && len(call.Args) == 1 {
+						// Builtin initialization may intern or share constant literal names via *Unpolled helpers.
+						if isBuiltinInitPkg(p.path) && (callee.Name() == "InternUnpolled" || callee.Name() == "SharedStringUnpolled") && len(call.Args) == 1 {
 							if tv, ok := p.info.Types[call.Args[0]]; ok && tv.Value != nil {
 								return true
 							}
 							// Also allow small helper wrappers in builtin/builtin.go and builtin/intl/intl.go
 							// that only receive constant literal names from init* functions.
-							if strings.HasPrefix(fn.Name.Name, "init") || fn.Name.Name == "addMethod" || fn.Name.Name == "addMethodN" || fn.Name.Name == "addConst" || fn.Name.Name == "defineCtor" || fn.Name.Name == "defineAccessor" || fn.Name.Name == "defineMethod" || fn.Name.Name == "getter" {
+							if strings.HasPrefix(fn.Name.Name, "init") || fn.Name.Name == "addMethod" || fn.Name.Name == "addMethodN" || fn.Name.Name == "addConst" || fn.Name.Name == "defineCtor" || fn.Name.Name == "defineAccessor" || fn.Name.Name == "defineMethod" || fn.Name.Name == "getter" || fn.Name.Name == "functionKindConstructor" {
 								return true
 							}
 						}

@@ -119,7 +119,7 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 		panic("storage: property definition on an uninitialized lazy object")
 	}
 	if o.flags&objExotic != 0 && ObjectFn(o) != nil {
-		RealmMaterialize(r, o)
+		RealmMaterializeUnpolled(r, o)
 	}
 	if o.pinned&pinnedGlobalSlots != 0 {
 		if or := ObjectCreationRealm(o); or != nil && o == or.global {

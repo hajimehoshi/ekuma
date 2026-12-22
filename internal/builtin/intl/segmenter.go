@@ -558,13 +558,13 @@ func initSegmenter(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeSegmenterResolvedOptions)
 	method(cx, proto, "segment", 1, nativeSegmenterSegment)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Segmenter"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.Segmenter"), value.FlagConfigurable)
 
 	method(cx, segmentsProto, "containing", 1, nativeSegmentsContaining)
 	cx.Define(segmentsProto, cx.WellKnownSymbol(value.SymbolIterator), value.ObjectValue(cx.NewNative("[Symbol.iterator]", 0, nativeSegmentsIterator)), value.FlagsHidden)
 
 	method(cx, iterProto, "next", 0, nativeSegmentIteratorNext)
-	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Segmenter String Iterator"), value.FlagConfigurable)
+	cx.Define(iterProto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Segmenter String Iterator"), value.FlagConfigurable)
 }
 
 func segmenterResolvedOptions(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

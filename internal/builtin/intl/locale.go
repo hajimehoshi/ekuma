@@ -323,7 +323,7 @@ var (
 // initLocale defines Intl.Locale.
 func initLocale(cx *engine.ExecutionContext, ns *value.Object) {
 	_, proto := constructor(cx, ns, "Locale", 1, value.IntrinsicIntlLocalePrototype, nativeNewLocale)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.Locale"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.Locale"), value.FlagConfigurable)
 
 	method(cx, proto, "maximize", 0, nativeLocaleMaximize)
 	method(cx, proto, "minimize", 0, nativeLocaleMinimize)

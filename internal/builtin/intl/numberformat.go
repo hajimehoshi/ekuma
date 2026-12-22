@@ -448,7 +448,7 @@ func initNumberFormat(cx *engine.ExecutionContext, ns *rtvalue.Object) {
 	method(cx, proto, "formatRange", 2, nativeNumberFormatFormatRange)
 	method(cx, proto, "formatRangeToParts", 2, nativeNumberFormatFormatRangeToParts)
 	method(cx, proto, "formatToParts", 1, nativeNumberFormatFormatToParts)
-	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Intl.NumberFormat"), rtvalue.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedStringUnpolled("Intl.NumberFormat"), rtvalue.FlagConfigurable)
 }
 
 func numberFormatResolvedOptions(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

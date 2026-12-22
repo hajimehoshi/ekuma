@@ -112,7 +112,7 @@ func initDisposableStack(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("disposed"), "disposed", nativeDisposableStackDisposed)
 	method(cx, proto, "move", 0, nativeDisposableStackMove)
 	method(cx, proto, "use", 1, nativeDisposableStackUse)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("DisposableStack"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("DisposableStack"), value.FlagConfigurable)
 }
 
 var (
@@ -157,7 +157,7 @@ func initAsyncDisposableStack(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("disposed"), "disposed", nativeAsyncDisposableStackDisposed)
 	method(cx, proto, "move", 0, nativeAsyncDisposableStackMove)
 	method(cx, proto, "use", 1, nativeAsyncDisposableStackUse)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("AsyncDisposableStack"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("AsyncDisposableStack"), value.FlagConfigurable)
 }
 
 var (

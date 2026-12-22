@@ -157,7 +157,7 @@ func initDisplayNames(cx *engine.ExecutionContext, ns *value.Object) {
 	method(cx, ctor, "supportedLocalesOf", 1, nativeSupportedLocalesOf)
 	method(cx, proto, "of", 1, nativeDisplayNamesOf)
 	method(cx, proto, "resolvedOptions", 0, nativeDisplayNamesResolvedOptions)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Intl.DisplayNames"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Intl.DisplayNames"), value.FlagConfigurable)
 }
 
 func displayNamesOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

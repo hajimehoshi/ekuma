@@ -193,7 +193,7 @@ var nativeThrowRestrictedProperty = engine.RegisterNative(throwRestrictedPropert
 
 func initThrowTypeError(cx *engine.ExecutionContext) {
 	throwTypeError := cx.NewNative("", 0, nativeThrowRestrictedProperty)
-	if !cx.Quiet().SealOrFreezePlain(throwTypeError, true) {
+	if !cx.Quiet().SealOrFreezePlainUnpolled(throwTypeError, true) {
 		panic("builtin: cannot freeze %ThrowTypeError%")
 	}
 	cx.SetIntrinsic(value.IntrinsicThrowTypeError, throwTypeError)
@@ -1073,8 +1073,8 @@ func initError(cx *engine.ExecutionContext) {
 		} else {
 			ctor = lazyConstructorWithProtoAndState(cx, base, wtf8.FromASCII(name), length, protoID, nativeErrorConstructor, kind)
 		}
-		cx.Define(proto, cx.Key(value.KeyName), cx.SharedString(wtf8.FromASCII(name)), value.FlagsHidden)
-		cx.Define(proto, cx.Key(value.KeyMessage), cx.SharedString(""), value.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyName), cx.SharedStringUnpolled(wtf8.FromASCII(name)), value.FlagsHidden)
+		cx.Define(proto, cx.Key(value.KeyMessage), cx.SharedStringUnpolled(""), value.FlagsHidden)
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
 	cx.DefineAccessor(errorProto, cx.Key(value.KeyStack),

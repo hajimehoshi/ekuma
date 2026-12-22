@@ -3,7 +3,10 @@
 
 package heap
 
-import "github.com/hajimehoshi/ekuma/internal/poll"
+import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
 
 // closureObject is a function object together with its function state.
 type closureObject struct {
@@ -299,12 +302,28 @@ func ObjectMakeHTMLDDA(o *Object) {
 // RealmMaterialize creates the properties that a function has from the start but that are only
 // stored once something looks at them.
 func RealmMaterialize(r *RealmPart, o *Object) {
+	realmMaterialize(r, &r.Poller, o)
+}
+
+// RealmMaterializeUnpolled creates the initial properties of o without polling.
+func RealmMaterializeUnpolled(r *RealmPart, o *Object) {
+	realmMaterialize(r, poll.Noop{}, o)
+}
+
+func realmMaterialize[P poll.Mode](r *RealmPart, p P, o *Object) {
 	if o.fn.materialized {
 		return
 	}
 	if o.shape.realm != nil {
 		r = o.shape.realm
 	}
+	var rawName wtf8.String
+	if c := o.fn.code; c != nil {
+		rawName = c.name
+	} else {
+		rawName = o.fn.NativeName()
+	}
+	nameVal := realmSharedString(r, p, rawName)
 	f := ObjectOwnFunction(o)
 	f.materialized = true
 	o.flags &^= objExotic
@@ -315,7 +334,7 @@ func RealmMaterialize(r *RealmPart, o *Object) {
 	}
 	if c := f.code; c != nil {
 		SpaceAdd(r.Space, o, r.Key(KeyLength), Number(float64(c.length)), FlagConfigurable)
-		SpaceAdd(r.Space, o, r.Key(KeyName), r.SharedString(c.name), FlagConfigurable)
+		SpaceAdd(r.Space, o, r.Key(KeyName), nameVal, FlagConfigurable)
 		if c.legacyCallerArguments {
 			// Accessors, as the values change while the properties are neither writable nor
 			// configurable.
@@ -347,7 +366,7 @@ func RealmMaterialize(r *RealmPart, o *Object) {
 		length = f.info.length
 	}
 	SpaceAdd(r.Space, o, r.Key(KeyLength), Number(float64(length)), FlagConfigurable)
-	SpaceAdd(r.Space, o, r.Key(KeyName), r.SharedString(f.NativeName()), FlagConfigurable)
+	SpaceAdd(r.Space, o, r.Key(KeyName), nameVal, FlagConfigurable)
 }
 
 // SpaceIsLazyKey reports whether key names a property that [RealmMaterialize] creates.

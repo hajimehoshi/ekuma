@@ -95,3 +95,8 @@ func (q Context) PlainEnumerableOwn(o *heap.Object, entries bool) ([]heap.Value,
 func (q Context) SealOrFreezePlain(o *heap.Object, frozen bool) bool {
 	return heap.ObjectSealOrFreezePlain(o, frozen)
 }
+
+// SealOrFreezePlainUnpolled seals or freezes o in one pass without polling.
+func (q Context) SealOrFreezePlainUnpolled(o *heap.Object, frozen bool) bool {
+	return heap.ObjectSealOrFreezePlainUnpolled(o, frozen)
+}

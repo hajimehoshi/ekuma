@@ -364,7 +364,7 @@ func initPromise(cx *engine.ExecutionContext) {
 	method(cx, proto, "finally", 1, nativePromiseFinallyMethod)
 	method(cx, proto, "then", 2, nativePromiseThen)
 
-	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedString("Promise"), rtvalue.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(rtvalue.SymbolToStringTag), cx.SharedStringUnpolled("Promise"), rtvalue.FlagConfigurable)
 }
 
 func promiseConstructor(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

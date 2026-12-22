@@ -16,7 +16,7 @@ func functionKindConstructor(cx *engine.ExecutionContext, name wtf8.String, f va
 	c := cx.NewNativeConstructorWithProto(cx.Intrinsic(value.IntrinsicFunction), name, 1, f)
 	cx.Define(c, cx.Key(value.KeyPrototype), value.ObjectValue(proto), 0)
 	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagConfigurable)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString(name), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled(name), value.FlagConfigurable)
 }
 
 var (
@@ -50,7 +50,7 @@ func initAsync(cx *engine.ExecutionContext) {
 	method(cx, gp, "next", 1, nativeAsyncGeneratorNext)
 	method(cx, gp, "return", 1, nativeAsyncGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeAsyncGeneratorThrow)
-	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("AsyncGenerator"), value.FlagConfigurable)
+	cx.Define(gp, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("AsyncGenerator"), value.FlagConfigurable)
 	cx.Define(gf, cx.Key(value.KeyPrototype), value.ObjectValue(gp), value.FlagConfigurable)
 	cx.Define(gp, cx.Key(value.KeyConstructor), value.ObjectValue(gf), value.FlagConfigurable)
 }

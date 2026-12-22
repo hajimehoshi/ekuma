@@ -499,7 +499,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			},
 			"objNotExtensible": {
 				"runtime/internal/heap.ObjectMakeNonExtensible": true,
-				"runtime/internal/heap.ObjectSealOrFreezePlain": true,
+				"runtime/internal/heap.objectSealOrFreezePlain": true,
 				"runtime/internal/heap.RealmNewTemplateArray":   true,
 			},
 			"pinnedGlobalSlots": {
@@ -524,7 +524,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.ObjectMakeNonExtensible":                 true,
 			"runtime/internal/heap.ObjectMarkExclusive":                     true,
 			"runtime/internal/heap.ObjectMoveElemsTo":                       true,
-			"runtime/internal/heap.ObjectSealOrFreezePlain":                 true,
+			"runtime/internal/heap.objectSealOrFreezePlain":                 true,
 			"runtime/internal/heap.ObjectShare":                             true,
 			"runtime/internal/heap.ObjectStartMaterialized":                 true,
 			"runtime/internal/heap.Object.appendNum":                        true,
@@ -551,7 +551,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.RealmAddMappedElement":                   true,
 			"runtime/internal/heap.RealmCloneOrdinaryObject":                true,
 			"runtime/internal/heap.RealmExtendTailASCII":                    true,
-			"runtime/internal/heap.RealmMaterialize":                        true,
+			"runtime/internal/heap.realmMaterialize":                        true,
 			"runtime/internal/heap.RealmNewArgumentsObject":                 true,
 			"runtime/internal/heap.RealmPart.NewArrayWithRoom":              true,
 			"runtime/internal/heap.RealmPart.NewBuilderString":              true,

@@ -4,6 +4,7 @@
 package heap_test
 
 import (
+	"errors"
 	"runtime"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -29,6 +31,67 @@ func TestMaterializeUsesOwnerRealm(t *testing.T) {
 	}
 	if got := heap.InternedCountForTest(realmA); got != 0 {
 		t.Errorf("realmA interned count = %d, want 0", got)
+	}
+}
+
+func TestMaterializeLongNamePollInterrupt(t *testing.T) {
+	for _, interned := range []bool{false, true} {
+		name := "uninterned"
+		if interned {
+			name = "interned"
+		}
+		t.Run(name, func(t *testing.T) {
+			r, _ := heap.NewTestTwoRealms()
+			longName := wtf8.String(strings.Repeat("a", poll.Chunk+1))
+			if interned {
+				// Keep the interned string alive so lookupInterned hits the large table.
+				k := r.Intern(longName)
+				defer runtime.KeepAlive(k)
+			}
+			fn := heap.NewLazyNativeFuncForTest(r, longName, 1)
+			shapeBefore := heap.ObjectShape(fn)
+
+			cause := errors.New("materialize interrupted")
+			heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+			heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+			var gotSig *heap.InterruptSignal
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						if sig, ok := rec.(*heap.InterruptSignal); ok {
+							gotSig = sig
+							return
+						}
+						panic(rec)
+					}
+				}()
+				heap.RealmMaterialize(r, fn)
+			}()
+
+			if gotSig == nil || !errors.Is(gotSig.Cause, cause) {
+				t.Fatalf("got interrupt signal %v, want cause %v", gotSig, cause)
+			}
+			if heap.ObjectFn(fn).IsMaterialized() {
+				t.Error("function marked materialized after poll interrupt")
+			}
+			if heap.ObjectShape(fn) != shapeBefore {
+				t.Error("function shape mutated after poll interrupt")
+			}
+
+			// Clear the interruption and verify materialization succeeds cleanly.
+			heap.PollerSetInterrupted(&r.Space.Poller, false)
+			heap.PollerClearRaised(&r.Space.Poller)
+			heap.RealmMaterialize(r, fn)
+
+			if !heap.ObjectFn(fn).IsMaterialized() {
+				t.Error("function not materialized after retry")
+			}
+			nameVal, ok := heap.DiagnosticDataProperty(fn, r.Key(heap.KeyName))
+			if !ok || !nameVal.IsString() || heap.ValueRawString(nameVal) != longName {
+				t.Errorf("materialized name property mismatch (ok=%v, isString=%v)", ok, nameVal.IsString())
+			}
+		})
 	}
 }
 

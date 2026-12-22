@@ -59,7 +59,7 @@ func initDataView(cx *engine.ExecutionContext) {
 	getter(cx, proto, cx.InternUnpolled("buffer"), "buffer", nativeDataViewBuffer)
 	getter(cx, proto, cx.InternUnpolled("byteLength"), "byteLength", nativeDataViewByteLength)
 	getter(cx, proto, cx.InternUnpolled("byteOffset"), "byteOffset", nativeDataViewByteOffset)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("DataView"), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("DataView"), value.FlagConfigurable)
 
 	method(cx, proto, "getInt8", 1, nativeDataViewGetInt8)
 	method(cx, proto, "setInt8", 2, nativeDataViewSetInt8)

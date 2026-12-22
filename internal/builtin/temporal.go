@@ -698,7 +698,7 @@ func temporalConstructor(cx *engine.ExecutionContext, ns *value.Object, name wtf
 	cx.DefineConstructorPrototype(c, protoID)
 	cx.Define(proto, cx.Key(value.KeyConstructor), value.ObjectValue(c), value.FlagsHidden)
 	cx.Define(ns, cx.InternUnpolled(name), value.ObjectValue(c), value.FlagsHidden)
-	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal."+name), value.FlagConfigurable)
+	cx.Define(proto, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Temporal."+name), value.FlagConfigurable)
 	return c, proto
 }
 
@@ -758,7 +758,7 @@ func compareResult(c int) value.Value {
 // when they are first needed.
 func initTemporal(cx *engine.ExecutionContext) {
 	ns := cx.NewLazyObject(cx.Intrinsic(value.IntrinsicObjectPrototype), func(cx *engine.ExecutionContext, ns *value.Object) {
-		cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedString("Temporal"), value.FlagConfigurable)
+		cx.Define(ns, cx.WellKnownSymbol(value.SymbolToStringTag), cx.SharedStringUnpolled("Temporal"), value.FlagConfigurable)
 		initTemporalInstant(cx, ns)
 		initTemporalDuration(cx, ns)
 		initTemporalPlainDate(cx, ns)
