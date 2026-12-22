@@ -12,7 +12,10 @@
   `Date.parse` recognizes custom zone names as rendered by `Date.prototype.toString`, including
   replacement characters for invalid UTF-8. As an implementation-defined extension, `Date.parse`
   and the single-string `Date` constructor also accept compact numeric UTC offsets (`±HHMM`, such
-  as `-0700`) in ISO-style date-time strings where `±HH:MM` is accepted.
+  as `-0700`) in ISO-style date-time strings where `±HH:MM` is accepted, trailing legacy time zone
+  abbreviations or offsets after space-separated date-time strings (such as
+  `1979-01-11 08:00 GMT`), hyphen-separated month dates (such as `01-Jan-2000`), two-part slash
+  dates with a separate year (`01/01 2000`), and three-digit legacy UTC offsets (`GMT-123`).
 - Ekuma's generated Unicode tables (including JavaScript identifier tables and `internal/unorm`)
   pin Unicode 17.0.0, while some `RegExp` character property and case helpers and `Intl` character
   classification checks use Go's standard library `unicode` package (which also targets Unicode

@@ -87,6 +87,34 @@ func TestParseFormattedFallback(t *testing.T) {
 			input:      "Thu, 31 Feb 2020 24:00:00 GMT",
 			equivalent: "2020-03-03T00:00:00Z",
 		},
+		{
+			input:      "Sat, 01-Jan-2000 08:00:00 UT",
+			equivalent: "2000-01-01T08:00:00Z",
+		},
+		{
+			input:      "Saturday, 01-Jan-00 08:00:00 GMT+000",
+			equivalent: "2000-01-01T08:00:00Z",
+		},
+		{
+			input:      "Jan-01-2000 08:00:00 UT",
+			equivalent: "2000-01-01T08:00:00Z",
+		},
+		{
+			input:      "2000-Jan-01 08:00:00 UT",
+			equivalent: "2000-01-01T08:00:00Z",
+		},
+		{
+			input:      "Sat, 01/01 2000 08:00:00 UT",
+			equivalent: "2000-01-01T08:00:00Z",
+		},
+		{
+			input:      "2016/01/02 10:00 GMT-123",
+			equivalent: "2016-01-02T11:23:00Z",
+		},
+		{
+			input:      "1 January -1 UTC",
+			equivalent: "-000001-01-01T00:00:00Z",
+		},
 	} {
 		if got, want := datetime.Parse(nil, tc.input, zone), datetime.Parse(nil, tc.equivalent, zone); got != want {
 			t.Errorf("Parse(%q) = %v, want %v", tc.input, got, want)
@@ -110,6 +138,13 @@ func TestParseFormattedFallback(t *testing.T) {
 		"Thu, 00 Jan 2020 03:04:05 GMT",
 		"Thu, 02 Xxx 2020 03:04:05 GMT",
 		"Sat, 13 Sep 275760 00:00:01 GMT",
+		"2016/01/02 10:00 GMT-160",
+		"2016/01/02 10:00 GMT-08000",
+		"01/01",
+		"01/01 2000 2001",
+		"01-Jan--2000",
+		"-1-Jan-2000",
+		"01-Jan-2000-",
 	} {
 		if got := datetime.Parse(nil, s, zone); !math.IsNaN(got) {
 			t.Errorf("Parse(%q) = %v, want NaN", s, got)
@@ -140,6 +175,26 @@ func TestParseSpaceSeparated(t *testing.T) {
 			input:      "1997-3-8 1:1Z",
 			equivalent: "1997-03-08T01:01:00Z",
 		},
+		{
+			input:      "1979-01-11 08:00 GMT",
+			equivalent: "1979-01-11T08:00:00Z",
+		},
+		{
+			input:      "2005-05-05 05:05:05 GMT+0900",
+			equivalent: "2005-05-04T20:05:05Z",
+		},
+		{
+			input:      "2005-05-05 05:05:05 GMT-123",
+			equivalent: "2005-05-05T06:28:05Z",
+		},
+		{
+			input:      "2005-05-05 05:05:05 PST",
+			equivalent: "2005-05-05T13:05:05Z",
+		},
+		{
+			input:      "2005-05-05 05:05:05 +05:30",
+			equivalent: "2005-05-04T23:35:05Z",
+		},
 	} {
 		if got, want := datetime.Parse(nil, tc.input, zone), datetime.Parse(nil, tc.equivalent, zone); got != want {
 			t.Errorf("Parse(%q) = %v, want %v", tc.input, got, want)
@@ -151,6 +206,10 @@ func TestParseSpaceSeparated(t *testing.T) {
 		"1997-3 1:1",
 		"1997-3-8 1:001",
 		"1997-3-8 1:1+0160",
+		"2005-05-05 05:05:05 ",
+		"2005-05-05 05:05:05 GMT ",
+		"2005-05-05 05:05:05 EST+0500",
+		"2005-05-05T05:05:05 GMT",
 	} {
 		if got := datetime.Parse(nil, s, zone); !math.IsNaN(got) {
 			t.Errorf("Parse(%q) = %v, want NaN", s, got)
@@ -229,6 +288,10 @@ func TestParseUTCOnlyCompactOffset(t *testing.T) {
 		{
 			input: "2009-07-23T00:53:21.001+0530",
 			want:  1248290601001,
+		},
+		{
+			input: "1979-01-11 08:00 GMT",
+			want:  284889600000,
 		},
 	} {
 		got, ok := datetime.ParseUTCOnly(nil, tc.input)

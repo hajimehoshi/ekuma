@@ -346,6 +346,32 @@ func parseDateTime(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 			return 0, false
 		}
 		f.hasOffset = true
+	case c == ' ' && relaxed:
+		sc.pos++
+		switch sc.peek() {
+		case '+', '-':
+			if f.offset, ok = sc.legacyOffset(); !ok {
+				return 0, false
+			}
+			f.hasOffset = true
+		default:
+			if !isLetter(sc.peek()) {
+				return 0, false
+			}
+			w := sc.legacyWord()
+			zoneHours, isZone := legacyZoneHours[w]
+			if !isZone {
+				return 0, false
+			}
+			if (w == "gmt" || w == "utc") && (sc.peek() == '+' || sc.peek() == '-') {
+				if f.offset, ok = sc.legacyOffset(); !ok {
+					return 0, false
+				}
+			} else {
+				f.offset = zoneHours * msPerHour
+			}
+			f.hasOffset = true
+		}
 	}
 	if !sc.done() {
 		return 0, false
@@ -613,6 +639,32 @@ func (sc *scanner) legacyTime(f *fields) bool {
 	return false
 }
 
+// legacyOffset reads a signed legacy UTC offset (+h, +hh, +hmm, +hhmm, +h:mm, or +hh:mm)
+// in milliseconds.
+func (sc *scanner) legacyOffset() (float64, bool) {
+	sign := sc.peek()
+	if sign != '+' && sign != '-' {
+		return 0, false
+	}
+	sc.pos++
+	h, n := sc.number()
+	var m float64
+	switch n {
+	case 3, 4:
+		h, m = math.Floor(h/100), modulo(h, 100)
+	case 1, 2:
+		if sc.accept(':') {
+			var ok bool
+			if m, ok = sc.fixed(2); !ok {
+				return 0, false
+			}
+		}
+	default:
+		return 0, false
+	}
+	return signedUTCOffset(sign, h, m)
+}
+
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
 func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 	nan := math.NaN()
@@ -628,7 +680,7 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 	var numNeg [2]bool
 	numCount := 0
 
-	var hasMonth, hasSlashDate, hasTime bool
+	var hasMonth, hasSlashDate, hasSlashMonthDay, hasTime bool
 	ampm := 0 // 1 for AM and 2 for PM.
 
 	for !sc.done() {
@@ -666,7 +718,9 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 				}
 				hasMonth = true
 				f.month = float64(month + 1)
-				sc.accept('.')
+				if !sc.accept('.') && sc.peek() == '-' && sc.pos+1 < len(sc.s) && isDigit(sc.s[sc.pos+1]) {
+					sc.pos++
+				}
 				continue
 			}
 			hasNumber := hasTime || hasSlashDate || numCount > 0
@@ -699,27 +753,11 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 			}
 
 		case (c == '+' || c == '-') && hasTime:
-			// An offset: +hh, +hhmm or +hh:mm.
+			// An offset: +h, +hh, +hmm, +hhmm, +h:mm, or +hh:mm.
 			if f.hasOffset {
 				return nan
 			}
-			sc.pos++
-			h, n := sc.number()
-			var m float64
-			switch n {
-			case 4:
-				h, m = math.Floor(h/100), modulo(h, 100)
-			case 1, 2:
-				if sc.accept(':') {
-					var ok bool
-					if m, ok = sc.fixed(2); !ok {
-						return nan
-					}
-				}
-			default:
-				return nan
-			}
-			off, ok := signedUTCOffset(c, h, m)
+			off, ok := sc.legacyOffset()
 			if !ok {
 				return nan
 			}
@@ -751,16 +789,23 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 				var parts [3]float64
 				var lens [3]int
 				parts[0], lens[0] = v, n
-				for i := 1; i < 3; i++ {
-					if !sc.accept('/') || !isDigit(sc.peek()) {
+				if !sc.accept('/') || !isDigit(sc.peek()) {
+					return nan
+				}
+				parts[1], lens[1] = sc.number()
+				if sc.accept('/') {
+					if !isDigit(sc.peek()) {
 						return nan
 					}
-					parts[i], lens[i] = sc.number()
-				}
-				if lens[0] >= 3 || parts[0] > 31 {
-					f.year, f.month, f.day = legacyYear(parts[0], lens[0]), parts[1], parts[2]
+					parts[2], lens[2] = sc.number()
+					if lens[0] >= 3 || parts[0] > 31 {
+						f.year, f.month, f.day = legacyYear(parts[0], lens[0]), parts[1], parts[2]
+					} else {
+						f.month, f.day, f.year = parts[0], parts[1], legacyYear(parts[2], lens[2])
+					}
 				} else {
-					f.month, f.day, f.year = parts[0], parts[1], legacyYear(parts[2], lens[2])
+					f.month, f.day = parts[0], parts[1]
+					hasSlashMonthDay = true
 				}
 			default:
 				if numCount == len(nums) {
@@ -768,6 +813,14 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 				}
 				nums[numCount], numLens[numCount], numNeg[numCount] = v, n, neg
 				numCount++
+				// Allow a hyphen directly between date components around a month name
+				// (for example, 01-Jan-2000 or Jan-01-2000).
+				if !neg && sc.peek() == '-' && sc.pos+1 < len(sc.s) {
+					next := sc.s[sc.pos+1]
+					if (!hasMonth && isLetter(next)) || (hasMonth && numCount == 1 && isDigit(next)) {
+						sc.pos++
+					}
+				}
 			}
 
 		default:
@@ -776,6 +829,14 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 	}
 
 	switch {
+	case hasSlashMonthDay:
+		if numCount != 1 {
+			return nan
+		}
+		f.year = legacyYear(nums[0], numLens[0])
+		if numNeg[0] {
+			f.year = -nums[0]
+		}
 	case hasSlashDate:
 		if numCount != 0 {
 			return nan

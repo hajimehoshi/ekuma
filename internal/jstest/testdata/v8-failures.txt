@@ -432,14 +432,19 @@ test/mjsunit/regress/regress-567827593.js
 # effect. V8 expects an exception when the species returns the source array.
 test/mjsunit/regress/regress-crbug-1459172.js
 
-# Date.parse uses implementation-defined fallback formats for these inputs. V8
-# accepts legacy dates with UT or GMT, padded fields, unsigned six-digit
-# years, and other legacy offset widths.
+# Date.parse uses implementation-defined fallback formats for these inputs.
+# V8 accepts KJS-style arbitrary month-prefix words (such as "Janisamonth")
+# and bracketed or colon-delimited unknown prefixes ("[Saturday]",
+# "parse-local-time:").
 test/mjsunit/date-parse.js
-test/mjsunit/json.js
+
+# V8 accepts arbitrary leading zeros on numeric fields in space-separated
+# date-time strings (such as "2021-003-8 1:1").
 test/mjsunit/regress/regress-12256.js
+
+# V8 accepts unsigned six-digit years ("100000-10-13") and trailing
+# whitespace on extended ISO dates ("+100000-10-13 ").
 test/mjsunit/regress/regress-4640.js
-test/mjsunit/regress/regress-crbug-422858.js
 
 # Object Environment Record HasBinding includes inherited properties. Ekuma's
 # strict assignment to the inherited writable binding creates an own global
