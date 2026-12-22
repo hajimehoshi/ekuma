@@ -360,6 +360,7 @@ func (p *scanner) tzIANAName() bool {
 	start := p.i
 	for {
 		p.step()
+		segStart := p.i
 		if !isTZLeadingChar(p.peek()) || p.eof() {
 			p.i = start
 			return false
@@ -368,6 +369,10 @@ func (p *scanner) tzIANAName() bool {
 		for p.i < len(p.s) && isTZChar(p.s[p.i]) {
 			p.step()
 			p.i++
+		}
+		if seg := p.s[segStart:p.i]; seg == "." || seg == ".." {
+			p.i = start
+			return false
 		}
 		if p.peek() != '/' || p.eof() {
 			return true
