@@ -136,6 +136,30 @@ func verifyZoneSelfConsistency(t *testing.T, label string, z datetime.Zone, from
 	return want
 }
 
+// verifyBeforeFirstTransition checks that z uses initial, the time type 0, before the first
+// explicit transition (RFC 9636 section 3.2). It returns the time from which Go's time package
+// is a valid reference: the first explicit transition, or math.MinInt64 if there is none.
+// Before that time, Go's time package can select another type by a heuristic.
+func verifyBeforeFirstTransition(t *testing.T, z datetime.Zone, initial synthType, transitions []int64) int64 {
+	t.Helper()
+	if len(transitions) == 0 {
+		return math.MinInt64
+	}
+	first := transitions[0]
+	want := datetime.ExactOffsetSec(initial.offset)
+	if want <= -86370 || want >= 86370 {
+		// Offsets that round to 24 hours or more are replaced with UTC.
+		want = 0
+	}
+	if got := z.OffsetSeconds(first - 1); got != want {
+		t.Errorf("sec=%d: OffsetSeconds=%d before the first transition, want %d of type 0", first-1, got, want)
+	}
+	if got := z.IsDST(first - 1); got != initial.isDST {
+		t.Errorf("sec=%d: IsDST=%v before the first transition, want %v of type 0", first-1, got, initial.isDST)
+	}
+	return first
+}
+
 func scanOffsetTransitionsWithPoints(z datetime.Zone, from, to int64, extra []int64) []int64 {
 	pts := make([]int64, 0, len(extra)*3+2)
 	for _, p := range extra {
@@ -594,8 +618,6 @@ func TestTZifOracleRandomProperty(t *testing.T) {
 				abbr:   abbrs[i%len(abbrs)],
 			}
 		}
-		// Keep type 0 non-DST so RFC 9636 and Go's lookupFirstZone agree before the first transition.
-		types[0].isDST = false
 
 		numTr := rng.IntN(8)
 		var transitions []synthTransition
@@ -635,6 +657,7 @@ func TestTZifOracleRandomProperty(t *testing.T) {
 		}
 		tzifTr := verifyZoneSelfConsistency(t, "tzif", tzifZ, from, to, extra...)
 		locTr := verifyZoneSelfConsistency(t, "loc", locZ, from, to, extra...)
+		firstExplicit := verifyBeforeFirstTransition(t, tzifZ, types[0], extra)
 		// Go's time package has a known pre-1970 bug when evaluating POSIX extend rules
 		// at negative Unix timestamps (switching a day late with a 1-second midnight blip).
 		// Compare transitions at and after 1970 (and all explicit pre-1970 transitions).
@@ -645,7 +668,7 @@ func TestTZifOracleRandomProperty(t *testing.T) {
 		filterComparable := func(trs []int64) []int64 {
 			var out []int64
 			for _, tr := range trs {
-				if tr >= 0 || tr < lastExplicit || footer == "" {
+				if tr > firstExplicit && (tr >= 0 || tr < lastExplicit || footer == "") {
 					out = append(out, tr)
 				}
 			}
@@ -745,7 +768,7 @@ func formatPOSIXTime(sec int) string {
 	return string(b)
 }
 
-func buildStructuredTZif(data []byte, nearClass bool) (payload []byte, extra []int64, from, to, lastExplicit int64, hasFooter, comparable bool) {
+func buildStructuredTZif(data []byte, nearClass bool) (payload []byte, initial synthType, extra []int64, from, to, lastExplicit int64, hasFooter, comparable bool) {
 	r := &byteReader{b: data}
 	version := byte('3')
 	if !nearClass && r.u8()%2 == 0 {
@@ -768,8 +791,6 @@ func buildStructuredTZif(data []byte, nearClass bool) (payload []byte, extra []i
 			abbr:   abbrPool[i%len(abbrPool)],
 		}
 	}
-	// Keep type 0 non-DST so RFC 9636 and Go's lookupFirstZone agree before the first transition.
-	types[0].isDST = false
 
 	// Build strictly ascending explicit transitions.
 	numTr := int(r.u8() % 6)
@@ -945,7 +966,7 @@ func buildStructuredTZif(data []byte, nearClass bool) (payload []byte, extra []i
 	if lastExplicit > to-2*365*86400 {
 		to = lastExplicit + 2*365*86400
 	}
-	return payload, extra, from, to, lastExplicit, hasFooter, comparable
+	return payload, types[0], extra, from, to, lastExplicit, hasFooter, comparable
 }
 
 func FuzzTZifOracle(f *testing.F) {
@@ -962,6 +983,9 @@ func FuzzTZifOracle(f *testing.F) {
 	))
 	f.Add(uint8(1), []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20})
 	f.Add(uint8(1), []byte{0, 3, 10, 11, 12, 2, 1, 0, 50, 1, 20, 4, 3, 5, 2, 1, 4, 3, 2, 1})
+	// The first transition is to a DST type and a later one is to type 0,
+	// so Go's time package uses type 1 before the first transition.
+	f.Add(uint8(1), []byte{1, 2, 4, 5, 0, 4, 1, 2, 0, 0, 48, 2, 0, 0, 0, 0, 4})
 	f.Add(uint8(2), []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19})
 	f.Add(uint8(2), []byte{1, 0, 5, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
 	f.Add(uint8(2), []byte{3, 2, 7, 1, 2, 2, 10, 20, 30, 40, 50, 60, 70, 80})
@@ -972,6 +996,7 @@ func FuzzTZifOracle(f *testing.F) {
 		}
 		var (
 			payload      []byte
+			initial      synthType
 			extra        []int64
 			from, to     int64
 			lastExplicit int64
@@ -984,9 +1009,9 @@ func FuzzTZifOracle(f *testing.F) {
 			from = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 			to = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 		case 1:
-			payload, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, false)
+			payload, initial, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, false)
 		case 2:
-			payload, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, true)
+			payload, initial, extra, from, to, lastExplicit, hasFooter, comparable = buildStructuredTZif(data, true)
 		}
 
 		tzifZ, err := datetime.ParseTZif(payload)
@@ -1011,6 +1036,8 @@ func FuzzTZifOracle(f *testing.F) {
 			}
 		}
 
+		firstExplicit := verifyBeforeFirstTransition(t, tzifZ, initial, extra)
+
 		// Differential comparison against Go stdlib time.LoadLocationFromTZData on
 		// comparable structured TZif payloads.
 		if !comparable {
@@ -1031,7 +1058,7 @@ func FuzzTZifOracle(f *testing.F) {
 		filterComparable := func(trs []int64) []int64 {
 			var out []int64
 			for _, tr := range trs {
-				if tr >= 0 || tr < lastExplicit || !hasFooter {
+				if tr > firstExplicit && (tr >= 0 || tr < lastExplicit || !hasFooter) {
 					out = append(out, tr)
 				}
 			}
@@ -1041,7 +1068,7 @@ func FuzzTZifOracle(f *testing.F) {
 		if !slices.Equal(gotTr, wantTr) {
 			t.Errorf("transitions mismatch:\ntzif: %v\nloc:  %v", gotTr, wantTr)
 		}
-		probes := []int64{from, to - 1}
+		probes := []int64{max(from, firstExplicit), to - 1}
 		for _, tr := range gotTr {
 			probes = append(probes, tr-1, tr, tr+1)
 		}
