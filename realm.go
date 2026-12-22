@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -13,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Realm is a realm of a [VM]: a global object with its own standard built-in objects.
@@ -162,13 +162,14 @@ func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, err
 	r.checkInit()
 	var m *Module
 	em, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Module, error) {
-		m = r.newModule(name)
+		m = r.newModule("")
 		return r.cx.ParseModule(poller, name, src, m)
 	})
 	if err != nil {
 		return nil, err
 	}
 	m.m = em
+	m.name = em.File()
 	return m, nil
 }
 
@@ -198,8 +199,8 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 	_, err := enterContext(ctx, entrySpec{
 		vm: r.vm,
 		cx: r.cx,
-	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
-		m = r.newModule(name)
+	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
+		m = r.newModule(wtf8.Clone(cx, name))
 		var err error
 		em, err = r.cx.ParseJSONModule(src, m)
 		return value.Undefined, err
@@ -240,7 +241,7 @@ func (r *Realm) newSyntheticModule(name string, names []string, vals []Value) *M
 			Value: vals[i].value,
 		}
 	}
-	m := r.newModule(name)
+	m := r.newModule(wtf8.CloneMode(poll.Noop{}, name))
 	m.m = r.cx.CreateSyntheticModule(bindings, m)
 	return m
 }
@@ -253,17 +254,16 @@ func (r *Realm) NewDefaultExportSyntheticModule(name string, v Value) *Module {
 }
 
 func (r *Realm) newDefaultExportSyntheticModule(name string, v Value) *Module {
-	m := r.newModule(name)
+	m := r.newModule(wtf8.CloneMode(poll.Noop{}, name))
 	m.m = r.cx.CreateDefaultExportSyntheticModule(v.value, m)
 	return m
 }
 
-// newModule returns a [Module] of r without its module record.
+// newModule returns a [Module] of r without its module record. name must already be detached.
 func (r *Realm) newModule(name string) *Module {
 	return &Module{
 		vm:    r.vm,
 		realm: r,
-		//ekuma:bounded-stdlib clones host-supplied module name
-		name: strings.Clone(name),
+		name:  name,
 	}
 }

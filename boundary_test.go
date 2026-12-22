@@ -1350,3 +1350,157 @@ func TestShadowRealmHostAPIIsolation(t *testing.T) {
 	})
 }
 
+func TestParseNamePollingAndSyntaxErrorClipping(t *testing.T) {
+	hugeName := strings.Repeat("a", 3<<20)
+
+	t.Run("PollingCancellation", func(t *testing.T) {
+		parseCases := []struct {
+			name string
+			run  func(ctx context.Context) error
+		}{
+			{
+				name: "ParseScript",
+				run: func(ctx context.Context) error {
+					var vm ekuma.VM
+					_, err := vm.ParseScript(ctx, hugeName, `1`)
+					return err
+				},
+			},
+			{
+				name: "ParseUnboundScript",
+				run: func(ctx context.Context) error {
+					_, err := ekuma.ParseUnboundScript(ctx, hugeName, `1`)
+					return err
+				},
+			},
+			{
+				name: "ParseModule",
+				run: func(ctx context.Context) error {
+					var vm ekuma.VM
+					_, err := vm.ParseModule(ctx, hugeName, `export const x = 1;`)
+					return err
+				},
+			},
+			{
+				name: "ParseUnboundModule",
+				run: func(ctx context.Context) error {
+					_, err := ekuma.ParseUnboundModule(ctx, hugeName, `export const x = 1;`)
+					return err
+				},
+			},
+		}
+		for _, tc := range parseCases {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotErr error
+				polls, _ := ekuma.MeasureParsePoll(1, func(ctx context.Context) {
+					gotErr = tc.run(ctx)
+				})
+				if polls == 0 {
+					t.Errorf("%s: expected polls while cloning huge name", tc.name)
+				}
+				if !errors.Is(gotErr, ekuma.ErrPollBudgetExceeded) {
+					t.Errorf("%s: err = %v, want %v", tc.name, gotErr, ekuma.ErrPollBudgetExceeded)
+				}
+			})
+		}
+
+		t.Run("ParseJSONModule", func(t *testing.T) {
+			var vm ekuma.VM
+			var gotErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, gotErr = vm.ParseJSONModule(t.Context(), hugeName, `{}`)
+			})
+			if polls == 0 {
+				t.Error("ParseJSONModule: expected polls while cloning huge name")
+			}
+			if !errors.Is(gotErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("ParseJSONModule: err = %v, want %v", gotErr, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	})
+
+	t.Run("SyntaxErrorClipping", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		for _, tc := range []struct {
+			name string
+			fn   func(file string) error
+		}{
+			{
+				name: "ParseScript",
+				fn: func(file string) error {
+					_, err := vm.ParseScript(ctx, file, `var =`)
+					return err
+				},
+			},
+			{
+				name: "ParseUnboundScript",
+				fn: func(file string) error {
+					_, err := ekuma.ParseUnboundScript(ctx, file, `var =`)
+					return err
+				},
+			},
+			{
+				name: "ParseModule",
+				fn: func(file string) error {
+					_, err := vm.ParseModule(ctx, file, `export =`)
+					return err
+				},
+			},
+			{
+				name: "ParseUnboundModule",
+				fn: func(file string) error {
+					_, err := ekuma.ParseUnboundModule(ctx, file, `export =`)
+					return err
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := tc.fn(hugeName)
+				se, ok := errors.AsType[*ekuma.SyntaxError](err)
+				if !ok {
+					t.Fatalf("%s: err = %T (%v), want *SyntaxError", tc.name, err, err)
+				}
+				if len(se.Error()) >= 2048 {
+					t.Errorf("%s: SyntaxError.Error() length = %d, want clipped (< 2048)", tc.name, len(se.Error()))
+				}
+				shortErr := tc.fn("dir/main.js")
+				shortSE, ok := errors.AsType[*ekuma.SyntaxError](shortErr)
+				if !ok {
+					t.Fatalf("%s short: err = %T (%v), want *SyntaxError", tc.name, shortErr, shortErr)
+				}
+				if shortSE.File != "dir/main.js" {
+					t.Errorf("%s short: File = %q, want %q", tc.name, shortSE.File, "dir/main.js")
+				}
+			})
+		}
+
+		t.Run("ModuleLoaderSyntaxError", func(t *testing.T) {
+			var loaderVM ekuma.VM
+			loaderVM.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, &ekuma.SyntaxError{
+					File:    hugeName,
+					Line:    1,
+					Column:  1,
+					Message: "bad",
+				}
+			})
+			v, err := runScript(ctx, &loaderVM, "main", `
+				var msgLen = -1;
+				import("bad").catch(e => { msgLen = e.message.length; });
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = v
+			got, err := runScript(ctx, &loaderVM, "check", `msgLen`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Int() <= 0 || got.Int() >= 2048 {
+				t.Errorf("module SyntaxError message length = %d, want in (0, 2048)", got.Int())
+			}
+		})
+	})
+}
+

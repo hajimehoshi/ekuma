@@ -176,6 +176,11 @@ func (m *Module) HostDefined() any {
 	return m.hostDefined
 }
 
+// File returns the file name of m.
+func (m *Module) File() string {
+	return m.ref.file
+}
+
 // newCell returns a binding that holds v and refers to no register.
 func newCell(v heap.Value) *heap.Upvalue {
 	return heap.NewClosedUpvalue(v)
@@ -210,6 +215,11 @@ func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, e
 	return &u, nil
 }
 
+// File returns the file name of u.
+func (u *UnboundModule) File() string {
+	return u.body.File
+}
+
 // BindModule creates a fresh module record of u in the current realm.
 func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Module {
 	return cx.newSourceTextModule(poll.Noop{}, *u, hostDefined, false)
@@ -219,8 +229,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
-	//ekuma:bounded-stdlib clones host-supplied module file name
-	file = strings.Clone(file)
+	file = wtf8.Clone(poller, file)
 	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{
 		Poll: poller,
 	})

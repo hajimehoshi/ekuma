@@ -5,7 +5,6 @@ package ekuma
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -54,9 +53,8 @@ func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, 
 		return nil, err
 	}
 	return &UnboundModule{
-		m: m,
-		//ekuma:bounded-stdlib clones host-supplied module name
-		name: strings.Clone(name),
+		m:    m,
+		name: m.File(),
 	}, nil
 }
 

@@ -49,6 +49,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -92,10 +93,11 @@ func (e *SyntaxError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
+	file := wtf8.DisplayUTF8(e.File)
 	if e.Column > 0 {
-		return "SyntaxError: " + e.Message + " (" + e.File + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
+		return "SyntaxError: " + e.Message + " (" + file + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
 	}
-	return "SyntaxError: " + e.Message + " (" + e.File + ":" + strconv.Itoa(e.Line) + ")"
+	return "SyntaxError: " + e.Message + " (" + file + ":" + strconv.Itoa(e.Line) + ")"
 }
 
 // InternalError is a failure of an internal engine operation.

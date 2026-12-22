@@ -775,9 +775,8 @@ func validated(f *bytecode.Func) *bytecode.Func {
 // newCompiler returns a compiler of prog. The compiler must be released when it is done.
 func newCompiler(prog *ast.Program, file string) *compiler {
 	return &compiler{
-		prog: prog,
-		//ekuma:bounded-stdlib clones filename string for stack traces
-		file:         strings.Clone(file),
+		prog:         prog,
+		file:         file,
 		lines:        srcpos.NewTable(prog.Source),
 		scratch:      getScratch(),
 		sourceBudget: len(prog.Source),
