@@ -1791,7 +1791,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 		case bytecode.OpForIn:
 			v := regs[i.B]
-			if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(ag.active.realmPart) && heap.ObjectAllowsDirectElementChanges(o) && heap.SpaceArrayForInPlain(&ag.space, ag.active.realmPart) {
+			if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(ag.active.realmPart) && heap.ObjectAllowsDirectElementChanges(o) && heap.ObjectIsPlainForInTarget(o) && heap.SpaceArrayForInPlain(&ag.space, ag.active.realmPart) {
 				if limit := uint32(heap.ObjectElemCount(o)); limit <= 0x3ffffff {
 					regs[i.A] = heap.Number(float64(uint64(limit) << 26))
 					regs[i.A+1] = v
@@ -1814,19 +1814,17 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				limit := uint32(state >> 26)
 				if heap.ObjectShape(o) == heap.RealmArrayShape(ag.active.realmPart) && heap.ObjectAllowsDirectElementChanges(o) && heap.SpaceArrayForInPlain(&ag.space, ag.active.realmPart) {
 					end := min(limit, uint32(heap.ObjectElemCount(o)))
-					for j < end && !heap.ObjectHasElementAt(o, j) {
-						ag.active.PollAt(int64(j))
-						j++
-					}
 					if j >= end {
 						regs[i.B] = heap.Undefined
 						regs[i.B+1] = heap.Undefined
 						pc = int(i.C)
 						continue
 					}
-					heap.ValueUpdateNumber(&regs[i.B], float64(uint64(limit)<<26|uint64(j+1)))
-					regs[i.A] = ag.active.indexString(j)
-					continue
+					if heap.ObjectHasElementAt(o, j) {
+						heap.ValueUpdateNumber(&regs[i.B], float64(uint64(limit)<<26|uint64(j+1)))
+						regs[i.A] = ag.active.indexString(j)
+						continue
+					}
 				}
 				it := ag.active.materializeForInArray(o, j, limit)
 				regs = ag.reload(regs, curFr.base, fp)

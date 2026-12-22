@@ -3464,14 +3464,14 @@ outer:
 				r := ag.active.realm
 				if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
 					if heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) {
-						var limit uint32
 						if heap.ObjectRaw(o).IsPacked() {
-							limit = uint32(heap.ObjectRaw(o).NumCount())
-						} else {
-							limit = uint32(heap.ObjectBoxedElemCount(o))
-						}
-						if limit <= 0x3ffffff {
-							heap.SetNumber(&regs[i.A], float64(uint64(limit)<<26))
+							if limit := uint32(heap.ObjectRaw(o).NumCount()); limit <= 0x3ffffff {
+								heap.SetNumber(&regs[i.A], float64(uint64(limit)<<26))
+								regs[i.A+1] = v
+								continue
+							}
+						} else if heap.ObjectBoxedElemCount(o) == 0 {
+							heap.SetNumber(&regs[i.A], 0)
 							regs[i.A+1] = v
 							continue
 						}

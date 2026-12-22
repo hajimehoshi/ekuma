@@ -732,26 +732,12 @@ func (cx *ExecutionContext) newForIn(v heap.Value) heap.Value {
 // have already been yielded by the fast cursor and whose initial index count was limit.
 func (cx *ExecutionContext) materializeForInArray(o *heap.Object, nextIndex, limit uint32) heap.Value {
 	it := &forIn{
-		obj:    o,
-		length: true,
+		obj:     o,
+		index:   nextIndex,
+		indices: limit,
+		length:  true,
 	}
-	obj := it.InitWithState(nil, heap.ClassForIn, it)
-	if heap.ObjectIsPlainForInTarget(o) && int64(heap.ObjectElemCount(o))+int64(heap.ObjectShape(o).Count()) <= heap.MaxValueSliceLen() {
-		it.index = nextIndex
-		it.indices = min(limit, uint32(heap.ObjectElemCount(o)))
-		return heap.RawObjectValue(obj)
-	}
-	keys := cx.OwnKeys(o)
-	var remaining []heap.PropKey
-	for i, k := range keys {
-		cx.PollAt(int64(i))
-		if k.IsIndex() && k.Idx() >= nextIndex && k.Idx() < limit {
-			remaining = append(remaining, k)
-		}
-	}
-	it.keys = remaining
-	it.receiverIndices = nextIndex
-	return heap.RawObjectValue(obj)
+	return heap.RawObjectValue(it.InitWithState(nil, heap.ClassForIn, it))
 }
 
 // forInOwnKeys returns the own property keys of the receiver o of a for-in loop in the order of
