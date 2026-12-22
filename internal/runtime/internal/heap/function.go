@@ -45,6 +45,9 @@ type Function struct {
 	// scopes points to the dynamic scopes that were open where the function was created,
 	// innermost last, or is nil when none were.
 	scopes *[]*Object
+
+	// script is the [[ScriptOrModule]] captured on this closure when its FuncProto has none.
+	script any
 }
 
 func (f *Function) Code() *FuncProto         { return f.code }
@@ -57,6 +60,7 @@ func (f *Function) IsMaterialized() bool     { return f.materialized }
 func (f *Function) IsConstructor() bool      { return f.constructor }
 func (f *Function) IsDerived() bool          { return f.derived }
 func (f *Function) IsClassConstructor() bool { return f.classConstructor }
+func (f *Function) Script() any              { return f.script }
 
 // Fields returns the class elements added to every instance of f, or nil.
 func (f *Function) Fields() []ClassElement {
@@ -70,6 +74,7 @@ func (f *Function) SetHome(home *Object)             { f.home = home }
 func (f *Function) SetConstructor(v bool)            { f.constructor = v }
 func (f *Function) SetScopes(scopes *[]*Object)      { f.scopes = scopes }
 func (f *Function) SetFields(fields *[]ClassElement) { f.fields = fields }
+func (f *Function) SetScript(script any)             { f.script = script }
 
 // AddField appends e to the class elements of f.
 func (f *Function) AddField(e ClassElement) {

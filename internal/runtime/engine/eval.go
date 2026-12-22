@@ -223,7 +223,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 		return x
 	}
 	fr := cx.frames.top()
-	p := cx.evalCode(fr.fp, cx.frameScriptOrModule(fr), site, x)
+	p := cx.evalCode(fr.fp, frameScriptOrModule(fr), site, x)
 	if es := &fr.fp.EvalScopes[site]; es.LazyArguments {
 		cx.createLazyArguments(fr, es, p)
 	}

@@ -964,18 +964,6 @@ func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
 // finish ends the compilation of f and returns its code. f must not be used afterwards.
 func (f *fn) finish() *bytecode.Func {
 	b := f.f
-	if len(b.EvalScopes) > 0 {
-		b.NeedsScriptOrModule = true
-	}
-	if !b.NeedsScriptOrModule {
-		for _, p := range b.Protos {
-			f.c.step()
-			if p.NeedsScriptOrModule {
-				b.NeedsScriptOrModule = true
-				break
-			}
-		}
-	}
 	sc := f.c.scratch
 	if len(f.plainKeys) > 0 {
 		numCaches := int32(len(b.Keys))

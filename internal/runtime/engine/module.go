@@ -463,7 +463,7 @@ func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
 		if frRealm != cx.realm && (cx.realm.isShadow || frRealm.isShadow) {
 			return cx.realm.referrer
 		}
-		if ref := cx.frameScriptOrModule(fr); ref != ref.realm.referrer {
+		if ref := frameScriptOrModule(fr); ref != ref.realm.referrer {
 			return ref
 		}
 	}

@@ -4,8 +4,6 @@
 package engine
 
 import (
-	"weak"
-
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -19,33 +17,13 @@ func scriptOrModuleOf(p *heap.FuncProto) *scriptOrModule {
 
 // frameScriptOrModule returns the [[ScriptOrModule]] of fr, consulting any ScriptOrModule
 // captured on fr.cl when fr.fp was linked without one.
-func (ag *agent) frameScriptOrModule(fr *frame) *scriptOrModule {
-	ref := scriptOrModuleOf(fr.fp)
-	if ref == ref.realm.referrer && ag.closureScripts.Len() > 0 && fr.cl != nil {
-		if captured, ok := ag.closureScripts.Get(weak.Make(fr.cl)); ok {
-			return captured
+func frameScriptOrModule(fr *frame) *scriptOrModule {
+	if fr.cl != nil {
+		if s := heap.ObjectFn(fr.cl).Script(); s != nil {
+			return s.(*scriptOrModule)
 		}
 	}
-	return ref
-}
-
-func (ag *agent) setClosureScript(o *heap.Object, ref *scriptOrModule) {
-	if ag.closureScripts.Len() == 0 {
-		ag.closureScriptsEpoch = heap.CurrentGCEpoch()
-	}
-	ag.closureScripts.Set(weak.Make(o), ref)
-}
-
-func (ag *agent) sweepClosureScripts(poller poll.Poller, epoch uint32) {
-	var pacer poll.Pacer
-	for k := range ag.closureScripts.All() {
-		pacer.Step(poller)
-		if k.Value() == nil {
-			ag.closureScripts.Delete(k)
-		}
-	}
-	ag.closureScripts.ShrinkIfNeeded(poller, minShrinkMapPeak)
-	ag.closureScriptsEpoch = epoch
+	return scriptOrModuleOf(fr.fp)
 }
 
 // link converts the compiled function f and the functions nested in it to their runtime form.

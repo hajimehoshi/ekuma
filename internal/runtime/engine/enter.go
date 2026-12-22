@@ -262,15 +262,13 @@ func (ag *agent) releaseIdle() {
 func (cx *ExecutionContext) sweepEpoch() {
 	needSpace := heap.SpaceNeedsSweep(cx.space)
 	hasCompiled := cx.codeCache.hasEntries()
-	hasClosureScripts := cx.closureScripts.Len() > 0
-	if !needSpace && !hasCompiled && !hasClosureScripts {
+	if !needSpace && !hasCompiled {
 		return
 	}
 	ep := heap.CurrentGCEpoch()
 	needSpace = needSpace && ep != cx.lastSweepEpoch
 	needCompiled := hasCompiled && ep != cx.codeCache.epoch
-	needClosureScripts := hasClosureScripts && ep != cx.closureScriptsEpoch
-	if !needSpace && !needCompiled && !needClosureScripts {
+	if !needSpace && !needCompiled {
 		return
 	}
 	cx.protect(func() {
@@ -279,9 +277,6 @@ func (cx *ExecutionContext) sweepEpoch() {
 		}
 		if needCompiled {
 			cx.sweepCodeCache(cx, ep)
-		}
-		if needClosureScripts {
-			cx.sweepClosureScripts(cx, ep)
 		}
 		cx.lastSweepEpoch = ep
 	})
@@ -437,7 +432,6 @@ func (ag *agent) Discard() {
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}
 	ag.codeCache = agentCodeCache{}
-	ag.closureScripts.Reset()
 	if ag.finalization != nil {
 		ag.finalization.discard()
 		ag.finalization = nil
