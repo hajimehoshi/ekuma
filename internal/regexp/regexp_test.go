@@ -1819,3 +1819,32 @@ func TestUnicodeSetsRepeatedSubtractAndWholeLiteral(t *testing.T) {
 		t.Errorf("WholeLiteral(bigLit) = (len=%d, %v), want (len=%d, true)", len(got), ok, len(bigLit))
 	}
 }
+
+func TestAltDispatchByteSizeAndNoASCIIPoll(t *testing.T) {
+	// Non-ASCII literal keeps WholeLiteral intact when prog.noASCII is set.
+	nonASCIIRe := mustCompile(t, "こんにちは", "")
+	if got, ok := nonASCIIRe.WholeLiteral(); !ok || got != "こんにちは" {
+		t.Errorf("WholeLiteral(こんにちは) = (%q, %v), want (\"こんにちは\", true)", got, ok)
+	}
+
+	// Repeated failing matches on prog.noASCII must still poll.
+	var polls int
+	poller := poll.Func(func() { polls++ })
+	var m regexp.Matcher
+	for range 1 << 15 {
+		if got := mustMatch(t, nonASCIIRe, poller, &m, "ascii", 0); got != nil {
+			t.Fatalf("unexpected match: %v", got)
+		}
+	}
+	if polls == 0 {
+		t.Error("expected poller to be called during repeated noASCII short-circuit matches")
+	}
+
+	// Dispatched alternation accounts for its dispatch table in ByteSize.
+	smallAlt := mustCompile(t, "a1|b1|c1|d1", "")
+	dispatchedAlt := mustCompile(t, "a1|b1|c1|d1|e1|f1|g1|h1|i1", "")
+	if dispatchedAlt.ByteSize() <= smallAlt.ByteSize()+1024 {
+		t.Errorf("dispatched ByteSize = %d, expected at least 1024 bytes above small alt (%d)",
+			dispatchedAlt.ByteSize(), smallAlt.ByteSize())
+	}
+}

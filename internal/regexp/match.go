@@ -208,6 +208,12 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	// The step budget carries over from the previous match, so that a loop of cheap
 	// matches still polls.
 	m.poller = poller
+	if m.ascii && prog.noASCII {
+		if m.steps--; m.steps <= 0 {
+			m.poll()
+		}
+		return nil, nil
+	}
 	if prog.ncaps <= maxIdleCaptures {
 		m.ReleaseIdle()
 	}
@@ -1235,6 +1241,17 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			}
 			pos = pos2
 			pc++
+		case iNoASCII:
+			pc++
+		case iAlt:
+			if pos >= len(s) {
+				goto fail
+			}
+			target := prog.altTables[in.n][s[pos]]
+			if target < 0 {
+				goto fail
+			}
+			pc = int(target)
 		}
 		continue
 
@@ -1664,6 +1681,17 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pos = hi
 			pc++
+		case iNoASCII:
+			goto fail
+		case iAlt:
+			if pos >= len(s) {
+				goto fail
+			}
+			target := prog.altTables[in.n][s[pos]]
+			if target < 0 {
+				goto fail
+			}
+			pc = int(target)
 		}
 		continue
 

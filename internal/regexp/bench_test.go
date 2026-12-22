@@ -222,3 +222,47 @@ func BenchmarkCompileComplementedCaseFold(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkLargeAlternationDispatch(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("(?:")
+	for i := 128; i < 0x1000; i++ {
+		sb.WriteRune(rune(96 + i%26))
+		sb.WriteRune(rune(i))
+		sb.WriteByte('|')
+	}
+	sb.WriteString("aa)")
+	pat := wtf8.String(sb.String())
+
+	var subjBuilder strings.Builder
+	subjBuilder.WriteString("zzzzzzz")
+	subjBuilder.WriteRune(3000)
+	for range 1000 {
+		subjBuilder.WriteString("xxxxxxx")
+	}
+	subj := wtf8.String(subjBuilder.String())
+
+	for _, tc := range []struct {
+		name  string
+		flags regexp.Flags
+	}{
+		{name: "plain", flags: 0},
+		{name: "ignorecase", flags: regexp.FlagIgnoreCase},
+	} {
+		re, err := regexp.Compile(nil, pat, tc.flags)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(tc.name, func(b *testing.B) {
+			var m regexp.Matcher
+			b.ReportAllocs()
+			for b.Loop() {
+				if caps, err := re.Match(nil, &m, subj, 0); err != nil {
+					b.Fatal(err)
+				} else if caps != nil {
+					b.Fatalf("unexpected match: %v", caps)
+				}
+			}
+		})
+	}
+}

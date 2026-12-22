@@ -33,6 +33,8 @@ const (
 	iRepBody  // reg n; clears captures from y to z
 	iRepEnd   // reg n; min y; x is the iRepCheck
 	iStar     // the character n, or a character of cls when cls is set, from x to y times; greedy
+	iNoASCII  // fails immediately on a pure-ASCII subject; no-op otherwise
+	iAlt      // dispatches by lead byte s[pos] using altTables[n]
 )
 
 type inst struct {
@@ -100,13 +102,15 @@ func (c *class) has(r rune) bool {
 }
 
 type program struct {
-	insts   []inst
-	strs    []wtf8.String
-	runs    [][]rune
-	refs    [][]int
-	nregs   int
-	ncaps   int
-	unicode bool
+	insts     []inst
+	strs      []wtf8.String
+	runs      [][]rune
+	refs      [][]int
+	altTables [][256]int32
+	nregs     int
+	ncaps     int
+	unicode   bool
+	noASCII   bool
 
 	// anchored is set when every match starts at the beginning of the input.
 	anchored bool
@@ -164,6 +168,12 @@ type compiler struct {
 
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
+
+	// asciiOK memoizes whether compound AST nodes can match on a pure-ASCII subject.
+	asciiOK map[*node]bool
+
+	// inNoASCII is set while compiling a subtree already guarded by prog.noASCII or iNoASCII.
+	inNoASCII bool
 }
 
 func (c *compiler) poll() {
@@ -181,6 +191,9 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 		unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		poller:  poller,
 	}
+	rootASCII := c.canMatchASCII(t.root)
+	c.prog.noASCII = !rootASCII
+	c.inNoASCII = !rootASCII
 	c.emit(inst{op: iSave, n: 0})
 	c.node(t.root, false)
 	c.emit(inst{op: iSave, n: 1})
@@ -234,6 +247,7 @@ func (c *compiler) computeByteSize() int {
 		c.step(1)
 		size += 24 + len(r)*8
 	}
+	size += len(p.altTables) * 256 * 4
 	return size
 }
 
@@ -274,9 +288,17 @@ func (c *compiler) newReg() int {
 
 // charInst returns the instruction that matches the character r of the node n.
 func (c *compiler) charInst(n *node, r rune, back bool) inst {
-	if n.flags&FlagIgnoreCase != 0 {
+	return c.charInstFold(r, n.flags&FlagIgnoreCase != 0, back)
+}
+
+func (c *compiler) charInstFold(r rune, fold, back bool) inst {
+	if fold {
 		if cls, ok := c.foldClasses[r]; ok {
-			return inst{op: iSet, cls: cls, back: back}
+			return inst{
+				op:   iSet,
+				cls:  cls,
+				back: back,
+			}
 		}
 		eq := foldEquivalents(r, c.unicode)
 		if len(eq) > 1 {
@@ -285,10 +307,18 @@ func (c *compiler) charInst(n *node, r rune, back bool) inst {
 				c.foldClasses = map[rune]*class{}
 			}
 			c.foldClasses[r] = cls
-			return inst{op: iSet, cls: cls, back: back}
+			return inst{
+				op:   iSet,
+				cls:  cls,
+				back: back,
+			}
 		}
 	}
-	return inst{op: iChar, n: int32(r), back: back}
+	return inst{
+		op:   iChar,
+		n:    int32(r),
+		back: back,
+	}
 }
 
 // literal reports whether the character r of a node with the flags matches only r.
@@ -310,6 +340,25 @@ func chars(n *node) ([]rune, bool) {
 
 func (c *compiler) node(n *node, back bool) {
 	c.step(1)
+	if !c.inNoASCII && isCompoundNode(n.op) && !c.canMatchASCII(n) {
+		c.emit(inst{op: iNoASCII})
+		c.inNoASCII = true
+		c.compileNode(n, back)
+		c.inNoASCII = false
+		return
+	}
+	c.compileNode(n, back)
+}
+
+func isCompoundNode(op nodeOp) bool {
+	switch op {
+	case opSeq, opAlt, opCapture, opGroup, opRepeat, opLook:
+		return true
+	}
+	return false
+}
+
+func (c *compiler) compileNode(n *node, back bool) {
 	switch n.op {
 	case opEmpty:
 	case opChar:
@@ -344,22 +393,7 @@ func (c *compiler) node(n *node, back bool) {
 		}
 		c.seq(n.subs)
 	case opAlt:
-		var jumps []int
-		for i, s := range n.subs {
-			if i == len(n.subs)-1 {
-				c.node(s, back)
-				break
-			}
-			split := c.emit(inst{op: iSplit})
-			c.prog.insts[split].x = int32(c.pc())
-			c.node(s, back)
-			jumps = append(jumps, c.emit(inst{op: iJmp}))
-			c.prog.insts[split].y = int32(c.pc())
-		}
-		for _, j := range jumps {
-			c.step(1)
-			c.prog.insts[j].x = int32(c.pc())
-		}
+		c.compileAlt(n.subs, back, 0, true)
 	case opCapture:
 		open, close := 2*n.cap, 2*n.cap+1
 		if back {
@@ -397,6 +431,474 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+const (
+	altDispatchMin    = 8
+	maxAltFactorDepth = 64
+	maxAltTables      = 256
+)
+
+var emptyNode = node{op: opEmpty}
+
+type altCharKey struct {
+	r    rune
+	fold bool
+}
+
+func (c *compiler) charKey(r rune, fold bool) altCharKey {
+	if !fold || len(foldEquivalents(r, c.unicode)) <= 1 {
+		return altCharKey{
+			r:    r,
+			fold: false,
+		}
+	}
+	if c.unicode {
+		r = canonUnicode(r)
+	} else {
+		r = canonUCS2(r)
+	}
+	return altCharKey{
+		r:    r,
+		fold: true,
+	}
+}
+
+func (c *compiler) compileAlt(subs []*node, back bool, depth int, canDispatch bool) {
+	switch len(subs) {
+	case 0:
+		return
+	case 1:
+		c.node(subs[0], back)
+		return
+	}
+	if c.compileAltSingleChars(subs, back) {
+		return
+	}
+	if !back && depth < maxAltFactorDepth {
+		if c.compileAltCommonPrefix(subs, depth) {
+			return
+		}
+		if canDispatch && len(subs) >= altDispatchMin && len(c.prog.altTables) < maxAltTables {
+			if c.compileAltDispatch(subs, depth) {
+				return
+			}
+		}
+	}
+	c.compileAltLinear(subs, back)
+}
+
+func (c *compiler) compileAltLinear(subs []*node, back bool) {
+	var jumps []int
+	for i, s := range subs {
+		if i == len(subs)-1 {
+			c.node(s, back)
+			break
+		}
+		split := c.emit(inst{op: iSplit})
+		c.prog.insts[split].x = int32(c.pc())
+		c.node(s, back)
+		jumps = append(jumps, c.emit(inst{op: iJmp}))
+		c.prog.insts[split].y = int32(c.pc())
+	}
+	for _, j := range jumps {
+		c.step(1)
+		c.prog.insts[j].x = int32(c.pc())
+	}
+}
+
+func unwrapSingleChar(n *node) *node {
+	//ekuma:bounded-loop bounded by AST depth (limits.MaxRegExpDepth)
+	for {
+		switch n.op {
+		case opGroup:
+			n = n.subs[0]
+		case opSeq:
+			if len(n.subs) != 1 {
+				return nil
+			}
+			n = n.subs[0]
+		case opChar, opClass:
+			return n
+		default:
+			return nil
+		}
+	}
+}
+
+func (c *compiler) compileAltSingleChars(subs []*node, back bool) bool {
+	for _, s := range subs {
+		c.step(1)
+		if unwrapSingleChar(s) == nil {
+			return false
+		}
+	}
+	var set charSet
+	var scratch []charRange
+	compactAt := charSetCompactThreshold
+	for _, s := range subs {
+		c.step(1)
+		leaf := unwrapSingleChar(s)
+		switch leaf.op {
+		case opChar:
+			if leaf.flags&FlagIgnoreCase != 0 {
+				eq := foldEquivalents(leaf.r, c.unicode)
+				for _, r := range eq {
+					c.step(1)
+					set = append(set, r, r)
+				}
+			} else {
+				set = append(set, leaf.r, leaf.r)
+			}
+		case opClass:
+			c.step(len(leaf.set))
+			set = append(set, leaf.set...)
+		}
+		if len(set) >= compactAt {
+			set = set.normalizeInto(c.poller, &scratch)
+			compactAt = max(charSetCompactThreshold, len(set)*2)
+		}
+	}
+	if len(set) > 0 {
+		c.step(len(set))
+		set = set.normalizeInto(c.poller, &scratch)
+	}
+	c.emit(inst{
+		op:   iSet,
+		cls:  newClass(set),
+		back: back,
+	})
+	return true
+}
+
+func firstCharSpec(n *node) (r rune, fold bool, ok bool) {
+	//ekuma:bounded-loop bounded by AST depth (limits.MaxRegExpDepth)
+	for {
+		switch n.op {
+		case opGroup:
+			n = n.subs[0]
+		case opChar:
+			return n.r, n.flags&FlagIgnoreCase != 0, true
+		case opLit:
+			return n.set[0], n.flags&FlagIgnoreCase != 0, true
+		case opSeq:
+			if len(n.subs) == 0 {
+				return 0, false, false
+			}
+			n = n.subs[0]
+		default:
+			return 0, false, false
+		}
+	}
+}
+
+func (c *compiler) stripFirstChar(n *node) *node {
+	c.step(1)
+	for {
+		c.step(1)
+		switch n.op {
+		case opGroup:
+			n = n.subs[0]
+		case opChar:
+			return &emptyNode
+		case opLit:
+			if len(n.set) == 2 {
+				return &node{
+					op:    opChar,
+					flags: n.flags,
+					r:     n.set[1],
+				}
+			}
+			return &node{
+				op:    opLit,
+				flags: n.flags,
+				set:   n.set[1:],
+			}
+		case opSeq:
+			if len(n.subs) == 1 {
+				n = n.subs[0]
+				continue
+			}
+			subTail := c.stripFirstChar(n.subs[0])
+			if subTail == &emptyNode {
+				if len(n.subs) == 2 {
+					return n.subs[1]
+				}
+				return &node{
+					op:    opSeq,
+					flags: n.flags,
+					subs:  n.subs[1:],
+				}
+			}
+			rest := poll.MakeSliceCap[*node](c.poller, 0, len(n.subs))
+			rest = append(rest, subTail)
+			rest = append(rest, n.subs[1:]...)
+			return &node{
+				op:    opSeq,
+				flags: n.flags,
+				subs:  rest,
+			}
+		default:
+			return &emptyNode
+		}
+	}
+}
+
+func (c *compiler) compileAltCommonPrefix(subs []*node, depth int) bool {
+	r0, fold0, ok := firstCharSpec(subs[0])
+	if !ok {
+		return false
+	}
+	key0 := c.charKey(r0, fold0)
+	for _, s := range subs[1:] {
+		c.step(1)
+		r, fold, ok := firstCharSpec(s)
+		if !ok || c.charKey(r, fold) != key0 {
+			return false
+		}
+	}
+	tails := poll.MakeSlice[*node](c.poller, len(subs))
+	for i, s := range subs {
+		c.step(1)
+		tails[i] = c.stripFirstChar(s)
+	}
+	c.emit(c.charInstFold(r0, fold0, false))
+	c.compileAlt(tails, false, depth+1, true)
+	return true
+}
+
+func (c *compiler) markBranchLeads(n *node, leads *[256]bool) bool {
+	for {
+		c.step(1)
+		switch n.op {
+		case opGroup, opCapture:
+			n = n.subs[0]
+		case opChar, opLit:
+			r := n.r
+			if n.op == opLit {
+				r = n.set[0]
+			}
+			if n.flags&FlagIgnoreCase != 0 {
+				for _, eq := range foldEquivalents(r, c.unicode) {
+					c.step(1)
+					markLeads(leads, eq, eq, c.unicode)
+				}
+			} else {
+				markLeads(leads, r, r, c.unicode)
+			}
+			return true
+		case opClass:
+			for j := 0; j < len(n.set); j += 2 {
+				c.step(1)
+				markLeads(leads, n.set[j], n.set[j+1], c.unicode)
+			}
+			return true
+		default:
+			f := c.first(n)
+			if f.any || f.empty {
+				return false
+			}
+			for j := 0; j < len(f.set); j += 2 {
+				c.step(1)
+				markLeads(leads, f.set[j], f.set[j+1], c.unicode)
+			}
+			return true
+		}
+	}
+}
+
+func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
+	var buckets [256][]int
+	maxRefs := len(subs) * 4
+	totalRefs := 0
+	for i, s := range subs {
+		c.step(1)
+		// Fast path for a single literal lead rune (no 256-byte scan).
+		if r, fold, ok := firstCharSpec(s); ok && (!fold || len(foldEquivalents(r, c.unicode)) <= 1) && (c.unicode || r < 0xD800 || r > 0xDFFF) {
+			totalRefs++
+			if totalRefs > maxRefs {
+				return false
+			}
+			b := lead(r)
+			buckets[b] = append(buckets[b], i)
+			continue
+		}
+		var leads [256]bool
+		if !c.markBranchLeads(s, &leads) {
+			return false
+		}
+		for b := range 256 {
+			if leads[b] {
+				totalRefs++
+				if totalRefs > maxRefs {
+					return false
+				}
+				buckets[b] = append(buckets[b], i)
+			}
+		}
+	}
+	type altBucket struct {
+		hash  uint64
+		idxs  []int
+		bytes []byte
+	}
+	var unique []altBucket
+	uniqueRefs := 0
+	maxUniqueRefs := len(subs) * 2
+	for b := range 256 {
+		idxs := buckets[b]
+		if len(idxs) == 0 {
+			continue
+		}
+		h := uint64(14695981039346656037)
+		for _, idx := range idxs {
+			c.step(1)
+			h ^= uint64(idx)
+			h *= 1099511628211
+		}
+		matched := -1
+		for ui := range unique {
+			c.step(1)
+			if unique[ui].hash == h && c.equalInts(unique[ui].idxs, idxs) {
+				matched = ui
+				break
+			}
+		}
+		if matched >= 0 {
+			unique[matched].bytes = append(unique[matched].bytes, byte(b))
+			continue
+		}
+		uniqueRefs += len(idxs)
+		if uniqueRefs > maxUniqueRefs {
+			return false
+		}
+		unique = append(unique, altBucket{
+			hash:  h,
+			idxs:  idxs,
+			bytes: []byte{byte(b)},
+		})
+	}
+	if len(unique) <= 1 {
+		return false
+	}
+	tableIdx := len(c.prog.altTables)
+	var tbl [256]int32
+	for b := range 256 {
+		tbl[b] = -1
+	}
+	c.prog.altTables = append(c.prog.altTables, tbl)
+	c.emit(inst{
+		op: iAlt,
+		n:  int32(tableIdx),
+	})
+	var jumps []int
+	var bucketSubs []*node
+	for ui, u := range unique {
+		c.step(1)
+		target := int32(c.pc())
+		for _, b := range u.bytes {
+			c.step(1)
+			c.prog.altTables[tableIdx][b] = target
+		}
+		bucketSubs = bucketSubs[:0]
+		for _, idx := range u.idxs {
+			c.step(1)
+			bucketSubs = append(bucketSubs, subs[idx])
+		}
+		c.compileAlt(bucketSubs, false, depth+1, false)
+		if ui < len(unique)-1 {
+			jumps = append(jumps, c.emit(inst{op: iJmp}))
+		}
+	}
+	for _, j := range jumps {
+		c.step(1)
+		c.prog.insts[j].x = int32(c.pc())
+	}
+	return true
+}
+
+func (c *compiler) equalInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		c.step(1)
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *compiler) charCanMatchASCII(flags Flags, r rune) bool {
+	if r < 0x80 {
+		return true
+	}
+	if flags&FlagIgnoreCase == 0 {
+		return false
+	}
+	for _, eq := range foldEquivalents(r, c.unicode) {
+		c.step(1)
+		if eq < 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compiler) canMatchASCII(n *node) bool {
+	switch n.op {
+	case opEmpty, opLineStart, opLineEnd, opBufferEnd, opWordB, opBackref:
+		return true
+	case opChar:
+		return c.charCanMatchASCII(n.flags, n.r)
+	case opLit:
+		for _, r := range n.set {
+			c.step(1)
+			if !c.charCanMatchASCII(n.flags, r) {
+				return false
+			}
+		}
+		return true
+	case opClass:
+		return len(n.set) > 0 && n.set[0] < 0x80
+	case opSeq, opAlt, opCapture, opGroup, opRepeat, opLook:
+		if ok, found := c.asciiOK[n]; found {
+			return ok
+		}
+		c.step(1)
+		var ok bool
+		switch n.op {
+		case opSeq:
+			ok = true
+			for _, s := range n.subs {
+				if !c.canMatchASCII(s) {
+					ok = false
+					break
+				}
+			}
+		case opAlt:
+			for _, s := range n.subs {
+				c.step(1)
+				if c.canMatchASCII(s) {
+					ok = true
+					break
+				}
+			}
+		case opCapture, opGroup:
+			ok = c.canMatchASCII(n.subs[0])
+		case opRepeat:
+			ok = n.min == 0 || c.canMatchASCII(n.subs[0])
+		case opLook:
+			ok = n.neg || c.canMatchASCII(n.subs[0])
+		}
+		if c.asciiOK == nil {
+			c.asciiOK = map[*node]bool{}
+		}
+		c.asciiOK[n] = ok
+		return ok
+	}
+	return true
 }
 
 // seq compiles a sequence forward, joining runs of literal characters into strings.
