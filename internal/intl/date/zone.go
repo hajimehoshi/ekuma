@@ -510,6 +510,19 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 	return mzGeneric
 }
 
+// hasCustomRules reports whether a non-offset zone's offset at za.t disagrees with the
+// canonical IANA zone of the same identifier.
+func hasCustomRules(za zoneAt) bool {
+	if za.tz.IsOffset() {
+		return false
+	}
+	canon, ok := temporal.GetAvailableNamedTimeZone(za.tz.ID())
+	if !ok {
+		return false
+	}
+	return offsetAt(canon, za.t) != za.offset
+}
+
 // format returns the time zone of za formatted with the pattern field of the letter c and the
 // length n.
 func (z *zoneFormatter) format(c byte, n int, za zoneAt) string {
@@ -524,16 +537,18 @@ func (z *zoneFormatter) format(c byte, n int, za zoneAt) string {
 	var s string
 	switch c {
 	case 'z':
-		s = z.specific(za.tz, za.t, long)
+		if !hasCustomRules(za) {
+			s = z.specific(za.tz, za.t, long)
+		}
 	case 'v':
-		if id != "" {
+		if id != "" && !hasCustomRules(za) {
 			s = z.genericNonLocation(id, za, long)
 			if s == "" {
 				s = z.genericLocation(id)
 			}
 		}
 	case 'V':
-		if id != "" && n == 4 {
+		if id != "" && n == 4 && !hasCustomRules(za) {
 			s = z.genericLocation(id)
 		}
 	case 'O':

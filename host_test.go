@@ -244,6 +244,29 @@ func TestTimeZoneName(t *testing.T) {
 	}
 }
 
+func TestTimeZoneCustomRulesIntl(t *testing.T) {
+	if _, err := time.LoadLocation("America/New_York"); err != nil {
+		t.Skipf("no time zone database: %v", err)
+	}
+	var vm ekuma.VM
+	vm.SetTimeZone(time.FixedZone("America/New_York", 0))
+	got := run(t, &vm, `
+		const t = 1700000000000;
+		[
+			new Intl.DateTimeFormat("en-US", {timeStyle: "long"}).format(t),
+			new Intl.DateTimeFormat("en-US", {timeZoneName: "short"}).format(t),
+			new Intl.DateTimeFormat("en-US", {timeZoneName: "long"}).format(t),
+			new Intl.DateTimeFormat("en-US", {timeZoneName: "shortGeneric"}).format(t),
+			new Intl.DateTimeFormat("en-US", {timeZoneName: "longGeneric"}).format(t),
+			new Intl.DateTimeFormat("en-US", {timeStyle: "long", timeZone: "America/New_York"}).format(t),
+		].join("|")
+	`)
+	want := "10:13:20 PM GMT+0|11/14/2023, GMT+0|11/14/2023, GMT+00:00|11/14/2023, GMT+0|11/14/2023, GMT+00:00|5:13:20 PM EST"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestLocalTimeZoneRules(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("the JavaScript host supplies the local time zone")
