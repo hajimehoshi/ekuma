@@ -118,6 +118,7 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 
 // ParseScript parses src as the source text of a script of r. name identifies the script in error
 // messages and stack traces, and in the [ModuleRequest.ReferrerName] of its import() calls.
+// The parsed script may retain slices of src; pass strings.Clone(src) to release a larger backing string.
 // The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing or binding, the VM becomes unusable.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
@@ -154,6 +155,7 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 
 // ParseModule parses src as the source text of a module of r. name identifies the module in error
 // messages and stack traces, and in the [ModuleRequest.ReferrerName] of its imports.
+// The parsed module may retain slices of src; pass strings.Clone(src) to release a larger backing string.
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
@@ -183,8 +185,10 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 
 // ParseJSONModule returns a JSON module of r: a module whose only export is default, with the
 // value of src parsed as JSON in r, as the built-in JSON.parse does. Changes to the JSON global
-// of r do not affect the result. The error is a [*ScriptError] holding a JavaScript SyntaxError
-// when src is not valid JSON, or a RangeError when src exceeds the maximum string length.
+// of r do not affect the result. The parsed module may retain slices of src; pass
+// strings.Clone(src) to release a larger backing string. The error is a [*ScriptError] holding a
+// JavaScript SyntaxError when src is not valid JSON, or a RangeError when src exceeds the maximum
+// string length.
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
 	r.checkInit()
