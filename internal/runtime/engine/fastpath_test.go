@@ -66,6 +66,7 @@ var fastPathCalls = map[string]bool{
 	"heap.PollerInterrupted":                true,
 	"heap.PollerBackedgeInterrupted":        true,
 	"heap.ObjectAllowsDirectElementChanges": true,
+	"heap.ObjectBoxedElemsEndAt":            true,
 	"heap.ObjectClass":                      true,
 	"heap.ObjectFn":                         true,
 	"heap.ObjectHasBoxedElem":               true,

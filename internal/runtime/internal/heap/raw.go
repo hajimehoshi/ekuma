@@ -27,6 +27,15 @@ func ObjectHasBoxedElem(o *Object, i uint) bool {
 	return o.objectTail != nil && o.pinned&packedMask == 0 && i < uint(o.elemsLen)
 }
 
+// ObjectBoxedElemsEndAt reports whether i is the count of the elements of o and their storage has
+// room for one more. The elements of o must not be packed.
+func ObjectBoxedElemsEndAt(o *Object, i int) bool {
+	if ValidateExec && o.pinned&packedMask != 0 {
+		panic("storage: appending a boxed element to packed elements")
+	}
+	return o.objectTail != nil && i == o.elemsLen && i < o.elemsCap
+}
+
 // ObjectBoxedElemCount returns the number of boxed elements of o, or 0 for packed arrays.
 func ObjectBoxedElemCount(o *Object) int {
 	if o.objectTail == nil || o.pinned&packedMask != 0 {

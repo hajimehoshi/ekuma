@@ -810,35 +810,26 @@ if heap.ObjectHasBoxedElem(o, uint(j)) {
 		continue
 	}
 	break
-} else if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
-	heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
-	if validateExec {
-		ag.active.checkObjectAppend(o)
-	}
-	heap.ObjectRaw(o).ExtendElems(j + 1)
-	if x := regs[rhsReg]; x.IsNumber() {
-		heap.SetNumber(heap.ObjectRaw(o).ElemRef(j), x.Number())
-	} else {
-		heap.ObjectRaw(o).SetElem(j, x)
-	}
-	continue
 }
 `)
-	b.WriteString(renderTypedArrayStore(isInt))
 
 	objBound := ""
 	if !isInt {
 		objBound = " && uint(j) < math.MaxUint32"
 	}
-	fmt.Fprintf(&b, `if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+	fmt.Fprintf(&b, `if heap.ObjectBoxedElemsEndAt(o, j) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
 	switch {
-	case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
-		if validateExec {
-			ag.active.checkAppend(o)
+	case heap.ObjectKind(o) == heap.KindArray && uint32(j) <= heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
+		if uint32(j) == heap.ObjectLength(o) {
+			if validateExec {
+				ag.active.checkAppend(o)
+			}
+			heap.ObjectRaw(o).SetLength(uint32(j + 1))
+		} else if validateExec {
+			ag.active.checkObjectAppend(o)
 		}
 		heap.ObjectRaw(o).ExtendElems(j + 1)
 		heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
-		heap.ObjectRaw(o).SetLength(uint32(j + 1))
 		continue
 	case heap.ObjectKind(o) == heap.KindObject && heap.ObjectClass(o) == heap.ClassObject%s:
 		if heap.ObjectShape(o).Proto() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicObjectPrototype) {
@@ -851,8 +842,9 @@ if heap.ObjectHasBoxedElem(o, uint(j)) {
 		}
 	}
 }
-}
 `, objBound)
+	b.WriteString(renderTypedArrayStore(isInt))
+	b.WriteString("}\n")
 	return b.String()
 }
 

@@ -921,18 +921,31 @@ outer:
 							continue
 						}
 						break
-					} else if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
-						heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
-						if validateExec {
-							ag.active.checkObjectAppend(o)
+					}
+					if heap.ObjectBoxedElemsEndAt(o, j) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+						switch {
+						case heap.ObjectKind(o) == heap.KindArray && uint32(j) <= heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
+							if uint32(j) == heap.ObjectLength(o) {
+								if validateExec {
+									ag.active.checkAppend(o)
+								}
+								heap.ObjectRaw(o).SetLength(uint32(j + 1))
+							} else if validateExec {
+								ag.active.checkObjectAppend(o)
+							}
+							heap.ObjectRaw(o).ExtendElems(j + 1)
+							heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
+							continue
+						case heap.ObjectKind(o) == heap.KindObject && heap.ObjectClass(o) == heap.ClassObject && uint(j) < math.MaxUint32:
+							if heap.ObjectShape(o).Proto() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicObjectPrototype) {
+								if validateExec {
+									ag.active.checkObjectAppend(o)
+								}
+								heap.ObjectRaw(o).ExtendElems(j + 1)
+								heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
+								continue
+							}
 						}
-						heap.ObjectRaw(o).ExtendElems(j + 1)
-						if x := regs[rhsReg]; x.IsNumber() {
-							heap.SetNumber(heap.ObjectRaw(o).ElemRef(j), x.Number())
-						} else {
-							heap.ObjectRaw(o).SetElem(j, x)
-						}
-						continue
 					}
 					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && heap.TypedArrayIsNumberStore(t) && t.ElementType() != element.Float16 {
 						if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(heap.TypedArrayFixedLength(t)) {
@@ -991,27 +1004,6 @@ outer:
 							}
 						}
 						break
-					}
-					if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
-						switch {
-						case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
-							if validateExec {
-								ag.active.checkAppend(o)
-							}
-							heap.ObjectRaw(o).ExtendElems(j + 1)
-							heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
-							heap.ObjectRaw(o).SetLength(uint32(j + 1))
-							continue
-						case heap.ObjectKind(o) == heap.KindObject && heap.ObjectClass(o) == heap.ClassObject && uint(j) < math.MaxUint32:
-							if heap.ObjectShape(o).Proto() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicObjectPrototype) {
-								if validateExec {
-									ag.active.checkObjectAppend(o)
-								}
-								heap.ObjectRaw(o).ExtendElems(j + 1)
-								heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
-								continue
-							}
-						}
 					}
 				}
 
@@ -3515,18 +3507,31 @@ outer:
 							continue
 						}
 						break
-					} else if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && !heap.ObjectRaw(o).ElemsShared() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
-						heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) && uint32(j) < heap.ObjectLength(o) {
-						if validateExec {
-							ag.active.checkObjectAppend(o)
+					}
+					if heap.ObjectBoxedElemsEndAt(o, j) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
+						switch {
+						case heap.ObjectKind(o) == heap.KindArray && uint32(j) <= heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
+							if uint32(j) == heap.ObjectLength(o) {
+								if validateExec {
+									ag.active.checkAppend(o)
+								}
+								heap.ObjectRaw(o).SetLength(uint32(j + 1))
+							} else if validateExec {
+								ag.active.checkObjectAppend(o)
+							}
+							heap.ObjectRaw(o).ExtendElems(j + 1)
+							heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
+							continue
+						case heap.ObjectKind(o) == heap.KindObject && heap.ObjectClass(o) == heap.ClassObject:
+							if heap.ObjectShape(o).Proto() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicObjectPrototype) {
+								if validateExec {
+									ag.active.checkObjectAppend(o)
+								}
+								heap.ObjectRaw(o).ExtendElems(j + 1)
+								heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
+								continue
+							}
 						}
-						heap.ObjectRaw(o).ExtendElems(j + 1)
-						if x := regs[rhsReg]; x.IsNumber() {
-							heap.SetNumber(heap.ObjectRaw(o).ElemRef(j), x.Number())
-						} else {
-							heap.ObjectRaw(o).SetElem(j, x)
-						}
-						continue
 					}
 					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && heap.TypedArrayIsNumberStore(t) {
 						if typ := t.ElementType(); typ != element.Float16 {
@@ -3622,27 +3627,6 @@ outer:
 							}
 						}
 						break
-					}
-					if j == heap.ObjectBoxedElemCount(o) && j < heap.ObjectBoxedElemRoom(o) && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) {
-						switch {
-						case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
-							if validateExec {
-								ag.active.checkAppend(o)
-							}
-							heap.ObjectRaw(o).ExtendElems(j + 1)
-							heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
-							heap.ObjectRaw(o).SetLength(uint32(j + 1))
-							continue
-						case heap.ObjectKind(o) == heap.KindObject && heap.ObjectClass(o) == heap.ClassObject:
-							if heap.ObjectShape(o).Proto() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicObjectPrototype) {
-								if validateExec {
-									ag.active.checkObjectAppend(o)
-								}
-								heap.ObjectRaw(o).ExtendElems(j + 1)
-								heap.ObjectRaw(o).SetElem(j, regs[rhsReg])
-								continue
-							}
-						}
 					}
 				}
 
