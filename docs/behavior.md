@@ -1,5 +1,9 @@
 # Notes on behavior
 
+- Where ECMA-402 conflicts with other specifications, data or implementations, `Intl` follows
+  ECMA-402. CLDR and UTS #35 decide what ECMA-402 leaves open, ahead of ICU and other engines.
+  For example, `Intl.DateTimeFormat` takes the field order of a CLDR pattern, but shows the
+  calendar year where the pattern has the week-based year `Y`.
 - `Date`, `Temporal`, and `Intl.DateTimeFormat` use the rules of `time.Local` or the location
   passed to `VM.SetTimeZone` when it has an IANA identifier. For these locations, `Date` strings
   preserve the offset sign even for offsets shorter than a minute (for example, `GMT-0000`

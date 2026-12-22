@@ -343,25 +343,6 @@ func (fm *Formatter) num(n int64, w int) string {
 	return fm.signedNum(n < 0, absUint64(n), w)
 }
 
-// weekYear returns the year of the locale's week at local time t, with weekday 0 for Sunday.
-func (fm *Formatter) weekYear(t int64, weekday int) int64 {
-	day := temporal.FloorDiv(t, msPerDay)
-	if fm.f.calendar == "iso8601" {
-		_, y := temporal.EpochDaysToISODate(day).WeekOfYear()
-		return int64(y)
-	}
-	firstDay, minDays := locale.WeekRules(fm.f.tag)
-	// Count back from the last day of the week so that at least minDays
-	// of the first week fall in the new year.
-	daysSinceStart := (weekday - firstDay + 7) % 7
-	day += int64(7 - minDays - daysSinceStart)
-	// Buddhist and ROC week-years use Gregorian year numbers.
-	if fm.cal == nil || fm.f.calendar == "buddhist" || fm.f.calendar == "roc" {
-		return int64(temporal.EpochDaysToISODate(day).Year)
-	}
-	return int64(fm.cal.Date(day).Year)
-}
-
 // name returns the calendar name with the key, falling back to the other context.
 //
 //ekuma:bounded-recursion recurses at most once falling back from standalone to format (depth <= 2)
@@ -424,7 +405,8 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			v, _ = fm.data.calendar("Ea" + lt.era)
 		}
 		return "era", v
-	case 'y':
+	case 'y', 'Y':
+		// The year of ECMA-402 is the calendar year, even where CLDR has the week-based "Y".
 		y := lt.eraYear
 		if numbers == "y=jpanyear" {
 			if y == 1 && !lt.gregorianEra {
@@ -436,21 +418,14 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			return "year", fm.signedNum(y < 0, absUint64(y)%100, 2)
 		}
 		return "year", fm.num(y, n)
-	case 'Y', 'u', 'r':
+	case 'u', 'r':
 		y := lt.year
 		typ := "year"
-		switch it.ch {
-		case 'Y':
-			y = fm.weekYear(za.t+za.offset, lt.weekday)
-		case 'r':
+		if it.ch == 'r' {
 			y = lt.relatedYear
 			typ = "relatedYear"
 		}
-		mag := absUint64(y)
-		if it.ch == 'Y' && n == 2 {
-			mag %= 100
-		}
-		return typ, fm.signedNum(y < 0, mag, n)
+		return typ, fm.num(y, n)
 	case 'U':
 		if v, ok := fm.data.calendar("U" + strconv.FormatInt(lt.eraYear, 10)); ok {
 			return "yearName", v
@@ -478,8 +453,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		return "day", fm.num(int64(lt.day), n)
 	case 'E', 'c', 'e':
 		if it.ch != 'E' && n <= 2 {
-			firstDay, _ := locale.WeekRules(fm.f.tag)
-			d := (lt.weekday-firstDay+7)%7 + 1
+			d := (lt.weekday-locale.FirstDayOfWeek(fm.f.tag)+7)%7 + 1
 			w := n
 			if it.ch == 'c' {
 				w = 1

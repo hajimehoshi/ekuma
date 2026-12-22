@@ -65,10 +65,8 @@ func TestLocaleRGOverrideMatchesTargetRegion(t *testing.T) {
 			if got, want := locale.HourCyclesOf(rgTag), locale.HourCyclesOf(directTag); !slices.Equal(got, want) {
 				t.Errorf("%s HourCyclesOf: got %v, want %v", rgTag.String(nil), got, want)
 			}
-			gFirst, gMin := locale.WeekRules(rgTag)
-			wFirst, wMin := locale.WeekRules(directTag)
-			if gFirst != wFirst || gMin != wMin {
-				t.Errorf("%s WeekRules: got (%d,%d), want (%d,%d)", rgTag.String(nil), gFirst, gMin, wFirst, wMin)
+			if got, want := locale.FirstDayOfWeek(rgTag), locale.FirstDayOfWeek(directTag); got != want {
+				t.Errorf("%s FirstDayOfWeek: got %d, want %d", rgTag.String(nil), got, want)
 			}
 		}
 	}
@@ -258,7 +256,7 @@ func FuzzLocaleCanonicalize(f *testing.F) {
 		_ = tag.EffectiveRegion()
 		_ = locale.CalendarsOf(tag)
 		_ = locale.HourCyclesOf(tag)
-		_, _ = locale.WeekRules(tag)
+		_ = locale.FirstDayOfWeek(tag)
 		_ = locale.TextDirectionOf(tag)
 	})
 }

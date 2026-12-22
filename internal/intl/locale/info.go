@@ -358,6 +358,12 @@ func weekday(s string) int {
 	return slices.Index(weekdays, s) + 1
 }
 
+// FirstDayOfWeek returns the first day of the week for t, from 1 for Monday to 7 for Sunday.
+func FirstDayOfWeek(t Tag) int {
+	region, override := t.regionPreference()
+	return firstDayOfWeek(t, region, override)
+}
+
 func firstDayOfWeek(t Tag, region, override string) int {
 	if v, ok := t.Keyword("fw"); ok {
 		if d := weekday(v); d > 0 {
@@ -365,14 +371,6 @@ func firstDayOfWeek(t Tag, region, override string) int {
 		}
 	}
 	return weekday(regionData(cldr.FirstDays, region, override))
-}
-
-// WeekRules returns the first weekday (1 for Monday) and the minimum number of days
-// in the first week of the year.
-func WeekRules(t Tag) (firstDay, minDays int) {
-	region, override := t.regionPreference()
-	days := regionData(cldr.MinDays, region, override)
-	return firstDayOfWeek(t, region, override), int(days[0] - '0')
 }
 
 // WeekInfoOf implements WeekInfoOfLocale of ECMA-402 for t, which is in canonical form. It
