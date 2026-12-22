@@ -614,6 +614,21 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 	}
 	text := heap.RealmCachedStr(q.realm, s)
 	ascii := heap.RealmIsASCII(q.realm, s)
+	m := heap.SpaceRegExpMatcher(q.realm.Space)
+	literal, _, hasLiteral := rx.RegExpLiteral()
+	var caps []int
+	var err error
+	if !hasLiteral {
+		// Match before preparing the replacement: a subject without a match needs none of it.
+		m.SetASCII(text, ascii)
+		caps, err = re.Match(q.realm, m, text, 0)
+		if caps == nil && err == nil {
+			if global {
+				q.SetRegExpLastIndex(rx, heap.Number(0))
+			}
+			return s, UnmodifiedOK
+		}
+	}
 	var hasDollar bool
 	if len(template) <= maxRegExpKernelBytes {
 		hasDollar = strings.IndexByte(string(template), '$') >= 0
@@ -621,9 +636,8 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		hasDollar = wtf8.IndexByte(q.realm, template, '$') >= 0
 	}
 	templateASCII := ascii && len(template) <= maxRegExpKernelBytes && wtf8.IsASCII(template)
-	if !hasDollar {
-		if literal, _, ok := rx.RegExpLiteral(); ok &&
-			len(text) <= maxRegExpKernelBytes && len(literal) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes {
+	if hasLiteral {
+		if !hasDollar && len(text) <= maxRegExpKernelBytes && len(literal) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes {
 			maxMatches := 1
 			if global {
 				maxMatches = len(text) / len(literal)
@@ -633,10 +647,11 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 				return replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky), UnmodifiedOK
 			}
 		}
+		m.SetASCII(text, ascii)
+		caps, err = re.Match(q.realm, m, text, 0)
 	}
 	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	length := s.StringLength()
-	m := heap.SpaceRegExpMatcher(q.realm.Space)
 	groupCount := re.GroupCount()
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	var pacer poll.Pacer
@@ -656,22 +671,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 			maxMatchBytes = int64(len(template)) + 2
 		}
 	}
-	for pos := 0; pos <= length; {
-		pacer.Step(q.realm)
-		m.SetASCII(text, ascii)
-		if !ascii && pos > 0 {
-			if hasCurPos && curPos.Unit == pos {
-				m.SetPosition(text, curPos)
-			} else if hasCurPos && pos > curPos.Unit && pos-curPos.Unit <= 2 {
-				curPos = wtf8.Seek(text, curPos, pos)
-				m.SetPosition(text, curPos)
-			} else if !heap.ValueIsShortString(s) {
-				curPos = heap.ObjectSeek(heap.ValueRawObject(s), q.realm, pos)
-				hasCurPos = true
-				m.SetPosition(text, curPos)
-			}
-		}
-		caps, err := re.Match(q.realm, m, text, pos)
+	for pos := 0; ; {
 		if err != nil {
 			if kernel {
 				return heap.Undefined, UnmodifiedDeclined
@@ -743,6 +743,24 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 				pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), fullUnicode))
 			}
 		}
+		if pos > length {
+			break
+		}
+		pacer.Step(q.realm)
+		m.SetASCII(text, ascii)
+		if !ascii {
+			if hasCurPos && curPos.Unit == pos {
+				m.SetPosition(text, curPos)
+			} else if hasCurPos && pos > curPos.Unit && pos-curPos.Unit <= 2 {
+				curPos = wtf8.Seek(text, curPos, pos)
+				m.SetPosition(text, curPos)
+			} else if !heap.ValueIsShortString(s) {
+				curPos = heap.ObjectSeek(heap.ValueRawObject(s), q.realm, pos)
+				hasCurPos = true
+				m.SetPosition(text, curPos)
+			}
+		}
+		caps, err = re.Match(q.realm, m, text, pos)
 	}
 	if !lastMatch.HasMatch() {
 		if global {
