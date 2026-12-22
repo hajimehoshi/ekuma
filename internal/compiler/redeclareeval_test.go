@@ -189,3 +189,21 @@ func TestDeclareAtInvalidatesSortedBindsCache(t *testing.T) {
 		t.Errorf("after declareAt eval scope: a = (%d, %v), want (2, true)", idx, ok)
 	}
 }
+
+func TestCatchShadowedVarAnnexBBlockFunction(t *testing.T) {
+	f := compileF(t, `function f() {
+		var x = 1;
+		var get = () => x;
+		try { throw 2; } catch (x) { { function x() {} } }
+		return [get, x];
+	}`)
+	if len(f.Protos) < 1 {
+		t.Fatalf("protos: got %d, want at least 1", len(f.Protos))
+	}
+	if len(f.Protos[0].Upvals) != 1 {
+		t.Fatalf("get upvals: got %d, want 1", len(f.Protos[0].Upvals))
+	}
+	if f.Protos[0].Upvals[0].ByValue {
+		t.Error("var x shadowed by catch(x) and assigned by Annex B block function must not be captured by value")
+	}
+}

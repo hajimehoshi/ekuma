@@ -46,6 +46,7 @@ type resolvedBinding struct {
 	kind    bindKind
 	fnDepth int32
 	flags   bindingFlag
+	prev    BindingID
 }
 
 type scopeDeclKey struct {
@@ -304,14 +305,15 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 			return existing
 		}
 	}
+	prev := r.t.active[name]
 	id := BindingID(len(r.t.bindings))
 	r.t.bindings = append(r.t.bindings, resolvedBinding{
 		name:    name,
 		kind:    kind,
 		fnDepth: fnDepth,
 		flags:   flags,
+		prev:    prev,
 	})
-	prev := r.t.active[name]
 	r.t.active[name] = id
 	r.t.links = append(r.t.links, resLink{
 		name: name,
@@ -334,8 +336,12 @@ func (r *scopeResolver) declareLexicalScope(sc *ast.Scope) bool {
 		switch d.Kind {
 		case ast.DeclFunction:
 			// Sloppy-mode Annex B.3.3 assigns a block function to the enclosing var binding.
-			if prev := r.t.active[d.Name]; prev != NoBinding && r.t.bindings[prev].fnDepth == r.fnDepth {
-				r.t.bindings[prev].flags |= bfAssigned
+			for prev := r.t.active[d.Name]; prev != NoBinding && r.t.bindings[prev].fnDepth == r.fnDepth; prev = r.t.bindings[prev].prev {
+				r.c.step()
+				if r.t.bindings[prev].kind == bindVar {
+					r.t.bindings[prev].flags |= bfAssigned
+					break
+				}
 			}
 			r.declare(sc, d.Name, declBindKind(d.Kind, false), false, r.fnDepth, 0)
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing, ast.DeclCatchParam:
