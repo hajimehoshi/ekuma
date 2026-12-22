@@ -27,6 +27,8 @@ import (
 	"unicode/utf16"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
@@ -2913,6 +2915,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if nodeOlderThanCLDR49 && c.Method == "compare" && hasLanguagePrefix(locales, "de") && opts["collation"] == "eor" {
 			return "cldr49-drift-de-eor-collation"
 		}
+		if c.Method == "compare" && v8CollationOptionDropsTagCompare(locales, opts) {
+			return "collator-v8-collation-option-drops-tag"
+		}
 		if c.Method == "resolvedOptions" {
 			tagCollationDropped := v8CollationOptionDropsTag(locales, opts, ekumaRes, nodeRes)
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
@@ -2947,10 +2952,17 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					// when options.caseFirst or options.numeric overrides them.
 					strippedN := nExt
 					if optKf, _ := opts["caseFirst"].(string); optKf != "" {
-						strippedN = removeUnicodeExtKey(strippedN, "kf")
+						if nKf, ok := unicodeExtKeyValue(nExt, "kf"); ok && nKf != optKf {
+							strippedN = removeUnicodeExtKey(strippedN, "kf")
+						}
 					}
-					if opts["numeric"] != nil {
-						strippedN = removeUnicodeExtKey(strippedN, "kn")
+					if optKn, ok := opts["numeric"].(bool); ok {
+						if nKn, hasKn := unicodeExtKeyValue(nExt, "kn"); hasKn {
+							tagKn := nKn == "" || nKn == "true"
+							if tagKn != optKn {
+								strippedN = removeUnicodeExtKey(strippedN, "kn")
+							}
+						}
 					}
 					strippedE := eExt
 					if tagCollationDropped {
@@ -4966,6 +4978,81 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	); got == "" {
 		t.Errorf("Collator resolvedOptions leaked -u-kn: expected allowlist match")
 	}
+	collKfMatchKnOverride := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "en-US-u-kf-upper-kn-true",
+		Options: map[string]any{
+			"caseFirst": "upper",
+			"numeric":   false,
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collKfMatchKnOverride,
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper", "numeric": false}),
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper-kn", "numeric": false}),
+		meta48,
+	); got == "" {
+		t.Errorf("Collator resolvedOptions matching caseFirst + leaked -u-kn: expected allowlist match")
+	}
+	collKfMatchDropped := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "en-US-u-kf-upper",
+		Options: map[string]any{
+			"caseFirst": "upper",
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collKfMatchDropped,
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US", "numeric": false}),
+		okJSON(map[string]any{"caseFirst": "upper", "collation": "default", "locale": "en-US-u-kf-upper", "numeric": false}),
+		meta48,
+	); got != "" {
+		t.Errorf("Collator resolvedOptions matching caseFirst dropped by Ekuma: expected no allowlist match, got %q", got)
+	}
+	collKnMatchDropped := diffNodeCase{
+		API:     "Collator",
+		Method:  "resolvedOptions",
+		Locales: "en-US-u-kn-true",
+		Options: map[string]any{
+			"numeric": true,
+		},
+	}
+	if got := classifyDocumentedDiff(
+		collKnMatchDropped,
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "en-US", "numeric": true}),
+		okJSON(map[string]any{"caseFirst": "false", "collation": "default", "locale": "en-US-u-kn", "numeric": true}),
+		meta48,
+	); got != "" {
+		t.Errorf("Collator resolvedOptions matching numeric dropped by Ekuma: expected no allowlist match, got %q", got)
+	}
+	collCompareTagDropped := diffNodeCase{
+		API:     "Collator",
+		Method:  "compare",
+		Locales: "th-u-co-emoji",
+		Options: map[string]any{
+			"collation": "phonebk",
+			"usage":     "sort",
+		},
+		Args: []any{"a", "b"},
+	}
+	if got := classifyDocumentedDiff(collCompareTagDropped, okJSON(1), okJSON(-1), meta48); got == "" {
+		t.Errorf("Collator compare unsupported collation option dropping tag: expected allowlist match")
+	}
+	collCompareSupportedOpt := diffNodeCase{
+		API:     "Collator",
+		Method:  "compare",
+		Locales: "de-DE-u-co-emoji",
+		Options: map[string]any{
+			"collation": "phonebk",
+			"usage":     "sort",
+		},
+		Args: []any{"a", "b"},
+	}
+	if got := classifyDocumentedDiff(collCompareSupportedOpt, okJSON(1), okJSON(-1), meta48); got != "" {
+		t.Errorf("Collator compare supported collation option: expected no allowlist match, got %q", got)
+	}
 
 	collCoDefault := diffNodeCase{
 		API:     "Collator",
@@ -5655,6 +5742,28 @@ func normalizeDateTimeNNBSP(method string, res diffNodeResult) (diffNodeResult, 
 	}
 }
 
+// unicodeExtKeyValue returns the value subtags of a single BCP 47 -u- extension key
+// from the extension suffix after "-u-", and whether the key was present.
+func unicodeExtKeyValue(ext, key string) (string, bool) {
+	if ext == "" {
+		return "", false
+	}
+	subs := strings.Split(ext, "-")
+	for i := range subs {
+		if len(subs[i]) == 1 {
+			break
+		}
+		if len(subs[i]) == 2 && subs[i] == key {
+			var vals []string
+			for j := i + 1; j < len(subs) && len(subs[j]) > 2; j++ {
+				vals = append(vals, subs[j])
+			}
+			return strings.Join(vals, "-"), true
+		}
+	}
+	return "", false
+}
+
 // removeUnicodeExtKey removes a single BCP 47 -u- extension key and its value subtags
 // from the extension suffix after "-u-".
 func removeUnicodeExtKey(ext, key string) string {
@@ -5726,6 +5835,35 @@ func v8CollationOptionDropsTag(locales []string, opts map[string]any, ekumaRes, 
 	}
 	return n.Collation == "default" && e.Collation != "default" && e.Collation != optCo &&
 		hasLocaleUnicodeExt(locales, "co-"+e.Collation)
+}
+
+// v8CollationOptionDropsTagCompare reports whether a Collator.compare case has an
+// unsupported options.collation that causes older Node/V8 to drop a supported -u-co-*
+// tag collation back to default.
+func v8CollationOptionDropsTagCompare(locales []string, opts map[string]any) bool {
+	optCo, _ := opts["collation"].(string)
+	if optCo == "" || opts["usage"] == "search" {
+		return false
+	}
+	for _, loc := range locales {
+		base, ext, ok := strings.Cut(strings.ToLower(loc), "-u-")
+		if !ok {
+			continue
+		}
+		tagCo, hasCo := unicodeExtKeyValue(ext, "co")
+		if !hasCo || tagCo == "" || tagCo == "default" || tagCo == optCo {
+			continue
+		}
+		t, parsed := locale.Parse(poll.Bounded, base)
+		if !parsed {
+			continue
+		}
+		supported := locale.CollationsOf(poll.Bounded, t)
+		if slices.Contains(supported, tagCo) && !slices.Contains(supported, optCo) {
+			return true
+		}
+	}
+	return false
 }
 
 // icuFormatRangeSecondsOmitsDateFields reports whether Node lacks only the date fields that
