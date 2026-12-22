@@ -658,8 +658,13 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 				cx.ThrowRangeError("too many arguments")
 			}
 		} else if limit < 0 || int64(heap.ObjectElemCount(o))+int64(heap.ObjectElemCount(s)) <= int64(limit) {
-			if plain && heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) && cx.Quiet().AppendElementsOf(o, int64(heap.ObjectLength(o)), s) {
-				return
+			if plain && heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) {
+				switch cx.Quiet().AppendElementsOf(o, int64(heap.ObjectLength(o)), s) {
+				case heap.FastOK:
+					return
+				case heap.FastOverflow:
+					cx.ThrowRangeError("invalid array length")
+				}
 			}
 			heap.RealmReserveElementsForIteration(cx.realmPart, o, s)
 		}

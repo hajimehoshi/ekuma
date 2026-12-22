@@ -822,6 +822,9 @@ func arraySplice(cx *engine.ExecutionContext, this value.Value, args []value.Val
 func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	a := arraySpeciesCreate(cx, o, 0)
+	if len(args) > 0 && cx.Quiet().ConcatOverflows(a, o, args) {
+		cx.ThrowRangeError("invalid array length")
+	}
 	n := int64(0)
 	for k := -1; k < len(args); k++ {
 		cx.PollStep()
@@ -853,9 +856,12 @@ func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		if n+l > numconv.MaxSafeInteger {
 			cx.ThrowTypeError("array too long")
 		}
-		if cx.Quiet().AppendElementsOf(a, n, item.Object()) {
+		switch cx.Quiet().AppendElementsOf(a, n, item.Object()) {
+		case value.FastOK:
 			n += l
 			continue
+		case value.FastOverflow:
+			cx.ThrowRangeError("invalid array length")
 		}
 		// Skipping the holes of an item can look at many elements.
 		cx.Poll()

@@ -5710,3 +5710,78 @@ func TestAutoAccessorStackTraceLineNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestArrayConcatOverflow(t *testing.T) {
+	prev := ekuma.SetMaxValueSliceLenForTest(50_000)
+	defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+	var vm ekuma.VM
+	_, err := runScript(t.Context(), &vm, "concat_overflow.js", `
+		"use strict";
+
+		// Repeated self-concatenation crosses MaxValueSliceLen and throws RangeError promptly.
+		{
+			const largeArray = "x".repeat(999).split("");
+			let a = largeArray;
+			let caught = null;
+			try {
+				for (;;) {
+					a = a.concat(a, a, a, a, a);
+				}
+			} catch (e) {
+				caught = e;
+			}
+			if (!(caught instanceof RangeError)) {
+				throw new Error("self-concat expected RangeError, got " + caught);
+			}
+		}
+
+		// Spread of dense arrays crossing MaxValueSliceLen also throws RangeError promptly.
+		{
+			const chunk = new Array(20000).fill("x");
+			let caught = null;
+			try {
+				const out = [...chunk, ...chunk, ...chunk];
+				void out;
+			} catch (e) {
+				caught = e;
+			}
+			if (!(caught instanceof RangeError)) {
+				throw new Error("spread expected RangeError, got " + caught);
+			}
+		}
+
+		// Observable Symbol.isConcatSpreadable getter on an earlier argument runs before later overflow.
+		{
+			const chunk = new Array(20000).fill("x");
+			let getterRan = false;
+			const sentinel = {
+				get [Symbol.isConcatSpreadable]() {
+					getterRan = true;
+					throw new EvalError("getter");
+				},
+			};
+			let caught = null;
+			try {
+				chunk.concat(sentinel, chunk, chunk);
+			} catch (e) {
+				caught = e;
+			}
+			if (!getterRan || !(caught instanceof EvalError)) {
+				throw new Error("expected EvalError from getter, got " + caught);
+			}
+		}
+
+		// Packed numeric arrays remain packed and succeed above MaxValueSliceLen (below denseSliceLimit).
+		{
+			const nums = new Array(30000).fill(1);
+			const res = nums.concat(nums);
+			if (res.length !== 60000 || res[0] !== 1 || res[59999] !== 1) {
+				throw new Error("packed numeric concat failed: len=" + res.length);
+			}
+		}
+	`)
+	if err != nil {
+		t.Error(err)
+	}
+}

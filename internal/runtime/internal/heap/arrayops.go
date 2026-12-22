@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
@@ -831,41 +832,118 @@ func RealmReserveElementsForIteration(r *RealmPart, dst, src *Object) {
 	}
 }
 
-// RealmAppendElementsOf is quiet.Context.AppendElementsOf.
-func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool {
-	if !ObjectElemsResizable(dst) || int64(dst.length) != n || dst.shape != r.shapes.array {
+// RealmConcatOverflows reports whether concatenating o and args into the empty plain array dst
+// would overflow dense array storage before any observable side effect.
+func RealmConcatOverflows(r *RealmPart, dst, o *Object, args []Value) bool {
+	if !ObjectElemsResizable(dst) || dst.length != 0 || dst.shape != r.shapes.array {
 		return false
+	}
+	if !o.elemsComplete() || o.shape != r.shapes.array {
+		return false
+	}
+	denseLimit := int64(denseSliceLimit())
+	valueLimit := maxDenseValueSliceLen.Load()
+	total := int64(o.length)
+	stop := -1
+	nonNumeric := false
+	for i, arg := range args {
+		PollerPollAtIndex(&r.Poller, int64(i))
+		if !arg.IsObject() {
+			total++
+			if !arg.IsNumber() {
+				nonNumeric = true
+			}
+			continue
+		}
+		s := arg.Object()
+		if s.shape != r.shapes.array || !s.elemsComplete() {
+			return false
+		}
+		total += int64(s.length)
+		if total > numconv.MaxSafeInteger {
+			return false
+		}
+		if total > valueLimit {
+			stop = i
+			break
+		}
+	}
+	if stop < 0 {
+		return false
+	}
+	arrayProto := RealmIntrinsic(r, IntrinsicArrayPrototype)
+	if arrayProto == nil || RealmLookup(r, arrayProto, r.WellKnownSymbol(SymbolIsConcatSpreadable)).kind != LookupAbsent {
+		return false
+	}
+	needNonNumeric := total <= denseLimit
+	var prevChecked *Object
+	checkArray := func(s *Object) bool {
+		if s.isPacked() || s == prevChecked {
+			return true
+		}
+		elems := s.valueElems()
+		if hasHole(&r.Poller, elems) {
+			return false
+		}
+		if needNonNumeric && !nonNumeric && !allNumeric(&r.Poller, elems) {
+			nonNumeric = true
+		}
+		prevChecked = s
+		return true
+	}
+	if !checkArray(o) {
+		return false
+	}
+	for i, arg := range args[:stop+1] {
+		PollerPollAtIndex(&r.Poller, int64(i))
+		if !arg.IsObject() {
+			continue
+		}
+		if !checkArray(arg.Object()) {
+			return false
+		}
+	}
+	return total > denseLimit || nonNumeric
+}
+
+// RealmAppendElementsOf is quiet.Context.AppendElementsOf.
+func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) FastResult {
+	if !ObjectElemsResizable(dst) || int64(dst.length) != n || dst.shape != r.shapes.array {
+		return FastDeclined
 	}
 	if src.isPackedInts() && src.elemsComplete() {
 		ints := src.int32Elems()
+		if len(ints) == 0 {
+			return FastOK
+		}
 		total, ok := checkedArrayLength(n, len(ints))
 		if !ok {
-			return false
+			return FastOverflow
 		}
-		if len(ints) == 0 {
-			return true
-		}
-		dst.touchProtoElems()
 		if dst.isPackedInts() {
+			dst.touchProtoElems()
 			dst.setInt32Elems(appendSlice(&r.Poller, dst.int32Elems(), ints))
 			dst.length = total
-			return true
+			return FastOK
 		}
 		if dst.isPackedNums() {
+			dst.touchProtoElems()
 			dst.ownNums()
 			dst.setFloat64Elems(appendIntsToNums(&r.Poller, dst.float64Elems(), ints))
 			dst.length = total
-			return true
+			return FastOK
 		}
 		if dst.flags == 0 && dst.pinned&sharedElems == 0 {
 			if n == 0 {
+				dst.touchProtoElems()
 				dst.packInts(appendSlice(&r.Poller, nil, ints))
 				dst.length = total
-				return true
+				return FastOK
 			}
 			elems := dst.valueElems()
 			switch classifyItems(&r.Poller, elems) {
 			case itemsInts:
+				dst.touchProtoElems()
 				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				if int(total) >= packedIntThreshold {
 					//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
@@ -874,7 +952,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 					Copy(&r.Poller, packed[len(elems):], ints)
 					dst.packInts(packed)
 					dst.length = total
-					return true
+					return FastOK
 				}
 				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
@@ -882,20 +960,22 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
 				dst.length = total
-				return true
+				return FastOK
 			case itemsNums:
+				dst.touchProtoElems()
 				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
 				dst.length = total
-				return true
+				return FastOK
 			}
 		}
 		if int64(total) > maxDenseValueSliceLen.Load() {
-			return false
+			return FastOverflow
 		}
+		dst.touchProtoElems()
 		old := dst.valueElems()
 		oldLen := len(old)
 		//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
@@ -917,47 +997,51 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			dst.leaveElems(old)
 		}
 		dst.length = total
-		return true
+		return FastOK
 	}
 	if src.isPackedNums() && src.elemsComplete() {
 		nums := src.float64Elems()
+		if len(nums) == 0 {
+			return FastOK
+		}
 		total, ok := checkedArrayLength(n, len(nums))
 		if !ok {
-			return false
+			return FastOverflow
 		}
-		if len(nums) == 0 {
-			return true
-		}
-		dst.touchProtoElems()
 		if dst.isPackedInts() {
+			dst.touchProtoElems()
 			dst.widenIntsToNums()
 		}
 		if dst.isPackedNums() {
+			dst.touchProtoElems()
 			dst.ownNums()
 			dst.setFloat64Elems(appendSlice(&r.Poller, dst.float64Elems(), nums))
 			dst.length = total
-			return true
+			return FastOK
 		}
 		if dst.flags == 0 && dst.pinned&sharedElems == 0 {
 			if n == 0 {
+				dst.touchProtoElems()
 				dst.packNums(appendSlice(&r.Poller, nil, nums))
 				dst.length = total
-				return true
+				return FastOK
 			}
 			elems := dst.valueElems()
 			if allNumeric(&r.Poller, elems) {
+				dst.touchProtoElems()
 				//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
 				packed := newPackedNums(&r.Poller, int(total))
 				writeNums(&r.Poller, packed, elems)
 				Copy(&r.Poller, packed[len(elems):], nums)
 				dst.packNums(packed)
 				dst.length = total
-				return true
+				return FastOK
 			}
 		}
 		if int64(total) > maxDenseValueSliceLen.Load() {
-			return false
+			return FastOverflow
 		}
+		dst.touchProtoElems()
 		old := dst.valueElems()
 		oldLen := len(old)
 		//ekuma:bounded-narrow total validated by checkedArrayLength (<= math.MaxInt)
@@ -979,30 +1063,31 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 			dst.leaveElems(old)
 		}
 		dst.length = total
-		return true
+		return FastOK
 	}
 	if !src.elemsComplete() || src.isPacked() {
-		return false
+		return FastDeclined
 	}
 	elems := src.valueElems()
 	if hasHole(&r.Poller, elems) {
-		return false
+		return FastDeclined
+	}
+	if len(elems) == 0 {
+		return FastOK
 	}
 	total, ok := checkedArrayLength(n, len(elems))
 	if !ok {
-		return false
+		return FastOverflow
 	}
-	if len(elems) == 0 {
-		return true
-	}
-	dst.touchProtoElems()
 	if dst.isPacked() && dst.appendNumericValues(&r.Poller, elems) {
+		dst.touchProtoElems()
 		dst.length = total
-		return true
+		return FastOK
 	}
 	if int64(total) > maxDenseValueSliceLen.Load() {
-		return false
+		return FastOverflow
 	}
+	dst.touchProtoElems()
 	dst.ensureUnpacked()
 	old := dst.valueElems()
 	dst.ownTail().setValueElems(appendValues(&r.Poller, old, elems))
@@ -1010,7 +1095,7 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) bool
 		dst.leaveElems(old)
 	}
 	dst.length = total
-	return true
+	return FastOK
 }
 
 // RealmSkipHoles is quiet.Context.SkipHoles.

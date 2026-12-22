@@ -271,8 +271,8 @@ func TestPackedIntsToPackedNumsGrowthAndInterrupt(t *testing.T) {
 	var capChanges int
 	prevCap := heap.ObjectElemRoom(dst)
 	for range 100 {
-		if !heap.RealmAppendElementsOf(engine.RealmPartOf(cx), dst, int64(heap.ObjectLength(dst)), src) {
-			t.Fatal("AppendElementsOf returned false")
+		if heap.RealmAppendElementsOf(engine.RealmPartOf(cx), dst, int64(heap.ObjectLength(dst)), src) != heap.FastOK {
+			t.Fatal("AppendElementsOf did not return FastOK")
 		}
 		if c := heap.ObjectElemRoom(dst); c != prevCap {
 			capChanges++
@@ -354,7 +354,7 @@ func BenchmarkAppendPackedIntsToPackedNums(b *testing.B) {
 			b.Fatal("dst is not PackedNums")
 		}
 		for range 50 {
-			if !heap.RealmAppendElementsOf(engine.RealmPartOf(cx), dst, int64(heap.ObjectLength(dst)), src) {
+			if heap.RealmAppendElementsOf(engine.RealmPartOf(cx), dst, int64(heap.ObjectLength(dst)), src) != heap.FastOK {
 				b.Fatal("AppendElementsOf failed")
 			}
 		}

@@ -297,15 +297,24 @@ func (q Context) SpliceElements(o *heap.Object, length, start, del int64, items 
 	return heap.RealmSpliceElements(q.realm, o, length, start, del, items)
 }
 
+// ConcatOverflows reports whether concatenating o and args into the empty plain array dst
+// would overflow dense array storage before any observable side effect.
+func (q Context) ConcatOverflows(dst, o *heap.Object, args []heap.Value) bool {
+	if q.bypass {
+		return false
+	}
+	return heap.RealmConcatOverflows(q.realm, dst, o, args)
+}
+
 // AppendElementsOf adds the elements of src at the end of the array dst. It does so when dst has
 // the length n and as many elements, any of which can be holes, has the prototype
 // %Array.prototype% and no other property, and accepts changes to its elements and its length,
-// when src is an array with an own data property at every index below its length, and when the
-// new length is at most [heap.MaxArrayIndex]+1. It reports false and leaves dst as it is
-// otherwise.
-func (q Context) AppendElementsOf(dst *heap.Object, n int64, src *heap.Object) bool {
+// and when src is an array with an own data property at every index below its length. It returns
+// [heap.FastOverflow] and leaves dst unchanged when the combined length would exceed dense storage,
+// and [heap.FastDeclined] otherwise.
+func (q Context) AppendElementsOf(dst *heap.Object, n int64, src *heap.Object) heap.FastResult {
 	if q.bypass {
-		return false
+		return heap.FastDeclined
 	}
 	return heap.RealmAppendElementsOf(q.realm, dst, n, src)
 }

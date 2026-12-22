@@ -16,7 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// FastResult reports the outcome of a fast-path array join or serialization.
+// FastResult reports the outcome of a fast-path array or string operation.
 type FastResult uint8
 
 const (
@@ -24,7 +24,7 @@ const (
 	FastDeclined FastResult = iota
 	// FastOK reports that the fast path succeeded.
 	FastOK
-	// FastOverflow reports that the result would exceed [limits.MaxStringLength] bytes.
+	// FastOverflow reports that the result would exceed a length or storage limit.
 	FastOverflow
 )
 

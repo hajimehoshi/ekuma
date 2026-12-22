@@ -299,8 +299,8 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	t.Run("boxed_int_dst_plus_packedInts_src_promotes_and_keeps_src_packed", func(t *testing.T) {
 		dst := NewArray(r.shapes.array, []Value{Number(10), Number(20)})
 		src := makePackedInts(200)
-		if !RealmAppendElementsOf(r, dst, 2, src) {
-			t.Fatal("AppendElementsOf returned false")
+		if RealmAppendElementsOf(r, dst, 2, src) != FastOK {
+			t.Fatal("AppendElementsOf did not return FastOK")
 		}
 		if !dst.isPackedInts() || dst.length != 202 {
 			t.Fatalf("dst packedInts=%t len=%d, want true/202", dst.isPackedInts(), dst.length)
@@ -313,8 +313,8 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	t.Run("boxed_mixed_dst_plus_packedInts_src_keeps_src_packed", func(t *testing.T) {
 		dst := NewArray(r.shapes.array, []Value{Undefined, True})
 		src := makePackedInts(200)
-		if !RealmAppendElementsOf(r, dst, 2, src) {
-			t.Fatal("AppendElementsOf returned false")
+		if RealmAppendElementsOf(r, dst, 2, src) != FastOK {
+			t.Fatal("AppendElementsOf did not return FastOK")
 		}
 		if dst.isPacked() || dst.length != 202 {
 			t.Fatalf("dst packed=%t len=%d, want false/202", dst.isPacked(), dst.length)
@@ -330,8 +330,8 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	t.Run("boxed_num_dst_plus_packedNums_src_promotes_and_keeps_src_packed", func(t *testing.T) {
 		dst := NewArray(r.shapes.array, []Value{Number(1), Number(2)})
 		src := makePackedNums(200)
-		if !RealmAppendElementsOf(r, dst, 2, src) {
-			t.Fatal("AppendElementsOf returned false")
+		if RealmAppendElementsOf(r, dst, 2, src) != FastOK {
+			t.Fatal("AppendElementsOf did not return FastOK")
 		}
 		if !dst.isPackedNums() || dst.length != 202 {
 			t.Fatalf("dst packedNums=%t len=%d, want true/202", dst.isPackedNums(), dst.length)
@@ -344,11 +344,79 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	t.Run("packedInts_dst_plus_boxed_int_src_stays_packedInts", func(t *testing.T) {
 		dst := makePackedInts(200)
 		src := NewArray(r.shapes.array, []Value{Number(1000), Number(1001)})
-		if !RealmAppendElementsOf(r, dst, 200, src) {
-			t.Fatal("AppendElementsOf returned false")
+		if RealmAppendElementsOf(r, dst, 200, src) != FastOK {
+			t.Fatal("AppendElementsOf did not return FastOK")
 		}
 		if !dst.isPackedInts() || dst.length != 202 {
 			t.Fatalf("dst packedInts=%t len=%d, want true/202", dst.isPackedInts(), dst.length)
+		}
+	})
+}
+
+func TestAppendElementsOfOverflow(t *testing.T) {
+	r := newTestArrayRealm()
+
+	makeBoxed := func(n int, v Value) *Object {
+		elems := make([]Value, n)
+		for i := range elems {
+			elems[i] = v
+		}
+		return NewArray(r.shapes.array, elems)
+	}
+	makePackedInts := func(n int) *Object {
+		ints := make([]int32, n)
+		for i := range ints {
+			ints[i] = int32(i)
+		}
+		return r.newPackedIntArray(ints)
+	}
+
+	const limit = 300
+	prev := SetMaxValueSliceLen(limit)
+	defer SetMaxValueSliceLen(prev)
+
+	t.Run("boxed_dst_plus_boxed_src_overflows_without_mutating", func(t *testing.T) {
+		dst := makeBoxed(200, True)
+		src := makeBoxed(150, False)
+		if got := RealmAppendElementsOf(r, dst, 200, src); got != FastOverflow {
+			t.Errorf("RealmAppendElementsOf = %v, want FastOverflow", got)
+		}
+		if dst.length != 200 || ObjectElemCount(dst) != 200 {
+			t.Errorf("dst mutated: length=%d count=%d, want 200/200", dst.length, ObjectElemCount(dst))
+		}
+	})
+
+	t.Run("boxed_dst_plus_packedInts_src_overflows_without_mutating", func(t *testing.T) {
+		dst := makeBoxed(200, True)
+		src := makePackedInts(150)
+		if got := RealmAppendElementsOf(r, dst, 200, src); got != FastOverflow {
+			t.Errorf("RealmAppendElementsOf = %v, want FastOverflow", got)
+		}
+		if dst.length != 200 || ObjectElemCount(dst) != 200 {
+			t.Errorf("dst mutated: length=%d count=%d, want 200/200", dst.length, ObjectElemCount(dst))
+		}
+	})
+
+	t.Run("packedInts_dst_plus_packedInts_src_stays_packed_above_value_limit", func(t *testing.T) {
+		dst := makePackedInts(200)
+		src := makePackedInts(150)
+		if got := RealmAppendElementsOf(r, dst, 200, src); got != FastOK {
+			t.Errorf("RealmAppendElementsOf = %v, want FastOK", got)
+		}
+		if !dst.isPackedInts() || dst.length != 350 {
+			t.Errorf("dst packedInts=%t len=%d, want true/350", dst.isPackedInts(), dst.length)
+		}
+	})
+
+	t.Run("holey_src_declines_instead_of_overflow", func(t *testing.T) {
+		dst := makeBoxed(200, True)
+		src := makeBoxed(150, False)
+		src.valueElems()[50] = Hole
+		if got := RealmAppendElementsOf(r, dst, 200, src); got != FastDeclined {
+			t.Errorf("RealmAppendElementsOf(holey) = %v, want FastDeclined", got)
+		}
+		if dst.length != 200 {
+			t.Errorf("dst length = %d, want 200", dst.length)
 		}
 	})
 }
