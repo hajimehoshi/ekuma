@@ -141,9 +141,9 @@ func (s *frameStack) at(i int) *frame {
 	return &s.blocks[uint(i)>>frameBlockShift][uint(i)&frameBlockMask]
 }
 
+// top returns the innermost frame. Its cost must stay within the inline budget of exec.
 func (s *frameStack) top() *frame {
-	i := uint(s.depth - 1)
-	return &s.blocks[i>>frameBlockShift][i&frameBlockMask]
+	return &s.blocks[(s.depth-1)>>frameBlockShift][(s.depth-1)&frameBlockMask]
 }
 
 func (s *frameStack) hasSlot(i int) bool {
@@ -1107,10 +1107,14 @@ func (ag *agent) frameBase() int {
 	return ag.frames.top().base
 }
 
-// reload returns the registers of the running frame after a call that may have moved the stack.
+// reload returns the registers of the running frame, which start at base, after a call that may
+// have moved the stack.
 func (ag *agent) reload(regs []heap.Value, base int, fp *heap.FuncProto) []heap.Value {
 	if validateExec {
 		ag.checkActive(fp)
+		if base != ag.frameBase() {
+			panic("engine: reloading the registers of a frame that is not running")
+		}
 	}
 	if fp.HeapRegs() {
 		return regs
