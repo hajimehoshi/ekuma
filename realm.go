@@ -160,8 +160,9 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
 	r.checkInit()
-	m := r.newModule(name)
+	var m *Module
 	em, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Module, error) {
+		m = r.newModule(name)
 		return r.cx.ParseModule(poller, name, src, m)
 	})
 	if err != nil {
@@ -192,12 +193,13 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
 	r.checkInit()
-	m := r.newModule(name)
+	var m *Module
 	var em *engine.Module
 	_, err := enterContext(ctx, entrySpec{
 		vm: r.vm,
 		cx: r.cx,
 	}, func(_ *VM, _ *engine.ExecutionContext) (value.Value, error) {
+		m = r.newModule(name)
 		var err error
 		em, err = r.cx.ParseJSONModule(src, m)
 		return value.Undefined, err

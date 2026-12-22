@@ -47,8 +47,6 @@ type UnboundModule struct {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
-	//ekuma:bounded-stdlib clones host-supplied module name
-	name = strings.Clone(name)
 	m, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundModule, error) {
 		return engine.ParseUnboundModule(poller, name, src)
 	})
@@ -56,8 +54,9 @@ func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, 
 		return nil, err
 	}
 	return &UnboundModule{
-		m:    m,
-		name: name,
+		m: m,
+		//ekuma:bounded-stdlib clones host-supplied module name
+		name: strings.Clone(name),
 	}, nil
 }
 

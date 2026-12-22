@@ -1071,6 +1071,67 @@ func TestModuleLoaderErrorRealm(t *testing.T) {
 	}
 }
 
+func TestModuleResolutionErrorClipped(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	hugeExport := strings.Repeat("a", 16*1024)
+	hugeFile := strings.Repeat("f", 16*1024)
+	dep, err := vm.ParseModule(ctx, "dep.mjs", `export const ok = 1;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.SetModuleLoader(func(_ context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return dep, nil
+	})
+	m, err := vm.ParseModule(ctx, hugeFile, `import { `+hugeExport+` } from "dep";`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.Link(ctx)
+	ex, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("Link err = %v, want *ekuma.ScriptError", err)
+	}
+	msg, err := ex.Value.Get(ctx, "message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(msg.String()); n >= 3000 {
+		t.Errorf("resolution error message length = %d, want clipped (< 3000)", n)
+	}
+}
+
+func TestParseCanceledContextDoesNotCloneName(t *testing.T) {
+	cancelCause := errors.New("already canceled")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cancelCause)
+	hugeName := strings.Repeat("n", 64*1024)
+
+	if _, err := ekuma.ParseUnboundModule(ctx, hugeName, ""); !errors.Is(err, cancelCause) {
+		t.Errorf("ParseUnboundModule err = %v, want %v", err, cancelCause)
+	}
+	if allocs := testing.AllocsPerRun(10, func() {
+		_, _ = ekuma.ParseUnboundModule(ctx, hugeName, "")
+	}); allocs != 0 {
+		t.Errorf("ParseUnboundModule with canceled ctx allocs = %v, want 0", allocs)
+	}
+
+	t.Run("Realm.ParseModule", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := vm.ParseModule(ctx, hugeName, ""); !errors.Is(err, cancelCause) {
+			t.Errorf("ParseModule err = %v, want %v", err, cancelCause)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("Realm.ParseJSONModule", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := vm.ParseJSONModule(ctx, hugeName, `{}`); !errors.Is(err, cancelCause) {
+			t.Errorf("ParseJSONModule err = %v, want %v", err, cancelCause)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+}
 
 // TestModuleLinkRetry checks that a Link that failed can be taken again, and that an import
 // that does not resolve is an error of Link.

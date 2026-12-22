@@ -780,7 +780,7 @@ func IsWellFormed(poller poll.Poller, s String) bool {
 const maxDisplayBytes = 1 << 10
 
 // DisplayUTF8 returns s clipped for diagnostic messages with lone surrogates replaced by U+FFFD.
-func DisplayUTF8(s String) string {
+func DisplayUTF8[S ~string](s S) string {
 	if len(s) > maxDisplayBytes {
 		i := maxDisplayBytes - len("...")
 		for i > 0 && !utf8.RuneStart(s[i]) {
@@ -788,7 +788,8 @@ func DisplayUTF8(s String) string {
 		}
 		s = s[:i] + "..."
 	}
-	return ToValidUTF8(poll.Bounded, s)
+	//ekuma:bounded-wtf8 clipped to maxDisplayBytes for diagnostic display
+	return ToValidUTF8(poll.Bounded, String(s))
 }
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.

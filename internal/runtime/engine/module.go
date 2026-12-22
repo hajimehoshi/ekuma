@@ -621,7 +621,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 
 // loadingError returns the TypeError of loading m while an unfinished call is loading it.
 func (cx *ExecutionContext) loadingError(m *Module) heap.Value {
-	return cx.NewError(ErrorKindType, "cannot load '"+m.ref.file+"' while it is being loaded")
+	return cx.NewError(ErrorKindType, "cannot load '"+wtf8.DisplayUTF8(m.ref.file)+"' while it is being loaded")
 }
 
 // loadRequestedModules implements LoadRequestedModules: it returns its promise.
@@ -797,10 +797,12 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 // resolutionError returns the SyntaxError for the import or export name n of m, whose
 // resolution r failed.
 func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.Resolution[*Module]) heap.Value {
+	name := wtf8.DisplayUTF8(n)
+	file := wtf8.DisplayUTF8(m.ref.file)
 	if r.Kind == modulegraph.Ambiguous {
-		return cx.NewError(ErrorKindSyntax, "the export '"+n+"' is ambiguous ("+m.ref.file+")")
+		return cx.NewError(ErrorKindSyntax, "the export '"+name+"' is ambiguous ("+file+")")
 	}
-	return cx.NewError(ErrorKindSyntax, "the export '"+n+"' cannot be resolved ("+m.ref.file+")")
+	return cx.NewError(ErrorKindSyntax, "the export '"+name+"' cannot be resolved ("+file+")")
 }
 
 // newClosure returns a closure of p whose enclosing function has the upvalues upvals. p must
