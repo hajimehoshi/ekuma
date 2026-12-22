@@ -572,7 +572,8 @@ func (cx *ExecutionContext) readInstancePrototype(ctor *heap.Object, slot *heap.
 }
 
 func (cx *ExecutionContext) hasPrototype(o, proto *heap.Object) bool {
-	for i, h := int64(0), cx.ProtoOf(o); h != nil; i, h = i+1, cx.ProtoOf(h) {
+	var proxyHops int
+	for i, h := int64(0), cx.ProtoOfStep(o, &proxyHops); h != nil; i, h = i+1, cx.ProtoOfStep(h, &proxyHops) {
 		cx.PollAt(i)
 		if h == proto {
 			return true

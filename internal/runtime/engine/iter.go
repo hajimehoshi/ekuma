@@ -715,6 +715,7 @@ type forIn struct {
 	length          bool
 	receiverIndices uint32
 	missing         []heap.PropKey
+	proxyHops       int
 }
 
 // newForIn returns the iterator of a for-in loop over v.
@@ -818,12 +819,13 @@ func (it *forIn) finish() {
 	it.visited = nil
 	it.missing = nil
 	it.index, it.indices, it.pos = 0, 0, 0
+	it.proxyHops = 0
 }
 
 // forInNextObject moves the for-in iterator it from the object whose keys it visited to the
 // prototype of that object.
 func (cx *ExecutionContext) forInNextObject(it *forIn) {
-	proto := cx.ProtoOf(it.obj)
+	proto := cx.ProtoOfStep(it.obj, &it.proxyHops)
 	if proto == nil {
 		it.finish()
 		return

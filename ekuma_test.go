@@ -3194,26 +3194,33 @@ func TestProxyInterrupt(t *testing.T) {
 		src  string
 	}{
 		{
-			name: "a prototype chain that loops through a proxy without traps",
-			src: `var t = {};
-				var p = new Proxy(t, {});
-				Object.setPrototypeOf(t, p);
+			name: "a prototype chain through a proxy without traps",
+			src: `var tail = new Proxy({}, {});
+				var p = new Proxy({}, { getPrototypeOf() { stop(); return tail; } });
 				p instanceof Array`,
 		},
 		{
-			name: "a trap that makes a proxy its own prototype",
-			src: `var p = new Proxy({}, { getPrototypeOf() { return p; } });
+			name: "a getPrototypeOf trap in a for-in loop",
+			src: `var p = new Proxy({}, { getPrototypeOf() { stop(); return {}; } });
 				for (var k in p) {}`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var vm ekuma.VM
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			if _, err := runScript(ctx, &vm, tt.name, tt.src); !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			cause := errors.New("interrupted")
+			withdraw := func() {}
+			if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				withdraw = ekuma.RequestInterrupt(vm.InitialRealm(), cause)
+				return nil, nil
+			})); err != nil {
+				t.Fatal(err)
 			}
+			if _, err := runScript(t.Context(), &vm, tt.name, tt.src); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+			withdraw()
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }

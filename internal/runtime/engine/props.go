@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -632,6 +633,19 @@ func (cx *ExecutionContext) HasProperty(o *heap.Object, k heap.PropKey) bool {
 // ProtoOf implements [[GetPrototypeOf]].
 func (cx *ExecutionContext) ProtoOf(o *heap.Object) *heap.Object {
 	if heap.ObjectClass(o) == heap.ClassProxy {
+		return cx.proxyGetPrototypeOf(o)
+	}
+	return heap.ObjectShape(o).Proto()
+}
+
+// ProtoOfStep implements [[GetPrototypeOf]] for an iterative prototype walk,
+// throwing a RangeError once proxy hops reach the engine depth limit.
+func (cx *ExecutionContext) ProtoOfStep(o *heap.Object, proxyHops *int) *heap.Object {
+	if heap.ObjectClass(o) == heap.ClassProxy {
+		if *proxyHops >= limits.MaxEngineDepth {
+			cx.ThrowRangeError("maximum call stack size exceeded")
+		}
+		*proxyHops++
 		return cx.proxyGetPrototypeOf(o)
 	}
 	return heap.ObjectShape(o).Proto()

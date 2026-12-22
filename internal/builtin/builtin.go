@@ -548,7 +548,8 @@ func objectIsPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []v
 		return value.False
 	}
 	o := cx.ToObject(this)
-	for i, p := int64(0), cx.ProtoOf(v.Object()); p != nil; i, p = i+1, cx.ProtoOf(p) {
+	var proxyHops int
+	for i, p := int64(0), cx.ProtoOfStep(v.Object(), &proxyHops); p != nil; i, p = i+1, cx.ProtoOfStep(p, &proxyHops) {
 		cx.PollAt(i)
 		if p == o {
 			return value.True
@@ -645,7 +646,8 @@ func objectLookupSetter(cx *engine.ExecutionContext, this value.Value, args []va
 func objectLookupAccessor(cx *engine.ExecutionContext, this value.Value, args []value.Value, setter bool) value.Value {
 	o := cx.ToObject(this)
 	k := cx.ToPropertyKey(arg(args, 0))
-	for i := int64(0); o != nil; i, o = i+1, cx.ProtoOf(o) {
+	var proxyHops int
+	for i := int64(0); o != nil; i, o = i+1, cx.ProtoOfStep(o, &proxyHops) {
 		cx.PollAt(i)
 		d, ok := cx.GetOwnProperty(o, k)
 		if !ok {

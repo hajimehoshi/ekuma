@@ -43,6 +43,7 @@ var protoReads = useCounts{
 		"ExecutionContext.HasProperty":          1,
 		"ExecutionContext.applyClassDecorators": 1,
 		"ExecutionContext.ProtoOf":              1,
+		"ExecutionContext.ProtoOfStep":          1,
 	},
 	protoOrder: {
 		"ExecutionContext.SetPrototypeOf": 3,
@@ -75,11 +76,12 @@ var protoReads = useCounts{
 	},
 }
 
-// protoQueries are the functions that ask an object for its prototype with ProtoOf, with the
-// number of calls.
+// protoQueries are the functions that ask an object for its prototype with ProtoOf or ProtoOfStep,
+// with the number of calls.
 var protoQueries = useCounts{
 	protoAsks: {
 		"ExecutionContext.ProtoOf":             1,
+		"ExecutionContext.ProtoOfStep":         1,
 		"ExecutionContext.proxyGetPrototypeOf": 2,
 		"ExecutionContext.proxySetPrototypeOf": 1,
 		"ExecutionContext.forInNextObject":     1,
@@ -114,7 +116,8 @@ func TestPrototypeWalks(t *testing.T) {
 		prog.checkUseCounts(t, "read of a prototype", protoObjs, protoReads, func(info *types.Info, file *ast.File) map[*ast.Ident]bool {
 			return storesAndCopies(info, file, proto)
 		})
-		queries := append(prog.function(t, "ExecutionContext.ProtoOf"), prog.function(t, "ExecutionContext.proxyGetPrototypeOf")...)
+		queries := append(prog.function(t, "ExecutionContext.ProtoOf"), prog.function(t, "ExecutionContext.ProtoOfStep")...)
+		queries = append(queries, prog.function(t, "ExecutionContext.proxyGetPrototypeOf")...)
 		prog.checkUseCounts(t, "query of a prototype", queries, protoQueries, nil)
 	})
 }
