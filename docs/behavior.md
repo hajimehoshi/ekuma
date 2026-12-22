@@ -89,6 +89,11 @@
 - A `WeakMap` or `WeakSet` entry is stored with its key, since Go's garbage collector has no
   ephemerons. A value that refers back to its `WeakMap` therefore keeps the map alive for as long
   as the key is alive.
+- An indefinite `Atomics.waitAsync` waiter is held by its agent until notified or until its
+  `SharedArrayBuffer` becomes unreachable. If a Promise reaction attached to the waiter's promise
+  captures that `SharedArrayBuffer`, the waiter entry and buffer keep each other alive until
+  notified or the VM is discarded, and `VM.AwaitJobs` continues to wait while the waiter remains
+  live.
 - When a `Map` or `Set` is compacted, an unfinished iterator keeps the positions of deleted
   entries until its next step so it can resume in insertion order.
 - Top-level `Value` and `*ScriptError` ownership checks run before entering the VM boundary, while
