@@ -1074,12 +1074,14 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 	o.length = n
 }
 
-// RealmAddMappedElement adds the element i of the arguments object o, which it holds, as an index
-// property that maps to a parameter.
+// RealmAddMappedElement adds the index i of the arguments object o as an index property that maps
+// to a parameter.
 func RealmAddMappedElement(r *RealmPart, o *Object, i uint32) {
 	// A mapped property stays out of elems, so that every access to it takes a path that consults the map.
 	SpaceAdd(r.Space, o, RealmIndexName(r, i), Undefined, FlagsData)
-	o.valueElems()[i] = Hole
+	if uint(i) < uint(o.elemsLen) {
+		o.valueElems()[i] = Hole
+	}
 	o.flags |= objSparse
 }
 

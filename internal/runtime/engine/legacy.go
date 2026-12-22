@@ -63,7 +63,8 @@ func (cx *ExecutionContext) callArguments(i int) *heap.Object {
 		heap.ValueSeal(v)
 	}
 	cx.Intrinsic(heap.IntrinsicArrayPrototypeValues)
-	o := heap.RealmNewArgumentsObject(cx.realmPart, params, cx.extraArgs(fr))
+	extra := cx.extraArgs(fr)
+	o := heap.RealmNewArgumentsObject(cx.realmPart, len(params)+len(extra), params, extra)
 	heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RawObjectValue(fr.cl), heap.FlagsHidden)
 	return o
 }

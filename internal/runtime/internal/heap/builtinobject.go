@@ -102,42 +102,52 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 	return Value{o: &result.Object}
 }
 
-// RealmNewArgumentsObject returns an arguments object of args followed by extra, without its callee.
-func RealmNewArgumentsObject(r *RealmPart, args, extra []Value) *Object {
-	argc := len(args) + len(extra)
+// RealmNewArgumentsObject returns an arguments object of length argc whose dense elements are args
+// followed by extra, without its callee.
+func RealmNewArgumentsObject(r *RealmPart, argc int, args, extra []Value) *Object {
+	n := len(args) + len(extra)
 	var a *argumentsObject
 	var elems []Value
-	switch argc {
+	pinned := pinnedSlots
+	switch n {
 	case 0:
-		a, elems = &argumentsObject{}, []Value{}
+		a = &argumentsObject{}
 	case 1:
 		w := &argumentsObjectWith[[1]Value]{}
 		a, elems = &w.argumentsObject, w.elems[:0]
+		pinned |= pinnedElems
 	case 2:
 		w := &argumentsObjectWith[[2]Value]{}
 		a, elems = &w.argumentsObject, w.elems[:0]
+		pinned |= pinnedElems
 	case 3:
 		w := &argumentsObjectWith[[3]Value]{}
 		a, elems = &w.argumentsObject, w.elems[:0]
+		pinned |= pinnedElems
 	case 4:
 		w := &argumentsObjectWith[[4]Value]{}
 		a, elems = &w.argumentsObject, w.elems[:0]
+		pinned |= pinnedElems
 	default:
-		a, elems = &argumentsObject{}, poll.MakeSliceCap[Value](&r.Poller, 0, argc)
+		a, elems = &argumentsObject{}, poll.MakeSliceCap[Value](&r.Poller, 0, n)
 	}
-	elems = elems[:argc]
-	Copy(&r.Poller, elems, args)
-	Copy(&r.Poller, elems[len(args):], extra)
+	if n > 0 {
+		elems = elems[:n]
+		Copy(&r.Poller, elems, args)
+		Copy(&r.Poller, elems[len(args):], extra)
+	}
 	s := r.shapes.arguments
 	if s == nil {
 		s = r.shapes.object.With(r.Key(KeyLength), FlagsHidden).With(r.WellKnownSymbol(SymbolIterator), FlagsHidden)
 		r.shapes.arguments = s
 	}
 	o := a.initWithClass(s, ClassArguments)
-	a.setValueElems(elems)
+	if n > 0 {
+		a.setValueElems(elems)
+	}
 	a.storage = [3]Value{Number(float64(argc)), {o: RealmIntrinsic(r, IntrinsicArrayPrototypeValues)}}
 	a.initInlineSlots(&a.storage[0], 2, 3)
-	a.pinned = pinnedSlots | pinnedElems
+	a.pinned = pinned
 	return o
 }
 

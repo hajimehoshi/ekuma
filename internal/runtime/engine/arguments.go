@@ -31,8 +31,11 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) heap.Value {
 // A mapped object links the indices below both the argument count and the parameter count to the parameters.
 func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 	cx.Intrinsic(heap.IntrinsicArrayPrototypeValues)
-	o := heap.RealmNewArgumentsObject(cx.realmPart, cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams())], cx.extraArgs(fr))
+	n := min(fr.argc, fr.fp.Nparams())
+	args := cx.frameRegs(fr)[:n]
+	extra := cx.extraArgs(fr)
 	if !mapped {
+		o := heap.RealmNewArgumentsObject(cx.realmPart, fr.argc, args, extra)
 		if heap.RealmStrictCallee(&cx.realm.realmPart).IsUndefined() {
 			// An accessor pair is never changed in place, so the objects share it.
 			throwTypeError := cx.Intrinsic(heap.IntrinsicThrowTypeError)
@@ -41,21 +44,50 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 		heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RealmStrictCallee(&cx.realm.realmPart), heap.FlagAccessor)
 		return o
 	}
-	if n := min(fr.argc, fr.fp.Nparams()); n > 0 {
-		m := &argumentsMap{
-			params: poll.MakeSlice[*heap.Upvalue](cx, n),
-		}
-		shadowed := fr.fp.ShadowedParams
-		for i := range n {
-			cx.PollAt(int64(i))
-			if i < len(shadowed) && shadowed[i] {
-				continue
-			}
-			m.params[i] = cx.captureRegister(fr, i)
-			heap.RealmAddMappedElement(cx.realmPart, o, uint32(i))
-		}
-		heap.ObjectSetExtState(o, m)
+	if n == 0 {
+		o := heap.RealmNewArgumentsObject(cx.realmPart, fr.argc, nil, extra)
+		heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RawObjectValue(fr.cl), heap.FlagsHidden)
+		return o
 	}
+	shadowed := fr.fp.ShadowedParams
+	unmapped := len(extra)
+	for i := range min(n, len(shadowed)) {
+		cx.PollAt(int64(i))
+		if shadowed[i] {
+			unmapped++
+		}
+	}
+	// Avoid allocating dense elems when all arguments are mapped or dense storage would be
+	// mostly holes.
+	const argumentsSparsifyFactor = 16
+	sparseAll := unmapped == 0 || unmapped*argumentsSparsifyFactor <= fr.argc
+	var o *heap.Object
+	if sparseAll {
+		o = heap.RealmNewArgumentsObject(cx.realmPart, fr.argc, nil, nil)
+	} else {
+		o = heap.RealmNewArgumentsObject(cx.realmPart, fr.argc, args, extra)
+	}
+	m := &argumentsMap{
+		params: poll.MakeSlice[*heap.Upvalue](cx, n),
+	}
+	for i := range n {
+		cx.PollAt(int64(i))
+		if i < len(shadowed) && shadowed[i] {
+			if sparseAll {
+				heap.SpaceAdd(cx.space, o, heap.RealmIndexName(cx.realmPart, uint32(i)), args[i], heap.FlagsData)
+			}
+			continue
+		}
+		m.params[i] = cx.captureRegister(fr, i)
+		heap.RealmAddMappedElement(cx.realmPart, o, uint32(i))
+	}
+	if sparseAll {
+		for i, v := range extra {
+			cx.PollAt(int64(i))
+			heap.SpaceAdd(cx.space, o, heap.RealmIndexName(cx.realmPart, uint32(n+i)), v, heap.FlagsData)
+		}
+	}
+	heap.ObjectSetExtState(o, m)
 	heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RawObjectValue(fr.cl), heap.FlagsHidden)
 	return o
 }
