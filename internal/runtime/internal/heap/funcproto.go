@@ -191,13 +191,14 @@ type FuncProto struct {
 	// instructions write the registers between nparams and clearFrom before anything reads them.
 	clearFrom int
 
-	strict             bool
-	isGenerator        bool
-	isAsync            bool
-	isConstructor      bool
-	isClassConstructor bool
-	isDerived          bool
-	needsExtra         bool
+	strict              bool
+	isGenerator         bool
+	isAsync             bool
+	isConstructor       bool
+	isClassConstructor  bool
+	isDerived           bool
+	needsExtra          bool
+	needsScriptOrModule bool
 
 	// legacyCallerArguments says whether the functions have the own properties caller and arguments
 	// that implementations add to non-strict ordinary functions.
@@ -277,6 +278,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		isClassConstructor:    f.IsClassConstructor,
 		isDerived:             f.IsDerived,
 		needsExtra:            f.NeedsExtra || legacy,
+		needsScriptOrModule:   f.NeedsScriptOrModule,
 		legacyCallerArguments: legacy,
 		realm:                 realm,
 		thisReg:               -1,
@@ -323,6 +325,7 @@ func (p *FuncProto) Strict() bool                        { return p.strict }
 func (p *FuncProto) IsGenerator() bool                   { return p.isGenerator }
 func (p *FuncProto) IsAsync() bool                       { return p.isAsync }
 func (p *FuncProto) NeedsExtra() bool                    { return p.needsExtra }
+func (p *FuncProto) NeedsScriptOrModule() bool           { return p.needsScriptOrModule }
 func (p *FuncProto) LegacyCallerArguments() bool         { return p.legacyCallerArguments }
 func (p *FuncProto) Script() any                         { return p.script }
 func (p *FuncProto) SetScript(script any)                { p.script = script }

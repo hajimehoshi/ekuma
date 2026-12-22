@@ -314,6 +314,112 @@ func TestCrossRealmModuleLoadErrorRealm(t *testing.T) {
 	}
 }
 
+func TestClosureScriptCaptureGatedOnEvalOrImport(t *testing.T) {
+	t.Run("nested inner import and direct eval still capture active module", func(t *testing.T) {
+		cx := newTestContext(t)
+		var factory heap.Value
+		ok := false
+		cx.Run(func() {
+			factory, ok = cx.EvalInRealm(cx.RealmRef(), cx.HostString(`
+				(() => ({
+					makeImport() { return () => () => import("./dep.mjs"); },
+					makeEval() { return () => () => eval('import("./dep.mjs")'); },
+				}))()
+			`, true))
+		})
+		if !ok {
+			t.Fatal("EvalInRealm failed to create factory")
+		}
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("factory"), factory, heap.FlagsData)
+
+		var loadedFrom []string
+		cx.SetHostLoadImportedModule(func(_ *engine.ExecutionContext, _ *engine.Module, file string, refCx *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+			loadedFrom = append(loadedFrom, file+":"+string(req.Specifier))
+			return refCx.ParseModule(nil, "dep.mjs", `export const v = 42;`, nil)
+		})
+
+		mod, err := cx.ParseModule(nil, "origin.mjs", `
+			globalThis.makeImport = factory.makeImport();
+			globalThis.makeEval = factory.makeEval();
+		`, nil)
+		if err != nil {
+			t.Fatalf("ParseModule: %v", err)
+		}
+		if err := mod.Link(); err != nil {
+			t.Fatalf("Link: %v", err)
+		}
+		if _, err := mod.Evaluate(); err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+
+		evalHelperTestScript(t, cx, "other.js", `
+			var gotValues = [];
+			Promise.all([
+				globalThis.makeImport()(),
+				globalThis.makeEval()(),
+			]).then(list => {
+				gotValues = list.map(ns => ns.v);
+			});
+		`)
+		if got := string(cx.ToString(evalHelperTestScript(t, cx, "check.js", `gotValues.join(",")`))); got != "42,42" {
+			t.Errorf("gotValues = %q, want %q", got, "42,42")
+		}
+		if got := strings.Join(loadedFrom, ","); got != "origin.mjs:./dep.mjs" {
+			t.Errorf("loadedFrom = %q, want %q", got, "origin.mjs:./dep.mjs")
+		}
+	})
+
+	t.Run("plain closure does not register in closureScripts or pin module", func(t *testing.T) {
+		cx := newTestContext(t)
+		var factory heap.Value
+		ok := false
+		cx.Run(func() {
+			factory, ok = cx.EvalInRealm(cx.RealmRef(), cx.HostString(`
+				(() => ({
+					makePlain() { return () => 123; },
+					makeNestedPlain() { return () => () => 456; },
+				}))()
+			`, true))
+		})
+		if !ok {
+			t.Fatal("EvalInRealm failed to create factory")
+		}
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("factory"), factory, heap.FlagsData)
+
+		var wp weak.Pointer[engine.Module]
+		func() {
+			mod, err := cx.ParseModule(nil, "ephemeral.mjs", `
+				globalThis.plain1 = factory.makePlain();
+				globalThis.plain2 = factory.makeNestedPlain()();
+			`, nil)
+			if err != nil {
+				t.Fatalf("ParseModule: %v", err)
+			}
+			wp = weak.Make(mod)
+			if err := mod.Link(); err != nil {
+				t.Fatalf("Link: %v", err)
+			}
+			if _, err := mod.Evaluate(); err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+		}()
+
+		for range 10 {
+			runtime.GC()
+			evalHelperTestScript(t, cx, "idle.js", "0")
+			if wp.Value() == nil {
+				break
+			}
+		}
+		if wp.Value() != nil {
+			t.Error("plain closures without import() or direct eval pinned the referrer *Module")
+		}
+		if got := string(cx.ToString(evalHelperTestScript(t, cx, "call-plain.js", `plain1() + "," + plain2()`))); got != "123,456" {
+			t.Errorf("plain closures returned %q, want %q", got, "123,456")
+		}
+	})
+}
+
 func TestCrossRealmReentrantModuleLoadingErrorRealm(t *testing.T) {
 	cx := newTestContext(t)
 	other := cx.CreateRealm(builtin.Install)

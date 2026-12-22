@@ -360,6 +360,10 @@ type Func struct {
 
 	// NeedsHome is set when the function needs its [[HomeObject]] internal slot.
 	NeedsHome bool
+
+	// NeedsScriptOrModule reports whether this function or any nested function contains a
+	// dynamic import() or direct eval.
+	NeedsScriptOrModule bool
 }
 
 // LegacyCallerArguments reports whether functions have own caller and arguments properties.

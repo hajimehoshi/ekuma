@@ -441,6 +441,7 @@ func (f *fn) importCall(e *ast.ImportCall, dst int32) {
 	}
 	f.emit(bytecode.OpLoadInt, o+1, int32(e.Phase), 0)
 	f.setPos(e.Start())
+	f.f.NeedsScriptOrModule = true
 	f.emit(bytecode.OpImport, dst, s, o)
 	f.free(mark)
 }

@@ -196,7 +196,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if p.IsGenerator() || p.IsAsync() {
 				heap.ObjectRaw(o).SetShape(heap.RealmFunctionShapeFor(ag.active.realmPart, ag.active.contextOf(p.Realm()).Intrinsic(p.ClosurePrototypeIntrinsic())))
 			}
-			if scriptOrModuleOf(p) == ag.active.realm.referrer {
+			if p.NeedsScriptOrModule() && scriptOrModuleOf(p) == ag.active.realm.referrer {
 				if ref := ag.active.activeScriptOrModule(); ref != ag.active.realm.referrer {
 					ag.setClosureScript(o, ref)
 				}
