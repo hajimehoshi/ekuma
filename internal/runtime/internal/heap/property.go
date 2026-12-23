@@ -503,6 +503,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		if ne > poll.Interval {
 			return nil, false
 		}
+		r.Poller.ChargeWork(ne)
 		if s.unpacked != nil {
 			s = s.unpacked
 		}

@@ -62,6 +62,7 @@ func asPoller(p *Poller) poll.Poller {
 func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
 	c := M(poll.MakeMap[K, V](asPoller(p), n))
 	if len(m) <= poll.Interval || p == nil {
+		p.ChargeWork(len(m))
 		//ekuma:bounded-stdlib maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
 		maps.Copy(c, m)
 		return c

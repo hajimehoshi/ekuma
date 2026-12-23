@@ -957,11 +957,7 @@ func (o *Object) hasHole() bool {
 	if o.isPacked() {
 		return false
 	}
-	elems := o.valueElems()
-	if len(elems) <= poll.Interval {
-		return containsHole(elems)
-	}
-	return hasHole(&o.shape.space.Poller, elems)
+	return hasHole(&o.shape.space.Poller, o.valueElems())
 }
 
 // ObjectPushElement appends v to the elements of the array o, whose length must be the number of its

@@ -1274,4 +1274,56 @@ func TestAllocationPollingCancellation(t *testing.T) {
 			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
 		}
 	})
+
+	t.Run("ClonePackedNumsPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const l = { a: 1 };
+			for (let i = 0; i < 65536; i++) {
+				l[i] = i + 0.5;
+			}
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "clone.js", `({ ...l })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		if !raceEnabled && gap > 4<<20 {
+			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
+		}
+	})
+
+	for _, op := range []string{"freeze", "seal"} {
+		t.Run("Object_"+op+"_PlainPrivateShapePolls", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", `
+				const o = {};
+				for (let i = 0; i < 65536; i++) {
+					o["p" + i] = i;
+				}
+			`); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(ctx, op+".js", "Object."+op+"(o)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("Object.%s error = %v, want %v", op, err, ekuma.ErrPollBudgetExceeded)
+			}
+			if !raceEnabled && gap > 4<<20 {
+				t.Errorf("Object.%s allocated %d bytes between polls, want <= 4 MiB", op, gap)
+			}
+		})
+	}
 }

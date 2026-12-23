@@ -835,6 +835,9 @@ func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 	if s.count > poll.Interval {
 		return false
 	}
+	if poll.Enabled[P]() {
+		o.shape.space.Poller.ChargeWork(int(s.count))
+	}
 	o.flags |= objNotExtensible
 	if !s.private {
 		o.shape = s.privateCopyBuilt(true, true, frozen)

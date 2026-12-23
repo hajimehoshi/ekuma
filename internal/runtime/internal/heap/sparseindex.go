@@ -96,6 +96,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 // SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
 func SortUint32(p *Poller, s []uint32) {
 	if len(s) <= poll.Interval {
+		p.ChargeWork(len(s))
 		slices.Sort(s)
 		return
 	}
