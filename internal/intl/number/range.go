@@ -91,12 +91,19 @@ func (f *Formatter) FormatRangeLimited(poller poll.Poller, x, y Decimal, maxByte
 // joining integer digit groups into single parts so range formatting does not materialize
 // per-group part slices.
 func (f *Formatter) FormatRangeToStringLimited(poller poll.Poller, x, y Decimal, maxBytes int) (string, bool) {
+	s, ok := f.FormatRangeToStringBacked(poller, x, y, maxBytes)
+	return s.Str, ok
+}
+
+// FormatRangeToStringBacked is [Formatter.FormatRangeToStringLimited] returning a BackedString
+// with the output's backing size.
+func (f *Formatter) FormatRangeToStringBacked(poller poll.Poller, x, y Decimal, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes <= 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	parts, ok := f.formatRangeParts(poller, x, y, true, maxBytes, math.MaxInt)
 	if !ok {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	var b strings.Builder
 	for i, p := range parts {
@@ -104,11 +111,11 @@ func (f *Formatter) FormatRangeToStringLimited(poller poll.Poller, x, y Decimal,
 			poller.Poll()
 		}
 		if len(p.Value.Str) > maxBytes-b.Len() {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		writeStringChunked(poller, &b, p.Value.Str)
 	}
-	return b.String(), true
+	return wtf8.FromBuilder(poller, &b), true
 }
 
 func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bool, maxBytes, maxParts int) ([]rangePart, bool) {

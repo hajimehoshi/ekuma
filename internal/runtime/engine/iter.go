@@ -947,11 +947,12 @@ func (cx *ExecutionContext) templateObject(t *heap.TemplateSite) *heap.Object {
 // HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostStringValue(s string) heap.Value {
-	w := HostStringText(s)
-	if len(w) > shortstrings.MaxBytes && len(w) <= limits.MinDetachBackingBytes {
-		return cx.NewStringUnpolled(wtf8.CloneUnpolled(w))
+	bs := hostStringBackedText(s)
+	if len(bs.Str) > shortstrings.MaxBytes && len(bs.Str) <= limits.MinDetachBackingBytes {
+		//ekuma:bounded-wtf8 valid UTF-8 from hostStringBackedText
+		return cx.NewStringUnpolled(wtf8.CloneUnpolled(wtf8.String(bs.Str)))
 	}
-	return cx.NewStringUnpolled(w)
+	return cx.NewBackedStringUnpolled(bs)
 }
 
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
@@ -960,16 +961,21 @@ func (cx *ExecutionContext) HostPropKeyValue(s string) heap.PropKey {
 	return heap.RealmKeyOfStringUnpolled(cx.realmPart, HostStringText(s))
 }
 
-// HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.
-func HostStringText(s string) wtf8.String {
+func hostStringBackedText(s string) wtf8.BackedString {
 	if len(s) > limits.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
 	}
-	w := wtf8.FromValidUTF8(poll.Noop{}, s)
-	if len(w) > limits.MaxStringLength {
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), limits.MaxStringLength))
+	bs := wtf8.FromValidUTF8Backed(poll.Noop{}, s)
+	if len(bs.Str) > limits.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(bs.Str), limits.MaxStringLength))
 	}
-	return w
+	return bs
+}
+
+// HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.
+func HostStringText(s string) wtf8.String {
+	//ekuma:bounded-wtf8 valid UTF-8 from hostStringBackedText
+	return wtf8.String(hostStringBackedText(s).Str)
 }
 
 // StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
@@ -982,15 +988,16 @@ func (cx *ExecutionContext) StringFromGo(s string) heap.Value {
 // throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength] bytes
 // throws a RangeError; otherwise it panics.
 func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) heap.Value {
-	w := cx.hostWTF8(s, throwOnOverflow)
-	if len(w) > shortstrings.MaxBytes && len(w) <= limits.MinDetachBackingBytes {
+	bs := cx.hostWTF8Backed(s, throwOnOverflow)
+	if len(bs.Str) > shortstrings.MaxBytes && len(bs.Str) <= limits.MinDetachBackingBytes {
 		var poller poll.Poller
 		if cx.entered.Load() > 0 || cx.canPoll() {
 			poller = cx
 		}
-		return cx.NewString(wtf8.Clone(poller, w))
+		//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8Backed
+		return cx.NewString(wtf8.Clone(poller, wtf8.String(bs.Str)))
 	}
-	return cx.NewString(w)
+	return cx.NewBackedString(bs)
 }
 
 // HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.
@@ -1001,6 +1008,11 @@ func (cx *ExecutionContext) HostPropKey(s string, throwOnOverflow bool) heap.Pro
 }
 
 func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String {
+	//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8Backed
+	return wtf8.String(cx.hostWTF8Backed(s, throwOnOverflow).Str)
+}
+
+func (cx *ExecutionContext) hostWTF8Backed(s string, throwOnOverflow bool) wtf8.BackedString {
 	if len(s) > limits.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")
@@ -1011,14 +1023,14 @@ func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String
 	if cx.entered.Load() > 0 || cx.canPoll() {
 		poller = cx
 	}
-	w := wtf8.FromValidUTF8(poller, s)
-	if len(w) > limits.MaxStringLength {
+	bs := wtf8.FromValidUTF8Backed(poller, s)
+	if len(bs.Str) > limits.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")
 		}
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), limits.MaxStringLength))
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(bs.Str), limits.MaxStringLength))
 	}
-	return w
+	return bs
 }
 
 // iterReturn calls the return method of the iterator it without arguments, as

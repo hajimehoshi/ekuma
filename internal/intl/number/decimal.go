@@ -101,8 +101,13 @@ func FromFloat(f float64) Decimal {
 // FromInteger returns the decimal value of the base-10 integer string s, which may start
 // with a minus sign, calling poller periodically for long inputs.
 func FromInteger(poller poll.Poller, s string) Decimal {
-	neg := strings.HasPrefix(s, "-")
-	return newDecimal(poller, neg, wtf8.NewBackedString(poller, strings.TrimPrefix(s, "-"), len(s)), 0)
+	return FromIntegerBacked(poller, wtf8.OwnedBackedString(s))
+}
+
+// FromIntegerBacked is [FromInteger] for a string with an explicit backing buffer size.
+func FromIntegerBacked(poller poll.Poller, s wtf8.BackedString) Decimal {
+	neg := strings.HasPrefix(s.Str, "-")
+	return newDecimal(poller, neg, s.Sub(poller, strings.TrimPrefix(s.Str, "-")), 0)
 }
 
 // scanStep is the number of bytes scanned between two calls of a poll function.

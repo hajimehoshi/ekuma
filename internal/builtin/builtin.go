@@ -1131,7 +1131,7 @@ func errorStackGetter(cx *engine.ExecutionContext, this value.Value, args []valu
 		cx.ThrowTypeError("Error.prototype.stack getter called on non-object")
 	}
 	if s, ok := cx.ErrorStack(this); ok {
-		return cx.NewString(s)
+		return cx.NewBackedString(s)
 	}
 	return value.Undefined
 }

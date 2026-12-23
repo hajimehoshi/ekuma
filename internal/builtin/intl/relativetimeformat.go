@@ -162,7 +162,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, a
 		//ekuma:bounded-stdlib concatenates parts of a single formatted relative time
 		b.WriteString(p.value.Str)
 	}
-	return newString(cx, b.String())
+	return newBackedString(cx, wtf8.FromBuilder(cx, &b))
 }
 
 func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

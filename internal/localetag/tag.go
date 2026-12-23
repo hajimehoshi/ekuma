@@ -477,6 +477,11 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 func (id LanguageID) String(poller poll.Poller) string {
 	var b strings.Builder
 	var p poll.Pacer
+	n := id.stringLen(poller, &p)
+	if n > poll.Chunk && poller != nil {
+		poller.Poll()
+	}
+	b.Grow(n)
 	id.write(poller, &b, &p)
 	return b.String()
 }

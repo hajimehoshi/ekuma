@@ -68,6 +68,11 @@ func OwnedBackedString(s string) BackedString {
 	}
 }
 
+// FromBuilder returns b's contents as a BackedString, detaching when required by its capacity.
+func FromBuilder(poller poll.Poller, b *strings.Builder) BackedString {
+	return NewBackedString(poller, b.String(), b.Cap())
+}
+
 // Slice returns the byte sub-slice b.Str[lo:hi], detaching it when required by its backing size.
 func (b BackedString) Slice(poller poll.Poller, lo, hi int) BackedString {
 	return NewBackedString(poller, b.Str[lo:hi], max(len(b.Str), b.Backing))
@@ -108,7 +113,7 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 
 // Clone returns a fresh copy of s, polling poller periodically on large inputs.
 func Clone[S ~string](poller poll.Poller, s S) S {
-	if poller == nil || poller == poll.Bounded {
+	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop {
 		return CloneMode(poll.Noop{}, s)
 	}
 	return CloneMode(poll.Active{Poller: poller}, s)
@@ -835,23 +840,50 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 	}
 }
 
-// fromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.
-func fromValidUTF8(s string) String {
+// fromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD.
+func fromValidUTF8Backed(s string) BackedString {
 	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	if IsASCII(String(s)) || utf8.ValidString(s) {
-		return String(s)
+		return OwnedBackedString(s)
+	}
+	var b strings.Builder
+	b.Grow(min(len(s), limits.MinDetachBackingBytes))
+	var invalid bool
+	start := 0
+	//ekuma:bounded-loop converts bounded or context-free Go string to WTF-8
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			invalid = false
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
+			b.WriteString(s[start:i])
+			if !invalid {
+				b.WriteString("\uFFFD")
+			}
+			invalid = true
+			i++
+			start = i
+			continue
+		}
+		i += size
+		invalid = false
 	}
 	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
-	return String(strings.ToValidUTF8(s, "�"))
+	b.WriteString(s[start:])
+	return FromBuilder(poll.Noop{}, &b)
 }
 
 const pollChunkSize = 64 * 1024
 
-// FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD
+// FromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD
 // and calling poller periodically on large inputs.
-func FromValidUTF8(poller poll.Poller, s string) String {
-	if poller == nil || poller == poll.Bounded || len(s) <= pollChunkSize {
-		return fromValidUTF8(s)
+func FromValidUTF8Backed(poller poll.Poller, s string) BackedString {
+	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop || len(s) <= pollChunkSize {
+		return fromValidUTF8Backed(s)
 	}
 	i := 0
 	for i < len(s) {
@@ -872,7 +904,7 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 		i = end
 	}
 	if i == len(s) {
-		return String(s)
+		return OwnedBackedString(s)
 	}
 
 	var b strings.Builder
@@ -912,7 +944,13 @@ func FromValidUTF8(poller poll.Poller, s string) String {
 		b.WriteString(s[start:i])
 		pace.Steps(poller, i-chunkStart)
 	}
-	return String(b.String())
+	return FromBuilder(poller, &b)
+}
+
+// FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD
+// and calling poller periodically on large inputs.
+func FromValidUTF8(poller poll.Poller, s string) String {
+	return String(FromValidUTF8Backed(poller, s).Str)
 }
 
 // Buffer is a reusable buffer for building a string from code units, code points and strings.
@@ -1269,6 +1307,12 @@ func (b *Builder) OwnString(p poll.Poller) (String, int) {
 	res := String(s)
 	checkCanonical(res)
 	return res, b.sb.Cap()
+}
+
+// BackedString returns the built string as a BackedString, detaching when required by its capacity.
+func (b *Builder) BackedString(p poll.Poller) BackedString {
+	s, c := b.OwnString(p)
+	return NewBackedString(p, string(s), c)
 }
 
 // String returns the built string without modifying b.

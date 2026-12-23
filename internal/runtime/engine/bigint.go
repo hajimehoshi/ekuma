@@ -372,8 +372,14 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c heap.Value, addPC int, accumul
 // BigIntToString implements BigInt::toString. It throws a RangeError when the result would be
 // longer than MaxStringLength.
 func (cx *ExecutionContext) BigIntToString(v heap.Value, radix int) wtf8.String {
+	return wtf8.FromASCII(cx.BigIntToStringBacked(v, radix).Str)
+}
+
+// BigIntToStringBacked is [ExecutionContext.BigIntToString] returning a BackedString with the
+// output's backing size.
+func (cx *ExecutionContext) BigIntToStringBacked(v heap.Value, radix int) wtf8.BackedString {
 	if i, ok := v.BigInt64(); ok {
-		return wtf8.FromASCII(strconv.FormatInt(i, radix))
+		return wtf8.OwnedBackedString(strconv.FormatInt(i, radix))
 	}
 	x := v.BigInt()
 	n := wordBitLen(x.Bits())
@@ -391,8 +397,8 @@ func (cx *ExecutionContext) BigIntToString(v heap.Value, radix int) wtf8.String 
 	} else if float64(n-1)/math.Log2(float64(radix)) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
-	s := numconv.FormatBigInt(cx, x, radix)
-	if len(s) > limits.MaxStringLength {
+	s := numconv.FormatBigIntBacked(cx, x, radix)
+	if len(s.Str) > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	return s

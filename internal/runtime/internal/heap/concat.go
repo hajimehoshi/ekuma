@@ -508,6 +508,7 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 	if bLen > limits.MaxStringLength-old {
 		return Value{}, false
 	}
+	oldCap := sb.Room()
 	switch {
 	case bLen == 1:
 		data := math.Float64bits(b.n)
@@ -541,9 +542,34 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 		a.setRawString(wtf8.FromASCII(sb.String()))
 		return Value{o: a}, true
 	}
-	ObjectClearBuilder(a)
+	r.detachBuilder(a, oldCap)
 	sb.markShared(old)
 	return plainTailString(wtf8.FromASCII(sb.String()), objASCIIKnown|objASCII, sb), true
+}
+
+func (r *RealmPart) detachBuilder(o *Object, backingLen int) {
+	o.clearBuilder()
+	s := ObjectRawString(o)
+	n := len(s)
+	if backingLen <= n || backingLen < limits.MinDetachBackingBytes {
+		return
+	}
+	if limits.ShouldDetach(n, backingLen) {
+		var poller poll.Poller
+		if r != nil && r.Space != nil {
+			poller = &r.Poller
+		}
+		o.setRawString(wtf8.Clone(poller, s))
+		if n < limits.MinDetachBackingBytes {
+			o.flags |= objOwnedText
+		}
+		if m := o.stringMeta(); m != nil {
+			m.backingLen = 0
+		}
+		return
+	}
+	o.flags &^= objOwnedText
+	o.ensureStringMeta().backingLen = backingLen
 }
 
 // RealmConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
@@ -698,9 +724,10 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	return r.newLongASCIIString(wtf8.FromASCII(unsafe.String(&out[0], len(out)))), true
 }
 
-// RealmExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
-func RealmExtendTailString(r *RealmPart, prev *Object, sb *StringBuf, ascii bool) Value {
-	ObjectClearBuilder(prev)
+// RealmExtendTailString replaces prev as the tail of sb. ascii describes the appended text,
+// and prevBackingLen is sb's capacity before the mutation.
+func RealmExtendTailString(r *RealmPart, prev *Object, sb *StringBuf, ascii bool, prevBackingLen int) Value {
+	r.detachBuilder(prev, prevBackingLen)
 	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && ObjectIsASCII(prev)), sb)
 }
@@ -1004,8 +1031,9 @@ func RealmNewDequeString(r *RealmPart, d *DequeBuf, ascii bool) Value {
 }
 
 // RealmExtendDequeASCII replaces prev as the active string of d after prepending/appending ASCII bytes.
-func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen, appendedLen int) Value {
-	ObjectClearBuilder(prev)
+// prevBackingLen is d's capacity before the mutation.
+func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen, appendedLen, prevBackingLen int) Value {
+	r.detachBuilder(prev, prevBackingLen)
 	if d.start+prependedLen <= d.end-appendedLen {
 		d.markShared(d.start+prependedLen, d.end-appendedLen)
 	}
@@ -1030,8 +1058,9 @@ func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen
 }
 
 // RealmExtendDequeString replaces prev as the active string of d after prepending/appending.
-func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool, prepended, appended wtf8.String) Value {
-	ObjectClearBuilder(prev)
+// prevBackingLen is d's capacity before the mutation.
+func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool, prepended, appended wtf8.String, prevBackingLen int) Value {
+	r.detachBuilder(prev, prevBackingLen)
 	if d.start+len(prepended) <= d.end-len(appended) {
 		d.markShared(d.start+len(prepended), d.end-len(appended))
 	}

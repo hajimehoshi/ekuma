@@ -722,8 +722,12 @@ func DigitsOf(nu string) []string {
 // Transliterate replaces the ASCII digits of s with digits from [DigitsOf], calling poller
 // periodically for long strings.
 func Transliterate(poller poll.Poller, digits []string, s string) string {
+	return transliterateBacked(poller, digits, s).Str
+}
+
+func transliterateBacked(poller poll.Poller, digits []string, s string) wtf8.BackedString {
 	if digits == nil {
-		return s
+		return wtf8.OwnedBackedString(s)
 	}
 	var b strings.Builder
 	b.Grow(min(len(s)*len(digits[0]), scanStep))
@@ -738,7 +742,7 @@ func Transliterate(poller poll.Poller, digits []string, s string) string {
 			b.WriteByte(c)
 		}
 	}
-	return b.String()
+	return wtf8.FromBuilder(poller, &b)
 }
 
 func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
@@ -774,7 +778,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 		if f.digits == nil {
 			val = text.Sub(poller, digits)
 		} else {
-			val = wtf8.OwnedBackedString(Transliterate(poller, f.digits, digits))
+			val = transliterateBacked(poller, f.digits, digits)
 		}
 		part := Part{
 			Type:  typ,
@@ -840,7 +844,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			}
 			parts = append(parts, Part{
 				Type:  "integer",
-				Value: wtf8.OwnedBackedString(b.String()),
+				Value: wtf8.FromBuilder(poller, &b),
 			})
 		} else {
 			needParts := 2*int64(numGroups) - 1
@@ -1096,26 +1100,33 @@ func (f *Formatter) ExceedsLimitsForIntegerDigits(minDigits, maxBytes, maxParts 
 // FormatToStringLimited formats x as a string bounded to at most maxBytes bytes.
 // It reports false when the formatted string would exceed maxBytes.
 func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxBytes int) (string, bool) {
+	s, ok := f.FormatToStringBacked(poller, x, maxBytes)
+	return s.Str, ok
+}
+
+// FormatToStringBacked is [Formatter.FormatToStringLimited] returning a BackedString with the
+// output's backing size.
+func (f *Formatter) FormatToStringBacked(poller poll.Poller, x Decimal, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes <= 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	r := f.format(poller, x, false, true, maxBytes, math.MaxInt)
 	if r.tooLarge {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
-	return stringLimited(poller, f.parts(poller, r), maxBytes)
+	return stringLimitedBacked(poller, f.parts(poller, r), maxBytes)
 }
 
 // partsString returns the concatenation of the values of parts, calling poller periodically over
 // long part slices.
 func partsString(poller poll.Poller, parts []Part) string {
-	s, _ := stringLimited(poller, parts, math.MaxInt)
-	return s
+	s, _ := stringLimitedBacked(poller, parts, math.MaxInt)
+	return s.Str
 }
 
-func stringLimited(poller poll.Poller, parts []Part, maxBytes int) (string, bool) {
+func stringLimitedBacked(poller poll.Poller, parts []Part, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	var b strings.Builder
 	for i, p := range parts {
@@ -1123,9 +1134,9 @@ func stringLimited(poller poll.Poller, parts []Part, maxBytes int) (string, bool
 			poller.Poll()
 		}
 		if len(p.Value.Str) > maxBytes-b.Len() {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		writeStringChunked(poller, &b, p.Value.Str)
 	}
-	return b.String(), true
+	return wtf8.FromBuilder(poller, &b), true
 }

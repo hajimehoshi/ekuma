@@ -63,7 +63,7 @@ func functionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) 
 		!b.TryWriteString(cx, nativeFuncSourceSuffix) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return wtf8.OwnedBackedString(string(b.String()))
+	return b.BackedString(cx)
 }
 
 func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {

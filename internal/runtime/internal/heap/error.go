@@ -43,7 +43,8 @@ func (e *Error) Error() string {
 		case errorKindWTF8:
 			e.msg = wtf8.ToClonedValidUTF8(poll.Noop{}, e.raw)
 		case errorKindErrorData:
-			e.msg = wtf8.ToClonedValidUTF8(poll.Noop{}, errorStackString(e.data, poll.Noop{}))
+			//ekuma:bounded-wtf8 canonical WTF-8 stack trace from formatStack
+			e.msg = wtf8.ToClonedValidUTF8(poll.Noop{}, wtf8.String(errorStackString(e.data, poll.Noop{}).Str))
 		case errorKindString:
 			e.msg = "uncaught " + wtf8.DisplayUTF8(e.raw)
 		case errorKindPrimitive:
@@ -93,7 +94,7 @@ func SpaceErrorOf(sp *Space, v Value) *Error {
 // ErrorData is the internal state of an error object that has a recorded stack trace.
 type ErrorData struct {
 	mu    sync.Mutex
-	stack wtf8.String
+	stack wtf8.BackedString
 
 	// pending is set until stack is formatted from name, msg and calls.
 	pending bool
@@ -124,7 +125,7 @@ func IsError(v Value) bool {
 	return v.IsObject() && v.o.class == ClassError
 }
 
-func errorStackString[P poll.Mode](d *ErrorData, p P) wtf8.String {
+func errorStackString[P poll.Mode](d *ErrorData, p P) wtf8.BackedString {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.pending {
@@ -150,13 +151,13 @@ func errorData(v Value) (*ErrorData, bool) {
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,
 // polling r during long source position scans.
-func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
+func (r *RealmPart) ErrorStack(v Value) (wtf8.BackedString, bool) {
 	if !IsError(v) {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	d, ok := ObjectExtState(v.o).(*ErrorData)
 	if !ok {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if r == nil {
 		return errorStackString(d, poll.Noop{}), true
@@ -230,7 +231,7 @@ func (b *stackText) addInt(n int) {
 	b.remaining = max(0, b.remaining-len(digits))
 }
 
-func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, limit int) wtf8.String {
+func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, limit int) wtf8.BackedString {
 	b := stackText{
 		remaining: limit,
 	}
@@ -249,8 +250,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		}
 		calls[i].write(poller, &b)
 	}
-	//ekuma:bounded-wtf8 canonical WTF-8 stack frames separated by ASCII
-	return wtf8.String(b.out.String())
+	return wtf8.FromBuilder(poller, &b.out)
 }
 
 // maxFrameName is the length in bytes up to which a stack trace shows a name.

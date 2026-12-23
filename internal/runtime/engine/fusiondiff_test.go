@@ -96,7 +96,7 @@ func snapshotErrorMode(cx *engine.ExecutionContext, v heap.Value, includeStack b
 		msg, _ := lookupString("message")
 		var locs []string
 		if stack, ok := cx.ErrorStack(v); ok {
-			locs = stackLocPattern.FindAllString(string(stack), -1)
+			locs = stackLocPattern.FindAllString(stack.Str, -1)
 		}
 		return fmt.Sprintf("%s:%q@%s", name, msg, strings.Join(locs, ","))
 	}

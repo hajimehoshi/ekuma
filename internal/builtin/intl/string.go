@@ -175,7 +175,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}
 			return cx.Call(baseCaseMethod(cx), value)
 		}
-		mapped, ok := wtf8.MapWellFormedLimited(cx, value.String(), maxStringLength, func(_ poll.Poller, s string, rem int) (string, bool) {
+		mapped, ok := wtf8.MapWellFormedLimited(cx, value.String(), maxStringLength, func(_ poll.Poller, s string, rem int) (wtf8.BackedString, bool) {
 			m := caseMapper{
 				src:   s,
 				upper: upper,
@@ -187,12 +187,12 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				m.mapLocale(cx, lang)
 			}
 			m.writeDefault(cx, len(s))
-			return m.out.String(), true
+			return wtf8.FromBuilder(cx, &m.out), true
 		})
 		if !ok {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewString(mapped)
+		return cx.NewBackedString(mapped)
 	}
 }
 

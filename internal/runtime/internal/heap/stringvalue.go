@@ -123,6 +123,23 @@ func (r *RealmPart) NewBackedString(s wtf8.BackedString) Value {
 	return r.NewStringBacked(wtf8.String(s.Str), s.Backing)
 }
 
+// NewStringBackedUnpolled returns s as a string value with a backing buffer of backingLen bytes without polling.
+func (r *RealmPart) NewStringBackedUnpolled(s wtf8.String, backingLen int) Value {
+	if backingLen <= len(s) || backingLen < limits.MinDetachBackingBytes {
+		return r.NewStringUnpolled(s)
+	}
+	if limits.ShouldDetach(len(s), backingLen) {
+		return r.NewStringUnpolled(wtf8.CloneUnpolled(s))
+	}
+	return r.newSlicedStringUnpolled(s, backingLen)
+}
+
+// NewBackedStringUnpolled returns s as a string value without polling, detaching or preserving its backing size as needed.
+func (r *RealmPart) NewBackedStringUnpolled(s wtf8.BackedString) Value {
+	//ekuma:bounded-wtf8 canonical WTF-8 or valid UTF-8 BackedString
+	return r.NewStringBackedUnpolled(wtf8.String(s.Str), s.Backing)
+}
+
 // CopyString returns the realm-independent string v.
 func (r *RealmPart) CopyString(v Value) Value {
 	return v
@@ -520,10 +537,7 @@ func (r *RealmPart) stringWithLength(s wtf8.String, n, backingLen int) Value {
 	return r.newNonASCIIStringWithLength(s, n)
 }
 
-func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
-	if len(s) > poll.Chunk {
-		return r.largeString(s, backingLen)
-	}
+func (r *RealmPart) newSmallSlicedString(s wtf8.String, backingLen int) Value {
 	a := &metaText{
 		kind:  KindString,
 		shape: sharedStringShape,
@@ -535,6 +549,20 @@ func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
 	a.tail.ext = &a.meta
 	a.textObject.objectTail = &a.tail
 	return Value{o: newText(&a.textObject)}
+}
+
+func (r *RealmPart) newSlicedStringUnpolled(s wtf8.String, backingLen int) Value {
+	if len(s) > poll.Chunk {
+		return r.stringWithLength(s, wtf8.LenUnpolled(s), backingLen)
+	}
+	return r.newSmallSlicedString(s, backingLen)
+}
+
+func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
+	if len(s) > poll.Chunk {
+		return r.largeString(s, backingLen)
+	}
+	return r.newSmallSlicedString(s, backingLen)
 }
 
 func (r *RealmPart) newSlicedNonASCIIStringWithLength(s wtf8.String, unitLen, backingLen int) Value {

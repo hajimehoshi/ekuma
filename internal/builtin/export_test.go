@@ -25,10 +25,14 @@ func FromHexCapForTest(cx *engine.ExecutionContext, sVal value.Value) int {
 }
 
 func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int, fLimited func(poller poll.Poller, s string, start, end, rem int) (string, bool)) (string, bool) {
-	return mapInChunksLimited(cx, s, limit, stringMapping{
-		fLimited: fLimited,
+	out, ok := mapInChunksLimited(cx, s, limit, stringMapping{
+		fLimited: func(poller poll.Poller, s string, start, end, rem int) (wtf8.BackedString, bool) {
+			res, ok := fLimited(poller, s, start, end, rem)
+			return wtf8.OwnedBackedString(res), ok
+		},
 		boundary: lastBoundary(unorm.NFD),
 	})
+	return out.Str, ok
 }
 
 var (

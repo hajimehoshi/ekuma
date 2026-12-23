@@ -53,29 +53,29 @@ func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) stri
 
 // MapWellFormedLimited is [MapWellFormed] bounded to at most limit output bytes.
 // It reports false when the result would exceed limit.
-func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poller, s string, remaining int) (string, bool)) (String, bool) {
+func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poller, s string, remaining int) (BackedString, bool)) (BackedString, bool) {
 	if limit < 0 {
-		return "", false
+		return BackedString{}, false
 	}
 	if len(s) == 0 {
-		return "", true
+		return BackedString{}, true
 	}
 	i := loneSurrogateIndex(p, s)
 	if i == len(s) {
 		out, ok := f(p, string(s), limit)
-		if !ok || len(out) > limit {
-			return "", false
+		if !ok || len(out.Str) > limit {
+			return BackedString{}, false
 		}
-		return String(out), true
+		return out, true
 	}
 	if limit < 3 {
-		return "", false
+		return BackedString{}, false
 	}
 	b := LimitedBuilder{Limit: limit}
 	if i > 0 {
 		out, ok := f(p, string(s[:i]), limit-b.Len())
-		if !ok || !b.TryWriteString(p, String(out)) {
-			return "", false
+		if !ok || !b.TryWriteString(p, String(out.Str)) {
+			return BackedString{}, false
 		}
 	}
 	s = s[i:]
@@ -87,7 +87,7 @@ func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poll
 		}
 		r, size := DecodeRune(s)
 		if !b.tryWriteRune(r) {
-			return "", false
+			return BackedString{}, false
 		}
 		s = s[size:]
 		if len(s) == 0 {
@@ -97,17 +97,16 @@ func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poll
 		if i > 0 {
 			rem := limit - b.Len()
 			if rem <= 0 {
-				return "", false
+				return BackedString{}, false
 			}
 			out, ok := f(p, string(s[:i]), rem)
-			if !ok || !b.TryWriteString(p, String(out)) {
-				return "", false
+			if !ok || !b.TryWriteString(p, String(out.Str)) {
+				return BackedString{}, false
 			}
 		}
 		s = s[i:]
 	}
-	res, _ := b.OwnString(p)
-	return res, true
+	return b.BackedString(p), true
 }
 
 // loneSurrogateIndex returns the offset of the first lone surrogate in s, or len(s).

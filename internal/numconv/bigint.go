@@ -166,12 +166,17 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 // [big.Int.Text] does. poller, which may be nil, is called between the steps of a long conversion
 // and may stop it by panicking.
 func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
+	return wtf8.FromASCII(FormatBigIntBacked(poller, x, radix).Str)
+}
+
+// FormatBigIntBacked is [FormatBigInt] returning a BackedString with the output's backing size.
+func FormatBigIntBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedString {
 	if x.BitLen() <= formatLeafBits {
 		//ekuma:bounded-stdlib input <= formatLeafBits bits
-		return wtf8.FromASCII(x.Text(radix))
+		return wtf8.OwnedBackedString(x.Text(radix))
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
-		return formatPow2Digits(poller, x, radix)
+		return formatPow2DigitsBacked(poller, x, radix)
 	}
 	var sb strings.Builder
 	size := int(float64(x.BitLen())/math.Log2(float64(radix))) + 2
@@ -190,11 +195,11 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 		poller.Poll()
 	}
 	formatBigDigits(poller, &sb, absOf(x), radix, digits, 0, &pows, &recips)
-	return wtf8.FromASCII(sb.String())
+	return wtf8.FromBuilder(poller, &sb)
 }
 
-// formatPow2Digits formats chunks of whole words whose bit lengths are also whole radix digits.
-func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
+// formatPow2DigitsBacked formats chunks of whole words whose bit lengths are also whole radix digits.
+func formatPow2DigitsBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedString {
 	shift := bits.TrailingZeros(uint(radix))
 	chunkWords := formatLeafBits / bits.UintSize / shift * shift
 	width := chunkWords * bits.UintSize / shift
@@ -225,7 +230,7 @@ func formatPow2Digits(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 			callPoll(poller)
 		}
 	}
-	return wtf8.FromASCII(sb.String())
+	return wtf8.FromBuilder(poller, &sb)
 }
 
 // formatBigDigits writes the digits of the non-negative x in the radix to sb, padded with zeros

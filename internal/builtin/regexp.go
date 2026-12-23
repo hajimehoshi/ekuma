@@ -301,9 +301,9 @@ func speciesConstructor(cx *engine.ExecutionContext, o *value.Object, def *value
 }
 
 // escapeRegExpPattern implements EscapeRegExpPattern.
-func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.String {
+func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.BackedString {
 	if src == "" {
-		return "(?:)"
+		return wtf8.OwnedBackedString("(?:)")
 	}
 	var needsEscape bool
 	for i := 0; i < len(src); {
@@ -319,7 +319,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		i = end
 	}
 	if !needsEscape {
-		return src
+		return wtf8.OwnedBackedString(string(src))
 	}
 	var b strings.Builder
 	b.Grow(min(len(src), mapChunk))
@@ -382,8 +382,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		}
 		b.WriteByte(c)
 	}
-	//ekuma:bounded-wtf8 canonical WTF-8 pattern with ASCII escapes
-	return wtf8.String(b.String())
+	return wtf8.FromBuilder(cx, &b)
 }
 
 // flagProps lists the flag accessors of RegExp.prototype in the order of the flags getter.
@@ -673,8 +672,8 @@ func regExpSource(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	}
 	src, _ := o.RegExpOriginal()
 	escaped := escapeRegExpPattern(cx, src)
-	checkStringLength(cx, len(escaped))
-	return cx.NewString(escaped)
+	checkStringLength(cx, len(escaped.Str))
+	return cx.NewBackedString(escaped)
 }
 
 func matchUnmodified(cx *engine.ExecutionContext, rx *value.Object, re *regexp.Regexp, s value.Value) (value.Value, bool) {
@@ -839,7 +838,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []va
 		}
 	}
 	if escaped, changed := regExpEscape(cx, v.String()); changed {
-		return cx.NewString(escaped)
+		return cx.NewBackedString(escaped)
 	}
 	return cx.CopyString(v)
 }
@@ -1085,7 +1084,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			if !named.IsUndefined() && hasDollar {
 				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
-				replacement, _ := rb.OwnString(cx)
+				replacement := rb.String()
 				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
 					next = -1
 				} else {
@@ -1550,9 +1549,9 @@ func writeRegExpHex4(b *strings.Builder, v uint16) {
 // Because every lone surrogate is escaped to ASCII and every unescaped span is already canonical
 // WTF-8 without lone surrogates, writing spans and ASCII escapes into a strings.Builder always
 // yields canonical WTF-8.
-func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
+func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString, bool) {
 	if len(s) == 0 {
-		return s, false
+		return wtf8.BackedString{}, false
 	}
 
 	var b strings.Builder
@@ -1614,14 +1613,13 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool
 	}
 
 	if !started {
-		return s, false
+		return wtf8.BackedString{}, false
 	}
 	if last < len(s) {
 		writeStringChunks(cx, &b, string(s[last:]))
 	}
 	checkStringLength(cx, b.Len())
-	//ekuma:bounded-wtf8 canonical WTF-8 input with ASCII escapes
-	return wtf8.String(b.String()), true
+	return wtf8.FromBuilder(cx, &b), true
 }
 
 // legacyStatic is a legacy static property of RegExp. Its accessors share it as their state.

@@ -853,7 +853,7 @@ func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value
 	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, form, string(str)) {
 		return cx.CopyString(s)
 	}
-	return cx.NewString(mapLimited(cx, str, normalizations[form]))
+	return cx.NewBackedString(mapLimited(cx, str, normalizations[form]))
 }
 
 func stringIsWellFormed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -1209,10 +1209,10 @@ func unitStrings(cx *engine.ExecutionContext, out []value.Value, s value.Value, 
 type stringMapping struct {
 	// f maps s[start:end], which begins and ends at boundaries, in the context of the rest of s.
 	// poller is called now and then while f maps a long part.
-	f func(poller poll.Poller, s string, start, end int) string
+	f func(poller poll.Poller, s string, start, end int) wtf8.BackedString
 
 	// fLimited is like f, bounded to at most limit output bytes.
-	fLimited func(poller poll.Poller, s string, start, end, limit int) (string, bool)
+	fLimited func(poller poll.Poller, s string, start, end, limit int) (wtf8.BackedString, bool)
 
 	// boundary returns the offset of the last boundary in s other than its start, or a number
 	// below 1 when there is none. The parts of a string between boundaries map independently.
@@ -1221,15 +1221,15 @@ type stringMapping struct {
 
 // upperMapping is the uppercase mapping without a language, which maps each character on its own.
 var upperMapping = stringMapping{
-	f: func(poller poll.Poller, s string, start, end int) string {
-		return xstrings.ToUpperCase(poller, s[start:end])
+	f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
+		return xstrings.ToUpperCaseBacked(poller, s[start:end])
 	},
 	boundary: runeBoundary,
 }
 
 // lowerMapping is the lowercase mapping without a language.
 var lowerMapping = stringMapping{
-	f:        xstrings.ToLowerCase,
+	f:        xstrings.ToLowerCaseBacked,
 	boundary: runeBoundary,
 }
 
@@ -1366,10 +1366,10 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 		}
 		orig := s.String()
 		mapped := mapLimited(cx, orig, m)
-		if len(orig) <= mapChunk && mapped == orig {
+		if len(orig) <= mapChunk && mapped.Str == string(orig) {
 			return cx.CopyString(s)
 		}
-		return cx.NewString(mapped)
+		return cx.NewBackedString(mapped)
 	}
 }
 
@@ -1384,8 +1384,8 @@ var normalizations = [...]stringMapping{
 // normalization returns the mapping to the normalization form.
 func normalization(form unorm.Form) stringMapping {
 	return stringMapping{
-		fLimited: func(poller poll.Poller, s string, start, end, limit int) (string, bool) {
-			return unorm.StringLimited(poller, form, s[start:end], limit)
+		fLimited: func(poller poll.Poller, s string, start, end, limit int) (wtf8.BackedString, bool) {
+			return unorm.StringLimitedBacked(poller, form, s[start:end], limit)
 		},
 		boundary: lastBoundary(form),
 	}
@@ -1414,22 +1414,22 @@ func runeBoundary(s string) int {
 const mapChunk = 1 << 16
 
 // mapInChunksLimited maps s with m, checking for an interruption between parts and enforcing limit.
-func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stringMapping) (string, bool) {
-	apply := func(start, end, rem int) (string, bool) {
+func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stringMapping) (wtf8.BackedString, bool) {
+	apply := func(start, end, rem int) (wtf8.BackedString, bool) {
 		if m.fLimited != nil {
 			return m.fLimited(cx, s, start, end, rem)
 		}
 		out := m.f(cx, s, start, end)
-		if len(out) > rem {
-			return "", false
+		if len(out.Str) > rem {
+			return wtf8.BackedString{}, false
 		}
 		return out, true
 	}
 	if len(s) == 0 {
-		return "", true
+		return wtf8.BackedString{}, true
 	}
 	if limit <= 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if len(s) <= mapChunk {
 		return apply(0, len(s), limit)
@@ -1440,31 +1440,31 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 	for len(s)-start > mapChunk {
 		rem := limit - b.Len()
 		if rem <= 0 {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		n := nextBoundary(s[start:], m.boundary)
 		out, ok := apply(start, start+n, rem)
-		if !ok || b.Len()+len(out) > limit {
-			return "", false
+		if !ok || b.Len()+len(out.Str) > limit {
+			return wtf8.BackedString{}, false
 		}
 		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
-		b.WriteString(out)
+		b.WriteString(out.Str)
 		start += n
 		cx.Poll()
 	}
 	if start < len(s) {
 		rem := limit - b.Len()
 		if rem <= 0 {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		out, ok := apply(start, len(s), rem)
-		if !ok || b.Len()+len(out) > limit {
-			return "", false
+		if !ok || b.Len()+len(out.Str) > limit {
+			return wtf8.BackedString{}, false
 		}
 		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
-		b.WriteString(out)
+		b.WriteString(out.Str)
 	}
-	return b.String(), true
+	return wtf8.FromBuilder(cx, &b), true
 }
 
 // nextBoundary returns the offset of a boundary in s, which is longer than mapChunk, other than
@@ -1482,8 +1482,8 @@ func nextBoundary(s string, boundary func(s string) int) int {
 
 // mapLimited is mapWellFormed, throwing a RangeError instead when the result would be longer than
 // MaxStringLength.
-func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.String {
-	mapped, ok := wtf8.MapWellFormedLimited(cx, s, limits.MaxStringLength, func(_ poll.Poller, part string, remaining int) (string, bool) {
+func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.BackedString {
+	mapped, ok := wtf8.MapWellFormedLimited(cx, s, limits.MaxStringLength, func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 		return mapInChunksLimited(cx, part, remaining, m)
 	})
 	if !ok {

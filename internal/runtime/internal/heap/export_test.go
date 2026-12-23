@@ -63,7 +63,7 @@ func HasOwnedText(v Value) bool {
 }
 
 func FormatStack(poller poll.Poller, name, msg wtf8.String, limit int) wtf8.String {
-	return formatStack(poller, name, msg, nil, limit)
+	return wtf8.String(formatStack(poller, name, msg, nil, limit).Str)
 }
 
 var (

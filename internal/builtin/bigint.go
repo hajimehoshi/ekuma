@@ -220,7 +220,7 @@ func bigIntToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	if radix < 2 || radix > 36 {
 		cx.ThrowRangeError("toString() radix must be between 2 and 36")
 	}
-	return cx.NewString(cx.BigIntToString(x, int(radix)))
+	return cx.NewBackedString(cx.BigIntToStringBacked(x, int(radix)))
 }
 
 func bigIntToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -287,10 +287,10 @@ func (o *Object) checkSetDequeText(d *DequeBuf) {
 	}
 }
 
-// ObjectClearBuilder detaches the string o from its builder.
-func ObjectClearBuilder(o *Object) {
+// clearBuilder detaches the string o from its builder.
+func (o *Object) clearBuilder() {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: ClearBuilder on non-string or short-string placeholder")
+		panic("storage: clearBuilder on non-string or short-string placeholder")
 	}
 	(*textObject)(unsafe.Pointer(o)).builder = nil
 }

@@ -807,12 +807,12 @@ func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
 	// without calling f with remaining == 0.
 	s := wtf8.String("aaa\xed\xa0\x80" + strings.Repeat("\u0344", 1<<14))
 	var calls int
-	_, ok := wtf8.MapWellFormedLimited(nil, s, 6, func(_ poll.Poller, part string, remaining int) (string, bool) {
+	_, ok := wtf8.MapWellFormedLimited(nil, s, 6, func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 		calls++
 		if remaining <= 0 {
 			t.Errorf("callback invoked with remaining = %d", remaining)
 		}
-		return part, true
+		return wtf8.OwnedBackedString(part), true
 	})
 	if ok {
 		t.Errorf("MapWellFormedLimited succeeded past exact limit")
@@ -824,22 +824,22 @@ func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
 
 func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 	hi := wtf8.String("\xed\xa0\x80")
-	identity := func(_ poll.Poller, part string, remaining int) (string, bool) {
+	identity := func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 		if len(part) > remaining {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
-		return part, true
+		return wtf8.OwnedBackedString(part), true
 	}
 
 	// Negative limit rejects empty, well-formed, and lone-surrogate inputs without calling f.
 	for _, in := range []wtf8.String{"", "abc", hi, "a" + hi} {
 		var calls int
-		got, ok := wtf8.MapWellFormedLimited(nil, in, -1, func(_ poll.Poller, part string, remaining int) (string, bool) {
+		got, ok := wtf8.MapWellFormedLimited(nil, in, -1, func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 			calls++
-			return part, true
+			return wtf8.OwnedBackedString(part), true
 		})
-		if ok || got != "" {
-			t.Errorf("MapWellFormedLimited(%q, -1) = (%q, %v), want (\"\", false)", in, got, ok)
+		if ok || got.Str != "" {
+			t.Errorf("MapWellFormedLimited(%q, -1) = (%q, %v), want (\"\", false)", in, got.Str, ok)
 		}
 		if calls != 0 {
 			t.Errorf("MapWellFormedLimited(%q, -1) called f %d times, want 0", in, calls)
@@ -847,29 +847,31 @@ func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 	}
 
 	// Zero limit accepts empty input and well-formed input mapped to empty, and rejects non-empty outputs and lone surrogates.
-	if got, ok := wtf8.MapWellFormedLimited(nil, "", 0, identity); !ok || got != "" {
-		t.Errorf("MapWellFormedLimited(\"\", 0) = (%q, %v), want (\"\", true)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "", 0, identity); !ok || got.Str != "" {
+		t.Errorf("MapWellFormedLimited(\"\", 0) = (%q, %v), want (\"\", true)", got.Str, ok)
 	}
-	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(poll.Poller, string, int) (string, bool) { return "", true }); !ok || got != "" {
-		t.Errorf("MapWellFormedLimited(\"abc\", 0, drop) = (%q, %v), want (\"\", true)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(poll.Poller, string, int) (wtf8.BackedString, bool) { return wtf8.BackedString{}, true }); !ok || got.Str != "" {
+		t.Errorf("MapWellFormedLimited(\"abc\", 0, drop) = (%q, %v), want (\"\", true)", got.Str, ok)
 	}
-	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(_ poll.Poller, part string, _ int) (string, bool) { return part, true }); ok || got != "" {
-		t.Errorf("MapWellFormedLimited(\"abc\", 0, copy) = (%q, %v), want (\"\", false)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(_ poll.Poller, part string, _ int) (wtf8.BackedString, bool) {
+		return wtf8.OwnedBackedString(part), true
+	}); ok || got.Str != "" {
+		t.Errorf("MapWellFormedLimited(\"abc\", 0, copy) = (%q, %v), want (\"\", false)", got.Str, ok)
 	}
 	var calls int
-	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi, 2, func(_ poll.Poller, part string, remaining int) (string, bool) {
+	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi, 2, func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 		calls++
-		return part, true
-	}); ok || got != "" {
-		t.Errorf("MapWellFormedLimited(a+hi, 2) = (%q, %v), want (\"\", false)", got, ok)
+		return wtf8.OwnedBackedString(part), true
+	}); ok || got.Str != "" {
+		t.Errorf("MapWellFormedLimited(a+hi, 2) = (%q, %v), want (\"\", false)", got.Str, ok)
 	}
 	if calls != 0 {
 		t.Errorf("MapWellFormedLimited(a+hi, 2) called f %d times, want 0", calls)
 	}
 
 	// math.MaxInt succeeds without signed-int overflow.
-	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi+"b", math.MaxInt, identity); !ok || got != "a"+hi+"b" {
-		t.Errorf("MapWellFormedLimited(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "a"+hi+"b")
+	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi+"b", math.MaxInt, identity); !ok || got.Str != string("a"+hi+"b") {
+		t.Errorf("MapWellFormedLimited(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got.Str, ok, "a"+hi+"b")
 	}
 }
 

@@ -31,8 +31,8 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 	b.TryWriteString(cx, prefix)
 	b.TryWriteString(cx, s)
 	b.TryWriteString(cx, suffix)
-	result, _ := b.OwnString(cx)
-	return result
+	//ekuma:bounded-wtf8 canonical WTF-8 from LimitedBuilder.BackedString
+	return wtf8.String(b.BackedString(cx).Str)
 }
 
 // [heap.ConcatCount] tracks repeated concatenations until a string is long enough
@@ -57,8 +57,9 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 			if len(y) > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(a))) {
 				cx.ThrowRangeError("invalid string length")
 			}
+			oldCap := sb.Room()
 			sb.WriteString(&cx.Poller, string(y))
-			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true)
+			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true, oldCap)
 		}
 		if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
 			if n == 0 {
@@ -71,8 +72,9 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 				return heap.Undefined
 			}
 			bytes := shortstrings.Bytes(data)
+			oldCap := sb.Room()
 			sb.Write(&cx.Poller, bytes[:n])
-			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true)
+			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true, oldCap)
 		}
 	}
 	if d := heap.DequeBuilder(heap.ValueRawObject(b)); d != nil {
@@ -84,8 +86,9 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 			if len(x) > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(b))) {
 				cx.ThrowRangeError("invalid string length")
 			}
+			oldCap := d.Cap()
 			d.Prepend(&cx.Poller, x)
-			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, true, x, "")
+			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, true, x, "", oldCap)
 		}
 		if data, n, ok := a.PackedShortString(); ok && shortstrings.IsASCII(data) {
 			if n == 0 {
@@ -96,8 +99,9 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 				return heap.Undefined
 			}
 			bytes := shortstrings.Bytes(data)
+			oldCap := d.Cap()
 			d.PrependBytes(&cx.Poller, bytes[:n])
-			return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(b), d, n, 0)
+			return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(b), d, n, 0, oldCap)
 		}
 	}
 	aN := a.StringByteLength()
@@ -153,8 +157,9 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 				nsb.WriteJoinedPair(&cx.Poller, y)
 				return heap.RealmNewTailString(cx.realmPart, nsb, false)
 			}
+			oldCap := sb.Room()
 			sb.WriteString(&cx.Poller, string(y))
-			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, heap.IsASCII(b, y))
+			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, heap.IsASCII(b, y), oldCap)
 		}
 		if d := heap.DequeBuilder(heap.ValueRawObject(a)); d != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
@@ -163,8 +168,9 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 				nd.AppendJoinedPair(&cx.Poller, y)
 				return heap.RealmNewDequeString(cx.realmPart, nd, false)
 			}
+			oldCap := d.Cap()
 			d.Append(&cx.Poller, y)
-			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(a), d, heap.IsASCII(b, y), "", y)
+			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(a), d, heap.IsASCII(b, y), "", y, oldCap)
 		}
 		ca = heap.ObjectExtConcatCount(heap.ValueRawObject(a))
 	}
@@ -176,8 +182,9 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 				nd.PrependJoinedPair(&cx.Poller, x)
 				return heap.RealmNewDequeString(cx.realmPart, nd, false)
 			}
+			oldCap := d.Cap()
 			d.Prepend(&cx.Poller, x)
-			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, heap.IsASCII(a, x), x, "")
+			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, heap.IsASCII(a, x), x, "", oldCap)
 		}
 		if heap.TailBuilder(heap.ValueRawObject(b)) != nil {
 			cb = heap.BufferAfter
@@ -260,12 +267,14 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.
 	}
 	n := aN + len(y)
 	if sb := heap.TailBuilder(heap.ValueRawObject(a)); sb != nil {
+		oldCap := sb.Room()
 		sb.Write(&cx.Poller, y)
-		return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true)
+		return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, true, oldCap)
 	}
 	if d := heap.DequeBuilder(heap.ValueRawObject(a)); d != nil {
+		oldCap := d.Cap()
 		d.AppendBytes(&cx.Poller, y)
-		return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(a), d, 0, len(y))
+		return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(a), d, 0, len(y), oldCap)
 	}
 	ca := heap.ObjectExtConcatCount(heap.ValueRawObject(a))
 	if n >= heap.MinBufferedLength && ca.Appends() >= heap.BufferAfter {
@@ -340,8 +349,9 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.
 	}
 	n := len(x) + bN
 	if d := heap.DequeBuilder(heap.ValueRawObject(b)); d != nil {
+		oldCap := d.Cap()
 		d.PrependBytes(&cx.Poller, x)
-		return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(b), d, len(x), 0)
+		return heap.RealmExtendDequeASCII(cx.realmPart, heap.ValueRawObject(b), d, len(x), 0, oldCap)
 	}
 	cb := heap.ObjectExtConcatCount(heap.ValueRawObject(b))
 	if n >= heap.MinBufferedLength && cb.Prepends() >= heap.BufferAfter {
@@ -507,25 +517,28 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 
 	first := heap.ValueRawObject(parts[0])
 	if sb := heap.TailBuilder(first); sb != nil {
+		oldCap := sb.Room()
 		ascii := true
 		for _, p := range parts[1:] {
 			s := heap.ValueRawString(p)
 			sb.WriteString(&cx.Poller, string(s))
 			ascii = ascii && heap.IsASCII(p, s)
 		}
-		return heap.RealmExtendTailString(cx.realmPart, first, sb, ascii)
+		return heap.RealmExtendTailString(cx.realmPart, first, sb, ascii, oldCap)
 	}
 	if len(parts) == 3 {
 		mid := heap.ValueRawObject(parts[1])
 		if d := heap.DequeBuilder(mid); d != nil {
+			oldCap := d.Cap()
 			pre := heap.ValueRawString(parts[0])
 			suf := heap.ValueRawString(parts[2])
 			d.Wrap(&cx.Poller, pre, suf)
-			return heap.RealmExtendDequeString(cx.realmPart, mid, d, heap.IsASCII(parts[0], pre) && heap.IsASCII(parts[2], suf), pre, suf)
+			return heap.RealmExtendDequeString(cx.realmPart, mid, d, heap.IsASCII(parts[0], pre) && heap.IsASCII(parts[2], suf), pre, suf, oldCap)
 		}
 	}
 	if end := heap.ValueRawObject(parts[len(parts)-1]); end != nil {
 		if d := heap.DequeBuilder(end); d != nil {
+			oldCap := d.Cap()
 			oldLen := d.Len()
 			ascii := true
 			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
@@ -536,7 +549,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			}
 			//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 			prepended := wtf8.String(d.Buf()[d.Start() : d.End()-oldLen])
-			return heap.RealmExtendDequeString(cx.realmPart, end, d, ascii, prepended, "")
+			return heap.RealmExtendDequeString(cx.realmPart, end, d, ascii, prepended, "", oldCap)
 		}
 	}
 	ca := heap.ObjectExtConcatCount(first)

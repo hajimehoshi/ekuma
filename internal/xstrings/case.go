@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // pollRunes is the number of characters that a case mapping reads between two calls of its poll
@@ -41,6 +42,11 @@ func (ranges caseTable) lookup(r rune) *caseRange {
 
 // ToUpperCase returns the full default uppercase mapping of a valid UTF-8 string.
 func ToUpperCase(poller poll.Poller, s string) string {
+	return mapCase(poller, s, 0, len(s), true).Str
+}
+
+// ToUpperCaseBacked is [ToUpperCase] returning a BackedString with the output's backing size.
+func ToUpperCaseBacked(poller poll.Poller, s string) wtf8.BackedString {
 	return mapCase(poller, s, 0, len(s), true)
 }
 
@@ -48,10 +54,15 @@ func ToUpperCase(poller poll.Poller, s string) string {
 // s must be valid UTF-8 and both offsets must be rune boundaries.
 // A non-nil poller may interrupt a long mapping.
 func ToLowerCase(poller poll.Poller, s string, start, end int) string {
+	return mapCase(poller, s, start, end, false).Str
+}
+
+// ToLowerCaseBacked is [ToLowerCase] returning a BackedString with the output's backing size.
+func ToLowerCaseBacked(poller poll.Poller, s string, start, end int) wtf8.BackedString {
 	return mapCase(poller, s, start, end, false)
 }
 
-func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
+func mapCase(poller poll.Poller, s string, start, end int, upper bool) wtf8.BackedString {
 	ranges := lowerCaseRanges
 	if upper {
 		ranges = upperCaseRanges
@@ -110,11 +121,11 @@ func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 		copied = i + utf8.RuneLen(r)
 	}
 	if copied == start {
-		return s[start:end]
+		return wtf8.OwnedBackedString(s[start:end])
 	}
 	//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 	b.WriteString(s[copied:end])
-	return b.String()
+	return wtf8.FromBuilder(poller, &b)
 }
 
 // isFinalSigma reports whether the character at byte offset i of s satisfies the Final_Sigma

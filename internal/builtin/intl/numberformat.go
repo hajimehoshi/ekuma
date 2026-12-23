@@ -313,7 +313,7 @@ func bigIntDecimal(cx *engine.ExecutionContext, x rtvalue.Value) number.Decimal 
 		return number.FromInteger(cx, strconv.FormatInt(i, 10))
 	}
 	// Only the formatted output is subject to the JavaScript string length limit.
-	return number.FromInteger(cx, string(numconv.FormatBigInt(cx, x.BigInt(), 10)))
+	return number.FromIntegerBacked(cx, numconv.FormatBigIntBacked(cx, x.BigInt(), 10))
 }
 
 // minBigIntDecimalDigits returns a conservative lower bound on the decimal digit count of x.
@@ -521,7 +521,7 @@ func numberFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []
 func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatRange")
 	x, y := nf.parseRangeArgs(cx, args, maxStringLength, math.MaxInt, true)
-	s, ok := nf.f.FormatRangeToStringLimited(cx, x, y, maxStringLength)
+	s, ok := nf.f.FormatRangeToStringBacked(cx, x, y, maxStringLength)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -606,14 +606,13 @@ func (nf *numberFormatData) resolvedOptions(cx *engine.ExecutionContext) rtvalue
 
 // formattedString returns the formatted string s, and throws a RangeError instead when it is
 // longer than MaxStringLength.
-func formattedString(cx *engine.ExecutionContext, s string) rtvalue.Value {
-	checkStringLength(cx, len(s))
-	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted number
-	return cx.NewString(wtf8.String(s))
+func formattedString(cx *engine.ExecutionContext, s wtf8.BackedString) rtvalue.Value {
+	checkStringLength(cx, len(s.Str))
+	return cx.NewBackedString(s)
 }
 
 func formatNumberString(cx *engine.ExecutionContext, nf *numberFormatData, x number.Decimal) rtvalue.Value {
-	s, ok := nf.f.FormatToStringLimited(cx, x, maxStringLength)
+	s, ok := nf.f.FormatToStringBacked(cx, x, maxStringLength)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}

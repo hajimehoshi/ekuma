@@ -1489,3 +1489,330 @@ func TestHostStringCopyOnEscape(t *testing.T) {
 	}
 	runtime.KeepAlive(&vm)
 }
+
+func TestHostInvalidUTF8NoBackingRetention(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	// Unpolled path (VM.ValueOf) and polled path (Global().Set, > 64 KiB) with invalid UTF-8
+	// that collapses into a > 4096 B repaired string.
+	for _, tc := range []struct {
+		name  string
+		input string
+		via   string
+	}{
+		{
+			name:  "ValueOf/collapsed-large",
+			input: strings.Repeat("a", 5000) + strings.Repeat("\xff", 128*1024),
+			via:   "valueOf",
+		},
+		{
+			name:  "ValueOf/small-slack",
+			input: strings.Repeat("a", 5000) + "\xff",
+			via:   "valueOf",
+		},
+		{
+			name:  "GlobalSet/polled-collapsed",
+			input: strings.Repeat("a", 5000) + strings.Repeat("\xff", 128*1024),
+			via:   "globalSet",
+		},
+		{
+			name:  "GlobalSet/polled-small-slack",
+			input: strings.Repeat("a", 70000) + "\xff",
+			via:   "globalSet",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var v ekuma.Value
+			if tc.via == "valueOf" {
+				v = vm.ValueOf(tc.input)
+				if err := vm.Global().Set(ctx, "s", v); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := vm.Global().Set(ctx, "s", tc.input); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				v, err = vm.Global().Get(ctx, "s")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			ekuma.CheckStringInvariants(v)
+			sub, err := runScript(ctx, &vm, "slice.js", "s.slice(0, 2000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ekuma.StringsAlias(v, sub) {
+				t.Errorf("%s: s.slice(0, 2000) aliased oversized backing buffer", tc.name)
+			}
+			// When the repaired string had slack builder capacity (> len), Value.String() must clone
+			// so Go callers do not retain the spare builder capacity.
+			if strings.HasSuffix(tc.name, "small-slack") {
+				if unsafe.StringData(v.String()) == ekuma.RawStringData(v) {
+					t.Errorf("%s: Value.String() aliased string with oversized builder backing", tc.name)
+				}
+			}
+		})
+	}
+}
+
+func TestNonExclusiveConcatPreservesBacking(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("StringBuf/small-detached-on-fork", func(t *testing.T) {
+		var vm ekuma.VM
+		// Grow a StringBuf past 4096 B capacity while keeping prev <= 4096 B (3332 B in a >= 4608 B buf).
+		if _, err := runScript(ctx, &vm, "small_sb.js", `
+			var s = "a".repeat(32);
+			for (let i = 0; i < 6; i++) s += "b".repeat(550);
+			var prev = s;
+			var next = s + "z";
+		`); err != nil {
+			t.Fatal(err)
+		}
+		prev, err := vm.Global().Get(ctx, "prev")
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := vm.Global().Get(ctx, "next")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.CheckStringInvariants(prev)
+		ekuma.CheckStringInvariants(next)
+		if ekuma.StringsAlias(next, prev) {
+			t.Error("small prev still aliased oversized StringBuf after non-exclusive concat")
+		}
+	})
+
+	t.Run("StringBuf/large-no-realloc-and-realloc", func(t *testing.T) {
+		for _, suffixLen := range []int{1, 65536} {
+			var vm ekuma.VM
+			src := fmt.Sprintf(`
+				var s = "a".repeat(32);
+				for (let i = 0; i < 10; i++) s += "b".repeat(500);
+				var prev = s;
+				var next = s + "z".repeat(%d);
+				var sub = prev.slice(0, 2000);
+			`, suffixLen)
+			if _, err := runScript(ctx, &vm, "large_sb.js", src); err != nil {
+				t.Fatal(err)
+			}
+			prev, err := vm.Global().Get(ctx, "prev")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub, err := vm.Global().Get(ctx, "sub")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ekuma.CheckStringInvariants(prev)
+			if ekuma.StringsAlias(prev, sub) {
+				t.Errorf("suffixLen=%d: prev.slice(0, 2000) aliased prev backing", suffixLen)
+			}
+			if unsafe.StringData(prev.String()) == ekuma.RawStringData(prev) {
+				t.Errorf("suffixLen=%d: prev.String() aliased oversized StringBuf backing", suffixLen)
+			}
+		}
+	})
+
+	t.Run("DequeBuf/prepend-and-template", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			code string
+		}{
+			{
+				name: "prepend-small",
+				code: `
+					var s = "a".repeat(32);
+					for (let i = 0; i < 6; i++) s = "b".repeat(550) + s;
+					var prev = s;
+					var next = "z" + s;
+					var sub = prev.slice(0, 1000);
+				`,
+			},
+			{
+				name: "prepend-large",
+				code: `
+					var s = "a".repeat(32);
+					for (let i = 0; i < 10; i++) s = "b".repeat(500) + s;
+					var prev = s;
+					var next = "z" + s;
+					var sub = prev.slice(0, 2000);
+				`,
+			},
+			{
+				name: "prepend-large-realloc",
+				code: `
+					var s = "a".repeat(32);
+					for (let i = 0; i < 10; i++) s = "b".repeat(500) + s;
+					var prev = s;
+					var next = "z".repeat(65536) + s;
+					var sub = prev.slice(0, 2000);
+				`,
+			},
+			{
+				name: "template-large",
+				code: `
+					var s = "a".repeat(32);
+					for (let i = 0; i < 10; i++) s = "b".repeat(250) + s + "c".repeat(250);
+					var prev = s;
+					var next = ` + "`pre${s}suf`" + `;
+					var sub = prev.slice(0, 2000);
+				`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				if _, err := runScript(ctx, &vm, tc.name+".js", tc.code); err != nil {
+					t.Fatal(err)
+				}
+				prev, err := vm.Global().Get(ctx, "prev")
+				if err != nil {
+					t.Fatal(err)
+				}
+				next, err := vm.Global().Get(ctx, "next")
+				if err != nil {
+					t.Fatal(err)
+				}
+				sub, err := vm.Global().Get(ctx, "sub")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ekuma.CheckStringInvariants(prev)
+				ekuma.CheckStringInvariants(next)
+				if strings.Contains(tc.name, "small") {
+					if ekuma.StringsAlias(next, prev) {
+						t.Errorf("%s: small prev still aliased DequeBuf", tc.name)
+					}
+				} else {
+					if ekuma.StringsAlias(prev, sub) {
+						t.Errorf("%s: prev.slice() aliased prev backing", tc.name)
+					}
+					if unsafe.StringData(prev.String()) == ekuma.RawStringData(prev) {
+						t.Errorf("%s: prev.String() aliased oversized DequeBuf backing", tc.name)
+					}
+				}
+			})
+		}
+	})
+}
+
+func TestBuilderStringProducersNoBackingRetention(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	// Register a Go function with a > 4096 B name to exercise functionSourceTextLimited.
+	longFn := vm.FuncOf(strings.Repeat("f", 5000), func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		return ekuma.Undefined(), nil
+	})
+	if err := vm.Global().Set(ctx, "longFn", longFn); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a valid BCP 47 locale with > 4096 B of distinct 8-char variants.
+	var variantParts []string
+	for i := range 600 {
+		variantParts = append(variantParts, fmt.Sprintf("var%05d", i))
+	}
+	if err := vm.Global().Set(ctx, "longLocale", "en-"+strings.Join(variantParts, "-")); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		expr        string
+		expectClone bool
+	}{
+		{
+			name:        "RegExp.prototype.source",
+			expr:        `new RegExp("a".repeat(5000) + "/").source`,
+			expectClone: true,
+		},
+		{
+			name:        "RegExp.escape",
+			expr:        `RegExp.escape("a".repeat(5000) + ".")`,
+			expectClone: true,
+		},
+		{
+			name:        "Error.prototype.stack",
+			expr:        `new Error("a".repeat(5000)).stack`,
+			expectClone: true,
+		},
+		{
+			name:        "String.prototype.toUpperCase",
+			expr:        `("é" + "a".repeat(5000)).toUpperCase()`,
+			expectClone: true,
+		},
+		{
+			name:        "String.prototype.toLowerCase",
+			expr:        `("É" + "A".repeat(5000)).toLowerCase()`,
+			expectClone: true,
+		},
+		{
+			name:        "String.prototype.toLocaleUpperCase",
+			expr:        `("i" + "a".repeat(5000)).toLocaleUpperCase("tr")`,
+			expectClone: true,
+		},
+		{
+			name:        "String.prototype.toLocaleLowerCase",
+			expr:        `("I" + "A".repeat(5000)).toLocaleLowerCase("tr")`,
+			expectClone: true,
+		},
+		{
+			name: "String.prototype.normalize",
+			expr: `("e\u0301".repeat(3000)).normalize("NFC")`,
+		},
+		{
+			name:        "Function.prototype.toString",
+			expr:        `longFn.toString()`,
+			expectClone: true,
+		},
+		{
+			name:        "BigInt.prototype.toString/dec",
+			expr:        `((1n << 40000n) + 1n).toString(10)`,
+			expectClone: true,
+		},
+		{
+			name:        "BigInt.prototype.toString/hex",
+			expr:        `((1n << 40000n) + 1n).toString(16)`,
+			expectClone: true,
+		},
+		{
+			name:        "Intl.NumberFormat.prototype.format",
+			expr:        `new Intl.NumberFormat("en-US").format((1n << 40000n) + 1n)`,
+			expectClone: true,
+		},
+		{
+			name:        "Intl.Locale.prototype.variants",
+			expr:        `new Intl.Locale(longLocale).variants`,
+			expectClone: true,
+		},
+		{
+			name: "Intl.Locale.prototype.baseName",
+			expr: `new Intl.Locale(longLocale).baseName`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := runScript(ctx, &vm, "producer.js", "globalThis.__v = ("+tc.expr+"); globalThis.__v")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ekuma.CheckStringInvariants(v)
+			sub, err := runScript(ctx, &vm, "slice.js", "globalThis.__v.slice(0, 2000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ekuma.StringsAlias(v, sub) {
+				t.Errorf("%s: slice(0, 2000) aliased oversized backing buffer", tc.name)
+			}
+			if tc.expectClone && unsafe.StringData(v.String()) == ekuma.RawStringData(v) {
+				t.Errorf("%s: Value.String() aliased string with oversized builder backing", tc.name)
+			}
+		})
+	}
+}

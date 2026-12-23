@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // chunk is the number of bytes of a string that String normalizes in one step when the string
@@ -31,14 +32,20 @@ func String(poller poll.Poller, form Form, s string) string {
 // StringLimited returns the well-formed string s in the normalization form, or false when the
 // result would exceed maxBytes bytes.
 func StringLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
+	out, ok := StringLimitedBacked(poller, form, s, maxBytes)
+	return out.Str, ok
+}
+
+// StringLimitedBacked is [StringLimited] returning a BackedString with the output's backing size.
+func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if s == "" {
-		return "", true
+		return wtf8.BackedString{}, true
 	}
 	if maxBytes == 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	var b strings.Builder
 	for {
@@ -54,22 +61,22 @@ func StringLimited(poller poll.Poller, form Form, s string, maxBytes int) (strin
 		}
 		rem := maxBytes - b.Len()
 		if rem <= 0 {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		part, ok := normalizePartLimited(poller, form, s[:n], rem)
 		if !ok {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
-		if len(part) > maxBytes-b.Len() {
-			return "", false
+		if len(part.Str) > maxBytes-b.Len() {
+			return wtf8.BackedString{}, false
 		}
-		b.WriteString(part)
+		b.WriteString(part.Str)
 		s = s[n:]
 		if s == "" {
-			return b.String(), true
+			return wtf8.FromBuilder(poller, &b), true
 		}
 		if b.Len() >= maxBytes {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		if poller != nil {
 			poller.Poll()
@@ -100,21 +107,21 @@ func cut(poller poll.Poller, form Form, s string) int {
 
 // normalizePartLimited returns the well-formed string s, which begins and ends at boundaries,
 // in the normalization form, or false when the result would exceed maxBytes bytes.
-func normalizePartLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
+func normalizePartLimited(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if s == "" {
-		return "", true
+		return wtf8.BackedString{}, true
 	}
 	if maxBytes == 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if QuickCheck(poller, form, s) {
 		if len(s) > maxBytes {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
-		return s, true
+		return wtf8.OwnedBackedString(s), true
 	}
 	return normalizeRunsLimited(poller, form, s, maxBytes)
 }
@@ -174,15 +181,15 @@ func (c normChar) ccc() uint8 {
 
 // normalizeRunsLimited returns the well-formed string s in the normalization form by the algorithm
 // of UAX #15, or false when the result would exceed maxBytes bytes.
-func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
+func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	if s == "" {
-		return "", true
+		return wtf8.BackedString{}, true
 	}
 	if maxBytes == 0 {
-		return "", false
+		return wtf8.BackedString{}, false
 	}
 	var stackChars [64]normChar
 	var chars []normChar
@@ -220,7 +227,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 			}
 		}
 		if minFinalBytes > int64(maxBytes) {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 	}
 	orderCanonically(poller, chars)
@@ -234,7 +241,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 		}
 		rl := utf8.RuneLen(c.r())
 		if rl > maxBytes-totalBytes {
-			return "", false
+			return wtf8.BackedString{}, false
 		}
 		totalBytes += rl
 	}
@@ -246,7 +253,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 		}
 		b.WriteRune(c.r())
 	}
-	return b.String(), true
+	return wtf8.FromBuilder(poller, &b), true
 }
 
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {

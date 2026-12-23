@@ -202,6 +202,9 @@ func (cx *ExecutionContext) toStringValue(v heap.Value) heap.Value {
 	if v.IsNumber() {
 		return cx.Quiet().NumberToString(v.Number())
 	}
+	if v.IsBigInt() {
+		return cx.NewBackedString(cx.BigIntToStringBacked(v, 10))
+	}
 	return cx.NewString(cx.ToString(v))
 }
 
