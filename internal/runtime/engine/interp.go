@@ -1472,6 +1472,33 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			curFr = ag.frames.top()
 			curFr.pc = pc
 			f, argc, ret = heap.ValueRawObject(regs[b]), int(i.C), i.A
+			if f != nil {
+				c := &fp.Caches()[site]
+				if e2 := c.Second(); e2.Kind() == heap.CacheSimpleCtor && e2.Holder() == f &&
+					heap.ObjectShape(f) == c.Shape() && e2.Epoch() == heap.SpaceProtoEpoch(&ag.space) &&
+					!heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames &&
+					heap.ValueRawObject(heap.ObjectRaw(f).Slot(int(c.Slot()))) == c.Holder() {
+					finalShape := e2.Next()
+					var inst *heap.Object
+					switch arity := e2.Slot(); {
+					case arity == 2 && argc >= 2:
+						inst = heap.NewSimpleInstance2(finalShape, regs[b+2], regs[b+3])
+					case arity == 1 && argc >= 1:
+						inst = heap.NewSimpleInstance1(finalShape, regs[b+2])
+					case arity == 3 && argc >= 3:
+						inst = heap.NewSimpleInstance3(finalShape, regs[b+2], regs[b+3], regs[b+4])
+					case arity == 4 && argc >= 4:
+						inst = heap.NewSimpleInstance4(finalShape, regs[b+2], regs[b+3], regs[b+4], regs[b+5])
+					default:
+						inst = heap.NewSimpleInstance(finalShape, heap.ObjectFn(f).Code().SimpleCtor(), regs[b+2:b+2+argc])
+					}
+					if validateExec {
+						ag.active.checkSimpleCtorInstance(fp, pc-2, heap.ObjectFn(f).Code(), f, c.Next(), c.Holder(), finalShape, inst)
+					}
+					regs[ret] = heap.RawObjectValue(inst)
+					goto afterSimpleNew
+				}
+			}
 			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && !heap.ObjectFn(f).IsDerived() {
 				// The common case: a plain constructor function, whose prototype property is cached.
 				fnCode := heap.ObjectFn(f).Code()
@@ -1508,6 +1535,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
 					}
 					if finalShape != nil {
+						if heap.ObjectShape(f) == c.Shape() && c.Kind() == heap.CacheOwn && heap.ValueRawObject(proto) == c.Holder() {
+							heap.RealmCacheSimpleCtor(fp.Realm(), c, f, finalShape, heap.SpaceProtoEpoch(&ag.space), sc.DirectArity(finalShape))
+						}
 						inst := heap.NewSimpleInstance(finalShape, sc, regs[b+2:b+2+argc])
 						if validateExec {
 							ag.active.checkSimpleCtorInstance(fp, pc-2, fnCode, f, shape, heap.ValueRawObject(proto), finalShape, inst)
@@ -1603,6 +1633,26 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					i = next
 					pc++
 					goto opNew
+				}
+				if next.Op == bytecode.OpGetGlobal && !next.FuseNext() && !next.FuseCompound() {
+					gc := &fp.Globals()[next.C]
+					if h := gc.Holder(); h != nil && heap.ObjectShape(h) == gc.Shape() {
+						if validateExec {
+							ag.checkStep(fp, pc, slices.Clip(regs))
+							ag.active.checkGlobalHit(fp, pc, fp.Keys()[next.B], gc, false)
+						}
+						regs[next.A] = *gc.Ref()
+						pc++
+						continue
+					}
+				}
+				if next.Op == bytecode.OpMove {
+					if validateExec {
+						ag.checkStep(fp, pc, slices.Clip(regs))
+					}
+					regs[next.A] = regs[next.B]
+					pc++
+					continue
 				}
 				break
 			}

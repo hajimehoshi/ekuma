@@ -835,6 +835,94 @@ func ctorFalsyDefault(v, def Value) Value {
 	return def
 }
 
+// NewSimpleInstance1 creates a 1-slot instance directly at finalShape (with no extra slots).
+func NewSimpleInstance1(finalShape *Shape, v0 Value) *Object {
+	if v0.o == numberObject {
+		w := &objectWithNums[[1]float64]{
+			kind:    KindObject,
+			flags:   objPackedNumSlots,
+			length:  1 | 1<<16,
+			shape:   finalShape.packedNumShape(),
+			storage: [1]float64{v0.n},
+		}
+		return &w.Object
+	}
+	w := &objectWith[[1]Value]{
+		kind:    KindObject,
+		pinned:  pinnedSlots | pinnedElems,
+		shape:   finalShape,
+		storage: [1]Value{v0},
+	}
+	w.initInlineSlots(&w.storage[0], 1, 1)
+	return &w.Object
+}
+
+// NewSimpleInstance2 creates a 2-slot instance directly at finalShape (with no extra slots).
+func NewSimpleInstance2(finalShape *Shape, v0, v1 Value) *Object {
+	if v0.o == numberObject && v1.o == numberObject {
+		w := &objectWithNums[[2]float64]{
+			kind:    KindObject,
+			flags:   objPackedNumSlots,
+			length:  2 | 2<<16,
+			shape:   finalShape.packedNumShape(),
+			storage: [2]float64{v0.n, v1.n},
+		}
+		return &w.Object
+	}
+	w := &objectWith[[2]Value]{
+		kind:    KindObject,
+		pinned:  pinnedSlots | pinnedElems,
+		shape:   finalShape,
+		storage: [2]Value{v0, v1},
+	}
+	w.initInlineSlots(&w.storage[0], 2, 2)
+	return &w.Object
+}
+
+// NewSimpleInstance3 creates a 3-slot instance directly at finalShape (with no extra slots).
+func NewSimpleInstance3(finalShape *Shape, v0, v1, v2 Value) *Object {
+	if v0.o == numberObject && v1.o == numberObject && v2.o == numberObject {
+		w := &objectWithNums[[3]float64]{
+			kind:    KindObject,
+			flags:   objPackedNumSlots,
+			length:  3 | 3<<16,
+			shape:   finalShape.packedNumShape(),
+			storage: [3]float64{v0.n, v1.n, v2.n},
+		}
+		return &w.Object
+	}
+	w := &objectWith[[3]Value]{
+		kind:    KindObject,
+		pinned:  pinnedSlots | pinnedElems,
+		shape:   finalShape,
+		storage: [3]Value{v0, v1, v2},
+	}
+	w.initInlineSlots(&w.storage[0], 3, 3)
+	return &w.Object
+}
+
+// NewSimpleInstance4 creates a 4-slot instance directly at finalShape (with no extra slots).
+func NewSimpleInstance4(finalShape *Shape, v0, v1, v2, v3 Value) *Object {
+	if v0.o == numberObject && v1.o == numberObject && v2.o == numberObject && v3.o == numberObject {
+		w := &objectWithNums[[4]float64]{
+			kind:    KindObject,
+			flags:   objPackedNumSlots,
+			length:  4 | 4<<16,
+			shape:   finalShape.packedNumShape(),
+			storage: [4]float64{v0.n, v1.n, v2.n, v3.n},
+		}
+		return &w.Object
+	}
+	w := &objectWith[[4]Value]{
+		kind:    KindObject,
+		pinned:  pinnedSlots | pinnedElems,
+		shape:   finalShape,
+		storage: [4]Value{v0, v1, v2, v3},
+	}
+	w.initInlineSlots(&w.storage[0], 4, 4)
+	return &w.Object
+}
+
 // NewSimpleInstance creates an instance directly at finalShape with fields populated from args.
 func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object {
 	fields := sc.fields

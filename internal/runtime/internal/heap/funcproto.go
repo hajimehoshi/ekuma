@@ -98,6 +98,15 @@ func (sc *simpleCtor) CachedEpoch() uint64    { return sc.cachedEpoch }
 func (sc *simpleCtor) FieldCount() int        { return len(sc.fields) }
 func (sc *simpleCtor) FieldKey(i int) *Object { return sc.fields[i].key }
 
+// DirectArity returns the direct-parameter field count (1..4) when finalShape has no extra slots
+// and every field is copied directly from its matching parameter, or 0 otherwise.
+func (sc *simpleCtor) DirectArity(finalShape *Shape) int32 {
+	if finalShape.extraSlots == 0 && sc.fastKind == simpleCtorDirectParams && len(sc.fields) >= 1 && len(sc.fields) <= 4 {
+		return int32(len(sc.fields))
+	}
+	return 0
+}
+
 func newSimpleCtor(fields []ctorField) *simpleCtor {
 	sc := &simpleCtor{fields: fields}
 	if len(fields) >= 1 && len(fields) <= 4 {

@@ -27,6 +27,10 @@ const (
 
 	// CacheAdd: a store adds the property and moves the receiver to the shape next.
 	CacheAdd
+
+	// CacheSimpleCtor: secondary entry on an OpNew site caching a resolved simple constructor.
+	// Its shape stays nil so property cache lookups ignore it.
+	CacheSimpleCtor
 )
 
 // CacheEntry is what an inline cache remembers about one receiver shape.
@@ -233,6 +237,20 @@ func RealmCacheInstanceShape(r *RealmPart, c *PropCache, proto *Object, next *Sh
 		return
 	}
 	c.setInstanceShape(proto, next)
+}
+
+// RealmCacheSimpleCtor records a resolved simple constructor on c's secondary entry.
+func RealmCacheSimpleCtor(r *RealmPart, c *PropCache, ctor *Object, finalShape *Shape, epoch uint64, directArity int32) {
+	if c == nil || c.first.kind != CacheOwn || !r.canCacheObject(ctor) || !r.canCacheShape(finalShape) {
+		return
+	}
+	c.second = CacheEntry{
+		kind:   CacheSimpleCtor,
+		slot:   directArity,
+		holder: ctor,
+		epoch:  epoch,
+		next:   finalShape,
+	}
 }
 
 // RealmCacheAbsent records that a receiver with shape s has no property of the cached name.
