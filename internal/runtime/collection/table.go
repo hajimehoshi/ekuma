@@ -94,6 +94,9 @@ type Table struct {
 	// head is the number of leading entries that are all deleted.
 	head int
 
+	// fastLimit caches min(capacity(), MaxEntries()) for fast insertion bounds checks.
+	fastLimit int
+
 	// indexed says that slots, strs and objs locate every live entry by its key. Only an
 	// indexed table keeps its entries in blocks.
 	indexed bool
@@ -202,9 +205,13 @@ func (t *Table) capacity() int {
 
 func (t *Table) nextCapacity() int {
 	if t.blocks == nil && len(t.small) < blockSize {
-		return min(max(4, 2*len(t.small)), blockSize)
+		return min(max(4, 4*len(t.small)), blockSize)
 	}
 	return t.capacity() + blockSize
+}
+
+func (t *Table) updateFastLimit() {
+	t.fastLimit = min(t.capacity(), MaxEntries())
 }
 
 func (t *Table) grow(next int) {
@@ -217,6 +224,7 @@ func (t *Table) grow(next int) {
 		t.small = nil
 	}
 	t.blocks = append(t.blocks, new([blockSize]entry))
+	t.updateFastLimit()
 }
 
 // resizeSmall moves the entries of a table without blocks to storage with room for n entries.
@@ -226,6 +234,7 @@ func (t *Table) resizeSmall(n int) {
 	//ekuma:bounded-bulk bounded by blockSize (128)
 	copy(small, t.small[:t.n])
 	t.small = small
+	t.updateFastLimit()
 }
 
 // resizeStorage replaces the entry storage without changing the entries. Only the
@@ -255,6 +264,7 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 		blocks[i] = new([blockSize]entry)
 	}
 	t.small, t.blocks = nil, blocks
+	t.updateFastLimit()
 }
 
 // generation is a period of the life of a table between two compactions.
@@ -337,26 +347,74 @@ func (t *Table) find(poller poll.Poller, k heap.Value) int {
 		return t.scan(poller, k)
 	}
 	if k.IsNumber() {
-		if len(t.slots) == 0 {
+		slots := t.slots
+		if len(slots) == 0 {
 			return -1
 		}
 		n := numberKey(k.Number())
-		i, _ := t.probeNumber(n, hashNumber(n))
-		return i
-	}
-	if data, n, ok := k.PackedShortString(); ok {
-		if len(t.slots) == 0 {
-			return -1
+		h := hashNumber(n)
+		small, blocks := t.small, t.blocks
+		mask := uint32(len(slots) - 1)
+		//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+		for s := h & mask; ; s = (s + 1) & mask {
+			sl := slots[s]
+			if sl.index == 0 {
+				return -1
+			}
+			if sl.index < 0 || sl.hash != h {
+				continue
+			}
+			idx := int(sl.index - 1)
+			if a := entryAt(small, blocks, idx).key; a.IsNumber() && math.Float64bits(a.Number()) == n {
+				return idx
+			}
 		}
-		i, _ := t.probeShortString(data, n, hashShortString(data, n))
-		return i
 	}
 	if x, ok := k.BigInt64(); ok {
-		if len(t.slots) == 0 {
+		slots := t.slots
+		if len(slots) == 0 {
 			return -1
 		}
-		i, _ := t.probeBigInt64(x, hashBigInt64(x))
-		return i
+		h := hashBigInt64(x)
+		small, blocks := t.small, t.blocks
+		mask := uint32(len(slots) - 1)
+		//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+		for s := h & mask; ; s = (s + 1) & mask {
+			sl := slots[s]
+			if sl.index == 0 {
+				return -1
+			}
+			if sl.index < 0 || sl.hash != h {
+				continue
+			}
+			idx := int(sl.index - 1)
+			if y, ok := entryAt(small, blocks, idx).key.BigInt64(); ok && y == x {
+				return idx
+			}
+		}
+	}
+	if data, n, ok := k.PackedShortString(); ok {
+		slots := t.slots
+		if len(slots) == 0 {
+			return -1
+		}
+		h := hashShortString(data, n)
+		small, blocks := t.small, t.blocks
+		mask := uint32(len(slots) - 1)
+		//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+		for s := h & mask; ; s = (s + 1) & mask {
+			sl := slots[s]
+			if sl.index == 0 {
+				return -1
+			}
+			if sl.index < 0 || sl.hash != h {
+				continue
+			}
+			idx := int(sl.index - 1)
+			if b, length, ok := entryAt(small, blocks, idx).key.PackedShortString(); ok && b == data && length == n {
+				return idx
+			}
+		}
 	}
 	return t.findSlow(poller, k)
 }
@@ -689,13 +747,30 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 		if e.deleted() {
 			continue
 		}
-		t.chargeKey(poller, e.key)
-		if hashed(e.key) {
+		var h uint32
+		isHashed := true
+		switch {
+		case e.key.IsNumber():
+			h = hashNumber(math.Float64bits(e.key.Number()))
+		default:
+			if x, ok := e.key.BigInt64(); ok {
+				h = hashBigInt64(x)
+			} else if data, n, ok := e.key.PackedShortString(); ok {
+				h = hashShortString(data, n)
+			} else {
+				t.chargeKey(poller, e.key)
+				if hashed(e.key) {
+					h = hashKey(poller, e.key)
+				} else {
+					isHashed = false
+				}
+			}
+		}
+		if isHashed {
 			if t.slots == nil {
 				t.slots = emptySlots(poller, oldSlots, slotCount(min(t.capacity(), maxEntries)))
 				mask = uint32(len(t.slots) - 1)
 			}
-			h := hashKey(poller, e.key)
 			s := h & mask
 			//ekuma:bounded-loop inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
 			for t.slots[s].index != 0 {
@@ -717,7 +792,7 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	old := t.slots
 	want := slotCount(min(capacity, maxEntries))
-	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
+	if len(old) > 0 && len(old) <= 512 && want < 4*len(old) {
 		want = 4 * len(old)
 	}
 	slots := emptySlots(poller, nil, want)
@@ -726,7 +801,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
 		}
-		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
+		if sl.index <= 0 {
 			continue
 		}
 		s := sl.hash & mask
@@ -779,7 +854,12 @@ func (t *Table) findEmptySlot(h uint32) uint32 {
 func (t *Table) Set(poller poll.Poller, k, v heap.Value) bool {
 	if !t.indexed {
 		if i := t.scan(poller, k); i >= 0 {
-			t.at(i).value = v
+			e := t.at(i)
+			if e.value.IsNumber() && v.IsNumber() {
+				heap.ValueUpdateNumber(&e.value, v.Number())
+			} else {
+				e.value = v
+			}
 			return true
 		}
 		return t.appendSmall(poller, k, v)
@@ -787,11 +867,11 @@ func (t *Table) Set(poller poll.Poller, k, v heap.Value) bool {
 	if k.IsNumber() {
 		return t.setNumber(poller, k, v)
 	}
-	if data, n, ok := k.PackedShortString(); ok {
-		return t.setShortString(poller, k, data, n, v)
-	}
 	if x, ok := k.BigInt64(); ok {
 		return t.setBigInt64(poller, k, x, v)
+	}
+	if data, n, ok := k.PackedShortString(); ok {
+		return t.setShortString(poller, k, data, n, v)
 	}
 	return t.setSlow(poller, k, v)
 }
@@ -814,7 +894,7 @@ func (t *Table) setNumber(poller poll.Poller, k, v heap.Value) bool {
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.capacity() && t.live < MaxEntries() {
+			if t.n < t.fastLimit {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   ck,
@@ -843,7 +923,11 @@ func (t *Table) setNumber(poller poll.Poller, k, v heap.Value) bool {
 		idx := int(sl.index - 1)
 		e := entryAt(small, blocks, idx)
 		if e.key.IsNumber() && math.Float64bits(e.key.Number()) == n {
-			e.value = v
+			if e.value.IsNumber() && v.IsNumber() {
+				heap.ValueUpdateNumber(&e.value, v.Number())
+			} else {
+				e.value = v
+			}
 			return true
 		}
 	}
@@ -866,7 +950,7 @@ func (t *Table) setShortString(poller poll.Poller, k heap.Value, data uint64, n 
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.capacity() && t.live < MaxEntries() {
+			if t.n < t.fastLimit {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   k,
@@ -895,7 +979,11 @@ func (t *Table) setShortString(poller poll.Poller, k heap.Value, data uint64, n 
 		idx := int(sl.index - 1)
 		e := entryAt(small, blocks, idx)
 		if b, length, ok := e.key.PackedShortString(); ok && b == data && length == n {
-			e.value = v
+			if e.value.IsNumber() && v.IsNumber() {
+				heap.ValueUpdateNumber(&e.value, v.Number())
+			} else {
+				e.value = v
+			}
 			return true
 		}
 	}
@@ -918,7 +1006,7 @@ func (t *Table) setBigInt64(poller poll.Poller, k heap.Value, x int64, v heap.Va
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.capacity() && t.live < MaxEntries() {
+			if t.n < t.fastLimit {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   k,
@@ -947,7 +1035,11 @@ func (t *Table) setBigInt64(poller poll.Poller, k heap.Value, x int64, v heap.Va
 		idx := int(sl.index - 1)
 		e := entryAt(small, blocks, idx)
 		if y, ok := e.key.BigInt64(); ok && y == x {
-			e.value = v
+			if e.value.IsNumber() && v.IsNumber() {
+				heap.ValueUpdateNumber(&e.value, v.Number())
+			} else {
+				e.value = v
+			}
 			return true
 		}
 	}
@@ -966,7 +1058,12 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 				var i int
 				i, s = t.probe(poller, k, h)
 				if i >= 0 {
-					t.at(i).value = v
+					e := t.at(i)
+					if e.value.IsNumber() && v.IsNumber() {
+						heap.ValueUpdateNumber(&e.value, v.Number())
+					} else {
+						e.value = v
+					}
 					return true
 				}
 			}
@@ -978,7 +1075,12 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 		}
 		str := k.String()
 		if i, ok := t.strs[str]; ok {
-			t.at(int(i)).value = v
+			e := t.at(int(i))
+			if e.value.IsNumber() && v.IsNumber() {
+				heap.ValueUpdateNumber(&e.value, v.Number())
+			} else {
+				e.value = v
+			}
 			return true
 		}
 		return t.appendStringEntry(poller, k, str, v)
@@ -991,7 +1093,12 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 			var i int
 			i, s = t.probe(poller, k, h)
 			if i >= 0 {
-				t.at(i).value = v
+				e := t.at(i)
+				if e.value.IsNumber() && v.IsNumber() {
+					heap.ValueUpdateNumber(&e.value, v.Number())
+				} else {
+					e.value = v
+				}
 				return true
 			}
 		}
@@ -999,7 +1106,12 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 	}
 	o := objKey(k)
 	if i, ok := t.objs[o]; ok {
-		t.at(int(i)).value = v
+		e := t.at(int(i))
+		if e.value.IsNumber() && v.IsNumber() {
+			heap.ValueUpdateNumber(&e.value, v.Number())
+		} else {
+			e.value = v
+		}
 		return true
 	}
 	return t.appendObjEntry(poller, k, o, v)
@@ -1030,24 +1142,24 @@ func (t *Table) Add(poller poll.Poller, k heap.Value) bool {
 		}
 		return t.appendHashed(poller, ck, ck, h, s)
 	}
-	if data, n, ok := k.PackedShortString(); ok {
-		h := hashShortString(data, n)
-		var s uint32
-		if len(t.slots) > 0 {
-			var i int
-			i, s = t.probeShortString(data, n, h)
-			if i >= 0 {
-				return true
-			}
-		}
-		return t.appendHashed(poller, k, k, h, s)
-	}
 	if x, ok := k.BigInt64(); ok {
 		h := hashBigInt64(x)
 		var s uint32
 		if len(t.slots) > 0 {
 			var i int
 			i, s = t.probeBigInt64(x, h)
+			if i >= 0 {
+				return true
+			}
+		}
+		return t.appendHashed(poller, k, k, h, s)
+	}
+	if data, n, ok := k.PackedShortString(); ok {
+		h := hashShortString(data, n)
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probeShortString(data, n, h)
 			if i >= 0 {
 				return true
 			}
@@ -1148,16 +1260,16 @@ func (t *Table) appendIndexed(poller poll.Poller, k, v heap.Value) bool {
 		}
 		return t.appendHashed(poller, ck, v, h, s)
 	}
-	if data, n, ok := k.PackedShortString(); ok {
-		h := hashShortString(data, n)
+	if x, ok := k.BigInt64(); ok {
+		h := hashBigInt64(x)
 		var s uint32
 		if len(t.slots) > 0 {
 			s = t.findEmptySlot(h)
 		}
 		return t.appendHashed(poller, k, v, h, s)
 	}
-	if x, ok := k.BigInt64(); ok {
-		h := hashBigInt64(x)
+	if data, n, ok := k.PackedShortString(); ok {
+		h := hashShortString(data, n)
 		var s uint32
 		if len(t.slots) > 0 {
 			s = t.findEmptySlot(h)
@@ -1306,11 +1418,11 @@ func (t *Table) Delete(poller poll.Poller, k heap.Value) bool {
 	if k.IsNumber() {
 		return t.deleteNumber(poller, k)
 	}
-	if data, n, ok := k.PackedShortString(); ok {
-		return t.deleteShortString(poller, data, n)
-	}
 	if x, ok := k.BigInt64(); ok {
 		return t.deleteBigInt64(poller, x)
+	}
+	if data, n, ok := k.PackedShortString(); ok {
+		return t.deleteShortString(poller, data, n)
 	}
 	return t.deleteSlow(poller, k)
 }
@@ -1338,8 +1450,14 @@ func (t *Table) deleteNumber(poller poll.Poller, k heap.Value) bool {
 			t.deleteSlot(s)
 			*e = deletedEntry
 			t.live--
-			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
-				t.deleteAfter(poller, idx)
+			if idx == t.head {
+				t.head++
+				if t.head < t.n && entryAt(small, blocks, t.head).deleted() {
+					t.advanceHead(poller)
+				}
+			}
+			if t.live == 0 || (t.n-t.live >= minDeleted && t.n-t.live >= t.live && (t.n-t.head >= 2*t.live || t.oversized())) {
+				t.deleteAfter(poller)
 			}
 			return true
 		}
@@ -1368,8 +1486,14 @@ func (t *Table) deleteShortString(poller poll.Poller, data uint64, n int) bool {
 			t.deleteSlot(s)
 			*e = deletedEntry
 			t.live--
-			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
-				t.deleteAfter(poller, idx)
+			if idx == t.head {
+				t.head++
+				if t.head < t.n && entryAt(small, blocks, t.head).deleted() {
+					t.advanceHead(poller)
+				}
+			}
+			if t.live == 0 || (t.n-t.live >= minDeleted && t.n-t.live >= t.live && (t.n-t.head >= 2*t.live || t.oversized())) {
+				t.deleteAfter(poller)
 			}
 			return true
 		}
@@ -1398,8 +1522,14 @@ func (t *Table) deleteBigInt64(poller poll.Poller, x int64) bool {
 			t.deleteSlot(s)
 			*e = deletedEntry
 			t.live--
-			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
-				t.deleteAfter(poller, idx)
+			if idx == t.head {
+				t.head++
+				if t.head < t.n && entryAt(small, blocks, t.head).deleted() {
+					t.advanceHead(poller)
+				}
+			}
+			if t.live == 0 || (t.n-t.live >= minDeleted && t.n-t.live >= t.live && (t.n-t.head >= 2*t.live || t.oversized())) {
+				t.deleteAfter(poller)
 			}
 			return true
 		}
@@ -1471,25 +1601,34 @@ func (t *Table) deleteSlot(s uint32) {
 	}
 }
 
+func (t *Table) advanceHead(poller poll.Poller) {
+	var pacer poll.Pacer
+	for t.head < t.n && t.at(t.head).deleted() {
+		pacer.Step(poller)
+		t.head++
+	}
+}
+
 // deleteAt deletes the live entry at the index i, after its index slot or map entry has been
 // removed.
 func (t *Table) deleteAt(poller poll.Poller, i int) {
 	*t.at(i) = deletedEntry
 	t.live--
-	t.deleteAfter(poller, i)
+	if i == t.head {
+		t.head++
+		if t.head < t.n && t.at(t.head).deleted() {
+			t.advanceHead(poller)
+		}
+	}
+	if t.live == 0 || (t.n-t.live >= minDeleted && t.n-t.live >= t.live && (t.n-t.head >= 2*t.live || t.oversized())) {
+		t.deleteAfter(poller)
+	}
 }
 
-func (t *Table) deleteAfter(poller poll.Poller, i int) {
+func (t *Table) deleteAfter(poller poll.Poller) {
 	if t.live == 0 && t.gen == nil && t.oversized() {
 		t.Clear()
 		return
-	}
-	if i == t.head {
-		var pacer poll.Pacer
-		for t.head < t.n && t.at(t.head).deleted() {
-			pacer.Step(poller)
-			t.head++
-		}
 	}
 	// Iterations skip the deleted entries before head at once, so a table whose deleted entries
 	// are mostly before head is compacted only to give up heap.
@@ -1504,6 +1643,25 @@ func (t *Table) oversized() bool {
 	return t.capacity() > minShrinkEntries && t.live < t.capacity()/4
 }
 
+func (t *Table) clearEntries(poller poll.Poller, from, to int) {
+	if from >= to {
+		return
+	}
+	if t.blocks == nil {
+		poll.Clear(poller, t.small[from:to])
+		return
+	}
+	var pacer poll.Pacer
+	for i := from; i < to; {
+		pacer.Step(poller)
+		b := i >> blockShift
+		off := i & (blockSize - 1)
+		end := min(to-i, blockSize-off)
+		poll.Clear(poller, t.blocks[b][off:off+end])
+		i += end
+	}
+}
+
 // compact removes the deleted entries.
 func (t *Table) compact(poller poll.Poller) {
 	var removed []int32
@@ -1512,7 +1670,11 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 	var n int
 	var pacer poll.Pacer
-	for i := range t.n {
+	start := 0
+	if t.gen == nil {
+		start = t.head
+	}
+	for i := start; i < t.n; i++ {
 		pacer.Step(poller)
 		e := t.at(i)
 		if e.deleted() {
@@ -1526,10 +1688,7 @@ func (t *Table) compact(poller poll.Poller) {
 		}
 		n++
 	}
-	for i := n; i < t.n; i++ {
-		pacer.Step(poller)
-		*t.at(i) = entry{}
-	}
+	t.clearEntries(poller, n, t.n)
 	t.n = n
 	t.head = 0
 	// The maps keep their room until they are rebuilt.
@@ -1629,11 +1788,13 @@ func (t *Table) trimBlocks(n int) {
 		// Most of the room for pointers to blocks would stay unused.
 		//ekuma:bounded-stdlib shrink-clones block pointer table when <= cap/4
 		t.blocks = slices.Clone(t.blocks[:k])
+		t.updateFastLimit()
 		return
 	}
 	//ekuma:bounded-bulk block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)
 	clear(t.blocks[k:])
 	t.blocks = t.blocks[:k]
+	t.updateFastLimit()
 }
 
 // Clear deletes every entry.
@@ -1643,6 +1804,7 @@ func (t *Table) Clear() {
 	t.n = 0
 	t.live = 0
 	t.head = 0
+	t.fastLimit = 0
 	t.indexed = false
 	t.longKeys = false
 	t.slots, t.strs, t.objs = nil, nil, nil
