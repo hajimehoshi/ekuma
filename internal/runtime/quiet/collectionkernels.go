@@ -56,7 +56,7 @@ func (it *setIterator) Release() {
 
 // MapData returns the [[MapData]] of this, or nil when this is not a Map object.
 func MapData(this heap.Value) *collection.Table {
-	if o := this.Object(); o != nil && heap.ObjectClass(o) == heap.ClassMap {
+	if o := heap.ValueRawObject(this); o != nil && heap.ObjectClass(o) == heap.ClassMap {
 		t, _ := heap.ObjectExtState(o).(*collection.Table)
 		return t
 	}
@@ -65,7 +65,7 @@ func MapData(this heap.Value) *collection.Table {
 
 // SetData returns the [[SetData]] of this, or nil when this is not a Set object.
 func SetData(this heap.Value) *collection.Table {
-	if o := this.Object(); o != nil && heap.ObjectClass(o) == heap.ClassSet {
+	if o := heap.ValueRawObject(this); o != nil && heap.ObjectClass(o) == heap.ClassSet {
 		t, _ := heap.ObjectExtState(o).(*collection.Table)
 		return t
 	}
@@ -266,7 +266,7 @@ func SetIteratorPairStep(state any) (heap.Value, heap.Value, PairStep) {
 
 // WeakMapData returns the [[WeakMapData]] of this, or nil when this is not a WeakMap object.
 func WeakMapData(this heap.Value) *heap.WeakTable {
-	if o := this.Object(); o != nil && heap.ObjectClass(o) == heap.ClassWeakMap {
+	if o := heap.ValueRawObject(this); o != nil && heap.ObjectClass(o) == heap.ClassWeakMap {
 		t, _ := heap.ObjectExtState(o).(*heap.WeakTable)
 		return t
 	}
@@ -275,7 +275,7 @@ func WeakMapData(this heap.Value) *heap.WeakTable {
 
 // WeakSetData returns the [[WeakSetData]] of this, or nil when this is not a WeakSet object.
 func WeakSetData(this heap.Value) *heap.WeakTable {
-	if o := this.Object(); o != nil && heap.ObjectClass(o) == heap.ClassWeakSet {
+	if o := heap.ValueRawObject(this); o != nil && heap.ObjectClass(o) == heap.ClassWeakSet {
 		t, _ := heap.ObjectExtState(o).(*heap.WeakTable)
 		return t
 	}
