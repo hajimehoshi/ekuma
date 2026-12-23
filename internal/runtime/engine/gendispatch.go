@@ -142,6 +142,10 @@ func generateExecFast() ([]byte, error) {
 			marker: "// {{GEN:LOOP_CMP_OPS}}",
 			render: renderFastLoopCmpOps,
 		},
+		{
+			marker: "// {{GEN:SET_PROP_ADD_NUMBERS}}",
+			render: func() string { return renderSetNumbers("regs[a]", "x", "regs[nA]", "res") },
+		},
 	}
 
 	for _, r := range replacements {
@@ -397,6 +401,21 @@ func renderLEStore(dst, val string, nbytes int) string {
 	return b.String()
 }
 
+// renderSetNumbers emits the stores of the number n1 in r1 and then of the number n2 in r2. The
+// second store wins when r1 and r2 are the same variable. Every use of heap.SetNumberPayload and
+// heap.SetNumberTag comes from here, so that no payload is left without its tag.
+func renderSetNumbers(r1, n1, r2, n2 string) string {
+	return fmt.Sprintf(`{
+	// No number is live across the tag writes: their write barrier spills it.
+	r1, r2 := &%s, &%s
+	heap.SetNumberPayload(r1, %s)
+	heap.SetNumberPayload(r2, %s)
+	heap.SetNumberTag(r1)
+	heap.SetNumberTag(r2)
+}
+`, r1, r2, n1, n2)
+}
+
 func renderGetIndex(isInt bool) string {
 	var b bytes.Buffer
 	if !isInt {
@@ -530,12 +549,10 @@ continue
 				dy = -1
 			}
 			res := x + dy
-			if n.A != a {
-				heap.SetNumber(&regs[a], x)
-			}
-			heap.SetNumber(&regs[n.A], res)
 			heap.ObjectRaw(o).SetNum(j, res)
-			pc += 2
+`)
+	b.WriteString(renderSetNumbers("regs[a]", "x", "regs[n.A]", "res"))
+	b.WriteString(`			pc += 2
 			continue
 		}
 	} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
@@ -577,9 +594,45 @@ continue
 	b.WriteString("}\nbreak\n}\n")
 
 	// Boxed elements.
-	b.WriteString(`if heap.ObjectHasBoxedElem(o, uint(j)) {
-	if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
+	b.WriteString("if heap.ObjectHasBoxedElem(o, uint(j)) {\n")
+	if isInt {
+		b.WriteString(`if fuse3 && !heap.ObjectRaw(o).ElemsShared() {
+	if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+		n := &code[pc]
+		dy := 1.0
+		if n.Op == bytecode.OpAdd {
+			y := regs[n.C]
+			if !y.IsNumber() {
+				regs[a] = *ref
+				continue
+			}
+			dy = y.Number()
+		} else if n.Op == bytecode.OpSub {
+			y := regs[n.C]
+			if !y.IsNumber() {
+				regs[a] = *ref
+				continue
+			}
+			dy = -y.Number()
+		} else if n.Op == bytecode.OpAddK {
+			dy = fp.Consts()[n.C].Number()
+		} else if n.Op == bytecode.OpSubK {
+			dy = -fp.Consts()[n.C].Number()
+		} else if n.Op == bytecode.OpDec {
+			dy = -1
+		}
+		x := ref.Number()
+		res := x + dy
+		heap.ValueUpdateNumber(ref, res)
 `)
+		b.WriteString(renderSetNumbers("regs[a]", "x", "regs[n.A]", "res"))
+		b.WriteString(`		pc += 2
+		continue
+	}
+}
+`)
+	}
+	b.WriteString("if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {\n")
 	if !isInt {
 		b.WriteString(`if !fuse {
 	regs[a] = e
@@ -615,43 +668,6 @@ goto addLoadedIfAdd
 		}
 	}
 	continue
-}
-if e.IsNumber() && !heap.ObjectRaw(o).ElemsShared() {
-	n := &code[pc]
-	if n.Op == bytecode.OpAdd || n.Op == bytecode.OpSub {
-		if y := regs[n.C]; y.IsNumber() {
-			res := e.Number() + y.Number()
-			if n.Op == bytecode.OpSub {
-				res = e.Number() - y.Number()
-			}
-			if n.A != a {
-				heap.SetNumber(&regs[a], e.Number())
-			}
-			heap.SetNumber(&regs[n.A], res)
-			heap.ValueUpdateNumber(heap.ObjectRaw(o).ElemRef(j), res)
-			pc += 2
-			continue
-		}
-	} else {
-		var dy float64
-		if n.Op == bytecode.OpAddK {
-			dy = fp.Consts()[n.C].Number()
-		} else if n.Op == bytecode.OpSubK {
-			dy = -fp.Consts()[n.C].Number()
-		} else if n.Op == bytecode.OpInc {
-			dy = 1
-		} else {
-			dy = -1
-		}
-		res := e.Number() + dy
-		if n.A != a {
-			heap.SetNumber(&regs[a], e.Number())
-		}
-		heap.SetNumber(&regs[n.A], res)
-		heap.ValueUpdateNumber(heap.ObjectRaw(o).ElemRef(j), res)
-		pc += 2
-		continue
-	}
 }
 regs[a] = e
 continue

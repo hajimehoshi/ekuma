@@ -239,7 +239,9 @@ func fusionPair(first, second Instr, pc int) bool {
 		return (second.Op == OpShlK && second.B == first.A) ||
 			(second.Op == OpSetIndex && second.C == first.A && second.A != first.A && second.B != first.A) ||
 			(second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A))
-	case OpInc, OpDec, OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
+	case OpInc, OpDec:
+		return first.A == first.B && (second.Op == OpJump || second.Op.IsLoopBack()) && int(second.A) <= pc
+	case OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
 		return (second.Op == OpJump || second.Op.IsLoopBack()) && int(second.A) <= pc
 	case OpSetIndexInt:
 		return second.Op == OpSetIndexInt && second.A == first.A

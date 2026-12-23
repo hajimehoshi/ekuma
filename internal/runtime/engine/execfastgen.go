@@ -616,11 +616,15 @@ outer:
 									dy = -1
 								}
 								res := x + dy
-								if n.A != a {
-									heap.SetNumber(&regs[a], x)
-								}
-								heap.SetNumber(&regs[n.A], res)
 								heap.ObjectRaw(o).SetNum(j, res)
+								{
+									// No number is live across the tag writes: their write barrier spills it.
+									r1, r2 := &regs[a], &regs[n.A]
+									heap.SetNumberPayload(r1, x)
+									heap.SetNumberPayload(r2, res)
+									heap.SetNumberTag(r1)
+									heap.SetNumberTag(r2)
+								}
 								pc += 2
 								continue
 							}
@@ -764,11 +768,15 @@ outer:
 									dy = -1
 								}
 								res := x + dy
-								if n.A != a {
-									heap.SetNumber(&regs[a], x)
-								}
-								heap.SetNumber(&regs[n.A], res)
 								heap.ObjectRaw(o).SetNum(j, res)
+								{
+									// No number is live across the tag writes: their write barrier spills it.
+									r1, r2 := &regs[a], &regs[n.A]
+									heap.SetNumberPayload(r1, x)
+									heap.SetNumberPayload(r2, res)
+									heap.SetNumberTag(r1)
+									heap.SetNumberTag(r2)
+								}
 								pc += 2
 								continue
 							}
@@ -782,6 +790,46 @@ outer:
 						break
 					}
 					if heap.ObjectHasBoxedElem(o, uint(j)) {
+						if fuse3 && !heap.ObjectRaw(o).ElemsShared() {
+							if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+								n := &code[pc]
+								dy := 1.0
+								if n.Op == bytecode.OpAdd {
+									y := regs[n.C]
+									if !y.IsNumber() {
+										regs[a] = *ref
+										continue
+									}
+									dy = y.Number()
+								} else if n.Op == bytecode.OpSub {
+									y := regs[n.C]
+									if !y.IsNumber() {
+										regs[a] = *ref
+										continue
+									}
+									dy = -y.Number()
+								} else if n.Op == bytecode.OpAddK {
+									dy = fp.Consts()[n.C].Number()
+								} else if n.Op == bytecode.OpSubK {
+									dy = -fp.Consts()[n.C].Number()
+								} else if n.Op == bytecode.OpDec {
+									dy = -1
+								}
+								x := ref.Number()
+								res := x + dy
+								heap.ValueUpdateNumber(ref, res)
+								{
+									// No number is live across the tag writes: their write barrier spills it.
+									r1, r2 := &regs[a], &regs[n.A]
+									heap.SetNumberPayload(r1, x)
+									heap.SetNumberPayload(r2, res)
+									heap.SetNumberTag(r1)
+									heap.SetNumberTag(r2)
+								}
+								pc += 2
+								continue
+							}
+						}
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							if !fuse3 {
 								regs[a] = e
@@ -796,43 +844,6 @@ outer:
 									}
 								}
 								continue
-							}
-							if e.IsNumber() && !heap.ObjectRaw(o).ElemsShared() {
-								n := &code[pc]
-								if n.Op == bytecode.OpAdd || n.Op == bytecode.OpSub {
-									if y := regs[n.C]; y.IsNumber() {
-										res := e.Number() + y.Number()
-										if n.Op == bytecode.OpSub {
-											res = e.Number() - y.Number()
-										}
-										if n.A != a {
-											heap.SetNumber(&regs[a], e.Number())
-										}
-										heap.SetNumber(&regs[n.A], res)
-										heap.ValueUpdateNumber(heap.ObjectRaw(o).ElemRef(j), res)
-										pc += 2
-										continue
-									}
-								} else {
-									var dy float64
-									if n.Op == bytecode.OpAddK {
-										dy = fp.Consts()[n.C].Number()
-									} else if n.Op == bytecode.OpSubK {
-										dy = -fp.Consts()[n.C].Number()
-									} else if n.Op == bytecode.OpInc {
-										dy = 1
-									} else {
-										dy = -1
-									}
-									res := e.Number() + dy
-									if n.A != a {
-										heap.SetNumber(&regs[a], e.Number())
-									}
-									heap.SetNumber(&regs[n.A], res)
-									heap.ValueUpdateNumber(heap.ObjectRaw(o).ElemRef(j), res)
-									pc += 2
-									continue
-								}
 							}
 							regs[a] = e
 							continue
@@ -1897,52 +1908,25 @@ outer:
 					continue
 				}
 			case bytecode.OpInc:
-				a, b, fuse, fuse3 := i.A, i.B, i.FuseNext(), i.FuseCompound()
-				if x := &regs[b]; x.IsNumber() {
-					k := x.Number() + 1
-					if a == b {
+				a, fuse := i.A, i.FuseNext()
+				if fuse {
+					// The instruction updates its operand in place, and a backward branch follows it. The
+					// branch usually compares the value just written.
+					if x := &regs[a]; x.IsNumber() {
+						k := x.Number() + 1
 						heap.ValueUpdateNumber(x, k)
-					} else {
-						heap.SetNumber(&regs[a], k)
-					}
-					if fuse {
-						// The comparison can use the value just written to its left operand.
 						n := &code[pc]
-						if n.Op == bytecode.OpLoopLt && n.B == a {
-							if y := regs[n.C]; y.IsNumber() {
-								if validateExec {
-									ag.checkStep(fp, pc, slices.Clip(regs))
-								}
-								pc++
-								if k < y.Number() {
-									if execFastBackedgeBudget > 0 {
-										backedgeBudget--
-										if backedgeBudget == 0 {
-											backedgeTarget = int(n.A)
-											goto backedgePoll
-										}
-										pc = int(n.A)
-										continue
-									}
-									if heap.PollerInterrupted(&ag.space.Poller) {
-										goto slow
-									}
-									pc = int(n.A)
-								}
-								continue
-							}
-						} else if n.B == a {
-							switch n.Op {
-							case bytecode.OpLoopLe:
+						if n.B == a {
+							if n.Op == bytecode.OpLoopLt {
 								if y := regs[n.C]; y.IsNumber() {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
 									}
-									pc++
-									if k <= y.Number() {
+									if k < y.Number() {
 										if execFastBackedgeBudget > 0 {
 											backedgeBudget--
 											if backedgeBudget == 0 {
+												pc++
 												backedgeTarget = int(n.A)
 												goto backedgePoll
 											}
@@ -1950,21 +1934,24 @@ outer:
 											continue
 										}
 										if heap.PollerInterrupted(&ag.space.Poller) {
+											pc++
 											goto slow
 										}
 										pc = int(n.A)
+										continue
 									}
+									pc++
 									continue
 								}
-							case bytecode.OpLoopLtK:
+							} else if n.Op == bytecode.OpLoopLtK {
 								if validateExec {
 									ag.checkStep(fp, pc, slices.Clip(regs))
 								}
-								pc++
 								if k < fp.Consts()[n.C].Number() {
 									if execFastBackedgeBudget > 0 {
 										backedgeBudget--
 										if backedgeBudget == 0 {
+											pc++
 											backedgeTarget = int(n.A)
 											goto backedgePoll
 										}
@@ -1972,35 +1959,27 @@ outer:
 										continue
 									}
 									if heap.PollerInterrupted(&ag.space.Poller) {
+										pc++
 										goto slow
 									}
 									pc = int(n.A)
-								}
-								continue
-							case bytecode.OpLoopLeK:
-								if validateExec {
-									ag.checkStep(fp, pc, slices.Clip(regs))
+									continue
 								}
 								pc++
-								if k <= fp.Consts()[n.C].Number() {
-									if execFastBackedgeBudget > 0 {
-										backedgeBudget--
-										if backedgeBudget == 0 {
-											backedgeTarget = int(n.A)
-											goto backedgePoll
-										}
-										pc = int(n.A)
-										continue
-									}
-									if heap.PollerInterrupted(&ag.space.Poller) {
-										goto slow
-									}
-									pc = int(n.A)
-								}
 								continue
 							}
 						}
 						goto loopStep
+					}
+					break
+				}
+				b, fuse3 := i.B, i.FuseCompound()
+				if x := &regs[b]; x.IsNumber() {
+					k := x.Number() + 1
+					if a == b {
+						heap.ValueUpdateNumber(x, k)
+					} else {
+						heap.SetNumber(&regs[a], k)
 					}
 					if fuse3 {
 						if execFastBackedgeBudget > 0 {
@@ -2042,7 +2021,94 @@ outer:
 					continue
 				}
 			case bytecode.OpDec:
-				a, b, fuse := i.A, i.B, i.FuseNext()
+				a, fuse := i.A, i.FuseNext()
+				if fuse {
+					// The instruction updates its operand in place, and a backward branch follows it. The
+					// branch usually compares the value just written.
+					if x := &regs[a]; x.IsNumber() {
+						k := x.Number() - 1
+						heap.ValueUpdateNumber(x, k)
+						n := &code[pc]
+						if n.B == a {
+							if n.Op == bytecode.OpLoopGeK {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								if k >= fp.Consts()[n.C].Number() {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											pc++
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
+									if heap.PollerInterrupted(&ag.space.Poller) {
+										pc++
+										goto slow
+									}
+									pc = int(n.A)
+									continue
+								}
+								pc++
+								continue
+							} else if n.Op == bytecode.OpLoopGtK {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								if k > fp.Consts()[n.C].Number() {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											pc++
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
+									if heap.PollerInterrupted(&ag.space.Poller) {
+										pc++
+										goto slow
+									}
+									pc = int(n.A)
+									continue
+								}
+								pc++
+								continue
+							} else if n.Op == bytecode.OpLoopIf {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								if k != 0 && k == k {
+									if execFastBackedgeBudget > 0 {
+										backedgeBudget--
+										if backedgeBudget == 0 {
+											pc++
+											backedgeTarget = int(n.A)
+											goto backedgePoll
+										}
+										pc = int(n.A)
+										continue
+									}
+									if heap.PollerInterrupted(&ag.space.Poller) {
+										pc++
+										goto slow
+									}
+									pc = int(n.A)
+									continue
+								}
+								pc++
+								continue
+							}
+						}
+						goto loopStep
+					}
+					break
+				}
+				b := i.B
 				if x := &regs[b]; x.IsNumber() {
 					k := x.Number() - 1
 					if a == b {
@@ -2050,78 +2116,7 @@ outer:
 					} else {
 						heap.SetNumber(&regs[a], k)
 					}
-					if !fuse {
-						continue
-					}
-					n := &code[pc]
-					if n.B == a {
-						switch n.Op {
-						case bytecode.OpLoopGeK:
-							if validateExec {
-								ag.checkStep(fp, pc, slices.Clip(regs))
-							}
-							pc++
-							if k >= fp.Consts()[n.C].Number() {
-								if execFastBackedgeBudget > 0 {
-									backedgeBudget--
-									if backedgeBudget == 0 {
-										backedgeTarget = int(n.A)
-										goto backedgePoll
-									}
-									pc = int(n.A)
-									continue
-								}
-								if heap.PollerInterrupted(&ag.space.Poller) {
-									goto slow
-								}
-								pc = int(n.A)
-							}
-							continue
-						case bytecode.OpLoopGtK:
-							if validateExec {
-								ag.checkStep(fp, pc, slices.Clip(regs))
-							}
-							pc++
-							if k > fp.Consts()[n.C].Number() {
-								if execFastBackedgeBudget > 0 {
-									backedgeBudget--
-									if backedgeBudget == 0 {
-										backedgeTarget = int(n.A)
-										goto backedgePoll
-									}
-									pc = int(n.A)
-									continue
-								}
-								if heap.PollerInterrupted(&ag.space.Poller) {
-									goto slow
-								}
-								pc = int(n.A)
-							}
-							continue
-						case bytecode.OpLoopIf:
-							if validateExec {
-								ag.checkStep(fp, pc, slices.Clip(regs))
-							}
-							pc++
-							if k != 0 && k == k {
-								if execFastBackedgeBudget > 0 {
-									backedgeBudget--
-									if backedgeBudget == 0 {
-										backedgeTarget = int(n.A)
-										goto backedgePoll
-									}
-									pc = int(n.A)
-									continue
-								}
-								if heap.PollerInterrupted(&ag.space.Poller) {
-									goto slow
-								}
-								pc = int(n.A)
-							}
-							continue
-						}
-					}
-					goto loopStep
+					continue
 				}
 			case bytecode.OpPostInc:
 				a, b := i.A, i.B
@@ -4143,105 +4138,66 @@ outer:
 				a, b, keyIdx := i.A, i.B, i.C
 				n := &code[pc]
 				nA, nOp, nC := n.A, n.Op, n.C
-				n2 := &code[pc+1]
-				n2B := n2.B
+				n2B := code[pc+1].B
 				if o := heap.ValueRawObject(regs[b]); o != nil {
 					s := heap.ObjectShape(o)
-					c := &fp.Caches()[keyIdx]
-					c2 := &fp.Caches()[n2B]
-					if s == c.Shape() && c.Kind() == heap.CacheOwn && s == c2.Shape() && c2.Kind() == heap.CacheOwn && nOp == bytecode.OpAdd {
-						if v := heap.ObjectRaw(o).Slot(int(c.Slot())); v.IsNumber() {
-							if y := regs[nC]; y.IsNumber() {
-								if validateExec {
-									ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], c.Entry(s))
-									ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, c2.Slot())
-								}
-								res := v.Number() + y.Number()
-								if nA != a {
-									heap.SetNumber(&regs[a], v.Number())
-								}
-								heap.SetNumber(&regs[nA], res)
-								ref := heap.ObjectRaw(o).SlotRef(int(c2.Slot()))
-								if c2.Slot() == c.Slot() {
-									heap.ValueUpdateNumber(ref, res)
-								} else {
-									heap.SetNumber(ref, res)
-								}
-								pc += 2
-								continue
-							}
-						}
-					} else if s == c.Shape() && c.Kind() == heap.CacheOwnNum && s == c2.Shape() && c2.Kind() == heap.CacheOwnNum {
-						var dy float64
-						ok := true
-						if nOp == bytecode.OpAdd {
-							if y := regs[nC]; y.IsNumber() {
-								dy = y.Number()
-							} else {
-								ok = false
-							}
-						} else if nOp == bytecode.OpAddK {
-							dy = fp.Consts()[nC].Number()
-						} else if nOp == bytecode.OpInc {
-							dy = 1
-						} else {
-							dy = -1
-						}
-						if ok {
-							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], c.Entry(s))
-								ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, c2.Slot())
-							}
-							vn := heap.ObjectRaw(o).NumSlot(int(c.Slot()))
-							res := vn + dy
-							if nA != a {
-								heap.SetNumber(&regs[a], vn)
-							}
-							heap.SetNumber(&regs[nA], res)
-							heap.ObjectRaw(o).SetNumSlot(int(c2.Slot()), res)
-							pc += 2
-							continue
-						}
-					} else if e := c.Entry(s); e != nil && e.Kind() == heap.CacheOwn {
-						if v := heap.ObjectRaw(o).Slot(int(e.Slot())); v.IsNumber() {
-							if e2 := c2.Entry(s); e2 != nil && e2.Kind() == heap.CacheOwn {
-								var dy float64
-								ok := true
-								if nOp == bytecode.OpAdd {
-									if y := regs[nC]; y.IsNumber() {
-										dy = y.Number()
-									} else {
-										ok = false
-									}
-								} else if nOp == bytecode.OpAddK {
-									dy = fp.Consts()[nC].Number()
-								} else if nOp == bytecode.OpInc {
-									dy = 1
-								} else {
-									dy = -1
-								}
-								if ok {
-									if validateExec {
-										ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
-										ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, e2.Slot())
-									}
-									res := v.Number() + dy
-									if nA != a {
-										heap.SetNumber(&regs[a], v.Number())
-									}
-									heap.SetNumber(&regs[nA], res)
-									ref := heap.ObjectRaw(o).SlotRef(int(e2.Slot()))
-									if e2.Slot() == e.Slot() {
-										heap.ValueUpdateNumber(ref, res)
-									} else {
-										heap.SetNumber(ref, res)
-									}
-									pc += 2
-									continue
-								}
-							}
-						}
+					e, e2 := fp.Caches()[keyIdx].Entry(s), fp.Caches()[n2B].Entry(s)
+					if e == nil || e2 == nil || e.Kind() != e2.Kind() {
+						break
 					}
+					kind, slot, dst := e.Kind(), int(e.Slot()), int(e2.Slot())
+					dy := 1.0
+					if nOp == bytecode.OpAdd {
+						y := regs[nC]
+						if !y.IsNumber() {
+							break
+						}
+						dy = y.Number()
+					} else if nOp == bytecode.OpAddK {
+						dy = fp.Consts()[nC].Number()
+					} else if nOp == bytecode.OpDec {
+						dy = -1
+					}
+					var x, res float64
+					if kind == heap.CacheOwnNum {
+						if validateExec {
+							ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
+							ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, int32(dst))
+						}
+						x = heap.ObjectRaw(o).NumSlot(slot)
+						res = x + dy
+						heap.ObjectRaw(o).SetNumSlot(dst, res)
+					} else if kind == heap.CacheOwn {
+						v := heap.ObjectRaw(o).Slot(slot)
+						if !v.IsNumber() {
+							break
+						}
+						if validateExec {
+							ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
+							ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, int32(dst))
+						}
+						x = v.Number()
+						res = x + dy
+						ref := heap.ObjectRaw(o).SlotRef(dst)
+						if dst == slot {
+							heap.ValueUpdateNumber(ref, res)
+						} else {
+							heap.SetNumber(ref, res)
+						}
+					} else {
+						break
+					}
+					{
+						// No number is live across the tag writes: their write barrier spills it.
+						r1, r2 := &regs[a], &regs[nA]
+						heap.SetNumberPayload(r1, x)
+						heap.SetNumberPayload(r2, res)
+						heap.SetNumberTag(r1)
+						heap.SetNumberTag(r2)
+					}
+
+					pc += 2
+					continue
 				}
 			}
 		slow:

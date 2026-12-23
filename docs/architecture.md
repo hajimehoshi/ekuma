@@ -218,6 +218,29 @@ values, thrown error messages, and normalized `line:column` stack traces.
 `TestFusionDifferentialScripts` applies this comparison to selected files in `testdata/scripts`.
 `TestRegExpQuietDifferential` compares results with and without the quiet RegExp kernels.
 
+### Interpreter design rules
+
+Changes to the bytecode and to the dispatch loops keep to these rules, which trade some speed for
+fewer invariants to remember:
+
+- **`Opcode` stays `uint16`.** The instruction set can then grow past 256 opcodes, and a narrower
+  type would not make the 16-byte `Instr` smaller.
+- **An instruction always performs the register writes that it declares.** A fused path may skip
+  dispatch, but not a write, because the analyses that clear registers and track exclusive buffers
+  rely on every declared write. Prefer a self-contained super-instruction to a new flag.
+- **A fast path must help programs, not only a benchmark.** Do not add one for a pattern that real
+  code rarely contains, such as a loop with an empty body, or for a gain within measurement noise.
+  Cover each new path with a script that `TestFusionDifferentialScripts` runs.
+- **Code that the tiers or cases share comes from `gendispatch.go`.** This includes operations that
+  are valid only as a sequence: `renderSetNumbers` alone emits `heap.SetNumberPayload` and
+  `heap.SetNumberTag`, and `TestUnguardedOperations` limits their use.
+- **Only `RealmPart` operations fill inline caches**, so that no cache keeps another realm alive.
+- **`execFast` must not gain register pressure on `amd64`.** A single case with too many live
+  variables can add a spill to the dispatch of every instruction. Keep code for other architectures
+  behind architecture-specific constants.
+- **The register stack stays one contiguous slice.** The arguments of a call overlap the registers
+  of its caller, and one bounds check covers a frame.
+
 ### Module loading, linking, and evaluation
 
 Source text, JSON, and synthetic modules are tracked through `internal/modulegraph` and

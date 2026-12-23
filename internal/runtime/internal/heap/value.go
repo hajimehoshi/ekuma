@@ -193,7 +193,7 @@ func (v Value) Number() float64 {
 
 // IsNumber reports whether v is a number.
 func (v Value) IsNumber() bool {
-	return ObjectIsNumber(v.o)
+	return v.o == numberObject
 }
 
 // ObjectIsNumber reports whether o represents a number.
@@ -383,6 +383,17 @@ func SetNumber(r *Value, n float64) {
 	// Over a number only n changes. Leaving the object pointer as it is needs no write barrier
 	// while the garbage collector marks.
 	r.n = n
+	if r.o != numberObject {
+		r.o = numberObject
+	}
+}
+
+// SetNumberPayload stores the number n in r without its tag. The caller must complete the store
+// with [SetNumberTag].
+func SetNumberPayload(r *Value, n float64) { r.n = n }
+
+// SetNumberTag completes the store of a number begun by [SetNumberPayload].
+func SetNumberTag(r *Value) {
 	if r.o != numberObject {
 		r.o = numberObject
 	}

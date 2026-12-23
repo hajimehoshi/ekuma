@@ -16,7 +16,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"ExtendNums":   {"agent.execFast": 8},
 	"ExtendInts":   {"agent.execFast": 6},
 	"ExtendSlots":  {"agent.execFast": 2},
-	"ElemRef":      {"agent.execFast": 6},
+	"ElemRef":      {"agent.execFast": 5},
 	"SetElem":      {"agent.execFast": 10},
 	"SetNum":       {"agent.execFast": 18},
 	"SetInt":       {"agent.execFast": 8},
@@ -26,7 +26,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetNumSlot":   {"agent.execFast": 2},
 	"Nums":         {"agent.exec": 1, "agent.execFast": 15},
 	"Ints":         {"agent.exec": 1, "agent.execFast": 8},
-	"SlotRef":      {"agent.execFast": 3},
+	"SlotRef":      {"agent.execFast": 2},
 	"TailBuf":      {"agent.execFast": 1},
 	"DequeBuf":     {"agent.execFast": 1},
 	"SetBufText":   {"agent.execFast": 2},
@@ -107,6 +107,12 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.getGlobal":        1,
 		"ExecutionContext.getGlobalLexical": 1,
 		"ExecutionContext.setGlobal":        2,
+	},
+	"SetNumberPayload": {
+		"agent.execFast": 8,
+	},
+	"SetNumberTag": {
+		"agent.execFast": 8,
 	},
 	"SpaceRemove": {
 		"ExecutionContext.deleteMappedArgument": 1,

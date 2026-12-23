@@ -2051,13 +2051,20 @@ func TestCanceledBeforeStart(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
-	var vm ekuma.VM
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := runScript(ctx, &vm, "loop", `for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("got %v, want context.DeadlineExceeded", err)
+	for _, src := range []string{
+		`for (;;) {}`,
+		`(() => { for (let i = 0; i < Infinity; i++) {} })()`,
+	} {
+		t.Run(src, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			if _, err := runScript(ctx, &vm, "loop", src); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
 	}
-	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestCancelBeforeCalls checks that no call starts after a host callback cancels the evaluation,
