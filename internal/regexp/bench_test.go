@@ -120,6 +120,42 @@ func TestSkipLongAndNoASCIIStart(t *testing.T) {
 			want:    nil,
 		},
 		{
+			name:    "3-byte ASCII start in long subject match",
+			pattern: `[mxz]\d`,
+			input:   wtf8.String(pad + "z3"),
+			want:    []int{longLen, longLen + 2},
+		},
+		{
+			name:    "3-byte ASCII start in long subject nomatch",
+			pattern: `[mxz]\d`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
+			name:    "4-byte ASCII start in long subject match",
+			pattern: `[mwxz]\d`,
+			input:   wtf8.String(pad + "w4"),
+			want:    []int{longLen, longLen + 2},
+		},
+		{
+			name:    "4-byte ASCII start in long subject nomatch",
+			pattern: `[mwxz]\d`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
+			name:    "contiguous ASCII range start in long subject match",
+			pattern: `[0-9]z`,
+			input:   wtf8.String(pad + "5z"),
+			want:    []int{longLen, longLen + 2},
+		},
+		{
+			name:    "contiguous ASCII range start in long subject nomatch",
+			pattern: `[0-9]z`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
 			name:    "no ASCII start on long ASCII subject",
 			pattern: `[\u0100-\uFFFF]\d`,
 			input:   wtf8.String(pad),
@@ -169,6 +205,9 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 	}{
 		{"1byte", `z\d`},
 		{"2byte", `[xy]\d`},
+		{"3byte", `[mxz]\d`},
+		{"4byte", `[mwxz]\d`},
+		{"range", `[0-9]z`},
 		{"noASCII", `[\u0100-\uFFFF]\d`},
 	} {
 		re, err := regexp.Compile(nil, tc.pattern, 0)

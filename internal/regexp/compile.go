@@ -39,17 +39,24 @@ const (
 )
 
 type inst struct {
-	cls    *class
-	n      int32
-	x      int32
-	y      int32
-	z      int32
-	op     instOp
-	back   bool
-	neg    bool
-	greedy bool
-	fold   bool
+	cls        *class
+	n          int32
+	x          int32
+	y          int32
+	z          int32
+	op         instOp
+	back       bool
+	neg        bool
+	greedy     bool
+	fold       bool
+	hasNextLit bool
+	nextLit    byte
 }
+
+const (
+	classNegAll   = 255
+	classASCIIRng = 254
+)
 
 // class is a compiled character class.
 type class struct {
@@ -77,7 +84,7 @@ func newClass(s charSet) *class {
 	missing := 128 - (bits.OnesCount64(c.ascii[0]) + bits.OnesCount64(c.ascii[1]))
 	switch missing {
 	case 0:
-		c.negCount = 255
+		c.negCount = classNegAll
 	case 1, 2:
 		c.negCount = uint8(missing)
 		found := 0
@@ -91,6 +98,25 @@ func newClass(s charSet) *class {
 				found++
 			}
 		}
+	default:
+		if cnt := 128 - missing; cnt > 0 {
+			var lo, hi int
+			if c.ascii[0] != 0 {
+				lo = bits.TrailingZeros64(c.ascii[0])
+			} else {
+				lo = 64 + bits.TrailingZeros64(c.ascii[1])
+			}
+			if c.ascii[1] != 0 {
+				hi = 127 - bits.LeadingZeros64(c.ascii[1])
+			} else {
+				hi = 63 - bits.LeadingZeros64(c.ascii[0])
+			}
+			if hi-lo+1 == cnt {
+				c.negCount = classASCIIRng
+				c.neg0 = byte(lo)
+				c.neg1 = byte(hi)
+			}
+		}
 	}
 	return c
 }
@@ -101,6 +127,11 @@ func (c *class) has(r rune) bool {
 	}
 	return c.nonASCII && c.set.has(r)
 }
+
+const (
+	firstASCIIRange = 254
+	firstASCIIMany  = 255
+)
 
 type program struct {
 	insts     []inst
@@ -119,12 +150,15 @@ type program struct {
 	// first, when not nil, tells by the byte at a position whether a match can start there.
 	first *[256]bool
 
-	// firstASCIICount is the number of ASCII bytes that can start a match in an ASCII subject
-	// when first is not nil: 0 means no ASCII byte can start a match, 1 or 2 means only firstB0
-	// (and firstB1) can, and 3 means more than 2.
+	// firstASCIICount encodes how many ASCII bytes can start a match in an ASCII subject
+	// when first is not nil: 0 means none, 1..4 means only firstB0..firstB3 can,
+	// firstASCIIRange means the contiguous range [firstB0, firstB1], and firstASCIIMany
+	// means any other set.
 	firstASCIICount uint8
 	firstB0         byte
 	firstB1         byte
+	firstB2         byte
+	firstB3         byte
 
 	// prefix, when not empty, is a literal that every match starts with.
 	prefix wtf8.String
@@ -212,8 +246,17 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 	c.inNoASCII = !rootASCII
 	c.emit(inst{op: iSave, n: 0})
 	c.node(t.root, false)
-	c.emit(inst{op: iSave, n: 1})
 	c.emit(inst{op: iMatch})
+	for pc := range len(c.prog.insts) - 1 {
+		c.step(1)
+		in := &c.prog.insts[pc]
+		if in.op == iStar {
+			if b, ok := nextLiteralByte(c.prog, &c.prog.insts[pc+1]); ok {
+				in.hasNextLit = true
+				in.nextLit = b
+			}
+		}
+	}
 	// A long plain ASCII pattern can use its source as the entire search
 	// key without copying it into the bounded prefix buffers.
 	if len(pattern) > maxSearchLiteral && c.plainASCII(pattern) {
@@ -840,8 +883,8 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 			}
 		}
 	}
-	// Reserve 2 instructions for the trailing iSave(1) and iMatch.
-	hardLimit := limits.MaxRegExpInsts - 2
+	// Reserve 1 instruction for the trailing iMatch.
+	hardLimit := limits.MaxRegExpInsts - 1
 	savedInsts := len(c.prog.insts)
 	if savedInsts >= hardLimit {
 		return false
@@ -1358,24 +1401,32 @@ func (c *compiler) analyze(root *node) {
 		}
 		c.prog.first = t
 		var cnt int
-		var b0, b1 byte
+		var bs [4]byte
+		lo, hi := 128, -1
 		for b := range 128 {
 			if t[b] {
-				if cnt == 0 {
-					b0 = byte(b)
-				} else if cnt == 1 {
-					b1 = byte(b)
+				if cnt < 4 {
+					bs[cnt] = byte(b)
 				}
+				if lo == 128 {
+					lo = b
+				}
+				hi = b
 				cnt++
-				if cnt > 2 {
-					break
-				}
 			}
 		}
-		c.prog.firstASCIICount = uint8(cnt)
-		if cnt == 1 || cnt == 2 {
-			c.prog.firstB0 = b0
-			c.prog.firstB1 = b1
+		switch {
+		case cnt <= 2:
+			c.prog.firstASCIICount = uint8(cnt)
+			c.prog.firstB0, c.prog.firstB1 = bs[0], bs[1]
+		case hi-lo+1 == cnt:
+			c.prog.firstASCIICount = firstASCIIRange
+			c.prog.firstB0, c.prog.firstB1 = byte(lo), byte(hi)
+		case cnt <= 4:
+			c.prog.firstASCIICount = uint8(cnt)
+			c.prog.firstB0, c.prog.firstB1, c.prog.firstB2, c.prog.firstB3 = bs[0], bs[1], bs[2], bs[3]
+		default:
+			c.prog.firstASCIICount = firstASCIIMany
 		}
 		// A literal prefix.
 		if i := c.prog.insts[1]; i.op == iStr {
@@ -1394,7 +1445,7 @@ func (c *compiler) analyze(root *node) {
 	c.prog.needKey = c.rareByte(c.prog.need)
 	// A group in a repeat of no iterations has no instructions, so ncaps tells whether there are
 	// any groups.
-	if insts := c.prog.insts; c.prog.prefix != "" && len(insts) == 4 && c.prog.ncaps == 2 {
+	if insts := c.prog.insts; c.prog.prefix != "" && len(insts) == 3 && c.prog.ncaps == 2 {
 		switch i := insts[1]; i.op {
 		case iStr:
 			c.prog.whole = c.prog.strs[i.n] == c.prog.prefix

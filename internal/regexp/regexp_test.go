@@ -1799,6 +1799,45 @@ func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
 		t.Errorf("oversized capacities after small match: caps=%d out=%d order=%d capsLow=%d regs=%d looks=%d",
 			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
 	}
+
+	// 3. Verify poller and oversized buffers are released when Poll panics mid-match.
+	var wpPanic weak.Pointer[paddedPoller]
+	func() {
+		p := new(paddedPoller)
+		wpPanic = weak.Make(p)
+		panicRe := mustCompile(t, wtf8.String(strings.Repeat("(a)", 300)+"(?:b+)+$"), "")
+		input := wtf8.String(strings.Repeat("a", 300) + strings.Repeat("b", 40) + "c")
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); !ok {
+					panic(r)
+				}
+			}
+		}()
+		_, _ = panicRe.Match(poll.Func(func() {
+			p.Poll()
+			panic(stop{})
+		}), &m, input, 0)
+	}()
+	_, capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap = regexp.MatcherCapacitiesForTest(&m)
+	if capsCap > regexp.MaxIdleCapturesForTest || outCap > regexp.MaxIdleCapturesForTest ||
+		orderCap > regexp.MaxIdleCapturesForTest || capsLowCap > regexp.MaxIdleCapturesForTest ||
+		regsCap > regexp.MaxIdleRegsForTest || looksCap > regexp.MaxIdleLooksForTest {
+		t.Errorf("oversized capacities after poll panic: caps=%d out=%d order=%d capsLow=%d regs=%d looks=%d",
+			capsCap, outCap, orderCap, capsLowCap, regsCap, looksCap)
+	}
+	collected = false
+	for range 30 {
+		runtime.GC()
+		if wpPanic.Value() == nil {
+			collected = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !collected {
+		t.Error("Matcher retained poller after poll panic")
+	}
 	runtime.KeepAlive(&m)
 }
 

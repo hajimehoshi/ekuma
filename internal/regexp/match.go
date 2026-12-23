@@ -71,9 +71,10 @@ type Matcher struct {
 	out   []int
 
 	// MaxStack is the backtracking stack frame limit. A non-positive value uses the default.
-	MaxStack int
-	maxStack int
-	overflow bool
+	MaxStack  int
+	maxStack  int
+	overflow  bool
+	oversized bool
 
 	// dirty is the number of the first captures in the capacity of caps that may hold anything but
 	// -1. The others hold -1, but for the start of the match.
@@ -165,8 +166,17 @@ func (m *Matcher) ReleaseIdle() {
 func (m *Matcher) release(matched bool) {
 	m.s = ""
 	m.asciiS = ""
-	m.lastS = ""
+	if m.lastS != "" {
+		m.lastS = ""
+	}
 	m.poller = nil
+	if m.oversized {
+		m.releaseOversized(matched)
+	}
+}
+
+//go:noinline
+func (m *Matcher) releaseOversized(matched bool) {
 	if cap(m.stack) > maxIdleStack {
 		m.stack = nil
 	}
@@ -181,7 +191,41 @@ func (m *Matcher) release(matched bool) {
 	}
 	if !matched {
 		m.ReleaseIdle()
+		m.oversized = false
+	} else {
+		m.oversized = cap(m.caps) > maxIdleCaptures || cap(m.out) > maxIdleCaptures || cap(m.capsLow) > maxIdleCaptures
 	}
+}
+
+//go:noinline
+func (m *Matcher) growCaps(n int) {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	m.caps = poll.MakeSlice[int](m.poller, n)
+	m.dirty = n
+	if cap(m.caps) > maxIdleCaptures {
+		m.oversized = true
+	}
+	completed = true
+}
+
+//go:noinline
+func (m *Matcher) growRegs(n int) {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	m.regs = poll.MakeSlice[int](m.poller, n)
+	if cap(m.regs) > maxIdleRegs {
+		m.oversized = true
+	}
+	completed = true
 }
 
 func (m *Matcher) recordLastSubject(s wtf8.String) {
@@ -195,10 +239,7 @@ func (m *Matcher) recordLastSubject(s wtf8.String) {
 	}
 }
 
-func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) (res []int, err error) {
-	defer func() {
-		m.release(res != nil && err == nil)
-	}()
+func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) ([]int, error) {
 	prog := re.prog
 	m.s = s
 	m.overflow = false
@@ -212,18 +253,18 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		if m.steps--; m.steps <= 0 {
 			m.poll()
 		}
+		m.release(false)
 		return nil, nil
 	}
-	if prog.ncaps <= maxIdleCaptures {
+	if m.oversized && prog.ncaps <= maxIdleCaptures {
 		m.ReleaseIdle()
 	}
 	if cap(m.caps) < prog.ncaps {
-		m.caps = poll.MakeSlice[int](poller, prog.ncaps)
-		m.dirty = prog.ncaps
+		m.growCaps(prog.ncaps)
 	}
 	m.caps = m.caps[:prog.ncaps]
 	if cap(m.regs) < 2*prog.nregs {
-		m.regs = poll.MakeSlice[int](poller, 2*prog.nregs)
+		m.growRegs(2 * prog.nregs)
 	}
 	m.regs = m.regs[:2*prog.nregs]
 
@@ -236,6 +277,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	}
 	pos := m.bytePos(start)
 	if pos < 0 || pos > maxStart {
+		m.release(false)
 		return nil, nil
 	}
 	if prog.unicode && m.isMiddle(pos) {
@@ -244,6 +286,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	if prog.anchored {
 		// Every match starts at the start of the subject, with the prefix.
 		if pos != 0 || !m.hasPrefix(s, prog.prefix) {
+			m.release(false)
 			return nil, nil
 		}
 		sticky = true
@@ -257,10 +300,12 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			// A character spans at least one byte.
 			from := pos + prog.needMin
 			if from > len(s) {
+				m.release(false)
 				return nil, nil
 			}
-			i := index(m.poller, s[from:], prog.need, prog.needKey)
+			i := m.index(s[from:], prog.need, prog.needKey)
 			if i < 0 {
+				m.release(false)
 				return nil, nil
 			}
 			// The search can go on for long without an attempt to match, which checks the steps.
@@ -272,6 +317,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			if !sticky && m.ascii && prog.needMax != unbounded && need-prog.needMax > pos {
 				pos = need - prog.needMax
 				if pos > maxStart {
+					m.release(false)
 					return nil, nil
 				}
 			}
@@ -279,6 +325,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		if !sticky {
 			p := m.skip(prog, pos)
 			if p < 0 || p > maxStart {
+				m.release(false)
 				return nil, nil
 			}
 			if p != pos {
@@ -296,7 +343,9 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				}
 				m.dirty = max(m.dirty, 2)
 				m.caps[0], m.caps[1] = pos, pos+len(prog.prefix)
-				return m.results(), nil
+				res := m.results()
+				m.release(true)
+				return res, nil
 			}
 			if m.ascii && prog.foldWhole {
 				if m.steps--; m.steps <= 0 {
@@ -304,20 +353,28 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				}
 				m.dirty = max(m.dirty, 2)
 				m.caps[0], m.caps[1] = pos, pos+len(prog.foldPrefix)
-				return m.results(), nil
+				res := m.results()
+				m.release(true)
+				return res, nil
 			}
 		}
 		if m.ascii && len(prog.insts) <= pollInterval {
 			if m.runASCII(prog, pos) {
-				return m.results(), nil
+				res := m.results()
+				m.release(true)
+				return res, nil
 			}
 		} else if m.run(prog, pos) {
-			return m.results(), nil
+			res := m.results()
+			m.release(true)
+			return res, nil
 		}
 		if m.overflow {
+			m.release(false)
 			return nil, ErrStackOverflow
 		}
 		if sticky || pos >= maxStart {
+			m.release(false)
 			return nil, nil
 		}
 		if m.ascii {
@@ -325,6 +382,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		} else {
 			pos = m.advance(pos, prog.unicode)
 			if pos > maxStart {
+				m.release(false)
 				return nil, nil
 			}
 		}
@@ -335,7 +393,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 func (m *Matcher) skip(prog *program, pos int) int {
 	s := m.s
 	if m.ascii && prog.foldPrefix != "" {
-		i := indexFoldASCII(m.poller, s[pos:], prog.foldPrefix, prog.foldPrefixKey)
+		i := m.indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey)
 		if i < 0 {
 			return -1
 		}
@@ -343,7 +401,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		return pos + i
 	}
 	if prog.prefix != "" {
-		i := index(m.poller, s[pos:], prog.prefix, prog.prefixKey)
+		i := m.index(s[pos:], prog.prefix, prog.prefixKey)
 		if i < 0 {
 			return -1
 		}
@@ -372,6 +430,24 @@ func (m *Matcher) skip(prog *program, pos int) int {
 			pos += j
 		case 2:
 			j := indexByte2(string(s[pos:]), prog.firstB0, prog.firstB1)
+			if j < 0 {
+				return -1
+			}
+			pos += j
+		case 3:
+			j := indexByte3(string(s[pos:]), prog.firstB0, prog.firstB1, prog.firstB2)
+			if j < 0 {
+				return -1
+			}
+			pos += j
+		case 4:
+			j := indexByte4(string(s[pos:]), prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3)
+			if j < 0 {
+				return -1
+			}
+			pos += j
+		case firstASCIIRange:
+			j := indexRangeASCII(string(s[pos:]), prog.firstB0, prog.firstB1)
 			if j < 0 {
 				return -1
 			}
@@ -414,10 +490,70 @@ func indexByte2(s string, b0, b1 byte) int {
 	return i0
 }
 
-func equalFoldASCII(poller poll.Poller, s, lower wtf8.String) bool {
+func indexByte3(s string, b0, b1, b2 byte) int {
+	best := indexByte2(s, b0, b1)
+	if best < 0 {
+		//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+		return strings.IndexByte(s, b2)
+	}
+	if best == 0 {
+		return 0
+	}
+	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	if i2 := strings.IndexByte(s[:best], b2); i2 >= 0 {
+		return i2
+	}
+	return best
+}
+
+func indexByte4(s string, b0, b1, b2, b3 byte) int {
+	best := indexByte3(s, b0, b1, b2)
+	if best < 0 {
+		//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+		return strings.IndexByte(s, b3)
+	}
+	if best == 0 {
+		return 0
+	}
+	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	if i3 := strings.IndexByte(s[:best], b3); i3 >= 0 {
+		return i3
+	}
+	return best
+}
+
+func indexRangeASCII(s string, lo, hi byte) int {
+	const (
+		ones = 0x0101010101010101
+		high = 0x8080808080808080
+	)
+	addLo := uint64(128-lo) * ones
+	addHi := uint64(127-hi) * ones
+	pos := 0
+	//ekuma:bounded-loop only called on chunks bounded by scanChunk inside polled matcher loop
+	for pos+8 <= len(s) {
+		sub := s[pos : pos+8]
+		w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
+			uint64(sub[4])<<32 | uint64(sub[5])<<40 | uint64(sub[6])<<48 | uint64(sub[7])<<56
+		if r := (w + addLo) &^ (w + addHi) & high; r != 0 {
+			return pos + bits.TrailingZeros64(r)>>3
+		}
+		pos += 8
+	}
+	//ekuma:bounded-loop only called on chunks bounded by scanChunk inside polled matcher loop
+	for pos < len(s) {
+		if b := s[pos]; b >= lo && b <= hi {
+			return pos
+		}
+		pos++
+	}
+	return -1
+}
+
+func (m *Matcher) equalFoldASCII(s, lower wtf8.String) bool {
 	for i := range len(lower) {
-		if i > 0 && i&(scanChunk-1) == 0 && poller != nil {
-			poller.Poll()
+		if i > 0 && i&(scanChunk-1) == 0 && m.poller != nil {
+			m.pollChecked()
 		}
 		c := lower[i]
 		b := s[i]
@@ -432,13 +568,13 @@ func equalFoldASCII(poller poll.Poller, s, lower wtf8.String) bool {
 	return true
 }
 
-func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
+func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 	n := len(lower)
 	if n > len(s) {
 		return -1
 	}
 	if n > maxSearchLiteral {
-		return twoWayIndexFoldASCII(poller, s, lower)
+		return m.twoWayIndexFoldASCII(s, lower)
 	}
 	c := lower[key]
 	isLetter := c >= 'a' && c <= 'z'
@@ -446,8 +582,8 @@ func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 	fails := 0
 	for i := key; i < len(s); i++ {
 		if steps >= scanChunk {
-			if poller != nil {
-				poller.Poll()
+			if m.poller != nil {
+				m.pollChecked()
 			}
 			steps = 0
 		}
@@ -471,13 +607,13 @@ func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 		if start+n > len(s) {
 			return -1
 		}
-		if equalFoldASCII(poller, s[start:start+n], lower) {
+		if m.equalFoldASCII(s[start:start+n], lower) {
 			return start
 		}
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
 		// linear budget, two-way search takes over.
 		if fails++; fails > 16 && fails > 16+4*(start/n) {
-			if k := twoWayIndexFoldASCII(poller, s[start+1:], lower); k >= 0 {
+			if k := m.twoWayIndexFoldASCII(s[start+1:], lower); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -487,14 +623,23 @@ func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 	return -1
 }
 
-func twoWayIndexFoldASCII(poller poll.Poller, s, lower wtf8.String) int {
-	return xstrings.TwoWayIndex(poller, len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
+//go:noinline
+func (m *Matcher) twoWayIndexFoldASCII(s, lower wtf8.String) int {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	i := xstrings.TwoWayIndex(m.poller, len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
 		c := (*s)[i]
 		if c >= 'A' && c <= 'Z' {
 			c += 32
 		}
 		return uint16(c)
 	})
+	completed = true
+	return i
 }
 
 // skipLong is skip for the first characters of prog in a long rest of the subject.
@@ -514,6 +659,24 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 				}
 			case 2:
 				if j := indexByte2(string(s[pos:stop]), prog.firstB0, prog.firstB1); j >= 0 {
+					pos += j
+				} else {
+					pos = stop
+				}
+			case 3:
+				if j := indexByte3(string(s[pos:stop]), prog.firstB0, prog.firstB1, prog.firstB2); j >= 0 {
+					pos += j
+				} else {
+					pos = stop
+				}
+			case 4:
+				if j := indexByte4(string(s[pos:stop]), prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3); j >= 0 {
+					pos += j
+				} else {
+					pos = stop
+				}
+			case firstASCIIRange:
+				if j := indexRangeASCII(string(s[pos:stop]), prog.firstB0, prog.firstB1); j >= 0 {
 					pos += j
 				} else {
 					pos = stop
@@ -542,21 +705,21 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 }
 
 // index returns the index of the first lit in s, or -1, in time linear in the lengths of s and lit.
-// key is the offset in lit of the byte that the search looks for first. poller is as for
-// [xstrings.Index].
-func index(poller poll.Poller, s, lit wtf8.String, key int) int {
+// key is the offset in lit of the byte that the search looks for first.
+func (m *Matcher) index(s, lit wtf8.String, key int) int {
 	n := len(lit)
 	if key == 0 && len(s) <= scanChunk {
 		return strings.Index(string(s), string(lit))
 	}
 	if key == 0 || len(s) > scanChunk {
-		return xstrings.Index(poller, s, lit)
+		return m.indexSlow(s, lit)
 	}
 	if n > len(s) {
 		return -1
 	}
 	c := lit[key]
 	fails := 0
+	//ekuma:bounded-loop guarded by len(s) <= scanChunk (longer inputs delegate to polled indexSlow)
 	for i := key; ; i++ {
 		j := strings.IndexByte(string(s[i:]), c)
 		if j < 0 {
@@ -573,12 +736,25 @@ func index(poller poll.Poller, s, lit wtf8.String, key int) int {
 		// Each failed candidate counts as a comparison of all of lit, and once those exceed a
 		// linear budget, xstrings.Index takes over.
 		if fails++; fails > 16+4*(start/n) {
-			if k := xstrings.Index(poller, s[start+1:], lit); k >= 0 {
+			if k := m.indexSlow(s[start+1:], lit); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
 		}
 	}
+}
+
+//go:noinline
+func (m *Matcher) indexSlow(s, lit wtf8.String) int {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	i := xstrings.Index(m.poller, s, lit)
+	completed = true
+	return i
 }
 
 // advance returns the position of the next code unit, or of the next code point in unicode mode.
@@ -736,9 +912,18 @@ func (m *Matcher) results() []int {
 
 //go:noinline
 func (m *Matcher) resultsSlow() []int {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
 	n := len(m.caps)
 	if cap(m.out) < n {
 		m.out = poll.MakeSlice[int](m.poller, n)
+		if cap(m.out) > maxIdleCaptures {
+			m.oversized = true
+		}
 	}
 	m.out = m.out[:n]
 	if m.ascii {
@@ -752,25 +937,33 @@ func (m *Matcher) resultsSlow() []int {
 			}
 			m.out[i], m.out[i+1] = a, b
 		}
+		completed = true
 		return m.out
 	}
 	if cap(m.capsLow) < n {
 		m.capsLow = poll.MakeSlice[bool](m.poller, n)
+		if cap(m.capsLow) > maxIdleCaptures {
+			m.oversized = true
+		}
 	}
 	m.capsLow = m.capsLow[:n]
 	if n == 2 {
 		if m.caps[0] < 0 || m.caps[1] < 0 {
 			m.out[0], m.out[1] = -1, -1
 			m.capsLow[0], m.capsLow[1] = false, false
+			completed = true
 			return m.out
 		}
 		m.capsLow[0] = m.isMiddle(m.caps[0])
 		m.capsLow[1] = m.isMiddle(m.caps[1])
 		m.out[0] = m.unitIndex(m.caps[0])
 		m.out[1] = m.unitIndex(m.caps[1])
+		completed = true
 		return m.out
 	}
-	return m.resultsNonASCIIMany()
+	out := m.resultsNonASCIIMany()
+	completed = true
+	return out
 }
 
 //go:noinline
@@ -789,6 +982,9 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 			continue
 		}
 		m.order = append(m.order, i, i+1)
+	}
+	if cap(m.order) > maxIdleCaptures {
+		m.oversized = true
 	}
 	if len(m.order) == 0 {
 		return m.out
@@ -971,11 +1167,21 @@ func (m *Matcher) growStack(need int) bool {
 		m.overflow = true
 		return false
 	}
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
 	c := max(min(max(cap(m.stack)*2, 64), m.maxStack), need)
 	ns := poll.MakeSliceCap[frame](m.poller, len(m.stack), c)
 	//ekuma:bounded-bulk bounded by m.maxStack (defaultMaxStack = 2<<20 frames)
 	copy(ns, m.stack)
 	m.stack = ns
+	if cap(m.stack) > maxIdleStack {
+		m.oversized = true
+	}
+	completed = true
 	return true
 }
 
@@ -1019,22 +1225,40 @@ func (m *Matcher) setReg(i, v int) bool {
 func (m *Matcher) poll() {
 	m.steps = pollInterval
 	if m.poller != nil {
-		m.poller.Poll()
+		m.pollChecked()
 	}
+}
+
+//go:noinline
+func (m *Matcher) pollChecked() {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	m.poller.Poll()
+	completed = true
 }
 
 // run tries to match prog at pos.
 func (m *Matcher) run(prog *program, pos int) bool {
 	// A failed attempt restores every capture but the start of the match. A match, or one that
-	// the poller stops, leaves them set.
-	c := m.caps[:m.dirty]
-	for i := range c {
-		if i > 0 && i&(pollInterval-1) == 0 {
-			m.poll()
+	// the poller stops, leaves them set. Captures 0 and 1 are always written on entry/match.
+	if m.dirty > 2 {
+		c := m.caps[2:m.dirty]
+		for i := range c {
+			if i > 0 && i&(pollInterval-1) == 0 {
+				m.poll()
+			}
+			c[i] = -1
 		}
-		c[i] = -1
 	}
-	m.dirty = len(m.caps)
+	if len(m.caps) > 2 {
+		m.dirty = len(m.caps)
+	} else {
+		m.dirty = 0
+	}
 	m.stack = m.stack[:0]
 	m.looks = m.looks[:0]
 	m.maxStack = m.MaxStack
@@ -1057,6 +1281,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 		in := &insts[pc]
 		switch in.op {
 		case iMatch:
+			m.caps[1] = pos
 			return true
 		case iChar:
 			var r rune
@@ -1165,6 +1390,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pc++
 		case iLookStart:
 			m.looks = append(m.looks, len(m.stack))
+			if cap(m.looks) > maxIdleLooks {
+				m.oversized = true
+			}
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
 				return false
 			}
@@ -1339,7 +1567,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 	if in.cls != nil {
 		cls := in.cls
 		switch cls.negCount {
-		case 255:
+		case classNegAll:
 			return limit
 		case 1:
 			//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
@@ -1353,8 +1581,9 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 			m1 := uint64(b1) * 0x0101010101010101
 			//ekuma:bounded-loop only called when limit-pos <= scanChunk
 			for pos+8 <= limit {
-				w := uint64(s[pos]) | uint64(s[pos+1])<<8 | uint64(s[pos+2])<<16 | uint64(s[pos+3])<<24 |
-					uint64(s[pos+4])<<32 | uint64(s[pos+5])<<40 | uint64(s[pos+6])<<48 | uint64(s[pos+7])<<56
+				sub := s[pos : pos+8]
+				w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
+					uint64(sub[4])<<32 | uint64(sub[5])<<40 | uint64(sub[6])<<48 | uint64(sub[7])<<56
 				x0 := w ^ m0
 				z0 := (x0 - 0x0101010101010101) &^ x0 & 0x8080808080808080
 				x1 := w ^ m1
@@ -1369,11 +1598,45 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 				pos++
 			}
 			return pos
-		default:
+		case classASCIIRng:
+			lo, hi := cls.neg0, cls.neg1
+			const (
+				ones = 0x0101010101010101
+				high = 0x8080808080808080
+			)
+			addLo := uint64(128-lo) * ones
+			addHi := uint64(127-hi) * ones
+			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			for pos+8 <= limit {
+				sub := s[pos : pos+8]
+				w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
+					uint64(sub[4])<<32 | uint64(sub[5])<<40 | uint64(sub[6])<<48 | uint64(sub[7])<<56
+				if r := ^((w + addLo) &^ (w + addHi)) & high; r != 0 {
+					return pos + bits.TrailingZeros64(r)>>3
+				}
+				pos += 8
+			}
 			//ekuma:bounded-loop only called when limit-pos <= scanChunk
 			for pos < limit {
 				b := s[pos]
-				if cls.ascii[(b>>6)&1]&(1<<(b&63)) == 0 {
+				if b < lo || b > hi {
+					break
+				}
+				pos++
+			}
+			return pos
+		default:
+			a0, a1 := cls.ascii[0], cls.ascii[1]
+			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			for pos < limit {
+				b := s[pos]
+				var w uint64
+				if b < 64 {
+					w = a0
+				} else {
+					w = a1
+				}
+				if w&(1<<(b&63)) == 0 {
 					break
 				}
 				pos++
@@ -1394,17 +1657,31 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 
 // runASCII is run specialized for pure-ASCII subjects.
 func (m *Matcher) runASCII(prog *program, pos int) bool {
-	c := m.caps[:m.dirty]
-	for i := range c {
-		if i > 0 && i&(pollInterval-1) == 0 {
-			m.poll()
+	caps := m.caps
+	if m.dirty > 2 {
+		c := caps[2:m.dirty]
+		if len(c) <= pollInterval {
+			for i := range c {
+				c[i] = -1
+			}
+		} else {
+			for i := range c {
+				if i > 0 && i&(pollInterval-1) == 0 {
+					m.poll()
+				}
+				c[i] = -1
+			}
 		}
-		c[i] = -1
 	}
-	m.dirty = len(m.caps)
+	if len(caps) > 2 {
+		m.dirty = len(caps)
+	} else {
+		m.dirty = 0
+	}
 	m.stack = m.stack[:0]
 	m.looks = m.looks[:0]
 	insts := prog.insts
+	regs := m.regs
 	uni := prog.unicode
 	s := m.s
 	steps := m.steps
@@ -1412,12 +1689,13 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		m.poll()
 		steps = m.steps
 	}
-	m.caps[0] = pos
+	caps[0] = pos
 	pc := 1
 	for {
 		in := &insts[pc]
 		switch in.op {
 		case iMatch:
+			caps[1] = pos
 			m.steps = steps
 			return true
 		case iChar:
@@ -1504,12 +1782,12 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc = int(in.x)
 		case iSave:
-			if old := m.caps[in.n]; old != pos {
+			if old := caps[in.n]; old != pos {
 				if !m.push(frame{kind: fCap, n: int(in.n), pos: old}) {
 					m.steps = steps
 					return false
 				}
-				m.caps[in.n] = pos
+				caps[in.n] = pos
 			}
 			pc++
 		case iLineStart:
@@ -1559,6 +1837,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				steps = m.steps
 			}
 			m.looks = append(m.looks, len(m.stack))
+			if cap(m.looks) > maxIdleLooks {
+				m.oversized = true
+			}
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
 				m.steps = steps
 				return false
@@ -1603,7 +1884,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				m.poll()
 				steps = m.steps
 			}
-			c := m.regs[in.n]
+			c := regs[in.n]
 			switch {
 			case in.z != unbounded && c >= int(in.z):
 				pc = int(in.x)
@@ -1691,7 +1972,8 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				pc++
 				continue
 			}
-			if target, ok := nextLiteralByte(prog, &insts[pc+1]); ok {
+			if in.hasNextLit {
+				target := in.nextLit
 				searchEnd := min(hi+1, len(s))
 				if minPos >= searchEnd {
 					goto fail
@@ -1761,10 +2043,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			case fChoice:
 				pc, pos = int(f.pc), f.pos
 			case fCap:
-				m.caps[f.n] = f.pos
+				caps[f.n] = f.pos
 				continue
 			case fReg:
-				m.regs[f.n] = f.pos
+				regs[f.n] = f.pos
 				continue
 			case fLook:
 				m.looks = m.looks[:len(m.looks)-1]
@@ -1774,7 +2056,8 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pc, pos = int(start.x), f.pos
 			case fStar:
-				if target, ok := nextLiteralByte(prog, &insts[f.pc+1]); ok {
+				if in := &insts[f.pc]; in.hasNextLit {
+					target := in.nextLit
 					if f.pos <= f.n {
 						continue
 					}
