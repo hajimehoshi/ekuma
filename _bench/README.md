@@ -77,9 +77,9 @@ sums.
   [Missing results](RESULTS.md#missing-results), even when other rounds succeeded.
 - Only time is compared. V8, QuickJS in C, QJS, and go-spidermonkey can allocate memory
   outside the Go heap, so Go allocation counts are not comparable.
-- This measurement used an external watchdog that checked resident memory every 500 ms and
-  killed the benchmark process group above 3 GiB per process or 4 GiB overall. The watchdog
-  was validated with a bounded allocation before the run.
+- This measurement used the external `fpcap` watchdog, which checked the process tree's physical
+  memory footprint every 100 ms and killed the benchmark process group above 4 GiB total.
+  The watchdog was validated with a bounded allocation before the run.
 - Small timing differences can reflect noise across rounds. The recorded load averages
   are in [Environment](RESULTS.md#environment).
 
@@ -90,21 +90,21 @@ sums.
 ```
                           V8 benchmark    QuickJS
                           suite v7        microbench      Version
-Ekuma                      1.00            1.00           v0.7.0-alpha.0.20261223083901-36b14d43f436
-goja                       8.73           11.5            v0.0.0-20261220122146-9812e7653544
-Sobek                     10.7            12.1            v0.0.0-20261214135830-32fe722227d3
-moejs                      1.43            2.50           v0.1.1
-Paserati                   6.99            9.64  (72/74)  v0.10.1
-otto                      51.8    (9/10)    n/a           v0.5.1
-go-quickjs (interpreter)   1.04            0.982          v0.48.0
-go-quickjs (JIT)           0.308           0.525          v0.48.0
-modernc.org/quickjs        4.63            5.56           v0.28.0
-BeastJS                    1.34            1.51           v0.36.4
-QJS                       10.6    (6/10)  13.1   (69/74)  v0.0.6
-QuickJS (C)                2.42            2.21           v0.0.0-20260604125329-3d5e064e9dd6
-go-spidermonkey            6.22            8.24           v0.5.0
-v8go (interpreter)         1.32            1.48           v0.46.0
-v8go (JIT)                 0.0714          0.280          v0.46.0
+Ekuma                      1.00            1.00           v0.7.0-alpha.0.20261223121444-5286a454de4c
+goja                       8.73           11.9            v0.0.0-20261220122146-9812e7653544
+Sobek                     10.8            12.6            v0.0.0-20261214135830-32fe722227d3
+moejs                      1.42            2.58           v0.1.1
+Paserati                   7.00           10.0   (72/74)  v0.10.1
+otto                      50.8    (9/10)    n/a           v0.5.1
+go-quickjs (interpreter)   1.03            1.02           v0.48.0
+go-quickjs (JIT)           0.302           0.539          v0.48.0
+modernc.org/quickjs        4.62            5.80           v0.28.0
+BeastJS                    1.34            1.57           v0.36.4
+QJS                       10.7    (6/10)  13.8   (69/74)  v0.0.6
+QuickJS (C)                2.41            2.30           v0.0.0-20260604125329-3d5e064e9dd6
+go-spidermonkey            6.23            8.56           v0.5.0
+v8go (interpreter)         1.32            1.53           v0.46.0
+v8go (JIT)                 0.0707          0.288          v0.46.0
 ```
 
 Measured on 2026-12-23: Apple M3 Pro, macOS 27.3.1, go1.27.4.
@@ -132,8 +132,8 @@ go run ./cmd/jsbench
 It fetches the benchmark programs and builds QuickJS in C into `ekuma/bench` in the user cache
 directory, or into the directory that `EKUMA_BENCH` names. It writes the output of `go test` to
 `results/GOOS_GOARCH`, which [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat) can
-read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 33 minutes
-and the default round counts would take about 42 minutes. Use
+read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 32 minutes
+and the default round counts would take about 40 minutes. Use
 `GOMAXPROCS=4 go run ./cmd/jsbench -rounds 3` to repeat the published run.
 
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
