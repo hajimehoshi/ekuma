@@ -2175,7 +2175,7 @@ if heap.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
 			body: `goto loopCompare`,
 		},
 		{
-			ops: []bytecode.Opcode{bytecode.OpCall, bytecode.OpCallUndef},
+			ops: []bytecode.Opcode{bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCall1, bytecode.OpCallGlobal1},
 			body: `if execFastBackedgeBudget > 0 {
 	backedgeBudget--
 	if backedgeBudget == 0 {
@@ -2187,21 +2187,12 @@ if heap.ToBoolean(regs[i.B]) == (i.Op != bytecode.OpJumpIfNot) {
 } else if heap.PollerInterrupted(&ag.space.Poller) {
 	goto retry
 }
-b := int(i.B)
-argc := int(i.C)
-f := heap.ValueRawObject(regs[b])
-this := regs[b+1]
-if i.Op == bytecode.OpCallUndef {
-	this = heap.Undefined
-}
-result, ok := cx.quietCall(curFr, f, this, regs[b+2:b+2+argc], pc, i.UnusedResult())
+result, nextPC, ok := cx.quietCallOp(curFr, fp, i, pc, regs)
 if !ok {
 	goto retry
 }
+pc = nextPC
 quietOp = true
-if i.Op == bytecode.OpCallUndef {
-	regs[b+1] = this
-}
 regs[i.A] = result`,
 		},
 		{

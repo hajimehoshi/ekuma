@@ -101,6 +101,49 @@ func (ag *agent) quietBigInt64(i *bytecode.Instr, regs []heap.Value) bool {
 	return ok
 }
 
+// quietCallOp dispatches a call opcode in execQuiet through quietCall.
+// Callers must check for pending interrupts before invoking quietCallOp.
+func (cx *ExecutionContext) quietCallOp(fr *frame, fp *heap.FuncProto, i *bytecode.Instr, pc int, regs []heap.Value) (heap.Value, int, bool) {
+	var f *heap.Object
+	var this heap.Value
+	var args []heap.Value
+	nextPC := pc
+	switch i.Op {
+	case bytecode.OpCallGlobal1:
+		c := &fp.Globals()[fp.Code()[pc].A]
+		if c.Holder() == nil || heap.ObjectShape(c.Holder()) != c.Shape() {
+			return heap.Value{}, pc, false
+		}
+		if validateExec {
+			cx.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
+		}
+		f = heap.ValueRawObject(*c.Ref())
+		this = heap.Undefined
+		args = regs[i.C : i.C+1]
+		nextPC = pc + 1
+	case bytecode.OpCall1:
+		f = heap.ValueRawObject(regs[i.B])
+		this = heap.Undefined
+		args = regs[i.C : i.C+1]
+	default:
+		b := int(i.B)
+		f = heap.ValueRawObject(regs[b])
+		this = regs[b+1]
+		if i.Op == bytecode.OpCallUndef {
+			this = heap.Undefined
+		}
+		args = regs[b+2 : b+2+int(i.C)]
+	}
+	result, ok := cx.quietCall(fr, f, this, args, nextPC, i.UnusedResult())
+	if !ok {
+		return heap.Value{}, pc, false
+	}
+	if i.Op == bytecode.OpCallUndef {
+		regs[i.B+1] = this
+	}
+	return result, nextPC, true
+}
+
 // quietCall runs a fixed-arity native kernel on arguments already in place.
 // Callers must check for pending interrupts before invoking quietCall.
 func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value, args []heap.Value, pc int, discard bool) (heap.Value, bool) {

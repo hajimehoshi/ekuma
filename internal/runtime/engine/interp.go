@@ -429,7 +429,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			pc++
 			curFr.pc = pc
 			val := ag.active.getGlobal(fp.Keys()[i.B], &fp.Globals()[cacheIdx], false, i.Strict())
-			regs = ag.reload(regs, curFr.base, fp)
 			argBase = curFr.top()
 			if !ag.hasStack(argBase + 1) {
 				ag.growStack(argBase + 1)
@@ -2399,7 +2398,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 				if !ag.disableQuietKernels && info.Native().HasFast() {
 					k := nativeFastOf(info.Native())
-					canQuiet := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) &&
+					canQuiet := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCall1 || i.Op == bytecode.OpCallGlobal1) &&
 						info.Realm() == ag.active.realmPart && info.Extremum() == extremumNone &&
 						f != heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayPrototypePush) &&
 						f != heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayPrototypePop) &&
@@ -2423,7 +2422,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					// Numeric kernels cannot observe the frame. Record the call for the other paths.
 					if !methodDeclined && info.Realm() == ag.active.realmPart {
-						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.UnusedResult()
+						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall || i.Op == bytecode.OpCall1 || i.Op == bytecode.OpCallGlobal1) && i.UnusedResult()
 						if v, ok := k.callMethod(info.Realm(), callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
 							if ret < 0 {
 								compoundOld = v

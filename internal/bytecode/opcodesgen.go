@@ -1341,7 +1341,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpCall1",
 		operands: binaryOperands,
 		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		meta:     metaUnconditionalDefA | metaInExecQuiet,
 	},
 	OpCallGlobal1: {
 		name: "OpCallGlobal1",
@@ -1355,7 +1355,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regA,
 		},
 		flow: flowNext,
-		meta: metaStrict | metaUnconditionalDefA,
+		meta: metaStrict | metaUnconditionalDefA | metaInExecQuiet,
 	},
 	OpCheckTDZ: {
 		name: "OpCheckTDZ",

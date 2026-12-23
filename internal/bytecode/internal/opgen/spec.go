@@ -2002,6 +2002,7 @@ var Specs = []Spec{
 		Flow:              "flowNext",
 		UnconditionalDefA: true,
 		InExecFast:        true,
+		InExecQuiet:       true,
 	},
 	{
 		Name:              "OpCallGlobal1",
@@ -2011,6 +2012,7 @@ var Specs = []Spec{
 		Strict:            true,
 		UnconditionalDefA: true,
 		InExecFast:        true,
+		InExecQuiet:       true,
 	},
 	{
 		Name: "OpExtra",

@@ -780,7 +780,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			}
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe, bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 			goto loopCompare
-		case bytecode.OpCall, bytecode.OpCallUndef:
+		case bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCall1, bytecode.OpCallGlobal1:
 			if execFastBackedgeBudget > 0 {
 				backedgeBudget--
 				if backedgeBudget == 0 {
@@ -792,21 +792,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			} else if heap.PollerInterrupted(&ag.space.Poller) {
 				goto retry
 			}
-			b := int(i.B)
-			argc := int(i.C)
-			f := heap.ValueRawObject(regs[b])
-			this := regs[b+1]
-			if i.Op == bytecode.OpCallUndef {
-				this = heap.Undefined
-			}
-			result, ok := cx.quietCall(curFr, f, this, regs[b+2:b+2+argc], pc, i.UnusedResult())
+			result, nextPC, ok := cx.quietCallOp(curFr, fp, i, pc, regs)
 			if !ok {
 				goto retry
 			}
+			pc = nextPC
 			quietOp = true
-			if i.Op == bytecode.OpCallUndef {
-				regs[b+1] = this
-			}
 			regs[i.A] = result
 		case bytecode.OpDeleteProp:
 			result, ok := cx.quietDelete(regs[i.B], regs[i.C], i.Strict())
