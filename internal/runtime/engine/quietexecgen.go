@@ -194,9 +194,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				}
 			}
 			if i.Op == bytecode.OpGetPropAdd && !quietOp {
-				// execFast needs both own slots and numeric operands for the compound update.
-				read := fp.Caches()[i.C].Entry(heap.ObjectShape(o))
+				// execFast needs writable own slot(s) and numeric operands for the compound update.
 				write := fp.Caches()[code[pc+1].B].Entry(heap.ObjectShape(o))
+				read := write
+				if i.Flags&bytecode.FlagSameProp == 0 {
+					read = fp.Caches()[i.C].Entry(heap.ObjectShape(o))
+				}
 				next := &code[pc]
 				quietOp = v.IsNumber() || read == nil || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
 					write == nil || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||

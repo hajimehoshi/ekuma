@@ -558,6 +558,7 @@ continue
 			continue
 		}
 	} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+		if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 `)
 	if !isInt {
 		b.WriteString(`iv := heap.ObjectRaw(o).Int(j)
@@ -593,12 +594,51 @@ if !fuse3 && fuse {
 continue
 `)
 	}
-	b.WriteString("}\nbreak\n}\n")
+	b.WriteString(`		}
+		n := &code[pc]
+		x := float64(heap.ObjectRaw(o).Int(j))
+		var dy float64
+		if n.Op == bytecode.OpAdd {
+			y := regs[n.C]
+			if !y.IsNumber() {
+				heap.SetNumber(&regs[a], x)
+				continue
+			}
+			dy = y.Number()
+		} else if n.Op == bytecode.OpSub {
+			y := regs[n.C]
+			if !y.IsNumber() {
+				heap.SetNumber(&regs[a], x)
+				continue
+			}
+			dy = -y.Number()
+		} else if n.Op == bytecode.OpAddK {
+			dy = fp.Consts()[n.C].Number()
+		} else if n.Op == bytecode.OpSubK {
+			dy = -fp.Consts()[n.C].Number()
+		} else if n.Op == bytecode.OpInc {
+			dy = 1
+		} else {
+			dy = -1
+		}
+		res := x + dy
+		if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
+			heap.ObjectRaw(o).SetInt(j, r)
+`)
+	b.WriteString(renderSetNumbers("regs[a]", "x", "regs[n.A]", "res"))
+	b.WriteString(`			pc += 2
+			continue
+		}
+		heap.SetNumber(&regs[a], x)
+		continue
+	}
+break
+}
+`)
 
 	// Boxed elements.
 	b.WriteString("if heap.ObjectHasBoxedElem(o, uint(j)) {\n")
-	if isInt {
-		b.WriteString(`if fuse3 && !heap.ObjectRaw(o).ElemsShared() {
+	b.WriteString(`if fuse3 && !heap.ObjectRaw(o).ElemsShared() {
 	if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
 		n := &code[pc]
 		dy := 1.0
@@ -627,13 +667,12 @@ continue
 		res := x + dy
 		heap.ValueUpdateNumber(ref, res)
 `)
-		b.WriteString(renderSetNumbers("regs[a]", "x", "regs[n.A]", "res"))
-		b.WriteString(`		pc += 2
+	b.WriteString(renderSetNumbers("regs[a]", "x", "regs[n.A]", "res"))
+	b.WriteString(`		pc += 2
 		continue
 	}
 }
 `)
-	}
 	b.WriteString("if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {\n")
 	if !isInt {
 		b.WriteString(`if !fuse {
@@ -1477,9 +1516,12 @@ if i.Op == bytecode.OpGetLength {
 	}
 }
 if i.Op == bytecode.OpGetPropAdd && !quietOp {
-	// execFast needs both own slots and numeric operands for the compound update.
-	read := fp.Caches()[i.C].Entry(heap.ObjectShape(o))
+	// execFast needs writable own slot(s) and numeric operands for the compound update.
 	write := fp.Caches()[code[pc+1].B].Entry(heap.ObjectShape(o))
+	read := write
+	if i.Flags&bytecode.FlagSameProp == 0 {
+		read = fp.Caches()[i.C].Entry(heap.ObjectShape(o))
+	}
 	next := &code[pc]
 	quietOp = v.IsNumber() || read == nil || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
 		write == nil || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||

@@ -699,30 +699,41 @@ func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver hea
 // setArrayLength implements ArraySetLength for a length that is already converted.
 // It reports false when an element could not be deleted or the length is not writable.
 func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
-	if n == heap.ObjectLength(o) {
+	oldLen := heap.ObjectLength(o)
+	if n == oldLen {
 		return true
 	}
 	if heap.ObjectIsFrozenLength(o) {
 		return false
 	}
-	if n > heap.ObjectLength(o) {
+	if n > oldLen {
 		heap.ObjectGrowLength(o, n)
 		return true
 	}
 	ok := true
 	if heap.ObjectIsSparse(o) {
-		// Delete the stored index properties from the end, stopping at one that is not configurable.
 		var idxs []uint32
-		for i, k := range heap.ObjectShape(o).Keys() {
-			cx.PollAt(int64(i))
-			if heap.ObjectKind(k) != heap.KindString {
-				continue
+		var one [1]uint32
+		if n == oldLen-1 {
+			if k := heap.SpaceIndexKey(cx.space, n); k != nil {
+				if _, found := heap.ObjectShape(o).Lookup(k); found {
+					one[0] = n
+					idxs = one[:]
+				}
 			}
-			if idx, isIdx := heap.StringIndex(heap.ObjectRawString(k)); isIdx && idx >= n {
-				idxs = append(idxs, idx)
+		} else {
+			// Delete the stored index properties from the end, stopping at one that is not configurable.
+			for i, k := range heap.ObjectShape(o).Keys() {
+				cx.PollAt(int64(i))
+				if heap.ObjectKind(k) != heap.KindString {
+					continue
+				}
+				if idx, isIdx := heap.StringIndex(heap.ObjectRawString(k)); isIdx && idx >= n {
+					idxs = append(idxs, idx)
+				}
 			}
+			heap.SortUint32(&cx.Poller, idxs)
 		}
-		heap.SortUint32(&cx.Poller, idxs)
 		var p poll.Pacer
 		for _, idx := range slices.Backward(idxs) {
 			p.Step(cx)

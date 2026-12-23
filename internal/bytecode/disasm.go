@@ -203,6 +203,9 @@ func (d *disassembler) appendFlags(flags InstrFlags) {
 	if flags&FlagUnrollIncGetIndex != 0 {
 		add("unroll")
 	}
+	if flags&FlagSameProp != 0 {
+		add("sameprop")
+	}
 	d.b = append(d.b, ']')
 }
 

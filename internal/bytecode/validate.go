@@ -438,7 +438,7 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound
+	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound | FlagSameProp
 	if in.Flags&^knownFlags != 0 {
 		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint16(in.Flags&^knownFlags))
 	}
@@ -454,6 +454,9 @@ func (v *validator) special(pc int, in Instr) error {
 	}
 	if in.Flags&FlagUnrollIncGetIndex != 0 && (pc+2 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+3])) {
 		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndexAdd instructions on the same array and accumulator")
+	}
+	if in.Flags&FlagSameProp != 0 && !canSamePropGetPropAdd(code, v.f.Keys, pc) {
+		return v.errorf(pc, errSequence, "same-property flag requires OpGetPropAdd and OpSetProp with the same key")
 	}
 	switch in.Op {
 	case OpLoadHome:

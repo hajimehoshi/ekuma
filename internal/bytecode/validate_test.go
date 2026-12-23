@@ -833,6 +833,26 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 		if err := makeFunc(1, 0).Validate(); !errors.Is(err, bytecode.ErrSequence) {
 			t.Fatalf("seq[1] writes receiver: got %v, want ErrSequence", err)
 		}
+
+		sameProp := makeFunc(1, 2)
+		sameProp.MarkFusions(nil)
+		if sameProp.Code[0].Flags&bytecode.FlagSameProp == 0 {
+			t.Error("MarkFusions did not set FlagSameProp for matching read/write keys")
+		}
+		if err := sameProp.Validate(); err != nil {
+			t.Errorf("valid FlagSameProp: %v", err)
+		}
+
+		diffProp := makeFunc(1, 2)
+		diffProp.Keys = []wtf8.String{"x", "y"}
+		diffProp.MarkFusions(nil)
+		if diffProp.Code[0].Flags&bytecode.FlagSameProp != 0 {
+			t.Error("MarkFusions set FlagSameProp for distinct read/write keys")
+		}
+		diffProp.Code[0].Flags |= bytecode.FlagSameProp
+		if err := diffProp.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+			t.Errorf("forced FlagSameProp on distinct keys: got %v, want ErrSequence", err)
+		}
 	})
 
 	t.Run("SuperInstructionValidation", func(t *testing.T) {

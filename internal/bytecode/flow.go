@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Covers reports whether h catches the exceptions of the instruction at pc.
@@ -172,12 +173,15 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 	for pc := range f.Code {
 		pacer.Step(poller)
 		first := &f.Code[pc]
-		first.Flags &^= FlagUnrollIncGetIndex | FlagFuseNext | FlagFuseCompound
+		first.Flags &^= FlagUnrollIncGetIndex | FlagFuseNext | FlagFuseCompound | FlagSameProp
 		if pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc) {
 			first.Flags |= FlagFuseNext
 		}
 		if pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3], pc) {
 			first.Flags |= FlagFuseCompound
+		}
+		if first.Op == OpGetPropAdd && canSamePropGetPropAdd(f.Code, f.Keys, pc) {
+			first.Flags |= FlagSameProp
 		}
 		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
 			first.Flags &^= FlagAccumulate
@@ -372,6 +376,16 @@ func CanPromoteGetPropAdd(code []Instr, pc int) bool {
 	return isCompoundAddStep(first, second) &&
 		second.A != first.B && first.A != first.B &&
 		third.Op == OpSetProp && third.A == first.B && third.C == second.A
+}
+
+// canSamePropGetPropAdd reports whether code[pc] is an [OpGetPropAdd] whose read key matches the
+// write key of its paired [OpSetProp].
+func canSamePropGetPropAdd(code []Instr, keys []wtf8.String, pc int) bool {
+	if !CanPromoteGetPropAdd(code, pc) || code[pc].Op != OpGetPropAdd {
+		return false
+	}
+	readKey, writeKey := int(code[pc].C), int(code[pc+2].B)
+	return readKey >= 0 && readKey < len(keys) && writeKey >= 0 && writeKey < len(keys) && keys[readKey] == keys[writeKey]
 }
 
 // WritesAUnconditionally reports whether code[pc] always writes register A on normal completion.

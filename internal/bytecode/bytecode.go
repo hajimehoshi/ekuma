@@ -155,6 +155,9 @@ const (
 
 	// FlagFuseCompound allows the interpreter to fuse a 3-instruction sequence starting here.
 	FlagFuseCompound
+
+	// FlagSameProp says that an OpGetPropAdd reads and its paired OpSetProp writes the same property key.
+	FlagSameProp
 )
 
 // Instr is one instruction.

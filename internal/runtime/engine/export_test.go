@@ -286,7 +286,7 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 	for i := 0; i < len(cp.Code); i++ {
 		in := &cp.Code[i]
 		in.Flags &^= bytecode.FlagFuseNext | bytecode.FlagFuseCompound | bytecode.FlagUnrollIncGetIndex |
-			bytecode.FlagAccumulate | bytecode.FlagUnusedResult
+			bytecode.FlagAccumulate | bytecode.FlagUnusedResult | bytecode.FlagSameProp
 		if base, ok := in.Op.UnfuseTo(); ok {
 			in.Op = base
 			continue

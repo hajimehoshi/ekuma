@@ -632,34 +632,124 @@ outer:
 								continue
 							}
 						} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
-							iv := heap.ObjectRaw(o).Int(j)
-							if !fuse3 && fuse {
-								n := &code[pc]
-								switch n.Op {
-								case bytecode.OpBitAndK:
-									if n.A != a {
-										heap.SetNumber(&regs[a], float64(iv))
+							if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
+								iv := heap.ObjectRaw(o).Int(j)
+								if !fuse3 && fuse {
+									n := &code[pc]
+									switch n.Op {
+									case bytecode.OpBitAndK:
+										if n.A != a {
+											heap.SetNumber(&regs[a], float64(iv))
+										}
+										heap.SetNumber(&regs[n.A], float64(iv&n.C))
+										pc++
+										continue
+									case bytecode.OpShrK:
+										if n.A != a {
+											heap.SetNumber(&regs[a], float64(iv))
+										}
+										heap.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
+										pc++
+										continue
 									}
-									heap.SetNumber(&regs[n.A], float64(iv&n.C))
-									pc++
-									continue
-								case bytecode.OpShrK:
-									if n.A != a {
-										heap.SetNumber(&regs[a], float64(iv))
-									}
-									heap.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
-									pc++
-									continue
+									heap.SetNumber(&regs[a], float64(iv))
+									goto addLoaded
 								}
 								heap.SetNumber(&regs[a], float64(iv))
-								goto addLoaded
+								continue
 							}
-							heap.SetNumber(&regs[a], float64(iv))
+							n := &code[pc]
+							x := float64(heap.ObjectRaw(o).Int(j))
+							var dy float64
+							if n.Op == bytecode.OpAdd {
+								y := regs[n.C]
+								if !y.IsNumber() {
+									heap.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = y.Number()
+							} else if n.Op == bytecode.OpSub {
+								y := regs[n.C]
+								if !y.IsNumber() {
+									heap.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = -y.Number()
+							} else if n.Op == bytecode.OpAddK {
+								dy = fp.Consts()[n.C].Number()
+							} else if n.Op == bytecode.OpSubK {
+								dy = -fp.Consts()[n.C].Number()
+							} else if n.Op == bytecode.OpInc {
+								dy = 1
+							} else {
+								dy = -1
+							}
+							res := x + dy
+							if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
+								heap.ObjectRaw(o).SetInt(j, r)
+								{
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
+								}
+								pc += 2
+								continue
+							}
+							heap.SetNumber(&regs[a], x)
 							continue
 						}
 						break
 					}
 					if heap.ObjectHasBoxedElem(o, uint(j)) {
+						if fuse3 && !heap.ObjectRaw(o).ElemsShared() {
+							if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+								n := &code[pc]
+								dy := 1.0
+								if n.Op == bytecode.OpAdd {
+									y := regs[n.C]
+									if !y.IsNumber() {
+										regs[a] = *ref
+										continue
+									}
+									dy = y.Number()
+								} else if n.Op == bytecode.OpSub {
+									y := regs[n.C]
+									if !y.IsNumber() {
+										regs[a] = *ref
+										continue
+									}
+									dy = -y.Number()
+								} else if n.Op == bytecode.OpAddK {
+									dy = fp.Consts()[n.C].Number()
+								} else if n.Op == bytecode.OpSubK {
+									dy = -fp.Consts()[n.C].Number()
+								} else if n.Op == bytecode.OpDec {
+									dy = -1
+								}
+								x := ref.Number()
+								res := x + dy
+								heap.ValueUpdateNumber(ref, res)
+								{
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
+								}
+								pc += 2
+								continue
+							}
+						}
 						if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() {
 							if !fuse {
 								regs[a] = e
@@ -787,10 +877,57 @@ outer:
 								continue
 							}
 						} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
-							heap.SetNumber(&regs[a], float64(heap.ObjectRaw(o).Int(j)))
-							if !fuse3 && fuse {
-								goto addLoaded
+							if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
+								heap.SetNumber(&regs[a], float64(heap.ObjectRaw(o).Int(j)))
+								if !fuse3 && fuse {
+									goto addLoaded
+								}
+								continue
 							}
+							n := &code[pc]
+							x := float64(heap.ObjectRaw(o).Int(j))
+							var dy float64
+							if n.Op == bytecode.OpAdd {
+								y := regs[n.C]
+								if !y.IsNumber() {
+									heap.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = y.Number()
+							} else if n.Op == bytecode.OpSub {
+								y := regs[n.C]
+								if !y.IsNumber() {
+									heap.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = -y.Number()
+							} else if n.Op == bytecode.OpAddK {
+								dy = fp.Consts()[n.C].Number()
+							} else if n.Op == bytecode.OpSubK {
+								dy = -fp.Consts()[n.C].Number()
+							} else if n.Op == bytecode.OpInc {
+								dy = 1
+							} else {
+								dy = -1
+							}
+							res := x + dy
+							if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
+								heap.ObjectRaw(o).SetInt(j, r)
+								{
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
+								}
+								pc += 2
+								continue
+							}
+							heap.SetNumber(&regs[a], x)
 							continue
 						}
 						break
@@ -3316,20 +3453,7 @@ outer:
 										}
 									}
 									v := regs[first]
-									if heap.ObjectRaw(o).HasWritableNums() {
-										room := heap.ObjectRaw(o).NumRoom()
-										if !v.IsNumber() || n != heap.ObjectRaw(o).NumCount() || n >= room {
-											break
-										}
-										if n+1 > heap.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
-											break
-										}
-										if validateExec {
-											ag.active.checkAppend(o)
-										}
-										heap.ObjectRaw(o).ExtendNums(n + 1)
-										heap.ObjectRaw(o).SetNum(n, v.Number())
-									} else if heap.ObjectRaw(o).IsPackedInts() {
+									if heap.ObjectRaw(o).IsPackedInts() {
 										room := heap.ObjectRaw(o).NumRoom()
 										if !v.IsNumber() || n != heap.ObjectRaw(o).NumCount() || n >= room {
 											break
@@ -3346,6 +3470,19 @@ outer:
 										}
 										heap.ObjectRaw(o).ExtendInts(n + 1)
 										heap.ObjectRaw(o).SetInt(n, iv)
+									} else if heap.ObjectRaw(o).HasWritableNums() {
+										room := heap.ObjectRaw(o).NumRoom()
+										if !v.IsNumber() || n != heap.ObjectRaw(o).NumCount() || n >= room {
+											break
+										}
+										if n+1 > heap.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
+											break
+										}
+										if validateExec {
+											ag.active.checkAppend(o)
+										}
+										heap.ObjectRaw(o).ExtendNums(n + 1)
+										heap.ObjectRaw(o).SetNum(n, v.Number())
 									} else {
 										room := heap.ObjectBoxedElemRoom(o)
 										if n != heap.ObjectBoxedElemCount(o) || n >= room {
@@ -3374,20 +3511,20 @@ outer:
 									}
 									//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
 									n := int(length)
-									if heap.ObjectRaw(o).HasWritableNums() {
-										nums := heap.ObjectRaw(o).Nums()
-										if n != len(nums) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(o).NumRoom()) {
-											break
-										}
-										heap.SetNumber(&regs[a], nums[n-1])
-										heap.ObjectRaw(o).ExtendNums(n - 1)
-									} else if heap.ObjectRaw(o).IsPackedInts() {
+									if heap.ObjectRaw(o).IsPackedInts() {
 										ints := heap.ObjectRaw(o).Ints()
 										if n != len(ints) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(o).NumRoom()) {
 											break
 										}
 										heap.SetNumber(&regs[a], float64(ints[n-1]))
 										heap.ObjectRaw(o).ExtendInts(n - 1)
+									} else if heap.ObjectRaw(o).HasWritableNums() {
+										nums := heap.ObjectRaw(o).Nums()
+										if n != len(nums) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(o).NumRoom()) {
+											break
+										}
+										heap.SetNumber(&regs[a], nums[n-1])
+										heap.ObjectRaw(o).ExtendNums(n - 1)
 									} else {
 										if n != heap.ObjectBoxedElemCount(o) || heap.ObjectRaw(o).ElemsShared() || heap.ElemsStorageOversized(n-1, heap.ObjectBoxedElemRoom(o)) {
 											break
@@ -4145,14 +4282,22 @@ outer:
 				// Reading all instruction operands up front while code is still in registers keeps
 				// amd64 from spilling the code slice pointer at the dispatch loop head.
 				a, b, keyIdx := i.A, i.B, i.C
+				sameProp := i.Flags&bytecode.FlagSameProp != 0
 				n := &code[pc]
 				nA, nOp, nC := n.A, n.Op, n.C
 				n2B := code[pc+1].B
 				if o := heap.ValueRawObject(regs[b]); o != nil {
 					s := heap.ObjectShape(o)
-					e, e2 := fp.Caches()[keyIdx].Entry(s), fp.Caches()[n2B].Entry(s)
-					if e == nil || e2 == nil || e.Kind() != e2.Kind() {
+					e2 := fp.Caches()[n2B].Entry(s)
+					if e2 == nil {
 						break
+					}
+					e := e2
+					if !sameProp {
+						e = fp.Caches()[keyIdx].Entry(s)
+						if e == nil || e.Kind() != e2.Kind() {
+							break
+						}
 					}
 					kind, slot, dst := e.Kind(), int(e.Slot()), int(e2.Slot())
 					dy := 1.0
@@ -4177,37 +4322,44 @@ outer:
 						res = x + dy
 						heap.ObjectRaw(o).SetNumSlot(dst, res)
 					} else if kind == heap.CacheOwn {
-						v := heap.ObjectRaw(o).Slot(slot)
-						if !v.IsNumber() {
+						ref := heap.ObjectRaw(o).SlotRef(slot)
+						if !ref.IsNumber() {
 							break
 						}
 						if validateExec {
 							ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
 							ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, int32(dst))
 						}
-						x = v.Number()
+						x = ref.Number()
 						res = x + dy
-						ref := heap.ObjectRaw(o).SlotRef(dst)
 						if dst == slot {
 							heap.ValueUpdateNumber(ref, res)
 						} else {
-							heap.SetNumber(ref, res)
+							heap.SetNumber(heap.ObjectRaw(o).SlotRef(dst), res)
 						}
 					} else {
 						break
 					}
-					{
-						// Update both payloads directly when both registers already hold numbers so the hot path has
-						// no write barrier and spills neither float64.
-						if r1, r2 := &regs[a], &regs[nA]; r1.IsNumber() && r2.IsNumber() {
-							heap.ValueUpdateNumber(r1, x)
-							heap.ValueUpdateNumber(r2, res)
+					if a == nA {
+						if r := &regs[nA]; r.IsNumber() {
+							heap.ValueUpdateNumber(r, res)
 						} else {
-							heap.SetNumber(r1, x)
-							heap.SetNumber(r2, res)
+							heap.SetNumber(r, res)
 						}
-					}
+					} else {
+						{
+							// Update both payloads directly when both registers already hold numbers so the hot path has
+							// no write barrier and spills neither float64.
+							if r1, r2 := &regs[a], &regs[nA]; r1.IsNumber() && r2.IsNumber() {
+								heap.ValueUpdateNumber(r1, x)
+								heap.ValueUpdateNumber(r2, res)
+							} else {
+								heap.SetNumber(r1, x)
+								heap.SetNumber(r2, res)
+							}
+						}
 
+					}
 					pc += 2
 					continue
 				}
