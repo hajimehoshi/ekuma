@@ -181,6 +181,11 @@ type program struct {
 	prefixKey int
 	needKey   int
 
+	// asciiStepCost is the maximum unpolled work of a straight-line run in runASCII
+	// between polled boundaries (at least 1). Programs with asciiStepCost > pollInterval
+	// run in (*Matcher).run instead of runASCII.
+	asciiStepCost int
+
 	// whole is set when the pattern is prefix alone, without groups.
 	whole bool
 
@@ -247,6 +252,8 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 	c.emit(inst{op: iSave, n: 0})
 	c.node(t.root, false)
 	c.emit(inst{op: iMatch})
+	maxStraight := 1
+	straight := 0
 	for pc := range len(c.prog.insts) - 1 {
 		c.step(1)
 		in := &c.prog.insts[pc]
@@ -256,7 +263,28 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 				in.nextLit = b
 			}
 		}
+		if pc == 0 {
+			continue
+		}
+		switch in.op {
+		case iJmp, iSplit, iLookStart, iLookEnd, iRepCheck, iRepEnd, iStar, iNoASCII, iAlt:
+			straight = 0
+		case iStr:
+			if n := len(c.prog.strs[in.n]); n > quickScan {
+				straight = 0
+			} else {
+				straight += max(1, n)
+			}
+		case iRepBody:
+			straight += max(1, int(in.z-in.y))
+		default:
+			straight++
+		}
+		if straight > maxStraight {
+			maxStraight = straight
+		}
 	}
+	c.prog.asciiStepCost = maxStraight
 	// A long plain ASCII pattern can use its source as the entire search
 	// key without copying it into the bounded prefix buffers.
 	if len(pattern) > maxSearchLiteral && c.plainASCII(pattern) {

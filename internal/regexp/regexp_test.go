@@ -1983,4 +1983,53 @@ func TestPollASCIIStraightLine(t *testing.T) {
 			t.Errorf("got %d polls for %d-instruction straight-line ASCII match, want at least 1", p.n, n)
 		}
 	})
+
+	t.Run("short literals and word boundaries", func(t *testing.T) {
+		pattern := wtf8.String("[ab]" + strings.Repeat(strings.Repeat("a", 64)+`\B`, 8190) + "[01]")
+		re := mustCompile(t, pattern, "")
+		input := wtf8.String(strings.Repeat("a", 8190*64+16384))
+		var m regexp.Matcher
+		// Prime the matcher so the initial step budget is full before the match under test.
+		mustMatch(t, mustCompile(t, `.`, ""), nil, &m, "x", 0)
+		stopped := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(stop); ok {
+						stopped = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			_, _ = re.Match(&stopAtPoller{n: 1}, &m, input, 0)
+		}()
+		if !stopped {
+			t.Errorf("match was not stopped by poller")
+		}
+	})
+
+	t.Run("repeated near-pollInterval straight-line attempts", func(t *testing.T) {
+		const n = 16380
+		re := mustCompile(t, wtf8.String(strings.Repeat(`\d`, n)+"[xy]"), "")
+		input := wtf8.String(strings.Repeat("0", n+8))
+		var m regexp.Matcher
+		mustMatch(t, mustCompile(t, `.`, ""), nil, &m, "x", 0)
+		stopped := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(stop); ok {
+						stopped = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			_, _ = re.Match(&stopAtPoller{n: 1}, &m, input, 0)
+		}()
+		if !stopped {
+			t.Errorf("match was not stopped by poller")
+		}
+	})
 }

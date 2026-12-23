@@ -358,7 +358,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				return res, nil
 			}
 		}
-		if m.ascii && len(prog.insts) <= pollInterval {
+		if m.ascii && prog.asciiStepCost <= pollInterval {
 			if m.runASCII(prog, pos) {
 				res := m.results()
 				m.release(true)
@@ -1685,7 +1685,8 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	uni := prog.unicode
 	s := m.s
 	steps := m.steps
-	if steps--; steps <= 0 {
+	stepCost := prog.asciiStepCost
+	if steps -= stepCost; steps <= 0 {
 		m.poll()
 		steps = m.steps
 	}
@@ -1748,7 +1749,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					goto fail
 				}
 			} else if len(lit) <= scanChunk {
-				if steps -= len(lit); steps <= 0 {
+				if steps -= len(lit) + stepCost; steps <= 0 {
 					m.poll()
 					steps = m.steps
 				}
@@ -1762,17 +1763,21 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				if !ok {
 					goto fail
 				}
+				if steps -= stepCost; steps <= 0 {
+					m.poll()
+					steps = m.steps
+				}
 			}
 			pos += len(lit)
 			pc++
 		case iJmp:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
 			pc = int(in.x)
 		case iSplit:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -1832,7 +1837,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pos = p
 			pc++
 		case iLookStart:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -1846,7 +1851,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iLookEnd:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -1880,7 +1885,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iRepCheck:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -1912,7 +1917,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iRepEnd:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -1924,7 +1929,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc = int(in.x)
 		case iStar:
-			if steps--; steps <= 0 {
+			if steps -= stepCost; steps <= 0 {
 				m.poll()
 				steps = m.steps
 			}
@@ -2013,6 +2018,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		case iNoASCII:
 			goto fail
 		case iAlt:
+			if steps -= stepCost; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			if uint(pos) >= uint(len(s)) {
 				goto fail
 			}
@@ -2124,6 +2133,12 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					continue
 				}
 				pc, pos = nextPC, nextPos
+			}
+			if stepCost > 1 {
+				if steps -= stepCost - 1; steps <= 0 {
+					m.poll()
+					steps = m.steps
+				}
 			}
 			break
 		}
