@@ -28,6 +28,11 @@ const (
 	tierEnterFast
 )
 
+// retCompoundAdd is a sentinel frame.ret value for a getter call started by OpAddProp,
+// OpAddIndexInt, or OpAddIndex. Returning into it completes the addition and property store
+// for the caller instruction at pc - 1.
+const retCompoundAdd int32 = -1
+
 // exec is the interpreter loop. See run.
 func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	defer func() {
@@ -100,7 +105,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		)
 
 		// Slow property operations take their operands by value across reentry.
-		var receiver, key, rhs heap.Value
+		var receiver, key, rhs, compoundOld heap.Value
 		var setter, name *heap.Object
 		var site *heap.PropCache
 
@@ -438,49 +443,37 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			goto call
 		case bytecode.OpAddProp:
 			base := curFr.base
-			v, name, rhs, site := regs[i.A], fp.Keys()[i.B], regs[i.C], &fp.Caches()[i.B]
+			v, name := regs[i.A], fp.Keys()[i.B]
 			old, getter := ag.active.getNamed(v, name, nil)
-			if getter != nil {
-				old = ag.active.Call(getter, v)
-			}
-			res := ag.active.addValues(old, rhs)
-			setter, ok := ag.active.setNamed(v, name, res, site)
-			if !ok && i.Strict() {
-				ag.active.throwReadOnly(v, heap.NamedKey(name))
-			}
-			if setter != nil {
-				ag.active.Call(setter, v, res)
-			}
 			regs = ag.reload(regs, base, fp)
-			continue
+			if getter != nil {
+				f, callThis, argc, ret = getter, v, 0, retCompoundAdd
+				goto callAbove
+			}
+			compoundOld = old
+			goto finishCompoundAdd
 		case bytecode.OpAddIndexInt:
 			base := curFr.base
-			v, rhs := regs[i.A], regs[i.C]
+			v := regs[i.A]
 			old, getter := ag.active.getIndex(v, uint32(i.B))
-			if getter != nil {
-				old = ag.active.Call(getter, v)
-			}
-			res := ag.active.addValues(old, rhs)
-			setter := ag.active.setValue(v, heap.Number(float64(i.B)), res, i.Strict())
-			if setter != nil {
-				ag.active.Call(setter, v, res)
-			}
 			regs = ag.reload(regs, base, fp)
-			continue
+			if getter != nil {
+				f, callThis, argc, ret = getter, v, 0, retCompoundAdd
+				goto callAbove
+			}
+			compoundOld = old
+			goto finishCompoundAdd
 		case bytecode.OpAddIndex:
 			base := curFr.base
-			v, k, rhs := regs[i.A], regs[i.B], regs[i.C]
+			v, k := regs[i.A], regs[i.B]
 			old, getter := ag.active.getValue(v, k)
-			if getter != nil {
-				old = ag.active.Call(getter, v)
-			}
-			res := ag.active.addValues(old, rhs)
-			setter := ag.active.setValue(v, k, res, i.Strict())
-			if setter != nil {
-				ag.active.Call(setter, v, res)
-			}
 			regs = ag.reload(regs, base, fp)
-			continue
+			if getter != nil {
+				f, callThis, argc, ret = getter, v, 0, retCompoundAdd
+				goto callAbove
+			}
+			compoundOld = old
+			goto finishCompoundAdd
 		case bytecode.OpSuperBase:
 			v := ag.active.superBase(regs[i.B])
 			regs = ag.reload(regs, curFr.base, fp)
@@ -1658,6 +1651,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				return r, execReturn
 			}
 			fp, pc, regs = ag.popFrameToCaller(n, ret, r)
+			if ret < 0 {
+				compoundOld = r
+				goto finishCompoundAdd
+			}
 			if fp.Realm() != ag.active.realmPart {
 				goto enter
 			}
@@ -1692,6 +1689,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				return heap.RawObjectValue(o), execReturn
 			}
 			fp, pc, regs = ag.popFrameToCaller(n, ret, heap.RawObjectValue(o))
+			if ret < 0 {
+				compoundOld = heap.RawObjectValue(o)
+				goto finishCompoundAdd
+			}
 			if fp.Realm() != ag.active.realmPart {
 				goto enter
 			}
@@ -2332,19 +2333,33 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
 							}
-							regs[ret] = heap.ObjectSlot(heap.ValueRawObject(callThis), int(e.Slot()))
+							v := heap.ObjectSlot(heap.ValueRawObject(callThis), int(e.Slot()))
+							if ret < 0 {
+								compoundOld = v
+								goto finishCompoundAdd
+							}
+							regs[ret] = v
 							continue
 						} else if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
 							}
-							regs[ret] = *e.Ref()
+							v := *e.Ref()
+							if ret < 0 {
+								compoundOld = v
+								goto finishCompoundAdd
+							}
+							regs[ret] = v
 							continue
 						}
 					}
 				}
 				if c.SimpleNewWrapper() != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len()+1 < maxFrames {
 					if v, ok := ag.trySimpleNewWrapper(ag.active, fp, c, ag.stack[argBase:argBase+argc]); ok {
+						if ret < 0 {
+							compoundOld = v
+							goto finishCompoundAdd
+						}
 						regs[ret] = v
 						continue
 					}
@@ -2410,6 +2425,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					if !methodDeclined && info.Realm() == ag.active.realmPart {
 						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.UnusedResult()
 						if v, ok := k.callMethod(info.Realm(), callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
+							if ret < 0 {
+								compoundOld = v
+								goto finishCompoundAdd
+							}
 							regs[ret] = v
 							if canQuiet {
 								enterQuiet = true
@@ -2432,6 +2451,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					ag.sp = saved
 					regs = ag.reload(regs, curFr.base, fp)
+					if ret < 0 {
+						compoundOld = r
+						goto finishCompoundAdd
+					}
 					regs[ret] = r
 					continue
 				}
@@ -2464,7 +2487,55 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			ag.sp = saved
 			regs = ag.reload(regs, curFr.base, fp)
+			if ret < 0 {
+				compoundOld = r
+				goto finishCompoundAdd
+			}
 			regs[ret] = r
+			continue
+		}
+
+	finishCompoundAdd:
+		// Complete OpAddProp, OpAddIndexInt, or OpAddIndex after reading its property value.
+		if fp.Realm() != ag.active.realmPart {
+			if cx, ok := heap.RealmOwner(fp.Realm()).(*ExecutionContext); ok {
+				ag.install(cx)
+			}
+		}
+		{
+			curFr = ag.frames.top()
+			base := curFr.base
+			ci := &fp.Code()[pc-1]
+			v := regs[ci.A]
+			res := ag.active.addValues(compoundOld, regs[ci.C])
+			regs = ag.reload(regs, base, fp)
+			switch ci.Op {
+			case bytecode.OpAddProp:
+				name := fp.Keys()[ci.B]
+				var ok bool
+				setter, ok = ag.active.setNamed(v, name, res, &fp.Caches()[ci.B])
+				if !ok && ci.Strict() {
+					ag.active.throwReadOnly(v, heap.NamedKey(name))
+				}
+			case bytecode.OpAddIndexInt:
+				setter = ag.active.setValue(v, heap.Number(float64(ci.B)), res, ci.Strict())
+			case bytecode.OpAddIndex:
+				setter = ag.active.setValue(v, regs[ci.B], res, ci.Strict())
+			default:
+				panic("engine: unexpected compound add opcode: " + ci.Op.String())
+			}
+			if setter != nil {
+				argBase = curFr.top()
+				if !ag.hasStack(argBase + 1) {
+					ag.growStack(argBase + 1)
+				}
+				ag.stack[argBase] = res
+			}
+			regs = ag.reload(regs, base, fp)
+			if setter != nil {
+				f, callThis, argc, ret, isNew, newTarget = setter, v, 1, int32(fp.Nregs()), false, nil
+				goto call
+			}
 			continue
 		}
 
@@ -2545,6 +2616,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			pc = fr.pc
 			regs = fr.registers(ag.stack)
 			ag.sp = fr.top()
+			if callerRet < 0 {
+				compoundOld = r
+				goto finishCompoundAdd
+			}
 			regs[callerRet] = r
 			if fp.Realm() != ag.active.realmPart {
 				goto enter

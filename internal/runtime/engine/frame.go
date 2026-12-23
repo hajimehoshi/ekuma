@@ -491,7 +491,7 @@ func (ag *agent) pushFrame(f *heap.Object, this heap.Value, base, argc int, ret 
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, ret, isNew, false, argc, extraBase
 	n := ag.frames.len() - 1
-	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames.at(n-1).fp.Realm() == fp.Realm() && fp.PlainReturn()
+	fr.plainReturn = ret >= 0 && n > 0 && (isNew || newTarget == nil) && ag.frames.at(n-1).fp.Realm() == fp.Realm() && fp.PlainReturn()
 	ag.sp = base + fp.Nregs() + 1
 	return base
 }

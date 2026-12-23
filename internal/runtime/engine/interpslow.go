@@ -201,14 +201,16 @@ func (ag *agent) pushInlineNewFrame(fnCode *heap.FuncProto, f *heap.Object, call
 	return fnCode, nextPC, regs, true
 }
 
-// popFrameToCaller restores the caller frame at index n-1 and stores r into ret.
+// popFrameToCaller restores the caller frame at index n-1 and stores r into ret when ret >= 0.
 func (ag *agent) popFrameToCaller(n int, ret int32, r heap.Value) (*heap.FuncProto, int, []heap.Value) {
 	fr := ag.frames.at(n - 1)
 	fp := fr.fp
 	pc := fr.pc
 	regs := fr.registers(ag.stack)
 	ag.sp = fr.top()
-	regs[ret] = r
+	if ret >= 0 {
+		regs[ret] = r
+	}
 	return fp, pc, regs
 }
 
