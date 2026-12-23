@@ -250,6 +250,26 @@ func (o *Object) initInlineSlots(ptr *Value, n, c int) {
 	o.length = uint32(n) | uint32(c)<<16
 }
 
+// initInlinePackedNums attaches inline packed float64 elements to a newly created object with a tail.
+func (o *Object) initInlinePackedNums(ptr *float64, n, c int) {
+	if ValidateExec && (o.objectTail == nil || !o.isPackedNums() || n <= 0 || n > c) {
+		panic("storage: invalid initInlinePackedNums")
+	}
+	o.elemsData = unsafe.Pointer(ptr)
+	o.elemsLen = n
+	o.elemsCap = c
+}
+
+// initInlineBoxedElems attaches inline boxed Value elements to a newly created object with a tail.
+func (o *Object) initInlineBoxedElems(ptr *Value, n, c int) {
+	if ValidateExec && (o.objectTail == nil || o.isPacked() || n <= 0 || n > c) {
+		panic("storage: invalid initInlineBoxedElems")
+	}
+	o.elemsData = unsafe.Pointer(ptr)
+	o.elemsLen = n
+	o.elemsCap = c
+}
+
 // initArraySlotRoom attaches preallocated inline slot storage to a newly created match-result array
 // whose properties will be filled by DefineMatchResultProperties before any shape change.
 func (o *Object) initArraySlotRoom(storage []Value) {

@@ -1265,6 +1265,42 @@ type tailObjectWith[S any] struct {
 	storage S
 }
 
+// tailObjectWithSlotsAndNums is an object with a tail of its own together with inline boxed
+// property slots and a noscan inline float64 element buffer.
+type tailObjectWithSlotsAndNums[S, E any] struct {
+	PropertyObject
+	slots S
+	nums  E
+}
+
+// newTailObjectWithSlotsAndNums returns an object with a tail of its own and inline storage for
+// ns boxed property slots and ne packed float64 elements in a single allocation, or (nil, nil, nil)
+// when (ns, ne) exceeds the inline buckets.
+func newTailObjectWithSlotsAndNums(ns, ne int) (*Object, []Value, []float64) {
+	switch {
+	case ns <= 4 && ne <= 4:
+		w := &tailObjectWithSlotsAndNums[[4]Value, [4]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	case ns <= 4 && ne <= 8:
+		w := &tailObjectWithSlotsAndNums[[4]Value, [8]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	case ns <= 8 && ne <= 8:
+		w := &tailObjectWithSlotsAndNums[[8]Value, [8]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	case ns <= 10 && ne <= 10:
+		w := &tailObjectWithSlotsAndNums[[10]Value, [10]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	case ns <= 12 && ne <= 16:
+		w := &tailObjectWithSlotsAndNums[[12]Value, [16]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	case ns <= 16 && ne <= 16:
+		w := &tailObjectWithSlotsAndNums[[16]Value, [16]float64]{}
+		return w.init(), w.slots[:ns], w.nums[:ne]
+	default:
+		return nil, nil, nil
+	}
+}
+
 // touchProto records that the named properties of o changed, if o is a prototype: one was added,
 // removed or defined, or its attributes changed. Whatever moves the slots of a prototype calls it
 // too, because CacheProto entries point into them.

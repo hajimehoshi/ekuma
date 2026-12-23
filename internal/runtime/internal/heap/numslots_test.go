@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestObjectWithNumsLayout(t *testing.T) {
@@ -195,5 +196,108 @@ func TestObjectWithNumsLifecycle(t *testing.T) {
 	}
 	if p, ok := heap.ObjectShape(delObj).Lookup(k2); !ok || !math.IsNaN(heap.ObjectSlotValue(delObj, p).Number()) {
 		t.Error("property z not preserved after deleting y")
+	}
+}
+
+func TestCloneOrdinaryObjectFastPaths(t *testing.T) {
+	r := &heap.RealmPart{
+		Space: &heap.Space{},
+	}
+	heap.SpaceInitPrimitiveShapes(r.Space)
+	heap.RealmInitCorePrototypes(r, heap.Native{})
+
+	// Dynamically populated 1..4 all-numeric slots promote to packed numeric slots on clone.
+	srcBoxed := heap.NewObject(heap.RealmObjectShape(r))
+	heap.SpaceAdd(r.Space, srcBoxed, r.Intern("a"), heap.Number(math.Copysign(0, -1)), heap.FlagsData)
+	heap.SpaceAdd(r.Space, srcBoxed, r.Intern("b"), heap.Number(math.NaN()), heap.FlagsData)
+	clonedBoxed, ok := heap.RealmCloneOrdinaryObject(r, srcBoxed)
+	if !ok {
+		t.Fatal("RealmCloneOrdinaryObject(boxed numeric slots) returned false")
+	}
+	if !heap.ObjectHasPackedNumSlots(clonedBoxed) {
+		t.Error("cloned 2-slot numeric object did not promote to packed numeric slots")
+	}
+	if v0 := heap.ObjectSlot(clonedBoxed, 0); !v0.IsNumber() || math.Float64bits(v0.Number()) != math.Float64bits(math.Copysign(0, -1)) {
+		t.Errorf("cloned slot 0 = %v, want -0", v0)
+	}
+	if v1 := heap.ObjectSlot(clonedBoxed, 1); !v1.IsNumber() || !math.IsNaN(v1.Number()) {
+		t.Errorf("cloned slot 1 = %v, want NaN", v1)
+	}
+
+	// Plain object with 10 named properties and 10 boxed numeric elements clones with packed elements.
+	srcWithElems := heap.NewObject(heap.RealmObjectShape(r))
+	for i := range 10 {
+		k := r.Intern(wtf8.String("p" + string(rune('a'+i))))
+		heap.SpaceAdd(r.Space, srcWithElems, k, heap.Number(float64(i+1)), heap.FlagsData)
+	}
+	for i := range 10 {
+		v := float64(i)
+		if i == 0 {
+			v = math.Copysign(0, -1)
+		} else if i == 9 {
+			v = math.NaN()
+		}
+		heap.ObjectAppendElem(srcWithElems, heap.Number(v))
+	}
+	clonedElems, ok := heap.RealmCloneOrdinaryObject(r, srcWithElems)
+	if !ok {
+		t.Fatal("RealmCloneOrdinaryObject(10 slots + 10 numeric elems) returned false")
+	}
+	if !heap.ObjectHasPackedElements(clonedElems) {
+		t.Error("cloned object with all-numeric elements did not pack elements")
+	}
+	if got := heap.ObjectElemCount(clonedElems); got != 10 {
+		t.Fatalf("cloned ObjectElemCount = %d, want 10", got)
+	}
+	if v0, ok := heap.ObjectElementAt(clonedElems, 0); !ok || !v0.IsNumber() || math.Float64bits(v0.Number()) != math.Float64bits(math.Copysign(0, -1)) {
+		t.Errorf("cloned elem 0 = (%v, %t), want (-0, true)", v0, ok)
+	}
+	if v9, ok := heap.ObjectElementAt(clonedElems, 9); !ok || !v9.IsNumber() || !math.IsNaN(v9.Number()) {
+		t.Errorf("cloned elem 9 = (%v, %t), want (NaN, true)", v9, ok)
+	}
+	// Cloning an already-packed-elements object keeps packed elements and isolates mutations.
+	clonedAgain, ok := heap.RealmCloneOrdinaryObject(r, clonedElems)
+	if !ok {
+		t.Fatal("RealmCloneOrdinaryObject(packed elems) returned false")
+	}
+	if !heap.ObjectHasPackedElements(clonedAgain) {
+		t.Error("re-cloned packed-elements object did not stay packed")
+	}
+	// Mutating the first clone's elements (unpacking via string) and growing slots leaves the second clone intact.
+	heap.ObjectStoreElement(clonedElems, 1, r.NewString("str"))
+	if heap.ObjectHasPackedElements(clonedElems) {
+		t.Error("expected clonedElems to unpack after writing string element")
+	}
+	if got, ok := heap.ObjectElementAt(clonedAgain, 1); !ok || !got.IsNumber() || got.Number() != 1 {
+		t.Errorf("clonedAgain elem 1 mutated to (%v, %t), want (1, true)", got, ok)
+	}
+	heap.SpaceAdd(r.Space, clonedElems, r.Intern("extra"), heap.Number(99), heap.FlagsData)
+	if got := heap.ObjectSlotCount(clonedElems); got != 11 {
+		t.Errorf("clonedElems slot count after add = %d, want 11", got)
+	}
+
+	// Object with an undefined element (v.o == nil) must still clone cleanly as boxed elements.
+	srcUndef := heap.NewObject(heap.RealmObjectShape(r))
+	heap.SpaceAdd(r.Space, srcUndef, r.Intern("x"), heap.Number(1), heap.FlagsData)
+	heap.ObjectAppendElem(srcUndef, heap.Number(0))
+	heap.ObjectAppendElem(srcUndef, heap.Undefined)
+	clonedUndef, ok := heap.RealmCloneOrdinaryObject(r, srcUndef)
+	if !ok {
+		t.Fatal("RealmCloneOrdinaryObject with undefined element returned false")
+	}
+	if heap.ObjectHasPackedElements(clonedUndef) {
+		t.Error("cloned object with undefined element unexpectedly packed elements")
+	}
+	if v1, ok := heap.ObjectElementAt(clonedUndef, 1); !ok || !v1.IsUndefined() {
+		t.Errorf("clonedUndef elem 1 = (%v, %t), want (undefined, true)", v1, ok)
+	}
+
+	// Object with a hole in elements must not take the fast clone path.
+	srcHole := heap.NewObject(heap.RealmObjectShape(r))
+	heap.SpaceAdd(r.Space, srcHole, r.Intern("x"), heap.Number(1), heap.FlagsData)
+	heap.ObjectAppendElem(srcHole, heap.Number(0))
+	heap.ObjectAppendElem(srcHole, heap.Hole)
+	if _, ok := heap.RealmCloneOrdinaryObject(r, srcHole); ok {
+		t.Error("RealmCloneOrdinaryObject with hole = true, want false")
 	}
 }

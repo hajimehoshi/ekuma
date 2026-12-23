@@ -493,71 +493,172 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	if s.private || s.flatBased || s.count == 0 || !s.plainData || s.root != r.shapes.object {
 		return nil, false
 	}
+	ns := int(s.count)
 	if from.isPacked() {
 		if !from.isPackedNums() {
 			return nil, false
 		}
 		nums := from.float64Elems()
-		if len(nums) > poll.Interval {
+		ne := len(nums)
+		if ne > poll.Interval {
 			return nil, false
 		}
 		if s.unpacked != nil {
 			s = s.unpacked
 		}
-		ns := int(s.count)
+		if ne > 0 {
+			if o, slots, dstNums := newTailObjectWithSlotsAndNums(ns, ne); o != nil {
+				o.kind = KindObject
+				o.pinned = pinnedSlots | packedNums
+				o.shape = s
+				from.copySlotsInto(slots, ns)
+				o.initInlineSlots(&slots[0], ns, cap(slots))
+				//ekuma:bounded-bulk guarded by ne <= 16 in newTailObjectWithSlotsAndNums
+				copy(dstNums, nums)
+				o.initInlinePackedNums(&dstNums[0], ne, cap(dstNums))
+				return o, true
+			}
+		}
 		o, buf := newTailObjectWithStorage(ns)
 		o.kind = KindObject
 		o.pinned &^= pinnedElems
 		o.shape = s
 		from.copySlotsInto(buf[:ns], ns)
 		o.initSlots(buf[:ns])
+		//ekuma:bounded-stdlib guarded by ne <= poll.Interval
 		o.packNums(slices.Clone(nums))
 		return o, true
 	}
 	fromElems := from.valueElems()
 	ne := len(fromElems)
-	if ne > poll.Interval || hasHole(&r.Poller, fromElems) {
+	if ne > poll.Interval {
 		return nil, false
 	}
-	ns := int(s.count)
-	if ne == 0 && from.flags&objPackedNumSlots != 0 {
-		switch ns {
-		case 1:
-			w := &objectWithNums[[1]float64]{
-				kind:    KindObject,
-				flags:   objPackedNumSlots,
-				length:  1 | 1<<16,
-				shape:   s,
-				storage: [1]float64{*from.numSlotPtr(0)},
+	if ne == 0 {
+		if from.flags&objPackedNumSlots != 0 {
+			switch ns {
+			case 1:
+				w := &objectWithNums[[1]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  1 | 1<<16,
+					shape:   s,
+					storage: [1]float64{*from.numSlotPtr(0)},
+				}
+				return &w.Object, true
+			case 2:
+				w := &objectWithNums[[2]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  2 | 2<<16,
+					shape:   s,
+					storage: [2]float64{*from.numSlotPtr(0), *from.numSlotPtr(1)},
+				}
+				return &w.Object, true
+			case 3:
+				w := &objectWithNums[[3]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  3 | 3<<16,
+					shape:   s,
+					storage: [3]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2)},
+				}
+				return &w.Object, true
+			case 4:
+				w := &objectWithNums[[4]float64]{
+					kind:    KindObject,
+					flags:   objPackedNumSlots,
+					length:  4 | 4<<16,
+					shape:   s,
+					storage: [4]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2), *from.numSlotPtr(3)},
+				}
+				return &w.Object, true
 			}
-			return &w.Object, true
-		case 2:
-			w := &objectWithNums[[2]float64]{
-				kind:    KindObject,
-				flags:   objPackedNumSlots,
-				length:  2 | 2<<16,
-				shape:   s,
-				storage: [2]float64{*from.numSlotPtr(0), *from.numSlotPtr(1)},
+		}
+		fromSlots := from.slotsSlice()[:ns]
+		if ns <= 4 && s.extraSlots == 0 {
+			switch ns {
+			case 1:
+				if fromSlots[0].o == numberObject {
+					w := &objectWithNums[[1]float64]{
+						kind:    KindObject,
+						flags:   objPackedNumSlots,
+						length:  1 | 1<<16,
+						shape:   s.packedNumShape(),
+						storage: [1]float64{fromSlots[0].n},
+					}
+					return &w.Object, true
+				}
+			case 2:
+				if fromSlots[0].o == numberObject && fromSlots[1].o == numberObject {
+					w := &objectWithNums[[2]float64]{
+						kind:    KindObject,
+						flags:   objPackedNumSlots,
+						length:  2 | 2<<16,
+						shape:   s.packedNumShape(),
+						storage: [2]float64{fromSlots[0].n, fromSlots[1].n},
+					}
+					return &w.Object, true
+				}
+			case 3:
+				if fromSlots[0].o == numberObject && fromSlots[1].o == numberObject && fromSlots[2].o == numberObject {
+					w := &objectWithNums[[3]float64]{
+						kind:    KindObject,
+						flags:   objPackedNumSlots,
+						length:  3 | 3<<16,
+						shape:   s.packedNumShape(),
+						storage: [3]float64{fromSlots[0].n, fromSlots[1].n, fromSlots[2].n},
+					}
+					return &w.Object, true
+				}
+			case 4:
+				if fromSlots[0].o == numberObject && fromSlots[1].o == numberObject && fromSlots[2].o == numberObject && fromSlots[3].o == numberObject {
+					w := &objectWithNums[[4]float64]{
+						kind:    KindObject,
+						flags:   objPackedNumSlots,
+						length:  4 | 4<<16,
+						shape:   s.packedNumShape(),
+						storage: [4]float64{fromSlots[0].n, fromSlots[1].n, fromSlots[2].n, fromSlots[3].n},
+					}
+					return &w.Object, true
+				}
 			}
-			return &w.Object, true
-		case 3:
-			w := &objectWithNums[[3]float64]{
-				kind:    KindObject,
-				flags:   objPackedNumSlots,
-				length:  3 | 3<<16,
-				shape:   s,
-				storage: [3]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2)},
+		}
+		o, buf := newObjectWithStorage(ns)
+		o.kind = KindObject
+		o.shape = s
+		//ekuma:bounded-bulk guarded by non-private shared shape count (<= PrivateShapeThreshold)
+		copy(buf[:ns], fromSlots)
+		o.initInlineSlots(&buf[0], ns, cap(buf))
+		return o, true
+	}
+	r.Poller.ChargeWork(ne)
+	allNums := true
+	//ekuma:bounded-loop guarded by ne <= poll.Interval
+	for _, v := range fromElems {
+		if v.o != numberObject {
+			if v.o == holeObject {
+				return nil, false
 			}
-			return &w.Object, true
-		case 4:
-			w := &objectWithNums[[4]float64]{
-				kind:    KindObject,
-				flags:   objPackedNumSlots,
-				length:  4 | 4<<16,
-				shape:   s,
-				storage: [4]float64{*from.numSlotPtr(0), *from.numSlotPtr(1), *from.numSlotPtr(2), *from.numSlotPtr(3)},
+			allNums = false
+		}
+	}
+	if allNums {
+		if o, slots, dstNums := newTailObjectWithSlotsAndNums(ns, ne); o != nil {
+			if s.unpacked != nil {
+				s = s.unpacked
 			}
-			return &w.Object, true
+			o.kind = KindObject
+			o.pinned = pinnedSlots | packedNums
+			o.shape = s
+			from.copySlotsInto(slots, ns)
+			o.initInlineSlots(&slots[0], ns, cap(slots))
+			//ekuma:bounded-loop guarded by ne <= 16 in newTailObjectWithSlotsAndNums
+			for i, v := range fromElems {
+				dstNums[i] = v.n
+			}
+			o.initInlinePackedNums(&dstNums[0], ne, cap(dstNums))
+			return o, true
 		}
 	}
 	var packedBuf [4]Value
@@ -570,15 +671,6 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		}
 	} else {
 		fromSlots = from.slotsSlice()[:ns]
-	}
-	if ne == 0 {
-		o, buf := newObjectWithStorage(ns)
-		o.kind = KindObject
-		o.shape = s
-		//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
-		copy(buf[:ns], fromSlots)
-		o.initSlots(buf[:ns])
-		return o, true
 	}
 	if ne > MaxInlineObjectValues {
 		// Keep named property slots separate from large element arrays so deleting
@@ -603,6 +695,10 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	switch {
 	case total <= MaxInlineObjectValues:
 		o, buf = newTailObjectWithStorage(total)
+	case total <= 20:
+		w := &tailObjectWith[[20]Value]{}
+		o = w.init()
+		buf = w.storage[:total]
 	case total <= 24:
 		w := &tailObjectWith[[24]Value]{}
 		o = w.init()
@@ -612,11 +708,13 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		buf = poll.MakeSlice[Value](&r.Poller, total)
 	}
 	o.kind = KindObject
+	o.pinned = pinnedSlots | pinnedElems
 	o.shape = s
 	copy(buf[:ne], fromElems)
 	//ekuma:bounded-bulk guarded by ne <= poll.Interval and non-private shared shape count (<= PrivateShapeThreshold)
 	copy(buf[ne:total], fromSlots)
-	o.initCombinedElemsAndSlots(buf, ne, ns)
+	o.initInlineBoxedElems(&buf[0], ne, ne)
+	o.initInlineSlots(&buf[ne], ns, ns)
 	return o, true
 }
 
