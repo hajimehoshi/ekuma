@@ -1913,3 +1913,35 @@ func TestAltDispatchBoundedAmplification(t *testing.T) {
 		})
 	}
 }
+
+func TestPollASCIIStraightLine(t *testing.T) {
+	t.Run("repeated cheap attempts", func(t *testing.T) {
+		re := mustCompile(t, `a[bc]`, "")
+		input := wtf8.String(strings.Repeat("a", 60000))
+		var m regexp.Matcher
+		var p tickPoller
+		if got := mustMatch(t, re, &p, &m, input, 0); got != nil {
+			t.Fatalf("Match = %v, want nil", got)
+		}
+		if p.n < 3 {
+			t.Errorf("got %d polls, want at least 3", p.n)
+		}
+	})
+
+	t.Run("long straight-line program", func(t *testing.T) {
+		const n = 20000
+		re := mustCompile(t, wtf8.String(strings.Repeat(`\d`, n)), "")
+		input := wtf8.String(strings.Repeat("0", n))
+		var m regexp.Matcher
+		var p tickPoller
+		// Prime the matcher so the initial step budget is full before the match under test.
+		mustMatch(t, mustCompile(t, `.`, ""), &p, &m, "x", 0)
+		p.n = 0
+		if got := mustMatch(t, re, &p, &m, input, 0); !slices.Equal(got, []int{0, n}) {
+			t.Fatalf("Match = %v, want [0 %d]", got, n)
+		}
+		if p.n < 1 {
+			t.Errorf("got %d polls for %d-instruction straight-line ASCII match, want at least 1", p.n, n)
+		}
+	})
+}

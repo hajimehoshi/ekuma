@@ -307,7 +307,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				return m.results(), nil
 			}
 		}
-		if m.ascii {
+		if m.ascii && len(prog.insts) <= pollInterval {
 			if m.runASCII(prog, pos) {
 				return m.results(), nil
 			}
@@ -1373,7 +1373,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 			//ekuma:bounded-loop only called when limit-pos <= scanChunk
 			for pos < limit {
 				b := s[pos]
-				if cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+				if cls.ascii[(b>>6)&1]&(1<<(b&63)) == 0 {
 					break
 				}
 				pos++
@@ -1408,13 +1408,13 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	uni := prog.unicode
 	s := m.s
 	steps := m.steps
+	if steps--; steps <= 0 {
+		m.poll()
+		steps = m.steps
+	}
 	m.caps[0] = pos
 	pc := 1
 	for {
-		if steps--; steps <= 0 {
-			m.poll()
-			steps = m.steps
-		}
 		in := &insts[pc]
 		switch in.op {
 		case iMatch:
@@ -1427,7 +1427,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pos--
 			} else {
-				if pos >= len(s) || int32(s[pos]) != in.n {
+				if uint(pos) >= uint(len(s)) || int32(s[pos]) != in.n {
 					goto fail
 				}
 				pos++
@@ -1439,16 +1439,16 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					goto fail
 				}
 				b := s[pos-1]
-				if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+				if in.cls.ascii[(b>>6)&1]&(1<<(b&63)) == 0 {
 					goto fail
 				}
 				pos--
 			} else {
-				if pos >= len(s) {
+				if uint(pos) >= uint(len(s)) {
 					goto fail
 				}
 				b := s[pos]
-				if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+				if in.cls.ascii[(b>>6)&1]&(1<<(b&63)) == 0 {
 					goto fail
 				}
 				pos++
@@ -1465,26 +1465,39 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc++
 		case iStr:
 			lit := prog.strs[in.n]
-			if len(lit) > scanChunk {
+			if len(lit) <= quickScan {
+				if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
+					goto fail
+				}
+			} else if len(lit) <= scanChunk {
+				if steps -= len(lit); steps <= 0 {
+					m.poll()
+					steps = m.steps
+				}
+				if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
+					goto fail
+				}
+			} else {
 				m.steps = steps
 				ok := m.hasPrefix(s[pos:], lit)
 				steps = m.steps
 				if !ok {
 					goto fail
 				}
-			} else {
-				if len(lit) > quickScan {
-					steps -= len(lit)
-				}
-				if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
-					goto fail
-				}
 			}
 			pos += len(lit)
 			pc++
 		case iJmp:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			pc = int(in.x)
 		case iSplit:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			if !m.push(frame{kind: fChoice, pc: in.y, pos: pos}) {
 				m.steps = steps
 				return false
@@ -1525,8 +1538,8 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iWordB:
-			a := pos > 0 && wordASCII[s[pos-1]>>6]&(1<<(s[pos-1]&63)) != 0
-			b := pos < len(s) && wordASCII[s[pos]>>6]&(1<<(s[pos]&63)) != 0
+			a := pos > 0 && wordASCII[(s[pos-1]>>6)&1]&(1<<(s[pos-1]&63)) != 0
+			b := pos < len(s) && wordASCII[(s[pos]>>6)&1]&(1<<(s[pos]&63)) != 0
 			if (a != b) == in.neg {
 				goto fail
 			}
@@ -1541,6 +1554,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pos = p
 			pc++
 		case iLookStart:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			m.looks = append(m.looks, len(m.stack))
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
 				m.steps = steps
@@ -1548,6 +1565,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iLookEnd:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			mark := m.looks[len(m.looks)-1]
 			m.looks = m.looks[:len(m.looks)-1]
 			start := &insts[in.x]
@@ -1578,6 +1599,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iRepCheck:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			c := m.regs[in.n]
 			switch {
 			case in.z != unbounded && c >= int(in.z):
@@ -1606,6 +1631,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iRepEnd:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			m.steps = steps
 			ok := m.repEnd(in, pos)
 			steps = m.steps
@@ -1614,6 +1643,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc = int(in.x)
 		case iStar:
+			if steps--; steps <= 0 {
+				m.poll()
+				steps = m.steps
+			}
 			if len(s)-pos > scanChunk || !in.greedy {
 				var pos2 int
 				var ok bool
@@ -1624,7 +1657,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				} else {
 					pos2, ok = m.star(in, pc, s, pos, uni)
 					if pos2-pos > quickScan {
-						steps -= pos2 - pos
+						if steps -= pos2 - pos; steps <= 0 {
+							m.poll()
+							steps = m.steps
+						}
 					}
 				}
 				if !ok {
@@ -1641,7 +1677,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			hi := starASCIIScan(in, s, pos, limit)
 			if hi-pos > quickScan {
-				steps -= hi - pos
+				if steps -= hi - pos; steps <= 0 {
+					m.poll()
+					steps = m.steps
+				}
 			}
 			if hi-pos < minCount {
 				goto fail
@@ -1657,12 +1696,20 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				if minPos >= searchEnd {
 					goto fail
 				}
-				//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
-				idx := strings.LastIndexByte(string(s[minPos:searchEnd]), target)
-				if idx < 0 {
-					goto fail
+				var p int
+				if s[searchEnd-1] == target {
+					p = searchEnd - 1
+				} else {
+					if minPos == searchEnd-1 {
+						goto fail
+					}
+					//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+					idx := strings.LastIndexByte(string(s[minPos:searchEnd-1]), target)
+					if idx < 0 {
+						goto fail
+					}
+					p = minPos + idx
 				}
-				p := minPos + idx
 				if p > minPos {
 					if !m.push(frame{kind: fStar, pc: int32(pc), pos: p, n: minPos}) {
 						m.steps = steps
@@ -1684,7 +1731,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		case iNoASCII:
 			goto fail
 		case iAlt:
-			if pos >= len(s) {
+			if uint(pos) >= uint(len(s)) {
 				goto fail
 			}
 			target := prog.altTables[in.n][s[pos]]
@@ -1770,12 +1817,12 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 			case fLazyStar:
 				in := &insts[f.pc]
-				if f.pos >= len(s) {
+				if uint(f.pos) >= uint(len(s)) {
 					continue
 				}
 				b := s[f.pos]
 				if in.cls != nil {
-					if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+					if in.cls.ascii[(b>>6)&1]&(1<<(b&63)) == 0 {
 						continue
 					}
 				} else if int32(b) != in.n {
@@ -1789,9 +1836,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pc, pos = int(f.pc)+1, p
 			case fRepSkip:
-				m.steps = steps
 				nextPC, nextPos, ok := m.repSkipBacktrack(f)
-				steps = m.steps
 				if !ok {
 					continue
 				}
