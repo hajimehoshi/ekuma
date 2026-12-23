@@ -301,7 +301,7 @@ func fusionTriple(seq []Instr, pc int) bool {
 			third.Op == OpSetIndex &&
 			third.B == first.A && third.C == second.A &&
 			third.A != first.A && third.A != second.A
-	case OpInstanceof:
+	case OpInstanceof, OpInstanceofGlobal:
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	case OpMulAdd:
 		return second.Op == OpExtra &&
@@ -344,7 +344,7 @@ func CanFusePair(code []Instr, pc int) bool {
 		return next.Op == OpCall && next.B == first.A
 	case OpIterNextPair:
 		return next.Op == OpIterNext && next.B == first.B
-	case OpInstanceof, OpMulAdd, OpMulSub, OpCallGlobal1:
+	case OpInstanceof, OpInstanceofGlobal, OpMulAdd, OpMulSub, OpCallGlobal1:
 		return first.FuseCompound() && fusionTriple(code[pc:second+1], pc)
 	}
 	return false

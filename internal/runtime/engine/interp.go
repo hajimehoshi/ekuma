@@ -524,6 +524,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			r := ag.active.instanceOf(regs[i.B], regs[i.C], site)
 			regs = ag.reload(regs, curFr.base, fp)
 			regs[i.A] = heap.Bool(r)
+		case bytecode.OpInstanceofGlobal:
+			extra := fp.Code()[pc]
+			pc++
+			curFr.pc = pc
+			rhs := ag.active.getGlobal(fp.Keys()[i.C], &fp.Globals()[extra.B], false, i.Strict())
+			regs = ag.reload(regs, curFr.base, fp)
+			r := ag.active.instanceOf(regs[i.B], rhs, &fp.Caches()[extra.A])
+			regs = ag.reload(regs, curFr.base, fp)
+			regs[i.A] = heap.Bool(r)
 		case bytecode.OpHasPrivate:
 			o := regs[i.B]
 			if !o.IsObject() {

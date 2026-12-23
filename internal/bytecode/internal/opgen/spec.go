@@ -2015,6 +2015,15 @@ var Specs = []Spec{
 		InExecQuiet:       true,
 	},
 	{
+		Name:              "OpInstanceofGlobal",
+		Doc:               "a = b instanceof the global variable Keys[c]; x.a is a site for its prototype property and x.b is a global cache",
+		Operands:          "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tC:\tOperandKey,\n\tExtra:\ttrue,\n\tXA:\tOperandSite,\n\tXB:\toperandGlobalCache,\n\tReads:\tregB,\n\tWrites:\tregA,\n}",
+		Flow:              "flowNext",
+		Strict:            true,
+		UnconditionalDefA: true,
+		InExecFast:        true,
+	},
+	{
 		Name: "OpExtra",
 		Doc:  "the operands of the instruction before it that do not fit in it; it is never executed",
 		Flow: "flowNext",

@@ -1262,6 +1262,56 @@ func TestFusionDifferential(t *testing.T) {
 				return out;
 			})()`,
 		},
+		{
+			name: "instanceof_global",
+			src: `(function() {
+				globalThis.InstGlobalBox = function InstGlobalBox(v) { this.v = v; };
+				const out = [];
+				try {
+					const b = new InstGlobalBox(1);
+					const check = function(x) {
+						let branch = 0;
+						if (x instanceof InstGlobalBox) {
+							branch = 1;
+						}
+						if (!(x instanceof InstGlobalBox)) {
+							branch += 10;
+						}
+						return [x instanceof InstGlobalBox, branch];
+					};
+					out.push(check(b), check({}), check(null), check("s"), check(42));
+
+					// Mutating the global binding invalidates the cached constructor.
+					const OldBox = InstGlobalBox;
+					globalThis.InstGlobalBox = function OtherBox() {};
+					out.push(check(b), check(new InstGlobalBox()));
+
+					// Restoring and mutating prototype invalidates the prototype cache.
+					globalThis.InstGlobalBox = OldBox;
+					out.push(check(b));
+					OldBox.prototype = {};
+					out.push(check(b));
+
+					// Custom Symbol.hasInstance takes effect.
+					Object.defineProperty(OldBox, Symbol.hasInstance, {
+						value: function(v) { return v === 99; },
+						configurable: true,
+					});
+					out.push(check(b), check(99));
+
+					// Undeclared global RHS throws ReferenceError after evaluating LHS.
+					let lhsRan = false;
+					try {
+						((lhsRan = true), b) instanceof NoSuchGlobalCtorForDiff;
+					} catch (e) {
+						out.push([lhsRan, e instanceof ReferenceError]);
+					}
+				} finally {
+					delete globalThis.InstGlobalBox;
+				}
+				return out;
+			})()`,
+		},
 	}
 
 	for _, tc := range cases {

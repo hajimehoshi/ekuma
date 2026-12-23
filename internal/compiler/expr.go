@@ -465,6 +465,14 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 			return
 		}
 	}
+	if n.Op == ast.OpInstanceof && !f.c.disableOpts {
+		if id, ok := n.Right.(*ast.Identifier); ok && f.dynDepth(id.Name) == 0 && f.resolve(id.Name).kind == refGlobal {
+			f.emitStrict(bytecode.OpInstanceofGlobal, dst, l, f.key(identWTF8(id.Name)))
+			f.emit(bytecode.OpExtra, f.site("prototype"), f.globalCache(), 0)
+			f.free(mark)
+			return
+		}
+	}
 	r := f.immediateOperand(n.Right)
 	if n.Op == ast.OpIn {
 		// OpIn takes the object before the key.
@@ -524,6 +532,15 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		if k, ok := numberLit(b.Right); ok {
 			if op := constOps[b.Op]; op != 0 {
 				f.emit(op, out, l, f.constArg(op, k))
+				f.free(rhsMark)
+				l = acc
+				continue
+			}
+		}
+		if b.Op == ast.OpInstanceof && !f.c.disableOpts {
+			if id, ok := b.Right.(*ast.Identifier); ok && f.dynDepth(id.Name) == 0 && f.resolve(id.Name).kind == refGlobal {
+				f.emitStrict(bytecode.OpInstanceofGlobal, out, l, f.key(identWTF8(id.Name)))
+				f.emit(bytecode.OpExtra, f.site("prototype"), f.globalCache(), 0)
 				f.free(rhsMark)
 				l = acc
 				continue

@@ -2921,11 +2921,23 @@ outer:
 				}
 				continue
 
-			case bytecode.OpInstanceof:
+			case bytecode.OpInstanceof, bytecode.OpInstanceofGlobal:
 				// An ordinary non-bound function whose prototype property the cache holds, with the
 				// @@hasInstance of %Function.prototype%: OrdinaryHasInstance walks the prototype
 				// chain of b, unless a proxy is on it.
-				if co := heap.ValueRawObject(regs[i.C]); co != nil && !heap.PollerInterrupted(&ag.space.Poller) {
+				var co *heap.Object
+				if i.Op == bytecode.OpInstanceofGlobal {
+					gc := &fp.Globals()[code[pc].B]
+					if h := gc.Holder(); h != nil && heap.ObjectShape(h) == gc.Shape() {
+						if validateExec {
+							ag.active.checkGlobalHit(fp, pc-1, fp.Keys()[i.C], gc, false)
+						}
+						co = heap.ValueRawObject(*gc.Ref())
+					}
+				} else {
+					co = heap.ValueRawObject(regs[i.C])
+				}
+				if co != nil && !heap.PollerInterrupted(&ag.space.Poller) {
 					c := &fp.Caches()[code[pc].A]
 					if co == c.Holder() && heap.ObjectShape(co) == c.Shape() && c.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 						if p := heap.ObjectRaw(co).Slot(int(c.Slot())); p.IsObject() {
