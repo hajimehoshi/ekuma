@@ -23,7 +23,15 @@ type TypedArray struct {
 	// fixedLength is [[ArrayLength]] in elements, unless tracking is set: then the length follows
 	// the buffer.
 	fixedLength int
-	tracking    bool
+
+	// fastReadLen is fixedLength when the view has a fixed length and a numeric element type
+	// handled by the interpreter's inline load path, and 0 otherwise.
+	fastReadLen int
+
+	// byteEnd is offset + fixedLength*elemType.Size() when fastReadLen > 0.
+	byteEnd int
+
+	tracking bool
 
 	elemType element.Type
 
@@ -37,12 +45,20 @@ type TypedArray struct {
 // for a typed array whose length tracks the length of the buffer.
 func (r *RealmPart) NewTypedArrayObject(proto *Object, t element.Type, buffer *Object, byteOffset, length int) *Object {
 	data := ObjectExtState(buffer).(*ArrayBuffer)
+	fixedLen := max(length, 0)
+	var fastReadLen, byteEnd int
+	if length > 0 && t < element.BigInt64 && t != element.Float16 {
+		fastReadLen = fixedLen
+		byteEnd = byteOffset + fixedLen*t.Size()
+	}
 	w := &typedArrayObject{
 		state: TypedArray{
 			buffer:      buffer,
 			data:        data,
 			offset:      byteOffset,
-			fixedLength: max(length, 0),
+			fixedLength: fixedLen,
+			fastReadLen: fastReadLen,
+			byteEnd:     byteEnd,
 			tracking:    length < 0,
 			elemType:    t,
 			numberStore: !t.IsBigInt() && !data.immutable && data.block == nil,
@@ -89,6 +105,16 @@ func (t *TypedArray) ByteOffset() int {
 // TypedArrayFixedLength returns [[ArrayLength]] in elements when t is not length-tracking.
 func TypedArrayFixedLength(t *TypedArray) int {
 	return t.fixedLength
+}
+
+// TypedArrayFastReadLen returns the element count eligible for inline numeric loads, or 0.
+func TypedArrayFastReadLen(t *TypedArray) int {
+	return t.fastReadLen
+}
+
+// TypedArrayByteEnd returns the exclusive end byte offset of a fixed-length view.
+func TypedArrayByteEnd(t *TypedArray) int {
+	return t.byteEnd
 }
 
 // IsLengthTracking reports whether [[ArrayLength]] of t is auto.

@@ -419,12 +419,19 @@ outer:
 				a, b, cIdx, fuse := i.A, i.B, i.C, i.FuseNext()
 				if o := heap.ValueRawObject(regs[b]); o != nil {
 					if heap.ObjectKind(o) == heap.KindArray {
+						f := float64(heap.ObjectLength(o))
 						if validateExec {
-							ag.active.checkLengthHit(fp, pc-1, regs[b], float64(heap.ObjectLength(o)))
+							ag.active.checkLengthHit(fp, pc-1, regs[b], f)
 						}
-						heap.SetNumber(&regs[a], float64(heap.ObjectLength(o)))
+						heap.SetNumber(&regs[a], f)
 						if fuse {
-							goto addLoaded
+							if acc := &regs[code[pc].A]; acc.IsNumber() {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								heap.ValueUpdateNumber(acc, acc.Number()+f)
+								pc++
+							}
 						}
 						continue
 					}
@@ -432,14 +439,21 @@ outer:
 						// The packed payload of a short string can establish ASCII without consulting
 						// the sentinel's flags, which do not describe any particular string.
 						length := len(heap.ObjectRawString(o))
-						if heap.ObjectIsKnownASCII(o) ||
-							length <= shortstrings.MaxBytes && shortstrings.IsASCII(heap.ValueShortStringBits(regs[b])) {
+						if length <= shortstrings.MaxBytes && shortstrings.IsASCII(heap.ValueShortStringBits(regs[b])) ||
+							heap.ObjectIsKnownASCII(o) {
+							f := float64(length)
 							if validateExec {
-								ag.active.checkLengthHit(fp, pc-1, regs[b], float64(length))
+								ag.active.checkLengthHit(fp, pc-1, regs[b], f)
 							}
-							heap.SetNumber(&regs[a], float64(length))
+							heap.SetNumber(&regs[a], f)
 							if fuse {
-								goto addLoaded
+								if acc := &regs[code[pc].A]; acc.IsNumber() {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.ValueUpdateNumber(acc, acc.Number()+f)
+									pc++
+								}
 							}
 							continue
 						}
@@ -2818,43 +2832,65 @@ outer:
 					}
 				}
 			case bytecode.OpForInNext:
-				if idx := regs[i.B]; idx.IsUndefined() {
-					pc = int(i.C)
+				a, b, c, fuse := i.A, i.B, i.C, i.FuseNext()
+				if idx := regs[b]; idx.IsUndefined() {
+					pc = int(c)
 					continue
 				} else if idx.IsNumber() {
 					r := ag.active.realm
-					if o := heap.ValueRawObject(regs[i.B+1]); heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
+					if o := heap.ValueRawObject(regs[b+1]); heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
 						state := uint64(idx.Number())
 						j := uint32(state & 0x3ffffff)
 						limit := uint32(state >> 26)
+						packed := heap.ObjectRaw(o).IsPacked()
 						var count uint32
-						if heap.ObjectRaw(o).IsPacked() {
+						if packed {
 							count = uint32(heap.ObjectRaw(o).NumCount())
 						} else {
 							count = uint32(heap.ObjectBoxedElemCount(o))
 						}
 						if j >= limit || j >= count {
-							regs[i.B] = heap.Undefined
-							regs[i.B+1] = heap.Undefined
-							pc = int(i.C)
+							regs[b] = heap.Undefined
+							regs[b+1] = heap.Undefined
+							pc = int(c)
 							continue
 						}
 						//ekuma:bounded-narrow j < 1000 fits in int on all targets
-						if j < 1000 && (heap.ObjectRaw(o).IsPacked() || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
-							heap.ValueUpdateNumber(&regs[i.B], idx.Number()+1)
-							if j < 10 {
-								regs[i.A] = heap.Character('0' + byte(j))
-								continue
+						if j < 1000 && (packed || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
+							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
+							if j < 100 {
+								regs[a] = heap.SmallIndexString(j)
+							} else {
+								n := uint64(j)
+								tens := n / 10
+								data := (n%10+'0')<<8 | (tens%10 + '0')
+								regs[a] = heap.RealmPackedShortString(&r.realmPart, data<<8|(tens/10+'0'), 3)
 							}
-							n := uint64(j)
-							tens := n / 10
-							data := (n%10+'0')<<8 | (tens%10 + '0')
-							length := 2
-							if tens >= 10 {
-								data = data<<8 | (tens/10 + '0')
-								length = 3
+							if fuse && packed {
+								n := &code[pc]
+								if heap.ValueRawObject(regs[n.B]) == o {
+									var val float64
+									if heap.ObjectRaw(o).IsPackedNums() {
+										val = heap.ObjectRaw(o).Num(int(j))
+									} else {
+										val = float64(heap.ObjectRaw(o).Int(int(j)))
+									}
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.SetNumber(&regs[n.A], val)
+									pc++
+									if n.FuseNext() && !n.FuseCompound() && code[pc].Op == bytecode.OpAdd {
+										if acc := &regs[code[pc].A]; acc.IsNumber() {
+											if validateExec {
+												ag.checkStep(fp, pc, slices.Clip(regs))
+											}
+											heap.ValueUpdateNumber(acc, acc.Number()+val)
+											pc++
+										}
+									}
+								}
 							}
-							regs[i.A] = heap.RealmPackedShortString(&r.realmPart, data, length)
 							continue
 						}
 					}

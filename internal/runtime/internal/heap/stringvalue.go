@@ -1194,6 +1194,25 @@ func IsASCII(v Value, s wtf8.String) bool {
 	return wtf8.IsASCII(s)
 }
 
+// SmallIndexString returns the canonical decimal string for i < 100.
+func SmallIndexString(i uint32) Value {
+	return smallIndexStrings[i]
+}
+
+var smallIndexStrings = func() [100]Value {
+	var out [100]Value
+	for i := range 10 {
+		out[i] = Character('0' + byte(i))
+	}
+	for i := 10; i < 100; i++ {
+		out[i] = Value{
+			n: math.Float64frombits(numconv.DecimalPair(uint32(i))),
+			o: shortStringSentinels[2],
+		}
+	}
+	return out
+}()
+
 // shortStringSentinelObjs backs [shortStringSentinels] in static package storage.
 var shortStringSentinelObjs [shortstrings.MaxBytes + 1]textObject
 

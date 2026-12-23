@@ -492,12 +492,19 @@ outer:
 				a, b, cIdx, fuse := i.A, i.B, i.C, i.FuseNext()
 				if o := heap.ValueRawObject(regs[b]); o != nil {
 					if heap.ObjectKind(o) == heap.KindArray {
+						f := float64(heap.ObjectLength(o))
 						if validateExec {
-							ag.active.checkLengthHit(fp, pc-1, regs[b], float64(heap.ObjectLength(o)))
+							ag.active.checkLengthHit(fp, pc-1, regs[b], f)
 						}
-						heap.SetNumber(&regs[a], float64(heap.ObjectLength(o)))
+						heap.SetNumber(&regs[a], f)
 						if fuse {
-							goto addLoaded
+							if acc := &regs[code[pc].A]; acc.IsNumber() {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								heap.ValueUpdateNumber(acc, acc.Number()+f)
+								pc++
+							}
 						}
 						continue
 					}
@@ -505,14 +512,21 @@ outer:
 						// The packed payload of a short string can establish ASCII without consulting
 						// the sentinel's flags, which do not describe any particular string.
 						length := len(heap.ObjectRawString(o))
-						if heap.ObjectIsKnownASCII(o) ||
-							length <= shortstrings.MaxBytes && shortstrings.IsASCII(heap.ValueShortStringBits(regs[b])) {
+						if length <= shortstrings.MaxBytes && shortstrings.IsASCII(heap.ValueShortStringBits(regs[b])) ||
+							heap.ObjectIsKnownASCII(o) {
+							f := float64(length)
 							if validateExec {
-								ag.active.checkLengthHit(fp, pc-1, regs[b], float64(length))
+								ag.active.checkLengthHit(fp, pc-1, regs[b], f)
 							}
-							heap.SetNumber(&regs[a], float64(length))
+							heap.SetNumber(&regs[a], f)
 							if fuse {
-								goto addLoaded
+								if acc := &regs[code[pc].A]; acc.IsNumber() {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.ValueUpdateNumber(acc, acc.Number()+f)
+									pc++
+								}
 							}
 							continue
 						}
@@ -633,21 +647,15 @@ outer:
 									if fuse && !fuse3 {
 										n := &code[pc]
 										if n.Op == bytecode.OpAdd {
-											other := n.B
-											if other == a {
-												other = n.C
-											}
-											if other != a {
-												if y := regs[other]; y.IsNumber() {
-													heap.SetNumber(&regs[a], val)
-													if validateExec {
-														ag.checkStep(fp, pc, slices.Clip(regs))
-													}
-													heap.ValueUpdateNumber(&regs[n.A], y.Number()+val)
-													pc++
-													continue
+											heap.SetNumber(&regs[a], val)
+											if acc := &regs[n.A]; acc.IsNumber() {
+												if validateExec {
+													ag.checkStep(fp, pc, slices.Clip(regs))
 												}
+												heap.ValueUpdateNumber(acc, acc.Number()+val)
+												pc++
 											}
+											continue
 										} else if numconv.InInt64Range(val) {
 											if n.A != a {
 												heap.SetNumber(&regs[a], val)
@@ -856,43 +864,42 @@ outer:
 							continue
 						}
 					}
-					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 {
-						if !t.IsLengthTracking() && uint(j) < uint(heap.TypedArrayFixedLength(t)) {
-							if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+heap.TypedArrayFixedLength(t)*s <= len(t.ArrayBuffer().Bytes()) {
-								b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
-								var x float64
-								if t.ElementType() == element.Int32 {
+					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && uint(j) < uint(heap.TypedArrayFastReadLen(t)) {
+						if buf := t.ArrayBuffer().Bytes(); heap.TypedArrayByteEnd(t) <= len(buf) {
+							var x float64
+							if t.ElementType() == element.Int32 {
+								b := buf[t.ByteOffset()+j*4:]
+								_ = b[3]
+								x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
+							} else {
+								b := buf[t.ByteOffset()+j*t.ElementType().Size():]
+								switch t.ElementType() {
+								case element.Float64:
+									_ = b[7]
+									x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 | uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
+								case element.Uint32:
 									_ = b[3]
-									x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
-								} else {
-									switch t.ElementType() {
-									case element.Float64:
-										_ = b[7]
-										x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 | uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
-									case element.Uint32:
-										_ = b[3]
-										x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
-									case element.Int8:
-										x = float64(int8(b[0]))
-									case element.Uint8, element.Uint8Clamped:
-										x = float64(b[0])
-									case element.Int16:
-										_ = b[1]
-										x = float64(int16(uint16(b[0]) | uint16(b[1])<<8))
-									case element.Uint16:
-										_ = b[1]
-										x = float64(uint16(b[0]) | uint16(b[1])<<8)
-									default:
-										_ = b[3]
-										x = float64(math.Float32frombits(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
-									}
+									x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
+								case element.Int8:
+									x = float64(int8(b[0]))
+								case element.Uint8, element.Uint8Clamped:
+									x = float64(b[0])
+								case element.Int16:
+									_ = b[1]
+									x = float64(int16(uint16(b[0]) | uint16(b[1])<<8))
+								case element.Uint16:
+									_ = b[1]
+									x = float64(uint16(b[0]) | uint16(b[1])<<8)
+								default:
+									_ = b[3]
+									x = float64(math.Float32frombits(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
 								}
-								heap.SetNumber(r, x)
-								if fuse {
-									goto addLoadedIfAdd
-								}
-								continue
 							}
+							heap.SetNumber(&regs[a], x)
+							if fuse {
+								goto addLoadedIfAdd
+							}
+							continue
 						}
 					}
 				}
@@ -1071,20 +1078,23 @@ outer:
 							continue
 						}
 					}
-					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 && !t.IsLengthTracking() && uint(j) < uint(heap.TypedArrayFixedLength(t)) {
-						if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+heap.TypedArrayFixedLength(t)*s <= len(t.ArrayBuffer().Bytes()) {
-							b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
+					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && uint(j) < uint(heap.TypedArrayFastReadLen(t)) {
+						if buf := t.ArrayBuffer().Bytes(); heap.TypedArrayByteEnd(t) <= len(buf) {
 							var x float64
 							if t.ElementType() == element.Int32 {
+								b := buf[t.ByteOffset()+j*4:]
 								_ = b[3]
 								x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
 							} else if t.ElementType() == element.Float64 {
+								b := buf[t.ByteOffset()+j*8:]
 								_ = b[7]
 								x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 | uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
 							} else if t.ElementType() == element.Uint32 {
+								b := buf[t.ByteOffset()+j*4:]
 								_ = b[3]
 								x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
 							} else {
+								b := buf[t.ByteOffset()+j*t.ElementType().Size():]
 								switch t.ElementType() {
 								case element.Int8:
 									x = float64(int8(b[0]))
@@ -1101,18 +1111,13 @@ outer:
 									x = float64(math.Float32frombits(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
 								}
 							}
-							heap.SetNumber(r, x)
+							heap.SetNumber(&regs[a], x)
 							if fuse {
-								n := &code[pc]
-								other := n.B
-								if other == a {
-									other = n.C
-								}
-								if y := &regs[other]; y.IsNumber() {
+								if acc := &regs[code[pc].A]; acc.IsNumber() {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
 									}
-									heap.ValueUpdateNumber(&regs[n.A], y.Number()+x)
+									heap.ValueUpdateNumber(acc, acc.Number()+x)
 									pc++
 								}
 							}
@@ -3861,43 +3866,65 @@ outer:
 					}
 				}
 			case bytecode.OpForInNext:
-				if idx := regs[i.B]; idx.IsUndefined() {
-					pc = int(i.C)
+				a, b, c, fuse := i.A, i.B, i.C, i.FuseNext()
+				if idx := regs[b]; idx.IsUndefined() {
+					pc = int(c)
 					continue
 				} else if idx.IsNumber() {
 					r := ag.active.realm
-					if o := heap.ValueRawObject(regs[i.B+1]); heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
+					if o := heap.ValueRawObject(regs[b+1]); heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
 						state := uint64(idx.Number())
 						j := uint32(state & 0x3ffffff)
 						limit := uint32(state >> 26)
+						packed := heap.ObjectRaw(o).IsPacked()
 						var count uint32
-						if heap.ObjectRaw(o).IsPacked() {
+						if packed {
 							count = uint32(heap.ObjectRaw(o).NumCount())
 						} else {
 							count = uint32(heap.ObjectBoxedElemCount(o))
 						}
 						if j >= limit || j >= count {
-							regs[i.B] = heap.Undefined
-							regs[i.B+1] = heap.Undefined
-							pc = int(i.C)
+							regs[b] = heap.Undefined
+							regs[b+1] = heap.Undefined
+							pc = int(c)
 							continue
 						}
 						//ekuma:bounded-narrow j < 1000 fits in int on all targets
-						if j < 1000 && (heap.ObjectRaw(o).IsPacked() || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
-							heap.ValueUpdateNumber(&regs[i.B], idx.Number()+1)
-							if j < 10 {
-								regs[i.A] = heap.Character('0' + byte(j))
-								continue
+						if j < 1000 && (packed || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
+							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
+							if j < 100 {
+								regs[a] = heap.SmallIndexString(j)
+							} else {
+								n := uint64(j)
+								tens := n / 10
+								data := (n%10+'0')<<8 | (tens%10 + '0')
+								regs[a] = heap.RealmPackedShortString(&r.realmPart, data<<8|(tens/10+'0'), 3)
 							}
-							n := uint64(j)
-							tens := n / 10
-							data := (n%10+'0')<<8 | (tens%10 + '0')
-							length := 2
-							if tens >= 10 {
-								data = data<<8 | (tens/10 + '0')
-								length = 3
+							if fuse && packed {
+								n := &code[pc]
+								if heap.ValueRawObject(regs[n.B]) == o {
+									var val float64
+									if heap.ObjectRaw(o).IsPackedNums() {
+										val = heap.ObjectRaw(o).Num(int(j))
+									} else {
+										val = float64(heap.ObjectRaw(o).Int(int(j)))
+									}
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.SetNumber(&regs[n.A], val)
+									pc++
+									if n.FuseNext() && !n.FuseCompound() && code[pc].Op == bytecode.OpAdd {
+										if acc := &regs[code[pc].A]; acc.IsNumber() {
+											if validateExec {
+												ag.checkStep(fp, pc, slices.Clip(regs))
+											}
+											heap.ValueUpdateNumber(acc, acc.Number()+val)
+											pc++
+										}
+									}
+								}
 							}
-							regs[i.A] = heap.RealmPackedShortString(&r.realmPart, data, length)
 							continue
 						}
 					}

@@ -257,6 +257,8 @@ func fusionPair(first, second Instr, pc int) bool {
 		return second.Op == OpAddIndexInt && second.A == first.A
 	case OpNewObject:
 		return second.Op == OpCopyProps && second.A == first.A && second.B != first.A
+	case OpForInNext:
+		return second.Op == OpGetIndex && second.C == first.A && second.B != first.A
 	}
 	return false
 }

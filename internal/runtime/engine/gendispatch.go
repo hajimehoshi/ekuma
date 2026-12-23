@@ -278,20 +278,23 @@ case bytecode.OpToPropertyKey:
 func renderTypedArrayLoad(isInt bool) string {
 	var b bytes.Buffer
 	if isInt {
-		b.WriteString(`if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 && !t.IsLengthTracking() && uint(j) < uint(heap.TypedArrayFixedLength(t)) {
-	if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+heap.TypedArrayFixedLength(t)*s <= len(t.ArrayBuffer().Bytes()) {
-		b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
+		b.WriteString(`if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && uint(j) < uint(heap.TypedArrayFastReadLen(t)) {
+	if buf := t.ArrayBuffer().Bytes(); heap.TypedArrayByteEnd(t) <= len(buf) {
 		var x float64
 		if t.ElementType() == element.Int32 {
+			b := buf[t.ByteOffset()+j*4:]
 			_ = b[3]
 			x = float64(int32(` + leUint32Expr("b") + `))
 		} else if t.ElementType() == element.Float64 {
+			b := buf[t.ByteOffset()+j*8:]
 			_ = b[7]
 			x = math.Float64frombits(` + leUint64Expr("b") + `)
 		} else if t.ElementType() == element.Uint32 {
+			b := buf[t.ByteOffset()+j*4:]
 			_ = b[3]
 			x = float64(` + leUint32Expr("b") + `)
 		} else {
+			b := buf[t.ByteOffset()+j*t.ElementType().Size():]
 			switch t.ElementType() {
 			case element.Int8:
 				x = float64(int8(b[0]))
@@ -308,18 +311,13 @@ func renderTypedArrayLoad(isInt bool) string {
 				x = float64(math.Float32frombits(` + leUint32Expr("b") + `))
 			}
 		}
-		heap.SetNumber(r, x)
+		heap.SetNumber(&regs[a], x)
 		if fuse {
-			n := &code[pc]
-			other := n.B
-			if other == a {
-				other = n.C
-			}
-			if y := &regs[other]; y.IsNumber() {
+			if acc := &regs[code[pc].A]; acc.IsNumber() {
 				if validateExec {
 					ag.checkStep(fp, pc, slices.Clip(regs))
 				}
-				heap.ValueUpdateNumber(&regs[n.A], y.Number()+x)
+				heap.ValueUpdateNumber(acc, acc.Number()+x)
 				pc++
 			}
 		}
@@ -330,43 +328,42 @@ func renderTypedArrayLoad(isInt bool) string {
 		return b.String()
 	}
 
-	b.WriteString(`if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 {
-	if !t.IsLengthTracking() && uint(j) < uint(heap.TypedArrayFixedLength(t)) {
-		if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+heap.TypedArrayFixedLength(t)*s <= len(t.ArrayBuffer().Bytes()) {
-			b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
-			var x float64
-			if t.ElementType() == element.Int32 {
+	b.WriteString(`if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && uint(j) < uint(heap.TypedArrayFastReadLen(t)) {
+	if buf := t.ArrayBuffer().Bytes(); heap.TypedArrayByteEnd(t) <= len(buf) {
+		var x float64
+		if t.ElementType() == element.Int32 {
+			b := buf[t.ByteOffset()+j*4:]
+			_ = b[3]
+			x = float64(int32(` + leUint32Expr("b") + `))
+		} else {
+			b := buf[t.ByteOffset()+j*t.ElementType().Size():]
+			switch t.ElementType() {
+			case element.Float64:
+				_ = b[7]
+				x = math.Float64frombits(` + leUint64Expr("b") + `)
+			case element.Uint32:
 				_ = b[3]
-				x = float64(int32(` + leUint32Expr("b") + `))
-			} else {
-				switch t.ElementType() {
-				case element.Float64:
-					_ = b[7]
-					x = math.Float64frombits(` + leUint64Expr("b") + `)
-				case element.Uint32:
-					_ = b[3]
-					x = float64(` + leUint32Expr("b") + `)
-				case element.Int8:
-					x = float64(int8(b[0]))
-				case element.Uint8, element.Uint8Clamped:
-					x = float64(b[0])
-				case element.Int16:
-					_ = b[1]
-					x = float64(int16(` + leUint16Expr("b") + `))
-				case element.Uint16:
-					_ = b[1]
-					x = float64(` + leUint16Expr("b") + `)
-				default:
-					_ = b[3]
-					x = float64(math.Float32frombits(` + leUint32Expr("b") + `))
-				}
+				x = float64(` + leUint32Expr("b") + `)
+			case element.Int8:
+				x = float64(int8(b[0]))
+			case element.Uint8, element.Uint8Clamped:
+				x = float64(b[0])
+			case element.Int16:
+				_ = b[1]
+				x = float64(int16(` + leUint16Expr("b") + `))
+			case element.Uint16:
+				_ = b[1]
+				x = float64(` + leUint16Expr("b") + `)
+			default:
+				_ = b[3]
+				x = float64(math.Float32frombits(` + leUint32Expr("b") + `))
 			}
-			heap.SetNumber(r, x)
-			if fuse {
-				goto addLoadedIfAdd
-			}
-			continue
 		}
+		heap.SetNumber(&regs[a], x)
+		if fuse {
+			goto addLoadedIfAdd
+		}
+		continue
 	}
 }
 `)
@@ -481,21 +478,15 @@ func renderGetIndex(isInt bool) string {
 if fuse && !fuse3 {
 	n := &code[pc]
 	if n.Op == bytecode.OpAdd {
-		other := n.B
-		if other == a {
-			other = n.C
-		}
-		if other != a {
-			if y := regs[other]; y.IsNumber() {
-				heap.SetNumber(&regs[a], val)
-				if validateExec {
-					ag.checkStep(fp, pc, slices.Clip(regs))
-				}
-				heap.ValueUpdateNumber(&regs[n.A], y.Number()+val)
-				pc++
-				continue
+		heap.SetNumber(&regs[a], val)
+		if acc := &regs[n.A]; acc.IsNumber() {
+			if validateExec {
+				ag.checkStep(fp, pc, slices.Clip(regs))
 			}
+			heap.ValueUpdateNumber(acc, acc.Number()+val)
+			pc++
 		}
+		continue
 	} else if numconv.InInt64Range(val) {
 		if n.A != a {
 			heap.SetNumber(&regs[a], val)
