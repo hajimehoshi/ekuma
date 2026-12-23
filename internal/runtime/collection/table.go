@@ -66,6 +66,9 @@ const shortKeyBytes = 16
 // canonicalNaN is the key of every NaN.
 const canonicalNaN = 0x7ff8000000000001
 
+// canonicalNaNValue is the canonical stored key for every NaN.
+var canonicalNaNValue = heap.Number(math.Float64frombits(canonicalNaN))
+
 // The seeds of the hashes of keys, which differ from process to process.
 var (
 	seed         = maphash.MakeSeed()
@@ -282,6 +285,19 @@ type Cursor struct {
 	pos int
 }
 
+// canonicalNumber returns the stored key and its uint64 comparison bits for the number k:
+// -0 is normalized to +0 and every NaN shares one canonical representation.
+func canonicalNumber(k heap.Value) (heap.Value, uint64) {
+	f := k.Number()
+	if f == 0 {
+		return heap.Number(0), 0
+	}
+	if f != f {
+		return canonicalNaNValue, canonicalNaN
+	}
+	return k, math.Float64bits(f)
+}
+
 // numberKey returns the map key of the number n: -0 is the same key as +0 and every NaN is one key.
 func numberKey(n float64) uint64 {
 	if n == 0 {
@@ -317,61 +333,65 @@ func (t *Table) Size() int {
 
 // find returns the index of the live entry with the key k, or -1.
 func (t *Table) find(poller poll.Poller, k heap.Value) int {
-	switch {
-	case !t.indexed:
+	if !t.indexed {
 		return t.scan(poller, k)
-	case k.IsNumber():
+	}
+	if k.IsNumber() {
 		if len(t.slots) == 0 {
 			return -1
 		}
 		n := numberKey(k.Number())
 		i, _ := t.probeNumber(n, hashNumber(n))
 		return i
-	case hashed(k):
+	}
+	if data, n, ok := k.PackedShortString(); ok {
 		if len(t.slots) == 0 {
 			return -1
 		}
-		_, i, _ := t.locate(poller, k)
+		i, _ := t.probeShortString(data, n, hashShortString(data, n))
 		return i
 	}
-	var i int32
-	var ok bool
-	if k.IsString() {
-		t.budget.Charge(poller, k.StringByteLength())
-		i, ok = t.strs[k.String()]
-	} else {
-		i, ok = t.objs[objKey(k)]
+	if x, ok := k.BigInt64(); ok {
+		if len(t.slots) == 0 {
+			return -1
+		}
+		i, _ := t.probeBigInt64(x, hashBigInt64(x))
+		return i
 	}
-	if !ok {
-		return -1
-	}
-	return int(i)
+	return t.findSlow(poller, k)
 }
 
-// locate returns the hash of the key k, which the slots locate, and what a probe for k returns.
-func (t *Table) locate(poller poll.Poller, k heap.Value) (h uint32, i int, s uint32) {
-	if k.IsNumber() {
-		n := numberKey(k.Number())
-		h = hashNumber(n)
-		i, s = t.probeNumber(n, h)
-		return h, i, s
+func (t *Table) findSlow(poller poll.Poller, k heap.Value) int {
+	if k.IsString() {
+		n := k.StringByteLength()
+		if n <= shortKeyBytes || n > mapKeyBytes {
+			if len(t.slots) == 0 {
+				return -1
+			}
+			if n > mapKeyBytes {
+				t.chargeKey(poller, k)
+			}
+			i, _ := t.probe(poller, k, hashKey(poller, k))
+			return i
+		}
+		t.budget.Charge(poller, n)
+		if i, ok := t.strs[k.String()]; ok {
+			return int(i)
+		}
+		return -1
 	}
-	if data, n, ok := k.PackedShortString(); ok {
-		h = hashShortString(data, n)
-		i, s = t.probeShortString(data, n, h)
-		return h, i, s
-	}
-	if x, ok := k.BigInt64(); ok {
-		h = hashBigInt64(x)
-		i, s = t.probeBigInt64(x, h)
-		return h, i, s
-	}
-	if !k.IsString() || k.StringByteLength() > shortKeyBytes {
+	if k.IsBigInt() {
+		if len(t.slots) == 0 {
+			return -1
+		}
 		t.chargeKey(poller, k)
+		i, _ := t.probe(poller, k, hashBigInt(poller, k.BigInt()))
+		return i
 	}
-	h = hashKey(poller, k)
-	i, s = t.probe(poller, k, h)
-	return h, i, s
+	if i, ok := t.objs[objKey(k)]; ok {
+		return int(i)
+	}
+	return -1
 }
 
 func (t *Table) chargeKey(poller poll.Poller, k heap.Value) {
@@ -407,15 +427,6 @@ func (t *Table) mapIndex(k heap.Value, i int) {
 		t.objs = map[*heap.Object]int32{}
 	}
 	t.objs[objKey(k)] = int32(i)
-}
-
-// mapUnindex forgets the location of the key k, which the slots do not locate.
-func (t *Table) mapUnindex(k heap.Value) {
-	if k.IsString() {
-		delete(t.strs, k.String())
-		return
-	}
-	delete(t.objs, objKey(k))
 }
 
 // mix mixes a and b into a hash.
@@ -753,15 +764,6 @@ func (t *Table) Has(poller poll.Poller, k heap.Value) bool {
 	return t.find(poller, k) >= 0
 }
 
-func (t *Table) hashForInsert(poller poll.Poller, k heap.Value) uint32 {
-	if !k.IsNumber() {
-		if !k.IsString() || k.StringByteLength() > shortKeyBytes {
-			t.chargeKey(poller, k)
-		}
-	}
-	return hashKey(poller, k)
-}
-
 func (t *Table) findEmptySlot(h uint32) uint32 {
 	mask := uint32(len(t.slots) - 1)
 	s := h & mask
@@ -775,58 +777,346 @@ func (t *Table) findEmptySlot(h uint32) uint32 {
 // Set sets the value of the entry with the key k, appending a new entry when there is none.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Set(poller poll.Poller, k, v heap.Value) bool {
-	if !t.indexed || !hashed(k) {
-		if i := t.find(poller, k); i >= 0 {
+	if !t.indexed {
+		if i := t.scan(poller, k); i >= 0 {
 			t.at(i).value = v
 			return true
 		}
-		return t.Append(poller, k, v)
+		return t.appendSmall(poller, k, v)
 	}
-	if len(t.slots) == 0 {
-		return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
+	if k.IsNumber() {
+		return t.setNumber(poller, k, v)
 	}
-	h, i, s := t.locate(poller, k)
-	if i >= 0 {
-		t.at(i).value = v
+	if data, n, ok := k.PackedShortString(); ok {
+		return t.setShortString(poller, k, data, n, v)
+	}
+	if x, ok := k.BigInt64(); ok {
+		return t.setBigInt64(poller, k, x, v)
+	}
+	return t.setSlow(poller, k, v)
+}
+
+func (t *Table) setNumber(poller poll.Poller, k, v heap.Value) bool {
+	ck, n := canonicalNumber(k)
+	h := hashNumber(n)
+	slots := t.slots
+	if len(slots) == 0 {
+		return t.appendHashed(poller, ck, v, h, 0)
+	}
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			if hasTomb {
+				s = firstTomb
+			}
+			if t.n < t.capacity() && t.live < MaxEntries() {
+				idx := t.n
+				*entryAt(small, blocks, idx) = entry{
+					key:   ck,
+					value: v,
+				}
+				slots[s] = slot{
+					hash:  h,
+					index: int32(idx + 1),
+				}
+				t.n = idx + 1
+				t.live++
+				return true
+			}
+			return t.appendHashed(poller, ck, v, h, s)
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
+		}
+		if sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if e.key.IsNumber() && math.Float64bits(e.key.Number()) == n {
+			e.value = v
+			return true
+		}
+	}
+}
+
+func (t *Table) setShortString(poller poll.Poller, k heap.Value, data uint64, n int, v heap.Value) bool {
+	h := hashShortString(data, n)
+	slots := t.slots
+	if len(slots) == 0 {
+		return t.appendHashed(poller, k, v, h, 0)
+	}
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			if hasTomb {
+				s = firstTomb
+			}
+			if t.n < t.capacity() && t.live < MaxEntries() {
+				idx := t.n
+				*entryAt(small, blocks, idx) = entry{
+					key:   k,
+					value: v,
+				}
+				slots[s] = slot{
+					hash:  h,
+					index: int32(idx + 1),
+				}
+				t.n = idx + 1
+				t.live++
+				return true
+			}
+			return t.appendHashed(poller, k, v, h, s)
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
+		}
+		if sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if b, length, ok := e.key.PackedShortString(); ok && b == data && length == n {
+			e.value = v
+			return true
+		}
+	}
+}
+
+func (t *Table) setBigInt64(poller poll.Poller, k heap.Value, x int64, v heap.Value) bool {
+	h := hashBigInt64(x)
+	slots := t.slots
+	if len(slots) == 0 {
+		return t.appendHashed(poller, k, v, h, 0)
+	}
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
+	//ekuma:bounded-loop open-addressed hash probe with per-process random seed at <= 50% load factor
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			if hasTomb {
+				s = firstTomb
+			}
+			if t.n < t.capacity() && t.live < MaxEntries() {
+				idx := t.n
+				*entryAt(small, blocks, idx) = entry{
+					key:   k,
+					value: v,
+				}
+				slots[s] = slot{
+					hash:  h,
+					index: int32(idx + 1),
+				}
+				t.n = idx + 1
+				t.live++
+				return true
+			}
+			return t.appendHashed(poller, k, v, h, s)
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
+		}
+		if sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if y, ok := e.key.BigInt64(); ok && y == x {
+			e.value = v
+			return true
+		}
+	}
+}
+
+func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
+	if k.IsString() {
+		n := k.StringByteLength()
+		if n <= shortKeyBytes || n > mapKeyBytes {
+			if n > mapKeyBytes {
+				t.chargeKey(poller, k)
+			}
+			h := hashKey(poller, k)
+			var s uint32
+			if len(t.slots) > 0 {
+				var i int
+				i, s = t.probe(poller, k, h)
+				if i >= 0 {
+					t.at(i).value = v
+					return true
+				}
+			}
+			return t.appendHashed(poller, k, v, h, s)
+		}
+		t.budget.Charge(poller, n)
+		if n > 64 {
+			t.longKeys = true
+		}
+		str := k.String()
+		if i, ok := t.strs[str]; ok {
+			t.at(int(i)).value = v
+			return true
+		}
+		return t.appendStringEntry(poller, k, str, v)
+	}
+	if k.IsBigInt() {
+		t.chargeKey(poller, k)
+		h := hashBigInt(poller, k.BigInt())
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probe(poller, k, h)
+			if i >= 0 {
+				t.at(i).value = v
+				return true
+			}
+		}
+		return t.appendHashed(poller, k, v, h, s)
+	}
+	o := objKey(k)
+	if i, ok := t.objs[o]; ok {
+		t.at(int(i)).value = v
 		return true
 	}
-	return t.appendHashed(poller, k, v, h, s)
+	return t.appendObjEntry(poller, k, o, v)
 }
 
 // Add appends an entry whose key and value are k when the table has no entry with the key k.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Add(poller poll.Poller, k heap.Value) bool {
-	if k.IsNumber() && k.Number() == 0 {
-		k = heap.Number(0)
-	}
-	if !t.indexed || !hashed(k) {
-		if t.find(poller, k) >= 0 {
+	if !t.indexed {
+		if t.scan(poller, k) >= 0 {
 			return true
 		}
-		return t.Append(poller, k, k)
+		if k.IsNumber() && k.Number() == 0 {
+			k = heap.Number(0)
+		}
+		return t.appendSmall(poller, k, k)
 	}
-	if len(t.slots) == 0 {
-		return t.appendHashed(poller, k, k, t.hashForInsert(poller, k), 0)
+	if k.IsNumber() {
+		ck, n := canonicalNumber(k)
+		h := hashNumber(n)
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probeNumber(n, h)
+			if i >= 0 {
+				return true
+			}
+		}
+		return t.appendHashed(poller, ck, ck, h, s)
 	}
-	h, i, s := t.locate(poller, k)
-	if i >= 0 {
+	if data, n, ok := k.PackedShortString(); ok {
+		h := hashShortString(data, n)
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probeShortString(data, n, h)
+			if i >= 0 {
+				return true
+			}
+		}
+		return t.appendHashed(poller, k, k, h, s)
+	}
+	if x, ok := k.BigInt64(); ok {
+		h := hashBigInt64(x)
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probeBigInt64(x, h)
+			if i >= 0 {
+				return true
+			}
+		}
+		return t.appendHashed(poller, k, k, h, s)
+	}
+	return t.addSlow(poller, k)
+}
+
+func (t *Table) addSlow(poller poll.Poller, k heap.Value) bool {
+	if k.IsString() {
+		n := k.StringByteLength()
+		if n <= shortKeyBytes || n > mapKeyBytes {
+			if n > mapKeyBytes {
+				t.chargeKey(poller, k)
+			}
+			h := hashKey(poller, k)
+			var s uint32
+			if len(t.slots) > 0 {
+				var i int
+				i, s = t.probe(poller, k, h)
+				if i >= 0 {
+					return true
+				}
+			}
+			return t.appendHashed(poller, k, k, h, s)
+		}
+		t.budget.Charge(poller, n)
+		if n > 64 {
+			t.longKeys = true
+		}
+		str := k.String()
+		if _, ok := t.strs[str]; ok {
+			return true
+		}
+		return t.appendStringEntry(poller, k, str, k)
+	}
+	if k.IsBigInt() {
+		t.chargeKey(poller, k)
+		h := hashBigInt(poller, k.BigInt())
+		var s uint32
+		if len(t.slots) > 0 {
+			var i int
+			i, s = t.probe(poller, k, h)
+			if i >= 0 {
+				return true
+			}
+		}
+		return t.appendHashed(poller, k, k, h, s)
+	}
+	o := objKey(k)
+	if _, ok := t.objs[o]; ok {
 		return true
 	}
-	return t.appendHashed(poller, k, k, h, s)
+	return t.appendObjEntry(poller, k, o, k)
 }
 
 // Append appends an entry with the key k, which the table must not have yet.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Append(poller poll.Poller, k, v heap.Value) bool {
-	if t.indexed && hashed(k) {
-		if len(t.slots) == 0 {
-			return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
-		}
-		h, _, s := t.locate(poller, k)
-		return t.appendHashed(poller, k, v, h, s)
+	if !t.indexed {
+		return t.appendSmall(poller, k, v)
 	}
+	return t.appendIndexed(poller, k, v)
+}
+
+func (t *Table) appendSmall(poller poll.Poller, k, v heap.Value) bool {
 	if k.IsNumber() {
-		k = heap.Number(math.Float64frombits(numberKey(k.Number())))
+		k, _ = canonicalNumber(k)
 	}
 	if t.live >= MaxEntries() {
 		return false
@@ -837,16 +1127,7 @@ func (t *Table) Append(poller poll.Poller, k, v heap.Value) bool {
 		next := *t
 		next.reindex(poller, 0, 0)
 		*t = next
-		if hashed(k) {
-			if len(t.slots) == 0 {
-				return t.appendHashed(poller, k, v, t.hashForInsert(poller, k), 0)
-			}
-			h, _, s := t.locate(poller, k)
-			return t.appendHashed(poller, k, v, h, s)
-		}
-	}
-	if t.indexed {
-		t.chargeKey(poller, k)
+		return t.appendIndexed(poller, k, v)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -854,31 +1135,109 @@ func (t *Table) Append(poller poll.Poller, k, v heap.Value) bool {
 	}
 	t.n++
 	t.live++
-	if t.indexed {
-		t.mapIndex(k, t.n-1)
-	}
 	return true
 }
 
-// appendHashed appends an entry with the key k of the hash h, which the table must not have
-// yet and whose probe ended at the slot s.
-func (t *Table) appendHashed(poller poll.Poller, k, v heap.Value, h, s uint32) bool {
+func (t *Table) appendIndexed(poller poll.Poller, k, v heap.Value) bool {
 	if k.IsNumber() {
-		// probeNumber compares the stored bits.
-		k = heap.Number(math.Float64frombits(numberKey(k.Number())))
+		ck, n := canonicalNumber(k)
+		h := hashNumber(n)
+		var s uint32
+		if len(t.slots) > 0 {
+			s = t.findEmptySlot(h)
+		}
+		return t.appendHashed(poller, ck, v, h, s)
 	}
+	if data, n, ok := k.PackedShortString(); ok {
+		h := hashShortString(data, n)
+		var s uint32
+		if len(t.slots) > 0 {
+			s = t.findEmptySlot(h)
+		}
+		return t.appendHashed(poller, k, v, h, s)
+	}
+	if x, ok := k.BigInt64(); ok {
+		h := hashBigInt64(x)
+		var s uint32
+		if len(t.slots) > 0 {
+			s = t.findEmptySlot(h)
+		}
+		return t.appendHashed(poller, k, v, h, s)
+	}
+	if k.IsString() {
+		n := k.StringByteLength()
+		if n <= shortKeyBytes || n > mapKeyBytes {
+			if n > mapKeyBytes {
+				t.chargeKey(poller, k)
+			}
+			h := hashKey(poller, k)
+			var s uint32
+			if len(t.slots) > 0 {
+				s = t.findEmptySlot(h)
+			}
+			return t.appendHashed(poller, k, v, h, s)
+		}
+		t.chargeKey(poller, k)
+		return t.appendStringEntry(poller, k, k.String(), v)
+	}
+	if k.IsBigInt() {
+		t.chargeKey(poller, k)
+		h := hashBigInt(poller, k.BigInt())
+		var s uint32
+		if len(t.slots) > 0 {
+			s = t.findEmptySlot(h)
+		}
+		return t.appendHashed(poller, k, v, h, s)
+	}
+	return t.appendObjEntry(poller, k, objKey(k), v)
+}
+
+func (t *Table) appendStringEntry(poller poll.Poller, k heap.Value, str wtf8.String, v heap.Value) bool {
 	if t.live >= MaxEntries() {
 		return false
 	}
-	rebuilt := false
-	if t.n == t.capacity() {
-		rebuilt = t.makeRoom(poller)
+	t.makeRoom(poller)
+	idx := t.n
+	*t.at(idx) = entry{
+		key:   k,
+		value: v,
 	}
-	if len(t.slots) == 0 {
-		t.slots = emptySlots(poller, nil, slotCount(min(t.capacity(), maxEntries)))
-		s = h & uint32(len(t.slots)-1)
-	} else if rebuilt {
-		s = t.findEmptySlot(h)
+	t.n++
+	t.live++
+	if t.strs == nil {
+		t.strs = map[wtf8.String]int32{}
+	}
+	t.strs[str] = int32(idx)
+	return true
+}
+
+func (t *Table) appendObjEntry(poller poll.Poller, k heap.Value, o *heap.Object, v heap.Value) bool {
+	if t.live >= MaxEntries() {
+		return false
+	}
+	t.makeRoom(poller)
+	idx := t.n
+	*t.at(idx) = entry{
+		key:   k,
+		value: v,
+	}
+	t.n++
+	t.live++
+	if t.objs == nil {
+		t.objs = map[*heap.Object]int32{}
+	}
+	t.objs[o] = int32(idx)
+	return true
+}
+
+// appendHashed appends an entry with the canonical key k of the hash h, which the table must not
+// have yet and whose probe ended at the slot s.
+func (t *Table) appendHashed(poller poll.Poller, k, v heap.Value, h, s uint32) bool {
+	if t.live >= MaxEntries() {
+		return false
+	}
+	if t.n == t.capacity() || len(t.slots) == 0 {
+		s = t.prepareHashedSlot(poller, h, s)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -891,6 +1250,21 @@ func (t *Table) appendHashed(poller poll.Poller, k, v heap.Value, h, s uint32) b
 	t.n++
 	t.live++
 	return true
+}
+
+func (t *Table) prepareHashedSlot(poller poll.Poller, h, s uint32) uint32 {
+	rebuilt := false
+	if t.n == t.capacity() {
+		rebuilt = t.makeRoom(poller)
+	}
+	if len(t.slots) == 0 {
+		t.slots = emptySlots(poller, nil, slotCount(min(t.capacity(), maxEntries)))
+		return h & uint32(len(t.slots)-1)
+	}
+	if rebuilt {
+		return t.findEmptySlot(h)
+	}
+	return s
 }
 
 // makeRoom makes room for one more entry, and reports whether the slots were rebuilt.
@@ -921,11 +1295,151 @@ func (t *Table) Delete(poller poll.Poller, k heap.Value) bool {
 	if t.n >= poll.Interval && poller != nil {
 		poller.Poll()
 	}
-	if t.indexed && hashed(k) {
+	if !t.indexed {
+		i := t.scan(poller, k)
+		if i < 0 {
+			return false
+		}
+		t.deleteAt(poller, i)
+		return true
+	}
+	if k.IsNumber() {
+		return t.deleteNumber(poller, k)
+	}
+	if data, n, ok := k.PackedShortString(); ok {
+		return t.deleteShortString(poller, data, n)
+	}
+	if x, ok := k.BigInt64(); ok {
+		return t.deleteBigInt64(poller, x)
+	}
+	return t.deleteSlow(poller, k)
+}
+
+func (t *Table) deleteNumber(poller poll.Poller, k heap.Value) bool {
+	slots := t.slots
+	if len(slots) == 0 {
+		return false
+	}
+	n := numberKey(k.Number())
+	h := hashNumber(n)
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			return false
+		}
+		if sl.index < 0 || sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if e.key.IsNumber() && math.Float64bits(e.key.Number()) == n {
+			t.deleteSlot(s)
+			*e = deletedEntry
+			t.live--
+			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
+				t.deleteAfter(poller, idx)
+			}
+			return true
+		}
+	}
+}
+
+func (t *Table) deleteShortString(poller poll.Poller, data uint64, n int) bool {
+	slots := t.slots
+	if len(slots) == 0 {
+		return false
+	}
+	h := hashShortString(data, n)
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			return false
+		}
+		if sl.index < 0 || sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if b, length, ok := e.key.PackedShortString(); ok && b == data && length == n {
+			t.deleteSlot(s)
+			*e = deletedEntry
+			t.live--
+			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
+				t.deleteAfter(poller, idx)
+			}
+			return true
+		}
+	}
+}
+
+func (t *Table) deleteBigInt64(poller poll.Poller, x int64) bool {
+	slots := t.slots
+	if len(slots) == 0 {
+		return false
+	}
+	h := hashBigInt64(x)
+	small, blocks := t.small, t.blocks
+	mask := uint32(len(slots) - 1)
+	for s := h & mask; ; s = (s + 1) & mask {
+		sl := slots[s]
+		if sl.index == 0 {
+			return false
+		}
+		if sl.index < 0 || sl.hash != h {
+			continue
+		}
+		idx := int(sl.index - 1)
+		e := entryAt(small, blocks, idx)
+		if y, ok := e.key.BigInt64(); ok && y == x {
+			t.deleteSlot(s)
+			*e = deletedEntry
+			t.live--
+			if idx == t.head || t.n-t.live >= minDeleted || t.live == 0 {
+				t.deleteAfter(poller, idx)
+			}
+			return true
+		}
+	}
+}
+
+func (t *Table) deleteSlow(poller poll.Poller, k heap.Value) bool {
+	if k.IsString() {
+		n := k.StringByteLength()
+		if n <= shortKeyBytes || n > mapKeyBytes {
+			if len(t.slots) == 0 {
+				return false
+			}
+			if n > mapKeyBytes {
+				t.chargeKey(poller, k)
+			}
+			i, s := t.probe(poller, k, hashKey(poller, k))
+			if i < 0 {
+				return false
+			}
+			t.deleteSlot(s)
+			t.deleteAt(poller, i)
+			return true
+		}
+		t.budget.Charge(poller, n)
+		str := k.String()
+		i, ok := t.strs[str]
+		if !ok {
+			return false
+		}
+		delete(t.strs, str)
+		t.deleteAt(poller, int(i))
+		return true
+	}
+	if k.IsBigInt() {
 		if len(t.slots) == 0 {
 			return false
 		}
-		_, i, s := t.locate(poller, k)
+		t.chargeKey(poller, k)
+		i, s := t.probe(poller, k, hashBigInt(poller, k.BigInt()))
 		if i < 0 {
 			return false
 		}
@@ -933,35 +1447,39 @@ func (t *Table) Delete(poller poll.Poller, k heap.Value) bool {
 		t.deleteAt(poller, i)
 		return true
 	}
-	i := t.find(poller, k)
-	if i < 0 {
+	o := objKey(k)
+	i, ok := t.objs[o]
+	if !ok {
 		return false
 	}
-	t.deleteAt(poller, i)
+	delete(t.objs, o)
+	t.deleteAt(poller, int(i))
 	return true
 }
 
 func (t *Table) deleteSlot(s uint32) {
-	mask := uint32(len(t.slots) - 1)
-	if t.slots[(s+1)&mask].index == 0 {
-		t.slots[s] = slot{}
+	slots := t.slots
+	mask := uint32(len(slots) - 1)
+	if slots[(s+1)&mask].index == 0 {
+		slots[s] = slot{}
 		//ekuma:bounded-loop clears trailing tombstones in one open-addressed probe cluster (seeded hash, <= 50% load)
-		for p := (s - 1) & mask; t.slots[p].index < 0; p = (p - 1) & mask {
-			t.slots[p] = slot{}
+		for p := (s - 1) & mask; slots[p].index < 0; p = (p - 1) & mask {
+			slots[p] = slot{}
 		}
 	} else {
-		t.slots[s] = slot{index: slotDeleted}
+		slots[s] = slot{index: slotDeleted}
 	}
 }
 
-// deleteAt deletes the live entry at the index i.
+// deleteAt deletes the live entry at the index i, after its index slot or map entry has been
+// removed.
 func (t *Table) deleteAt(poller poll.Poller, i int) {
-	e := t.at(i)
-	if t.indexed && !hashed(e.key) {
-		t.mapUnindex(e.key)
-	}
-	*e = deletedEntry
+	*t.at(i) = deletedEntry
 	t.live--
+	t.deleteAfter(poller, i)
+}
+
+func (t *Table) deleteAfter(poller poll.Poller, i int) {
 	if t.live == 0 && t.gen == nil && t.oversized() {
 		t.Clear()
 		return
