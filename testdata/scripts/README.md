@@ -17,9 +17,9 @@ Keep string conversions and joins only when the test needs their behavior.
 
 Place tests that depend on Ekuma's own implementation choices rather than ECMA-262 or ECMA-402
 requirements under `ekuma/`: `ekuma/limits/` for recursion, stack-depth, and size/resource limits,
-and `ekuma/stack-traces/` for `Error.prototype.stack` formatting and frame conventions. Keep
-specification-mandated tests (such as proper tail calls and spec-required `RangeError` checks) in
-feature directories.
+`ekuma/error-messages/` for implementation-defined error message wording, and `ekuma/stack-traces/`
+for `Error.prototype.stack` formatting and frame conventions. Keep specification-mandated tests
+(such as proper tail calls and spec-required `RangeError` checks) in feature directories.
 
 Scripts run in both sloppy and strict mode by default. Set `noStrict`, `onlyStrict`, or
 `module` in `flags` to select a mode. Async tests add `async` and finish with `$DONE`.

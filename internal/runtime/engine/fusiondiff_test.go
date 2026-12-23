@@ -1075,6 +1075,193 @@ func TestFusionDifferential(t *testing.T) {
 				];
 			})()`,
 		},
+		{
+			name: "CompoundAddAccessorRecursion",
+			src: `(function() {
+				const depth = 500;
+				const step = 1;
+
+				let rem1 = depth;
+				const o1 = {
+					get x() {
+						if (rem1 > 0) {
+							rem1--;
+							o1.x += step;
+						}
+						return 1;
+					},
+					set x(v) {}
+				};
+				o1.x += step;
+
+				let rem2 = depth;
+				let last2 = 0;
+				const o2 = {
+					get x() { return 1; },
+					set x(v) {
+						last2 = v;
+						if (rem2 > 0) {
+							rem2--;
+							o2.x += step;
+						}
+					}
+				};
+				o2.x += step;
+
+				let rem3 = depth;
+				const o3 = {};
+				Object.defineProperty(o3, 0, {
+					get() {
+						if (rem3 > 0) {
+							rem3--;
+							o3[0] += step;
+						}
+						return 1;
+					},
+					set(v) {}
+				});
+				o3[0] += step;
+
+				let rem4 = depth;
+				const k4 = "prop";
+				const o4 = {
+					get prop() {
+						if (rem4 > 0) {
+							rem4--;
+							o4[k4] += step;
+						}
+						return 1;
+					},
+					set prop(v) {}
+				};
+				o4[k4] += step;
+
+				let rem5 = depth;
+				let last5 = 0;
+				const k5 = "prop";
+				const o5 = {
+					get prop() { return 1; },
+					set prop(v) {
+						last5 = v;
+						if (rem5 > 0) {
+							rem5--;
+							o5[k5] += step;
+						}
+					}
+				};
+				o5[k5] += step;
+
+				const sym = Symbol("s");
+				let rem6g = depth;
+				const o6g = {};
+				Object.defineProperty(o6g, sym, {
+					get() {
+						if (rem6g > 0) {
+							rem6g--;
+							o6g[sym] += step;
+						}
+						return 1;
+					},
+					set(v) {}
+				});
+				o6g[sym] += step;
+
+				let rem6s = depth;
+				let last6s = 0;
+				const o6s = {};
+				Object.defineProperty(o6s, sym, {
+					get() { return 1; },
+					set(v) {
+						last6s = v;
+						if (rem6s > 0) {
+							rem6s--;
+							o6s[sym] += step;
+						}
+					}
+				});
+				o6s[sym] += step;
+
+				return [rem1, rem2, last2, rem3, rem4, rem5, last5, rem6g, rem6s, last6s];
+			})()`,
+		},
+		{
+			name: "DirectSingleArgCallErrorMessages",
+			src: `(function() {
+				const out = [];
+
+				// 1. Untaken if branch must not leak property name into OpCall1 TypeError.
+				(function() {
+					const o = { secretName: 999 };
+					function run(cond) {
+						let f = 123;
+						if (cond) {
+							f = o.secretName;
+						}
+						f(1);
+					}
+					try {
+						run(false);
+					} catch (e) {
+						out.push([e instanceof TypeError, e.message]);
+					}
+				})();
+
+				// 2. Aborted try block must not leak property name into OpCall1 TypeError.
+				(function() {
+					const o = { hiddenProp: 999 };
+					function run() {
+						let f = 456;
+						try {
+							throw new Error("abort");
+							f = o.hiddenProp;
+						} catch (e) {}
+						f(1);
+					}
+					try {
+						run();
+					} catch (e) {
+						out.push([e instanceof TypeError, e.message]);
+					}
+				})();
+
+				// 3. Copied global into a local variable must report the value, not the global name.
+				(function() {
+					globalThis.copiedGlobalNotFn = 789;
+					try {
+						function run() {
+							let f = copiedGlobalNotFn;
+							f(1);
+						}
+						try {
+							run();
+						} catch (e) {
+							out.push([e instanceof TypeError, e.message]);
+						}
+					} finally {
+						delete globalThis.copiedGlobalNotFn;
+					}
+				})();
+
+				// 4. OpCallGlobal1 preserves the global name in its TypeError message.
+				(function() {
+					globalThis.directGlobalNotFn = 123;
+					try {
+						function run() {
+							directGlobalNotFn(1);
+						}
+						try {
+							run();
+						} catch (e) {
+							out.push([e instanceof TypeError, e.message]);
+						}
+					} finally {
+						delete globalThis.directGlobalNotFn;
+					}
+				})();
+
+				return out;
+			})()`,
+		},
 	}
 
 	for _, tc := range cases {
