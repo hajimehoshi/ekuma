@@ -66,7 +66,16 @@ func ArrayIncludesKernel(q Context, this, target heap.Value) (heap.Value, bool) 
 }
 
 func ArraySliceKernel0(q Context, this heap.Value) (heap.Value, bool) {
-	return ArraySliceKernel2(q, this, heap.Undefined, heap.Undefined)
+	o := this.Object()
+	if o == nil || heap.ObjectKind(o) != heap.KindArray {
+		return heap.Undefined, false
+	}
+	n := int64(heap.ObjectLength(o))
+	if n > poll.Interval {
+		return heap.Undefined, false
+	}
+	a, ok := q.CopyElementRange(o, 0, n)
+	return heap.ObjectValue(a), ok
 }
 
 func ArraySliceKernel1(q Context, this, start heap.Value) (heap.Value, bool) {
