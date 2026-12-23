@@ -2202,6 +2202,37 @@ func TestCancelNested(t *testing.T) {
 	checkUnusable(t, func() { global.Get(t.Context(), "caught") })
 }
 
+// TestCancelDirectSingleArgNativeCalls checks that straight-line OpCall1 and OpCallGlobal1
+// calls to a native function yield and stop on context deadline.
+func TestCancelDirectSingleArgNativeCalls(t *testing.T) {
+	setup := "var o = {}; for (var i = 0; i < 400; i++) o['p' + i] = i;\n"
+	localSrc := setup + "(function(fn, x) {\n" + strings.Repeat("fn(x);\n", 2000) + "})(JSON.stringify, o);"
+	globalSrc := setup + "globalThis.gStringify = JSON.stringify;\n(function(x) {\n" + strings.Repeat("gStringify(x);\n", 2000) + "})(o);"
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "OpCall1",
+			src:  localSrc,
+		},
+		{
+			name: "OpCallGlobal1",
+			src:  globalSrc,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			_, err := runScript(ctx, &vm, tc.name, tc.src)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			}
+		})
+	}
+}
+
 func checkArgumentStorage(t *testing.T, vm *ekuma.VM, wantArgs, wantCallArgs int) {
 	t.Helper()
 	args, callArgs, cleared := ekuma.ArgumentStorage(vm)

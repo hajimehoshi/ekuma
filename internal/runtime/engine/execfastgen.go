@@ -4772,15 +4772,14 @@ outer:
 				var fuse bool
 				if i.Op == bytecode.OpCallGlobal1 {
 					c := &fp.Globals()[code[pc].A]
-					if h := c.Holder(); h == nil || heap.ObjectShape(h) != c.Shape() {
-						break
+					if h := c.Holder(); h != nil && heap.ObjectShape(h) == c.Shape() {
+						if validateExec {
+							ag.active.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
+						}
+						f = heap.ValueRawObject(*c.Ref())
+						fuse = i.FuseCompound()
+						nextPC = pc + 1
 					}
-					if validateExec {
-						ag.active.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
-					}
-					f = heap.ValueRawObject(*c.Ref())
-					fuse = i.FuseCompound()
-					nextPC = pc + 1
 				} else {
 					f = heap.ValueRawObject(regs[i.B])
 					fuse = i.FuseNext()
@@ -4908,6 +4907,13 @@ outer:
 								}
 							}
 						}
+					}
+				}
+				// Poll before falling through to slow native, cross-realm, or non-inline calls.
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						heap.PollerBackedgeInterrupted(&ag.space.Poller)
 					}
 				}
 			}
