@@ -5,6 +5,7 @@ package heap_test
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 
@@ -86,4 +87,103 @@ func TestLargeStringLookupPolls(t *testing.T) {
 		defer setCanceled()()
 		heap.RealmHasOwnPropertyPlain(r, o, kv)
 	})
+}
+
+func TestRealmNumberToString(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	tests := []struct {
+		in    float64
+		want  wtf8.String
+		short bool
+	}{
+		{
+			in:    0,
+			want:  "0",
+			short: true,
+		},
+		{
+			in:    math.Copysign(0, -1),
+			want:  "0",
+			short: true,
+		},
+		{
+			in:    1.5,
+			want:  "1.5",
+			short: true,
+		},
+		{
+			in:    -0.25,
+			want:  "-0.25",
+			short: true,
+		},
+		{
+			in:    999999.1,
+			want:  "999999.1",
+			short: true,
+		},
+		{
+			in:    1000000.1,
+			want:  "1000000.1",
+			short: false,
+		},
+		{
+			in:    12345678000000.1,
+			want:  "12345678000000.1",
+			short: false,
+		},
+		{
+			in:    0.30000000000000004,
+			want:  "0.30000000000000004",
+			short: false,
+		},
+		{
+			in:    -0.0000012345678901234567,
+			want:  "-0.0000012345678901234567",
+			short: false,
+		},
+		{
+			in:    1e-6,
+			want:  "0.000001",
+			short: true,
+		},
+		{
+			in:    1e-7,
+			want:  "1e-7",
+			short: true,
+		},
+		{
+			in:    1e21,
+			want:  "1e+21",
+			short: true,
+		},
+		{
+			in:    5e-324,
+			want:  "5e-324",
+			short: true,
+		},
+		{
+			in:    math.NaN(),
+			want:  "NaN",
+			short: true,
+		},
+		{
+			in:    math.Inf(1),
+			want:  "Infinity",
+			short: true,
+		},
+		{
+			in:    math.Inf(-1),
+			want:  "-Infinity",
+			short: false,
+		},
+	}
+	for _, tt := range tests {
+		v := heap.RealmNumberToString(r, tt.in)
+		if got := v.String(); got != tt.want {
+			t.Errorf("RealmNumberToString(%v) = %q, want %q", tt.in, got, tt.want)
+		}
+		if got := heap.ValueIsShortString(v); got != tt.short {
+			t.Errorf("RealmNumberToString(%v) short=%t, want %t", tt.in, got, tt.short)
+		}
+	}
 }

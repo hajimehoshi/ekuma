@@ -343,6 +343,11 @@ func (r *RealmPart) newOwnedASCIIString(s wtf8.String) Value {
 	return v
 }
 
+type asciiText16 struct {
+	textObject
+	buf [16]byte
+}
+
 type asciiText32 struct {
 	textObject
 	buf [32]byte
@@ -376,6 +381,15 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		return r.shortStringBytes(b)
 	}
 	switch {
+	case n <= 16:
+		a := &asciiText16{
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
+		}
+		copy(a.buf[:], b)
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
+		return Value{o: newText(&a.textObject)}
 	case n <= 32:
 		a := &asciiText32{
 			kind:  KindString,
@@ -613,8 +627,31 @@ func RealmNumberToString(r *RealmPart, n float64) Value {
 		}
 	}
 	var buf [32]byte
-	b := numconv.AppendNumber(buf[:0], n)
-	return r.NewASCIIStringBytes(b)
+	length := numconv.FormatNumber(&buf, n)
+	if length <= shortstrings.MaxBytes {
+		return Value{
+			n: math.Float64frombits(binary.LittleEndian.Uint64(buf[:8])),
+			o: shortStringSentinels[length],
+		}
+	}
+	if length <= 16 {
+		a := &asciiText16{
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
+		}
+		a.buf = [16]byte(buf[:16])
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], length))
+		return Value{o: newText(&a.textObject)}
+	}
+	a := &asciiText32{
+		kind:  KindString,
+		flags: objASCIIKnown | objASCII | objOwnedText,
+		shape: sharedStringShape,
+	}
+	a.buf = buf
+	a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], length))
+	return Value{o: newText(&a.textObject)}
 }
 
 func ValueShortText(v Value) wtf8.String {
@@ -849,6 +886,15 @@ const (
 func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 	n := len(s)
 	switch {
+	case n <= 16:
+		a := &asciiText16{
+			kind:  KindString,
+			flags: objASCIIKnown | objASCII | objOwnedText,
+			shape: sharedStringShape,
+		}
+		copy(a.buf[:], s)
+		a.text = wtf8.FromASCII(unsafe.String(&a.buf[0], n))
+		return Value{o: newText(&a.textObject)}
 	case n <= 32:
 		a := &asciiText32{
 			kind:  KindString,

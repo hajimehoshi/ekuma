@@ -43,6 +43,130 @@ func TestNumberToString(t *testing.T) {
 	}
 }
 
+func TestFormatNumber(t *testing.T) {
+	tests := []struct {
+		in   float64
+		want string
+	}{
+		{
+			in:   0,
+			want: "0",
+		},
+		{
+			in:   math.Copysign(0, -1),
+			want: "0",
+		},
+		{
+			in:   0.1,
+			want: "0.1",
+		},
+		{
+			in:   -0.9,
+			want: "-0.9",
+		},
+		{
+			in:   1.5,
+			want: "1.5",
+		},
+		{
+			in:   -9.9,
+			want: "-9.9",
+		},
+		{
+			in:   -0.25,
+			want: "-0.25",
+		},
+		{
+			in:   3.141592653589793,
+			want: "3.141592653589793",
+		},
+		{
+			in:   123.456789,
+			want: "123.456789",
+		},
+		{
+			in:   999999.1,
+			want: "999999.1",
+		},
+		{
+			in:   1000000.1,
+			want: "1000000.1",
+		},
+		{
+			in:   12345678000000.1,
+			want: "12345678000000.1",
+		},
+		{
+			in:   100000000,
+			want: "100000000",
+		},
+		{
+			in:   1e20,
+			want: "100000000000000000000",
+		},
+		{
+			in:   123456789012345680000,
+			want: "123456789012345680000",
+		},
+		{
+			in:   1e21,
+			want: "1e+21",
+		},
+		{
+			in:   1e-6,
+			want: "0.000001",
+		},
+		{
+			in:   -0.0000012345678901234567,
+			want: "-0.0000012345678901234567",
+		},
+		{
+			in:   1e-7,
+			want: "1e-7",
+		},
+		{
+			in:   1.5e-10,
+			want: "1.5e-10",
+		},
+		{
+			in:   5e-324,
+			want: "5e-324",
+		},
+		{
+			in:   -math.MaxFloat64,
+			want: "-1.7976931348623157e+308",
+		},
+		{
+			in:   math.NaN(),
+			want: "NaN",
+		},
+		{
+			in:   math.Inf(1),
+			want: "Infinity",
+		},
+		{
+			in:   math.Inf(-1),
+			want: "-Infinity",
+		},
+	}
+	for _, tt := range tests {
+		var buf [32]byte
+		for i := range buf {
+			buf[i] = 0xAA
+		}
+		n := numconv.FormatNumber(&buf, tt.in)
+		if got := string(buf[:n]); got != tt.want {
+			t.Errorf("FormatNumber(%v) = %q, want %q", tt.in, got, tt.want)
+		}
+		for i := n; i < len(buf); i++ {
+			if buf[i] != 0xAA {
+				t.Errorf("FormatNumber(%v) wrote past returned length %d at index %d: %#x", tt.in, n, i, buf[i])
+				break
+			}
+		}
+	}
+}
+
 func TestAppendPrecision(t *testing.T) {
 	const prefix = "value="
 	// The initial capacity fits exponential notation, while fixed notation needs more space.

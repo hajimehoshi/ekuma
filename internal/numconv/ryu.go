@@ -13,8 +13,8 @@ func schubfachRop(g1, g0, cp uint64) uint64 {
 	x1, _ := bits.Mul64(g0, cp)
 	y1, y0 := bits.Mul64(g1, cp)
 	sum, carry := bits.Add64(y0, x1, 0)
-	res := ((y1 + carry) << 1) | (sum >> 63)
-	if sum&((1<<63)-1) != 0 {
+	res := (y1 + carry) << 1
+	if sum != 0 {
 		res |= 1
 	}
 	return res
@@ -23,7 +23,12 @@ func schubfachRop(g1, g0, cp uint64) uint64 {
 // schubfach computes the shortest decimal representation (d, e) of the finite positive float64 f
 // such that d * 10^e rounds back to f under IEEE 754 round-to-nearest-even.
 func schubfach(f float64) (d uint64, e int) {
-	u := math.Float64bits(f)
+	return schubfachBits(math.Float64bits(f))
+}
+
+// schubfachBits computes the shortest decimal representation (d, e) of the finite positive float64
+// whose IEEE 754 bit pattern is u.
+func schubfachBits(u uint64) (d uint64, e int) {
 	mant := u & (1<<52 - 1)
 	exp := int((u >> 52) & 0x7ff)
 
@@ -51,7 +56,7 @@ func schubfach(f float64) (d uint64, e int) {
 	}
 
 	h := uint(q + ((-k * 1741647) >> 19) + 2)
-	g := schubfachPow10[k-schubfachKMin]
+	g := schubfachPow10[uint(k-schubfachKMin)]
 	g1, g0 := g[0], g[1]
 
 	vb := schubfachRop(g1, g0, cb<<h)
@@ -121,6 +126,8 @@ func stripTrailingZeros(d uint64, e int) (uint64, int) {
 
 // write4Digits writes the 4 decimal digits of v (0 <= v <= 9999) into buf[:4].
 func write4Digits(buf []byte, v uint32) {
+	_ = buf[3]
+	v %= 10000
 	hi := v / 100
 	lo := v - hi*100
 	buf[0], buf[1] = digitPairs[hi*2], digitPairs[hi*2+1]
@@ -129,17 +136,36 @@ func write4Digits(buf []byte, v uint32) {
 
 // formatDigitsU64 writes the decimal digits of d right-aligned into buf and returns the start index.
 func formatDigitsU64(buf *[20]byte, d uint64) int {
+	if d < 100 {
+		if d < 10 {
+			buf[19] = byte('0' + d)
+			return 19
+		}
+		p := d * 2
+		buf[18] = digitPairs[p]
+		buf[19] = digitPairs[p+1]
+		return 18
+	}
 	pos := 20
-	//ekuma:bounded-loop divides uint64 by 10^8 per iteration (at most 2 iterations)
-	for d >= 100000000 {
+	if d >= 100000000 {
 		q := d / 100000000
 		rem := uint32(d - q*100000000)
 		d = q
 		hi := rem / 10000
 		lo := rem - hi*10000
-		pos -= 8
-		write4Digits(buf[pos:pos+4], hi)
-		write4Digits(buf[pos+4:pos+8], lo)
+		write4Digits(buf[12:16], hi)
+		write4Digits(buf[16:20], lo)
+		pos = 12
+		if d >= 100000000 {
+			q = d / 100000000
+			rem = uint32(d - q*100000000)
+			d = q
+			hi = rem / 10000
+			lo = rem - hi*10000
+			write4Digits(buf[4:8], hi)
+			write4Digits(buf[8:12], lo)
+			pos = 4
+		}
 	}
 	v := uint32(d)
 	if v >= 10000 {
@@ -153,17 +179,123 @@ func formatDigitsU64(buf *[20]byte, d uint64) int {
 		hi := v / 100
 		lo := v - hi*100
 		pos -= 2
-		buf[pos], buf[pos+1] = digitPairs[lo*2], digitPairs[lo*2+1]
+		b := buf[pos : pos+2]
+		b[0], b[1] = digitPairs[lo*2], digitPairs[lo*2+1]
 		v = hi
 	}
 	if v >= 10 {
 		pos -= 2
-		buf[pos], buf[pos+1] = digitPairs[v*2], digitPairs[v*2+1]
+		b := buf[pos : pos+2]
+		b[0], b[1] = digitPairs[v*2], digitPairs[v*2+1]
 	} else {
 		pos--
 		buf[pos] = byte('0' + v)
 	}
 	return pos
+}
+
+// FormatNumber writes the ECMAScript Number::toString (radix 10) representation of n into dst
+// starting at index 0, without writing past the returned length.
+func FormatNumber(dst *[32]byte, n float64) int {
+	u := math.Float64bits(n)
+	if (u>>52)&0x7ff == 0x7ff {
+		if u&(1<<52-1) != 0 {
+			copy(dst[:3], "NaN")
+			return 3
+		}
+		if u>>63 != 0 {
+			copy(dst[:9], "-Infinity")
+			return 9
+		}
+		copy(dst[:8], "Infinity")
+		return 8
+	}
+	if u&^(uint64(1)<<63) == 0 {
+		dst[0] = '0'
+		return 1
+	}
+	out := 0
+	if u>>63 != 0 {
+		dst[0] = '-'
+		out = 1
+		u &^= 1 << 63
+	}
+	d, e := schubfachBits(u)
+	if d < 100 && e == -1 {
+		if d < 10 {
+			dst[out] = '0'
+			dst[out+1] = '.'
+			dst[out+2] = byte('0' + d)
+		} else {
+			p := d * 2
+			dst[out] = digitPairs[p]
+			dst[out+1] = '.'
+			dst[out+2] = digitPairs[p+1]
+		}
+		return out + 3
+	}
+	var buf [20]byte
+	start := formatDigitsU64(&buf, d)
+	digits := buf[start:]
+	k := 20 - start
+	pos := e + k
+	switch {
+	case 0 < pos && pos < k:
+		if pos == 1 {
+			dst[out] = digits[0]
+		} else {
+			copy(dst[out:], digits[:pos])
+		}
+		dst[out+pos] = '.'
+		if k-pos == 1 {
+			dst[out+pos+1] = digits[pos]
+		} else {
+			copy(dst[out+pos+1:], digits[pos:])
+		}
+		return out + k + 1
+	case k <= pos && pos <= 21:
+		copy(dst[out:], digits)
+		if pos > k {
+			copy(dst[out+k:], "000000000000000000000"[:pos-k])
+		}
+		return out + pos
+	case -6 < pos && pos <= 0:
+		lead := 2 - pos
+		copy(dst[out:], "0.0000000"[:lead])
+		copy(dst[out+lead:], digits)
+		return out + lead + k
+	default:
+		dst[out] = digits[0]
+		out++
+		if k > 1 {
+			dst[out] = '.'
+			copy(dst[out+1:], digits[1:])
+			out += k
+		}
+		exp := pos - 1
+		dst[out] = 'e'
+		if exp < 0 {
+			dst[out+1] = '-'
+			exp = -exp
+		} else {
+			dst[out+1] = '+'
+		}
+		out += 2
+		if exp >= 100 {
+			dst[out] = byte('0' + exp/100)
+			exp %= 100
+			dst[out+1] = digitPairs[exp*2]
+			dst[out+2] = digitPairs[exp*2+1]
+			return out + 3
+		}
+		if exp >= 10 {
+			dst[out] = digitPairs[exp*2]
+			dst[out+1] = digitPairs[exp*2+1]
+			return out + 2
+		}
+		dst[out] = byte('0' + exp)
+		return out + 1
+	}
 }
 
 // appendUintFast appends the base-10 representation of u to b.
@@ -181,45 +313,8 @@ func appendUintFast(b []byte, u uint64) []byte {
 
 // appendSchubfach appends the ECMAScript Number::toString representation of finite nonzero n.
 func appendSchubfach(dst []byte, n float64) []byte {
-	if n < 0 {
-		dst = append(dst, '-')
-		n = -n
-	}
-	d, e := schubfach(n)
-	var buf [20]byte
-	start := formatDigitsU64(&buf, d)
-	digits := buf[start:]
-	k := len(digits)
-	pos := e + k
-	switch {
-	case k <= pos && pos <= 21:
-		dst = append(dst, digits...)
-		if pos > k {
-			dst = append(dst, "000000000000000000000"[:pos-k]...)
-		}
-		return dst
-	case 0 < pos && pos < k:
-		dst = append(dst, digits[:pos]...)
-		dst = append(dst, '.')
-		return append(dst, digits[pos:]...)
-	case -6 < pos && pos <= 0:
-		dst = append(dst, "0.0000000"[:2-pos]...)
-		return append(dst, digits...)
-	default:
-		dst = append(dst, digits[0])
-		if k > 1 {
-			dst = append(dst, '.')
-			dst = append(dst, digits[1:]...)
-		}
-		exp := pos - 1
-		if exp < 0 {
-			dst = append(dst, 'e', '-')
-			exp = -exp
-		} else {
-			dst = append(dst, 'e', '+')
-		}
-		return appendUintFast(dst, uint64(exp))
-	}
+	var buf [32]byte
+	return append(dst, buf[:FormatNumber(&buf, n)]...)
 }
 
 // appendSchubfachExp appends the ECMAScript 0-arg toExponential representation of finite n.
