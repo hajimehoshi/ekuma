@@ -94,11 +94,9 @@ func buildTZifVersion(version byte, types []synthType, transitions []synthTransi
 
 // verifyZoneSelfConsistency checks that z.Transition(sec, true/false) agrees 100% with
 // scanning z.OffsetSeconds across [from, to). Extra points (e.g. explicit transition times)
-// ensure sub-hour periods are also observed by the scanner.
+// and the transitions reported by z ensure sub-hour periods are also observed by the scanner.
 func verifyZoneSelfConsistency(t *testing.T, label string, z datetime.Zone, from, to int64, extra ...int64) []int64 {
 	t.Helper()
-	want := scanOffsetTransitionsWithPoints(z, from, to, extra)
-
 	var forward []int64
 	for cur := from; ; {
 		tr, ok := z.Transition(cur, true)
@@ -126,6 +124,12 @@ func verifyZoneSelfConsistency(t *testing.T, label string, z datetime.Zone, from
 		cur = tr
 	}
 	slices.Reverse(backward)
+
+	pts := make([]int64, 0, len(extra)+len(forward)+len(backward))
+	pts = append(pts, extra...)
+	pts = append(pts, forward...)
+	pts = append(pts, backward...)
+	want := scanOffsetTransitionsWithPoints(z, from, to, pts)
 
 	if !slices.Equal(forward, want) {
 		t.Errorf("%s: forward transitions != scanned\nforward: %v\nwant:    %v", label, forward, want)
@@ -989,6 +993,8 @@ func FuzzTZifOracle(f *testing.F) {
 	f.Add(uint8(2), []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19})
 	f.Add(uint8(2), []byte{1, 0, 5, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
 	f.Add(uint8(2), []byte{3, 2, 7, 1, 2, 2, 10, 20, 30, 40, 50, 60, 70, 80})
+	// Sub-hour POSIX DST interval (59m29s) that falls strictly between hourly scan points.
+	f.Add(uint8(2), []byte("0000*1900-\xabM"))
 
 	f.Fuzz(func(t *testing.T, mode uint8, data []byte) {
 		if len(data) > 4096 {
