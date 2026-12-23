@@ -138,13 +138,13 @@ func (ag *agent) pushForwardCtorFrames(cx *ExecutionContext, fp, fnCode, tCode *
 	outerFr := ag.frames.pushFast()
 	outerFr.fp, outerFr.cl, outerFr.this = fnCode, f, callThis
 	// Resume right after OpApplyFwd (code[3]) + OpExtra (code[4]) so stack traces point at the apply call.
-	outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = 5, outerBase, ret, true, f, fnCode.PlainReturn(), argc, outerExtraBase
+	outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.fuseReturn, outerFr.argc, outerFr.extraBase = 5, outerBase, ret, true, f, fnCode.PlainReturn(), false, argc, outerExtraBase
 	if fnCode.ThisReg() >= 0 {
 		ag.stack[outerBase+int(fnCode.ThisReg())] = callThis
 	}
 	innerFr := ag.frames.pushFast()
 	innerFr.fp, innerFr.cl, innerFr.this = tCode, target, callThis
-	innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.argc, innerFr.extraBase = 0, tBase, int32(fnCode.Nregs()), false, nil, tCode.PlainReturn(), argc, tExtraBase
+	innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.fuseReturn, innerFr.argc, innerFr.extraBase = 0, tBase, int32(fnCode.Nregs()), false, nil, tCode.PlainReturn(), false, argc, tExtraBase
 	ag.sp = end
 	nextPC := 0
 	regs := ag.stack[tBase:end]
@@ -188,7 +188,7 @@ func (ag *agent) pushInlineNewFrame(fnCode *heap.FuncProto, f *heap.Object, call
 	fr := ag.frames.pushFast()
 	fr.fp, fr.cl, fr.this = fnCode, f, callThis
 	plainReturn := isNew && fnCode.PlainReturn()
-	fr.pc, fr.base, fr.ret, fr.isNew, fr.newTarget, fr.plainReturn, fr.argc, fr.extraBase = 0, base, ret, isNew, f, plainReturn, argc, extraBase
+	fr.pc, fr.base, fr.ret, fr.isNew, fr.newTarget, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, ret, isNew, f, plainReturn, false, argc, extraBase
 	ag.sp = end
 	nextPC := 0
 	regs := ag.stack[base:end]

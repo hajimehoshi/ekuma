@@ -1301,7 +1301,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							fr := ag.frames.pushFast()
 							fr.fp, fr.cl, fr.this = c, f, this
 							// The callee belongs to the current realm, which is that of the running frame.
-							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, argBase, i.A, c.PlainReturn(), argc, -1
+							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, argBase, i.A, c.PlainReturn(), false, argc, -1
 							ag.sp = end
 							fp, pc = c, 0
 							regs = ag.stack[argBase:ag.sp]

@@ -57,6 +57,7 @@ var fastPathCalls = map[string]bool{
 	"uint64":                                true,
 	"heap.SamePayload":                      true,
 	"heap.Bool":                             true,
+	"heap.CachedStringLength":               true,
 	"heap.SetNumber":                        true,
 	"heap.SetBigInt64":                      true,
 	"heap.Add64":                            true,

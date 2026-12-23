@@ -452,6 +452,18 @@ outer:
 							}
 							continue
 						}
+						if ext := heap.ObjectRaw(o).Ext(); ext != nil {
+							if cached := heap.CachedStringLength(ext); cached > 0 {
+								if validateExec {
+									ag.active.checkLengthHit(fp, pc-1, regs[b], float64(cached))
+								}
+								heap.SetNumber(&regs[a], float64(cached))
+								if fuse {
+									goto addLoaded
+								}
+								continue
+							}
+						}
 					}
 					c := &fp.Caches()[cIdx]
 					// The length of a fixed-length typed array in the bounds of its buffer, when the
@@ -3350,26 +3362,31 @@ outer:
 							if c.SimpleNewWrapper() != nil {
 								break
 							}
-							base := ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask].base + first
+							callerIdx := uint(n - 1)
+							callerBlk := ag.frames.blocks[callerIdx>>frameBlockShift]
+							callerFr := &callerBlk[callerIdx&frameBlockMask]
+							base := callerFr.base + first
+							extraBase := -1
 							if argc > c.Nparams() && c.NeedsExtra() {
 								// The callee's registers start above the arguments it needs to keep.
+								extraBase = base + c.Nparams()
 								base += argc
 							}
 							end := base + c.Nregs() + 1
 							// The frames have room for at most maxFrames.
-							if end+stackHeadroom <= len(ag.stack) && n < ag.frames.limit {
+							if uint(end) < ag.stackLimit && n < ag.frames.limit {
 								var this heap.Value
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
 									this = regs[first-1]
 								}
 								// Reuse the available stack and frame storage for a prepared call. This builds
 								// the same frame as pushFrame and the OpApplyFwd case in exec.
-								ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask].pc = pc
-								ag.stackHigh = max(ag.stackHigh, end)
-								extraBase := -1
-								if argc > c.Nparams() && c.NeedsExtra() {
+								callerFr.pc = pc
+								if end > ag.stackHigh {
+									ag.stackHigh = end
+								}
+								if extraBase >= 0 {
 									argBase := base - argc
-									extraBase = argBase + c.Nparams()
 									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 									for j := range c.Nparams() {
 										ag.stack[base+j] = ag.stack[argBase+j]
@@ -3387,11 +3404,18 @@ outer:
 									poisonFrameRegs(ag.stack[base:], c)
 								}
 								ag.frames.depth = n + 1
-								ag.frames.high = max(ag.frames.high, n+1)
-								fr := &ag.frames.blocks[uint(n)>>frameBlockShift][uint(n)&frameBlockMask]
+								if n+1 > ag.frames.high {
+									ag.frames.high = n + 1
+								}
+								var fr *frame
+								if slot := uint(n) & frameBlockMask; slot != 0 {
+									fr = &callerBlk[slot]
+								} else {
+									fr = &ag.frames.blocks[uint(n)>>frameBlockShift][0]
+								}
 								fr.fp, fr.cl, fr.this = c, f, this
 								// The callee belongs to the current realm, which is that of the running frame.
-								fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), argc, extraBase
+								fr.pc, fr.base, fr.ret, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), op == bytecode.OpCallUndef && fuse, argc, extraBase
 								fp, pc = c, 0
 								regs = ag.stack[base:end]
 								if r := c.ThisReg(); r >= 0 && (!c.ThisSloppy() || this.IsObject()) {
@@ -3558,7 +3582,9 @@ outer:
 					r = regs[i.A]
 				}
 				n := ag.frames.depth - 1
-				if done := &ag.frames.blocks[uint(n)>>frameBlockShift][uint(n)&frameBlockMask]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index() < done.base) {
+				doneBlk := ag.frames.blocks[uint(n)>>frameBlockShift]
+				doneSlot := uint(n) & frameBlockMask
+				if done := &doneBlk[doneSlot]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index() < done.base) {
 					if validateExec {
 						if len(done.scopes) != 0 || done.gen != nil || len(done.fp.Code()) >= heap.PollReturnCodeLen {
 							panic("engine: plainReturn frame has active scopes, generator, or long code")
@@ -3572,8 +3598,14 @@ outer:
 						done.isNew, done.newTarget = false, nil
 					}
 					ret := done.ret
+					fuseReturn := done.fuseReturn
 					ag.frames.depth = n
-					fr := &ag.frames.blocks[uint(n-1)>>frameBlockShift][uint(n-1)&frameBlockMask]
+					var fr *frame
+					if doneSlot != 0 {
+						fr = &doneBlk[doneSlot-1]
+					} else {
+						fr = &ag.frames.blocks[uint(n-1)>>frameBlockShift][frameBlockMask]
+					}
 					fp, pc = fr.fp, fr.pc
 					if fp.HeapRegs() {
 						regs = fr.gen.regs
@@ -3581,21 +3613,27 @@ outer:
 						regs = ag.stack[fr.base : fr.base+fp.Nregs()+1]
 					}
 					regs[ret] = r
-					if r.IsNumber() && pc > 0 {
+					if fuseReturn && r.IsNumber() {
 						cCode := fp.Code()
-						if caller := &cCode[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext() {
-							n := &cCode[pc]
-							other := n.B
-							if other == caller.A {
-								other = n.C
+						if validateExec {
+							if pc <= 0 {
+								panic("engine: fuseReturn set at pc 0")
 							}
-							if y := &regs[other]; y.IsNumber() {
-								if validateExec {
-									ag.checkStep(fp, pc, slices.Clip(regs))
-								}
-								heap.ValueUpdateNumber(y, y.Number()+r.Number())
-								pc++
+							if caller := &cCode[pc-1]; caller.Op != bytecode.OpCallUndef || !caller.FuseNext() {
+								panic("engine: fuseReturn set for non-fused call")
 							}
+						}
+						n := &cCode[pc]
+						other := n.B
+						if other == ret {
+							other = n.C
+						}
+						if y := &regs[other]; y.IsNumber() {
+							if validateExec {
+								ag.checkStep(fp, pc, slices.Clip(regs))
+							}
+							heap.ValueUpdateNumber(y, y.Number()+r.Number())
+							pc++
 						}
 					}
 					continue outer

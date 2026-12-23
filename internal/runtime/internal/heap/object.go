@@ -1481,6 +1481,14 @@ func ObjectIsKnownASCII(o *Object) bool {
 	return o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
+// CachedStringLength returns the cached UTF-16 length stored in ext, or 0 if ext holds none.
+func CachedStringLength(ext any) int {
+	if m, _ := ext.(*stringMeta); m != nil {
+		return m.length
+	}
+	return 0
+}
+
 // ObjectIsExclusiveASCII reports whether o is an exclusive string known to be ASCII.
 func ObjectIsExclusiveASCII(o *Object) bool {
 	return o.flags&(objExclusive|objASCIIKnown|objASCII) == objExclusive|objASCIIKnown|objASCII

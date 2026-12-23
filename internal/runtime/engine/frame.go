@@ -46,6 +46,9 @@ type frame struct {
 	// Function.prototype.caller without being reported by GetActiveScriptOrModule.
 	skipActiveScript bool
 
+	// fuseReturn reports whether the caller invoked this frame with a fused OpCallUndef.
+	fuseReturn bool
+
 	argc int
 
 	// extraBase is the stack index of the arguments beyond the parameters, which stay below
@@ -486,7 +489,7 @@ func (ag *agent) pushFrame(f *heap.Object, this heap.Value, base, argc int, ret 
 	}
 	fr := ag.appendFrame()
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
-	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
+	fr.pc, fr.base, fr.ret, fr.isNew, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, ret, isNew, false, argc, extraBase
 	n := ag.frames.len() - 1
 	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames.at(n-1).fp.Realm() == fp.Realm() && fp.PlainReturn()
 	ag.sp = base + fp.Nregs() + 1
