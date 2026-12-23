@@ -39,9 +39,10 @@ profiling Ekuma and checking a change to its interpreter.
 - otto implements ES5 and uses Go's `regexp`, so it cannot parse microbench.js or the regular
   expressions of the RegExp benchmark.
 
-The comparison uses the Go engine versions pinned in [go.mod](go.mod). QuickJS in C uses
-the revision translated by modernc.org/quickjs. [Results](#results) lists the measured
-versions, and [Environment](RESULTS.md#environment) records the run configuration.
+New runs use the Go engine versions pinned in [go.mod](go.mod). QuickJS in C uses the
+revision translated by modernc.org/quickjs. [Results](#results) lists the versions used for
+the published measurements, and [Environment](RESULTS.md#environment) records their run
+configuration.
 
 ## Suites
 
