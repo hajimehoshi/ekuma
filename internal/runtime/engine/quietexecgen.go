@@ -51,7 +51,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 		case bytecode.OpLoadFalse:
 			regs[i.A] = heap.False
 		case bytecode.OpMove:
-			regs[i.A] = regs[i.B]
+			if dst, src := &regs[i.A], regs[i.B]; dst.IsNumber() && src.IsNumber() {
+				heap.ValueUpdateNumber(dst, src.Number())
+			} else {
+				*dst = src
+			}
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalOrUndef:
 			c := &fp.Globals()[i.C]
 			if c.Holder() == nil || heap.ObjectShape(c.Holder()) != c.Shape() {

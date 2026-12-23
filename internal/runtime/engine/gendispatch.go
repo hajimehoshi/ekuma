@@ -183,7 +183,7 @@ func renderSimpleSharedOps(quiet bool) string {
 	if !quiet {
 		b.WriteString("case bytecode.OpLoadTDZ:\n\tregs[i.A] = tdz\n\tcontinue\n")
 	}
-	b.WriteString("case bytecode.OpMove:\n\tregs[i.A] = regs[i.B]" + end)
+	b.WriteString("case bytecode.OpMove:\n\tif dst, src := &regs[i.A], regs[i.B]; dst.IsNumber() && src.IsNumber() {\n\t\theap.ValueUpdateNumber(dst, src.Number())\n\t} else {\n\t\t*dst = src\n\t}" + end)
 	return b.String()
 }
 

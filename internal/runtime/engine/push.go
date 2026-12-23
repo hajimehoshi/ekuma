@@ -89,7 +89,7 @@ func (cx *ExecutionContext) PushOverflows(o *heap.Object, n int64, vals []heap.V
 
 // pushSample tests lengths in the sampling range (MinElems, maxPushSampleElems].
 func pushSample(n uint32, room int) bool {
-	return n == heap.MinElems+1 || int64(n) == int64(room) || n&(n-1) == 0
+	return n == heap.MinElems+1 || int64(n) == int64(room) || n >= pushSampleMin && int64(n) == int64(room>>1)
 }
 
 // observePush is [agent.observePush].
@@ -145,7 +145,7 @@ func (ag *agent) observePush(o *heap.Object) {
 	if n >= pushSampleMin {
 		// The final length can fall between samples. Limit the allowance
 		// to space the array already acquired.
-		h.current = uint16(min(2*n-1, heap.ObjectElemRoom(o), maxPushSampleElems))
+		h.current = uint16(min(2*n+1, heap.ObjectElemRoom(o), maxPushSampleElems))
 	}
 	if n == heap.ObjectElemRoom(o) {
 		// Bound the cost of a short result following larger ones.
