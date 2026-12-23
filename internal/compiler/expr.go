@@ -1564,7 +1564,11 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 		f.emitStrict(bytecode.OpSetIndexInt, t.obj, t.index, src)
 	case t.key < 0:
 		name := n.Property.(*ast.Identifier).Name
-		f.emitStrict(bytecode.OpSetProp, t.obj, f.site(identWTF8(name)), src)
+		if name == "length" {
+			f.emitStrict(bytecode.OpSetLength, t.obj, f.site(identWTF8(name)), src)
+		} else {
+			f.emitStrict(bytecode.OpSetProp, t.obj, f.site(identWTF8(name)), src)
+		}
 	case !n.Computed:
 		f.emit(bytecode.OpSetPrivate, t.obj, t.key, src)
 	default:
@@ -2833,7 +2837,7 @@ func (f *fn) presizeNewObjects() {
 			f.c.step()
 			store := code[next]
 			switch store.Op {
-			case bytecode.OpSetProp:
+			case bytecode.OpSetProp, bytecode.OpSetLength:
 				if store.A != reg {
 					break scan
 				}

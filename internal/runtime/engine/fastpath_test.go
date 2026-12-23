@@ -119,7 +119,6 @@ var fastPathCalls = map[string]bool{
 	"pushSample":                            true,
 
 	// Packed numeric array truncation.
-	"ag.Key":                     true,
 	"heap.ElemsStorageOversized": true,
 
 	// The interned strings that all agents share.
@@ -149,7 +148,6 @@ var fastPathMethods = map[string]bool{
 	"Consts":           true,
 	"Globals":          true,
 	"Caches":           true,
-	"Keys":             true,
 	"HeapRegs":         true,
 	"InlineFrames":     true,
 	"Realm":            true,

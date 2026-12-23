@@ -146,6 +146,7 @@ const (
 	OpCall1                             // a = b(c) with undefined as this
 	OpCallGlobal1                       // a = the global variable Keys[b] called with c and undefined as this; x.a is a global cache
 	OpInstanceofGlobal                  // a = b instanceof the global variable Keys[c]; x.a is a site for its prototype property and x.b is a global cache
+	OpSetLength                         // a.length = c; b is a site
 	OpCheckTDZ                          // throw a ReferenceError naming Keys[b] when a is uninitialized
 	OpThrowConstAssign                  // throw the TypeError for assigning to the constant Keys[a]
 	OpThrowError                        // throw an error of the Throw kind a with the message Consts[b]
@@ -263,7 +264,7 @@ const (
 )
 
 // NumFastOpcodes is the number of contiguous opcodes handled by execFast (0 .. NumFastOpcodes-1).
-const NumFastOpcodes = 141
+const NumFastOpcodes = 142
 
 // NumOpcodes is the number of defined opcodes.
 const NumOpcodes = int(OpExtra) + 1
@@ -1372,6 +1373,12 @@ var opcodes = [NumOpcodes]struct {
 		},
 		flow: flowNext,
 		meta: metaStrict | metaUnconditionalDefA,
+	},
+	OpSetLength: {
+		name:     "OpSetLength",
+		operands: setPropOperands,
+		flow:     flowNext,
+		meta:     metaStrict,
 	},
 	OpCheckTDZ: {
 		name: "OpCheckTDZ",

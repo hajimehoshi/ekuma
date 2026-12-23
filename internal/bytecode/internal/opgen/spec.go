@@ -2024,6 +2024,14 @@ var Specs = []Spec{
 		InExecFast:        true,
 	},
 	{
+		Name:       "OpSetLength",
+		Doc:        "a.length = c; b is a site",
+		Operands:   "setPropOperands",
+		Flow:       "flowNext",
+		Strict:     true,
+		InExecFast: true,
+	},
+	{
 		Name: "OpExtra",
 		Doc:  "the operands of the instruction before it that do not fit in it; it is never executed",
 		Flow: "flowNext",

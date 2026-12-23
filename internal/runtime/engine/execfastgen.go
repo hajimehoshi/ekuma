@@ -325,6 +325,50 @@ outer:
 						goto getPropChain
 					}
 				}
+			case bytecode.OpSetLength:
+				if o := heap.ValueRawObject(regs[i.A]); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) {
+					if v := regs[i.C]; v.IsNumber() {
+						if n := uint32(v.Number()); float64(n) == v.Number() && n <= heap.ObjectLength(o) {
+							if heap.ObjectRaw(o).IsPacked() {
+								count := heap.ObjectRaw(o).NumCount()
+								if uint(n) >= uint(count) {
+									heap.ObjectRaw(o).SetLength(n)
+									continue
+								}
+								if heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() && count-int(n) < poll.Interval &&
+									!heap.ElemsStorageOversized(int(n), heap.ObjectRaw(o).NumRoom()) {
+									if heap.ObjectRaw(o).IsPackedInts() {
+										heap.ObjectRaw(o).ExtendInts(int(n))
+									} else {
+										heap.ObjectRaw(o).ExtendNums(int(n))
+									}
+									heap.ObjectRaw(o).SetLength(n)
+									continue
+								}
+							} else if room := heap.ObjectBoxedElemRoom(o); room != 0 {
+								count := heap.ObjectBoxedElemCount(o)
+								if uint(n) >= uint(count) {
+									heap.ObjectRaw(o).SetLength(n)
+									continue
+								}
+								if count-int(n) < poll.Interval && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
+									!heap.ElemsStorageOversized(int(n), room) {
+									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+									for j := int(n); j < count; j++ {
+										if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() && !e.IsNumber() && !e.IsUndefined() {
+											heap.ObjectRaw(o).SetElem(j, heap.Value{})
+										}
+									}
+									heap.ObjectRaw(o).ExtendElems(int(n))
+									heap.ObjectRaw(o).SetLength(n)
+									continue
+								}
+							}
+						}
+					}
+					break
+				}
+				fallthrough
 			case bytecode.OpSetProp:
 				if keyIdx, rhsReg, fuse, o := i.B, i.C, i.FuseNext(), heap.ValueRawObject(regs[i.A]); o != nil {
 					s := heap.ObjectShape(o)
@@ -338,47 +382,6 @@ outer:
 								e = p.Entry(s)
 							}
 							if p == nil || e == nil {
-								if heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) && fp.Keys()[keyIdx] == ag.Key(heap.KeyLength) {
-									if v := regs[rhsReg]; v.IsNumber() {
-										if n := uint32(v.Number()); float64(n) == v.Number() && n <= heap.ObjectLength(o) {
-											if heap.ObjectRaw(o).IsPacked() {
-												count := heap.ObjectRaw(o).NumCount()
-												if uint(n) >= uint(count) {
-													heap.ObjectRaw(o).SetLength(n)
-													continue
-												}
-												if heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() && count-int(n) < poll.Interval &&
-													!heap.ElemsStorageOversized(int(n), heap.ObjectRaw(o).NumRoom()) {
-													if heap.ObjectRaw(o).IsPackedInts() {
-														heap.ObjectRaw(o).ExtendInts(int(n))
-													} else {
-														heap.ObjectRaw(o).ExtendNums(int(n))
-													}
-													heap.ObjectRaw(o).SetLength(n)
-													continue
-												}
-											} else if room := heap.ObjectBoxedElemRoom(o); room != 0 {
-												count := heap.ObjectBoxedElemCount(o)
-												if uint(n) >= uint(count) {
-													heap.ObjectRaw(o).SetLength(n)
-													continue
-												}
-												if count-int(n) < poll.Interval && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
-													!heap.ElemsStorageOversized(int(n), room) {
-													//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
-													for j := int(n); j < count; j++ {
-														if e := heap.ObjectRaw(o).Elem(j); !e.IsNumber() && !e.IsHole() {
-															heap.ObjectRaw(o).SetElem(j, heap.Value{})
-														}
-													}
-													heap.ObjectRaw(o).ExtendElems(int(n))
-													heap.ObjectRaw(o).SetLength(n)
-													continue
-												}
-											}
-										}
-									}
-								}
 								break
 							}
 						}

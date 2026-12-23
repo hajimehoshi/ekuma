@@ -844,6 +844,52 @@ func TestFusionDifferential(t *testing.T) {
 			})()`,
 		},
 		{
+			name: "OpSetLength_AllKinds_And_ICs",
+			src: `(function() {
+				function setLen(x, n) { x.length = n; return x.length; }
+				const packedInts = [];
+				const packedNums = [];
+				const holey = [];
+				const boxed = [];
+				for (let i = 0; i < 120; i++) {
+					packedInts[i] = i;
+					packedNums[i] = i + 0.5;
+					if (i % 10 === 9) holey[i] = i;
+					boxed[i] = i % 3 === 0 ? { v: i } : i;
+				}
+				const out = [];
+				// Decrement by 1 across shrink boundaries (120 -> 0).
+				for (let i = 119; i >= 0; i--) {
+					setLen(packedInts, i);
+					setLen(packedNums, i);
+					setLen(holey, i);
+					setLen(boxed, i);
+				}
+				out.push(packedInts.length, packedNums.length, holey.length, boxed.length);
+				// Multi-element truncation and length extension.
+				const a = [1, 2, 3, { x: 4 }, 5, 6];
+				out.push(setLen(a, 2), a[2], setLen(a, 5), a.length);
+				// Plain objects with length property (fallthrough to OpSetProp IC).
+				const o1 = { length: 1 };
+				const o2 = { a: 0, length: 2 };
+				let setterCalls = 0;
+				const withSetter = { set length(v) { setterCalls += v; }, get length() { return setterCalls; } };
+				for (let iter = 0; iter < 3; iter++) {
+					out.push(setLen(o1, iter + 10), setLen(o2, iter + 20), setLen(withSetter, iter + 1));
+				}
+				// Non-writable array length and invalid lengths.
+				const frozen = [1, 2, 3];
+				Object.defineProperty(frozen, "length", { writable: false });
+				out.push(setLen(frozen, 1));
+				let rangeErrs = 0;
+				for (const bad of [-1, 1.5, NaN]) {
+					try { setLen([1, 2], bad); } catch (e) { if (e instanceof RangeError) rangeErrs++; }
+				}
+				out.push(rangeErrs);
+				return out;
+			})()`,
+		},
+		{
 			name: "OpMulAdd_OpMulSub_Coercion_SideEffects",
 			src: `(function() {
 				function mulAdd(a, b, c) { return a * b + c; }

@@ -323,7 +323,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			receiver, name, site = v, fp.Keys()[i.C], c
 			goto readProperty
-		case bytecode.OpSetProp:
+		case bytecode.OpSetProp, bytecode.OpSetLength:
 			v := regs[i.A]
 			c := &fp.Caches()[i.B]
 			if o := heap.ValueRawObject(v); o != nil {
@@ -2291,7 +2291,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		{
 			base := curFr.base
 			switch i.Op {
-			case bytecode.OpSetProp:
+			case bytecode.OpSetProp, bytecode.OpSetLength:
 				if setter == nil {
 					var ok bool
 					setter, ok = ag.active.setNamed(receiver, name, rhs, site)

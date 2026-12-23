@@ -305,7 +305,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 			if !ok {
 				return nil
 			}
-			if set.Op != OpSetProp || set.A != thisReg || set.C != tmp {
+			if (set.Op != OpSetProp && set.Op != OpSetLength) || set.A != thisReg || set.C != tmp {
 				return nil
 			}
 			if !addField(CtorFieldSpec{
@@ -345,7 +345,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 			if !ok {
 				return nil
 			}
-			if set.Op != OpSetProp || set.A != thisReg || set.C != tmp {
+			if (set.Op != OpSetProp && set.Op != OpSetLength) || set.A != thisReg || set.C != tmp {
 				return nil
 			}
 			if !addField(CtorFieldSpec{
@@ -357,7 +357,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 				return nil
 			}
 			pc += 5
-		case OpSetProp:
+		case OpSetProp, OpSetLength:
 			if in.A != thisReg || in.C < 0 || int(in.C) >= f.NumParams || in.C == thisReg || len(fields) >= MaxInlineObjectValues {
 				return nil
 			}
@@ -379,7 +379,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 				return nil
 			}
 			set := code[pc+1]
-			if set.Op != OpSetProp || set.A != thisReg || set.C != in.A {
+			if (set.Op != OpSetProp && set.Op != OpSetLength) || set.A != thisReg || set.C != in.A {
 				return nil
 			}
 			val, _ := loadConstSpec(in)
@@ -482,7 +482,7 @@ func detectLeaf(poller poll.Poller, f *Func, thisReg int32) *LeafDesc {
 				}
 			}
 			if get.Op == OpGetGlobal && get.A != thisReg &&
-				second.Op == OpSetProp &&
+				(second.Op == OpSetProp || second.Op == OpSetLength) &&
 				second.A == thisReg && second.C == get.A &&
 				ret.Op == OpReturnUndef {
 				d := newLeafDesc(LeafThisPropSetGlobal)
@@ -491,7 +491,7 @@ func detectLeaf(poller poll.Poller, f *Func, thisReg int32) *LeafDesc {
 				return d
 			}
 			if val, ok := loadConstSpec(get); ok && get.A != thisReg &&
-				second.Op == OpSetProp &&
+				(second.Op == OpSetProp || second.Op == OpSetLength) &&
 				second.A == thisReg && second.C == get.A &&
 				ret.Op == OpReturnUndef {
 				d := newLeafDesc(LeafThisPropSetConst)
