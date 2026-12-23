@@ -718,16 +718,27 @@ func (ag *agent) restoreException(v heap.Value) {
 
 // newError returns a new error object of the given type in the execution realm.
 func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *heap.Object {
+	return cx.newErrorBacked(kind, wtf8.OwnedBackedString(msg))
+}
+
+// newErrorBacked returns a new error object of the given type in the execution realm, preserving
+// the backing buffer capacity of msg.
+func (cx *ExecutionContext) newErrorBacked(kind ErrorKind, msg wtf8.BackedString) *heap.Object {
 	e := cx.NewErrorObject(cx.Intrinsic(ErrorPrototypeIntrinsic(kind)))
-	// A message that quotes a value of the script can be longer than a string may be.
-	clipped := heap.Clip(msg, limits.MaxStringLength, "")
 	var poller poll.Poller
 	if cx.entered.Load() > 0 {
 		poller = cx
 	}
-	w := heap.Clip(wtf8.FromValidUTF8(poller, clipped), limits.MaxStringLength, "")
-	cx.Define(e, cx.Key(heap.KeyMessage), cx.NewString(w), heap.FlagsHidden)
-	heap.ObjectSetExtState(e, cx.newErrorData(e, w, len(w), cx.frames.len(), len(cx.natives)))
+	// A message that quotes a value of the script can be longer than a string may be.
+	clipped := msg.Sub(poller, heap.Clip(msg.Str, limits.MaxStringLength, ""))
+	repaired := wtf8.FromValidUTF8BackedString(poller, clipped)
+	if len(repaired.Str) > limits.MaxStringLength {
+		repaired = repaired.Sub(poller, heap.Clip(repaired.Str, limits.MaxStringLength, ""))
+	}
+	//ekuma:bounded-wtf8 FromValidUTF8BackedString produces valid UTF-8
+	w := wtf8.String(repaired.Str)
+	cx.Define(e, cx.Key(heap.KeyMessage), cx.NewBackedString(repaired), heap.FlagsHidden)
+	heap.ObjectSetExtState(e, cx.newErrorData(e, w, repaired.Backing, cx.frames.len(), len(cx.natives)))
 	return e
 }
 

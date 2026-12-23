@@ -465,19 +465,19 @@ func (cx *ExecutionContext) addValues(a, b heap.Value) heap.Value {
 		return cx.Concat(a, b)
 	}
 	if as || bs {
-		// The sum of a number and the empty string, in either order, is the string of the number.
-		// RawString() of every kind of string has the byte length of its contents.
+		// The sum of a primitive and the empty string, in either order, is the string of the
+		// primitive. RawString() of every kind of string has the byte length of its contents.
+		if as && len(heap.ObjectRawString(heap.ValueRawObject(a))) == 0 {
+			return cx.toStringValue(b)
+		}
+		if bs && len(heap.ObjectRawString(heap.ValueRawObject(b))) == 0 {
+			return cx.toStringValue(a)
+		}
 		if as && b.IsNumber() {
-			if len(heap.ObjectRawString(heap.ValueRawObject(a))) == 0 {
-				return cx.toStringValue(b)
-			}
 			var buf [32]byte
 			return cx.concatStringASCIIBytes(a, numconv.AppendNumber(buf[:0], b.Number()))
 		}
 		if bs && a.IsNumber() {
-			if len(heap.ObjectRawString(heap.ValueRawObject(b))) == 0 {
-				return cx.toStringValue(a)
-			}
 			var buf [32]byte
 			return cx.concatASCIIBytesString(numconv.AppendNumber(buf[:0], a.Number()), b)
 		}

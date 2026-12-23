@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -402,4 +403,19 @@ func TestDateStringLengthLimit(t *testing.T) {
 			t.Errorf("time.Local=%v: RangeErrors for Date(), toString(), toTimeString() = %s", local, got)
 		}
 	}
+}
+
+func TestBigIntToLocaleStringNoBackingRetention(t *testing.T) {
+	var vm ekuma.VM
+	v, err := runScript(&vm, `((1n << 40000n) + 1n).toLocaleString()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1 := v.String()
+	s2 := v.String()
+	if unsafe.StringData(s1) == unsafe.StringData(s2) {
+		t.Error("BigInt.prototype.toLocaleString() without intl: Value.String() aliased oversized builder backing")
+	}
+	runtime.KeepAlive(s1)
+	runtime.KeepAlive(s2)
 }

@@ -54,7 +54,7 @@ func thisLocale(cx *engine.ExecutionContext, this value.Value, name string) *loc
 }
 
 // asciiLower returns s in lower case, and reports whether s is ASCII, polling cx for long strings.
-func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
+func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool) {
 	const chunk = 1 << 16
 	firstUpper := -1
 	for i := 0; i < len(s); {
@@ -62,7 +62,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 		for j := i; j < end; j++ {
 			c := s[j]
 			if c >= 0x80 {
-				return "", false
+				return wtf8.BackedString{}, false
 			}
 			if firstUpper < 0 && 'A' <= c && c <= 'Z' {
 				firstUpper = j
@@ -74,7 +74,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 		i = end
 	}
 	if firstUpper < 0 {
-		return s, true
+		return wtf8.OwnedBackedString(s), true
 	}
 	if len(s) <= chunk {
 		buf := poll.MakeSlice[byte](cx, len(s))
@@ -87,7 +87,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 			}
 			buf[j] = c
 		}
-		return string(buf), true
+		return wtf8.OwnedBackedString(string(buf)), true
 	}
 	var b strings.Builder
 	for i, end := range poll.Ranges(cx, firstUpper, chunk) {
@@ -117,7 +117,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 		}
 		i = end
 	}
-	return b.String(), true
+	return wtf8.FromBuilder(cx, &b), true
 }
 
 // subtagOption returns the option name of options in lower case if it is a subtag that valid
@@ -129,11 +129,11 @@ func subtagOption(cx *engine.ExecutionContext, options *value.Object, name strin
 		return fallback
 	}
 	l, ok := asciiLower(cx, s)
-	if !ok || !valid(l) {
+	if !ok || !valid(l.Str) {
 		//ekuma:bounded-wtf8 ASCII option values validated by getOption
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
-	return l
+	return l.Str
 }
 
 // parseVariants parses s, in lower case, as a sequence of distinct variant subtags, polling cx
@@ -229,7 +229,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
 		}
-		vs, ok := parseVariants(cx, l)
+		vs, ok := parseVariants(cx, l.Str)
 		if !ok {
 			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
@@ -248,13 +248,13 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			s = conv(s)
 		}
 		l, ok := asciiLower(cx, s)
-		if !ok || !localetag.IsType(cx, l) {
+		if !ok || !localetag.IsType(cx, l.Str) {
 			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{
 			Key:   key,
-			Value: l,
+			Value: l.Str,
 		})
 	}
 	enumOption := func(name, key string, values ...string) {

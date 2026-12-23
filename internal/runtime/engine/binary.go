@@ -22,7 +22,7 @@ func (cx *ExecutionContext) SetBuiltinInitializer(init func(*ExecutionContext, h
 
 // SetJSONParser registers the JSON text parser used by [ExecutionContext.ParseJSONModule].
 // The parser must run without calling guest or host code.
-func (cx *ExecutionContext) SetJSONParser(parse func(*ExecutionContext, wtf8.String) heap.Value) {
+func (cx *ExecutionContext) SetJSONParser(parse func(*ExecutionContext, wtf8.BackedString) heap.Value) {
 	cx.realm.parseJSON = parse
 }
 

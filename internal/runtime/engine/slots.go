@@ -26,8 +26,8 @@ func (cx *ExecutionContext) NewErrorObject(proto *heap.Object) *heap.Object {
 }
 
 // NewGoError returns an Error object with the given message that [heap.GoError] maps back to err.
-func (cx *ExecutionContext) NewGoError(err error, message string) heap.Value {
-	e := cx.newError(ErrorKindError, message)
+func (cx *ExecutionContext) NewGoError(err error, message wtf8.BackedString) heap.Value {
+	e := cx.newErrorBacked(ErrorKindError, message)
 	heap.ObjectExtState(e).(*heap.ErrorData).SetGoErr(err)
 	return heap.RawObjectValue(e)
 }

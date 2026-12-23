@@ -55,11 +55,11 @@ func jsonIsRawJSON(cx *engine.ExecutionContext, this value.Value, args []value.V
 	return value.Bool(json.IsRawJSON(arg(args, 0)))
 }
 
-func parseJSONText(cx *engine.ExecutionContext, text wtf8.String) value.Value {
+func parseJSONText(cx *engine.ExecutionContext, text wtf8.BackedString) value.Value {
 	p, _ := cx.JSONParserState().(*json.Parser)
 	if p == nil {
 		p = &json.Parser{}
 		cx.SetJSONParserState(p)
 	}
-	return p.Parse(cx, text)
+	return p.ParseValue(cx, cx.NewBackedString(text))
 }

@@ -5,6 +5,7 @@ package ekuma_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -1781,8 +1782,33 @@ func TestBuilderStringProducersNoBackingRetention(t *testing.T) {
 			expectClone: true,
 		},
 		{
+			name:        "BigInt/empty-plus-bigint",
+			expr:        `"" + ((1n << 40000n) + 1n)`,
+			expectClone: true,
+		},
+		{
+			name:        "BigInt/bigint-plus-empty",
+			expr:        `((1n << 40000n) + 1n) + ""`,
+			expectClone: true,
+		},
+		{
 			name:        "Intl.NumberFormat.prototype.format",
 			expr:        `new Intl.NumberFormat("en-US").format((1n << 40000n) + 1n)`,
+			expectClone: true,
+		},
+		{
+			name:        "Intl.NumberFormat.prototype.formatToParts/useGrouping-false",
+			expr:        `new Intl.NumberFormat("en-US", { useGrouping: false, minimumFractionDigits: 1 }).formatToParts((1n << 240000n) + 1n).find(p => p.type === "integer").value`,
+			expectClone: true,
+		},
+		{
+			name:        "Intl.NumberFormat.prototype.formatRangeToParts/useGrouping-false",
+			expr:        `new Intl.NumberFormat("en-US", { useGrouping: false, minimumFractionDigits: 1 }).formatRangeToParts((1n << 240000n) + 1n, (1n << 240000n) + 2n).find(p => p.type === "integer").value`,
+			expectClone: true,
+		},
+		{
+			name:        "Intl.DisplayNames.prototype.of/calendar-fallback-code",
+			expr:        `new Intl.DisplayNames("en", { type: "calendar", fallback: "code" }).of("AAAA-" + "aaaa-".repeat(14000) + "aaaa")`,
 			expectClone: true,
 		},
 		{
@@ -1815,4 +1841,179 @@ func TestBuilderStringProducersNoBackingRetention(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHostErrorMessageNoBackingRetention(t *testing.T) {
+	ctx := t.Context()
+
+	errCases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "errors.Join",
+			err:  errors.Join(errors.New(strings.Repeat("a", 5000)), errors.New("b")),
+		},
+		{
+			name: "invalid-UTF8",
+			err:  errors.New(strings.Repeat("a", 5000) + "\xff"),
+		},
+	}
+
+	checkMessage := func(t *testing.T, vm *ekuma.VM, label string, msg ekuma.Value) {
+		t.Helper()
+		ekuma.CheckStringInvariants(msg)
+		if err := vm.Global().Set(ctx, "__msg", msg); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := runScript(ctx, vm, "slice.js", "__msg.slice(0, 1000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ekuma.StringsAlias(msg, sub) {
+			t.Errorf("%s: message.slice(0, 1000) aliased oversized backing buffer", label)
+		}
+		if unsafe.StringData(msg.String()) == ekuma.RawStringData(msg) {
+			t.Errorf("%s: message.String() aliased string with oversized builder backing", label)
+		}
+	}
+
+	for _, tc := range errCases {
+		t.Run("FuncOf/"+tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			fn := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, tc.err
+			})
+			if err := vm.Global().Set(ctx, "fail", fn); err != nil {
+				t.Fatal(err)
+			}
+			msg, err := runScript(ctx, &vm, "func.js", `(() => { try { fail(); } catch (e) { return e.message; } })()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkMessage(t, &vm, "FuncOf/"+tc.name, msg)
+		})
+
+		t.Run("SetModuleLoader/"+tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, tc.err
+			})
+			if _, err := runScript(ctx, &vm, "mod.js", `
+				var caught;
+				import("missing.mjs").catch(e => { caught = e.message; });
+			`); err != nil {
+				t.Fatal(err)
+			}
+			msg, err := vm.Global().Get(ctx, "caught")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkMessage(t, &vm, "SetModuleLoader/"+tc.name, msg)
+		})
+
+		t.Run("PromiseResolver.Reject/"+tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			p, res := vm.NewPromise()
+			if err := vm.Global().Set(ctx, "p", p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "promise.js", `
+				var caught;
+				p.catch(e => { caught = e.message; });
+			`); err != nil {
+				t.Fatal(err)
+			}
+			if err := res.Reject(ctx, tc.err); err != nil {
+				t.Fatal(err)
+			}
+			msg, err := vm.Global().Get(ctx, "caught")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkMessage(t, &vm, "PromiseResolver.Reject/"+tc.name, msg)
+		})
+	}
+}
+
+func TestParseInvalidUTF8NoBackingRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("ParseJSONModule", func(t *testing.T) {
+		var vm ekuma.VM
+		src := `"` + strings.Repeat("a", 70000) + "\xff" + `"`
+		m, err := vm.ParseJSONModule(ctx, "bad.json", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ns, err := m.Namespace(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := ns.Get(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.CheckStringInvariants(v)
+		if err := vm.Global().Set(ctx, "__jsonStr", v); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := runScript(ctx, &vm, "slice.js", "__jsonStr.slice(0, 2000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ekuma.StringsAlias(v, sub) {
+			t.Error("ParseJSONModule: slice(0, 2000) aliased oversized builder backing")
+		}
+		if unsafe.StringData(v.String()) == ekuma.RawStringData(v) {
+			t.Error("ParseJSONModule: Value.String() aliased string with oversized builder backing")
+		}
+	})
+
+	t.Run("ParseScript/FunctionToString", func(t *testing.T) {
+		var vm ekuma.VM
+		src := `function f() { return "` + strings.Repeat("a", 70000) + "\xff" + `"; } f.toString();`
+		v, err := runScript(ctx, &vm, "bad.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.CheckStringInvariants(v)
+		if err := vm.Global().Set(ctx, "__fnStr", v); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := runScript(ctx, &vm, "slice.js", "__fnStr.slice(0, 2000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ekuma.StringsAlias(v, sub) {
+			t.Error("ParseScript: f.toString().slice(0, 2000) aliased oversized backing")
+		}
+	})
+
+	t.Run("ParseUnboundScript/FunctionToString", func(t *testing.T) {
+		var vm ekuma.VM
+		src := `function f() { return "` + strings.Repeat("a", 70000) + "\xff" + `"; } f.toString();`
+		u, err := ekuma.ParseUnboundScript(ctx, "bad_unbound.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := vm.BindScript(u).Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.CheckStringInvariants(v)
+		if err := vm.Global().Set(ctx, "__fnStr", v); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := runScript(ctx, &vm, "slice.js", "__fnStr.slice(0, 2000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ekuma.StringsAlias(v, sub) {
+			t.Error("ParseUnboundScript: f.toString().slice(0, 2000) aliased oversized backing")
+		}
+	})
 }

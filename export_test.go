@@ -24,7 +24,7 @@ import (
 // HostErrorMessageWithLimit formats err with the given byte limit for testing.
 func HostErrorMessageWithLimit(vm *VM, err error, limit int) string {
 	vm.initIfNeeded()
-	return vm.hostErrorMessageWithLimit(nil, err, limit)
+	return vm.hostErrorMessageWithLimit(nil, err, limit).Str
 }
 
 // SetUnobservedClock installs now directly on the engine without VM context-cancellation checks,

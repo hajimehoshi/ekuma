@@ -230,7 +230,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // compilation, and may stop it by panicking.
 func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
 	file = wtf8.Clone(poller, file)
-	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{
+	prog, err := parser.ParseModule(repairSourceUTF8(poller, src), parser.Options{
 		Poll: poller,
 	})
 	if err != nil {
@@ -427,11 +427,11 @@ func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Modul
 			cx.ThrowRangeError("invalid string length")
 		}
 		if cx.realm.parseJSON != nil {
-			w := wtf8.FromValidUTF8(cx, src)
-			if len(w) > limits.MaxStringLength {
+			bs := wtf8.FromValidUTF8Backed(cx, src)
+			if len(bs.Str) > limits.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
-			return cx.realm.parseJSON(cx, w)
+			return cx.realm.parseJSON(cx, bs)
 		}
 		return cx.Call(cx.Intrinsic(heap.IntrinsicJSONParse), heap.Undefined, cx.HostString(src, true))
 	})
@@ -494,7 +494,7 @@ func (cx *ExecutionContext) errorValue(err error) heap.Value {
 	if e, ok := errors.AsType[*SyntaxError](err); ok {
 		return cx.NewError(ErrorKindSyntax, e.messageWithPosition())
 	}
-	return cx.NewGoError(err, err.Error())
+	return cx.NewGoError(err, wtf8.OwnedBackedString(err.Error()))
 }
 
 // loadImportedModule returns the module of the request req of the referrer ref from its

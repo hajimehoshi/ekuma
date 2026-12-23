@@ -354,11 +354,11 @@ func (vm *VM) callHostError(err error, op hostErrorOp) hostErrorResult {
 	return res
 }
 
-func (vm *VM) hostErrorMessage(p poll.Poller, err error) string {
+func (vm *VM) hostErrorMessage(p poll.Poller, err error) wtf8.BackedString {
 	return vm.hostErrorMessageWithLimit(p, err, limits.MaxStringLength)
 }
 
-func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) string {
+func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) wtf8.BackedString {
 	var pacer poll.Pacer
 	var pending pendingErrors
 	var b strings.Builder
@@ -377,18 +377,18 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) str
 			message = vm.callHostError(err, hostErrorMessageOp).message
 		}
 		if b.Len() == 0 && (len(pending) == 0 || len(message) >= limit) {
-			return clipUTF8(message, limit)
+			return wtf8.NewBackedString(p, clipUTF8(message, limit), len(message))
 		}
 		if len(pending) == 0 {
 			writeClippedErrorMessage(p, &pacer, &b, message, limit)
-			return b.String()
+			return wtf8.FromBuilder(p, &b)
 		}
 		if writeClippedErrorMessage(p, &pacer, &b, message, limit) {
-			return b.String()
+			return wtf8.FromBuilder(p, &b)
 		}
 		b.WriteByte('\n')
 		if b.Len() >= limit {
-			return b.String()
+			return wtf8.FromBuilder(p, &b)
 		}
 		err = pending.next()
 	}
@@ -397,7 +397,7 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) str
 // inspectHostError walks err once in errors.AsType order, returning the first non-nil
 // *ScriptError (highest priority), or else (when wantSyntax is true) the first non-nil
 // *SyntaxError, or else the formatted host error message.
-func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*ScriptError, *SyntaxError, string) {
+func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*ScriptError, *SyntaxError, wtf8.BackedString) {
 	var pacer poll.Pacer
 	var pending pendingErrors
 	var sy *SyntaxError
@@ -408,7 +408,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 			cur = pending.next()
 		}
 		if match, ok := cur.(*ScriptError); ok && match != nil {
-			return match, nil, ""
+			return match, nil, wtf8.BackedString{}
 		}
 		if wantSyntax && sy == nil {
 			if match, ok := cur.(*SyntaxError); ok && match != nil {
@@ -422,7 +422,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 		if _, ok := cur.(interface{ As(any) bool }); ok {
 			res := vm.callHostError(cur, hostErrorAsScriptOp)
 			if res.matched && res.script != nil {
-				return res.script, nil, ""
+				return res.script, nil, wtf8.BackedString{}
 			}
 			if wantSyntax && sy == nil {
 				res = vm.callHostError(cur, hostErrorAsSyntaxOp)
@@ -445,7 +445,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 		}
 	}
 	if wantSyntax && sy != nil {
-		return nil, sy, ""
+		return nil, sy, wtf8.BackedString{}
 	}
 	return nil, nil, vm.hostErrorMessage(p, err)
 }

@@ -225,7 +225,7 @@ func bigIntToString(cx *engine.ExecutionContext, this value.Value, args []value.
 
 func bigIntToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	x := thisBigInt(cx, this, "toLocaleString")
-	return cx.NewString(cx.ToString(x))
+	return cx.NewBackedString(cx.BigIntToStringBacked(x, 10))
 }
 
 func bigIntValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -25,10 +25,11 @@ func (f *Formatter) DigitParts(s string) []Part {
 	return parts
 }
 
-var (
-	ParseExponent       = parseExponent
-	DecimalFromAdjusted = decimalFromAdjusted
-)
+var ParseExponent = parseExponent
+
+func DecimalFromAdjusted(digits string, exp, adj int64) Decimal {
+	return decimalFromAdjusted(wtf8.OwnedBackedString(digits), exp, adj)
+}
 
 func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 	return pf.format(x)

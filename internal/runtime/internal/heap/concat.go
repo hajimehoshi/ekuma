@@ -835,13 +835,14 @@ func NewPrependBuf(p *Poller, initialLen int) *DequeBuf {
 	}
 }
 
-func (d *DequeBuf) Len() int       { return d.end - d.start }
-func (d *DequeBuf) Start() int     { return d.start }
-func (d *DequeBuf) End() int       { return d.end }
-func (d *DequeBuf) Cap() int       { return len(d.buf) }
-func (d *DequeBuf) Buf() []byte    { return d.buf }
-func (d *DequeBuf) SetStart(s int) { d.start = s }
-func (d *DequeBuf) SetEnd(e int)   { d.end = e }
+func (d *DequeBuf) Len() int        { return d.end - d.start }
+func (d *DequeBuf) Start() int      { return d.start }
+func (d *DequeBuf) End() int        { return d.end }
+func (d *DequeBuf) Cap() int        { return len(d.buf) }
+func (d *DequeBuf) BackingCap() int { return cap(d.buf) }
+func (d *DequeBuf) Buf() []byte     { return d.buf }
+func (d *DequeBuf) SetStart(s int)  { d.start = s }
+func (d *DequeBuf) SetEnd(e int)    { d.end = e }
 
 func (d *DequeBuf) markShared(start, end int) {
 	if start < d.sharedStart {

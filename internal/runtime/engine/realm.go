@@ -34,7 +34,7 @@ type realm struct {
 	builtinInit   func(*ExecutionContext, heap.BuiltinFamily)
 	builtinInited uint64
 
-	parseJSON func(*ExecutionContext, wtf8.String) heap.Value
+	parseJSON func(*ExecutionContext, wtf8.BackedString) heap.Value
 
 	initBinaryBuiltins func(*ExecutionContext)
 

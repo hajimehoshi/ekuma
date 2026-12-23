@@ -67,13 +67,15 @@ func (d *Digits) formatToString(poller poll.Poller, x Decimal) (wtf8.BackedStrin
 		}
 	}
 	rounded := result.roundedNumber
-	s := result.formattedString.Str
+	formatted := result.formattedString
 	if d.StripIfInteger && rounded.exp >= 0 {
-		s, _, _ = strings.Cut(s, ".")
+		if intPart, _, ok := strings.Cut(formatted.Str, "."); ok {
+			formatted = formatted.Sub(poller, intPart)
+		}
 	}
 	if n := d.MinimumIntegerDigits - result.integerDigits; n > 0 {
-		s = concatLeadingZeros(poller, "", n, s)
+		formatted = concatLeadingZeros(poller, "", n, formatted)
 	}
 	rounded.neg = neg
-	return result.formattedString.Sub(poller, s), rounded
+	return formatted, rounded
 }

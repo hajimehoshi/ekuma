@@ -234,11 +234,10 @@ func ParseBacked(poller poll.Poller, text wtf8.BackedString) Decimal {
 	if u == "Infinity" {
 		return inf(neg)
 	}
-	d, ok := parseDecimal(poller, u)
+	d, ok := parseDecimal(poller, text, u)
 	if !ok {
 		return nan()
 	}
-	d.digits = text.Sub(poller, d.digits.Str)
 	d.neg = neg
 	return roundedToNumber(poller, d, s)
 }
@@ -267,9 +266,9 @@ func parseExponent(poller poll.Poller, s string, neg bool) int64 {
 
 // decimalFromAdjusted returns the Decimal for non-empty normalized digits with exponent
 // exp+adj, returning inf or zero when the magnitude is outside the range of finite Numbers.
-func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
+func decimalFromAdjusted(digits wtf8.BackedString, exp, adj int64) Decimal {
 	finalExp := exp + adj
-	mag := int64(len(digits)-1) + finalExp
+	mag := int64(len(digits.Str)-1) + finalExp
 	if mag > 400 {
 		return inf(false)
 	}
@@ -277,14 +276,14 @@ func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
 		return Decimal{}
 	}
 	return Decimal{
-		digits: wtf8.OwnedBackedString(digits),
+		digits: digits,
 		//ekuma:bounded-narrow bounded decimal exponent range
 		exp: int(finalExp),
 	}
 }
 
-// parseDecimal parses s as StrUnsignedDecimalLiteral other than Infinity.
-func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
+// parseDecimal parses s, a slice of text.Str, as StrUnsignedDecimalLiteral other than Infinity.
+func parseDecimal(poller poll.Poller, text wtf8.BackedString, s string) (Decimal, bool) {
 	i := skipDecimalDigits(poller, s, 0)
 	whole := s[:i]
 	var frac string
@@ -323,13 +322,13 @@ func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
 		}
 		digits := trimRightZeros(poller, f)
 		adj := int64(len(f)-len(digits)) - int64(len(frac))
-		return decimalFromAdjusted(digits, exp, adj), true
+		return decimalFromAdjusted(text.Sub(poller, digits), exp, adj), true
 	}
 	f := trimRightZeros(poller, frac)
 	if f == "" {
 		digits := trimRightZeros(poller, w)
 		adj := int64(len(w) - len(digits))
-		return decimalFromAdjusted(digits, exp, adj), true
+		return decimalFromAdjusted(text.Sub(poller, digits), exp, adj), true
 	}
 	// Check the magnitude before concatenating w and f so out-of-range inputs avoid allocating.
 	mag := int64(len(w)-1) + exp
@@ -347,9 +346,9 @@ func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
 		b.Grow(min(n, scanStep))
 		writeStringChunked(poller, &b, w)
 		writeStringChunked(poller, &b, f)
-		return decimalFromAdjusted(b.String(), exp, -int64(len(f))), true
+		return decimalFromAdjusted(wtf8.FromBuilder(poller, &b), exp, -int64(len(f))), true
 	}
-	return decimalFromAdjusted(w+f, exp, -int64(len(f))), true
+	return decimalFromAdjusted(wtf8.OwnedBackedString(w+f), exp, -int64(len(f))), true
 }
 
 // roundedToNumber returns d, or the infinity or zero that d rounds to as a Number. s is the
@@ -474,20 +473,18 @@ func unsignedRoundingModeOf(mode string, neg bool) unsignedRoundingMode {
 	return roundHalfInfinity
 }
 
-func concatZeros(poller poll.Poller, prefix string, zeros int) string {
+func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.BackedString {
 	if zeros <= 0 {
 		return prefix
 	}
-	if poller == nil || len(prefix)+zeros <= scanStep {
+	if poller == nil || len(prefix.Str)+zeros <= scanStep {
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
-		return prefix + strings.Repeat("0", zeros)
+		return wtf8.OwnedBackedString(prefix.Str + strings.Repeat("0", zeros))
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
 	var b strings.Builder
-	b.Grow(min(len(prefix)+zeros, scanStep))
-	for i, end := range poll.Ranges(poller, len(prefix), scanStep) {
-		b.WriteString(prefix[i:end])
-	}
+	b.Grow(min(len(prefix.Str)+zeros, scanStep))
+	writeStringChunked(poller, &b, prefix.Str)
 	var written int
 	for zeros > 0 {
 		if written >= scanStep {
@@ -499,7 +496,7 @@ func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 		zeros -= k
 		written += k
 	}
-	return b.String()
+	return wtf8.FromBuilder(poller, &b)
 }
 
 func writeStringChunked(poller poll.Poller, b *strings.Builder, s string) {
@@ -508,39 +505,39 @@ func writeStringChunked(poller poll.Poller, b *strings.Builder, s string) {
 	}
 }
 
-func concatWithDot(poller poll.Poller, a, b string) string {
+func concatWithDot(poller poll.Poller, a, b string) wtf8.BackedString {
 	if poller == nil || len(a)+1+len(b) <= scanStep {
-		return a + "." + b
+		return wtf8.OwnedBackedString(a + "." + b)
 	}
 	var sb strings.Builder
 	sb.Grow(min(len(a)+1+len(b), scanStep))
 	writeStringChunked(poller, &sb, a)
 	sb.WriteByte('.')
 	writeStringChunked(poller, &sb, b)
-	return sb.String()
+	return wtf8.FromBuilder(poller, &sb)
 }
 
-func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix string) string {
+func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf8.BackedString) wtf8.BackedString {
 	if zeros <= 0 {
 		if prefix == "" {
 			return suffix
 		}
-		if poller == nil || len(prefix)+len(suffix) <= scanStep {
-			return prefix + suffix
+		if poller == nil || len(prefix)+len(suffix.Str) <= scanStep {
+			return wtf8.OwnedBackedString(prefix + suffix.Str)
 		}
 		var sb strings.Builder
-		sb.Grow(min(len(prefix)+len(suffix), scanStep))
+		sb.Grow(min(len(prefix)+len(suffix.Str), scanStep))
 		writeStringChunked(poller, &sb, prefix)
-		writeStringChunked(poller, &sb, suffix)
-		return sb.String()
+		writeStringChunked(poller, &sb, suffix.Str)
+		return wtf8.FromBuilder(poller, &sb)
 	}
-	if poller == nil || len(prefix)+zeros+len(suffix) <= scanStep {
+	if poller == nil || len(prefix)+zeros+len(suffix.Str) <= scanStep {
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
-		return prefix + strings.Repeat("0", zeros) + suffix
+		return wtf8.OwnedBackedString(prefix + strings.Repeat("0", zeros) + suffix.Str)
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
 	var sb strings.Builder
-	sb.Grow(min(len(prefix)+zeros+len(suffix), scanStep))
+	sb.Grow(min(len(prefix)+zeros+len(suffix.Str), scanStep))
 	writeStringChunked(poller, &sb, prefix)
 	var written int
 	for zeros > 0 {
@@ -553,8 +550,8 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix str
 		zeros -= k
 		written += k
 	}
-	writeStringChunked(poller, &sb, suffix)
-	return sb.String()
+	writeStringChunked(poller, &sb, suffix.Str)
+	return wtf8.FromBuilder(poller, &sb)
 }
 
 // roundTo returns the non-negative finite x rounded to a multiple of inc times ten to the
@@ -566,25 +563,27 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 	}
 	// x / 10^mag = n + f with the digits n of an integer and the digits f of a fraction below 1
 	// without trailing zeros. lead is the number of the zeros between the point and f.
-	var n, f string
+	var n wtf8.BackedString
+	var f string
 	var lead int
 	switch e := x.exp - mag; {
 	case e >= 0:
-		n = concatZeros(poller, x.digits.Str, e)
+		n = concatZeros(poller, x.digits, e)
 	case len(x.digits.Str)+e > 0:
 		k := len(x.digits.Str) + e
-		n, f = x.digits.Str[:k], x.digits.Str[k:]
+		n, f = x.digits.Slice(poller, 0, k), x.digits.Str[k:]
 	default:
-		n, f = "0", x.digits.Str
+		n, f = wtf8.OwnedBackedString("0"), x.digits.Str
 		lead = -(len(x.digits.Str) + e)
 	}
-	q, rem := divSmall(poller, n, inc)
 	var out wtf8.BackedString
-	if inc != 1 || x.exp > mag {
-		// Division and zero padding produce independent digits.
-		out = wtf8.OwnedBackedString(q)
+	var rem int64
+	if inc == 1 {
+		out = n
 	} else {
-		out = x.digits.Sub(poller, q)
+		var q string
+		q, rem = divSmall(poller, n.Str, inc)
+		out = wtf8.OwnedBackedString(q)
 	}
 	if rem == 0 && f == "" {
 		return out
@@ -619,12 +618,12 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 			case roundHalfInfinity:
 				up = true
 			case roundHalfEven:
-				up = (q[len(q)-1]-'0')%2 == 1
+				up = (out.Str[len(out.Str)-1]-'0')%2 == 1
 			}
 		}
 	}
 	if up {
-		return wtf8.OwnedBackedString(addOne(poller, q))
+		return wtf8.OwnedBackedString(addOne(poller, out.Str))
 	}
 	return out
 }
@@ -732,31 +731,32 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 		}
 		final = newDecimal(poller, false, coefficient, e-p+1)
 	}
-	digits := coefficient.Str
-	var s string
+	var s wtf8.BackedString
 	var intDigits int
 	switch {
 	case e >= p-1:
-		s = concatZeros(poller, digits, e-p+1)
+		s = concatZeros(poller, coefficient, e-p+1)
 		intDigits = e + 1
 	case e >= 0:
-		s = concatWithDot(poller, digits[:e+1], digits[e+1:])
+		s = concatWithDot(poller, coefficient.Str[:e+1], coefficient.Str[e+1:])
 		intDigits = e + 1
 	default:
-		s = concatLeadingZeros(poller, "0.", -(e + 1), digits)
+		s = concatLeadingZeros(poller, "0.", -(e + 1), coefficient)
 		intDigits = 1
 	}
 	if e < p-1 && maxP > minP {
+		trimmed := s.Str
 		cut := maxP - minP
 		//ekuma:bounded-loop trims at most maxP - minP trailing zeros (<= 20 significant digits)
-		for cut > 0 && s[len(s)-1] == '0' {
-			s = s[:len(s)-1]
+		for cut > 0 && trimmed[len(trimmed)-1] == '0' {
+			trimmed = trimmed[:len(trimmed)-1]
 			cut--
 		}
-		s = strings.TrimSuffix(s, ".")
+		trimmed = strings.TrimSuffix(trimmed, ".")
+		s = s.Sub(poller, trimmed)
 	}
 	return rawResult{
-		formattedString:   coefficient.Sub(poller, s),
+		formattedString:   s,
 		roundedNumber:     final,
 		integerDigits:     intDigits,
 		roundingMagnitude: e - p + 1,
@@ -771,29 +771,30 @@ func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRo
 		coefficient = wtf8.OwnedBackedString(mulSmall(poller, coefficient.Str, int64(inc)))
 	}
 	final := newDecimal(poller, false, coefficient, -f)
-	s := coefficient.Str
+	s := coefficient
 	var intDigits int
 	if f != 0 {
-		k := len(s)
+		k := len(s.Str)
 		if k <= f {
 			s = concatLeadingZeros(poller, "", f+1-k, s)
 			k = f + 1
 		}
-		a, b := s[:k-f], s[k-f:]
+		a, b := s.Str[:k-f], s.Str[k-f:]
 		s = concatWithDot(poller, a, b)
 		intDigits = len(a)
 	} else {
-		intDigits = len(s)
+		intDigits = len(s.Str)
 	}
+	trimmed := s.Str
 	cut := maxF - minF
 	//ekuma:bounded-loop trims at most maxF - minF trailing zeros (<= 100 fraction digits)
-	for cut > 0 && s[len(s)-1] == '0' {
-		s = s[:len(s)-1]
+	for cut > 0 && trimmed[len(trimmed)-1] == '0' {
+		trimmed = trimmed[:len(trimmed)-1]
 		cut--
 	}
-	s = strings.TrimSuffix(s, ".")
+	trimmed = strings.TrimSuffix(trimmed, ".")
 	return rawResult{
-		formattedString:   coefficient.Sub(poller, s),
+		formattedString:   s.Sub(poller, trimmed),
 		roundedNumber:     final,
 		integerDigits:     intDigits,
 		roundingMagnitude: -f,

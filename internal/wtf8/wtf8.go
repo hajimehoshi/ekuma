@@ -840,11 +840,12 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 	}
 }
 
-// fromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD.
-func fromValidUTF8Backed(s string) BackedString {
+// fromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD,
+// and reports whether any bytes were replaced.
+func fromValidUTF8Backed(s string) (BackedString, bool) {
 	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	if IsASCII(String(s)) || utf8.ValidString(s) {
-		return OwnedBackedString(s)
+		return OwnedBackedString(s), false
 	}
 	var b strings.Builder
 	b.Grow(min(len(s), limits.MinDetachBackingBytes))
@@ -874,14 +875,12 @@ func fromValidUTF8Backed(s string) BackedString {
 	}
 	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	b.WriteString(s[start:])
-	return FromBuilder(poll.Noop{}, &b)
+	return FromBuilder(poll.Noop{}, &b), true
 }
 
 const pollChunkSize = 64 * 1024
 
-// FromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD
-// and calling poller periodically on large inputs.
-func FromValidUTF8Backed(poller poll.Poller, s string) BackedString {
+func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop || len(s) <= pollChunkSize {
 		return fromValidUTF8Backed(s)
 	}
@@ -904,7 +903,7 @@ func FromValidUTF8Backed(poller poll.Poller, s string) BackedString {
 		i = end
 	}
 	if i == len(s) {
-		return OwnedBackedString(s)
+		return OwnedBackedString(s), false
 	}
 
 	var b strings.Builder
@@ -944,7 +943,24 @@ func FromValidUTF8Backed(poller poll.Poller, s string) BackedString {
 		b.WriteString(s[start:i])
 		pace.Steps(poller, i-chunkStart)
 	}
-	return FromBuilder(poller, &b)
+	return FromBuilder(poller, &b), true
+}
+
+// FromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD
+// and calling poller periodically on large inputs.
+func FromValidUTF8Backed(poller poll.Poller, s string) BackedString {
+	bs, _ := repairValidUTF8Backed(poller, s)
+	return bs
+}
+
+// FromValidUTF8BackedString repairs invalid UTF-8 in b while preserving b's backing size when b is
+// already valid UTF-8.
+func FromValidUTF8BackedString(poller poll.Poller, b BackedString) BackedString {
+	bs, changed := repairValidUTF8Backed(poller, b.Str)
+	if !changed {
+		return NewBackedString(poller, b.Str, b.Backing)
+	}
+	return bs
 }
 
 // FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD

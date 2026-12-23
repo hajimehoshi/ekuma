@@ -86,6 +86,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		invalid()
 	}
 	var name string
+	var codeBacked wtf8.BackedString
 	switch dn.typ {
 	case "language":
 		t, valid := locale.Parse(cx, code)
@@ -114,10 +115,11 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		name, ok = dn.names.Script(code)
 	case "calendar":
 		c, okASCII := asciiLower(cx, code)
-		if !okASCII || !localetag.IsType(cx, c) {
+		if !okASCII || !localetag.IsType(cx, c.Str) {
 			invalid()
 		}
-		code = c
+		codeBacked = c
+		code = c.Str
 		name, ok = dn.names.Calendar(code)
 	case "dateTimeField":
 		if !displaynames.IsDateTimeField(code) {
@@ -138,6 +140,9 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 	case dn.fallback == "code":
 		if wtf8.Equal(cx, wtf8.FromASCII(code), codeVal.String()) {
 			return cx.CopyString(codeVal)
+		}
+		if codeBacked.Backing > 0 {
+			return newBackedString(cx, codeBacked)
 		}
 		return newString(cx, code)
 	}

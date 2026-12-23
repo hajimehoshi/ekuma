@@ -13,32 +13,60 @@ import (
 	"testing"
 )
 
-// backedStringStrAllow lists leaf functions in internal/intl/* and internal/builtin/intl that are
-// audited to read wtf8.BackedString.Str directly outside len/comparison/WriteString contexts.
+// backedStringStrAllow lists functions audited to read wtf8.BackedString.Str directly outside
+// len/comparison/WriteString contexts.
 var backedStringStrAllow = map[string]string{
-	"intl/duration.Formatter.formatNumeric":            "formats bounded float64 duration components",
-	"intl/duration.withUnit":                           "copies bounded float64 duration parts",
-	"intl/number.Decimal.plain":                        "leaf decimal string formatter",
-	"intl/number.Digits.FormatToString":                "returns formatted string for internal plural selection",
-	"intl/number.Digits.formatToString":                "leaf rounding formatter re-wrapping via Sub",
-	"intl/number.Formatter.FormatRangeToStringLimited": "string-returning wrapper around FormatRangeToStringBacked",
-	"intl/number.Formatter.FormatToStringLimited":      "string-returning wrapper around FormatToStringBacked",
-	"intl/number.Formatter.currencySpacing":            "inspects boundary runes only",
-	"intl/number.Formatter.digitParts":                 "splits digits and re-wraps via BackedString.Sub",
-	"intl/number.Formatter.format":                     "records compactString for internal plural selection",
-	"intl/number.FromIntegerBacked":                    "strips optional minus sign and re-wraps via BackedString.Sub",
-	"intl/number.ParseBacked":                          "parses digits and re-wraps via BackedString.Sub",
-	"intl/number.PluralFormatter.FormatWithIdentity":   "returns formatted string for internal plural selection",
-	"intl/number.Transliterate":                        "string-returning wrapper around transliterateBacked",
-	"intl/number.codePoints":                           "counts non-bidi runes only",
-	"intl/number.mergeLiterals":                        "concatenates adjacent literal parts into OwnedBackedString",
-	"intl/number.mergeRangeLiterals":                   "concatenates adjacent literal range parts into OwnedBackedString",
-	"intl/number.newDecimal":                           "trims zeros and re-wraps via BackedString.Sub",
-	"intl/number.partsEqual":                           "compares part text without retaining substrings",
-	"intl/number.partsString":                          "internal string wrapper for plural selection",
-	"intl/number.roundTo":                              "rounds digits and re-wraps via BackedString.Sub",
-	"intl/number.toRawFixed":                           "formats fixed digits and re-wraps via BackedString.Sub",
-	"intl/number.toRawPrecision":                       "formats precision digits and re-wraps via BackedString.Sub",
+	"builtin/intl.displayNamesData.of":                        "reads calendar code for lookup; passes BackedString to newBackedString",
+	"builtin/intl.newLocale":                                  "parses variants and keywords re-serialized by newLocaleData",
+	"builtin/intl.subtagOption":                               "validates bounded BCP 47 subtag option",
+	"builtin/intl.typeOption":                                 "validates calendar or numberingSystem option for CLDR lookup",
+	"compiler.compiler.attachSource":                          "slices or clones source text bounded by script source budget",
+	"intl/duration.Formatter.formatNumeric":                   "formats bounded float64 duration components",
+	"intl/duration.withUnit":                                  "copies bounded float64 duration parts",
+	"intl/number.Decimal.plain":                               "leaf decimal string formatter",
+	"intl/number.Digits.FormatToString":                       "returns formatted string for internal plural selection",
+	"intl/number.Digits.formatToString":                       "leaf rounding formatter re-wrapping via Sub",
+	"intl/number.Formatter.FormatRangeToStringLimited":        "string-returning wrapper around FormatRangeToStringBacked",
+	"intl/number.Formatter.FormatToStringLimited":             "string-returning wrapper around FormatToStringBacked",
+	"intl/number.Formatter.currencySpacing":                   "inspects boundary runes only",
+	"intl/number.Formatter.digitParts":                        "splits digits and re-wraps via BackedString.Sub",
+	"intl/number.Formatter.format":                            "records compactString for internal plural selection",
+	"intl/number.FromIntegerBacked":                           "strips optional minus sign and re-wraps via BackedString.Sub",
+	"intl/number.ParseBacked":                                 "parses digits and re-wraps via BackedString.Sub",
+	"intl/number.PluralFormatter.FormatWithIdentity":          "returns formatted string for internal plural selection",
+	"intl/number.Transliterate":                               "string-returning wrapper around transliterateBacked",
+	"intl/number.codePoints":                                  "counts non-bidi runes only",
+	"intl/number.concatLeadingZeros":                          "small fast path (<= scanStep) allocates exact string",
+	"intl/number.concatZeros":                                 "small fast path (<= scanStep) allocates exact string",
+	"intl/number.mergeLiterals":                               "concatenates adjacent literal parts into OwnedBackedString",
+	"intl/number.mergeRangeLiterals":                          "concatenates adjacent literal range parts into OwnedBackedString",
+	"intl/number.newDecimal":                                  "trims zeros and re-wraps via BackedString.Sub",
+	"intl/number.partsEqual":                                  "compares part text without retaining substrings",
+	"intl/number.partsString":                                 "internal string wrapper for plural selection",
+	"intl/number.roundTo":                                     "rounds digits and re-wraps via BackedString.Slice",
+	"intl/number.toRawFixed":                                  "formats fixed digits and re-wraps via BackedString.Sub",
+	"intl/number.toRawPrecision":                              "formats precision digits and re-wraps via BackedString.Sub",
+	"numconv.FormatBigInt":                                    "string-returning wrapper around FormatBigIntBacked",
+	"runtime/engine.ExecutionContext.AffixString":             "string-returning helper for small error/format affixes",
+	"runtime/engine.ExecutionContext.BigIntToString":          "string-returning wrapper around BigIntToStringBacked",
+	"runtime/engine.ExecutionContext.HostString":              "clones small strings <= MinDetachBackingBytes before wrapping",
+	"runtime/engine.ExecutionContext.HostStringValue":         "clones small strings <= MinDetachBackingBytes before wrapping",
+	"runtime/engine.ExecutionContext.compileEval":             "extracts eval source text slice",
+	"runtime/engine.ExecutionContext.hostWTF8":                "string-returning wrapper around hostWTF8Backed",
+	"runtime/engine.ExecutionContext.newErrorBacked":          "clips and repairs error message, passing BackedString to NewBackedString and newErrorData",
+	"runtime/engine.HostStringText":                           "string-returning wrapper around hostStringBackedText",
+	"runtime/engine.repairSourceUTF8":                         "clones repaired source when !bs.IsDetached()",
+	"runtime/engine.throwSite.location":                       "extracts single bounded source line for exception reporting",
+	"runtime/internal/heap.Error.Error":                       "clones error stack string for Go error interface",
+	"runtime/internal/heap.RealmPart.NewBackedString":         "BackedString-to-Value constructor itself",
+	"runtime/internal/heap.RealmPart.NewBackedStringUnpolled": "poll-free BackedString-to-Value constructor itself",
+	"unorm.StringLimited":                                     "string-returning wrapper around StringLimitedBacked",
+	"wtf8.BackedString.Slice":                                 "BackedString.Slice implementation itself",
+	"wtf8.FromValidUTF8":                                      "string-returning wrapper around FromValidUTF8Backed",
+	"wtf8.FromValidUTF8BackedString":                          "BackedString UTF-8 repair helper itself",
+	"wtf8.MapWellFormedLimited":                               "copies mapped chunk into Builder",
+	"xstrings.ToLowerCase":                                    "string-returning wrapper around mapCase",
+	"xstrings.ToUpperCase":                                    "string-returning wrapper around mapCase",
 }
 
 // builderStringCtorAllow lists functions audited to pass strings.Builder.String() or
@@ -46,6 +74,48 @@ var backedStringStrAllow = map[string]string{
 // statically bounded.
 var builderStringCtorAllow = map[string]string{
 	"runtime/internal/heap.RealmPart.NewStringBuilder": "capacity-aware string builder constructor itself",
+}
+
+// builderStringReturnAllow lists functions audited to return strings.Builder.String() or
+// wtf8.Builder.String() directly instead of wtf8.BackedString.
+var builderStringReturnAllow = map[string]string{
+	"builtin.repeatString":                   "grows builder to exact total length",
+	"builtin/intl.durationFormatData.format": "concatenates at most 10 bounded float64 duration units",
+	"datetime.LocaleDateString":              "formats bounded date string",
+	"intl/date.Formatter.FormatLocaleText":   "formats bounded date/time string",
+	"intl/date.formatMessage":                "formats bounded CLDR date message pattern",
+	"intl/date.pattern.String":               "formats bounded CLDR date pattern",
+	"intl/date.quoteLiteral":                 "quotes bounded CLDR date pattern literal",
+	"intl/date.skeleton.String":              "formats bounded CLDR date skeleton",
+	"intl/date.skeleton.base":                "formats bounded CLDR date skeleton base",
+	"intl/date.skeletonFor":                  "formats bounded CLDR date skeleton",
+	"intl/date.splitSkeleton":                "splits bounded CLDR date skeleton",
+	"intl/displaynames.replacePair":          "formats bounded CLDR display name pattern",
+	"intl/number.Decimal.String":             "fmt.Stringer for small decimals and tests",
+	"localetag.LanguageID.String":            "pre-grows builder to exact serialized length",
+	"localetag.Tag.String":                   "pre-grows builder to exact serialized length",
+	"localetag.lower":                        "pre-grows builder to exact input length",
+	"parser.parser.normalizeTemplateRaw":     "builds normalized template raw literal during parsing",
+	"parser.parser.stripUnderscores":         "strips numeric separator underscores during parsing",
+	"runtime/engine.requestKey":              "builds internal map key for module request cache",
+	"wtf8.Builder.OwnString":                 "Builder.OwnString method itself",
+	"wtf8.Builder.String":                    "Builder.String method itself",
+	"wtf8.replaceSurrogates":                 "builds Go UTF-8 display/cloned string",
+}
+
+// fromValidUTF8Allow lists functions audited to call wtf8.FromValidUTF8 instead of
+// wtf8.FromValidUTF8Backed.
+var fromValidUTF8Allow = map[string]string{
+	"datetime.parseFormatted":                         "compares zone label without retaining result",
+	"runtime/engine.ExecutionContext.propertyKeyList": "converts int64 index (<= 20 bytes) to property key",
+	"runtime/internal/heap.writeLocation":             "writes frame prefix into errorStackBuilder without retaining",
+	"runtime/quiet.DateToStringKernel":                "converts bounded stack-formatted date string",
+}
+
+// bigIntToStringAllow lists functions audited to call ExecutionContext.BigIntToString instead of
+// ExecutionContext.BigIntToStringBacked.
+var bigIntToStringAllow = map[string]string{
+	"runtime/engine.ExecutionContext.ToString": "string-returning abstract operation; value-returning callers use toStringValue",
 }
 
 // TestBackedStringBoundary enforces BackedString usage across string-construction and Intl
@@ -59,10 +129,12 @@ func TestBackedStringBoundary(t *testing.T) {
 			backedStrField       *types.Var
 			wtf8StringObj        types.Object
 			wtf8FromASCIIObj     types.Object
+			wtf8FromValidUTF8Obj types.Object
 			ownedBackedStringObj types.Object
 			wtf8BuilderOwnString types.Object
 			wtf8BuilderString    types.Object
 			stdBuilderString     types.Object
+			bigIntToStringObj    types.Object
 			rawConstructors      = map[types.Object]string{}
 		)
 		for _, p := range prog.pkgs {
@@ -90,6 +162,7 @@ func TestBackedStringBoundary(t *testing.T) {
 				}
 				wtf8StringObj = p.pkg.Scope().Lookup("String")
 				wtf8FromASCIIObj = p.pkg.Scope().Lookup("FromASCII")
+				wtf8FromValidUTF8Obj = p.pkg.Scope().Lookup("FromValidUTF8")
 				ownedBackedStringObj = p.pkg.Scope().Lookup("OwnedBackedString")
 				if tn, ok := p.pkg.Scope().Lookup("Builder").(*types.TypeName); ok {
 					ptr := types.NewPointer(tn.Type())
@@ -98,6 +171,13 @@ func TestBackedStringBoundary(t *testing.T) {
 					}
 					if obj, _, _ := types.LookupFieldOrMethod(ptr, true, p.pkg, "String"); obj != nil {
 						wtf8BuilderString = used(obj)
+					}
+				}
+			case modulePath + "/internal/runtime/engine":
+				if tn, ok := p.pkg.Scope().Lookup("ExecutionContext").(*types.TypeName); ok {
+					ptr := types.NewPointer(tn.Type())
+					if obj, _, _ := types.LookupFieldOrMethod(ptr, true, p.pkg, "BigIntToString"); obj != nil {
+						bigIntToStringObj = used(obj)
 					}
 				}
 			case modulePath + "/internal/runtime/internal/heap":
@@ -127,9 +207,10 @@ func TestBackedStringBoundary(t *testing.T) {
 			}
 		}
 		if backedStringType == nil || backedStrField == nil || wtf8StringObj == nil ||
-			ownedBackedStringObj == nil || wtf8BuilderOwnString == nil || wtf8BuilderString == nil || stdBuilderString == nil {
-			t.Fatalf("missing BackedString/Builder symbols: type=%v str=%v wtf8String=%v owned=%v ownStr=%v bStr=%v stdStr=%v",
-				backedStringType, backedStrField, wtf8StringObj, ownedBackedStringObj, wtf8BuilderOwnString, wtf8BuilderString, stdBuilderString)
+			wtf8FromValidUTF8Obj == nil || ownedBackedStringObj == nil || wtf8BuilderOwnString == nil ||
+			wtf8BuilderString == nil || stdBuilderString == nil || bigIntToStringObj == nil {
+			t.Fatalf("missing BackedString/Builder symbols: type=%v str=%v wtf8String=%v fromUTF8=%v owned=%v ownStr=%v bStr=%v stdStr=%v bigInt=%v",
+				backedStringType, backedStrField, wtf8StringObj, wtf8FromValidUTF8Obj, ownedBackedStringObj, wtf8BuilderOwnString, wtf8BuilderString, stdBuilderString, bigIntToStringObj)
 		}
 
 		callTarget := func(p *checkedPackage, call *ast.CallExpr) types.Object {
@@ -184,12 +265,18 @@ func TestBackedStringBoundary(t *testing.T) {
 
 		usedAllow := map[string]bool{}
 		usedBuilderCtorAllow := map[string]bool{}
+		usedBuilderReturnAllow := map[string]bool{}
+		usedFromValidUTF8Allow := map[string]bool{}
+		usedBigIntToStringAllow := map[string]bool{}
 
 		for _, p := range prog.pkgs {
 			if !strings.HasPrefix(p.path, modulePath) {
 				continue
 			}
-			isIntl := strings.HasPrefix(p.path, modulePath+"/internal/intl/") || p.path == modulePath+"/internal/builtin/intl"
+			rel := strings.TrimPrefix(p.path, modulePath+"/")
+			if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || rel == "internal/jstest" || rel == "internal/icutest" {
+				continue
+			}
 			for _, file := range p.files {
 				for _, decl := range file.Decls {
 					fn, ok := decl.(*ast.FuncDecl)
@@ -236,8 +323,35 @@ func TestBackedStringBoundary(t *testing.T) {
 								t.Errorf("%v: %s discards results of Builder.OwnString",
 									p.fset.Position(node.Pos()), owner)
 							}
+						case *ast.ReturnStmt:
+							for _, res := range node.Results {
+								if isBuilderStringExpr(&p, res, builderVars) {
+									if builderStringReturnAllow[owner] != "" {
+										usedBuilderReturnAllow[owner] = true
+									} else {
+										t.Errorf("%v: %s returns builder.String() directly; return wtf8.BackedString via wtf8.FromBuilder or audit in builderStringReturnAllow",
+											p.fset.Position(node.Pos()), owner)
+									}
+								}
+							}
 						case *ast.CallExpr:
 							callee := callTarget(&p, node)
+							if callee == wtf8FromValidUTF8Obj {
+								if fromValidUTF8Allow[owner] != "" {
+									usedFromValidUTF8Allow[owner] = true
+								} else {
+									t.Errorf("%v: %s calls wtf8.FromValidUTF8; use wtf8.FromValidUTF8Backed or audit in fromValidUTF8Allow",
+										p.fset.Position(node.Pos()), owner)
+								}
+							}
+							if callee == bigIntToStringObj {
+								if bigIntToStringAllow[owner] != "" {
+									usedBigIntToStringAllow[owner] = true
+								} else {
+									t.Errorf("%v: %s calls BigIntToString; use BigIntToStringBacked or audit in bigIntToStringAllow",
+										p.fset.Position(node.Pos()), owner)
+								}
+							}
 							if callee == ownedBackedStringObj && len(node.Args) == 1 && isBuilderStringExpr(&p, node.Args[0], builderVars) {
 								t.Errorf("%v: %s passes builder.String() to wtf8.OwnedBackedString; use wtf8.FromBuilder or Builder.BackedString instead",
 									p.fset.Position(node.Pos()), owner)
@@ -259,7 +373,7 @@ func TestBackedStringBoundary(t *testing.T) {
 								}
 							}
 						case *ast.SelectorExpr:
-							if isIntl && p.info.Uses[node.Sel] == backedStrField {
+							if p.info.Uses[node.Sel] == backedStrField {
 								if isSafeBackedStrParent(&p, parent, node) {
 									return true
 								}
@@ -287,6 +401,21 @@ func TestBackedStringBoundary(t *testing.T) {
 				t.Errorf("%s needs no builderStringCtorAllow entry", name)
 			}
 		}
+		for _, name := range slices.Sorted(maps.Keys(builderStringReturnAllow)) {
+			if !usedBuilderReturnAllow[name] {
+				t.Errorf("%s needs no builderStringReturnAllow entry", name)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(fromValidUTF8Allow)) {
+			if !usedFromValidUTF8Allow[name] {
+				t.Errorf("%s needs no fromValidUTF8Allow entry", name)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(bigIntToStringAllow)) {
+			if !usedBigIntToStringAllow[name] {
+				t.Errorf("%s needs no bigIntToStringAllow entry", name)
+			}
+		}
 	})
 }
 
@@ -299,7 +428,7 @@ func isSafeBackedStrParent(p *checkedPackage, parent ast.Node, sel *ast.Selector
 				return true
 			}
 		case *ast.SelectorExpr:
-			if fun.Sel.Name == "WriteString" {
+			if fun.Sel.Name == "WriteString" || fun.Sel.Name == "TryWriteString" {
 				return true
 			}
 		}

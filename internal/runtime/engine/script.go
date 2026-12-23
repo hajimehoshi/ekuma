@@ -67,10 +67,23 @@ func (cx *ExecutionContext) ParseScript(poller poll.Poller, file string, src wtf
 	return cx.parseScript(cx.parsePoll(poller), file, src)
 }
 
+// repairSourceUTF8 converts UTF-8 source text to canonical WTF-8 and detaches any oversized
+// builder buffer created when repairing invalid UTF-8, so slices of the source (such as
+// Function.prototype.toString) never under-report their backing buffer size.
+func repairSourceUTF8(poller poll.Poller, src string) wtf8.String {
+	bs := wtf8.FromValidUTF8Backed(poller, src)
+	//ekuma:bounded-wtf8 FromValidUTF8Backed produces valid UTF-8
+	w := wtf8.String(bs.Str)
+	if !bs.IsDetached() {
+		return wtf8.Clone(poller, w)
+	}
+	return w
+}
+
 // ParseUTF8Script is like [ExecutionContext.ParseScript] for UTF-8 source text.
 func (cx *ExecutionContext) ParseUTF8Script(poller poll.Poller, file, src string) (*Script, error) {
 	p := cx.parsePoll(poller)
-	return cx.parseScript(p, file, wtf8.FromValidUTF8(p, src))
+	return cx.parseScript(p, file, repairSourceUTF8(p, src))
 }
 
 func (cx *ExecutionContext) parseScript(poller poll.Poller, file string, src wtf8.String) (*Script, error) {
@@ -147,7 +160,7 @@ type UnboundScript struct {
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poller, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
-	bc, err := compileScriptCode(poller, file, wtf8.FromValidUTF8(poller, src))
+	bc, err := compileScriptCode(poller, file, repairSourceUTF8(poller, src))
 	if err != nil {
 		return nil, err
 	}
