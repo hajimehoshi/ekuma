@@ -618,12 +618,15 @@ outer:
 								res := x + dy
 								heap.ObjectRaw(o).SetNum(j, res)
 								{
-									// No number is live across the tag writes: their write barrier spills it.
-									r1, r2 := &regs[a], &regs[n.A]
-									heap.SetNumberPayload(r1, x)
-									heap.SetNumberPayload(r2, res)
-									heap.SetNumberTag(r1)
-									heap.SetNumberTag(r2)
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
 								}
 								pc += 2
 								continue
@@ -770,12 +773,15 @@ outer:
 								res := x + dy
 								heap.ObjectRaw(o).SetNum(j, res)
 								{
-									// No number is live across the tag writes: their write barrier spills it.
-									r1, r2 := &regs[a], &regs[n.A]
-									heap.SetNumberPayload(r1, x)
-									heap.SetNumberPayload(r2, res)
-									heap.SetNumberTag(r1)
-									heap.SetNumberTag(r2)
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
 								}
 								pc += 2
 								continue
@@ -819,12 +825,15 @@ outer:
 								res := x + dy
 								heap.ValueUpdateNumber(ref, res)
 								{
-									// No number is live across the tag writes: their write barrier spills it.
-									r1, r2 := &regs[a], &regs[n.A]
-									heap.SetNumberPayload(r1, x)
-									heap.SetNumberPayload(r2, res)
-									heap.SetNumberTag(r1)
-									heap.SetNumberTag(r2)
+									// Update both payloads directly when both registers already hold numbers so the hot path has
+									// no write barrier and spills neither float64.
+									if r1, r2 := &regs[a], &regs[n.A]; r1.IsNumber() && r2.IsNumber() {
+										heap.ValueUpdateNumber(r1, x)
+										heap.ValueUpdateNumber(r2, res)
+									} else {
+										heap.SetNumber(r1, x)
+										heap.SetNumber(r2, res)
+									}
 								}
 								pc += 2
 								continue
@@ -4188,12 +4197,15 @@ outer:
 						break
 					}
 					{
-						// No number is live across the tag writes: their write barrier spills it.
-						r1, r2 := &regs[a], &regs[nA]
-						heap.SetNumberPayload(r1, x)
-						heap.SetNumberPayload(r2, res)
-						heap.SetNumberTag(r1)
-						heap.SetNumberTag(r2)
+						// Update both payloads directly when both registers already hold numbers so the hot path has
+						// no write barrier and spills neither float64.
+						if r1, r2 := &regs[a], &regs[nA]; r1.IsNumber() && r2.IsNumber() {
+							heap.ValueUpdateNumber(r1, x)
+							heap.ValueUpdateNumber(r2, res)
+						} else {
+							heap.SetNumber(r1, x)
+							heap.SetNumber(r2, res)
+						}
 					}
 
 					pc += 2

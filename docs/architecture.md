@@ -231,9 +231,10 @@ fewer invariants to remember:
 - **A fast path must help programs, not only a benchmark.** Do not add one for a pattern that real
   code rarely contains, such as a loop with an empty body, or for a gain within measurement noise.
   Cover each new path with a script that `TestFusionDifferentialScripts` runs.
-- **Code that the tiers or cases share comes from `gendispatch.go`.** This includes operations that
-  are valid only as a sequence: `renderSetNumbers` alone emits `heap.SetNumberPayload` and
-  `heap.SetNumberTag`, and `TestUnguardedOperations` limits their use.
+- **Code that the tiers or cases share comes from `gendispatch.go`.**
+- **`heap` value operations stay atomic.** Keep payload and tag writes together inside
+  `internal/runtime/internal/heap` instead of exposing split mutators that can leave a `Value`
+  half-written across the package boundary.
 - **Only `RealmPart` operations fill inline caches**, so that no cache keeps another realm alive.
 - **`execFast` must not gain register pressure on `amd64`.** A single case with too many live
   variables can add a spill to the dispatch of every instruction. Keep code for other architectures

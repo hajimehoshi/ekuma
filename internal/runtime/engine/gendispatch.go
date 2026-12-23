@@ -402,18 +402,20 @@ func renderLEStore(dst, val string, nbytes int) string {
 }
 
 // renderSetNumbers emits the stores of the number n1 in r1 and then of the number n2 in r2. The
-// second store wins when r1 and r2 are the same variable. Every use of heap.SetNumberPayload and
-// heap.SetNumberTag comes from here, so that no payload is left without its tag.
+// second store wins when r1 and r2 are the same variable.
 func renderSetNumbers(r1, n1, r2, n2 string) string {
 	return fmt.Sprintf(`{
-	// No number is live across the tag writes: their write barrier spills it.
-	r1, r2 := &%s, &%s
-	heap.SetNumberPayload(r1, %s)
-	heap.SetNumberPayload(r2, %s)
-	heap.SetNumberTag(r1)
-	heap.SetNumberTag(r2)
+	// Update both payloads directly when both registers already hold numbers so the hot path has
+	// no write barrier and spills neither float64.
+	if r1, r2 := &%s, &%s; r1.IsNumber() && r2.IsNumber() {
+		heap.ValueUpdateNumber(r1, %s)
+		heap.ValueUpdateNumber(r2, %s)
+	} else {
+		heap.SetNumber(r1, %s)
+		heap.SetNumber(r2, %s)
+	}
 }
-`, r1, r2, n1, n2)
+`, r1, r2, n1, n2, n1, n2)
 }
 
 func renderGetIndex(isInt bool) string {

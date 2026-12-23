@@ -388,17 +388,6 @@ func SetNumber(r *Value, n float64) {
 	}
 }
 
-// SetNumberPayload stores the number n in r without its tag. The caller must complete the store
-// with [SetNumberTag].
-func SetNumberPayload(r *Value, n float64) { r.n = n }
-
-// SetNumberTag completes the store of a number begun by [SetNumberPayload].
-func SetNumberTag(r *Value) {
-	if r.o != numberObject {
-		r.o = numberObject
-	}
-}
-
 // ValueUpdateNumber replaces the number in v. v must already be a number.
 func ValueUpdateNumber(v *Value, n float64) {
 	if ValidateExec && v.o != numberObject {

@@ -108,12 +108,6 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.getGlobalLexical": 1,
 		"ExecutionContext.setGlobal":        2,
 	},
-	"SetNumberPayload": {
-		"agent.execFast": 8,
-	},
-	"SetNumberTag": {
-		"agent.execFast": 8,
-	},
 	"SpaceRemove": {
 		"ExecutionContext.deleteMappedArgument": 1,
 		"ExecutionContext.deleteOwnSlot":        1,
