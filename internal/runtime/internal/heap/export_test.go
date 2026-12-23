@@ -97,7 +97,7 @@ func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
 }
 
 func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint64) {
-	e.setInheritedOwn(s, slot, epoch)
+	e.setInheritedOwn(s, slot, nil, epoch)
 }
 
 func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {

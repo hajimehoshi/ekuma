@@ -515,7 +515,13 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 		}
 		ctor, site = target, nil
 	}
-	if heap.ObjectFn(ctor) == nil || !v.IsObject() {
+	if heap.ObjectFn(ctor) == nil {
+		return false
+	}
+	if !v.IsObject() {
+		if site != nil {
+			heap.RealmOwnFunctionPrototypeSlot(cx.realmPart, ctor, site)
+		}
 		return false
 	}
 	slot := heap.RealmOwnFunctionPrototypeSlot(cx.realmPart, ctor, site)

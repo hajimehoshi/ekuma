@@ -52,7 +52,7 @@ var protoReads = useCounts{
 		"defaultHasInstanceCall.run":      1,
 	},
 	"instanceof stops at proxies, and indexed appends check the intrinsic prototypes": {
-		"agent.execFast": 7,
+		"agent.execFast": 8,
 	},
 	protoKnown: {
 		"propCache.LookupRead":        1,

@@ -71,14 +71,15 @@ func (e *CacheEntry) setOwn(s *Shape, slot int32) {
 	}
 }
 
-// setInheritedOwn records an own property at slot for shape s that also depends on
-// prototype-chain invariants at epoch.
-func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, epoch uint64) {
+// setInheritedOwn records an own property at slot for shape s and optional non-bound
+// constructor holder that also depends on prototype-chain invariants at epoch.
+func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, holder *Object, epoch uint64) {
 	*e = CacheEntry{
-		shape: s,
-		kind:  CacheOwn,
-		slot:  slot,
-		epoch: epoch,
+		shape:  s,
+		kind:   CacheOwn,
+		slot:   slot,
+		holder: holder,
+		epoch:  epoch,
 	}
 	if s.private {
 		s.renewOnAdd = true
@@ -309,8 +310,8 @@ func (c *PropCache) Next() *Shape    { return c.first.next }
 func (c *PropCache) Ref() *Value     { return c.first.ref }
 
 func (c *PropCache) setOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
-func (c *PropCache) setInheritedOwn(s *Shape, slot int32, epoch uint64) {
-	c.first.setInheritedOwn(s, slot, epoch)
+func (c *PropCache) setInheritedOwn(s *Shape, slot int32, holder *Object, epoch uint64) {
+	c.first.setInheritedOwn(s, slot, holder, epoch)
 }
 func (c *PropCache) setOwnGetter(s *Shape, slot int32) { c.first.setOwnGetter(s, slot) }
 func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint64) {

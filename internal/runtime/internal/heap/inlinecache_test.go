@@ -274,7 +274,7 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor1) = %v, want objA", slot)
 		}
 		if e := c.First(); e.Shape() != heap.ObjectShape(ctor1) || e.Kind() != heap.CacheOwn ||
-			e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
+			e.Holder() != ctor1 || e.Next() != nil || e.Ref() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained stale fields: %+v", *e)
 		}
 		if c.Second().Shape() != heap.ObjectShape(objA) {
@@ -287,7 +287,7 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		if c.First().Shape() != heap.ObjectShape(ctor2) || c.Second().Shape() != heap.ObjectShape(ctor1) {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor2) did not rotate ctor1 into second")
 		}
-		if e := c.First(); e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
+		if e := c.First(); e.Holder() != ctor2 || e.Next() != nil || e.Ref() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor2) retained stale fields: %+v", *e)
 		}
 	})

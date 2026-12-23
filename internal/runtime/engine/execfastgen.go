@@ -2922,18 +2922,23 @@ outer:
 				continue
 
 			case bytecode.OpInstanceof:
-				// An ordinary function whose prototype property the cache holds, with the
+				// An ordinary non-bound function whose prototype property the cache holds, with the
 				// @@hasInstance of %Function.prototype%: OrdinaryHasInstance walks the prototype
 				// chain of b, unless a proxy is on it.
 				if co := heap.ValueRawObject(regs[i.C]); co != nil && !heap.PollerInterrupted(&ag.space.Poller) {
 					c := &fp.Caches()[code[pc].A]
-					if heap.ObjectShape(co) == c.Shape() && c.Kind() == heap.CacheOwn && c.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ObjectClass(co) == heap.ClassFunction {
-						if fn := heap.ObjectFn(co); fn != nil && fn.Bound() == nil {
-							if p := heap.ObjectRaw(co).Slot(int(c.Slot())); p.IsObject() {
-								r, known := false, true
-								if o := regs[i.B]; o.IsObject() {
+					if co == c.Holder() && heap.ObjectShape(co) == c.Shape() && c.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+						if p := heap.ObjectRaw(co).Slot(int(c.Slot())); p.IsObject() {
+							r, known := false, true
+							if o := regs[i.B]; o.IsObject() {
+								h := heap.ValueRawObject(o)
+								if heap.ObjectClass(h) == heap.ClassProxy {
+									known = false
+								} else if h = heap.ObjectShape(h).Proto(); h == heap.ValueRawObject(p) {
+									r = true
+								} else if h != nil {
 									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
-									for steps, h := 0, heap.ValueRawObject(o); ; steps++ {
+									for steps := 1; ; steps++ {
 										if steps >= poll.Interval {
 											known = false
 											break
@@ -2951,22 +2956,22 @@ outer:
 										}
 									}
 								}
-								if known {
-									if validateExec {
-										ag.active.checkInstanceofHit(fp, pc-1, regs[i.B], co, c.Slot(), r)
-									}
-									regs[i.A] = heap.Bool(r)
-									pc++
-									if i.FuseCompound() {
-										n := &code[pc]
-										if r == (n.Op == bytecode.OpJumpIf) {
-											pc = int(n.A)
-										} else {
-											pc++
-										}
-									}
-									continue
+							}
+							if known {
+								if validateExec {
+									ag.active.checkInstanceofHit(fp, pc-1, regs[i.B], co, c.Slot(), r)
 								}
+								regs[i.A] = heap.Bool(r)
+								pc++
+								if i.FuseCompound() {
+									n := &code[pc]
+									if r == (n.Op == bytecode.OpJumpIf) {
+										pc = int(n.A)
+									} else {
+										pc++
+									}
+								}
+								continue
 							}
 						}
 					}

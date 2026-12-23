@@ -190,7 +190,6 @@ var fastPathMethods = map[string]bool{
 	"Code":     true,
 	"Upvals":   true,
 	"Info":     true,
-	"Bound":    true,
 	"Extremum": true,
 	"Ref":      true,
 	"Get":      true,
