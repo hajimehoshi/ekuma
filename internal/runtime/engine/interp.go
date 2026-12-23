@@ -407,6 +407,60 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			receiver, key, rhs = v, k, regs[i.C]
 			goto writeProperty
+		case bytecode.OpCall1:
+			argBase = curFr.top()
+			if !ag.hasStack(argBase + 1) {
+				ag.growStack(argBase + 1)
+			}
+			regs = ag.reload(regs, curFr.base, fp)
+			ag.stack[argBase] = regs[i.C]
+			f, callThis, argc, ret, isNew, newTarget = heap.ValueRawObject(regs[i.B]), heap.Value{}, 1, i.A, false, nil
+			goto call
+		case bytecode.OpAddProp:
+			base := curFr.base
+			v, name, rhs, site := regs[i.A], fp.Keys()[i.B], regs[i.C], &fp.Caches()[i.B]
+			old, getter := ag.active.getNamed(v, name, nil)
+			if getter != nil {
+				old = ag.active.Call(getter, v)
+			}
+			res := ag.active.addValues(old, rhs)
+			setter, ok := ag.active.setNamed(v, name, res, site)
+			if !ok && i.Strict() {
+				ag.active.throwReadOnly(v, heap.NamedKey(name))
+			}
+			if setter != nil {
+				ag.active.Call(setter, v, res)
+			}
+			regs = ag.reload(regs, base, fp)
+			continue
+		case bytecode.OpAddIndexInt:
+			base := curFr.base
+			v, rhs := regs[i.A], regs[i.C]
+			old, getter := ag.active.getIndex(v, uint32(i.B))
+			if getter != nil {
+				old = ag.active.Call(getter, v)
+			}
+			res := ag.active.addValues(old, rhs)
+			setter := ag.active.setValue(v, heap.Number(float64(i.B)), res, i.Strict())
+			if setter != nil {
+				ag.active.Call(setter, v, res)
+			}
+			regs = ag.reload(regs, base, fp)
+			continue
+		case bytecode.OpAddIndex:
+			base := curFr.base
+			v, k, rhs := regs[i.A], regs[i.B], regs[i.C]
+			old, getter := ag.active.getValue(v, k)
+			if getter != nil {
+				old = ag.active.Call(getter, v)
+			}
+			res := ag.active.addValues(old, rhs)
+			setter := ag.active.setValue(v, k, res, i.Strict())
+			if setter != nil {
+				ag.active.Call(setter, v, res)
+			}
+			regs = ag.reload(regs, base, fp)
+			continue
 		case bytecode.OpSuperBase:
 			v := ag.active.superBase(regs[i.B])
 			regs = ag.reload(regs, curFr.base, fp)

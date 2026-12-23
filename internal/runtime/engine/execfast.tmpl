@@ -257,15 +257,16 @@ outer:
 					}
 				}
 			case bytecode.OpSetProp:
-				if keyIdx, rhsReg, o := i.B, i.C, heap.ValueRawObject(regs[i.A]); o != nil {
+				if keyIdx, rhsReg, fuse, o := i.B, i.C, i.FuseNext(), heap.ValueRawObject(regs[i.A]); o != nil {
+					s := heap.ObjectShape(o)
 					c := &fp.Caches()[keyIdx]
 					e := c.First()
-					if heap.ObjectShape(o) != e.Shape() {
+					if s != e.Shape() {
 						e = c.Second()
-						if heap.ObjectShape(o) != e.Shape() {
+						if s != e.Shape() {
 							p := c.Overflow()
 							if p != nil {
-								e = p.Entry(heap.ObjectShape(o))
+								e = p.Entry(s)
 							}
 							if p == nil || e == nil {
 								if heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) && fp.Keys()[keyIdx] == ag.Key(heap.KeyLength) {
@@ -317,7 +318,37 @@ outer:
 						if validateExec {
 							ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
 						}
-						heap.ObjectRaw(o).SetSlot(int(e.Slot()), regs[rhsReg])
+						if ref, v := heap.ObjectRaw(o).SlotRef(int(e.Slot())), regs[rhsReg]; ref.IsNumber() && v.IsNumber() {
+							heap.ValueUpdateNumber(ref, v.Number())
+						} else {
+							heap.ObjectRaw(o).SetSlot(int(e.Slot()), v)
+						}
+						if fuse {
+							n := &code[pc]
+							if e2 := fp.Caches()[n.B].First(); s == e2.Shape() {
+								if e2.Kind() == heap.CacheOwn {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+										ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+									}
+									if ref, v := heap.ObjectRaw(o).SlotRef(int(e2.Slot())), regs[n.C]; ref.IsNumber() && v.IsNumber() {
+										heap.ValueUpdateNumber(ref, v.Number())
+									} else {
+										heap.ObjectRaw(o).SetSlot(int(e2.Slot()), v)
+									}
+									pc++
+								} else if e2.Kind() == heap.CacheOwnNum {
+									if v := regs[n.C]; v.IsNumber() {
+										if validateExec {
+											ag.checkStep(fp, pc, slices.Clip(regs))
+											ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+										}
+										heap.ObjectRaw(o).SetNumSlot(int(e2.Slot()), v.Number())
+										pc++
+									}
+								}
+							}
+						}
 						continue
 					}
 					if e.Kind() == heap.CacheOwnNum {
@@ -328,6 +359,32 @@ outer:
 							ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
 						}
 						heap.ObjectRaw(o).SetNumSlot(int(e.Slot()), regs[rhsReg].Number())
+						if fuse {
+							n := &code[pc]
+							if e2 := fp.Caches()[n.B].First(); s == e2.Shape() {
+								if e2.Kind() == heap.CacheOwnNum {
+									if v := regs[n.C]; v.IsNumber() {
+										if validateExec {
+											ag.checkStep(fp, pc, slices.Clip(regs))
+											ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+										}
+										heap.ObjectRaw(o).SetNumSlot(int(e2.Slot()), v.Number())
+										pc++
+									}
+								} else if e2.Kind() == heap.CacheOwn {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+										ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+									}
+									if ref, v := heap.ObjectRaw(o).SlotRef(int(e2.Slot())), regs[n.C]; ref.IsNumber() && v.IsNumber() {
+										heap.ValueUpdateNumber(ref, v.Number())
+									} else {
+										heap.ObjectRaw(o).SetSlot(int(e2.Slot()), v)
+									}
+									pc++
+								}
+							}
+						}
 						continue
 					}
 					if e.Kind() == heap.CacheAdd && heap.ObjectHasProperties(o) && heap.ObjectKind(o) != heap.KindArray && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && !heap.ObjectIsProto(o) {
@@ -1961,7 +2018,11 @@ outer:
 										}
 										if v.IsNumber() {
 											num := v.Number()
-											heap.SetNumber(&regs[a], num)
+											if r := &regs[a]; r.IsNumber() {
+												heap.ValueUpdateNumber(r, num)
+											} else {
+												heap.SetNumber(r, num)
+											}
 											if fuse {
 												n := &code[pc]
 												other := n.B
@@ -1989,7 +2050,9 @@ outer:
 													ag.active.checkLeafBasic(c, f)
 												}
 												heap.ValueUpdateNumber(p, p.Number()+leaf.Step())
-												regs[a] = heap.Value{}
+												if !regs[a].IsUndefined() {
+													regs[a] = heap.Value{}
+												}
 												continue
 											}
 										case heap.LeafBinaryNum:
@@ -2584,7 +2647,7 @@ outer:
 							if pc <= 0 {
 								panic("engine: fuseReturn set at pc 0")
 							}
-							if caller := &cCode[pc-1]; caller.Op != bytecode.OpCallUndef || !caller.FuseNext() {
+							if caller := &cCode[pc-1]; (caller.Op != bytecode.OpCallUndef && caller.Op != bytecode.OpCall1) || !caller.FuseNext() {
 								panic("engine: fuseReturn set for non-fused call")
 							}
 						}
@@ -2905,6 +2968,298 @@ outer:
 					}
 					pc += 2
 					continue
+				}
+			case bytecode.OpAddProp:
+				if keyIdx, rhsReg, fuse, o := i.B, i.C, i.FuseNext(), heap.ValueRawObject(regs[i.A]); o != nil {
+					if y := regs[rhsReg]; y.IsNumber() {
+						s := heap.ObjectShape(o)
+						c := &fp.Caches()[keyIdx]
+						e := c.First()
+						if s != e.Shape() {
+							e = c.Second()
+							if s != e.Shape() {
+								break
+							}
+						}
+						if e.Kind() == heap.CacheOwnNum {
+							if validateExec {
+								ag.active.checkEntryRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e)
+								ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
+							}
+							slot := int(e.Slot())
+							heap.ObjectRaw(o).SetNumSlot(slot, heap.ObjectRaw(o).NumSlot(slot)+y.Number())
+							if fuse {
+								n := &code[pc]
+								if e2 := fp.Caches()[n.B].First(); s == e2.Shape() && e2.Kind() == heap.CacheOwnNum {
+									if y2 := regs[n.C]; y2.IsNumber() {
+										if validateExec {
+											ag.checkStep(fp, pc, slices.Clip(regs))
+											ag.active.checkEntryRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2)
+											ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+										}
+										slot2 := int(e2.Slot())
+										heap.ObjectRaw(o).SetNumSlot(slot2, heap.ObjectRaw(o).NumSlot(slot2)+y2.Number())
+										pc++
+									}
+								}
+							}
+							continue
+						}
+						if e.Kind() == heap.CacheOwn {
+							ref := heap.ObjectRaw(o).SlotRef(int(e.Slot()))
+							if !ref.IsNumber() {
+								break
+							}
+							if validateExec {
+								ag.active.checkEntryRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e)
+								ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
+							}
+							heap.ValueUpdateNumber(ref, ref.Number()+y.Number())
+							if fuse {
+								n := &code[pc]
+								if e2 := fp.Caches()[n.B].First(); s == e2.Shape() && e2.Kind() == heap.CacheOwn {
+									if y2 := regs[n.C]; y2.IsNumber() {
+										if ref2 := heap.ObjectRaw(o).SlotRef(int(e2.Slot())); ref2.IsNumber() {
+											if validateExec {
+												ag.checkStep(fp, pc, slices.Clip(regs))
+												ag.active.checkEntryRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2)
+												ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
+											}
+											heap.ValueUpdateNumber(ref2, ref2.Number()+y2.Number())
+											pc++
+										}
+									}
+								}
+							}
+							continue
+						}
+					}
+				}
+			case bytecode.OpAddIndexInt:
+				j, rhsReg, fuse := int(i.B), i.C, i.FuseNext()
+				if o := heap.ValueRawObject(regs[i.A]); o != nil {
+					if y := regs[rhsReg]; y.IsNumber() {
+						if heap.ObjectRaw(o).IsPacked() {
+							if heap.ObjectRaw(o).HasWritableNums() {
+								if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+									heap.ObjectRaw(o).SetNum(j, heap.ObjectRaw(o).Num(j)+y.Number())
+									if fuse {
+										n := &code[pc]
+										if uint(n.B) < uint(heap.ObjectRaw(o).NumCount()) {
+											if y2 := regs[n.C]; y2.IsNumber() {
+												if validateExec {
+													ag.checkStep(fp, pc, slices.Clip(regs))
+												}
+												heap.ObjectRaw(o).SetNum(int(n.B), heap.ObjectRaw(o).Num(int(n.B))+y2.Number())
+												pc++
+											}
+										}
+									}
+									continue
+								}
+							} else if heap.ObjectRaw(o).IsPackedInts() && !heap.ObjectRaw(o).ElemsShared() {
+								if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+									res := float64(heap.ObjectRaw(o).Int(j)) + y.Number()
+									if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
+										heap.ObjectRaw(o).SetInt(j, r)
+										if fuse {
+											n := &code[pc]
+											if uint(n.B) < uint(heap.ObjectRaw(o).NumCount()) {
+												if y2 := regs[n.C]; y2.IsNumber() {
+													res2 := float64(heap.ObjectRaw(o).Int(int(n.B))) + y2.Number()
+													if r2 := int32(res2); float64(r2) == res2 && (r2 != 0 || math.Float64bits(res2) == 0) {
+														if validateExec {
+															ag.checkStep(fp, pc, slices.Clip(regs))
+														}
+														heap.ObjectRaw(o).SetInt(int(n.B), r2)
+														pc++
+													}
+												}
+											}
+										}
+										continue
+									}
+								}
+							}
+							break
+						}
+						if heap.ObjectHasBoxedElem(o, uint(j)) && !heap.ObjectRaw(o).ElemsShared() {
+							if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+								heap.ValueUpdateNumber(ref, ref.Number()+y.Number())
+								if fuse {
+									n := &code[pc]
+									if heap.ObjectHasBoxedElem(o, uint(n.B)) {
+										if y2 := regs[n.C]; y2.IsNumber() {
+											if ref2 := heap.ObjectRaw(o).ElemRef(int(n.B)); ref2.IsNumber() {
+												if validateExec {
+													ag.checkStep(fp, pc, slices.Clip(regs))
+												}
+												heap.ValueUpdateNumber(ref2, ref2.Number()+y2.Number())
+												pc++
+											}
+										}
+									}
+								}
+								continue
+							}
+						}
+					}
+				}
+			case bytecode.OpAddIndex:
+				k, rhsReg := regs[i.B], i.C
+				if o := heap.ValueRawObject(regs[i.A]); o != nil && k.IsNumber() {
+					if j := int(k.Number()); float64(j) == k.Number() {
+						if y := regs[rhsReg]; y.IsNumber() {
+							if heap.ObjectRaw(o).IsPacked() {
+								if heap.ObjectRaw(o).HasWritableNums() {
+									if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+										heap.ObjectRaw(o).SetNum(j, heap.ObjectRaw(o).Num(j)+y.Number())
+										continue
+									}
+								} else if heap.ObjectRaw(o).IsPackedInts() && !heap.ObjectRaw(o).ElemsShared() {
+									if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+										res := float64(heap.ObjectRaw(o).Int(j)) + y.Number()
+										if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
+											heap.ObjectRaw(o).SetInt(j, r)
+											continue
+										}
+									}
+								}
+								break
+							}
+							if heap.ObjectHasBoxedElem(o, uint(j)) && !heap.ObjectRaw(o).ElemsShared() {
+								if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+									heap.ValueUpdateNumber(ref, ref.Number()+y.Number())
+									continue
+								}
+							}
+						}
+					}
+				}
+			case bytecode.OpCall1:
+				a, argReg, fuse := i.A, i.C, i.FuseNext()
+				if f := heap.ValueRawObject(regs[i.B]); !fp.HeapRegs() && f != nil {
+					if fn := heap.ObjectFn(f); fn != nil {
+						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
+							n := ag.frames.depth
+							if uint(n) < maxFrames {
+								if leaf := c.Leaf(); leaf != nil {
+									lk := leaf.Kind()
+									if lk <= heap.LeafReturnParam {
+										if validateExec {
+											ag.active.checkLeafBasic(c, f)
+										}
+										v := leaf.Value()
+										if lk == heap.LeafReturnParam && leaf.Index() == 0 {
+											v = regs[argReg]
+										}
+										if v.IsNumber() {
+											num := v.Number()
+											if r := &regs[a]; r.IsNumber() {
+												heap.ValueUpdateNumber(r, num)
+											} else {
+												heap.SetNumber(r, num)
+											}
+											if fuse {
+												next := &code[pc]
+												other := next.B
+												if other == a {
+													other = next.C
+												}
+												if y := &regs[other]; y.IsNumber() {
+													if validateExec {
+														ag.checkStep(fp, pc, slices.Clip(regs))
+													}
+													heap.ValueUpdateNumber(y, y.Number()+num)
+													pc++
+												}
+											}
+											continue
+										}
+										regs[a] = v
+										continue
+									}
+									if lk == heap.LeafStepUpval {
+										if p := fn.Upvals()[leaf.Index()].Ref(); p.IsNumber() {
+											if validateExec {
+												ag.active.checkLeafBasic(c, f)
+											}
+											heap.ValueUpdateNumber(p, p.Number()+leaf.Step())
+											if !regs[a].IsUndefined() {
+												regs[a] = heap.Value{}
+											}
+											continue
+										}
+									}
+								}
+								if execFastBackedgeBudget > 0 {
+									backedgeBudget--
+									if backedgeBudget == 0 {
+										if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+											break
+										}
+										backedgeBudget = execFastBackedgeBudget
+									}
+								} else if heap.PollerInterrupted(&ag.space.Poller) {
+									break
+								}
+								if c.SimpleNewWrapper() != nil {
+									break
+								}
+								callerIdx := uint(n - 1)
+								callerBlk := ag.frames.blocks[callerIdx>>frameBlockShift]
+								callerFr := &callerBlk[callerIdx&frameBlockMask]
+								base := callerFr.base + fp.Nregs() + 1
+								extraBase := -1
+								if c.Nparams() == 0 && c.NeedsExtra() {
+									extraBase = base
+									base++
+								}
+								end := base + c.Nregs() + 1
+								if uint(end) < ag.stackLimit && n < ag.frames.limit {
+									callerFr.pc = pc
+									if end > ag.stackHigh {
+										ag.stackHigh = end
+									}
+									if extraBase >= 0 {
+										ag.stack[extraBase] = regs[argReg]
+									} else if c.Nparams() > 0 {
+										ag.stack[base] = regs[argReg]
+									}
+									if from, to := c.FirstCleared(1), c.Nclear(); from < to {
+										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+										for j := from; j < to; j++ {
+											if !ag.stack[base+j].IsUndefined() {
+												ag.stack[base+j] = heap.Value{}
+											}
+										}
+									}
+									if validateExec {
+										poisonFrameRegs(ag.stack[base:], c)
+									}
+									ag.frames.depth = n + 1
+									if n+1 > ag.frames.high {
+										ag.frames.high = n + 1
+									}
+									var fr *frame
+									if slot := uint(n) & frameBlockMask; slot != 0 {
+										fr = &callerBlk[slot]
+									} else {
+										fr = &ag.frames.blocks[uint(n)>>frameBlockShift][0]
+									}
+									fr.fp, fr.cl, fr.this = c, f, heap.Value{}
+									fr.pc, fr.base, fr.ret, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), fuse, 1, extraBase
+									fp, pc = c, 0
+									regs = ag.stack[base:end]
+									if r := c.ThisReg(); r >= 0 && !c.ThisSloppy() {
+										regs[r] = heap.Value{}
+										pc = 1
+									}
+									continue outer
+								}
+							}
+						}
+					}
 				}
 			}
 		slow:

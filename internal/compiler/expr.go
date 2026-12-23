@@ -239,6 +239,20 @@ func (f *fn) immediateOperand(e ast.Expr) int32 {
 	return f.heldOperand(e, nil)
 }
 
+// pureLocalReg returns the register of e when e is an initialized local variable that no getter
+// or other code can modify.
+func (f *fn) pureLocalReg(e ast.Expr) (int32, bool) {
+	id, ok := e.(*ast.Identifier)
+	if !ok {
+		return -1, false
+	}
+	r := f.localReg(id.Name)
+	if r < 0 || f.otherCodeAssigns(id.Name) {
+		return -1, false
+	}
+	return r, true
+}
+
 // operandBefore evaluates e and keeps its value through evaluation of next.
 func (f *fn) operandBefore(e, next ast.Expr) int32 {
 	return f.heldOperand(e, func(name string) bool {
@@ -2054,6 +2068,19 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 	} else if id, ok := n.Callee.(*ast.Identifier); ok {
 		pos = n.Start()
 		eval = id.Name == "eval" && !n.Optional
+		if !eval && !f.c.disableOpts && !n.Optional && len(n.Args) == 1 && !hasSpread(f.c, n.Args) && !f.isTail(n) &&
+			(f.forwardedArgs == nil || forwardedArgument(n) == nil) {
+			if fnReg := f.localReg(id.Name); fnReg >= 0 && !f.clobbers(id.Name, n.Args[0]) {
+				argReg := f.immediateOperand(n.Args[0])
+				out := dst
+				if out < 0 {
+					out = f.newReg()
+				}
+				f.setPos(pos)
+				f.emit(bytecode.OpCall1, out, fnReg, argReg)
+				return
+			}
+		}
 	}
 	if receiver < 0 && !f.callReference(n.Callee, base) {
 		if eval {
@@ -3039,6 +3066,30 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 				f.emit(bytecode.OpMove, dst, v, 0)
 			}
 		default:
+			if dst < 0 && n.Op == ast.OpAdd && !f.c.disableOpts && !t.super {
+				if r, ok := f.pureLocalReg(n.Value); ok {
+					switch {
+					case t.literal:
+						f.setPos(target.Property.Start())
+						f.emitStrict(bytecode.OpAddIndexInt, t.obj, t.index, r)
+						return
+					case t.key < 0:
+						name := target.Property.(*ast.Identifier).Name
+						f.setPos(target.Property.Start())
+						f.emitStrict(bytecode.OpAddProp, t.obj, f.site(identWTF8(name)), r)
+						return
+					case target.Computed && t.key != r:
+						f.setPos(target.Property.Start())
+						src := t.key
+						if t.keySrc >= 0 {
+							src = t.keySrc
+						}
+						f.emit(bytecode.OpToPropertyKey, t.key, src, t.obj)
+						f.emitStrict(bytecode.OpAddIndex, t.obj, t.key, r)
+						return
+					}
+				}
+			}
 			old := f.newReg()
 			f.loadTarget(t, old)
 			if op := constOps[n.Op]; op != 0 {

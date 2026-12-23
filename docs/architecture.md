@@ -179,9 +179,10 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
    triples, and unrolled sequences that the interpreter can execute without intermediate dispatch.
    Step validation requires the corresponding flags except for structurally coupled instructions.
    Self-contained super-instructions (`OpMulAddAcc`, `OpMulAdd`, `OpMulSubAcc`, `OpMulSub`,
-   `OpIncGetIndex`, `OpPostIncGetIndex`, `OpIncGetIndexAdd`, `OpBitAndShlAdd`) declare exact
-   register reads and writes directly, so `bytecode.WritesAUnconditionally` follows
-   `Opcode.UnconditionalDefA` without destination-elision special cases.
+   `OpIncGetIndex`, `OpPostIncGetIndex`, `OpIncGetIndexAdd`, `OpBitAndShlAdd`, `OpAddProp`,
+   `OpAddIndex`, `OpAddIndexInt`, `OpCall1`) declare exact register reads and writes directly, so
+   `bytecode.WritesAUnconditionally` follows `Opcode.UnconditionalDefA` without destination-elision
+   special cases.
 6. Before finishing a function, the compiler computes `bytecode.ClearFrom`, runs
    `bytecode.TrimClear` to clear only registers that may be read before definition, and runs
    `AnalyzeShortcuts` for leaf/constructor fast paths.

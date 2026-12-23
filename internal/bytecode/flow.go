@@ -221,7 +221,7 @@ func fusionPair(first, second Instr, pc int) bool {
 	switch first.Op {
 	case OpGetGlobal, OpGetGlobalOrUndef,
 		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
-		OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
+		OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef, OpCall1:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
 	case OpAdd:
@@ -247,8 +247,14 @@ func fusionPair(first, second Instr, pc int) bool {
 		return first.A == first.B && (second.Op == OpJump || second.Op.IsLoopBack()) && int(second.A) <= pc
 	case OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
 		return (second.Op == OpJump || second.Op.IsLoopBack()) && int(second.A) <= pc
+	case OpSetProp:
+		return second.Op == OpSetProp && second.A == first.A
+	case OpAddProp:
+		return second.Op == OpAddProp && second.A == first.A
 	case OpSetIndexInt:
 		return second.Op == OpSetIndexInt && second.A == first.A
+	case OpAddIndexInt:
+		return second.Op == OpAddIndexInt && second.A == first.A
 	case OpNewObject:
 		return second.Op == OpCopyProps && second.A == first.A && second.B != first.A
 	}

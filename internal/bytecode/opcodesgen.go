@@ -140,6 +140,10 @@ const (
 	OpMulSub                            // a = x.a - b * c
 	OpBitAndShlAdd                      // a = a + ((b & c) << x.a) when x.b is 0, or a = ((b & c) << x.a) + a when x.b is 1
 	OpGetPropAdd                        // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] on b, which it may run too
+	OpAddProp                           // a.Keys[b] += c; b is a site
+	OpAddIndex                          // a[b] += c
+	OpAddIndexInt                       // a[the integer b] += c
+	OpCall1                             // a = b(c) with undefined as this
 	OpCheckTDZ                          // throw a ReferenceError naming Keys[b] when a is uninitialized
 	OpThrowConstAssign                  // throw the TypeError for assigning to the constant Keys[a]
 	OpThrowError                        // throw an error of the Throw kind a with the message Consts[b]
@@ -257,7 +261,7 @@ const (
 )
 
 // NumFastOpcodes is the number of contiguous opcodes handled by execFast (0 .. NumFastOpcodes-1).
-const NumFastOpcodes = 135
+const NumFastOpcodes = 139
 
 // NumOpcodes is the number of defined opcodes.
 const NumOpcodes = int(OpExtra) + 1
@@ -1313,6 +1317,30 @@ var opcodes = [NumOpcodes]struct {
 		operands: getPropOperands,
 		flow:     flowNext,
 		meta:     metaUnconditionalDefA | metaCoupledHead | metaInExecQuiet,
+	},
+	OpAddProp: {
+		name:     "OpAddProp",
+		operands: setPropOperands,
+		flow:     flowNext,
+		meta:     metaStrict,
+	},
+	OpAddIndex: {
+		name:     "OpAddIndex",
+		operands: storeOperands,
+		flow:     flowNext,
+		meta:     metaStrict,
+	},
+	OpAddIndexInt: {
+		name:     "OpAddIndexInt",
+		operands: storeIntOperands,
+		flow:     flowNext,
+		meta:     metaStrict,
+	},
+	OpCall1: {
+		name:     "OpCall1",
+		operands: binaryOperands,
+		flow:     flowNext,
+		meta:     metaUnconditionalDefA,
 	},
 	OpCheckTDZ: {
 		name: "OpCheckTDZ",

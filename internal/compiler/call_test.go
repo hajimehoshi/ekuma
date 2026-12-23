@@ -21,8 +21,13 @@ func TestUndefinedThisCall(t *testing.T) {
 		op bytecode.Opcode
 	}{
 		{
-			name: "variable",
+			name: "variable single arg",
 			src:  `function f(g) { g(1); }`,
+			op:   bytecode.OpCall1,
+		},
+		{
+			name: "variable multi arg",
+			src:  `function f(g) { g(1, 2); }`,
 			op:   bytecode.OpCallUndef,
 		},
 		{

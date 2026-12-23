@@ -850,7 +850,23 @@ func renderSetIndex(isInt bool) string {
 		if uint(j) < uint(n) {
 			if x := regs[rhsReg]; x.IsNumber() {
 				heap.ObjectRaw(o).SetNum(j, x.Number())
-				continue
+`)
+	if isInt {
+		b.WriteString(`				if fuse {
+					next := &code[pc]
+					if uint(next.B) < uint(n) {
+						if x2 := regs[next.C]; x2.IsNumber() {
+							if validateExec {
+								ag.checkStep(fp, pc, slices.Clip(regs))
+							}
+							heap.ObjectRaw(o).SetNum(int(next.B), x2.Number())
+							pc++
+						}
+					}
+				}
+`)
+	}
+	b.WriteString(`				continue
 			}
 			break
 		} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
@@ -881,7 +897,25 @@ func renderSetIndex(isInt bool) string {
 			if x := regs[rhsReg]; x.IsNumber() {
 				if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
 					heap.ObjectRaw(o).SetInt(j, iv)
-					continue
+`)
+	if isInt {
+		b.WriteString(`					if fuse {
+						next := &code[pc]
+						if uint(next.B) < uint(n) {
+							if x2 := regs[next.C]; x2.IsNumber() {
+								if iv2 := int32(x2.Number()); float64(iv2) == x2.Number() && (iv2 != 0 || math.Float64bits(x2.Number()) == 0) {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									heap.ObjectRaw(o).SetInt(int(next.B), iv2)
+									pc++
+								}
+							}
+						}
+					}
+`)
+	}
+	b.WriteString(`					continue
 				}
 			}
 		} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
@@ -905,11 +939,37 @@ if heap.ObjectHasBoxedElem(o, uint(j)) {
 	if !heap.ObjectRaw(o).ElemsShared() && (!heap.ObjectRaw(o).Elem(j).IsHole() ||
 		heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart)) {
 		if x := regs[rhsReg]; x.IsNumber() {
-			heap.SetNumber(heap.ObjectRaw(o).ElemRef(j), x.Number())
+			if ref := heap.ObjectRaw(o).ElemRef(j); ref.IsNumber() {
+				heap.ValueUpdateNumber(ref, x.Number())
+			} else {
+				heap.SetNumber(ref, x.Number())
+			}
 		} else {
 			heap.ObjectRaw(o).SetElem(j, x)
 		}
-		continue
+`)
+	if isInt {
+		b.WriteString(`		if fuse {
+			next := &code[pc]
+			if heap.ObjectHasBoxedElem(o, uint(next.B)) && !heap.ObjectRaw(o).Elem(int(next.B)).IsHole() {
+				if validateExec {
+					ag.checkStep(fp, pc, slices.Clip(regs))
+				}
+				if x2 := regs[next.C]; x2.IsNumber() {
+					if ref2 := heap.ObjectRaw(o).ElemRef(int(next.B)); ref2.IsNumber() {
+						heap.ValueUpdateNumber(ref2, x2.Number())
+					} else {
+						heap.SetNumber(ref2, x2.Number())
+					}
+				} else {
+					heap.ObjectRaw(o).SetElem(int(next.B), x2)
+				}
+				pc++
+			}
+		}
+`)
+	}
+	b.WriteString(`		continue
 	}
 	break
 }
