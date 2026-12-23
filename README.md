@@ -243,3 +243,6 @@ conformance suite setup and regression testing guidelines.
 Ekuma's code is licensed under [0BSD](LICENSE). All distributions must include the
 [Unicode copyright and permission notice](internal/unicode/LICENSE). See the
 [distribution notices](docs/distribution.md) for additional data and dependency notices.
+
+The illustration at the top of this README adapts the [Go Gopher](https://go.dev/blog/gopher) by
+Renee French, licensed under [the Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/).
