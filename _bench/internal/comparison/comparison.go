@@ -27,6 +27,7 @@ var Engines = []string{
 	"go-quickjs-interpreter",
 	"go-quickjs-jit",
 	"quickjs",
+	"modernc-jit",
 	"beastjs",
 	"qjs",
 	"quickjs-c",

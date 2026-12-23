@@ -36,6 +36,7 @@ var engineModules = map[string]string{
 	"go-quickjs-interpreter": "github.com/go-quickjs/go-quickjs",
 	"go-quickjs-jit":         "github.com/go-quickjs/go-quickjs",
 	"quickjs":                "modernc.org/quickjs",
+	"modernc-jit":            "modernc.org/jit/js",
 	"beastjs":                "github.com/liustack/beastjs",
 	"qjs":                    "github.com/fastschema/qjs",
 	"quickjs-c":              comparison.QuickJSRepository,
@@ -124,6 +125,10 @@ func environment(ctx context.Context, bin string, engines []string) ([]string, e
 		default:
 			var ok bool
 			if v, ok = deps[m]; !ok {
+				// The modernc JIT adapter is excluded on unsupported platforms.
+				if e == "modernc-jit" {
+					continue
+				}
 				return nil, fmt.Errorf("the test binary does not depend on %s", m)
 			}
 		}

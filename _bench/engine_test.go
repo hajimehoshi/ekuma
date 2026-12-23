@@ -87,6 +87,8 @@ func newVM(engine string) (vm, error) {
 		return &quickjsVM{
 			vm: m,
 		}, nil
+	case "modernc-jit":
+		return newModerncJITVM()
 	case "beastjs":
 		m, err := beastjs.NewVM(nil)
 		if err != nil {

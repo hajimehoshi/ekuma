@@ -29,6 +29,7 @@ var engineTitles = map[string]string{
 	"go-quickjs-interpreter": "go-quickjs (interpreter)",
 	"go-quickjs-jit":         "go-quickjs (JIT)",
 	"quickjs":                "modernc.org/quickjs",
+	"modernc-jit":            "modernc.org/jit/js (JIT)",
 	"beastjs":                "BeastJS",
 	"qjs":                    "QJS",
 	"quickjs-c":              "QuickJS (C)",

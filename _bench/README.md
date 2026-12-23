@@ -19,6 +19,7 @@ profiling Ekuma and checking a change to its interpreter.
 | go-quickjs (interpreter) | [github.com/go-quickjs/go-quickjs](https://github.com/go-quickjs/go-quickjs), a register-based interpreter written in Go with native handlers |
 | go-quickjs (JIT) | The same engine with its experimental JIT enabled |
 | modernc.org/quickjs | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs), QuickJS translated from C to Go |
+| modernc.org/jit/js (JIT) | [modernc.org/jit/js](https://pkg.go.dev/modernc.org/jit/js), QuickJS translated to Go with a QBE-based JIT |
 | BeastJS | [github.com/liustack/beastjs](https://github.com/liustack/beastjs), QuickJS compiled to Go assembly |
 | QJS | [github.com/fastschema/qjs](https://github.com/fastschema/qjs), QuickJS-ng compiled to WebAssembly and run by wazero |
 | QuickJS (C) | [QuickJS](https://github.com/bellard/quickjs) in C, as a reference |
@@ -31,6 +32,9 @@ profiling Ekuma and checking a change to its interpreter.
 - Paserati runs with TypeScript type checking disabled for the JavaScript suites.
 - go-quickjs (JIT) compiles hot functions in the background when `GOMAXPROCS` is greater than 1.
   It may fall back to the interpreter for unsupported code or when the host denies executable memory.
+- modernc.org/jit/js (JIT) uses its default background compilation settings. Its JIT supports
+  Linux (amd64 and arm64) and macOS (arm64) with Go 1.27. On macOS, the JIT falls back to
+  the interpreter when the executable uses the hardened runtime.
 - QuickJS (C) is the commit that modernc.org/quickjs translates, the release 2026-06-04, built
   with its Makefile (`-O2`). It runs as a `qjs` process that evaluates the scripts that it reads
   from its standard input, so the benchmarks time it as they time the other engines.
@@ -139,7 +143,7 @@ and the default round counts would take about 40 minutes. Use
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
   regular expression, and `-rounds` sets the number of rounds.
 - `-engine` runs the engines whose names match a regular expression. The mode IDs are
-  `go-quickjs-interpreter`, `go-quickjs-jit`, `v8go-interpreter`, and `v8go-jit`.
+  `go-quickjs-interpreter`, `go-quickjs-jit`, `modernc-jit`, `v8go-interpreter`, and `v8go-jit`.
   `-engine '^ekuma$' -results DIR` measures Ekuma alone in about 3 minutes, and benchstat compares
   its results files with earlier ones. Times measured hours apart can differ by 20% on a busy
   machine, so the tables come from runs of all the engines.
