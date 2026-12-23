@@ -89,24 +89,24 @@ sums.
 ```
                           V8 benchmark    QuickJS
                           suite v7        microbench      Version
-Ekuma                      1.00            1.00           v0.6.0-alpha.0.20261220050859-b0275bc747ad
-goja                       8.78           10.8            v0.0.0-20261218234239-9cb56fad7b37
-Sobek                     11.0            11.4            v0.0.0-20261214135830-32fe722227d3
-moejs                      1.44            2.33           v0.1.1
-Paserati                   7.20            9.17  (72/74)  v0.10.1
-otto                      52.4    (9/10)    n/a           v0.5.1
-go-quickjs (interpreter)   1.03            0.929          v0.48.0
-go-quickjs (JIT)           0.312           0.496          v0.48.0
-modernc.org/quickjs        4.67            5.28           v0.28.0
-BeastJS                    1.36            1.42           v0.36.0
-QJS                       11.0    (6/10)  12.3   (69/74)  v0.0.6
-QuickJS (C)                2.44            2.08           v0.0.0-20260604125329-3d5e064e9dd6
-go-spidermonkey            6.26            7.77           v0.5.0
-v8go (interpreter)         1.35            1.39           v0.46.0
-v8go (JIT)                 0.0731          0.262          v0.46.0
+Ekuma                      1.00            1.00           v0.7.0-alpha.0.20261223053246-e1a1876703d9
+goja                       8.77           11.4            v0.0.0-20261218234239-9cb56fad7b37
+Sobek                     10.8            11.9            v0.0.0-20261214135830-32fe722227d3
+moejs                      1.43            2.45           v0.1.1
+Paserati                   6.92            9.52  (72/74)  v0.10.1
+otto                      51.2    (9/10)    n/a           v0.5.1
+go-quickjs (interpreter)   1.02            0.969          v0.48.0
+go-quickjs (JIT)           0.303           0.517          v0.48.0
+modernc.org/quickjs        4.60            5.49           v0.28.0
+BeastJS                    1.35            1.48           v0.36.0
+QJS                       10.6    (6/10)  12.9   (69/74)  v0.0.6
+QuickJS (C)                2.44            2.17           v0.0.0-20260604125329-3d5e064e9dd6
+go-spidermonkey            6.39            8.11           v0.5.0
+v8go (interpreter)         1.31            1.45           v0.46.0
+v8go (JIT)                 0.0705          0.253          v0.46.0
 ```
 
-Measured on 2026-12-20: Apple M3 Pro, macOS 27.2, go1.27.4.
+Measured on 2026-12-23: Apple M3 Pro, macOS 27.2, go1.27.4.
 
 <!-- END jsbench summary -->
 
