@@ -41,6 +41,9 @@ func callAt(fp *heap.FuncProto, pc int) int {
 
 // calleeName names the function that the call instruction at pc calls, for an error message.
 func (ag *agent) calleeName(fp *heap.FuncProto, pc int) wtf8.String {
+	if in := fp.Code()[pc]; in.Op == bytecode.OpCallGlobal1 {
+		return heap.ObjectRawString(fp.Keys()[in.B])
+	}
 	target := fp.Code()[pc].B
 	//ekuma:bounded-loop explicitly bounded to at most 64 preceding instructions (j >= pc-64)
 	for j := pc - 1; j >= 0 && j >= pc-64; j-- {

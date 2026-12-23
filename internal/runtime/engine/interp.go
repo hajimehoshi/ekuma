@@ -412,9 +412,29 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if !ag.hasStack(argBase + 1) {
 				ag.growStack(argBase + 1)
 			}
+			if argBase+1 > ag.stackHigh {
+				ag.stackHigh = argBase + 1
+			}
 			regs = ag.reload(regs, curFr.base, fp)
 			ag.stack[argBase] = regs[i.C]
 			f, callThis, argc, ret, isNew, newTarget = heap.ValueRawObject(regs[i.B]), heap.Value{}, 1, i.A, false, nil
+			goto call
+		case bytecode.OpCallGlobal1:
+			cacheIdx := fp.Code()[pc].A
+			pc++
+			curFr.pc = pc
+			val := ag.active.getGlobal(fp.Keys()[i.B], &fp.Globals()[cacheIdx], false, i.Strict())
+			regs = ag.reload(regs, curFr.base, fp)
+			argBase = curFr.top()
+			if !ag.hasStack(argBase + 1) {
+				ag.growStack(argBase + 1)
+			}
+			if argBase+1 > ag.stackHigh {
+				ag.stackHigh = argBase + 1
+			}
+			regs = ag.reload(regs, curFr.base, fp)
+			ag.stack[argBase] = regs[i.C]
+			f, callThis, argc, ret, isNew, newTarget = heap.ValueRawObject(val), heap.Value{}, 1, i.A, false, nil
 			goto call
 		case bytecode.OpAddProp:
 			base := curFr.base
@@ -2407,6 +2427,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					saved := ag.sp
 					ag.sp = argBase + argc
 					r := ag.active.invokeNative(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], nil)
+					if argBase >= saved && argc == 1 {
+						ag.stack[argBase] = heap.Value{}
+					}
 					ag.sp = saved
 					regs = ag.reload(regs, curFr.base, fp)
 					regs[ret] = r
@@ -2436,6 +2459,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			saved := ag.sp
 			ag.sp = argBase + argc
 			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], isNew, newTarget)
+			if argBase >= saved && argc == 1 {
+				ag.stack[argBase] = heap.Value{}
+			}
 			ag.sp = saved
 			regs = ag.reload(regs, curFr.base, fp)
 			regs[ret] = r

@@ -2080,6 +2080,25 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 				f.emit(bytecode.OpCall1, out, fnReg, argReg)
 				return
 			}
+			if f.dynDepth(id.Name) == 0 && f.resolve(id.Name).kind == refGlobal {
+				argReg := int32(-1)
+				switch a := n.Args[0].(type) {
+				case *ast.Identifier:
+					argReg = f.localReg(a.Name)
+				case *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit:
+					argReg = f.immediateOperand(a)
+				}
+				if argReg >= 0 {
+					out := dst
+					if out < 0 {
+						out = f.newReg()
+					}
+					f.setPos(pos)
+					f.emitStrict(bytecode.OpCallGlobal1, out, f.key(identWTF8(id.Name)), argReg)
+					f.emit(bytecode.OpExtra, f.globalCache(), 0, 0)
+					return
+				}
+			}
 		}
 	}
 	if receiver < 0 && !f.callReference(n.Callee, base) {

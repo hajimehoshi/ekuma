@@ -2004,6 +2004,15 @@ var Specs = []Spec{
 		InExecFast:        true,
 	},
 	{
+		Name:              "OpCallGlobal1",
+		Doc:               "a = the global variable Keys[b] called with c and undefined as this; x.a is a global cache",
+		Operands:          "operands{\n\tA:\toperandReg,\n\tB:\tOperandKey,\n\tC:\toperandReg,\n\tExtra:\ttrue,\n\tXA:\toperandGlobalCache,\n\tReads:\tregC,\n\tWrites:\tregA,\n}",
+		Flow:              "flowNext",
+		Strict:            true,
+		UnconditionalDefA: true,
+		InExecFast:        true,
+	},
+	{
 		Name: "OpExtra",
 		Doc:  "the operands of the instruction before it that do not fit in it; it is never executed",
 		Flow: "flowNext",

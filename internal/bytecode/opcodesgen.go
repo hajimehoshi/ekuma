@@ -144,6 +144,7 @@ const (
 	OpAddIndex                          // a[b] += c
 	OpAddIndexInt                       // a[the integer b] += c
 	OpCall1                             // a = b(c) with undefined as this
+	OpCallGlobal1                       // a = the global variable Keys[b] called with c and undefined as this; x.a is a global cache
 	OpCheckTDZ                          // throw a ReferenceError naming Keys[b] when a is uninitialized
 	OpThrowConstAssign                  // throw the TypeError for assigning to the constant Keys[a]
 	OpThrowError                        // throw an error of the Throw kind a with the message Consts[b]
@@ -261,7 +262,7 @@ const (
 )
 
 // NumFastOpcodes is the number of contiguous opcodes handled by execFast (0 .. NumFastOpcodes-1).
-const NumFastOpcodes = 139
+const NumFastOpcodes = 140
 
 // NumOpcodes is the number of defined opcodes.
 const NumOpcodes = int(OpExtra) + 1
@@ -1341,6 +1342,20 @@ var opcodes = [NumOpcodes]struct {
 		operands: binaryOperands,
 		flow:     flowNext,
 		meta:     metaUnconditionalDefA,
+	},
+	OpCallGlobal1: {
+		name: "OpCallGlobal1",
+		operands: operands{
+			A:      operandReg,
+			B:      OperandKey,
+			C:      operandReg,
+			Extra:  true,
+			XA:     operandGlobalCache,
+			Reads:  regC,
+			Writes: regA,
+		},
+		flow: flowNext,
+		meta: metaStrict | metaUnconditionalDefA,
 	},
 	OpCheckTDZ: {
 		name: "OpCheckTDZ",

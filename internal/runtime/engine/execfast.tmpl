@@ -515,19 +515,88 @@ outer:
 				a, b := i.A, i.B
 				if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
 					res := x.Number() + y.Number()
-					if i.FuseNext() {
-						n := &code[pc]
-						if j := int(res); float64(j) == res {
-							if o := heap.ValueRawObject(regs[n.B]); o != nil && heap.ObjectRaw(o).IsPackedNums() {
-								if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
-									if n.A != a {
-										heap.SetNumber(&regs[a], res)
+					if flags := i.Flags; flags&(bytecode.FlagFuseNext|bytecode.FlagFuseCompound) != 0 {
+						if flags&bytecode.FlagFuseNext != 0 {
+							n := &code[pc]
+							if j := int(res); float64(j) == res {
+								if o := heap.ValueRawObject(regs[n.B]); o != nil && heap.ObjectRaw(o).IsPackedNums() {
+									if nums := heap.ObjectRaw(o).Nums(); uint(j) < uint(len(nums)) {
+										if n.A != a {
+											heap.SetNumber(&regs[a], res)
+										}
+										heap.SetNumber(&regs[n.A], nums[j])
+										pc++
+										continue
 									}
-									heap.SetNumber(&regs[n.A], nums[j])
-									pc++
-									continue
 								}
 							}
+						} else {
+							if a == b {
+								heap.ValueUpdateNumber(x, res)
+							} else {
+								heap.SetNumber(&regs[a], res)
+							}
+							n := &code[pc]
+							if ix := &regs[n.A]; ix.IsNumber() {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								k := ix.Number() + 1
+								heap.ValueUpdateNumber(ix, k)
+								n2 := &code[pc+1]
+								if n2.Op == bytecode.OpLoopLtK {
+									if validateExec {
+										ag.checkStep(fp, pc+1, slices.Clip(regs))
+									}
+									if k < fp.Consts()[n2.C].Number() {
+										if execFastBackedgeBudget > 0 {
+											backedgeBudget--
+											if backedgeBudget == 0 {
+												pc += 2
+												backedgeTarget = int(n2.A)
+												goto backedgePoll
+											}
+											pc = int(n2.A)
+											continue
+										}
+										if heap.PollerInterrupted(&ag.space.Poller) {
+											pc += 2
+											goto slow
+										}
+										pc = int(n2.A)
+										continue
+									}
+									pc += 2
+									continue
+								}
+								if lim := regs[n2.C]; lim.IsNumber() {
+									if validateExec {
+										ag.checkStep(fp, pc+1, slices.Clip(regs))
+									}
+									if k < lim.Number() {
+										if execFastBackedgeBudget > 0 {
+											backedgeBudget--
+											if backedgeBudget == 0 {
+												pc += 2
+												backedgeTarget = int(n2.A)
+												goto backedgePoll
+											}
+											pc = int(n2.A)
+											continue
+										}
+										if heap.PollerInterrupted(&ag.space.Poller) {
+											pc += 2
+											goto slow
+										}
+										pc = int(n2.A)
+										continue
+									}
+									pc += 2
+									continue
+								}
+								pc++
+							}
+							continue
 						}
 					}
 					if a == b {
@@ -2443,7 +2512,7 @@ outer:
 								}
 								fr.fp, fr.cl, fr.this = c, f, this
 								// The callee belongs to the current realm, which is that of the running frame.
-								fr.pc, fr.base, fr.ret, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), op == bytecode.OpCallUndef && fuse, argc, extraBase
+								fr.pc, fr.base, fr.ret, fr.plainReturn, fr.fuseReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn(), (op == bytecode.OpCallUndef || op == bytecode.OpCall) && fuse, argc, extraBase
 								fp, pc = c, 0
 								regs = ag.stack[base:end]
 								if r := c.ThisReg(); r >= 0 && (!c.ThisSloppy() || this.IsObject()) {
@@ -2474,6 +2543,9 @@ outer:
 											heap.SetNumber(&regs[a], min(x.Number(), y.Number()))
 										} else {
 											heap.SetNumber(&regs[a], max(x.Number(), y.Number()))
+										}
+										if fuse {
+											goto addLoaded
 										}
 										continue
 									}
@@ -2551,6 +2623,9 @@ outer:
 									}
 									heap.ObjectRaw(o).SetLength(uint32(n + 1))
 									heap.SetNumber(&regs[a], float64(n+1))
+									if fuse {
+										goto addLoaded
+									}
 									continue
 								}
 								if argc == 0 && f == heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicArrayPrototypePop) {
@@ -2592,6 +2667,9 @@ outer:
 										regs[a] = v
 									}
 									heap.ObjectRaw(o).SetLength(uint32(n - 1))
+									if fuse {
+										goto addLoaded
+									}
 									continue
 								}
 							}
@@ -2647,7 +2725,12 @@ outer:
 							if pc <= 0 {
 								panic("engine: fuseReturn set at pc 0")
 							}
-							if caller := &cCode[pc-1]; (caller.Op != bytecode.OpCallUndef && caller.Op != bytecode.OpCall1) || !caller.FuseNext() {
+							caller := &cCode[pc-1]
+							if caller.Op == bytecode.OpExtra && pc >= 2 {
+								caller = &cCode[pc-2]
+							}
+							if (caller.Op != bytecode.OpCall && caller.Op != bytecode.OpCallUndef && caller.Op != bytecode.OpCall1 || !caller.FuseNext()) &&
+								(caller.Op != bytecode.OpCallGlobal1 || !caller.FuseCompound()) {
 								panic("engine: fuseReturn set for non-fused call")
 							}
 						}
@@ -3136,9 +3219,26 @@ outer:
 						}
 					}
 				}
-			case bytecode.OpCall1:
-				a, argReg, fuse := i.A, i.C, i.FuseNext()
-				if f := heap.ValueRawObject(regs[i.B]); !fp.HeapRegs() && f != nil {
+			case bytecode.OpCall1, bytecode.OpCallGlobal1:
+				var f *heap.Object
+				a, argReg, nextPC := i.A, i.C, pc
+				var fuse bool
+				if i.Op == bytecode.OpCallGlobal1 {
+					c := &fp.Globals()[code[pc].A]
+					if h := c.Holder(); h == nil || heap.ObjectShape(h) != c.Shape() {
+						break
+					}
+					if validateExec {
+						ag.active.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
+					}
+					f = heap.ValueRawObject(*c.Ref())
+					fuse = i.FuseCompound()
+					nextPC = pc + 1
+				} else {
+					f = heap.ValueRawObject(regs[i.B])
+					fuse = i.FuseNext()
+				}
+				if !fp.HeapRegs() && f != nil {
 					if fn := heap.ObjectFn(f); fn != nil {
 						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
 							n := ag.frames.depth
@@ -3153,6 +3253,7 @@ outer:
 										if lk == heap.LeafReturnParam && leaf.Index() == 0 {
 											v = regs[argReg]
 										}
+										pc = nextPC
 										if v.IsNumber() {
 											num := v.Number()
 											if r := &regs[a]; r.IsNumber() {
@@ -3188,6 +3289,7 @@ outer:
 											if !regs[a].IsUndefined() {
 												regs[a] = heap.Value{}
 											}
+											pc = nextPC
 											continue
 										}
 									}
@@ -3217,7 +3319,7 @@ outer:
 								}
 								end := base + c.Nregs() + 1
 								if uint(end) < ag.stackLimit && n < ag.frames.limit {
-									callerFr.pc = pc
+									callerFr.pc = nextPC
 									if end > ag.stackHigh {
 										ag.stackHigh = end
 									}
