@@ -36,7 +36,9 @@ func (suite *Test262) RunScripts(t *testing.T, scriptsDir string) {
 // RunV8LocalTests runs V8's local Test262 cases with the official Test262 harness.
 func (suite *Test262) RunV8LocalTests(t *testing.T) {
 	v8Dir := v8Flags.checkoutDir(t)
+	unicodeVersion := test262Flags.resolveUnicodeVersion(t)
 	h := suite.checkoutHarness(t, test262Flags.checkoutDir(t))
+	h.unicodeVersion = unicodeVersion
 	h.runScripts(t, filepath.Join(v8Dir, "test/test262/local-tests/test"), (*test262Test).run)
 }
 

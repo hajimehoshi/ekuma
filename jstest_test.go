@@ -71,6 +71,10 @@ func TestTest262EarlyNegativeWithRuntimeError(t *testing.T) {
 	test262Runner.CheckEarlyNegativeWithRuntimeError(t)
 }
 
+func TestTest262UnicodeVersion(t *testing.T) {
+	test262Runner.CheckUnicodeVersion(t)
+}
+
 func TestTest262MetadataDelimiters(t *testing.T) {
 	dir := t.TempDir()
 	for name, src := range map[string]string{
@@ -178,4 +182,8 @@ func TestV8RealmNavigation(t *testing.T) {
 
 func TestV8RealmSwitch(t *testing.T) {
 	v8Runner.CheckRealmSwitch(t)
+}
+
+func TestV8UnicodeVersion(t *testing.T) {
+	v8Runner.CheckUnicodeVersion(t)
 }

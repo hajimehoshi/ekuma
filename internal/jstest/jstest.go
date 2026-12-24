@@ -22,16 +22,18 @@ import (
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 const testdataDir = "internal/jstest/testdata"
 
 type suiteFlags struct {
-	suite   suitecheckout.Suite
-	dir     string
-	filter  string
-	shuffle string
-	report  string
+	suite          suitecheckout.Suite
+	dir            string
+	filter         string
+	shuffle        string
+	report         string
+	unicodeVersion ekuma.UnicodeVersion
 }
 
 func registerSuiteFlags(suite suitecheckout.Suite) *suiteFlags {
@@ -43,7 +45,57 @@ func registerSuiteFlags(suite suitecheckout.Suite) *suiteFlags {
 	flag.StringVar(&f.filter, name+".filter", "", "only run the "+name+" tests whose path contains this text")
 	flag.StringVar(&f.shuffle, name+".shuffle", "off", "run the "+name+" tests in random order: off, on, or a seed; a replay is exact only with GOMAXPROCS=1")
 	flag.StringVar(&f.report, name+".report", "", "write the path and reason for each unexpected "+name+" failure to this file")
+	flag.TextVar(&f.unicodeVersion, name+".unicode", ekuma.UnicodeVersion{}, "run the "+name+" tests with this Unicode version (for example 17.0.0 or 18.0.0; empty uses the default)")
 	return f
+}
+
+func resolveUnicodeVersion(v ekuma.UnicodeVersion) (ekuma.UnicodeVersion, error) {
+	if v == (ekuma.UnicodeVersion{}) {
+		var def ekuma.UnicodeVersion
+		if err := def.UnmarshalText([]byte(unicodeversion.Default().String())); err != nil {
+			return ekuma.UnicodeVersion{}, err
+		}
+		return def, nil
+	}
+	if _, err := unicodeversion.Resolve(v.String()); err != nil {
+		return ekuma.UnicodeVersion{}, fmt.Errorf("unsupported Unicode version %s", v)
+	}
+	return v, nil
+}
+
+func (f *suiteFlags) resolveUnicodeVersion(t *testing.T) ekuma.UnicodeVersion {
+	t.Helper()
+	ver, err := resolveUnicodeVersion(f.unicodeVersion)
+	if err != nil {
+		t.Fatalf("-%s.unicode: %v", f.suite.Name, err)
+	}
+	return ver
+}
+
+type unboundScriptCache struct {
+	name    string
+	source  string
+	mu      sync.Mutex
+	scripts map[ekuma.UnicodeVersion]*ekuma.UnboundScript
+}
+
+func (c *unboundScriptCache) get(ver ekuma.UnicodeVersion) (*ekuma.UnboundScript, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s, ok := c.scripts[ver]; ok {
+		return s, nil
+	}
+	s, err := ekuma.ParseUnboundScriptWithOptions(context.Background(), c.name, c.source, &ekuma.ParseOptions{
+		UnicodeVersion: ver,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if c.scripts == nil {
+		c.scripts = map[ekuma.UnicodeVersion]*ekuma.UnboundScript{}
+	}
+	c.scripts[ver] = s
+	return s, nil
 }
 
 func (f *suiteFlags) checkoutDir(t *testing.T) string {

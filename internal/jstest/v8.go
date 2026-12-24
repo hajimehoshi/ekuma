@@ -126,6 +126,7 @@ var v8Suites = []v8Suite{
 // Run runs the selected V8 tests and checks their results against the expectations.
 func (host *V8) Run(t *testing.T) {
 	dir := v8Flags.checkoutDir(t)
+	unicodeVersion := v8Flags.resolveUnicodeVersion(t)
 	expectations := readV8Expectations(t)
 	unseenEnvironments := readV8Environments(t)
 	checkout := os.DirFS(dir)
@@ -143,7 +144,7 @@ func (host *V8) Run(t *testing.T) {
 			continue
 		}
 		matchedSuite = true
-		tests = append(tests, suite.collect(t, checkout, root, v8Flags.filter, expectations, unseenEnvironments)...)
+		tests = append(tests, suite.collect(t, checkout, root, v8Flags.filter, unicodeVersion, expectations, unseenEnvironments)...)
 	}
 	if !matchedSuite {
 		t.Fatalf("no enabled V8 suite in %q", selectedDir)
@@ -196,6 +197,39 @@ func (host *V8) Run(t *testing.T) {
 	v8Flags.reportFailures(t, failures)
 }
 
+// CheckUnicodeVersion checks that V8 helpers, v8-realm.js, and v8-shell.js bind cleanly with an explicit Unicode version.
+func (host *V8) CheckUnicodeVersion(t *testing.T) {
+	const file = "test/mjsunit/unicode18.js"
+	checkout := fstest.MapFS{
+		"test/mjsunit/mjsunit.js": {
+			Data: []byte("function assertTrue(v) { if (!v) throw new Error('expected true'); }"),
+		},
+		file: {
+			Data: []byte(`
+				let \u0558 = 42;
+				assertTrue(\u0558 === 42);
+				assertTrue(/\p{sc=Jurchen}/u.test("\u{18F00}"));
+				const r = Realm.create();
+				assertTrue(Realm.eval(r, 'let \\u0558 = 7; \\u0558') === 7);
+			`),
+		},
+	}
+	suite := v8Suite{
+		dir:     "test/mjsunit",
+		helpers: []string{"mjsunit.js"},
+	}
+	ver := ekuma.UnicodeVersion{
+		Major: 18,
+	}
+	tests := suite.collect(t, checkout, file, "", ver, nil, nil)
+	if len(tests) != 1 {
+		t.Fatalf("collected %d tests, want 1", len(tests))
+	}
+	if result := tests[0].run(t.Context(), host, checkout, testTimeout); result.outcome != suitePassed {
+		t.Errorf("unicode18 V8 script failed: %s", result.reason)
+	}
+}
+
 // CheckThrows checks the whole-run outcome of an mjsunit test with --throws.
 func (host *V8) CheckThrows(t *testing.T) {
 	test := v8Test{
@@ -242,7 +276,7 @@ func (host *V8) CheckFixedTime(t *testing.T) {
 			FixedTime: &now,
 		},
 	}
-	for _, test := range suite.collect(t, checkout, suite.dir, "", nil, environments) {
+	for _, test := range suite.collect(t, checkout, suite.dir, "", ekuma.UnicodeVersion{}, nil, environments) {
 		result := test.run(t.Context(), host, checkout, testTimeout)
 		if result.outcome != suitePassed {
 			t.Errorf("%s: %s", test.file, result.reason)
@@ -280,7 +314,7 @@ if (order !== 'HABA') throw new Error(order);`),
 		dir:     "test",
 		helpers: []string{"harness.js"},
 	}
-	for _, test := range suite.collect(t, checkout, file, "", nil, nil) {
+	for _, test := range suite.collect(t, checkout, file, "", ekuma.UnicodeVersion{}, nil, nil) {
 		if result := test.run(t.Context(), host, checkout, testTimeout); result.outcome != suitePassed {
 			t.Error(result.reason)
 		}
@@ -445,29 +479,32 @@ func readV8Expectations(t *testing.T) expectationList {
 }
 
 type v8Test struct {
-	checkoutDir  string
-	file         string
-	helpers      []*ekuma.UnboundScript
-	flags        []string
-	environment  v8TestEnvironment
-	skipReason   string
-	wantFailure  bool
-	allowFailure bool
+	checkoutDir    string
+	file           string
+	unicodeVersion ekuma.UnicodeVersion
+	helpers        []*ekuma.UnboundScript
+	flags          []string
+	environment    v8TestEnvironment
+	skipReason     string
+	wantFailure    bool
+	allowFailure   bool
 }
 
-func readV8Helper(checkout fs.FS, file string) (*ekuma.UnboundScript, error) {
+func readV8Helper(checkout fs.FS, file string, unicodeVersion ekuma.UnicodeVersion) (*ekuma.UnboundScript, error) {
 	src, err := fs.ReadFile(checkout, file)
 	if err != nil {
 		return nil, err
 	}
-	return ekuma.ParseUnboundScript(context.Background(), file, string(src))
+	return ekuma.ParseUnboundScriptWithOptions(context.Background(), file, string(src), &ekuma.ParseOptions{
+		UnicodeVersion: unicodeVersion,
+	})
 }
 
-func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, expectations expectationList, unseenEnvironments map[string]v8TestEnvironment) []v8Test {
+func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, unicodeVersion ekuma.UnicodeVersion, expectations expectationList, unseenEnvironments map[string]v8TestEnvironment) []v8Test {
 	t.Helper()
 	var helpers []*ekuma.UnboundScript
 	for _, name := range s.helpers {
-		script, err := readV8Helper(checkout, path.Join(s.dir, name))
+		script, err := readV8Helper(checkout, path.Join(s.dir, name), unicodeVersion)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -500,10 +537,11 @@ func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, exp
 			return nil
 		}
 		test := v8Test{
-			file:        file,
-			helpers:     helpers,
-			flags:       s.flags,
-			environment: unseenEnvironments[file],
+			file:           file,
+			unicodeVersion: unicodeVersion,
+			helpers:        helpers,
+			flags:          s.flags,
+			environment:    unseenEnvironments[file],
 		}
 		if ordinaryScripts[file] {
 			test.flags = append(slices.Clip(s.flags), "--allow-natives-syntax")
@@ -519,7 +557,7 @@ func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, exp
 			}
 		}
 		if shells != nil && test.skipReason == "" {
-			test.helpers, err = shells.forDir(checkout, path.Dir(file))
+			test.helpers, err = shells.forDir(checkout, path.Dir(file), unicodeVersion)
 			if err != nil {
 				return err
 			}
@@ -682,9 +720,14 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	timeout *= time.Duration(max(1, v.environment.TimeoutMultiplier))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var vm ekuma.VM
+	vm, err := ekuma.NewVM(&ekuma.VMOptions{
+		UnicodeVersion: v.unicodeVersion,
+	})
+	if err != nil {
+		return suiteBroken.result(firstLine(err.Error())), ""
+	}
 	if directives.exposeGC || directives.enableQueueMicrotask {
-		host.SetRealmExtension(&vm, func(cx *engine.ExecutionContext) {
+		host.SetRealmExtension(vm, func(cx *engine.ExecutionContext) {
 			if directives.exposeGC {
 				installV8GC(cx)
 			}
@@ -725,17 +768,18 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	}
 	if stdout != nil || inSuiteDir(v.file, "test/mjsunit") {
 		realms := v8Realms{
-			host:    host,
-			vm:      &vm,
-			ctx:     ctx,
-			loop:    &loop,
-			scripts: scripts,
-			shared:  host.NewRealmShared(&vm),
+			host:           host,
+			vm:             vm,
+			unicodeVersion: v.unicodeVersion,
+			ctx:            ctx,
+			loop:           &loop,
+			scripts:        scripts,
+			shared:         host.NewRealmShared(vm),
 		}
 		if stdout != nil {
-			realms.shell = newV8Shell(stdout, io.Discard)
+			realms.shell = newV8Shell(stdout, io.Discard, v.unicodeVersion)
 		} else {
-			realms.shell = newV8Shell(io.Discard, io.Discard)
+			realms.shell = newV8Shell(io.Discard, io.Discard, v.unicodeVersion)
 			realms.shell.recordPrint = recordPrint
 		}
 		defer realms.shell.close()
@@ -747,7 +791,7 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	}
 	// A later timer can attach a handler before d8 reports unhandled rejections.
 	if !directives.ignoreUnhandledPromises {
-		host.DeferUnhandledRejections(&vm)
+		host.DeferUnhandledRejections(vm)
 	}
 	helpers := v.helpers
 	if directives.noHarness {
@@ -794,7 +838,7 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 	if loop.terminated || result.outcome != suitePassed || directives.ignoreUnhandledPromises {
 		return result, lastPrint
 	}
-	if err := host.TakeUnhandledRejection(&vm); err != nil {
+	if err := host.TakeUnhandledRejection(vm); err != nil {
 		return scriptErrorResult(err), lastPrint
 	}
 	return suiteResult{}, lastPrint

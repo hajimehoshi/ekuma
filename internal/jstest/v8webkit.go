@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"unicode"
+
+	"github.com/hajimehoshi/ekuma"
 )
 
 const v8WebKitDir = "test/webkit"
@@ -104,7 +106,7 @@ func (host *V8) CheckWebKit(t *testing.T) {
 	suite := v8Suite{
 		dir: v8WebKitDir,
 	}
-	tests := suite.collect(t, checkout, suite.dir, "", nil, nil)
+	tests := suite.collect(t, checkout, suite.dir, "", ekuma.UnicodeVersion{}, nil, nil)
 	if len(tests) != 1 || tests[0].file != file {
 		t.Fatalf("discovered tests = %v, want only %s", tests, file)
 	}

@@ -81,15 +81,15 @@ func walkMozillaTests(checkout fs.FS, root string, visit fs.WalkDirFunc) error {
 // Each directory inherits its parent's shell scripts, starting with V8's emulation.
 type mozillaShells map[string][]*ekuma.UnboundScript
 
-func (s mozillaShells) forDir(checkout fs.FS, dir string) ([]*ekuma.UnboundScript, error) {
+func (s mozillaShells) forDir(checkout fs.FS, dir string, unicodeVersion ekuma.UnicodeVersion) ([]*ekuma.UnboundScript, error) {
 	if scripts, ok := s[dir]; ok {
 		return scripts, nil
 	}
-	scripts, err := s.forDir(checkout, path.Dir(dir))
+	scripts, err := s.forDir(checkout, path.Dir(dir), unicodeVersion)
 	if err != nil {
 		return nil, err
 	}
-	script, err := readV8Helper(checkout, path.Join(dir, "shell.js"))
+	script, err := readV8Helper(checkout, path.Join(dir, "shell.js"), unicodeVersion)
 	switch {
 	case err == nil:
 		scripts = append(slices.Clip(scripts), script)
@@ -168,7 +168,7 @@ func (host *V8) CheckMozilla(t *testing.T) {
 			`),
 		},
 	}
-	tests := v8MozillaSuite.collect(t, checkout, dir, "", nil, nil)
+	tests := v8MozillaSuite.collect(t, checkout, dir, "", ekuma.UnicodeVersion{}, nil, nil)
 	if len(tests) != 1 || tests[0].file != file {
 		t.Fatalf("discovered tests = %v, want only %s", tests, file)
 	}
@@ -185,6 +185,6 @@ func (host *V8) CheckMozilla(t *testing.T) {
 	checkout[file].Data = []byte("let = ;")
 	check(suitePassed)
 	checkout[dir+"/shell.js"].Data = []byte("print('FAILED!'); throw Error('broken harness');")
-	tests = v8MozillaSuite.collect(t, checkout, file, "", expectationList{file: {}}, nil)
+	tests = v8MozillaSuite.collect(t, checkout, file, "", ekuma.UnicodeVersion{}, expectationList{file: {}}, nil)
 	check(suiteBroken)
 }

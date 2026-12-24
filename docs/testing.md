@@ -49,8 +49,9 @@ bash internal/jstest/checkout-mozilla.sh "$EKUMA_V8"
 
 With both V8 and Test262 checked out, `TestV8Test262` also runs V8's local Test262 cases.
 
-Use `-test262.dir` or `-v8.dir` to select a checkout-relative directory, or the corresponding
-`filter` flag to match part of a test path.
+Use `-test262.dir` or `-v8.dir` to select a checkout-relative directory, the corresponding
+`filter` flag to match part of a test path, or `-test262.unicode` / `-v8.unicode` to select a
+supported Unicode version (for example `17.0.0` or `18.0.0`).
 
 ```sh
 go test -count=1 -v -run '^TestTest262$' . -test262.dir test/intl402/Collator

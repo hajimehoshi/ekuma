@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -18,19 +17,21 @@ import (
 //go:embed testdata/harness/v8-realm.js
 var v8RealmSource string
 
-var v8RealmScript = sync.OnceValues(func() (*ekuma.UnboundScript, error) {
-	return ekuma.ParseUnboundScript(context.Background(), "v8-realm.js", v8RealmSource)
-})
+var v8RealmScript = unboundScriptCache{
+	name:   "v8-realm.js",
+	source: v8RealmSource,
+}
 
 type v8Realms struct {
-	host    *V8
-	vm      *ekuma.VM
-	ctx     context.Context
-	shell   v8Shell
-	loop    *v8EventLoop
-	scripts *v8Scripts
-	shared  ekuma.Value
-	entries []*v8RealmEntry
+	host           *V8
+	vm             *ekuma.VM
+	unicodeVersion ekuma.UnicodeVersion
+	ctx            context.Context
+	shell          v8Shell
+	loop           *v8EventLoop
+	scripts        *v8Scripts
+	shared         ekuma.Value
+	entries        []*v8RealmEntry
 
 	// Each Realm.eval protects its caller until the evaluation returns.
 	stack []*ekuma.Realm
@@ -52,7 +53,7 @@ func (h *v8Realms) add(r *ekuma.Realm, shareAccess bool) (int, error) {
 }
 
 func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess bool) (*v8RealmEntry, error) {
-	s, err := v8RealmScript()
+	s, err := v8RealmScript.get(h.unicodeVersion)
 	if err != nil {
 		return nil, err
 	}

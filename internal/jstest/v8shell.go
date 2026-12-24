@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -26,9 +25,10 @@ import (
 //go:embed testdata/harness/v8-shell.js
 var v8ShellSource string
 
-var v8ShellScript = sync.OnceValues(func() (*ekuma.UnboundScript, error) {
-	return ekuma.ParseUnboundScript(context.Background(), "v8-shell.js", v8ShellSource)
-})
+var v8ShellScript = unboundScriptCache{
+	name:   "v8-shell.js",
+	source: v8ShellSource,
+}
 
 // A host panic carries the exit code past JavaScript catch and finally blocks.
 type v8ExitCode int32
@@ -36,24 +36,26 @@ type v8ExitCode int32
 var errV8Termination = errors.New("d8 execution terminated")
 
 type v8Shell struct {
-	stdout   io.Writer
-	stderr   io.Writer
-	origin   time.Time
-	timers   map[string]time.Time
-	marks    map[string]float64
-	domNodes ekuma.Value
+	stdout         io.Writer
+	stderr         io.Writer
+	unicodeVersion ekuma.UnicodeVersion
+	origin         time.Time
+	timers         map[string]time.Time
+	marks          map[string]float64
+	domNodes       ekuma.Value
 
 	recordPrint       ekuma.Func
 	withdrawInterrupt func()
 }
 
-func newV8Shell(stdout, stderr io.Writer) v8Shell {
+func newV8Shell(stdout, stderr io.Writer, unicodeVersion ekuma.UnicodeVersion) v8Shell {
 	return v8Shell{
-		stdout: stdout,
-		stderr: stderr,
-		origin: time.Now(),
-		timers: make(map[string]time.Time),
-		marks:  make(map[string]float64),
+		stdout:         stdout,
+		stderr:         stderr,
+		unicodeVersion: unicodeVersion,
+		origin:         time.Now(),
+		timers:         make(map[string]time.Time),
+		marks:          make(map[string]float64),
 	}
 }
 
@@ -68,7 +70,7 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 	if err := scripts.installLoader(ctx, r); err != nil {
 		return err
 	}
-	script, err := v8ShellScript()
+	script, err := v8ShellScript.get(s.unicodeVersion)
 	if err != nil {
 		return err
 	}
@@ -225,7 +227,7 @@ func (s *v8Shell) timer(_ context.Context, this ekuma.Value, args []ekuma.Value)
 func (host *V8) CheckShellOutput(t *testing.T) {
 	var vm ekuma.VM
 	var stdout, stderr strings.Builder
-	shell := newV8Shell(&stdout, &stderr)
+	shell := newV8Shell(&stdout, &stderr, ekuma.UnicodeVersion{})
 	defer shell.close()
 	scripts := newV8Scripts(host, vm.InitialRealm(), nil, ".")
 	if err := shell.install(t.Context(), host, scripts.current, scripts); err != nil {

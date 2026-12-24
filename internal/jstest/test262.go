@@ -151,10 +151,11 @@ func parseMetadata(src string) metadata {
 
 // A harness pairs the Test262 host operations with the files and scripts shared by a run.
 type harness struct {
-	suite *Test262
-	fs    fs.FS
-	mu    sync.Mutex
-	files map[string]string
+	suite          *Test262
+	fs             fs.FS
+	unicodeVersion ekuma.UnicodeVersion
+	mu             sync.Mutex
+	files          map[string]string
 
 	// scripts are the files parsed as unbound scripts, by name. Every VM of the run binds the
 	// same harness scripts instead of parsing them again.
@@ -192,7 +193,9 @@ func (h *harness) script(name string) (*ekuma.UnboundScript, error) {
 	if s, ok := h.scripts[name]; ok {
 		return s, nil
 	}
-	s, err := ekuma.ParseUnboundScript(context.Background(), name, text)
+	s, err := ekuma.ParseUnboundScriptWithOptions(context.Background(), name, text, &ekuma.ParseOptions{
+		UnicodeVersion: h.unicodeVersion,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -313,16 +316,21 @@ func runInVM(h *harness, path string, m metadata, parse parseFunc, timeout time.
 			result = suiteBroken.result(fmt.Sprintf("engine panic: %v", r))
 		}
 	}()
-	var vm ekuma.VM
+	vm, err := ekuma.NewVM(&ekuma.VMOptions{
+		UnicodeVersion: h.unicodeVersion,
+	})
+	if err != nil {
+		return suiteBroken.result("harness: " + err.Error())
+	}
 	// Tests that use the default locale expect en-US, not the host's locale.
 	if err := vm.SetLocale("en-US"); err != nil {
 		return suiteBroken.result("harness: " + err.Error())
 	}
 	tv := &testVM{
-		vm:     &vm,
+		vm:     vm,
 		path:   path,
 		m:      m,
-		loader: h.suite.setModuleLoader(&vm, filepath.Dir(path)),
+		loader: h.suite.setModuleLoader(vm, filepath.Dir(path)),
 		parse:  parse,
 	}
 	print := vm.FuncOf("print", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
@@ -336,11 +344,11 @@ func runInVM(h *harness, path string, m metadata, parse parseFunc, timeout time.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	agents := newAgentCluster(ctx)
+	agents := newAgentCluster(ctx, h.unicodeVersion)
 	defer agents.close()
 	// The main agent can block, as in a shell, unless the test says otherwise.
 	vm.SetCanBlock(!m.flags["CanBlockIsFalse"])
-	if err := h.suite.define262(&vm, agents, parse); err != nil {
+	if err := h.suite.define262(vm, agents, parse); err != nil {
 		return suiteBroken.result("harness: " + err.Error())
 	}
 
@@ -768,10 +776,29 @@ func (suite *Test262) CheckModuleJobs(t *testing.T) {
 	}, suitePassed)
 }
 
+// CheckUnicodeVersion checks that Test262 harness scripts and VMs bind cleanly with an explicit Unicode version.
+func (suite *Test262) CheckUnicodeVersion(t *testing.T) {
+	h := suite.newHarness(localTest262HarnessFS{})
+	h.unicodeVersion = ekuma.UnicodeVersion{
+		Major: 18,
+	}
+	const src = `
+		let \u0558 = 42;
+		assert.sameValue(\u0558, 42);
+		assert.sameValue(/\p{sc=Jurchen}/u.test("\u{18F00}"), true);
+	`
+	result := runOnce(h, "unicode18.js", src, parseMetadata(src), false, testTimeout)
+	if result.outcome != suitePassed {
+		t.Errorf("unicode18 Test262 script failed: %s", result.reason)
+	}
+}
+
 // Run runs the ECMAScript conformance suite and checks its results against the expected failures.
 func (suite *Test262) Run(t *testing.T) {
 	dir := test262Flags.checkoutDir(t)
+	unicodeVersion := test262Flags.resolveUnicodeVersion(t)
 	h := suite.checkoutHarness(t, dir)
+	h.unicodeVersion = unicodeVersion
 
 	// testDir is the directory of the suite whose tests run.
 	testDir := "test"
@@ -921,8 +948,9 @@ func (suite *Test262) Run(t *testing.T) {
 // that broadcast hands it.
 type agentCluster struct {
 	// ctx ends the agents and the blocking functions of the main agent.
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx            context.Context
+	cancel         context.CancelFunc
+	unicodeVersion ekuma.UnicodeVersion
 
 	agents []*testAgent
 	wg     sync.WaitGroup
@@ -948,12 +976,13 @@ type agentBroadcast struct {
 	received chan<- struct{}
 }
 
-func newAgentCluster(ctx context.Context) *agentCluster {
+func newAgentCluster(ctx context.Context, unicodeVersion ekuma.UnicodeVersion) *agentCluster {
 	ctx, cancel := context.WithCancel(ctx)
 	return &agentCluster{
-		ctx:    ctx,
-		cancel: cancel,
-		start:  time.Now(),
+		ctx:            ctx,
+		cancel:         cancel,
+		unicodeVersion: unicodeVersion,
+		start:          time.Now(),
 	}
 }
 
@@ -1068,7 +1097,12 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 
 // run runs the agent a with the source src until the cluster ends.
 func (c *agentCluster) run(a *testAgent, src string) {
-	var vm ekuma.VM
+	vm, err := ekuma.NewVM(&ekuma.VMOptions{
+		UnicodeVersion: c.unicodeVersion,
+	})
+	if err != nil {
+		return
+	}
 	vm.SetCanBlock(true)
 	receiver := ekuma.Undefined()
 	receive := vm.FuncOf("receiveBroadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
@@ -1101,14 +1135,14 @@ func (c *agentCluster) run(a *testAgent, src string) {
 		},
 	};
 }`
-	f, err := runScript(c.ctx, &vm, "$262.agent", define)
+	f, err := runScript(c.ctx, vm, "$262.agent", define)
 	if err != nil {
 		return
 	}
 	if _, err := f.Invoke(c.ctx, receive, report, sleep, now); err != nil {
 		return
 	}
-	if _, err := runScript(c.ctx, &vm, "agent", src); err != nil {
+	if _, err := runScript(c.ctx, vm, "agent", src); err != nil {
 		return
 	}
 	for {
