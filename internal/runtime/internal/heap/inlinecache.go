@@ -326,6 +326,10 @@ func (c *PropCache) setSetter(s *Shape, setter *Object, epoch uint64) {
 func (c *PropCache) setAdd(old, next *Shape, epoch uint64) { c.first.setAdd(old, next, epoch) }
 func (c *PropCache) setInstanceShape(proto *Object, next *Shape) {
 	c.first.setInstanceShape(proto, next)
+	// A simple constructor entry holds the final shape for the previous prototype.
+	if c.second.kind == CacheSimpleCtor {
+		c.second = CacheEntry{}
+	}
 }
 func (c *PropCache) AddTo(o *Object, v Value) { c.first.AddTo(o, v) }
 
