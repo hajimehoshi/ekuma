@@ -752,14 +752,6 @@ func ValueStringWithBacking(v Value) (wtf8.String, int) {
 	return ObjectRawString(v.o), v.o.backingLen()
 }
 
-// ValueRawString returns the canonical WTF-8 bytes of the string v. v must be a string.
-func ValueRawString(v Value) wtf8.String {
-	if ValueIsShortString(v) && v.o.flags&objInterned == 0 {
-		return ValueShortText(v)
-	}
-	return ObjectRawString(v.o)
-}
-
 // StringLength returns the number of UTF-16 code units in the string value.
 func (v Value) StringLength() int {
 	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {

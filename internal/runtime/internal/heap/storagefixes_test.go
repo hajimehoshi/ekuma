@@ -88,7 +88,7 @@ func TestMaterializeLongNamePollInterrupt(t *testing.T) {
 				t.Error("function not materialized after retry")
 			}
 			nameVal, ok := heap.DiagnosticDataProperty(fn, r.Key(heap.KeyName))
-			if !ok || !nameVal.IsString() || heap.ValueRawString(nameVal) != longName {
+			if !ok || !nameVal.IsString() || nameVal.String() != longName {
 				t.Errorf("materialized name property mismatch (ok=%v, isString=%v)", ok, nameVal.IsString())
 			}
 		})

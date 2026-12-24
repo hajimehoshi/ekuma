@@ -483,12 +483,12 @@ func (cx *ExecutionContext) addValues(a, b heap.Value) heap.Value {
 		}
 		var x, y wtf8.String
 		if as {
-			x = heap.ValueRawString(a)
+			x = a.String()
 		} else {
 			x = cx.ToString(a)
 		}
 		if bs {
-			y = heap.ValueRawString(b)
+			y = b.String()
 		} else {
 			y = cx.ToString(b)
 		}

@@ -120,7 +120,7 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 			}
 		}
 	}
-	return cx.concat(a, heap.ValueRawString(a), b, heap.ValueRawString(b))
+	return cx.concat(a, a.String(), b, b.String())
 }
 
 func (cx *ExecutionContext) concatShort(a heap.Value, aN int, b heap.Value, bN int) (heap.Value, bool) {
@@ -492,7 +492,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			continue
 		}
 		// A lone surrogate occupies three bytes in WTF-8.
-		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(heap.ValueRawString(parts[last]), heap.ValueRawString(p)) {
+		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
 			acc := parts[0]
 			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts[1:] {
@@ -521,7 +521,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		ascii := true
 		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 		for _, p := range parts[1:] {
-			s := heap.ValueRawString(p)
+			s := p.String()
 			sb.WriteString(&cx.Poller, string(s))
 			ascii = ascii && heap.TextIsASCII(p, s)
 		}
@@ -531,8 +531,8 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		mid := heap.ValueRawObject(parts[1])
 		if d := heap.DequeBuilder(mid); d != nil {
 			oldCap := d.BackingCap()
-			pre := heap.ValueRawString(parts[0])
-			suf := heap.ValueRawString(parts[2])
+			pre := parts[0].String()
+			suf := parts[2].String()
 			d.Wrap(&cx.Poller, pre, suf)
 			return heap.RealmExtendDequeString(cx.realmPart, mid, d, heap.TextIsASCII(parts[0], pre) && heap.TextIsASCII(parts[2], suf), pre, suf, oldCap)
 		}
@@ -544,7 +544,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			ascii := true
 			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range slices.Backward(parts[:len(parts)-1]) {
-				s := heap.ValueRawString(p)
+				s := p.String()
 				d.Prepend(&cx.Poller, s)
 				ascii = ascii && heap.TextIsASCII(p, s)
 			}
@@ -561,9 +561,9 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		cm := heap.ObjectExtConcatCount(mid)
 		if n >= heap.MinBufferedLength && cm.Both() >= heap.BufferAfter {
 			d := heap.NewDequeBuf(&cx.Poller, n)
-			pre := heap.ValueRawString(parts[0])
-			m := heap.ValueRawString(parts[1])
-			suf := heap.ValueRawString(parts[2])
+			pre := parts[0].String()
+			m := parts[1].String()
+			suf := parts[2].String()
 			d.Append(&cx.Poller, pre)
 			d.Append(&cx.Poller, m)
 			d.Append(&cx.Poller, suf)
@@ -583,7 +583,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			sb.Grow(&cx.Poller, n)
 			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts {
-				sb.WriteString(&cx.Poller, string(heap.ValueRawString(p)))
+				sb.WriteString(&cx.Poller, string(p.String()))
 			}
 			//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 			return cx.concatenated(wtf8.String(sb.String()), count)
@@ -641,7 +641,7 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
 		}
 		// Joining a trailing high surrogate with a leading low surrogate shrinks the
 		// WTF-8 byte length by 2 bytes (3 + 3 -> 4).
-		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(heap.ValueRawString(parts[last]), heap.ValueRawString(p)) {
+		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
 			n -= 2
 		}
 		if nbytes > limits.MaxStringLength-n {
@@ -697,7 +697,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 		sb.Grow(&cx.Poller, n)
 		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 		for _, p := range parts {
-			s := heap.ValueRawString(p)
+			s := p.String()
 			sb.WriteString(&cx.Poller, string(s))
 			ascii = ascii && heap.TextIsASCII(p, s)
 		}
@@ -706,7 +706,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 	d := heap.NewPrependBuf(&cx.Poller, n)
 	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for _, p := range slices.Backward(parts) {
-		s := heap.ValueRawString(p)
+		s := p.String()
 		d.Prepend(&cx.Poller, s)
 		ascii = ascii && heap.TextIsASCII(p, s)
 	}
@@ -731,7 +731,7 @@ func (cx *ExecutionContext) appendString(a, b heap.Value) heap.Value {
 			sb := new(heap.StringBuf)
 			sb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(a))))
-			sb.WriteString(&cx.Poller, string(heap.ValueRawString(b)))
+			sb.WriteString(&cx.Poller, string(b.String()))
 			v := heap.RealmNewTailString(cx.realmPart, sb, true)
 			heap.ObjectMarkExclusive(heap.ValueRawObject(v))
 			return v
@@ -770,7 +770,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			heap.ObjectExtendExclusive(heap.ValueRawObject(a), cx, sb, true)
 			return true
 		}
-		y := heap.ValueRawString(b)
+		y := b.String()
 		if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
 			if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !sb.CanRewriteTail(3) {
 				return false
@@ -816,7 +816,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), cx, d, n, false)
 		return true
 	}
-	y := heap.ValueRawString(b)
+	y := b.String()
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteBack(3) {
 			return false
@@ -845,7 +845,7 @@ func (cx *ExecutionContext) prependString(a, b heap.Value) heap.Value {
 		if bLen > 0 && bLen <= limits.MaxStringLength-aLen && a.IsASCII() && b.IsASCII() {
 			d := heap.NewPrependBuf(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			d.Prepend(&cx.Poller, heap.ObjectRawString(heap.ValueRawObject(a)))
-			d.Prepend(&cx.Poller, heap.ValueRawString(b))
+			d.Prepend(&cx.Poller, b.String())
 			v := heap.RealmNewDequeString(cx.realmPart, d, true)
 			heap.ObjectMarkExclusive(heap.ValueRawObject(v))
 			return v
@@ -891,7 +891,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		heap.ObjectExtendDequeExclusiveASCII(heap.ValueRawObject(a), cx, d, n, true)
 		return true
 	}
-	y := heap.ValueRawString(b)
+	y := b.String()
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(y, x) {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteFront(3) {
 			return false

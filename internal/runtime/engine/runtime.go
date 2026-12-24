@@ -1167,7 +1167,7 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 	o := heap.ValueRawObject(f)
 	if heap.ObjectFn(o).IsMaterialized() {
 		if _, ok := heap.ObjectShape(o).Lookup(cx.Key(heap.KeyName)); ok {
-			if d, _ := cx.GetOwnProperty(o, heap.NamedKey(cx.Key(heap.KeyName))); d.IsAccessor() || !d.Value().IsString() || heap.ValueRawString(d.Value()) != "" {
+			if d, _ := cx.GetOwnProperty(o, heap.NamedKey(cx.Key(heap.KeyName))); d.IsAccessor() || !d.Value().IsString() || d.Value().String() != "" {
 				return
 			}
 		}
