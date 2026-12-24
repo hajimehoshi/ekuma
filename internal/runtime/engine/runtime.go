@@ -483,6 +483,10 @@ func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bo
 	}
 }
 
+// execFastProtoWalkLimit caps inline prototype-chain walks in execFast before
+// falling back to the polled slow path.
+const execFastProtoWalkLimit = 32
+
 // defaultHasInstanceCall is a selected call of the current realm's default @@hasInstance.
 type defaultHasInstanceCall struct {
 	method   *heap.Object
@@ -528,15 +532,25 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 	slot := heap.RealmOwnFunctionPrototypeSlot(cx.realmPart, ctor, site)
 	h := heap.ValueRawObject(v)
 	if slot != nil && slot.IsObject() {
-		for i := int64(0); heap.ObjectClass(h) != heap.ClassProxy; i++ {
+		var i int64
+		for ; heap.ObjectClass(h) != heap.ClassProxy; i++ {
 			cx.PollAt(i)
 			h = heap.ObjectShape(h).Proto()
 			if h == heap.ValueRawObject(*slot) {
+				if rem := int(i & (poll.Interval - 1)); rem >= execFastProtoWalkLimit {
+					poll.Work(&cx.space.Poller, rem)
+				}
 				return true
 			}
 			if h == nil {
+				if rem := int(i & (poll.Interval - 1)); rem >= execFastProtoWalkLimit {
+					poll.Work(&cx.space.Poller, rem)
+				}
 				return false
 			}
+		}
+		if rem := int(i & (poll.Interval - 1)); rem >= execFastProtoWalkLimit {
+			poll.Work(&cx.space.Poller, rem)
 		}
 	}
 	depth := call.enterThrough(cx, ctor)
@@ -586,11 +600,18 @@ func (cx *ExecutionContext) readInstancePrototype(ctor *heap.Object, slot *heap.
 
 func (cx *ExecutionContext) hasPrototype(o, proto *heap.Object) bool {
 	var proxyHops int
-	for i, h := int64(0), cx.ProtoOfStep(o, &proxyHops); h != nil; i, h = i+1, cx.ProtoOfStep(h, &proxyHops) {
+	var i int64
+	for h := cx.ProtoOfStep(o, &proxyHops); h != nil; i, h = i+1, cx.ProtoOfStep(h, &proxyHops) {
 		cx.PollAt(i)
 		if h == proto {
+			if rem := int(i & (poll.Interval - 1)); rem >= execFastProtoWalkLimit {
+				poll.Work(&cx.space.Poller, rem)
+			}
 			return true
 		}
+	}
+	if rem := int(i & (poll.Interval - 1)); rem >= execFastProtoWalkLimit {
+		poll.Work(&cx.space.Poller, rem)
 	}
 	return false
 }

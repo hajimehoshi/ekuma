@@ -282,7 +282,7 @@ outer:
 									heap.ObjectRaw(o).SetLength(n)
 									continue
 								}
-								if count-int(n) < poll.Interval && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
+								if count-int(n) < poll.WorkThreshold && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
 									!heap.ElemsStorageOversized(int(n), room) {
 									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
 									for j := int(n); j < count; j++ {
@@ -1927,9 +1927,9 @@ outer:
 								} else if h = heap.ObjectShape(h).Proto(); h == heap.ValueRawObject(p) {
 									r = true
 								} else if h != nil {
-									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or execFastProtoWalkLimit
 									for steps := 1; ; steps++ {
-										if steps >= poll.Interval {
+										if steps >= execFastProtoWalkLimit {
 											known = false
 											break
 										}
@@ -2570,20 +2570,20 @@ outer:
 						} else if c == nil {
 							switch argc {
 							case 2:
-								if execFastBackedgeBudget > 0 {
-									backedgeBudget--
-									if backedgeBudget == 0 {
-										if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
-											break
-										}
-										backedgeBudget = execFastBackedgeBudget
-									}
-								} else if heap.PollerInterrupted(&ag.space.Poller) {
-									break
-								}
 								// Go's min and max of floats handle NaN and signed zero as Math.min and Math.max do.
 								if info := fn.Info(); info != nil && info.Extremum() != extremumNone {
 									if x, y := regs[first], regs[first+1]; x.IsNumber() && y.IsNumber() {
+										if execFastBackedgeBudget > 0 {
+											backedgeBudget--
+											if backedgeBudget == 0 {
+												if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+													goto slow
+												}
+												backedgeBudget = execFastBackedgeBudget
+											}
+										} else if heap.PollerInterrupted(&ag.space.Poller) {
+											goto slow
+										}
 										if info.Extremum() == ExtremumMin {
 											heap.SetNumber(&regs[a], min(x.Number(), y.Number()))
 										} else {
@@ -2606,6 +2606,13 @@ outer:
 								goto arrayMethodCall
 							}
 						}
+					}
+				}
+				// Poll before falling through to slow native, cross-realm, or non-inline calls.
+				if execFastBackedgeBudget > 0 {
+					backedgeBudget--
+					if backedgeBudget == 0 {
+						heap.PollerBackedgeInterrupted(&ag.space.Poller)
 					}
 				}
 				break

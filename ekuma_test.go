@@ -2233,6 +2233,43 @@ func TestCancelDirectSingleArgNativeCalls(t *testing.T) {
 	}
 }
 
+// TestCancelSerialNativeCalls checks that straight-line OpCall, OpCallUndef, and OpCallCall
+// calls to native functions yield and stop on context deadline.
+func TestCancelSerialNativeCalls(t *testing.T) {
+	setup := "var o = {}; for (var i = 0; i < 400; i++) o['p' + i] = i;\n"
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "OpCallUndef_3Args",
+			src:  setup + "(function(fn, x) {\n" + strings.Repeat("fn(x, null, 2);\n", 2000) + "})(JSON.stringify, o);",
+		},
+		{
+			name: "OpCall_MethodNonArray",
+			src:  setup + "(function(j, x) {\n" + strings.Repeat("j.stringify(x);\n", 2000) + "})(JSON, o);",
+		},
+		{
+			name: "OpCallCall_ZeroArgs",
+			src:  setup + "var bound = JSON.stringify.bind(null, o);\n(function(fn) {\n" + strings.Repeat("fn.call();\n", 2000) + "})(bound);",
+		},
+		{
+			name: "OpCallCall_WithArgs",
+			src:  setup + "(function(fn, x) {\n" + strings.Repeat("fn.call(null, x, null, 2);\n", 2000) + "})(JSON.stringify, o);",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			_, err := runScript(ctx, &vm, tc.name, tc.src)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			}
+		})
+	}
+}
+
 func checkArgumentStorage(t *testing.T, vm *ekuma.VM, wantArgs, wantCallArgs int) {
 	t.Helper()
 	args, callArgs, cleared := ekuma.ArgumentStorage(vm)

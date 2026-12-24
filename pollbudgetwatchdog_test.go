@@ -1490,3 +1490,91 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 		})
 	}
 }
+
+func TestExecFastDeepInstanceofAndBoxedSetLengthPoll(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("OpInstanceofDeepChain", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function C() {}
+			globalThis.GlobalC = C;
+			let o = {};
+			for (let i = 0; i < 200; i++) {
+				o = Object.create(o);
+			}
+			globalThis.deepObj = o;
+			// Warm the instanceof caches.
+			o instanceof C;
+			o instanceof GlobalC;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "OpInstanceof",
+				src:  "(function(o, c) {\n" + strings.Repeat("o instanceof c;\n", 400) + "})(deepObj, GlobalC);",
+			},
+			{
+				name: "OpInstanceofGlobal",
+				src:  "(function(o) {\n" + strings.Repeat("o instanceof GlobalC;\n", 400) + "})(deepObj);",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				script, err := vm.ParseScript(ctx, tc.name+".js", tc.src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var evalErr error
+				polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+					_, evalErr = script.Evaluate(ctx)
+				})
+				if evalErr != nil {
+					t.Fatalf("Evaluate failed: %v", evalErr)
+				}
+				if polls == 0 {
+					t.Errorf("%s: 0 polls for 80,000 prototype hops, want > 0", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("OpSetLengthBoxedTruncation", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			globalThis.arrs = [];
+			for (let k = 0; k < 60; k++) {
+				const a = new Array(2000);
+				for (let i = 0; i < 2000; i++) {
+					a[i] = {};
+				}
+				arrs.push(a);
+			}
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.WriteString("(function(arrs) {\n")
+		for k := range 60 {
+			fmt.Fprintf(&b, "arrs[%d].length = 500;\n", k)
+		}
+		b.WriteString("})(arrs);")
+		script, err := vm.ParseScript(ctx, "setlength.js", b.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var evalErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+			_, evalErr = script.Evaluate(ctx)
+		})
+		if evalErr != nil {
+			t.Fatalf("Evaluate failed: %v", evalErr)
+		}
+		if polls == 0 {
+			t.Errorf("OpSetLength boxed truncation: 0 polls for 90,000 cleared boxed elements, want > 0")
+		}
+	})
+}
