@@ -210,7 +210,7 @@ func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 
 // NewFunction returns a function implemented by f. name is UTF-8.
 func (cx *ExecutionContext) NewFunction(name string, f NativeFunc) heap.Value {
-	return heap.RawObjectValue(cx.newGoFunction(wtf8.CloneUnpolled(HostStringText(name)), f))
+	return heap.RawObjectValue(cx.newGoFunction(wtf8.CloneUnpolled(HostWTF8Unpolled(name)), f))
 }
 
 // newGoFunction returns a function with the code f, which need not be registered.

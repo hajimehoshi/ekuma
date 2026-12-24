@@ -455,7 +455,7 @@ func (vm *VM) acceptHostResult(cx *engine.ExecutionContext, res any, err error) 
 		se, _, msg := vm.inspectHostError(cx, err, false)
 		cx.Throw(vm.thrownValue(cx, se, err, msg))
 	}
-	return vm.valueOfWith(cx, res, true)
+	return vm.valueOfWith(cx, res, engine.ThrowOnOverflow)
 }
 
 func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err error) (*engine.Module, error) {

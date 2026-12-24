@@ -62,26 +62,33 @@ func (cx *ExecutionContext) NewBigIntUint64(u uint64) heap.Value {
 	return heap.NewBigInt(cx, new(big.Int).SetUint64(u))
 }
 
-// HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds maxBigIntBits.
-func HostBigIntValue(x *big.Int) heap.Value {
-	if n := wordBitLen(x.Bits()); n > maxBigIntBits {
+// mustFitHostBigInt panics when n, the number of bits of a magnitude, exceeds maxBigIntBits.
+func mustFitHostBigInt(n int64) {
+	if n > maxBigIntBits {
 		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", n, maxBigIntBits))
 	}
+}
+
+// HostBigIntUnpolled copies x into a BigInt value, panicking when its magnitude exceeds
+// maxBigIntBits.
+func HostBigIntUnpolled(x *big.Int) heap.Value {
+	mustFitHostBigInt(wordBitLen(x.Bits()))
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())
 	}
 	return heap.NewBigInt(poll.Bounded, new(big.Int).Set(x))
 }
 
-// HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
-// MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding maxBigIntBits panics.
-func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) heap.Value {
+// HostBigInt copies x into a BigInt value. [ThrowOnOverflow] applies to a magnitude that exceeds
+// the limit of the space for results, and [PanicOnOverflow] to one that exceeds maxBigIntBits, the
+// limit of every BigInt.
+func (cx *ExecutionContext) HostBigInt(x *big.Int, overflow OverflowMode) heap.Value {
 	words := x.Bits()
 	n := wordBitLen(words)
-	if throwOnOverflow {
+	if overflow == ThrowOnOverflow {
 		cx.CheckBigIntBits(n)
-	} else if n > maxBigIntBits {
-		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", n, maxBigIntBits))
+	} else {
+		mustFitHostBigInt(n)
 	}
 	if x.IsInt64() {
 		return heap.BigIntFromInt64(x.Int64())

@@ -198,13 +198,13 @@ func (vm *VM) ValueOf(x any) Value {
 
 // valueOf converts x into a JavaScript value in cx inside an interrupt-protected execution boundary.
 func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) value.Value {
-	return vm.valueOfWith(cx, x, false)
+	return vm.valueOfWith(cx, x, engine.PanicOnOverflow)
 }
 
 // valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
-	steps           int64
-	throwRangeError bool
+	steps    int64
+	overflow engine.OverflowMode
 }
 
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
@@ -213,7 +213,7 @@ const maxValueElements = 1 << 24
 func stepValueOf[P poll.Mode](s *valueOfState, cx *engine.ExecutionContext, p P, n int64) {
 	s.steps += n
 	if s.steps > maxValueElements {
-		if poll.Enabled[P]() && s.throwRangeError {
+		if poll.Enabled[P]() && s.overflow == engine.ThrowOnOverflow {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
@@ -229,7 +229,7 @@ func stepValueOf[P poll.Mode](s *valueOfState, cx *engine.ExecutionContext, p P,
 // valueOfUnpolled converts x into a JavaScript value in cx without polling or throwing JavaScript
 // exceptions.
 func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) value.Value {
-	return valueOfMode(vm, cx, poll.Noop{}, x, false)
+	return valueOfMode(vm, cx, poll.Noop{}, x, engine.PanicOnOverflow)
 }
 
 // valueOfPrimitive converts a Go nil, bool, or numeric value into a value.Value without
@@ -387,18 +387,18 @@ func (vm *VM) pushContainer(id containerID) int {
 }
 
 // valueOfWith converts x into a JavaScript value in cx inside an interrupt-protected execution
-// boundary. When throwRangeError is true, an oversized *big.Int, string, or excessive container
-// size/nesting anywhere in x throws a JavaScript RangeError on cx instead of panicking.
-func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) value.Value {
-	return valueOfMode(vm, cx, cx, x, throwRangeError)
+// boundary. overflow applies to an oversized *big.Int or string, and to excessive container size or
+// nesting, anywhere in x.
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, overflow engine.OverflowMode) value.Value {
+	return valueOfMode(vm, cx, cx, x, overflow)
 }
 
-func valueOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, throwRangeError bool) value.Value {
+func valueOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, overflow engine.OverflowMode) value.Value {
 	if v, ok := valueOfPrimitive(x); ok {
 		return v
 	}
 	state := valueOfState{
-		throwRangeError: throwRangeError,
+		overflow: overflow,
 	}
 	return valueOfRecMode(vm, cx, p, x, &state)
 }
@@ -421,14 +421,14 @@ func valueOfRecMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
 		if poll.Enabled[P]() {
-			return cx.HostBigInt(x, state.throwRangeError)
+			return cx.HostBigInt(x, state.overflow)
 		}
-		return engine.HostBigIntValue(x)
+		return engine.HostBigIntUnpolled(x)
 	case string:
 		if poll.Enabled[P]() {
-			return cx.HostString(x, state.throwRangeError)
+			return cx.HostString(x, state.overflow)
 		}
-		return cx.HostStringValue(x)
+		return cx.HostStringUnpolled(x)
 	case []any, map[string]any:
 		return objectOfMode(vm, cx, p, x, state)
 	}
@@ -441,7 +441,7 @@ func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, 
 	case []any:
 		stepValueOf(state, cx, p, 1)
 		if int64(len(x)) > maxValueElements-state.steps {
-			if poll.Enabled[P]() && state.throwRangeError {
+			if poll.Enabled[P]() && state.overflow == engine.ThrowOnOverflow {
 				cx.ThrowRangeError("maximum value size exceeded")
 			}
 			panic("ekuma: ValueOf: maximum value size exceeded")
@@ -455,7 +455,7 @@ func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, 
 		if vm.hasSliceCycle(x) {
 			panic("ekuma: ValueOf: cyclic value")
 		}
-		pathIdx := enterContainerMode(vm, cx, p, containerID{}, state.throwRangeError)
+		pathIdx := enterContainerMode(vm, cx, p, containerID{}, state.overflow)
 		defer vm.leaveContainer(pathIdx)
 		//ekuma:bounded-alloc bounded by maxValueElements
 		elems := make([]value.Value, 0, min(len(x), poll.Interval))
@@ -481,13 +481,13 @@ func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, 
 func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x map[string]any, state *valueOfState) ([]value.PropKey, []value.Value) {
 	stepValueOf(state, cx, p, 1)
 	if int64(len(x)) > maxValueElements-state.steps {
-		if poll.Enabled[P]() && state.throwRangeError {
+		if poll.Enabled[P]() && state.overflow == engine.ThrowOnOverflow {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
 	if len(x) > 0 {
-		defer vm.leaveContainer(enterContainerMode(vm, cx, p, mapContainerID(x), state.throwRangeError))
+		defer vm.leaveContainer(enterContainerMode(vm, cx, p, mapContainerID(x), state.overflow))
 	}
 	initCap := min(len(x), poll.Interval)
 	//ekuma:bounded-alloc bounded by maxValueElements
@@ -515,9 +515,9 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 	for _, k := range keys {
 		stepValueOf(state, cx, p, 1)
 		if poll.Enabled[P]() {
-			propKeys = append(propKeys, cx.HostPropKey(k, state.throwRangeError))
+			propKeys = append(propKeys, cx.HostPropKey(k, state.overflow))
 		} else {
-			propKeys = append(propKeys, cx.HostPropKeyValue(k))
+			propKeys = append(propKeys, cx.HostPropKeyUnpolled(k))
 		}
 		propVals = append(propVals, valueOfRecMode(vm, cx, p, x[k], state))
 	}
@@ -544,10 +544,10 @@ func compareStringsMode[P poll.Mode](p P, pacer *poll.Pacer, a, b string) int {
 
 // enterContainerMode adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
-func enterContainerMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, _ P, id containerID, throwRangeError bool) int {
+func enterContainerMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, _ P, id containerID, overflow engine.OverflowMode) int {
 	vm.checkContainerCycle(id)
 	if len(vm.valuePath) >= limits.MaxValueDepth {
-		if poll.Enabled[P]() && throwRangeError {
+		if poll.Enabled[P]() && overflow == engine.ThrowOnOverflow {
 			cx.ThrowRangeError("maximum nesting depth exceeded")
 		}
 		panic("ekuma: ValueOf: nesting depth exceeded")
@@ -613,7 +613,7 @@ func funcOf(cx *engine.ExecutionContext, name string, f Func) value.Value {
 	if f == nil {
 		panic("ekuma: FuncOf: nil Func")
 	}
-	return value.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostStringText(name)), 0, nativeHostFunction, f))
+	return value.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostWTF8Unpolled(name)), 0, nativeHostFunction, f))
 }
 
 // nativeHostFunction leads to the code that makes its function objects.

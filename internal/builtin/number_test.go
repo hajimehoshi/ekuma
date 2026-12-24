@@ -177,13 +177,13 @@ func TestNumberBigIntOverflow(t *testing.T) {
 		{"2^100000", hugePos, math.Inf(1)},
 		{"-2^100000", hugeNeg, math.Inf(-1)},
 	} {
-		got := callNumber(cx.HostBigInt(tc.val, false))
+		got := callNumber(cx.HostBigInt(tc.val, engine.PanicOnOverflow))
 		if got != tc.want {
 			t.Errorf("Number(%s) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 
-	hugeVal := cx.HostBigInt(hugePos, false)
+	hugeVal := cx.HostBigInt(hugePos, engine.PanicOnOverflow)
 	cx.Run(func() {
 		if allocs := testing.AllocsPerRun(100, func() {
 			if got := cx.Call(numberCtor, value.Undefined, hugeVal).Number(); !math.IsInf(got, 1) {

@@ -98,7 +98,7 @@ func formatDateString(cx *engine.ExecutionContext, method string, tv float64) va
 	default:
 		panic("builtin: invalid Date format method")
 	}
-	return cx.HostString(s, true)
+	return cx.HostString(s, engine.ThrowOnOverflow)
 }
 
 var (

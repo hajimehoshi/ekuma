@@ -944,51 +944,75 @@ func (cx *ExecutionContext) templateObject(t *heap.TemplateSite) *heap.Object {
 	return o
 }
 
-// HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
+// OverflowMode tells what the conversion of a Go value that exceeds a size limit does.
+type OverflowMode uint8
+
+const (
+	// PanicOnOverflow panics, for a value that the Go caller is responsible for.
+	PanicOnOverflow OverflowMode = iota
+
+	// ThrowOnOverflow throws a RangeError.
+	ThrowOnOverflow
+)
+
+// mustFitHostString panics when n, the length of a string in bytes, exceeds
+// [limits.MaxStringLength].
+func mustFitHostString(n int) {
+	if n > limits.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", n, limits.MaxStringLength))
+	}
+}
+
+// checkHostStringLen throws or panics, as overflow tells, when n, the length of a string in bytes,
+// exceeds [limits.MaxStringLength].
+func (cx *ExecutionContext) checkHostStringLen(n int, overflow OverflowMode) {
+	if overflow == ThrowOnOverflow && n > limits.MaxStringLength {
+		cx.ThrowRangeError("invalid string length")
+	}
+	mustFitHostString(n)
+}
+
+// HostStringUnpolled returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
-func (cx *ExecutionContext) HostStringValue(s string) heap.Value {
-	bs := hostStringBackedText(s)
+func (cx *ExecutionContext) HostStringUnpolled(s string) heap.Value {
+	bs := hostWTF8BackedUnpolled(s)
 	if len(bs.Str) > shortstrings.MaxBytes && len(bs.Str) <= limits.MinDetachBackingBytes {
-		//ekuma:bounded-wtf8 valid UTF-8 from hostStringBackedText
+		//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8BackedUnpolled
 		return cx.NewStringUnpolled(wtf8.CloneUnpolled(wtf8.String(bs.Str)))
 	}
 	return cx.NewBackedStringUnpolled(bs)
 }
 
-// HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
+// HostPropKeyUnpolled returns the property key for the Go string s, which is taken to be UTF-8.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
-func (cx *ExecutionContext) HostPropKeyValue(s string) heap.PropKey {
-	return heap.RealmKeyOfStringUnpolled(cx.realmPart, HostStringText(s))
+func (cx *ExecutionContext) HostPropKeyUnpolled(s string) heap.PropKey {
+	return heap.RealmKeyOfStringUnpolled(cx.realmPart, HostWTF8Unpolled(s))
 }
 
-func hostStringBackedText(s string) wtf8.BackedString {
-	if len(s) > limits.MaxStringLength {
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
-	}
+// HostWTF8Unpolled returns the Go string s, which is taken to be UTF-8, as WTF-8.
+// It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
+func HostWTF8Unpolled(s string) wtf8.String {
+	//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8BackedUnpolled
+	return wtf8.String(hostWTF8BackedUnpolled(s).Str)
+}
+
+func hostWTF8BackedUnpolled(s string) wtf8.BackedString {
+	mustFitHostString(len(s))
 	bs := wtf8.FromValidUTF8Backed(poll.Noop{}, s)
-	if len(bs.Str) > limits.MaxStringLength {
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(bs.Str), limits.MaxStringLength))
-	}
+	mustFitHostString(len(bs.Str))
 	return bs
-}
-
-// HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.
-func HostStringText(s string) wtf8.String {
-	//ekuma:bounded-wtf8 valid UTF-8 from hostStringBackedText
-	return wtf8.String(hostStringBackedText(s).Str)
 }
 
 // StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) StringFromGo(s string) heap.Value {
-	return cx.HostString(s, false)
+	return cx.HostString(s, PanicOnOverflow)
 }
 
-// HostString returns the Go string s, which is taken to be UTF-8, as a value. When
-// throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength] bytes
-// throws a RangeError; otherwise it panics.
-func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) heap.Value {
-	bs := cx.hostWTF8Backed(s, throwOnOverflow)
+// HostString returns the Go string s, which is taken to be UTF-8, as a value. overflow applies
+// when the encoded string exceeds [limits.MaxStringLength] bytes.
+func (cx *ExecutionContext) HostString(s string, overflow OverflowMode) heap.Value {
+	bs := cx.hostWTF8Backed(s, overflow)
 	if len(bs.Str) > shortstrings.MaxBytes && len(bs.Str) <= limits.MinDetachBackingBytes {
 		var poller poll.Poller
 		if cx.entered.Load() > 0 || cx.canPoll() {
@@ -1001,35 +1025,20 @@ func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) heap.Valu
 }
 
 // HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.
-// When throwOnOverflow is true, a string whose encoded form exceeds [limits.MaxStringLength]
-// bytes throws a RangeError; otherwise it panics.
-func (cx *ExecutionContext) HostPropKey(s string, throwOnOverflow bool) heap.PropKey {
-	return cx.KeyOfString(cx.hostWTF8(s, throwOnOverflow))
-}
-
-func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String {
+// overflow applies when the encoded string exceeds [limits.MaxStringLength] bytes.
+func (cx *ExecutionContext) HostPropKey(s string, overflow OverflowMode) heap.PropKey {
 	//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8Backed
-	return wtf8.String(cx.hostWTF8Backed(s, throwOnOverflow).Str)
+	return cx.KeyOfString(wtf8.String(cx.hostWTF8Backed(s, overflow).Str))
 }
 
-func (cx *ExecutionContext) hostWTF8Backed(s string, throwOnOverflow bool) wtf8.BackedString {
-	if len(s) > limits.MaxStringLength {
-		if throwOnOverflow {
-			cx.ThrowRangeError("invalid string length")
-		}
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), limits.MaxStringLength))
-	}
+func (cx *ExecutionContext) hostWTF8Backed(s string, overflow OverflowMode) wtf8.BackedString {
+	cx.checkHostStringLen(len(s), overflow)
 	var poller poll.Poller
 	if cx.entered.Load() > 0 || cx.canPoll() {
 		poller = cx
 	}
 	bs := wtf8.FromValidUTF8Backed(poller, s)
-	if len(bs.Str) > limits.MaxStringLength {
-		if throwOnOverflow {
-			cx.ThrowRangeError("invalid string length")
-		}
-		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(bs.Str), limits.MaxStringLength))
-	}
+	cx.checkHostStringLen(len(bs.Str), overflow)
 	return bs
 }
 

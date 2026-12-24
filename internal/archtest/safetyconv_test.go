@@ -838,7 +838,7 @@ var bigIntConstructorUsers = map[string]string{
 	"runtime/engine.ExecutionContext.NewBigIntInt64":  "checked wrapper: calls CheckBigIntBits when below MaxBigInt64Bits",
 	"runtime/engine.ExecutionContext.NewBigIntUint64": "checked wrapper: calls CheckBigIntBits",
 	"runtime/engine.ExecutionContext.HostBigInt":      "checked wrapper: calls CheckBigIntBits before BigIntFromInt64 or NewBigInt",
-	"runtime/engine.HostBigIntValue":                  "checked wrapper: panics above MaxBigIntBits",
+	"runtime/engine.HostBigIntUnpolled":               "checked wrapper: panics above MaxBigIntBits",
 	"runtime/engine.ExecutionContext.makeBigIntInto":  "calls CheckBigIntBits before NewBigIntFromWords or AccumulateBigInt",
 	"runtime/engine.ExecutionContext.addSubBigInts":   "calls CheckBigIntBits before NewBigInt",
 	"runtime/engine.ExecutionContext.mulBigInts":      "returns 0n or calls CheckBigIntBits before NewBigInt",

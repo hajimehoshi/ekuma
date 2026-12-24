@@ -433,7 +433,7 @@ func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Modul
 			}
 			return cx.realm.parseJSON(cx, bs)
 		}
-		return cx.Call(cx.Intrinsic(heap.IntrinsicJSONParse), heap.Undefined, cx.HostString(src, true))
+		return cx.Call(cx.Intrinsic(heap.IntrinsicJSONParse), heap.Undefined, cx.HostString(src, ThrowOnOverflow))
 	})
 	if err != nil {
 		return nil, err

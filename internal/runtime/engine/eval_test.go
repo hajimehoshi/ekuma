@@ -90,7 +90,7 @@ func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 				makeNested() { return () => () => import("./dep.mjs"); },
 				makeDirectEval() { return () => eval('import("./dep.mjs")'); },
 			}))()
-		`, true))
+		`, engine.ThrowOnOverflow))
 	})
 	if !ok {
 		t.Fatal("EvalInRealm failed to create factory")
@@ -163,7 +163,7 @@ func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 	calls = nil
 	var failFactory heap.Value
 	cx.Run(func() {
-		failFactory, ok = cx.EvalInRealm(other.RealmRef(), cx.HostString(`(() => () => () => import("./fail.mjs"))()`, true))
+		failFactory, ok = cx.EvalInRealm(other.RealmRef(), cx.HostString(`(() => () => () => import("./fail.mjs"))()`, engine.ThrowOnOverflow))
 	})
 	if !ok {
 		t.Fatal("EvalInRealm failed to create failFactory")
@@ -351,7 +351,7 @@ func TestClosureScriptCapturePreservesActiveScriptOrModule(t *testing.T) {
 						makeGetter() { return () => getterObj.p; },
 					};
 				})()
-			`, true))
+			`, engine.ThrowOnOverflow))
 		})
 		if !ok {
 			t.Fatal("EvalInRealm failed to create factory")
@@ -467,7 +467,7 @@ func TestClosureScriptCaptureDoesNotPinDiscardedContainers(t *testing.T) {
 					makeEval() { return () => (0, eval)("1"); },
 					makePlain() { return () => 123; },
 				}))()
-			`, true))
+			`, engine.ThrowOnOverflow))
 		})
 		if !ok {
 			t.Fatal("EvalInRealm failed to create factory")
@@ -515,7 +515,7 @@ func TestClosureScriptCaptureDoesNotPinDiscardedContainers(t *testing.T) {
 				(() => ({
 					makeImport() { return () => import("./dep.mjs"); },
 				}))()
-			`, true))
+			`, engine.ThrowOnOverflow))
 		})
 		if !ok {
 			t.Fatal("EvalInRealm failed to create factory")
@@ -577,7 +577,7 @@ func TestClosureScriptCaptureDoesNotPinDiscardedContainers(t *testing.T) {
 					(() => ({
 						makeImport() { return () => import("./dep.mjs"); },
 					}))()
-				`, true))
+				`, engine.ThrowOnOverflow))
 			})
 			if !ok {
 				t.Fatal("EvalInRealm failed in temporary realm")
@@ -655,7 +655,7 @@ func TestClosureScriptCaptureBoundedInSingleEvaluate(t *testing.T) {
 				makeImport() { return () => import("./dep.mjs"); },
 				makeEval() { return () => (0, eval)("1"); },
 			}))()
-		`, true))
+		`, engine.ThrowOnOverflow))
 	})
 	if !ok {
 		t.Fatal("EvalInRealm failed to create factory")
@@ -791,7 +791,7 @@ func TestDefaultClassConstructorScriptOrModule(t *testing.T) {
 					},
 				};
 			})()
-		`, true))
+		`, engine.ThrowOnOverflow))
 		if ok {
 			nullBase = cx.Get(helpers.Object(), heap.NamedKey(cx.Intern("NullSuper")))
 			nullAddInit = cx.Get(helpers.Object(), heap.NamedKey(cx.Intern("addNullInit")))

@@ -667,17 +667,17 @@ func TestBigIntBitLenOverflowAndLimits(t *testing.T) {
 	ok128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
 	over128 := new(big.Int).Lsh(big.NewInt(1), 128)
 	if v, err := callInContext(cx, func() heap.Value {
-		return cx.HostBigInt(ok128, true)
+		return cx.HostBigInt(ok128, engine.ThrowOnOverflow)
 	}); err != nil {
-		t.Errorf("HostBigInt(128-bit, true): unexpected error: %v", err)
+		t.Errorf("HostBigInt(128-bit, ThrowOnOverflow): unexpected error: %v", err)
 	} else if v.BigInt().Cmp(ok128) != 0 {
-		t.Errorf("HostBigInt(128-bit, true) = %v, want %v", v.BigInt(), ok128)
+		t.Errorf("HostBigInt(128-bit, ThrowOnOverflow) = %v, want %v", v.BigInt(), ok128)
 	}
 	assertRangeError(t, cx, "NewBigInt(129-bit)", func() {
 		cx.NewBigInt(over128)
 	})
-	assertRangeError(t, cx, "HostBigInt(129-bit, true)", func() {
-		cx.HostBigInt(over128, true)
+	assertRangeError(t, cx, "HostBigInt(129-bit, ThrowOnOverflow)", func() {
+		cx.HostBigInt(over128, engine.ThrowOnOverflow)
 	})
 
 	// Huge word-count boundaries covering MaxBigIntBits+1 and 2^31 bits (which overflows 32-bit int
@@ -713,14 +713,14 @@ func TestBigIntBitLenOverflowAndLimits(t *testing.T) {
 			huge := new(big.Int).SetBits(words)
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			assertPanics(t, "HostBigIntValue", func() {
-				engine.HostBigIntValue(huge)
+			assertPanics(t, "HostBigIntUnpolled", func() {
+				engine.HostBigIntUnpolled(huge)
 			})
-			assertPanics(t, "HostBigInt(false)", func() {
-				cx.HostBigInt(huge, false)
+			assertPanics(t, "HostBigInt(PanicOnOverflow)", func() {
+				cx.HostBigInt(huge, engine.PanicOnOverflow)
 			})
-			assertRangeError(t, cx, "HostBigInt(true)", func() {
-				cx.HostBigInt(huge, true)
+			assertRangeError(t, cx, "HostBigInt(ThrowOnOverflow)", func() {
+				cx.HostBigInt(huge, engine.ThrowOnOverflow)
 			})
 			assertRangeError(t, cx, "NewBigInt", func() {
 				cx.NewBigInt(huge)
@@ -733,14 +733,14 @@ func TestHostBigIntCanceledContext(t *testing.T) {
 	large := new(big.Int).Lsh(big.NewInt(1), 1<<20)
 	cause := errors.New("canceled before HostBigInt copy")
 
-	for _, throwOnOverflow := range []bool{false, true} {
+	for _, overflow := range []engine.OverflowMode{engine.PanicOnOverflow, engine.ThrowOnOverflow} {
 		cx, _ := engine.NewExecutionContext(nil)
 		f := cx.NewFunction("hostBigInt", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
 			cx.Interrupt(cause)
-			return cx.HostBigInt(large, throwOnOverflow)
+			return cx.HostBigInt(large, overflow)
 		})
 		if _, err := cx.HostCall(f, heap.Undefined, nil); !errors.Is(err, cause) {
-			t.Errorf("HostBigInt(throwOnOverflow=%t) with canceled context: got %v, want %v", throwOnOverflow, err, cause)
+			t.Errorf("HostBigInt(overflow=%d) with canceled context: got %v, want %v", overflow, err, cause)
 		}
 	}
 
@@ -750,8 +750,8 @@ func TestHostBigIntCanceledContext(t *testing.T) {
 	srcNeg := new(big.Int).Neg(large)
 	var gotPos, gotNeg heap.Value
 	f := cx.NewFunction("copy", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
-		gotPos = cx.HostBigInt(srcPos, true)
-		gotNeg = cx.HostBigInt(srcNeg, false)
+		gotPos = cx.HostBigInt(srcPos, engine.ThrowOnOverflow)
+		gotNeg = cx.HostBigInt(srcNeg, engine.PanicOnOverflow)
 		return heap.Undefined
 	})
 	if _, err := cx.HostCall(f, heap.Undefined, nil); err != nil {

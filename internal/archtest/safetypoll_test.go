@@ -3308,12 +3308,10 @@ func TestPollingAPINaming(t *testing.T) {
 // that may call *Unpolled helpers (context-free API paths, fixed-constant keys, or error formatting).
 var unpolledCallerAllowlist = map[string]string{
 	"runtime/internal/heap.RealmPart.Define":               "builtin initialization defines properties on fixed-name builtin functions",
-	"runtime/engine.ExecutionContext.HostStringValue":      "context-free host API string conversion",
 	"runtime/internal/heap.RealmFlushPendingGlobals":       "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmAppendCanonicalGlobalKeys": "materializes fixed built-in global names",
 	"runtime/engine.ExecutionContext.FillBuiltinGlobal":    "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.FillBinaryGlobal":     "builtin initialization with fixed name",
-	"runtime/engine.ExecutionContext.HostPropKeyValue":     "context-free host API string key conversion",
 	"runtime/engine.ExecutionContext.NewFunction":          "context-free host API function creation",
 	"builtin.initThrowTypeError":                           "builtin initialization freezes %ThrowTypeError% with fixed empty name",
 	"builtin.method":                                       "builtin initialization helper with constant name",
