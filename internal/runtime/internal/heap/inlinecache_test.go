@@ -119,7 +119,7 @@ func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
 	)
 
 	var c heap.PropCache
-	// Seed c.first with a CacheOwn entry augmented with holder and next via RealmCacheInstanceShape.
+	// Seed c.first with a CacheOwn entry that also has the prototype and the shape of instances.
 	heap.RealmCacheOwn(r, &c, heap.ObjectShape(proto), 3)
 	heap.RealmCacheInstanceShape(r, &c, proto, heap.ObjectShape(own))
 
@@ -128,14 +128,10 @@ func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
 	if val.Number() != 42 {
 		t.Errorf("ReadNamedSlot = %v, want 42", val.Number())
 	}
-	if c.First().Holder() != nil {
-		t.Errorf("CacheOwn entry retained stale holder %p", c.First().Holder())
-	}
-	if c.First().Ref() != nil {
-		t.Errorf("CacheOwn entry retained stale ref %p", c.First().Ref())
-	}
-	if c.First().Next() != nil {
-		t.Errorf("CacheOwn entry retained stale next %p", c.First().Next())
+	var want heap.CacheEntry
+	want.SetOwn(heap.ObjectShape(own), l.Prop().Slot())
+	if *c.First() != want {
+		t.Errorf("CacheOwn entry = %+v, want %+v", *c.First(), want)
 	}
 }
 
@@ -162,56 +158,71 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		return e
 	}
 
+	// Each setter has to leave a dirty entry as it leaves a new one.
 	t.Run("CacheEntrySetters", func(t *testing.T) {
 		epoch := heap.SpaceProtoEpoch(r.Space) + 5
-
-		e := makeDirty()
-		e.SetOwn(heap.ObjectShape(objB), 2)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheOwn || e.Slot() != 2 ||
-			e.Holder() != nil || e.Next() != nil || e.Ref() != nil || e.Epoch() != 0 {
-			t.Errorf("SetOwn left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetInheritedOwn(heap.ObjectShape(objB), 3, epoch)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheOwn || e.Slot() != 3 || e.Epoch() != epoch ||
-			e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
-			t.Errorf("SetInheritedOwn left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetOwnGetter(heap.ObjectShape(objB), 4)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheOwnGetter || e.Slot() != 4 ||
-			e.Holder() != nil || e.Next() != nil || e.Ref() != nil || e.Epoch() != 0 {
-			t.Errorf("SetOwnGetter left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetProto(heap.ObjectShape(objB), &dummyVal, epoch)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheProto || e.Ref() != &dummyVal || e.Epoch() != epoch ||
-			e.Holder() != nil || e.Next() != nil || e.Slot() != 0 {
-			t.Errorf("SetProto left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetGetter(heap.ObjectShape(objB), objB, epoch)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheGetter || e.Holder() != objB || e.Epoch() != epoch ||
-			e.Next() != nil || e.Ref() != nil || e.Slot() != 0 {
-			t.Errorf("SetGetter left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetSetter(heap.ObjectShape(objB), objB, epoch)
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheSetter || e.Holder() != objB || e.Epoch() != epoch ||
-			e.Next() != nil || e.Ref() != nil || e.Slot() != 0 {
-			t.Errorf("SetSetter left stale fields: %+v", e)
-		}
-
-		e = makeDirty()
-		e.SetAdd(heap.ObjectShape(objA), heap.ObjectShape(objB), epoch)
-		if e.Shape() != heap.ObjectShape(objA) || e.Kind() != heap.CacheAdd || e.Next() != heap.ObjectShape(objB) || e.Epoch() != epoch ||
-			e.Holder() != nil || e.Ref() != nil || e.Slot() != 0 {
-			t.Errorf("SetAdd left stale fields: %+v", e)
+		shapeA, shapeB := heap.ObjectShape(objA), heap.ObjectShape(objB)
+		for _, tt := range []struct {
+			name string
+			set  func(e *heap.CacheEntry)
+			ok   func(e *heap.CacheEntry) bool
+		}{
+			{
+				name: "SetOwn",
+				set:  func(e *heap.CacheEntry) { e.SetOwn(shapeB, 2) },
+				ok:   func(e *heap.CacheEntry) bool { return e.Kind() == heap.CacheOwn && e.Slot() == 2 },
+			},
+			{
+				name: "SetInstanceof",
+				set:  func(e *heap.CacheEntry) { e.SetInstanceof(shapeB, 3, objB, epoch) },
+				ok: func(e *heap.CacheEntry) bool {
+					return e.Kind() == heap.CacheOwn && e.Slot() == 3 && e.InstanceofConstructor() == objB && e.Epoch() == epoch
+				},
+			},
+			{
+				name: "SetOwnGetter",
+				set:  func(e *heap.CacheEntry) { e.SetOwnGetter(shapeB, 4) },
+				ok:   func(e *heap.CacheEntry) bool { return e.Kind() == heap.CacheOwnGetter && e.Slot() == 4 },
+			},
+			{
+				name: "SetProto",
+				set:  func(e *heap.CacheEntry) { e.SetProto(shapeB, &dummyVal, epoch) },
+				ok: func(e *heap.CacheEntry) bool {
+					return e.Kind() == heap.CacheProto && e.Ref() == &dummyVal && e.Epoch() == epoch
+				},
+			},
+			{
+				name: "SetGetter",
+				set:  func(e *heap.CacheEntry) { e.SetGetter(shapeB, objB, epoch) },
+				ok: func(e *heap.CacheEntry) bool {
+					return e.Kind() == heap.CacheGetter && e.Getter() == objB && e.Epoch() == epoch
+				},
+			},
+			{
+				name: "SetSetter",
+				set:  func(e *heap.CacheEntry) { e.SetSetter(shapeB, objB, epoch) },
+				ok: func(e *heap.CacheEntry) bool {
+					return e.Kind() == heap.CacheSetter && e.Setter() == objB && e.Epoch() == epoch
+				},
+			},
+			{
+				name: "SetAdd",
+				set:  func(e *heap.CacheEntry) { e.SetAdd(shapeB, shapeA, epoch) },
+				ok: func(e *heap.CacheEntry) bool {
+					return e.Kind() == heap.CacheAdd && e.AddedShape() == shapeA && e.Epoch() == epoch
+				},
+			},
+		} {
+			var want heap.CacheEntry
+			tt.set(&want)
+			if want.Shape() != shapeB || !tt.ok(&want) {
+				t.Errorf("%s recorded %+v", tt.name, want)
+			}
+			got := makeDirty()
+			tt.set(&got)
+			if got != want {
+				t.Errorf("%s left stale fields: %+v, want %+v", tt.name, got, want)
+			}
 		}
 	})
 
@@ -246,9 +257,10 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 			t.Errorf("GetVWithoutCall = (%v, %t), want (undefined, true)", val, ok)
 		}
 		e := c.First()
-		if e.Shape() != heap.ObjectShape(objB) || e.Kind() != heap.CacheProto || e.Ref() == nil ||
-			e.Holder() != nil || e.Next() != nil || e.Slot() != 0 {
-			t.Errorf("GetVWithoutCall absent entry retained stale fields: %+v", *e)
+		var want heap.CacheEntry
+		want.SetProto(heap.ObjectShape(objB), e.Ref(), heap.SpaceProtoEpoch(r.Space))
+		if e.Ref() == nil || *e != want {
+			t.Errorf("GetVWithoutCall absent entry = %+v, want %+v", *e, want)
 		}
 	})
 
@@ -263,6 +275,15 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 			heap.SpaceAdd(r.Space, ctor, r.Key(heap.KeyPrototype), heap.ObjectValue(objA), heap.FlagsData)
 			return ctor
 		}
+		instanceofEntry := func(ctor *heap.Object) heap.CacheEntry {
+			p, ok := heap.ObjectShape(ctor).Lookup(r.Key(heap.KeyPrototype))
+			if !ok {
+				t.Fatal("prototype property missing")
+			}
+			var e heap.CacheEntry
+			e.SetInstanceof(heap.ObjectShape(ctor), p.Slot(), ctor, heap.SpaceProtoEpoch(r.Space))
+			return e
+		}
 		ctor1 := makeCtor(nil)
 		ctor2 := makeCtor(keyY)
 
@@ -273,25 +294,21 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		if slot := heap.RealmOwnFunctionPrototypeSlot(r, ctor1, &c); slot == nil || heap.ValueRawObject(*slot) != objA {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor1) = %v, want objA", slot)
 		}
-		if e := c.First(); e.Shape() != heap.ObjectShape(ctor1) || e.Kind() != heap.CacheOwn ||
-			e.Holder() != ctor1 || e.Next() != nil || e.Ref() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained stale fields: %+v", *e)
+		if got, want := *c.First(), instanceofEntry(ctor1); got != want {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) recorded %+v, want %+v", got, want)
 		}
-		if c.Second().Shape() != nil || c.Second().Holder() != nil || c.Overflow() != nil {
+		if *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained unused second/overflow entries: second=%+v overflow=%v", *c.Second(), c.Overflow())
 		}
 
 		if slot := heap.RealmOwnFunctionPrototypeSlot(r, ctor2, &c); slot == nil || heap.ValueRawObject(*slot) != objA {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor2) = %v, want objA", slot)
 		}
-		if c.First().Shape() != heap.ObjectShape(ctor2) || c.First().Holder() != ctor2 {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor2) did not overwrite first: %+v", *c.First())
+		if got, want := *c.First(), instanceofEntry(ctor2); got != want {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) recorded %+v, want %+v", got, want)
 		}
-		if c.Second().Shape() != nil || c.Second().Holder() != nil || c.Overflow() != nil {
+		if *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor2) rotated old constructor into second/overflow: second=%+v overflow=%v", *c.Second(), c.Overflow())
-		}
-		if e := c.First(); e.Holder() != ctor2 || e.Next() != nil || e.Ref() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor2) retained stale fields: %+v", *e)
 		}
 	})
 }
@@ -315,8 +332,8 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	heap.RealmCacheAbsent(a, &pc, foreignNew)
 	heap.RealmCacheSetter(a, &pc, ownObj, foreignObj, foreignObj)
 	heap.RealmCacheRememberRead(a, &pc, foreignObj, foreignObj, foreignProp)
-	if pc.Shape() != nil || pc.Kind() != 0 {
-		t.Errorf("PropCache populated with foreign-realm shape: shape=%p kind=%d", pc.Shape(), pc.Kind())
+	if *pc.First() != (heap.CacheEntry{}) {
+		t.Errorf("PropCache populated with foreign-realm shape: %+v", *pc.First())
 	}
 	if _, _, ok, _, _ := pc.LookupRead(a.Space, foreignObj); ok {
 		t.Errorf("PropCache.LookupRead matched foreign-realm object")
@@ -324,8 +341,8 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 
 	heap.RealmCacheOwn(a, &pc, heap.ObjectShape(ownObj), 0)
 	heap.RealmCacheInstanceShape(a, &pc, foreignObj, foreignNew)
-	if pc.Holder() != nil || pc.Next() != nil {
-		t.Errorf("RealmCacheInstanceShape populated foreign prototype/shape: holder=%p next=%p", pc.Holder(), pc.Next())
+	if e := pc.First(); e.InstanceProto() != nil || e.InstanceShape() != nil {
+		t.Errorf("RealmCacheInstanceShape populated foreign prototype/shape: proto=%p shape=%p", e.InstanceProto(), e.InstanceShape())
 	}
 
 	var ioCache heap.PropCache
@@ -336,8 +353,8 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	if slot := heap.RealmOwnFunctionPrototypeSlot(a, ctorWithForeignProto, &ioCache); slot == nil || heap.ValueRawObject(*slot) != foreignObj {
 		t.Fatalf("RealmOwnFunctionPrototypeSlot = %v, want foreignObj", slot)
 	}
-	if ioCache.Shape() != nil || ioCache.Holder() != nil {
-		t.Errorf("RealmOwnFunctionPrototypeSlot cached constructor with foreign prototype: shape=%p holder=%p", ioCache.Shape(), ioCache.Holder())
+	if *ioCache.First() != (heap.CacheEntry{}) {
+		t.Errorf("RealmOwnFunctionPrototypeSlot cached constructor with foreign prototype: %+v", *ioCache.First())
 	}
 
 	var gc heap.GlobalCache

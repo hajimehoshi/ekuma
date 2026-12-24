@@ -18,7 +18,7 @@ const (
 	// CacheProto: ref points to an inherited data slot or the undefined slot for a cached miss.
 	CacheProto
 
-	// CacheGetter and CacheSetter: holder is the function to call.
+	// CacheGetter and CacheSetter: holder is the inherited accessor function to call.
 	CacheGetter
 	CacheSetter
 
@@ -34,29 +34,115 @@ const (
 )
 
 // CacheEntry is what an inline cache remembers about one receiver shape.
+// The meaning of slot, holder and next depends on kind, so each use has an accessor of its own.
 type CacheEntry struct {
 	// shape is the shape of the receiver the entry is valid for.
 	shape *Shape
 	kind  uint8
-	slot  int32
 
+	// slot is the slot of an own property, or the direct arity of a CacheSimpleCtor entry.
+	slot int32
+
+	// holder is the getter, the setter or the simple constructor of an entry of that kind.
+	// A CacheOwn entry for the prototype property of a constructor keeps the prototype here at
+	// an OpNew site, and the constructor at an OpInstanceof site.
 	holder *Object
 
 	// epoch is the value of [SpaceProtoEpoch] the entry was filled at.
 	epoch uint64
 
+	// next is the shape after the addition of a CacheAdd entry, the shape of the finished
+	// instances of a CacheSimpleCtor entry, or the initial shape of the instances of a CacheOwn
+	// entry at an OpNew site.
 	next *Shape
 
 	ref *Value
 }
 
-func (e *CacheEntry) Shape() *Shape   { return e.shape }
-func (e *CacheEntry) Kind() uint8     { return e.kind }
-func (e *CacheEntry) Slot() int32     { return e.slot }
-func (e *CacheEntry) Holder() *Object { return e.holder }
-func (e *CacheEntry) Epoch() uint64   { return e.epoch }
-func (e *CacheEntry) Next() *Shape    { return e.next }
-func (e *CacheEntry) Ref() *Value     { return e.ref }
+func (e *CacheEntry) Shape() *Shape { return e.shape }
+func (e *CacheEntry) Kind() uint8   { return e.kind }
+func (e *CacheEntry) Epoch() uint64 { return e.epoch }
+
+// Slot returns the slot of the own property that e locates.
+func (e *CacheEntry) Slot() int32 { return e.slot }
+
+// Ref returns the inherited data slot of a CacheProto entry.
+func (e *CacheEntry) Ref() *Value { return e.ref }
+
+// Getter returns the inherited getter of a CacheGetter entry.
+func (e *CacheEntry) Getter() *Object {
+	if ValidateExec && e.kind != CacheGetter {
+		panic("storage: Getter on non-CacheGetter entry")
+	}
+	return e.holder
+}
+
+// Setter returns the inherited setter of a CacheSetter entry.
+func (e *CacheEntry) Setter() *Object {
+	if ValidateExec && e.kind != CacheSetter {
+		panic("storage: Setter on non-CacheSetter entry")
+	}
+	return e.holder
+}
+
+// AddedShape returns the shape of the receiver after the addition of a CacheAdd entry.
+func (e *CacheEntry) AddedShape() *Shape {
+	if ValidateExec && e.kind != CacheAdd {
+		panic("storage: AddedShape on non-CacheAdd entry")
+	}
+	return e.next
+}
+
+// InstanceProto returns the prototype that [CacheEntry.InstanceShape] is for, or nil.
+// e must be a CacheOwn entry of an OpNew site.
+func (e *CacheEntry) InstanceProto() *Object {
+	if ValidateExec && e.kind != CacheOwn {
+		panic("storage: InstanceProto on non-CacheOwn entry")
+	}
+	return e.holder
+}
+
+// InstanceShape returns the initial shape of the instances, or nil if it is not known.
+// e must be a CacheOwn entry of an OpNew site.
+func (e *CacheEntry) InstanceShape() *Shape {
+	if ValidateExec && e.kind != CacheOwn {
+		panic("storage: InstanceShape on non-CacheOwn entry")
+	}
+	return e.next
+}
+
+// InstanceofConstructor returns the non-bound function whose prototype property e locates, or nil.
+// e must be an entry of an OpInstanceof site.
+func (e *CacheEntry) InstanceofConstructor() *Object {
+	if ValidateExec && e.kind != cacheNone && e.kind != CacheOwn {
+		panic("storage: InstanceofConstructor on an entry of another site")
+	}
+	return e.holder
+}
+
+// SimpleConstructor returns the constructor of a CacheSimpleCtor entry.
+func (e *CacheEntry) SimpleConstructor() *Object {
+	if ValidateExec && e.kind != CacheSimpleCtor {
+		panic("storage: SimpleConstructor on non-CacheSimpleCtor entry")
+	}
+	return e.holder
+}
+
+// FinalShape returns the shape of the finished instances of a CacheSimpleCtor entry.
+func (e *CacheEntry) FinalShape() *Shape {
+	if ValidateExec && e.kind != CacheSimpleCtor {
+		panic("storage: FinalShape on non-CacheSimpleCtor entry")
+	}
+	return e.next
+}
+
+// DirectArity returns the direct-parameter field count of a CacheSimpleCtor entry.
+func (e *CacheEntry) DirectArity() int32 {
+	if ValidateExec && e.kind != CacheSimpleCtor {
+		panic("storage: DirectArity on non-CacheSimpleCtor entry")
+	}
+	return e.slot
+}
 
 // setOwn records an own property at slot for shape s.
 func (e *CacheEntry) setOwn(s *Shape, slot int32) {
@@ -71,14 +157,14 @@ func (e *CacheEntry) setOwn(s *Shape, slot int32) {
 	}
 }
 
-// setInheritedOwn records an own property at slot for shape s and optional non-bound
-// constructor holder that also depends on prototype-chain invariants at epoch.
-func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, holder *Object, epoch uint64) {
+// setInstanceof records the own prototype property at slot of constructors of shape s, which also
+// depends on prototype-chain invariants at epoch. ctor is the constructor, or nil if it is bound.
+func (e *CacheEntry) setInstanceof(s *Shape, slot int32, ctor *Object, epoch uint64) {
 	*e = CacheEntry{
 		shape:  s,
 		kind:   CacheOwn,
 		slot:   slot,
-		holder: holder,
+		holder: ctor,
 		epoch:  epoch,
 	}
 	if s.private {
@@ -301,17 +387,9 @@ type PropCache struct {
 func (c *PropCache) First() *CacheEntry  { return &c.first }
 func (c *PropCache) Second() *CacheEntry { return &c.second }
 
-func (c *PropCache) Shape() *Shape   { return c.first.shape }
-func (c *PropCache) Kind() uint8     { return c.first.kind }
-func (c *PropCache) Slot() int32     { return c.first.slot }
-func (c *PropCache) Holder() *Object { return c.first.holder }
-func (c *PropCache) Epoch() uint64   { return c.first.epoch }
-func (c *PropCache) Next() *Shape    { return c.first.next }
-func (c *PropCache) Ref() *Value     { return c.first.ref }
-
 func (c *PropCache) setOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
-func (c *PropCache) setInheritedOwn(s *Shape, slot int32, holder *Object, epoch uint64) {
-	c.first.setInheritedOwn(s, slot, holder, epoch)
+func (c *PropCache) setInstanceof(s *Shape, slot int32, ctor *Object, epoch uint64) {
+	c.first.setInstanceof(s, slot, ctor, epoch)
 	// OpInstanceof sites only consult c.first; drop unused entries so old constructors are not retained.
 	c.second = CacheEntry{}
 	c.reads = nil
@@ -334,7 +412,6 @@ func (c *PropCache) setInstanceShape(proto *Object, next *Shape) {
 		c.second = CacheEntry{}
 	}
 }
-func (c *PropCache) AddTo(o *Object, v Value) { c.first.AddTo(o, v) }
 
 // Entry returns the inline entry for s, or nil on a miss.
 func (c *PropCache) Entry(s *Shape) *CacheEntry {

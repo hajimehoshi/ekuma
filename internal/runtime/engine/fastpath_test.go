@@ -179,9 +179,11 @@ var fastPathMethods = map[string]bool{
 	"First":  true,
 	"Second": true,
 
-	"Holder": true,
-	"Epoch":  true,
-	"Next":   true,
+	"Holder":                true,
+	"Epoch":                 true,
+	"Getter":                true,
+	"AddedShape":            true,
+	"InstanceofConstructor": true,
 
 	// The property storage of an object.
 	"Kind": true,

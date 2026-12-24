@@ -408,7 +408,7 @@ func (cx *ExecutionContext) checkSimpleNewWrapper(c *heap.FuncProto, ctor, proto
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], nw.Global(), false)
 	newPC := 1 + len(nw.Params())
-	rcx.checkReadHit(c, newPC, heap.RawObjectValue(ctor), cx.Key(heap.KeyPrototype), heap.ObjectRaw(ctor).SlotRef(int(nw.Site().Slot())))
+	rcx.checkReadHit(c, newPC, heap.RawObjectValue(ctor), cx.Key(heap.KeyPrototype), heap.ObjectRaw(ctor).SlotRef(int(nw.Site().First().Slot())))
 	rcx.checkSimpleCtorInstance(c, newPC, fnCode, ctor, root, proto, finalShape, inst)
 }
 

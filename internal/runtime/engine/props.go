@@ -264,7 +264,7 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 		if e.Shape() != heap.ObjectShape(start) {
 			e = c.Second()
 		}
-		if e.Shape() == heap.ObjectShape(start) && e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(cx.space) && e.Holder() == heap.RealmIntrinsic(cx.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
+		if e.Shape() == heap.ObjectShape(start) && e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(cx.space) && e.Getter() == heap.RealmIntrinsic(cx.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 			n := float64(heap.TypedArrayLength(start))
 			if validateExec {
 				cx.checkTypedArrayLengthHit(nil, 0, v, n)
@@ -364,9 +364,9 @@ func (cx *ExecutionContext) GetVCached(v heap.Value, k heap.PropKey, c *Property
 					return *e.Ref()
 				case heap.CacheGetter:
 					if validateExec {
-						cx.checkGetterHit(nil, 0, v, k.Key(), e.Holder())
+						cx.checkGetterHit(nil, 0, v, k.Key(), e.Getter())
 					}
-					return cx.Call(e.Holder(), v)
+					return cx.Call(e.Getter(), v)
 				}
 			}
 			if e.Kind() == heap.CacheOwnGetter {

@@ -23,7 +23,7 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 		return heap.Value{}, false
 	}
 	fnCode := heap.ObjectFn(ctor).Code()
-	site := nw.Site()
+	site := nw.Site().First()
 	if heap.ObjectShape(ctor) != site.Shape() || site.Kind() != heap.CacheOwn {
 		return heap.Value{}, false
 	}
@@ -31,10 +31,10 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 	if !proto.IsObject() {
 		proto = heap.RawObjectValue(heap.RealmIntrinsic(fnCode.Realm(), heap.IntrinsicObjectPrototype))
 	}
-	if heap.ValueRawObject(proto) != site.Holder() || site.Next() == nil || site.Next().Realm() != fnCode.Realm() {
+	if heap.ValueRawObject(proto) != site.InstanceProto() || site.InstanceShape() == nil || site.InstanceShape().Realm() != fnCode.Realm() {
 		return heap.Value{}, false
 	}
-	shape := site.Next()
+	shape := site.InstanceShape()
 	if fnCode.Caches() == nil {
 		fnCode.Prepare()
 	}

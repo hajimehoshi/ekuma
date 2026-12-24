@@ -40,7 +40,8 @@ var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsS
 // with the functions outside heap that use them and how often they do.
 var unguardedUses = map[string]map[string]int{
 	"CacheEntry.AddTo": {
-		"agent.exec": 1,
+		"ExecutionContext.definePublicField": 1,
+		"agent.exec":                         2,
 	},
 	"CacheEntry.OwnValue": {
 		"ExecutionContext.GetVCached": 1,
@@ -92,10 +93,6 @@ var unguardedUses = map[string]map[string]int{
 	"PollerTruncateElements": {
 		"ExecutionContext.setArrayLength": 1,
 		"ExecutionContext.truncateArray":  1,
-	},
-	"PropCache.AddTo": {
-		"ExecutionContext.definePublicField": 1,
-		"agent.exec":                         1,
 	},
 	"RealmAddMappedElement": {
 		"ExecutionContext.newArguments": 1,
@@ -180,31 +177,30 @@ func TestInlineCacheBoundary(t *testing.T) {
 	t.Parallel()
 	allowedMethods := map[string]map[string]bool{
 		"PropCache": {
-			"AddTo":      true,
 			"Entry":      true,
 			"EntryPoly":  true,
-			"Epoch":      true,
 			"First":      true,
-			"Holder":     true,
-			"Kind":       true,
 			"LookupRead": true,
-			"Next":       true,
 			"Overflow":   true,
-			"Ref":        true,
 			"Second":     true,
-			"Shape":      true,
-			"Slot":       true,
 		},
 		"CacheEntry": {
-			"AddTo":    true,
-			"Epoch":    true,
-			"Holder":   true,
-			"Kind":     true,
-			"Next":     true,
-			"OwnValue": true,
-			"Ref":      true,
-			"Shape":    true,
-			"Slot":     true,
+			"AddTo":                 true,
+			"AddedShape":            true,
+			"DirectArity":           true,
+			"Epoch":                 true,
+			"FinalShape":            true,
+			"Getter":                true,
+			"InstanceProto":         true,
+			"InstanceShape":         true,
+			"InstanceofConstructor": true,
+			"Kind":                  true,
+			"OwnValue":              true,
+			"Ref":                   true,
+			"Setter":                true,
+			"Shape":                 true,
+			"SimpleConstructor":     true,
+			"Slot":                  true,
 		},
 		"GlobalCache": {
 			"Holder": true,

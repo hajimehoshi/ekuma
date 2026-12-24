@@ -238,16 +238,16 @@ func TestReadNamedSlotDoesNotDisplaceCacheOnUncachedPaths(t *testing.T) {
 
 	heap.RealmReadNamedSlot(engine.RealmPartOf(cx), a, a, pa, &c)
 	heap.RealmReadNamedSlot(engine.RealmPartOf(cx), b, b, pb, &c)
-	if c.Shape() != heap.ObjectShape(b) || c.Second().Shape() != heap.ObjectShape(a) || c.Overflow() != nil {
-		t.Fatalf("unexpected initial cache state: shape=%p second=%p overflow=%p", c.Shape(), c.Second().Shape(), c.Overflow())
+	if c.First().Shape() != heap.ObjectShape(b) || c.Second().Shape() != heap.ObjectShape(a) || c.Overflow() != nil {
+		t.Fatalf("unexpected initial cache state: shape=%p second=%p overflow=%p", c.First().Shape(), c.Second().Shape(), c.Overflow())
 	}
 
 	val, getter, displaced := heap.RealmReadNamedSlot(engine.RealmPartOf(cx), cObj, proto, pc, &c)
 	if !val.IsUndefined() || getter != nil || displaced {
 		t.Errorf("ReadNamedSlot on inherited setter-only accessor = (%v, %v, %v), want (undefined, nil, false)", val, getter, displaced)
 	}
-	if c.Shape() != heap.ObjectShape(b) || c.Second().Shape() != heap.ObjectShape(a) || c.Overflow() != nil {
-		t.Errorf("uncached ReadNamedSlot corrupted cache: shape=%p second=%p overflow=%p", c.Shape(), c.Second().Shape(), c.Overflow())
+	if c.First().Shape() != heap.ObjectShape(b) || c.Second().Shape() != heap.ObjectShape(a) || c.Overflow() != nil {
+		t.Errorf("uncached ReadNamedSlot corrupted cache: shape=%p second=%p overflow=%p", c.First().Shape(), c.Second().Shape(), c.Overflow())
 	}
 }
 

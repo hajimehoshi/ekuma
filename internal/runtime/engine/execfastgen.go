@@ -135,32 +135,32 @@ outer:
 					ag.active.checkGlobalHit(fp, int(i.C-1), fp.Keys()[code[i.C-1].B], g, true)
 				}
 				regs[i.A] = heap.Value{}
-				c := &fp.Caches()[code[pc].C]
+				e := fp.Caches()[code[pc].C].First()
 				o := heap.ValueRawObject(regs[i.B])
-				if o == nil || c.Shape() != heap.ObjectShape(o) {
+				if o == nil || e.Shape() != heap.ObjectShape(o) {
 					continue
 				}
-				if c.Kind() == heap.CacheOwnGetter || c.Kind() == heap.CacheGetter {
+				if e.Kind() == heap.CacheOwnGetter || e.Kind() == heap.CacheGetter {
 					// The binding is resolved. Dispatch the read with its own call site.
 					pc++
 					break
 				}
 				var v heap.Value
-				switch c.Kind() {
+				switch e.Kind() {
 				case heap.CacheOwn:
-					v = heap.ObjectRaw(o).Slot(int(c.Slot()))
+					v = heap.ObjectRaw(o).Slot(int(e.Slot()))
 				case heap.CacheOwnNum:
-					v = heap.Number(heap.ObjectRaw(o).NumSlot(int(c.Slot())))
+					v = heap.Number(heap.ObjectRaw(o).NumSlot(int(e.Slot())))
 				case heap.CacheProto:
-					if c.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
+					if e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
 						continue
 					}
-					v = *c.Ref()
+					v = *e.Ref()
 				default:
 					continue
 				}
 				if validateExec {
-					ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys()[code[pc].C], c.First())
+					ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys()[code[pc].C], e)
 				}
 				regs[i.A+1] = v
 				*g.Ref() = v
@@ -177,12 +177,12 @@ outer:
 				regs[i.A] = heap.Value{}
 				// A named read may supply the value of the assignment.
 				if n := &code[pc]; n.Op == bytecode.OpGetProp {
-					c := &fp.Caches()[n.C]
-					if o := heap.ValueRawObject(regs[n.B]); o != nil && c.Kind() == heap.CacheOwn && c.Shape() == heap.ObjectShape(o) {
+					e := fp.Caches()[n.C].First()
+					if o := heap.ValueRawObject(regs[n.B]); o != nil && e.Kind() == heap.CacheOwn && e.Shape() == heap.ObjectShape(o) {
 						if validateExec {
-							ag.active.checkEntryRead(fp, pc, regs[n.B], o, fp.Keys()[n.C], c.First())
+							ag.active.checkEntryRead(fp, pc, regs[n.B], o, fp.Keys()[n.C], e)
 						}
-						regs[n.A] = heap.ObjectRaw(o).Slot(int(c.Slot()))
+						regs[n.A] = heap.ObjectRaw(o).Slot(int(e.Slot()))
 						pc++
 					}
 				}
@@ -466,9 +466,9 @@ outer:
 					if e.Kind() == heap.CacheAdd && heap.ObjectHasProperties(o) && heap.ObjectKind(o) != heap.KindArray && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && !heap.ObjectIsProto(o) {
 						if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectSlotRoom(o) {
 							if validateExec {
-								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.Next())
+								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.AddedShape())
 							}
-							heap.ObjectRaw(o).SetShape(e.Next())
+							heap.ObjectRaw(o).SetShape(e.AddedShape())
 							heap.ObjectRaw(o).ExtendSlots(n + 1)
 							heap.ObjectRaw(o).SetSlot(n, regs[rhsReg])
 							continue
@@ -549,7 +549,7 @@ outer:
 					// shared or detached buffer is empty, so only an empty view of one passes the
 					// bounds check.
 					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && !t.IsLengthTracking() && t.ByteOffset()+heap.TypedArrayFixedLength(t)*t.ElementType().Size() <= len(t.ArrayBuffer().Bytes()) {
-						if heap.ObjectShape(o) == c.Shape() && c.Kind() == heap.CacheGetter && c.Epoch() == heap.SpaceProtoEpoch(&ag.space) && c.Holder() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
+						if e := c.First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && e.Getter() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 							if validateExec {
 								ag.active.checkTypedArrayLengthHit(fp, pc-1, regs[b], float64(heap.TypedArrayFixedLength(t)))
 							}
@@ -2950,9 +2950,9 @@ outer:
 					co = heap.ValueRawObject(regs[i.C])
 				}
 				if co != nil && !heap.PollerInterrupted(&ag.space.Poller) {
-					c := &fp.Caches()[code[pc].A]
-					if co == c.Holder() && heap.ObjectShape(co) == c.Shape() && c.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
-						if p := heap.ObjectRaw(co).Slot(int(c.Slot())); p.IsObject() {
+					e := fp.Caches()[code[pc].A].First()
+					if co == e.InstanceofConstructor() && heap.ObjectShape(co) == e.Shape() && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+						if p := heap.ObjectRaw(co).Slot(int(e.Slot())); p.IsObject() {
 							r, known := false, true
 							if o := regs[i.B]; o.IsObject() {
 								h := heap.ValueRawObject(o)
@@ -2983,7 +2983,7 @@ outer:
 							}
 							if known {
 								if validateExec {
-									ag.active.checkInstanceofHit(fp, pc-1, regs[i.B], co, c.Slot(), r)
+									ag.active.checkInstanceofHit(fp, pc-1, regs[i.B], co, e.Slot(), r)
 								}
 								regs[i.A] = heap.Bool(r)
 								pc++
@@ -3033,12 +3033,12 @@ outer:
 				}
 			case bytecode.OpDefineFieldK:
 				o := heap.ValueRawObject(regs[i.A])
-				if c := &fp.Caches()[i.B]; heap.ObjectShape(o) == c.Shape() && c.Kind() == heap.CacheAdd && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
+				if e := fp.Caches()[i.B].First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
 					if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectSlotRoom(o) {
 						if validateExec {
-							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
+							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
 						}
-						heap.ObjectRaw(o).SetShape(c.Next())
+						heap.ObjectRaw(o).SetShape(e.AddedShape())
 						heap.ObjectRaw(o).ExtendSlots(n + 1)
 						heap.ObjectRaw(o).SetSlot(n, regs[i.C])
 						continue
