@@ -26,5 +26,141 @@
       "test/built-ins/Error/prototype/stack/setter-non-string-value.js",
       "test/built-ins/Error/prototype/stack/setter-via-assignment.js"
     ]
+  },
+  {
+    "outcome": "fail",
+    "when": {
+      "unicode": ">=18.0.0"
+    },
+    "reason": "The pinned Test262 revision (3bdf15a6) generates these RegExp binary property escape tests from Unicode 17.0.0 data. Under Unicode 18.0.0, newly assigned code points, updated case-mapping/folding properties, emoji properties (including Extended_Pictographic), and identifier/punctuation/math properties change the matched code point sets.",
+    "paths": [
+      "test/built-ins/RegExp/property-escapes/generated/Alphabetic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Assigned.js",
+      "test/built-ins/RegExp/property-escapes/generated/Bidi_Mirrored.js",
+      "test/built-ins/RegExp/property-escapes/generated/Case_Ignorable.js",
+      "test/built-ins/RegExp/property-escapes/generated/Cased.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_Casefolded.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_Casemapped.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_Lowercased.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_NFKC_Casefolded.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_Titlecased.js",
+      "test/built-ins/RegExp/property-escapes/generated/Changes_When_Uppercased.js",
+      "test/built-ins/RegExp/property-escapes/generated/Diacritic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Emoji.js",
+      "test/built-ins/RegExp/property-escapes/generated/Emoji_Modifier_Base.js",
+      "test/built-ins/RegExp/property-escapes/generated/Emoji_Presentation.js",
+      "test/built-ins/RegExp/property-escapes/generated/Extended_Pictographic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Extender.js",
+      "test/built-ins/RegExp/property-escapes/generated/Grapheme_Base.js",
+      "test/built-ins/RegExp/property-escapes/generated/Grapheme_Extend.js",
+      "test/built-ins/RegExp/property-escapes/generated/ID_Continue.js",
+      "test/built-ins/RegExp/property-escapes/generated/ID_Start.js",
+      "test/built-ins/RegExp/property-escapes/generated/Ideographic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Lowercase.js",
+      "test/built-ins/RegExp/property-escapes/generated/Math.js",
+      "test/built-ins/RegExp/property-escapes/generated/Sentence_Terminal.js",
+      "test/built-ins/RegExp/property-escapes/generated/Soft_Dotted.js",
+      "test/built-ins/RegExp/property-escapes/generated/Terminal_Punctuation.js",
+      "test/built-ins/RegExp/property-escapes/generated/Unified_Ideograph.js",
+      "test/built-ins/RegExp/property-escapes/generated/Uppercase.js",
+      "test/built-ins/RegExp/property-escapes/generated/XID_Continue.js",
+      "test/built-ins/RegExp/property-escapes/generated/XID_Start.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "when": {
+      "unicode": ">=18.0.0"
+    },
+    "reason": "The pinned Test262 revision (3bdf15a6) generates these RegExp General_Category property escape tests from Unicode 17.0.0 data. Under Unicode 18.0.0, newly assigned code points move out of Unassigned/Other into their respective Letter, Mark, Number, Punctuation, and Symbol categories.",
+    "paths": [
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Cased_Letter.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Close_Punctuation.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Currency_Symbol.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Letter.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Letter_Number.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Lowercase_Letter.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Mark.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Math_Symbol.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Modifier_Letter.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Modifier_Symbol.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Nonspacing_Mark.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Number.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Open_Punctuation.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Other.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Letter.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Punctuation.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Symbol.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Punctuation.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Spacing_Mark.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Symbol.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Unassigned.js",
+      "test/built-ins/RegExp/property-escapes/generated/General_Category_-_Uppercase_Letter.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "when": {
+      "unicode": ">=18.0.0"
+    },
+    "reason": "The pinned Test262 revision (3bdf15a6) generates these RegExp Script property escape tests from Unicode 17.0.0 data. Under Unicode 18.0.0, newly assigned code points move out of Script=Unknown into their respective scripts.",
+    "paths": [
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Arabic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Armenian.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Common.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Cuneiform.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Devanagari.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Greek.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Han.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Hebrew.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Hiragana.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Inherited.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Katakana.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Khitan_Small_Script.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Latin.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Oriya.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Tangut.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_-_Unknown.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "when": {
+      "unicode": ">=18.0.0"
+    },
+    "reason": "The pinned Test262 revision (3bdf15a6) generates these RegExp Script_Extensions property escape tests from Unicode 17.0.0 data. Under Unicode 18.0.0, newly assigned code points and updated Script_Extensions assignments (such as U+0B83 and U+1CF5) change the matched code point sets.",
+    "paths": [
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Arabic.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Armenian.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Bengali.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Common.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Cuneiform.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Devanagari.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Greek.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Han.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Hebrew.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Hiragana.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Inherited.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Kannada.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Katakana.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Khitan_Small_Script.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Latin.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Malayalam.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Oriya.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Tangut.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Telugu.js",
+      "test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Unknown.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "when": {
+      "unicode": ">=18.0.0"
+    },
+    "reason": "The pinned Test262 revision (3bdf15a6) generates this String.prototype.toUpperCase/toLowerCase mapping table from Unicode 17.0.0 data. Under Unicode 18.0.0, new case mappings such as U+0277 (LATIN SMALL LETTER CLOSED OMEGA) to U+A7DD (LATIN CAPITAL LETTER CLOSED OMEGA) differ from the Unicode 17.0.0 table.",
+    "paths": [
+      "test/staging/sm/String/string-upper-lower-mapping.js"
+    ]
   }
 ]
