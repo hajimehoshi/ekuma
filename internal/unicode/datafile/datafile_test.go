@@ -14,11 +14,13 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
+	uversion "github.com/hajimehoshi/ekuma/internal/unicode/version"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -125,7 +127,53 @@ func TestUnicodeVersion(t *testing.T) {
 	if version.Lang(runtime.Version()) != goRelease {
 		t.Skipf("go.mod specifies %s, running %s", goRelease, runtime.Version())
 	}
-	if got, want := datafile.UnicodeVersion, unicode.Version; got != want {
-		t.Errorf("datafile.UnicodeVersion = %q, want %q from %s", got, want, runtime.Version())
+	if !slices.Contains(uversion.Supported(), unicode.Version) {
+		t.Errorf("unicode.Version %q from %s is not in version.Supported() %v", unicode.Version, runtime.Version(), uversion.Supported())
+	}
+	if got, want := uversion.Default().String(), unicode.Version; got != want {
+		t.Errorf("version.Default() = %q, want %q from %s", got, want, runtime.Version())
+	}
+}
+
+func TestUnicodeChecksums(t *testing.T) {
+	all := uversion.All()
+	if len(all) == 0 {
+		t.Fatal("version.All() is empty")
+	}
+
+	base := datafile.UnicodeChecksums(all[0])
+	if len(base) == 0 {
+		t.Fatalf("no checksums registered for %s", all[0])
+	}
+	if _, ok := base["ucd/PropList.txt"]; !ok {
+		t.Errorf("version %s missing ucd/PropList.txt checksum", all[0])
+	}
+
+	for _, ver := range all {
+		sums := datafile.UnicodeChecksums(ver)
+		if len(sums) != len(base) {
+			t.Errorf("version %s has %d checksums, want %d", ver, len(sums), len(base))
+		}
+		for path := range base {
+			sum, ok := sums[path]
+			if !ok {
+				t.Errorf("version %s missing checksum for %s", ver, path)
+				continue
+			}
+			if !datafile.ValidSHA256(sum) {
+				t.Errorf("version %s path %s has invalid SHA-256 %q", ver, path, sum)
+			}
+		}
+		for path := range sums {
+			if _, ok := base[path]; !ok {
+				t.Errorf("version %s has extra checksum for %s", ver, path)
+			}
+		}
+	}
+}
+
+func TestReadUnicodeVersionInvalid(t *testing.T) {
+	if _, err := datafile.ReadUnicodeVersion(uversion.Count, "ucd/UnicodeData.txt"); !errors.Is(err, uversion.ErrUnsupported) {
+		t.Errorf("ReadUnicodeVersion(Count, ...) err = %v, want %v", err, uversion.ErrUnsupported)
 	}
 }
