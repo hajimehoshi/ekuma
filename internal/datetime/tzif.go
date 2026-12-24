@@ -442,36 +442,19 @@ func parsePOSIXOffset(s string) (eastSec int, rest string, ok bool) {
 			s = s[1:]
 		}
 	}
-	h, rest, ok := parsePOSIXInt(s, 1, 2)
-	if !ok || h > 24 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
-		return 0, "", false
-	}
-	sec := h * 3600
-	if rest != "" && rest[0] == ':' {
-		var m int
-		m, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-		if !ok || m >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
-			return 0, "", false
-		}
-		sec += m * 60
-		if rest != "" && rest[0] == ':' {
-			var sc int
-			sc, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-			if !ok || sc >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
-				return 0, "", false
-			}
-			sec += sc
-		}
-	}
-	if sec > 24*3600 {
+	sec, rest, ok := parsePOSIXTime(s, 2, 24)
+	if !ok || sec > 24*3600 {
 		return 0, "", false
 	}
 	return sign * sec, rest, true
 }
 
 func parsePOSIXRuleTime(s string, v3 bool) (sec int, rest string, ok bool) {
+	if !v3 {
+		return parsePOSIXTime(s, 2, 24)
+	}
 	sign := 1
-	if v3 && s != "" {
+	if s != "" {
 		switch s[0] {
 		case '+':
 			s = s[1:]
@@ -480,34 +463,30 @@ func parsePOSIXRuleTime(s string, v3 bool) (sec int, rest string, ok bool) {
 			s = s[1:]
 		}
 	}
-	maxDigits := 2
-	maxHours := 24
-	if v3 {
-		maxDigits = 3
-		maxHours = 167
-	}
-	h, rest, ok := parsePOSIXInt(s, 1, maxDigits)
-	if !ok || h > maxHours || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
+	sec, rest, ok = parsePOSIXTime(s, 3, 167)
+	return sign * sec, rest, ok
+}
+
+// parsePOSIXTime parses h[:mm[:ss]], where h has at most maxHourDigits digits and is at most
+// maxHour, and returns it in seconds.
+func parsePOSIXTime(s string, maxHourDigits, maxHour int) (sec int, rest string, ok bool) {
+	h, rest, ok := parsePOSIXInt(s, 1, maxHourDigits)
+	if !ok || h > maxHour || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 		return 0, "", false
 	}
-	total := h * 3600
-	if rest != "" && rest[0] == ':' {
-		var m int
-		m, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-		if !ok || m >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
+	sec = h * 3600
+	for _, unit := range []int{60, 1} {
+		if rest == "" || rest[0] != ':' {
+			break
+		}
+		var n int
+		n, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
+		if !ok || n >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 			return 0, "", false
 		}
-		total += m * 60
-		if rest != "" && rest[0] == ':' {
-			var sc int
-			sc, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-			if !ok || sc >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
-				return 0, "", false
-			}
-			total += sc
-		}
+		sec += n * unit
 	}
-	return sign * total, rest, true
+	return sec, rest, true
 }
 
 func parsePOSIXRuleDate(s string, v3 bool) (r posixRuleDate, rest string, ok bool) {
