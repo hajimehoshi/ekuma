@@ -124,6 +124,11 @@ jobs:
           fi
           go list ./... | grep -vxE "$exclude" | xargs go test -v -shuffle=on -timeout 30m
 
+      - name: go test (Unicode 18.0.0)
+        if: runner.os == 'Linux'
+        run: |
+          go test -v -shuffle=on -timeout 30m -run '^(TestTest262|TestV8|TestV8Test262)$' . -test262.shuffle=on -test262.unicode=18.0.0 -v8.shuffle=on -v8.unicode=18.0.0
+
       - name: go test (bytecode validation)
         if: runner.os == 'Linux'
         env:
