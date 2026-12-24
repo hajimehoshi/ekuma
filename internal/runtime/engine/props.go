@@ -1206,7 +1206,7 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 	if heap.ObjectIsSparse(o) {
 		sorted := true
 		for j, k := range names {
-			cx.pollAt(j)
+			cx.PollAt(int64(j))
 			if heap.ObjectKind(k) != heap.KindString {
 				continue
 			}
@@ -1231,7 +1231,7 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 		keys = heap.RealmAppendCanonicalGlobalKeys(globalRealm, keys)
 	}
 	for j, k := range names {
-		cx.pollAt(j)
+		cx.PollAt(int64(j))
 		if heap.ObjectKind(k) != heap.KindString {
 			continue
 		}
@@ -1246,20 +1246,12 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 		keys = cx.appendKey(keys, heap.NamedKey(k))
 	}
 	for j, k := range names {
-		cx.pollAt(j)
+		cx.PollAt(int64(j))
 		if heap.ObjectKind(k) == heap.KindSymbol && heap.ObjectClass(k) != heap.ClassPrivateName {
 			keys = cx.appendKey(keys, heap.NamedKey(k))
 		}
 	}
 	return keys
-}
-
-// pollAt checks for an interruption at every poll.Interval-th step i of a loop, other than the
-// first.
-func (cx *ExecutionContext) pollAt(i int) {
-	if i > 0 && i%poll.Interval == 0 {
-		cx.Poll()
-	}
 }
 
 // sortIndexKeys sorts the index keys keys in ascending order, checking for an interruption while
@@ -1279,17 +1271,17 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 		//ekuma:bounded-bulk clears fixed 1<<16 radix histogram slice
 		clear(count)
 		for i, k := range src {
-			cx.pollAt(i)
+			cx.PollAt(int64(i))
 			count[k.Idx()>>shift&0xFFFF]++
 		}
 		sum := 0
-		//ekuma:bounded-loop fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.pollAt
+		//ekuma:bounded-loop fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.PollAt
 		for d, c := range count {
 			count[d] = sum
 			sum += c
 		}
 		for i, k := range src {
-			cx.pollAt(i)
+			cx.PollAt(int64(i))
 			d := k.Idx() >> shift & 0xFFFF
 			dst[count[d]] = k
 			count[d]++
@@ -1447,7 +1439,7 @@ func (cx *ExecutionContext) appendElemKeys(keys []heap.PropKey, o *heap.Object) 
 	if heap.ObjectElemCount(o) > cap(keys)-len(keys) {
 		// Only the present elements count against the limit.
 		for i := range heap.ObjectElemCount(o) {
-			cx.pollAt(i)
+			cx.PollAt(int64(i))
 			if heap.ObjectHasElementAt(o, uint32(i)) {
 				keys = cx.appendKey(keys, heap.IndexKey(uint32(i)))
 			}
@@ -1482,7 +1474,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *heap.Object, keys []heap.PropKe
 			keys = own[:0]
 		}
 		for i, k := range own {
-			cx.pollAt(i)
+			cx.PollAt(int64(i))
 			if k.IsSymbol() {
 				continue
 			}
@@ -1501,7 +1493,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *heap.Object, keys []heap.PropKe
 		return heap.ObjectShape(o).AppendEnumerableKeys(keys)
 	}
 	for i, k := range heap.ObjectShape(o).Keys() {
-		cx.pollAt(i)
+		cx.PollAt(int64(i))
 		if heap.ObjectKind(k) != heap.KindString {
 			continue
 		}

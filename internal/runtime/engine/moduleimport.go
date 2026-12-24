@@ -58,7 +58,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 	}
 	var entries []entry
 	for i, k := range cx.OwnKeys(o) {
-		cx.pollAt(i)
+		cx.PollAt(int64(i))
 		if k.IsSymbol() {
 			continue
 		}
@@ -74,7 +74,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 	// All attribute getters run before their values are checked.
 	var attrs []bytecode.ImportAttribute
 	for i, e := range entries {
-		cx.pollAt(i)
+		cx.PollAt(int64(i))
 		if !e.value.IsString() {
 			cx.ThrowTypeError("the value of the import attribute '" + wtf8.DisplayUTF8(e.key) + "' must be a string")
 		}
