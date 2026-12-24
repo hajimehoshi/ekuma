@@ -32,7 +32,7 @@ func nativeFunctionSourceName(cx *ExecutionContext, fn *heap.Function) wtf8.Stri
 		n = rest
 	}
 	//ekuma:bounded-wtf8 ASCII prefix stripped from canonical WTF-8 function name
-	if !parser.IsPropertyName(cx, wtf8.String(n)) {
+	if !parser.IsPropertyNameVersion(cx, cx.unicodeVersion, wtf8.String(n)) {
 		return ""
 	}
 	return name

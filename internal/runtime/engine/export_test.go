@@ -381,7 +381,7 @@ func ParseUnoptimizedScript(cx *ExecutionContext, file string, src wtf8.String) 
 // ParseUnfusedScript compiles src, rewrites the compiled bytecode into its unfused reference form,
 // validates it, binds it to cx, and disables all FuncProto frameless shortcuts.
 func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Script, error) {
-	bc, err := compileScriptCode(nil, file, src)
+	bc, err := compileScriptCode(nil, cx.unicodeVersion, file, src)
 	if err != nil {
 		return nil, err
 	}
@@ -1025,7 +1025,7 @@ func FinalizationQueueRegistriesPeak(cx *ExecutionContext) int {
 // ParseScriptWithTrailingReturnUndef compiles src, appends an unreachable OpReturnUndef to the
 // named nested function (re-running shortcut analysis and validation), and binds the script to cx.
 func ParseScriptWithTrailingReturnUndef(cx *ExecutionContext, file string, src wtf8.String, fnName string) (*Script, error) {
-	bc, err := compileScriptCode(nil, file, src)
+	bc, err := compileScriptCode(nil, cx.unicodeVersion, file, src)
 	if err != nil {
 		return nil, err
 	}

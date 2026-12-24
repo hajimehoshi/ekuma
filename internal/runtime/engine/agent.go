@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -458,6 +459,9 @@ type agent struct {
 	// availableDefaultLocale is the locale of [agent.SetAvailableDefaultLocale], or empty.
 	availableDefaultLocale string
 
+	// unicodeVersion is the immutable Unicode version configured for the agent.
+	unicodeVersion version.Version
+
 	// randomSource gives the numbers of Math.random, or is nil for the global source of
 	// math/rand/v2.
 	randomSource rand.Source
@@ -589,12 +593,29 @@ const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets 
 
 var nextAgentID atomic.Uint64
 
+// AgentOptions configures an agent created by [NewExecutionContextWithOptions].
+type AgentOptions struct {
+	UnicodeVersion    version.Version
+	HasUnicodeVersion bool
+}
+
 // NewExecutionContext creates an agent and returns its initial realm's context and host handle.
 // The realm starts without the standard built-ins.
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
+	return NewExecutionContextWithOptions(hostDefined, AgentOptions{})
+}
+
+// NewExecutionContextWithOptions creates an agent with opts and returns its initial realm's
+// context and host handle. The realm starts without the standard built-ins.
+func NewExecutionContextWithOptions(hostDefined any, opts AgentOptions) (*ExecutionContext, *Host) {
+	ver := version.Default()
+	if opts.HasUnicodeVersion {
+		ver = opts.UnicodeVersion
+	}
 	host := &Host{
-		thrown:        heap.Undefined,
-		maxStackSlots: limits.DefaultMaxStackSlots,
+		thrown:         heap.Undefined,
+		maxStackSlots:  limits.DefaultMaxStackSlots,
+		unicodeVersion: ver,
 	}
 	host.id = nextAgentID.Add(1)
 	heap.SpaceSetHostDefined(&host.agent.space, hostDefined)
@@ -609,6 +630,11 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	heap.SpaceInitMissHolder(cx.space, heap.RealmNullProtoShape(&r.realmPart, heap.OrdinaryRoot))
 	cx.initRealmGlobals()
 	return cx, host
+}
+
+// UnicodeVersion returns the Unicode version configured for the agent.
+func (cx *ExecutionContext) UnicodeVersion() version.Version {
+	return cx.unicodeVersion
 }
 
 // ErrorPrototypeIntrinsic returns the intrinsic that is the prototype of the native error type k.

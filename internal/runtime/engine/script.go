@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -87,7 +88,7 @@ func (cx *ExecutionContext) ParseUTF8Script(poller poll.Poller, file, src string
 }
 
 func (cx *ExecutionContext) parseScript(poller poll.Poller, file string, src wtf8.String) (*Script, error) {
-	bc, err := compileScriptCode(poller, file, src)
+	bc, err := compileScriptCode(poller, cx.unicodeVersion, file, src)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +135,12 @@ func (s *Script) CallScript() heap.Value {
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
 // not a valid script. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileScriptCode(poller poll.Poller, file string, src wtf8.String) (*bytecode.Func, error) {
+func compileScriptCode(poller poll.Poller, ver version.Version, file string, src wtf8.String) (*bytecode.Func, error) {
 	file = wtf8.Clone(poller, file)
 	prog, err := parser.ParseScript(src, parser.Options{
-		Poll: poller,
+		Poll:              poller,
+		UnicodeVersion:    ver,
+		HasUnicodeVersion: true,
 	})
 	if err != nil {
 		return nil, toSyntaxError(file, err)
@@ -152,27 +155,42 @@ func compileScriptCode(poller poll.Poller, file string, src wtf8.String) (*bytec
 // UnboundScript is a script parsed for no particular agent. Any number of agents may bind it with
 // [ExecutionContext.BindScript], also at the same time.
 type UnboundScript struct {
-	file string
-	code *bytecode.Func
+	file           string
+	code           *bytecode.Func
+	unicodeVersion version.Version
 }
 
 // ParseUnboundScript parses src as the source text of a script for no particular agent. file names
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poller, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
-	bc, err := compileScriptCode(poller, file, repairSourceUTF8(poller, src))
+	return ParseUnboundScriptVersion(poller, version.Default(), file, src)
+}
+
+// ParseUnboundScriptVersion parses src as the source text of a script under Unicode version ver.
+func ParseUnboundScriptVersion(poller poll.Poller, ver version.Version, file, src string) (*UnboundScript, error) {
+	bc, err := compileScriptCode(poller, ver, file, repairSourceUTF8(poller, src))
 	if err != nil {
 		return nil, err
 	}
 	return &UnboundScript{
-		file: bc.File,
-		code: bc,
+		file:           bc.File,
+		code:           bc,
+		unicodeVersion: ver,
 	}, nil
 }
 
+// UnicodeVersion returns the Unicode version used to parse u.
+func (u *UnboundScript) UnicodeVersion() version.Version {
+	return u.unicodeVersion
+}
+
 // BindScript returns the script of u for the current realm, as [ExecutionContext.ParseScript] returns it for
-// the source of u.
+// the source of u. It panics if u was parsed with a different Unicode version than the agent.
 func (cx *ExecutionContext) BindScript(u *UnboundScript) *Script {
+	if u.unicodeVersion != cx.unicodeVersion {
+		panic("ekuma: BindScript: UnboundScript Unicode version " + u.unicodeVersion.String() + " does not match VM Unicode version " + cx.unicodeVersion.String())
+	}
 	return &Script{
 		code: cx.linkShared(u.code, &scriptOrModule{
 			file:  u.file,
@@ -185,7 +203,9 @@ func (cx *ExecutionContext) BindScript(u *UnboundScript) *Script {
 // to it, linked with script as its [[ScriptOrModule]].
 func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind, script *scriptOrModule) (*heap.FuncProto, error) {
 	prog, err := parser.ParseFunction(params, body, kind, parser.Options{
-		Poll: cx,
+		Poll:              cx,
+		UnicodeVersion:    cx.unicodeVersion,
+		HasUnicodeVersion: true,
 	})
 	if err != nil {
 		return nil, toSyntaxError(file, err)

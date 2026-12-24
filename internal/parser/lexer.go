@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -60,21 +61,21 @@ var charClass = func() (t [256]uint8) {
 	return
 }()
 
-func isIDStartRune(r rune) bool {
+func isIDStartRune(ver version.Version, r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDStart != 0
 	}
-	return regexp.IsIDStart(r)
+	return regexp.IsIDStartVersion(ver, r)
 }
 
-func isIDPartRune(r rune) bool {
+func isIDPartRune(ver version.Version, r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDPart != 0
 	}
 	if r == 0x200c || r == 0x200d {
 		return true
 	}
-	return regexp.IsIDContinue(r)
+	return regexp.IsIDContinueVersion(ver, r)
 }
 
 func isIdentifierName(s string, opts *Options) bool {
@@ -85,13 +86,14 @@ func isIdentifierName(s string, opts *Options) bool {
 	if opts != nil {
 		poller = opts.Poll
 	}
+	ver := opts.unicodeVersion()
 	var lastPoll int
 	for i, r := range s {
 		if poller != nil && i-lastPoll >= pollBytes {
 			poller.Poll()
 			lastPoll = i
 		}
-		if i == 0 && !isIDStartRune(r) || i > 0 && !isIDPartRune(r) {
+		if i == 0 && !isIDStartRune(ver, r) || i > 0 && !isIDPartRune(ver, r) {
 			return false
 		}
 	}
@@ -570,7 +572,7 @@ skip:
 		if pos+1 >= len(src) {
 			p.fail(pos, "unexpected character '#'")
 		}
-		if r, _ := utf8.DecodeRuneInString(src[pos+1:]); !isIDStartRune(r) && r != '\\' {
+		if r, _ := utf8.DecodeRuneInString(src[pos+1:]); !isIDStartRune(p.ver, r) && r != '\\' {
 			p.fail(pos, "unexpected character '#'")
 		}
 		name, _ := p.scanIdentName(pos + 1)
@@ -583,7 +585,7 @@ skip:
 		return
 	default:
 		if c >= utf8.RuneSelf {
-			if r, _ := utf8.DecodeRuneInString(src[pos:]); !isIDStartRune(r) {
+			if r, _ := utf8.DecodeRuneInString(src[pos:]); !isIDStartRune(p.ver, r) {
 				p.fail(pos, "unexpected character "+strconv.QuoteRune(r))
 			}
 		} else if charClass[c]&charIDStart == 0 && c != '\\' {
@@ -674,7 +676,7 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			if !ok {
 				p.fail(escStart, "invalid Unicode escape in identifier")
 			}
-			if len(buf) == 0 && !isIDStartRune(r) || len(buf) > 0 && !isIDPartRune(r) {
+			if len(buf) == 0 && !isIDStartRune(p.ver, r) || len(buf) > 0 && !isIDPartRune(p.ver, r) {
 				p.fail(escStart, "invalid Unicode escape in identifier")
 			}
 			buf = utf8.AppendRune(buf, r)
@@ -686,10 +688,10 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 		}
 		r, size := utf8.DecodeRuneInString(src[pos:])
 		if pos == start {
-			if !isIDStartRune(r) {
+			if !isIDStartRune(p.ver, r) {
 				break
 			}
-		} else if !isIDPartRune(r) {
+		} else if !isIDPartRune(p.ver, r) {
 			break
 		}
 		if esc {
@@ -791,7 +793,7 @@ func (p *parser) finishNumber(pos int) {
 		bad := c == '\\' || charClass[c]&charIDPart != 0
 		if c >= utf8.RuneSelf {
 			r, _ := utf8.DecodeRuneInString(src[pos:])
-			bad = isIDStartRune(r)
+			bad = isIDStartRune(p.ver, r)
 		}
 		if bad {
 			p.fail(pos, "identifier starts immediately after numeric literal")
@@ -1399,7 +1401,7 @@ func (p *parser) rescanRegExp() {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(src[pos:])
-		if !isIDPartRune(r) {
+		if !isIDPartRune(p.ver, r) {
 			break
 		}
 		pos += size

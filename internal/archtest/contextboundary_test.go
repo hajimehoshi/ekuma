@@ -38,7 +38,7 @@ func TestExecutionContextBoundary(t *testing.T) {
 				what: "context activation",
 				objs: prog.function(t, "ExecutionContext.activate"),
 				owners: []string{
-					"NewExecutionContext", "ExecutionContext.Run", "ExecutionContext.enterWithJobs", "jobEnvelope.enter",
+					"NewExecutionContext", "NewExecutionContextWithOptions", "ExecutionContext.Run", "ExecutionContext.enterWithJobs", "jobEnvelope.enter",
 					"ExecutionContext.enterBoundary", "ExecutionContext.runFrame", "ExecutionContext.callNative",
 					"ExecutionContext.protect", "ExecutionContext.tailArrayLike",
 				},

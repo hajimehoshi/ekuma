@@ -18,6 +18,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
@@ -755,10 +756,10 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []v
 		}
 		return value.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
 	}
-	return value.Number(float64(compareNFC(cx, s.String(), that.String())))
+	return value.Number(float64(compareNFC(cx, cx.UnicodeVersion(), s.String(), that.String())))
 }
 
-func compareNFC(p poll.Poller, a, b wtf8.String) int {
+func compareNFC(p poll.Poller, ver version.Version, a, b wtf8.String) int {
 	if wtf8.Equal(p, a, b) {
 		return 0
 	}
@@ -777,10 +778,10 @@ func compareNFC(p poll.Poller, a, b wtf8.String) int {
 	// The first combining mark can change the last common ASCII starter.
 	start := max(0, i-1)
 	x := nfcText{
-		stream: unorm.NewStream(unorm.NFC, a[start:], nfcChunk),
+		stream: unorm.NewStreamVersion(ver, unorm.NFC, a[start:], nfcChunk),
 	}
 	y := nfcText{
-		stream: unorm.NewStream(unorm.NFC, b[start:], nfcChunk),
+		stream: unorm.NewStreamVersion(ver, unorm.NFC, b[start:], nfcChunk),
 	}
 	for {
 		pace.Step(p)
@@ -860,10 +861,11 @@ func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value
 		return s
 	}
 	str := s.String()
-	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, form, string(str)) {
+	ver := cx.UnicodeVersion()
+	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheckVersion(cx, ver, form, string(str)) {
 		return s
 	}
-	return cx.NewBackedString(mapLimited(cx, str, normalizations[form]))
+	return cx.NewBackedString(mapLimited(cx, str, normalizations[ver][form]))
 }
 
 func stringIsWellFormed(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -1229,19 +1231,35 @@ type stringMapping struct {
 	boundary func(s string) int
 }
 
-// upperMapping is the uppercase mapping without a language, which maps each character on its own.
-var upperMapping = stringMapping{
-	f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
-		return xstrings.ToUpperCaseBacked(poller, s[start:end])
-	},
-	boundary: runeBoundary,
-}
+// upperMappings are the uppercase mappings without a language, indexed by Unicode version.
+var upperMappings = func() [version.Count]stringMapping {
+	var out [version.Count]stringMapping
+	for v := range version.Count {
+		ver := v
+		out[ver] = stringMapping{
+			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
+				return xstrings.ToUpperCaseBackedVersion(poller, ver, s[start:end])
+			},
+			boundary: runeBoundary,
+		}
+	}
+	return out
+}()
 
-// lowerMapping is the lowercase mapping without a language.
-var lowerMapping = stringMapping{
-	f:        xstrings.ToLowerCaseBacked,
-	boundary: runeBoundary,
-}
+// lowerMappings are the lowercase mappings without a language, indexed by Unicode version.
+var lowerMappings = func() [version.Count]stringMapping {
+	var out [version.Count]stringMapping
+	for v := range version.Count {
+		ver := v
+		out[ver] = stringMapping{
+			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
+				return xstrings.ToLowerCaseBackedVersion(poller, ver, s, start, end)
+			},
+			boundary: runeBoundary,
+		}
+	}
+	return out
+}()
 
 func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool) int {
 	n := len(src)
@@ -1355,17 +1373,17 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 }
 
 var (
-	nativeStringToUpperCase       = engine.RegisterNative(stringCaseNative("toUpperCase", true, upperMapping))
-	nativeStringToLowerCase       = engine.RegisterNative(stringCaseNative("toLowerCase", false, lowerMapping))
-	nativeStringToLocaleUpperCase = engine.RegisterNative(stringCaseNative("toLocaleUpperCase", true, upperMapping))
-	nativeStringToLocaleLowerCase = engine.RegisterNative(stringCaseNative("toLocaleLowerCase", false, lowerMapping))
+	nativeStringToUpperCase       = engine.RegisterNative(stringCaseNative("toUpperCase", true, &upperMappings))
+	nativeStringToLowerCase       = engine.RegisterNative(stringCaseNative("toLowerCase", false, &lowerMappings))
+	nativeStringToLocaleUpperCase = engine.RegisterNative(stringCaseNative("toLocaleUpperCase", true, &upperMappings))
+	nativeStringToLocaleLowerCase = engine.RegisterNative(stringCaseNative("toLocaleLowerCase", false, &lowerMappings))
 )
 
 // stringCaseNative returns the method name of String.prototype, which maps an ASCII string with
-// mapASCIICase and other strings with m.
+// mapASCIICase and other strings with mappings[cx.UnicodeVersion()].
 //
 //go:noinline
-func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeFunc {
+func stringCaseNative(name string, toUpper bool, mappings *[version.Count]stringMapping) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
@@ -1375,7 +1393,7 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 			return mapASCIICase(cx, s, toUpper)
 		}
 		orig := s.String()
-		mapped := mapLimited(cx, orig, m)
+		mapped := mapLimited(cx, orig, mappings[cx.UnicodeVersion()])
 		if len(orig) <= mapChunk && mapped.Str == string(orig) {
 			return s
 		}
@@ -1383,29 +1401,36 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 	}
 }
 
-// normalizations are the mappings to the normalization forms.
-var normalizations = [...]stringMapping{
-	unorm.NFC:  normalization(unorm.NFC),
-	unorm.NFD:  normalization(unorm.NFD),
-	unorm.NFKC: normalization(unorm.NFKC),
-	unorm.NFKD: normalization(unorm.NFKD),
-}
+// normalizations are the mappings to the normalization forms, indexed by Unicode version and form.
+var normalizations = func() [version.Count][4]stringMapping {
+	var out [version.Count][4]stringMapping
+	for v := range version.Count {
+		ver := v
+		out[ver] = [4]stringMapping{
+			unorm.NFC:  normalization(ver, unorm.NFC),
+			unorm.NFD:  normalization(ver, unorm.NFD),
+			unorm.NFKC: normalization(ver, unorm.NFKC),
+			unorm.NFKD: normalization(ver, unorm.NFKD),
+		}
+	}
+	return out
+}()
 
-// normalization returns the mapping to the normalization form.
-func normalization(form unorm.Form) stringMapping {
+// normalization returns the mapping to the normalization form under Unicode version ver.
+func normalization(ver version.Version, form unorm.Form) stringMapping {
 	return stringMapping{
 		fLimited: func(poller poll.Poller, s string, start, end, limit int) (wtf8.BackedString, bool) {
-			return unorm.StringLimitedBacked(poller, form, s[start:end], limit)
+			return unorm.StringLimitedBackedVersion(poller, ver, form, s[start:end], limit)
 		},
-		boundary: lastBoundary(form),
+		boundary: lastBoundary(ver, form),
 	}
 }
 
 // lastBoundary returns a boundary function for the normalization form: the parts of a string
 // between its boundaries normalize independently.
-func lastBoundary(form unorm.Form) func(s string) int {
+func lastBoundary(ver version.Version, form unorm.Form) func(s string) int {
 	return func(s string) int {
-		return unorm.LastBoundary(form, s)
+		return unorm.LastBoundaryVersion(ver, form, s)
 	}
 }
 

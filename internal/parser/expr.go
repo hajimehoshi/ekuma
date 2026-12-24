@@ -1094,7 +1094,7 @@ func (p *parser) parsePrimary() ast.Expr {
 		p.rescanRegExp()
 		//ekuma:bounded-wtf8 canonical WTF-8 regexp pattern and flags from lexer
 		pattern, flags := wtf8.String(p.t.str), wtf8.String(p.t.raw)
-		if err := regexp.Validate(p.opts.Poll, pattern, flags); err != nil {
+		if err := regexp.ValidateVersion(p.opts.Poll, p.ver, pattern, flags); err != nil {
 			p.fail(int(start), err.Error())
 		}
 		lit := &ast.RegExpLit{

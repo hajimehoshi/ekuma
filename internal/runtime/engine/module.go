@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -188,8 +189,9 @@ func newCell(v heap.Value) *heap.Upvalue {
 
 // UnboundModule is a compiled source text module that can be bound by multiple agents.
 type UnboundModule struct {
-	body *bytecode.Func
-	code *bytecode.Module
+	body           *bytecode.Func
+	code           *bytecode.Module
+	unicodeVersion version.Version
 }
 
 // ParseModule implements ParseModule for the source text src. file names the module in error
@@ -198,7 +200,7 @@ type UnboundModule struct {
 // it by panicking. While JavaScript is running, an interruption also stops the parse.
 func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, hostDefined any) (*Module, error) {
 	p := cx.parsePoll(poller)
-	u, err := compileModuleCode(p, file, src)
+	u, err := compileModuleCode(p, cx.unicodeVersion, file, src)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +210,12 @@ func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, ho
 // ParseUnboundModule parses src as a source text module for no particular agent. poller, when not
 // nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, error) {
-	u, err := compileModuleCode(poller, file, src)
+	return ParseUnboundModuleVersion(poller, version.Default(), file, src)
+}
+
+// ParseUnboundModuleVersion parses src as a source text module under Unicode version ver.
+func ParseUnboundModuleVersion(poller poll.Poller, ver version.Version, file, src string) (*UnboundModule, error) {
+	u, err := compileModuleCode(poller, ver, file, src)
 	if err != nil {
 		return nil, err
 	}
@@ -220,18 +227,29 @@ func (u *UnboundModule) File() string {
 	return u.body.File
 }
 
-// BindModule creates a fresh module record of u in the current realm.
+// UnicodeVersion returns the Unicode version used to parse u.
+func (u *UnboundModule) UnicodeVersion() version.Version {
+	return u.unicodeVersion
+}
+
+// BindModule creates a fresh module record of u in the current realm. It panics if u was parsed
+// with a different Unicode version than the agent.
 func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Module {
+	if u.unicodeVersion != cx.unicodeVersion {
+		panic("ekuma: BindModule: UnboundModule Unicode version " + u.unicodeVersion.String() + " does not match VM Unicode version " + cx.unicodeVersion.String())
+	}
 	return cx.newSourceTextModule(poll.Noop{}, *u, hostDefined, false)
 }
 
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
 // is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
+func compileModuleCode(poller poll.Poller, ver version.Version, file, src string) (UnboundModule, error) {
 	file = wtf8.Clone(poller, file)
 	prog, err := parser.ParseModule(repairSourceUTF8(poller, src), parser.Options{
-		Poll: poller,
+		Poll:              poller,
+		UnicodeVersion:    ver,
+		HasUnicodeVersion: true,
 	})
 	if err != nil {
 		return UnboundModule{}, toSyntaxError(file, err)
@@ -241,8 +259,9 @@ func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, err
 		return UnboundModule{}, toSyntaxError(file, err)
 	}
 	return UnboundModule{
-		body: bc,
-		code: code,
+		body:           bc,
+		code:           code,
+		unicodeVersion: ver,
 	}, nil
 }
 

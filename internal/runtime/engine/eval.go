@@ -432,6 +432,8 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		AllowSuperCall:     es.SuperCall,
 		InClassFieldInit:   es.InFieldInit,
 		Poll:               cx,
+		UnicodeVersion:     cx.unicodeVersion,
+		HasUnicodeVersion:  true,
 	}
 	for i, v := range es.Vars {
 		cx.PollAt(int64(i))
