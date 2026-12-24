@@ -15,6 +15,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
@@ -66,14 +67,15 @@ func forEachCollationLine(t *testing.T, path string, visit func(int, string)) {
 	}
 }
 
-func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[int]string) {
+func runOrderedCollation(t *testing.T, path string, shifted bool, v ekuma.UnicodeVersion, failures map[int]string) {
+	uv := internalUnicodeVersion(t, v)
 	// Intl.Collator negotiates a locale and exposes sensitivity through tertiary.
 	// The fixtures use the root at identical strength. Their Han pairs also
 	// hold in Ekuma's code-point order and need no exception.
 	root := collate.New("und", "standard", collate.Options{
 		Strength:          3,
 		IgnorePunctuation: shifted,
-		UnicodeVersion:    unicodeversion.V17_0_0,
+		UnicodeVersion:    uv,
 		HasUnicodeVersion: true,
 	})
 	results := newCollationResults(t, path, failures)
@@ -108,7 +110,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 		if leftLine == 0 {
 			return
 		}
-		tie := identicalOrder(a, b)
+		tie := identicalOrder(uv, a, b)
 		got := compare(a, b, tie)
 		reverse := compare(b, a, -tie)
 		want := "<"
@@ -121,9 +123,9 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 }
 
 // The identical level orders NFD code points with the merge separator below U+0000.
-func identicalOrder(a, b wtf8.String) int {
+func identicalOrder(v unicodeversion.Version, a, b wtf8.String) int {
 	nfd := func(p poll.Poller, s string) string {
-		return unorm.String(p, unicodeversion.V17_0_0, unorm.NFD, s)
+		return unorm.String(p, v, unorm.NFD, s)
 	}
 	a = wtf8.MapWellFormed(nil, a, nfd)
 	b = wtf8.MapWellFormed(nil, b, nfd)

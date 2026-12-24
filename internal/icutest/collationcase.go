@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -140,11 +141,11 @@ func goComparison(compare func(a, b wtf8.String) int) compareStrings {
 	}
 }
 
-func (s collationSettings) comparisons(t *testing.T, factory ekuma.Value) ([]levelComparison, error) {
+func (s collationSettings) comparisons(t *testing.T, factory ekuma.Value, uv unicodeversion.Version) ([]levelComparison, error) {
 	var levels []levelComparison
 	for i, name := range []string{"primary", "secondary", "tertiary"} {
 		strength := i + 1
-		c, err := s.compareAt(t, factory, strength, s.caseLevel && strength == 3)
+		c, err := s.compareAt(t, factory, uv, strength, s.caseLevel && strength == 3)
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +154,7 @@ func (s collationSettings) comparisons(t *testing.T, factory ekuma.Value) ([]lev
 			compare: c,
 		})
 		if s.caseLevel && (strength == 2 || strength == 1 && s.strength == "primary") {
-			c, err := s.compareAt(t, factory, strength, true)
+			c, err := s.compareAt(t, factory, uv, strength, true)
 			if err != nil {
 				return nil, err
 			}
@@ -174,14 +175,16 @@ func (s collationSettings) comparisons(t *testing.T, factory ekuma.Value) ([]lev
 	}
 	if s.strength == "identical" {
 		levels = append(levels, levelComparison{
-			level:   "i",
-			compare: goComparison(identicalOrder),
+			level: "i",
+			compare: goComparison(func(a, b wtf8.String) int {
+				return identicalOrder(uv, a, b)
+			}),
 		})
 	}
 	return levels, nil
 }
 
-func (s collationSettings) compareAt(t *testing.T, factory ekuma.Value, strength int, withCase bool) (compareStrings, error) {
+func (s collationSettings) compareAt(t *testing.T, factory ekuma.Value, uv unicodeversion.Version, strength int, withCase bool) (compareStrings, error) {
 	if s.locale == "root" {
 		root := collate.New("und", "standard", collate.Options{
 			Strength:          strength,
@@ -190,6 +193,8 @@ func (s collationSettings) compareAt(t *testing.T, factory ekuma.Value, strength
 			Numeric:           s.numeric,
 			Backwards:         s.backwards,
 			IgnorePunctuation: s.alternate == "shifted",
+			UnicodeVersion:    uv,
+			HasUnicodeVersion: true,
 		})
 		return goComparison(func(a, b wtf8.String) int {
 			return root.Compare(nil, a, b)
@@ -273,8 +278,9 @@ func (c *collationResults) checkLevels(t *testing.T, line, prevLine int, setting
 	c.check(t, line, prevLine, settings, a, b, got, reverse, want)
 }
 
-func runCollationTest(t *testing.T, path string, failures map[int]string) {
-	vm := newVM(t, unicode17)
+func runCollationTest(t *testing.T, path string, v ekuma.UnicodeVersion, failures map[int]string) {
+	uv := internalUnicodeVersion(t, v)
+	vm := newVM(t, v)
 	script, err := vm.ParseScript(t.Context(), "collation-test.js", `(id, options) => {
 		if (!Intl.Collator.supportedLocalesOf(id).length) throw new Error("unsupported locale " + id);
 		const compare = new Intl.Collator(id, options).compare;
@@ -336,7 +342,7 @@ func runCollationTest(t *testing.T, path string, failures map[int]string) {
 			}
 			description = fmt.Sprintf("%s (%s, strength=%s)", title, settingsText, settings.strength)
 			if settings.exclusion() == "" {
-				levels, err = settings.comparisons(t, factory)
+				levels, err = settings.comparisons(t, factory, uv)
 				if err != nil {
 					t.Fatalf("%s:%d: %s: %v", path, line, description, err)
 				}

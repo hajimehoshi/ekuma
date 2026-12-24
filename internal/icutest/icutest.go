@@ -16,6 +16,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -37,6 +38,15 @@ func newVM(t *testing.T, v ekuma.UnicodeVersion) *ekuma.VM {
 		t.Fatal(err)
 	}
 	return vm
+}
+
+func internalUnicodeVersion(t *testing.T, v ekuma.UnicodeVersion) unicodeversion.Version {
+	t.Helper()
+	uv, err := unicodeversion.Resolve(v.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uv
 }
 
 func runUnicodeTests(t *testing.T, dir string, v ekuma.UnicodeVersion, rbbitstFailures map[int]string) {
@@ -113,15 +123,15 @@ func Run(t *testing.T) {
 		for _, alternate := range []string{"NON_IGNORABLE", "SHIFTED"} {
 			file := "CollationTest_" + alternate + "_SHORT.txt"
 			t.Run(file, func(t *testing.T) {
-				runOrderedCollation(t, filepath.Join(testdata, file), alternate == "SHIFTED", fixtures[file])
+				runOrderedCollation(t, filepath.Join(testdata, file), alternate == "SHIFTED", unicode17, fixtures[file])
 			})
 		}
 		t.Run("locale-collation", func(t *testing.T) {
-			runLocaleCollation(t, dir78, fixtures)
+			runLocaleCollation(t, dir78, unicode17, fixtures)
 		})
 		const file = "collationtest.txt"
 		t.Run(file, func(t *testing.T) {
-			runCollationTest(t, filepath.Join(testdata, file), fixtures[file])
+			runCollationTest(t, filepath.Join(testdata, file), unicode17, fixtures[file])
 		})
 	}
 	if dir79 != "" {

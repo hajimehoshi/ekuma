@@ -16,11 +16,11 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runLocaleCollation(t *testing.T, dir string, failures map[string]map[int]string) {
+func runLocaleCollation(t *testing.T, dir string, v ekuma.UnicodeVersion, failures map[string]map[int]string) {
 	run := func(file string, check func(*tailoredCollation)) {
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			path := filepath.Join(dir, file)
-			f := newFormatFixtureWithUnicode(t, path, unicode17)
+			f := newFormatFixtureWithUnicode(t, path, v)
 			f.trackOperations(failures)
 			s := tailoredCollation{
 				formatFixture: f,
