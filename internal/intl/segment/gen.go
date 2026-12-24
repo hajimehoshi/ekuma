@@ -3,8 +3,8 @@
 
 //go:build ignore
 
-// This program generates tables.go and properties.deflate: the break properties of UAX #29 from
-// the Unicode Character Database. Run it with go generate.
+// This program generates tables.go and properties-<version>.deflate: the break properties of
+// UAX #29 from the Unicode Character Database. Run it with go generate.
 package main
 
 import (
@@ -18,13 +18,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 )
 
-func fetch(path string) []string {
-	b, err := datafile.ReadUnicode("ucd/" + path)
+func fetch(ver version.Version, path string) []string {
+	b, err := datafile.ReadUnicodeVersion(ver, "ucd/"+path)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -79,10 +79,10 @@ func index(values []string, v string) uint32 {
 	return 0
 }
 
-func main() {
+func buildProps(ver version.Version) []uint32 {
 	props := make([]uint32, 0x110000)
 	set := func(path string, shift int, values []string, field int, filter string) {
-		for _, l := range fetch(path) {
+		for _, l := range fetch(ver, path) {
 			f := strings.Split(l, ";")
 			for i := range f {
 				f[i] = strings.TrimSpace(f[i])
@@ -103,7 +103,7 @@ func main() {
 	set("auxiliary/GraphemeBreakProperty.txt", 0, graphemeValues, 1, "")
 	set("auxiliary/WordBreakProperty.txt", 4, wordValues, 1, "")
 	set("auxiliary/SentenceBreakProperty.txt", 9, sentenceValues, 1, "")
-	for _, l := range fetch("emoji/emoji-data.txt") {
+	for _, l := range fetch(ver, "emoji/emoji-data.txt") {
 		f := strings.Split(l, ";")
 		if strings.TrimSpace(f[1]) != "Extended_Pictographic" {
 			continue
@@ -117,7 +117,7 @@ func main() {
 
 	// The Southeast Asian dictionaries distinguish combining marks.
 	category := make([]byte, len(props))
-	for _, l := range fetch("extracted/DerivedGeneralCategory.txt") {
+	for _, l := range fetch(ver, "extracted/DerivedGeneralCategory.txt") {
 		codes, value, _ := strings.Cut(l, ";")
 		group := strings.TrimSpace(value)[0]
 		lo, hi := codeRange(strings.TrimSpace(codes))
@@ -126,12 +126,22 @@ func main() {
 		}
 	}
 	complexContext := make([]bool, len(props))
-	for _, l := range fetch("LineBreak.txt") {
+	for _, l := range fetch(ver, "LineBreak.txt") {
 		codes, value, _ := strings.Cut(l, ";")
 		if strings.TrimSpace(value) == "SA" {
 			lo, hi := codeRange(strings.TrimSpace(codes))
 			for c := lo; c <= hi; c++ {
 				complexContext[c] = true
+			}
+		}
+	}
+	isIdeographic := make([]bool, len(props))
+	for _, l := range fetch(ver, "PropList.txt") {
+		codes, value, _ := strings.Cut(l, ";")
+		if strings.TrimSpace(value) == "Ideographic" {
+			lo, hi := codeRange(strings.TrimSpace(codes))
+			for c := lo; c <= hi; c++ {
+				isIdeographic[c] = true
 			}
 		}
 	}
@@ -143,7 +153,9 @@ func main() {
 	scripts := map[string]uint32{
 		"Thai": 1, "Han": cj, "Hiragana": cj, "Katakana": cj, "Khmer": 3, "Myanmar": 4,
 	}
-	for _, l := range fetch("Scripts.txt") {
+	isHan := make([]bool, len(props))
+	isHiragana := make([]bool, len(props))
+	for _, l := range fetch(ver, "Scripts.txt") {
 		codes, value, _ := strings.Cut(l, ";")
 		lo, hi := codeRange(strings.TrimSpace(codes))
 		name := strings.TrimSpace(value)
@@ -152,6 +164,11 @@ func main() {
 			continue
 		}
 		for c := lo; c <= hi; c++ {
+			if name == "Han" {
+				isHan[c] = true
+			} else if name == "Hiragana" {
+				isHiragana[c] = true
+			}
 			if script != cj && !complexContext[c] {
 				continue
 			}
@@ -181,7 +198,7 @@ func main() {
 		switch {
 		case c >= 0xac00 && c <= 0xd7a3:
 			w = uint32(len(wordValues)) // wHangul
-		case w == extend && unicode.Is(unicode.Han, rune(c)):
+		case w == extend && isHan[c]:
 			// ICU excludes Han characters from its word-break Extend class.
 			w = 0
 		case p&(1<<21) != 0 && w == aletter:
@@ -192,93 +209,127 @@ func main() {
 		props[c] = props[c]&^(31<<4) | w<<4
 		// These word rules keep their status across trailing Extend, Format and ZWJ.
 		if w == aletter || w == hebrew || w == numeric || w == katakana ||
-			unicode.Is(unicode.Ideographic, rune(c)) || unicode.Is(unicode.Hiragana, rune(c)) {
+			isIdeographic[c] || isHiragana[c] {
 			props[c] |= 1 << 16
 		}
 	}
+	return props
+}
 
-	// Each leaf entry indexes one distinct combination of properties.
+type tableMeta struct {
+	stage2 int
+	leaves int
+	length int
+}
+
+func main() {
+	// Each leaf entry indexes one distinct combination of properties shared across versions.
 	values := []uint32{0}
 	valueIndex := map[uint32]byte{0: 0}
-	indices := make([]byte, len(props))
-	for c, p := range props {
-		i, ok := valueIndex[p]
-		if !ok {
-			if len(values) >= 256 {
-				log.Fatal("too many combinations of break properties")
-			}
-			i = byte(len(values))
-			valueIndex[p] = i
-			values = append(values, p)
-		}
-		indices[c] = i
-	}
+	metas := make([]tableMeta, version.Count)
 
-	// A trie: stage 1 by code point >> 10, stage 2 blocks of 32 by (code point >> 5) & 31,
-	// and leaves of 32 values.
-	var leaves [][32]byte
-	leafIndex := map[[32]byte]uint16{}
-	var mids [][32]uint16
-	midIndex := map[[32]uint16]uint16{}
-	var stage1 []uint16
-	for hi := 0; hi < 0x110000; hi += 1 << 10 {
-		var mid [32]uint16
-		for m := range 32 {
-			var leaf [32]byte
-			copy(leaf[:], indices[hi+m<<5:hi+m<<5+32])
-			li, ok := leafIndex[leaf]
+	for _, ver := range version.All() {
+		props := buildProps(ver)
+		indices := make([]byte, len(props))
+		for c, p := range props {
+			i, ok := valueIndex[p]
 			if !ok {
-				li = uint16(len(leaves))
-				leaves = append(leaves, leaf)
-				leafIndex[leaf] = li
+				if len(values) >= 256 {
+					log.Fatal("too many combinations of break properties")
+				}
+				i = byte(len(values))
+				valueIndex[p] = i
+				values = append(values, p)
 			}
-			mid[m] = li
+			indices[c] = i
 		}
-		mi, ok := midIndex[mid]
-		if !ok {
-			mi = uint16(len(mids))
-			mids = append(mids, mid)
-			midIndex[mid] = mi
+
+		// A trie: stage 1 by code point >> 10, stage 2 blocks of 32 by (code point >> 5) & 31,
+		// and leaves of 32 values.
+		var leaves [][32]byte
+		leafIndex := map[[32]byte]uint16{}
+		var mids [][32]uint16
+		midIndex := map[[32]uint16]uint16{}
+		var stage1 []uint16
+		for hi := 0; hi < 0x110000; hi += 1 << 10 {
+			var mid [32]uint16
+			for m := range 32 {
+				var leaf [32]byte
+				copy(leaf[:], indices[hi+m<<5:hi+m<<5+32])
+				li, ok := leafIndex[leaf]
+				if !ok {
+					li = uint16(len(leaves))
+					leaves = append(leaves, leaf)
+					leafIndex[leaf] = li
+				}
+				mid[m] = li
+			}
+			mi, ok := midIndex[mid]
+			if !ok {
+				mi = uint16(len(mids))
+				mids = append(mids, mid)
+				midIndex[mid] = mi
+			}
+			stage1 = append(stage1, mi)
 		}
-		stage1 = append(stage1, mi)
-	}
-	var bin []byte
-	for _, v := range stage1 {
-		bin = binary.LittleEndian.AppendUint16(bin, v)
-	}
-	midOff := len(bin)
-	for _, m := range mids {
-		for _, v := range m {
+		var bin []byte
+		for _, v := range stage1 {
 			bin = binary.LittleEndian.AppendUint16(bin, v)
 		}
-	}
-	leafOff := len(bin)
-	for _, l := range leaves {
-		bin = append(bin, l[:]...)
-	}
-	var compressed bytes.Buffer
-	w, err := flate.NewWriter(&compressed, flate.BestCompression)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if _, err := w.Write(bin); err != nil {
-		log.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		log.Fatal(err)
-	}
-	if err := os.WriteFile("properties.deflate", compressed.Bytes(), 0o644); err != nil {
-		log.Fatal(err)
+		midOff := len(bin)
+		for _, m := range mids {
+			for _, v := range m {
+				bin = binary.LittleEndian.AppendUint16(bin, v)
+			}
+		}
+		leafOff := len(bin)
+		for _, l := range leaves {
+			bin = append(bin, l[:]...)
+		}
+		var compressed bytes.Buffer
+		w, err := flate.NewWriter(&compressed, flate.BestCompression)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := w.Write(bin); err != nil {
+			log.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			log.Fatal(err)
+		}
+		outFile := fmt.Sprintf("properties-%s.deflate", ver)
+		if err := os.WriteFile(outFile, compressed.Bytes(), 0o644); err != nil {
+			log.Fatal(err)
+		}
+		metas[ver] = tableMeta{
+			stage2: midOff,
+			leaves: leafOff,
+			length: len(bin),
+		}
+		log.Printf("%s: %d raw -> %d deflated bytes (%d leaves, %d mids)", outFile, len(bin), compressed.Len(), len(leaves), len(mids))
 	}
 
 	var b bytes.Buffer
 	b.WriteString("// SPDX-License-Identifier: Unicode-3.0\n// SPDX-FileCopyrightText: 1991-2026 Unicode, Inc.\n\n")
-	b.WriteString("// Code generated by gen.go from the Unicode Character Database " + datafile.UnicodeVersion + ". DO NOT EDIT.\n\n")
-	b.WriteString("package segment\n\nimport _ \"embed\"\n\n")
-	b.WriteString("// propertiesCompressed holds the raw DEFLATE stream of the break properties trie.\n")
-	b.WriteString("//\n//go:embed properties.deflate\nvar propertiesCompressed string\n\n")
-	fmt.Fprintf(&b, "const (\n\tpropertiesStage2 = %d\n\tpropertiesLeaves = %d\n\tpropertiesLen    = %d\n)\n", midOff, leafOff, len(bin))
-	b.WriteString("\nvar propertyValues = [...]uint32{\n")
+	fmt.Fprintf(&b, "// Code generated by gen.go from the Unicode Character Database %s. DO NOT EDIT.\n\n", strings.Join(version.Supported(), ", "))
+	b.WriteString("package segment\n\nimport (\n\t_ \"embed\"\n\n\t\"github.com/hajimehoshi/ekuma/internal/unicode/version\"\n)\n\n")
+	for _, ver := range version.All() {
+		varName := "propertiesCompressed_" + strings.ReplaceAll(ver.String(), ".", "_")
+		fmt.Fprintf(&b, "//go:embed properties-%s.deflate\nvar %s string\n\n", ver, varName)
+	}
+	b.WriteString("var propertiesCompressed = [version.Count]string{\n")
+	for _, ver := range version.All() {
+		varName := "propertiesCompressed_" + strings.ReplaceAll(ver.String(), ".", "_")
+		fmt.Fprintf(&b, "\t%d: %s,\n", ver, varName)
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("type propertiesMeta struct {\n\tstage2 int\n\tleaves int\n\tlength int\n}\n\n")
+	b.WriteString("var propertiesMetas = [version.Count]propertiesMeta{\n")
+	for _, ver := range version.All() {
+		m := metas[ver]
+		fmt.Fprintf(&b, "\t%d: {\n\t\tstage2: %d,\n\t\tleaves: %d,\n\t\tlength: %d,\n\t},\n", ver, m.stage2, m.leaves, m.length)
+	}
+	b.WriteString("}\n\nvar propertyValues = [...]uint32{\n")
 	for _, v := range values {
 		fmt.Fprintf(&b, "%#x,\n", v)
 	}
@@ -290,5 +341,5 @@ func main() {
 	if err := os.WriteFile("tables.go", src, 0o644); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("%d bytes (%d leaves, %d mids)", len(bin), len(leaves), len(mids))
+	log.Printf("%d distinct property combinations", len(values))
 }

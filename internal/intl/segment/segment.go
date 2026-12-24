@@ -10,12 +10,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -98,25 +100,32 @@ const (
 )
 
 var (
-	propertiesOnce sync.Once
-	propertiesData string
+	propertiesOnce [version.Count]sync.Once
+	propertiesData [version.Count]string
 )
 
-func propertiesTable() string {
-	propertiesOnce.Do(func() {
-		r := flate.NewReader(strings.NewReader(propertiesCompressed))
+func propertiesTable(ver version.Version) (string, propertiesMeta) {
+	if !ver.Valid() {
+		panic(&xerrors.InternalError{
+			Op:  "segment",
+			Err: fmt.Errorf("%w: %s", version.ErrUnsupported, ver),
+		})
+	}
+	meta := propertiesMetas[ver]
+	propertiesOnce[ver].Do(func() {
+		r := flate.NewReader(strings.NewReader(propertiesCompressed[ver]))
 		defer r.Close()
 		var buf bytes.Buffer
-		buf.Grow(propertiesLen)
+		buf.Grow(meta.length)
 		if _, err := buf.ReadFrom(r); err != nil {
 			panic(&xerrors.InternalError{
 				Op:  "segment",
 				Err: err,
 			})
 		}
-		propertiesData = buf.String()
+		propertiesData[ver] = buf.String()
 	})
-	return propertiesData
+	return propertiesData[ver], meta
 }
 
 func u16(table string, off int) uint16 {
@@ -125,14 +134,13 @@ func u16(table string, off int) uint16 {
 
 type propertyIndex byte
 
-func props(c rune) propertyIndex {
+func props(table string, meta propertiesMeta, c rune) propertyIndex {
 	if c < 0 || c > unicode.MaxRune {
 		return 0
 	}
-	table := propertiesTable()
 	mid := int(u16(table, int(c>>10)*2))
-	leaf := int(u16(table, propertiesStage2+(mid*32+int(c>>5)&31)*2))
-	return propertyIndex(table[propertiesLeaves+leaf*32+(int(c)&31)])
+	leaf := int(u16(table, meta.stage2+(mid*32+int(c>>5)&31)*2))
+	return propertyIndex(table[meta.leaves+leaf*32+(int(c)&31)])
 }
 
 func graphemeOf(p propertyIndex) int      { return int(propertyValues[p] & 0xF) }
@@ -175,7 +183,14 @@ func (b Boundary) IsWordLike() bool {
 // SafeBreak reports whether UAX #29 guarantees a segment boundary between prev and next for
 // granularity g regardless of any surrounding context before prev or after next.
 func SafeBreak(g Granularity, prev, next rune) bool {
-	pPrev := props(prev)
+	return SafeBreakVersion(version.Default(), g, prev, next)
+}
+
+// SafeBreakVersion reports whether UAX #29 guarantees a segment boundary between prev and next
+// for granularity g and the given Unicode version regardless of any surrounding context.
+func SafeBreakVersion(ver version.Version, g Granularity, prev, next rune) bool {
+	table, meta := propertiesTable(ver)
+	pPrev := props(table, meta, prev)
 	switch g {
 	case Grapheme:
 		gPrev := graphemeOf(pPrev)
@@ -185,14 +200,14 @@ func SafeBreak(g Granularity, prev, next rune) bool {
 		if gPrev != gOther || pictographic(pPrev) || incbOf(pPrev) != incbNone {
 			return false
 		}
-		pNext := props(next)
+		pNext := props(table, meta, next)
 		return graphemeOf(pNext) == gOther && !pictographic(pNext) && incbOf(pNext) == incbNone
 	case Word:
 		wPrev := wordOf(pPrev)
 		if wPrev == wLF || wPrev == wNewline {
 			return true
 		}
-		pNext := props(next)
+		pNext := props(table, meta, next)
 		wNext := wordOf(pNext)
 		if wPrev == wWSegSpace {
 			return wNext != wWSegSpace && !wordIgnorable(wNext)
@@ -212,6 +227,12 @@ func SafeBreak(g Granularity, prev, next rune) bool {
 // which must be less than 2^31. An empty locale uses the default rules. An empty
 // input has no boundaries. A non-nil poller may interrupt the operation by panicking.
 func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []Boundary {
+	return BoundariesVersion(poller, version.Default(), g, rs, locale)
+}
+
+// BoundariesVersion returns the segment boundaries for locale and the given Unicode version
+// from 0 to len(rs), which must be less than 2^31.
+func BoundariesVersion(poller poll.Poller, ver version.Version, g Granularity, rs []rune, locale string) []Boundary {
 	if len(rs) == 0 {
 		return nil
 	}
@@ -220,12 +241,13 @@ func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []B
 	var small [32]Boundary
 	if len(rs) < len(small) {
 		//ekuma:bounded-stdlib clones small stack buffer (len < 32)
-		return slices.Clone(appendBoundaries(poller, small[:0], g, rs, locale))
+		return slices.Clone(appendBoundaries(poller, ver, small[:0], g, rs, locale))
 	}
-	return appendBoundaries(poller, nil, g, rs, locale)
+	return appendBoundaries(poller, ver, nil, g, rs, locale)
 }
 
-func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
+func appendBoundaries(poller poll.Poller, ver version.Version, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
+	table, meta := propertiesTable(ver)
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dictionaryWords bool
@@ -237,12 +259,12 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 			if poller != nil && i%pollSteps == pollSteps-1 {
 				poller.Poll()
 			}
-			p := props(r)
+			p := props(table, meta, r)
 			if g == Word && scriptOf(p) != otherScript {
 				dictionaryWords = true
 			}
 			if greekSentence && (r == ';' || r == '\u037E') {
-				p = props('!')
+				p = props(table, meta, '!')
 			}
 			ps[i] = p
 		}
@@ -252,12 +274,12 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 			if i%pollSteps == 0 {
 				poller.Poll()
 			}
-			p := props(r)
+			p := props(table, meta, r)
 			if g == Word && scriptOf(p) != otherScript {
 				dictionaryWords = true
 			}
 			if greekSentence && (r == ';' || r == '\u037E') {
-				p = props('!')
+				p = props(table, meta, '!')
 			}
 			ps = append(ps, p)
 		}
@@ -267,7 +289,7 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 	var ss sentenceState
 	switch g {
 	case Grapheme:
-		gs.advance(ps[0])
+		gs.advance(ver, ps[0])
 	case Word:
 		ws.advance(ps[0])
 	case Sentence:
@@ -283,7 +305,7 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 		switch g {
 		case Grapheme:
 			brk = graphemeBreak(ps, i, &gs)
-			gs.advance(ps[i])
+			gs.advance(ver, ps[i])
 		case Word:
 			brk = wordBreak(poller, ps, i, &ws, &dp)
 			ws.advance(ps[i])
@@ -293,23 +315,23 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 		}
 		if brk {
 			if g == Word {
-				bs = appendWordBoundaries(poller, bs, rs, ps, i, dictionaryWords, &dp)
+				bs = appendWordBoundaries(poller, ver, bs, rs, ps, i, dictionaryWords, &dp)
 			} else {
 				bs = append(bs, boundaryAt(i))
 			}
 		}
 	}
 	if g == Word {
-		return appendWordBoundaries(poller, bs, rs, ps, len(rs), dictionaryWords, &dp)
+		return appendWordBoundaries(poller, ver, bs, rs, ps, len(rs), dictionaryWords, &dp)
 	}
 	return append(bs, boundaryAt(len(rs)))
 }
 
-func appendWordBoundaries(poller poll.Poller, bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
+func appendWordBoundaries(poller poll.Poller, ver version.Version, bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
 	first := len(bs)
 	start := int(bs[first-1].Index())
 	if dictionary {
-		bs = appendDictionaryBreaks(poller, bs, rs, ps, start, end, dp)
+		bs = appendDictionaryBreaks(poller, ver, bs, rs, ps, start, end, dp)
 	}
 	b := boundaryAt(end)
 	if wordBase(ps[end-1]) || contextualWordStatus(poller, ps[start:end]) {
@@ -345,17 +367,29 @@ type graphemeState struct {
 }
 
 // advance appends the code point of the properties p.
-func (s *graphemeState) advance(p propertyIndex) {
-	switch incbOf(p) {
-	case incbConsonant:
-		s.conj = conjConsonant
-	case incbLinker:
-		if s.conj != conjNone {
+func (s *graphemeState) advance(ver version.Version, p propertyIndex) {
+	if ver >= version.V18_0_0 {
+		// UAX #29 18.0.0 GB9c: InCB=Linker InCB=Extend* × InCB=Consonant.
+		switch incbOf(p) {
+		case incbLinker:
 			s.conj = conjLinked
+		case incbExtend:
+		default:
+			s.conj = conjNone
 		}
-	case incbExtend:
-	default:
-		s.conj = conjNone
+	} else {
+		// UAX #29 17.0.0 GB9c: InCB=Consonant [InCB=Extend InCB=Linker]* InCB=Linker [InCB=Extend InCB=Linker]* × InCB=Consonant.
+		switch incbOf(p) {
+		case incbConsonant:
+			s.conj = conjConsonant
+		case incbLinker:
+			if s.conj != conjNone {
+				s.conj = conjLinked
+			}
+		case incbExtend:
+		default:
+			s.conj = conjNone
+		}
 	}
 	s.prevPict = s.pict
 	if graphemeOf(p) != gExtend {

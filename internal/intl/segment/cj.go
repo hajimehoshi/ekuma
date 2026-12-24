@@ -5,13 +5,14 @@ package segment
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
-func normalizeCJ(poller poll.Poller, rs []rune, p *poll.Pacer) ([]rune, []int32) {
-	if unorm.QuickCheckRunes(poller, unorm.NFKC, rs) {
+func normalizeCJ(poller poll.Poller, ver version.Version, rs []rune, p *poll.Pacer) ([]rune, []int32) {
+	if unorm.QuickCheckRunesVersion(poller, ver, unorm.NFKC, rs) {
 		return rs, nil
 	}
 	var normalized []rune
@@ -19,11 +20,11 @@ func normalizeCJ(poller poll.Poller, rs []rune, p *poll.Pacer) ([]rune, []int32)
 	for i := 0; i < len(rs); {
 		p.Steps(poller, pollWeight)
 		j := i + 1
-		for j < len(rs) && !unorm.BoundaryBefore(unorm.NFKC, rs[j]) {
+		for j < len(rs) && !unorm.BoundaryBeforeVersion(ver, unorm.NFKC, rs[j]) {
 			p.Steps(poller, pollWeight)
 			j++
 		}
-		for _, r := range unorm.String(poller, unorm.NFKC, string(rs[i:j])) {
+		for _, r := range unorm.StringVersion(poller, ver, unorm.NFKC, string(rs[i:j])) {
 			p.Steps(poller, pollWeight)
 			normalized = append(normalized, r)
 			source = append(source, int32(i))
@@ -37,8 +38,8 @@ func isKatakana(r rune) bool {
 	return 0x30a1 <= r && r <= 0x30fe && r != 0x30fb || 0xff66 <= r && r <= 0xff9f
 }
 
-func appendCJBreaks(poller poll.Poller, out []Boundary, input []rune, start int, trie wordTrie, p *poll.Pacer) []Boundary {
-	rs, source := normalizeCJ(poller, input, p)
+func appendCJBreaks(poller poll.Poller, ver version.Version, out []Boundary, input []rune, start int, trie wordTrie, p *poll.Pacer) []Boundary {
+	rs, source := normalizeCJ(poller, ver, input, p)
 	// At each end position keep the lowest-cost path and the length of its
 	// last word. Dictionary matches and Katakana runs span at most 20 runes.
 	const maxWord = 20

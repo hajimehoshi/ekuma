@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -145,7 +146,7 @@ func trieForScript(script wordScript) wordTrie {
 
 // appendDictionaryBreaks adds the boundaries strictly inside each dictionary
 // run of a single rule-based word.
-func appendDictionaryBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
+func appendDictionaryBreaks(poller poll.Poller, ver version.Version, out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
 	var tries [5]wordTrie
 	for i := start; i < end; {
 		p.Steps(poller, pollWeight)
@@ -161,7 +162,7 @@ func appendDictionaryBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []
 				if tries[script] == nil {
 					tries[script] = trieForScript(script)
 				}
-				out = appendCJBreaks(poller, out, rs[i:j], i, tries[script], p)
+				out = appendCJBreaks(poller, ver, out, rs[i:j], i, tries[script], p)
 			case thaiScript, khmerScript, burmeseScript:
 				if j-i >= 4 && !(script == thaiScript && j-i == 4) {
 					if tries[script] == nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 )
 
 func TestBoundaries(t *testing.T) {
@@ -229,4 +230,72 @@ func TestBoundariesPoll(t *testing.T) {
 			t.Errorf("Boundaries(large single word) polled %d times, want >= 16", polls)
 		}
 	})
+}
+
+func TestVersionDifferences(t *testing.T) {
+	split := func(ver version.Version, g segment.Granularity, s string) []string {
+		rs := []rune(s)
+		bs := segment.BoundariesVersion(nil, ver, g, rs, "")
+		var out []string
+		for i := 1; i < len(bs); i++ {
+			out = append(out, string(rs[bs[i-1].Index():bs[i].Index()]))
+		}
+		return out
+	}
+
+	// UAX #29 18.0.0 revised GB9c to InCB=Linker InCB=Extend* × InCB=Consonant
+	// (no longer requiring a preceding InCB=Consonant).
+	for _, tc := range []struct {
+		name   string
+		in     string
+		want17 []string
+		want18 []string
+	}{
+		{
+			name:   "leading linker + consonant",
+			in:     "\u094d\u0915",
+			want17: []string{"\u094d", "\u0915"},
+			want18: []string{"\u094d\u0915"},
+		},
+		{
+			name:   "leading linker + extend + consonant",
+			in:     "\u094d\u093c\u0915",
+			want17: []string{"\u094d\u093c", "\u0915"},
+			want18: []string{"\u094d\u093c\u0915"},
+		},
+		{
+			name:   "non-consonant + linker + consonant",
+			in:     "a\u094d\u0915",
+			want17: []string{"a\u094d", "\u0915"},
+			want18: []string{"a\u094d\u0915"},
+		},
+		{
+			name:   "full conjunct unchanged across versions",
+			in:     "क्ष",
+			want17: []string{"क्ष"},
+			want18: []string{"क्ष"},
+		},
+		{
+			// U+05C8 gained Grapheme_Cluster_Break=Extend in Unicode 18.0.0.
+			name:   "Unicode 18.0.0 Extend mark",
+			in:     "a\u05c8",
+			want17: []string{"a", "\u05c8"},
+			want18: []string{"a\u05c8"},
+		},
+	} {
+		if got := split(version.V17_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want17) {
+			t.Errorf("%s (17.0.0): got %+q, want %+q", tc.name, got, tc.want17)
+		}
+		if got := split(version.V18_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want18) {
+			t.Errorf("%s (18.0.0): got %+q, want %+q", tc.name, got, tc.want18)
+		}
+	}
+
+	// SafeBreakVersion reflects per-version Grapheme_Cluster_Break properties.
+	if !segment.SafeBreakVersion(version.V17_0_0, segment.Grapheme, 'a', 0x05c8) {
+		t.Error("SafeBreakVersion(17.0.0, Grapheme, 'a', U+05C8) = false, want true")
+	}
+	if segment.SafeBreakVersion(version.V18_0_0, segment.Grapheme, 'a', 0x05c8) {
+		t.Error("SafeBreakVersion(18.0.0, Grapheme, 'a', U+05C8) = true, want false")
+	}
 }
