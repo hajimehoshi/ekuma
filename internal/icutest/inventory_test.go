@@ -75,7 +75,11 @@ func readExpandedFailureCounts(t *testing.T, path string) map[string]int {
 		if len(fields) < 3 {
 			t.Fatalf("%s:%d: unexpected entry %q", path, i+1, line)
 		}
-		fixture, _, _ := strings.Cut(fields[0], "/")
+		fixture, rest, hasSlash := strings.Cut(fields[0], "/")
+		if hasSlash && (fixture == "icu-78" || fixture == "icu-79") {
+			sub, _, _ := strings.Cut(rest, "/")
+			fixture += "/" + sub
+		}
 		counts[fixture] += len(strings.Split(fields[1], ","))
 	}
 	return counts

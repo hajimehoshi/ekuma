@@ -27,12 +27,12 @@ func runDurationFormats(t *testing.T, root string) {
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			path := filepath.Join(root, file)
 			f := newFormatFixture(t, path)
-			var vm ekuma.VM
+			vm := newVM(t, unicode18)
 			s := durationSuite{
 				formatFixture: f,
-				format: f.functionIn(&vm, `(locale, duration, options) =>
+				format: f.functionIn(vm, `(locale, duration, options) =>
 					new Intl.DurationFormat(locale, options).format(duration)`),
-				parts: f.functionIn(&vm, `(locale, duration, options) =>
+				parts: f.functionIn(vm, `(locale, duration, options) =>
 					new Intl.DurationFormat(locale, options).formatToParts(duration).map(p =>
 						p.type + ("unit" in p ? "[" + p.unit + "]" : "") + " " + p.value).join("\n")`),
 			}

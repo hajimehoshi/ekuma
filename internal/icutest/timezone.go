@@ -50,9 +50,9 @@ func runTimeZones(t *testing.T, root string, failures map[string]map[int]string)
 		t.Run(filepath.Base(fixture.path), func(t *testing.T) {
 			f := newFormatFixture(t, filepath.Join(root, fixture.path))
 			f.trackOperations(failures)
-			var vm ekuma.VM
+			vm := newVM(t, unicode18)
 			idFunction := func(expr string) ekuma.Value {
-				return f.functionIn(&vm, `timeZone => {
+				return f.functionIn(vm, `timeZone => {
 					try { return `+expr+`; }
 					catch (e) { if (e instanceof RangeError) return "RangeError"; throw e; }
 				}`)
@@ -62,7 +62,7 @@ func runTimeZones(t *testing.T, root string, failures map[string]map[int]string)
 				root:          root,
 				resolved:      idFunction(`new Intl.DateTimeFormat("en", {timeZone}).resolvedOptions().timeZone`),
 				temporal:      idFunction(`new Temporal.ZonedDateTime(0n, timeZone).timeZoneId`),
-				name: f.functionIn(&vm, `(locale, timeZone, instant, timeZoneName) => {
+				name: f.functionIn(vm, `(locale, timeZone, instant, timeZoneName) => {
 					const f = new Intl.DateTimeFormat(locale, {timeZone, timeZoneName});
 					const ms = Date.parse(instant);
 					const text = f.format(ms);

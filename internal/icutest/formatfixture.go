@@ -20,17 +20,23 @@ import (
 type formatFixture struct {
 	t               *testing.T
 	path            string
+	unicodeVersion  ekuma.UnicodeVersion
 	executed, known int
 	excluded        map[string]int
 	failures        map[string]map[int]string
 }
 
 func newFormatFixture(t *testing.T, path string) *formatFixture {
+	return newFormatFixtureWithUnicode(t, path, unicode18)
+}
+
+func newFormatFixtureWithUnicode(t *testing.T, path string, v ekuma.UnicodeVersion) *formatFixture {
 	f := &formatFixture{
-		t:        t,
-		path:     path,
-		excluded: map[string]int{},
-		failures: map[string]map[int]string{},
+		t:              t,
+		path:           path,
+		unicodeVersion: v,
+		excluded:       map[string]int{},
+		failures:       map[string]map[int]string{},
 	}
 	t.Cleanup(func() {
 		t.Logf("%d cases executed, %d known failures", f.executed, f.known)
@@ -64,8 +70,7 @@ func (f *formatFixture) track(op string, entries map[int]string) {
 
 func (f *formatFixture) function(source string) ekuma.Value {
 	f.t.Helper()
-	var vm ekuma.VM
-	return f.functionIn(&vm, source)
+	return f.functionIn(newVM(f.t, f.unicodeVersion), source)
 }
 
 func (f *formatFixture) functionIn(vm *ekuma.VM, source string) ekuma.Value {

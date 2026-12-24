@@ -56,14 +56,14 @@ func runTransitions(t *testing.T, root string) {
 				return
 			}
 			f := newFormatFixture(t, filepath.Join(root, fixture.path))
-			var vm ekuma.VM
+			vm := newVM(t, unicode18)
 			s := transitionSuite{
 				formatFixture: f,
-				at: f.functionIn(&vm, `(zone, instant) => {
+				at: f.functionIn(vm, `(zone, instant) => {
 					const z = Temporal.Instant.from(instant).toZonedDateTimeISO(zone);
 					return z.offset + " " + z.toPlainDateTime().toString();
 				}`),
-				from: f.functionIn(&vm, `(zone, wall, disambiguation) => {
+				from: f.functionIn(vm, `(zone, wall, disambiguation) => {
 					try {
 						return Temporal.ZonedDateTime.from(wall + "[" + zone + "]", {disambiguation}).toInstant().toString();
 					} catch (e) {
@@ -71,7 +71,7 @@ func runTransitions(t *testing.T, root string) {
 						throw e;
 					}
 				}`),
-				count: f.functionIn(&vm, `(zone, start, end) => {
+				count: f.functionIn(vm, `(zone, start, end) => {
 					let z = Temporal.Instant.from(start).toZonedDateTimeISO(zone);
 					const until = Temporal.Instant.from(end).epochNanoseconds;
 					for (let n = 0; n <= 366; n++) {

@@ -13,8 +13,8 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runCaseFoldingTest(t *testing.T, path string) {
-	var vm ekuma.VM
+func runCaseFoldingTest(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	vm := newVM(t, v)
 	ctor, err := vm.Global().Get(t.Context(), "RegExp")
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ func runCaseFoldingTest(t *testing.T, path string) {
 	t.Logf("%d common, %d simple, %d full, %d Turkic rows checked in iu and iv modes; 0 known failures", counts["C"], counts["S"], counts["F"], counts["T"])
 }
 
-func runEmojiTest(t *testing.T, path string) {
-	var vm ekuma.VM
+func runEmojiTest(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	vm := newVM(t, v)
 	ctor, err := vm.Global().Get(t.Context(), "RegExp")
 	if err != nil {
 		t.Fatal(err)

@@ -73,6 +73,8 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 	root := collate.New("und", "standard", collate.Options{
 		Strength:          3,
 		IgnorePunctuation: shifted,
+		UnicodeVersion:    unicodeversion.V17_0_0,
+		HasUnicodeVersion: true,
 	})
 	results := newCollationResults(t, path, failures)
 	settings := fmt.Sprintf("root strength=identical shifted=%t normalization=on caseFirst=off caseLevel=off maxVariable=punct", shifted)
@@ -121,7 +123,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 // The identical level orders NFD code points with the merge separator below U+0000.
 func identicalOrder(a, b wtf8.String) int {
 	nfd := func(p poll.Poller, s string) string {
-		return unorm.String(p, unicodeversion.Default(), unorm.NFD, s)
+		return unorm.String(p, unicodeversion.V17_0_0, unorm.NFD, s)
 	}
 	a = wtf8.MapWellFormed(nil, a, nfd)
 	b = wtf8.MapWellFormed(nil, b, nfd)

@@ -37,7 +37,7 @@ func forEachNormalizationRow(t *testing.T, path string, visit func(int, [5]strin
 	})
 }
 
-func runNormalizationTest(t *testing.T, path string, seen map[[5]string]bool) {
+func runNormalizationTest(t *testing.T, path string, v ekuma.UnicodeVersion, seen map[[5]string]bool) {
 	// For each input c1 through c5, the fixture gives the expected column for each form.
 	forms := []struct {
 		name        string
@@ -61,7 +61,7 @@ func runNormalizationTest(t *testing.T, path string, seen map[[5]string]bool) {
 		},
 	}
 
-	var vm ekuma.VM
+	vm := newVM(t, v)
 	var rows, duplicates int
 	forEachNormalizationRow(t, path, func(line int, texts [5]string) {
 		if seen != nil {

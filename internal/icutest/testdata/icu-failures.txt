@@ -7,7 +7,8 @@
 
 # POSIX English word breaks around punctuation. Intl.Segmenter has no
 # relevant Unicode extension keys, so en-US-u-va-posix resolves to en-US.
-rbbitst.txt 1584 -23,-24,-36,-37
+icu-78/rbbitst.txt 1584 -23,-24,-36,-37
+icu-79/rbbitst.txt 1584 -23,-24,-36,-37
 
 # Ekuma uses a web-compatible space before AM/PM.
 format.txt 35 "8/8/07, 6:54 PM"

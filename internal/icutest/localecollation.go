@@ -20,7 +20,7 @@ func runLocaleCollation(t *testing.T, dir string, failures map[string]map[int]st
 	run := func(file string, check func(*tailoredCollation)) {
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			path := filepath.Join(dir, file)
-			f := newFormatFixture(t, path)
+			f := newFormatFixtureWithUnicode(t, path, unicode17)
 			f.trackOperations(failures)
 			s := tailoredCollation{
 				formatFixture: f,

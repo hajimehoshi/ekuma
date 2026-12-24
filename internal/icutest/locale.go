@@ -14,9 +14,9 @@ import (
 )
 
 func runLikelySubtagsTest(t *testing.T, path string, failures localeFailures) {
-	var vm ekuma.VM
-	maximize := newLocaleOperation(t, &vm, path, "maximize", `tag => new Intl.Locale(tag).maximize().toString()`, failures)
-	minimize := newLocaleOperation(t, &vm, path, "minimize", `tag => new Intl.Locale(tag).minimize().toString()`, failures)
+	vm := newVM(t, unicode18)
+	maximize := newLocaleOperation(t, vm, path, "maximize", `tag => new Intl.Locale(tag).maximize().toString()`, failures)
+	minimize := newLocaleOperation(t, vm, path, "minimize", `tag => new Intl.Locale(tag).minimize().toString()`, failures)
 	forEachDataRow(t, path, 4, func(line int, fields []string) {
 		source, add, favorScript, favorRegion := fields[0], fields[1], fields[2], fields[3]
 		// ECMA-402 returns the input locale when a likely-subtags operation fails.
@@ -31,8 +31,8 @@ func runLikelySubtagsTest(t *testing.T, path string, failures localeFailures) {
 }
 
 func runLocaleCanonicalizationTest(t *testing.T, path string, failures localeFailures) {
-	var vm ekuma.VM
-	canonicalize := newLocaleOperation(t, &vm, path, "Intl.getCanonicalLocales", `tag => Intl.getCanonicalLocales(tag).join(",")`, failures)
+	vm := newVM(t, unicode18)
+	canonicalize := newLocaleOperation(t, vm, path, "Intl.getCanonicalLocales", `tag => Intl.getCanonicalLocales(tag).join(",")`, failures)
 	forEachDataRow(t, path, 2, func(line int, fields []string) {
 		// The fixture uses the CLDR subtag separator on both sides of the alias.
 		source := strings.ReplaceAll(fields[0], "_", "-")

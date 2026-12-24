@@ -19,6 +19,74 @@ import (
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
+var (
+	unicode17 = ekuma.UnicodeVersion{
+		Major: 17,
+	}
+	unicode18 = ekuma.UnicodeVersion{
+		Major: 18,
+	}
+)
+
+func newVM(t *testing.T, v ekuma.UnicodeVersion) *ekuma.VM {
+	t.Helper()
+	vm, err := ekuma.NewVM(&ekuma.VMOptions{
+		UnicodeVersion: v,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vm
+}
+
+func runUnicodeTests(t *testing.T, dir string, v ekuma.UnicodeVersion, rbbitstFailures map[int]string) {
+	testdata := filepath.Join(dir, "icu4c", "source", "test", "testdata")
+	unidata := filepath.Join(dir, "icu4c", "source", "data", "unidata")
+	runBreakTests(t, testdata, v)
+	t.Run("casing.txt", func(t *testing.T) {
+		runCasingTest(t, filepath.Join(testdata, "casing.txt"), v)
+	})
+	t.Run("strcase.cpp", func(t *testing.T) {
+		runArmenianUpper(t, filepath.Join(dir, "icu4c/source/test/intltest/strcase.cpp"), v)
+	})
+	for _, file := range []string{"UnicodeData.txt", "SpecialCasing.txt"} {
+		t.Run(file, func(t *testing.T) {
+			runUnicodeCasing(t, unidata, file, v)
+		})
+	}
+	t.Run("rbbitst.txt", func(t *testing.T) {
+		runRBBITest(t, filepath.Join(testdata, "rbbitst.txt"), filepath.Join(unidata, "UnicodeData.txt"), v, rbbitstFailures)
+	})
+	t.Run("CaseFolding.txt", func(t *testing.T) {
+		runCaseFoldingTest(t, filepath.Join(unidata, "CaseFolding.txt"), v)
+	})
+	t.Run("regextst.txt", func(t *testing.T) {
+		runTaggedCaptures(t, filepath.Join(testdata, "regextst.txt"), v)
+	})
+	t.Run("re_tests.txt", func(t *testing.T) {
+		runPerlCaptures(t, filepath.Join(testdata, "re_tests.txt"), v)
+	})
+	t.Run("DerivedCoreProperties.txt", func(t *testing.T) {
+		runIdentifierBoundaries(t, filepath.Join(unidata, "DerivedCoreProperties.txt"), v)
+	})
+	for _, file := range []string{"emoji-sequences.txt", "emoji-zwj-sequences.txt"} {
+		t.Run(file, func(t *testing.T) {
+			runEmojiTest(t, filepath.Join(unidata, file), v)
+		})
+	}
+	currentNormalization := filepath.Join(unidata, "NormalizationTest.txt")
+	t.Run("NormalizationTest.txt", func(t *testing.T) {
+		runNormalizationTest(t, currentNormalization, v, nil)
+	})
+	t.Run("NormalizationTest-3.2.0.txt", func(t *testing.T) {
+		seen := map[[5]string]bool{}
+		forEachNormalizationRow(t, currentNormalization, func(_ int, columns [5]string) {
+			seen[columns] = true
+		})
+		runNormalizationTest(t, filepath.Join(testdata, "NormalizationTest-3.2.0.txt"), v, seen)
+	})
+}
+
 // Run tests Ekuma against the available ICU fixtures.
 func Run(t *testing.T) {
 	t.Helper()
@@ -38,51 +106,10 @@ func Run(t *testing.T) {
 	}
 	locales, fixtures := readFailures(t)
 	if dir78 != "" {
+		t.Run("icu-78", func(t *testing.T) {
+			runUnicodeTests(t, dir78, unicode17, fixtures["icu-78/rbbitst.txt"])
+		})
 		testdata := filepath.Join(dir78, "icu4c", "source", "test", "testdata")
-		unidata := filepath.Join(dir78, "icu4c", "source", "data", "unidata")
-		runBreakTests(t, testdata)
-		t.Run("casing.txt", func(t *testing.T) {
-			runCasingTest(t, filepath.Join(testdata, "casing.txt"))
-		})
-		t.Run("strcase.cpp", func(t *testing.T) {
-			runArmenianUpper(t, filepath.Join(dir78, "icu4c/source/test/intltest/strcase.cpp"))
-		})
-		for _, file := range []string{"UnicodeData.txt", "SpecialCasing.txt"} {
-			t.Run(file, func(t *testing.T) {
-				runUnicodeCasing(t, unidata, file)
-			})
-		}
-		t.Run("rbbitst.txt", func(t *testing.T) {
-			runRBBITest(t, filepath.Join(testdata, "rbbitst.txt"), filepath.Join(unidata, "UnicodeData.txt"), fixtures["rbbitst.txt"])
-		})
-		t.Run("CaseFolding.txt", func(t *testing.T) {
-			runCaseFoldingTest(t, filepath.Join(unidata, "CaseFolding.txt"))
-		})
-		t.Run("regextst.txt", func(t *testing.T) {
-			runTaggedCaptures(t, filepath.Join(testdata, "regextst.txt"))
-		})
-		t.Run("re_tests.txt", func(t *testing.T) {
-			runPerlCaptures(t, filepath.Join(testdata, "re_tests.txt"))
-		})
-		t.Run("DerivedCoreProperties.txt", func(t *testing.T) {
-			runIdentifierBoundaries(t, filepath.Join(unidata, "DerivedCoreProperties.txt"))
-		})
-		for _, file := range []string{"emoji-sequences.txt", "emoji-zwj-sequences.txt"} {
-			t.Run(file, func(t *testing.T) {
-				runEmojiTest(t, filepath.Join(unidata, file))
-			})
-		}
-		currentNormalization := filepath.Join(unidata, "NormalizationTest.txt")
-		t.Run("NormalizationTest.txt", func(t *testing.T) {
-			runNormalizationTest(t, currentNormalization, nil)
-		})
-		t.Run("NormalizationTest-3.2.0.txt", func(t *testing.T) {
-			seen := map[[5]string]bool{}
-			forEachNormalizationRow(t, currentNormalization, func(_ int, columns [5]string) {
-				seen[columns] = true
-			})
-			runNormalizationTest(t, filepath.Join(testdata, "NormalizationTest-3.2.0.txt"), seen)
-		})
 		for _, alternate := range []string{"NON_IGNORABLE", "SHIFTED"} {
 			file := "CollationTest_" + alternate + "_SHORT.txt"
 			t.Run(file, func(t *testing.T) {
@@ -98,6 +125,9 @@ func Run(t *testing.T) {
 		})
 	}
 	if dir79 != "" {
+		t.Run("icu-79", func(t *testing.T) {
+			runUnicodeTests(t, dir79, unicode18, fixtures["icu-79/rbbitst.txt"])
+		})
 		testdata := filepath.Join(dir79, "icu4c", "source", "test", "testdata")
 		localeDir := filepath.Join(testdata, "cldr", "localeIdentifiers")
 		misc := filepath.Join(dir79, "icu4c", "source", "data", "misc")
@@ -202,7 +232,8 @@ func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
 	fixtures := map[string]map[int]string{
 		"localeDisplayName.txt":                 {},
 		"localeMatcherTest.txt":                 {},
-		"rbbitst.txt":                           {},
+		"icu-78/rbbitst.txt":                    {},
+		"icu-79/rbbitst.txt":                    {},
 		"format.txt":                            {},
 		"numberformattestspecification.txt":     {},
 		"CollationTest_NON_IGNORABLE_SHORT.txt": {},
@@ -266,27 +297,27 @@ func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
 	return locales, fixtures
 }
 
-func runBreakTests(t *testing.T, dir string) {
+func runBreakTests(t *testing.T, dir string, v ekuma.UnicodeVersion) {
 	for _, kind := range []string{"Grapheme", "Word", "Sentence"} {
 		file := kind + "BreakTest.txt"
 		t.Run(file, func(t *testing.T) {
-			runBreakTest(t, filepath.Join(dir, file), strings.ToLower(kind))
+			runBreakTest(t, filepath.Join(dir, file), strings.ToLower(kind), v)
 		})
 	}
 	t.Run("emoji-test.txt", func(t *testing.T) {
-		runEmojiBreakTest(t, filepath.Join(dir, "emoji-test.txt"))
+		runEmojiBreakTest(t, filepath.Join(dir, "emoji-test.txt"), v)
 	})
 }
 
-func runBreakTest(t *testing.T, path, granularity string) {
+func runBreakTest(t *testing.T, path, granularity string, v ekuma.UnicodeVersion) {
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
 
-	var vm ekuma.VM
-	check, err := segmenterFactory(t, &vm).Invoke(t.Context(), "en", granularity)
+	vm := newVM(t, v)
+	check, err := segmenterFactory(t, vm).Invoke(t.Context(), "en", granularity)
 	if err != nil {
 		t.Fatal(err)
 	}

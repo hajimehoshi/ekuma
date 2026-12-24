@@ -11,14 +11,18 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runIdentifierBoundaries(t *testing.T, path string) {
+func runIdentifierBoundaries(t *testing.T, path string, v ekuma.UnicodeVersion) {
 	points := []rune{
 		'$', '_', 0x200b, 0x200c, 0x200d, 0x200e,
+		0x058a, 0x058b, 0x058c, 0x058d, // Armenian letters added in Unicode 18 and adjacent nonmembers.
 		0x0888, 0x0889, 0x088f, 0x0890, // Arabic letters ending at a Unicode 17 addition.
 		0x1e6df, 0x1e6e0, 0x1e6e2, 0x1e6e3, 0x1e6e4, // Tai Yo letters separated by a combining mark.
 		0x3134f, 0x31350, 0x33479, 0x3347a, // CJK Extensions H and J form one ID range.
 	}
-	var vm ekuma.VM
+	vm := newVM(t, v)
+	parseOpts := &ekuma.ParseOptions{
+		UnicodeVersion: v,
+	}
 	ctor, err := vm.Global().Get(t.Context(), "RegExp")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +49,7 @@ func runIdentifierBoundaries(t *testing.T, path string) {
 			}
 			// A character skipped as whitespace after "a" would redeclare the binding.
 			src := "const a = 0, " + name + " = 1;"
-			_, err = ekuma.ParseUnboundScript(t.Context(), "identifier.js", src)
+			_, err = ekuma.ParseUnboundScriptWithOptions(t.Context(), "identifier.js", src, parseOpts)
 			if allowed {
 				if err != nil {
 					t.Errorf("%U %s in %+q: want valid identifier, got %v", cp, property, src, err)

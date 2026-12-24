@@ -13,7 +13,7 @@ import (
 
 type displayNameSuite struct {
 	*formatFixture
-	vm ekuma.VM
+	vm *ekuma.VM
 	of ekuma.Value
 }
 
@@ -23,8 +23,9 @@ func runDisplayNameComponents(t *testing.T, root string) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			s := &displayNameSuite{
 				formatFixture: newFormatFixture(t, filepath.Join(root, path)),
+				vm:            newVM(t, unicode18),
 			}
-			s.of = s.functionIn(&s.vm, `(locale, type, code, style, fallback) =>
+			s.of = s.functionIn(s.vm, `(locale, type, code, style, fallback) =>
 				new Intl.DisplayNames(locale, {type, style, fallback}).of(code)`)
 			read(s)
 		})

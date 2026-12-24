@@ -38,14 +38,14 @@ func runListFormats(t *testing.T, root string) {
 		t.Run(filepath.Base(fixture.path), func(t *testing.T) {
 			path := filepath.Join(root, fixture.path)
 			f := newFormatFixture(t, path)
-			var vm ekuma.VM
+			vm := newVM(t, unicode18)
 			// The fallback cases in both ICU readers use the process default.
 			if err := vm.SetLocale("en-US"); err != nil {
 				t.Fatal(err)
 			}
 			s := listSuite{
 				formatFixture: f,
-				format: f.functionIn(&vm, `(op, locale, type, style, input) => {
+				format: f.functionIn(vm, `(op, locale, type, style, input) => {
 					const fmt = new Intl.ListFormat(locale || undefined, {type, style});
 					if (op === "format") return fmt.format(input);
 					const parts = fmt.formatToParts(input);

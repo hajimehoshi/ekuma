@@ -14,7 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runCasingTest(t *testing.T, path string) {
+func runCasingTest(t *testing.T, path string, v ekuma.UnicodeVersion) {
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func runCasingTest(t *testing.T, path string) {
 		return fields
 	}
 
-	var vm ekuma.VM
+	vm := newVM(t, v)
 	counts := map[string]int{}
 	for token != '}' {
 		op := s.TokenText()
@@ -138,8 +138,8 @@ func runCasingTest(t *testing.T, path string) {
 		counts["lowercasing"], counts["uppercasing"], counts["titlecasing"], counts["casefolding"])
 }
 
-func runArmenianUpper(t *testing.T, path string) {
-	f := newFormatFixture(t, path)
+func runArmenianUpper(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	f := newFormatFixtureWithUnicode(t, path, v)
 	src := readIntervalSource(t, path).from("void StringCaseTest::TestArmenian() {")
 	input := intervalString(t, src.from("UnicodeString s(u").lines[0])
 	upper := f.function(`(s, locale) => locale === "root" ? s.toUpperCase() : s.toLocaleUpperCase(locale)`)

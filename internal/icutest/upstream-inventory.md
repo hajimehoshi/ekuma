@@ -1,15 +1,15 @@
 # Upstream ICU suite inventory
 
 All follow-ups identified by the pinned inventory have maintained checks.
-The full two-pin `TestICU` run passed all 131 leaf subtests (120 full-match
-subtests and 11 subtests with 394 expected differences) with zero unexpected
+The full two-pin `TestICU` run passed all 148 leaf subtests (136 full-match
+subtests and 12 subtests with 395 expected differences) with zero unexpected
 failures. [Tracker](https://github.com/hajimehoshi/ekuma/issues/9)
 
 ## Scope and verification
 
 The audit checked both recursive Git trees and their C, C++ and JUnit registrations.
-It classified 2,453 distinct paths. ICU 78.3 supplies Unicode 17 and CLDR 48.2
-collation. ICU 79.1 supplies CLDR 49 locale and formatting data.
+It classified 2,453 distinct paths. ICU 78.3 supplies Unicode 17.0.0 and CLDR 48.2
+collation. ICU 79.1 supplies Unicode 18.0.0 and CLDR 49 locale and formatting data.
 
 | Counting unit | ICU 78.3 | ICU 79.1 |
 |---|---:|---:|

@@ -1,21 +1,38 @@
 TestICU subtest	Go selector for runnable sections	Executed (adapter units)	Known differences	Excluded (counts and reasons)
-GraphemeBreakTest.txt	runBreakTest (icutest.go)	766 cases	0	0 reported
-WordBreakTest.txt	runBreakTest (icutest.go)	1944 cases	0	0 reported
-SentenceBreakTest.txt	runBreakTest (icutest.go)	512 cases	0	0 reported
-emoji-test.txt	runEmojiBreakTest (rbbi.go)	3210 inputs in each of grapheme and word modes	0	167 single-code-unit rows | line breaking has no Intl.Segmenter granularity
-casing.txt	runCasingTest (casing.go)	3 lower and 3 upper cases executed	0	15 titlecasing rows | 2 casefolding rows
-strcase.cpp	runArmenianUpper (casing.go)	3 uppercase checks	0	3 titlecasing checks (no corresponding String method)
-UnicodeData.txt	runUnicodeCasing (unicodecasing.go)	2989 rows with simple mappings, 5978 checks executed	0	37586 rows without a simple upper/lower mapping
-SpecialCasing.txt	runUnicodeCasing (unicodecasing.go)	103 unconditional and 16 conditional rows, 288 checks executed	0	0 reported
-rbbitst.txt	runRBBITest (rbbi.go)	277 grapheme, 133 word, 36 sentence cases executed	1	5 ICU sentence-break suppression | 5 custom ICU rules | 237 line breaking | 7 lineML breaking | 9 title breaking | 1 ICU rule-rejection test
-CaseFolding.txt	runCaseFoldingTest (regexp.go)	1618 rows executed / 1481 common, 31 simple, 104 full, 2 Turkic rows checked in iu and iv modes	0	0 reported
-regextst.txt	runTaggedCaptures (regexpcapture.go)	106 cases executed	0	2 ICU Unicode word boundary or digit class | 12 ICU UnicodeSet, character name, or property syntax | 8 ICU anchor, quoting, or octal pattern syntax | 1 ICU backreference to a nonparticipating group fails | 7 ICU full case folding | 49 ICU matcher mode, region, or end-state assertion | 4 ICU retains an optional empty repetition | 12 atomic group or possessive quantifier | 1911 no tagged subgroup or tagged match with a code-point escape
-re_tests.txt	runPerlCaptures (regexpcapture.go)	427 cases executed	0	29 Perl bracket expression | 42 Perl end anchor or final newline behavior | 31 Perl extended syntax, atomic group, conditional, or code expression | 6 capture or backreference from a previous repetition | 367 no successful capture oracle or marked incompatible by ICU | 21 unscoped inline mode modifier
-DerivedCoreProperties.txt	runIdentifierBoundaries (identifier.go)	ID_Start: 19 RegExp v checks and 19 binding identifier checks / ID_Continue: 19 RegExp v checks and 19 binding identifier checks	0	0 reported
-emoji-sequences.txt	runEmojiTest (regexp.go)	1441 rows executed / 2339 sequences checked against all 7 properties	0	0 reported
-emoji-zwj-sequences.txt	runEmojiTest (regexp.go)	1614 rows executed / 1614 sequences checked against all 7 properties	0	0 reported
-NormalizationTest.txt	runNormalizationTest (normalization.go)	20034 rows	0	0 reported
-NormalizationTest-3.2.0.txt	runNormalizationTest (normalization.go)	246 rows	0	16746 duplicate rows
+icu-78/GraphemeBreakTest.txt	runBreakTest (icutest.go)	766 cases	0	0 reported
+icu-78/WordBreakTest.txt	runBreakTest (icutest.go)	1944 cases	0	0 reported
+icu-78/SentenceBreakTest.txt	runBreakTest (icutest.go)	512 cases	0	0 reported
+icu-78/emoji-test.txt	runEmojiBreakTest (rbbi.go)	3210 inputs in each of grapheme and word modes	0	167 single-code-unit rows | line breaking has no Intl.Segmenter granularity
+icu-78/casing.txt	runCasingTest (casing.go)	3 lower and 3 upper cases executed	0	15 titlecasing rows | 2 casefolding rows
+icu-78/strcase.cpp	runArmenianUpper (casing.go)	3 uppercase checks	0	3 titlecasing checks (no corresponding String method)
+icu-78/UnicodeData.txt	runUnicodeCasing (unicodecasing.go)	2989 rows with simple mappings, 5978 checks executed	0	37586 rows without a simple upper/lower mapping
+icu-78/SpecialCasing.txt	runUnicodeCasing (unicodecasing.go)	103 unconditional and 16 conditional rows, 288 checks executed	0	0 reported
+icu-78/rbbitst.txt	runRBBITest (rbbi.go)	277 grapheme, 133 word, 36 sentence cases executed	1	5 ICU sentence-break suppression | 5 custom ICU rules | 237 line breaking | 7 lineML breaking | 9 title breaking | 1 ICU rule-rejection test
+icu-78/CaseFolding.txt	runCaseFoldingTest (regexp.go)	1618 rows executed / 1481 common, 31 simple, 104 full, 2 Turkic rows checked in iu and iv modes	0	0 reported
+icu-78/regextst.txt	runTaggedCaptures (regexpcapture.go)	106 cases executed	0	2 ICU Unicode word boundary or digit class | 12 ICU UnicodeSet, character name, or property syntax | 8 ICU anchor, quoting, or octal pattern syntax | 1 ICU backreference to a nonparticipating group fails | 7 ICU full case folding | 49 ICU matcher mode, region, or end-state assertion | 4 ICU retains an optional empty repetition | 12 atomic group or possessive quantifier | 1911 no tagged subgroup or tagged match with a code-point escape
+icu-78/re_tests.txt	runPerlCaptures (regexpcapture.go)	427 cases executed	0	29 Perl bracket expression | 42 Perl end anchor or final newline behavior | 31 Perl extended syntax, atomic group, conditional, or code expression | 6 capture or backreference from a previous repetition | 367 no successful capture oracle or marked incompatible by ICU | 21 unscoped inline mode modifier
+icu-78/DerivedCoreProperties.txt	runIdentifierBoundaries (identifier.go)	ID_Start: 23 RegExp v checks and 23 binding identifier checks / ID_Continue: 23 RegExp v checks and 23 binding identifier checks	0	0 reported
+icu-78/emoji-sequences.txt	runEmojiTest (regexp.go)	1441 rows executed / 2339 sequences checked against all 7 properties	0	0 reported
+icu-78/emoji-zwj-sequences.txt	runEmojiTest (regexp.go)	1614 rows executed / 1614 sequences checked against all 7 properties	0	0 reported
+icu-78/NormalizationTest.txt	runNormalizationTest (normalization.go)	20034 rows	0	0 reported
+icu-78/NormalizationTest-3.2.0.txt	runNormalizationTest (normalization.go)	246 rows	0	16746 duplicate rows
+icu-79/GraphemeBreakTest.txt	runBreakTest (icutest.go)	853 cases	0	0 reported
+icu-79/WordBreakTest.txt	runBreakTest (icutest.go)	1944 cases	0	0 reported
+icu-79/SentenceBreakTest.txt	runBreakTest (icutest.go)	512 cases	0	0 reported
+icu-79/emoji-test.txt	runEmojiBreakTest (rbbi.go)	3210 inputs in each of grapheme and word modes	0	167 single-code-unit rows | line breaking has no Intl.Segmenter granularity
+icu-79/casing.txt	runCasingTest (casing.go)	3 lower and 3 upper cases executed	0	15 titlecasing rows | 2 casefolding rows
+icu-79/strcase.cpp	runArmenianUpper (casing.go)	3 uppercase checks	0	3 titlecasing checks (no corresponding String method)
+icu-79/UnicodeData.txt	runUnicodeCasing (unicodecasing.go)	3029 rows with simple mappings, 6058 checks executed	0	38312 rows without a simple upper/lower mapping
+icu-79/SpecialCasing.txt	runUnicodeCasing (unicodecasing.go)	104 unconditional and 16 conditional rows, 290 checks executed	0	0 reported
+icu-79/rbbitst.txt	runRBBITest (rbbi.go)	277 grapheme, 133 word, 36 sentence cases executed	1	5 ICU sentence-break suppression | 5 custom ICU rules | 239 line breaking | 7 lineML breaking | 9 title breaking | 1 ICU rule-rejection test
+icu-79/CaseFolding.txt	runCaseFoldingTest (regexp.go)	1640 rows executed / 1501 common, 32 simple, 105 full, 2 Turkic rows checked in iu and iv modes	0	0 reported
+icu-79/regextst.txt	runTaggedCaptures (regexpcapture.go)	106 cases executed	0	2 ICU Unicode word boundary or digit class | 12 ICU UnicodeSet, character name, or property syntax | 8 ICU anchor, quoting, or octal pattern syntax | 1 ICU backreference to a nonparticipating group fails | 7 ICU full case folding | 49 ICU matcher mode, region, or end-state assertion | 4 ICU retains an optional empty repetition | 12 atomic group or possessive quantifier | 1911 no tagged subgroup or tagged match with a code-point escape
+icu-79/re_tests.txt	runPerlCaptures (regexpcapture.go)	427 cases executed	0	29 Perl bracket expression | 42 Perl end anchor or final newline behavior | 31 Perl extended syntax, atomic group, conditional, or code expression | 6 capture or backreference from a previous repetition | 367 no successful capture oracle or marked incompatible by ICU | 21 unscoped inline mode modifier
+icu-79/DerivedCoreProperties.txt	runIdentifierBoundaries (identifier.go)	ID_Start: 23 RegExp v checks and 23 binding identifier checks / ID_Continue: 23 RegExp v checks and 23 binding identifier checks	0	0 reported
+icu-79/emoji-sequences.txt	runEmojiTest (regexp.go)	1457 rows executed / 2358 sequences checked against all 7 properties	0	0 reported
+icu-79/emoji-zwj-sequences.txt	runEmojiTest (regexp.go)	1614 rows executed / 1614 sequences checked against all 7 properties	0	0 reported
+icu-79/NormalizationTest.txt	runNormalizationTest (normalization.go)	20171 rows	0	0 reported
+icu-79/NormalizationTest-3.2.0.txt	runNormalizationTest (normalization.go)	246 rows	0	16746 duplicate rows
 CollationTest_NON_IGNORABLE_SHORT.txt	runOrderedCollation (collation.go)	206298 input rows, 206297 comparisons executed (pairs)	0	0 reported
 CollationTest_SHIFTED_SHORT.txt	runOrderedCollation (collation.go)	227809 input rows, 227808 comparisons executed (pairs)	0	0 reported
 locale-collation/regcoll.cpp	regressions (localecollation.go)	7 cases executed	0	0 reported

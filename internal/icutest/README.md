@@ -1,8 +1,10 @@
 # ICU conformance
 
 Run `TestICU` from the repository root. Set `EKUMA_ICU_78` to the ICU 78.3
-checkout for Unicode and collation tests, and `EKUMA_ICU_79` to ICU 79.1
-for CLDR 49 tests. Each checkout runs independently and offline. The 0BSD Go
+checkout for Unicode 17.0.0 and CLDR 48.2 collation tests, and `EKUMA_ICU_79`
+to ICU 79.1 for Unicode 18.0.0 and CLDR 49 locale and formatting tests. Each
+checkout runs independently and offline with explicit `ekuma.UnicodeVersion`
+configuration (`17.0.0` under `icu-78/` and `18.0.0` under `icu-79/`). The 0BSD Go
 adapters read fixtures from the external checkouts. [Pins and default cache paths](../../docs/testing.md#conformance-tests) · [CI sparse checkout](../../.github/actions/checkout-suites/action.yml)
 
 ```sh
@@ -20,12 +22,12 @@ the test. [Known results](testdata/icu-failures.txt)
 
 ## Fixture inventory
 
-| ICU 78.3 casing fixtures | Coverage |
+| ICU 78.3 / 79.1 casing fixtures | Coverage |
 |---|---|
-| `UnicodeData.txt` | Both default String casing methods on all 2,989 code points with a simple uppercase or lowercase mapping. Unconditional full mappings from `SpecialCasing.txt` take precedence. |
-| `SpecialCasing.txt` | Both directions on all 103 unconditional and 16 conditional rows. Whole-string checks cover final sigma, Lithuanian, Turkish and Azerbaijani casing, including combining marks and deletions. Contextual rules run with matching and nonmatching inputs. Locale rules also run under English. Titlecase is outside the String API. |
-| `casing.txt` | Separate ICU regression examples for default and locale-sensitive String casing. Titlecasing and case folding have no corresponding String methods. |
-| `strcase.cpp` | ICU’s `TestArmenian` checks the uppercase form of և for Eastern Armenian, Western Armenian and default casing. |
+| `UnicodeData.txt` | Both default String casing methods on all 2,989 (Unicode 17.0.0) / 3,029 (Unicode 18.0.0) code points with a simple uppercase or lowercase mapping. Unconditional full mappings from `SpecialCasing.txt` take precedence. |
+| `SpecialCasing.txt` | Both directions on all 103 (Unicode 17.0.0) / 104 (Unicode 18.0.0) unconditional and 16 conditional rows. Whole-string checks cover final sigma, Lithuanian, Turkish and Azerbaijani casing, including combining marks and deletions. Contextual rules run with matching and nonmatching inputs. Locale rules also run under English. Titlecase is outside the String API. |
+| `casing.txt` | Separate ICU regression examples for default and locale-sensitive String casing, run under both Unicode 17.0.0 and 18.0.0. Titlecasing and case folding have no corresponding String methods. |
+| `strcase.cpp` | ICU’s `TestArmenian` checks the uppercase form of և for Eastern Armenian, Western Armenian and default casing under both Unicode 17.0.0 and 18.0.0. |
 
 | ICU 79.1 fixtures | Coverage |
 |---|---|
@@ -38,9 +40,11 @@ the test. [Known results](testdata/icu-failures.txt)
 
 ## Unicode normalization
 
-`NormalizationTest.txt` checks NFC, NFD, NFKC and NFKD on all five columns.
-The corrected `NormalizationTest-3.2.0.txt` adds 246 distinct rows after
-duplicates are removed. Their 4,920 expected results agree with Unicode 17.
+`NormalizationTest.txt` checks NFC, NFD, NFKC and NFKD on all five columns
+under both ICU 78.3 (Unicode 17.0.0, 20,034 rows) and ICU 79.1 (Unicode 18.0.0,
+20,171 rows). The corrected `NormalizationTest-3.2.0.txt` adds 246 distinct rows
+after duplicates are removed. Their 4,920 expected results agree with both
+Unicode 17.0.0 and Unicode 18.0.0.
 
 ## Calendar arithmetic and era boundaries
 
@@ -181,30 +185,32 @@ and voicing marks. The Korean tertiary pair checks Hangul syllable order.
 
 Test262's generated `u` tests match ICU 78.3's Unicode 17 ranges and their
 complements for 18 derived properties and all 38 general categories.
-`DerivedCoreProperties.txt` supplies 76 checks of `ID_Start` and `ID_Continue`
-in RegExp `v` mode and JavaScript binding identifiers. They cover Arabic,
-Tai Yo and CJK range edges, adjacent nonmembers, and the grammar rules for
-`$`, `_` and the two join controls. [Test262 ID_Start](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/built-ins/RegExp/property-escapes/generated/ID_Start.js) · [Test262 ID_Continue](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/built-ins/RegExp/property-escapes/generated/ID_Continue.js) · [V8 supplementary identifiers](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/general/smp-identifier.js)
+`DerivedCoreProperties.txt` supplies 92 checks per pin of `ID_Start` and
+`ID_Continue` in RegExp `v` mode and JavaScript binding identifiers. They cover
+Armenian Unicode 18 additions, Arabic, Tai Yo and CJK range edges, adjacent
+nonmembers, and the grammar rules for `$`, `_` and the two join controls. [Test262 ID_Start](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/built-ins/RegExp/property-escapes/generated/ID_Start.js) · [Test262 ID_Continue](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/built-ins/RegExp/property-escapes/generated/ID_Continue.js) · [V8 supplementary identifiers](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/general/smp-identifier.js)
 
 ## Segment iteration and lookup
 
-The three Unicode break files and `rbbitst.txt` supply 3,668 cases. Fixture
+The three Unicode break files and `rbbitst.txt` supply 3,668 cases under ICU
+78.3 (Unicode 17.0.0) and 3,755 cases under ICU 79.1 (Unicode 18.0.0). Fixture
 text and UTF-16 boundaries determine each iterator record and up to five
 `containing` lookups per case, including low surrogates. ICU word rule status
 supplies `isWordLike` for matching spans. ICU’s `emoji-test.txt` adds 3,210
-inputs that must each form a single grapheme and word segment, including
+inputs per pin that must each form a single grapheme and word segment, including
 non-fully-qualified emoji. Exclusions cover line and title breaking, sentence
 suppression, and custom rules. One POSIX English row differs on word
-boundaries around punctuation. [Known results](testdata/icu-failures.txt) · Ekuma dictionary and surrogate regressions (`TestLocaleSensitiveMethods`: `"Thai and Chinese word iteration"` and `"segment of a surrogate pair"` in [`intl/intl_test.go`](../../intl/intl_test.go)) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
+boundaries around punctuation on each pin. [Known results](testdata/icu-failures.txt) · Ekuma dictionary and surrogate regressions (`TestLocaleSensitiveMethods`: `"Thai and Chinese word iteration"` and `"segment of a surrogate pair"` in [`intl/intl_test.go`](../../intl/intl_test.go)) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
 
 ## Regular expression captures
 
-ICU 78.3’s `regextst.txt` supplies tagged subgroups and whole matches with
+ICU’s `regextst.txt` supplies tagged subgroups and whole matches with
 code-point escapes. The adapter checks capture text and UTF-16 indices,
 including empty groups and captures outside the match in lookarounds.
 `re_tests.txt` supplies literal results for Perl capture expressions.
-Together they run 533 rows. Exclusions include ICU matcher regions, full
-case folding, Perl-specific syntax and captures retained across repetitions.
+Together they run 533 rows on each pin (under Unicode 17.0.0 and 18.0.0).
+Exclusions include ICU matcher regions, full case folding, Perl-specific syntax
+and captures retained across repetitions.
 
 ## Upstream suite inventory
 

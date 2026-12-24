@@ -237,13 +237,13 @@ func (d *casingData) expected(input, locale, active string) caseMapping {
 	}
 }
 
-func runUnicodeCasing(t *testing.T, dir, file string) {
+func runUnicodeCasing(t *testing.T, dir, file string, v ekuma.UnicodeVersion) {
 	d := readCasingData(t, dir)
 	rows := d.simpleRows
 	if file == "SpecialCasing.txt" {
 		rows = d.specialRows
 	}
-	var vm ekuma.VM
+	vm := newVM(t, v)
 	var checks int
 	for _, row := range rows {
 		for i, sample := range casingSamples(row.context) {
@@ -254,20 +254,28 @@ func runUnicodeCasing(t *testing.T, dir, file string) {
 			}
 			for _, locale := range locales {
 				want := d.expected(input, locale, sample.active)
-				checkMapping(t, &vm, file, row, input, locale, sample.active, want)
+				checkMapping(t, vm, file, row, input, locale, sample.active, want)
 				checks += 2
 			}
 		}
 	}
 	if file == "UnicodeData.txt" {
-		if len(rows) != 2989 {
-			t.Errorf("%s: got %d mapped rows, want 2989 in Unicode 17", file, len(rows))
+		wantRows := 2989
+		if v.Major == 18 {
+			wantRows = 3029
+		}
+		if len(rows) != wantRows {
+			t.Errorf("%s: got %d mapped rows, want %d in Unicode %d", file, len(rows), wantRows, v.Major)
 		}
 		t.Logf("%d rows with simple mappings, %d checks executed, %d rows excluded (no simple upper/lower mapping), 0 known differences", len(rows), checks, d.unmapped)
 	} else {
+		wantUnconditional := 103
+		if v.Major == 18 {
+			wantUnconditional = 104
+		}
 		conditional := len(rows) - d.unconditional
-		if d.unconditional != 103 || conditional != 16 {
-			t.Errorf("%s: got %d unconditional and %d conditional rows, want 103 and 16 in Unicode 17", file, d.unconditional, conditional)
+		if d.unconditional != wantUnconditional || conditional != 16 {
+			t.Errorf("%s: got %d unconditional and %d conditional rows, want %d and 16 in Unicode %d", file, d.unconditional, conditional, wantUnconditional, v.Major)
 		}
 		t.Logf("%d unconditional and %d conditional rows, %d checks executed, 0 rows excluded (titlecase column unused), 0 known differences", d.unconditional, conditional, checks)
 	}

@@ -20,9 +20,9 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runEmojiBreakTest(t *testing.T, path string) {
-	var vm ekuma.VM
-	factory := segmenterFactory(t, &vm)
+func runEmojiBreakTest(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	vm := newVM(t, v)
+	factory := segmenterFactory(t, vm)
 	checks := map[string]ekuma.Value{}
 	for _, mode := range []string{"grapheme", "word"} {
 		check, err := factory.Invoke(t.Context(), "en", mode)
@@ -79,9 +79,9 @@ func runEmojiBreakTest(t *testing.T, path string) {
 	t.Logf("%d inputs checked for grapheme and word breaks, %d single-code-unit rows excluded", cases, excluded)
 }
 
-func runRBBITest(t *testing.T, path, unicodeData string, failures map[int]string) {
-	var vm ekuma.VM
-	newSegmenter := segmenterFactory(t, &vm)
+func runRBBITest(t *testing.T, path, unicodeData string, v ekuma.UnicodeVersion, failures map[int]string) {
+	vm := newVM(t, v)
+	newSegmenter := segmenterFactory(t, vm)
 	executed := map[string]int{}
 	var known int
 	forEachBreakCase(t, path, unicodeData, func(c breakCase) {

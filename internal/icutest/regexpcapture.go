@@ -11,6 +11,8 @@ import (
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma"
 )
 
 // ICU's Extended driver takes the pattern and tagged input between matching delimiters.
@@ -111,8 +113,8 @@ func taggedCaptureInput(t *testing.T, tagged string) ([]any, string) {
 	return points, strings.Join(spans, " ")
 }
 
-func runTaggedCaptures(t *testing.T, path string) {
-	f := newFormatFixture(t, path)
+func runTaggedCaptures(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	f := newFormatFixtureWithUnicode(t, path, v)
 	check := f.function(`(pattern, flags, points) => {
 		const input = String.fromCodePoint(...points);
 		const m = new RegExp(pattern, "du" + flags).exec(input);
@@ -176,8 +178,8 @@ func runTaggedCaptures(t *testing.T, path string) {
 	})
 }
 
-func runPerlCaptures(t *testing.T, path string) {
-	f := newFormatFixture(t, path)
+func runPerlCaptures(t *testing.T, path string, v ekuma.UnicodeVersion) {
+	f := newFormatFixtureWithUnicode(t, path, v)
 	check := f.function(`(pattern, flags, input, expression) => {
 		const m = new RegExp(pattern, "d" + flags).exec(input);
 		if (!m) throw new Error("expected a match");

@@ -14,21 +14,21 @@
 1	1	reference	cldr-input	adapter	icu4c/source/data/misc/timezoneTypes.txt	-	locale-info/icu4c/source/data/misc/timezoneTypes.txt	79.1	-
 1	1	reference	cldr-input	adapter	icu4c/source/data/misc/zoneinfo64.txt	-	transitions/tzbdtest.cpp, locale-info/icu4c/source/data/misc/timezoneTypes.txt	79.1	-
 1	1	reference	cldr-input	adapter	icu4c/source/data/region/es.txt	-	display-names/es.txt	79.1	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/CaseFolding.txt	-	CaseFolding.txt	78.3	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/DerivedCoreProperties.txt	-	DerivedCoreProperties.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/CaseFolding.txt	-	icu-78/CaseFolding.txt, icu-79/CaseFolding.txt	78.3, 79.1	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/DerivedCoreProperties.txt	-	icu-78/DerivedCoreProperties.txt, icu-79/DerivedCoreProperties.txt	78.3, 79.1	-
 1	1	fixture	normalization-data	overlap	icu4c/source/data/unidata/DerivedNormalizationProps.txt	-	-	78.3	TestICU/NormalizationTest.txt (decomposition and composition columns)
 1	1	fixture	unicode-input	input	icu4c/source/data/unidata/FractionalUCA.txt	-	-	78.3	-
 1	1	fixture	normalization-data	overlap	icu4c/source/data/unidata/NormalizationCorrections.txt	-	-	78.3	TestICU/NormalizationTest.txt (decomposition and composition columns)
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/NormalizationTest.txt	-	NormalizationTest.txt, NormalizationTest-3.2.0.txt	78.3	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/SpecialCasing.txt	-	SpecialCasing.txt, UnicodeData.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/NormalizationTest.txt	-	icu-78/NormalizationTest.txt, icu-78/NormalizationTest-3.2.0.txt, icu-79/NormalizationTest.txt, icu-79/NormalizationTest-3.2.0.txt	78.3, 79.1	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/SpecialCasing.txt	-	icu-78/SpecialCasing.txt, icu-78/UnicodeData.txt, icu-79/SpecialCasing.txt, icu-79/UnicodeData.txt	78.3, 79.1	-
 1	1	fixture	unicode-input	input	icu4c/source/data/unidata/UCARules.txt	-	-	78.3	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/UnicodeData.txt	-	UnicodeData.txt, SpecialCasing.txt, rbbitst.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/UnicodeData.txt	-	icu-78/UnicodeData.txt, icu-78/SpecialCasing.txt, icu-78/rbbitst.txt, icu-79/UnicodeData.txt, icu-79/SpecialCasing.txt, icu-79/rbbitst.txt	78.3, 79.1	-
 1	1	fixture	unicode-input	input	icu4c/source/data/unidata/changes.txt	-	-	78.3	-
 1	1	support	unicode-input	input	icu4c/source/data/unidata/clean.sh	-	-	78.3	-
 1	1	fixture	spoof	outside	icu4c/source/data/unidata/confusables.txt	-	-	79.1	-
 1	1	fixture	spoof	outside	icu4c/source/data/unidata/confusablesWholeScript.txt	-	-	79.1	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/emoji-sequences.txt	-	emoji-sequences.txt	78.3	-
-1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/emoji-zwj-sequences.txt	-	emoji-zwj-sequences.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/emoji-sequences.txt	-	icu-78/emoji-sequences.txt, icu-79/emoji-sequences.txt	78.3, 79.1	-
+1	1	fixture	data-unicode	adapter	icu4c/source/data/unidata/emoji-zwj-sequences.txt	-	icu-78/emoji-zwj-sequences.txt, icu-79/emoji-zwj-sequences.txt	78.3, 79.1	-
 1	1	support	unicode-input	input	icu4c/source/data/unidata/generate.sh	-	-	78.3	-
 1	1	support	build	input	icu4c/source/data/unidata/norm2/BUILD.bazel	-	-	79.1	-
 1	1	fixture	unicode-input	input	icu4c/source/data/unidata/norm2/nfc.txt	-	-	78.3	-
@@ -461,7 +461,7 @@
 1	1	suite source	search	outside	icu4c/source/test/intltest/ssearch.cpp	SSearchTest [searchTest, offsetTest]	-	78.3	-
 1	1	support	native-header	input	icu4c/source/test/intltest/ssearch.h	-	-	79.1	-
 1	1	suite source	native	outside	icu4c/source/test/intltest/static_unisets_test.cpp	StaticUnicodeSetsTest [testSetCoverage, testNonEmpty]	-	79.1	-
-1	1	suite source	casing	adapter	icu4c/source/test/intltest/strcase.cpp	StringCaseTest [TestCaseConversion, TestCasing]	strcase.cpp	78.3	TestArmenian uppercase
+1	1	suite source	casing	adapter	icu4c/source/test/intltest/strcase.cpp	StringCaseTest [TestCaseConversion, TestCasing]	icu-78/strcase.cpp, icu-79/strcase.cpp	78.3, 79.1	TestArmenian uppercase
 1	1	suite source	native	outside	icu4c/source/test/intltest/string_segment_test.cpp	StringSegmentTest [testOffset, testLength]	-	79.1	-
 1	1	suite source	utf	overlap	icu4c/source/test/intltest/strtest.cpp	StringTest [TestEndian, TestSizeofTypes]	-	78.3	Test262 test/built-ins/String/prototype/codePointAt/return-utf16-decode.js
 1	1	support	native-header	input	icu4c/source/test/intltest/strtest.h	-	-	79.1	-
@@ -706,19 +706,19 @@
 1	1	fixture	data-collation	adapter	icu4c/source/test/testdata/CollationTest_NON_IGNORABLE_SHORT.txt	-	CollationTest_NON_IGNORABLE_SHORT.txt	78.3	-
 1	1	fixture	data-collation	adapter	icu4c/source/test/testdata/CollationTest_SHIFTED_SHORT.txt	-	CollationTest_SHIFTED_SHORT.txt	78.3	-
 1	1	fixture	codec	outside	icu4c/source/test/testdata/ConverterSelectorTestUTF8.txt	-	-	79.1	-
-1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/GraphemeBreakTest.txt	-	GraphemeBreakTest.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/GraphemeBreakTest.txt	-	icu-78/GraphemeBreakTest.txt, icu-79/GraphemeBreakTest.txt	78.3, 79.1	-
 1	1	fixture	idna	outside	icu4c/source/test/testdata/IdnaTestV2.txt	-	-	79.1	-
 1	1	fixture	line-break	outside	icu4c/source/test/testdata/LineBreakTest.txt	-	-	78.3	-
 1	1	support	build	input	icu4c/source/test/testdata/Makefile.in	-	-	79.1	-
-1	1	fixture	old-normalization	adapter	icu4c/source/test/testdata/NormalizationTest-3.2.0.txt	-	NormalizationTest-3.2.0.txt	78.3	-
+1	1	fixture	old-normalization	adapter	icu4c/source/test/testdata/NormalizationTest-3.2.0.txt	-	icu-78/NormalizationTest-3.2.0.txt, icu-79/NormalizationTest-3.2.0.txt	78.3, 79.1	-
 1	1	fixture	data-number	adapter	icu4c/source/test/testdata/NumberFormatTestCases.txt	-	NumberFormatTestCases.txt	79.1	-
-1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/SentenceBreakTest.txt	-	SentenceBreakTest.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/SentenceBreakTest.txt	-	icu-78/SentenceBreakTest.txt, icu-79/SentenceBreakTest.txt	78.3, 79.1	-
 1	1	fixture	layout	outside	icu4c/source/test/testdata/TestFont1.otf	-	-	79.1	-
 1	1	fixture	model	outside	icu4c/source/test/testdata/Thai_codepoints_exclusive_model5_heavy.txt	-	-	78.3	-
 1	1	fixture	model	outside	icu4c/source/test/testdata/Thai_codepoints_exclusive_model5_heavy_Test.txt	-	-	78.3	-
 1	1	fixture	model	outside	icu4c/source/test/testdata/Thai_graphclust_model4_heavy.txt	-	-	78.3	-
 1	1	fixture	model	outside	icu4c/source/test/testdata/Thai_graphclust_model4_heavy_Test.txt	-	-	78.3	-
-1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/WordBreakTest.txt	-	WordBreakTest.txt	78.3	-
+1	1	fixture	data-unicode	adapter	icu4c/source/test/testdata/WordBreakTest.txt	-	icu-78/WordBreakTest.txt, icu-79/WordBreakTest.txt	78.3, 79.1	-
 1	1	support	break-rules	input	icu4c/source/test/testdata/break_rules/README.md	-	-	78.3	-
 1	1	fixture	break-rules	reference rules	icu4c/source/test/testdata/break_rules/grapheme.txt	-	-	78.3	-
 1	1	fixture	line-break	outside	icu4c/source/test/testdata/break_rules/line.txt	-	-	78.3	-
@@ -731,7 +731,7 @@
 1	1	fixture	break-rules	reference rules	icu4c/source/test/testdata/break_rules/word.txt	-	-	78.3	-
 1	1	fixture	break-rules	reference rules	icu4c/source/test/testdata/break_rules/word_POSIX.txt	-	-	78.3	-
 1	1	fixture	calendar	adapter	icu4c/source/test/testdata/calendar.txt	-	calendar.txt	79.1	-
-1	1	fixture	casing	adapter	icu4c/source/test/testdata/casing.txt	-	casing.txt	78.3	-
+1	1	fixture	casing	adapter	icu4c/source/test/testdata/casing.txt	-	icu-78/casing.txt, icu-79/casing.txt	78.3, 79.1	-
 0	1	support	build	input	icu4c/source/test/testdata/cldr/localeIdentifiers/README.md	-	-	79.1	-
 1	0	support	build	input	icu4c/source/test/testdata/cldr/localeIdentifiers/_readme.txt	-	-	78.3	-
 1	1	fixture	data-locale	adapter	icu4c/source/test/testdata/cldr/localeIdentifiers/likelySubtags.txt	-	likelySubtags.txt	79.1	-
@@ -881,7 +881,7 @@
 1	1	fixture	codec	outside	icu4c/source/test/testdata/csdetest.xml	-	-	79.1	-
 1	1	fixture	number	adapter	icu4c/source/test/testdata/dcfmtest.txt	-	dcfmtest.txt	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/default.txt	-	-	79.1	-
-1	1	fixture	emoji-break	adapter	icu4c/source/test/testdata/emoji-test.txt	-	emoji-test.txt	78.3	-
+1	1	fixture	emoji-break	adapter	icu4c/source/test/testdata/emoji-test.txt	-	icu-78/emoji-test.txt, icu-79/emoji-test.txt	78.3, 79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/encoded.utf16be	-	-	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/filters/filtertest.txt	-	-	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/filtertest.txt	-	-	79.1	-
@@ -933,10 +933,10 @@
 1	1	support	build	input	icu4c/source/test/testdata/pkgdataMakefile.in	-	-	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/ra.txt	-	-	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/ra.xlf	-	-	79.1	-
-1	1	fixture	segment	adapter	icu4c/source/test/testdata/rbbitst.txt	-	rbbitst.txt	78.3	-
-1	1	fixture	regex	adapter	icu4c/source/test/testdata/re_tests.txt	-	re_tests.txt	78.3	-
+1	1	fixture	segment	adapter	icu4c/source/test/testdata/rbbitst.txt	-	icu-78/rbbitst.txt, icu-79/rbbitst.txt	78.3, 79.1	-
+1	1	fixture	regex	adapter	icu4c/source/test/testdata/re_tests.txt	-	icu-78/re_tests.txt, icu-79/re_tests.txt	78.3, 79.1	-
 1	1	support	build	input	icu4c/source/test/testdata/readme.txt	-	-	79.1	-
-1	1	fixture	regex	adapter	icu4c/source/test/testdata/regextst.txt	-	regextst.txt	78.3	-
+1	1	fixture	regex	adapter	icu4c/source/test/testdata/regextst.txt	-	icu-78/regextst.txt, icu-79/regextst.txt	78.3, 79.1	-
 1	1	fixture	data-collation	adapter	icu4c/source/test/testdata/riwords.txt	-	locale-collation/riwords.txt	78.3	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/root.txt	-	-	79.1	-
 1	1	fixture	resource	outside	icu4c/source/test/testdata/sh.txt	-	-	79.1	-

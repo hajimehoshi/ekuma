@@ -39,7 +39,7 @@ runs:
           echo /LICENSE
           awk -F '\t' -v pin="$2" '
             NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
-            $(col["disposition"]) == "adapter" && $(col["reference pin"]) == pin {
+            $(col["disposition"]) == "adapter" && index(", " $(col["reference pin"]) ", ", ", " pin ", ") > 0 {
               print "/" $(col["ICU path"])
             }
           ' internal/icutest/upstream-paths.tsv
