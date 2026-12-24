@@ -255,7 +255,7 @@ func durationFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, 
 	df := thisDurationFormat(cx, this, "formatToParts")
 	d := toDurationRecord(cx, arg(args, 0))
 	parts := df.fmt.Format(&d)
-	return unitPartsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+	return partsArray(cx, len(parts), "unit", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].Type, wtf8.OwnedBackedString(parts[i].Value), parts[i].Unit
 	})
 }

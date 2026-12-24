@@ -10,7 +10,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
-	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -168,7 +167,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, a
 func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "formatToParts")
 	parts := rtf.partitionArgs(cx, args)
-	return unitPartsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+	return partsArray(cx, len(parts), "unit", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].typ, parts[i].value, parts[i].unit
 	})
 }
@@ -176,30 +175,6 @@ func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.V
 func relativeTimeFormatResolvedOptions(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "resolvedOptions")
 	return resolvedOptions(cx, "locale", rtf.locale, "style", rtf.style, "numeric", rtf.numeric, "numberingSystem", rtf.numberingSystem)
-}
-
-// unitPartsArray returns the parts as an array of objects with the properties "type" and
-// "value", and "unit" for the parts with a unit.
-func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string, value wtf8.BackedString, unit string)) rtvalue.Value {
-	keys := [...]rtvalue.PropKey{
-		rtvalue.NamedKey(cx.Intern("type")),
-		rtvalue.NamedKey(cx.Intern("value")),
-		rtvalue.NamedKey(cx.Intern("unit")),
-	}
-	vals := engine.MakeValues(cx, int64(n))
-	var p poll.Pacer
-	for i := range n {
-		p.Step(cx)
-		typ, value, unit := part(i)
-		props := [3]rtvalue.Value{cx.NewString(wtf8.FromASCII(typ)), newBackedString(cx, value)}
-		propertyCount := 2
-		if unit != "" {
-			props[2] = cx.NewString(wtf8.FromASCII(unit))
-			propertyCount++
-		}
-		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
-	}
-	return cx.NewArrayOf(vals)
 }
 
 // relTimePatterns holds the patterns of a unit in a width for a locale.

@@ -411,22 +411,22 @@ func thisNumberFormat(cx *engine.ExecutionContext, this rtvalue.Value, name stri
 }
 
 // partsArray returns the parts as an array of objects with the properties "type" and
-// "value", and "source" for range parts.
-func partsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ string, value wtf8.BackedString, source string)) rtvalue.Value {
+// "value", and the property extraName for the parts whose extra is not empty.
+func partsArray(cx *engine.ExecutionContext, n int, extraName string, part func(i int) (typ string, value wtf8.BackedString, extra string)) rtvalue.Value {
 	keys := [...]rtvalue.PropKey{
 		rtvalue.NamedKey(cx.Intern("type")),
 		rtvalue.NamedKey(cx.Intern("value")),
-		rtvalue.NamedKey(cx.Intern("source")),
+		rtvalue.NamedKey(cx.Intern(wtf8.FromASCII(extraName))),
 	}
 	vals := engine.MakeValues(cx, int64(n))
 	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)
-		typ, value, source := part(i)
+		typ, value, extra := part(i)
 		props := [3]rtvalue.Value{cx.NewString(wtf8.FromASCII(typ)), newBackedString(cx, value)}
 		propertyCount := 2
-		if source != "" {
-			props[2] = cx.NewString(wtf8.FromASCII(source))
+		if extra != "" {
+			props[2] = cx.NewString(wtf8.FromASCII(extra))
 			propertyCount++
 		}
 		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
@@ -525,7 +525,7 @@ func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, ar
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return formattedString(cx, s)
+	return newBackedString(cx, s)
 }
 
 func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
@@ -535,7 +535,7 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Va
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+	return partsArray(cx, len(parts), "source", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].Type, parts[i].Value, parts[i].Source
 	})
 }
@@ -547,7 +547,7 @@ func numberFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, 
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return partsArray(cx, len(parts), func(i int) (string, wtf8.BackedString, string) {
+	return partsArray(cx, len(parts), "source", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].Type, parts[i].Value, ""
 	})
 }
@@ -604,19 +604,12 @@ func (nf *numberFormatData) resolvedOptions(cx *engine.ExecutionContext) rtvalue
 	return rtvalue.ObjectValue(out)
 }
 
-// formattedString returns the formatted string s, and throws a RangeError instead when it is
-// longer than MaxStringLength.
-func formattedString(cx *engine.ExecutionContext, s wtf8.BackedString) rtvalue.Value {
-	checkStringLength(cx, len(s.Str))
-	return cx.NewBackedString(s)
-}
-
 func formatNumberString(cx *engine.ExecutionContext, nf *numberFormatData, x number.Decimal) rtvalue.Value {
 	s, ok := nf.f.FormatToStringBacked(cx, x, maxStringLength)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return formattedString(cx, s)
+	return newBackedString(cx, s)
 }
 
 func localeNumberFormat(cx *engine.ExecutionContext, args []rtvalue.Value) *numberFormatData {
