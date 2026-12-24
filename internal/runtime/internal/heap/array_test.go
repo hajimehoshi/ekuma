@@ -278,6 +278,25 @@ func TestPrependElementsPacked(t *testing.T) {
 	})
 }
 
+func TestPrependElementsReusesLongStorage(t *testing.T) {
+	r := newTestArrayRealm()
+	vals := make([]Value, poll.Interval+1)
+	for i := range vals {
+		vals[i] = True
+	}
+	a := NewArray(r.shapes.array, vals)
+	if _, ok := RealmPrependElements(r, a, []Value{False}); !ok {
+		t.Fatal("PrependElements failed")
+	}
+	storage := &a.valueElems()[0]
+	if _, ok := RealmPrependElements(r, a, []Value{Null, Undefined}); !ok {
+		t.Fatal("PrependElements failed")
+	}
+	if &a.valueElems()[0] != storage {
+		t.Error("PrependElements replaced storage that has room for the elements")
+	}
+}
+
 func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	r := newTestArrayRealm()
 

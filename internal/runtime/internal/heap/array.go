@@ -643,13 +643,10 @@ func RealmPrependElements(r *RealmPart, o *Object, vals []Value) (uint32, bool) 
 	}
 	old := o.valueElems()
 	n := len(old)
-	if cap(old)-n >= k && o.pinned&sharedElems == 0 && n+k <= poll.Interval {
-		r.ChargeWork(n + k)
+	if cap(old)-n >= k && o.pinned&sharedElems == 0 {
 		grown := old[:n+k]
-		//ekuma:bounded-bulk in-place copies require n+k <= poll.Interval
-		copy(grown[k:], old[:n])
-		//ekuma:bounded-bulk in-place copies require n+k <= poll.Interval
-		copy(grown, vals)
+		copySliceWithin(&r.Poller, grown[k:], old, true)
+		Copy(&r.Poller, grown, vals)
 		o.elemsLen = n + k
 	} else {
 		elems := poll.MakeSliceCap[Value](&r.Poller, n+k, valueRoom(n+k, n+k+max((n+k)/2, MinElems)))
