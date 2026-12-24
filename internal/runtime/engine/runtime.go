@@ -369,8 +369,7 @@ func (cx *ExecutionContext) storeValue(v, k, val heap.Value) (*heap.Object, bool
 			if o := heap.ValueRawObject(v); o != nil && heap.ObjectClass(o) == heap.ClassTypedArray {
 				return nil, cx.typedArraySet(o, i, val), heap.IndexKey(i)
 			}
-			setter, ok := cx.setIndex(v, i, val)
-			return setter, ok, heap.IndexKey(i)
+			return nil, cx.setIndex(v, i, val), heap.IndexKey(i)
 		}
 	} else if k.IsString() {
 		// An element in elems is a writable own data property, whatever object v is.
@@ -389,8 +388,7 @@ func (cx *ExecutionContext) storeValue(v, k, val heap.Value) (*heap.Object, bool
 	}
 	key := cx.ToPropertyKey(k)
 	if key.Key() == nil {
-		setter, ok := cx.setIndex(v, key.Idx(), val)
-		return setter, ok, key
+		return nil, cx.setIndex(v, key.Idx(), val), key
 	}
 	setter, ok := cx.setNamed(v, key.Key(), val, nil)
 	return setter, ok, key

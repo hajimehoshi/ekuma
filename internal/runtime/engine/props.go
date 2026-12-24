@@ -862,41 +862,41 @@ func (cx *ExecutionContext) checkElemsBoxable(o *heap.Object) {
 	}
 }
 
-// setIndex stores val as the property of v whose key is the array index i. It calls any setter
-// itself, so setter is always nil. ok is false when the store was refused.
-func (cx *ExecutionContext) setIndex(v heap.Value, i uint32, val heap.Value) (setter *heap.Object, ok bool) {
+// setIndex stores val as the property of v whose key is the array index i, calling any setter.
+// It reports false when the store was refused.
+func (cx *ExecutionContext) setIndex(v heap.Value, i uint32, val heap.Value) bool {
 	o := heap.ValueRawObject(v)
 	if !v.IsObject() {
 		if v.IsNullish() {
 			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(heap.IndexKey(i))) + "')")
 		}
 		if o != nil && heap.ObjectKind(o) == heap.KindString && int64(i) < int64(v.StringLength()) {
-			return nil, false
+			return false
 		}
 		// Only an inherited setter or a proxy can observe the store.
-		return nil, cx.setProp(cx.protoStart(v, heap.IndexKey(i)), heap.IndexKey(i), val, v)
+		return cx.setProp(cx.protoStart(v, heap.IndexKey(i)), heap.IndexKey(i), val, v)
 	}
 	if heap.ObjectHasElementAt(o, i) {
 		if heap.ObjectElemOverflows(o, i, val, heap.FlagsData) {
 			cx.ThrowRangeError("invalid array length")
 		}
 		heap.ObjectStoreElement(o, i, val)
-		return nil, true
+		return true
 	}
 	if heap.ObjectClass(o) == heap.ClassTypedArray {
-		return nil, cx.typedArraySet(o, i, val)
+		return cx.typedArraySet(o, i, val)
 	}
 	// Anything but a plain store into a plain object or array takes the general path.
 	if heap.ObjectIndicesInElements(o) && heap.ObjectInheritsNoIndex(o) {
 		if heap.ObjectElemOverflows(o, i, val, heap.FlagsData) {
 			cx.ThrowRangeError("invalid array length")
 		}
-		return nil, heap.RealmAddIndex(cx.realmPart, o, i, val, heap.FlagsData)
+		return heap.RealmAddIndex(cx.realmPart, o, i, val, heap.FlagsData)
 	}
 	if stored, handled := heap.RealmSetSparseIndex(cx.realmPart, o, i, val); handled {
-		return nil, stored
+		return stored
 	}
-	return nil, cx.setProp(o, heap.IndexKey(i), val, v)
+	return cx.setProp(o, heap.IndexKey(i), val, v)
 }
 
 // setProp implements [[Set]] with a receiver. It reports false when the store was refused.
