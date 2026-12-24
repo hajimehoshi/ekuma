@@ -1003,12 +1003,6 @@ func hostWTF8BackedUnpolled(s string) wtf8.BackedString {
 	return bs
 }
 
-// StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
-// It panics when the encoded string exceeds [limits.MaxStringLength] bytes.
-func (cx *ExecutionContext) StringFromGo(s string) heap.Value {
-	return cx.HostString(s, PanicOnOverflow)
-}
-
 // HostString returns the Go string s, which is taken to be UTF-8, as a value. overflow applies
 // when the encoded string exceeds [limits.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostString(s string, overflow OverflowMode) heap.Value {

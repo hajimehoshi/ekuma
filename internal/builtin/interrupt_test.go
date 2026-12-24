@@ -24,7 +24,7 @@ func TestTypedArrayStoreAtInterrupt(t *testing.T) {
 		cx.Interrupt(cause)
 		return value.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +67,7 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 		cx.Interrupt(cause)
 		return value.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 		t.Fatal(err)
 	}
 
@@ -282,7 +282,7 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 				cx.Interrupt(cause)
 				return value.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 				t.Fatal(err)
 			}
 			script, err := cx.ParseScript(nil, "interrupt.js", wtf8.String(tc.src))

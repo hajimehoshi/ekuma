@@ -167,7 +167,7 @@ func (k *kernelTest) sites(t *testing.T, src string) []heap.Value {
 func (k *kernelTest) array(strs []string) heap.Value {
 	var vals []heap.Value
 	for _, s := range strs {
-		vals = append(vals, k.cx.StringFromGo(s))
+		vals = append(vals, k.cx.HostString(s, engine.PanicOnOverflow))
 	}
 	return k.cx.NewArrayOf(vals)
 }
@@ -628,7 +628,7 @@ func (k *kernelTest) withHostHooks(t *testing.T, f func()) {
 	newHook := k.eval(t, "name => hook(name)")
 	h := &hostHooks{
 		call: func(name string) {
-			hook := k.cx.Call(newHook.Object(), heap.Undefined, k.cx.StringFromGo(name))
+			hook := k.cx.Call(newHook.Object(), heap.Undefined, k.cx.HostString(name, engine.PanicOnOverflow))
 			k.cx.Call(hook.Object(), heap.Undefined)
 		},
 	}
@@ -827,7 +827,7 @@ func (k *kernelTest) setOtherRealmArray(t *testing.T) {
 // hasMethod reports whether the receiver key of kernel-probes.js has f as its property name.
 func (k *kernelTest) hasMethod(t *testing.T, key string, f heap.Value, name string) bool {
 	t.Helper()
-	v, err := k.cx.HostCall(k.eval(t, "hasMethod"), heap.Undefined, []heap.Value{k.cx.StringFromGo(key), f, k.cx.StringFromGo(name)})
+	v, err := k.cx.HostCall(k.eval(t, "hasMethod"), heap.Undefined, []heap.Value{k.cx.HostString(key, engine.PanicOnOverflow), f, k.cx.HostString(name, engine.PanicOnOverflow)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +902,7 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 	probe := k.eval(t, "probeIterator")
 	var taken, hooks int
 	for _, key := range k.keys(t, "iterators") {
-		it := k.cx.StringFromGo(key)
+		it := k.cx.HostString(key, engine.PanicOnOverflow)
 		got := k.probe(t, s, probe, site, it, heap.False)
 		if !slices.Contains(k.events, form+" start") {
 			t.Errorf("%s of %s: the form did not start: %v", form, key, k.events)
@@ -951,17 +951,17 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 	}
 	f := k.eval(t, "(site, next, key, generic) => site(stepped(largeIterators[key](), next, generic))")
 	for _, key := range k.keys(t, "largeIterators") {
-		it := k.cx.StringFromGo(key)
+		it := k.cx.HostString(key, engine.PanicOnOverflow)
 		if _, err := k.run(s, f, site, it, heap.False); err != nil || slices.Contains(k.events, "native start") {
 			// The iterator is not of the kind of next.
 			continue
 		}
 		ensureFresh()
-		got := k2.interrupted(t, s2, f2, site2, k2.cx.StringFromGo(key), heap.False)
+		got := k2.interrupted(t, s2, f2, site2, k2.cx.HostString(key, engine.PanicOnOverflow), heap.False)
 		// The step that was interrupted did not end.
 		polled = polled || got && !slices.Contains(k2.events, form+" taken") && !slices.Contains(k2.events, form+" declined")
 		ensureFresh()
-		if want := k2.interrupted(t, s2, f2, site2, k2.cx.StringFromGo(key), heap.True); got != want {
+		if want := k2.interrupted(t, s2, f2, site2, k2.cx.HostString(key, engine.PanicOnOverflow), heap.True); got != want {
 			t.Errorf("%s of %s was interrupted: %t, the call of next: %t", form, key, got, want)
 		}
 	}

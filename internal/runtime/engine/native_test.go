@@ -25,7 +25,7 @@ func TestNativeCallLimit(t *testing.T) {
 		cx.Call(nest.Object(), heap.Undefined)
 		return heap.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("nest"), nest); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("nest", engine.PanicOnOverflow), nest); err != nil {
 		t.Fatalf("HostSet: %v", err)
 	}
 	v, err := runScript(cx, "nest", `try { nest(); 0; } catch (e) { e instanceof RangeError ? 1 : 2; }`)
@@ -55,7 +55,7 @@ func TestDerivedReturnErrorLocation(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("Ctor"), ctor); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("Ctor", engine.PanicOnOverflow), ctor); err != nil {
 		t.Fatal(err)
 	}
 	var loc engine.ExceptionLocation

@@ -328,7 +328,7 @@ func (v Value) Get(ctx context.Context, name string) (Value, error) {
 		valueMethod: "Value.Get",
 		valueKind:   valueReceiverProperty,
 	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
-		return cx.HostGet(v.value, cx.StringFromGo(name))
+		return cx.HostGet(v.value, cx.HostString(name, engine.PanicOnOverflow))
 	})
 }
 
@@ -357,7 +357,7 @@ func (v Value) Set(ctx context.Context, name string, x any) error {
 		valueMethod:  "Value.Set",
 		valueKind:    valueReceiverProperty,
 	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
-		return value.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(cx, x))
+		return value.Undefined, cx.HostSet(v.value, cx.HostString(name, engine.PanicOnOverflow), vm.valueOf(cx, x))
 	})
 	return err
 }
@@ -385,7 +385,7 @@ func (v Value) Delete(ctx context.Context, name string) error {
 		valueMethod: "Value.Delete",
 		valueKind:   valueReceiverProperty,
 	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
-		return value.Undefined, cx.HostDelete(v.value, cx.StringFromGo(name))
+		return value.Undefined, cx.HostDelete(v.value, cx.HostString(name, engine.PanicOnOverflow))
 	})
 	return err
 }
@@ -407,7 +407,7 @@ func indexKey(cx *engine.ExecutionContext, i int) value.Value {
 	if uint64(i) <= value.MaxArrayIndex {
 		return value.Number(float64(i))
 	}
-	return cx.StringFromGo(strconv.Itoa(i))
+	return cx.HostString(strconv.Itoa(i), engine.PanicOnOverflow)
 }
 
 // Index returns the property of v named by the decimal representation of i.
@@ -450,7 +450,7 @@ func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error
 		valueKind:   valueReceiverProperty,
 	}, func(vm *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return vm.withArgs(cx, args, func(a []value.Value) (value.Value, error) {
-			return cx.HostCallMethod(v.value, cx.StringFromGo(name), a)
+			return cx.HostCallMethod(v.value, cx.HostString(name, engine.PanicOnOverflow), a)
 		})
 	})
 }

@@ -75,7 +75,7 @@ func SetExceptionReporter(r *Realm, report Value) {
 		cx.SetExceptionReporter(func(thrown value.Value, loc engine.ExceptionLocation) {
 			var source value.Value
 			if loc.File != "" {
-				source = cx.StringFromGo(loc.File)
+				source = cx.HostString(loc.File, engine.PanicOnOverflow)
 			}
 			description := cx.ExceptionDescription(thrown, objectToString, errorToString)
 			cx.Call(report.value.Object(), value.Undefined, thrown, source,

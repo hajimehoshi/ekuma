@@ -2403,7 +2403,7 @@ func TestParseJSONModuleSemantics(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
 
-	// Invalid UTF-8 bytes are replaced with U+FFFD, matching StringFromGo / JSON.parse.
+	// Invalid UTF-8 bytes are replaced with U+FFFD, matching HostString / JSON.parse.
 	m, err := vm.ParseJSONModule(ctx, "invalid-utf8.json", "{\"s\":\"a\xffb\"}")
 	if err != nil {
 		t.Fatalf("ParseJSONModule invalid UTF-8: %v", err)

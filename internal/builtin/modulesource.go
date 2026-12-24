@@ -34,5 +34,5 @@ func abstractModuleSourceToStringTag(cx *engine.ExecutionContext, this value.Val
 	if !ok {
 		return value.Undefined
 	}
-	return cx.StringFromGo(name)
+	return cx.HostString(name, engine.PanicOnOverflow)
 }

@@ -35,7 +35,7 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 	builtin.Install(cx)
 
 	other := host.CreateRealm(builtin.Install)
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("other"), other.GlobalObject()); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("other", engine.PanicOnOverflow), other.GlobalObject()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -166,7 +166,7 @@ func TestRegExpReplaceMaxCallArgs(t *testing.T) {
 	builtin.Install(cx)
 
 	other := host.CreateRealm(builtin.Install)
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("other"), other.GlobalObject()); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("other", engine.PanicOnOverflow), other.GlobalObject()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,7 +275,7 @@ func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
 
 	getGlobal := func(name string) value.Value {
 		t.Helper()
-		v, err := cx.HostGet(cx.GlobalObject(), cx.StringFromGo(name))
+		v, err := cx.HostGet(cx.GlobalObject(), cx.HostString(name, engine.PanicOnOverflow))
 		if err != nil {
 			t.Fatalf("HostGet(%s): %v", name, err)
 		}

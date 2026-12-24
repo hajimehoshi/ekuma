@@ -39,7 +39,7 @@ func TestInterruptBetweenNumericStepAndLoopBackedge(t *testing.T) {
 				cx.Interrupt(cause)
 				return heap.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 				t.Fatal(err)
 			}
 			visitsKey := cx.Intern("visits")
@@ -69,7 +69,7 @@ func TestInterruptOnLongFunctionReturn(t *testing.T) {
 		cx.Interrupt(cause)
 		return heap.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 		t.Fatal(err)
 	}
 	returnedKey := cx.Intern("returned")
@@ -136,7 +136,7 @@ func TestInterruptOnExceptionUnwind(t *testing.T) {
 				cx.Interrupt(cause)
 				return heap.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 				t.Fatal(err)
 			}
 			handlersKey := cx.Intern("handlers")
@@ -254,7 +254,7 @@ func TestLongPassesPoll(t *testing.T) {
 				t.Error("the pass ended")
 				return heap.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("pass"), pass); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("pass", engine.PanicOnOverflow), pass); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := runScript(cx, "pass", `var i, o = {}; `+tc.src+` pass(o);`); err == nil {
@@ -273,7 +273,7 @@ func TestArrayTruncationPolls(t *testing.T) {
 		cx.Interrupt(cause)
 		return heap.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 		t.Fatal(err)
 	}
 	// The elements that remain keep the storage, so that the removed ones are cleared.
@@ -328,7 +328,7 @@ func TestFunctionRealmPollsOnDeepProxyChain(t *testing.T) {
 				t.Error("FunctionRealm finished without noticing interruption")
 				return heap.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("probe", engine.PanicOnOverflow), probe); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
@@ -386,7 +386,7 @@ func TestIsArrayPollsOnDeepProxyChain(t *testing.T) {
 			cur = cx.ProxyCreate(heap.ObjectValue(cur), handler)
 		}
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("deepProxy"), heap.ObjectValue(cur)); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("deepProxy", engine.PanicOnOverflow), heap.ObjectValue(cur)); err != nil {
 		t.Fatal(err)
 	}
 	v, err := runScript(cx, "ok", `Array.isArray(deepProxy)`)
@@ -403,7 +403,7 @@ func TestIsArrayPollsOnDeepProxyChain(t *testing.T) {
 		t.Error("IsArray finished without noticing interruption")
 		return heap.Undefined
 	})
-	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("probe", engine.PanicOnOverflow), probe); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
@@ -490,7 +490,7 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 				t.Errorf("%s finished without noticing interruption", tc.name)
 				return heap.Undefined
 			})
-			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("probe", engine.PanicOnOverflow), probe); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
@@ -508,7 +508,7 @@ func TestExecutionContextInterruptAndDeferredDiscard(t *testing.T) {
 			cx.Interrupt(cause)
 			return heap.Undefined
 		})
-		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stopFn); err != nil {
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stopFn); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := runScript(cx, "loop", `stop(); for (;;) {}`); !errors.Is(err, cause) {
@@ -539,7 +539,7 @@ func TestExecutionContextInterruptAndDeferredDiscard(t *testing.T) {
 			cx.Discard()
 			return heap.Undefined
 		})
-		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("discardDuringCall"), discardDuringCall); err != nil {
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("discardDuringCall", engine.PanicOnOverflow), discardDuringCall); err != nil {
 			t.Fatal(err)
 		}
 		b := cx.NewSharedArrayBufferObject(nil, block)
@@ -757,7 +757,7 @@ func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
 			cx.Interrupt(cause)
 			return heap.Undefined
 		})
-		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
 			t.Fatal(err)
 		}
 		countKey := cx.Intern("count")

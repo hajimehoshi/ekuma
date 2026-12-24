@@ -31,7 +31,7 @@ func TestOwnKeysOfManyIndicesPoll(t *testing.T) {
 			returned = true
 			return heap.Undefined
 		})
-		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("list"), list); err != nil {
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("list", engine.PanicOnOverflow), list); err != nil {
 			t.Fatalf("HostSet: %v", err)
 		}
 		// Scattered indices make a sparse object whose index keys need sorting.

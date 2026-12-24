@@ -260,25 +260,25 @@ func TestTailCallFrameLifetime(t *testing.T) {
 			return Function.prototype.apply.call(123, null, []);
 		})
 	`)
-	res, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("ok")})
+	res, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.HostString("ok", engine.PanicOnOverflow)})
 	if err != nil {
 		t.Fatalf("topTailNative(ok): %v", err)
 	}
 	if !res.IsNumber() || res.Number() != 9 {
 		t.Errorf("topTailNative(ok) = %v, want 9", res)
 	}
-	errVal, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("err")})
+	errVal, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.HostString("err", engine.PanicOnOverflow)})
 	if err != nil {
 		t.Fatalf("topTailNative(err): %v", err)
 	}
-	stackVal, err := cx.HostGet(errVal, cx.StringFromGo("stack"))
+	stackVal, err := cx.HostGet(errVal, cx.HostString("stack", engine.PanicOnOverflow))
 	if err != nil {
 		t.Fatalf("get stack: %v", err)
 	}
 	if strings.Contains(string(stackVal.String()), "topTailNative") {
 		t.Errorf("topTailNative(err).stack contains topTailNative:\n%s", stackVal.String())
 	}
-	if _, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.StringFromGo("throw")}); err == nil {
+	if _, err := cx.HostCall(fnVal, value.Undefined, []value.Value{cx.HostString("throw", engine.PanicOnOverflow)}); err == nil {
 		t.Errorf("topTailNative(throw) did not return an error")
 	}
 }
@@ -289,10 +289,10 @@ func TestCrossRealmTailCall(t *testing.T) {
 	cxB := cxA.CreateRealm(builtin.Install)
 	cxC := cxA.CreateRealm(builtin.Install)
 
-	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.StringFromGo("realmB"), value.ObjectValue(cxB.Global())); err != nil {
+	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.HostString("realmB", engine.PanicOnOverflow), value.ObjectValue(cxB.Global())); err != nil {
 		t.Fatalf("set realmB: %v", err)
 	}
-	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.StringFromGo("realmC"), value.ObjectValue(cxC.Global())); err != nil {
+	if err := cxA.HostSet(value.ObjectValue(cxA.Global()), cxA.HostString("realmC", engine.PanicOnOverflow), value.ObjectValue(cxC.Global())); err != nil {
 		t.Fatalf("set realmC: %v", err)
 	}
 
