@@ -170,21 +170,6 @@ func callback(cx *engine.ExecutionContext, args []value.Value, what string) *val
 	return f.Object()
 }
 
-// joinArray implements Array.prototype.join for the first n elements of the object o.
-func joinArray(cx *engine.ExecutionContext, o *value.Object, n int64, sep wtf8.String) value.Value {
-	if !cx.EnterJoin(o) {
-		return cx.NewString("")
-	}
-	defer cx.LeaveJoin()
-	switch v, res := cx.Quiet().JoinStrings(o, n, sep); res {
-	case value.FastOverflow:
-		cx.ThrowRangeError("invalid string length")
-	case value.FastOK:
-		return v
-	}
-	return joinElements(cx, o, n, sep, nil)
-}
-
 // joinElements joins the strings of the first n elements of the object o that are neither
 // undefined nor null, with sep between elements. The string of an element e is ToString(e),
 // or ToString(Invoke(e, method)) when method is not nil.
@@ -886,7 +871,17 @@ func arrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	if s := arg(args, 0); !s.IsUndefined() {
 		sep = cx.ToString(s)
 	}
-	return joinArray(cx, o, n, sep)
+	if !cx.EnterJoin(o) {
+		return cx.NewString("")
+	}
+	defer cx.LeaveJoin()
+	switch v, res := cx.Quiet().JoinStrings(o, n, sep); res {
+	case value.FastOverflow:
+		cx.ThrowRangeError("invalid string length")
+	case value.FastOK:
+		return v
+	}
+	return joinElements(cx, o, n, sep, nil)
 }
 
 func arrayToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -409,7 +409,7 @@ func replacedString(q Context, b []byte, ascii bool) heap.Value {
 }
 
 func replacedBuilder(q Context, b *strings.Builder, ascii bool) heap.Value {
-	return q.newStringBuilder(b, ascii)
+	return q.newStdBuilderString(b, ascii)
 }
 
 const maxStackReplaceBytes = 256

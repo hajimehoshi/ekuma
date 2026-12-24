@@ -470,7 +470,7 @@ func renderGetIndex(isInt bool) string {
 	// Packed numeric/int arrays.
 	b.WriteString(`if heap.ObjectRaw(o).IsPacked() {
 	if heap.ObjectRaw(o).IsPackedNums() {
-		if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+		if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 			if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 `)
 	if !isInt {
@@ -548,7 +548,7 @@ continue
 	b.WriteString(`			pc += 2
 			continue
 		}
-	} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+	} else if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 		if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 `)
 	if !isInt {
@@ -837,7 +837,7 @@ func renderSetIndex(isInt bool) string {
 
 	b.WriteString(`if heap.ObjectRaw(o).IsPacked() {
 	if heap.ObjectRaw(o).HasWritableNums() {
-		n := heap.ObjectRaw(o).NumCount()
+		n := heap.ObjectRaw(o).PackedElemCount()
 		if uint(j) < uint(n) {
 			if x := regs[rhsReg]; x.IsNumber() {
 				heap.ObjectRaw(o).SetNum(j, x.Number())
@@ -860,7 +860,7 @@ func renderSetIndex(isInt bool) string {
 	b.WriteString(`				continue
 			}
 			break
-		} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
+		} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
 			if x := regs[rhsReg]; x.IsNumber() {
 				switch {
 				case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
@@ -883,7 +883,7 @@ func renderSetIndex(isInt bool) string {
 			}
 		}
 	} else if heap.ObjectRaw(o).IsPackedInts() {
-		n := heap.ObjectRaw(o).NumCount()
+		n := heap.ObjectRaw(o).PackedElemCount()
 		if uint(j) < uint(n) {
 			if x := regs[rhsReg]; x.IsNumber() {
 				if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
@@ -909,7 +909,7 @@ func renderSetIndex(isInt bool) string {
 	b.WriteString(`					continue
 				}
 			}
-		} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+		} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 			uint(j) <= heap.MaxArrayIndex && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) {
 			if x := regs[rhsReg]; x.IsNumber() {
 				if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {

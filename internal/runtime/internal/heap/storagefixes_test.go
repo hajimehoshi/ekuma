@@ -357,7 +357,7 @@ func TestBuilderBackingLenDetach(t *testing.T) {
 	var sb strings.Builder
 	sb.Grow(32768)
 	sb.WriteString(strings.Repeat("a", 10000))
-	built := r.NewStringBuilder(&sb, true)
+	built := r.NewStdBuilderString(&sb, true)
 	// 5000 bytes > 4096 and > 10000/4, so it only detaches if the 32768-byte builder backing was preserved.
 	sub := r.Substring(built, 0, 5000)
 	if heap.SharesStringBacking(built, sub) {

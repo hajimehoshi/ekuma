@@ -440,14 +440,14 @@ func (ag *agent) ensureResolvingFunctions(c *PromiseCapability) {
 	}
 }
 
-// CapabilityResolve returns the [[Resolve]] function of c.
-func (ag *agent) CapabilityResolve(c *PromiseCapability) heap.Value {
+// ResolveFunction returns the [[Resolve]] function of c.
+func (ag *agent) ResolveFunction(c *PromiseCapability) heap.Value {
 	ag.ensureResolvingFunctions(c)
 	return heap.RawObjectValue(c.resolve)
 }
 
-// CapabilityReject returns the [[Reject]] function of c.
-func (ag *agent) CapabilityReject(c *PromiseCapability) heap.Value {
+// RejectFunction returns the [[Reject]] function of c.
+func (ag *agent) RejectFunction(c *PromiseCapability) heap.Value {
 	ag.ensureResolvingFunctions(c)
 	return heap.RawObjectValue(c.reject)
 }
@@ -474,13 +474,13 @@ func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v heap.Value
 		}
 		return heap.Undefined
 	}
-	return cx.Call(heap.ValueRawObject(cx.CapabilityResolve(c)), heap.Undefined, v)
+	return cx.Call(heap.ValueRawObject(cx.ResolveFunction(c)), heap.Undefined, v)
 }
 
-// CallCapabilityResolve calls the [[Resolve]] function of c with v and returns its result, as
+// CallResolveFunction calls the [[Resolve]] function of c with v and returns its result, as
 // [ExecutionContext.ResolveCapability] does, and shows the frame of the function where the call
 // can be observed.
-func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v heap.Value) heap.Value {
+func (cx *ExecutionContext) CallResolveFunction(c *PromiseCapability, v heap.Value) heap.Value {
 	if c.canSettleDirectly(cx) {
 		if c.isAlreadyResolved() {
 			return heap.Undefined
@@ -492,7 +492,7 @@ func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v heap.V
 			return heap.Undefined
 		}
 	}
-	return cx.Call(heap.ValueRawObject(cx.CapabilityResolve(c)), heap.Undefined, v)
+	return cx.Call(heap.ValueRawObject(cx.ResolveFunction(c)), heap.Undefined, v)
 }
 
 // RejectCapability calls the [[Reject]] function of c with v and returns its result.
@@ -503,7 +503,7 @@ func (cx *ExecutionContext) RejectCapability(c *PromiseCapability, v heap.Value)
 		}
 		return heap.Undefined
 	}
-	return cx.Call(heap.ValueRawObject(cx.CapabilityReject(c)), heap.Undefined, v)
+	return cx.Call(heap.ValueRawObject(cx.RejectFunction(c)), heap.Undefined, v)
 }
 
 // IfAbruptRejectPromise implements IfAbruptRejectPromise for what f does: when f throws,
@@ -911,7 +911,7 @@ func (cx *ExecutionContext) PromiseResolve(c *heap.Object, x heap.Value) heap.Va
 		}
 	}
 	pc := cx.NewPromiseCapability(heap.RawObjectValue(c))
-	cx.CallCapabilityResolve(pc, x)
+	cx.CallResolveFunction(pc, x)
 	return pc.TakePromise()
 }
 
@@ -1347,7 +1347,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 		return
 	case reactionUnwrap:
 		if !rejected {
-			cx.CallCapabilityResolve(r.capability, cx.CreateIterResultObject(arg, r.done))
+			cx.CallResolveFunction(r.capability, cx.CreateIterResultObject(arg, r.done))
 			return
 		}
 		if it, ok := r.target.(*heap.Object); ok && it != nil {
@@ -1373,7 +1373,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 	if abrupt {
 		cx.RejectCapability(r.capability, result)
 	} else {
-		cx.CallCapabilityResolve(r.capability, result)
+		cx.CallResolveFunction(r.capability, result)
 	}
 }
 

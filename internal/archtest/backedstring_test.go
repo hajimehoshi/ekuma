@@ -73,7 +73,7 @@ var backedStringStrAllow = map[string]string{
 // wtf8.Builder.String() directly into a raw string constructor because the builder is tiny and
 // statically bounded.
 var builderStringCtorAllow = map[string]string{
-	"runtime/internal/heap.RealmPart.NewStringBuilder": "capacity-aware string builder constructor itself",
+	"runtime/internal/heap.RealmPart.NewStdBuilderString": "capacity-aware string builder constructor itself",
 }
 
 // builderStringReturnAllow lists functions audited to return strings.Builder.String() or
@@ -303,7 +303,7 @@ func TestBackedStringBoundary(t *testing.T) {
 								if call, ok := ast.Unparen(node.Rhs[0]).(*ast.CallExpr); ok && callTarget(&p, call) == wtf8BuilderOwnString {
 									if len(node.Lhs) == 2 {
 										if id, ok := ast.Unparen(node.Lhs[1]).(*ast.Ident); ok && id.Name == "_" {
-											t.Errorf("%v: %s discards backingLen from Builder.OwnString; use BackedString or pass backingLen to NewStringBacked",
+											t.Errorf("%v: %s discards backingLen from Builder.OwnString; use BackedString or pass backingLen to NewStringWithBacking",
 												p.fset.Position(node.Pos()), owner)
 										}
 									}
@@ -366,7 +366,7 @@ func TestBackedStringBoundary(t *testing.T) {
 										if builderStringCtorAllow[owner] != "" {
 											usedBuilderCtorAllow[owner] = true
 										} else {
-											t.Errorf("%v: %s passes builder.String() directly to %s; use NewStringBuilder, NewBuilderString, or NewBackedString instead",
+											t.Errorf("%v: %s passes builder.String() directly to %s; use NewStdBuilderString, NewBuilderString, or NewBackedString instead",
 												p.fset.Position(node.Pos()), owner, name)
 										}
 									}

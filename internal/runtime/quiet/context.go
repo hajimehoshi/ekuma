@@ -92,9 +92,9 @@ func (q Context) newStringBytes(b []byte) heap.Value {
 	return q.realm.NewStringBytes(b)
 }
 
-// newStringBuilder is [heap.RealmPart.NewStringBuilder].
-func (q Context) newStringBuilder(b *strings.Builder, ascii bool) heap.Value {
-	return q.realm.NewStringBuilder(b, ascii)
+// newStdBuilderString is [heap.RealmPart.NewStdBuilderString].
+func (q Context) newStdBuilderString(b *strings.Builder, ascii bool) heap.Value {
+	return q.realm.NewStdBuilderString(b, ascii)
 }
 
 // unitString is [heap.RealmPart.UnitString].

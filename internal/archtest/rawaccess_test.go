@@ -34,7 +34,7 @@ var rawStoreCalls = map[string]map[string]int{
 }
 
 // rawLoadMethods are the other methods.
-var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "HasWritableNums", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "Num", "NumCount", "NumRoom", "NumSlot", "Slot", "SlotCount"}
+var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "HasWritableNums", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "Num", "PackedElemCount", "PackedElemRoom", "NumSlot", "Slot", "SlotCount"}
 
 // unguardedUses are the operations of heap that skip the checks of the property operations,
 // with the functions outside heap that use them and how often they do.
@@ -78,7 +78,7 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.getGlobalLexical":  1,
 		"ExecutionContext.getIndex":          1,
 		"ExecutionContext.getOwnProperty":    1,
-		"ExecutionContext.getPrivate":        1,
+		"ExecutionContext.lookupPrivate":     1,
 		"ExecutionContext.readPendingGlobal": 1,
 		"ExecutionContext.setGlobal":         1,
 		"ExecutionContext.setPrivate":        1,

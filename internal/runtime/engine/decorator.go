@@ -186,7 +186,7 @@ func autoAccessorSetter(cx *ExecutionContext, this heap.Value, args []heap.Value
 
 // privateGet implements PrivateGet.
 func (cx *ExecutionContext) privateGet(o heap.Value, name *heap.Object) heap.Value {
-	v, getter := cx.getPrivate(o, name)
+	v, getter := cx.lookupPrivate(o, name)
 	if getter != nil {
 		return cx.Call(getter, o)
 	}

@@ -102,8 +102,8 @@ func (r *RealmPart) smallString(s wtf8.String) Value {
 	}
 }
 
-// NewStringBacked returns s as a string value with a backing buffer of backingLen bytes.
-func (r *RealmPart) NewStringBacked(s wtf8.String, backingLen int) Value {
+// NewStringWithBacking returns s as a string value with a backing buffer of backingLen bytes.
+func (r *RealmPart) NewStringWithBacking(s wtf8.String, backingLen int) Value {
 	if backingLen <= len(s) || backingLen < limits.MinDetachBackingBytes {
 		return r.NewString(s)
 	}
@@ -120,11 +120,11 @@ func (r *RealmPart) NewStringBacked(s wtf8.String, backingLen int) Value {
 // NewBackedString returns s as a string value, detaching or preserving its backing size as needed.
 func (r *RealmPart) NewBackedString(s wtf8.BackedString) Value {
 	//ekuma:bounded-wtf8 canonical WTF-8 or valid UTF-8 BackedString
-	return r.NewStringBacked(wtf8.String(s.Str), s.Backing)
+	return r.NewStringWithBacking(wtf8.String(s.Str), s.Backing)
 }
 
-// NewStringBackedUnpolled returns s as a string value with a backing buffer of backingLen bytes without polling.
-func (r *RealmPart) NewStringBackedUnpolled(s wtf8.String, backingLen int) Value {
+// NewStringWithBackingUnpolled returns s as a string value with a backing buffer of backingLen bytes without polling.
+func (r *RealmPart) NewStringWithBackingUnpolled(s wtf8.String, backingLen int) Value {
 	if backingLen <= len(s) || backingLen < limits.MinDetachBackingBytes {
 		return r.NewStringUnpolled(s)
 	}
@@ -137,7 +137,7 @@ func (r *RealmPart) NewStringBackedUnpolled(s wtf8.String, backingLen int) Value
 // NewBackedStringUnpolled returns s as a string value without polling, detaching or preserving its backing size as needed.
 func (r *RealmPart) NewBackedStringUnpolled(s wtf8.BackedString) Value {
 	//ekuma:bounded-wtf8 canonical WTF-8 or valid UTF-8 BackedString
-	return r.NewStringBackedUnpolled(wtf8.String(s.Str), s.Backing)
+	return r.NewStringWithBackingUnpolled(wtf8.String(s.Str), s.Backing)
 }
 
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
@@ -178,9 +178,9 @@ func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
 	return v
 }
 
-// NewStringBuilder returns b's canonical WTF-8 text as a string value.
+// NewStdBuilderString returns b's canonical WTF-8 text as a string value.
 // When ascii is true, b must contain ASCII bytes only.
-func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
+func (r *RealmPart) NewStdBuilderString(b *strings.Builder, ascii bool) Value {
 	raw := b.String()
 	n := len(raw)
 	if n == 0 {
@@ -193,7 +193,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 		//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 		s := wtf8.String(raw)
 		if ValidateExec && ascii && !wtf8.IsASCII(s) {
-			panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+			panic("storage: NewStdBuilderString non-ASCII string with ascii=true")
 		}
 		return RealmShortString(r, s)
 	}
@@ -203,7 +203,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 	if (c > maxBuilderSlack && n <= c/4) || limits.ShouldDetach(n, c) {
 		if ascii && n <= maxDetachBytes {
 			if ValidateExec && !wtf8.IsASCII(s) {
-				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+				panic("storage: NewStdBuilderString non-ASCII string with ascii=true")
 			}
 			return r.newInlineASCIIString(s)
 		}
@@ -217,7 +217,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 	if c >= limits.MinDetachBackingBytes && n < c {
 		if ascii {
 			if ValidateExec && !wtf8.IsASCII(s) {
-				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+				panic("storage: NewStdBuilderString non-ASCII string with ascii=true")
 			}
 			return r.newSlicedASCIIString(s, c)
 		}
@@ -226,7 +226,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 	var v Value
 	if ascii {
 		if ValidateExec && !wtf8.IsASCII(s) {
-			panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+			panic("storage: NewStdBuilderString non-ASCII string with ascii=true")
 		}
 		v = r.newLongASCIIString(s)
 	} else {
@@ -240,7 +240,7 @@ func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
 
 // NewASCIIBuilderString returns b's ASCII text as a string value.
 func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
-	return r.NewStringBuilder(b, true)
+	return r.NewStdBuilderString(b, true)
 }
 
 func realmSharedString[P poll.Mode](r *RealmPart, p P, s wtf8.String) Value {

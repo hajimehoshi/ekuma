@@ -125,9 +125,9 @@ func (e *promiseElements) resolveIfDone(cx *engine.ExecutionContext) rtvalue.Val
 	e.discard()
 	pc.ReleaseCombinator(cx)
 	if keys != nil {
-		return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, values)))
+		return cx.CallResolveFunction(pc, rtvalue.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, values)))
 	}
-	return cx.CallCapabilityResolve(pc, rtvalue.ObjectValue(cx.NewArray(values)))
+	return cx.CallResolveFunction(pc, rtvalue.ObjectValue(cx.NewArray(values)))
 }
 
 func (e *promiseElements) aggregateError(cx *engine.ExecutionContext) rtvalue.Value {
@@ -274,7 +274,7 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 			onRejected = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledRejectElement, el))
 		} else {
 			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el))
-			onRejected = cx.CapabilityReject(pc)
+			onRejected = cx.RejectFunction(pc)
 		}
 		invokeCombinatorThen(cx, pc, next, onFulfilled, onRejected, settled)
 	}
@@ -379,7 +379,7 @@ func promiseConstructor(cx *engine.ExecutionContext, this rtvalue.Value, args []
 	p := cx.NewPromiseObject(cx.GetPrototypeFromConstructor(nt, rtvalue.IntrinsicPromisePrototype))
 	rf := cx.CreateResolvingFunctions(p)
 	cx.IfAbruptRejectPromise(rf, func() {
-		cx.Call(executor.Object(), rtvalue.Undefined, cx.CapabilityResolve(rf), cx.CapabilityReject(rf))
+		cx.Call(executor.Object(), rtvalue.Undefined, cx.ResolveFunction(rf), cx.RejectFunction(rf))
 	})
 	return rtvalue.ObjectValue(p)
 }
@@ -392,7 +392,7 @@ func promiseAll(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.
 	return promiseCombinator(cx, pc, e, this, arg(args, 0), func(next rtvalue.Value) {
 		el := e.reserve(cx)
 		onFulfilled := cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el)
-		invokeCombinatorThen(cx, pc, next, rtvalue.ObjectValue(onFulfilled), cx.CapabilityReject(pc), false)
+		invokeCombinatorThen(cx, pc, next, rtvalue.ObjectValue(onFulfilled), cx.RejectFunction(pc), false)
 	}, func() {
 		e.resolveIfDone(cx)
 	})
@@ -432,7 +432,7 @@ func promiseAny(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.
 	return promiseCombinator(cx, pc, e, this, arg(args, 0), func(next rtvalue.Value) {
 		el := e.reserve(cx)
 		onRejected := cx.NewNativeWithState("", 1, nativePromiseAnyRejectElement, el)
-		invokeCombinatorThen(cx, pc, next, cx.CapabilityResolve(pc), rtvalue.ObjectValue(onRejected), false)
+		invokeCombinatorThen(cx, pc, next, cx.ResolveFunction(pc), rtvalue.ObjectValue(onRejected), false)
 	}, func() {
 		if e.complete() {
 			cx.Throw(e.aggregateError(cx))
@@ -443,7 +443,7 @@ func promiseAny(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.
 func promiseRace(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	pc := cx.NewPromiseCapability(this)
 	return promiseCombinator(cx, pc, nil, this, arg(args, 0), func(next rtvalue.Value) {
-		invokeCombinatorThen(cx, pc, next, cx.CapabilityResolve(pc), cx.CapabilityReject(pc), false)
+		invokeCombinatorThen(cx, pc, next, cx.ResolveFunction(pc), cx.RejectFunction(pc), false)
 	}, func() {})
 }
 
@@ -488,7 +488,7 @@ func promiseWithResolvers(cx *engine.ExecutionContext, this rtvalue.Value, args 
 			rtvalue.NamedKey(cx.Intern("resolve")),
 			rtvalue.NamedKey(cx.Intern("reject")),
 		},
-		[]rtvalue.Value{pc.TakePromise(), cx.CapabilityResolve(pc), cx.CapabilityReject(pc)},
+		[]rtvalue.Value{pc.TakePromise(), cx.ResolveFunction(pc), cx.RejectFunction(pc)},
 	)
 	return rtvalue.ObjectValue(o)
 }

@@ -430,7 +430,7 @@ func localeVariants(cx *engine.ExecutionContext, this value.Value, args []value.
 		//ekuma:bounded-stdlib writes validated BCP 47 variant subtags (<= 8 bytes each) with per-variant polling
 		b.WriteString(v)
 	}
-	return cx.NewStringBuilder(&b, true)
+	return cx.NewStdBuilderString(&b, true)
 }
 
 var (

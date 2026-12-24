@@ -28,8 +28,8 @@ func TestLargeNumericArrayPresizedNoCompact(t *testing.T) {
 	if !heap.ObjectRaw(o).IsPackedNums() || heap.ObjectRaw(o).IsPackedInts() {
 		t.Fatalf("IsPackedNums=%t IsPackedInts=%t, want (true, false)", heap.ObjectRaw(o).IsPackedNums(), heap.ObjectRaw(o).IsPackedInts())
 	}
-	if heap.ObjectRaw(o).NumCount() != 16900 {
-		t.Fatalf("NumCount = %d, want 16900", heap.ObjectRaw(o).NumCount())
+	if heap.ObjectRaw(o).PackedElemCount() != 16900 {
+		t.Fatalf("PackedElemCount = %d, want 16900", heap.ObjectRaw(o).PackedElemCount())
 	}
 	if got := heap.ObjectRaw(o).Nums()[16899]; got != 0.5 {
 		t.Fatalf("a[16899] = %v, want 0.5", got)

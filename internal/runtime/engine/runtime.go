@@ -634,8 +634,8 @@ func (cx *ExecutionContext) hasPrivate(o, name *heap.Object) bool {
 	return ok
 }
 
-// getPrivate returns the private element name of v, or the getter to call.
-func (cx *ExecutionContext) getPrivate(v heap.Value, name *heap.Object) (heap.Value, *heap.Object) {
+// lookupPrivate returns the private element name of v, or the getter to call.
+func (cx *ExecutionContext) lookupPrivate(v heap.Value, name *heap.Object) (heap.Value, *heap.Object) {
 	if v.IsObject() {
 		o := cx.privateStorage(heap.ValueRawObject(v))
 		if p, ok := heap.ObjectShape(o).Lookup(name); ok {

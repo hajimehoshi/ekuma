@@ -116,7 +116,7 @@ func TestIndexedPrototypePromotion(t *testing.T) {
 				t.Fatal(err)
 			}
 			o := v.Object()
-			if tc.name == "packed" && heap.ObjectRaw(o).NumCount() == 0 {
+			if tc.name == "packed" && heap.ObjectRaw(o).PackedElemCount() == 0 {
 				t.Fatal("prototype fixture has no packed elements")
 			}
 			space := heap.ObjectShape(o).Space()
@@ -209,7 +209,7 @@ func TestNumericArrayOperationsKeepPackedStorage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n := heap.ObjectRaw(heap.ValueRawObject(v)).NumCount(); n != heap.ElementCount(v) || n == 0 {
+			if n := heap.ObjectRaw(heap.ValueRawObject(v)).PackedElemCount(); n != heap.ElementCount(v) || n == 0 {
 				t.Errorf("got %d packed numbers in an array of %d elements", n, heap.ElementCount(v))
 			}
 		})
@@ -229,14 +229,14 @@ func TestUnpackedSliceReleasesNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if heap.ObjectRaw(heap.ValueRawObject(v)).NumCount() == 0 {
+	if heap.ObjectRaw(heap.ValueRawObject(v)).PackedElemCount() == 0 {
 		t.Fatal("the slice of a packed array is not packed")
 	}
 	w := weak.Make(&heap.ObjectRaw(heap.ValueRawObject(v)).Nums()[0])
 	if _, err := runScript(cx, "unpack", `b[0] = "x";`); err != nil {
 		t.Fatal(err)
 	}
-	if heap.ObjectRaw(heap.ValueRawObject(v)).NumCount() != 0 {
+	if heap.ObjectRaw(heap.ValueRawObject(v)).PackedElemCount() != 0 {
 		t.Fatal("the slice is still packed after a store of a string")
 	}
 	runtime.GC()
@@ -265,7 +265,7 @@ func TestPackedIntsToPackedNumsGrowthAndInterrupt(t *testing.T) {
 	if !heap.ObjectRaw(src).IsPackedInts() || len(heap.ObjectRaw(src).Ints()) != 200 {
 		t.Fatalf("src packed ints = (%t, %d), want (true, 200)", heap.ObjectRaw(src).IsPackedInts(), len(heap.ObjectRaw(src).Ints()))
 	}
-	if heap.ObjectRaw(dst).NumCount() == 0 {
+	if heap.ObjectRaw(dst).PackedElemCount() == 0 {
 		t.Fatal("expected PackedNums dst array")
 	}
 

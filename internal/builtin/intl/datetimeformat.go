@@ -562,7 +562,7 @@ func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x for
 		//ekuma:bounded-stdlib concatenates short CLDR date-time parts for a single date
 		b.WriteString(p.Value)
 	}
-	return cx.NewStringBuilder(&b, false)
+	return cx.NewStdBuilderString(&b, false)
 }
 
 // partitionDateTimeRangePattern implements PartitionDateTimeRangePattern.
@@ -693,7 +693,7 @@ func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this value.Value, ar
 		//ekuma:bounded-stdlib concatenates short CLDR date-time range parts
 		b.WriteString(p.Value)
 	}
-	return cx.NewStringBuilder(&b, false)
+	return cx.NewStdBuilderString(&b, false)
 }
 
 func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

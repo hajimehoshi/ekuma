@@ -120,16 +120,16 @@ func (r Raw) IsPackedInts() bool {
 	return r.o.pinned&packedInts != 0
 }
 
-// NumCount returns the number of packed numeric elements.
-func (r Raw) NumCount() int {
+// PackedElemCount returns the number of packed numeric elements.
+func (r Raw) PackedElemCount() int {
 	if r.o.pinned&packedMask == 0 {
 		return 0
 	}
 	return r.o.elemsLen
 }
 
-// NumRoom returns the capacity of the packed numeric elements.
-func (r Raw) NumRoom() int {
+// PackedElemRoom returns the capacity of the packed numeric elements.
+func (r Raw) PackedElemRoom() int {
 	if r.o.pinned&packedMask == 0 {
 		return 0
 	}

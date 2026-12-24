@@ -998,7 +998,7 @@ var ownedStringAllowlist = map[string]string{
 // builder's .String() result to NewString / NewASCIIString after enforcing slack
 // shrink-cloning and ownership marking.
 var builderStringToNewStringAllowlist = map[string]string{
-	"runtime/internal/heap.RealmPart.NewStringBuilder": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
+	"runtime/internal/heap.RealmPart.NewStdBuilderString": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
 }
 
 func unwrapWTF8Conversion(p *checkedPackage, expr ast.Expr, wtf8StringObj types.Object) ast.Expr {
@@ -1061,7 +1061,7 @@ func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types
 // to ownedStringAllowlist.
 // 2. Builder .String() results are never passed directly (or via a local variable) to
 // NewString / NewASCIIString / NewOwnedString / newOwnedASCIIString; callers must use
-// NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString.
+// NewBuilderString, NewStdBuilderString, NewASCIIBuilderString, or NewConcatenatedBuilderString.
 func TestOwnedStringBoundary(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -1221,7 +1221,7 @@ func TestOwnedStringBoundary(t *testing.T) {
 							if ownedStringAllowlist[owner] != "" {
 								usedOwned[owner] = true
 							} else {
-								t.Errorf("%v: %s calls %s directly; use NewBufferString, NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or allowlist",
+								t.Errorf("%v: %s calls %s directly; use NewBufferString, NewBuilderString, NewStdBuilderString, NewASCIIBuilderString, or allowlist",
 									p.fset.Position(call.Pos()), owner, what)
 							}
 						}
@@ -1230,7 +1230,7 @@ func TestOwnedStringBoundary(t *testing.T) {
 								if builderStringToNewStringAllowlist[owner] != "" {
 									usedBuilderToNew[owner] = true
 								} else {
-									t.Errorf("%v: %s passes %s to %s; use NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString",
+									t.Errorf("%v: %s passes %s to %s; use NewBuilderString, NewStdBuilderString, NewASCIIBuilderString, or NewConcatenatedBuilderString",
 										p.fset.Position(call.Pos()), owner, kind, target)
 								}
 							}

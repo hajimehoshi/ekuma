@@ -541,7 +541,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = heap.Bool(ag.active.hasPrivate(heap.ValueRawObject(o), heap.ValueRawObject(regs[i.C])))
 		case bytecode.OpGetPrivate:
 			v := regs[i.B]
-			val, getter := ag.active.getPrivate(v, heap.ValueRawObject(regs[i.C]))
+			val, getter := ag.active.lookupPrivate(v, heap.ValueRawObject(regs[i.C]))
 			if getter != nil {
 				f, callThis, argc, ret = getter, v, 0, i.A
 				goto callAbove

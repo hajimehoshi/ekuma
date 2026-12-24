@@ -334,13 +334,13 @@ outer:
 					if v := regs[i.C]; v.IsNumber() {
 						if n := uint32(v.Number()); float64(n) == v.Number() && n <= heap.ObjectLength(o) {
 							if heap.ObjectRaw(o).IsPacked() {
-								count := heap.ObjectRaw(o).NumCount()
+								count := heap.ObjectRaw(o).PackedElemCount()
 								if uint(n) >= uint(count) {
 									heap.ObjectRaw(o).SetLength(n)
 									continue
 								}
 								if heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() && count-int(n) < poll.Interval &&
-									!heap.ElemsStorageOversized(int(n), heap.ObjectRaw(o).NumRoom()) {
+									!heap.ElemsStorageOversized(int(n), heap.ObjectRaw(o).PackedElemRoom()) {
 									if heap.ObjectRaw(o).IsPackedInts() {
 										heap.ObjectRaw(o).ExtendInts(int(n))
 									} else {
@@ -641,7 +641,7 @@ outer:
 					}
 					if heap.ObjectRaw(o).IsPacked() {
 						if heap.ObjectRaw(o).IsPackedNums() {
-							if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+							if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 								if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 									val := heap.ObjectRaw(o).Num(j)
 									if fuse && !fuse3 {
@@ -715,7 +715,7 @@ outer:
 								pc += 2
 								continue
 							}
-						} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+						} else if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 							if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 								iv := heap.ObjectRaw(o).Int(j)
 								if !fuse3 && fuse {
@@ -909,7 +909,7 @@ outer:
 				if o := heap.ValueRawObject(regs[i.B]); o != nil {
 					if heap.ObjectRaw(o).IsPacked() {
 						if heap.ObjectRaw(o).IsPackedNums() {
-							if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+							if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 								if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 									heap.SetNumber(&regs[a], heap.ObjectRaw(o).Num(j))
 									if fuse && !fuse3 {
@@ -959,7 +959,7 @@ outer:
 								pc += 2
 								continue
 							}
-						} else if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+						} else if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 							if !fuse3 || heap.ObjectRaw(o).ElemsShared() {
 								heap.SetNumber(&regs[a], float64(heap.ObjectRaw(o).Int(j)))
 								if !fuse3 && fuse {
@@ -1139,14 +1139,14 @@ outer:
 					}
 					if heap.ObjectRaw(o).IsPacked() {
 						if heap.ObjectRaw(o).HasWritableNums() {
-							n := heap.ObjectRaw(o).NumCount()
+							n := heap.ObjectRaw(o).PackedElemCount()
 							if uint(j) < uint(n) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									heap.ObjectRaw(o).SetNum(j, x.Number())
 									continue
 								}
 								break
-							} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
+							} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
 								if x := regs[rhsReg]; x.IsNumber() {
 									switch {
 									case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
@@ -1169,7 +1169,7 @@ outer:
 								}
 							}
 						} else if heap.ObjectRaw(o).IsPackedInts() {
-							n := heap.ObjectRaw(o).NumCount()
+							n := heap.ObjectRaw(o).PackedElemCount()
 							if uint(j) < uint(n) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
@@ -1177,7 +1177,7 @@ outer:
 										continue
 									}
 								}
-							} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+							} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 								uint(j) <= heap.MaxArrayIndex && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
@@ -3006,7 +3006,7 @@ outer:
 					// path handles.
 					if heap.ObjectRaw(o).HasWritableNums() {
 						if v := regs[i.B]; v.IsNumber() {
-							if n := heap.ObjectRaw(o).NumCount(); n < heap.ObjectRaw(o).NumRoom() && uint32(n+1) != 0 {
+							if n := heap.ObjectRaw(o).PackedElemCount(); n < heap.ObjectRaw(o).PackedElemRoom() && uint32(n+1) != 0 {
 								heap.ObjectRaw(o).ExtendNums(n + 1)
 								heap.ObjectRaw(o).SetNum(n, v.Number())
 								heap.ObjectRaw(o).SetLength(uint32(n + 1))
@@ -3016,7 +3016,7 @@ outer:
 					} else if heap.ObjectRaw(o).IsPackedInts() {
 						if v := regs[i.B]; v.IsNumber() {
 							if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
-								if n := heap.ObjectRaw(o).NumCount(); n < heap.ObjectRaw(o).NumRoom() && uint32(n+1) != 0 {
+								if n := heap.ObjectRaw(o).PackedElemCount(); n < heap.ObjectRaw(o).PackedElemRoom() && uint32(n+1) != 0 {
 									heap.ObjectRaw(o).ExtendInts(n + 1)
 									heap.ObjectRaw(o).SetInt(n, iv)
 									heap.ObjectRaw(o).SetLength(uint32(n + 1))
@@ -3678,15 +3678,15 @@ outer:
 						a := heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicArrayPrototype)
 						p := heap.ObjectShape(a).Proto()
 						if p != heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicObjectPrototype) || heap.ObjectShape(p).Proto() != nil ||
-							heap.ObjectBoxedElemCount(a) != 0 || heap.ObjectBoxedElemCount(p) != 0 || heap.ObjectRaw(a).NumCount() != 0 || heap.ObjectRaw(p).NumCount() != 0 ||
+							heap.ObjectBoxedElemCount(a) != 0 || heap.ObjectBoxedElemCount(p) != 0 || heap.ObjectRaw(a).PackedElemCount() != 0 || heap.ObjectRaw(p).PackedElemCount() != 0 ||
 							heap.ObjectIsSparse(a) || heap.ObjectIsSparse(p) {
 							break
 						}
 					}
 					v := regs[first]
 					if heap.ObjectRaw(arrObj).IsPackedInts() {
-						room := heap.ObjectRaw(arrObj).NumRoom()
-						if !v.IsNumber() || n != heap.ObjectRaw(arrObj).NumCount() || n >= room {
+						room := heap.ObjectRaw(arrObj).PackedElemRoom()
+						if !v.IsNumber() || n != heap.ObjectRaw(arrObj).PackedElemCount() || n >= room {
 							break
 						}
 						iv := int32(v.Number())
@@ -3702,8 +3702,8 @@ outer:
 						heap.ObjectRaw(arrObj).ExtendInts(n + 1)
 						heap.ObjectRaw(arrObj).SetInt(n, iv)
 					} else if heap.ObjectRaw(arrObj).HasWritableNums() {
-						room := heap.ObjectRaw(arrObj).NumRoom()
-						if !v.IsNumber() || n != heap.ObjectRaw(arrObj).NumCount() || n >= room {
+						room := heap.ObjectRaw(arrObj).PackedElemRoom()
+						if !v.IsNumber() || n != heap.ObjectRaw(arrObj).PackedElemCount() || n >= room {
 							break
 						}
 						if n+1 > heap.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
@@ -3749,14 +3749,14 @@ outer:
 					n := int(length)
 					if heap.ObjectRaw(arrObj).IsPackedInts() {
 						ints := heap.ObjectRaw(arrObj).Ints()
-						if n != len(ints) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(arrObj).NumRoom()) {
+						if n != len(ints) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(arrObj).PackedElemRoom()) {
 							break
 						}
 						heap.SetNumber(&regs[a], float64(ints[n-1]))
 						heap.ObjectRaw(arrObj).ExtendInts(n - 1)
 					} else if heap.ObjectRaw(arrObj).HasWritableNums() {
 						nums := heap.ObjectRaw(arrObj).Nums()
-						if n != len(nums) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(arrObj).NumRoom()) {
+						if n != len(nums) || heap.ElemsStorageOversized(n-1, heap.ObjectRaw(arrObj).PackedElemRoom()) {
 							break
 						}
 						heap.SetNumber(&regs[a], nums[n-1])
@@ -3860,7 +3860,7 @@ outer:
 				if o := heap.ValueRawObject(v); o != nil && heap.ObjectKind(o) == heap.KindArray && heap.ObjectShape(o) == heap.RealmArrayShape(&r.realmPart) && heap.ObjectAllowsDirectElementChanges(o) {
 					if heap.RealmArrayForInFast(&r.realmPart, heap.SpaceProtoEpoch(&ag.space)) {
 						if heap.ObjectRaw(o).IsPacked() {
-							if limit := uint32(heap.ObjectRaw(o).NumCount()); limit <= 0x3ffffff {
+							if limit := uint32(heap.ObjectRaw(o).PackedElemCount()); limit <= 0x3ffffff {
 								heap.SetNumber(&regs[i.A], float64(uint64(limit)<<26))
 								regs[i.A+1] = v
 								continue
@@ -3886,7 +3886,7 @@ outer:
 						packed := heap.ObjectRaw(o).IsPacked()
 						var count uint32
 						if packed {
-							count = uint32(heap.ObjectRaw(o).NumCount())
+							count = uint32(heap.ObjectRaw(o).PackedElemCount())
 						} else {
 							count = uint32(heap.ObjectBoxedElemCount(o))
 						}
@@ -4025,7 +4025,7 @@ outer:
 					}
 					var has bool
 					if heap.ObjectRaw(o).IsPacked() {
-						has = uint(j) < uint(heap.ObjectRaw(o).NumCount())
+						has = uint(j) < uint(heap.ObjectRaw(o).PackedElemCount())
 					} else {
 						//ekuma:bounded-narrow guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)
 						has = heap.ObjectHasBoxedElem(o, uint(j)) && !heap.ObjectRaw(o).Elem(int(j)).IsHole()
@@ -4107,7 +4107,7 @@ outer:
 				if o := heap.ValueRawObject(regs[i.A]); o != nil {
 					if heap.ObjectRaw(o).IsPacked() {
 						if heap.ObjectRaw(o).HasWritableNums() {
-							n := heap.ObjectRaw(o).NumCount()
+							n := heap.ObjectRaw(o).PackedElemCount()
 							if uint(j) < uint(n) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									heap.ObjectRaw(o).SetNum(j, x.Number())
@@ -4126,7 +4126,7 @@ outer:
 									continue
 								}
 								break
-							} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
+							} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) && uint(j) <= heap.MaxArrayIndex {
 								if x := regs[rhsReg]; x.IsNumber() {
 									switch {
 									case heap.ObjectKind(o) == heap.KindArray && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart):
@@ -4149,7 +4149,7 @@ outer:
 								}
 							}
 						} else if heap.ObjectRaw(o).IsPackedInts() {
-							n := heap.ObjectRaw(o).NumCount()
+							n := heap.ObjectRaw(o).PackedElemCount()
 							if uint(j) < uint(n) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
@@ -4171,7 +4171,7 @@ outer:
 										continue
 									}
 								}
-							} else if j == n && j < heap.ObjectRaw(o).NumRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
+							} else if j == n && j < heap.ObjectRaw(o).PackedElemRoom() && heap.ObjectAllowsDirectElementChanges(o) && !heap.SpaceProtoElemsDirty(&ag.space) &&
 								uint(j) <= heap.MaxArrayIndex && uint32(j) == heap.ObjectLength(o) && heap.ObjectShape(o) == heap.RealmArrayShape(&ag.active.realm.realmPart) {
 								if x := regs[rhsReg]; x.IsNumber() {
 									if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
@@ -4759,11 +4759,11 @@ outer:
 					if y := regs[rhsReg]; y.IsNumber() {
 						if heap.ObjectRaw(o).IsPacked() {
 							if heap.ObjectRaw(o).HasWritableNums() {
-								if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+								if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 									heap.ObjectRaw(o).SetNum(j, heap.ObjectRaw(o).Num(j)+y.Number())
 									if fuse {
 										n := &code[pc]
-										if uint(n.B) < uint(heap.ObjectRaw(o).NumCount()) {
+										if uint(n.B) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 											if y2 := regs[n.C]; y2.IsNumber() {
 												if validateExec {
 													ag.checkStep(fp, pc, slices.Clip(regs))
@@ -4776,13 +4776,13 @@ outer:
 									continue
 								}
 							} else if heap.ObjectRaw(o).IsPackedInts() && !heap.ObjectRaw(o).ElemsShared() {
-								if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+								if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 									res := float64(heap.ObjectRaw(o).Int(j)) + y.Number()
 									if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
 										heap.ObjectRaw(o).SetInt(j, r)
 										if fuse {
 											n := &code[pc]
-											if uint(n.B) < uint(heap.ObjectRaw(o).NumCount()) {
+											if uint(n.B) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 												if y2 := regs[n.C]; y2.IsNumber() {
 													res2 := float64(heap.ObjectRaw(o).Int(int(n.B))) + y2.Number()
 													if r2 := int32(res2); float64(r2) == res2 && (r2 != 0 || math.Float64bits(res2) == 0) {
@@ -4830,12 +4830,12 @@ outer:
 						if y := regs[rhsReg]; y.IsNumber() {
 							if heap.ObjectRaw(o).IsPacked() {
 								if heap.ObjectRaw(o).HasWritableNums() {
-									if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+									if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 										heap.ObjectRaw(o).SetNum(j, heap.ObjectRaw(o).Num(j)+y.Number())
 										continue
 									}
 								} else if heap.ObjectRaw(o).IsPackedInts() && !heap.ObjectRaw(o).ElemsShared() {
-									if uint(j) < uint(heap.ObjectRaw(o).NumCount()) {
+									if uint(j) < uint(heap.ObjectRaw(o).PackedElemCount()) {
 										res := float64(heap.ObjectRaw(o).Int(j)) + y.Number()
 										if r := int32(res); float64(r) == res && (r != 0 || math.Float64bits(res) == 0) {
 											heap.ObjectRaw(o).SetInt(j, r)
