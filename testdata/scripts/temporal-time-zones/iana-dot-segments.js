@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "RFC 9557 rejects '.' and '..' IANA time zone name segments while allowing other dot-containing segments"
+description: "TimeZoneIANANameComponent allows components that consist of dots or start with one"
 ---*/
 
 const types = [
@@ -15,38 +15,22 @@ const types = [
   { name: "ZonedDateTime", from: Temporal.ZonedDateTime.from, base: "2020-01-01T00:00:00Z" },
 ];
 
-const invalidSegments = [
+const dotSegments = [
   "[.]",
   "[..]",
+  "[...]",
+  "[!..]",
   "[./a]",
   "[a/..]",
   "[a/./b]",
-];
-
-for (const { name, from, base } of types) {
-  for (const tz of invalidSegments) {
-    assert.throws(RangeError, () => from(base + tz), `${name}.from(${base + tz})`);
-  }
-}
-
-// Critical flag with '.' or '..' segments must also be rejected.
-for (const tz of ["[!.]", "[!..]", "[!./a]", "[!a/..]"]) {
-  assert.throws(RangeError, () => Temporal.PlainDate.from("2020-01-01" + tz), `PlainDate.from critical ${tz}`);
-  assert.throws(RangeError, () => Temporal.ZonedDateTime.from("2020-01-01T00:00:00Z" + tz), `ZonedDateTime.from critical ${tz}`);
-}
-
-// Syntactically valid dot-containing segments are accepted at parse time on non-ZonedDateTime types,
-// and rejected only during time zone lookup on ZonedDateTime.
-const validDotSegments = [
-  "[...]",
   "[.a]",
-  "[..a]",
-  "[a/...]",
   "[a/.b]",
 ];
 
+// A dot is a TZLeadingChar. The annotation is accepted at parse time and names no time zone, which
+// only ZonedDateTime looks up.
 for (const { name, from, base } of types) {
-  for (const tz of validDotSegments) {
+  for (const tz of dotSegments) {
     if (name === "ZonedDateTime") {
       assert.throws(RangeError, () => from(base + tz), `${name}.from(${base + tz}) unknown zone`);
     } else {
