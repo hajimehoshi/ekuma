@@ -65,8 +65,8 @@ var backedStringStrAllow = map[string]string{
 	"wtf8.FromValidUTF8":                                      "string-returning wrapper around FromValidUTF8Backed",
 	"wtf8.FromValidUTF8BackedString":                          "BackedString UTF-8 repair helper itself",
 	"wtf8.MapWellFormedLimited":                               "copies mapped chunk into Builder",
-	"xstrings.ToLowerCase":                                    "string-returning wrapper around mapCase",
-	"xstrings.ToUpperCase":                                    "string-returning wrapper around mapCase",
+	"xstrings.ToLowerCaseVersion":                             "string-returning wrapper around mapCase",
+	"xstrings.ToUpperCaseVersion":                             "string-returning wrapper around mapCase",
 }
 
 // builderStringCtorAllow lists functions audited to pass strings.Builder.String() or
