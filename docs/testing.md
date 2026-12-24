@@ -23,8 +23,8 @@ and selects ICU files from the [upstream path inventory](../internal/icutest/ups
 |---|---|---|---|---|
 | [ICU 78.3 (Unicode 17, CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU` | `ekuma/icu` | [Revision](../internal/icutest/testdata/icu-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
 | [ICU 79.1 (CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_CLDR` | `ekuma/icu-cldr` | [Revision](../internal/icutest/testdata/icu-cldr-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
-| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](../internal/jstest/testdata/test262-revision.txt) | [Expected failures](../internal/jstest/testdata/test262-failures.txt) |
-| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](../internal/jstest/testdata/v8-revision.txt) | [Test expectations](../internal/jstest/testdata/v8-failures.txt) |
+| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](../internal/jstest/testdata/test262-revision.txt) | [Test expectations](../internal/jstest/testdata/test262-expectations.json) |
+| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](../internal/jstest/testdata/v8-revision.txt) | [Test expectations](../internal/jstest/testdata/v8-expectations.json) |
 
 A checkout at the default path must be at the CI revision, or its tests stop with the commands that
 update it. A checkout that an environment variable selects can be at any revision.

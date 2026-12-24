@@ -4,7 +4,6 @@
 package jstest
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -48,23 +47,7 @@ var test262Flags = registerSuiteFlags(suitecheckout.Suite{
 	RevisionFile: testdataDir + "/test262-revision.txt",
 })
 
-const test262FailuresFile = testdataDir + "/test262-failures.txt"
-
-func readTest262Failures(name string) (expectationList, error) {
-	f, err := os.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	expectedFailures := expectationList{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if file := strings.TrimSpace(sc.Text()); file != "" && !strings.HasPrefix(file, "#") {
-			expectedFailures[file] = &expectation{}
-		}
-	}
-	return expectedFailures, sc.Err()
-}
+const test262ExpectationsFile = testdataDir + "/test262-expectations.json"
 
 // metadata is the part of the front matter of a test that the runner uses.
 type metadata struct {
@@ -725,7 +708,7 @@ func (suite *Test262) CheckExpectedFailureWithMissingInclude(t *testing.T) {
 			includes: []string{"missing.js"},
 		},
 	}
-	result := test.run(h, testTimeout).expectFailure(test262FailuresFile)
+	result := test.run(h, testTimeout).expectFailure(test262ExpectationsFile)
 	if result.outcome != suiteBroken {
 		t.Errorf("expected failure with missing include: got %v, want %v", result.outcome, suiteBroken)
 	}
@@ -805,12 +788,14 @@ func (suite *Test262) Run(t *testing.T) {
 	if test262Flags.dir != "" {
 		testDir = path.Clean(filepath.ToSlash(test262Flags.dir))
 	}
-	expectedFailures, err := readTest262Failures(test262FailuresFile)
+	expectedFailures, err := readExpectations(test262ExpectationsFile, unicodeVersion)
 	if err != nil {
 		t.Fatalf("reading the expected failures: %v", err)
 	}
 	var expectedFailurePaths []string
 	var paths []string
+	allowFailure := map[string]bool{}
+	var skipped int
 	err = filepath.WalkDir(filepath.Join(dir, testDir), func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -826,9 +811,17 @@ func (suite *Test262) Run(t *testing.T) {
 		if test262Flags.filter != "" && !strings.Contains(rel, test262Flags.filter) {
 			return nil
 		}
-		if expectedFailures.match(rel) != nil {
-			expectedFailurePaths = append(expectedFailurePaths, rel)
-			return nil
+		if matched := expectedFailures.match(rel); matched != nil {
+			switch matched.mode {
+			case expectFail:
+				expectedFailurePaths = append(expectedFailurePaths, rel)
+				return nil
+			case expectSkip:
+				skipped++
+				return nil
+			case expectPassOrFail:
+				allowFailure[rel] = true
+			}
 		}
 		paths = append(paths, rel)
 		return nil
@@ -897,9 +890,14 @@ func (suite *Test262) Run(t *testing.T) {
 		byArea[area] = c
 	}
 	var failed []suiteFailure
+	var failedAsExpected int
 	for i, p := range paths {
 		result := results[i]
 		recordOutcome(p, result.outcome)
+		if result.outcome == suiteFailed && allowFailure[p] {
+			failedAsExpected++
+			continue
+		}
 		if result.outcome != suitePassed {
 			failed = append(failed, suiteFailure{
 				path:   p,
@@ -907,11 +905,10 @@ func (suite *Test262) Run(t *testing.T) {
 			})
 		}
 	}
-	var failedAsExpected int
 	for i, p := range expectedFailurePaths {
 		result := expectedFailureResults[i]
 		recordOutcome(p, result.outcome)
-		if checked := result.expectFailure(test262FailuresFile); checked.outcome != suitePassed {
+		if checked := result.expectFailure(test262ExpectationsFile); checked.outcome != suitePassed {
 			t.Errorf("%s: %s", p, checked.reason)
 		} else {
 			failedAsExpected++
@@ -926,7 +923,10 @@ func (suite *Test262) Run(t *testing.T) {
 	if failedAsExpected > 0 {
 		t.Logf("test262: %d failed as expected", failedAsExpected)
 	}
-	for _, failure := range staleEntries(expectedFailures.unseen, test262FailuresFile, testDir, test262Flags.filter) {
+	if skipped > 0 {
+		t.Logf("test262: %d skipped", skipped)
+	}
+	for _, failure := range staleEntries(expectedFailures.unseen, test262ExpectationsFile, testDir, test262Flags.filter) {
 		t.Errorf("%s: %s", failure.path, failure.reason)
 	}
 	if testing.Verbose() {

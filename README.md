@@ -179,7 +179,7 @@ per-VM resource controls.
 ## Status
 
 54,101 of the 54,111 tests of [test262](https://github.com/tc39/test262) pass (99.98%). The other
-10 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
+10 fail for known reasons, which [`test262-expectations.json`](internal/jstest/testdata/test262-expectations.json) lists.
 
 Ekuma also checks `Intl`, Unicode normalization, and `Temporal` against ICU 78.3 and 79.1
 fixtures. The ICU run had no unexpected failures. See the [conformance results](docs/testing.md#icu-conformance-results)

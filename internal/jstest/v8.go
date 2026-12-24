@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -49,7 +48,7 @@ type V8 struct {
 	SetRealmExtension        func(*ekuma.VM, func(*engine.ExecutionContext))
 }
 
-const v8FailuresFile = testdataDir + "/v8-failures.txt"
+const v8ExpectationsFile = testdataDir + "/v8-expectations.json"
 const v8EnvironmentFile = testdataDir + "/v8-environment.json"
 
 var v8Flags = registerSuiteFlags(suitecheckout.Suite{
@@ -127,7 +126,10 @@ var v8Suites = []v8Suite{
 func (host *V8) Run(t *testing.T) {
 	dir := v8Flags.checkoutDir(t)
 	unicodeVersion := v8Flags.resolveUnicodeVersion(t)
-	expectations := readV8Expectations(t)
+	expectations, err := readExpectations(v8ExpectationsFile, unicodeVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
 	unseenEnvironments := readV8Environments(t)
 	checkout := os.DirFS(dir)
 	selectedDir := path.Clean(filepath.ToSlash(v8Flags.dir))
@@ -183,7 +185,7 @@ func (host *V8) Run(t *testing.T) {
 		}
 	}
 	failedTests := len(failures)
-	staleExpectations := staleEntries(expectations.unseen, v8FailuresFile, selectedDir, v8Flags.filter)
+	staleExpectations := staleEntries(expectations.unseen, v8ExpectationsFile, selectedDir, v8Flags.filter)
 	staleEnvironments := staleEntries(maps.Keys(unseenEnvironments), v8EnvironmentFile, selectedDir, v8Flags.filter)
 	failures = append(failures, staleExpectations...)
 	failures = append(failures, staleEnvironments...)
@@ -429,55 +431,6 @@ func readV8Environments(t *testing.T) map[string]v8TestEnvironment {
 	return environments
 }
 
-func readV8Expectations(t *testing.T) expectationList {
-	t.Helper()
-	data, err := os.ReadFile(v8FailuresFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expectations := expectationList{}
-	lines := strings.Split(string(data), "\n")
-	var group expectation
-	for i := 0; i < len(lines); i++ {
-		file := strings.TrimSpace(lines[i])
-		if file == "" {
-			group = expectation{}
-			continue
-		}
-		if comment, ok := strings.CutPrefix(file, "#"); ok {
-			group = expectation{}
-			directive, value, ok := strings.Cut(strings.TrimSpace(comment), ":")
-			if !ok {
-				continue
-			}
-			switch directive {
-			case "SKIP":
-			case "PASS/FAIL":
-				group.allowPass = true
-			case "SKIP(64-bit)":
-				group.inactive = strconv.IntSize != 64
-			default:
-				continue
-			}
-			group.reason = strings.TrimSpace(value)
-			if group.reason == "" || i+1 >= len(lines) {
-				t.Fatalf("%s:%d: %s needs a reason and a test path on the next line", v8FailuresFile, i+1, directive)
-			}
-			i++
-			file = strings.TrimSpace(lines[i])
-		}
-		if file == "" || strings.Contains(file, "#") {
-			t.Fatalf("%s:%d: expected a test path on its own line", v8FailuresFile, i+1)
-		}
-		if _, exists := expectations[file]; exists {
-			t.Fatalf("duplicate path %s in %s", file, v8FailuresFile)
-		}
-		entry := group
-		expectations[file] = &entry
-	}
-	return expectations
-}
-
 type v8Test struct {
 	checkoutDir    string
 	file           string
@@ -550,10 +503,13 @@ func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, uni
 		if matched := expectations.match(file); shells != nil && mozillaPlatformSkip(file) {
 			test.skipReason = "skipped on this platform by mozilla.status"
 		} else if matched != nil {
-			test.allowFailure = matched.allowPass
-			test.wantFailure = matched.reason == ""
-			if !matched.allowPass {
+			switch matched.mode {
+			case expectFail:
+				test.wantFailure = true
+			case expectSkip:
 				test.skipReason = matched.reason
+			case expectPassOrFail:
+				test.allowFailure = true
 			}
 		}
 		if shells != nil && test.skipReason == "" {
@@ -577,7 +533,7 @@ func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, uni
 func (v *v8Test) run(ctx context.Context, host *V8, checkout fs.FS, timeout time.Duration) suiteResult {
 	result, lastPrint := v.execute(ctx, host, checkout, timeout)
 	if v.wantFailure {
-		result = result.expectFailure(v8FailuresFile)
+		result = result.expectFailure(v8ExpectationsFile)
 	}
 	if lastPrint != "" && result.outcome != suitePassed {
 		result.reason += fmt.Sprintf(" (last print: %q)", lastPrint)
