@@ -64,7 +64,6 @@ func IsStrictlyEqual(p poll.Poller, a, b Value) bool { return heap.IsStrictlyEqu
 func IsStrictlyEqualUnpolled(a, b Value) bool        { return heap.IsStrictlyEqualUnpolled(a, b) }
 func SameValueZero(p poll.Poller, a, b Value) bool   { return heap.SameValueZero(p, a, b) }
 func SameValue(p poll.Poller, a, b Value) bool       { return heap.SameValue(p, a, b) }
-func SameValueSnapshot(a, b Value) bool              { return heap.SameValueSnapshot(a, b) }
 func SameBits(a, b Value) bool                       { return heap.SameBits(a, b) }
 
 // StringWithBacking returns the text of a string and the byte length of its backing buffer.

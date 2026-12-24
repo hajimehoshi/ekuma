@@ -77,14 +77,6 @@ func constant(cx *engine.ExecutionContext, o *value.Object, name wtf8.String, v 
 	cx.Define(o, cx.InternUnpolled(name), v, 0)
 }
 
-// constructor creates the constructor function name with the intrinsic prototype protoID,
-// and defines it as a global.
-func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) *value.Object {
-	c := newConstructor(cx, name, length, protoID, f)
-	cx.Define(cx.GlobalObject().Object(), cx.InternUnpolled(name), value.ObjectValue(c), value.FlagsHidden)
-	return c
-}
-
 // lazyConstructor creates the constructor function name with the intrinsic prototype protoID,
 // and installs it in the reserved global property if still pending.
 func lazyConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID value.Intrinsic, f value.Native) *value.Object {

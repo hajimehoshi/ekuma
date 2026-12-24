@@ -614,11 +614,6 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	return spaceLookupInterned(sp, &sp.Poller, s)
 }
 
-// lookupInternedUnpolled returns the interned property key for s without polling for interruptions.
-func (sp *Space) lookupInternedUnpolled(s wtf8.String) *Object {
-	return spaceLookupInterned(sp, poll.Noop{}, s)
-}
-
 func realmIntern[P poll.Mode](r *RealmPart, p P, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
 		h := hashLargeStringMode(p, s)

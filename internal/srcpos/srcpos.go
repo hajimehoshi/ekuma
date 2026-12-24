@@ -129,25 +129,6 @@ func (t *Table) SourceLen() int {
 	return len(t.src)
 }
 
-// CacheBytes estimates the size of the source and its position indexes.
-func (t *Table) CacheBytes(poller poll.Poller) int {
-	return len(t.src) + t.LineIndexBytes(poller) + 8*(len(t.src)/codePointBlock+1)
-}
-
-// LineIndexBytes estimates the byte size of the line offsets for t.
-func (t *Table) LineIndexBytes(poller poll.Poller) int {
-	if t.linesDone.Load() {
-		return 4 * cap(t.lineStarts)
-	}
-	// Bound the number of line breaks without constructing the index.
-	lines := 1
-	for start, end := range poll.Ranges(poller, len(t.src), pollBytes) {
-		s := string(t.src[start:end])
-		lines += strings.Count(s, "\n") + strings.Count(s, "\r") + strings.Count(s, "\xe2")
-	}
-	return 4 * lines
-}
-
 // Slice returns the substring of t's source covering the parent byte range [start, end).
 func (t *Table) Slice(poller poll.Poller, start, end int32) wtf8.BackedString {
 	s := t.clamp(start)

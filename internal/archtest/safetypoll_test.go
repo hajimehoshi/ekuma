@@ -3319,7 +3319,6 @@ var unpolledCallerAllowlist = map[string]string{
 	"builtin.method":                                       "builtin initialization helper with constant name",
 	"builtin.methodWithState":                              "builtin initialization helper with constant name",
 	"builtin.constant":                                     "builtin initialization helper with constant name",
-	"builtin.constructor":                                  "builtin initialization helper with constant name",
 	"builtin.temporalConstructor":                          "builtin initialization helper with constant name",
 	"builtin/intl.InitStringLocale":                        "builtin initialization with constant name",
 	"builtin/intl.constructor":                             "builtin initialization helper with constant name",

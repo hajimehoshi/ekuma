@@ -142,13 +142,6 @@ func (t *scopeTable) isEarlyCaptured(id BindingID) bool {
 	return t.bindings[id].flags&bfEarlyCaptured != 0
 }
 
-func (t *scopeTable) info(id BindingID) *resolvedBinding {
-	if t == nil || id == NoBinding || uint64(id) >= uint64(len(t.bindings)) {
-		return nil
-	}
-	return &t.bindings[id]
-}
-
 // resolveProgram walks prog once before bytecode emission to assign dense BindingIDs,
 // resolve identifier references, and compute per-binding mutation, capture, and dynamic-scope flags.
 func (c *compiler) resolveProgram(prog *ast.Program, dynamic *ast.Function, isModule, isEval bool) {

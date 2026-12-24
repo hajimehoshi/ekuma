@@ -106,8 +106,6 @@ func PollerClearRaised(p *Poller) {
 	p.clearAttention(attentionRaised)
 }
 
-func PollerHasRaised(p *Poller) bool { return p.loadAttentionRaw()&attentionRaised != 0 }
-
 // PollerOwnsInterrupt reports whether sig is the pending interruption raised by p.
 func PollerOwnsInterrupt(p *Poller, sig *InterruptSignal) bool {
 	return sig != nil && p.raised.Load() == sig

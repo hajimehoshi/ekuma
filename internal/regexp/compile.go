@@ -234,12 +234,6 @@ type compiler struct {
 	inNoASCII bool
 }
 
-func (c *compiler) poll() {
-	if c.poller != nil {
-		c.poller.Poll()
-	}
-}
-
 func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *program {
 	c := &compiler{
 		prog: &program{

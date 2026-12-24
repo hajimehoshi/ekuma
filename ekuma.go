@@ -137,7 +137,7 @@ func (e *ScriptError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.err != nil && value.SameValueSnapshot(e.Value.value, e.orig) {
+	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		return e.err.Error()
 	}
 	return engine.ThrownMessage(e.Value.value)
@@ -149,7 +149,7 @@ func (e *ScriptError) Unwrap() error {
 		return nil
 	}
 	var goErr error
-	if e.err != nil && value.SameValueSnapshot(e.Value.value, e.orig) {
+	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		goErr = e.err.GoError()
 	} else {
 		goErr = value.GoError(e.Value.value)
