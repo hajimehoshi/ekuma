@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -141,6 +142,7 @@ type program struct {
 	altTables [][256]int32
 	nregs     int
 	ncaps     int
+	ver       version.Version
 	unicode   bool
 	noASCII   bool
 
@@ -198,6 +200,7 @@ type program struct {
 
 type compiler struct {
 	prog    *program
+	ver     version.Version
 	unicode bool
 	poller  poll.Poller
 	steps   int
@@ -234,12 +237,14 @@ type compiler struct {
 	inNoASCII bool
 }
 
-func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *program {
+func compile(poller poll.Poller, ver version.Version, t *tree, pattern wtf8.String, flags Flags) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),
+			ver:     ver,
 			unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		},
+		ver:          ver,
 		unicode:      flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		poller:       poller,
 		altDupBudget: min(maxAltDispatchExtraInsts, max(0, limits.MaxRegExpInsts-t.insts)),
@@ -391,7 +396,7 @@ func (c *compiler) charInstFold(r rune, fold, back bool) inst {
 				back: back,
 			}
 		}
-		eq := foldEquivalents(r, c.unicode)
+		eq := foldEquivalents(c.ver, r, c.unicode)
 		if len(eq) > 1 {
 			cls := newClass(setOf(eq...))
 			if c.foldClasses == nil {
@@ -414,7 +419,7 @@ func (c *compiler) charInstFold(r rune, fold, back bool) inst {
 
 // literal reports whether the character r of a node with the flags matches only r.
 func (c *compiler) literal(flags Flags, r rune) bool {
-	return flags&FlagIgnoreCase == 0 || len(foldEquivalents(r, c.unicode)) <= 1
+	return flags&FlagIgnoreCase == 0 || len(foldEquivalents(c.ver, r, c.unicode)) <= 1
 }
 
 // chars returns the characters that n matches one after another, when n is a character or a
@@ -545,16 +550,16 @@ type altCharKey struct {
 }
 
 func (c *compiler) charKey(r rune, fold bool) altCharKey {
-	if !fold || len(foldEquivalents(r, c.unicode)) <= 1 {
+	if !fold || len(foldEquivalents(c.ver, r, c.unicode)) <= 1 {
 		return altCharKey{
 			r:    r,
 			fold: false,
 		}
 	}
 	if c.unicode {
-		r = canonUnicode(r)
+		r = canonUnicode(c.ver, r)
 	} else {
-		r = canonUCS2(r)
+		r = canonUCS2(c.ver, r)
 	}
 	return altCharKey{
 		r:    r,
@@ -646,7 +651,7 @@ func (c *compiler) compileAltSingleChars(subs []*node, back bool) bool {
 		switch leaf.op {
 		case opChar:
 			if leaf.flags&FlagIgnoreCase != 0 {
-				eq := foldEquivalents(leaf.r, c.unicode)
+				eq := foldEquivalents(c.ver, leaf.r, c.unicode)
 				for _, r := range eq {
 					c.step(1)
 					set = append(set, r, r)
@@ -783,7 +788,7 @@ func (c *compiler) markBranchLeads(n *node, leads *[256]bool) bool {
 				r = n.set[0]
 			}
 			if n.flags&FlagIgnoreCase != 0 {
-				for _, eq := range foldEquivalents(r, c.unicode) {
+				for _, eq := range foldEquivalents(c.ver, r, c.unicode) {
 					c.step(1)
 					markLeads(leads, eq, eq, c.unicode)
 				}
@@ -818,7 +823,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	for i, s := range subs {
 		c.step(1)
 		// Fast path for a single literal lead rune (no 256-byte scan).
-		if r, fold, ok := firstCharSpec(s); ok && (!fold || len(foldEquivalents(r, c.unicode)) <= 1) && (c.unicode || r < 0xD800 || r > 0xDFFF) {
+		if r, fold, ok := firstCharSpec(s); ok && (!fold || len(foldEquivalents(c.ver, r, c.unicode)) <= 1) && (c.unicode || r < 0xD800 || r > 0xDFFF) {
 			totalRefs++
 			if totalRefs > maxRefs {
 				return false
@@ -1065,7 +1070,7 @@ func (c *compiler) charCanMatchASCII(flags Flags, r rune) bool {
 	if flags&FlagIgnoreCase == 0 {
 		return false
 	}
-	for _, eq := range foldEquivalents(r, c.unicode) {
+	for _, eq := range foldEquivalents(c.ver, r, c.unicode) {
 		c.step(1)
 		if eq < 0x80 {
 			return true
@@ -1312,7 +1317,7 @@ func (c *compiler) first(n *node) firstInfo {
 			r = n.set[0]
 		}
 		if n.flags&FlagIgnoreCase != 0 {
-			return firstInfo{set: setOf(foldEquivalents(r, c.unicode)...)}
+			return firstInfo{set: setOf(foldEquivalents(c.ver, r, c.unicode)...)}
 		}
 		return firstInfo{set: charSet{r, r}}
 	case opClass:

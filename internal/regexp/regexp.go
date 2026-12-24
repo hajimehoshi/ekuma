@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -110,16 +111,25 @@ type Regexp struct {
 // node, between two calls of the poller of [Compile] or [Validate].
 const pollSteps = 1 << 16
 
-// Compile parses a pattern with flags and compiles it. poller, which may be nil, is called now
-// and then during a long pattern; it may stop the compilation by panicking.
+// Compile parses a pattern with flags and compiles it using the default Unicode version.
 func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
-	re, _, err := CompileWithSource(poller, pattern, flags)
+	return CompileVersion(poller, version.Default(), pattern, flags)
+}
+
+// CompileVersion parses a pattern with flags and compiles it using ver.
+func CompileVersion(poller poll.Poller, ver version.Version, pattern wtf8.String, flags Flags) (*Regexp, error) {
+	re, _, err := CompileWithSourceVersion(poller, ver, pattern, flags)
 	return re, err
 }
 
 // CompileWithSource is like Compile and also returns the detached pattern.
 func CompileWithSource(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
-	tree, err := parse(poller, pattern, flags)
+	return CompileWithSourceVersion(poller, version.Default(), pattern, flags)
+}
+
+// CompileWithSourceVersion is like CompileVersion and also returns the detached pattern.
+func CompileWithSourceVersion(poller poll.Poller, ver version.Version, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
+	tree, err := parse(poller, ver, pattern, flags)
 	if err != nil {
 		return nil, "", err
 	}
@@ -133,7 +143,7 @@ func CompileWithSource(poller poll.Poller, pattern wtf8.String, flags Flags) (*R
 		namedGroups:       tree.namedGroups,
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
-	re.prog = compile(poller, tree, pattern, flags)
+	re.prog = compile(poller, ver, tree, pattern, flags)
 	size := re.prog.byteSize + len(re.groupNames)*16 + len(re.names)*16
 	for name, idxs := range re.namedGroups {
 		if poller != nil {
@@ -145,15 +155,18 @@ func CompileWithSource(poller poll.Poller, pattern wtf8.String, flags Flags) (*R
 	return re, pattern, nil
 }
 
-// Validate reports the syntax error of pattern with the flags in flags, if any. poller, which
-// may be nil, is called now and then during a long pattern; it may stop the validation by
-// panicking.
+// Validate reports the syntax error of pattern with flags using the default Unicode version.
 func Validate(poller poll.Poller, pattern, flags wtf8.String) error {
+	return ValidateVersion(poller, version.Default(), pattern, flags)
+}
+
+// ValidateVersion reports the syntax error of pattern with flags using ver.
+func ValidateVersion(poller poll.Poller, ver version.Version, pattern, flags wtf8.String) error {
 	f, err := ParseFlags(flags)
 	if err != nil {
 		return err
 	}
-	return validate(poller, pattern, f)
+	return validate(poller, ver, pattern, f)
 }
 
 // Flags returns the flags that re was compiled with.

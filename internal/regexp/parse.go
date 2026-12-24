@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -39,6 +40,7 @@ const (
 type node struct {
 	op     nodeOp
 	flags  Flags
+	ver    version.Version
 	neg    bool
 	behind bool
 	greedy bool
@@ -84,6 +86,7 @@ type parser struct {
 	length int
 	pos    int
 	flags  Flags
+	ver    version.Version
 
 	unicode     bool // u or v: the pattern is a sequence of code points
 	unicodeSets bool // v
@@ -134,8 +137,9 @@ func (p *parser) fail(msg string) {
 
 // parse parses the pattern source with the flags. poller, which may be nil,
 // is called now and then during a long pattern.
-func parse(poller poll.Poller, source wtf8.String, flags Flags) (*tree, error) {
+func parse(poller poll.Poller, ver version.Version, source wtf8.String, flags Flags) (*tree, error) {
 	p := parser{
+		ver:    ver,
 		poller: poller,
 	}
 	p.init(source, flags)
@@ -144,8 +148,9 @@ func parse(poller poll.Poller, source wtf8.String, flags Flags) (*tree, error) {
 
 // validate reports the error that parse reports for the pattern source with the flags, if any.
 // poller, which may be nil, is called now and then during a long pattern.
-func validate(poller poll.Poller, source wtf8.String, flags Flags) error {
+func validate(poller poll.Poller, ver version.Version, source wtf8.String, flags Flags) error {
 	p := parser{
+		ver:          ver,
 		validateOnly: true,
 		poller:       poller,
 	}
@@ -686,7 +691,7 @@ type derivedSet struct {
 func (p *parser) foldClosure(s charSet) charSet {
 	p.step(len(s) + 1)
 	if len(s) == 0 || s[len(s)-1] < 0x80 {
-		return foldClosure(p.poller, s, p.unicode)
+		return foldClosure(p.poller, p.ver, s, p.unicode)
 	}
 	return p.derive(s, false)
 }
@@ -718,8 +723,8 @@ func (p *parser) derive(s charSet, complement bool) charSet {
 	if complement {
 		out = s.complement(p.top(), p.poll)
 	} else {
-		p.step(len(folds(p.unicode).classOf))
-		out = foldClosure(p.poller, s, p.unicode)
+		p.step(len(folds(p.ver, p.unicode).classOf))
+		out = foldClosure(p.poller, p.ver, s, p.unicode)
 	}
 	// Another reference must not grow into the storage of out.
 	out = slices.Clip(out)
@@ -1091,7 +1096,7 @@ func (p *parser) parseGroupName() wtf8.String {
 			c = combine(c, p.peek())
 			p.pos++
 		}
-		if first && !isIDStart(c) || !first && !isIDContinue(c) {
+		if first && !isIDStart(p.ver, c) || !first && !isIDContinue(p.ver, c) {
 			p.fail("invalid capture group name")
 		}
 		b.WriteRune(c)
@@ -1106,12 +1111,12 @@ func combine(hi, lo rune) rune {
 	return 0x10000 + (hi-0xD800)<<10 + (lo - 0xDC00)
 }
 
-func isIDStart(c rune) bool {
-	return c == '$' || c == '_' || idStart.has(c)
+func isIDStart(ver version.Version, c rune) bool {
+	return c == '$' || c == '_' || IsIDStartVersion(ver, c)
 }
 
-func isIDContinue(c rune) bool {
-	return c == '$' || c == 0x200C || c == 0x200D || idContinue.has(c)
+func isIDContinue(ver version.Version, c rune) bool {
+	return c == '$' || c == 0x200C || c == 0x200D || IsIDContinueVersion(ver, c)
 }
 
 func hexVal(c rune) int {
@@ -1319,7 +1324,7 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 		save := p.pos
 		p.pos++
 		name, value := p.propertyExpression()
-		set, ok := lookupProperty(name, value)
+		set, ok := lookupProperty(p.ver, name, value)
 		if !ok {
 			if c == 'p' && p.unicodeSets && value == "" && isStringProperty(name) {
 				p.pos = save
@@ -1404,7 +1409,7 @@ func (p *parser) stringPropertyData(needData bool) (*stringPropData, bool) {
 		if !needData {
 			return nil, true
 		}
-		return lookupStringPropertyData(name, p.fold())
+		return lookupStringPropertyData(p.ver, name, p.fold())
 	}
 	p.pos = save
 	return nil, false
@@ -1894,7 +1899,7 @@ func (p *parser) foldValue(v classValue) classValue {
 			f := poll.MakeSlice[rune](p.poller, len(s))
 			for i, c := range s {
 				p.step(1)
-				f[i] = canonUnicode(c)
+				f[i] = canonUnicode(p.ver, c)
 			}
 			v.addString(f, p.poll)
 		}

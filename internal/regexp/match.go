@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -1367,7 +1368,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pos = p
 			pc++
 		case iFoldRun:
-			end, ok := m.foldRun(prog.runs[in.n], pos, in.back, prog.unicode)
+			end, ok := m.foldRun(prog.ver, prog.runs[in.n], pos, in.back, prog.unicode)
 			if !ok {
 				goto fail
 			}
@@ -1785,7 +1786,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc++
 		case iFoldRun:
 			m.steps = steps
-			end, ok := m.foldRun(prog.runs[in.n], pos, in.back, prog.unicode)
+			end, ok := m.foldRun(prog.ver, prog.runs[in.n], pos, in.back, prog.unicode)
 			steps = m.steps
 			if !ok {
 				goto fail
@@ -2524,11 +2525,14 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 	return pos, true
 }
 
-func (m *Matcher) foldRun(run []rune, pos int, back, uni bool) (int, bool) {
-	canon := canonUCS2
+func canonRune(ver version.Version, uni bool, c rune) rune {
 	if uni {
-		canon = canonUnicode
+		return canonUnicode(ver, c)
 	}
+	return canonUCS2(ver, c)
+}
+
+func (m *Matcher) foldRun(ver version.Version, run []rune, pos int, back, uni bool) (int, bool) {
 	for i := range run {
 		if m.steps--; m.steps <= 0 {
 			m.poll()
@@ -2541,7 +2545,7 @@ func (m *Matcher) foldRun(run []rune, pos int, back, uni bool) (int, bool) {
 			want = run[i]
 			r, pos = m.next(pos, uni)
 		}
-		if pos < 0 || r != want && canon(r) != canon(want) {
+		if pos < 0 || r != want && canonRune(ver, uni, r) != canonRune(ver, uni, want) {
 			return 0, false
 		}
 	}
@@ -2607,10 +2611,6 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 		}
 		return pos + n, true
 	}
-	canon := canonUCS2
-	if uni {
-		canon = canonUnicode
-	}
 	if in.back {
 		q := end
 		for q > start {
@@ -2619,7 +2619,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			}
 			a, qa := m.prev(q, uni)
 			b, pb := m.prev(pos, uni)
-			if pb < 0 || a != b && (!in.fold || canon(a) != canon(b)) {
+			if pb < 0 || a != b && (!in.fold || canonRune(prog.ver, uni, a) != canonRune(prog.ver, uni, b)) {
 				return 0, false
 			}
 			q, pos = qa, pb
@@ -2633,7 +2633,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 		}
 		a, qa := m.next(q, uni)
 		b, pb := m.next(pos, uni)
-		if pb < 0 || a != b && (!in.fold || canon(a) != canon(b)) {
+		if pb < 0 || a != b && (!in.fold || canonRune(prog.ver, uni, a) != canonRune(prog.ver, uni, b)) {
 			return 0, false
 		}
 		q, pos = qa, pb

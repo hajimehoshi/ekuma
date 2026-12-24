@@ -6,9 +6,9 @@ package regexp
 import (
 	"slices"
 	"sync"
-	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 )
 
 // charSet is a set of characters: sorted, disjoint and non-adjacent inclusive ranges,
@@ -189,33 +189,6 @@ func setOf(r ...rune) charSet {
 	return s.normalize(nil)
 }
 
-func fromTable(t *unicode.RangeTable) charSet {
-	var s charSet
-	//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
-	for _, r := range t.R16 {
-		if r.Stride == 1 {
-			s = append(s, rune(r.Lo), rune(r.Hi))
-			continue
-		}
-		//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
-		for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
-			s = append(s, c, c)
-		}
-	}
-	//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
-	for _, r := range t.R32 {
-		if r.Stride == 1 {
-			s = append(s, rune(r.Lo), rune(r.Hi))
-			continue
-		}
-		//ekuma:bounded-loop converts fixed static Go unicode.RangeTable entries
-		for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
-			s = append(s, c, c)
-		}
-	}
-	return s.normalize(nil)
-}
-
 var (
 	digitSet           = charSet{'0', '9'}
 	wordSet            = charSet{'0', '9', 'A', 'Z', '_', '_', 'a', 'z'}
@@ -242,31 +215,23 @@ var (
 // form of a member. The equivalence classes differ between the unicode modes, which use
 // simple case folding, and the other mode, which uses the upper case mapping.
 
-// noUpperSingle holds the characters whose full upper case mapping has more than one
-// character, whatever their simple mapping is. Canonicalize leaves them unchanged.
-var noUpperSingle = charSet{
-	0x1F80, 0x1FAF,
-	0x1FB3, 0x1FB3,
-	0x1FBC, 0x1FBC,
-	0x1FC3, 0x1FC3,
-	0x1FCC, 0x1FCC,
-	0x1FF3, 0x1FF3,
-	0x1FFC, 0x1FFC,
-}
-
 // canonUCS2 implements Canonicalize for a code unit when neither the u nor the v flag is set.
-func canonUCS2(c rune) rune {
+func canonUCS2(ver version.Version, c rune) rune {
 	if c < 0x80 {
 		if 'a' <= c && c <= 'z' {
 			return c - 'a' + 'A'
 		}
 		return c
 	}
-	if noUpperSingle.has(c) {
+	if c > 0xFFFF {
 		return c
 	}
-	u := unicode.ToUpper(c)
-	if u < 0x80 || u > 0xFFFF {
+	d := getVersionTables(ver)
+	if d.noUpperSingle.has(c) {
+		return c
+	}
+	u, ok := d.simpleUpper[c]
+	if !ok || u < 0x80 || u > 0xFFFF {
 		return c
 	}
 	return u
@@ -274,14 +239,14 @@ func canonUCS2(c rune) rune {
 
 // canonUnicode returns a canonical representative of the simple case folding class of c:
 // its smallest member.
-func canonUnicode(c rune) rune {
+func canonUnicode(ver version.Version, c rune) rune {
 	if c < 0x80 {
 		if 'a' <= c && c <= 'z' {
 			return c - 'a' + 'A'
 		}
 		return c
 	}
-	if cl := folds(true).classOf[c]; len(cl) != 0 {
+	if cl := folds(ver, true).classOf[c]; len(cl) != 0 {
 		return cl[0]
 	}
 	return c
@@ -297,13 +262,14 @@ type foldClasses struct {
 }
 
 var (
-	ucs2Folds    foldClasses
-	ucs2Once     sync.Once
-	unicodeFolds foldClasses
-	unicodeOnce  sync.Once
+	ucs2Folds    [version.Count]foldClasses
+	ucs2Once     [version.Count]sync.Once
+	unicodeFolds [version.Count]foldClasses
+	unicodeOnce  [version.Count]sync.Once
 )
 
-func buildFolds(unicodeMode bool) foldClasses {
+func buildFolds(ver version.Version, unicodeMode bool) foldClasses {
+	d := getVersionTables(ver)
 	byCanon := map[rune][]rune{}
 	add := func(c, canonical rune) {
 		cl := byCanon[canonical]
@@ -313,13 +279,18 @@ func buildFolds(unicodeMode bool) foldClasses {
 		byCanon[canonical] = append(cl, c)
 	}
 	if unicodeMode {
-		for _, pair := range simpleFoldPairs {
+		for _, pair := range d.simpleFoldPairs {
 			add(pair[0], pair[1])
 		}
 	} else {
-		for c := rune(0); c <= 0xffff; c++ {
-			if k := canonUCS2(c); k != c {
-				add(c, k)
+		for c := rune('a'); c <= 'z'; c++ {
+			add(c, c-'a'+'A')
+		}
+		for c := range d.simpleUpper {
+			if c >= 0x80 && c <= 0xFFFF {
+				if k := canonUCS2(ver, c); k != c {
+					add(c, k)
+				}
 			}
 		}
 	}
@@ -337,23 +308,26 @@ func buildFolds(unicodeMode bool) foldClasses {
 	return f
 }
 
-func folds(unicodeMode bool) *foldClasses {
-	if unicodeMode {
-		unicodeOnce.Do(func() {
-			unicodeFolds = buildFolds(true)
-		})
-		return &unicodeFolds
+func folds(ver version.Version, unicodeMode bool) *foldClasses {
+	if !ver.Valid() {
+		panic("regexp: unsupported Unicode version " + ver.String())
 	}
-	ucs2Once.Do(func() {
-		ucs2Folds = buildFolds(false)
+	if unicodeMode {
+		unicodeOnce[ver].Do(func() {
+			unicodeFolds[ver] = buildFolds(ver, true)
+		})
+		return &unicodeFolds[ver]
+	}
+	ucs2Once[ver].Do(func() {
+		ucs2Folds[ver] = buildFolds(ver, false)
 	})
-	return &ucs2Folds
+	return &ucs2Folds[ver]
 }
 
 // foldClosure returns the normalized set s with every character that is case-equivalent to a
 // member added. The result is s itself when nothing is added.
-func foldClosure(poller poll.Poller, s charSet, unicodeMode bool) charSet {
-	f := folds(unicodeMode)
+func foldClosure(poller poll.Poller, ver version.Version, s charSet, unicodeMode bool) charSet {
+	f := folds(ver, unicodeMode)
 	common := s.intersect(f.members, func() {
 		if poller != nil {
 			poller.Poll()
@@ -386,8 +360,8 @@ func foldClosure(poller poll.Poller, s charSet, unicodeMode bool) charSet {
 }
 
 // foldEquivalents returns the characters that are case-equivalent to c, including c.
-func foldEquivalents(c rune, unicodeMode bool) []rune {
-	if cl, ok := folds(unicodeMode).classOf[c]; ok {
+func foldEquivalents(ver version.Version, c rune, unicodeMode bool) []rune {
+	if cl, ok := folds(ver, unicodeMode).classOf[c]; ok {
 		return cl
 	}
 	return []rune{c}
