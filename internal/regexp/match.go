@@ -428,20 +428,8 @@ func (m *Matcher) skip(prog *program, pos int) int {
 				return -1
 			}
 			pos += j
-		case 2:
-			j := indexByte2(string(s[pos:]), prog.firstB0, prog.firstB1)
-			if j < 0 {
-				return -1
-			}
-			pos += j
-		case 3:
-			j := indexByte3(string(s[pos:]), prog.firstB0, prog.firstB1, prog.firstB2)
-			if j < 0 {
-				return -1
-			}
-			pos += j
-		case 4:
-			j := indexByte4(string(s[pos:]), prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3)
+		case 2, 3, 4:
+			j := indexBytes(string(s[pos:]), prog.firstASCIICount, prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3)
 			if j < 0 {
 				return -1
 			}
@@ -471,6 +459,40 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		m.steps -= pos - start
 	}
 	return pos
+}
+
+// firstSearchWindow is the size of the first window that indexBytes searches.
+const firstSearchWindow = 1 << 8
+
+// indexBytes returns the index in s of the first of the first n bytes of b0 to b3, or -1.
+// n is from 2 to 4.
+func indexBytes(s string, n uint8, b0, b1, b2, b3 byte) int {
+	// A byte that is far away or absent must not cost a scan of all of s, since the next search
+	// starts just after the result. Growing windows keep the work linear in the result.
+	start := 0
+	for window := firstSearchWindow; len(s)-start > window; window *= 2 {
+		if i := indexBytesIn(s[start:start+window], n, b0, b1, b2, b3); i >= 0 {
+			return start + i
+		}
+		start += window
+	}
+	i := indexBytesIn(s[start:], n, b0, b1, b2, b3)
+	if i < 0 {
+		return -1
+	}
+	return start + i
+}
+
+// indexBytesIn is indexBytes for one window, which it can scan once for each byte.
+func indexBytesIn(window string, n uint8, b0, b1, b2, b3 byte) int {
+	switch n {
+	case 2:
+		return indexByte2(window, b0, b1)
+	case 3:
+		return indexByte3(window, b0, b1, b2)
+	default:
+		return indexByte4(window, b0, b1, b2, b3)
+	}
 }
 
 func indexByte2(s string, b0, b1 byte) int {
@@ -590,7 +612,7 @@ func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 		end := i + min(scanChunk, len(s)-i)
 		var j int
 		if isLetter {
-			j = indexByte2(string(s[i:end]), c, c-32)
+			j = indexBytes(string(s[i:end]), 2, c, c-32, 0, 0)
 		} else {
 			j = strings.IndexByte(string(s[i:end]), c)
 		}
@@ -657,20 +679,8 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 				} else {
 					pos = stop
 				}
-			case 2:
-				if j := indexByte2(string(s[pos:stop]), prog.firstB0, prog.firstB1); j >= 0 {
-					pos += j
-				} else {
-					pos = stop
-				}
-			case 3:
-				if j := indexByte3(string(s[pos:stop]), prog.firstB0, prog.firstB1, prog.firstB2); j >= 0 {
-					pos += j
-				} else {
-					pos = stop
-				}
-			case 4:
-				if j := indexByte4(string(s[pos:stop]), prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3); j >= 0 {
+			case 2, 3, 4:
+				if j := indexBytes(string(s[pos:stop]), prog.firstASCIICount, prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3); j >= 0 {
 					pos += j
 				} else {
 					pos = stop
