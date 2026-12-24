@@ -42,6 +42,9 @@ func ParseBigInt(poller poll.Poller, s string, radix int) (*big.Int, bool) {
 		return new(big.Int).SetUint64(u), true
 	}
 	if len(s) <= parseLeafDigits {
+		if len(s) >= poll.WorkThreshold {
+			poll.Work(poller, len(s))
+		}
 		//ekuma:bounded-stdlib input <= parseLeafDigits
 		return new(big.Int).SetString(s, radix)
 	}
@@ -172,6 +175,9 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 // FormatBigIntBacked is [FormatBigInt] returning a BackedString with the output's backing size.
 func FormatBigIntBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedString {
 	if x.BitLen() <= formatLeafBits {
+		if bytes := x.BitLen() / 8; bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		//ekuma:bounded-stdlib input <= formatLeafBits bits
 		return wtf8.OwnedBackedString(x.Text(radix))
 	}

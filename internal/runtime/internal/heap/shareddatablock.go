@@ -6,6 +6,8 @@ package heap
 import (
 	"sync"
 	"sync/atomic"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // SharedDataBlock is a Shared Data Block: the bytes of a SharedArrayBuffer, which the agents of an
@@ -36,10 +38,9 @@ func (blk *SharedDataBlock) SetWaiterLists(v any) { blk.waiterLists.Store(v) }
 
 // NewSharedDataBlock returns a block of byteLength zero bytes. maxByteLength is -1 for a block whose
 // length is fixed.
-func NewSharedDataBlock(byteLength, maxByteLength int64) *SharedDataBlock {
+func NewSharedDataBlock(p poll.Poller, byteLength, maxByteLength int64) *SharedDataBlock {
 	blk := &SharedDataBlock{
-		//ekuma:bounded-alloc NewArrayBufferObject checks MaxBufferLength and polls before byteLength > PollChunk
-		data: make([]byte, byteLength),
+		data: poll.MakeSlice[byte](p, byteLength),
 		//ekuma:bounded-narrow byteLength/maxByteLength checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 		max: int(maxByteLength),
 	}

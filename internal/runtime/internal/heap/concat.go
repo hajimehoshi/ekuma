@@ -81,13 +81,13 @@ func (b *StringBuf) WriteJoinedPair(p *Poller, y wtf8.String) {
 	need := len(y) - 2
 	if need > cap(b.buf)-len(b.buf) {
 		if cap(b.buf) < maxDoubleCap {
-			if p != nil && len(b.buf)+need > PollChunk {
-				p.Poll()
-			}
-			b.growDouble(need)
+			b.growDouble(p, need)
 		} else {
 			b.Grow(p, need)
 		}
+	}
+	if len(y) >= poll.WorkThreshold {
+		p.ChargeWork(len(y))
 	}
 	b.buf = wtf8.AppendJoinedPair(b.buf, y)
 }
@@ -105,6 +105,13 @@ func (b *StringBuf) Extend(n int) []byte {
 	return b.buf
 }
 
+func pollerOrBounded(p *Poller) poll.Poller {
+	if p == nil {
+		return poll.Bounded
+	}
+	return p
+}
+
 func (b *StringBuf) Grow(p *Poller, n int) {
 	if cap(b.buf)-len(b.buf) >= n {
 		return
@@ -118,11 +125,7 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	if newCap > limits.MaxStringLength && len(b.buf)+n <= limits.MaxStringLength {
 		newCap = limits.MaxStringLength
 	}
-	if p != nil && newCap > poll.Interval {
-		p.Poll()
-	}
-	//ekuma:bounded-alloc polls for required length > PollChunk, otherwise capacity <= 2*PollChunk
-	nb := make([]byte, len(b.buf), newCap)
+	nb := poll.MakeSliceCap[byte](pollerOrBounded(p), len(b.buf), newCap)
 	Copy(p, nb, b.buf)
 	b.buf = nb
 	b.sharedLen = 0
@@ -131,31 +134,29 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 // maxDoubleCap is the capacity limit below which StringBuf doubles on growth.
 const maxDoubleCap = 1 << 20
 
-func (b *StringBuf) growDouble(need int) {
+func (b *StringBuf) growDouble(p *Poller, need int) {
 	newCap := max(cap(b.buf)*2, len(b.buf)+need)
 	if newCap > limits.MaxStringLength && len(b.buf)+need <= limits.MaxStringLength {
 		newCap = limits.MaxStringLength
 	}
-	//ekuma:bounded-alloc doubled capacity <= 2*maxDoubleCap, callers poll for larger requests when a poller is supplied
-	nb := make([]byte, len(b.buf), newCap)
-	//ekuma:bounded-bulk called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)
-	copy(nb, b.buf)
+	nb := poll.MakeSliceCap[byte](pollerOrBounded(p), len(b.buf), newCap)
+	Copy(p, nb, b.buf)
 	b.buf = nb
 	b.sharedLen = 0
 }
 
 func (b *StringBuf) WriteString(p *Poller, s string) {
 	if len(s) <= PollChunk && cap(b.buf)-len(b.buf) >= len(s) {
+		if len(s) >= poll.WorkThreshold {
+			p.ChargeWork(len(s))
+		}
 		//ekuma:bounded-alloc len(s) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, s...)
 		return
 	}
 	if len(s) > cap(b.buf)-len(b.buf) {
 		if cap(b.buf) < maxDoubleCap {
-			if p != nil && len(b.buf)+len(s) > PollChunk {
-				p.Poll()
-			}
-			b.growDouble(len(s))
+			b.growDouble(p, len(s))
 		} else {
 			b.Grow(p, len(s))
 		}
@@ -167,16 +168,16 @@ func (b *StringBuf) WriteString(p *Poller, s string) {
 
 func (b *StringBuf) Write(poller *Poller, p []byte) {
 	if len(p) <= PollChunk && cap(b.buf)-len(b.buf) >= len(p) {
+		if len(p) >= poll.WorkThreshold {
+			poller.ChargeWork(len(p))
+		}
 		//ekuma:bounded-alloc len(p) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, p...)
 		return
 	}
 	if len(p) > cap(b.buf)-len(b.buf) {
 		if cap(b.buf) < maxDoubleCap {
-			if poller != nil && len(b.buf)+len(p) > PollChunk {
-				poller.Poll()
-			}
-			b.growDouble(len(p))
+			b.growDouble(poller, len(p))
 		} else {
 			b.Grow(poller, len(p))
 		}
@@ -391,23 +392,17 @@ func ObjectExtendDequeExclusiveJoined(o *Object, poller poll.Poller, d *DequeBuf
 // sameStringsMode reports whether the strings a and b have the same contents.
 func sameStringsMode[P poll.Mode](p P, a, b *Object) bool {
 	x, y := ObjectRawString(a), ObjectRawString(b)
-	if !poll.Enabled[P]() || len(x) <= PollChunk {
+	if len(x) != len(y) {
+		return false
+	}
+	if !poll.Enabled[P]() || len(x) < poll.WorkThreshold {
 		return x == y
 	}
 	return wtf8.Equal(p, x, y)
 }
 
 func copyString[S ~string](p *Poller, dst []byte, src S) {
-	for len(src) > PollChunk && len(dst) > PollChunk {
-		//ekuma:bounded-bulk polled bulk copy helper itself; final copy has len <= PollChunk
-		copy(dst, src[:PollChunk])
-		dst, src = dst[PollChunk:], src[PollChunk:]
-		if p != nil {
-			p.Poll()
-		}
-	}
-	//ekuma:bounded-bulk polled bulk copy helper itself; final copy has len <= PollChunk
-	copy(dst, src)
+	poll.CopyString(pollerOrBounded(p), dst, src)
 }
 
 func flatASCIIString(v Value) bool {
@@ -803,13 +798,9 @@ type DequeBuf struct {
 func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 	slack := max(initialLen/4, 64)
 	c := min(max(64, initialLen+slack), limits.MaxStringLength)
-	if p != nil && c > PollChunk {
-		p.Poll()
-	}
 	start := (c - initialLen) / 2
 	return &DequeBuf{
-		//ekuma:bounded-alloc polls for capacity > PollChunk when a poller is supplied
-		buf:         make([]byte, c),
+		buf:         poll.MakeSlice[byte](pollerOrBounded(p), c),
 		start:       start,
 		end:         start,
 		sharedStart: c,
@@ -822,12 +813,8 @@ func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 func NewPrependBuf(p *Poller, initialLen int) *DequeBuf {
 	slack := max(initialLen/4, 64)
 	c := min(max(64, initialLen+slack), limits.MaxStringLength)
-	if p != nil && c > PollChunk {
-		p.Poll()
-	}
 	return &DequeBuf{
-		//ekuma:bounded-alloc polls for capacity > PollChunk when a poller is supplied
-		buf:         make([]byte, c),
+		buf:         poll.MakeSlice[byte](pollerOrBounded(p), c),
 		start:       c,
 		end:         c,
 		sharedStart: c,
@@ -883,11 +870,7 @@ func (d *DequeBuf) grow(p *Poller, pre, suf int) {
 	if newCap > limits.MaxStringLength {
 		newCap = max(total, limits.MaxStringLength)
 	}
-	if p != nil && newCap > PollChunk {
-		p.Poll()
-	}
-	//ekuma:bounded-alloc polls for newCap > PollChunk when a poller is supplied
-	nb := make([]byte, newCap)
+	nb := poll.MakeSlice[byte](pollerOrBounded(p), newCap)
 	var newStart int
 	switch {
 	case suf == 0 && d.end == len(d.buf):

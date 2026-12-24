@@ -201,9 +201,6 @@ func (p *Poller) GrowBuffer(b *ArrayBuffer, n int) bool {
 		return ok
 	}
 	d := poll.MakeSliceCap[byte](p, n, newCap)
-	if newCap > PollChunk {
-		p.Poll()
-	}
 	return blk.commitGrow(p, d, n)
 }
 
@@ -253,12 +250,17 @@ func grownCap(n, curCap, maxLen int) int {
 // two have the same data block. Both ranges must be within the buffers, which are not detached.
 func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOffset, n int) {
 	if dst.block == nil && src.block == nil && n <= PollChunk {
-		//ekuma:bounded-bulk guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()
+		if n >= poll.WorkThreshold {
+			p.ChargeWork(n)
+		}
+		//ekuma:bounded-bulk guarded by n <= PollChunk with ChargeWork, or chunked loop at PollChunk with p.Poll()
 		copy(dst.data[dstOffset:dstOffset+n], src.data[srcOffset:srcOffset+n])
 		return
 	}
 	if n > PollChunk {
 		p.Poll()
+	} else if n >= poll.WorkThreshold {
+		p.ChargeWork(n)
 	}
 	same := dst.SameDataBlock(src)
 	backwards := same && srcOffset < dstOffset && dstOffset < srcOffset+n
@@ -273,8 +275,7 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 	var scratch []byte
 	if !same && dst.block != nil && src.block != nil {
 		// Only one shared block may be locked at a time.
-		//ekuma:bounded-alloc scratch capacity capped at PollChunk bytes
-		scratch = make([]byte, min(n, PollChunk))
+		scratch = poll.MakeSlice[byte](p, min(n, PollChunk))
 	}
 	for left := n; left > 0; {
 		size := min(left, PollChunk)

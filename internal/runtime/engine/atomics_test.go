@@ -21,7 +21,7 @@ func TestNotifyDuringDiscard(t *testing.T) {
 	notify := newTestContext(t)
 	stopped := newTestContext(t)
 	live := newTestContext(t)
-	block := heap.NewSharedDataBlock(4, -1)
+	block := heap.NewSharedDataBlock(nil, 4, -1)
 	wait := func(cx *engine.ExecutionContext) {
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		a := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)
@@ -76,7 +76,7 @@ func TestNotifyWaitersInterruptBetweenBatches(t *testing.T) {
 
 	rep := newTestContext(t)
 
-	block := heap.NewSharedDataBlock(4, -1)
+	block := heap.NewSharedDataBlock(nil, 4, -1)
 	waitAsync := func(cx *engine.ExecutionContext) {
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		a := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)
@@ -124,7 +124,7 @@ func TestAsyncWaitersShrinkAfterBurst(t *testing.T) {
 	t.Run("AllNotified", func(t *testing.T) {
 		cx := newTestContext(t)
 		notifier := newTestContext(t)
-		block := heap.NewSharedDataBlock(4, -1)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 		nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
@@ -155,7 +155,7 @@ func TestAsyncWaitersShrinkAfterBurst(t *testing.T) {
 		cx := newTestContext(t)
 		cx.SetClock(func() time.Time { return now })
 		notifier := newTestContext(t)
-		block := heap.NewSharedDataBlock(4, -1)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 		nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
@@ -220,7 +220,7 @@ func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
 	})
 
 	for i := range rounds {
-		blk := heap.NewSharedDataBlock(4, -1)
+		blk := heap.NewSharedDataBlock(nil, 4, -1)
 		b := cx.NewSharedArrayBufferObject(nil, blk)
 		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
@@ -258,7 +258,7 @@ func TestWaitAsyncOrphanAndNotifyRace(t *testing.T) {
 
 func TestIndefiniteWaitersShrinkWithinBlock(t *testing.T) {
 	cx := newTestContext(t)
-	block := heap.NewSharedDataBlock(4, -1)
+	block := heap.NewSharedDataBlock(nil, 4, -1)
 	b := cx.NewSharedArrayBufferObject(nil, block)
 	ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 	for range 256 {
@@ -280,7 +280,7 @@ func TestIndefiniteWaitersShrinkWithinBlock(t *testing.T) {
 func TestReceiveNotificationsPollInterrupt(t *testing.T) {
 	for interruptAt := 1; interruptAt <= 6; interruptAt++ {
 		cx := newTestContext(t)
-		block := heap.NewSharedDataBlock(4, -1)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 		ab := heap.ObjectExtState(b).(*heap.ArrayBuffer)
@@ -331,7 +331,7 @@ func TestPruneOrphanWaitersPollInterrupt(t *testing.T) {
 	for interruptAt := 1; interruptAt <= 6; interruptAt++ {
 		cx := newTestContext(t)
 		// Keep one live block with waiters so shrinking polls on indefiniteByBlock/all.
-		liveBlock := heap.NewSharedDataBlock(4, -1)
+		liveBlock := heap.NewSharedDataBlock(nil, 4, -1)
 		liveBuf := cx.NewSharedArrayBufferObject(nil, liveBlock)
 		liveTA := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, liveBuf, 0, 1)).(*heap.TypedArray)
 		if _, ok := cx.Wait(liveTA, 0, 0, math.Inf(1), true); !ok {
@@ -341,7 +341,7 @@ func TestPruneOrphanWaitersPollInterrupt(t *testing.T) {
 		const deadBlocks = 128
 		func() {
 			for range deadBlocks {
-				blk := heap.NewSharedDataBlock(4, -1)
+				blk := heap.NewSharedDataBlock(nil, 4, -1)
 				buf := cx.NewSharedArrayBufferObject(nil, blk)
 				ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, buf, 0, 1)).(*heap.TypedArray)
 				if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {

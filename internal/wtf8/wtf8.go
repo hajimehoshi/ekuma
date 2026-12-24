@@ -93,8 +93,14 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	if len(s) == 0 {
 		return ""
 	}
-	if !poll.Enabled[P]() || len(s) <= poll.Chunk {
+	if !poll.Enabled[P]() {
 		//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
+		return S(strings.Clone(string(s)))
+	}
+	if len(s) <= poll.Chunk {
+		if len(s) >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(p, int64(len(s)))
+		}
 		return S(strings.Clone(string(s)))
 	}
 	p.Poll()
@@ -115,6 +121,15 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 func Clone[S ~string](poller poll.Poller, s S) S {
 	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop {
 		return CloneMode(poll.Noop{}, s)
+	}
+	if len(s) == 0 {
+		return ""
+	}
+	if len(s) <= poll.Chunk {
+		if len(s) >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(poller, int64(len(s)))
+		}
+		return S(strings.Clone(string(s)))
 	}
 	return CloneMode(poll.Active{Poller: poller}, s)
 }
@@ -292,6 +307,9 @@ func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
 // ToLowerASCII lowercases the ASCII letters of s, preserving all other bytes,
 // and calls poller periodically over long strings.
 func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
+	if poller != nil && len(s) <= pollChunk && len(s) >= poll.WorkThreshold {
+		poll.Work(poller, len(s))
+	}
 	var b strings.Builder
 	var start int
 	for i := range len(s) {
@@ -387,6 +405,12 @@ func AppendRune(b []byte, r rune) []byte {
 func LenMode[P poll.Mode](p P, s String) int {
 	var n int
 	if poll.Enabled[P]() {
+		if len(s) <= pollChunk {
+			if len(s) >= poll.WorkThreshold {
+				poll.Work(p, len(s))
+			}
+			return lenChunk(s)
+		}
 		// lenChunk counts leading and continuation bytes independently, even across a cut.
 		for len(s) > pollChunk {
 			n += lenChunk(s[:pollChunk])
@@ -401,6 +425,12 @@ func LenMode[P poll.Mode](p P, s String) int {
 func Len(poller poll.Poller, s String) int {
 	if poller == nil {
 		return LenMode(poll.Noop{}, s)
+	}
+	if len(s) <= pollChunk {
+		if len(s) >= poll.WorkThreshold {
+			poll.Work(poller, len(s))
+		}
+		return lenChunk(s)
 	}
 	return LenMode(poll.Active{Poller: poller}, s)
 }
@@ -553,6 +583,8 @@ func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
 		if maxBytes < 4 {
 			maxBytes = 4
 		}
+		origLen := len(s)
+		first := true
 		for len(s) > 0 {
 			end := ChunkEnd(s, maxBytes)
 			if end == 0 {
@@ -564,7 +596,10 @@ func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
 			s = s[end:]
 			if len(s) > 0 && p != nil {
 				p.Poll()
+			} else if first && origLen >= poll.WorkThreshold && p != nil {
+				poll.Work(p, origLen)
 			}
+			first = false
 		}
 	}
 }
@@ -643,13 +678,16 @@ func Concat(poller poll.Poller, a, b String) String {
 	checkCanonical(b)
 	if !JoinsPair(a, b) {
 		if len(a) <= pollChunk && len(b) <= pollChunk-len(a) {
+			if len(a)+len(b) >= poll.WorkThreshold {
+				poll.BeforeAllocBytes(poller, int64(len(a)+len(b)))
+			}
 			res := a + b
 			checkCanonical(res)
 			return res
 		}
 		buf := poll.MakeSlice[byte](poller, len(a)+len(b))
-		off := copyStringChunks(poller, buf, a)
-		copyStringChunks(poller, buf[off:], b)
+		off := poll.CopyString(poller, buf, a)
+		poll.CopyString(poller, buf[off:], b)
 		res := String(buf)
 		checkCanonical(res)
 		return res
@@ -668,28 +706,12 @@ func Concat(poller poll.Poller, a, b String) String {
 		return res
 	}
 	buf := poll.MakeSlice[byte](poller, len(prefix)+4+len(suffix))
-	off := copyStringChunks(poller, buf, prefix)
+	off := poll.CopyString(poller, buf, prefix)
 	off += utf8.EncodeRune(buf[off:], combine(hi, lo))
-	copyStringChunks(poller, buf[off:], suffix)
+	poll.CopyString(poller, buf[off:], suffix)
 	res := String(buf)
 	checkCanonical(res)
 	return res
-}
-
-func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
-	off := 0
-	for len(src) > pollChunk {
-		if poller != nil {
-			poller.Poll()
-		}
-		off += copy(dst[off:], src[:pollChunk])
-		src = src[pollChunk:]
-	}
-	if len(src) > 0 {
-		//ekuma:bounded-bulk copies one chunk at a time (<= pollChunk) in a polled loop
-		off += copy(dst[off:], src)
-	}
-	return off
 }
 
 // Equal reports whether a and b have identical bytes, checking for interruption along a long
@@ -697,6 +719,12 @@ func copyStringChunks(poller poll.Poller, dst []byte, src String) int {
 func Equal[S ~string](poller poll.Poller, a, b S) bool {
 	if len(a) != len(b) {
 		return false
+	}
+	if len(a) <= pollChunk {
+		if poller != nil && len(a) >= poll.WorkThreshold {
+			poll.Work(poller, len(a))
+		}
+		return a == b
 	}
 	for len(a) > pollChunk && poller != nil {
 		if a[:pollChunk] != b[:pollChunk] {
@@ -711,15 +739,22 @@ func Equal[S ~string](poller poll.Poller, a, b S) bool {
 // Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1,
 // checking for interruption along a long common prefix.
 func Compare(poller poll.Poller, a, b String) int {
+	polled := false
 	for min(len(a), len(b)) > pollChunk && poller != nil && a[:pollChunk] == b[:pollChunk] {
 		a, b = a[pollChunk:], b[pollChunk:]
 		poller.Poll()
+		polled = true
 	}
-	return compare(a, b)
+	res, scanned := compare(a, b)
+	if !polled && poller != nil && scanned >= poll.WorkThreshold {
+		poll.Work(poller, scanned)
+	}
+	return res
 }
 
-// compare compares a and b by their UTF-16 code units and returns -1, 0 or 1.
-func compare(a, b String) int {
+// compare compares a and b by their UTF-16 code units and returns -1, 0 or 1 along with
+// the number of prefix bytes examined.
+func compare(a, b String) (int, int) {
 	n := min(len(a), len(b))
 	// Skip the common prefix chunk by chunk first.
 	const chunk = 32
@@ -737,20 +772,20 @@ func compare(a, b String) int {
 		// A supplementary code point is two surrogate code units, which sort among the lone
 		// surrogates and below the code points from U+E000 on, although its bytes sort above theirs.
 		if (x >= 0xF0 && y >= 0xED) || (y >= 0xF0 && x >= 0xED) {
-			return compareUnits(a[i:], b[i:])
+			return compareUnits(a[i:], b[i:]), i + 1
 		}
 		if x < y {
-			return -1
+			return -1, i + 1
 		}
-		return 1
+		return 1, i + 1
 	}
 	switch {
 	case len(a) < len(b):
-		return -1
+		return -1, n
 	case len(a) > len(b):
-		return 1
+		return 1, n
 	}
-	return 0
+	return 0, n
 }
 
 // compareUnits compares a and b code unit by code unit. Both must start at a code point.
@@ -881,7 +916,13 @@ func fromValidUTF8Backed(s string) (BackedString, bool) {
 const pollChunkSize = 64 * 1024
 
 func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
-	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop || len(s) <= pollChunkSize {
+	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop {
+		return fromValidUTF8Backed(s)
+	}
+	if len(s) <= pollChunkSize {
+		if len(s) >= poll.WorkThreshold {
+			poll.Work(poller, len(s))
+		}
 		return fromValidUTF8Backed(s)
 	}
 	i := 0

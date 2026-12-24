@@ -1327,3 +1327,166 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestSubChunkChargeWorkPolls(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name  string
+		setup string
+		run   string
+	}{
+		{
+			name: "SharedArrayBufferAlloc",
+			run: `
+				let last;
+				for (let i = 0; i < 16; i++) {
+					last = new SharedArrayBuffer(32768);
+				}
+				last.byteLength;
+			`,
+		},
+		{
+			name: "TypedArrayFill",
+			setup: `
+				const ta = new Uint8Array(32768);
+			`,
+			run: `
+				for (let i = 0; i < 16; i++) {
+					ta.fill(i & 0xff);
+				}
+			`,
+		},
+		{
+			name: "TypedArraySet",
+			setup: `
+				const src = new Uint8Array(32768);
+				const dst = new Uint8Array(32768);
+			`,
+			run: `
+				for (let i = 0; i < 16; i++) {
+					dst.set(src);
+				}
+			`,
+		},
+		{
+			name: "TypedArrayIndexOf",
+			setup: `
+				const ta = new Uint8Array(32768);
+			`,
+			run: `
+				let s = 0;
+				for (let i = 0; i < 16; i++) {
+					s += ta.indexOf(1);
+				}
+				s;
+			`,
+		},
+		{
+			name: "StringConcat",
+			setup: `
+				const piece = "a".repeat(32768);
+			`,
+			run: `
+				let s = "";
+				for (let i = 0; i < 16; i++) {
+					s += piece;
+				}
+				s.length;
+			`,
+		},
+		{
+			name: "StringEqual",
+			setup: `
+				const a = "a".repeat(32767) + "b";
+				const b = "a".repeat(32767) + "b";
+			`,
+			run: `
+				let ok = true;
+				for (let i = 0; i < 16; i++) {
+					ok = ok && (a === b);
+				}
+				ok;
+			`,
+		},
+		{
+			name: "StringCompare",
+			setup: `
+				const a = "a".repeat(32767) + "b";
+				const b = "a".repeat(32767) + "c";
+			`,
+			run: `
+				let ok = true;
+				for (let i = 0; i < 16; i++) {
+					ok = ok && (a < b);
+				}
+				ok;
+			`,
+		},
+		{
+			name: "RegExpEscape",
+			setup: `
+				const s = "a".repeat(32768);
+			`,
+			run: `
+				let r = "";
+				for (let i = 0; i < 16; i++) {
+					r = RegExp.escape(s);
+				}
+				r.length;
+			`,
+		},
+		{
+			name: "BigIntAdd",
+			setup: `
+				const a = 1n << 131072n;
+				const b = 1n << 131072n;
+			`,
+			run: `
+				let c = 0n;
+				for (let i = 0; i < 16; i++) {
+					c = a + b;
+				}
+				c;
+			`,
+		},
+		{
+			name: "BigIntBitOr",
+			setup: `
+				const a = 1n << 131072n;
+				const b = 1n << 131071n;
+			`,
+			run: `
+				let c = 0n;
+				for (let i = 0; i < 16; i++) {
+					c = a | b;
+				}
+				c;
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if tc.setup != "" {
+				if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			polls, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("%s: error = %v (polls=%d), want %v", tc.name, err, polls, ekuma.ErrPollBudgetExceeded)
+			}
+			if !raceEnabled && gap > 4<<20 {
+				t.Errorf("%s: allocated %d bytes between polls, want <= 4 MiB", tc.name, gap)
+			}
+		})
+	}
+}

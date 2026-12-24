@@ -6,6 +6,7 @@ package engine
 import (
 	"math"
 	"math/big"
+	"math/bits"
 	"slices"
 	"strconv"
 
@@ -801,8 +802,12 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		}
 		cx.CheckBigIntBits(wordBitLen(r.Bits()))
 	case bytecode.OpBitOr, bytecode.OpBitAnd, bytecode.OpBitXor:
-		if max(len(a.Bits()), len(b.Bits())) > poll.Interval {
+		n := max(len(a.Bits()), len(b.Bits()))
+		if n > poll.Interval {
 			return cx.linearBigInt(op, a.Bits(), b.Bits(), a.Sign() < 0, b.Sign() < 0)
+		}
+		if bytes := n * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(cx, bytes)
 		}
 		switch op {
 		case bytecode.OpBitOr:
@@ -848,6 +853,9 @@ func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
 		}
 		return heap.NewBigInt(cx, r)
 	}
+	if bytes := len(a.Bits()) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+		poll.Work(cx, bytes)
+	}
 	return heap.NewBigInt(cx, new(big.Int).Neg(a))
 }
 
@@ -863,6 +871,9 @@ func (cx *ExecutionContext) bitNot(x heap.Value) heap.Value {
 	a := x.BigInt()
 	if len(a.Bits()) > poll.Interval {
 		return cx.linearBigInt(bytecode.OpBitNot, a.Bits(), nil, a.Sign() < 0, false)
+	}
+	if bytes := len(a.Bits()) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+		poll.Work(cx, bytes)
 	}
 	r := new(big.Int).Not(a)
 	cx.CheckBigIntBits(wordBitLen(r.Bits()))

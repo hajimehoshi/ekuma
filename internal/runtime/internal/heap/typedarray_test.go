@@ -15,7 +15,7 @@ func TestStoreTypedArrayNumbersDeclinesTypedArray(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 
 	t.Run("SameSharedDataBlockNoDeadlock", func(t *testing.T) {
-		blk := heap.NewSharedDataBlock(16, 16)
+		blk := heap.NewSharedDataBlock(nil, 16, 16)
 		sab := r.NewSharedArrayBufferObject(nil, blk)
 		srcObj := r.NewTypedArrayObject(nil, element.Uint8, sab, 0, 8)
 		dstObj := r.NewTypedArrayObject(nil, element.Uint8, sab, 4, 8)

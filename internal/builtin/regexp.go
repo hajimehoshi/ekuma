@@ -305,6 +305,9 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 	if src == "" {
 		return wtf8.OwnedBackedString("(?:)")
 	}
+	if len(src) <= mapChunk && len(src) >= poll.WorkThreshold {
+		poll.Work(cx, len(src))
+	}
 	var needsEscape bool
 	for i := 0; i < len(src); {
 		if i > 0 {
@@ -1552,6 +1555,9 @@ func writeRegExpHex4(b *strings.Builder, v uint16) {
 func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString, bool) {
 	if len(s) == 0 {
 		return wtf8.BackedString{}, false
+	}
+	if len(s) < escapeRun && len(s) >= poll.WorkThreshold {
+		poll.Work(cx, len(s))
 	}
 
 	var b strings.Builder

@@ -248,16 +248,19 @@ func (cx *ExecutionContext) addSubBigInts(a, b heap.Value, subtract, accumulate 
 		heap.ValueSeal(b)
 		return b
 	}
-	if max(len(x), len(y)) > bigIntInlineWords {
+	if n := max(len(x), len(y)); n > bigIntInlineWords {
 		if !subtract && heap.PollerInterrupted(&cx.space.Poller) {
 			cx.Poll()
 		}
-		if max(len(x), len(y)) > poll.Interval {
+		if n > poll.Interval {
 			op := bytecode.OpAdd
 			if subtract {
 				op = bytecode.OpSub
 			}
 			return cx.linearBigInt(op, x, y, xNegative, yNegative)
+		}
+		if bytes := n * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(cx, bytes)
 		}
 		z := new(big.Int)
 		if subtract {

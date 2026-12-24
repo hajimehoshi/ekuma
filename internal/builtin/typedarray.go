@@ -81,11 +81,12 @@ func lockedRunsStep(cx *engine.ExecutionContext, t *value.TypedArray, start, end
 	if stepLimit <= 0 {
 		stepLimit = 1
 	}
-	for off := 0; off < end-start; {
+	n := end - start
+	for off := 0; off < n; {
 		if off > 0 {
 			cx.Poll()
 		}
-		step := min(end-start-off, stepLimit)
+		step := min(n-off, stepLimit)
 		var i, j int
 		if backward {
 			j = end - off
@@ -95,7 +96,13 @@ func lockedRunsStep(cx *engine.ExecutionContext, t *value.TypedArray, start, end
 			j = i + step
 		}
 		if !lockedRun(t, i, j, f) {
+			if off == 0 && step >= poll.WorkThreshold {
+				poll.Work(cx, step)
+			}
 			return
+		}
+		if off == 0 && step == n && n >= poll.WorkThreshold {
+			poll.Work(cx, n)
 		}
 		off += step
 	}
@@ -109,9 +116,6 @@ func lockedRun(t *value.TypedArray, i, j int, f func(b []byte, i, j int) bool) b
 }
 
 func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
-	if len(src) > value.PollChunk {
-		cx.Poll()
-	}
 	dst := poll.MakeSlice[byte](cx, len(src))
 	engine.Copy(cx, dst, src)
 	return dst
@@ -731,7 +735,10 @@ func storeElements[E any](cx *engine.ExecutionContext, t *value.TypedArray, vals
 func fillRange(cx *engine.ExecutionContext, t *value.TypedArray, start, end int, x uint64) {
 	typ := t.ElementType()
 	size := typ.Size()
-	if end-start <= poll.Interval {
+	if n := end - start; n <= poll.Interval {
+		if bytes := n * size; bytes >= poll.WorkThreshold {
+			poll.Work(cx, bytes)
+		}
 		lockedRun(t, start, end, func(b []byte, i, j int) bool {
 			fillElements(b[i*size:min(j*size, len(b))], typ, x)
 			return true
@@ -770,6 +777,13 @@ func searchRange(cx *engine.ExecutionContext, t *value.TypedArray, x value.Value
 // copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
 // the first on. dstBuf and srcBuf either share a data block or are both non-shared.
 func copyBytesForward(cx *engine.ExecutionContext, dstBuf *value.ArrayBuffer, dstOff int, srcBuf *value.ArrayBuffer, srcOff, n int) {
+	if n <= poll.Interval {
+		if n >= poll.WorkThreshold {
+			poll.Work(cx, n)
+		}
+		copyBytesForwardRun(dstBuf, dstOff, srcBuf, srcOff, n)
+		return
+	}
 	for i := 0; i < n; {
 		if i > 0 {
 			cx.Poll()

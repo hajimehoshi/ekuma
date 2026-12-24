@@ -519,6 +519,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 	if sb := heap.TailBuilder(first); sb != nil {
 		oldCap := sb.Room()
 		ascii := true
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 		for _, p := range parts[1:] {
 			s := heap.ValueRawString(p)
 			sb.WriteString(&cx.Poller, string(s))
@@ -580,11 +581,15 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			cx.Poll()
 			var sb heap.StringBuf
 			sb.Grow(&cx.Poller, n)
+			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, p := range parts {
 				sb.WriteString(&cx.Poller, string(heap.ValueRawString(p)))
 			}
 			//ekuma:bounded-wtf8 canonical WTF-8 short concat buffer
 			return cx.concatenated(wtf8.String(sb.String()), count)
+		}
+		if n >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(cx, int64(n))
 		}
 		var sb strings.Builder
 		//ekuma:bounded-stdlib exact checked output length after polled size sum
@@ -690,6 +695,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 	if tail {
 		sb := new(heap.StringBuf)
 		sb.Grow(&cx.Poller, n)
+		//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 		for _, p := range parts {
 			s := heap.ValueRawString(p)
 			sb.WriteString(&cx.Poller, string(s))

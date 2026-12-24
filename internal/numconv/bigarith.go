@@ -60,7 +60,11 @@ var arithLeafWords = (1 << 20) / bits.UintSize
 // MulBigInt returns x × y. poller, which may be nil, is called between the steps of a long
 // multiplication and may stop it by panicking.
 func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
-	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+	nx, ny := len(x.Bits()), len(y.Bits())
+	if nx <= arithLeafWords && ny <= arithLeafWords {
+		if bytes := (nx + ny) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		//ekuma:bounded-stdlib both operands <= arithLeafWords
 		return new(big.Int).Mul(x, y)
 	}
@@ -75,7 +79,10 @@ func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 // [big.Int.QuoRem] does, for y that is not zero. poller, which may be nil, is called between
 // the steps of a long division and may stop it by panicking.
 func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
-	if len(x.Bits()) <= 2*arithLeafWords {
+	if nx := len(x.Bits()); nx <= 2*arithLeafWords {
+		if bytes := nx * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		//ekuma:bounded-stdlib dividend <= 2*arithLeafWords, larger divisors give a zero quotient
 		return new(big.Int).QuoRem(x, y, new(big.Int))
 	}
@@ -124,7 +131,10 @@ func PowBitLen(poller poll.Poller, a *big.Int, n int64) int64 {
 func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	words := x.Bits()
 	offset, shift := n/bits.UintSize, n%bits.UintSize
-	if uint(len(words))+offset <= poll.Interval {
+	if total := uint(len(words)) + offset; total <= poll.Interval {
+		if bytes := int(total) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		//ekuma:bounded-stdlib input words plus whole shift words <= poll.Interval, at most one carry word
 		return z.Lsh(x, n)
 	}
@@ -153,6 +163,9 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	words := x.Bits()
 	if len(words) <= poll.Interval {
+		if bytes := len(words) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		//ekuma:bounded-stdlib input <= poll.Interval words
 		return z.Rsh(x, n)
 	}
@@ -251,6 +264,9 @@ func cmpAbs(poller poll.Poller, x, y *big.Int) int {
 		return 1
 	}
 	if len(xw) <= arithLeafWords {
+		if bytes := len(xw) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		return x.CmpAbs(y)
 	}
 	var pacer poll.Pacer
@@ -292,6 +308,9 @@ func setBigInt(poller poll.Poller, dst, src *big.Int) *big.Int {
 	}
 	sw := src.Bits()
 	if len(sw) <= arithLeafWords {
+		if bytes := len(sw) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		return dst.Set(src)
 	}
 	neg := src.Sign() < 0
@@ -394,7 +413,10 @@ func addSigned(poller poll.Poller, z, x, y *big.Int, ySign int) *big.Int {
 
 // addBigInt sets z to x + y and returns z, polling for large operands.
 func addBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
-	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+	if n := max(len(x.Bits()), len(y.Bits())); n <= arithLeafWords {
+		if bytes := n * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		return z.Add(x, y)
 	}
 	return addSigned(poller, z, x, y, y.Sign())
@@ -402,7 +424,10 @@ func addBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
 
 // subBigInt sets z to x - y and returns z, polling for large operands.
 func subBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
-	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
+	if n := max(len(x.Bits()), len(y.Bits())); n <= arithLeafWords {
+		if bytes := n * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(poller, bytes)
+		}
 		return z.Sub(x, y)
 	}
 	return addSigned(poller, z, x, y, -y.Sign())

@@ -163,11 +163,8 @@ func (cx *ExecutionContext) checkBufferLength(n int64) {
 func (cx *ExecutionContext) NewArrayBufferObject(proto *heap.Object, byteLength, maxByteLength int64, shared bool) *heap.Object {
 	cx.checkBufferLength(byteLength)
 	cx.checkBufferLength(maxByteLength)
-	if byteLength > heap.PollChunk {
-		cx.Poll()
-	}
 	if shared {
-		return cx.NewSharedArrayBufferObject(proto, heap.NewSharedDataBlock(byteLength, maxByteLength))
+		return cx.NewSharedArrayBufferObject(proto, heap.NewSharedDataBlock(cx, byteLength, maxByteLength))
 	}
 	//ekuma:bounded-narrow checked against MaxBufferLength (min(1<<32-1, math.MaxInt) on non-wasm, 1 GiB on wasm; <= math.MaxInt)
 	return heap.RealmNewArrayBufferFromBytes(cx.realmPart, proto, poll.MakeSlice[byte](cx, byteLength), int(maxByteLength))
@@ -201,20 +198,9 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *heap.Object, proto *heap.Obje
 		// The data block moves to the new buffer.
 		data = buf[:n]
 		if n > old {
-			for old < n {
-				end := old + min(n-old, heap.PollChunk)
-				//ekuma:bounded-bulk chunked loop at value.PollChunk with cx.Poll()
-				clear(data[old:end])
-				old = end
-				if old < n {
-					cx.Poll()
-				}
-			}
+			poll.Clear(cx, data[old:n])
 		}
 	} else {
-		if n > heap.PollChunk {
-			cx.Poll()
-		}
 		data = poll.MakeSlice[byte](cx, n)
 		Copy(cx, data, buf)
 	}

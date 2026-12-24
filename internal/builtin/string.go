@@ -573,6 +573,13 @@ func fillASCIIBytes(dst []byte, fill value.Value) {
 }
 
 func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
+	if len(text) <= poll.Interval {
+		if len(text) >= poll.WorkThreshold {
+			poll.Work(poller, len(text))
+		}
+		b.WriteString(text)
+		return
+	}
 	for len(text) > poll.Interval {
 		b.WriteString(text[:poll.Interval])
 		text = text[poll.Interval:]
@@ -586,6 +593,9 @@ func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value
 	const chunkSize = 4096
 	const pollChunk = 1 << 16
 	if need <= chunkSize {
+		if need >= poll.WorkThreshold {
+			poll.Work(poller, need)
+		}
 		var chunk [chunkSize]byte
 		fillASCIIBytes(chunk[:need], fill)
 		b.Write(chunk[:need])

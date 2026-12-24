@@ -533,7 +533,7 @@ func TestExecutionContextInterruptAndDeferredDiscard(t *testing.T) {
 		cx := newTestContext(t)
 		live := newTestContext(t)
 		notifier := newTestContext(t)
-		block := heap.NewSharedDataBlock(4, -1)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
 
 		discardDuringCall := cx.NewFunction("discardDuringCall", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
 			cx.Discard()
@@ -587,7 +587,7 @@ func TestExecutionContextInterruptAndDeferredDiscard(t *testing.T) {
 
 	t.Run("DiscardWakesAwaitJobs", func(t *testing.T) {
 		cx := newTestContext(t)
-		block := heap.NewSharedDataBlock(4, -1)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
 		b := cx.NewSharedArrayBufferObject(nil, block)
 		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
 		if _, ok := cx.Wait(ta, 0, 0, math.Inf(1), true); !ok {
