@@ -67,8 +67,8 @@ func TestObjectWithNumsLifecycle(t *testing.T) {
 		if got := heap.ObjectSlotCount(o); got != i+1 {
 			t.Errorf("ObjectSlotCount = %d, want %d", got, i+1)
 		}
-		if got := heap.ObjectSlotRoom(o); got != 0 {
-			t.Errorf("ObjectSlotRoom(packed) = %d, want 0", got)
+		if got := heap.ObjectFastSlotRoom(o); got != 0 {
+			t.Errorf("ObjectFastSlotRoom(packed) = %d, want 0", got)
 		}
 	}
 

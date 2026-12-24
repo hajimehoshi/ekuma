@@ -33,9 +33,12 @@ func newStringPos(p wtf8.Pos) stringPos {
 	}
 }
 
-// String returns the canonical WTF-8 contents of o.
-// For packed short strings, use [Value.String].
+// String returns the canonical WTF-8 contents of o, which must be a string that holds its own
+// contents. For the object of a packed short string, use [Value.String].
 func (o *Object) String() wtf8.String {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: String on non-string or short-string placeholder")
+	}
 	return ObjectRawString(o)
 }
 

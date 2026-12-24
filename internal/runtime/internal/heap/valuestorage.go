@@ -34,7 +34,7 @@ func WithoutLast[T any](s []T) []T {
 // slotCapOverflow is the sentinel in [Object.length] meaning the object's slot length and
 // capacity overflow uint16 and are stored in [objectMeta]. Because non-overflowed objects satisfy
 // slotLen <= slotCap < slotCapOverflow, length == slotCapOverflow (slotCap=0, slotLen=0xffff) is
-// unique and automatically makes Raw.SlotCount() < Raw.SlotRoom() false.
+// unique and automatically makes Raw.SlotCount() < ObjectFastSlotRoom() false.
 const slotCapOverflow = 0xffff
 
 func shapeSlotCount(s *Shape) int {

@@ -1180,13 +1180,13 @@ func (v Value) AppendStringBytes(dst []byte) []byte {
 	return append(dst, v.o.String()...)
 }
 
-// IsASCII reports whether s consists of ASCII characters only.
-// If v is a string, s must be [ValueRawString] of v.
-func IsASCII(v Value, s wtf8.String) bool {
+// TextIsASCII reports whether text, which is the content of v converted to a string, consists of
+// ASCII characters only.
+func TextIsASCII(v Value, text wtf8.String) bool {
 	if v.IsString() && !ValueIsShortString(v) {
 		return ObjectIsASCII(v.o)
 	}
-	return wtf8.IsASCII(s)
+	return wtf8.IsASCII(text)
 }
 
 // SmallIndexString returns the canonical decimal string for i < 100.

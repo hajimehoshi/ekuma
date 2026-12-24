@@ -300,7 +300,8 @@ func TestCopyDataPropertiesShrinksOversizedSlots(t *testing.T) {
 		for (var i = 0; i < 2000; i++) {
 			Object.defineProperty(src, 'k' + i, { value: i, enumerable: false });
 		}
-		src.visible = 42;
+		// A string keeps the slots boxed, so that their room is known.
+		src.visible = 'x';
 		({ ...src });
 	`)
 	if err != nil {
@@ -310,8 +311,8 @@ func TestCopyDataPropertiesShrinksOversizedSlots(t *testing.T) {
 	if got := heap.ObjectSlotCount(obj); got != 1 {
 		t.Fatalf("ObjectSlotCount = %d, want 1", got)
 	}
-	if got := heap.ObjectRaw(obj).SlotRoom(); got >= 64 {
-		t.Errorf("SlotRoom = %d for 1 copied property, want < 64", got)
+	if got := heap.ObjectFastSlotRoom(obj); got < 1 || got >= 64 {
+		t.Errorf("ObjectFastSlotRoom = %d for 1 copied property, want 1..63", got)
 	}
 }
 

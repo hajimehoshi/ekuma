@@ -391,7 +391,7 @@ outer:
 						continue
 					}
 					if e.Kind() == heap.CacheAdd && heap.ObjectHasProperties(o) && heap.ObjectKind(o) != heap.KindArray && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && !heap.ObjectIsProto(o) {
-						if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectSlotRoom(o) {
+						if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
 							if validateExec {
 								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.AddedShape())
 							}
@@ -2000,7 +2000,7 @@ outer:
 			case bytecode.OpDefineFieldK:
 				o := heap.ValueRawObject(regs[i.A])
 				if e := fp.Caches()[i.B].First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
-					if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectSlotRoom(o) {
+					if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
 						if validateExec {
 							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
 						}

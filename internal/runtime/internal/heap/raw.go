@@ -217,9 +217,10 @@ func ObjectSlot(o *Object, i int) Value {
 	return o.readSlot(i)
 }
 
-// ObjectSlotRoom returns how many boxed slots o has room for, or 0 for arrays, packed numeric
-// objects, and objects with overflowed slot capacity.
-func ObjectSlotRoom(o *Object) int {
+// ObjectFastSlotRoom returns the number of boxed slots up to which [Raw.ExtendSlots] can extend o.
+// It is 0, whatever the capacity, for arrays, packed numeric objects, and objects with overflowed
+// slot capacity.
+func ObjectFastSlotRoom(o *Object) int {
 	if o.kind == KindArray || o.flags&objPackedNumSlots != 0 {
 		return 0
 	}
@@ -227,19 +228,12 @@ func ObjectSlotRoom(o *Object) int {
 }
 
 // SlotCount returns the number of slots. Only meaningful on non-array, non-overflowed objects
-// when checked against [ObjectSlotRoom].
+// when checked against [ObjectFastSlotRoom].
 func (r Raw) SlotCount() int {
 	if ValidateExec && (!ObjectHasProperties(r.o) || r.o.kind == KindArray) {
 		panic("storage: Raw.SlotCount on array or non-object")
 	}
 	return int(uint16(r.o.length))
-}
-
-// SlotRoom returns how many slots the storage of the slots has room for, or 0 for arrays, packed
-// numeric objects, and objects with overflowed slot capacity so the fast path falls back to the
-// slow path.
-func (r Raw) SlotRoom() int {
-	return ObjectSlotRoom(r.o)
 }
 
 // Slot returns the value of the boxed slot i.

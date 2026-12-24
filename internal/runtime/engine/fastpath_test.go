@@ -220,7 +220,7 @@ var fastPathMethods = map[string]bool{
 	"ElemsShared":          true,
 	"SetElem":              true,
 	"SlotCount":            true,
-	"ObjectSlotRoom":       true,
+	"ObjectFastSlotRoom":   true,
 	"Slot":                 true,
 	"NumSlot":              true,
 	"SetNumSlot":           true,
