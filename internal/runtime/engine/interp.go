@@ -2498,6 +2498,50 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 				} else {
 				}
+				if r := info.Realm(); r != nil {
+					switch f {
+					case heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototypeCall):
+						if callThis.IsCallable() {
+							ag.PollStep()
+							f = heap.ValueRawObject(callThis)
+							if argc > 0 {
+								callThis = ag.stack[argBase]
+								argBase++
+								argc--
+							} else {
+								callThis = heap.Undefined
+							}
+							goto call
+						}
+					case heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototypeApply):
+						if callThis.IsCallable() {
+							thisArg := heap.Undefined
+							if argc > 0 {
+								thisArg = ag.stack[argBase]
+							}
+							var a heap.Value
+							hasList := false
+							if argc > 1 {
+								if a = ag.stack[argBase+1]; !a.IsNullish() {
+									if !a.IsObject() {
+										break
+									}
+									hasList = true
+								}
+							}
+							ag.PollStep()
+							f, callThis = heap.ValueRawObject(callThis), thisArg
+							argBase = curFr.top()
+							if !hasList {
+								argc = 0
+							} else {
+								argc = ag.active.unpackApplyArgs(r, a, argBase, 0)
+								regs = ag.reload(regs, curFr.base, fp)
+							}
+							goto call
+						}
+					}
+				}
 				// A native function of the current realm and a proxy are called directly.
 				if info.Realm() == ag.active.realmPart || info.Realm() == nil {
 					if !ag.hasStack(argBase + argc) {

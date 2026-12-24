@@ -927,28 +927,10 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			}
 			f, this = heap.ValueRawObject(this), thisArg
 			argBase = cx.sp
-			extra := tailCalleeRegs(f)
 			if !hasList {
 				argc = 0
-			} else if o := heap.ValueRawObject(a); heap.ObjectElementsPlain(o) {
-				argc = heap.ObjectElemCount(o)
-				if argc > MaxCallArgs {
-					cx.Run(func() {
-						cx.ThrowRangeError("too many arguments")
-					})
-				}
-				cx.ensureStackInRealm(argBase + argc + extra)
-				heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[argBase:argBase+argc], o)
-			} else if !heap.ObjectIsSparse(o) && heap.ObjectHolesAreAbsent(o) && heap.ObjectLength(o) > MaxCallArgs {
-				cx.Run(func() {
-					cx.ThrowRangeError("too many arguments")
-				})
-			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
-				argc = n
-				cx.ensureStackInRealm(argBase + argc + extra)
-				heap.RealmCopyTypedArrayTo(cx.realmPart, cx.stack[argBase:argBase+argc], ta)
 			} else {
-				argc = cx.tailArrayLike(r, a, argBase, extra)
+				argc = cx.unpackApplyArgs(r, a, argBase, tailCalleeRegs(f))
 			}
 			continue
 		case heap.RealmIntrinsic(r, heap.IntrinsicReflectApply):
@@ -966,32 +948,44 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			}
 			f, this = heap.ValueRawObject(target), thisArg
 			argBase = cx.sp
-			extra := tailCalleeRegs(f)
-			if o := heap.ValueRawObject(a); heap.ObjectElementsPlain(o) {
-				argc = heap.ObjectElemCount(o)
-				if argc > MaxCallArgs {
-					cx.Run(func() {
-						cx.ThrowRangeError("too many arguments")
-					})
-				}
-				cx.ensureStackInRealm(argBase + argc + extra)
-				heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[argBase:argBase+argc], o)
-			} else if !heap.ObjectIsSparse(o) && heap.ObjectHolesAreAbsent(o) && heap.ObjectLength(o) > MaxCallArgs {
-				cx.Run(func() {
-					cx.ThrowRangeError("too many arguments")
-				})
-			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
-				argc = n
-				cx.ensureStackInRealm(argBase + argc + extra)
-				heap.RealmCopyTypedArrayTo(cx.realmPart, cx.stack[argBase:argBase+argc], ta)
-			} else {
-				argc = cx.tailArrayLike(r, a, argBase, extra)
-			}
+			argc = cx.unpackApplyArgs(r, a, argBase, tailCalleeRegs(f))
 			continue
 		}
 		break
 	}
 	return cx, f, this, argBase, argc
+}
+
+// unpackApplyArgs writes the elements of the object a, evaluated in realm r, onto the stack
+// starting at dstBase, reserving extra slots above them, and returns the argument count.
+func (cx *ExecutionContext) unpackApplyArgs(r *heap.RealmPart, a heap.Value, dstBase, extra int) int {
+	o := heap.ValueRawObject(a)
+	if heap.ObjectElementsPlain(o) {
+		n := heap.ObjectElemCount(o)
+		if n > MaxCallArgs {
+			rcx := cx.contextOf(r)
+			rcx.Run(func() {
+				rcx.ThrowRangeError("too many arguments")
+			})
+		}
+		rcx := cx.contextOf(r)
+		rcx.ensureStackInRealm(dstBase + n + extra)
+		heap.PollerCopyElementsTo(&cx.space.Poller, cx.stack[dstBase:dstBase+n], o)
+		return n
+	}
+	if !heap.ObjectIsSparse(o) && heap.ObjectHolesAreAbsent(o) && heap.ObjectLength(o) > MaxCallArgs {
+		rcx := cx.contextOf(r)
+		rcx.Run(func() {
+			rcx.ThrowRangeError("too many arguments")
+		})
+	}
+	if ta, n, ok := cx.tailTypedArray(r, a); ok {
+		rcx := cx.contextOf(r)
+		rcx.ensureStackInRealm(dstBase + n + extra)
+		heap.RealmCopyTypedArrayTo(r, cx.stack[dstBase:dstBase+n], ta)
+		return n
+	}
+	return cx.tailArrayLike(r, a, dstBase, extra)
 }
 
 // tailCalleeRegs returns the stack slots that replaceFrame needs above the arguments of f.

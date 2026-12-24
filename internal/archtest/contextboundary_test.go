@@ -145,7 +145,7 @@ func TestFrameRegisterBoundary(t *testing.T) {
 					"agent.frameRegs", "agent.placeCallArgs", "agent.placeSpreadArgs", "agent.extraArgs", "agent.reload", "agent.findUpval",
 					"NewExecutionContext", "agent.ensureStack", "agent.growStack", "agent.releaseStack", "agent.discardStack", "agent.clearStale", "agent.pushFrame", "agent.pushForwardCtorFrames", "agent.pushInlineNewFrame", "agent.popFrameToCaller", "agent.exec", "agent.execFast",
 					"ExecutionContext.callOnStack", "ExecutionContext.CallWithArray", "ExecutionContext.callSlow", "ExecutionContext.callBound",
-					"ExecutionContext.replaceFrame", "ExecutionContext.unbind", "ExecutionContext.tailArrayLike",
+					"ExecutionContext.replaceFrame", "ExecutionContext.unbind", "ExecutionContext.unpackApplyArgs", "ExecutionContext.tailArrayLike",
 					"agent.checkStep", "agent.moveStack", "agent.stackUsed", "agent.abandonStack", "agent.holdArgs", "agent.checkIdleStack",
 				},
 			},
