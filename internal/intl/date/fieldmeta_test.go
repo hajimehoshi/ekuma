@@ -10,12 +10,10 @@ import (
 )
 
 func TestFieldInSkeletonCalDate(t *testing.T) {
-	for _, skel := range []string{"d", "E", "c", "e", "D", "F", "g"} {
-		if !date.FieldInSkeletonForTest(date.CalDateFieldForTest, skel) {
-			t.Errorf("fieldInSkeleton(calDate, %q) = false, want true", skel)
-		}
+	if !date.FieldInSkeletonForTest(date.CalDateFieldForTest, "d") {
+		t.Errorf("fieldInSkeleton(calDate, %q) = false, want true", "d")
 	}
-	for _, skel := range []string{"y", "M", "H", "z"} {
+	for _, skel := range []string{"E", "c", "e", "y", "M", "H", "z"} {
 		if date.FieldInSkeletonForTest(date.CalDateFieldForTest, skel) {
 			t.Errorf("fieldInSkeleton(calDate, %q) = true, want false", skel)
 		}

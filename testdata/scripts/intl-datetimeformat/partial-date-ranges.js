@@ -36,6 +36,15 @@ for (const time of [{timeZoneName: "shortOffset"}, {timeZoneName: "longOffset"},
 	}
 }
 
+// A weekday does not tell two days apart.
+for (const time of [{hour: "numeric"}, {hour: "numeric", minute: "numeric", second: "numeric"}]) {
+	const format = new Intl.DateTimeFormat("en", {weekday: "long", hourCycle: "h23", timeZone: "UTC", ...time});
+	const parts = format.formatRangeToParts(start, start + 7 * 86400000);
+	for (const [source, day] of [["startRange", "1"], ["endRange", "8"]]) {
+		assert.sameValue(parts.find(p => p.type === "day" && p.source === source).value, day);
+	}
+}
+
 const MonthDay = Temporal.PlainMonthDay;
 const hebrew = monthCode => MonthDay.from({calendar: "hebrew", monthCode, day: 1});
 for (const [a, b, options] of [

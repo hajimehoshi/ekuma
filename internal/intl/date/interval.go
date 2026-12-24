@@ -431,11 +431,17 @@ func replaceUnquotedFields(p pattern, input string) pattern {
 	return p
 }
 
-// fieldInSkeleton reports whether the skeleton s has the calendar field.
+// fieldInSkeleton reports whether the skeleton s has the option of the calendar field, which is
+// calEra, calYear, calMonth or calDate. A weekday is not a day.
 func fieldInSkeleton(field int, s string) bool {
 	//ekuma:bounded-loop scans a bounded ECMA-402/CLDR date skeleton
 	for i := range len(s) {
-		if int(metaOf(s[i]).calField) == field {
+		m := metaOf(s[i])
+		if int(m.calField) != field {
+			continue
+		}
+		switch m.resolvedOptionKey {
+		case optEra, optYear, optYearNumeric, optMonth, optDay:
 			return true
 		}
 	}
