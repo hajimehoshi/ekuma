@@ -345,7 +345,7 @@ func (cx *ExecutionContext) getValue(v, k heap.Value) (heap.Value, *heap.Object)
 	if key.Key() == nil {
 		return cx.getIndex(v, key.Idx())
 	}
-	if key.Idx() == heap.MissingKey {
+	if key.Missing() {
 		return cx.getMissing(v, key)
 	}
 	return cx.getNamed(v, key.Key(), nil)

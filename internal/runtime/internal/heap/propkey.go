@@ -89,24 +89,33 @@ func SpaceIndexKey(sp *Space, i uint32) *Object {
 // QueryKey is a property key for an operation that only reads properties. It may be a string that
 // no property key has.
 type QueryKey struct {
-	// key and idx are as in [PropKey], except that key is not interned when idx is MissingKey.
+	// key and idx are as in [PropKey], except that key is not interned when idx is missingKey.
 	key *Object
 	idx uint32
 }
 
-// MissingKey is the idx of a query key whose key has the contents of no property key.
-const MissingKey = 1
+// missingKey is the idx of a query key whose key has the contents of no property key.
+const missingKey = 1
 
 // MissingQueryKey returns the query key for key, which is a string that is not interned.
 func MissingQueryKey(key *Object) QueryKey {
-	return QueryKey{key: key, idx: MissingKey}
+	return QueryKey{key: key, idx: missingKey}
 }
 
+// Key returns the string or the symbol of k, or nil if k is an array index.
 func (k QueryKey) Key() *Object { return k.key }
-func (k QueryKey) Idx() uint32  { return k.idx }
 
+// Idx returns the array index of k, whose [QueryKey.Key] must be nil.
+func (k QueryKey) Idx() uint32 {
+	if ValidateExec && k.key != nil {
+		panic("storage: Idx of a named query key")
+	}
+	return k.idx
+}
+
+// Missing reports whether k is a string that no property key has.
 func (k QueryKey) Missing() bool {
-	return k.key != nil && k.idx == MissingKey
+	return k.key != nil && k.idx == missingKey
 }
 
 type shortText struct {
@@ -136,7 +145,7 @@ func SpaceShortQueryKey(sp *Space, v Value) QueryKey {
 	t.text = wtf8.String(unsafe.String(&t.buf[0], n))
 	return QueryKey{
 		key: newText(&t.textObject),
-		idx: MissingKey,
+		idx: missingKey,
 	}
 }
 
@@ -158,7 +167,7 @@ func SpaceQueryStringKey(sp *Space, o *Object) QueryKey {
 		ObjectSetExtState(o, k)
 		return QueryKey{key: k}
 	}
-	return QueryKey{key: o, idx: MissingKey}
+	return QueryKey{key: o, idx: missingKey}
 }
 
 // isEnumerableString reports whether key is a string and flags make the property enumerable.
