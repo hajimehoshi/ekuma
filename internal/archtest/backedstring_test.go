@@ -60,7 +60,7 @@ var backedStringStrAllow = map[string]string{
 	"runtime/internal/heap.Error.Error":                       "clones error stack string for Go error interface",
 	"runtime/internal/heap.RealmPart.NewBackedString":         "BackedString-to-Value constructor itself",
 	"runtime/internal/heap.RealmPart.NewBackedStringUnpolled": "poll-free BackedString-to-Value constructor itself",
-	"unorm.StringLimited":                                     "string-returning wrapper around StringLimitedBacked",
+	"unorm.StringLimitedVersion":                              "string-returning wrapper around StringLimitedBackedVersion",
 	"wtf8.BackedString.Slice":                                 "BackedString.Slice implementation itself",
 	"wtf8.FromValidUTF8":                                      "string-returning wrapper around FromValidUTF8Backed",
 	"wtf8.FromValidUTF8BackedString":                          "BackedString UTF-8 repair helper itself",

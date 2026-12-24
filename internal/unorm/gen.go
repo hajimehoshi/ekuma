@@ -8,7 +8,9 @@ package main
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
+	"fmt"
 	"log"
 	"maps"
 	"math"
@@ -19,10 +21,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 )
 
-func read(name string) string {
-	b, err := datafile.ReadUnicode("ucd/" + name)
+func read(ver version.Version, name string) string {
+	b, err := datafile.ReadUnicodeVersion(ver, "ucd/"+name)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -37,7 +40,7 @@ func number(s string, base int) uint32 {
 	return uint32(n)
 }
 
-func readDerivedProperties(properties []uint32) map[uint32]bool {
+func readDerivedProperties(ver version.Version, properties []uint32) map[uint32]bool {
 	// Low byte: CCC. Next four bits: non-Yes quick checks for NFC, NFD,
 	// NFKC, NFKD. Bit 12: compatibility mapping. High half: mapping offset.
 	excluded := map[uint32]bool{}
@@ -47,7 +50,7 @@ func readDerivedProperties(properties []uint32) map[uint32]bool {
 		"NFKC_QC": 1 << 10,
 		"NFKD_QC": 1 << 11,
 	}
-	for line := range strings.Lines(read("DerivedNormalizationProps.txt")) {
+	for line := range strings.Lines(read(ver, "DerivedNormalizationProps.txt")) {
 		line, _, _ = strings.Cut(line, "#")
 		fields := strings.Split(line, ";")
 		if len(fields) < 2 {
@@ -76,11 +79,11 @@ func readDerivedProperties(properties []uint32) map[uint32]bool {
 	return excluded
 }
 
-func readMappings(properties []uint32, excluded map[uint32]bool) ([]byte, map[uint64]uint32) {
+func readMappings(ver version.Version, properties []uint32, excluded map[uint32]bool) ([]byte, map[uint64]uint32) {
 	mappings := []byte{0}
 	offsets := map[string]uint32{}
 	compositions := map[uint64]uint32{}
-	for line := range strings.Lines(read("UnicodeData.txt")) {
+	for line := range strings.Lines(read(ver, "UnicodeData.txt")) {
 		fields := strings.Split(line, ";")
 		r := number(fields[0], 16)
 		properties[r] |= number(fields[3], 10)
@@ -176,12 +179,32 @@ func encodeTables(properties []uint32, mappings []byte, compositions map[uint64]
 	return bytes.Join([][]byte{header, topIndex, midBlocks, leafBlocks, mappings, pairs}, nil)
 }
 
-func main() {
-	properties := make([]uint32, utf8.MaxRune+1)
-	excluded := readDerivedProperties(properties)
-	mappings, compositions := readMappings(properties, excluded)
-	data := encodeTables(properties, mappings, compositions)
-	if err := os.WriteFile("tables.bin", data, 0o644); err != nil {
+func compress(data []byte) []byte {
+	var buf bytes.Buffer
+	w, err := flate.NewWriter(&buf, flate.BestCompression)
+	if err != nil {
 		log.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		log.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		log.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func main() {
+	for _, ver := range version.All() {
+		properties := make([]uint32, utf8.MaxRune+1)
+		excluded := readDerivedProperties(ver, properties)
+		mappings, compositions := readMappings(ver, properties, excluded)
+		data := encodeTables(properties, mappings, compositions)
+		compressed := compress(data)
+		out := fmt.Sprintf("tables-%s.deflate", ver)
+		if err := os.WriteFile(out, compressed, 0o644); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("%s: %d raw -> %d deflated bytes", out, len(data), len(compressed))
 	}
 }

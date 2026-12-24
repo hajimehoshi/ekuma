@@ -7,11 +7,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Stream reads NFC or NFD without materializing the normalized string.
 type Stream struct {
+	ver   version.Version
+	table *normTable
 	form  Form
 	input wtf8.String
 	size  int
@@ -21,7 +24,15 @@ type Stream struct {
 
 // NewStream preserves lone surrogates and targets size bytes per input chunk.
 func NewStream(form Form, input wtf8.String, size int) Stream {
+	return NewStreamVersion(version.Default(), form, input, size)
+}
+
+// NewStreamVersion preserves lone surrogates and targets size bytes per input chunk
+// for the given Unicode version.
+func NewStreamVersion(ver version.Version, form Form, input wtf8.String, size int) Stream {
 	return Stream{
+		ver:   ver,
+		table: tableFor(ver),
 		form:  form,
 		input: input,
 		size:  max(size, utf8.UTFMax),
@@ -51,7 +62,7 @@ func (s *Stream) Next(p poll.Poller) Span {
 		if n > s.size {
 			n = wtf8.ChunkEnd(s.input, s.size)
 			if n < len(s.input) {
-				n = boundary(p, s.form, s.input[:n])
+				n = boundary(p, s.table, s.form, s.input[:n])
 			}
 		}
 		if n > 0 {
@@ -60,7 +71,7 @@ func (s *Stream) Next(p poll.Poller) Span {
 			s.pace.Steps(p, n)
 			if !wtf8.IsASCII(part) {
 				part = wtf8.MapWellFormed(p, part, func(p poll.Poller, text string) string {
-					return String(p, s.form, text)
+					return StringVersion(p, s.ver, s.form, text)
 				})
 			}
 			return Span{
@@ -72,13 +83,14 @@ func (s *Stream) Next(p poll.Poller) Span {
 		for n < len(s.input) {
 			s.pace.Steps(p, poll.Interval/4096)
 			r, width := wtf8.DecodeRune(s.input[n:])
-			if n > 0 && BoundaryBefore(s.form, r) {
+			if n > 0 && s.table.boundaryBefore(s.form, r) {
 				break
 			}
 			n += width
 		}
 		s.long = &longRun{
 			source: decomposition{
+				table: s.table,
 				input: s.input[:n],
 			},
 		}
@@ -86,9 +98,9 @@ func (s *Stream) Next(p poll.Poller) Span {
 	}
 }
 
-func boundary(p poll.Poller, form Form, s wtf8.String) int {
+func boundary(p poll.Poller, t *normTable, form Form, s wtf8.String) int {
 	if wtf8.IsWellFormed(p, s) {
-		if i := LastBoundary(form, string(s)); i > 0 {
+		if i := lastBoundary(t, form, string(s)); i > 0 {
 			return i
 		}
 	}
@@ -97,7 +109,7 @@ func boundary(p poll.Poller, form Form, s wtf8.String) int {
 		pace.Step(p)
 		r, n := wtf8.DecodeLastRune(s)
 		s = s[:len(s)-n]
-		if BoundaryBefore(form, r) {
+		if t.boundaryBefore(form, r) {
 			return len(s)
 		}
 	}
@@ -131,6 +143,7 @@ func (s Span) Mark(p poll.Poller) rune {
 const maxDecompLen = 18
 
 type decomposition struct {
+	table *normTable
 	input wtf8.String
 	chars [maxDecompLen]normChar
 	i, n  int
@@ -144,7 +157,7 @@ func (d *decomposition) peek() (normChar, bool) {
 		r, n := wtf8.DecodeRune(d.input)
 		d.input = d.input[n:]
 		d.i = 0
-		d.n = len(appendDecomposed(d.chars[:0], r, NFD))
+		d.n = len(appendDecomposed(d.table, d.chars[:0], r, NFD))
 	}
 	return d.chars[d.i], true
 }
@@ -230,7 +243,7 @@ func (l *longRun) next(p poll.Poller, form Form, pace *poll.Pacer) (Span, bool) 
 				for g.remaining > 0 {
 					pace.Step(p)
 					before := *g
-					composite, ok := primaryComposite(starter, g.read(p).r())
+					composite, ok := l.source.table.primaryComposite(starter, g.read(p).r())
 					if !ok {
 						*g = before
 						blocked = true
@@ -243,7 +256,7 @@ func (l *longRun) next(p poll.Poller, form Form, pace *poll.Pacer) (Span, bool) 
 			if blocked || !ok {
 				break
 			}
-			next, ok := primaryComposite(starter, c.r())
+			next, ok := l.source.table.primaryComposite(starter, c.r())
 			if !ok {
 				break
 			}

@@ -4,27 +4,86 @@
 package unorm
 
 import (
+	"bytes"
 	"cmp"
+	"compress/flate"
 	_ "embed"
 	"encoding/binary"
+	"fmt"
 	"sort"
+	"strings"
+	"sync"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 //go:generate go run gen.go
 
 // The Unicode normalization data is under the Unicode License v3 in internal/unicode/LICENSE.
 //
-//go:embed tables.bin
-var tables string
+//go:embed tables-17.0.0.deflate
+var tables17_0_0 string
+
+//go:embed tables-18.0.0.deflate
+var tables18_0_0 string
+
+var tablesCompressed = [version.Count]string{
+	version.V17_0_0: tables17_0_0,
+	version.V18_0_0: tables18_0_0,
+}
+
+type normTable struct {
+	data          string
+	leafStart     uint32
+	mappingsStart uint32
+	pairsStart    uint32
+	mappings      string
+	pairs         string
+}
 
 var (
-	leafStart     = binary.LittleEndian.Uint32([]byte(tables[:4]))
-	mappingsStart = binary.LittleEndian.Uint32([]byte(tables[4:8]))
-	pairsStart    = binary.LittleEndian.Uint32([]byte(tables[8:12]))
-	mappings      = tables[mappingsStart:pairsStart]
-	pairs         = tables[pairsStart:]
+	normTablesOnce [version.Count]sync.Once
+	normTables     [version.Count]normTable
 )
+
+func decodeTable(compressed string) normTable {
+	r := flate.NewReader(strings.NewReader(compressed))
+	defer r.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(r); err != nil {
+		panic(&xerrors.InternalError{
+			Op:  "unorm",
+			Err: err,
+		})
+	}
+	data := buf.String()
+	leafStart := binary.LittleEndian.Uint32([]byte(data[:4]))
+	mappingsStart := binary.LittleEndian.Uint32([]byte(data[4:8]))
+	pairsStart := binary.LittleEndian.Uint32([]byte(data[8:12]))
+	return normTable{
+		data:          data,
+		leafStart:     leafStart,
+		mappingsStart: mappingsStart,
+		pairsStart:    pairsStart,
+		mappings:      data[mappingsStart:pairsStart],
+		pairs:         data[pairsStart:],
+	}
+}
+
+func tableFor(ver version.Version) *normTable {
+	if !ver.Valid() {
+		panic(&xerrors.InternalError{
+			Op:  "unorm",
+			Err: fmt.Errorf("%w: %s", version.ErrUnsupported, ver),
+		})
+	}
+	normTablesOnce[ver].Do(func() {
+		normTables[ver] = decodeTable(tablesCompressed[ver])
+	})
+	return &normTables[ver]
+}
 
 // Form is a Unicode normalization form.
 type Form int
@@ -40,7 +99,7 @@ const (
 // and offset of the length-prefixed UTF-8 decomposition mapping.
 type property uint32
 
-func lookup(r rune) property {
+func (t *normTable) lookup(r rune) property {
 	if r < utf8.RuneSelf || r > utf8.MaxRune {
 		return 0
 	}
@@ -53,24 +112,29 @@ func lookup(r rune) property {
 		headerLen = 12
 		midStart  = headerLen + (utf8.MaxRune+1)>>topShift
 	)
-	midBlock := uint32(tables[headerLen+int(r>>topShift)])
+	midBlock := uint32(t.data[headerLen+int(r>>topShift)])
 	midOff := uint32(midStart) + (midBlock*midSize+uint32((r>>leafShift)&(midSize-1)))*2
-	leafBlock := uint32(binary.LittleEndian.Uint16([]byte(tables[midOff : midOff+2])))
-	leafOff := leafStart + (leafBlock*leafSize+uint32(r&(leafSize-1)))*4
-	return property(binary.LittleEndian.Uint32([]byte(tables[leafOff : leafOff+4])))
+	leafBlock := uint32(binary.LittleEndian.Uint16([]byte(t.data[midOff : midOff+2])))
+	leafOff := t.leafStart + (leafBlock*leafSize+uint32(r&(leafSize-1)))*4
+	return property(binary.LittleEndian.Uint32([]byte(t.data[leafOff : leafOff+4])))
 }
 
 // CombiningClass returns the canonical combining class of r.
 func CombiningClass(r rune) uint8 {
-	return uint8(lookup(r))
+	return CombiningClassVersion(version.Default(), r)
 }
 
-func (p property) mapping(form Form) string {
+// CombiningClassVersion returns the canonical combining class of r for the given Unicode version.
+func CombiningClassVersion(ver version.Version, r rune) uint8 {
+	return uint8(tableFor(ver).lookup(r))
+}
+
+func (t *normTable) mapping(p property, form Form) string {
 	offset := int(p >> 16)
 	if offset == 0 || (p&(1<<12) != 0 && (form == NFC || form == NFD)) {
 		return ""
 	}
-	return mappings[offset+1 : offset+1+int(mappings[offset])]
+	return t.mappings[offset+1 : offset+1+int(t.mappings[offset])]
 }
 
 func (p property) quickYes(form Form) bool {
@@ -79,10 +143,20 @@ func (p property) quickYes(form Form) bool {
 
 // BoundaryBefore reports whether normalization can split immediately before r.
 func BoundaryBefore(form Form, r rune) bool {
+	return BoundaryBeforeVersion(version.Default(), form, r)
+}
+
+// BoundaryBeforeVersion reports whether normalization can split immediately before r
+// for the given Unicode version.
+func BoundaryBeforeVersion(ver version.Version, form Form, r rune) bool {
+	return tableFor(ver).boundaryBefore(form, r)
+}
+
+func (t *normTable) boundaryBefore(form Form, r rune) bool {
 	//ekuma:bounded-loop follows single-rune Unicode decomposition chain (fixed depth <= 4)
 	for {
-		p := lookup(r)
-		s := p.mapping(form)
+		p := t.lookup(r)
+		s := t.mapping(p, form)
 		if s == "" {
 			return uint8(p) == 0 && (form == NFD || form == NFKD || p.quickYes(NFC))
 		}
@@ -102,7 +176,7 @@ const (
 )
 
 //ekuma:bounded-recursion bounded by Unicode canonical/compatibility decomposition depth (<= 4)
-func appendDecomposed(chars []normChar, r rune, form Form) []normChar {
+func appendDecomposed(t *normTable, chars []normChar, r rune, form Form) []normChar {
 	if index := r - hangulBase; 0 <= index && index < hangulCount {
 		chars = append(chars, newNormChar(lBase+index/(vCount*tCount), 0), newNormChar(vBase+index/tCount%vCount, 0))
 		if t := index % tCount; t != 0 {
@@ -110,20 +184,20 @@ func appendDecomposed(chars []normChar, r rune, form Form) []normChar {
 		}
 		return chars
 	}
-	p := lookup(r)
-	mapping := p.mapping(form)
+	p := t.lookup(r)
+	mapping := t.mapping(p, form)
 	if mapping == "" {
 		return append(chars, newNormChar(r, uint8(p)))
 	}
 	//ekuma:bounded-loop iterates single-rune Unicode decomposition mapping (<= maxDecompLen = 18)
 	for _, d := range mapping {
-		chars = appendDecomposed(chars, d, form)
+		chars = appendDecomposed(t, chars, d, form)
 	}
 	return chars
 }
 
-func primaryComposite(a, b rune) (rune, bool) {
-	if lookup(b).quickYes(NFC) {
+func (t *normTable) primaryComposite(a, b rune) (rune, bool) {
+	if t.lookup(b).quickYes(NFC) {
 		return 0, false
 	}
 	if l, v := a-lBase, b-vBase; 0 <= l && l < lCount && 0 <= v && v < vCount {
@@ -135,11 +209,11 @@ func primaryComposite(a, b rune) (rune, bool) {
 	key := uint64(a)<<21 | uint64(b)
 	// Each composition packs (a<<42 | b<<21 | composite) into a sorted uint64.
 	const size = 8
-	i, ok := sort.Find(len(pairs)/size, func(i int) int {
-		return cmp.Compare(key, binary.LittleEndian.Uint64([]byte(pairs[i*size:i*size+8]))>>21)
+	i, ok := sort.Find(len(t.pairs)/size, func(i int) int {
+		return cmp.Compare(key, binary.LittleEndian.Uint64([]byte(t.pairs[i*size:i*size+8]))>>21)
 	})
 	if !ok {
 		return 0, false
 	}
-	return rune(binary.LittleEndian.Uint64([]byte(pairs[i*size:i*size+8])) & (1<<21 - 1)), true
+	return rune(binary.LittleEndian.Uint64([]byte(t.pairs[i*size:i*size+8])) & (1<<21 - 1)), true
 }

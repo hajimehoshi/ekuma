@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -25,19 +26,41 @@ const pollRunes = 1 << 14
 // String returns the well-formed string s in the normalization form. poller, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
 func String(poller poll.Poller, form Form, s string) string {
-	out, _ := StringLimited(poller, form, s, math.MaxInt)
+	return StringVersion(poller, version.Default(), form, s)
+}
+
+// StringVersion returns the well-formed string s in the normalization form for the given Unicode
+// version.
+func StringVersion(poller poll.Poller, ver version.Version, form Form, s string) string {
+	out, _ := StringLimitedVersion(poller, ver, form, s, math.MaxInt)
 	return out
 }
 
 // StringLimited returns the well-formed string s in the normalization form, or false when the
 // result would exceed maxBytes bytes.
 func StringLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
-	out, ok := StringLimitedBacked(poller, form, s, maxBytes)
+	return StringLimitedVersion(poller, version.Default(), form, s, maxBytes)
+}
+
+// StringLimitedVersion returns the well-formed string s in the normalization form for the given
+// Unicode version, or false when the result would exceed maxBytes bytes.
+func StringLimitedVersion(poller poll.Poller, ver version.Version, form Form, s string, maxBytes int) (string, bool) {
+	out, ok := StringLimitedBackedVersion(poller, ver, form, s, maxBytes)
 	return out.Str, ok
 }
 
 // StringLimitedBacked is [StringLimited] returning a BackedString with the output's backing size.
 func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
+	return StringLimitedBackedVersion(poller, version.Default(), form, s, maxBytes)
+}
+
+// StringLimitedBackedVersion is [StringLimitedVersion] returning a BackedString with the output's
+// backing size.
+func StringLimitedBackedVersion(poller poll.Poller, ver version.Version, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
+	return stringLimitedBacked(poller, tableFor(ver), form, s, maxBytes)
+}
+
+func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
 		return wtf8.BackedString{}, false
 	}
@@ -51,10 +74,10 @@ func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) 
 	for {
 		n := len(s)
 		if n > chunk {
-			n = cut(poller, form, s)
+			n = cut(poller, t, form, s)
 		}
 		if n == len(s) && b.Cap() == 0 {
-			return normalizePartLimited(poller, form, s, maxBytes)
+			return normalizePartLimited(poller, t, form, s, maxBytes)
 		}
 		if b.Cap() == 0 {
 			b.Grow(min(len(s), maxBytes, chunk))
@@ -63,7 +86,7 @@ func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) 
 		if rem <= 0 {
 			return wtf8.BackedString{}, false
 		}
-		part, ok := normalizePartLimited(poller, form, s[:n], rem)
+		part, ok := normalizePartLimited(poller, t, form, s[:n], rem)
 		if !ok {
 			return wtf8.BackedString{}, false
 		}
@@ -87,8 +110,8 @@ func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) 
 // cut returns the offset of a boundary of the normalization form in s, which is longer than
 // chunk, other than its start: the last one in the boundaryWindow bytes before chunk, or else
 // the first one from chunk on, or len(s) when there is none.
-func cut(poller poll.Poller, form Form, s string) int {
-	if i := LastBoundary(form, s[:chunk]); i > 0 {
+func cut(poller poll.Poller, t *normTable, form Form, s string) int {
+	if i := lastBoundary(t, form, s[:chunk]); i > 0 {
 		return i
 	}
 	for i := chunk; i < len(s); i++ {
@@ -97,7 +120,7 @@ func cut(poller poll.Poller, form Form, s string) int {
 		}
 		if utf8.RuneStart(s[i]) {
 			r, _ := utf8.DecodeRuneInString(s[i:])
-			if BoundaryBefore(form, r) {
+			if t.boundaryBefore(form, r) {
 				return i
 			}
 		}
@@ -107,7 +130,7 @@ func cut(poller poll.Poller, form Form, s string) int {
 
 // normalizePartLimited returns the well-formed string s, which begins and ends at boundaries,
 // in the normalization form, or false when the result would exceed maxBytes bytes.
-func normalizePartLimited(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
+func normalizePartLimited(poller poll.Poller, t *normTable, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
 		return wtf8.BackedString{}, false
 	}
@@ -117,24 +140,34 @@ func normalizePartLimited(poller poll.Poller, form Form, s string, maxBytes int)
 	if maxBytes == 0 {
 		return wtf8.BackedString{}, false
 	}
-	if QuickCheck(poller, form, s) {
+	if quickCheck(poller, t, form, s) {
 		if len(s) > maxBytes {
 			return wtf8.BackedString{}, false
 		}
 		return wtf8.OwnedBackedString(s), true
 	}
-	return normalizeRunsLimited(poller, form, s, maxBytes)
+	return normalizeRunsLimited(poller, t, form, s, maxBytes)
 }
 
 // QuickCheck reports whether the Unicode quick check confirms that s is in form.
 func QuickCheck(poller poll.Poller, form Form, s string) bool {
+	return QuickCheckVersion(poller, version.Default(), form, s)
+}
+
+// QuickCheckVersion reports whether the Unicode quick check confirms that s is in form
+// for the given Unicode version.
+func QuickCheckVersion(poller poll.Poller, ver version.Version, form Form, s string) bool {
+	return quickCheck(poller, tableFor(ver), form, s)
+}
+
+func quickCheck(poller poll.Poller, t *normTable, form Form, s string) bool {
 	var last uint8
 	var n int
 	for _, r := range s {
 		if n++; poller != nil && n%pollRunes == 0 {
 			poller.Poll()
 		}
-		p := lookup(r)
+		p := t.lookup(r)
 		ccc := uint8(p)
 		if !p.quickYes(form) || ccc != 0 && ccc < last {
 			return false
@@ -146,12 +179,19 @@ func QuickCheck(poller poll.Poller, form Form, s string) bool {
 
 // QuickCheckRunes reports whether the Unicode quick check confirms that rs is in form.
 func QuickCheckRunes(poller poll.Poller, form Form, rs []rune) bool {
+	return QuickCheckRunesVersion(poller, version.Default(), form, rs)
+}
+
+// QuickCheckRunesVersion reports whether the Unicode quick check confirms that rs is in form
+// for the given Unicode version.
+func QuickCheckRunesVersion(poller poll.Poller, ver version.Version, form Form, rs []rune) bool {
+	t := tableFor(ver)
 	var last uint8
 	for i, r := range rs {
 		if poller != nil && i > 0 && i%pollRunes == 0 {
 			poller.Poll()
 		}
-		p := lookup(r)
+		p := t.lookup(r)
 		ccc := uint8(p)
 		if !p.quickYes(form) || ccc != 0 && ccc < last {
 			return false
@@ -181,7 +221,7 @@ func (c normChar) ccc() uint8 {
 
 // normalizeRunsLimited returns the well-formed string s in the normalization form by the algorithm
 // of UAX #15, or false when the result would exceed maxBytes bytes.
-func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
+func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	if maxBytes < 0 {
 		return wtf8.BackedString{}, false
 	}
@@ -210,7 +250,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 			chars = growNormChars(poller, chars, len(chars)+maxDecompLen)
 		}
 		prevLen := len(chars)
-		chars = appendDecomposed(chars, r, form)
+		chars = appendDecomposed(t, chars, r, form)
 		//ekuma:bounded-loop inner loop iterates single-rune decomposition (<= maxDecompLen = 18); outer loop polls
 		for _, c := range chars[prevLen:] {
 			if !composes {
@@ -232,7 +272,7 @@ func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int)
 	}
 	orderCanonically(poller, chars)
 	if composes {
-		chars = composeCanonically(poller, chars)
+		chars = composeCanonically(poller, t, chars)
 	}
 	var totalBytes int
 	for k, c := range chars {
@@ -502,7 +542,7 @@ func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 
 // composeCanonically applies the canonical composition algorithm of UAX #15 to the
 // canonically ordered decomposed characters chars, in place.
-func composeCanonically(poller poll.Poller, chars []normChar) []normChar {
+func composeCanonically(poller poll.Poller, t *normTable, chars []normChar) []normChar {
 	if len(chars) == 0 {
 		return chars
 	}
@@ -518,7 +558,7 @@ func composeCanonically(poller poll.Poller, chars []normChar) []normChar {
 			poller.Poll()
 		}
 		if lastCCC == 0 || lastCCC < int(c.ccc()) {
-			if r, ok := primaryComposite(chars[starter].r(), c.r()); ok {
+			if r, ok := t.primaryComposite(chars[starter].r(), c.r()); ok {
 				chars[starter] = newNormChar(r, chars[starter].ccc())
 				continue
 			}
@@ -543,13 +583,23 @@ const boundaryWindow = 256
 // bytes of s other than its start, or -1 when there is none. The parts of a string between its
 // boundaries normalize independently.
 func LastBoundary(form Form, s string) int {
+	return LastBoundaryVersion(version.Default(), form, s)
+}
+
+// LastBoundaryVersion returns the offset of the last boundary of the normalization form in the
+// last bytes of s other than its start for the given Unicode version, or -1 when there is none.
+func LastBoundaryVersion(ver version.Version, form Form, s string) int {
+	return lastBoundary(tableFor(ver), form, s)
+}
+
+func lastBoundary(t *normTable, form Form, s string) int {
 	end := max(1, len(s)-boundaryWindow)
 	//ekuma:bounded-loop bounded by boundaryWindow (256 bytes)
 	for i := len(s) - 1; i >= end; i-- {
 		// A boundary is before a whole character that cannot combine with what precedes it.
 		if utf8.RuneStart(s[i]) && utf8.FullRuneInString(s[i:]) {
 			r, _ := utf8.DecodeRuneInString(s[i:])
-			if BoundaryBefore(form, r) {
+			if t.boundaryBefore(form, r) {
 				return i
 			}
 		}
