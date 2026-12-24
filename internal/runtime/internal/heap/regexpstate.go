@@ -202,9 +202,6 @@ type legacyRegExpStatics struct {
 
 func RealmLegacyRegExpInput(r *RealmPart) Value { return r.legacyRegExp.input }
 func RealmSetLegacyRegExpInput(r *RealmPart, s Value) {
-	if s.IsString() {
-		s = r.CopyString(s)
-	}
 	r.legacyRegExp.input = s
 }
 func RealmLegacyRegExpMatch(r *RealmPart) (Value, LegacyRegExpMatch) {
@@ -212,9 +209,6 @@ func RealmLegacyRegExpMatch(r *RealmPart) (Value, LegacyRegExpMatch) {
 }
 
 func (r *RealmPart) setLegacyRegExpSubject(s Value) {
-	if s.IsString() {
-		s = r.CopyString(s)
-	}
 	l := &r.legacyRegExp
 	if !SameBits(l.input, s) {
 		l.input = s

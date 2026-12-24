@@ -140,11 +140,6 @@ func (r *RealmPart) NewBackedStringUnpolled(s wtf8.BackedString) Value {
 	return r.NewStringBackedUnpolled(wtf8.String(s.Str), s.Backing)
 }
 
-// CopyString returns the realm-independent string v.
-func (r *RealmPart) CopyString(v Value) Value {
-	return v
-}
-
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
 func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	v := r.NewString(s)

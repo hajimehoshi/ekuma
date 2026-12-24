@@ -29,7 +29,7 @@ func (cx *ExecutionContext) ToWellFormed(s heap.Value) heap.Value {
 	//ekuma:bounded-wtf8 valid UTF-8 from wtf8.ToValidUTF8
 	repaired := wtf8.String(wtf8.ToValidUTF8(cx, text))
 	if repaired == text {
-		return cx.CopyString(s)
+		return s
 	}
 	return cx.NewString(repaired)
 }
@@ -37,7 +37,7 @@ func (cx *ExecutionContext) ToWellFormed(s heap.Value) heap.Value {
 func (cx *ExecutionContext) toWellFormedShort(s heap.Value, data uint64, n int) heap.Value {
 	repaired := shortstrings.ToWellFormed(data)
 	if repaired == data {
-		return cx.CopyString(s)
+		return s
 	}
 	return heap.RealmPackedShortString(&cx.realm.realmPart, repaired, n)
 }
@@ -65,7 +65,7 @@ func (cx *ExecutionContext) mapASCII(s heap.Value, upper bool) (heap.Value, bool
 		mapped = shortstrings.ToLowerASCII(data)
 	}
 	if mapped == data {
-		return cx.CopyString(s), true
+		return s, true
 	}
 	if n == 1 {
 		return heap.Character(byte(mapped)), true

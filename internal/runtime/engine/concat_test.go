@@ -256,19 +256,19 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 	}
 }
 
-func TestCopyStringKeepsPrependChain(t *testing.T) {
+func TestCrossRealmPrependsReuseDeque(t *testing.T) {
 	src, _ := engine.NewExecutionContext(nil)
 	dst, _ := engine.NewExecutionContext(nil)
 	name := src.NewString("fn")
 	for range 10 {
-		name = dst.CopyString(src.Concat(src.NewString("bound "), name))
+		name = src.Concat(src.NewString("bound "), name)
 		src, dst = dst, src
 	}
 	deque := heap.DequeBuilder(heap.ValueRawObject(name))
 	if deque == nil {
 		t.Fatal("repeated cross-realm prepends did not build a deque string")
 	}
-	next := dst.CopyString(src.Concat(src.NewString("bound "), name))
+	next := src.Concat(src.NewString("bound "), name)
 	if heap.DequeBuilder(heap.ValueRawObject(next)) != deque {
 		t.Error("the next prepend did not reuse the builder")
 	}

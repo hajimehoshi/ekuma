@@ -148,9 +148,7 @@ func builtinExec(cx *engine.ExecutionContext, r *value.Object, s value.Value) va
 		nprops = 4
 	} else if n == 0 {
 		_, matched, literal := r.RegExpLiteral()
-		if literal {
-			matched = cx.CopyString(matched)
-		} else {
+		if !literal {
 			matched = cx.Quiet().LastMatchCapture(s, caps, 0)
 		}
 		return value.ObjectValue(cx.NewLiteralMatchResult(matched, index, s))
@@ -759,7 +757,7 @@ func regExpStringIteratorStep(cx *engine.ExecutionContext, _ value.Value, st *re
 
 func regExpMatchAll(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	r := thisObject(cx, this, "RegExp.prototype[Symbol.matchAll]")
-	s := cx.CopyString(cx.ToStringValue(arg(args, 0)))
+	s := cx.ToStringValue(arg(args, 0))
 	var flags value.Value
 	var matcher *value.Object
 	if src, m, ok := quiet.UnmodifiedPattern(cx.Quiet(), r); ok {
@@ -822,7 +820,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []va
 	}
 	if bits, n, ok := v.PackedShortString(); ok {
 		if n == 0 {
-			return cx.CopyString(v)
+			return v
 		}
 		if bits&0x8080808080808080 == 0 {
 			if c0 := byte(bits); !(c0 >= '0' && c0 <= '9' || c0 >= 'A' && c0 <= 'Z' || c0 >= 'a' && c0 <= 'z') {
@@ -835,7 +833,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []va
 					}
 				}
 				if unchanged {
-					return cx.CopyString(v)
+					return v
 				}
 			}
 		}
@@ -843,7 +841,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this value.Value, args []va
 	if escaped, changed := regExpEscape(cx, v.String()); changed {
 		return cx.NewBackedString(escaped)
 	}
-	return cx.CopyString(v)
+	return v
 }
 
 type regexpStringIterator struct {
@@ -1195,7 +1193,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 		flagsVal := getFlags(cx, rx)
 		flags := flagsVal.String()
 		unicodeMatching = wtf8.IndexByte(cx, flags, 'u') >= 0 || wtf8.IndexByte(cx, flags, 'v') >= 0
-		newFlags := cx.CopyString(flagsVal)
+		newFlags := flagsVal
 		if wtf8.IndexByte(cx, flags, 'y') < 0 {
 			newFlags = cx.Concat(flagsVal, cx.SharedString("y"))
 		}

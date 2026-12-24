@@ -176,7 +176,7 @@ func listFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args
 		var val value.Value
 		if part.Type == "element" {
 			typ = elemType
-			val = cx.CopyString(elemVals[part.Index])
+			val = elemVals[part.Index]
 		} else {
 			checkStringLength(cx, len(part.Value))
 			val = cx.NewString(part.Value)

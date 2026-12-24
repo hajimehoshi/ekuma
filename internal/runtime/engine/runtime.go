@@ -1148,7 +1148,7 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 	}
 	var nameVal heap.Value
 	if prefix == bytecode.NamePrefixNone && !k.IsSymbol() {
-		nameVal = cx.CopyString(cx.ToStringValue(k))
+		nameVal = cx.ToStringValue(k)
 		if nameVal.StringByteLength() > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}

@@ -580,7 +580,7 @@ func segmenterResolvedOptions(cx *engine.ExecutionContext, this value.Value, arg
 func segmenterSegment(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	sd, _ := value.IntlData(this).(*segmenterData)
 	requireSegmenter(cx, sd, "segment")
-	str := cx.CopyString(cx.ToStringValue(arg(args, 0)))
+	str := cx.ToStringValue(arg(args, 0))
 	return value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.String())))
 }
 

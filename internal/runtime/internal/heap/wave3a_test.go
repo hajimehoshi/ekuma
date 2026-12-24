@@ -11,21 +11,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
-func TestCopyStringAllocs(t *testing.T) {
-	r1, r2 := heap.NewTestTwoRealms()
-
-	short := heap.RealmShortString(r1, "hello")
-	copied := r2.CopyString(short)
-	if copied.String() != "hello" {
-		t.Fatalf("CopyString(short) = %q, want \"hello\"", copied.String())
-	}
-	if allocs := testing.AllocsPerRun(100, func() {
-		_ = r2.CopyString(short)
-	}); allocs != 0 {
-		t.Errorf("CopyString(short) allocs = %v, want 0", allocs)
-	}
-}
-
 func TestDisplayBigIntLarge(t *testing.T) {
 	for _, bitLen := range []int{4097, 4098, 4099, 4100, 8192} {
 		for _, neg := range []bool{false, true} {

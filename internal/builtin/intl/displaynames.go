@@ -139,7 +139,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		return newString(cx, name)
 	case dn.fallback == "code":
 		if wtf8.Equal(cx, wtf8.FromASCII(code), codeVal.String()) {
-			return cx.CopyString(codeVal)
+			return codeVal
 		}
 		if codeBacked.Backing > 0 {
 			return newBackedString(cx, codeBacked)

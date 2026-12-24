@@ -1100,7 +1100,7 @@ func errorConstructor(cx *engine.ExecutionContext, this value.Value, args []valu
 	}
 	var msgVal value.Value
 	if !msgArg.IsUndefined() {
-		msgVal = cx.CopyString(cx.ToStringValue(msgArg))
+		msgVal = cx.ToStringValue(msgArg)
 		cx.Define(e, cx.Key(value.KeyMessage), msgVal, value.FlagsHidden)
 	}
 	if optArg.IsObject() && cx.HasProperty(optArg.Object(), value.NamedKey(cx.Key(value.KeyCause))) {
@@ -1146,13 +1146,13 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 	var nameVal value.Value
 	name := wtf8.String("Error")
 	if n := cx.GetV(value.ObjectValue(o), cx.Key(value.KeyName)); !n.IsUndefined() {
-		nameVal = cx.CopyString(cx.ToStringValue(n))
+		nameVal = cx.ToStringValue(n)
 		name = nameVal.String()
 	}
 	var msgVal value.Value
 	var msg wtf8.String
 	if m := cx.GetV(value.ObjectValue(o), cx.Key(value.KeyMessage)); !m.IsUndefined() {
-		msgVal = cx.CopyString(cx.ToStringValue(m))
+		msgVal = cx.ToStringValue(m)
 		msg = msgVal.String()
 	}
 	switch {

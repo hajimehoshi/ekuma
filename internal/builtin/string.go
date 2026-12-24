@@ -199,7 +199,7 @@ func stringConstructor(cx *engine.ExecutionContext, this value.Value, args []val
 		if cx.GetNewTarget() == nil && args[0].IsSymbol() {
 			return symbolToString(cx, args[0], nil)
 		}
-		s = cx.CopyString(cx.ToStringValue(args[0]))
+		s = cx.ToStringValue(args[0])
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
 		return value.ObjectValue(cx.NewStringObject(s, cx.GetPrototypeFromConstructor(nt, value.IntrinsicStringPrototype)))
@@ -857,11 +857,11 @@ func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value
 		}
 	}
 	if s.IsASCII() {
-		return cx.CopyString(s)
+		return s
 	}
 	str := s.String()
 	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, form, string(str)) {
-		return cx.CopyString(s)
+		return s
 	}
 	return cx.NewBackedString(mapLimited(cx, str, normalizations[form]))
 }
@@ -1152,7 +1152,7 @@ func stringMatchNative(name string, key value.WellKnownSymbol) engine.NativeFunc
 }
 
 func stringIteratorMethod(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	s := cx.CopyString(thisStringValue(cx, this, "[Symbol.iterator]"))
+	s := thisStringValue(cx, this, "[Symbol.iterator]")
 	return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.String())))
 }
 
@@ -1331,7 +1331,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 	str := string(s.String())
 	first := firstASCIICaseChange(cx, str, toUpper)
 	if first < 0 {
-		return cx.CopyString(s)
+		return s
 	}
 	if len(str) <= 256 {
 		var buf [256]byte
@@ -1377,7 +1377,7 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 		orig := s.String()
 		mapped := mapLimited(cx, orig, m)
 		if len(orig) <= mapChunk && mapped.Str == string(orig) {
-			return cx.CopyString(s)
+			return s
 		}
 		return cx.NewBackedString(mapped)
 	}

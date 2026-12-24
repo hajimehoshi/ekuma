@@ -126,12 +126,6 @@ func shadowRealmImportRejected(cx *engine.ExecutionContext, this value.Value, ar
 // getWrappedValue implements GetWrappedValue creating any wrapped function in dst while
 // inspecting a callable value v in its source realm src.
 func getWrappedValue(cx *engine.ExecutionContext, dst, src engine.RealmRef, v value.Value) value.Value {
-	if v.IsString() {
-		dst.Enter(func(dcx *engine.ExecutionContext) {
-			v = dcx.CopyString(v)
-		})
-		return v
-	}
 	if !v.IsObject() {
 		return v
 	}
@@ -166,9 +160,7 @@ func wrappedFunctionCreate(dst, src engine.RealmRef, target *value.Object) *valu
 	var f *value.Object
 	dst.Enter(func(dcx *engine.ExecutionContext) {
 		f = dcx.NewNativeWithState("", 0, nativeWrappedFunction, target)
-		if name.IsString() {
-			name = dcx.CopyString(name)
-		} else {
+		if !name.IsString() {
 			name = dcx.NewString("")
 		}
 		dcx.Define(f, dcx.Key(value.KeyLength), value.Number(length), value.FlagConfigurable)

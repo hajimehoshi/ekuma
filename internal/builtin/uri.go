@@ -63,7 +63,7 @@ func globalDecodeURI(cx *engine.ExecutionContext, this value.Value, args []value
 	if decoded, changed := uriDecode(cx, s.String(), uriReserved+"#"); changed {
 		return decoded
 	}
-	return cx.CopyString(s)
+	return s
 }
 
 func globalDecodeURIComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -71,7 +71,7 @@ func globalDecodeURIComponent(cx *engine.ExecutionContext, this value.Value, arg
 	if decoded, changed := uriDecode(cx, s.String(), ""); changed {
 		return decoded
 	}
-	return cx.CopyString(s)
+	return s
 }
 
 func globalEncodeURI(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -79,7 +79,7 @@ func globalEncodeURI(cx *engine.ExecutionContext, this value.Value, args []value
 	if encoded, changed := uriEncode(cx, s.String(), &uriEncodeSet); changed {
 		return encoded
 	}
-	return cx.CopyString(s)
+	return s
 }
 
 func globalEncodeURIComponent(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -87,7 +87,7 @@ func globalEncodeURIComponent(cx *engine.ExecutionContext, this value.Value, arg
 	if encoded, changed := uriEncode(cx, s.String(), &uriComponentSet); changed {
 		return encoded
 	}
-	return cx.CopyString(s)
+	return s
 }
 
 func globalEscape(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -99,7 +99,7 @@ func globalUnescape(cx *engine.ExecutionContext, this value.Value, args []value.
 	if unescaped, changed := unescape(cx, s.String()); changed {
 		return unescaped
 	}
-	return cx.CopyString(s)
+	return s
 }
 
 func throwURIError(cx *engine.ExecutionContext, msg string) {

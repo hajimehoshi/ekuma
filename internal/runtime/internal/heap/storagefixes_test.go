@@ -318,7 +318,7 @@ func TestSparseIndexCacheReleasedOnInvalidationAndSweepStale(t *testing.T) {
 	})
 }
 
-func TestCopyStringPreservesSliceBackingLen(t *testing.T) {
+func TestCrossRealmSubstringDetachesLargeBacking(t *testing.T) {
 	realmA, realmB := heap.NewTestTwoRealms()
 	big := realmA.NewString(wtf8.String(strings.Repeat("a", 32768)))
 	// Substring <= 4096 bytes detaches immediately.
@@ -330,12 +330,11 @@ func TestCopyStringPreservesSliceBackingLen(t *testing.T) {
 	if !heap.SharesStringBacking(big, mid) {
 		t.Fatal("expected mid to share backing with big")
 	}
-	copied := realmB.CopyString(mid)
 	// Taking a 5000-byte substring (> 4096, > 16384/4, <= 32768/4) in realmB must detach because
-	// backingLen=32768 was preserved.
-	sub := realmB.Substring(copied, 0, 5000)
+	// mid records backingLen=32768.
+	sub := realmB.Substring(mid, 0, 5000)
 	if heap.SharesStringBacking(big, sub) {
-		t.Error("5000-byte substring after CopyString still shares 32768-byte backing buffer")
+		t.Error("5000-byte substring in another realm still shares 32768-byte backing buffer")
 	}
 }
 
