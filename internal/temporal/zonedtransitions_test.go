@@ -232,6 +232,7 @@ func FuzzTemporalZonedTransitions(f *testing.F) {
 	f.Add([]byte{2, 4, 11, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0}, int32(-1800), int32(86400))
 	f.Add([]byte{3, 0, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0}, int32(-120), int32(7200))
 	f.Add([]byte{4, 0, 4, 1, 16, 2, 0, 3, 15, 4, 1, 5, 14, 0}, int32(-86400), int32(259200))
+	f.Add([]byte("1X0\x130\x13208"), int32(-3600), int32(90048))
 
 	f.Fuzz(func(t *testing.T, cfg []byte, rel1, rel2 int32) {
 		if len(cfg) > 64 {
@@ -271,16 +272,27 @@ func FuzzTemporalZonedTransitions(f *testing.F) {
 
 		// Check whether the zone has transitions in opposite directions (a forward jump
 		// followed by a backward jump can make an earlier wall-clock time occur
-		// chronologically after a later wall-clock time).
+		// chronologically after a later wall-clock time), and track the total offset span
+		// and cumulative forward shift.
+		minOff, maxOff := int64(sz.initial), int64(sz.initial)
+		var totalForward int64
 		var hasForward, hasBackward bool
 		prevOff := int64(sz.initial)
 		for _, tr := range sz.transitions {
-			if int64(tr.offset) > prevOff {
+			off := int64(tr.offset)
+			if off < minOff {
+				minOff = off
+			}
+			if off > maxOff {
+				maxOff = off
+			}
+			if off > prevOff {
 				hasForward = true
-			} else if int64(tr.offset) < prevOff {
+				totalForward += off - prevOff
+			} else if off < prevOff {
 				hasBackward = true
 			}
-			prevOff = int64(tr.offset)
+			prevOff = off
 		}
 		hasReversing := hasForward && hasBackward
 
@@ -406,24 +418,18 @@ func FuzzTemporalZonedTransitions(f *testing.F) {
 		}
 
 		// 4. Until / Since / Add / Subtract algebraic round-trip invariants.
-		// Check whether the synthetic zone has an extreme (>24h) offset jump
-		// that can legitimately trigger Temporal's "inconsistent offsets" RangeError.
-		extremeJump := false
-		prevOff = int64(sz.initial)
-		for _, tr := range sz.transitions {
-			diff := int64(tr.offset) - prevOff
-			if diff > 86400 || diff < -86400 {
-				extremeJump = true
-				break
-			}
-			prevOff = int64(tr.offset)
-		}
+		// DifferenceZonedDateTime allows at most maxCorrection = 2 days of local-date
+		// adjustment before returning RangeError ("the time zone has inconsistent offsets").
+		// When the total offset span exceeds 24h, or when reversing transitions allow
+		// compatible gap shifts to push the effective offset delta past 24h, exhausting
+		// maxCorrection is valid per specification.
+		canExhaustCorrection := maxOff-minOff > 86400 || (hasReversing && maxOff-minOff+totalForward > 86400)
 		for _, largest := range []temporal.Unit{temporal.UnitHour, temporal.UnitDay, temporal.UnitMonth, temporal.UnitYear} {
 			dur, err := temporal.DifferenceZonedDateTimeWithRounding(
 				ns1, ns2, tz, "iso8601", largest, 1, temporal.UnitNanosecond, temporal.RoundTrunc,
 			)
 			if err != nil {
-				if extremeJump && largest != temporal.UnitHour {
+				if canExhaustCorrection && largest != temporal.UnitHour {
 					assertRangeError(t, "DifferenceZonedDateTimeWithRounding extreme jump", err)
 					continue
 				}
