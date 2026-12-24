@@ -16,10 +16,16 @@
   abbreviations or offsets after space-separated date-time strings (such as
   `1979-01-11 08:00 GMT`), hyphen-separated month dates (such as `01-Jan-2000`), two-part slash
   dates with a separate year (`01/01 2000`), and three-digit legacy UTC offsets (`GMT-123`).
-- Ekuma's generated Unicode tables (including JavaScript identifier tables and `internal/unorm`)
-  pin Unicode 17.0.0, while some `RegExp` character property and case helpers and `Intl` character
-  classification checks use Go's standard library `unicode` package (which also targets Unicode
-  17.0.0 in Go 1.27).
+- Unicode identifiers, `RegExp` properties and case folding, `String` case mapping and
+  normalization, and `Intl` character classification and segmentation use Ekuma's bundled
+  Unicode tables rather than Go's standard library `unicode` package at runtime. By default,
+  each VM uses the build toolchain's `unicode.Version` clamped to Ekuma's highest supported
+  version. `NewVM` with `VMOptions.UnicodeVersion` (and `ParseUnboundScriptWithOptions` /
+  `ParseUnboundModuleWithOptions` with `ParseOptions.UnicodeVersion`) selects any version
+  reported by `SupportedUnicodeVersions` per VM; binding an unbound script or module to a VM
+  with a different Unicode version panics. Supported Unicode versions track Ekuma's supported
+  Go versions (`go.mod`'s minimum Go version onward), and older Unicode versions may be dropped
+  when `go.mod`'s minimum Go version is raised.
 - Built-in IANA time zone and link tables track a pinned tzdata release, while transition rules
   come from the host OS or Go's `time.LoadLocation` (`zoneinfo`) source. With `GOOS=js`, the host's
   `Intl.DateTimeFormat` must also recognize the zone, and local `Date` operations use the

@@ -25,13 +25,35 @@ type UnboundScript struct {
 	s *engine.UnboundScript
 }
 
+// ParseOptions configures [ParseUnboundScriptWithOptions] and [ParseUnboundModuleWithOptions].
+type ParseOptions struct {
+	// UnicodeVersion selects the Unicode Standard version used while parsing.
+	// The zero value uses the build toolchain's unicode.Version, clamped to
+	// Ekuma's highest supported version.
+	UnicodeVersion UnicodeVersion
+}
+
 // ParseUnboundScript parses src as the source text of a script, as [Realm.ParseScript] does,
 // but for no particular VM. The parsed script may retain slices of src; pass strings.Clone(src)
 // to release a larger backing string. The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, error) {
+	return ParseUnboundScriptWithOptions(ctx, name, src, nil)
+}
+
+// ParseUnboundScriptWithOptions is like [ParseUnboundScript], configured with opts.
+// A nil opts is treated as the zero value.
+func ParseUnboundScriptWithOptions(ctx context.Context, name, src string, opts *ParseOptions) (*UnboundScript, error) {
+	var o ParseOptions
+	if opts != nil {
+		o = *opts
+	}
+	ver, err := resolveUnicodeVersion(o.UnicodeVersion)
+	if err != nil {
+		return nil, err
+	}
 	s, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundScript, error) {
-		return engine.ParseUnboundScript(poller, name, src)
+		return engine.ParseUnboundScriptVersion(poller, ver, name, src)
 	})
 	if err != nil {
 		return nil, err

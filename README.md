@@ -126,7 +126,10 @@ an internal operation fails with `*ekuma.InternalError`, or a host callback pani
 
 - Parsed scripts can be evaluated repeatedly. Redeclaring a top-level `let`, `const`, or `class`
   throws a SyntaxError. To reuse parsing across VMs, use `ParseUnboundScript` or
-  `ParseUnboundModule` and bind the result in each VM.
+  `ParseUnboundModule` (or `ParseUnboundScriptWithOptions` / `ParseUnboundModuleWithOptions`)
+  and bind the result in each VM with the same Unicode version.
+- `NewVM` configures a VM with `VMOptions` (such as a per-VM `UnicodeVersion`). The zero value
+  of `VM` uses the build toolchain's Unicode version clamped to Ekuma's highest supported version.
 - `VM.SetModuleLoader` supplies a synchronous loader for static and dynamic imports.
   `Module.Evaluate` returns a promise. Synthetic modules expose host-provided values.
 - `VM.NewRealm` creates a global object with its own built-ins. Realms in a VM share values,
@@ -210,8 +213,10 @@ and [coverage inventory](internal/icutest/upstream-inventory.md).
 - `Date`, `Temporal`, and `Intl.DateTimeFormat` use the local time zone by default. IANA time zone
   and link tables track a pinned tzdata release, while transition rules come from the host OS or
   Go's `zoneinfo` source.
-- Generated Unicode tables use Unicode 17.0.0. Some character classification and case helpers
-  use Go's `unicode` package.
+- Unicode identifiers, regular expression properties and case folding, string case mapping and
+  normalization, and `Intl` character classification and segmentation default to the build
+  toolchain's `unicode.Version`, clamped to Ekuma's highest supported Unicode version. Use
+  `NewVM` with `VMOptions.UnicodeVersion` to select a supported version per VM.
 - Without [Intl](#intl), `Temporal` supports only the `iso8601` calendar, and locale-sensitive
   string and formatting methods use locale-independent fallbacks.
 - A BigInt has at most 2^30 bits. A `RegExp` match whose backtracking state exceeds a fixed limit

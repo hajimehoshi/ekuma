@@ -139,7 +139,8 @@ func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, err
 // BindScript returns the script of u for r: the script that [Realm.ParseScript] of r returns
 // for the name and source text of u. Binding takes no context and always runs to completion;
 // the context of [ParseUnboundScript] covers only the parse of u.
-// BindScript panics when u is nil or a zero-value [UnboundScript].
+// BindScript panics when u is nil, a zero-value [UnboundScript], or parsed with a different
+// Unicode version than the VM.
 func (r *Realm) BindScript(u *UnboundScript) *Script {
 	cx := r.context()
 	if u == nil || u.s == nil {
@@ -174,7 +175,8 @@ func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, err
 }
 
 // BindModule creates a fresh module record of u in r.
-// BindModule panics when u is nil or a zero-value [UnboundModule].
+// BindModule panics when u is nil, a zero-value [UnboundModule], or parsed with a different
+// Unicode version than the VM.
 func (r *Realm) BindModule(u *UnboundModule) *Module {
 	cx := r.context()
 	if u == nil || u.m == nil {

@@ -46,8 +46,22 @@ type UnboundModule struct {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
+	return ParseUnboundModuleWithOptions(ctx, name, src, nil)
+}
+
+// ParseUnboundModuleWithOptions is like [ParseUnboundModule], configured with opts.
+// A nil opts is treated as the zero value.
+func ParseUnboundModuleWithOptions(ctx context.Context, name, src string, opts *ParseOptions) (*UnboundModule, error) {
+	var o ParseOptions
+	if opts != nil {
+		o = *opts
+	}
+	ver, err := resolveUnicodeVersion(o.UnicodeVersion)
+	if err != nil {
+		return nil, err
+	}
 	m, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundModule, error) {
-		return engine.ParseUnboundModule(poller, name, src)
+		return engine.ParseUnboundModuleVersion(poller, ver, name, src)
 	})
 	if err != nil {
 		return nil, err

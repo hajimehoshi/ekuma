@@ -23,6 +23,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -34,14 +35,27 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
+// VMOptions configures a [VM] created by [NewVM].
+type VMOptions struct {
+	// UnicodeVersion selects the Unicode Standard version used by the VM.
+	// The zero value uses the build toolchain's unicode.Version, clamped to
+	// Ekuma's highest supported version.
+	// Supported Unicode versions track Ekuma's supported Go versions (from
+	// go.mod's minimum Go version onward); older Unicode versions may be
+	// dropped when go.mod's minimum Go version is raised.
+	UnicodeVersion UnicodeVersion
+}
+
 // VM is a JavaScript virtual machine with the standard built-in objects.
 // The zero value is ready to use. A VM must not be copied after first use.
 // Discard the VM after a context stops a call, an [*InternalError], or a host
 // callback that panics or calls [runtime.Goexit]. Further calls panic.
 // A VM and its values and realms must not be used from more than one goroutine at a time.
 type VM struct {
-	noCopy         noCopy
-	inPureCallback bool
+	noCopy            noCopy
+	inPureCallback    bool
+	unicodeVersion    version.Version
+	hasUnicodeVersion bool
 
 	e *engine.Host
 
@@ -139,6 +153,24 @@ func (vm *VM) checkReentry() {
 	}
 }
 
+// NewVM creates a new [VM] configured with opts. A nil opts is treated as the zero value.
+func NewVM(opts *VMOptions) (*VM, error) {
+	var o VMOptions
+	if opts != nil {
+		o = *opts
+	}
+	ver, err := resolveUnicodeVersion(o.UnicodeVersion)
+	if err != nil {
+		return nil, err
+	}
+	vm := &VM{
+		unicodeVersion:    ver,
+		hasUnicodeVersion: true,
+	}
+	vm.initIfNeeded()
+	return vm, nil
+}
+
 // initIfNeeded initializes vm or checks that it can still be used.
 func (vm *VM) initIfNeeded() {
 	if vm == nil {
@@ -146,7 +178,10 @@ func (vm *VM) initIfNeeded() {
 	}
 	vm.checkReentry()
 	if vm.e == nil {
-		cx, host := engine.NewExecutionContext(vm)
+		cx, host := engine.NewExecutionContextWithOptions(vm, engine.AgentOptions{
+			UnicodeVersion:    vm.unicodeVersion,
+			HasUnicodeVersion: vm.hasUnicodeVersion,
+		})
 		vm.e = host
 		vm.interrupts = &interruptRequests{}
 		builtin.Install(cx)
