@@ -26,7 +26,7 @@ import (
 )
 
 func fetch(ver unicodeversion.Version, path string) []string {
-	b, err := datafile.ReadUnicodeVersion(ver, path)
+	b, err := datafile.ReadUnicode(ver, path)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -22,14 +22,9 @@ type Stream struct {
 	pace  poll.Pacer
 }
 
-// NewStream preserves lone surrogates and targets size bytes per input chunk.
-func NewStream(form Form, input wtf8.String, size int) Stream {
-	return NewStreamVersion(unicodeversion.Default(), form, input, size)
-}
-
-// NewStreamVersion preserves lone surrogates and targets size bytes per input chunk
-// for the given Unicode version.
-func NewStreamVersion(ver unicodeversion.Version, form Form, input wtf8.String, size int) Stream {
+// NewStream preserves lone surrogates and targets size bytes per input chunk
+// for Unicode version ver.
+func NewStream(ver unicodeversion.Version, form Form, input wtf8.String, size int) Stream {
 	return Stream{
 		ver:   ver,
 		table: tableFor(ver),
@@ -71,7 +66,7 @@ func (s *Stream) Next(p poll.Poller) Span {
 			s.pace.Steps(p, n)
 			if !wtf8.IsASCII(part) {
 				part = wtf8.MapWellFormed(p, part, func(p poll.Poller, text string) string {
-					return StringVersion(p, s.ver, s.form, text)
+					return String(p, s.ver, s.form, text)
 				})
 			}
 			return Span{

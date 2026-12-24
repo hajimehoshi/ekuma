@@ -85,7 +85,7 @@ func (c *Collator) SortKey(p poll.Poller, s wtf8.String) []byte {
 	}
 	end()
 	if c.strength == StrengthIdentical {
-		s = wtf8.MapWellFormed(p, s, func(p poll.Poller, v string) string { return unorm.String(p, unorm.NFD, v) })
+		s = wtf8.MapWellFormed(p, s, func(p poll.Poller, v string) string { return unorm.String(p, c.ver, unorm.NFD, v) })
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
 			s = s[n:]

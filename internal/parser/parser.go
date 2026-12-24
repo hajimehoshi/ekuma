@@ -110,15 +110,9 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 	return parseProgram(src, &opts, true)
 }
 
-// IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await],
-// calling poller periodically for cancellation checks.
-func IsPropertyName(poller poll.Poller, src wtf8.String) bool {
-	return IsPropertyNameVersion(poller, unicodeversion.Default(), src)
-}
-
-// IsPropertyNameVersion reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await]
+// IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await]
 // under Unicode version ver, calling poller periodically for cancellation checks.
-func IsPropertyNameVersion(poller poll.Poller, ver unicodeversion.Version, src wtf8.String) bool {
+func IsPropertyName(poller poll.Poller, ver unicodeversion.Version, src wtf8.String) bool {
 	return isPropertyName(src, &Options{
 		Poll:              poller,
 		UnicodeVersion:    ver,

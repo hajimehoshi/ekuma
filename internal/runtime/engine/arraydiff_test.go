@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 type arrayStepKind uint8
@@ -341,7 +342,7 @@ func runArrayDiffScenario(t testing.TB, sc arrayScenario) {
 	initSrc := fmt.Sprintf("%s\nfastArr = %s;\nrefBase = %s;\nrefArr = new Proxy(refBase, {});\n[fastArr, refBase];",
 		prelude, arrayInitExpr(sc.initKind), arrayInitExpr(sc.initKind))
 
-	uInit, err := engine.ParseUnboundScript(nil, "arraydiff_init.js", initSrc)
+	uInit, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "arraydiff_init.js", initSrc)
 	if err != nil {
 		t.Fatalf("ParseUnboundScript(init) failed: %v\nsource:\n%s", err, initSrc)
 	}
@@ -366,7 +367,7 @@ func runArrayDiffScenario(t testing.TB, sc arrayScenario) {
 
 		execOne := func(expr string) (heap.Value, error) {
 			src := fmt.Sprintf(`(function() { "use strict"; return (%s); })();`, expr)
-			u, err := engine.ParseUnboundScript(nil, "step.js", src)
+			u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "step.js", src)
 			if err != nil {
 				t.Fatalf("ParseUnboundScript(step %d) failed: %v\nsource:\n%s", idx, err, src)
 			}

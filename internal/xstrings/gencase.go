@@ -24,7 +24,7 @@ import (
 )
 
 func records(ver unicodeversion.Version, name string) iter.Seq[[]string] {
-	data, err := datafile.ReadUnicodeVersion(ver, "ucd/"+name)
+	data, err := datafile.ReadUnicode(ver, "ucd/"+name)
 	if err != nil {
 		log.Fatal(err)
 	}

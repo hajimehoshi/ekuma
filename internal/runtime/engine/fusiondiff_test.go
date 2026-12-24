@@ -23,6 +23,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -222,7 +223,7 @@ func newSlowRefContext(tb testing.TB) *engine.ExecutionContext {
 
 func assertFusionDiff(tb testing.TB, cxFast, cxQuiet, cxRef, cxUnopt *engine.ExecutionContext, src string) {
 	tb.Helper()
-	u, err := engine.ParseUnboundScript(nil, "fusion_diff.js", src)
+	u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "fusion_diff.js", src)
 	if err != nil {
 		tb.Fatalf("ParseUnboundScript failed: %v\nsource:\n%s", err, src)
 	}
@@ -1422,7 +1423,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		Fwd.prototype.init = function(x) { this.x = x; };
 		({ unroll, post, chain, propAdd, mulAdd, mulSub, clone, leaf, retProp, Simple, Fwd });
 	`
-	u, err := engine.ParseUnboundScript(nil, "strip.js", src)
+	u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "strip.js", src)
 	if err != nil {
 		t.Fatal(err)
 	}

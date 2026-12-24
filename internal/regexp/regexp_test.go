@@ -17,6 +17,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -26,7 +27,7 @@ func mustCompile(t *testing.T, pattern, flags wtf8.String) *regexp.Regexp {
 	if err != nil {
 		t.Fatalf("ParseFlags(%q): %v", flags, err)
 	}
-	re, err := regexp.Compile(nil, pattern, f)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), pattern, f)
 	if err != nil {
 		t.Fatalf("Compile(%q, %q): %v", pattern, flags, err)
 	}
@@ -249,7 +250,7 @@ func TestSyntaxErrors(t *testing.T) {
 	for _, tc := range tests {
 		f, err := regexp.ParseFlags(tc.flags)
 		if err == nil {
-			_, err = regexp.Compile(nil, tc.pattern, f)
+			_, err = regexp.Compile(nil, unicodeversion.Default(), tc.pattern, f)
 		}
 		if !errors.Is(err, regexp.ErrSyntax) {
 			t.Errorf("/%.40s/%s: got %v, want a syntax error", tc.pattern, tc.flags, err)
@@ -267,8 +268,8 @@ func TestManyDuplicateNames(t *testing.T) {
 		fmt.Fprintf(&b, "(?<g>a%d)", i)
 	}
 	alts := wtf8.String(b.String())
-	vErr := regexp.Validate(nil, alts, "")
-	_, cErr := regexp.Compile(nil, alts, 0)
+	vErr := regexp.Validate(nil, unicodeversion.Default(), alts, "")
+	_, cErr := regexp.Compile(nil, unicodeversion.Default(), alts, 0)
 	if vErr != nil {
 		t.Errorf("Validate(groups in different alternatives): got %v, want nil", vErr)
 	}
@@ -276,8 +277,8 @@ func TestManyDuplicateNames(t *testing.T) {
 		t.Errorf("groups in different alternatives: Validate=%v, Compile=%v", vErr, cErr)
 	}
 	dup := "(?:" + alts + ")(?<g>b)"
-	vErr = regexp.Validate(nil, dup, "")
-	_, cErr = regexp.Compile(nil, dup, 0)
+	vErr = regexp.Validate(nil, unicodeversion.Default(), dup, "")
+	_, cErr = regexp.Compile(nil, unicodeversion.Default(), dup, 0)
 	if !errors.Is(vErr, regexp.ErrSyntax) {
 		t.Errorf("Validate(group after alternatives): got %v, want a syntax error", vErr)
 	}
@@ -348,10 +349,10 @@ func FuzzValidate(f *testing.F) {
 	f.Fuzz(func(t *testing.T, pattern string) {
 		p := wtf8.FromValidUTF8(nil, pattern)
 		for _, flags := range flagSets {
-			got := regexp.Validate(nil, p, flags)
+			got := regexp.Validate(nil, unicodeversion.Default(), p, flags)
 			fl, want := regexp.ParseFlags(flags)
 			if want == nil {
-				_, want = regexp.Compile(nil, p, fl)
+				_, want = regexp.Compile(nil, unicodeversion.Default(), p, fl)
 			}
 			if !sameError(got, want) {
 				t.Errorf("Validate(%.40q, %q): got %v, want %v", pattern, flags, got, want)
@@ -405,7 +406,7 @@ func TestCompilePoll(t *testing.T) {
 					}
 				}
 			}()
-			regexp.Compile(p, tc.pattern, tc.flags)
+			regexp.Compile(p, unicodeversion.Default(), tc.pattern, tc.flags)
 		}()
 		if p.n != 1 {
 			t.Errorf("/%.24s.../: Poll was called %d times, want 1", tc.pattern, p.n)
@@ -420,7 +421,7 @@ func TestCompilePoll(t *testing.T) {
 				}
 			}
 		}()
-		regexp.Validate(p, wtf8.String(strings.Repeat("a", 1<<20)), "")
+		regexp.Validate(p, unicodeversion.Default(), wtf8.String(strings.Repeat("a", 1<<20)), "")
 	}()
 	if p.n != 1 {
 		t.Errorf("Validate: Poll was called %d times, want 1", p.n)
@@ -928,11 +929,11 @@ func FuzzRequiredLiteral(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			re, err := regexp.Compile(nil, p, fl)
+			re, err := regexp.Compile(nil, unicodeversion.Default(), p, fl)
 			if err != nil {
 				continue
 			}
-			ref, err := regexp.Compile(nil, "(?:"+p+`)|[^\s\S]`, fl)
+			ref, err := regexp.Compile(nil, unicodeversion.Default(), "(?:"+p+`)|[^\s\S]`, fl)
 			if err != nil {
 				continue
 			}
@@ -1204,7 +1205,7 @@ func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
 	for range depth {
 		b.WriteString(")+")
 	}
-	re, err := regexp.Compile(nil, wtf8.String(b.String()), 0)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), wtf8.String(b.String()), 0)
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
@@ -1218,7 +1219,7 @@ func TestFirstSetSkipsAfterAnyAndPolls(t *testing.T) {
 	// Many large Unicode classes after an "any" branch (lookahead) or in an optional sequence
 	// should compile cleanly and invoke poll proportionally.
 	pat := wtf8.String(`(?:(?=a)|` + strings.Repeat(`\p{L}|`, 40) + `z)`)
-	re, err := regexp.Compile(nil, pat, regexp.FlagUnicode)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicode)
 	if err != nil {
 		t.Fatalf("Compile(alt) failed: %v", err)
 	}
@@ -1229,7 +1230,7 @@ func TestFirstSetSkipsAfterAnyAndPolls(t *testing.T) {
 
 	seqPat := wtf8.String(strings.Repeat(`\p{L}?`, 200))
 	var p tickPoller
-	if _, err := regexp.Compile(&p, seqPat, regexp.FlagUnicode); err != nil {
+	if _, err := regexp.Compile(&p, unicodeversion.Default(), seqPat, regexp.FlagUnicode); err != nil {
 		t.Fatalf("Compile(seq) failed: %v", err)
 	}
 	if p.n < 4 {
@@ -1476,7 +1477,7 @@ func FuzzMaxStack(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			re, err := regexp.Compile(nil, p, fl)
+			re, err := regexp.Compile(nil, unicodeversion.Default(), p, fl)
 			if err != nil {
 				continue
 			}
@@ -1568,8 +1569,8 @@ func TestUnicodeSetsStringPropertyLimit(t *testing.T) {
 	// Repeating \p{RGI_Emoji} past the node/instruction limit fails cleanly with a syntax error
 	// in both Validate and Compile.
 	pat := wtf8.String(strings.Repeat(`\p{RGI_Emoji}`, 200))
-	vErr := regexp.Validate(nil, pat, "v")
-	_, cErr := regexp.Compile(nil, pat, regexp.FlagUnicodeSets)
+	vErr := regexp.Validate(nil, unicodeversion.Default(), pat, "v")
+	_, cErr := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicodeSets)
 	if !errors.Is(cErr, regexp.ErrSyntax) {
 		t.Errorf("Compile(repeated RGI_Emoji) error = %v, want ErrSyntax", cErr)
 	}
@@ -1634,8 +1635,8 @@ func TestValidateCompileSizeParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseFlags(%q): %v", tc.flags, err)
 			}
-			vErr := regexp.Validate(nil, tc.pattern, tc.flags)
-			_, cErr := regexp.Compile(nil, tc.pattern, f)
+			vErr := regexp.Validate(nil, unicodeversion.Default(), tc.pattern, tc.flags)
+			_, cErr := regexp.Compile(nil, unicodeversion.Default(), tc.pattern, f)
 			if tc.wantErr {
 				if !errors.Is(cErr, regexp.ErrSyntax) {
 					t.Errorf("Compile error = %v, want ErrSyntax", cErr)
@@ -1654,7 +1655,7 @@ func TestClassCompactionAllocations(t *testing.T) {
 	allocs := func(n int) float64 {
 		pattern := wtf8.String("[" + strings.Repeat("a", n))
 		return testing.AllocsPerRun(1, func() {
-			if _, err := regexp.Compile(nil, pattern, 0); err == nil {
+			if _, err := regexp.Compile(nil, unicodeversion.Default(), pattern, 0); err == nil {
 				t.Error("unterminated class compiled successfully")
 			}
 		})
@@ -1668,7 +1669,7 @@ func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 	for _, flags := range []regexp.Flags{regexp.FlagUnicode, regexp.FlagUnicodeSets} {
 		pat := wtf8.String("[" + strings.Repeat(`\p{CWCM}`, 2000) + "]")
 		var p tickPoller
-		re, err := regexp.Compile(&p, pat, flags)
+		re, err := regexp.Compile(&p, unicodeversion.Default(), pat, flags)
 		if err != nil {
 			t.Fatalf("Compile(flags=%s) failed: %v", flags, err)
 		}
@@ -1691,7 +1692,7 @@ func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 		var got any
 		func() {
 			defer func() { got = recover() }()
-			_, _ = regexp.Compile(&cp, pat, flags)
+			_, _ = regexp.Compile(&cp, unicodeversion.Default(), pat, flags)
 		}()
 		if got != stop {
 			t.Errorf("Compile(flags=%s) cancel recover = %v, want %v", flags, got, stop)
@@ -1843,7 +1844,7 @@ func TestMatcherReleaseClearsPollerAndCaps(t *testing.T) {
 
 func TestUnicodeSetsRepeatedSubtractAndWholeLiteral(t *testing.T) {
 	pat := wtf8.String(`[\p{RGI_Emoji}` + strings.Repeat("--a", 200) + `]`)
-	if err := regexp.Validate(nil, pat, "v"); err != nil {
+	if err := regexp.Validate(nil, unicodeversion.Default(), pat, "v"); err != nil {
 		t.Fatalf("Validate(%q) failed: %v", pat[:32], err)
 	}
 	re := mustCompile(t, pat, "v")
@@ -2088,7 +2089,7 @@ func TestNestedAltDispatchOverflow(t *testing.T) {
 		return wtf8.String(strings.Repeat(`(?:a|b*c|c1|d|e|f|g|h`, depth) + body + strings.Repeat(`)`, depth))
 	}
 	var shallow tickPoller
-	re, err := regexp.Compile(&shallow, pattern(1), regexp.FlagUnicodeSets)
+	re, err := regexp.Compile(&shallow, unicodeversion.Default(), pattern(1), regexp.FlagUnicodeSets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2104,7 +2105,7 @@ func TestNestedAltDispatchOverflow(t *testing.T) {
 			t.Errorf("Compile at depth %d polls more than twice as often as at depth 1 (%d polls)", depth, shallow.n)
 		}
 	}()
-	if _, err := regexp.Compile(&stopAtPoller{n: 2 * shallow.n}, pattern(depth), regexp.FlagUnicodeSets); err != nil {
+	if _, err := regexp.Compile(&stopAtPoller{n: 2 * shallow.n}, unicodeversion.Default(), pattern(depth), regexp.FlagUnicodeSets); err != nil {
 		t.Error(err)
 	}
 }
@@ -2112,7 +2113,7 @@ func TestNestedAltDispatchOverflow(t *testing.T) {
 // TestFoldedPropertyClassesPoll checks that closing classes over case equivalence polls.
 func TestFoldedPropertyClassesPoll(t *testing.T) {
 	var p tickPoller
-	if _, err := regexp.Compile(&p, wtf8.String(strings.Repeat(`\p{L}`, 1000)), regexp.FlagUnicode|regexp.FlagIgnoreCase); err != nil {
+	if _, err := regexp.Compile(&p, unicodeversion.Default(), wtf8.String(strings.Repeat(`\p{L}`, 1000)), regexp.FlagUnicode|regexp.FlagIgnoreCase); err != nil {
 		t.Fatal(err)
 	}
 	if p.n < 10 {

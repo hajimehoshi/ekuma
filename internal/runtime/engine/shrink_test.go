@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -423,7 +424,7 @@ func TestIdleOpenUpvalsShrink(t *testing.T) {
 func TestIdleRegExpMatcherShrink(t *testing.T) {
 	cx := newTestContext(t)
 	m := heap.SpaceRegExpMatcher(engine.SpaceOf(cx))
-	re, err := regexp.Compile(nil, wtf8.String(strings.Repeat("(a)", 300)+"z"), 0)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), wtf8.String(strings.Repeat("(a)", 300)+"z"), 0)
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}

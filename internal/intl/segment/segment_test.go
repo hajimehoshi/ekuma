@@ -72,7 +72,7 @@ func TestBoundaries(t *testing.T) {
 	} {
 		rs := []rune(tc.in)
 		var got []string
-		bs := segment.Boundaries(nil, tc.g, rs, "")
+		bs := segment.Boundaries(nil, unicodeversion.Default(), tc.g, rs, "")
 		for i := 1; i < len(bs); i++ {
 			got = append(got, string(rs[bs[i-1].Index():bs[i].Index()]))
 		}
@@ -130,7 +130,7 @@ func TestIsWordLike(t *testing.T) {
 			want: false,
 		},
 	} {
-		bs := segment.Boundaries(nil, segment.Word, []rune(tc.in), "")
+		bs := segment.Boundaries(nil, unicodeversion.Default(), segment.Word, []rune(tc.in), "")
 		if len(bs) != 2 {
 			t.Errorf("got %d segments for %q, want 1", len(bs)-1, tc.in)
 			continue
@@ -180,7 +180,7 @@ func TestBoundariesLongRuns(t *testing.T) {
 			want: []int32{0, 2*n + 3},
 		},
 	} {
-		if got := segment.Boundaries(nil, tc.g, tc.in, ""); !slices.EqualFunc(got, tc.want, func(b segment.Boundary, i int32) bool {
+		if got := segment.Boundaries(nil, unicodeversion.Default(), tc.g, tc.in, ""); !slices.EqualFunc(got, tc.want, func(b segment.Boundary, i int32) bool {
 			return b.Index() == i
 		}) {
 			t.Errorf("%s: got %d boundaries, want %d", tc.name, len(got), len(tc.want))
@@ -198,7 +198,7 @@ func TestBoundariesPoll(t *testing.T) {
 				t.Errorf("Boundaries did not stop")
 			}
 		}()
-		segment.Boundaries(poll.Func(func() { panic(stop{}) }), g, []rune(input), "")
+		segment.Boundaries(poll.Func(func() { panic(stop{}) }), unicodeversion.Default(), g, []rune(input), "")
 	}
 	t.Run("sentence", func(t *testing.T) {
 		check(t, segment.Sentence, strings.Repeat(" ", 1<<20))
@@ -222,7 +222,7 @@ func TestBoundariesPoll(t *testing.T) {
 		var polls int
 		bs := segment.Boundaries(poll.Func(func() {
 			polls++
-		}), segment.Word, rs, "en")
+		}), unicodeversion.Default(), segment.Word, rs, "en")
 		if len(bs) != 2 || bs[0].Index() != 0 || bs[1].Index() != int32(len(rs)) {
 			t.Errorf("Boundaries(large single word) = %v, want [0 %d]", bs, len(rs))
 		}
@@ -235,7 +235,7 @@ func TestBoundariesPoll(t *testing.T) {
 func TestVersionDifferences(t *testing.T) {
 	split := func(ver unicodeversion.Version, g segment.Granularity, s string) []string {
 		rs := []rune(s)
-		bs := segment.BoundariesVersion(nil, ver, g, rs, "")
+		bs := segment.Boundaries(nil, ver, g, rs, "")
 		var out []string
 		for i := 1; i < len(bs); i++ {
 			out = append(out, string(rs[bs[i-1].Index():bs[i].Index()]))
@@ -291,11 +291,11 @@ func TestVersionDifferences(t *testing.T) {
 		}
 	}
 
-	// SafeBreakVersion reflects per-version Grapheme_Cluster_Break properties.
-	if !segment.SafeBreakVersion(unicodeversion.V17_0_0, segment.Grapheme, 'a', 0x05c8) {
-		t.Error("SafeBreakVersion(17.0.0, Grapheme, 'a', U+05C8) = false, want true")
+	// SafeBreak reflects per-version Grapheme_Cluster_Break properties.
+	if !segment.SafeBreak(unicodeversion.V17_0_0, segment.Grapheme, 'a', 0x05c8) {
+		t.Error("SafeBreak(17.0.0, Grapheme, 'a', U+05C8) = false, want true")
 	}
-	if segment.SafeBreakVersion(unicodeversion.V18_0_0, segment.Grapheme, 'a', 0x05c8) {
-		t.Error("SafeBreakVersion(18.0.0, Grapheme, 'a', U+05C8) = true, want false")
+	if segment.SafeBreak(unicodeversion.V18_0_0, segment.Grapheme, 'a', 0x05c8) {
+		t.Error("SafeBreak(18.0.0, Grapheme, 'a', U+05C8) = true, want false")
 	}
 }

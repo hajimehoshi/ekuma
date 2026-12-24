@@ -31,7 +31,7 @@ func TestToLowerCasePollsFinalSigmaContext(t *testing.T) {
 	} {
 		polls := 0
 		// Only the sigma is mapped, so the polls come from reading its context.
-		got := xstrings.ToLowerCase(poll.Func(func() { polls++ }), tc.s, 1, 3)
+		got := xstrings.ToLowerCase(poll.Func(func() { polls++ }), unicodeversion.Default(), tc.s, 1, 3)
 		if got != tc.want {
 			t.Errorf("ToLowerCase(%q...) = %q, want %q", tc.s[:3], got, tc.want)
 		}
@@ -43,48 +43,48 @@ func TestToLowerCasePollsFinalSigmaContext(t *testing.T) {
 
 func TestCaseVersionDifferences(t *testing.T) {
 	// U+0277 (LATIN SMALL LETTER CLOSED OMEGA) gained uppercase U+A7DD in Unicode 18.0.0.
-	if got := xstrings.ToUpperCaseVersion(nil, unicodeversion.V17_0_0, "\u0277"); got != "\u0277" {
-		t.Errorf("ToUpperCaseVersion(17.0.0, U+0277) = %+q, want %+q", got, "\u0277")
+	if got := xstrings.ToUpperCase(nil, unicodeversion.V17_0_0, "\u0277"); got != "\u0277" {
+		t.Errorf("ToUpperCase(17.0.0, U+0277) = %+q, want %+q", got, "\u0277")
 	}
-	if got := xstrings.ToUpperCaseVersion(nil, unicodeversion.V18_0_0, "\u0277"); got != "\ua7dd" {
-		t.Errorf("ToUpperCaseVersion(18.0.0, U+0277) = %+q, want %+q", got, "\ua7dd")
+	if got := xstrings.ToUpperCase(nil, unicodeversion.V18_0_0, "\u0277"); got != "\ua7dd" {
+		t.Errorf("ToUpperCase(18.0.0, U+0277) = %+q, want %+q", got, "\ua7dd")
 	}
-	if got := xstrings.ToUpperCaseBackedVersion(nil, unicodeversion.V18_0_0, "\u0277").Str; got != "\ua7dd" {
-		t.Errorf("ToUpperCaseBackedVersion(18.0.0, U+0277) = %+q, want %+q", got, "\ua7dd")
+	if got := xstrings.ToUpperCaseBacked(nil, unicodeversion.V18_0_0, "\u0277").Str; got != "\ua7dd" {
+		t.Errorf("ToUpperCaseBacked(18.0.0, U+0277) = %+q, want %+q", got, "\ua7dd")
 	}
 
 	// U+A7DD (LATIN CAPITAL LETTER CLOSED OMEGA) maps to U+0277 in Unicode 18.0.0 only.
 	const capOmega = "\ua7dd"
-	if got := xstrings.ToLowerCaseVersion(nil, unicodeversion.V17_0_0, capOmega, 0, len(capOmega)); got != capOmega {
-		t.Errorf("ToLowerCaseVersion(17.0.0, U+A7DD) = %+q, want %+q", got, capOmega)
+	if got := xstrings.ToLowerCase(nil, unicodeversion.V17_0_0, capOmega, 0, len(capOmega)); got != capOmega {
+		t.Errorf("ToLowerCase(17.0.0, U+A7DD) = %+q, want %+q", got, capOmega)
 	}
-	if got := xstrings.ToLowerCaseVersion(nil, unicodeversion.V18_0_0, capOmega, 0, len(capOmega)); got != "\u0277" {
-		t.Errorf("ToLowerCaseVersion(18.0.0, U+A7DD) = %+q, want %+q", got, "\u0277")
+	if got := xstrings.ToLowerCase(nil, unicodeversion.V18_0_0, capOmega, 0, len(capOmega)); got != "\u0277" {
+		t.Errorf("ToLowerCase(18.0.0, U+A7DD) = %+q, want %+q", got, "\u0277")
 	}
-	if got := xstrings.ToLowerCaseBackedVersion(nil, unicodeversion.V18_0_0, capOmega, 0, len(capOmega)).Str; got != "\u0277" {
-		t.Errorf("ToLowerCaseBackedVersion(18.0.0, U+A7DD) = %+q, want %+q", got, "\u0277")
+	if got := xstrings.ToLowerCaseBacked(nil, unicodeversion.V18_0_0, capOmega, 0, len(capOmega)).Str; got != "\u0277" {
+		t.Errorf("ToLowerCaseBacked(18.0.0, U+A7DD) = %+q, want %+q", got, "\u0277")
 	}
 
 	// U+A7DD is Cased in Unicode 18.0.0, not in 17.0.0.
-	if xstrings.EndsWithCasedLetterVersion(nil, unicodeversion.V17_0_0, capOmega) {
-		t.Error("EndsWithCasedLetterVersion(17.0.0, U+A7DD) = true, want false")
+	if xstrings.EndsWithCasedLetter(nil, unicodeversion.V17_0_0, capOmega) {
+		t.Error("EndsWithCasedLetter(17.0.0, U+A7DD) = true, want false")
 	}
-	if !xstrings.EndsWithCasedLetterVersion(nil, unicodeversion.V18_0_0, capOmega) {
-		t.Error("EndsWithCasedLetterVersion(18.0.0, U+A7DD) = false, want true")
+	if !xstrings.EndsWithCasedLetter(nil, unicodeversion.V18_0_0, capOmega) {
+		t.Error("EndsWithCasedLetter(18.0.0, U+A7DD) = false, want true")
 	}
-	if xstrings.StartsWithCasedLetterVersion(nil, unicodeversion.V17_0_0, capOmega) {
-		t.Error("StartsWithCasedLetterVersion(17.0.0, U+A7DD) = true, want false")
+	if xstrings.StartsWithCasedLetter(nil, unicodeversion.V17_0_0, capOmega) {
+		t.Error("StartsWithCasedLetter(17.0.0, U+A7DD) = true, want false")
 	}
-	if !xstrings.StartsWithCasedLetterVersion(nil, unicodeversion.V18_0_0, capOmega) {
-		t.Error("StartsWithCasedLetterVersion(18.0.0, U+A7DD) = false, want true")
+	if !xstrings.StartsWithCasedLetter(nil, unicodeversion.V18_0_0, capOmega) {
+		t.Error("StartsWithCasedLetter(18.0.0, U+A7DD) = false, want true")
 	}
 
 	// U+05C8 is Case_Ignorable in Unicode 18.0.0, so Final_Sigma sees the preceding 'A' in 18.0.0 only.
 	const finalSigmaInput = "A\u05c8Σ"
-	if got := xstrings.ToLowerCaseVersion(nil, unicodeversion.V17_0_0, finalSigmaInput, 0, len(finalSigmaInput)); got != "a\u05c8σ" {
-		t.Errorf("ToLowerCaseVersion(17.0.0, %+q) = %+q, want %+q", finalSigmaInput, got, "a\u05c8σ")
+	if got := xstrings.ToLowerCase(nil, unicodeversion.V17_0_0, finalSigmaInput, 0, len(finalSigmaInput)); got != "a\u05c8σ" {
+		t.Errorf("ToLowerCase(17.0.0, %+q) = %+q, want %+q", finalSigmaInput, got, "a\u05c8σ")
 	}
-	if got := xstrings.ToLowerCaseVersion(nil, unicodeversion.V18_0_0, finalSigmaInput, 0, len(finalSigmaInput)); got != "a\u05c8ς" {
-		t.Errorf("ToLowerCaseVersion(18.0.0, %+q) = %+q, want %+q", finalSigmaInput, got, "a\u05c8ς")
+	if got := xstrings.ToLowerCase(nil, unicodeversion.V18_0_0, finalSigmaInput, 0, len(finalSigmaInput)); got != "a\u05c8ς" {
+		t.Errorf("ToLowerCase(18.0.0, %+q) = %+q, want %+q", finalSigmaInput, got, "a\u05c8ς")
 	}
 }

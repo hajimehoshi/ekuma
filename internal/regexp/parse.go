@@ -1112,11 +1112,11 @@ func combine(hi, lo rune) rune {
 }
 
 func isIDStart(ver unicodeversion.Version, c rune) bool {
-	return c == '$' || c == '_' || IsIDStartVersion(ver, c)
+	return c == '$' || c == '_' || IsIDStart(ver, c)
 }
 
 func isIDContinue(ver unicodeversion.Version, c rune) bool {
-	return c == '$' || c == 0x200C || c == 0x200D || IsIDContinueVersion(ver, c)
+	return c == '$' || c == 0x200C || c == 0x200D || IsIDContinue(ver, c)
 }
 
 func hexVal(c rune) int {

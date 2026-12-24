@@ -172,8 +172,8 @@ func TestUnicodeChecksums(t *testing.T) {
 	}
 }
 
-func TestReadUnicodeVersionInvalid(t *testing.T) {
-	if _, err := datafile.ReadUnicodeVersion(unicodeversion.Count, "ucd/UnicodeData.txt"); !errors.Is(err, unicodeversion.ErrUnsupported) {
-		t.Errorf("ReadUnicodeVersion(Count, ...) err = %v, want %v", err, unicodeversion.ErrUnsupported)
+func TestReadUnicodeInvalid(t *testing.T) {
+	if _, err := datafile.ReadUnicode(unicodeversion.Count, "ucd/UnicodeData.txt"); !errors.Is(err, unicodeversion.ErrUnsupported) {
+		t.Errorf("ReadUnicode(Count, ...) err = %v, want %v", err, unicodeversion.ErrUnsupported)
 	}
 }

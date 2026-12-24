@@ -100,7 +100,7 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 			continue
 		}
 		var marks greekDiacritics
-		d := unorm.StringVersion(cx, ver, unorm.NFD, s[i:i+size])
+		d := unorm.String(cx, ver, unorm.NFD, s[i:i+size])
 		r, baseSize := utf8.DecodeRuneInString(d)
 		//ekuma:bounded-loop iterates over NFD combining marks of a single rune (<= 4 marks); outer loop polls
 		for _, mark := range d[baseSize:] {
@@ -129,7 +129,7 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 		}
 		// The disjunctive ή ("or") keeps its accent when it stands alone.
 		keepAccent := upper == 'Η' && marks.accent != noMark && marks.iotaSubscripts == 0 &&
-			!xstrings.EndsWithCasedLetterVersion(cx, ver, s[:i]) && !xstrings.StartsWithCasedLetterVersion(cx, ver, s[end:])
+			!xstrings.EndsWithCasedLetter(cx, ver, s[:i]) && !xstrings.StartsWithCasedLetter(cx, ver, s[end:])
 		m.writeDefault(cx, i)
 		marks.writeUpper(cx, m, upper, keepAccent)
 		m.start = end

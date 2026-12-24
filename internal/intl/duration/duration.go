@@ -152,7 +152,7 @@ func NewFormatter(o Options) *Formatter {
 	return &Formatter{
 		o:       o,
 		baseNum: number.NewFormatter(&no),
-		listFmt: list.NewFormatterVersion(ver, o.Locale, "unit", style),
+		listFmt: list.NewFormatter(ver, o.Locale, "unit", style),
 	}
 }
 

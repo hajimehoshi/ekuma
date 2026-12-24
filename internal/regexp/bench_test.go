@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -31,7 +32,7 @@ func BenchmarkMatch(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		re, err := regexp.Compile(nil, c.pattern, f)
+		re, err := regexp.Compile(nil, unicodeversion.Default(), c.pattern, f)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func BenchmarkMatch(b *testing.B) {
 func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 	pattern := wtf8.String(strings.Repeat("q", 50000) + "a")
 	input := wtf8.String(strings.Repeat("q", 100000))
-	re, err := regexp.Compile(nil, pattern, regexp.FlagIgnoreCase)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), pattern, regexp.FlagIgnoreCase)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 func BenchmarkCompileRGI_Emoji(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := regexp.Compile(nil, `\p{RGI_Emoji}`, regexp.FlagUnicodeSets); err != nil {
+		if _, err := regexp.Compile(nil, unicodeversion.Default(), `\p{RGI_Emoji}`, regexp.FlagUnicodeSets); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -177,7 +178,7 @@ func TestSkipLongAndNoASCIIStart(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			re, err := regexp.Compile(nil, tc.pattern, tc.flags)
+			re, err := regexp.Compile(nil, unicodeversion.Default(), tc.pattern, tc.flags)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +211,7 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 		{"range", `[0-9]z`},
 		{"noASCII", `[\u0100-\uFFFF]\d`},
 	} {
-		re, err := regexp.Compile(nil, tc.pattern, 0)
+		re, err := regexp.Compile(nil, unicodeversion.Default(), tc.pattern, 0)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -233,7 +234,7 @@ func BenchmarkCompileUnicodePropertyClass(b *testing.B) {
 		b.Run(string(pat), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := regexp.Compile(nil, pat, regexp.FlagUnicode); err != nil {
+				if _, err := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicode); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -254,7 +255,7 @@ func BenchmarkCompileComplementedCaseFold(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := regexp.Compile(nil, tc.pattern, tc.flags); err != nil {
+				if _, err := regexp.Compile(nil, unicodeversion.Default(), tc.pattern, tc.flags); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -288,7 +289,7 @@ func BenchmarkLargeAlternationDispatch(b *testing.B) {
 		{name: "plain", flags: 0},
 		{name: "ignorecase", flags: regexp.FlagIgnoreCase},
 	} {
-		re, err := regexp.Compile(nil, pat, tc.flags)
+		re, err := regexp.Compile(nil, unicodeversion.Default(), pat, tc.flags)
 		if err != nil {
 			b.Fatal(err)
 		}

@@ -119,13 +119,8 @@ func (t *normTable) lookup(r rune) property {
 	return property(binary.LittleEndian.Uint32([]byte(t.data[leafOff : leafOff+4])))
 }
 
-// CombiningClass returns the canonical combining class of r.
-func CombiningClass(r rune) uint8 {
-	return CombiningClassVersion(unicodeversion.Default(), r)
-}
-
-// CombiningClassVersion returns the canonical combining class of r for the given Unicode version.
-func CombiningClassVersion(ver unicodeversion.Version, r rune) uint8 {
+// CombiningClass returns the canonical combining class of r for Unicode version ver.
+func CombiningClass(ver unicodeversion.Version, r rune) uint8 {
 	return uint8(tableFor(ver).lookup(r))
 }
 
@@ -141,14 +136,9 @@ func (p property) quickYes(form Form) bool {
 	return p&(1<<(8+form)) == 0
 }
 
-// BoundaryBefore reports whether normalization can split immediately before r.
-func BoundaryBefore(form Form, r rune) bool {
-	return BoundaryBeforeVersion(unicodeversion.Default(), form, r)
-}
-
-// BoundaryBeforeVersion reports whether normalization can split immediately before r
-// for the given Unicode version.
-func BoundaryBeforeVersion(ver unicodeversion.Version, form Form, r rune) bool {
+// BoundaryBefore reports whether normalization can split immediately before r
+// for Unicode version ver.
+func BoundaryBefore(ver unicodeversion.Version, form Form, r rune) bool {
 	return tableFor(ver).boundaryBefore(form, r)
 }
 

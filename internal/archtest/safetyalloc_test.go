@@ -909,7 +909,6 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 
 		unboundedTargets := map[types.Object]string{
 			lookupFunc("internal/unorm", "String"):                                 "unorm.String",
-			lookupFunc("internal/unorm", "StringVersion"):                          "unorm.StringVersion",
 			lookupFunc("internal/wtf8", "MapWellFormed"):                           "wtf8.MapWellFormed",
 			lookupMethod("internal/intl/number", "Formatter", "Format"):            "(*number.Formatter).Format",
 			lookupMethod("internal/intl/number", "Formatter", "FormatWithOptions"): "(*number.Formatter).FormatWithOptions",

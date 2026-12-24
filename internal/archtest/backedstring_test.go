@@ -60,13 +60,13 @@ var backedStringStrAllow = map[string]string{
 	"runtime/internal/heap.Error.Error":                       "clones error stack string for Go error interface",
 	"runtime/internal/heap.RealmPart.NewBackedString":         "BackedString-to-Value constructor itself",
 	"runtime/internal/heap.RealmPart.NewBackedStringUnpolled": "poll-free BackedString-to-Value constructor itself",
-	"unorm.StringLimitedVersion":                              "string-returning wrapper around StringLimitedBackedVersion",
+	"unorm.StringLimited":                                     "string-returning wrapper around StringLimitedBacked",
 	"wtf8.BackedString.Slice":                                 "BackedString.Slice implementation itself",
 	"wtf8.FromValidUTF8":                                      "string-returning wrapper around FromValidUTF8Backed",
 	"wtf8.FromValidUTF8BackedString":                          "BackedString UTF-8 repair helper itself",
 	"wtf8.MapWellFormedLimited":                               "copies mapped chunk into Builder",
-	"xstrings.ToLowerCaseVersion":                             "string-returning wrapper around mapCase",
-	"xstrings.ToUpperCaseVersion":                             "string-returning wrapper around mapCase",
+	"xstrings.ToLowerCase":                                    "string-returning wrapper around mapCase",
+	"xstrings.ToUpperCase":                                    "string-returning wrapper around mapCase",
 }
 
 // builderStringCtorAllow lists functions audited to pass strings.Builder.String() or

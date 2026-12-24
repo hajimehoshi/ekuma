@@ -40,7 +40,7 @@ func TestStringInSteps(t *testing.T) {
 			want: "e\u0301가fid\u0323\u0307",
 		},
 	} {
-		if got := unorm.String(nil, tc.form, s); got != strings.Repeat(tc.want, count) {
+		if got := unorm.String(nil, unicodeversion.Default(), tc.form, s); got != strings.Repeat(tc.want, count) {
 			t.Errorf("form %v: incorrect normalization across chunks", tc.form)
 		}
 	}
@@ -64,7 +64,7 @@ func TestStringLongRun(t *testing.T) {
 		},
 	} {
 		var polls int
-		got := unorm.String(poll.Func(func() { polls++ }), tc.form, s+"b")
+		got := unorm.String(poll.Func(func() { polls++ }), unicodeversion.Default(), tc.form, s+"b")
 		if got != tc.want+"b" {
 			t.Errorf("form %v: got %d bytes, want %d", tc.form, len(got), len(tc.want)+1)
 		}
@@ -79,7 +79,7 @@ func TestCombiningMarkAtChunkBoundary(t *testing.T) {
 	// below moves across the chunk boundary and composes with the A.
 	const end = "A\u0315\u1acf"
 	prefix := strings.Repeat("x", (1<<16)-len(end))
-	got := unorm.String(nil, unorm.NFC, prefix+end+"\u0323")
+	got := unorm.String(nil, unicodeversion.Default(), unorm.NFC, prefix+end+"\u0323")
 	if want := prefix + "Ạ\u1acf\u0315"; got != want {
 		t.Errorf("normalized suffix = %+q, want %+q", strings.TrimPrefix(got, prefix), strings.TrimPrefix(want, prefix))
 	}
@@ -93,7 +93,7 @@ func TestLastBoundaryWindow(t *testing.T) {
 		t.Fatalf("len(tail) = %d, want 256", len(tail))
 	}
 	s := "xxxxxxxxxx" + tail
-	if got, want := unorm.LastBoundary(unorm.NFD, s), 10; got != want {
+	if got, want := unorm.LastBoundary(unicodeversion.Default(), unorm.NFD, s), 10; got != want {
 		t.Errorf("LastBoundary = %d, want %d", got, want)
 	}
 }
@@ -102,10 +102,10 @@ func TestStringExpandingMultiChunk(t *testing.T) {
 	const count = 100_000
 	s := strings.Repeat("é", count)
 	want := strings.Repeat("e\u0301", count)
-	if got := unorm.String(nil, unorm.NFD, s); got != want {
+	if got := unorm.String(nil, unicodeversion.Default(), unorm.NFD, s); got != want {
 		t.Errorf("NFD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
 	}
-	if got := unorm.String(nil, unorm.NFKD, s); got != want {
+	if got := unorm.String(nil, unicodeversion.Default(), unorm.NFKD, s); got != want {
 		t.Errorf("NFKD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
 	}
 }
@@ -115,7 +115,7 @@ func TestOrderCanonicallyPollsWithoutBoundary(t *testing.T) {
 	// must still poll across the starters and short combining runs.
 	s := strings.Repeat("\u1161\u0301\u0323", 1<<14)
 	var polls int
-	got := unorm.String(poll.Func(func() { polls++ }), unorm.NFC, s)
+	got := unorm.String(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFC, s)
 	want := strings.Repeat("\u1161\u0323\u0301", 1<<14)
 	if got != want {
 		t.Fatalf("normalized string mismatch: got %d bytes, want %d", len(got), len(want))
@@ -132,7 +132,7 @@ func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	prefix := strings.Repeat("a", (1<<16)-1)
 	suffix := "b" + strings.Repeat("\u0344", 1<<17)
 	var polls int
-	if _, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, prefix+suffix, len(prefix)); ok {
+	if _, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFD, prefix+suffix, len(prefix)); ok {
 		t.Errorf("StringLimited succeeded when suffix exceeded maxBytes")
 	}
 	if polls > 4 {
@@ -140,7 +140,7 @@ func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	}
 
 	// Exact maxBytes with no remaining suffix must still succeed.
-	got, ok := unorm.StringLimited(nil, unorm.NFD, prefix+"b", len(prefix)+1)
+	got, ok := unorm.StringLimited(nil, unicodeversion.Default(), unorm.NFD, prefix+"b", len(prefix)+1)
 	if !ok {
 		t.Errorf("StringLimited failed at exact maxBytes")
 	}
@@ -153,11 +153,11 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	large := strings.Repeat("é", 1<<17)
 
 	// Negative maxBytes must fail immediately even for empty input.
-	if got, ok := unorm.StringLimited(nil, unorm.NFC, "", -1); ok || got != "" {
+	if got, ok := unorm.StringLimited(nil, unicodeversion.Default(), unorm.NFC, "", -1); ok || got != "" {
 		t.Errorf("StringLimited(NFC, \"\", -1) = (%q, %v), want (\"\", false)", got, ok)
 	}
 	var polls int
-	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, large, -1); ok || got != "" {
+	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFD, large, -1); ok || got != "" {
 		t.Errorf("StringLimited(NFD, large, -1) = (%d bytes, %v), want (0, false)", len(got), ok)
 	}
 	if polls != 0 {
@@ -165,11 +165,11 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	}
 
 	// Zero maxBytes accepts only the empty string and rejects non-empty inputs in O(1).
-	if got, ok := unorm.StringLimited(nil, unorm.NFC, "", 0); !ok || got != "" {
+	if got, ok := unorm.StringLimited(nil, unicodeversion.Default(), unorm.NFC, "", 0); !ok || got != "" {
 		t.Errorf("StringLimited(NFC, \"\", 0) = (%q, %v), want (\"\", true)", got, ok)
 	}
 	polls = 0
-	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, large, 0); ok || got != "" {
+	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFD, large, 0); ok || got != "" {
 		t.Errorf("StringLimited(NFD, large, 0) = (%d bytes, %v), want (0, false)", len(got), ok)
 	}
 	if polls != 0 {
@@ -177,7 +177,7 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	}
 
 	// math.MaxInt behaves as effectively unbounded without signed-int overflow.
-	if got, ok := unorm.StringLimited(nil, unorm.NFD, "é", math.MaxInt); !ok || got != "e\u0301" {
+	if got, ok := unorm.StringLimited(nil, unicodeversion.Default(), unorm.NFD, "é", math.MaxInt); !ok || got != "e\u0301" {
 		t.Errorf("StringLimited(NFD, \"é\", math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "e\u0301")
 	}
 }
@@ -191,7 +191,7 @@ func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
 	want := "a" + strings.Repeat("\u0316", reps) + strings.Repeat("\u0301\u0302\u0300", reps)
 
 	var polls int
-	got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, input, len(want))
+	got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFD, input, len(want))
 	if !ok {
 		t.Fatalf("StringLimited(NFD) returned ok=false")
 	}
@@ -213,7 +213,7 @@ func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
 			if count >= 2 {
 				panic(stopSentinel)
 			}
-		}), unorm.NFD, input, len(want))
+		}), unicodeversion.Default(), unorm.NFD, input, len(want))
 	}()
 	if recovered != stopSentinel {
 		t.Errorf("cancellation recover = %v, want %v", recovered, stopSentinel)
@@ -226,55 +226,55 @@ func TestQuickCheckRunes(t *testing.T) {
 		rs[i] = 'あ'
 	}
 	var polls int
-	if !unorm.QuickCheckRunes(poll.Func(func() { polls++ }), unorm.NFKC, rs) {
+	if !unorm.QuickCheckRunes(poll.Func(func() { polls++ }), unicodeversion.Default(), unorm.NFKC, rs) {
 		t.Error("QuickCheckRunes returned false for already-NFKC runes")
 	}
 	if polls == 0 {
 		t.Error("QuickCheckRunes did not poll on long rune slice")
 	}
 	rs[len(rs)-1] = '\u3300' // compatibility character, not NFKC
-	if unorm.QuickCheckRunes(nil, unorm.NFKC, rs) {
+	if unorm.QuickCheckRunes(nil, unicodeversion.Default(), unorm.NFKC, rs) {
 		t.Error("QuickCheckRunes returned true for non-NFKC rune")
 	}
 }
 
 func TestVersionDifferences(t *testing.T) {
 	// U+05C8 gained CCC=10 in Unicode 18.0.0 (CCC=0 in 17.0.0).
-	if got := unorm.CombiningClassVersion(unicodeversion.V17_0_0, 0x05c8); got != 0 {
-		t.Errorf("CombiningClassVersion(17.0.0, U+05C8) = %d, want 0", got)
+	if got := unorm.CombiningClass(unicodeversion.V17_0_0, 0x05c8); got != 0 {
+		t.Errorf("CombiningClass(17.0.0, U+05C8) = %d, want 0", got)
 	}
-	if got := unorm.CombiningClassVersion(unicodeversion.V18_0_0, 0x05c8); got != 10 {
-		t.Errorf("CombiningClassVersion(18.0.0, U+05C8) = %d, want 10", got)
+	if got := unorm.CombiningClass(unicodeversion.V18_0_0, 0x05c8); got != 10 {
+		t.Errorf("CombiningClass(18.0.0, U+05C8) = %d, want 10", got)
 	}
-	if !unorm.BoundaryBeforeVersion(unicodeversion.V17_0_0, unorm.NFC, 0x05c8) {
-		t.Error("BoundaryBeforeVersion(17.0.0, NFC, U+05C8) = false, want true")
+	if !unorm.BoundaryBefore(unicodeversion.V17_0_0, unorm.NFC, 0x05c8) {
+		t.Error("BoundaryBefore(17.0.0, NFC, U+05C8) = false, want true")
 	}
-	if unorm.BoundaryBeforeVersion(unicodeversion.V18_0_0, unorm.NFC, 0x05c8) {
-		t.Error("BoundaryBeforeVersion(18.0.0, NFC, U+05C8) = true, want false")
+	if unorm.BoundaryBefore(unicodeversion.V18_0_0, unorm.NFC, 0x05c8) {
+		t.Error("BoundaryBefore(18.0.0, NFC, U+05C8) = true, want false")
 	}
-	if got := unorm.LastBoundaryVersion(unicodeversion.V17_0_0, unorm.NFC, "a\u05c8"); got != 1 {
-		t.Errorf("LastBoundaryVersion(17.0.0, NFC, \"a\\u05c8\") = %d, want 1", got)
+	if got := unorm.LastBoundary(unicodeversion.V17_0_0, unorm.NFC, "a\u05c8"); got != 1 {
+		t.Errorf("LastBoundary(17.0.0, NFC, \"a\\u05c8\") = %d, want 1", got)
 	}
-	if got := unorm.LastBoundaryVersion(unicodeversion.V18_0_0, unorm.NFC, "a\u05c8"); got != -1 {
-		t.Errorf("LastBoundaryVersion(18.0.0, NFC, \"a\\u05c8\") = %d, want -1", got)
+	if got := unorm.LastBoundary(unicodeversion.V18_0_0, unorm.NFC, "a\u05c8"); got != -1 {
+		t.Errorf("LastBoundary(18.0.0, NFC, \"a\\u05c8\") = %d, want -1", got)
 	}
 
 	// Canonical ordering and composition: in 17.0.0 U+05C8 is a starter (blocks composition);
 	// in 18.0.0 U+05C8 has CCC=10 < CCC(U+0301)=230, so 'a' composes with U+0301.
 	const input = "a\u05c8\u0301"
-	if got := unorm.StringVersion(nil, unicodeversion.V17_0_0, unorm.NFC, input); got != input {
-		t.Errorf("StringVersion(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
+	if got := unorm.String(nil, unicodeversion.V17_0_0, unorm.NFC, input); got != input {
+		t.Errorf("String(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
 	}
-	if got := unorm.StringVersion(nil, unicodeversion.V18_0_0, unorm.NFC, input); got != "á\u05c8" {
-		t.Errorf("StringVersion(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
+	if got := unorm.String(nil, unicodeversion.V18_0_0, unorm.NFC, input); got != "á\u05c8" {
+		t.Errorf("String(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
 	}
-	if got, ok := unorm.StringLimitedVersion(nil, unicodeversion.V18_0_0, unorm.NFD, "a\u0301\u05c8", 16); !ok || got != "a\u05c8\u0301" {
-		t.Errorf("StringLimitedVersion(18.0.0, NFD) = (%+q, %v), want (%+q, true)", got, ok, "a\u05c8\u0301")
+	if got, ok := unorm.StringLimited(nil, unicodeversion.V18_0_0, unorm.NFD, "a\u0301\u05c8", 16); !ok || got != "a\u05c8\u0301" {
+		t.Errorf("StringLimited(18.0.0, NFD) = (%+q, %v), want (%+q, true)", got, ok, "a\u05c8\u0301")
 	}
 
 	// Stream respects the requested Unicode version.
 	collectStream := func(ver unicodeversion.Version, s string) string {
-		st := unorm.NewStreamVersion(ver, unorm.NFC, wtf8.String(s), 4)
+		st := unorm.NewStream(ver, unorm.NFC, wtf8.String(s), 4)
 		var b strings.Builder
 		for {
 			span := st.Next(nil)
@@ -292,24 +292,24 @@ func TestVersionDifferences(t *testing.T) {
 		return b.String()
 	}
 	if got := collectStream(unicodeversion.V17_0_0, input); got != input {
-		t.Errorf("NewStreamVersion(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
+		t.Errorf("NewStream(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
 	}
 	if got := collectStream(unicodeversion.V18_0_0, input); got != "á\u05c8" {
-		t.Errorf("NewStreamVersion(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
+		t.Errorf("NewStream(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
 	}
 
 	// U+209D gained compatibility decomposition to 'w' in Unicode 18.0.0.
-	if !unorm.QuickCheckRunesVersion(nil, unicodeversion.V17_0_0, unorm.NFKC, []rune{0x209d}) {
-		t.Error("QuickCheckRunesVersion(17.0.0, NFKC, U+209D) = false, want true")
+	if !unorm.QuickCheckRunes(nil, unicodeversion.V17_0_0, unorm.NFKC, []rune{0x209d}) {
+		t.Error("QuickCheckRunes(17.0.0, NFKC, U+209D) = false, want true")
 	}
-	if unorm.QuickCheckRunesVersion(nil, unicodeversion.V18_0_0, unorm.NFKC, []rune{0x209d}) {
-		t.Error("QuickCheckRunesVersion(18.0.0, NFKC, U+209D) = true, want false")
+	if unorm.QuickCheckRunes(nil, unicodeversion.V18_0_0, unorm.NFKC, []rune{0x209d}) {
+		t.Error("QuickCheckRunes(18.0.0, NFKC, U+209D) = true, want false")
 	}
-	if got := unorm.StringVersion(nil, unicodeversion.V17_0_0, unorm.NFKC, "\u209d"); got != "\u209d" {
-		t.Errorf("StringVersion(17.0.0, NFKC, U+209D) = %+q, want %+q", got, "\u209d")
+	if got := unorm.String(nil, unicodeversion.V17_0_0, unorm.NFKC, "\u209d"); got != "\u209d" {
+		t.Errorf("String(17.0.0, NFKC, U+209D) = %+q, want %+q", got, "\u209d")
 	}
-	if got := unorm.StringVersion(nil, unicodeversion.V18_0_0, unorm.NFKC, "\u209d"); got != "w" {
-		t.Errorf("StringVersion(18.0.0, NFKC, U+209D) = %+q, want %q", got, "w")
+	if got := unorm.String(nil, unicodeversion.V18_0_0, unorm.NFKC, "\u209d"); got != "w" {
+		t.Errorf("String(18.0.0, NFKC, U+209D) = %+q, want %q", got, "w")
 	}
 }
 
@@ -318,6 +318,6 @@ func BenchmarkStringExpanding(b *testing.B) {
 	s := strings.Repeat("é", 100_000)
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = unorm.String(nil, unorm.NFD, s)
+		_ = unorm.String(nil, unicodeversion.Default(), unorm.NFD, s)
 	}
 }

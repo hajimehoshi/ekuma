@@ -41,14 +41,9 @@ type Formatter struct {
 	ver      unicodeversion.Version
 }
 
-// NewFormatter returns a formatter for the CLDR locale l, the type ("conjunction",
-// "disjunction" or "unit") and the style ("long", "short" or "narrow").
-func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
-	return NewFormatterVersion(unicodeversion.Default(), l, typ, style)
-}
-
-// NewFormatterVersion is [NewFormatter] using Unicode version ver.
-func NewFormatterVersion(ver unicodeversion.Version, l locale.CLDR, typ, style string) *Formatter {
+// NewFormatter returns a formatter for Unicode version ver, the CLDR locale l, the type
+// ("conjunction", "disjunction" or "unit") and the style ("long", "short" or "narrow").
+func NewFormatter(ver unicodeversion.Version, l locale.CLDR, typ, style string) *Formatter {
 	var typeCode string
 	switch typ {
 	case "conjunction":

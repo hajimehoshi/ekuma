@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -2936,7 +2937,7 @@ func TestIsPropertyName(t *testing.T) {
 		{` \u0061`, false},
 		{`\u0061 `, false},
 	} {
-		if got := parser.IsPropertyName(nil, tc.src); got != tc.want {
+		if got := parser.IsPropertyName(nil, unicodeversion.Default(), tc.src); got != tc.want {
 			t.Errorf("IsPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
 		}
 	}

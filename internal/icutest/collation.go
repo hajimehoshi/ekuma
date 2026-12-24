@@ -17,6 +17,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -120,7 +121,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 // The identical level orders NFD code points with the merge separator below U+0000.
 func identicalOrder(a, b wtf8.String) int {
 	nfd := func(p poll.Poller, s string) string {
-		return unorm.String(p, unorm.NFD, s)
+		return unorm.String(p, unicodeversion.Default(), unorm.NFD, s)
 	}
 	a = wtf8.MapWellFormed(nil, a, nfd)
 	b = wtf8.MapWellFormed(nil, b, nfd)

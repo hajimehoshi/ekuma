@@ -34,6 +34,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldrgen"
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
@@ -1163,7 +1164,7 @@ func parseSet(s string) []rune {
 }
 
 func nfd(s string) []rune {
-	return []rune(unorm.String(nil, unorm.NFD, s))
+	return []rune(unorm.String(nil, unicodeversion.V17_0_0, unorm.NFD, s))
 }
 
 // tailoringSource is the rules of a tailoring by its locale file and type.

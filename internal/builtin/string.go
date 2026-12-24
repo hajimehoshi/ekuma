@@ -778,10 +778,10 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 	// The first combining mark can change the last common ASCII starter.
 	start := max(0, i-1)
 	x := nfcText{
-		stream: unorm.NewStreamVersion(ver, unorm.NFC, a[start:], nfcChunk),
+		stream: unorm.NewStream(ver, unorm.NFC, a[start:], nfcChunk),
 	}
 	y := nfcText{
-		stream: unorm.NewStreamVersion(ver, unorm.NFC, b[start:], nfcChunk),
+		stream: unorm.NewStream(ver, unorm.NFC, b[start:], nfcChunk),
 	}
 	for {
 		pace.Step(p)
@@ -862,7 +862,7 @@ func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value
 	}
 	str := s.String()
 	ver := cx.UnicodeVersion()
-	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheckVersion(cx, ver, form, string(str)) {
+	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, ver, form, string(str)) {
 		return s
 	}
 	return cx.NewBackedString(mapLimited(cx, str, normalizations[ver][form]))
@@ -1238,7 +1238,7 @@ var upperMappings = func() [unicodeversion.Count]stringMapping {
 		ver := v
 		out[ver] = stringMapping{
 			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
-				return xstrings.ToUpperCaseBackedVersion(poller, ver, s[start:end])
+				return xstrings.ToUpperCaseBacked(poller, ver, s[start:end])
 			},
 			boundary: runeBoundary,
 		}
@@ -1253,7 +1253,7 @@ var lowerMappings = func() [unicodeversion.Count]stringMapping {
 		ver := v
 		out[ver] = stringMapping{
 			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
-				return xstrings.ToLowerCaseBackedVersion(poller, ver, s, start, end)
+				return xstrings.ToLowerCaseBacked(poller, ver, s, start, end)
 			},
 			boundary: runeBoundary,
 		}
@@ -1420,7 +1420,7 @@ var normalizations = func() [unicodeversion.Count][4]stringMapping {
 func normalization(ver unicodeversion.Version, form unorm.Form) stringMapping {
 	return stringMapping{
 		fLimited: func(poller poll.Poller, s string, start, end, limit int) (wtf8.BackedString, bool) {
-			return unorm.StringLimitedBackedVersion(poller, ver, form, s[start:end], limit)
+			return unorm.StringLimitedBacked(poller, ver, form, s[start:end], limit)
 		},
 		boundary: lastBoundary(ver, form),
 	}
@@ -1430,7 +1430,7 @@ func normalization(ver unicodeversion.Version, form unorm.Form) stringMapping {
 // between its boundaries normalize independently.
 func lastBoundary(ver unicodeversion.Version, form unorm.Form) func(s string) int {
 	return func(s string) int {
-		return unorm.LastBoundaryVersion(ver, form, s)
+		return unorm.LastBoundary(ver, form, s)
 	}
 }
 

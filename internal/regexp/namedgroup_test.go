@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -40,7 +41,7 @@ func TestDeepNestedNamedCaptureGroups(t *testing.T) {
 		dupAlts.WriteString("(?<x>a)")
 	}
 	validDup := buildDeep(dupAlts.String())
-	if err := regexp.Validate(nil, validDup, ""); err != nil {
+	if err := regexp.Validate(nil, unicodeversion.Default(), validDup, ""); err != nil {
 		t.Fatalf("Validate(deep duplicate alts): %v", err)
 	}
 
@@ -49,13 +50,13 @@ func TestDeepNestedNamedCaptureGroups(t *testing.T) {
 	for i := range groups {
 		fmt.Fprintf(&distinct, "(?<g%d>a)", i)
 	}
-	if err := regexp.Validate(nil, buildDeep(distinct.String()), ""); err != nil {
+	if err := regexp.Validate(nil, unicodeversion.Default(), buildDeep(distinct.String()), ""); err != nil {
 		t.Fatalf("Validate(deep distinct groups): %v", err)
 	}
 
 	// Duplicate name in the same alternative at deep nesting must fail.
 	invalidDup := buildDeep(dupAlts.String() + "(?<x>b)")
-	if err := regexp.Validate(nil, invalidDup, ""); err == nil {
+	if err := regexp.Validate(nil, unicodeversion.Default(), invalidDup, ""); err == nil {
 		t.Error("Validate(deep duplicate in same alt) succeeded, want error")
 	}
 
@@ -77,7 +78,7 @@ func TestDeepNestedNamedCaptureGroups(t *testing.T) {
 			polls++
 			panic(stopSignal{})
 		})
-		_ = regexp.Validate(poller, validDup, "")
+		_ = regexp.Validate(poller, unicodeversion.Default(), validDup, "")
 	}()
 	if !stopped {
 		t.Errorf("Validate did not stop on poller signal (polls=%d)", polls)
@@ -124,7 +125,7 @@ func TestDuplicateNamedCaptureGroupSemantics(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		err := regexp.Validate(nil, wtf8.String(tc.pattern), "")
+		err := regexp.Validate(nil, unicodeversion.Default(), wtf8.String(tc.pattern), "")
 		if tc.valid && err != nil {
 			t.Errorf("Validate(%q) = %v, want nil", tc.pattern, err)
 		}

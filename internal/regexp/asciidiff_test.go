@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,7 +19,7 @@ func checkASCIIDiff(tb testing.TB, poller poll.Poller, pattern, subject string, 
 	if len(subject) == 0 || !wtf8.IsASCII(wtf8.String(subject)) {
 		return
 	}
-	re, err := regexp.Compile(nil, wtf8.String(pattern), flags)
+	re, err := regexp.Compile(nil, unicodeversion.Default(), wtf8.String(pattern), flags)
 	if err != nil {
 		return
 	}

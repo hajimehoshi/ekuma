@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -635,7 +636,7 @@ func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
 		if rem <= 0 {
 			t.Errorf("fLimited invoked with rem = %d", rem)
 		}
-		return unorm.StringLimited(poller, unorm.NFD, s[start:end], rem)
+		return unorm.StringLimited(poller, unicodeversion.Default(), unorm.NFD, s[start:end], rem)
 	})
 	if ok {
 		t.Errorf("mapInChunksLimited succeeded past exact limit")
@@ -651,7 +652,7 @@ func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
 		if rem <= 0 {
 			t.Errorf("fLimited invoked with rem = %d", rem)
 		}
-		return unorm.StringLimited(poller, unorm.NFD, s[start:end], rem)
+		return unorm.StringLimited(poller, unicodeversion.Default(), unorm.NFD, s[start:end], rem)
 	})
 	if !ok {
 		t.Errorf("mapInChunksLimited failed at exact limit")
@@ -667,7 +668,7 @@ func TestCompareNFC(t *testing.T) {
 	hi := "\xed\xa0\x80"
 	nfc := func(s wtf8.String) wtf8.String {
 		return wtf8.MapWellFormed(nil, s, func(p poll.Poller, part string) string {
-			return unorm.String(p, unorm.NFC, part)
+			return unorm.String(p, unicodeversion.Default(), unorm.NFC, part)
 		})
 	}
 	for i, pair := range [][2]string{
@@ -677,7 +678,7 @@ func TestCompareNFC(t *testing.T) {
 		{pad + hi + "\ue000", pad + "𐀀"},
 		{pad + hi + "a\u0301", pad + hi + "á"},
 		{"a" + marks + "b", "ạ" + marks[2:] + "c"},
-		{"a" + marks, unorm.String(nil, unorm.NFC, "a"+marks)},
+		{"a" + marks, unorm.String(nil, unicodeversion.Default(), unorm.NFC, "a"+marks)},
 		{marks, marks + "\u0300"},
 		{"\u1100\u1161\u11a8" + marks, "각" + marks},
 	} {

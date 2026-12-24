@@ -180,15 +180,9 @@ func (b Boundary) IsWordLike() bool {
 	return b&wordLikeFlag != 0
 }
 
-// SafeBreak reports whether UAX #29 guarantees a segment boundary between prev and next for
-// granularity g regardless of any surrounding context before prev or after next.
-func SafeBreak(g Granularity, prev, next rune) bool {
-	return SafeBreakVersion(unicodeversion.Default(), g, prev, next)
-}
-
-// SafeBreakVersion reports whether UAX #29 guarantees a segment boundary between prev and next
-// for granularity g and the given Unicode version regardless of any surrounding context.
-func SafeBreakVersion(ver unicodeversion.Version, g Granularity, prev, next rune) bool {
+// SafeBreak reports whether UAX #29 guarantees a segment boundary between prev and next
+// for granularity g and Unicode version ver regardless of any surrounding context.
+func SafeBreak(ver unicodeversion.Version, g Granularity, prev, next rune) bool {
 	table, meta := propertiesTable(ver)
 	pPrev := props(table, meta, prev)
 	switch g {
@@ -223,16 +217,10 @@ func SafeBreakVersion(ver unicodeversion.Version, g Granularity, prev, next rune
 	return false
 }
 
-// Boundaries returns the segment boundaries for locale from 0 to len(rs),
+// Boundaries returns the segment boundaries for locale and Unicode version ver from 0 to len(rs),
 // which must be less than 2^31. An empty locale uses the default rules. An empty
 // input has no boundaries. A non-nil poller may interrupt the operation by panicking.
-func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []Boundary {
-	return BoundariesVersion(poller, unicodeversion.Default(), g, rs, locale)
-}
-
-// BoundariesVersion returns the segment boundaries for locale and the given Unicode version
-// from 0 to len(rs), which must be less than 2^31.
-func BoundariesVersion(poller poll.Poller, ver unicodeversion.Version, g Granularity, rs []rune, locale string) []Boundary {
+func Boundaries(poller poll.Poller, ver unicodeversion.Version, g Granularity, rs []rune, locale string) []Boundary {
 	if len(rs) == 0 {
 		return nil
 	}

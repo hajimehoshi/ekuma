@@ -13,12 +13,13 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 func wordOffsets(s string) []int32 {
 	var out []int32
-	for _, b := range segment.Boundaries(nil, segment.Word, []rune(s), "") {
+	for _, b := range segment.Boundaries(nil, unicodeversion.Default(), segment.Word, []rune(s), "") {
 		out = append(out, b.Index())
 	}
 	return out

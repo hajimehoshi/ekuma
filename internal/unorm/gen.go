@@ -25,7 +25,7 @@ import (
 )
 
 func read(ver unicodeversion.Version, name string) string {
-	b, err := datafile.ReadUnicodeVersion(ver, "ucd/"+name)
+	b, err := datafile.ReadUnicode(ver, "ucd/"+name)
 	if err != nil {
 		log.Fatal(err)
 	}

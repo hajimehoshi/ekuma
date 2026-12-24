@@ -207,14 +207,10 @@ func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, ho
 	return cx.newSourceTextModule(p, u, hostDefined, true), nil
 }
 
-// ParseUnboundModule parses src as a source text module for no particular agent. poller, when not
-// nil, is called now and then during a long parse, and may stop it by panicking.
-func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, error) {
-	return ParseUnboundModuleVersion(poller, unicodeversion.Default(), file, src)
-}
-
-// ParseUnboundModuleVersion parses src as a source text module under Unicode version ver.
-func ParseUnboundModuleVersion(poller poll.Poller, ver unicodeversion.Version, file, src string) (*UnboundModule, error) {
+// ParseUnboundModule parses src as a source text module under Unicode version ver for no
+// particular agent. poller, when not nil, is called now and then during a long parse, and may
+// stop it by panicking.
+func ParseUnboundModule(poller poll.Poller, ver unicodeversion.Version, file, src string) (*UnboundModule, error) {
 	u, err := compileModuleCode(poller, ver, file, src)
 	if err != nil {
 		return nil, err

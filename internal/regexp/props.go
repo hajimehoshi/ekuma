@@ -429,26 +429,16 @@ func computeStringProperty(ver unicodeversion.Version, name string) [][]rune {
 	return out
 }
 
-// IsIDStart reports whether r has the Unicode ID_Start property in the default Unicode version.
-func IsIDStart(r rune) bool {
-	return IsIDStartVersion(unicodeversion.Default(), r)
-}
-
-// IsIDContinue reports whether r has the Unicode ID_Continue property in the default Unicode version.
-func IsIDContinue(r rune) bool {
-	return IsIDContinueVersion(unicodeversion.Default(), r)
-}
-
-// IsIDStartVersion reports whether r has the Unicode ID_Start property in ver.
-func IsIDStartVersion(ver unicodeversion.Version, r rune) bool {
+// IsIDStart reports whether r has the Unicode ID_Start property in ver.
+func IsIDStart(ver unicodeversion.Version, r rune) bool {
 	if r < 0x80 {
 		return 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z'
 	}
 	return getVersionTables(ver).idStart.has(r)
 }
 
-// IsIDContinueVersion reports whether r has the Unicode ID_Continue property in ver.
-func IsIDContinueVersion(ver unicodeversion.Version, r rune) bool {
+// IsIDContinue reports whether r has the Unicode ID_Continue property in ver.
+func IsIDContinue(ver unicodeversion.Version, r rune) bool {
 	if r < 0x80 {
 		return '0' <= r && r <= '9' || 'A' <= r && r <= 'Z' || r == '_' || 'a' <= r && r <= 'z'
 	}

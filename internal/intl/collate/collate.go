@@ -614,7 +614,7 @@ func (c *Collator) cursor(buf *buffer, s wtf8.String, size int) ceCursor {
 	return ceCursor{
 		c:      c,
 		buf:    buf,
-		stream: unorm.NewStreamVersion(c.ver, unorm.NFD, s, size),
+		stream: unorm.NewStream(c.ver, unorm.NFD, s, size),
 	}
 }
 
@@ -718,7 +718,7 @@ func (it *ceCursor) stop(p poll.Poller) int {
 	var starters int
 	for i := len(b.runes) - 1; i > b.pos; i-- {
 		it.pace.Step(p)
-		if unorm.CombiningClassVersion(it.c.ver, b.runes[i]) == 0 {
+		if unorm.CombiningClass(it.c.ver, b.runes[i]) == 0 {
 			starters++
 			if starters > contextRunes {
 				return i
@@ -983,7 +983,7 @@ func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCur
 }
 
 func identical(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String, size int) int {
-	x, y := unorm.NewStreamVersion(ver, unorm.NFD, a, size), unorm.NewStreamVersion(ver, unorm.NFD, b, size)
+	x, y := unorm.NewStream(ver, unorm.NFD, a, size), unorm.NewStream(ver, unorm.NFD, b, size)
 	var left, right unorm.Span
 	var pace poll.Pacer
 	next := func(s *unorm.Stream, span *unorm.Span) rune {
@@ -1026,7 +1026,7 @@ func (c *Collator) appendCEs(poller poll.Poller, buf *buffer, s wtf8.String, p *
 		// A lone surrogate is a starter without a decomposition, so the runs between lone
 		// surrogates normalize independently.
 		s = wtf8.MapWellFormed(poller, s, func(poller poll.Poller, s string) string {
-			return unorm.StringVersion(poller, c.ver, unorm.NFD, s)
+			return unorm.String(poller, c.ver, unorm.NFD, s)
 		})
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
@@ -1067,7 +1067,7 @@ func appendNFD(poller poll.Poller, ver unicodeversion.Version, buf *buffer, s st
 	}
 	const maxGrow = 1 << 16
 	if !ascii {
-		s = unorm.StringVersion(poller, ver, unorm.NFD, s)
+		s = unorm.String(poller, ver, unorm.NFD, s)
 	} else {
 		//ekuma:bounded-stdlib Grow capped to maxGrow (64 KiB) before polled loop
 		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
@@ -1337,7 +1337,7 @@ func (r *ccRun) ensure(poller poll.Poller, ver unicodeversion.Version, rs []rune
 			k++
 			continue
 		}
-		cc := unorm.CombiningClassVersion(ver, rs[k])
+		cc := unorm.CombiningClass(ver, rs[k])
 		if cc == 0 {
 			break
 		}
@@ -1425,7 +1425,7 @@ func matchContraction[C candidates](poller poll.Poller, ver unicodeversion.Versi
 		p.Steps(poller, pollWeight)
 		j++
 	}
-	if j >= len(rs) || unorm.CombiningClassVersion(ver, rs[j]) == 0 {
+	if j >= len(rs) || unorm.CombiningClass(ver, rs[j]) == 0 {
 		return best, consumed, rs
 	}
 	matched := append((*matchedBuf)[:0], live[:bestLen]...)
@@ -1443,7 +1443,7 @@ func matchContraction[C candidates](poller poll.Poller, ver unicodeversion.Versi
 			j++
 			continue
 		}
-		cc := unorm.CombiningClassVersion(ver, rs[j])
+		cc := unorm.CombiningClass(ver, rs[j])
 		if cc == 0 {
 			break
 		}
@@ -1565,7 +1565,7 @@ func (r rootCandidates) maxNextCC(poller poll.Poller, ver unicodeversion.Version
 				}
 			}
 			if match {
-				cc := unorm.CombiningClassVersion(ver, rune(u32(r.root, pos+len(prefix)*4)))
+				cc := unorm.CombiningClass(ver, rune(u32(r.root, pos+len(prefix)*4)))
 				if cc > maxCC {
 					maxCC = cc
 				}
@@ -1642,7 +1642,7 @@ func (c complexCandidates) maxNextCC(poller poll.Poller, ver unicodeversion.Vers
 				}
 			}
 			if match {
-				cc := unorm.CombiningClassVersion(ver, rest[len(prefix)])
+				cc := unorm.CombiningClass(ver, rest[len(prefix)])
 				if cc > maxCC {
 					maxCC = cc
 				}

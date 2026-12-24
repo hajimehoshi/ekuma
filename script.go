@@ -53,7 +53,7 @@ func ParseUnboundScriptWithOptions(ctx context.Context, name, src string, opts *
 		return nil, err
 	}
 	s, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundScript, error) {
-		return engine.ParseUnboundScriptVersion(poller, ver, name, src)
+		return engine.ParseUnboundScript(poller, ver, name, src)
 	})
 	if err != nil {
 		return nil, err

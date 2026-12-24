@@ -61,7 +61,7 @@ func ParseUnboundModuleWithOptions(ctx context.Context, name, src string, opts *
 		return nil, err
 	}
 	m, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundModule, error) {
-		return engine.ParseUnboundModuleVersion(poller, ver, name, src)
+		return engine.ParseUnboundModule(poller, ver, name, src)
 	})
 	if err != nil {
 		return nil, err

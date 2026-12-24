@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -67,7 +68,7 @@ func TestListFormatInvariants(t *testing.T) {
 	for _, loc := range locales {
 		for _, typ := range types {
 			for _, style := range styles {
-				fm := list.NewFormatter(loc, typ, style)
+				fm := list.NewFormatter(unicodeversion.Default(), loc, typ, style)
 				for idx, items := range lists {
 					parts := fm.Format(nil, items)
 					if len(items) == 0 {
@@ -126,7 +127,7 @@ func TestListFormatInvariants(t *testing.T) {
 		for i := range n {
 			items[i] = wtf8.String(fmt.Sprintf("{%d}", i))
 		}
-		fm := list.NewFormatter("es", "conjunction", "long")
+		fm := list.NewFormatter(unicodeversion.Default(), "es", "conjunction", "long")
 		parts := fm.Format(nil, items)
 		var elemCount int
 		for _, p := range parts {

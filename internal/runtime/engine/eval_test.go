@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -527,7 +528,7 @@ func TestClosureScriptCaptureDoesNotPinDiscardedContainers(t *testing.T) {
 
 		var wp weak.Pointer[engine.Script]
 		func() {
-			u, err := engine.ParseUnboundScript(nil, "ephemeral.js", `
+			u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "ephemeral.js", `
 				{
 					const c = factory.makeImport();
 					c();

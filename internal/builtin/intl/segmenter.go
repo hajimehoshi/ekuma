@@ -287,7 +287,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 			endByte:   endByte,
 			startUnit: startUnit,
 			ascii:     true,
-			bounds:    segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
+			bounds:    segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
 		}
 	}
 	var runes []rune
@@ -316,7 +316,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 		startUnit: startUnit,
 		bytes:     bytes,
 		units:     units,
-		bounds:    segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
+		bounds:    segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
 	}
 }
 
@@ -333,7 +333,7 @@ func (d *segmentsData) findSafeWindowEnd(cx *engine.ExecutionContext, fromByte, 
 	for pos < len(s) {
 		p.Step(cx)
 		next, nsize := wtf8.DecodeRune(s[pos:])
-		if pos >= minEndByte && segment.SafeBreakVersion(ver, kind, prev, next) {
+		if pos >= minEndByte && segment.SafeBreak(ver, kind, prev, next) {
 			return pos
 		}
 		prev = next
@@ -355,7 +355,7 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 	for pos > 0 {
 		p.Step(cx)
 		prev, psize := wtf8.DecodeLastRune(s[:pos])
-		if segment.SafeBreakVersion(ver, kind, prev, next) {
+		if segment.SafeBreak(ver, kind, prev, next) {
 			return pos
 		}
 		next = prev
@@ -435,7 +435,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 			}
 			runes = asciiRunes(cx, s)
 		}
-		d.bounds = segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale)
+		d.bounds = segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale)
 		d.runes = nil
 	}
 	return d.bounds

@@ -228,9 +228,9 @@ func (m *caseMapper) writeDefault(cx *engine.ExecutionContext, end int) {
 		stop := m.start + wtf8.ChunkEnd(m.src[m.start:end], poll.Interval)
 		var part string
 		if m.upper {
-			part = xstrings.ToUpperCaseVersion(cx, ver, m.src[m.start:stop])
+			part = xstrings.ToUpperCase(cx, ver, m.src[m.start:stop])
 		} else {
-			part = xstrings.ToLowerCaseVersion(cx, ver, m.src, m.start, stop)
+			part = xstrings.ToLowerCase(cx, ver, m.src, m.start, stop)
 		}
 		m.write(cx, part)
 		m.start = stop
@@ -255,7 +255,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			replacement = "ԵՎ"
 		case lang == "lt" && m.upper:
 			remove := r == '\u0307' && afterSoftDotted
-			switch unorm.CombiningClassVersion(ver, r) {
+			switch unorm.CombiningClass(ver, r) {
 			case 0:
 				afterSoftDotted = regexp.HasProperty(ver, "Soft_Dotted", r)
 			case 230:
@@ -297,7 +297,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			replacement = "İ"
 		default:
 			remove := r == '\u0307' && afterI
-			switch unorm.CombiningClassVersion(ver, r) {
+			switch unorm.CombiningClass(ver, r) {
 			case 0:
 				afterI = r == 'I'
 			case 230:
@@ -326,7 +326,7 @@ func moreAbove(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 		if k++; poller != nil && k%pollRunes == 0 {
 			poller.Poll()
 		}
-		switch unorm.CombiningClassVersion(ver, r) {
+		switch unorm.CombiningClass(ver, r) {
 		case 0:
 			return false
 		case 230:
@@ -347,7 +347,7 @@ func beforeDot(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 		if r == '\u0307' {
 			return true
 		}
-		switch unorm.CombiningClassVersion(ver, r) {
+		switch unorm.CombiningClass(ver, r) {
 		case 0, 230:
 			return false
 		}

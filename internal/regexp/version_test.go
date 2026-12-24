@@ -96,9 +96,9 @@ func TestVersionPropertyDifferences(t *testing.T) {
 				want: tc.want18,
 			},
 		} {
-			re, err := regexp.CompileVersion(nil, vc.ver, tc.pattern, tc.flags)
+			re, err := regexp.Compile(nil, vc.ver, tc.pattern, tc.flags)
 			if err != nil {
-				t.Errorf("%s (%s): CompileVersion failed: %v", tc.name, vc.ver, err)
+				t.Errorf("%s (%s): Compile failed: %v", tc.name, vc.ver, err)
 				continue
 			}
 			caps, err := re.Match(nil, &m, tc.input, 0)
@@ -118,41 +118,41 @@ func TestVersionScriptAndIdentifierValidation(t *testing.T) {
 	v18 := unicodeversion.V18_0_0
 
 	// New script in Unicode 18.0.0 must be rejected in 17.0.0 and accepted in 18.0.0.
-	if err := regexp.ValidateVersion(nil, v17, `\p{sc=Jurchen}`, "u"); err == nil {
-		t.Errorf("ValidateVersion(17.0.0, Jurchen) = nil, want error")
+	if err := regexp.Validate(nil, v17, `\p{sc=Jurchen}`, "u"); err == nil {
+		t.Errorf("Validate(17.0.0, Jurchen) = nil, want error")
 	}
-	if err := regexp.ValidateVersion(nil, v18, `\p{sc=Jurchen}`, "u"); err != nil {
-		t.Errorf("ValidateVersion(18.0.0, Jurchen) = %v, want nil", err)
+	if err := regexp.Validate(nil, v18, `\p{sc=Jurchen}`, "u"); err != nil {
+		t.Errorf("Validate(18.0.0, Jurchen) = %v, want nil", err)
 	}
 
 	// ID_Start and ID_Continue differences directly and in named capture groups.
-	if regexp.IsIDStartVersion(v17, 0x0558) {
-		t.Errorf("IsIDStartVersion(17.0.0, U+0558) = true, want false")
+	if regexp.IsIDStart(v17, 0x0558) {
+		t.Errorf("IsIDStart(17.0.0, U+0558) = true, want false")
 	}
-	if !regexp.IsIDStartVersion(v18, 0x0558) {
-		t.Errorf("IsIDStartVersion(18.0.0, U+0558) = false, want true")
+	if !regexp.IsIDStart(v18, 0x0558) {
+		t.Errorf("IsIDStart(18.0.0, U+0558) = false, want true")
 	}
-	if regexp.IsIDContinueVersion(v17, 0x05C8) {
-		t.Errorf("IsIDContinueVersion(17.0.0, U+05C8) = true, want false")
+	if regexp.IsIDContinue(v17, 0x05C8) {
+		t.Errorf("IsIDContinue(17.0.0, U+05C8) = true, want false")
 	}
-	if !regexp.IsIDContinueVersion(v18, 0x05C8) {
-		t.Errorf("IsIDContinueVersion(18.0.0, U+05C8) = false, want true")
+	if !regexp.IsIDContinue(v18, 0x05C8) {
+		t.Errorf("IsIDContinue(18.0.0, U+05C8) = false, want true")
 	}
 
 	idStartGroup := wtf8.String("(?<\u0558>a)")
-	if err := regexp.ValidateVersion(nil, v17, idStartGroup, "u"); err == nil {
-		t.Errorf("ValidateVersion(17.0.0, named group U+0558) = nil, want error")
+	if err := regexp.Validate(nil, v17, idStartGroup, "u"); err == nil {
+		t.Errorf("Validate(17.0.0, named group U+0558) = nil, want error")
 	}
-	if err := regexp.ValidateVersion(nil, v18, idStartGroup, "u"); err != nil {
-		t.Errorf("ValidateVersion(18.0.0, named group U+0558) = %v, want nil", err)
+	if err := regexp.Validate(nil, v18, idStartGroup, "u"); err != nil {
+		t.Errorf("Validate(18.0.0, named group U+0558) = %v, want nil", err)
 	}
 
 	idContGroup := wtf8.String("(?<a\u05C8>x)")
-	if err := regexp.ValidateVersion(nil, v17, idContGroup, "u"); err == nil {
-		t.Errorf("ValidateVersion(17.0.0, named group U+05C8) = nil, want error")
+	if err := regexp.Validate(nil, v17, idContGroup, "u"); err == nil {
+		t.Errorf("Validate(17.0.0, named group U+05C8) = nil, want error")
 	}
-	if err := regexp.ValidateVersion(nil, v18, idContGroup, "u"); err != nil {
-		t.Errorf("ValidateVersion(18.0.0, named group U+05C8) = %v, want nil", err)
+	if err := regexp.Validate(nil, v18, idContGroup, "u"); err != nil {
+		t.Errorf("Validate(18.0.0, named group U+05C8) = %v, want nil", err)
 	}
 }
 
@@ -199,8 +199,8 @@ func TestVersionPropertyHelpers(t *testing.T) {
 
 	// Verify zero allocations on hot lookup paths after version tables are loaded.
 	if allocs := testing.AllocsPerRun(100, func() {
-		_ = regexp.IsIDStartVersion(v18, 'α')
-		_ = regexp.IsIDContinueVersion(v18, 'α')
+		_ = regexp.IsIDStart(v18, 'α')
+		_ = regexp.IsIDContinue(v18, 'α')
 		_ = regexp.HasProperty(v18, "Soft_Dotted", 'i')
 		_ = regexp.HasCategory(v18, "L", 'α')
 		_ = regexp.HasScript(v18, "Greek", 'α')

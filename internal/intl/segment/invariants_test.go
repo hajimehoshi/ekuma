@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 func TestSegmentBoundariesInvariants(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSegmentBoundariesInvariants(t *testing.T) {
 	for _, loc := range locales {
 		for _, gc := range granularities {
 			for _, in := range inputs {
-				bs := segment.Boundaries(nil, gc.g, in.rs, loc)
+				bs := segment.Boundaries(nil, unicodeversion.Default(), gc.g, in.rs, loc)
 				if len(in.rs) == 0 {
 					if len(bs) != 0 && !(len(bs) == 1 && bs[0].Index() == 0) {
 						t.Errorf("%s/%s (%s): unexpected boundaries for empty input: %+v", loc, gc.name, in.name, bs)

@@ -65,7 +65,7 @@ func isIDStartRune(ver unicodeversion.Version, r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDStart != 0
 	}
-	return regexp.IsIDStartVersion(ver, r)
+	return regexp.IsIDStart(ver, r)
 }
 
 func isIDPartRune(ver unicodeversion.Version, r rune) bool {
@@ -75,7 +75,7 @@ func isIDPartRune(ver unicodeversion.Version, r rune) bool {
 	if r == 0x200c || r == 0x200d {
 		return true
 	}
-	return regexp.IsIDContinueVersion(ver, r)
+	return regexp.IsIDContinue(ver, r)
 }
 
 func isIdentifierName(s string, opts *Options) bool {

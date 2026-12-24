@@ -22,6 +22,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -220,7 +221,7 @@ func isSyntaxErrorInRealm(t testing.TB, r *engine.ExecutionContext, v heap.Value
 	r.Run(func() {
 		r.Set(heap.ValueRawObject(r.GlobalObject()), heap.NamedKey(r.Intern("__errCheck")), v)
 	})
-	u, err := engine.ParseUnboundScript(nil, "secheck.js", `globalThis.__errCheck instanceof SyntaxError`)
+	u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "secheck.js", `globalThis.__errCheck instanceof SyntaxError`)
 	if err != nil {
 		t.Fatalf("ParseUnboundScript failed: %v", err)
 	}
@@ -567,7 +568,7 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 	if g.multiRealm && hasSyntaxFail {
 		owner := realmFor(g.entry)
 		caller := otherRealmFor(owner)
-		u, err := engine.ParseUnboundScript(nil, "crossrealm.js", fmt.Sprintf("import(%q)", modName(g.entry)))
+		u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "crossrealm.js", fmt.Sprintf("import(%q)", modName(g.entry)))
 		if err != nil {
 			t.Fatalf("ParseUnboundScript failed: %v", err)
 		}
@@ -681,7 +682,7 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		}
 
 		// Verify dynamic import() agrees with Evaluate().
-		u, err := engine.ParseUnboundScript(nil, "recheck.js", fmt.Sprintf("import(%q)", modName(i)))
+		u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "recheck.js", fmt.Sprintf("import(%q)", modName(i)))
 		if err != nil {
 			t.Fatalf("ParseUnboundScript failed: %v", err)
 		}
@@ -1015,7 +1016,7 @@ func TestModuleModelRealmAndShadowRealmGC(t *testing.T) {
 		r := cx.CreateRealm(builtin.Install)
 		tempRealm = weak.Make(r)
 		for _, src := range []string{`import.defer("a.mjs")`, `import("a.mjs")`, `import("b.mjs")`} {
-			u, err := engine.ParseUnboundScript(nil, "imp.js", src)
+			u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "imp.js", src)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1044,7 +1045,7 @@ func TestModuleModelRealmAndShadowRealmGC(t *testing.T) {
 	shadowPtr := func() weak.Pointer[heap.Object] {
 		shadowMods = map[string]*engine.Module{}
 		defer func() { shadowMods = nil }()
-		u, err := engine.ParseUnboundScript(nil, "sr.js", `
+		u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "sr.js", `
 			(function() {
 				const sr = new ShadowRealm();
 				const p = sr.importValue("a.mjs", "a");
@@ -1195,7 +1196,7 @@ func (f *failedSCCFixture) resolveGate(name string) {
 
 func (f *failedSCCFixture) evalScript(src string) heap.Value {
 	f.t.Helper()
-	u, err := engine.ParseUnboundScript(nil, "test.js", src)
+	u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "test.js", src)
 	if err != nil {
 		f.t.Fatalf("ParseUnboundScript failed: %v", err)
 	}
@@ -1543,7 +1544,7 @@ process.stdout.write(JSON.stringify({ok, logs: globalThis.__log}));
 			// Run in Ekuma.
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			uInit, err := engine.ParseUnboundScript(nil, "init.js", `globalThis.__log = [];`)
+			uInit, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "init.js", `globalThis.__log = [];`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1581,7 +1582,7 @@ process.stdout.write(JSON.stringify({ok, logs: globalThis.__log}));
 			state, _ := engine.PromiseStateOf(p)
 			gotOK := state == engine.PromiseFulfilled
 
-			uRead, err := engine.ParseUnboundScript(nil, "read.js", `JSON.stringify(globalThis.__log)`)
+			uRead, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "read.js", `JSON.stringify(globalThis.__log)`)
 			if err != nil {
 				t.Fatal(err)
 			}

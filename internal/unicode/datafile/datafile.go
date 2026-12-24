@@ -24,9 +24,6 @@ var (
 	ErrChecksumMismatch = errors.New("datafile: SHA-256 mismatch")
 )
 
-// UnicodeVersion is the Unicode version shipped by the Go release in go.mod.
-const UnicodeVersion = "17.0.0"
-
 // ICUVersion is the ICU4C release used for dictionaries and calendar data.
 const ICUVersion = "79.1"
 
@@ -91,8 +88,8 @@ var unicodeChecksums = [unicodeversion.Count]map[string]string{
 	},
 }
 
-// ReadUnicodeVersion returns a data file from the given Unicode release.
-func ReadUnicodeVersion(ver unicodeversion.Version, path string) ([]byte, error) {
+// ReadUnicode returns a data file from the given Unicode release.
+func ReadUnicode(ver unicodeversion.Version, path string) ([]byte, error) {
 	if !ver.Valid() {
 		return nil, fmt.Errorf("%w: %s", unicodeversion.ErrUnsupported, ver)
 	}
@@ -101,11 +98,6 @@ func ReadUnicodeVersion(ver unicodeversion.Version, path string) ([]byte, error)
 		return nil, fmt.Errorf("no Unicode %s checksum for %s", ver, path)
 	}
 	return ReadURL("https://www.unicode.org/Public/"+ver.String()+"/"+path, want)
-}
-
-// ReadUnicode returns a data file from Unicode 17.0.0.
-func ReadUnicode(path string) ([]byte, error) {
-	return ReadUnicodeVersion(unicodeversion.V17_0_0, path)
 }
 
 func validSHA256(s string) bool {

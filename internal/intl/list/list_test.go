@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -29,7 +30,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 	for _, l := range locales {
 		for _, typ := range types {
 			for _, style := range styles {
-				fm := list.NewFormatter(l, typ, style)
+				fm := list.NewFormatter(unicodeversion.Default(), l, typ, style)
 				for _, in := range inputs {
 					parts := fm.Format(nil, in)
 					var elems []wtf8.String
@@ -51,7 +52,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 }
 
 func TestListFormatHebrewLoneSurrogate(t *testing.T) {
-	fm := list.NewFormatter("he", "conjunction", "long")
+	fm := list.NewFormatter(unicodeversion.Default(), "he", "conjunction", "long")
 	loneHigh := wtf8.FromUTF16([]uint16{0xD800})
 	parts := fm.Format(nil, []wtf8.String{"א", loneHigh})
 	want := []list.Part{
@@ -77,7 +78,7 @@ func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 }
 
 func TestFormatPollsDuringListGrowth(t *testing.T) {
-	fm := list.NewFormatter("en", "conjunction", "long")
+	fm := list.NewFormatter(unicodeversion.Default(), "en", "conjunction", "long")
 	var polled bool
 	fm.Format(poll.Func(func() { polled = true }), make([]wtf8.String, 10000))
 	if !polled {
@@ -86,7 +87,7 @@ func TestFormatPollsDuringListGrowth(t *testing.T) {
 }
 
 func TestFormatLimited(t *testing.T) {
-	fm := list.NewFormatter("en-US", "conjunction", "long")
+	fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")
 	in := []wtf8.String{"a", "b", "c", "d"}
 	// "a, b, c, and d" produces 7 parts.
 	if parts, ok := fm.FormatLimited(nil, in, 7); !ok || len(parts) != 7 {
@@ -125,7 +126,7 @@ func TestFormatLimited(t *testing.T) {
 
 func BenchmarkListFormat(b *testing.B) {
 	b.Run("English", func(b *testing.B) {
-		fm := list.NewFormatter("en-US", "conjunction", "long")
+		fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")
 		in := []wtf8.String{"apples", "bananas", "cherries", "dates", "elderberries"}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -133,7 +134,7 @@ func BenchmarkListFormat(b *testing.B) {
 		}
 	})
 	b.Run("SpanishLongElement", func(b *testing.B) {
-		fm := list.NewFormatter("es-ES", "conjunction", "long")
+		fm := list.NewFormatter(unicodeversion.Default(), "es-ES", "conjunction", "long")
 		longItem := wtf8.String("I" + strings.Repeat("abcdefghij", 100))
 		in := []wtf8.String{"uno", "dos", longItem}
 		b.ReportAllocs()
@@ -142,7 +143,7 @@ func BenchmarkListFormat(b *testing.B) {
 		}
 	})
 	b.Run("LargeList", func(b *testing.B) {
-		fm := list.NewFormatter("en-US", "conjunction", "long")
+		fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")
 		in := make([]wtf8.String, 100)
 		for i := range in {
 			in[i] = "item"
