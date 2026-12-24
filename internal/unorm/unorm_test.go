@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -240,40 +240,40 @@ func TestQuickCheckRunes(t *testing.T) {
 
 func TestVersionDifferences(t *testing.T) {
 	// U+05C8 gained CCC=10 in Unicode 18.0.0 (CCC=0 in 17.0.0).
-	if got := unorm.CombiningClassVersion(version.V17_0_0, 0x05c8); got != 0 {
+	if got := unorm.CombiningClassVersion(unicodeversion.V17_0_0, 0x05c8); got != 0 {
 		t.Errorf("CombiningClassVersion(17.0.0, U+05C8) = %d, want 0", got)
 	}
-	if got := unorm.CombiningClassVersion(version.V18_0_0, 0x05c8); got != 10 {
+	if got := unorm.CombiningClassVersion(unicodeversion.V18_0_0, 0x05c8); got != 10 {
 		t.Errorf("CombiningClassVersion(18.0.0, U+05C8) = %d, want 10", got)
 	}
-	if !unorm.BoundaryBeforeVersion(version.V17_0_0, unorm.NFC, 0x05c8) {
+	if !unorm.BoundaryBeforeVersion(unicodeversion.V17_0_0, unorm.NFC, 0x05c8) {
 		t.Error("BoundaryBeforeVersion(17.0.0, NFC, U+05C8) = false, want true")
 	}
-	if unorm.BoundaryBeforeVersion(version.V18_0_0, unorm.NFC, 0x05c8) {
+	if unorm.BoundaryBeforeVersion(unicodeversion.V18_0_0, unorm.NFC, 0x05c8) {
 		t.Error("BoundaryBeforeVersion(18.0.0, NFC, U+05C8) = true, want false")
 	}
-	if got := unorm.LastBoundaryVersion(version.V17_0_0, unorm.NFC, "a\u05c8"); got != 1 {
+	if got := unorm.LastBoundaryVersion(unicodeversion.V17_0_0, unorm.NFC, "a\u05c8"); got != 1 {
 		t.Errorf("LastBoundaryVersion(17.0.0, NFC, \"a\\u05c8\") = %d, want 1", got)
 	}
-	if got := unorm.LastBoundaryVersion(version.V18_0_0, unorm.NFC, "a\u05c8"); got != -1 {
+	if got := unorm.LastBoundaryVersion(unicodeversion.V18_0_0, unorm.NFC, "a\u05c8"); got != -1 {
 		t.Errorf("LastBoundaryVersion(18.0.0, NFC, \"a\\u05c8\") = %d, want -1", got)
 	}
 
 	// Canonical ordering and composition: in 17.0.0 U+05C8 is a starter (blocks composition);
 	// in 18.0.0 U+05C8 has CCC=10 < CCC(U+0301)=230, so 'a' composes with U+0301.
 	const input = "a\u05c8\u0301"
-	if got := unorm.StringVersion(nil, version.V17_0_0, unorm.NFC, input); got != input {
+	if got := unorm.StringVersion(nil, unicodeversion.V17_0_0, unorm.NFC, input); got != input {
 		t.Errorf("StringVersion(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
 	}
-	if got := unorm.StringVersion(nil, version.V18_0_0, unorm.NFC, input); got != "á\u05c8" {
+	if got := unorm.StringVersion(nil, unicodeversion.V18_0_0, unorm.NFC, input); got != "á\u05c8" {
 		t.Errorf("StringVersion(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
 	}
-	if got, ok := unorm.StringLimitedVersion(nil, version.V18_0_0, unorm.NFD, "a\u0301\u05c8", 16); !ok || got != "a\u05c8\u0301" {
+	if got, ok := unorm.StringLimitedVersion(nil, unicodeversion.V18_0_0, unorm.NFD, "a\u0301\u05c8", 16); !ok || got != "a\u05c8\u0301" {
 		t.Errorf("StringLimitedVersion(18.0.0, NFD) = (%+q, %v), want (%+q, true)", got, ok, "a\u05c8\u0301")
 	}
 
 	// Stream respects the requested Unicode version.
-	collectStream := func(ver version.Version, s string) string {
+	collectStream := func(ver unicodeversion.Version, s string) string {
 		st := unorm.NewStreamVersion(ver, unorm.NFC, wtf8.String(s), 4)
 		var b strings.Builder
 		for {
@@ -291,24 +291,24 @@ func TestVersionDifferences(t *testing.T) {
 		}
 		return b.String()
 	}
-	if got := collectStream(version.V17_0_0, input); got != input {
+	if got := collectStream(unicodeversion.V17_0_0, input); got != input {
 		t.Errorf("NewStreamVersion(17.0.0, NFC, %+q) = %+q, want %+q", input, got, input)
 	}
-	if got := collectStream(version.V18_0_0, input); got != "á\u05c8" {
+	if got := collectStream(unicodeversion.V18_0_0, input); got != "á\u05c8" {
 		t.Errorf("NewStreamVersion(18.0.0, NFC, %+q) = %+q, want %+q", input, got, "á\u05c8")
 	}
 
 	// U+209D gained compatibility decomposition to 'w' in Unicode 18.0.0.
-	if !unorm.QuickCheckRunesVersion(nil, version.V17_0_0, unorm.NFKC, []rune{0x209d}) {
+	if !unorm.QuickCheckRunesVersion(nil, unicodeversion.V17_0_0, unorm.NFKC, []rune{0x209d}) {
 		t.Error("QuickCheckRunesVersion(17.0.0, NFKC, U+209D) = false, want true")
 	}
-	if unorm.QuickCheckRunesVersion(nil, version.V18_0_0, unorm.NFKC, []rune{0x209d}) {
+	if unorm.QuickCheckRunesVersion(nil, unicodeversion.V18_0_0, unorm.NFKC, []rune{0x209d}) {
 		t.Error("QuickCheckRunesVersion(18.0.0, NFKC, U+209D) = true, want false")
 	}
-	if got := unorm.StringVersion(nil, version.V17_0_0, unorm.NFKC, "\u209d"); got != "\u209d" {
+	if got := unorm.StringVersion(nil, unicodeversion.V17_0_0, unorm.NFKC, "\u209d"); got != "\u209d" {
 		t.Errorf("StringVersion(17.0.0, NFKC, U+209D) = %+q, want %+q", got, "\u209d")
 	}
-	if got := unorm.StringVersion(nil, version.V18_0_0, unorm.NFKC, "\u209d"); got != "w" {
+	if got := unorm.StringVersion(nil, unicodeversion.V18_0_0, unorm.NFKC, "\u209d"); got != "w" {
 		t.Errorf("StringVersion(18.0.0, NFKC, U+209D) = %+q, want %q", got, "w")
 	}
 }

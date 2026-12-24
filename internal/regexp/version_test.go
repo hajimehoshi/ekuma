@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestVersionPropertyDifferences(t *testing.T) {
-	v17 := version.V17_0_0
-	v18 := version.V18_0_0
+	v17 := unicodeversion.V17_0_0
+	v18 := unicodeversion.V18_0_0
 
 	matchCases := []struct {
 		name    string
@@ -84,7 +84,7 @@ func TestVersionPropertyDifferences(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range matchCases {
 		for _, vc := range []struct {
-			ver  version.Version
+			ver  unicodeversion.Version
 			want bool
 		}{
 			{
@@ -114,8 +114,8 @@ func TestVersionPropertyDifferences(t *testing.T) {
 }
 
 func TestVersionScriptAndIdentifierValidation(t *testing.T) {
-	v17 := version.V17_0_0
-	v18 := version.V18_0_0
+	v17 := unicodeversion.V17_0_0
+	v18 := unicodeversion.V18_0_0
 
 	// New script in Unicode 18.0.0 must be rejected in 17.0.0 and accepted in 18.0.0.
 	if err := regexp.ValidateVersion(nil, v17, `\p{sc=Jurchen}`, "u"); err == nil {
@@ -157,8 +157,8 @@ func TestVersionScriptAndIdentifierValidation(t *testing.T) {
 }
 
 func TestVersionPropertyHelpers(t *testing.T) {
-	v17 := version.V17_0_0
-	v18 := version.V18_0_0
+	v17 := unicodeversion.V17_0_0
+	v18 := unicodeversion.V18_0_0
 
 	if !regexp.HasProperty(v18, "Soft_Dotted", 'i') || regexp.HasProperty(v18, "Soft_Dotted", 'a') {
 		t.Errorf("HasProperty(Soft_Dotted) returned unexpected result")

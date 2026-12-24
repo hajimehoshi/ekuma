@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -100,15 +100,15 @@ const (
 )
 
 var (
-	propertiesOnce [version.Count]sync.Once
-	propertiesData [version.Count]string
+	propertiesOnce [unicodeversion.Count]sync.Once
+	propertiesData [unicodeversion.Count]string
 )
 
-func propertiesTable(ver version.Version) (string, propertiesMeta) {
+func propertiesTable(ver unicodeversion.Version) (string, propertiesMeta) {
 	if !ver.Valid() {
 		panic(&xerrors.InternalError{
 			Op:  "segment",
-			Err: fmt.Errorf("%w: %s", version.ErrUnsupported, ver),
+			Err: fmt.Errorf("%w: %s", unicodeversion.ErrUnsupported, ver),
 		})
 	}
 	meta := propertiesMetas[ver]
@@ -183,12 +183,12 @@ func (b Boundary) IsWordLike() bool {
 // SafeBreak reports whether UAX #29 guarantees a segment boundary between prev and next for
 // granularity g regardless of any surrounding context before prev or after next.
 func SafeBreak(g Granularity, prev, next rune) bool {
-	return SafeBreakVersion(version.Default(), g, prev, next)
+	return SafeBreakVersion(unicodeversion.Default(), g, prev, next)
 }
 
 // SafeBreakVersion reports whether UAX #29 guarantees a segment boundary between prev and next
 // for granularity g and the given Unicode version regardless of any surrounding context.
-func SafeBreakVersion(ver version.Version, g Granularity, prev, next rune) bool {
+func SafeBreakVersion(ver unicodeversion.Version, g Granularity, prev, next rune) bool {
 	table, meta := propertiesTable(ver)
 	pPrev := props(table, meta, prev)
 	switch g {
@@ -227,12 +227,12 @@ func SafeBreakVersion(ver version.Version, g Granularity, prev, next rune) bool 
 // which must be less than 2^31. An empty locale uses the default rules. An empty
 // input has no boundaries. A non-nil poller may interrupt the operation by panicking.
 func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []Boundary {
-	return BoundariesVersion(poller, version.Default(), g, rs, locale)
+	return BoundariesVersion(poller, unicodeversion.Default(), g, rs, locale)
 }
 
 // BoundariesVersion returns the segment boundaries for locale and the given Unicode version
 // from 0 to len(rs), which must be less than 2^31.
-func BoundariesVersion(poller poll.Poller, ver version.Version, g Granularity, rs []rune, locale string) []Boundary {
+func BoundariesVersion(poller poll.Poller, ver unicodeversion.Version, g Granularity, rs []rune, locale string) []Boundary {
 	if len(rs) == 0 {
 		return nil
 	}
@@ -246,7 +246,7 @@ func BoundariesVersion(poller poll.Poller, ver version.Version, g Granularity, r
 	return appendBoundaries(poller, ver, nil, g, rs, locale)
 }
 
-func appendBoundaries(poller poll.Poller, ver version.Version, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
+func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
 	table, meta := propertiesTable(ver)
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
@@ -327,7 +327,7 @@ func appendBoundaries(poller poll.Poller, ver version.Version, bs []Boundary, g 
 	return append(bs, boundaryAt(len(rs)))
 }
 
-func appendWordBoundaries(poller poll.Poller, ver version.Version, bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
+func appendWordBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
 	first := len(bs)
 	start := int(bs[first-1].Index())
 	if dictionary {
@@ -367,8 +367,8 @@ type graphemeState struct {
 }
 
 // advance appends the code point of the properties p.
-func (s *graphemeState) advance(ver version.Version, p propertyIndex) {
-	if ver >= version.V18_0_0 {
+func (s *graphemeState) advance(ver unicodeversion.Version, p propertyIndex) {
+	if ver >= unicodeversion.V18_0_0 {
 		// UAX #29 18.0.0 GB9c: InCB=Linker InCB=Extend* × InCB=Consonant.
 		switch incbOf(p) {
 		case incbLinker:

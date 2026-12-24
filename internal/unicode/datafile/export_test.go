@@ -6,10 +6,10 @@ package datafile
 import (
 	"maps"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
-func UnicodeChecksums(ver version.Version) map[string]string {
+func UnicodeChecksums(ver unicodeversion.Version) map[string]string {
 	return maps.Clone(unicodeChecksums[ver])
 }
 

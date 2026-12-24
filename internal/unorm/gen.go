@@ -21,10 +21,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
-func read(ver version.Version, name string) string {
+func read(ver unicodeversion.Version, name string) string {
 	b, err := datafile.ReadUnicodeVersion(ver, "ucd/"+name)
 	if err != nil {
 		log.Fatal(err)
@@ -40,7 +40,7 @@ func number(s string, base int) uint32 {
 	return uint32(n)
 }
 
-func readDerivedProperties(ver version.Version, properties []uint32) map[uint32]bool {
+func readDerivedProperties(ver unicodeversion.Version, properties []uint32) map[uint32]bool {
 	// Low byte: CCC. Next four bits: non-Yes quick checks for NFC, NFD,
 	// NFKC, NFKD. Bit 12: compatibility mapping. High half: mapping offset.
 	excluded := map[uint32]bool{}
@@ -79,7 +79,7 @@ func readDerivedProperties(ver version.Version, properties []uint32) map[uint32]
 	return excluded
 }
 
-func readMappings(ver version.Version, properties []uint32, excluded map[uint32]bool) ([]byte, map[uint64]uint32) {
+func readMappings(ver unicodeversion.Version, properties []uint32, excluded map[uint32]bool) ([]byte, map[uint64]uint32) {
 	mappings := []byte{0}
 	offsets := map[string]uint32{}
 	compositions := map[uint64]uint32{}
@@ -195,7 +195,7 @@ func compress(data []byte) []byte {
 }
 
 func main() {
-	for _, ver := range version.All() {
+	for _, ver := range unicodeversion.All() {
 		properties := make([]uint32, utf8.MaxRune+1)
 		excluded := readDerivedProperties(ver, properties)
 		mappings, compositions := readMappings(ver, properties, excluded)

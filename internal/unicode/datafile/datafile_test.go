@@ -20,7 +20,7 @@ import (
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
-	uversion "github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -127,18 +127,18 @@ func TestUnicodeVersion(t *testing.T) {
 	if version.Lang(runtime.Version()) != goRelease {
 		t.Skipf("go.mod specifies %s, running %s", goRelease, runtime.Version())
 	}
-	if !slices.Contains(uversion.Supported(), unicode.Version) {
-		t.Errorf("unicode.Version %q from %s is not in version.Supported() %v", unicode.Version, runtime.Version(), uversion.Supported())
+	if !slices.Contains(unicodeversion.Supported(), unicode.Version) {
+		t.Errorf("unicode.Version %q from %s is not in unicodeversion.Supported() %v", unicode.Version, runtime.Version(), unicodeversion.Supported())
 	}
-	if got, want := uversion.Default().String(), unicode.Version; got != want {
-		t.Errorf("version.Default() = %q, want %q from %s", got, want, runtime.Version())
+	if got, want := unicodeversion.Default().String(), unicode.Version; got != want {
+		t.Errorf("unicodeversion.Default() = %q, want %q from %s", got, want, runtime.Version())
 	}
 }
 
 func TestUnicodeChecksums(t *testing.T) {
-	all := uversion.All()
+	all := unicodeversion.All()
 	if len(all) == 0 {
-		t.Fatal("version.All() is empty")
+		t.Fatal("unicodeversion.All() is empty")
 	}
 
 	base := datafile.UnicodeChecksums(all[0])
@@ -173,7 +173,7 @@ func TestUnicodeChecksums(t *testing.T) {
 }
 
 func TestReadUnicodeVersionInvalid(t *testing.T) {
-	if _, err := datafile.ReadUnicodeVersion(uversion.Count, "ucd/UnicodeData.txt"); !errors.Is(err, uversion.ErrUnsupported) {
-		t.Errorf("ReadUnicodeVersion(Count, ...) err = %v, want %v", err, uversion.ErrUnsupported)
+	if _, err := datafile.ReadUnicodeVersion(unicodeversion.Count, "ucd/UnicodeData.txt"); !errors.Is(err, unicodeversion.ErrUnsupported) {
+		t.Errorf("ReadUnicodeVersion(Count, ...) err = %v, want %v", err, unicodeversion.ErrUnsupported)
 	}
 }

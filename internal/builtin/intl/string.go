@@ -13,7 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
@@ -320,7 +320,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 
 // moreAbove reports whether s starts with combining marks that include one of the combining
 // class Above (230).
-func moreAbove(poller poll.Poller, ver version.Version, s string) bool {
+func moreAbove(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 	var k int
 	for _, r := range s {
 		if k++; poller != nil && k%pollRunes == 0 {
@@ -338,7 +338,7 @@ func moreAbove(poller poll.Poller, ver version.Version, s string) bool {
 
 // beforeDot reports whether s starts with combining marks that include U+0307 COMBINING DOT
 // ABOVE before any other of the combining class Above (230).
-func beforeDot(poller poll.Poller, ver version.Version, s string) bool {
+func beforeDot(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 	var k int
 	for _, r := range s {
 		if k++; poller != nil && k%pollRunes == 0 {

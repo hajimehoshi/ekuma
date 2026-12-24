@@ -23,7 +23,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -54,7 +54,7 @@ type VMOptions struct {
 type VM struct {
 	noCopy            noCopy
 	inPureCallback    bool
-	unicodeVersion    version.Version
+	unicodeVersion    unicodeversion.Version
 	hasUnicodeVersion bool
 
 	e *engine.Host

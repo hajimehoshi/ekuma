@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -113,22 +113,22 @@ const pollSteps = 1 << 16
 
 // Compile parses a pattern with flags and compiles it using the default Unicode version.
 func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
-	return CompileVersion(poller, version.Default(), pattern, flags)
+	return CompileVersion(poller, unicodeversion.Default(), pattern, flags)
 }
 
 // CompileVersion parses a pattern with flags and compiles it using ver.
-func CompileVersion(poller poll.Poller, ver version.Version, pattern wtf8.String, flags Flags) (*Regexp, error) {
+func CompileVersion(poller poll.Poller, ver unicodeversion.Version, pattern wtf8.String, flags Flags) (*Regexp, error) {
 	re, _, err := CompileWithSourceVersion(poller, ver, pattern, flags)
 	return re, err
 }
 
 // CompileWithSource is like Compile and also returns the detached pattern.
 func CompileWithSource(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
-	return CompileWithSourceVersion(poller, version.Default(), pattern, flags)
+	return CompileWithSourceVersion(poller, unicodeversion.Default(), pattern, flags)
 }
 
 // CompileWithSourceVersion is like CompileVersion and also returns the detached pattern.
-func CompileWithSourceVersion(poller poll.Poller, ver version.Version, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
+func CompileWithSourceVersion(poller poll.Poller, ver unicodeversion.Version, pattern wtf8.String, flags Flags) (*Regexp, wtf8.String, error) {
 	tree, err := parse(poller, ver, pattern, flags)
 	if err != nil {
 		return nil, "", err
@@ -157,11 +157,11 @@ func CompileWithSourceVersion(poller poll.Poller, ver version.Version, pattern w
 
 // Validate reports the syntax error of pattern with flags using the default Unicode version.
 func Validate(poller poll.Poller, pattern, flags wtf8.String) error {
-	return ValidateVersion(poller, version.Default(), pattern, flags)
+	return ValidateVersion(poller, unicodeversion.Default(), pattern, flags)
 }
 
 // ValidateVersion reports the syntax error of pattern with flags using ver.
-func ValidateVersion(poller poll.Poller, ver version.Version, pattern, flags wtf8.String) error {
+func ValidateVersion(poller poll.Poller, ver unicodeversion.Version, pattern, flags wtf8.String) error {
 	f, err := ParseFlags(flags)
 	if err != nil {
 		return err

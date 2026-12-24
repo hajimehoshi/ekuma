@@ -5,7 +5,7 @@
 
 package xstrings
 
-import "github.com/hajimehoshi/ekuma/internal/unicode/version"
+import "github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 
 var upperCaseRanges = caseTable{
 	{
@@ -3191,7 +3191,7 @@ var caseIgnorableBounds = []rune{
 	0xe0001, 0xe0002, 0xe0020, 0xe0080, 0xe0100, 0xe01f0,
 }
 
-var caseVersionDeltas = [version.Count]caseDelta{
+var caseVersionDeltas = [unicodeversion.Count]caseDelta{
 	0: {
 		upper: caseTable{
 			{

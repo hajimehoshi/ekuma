@@ -7,13 +7,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Stream reads NFC or NFD without materializing the normalized string.
 type Stream struct {
-	ver   version.Version
+	ver   unicodeversion.Version
 	table *normTable
 	form  Form
 	input wtf8.String
@@ -24,12 +24,12 @@ type Stream struct {
 
 // NewStream preserves lone surrogates and targets size bytes per input chunk.
 func NewStream(form Form, input wtf8.String, size int) Stream {
-	return NewStreamVersion(version.Default(), form, input, size)
+	return NewStreamVersion(unicodeversion.Default(), form, input, size)
 }
 
 // NewStreamVersion preserves lone surrogates and targets size bytes per input chunk
 // for the given Unicode version.
-func NewStreamVersion(ver version.Version, form Form, input wtf8.String, size int) Stream {
+func NewStreamVersion(ver unicodeversion.Version, form Form, input wtf8.String, size int) Stream {
 	return Stream{
 		ver:   ver,
 		table: tableFor(ver),

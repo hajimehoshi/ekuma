@@ -15,7 +15,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -29,9 +29,9 @@ var tables17_0_0 string
 //go:embed tables-18.0.0.deflate
 var tables18_0_0 string
 
-var tablesCompressed = [version.Count]string{
-	version.V17_0_0: tables17_0_0,
-	version.V18_0_0: tables18_0_0,
+var tablesCompressed = [unicodeversion.Count]string{
+	unicodeversion.V17_0_0: tables17_0_0,
+	unicodeversion.V18_0_0: tables18_0_0,
 }
 
 type normTable struct {
@@ -44,8 +44,8 @@ type normTable struct {
 }
 
 var (
-	normTablesOnce [version.Count]sync.Once
-	normTables     [version.Count]normTable
+	normTablesOnce [unicodeversion.Count]sync.Once
+	normTables     [unicodeversion.Count]normTable
 )
 
 func decodeTable(compressed string) normTable {
@@ -72,11 +72,11 @@ func decodeTable(compressed string) normTable {
 	}
 }
 
-func tableFor(ver version.Version) *normTable {
+func tableFor(ver unicodeversion.Version) *normTable {
 	if !ver.Valid() {
 		panic(&xerrors.InternalError{
 			Op:  "unorm",
-			Err: fmt.Errorf("%w: %s", version.ErrUnsupported, ver),
+			Err: fmt.Errorf("%w: %s", unicodeversion.ErrUnsupported, ver),
 		})
 	}
 	normTablesOnce[ver].Do(func() {
@@ -121,11 +121,11 @@ func (t *normTable) lookup(r rune) property {
 
 // CombiningClass returns the canonical combining class of r.
 func CombiningClass(r rune) uint8 {
-	return CombiningClassVersion(version.Default(), r)
+	return CombiningClassVersion(unicodeversion.Default(), r)
 }
 
 // CombiningClassVersion returns the canonical combining class of r for the given Unicode version.
-func CombiningClassVersion(ver version.Version, r rune) uint8 {
+func CombiningClassVersion(ver unicodeversion.Version, r rune) uint8 {
 	return uint8(tableFor(ver).lookup(r))
 }
 
@@ -143,12 +143,12 @@ func (p property) quickYes(form Form) bool {
 
 // BoundaryBefore reports whether normalization can split immediately before r.
 func BoundaryBefore(form Form, r rune) bool {
-	return BoundaryBeforeVersion(version.Default(), form, r)
+	return BoundaryBeforeVersion(unicodeversion.Default(), form, r)
 }
 
 // BoundaryBeforeVersion reports whether normalization can split immediately before r
 // for the given Unicode version.
-func BoundaryBeforeVersion(ver version.Version, form Form, r rune) bool {
+func BoundaryBeforeVersion(ver unicodeversion.Version, form Form, r rune) bool {
 	return tableFor(ver).boundaryBefore(form, r)
 }
 

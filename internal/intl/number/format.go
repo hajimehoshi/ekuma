@@ -15,7 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -46,7 +46,7 @@ type Options struct {
 	// SignDisplay is "auto", "never", "always", "exceptZero" or "negative".
 	SignDisplay string
 	// UnicodeVersion selects the Unicode version when HasUnicodeVersion is true.
-	UnicodeVersion    version.Version
+	UnicodeVersion    unicodeversion.Version
 	HasUnicodeVersion bool
 	Digits
 }
@@ -65,7 +65,7 @@ const maxPartSlice = math.MaxInt / (5 * (strconv.IntSize / 8))
 type Formatter struct {
 	o   *Options
 	d   *localeData
-	ver version.Version
+	ver unicodeversion.Version
 	// pluralLocale is the CLDR locale for plural rules.
 	pluralLocale locale.CLDR
 
@@ -95,7 +95,7 @@ type formatterKey struct {
 	notation        string
 	compactDisplay  string
 	useGrouping     string
-	unicodeVersion  version.Version
+	unicodeVersion  unicodeversion.Version
 }
 
 const maxNumberFormatterCache = 128
@@ -114,7 +114,7 @@ func storeNumberFormatterCache(k formatterKey, f Formatter) Formatter {
 
 // NewFormatter returns a formatter with the options o.
 func NewFormatter(o *Options) *Formatter {
-	ver := version.Default()
+	ver := unicodeversion.Default()
 	if o.HasUnicodeVersion {
 		ver = o.UnicodeVersion
 	}

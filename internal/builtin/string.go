@@ -18,7 +18,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
@@ -759,7 +759,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []v
 	return value.Number(float64(compareNFC(cx, cx.UnicodeVersion(), s.String(), that.String())))
 }
 
-func compareNFC(p poll.Poller, ver version.Version, a, b wtf8.String) int {
+func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int {
 	if wtf8.Equal(p, a, b) {
 		return 0
 	}
@@ -1232,9 +1232,9 @@ type stringMapping struct {
 }
 
 // upperMappings are the uppercase mappings without a language, indexed by Unicode version.
-var upperMappings = func() [version.Count]stringMapping {
-	var out [version.Count]stringMapping
-	for v := range version.Count {
+var upperMappings = func() [unicodeversion.Count]stringMapping {
+	var out [unicodeversion.Count]stringMapping
+	for v := range unicodeversion.Count {
 		ver := v
 		out[ver] = stringMapping{
 			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
@@ -1247,9 +1247,9 @@ var upperMappings = func() [version.Count]stringMapping {
 }()
 
 // lowerMappings are the lowercase mappings without a language, indexed by Unicode version.
-var lowerMappings = func() [version.Count]stringMapping {
-	var out [version.Count]stringMapping
-	for v := range version.Count {
+var lowerMappings = func() [unicodeversion.Count]stringMapping {
+	var out [unicodeversion.Count]stringMapping
+	for v := range unicodeversion.Count {
 		ver := v
 		out[ver] = stringMapping{
 			f: func(poller poll.Poller, s string, start, end int) wtf8.BackedString {
@@ -1383,7 +1383,7 @@ var (
 // mapASCIICase and other strings with mappings[cx.UnicodeVersion()].
 //
 //go:noinline
-func stringCaseNative(name string, toUpper bool, mappings *[version.Count]stringMapping) engine.NativeFunc {
+func stringCaseNative(name string, toUpper bool, mappings *[unicodeversion.Count]stringMapping) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
@@ -1402,9 +1402,9 @@ func stringCaseNative(name string, toUpper bool, mappings *[version.Count]string
 }
 
 // normalizations are the mappings to the normalization forms, indexed by Unicode version and form.
-var normalizations = func() [version.Count][4]stringMapping {
-	var out [version.Count][4]stringMapping
-	for v := range version.Count {
+var normalizations = func() [unicodeversion.Count][4]stringMapping {
+	var out [unicodeversion.Count][4]stringMapping
+	for v := range unicodeversion.Count {
 		ver := v
 		out[ver] = [4]stringMapping{
 			unorm.NFC:  normalization(ver, unorm.NFC),
@@ -1417,7 +1417,7 @@ var normalizations = func() [version.Count][4]stringMapping {
 }()
 
 // normalization returns the mapping to the normalization form under Unicode version ver.
-func normalization(ver version.Version, form unorm.Form) stringMapping {
+func normalization(ver unicodeversion.Version, form unorm.Form) stringMapping {
 	return stringMapping{
 		fLimited: func(poller poll.Poller, s string, start, end, limit int) (wtf8.BackedString, bool) {
 			return unorm.StringLimitedBackedVersion(poller, ver, form, s[start:end], limit)
@@ -1428,7 +1428,7 @@ func normalization(ver version.Version, form unorm.Form) stringMapping {
 
 // lastBoundary returns a boundary function for the normalization form: the parts of a string
 // between its boundaries normalize independently.
-func lastBoundary(ver version.Version, form unorm.Form) func(s string) int {
+func lastBoundary(ver unicodeversion.Version, form unorm.Form) func(s string) int {
 	return func(s string) int {
 		return unorm.LastBoundaryVersion(ver, form, s)
 	}

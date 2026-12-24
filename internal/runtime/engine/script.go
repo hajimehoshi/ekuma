@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -135,7 +135,7 @@ func (s *Script) CallScript() heap.Value {
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
 // not a valid script. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileScriptCode(poller poll.Poller, ver version.Version, file string, src wtf8.String) (*bytecode.Func, error) {
+func compileScriptCode(poller poll.Poller, ver unicodeversion.Version, file string, src wtf8.String) (*bytecode.Func, error) {
 	file = wtf8.Clone(poller, file)
 	prog, err := parser.ParseScript(src, parser.Options{
 		Poll:              poller,
@@ -157,18 +157,18 @@ func compileScriptCode(poller poll.Poller, ver version.Version, file string, src
 type UnboundScript struct {
 	file           string
 	code           *bytecode.Func
-	unicodeVersion version.Version
+	unicodeVersion unicodeversion.Version
 }
 
 // ParseUnboundScript parses src as the source text of a script for no particular agent. file names
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poller, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
-	return ParseUnboundScriptVersion(poller, version.Default(), file, src)
+	return ParseUnboundScriptVersion(poller, unicodeversion.Default(), file, src)
 }
 
 // ParseUnboundScriptVersion parses src as the source text of a script under Unicode version ver.
-func ParseUnboundScriptVersion(poller poll.Poller, ver version.Version, file, src string) (*UnboundScript, error) {
+func ParseUnboundScriptVersion(poller poll.Poller, ver unicodeversion.Version, file, src string) (*UnboundScript, error) {
 	bc, err := compileScriptCode(poller, ver, file, repairSourceUTF8(poller, src))
 	if err != nil {
 		return nil, err
@@ -181,7 +181,7 @@ func ParseUnboundScriptVersion(poller poll.Poller, ver version.Version, file, sr
 }
 
 // UnicodeVersion returns the Unicode version used to parse u.
-func (u *UnboundScript) UnicodeVersion() version.Version {
+func (u *UnboundScript) UnicodeVersion() unicodeversion.Version {
 	return u.unicodeVersion
 }
 

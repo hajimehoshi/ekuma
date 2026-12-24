@@ -5,7 +5,7 @@ package regexp
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 var ErrSyntax = errSyntax
@@ -50,5 +50,5 @@ var (
 )
 
 func FoldClosure(s CharSet, unicodeMode bool) CharSet {
-	return foldClosure(poll.Bounded, version.Default(), s, unicodeMode)
+	return foldClosure(poll.Bounded, unicodeversion.Default(), s, unicodeMode)
 }

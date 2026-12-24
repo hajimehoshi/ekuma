@@ -9,7 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -77,7 +77,7 @@ func (d greekDiacritics) writeUpper(cx *engine.ExecutionContext, m *caseMapper, 
 	}
 }
 
-func isGreekCaseLetter(ver version.Version, r rune) bool {
+func isGreekCaseLetter(ver unicodeversion.Version, r rune) bool {
 	// Greek and Coptic, Greek Extended, and the canonically equivalent ohm sign.
 	if !(r >= 0x0370 && r <= 0x03ff || r >= 0x1f00 && r <= 0x1fff || r == 'Ω') {
 		return false

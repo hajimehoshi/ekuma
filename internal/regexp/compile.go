@@ -9,7 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -142,7 +142,7 @@ type program struct {
 	altTables [][256]int32
 	nregs     int
 	ncaps     int
-	ver       version.Version
+	ver       unicodeversion.Version
 	unicode   bool
 	noASCII   bool
 
@@ -200,7 +200,7 @@ type program struct {
 
 type compiler struct {
 	prog    *program
-	ver     version.Version
+	ver     unicodeversion.Version
 	unicode bool
 	poller  poll.Poller
 	steps   int
@@ -237,7 +237,7 @@ type compiler struct {
 	inNoASCII bool
 }
 
-func compile(poller poll.Poller, ver version.Version, t *tree, pattern wtf8.String, flags Flags) *program {
+func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wtf8.String, flags Flags) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),

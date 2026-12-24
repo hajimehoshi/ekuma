@@ -5,13 +5,13 @@ package segment
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
-func normalizeCJ(poller poll.Poller, ver version.Version, rs []rune, p *poll.Pacer) ([]rune, []int32) {
+func normalizeCJ(poller poll.Poller, ver unicodeversion.Version, rs []rune, p *poll.Pacer) ([]rune, []int32) {
 	if unorm.QuickCheckRunesVersion(poller, ver, unorm.NFKC, rs) {
 		return rs, nil
 	}
@@ -38,7 +38,7 @@ func isKatakana(r rune) bool {
 	return 0x30a1 <= r && r <= 0x30fe && r != 0x30fb || 0xff66 <= r && r <= 0xff9f
 }
 
-func appendCJBreaks(poller poll.Poller, ver version.Version, out []Boundary, input []rune, start int, trie wordTrie, p *poll.Pacer) []Boundary {
+func appendCJBreaks(poller poll.Poller, ver unicodeversion.Version, out []Boundary, input []rune, start int, trie wordTrie, p *poll.Pacer) []Boundary {
 	rs, source := normalizeCJ(poller, ver, input, p)
 	// At each end position keep the lowest-cost path and the length of its
 	// last word. Dictionary matches and Katakana runs span at most 20 runes.

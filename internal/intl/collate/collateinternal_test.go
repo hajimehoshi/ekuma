@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 func TestMatchComplexPrefersLongerRestOnSamePrefix(t *testing.T) {
@@ -24,7 +24,7 @@ func TestMatchComplexPrefersLongerRestOnSamePrefix(t *testing.T) {
 	var buf []rune
 	var run ccRun
 	var p poll.Pacer
-	got, consumed, _ := matchComplex(nil, version.Default(), es, []rune{'a', 'b', 'c'}, 1, &buf, &run, &p)
+	got, consumed, _ := matchComplex(nil, unicodeversion.Default(), es, []rune{'a', 'b', 'c'}, 1, &buf, &run, &p)
 	if !slices.Equal(got, longCE) || consumed != 2 {
 		t.Errorf("matchComplex = (%v, %d), want (%v, 2)", got, consumed, longCE)
 	}

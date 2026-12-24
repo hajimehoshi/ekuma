@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 // UnicodeVersion identifies a Unicode Standard version (Major.Minor.Update),
@@ -120,10 +120,10 @@ func parseUnicodeField(b []byte) (int, bool) {
 // SupportedUnicodeVersions returns all Unicode Standard versions supported by this
 // Ekuma release in ascending order.
 func SupportedUnicodeVersions() []UnicodeVersion {
-	supported := version.Supported()
-	//ekuma:bounded-alloc bounded by version.Count supported Unicode versions
+	supported := unicodeversion.Supported()
+	//ekuma:bounded-alloc bounded by unicodeversion.Count supported Unicode versions
 	out := make([]UnicodeVersion, 0, len(supported))
-	//ekuma:bounded-loop iterates over version.Count supported Unicode versions
+	//ekuma:bounded-loop iterates over unicodeversion.Count supported Unicode versions
 	for _, s := range supported {
 		var v UnicodeVersion
 		if err := v.UnmarshalText([]byte(s)); err != nil {
@@ -134,14 +134,14 @@ func SupportedUnicodeVersions() []UnicodeVersion {
 	return out
 }
 
-func resolveUnicodeVersion(v UnicodeVersion) (version.Version, error) {
+func resolveUnicodeVersion(v UnicodeVersion) (unicodeversion.Version, error) {
 	if v == (UnicodeVersion{}) {
-		return version.Default(), nil
+		return unicodeversion.Default(), nil
 	}
 	if !v.validNonZero() {
 		return 0, fmt.Errorf("ekuma: invalid Unicode version %d.%d.%d", v.Major, v.Minor, v.Update)
 	}
-	ver, err := version.Resolve(v.String())
+	ver, err := unicodeversion.Resolve(v.String())
 	if err != nil {
 		return 0, fmt.Errorf("ekuma: unsupported Unicode version %s", v.String())
 	}

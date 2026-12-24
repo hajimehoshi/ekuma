@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -2525,14 +2525,14 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 	return pos, true
 }
 
-func canonRune(ver version.Version, uni bool, c rune) rune {
+func canonRune(ver unicodeversion.Version, uni bool, c rune) rune {
 	if uni {
 		return canonUnicode(ver, c)
 	}
 	return canonUCS2(ver, c)
 }
 
-func (m *Matcher) foldRun(ver version.Version, run []rune, pos int, back, uni bool) (int, bool) {
+func (m *Matcher) foldRun(ver unicodeversion.Version, run []rune, pos int, back, uni bool) (int, bool) {
 	for i := range run {
 		if m.steps--; m.steps <= 0 {
 			m.poll()

@@ -12,7 +12,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 var (
@@ -48,8 +48,8 @@ func ReadICU(path string) ([]byte, error) {
 	return ReadURL(url, want)
 }
 
-var unicodeChecksums = [version.Count]map[string]string{
-	version.V17_0_0: {
+var unicodeChecksums = [unicodeversion.Count]map[string]string{
+	unicodeversion.V17_0_0: {
 		"emoji/emoji-sequences.txt":                 "12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd",
 		"emoji/emoji-zwj-sequences.txt":             "5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad",
 		"ucd/CaseFolding.txt":                       "ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183",
@@ -69,7 +69,7 @@ var unicodeChecksums = [version.Count]map[string]string{
 		"ucd/extracted/DerivedBinaryProperties.txt": "13dd09d35a9377e33eb388a01e6581d4bfec6b2685316078c341982fa444071a",
 		"ucd/extracted/DerivedGeneralCategory.txt":  "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e",
 	},
-	version.V18_0_0: {
+	unicodeversion.V18_0_0: {
 		"emoji/emoji-sequences.txt":                 "1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4",
 		"emoji/emoji-zwj-sequences.txt":             "f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191",
 		"ucd/CaseFolding.txt":                       "a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d",
@@ -92,9 +92,9 @@ var unicodeChecksums = [version.Count]map[string]string{
 }
 
 // ReadUnicodeVersion returns a data file from the given Unicode release.
-func ReadUnicodeVersion(ver version.Version, path string) ([]byte, error) {
+func ReadUnicodeVersion(ver unicodeversion.Version, path string) ([]byte, error) {
 	if !ver.Valid() {
-		return nil, fmt.Errorf("%w: %s", version.ErrUnsupported, ver)
+		return nil, fmt.Errorf("%w: %s", unicodeversion.ErrUnsupported, ver)
 	}
 	want, ok := unicodeChecksums[ver][path]
 	if !ok {
@@ -105,7 +105,7 @@ func ReadUnicodeVersion(ver version.Version, path string) ([]byte, error) {
 
 // ReadUnicode returns a data file from Unicode 17.0.0.
 func ReadUnicode(path string) ([]byte, error) {
-	return ReadUnicodeVersion(version.V17_0_0, path)
+	return ReadUnicodeVersion(unicodeversion.V17_0_0, path)
 }
 
 func validSHA256(s string) bool {

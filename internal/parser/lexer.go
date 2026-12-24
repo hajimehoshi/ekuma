@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -61,14 +61,14 @@ var charClass = func() (t [256]uint8) {
 	return
 }()
 
-func isIDStartRune(ver version.Version, r rune) bool {
+func isIDStartRune(ver unicodeversion.Version, r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDStart != 0
 	}
 	return regexp.IsIDStartVersion(ver, r)
 }
 
-func isIDPartRune(ver version.Version, r rune) bool {
+func isIDPartRune(ver unicodeversion.Version, r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDPart != 0
 	}

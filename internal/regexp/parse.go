@@ -11,7 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -40,7 +40,7 @@ const (
 type node struct {
 	op     nodeOp
 	flags  Flags
-	ver    version.Version
+	ver    unicodeversion.Version
 	neg    bool
 	behind bool
 	greedy bool
@@ -86,7 +86,7 @@ type parser struct {
 	length int
 	pos    int
 	flags  Flags
-	ver    version.Version
+	ver    unicodeversion.Version
 
 	unicode     bool // u or v: the pattern is a sequence of code points
 	unicodeSets bool // v
@@ -137,7 +137,7 @@ func (p *parser) fail(msg string) {
 
 // parse parses the pattern source with the flags. poller, which may be nil,
 // is called now and then during a long pattern.
-func parse(poller poll.Poller, ver version.Version, source wtf8.String, flags Flags) (*tree, error) {
+func parse(poller poll.Poller, ver unicodeversion.Version, source wtf8.String, flags Flags) (*tree, error) {
 	p := parser{
 		ver:    ver,
 		poller: poller,
@@ -148,7 +148,7 @@ func parse(poller poll.Poller, ver version.Version, source wtf8.String, flags Fl
 
 // validate reports the error that parse reports for the pattern source with the flags, if any.
 // poller, which may be nil, is called now and then during a long pattern.
-func validate(poller poll.Poller, ver version.Version, source wtf8.String, flags Flags) error {
+func validate(poller poll.Poller, ver unicodeversion.Version, source wtf8.String, flags Flags) error {
 	p := parser{
 		ver:          ver,
 		validateOnly: true,
@@ -1111,11 +1111,11 @@ func combine(hi, lo rune) rune {
 	return 0x10000 + (hi-0xD800)<<10 + (lo - 0xDC00)
 }
 
-func isIDStart(ver version.Version, c rune) bool {
+func isIDStart(ver unicodeversion.Version, c rune) bool {
 	return c == '$' || c == '_' || IsIDStartVersion(ver, c)
 }
 
-func isIDContinue(ver version.Version, c rune) bool {
+func isIDContinue(ver unicodeversion.Version, c rune) bool {
 	return c == '$' || c == 0x200C || c == 0x200D || IsIDContinueVersion(ver, c)
 }
 

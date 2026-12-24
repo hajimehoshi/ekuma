@@ -16,7 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -191,7 +191,7 @@ func newCell(v heap.Value) *heap.Upvalue {
 type UnboundModule struct {
 	body           *bytecode.Func
 	code           *bytecode.Module
-	unicodeVersion version.Version
+	unicodeVersion unicodeversion.Version
 }
 
 // ParseModule implements ParseModule for the source text src. file names the module in error
@@ -210,11 +210,11 @@ func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, ho
 // ParseUnboundModule parses src as a source text module for no particular agent. poller, when not
 // nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, error) {
-	return ParseUnboundModuleVersion(poller, version.Default(), file, src)
+	return ParseUnboundModuleVersion(poller, unicodeversion.Default(), file, src)
 }
 
 // ParseUnboundModuleVersion parses src as a source text module under Unicode version ver.
-func ParseUnboundModuleVersion(poller poll.Poller, ver version.Version, file, src string) (*UnboundModule, error) {
+func ParseUnboundModuleVersion(poller poll.Poller, ver unicodeversion.Version, file, src string) (*UnboundModule, error) {
 	u, err := compileModuleCode(poller, ver, file, src)
 	if err != nil {
 		return nil, err
@@ -228,7 +228,7 @@ func (u *UnboundModule) File() string {
 }
 
 // UnicodeVersion returns the Unicode version used to parse u.
-func (u *UnboundModule) UnicodeVersion() version.Version {
+func (u *UnboundModule) UnicodeVersion() unicodeversion.Version {
 	return u.unicodeVersion
 }
 
@@ -244,7 +244,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
 // is not a valid module. poller, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileModuleCode(poller poll.Poller, ver version.Version, file, src string) (UnboundModule, error) {
+func compileModuleCode(poller poll.Poller, ver unicodeversion.Version, file, src string) (UnboundModule, error) {
 	file = wtf8.Clone(poller, file)
 	prog, err := parser.ParseModule(repairSourceUTF8(poller, src), parser.Options{
 		Poll:              poller,

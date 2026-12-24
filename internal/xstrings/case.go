@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -53,18 +53,18 @@ var (
 		cased:         casedBounds,
 		caseIgnorable: caseIgnorableBounds,
 	}
-	caseTablesOnce [version.Count]sync.Once
-	caseTables     [version.Count]caseVersionTables
+	caseTablesOnce [unicodeversion.Count]sync.Once
+	caseTables     [unicodeversion.Count]caseVersionTables
 )
 
-func caseTablesFor(ver version.Version) *caseVersionTables {
-	if ver == version.Latest() {
+func caseTablesFor(ver unicodeversion.Version) *caseVersionTables {
+	if ver == unicodeversion.Latest() {
 		return &latestCaseTables
 	}
 	if !ver.Valid() {
 		panic(&xerrors.InternalError{
 			Op:  "xstrings",
-			Err: fmt.Errorf("%w: %s", version.ErrUnsupported, ver),
+			Err: fmt.Errorf("%w: %s", unicodeversion.ErrUnsupported, ver),
 		})
 	}
 	caseTablesOnce[ver].Do(func() {
@@ -213,23 +213,23 @@ func (ranges caseTable) lookup(r rune) *caseRange {
 
 // ToUpperCase returns the full default uppercase mapping of a valid UTF-8 string.
 func ToUpperCase(poller poll.Poller, s string) string {
-	return ToUpperCaseVersion(poller, version.Default(), s)
+	return ToUpperCaseVersion(poller, unicodeversion.Default(), s)
 }
 
 // ToUpperCaseVersion returns the full default uppercase mapping of a valid UTF-8 string
 // for the given Unicode version.
-func ToUpperCaseVersion(poller poll.Poller, ver version.Version, s string) string {
+func ToUpperCaseVersion(poller poll.Poller, ver unicodeversion.Version, s string) string {
 	return mapCase(poller, caseTablesFor(ver), s, 0, len(s), true).Str
 }
 
 // ToUpperCaseBacked is [ToUpperCase] returning a BackedString with the output's backing size.
 func ToUpperCaseBacked(poller poll.Poller, s string) wtf8.BackedString {
-	return ToUpperCaseBackedVersion(poller, version.Default(), s)
+	return ToUpperCaseBackedVersion(poller, unicodeversion.Default(), s)
 }
 
 // ToUpperCaseBackedVersion is [ToUpperCaseVersion] returning a BackedString with the output's
 // backing size.
-func ToUpperCaseBackedVersion(poller poll.Poller, ver version.Version, s string) wtf8.BackedString {
+func ToUpperCaseBackedVersion(poller poll.Poller, ver unicodeversion.Version, s string) wtf8.BackedString {
 	return mapCase(poller, caseTablesFor(ver), s, 0, len(s), true)
 }
 
@@ -237,23 +237,23 @@ func ToUpperCaseBackedVersion(poller poll.Poller, ver version.Version, s string)
 // s must be valid UTF-8 and both offsets must be rune boundaries.
 // A non-nil poller may interrupt a long mapping.
 func ToLowerCase(poller poll.Poller, s string, start, end int) string {
-	return ToLowerCaseVersion(poller, version.Default(), s, start, end)
+	return ToLowerCaseVersion(poller, unicodeversion.Default(), s, start, end)
 }
 
 // ToLowerCaseVersion maps s[start:end] to full default lowercase in the context of s
 // for the given Unicode version.
-func ToLowerCaseVersion(poller poll.Poller, ver version.Version, s string, start, end int) string {
+func ToLowerCaseVersion(poller poll.Poller, ver unicodeversion.Version, s string, start, end int) string {
 	return mapCase(poller, caseTablesFor(ver), s, start, end, false).Str
 }
 
 // ToLowerCaseBacked is [ToLowerCase] returning a BackedString with the output's backing size.
 func ToLowerCaseBacked(poller poll.Poller, s string, start, end int) wtf8.BackedString {
-	return ToLowerCaseBackedVersion(poller, version.Default(), s, start, end)
+	return ToLowerCaseBackedVersion(poller, unicodeversion.Default(), s, start, end)
 }
 
 // ToLowerCaseBackedVersion is [ToLowerCaseVersion] returning a BackedString with the output's
 // backing size.
-func ToLowerCaseBackedVersion(poller poll.Poller, ver version.Version, s string, start, end int) wtf8.BackedString {
+func ToLowerCaseBackedVersion(poller poll.Poller, ver unicodeversion.Version, s string, start, end int) wtf8.BackedString {
 	return mapCase(poller, caseTablesFor(ver), s, start, end, false)
 }
 
@@ -333,12 +333,12 @@ func isFinalSigma(poller poll.Poller, tables *caseVersionTables, s string, i int
 // EndsWithCasedLetter reports whether s ends in a cased letter after ignoring trailing
 // case-ignorable characters. poller is as for [ToLowerCase].
 func EndsWithCasedLetter(poller poll.Poller, s string) bool {
-	return EndsWithCasedLetterVersion(poller, version.Default(), s)
+	return EndsWithCasedLetterVersion(poller, unicodeversion.Default(), s)
 }
 
 // EndsWithCasedLetterVersion reports whether s ends in a cased letter after ignoring trailing
 // case-ignorable characters for the given Unicode version.
-func EndsWithCasedLetterVersion(poller poll.Poller, ver version.Version, s string) bool {
+func EndsWithCasedLetterVersion(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 	return endsWithCasedLetter(poller, caseTablesFor(ver), s)
 }
 
@@ -362,12 +362,12 @@ func endsWithCasedLetter(poller poll.Poller, tables *caseVersionTables, s string
 // StartsWithCasedLetter reports whether s starts with a cased letter after ignoring leading
 // case-ignorable characters. poller is as for [ToLowerCase].
 func StartsWithCasedLetter(poller poll.Poller, s string) bool {
-	return StartsWithCasedLetterVersion(poller, version.Default(), s)
+	return StartsWithCasedLetterVersion(poller, unicodeversion.Default(), s)
 }
 
 // StartsWithCasedLetterVersion reports whether s starts with a cased letter after ignoring leading
 // case-ignorable characters for the given Unicode version.
-func StartsWithCasedLetterVersion(poller poll.Poller, ver version.Version, s string) bool {
+func StartsWithCasedLetterVersion(poller poll.Poller, ver unicodeversion.Version, s string) bool {
 	return startsWithCasedLetter(poller, caseTablesFor(ver), s)
 }
 

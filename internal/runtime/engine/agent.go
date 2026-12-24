@@ -16,7 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -460,7 +460,7 @@ type agent struct {
 	availableDefaultLocale string
 
 	// unicodeVersion is the immutable Unicode version configured for the agent.
-	unicodeVersion version.Version
+	unicodeVersion unicodeversion.Version
 
 	// randomSource gives the numbers of Math.random, or is nil for the global source of
 	// math/rand/v2.
@@ -595,7 +595,7 @@ var nextAgentID atomic.Uint64
 
 // AgentOptions configures an agent created by [NewExecutionContextWithOptions].
 type AgentOptions struct {
-	UnicodeVersion    version.Version
+	UnicodeVersion    unicodeversion.Version
 	HasUnicodeVersion bool
 }
 
@@ -608,7 +608,7 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 // NewExecutionContextWithOptions creates an agent with opts and returns its initial realm's
 // context and host handle. The realm starts without the standard built-ins.
 func NewExecutionContextWithOptions(hostDefined any, opts AgentOptions) (*ExecutionContext, *Host) {
-	ver := version.Default()
+	ver := unicodeversion.Default()
 	if opts.HasUnicodeVersion {
 		ver = opts.UnicodeVersion
 	}
@@ -633,7 +633,7 @@ func NewExecutionContextWithOptions(hostDefined any, opts AgentOptions) (*Execut
 }
 
 // UnicodeVersion returns the Unicode version configured for the agent.
-func (cx *ExecutionContext) UnicodeVersion() version.Version {
+func (cx *ExecutionContext) UnicodeVersion() unicodeversion.Version {
 	return cx.unicodeVersion
 }
 

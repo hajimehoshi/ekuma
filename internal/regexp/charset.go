@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 // charSet is a set of characters: sorted, disjoint and non-adjacent inclusive ranges,
@@ -216,7 +216,7 @@ var (
 // simple case folding, and the other mode, which uses the upper case mapping.
 
 // canonUCS2 implements Canonicalize for a code unit when neither the u nor the v flag is set.
-func canonUCS2(ver version.Version, c rune) rune {
+func canonUCS2(ver unicodeversion.Version, c rune) rune {
 	if c < 0x80 {
 		if 'a' <= c && c <= 'z' {
 			return c - 'a' + 'A'
@@ -239,7 +239,7 @@ func canonUCS2(ver version.Version, c rune) rune {
 
 // canonUnicode returns a canonical representative of the simple case folding class of c:
 // its smallest member.
-func canonUnicode(ver version.Version, c rune) rune {
+func canonUnicode(ver unicodeversion.Version, c rune) rune {
 	if c < 0x80 {
 		if 'a' <= c && c <= 'z' {
 			return c - 'a' + 'A'
@@ -262,13 +262,13 @@ type foldClasses struct {
 }
 
 var (
-	ucs2Folds    [version.Count]foldClasses
-	ucs2Once     [version.Count]sync.Once
-	unicodeFolds [version.Count]foldClasses
-	unicodeOnce  [version.Count]sync.Once
+	ucs2Folds    [unicodeversion.Count]foldClasses
+	ucs2Once     [unicodeversion.Count]sync.Once
+	unicodeFolds [unicodeversion.Count]foldClasses
+	unicodeOnce  [unicodeversion.Count]sync.Once
 )
 
-func buildFolds(ver version.Version, unicodeMode bool) foldClasses {
+func buildFolds(ver unicodeversion.Version, unicodeMode bool) foldClasses {
 	d := getVersionTables(ver)
 	byCanon := map[rune][]rune{}
 	add := func(c, canonical rune) {
@@ -308,7 +308,7 @@ func buildFolds(ver version.Version, unicodeMode bool) foldClasses {
 	return f
 }
 
-func folds(ver version.Version, unicodeMode bool) *foldClasses {
+func folds(ver unicodeversion.Version, unicodeMode bool) *foldClasses {
 	if !ver.Valid() {
 		panic("regexp: unsupported Unicode version " + ver.String())
 	}
@@ -326,7 +326,7 @@ func folds(ver version.Version, unicodeMode bool) *foldClasses {
 
 // foldClosure returns the normalized set s with every character that is case-equivalent to a
 // member added. The result is s itself when nothing is added.
-func foldClosure(poller poll.Poller, ver version.Version, s charSet, unicodeMode bool) charSet {
+func foldClosure(poller poll.Poller, ver unicodeversion.Version, s charSet, unicodeMode bool) charSet {
 	f := folds(ver, unicodeMode)
 	common := s.intersect(f.members, func() {
 		if poller != nil {
@@ -360,7 +360,7 @@ func foldClosure(poller poll.Poller, ver version.Version, s charSet, unicodeMode
 }
 
 // foldEquivalents returns the characters that are case-equivalent to c, including c.
-func foldEquivalents(ver version.Version, c rune, unicodeMode bool) []rune {
+func foldEquivalents(ver unicodeversion.Version, c rune, unicodeMode bool) []rune {
 	if cl, ok := folds(ver, unicodeMode).classOf[c]; ok {
 		return cl
 	}

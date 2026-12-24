@@ -10,7 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 func TestBoundaries(t *testing.T) {
@@ -233,7 +233,7 @@ func TestBoundariesPoll(t *testing.T) {
 }
 
 func TestVersionDifferences(t *testing.T) {
-	split := func(ver version.Version, g segment.Granularity, s string) []string {
+	split := func(ver unicodeversion.Version, g segment.Granularity, s string) []string {
 		rs := []rune(s)
 		bs := segment.BoundariesVersion(nil, ver, g, rs, "")
 		var out []string
@@ -283,19 +283,19 @@ func TestVersionDifferences(t *testing.T) {
 			want18: []string{"a\u05c8"},
 		},
 	} {
-		if got := split(version.V17_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want17) {
+		if got := split(unicodeversion.V17_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want17) {
 			t.Errorf("%s (17.0.0): got %+q, want %+q", tc.name, got, tc.want17)
 		}
-		if got := split(version.V18_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want18) {
+		if got := split(unicodeversion.V18_0_0, segment.Grapheme, tc.in); !slices.Equal(got, tc.want18) {
 			t.Errorf("%s (18.0.0): got %+q, want %+q", tc.name, got, tc.want18)
 		}
 	}
 
 	// SafeBreakVersion reflects per-version Grapheme_Cluster_Break properties.
-	if !segment.SafeBreakVersion(version.V17_0_0, segment.Grapheme, 'a', 0x05c8) {
+	if !segment.SafeBreakVersion(unicodeversion.V17_0_0, segment.Grapheme, 'a', 0x05c8) {
 		t.Error("SafeBreakVersion(17.0.0, Grapheme, 'a', U+05C8) = false, want true")
 	}
-	if segment.SafeBreakVersion(version.V18_0_0, segment.Grapheme, 'a', 0x05c8) {
+	if segment.SafeBreakVersion(unicodeversion.V18_0_0, segment.Grapheme, 'a', 0x05c8) {
 		t.Error("SafeBreakVersion(18.0.0, Grapheme, 'a', U+05C8) = true, want false")
 	}
 }

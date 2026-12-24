@@ -24,7 +24,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -53,16 +53,16 @@ type Options struct {
 	Poll poll.Poller
 
 	// UnicodeVersion selects the Unicode version used for identifiers and regular expression
-	// literals when HasUnicodeVersion is true. Otherwise [version.Default] is used.
-	UnicodeVersion    version.Version
+	// literals when HasUnicodeVersion is true. Otherwise [unicodeversion.Default] is used.
+	UnicodeVersion    unicodeversion.Version
 	HasUnicodeVersion bool
 }
 
-func (o *Options) unicodeVersion() version.Version {
+func (o *Options) unicodeVersion() unicodeversion.Version {
 	if o != nil && o.HasUnicodeVersion {
 		return o.UnicodeVersion
 	}
-	return version.Default()
+	return unicodeversion.Default()
 }
 
 // pollTokens is the number of tokens between two calls of [Options.Poll].
@@ -113,12 +113,12 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 // IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await],
 // calling poller periodically for cancellation checks.
 func IsPropertyName(poller poll.Poller, src wtf8.String) bool {
-	return IsPropertyNameVersion(poller, version.Default(), src)
+	return IsPropertyNameVersion(poller, unicodeversion.Default(), src)
 }
 
 // IsPropertyNameVersion reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await]
 // under Unicode version ver, calling poller periodically for cancellation checks.
-func IsPropertyNameVersion(poller poll.Poller, ver version.Version, src wtf8.String) bool {
+func IsPropertyNameVersion(poller poll.Poller, ver unicodeversion.Version, src wtf8.String) bool {
 	return isPropertyName(src, &Options{
 		Poll:              poller,
 		UnicodeVersion:    ver,
@@ -374,7 +374,7 @@ type parser struct {
 	t                token
 	module           bool
 	propertyNameOnly bool
-	ver              version.Version
+	ver              unicodeversion.Version
 	opts             Options
 
 	// prevEnd is the end offset of the token before the current one.

@@ -21,7 +21,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/collation"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -396,14 +396,14 @@ type Options struct {
 	// IgnorePunctuation ignores spaces and punctuation.
 	IgnorePunctuation bool
 	// UnicodeVersion selects the Unicode version when HasUnicodeVersion is true.
-	UnicodeVersion    version.Version
+	UnicodeVersion    unicodeversion.Version
 	HasUnicodeVersion bool
 }
 
 // Collator compares strings.
 type Collator struct {
 	t         *tailoring
-	ver       version.Version
+	ver       unicodeversion.Version
 	strength  int
 	caseLevel bool
 	// caseFirst is 0 for none, 1 for upper first and 2 for lower first.
@@ -488,7 +488,7 @@ func Defaults(l locale.CLDR, typ string) (caseFirst string, ignorePunctuation bo
 
 // New returns a collator for the type typ of the CLDR locale l.
 func New(l locale.CLDR, typ string, o Options) *Collator {
-	ver := version.Default()
+	ver := unicodeversion.Default()
 	if o.HasUnicodeVersion {
 		ver = o.UnicodeVersion
 	}
@@ -982,7 +982,7 @@ func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCur
 	}
 }
 
-func identical(p poll.Poller, ver version.Version, a, b wtf8.String, size int) int {
+func identical(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String, size int) int {
 	x, y := unorm.NewStreamVersion(ver, unorm.NFD, a, size), unorm.NewStreamVersion(ver, unorm.NFD, b, size)
 	var left, right unorm.Span
 	var pace poll.Pacer
@@ -1054,7 +1054,7 @@ func (c *Collator) emit(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce {
 }
 
 // appendNFD appends the code points of the NFD of s to buf.runes.
-func appendNFD(poller poll.Poller, ver version.Version, buf *buffer, s string, p *poll.Pacer) {
+func appendNFD(poller poll.Poller, ver unicodeversion.Version, buf *buffer, s string, p *poll.Pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
 		if i&(pollSteps-1) == 0 && i > 0 {
@@ -1254,7 +1254,7 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 }
 
 // appendNumericSegment appends one numeric segment and returns the number of runes consumed.
-func appendNumericSegment(poller poll.Poller, ver version.Version, ces []ce, rs []rune, p *poll.Pacer) ([]ce, int) {
+func appendNumericSegment(poller poll.Poller, ver unicodeversion.Version, ces []ce, rs []rune, p *poll.Pacer) ([]ce, int) {
 	// ICU skips leading zeros before each segment of up to 254 digits.
 	var digits [254]byte
 	var n, length int
@@ -1284,7 +1284,7 @@ func appendNumericSegment(poller poll.Poller, ver version.Version, ces []ce, rs 
 }
 
 // digitValue returns the value of a decimal digit.
-func digitValue(ver version.Version, r rune) (byte, bool) {
+func digitValue(ver unicodeversion.Version, r rune) (byte, bool) {
 	if r < '0' || r > '9' && !regexp.HasCategory(ver, "Nd", r) {
 		return 0, false
 	}
@@ -1304,7 +1304,7 @@ func digitValue(ver version.Version, r rune) (byte, bool) {
 type candidates interface {
 	longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (id int, length int, maxLen int, outLive []rune, outLivePos []int)
 	find(want []rune) int
-	maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8
+	maxNextCC(poller poll.Poller, ver unicodeversion.Version, prefix []rune, p *poll.Pacer) uint8
 }
 
 // ccGroup records a maximal contiguous range of runes sharing one non-zero combining class
@@ -1323,7 +1323,7 @@ type ccRun struct {
 	groups []ccGroup
 }
 
-func (r *ccRun) ensure(poller poll.Poller, ver version.Version, rs []rune, from int, p *poll.Pacer) {
+func (r *ccRun) ensure(poller poll.Poller, ver unicodeversion.Version, rs []rune, from int, p *poll.Pacer) {
 	if from >= r.start && from < r.end {
 		return
 	}
@@ -1408,7 +1408,7 @@ func extendLive(poller poll.Poller, after []rune, need int, live []rune, livePos
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match marked as -1 in place.
-func matchContraction[C candidates](poller poll.Poller, ver version.Version, cs C, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (int, int, []rune) {
+func matchContraction[C candidates](poller poll.Poller, ver unicodeversion.Version, cs C, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (int, int, []rune) {
 	var liveBuf [16]rune
 	var livePosBuf [16]int
 	best, bestLen, maxLen, live, livePos := cs.longestPrefix(poller, rs[i+1:], liveBuf[:0], livePosBuf[:0], p)
@@ -1546,7 +1546,7 @@ func (r rootCandidates) find(want []rune) int {
 	return -1
 }
 
-func (r rootCandidates) maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8 {
+func (r rootCandidates) maxNextCC(poller poll.Poller, ver unicodeversion.Version, prefix []rune, p *poll.Pacer) uint8 {
 	var maxCC uint8
 	wantLen := len(prefix) + 1
 	pos := r.off
@@ -1577,7 +1577,7 @@ func (r rootCandidates) maxNextCC(poller poll.Poller, ver version.Version, prefi
 }
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(poller poll.Poller, ver version.Version, v uint32, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (uint32, int, []rune) {
+func matchRootContraction(poller poll.Poller, ver unicodeversion.Version, v uint32, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (uint32, int, []rune) {
 	root := collation.Root()
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(root, off)
@@ -1626,7 +1626,7 @@ func (c complexCandidates) find(want []rune) int {
 	return -1
 }
 
-func (c complexCandidates) maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8 {
+func (c complexCandidates) maxNextCC(poller poll.Poller, ver unicodeversion.Version, prefix []rune, p *poll.Pacer) uint8 {
 	var maxCC uint8
 	wantLen := len(prefix) + 1
 	for k := range c {
@@ -1674,7 +1674,7 @@ func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *p
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
-func matchComplex(poller poll.Poller, ver version.Version, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) ([]ce, int, []rune) {
+func matchComplex(poller poll.Poller, ver unicodeversion.Version, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) ([]ce, int, []rune) {
 	if len(es.prefixed) > 0 {
 		var liveBuf [16]rune
 		var livePosBuf [16]int

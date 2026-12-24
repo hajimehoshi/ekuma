@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -62,7 +62,7 @@ func hasNonSignAffix(parts ...[]Part) bool {
 	return false
 }
 
-func codePoints(ver version.Version, parts ...[]Part) int {
+func codePoints(ver unicodeversion.Version, parts ...[]Part) int {
 	n := 0
 	//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 	for _, ps := range parts {

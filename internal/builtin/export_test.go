@@ -10,7 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -37,7 +37,7 @@ func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int,
 }
 
 func CompareNFC(p poll.Poller, a, b wtf8.String) int {
-	return compareNFC(p, version.Default(), a, b)
+	return compareNFC(p, unicodeversion.Default(), a, b)
 }
 
 var (

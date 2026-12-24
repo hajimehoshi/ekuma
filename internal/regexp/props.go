@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 // binaryAliases maps the names of the binary properties that property escapes accept,
@@ -166,21 +166,21 @@ var majorCategories = map[string][]string{
 }
 
 var (
-	propCache           [version.Count]map[string]charSet
+	propCache           [unicodeversion.Count]map[string]charSet
 	propCacheMu         sync.RWMutex
-	stringPropCache     [version.Count]map[string][][]rune
-	stringPropDataCache [version.Count]map[stringPropKey]*stringPropData
+	stringPropCache     [unicodeversion.Count]map[string][][]rune
+	stringPropDataCache [unicodeversion.Count]map[stringPropKey]*stringPropData
 	stringPropCacheMu   sync.RWMutex
 )
 
-func getCachedProperty(ver version.Version, key string) (charSet, bool) {
+func getCachedProperty(ver unicodeversion.Version, key string) (charSet, bool) {
 	propCacheMu.RLock()
 	defer propCacheMu.RUnlock()
 	s, ok := propCache[ver][key]
 	return s, ok
 }
 
-func putCachedProperty(ver version.Version, key string, s charSet) charSet {
+func putCachedProperty(ver unicodeversion.Version, key string, s charSet) charSet {
 	propCacheMu.Lock()
 	defer propCacheMu.Unlock()
 	if propCache[ver] == nil {
@@ -194,7 +194,7 @@ func putCachedProperty(ver version.Version, key string, s charSet) charSet {
 }
 
 // lookupProperty returns the characters of \p{name=value}, or of \p{name} when value is empty.
-func lookupProperty(ver version.Version, name, value string) (charSet, bool) {
+func lookupProperty(ver unicodeversion.Version, name, value string) (charSet, bool) {
 	key := name + "=" + value
 	if s, ok := getCachedProperty(ver, key); ok {
 		return s, true
@@ -206,7 +206,7 @@ func lookupProperty(ver version.Version, name, value string) (charSet, bool) {
 	return putCachedProperty(ver, key, s), true
 }
 
-func computeProperty(ver version.Version, name, value string) (charSet, bool) {
+func computeProperty(ver unicodeversion.Version, name, value string) (charSet, bool) {
 	if value != "" {
 		switch name {
 		case "General_Category", "gc":
@@ -240,7 +240,7 @@ func computeProperty(ver version.Version, name, value string) (charSet, bool) {
 	return nil, false
 }
 
-func generalCategory(ver version.Version, value string) (charSet, bool) {
+func generalCategory(ver unicodeversion.Version, value string) (charSet, bool) {
 	d := getVersionTables(ver)
 	short, ok := d.gcAliases[value]
 	if !ok {
@@ -261,7 +261,7 @@ func generalCategory(ver version.Version, value string) (charSet, bool) {
 	return s, true
 }
 
-func script(ver version.Version, value string, extensions bool) (charSet, bool) {
+func script(ver unicodeversion.Version, value string, extensions bool) (charSet, bool) {
 	d := getVersionTables(ver)
 	long, ok := d.scriptAliases[value]
 	if !ok {
@@ -290,21 +290,21 @@ func script(ver version.Version, value string, extensions bool) (charSet, bool) 
 	return s, true
 }
 
-func getCachedStringPropertyData(ver version.Version, key stringPropKey) (*stringPropData, bool) {
+func getCachedStringPropertyData(ver unicodeversion.Version, key stringPropKey) (*stringPropData, bool) {
 	stringPropCacheMu.RLock()
 	defer stringPropCacheMu.RUnlock()
 	data, ok := stringPropDataCache[ver][key]
 	return data, ok
 }
 
-func getCachedRawStringProperty(ver version.Version, name string) ([][]rune, bool) {
+func getCachedRawStringProperty(ver unicodeversion.Version, name string) ([][]rune, bool) {
 	stringPropCacheMu.RLock()
 	defer stringPropCacheMu.RUnlock()
 	raw, ok := stringPropCache[ver][name]
 	return raw, ok
 }
 
-func putCachedRawStringProperty(ver version.Version, name string, raw [][]rune) [][]rune {
+func putCachedRawStringProperty(ver unicodeversion.Version, name string, raw [][]rune) [][]rune {
 	stringPropCacheMu.Lock()
 	defer stringPropCacheMu.Unlock()
 	if stringPropCache[ver] == nil {
@@ -317,7 +317,7 @@ func putCachedRawStringProperty(ver version.Version, name string, raw [][]rune) 
 	return raw
 }
 
-func putCachedStringPropertyData(ver version.Version, key stringPropKey, data *stringPropData) *stringPropData {
+func putCachedStringPropertyData(ver unicodeversion.Version, key stringPropKey, data *stringPropData) *stringPropData {
 	stringPropCacheMu.Lock()
 	defer stringPropCacheMu.Unlock()
 	if stringPropDataCache[ver] == nil {
@@ -334,7 +334,7 @@ func putCachedStringPropertyData(ver version.Version, key stringPropKey, data *s
 
 // lookupStringPropertyData returns the precomputed characters and sorted multi-rune strings of
 // the property of strings name. The caller must not modify the returned data.
-func lookupStringPropertyData(ver version.Version, name string, folded bool) (*stringPropData, bool) {
+func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bool) (*stringPropData, bool) {
 	if !stringPropertyNames[name] {
 		return nil, false
 	}
@@ -402,7 +402,7 @@ func lookupStringPropertyData(ver version.Version, name string, folded bool) (*s
 	return putCachedStringPropertyData(ver, key, data), true
 }
 
-func computeStringProperty(ver version.Version, name string) [][]rune {
+func computeStringProperty(ver unicodeversion.Version, name string) [][]rune {
 	d := getVersionTables(ver)
 	if name == "RGI_Emoji" {
 		total := 0
@@ -431,16 +431,16 @@ func computeStringProperty(ver version.Version, name string) [][]rune {
 
 // IsIDStart reports whether r has the Unicode ID_Start property in the default Unicode version.
 func IsIDStart(r rune) bool {
-	return IsIDStartVersion(version.Default(), r)
+	return IsIDStartVersion(unicodeversion.Default(), r)
 }
 
 // IsIDContinue reports whether r has the Unicode ID_Continue property in the default Unicode version.
 func IsIDContinue(r rune) bool {
-	return IsIDContinueVersion(version.Default(), r)
+	return IsIDContinueVersion(unicodeversion.Default(), r)
 }
 
 // IsIDStartVersion reports whether r has the Unicode ID_Start property in ver.
-func IsIDStartVersion(ver version.Version, r rune) bool {
+func IsIDStartVersion(ver unicodeversion.Version, r rune) bool {
 	if r < 0x80 {
 		return 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z'
 	}
@@ -448,7 +448,7 @@ func IsIDStartVersion(ver version.Version, r rune) bool {
 }
 
 // IsIDContinueVersion reports whether r has the Unicode ID_Continue property in ver.
-func IsIDContinueVersion(ver version.Version, r rune) bool {
+func IsIDContinueVersion(ver unicodeversion.Version, r rune) bool {
 	if r < 0x80 {
 		return '0' <= r && r <= '9' || 'A' <= r && r <= 'Z' || r == '_' || 'a' <= r && r <= 'z'
 	}
@@ -456,7 +456,7 @@ func IsIDContinueVersion(ver version.Version, r rune) bool {
 }
 
 // HasProperty reports whether r has the Unicode binary property name in ver.
-func HasProperty(ver version.Version, name string, r rune) bool {
+func HasProperty(ver unicodeversion.Version, name string, r rune) bool {
 	d := getVersionTables(ver)
 	if s, ok := d.binaryProperties[name]; ok {
 		return s.has(r)
@@ -468,7 +468,7 @@ func HasProperty(ver version.Version, name string, r rune) bool {
 }
 
 // HasCategory reports whether r belongs to the Unicode General_Category value name in ver.
-func HasCategory(ver version.Version, name string, r rune) bool {
+func HasCategory(ver unicodeversion.Version, name string, r rune) bool {
 	d := getVersionTables(ver)
 	if s, ok := d.categories[name]; ok {
 		return s.has(r)
@@ -489,7 +489,7 @@ func HasCategory(ver version.Version, name string, r rune) bool {
 }
 
 // HasScript reports whether r belongs to the Unicode Script value name in ver.
-func HasScript(ver version.Version, name string, r rune) bool {
+func HasScript(ver unicodeversion.Version, name string, r rune) bool {
 	d := getVersionTables(ver)
 	if s, ok := d.scripts[name]; ok {
 		return s.has(r)
@@ -501,7 +501,7 @@ func HasScript(ver version.Version, name string, r rune) bool {
 }
 
 // SimpleToUpper returns the simple uppercase mapping of r in ver, or r if none exists.
-func SimpleToUpper(ver version.Version, r rune) rune {
+func SimpleToUpper(ver unicodeversion.Version, r rune) rune {
 	if r < 0x80 {
 		if 'a' <= r && r <= 'z' {
 			return r - 'a' + 'A'

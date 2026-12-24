@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -38,17 +38,17 @@ type Formatter struct {
 	pairSplit                         splitPat
 	// language is the language subtag of the locale of the patterns.
 	language string
-	ver      version.Version
+	ver      unicodeversion.Version
 }
 
 // NewFormatter returns a formatter for the CLDR locale l, the type ("conjunction",
 // "disjunction" or "unit") and the style ("long", "short" or "narrow").
 func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
-	return NewFormatterVersion(version.Default(), l, typ, style)
+	return NewFormatterVersion(unicodeversion.Default(), l, typ, style)
 }
 
 // NewFormatterVersion is [NewFormatter] using Unicode version ver.
-func NewFormatterVersion(ver version.Version, l locale.CLDR, typ, style string) *Formatter {
+func NewFormatterVersion(ver unicodeversion.Version, l locale.CLDR, typ, style string) *Formatter {
 	var typeCode string
 	switch typ {
 	case "conjunction":

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 type versionTables struct {
@@ -35,8 +35,8 @@ type versionTables struct {
 var (
 	baseTables       *versionTables
 	baseTablesOnce   sync.Once
-	loadedTables     [version.Count]*versionTables
-	loadedTablesOnce [version.Count]sync.Once
+	loadedTables     [unicodeversion.Count]*versionTables
+	loadedTablesOnce [unicodeversion.Count]sync.Once
 )
 
 func getBaseTables() *versionTables {
@@ -46,11 +46,11 @@ func getBaseTables() *versionTables {
 	return baseTables
 }
 
-func getVersionTables(ver version.Version) *versionTables {
+func getVersionTables(ver unicodeversion.Version) *versionTables {
 	if !ver.Valid() {
 		panic("regexp: unsupported Unicode version " + ver.String())
 	}
-	if ver == version.Latest() {
+	if ver == unicodeversion.Latest() {
 		return getBaseTables()
 	}
 	loadedTablesOnce[ver].Do(func() {
@@ -334,7 +334,7 @@ func loadBaseTables() *versionTables {
 	return t
 }
 
-func loadDeltaTables(ver version.Version, base *versionTables) *versionTables {
+func loadDeltaTables(ver unicodeversion.Version, base *versionTables) *versionTables {
 	d := tableDecoder{buf: inflateTableData(deltaTableData[ver])}
 	t := &versionTables{
 		gcAliases:              d.stringMapDelta(base.gcAliases),

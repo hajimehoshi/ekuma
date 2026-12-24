@@ -8,7 +8,7 @@ package segment
 import (
 	_ "embed"
 
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
 //go:embed properties-17.0.0.deflate
@@ -17,7 +17,7 @@ var propertiesCompressed_17_0_0 string
 //go:embed properties-18.0.0.deflate
 var propertiesCompressed_18_0_0 string
 
-var propertiesCompressed = [version.Count]string{
+var propertiesCompressed = [unicodeversion.Count]string{
 	0: propertiesCompressed_17_0_0,
 	1: propertiesCompressed_18_0_0,
 }
@@ -28,7 +28,7 @@ type propertiesMeta struct {
 	length int
 }
 
-var propertiesMetas = [version.Count]propertiesMeta{
+var propertiesMetas = [unicodeversion.Count]propertiesMeta{
 	0: {
 		stage2: 2176,
 		leaves: 6912,

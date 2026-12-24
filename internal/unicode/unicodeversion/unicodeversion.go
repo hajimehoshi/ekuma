@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package version identifies the Unicode releases supported by Ekuma.
-package version
+// Package unicodeversion identifies the Unicode releases supported by Ekuma.
+package unicodeversion
 
 import (
 	"errors"
@@ -21,7 +21,7 @@ const (
 )
 
 // ErrUnsupported reports a Unicode version string that Ekuma does not support.
-var ErrUnsupported = errors.New("version: unsupported Unicode version")
+var ErrUnsupported = errors.New("unicodeversion: unsupported Unicode version")
 
 var names = [Count]string{
 	V17_0_0: "17.0.0",

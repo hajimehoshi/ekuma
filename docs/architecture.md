@@ -82,7 +82,7 @@ Supporting packages follow the same layering:
   `internal/unicode/*`)**: `intl` registers ECMA-402 and locale-aware hooks at init time.
   `internal/unicode/cldr`, `internal/unicode/collation`, and `internal/unicode/wordbreak` hold
   embedded CLDR and ICU data tables (with `internal/unicode/cldrgen` and `internal/unicode/datafile`
-  used by offline generators, and `internal/unicode/version` defining the supported Unicode
+  used by offline generators, and `internal/unicode/unicodeversion` defining the supported Unicode
   releases). Importing `ekuma` without `intl` keeps CLDR and ICU data tables out
   of the binary, using the non-`intl` fallbacks in `internal/builtin`, `internal/temporal`, and
   `internal/runtime/engine` (`internal/nointl` is a test-only package verifying non-`intl` behavior).

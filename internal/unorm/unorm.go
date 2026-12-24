@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/unicode/version"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -26,12 +26,12 @@ const pollRunes = 1 << 14
 // String returns the well-formed string s in the normalization form. poller, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
 func String(poller poll.Poller, form Form, s string) string {
-	return StringVersion(poller, version.Default(), form, s)
+	return StringVersion(poller, unicodeversion.Default(), form, s)
 }
 
 // StringVersion returns the well-formed string s in the normalization form for the given Unicode
 // version.
-func StringVersion(poller poll.Poller, ver version.Version, form Form, s string) string {
+func StringVersion(poller poll.Poller, ver unicodeversion.Version, form Form, s string) string {
 	out, _ := StringLimitedVersion(poller, ver, form, s, math.MaxInt)
 	return out
 }
@@ -39,24 +39,24 @@ func StringVersion(poller poll.Poller, ver version.Version, form Form, s string)
 // StringLimited returns the well-formed string s in the normalization form, or false when the
 // result would exceed maxBytes bytes.
 func StringLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
-	return StringLimitedVersion(poller, version.Default(), form, s, maxBytes)
+	return StringLimitedVersion(poller, unicodeversion.Default(), form, s, maxBytes)
 }
 
 // StringLimitedVersion returns the well-formed string s in the normalization form for the given
 // Unicode version, or false when the result would exceed maxBytes bytes.
-func StringLimitedVersion(poller poll.Poller, ver version.Version, form Form, s string, maxBytes int) (string, bool) {
+func StringLimitedVersion(poller poll.Poller, ver unicodeversion.Version, form Form, s string, maxBytes int) (string, bool) {
 	out, ok := StringLimitedBackedVersion(poller, ver, form, s, maxBytes)
 	return out.Str, ok
 }
 
 // StringLimitedBacked is [StringLimited] returning a BackedString with the output's backing size.
 func StringLimitedBacked(poller poll.Poller, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
-	return StringLimitedBackedVersion(poller, version.Default(), form, s, maxBytes)
+	return StringLimitedBackedVersion(poller, unicodeversion.Default(), form, s, maxBytes)
 }
 
 // StringLimitedBackedVersion is [StringLimitedVersion] returning a BackedString with the output's
 // backing size.
-func StringLimitedBackedVersion(poller poll.Poller, ver version.Version, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
+func StringLimitedBackedVersion(poller poll.Poller, ver unicodeversion.Version, form Form, s string, maxBytes int) (wtf8.BackedString, bool) {
 	return stringLimitedBacked(poller, tableFor(ver), form, s, maxBytes)
 }
 
@@ -151,12 +151,12 @@ func normalizePartLimited(poller poll.Poller, t *normTable, form Form, s string,
 
 // QuickCheck reports whether the Unicode quick check confirms that s is in form.
 func QuickCheck(poller poll.Poller, form Form, s string) bool {
-	return QuickCheckVersion(poller, version.Default(), form, s)
+	return QuickCheckVersion(poller, unicodeversion.Default(), form, s)
 }
 
 // QuickCheckVersion reports whether the Unicode quick check confirms that s is in form
 // for the given Unicode version.
-func QuickCheckVersion(poller poll.Poller, ver version.Version, form Form, s string) bool {
+func QuickCheckVersion(poller poll.Poller, ver unicodeversion.Version, form Form, s string) bool {
 	return quickCheck(poller, tableFor(ver), form, s)
 }
 
@@ -179,12 +179,12 @@ func quickCheck(poller poll.Poller, t *normTable, form Form, s string) bool {
 
 // QuickCheckRunes reports whether the Unicode quick check confirms that rs is in form.
 func QuickCheckRunes(poller poll.Poller, form Form, rs []rune) bool {
-	return QuickCheckRunesVersion(poller, version.Default(), form, rs)
+	return QuickCheckRunesVersion(poller, unicodeversion.Default(), form, rs)
 }
 
 // QuickCheckRunesVersion reports whether the Unicode quick check confirms that rs is in form
 // for the given Unicode version.
-func QuickCheckRunesVersion(poller poll.Poller, ver version.Version, form Form, rs []rune) bool {
+func QuickCheckRunesVersion(poller poll.Poller, ver unicodeversion.Version, form Form, rs []rune) bool {
 	t := tableFor(ver)
 	var last uint8
 	for i, r := range rs {
@@ -583,12 +583,12 @@ const boundaryWindow = 256
 // bytes of s other than its start, or -1 when there is none. The parts of a string between its
 // boundaries normalize independently.
 func LastBoundary(form Form, s string) int {
-	return LastBoundaryVersion(version.Default(), form, s)
+	return LastBoundaryVersion(unicodeversion.Default(), form, s)
 }
 
 // LastBoundaryVersion returns the offset of the last boundary of the normalization form in the
 // last bytes of s other than its start for the given Unicode version, or -1 when there is none.
-func LastBoundaryVersion(ver version.Version, form Form, s string) int {
+func LastBoundaryVersion(ver unicodeversion.Version, form Form, s string) int {
 	return lastBoundary(tableFor(ver), form, s)
 }
 
