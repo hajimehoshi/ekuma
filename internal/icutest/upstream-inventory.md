@@ -30,5 +30,5 @@ To verify the counts against Git objects in both pinned checkouts, run from the
 Ekuma repository root:
 
 ```sh
-go run internal/icutest/verifyinventory.go "$EKUMA_ICU" "$EKUMA_ICU_CLDR"
+go run internal/icutest/verifyinventory.go "$EKUMA_ICU_78" "$EKUMA_ICU_79"
 ```

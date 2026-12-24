@@ -25,27 +25,27 @@ func Run(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping ICU tests in short mode")
 	}
-	dir := suitecheckout.Suite{
-		Name:         "icu",
-		RevisionFile: "internal/icutest/testdata/icu-revision.txt",
+	dir78 := suitecheckout.Suite{
+		Name:         "icu-78",
+		RevisionFile: "internal/icutest/testdata/icu-78-revision.txt",
 	}.Dir(t)
-	cldrDir := suitecheckout.Suite{
-		Name:         "icu-cldr",
-		RevisionFile: "internal/icutest/testdata/icu-cldr-revision.txt",
+	dir79 := suitecheckout.Suite{
+		Name:         "icu-79",
+		RevisionFile: "internal/icutest/testdata/icu-79-revision.txt",
 	}.Dir(t)
-	if dir == "" && cldrDir == "" {
+	if dir78 == "" && dir79 == "" {
 		t.Skip("no ICU checkout available")
 	}
 	locales, fixtures := readFailures(t)
-	if dir != "" {
-		testdata := filepath.Join(dir, "icu4c", "source", "test", "testdata")
-		unidata := filepath.Join(dir, "icu4c", "source", "data", "unidata")
+	if dir78 != "" {
+		testdata := filepath.Join(dir78, "icu4c", "source", "test", "testdata")
+		unidata := filepath.Join(dir78, "icu4c", "source", "data", "unidata")
 		runBreakTests(t, testdata)
 		t.Run("casing.txt", func(t *testing.T) {
 			runCasingTest(t, filepath.Join(testdata, "casing.txt"))
 		})
 		t.Run("strcase.cpp", func(t *testing.T) {
-			runArmenianUpper(t, filepath.Join(dir, "icu4c/source/test/intltest/strcase.cpp"))
+			runArmenianUpper(t, filepath.Join(dir78, "icu4c/source/test/intltest/strcase.cpp"))
 		})
 		for _, file := range []string{"UnicodeData.txt", "SpecialCasing.txt"} {
 			t.Run(file, func(t *testing.T) {
@@ -90,31 +90,31 @@ func Run(t *testing.T) {
 			})
 		}
 		t.Run("locale-collation", func(t *testing.T) {
-			runLocaleCollation(t, dir, fixtures)
+			runLocaleCollation(t, dir78, fixtures)
 		})
 		const file = "collationtest.txt"
 		t.Run(file, func(t *testing.T) {
 			runCollationTest(t, filepath.Join(testdata, file), fixtures[file])
 		})
 	}
-	if cldrDir != "" {
-		testdata := filepath.Join(cldrDir, "icu4c", "source", "test", "testdata")
+	if dir79 != "" {
+		testdata := filepath.Join(dir79, "icu4c", "source", "test", "testdata")
 		localeDir := filepath.Join(testdata, "cldr", "localeIdentifiers")
-		misc := filepath.Join(cldrDir, "icu4c", "source", "data", "misc")
+		misc := filepath.Join(dir79, "icu4c", "source", "data", "misc")
 		t.Run("numberpermutationtest.txt", func(t *testing.T) {
 			runNumberPermutations(t, filepath.Join(testdata, "numberpermutationtest.txt"))
 		})
 		t.Run("unumberformattertst.c", func(t *testing.T) {
-			runIncrementTrailingZeros(t, filepath.Join(cldrDir, "icu4c/source/test/cintltst/unumberformattertst.c"))
+			runIncrementTrailingZeros(t, filepath.Join(dir79, "icu4c/source/test/cintltst/unumberformattertst.c"))
 		})
 		t.Run("NumberFormatterApiTest.java", func(t *testing.T) {
-			runNumberFormatterPrecision(t, filepath.Join(cldrDir, "icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/number/NumberFormatterApiTest.java"))
+			runNumberFormatterPrecision(t, filepath.Join(dir79, "icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/number/NumberFormatterApiTest.java"))
 		})
 		t.Run("CompactDecimalFormatTest.java", func(t *testing.T) {
-			runCompactSerbian(t, filepath.Join(cldrDir, "icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/format/CompactDecimalFormatTest.java"))
+			runCompactSerbian(t, filepath.Join(dir79, "icu4j/main/common_tests/src/test/java/com/ibm/icu/dev/test/format/CompactDecimalFormatTest.java"))
 		})
 		t.Run("currtest.c", func(t *testing.T) {
-			runCurrencyFractionDigits(t, filepath.Join(cldrDir, "icu4c/source/test/cintltst/currtest.c"))
+			runCurrencyFractionDigits(t, filepath.Join(dir79, "icu4c/source/test/cintltst/currtest.c"))
 		})
 		t.Run("NumberFormatTestCases.txt", func(t *testing.T) {
 			runNumberCases(t, filepath.Join(testdata, "NumberFormatTestCases.txt"))
@@ -131,7 +131,7 @@ func Run(t *testing.T) {
 		t.Run("numberformattestspecification.txt", func(t *testing.T) {
 			runNumberSpecification(t, filepath.Join(testdata, "numberformattestspecification.txt"), fixtures["numberformattestspecification.txt"])
 		})
-		javaFormat := filepath.Join(cldrDir, "icu4j/main/core/src/test/resources/com/ibm/icu/dev/test/format")
+		javaFormat := filepath.Join(dir79, "icu4j/main/core/src/test/resources/com/ibm/icu/dev/test/format")
 		t.Run("icu4j-plurals.txt", func(t *testing.T) {
 			runPluralPhrases(t, filepath.Join(javaFormat, "plurals.txt"), filepath.Join(misc, "plurals.txt"))
 		})
@@ -142,7 +142,7 @@ func Run(t *testing.T) {
 			runDisplayNames(t, filepath.Join(localeDir, "localeDisplayName.txt"), fixtures["localeDisplayName.txt"])
 		})
 		t.Run("display-names", func(t *testing.T) {
-			runDisplayNameComponents(t, cldrDir)
+			runDisplayNameComponents(t, dir79)
 		})
 		t.Run("plurals.txt", func(t *testing.T) {
 			runPluralSamples(t, filepath.Join(misc, "plurals.txt"))
@@ -151,28 +151,28 @@ func Run(t *testing.T) {
 			runPluralRanges(t, filepath.Join(misc, "pluralRanges.txt"), filepath.Join(misc, "plurals.txt"))
 		})
 		t.Run("transitions", func(t *testing.T) {
-			runTransitions(t, cldrDir)
+			runTransitions(t, dir79)
 		})
 		t.Run("locale-info", func(t *testing.T) {
-			runLocaleInfo(t, cldrDir)
+			runLocaleInfo(t, dir79)
 		})
 		t.Run("calendar-arithmetic", func(t *testing.T) {
-			runCalendarArithmetic(t, cldrDir, fixtures)
+			runCalendarArithmetic(t, dir79, fixtures)
 		})
-		runTimeZones(t, cldrDir, fixtures)
-		runDatePatterns(t, cldrDir, fixtures)
-		runDateIntervals(t, cldrDir, fixtures)
+		runTimeZones(t, dir79, fixtures)
+		runDatePatterns(t, dir79, fixtures)
+		runDateIntervals(t, dir79, fixtures)
 		t.Run("number-parts", func(t *testing.T) {
-			runNumberParts(t, cldrDir)
+			runNumberParts(t, dir79)
 		})
-		runNumberRanges(t, cldrDir, fixtures)
-		runListFormats(t, cldrDir)
+		runNumberRanges(t, dir79, fixtures)
+		runListFormats(t, dir79)
 		t.Run("duration", func(t *testing.T) {
-			runDurationFormats(t, cldrDir)
+			runDurationFormats(t, dir79)
 		})
-		runRelativeTimeFormats(t, cldrDir)
+		runRelativeTimeFormats(t, dir79)
 		t.Run("caltestdata.h", func(t *testing.T) {
-			runLunarMapping(t, filepath.Join(cldrDir, "icu4c/source/test/intltest/caltestdata.h"))
+			runLunarMapping(t, filepath.Join(dir79, "icu4c/source/test/intltest/caltestdata.h"))
 		})
 		t.Run("localeMatcherTest.txt", func(t *testing.T) {
 			runLocaleMatcher(t, filepath.Join(testdata, "localeMatcherTest.txt"), fixtures["localeMatcherTest.txt"])

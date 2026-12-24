@@ -256,15 +256,15 @@ func checkTree(repo, version, pinFile string, rows []map[string]string) error {
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 3 {
-		log.Fatal("usage: go run verifyinventory.go ICU_REPO ICU_CLDR_REPO")
+		log.Fatal("usage: go run verifyinventory.go ICU_78_REPO ICU_79_REPO")
 	}
 	rows := readTSV("upstream-paths.tsv")
 	if err := errors.Join(checkSubtests(rows), checkSelectors(sourceDir())); err != nil {
 		log.Fatal(err)
 	}
 	err := errors.Join(
-		checkTree(os.Args[1], "78.3", "icu-revision.txt", rows),
-		checkTree(os.Args[2], "79.1", "icu-cldr-revision.txt", rows),
+		checkTree(os.Args[1], "78.3", "icu-78-revision.txt", rows),
+		checkTree(os.Args[2], "79.1", "icu-79-revision.txt", rows),
 	)
 	if err != nil {
 		log.Fatal(err)

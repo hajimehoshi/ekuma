@@ -8,8 +8,8 @@ runs:
       shell: bash
       run: |
         {
-          echo "EKUMA_ICU=$GITHUB_WORKSPACE/.icu"
-          echo "EKUMA_ICU_CLDR=$GITHUB_WORKSPACE/.icu-cldr"
+          echo "EKUMA_ICU_78=$GITHUB_WORKSPACE/.icu-78"
+          echo "EKUMA_ICU_79=$GITHUB_WORKSPACE/.icu-79"
           echo "EKUMA_ICU_ZONEINFO=$GITHUB_WORKSPACE/.icu-zoneinfo.zip"
           echo "EKUMA_TEST262=$GITHUB_WORKSPACE/.test262"
           echo "EKUMA_V8=$GITHUB_WORKSPACE/.v8"
@@ -45,25 +45,25 @@ runs:
           ' internal/icutest/upstream-paths.tsv
           echo EOF
         }
-        write_paths unicode 78.3 >> "$GITHUB_OUTPUT"
-        write_paths cldr 79.1 >> "$GITHUB_OUTPUT"
+        write_paths icu-78 78.3 >> "$GITHUB_OUTPUT"
+        write_paths icu-79 79.1 >> "$GITHUB_OUTPUT"
 
-    - name: Checkout ICU conformance tests
+    - name: Checkout ICU 78.3 conformance tests
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu
-        ref: ${{ steps.suites.outputs.icu }}
-        path: .icu
-        sparse-checkout: ${{ steps.icu-fixtures.outputs.unicode }}
+        ref: ${{ steps.suites.outputs.icu-78 }}
+        path: .icu-78
+        sparse-checkout: ${{ steps.icu-fixtures.outputs.icu-78 }}
         sparse-checkout-cone-mode: false
 
-    - name: Checkout CLDR locale and formatting tests
+    - name: Checkout ICU 79.1 conformance tests
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu
-        ref: ${{ steps.suites.outputs.icu-cldr }}
-        path: .icu-cldr
-        sparse-checkout: ${{ steps.icu-fixtures.outputs.cldr }}
+        ref: ${{ steps.suites.outputs.icu-79 }}
+        path: .icu-79
+        sparse-checkout: ${{ steps.icu-fixtures.outputs.icu-79 }}
         sparse-checkout-cone-mode: false
 
     - name: Fetch pinned zoneinfo for the ICU transition tests

@@ -139,7 +139,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Verify ICU inventory
-        run: go run internal/icutest/verifyinventory.go "$EKUMA_ICU" "$EKUMA_ICU_CLDR"
+        run: go run internal/icutest/verifyinventory.go "$EKUMA_ICU_78" "$EKUMA_ICU_79"
 
       - name: go test
         env:

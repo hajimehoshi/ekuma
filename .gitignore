@@ -3,8 +3,8 @@
 # Local external test suite checkouts and caches
 /.test262
 /.v8
-/.icu
-/.icu-cldr
+/.icu-78
+/.icu-79
 /.icu-zoneinfo.zip
 
 # Test binaries and profiles
