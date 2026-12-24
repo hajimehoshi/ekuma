@@ -48,7 +48,7 @@ runs:
         write_paths icu-78 78.3 >> "$GITHUB_OUTPUT"
         write_paths icu-79 79.1 >> "$GITHUB_OUTPUT"
 
-    - name: Checkout ICU 78.3 conformance tests
+    - name: Checkout ICU 78 test suites
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu
@@ -57,7 +57,7 @@ runs:
         sparse-checkout: ${{ steps.icu-fixtures.outputs.icu-78 }}
         sparse-checkout-cone-mode: false
 
-    - name: Checkout ICU 79.1 conformance tests
+    - name: Checkout ICU 79 test suites
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu

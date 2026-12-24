@@ -21,8 +21,8 @@ and selects ICU files from the [upstream path inventory](../internal/icutest/ups
 
 | Suite | Environment variable | Default cache path | CI revision | Expectations |
 |---|---|---|---|---|
-| [ICU 78.3 (Unicode 17.0.0, CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU_78` | `ekuma/icu-78` | [Revision](../internal/icutest/testdata/icu-78-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
-| [ICU 79.1 (Unicode 18.0.0, CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_79` | `ekuma/icu-79` | [Revision](../internal/icutest/testdata/icu-79-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
+| [ICU 78.3 (Unicode 17.0.0 (UCD) and CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU_78` | `ekuma/icu-78` | [Revision](../internal/icutest/testdata/icu-78-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
+| [ICU 79.1 (Unicode 18.0.0 (UCD) and CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_79` | `ekuma/icu-79` | [Revision](../internal/icutest/testdata/icu-79-revision.txt) | [Expected failures](../internal/icutest/testdata/icu-failures.txt) |
 | [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](../internal/jstest/testdata/test262-revision.txt) | [Test expectations](../internal/jstest/testdata/test262-expectations.json) |
 | V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](../internal/jstest/testdata/v8-revision.txt) | [Test expectations](../internal/jstest/testdata/v8-expectations.json) |
 

@@ -1,10 +1,11 @@
 # ICU conformance
 
-Run `TestICU` from the repository root. Set `EKUMA_ICU_78` to the ICU 78.3
-checkout for Unicode 17.0.0 and CLDR 48.2 collation tests, and `EKUMA_ICU_79`
-to ICU 79.1 for Unicode 18.0.0 and CLDR 49 locale and formatting tests. Each
-checkout runs independently and offline with explicit `ekuma.UnicodeVersion`
-configuration (`17.0.0` under `icu-78/` and `18.0.0` under `icu-79/`). The 0BSD Go
+Run `TestICU` from the repository root. Set `EKUMA_ICU_78` to the `icu-78`
+(ICU 78.3) checkout for Unicode 17.0.0 (UCD) and CLDR 48.2 collation tests,
+and `EKUMA_ICU_79` to the `icu-79` (ICU 79.1) checkout for Unicode 18.0.0
+(UCD) and CLDR 49 locale and formatting data tests. Each checkout runs
+independently and offline with explicit `ekuma.UnicodeVersion` configuration
+(`17.0.0` under `icu-78/` and `18.0.0` under `icu-79/`). The 0BSD Go
 adapters read fixtures from the external checkouts. [Pins and default cache paths](../../docs/testing.md#conformance-tests) · [CI sparse checkout](../../.github/actions/checkout-suites/action.yml)
 
 ```sh
