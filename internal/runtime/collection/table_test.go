@@ -968,3 +968,76 @@ func TestLazySlotsAndTombstoneSlack(t *testing.T) {
 		t.Errorf("GenerationChainLength = %d, want <= 2 (bounded tombstone slack should avoid per-set compaction)", got)
 	}
 }
+
+func TestTableDynamicMaxEntries(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	cases := []struct {
+		name string
+		key  func(i int) heap.Value
+	}{
+		{
+			name: "number",
+			key: func(i int) heap.Value {
+				return heap.Number(float64(i))
+			},
+		},
+		{
+			name: "short_string",
+			key: func(i int) heap.Value {
+				return cx.NewString(wtf8.String("k" + strconv.Itoa(i)))
+			},
+		},
+		{
+			name: "bigint64",
+			key: func(i int) heap.Value {
+				return heap.BigIntFromInt64(int64(i))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var tab collection.Table
+			// Insert enough entries to promote the table to indexed storage with spare capacity.
+			const initial = 16
+			for i := range initial {
+				if !tab.Set(nil, tc.key(i), heap.Number(float64(i))) {
+					t.Fatalf("Set(%d) failed", i)
+				}
+			}
+
+			prev := heap.SetMaxValueSliceLen(initial)
+			defer heap.SetMaxValueSliceLen(prev)
+
+			// Updating an existing key must still succeed at the lowered limit.
+			if !tab.Set(nil, tc.key(0), heap.Number(999)) {
+				t.Errorf("Set(existing) failed at lowered MaxEntries=%d", initial)
+			}
+			// Inserting a new key must be rejected even though storage has spare capacity.
+			if tab.Set(nil, tc.key(initial), heap.Number(float64(initial))) {
+				t.Errorf("Set(new) succeeded past lowered MaxEntries=%d (size=%d)", initial, tab.Size())
+			}
+			if got := tab.Size(); got != initial {
+				t.Errorf("Size() = %d, want %d", got, initial)
+			}
+
+			// Lowering further below current size must continue rejecting new keys.
+			heap.SetMaxValueSliceLen(initial / 2)
+			if tab.Set(nil, tc.key(initial+1), heap.Number(1)) {
+				t.Errorf("Set(new) succeeded past lowered MaxEntries=%d", initial/2)
+			}
+
+			// Restoring the limit allows insertions to proceed again.
+			heap.SetMaxValueSliceLen(prev)
+			if !tab.Set(nil, tc.key(initial), heap.Number(float64(initial))) {
+				t.Errorf("Set(new) failed after restoring MaxEntries")
+			}
+			if got := tab.Size(); got != initial+1 {
+				t.Errorf("Size() = %d, want %d", got, initial+1)
+			}
+			if err := collection.CheckInvariants(&tab); err != nil {
+				t.Errorf("CheckInvariants failed: %v", err)
+			}
+		})
+	}
+}

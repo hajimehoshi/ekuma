@@ -94,7 +94,7 @@ type Table struct {
 	// head is the number of leading entries that are all deleted.
 	head int
 
-	// fastLimit caches min(capacity(), MaxEntries()) for fast insertion bounds checks.
+	// fastLimit caches capacity() for fast insertion bounds checks.
 	fastLimit int
 
 	// indexed says that slots, strs and objs locate every live entry by its key. Only an
@@ -211,7 +211,7 @@ func (t *Table) nextCapacity() int {
 }
 
 func (t *Table) updateFastLimit() {
-	t.fastLimit = min(t.capacity(), MaxEntries())
+	t.fastLimit = t.capacity()
 }
 
 func (t *Table) grow(next int) {
@@ -894,7 +894,7 @@ func (t *Table) setNumber(poller poll.Poller, k, v heap.Value) bool {
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.fastLimit {
+			if t.n < t.fastLimit && t.live < MaxEntries() {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   ck,
@@ -950,7 +950,7 @@ func (t *Table) setShortString(poller poll.Poller, k heap.Value, data uint64, n 
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.fastLimit {
+			if t.n < t.fastLimit && t.live < MaxEntries() {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   k,
@@ -1006,7 +1006,7 @@ func (t *Table) setBigInt64(poller poll.Poller, k heap.Value, x int64, v heap.Va
 			if hasTomb {
 				s = firstTomb
 			}
-			if t.n < t.fastLimit {
+			if t.n < t.fastLimit && t.live < MaxEntries() {
 				idx := t.n
 				*entryAt(small, blocks, idx) = entry{
 					key:   k,
