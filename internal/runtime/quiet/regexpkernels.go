@@ -51,16 +51,18 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 				return heap.Null, true
 			}
 			var start, end int
+			scanned := gap + len(literal)
 			if s.IsASCII() {
 				start = gap
 				end = gap + len(literal)
 			} else {
 				if gap > 0 {
 					start = wtf8.Len(poll.Bounded, text[:gap])
+					scanned += gap
 				}
 				end = start + matched.StringLength()
 			}
-			q.ChargeWork(max(1, end))
+			q.ChargeWork(max(1, scanned))
 			q.recordRegExpMatch2(r, s, start, end)
 			if q.discard {
 				return heap.Undefined, true
@@ -73,14 +75,12 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			return heap.Null, true
 		}
 		from := limits.NarrowInt(index)
-		sticky := flags&regexp.FlagSticky != 0
-		start, end := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		q.ChargeWork(scanned)
 		if start < 0 {
-			chargeRegExpScan(q, len(text), from, 0, false, sticky)
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.Null, true
 		}
-		chargeRegExpScan(q, len(text), from, end, true, sticky)
 		q.SetRegExpLastIndex(r, heap.Number(float64(end)))
 		q.recordRegExpMatch2(r, s, start, end)
 		if q.discard {
@@ -184,26 +184,27 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 				return heap.False, true
 			}
 			var start, end int
+			scanned := gap + len(literal)
 			if s.IsASCII() {
 				start = gap
 				end = gap + len(literal)
 			} else {
 				if gap > 0 {
 					start = wtf8.Len(poll.Bounded, text[:gap])
+					scanned += gap
 				}
 				end = start + matched.StringLength()
 			}
-			q.ChargeWork(max(1, end))
+			q.ChargeWork(max(1, scanned))
 			q.recordRegExpMatch2(r, s, start, end)
 			return heap.True, true
 		}
-		start, end := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		q.ChargeWork(scanned)
 		if start < 0 {
-			chargeRegExpScan(q, len(text), from, 0, false, sticky)
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.False, true
 		}
-		chargeRegExpScan(q, len(text), from, end, true, sticky)
 		q.SetRegExpLastIndex(r, heap.Number(float64(end)))
 		q.recordRegExpMatch2(r, s, start, end)
 		return heap.True, true
@@ -249,19 +250,21 @@ func plainMatchResult(re *regexp.Regexp) bool {
 	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0 && re.GroupCount() <= maxRegExpKernelBytes && int64(re.GroupCount())+1 <= heap.MaxValueSliceLen()
 }
 
-// findLiteral returns the UTF-16 span of the match or -1, -1 on a miss.
-func findLiteral(s, literal wtf8.String, literalUnits int, ascii bool, from int, flags regexp.Flags) (int, int) {
+// findLiteral returns the UTF-16 span of the match (or -1, -1 on a miss) and the byte work scanned.
+func findLiteral(s, literal wtf8.String, literalUnits int, ascii bool, from int, flags regexp.Flags) (int, int, int) {
 	sticky := flags&regexp.FlagSticky != 0
 	byteOffset := from
+	seekBytes := 0
 	if !ascii && from > 0 {
 		pos := wtf8.Seek(s, wtf8.Pos{}, from)
 		byteOffset = pos.Byte
+		seekBytes = byteOffset
 		if pos.Low {
 			switch {
 			case flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0:
 				from--
 			case sticky:
-				return -1, -1
+				return -1, -1, max(1, seekBytes)
 			default:
 				// A whole literal cannot start with the low half of the code point.
 				from++
@@ -269,19 +272,30 @@ func findLiteral(s, literal wtf8.String, literalUnits int, ascii bool, from int,
 			}
 		}
 	}
-	gap := literalByteIndex(s[byteOffset:], literal, sticky)
+	rest := s[byteOffset:]
+	gap := literalByteIndex(rest, literal, sticky)
 	if gap < 0 {
-		return -1, -1
+		var scanBytes int
+		if len(rest) >= len(literal) {
+			if sticky {
+				scanBytes = len(literal)
+			} else {
+				scanBytes = len(rest)
+			}
+		}
+		return -1, -1, max(1, seekBytes+scanBytes)
 	}
+	scanned := seekBytes + gap + len(literal)
 	if ascii {
 		start := from + gap
-		return start, start + len(literal)
+		return start, start + len(literal), max(1, scanned)
 	}
 	start := from
 	if gap > 0 {
-		start += wtf8.Len(poll.Bounded, s[byteOffset:byteOffset+gap])
+		start += wtf8.Len(poll.Bounded, rest[:gap])
+		scanned += gap
 	}
-	return start, start + literalUnits
+	return start, start + literalUnits, max(1, scanned)
 }
 
 func literalByteIndex(s, literal wtf8.String, sticky bool) int {
@@ -304,17 +318,25 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
 	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
-		if pattern.StringByteLength() > maxRegExpKernelBytes || !isWellFormedBounded(pattern) {
+		patLen := pattern.StringByteLength()
+		if patLen > maxRegExpKernelBytes {
+			return heap.Undefined, false
+		}
+		textLen := this.StringByteLength()
+		repLen := len(rep)
+		if !isWellFormedBounded(pattern) {
+			q.ChargeWork(max(1, patLen))
 			return heap.Undefined, false
 		}
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		hasDollar := strings.IndexByte(string(rep), '$') >= 0
 		ascii := this.IsASCII() && replacement.IsASCII()
 		if !ascii && (hasDollar || !wellFormedReplace(this, replacement)) {
+			q.ChargeWork(max(1, patLen+repLen+textLen))
 			return heap.Undefined, false
 		}
 		text := heap.RealmCachedStr(q.realm, this)
-		q.ChargeWork(len(text))
+		q.ChargeWork(max(1, len(text)+patLen+repLen))
 		literal := heap.RealmCachedStr(q.realm, pattern)
 		if !hasDollar && !shortReplacement(len(text), len(literal), len(rep), 1) {
 			return heap.Undefined, false
@@ -789,21 +811,37 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		}
 	}
 	var hasDollar bool
+	var templateASCII bool
 	if len(template) <= maxRegExpKernelBytes {
 		hasDollar = strings.IndexByte(string(template), '$') >= 0
+		scanned := len(template)
+		if ascii {
+			templateASCII = wtf8.IsASCII(template)
+			scanned += len(template)
+		}
+		if scanned > 0 {
+			q.ChargeWork(scanned)
+		}
 	} else {
 		hasDollar = wtf8.IndexByte(q.realm, template, '$') >= 0
 	}
-	templateASCII := ascii && len(template) <= maxRegExpKernelBytes && wtf8.IsASCII(template)
 	if hasLiteral {
 		if !hasDollar && len(text) <= maxRegExpKernelBytes && len(literal) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes {
 			maxMatches := 1
 			if global {
 				maxMatches = len(text) / len(literal)
 			}
-			if shortReplacement(len(text), len(literal), len(template), maxMatches) &&
-				(templateASCII || (isWellFormedBounded(s) && wtf8.IsWellFormed(poll.Bounded, template))) {
-				return replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky), UnmodifiedOK
+			if shortReplacement(len(text), len(literal), len(template), maxMatches) {
+				wellFormed := templateASCII
+				if !wellFormed {
+					wellFormed = isWellFormedBounded(s) && wtf8.IsWellFormed(poll.Bounded, template)
+					if len(template) > 0 {
+						q.ChargeWork(len(template))
+					}
+				}
+				if wellFormed {
+					return replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky), UnmodifiedOK
+				}
 			}
 		}
 		m.SetASCII(text, ascii)

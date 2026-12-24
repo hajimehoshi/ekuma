@@ -1578,3 +1578,109 @@ func TestExecFastDeepInstanceofAndBoxedSetLengthPoll(t *testing.T) {
 		}
 	})
 }
+
+func TestRegExpQuietKernelPollAccounting(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name     string
+		setup    string
+		script   string
+		want     string
+		minPolls uint64
+	}{
+		{
+			name: "StickyLiteralMiss",
+			setup: `
+				const s = "a".repeat(60000) + "b";
+				const r = new RegExp("a".repeat(60000) + "c", "y");
+			`,
+			script: `
+				let ok = true;
+				for (let i = 0; i < 4; i++) {
+					r.lastIndex = 0;
+					if (r.test(s)) ok = false;
+				}
+				String(ok);
+			`,
+			want:     "true",
+			minPolls: 2,
+		},
+		{
+			name: "NonASCIILiteralSeek",
+			setup: `
+				const s = "é".repeat(30000) + "z";
+				const r = /z/g;
+			`,
+			script: `
+				let count = 0;
+				for (let i = 0; i < 4; i++) {
+					r.lastIndex = 29999;
+					const m = r.exec(s);
+					if (m && m[0] === "z" && m.index === 30000) count++;
+				}
+				String(count);
+			`,
+			want:     "4",
+			minPolls: 2,
+		},
+		{
+			name: "StringReplaceEmptySubjectLongTemplate",
+			setup: `
+				const pat = "a".repeat(60000);
+				const rep = "b".repeat(60000);
+			`,
+			script: `
+				let out = "";
+				for (let i = 0; i < 4; i++) {
+					out = "".replace(pat, rep);
+				}
+				out;
+			`,
+			want:     "",
+			minPolls: 4,
+		},
+		{
+			name: "RegExpReplaceEmptySubjectLongTemplate",
+			setup: `
+				const rep = "b".repeat(60000);
+				const r = /a/;
+			`,
+			script: `
+				let out = "";
+				for (let i = 0; i < 4; i++) {
+					out = "".replace(r, rep);
+				}
+				out;
+			`,
+			want:     "",
+			minPolls: 4,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(ctx, "test.js", tc.script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got ekuma.Value
+			polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+				got, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Fatalf("Evaluate error = %v", err)
+			}
+			if got.String() != tc.want {
+				t.Errorf("result = %q, want %q", got.String(), tc.want)
+			}
+			if polls < tc.minPolls {
+				t.Errorf("polls = %d, want at least %d", polls, tc.minPolls)
+			}
+		})
+	}
+}
