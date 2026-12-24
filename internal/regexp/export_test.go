@@ -44,5 +44,8 @@ var (
 	SpaceSet           = spaceSet
 	WordSet            = wordSet
 	WordSetUnicodeFold = wordSetUnicodeFold
-	FoldClosure        = foldClosure
 )
+
+func FoldClosure(s CharSet, unicodeMode bool) CharSet {
+	return foldClosure(poll.Bounded, s, unicodeMode)
+}

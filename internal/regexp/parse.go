@@ -112,6 +112,10 @@ type parser struct {
 	poller poll.Poller
 	steps  int
 
+	// derived holds the closures and complements of large sets by hash, for a pattern that
+	// repeats a class.
+	derived map[uint64]derivedSet
+
 	err *syntaxError
 }
 
@@ -667,6 +671,82 @@ func (p *parser) top() rune {
 	return 0xFFFF
 }
 
+// derivedSetMinLen is the length from which a derived set is kept for the rest of the pattern.
+const derivedSetMinLen = 64
+
+// derivedSet is the closure or the complement out of in. Neither is modified.
+type derivedSet struct {
+	complement bool
+	in         charSet
+	out        charSet
+}
+
+// foldClosure returns the normalized set s closed over case equivalence. The result may be
+// shared.
+func (p *parser) foldClosure(s charSet) charSet {
+	p.step(len(s) + 1)
+	if len(s) == 0 || s[len(s)-1] < 0x80 {
+		return foldClosure(p.poller, s, p.unicode)
+	}
+	return p.derive(s, false)
+}
+
+// complement returns the characters of the pattern's mode that are not in the normalized set s.
+// The result may be shared.
+func (p *parser) complement(s charSet) charSet {
+	p.step(len(s) + 1)
+	if len(s) < derivedSetMinLen {
+		return s.complement(p.top(), p.poll)
+	}
+	return p.derive(s, true)
+}
+
+func (p *parser) derive(s charSet, complement bool) charSet {
+	h := uint64(14695981039346656037)
+	if complement {
+		h++
+	}
+	for _, r := range s {
+		p.step(1)
+		h ^= uint64(r)
+		h *= 1099511628211
+	}
+	if d, ok := p.derived[h]; ok && d.complement == complement && p.equalSets(d.in, s) {
+		return d.out
+	}
+	var out charSet
+	if complement {
+		out = s.complement(p.top(), p.poll)
+	} else {
+		p.step(len(folds(p.unicode).classOf))
+		out = foldClosure(p.poller, s, p.unicode)
+	}
+	// Another reference must not grow into the storage of out.
+	out = slices.Clip(out)
+	if p.derived == nil {
+		p.derived = map[uint64]derivedSet{}
+	}
+	p.derived[h] = derivedSet{
+		complement: complement,
+		in:         s,
+		out:        out,
+	}
+	return out
+}
+
+func (p *parser) equalSets(a, b charSet) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i, r := range a {
+		p.step(1)
+		if r != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // dotNode returns the node of '.', or nil when the parser only validates.
 func (p *parser) dotNode() *node {
 	if p.validateOnly {
@@ -1196,7 +1276,7 @@ func (p *parser) parseAtomEscape() (*node, rune, bool) {
 		n := p.newNode(opClass)
 		n.set = set
 		if !folded && p.flags&FlagIgnoreCase != 0 {
-			n.set = foldClosure(n.set, p.unicode)
+			n.set = p.foldClosure(n.set)
 		}
 		return n, 0, false
 	}
@@ -1255,11 +1335,9 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 		}
 		if c == 'P' {
 			if p.unicodeSets && p.flags&FlagIgnoreCase != 0 {
-				p.step(len(set) + 1)
-				set = foldClosure(set, true)
-				return set.complement(maxRune, nil), true, true
+				return p.complement(p.foldClosure(set)), true, true
 			}
-			set = set.complement(maxRune, nil)
+			set = p.complement(set)
 		}
 		return set, false, true
 	default:
@@ -1429,9 +1507,7 @@ func (p *parser) parseClass() *node {
 			if p.validateOnly {
 				return nil
 			}
-			v.set = v.set.complement(maxRune, p.poll)
-			v.strs = nil
-			return p.classNode(v.set.normalize(p.poll))
+			return p.classNode(p.complement(v.set))
 		}
 		p.chargeClassValue(v)
 		if p.validateOnly {
@@ -1497,11 +1573,10 @@ func (p *parser) parseClass() *node {
 	p.step(len(set) + 1)
 	set = set.normalizeInto(p.poller, &scratch)
 	if !allFolded && p.flags&FlagIgnoreCase != 0 {
-		p.step(len(set) + 1)
-		set = foldClosure(set, p.unicode)
+		set = p.foldClosure(set)
 	}
 	if neg {
-		set = set.complement(p.top(), p.poll)
+		set = p.complement(set)
 	}
 	return p.classNode(set)
 }
@@ -1809,8 +1884,7 @@ func (p *parser) foldValue(v classValue) classValue {
 		return v
 	}
 	if !p.validateOnly {
-		p.step(len(v.set) + 1)
-		v.set = foldClosure(v.set.normalize(p.poll), true)
+		v.set = p.foldClosure(v.set.normalize(p.poll))
 	}
 	if len(v.strs) > 0 {
 		strs := v.strs
@@ -1849,7 +1923,7 @@ func (p *parser) classSetOperand() classValue {
 			if p.validateOnly {
 				return classValue{hasSet: true}
 			}
-			return classValue{set: v.set.normalize(p.poll).complement(maxRune, p.poll), hasSet: true}
+			return classValue{set: p.complement(v.set.normalize(p.poll)), hasSet: true}
 		}
 		return v
 	case '\\':
@@ -1881,8 +1955,7 @@ func (p *parser) classSetOperand() classValue {
 				return classValue{hasSet: true}
 			}
 			if !folded && p.fold() {
-				p.step(len(s) + 1)
-				s = foldClosure(s, true)
+				s = p.foldClosure(s)
 			}
 			return classValue{set: s, hasSet: len(s) > 0}
 		}

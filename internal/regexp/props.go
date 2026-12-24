@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // binaryAliases maps the names of the binary properties that property escapes accept,
@@ -343,7 +345,7 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 	}
 	v.set = v.set.normalize(nil)
 	if folded {
-		v.set = foldClosure(v.set, true)
+		v.set = foldClosure(poll.Bounded, v.set, true)
 	}
 	var sorted [][]rune
 	var totalRunes int

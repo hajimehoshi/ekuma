@@ -350,26 +350,39 @@ func folds(unicodeMode bool) *foldClasses {
 	return &ucs2Folds
 }
 
-// foldClosure returns s with every character that is case-equivalent to a member added.
-func foldClosure(s charSet, unicodeMode bool) charSet {
+// foldClosure returns the normalized set s with every character that is case-equivalent to a
+// member added. The result is s itself when nothing is added.
+func foldClosure(poller poll.Poller, s charSet, unicodeMode bool) charSet {
 	f := folds(unicodeMode)
-	common := s.intersect(f.members, nil)
-	if len(common) == 0 {
-		return s
-	}
-	//ekuma:bounded-stdlib clones small Unicode case-fold equivalence class (<= 4 runes)
-	out := slices.Clone(s)
+	common := s.intersect(f.members, func() {
+		if poller != nil {
+			poller.Poll()
+		}
+	})
+	var added charSet
 	//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 	for i := 0; i < len(common); i += 2 {
 		//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 		for c := common[i]; c <= common[i+1]; c++ {
 			//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 			for _, e := range f.classOf[c] {
-				out = append(out, e, e)
+				if !s.has(e) {
+					added = append(added, e, e)
+				}
 			}
 		}
 	}
-	return out.normalize(nil)
+	if len(added) == 0 {
+		return s
+	}
+	merged := poll.MakeSliceCap[rune](poller, len(s), len(s)+len(added))
+	poll.Copy(poller, merged, s)
+	merged = append(merged, added...)
+	var scratch []charRange
+	merged = charSet(merged).normalizeInto(poller, &scratch)
+	out := poll.MakeSlice[rune](poller, len(merged))
+	poll.Copy(poller, out, merged)
+	return out
 }
 
 // foldEquivalents returns the characters that are case-equivalent to c, including c.

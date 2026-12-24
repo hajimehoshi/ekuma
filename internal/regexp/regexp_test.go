@@ -2076,3 +2076,14 @@ func TestSkipToFirstBytesAcrossWindows(t *testing.T) {
 		t.Errorf("Find without a match = %v, want nil", got)
 	}
 }
+
+// TestFoldedPropertyClassesPoll checks that closing classes over case equivalence polls.
+func TestFoldedPropertyClassesPoll(t *testing.T) {
+	var p tickPoller
+	if _, err := regexp.Compile(&p, wtf8.String(strings.Repeat(`\p{L}`, 1000)), regexp.FlagUnicode|regexp.FlagIgnoreCase); err != nil {
+		t.Fatal(err)
+	}
+	if p.n < 10 {
+		t.Errorf("got %d polls for 1000 classes, want at least 10", p.n)
+	}
+}
