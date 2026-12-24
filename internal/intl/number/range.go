@@ -7,11 +7,12 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -61,7 +62,7 @@ func hasNonSignAffix(parts ...[]Part) bool {
 	return false
 }
 
-func codePoints(parts ...[]Part) int {
+func codePoints(ver version.Version, parts ...[]Part) int {
 	n := 0
 	//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 	for _, ps := range parts {
@@ -69,7 +70,7 @@ func codePoints(parts ...[]Part) int {
 		for _, p := range ps {
 			//ekuma:bounded-loop counts runes in fixed CLDR middle/outer affix parts (not digit parts)
 			for _, r := range p.Value.Str {
-				if !isBidiControl(r) {
+				if !regexp.HasProperty(ver, "Bidi_Control", r) {
 					n++
 				}
 			}
@@ -158,7 +159,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		xf.compactMag < 0 && yf.compactMag < 0 &&
 		hasNonSignAffix(xf.middlePrefix, xf.middleSuffix) &&
 		xf.middleKey == yf.middleKey &&
-		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
+		codePoints(f.ver, xf.middlePrefix, xf.middleSuffix) > 1 &&
 		partsEqual(poller, xf.middlePrefix, yf.middlePrefix) &&
 		partsEqual(poller, xf.middleSuffix, yf.middleSuffix)
 
@@ -170,13 +171,13 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	_, rest, _ := strings.Cut(rangePattern, "{0}")
 	sep, _, _ := strings.Cut(rest, "{1}")
 	repeat := len(xf.exponent) > 0 ||
-		!collapseMiddle && codePoints(xf.middlePrefix, xf.middleSuffix) > 0 ||
-		!collapseOuter && codePoints(xf.outerPrefix, xf.outerSuffix) > 0
+		!collapseMiddle && codePoints(f.ver, xf.middlePrefix, xf.middleSuffix) > 0 ||
+		!collapseOuter && codePoints(f.ver, xf.outerPrefix, xf.outerSuffix) > 0
 	if repeat && sep != "" {
-		if r, _ := utf8.DecodeRuneInString(sep); !unicode.IsSpace(r) {
+		if r, _ := utf8.DecodeRuneInString(sep); !f.isSpace(r) {
 			sep = " " + sep
 		}
-		if r, _ := utf8.DecodeLastRuneInString(sep); !unicode.IsSpace(r) {
+		if r, _ := utf8.DecodeLastRuneInString(sep); !f.isSpace(r) {
 			sep += " "
 		}
 	}

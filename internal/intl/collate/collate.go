@@ -14,13 +14,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/collation"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -93,7 +94,7 @@ func u32(root string, off int) uint32 {
 
 // rootValue returns the root value of the code point c.
 func rootValue(c rune) uint32 {
-	if c < 0 || c > unicode.MaxRune {
+	if c < 0 || c > utf8.MaxRune {
 		return 0
 	}
 	root := collation.Root()
@@ -394,11 +395,15 @@ type Options struct {
 	Numeric   bool
 	// IgnorePunctuation ignores spaces and punctuation.
 	IgnorePunctuation bool
+	// UnicodeVersion selects the Unicode version when HasUnicodeVersion is true.
+	UnicodeVersion    version.Version
+	HasUnicodeVersion bool
 }
 
 // Collator compares strings.
 type Collator struct {
 	t         *tailoring
+	ver       version.Version
 	strength  int
 	caseLevel bool
 	// caseFirst is 0 for none, 1 for upper first and 2 for lower first.
@@ -483,8 +488,13 @@ func Defaults(l locale.CLDR, typ string) (caseFirst string, ignorePunctuation bo
 
 // New returns a collator for the type typ of the CLDR locale l.
 func New(l locale.CLDR, typ string, o Options) *Collator {
+	ver := version.Default()
+	if o.HasUnicodeVersion {
+		ver = o.UnicodeVersion
+	}
 	c := &Collator{
 		t:         tailoringOf(l, typ),
+		ver:       ver,
 		strength:  o.Strength,
 		backwards: o.Backwards,
 		caseLevel: o.CaseLevel,
@@ -604,7 +614,7 @@ func (c *Collator) cursor(buf *buffer, s wtf8.String, size int) ceCursor {
 	return ceCursor{
 		c:      c,
 		buf:    buf,
-		stream: unorm.NewStream(unorm.NFD, s, size),
+		stream: unorm.NewStreamVersion(c.ver, unorm.NFD, s, size),
 	}
 }
 
@@ -708,7 +718,7 @@ func (it *ceCursor) stop(p poll.Poller) int {
 	var starters int
 	for i := len(b.runes) - 1; i > b.pos; i-- {
 		it.pace.Step(p)
-		if unorm.CombiningClass(b.runes[i]) == 0 {
+		if unorm.CombiningClassVersion(it.c.ver, b.runes[i]) == 0 {
 			starters++
 			if starters > contextRunes {
 				return i
@@ -919,7 +929,7 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 		}
 	}
 	if c.strength == StrengthIdentical {
-		return identical(p, a, b, size)
+		return identical(p, c.ver, a, b, size)
 	}
 	return 0
 }
@@ -972,8 +982,8 @@ func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCur
 	}
 }
 
-func identical(p poll.Poller, a, b wtf8.String, size int) int {
-	x, y := unorm.NewStream(unorm.NFD, a, size), unorm.NewStream(unorm.NFD, b, size)
+func identical(p poll.Poller, ver version.Version, a, b wtf8.String, size int) int {
+	x, y := unorm.NewStreamVersion(ver, unorm.NFD, a, size), unorm.NewStreamVersion(ver, unorm.NFD, b, size)
 	var left, right unorm.Span
 	var pace poll.Pacer
 	next := func(s *unorm.Stream, span *unorm.Span) rune {
@@ -1011,12 +1021,12 @@ const pollWeight = poll.Interval / pollSteps
 // appendCEs returns the CEs of s with the settings of c applied.
 func (c *Collator) appendCEs(poller poll.Poller, buf *buffer, s wtf8.String, p *poll.Pacer) []ce {
 	if wtf8.IsWellFormed(poller, s) {
-		appendNFD(poller, buf, string(s), p)
+		appendNFD(poller, c.ver, buf, string(s), p)
 	} else {
 		// A lone surrogate is a starter without a decomposition, so the runs between lone
 		// surrogates normalize independently.
 		s = wtf8.MapWellFormed(poller, s, func(poller poll.Poller, s string) string {
-			return unorm.String(poller, unorm.NFD, s)
+			return unorm.StringVersion(poller, c.ver, unorm.NFD, s)
 		})
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
@@ -1044,7 +1054,7 @@ func (c *Collator) emit(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce {
 }
 
 // appendNFD appends the code points of the NFD of s to buf.runes.
-func appendNFD(poller poll.Poller, buf *buffer, s string, p *poll.Pacer) {
+func appendNFD(poller poll.Poller, ver version.Version, buf *buffer, s string, p *poll.Pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
 		if i&(pollSteps-1) == 0 && i > 0 {
@@ -1057,7 +1067,7 @@ func appendNFD(poller poll.Poller, buf *buffer, s string, p *poll.Pacer) {
 	}
 	const maxGrow = 1 << 16
 	if !ascii {
-		s = unorm.String(poller, unorm.NFD, s)
+		s = unorm.StringVersion(poller, ver, unorm.NFD, s)
 	} else {
 		//ekuma:bounded-stdlib Grow capped to maxGrow (64 KiB) before polled loop
 		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
@@ -1106,14 +1116,14 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		}
 		if c.numeric {
 			var n int
-			if ces, n = appendNumericSegment(poller, ces, rs[i:], p); n > 0 {
+			if ces, n = appendNumericSegment(poller, c.ver, ces, rs[i:], p); n > 0 {
 				if buf.more && i+n == len(rs) {
 					// The segment can continue. Retain the significant digits
 					// or one zero to represent a wholly zero run.
 					ces = ces[:start]
 					for n > 1 {
 						p.Steps(poller, pollWeight)
-						d, _ := digitValue(rs[i])
+						d, _ := digitValue(c.ver, rs[i])
 						if d != 0 {
 							break
 						}
@@ -1138,7 +1148,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 		if t != nil && (r >= lowLimit || t.low[r] != 0) {
 			if es, ok := t.complex[r]; ok {
 				var cs []ce
-				cs, consumed, rs = matchComplex(poller, es, rs, i, &buf.matched, &run, p)
+				cs, consumed, rs = matchComplex(poller, c.ver, es, rs, i, &buf.matched, &run, p)
 				if cs != nil {
 					ces = append(ces, cs...)
 					handled = true
@@ -1166,7 +1176,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 			v := rootValue(r)
 			if v&3 == 2 {
 				var nv uint32
-				nv, consumed, rs = matchRootContraction(poller, v, rs, i, &buf.matched, &run, p)
+				nv, consumed, rs = matchRootContraction(poller, c.ver, v, rs, i, &buf.matched, &run, p)
 				v = nv
 			}
 			ces = appendRootValue(ces, v, r)
@@ -1244,13 +1254,13 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 }
 
 // appendNumericSegment appends one numeric segment and returns the number of runes consumed.
-func appendNumericSegment(poller poll.Poller, ces []ce, rs []rune, p *poll.Pacer) ([]ce, int) {
+func appendNumericSegment(poller poll.Poller, ver version.Version, ces []ce, rs []rune, p *poll.Pacer) ([]ce, int) {
 	// ICU skips leading zeros before each segment of up to 254 digits.
 	var digits [254]byte
 	var n, length int
 	for n < len(rs) && length < len(digits) {
 		p.Steps(poller, pollWeight)
-		d, ok := digitValue(rs[n])
+		d, ok := digitValue(ver, rs[n])
 		if !ok {
 			break
 		}
@@ -1274,8 +1284,8 @@ func appendNumericSegment(poller poll.Poller, ces []ce, rs []rune, p *poll.Pacer
 }
 
 // digitValue returns the value of a decimal digit.
-func digitValue(r rune) (byte, bool) {
-	if r < '0' || r > '9' && !unicode.Is(unicode.Nd, r) {
+func digitValue(ver version.Version, r rune) (byte, bool) {
+	if r < '0' || r > '9' && !regexp.HasCategory(ver, "Nd", r) {
 		return 0, false
 	}
 	v := rootValue(r)
@@ -1294,7 +1304,7 @@ func digitValue(r rune) (byte, bool) {
 type candidates interface {
 	longestPrefix(poller poll.Poller, after []rune, live []rune, livePos []int, p *poll.Pacer) (id int, length int, maxLen int, outLive []rune, outLivePos []int)
 	find(want []rune) int
-	maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8
+	maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8
 }
 
 // ccGroup records a maximal contiguous range of runes sharing one non-zero combining class
@@ -1313,7 +1323,7 @@ type ccRun struct {
 	groups []ccGroup
 }
 
-func (r *ccRun) ensure(poller poll.Poller, rs []rune, from int, p *poll.Pacer) {
+func (r *ccRun) ensure(poller poll.Poller, ver version.Version, rs []rune, from int, p *poll.Pacer) {
 	if from >= r.start && from < r.end {
 		return
 	}
@@ -1327,7 +1337,7 @@ func (r *ccRun) ensure(poller poll.Poller, rs []rune, from int, p *poll.Pacer) {
 			k++
 			continue
 		}
-		cc := unorm.CombiningClass(rs[k])
+		cc := unorm.CombiningClassVersion(ver, rs[k])
 		if cc == 0 {
 			break
 		}
@@ -1398,7 +1408,7 @@ func extendLive(poller poll.Poller, after []rune, need int, live []rune, livePos
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match marked as -1 in place.
-func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (int, int, []rune) {
+func matchContraction[C candidates](poller poll.Poller, ver version.Version, cs C, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (int, int, []rune) {
 	var liveBuf [16]rune
 	var livePosBuf [16]int
 	best, bestLen, maxLen, live, livePos := cs.longestPrefix(poller, rs[i+1:], liveBuf[:0], livePosBuf[:0], p)
@@ -1415,16 +1425,16 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 		p.Steps(poller, pollWeight)
 		j++
 	}
-	if j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
+	if j >= len(rs) || unorm.CombiningClassVersion(ver, rs[j]) == 0 {
 		return best, consumed, rs
 	}
 	matched := append((*matchedBuf)[:0], live[:bestLen]...)
-	maxCandCC := cs.maxNextCC(poller, matched, p)
+	maxCandCC := cs.maxNextCC(poller, ver, matched, p)
 	if maxCandCC == 0 {
 		*matchedBuf = matched[:0]
 		return best, consumed, rs
 	}
-	run.ensure(poller, rs, j, p)
+	run.ensure(poller, ver, rs, j, p)
 	var skippedMax uint8
 	var skipped bool
 	for j < len(rs) {
@@ -1433,7 +1443,7 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 			j++
 			continue
 		}
-		cc := unorm.CombiningClass(rs[j])
+		cc := unorm.CombiningClassVersion(ver, rs[j])
 		if cc == 0 {
 			break
 		}
@@ -1450,7 +1460,7 @@ func matchContraction[C candidates](poller poll.Poller, cs C, rs []rune, i int, 
 				if len(matched) >= maxLen {
 					break
 				}
-				maxCandCC = cs.maxNextCC(poller, matched, p)
+				maxCandCC = cs.maxNextCC(poller, ver, matched, p)
 				if maxCandCC == 0 || (skipped && skippedMax >= maxCandCC) {
 					break
 				}
@@ -1536,7 +1546,7 @@ func (r rootCandidates) find(want []rune) int {
 	return -1
 }
 
-func (r rootCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8 {
+func (r rootCandidates) maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8 {
 	var maxCC uint8
 	wantLen := len(prefix) + 1
 	pos := r.off
@@ -1555,7 +1565,7 @@ func (r rootCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pac
 				}
 			}
 			if match {
-				cc := unorm.CombiningClass(rune(u32(r.root, pos+len(prefix)*4)))
+				cc := unorm.CombiningClassVersion(ver, rune(u32(r.root, pos+len(prefix)*4)))
 				if cc > maxCC {
 					maxCC = cc
 				}
@@ -1567,7 +1577,7 @@ func (r rootCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pac
 }
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (uint32, int, []rune) {
+func matchRootContraction(poller poll.Poller, ver version.Version, v uint32, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) (uint32, int, []rune) {
 	root := collation.Root()
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(root, off)
@@ -1577,7 +1587,7 @@ func matchRootContraction(poller poll.Poller, v uint32, rs []rune, i int, matche
 		//ekuma:bounded-narrow index/length in static CLDR contraction table
 		n: int(u32(root, off+4)),
 	}
-	valOff, consumed, rs := matchContraction(poller, cands, rs, i, matchedBuf, run, p)
+	valOff, consumed, rs := matchContraction(poller, ver, cands, rs, i, matchedBuf, run, p)
 	if valOff < 0 {
 		return def, 1, rs
 	}
@@ -1616,7 +1626,7 @@ func (c complexCandidates) find(want []rune) int {
 	return -1
 }
 
-func (c complexCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.Pacer) uint8 {
+func (c complexCandidates) maxNextCC(poller poll.Poller, ver version.Version, prefix []rune, p *poll.Pacer) uint8 {
 	var maxCC uint8
 	wantLen := len(prefix) + 1
 	for k := range c {
@@ -1632,7 +1642,7 @@ func (c complexCandidates) maxNextCC(poller poll.Poller, prefix []rune, p *poll.
 				}
 			}
 			if match {
-				cc := unorm.CombiningClass(rest[len(prefix)])
+				cc := unorm.CombiningClassVersion(ver, rest[len(prefix)])
 				if cc > maxCC {
 					maxCC = cc
 				}
@@ -1664,7 +1674,7 @@ func matchPrefixBefore(poller poll.Poller, rs []rune, i int, prefix []rune, p *p
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
-func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) ([]ce, int, []rune) {
+func matchComplex(poller poll.Poller, ver version.Version, es *complexEntries, rs []rune, i int, matchedBuf *[]rune, run *ccRun, p *poll.Pacer) ([]ce, int, []rune) {
 	if len(es.prefixed) > 0 {
 		var liveBuf [16]rune
 		var livePosBuf [16]int
@@ -1702,7 +1712,7 @@ func matchComplex(poller poll.Poller, es *complexEntries, rs []rune, i int, matc
 	if len(es.plain) == 0 {
 		return nil, 1, rs
 	}
-	k, consumed, rs := matchContraction(poller, es.plain, rs, i, matchedBuf, run, p)
+	k, consumed, rs := matchContraction(poller, ver, es.plain, rs, i, matchedBuf, run, p)
 	if k < 0 {
 		return nil, 1, rs
 	}

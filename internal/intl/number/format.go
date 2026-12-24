@@ -7,14 +7,15 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -44,6 +45,9 @@ type Options struct {
 	UseGrouping string
 	// SignDisplay is "auto", "never", "always", "exceptZero" or "negative".
 	SignDisplay string
+	// UnicodeVersion selects the Unicode version when HasUnicodeVersion is true.
+	UnicodeVersion    version.Version
+	HasUnicodeVersion bool
 	Digits
 }
 
@@ -59,8 +63,9 @@ const maxPartSlice = math.MaxInt / (5 * (strconv.IntSize / 8))
 
 // Formatter formats numbers as an Intl.NumberFormat does.
 type Formatter struct {
-	o *Options
-	d *localeData
+	o   *Options
+	d   *localeData
+	ver version.Version
 	// pluralLocale is the CLDR locale for plural rules.
 	pluralLocale locale.CLDR
 
@@ -90,6 +95,7 @@ type formatterKey struct {
 	notation        string
 	compactDisplay  string
 	useGrouping     string
+	unicodeVersion  version.Version
 }
 
 const maxNumberFormatterCache = 128
@@ -108,6 +114,10 @@ func storeNumberFormatterCache(k formatterKey, f Formatter) Formatter {
 
 // NewFormatter returns a formatter with the options o.
 func NewFormatter(o *Options) *Formatter {
+	ver := version.Default()
+	if o.HasUnicodeVersion {
+		ver = o.UnicodeVersion
+	}
 	k := formatterKey{
 		locale:          o.Locale,
 		numberingSystem: o.NumberingSystem,
@@ -118,6 +128,7 @@ func NewFormatter(o *Options) *Formatter {
 		notation:        o.Notation,
 		compactDisplay:  o.CompactDisplay,
 		useGrouping:     o.UseGrouping,
+		unicodeVersion:  ver,
 	}
 	if tmpl, ok := lookupNumberFormatterCache(k); ok {
 		tmpl.o = o
@@ -141,11 +152,13 @@ func NewFormatter(o *Options) *Formatter {
 		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
 		compactDisplay: strings.Clone(o.CompactDisplay),
 		//ekuma:bounded-stdlib clones bounded CLDR formatter cache keys on miss
-		useGrouping: strings.Clone(o.UseGrouping),
+		useGrouping:    strings.Clone(o.UseGrouping),
+		unicodeVersion: ver,
 	}
 	d := newLocaleData(k.locale, k.numberingSystem)
 	f := Formatter{
 		d:             d,
+		ver:           ver,
 		pluralLocale:  d.chain[0],
 		decimal:       d.number("d"),
 		group:         d.number("g"),
@@ -536,7 +549,7 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 		case tokenLiteral:
 			if compactPattern {
 				parts = appendAffixParts(parts, "compact", t.text, func(r rune) bool {
-					return unicode.IsSpace(r) || isBidiControl(r)
+					return f.isSpace(r) || f.isBidiControl(r)
 				})
 			} else {
 				parts = append(parts, Part{
@@ -545,9 +558,9 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 				})
 			}
 		case tokenMinus:
-			parts = appendAffixParts(parts, "minusSign", f.minus, isBidiControl)
+			parts = appendAffixParts(parts, "minusSign", f.minus, f.isBidiControl)
 		case tokenPlus:
-			parts = appendAffixParts(parts, "plusSign", f.plus, isBidiControl)
+			parts = appendAffixParts(parts, "plusSign", f.plus, f.isBidiControl)
 		case tokenApproximately:
 			parts = append(parts, Part{
 				Type:  "approximatelySign",
@@ -555,20 +568,24 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 			})
 		case tokenPercent:
 			if f.o.Style == "percent" {
-				parts = appendAffixParts(parts, "percentSign", f.percent, isBidiControl)
+				parts = appendAffixParts(parts, "percentSign", f.percent, f.isBidiControl)
 			}
 		case tokenPermille:
 		case tokenCurrency:
 			if f.o.Style == "currency" {
-				parts = appendAffixParts(parts, "currency", f.currency, isBidiControl)
+				parts = appendAffixParts(parts, "currency", f.currency, f.isBidiControl)
 			}
 		}
 	}
 	return parts
 }
 
-func isBidiControl(r rune) bool {
-	return unicode.Is(unicode.Bidi_Control, r)
+func (f *Formatter) isSpace(r rune) bool {
+	return regexp.HasProperty(f.ver, "White_Space", r)
+}
+
+func (f *Formatter) isBidiControl(r rune) bool {
+	return regexp.HasProperty(f.ver, "Bidi_Control", r)
 }
 
 // appendAffixParts appends s as a part of type typ with its leading and trailing
@@ -615,7 +632,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 		before, after, ok := strings.Cut(p, "{0}")
 		r.omitsNumber = !ok
 		isUnitLiteral := func(r rune) bool {
-			return unicode.IsSpace(r) || isBidiControl(r)
+			return f.isSpace(r) || f.isBidiControl(r)
 		}
 		r.outerPrefix = appendAffixParts(nil, "unit", before, isUnitLiteral)
 		r.outerSuffix = appendAffixParts(nil, "unit", after, isUnitLiteral)
@@ -902,7 +919,7 @@ func (f *Formatter) exponentParts(e int) []Part {
 		Value: wtf8.OwnedBackedString(f.exponential),
 	}}
 	if e < 0 {
-		parts = appendAffixParts(parts, "exponentMinusSign", f.minus, isBidiControl)
+		parts = appendAffixParts(parts, "exponentMinusSign", f.minus, f.isBidiControl)
 		e = -e
 	}
 	return append(parts, Part{
@@ -939,7 +956,7 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 	if len(prefix) > 0 && prefix[len(prefix)-1].Type == "currency" {
 		r, _ := utf8.DecodeLastRuneInString(prefix[len(prefix)-1].Value.Str)
 		d, _ := utf8.DecodeRuneInString(body[0].Value.Str)
-		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
+		if !f.isSymbolOrSeparator(r) && f.isDigit(d) {
 			before = []Part{{
 				Type:  "literal",
 				Value: wtf8.OwnedBackedString(f.currencySpaceBefore),
@@ -949,7 +966,7 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 	if len(suffix) > 0 && suffix[0].Type == "currency" {
 		r, _ := utf8.DecodeRuneInString(suffix[0].Value.Str)
 		d, _ := utf8.DecodeLastRuneInString(body[len(body)-1].Value.Str)
-		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
+		if !f.isSymbolOrSeparator(r) && f.isDigit(d) {
 			after = []Part{{
 				Type:  "literal",
 				Value: wtf8.OwnedBackedString(f.currencySpaceAfter),
@@ -959,8 +976,12 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 	return before, after
 }
 
-func isSymbolOrSeparator(r rune) bool {
-	return unicode.Is(unicode.S, r) || unicode.Is(unicode.Z, r)
+func (f *Formatter) isDigit(r rune) bool {
+	return regexp.HasCategory(f.ver, "Nd", r)
+}
+
+func (f *Formatter) isSymbolOrSeparator(r rune) bool {
+	return regexp.HasCategory(f.ver, "S", r) || regexp.HasCategory(f.ver, "Z", r)
 }
 
 // parts returns all the parts of r.

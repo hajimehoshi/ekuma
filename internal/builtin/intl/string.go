@@ -6,13 +6,14 @@ package intl
 import (
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
@@ -222,13 +223,14 @@ func (m *caseMapper) write(cx *engine.ExecutionContext, s string) {
 }
 
 func (m *caseMapper) writeDefault(cx *engine.ExecutionContext, end int) {
+	ver := cx.UnicodeVersion()
 	for m.start < end {
 		stop := m.start + wtf8.ChunkEnd(m.src[m.start:end], poll.Interval)
 		var part string
 		if m.upper {
-			part = xstrings.ToUpperCase(cx, m.src[m.start:stop])
+			part = xstrings.ToUpperCaseVersion(cx, ver, m.src[m.start:stop])
 		} else {
-			part = xstrings.ToLowerCase(cx, m.src, m.start, stop)
+			part = xstrings.ToLowerCaseVersion(cx, ver, m.src, m.start, stop)
 		}
 		m.write(cx, part)
 		m.start = stop
@@ -239,6 +241,7 @@ func (m *caseMapper) writeDefault(cx *engine.ExecutionContext, end int) {
 }
 
 func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
+	ver := cx.UnicodeVersion()
 	var afterI, afterSoftDotted bool
 	var pace poll.Pacer
 	for i, r := range m.src {
@@ -252,9 +255,9 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			replacement = "ԵՎ"
 		case lang == "lt" && m.upper:
 			remove := r == '\u0307' && afterSoftDotted
-			switch unorm.CombiningClass(r) {
+			switch unorm.CombiningClassVersion(ver, r) {
 			case 0:
-				afterSoftDotted = unicode.Is(unicode.Soft_Dotted, r)
+				afterSoftDotted = regexp.HasProperty(ver, "Soft_Dotted", r)
 			case 230:
 				afterSoftDotted = false
 			}
@@ -263,11 +266,21 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			}
 		case lang == "lt":
 			switch r {
-			case 'I', 'J', 'Į':
-				if !moreAbove(cx, m.src[i+utf8.RuneLen(r):]) {
+			case 'I':
+				if !moreAbove(cx, ver, m.src[i+1:]) {
 					continue
 				}
-				replacement = string(unicode.ToLower(r)) + "\u0307"
+				replacement = "i\u0307"
+			case 'J':
+				if !moreAbove(cx, ver, m.src[i+1:]) {
+					continue
+				}
+				replacement = "j\u0307"
+			case 'Į':
+				if !moreAbove(cx, ver, m.src[i+utf8.RuneLen(r):]) {
+					continue
+				}
+				replacement = "į\u0307"
 			case 'Ì':
 				replacement = "i\u0307\u0300"
 			case 'Í':
@@ -284,7 +297,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			replacement = "İ"
 		default:
 			remove := r == '\u0307' && afterI
-			switch unorm.CombiningClass(r) {
+			switch unorm.CombiningClassVersion(ver, r) {
 			case 0:
 				afterI = r == 'I'
 			case 230:
@@ -293,7 +306,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 			switch {
 			case r == 'İ':
 				replacement = "i"
-			case r == 'I' && !beforeDot(cx, m.src[i+1:]):
+			case r == 'I' && !beforeDot(cx, ver, m.src[i+1:]):
 				replacement = "ı"
 			case !remove:
 				continue
@@ -307,13 +320,13 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 
 // moreAbove reports whether s starts with combining marks that include one of the combining
 // class Above (230).
-func moreAbove(poller poll.Poller, s string) bool {
+func moreAbove(poller poll.Poller, ver version.Version, s string) bool {
 	var k int
 	for _, r := range s {
 		if k++; poller != nil && k%pollRunes == 0 {
 			poller.Poll()
 		}
-		switch unorm.CombiningClass(r) {
+		switch unorm.CombiningClassVersion(ver, r) {
 		case 0:
 			return false
 		case 230:
@@ -325,7 +338,7 @@ func moreAbove(poller poll.Poller, s string) bool {
 
 // beforeDot reports whether s starts with combining marks that include U+0307 COMBINING DOT
 // ABOVE before any other of the combining class Above (230).
-func beforeDot(poller poll.Poller, s string) bool {
+func beforeDot(poller poll.Poller, ver version.Version, s string) bool {
 	var k int
 	for _, r := range s {
 		if k++; poller != nil && k%pollRunes == 0 {
@@ -334,7 +347,7 @@ func beforeDot(poller poll.Poller, s string) bool {
 		if r == '\u0307' {
 			return true
 		}
-		switch unorm.CombiningClass(r) {
+		switch unorm.CombiningClassVersion(ver, r) {
 		case 0, 230:
 			return false
 		}

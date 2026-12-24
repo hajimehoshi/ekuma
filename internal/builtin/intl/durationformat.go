@@ -73,6 +73,8 @@ func createDurationFormat(cx *engine.ExecutionContext, locales, opts value.Value
 		}
 	}
 	o.FractionalDigits = getNumberOption(cx, options, "fractionalDigits", 0, 9, -1)
+	o.UnicodeVersion = cx.UnicodeVersion()
+	o.HasUnicodeVersion = true
 	df.fmt = duration.NewFormatter(df.opts)
 	return df
 }

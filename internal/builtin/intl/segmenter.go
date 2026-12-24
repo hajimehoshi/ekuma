@@ -287,7 +287,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 			endByte:   endByte,
 			startUnit: startUnit,
 			ascii:     true,
-			bounds:    segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale),
+			bounds:    segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
 		}
 	}
 	var runes []rune
@@ -316,7 +316,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 		startUnit: startUnit,
 		bytes:     bytes,
 		units:     units,
-		bounds:    segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale),
+		bounds:    segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
 	}
 }
 
@@ -326,13 +326,14 @@ func (d *segmentsData) findSafeWindowEnd(cx *engine.ExecutionContext, fromByte, 
 		return len(s)
 	}
 	kind := d.segmenter.kind()
+	ver := cx.UnicodeVersion()
 	prev, size := wtf8.DecodeRune(s[fromByte:])
 	pos := fromByte + size
 	var p poll.Pacer
 	for pos < len(s) {
 		p.Step(cx)
 		next, nsize := wtf8.DecodeRune(s[pos:])
-		if pos >= minEndByte && segment.SafeBreak(kind, prev, next) {
+		if pos >= minEndByte && segment.SafeBreakVersion(ver, kind, prev, next) {
 			return pos
 		}
 		prev = next
@@ -347,13 +348,14 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 	}
 	s := d.str.String()
 	kind := d.segmenter.kind()
+	ver := cx.UnicodeVersion()
 	next, _ := wtf8.DecodeRune(s[byteOff:])
 	pos := byteOff
 	var p poll.Pacer
 	for pos > 0 {
 		p.Step(cx)
 		prev, psize := wtf8.DecodeLastRune(s[:pos])
-		if segment.SafeBreak(kind, prev, next) {
+		if segment.SafeBreakVersion(ver, kind, prev, next) {
 			return pos
 		}
 		next = prev
@@ -433,7 +435,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 			}
 			runes = asciiRunes(cx, s)
 		}
-		d.bounds = segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale)
+		d.bounds = segment.BoundariesVersion(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale)
 		d.runes = nil
 	}
 	return d.bounds

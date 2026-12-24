@@ -169,6 +169,8 @@ func createCollator(cx *engine.ExecutionContext, locales, opts value.Value, shar
 		CaseFirst:         cd.caseFirst,
 		Numeric:           cd.numeric,
 		IgnorePunctuation: cd.ignorePunctuation,
+		UnicodeVersion:    cx.UnicodeVersion(),
+		HasUnicodeVersion: true,
 	}
 	switch cd.sensitivity {
 	case "base":

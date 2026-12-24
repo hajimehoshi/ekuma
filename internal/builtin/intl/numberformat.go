@@ -304,6 +304,8 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 		}
 	}
 	o.SignDisplay = getStringOption(cx, options, "signDisplay", "auto", "auto", "never", "always", "exceptZero", "negative")
+	o.UnicodeVersion = cx.UnicodeVersion()
+	o.HasUnicodeVersion = true
 	nf.f = number.NewFormatter(o)
 	return nf
 }

@@ -7,11 +7,12 @@ package list
 import (
 	"math"
 	"strings"
-	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -37,11 +38,17 @@ type Formatter struct {
 	pairSplit                         splitPat
 	// language is the language subtag of the locale of the patterns.
 	language string
+	ver      version.Version
 }
 
 // NewFormatter returns a formatter for the CLDR locale l, the type ("conjunction",
 // "disjunction" or "unit") and the style ("long", "short" or "narrow").
 func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
+	return NewFormatterVersion(version.Default(), l, typ, style)
+}
+
+// NewFormatterVersion is [NewFormatter] using Unicode version ver.
+func NewFormatterVersion(ver version.Version, l locale.CLDR, typ, style string) *Formatter {
 	var typeCode string
 	switch typ {
 	case "conjunction":
@@ -71,6 +78,7 @@ func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 		endSplit:    makeSplitPattern(end),
 		pairSplit:   makeSplitPattern(pair),
 		language:    lang,
+		ver:         ver,
 	}
 }
 
@@ -438,7 +446,7 @@ func (f *Formatter) contextualSplit(p string, sp splitPat, next wtf8.String) (st
 	case f.language == "es" && p == "{0} o {1}" && changesToU(next):
 		return "{0} u {1}", splitPat{mid: " u ", ok: true}
 	case f.language == "he" && p == "{0} ו{1}" && next != "":
-		if r, _ := wtf8.DecodeRune(next); !unicode.Is(unicode.Hebrew, r) {
+		if r, _ := wtf8.DecodeRune(next); !regexp.HasScript(f.ver, "Hebrew", r) {
 			return "{0} ו-{1}", splitPat{mid: " ו-", ok: true}
 		}
 	}

@@ -48,7 +48,7 @@ func newListFormat(cx *engine.ExecutionContext, this value.Value, args []value.V
 		typ:    getStringOption(cx, options, "type", "conjunction", "conjunction", "disjunction", "unit"),
 		style:  getStringOption(cx, options, "style", "long", "long", "short", "narrow"),
 	}
-	lf.f = list.NewFormatter(res.DataLocale, lf.typ, lf.style)
+	lf.f = list.NewFormatterVersion(cx.UnicodeVersion(), res.DataLocale, lf.typ, lf.style)
 	return value.ObjectValue(cx.NewIntlObject(proto, lf))
 }
 

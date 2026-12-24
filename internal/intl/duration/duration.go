@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/unicode/version"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -87,6 +88,9 @@ type Options struct {
 	Units [len(Units)]UnitOptions
 	// FractionalDigits is the number of fractional digits, or -1 when it is undefined.
 	FractionalDigits int
+	// UnicodeVersion selects the Unicode version when HasUnicodeVersion is true.
+	UnicodeVersion    version.Version
+	HasUnicodeVersion bool
 	DigitalFormat
 }
 
@@ -140,11 +144,15 @@ func NewFormatter(o Options) *Formatter {
 	if style == "digital" {
 		style = "short"
 	}
+	ver := version.Default()
+	if o.HasUnicodeVersion {
+		ver = o.UnicodeVersion
+	}
 	no := o.numberOptions()
 	return &Formatter{
 		o:       o,
 		baseNum: number.NewFormatter(&no),
-		listFmt: list.NewFormatter(o.Locale, "unit", style),
+		listFmt: list.NewFormatterVersion(ver, o.Locale, "unit", style),
 	}
 }
 
@@ -210,6 +218,8 @@ func (o *Options) numberOptions() number.Options {
 		RoundingType:          number.FractionDigits,
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
+		UnicodeVersion:        o.UnicodeVersion,
+		HasUnicodeVersion:     o.HasUnicodeVersion,
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/version"
@@ -135,7 +135,7 @@ func u16(table string, off int) uint16 {
 type propertyIndex byte
 
 func props(table string, meta propertiesMeta, c rune) propertyIndex {
-	if c < 0 || c > unicode.MaxRune {
+	if c < 0 || c > utf8.MaxRune {
 		return 0
 	}
 	mid := int(u16(table, int(c>>10)*2))

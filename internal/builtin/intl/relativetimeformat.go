@@ -60,13 +60,15 @@ func newRelativeTimeFormat(cx *engine.ExecutionContext, this rtvalue.Value, args
 		pluralDigits:    defaultDigits(),
 	}
 	rtf.nf = number.NewFormatter(&number.Options{
-		Locale:          res.DataLocale,
-		NumberingSystem: rtf.numberingSystem,
-		Style:           "decimal",
-		Notation:        "standard",
-		UseGrouping:     "auto",
-		SignDisplay:     "auto",
-		Digits:          defaultDigits(),
+		Locale:            res.DataLocale,
+		NumberingSystem:   rtf.numberingSystem,
+		Style:             "decimal",
+		Notation:          "standard",
+		UseGrouping:       "auto",
+		SignDisplay:       "auto",
+		UnicodeVersion:    cx.UnicodeVersion(),
+		HasUnicodeVersion: true,
+		Digits:            defaultDigits(),
 	})
 	return rtvalue.ObjectValue(cx.NewIntlObject(proto, rtf))
 }
