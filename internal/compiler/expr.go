@@ -1682,6 +1682,7 @@ func (f *fn) postfixChain(n ast.Expr, dst int32) {
 	}
 }
 
+// memberStep compiles the property read m from the object in the register acc into the register out.
 func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
 	stepMark := f.top
 	defer f.free(stepMark)
@@ -1719,21 +1720,13 @@ func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
 	f.emitGetIndex(out, acc, key, key >= keyMark, m.Property)
 }
 
+// memberSingle compiles the property read n, whose object is not a link of a postfix chain.
 func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
 	mark := f.top
 	defer f.free(mark)
 	if _, ok := n.Object.(*ast.SuperExpr); ok {
 		t := f.target(n)
 		f.loadTarget(t, dst)
-		return
-	}
-	if p, ok := n.Property.(*ast.PrivateName); ok && !n.Computed {
-		obj := f.immediateOperand(n.Object)
-		f.chainCheck(n.Optional, obj)
-		name := f.newReg()
-		f.loadVar("#"+p.Name, name, false)
-		f.setPos(n.Property.Start())
-		f.emit(bytecode.OpGetPrivate, dst, obj, name)
 		return
 	}
 	if id, ok := n.Object.(*ast.Identifier); ok && !n.Optional {
@@ -1755,34 +1748,13 @@ func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
 			return
 		}
 	}
-	if !n.Computed {
-		name := n.Property.(*ast.Identifier).Name
-		obj := f.immediateOperand(n.Object)
-		f.chainCheck(n.Optional, obj)
-		f.setPos(n.Property.Start())
-		if name == "length" {
-			f.emit(bytecode.OpGetLength, dst, obj, f.site(identWTF8(name)))
-			return
-		}
-		f.emitGetProp(dst, obj, f.site(identWTF8(name)))
-		return
+	var obj int32
+	if n.Computed {
+		obj = f.operandBefore(n.Object, n.Property)
+	} else {
+		obj = f.immediateOperand(n.Object)
 	}
-	obj := f.operandBefore(n.Object, n.Property)
-	f.chainCheck(n.Optional, obj)
-	if i, ok := literalIndex(n.Property); ok {
-		f.setPos(n.Property.Start())
-		f.emit(bytecode.OpGetIndexInt, dst, obj, i)
-		return
-	}
-	if s, ok := n.Property.(*ast.StringLit); ok && !isIndexString(s.Value) {
-		f.setPos(n.Property.Start())
-		f.emitGetProp(dst, obj, f.site(s.Value))
-		return
-	}
-	keyMark := f.top
-	key := f.immediateOperand(n.Property)
-	f.setPos(n.Property.Start())
-	f.emitGetIndex(dst, obj, key, key >= keyMark, n.Property)
+	f.memberStep(n, obj, dst)
 }
 
 // holdsForwardedArgs reports whether the variable name, where the code being compiled refers
