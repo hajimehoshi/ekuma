@@ -219,12 +219,16 @@ type compiler struct {
 	// compileAltDispatch may emit across all dispatch tables in a single compile.
 	altDupBudget int
 
-	// dispatchLimit, when positive, is the hard len(prog.insts) ceiling during a
-	// speculative compileAltDispatch; exceeding it sets dispatchOverflow so the dispatch
-	// rolls back and falls back to compileAltLinear.
-	dispatchLimit    int
+	// dispatching is set during a speculative compileAltDispatch. dispatchOverflow is set when
+	// the instructions then exceed maxDispatchInsts, which unwinds to the outermost dispatch,
+	// the one that started at dispatchStartPC.
+	dispatching      bool
 	dispatchStartPC  int
 	dispatchOverflow bool
+
+	// linearAlts is set after a dispatch overflows. The remaining alternations are compiled
+	// without dispatch, so a compile rolls back at most once.
+	linearAlts bool
 
 	// inNoASCII is set while compiling a subtree already guarded by prog.noASCII or iNoASCII.
 	inNoASCII bool
@@ -360,11 +364,9 @@ func (c *compiler) step(n int) {
 }
 
 func (c *compiler) emit(i inst) int {
-	if c.dispatchLimit > 0 {
-		if c.dispatchOverflow || len(c.prog.insts) >= c.dispatchLimit {
-			c.dispatchOverflow = true
-			return c.dispatchStartPC
-		}
+	if c.dispatching && (c.dispatchOverflow || len(c.prog.insts) >= maxDispatchInsts) {
+		c.dispatchOverflow = true
+		return c.dispatchStartPC
 	}
 	c.prog.insts = append(c.prog.insts, i)
 	return len(c.prog.insts) - 1
@@ -534,6 +536,9 @@ const (
 	maxAltFactorDepth        = 64
 	maxAltTables             = 256
 	maxAltDispatchExtraInsts = 65536
+
+	// maxDispatchInsts reserves one instruction for the trailing iMatch.
+	maxDispatchInsts = limits.MaxRegExpInsts - 1
 )
 
 var emptyNode = node{op: opEmpty}
@@ -576,7 +581,7 @@ func (c *compiler) compileAlt(subs []*node, back bool, depth int, canDispatch bo
 		if c.compileAltCommonPrefix(subs, depth) {
 			return
 		}
-		if canDispatch && len(subs) >= altDispatchMin && len(c.prog.altTables) < maxAltTables {
+		if canDispatch && !c.linearAlts && len(subs) >= altDispatchMin && len(c.prog.altTables) < maxAltTables {
 			if c.compileAltDispatch(subs, depth) {
 				return
 			}
@@ -911,19 +916,11 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 			}
 		}
 	}
-	// Reserve 1 instruction for the trailing iMatch.
-	hardLimit := limits.MaxRegExpInsts - 1
 	savedInsts := len(c.prog.insts)
-	if savedInsts >= hardLimit {
+	if savedInsts >= maxDispatchInsts {
 		return false
 	}
-	limit := hardLimit
-	if c.dispatchLimit > 0 && c.dispatchLimit < limit {
-		limit = c.dispatchLimit
-	}
-	if savedInsts >= limit {
-		return false
-	}
+	outermost := !c.dispatching
 	savedStrs := len(c.prog.strs)
 	savedRuns := len(c.prog.runs)
 	savedRefs := len(c.prog.refs)
@@ -931,8 +928,6 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	savedNregs := c.prog.nregs
 	savedInNoASCII := c.inNoASCII
 	savedDupBudget := c.altDupBudget
-	savedDispatchLimit := c.dispatchLimit
-	savedDispatchStartPC := c.dispatchStartPC
 	rollback := func() {
 		poll.Clear(c.poller, c.prog.insts[savedInsts:])
 		c.prog.insts = c.prog.insts[:savedInsts]
@@ -946,13 +941,15 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		c.prog.nregs = savedNregs
 		c.inNoASCII = savedInNoASCII
 		c.altDupBudget = savedDupBudget
-		c.dispatchLimit = savedDispatchLimit
-		c.dispatchStartPC = savedDispatchStartPC
+		c.dispatching = false
 		c.dispatchOverflow = false
+		c.linearAlts = true
 	}
 	c.altDupBudget -= dupEst
-	c.dispatchLimit = limit
-	c.dispatchStartPC = savedInsts
+	if outermost {
+		c.dispatching = true
+		c.dispatchStartPC = savedInsts
+	}
 	tableIdx := len(c.prog.altTables)
 	var tbl [256]int32
 	for b := range 256 {
@@ -982,6 +979,9 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 			jumps = append(jumps, c.emit(inst{op: iJmp}))
 		}
 		if c.dispatchOverflow {
+			if !outermost {
+				return true
+			}
 			rollback()
 			return false
 		}
@@ -990,8 +990,9 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		c.step(1)
 		c.prog.insts[j].x = int32(c.pc())
 	}
-	c.dispatchLimit = savedDispatchLimit
-	c.dispatchStartPC = savedDispatchStartPC
+	if outermost {
+		c.dispatching = false
+	}
 	return true
 }
 

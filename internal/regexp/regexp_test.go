@@ -2077,6 +2077,38 @@ func TestSkipToFirstBytesAcrossWindows(t *testing.T) {
 	}
 }
 
+// TestNestedAltDispatchOverflow checks that nested alternations that exceed the instruction limit
+// while they are dispatched are not compiled again at each level.
+func TestNestedAltDispatchOverflow(t *testing.T) {
+	// The groups compile to more instructions than the parser counts for them, so the pattern is
+	// accepted and still exceeds the limit.
+	body := `(?<=` + strings.Repeat(`(?:a|\p{RGI_Emoji})`, limits.MaxRegExpInsts/17000) +
+		strings.Repeat(`(?:a|(\u00e9))`, 2360) + `)`
+	pattern := func(depth int) wtf8.String {
+		return wtf8.String(strings.Repeat(`(?:a|b*c|c1|d|e|f|g|h`, depth) + body + strings.Repeat(`)`, depth))
+	}
+	var shallow tickPoller
+	re, err := regexp.Compile(&shallow, pattern(1), regexp.FlagUnicodeSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := regexp.InstCountForTest(re); n <= limits.MaxRegExpInsts {
+		t.Fatalf("the pattern compiles to %d instructions, want more than %d", n, limits.MaxRegExpInsts)
+	}
+	const depth = 12
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(stop); !ok {
+				panic(r)
+			}
+			t.Errorf("Compile at depth %d polls more than twice as often as at depth 1 (%d polls)", depth, shallow.n)
+		}
+	}()
+	if _, err := regexp.Compile(&stopAtPoller{n: 2 * shallow.n}, pattern(depth), regexp.FlagUnicodeSets); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestFoldedPropertyClassesPoll checks that closing classes over case equivalence polls.
 func TestFoldedPropertyClassesPoll(t *testing.T) {
 	var p tickPoller
