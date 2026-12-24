@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -43,7 +43,10 @@ func parseScript(ctx context.Context, r *ekuma.Realm, name, src string) (*ekuma.
 	return r.ParseScript(ctx, name, src)
 }
 
-var test262Flags = registerSuiteFlags("test262")
+var test262Flags = registerSuiteFlags(suitecheckout.Suite{
+	Name:         "test262",
+	RevisionFile: testdataDir + "/test262-revision.txt",
+})
 
 const test262FailuresFile = testdataDir + "/test262-failures.txt"
 
@@ -173,7 +176,7 @@ func (suite *Test262) newHarness(files fs.FS) *harness {
 func (suite *Test262) checkoutHarness(t *testing.T, dir string) *harness {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(dir, "harness", "assert.js")); err != nil {
-		t.Skipf("no test262 checkout at %s; set EKUMA_TEST262", dir)
+		t.Skipf("no test262 checkout at %s; set %s", dir, test262Flags.suite.EnvName())
 	}
 	return suite.newHarness(os.DirFS(filepath.Join(dir, "harness")))
 }
@@ -769,17 +772,6 @@ func (suite *Test262) CheckModuleJobs(t *testing.T) {
 func (suite *Test262) Run(t *testing.T) {
 	dir := test262Flags.checkoutDir(t)
 	h := suite.checkoutHarness(t, dir)
-	pin, err := os.ReadFile(testdataDir + "/test262-revision.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A custom suite can be inside another repository. Read only the suite's own HEAD.
-	head := "unavailable"
-	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "--git-dir=.git", "rev-parse", "--verify", "HEAD")
-	if out, err := cmd.Output(); err == nil {
-		head = strings.TrimSpace(string(out))
-	}
-	t.Logf("test262 suite %q (Git HEAD: %s, expected pin: %s)", dir, head, strings.TrimSpace(string(pin)))
 
 	// testDir is the directory of the suite whose tests run.
 	testDir := "test"

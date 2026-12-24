@@ -39,7 +39,7 @@ func isRuntimeModulePkg(path string) bool {
 	if !ok {
 		return false
 	}
-	if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || rel == "internal/jstest" || rel == "internal/icutest" {
+	if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || isTestOnlyPackage(path) {
 		return false
 	}
 	return true

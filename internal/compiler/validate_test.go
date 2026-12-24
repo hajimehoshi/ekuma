@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -161,16 +162,16 @@ func TestValidateTest262(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping test262 in short mode")
 	}
-	dir := os.Getenv("EKUMA_TEST262")
+	suite := suitecheckout.Suite{
+		Name:         "test262",
+		RevisionFile: filepath.Join("..", "jstest", "testdata", "test262-revision.txt"),
+	}
+	dir := suite.Dir(t)
 	if dir == "" {
-		c, err := os.UserCacheDir()
-		if err != nil {
-			t.Skip(err)
-		}
-		dir = filepath.Join(c, "ekuma", "test262")
+		t.Skip("no test262 checkout available")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "harness", "assert.js")); err != nil {
-		t.Skipf("no test262 checkout at %s; set EKUMA_TEST262", dir)
+		t.Skipf("no test262 checkout at %s; set %s", dir, suite.EnvName())
 	}
 	validateTree(t, filepath.Join(dir, "harness"), filepath.Join(dir, "test"))
 }

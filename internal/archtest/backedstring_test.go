@@ -274,7 +274,7 @@ func TestBackedStringBoundary(t *testing.T) {
 				continue
 			}
 			rel := strings.TrimPrefix(p.path, modulePath+"/")
-			if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || rel == "internal/jstest" || rel == "internal/icutest" {
+			if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || isTestOnlyPackage(p.path) {
 				continue
 			}
 			for _, file := range p.files {

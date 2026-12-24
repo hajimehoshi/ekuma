@@ -65,6 +65,10 @@ concurrency and internal unit tests in feature-specific `*_test.go` files. Use
 Before changing an existing expectation, verify the exact ECMA-262, ECMA-402 or TC39
 proposal step **and** cross-check it against Test262, V8, ICU or Node.js (`EKUMA_NODE_DIFF=1`).
 
+The suites' checkouts in the user cache directory are shared by all worktrees. After changing a
+`*-revision.txt` file, update the checkout with the commands that its tests print. If only the
+checkout is out of date, update it instead of changing the engine or an expected failure.
+
 ## Verification
 
 Limit builds and tests to four cores total. Use `GOMAXPROCS=4` with `-p 1` or

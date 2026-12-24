@@ -46,6 +46,7 @@ var enginePackages = []string{enginePath, quietPath, storagePath}
 var testOnlyPackages = []string{
 	modulePath + "/internal/icutest",
 	modulePath + "/internal/jstest",
+	modulePath + "/internal/suitecheckout",
 }
 
 func isTestOnlyPackage(importPath string) bool {

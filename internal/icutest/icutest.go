@@ -6,9 +6,7 @@ package icutest
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -26,8 +25,14 @@ func Run(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping ICU tests in short mode")
 	}
-	dir := checkoutDir(t, "EKUMA_ICU", "icu")
-	cldrDir := checkoutDir(t, "EKUMA_ICU_CLDR", "icu-cldr")
+	dir := suitecheckout.Suite{
+		Name:         "icu",
+		RevisionFile: "internal/icutest/testdata/icu-revision.txt",
+	}.Dir(t)
+	cldrDir := suitecheckout.Suite{
+		Name:         "icu-cldr",
+		RevisionFile: "internal/icutest/testdata/icu-cldr-revision.txt",
+	}.Dir(t)
 	if dir == "" && cldrDir == "" {
 		t.Skip("no ICU checkout available")
 	}
@@ -259,26 +264,6 @@ func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
 		}
 	}
 	return locales, fixtures
-}
-
-func checkoutDir(t *testing.T, env, name string) string {
-	t.Helper()
-	if dir := os.Getenv(env); dir != "" {
-		return dir
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		t.Logf("no user cache directory; set %s to an ICU checkout", env)
-		return ""
-	}
-	dir := filepath.Join(cache, "ekuma", name)
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		t.Logf("no ICU checkout at %s; set %s", dir, env)
-		return ""
-	} else if err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 func runBreakTests(t *testing.T, dir string) {

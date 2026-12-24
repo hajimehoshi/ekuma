@@ -85,6 +85,9 @@ Supporting packages follow the same layering:
   used by offline generators). Importing `ekuma` without `intl` keeps CLDR and ICU data tables out
   of the binary, using the non-`intl` fallbacks in `internal/builtin`, `internal/temporal`, and
   `internal/runtime/engine` (`internal/nointl` is a test-only package verifying non-`intl` behavior).
+- **Test support**: `internal/jstest` runs Test262, V8's tests and the local scripts, and
+  `internal/icutest` runs ICU's fixtures. `internal/suitecheckout` finds their checkouts and stops a
+  test when a default checkout is not at the suite's revision.
 
 ## Value, object, and string representation
 

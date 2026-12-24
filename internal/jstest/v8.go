@@ -25,6 +25,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
@@ -51,7 +52,11 @@ type V8 struct {
 const v8FailuresFile = testdataDir + "/v8-failures.txt"
 const v8EnvironmentFile = testdataDir + "/v8-environment.json"
 
-var v8Flags = registerSuiteFlags("v8")
+var v8Flags = registerSuiteFlags(suitecheckout.Suite{
+	Name:         "v8",
+	RevisionFile: testdataDir + "/v8-revision.txt",
+	UpdateScript: "internal/jstest/checkout-mozilla.sh",
+})
 
 type v8Suite struct {
 	dir     string

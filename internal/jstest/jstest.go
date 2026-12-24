@@ -9,11 +9,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"iter"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -23,21 +21,23 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 )
 
 const testdataDir = "internal/jstest/testdata"
 
 type suiteFlags struct {
-	name    string
+	suite   suitecheckout.Suite
 	dir     string
 	filter  string
 	shuffle string
 	report  string
 }
 
-func registerSuiteFlags(name string) *suiteFlags {
+func registerSuiteFlags(suite suitecheckout.Suite) *suiteFlags {
+	name := suite.Name
 	f := &suiteFlags{
-		name: name,
+		suite: suite,
 	}
 	flag.StringVar(&f.dir, name+".dir", "", "only run the "+name+" tests in this directory of the suite")
 	flag.StringVar(&f.filter, name+".filter", "", "only run the "+name+" tests whose path contains this text")
@@ -49,19 +49,11 @@ func registerSuiteFlags(name string) *suiteFlags {
 func (f *suiteFlags) checkoutDir(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
-		t.Skipf("skipping %s tests in short mode", f.name)
+		t.Skipf("skipping %s tests in short mode", f.suite.Name)
 	}
-	env := "EKUMA_" + strings.ToUpper(f.name)
-	if dir := os.Getenv(env); dir != "" {
-		return dir
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		t.Skipf("no user cache directory; set %s to a %s checkout", env, f.name)
-	}
-	dir := filepath.Join(cache, "ekuma", f.name)
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		t.Skipf("no %s checkout at %s; set %s", f.name, dir, env)
+	dir := f.suite.Dir(t)
+	if dir == "" {
+		t.Skipf("no %s checkout available", f.suite.Name)
 	}
 	return dir
 }
@@ -79,10 +71,10 @@ func (f *suiteFlags) run(t *testing.T, count int, runTest func(int)) {
 			var err error
 			seed, err = strconv.ParseInt(f.shuffle, 10, 64)
 			if err != nil {
-				t.Fatalf("-%s.shuffle must be off, on, or an integer: %v", f.name, err)
+				t.Fatalf("-%s.shuffle must be off, on, or an integer: %v", f.suite.Name, err)
 			}
 		}
-		t.Logf("-%s.shuffle %d", f.name, seed)
+		t.Logf("-%s.shuffle %d", f.suite.Name, seed)
 		r := rand.New(rand.NewPCG(uint64(seed), 0))
 		r.Shuffle(count, func(i, j int) {
 			order[i], order[j] = order[j], order[i]
