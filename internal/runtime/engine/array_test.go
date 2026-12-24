@@ -12,6 +12,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -743,7 +744,8 @@ func TestArraySliceAndSpliceAllocs(t *testing.T) {
 	}
 
 	// SpliceElements: 1 alloc for small removed arrays (0, 1, MaxInlineObjectValues),
-	// and PackedInts stays un-widened on pure deletion and int32 replacement.
+	// and PackedInts stays un-widened on pure deletion and int32 replacement. A long array keeps
+	// its storage as well.
 	const runs = 20
 	for _, tc := range []struct {
 		name       string
@@ -753,28 +755,38 @@ func TestArraySliceAndSpliceAllocs(t *testing.T) {
 	}{
 		{
 			name:       "PackedInts",
-			makeScript: `(() => { const a = []; for (let i = 0; i < 200; i++) a.push(i); return a; })()`,
+			makeScript: `(n => { const a = []; for (let i = 0; i < n; i++) a.push(i); return a; })`,
 			checkKeep:  func(o *heap.Object) bool { return heap.ObjectRaw(o).IsPackedInts() },
 			item:       heap.Number(99),
 		},
 		{
 			name:       "PackedNums",
-			makeScript: `(() => { const a = [0.5]; for (let i = 1; i < 200; i++) a.push(i + 0.5); return a; })()`,
+			makeScript: `(n => { const a = [0.5]; for (let i = 1; i < n; i++) a.push(i + 0.5); return a; })`,
 			checkKeep:  func(o *heap.Object) bool { return heap.ObjectRaw(o).IsPackedNums() },
 			item:       heap.Number(math.Copysign(0, -1)),
 		},
 		{
 			name:       "Boxed",
-			makeScript: `(() => { const a = []; for (let i = 0; i < 200; i++) a.push("s" + i); return a; })()`,
+			makeScript: `(n => { const a = []; for (let i = 0; i < n; i++) a.push("s" + i); return a; })`,
 			checkKeep:  func(o *heap.Object) bool { return !heap.ObjectRaw(o).IsPacked() },
 			item:       heap.Undefined,
 		},
 	} {
-		for _, del := range []int64{0, 1, heap.MaxInlineObjectValues} {
+		for _, size := range []struct {
+			n   int
+			del int64
+		}{
+			{n: 200, del: 0},
+			{n: 200, del: 1},
+			{n: 200, del: heap.MaxInlineObjectValues},
+			{n: poll.Interval + 200, del: 1},
+		} {
+			del := size.del
+			script := fmt.Sprintf("%s(%d)", tc.makeScript, size.n)
 			// Pre-build runs+1 fresh arrays so AllocsPerRun measures only SpliceElements itself.
 			pool := make([]*heap.Object, runs+1)
 			for i := range pool {
-				av, err := runScript(cx, "pool", tc.makeScript)
+				av, err := runScript(cx, "pool", script)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -792,18 +804,18 @@ func TestArraySliceAndSpliceAllocs(t *testing.T) {
 				}
 			})
 			if heap.ObjectLength(sink) != uint32(del) {
-				t.Fatalf("%s SpliceElements del=%d: got removed len %d", tc.name, del, heap.ObjectLength(sink))
+				t.Fatalf("%s SpliceElements n=%d del=%d: got removed len %d", tc.name, size.n, del, heap.ObjectLength(sink))
 			}
 			if allocs != 1 {
-				t.Errorf("%s SpliceElements del=%d: got %.1f allocs/op, want 1", tc.name, del, allocs)
+				t.Errorf("%s SpliceElements n=%d del=%d: got %.1f allocs/op, want 1", tc.name, size.n, del, allocs)
 			}
 			if !tc.checkKeep(pool[runs]) {
-				t.Errorf("%s SpliceElements del=%d: storage representation unexpectedly changed", tc.name, del)
+				t.Errorf("%s SpliceElements n=%d del=%d: storage representation unexpectedly changed", tc.name, size.n, del)
 			}
 		}
 
 		// In-place 1-for-1 replacement keeps length constant and allocates only the removed array.
-		av, err := runScript(cx, "repl", tc.makeScript)
+		av, err := runScript(cx, "repl", tc.makeScript+"(200)")
 		if err != nil {
 			t.Fatal(err)
 		}

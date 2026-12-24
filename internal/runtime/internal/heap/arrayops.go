@@ -736,8 +736,7 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 	end, newEnd := start+del, start+len(items)
 	tail := elems[end:]
 	newLen := newEnd + len(tail)
-	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(elems) || (end != newEnd && len(tail) > poll.Interval) || len(items) > poll.Interval {
+	if newLen > cap(elems) {
 		room := cap(elems)
 		if newLen > room {
 			room += room / 4
@@ -752,11 +751,10 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 		elems = grown
 		o.clearShiftedElems()
 	} else {
-		r.ChargeWork(len(tail) + len(items))
+		r.ChargeWork(len(items))
 		elems = elems[:max(len(elems), newLen)]
 		if end != newEnd {
-			//ekuma:bounded-bulk in-place tail shift bounded by poll.Interval
-			copy(elems[newEnd:], tail)
+			copySliceWithin(&r.Poller, elems[newEnd:newLen], tail, newEnd > end)
 		}
 		writePacked(&r.Poller, elems[start:newEnd], items)
 	}
@@ -781,8 +779,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	newLen := n - del + k
 	o.ownElems()
 	elems := o.valueElems()
-	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(elems) || (del != k && n-start-del > poll.Interval) || k > poll.Interval {
+	if newLen > cap(elems) {
 		room := cap(elems)
 		if newLen > room {
 			room += room / 4
@@ -797,14 +794,11 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		o.setElems(grown)
 		o.leaveElems(elems)
 	} else {
-		r.ChargeWork(n - start - del + k)
 		elems = elems[:max(n, newLen)]
 		if del != k {
-			//ekuma:bounded-bulk in-place tail shift and item copy each bounded by poll.Interval
-			copy(elems[start+k:], elems[start+del:n])
+			copySliceWithin(&r.Poller, elems[start+k:newLen], elems[start+del:n], k > del)
 		}
-		//ekuma:bounded-bulk in-place tail shift and item copy each bounded by poll.Interval
-		copy(elems[start:], items)
+		Copy(&r.Poller, elems[start:start+k], items)
 		// The storage that the elements keep still holds the values past the new length.
 		if tail := elems[newLen:]; len(tail) == 1 {
 			clearLeft(&tail[0])
