@@ -100,7 +100,7 @@ func (v *UnicodeVersion) UnmarshalText(text []byte) error {
 }
 
 func parseUnicodeField(b []byte) (int, bool) {
-	if len(b) == 0 {
+	if len(b) == 0 || (len(b) > 1 && b[0] == '0') {
 		return 0, false
 	}
 	var n int

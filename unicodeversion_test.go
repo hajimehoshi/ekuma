@@ -155,6 +155,9 @@ func TestUnicodeVersionText(t *testing.T) {
 		"17.0.0 ",
 		" 17.0.0",
 		"17.a.0",
+		"018.0.0",
+		"18.00.0",
+		"18.0.00",
 	}
 	orig := ekuma.UnicodeVersion{
 		Major:  17,
