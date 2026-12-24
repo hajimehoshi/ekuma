@@ -312,6 +312,9 @@ func (c *PropCache) Ref() *Value     { return c.first.ref }
 func (c *PropCache) setOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
 func (c *PropCache) setInheritedOwn(s *Shape, slot int32, holder *Object, epoch uint64) {
 	c.first.setInheritedOwn(s, slot, holder, epoch)
+	// OpInstanceof sites only consult c.first; drop unused entries so old constructors are not retained.
+	c.second = CacheEntry{}
+	c.reads = nil
 }
 func (c *PropCache) setOwnGetter(s *Shape, slot int32) { c.first.setOwnGetter(s, slot) }
 func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint64) {

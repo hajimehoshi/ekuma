@@ -277,15 +277,18 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 			e.Holder() != ctor1 || e.Next() != nil || e.Ref() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained stale fields: %+v", *e)
 		}
-		if c.Second().Shape() != heap.ObjectShape(objA) {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor1) did not preserve previous entry in second")
+		if c.Second().Shape() != nil || c.Second().Holder() != nil || c.Overflow() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained unused second/overflow entries: second=%+v overflow=%v", *c.Second(), c.Overflow())
 		}
 
 		if slot := heap.RealmOwnFunctionPrototypeSlot(r, ctor2, &c); slot == nil || heap.ValueRawObject(*slot) != objA {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor2) = %v, want objA", slot)
 		}
-		if c.First().Shape() != heap.ObjectShape(ctor2) || c.Second().Shape() != heap.ObjectShape(ctor1) {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor2) did not rotate ctor1 into second")
+		if c.First().Shape() != heap.ObjectShape(ctor2) || c.First().Holder() != ctor2 {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) did not overwrite first: %+v", *c.First())
+		}
+		if c.Second().Shape() != nil || c.Second().Holder() != nil || c.Overflow() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) rotated old constructor into second/overflow: second=%+v overflow=%v", *c.Second(), c.Overflow())
 		}
 		if e := c.First(); e.Holder() != ctor2 || e.Next() != nil || e.Ref() != nil {
 			t.Errorf("OwnFunctionPrototypeSlot(ctor2) retained stale fields: %+v", *e)
@@ -323,6 +326,18 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	heap.RealmCacheInstanceShape(a, &pc, foreignObj, foreignNew)
 	if pc.Holder() != nil || pc.Next() != nil {
 		t.Errorf("RealmCacheInstanceShape populated foreign prototype/shape: holder=%p next=%p", pc.Holder(), pc.Next())
+	}
+
+	var ioCache heap.PropCache
+	emptyShape := heap.ObjectShape(a.NewObjectFromProperties(nil, nil))
+	ctorWithForeignProto := heap.NewFunctionObject(emptyShape, &heap.Function{})
+	heap.ObjectStartMaterialized(ctorWithForeignProto, emptyShape)
+	heap.SpaceAdd(a.Space, ctorWithForeignProto, a.Key(heap.KeyPrototype), heap.ObjectValue(foreignObj), heap.FlagsData)
+	if slot := heap.RealmOwnFunctionPrototypeSlot(a, ctorWithForeignProto, &ioCache); slot == nil || heap.ValueRawObject(*slot) != foreignObj {
+		t.Fatalf("RealmOwnFunctionPrototypeSlot = %v, want foreignObj", slot)
+	}
+	if ioCache.Shape() != nil || ioCache.Holder() != nil {
+		t.Errorf("RealmOwnFunctionPrototypeSlot cached constructor with foreign prototype: shape=%p holder=%p", ioCache.Shape(), ioCache.Holder())
 	}
 
 	var gc heap.GlobalCache

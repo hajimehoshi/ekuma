@@ -2017,3 +2017,79 @@ func TestParseInvalidUTF8NoBackingRetention(t *testing.T) {
 		}
 	})
 }
+
+func TestInstanceofICDoesNotRetainForeignRealmOrDeadConstructors(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("ForeignPrototypeWithPrimitiveLHS", func(t *testing.T) {
+		var vm ekuma.VM
+		checkFn, err := runScript(ctx, &vm, "check.js", `function check(x, c) { return x instanceof c; } check;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			foreignProto, err := runScriptInRealm(ctx, r2, "r2.js", "({})")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctor, err := runScript(ctx, &vm, "ctor.js", `(function Ctor() {})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ctor.Set(ctx, "prototype", foreignProto); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := checkFn.Invoke(ctx, vm.ValueOf(1), ctor); err != nil {
+				t.Fatal(err)
+			}
+			obj, err := runScript(ctx, &vm, "obj.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := checkFn.Invoke(ctx, obj, ctor); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitWeakCollected(t, wp, "foreign realm retained by instanceof inline cache")
+		runtime.KeepAlive(checkFn)
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("DeadConstructorsNotRotated", func(t *testing.T) {
+		var vm ekuma.VM
+		checkFn, err := runScript(ctx, &vm, "check.js", `function check(x, c) { return x instanceof c; } check;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wp weak.Pointer[byte]
+		func() {
+			buf := make([]byte, 1<<20)
+			wp = weak.Make(&buf[0])
+			if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+				t.Fatal(err)
+			}
+			buf = nil
+			ctor1, err := runScript(ctx, &vm, "ctor1.js", `(() => { const b = tmpBuf; tmpBuf = null; return function C1() { return b; }; })()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := checkFn.Invoke(ctx, vm.ValueOf(1), ctor1); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		ctor2, err := runScript(ctx, &vm, "ctor2.js", `(() => { function C2() {} C2.extra = 1; return C2; })()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checkFn.Invoke(ctx, vm.ValueOf(1), ctor2); err != nil {
+			t.Fatal(err)
+		}
+		waitWeakCollected(t, wp, "previous constructor retained by instanceof inline cache")
+		runtime.KeepAlive(checkFn)
+		runtime.KeepAlive(ctor2)
+		runtime.KeepAlive(&vm)
+	})
+}
