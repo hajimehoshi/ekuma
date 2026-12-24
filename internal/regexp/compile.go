@@ -281,6 +281,8 @@ func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *pro
 			}
 		case iRepBody:
 			straight += max(1, int(in.z-in.y))
+		case iBackref:
+			straight += max(1, len(c.prog.refs[in.n]))
 		default:
 			straight++
 		}

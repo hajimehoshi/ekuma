@@ -2119,3 +2119,136 @@ func TestFoldedPropertyClassesPoll(t *testing.T) {
 		t.Errorf("got %d polls for 1000 classes, want at least 10", p.n)
 	}
 }
+
+func TestPollDuplicateNamedBackref(t *testing.T) {
+	const dupes = 2000
+	var b strings.Builder
+	b.WriteString("(?:")
+	for i := range dupes {
+		if i > 0 {
+			b.WriteByte('|')
+		}
+		b.WriteString("(?<x>x)")
+	}
+	b.WriteString(`)?a\k<x>[yz]`)
+	re := mustCompile(t, wtf8.String(b.String()), "")
+
+	var m regexp.Matcher
+	// Verify matching behavior with duplicate named capture groups.
+	if got := mustMatch(t, re, nil, &m, "xaxy", 0); len(got) < 2 || got[0] != 0 || got[1] != 4 {
+		t.Fatalf("Match(%q) = %v, want span [0 4]", "xaxy", got)
+	}
+
+	// Prime the matcher so the initial step budget is full before the match under test.
+	var p tickPoller
+	mustMatch(t, mustCompile(t, `.`, ""), &p, &m, "x", 0)
+	p.n = 0
+
+	// Each position matches 'a', scans all dupes unset refs in backref, then fails on [yz].
+	input := wtf8.String(strings.Repeat("a", 20))
+	if got := mustMatch(t, re, &p, &m, input, 0); got != nil {
+		t.Fatalf("Match = %v, want nil", got)
+	}
+	if p.n < 2 {
+		t.Errorf("got %d polls for %d duplicate-named backref scans, want at least 2", p.n, dupes*len(input))
+	}
+
+	// Verify cooperative cancellation stops the duplicate-named backref scan.
+	mustMatch(t, mustCompile(t, `.`, ""), nil, &m, "x", 0)
+	stopped := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); ok {
+					stopped = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		_, _ = re.Match(&stopAtPoller{n: 1}, &m, input, 0)
+	}()
+	if !stopped {
+		t.Errorf("match was not stopped by poller")
+	}
+}
+
+func TestPollMatchMissPaths(t *testing.T) {
+	const size = 100_000 // <= scanChunk (256 KiB), > pollInterval (16384)
+	asciiMiss := wtf8.String(strings.Repeat("a", size))
+	nonASCIIMiss := wtf8.String(strings.Repeat("é", size/2))
+	anchoredMiss := wtf8.String(strings.Repeat("a", size-1) + "b")
+
+	cases := []struct {
+		name    string
+		pattern wtf8.String
+		flags   wtf8.String
+		input   wtf8.String
+	}{
+		{
+			name:    "anchored prefix",
+			pattern: wtf8.String("^" + strings.Repeat("a", size)),
+			input:   anchoredMiss,
+		},
+		{
+			name:    "need literal",
+			pattern: `.*needle`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip prefix",
+			pattern: `needle.*`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip foldPrefix",
+			pattern: `needle.*`,
+			flags:   "i",
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip first single byte",
+			pattern: `[z]`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip first multi byte",
+			pattern: `[xy]`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip first ASCII range",
+			pattern: `[x-z]`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip first ASCII table",
+			pattern: `[qwxz!@#]`,
+			input:   asciiMiss,
+		},
+		{
+			name:    "skip first non-ASCII",
+			pattern: `[z]`,
+			input:   nonASCIIMiss,
+		},
+	}
+
+	primer := mustCompile(t, `.`, "")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			re := mustCompile(t, tc.pattern, tc.flags)
+			var m regexp.Matcher
+			var p tickPoller
+			// Prime the matcher so the initial step budget is full before the match under test.
+			mustMatch(t, primer, &p, &m, "x", 0)
+			p.n = 0
+
+			if got := mustMatch(t, re, &p, &m, tc.input, 0); got != nil {
+				t.Fatalf("Match = %v, want nil", got)
+			}
+			if p.n < 1 {
+				t.Errorf("got %d polls on %d-byte miss, want at least 1", p.n, len(tc.input))
+			}
+		})
+	}
+}

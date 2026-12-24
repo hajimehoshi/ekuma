@@ -286,6 +286,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	if prog.anchored {
 		// Every match starts at the start of the subject, with the prefix.
 		if pos != 0 || !m.hasPrefix(s, prog.prefix) {
+			m.chargeMiss(1)
 			m.release(false)
 			return nil, nil
 		}
@@ -300,6 +301,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			// A character spans at least one byte.
 			from := pos + prog.needMin
 			if from > len(s) {
+				m.chargeMiss(1)
 				m.release(false)
 				return nil, nil
 			}
@@ -307,10 +309,6 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			if i < 0 {
 				m.release(false)
 				return nil, nil
-			}
-			// The search can go on for long without an attempt to match, which checks the steps.
-			if m.steps -= i; m.steps <= 0 {
-				m.poll()
 			}
 			need = from + i
 			// In an ASCII subject, a character spans exactly one byte.
@@ -397,7 +395,6 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		if i < 0 {
 			return -1
 		}
-		m.steps -= i
 		return pos + i
 	}
 	if prog.prefix != "" {
@@ -405,7 +402,6 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		if i < 0 {
 			return -1
 		}
-		m.steps -= i
 		return pos + i
 	}
 	t := prog.first
@@ -413,6 +409,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		return pos
 	}
 	if m.ascii && prog.firstASCIICount == 0 {
+		m.chargeMiss(1)
 		return -1
 	}
 	if len(s)-pos > scanChunk {
@@ -425,21 +422,24 @@ func (m *Matcher) skip(prog *program, pos int) int {
 			//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
 			j := strings.IndexByte(string(s[pos:]), prog.firstB0)
 			if j < 0 {
-				return -1
+				pos = len(s)
+			} else {
+				pos += j
 			}
-			pos += j
 		case 2, 3, 4:
 			j := indexBytes(string(s[pos:]), prog.firstASCIICount, prog.firstB0, prog.firstB1, prog.firstB2, prog.firstB3)
 			if j < 0 {
-				return -1
+				pos = len(s)
+			} else {
+				pos += j
 			}
-			pos += j
 		case firstASCIIRange:
 			j := indexRangeASCII(string(s[pos:]), prog.firstB0, prog.firstB1)
 			if j < 0 {
-				return -1
+				pos = len(s)
+			} else {
+				pos += j
 			}
-			pos += j
 		default:
 			//ekuma:bounded-loop guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
 			for pos < len(s) && !t[s[pos]] {
@@ -453,11 +453,10 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		}
 	}
 	if pos >= len(s) {
+		m.chargeMiss(len(s) - start)
 		return -1
 	}
-	if pos-start > quickScan {
-		m.steps -= pos - start
-	}
+	m.chargeScan(pos - start)
 	return pos
 }
 
@@ -593,6 +592,7 @@ func (m *Matcher) equalFoldASCII(s, lower wtf8.String) bool {
 func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 	n := len(lower)
 	if n > len(s) {
+		m.chargeMiss(1)
 		return -1
 	}
 	if n > maxSearchLiteral {
@@ -604,9 +604,7 @@ func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 	fails := 0
 	for i := key; i < len(s); i++ {
 		if steps >= scanChunk {
-			if m.poller != nil {
-				m.pollChecked()
-			}
+			m.poll()
 			steps = 0
 		}
 		end := i + min(scanChunk, len(s)-i)
@@ -617,24 +615,28 @@ func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 			j = strings.IndexByte(string(s[i:end]), c)
 		}
 		if j < 0 {
+			steps += end - i
 			if end >= len(s) {
+				m.chargeMiss(steps)
 				return -1
 			}
-			steps += end - i
 			i = end - 1
 			continue
 		}
 		i += j
 		start := i - key
 		if start+n > len(s) {
+			m.chargeMiss(steps + j + (len(s) - i))
 			return -1
 		}
 		if m.equalFoldASCII(s[start:start+n], lower) {
+			m.chargeScan(steps + j + n)
 			return start
 		}
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
 		// linear budget, two-way search takes over.
 		if fails++; fails > 16 && fails > 16+4*(start/n) {
+			m.chargeScan(steps + j + n)
 			if k := m.twoWayIndexFoldASCII(s[start+1:], lower); k >= 0 {
 				return start + 1 + k
 			}
@@ -642,6 +644,7 @@ func (m *Matcher) indexFoldASCII(s, lower wtf8.String, key int) int {
 		}
 		steps += j + n
 	}
+	m.chargeMiss(steps)
 	return -1
 }
 
@@ -661,6 +664,13 @@ func (m *Matcher) twoWayIndexFoldASCII(s, lower wtf8.String) int {
 		return uint16(c)
 	})
 	completed = true
+	if len(s) < poll.Interval {
+		if i < 0 {
+			m.chargeMiss(len(s))
+		} else {
+			m.chargeScan(i + len(lower))
+		}
+	}
 	return i
 }
 
@@ -704,10 +714,11 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 			}
 		}
 		if pos >= len(s) {
+			m.chargeMiss(pos - start)
 			return -1
 		}
 		if pos < stop || t[s[pos]] {
-			m.steps -= pos - start
+			m.chargeScan(pos - start)
 			return pos
 		}
 		m.poll()
@@ -718,36 +729,53 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 // key is the offset in lit of the byte that the search looks for first.
 func (m *Matcher) index(s, lit wtf8.String, key int) int {
 	n := len(lit)
+	if n > len(s) {
+		m.chargeMiss(1)
+		return -1
+	}
 	if key == 0 && len(s) <= scanChunk {
-		return strings.Index(string(s), string(lit))
+		i := strings.Index(string(s), string(lit))
+		if i < 0 {
+			m.chargeMiss(len(s))
+			return -1
+		}
+		m.chargeScan(i + n)
+		return i
 	}
 	if key == 0 || len(s) > scanChunk {
 		return m.indexSlow(s, lit)
 	}
-	if n > len(s) {
-		return -1
-	}
 	c := lit[key]
 	fails := 0
-	//ekuma:bounded-loop guarded by len(s) <= scanChunk (longer inputs delegate to polled indexSlow)
 	for i := key; ; i++ {
 		j := strings.IndexByte(string(s[i:]), c)
 		if j < 0 {
+			m.chargeMiss(len(s))
 			return -1
 		}
 		i += j
 		start := i - key
 		if start+n > len(s) {
+			m.chargeMiss(len(s))
 			return -1
 		}
 		if s[start:start+n] == lit {
+			m.chargeScan(start + n)
 			return start
 		}
 		// Each failed candidate counts as a comparison of all of lit, and once those exceed a
 		// linear budget, xstrings.Index takes over.
 		if fails++; fails > 16+4*(start/n) {
-			if k := m.indexSlow(s[start+1:], lit); k >= 0 {
+			m.chargeScan(start + 1)
+			rest := s[start+1:]
+			if k := m.indexSlow(rest, lit); k >= 0 {
+				if len(rest) < poll.Interval {
+					m.chargeScan(k + n)
+				}
 				return start + 1 + k
+			}
+			if len(rest) < poll.Interval {
+				m.chargeMiss(len(rest))
 			}
 			return -1
 		}
@@ -1239,6 +1267,21 @@ func (m *Matcher) poll() {
 	}
 }
 
+func (m *Matcher) chargeScan(n int) {
+	if n <= quickScan {
+		return
+	}
+	if m.steps -= n; m.steps <= 0 {
+		m.poll()
+	}
+}
+
+func (m *Matcher) chargeMiss(n int) {
+	if m.steps -= max(1, n); m.steps <= 0 {
+		m.poll()
+	}
+}
+
 //go:noinline
 func (m *Matcher) pollChecked() {
 	completed := false
@@ -1332,9 +1375,6 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pc++
 		case iStr:
 			lit := prog.strs[in.n]
-			if len(lit) > quickScan && len(lit) <= scanChunk {
-				m.steps -= len(lit)
-			}
 			if !m.hasPrefix(s[pos:], lit) {
 				goto fail
 			}
@@ -2160,6 +2200,7 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 		return false
 	}
 	if len(prefix) <= scanChunk {
+		m.chargeScan(len(prefix))
 		return s[:len(prefix)] == prefix
 	}
 	for off := 0; off < len(prefix); {
@@ -2168,9 +2209,15 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 		}
 		end := off + min(scanChunk, len(prefix)-off)
 		if s[off:end] != prefix[off:end] {
+			m.chargeScan(end - off)
 			return false
 		}
 		off = end
+	}
+	if rem := len(prefix) % scanChunk; rem > 0 {
+		m.chargeScan(rem)
+	} else {
+		m.chargeScan(scanChunk)
 	}
 	return true
 }
@@ -2502,14 +2549,30 @@ func (m *Matcher) foldRun(run []rune, pos int, back, uni bool) (int, bool) {
 }
 
 func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool) {
+	refs := prog.refs[in.n]
 	start, end := -1, -1
-	for i, g := range prog.refs[in.n] {
-		if i > 0 && i&(pollInterval-1) == 0 {
-			m.poll()
-		}
+	if len(refs) == 1 {
+		g := refs[0]
 		if a, b := m.caps[2*g], m.caps[2*g+1]; a >= 0 && b >= 0 {
 			start, end = a, b
-			break
+		}
+	} else {
+		scanned := 0
+		for i, g := range refs {
+			scanned++
+			if a, b := m.caps[2*g], m.caps[2*g+1]; a >= 0 && b >= 0 {
+				start, end = a, b
+				break
+			}
+			if i > 0 && i&(pollInterval-1) == 0 {
+				m.poll()
+				scanned = 0
+			}
+		}
+		if scanned > 0 {
+			if m.steps -= scanned; m.steps <= 0 {
+				m.poll()
+			}
 		}
 	}
 	if start < 0 {
