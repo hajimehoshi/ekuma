@@ -296,6 +296,19 @@ func TestValidate(t *testing.T) {
 			pc:  0,
 		},
 		{
+			name: "OpResolveName negative scope depth",
+			breakFunc: func(f *bytecode.Func) {
+				f.Code[0] = bytecode.Instr{
+					Op: bytecode.OpResolveName,
+					A:  0,
+					B:  0,
+					C:  -1,
+				}
+			},
+			err: bytecode.ErrValue,
+			pc:  0,
+		},
+		{
 			name: "pair without its iterator step",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[4] = bytecode.Instr{

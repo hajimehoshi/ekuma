@@ -534,6 +534,10 @@ func (v *validator) special(pc int, in Instr) error {
 		if in.A != in.C+1 && in.A != in.C+2 {
 			return v.errorf(pc, errValue, "a is %d for the call of %d", in.A, in.C)
 		}
+	case OpResolveName:
+		if in.C < 0 {
+			return v.errorf(pc, errValue, "scope depth c is %d", in.C)
+		}
 	case OpToString, OpToAddString:
 		if in.C < 0 || in.C > in.A {
 			return v.errorf(pc, errRegister, "c is %d with a = %d", in.C, in.A)

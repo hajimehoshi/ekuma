@@ -1741,7 +1741,7 @@ func (cx *ExecutionContext) findScope(cl *heap.Object, key *heap.Object, depth i
 	k := heap.NamedKey(key)
 	for _, scopes := range [...][]*heap.Object{cx.frames.top().scopes, heap.ObjectFn(cl).CapturedScopes()} {
 		for _, o := range slices.Backward(scopes) {
-			if depth == 0 {
+			if depth <= 0 {
 				return nil
 			}
 			depth--

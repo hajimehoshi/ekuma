@@ -377,12 +377,13 @@ type fn struct {
 
 	// outerEvalEnvUpval is the upvalue index holding the enclosing captured evalEnv chain
 	// when hasOuterEvalEnv is set.
-	outerEvalEnvUpval int32
-	hasOuterEvalEnv   bool
-	outerEvalEnvBind  *binding
-	outerEvalBindings *bytecode.EvalBindings
-	outerEvalBuilt    bool
-	needParentEvalEnv bool
+	outerEvalEnvUpval    int32
+	hasOuterEvalEnv      bool
+	outerEvalEnvBind     *binding
+	outerEvalBindings    *bytecode.EvalBindings
+	emptyEvalEnvBindings *bytecode.EvalBindings
+	outerEvalBuilt       bool
+	needParentEvalEnv    bool
 
 	// annexBRegs holds, for every block-level function that the top-level code hoists to a
 	// global variable only when it can be declared, the register that records whether it was.

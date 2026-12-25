@@ -210,7 +210,7 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 			tail = node
 			break
 		}
-		if len(node.Vars) > 0 {
+		if len(node.Vars) > 0 || node.IsVarEnv || node.CrossFunc || node.OuterFunc {
 			locals = append(locals, node)
 		}
 		if node.CrossFunc {
@@ -221,6 +221,17 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 	cur := tail
 	for _, node := range slices.Backward(locals) {
 		c.step()
+		if len(node.Vars) == 0 {
+			cur = &bytecode.EvalBindings{
+				Parent:         cur,
+				Withs:          node.Withs,
+				OuterWithDepth: node.OuterWithDepth,
+				IsVarEnv:       node.IsVarEnv,
+				CrossFunc:      node.CrossFunc,
+				OuterFunc:      node.OuterFunc,
+			}
+			continue
+		}
 		vars := poll.MakeSlice[bytecode.EvalVar](c.poll, len(node.Vars))
 		for j, v := range node.Vars {
 			c.step()
@@ -494,6 +505,17 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 		innerReg = s.evalEnvReg
 		hasInnerReg = true
 		firstInFn = false
+	}
+	if firstInFn && curBindings != nil {
+		if f.emptyEvalEnvBindings == nil {
+			f.emptyEvalEnvBindings = &bytecode.EvalBindings{
+				Parent:         curBindings,
+				CrossFunc:      true,
+				OuterFunc:      f.eval == nil || f.eval.scope.Strict,
+				OuterWithDepth: f.outerWithDepthForCrossFunc(),
+			}
+		}
+		curBindings = f.emptyEvalEnvBindings
 	}
 	return innerReg, hasInnerReg, outerUpval, hasOuterUpval, curBindings
 }
