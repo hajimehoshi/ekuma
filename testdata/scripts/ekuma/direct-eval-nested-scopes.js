@@ -87,3 +87,86 @@ flags: [noStrict]
   }
   assert.sameValue(withEvalScope(), "from-eval-scope:from-with:keep");
 })();
+
+// Non-strict eval lexical let/const must not clear inner/BlocksVar for outer let/const in nested eval.
+(function () {
+  function f() {
+    let outerLet = 1;
+    const outerConst = 2;
+    var outerVar = 3;
+    eval(`
+      let evalLet = 10;
+      const evalConst = 20;
+      var caught = [];
+      try { eval("var outerLet = 100"); } catch (e) { caught.push(e instanceof SyntaxError); }
+      try { eval("var outerConst = 200"); } catch (e) { caught.push(e instanceof SyntaxError); }
+      try { eval("var evalLet = 300"); } catch (e) { caught.push(e instanceof SyntaxError); }
+      try { eval("var evalConst = 400"); } catch (e) { caught.push(e instanceof SyntaxError); }
+      assert.compareArray(caught, [true, true, true, true]);
+      eval("var outerVar = 30");
+    `);
+    assert.sameValue(outerLet, 1);
+    assert.sameValue(outerConst, 2);
+    assert.sameValue(outerVar, 30);
+  }
+  f();
+
+  // Function with parameter defaults has a separate empty body varScope; nested eval var
+  // may shadow the parameter (ECMA-262 19.2.1.3) while still blocked by body let.
+  function withDefault(p = 1) {
+    let bodyLet = 2;
+    eval(`
+      let evalLet = 3;
+      var threw = false;
+      try { eval("var bodyLet = 9"); } catch (e) { threw = e instanceof SyntaxError; }
+      assert.sameValue(threw, true);
+      eval("var p = 42");
+      assert.sameValue(p, 42);
+    `);
+    assert.sameValue(bodyLet, 2);
+    assert.sameValue(p, 42);
+  }
+  withDefault();
+})();
+
+// Strict direct eval inside a class (extends or computed property name) within a non-strict eval
+// must not poison localEvalBindings.OuterFunc for a subsequent non-strict direct eval.
+(function () {
+  function withClassExtends() {
+    let outerLet = 1;
+    var outerVar = 2;
+    eval(`
+      let local = 10;
+      class C extends eval("Object") {}
+      var threw = false;
+      try { eval("var outerLet = 99"); } catch (e) { threw = e instanceof SyntaxError; }
+      assert.sameValue(threw, true);
+      eval("var outerVar = 22");
+      assert.sameValue(typeof C, "function");
+      assert.sameValue(local, 10);
+    `);
+    assert.sameValue(outerLet, 1);
+    assert.sameValue(outerVar, 22);
+  }
+  withClassExtends();
+
+  function withClassComputedKey() {
+    const outerConst = 5;
+    var outerVar = 6;
+    eval(`
+      let local = 20;
+      class D {
+        [eval("'m'")]() { return 1; }
+      }
+      var threw = false;
+      try { eval("var outerConst = 88"); } catch (e) { threw = e instanceof SyntaxError; }
+      assert.sameValue(threw, true);
+      eval("var outerVar = 66");
+      assert.sameValue(new D().m(), 1);
+      assert.sameValue(local, 20);
+    `);
+    assert.sameValue(outerConst, 5);
+    assert.sameValue(outerVar, 66);
+  }
+  withClassComputedKey();
+})();

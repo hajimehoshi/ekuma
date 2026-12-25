@@ -341,6 +341,10 @@ func (f *fn) outerWithDepthForCrossFunc() int32 {
 	return 0
 }
 
+func (f *fn) isVarEnvScope(s *scope) bool {
+	return s == f.varScope && !f.isScript && (f.eval == nil || f.f.Strict)
+}
+
 // ensureOuterEvalEnv ensures f captures its enclosing function's or eval call site's shared
 // evalEnv as at most one upvalue, and returns that upvalue index and the enclosing EvalBindings.
 func (f *fn) ensureOuterEvalEnv() (upvalIdx int32, hasUpval bool, bindings *bytecode.EvalBindings) {
@@ -491,12 +495,12 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 				Parent:   curBindings,
 				Vars:     vars,
 				Withs:    int32(s.withs),
-				IsVarEnv: s == f.varScope,
+				IsVarEnv: f.isVarEnvScope(s),
 				EnvLink:  true,
 			}
 			if firstInFn && curBindings != nil {
 				node.CrossFunc = true
-				node.OuterFunc = f.eval == nil || f.eval.scope.Strict
+				node.OuterFunc = f.eval == nil || f.f.Strict
 				node.OuterWithDepth = f.outerWithDepthForCrossFunc()
 			}
 			s.envEvalBindings = node
@@ -511,7 +515,7 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 			f.emptyEvalEnvBindings = &bytecode.EvalBindings{
 				Parent:         curBindings,
 				CrossFunc:      true,
-				OuterFunc:      f.eval == nil || f.eval.scope.Strict,
+				OuterFunc:      f.eval == nil || f.f.Strict,
 				OuterWithDepth: f.outerWithDepthForCrossFunc(),
 			}
 		}
@@ -624,7 +628,7 @@ func (f *fn) evalSite() int32 {
 	for _, s := range scopes {
 		f.c.step()
 		s.captured = true
-		if len(s.binds) == 0 && s != varEnv {
+		if len(s.binds) == 0 && !f.isVarEnvScope(s) {
 			continue
 		}
 		if s.localEvalBindings == nil {
@@ -645,11 +649,11 @@ func (f *fn) evalSite() int32 {
 				Parent:   curBindings,
 				Vars:     vars,
 				Withs:    int32(s.withs),
-				IsVarEnv: s == f.varScope,
+				IsVarEnv: f.isVarEnvScope(s),
 			}
 			if firstInFn && curBindings != nil {
 				node.CrossFunc = true
-				node.OuterFunc = f.eval == nil || es.Strict
+				node.OuterFunc = f.eval == nil || f.f.Strict
 				node.OuterWithDepth = f.outerWithDepthForCrossFunc()
 			}
 			s.localEvalBindings = node
@@ -661,7 +665,7 @@ func (f *fn) evalSite() int32 {
 		curBindings = &bytecode.EvalBindings{
 			Parent:         curBindings,
 			CrossFunc:      true,
-			OuterFunc:      f.eval == nil || es.Strict,
+			OuterFunc:      f.eval == nil || f.f.Strict,
 			OuterWithDepth: f.outerWithDepthForCrossFunc(),
 		}
 	}
