@@ -1011,7 +1011,7 @@ func TestSubChunkWorkBudget(t *testing.T) {
 						t.Errorf("size=%d iters=%d: unexpected error = %v (polls=%d, elapsed=%v)",
 							size, iters, evalErr, polls, elapsed)
 					}
-					if !raceEnabled && gap > maxAllocGapBudget {
+					if !raceEnabled && !validateEnabled && gap > maxAllocGapBudget {
 						t.Errorf("size=%d iters=%d: maxAllocGap = %d MiB (%d), want <= %d MiB",
 							size, iters, gap>>20, gap, maxAllocGapBudget>>20)
 					}
@@ -1089,7 +1089,7 @@ func FuzzPollWorkAccounting(f *testing.F) {
 				_ = vm.Global()
 			})
 		}
-		if !raceEnabled && gap > maxAllocGapBudget {
+		if !raceEnabled && !validateEnabled && gap > maxAllocGapBudget {
 			t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB\nsetup:\n%s\nrun:\n%s",
 				gap>>20, gap, maxAllocGapBudget>>20, setup, run)
 		}
@@ -1347,7 +1347,7 @@ func TestSurrogateSplittingSlicePollBudget(t *testing.T) {
 			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("error = %v (polls=%d, gap=%d), want %v", evalErr, polls, gap, ekuma.ErrPollBudgetExceeded)
 			}
-			if !raceEnabled && gap > maxAllocGapBudget {
+			if !raceEnabled && !validateEnabled && gap > maxAllocGapBudget {
 				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxAllocGapBudget>>20)
 			}
 		})

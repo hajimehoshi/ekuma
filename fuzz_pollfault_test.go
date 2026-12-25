@@ -57,7 +57,7 @@ func FuzzPollFaultInjection(f *testing.F) {
 				t.Fatalf("unexpected baseline error %T: %v\nsource:\n%s", baseErr, baseErr, src)
 			}
 		}
-		if !raceEnabled && baseGap > maxAllocGapBudget {
+		if !raceEnabled && !validateEnabled && baseGap > maxAllocGapBudget {
 			t.Errorf("baseline maxAllocGap = %d MiB (%d), want <= %d MiB", baseGap>>20, baseGap, maxAllocGapBudget>>20)
 		}
 		if totalPolls == 0 {
@@ -100,7 +100,7 @@ func FuzzPollFaultInjection(f *testing.F) {
 			checkUnusable(t, func() {
 				_ = vm.Global()
 			})
-			if !raceEnabled && gap > maxAllocGapBudget {
+			if !raceEnabled && !validateEnabled && gap > maxAllocGapBudget {
 				t.Errorf("interrupt at k=%d/%d: maxAllocGap = %d MiB (%d), want <= %d MiB",
 					k, totalPolls, gap>>20, gap, maxAllocGapBudget>>20)
 			}
