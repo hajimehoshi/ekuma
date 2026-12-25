@@ -289,7 +289,10 @@ func mapForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 	// The callee does not keep its arguments, so one slice serves every call.
 	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		k, v, ok := t.Next(cx, &c)
 		if !ok {
 			return value.Undefined
@@ -530,7 +533,10 @@ func setForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 	thisArg := arg(args, 1)
 	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		k, _, ok := t.Next(cx, &c)
 		if !ok {
 			return value.Undefined
@@ -562,7 +568,10 @@ func setIntersection(cx *engine.ExecutionContext, this value.Value, args []value
 	result := &collection.Table{}
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
+		var i int64
 		for {
+			cx.PollAt(i)
+			i++
 			e, _, ok := t.Next(cx, &c)
 			if !ok {
 				break
@@ -590,7 +599,8 @@ func setDifference(cx *engine.ExecutionContext, this value.Value, args []value.V
 		// Snapshot keys before otherHas can mutate t, and build result directly.
 		keys := t.Keys(cx)
 		result = &collection.Table{}
-		for _, e := range keys {
+		for i, e := range keys {
+			cx.PollAt(int64(i))
 			if !r.otherHas(cx, e) {
 				checkCollectionSize(cx, result.Append(cx, e, e))
 			}
@@ -628,7 +638,10 @@ func setIsSubsetOf(cx *engine.ExecutionContext, this value.Value, args []value.V
 		return value.False
 	}
 	c := t.Start()
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		e, _, ok := t.Next(cx, &c)
 		if !ok {
 			return value.True
@@ -658,7 +671,10 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this value.Value, args []val
 	r := getSetRecord(cx, arg(args, 0))
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
+		var i int64
 		for {
+			cx.PollAt(i)
+			i++
 			e, _, ok := t.Next(cx, &c)
 			if !ok {
 				return value.True

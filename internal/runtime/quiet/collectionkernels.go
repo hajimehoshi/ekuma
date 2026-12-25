@@ -173,10 +173,13 @@ func MapIteratorStep(q Context, iterator *heap.Object, it *mapIterator) (heap.Va
 	}
 	switch it.kind {
 	case IterateKeys:
+		q.ChargeWork(8)
 		return k, true
 	case IterateValues:
+		q.ChargeWork(8)
 		return v, true
 	}
+	q.ChargeAlloc(128)
 	return heap.ObjectValue(creationContext(iterator).newArrayPair(k, v)), true
 }
 
@@ -239,8 +242,10 @@ func SetIteratorStep(q Context, iterator *heap.Object, it *setIterator) (heap.Va
 		return heap.Undefined, false
 	}
 	if it.kind == IterateEntries {
+		q.ChargeAlloc(128)
 		return heap.ObjectValue(creationContext(iterator).newArrayPair(k, k)), true
 	}
+	q.ChargeWork(8)
 	return k, true
 }
 

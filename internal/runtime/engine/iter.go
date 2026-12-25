@@ -369,25 +369,27 @@ func (cx *ExecutionContext) iteratorRest(it, next heap.Value) *heap.Object {
 		}
 		a := cx.NewArray(nil)
 		for j := from; j < heap.ObjectLength(o); j++ {
+			cx.PollAt(int64(j))
 			v, ok := heap.ObjectElementAt(o, j)
 			if !ok {
 				v = cx.plainArrayIteratorIndex(o, j)
 			}
 			cx.arrayAppend(a, v, heap.Undefined)
-			cx.PollStep()
 		}
 		return a
 	}
 
 	a := cx.NewArray(nil)
 	if !it.IsUndefined() {
+		var i int64
 		for {
+			cx.PollAt(i)
+			i++
 			v, ok := cx.iteratorStep(it, next)
 			if !ok {
 				break
 			}
 			cx.arrayAppend(a, v, it)
-			cx.PollStep()
 		}
 	}
 	return a
@@ -555,8 +557,10 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 	// Only a callback that stops or throws closes the iterator.
 	var closeNeeded bool
 	ok := cx.protect(func() {
-		//ekuma:bounded-loop calls cx.iteratorStep on every iteration which polls when interrupted
+		var i int64
 		for {
+			cx.PollAt(i)
+			i++
 			e, ok := step()
 			if !ok {
 				return

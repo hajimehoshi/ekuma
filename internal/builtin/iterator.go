@@ -291,7 +291,10 @@ type concatInput struct {
 }
 
 func (h *concatHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		if !h.inner.it.IsUndefined() {
 			if v, ok := h.inner.stepValue(cx); ok {
 				return v, true
@@ -433,6 +436,7 @@ func (h *zipHelper) stepInput(cx *engine.ExecutionContext, i int, readValue bool
 // remainingDone checks the remaining iterators when the first finishes in strict mode.
 func (h *zipHelper) remainingDone(cx *engine.ExecutionContext) bool {
 	for i := 1; i < len(h.open); i++ {
+		cx.PollAt(int64(i))
 		if _, ok := h.stepInput(cx, i, false); ok {
 			return false
 		}
@@ -517,8 +521,10 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 	input, inputNext := cx.GetIterator(iterables)
 	open := []value.Value{input}
 	var next []value.Value
-	//ekuma:bounded-loop both loops call cx.IteratorStepValue on every iteration which polls when interrupted
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		var v value.Value
 		var ok bool
 		cx.IfAbruptCloseIterators(open[1:], func() {
@@ -539,8 +545,8 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			padIt, padNext = cx.GetIterator(pad)
 		})
 		using := true
-		//ekuma:bounded-loop both loops call cx.IteratorStepValue on every iteration which polls when interrupted
 		for i := range h.padding {
+			cx.PollAt(int64(i))
 			var v value.Value
 			cx.IfAbruptCloseIterators(h.open, func() {
 				v, using = cx.IteratorStepValue(padIt, padNext)
@@ -687,7 +693,10 @@ type filterHelper struct {
 }
 
 func (h *filterHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		v, ok := h.src.stepValue(cx)
 		if !ok {
 			return value.Undefined, false
@@ -733,7 +742,10 @@ type dropHelper struct {
 }
 
 func (h *dropHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
+	var i int64
 	for h.remaining > 0 {
+		cx.PollAt(i)
+		i++
 		if !math.IsInf(h.remaining, 1) {
 			h.remaining--
 		}
@@ -756,7 +768,10 @@ type flatMapHelper struct {
 }
 
 func (h *flatMapHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
+	var i int64
 	for {
+		cx.PollAt(i)
+		i++
 		if !h.inner.it.IsUndefined() {
 			var v value.Value
 			var ok bool
@@ -804,8 +819,10 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 	if h.src.it.IsUndefined() {
 		return value.Undefined, false
 	}
+	var i int64
 	for {
-		cx.PollStep()
+		cx.PollAt(i)
+		i++
 		v, ok := h.src.stepValue(cx)
 		if !ok {
 			h.src = iterRecord{}
@@ -1043,6 +1060,7 @@ func iteratorToArray(cx *engine.ExecutionContext, this value.Value, args []value
 	var a *value.Object
 	var count int64
 	for {
+		cx.PollAt(count)
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
 			if a == nil {
@@ -1144,8 +1162,10 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	r := getIteratorDirect(cx, it)
 	sb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	first := true
+	var i int64
 	for {
-		cx.PollStep()
+		cx.PollAt(i)
+		i++
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
 			return cx.NewBuilderString(&sb.Builder)

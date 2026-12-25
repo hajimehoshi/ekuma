@@ -57,6 +57,7 @@ func StringIteratorStep(q Context, _ *heap.Object, it *stringIterator) (heap.Val
 		return heap.Undefined, false
 	}
 	_, size := wtf8.DecodeRune(it.str[it.pos:])
+	q.ChargeWork(size)
 	s := it.str[it.pos : it.pos+size]
 	it.pos += size
 	if it.pos >= len(it.str) {

@@ -1938,6 +1938,9 @@ func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value heap.Value, ok b
 		if i >= t.n {
 			return heap.Undefined, heap.Undefined, false
 		}
+		if poller != nil && i&(poll.Interval-1) == poll.Interval-1 {
+			poller.Poll()
+		}
 		e := t.at(i)
 		c.pos = i + 1
 		return e.key, e.value, true
@@ -1968,11 +1971,8 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 	// The entries before head are deleted.
 	c.pos = max(c.pos, t.head)
 	for c.pos < t.n {
-		if poller != nil {
-			steps++
-			if steps&(poll.Interval-1) == 0 {
-				poller.Poll()
-			}
+		if poller != nil && c.pos&(poll.Interval-1) == poll.Interval-1 {
+			poller.Poll()
 		}
 		e := t.at(c.pos)
 		c.pos++

@@ -1751,3 +1751,117 @@ func TestGeneratorFrameAllocPollBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestIteratorAndCollectionPollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	n := 200000
+	if testing.Short() || limits.SmallAddressSpace {
+		n = 70000
+	}
+	const maxAllocGapBudget = 12 << 20
+
+	setup := fmt.Sprintf(`
+		const N = %d;
+		const mp = new Map();
+		const st = new Set();
+		const st2 = new Set();
+		const stDisjoint = new Set();
+		for (let i = 0; i < N; i++) {
+			mp.set(i, i);
+			st.add(i);
+			st2.add(i);
+			stDisjoint.add(N + i);
+		}
+		const mpDeleted = new Map(mp);
+		mpDeleted.delete(0);
+		const bigStr = "a".repeat(N);
+	`, n)
+
+	var vm ekuma.VM
+	if _, err := runScript(ctx, &vm, "setup.js", setup); err != nil {
+		t.Fatalf("setup failed: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		code string
+	}{
+		{name: "MapEntriesDrop", code: `mp.entries().drop(N).next().done`},
+		{name: "MapEntriesAfterDeletionDrop", code: `mpDeleted.entries().drop(N - 1).next().done`},
+		{name: "MapKeysDrop", code: `mp.keys().drop(N).next().done`},
+		{name: "MapValuesToArray", code: `mp.values().toArray().length`},
+		{name: "MapEntriesForEach", code: `mp.entries().forEach(() => {})`},
+		{name: "MapKeysFilter", code: `mp.keys().filter(() => false).next().done`},
+		{name: "MapKeysMapTake", code: `mp.keys().map(x => x).take(N).toArray().length`},
+		{name: "MapKeysFlatMap", code: `mp.keys().flatMap(() => []).next().done`},
+		{name: "MapKeysReduce", code: `mp.keys().reduce((a, b) => a + b, 0)`},
+		{name: "MapKeysSome", code: `mp.keys().some(() => false)`},
+		{name: "MapKeysEvery", code: `mp.keys().every(() => true)`},
+		{name: "MapKeysFind", code: `mp.keys().find(() => false)`},
+		{name: "StringIteratorDrop", code: `bigStr[Symbol.iterator]().drop(N).next().done`},
+		{name: "SetEntriesDrop", code: `st.entries().drop(N).next().done`},
+		{name: "SetValuesDrop", code: `st.values().drop(N).next().done`},
+		{name: "MapForEach", code: `mp.forEach(() => {})`},
+		{name: "SetForEach", code: `st.forEach(() => {})`},
+		{name: "SetUnion", code: `st.union(st2).size`},
+		{name: "SetIntersection", code: `st.intersection(st2).size`},
+		{name: "SetDifference", code: `st.difference(stDisjoint).size`},
+		{name: "SetSymmetricDifference", code: `st.symmetricDifference(st2).size`},
+		{name: "SetIsSubsetOf", code: `st.isSubsetOf(st2)`},
+		{name: "SetIsSupersetOf", code: `st.isSupersetOf(st2)`},
+		{name: "SetIsDisjointFrom", code: `st.isDisjointFrom(stDisjoint)`},
+		{name: "NewSetFromString", code: `new Set(bigStr).size`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			if !raceEnabled && maxGap > maxAllocGapBudget {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, maxAllocGapBudget>>20)
+			}
+		})
+	}
+
+	// Verify cooperative interruption stops promptly on poll budget = 1.
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{name: "Interrupt_MapEntriesDrop", code: `mp.entries().drop(N).next()`},
+		{name: "Interrupt_StringIteratorDrop", code: `bigStr[Symbol.iterator]().drop(N).next()`},
+		{name: "Interrupt_MapForEach", code: `mp.forEach(() => {})`},
+		{name: "Interrupt_SetIsSubsetOf", code: `st.isSubsetOf(st2)`},
+		{name: "Interrupt_NewSetFromString", code: `new Set(bigStr)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ivm ekuma.VM
+			if _, err := runScript(ctx, &ivm, "setup.js", setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := ivm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&ivm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+}
