@@ -110,7 +110,7 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 		o.shape = s.With(key, flags)
 	}
 	o.appendSlot(val)
-	if sp.sparseIndices.count != 0 {
+	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
 		sp.sparseIndices.add(old, oldCount, o.shape, key)
 	}
 	sp.touchProto(o)
@@ -211,7 +211,9 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 		o.compact(&o.shape.space.Poller)
 	}
 	o.shrinkPrivate()
-	sp.sparseIndices.remove(old, s, key)
+	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
+		sp.sparseIndices.remove(old, s, key)
+	}
 	sp.touchProto(o)
 }
 
@@ -1190,7 +1192,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		if o.pinned&pinnedSampled != 0 {
 			s.recordSamplePeak(o, old.count)
 		}
-		if sp.sparseIndices.count != 0 {
+		if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
 			sp.sparseIndices.remove(old, s, key)
 		}
 		sp.touchProto(o)
@@ -1199,6 +1201,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	// Otherwise removing a property moves the later ones, so the object gets a shape that no
 	// inline cache has seen.
 	s := &Shape{
+		id:      sp.allocShapeID(),
 		space:   old.space,
 		realm:   old.realm,
 		proto:   old.proto,
@@ -1224,7 +1227,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	}
 	o.replaceSlots(slots)
 	o.shape = s
-	if sp.sparseIndices.count != 0 {
+	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
 		sp.sparseIndices.remove(old, s, key)
 	}
 	sp.touchProto(o)
@@ -1251,7 +1254,7 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 				if o.pinned&pinnedSampled != 0 {
 					next.recordSamplePeak(o, old.count)
 				}
-				if sp.sparseIndices.count != 0 {
+				if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
 					sp.sparseIndices.remove(old, next, key)
 				}
 				sp.touchProto(o)

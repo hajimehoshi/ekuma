@@ -284,12 +284,15 @@ func (t *sparseIndexTree) collect(p *Poller) []uint32 {
 
 // sparseIndexCache holds the array indices that the keys of one shape contain.
 type sparseIndexCache struct {
-	// shape and count identify the shape whose array index keys tree holds in ascending
-	// order. A private shape only grows in place, so its count tells whether the keys changed.
-	// shape is held weakly so the cache does not keep a dropped realm's shape alive.
-	shape weak.Pointer[Shape]
-	count int32
-	tree  sparseIndexTree
+	// shape, shapeID, and count identify the shape whose array index keys tree holds in
+	// ascending order. A private shape only grows in place, so its count tells whether the keys
+	// changed. shape is held weakly so the cache does not keep a dropped realm's shape alive,
+	// and shapeID is checked before calling shape.Value so unrelated shapes do not shade a
+	// dying shape during concurrent GC.
+	shape   weak.Pointer[Shape]
+	shapeID uint64
+	count   int32
+	tree    sparseIndexTree
 }
 
 func (c *sparseIndexCache) retainedCount() int {
@@ -298,7 +301,7 @@ func (c *sparseIndexCache) retainedCount() int {
 
 func (c *sparseIndexCache) ensure(o *Object) {
 	s := o.shape
-	if c.shape.Value() == s && c.count == s.count {
+	if c.shapeID != 0 && c.shapeID == s.id && c.count == s.count && c.shape.Value() == s {
 		if ValidateExec {
 			c.checkSparseIndices(s)
 		}
@@ -315,6 +318,7 @@ func (c *sparseIndexCache) ensure(o *Object) {
 		}
 	}
 	c.shape = weak.Make(s)
+	c.shapeID = s.id
 	c.count = s.count
 	c.tree = tree
 }
@@ -372,7 +376,7 @@ func SortUint32(p *Poller, s []uint32) {
 // add updates the cache for the addition of key to the shape old (which had oldCount properties),
 // resulting in shape s.
 func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object) {
-	if c.shape.Value() != old || c.count != oldCount {
+	if c.shapeID == 0 || c.shapeID != old.id || c.count != oldCount || c.shape.Value() != old {
 		return
 	}
 	if key.kind == KindString {
@@ -382,13 +386,14 @@ func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object
 	}
 	if old != s {
 		c.shape = weak.Make(s)
+		c.shapeID = s.id
 	}
 	c.count = s.count
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
 func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
-	if c.shape.Value() != old || c.count != old.count {
+	if c.shapeID == 0 || c.shapeID != old.id || c.count != old.count || c.shape.Value() != old {
 		return
 	}
 	if key.kind == KindString {
@@ -397,6 +402,7 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 		}
 	}
 	c.shape = weak.Make(s)
+	c.shapeID = s.id
 	c.count = s.count
 }
 

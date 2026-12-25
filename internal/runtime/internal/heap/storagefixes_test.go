@@ -637,3 +637,65 @@ func TestNewObjectFromPropertiesUnpolledShrinksAndDensifies(t *testing.T) {
 		}
 	})
 }
+
+func TestSparseIndexCacheNoShadingOnUnrelatedOps(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	keyA := r.Intern("a")
+	keyB := r.Intern("b")
+	keyIdx := r.Intern("100000")
+
+	var deadShape weak.Pointer[heap.Shape]
+	func() {
+		sparse := heap.NewObject(heap.RealmObjectShape(r))
+		heap.ObjectMakePrivate(sparse)
+		heap.SpaceAdd(r.Space, sparse, keyIdx, heap.Number(1), heap.FlagsData)
+		if got := heap.PopulateSparseIndexCacheForTest(sparse); len(got) != 1 || got[0] != 100000 {
+			t.Fatalf("PopulateSparseIndexCacheForTest = %v, want [100000]", got)
+		}
+		deadShape = weak.Make(heap.ObjectShape(sparse))
+	}()
+
+	// Hammer unrelated SpaceAdd/SpaceRemove operations while concurrent GC cycles run.
+	var cycles atomic.Int32
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for !stop.Load() {
+			runtime.GC()
+			cycles.Add(1)
+			runtime.Gosched()
+		}
+	})
+
+	for i := 0; cycles.Load() < 4; i++ {
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		heap.SpaceAdd(r.Space, o, keyA, heap.Number(1), heap.FlagsData)
+		heap.SpaceAdd(r.Space, o, keyB, heap.Number(2), heap.FlagsData)
+		heap.SpaceRemove(r.Space, o, keyB)
+		if i&63 == 0 {
+			runtime.Gosched()
+		}
+	}
+	stop.Store(true)
+	wg.Wait()
+	if deadShape.Value() != nil {
+		t.Error("dead sparse Shape was shaded/retained by unrelated SpaceAdd/SpaceRemove")
+	}
+
+	// Verify sparseIndices still tracks add/remove on the cached sparse shape itself.
+	sparse := heap.NewObject(heap.RealmObjectShape(r))
+	heap.ObjectMakePrivate(sparse)
+	heap.SpaceAdd(r.Space, sparse, keyIdx, heap.Number(1), heap.FlagsData)
+	if got := heap.PopulateSparseIndexCacheForTest(sparse); len(got) != 1 || got[0] != 100000 {
+		t.Fatalf("PopulateSparseIndexCacheForTest = %v, want [100000]", got)
+	}
+	keyIdx2 := r.Intern("200000")
+	heap.SpaceAdd(r.Space, sparse, keyIdx2, heap.Number(2), heap.FlagsData)
+	if got := heap.PopulateSparseIndexCacheForTest(sparse); len(got) != 2 || got[0] != 100000 || got[1] != 200000 {
+		t.Errorf("after SpaceAdd: indices = %v, want [100000 200000]", got)
+	}
+	heap.SpaceRemove(r.Space, sparse, keyIdx)
+	if got := heap.PopulateSparseIndexCacheForTest(sparse); len(got) != 1 || got[0] != 200000 {
+		t.Errorf("after SpaceRemove: indices = %v, want [200000]", got)
+	}
+}

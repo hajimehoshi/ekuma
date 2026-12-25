@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"weak"
 
@@ -991,4 +993,116 @@ func TestWeakTablePollInterruptConsistency(t *testing.T) {
 			runtime.KeepAlive(keys)
 		}
 	})
+}
+
+func TestWeakTableSetNoShadingDeadFirstTable(t *testing.T) {
+	cases := []struct {
+		name      string
+		deadHeap  bool
+		livePrims bool
+	}{
+		{
+			name:      "DeadHeapValue_LivePrim",
+			deadHeap:  true,
+			livePrims: true,
+		},
+		{
+			name:      "DeadHeapValue_LiveHeap",
+			deadHeap:  true,
+			livePrims: false,
+		},
+		{
+			name:      "DeadPrimValue_LivePrim",
+			deadHeap:  false,
+			livePrims: true,
+		},
+		{
+			name:      "DeadPrimValue_LiveHeap",
+			deadHeap:  false,
+			livePrims: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			key := heap.ObjectValue(heap.NewObject(heap.RealmObjectShape(r)))
+			live := heap.NewWeakTable()
+
+			var deadTableRef weak.Pointer[heap.WeakTable]
+			var deadValRef weak.Pointer[heap.Object]
+			func() {
+				dead := heap.NewWeakTable()
+				deadTableRef = weak.Make(dead)
+				if tc.deadHeap {
+					obj := heap.NewObject(heap.RealmObjectShape(r))
+					deadValRef = weak.Make(obj)
+					dead.Set(key, heap.ObjectValue(obj))
+				} else {
+					dead.Set(key, heap.Number(123))
+				}
+			}()
+
+			// Hammer live.Set(key, ...) while concurrent GC cycles run.
+			var cycles atomic.Int32
+			var stop atomic.Bool
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for !stop.Load() {
+					runtime.GC()
+					cycles.Add(1)
+					runtime.Gosched()
+				}
+			})
+
+			var lastObj *heap.Object
+			var lastNum float64
+			for i := 0; cycles.Load() < 4; i++ {
+				if tc.livePrims {
+					lastNum = float64(i)
+					live.Set(key, heap.Number(lastNum))
+				} else {
+					lastObj = heap.NewObject(heap.RealmObjectShape(r))
+					live.Set(key, heap.ObjectValue(lastObj))
+				}
+				if i&63 == 0 {
+					runtime.Gosched()
+				}
+			}
+			stop.Store(true)
+			wg.Wait()
+			// Allow a final GC cycle for dead's cleanup to release deadVal when deadHeap is true.
+			if tc.deadHeap && deadValRef.Value() != nil {
+				for range 5 {
+					runtime.GC()
+					if deadValRef.Value() == nil {
+						break
+					}
+					runtime.Gosched()
+				}
+			}
+
+			if deadTableRef.Value() != nil || (tc.deadHeap && deadValRef.Value() != nil) {
+				t.Errorf("dead firstTable (tableAlive=%v, valAlive=%v) was shaded by live WeakTable.Set",
+					deadTableRef.Value() != nil, tc.deadHeap && deadValRef.Value() != nil)
+			}
+
+			got, ok := live.Get(key)
+			if !ok {
+				t.Fatalf("live.Get(key) returned ok=false")
+			}
+			if tc.livePrims {
+				if got.Number() != lastNum {
+					t.Errorf("live.Get(key) = %v, want %v", got.Number(), lastNum)
+				}
+			} else if heap.ValueRawObject(got) != lastObj {
+				t.Errorf("live.Get(key) did not return last stored object")
+			}
+			if !live.Delete(key) {
+				t.Error("live.Delete(key) = false, want true")
+			}
+			runtime.KeepAlive(key)
+			runtime.KeepAlive(live)
+		})
+	}
 }

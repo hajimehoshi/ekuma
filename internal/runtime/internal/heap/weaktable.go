@@ -750,7 +750,7 @@ func (t *WeakTable) Set(k, v Value) {
 			w.first = v
 			return
 		}
-		if w.firstTable.Value() == nil {
+		if w.firstTable == (weak.Pointer[WeakTable]{}) {
 			t.ensureSelf()
 			var shrinkPrims bool
 			if w.extra != nil && t.prims != nil {
@@ -827,7 +827,7 @@ func (w *weakEntries) needsPrimSet(table weak.Pointer[WeakTable]) bool {
 		ex.mu.Lock()
 		defer ex.mu.Unlock()
 	}
-	return w.firstTable != table && w.firstTable.Value() != nil
+	return w.firstTable != table && w.firstTable != (weak.Pointer[WeakTable]{})
 }
 
 // setEntry updates w and t.prims without polling, reporting whether the previous value needed
@@ -843,7 +843,7 @@ func (w *weakEntries) setEntry(t *WeakTable, v Value, primitive bool, primSlot i
 		w.first = v
 		return wasTracked, false, false, false
 	}
-	if w.firstTable.Value() == nil {
+	if w.firstTable == (weak.Pointer[WeakTable]{}) {
 		// This table might already have an entry outside the inline slot.
 		if ex != nil && (t.prims != nil || ex.rest != nil) {
 			if _, wasTracked = ex.rest[t.self]; wasTracked {
