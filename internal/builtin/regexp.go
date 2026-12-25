@@ -619,6 +619,9 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	n := len(src) + len(fl) + 2
 	poll.BeforeAllocBytes(cx, int64(n))
 	b.Grow(n)
+	if n > poll.Interval {
+		cx.Poll()
+	}
 	b.TryWriteByte(cx, '/')
 	b.TryWriteString(cx, src)
 	b.TryWriteByte(cx, '/')

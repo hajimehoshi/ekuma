@@ -88,6 +88,21 @@ func (b BackedString) IsDetached() bool {
 	return b.Backing <= len(b.Str)
 }
 
+// WriteBackedString appends s to b in polled chunks.
+func WriteBackedString(poller poll.Poller, b *strings.Builder, s BackedString) {
+	if len(s.Str) <= poll.Interval {
+		if len(s.Str) >= poll.WorkThreshold {
+			poll.Work(poller, len(s.Str))
+		}
+		//ekuma:bounded-chunk guarded by len(s.Str) <= poll.Interval with work charging
+		b.WriteString(s.Str)
+		return
+	}
+	for lo, hi := range poll.Ranges(poller, len(s.Str), poll.Interval) {
+		b.WriteString(s.Str[lo:hi])
+	}
+}
+
 // CloneMode returns a fresh copy of s, polling p periodically on large inputs when polling is enabled.
 func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	if len(s) == 0 {
@@ -107,6 +122,7 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	var b strings.Builder
 	//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 	b.Grow(len(s))
+	p.Poll()
 	for len(s) > poll.Chunk {
 		b.WriteString(string(s[:poll.Chunk]))
 		s = s[poll.Chunk:]
@@ -905,8 +921,12 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 		poll.BeforeAllocBytes(poller, int64(len(s)))
 	}
 	// Both a lone surrogate and its replacement occupy three bytes.
+	poll.BeforeAllocBytes(poller, int64(len(s)))
 	var sb Builder
 	sb.grow(len(s))
+	if poller != nil && len(s) > poll.Interval {
+		poller.Poll()
+	}
 	var pace poll.Pacer
 	for {
 		for span := range Chunks(poller, s[:i], poll.Interval) {

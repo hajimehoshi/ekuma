@@ -1164,12 +1164,11 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	n := len(name) + len(msg) + 2
-	if n > poll.Chunk {
-		cx.Poll()
-	} else if n >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(n))
-	}
+	poll.BeforeAllocBytes(cx, int64(n))
 	b.Grow(n)
+	if n > poll.Interval {
+		cx.Poll()
+	}
 	b.TryWriteString(cx, name)
 	b.TryWriteString(cx, ": ")
 	b.TryWriteString(cx, msg)

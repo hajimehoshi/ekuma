@@ -53,19 +53,17 @@ func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, 
 	if maxBytes == 0 {
 		return wtf8.BackedString{}, false
 	}
-	var b strings.Builder
+	var parts []wtf8.BackedString
+	var totalLen int
 	for {
 		n := len(s)
 		if n > chunk {
 			n = cut(poller, t, form, s)
 		}
-		if n == len(s) && b.Cap() == 0 {
+		if n == len(s) && len(parts) == 0 {
 			return normalizePartLimited(poller, t, form, s, maxBytes)
 		}
-		if b.Cap() == 0 {
-			b.Grow(min(len(s), maxBytes, chunk))
-		}
-		rem := maxBytes - b.Len()
+		rem := maxBytes - totalLen
 		if rem <= 0 {
 			return wtf8.BackedString{}, false
 		}
@@ -73,15 +71,35 @@ func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, 
 		if !ok {
 			return wtf8.BackedString{}, false
 		}
-		if len(part.Str) > maxBytes-b.Len() {
+		if len(part.Str) > maxBytes-totalLen {
 			return wtf8.BackedString{}, false
 		}
-		b.WriteString(part.Str)
+		if len(part.Str) > 0 {
+			parts = append(parts, part)
+			totalLen += len(part.Str)
+		}
 		s = s[n:]
 		if s == "" {
+			if totalLen == 0 {
+				return wtf8.BackedString{}, true
+			}
+			if len(parts) == 1 {
+				return parts[0], true
+			}
+			poll.BeforeAllocBytes(poller, int64(totalLen))
+			var b strings.Builder
+			b.Grow(totalLen)
+			if poller != nil && totalLen > poll.Interval {
+				poller.Poll()
+			}
+			var pacer poll.Pacer
+			for _, p := range parts {
+				pacer.Step(poller)
+				wtf8.WriteBackedString(poller, &b, p)
+			}
 			return wtf8.FromBuilder(poller, &b), true
 		}
-		if b.Len() >= maxBytes {
+		if totalLen >= maxBytes {
 			return wtf8.BackedString{}, false
 		}
 		if poller != nil {
@@ -270,6 +288,7 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 		}
 		totalBytes += rl
 	}
+	poll.BeforeAllocBytes(poller, int64(totalBytes))
 	var b strings.Builder
 	b.Grow(totalBytes)
 	for k, c := range chars {
@@ -282,8 +301,17 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 }
 
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
-	newCap := max(cap(chars)+cap(chars)/2, need, 64)
+	oldCap := cap(chars)
+	var newCap int
+	if oldCap < 256 {
+		newCap = max(oldCap*2, need, 64)
+	} else {
+		newCap = max(oldCap+oldCap/4, need)
+	}
 	grown := poll.MakeSliceCap[normChar](poller, len(chars), newCap)
+	if poller != nil && newCap > poll.AllocLimit[normChar]() {
+		poller.Poll()
+	}
 	for i, end := range poll.Ranges(poller, len(chars), pollRunes) {
 		//ekuma:bounded-bulk chunked loop at pollRunes with poller.Poll()
 		copy(grown[i:end], chars[i:end])

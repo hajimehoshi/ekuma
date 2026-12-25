@@ -1493,35 +1493,59 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 	if len(s) <= mapChunk {
 		return apply(0, len(s), limit)
 	}
-	var b strings.Builder
-	b.Grow(min(len(s), limit, mapChunk))
+	var parts []wtf8.BackedString
+	var totalLen int
 	var start int
 	for len(s)-start > mapChunk {
-		rem := limit - b.Len()
+		rem := limit - totalLen
 		if rem <= 0 {
 			return wtf8.BackedString{}, false
 		}
 		n := nextBoundary(s[start:], m.boundary)
 		out, ok := apply(start, start+n, rem)
-		if !ok || b.Len()+len(out.Str) > limit {
+		if !ok || totalLen+len(out.Str) > limit {
 			return wtf8.BackedString{}, false
 		}
-		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
-		b.WriteString(out.Str)
+		if start == 0 && n == len(s) {
+			return out, true
+		}
+		if len(out.Str) > 0 {
+			parts = append(parts, out)
+			totalLen += len(out.Str)
+		}
 		start += n
 		cx.Poll()
 	}
 	if start < len(s) {
-		rem := limit - b.Len()
+		rem := limit - totalLen
 		if rem <= 0 {
 			return wtf8.BackedString{}, false
 		}
 		out, ok := apply(start, len(s), rem)
-		if !ok || b.Len()+len(out.Str) > limit {
+		if !ok || totalLen+len(out.Str) > limit {
 			return wtf8.BackedString{}, false
 		}
-		//ekuma:bounded-stdlib Grow capped to mapChunk (64 KiB)
-		b.WriteString(out.Str)
+		if len(out.Str) > 0 {
+			parts = append(parts, out)
+			totalLen += len(out.Str)
+		}
+	}
+	if len(parts) == 0 {
+		return wtf8.BackedString{}, true
+	}
+	if len(parts) == 1 {
+		return parts[0], true
+	}
+	poll.BeforeAllocBytes(cx, int64(totalLen))
+	var b strings.Builder
+	//ekuma:bounded-chunk exact-size Grow polled before and after; parts written in polled chunks
+	b.Grow(totalLen)
+	if totalLen > poll.Interval {
+		cx.Poll()
+	}
+	for _, p := range parts {
+		cx.PollStep()
+		wtf8.WriteBackedString(cx, &b, p)
 	}
 	return wtf8.FromBuilder(cx, &b), true
 }

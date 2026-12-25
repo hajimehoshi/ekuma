@@ -409,6 +409,35 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			for (let i = 0; i < 440; i++) v = [v];
 			return JSON.stringify(v, null, "\uFFFF".repeat(10)).length;
 		})()`, 5, defaultMaxGap, false)
+
+		smallOrShort := shortMode || limits.SmallAddressSpace
+		pickLarge := func(full, scaled int) int {
+			if smallOrShort {
+				return scaled
+			}
+			return full
+		}
+		evalSetup("strings_large.js", fmt.Sprintf(`
+			const S_DECOMPOSED_BIG = "e\u0301".repeat(%d);
+			const S_COMPOSED_BIG = "é".repeat(%d);
+			const S_NFKC_BIG = "\uFDFA".repeat(%d);
+			const S_SURROGATE_BIG = "\uD800".repeat(%d);
+			const S_SLICE_BIG = "a".repeat(%d);
+		`,
+			pickLarge(3<<20, 512<<10),
+			pickLarge(3<<20, 512<<10),
+			pickLarge(300000, 50000),
+			pickLarge(3<<20, 512<<10),
+			pickLarge(20<<20, 4<<20),
+		))
+		runJS(t, "normalize_NFC_multi_mib", "S_DECOMPOSED_BIG.normalize('NFC').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFD_multi_mib", "S_COMPOSED_BIG.normalize('NFD').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFKC_multi_mib", "S_NFKC_BIG.normalize('NFKC').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFKD_multi_mib", "S_NFKC_BIG.normalize('NFKD').length", 10, defaultMaxGap, false)
+		runJS(t, "toWellFormed_multi_mib", "S_SURROGATE_BIG.toWellFormed().length", 10, defaultMaxGap, false)
+		runJS(t, "slice_detach_multi_mib", fmt.Sprintf("S_SLICE_BIG.slice(0, %d).length", pickLarge(4<<20, 512<<10)), 2, defaultMaxGap, false)
+		runJS(t, "Error_toString_multi_mib", "Error.prototype.toString.call({name: S_ASCII, message: S_ASCII}).length", 10, defaultMaxGap, false)
+		runJS(t, "RegExp_toString_multi_mib", "RegExp.prototype.toString.call({source: S_ASCII, flags: S_ASCII}).length", 10, defaultMaxGap, false)
 	})
 
 	t.Run("ArraysTypedArraysBigInts", func(t *testing.T) {

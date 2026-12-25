@@ -65,6 +65,7 @@ var backedStringStrAllow = map[string]string{
 	"wtf8.FromValidUTF8":                                      "string-returning wrapper around FromValidUTF8Backed",
 	"wtf8.FromValidUTF8BackedString":                          "BackedString UTF-8 repair helper itself",
 	"wtf8.MapWellFormedLimited":                               "copies mapped chunk into Builder",
+	"wtf8.WriteBackedString":                                  "copies BackedString chunks into Builder",
 	"xstrings.ToLowerCase":                                    "string-returning wrapper around mapCase",
 	"xstrings.ToUpperCase":                                    "string-returning wrapper around mapCase",
 }
