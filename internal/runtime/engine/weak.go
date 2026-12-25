@@ -287,18 +287,28 @@ func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 	for {
 		if q.activeDeadTokenEntry != nil {
 			w := q.activeDeadToken
-			for c := range q.activeDeadTokenEntry.owners.All() {
+			entry := q.activeDeadTokenEntry
+			if entry.owners.Len() == 0 {
+				q.activeDeadToken = weak.Pointer[heap.Object]{}
+				q.activeDeadTokenEntry = nil
+				continue
+			}
+			for c := range entry.owners.All() {
 				pacer.Step(poller)
 				if r := c.reg.Value(); r != nil {
 					r.removeDeadToken(poller, w)
 				}
 				q.detachCellToken(c, w)
-				q.activeDeadTokenEntry.owners.Delete(c)
+				entry.owners.Delete(c)
+				if entry.owners.Len() == 0 {
+					q.activeDeadToken = weak.Pointer[heap.Object]{}
+					q.activeDeadTokenEntry = nil
+				}
 				q.shrinkCellTokens(poller, c)
 			}
-			q.activeDeadToken = weak.Pointer[heap.Object]{}
-			q.activeDeadTokenEntry = nil
+			continue
 		}
+		pacer.Step(poller)
 		if len(q.pendingDeadTokens) == 0 {
 			if !q.deadTokens.isPending() {
 				return
@@ -308,7 +318,6 @@ func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 				return
 			}
 		}
-		pacer.Step(poller)
 		last := len(q.pendingDeadTokens) - 1
 		w := q.pendingDeadTokens[last]
 		if w.Value() != nil {
@@ -496,7 +505,7 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token heap.Value) 
 			if targetEmpty {
 				r.queue.shrinkTarget(poller, target, r.cleanups)
 			} else {
-				r.targets.Set(target, poll.ShrinkSlice(poller, targetIDs, minShrinkMapPeak))
+				r.shrinkTargetIDs(poller, target, targetIDs)
 			}
 		}
 	}
@@ -552,6 +561,14 @@ func (r *FinalizationRegistry) detachCellTarget(id uint64, c *finalizationCell) 
 	return ids, false
 }
 
+func (r *FinalizationRegistry) shrinkTargetIDs(poller poll.Poller, target weak.Pointer[heap.Object], ids []uint64) {
+	r.targets.Set(target, poll.ShrinkSlice(poller, ids, minShrinkMapPeak))
+}
+
+func (r *FinalizationRegistry) shrinkTokenIDs(poller poll.Poller, token weak.Pointer[heap.Object], ids []uint64) {
+	r.tokens.Set(token, poll.ShrinkSlice(poller, ids, minShrinkMapPeak))
+}
+
 // remove removes the cell id, whose target was collected.
 func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finalizationCell) {
 	r.cells.Delete(id)
@@ -586,14 +603,14 @@ func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finaliza
 	if targetEmpty {
 		r.queue.shrinkTarget(poller, c.target, r.cleanups)
 	} else {
-		r.targets.Set(c.target, poll.ShrinkSlice(poller, targetIDs, minShrinkMapPeak))
+		r.shrinkTargetIDs(poller, c.target, targetIDs)
 	}
 	if c.hasToken {
 		if tokenEmpty {
 			r.queue.shrinkToken(poller, c.token, r.cleanups)
 			r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 		} else {
-			r.tokens.Set(c.token, poll.ShrinkSlice(poller, tokenIDs, minShrinkMapPeak))
+			r.shrinkTokenIDs(poller, c.token, tokenIDs)
 		}
 	}
 	r.targets.ShrinkIfNeeded(poller, minShrinkMapPeak)

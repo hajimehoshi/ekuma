@@ -936,15 +936,13 @@ func (s *asyncWaiters) pruneOrphanWaiters(poller poll.Poller) {
 			if len(s.pendingDeadBlocks) == 0 {
 				break
 			}
+			continue
 		}
 		pacer.Step(poller)
 		last := len(s.pendingDeadBlocks) - 1
 		wp := s.pendingDeadBlocks[last]
 		ws := s.indefiniteByBlock.At(wp)
 		if ws != nil {
-			if s.blocks != nil {
-				s.blocks.blockCleanups.Delete(wp)
-			}
 			for w := range ws.waiters.All() {
 				pacer.Step(poller)
 				if w.Data.claimed.Load() {
@@ -959,6 +957,9 @@ func (s *asyncWaiters) pruneOrphanWaiters(poller poll.Poller) {
 						s.blocks.blocks.Delete(wp)
 					}
 				}
+			}
+			if s.blocks != nil {
+				s.blocks.blockCleanups.Delete(wp)
 			}
 			if ws.waiters.Len() == 0 {
 				s.indefiniteByBlock.Delete(wp)
