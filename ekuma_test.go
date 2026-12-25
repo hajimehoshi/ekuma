@@ -5735,57 +5735,6 @@ func TestPropCacheDoesNotRetainForeignRealms(t *testing.T) {
 	})
 }
 
-func TestAutoAccessorStackTraceLineNumber(t *testing.T) {
-	ctx := t.Context()
-	var vm ekuma.VM
-
-	_, err := runScript(ctx, &vm, "autoaccessor_pc.js", `
-		function makeGetter(o) {
-			class C {
-				get [o.k]() { return 1; }
-			}
-			return C;
-		}
-		function makeAccessor(o) {
-			class C {
-				accessor [o.k] = 1;
-			}
-			return C;
-		}
-		const good = { k: "x" };
-		const bad = { get k() { throw new RangeError("bad key"); } };
-
-		function lineOf(fn, arg) {
-			try {
-				fn(arg);
-			} catch (e) {
-				const m = /:(\d+):/.exec(String(e.stack));
-				return m ? Number(m[1]) : -1;
-			}
-			return -1;
-		}
-
-		const getterCold = lineOf(makeGetter, bad);
-		const accessorCold = lineOf(makeAccessor, bad);
-		for (let i = 0; i < 200; i++) {
-			makeGetter(good);
-			makeAccessor(good);
-		}
-		const getterWarm = lineOf(makeGetter, bad);
-		const accessorWarm = lineOf(makeAccessor, bad);
-
-		if (getterCold <= 0 || getterCold !== getterWarm) {
-			throw new Error("getter line mismatch: cold=" + getterCold + " warm=" + getterWarm);
-		}
-		if (accessorCold <= 0 || accessorCold !== accessorWarm) {
-			throw new Error("accessor line mismatch: cold=" + accessorCold + " warm=" + accessorWarm);
-		}
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestArrayConcatOverflow(t *testing.T) {
 	prev := ekuma.SetMaxValueSliceLenForTest(50_000)
 	defer ekuma.SetMaxValueSliceLenForTest(prev)

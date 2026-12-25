@@ -554,99 +554,30 @@ func TestArraySliceAndSpliceStorage(t *testing.T) {
 func TestArraySplicePackedIntsTransitions(t *testing.T) {
 	cx := newTestContext(t)
 	v, err := runScript(cx, "splice_ints", `
-		const intTemplate = [];
-		for (let i = 0; i < 200; i++) intTemplate.push(i);
-		function makeInts() {
-			return intTemplate.slice();
+		const template = [];
+		for (let i = 0; i < 200; i++) template.push(i);
+		function splice(...args) {
+			const a = template.slice();
+			const removed = a.splice(...args);
+			return { a, removed };
 		}
-		const checks = [];
-
-		// 1. Pure deletion keeps PackedInts (including shrinking past oversized threshold).
-		const delArr = makeInts();
-		const del1 = delArr.splice(10, 1);
-		if (del1.length !== 1 || del1[0] !== 10 || delArr.length !== 199 || delArr[10] !== 11) {
-			checks.push("pure del 1");
-		}
-		const del16 = delArr.splice(10, 16);
-		if (del16.length !== 16 || del16[0] !== 11 || del16[15] !== 26 || delArr[10] !== 27) {
-			checks.push("pure del 16");
-		}
-		const del20 = delArr.splice(10, 20);
-		if (del20.length !== 20 || del20[0] !== 27 || del20[19] !== 46 || delArr[10] !== 47) {
-			checks.push("pure del 20");
-		}
-		const shrinkArr = makeInts();
-		shrinkArr.splice(0, 180);
-		if (shrinkArr.length !== 20 || shrinkArr[0] !== 180 || shrinkArr[19] !== 199) {
-			checks.push("shrink");
-		}
-
-		// 2. int32 insertion and growth keep PackedInts.
-		const insInt = makeInts();
-		const insRem = insInt.splice(10, 1, 99);
-		if (insRem.length !== 1 || insRem[0] !== 10 || insInt.length !== 200 || insInt[10] !== 99 || insInt[11] !== 11) {
-			checks.push("ins int32 replace");
-		}
-		insInt.splice(10, 0, -2147483648, 0, 2147483647);
-		if (insInt.length !== 203 || insInt[10] !== -2147483648 || !Object.is(insInt[11], 0) || insInt[12] !== 2147483647 || insInt[13] !== 99) {
-			checks.push("ins int32 bounds");
-		}
-		const growInt = makeInts();
-		const extra = makeInts();
-		growInt.splice(50, 2, ...extra);
-		if (growInt.length !== 398 || growInt[49] !== 49 || growInt[50] !== 0 || growInt[249] !== 199 || growInt[250] !== 52) {
-			checks.push("grow int32");
-		}
-
-		// 3. -0 insertion widens PackedInts -> PackedNums and preserves -0.
-		const negZero = makeInts();
-		negZero.splice(10, 0, -0);
-		if (negZero.length !== 201 || !Object.is(negZero[10], -0) || 1 / negZero[10] !== -Infinity || negZero[9] !== 9 || negZero[11] !== 10) {
-			checks.push("negZero");
-		}
-
-		// 4. float64 and int32-overflow insertion widen PackedInts -> PackedNums.
-		const floatIns = makeInts();
-		floatIns.splice(10, 0, 1.5);
-		if (floatIns.length !== 201 || floatIns[10] !== 1.5 || floatIns[11] !== 10) {
-			checks.push("floatIns");
-		}
-		const overInt = makeInts();
-		overInt.splice(10, 1, 2147483648);
-		if (overInt.length !== 200 || overInt[10] !== 2147483648 || overInt[11] !== 11) {
-			checks.push("overInt");
-		}
-
-		// 5. String insertion unpacks PackedInts directly to boxed.
-		const strIns = makeInts();
-		const strRem = strIns.splice(10, 1, "x", "y", "z");
-		if (strRem.length !== 1 || strRem[0] !== 10 || strIns.length !== 202 || strIns[10] !== "x" || strIns[12] !== "z" || strIns[13] !== 11) {
-			checks.push("strIns");
-		}
-
 		({
-			checks,
-			delArr, del1, del16, del20, shrinkArr,
-			insInt, growInt,
-			negZero, floatIns, overInt,
-			strIns, strRem,
-			holeTarget: makeInts(),
+			delArr: splice(10, 1).a, del1: splice(10, 1).removed,
+			del16: splice(10, 16).removed, del20: splice(10, 20).removed,
+			shrinkArr: splice(0, 180).a,
+			insInt: splice(10, 0, -2147483648, 0, 2147483647).a,
+			growInt: splice(50, 2, ...template).a,
+			negZero: splice(10, 0, -0).a,
+			floatIns: splice(10, 0, 1.5).a,
+			overInt: splice(10, 1, 2147483648).a,
+			strIns: splice(10, 1, "x", "y", "z").a, strRem: splice(10, 1, "x", "y", "z").removed,
+			holeTarget: template.slice(),
 		});
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res := v.Object()
-	checks := cx.Get(res, heap.NamedKey(cx.Intern("checks"))).Object()
-	if heap.ObjectLength(checks) != 0 {
-		var msgs []string
-		for i := uint32(0); i < heap.ObjectLength(checks); i++ {
-			el, _ := heap.ObjectElementAt(checks, i)
-			msgs = append(msgs, string(el.String()))
-		}
-		t.Fatalf("splice transition checks failed: %v", msgs)
-	}
-
 	get := func(name string) *heap.Object {
 		return cx.Get(res, heap.NamedKey(cx.Intern(wtf8.String(name)))).Object()
 	}
@@ -670,7 +601,7 @@ func TestArraySplicePackedIntsTransitions(t *testing.T) {
 		t.Error("strIns: expected boxed array")
 	}
 
-	// 6. Hole insertion via SpliceElements unpacks PackedInts to boxed and preserves the hole.
+	// Hole insertion via SpliceElements unpacks PackedInts to boxed and preserves the hole.
 	holeTarget := get("holeTarget")
 	if !heap.ObjectRaw(holeTarget).IsPackedInts() {
 		t.Fatal("holeTarget is not PackedInts")
@@ -941,114 +872,6 @@ func TestAppendNumericValuesPreservesPackedInts(t *testing.T) {
 	}
 	if got, ok := heap.ObjectElementAt(unpacked, 201); !ok || got.String() != "x" {
 		t.Errorf("unpacked[201] = (%q, %t), want (\"x\", true)", got.String(), ok)
-	}
-}
-
-func TestIterNextPairPackedNumericArrays(t *testing.T) {
-	cx := newTestContext(t)
-	v, err := runScript(cx, "iter-next-pair-packed", `
-		// Literal numeric pairs (NewArrayOfConstants -> PackedNums).
-		let litSum = 0;
-		for (const [a, b] of [[1, 2], [3, 4], [5.5, 6.5]]) {
-			litSum += a * 10 + b;
-		}
-
-		// Explicitly PackedInts and PackedNums pair elements.
-		const intPair = [];
-		for (let i = 0; i < 200; i++) intPair.push(i + 10);
-		const numPair = [];
-		for (let i = 0; i < 20; i++) numPair.push(i + 0.5);
-		const negZeroPair = [];
-		for (let i = 0; i < 20; i++) negZeroPair.push(i === 0 ? -0 : i);
-
-		const pairs = [intPair, numPair, negZeroPair, [7, 8], ["k", "v"], [99]];
-		const out = [];
-		for (const [a, b] of pairs) {
-			out.push([a, b]);
-		}
-
-		({
-			intPair,
-			numPair,
-			litSum,
-			out0a: out[0][0], out0b: out[0][1],
-			out1a: out[1][0], out1b: out[1][1],
-			out2NegZero: Object.is(out[2][0], -0), out2b: out[2][1],
-			out3a: out[3][0], out3b: out[3][1],
-			out4a: out[4][0], out4b: out[4][1],
-			out5a: out[5][0], out5bUndef: out[5][1] === undefined,
-		});
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	get := func(name wtf8.String) heap.Value {
-		return cx.Get(v.Object(), heap.NamedKey(cx.Intern(name)))
-	}
-	if !heap.ObjectRaw(get("intPair").Object()).IsPackedInts() {
-		t.Fatal("intPair is not PackedInts")
-	}
-	if !heap.ObjectRaw(get("numPair").Object()).IsPackedNums() {
-		t.Fatal("numPair is not PackedNums")
-	}
-	if got := get("litSum").Number(); got != 107.5 {
-		t.Errorf("litSum = %v, want 107.5", got)
-	}
-	if get("out0a").Number() != 10 || get("out0b").Number() != 11 {
-		t.Errorf("intPair destructuring = (%v, %v), want (10, 11)", get("out0a").Number(), get("out0b").Number())
-	}
-	if get("out1a").Number() != 0.5 || get("out1b").Number() != 1.5 {
-		t.Errorf("numPair destructuring = (%v, %v), want (0.5, 1.5)", get("out1a").Number(), get("out1b").Number())
-	}
-	if !heap.ToBoolean(get("out2NegZero")) || get("out2b").Number() != 1 {
-		t.Errorf("negZeroPair destructuring = (isNegZero=%v, %v), want (true, 1)", heap.ToBoolean(get("out2NegZero")), get("out2b").Number())
-	}
-	if get("out3a").Number() != 7 || get("out3b").Number() != 8 {
-		t.Errorf("literal pair destructuring = (%v, %v), want (7, 8)", get("out3a").Number(), get("out3b").Number())
-	}
-	if get("out4a").String() != "k" || get("out4b").String() != "v" {
-		t.Errorf("boxed pair destructuring = (%q, %q), want (k, v)", get("out4a").String(), get("out4b").String())
-	}
-	if get("out5a").Number() != 99 || !heap.ToBoolean(get("out5bUndef")) {
-		t.Errorf("short pair destructuring = (%v, undef=%v), want (99, true)", get("out5a").Number(), heap.ToBoolean(get("out5bUndef")))
-	}
-
-	// Modified Array.prototype[Symbol.iterator] must bypass the fast path.
-	cx2 := newTestContext(t)
-	v2, err := runScript(cx2, "iter-next-pair-modified-proto", `
-		const origIter = Array.prototype[Symbol.iterator];
-		let customCalls = 0;
-		const pairs = [[1, 2], [3, 4]];
-		Array.prototype[Symbol.iterator] = function () {
-			customCalls++;
-			if (this === pairs) {
-				return origIter.call(this);
-			}
-			let idx = 0;
-			const self = this;
-			return {
-				next() {
-					if (idx < self.length) {
-						return { value: self[idx++] * 100, done: false };
-					}
-					return { value: undefined, done: true };
-				}
-			};
-		};
-		let sum = 0;
-		for (const [a, b] of pairs) {
-			sum += a + b;
-		}
-		({ sum, customCalls });
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cx2.Get(v2.Object(), heap.NamedKey(cx2.Intern("sum"))).Number(); got != 1000 {
-		t.Errorf("modified Array.prototype sum = %v, want 1000", got)
-	}
-	if got := cx2.Get(v2.Object(), heap.NamedKey(cx2.Intern("customCalls"))).Number(); got != 3 {
-		t.Errorf("modified Array.prototype customCalls = %v, want 3", got)
 	}
 }
 

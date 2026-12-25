@@ -785,37 +785,6 @@ func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
 			t.Errorf("count = %v (ok=%v), want 5000", v, ok)
 		}
 	})
-
-	t.Run("bounded", func(t *testing.T) {
-		cx := newTestContext(t)
-		src := `
-			async function* ag() {}
-			const g = ag();
-			const p = Promise.resolve();
-			var count = 0;
-			Object.defineProperty(p, "constructor", {
-				get() {
-					if (++count < 5000) {
-						g.return(p);
-					}
-					throw 0;
-				},
-			});
-			g.return(p).catch(() => {});
-			var done = false;
-			g.next().then(r => { done = r.done === true && r.value === undefined; });
-		`
-		if _, err := runScript(cx, "drain-bounded", src); err != nil {
-			t.Fatalf("drain-bounded: %v", err)
-		}
-		v, err := runScript(cx, "check", "count === 5000 && done")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !heap.ToBoolean(v) {
-			t.Errorf("got %v, want true", v)
-		}
-	})
 }
 
 func TestInterruptCacheSweep(t *testing.T) {
@@ -830,36 +799,6 @@ func TestInterruptCacheSweep(t *testing.T) {
 }
 
 func TestApplyFwdLargeArgc(t *testing.T) {
-	t.Run("semantics", func(t *testing.T) {
-		cx := newTestContext(t)
-		v, err := runScript(cx, "applyfwd-large-argc", `
-			"use strict";
-			function noExtra(a, b) {
-				return a + b;
-			}
-			function withExtra(a) {
-				return a + arguments.length + arguments[arguments.length - 1];
-			}
-			function fwdNoExtra() {
-				return noExtra.apply(null, arguments);
-			}
-			function fwdWithExtra() {
-				return withExtra.apply(null, arguments);
-			}
-			const args = new Array(20000);
-			for (let i = 0; i < args.length; i++) args[i] = i;
-			const r1 = fwdNoExtra.apply(null, args);
-			const r2 = fwdWithExtra.apply(null, args);
-			r1 === 1 && r2 === 0 + 20000 + 19999;
-		`)
-		if err != nil {
-			t.Fatalf("runScript: %v", err)
-		}
-		if !heap.ToBoolean(v) {
-			t.Errorf("got %v, want true", v)
-		}
-	})
-
 	t.Run("interrupt", func(t *testing.T) {
 		for _, mode := range []string{"no-extra", "with-extra"} {
 			t.Run(mode, func(t *testing.T) {

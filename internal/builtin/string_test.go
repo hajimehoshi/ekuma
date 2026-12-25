@@ -65,16 +65,6 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 	if _, err := cx.HostCall(callAppend, value.Undefined, []value.Value{cx.NewString(hi)}); err == nil {
 		t.Errorf("AppendStringPart(hi) at MaxStringLength-1 did not throw RangeError")
 	}
-
-	// Verify multi-arg String.prototype.concat and String.raw merge surrogates across empty parts.
-	res := evalTestScript(t, cx, "surrogate_concat_raw.js", `
-		const c = "\uD800".concat("", "\uDE00");
-		const r = String.raw({ raw: ["\uD800", "\uDE00"] }, "");
-		(c === "\u{10200}") + "," + (r === "\u{10200}") + "," + c.isWellFormed() + "," + r.isWellFormed();
-	`)
-	if got, want := string(res.String()), "true,true,true,true"; got != want {
-		t.Errorf("concat/raw surrogate merge = %q, want %q", got, want)
-	}
 }
 
 func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {

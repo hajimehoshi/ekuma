@@ -224,7 +224,7 @@ Four-way differential tests in `internal/runtime/engine/fusiondiff_test.go` exec
 `Default`, `Quiet`, `SlowUnfused`, and `SlowUnoptimized` (`CompileScriptUnoptimized`), comparing
 values, thrown error messages, and normalized `line:column` stack traces.
 `TestFusionDifferentialScripts` applies this comparison to selected files in `testdata/scripts`.
-`TestRegExpQuietDifferential` compares results with and without the quiet RegExp kernels.
+The two slow modes also bypass the fast paths of the built-ins, such as the quiet RegExp kernels.
 
 ### Interpreter design rules
 

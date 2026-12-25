@@ -267,11 +267,6 @@ func SetBypassAllFastPaths(cx *ExecutionContext, bypass bool) {
 	cx.disableQuietKernels = bypass
 }
 
-// SetDisableQuietKernels disables quiet native fast kernels and direct quiet fast paths on cx for differential tests.
-func SetDisableQuietKernels(cx *ExecutionContext, disable bool) {
-	SetBypassAllFastPaths(cx, disable)
-}
-
 // UnfuseFunc clones f and its nested Protos into an unoptimized reference form that still passes
 // [bytecode.Func.Validate]: it clears fusion, discard, and accumulate flags, demotes optional
 // fused opcodes to their base forms, and restores full register clear.

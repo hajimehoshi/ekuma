@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
-	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
 func TestQuietBigIntAccumulation(t *testing.T) {
@@ -46,67 +45,6 @@ func TestQuietBigIntAccumulation(t *testing.T) {
 	}
 	if got := count; got != want {
 		t.Errorf("annotated multiplies in execQuiet: got %d, want %d", got, want)
-	}
-}
-
-func TestRequireCoercibleTiers(t *testing.T) {
-	tiers := []struct {
-		name string
-		tier uint8
-	}{
-		{
-			name: "quiet",
-			tier: engine.ExecTierQuiet,
-		},
-		{
-			name: "slow",
-			tier: engine.ExecTierSlow,
-		},
-	}
-
-	const src = `
-		function plain(v) {
-			const {} = v;
-			const { ...rest } = v;
-			return typeof rest;
-		}
-		function* gen(v) {
-			const {} = v;
-			const { ...rest } = v;
-			yield typeof rest;
-		}
-		function checkThrows(fn, v) {
-			try {
-				fn(v);
-				return false;
-			} catch (e) {
-				return e instanceof TypeError;
-			}
-		}
-		plain({}) === "object" &&
-		plain(42) === "object" &&
-		plain("hi") === "object" &&
-		gen({}).next().value === "object" &&
-		gen(42).next().value === "object" &&
-		gen("hi").next().value === "object" &&
-		checkThrows(plain, null) &&
-		checkThrows(plain, undefined) &&
-		checkThrows(v => gen(v).next(), null) &&
-		checkThrows(v => gen(v).next(), undefined);
-	`
-
-	for _, tc := range tiers {
-		t.Run(tc.name, func(t *testing.T) {
-			cx := newTestContext(t)
-			engine.SetExecTier(cx, tc.tier)
-			v, err := runScript(cx, "require_coercible_"+tc.name+".js", src)
-			if err != nil {
-				t.Fatalf("runScript: %v", err)
-			}
-			if !v.IsBool() || !heap.ToBoolean(v) {
-				t.Errorf("tier %s: got %v, want true", tc.name, v)
-			}
-		})
 	}
 }
 

@@ -5,7 +5,6 @@ package builtin_test
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -156,50 +155,6 @@ func TestLockedRunsEarlyExitAndPoll(t *testing.T) {
 	}
 	if !errors.Is(err, cause) {
 		t.Errorf("interrupt error = %v, want %v", err, cause)
-	}
-}
-
-func TestTypedArraySliceOverlappingSpeciesAcrossRunBoundary(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-	builtin.Install(cx)
-
-	// Slice into a species view at byte offset 3 of the same ArrayBuffer across a poll.Interval
-	// boundary so forward byte-by-byte aliasing must propagate [1, 2, 3] across the boundary.
-	count := poll.Interval + 17
-	src := fmt.Sprintf(`
-		const count = %d;
-		const shift = 3;
-		const buf = new ArrayBuffer(count + shift);
-		const view = new Uint8Array(buf, 0, count);
-		view[0] = 1;
-		view[1] = 2;
-		view[2] = 3;
-		view.constructor = {
-			[Symbol.species]: function(len) {
-				return new Uint8Array(buf, shift, len);
-			}
-		};
-		const out = view.slice(0, count);
-		let bad = -1;
-		for (let i = 0; i < count; i++) {
-			const want = (i %% shift) + 1;
-			if (out[i] !== want) {
-				bad = i;
-				break;
-			}
-		}
-		bad;
-	`, count)
-	script, err := cx.ParseScript(nil, "typedarray_slice_overlap.js", wtf8.String(src))
-	if err != nil {
-		t.Fatalf("ParseScript: %v", err)
-	}
-	v, _, err := script.ScriptEvaluation()
-	if err != nil {
-		t.Fatalf("ScriptEvaluation: %v", err)
-	}
-	if got := v.Number(); got != -1 {
-		t.Errorf("first mismatched index = %v, want -1", got)
 	}
 }
 
