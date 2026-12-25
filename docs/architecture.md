@@ -324,10 +324,11 @@ and binary DWARF tests. The 23 Go files in `internal/archtest/` cover the follow
 - `program_test.go` loads cross-target `go/types` programs; `bounds_test.go` provides shared
   static bound analysis (read-only package tables, `sync.Once`/`init` setup, `poll.Span`/`wtf8.Chunk`,
   and debug/validation helpers); `directive_test.go` parses and validates statement-level
-  `//ekuma:bounded-* <reason>` directives (`bounded-loop`, `bounded-stdlib`, `bounded-alloc`,
-  `bounded-bulk`, `bounded-narrow`, `bounded-recursion`, `bounded-wtf8`, `bounded-nilpoll`) placed
-  directly above exempted statements or recursive `func` declarations, failing on empty reasons,
-  unknown directives, or stale/misattached directives; `validate_test.go` and `novalidate_test.go`
+  `//ekuma:bounded-* <reason>` directives (`bounded-loop`, `bounded-stdlib`, `bounded-chunk`,
+  `bounded-alloc`, `bounded-bulk`, `bounded-narrow`, `bounded-recursion`, `bounded-wtf8`,
+  `bounded-nilpoll`) placed directly above exempted statements or recursive `func` declarations,
+  failing on empty reasons, unknown directives, chunk-capped justifications on `bounded-loop`/
+  `bounded-stdlib`, uncharged `bounded-chunk` sites, or stale/misattached directives; `validate_test.go` and `novalidate_test.go`
   select the matching bytecode validation mode.
 - `quietboundary_test.go` and `quietsignature_test.go`: Verify that `internal/runtime/quiet` and
   quiet methods cannot reach code that executes JavaScript or host callbacks, cannot bypass exotic

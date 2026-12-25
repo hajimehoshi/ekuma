@@ -59,6 +59,25 @@ func newDirectiveIndex(fset *token.FileSet) *directiveIndex {
 	}
 }
 
+var forbiddenChunkJustifications = []string{
+	"poll.interval",
+	"poll.chunk",
+	"workthreshold",
+	"sub-chunk",
+	"scanchunk",
+	"pollchunk",
+	"pollstep",
+}
+
+func hasForbiddenChunkJustification(lower string) bool {
+	for _, kw := range forbiddenChunkJustifications {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func (idx *directiveIndex) addFile(file *ast.File) {
 	if idx.byTargetLine[file] != nil {
 		return
@@ -95,6 +114,15 @@ func (idx *directiveIndex) addFile(file *ast.File) {
 			case dirBoundedLoop:
 				if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
 					idx.errors = append(idx.errors, posStr+": //ekuma:"+kind+" uses forbidden justification "+reason)
+					continue
+				}
+				if hasForbiddenChunkJustification(lower) {
+					idx.errors = append(idx.errors, posStr+": //ekuma:"+kind+" uses chunk-cap justification; use //ekuma:bounded-chunk instead: "+reason)
+					continue
+				}
+			case dirBoundedStdlib:
+				if hasForbiddenChunkJustification(lower) {
+					idx.errors = append(idx.errors, posStr+": //ekuma:"+kind+" uses chunk-cap justification; use //ekuma:bounded-chunk instead: "+reason)
 					continue
 				}
 			case dirBoundedNilPoll:
@@ -439,6 +467,41 @@ func f(s string) {
 		}
 		if unused != 1 {
 			t.Errorf("expected 1 unused/stale bounded-chunk directive, got %d", unused)
+		}
+	})
+
+	t.Run("chunk_cap_justification_rejected_on_loop_and_stdlib", func(t *testing.T) {
+		src := `package p
+func f(s string) {
+	//ekuma:bounded-loop guarded by len(s) <= poll.Interval
+	for i := 0; i < len(s); i++ {
+	}
+	//ekuma:bounded-loop guarded by scanChunk
+	for i := 0; i < len(s); i++ {
+	}
+	//ekuma:bounded-stdlib chunked by poll.Chunk
+	_ = len(s)
+	//ekuma:bounded-stdlib guarded by WorkThreshold
+	_ = len(s)
+	//ekuma:bounded-stdlib sub-chunk scan
+	_ = len(s)
+	//ekuma:bounded-loop guarded by pollChunk
+	for i := 0; i < len(s); i++ {
+	}
+	//ekuma:bounded-loop guarded by pollStep
+	for i := 0; i < len(s); i++ {
+	}
+	//ekuma:bounded-chunk guarded by poll.Interval and poll.Chunk with poll.Work
+	for i := 0; i < len(s); i++ {
+	}
+}
+`
+		_, _, idx := parse(t, src)
+		if len(idx.errors) != 7 {
+			t.Errorf("expected 7 syntax errors for chunk-cap justifications on loop/stdlib, got %d: %v", len(idx.errors), idx.errors)
+		}
+		if len(idx.byKind[dirBoundedChunk]) != 1 {
+			t.Errorf("expected 1 accepted bounded-chunk directive, got %d", len(idx.byKind[dirBoundedChunk]))
 		}
 	})
 }
