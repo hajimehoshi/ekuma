@@ -558,6 +558,325 @@ func TestSubChunkWorkBudget(t *testing.T) {
 				return setup, run
 			},
 		},
+		{
+			name: "JSON_ParseMalformed",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const raw = '"' + "a".repeat(%d);
+				`, size)
+				run := fmt.Sprintf(`
+					let errs = 0;
+					for (let i = 0; i < %d; i++) {
+						try {
+							JSON.parse(raw);
+						} catch {
+							errs++;
+						}
+					}
+					errs;
+				`, iters)
+				return setup, run
+			},
+		},
+
+		// Surrogate-splitting String slice, substring, indexOf, includes, lastIndexOf.
+		{
+			name: "String_SurrogateSlice",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "😀" + "a".repeat(%d) + "😀";
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.slice(1).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_SurrogateSubstring",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "😀" + "a".repeat(%d) + "😀";
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.substring(1, s.length - 1).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_SurrogateIndexOf",
+			build: func(size, iters int) (string, string) {
+				reps := max(32, size/2)
+				setup := fmt.Sprintf(`
+					const s = "😀".repeat(%d);
+					const needle = "\uDC00" + "a".repeat(32);
+				`, reps)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.indexOf(needle);
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_SurrogateIncludes",
+			build: func(size, iters int) (string, string) {
+				reps := max(32, size/2)
+				setup := fmt.Sprintf(`
+					const s = "😀".repeat(%d);
+					const needle = "\uDC00" + "a".repeat(32);
+				`, reps)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						if (s.includes(needle)) acc++;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_SurrogateLastIndexOf",
+			build: func(size, iters int) (string, string) {
+				reps := max(32, size/2)
+				setup := fmt.Sprintf(`
+					const s = "😀".repeat(%d);
+					const needle = "\uDC00" + "a".repeat(32);
+				`, reps)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.lastIndexOf(needle);
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+
+		// Uint8Array Base64 and Hex encode/decode.
+		{
+			name: "Uint8Array_ToBase64",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const ta = new Uint8Array(%d);
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += ta.toBase64().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Uint8Array_ToHex",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const ta = new Uint8Array(%d);
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += ta.toHex().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Uint8Array_FromBase64",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "AAAA".repeat(%d);
+				`, max(1, size/4))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += Uint8Array.fromBase64(s).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Uint8Array_FromHex",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "ab".repeat(%d);
+				`, max(1, size/2))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += Uint8Array.fromHex(s).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+
+		// String padStart, repeat, case mapping, isWellFormed, normalize.
+		{
+			name: "String_PadStart",
+			build: func(size, iters int) (string, string) {
+				// Use 2*size so size=4096 exercises the 4096 < need < 65536 band even under -short.
+				target := 2 * size
+				setup := `const s = "x";`
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.padStart(%d, "ab").length;
+					}
+					acc;
+				`, iters, target)
+				return setup, run
+			},
+		},
+		{
+			name: "String_Repeat",
+			build: func(size, iters int) (string, string) {
+				setup := `const s = "abcd";`
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.repeat(%d).length;
+					}
+					acc;
+				`, iters, max(1, size/4))
+				return setup, run
+			},
+		},
+		{
+			name: "String_ToUpperCaseASCII",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const lower = "a".repeat(%d);
+					const upper = "A".repeat(%d);
+				`, size, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += lower.toUpperCase().length + upper.toUpperCase().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_ToLowerCaseNonASCII",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "É".repeat(%d);
+				`, max(1, size/2))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.toLowerCase().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Error_ToString",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const e = new Error("e".repeat(%d));
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += e.toString().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_IsWellFormed",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "é".repeat(%d);
+				`, max(1, size/2))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						if (s.isWellFormed()) acc++;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_NormalizeNFC",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "é".repeat(%d);
+				`, max(1, size/2))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.normalize("NFC").length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "URI_Encode",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "a".repeat(%d);
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += encodeURI(s).length + encodeURIComponent(s).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "NumConv_ParseIntFloat",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "0".repeat(%d) + "42";
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += parseInt(s, 10) + parseFloat(s);
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -836,4 +1155,100 @@ func buildPollWorkFuzzScript(data []byte) (setup, run string, size int) {
 
 	rb.WriteString("}\n__acc;\n")
 	return sb.String(), rb.String(), size
+}
+
+func TestSurrogateSplittingSlicePollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	largeLen := 16 << 20
+	if limits.SmallAddressSpace {
+		largeLen = 4 << 20
+	}
+	const maxAllocGapBudget = 4 << 20
+
+	cases := []struct {
+		name  string
+		setup string
+		run   string
+	}{
+		{
+			name:  "Large_SliceLeading",
+			setup: fmt.Sprintf(`const s = "😀" + "a".repeat(%d);`, largeLen),
+			run:   `s.slice(1).length;`,
+		},
+		{
+			name:  "Large_SliceTrailing",
+			setup: fmt.Sprintf(`const s = "a".repeat(%d) + "😀";`, largeLen),
+			run:   `s.slice(0, s.length - 1).length;`,
+		},
+		{
+			name:  "Large_SubstringLeading",
+			setup: fmt.Sprintf(`const s = "😀" + "a".repeat(%d);`, largeLen),
+			run:   `s.substring(1).length;`,
+		},
+		{
+			name:  "Loop32K_SliceLeading",
+			setup: `const s = "😀" + "a".repeat(32768);`,
+			run: `
+				let acc = 0;
+				for (let i = 0; i < 16; i++) acc += s.slice(1).length;
+				acc;
+			`,
+		},
+		{
+			name:  "Loop32K_SliceTrailing",
+			setup: `const s = "a".repeat(32768) + "😀";`,
+			run: `
+				let acc = 0;
+				for (let i = 0; i < 16; i++) acc += s.slice(0, s.length - 1).length;
+				acc;
+			`,
+		},
+		{
+			name:  "Loop32K_SubstringLeading",
+			setup: `const s = "😀" + "a".repeat(32768);`,
+			run: `
+				let acc = 0;
+				for (let i = 0; i < 16; i++) acc += s.substring(1).length;
+				acc;
+			`,
+		},
+		{
+			name:  "RegExp_ExecSurrogateCapture",
+			setup: fmt.Sprintf(`const lead = "😀" + "a".repeat(%d); const re = /\uDE00a+/;`, largeLen),
+			run:   `re.exec(lead)[0].length;`,
+		},
+		{
+			name:  "Loop16x_SurrogateIndexOf",
+			setup: `const s = "😀".repeat(16000); const needle = "\uDC00" + "a".repeat(32);`,
+			run: `
+				let acc = 0;
+				for (let i = 0; i < 16; i++) acc += s.indexOf(needle);
+				acc;
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.run)
+			if err != nil {
+				t.Fatalf("ParseScript failed: %v", err)
+			}
+			var evalErr error
+			polls, gap := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d, gap=%d), want %v", evalErr, polls, gap, ekuma.ErrPollBudgetExceeded)
+			}
+			if !raceEnabled && gap > maxAllocGapBudget {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxAllocGapBudget>>20)
+			}
+		})
+	}
 }
