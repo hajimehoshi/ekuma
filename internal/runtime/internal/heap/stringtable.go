@@ -57,7 +57,14 @@ type largeStringTable struct {
 }
 
 func hashLargeStringMode[P poll.Mode](p P, s wtf8.String) uint64 {
-	if !poll.Enabled[P]() || len(s) <= poll.Chunk {
+	if !poll.Enabled[P]() {
+		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs) or chunks <= poll.Chunk
+		return maphash.String(largeStringSeed, string(s))
+	}
+	if len(s) <= poll.Chunk {
+		if len(s) >= poll.WorkThreshold {
+			poll.Work(p, len(s))
+		}
 		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs) or chunks <= poll.Chunk
 		return maphash.String(largeStringSeed, string(s))
 	}
@@ -605,6 +612,9 @@ func (sp *Space) lookupShortInterned(s wtf8.String) *Object {
 func spaceLookupInterned[P poll.Mode](sp *Space, p P, s wtf8.String) *Object {
 	if len(s) > largeInternedBytes {
 		return largeStringLookup(&sp.strings.large, p, s)
+	}
+	if poll.Enabled[P]() && len(s) >= poll.WorkThreshold {
+		poll.Work(p, len(s))
 	}
 	return sp.lookupShortInterned(s)
 }

@@ -212,7 +212,13 @@ func CompareBigInts(p poll.Poller, x, y *big.Int) int {
 
 func compareBigInts[P poll.Mode](p P, x, y *big.Int) int {
 	a, b := x.Bits(), y.Bits()
-	if !poll.Enabled[P]() || len(a) <= poll.Interval || len(a) != len(b) || x.Sign() != y.Sign() {
+	if !poll.Enabled[P]() || len(a) != len(b) || x.Sign() != y.Sign() {
+		return x.Cmp(y)
+	}
+	if len(a) <= poll.Interval {
+		if bytes := len(a) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+			poll.Work(p, bytes)
+		}
 		return x.Cmp(y)
 	}
 	for i, v := range slices.Backward(a) {
