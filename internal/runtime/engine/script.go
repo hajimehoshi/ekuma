@@ -195,9 +195,9 @@ func (cx *ExecutionContext) BindScript(u *UnboundScript) *Script {
 	}
 }
 
-// compileFunction compiles the function of [parser.ParseFunction] into a script that evaluates
-// to it, linked with script as its [[ScriptOrModule]].
-func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind, script *scriptOrModule) (*heap.FuncProto, error) {
+// compileFunction compiles the function of [parser.ParseFunction]. The result is the function
+// itself, or a script that evaluates to it when the function captures variables of the script.
+func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind) (*bytecode.Func, error) {
 	prog, err := parser.ParseFunction(params, body, kind, parser.Options{
 		Poll:              cx,
 		UnicodeVersion:    cx.unicodeVersion,
@@ -210,8 +210,10 @@ func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.Strin
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
-	// The function has the active ScriptOrModule of its creation.
-	return cx.link(cx, bc, script), nil
+	if len(bc.Protos) == 1 && len(bc.Protos[0].Upvals) == 0 {
+		return bc.Protos[0], nil
+	}
+	return bc, nil
 }
 
 // toSyntaxError converts an error of the parser or the compiler for the source file to a

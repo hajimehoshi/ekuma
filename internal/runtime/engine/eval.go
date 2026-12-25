@@ -51,7 +51,12 @@ type codeCacheKey struct {
 }
 
 type codeCacheEntry struct {
-	key  codeCacheKey
+	key codeCacheKey
+
+	// bc is the compiled code. It refers to nothing of the runtime.
+	bc *bytecode.Func
+
+	// fp is the code that bc was last linked to. The functions that run it keep it alive.
 	fp   weak.Pointer[heap.FuncProto]
 	size int
 }
@@ -77,41 +82,12 @@ func (c *agentCodeCache) bytes() int {
 	return c.hotBytes + c.coldBytes
 }
 
-func pinCodeCacheEntry(script *scriptOrModule, fp *heap.FuncProto) {
-	if script.cachedCode == nil {
-		script.cachedCode = make(map[*heap.FuncProto]struct{})
-	}
-	script.cachedCode[fp] = struct{}{}
-}
-
-func (ag *agent) unpinCodeCacheEntry(e codeCacheEntry) {
-	if s := e.key.script.Value(); s != nil {
-		if fp := e.fp.Value(); fp != nil {
-			delete(s.cachedCode, fp)
-			if len(s.cachedCode) == 0 {
-				s.cachedCode = nil
-			}
-		}
-	}
-}
-
+// codeCacheEntryDead reports whether no lookup can find e again.
 func (ag *agent) codeCacheEntryDead(e codeCacheEntry) bool {
 	k := e.key
 	return k.realm.Value() == nil ||
 		(k.script != (weak.Pointer[scriptOrModule]{}) && k.script.Value() == nil) ||
-		(k.encloser != (weak.Pointer[heap.FuncProto]{}) && k.encloser.Value() == nil) ||
-		e.fp.Value() == nil
-}
-
-func (ag *agent) dropColdCodeCache(poller poll.Poller) {
-	c := &ag.codeCache
-	var pacer poll.Pacer
-	for _, e := range c.cold {
-		pacer.Step(poller)
-		ag.unpinCodeCacheEntry(e)
-	}
-	c.cold = nil
-	c.coldBytes = 0
+		(k.encloser != (weak.Pointer[heap.FuncProto]{}) && k.encloser.Value() == nil)
 }
 
 func (ag *agent) pruneHotCodeCache(poller poll.Poller) {
@@ -120,24 +96,20 @@ func (ag *agent) pruneHotCodeCache(poller poll.Poller) {
 	for k, e := range c.hot {
 		pacer.Step(poller)
 		if ag.codeCacheEntryDead(e) {
-			ag.unpinCodeCacheEntry(e)
 			delete(c.hot, k)
 			c.hotBytes -= e.size
 		}
 	}
-	if len(c.hot) == 0 {
-		c.hot = nil
-		c.hotBytes = 0
-	}
 }
 
-func (ag *agent) rotateCodeCache(poller poll.Poller) {
+// rotateCodeCache drops the cold generation and makes the hot one cold.
+func (ag *agent) rotateCodeCache() {
 	c := &ag.codeCache
-	ag.dropColdCodeCache(poller)
-	c.cold = c.hot
-	c.coldBytes = c.hotBytes
-	c.hot = nil
-	c.hotBytes = 0
+	c.cold, c.coldBytes = nil, 0
+	if len(c.hot) > 0 {
+		c.cold, c.coldBytes = c.hot, c.hotBytes
+	}
+	c.hot, c.hotBytes = nil, 0
 }
 
 func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
@@ -145,7 +117,7 @@ func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
 	if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
 		ag.pruneHotCodeCache(poller)
 		if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
-			ag.rotateCodeCache(poller)
+			ag.rotateCodeCache()
 		}
 	}
 	if c.hot == nil {
@@ -155,88 +127,64 @@ func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
 	c.hotBytes += e.size
 }
 
-func (ag *agent) getCodeCache(poller poll.Poller, k codeCacheKey) *heap.FuncProto {
-	c := &ag.codeCache
-	if e, ok := c.hot[k]; ok {
-		if fp := e.fp.Value(); fp != nil {
-			return fp
+// getCodeCache returns the code cached for k linked with script, or nil when there is none.
+// cx must be the context of the realm of k, and script the ScriptOrModule of k.
+func (cx *ExecutionContext) getCodeCache(k codeCacheKey, script *scriptOrModule) *heap.FuncProto {
+	c := &cx.codeCache
+	e, ok := c.hot[k]
+	if !ok {
+		if e, ok = c.cold[k]; !ok {
+			return nil
 		}
-		delete(c.hot, k)
-		c.hotBytes -= e.size
-		if len(c.hot) == 0 {
-			c.hot = nil
-			c.hotBytes = 0
-		}
-		return nil
-	}
-	if e, ok := c.cold[k]; ok {
 		delete(c.cold, k)
 		c.coldBytes -= e.size
 		if len(c.cold) == 0 {
 			c.cold = nil
-			c.coldBytes = 0
 		}
-		if fp := e.fp.Value(); fp != nil {
-			ag.insertHotCodeCache(poller, e)
-			return fp
-		}
-		return nil
+		cx.insertHotCodeCache(cx, e)
 	}
-	return nil
+	if fp := e.fp.Value(); fp != nil {
+		return fp
+	}
+	fp := cx.linkFunc(cx, e.bc, script, false)
+	e.fp = weak.Make(fp)
+	// The strings of e.key are detached copies, while those of k can share a larger buffer.
+	c.hot[e.key] = e
+	return fp
 }
 
-func (ag *agent) addCodeCache(poller poll.Poller, script *scriptOrModule, k codeCacheKey, fp *heap.FuncProto, size int) {
-	c := &ag.codeCache
-	if size > maxCodeCacheGenBytes {
-		return
+// linkDynamicCode links bc, the code compiled for k, with script. With cacheable, it also caches
+// bc for k, which must not be cached yet and whose strings must be detached.
+func (cx *ExecutionContext) linkDynamicCode(k codeCacheKey, bc *bytecode.Func, script *scriptOrModule, cacheable bool) *heap.FuncProto {
+	size := len(k.params) + len(k.body) + len(script.file)
+	// Every evaluation of a tagged template in new dynamic code has template objects of its own.
+	if !cacheable || size > maxCodeCacheGenBytes || bytecodeFuncHasTemplates(bc) {
+		return cx.link(cx, bc, script)
 	}
-	if e, ok := c.hot[k]; ok {
-		if e.fp.Value() != nil {
-			return
-		}
-		delete(c.hot, k)
-		c.hotBytes -= e.size
-	}
-	if e, ok := c.cold[k]; ok {
-		delete(c.cold, k)
-		c.coldBytes -= e.size
-		if len(c.cold) == 0 {
-			c.cold = nil
-			c.coldBytes = 0
-		}
-		if e.fp.Value() != nil {
-			ag.insertHotCodeCache(poller, e)
-			return
-		}
-	}
+	fp := cx.linkFunc(cx, bc, script, false)
+	c := &cx.codeCache
 	if !c.hasEntries() {
 		c.epoch = heap.CurrentGCEpoch()
 	}
-	ag.insertHotCodeCache(poller, codeCacheEntry{
+	cx.insertHotCodeCache(cx, codeCacheEntry{
 		key:  k,
+		bc:   bc,
 		fp:   weak.Make(fp),
 		size: size,
 	})
-	pinCodeCacheEntry(script, fp)
+	return fp
 }
 
 func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 	c := &ag.codeCache
-	ag.dropColdCodeCache(poller)
+	c.cold, c.coldBytes = nil, 0
+	ag.pruneHotCodeCache(poller)
 	var pacer poll.Pacer
 	var work []*heap.FuncProto
-	for k, e := range c.hot {
+	for _, e := range c.hot {
 		pacer.Step(poller)
-		if ag.codeCacheEntryDead(e) {
-			ag.unpinCodeCacheEntry(e)
-			delete(c.hot, k)
-			c.hotBytes -= e.size
-			continue
-		}
 		fp := e.fp.Value()
 		if fp == nil {
-			delete(c.hot, k)
-			c.hotBytes -= e.size
 			continue
 		}
 		work = append(work[:0], fp)
@@ -248,23 +196,12 @@ func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 			work = append(work, p.Protos()...)
 		}
 	}
-	if len(c.hot) > 0 {
-		c.cold = c.hot
-		c.coldBytes = c.hotBytes
-		c.hot = nil
-		c.hotBytes = 0
-	} else {
-		c.hot = nil
-		c.hotBytes = 0
-	}
+	ag.rotateCodeCache()
 	c.epoch = epoch
 }
 
-func funcProtoHasTemplates(fp *heap.FuncProto) bool {
-	if len(fp.Templates()) > 0 {
-		return true
-	}
-	return slices.ContainsFunc(fp.Protos(), funcProtoHasTemplates)
+func bytecodeFuncHasTemplates(bc *bytecode.Func) bool {
+	return len(bc.Templates) > 0 || slices.ContainsFunc(bc.Protos, bytecodeFuncHasTemplates)
 }
 
 func (cx *ExecutionContext) canCacheScript(script *scriptOrModule) bool {
@@ -408,18 +345,13 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 				encloser: weak.Make(fp),
 				body:     src,
 			}
-			if p := cx.getCodeCache(cx, k); p != nil {
+			if p := cx.getCodeCache(k, script); p != nil {
 				return p
 			}
 		}
 		bc, owned := cx.compileEval(fp, site, src)
-		p := cx.link(cx, bc, script)
-		// Every evaluation of a tagged template in new eval code has template objects of its own.
-		if cacheable && !funcProtoHasTemplates(p) {
-			k.body = owned
-			cx.addCodeCache(cx, script, k, p, len(owned)+len(script.file))
-		}
-		return p
+		k.body = owned
+		return cx.linkDynamicCode(k, bc, script, cacheable)
 	}
 	script = cx.activeScriptOrModule()
 	cacheable := len(src) <= maxEvalCacheSource && cx.canCacheScript(script)
@@ -431,18 +363,13 @@ func (cx *ExecutionContext) evalCode(fp *heap.FuncProto, script *scriptOrModule,
 			script: weak.Make(script),
 			body:   src,
 		}
-		if p := cx.getCodeCache(cx, k); p != nil {
+		if p := cx.getCodeCache(k, script); p != nil {
 			return p
 		}
 	}
 	bc, owned := cx.compileEval(nil, 0, src)
-	p := cx.link(cx, bc, script)
-	// Every evaluation of a tagged template in new eval code has template objects of its own.
-	if cacheable && !funcProtoHasTemplates(p) {
-		k.body = owned
-		cx.addCodeCache(cx, script, k, p, len(owned)+len(script.file))
-	}
-	return p
+	k.body = owned
+	return cx.linkDynamicCode(k, bc, script, cacheable)
 }
 
 // compileEval compiles the eval code src of the call site site of fp, or of an indirect eval
@@ -693,38 +620,33 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 			params:   params,
 			body:     body,
 		}
-		fp = cx.getCodeCache(cx, k)
+		fp = cx.getCodeCache(k, script)
 	}
 	if fp != nil {
 		if heap.PollerInterrupted(&cx.space.Poller) {
 			cx.Poll()
 		}
 	} else {
-		var err error
-		fp, err = cx.compileFunction("<anonymous>", params, body, pkind, script)
+		bc, err := cx.compileFunction("<anonymous>", params, body, pkind)
 		if err != nil {
 			cx.throwCompileError("<anonymous>", err)
 		}
-		if cacheable && !funcProtoHasTemplates(fp) {
+		if cacheable {
 			k.params = wtf8.Clone(cx, k.params)
 			k.body = wtf8.Clone(cx, k.body)
-			cx.addCodeCache(cx, script, k, fp, len(k.params)+len(k.body)+len(script.file))
 		}
+		// The function has the active ScriptOrModule of its creation.
+		fp = cx.linkDynamicCode(k, bc, script, cacheable)
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
-	if len(fp.Protos()) == 1 {
-		inner := fp.Protos()[0]
-		if len(inner.Upvals) == 0 && inner.Realm() == cx.realmPart {
-			o := cx.newClosure(inner, nil)
-			if proto != cx.Intrinsic(fallback) {
-				cx.SetPrototypeOf(o, proto)
-			}
-			return heap.RawObjectValue(o)
-		}
+	var f *heap.Object
+	if fp.IsScript {
+		f = heap.ValueRawObject(cx.Call(cx.newScriptFunction(fp), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart))))
+	} else {
+		f = cx.newClosure(fp, nil)
 	}
-	f := cx.Call(cx.newScriptFunction(fp), heap.RawObjectValue(heap.RealmGlobalThis(&cx.realm.realmPart)))
 	if proto != cx.Intrinsic(fallback) {
-		cx.SetPrototypeOf(heap.ValueRawObject(f), proto)
+		cx.SetPrototypeOf(f, proto)
 	}
-	return f
+	return heap.RawObjectValue(f)
 }

@@ -11,6 +11,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -371,4 +372,140 @@ func TestAgentCodeCacheReclaimsModuleWithoutSweep(t *testing.T) {
 		t.Error("code cache retained unreachable Module before any exitReclaim sweep")
 	}
 	runtime.KeepAlive(cx)
+}
+
+func TestAgentCodeCacheReclaimsInlineCachesDuringSingleEvaluate(t *testing.T) {
+	cx := newTestContext(t)
+
+	var protos []weak.Pointer[heap.Object]
+	var codes []weak.Pointer[heap.FuncProto]
+	var liveProtos, liveCodes int
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		protos = append(protos, weak.Make(args[0].Object()))
+		codes = append(codes, weak.Make(heap.ObjectFn(args[1].Object()).Code()))
+		return heap.Undefined
+	}), heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("countLive"), cx.NewFunction("countLive", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		for range 10 {
+			runtime.GC()
+			liveProtos, liveCodes = 0, 0
+			for i := range protos {
+				if protos[i].Value() != nil {
+					liveProtos++
+				}
+				if codes[i].Value() != nil {
+					liveCodes++
+				}
+			}
+			if liveProtos == 0 && liveCodes == 0 {
+				break
+			}
+		}
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "new-function-dropped.js", `
+		function step(i) {
+			const proto = { x: 1, big: new Uint8Array(1024) };
+			const o = Object.create(proto);
+			const f = new Function("o", "return o.x;//" + i);
+			for (let j = 0; j < 20; j++) f(o);
+			if (i < 32) track(proto, f);
+		}
+		for (let i = 0; i < 100; i++) step(i);
+		countLive();
+	`)
+
+	if len(protos) != 32 {
+		t.Fatalf("tracked %d prototypes, want 32", len(protos))
+	}
+	if liveProtos != 0 || liveCodes != 0 {
+		t.Errorf("%d prototypes and %d functions of 32 dropped ones were still live during single Evaluate", liveProtos, liveCodes)
+	}
+	runtime.KeepAlive(cx)
+}
+
+func TestAgentCodeCacheRelinksCollectedCode(t *testing.T) {
+	// Only the explicit runtime.GC calls may collect code or advance the cache sweep epoch.
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Function",
+			src:  `new Function("return 42")`,
+		},
+		{
+			// The function captures a variable of the script that evaluates to it.
+			name: "FunctionWithDirectEval",
+			src:  `new Function("return eval('var a = 42; a')")`,
+		},
+		{
+			name: "eval",
+			src:  `(0, eval)("() => 42")`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			evalHelperTestScript(t, cx, "setup.js", `globalThis.make = () => `+tc.src+`;`)
+			makeCode := func() *heap.FuncProto {
+				return heap.ObjectFn(evalHelperTestScript(t, cx, "make.js", `make()`).Object()).Code()
+			}
+
+			bc, wfp := func() (*bytecode.Func, weak.Pointer[heap.FuncProto]) {
+				fp := makeCode()
+				return fp.Func, weak.Make(fp)
+			}()
+			evalHelperTestScript(t, cx, "clobber.js", `((a, b, c, d, e, f, g, h) => {})(0, 0, 0, 0, 0, 0, 0, 0)`)
+			runtime.GC()
+			if wfp.Value() != nil {
+				t.Fatal("code of the dropped function was not collected")
+			}
+
+			v := evalHelperTestScript(t, cx, "make.js", `globalThis.keep = make(); [keep, make(), keep()]`)
+			var code, again *heap.FuncProto
+			var result heap.Value
+			cx.Run(func() {
+				code = heap.ObjectFn(cx.Get(v.Object(), heap.IndexKey(0)).Object()).Code()
+				again = heap.ObjectFn(cx.Get(v.Object(), heap.IndexKey(1)).Object()).Code()
+				result = cx.Get(v.Object(), heap.IndexKey(2))
+			})
+			if code.Func != bc {
+				t.Error("source was compiled again while its bytecode was cached")
+			}
+			if again != code {
+				t.Error("live code was linked again")
+			}
+			if got := result.Number(); got != 42 {
+				t.Errorf("relinked function returned %v, want 42", got)
+			}
+			if got := engine.FuncCacheLen(cx) + engine.EvalCacheLen(cx); got != 1 {
+				t.Errorf("cache has %d entries for the source, want 1", got)
+			}
+		})
+	}
+}
+
+func TestAgentCodeCacheRelinksInShadowRealm(t *testing.T) {
+	cx := newTestContext(t)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("gc"), cx.NewFunction("gc", func(*engine.ExecutionContext, heap.Value, []heap.Value) heap.Value {
+		runtime.GC()
+		return heap.Undefined
+	}), heap.FlagsData)
+	v := evalHelperTestScript(t, cx, "shadowrealm-relink.js", `
+		globalThis.where = "outer";
+		const sr = new ShadowRealm();
+		sr.evaluate("globalThis.where = 'inner'");
+		const first = sr.evaluate("where");
+		((a, b, c, d, e, f, g, h) => {})(0, 0, 0, 0, 0, 0, 0, 0);
+		gc();
+		first + "," + sr.evaluate("where");
+	`)
+	if got, want := string(v.String()), "inner,inner"; got != want {
+		t.Errorf("evaluate results = %q, want %q", got, want)
+	}
 }

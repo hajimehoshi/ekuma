@@ -1068,10 +1068,8 @@ func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
 		}
 	}()
 	_, err = cx.enterNoJobs(func() heap.Value {
-		fp := heap.NewFuncProto(nil, &bytecode.Func{}, cx.realmPart)
+		bc := &bytecode.Func{}
 		wr := weak.Make(cx.realm)
-		wfp := weak.Make(fp)
-		pinCodeCacheEntry(cx.realm.referrer, fp)
 		cx.codeCache.hot = make(map[codeCacheKey]codeCacheEntry, poll.Interval)
 		for i := range poll.Interval {
 			k := codeCacheKey{
@@ -1081,7 +1079,7 @@ func InterruptCacheSweep(cx *ExecutionContext, cause error) (err error) {
 			}
 			cx.codeCache.hot[k] = codeCacheEntry{
 				key: k,
-				fp:  wfp,
+				bc:  bc,
 			}
 		}
 		cx.codeCache.epoch = ^heap.CurrentGCEpoch()

@@ -36,11 +36,6 @@ type scriptOrModule struct {
 	// loaded is the [[LoadedModules]], by requestKey.
 	//ekuma:retention-policy spec [[LoadedModules]] table; lifetime matches owning script or module
 	loaded map[string]*Module
-
-	// cachedCode pins compiled dynamic code entries in agentCodeCache while this
-	// scriptOrModule is reachable.
-	//ekuma:retention-policy pins agentCodeCache entries for this referrer; bounded by agentCodeCache eviction and nilled when empty
-	cachedCode map[*heap.FuncProto]struct{}
 }
 
 // ModuleRequest is a ModuleRequest Record. [ModuleRequest.Attributes] are sorted by key.
