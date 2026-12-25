@@ -39,6 +39,7 @@ type RealmPart struct {
 	canonicalGlobals [2]uint64
 
 	// objectTagStrings are results of Object.prototype.toString, by tag.
+	//ekuma:retention-policy per-realm cache bounded by objectTagStringsLimit (64) and objectTagMaxLen
 	objectTagStrings map[wtf8.String]Value
 
 	// strictCallee is the callee property of unmapped arguments objects, or the zero value

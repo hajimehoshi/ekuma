@@ -81,6 +81,7 @@ type Shape struct {
 	// table maps every property of the shape to its slot. A private shape always has one.
 	// A shared shape with more than smallShapeSize properties builds it on first lookup,
 	// or takes it over from its parent.
+	//ekuma:retention-policy immutable on shared shapes; compacted and rebuilt on private shape deletion
 	table map[*Object]Prop
 
 	// transitions maps a property to the shared shape that adds it to this one.
@@ -95,6 +96,7 @@ type Shape struct {
 
 	// small lists the properties of a shared shape with at most smallShapeSize properties,
 	// by slot. It is nil for any other shape.
+	//ekuma:retention-policy immutable per-shared-shape property list bounded by smallShapeSize
 	small []shapeEntry
 
 	private bool
@@ -140,6 +142,7 @@ type Shape struct {
 	// order lists the keys of a private shape in insertion order, at the indices of their
 	// slots. A deleted key leaves nil behind until the shape is compacted, so count is the number
 	// of keys and len(order) the number of slots.
+	//ekuma:retention-policy private-shape key order slice; compacted and shrunk on property deletion
 	order []*Object
 
 	// deletion is the result of the last deletion of a property from a shared shape, or nil.
@@ -1147,6 +1150,7 @@ type builtinLayout struct {
 	building bool
 
 	// objects are the objects that a property addition gave a private shape while building.
+	//ekuma:retention-policy transient realm-initialization list cleared in SpaceFinishBuiltins
 	objects []*Object
 }
 

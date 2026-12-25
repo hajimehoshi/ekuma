@@ -20,6 +20,7 @@ const maxMovedStack = 1 << 12
 
 // abandonedStack is stack storage that the interpreter has moved away from.
 type abandonedStack struct {
+	//ekuma:retention-policy ekumavalidate-only stack-move verification snapshot; released when interpreter depth unwinds
 	slots []heap.Value
 
 	// args are the slots that running calls still read their arguments from, in order of start.
@@ -45,12 +46,14 @@ type stackRange struct {
 type execChecks struct {
 	// steps holds, by frame index, the instruction that the frame started last. Only the first
 	// top of them can be valid.
+	//ekuma:retention-policy ekumavalidate-only per-frame check state bounded by call depth; cleared in forget
 	steps []execStep
 	top   int
 
 	observe func(*heap.FuncProto, int)
 
 	// abandoned is the stack storage that interpreter loops may still refer to, ordered by depth.
+	//ekuma:retention-policy ekumavalidate-only stack-move verification list; drained in checkAbandoned on depth unwind
 	abandoned []abandonedStack
 
 	// held says that an interpreter loop has loaded its registers from the current storage, and
@@ -59,6 +62,7 @@ type execChecks struct {
 	heldDepth int
 
 	// retired is the storage that nothing refers to any more, oldest first, for later moves.
+	//ekuma:retention-policy ekumavalidate-only retired stack buffer pool reused for stack-move checks
 	retired [][]heap.Value
 
 	// args are the arguments of running calls in the current heap.
@@ -81,7 +85,8 @@ type execStep struct {
 	base int
 	gen  *generator
 
-	pc   int
+	pc int
+	//ekuma:retention-policy ekumavalidate-only pre-instruction register snapshot; cleared in forget
 	regs []heap.Value
 
 	// detached are the registers whose upvalues the unwinding to a handler of the frame has closed

@@ -78,10 +78,12 @@ func ObjectRenewRegExp(o *Object, s *Shape) {
 
 // regExpOriginals is what quiet.Context.UnmodifiedRegExpMatcher compares against.
 type regExpOriginals struct {
+	//ekuma:retention-policy per-realm fixed intrinsic RegExp property table populated once at realm initialization
 	props []originalProp
 
 	// data holds the data properties of props, found at epoch. Assigning to a data property
 	// does not move ProtoEpoch, so their values are compared at every check.
+	//ekuma:retention-policy per-realm fixed intrinsic RegExp data table populated once at realm initialization
 	data []originalData
 
 	// epoch is the value of [SpaceProtoEpoch] when the slots of props were last found.

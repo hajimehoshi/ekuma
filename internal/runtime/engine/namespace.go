@@ -17,12 +17,15 @@ type moduleNamespace struct {
 	module *Module
 
 	// keys are the [[Exports]] as property keys, sorted in code unit order.
+	//ekuma:retention-policy immutable module namespace export keys; lifetime matches namespace object
 	keys []heap.PropKey
 
 	// targets holds the resolved binding of each of keys.
+	//ekuma:retention-policy immutable module namespace export bindings; lifetime matches namespace object
 	targets []modulegraph.Resolution[*Module]
 
 	// index maps a key to its index in keys.
+	//ekuma:retention-policy immutable module namespace export lookup map; lifetime matches namespace object
 	index map[heap.PropKey]int
 
 	// deferred is the [[Deferred]]: the module is evaluated when the exports are first used.

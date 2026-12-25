@@ -82,7 +82,9 @@ type Table struct {
 	// small holds the entries while the table has room for at most blockSize of them, and
 	// blocks from then on, when small is nil. The entries are in insertion order, including the
 	// deleted ones that compaction has not removed yet. The storage after the entries is zero.
-	small  []entry
+	//ekuma:retention-policy Map/Set inline entry slice bounded by blockSize; cleared on promotion or Clear
+	small []entry
+	//ekuma:retention-policy Map/Set entry blocks compacted and shrunk on deletion and cleared on Clear
 	blocks []*[blockSize]entry
 
 	// n is the number of entries, including the deleted ones.
@@ -114,6 +116,7 @@ type Table struct {
 	// strs maps medium strings to the indices of their entries by their contents, and objs
 	// every other key by identity.
 	strs map[wtf8.String]int32
+	//ekuma:retention-policy Map/Set object-key index deleted on removal, rebuilt on compaction, and cleared on Clear
 	objs map[*heap.Object]int32
 
 	// gen is the generation that cursors start in, or nil when no cursor was ever created.

@@ -13,6 +13,7 @@ type Function struct {
 	code *FuncProto
 
 	// upvals are the variables of enclosing functions that code refers to.
+	//ekuma:retention-policy fixed-size captured upvalue slice sized at closure creation; lifetime matches closure
 	upvals []*Upvalue
 
 	// info describes a native function. It is nil for any other function.
@@ -127,7 +128,8 @@ func (f *Function) CapturedScopes() []*Object {
 type boundFunc struct {
 	target *Object
 	this   Value
-	args   []Value
+	//ekuma:retention-policy immutable bound argument slice sized at Function.prototype.bind; lifetime matches bound function
+	args []Value
 }
 
 func (b *boundFunc) Target() *Object { return b.target }

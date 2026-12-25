@@ -39,6 +39,7 @@ type elementDef struct {
 	// getter, setter and storage are the getter, the setter and the backing private name of an auto-accessor.
 	getter, setter, storage *heap.Object
 
+	//ekuma:retention-policy transient class-evaluation decorator list discarded when class evaluation finishes
 	decorators []decoratorDef
 	dec        *heap.FieldDecoration
 }
@@ -71,16 +72,21 @@ type classDecoration struct {
 	name classDecoratorName
 
 	// pending are the decorators of the element that is evaluated next, in source order.
+	//ekuma:retention-policy transient class-evaluation queue cleared as each element is decorated
 	pending []decoratorDef
 
+	//ekuma:retention-policy transient class-evaluation decorator list discarded when OpDecorateFinish completes
 	classDecorators []decoratorDef
-	elements        []*elementDef
+	//ekuma:retention-policy transient class-evaluation element list discarded when OpDecorateFinish completes
+	elements []*elementDef
 
 	// metadata is the object that the context objects of the decorators share.
 	metadata *heap.Object
 
+	//ekuma:retention-policy transient class-evaluation initializer list discarded when OpDecorateFinish completes
 	staticMethodInitializers []*heap.Object
-	classInitializers        []*heap.Object
+	//ekuma:retention-policy transient class-evaluation initializer list discarded when OpDecorateFinish completes
+	classInitializers []*heap.Object
 }
 
 // decorationState is the Record that tells whether the call of a decorator has finished.

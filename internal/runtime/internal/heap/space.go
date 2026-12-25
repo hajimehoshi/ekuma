@@ -58,6 +58,7 @@ type Space struct {
 
 	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
+	//ekuma:retention-policy per-space array index string cache bounded by indexStringCount (1024)
 	indexStrings []Value
 
 	// symbolShape is the shape of the symbols of the agent. It records the space that they belong

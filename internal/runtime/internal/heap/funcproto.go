@@ -85,6 +85,7 @@ const (
 // properties of this and then returns this or nothing. The field initializers of a class
 // constructor are not part of what it describes.
 type simpleCtor struct {
+	//ekuma:retention-policy immutable compile-time field list; lifetime matches FuncProto
 	fields      []ctorField
 	fastKind    uint8
 	cachedRoot  *Shape
@@ -176,17 +177,24 @@ func (fc *forwardCtor) ApplyKey() *Object  { return fc.applyKey }
 type FuncProto struct {
 	*bytecode.Func
 
-	name   wtf8.String
-	code   []bytecode.Instr
+	name wtf8.String
+	code []bytecode.Instr
+	//ekuma:retention-policy immutable compile-time constant pool; lifetime matches FuncProto
 	consts []Value
-	keys   []*Object
+	//ekuma:retention-policy immutable compile-time property key table; lifetime matches FuncProto
+	keys []*Object
 
 	// caches holds the inline caches, and is nil until a frame of the function is pushed.
+	//ekuma:retention-policy fixed-size per-function inline caches sized at link time; lifetime matches FuncProto
 	caches []PropCache
+	//ekuma:retention-policy immutable nested function table; lifetime matches FuncProto
 	protos []*FuncProto
 
-	templates       []TemplateSite
-	regExps         []RegExpSite
+	//ekuma:retention-policy fixed-size per-function template sites; lifetime matches FuncProto
+	templates []TemplateSite
+	//ekuma:retention-policy fixed-size per-function RegExp sites; lifetime matches FuncProto
+	regExps []RegExpSite
+	//ekuma:retention-policy fixed-size per-function object literal shape cache; lifetime matches FuncProto
 	objectLitShapes []*Shape
 
 	// ncopied is the number of the upvalues that are copies of the variables, by
@@ -260,6 +268,7 @@ type FuncProto struct {
 
 	// globals holds the inline caches of global variables, which Prepare allocates with
 	// caches. It comes after the fields that calls read.
+	//ekuma:retention-policy fixed-size per-function global inline caches sized at link time; lifetime matches FuncProto
 	globals []GlobalCache
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
@@ -394,7 +403,9 @@ func (p *FuncProto) ClearShortcuts() {
 }
 
 type TemplateSite struct {
+	//ekuma:retention-policy immutable compile-time cooked template strings; lifetime matches FuncProto
 	cooked []Value
+	//ekuma:retention-policy immutable compile-time raw template strings; lifetime matches FuncProto
 	raw    []Value
 	object *Object
 }

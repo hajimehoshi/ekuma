@@ -707,8 +707,9 @@ type forIn struct {
 	// The keys of obj that are left are the indices from index on that are below indices,
 	// which are elements of the receiver, followed by keys[pos:].
 	index, indices uint32
-	keys           []heap.PropKey
-	pos            int
+	//ekuma:retention-policy per-loop enumerable key snapshot; cleared in forIn.finish
+	keys []heap.PropKey
+	pos  int
 
 	// visited is nil while obj is the receiver. The keys visited on the receiver are its keys
 	// above and the key length if length is set, less those in missing, which the receiver no
@@ -716,11 +717,13 @@ type forIn struct {
 	//
 	// Once obj is a prototype, the visited keys are those in visited and the indices below
 	// receiverIndices less those in missing, which holds only such indices.
+	//ekuma:retention-policy per-loop visited property key set; cleared in forIn.finish
 	visited         map[heap.PropKey]struct{}
 	length          bool
 	receiverIndices uint32
-	missing         []heap.PropKey
-	proxyHops       int
+	//ekuma:retention-policy per-loop deleted-key list; cleared in forIn.finish
+	missing   []heap.PropKey
+	proxyHops int
 }
 
 // newForIn returns the iterator of a for-in loop over v.

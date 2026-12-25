@@ -34,10 +34,12 @@ type scriptOrModule struct {
 	realm *realm
 
 	// loaded is the [[LoadedModules]], by requestKey.
+	//ekuma:retention-policy spec [[LoadedModules]] table; lifetime matches owning script or module
 	loaded map[string]*Module
 
 	// cachedCode pins compiled dynamic code entries in agentCodeCache while this
 	// scriptOrModule is reachable.
+	//ekuma:retention-policy pins agentCodeCache entries for this referrer; bounded by agentCodeCache eviction and nilled when empty
 	cachedCode map[*heap.FuncProto]struct{}
 }
 
@@ -121,7 +123,8 @@ const (
 type moduleSCC struct {
 	dfsIndex         int
 	dfsAncestorIndex int
-	cycleAsync       []*Module
+	//ekuma:retention-policy transient async SCC member list cleared when m.scc is released on evaluation completion
+	cycleAsync []*Module
 }
 
 // moduleAsyncState holds transient state for a module participating in
@@ -129,6 +132,7 @@ type moduleSCC struct {
 type moduleAsyncState struct {
 	order   int
 	parents asyncParentList
+	//ekuma:retention-policy active async dependency map; entries deleted as dependencies settle and nilled in unlinkAsyncDeps
 	deps    map[*Module]*asyncParentNode
 	evalEnv jobEnvelope
 }
@@ -146,6 +150,7 @@ type Module struct {
 
 	// env holds the bindings of the top level, in the order of node.Code().Bindings or
 	// node.SyntheticExportNames(). An import shares the exporting module's binding.
+	//ekuma:retention-policy fixed-size module top-level binding table sized at instantiation; lifetime matches Module
 	env []*heap.Upvalue
 	fn  *heap.Object
 

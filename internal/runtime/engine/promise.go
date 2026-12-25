@@ -30,6 +30,7 @@ type promiseData struct {
 
 	// reactions are the pairs of [[PromiseFulfillReactions]] and [[PromiseRejectReactions]]
 	// that PerformPromiseThen appends together, in order.
+	//ekuma:retention-policy pending promise reactions cleared on settlement and compacted when detached reactions accumulate
 	reactions []pendingReaction
 	detached  int
 }
@@ -1073,6 +1074,7 @@ type rejectionTracker struct {
 	live int
 
 	// index maps each live promise to its index in promises once len(promises) exceeds smallRejections.
+	//ekuma:retention-policy live unhandled-rejection index map compacted on removal and nilled in reset
 	index map[*heap.Object]int
 
 	// notify is the function that is told about the unhandled rejections, or nil.

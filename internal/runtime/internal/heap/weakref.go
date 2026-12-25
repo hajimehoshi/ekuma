@@ -37,6 +37,7 @@ func (sp *Space) WeakRefDeref(v Value) (Value, bool) {
 // keptObjects is a [[KeptAlive]] list: the objects and symbols that must stay alive until the
 // current job ends.
 type keptObjects struct {
+	//ekuma:retention-policy spec [[KeptAlive]] set cleared at the end of every job by SpaceClearKeptObjects
 	objects map[*Object]struct{}
 }
 

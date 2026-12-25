@@ -30,7 +30,8 @@ type ArrayBuilder struct {
 	filterPos uint32
 	ints      []int32
 	nums      []float64
-	vals      []Value
+	//ekuma:retention-policy transient array builder; transfers slice to result or clears on release
+	vals []Value
 }
 
 // growPackedCap returns the capacity for newly promoted packed numeric storage of n elements.

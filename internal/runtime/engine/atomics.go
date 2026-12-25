@@ -775,6 +775,7 @@ const (
 // waiting is collected.
 type asyncWaiters struct {
 	// timed holds the waiters with a deadline. Each of them is also in all.
+	//ekuma:retention-policy active timed Atomics.waitAsync min-heap; shrunk via shrinkTimed on removal
 	timed waiterHeap
 
 	// seq numbers the waiters of timed by their creation.
@@ -783,6 +784,7 @@ type asyncWaiters struct {
 	// all holds all the waiters. A waiter that popExpired returned stays in it until the job that
 	// resolves its promise is queued, which waits for the mailbox when another agent notified the
 	// waiter first.
+	//ekuma:retention-policy active Atomics.waitAsync waiter set; shrunk via shrinkAll on removal
 	all     map[*waiter]struct{}
 	allPeak int
 

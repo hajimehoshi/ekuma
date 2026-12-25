@@ -25,7 +25,9 @@ type ClassElement struct {
 // FieldDecoration is what the decorators of a field or an auto-accessor add to it.
 type FieldDecoration struct {
 	// Initializers are the initializers that the decorators returned, in execution order (outer to inner).
+	//ekuma:retention-policy immutable per-field decorator initializer list; lifetime matches class constructor
 	Initializers []*Object
 	// Extra are the initializers that the decorators added with addInitializer.
+	//ekuma:retention-policy immutable per-field extra initializer list; lifetime matches class constructor
 	Extra []*Object
 }

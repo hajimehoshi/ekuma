@@ -19,8 +19,9 @@ import (
 // non-TLA modules during a downward evaluation walk, invalidating automatically
 // whenever an external status transition advances the agent's statusEpoch.
 type epochDepsCache struct {
-	evals   *moduleEvaluations
-	epoch   uint64
+	evals *moduleEvaluations
+	epoch uint64
+	//ekuma:retention-policy call-scoped module evaluation memoization cache invalidated on statusEpoch advance and discarded on return
 	entries map[*Module][]*Module
 }
 
@@ -138,7 +139,8 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 }
 
 type moduleEvaluationFrame struct {
-	m    *Module
+	m *Module
+	//ekuma:retention-policy call-scoped DFS stack frame during innerModuleEvaluation; discarded on return
 	deps []*Module
 	i    int
 }

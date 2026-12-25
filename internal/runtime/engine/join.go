@@ -11,6 +11,7 @@ import (
 
 // joinGuard holds the objects that are being joined, to stop at cycles.
 type joinGuard struct {
+	//ekuma:retention-policy active Array.prototype.join cycle-detection stack bounded by call depth; entries nilled on leave
 	joining []*heap.Object
 }
 

@@ -40,13 +40,15 @@ var largeStringSeed = maphash.MakeSeed()
 
 // largeStringBucket holds the entries of [largeStringTable] that share a content hash.
 type largeStringBucket struct {
-	only  sweptRef[Object]
+	only sweptRef[Object]
+	//ekuma:retention-policy weak-referenced collision chain compacted and nilled in largeStringSweep
 	extra []sweptRef[Object]
 }
 
 // largeStringTable indexes large interned strings by content hash with weak targets so that
 // collecting a string object releases its backing bytes without waiting for a sweep.
 type largeStringTable struct {
+	//ekuma:retention-policy weak-referenced intern table swept and shrunk via poll.ShrinkMapMode in largeStringSweep
 	entries    map[uint64]largeStringBucket
 	count      int
 	peak       int

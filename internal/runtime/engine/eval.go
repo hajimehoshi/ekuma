@@ -516,7 +516,8 @@ type evalEnv struct {
 	fp      *heap.FuncProto
 	descIdx int
 	parent  *evalEnv
-	upvals  []*heap.Upvalue
+	//ekuma:retention-policy fixed-size captured lexical upvalue slice sized at direct-eval scope creation
+	upvals []*heap.Upvalue
 }
 
 // execEvalEnv ensures regs[i.A] holds a shared captured evalEnv for fp.EvalEnvs[i.B]

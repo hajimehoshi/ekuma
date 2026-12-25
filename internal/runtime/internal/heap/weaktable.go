@@ -289,6 +289,7 @@ type weakExtra struct {
 	// cleanup. From then on mu guards firstTable, first and rest.
 	self weak.Pointer[weakEntries]
 	mu   sync.Mutex
+	//ekuma:retention-policy per-key weak-table overflow map keyed by weak.Pointer; shrunk in shrinkRest on deletion
 	rest map[weak.Pointer[WeakTable]]Value
 
 	// restRoom is the largest number of entries in rest since it was made, once that is more

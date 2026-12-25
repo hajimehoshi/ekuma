@@ -18,6 +18,7 @@ type argumentsMap struct {
 	// or nil for a property that is not mapped. The slot of a mapped property holds undefined, so
 	// that it does not keep a value alive that the parameter no longer has.
 	// Once params becomes heavily sparse, live entries move to sparse and params becomes nil.
+	//ekuma:retention-policy fixed-size parameter map slice; entries nilled on unmap and migrated to sparse PeakMap when sparse
 	params []*heap.Upvalue
 	// sparse holds mapped parameters after params is released due to sparsity.
 	sparse poll.PeakMap[uint32, *heap.Upvalue]

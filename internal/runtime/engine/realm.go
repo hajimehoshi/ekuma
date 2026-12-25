@@ -52,6 +52,7 @@ type realm struct {
 
 	// regExpBorrowers are the functions marked by [ExecutionContext.LendRegExpLiterals], and
 	// regExpReceiverBorrowers those marked by [ExecutionContext.LendRegExpLiteralReceivers].
+	//ekuma:retention-policy per-realm fixed set of built-in RegExp-borrowing methods populated once at realm initialization
 	regExpBorrowers, regExpReceiverBorrowers []*heap.Object
 
 	// referrer is the referrer of the code of the realm that has no ScriptOrModule.

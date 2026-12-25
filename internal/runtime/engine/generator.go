@@ -40,15 +40,17 @@ type generator struct {
 	// object is the generator object, or the promise of an async function.
 	object *heap.Object
 
-	f     *heap.Object
-	fp    *heap.FuncProto // The linked code carries the body's bound context across suspensions.
-	this  heap.Value
-	argc  int
+	f    *heap.Object
+	fp   *heap.FuncProto // The linked code carries the body's bound context across suspensions.
+	this heap.Value
+	argc int
+	//ekuma:retention-policy suspended generator extra-argument slice; cleared in generator.complete
 	extra []heap.Value
 
 	state genState
 	pc    int
-	regs  []heap.Value
+	//ekuma:retention-policy suspended generator register file sized to fp.Nregs; cleared in generator.complete
+	regs []heap.Value
 
 	// scopes are the with scopes that are open at the suspension.
 	scopes []*heap.Object
