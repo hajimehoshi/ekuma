@@ -56,7 +56,7 @@ var protoReads = useCounts{
 	},
 	protoKnown: {
 		"propCache.LookupRead":        1,
-		"propCache.rememberRead":      1,
+		"realmPart.rememberRead":      1,
 		"RealmArrayProtoPlain":        2,
 		"RealmNewElementsPlain":       1,
 		"RealmNewObjectElementsPlain": 2,

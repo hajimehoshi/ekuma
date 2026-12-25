@@ -310,8 +310,7 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 }
 
 // TestCompleteCacheMutations checks that individual fields of heap.CacheEntry and
-// heap.GlobalCache are never mutated piecemeal outside CacheEntry.setInstanceShape
-// (which only updates holder and next on CacheOwn) and FuncProto.CorruptCaches, and that
+// heap.GlobalCache are never mutated piecemeal outside FuncProto.CorruptCaches, and that
 // every *CacheEntry / *GlobalCache dereference write assigns a complete composite literal.
 func TestCompleteCacheMutations(t *testing.T) {
 	t.Parallel()
@@ -357,13 +356,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 									if what == "" {
 										continue
 									}
-									switch owner {
-									case "runtime/internal/heap.CacheEntry.setInstanceShape":
-										if what == "CacheEntry.holder" || what == "CacheEntry.next" {
-											usedAllow[owner] = true
-											continue
-										}
-									case "runtime/internal/heap.FuncProto.CorruptCaches":
+									if owner == "runtime/internal/heap.FuncProto.CorruptCaches" {
 										usedAllow[owner] = true
 										continue
 									}
@@ -390,7 +383,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 			}
 		}
 
-		for _, name := range []string{"runtime/internal/heap.CacheEntry.setInstanceShape", "runtime/internal/heap.FuncProto.CorruptCaches"} {
+		for _, name := range []string{"runtime/internal/heap.FuncProto.CorruptCaches"} {
 			if !usedAllow[name] {
 				t.Errorf("%s needs no cache-mutation allowlist entry", name)
 			}
