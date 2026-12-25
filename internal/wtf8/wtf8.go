@@ -901,6 +901,9 @@ func ToClonedValidUTF8(poller poll.Poller, s String) string {
 }
 
 func replaceSurrogates(poller poll.Poller, s String, i int) string {
+	if poller != nil && len(s) >= poll.WorkThreshold && len(s) <= poll.Interval {
+		poll.BeforeAllocBytes(poller, int64(len(s)))
+	}
 	// Both a lone surrogate and its replacement occupy three bytes.
 	var sb Builder
 	sb.grow(len(s))
@@ -1400,6 +1403,11 @@ func (b *Builder) OwnString(p poll.Poller) (String, int) {
 		b.flushHigh()
 	}
 	s := b.sb.String()
+	if p != nil && len(s) <= poll.Interval {
+		if n := max(len(s), b.sb.Cap()); n >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(p, int64(min(n, poll.Interval)))
+		}
+	}
 	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
 		res := String(Clone(p, s))
 		checkCanonical(res)

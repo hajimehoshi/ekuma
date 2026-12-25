@@ -70,5 +70,8 @@ func TrimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.Str
 			s = s[:len(s)-size]
 		}
 	}
+	if poller != nil && steps < trimPollInterval && steps >= poll.WorkThreshold {
+		poll.Work(poller, steps)
+	}
 	return s
 }

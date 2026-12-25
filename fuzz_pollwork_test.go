@@ -877,6 +877,107 @@ func TestSubChunkWorkBudget(t *testing.T) {
 				return setup, run
 			},
 		},
+		{
+			name: "String_StartsWithEndsWith",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "a".repeat(%d);
+					const p = "a".repeat(%d);
+				`, size, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						if (s.startsWith(p) && s.endsWith(p)) acc++;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_TrimSubChunk",
+			build: func(size, iters int) (string, string) {
+				ws := min(size, 12000)
+				setup := fmt.Sprintf(`
+					const sStart = " ".repeat(%d) + "x";
+					const sEnd = "x" + " ".repeat(%d);
+				`, ws, ws)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += sStart.trimStart().length + sEnd.trimEnd().length + sStart.trim().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Symbol_And_Object_ToString",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const sym = Symbol("a".repeat(%d));
+					const tagged = { [Symbol.toStringTag]: "a".repeat(%d) };
+				`, size, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += sym.toString().length + Object.prototype.toString.call(tagged).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_HTMLWrapper",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "a".repeat(%d);
+				`, size)
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.bold().length + "x".link(s).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "String_ToWellFormed",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const s = "\uD800".repeat(%d);
+				`, max(1, (size+2)/3))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += s.toWellFormed().length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
+		{
+			name: "Intl_ListFormatFormat",
+			build: func(size, iters int) (string, string) {
+				setup := fmt.Sprintf(`
+					const lf = new Intl.ListFormat("en");
+					const items = ["a".repeat(%d), "b".repeat(%d)];
+				`, max(1, size/2), max(1, size/2))
+				run := fmt.Sprintf(`
+					let acc = 0;
+					for (let i = 0; i < %d; i++) {
+						acc += lf.format(items).length;
+					}
+					acc;
+				`, iters)
+				return setup, run
+			},
+		},
 	}
 
 	for _, tc := range cases {

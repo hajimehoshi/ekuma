@@ -21,6 +21,9 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 	}
 	n := len(prefix) + len(s) + len(suffix)
 	if n <= poll.Interval {
+		if n >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(cx, int64(n))
+		}
 		return prefix + s + suffix
 	}
 	poll.BeforeAllocBytes(cx, int64(n))

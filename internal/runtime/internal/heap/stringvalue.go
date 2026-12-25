@@ -870,6 +870,9 @@ func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) 
 		if ValueIsShortString(other) {
 			return len(part) == len(ObjectRawString(other.o)) && shortstrings.Pack(part) == math.Float64bits(other.n)
 		}
+		if len(part) >= poll.WorkThreshold {
+			poll.Work(poller, len(part))
+		}
 		return part == other.o.String()
 	}
 	data, n := shortstrings.Slice(math.Float64bits(v.n), start, end)
