@@ -510,3 +510,70 @@ func MapBlockTakeCapForTest(backingCap, wantCap int) (int, bool) {
 	}
 	return 0, false
 }
+
+// FunctionMaterializeConsistentForTest checks that the function object o is either
+// completely unmaterialized or completely materialized with length and name properties.
+func FunctionMaterializeConsistentForTest(r *RealmPart, o *Object) error {
+	if o == nil || o.fn == nil {
+		return fmt.Errorf("object has nil function state")
+	}
+	if !o.fn.materialized {
+		if o.flags&objExotic == 0 {
+			return fmt.Errorf("unmaterialized function cleared objExotic")
+		}
+		if o.shape != r.shapes.function {
+			return fmt.Errorf("unmaterialized function changed shape")
+		}
+		if got := ObjectSlotCount(o); got != 0 {
+			return fmt.Errorf("unmaterialized function has %d own slots, want 0", got)
+		}
+		return nil
+	}
+	if o.flags&objExotic != 0 {
+		return fmt.Errorf("materialized function retained objExotic")
+	}
+	if o.shape == r.shapes.function {
+		return fmt.Errorf("materialized function kept lazy function shape")
+	}
+	for _, key := range []CommonKey{KeyLength, KeyName} {
+		p, ok := o.shape.Lookup(r.Key(key))
+		if !ok {
+			return fmt.Errorf("materialized function missing property %v", key)
+		}
+		if int(p.slot) >= ObjectSlotCount(o) {
+			return fmt.Errorf("materialized function property %v slot %d out of range %d", key, p.slot, ObjectSlotCount(o))
+		}
+	}
+	return nil
+}
+
+// ArrayStorageConsistentForTest checks structural invariants on the array object o.
+func ArrayStorageConsistentForTest(o *Object) error {
+	if o == nil || o.kind != KindArray {
+		return fmt.Errorf("expected KindArray object")
+	}
+	if o.pinned&packedMask == packedMask {
+		return fmt.Errorf("array has both packedInts and packedNums set")
+	}
+	if o.isPackedInts() && o.pinned&sharedElems != 0 {
+		return fmt.Errorf("packedInts array has sharedElems set")
+	}
+	n := ObjectElemCount(o)
+	if int64(n) > int64(o.length) {
+		return fmt.Errorf("array elemsLen %d exceeds length %d", n, o.length)
+	}
+	if room := ObjectElemRoom(o); n > room {
+		return fmt.Errorf("array elemsLen %d exceeds room %d", n, room)
+	}
+	if n > 0 && (o.objectTail == nil || o.elemsData == nil) {
+		return fmt.Errorf("array has elemsLen %d with nil backing storage", n)
+	}
+	if !o.isPacked() && o.pinned&sharedElems != 0 {
+		for i, v := range o.valueElems() {
+			if v.IsHole() {
+				return fmt.Errorf("sharedElems array contains hole at %d", i)
+			}
+		}
+	}
+	return nil
+}
