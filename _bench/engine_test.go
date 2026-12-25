@@ -25,6 +25,7 @@ import (
 	"github.com/liustack/beastjs"
 	"github.com/nooga/paserati/pkg/driver"
 	"github.com/robertkrimen/otto"
+	"github.com/robomotionio/goant"
 	"github.com/tommie/v8go"
 	"modernc.org/quickjs"
 
@@ -72,6 +73,10 @@ func newVM(engine string) (vm, error) {
 	case "otto":
 		return &ottoVM{
 			vm: otto.New(),
+		}, nil
+	case "goant-interpreter", "goant-jit":
+		return &goantVM{
+			rt: goant.New(goant.WithJIT(engine == "goant-jit")),
 		}, nil
 	case "go-quickjs-interpreter":
 		return &goQuickJSVM{
@@ -207,6 +212,19 @@ func (v *ottoVM) eval(name, src string) error {
 }
 
 func (v *ottoVM) close() {}
+
+type goantVM struct {
+	rt *goant.Runtime
+}
+
+func (v *goantVM) eval(name, src string) error {
+	_, err := v.rt.RunScript(name, src)
+	return err
+}
+
+func (v *goantVM) close() {
+	v.rt.Close()
+}
 
 type goQuickJSVM struct {
 	rt *goquickjs.Runtime

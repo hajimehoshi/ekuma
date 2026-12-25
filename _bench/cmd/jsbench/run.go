@@ -33,6 +33,8 @@ var engineModules = map[string]string{
 	"paserati":               "github.com/nooga/paserati",
 	"sobek":                  "github.com/grafana/sobek",
 	"otto":                   "github.com/robertkrimen/otto",
+	"goant-interpreter":      "github.com/robomotionio/goant",
+	"goant-jit":              "github.com/robomotionio/goant",
 	"go-quickjs-interpreter": "github.com/go-quickjs/go-quickjs",
 	"go-quickjs-jit":         "github.com/go-quickjs/go-quickjs",
 	"quickjs":                "modernc.org/quickjs",

@@ -24,6 +24,8 @@ var Engines = []string{
 	"moejs",
 	"paserati",
 	"otto",
+	"goant-interpreter",
+	"goant-jit",
 	"go-quickjs-interpreter",
 	"go-quickjs-jit",
 	"quickjs",

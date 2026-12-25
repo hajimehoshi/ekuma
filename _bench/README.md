@@ -16,6 +16,8 @@ profiling Ekuma and checking a change to its interpreter.
 | moejs | [github.com/MoeForge/moejs](https://github.com/MoeForge/moejs), written in Go |
 | Paserati | [github.com/nooga/paserati](https://github.com/nooga/paserati), a TypeScript runtime written in Go |
 | otto | [github.com/robertkrimen/otto](https://github.com/robertkrimen/otto), written in Go |
+| goant (interpreter) | [github.com/robomotionio/goant](https://github.com/robomotionio/goant), a bytecode interpreter written in Go |
+| goant (JIT) | The same engine with its baseline JIT enabled |
 | go-quickjs (interpreter) | [github.com/go-quickjs/go-quickjs](https://github.com/go-quickjs/go-quickjs), a register-based interpreter written in Go with native handlers |
 | go-quickjs (JIT) | The same engine with its experimental JIT enabled |
 | modernc.org/quickjs | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs), QuickJS translated from C to Go |
@@ -127,7 +129,7 @@ Allocation-heavy workloads such as Splay can exceed go-spidermonkey's default
 Use a Go version supported by every engine in the suite. The harness uses make to build
 QuickJS in C and needs Clang 21 or later for [v8go](https://github.com/tommie/v8go)'s V8 libc++
 headers.
-BeastJS supports Linux, macOS, and Windows on amd64 and arm64.
+BeastJS and goant support Linux, macOS, and Windows on amd64 and arm64.
 Run from this directory:
 
 ```sh
@@ -144,7 +146,8 @@ and the default round counts would take about 44 minutes. Use
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
   regular expression, and `-rounds` sets the number of rounds.
 - `-engine` runs the engines whose names match a regular expression. The mode IDs are
-  `go-quickjs-interpreter`, `go-quickjs-jit`, `modernc-jit`, `v8go-interpreter`, and `v8go-jit`.
+  `goant-interpreter`, `goant-jit`, `go-quickjs-interpreter`, `go-quickjs-jit`, `modernc-jit`,
+  `v8go-interpreter`, and `v8go-jit`.
   `-engine '^ekuma$' -results DIR` measures Ekuma alone in about 3 minutes, and benchstat compares
   its results files with earlier ones. Times measured hours apart can differ by 20% on a busy
   machine, so the tables come from runs of all the engines.

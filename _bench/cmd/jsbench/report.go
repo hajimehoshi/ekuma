@@ -26,6 +26,8 @@ var engineTitles = map[string]string{
 	"paserati":               "Paserati",
 	"sobek":                  "Sobek",
 	"otto":                   "otto",
+	"goant-interpreter":      "goant (interpreter)",
+	"goant-jit":              "goant (JIT)",
 	"go-quickjs-interpreter": "go-quickjs (interpreter)",
 	"go-quickjs-jit":         "go-quickjs (JIT)",
 	"quickjs":                "modernc.org/quickjs",

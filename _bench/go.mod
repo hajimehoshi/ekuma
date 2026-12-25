@@ -13,6 +13,7 @@ require (
 	github.com/liustack/beastjs v0.36.4
 	github.com/nooga/paserati v0.10.1
 	github.com/robertkrimen/otto v0.5.1
+	github.com/robomotionio/goant v0.3.0
 	github.com/tommie/v8go v0.46.0
 	golang.org/x/mod v0.43.0
 	modernc.org/jit/js v0.8.0
