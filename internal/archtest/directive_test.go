@@ -14,6 +14,7 @@ import (
 const (
 	dirBoundedLoop      = "bounded-loop"
 	dirBoundedStdlib    = "bounded-stdlib"
+	dirBoundedChunk     = "bounded-chunk"
 	dirBoundedAlloc     = "bounded-alloc"
 	dirBoundedBulk      = "bounded-bulk"
 	dirBoundedNarrow    = "bounded-narrow"
@@ -25,6 +26,7 @@ const (
 var validBoundedDirectives = map[string]bool{
 	dirBoundedLoop:      true,
 	dirBoundedStdlib:    true,
+	dirBoundedChunk:     true,
 	dirBoundedAlloc:     true,
 	dirBoundedBulk:      true,
 	dirBoundedNarrow:    true,
@@ -403,10 +405,47 @@ func f() {
 			t.Errorf("expected 2 unused/stale directives, got %d", unused)
 		}
 	})
+
+	t.Run("bounded_chunk_acceptance_and_stale_detection", func(t *testing.T) {
+		src := `package p
+func f(s string) {
+	//ekuma:bounded-chunk inner loop capped at poll.Interval with outer poll
+	for i := 0; i < len(s); i++ {
+	}
+	//ekuma:bounded-chunk detached by blank line
+
+	for i := 0; i < len(s); i++ {
+	}
+}
+`
+		_, file, idx := parse(t, src)
+		if len(idx.errors) != 0 {
+			t.Errorf("unexpected syntax errors: %v", idx.errors)
+		}
+		fn := file.Decls[0].(*ast.FuncDecl)
+		loop0 := fn.Body.List[0].(*ast.ForStmt)
+		loop1 := fn.Body.List[1].(*ast.ForStmt)
+		if !idx.consumeNode(file, dirBoundedChunk, loop0) {
+			t.Error("expected first loop to match //ekuma:bounded-chunk")
+		}
+		if idx.consumeNode(file, dirBoundedChunk, loop1) {
+			t.Error("detached //ekuma:bounded-chunk must not attach to loop")
+		}
+		unused := 0
+		for _, d := range idx.byKind[dirBoundedChunk] {
+			if !d.used {
+				unused++
+			}
+		}
+		if unused != 1 {
+			t.Errorf("expected 1 unused/stale bounded-chunk directive, got %d", unused)
+		}
+	})
 }
 
 // TestBoundedDirectiveSyntax checks every //ekuma:bounded-* comment across all non-test packages
-// in the module for valid directive names, non-empty reasons, and absence of forbidden justifications.
+// in the module for valid directive names, non-empty reasons, absence of forbidden justifications,
+// and absence of stale/unused //ekuma:bounded-chunk directives.
 func TestBoundedDirectiveSyntax(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -423,9 +462,9 @@ func TestBoundedDirectiveSyntax(t *testing.T) {
 			}
 		}
 		if dirs != nil {
-			for _, msg := range dirs.errors {
-				t.Error(msg)
-			}
+			checkRuntimeLoopPolling(t, prog, dirs, nil, false)
+			checkBoundedBulkStdlibCalls(t, prog, dirs, nil, false)
+			dirs.reportErrors(t, dirBoundedChunk)
 		}
 	})
 }
