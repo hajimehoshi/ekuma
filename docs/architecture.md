@@ -319,7 +319,7 @@ available.
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 23 Go files in `internal/archtest/` cover the following checks and helpers:
+and binary DWARF tests. The 24 Go files in `internal/archtest/` cover the following checks and helpers:
 
 - `program_test.go` loads cross-target `go/types` programs; `bounds_test.go` provides shared
   static bound analysis (read-only package tables, `sync.Once`/`init` setup, `poll.Span`/`wtf8.Chunk`,
@@ -340,6 +340,14 @@ and binary DWARF tests. The 23 Go files in `internal/archtest/` cover the follow
   allowlists, and callable-field restrictions in `heap`/`quiet`. (The upper-package boundary is
   enforced directly by the Go compiler via `internal/runtime/internal/heap` and
   `internal/runtime/value`.)
+- `retention_test.go`: Runs an opt-out static retention check (`TestRuntimeContainerRetention`)
+  over all struct fields in `internal/runtime/...`, requiring every map or slice holding strong
+  references to GC-sensitive runtime objects (`*heap.Object`, `*heap.RealmPart`, `*heap.FuncProto`,
+  `*heap.Shape`, `value.Value`, `*engine.realm`, `*engine.Module`, `*engine.ExecutionContext`) to
+  use an exempt safe bounded/weak container (`weak.Pointer`, `poll.PeakMap`, `poll.ShiftQueue`,
+  `cache.WeakMRU`, `weakWatcherList`, `cleanupChannel`), be tracked by `TestValueStorageOwnership`,
+  or carry a non-empty, staleness-checked `//ekuma:retention-policy <reason>` comment directly
+  above the field.
 - `protowalk_test.go`: Audits every read of `Shape.Proto` so prototype walks respect exotic
   objects (proxies, lazy objects, module namespaces, typed arrays).
 - `nativetable_test.go`: Verifies that native functions are registered only during package
