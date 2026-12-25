@@ -637,6 +637,19 @@ func detachArrayBuffer(vm *ekuma.VM, v ekuma.Value) (ok bool) {
 	return true
 }
 
+// sharedDataBlock returns the SharedDataBlock of v, or nil when v is not a SharedArrayBuffer.
+func sharedDataBlock(v ekuma.Value) (blk *ekuma.SharedDataBlock) {
+	defer func() {
+		if x := recover(); x != nil {
+			if _, isValueError := x.(*ekuma.ValueError); !isValueError {
+				panic(x)
+			}
+			blk = nil
+		}
+	}()
+	return v.SharedDataBlock()
+}
+
 // test262Test is a test of the suite that is read and ready to run.
 type test262Test struct {
 	path string
@@ -1045,11 +1058,24 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 		})
 		return ekuma.Undefined(), nil
 	})
-	broadcast := vm.FuncOf("broadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		if len(args) == 0 {
-			return nil, errors.New("$262.agent.broadcast: not a SharedArrayBuffer")
+	broadcast := vm.FuncOf("broadcast", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		var blk *ekuma.SharedDataBlock
+		if len(args) > 0 {
+			blk = sharedDataBlock(args[0])
 		}
-		blk := args[0].SharedDataBlock()
+		if blk == nil {
+			c, err := vm.Global().Get(ctx, "TypeError")
+			if err != nil {
+				return nil, err
+			}
+			e, err := c.New(ctx, "$262.agent.broadcast: not a SharedArrayBuffer")
+			if err != nil {
+				return nil, err
+			}
+			return nil, &ekuma.ScriptError{
+				Value: e,
+			}
+		}
 		var num any
 		if len(args) > 1 && args[1].Type() == ekuma.TypeNumber {
 			num = args[1].Float()
