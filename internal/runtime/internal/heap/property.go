@@ -1288,6 +1288,7 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 // prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
 // and returns the final shared shape (cached on sc for the current epoch).
 func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64) *Shape {
+	sc.clearCache()
 	if root.family != OrdinaryRoot || root.private {
 		return nil
 	}
@@ -1315,13 +1316,43 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64)
 	return s
 }
 
+func (sc *simpleCtor) clearCache() {
+	sc.cachedRoot = nil
+	sc.cachedOut = nil
+	sc.cachedEpoch = 0
+}
+
 func (sc *simpleCtor) cache(r *RealmPart, root, out *Shape, proto *Object, epoch uint64) {
 	if !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheShape(out) {
+		sc.clearCache()
 		return
 	}
 	sc.cachedRoot = root
 	sc.cachedOut = out
 	sc.cachedEpoch = epoch
+}
+
+func (fc *forwardCtor) clearStale(epoch uint64) {
+	if fc.applyEpoch == epoch {
+		return
+	}
+	fc.applyRef = nil
+	fc.applyEpoch = 0
+	clear(fc.entries[:fc.entryCount])
+	fc.entryCount = 0
+	fc.nextSlot = 0
+}
+
+func (fc *forwardCtor) removeSlot(slot int) {
+	last := fc.entryCount - 1
+	if slot != last {
+		fc.entries[slot] = fc.entries[last]
+	}
+	fc.entries[last] = forwardCtorEntry{}
+	fc.entryCount = last
+	if fc.nextSlot >= fc.entryCount {
+		fc.nextSlot = 0
+	}
 }
 
 // Resolve resolves and caches the forwarding method of fc on fc itself, keyed by the instance
@@ -1343,9 +1374,21 @@ func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64
 }
 
 func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
+	fc.clearStale(epoch)
+	slot := -1
+	//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
+	for i := range fc.entryCount {
+		if fc.entries[i].root == root {
+			slot = i
+			break
+		}
+	}
 	r := root.realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.fn.code.realm != r {
+		if slot >= 0 {
+			fc.removeSlot(slot)
+		}
 		return nil, nil
 	}
 	var finalShape *Shape
@@ -1355,20 +1398,15 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
-	slot := -1
-	//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
-	for i := range fc.entryCount {
-		if fc.entries[i].root == root {
-			slot = i
-			break
-		}
-	}
 	fc.cache(r, slot, root, finalShape, proto, m, applyFn, methodRef, applyRef, epoch)
 	return m, finalShape
 }
 
 func (fc *forwardCtor) cache(r *RealmPart, slot int, root, finalShape *Shape, proto, m, applyFn *Object, methodRef, applyRef *Value, epoch uint64) {
 	if m.shape != r.shapes.function || !r.canCacheObject(m) || !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheObject(applyFn) || !r.canCacheShape(finalShape) {
+		if slot >= 0 {
+			fc.removeSlot(slot)
+		}
 		return
 	}
 	fc.applyRef = applyRef

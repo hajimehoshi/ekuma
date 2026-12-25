@@ -646,3 +646,110 @@ func TestCheckPropCacheValidate(t *testing.T) {
 		})
 	})
 }
+
+func TestPropCacheWriteFirstDropsStaleEntries(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	keyX := r.Intern("x")
+	keyBump := r.Intern("bump")
+	bumpProto := r.NewObjectFromProperties(nil, nil)
+	_ = heap.RealmShapeFor(r, bumpProto) // marks bumpProto as prototype so SpaceAdd bumps protoEpoch
+
+	bumpEpoch := func() {
+		k := r.Intern(wtf8.String("bump_" + strconv.FormatUint(heap.SpaceProtoEpoch(r.Space), 10)))
+		heap.SpaceAdd(r.Space, bumpProto, k, heap.Number(1), heap.FlagsData)
+		_ = keyBump
+	}
+
+	makeChild := func(setupProto func(proto *heap.Object)) (*heap.Object, *heap.Object) {
+		proto := r.NewObjectFromProperties(nil, nil)
+		setupProto(proto)
+		child := heap.NewObject(heap.RealmShapeFor(r, proto))
+		return child, proto
+	}
+
+	ownObj := r.NewObjectFromProperties(
+		[]heap.PropKey{heap.NamedKey(keyX)},
+		[]heap.Value{heap.Number(99)},
+	)
+	ownShape := heap.ObjectShape(ownObj)
+
+	cases := []struct {
+		name  string
+		write func(c *heap.PropCache) *heap.Shape
+	}{
+		{
+			name: "CacheProto",
+			write: func(c *heap.PropCache) *heap.Shape {
+				child, _ := makeChild(func(proto *heap.Object) {
+					heap.SpaceAdd(r.Space, proto, keyX, heap.Number(1), heap.FlagsData)
+				})
+				l := heap.RealmLookup(r, child, keyX)
+				heap.RealmReadNamedSlot(r, child, l.Holder(), l.Prop(), c)
+				return heap.ObjectShape(child)
+			},
+		},
+		{
+			name: "CacheGetter",
+			write: func(c *heap.PropCache) *heap.Shape {
+				getter := r.NewObjectFromProperties(nil, nil)
+				child, _ := makeChild(func(proto *heap.Object) {
+					r.DefineAccessor(proto, keyX, getter, nil, heap.FlagEnumerable|heap.FlagConfigurable)
+				})
+				l := heap.RealmLookup(r, child, keyX)
+				heap.RealmReadNamedSlot(r, child, l.Holder(), l.Prop(), c)
+				return heap.ObjectShape(child)
+			},
+		},
+		{
+			name: "CacheSetter",
+			write: func(c *heap.PropCache) *heap.Shape {
+				setter := r.NewObjectFromProperties(nil, nil)
+				child, proto := makeChild(func(proto *heap.Object) {
+					r.DefineAccessor(proto, keyX, nil, setter, heap.FlagEnumerable|heap.FlagConfigurable)
+				})
+				heap.RealmCacheSetter(r, c, child, proto, setter)
+				return heap.ObjectShape(child)
+			},
+		},
+		{
+			name: "CacheAdd",
+			write: func(c *heap.PropCache) *heap.Shape {
+				child, _ := makeChild(func(*heap.Object) {})
+				oldShape := heap.ObjectShape(child)
+				heap.SpaceAdd(r.Space, child, keyX, heap.Number(1), heap.FlagsData)
+				heap.RealmCacheAdd(r, c, oldShape, heap.ObjectShape(child))
+				return oldShape
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var c heap.PropCache
+			// Fill first, second, and poly with stale-epoch entries of tc.kind plus one live CacheOwn.
+			s1 := tc.write(&c)
+			s2 := tc.write(&c)
+			heap.RealmCacheOwn(r, &c, ownShape, 0)
+			s3 := tc.write(&c)
+
+			if c.EntryPoly(s1) == nil || c.EntryPoly(s2) == nil || c.EntryPoly(s3) == nil || c.EntryPoly(ownShape) == nil {
+				t.Fatalf("expected all 4 seeded shapes in cache before epoch bump")
+			}
+
+			// Advance protoEpoch so s1, s2, s3 become stale while ownShape stays valid.
+			bumpEpoch()
+			sFresh := tc.write(&c)
+
+			if c.First().Shape() != sFresh {
+				t.Errorf("First().Shape() = %p, want %p", c.First().Shape(), sFresh)
+			}
+			if c.EntryPoly(s1) != nil || c.EntryPoly(s2) != nil || c.EntryPoly(s3) != nil {
+				t.Errorf("stale %s entries remained in PropCache after epoch bump and writeFirst", tc.name)
+			}
+			if c.EntryPoly(ownShape) == nil {
+				t.Errorf("non-stale CacheOwn entry was unexpectedly dropped from PropCache")
+			}
+			r.CheckPropCache(&c)
+		})
+	}
+}

@@ -2262,3 +2262,200 @@ func TestOpNewICDoesNotRetainObsoletePrototypesOrConstructors(t *testing.T) {
 		}
 	})
 }
+
+func TestSimpleCtorClearsStaleCacheOnInvalidation(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	if _, err := runScript(ctx, &vm, "ctor.js", `function C(a) { this.a = a; }`); err != nil {
+		t.Fatal(err)
+	}
+
+	var wp weak.Pointer[byte]
+	func() {
+		buf := make([]byte, 1<<20)
+		wp = weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		if _, err := runScript(ctx, &vm, "warm.js", `
+			C.prototype = { tag: tmpBuf };
+			tmpBuf = null;
+			new C(1);
+			new C(2);
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	// Replace C.prototype with one whose own setter for "a" causes ResolveSimpleCtor to return nil.
+	if _, err := runScript(ctx, &vm, "invalidate.js", `
+		C.prototype = Object.defineProperty({}, "a", {
+			set() {},
+			configurable: true,
+		});
+		new C(3);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	waitWeakCollected(t, wp, "simpleCtor retained old prototype after invalidation")
+	runtime.KeepAlive(&vm)
+}
+
+func TestForwardCtorClearsStaleEntriesOnEpochChange(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	if _, err := runScript(ctx, &vm, "fctor.js", `
+		function F() { this.init.apply(this, arguments); }
+		var protoBumper = {};
+		var protoChild = Object.create(protoBumper);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	var wp weak.Pointer[byte]
+	func() {
+		buf := make([]byte, 1<<20)
+		wp = weak.Make(&buf[0])
+		if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+			t.Fatal(err)
+		}
+		buf = nil
+		if _, err := runScript(ctx, &vm, "warm.js", `
+			(() => {
+				const captured = tmpBuf;
+				tmpBuf = null;
+				F.prototype = {
+					init(x) { this.x = x; this._c = captured ? 1 : 0; },
+				};
+			})();
+			new F(1);
+			new F(2);
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	// Advance protoEpoch and replace F.prototype with a new prototype/method.
+	if _, err := runScript(ctx, &vm, "replace.js", `
+		protoBumper.bump = 1;
+		F.prototype = { init(x) { this.x = x; } };
+		new F(3);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	waitWeakCollected(t, wp, "forwardCtor retained stale-epoch prototype and closure")
+	runtime.KeepAlive(&vm)
+}
+
+func TestPropCacheWriteFirstDropsStaleProtoEntries(t *testing.T) {
+	ctx := t.Context()
+
+	cases := []struct {
+		name     string
+		setupSrc string
+		seedSrc  string
+		freshSrc string
+	}{
+		{
+			name:     "CacheProto",
+			setupSrc: `function read(o) { return o.x; }`,
+			seedSrc: `
+				(() => {
+					const b = tmpBuf; tmpBuf = null;
+					const p1 = { x: 1, tag: b };
+					const p2 = { x: 2, tag: b };
+					const p3 = { x: 3, tag: b };
+					read(Object.create(p1));
+					read(Object.create(p2));
+					read(Object.create(p3));
+				})();
+			`,
+			freshSrc: `read(Object.create({ x: 4 }));`,
+		},
+		{
+			name:     "CacheGetter",
+			setupSrc: `function read(o) { return o.x; }`,
+			seedSrc: `
+				(() => {
+					const b = tmpBuf; tmpBuf = null;
+					const p1 = { get x() { return b ? 1 : 0; } };
+					const p2 = { get x() { return b ? 2 : 0; } };
+					const p3 = { get x() { return b ? 3 : 0; } };
+					read(Object.create(p1));
+					read(Object.create(p2));
+					read(Object.create(p3));
+				})();
+			`,
+			freshSrc: `read(Object.create({ get x() { return 4; } }));`,
+		},
+		{
+			name:     "CacheSetter",
+			setupSrc: `function write(o, v) { o.x = v; }`,
+			seedSrc: `
+				(() => {
+					const b = tmpBuf; tmpBuf = null;
+					const p1 = { set x(v) { if (b) this._v = v; } };
+					const p2 = { set x(v) { if (b) this._v = v; } };
+					const p3 = { set x(v) { if (b) this._v = v; } };
+					write(Object.create(p1), 1);
+					write(Object.create(p2), 2);
+					write(Object.create(p3), 3);
+				})();
+			`,
+			freshSrc: `write(Object.create({ set x(v) { this._v = v; } }), 4);`,
+		},
+		{
+			name:     "CacheAdd",
+			setupSrc: `function add(o, v) { o.x = v; }`,
+			seedSrc: `
+				(() => {
+					const b = tmpBuf; tmpBuf = null;
+					const p1 = { tag: b };
+					const p2 = { tag: b };
+					const p3 = { tag: b };
+					add(Object.create(p1), 1);
+					add(Object.create(p2), 2);
+					add(Object.create(p3), 3);
+				})();
+			`,
+			freshSrc: `add(Object.create({}), 4);`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setupSrc+`
+				var protoBumper = {};
+				var protoChild = Object.create(protoBumper);
+			`); err != nil {
+				t.Fatal(err)
+			}
+
+			var wp weak.Pointer[byte]
+			func() {
+				buf := make([]byte, 1<<20)
+				wp = weak.Make(&buf[0])
+				if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+					t.Fatal(err)
+				}
+				buf = nil
+				if _, err := runScript(ctx, &vm, "seed.js", tc.seedSrc); err != nil {
+					t.Fatal(err)
+				}
+			}()
+
+			if _, err := runScript(ctx, &vm, "fresh.js", `
+				protoBumper.bump = 1;
+				`+tc.freshSrc); err != nil {
+				t.Fatal(err)
+			}
+
+			waitWeakCollected(t, wp, tc.name+": stale PropCache entries retained dead prototype/closure")
+			runtime.KeepAlive(&vm)
+		})
+	}
+}

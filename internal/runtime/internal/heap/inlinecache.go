@@ -218,6 +218,15 @@ func (r *RealmPart) canCacheReadSlot(start, holder *Object, p Prop) bool {
 	return true
 }
 
+func (e CacheEntry) stale(epoch uint64) bool {
+	switch e.kind {
+	case CacheProto, CacheGetter, CacheSetter, CacheAdd:
+		return e.epoch != epoch
+	default:
+		return false
+	}
+}
+
 // writeFirst validates e against r, applies mode's rotation or invalidation policy, and stores e
 // in c.first. It reports whether rotating displaced an entry for a third distinct shape.
 func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) (displaced bool) {
@@ -226,7 +235,28 @@ func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) 
 	}
 	switch mode {
 	case cacheWriteKeep:
-		if c.first.shape != nil && c.first.shape != e.shape {
+		epoch := r.protoEpoch
+		if c.second.stale(epoch) {
+			c.second = CacheEntry{}
+		}
+		if c.reads != nil && c.reads.poly != nil {
+			p := c.reads.poly
+			n := 0
+			for j := range p.entries {
+				if p.entries[j].shape != nil && !p.entries[j].stale(epoch) {
+					p.entries[n] = p.entries[j]
+					n++
+				}
+			}
+			clear(p.entries[n:])
+			if n == 0 {
+				c.reads.poly = nil
+				if len(c.reads.shapes) == 0 {
+					c.reads = nil
+				}
+			}
+		}
+		if c.first.shape != nil && c.first.shape != e.shape && !c.first.stale(epoch) {
 			previous := c.second.shape
 			if previous != nil && previous != e.shape && previous != c.first.shape {
 				reads := c.reads
@@ -242,7 +272,7 @@ func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) 
 				// Keep poly deduplicated and shift displaced entry to front.
 				idx := len(p.entries) - 1
 				for j := range p.entries {
-					if p.entries[j].shape == e.shape || p.entries[j].shape == previous {
+					if p.entries[j].shape == nil || p.entries[j].shape == e.shape || p.entries[j].shape == previous {
 						idx = j
 						break
 					}
