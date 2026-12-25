@@ -344,7 +344,68 @@ func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
 		}
 	}
 	slices.Sort(want)
-	if !slices.Equal(c.indices, want) {
-		panic("storage: " + CacheMismatch("the cache of array indices", fmt.Sprint(c.indices), fmt.Sprint(want)))
+	c.tree.checkInvariants()
+	got := c.tree.collect(nil)
+	if !slices.Equal(got, want) {
+		panic("storage: " + CacheMismatch("the cache of array indices", fmt.Sprint(got), fmt.Sprint(want)))
+	}
+}
+
+func (t *sparseIndexTree) checkInvariants() {
+	if t.root == nil {
+		if t.length != 0 {
+			panic(fmt.Sprintf("storage: sparse index tree has nil root with length %d", t.length))
+		}
+		return
+	}
+	leafDepth := -1
+	count := 0
+	var check func(n *sparseIndexNode, depth int, hasMin bool, minKey uint32, hasMax bool, maxKey uint32)
+	check = func(n *sparseIndexNode, depth int, hasMin bool, minKey uint32, hasMax bool, maxKey uint32) {
+		if depth > 0 && (int(n.n) < sparseTreeMinKeys || int(n.n) > sparseTreeMaxKeys) {
+			panic(fmt.Sprintf("storage: sparse index tree node has %d keys outside [%d, %d]", n.n, sparseTreeMinKeys, sparseTreeMaxKeys))
+		}
+		if depth == 0 && (n.n == 0 || int(n.n) > sparseTreeMaxKeys) {
+			panic(fmt.Sprintf("storage: sparse index tree root has %d keys", n.n))
+		}
+		for i := 0; i < int(n.n); i++ {
+			k := n.keys[i]
+			if i > 0 && k <= n.keys[i-1] {
+				panic("storage: sparse index tree node keys are not strictly ascending")
+			}
+			if hasMin && k <= minKey {
+				panic("storage: sparse index tree key violates lower bound")
+			}
+			if hasMax && k >= maxKey {
+				panic("storage: sparse index tree key violates upper bound")
+			}
+		}
+		count += int(n.n)
+		if n.children == nil {
+			if leafDepth < 0 {
+				leafDepth = depth
+			} else if leafDepth != depth {
+				panic("storage: sparse index tree leaves have uneven depth")
+			}
+			return
+		}
+		for i := 0; i <= int(n.n); i++ {
+			if n.children[i] == nil {
+				panic("storage: sparse index tree internal node has nil child")
+			}
+			cHasMin, cMin := hasMin, minKey
+			if i > 0 {
+				cHasMin, cMin = true, n.keys[i-1]
+			}
+			cHasMax, cMax := hasMax, maxKey
+			if i < int(n.n) {
+				cHasMax, cMax = true, n.keys[i]
+			}
+			check(n.children[i], depth+1, cHasMin, cMin, cHasMax, cMax)
+		}
+	}
+	check(t.root, 0, false, 0, false, 0)
+	if count != t.length {
+		panic(fmt.Sprintf("storage: sparse index tree length = %d, actual key count = %d", t.length, count))
 	}
 }

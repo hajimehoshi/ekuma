@@ -286,9 +286,9 @@ func (s *SweptTableForTest) Peak() int {
 	return s.t.peak
 }
 
-// SparseIndicesCapForTest returns the capacity of r's sparseIndexCache.indices slice.
+// SparseIndicesCapForTest returns the number of entries retained in r's sparseIndexCache.
 func SparseIndicesCapForTest(r *RealmPart) int {
-	return cap(r.sparseIndices.indices)
+	return r.sparseIndices.retainedCount()
 }
 
 // ListSparseIndicesForTest populates r's sparseIndexCache for o and returns the cached slice length.
@@ -482,9 +482,9 @@ func WeakPrimsIsNilForTest(t *WeakTable) bool {
 	return t.prims == nil
 }
 
-// SparseIndexCacheCapForTest returns the capacity of sp.sparseIndices.indices.
+// SparseIndexCacheCapForTest returns the number of entries retained in sp's sparseIndexCache.
 func SparseIndexCacheCapForTest(sp *Space) int {
-	return cap(sp.sparseIndices.indices)
+	return sp.sparseIndices.retainedCount()
 }
 
 // PopulateSparseIndexCacheForTest populates sp.sparseIndices from o.

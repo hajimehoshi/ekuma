@@ -11,86 +11,330 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
-// maxIdleSparseIndices is the capacity above which sparseIndexCache shrinks its indices slice
-// when fewer than a quarter of its capacity is needed.
+// maxIdleSparseIndices is the cached entry count above which sparseIndexCache is eligible
+// for stale sweeping once its cached shape is collected.
 const maxIdleSparseIndices = 4096
 
-// sparseIndexCache holds the array indices that the keys of one shape contain.
-type sparseIndexCache struct {
-	// shape and count identify the shape whose array index keys indices holds in ascending
-	// order. A private shape only grows in place, so its count tells whether the keys changed.
-	// shape is held weakly so the cache does not keep a dropped realm's shape alive.
-	shape    weak.Pointer[Shape]
-	count    int32
-	removals int32
-	indices  []uint32
+const (
+	// sparseTreeMinKeys is the minimum number of keys in a non-root B-tree node.
+	sparseTreeMinKeys = 31
+	// sparseTreeMaxKeys is the maximum number of keys in a B-tree node (2*sparseTreeMinKeys + 1).
+	sparseTreeMaxKeys = 63
+)
+
+type sparseIndexNode struct {
+	children *[sparseTreeMaxKeys + 1]*sparseIndexNode
+	keys     [sparseTreeMaxKeys]uint32
+	n        uint8
 }
 
-// maybeShrink releases excess capacity from c.indices once it exceeds maxIdleSparseIndices
-// and most of it is unused.
-func (c *sparseIndexCache) maybeShrink(p *Poller) {
-	if cap(c.indices) > maxIdleSparseIndices && cap(c.indices) > 4*len(c.indices) {
-		if len(c.indices) == 0 {
-			c.indices = nil
+type sparseIndexTree struct {
+	root   *sparseIndexNode
+	length int
+}
+
+func (t *sparseIndexTree) nextGE(target uint32) (uint32, bool) {
+	var best uint32
+	var foundBest bool
+	n := t.root
+	//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8 (32^7 > 2^32)
+	for n != nil {
+		p, found := slices.BinarySearch(n.keys[:n.n], target)
+		if found {
+			return target, true
+		}
+		if p < int(n.n) {
+			best = n.keys[p]
+			foundBest = true
+		}
+		if n.children == nil {
+			break
+		}
+		n = n.children[p]
+	}
+	return best, foundBest
+}
+
+func (t *sparseIndexTree) prevLE(target uint32) (uint32, bool) {
+	var best uint32
+	var foundBest bool
+	n := t.root
+	//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8 (32^7 > 2^32)
+	for n != nil {
+		p, found := slices.BinarySearch(n.keys[:n.n], target)
+		if found {
+			return target, true
+		}
+		if p > 0 {
+			best = n.keys[p-1]
+			foundBest = true
+		}
+		if n.children == nil {
+			break
+		}
+		n = n.children[p]
+	}
+	return best, foundBest
+}
+
+func splitSparseChild(parent *sparseIndexNode, i int) {
+	y := parent.children[i]
+	z := &sparseIndexNode{
+		n: sparseTreeMinKeys,
+	}
+	copy(z.keys[:sparseTreeMinKeys], y.keys[sparseTreeMinKeys+1:])
+	if y.children != nil {
+		z.children = new([sparseTreeMaxKeys + 1]*sparseIndexNode)
+		copy(z.children[:sparseTreeMinKeys+1], y.children[sparseTreeMinKeys+1:])
+		clear(y.children[sparseTreeMinKeys+1:])
+	}
+	median := y.keys[sparseTreeMinKeys]
+	y.n = sparseTreeMinKeys
+	copy(parent.keys[i+1:parent.n+1], parent.keys[i:parent.n])
+	parent.keys[i] = median
+	copy(parent.children[i+2:parent.n+2], parent.children[i+1:parent.n+1])
+	parent.children[i+1] = z
+	parent.n++
+}
+
+func (t *sparseIndexTree) insert(x uint32) {
+	if t.root == nil {
+		r := &sparseIndexNode{
+			n: 1,
+		}
+		r.keys[0] = x
+		t.root = r
+		t.length = 1
+		return
+	}
+	if t.root.n == sparseTreeMaxKeys {
+		r := &sparseIndexNode{
+			children: new([sparseTreeMaxKeys + 1]*sparseIndexNode),
+		}
+		r.children[0] = t.root
+		splitSparseChild(r, 0)
+		t.root = r
+	}
+	cur := t.root
+	//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8 (32^7 > 2^32)
+	for {
+		p, found := slices.BinarySearch(cur.keys[:cur.n], x)
+		if found {
 			return
 		}
-		dst := poll.MakeSlice[uint32](p, len(c.indices))
-		Copy(p, dst, c.indices)
-		c.indices = dst
+		if cur.children == nil {
+			copy(cur.keys[p+1:cur.n+1], cur.keys[p:cur.n])
+			cur.keys[p] = x
+			cur.n++
+			t.length++
+			return
+		}
+		if cur.children[p].n == sparseTreeMaxKeys {
+			splitSparseChild(cur, p)
+			if x == cur.keys[p] {
+				return
+			}
+			if x > cur.keys[p] {
+				p++
+			}
+		}
+		cur = cur.children[p]
 	}
 }
 
-// list returns the array indices that o stores in its shape, in ascending order.
-// The result must not be modified.
-func (c *sparseIndexCache) list(o *Object) []uint32 {
+func borrowSparseFromPrev(parent *sparseIndexNode, idx int) {
+	child := parent.children[idx]
+	sibling := parent.children[idx-1]
+	copy(child.keys[1:child.n+1], child.keys[:child.n])
+	child.keys[0] = parent.keys[idx-1]
+	if child.children != nil {
+		copy(child.children[1:child.n+2], child.children[:child.n+1])
+		child.children[0] = sibling.children[sibling.n]
+		sibling.children[sibling.n] = nil
+	}
+	parent.keys[idx-1] = sibling.keys[sibling.n-1]
+	child.n++
+	sibling.n--
+}
+
+func borrowSparseFromNext(parent *sparseIndexNode, idx int) {
+	child := parent.children[idx]
+	sibling := parent.children[idx+1]
+	child.keys[child.n] = parent.keys[idx]
+	if child.children != nil {
+		child.children[child.n+1] = sibling.children[0]
+	}
+	parent.keys[idx] = sibling.keys[0]
+	copy(sibling.keys[:sibling.n-1], sibling.keys[1:sibling.n])
+	if sibling.children != nil {
+		copy(sibling.children[:sibling.n], sibling.children[1:sibling.n+1])
+		sibling.children[sibling.n] = nil
+	}
+	child.n++
+	sibling.n--
+}
+
+func mergeSparseChildren(parent *sparseIndexNode, idx int) {
+	left := parent.children[idx]
+	right := parent.children[idx+1]
+	left.keys[left.n] = parent.keys[idx]
+	copy(left.keys[left.n+1:left.n+1+right.n], right.keys[:right.n])
+	if left.children != nil {
+		copy(left.children[left.n+1:left.n+1+right.n+1], right.children[:right.n+1])
+	}
+	left.n += 1 + right.n
+	copy(parent.keys[idx:parent.n-1], parent.keys[idx+1:parent.n])
+	copy(parent.children[idx+1:parent.n], parent.children[idx+2:parent.n+1])
+	parent.children[parent.n] = nil
+	parent.n--
+}
+
+func (t *sparseIndexTree) delete(x uint32) {
+	if t.root == nil {
+		return
+	}
+	cur := t.root
+	//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8 (32^7 > 2^32)
+	for {
+		p, found := slices.BinarySearch(cur.keys[:cur.n], x)
+		if found {
+			if cur.children == nil {
+				copy(cur.keys[p:cur.n-1], cur.keys[p+1:cur.n])
+				cur.n--
+				t.length--
+				break
+			}
+			if cur.children[p].n > sparseTreeMinKeys {
+				c := cur.children[p]
+				//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8
+				for c.children != nil {
+					c = c.children[c.n]
+				}
+				pred := c.keys[c.n-1]
+				cur.keys[p] = pred
+				cur = cur.children[p]
+				x = pred
+				continue
+			}
+			if cur.children[p+1].n > sparseTreeMinKeys {
+				c := cur.children[p+1]
+				//ekuma:bounded-loop B-tree height over 32-bit array indices is at most 8
+				for c.children != nil {
+					c = c.children[0]
+				}
+				succ := c.keys[0]
+				cur.keys[p] = succ
+				cur = cur.children[p+1]
+				x = succ
+				continue
+			}
+			mergeSparseChildren(cur, p)
+			cur = cur.children[p]
+			continue
+		}
+		if cur.children == nil {
+			break
+		}
+		if cur.children[p].n == sparseTreeMinKeys {
+			if p > 0 && cur.children[p-1].n > sparseTreeMinKeys {
+				borrowSparseFromPrev(cur, p)
+			} else if p < int(cur.n) && cur.children[p+1].n > sparseTreeMinKeys {
+				borrowSparseFromNext(cur, p)
+			} else if p < int(cur.n) {
+				mergeSparseChildren(cur, p)
+			} else {
+				mergeSparseChildren(cur, p-1)
+				p--
+			}
+		}
+		cur = cur.children[p]
+	}
+	if t.root.n == 0 {
+		if t.root.children != nil {
+			t.root = t.root.children[0]
+		} else {
+			t.root = nil
+		}
+	}
+}
+
+func (t *sparseIndexTree) collect(p *Poller) []uint32 {
+	if t.length == 0 {
+		return nil
+	}
+	dst := poll.MakeSliceCap[uint32](p, 0, t.length)
+	var pacer poll.Pacer
+	var visit func(n *sparseIndexNode)
+	visit = func(n *sparseIndexNode) {
+		if n.children == nil {
+			pacer.Steps(p, int(n.n))
+			dst = append(dst, n.keys[:n.n]...)
+			return
+		}
+		for i := 0; i < int(n.n); i++ {
+			visit(n.children[i])
+			pacer.Step(p)
+			dst = append(dst, n.keys[i])
+		}
+		visit(n.children[n.n])
+	}
+	visit(t.root)
+	return dst
+}
+
+// sparseIndexCache holds the array indices that the keys of one shape contain.
+type sparseIndexCache struct {
+	// shape and count identify the shape whose array index keys tree holds in ascending
+	// order. A private shape only grows in place, so its count tells whether the keys changed.
+	// shape is held weakly so the cache does not keep a dropped realm's shape alive.
+	shape weak.Pointer[Shape]
+	count int32
+	tree  sparseIndexTree
+}
+
+func (c *sparseIndexCache) retainedCount() int {
+	return c.tree.length
+}
+
+func (c *sparseIndexCache) ensure(o *Object) {
 	s := o.shape
 	if c.shape.Value() == s && c.count == s.count {
 		if ValidateExec {
 			c.checkSparseIndices(s)
 		}
-		return c.indices
+		return
 	}
-	// addedKeys appends at most maxSparseIndexInserts keys, so buf holds them all.
-	var buf [maxSparseIndexInserts]*Object
-	if added, ok := c.addedKeys(s, buf[:0]); ok {
-		idxs := c.indices
-		//ekuma:bounded-loop unpolled loop runs on addedKeys bounded by maxSparseIndexInserts (16); full rebuild polls
-		for _, k := range added {
-			if k.kind != KindString {
-				continue
-			}
-			if i, ok := StringIndex(ObjectRawString(k)); ok {
-				if p, found := slices.BinarySearch(idxs, i); !found {
-					idxs = slices.Insert(idxs, p, i)
-				}
-			}
-		}
-		c.shape = weak.Make(s)
-		c.count = s.count
-		c.removals = 0
-		c.indices = idxs
-		return idxs
-	}
-	var idxs []uint32
-	if cap(c.indices) <= maxIdleSparseIndices || cap(c.indices) <= 4*int(s.count) {
-		idxs = c.indices[:0]
-	}
+	var tree sparseIndexTree
 	for i, k := range s.Keys() {
 		PollerPollAtIndex(&s.space.Poller, int64(i))
 		if k.kind != KindString {
 			continue
 		}
 		if idx, ok := StringIndex(ObjectRawString(k)); ok {
-			idxs = append(idxs, idx)
+			tree.insert(idx)
 		}
 	}
-	SortUint32(&s.space.Poller, idxs)
 	c.shape = weak.Make(s)
 	c.count = s.count
-	c.removals = 0
-	c.indices = idxs
-	c.maybeShrink(&s.space.Poller)
-	return c.indices
+	c.tree = tree
+}
+
+// nextGE returns the smallest array index in o's shape that is >= target.
+func (c *sparseIndexCache) nextGE(o *Object, target uint32) (uint32, bool) {
+	c.ensure(o)
+	return c.tree.nextGE(target)
+}
+
+// prevLE returns the largest array index in o's shape that is <= target.
+func (c *sparseIndexCache) prevLE(o *Object, target uint32) (uint32, bool) {
+	c.ensure(o)
+	return c.tree.prevLE(target)
+}
+
+// list returns the array indices that o stores in its shape, in ascending order.
+func (c *sparseIndexCache) list(o *Object) []uint32 {
+	c.ensure(o)
+	return c.tree.collect(&o.shape.space.Poller)
 }
 
 // SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
@@ -125,6 +369,23 @@ func SortUint32(p *Poller, s []uint32) {
 	}
 }
 
+// add updates the cache for the addition of key to the shape old (which had oldCount properties),
+// resulting in shape s.
+func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object) {
+	if c.shape.Value() != old || c.count != oldCount {
+		return
+	}
+	if key.kind == KindString {
+		if i, ok := StringIndex(ObjectRawString(key)); ok {
+			c.tree.insert(i)
+		}
+	}
+	if old != s {
+		c.shape = weak.Make(s)
+	}
+	c.count = s.count
+}
+
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
 func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 	if c.shape.Value() != old || c.count != old.count {
@@ -132,70 +393,11 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 	}
 	if key.kind == KindString {
 		if i, ok := StringIndex(ObjectRawString(key)); ok {
-			c.removals++
-			if c.removals > maxSparseIndexRemovals {
-				c.shape = weak.Pointer[Shape]{}
-				c.removals = 0
-				if cap(c.indices) > maxIdleSparseIndices {
-					c.indices = nil
-				}
-				return
-			}
-			if p, found := slices.BinarySearch(c.indices, i); found {
-				c.indices = slices.Delete(c.indices, p, p+1)
-			}
+			c.tree.delete(i)
 		}
 	}
 	c.shape = weak.Make(s)
 	c.count = s.count
-	c.maybeShrink(&s.space.Poller)
-}
-
-const (
-	// maxSparseIndexInserts is the number of new keys above which sparseIndexCache.list rebuilds
-	// the list instead of inserting each one.
-	maxSparseIndexInserts = 16
-
-	// maxSparseIndexRemovals is the number of deleted array-index keys above which
-	// sparseIndexCache.remove invalidates the cache instead of shifting c.indices.
-	maxSparseIndexRemovals = 16
-)
-
-// addedKeys returns the keys that s has in addition to those of the cached shape, appended to
-// buf, and reports whether s has all of those keys in the same slots and they are at most
-// maxSparseIndexInserts.
-func (c *sparseIndexCache) addedKeys(s *Shape, buf []*Object) ([]*Object, bool) {
-	cached, n := c.shape.Value(), c.count
-	if cached == nil || s.count < n {
-		return nil, false
-	}
-	if s.private {
-		// A private shape only grows in place.
-		if cached != s || s.count-n > maxSparseIndexInserts {
-			return nil, false
-		}
-		// Without deletions since, the added keys are the last ones.
-		return s.order[len(s.order)-int(s.count-n):], true
-	}
-	if cached.private {
-		return nil, false
-	}
-	if s.count-n > maxSparseIndexInserts {
-		return nil, false
-	}
-	added := buf
-	t := s
-	//ekuma:bounded-loop guarded by s.count-n <= maxSparseIndexInserts (16)
-	for ; t.count > n; t = t.parent {
-		if t.parent == nil {
-			return nil, false
-		}
-		added = append(added, t.key)
-	}
-	if t != cached {
-		return nil, false
-	}
-	return added, true
 }
 
 // denseFactor is the largest number of slots per element for which [RealmPart.densify] moves the

@@ -137,7 +137,7 @@ func CurrentGCEpoch() uint32 {
 
 // SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
 func SpaceNeedsSweep(sp *Space) bool {
-	return cap(sp.sparseIndices.indices) > maxIdleSparseIndices ||
+	return sp.sparseIndices.retainedCount() > maxIdleSparseIndices ||
 		sp.symbolRegistry.hasEntries() ||
 		sp.strings.idleSweepDue() ||
 		len(sp.transitionShapes.entries) > 0
@@ -158,7 +158,7 @@ func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
 		return
 	}
 	// Loading the weak pointer during marking keeps the shape alive for that cycle.
-	if cap(sp.sparseIndices.indices) > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
+	if sp.sparseIndices.retainedCount() > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
 		sp.sparseIndices = sparseIndexCache{}
 	}
 	sp.strings.sweepIfNewEpoch(p, ep)

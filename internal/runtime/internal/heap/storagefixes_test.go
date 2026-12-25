@@ -288,8 +288,14 @@ func TestSparseIndexCacheReleasedOnInvalidationAndSweepStale(t *testing.T) {
 		for i := range 20 {
 			heap.SpaceDeletePlainNamed(r.Space, o, keys[i])
 		}
+		if got := heap.SparseIndexCacheCapForTest(r.Space); got != n-20 {
+			t.Errorf("SparseIndexCacheCapForTest after 20 removals = %d, want %d", got, n-20)
+		}
+		for i := 20; i < n; i++ {
+			heap.SpaceDeletePlainNamed(r.Space, o, keys[i])
+		}
 		if got := heap.SparseIndexCacheCapForTest(r.Space); got != 0 {
-			t.Errorf("SparseIndexCacheCapForTest after >16 removals = %d, want 0", got)
+			t.Errorf("SparseIndexCacheCapForTest after removing all keys = %d, want 0", got)
 		}
 	})
 

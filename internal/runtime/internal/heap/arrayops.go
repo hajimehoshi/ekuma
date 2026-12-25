@@ -5,7 +5,6 @@ package heap
 
 import (
 	"math"
-	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -1211,9 +1210,8 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only up to the next index in the shape, so that a walk over
 		// those indices looks at each element once.
-		idxs := r.sparseIndices.list(o)
-		if p, _ := slices.BinarySearch(idxs, uint32(i)); p < len(idxs) {
-			end = min(end, int64(idxs[p]))
+		if next, ok := r.sparseIndices.nextGE(o, uint32(i)); ok {
+			end = min(end, int64(next))
 			if end == i {
 				return i
 			}
@@ -1271,13 +1269,8 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	}
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].
-		idxs := r.sparseIndices.list(o)
-		p, found := slices.BinarySearch(idxs, uint32(i))
-		if found {
-			p++
-		}
-		if p > 0 {
-			end = max(end, int64(idxs[p-1]))
+		if prev, ok := r.sparseIndices.prevLE(o, uint32(i)); ok {
+			end = max(end, int64(prev))
 			if end == i {
 				return i
 			}

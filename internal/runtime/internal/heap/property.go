@@ -83,7 +83,9 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 		o.unpackNumSlots()
 	}
 	o.ensureArraySlotMeta()
-	s := o.shape
+	old := o.shape
+	oldCount := old.count
+	s := old
 	if !s.private && (s.count >= PrivateShapeThreshold || sp.builtins.building) {
 		s = s.privateCopy()
 		o.shape = s
@@ -108,6 +110,9 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 		o.shape = s.With(key, flags)
 	}
 	o.appendSlot(val)
+	if sp.sparseIndices.count != 0 {
+		sp.sparseIndices.add(old, oldCount, o.shape, key)
+	}
 	sp.touchProto(o)
 }
 
@@ -1188,6 +1193,9 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		if o.pinned&pinnedSampled != 0 {
 			s.recordSamplePeak(o, old.count)
 		}
+		if sp.sparseIndices.count != 0 {
+			sp.sparseIndices.remove(old, s, key)
+		}
 		sp.touchProto(o)
 		return
 	}
@@ -1219,6 +1227,9 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	}
 	o.replaceSlots(slots)
 	o.shape = s
+	if sp.sparseIndices.count != 0 {
+		sp.sparseIndices.remove(old, s, key)
+	}
 	sp.touchProto(o)
 }
 
@@ -1242,6 +1253,9 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 				o.shape = next
 				if o.pinned&pinnedSampled != 0 {
 					next.recordSamplePeak(o, old.count)
+				}
+				if sp.sparseIndices.count != 0 {
+					sp.sparseIndices.remove(old, next, key)
 				}
 				sp.touchProto(o)
 				return true, true
