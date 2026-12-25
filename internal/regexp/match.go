@@ -420,7 +420,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 	if m.ascii {
 		switch prog.firstASCIICount {
 		case 1:
-			//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+			//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 			j := strings.IndexByte(string(s[pos:]), prog.firstB0)
 			if j < 0 {
 				pos = len(s)
@@ -442,13 +442,13 @@ func (m *Matcher) skip(prog *program, pos int) int {
 				pos += j
 			}
 		default:
-			//ekuma:bounded-loop guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
+			//ekuma:bounded-chunk guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
 			for pos < len(s) && !t[s[pos]] {
 				pos++
 			}
 		}
 	} else {
-		//ekuma:bounded-loop guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
+		//ekuma:bounded-chunk guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)
 		for pos < len(s) && !t[s[pos]] {
 			pos = m.advance(pos, prog.unicode)
 		}
@@ -496,16 +496,16 @@ func indexBytesIn(window string, n uint8, b0, b1, b2, b3 byte) int {
 }
 
 func indexByte2(s string, b0, b1 byte) int {
-	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 	i0 := strings.IndexByte(s, b0)
 	if i0 < 0 {
-		//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+		//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 		return strings.IndexByte(s, b1)
 	}
 	if i0 == 0 {
 		return 0
 	}
-	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 	if i1 := strings.IndexByte(s[:i0], b1); i1 >= 0 {
 		return i1
 	}
@@ -515,13 +515,13 @@ func indexByte2(s string, b0, b1 byte) int {
 func indexByte3(s string, b0, b1, b2 byte) int {
 	best := indexByte2(s, b0, b1)
 	if best < 0 {
-		//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+		//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 		return strings.IndexByte(s, b2)
 	}
 	if best == 0 {
 		return 0
 	}
-	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 	if i2 := strings.IndexByte(s[:best], b2); i2 >= 0 {
 		return i2
 	}
@@ -531,13 +531,13 @@ func indexByte3(s string, b0, b1, b2 byte) int {
 func indexByte4(s string, b0, b1, b2, b3 byte) int {
 	best := indexByte3(s, b0, b1, b2)
 	if best < 0 {
-		//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+		//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 		return strings.IndexByte(s, b3)
 	}
 	if best == 0 {
 		return 0
 	}
-	//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+	//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 	if i3 := strings.IndexByte(s[:best], b3); i3 >= 0 {
 		return i3
 	}
@@ -552,7 +552,7 @@ func indexRangeASCII(s string, lo, hi byte) int {
 	addLo := uint64(128-lo) * ones
 	addHi := uint64(127-hi) * ones
 	pos := 0
-	//ekuma:bounded-loop only called on chunks bounded by scanChunk inside polled matcher loop
+	//ekuma:bounded-chunk only called on chunks bounded by scanChunk inside polled matcher loop
 	for pos+8 <= len(s) {
 		sub := s[pos : pos+8]
 		w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
@@ -562,7 +562,7 @@ func indexRangeASCII(s string, lo, hi byte) int {
 		}
 		pos += 8
 	}
-	//ekuma:bounded-loop only called on chunks bounded by scanChunk inside polled matcher loop
+	//ekuma:bounded-chunk only called on chunks bounded by scanChunk inside polled matcher loop
 	for pos < len(s) {
 		if b := s[pos]; b >= lo && b <= hi {
 			return pos
@@ -703,13 +703,13 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 					pos = stop
 				}
 			default:
-				//ekuma:bounded-loop inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()
+				//ekuma:bounded-chunk inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()
 				for pos < stop && !t[s[pos]] {
 					pos++
 				}
 			}
 		} else {
-			//ekuma:bounded-loop inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()
+			//ekuma:bounded-chunk inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()
 			for pos < stop && !t[s[pos]] {
 				pos = m.advance(pos, prog.unicode)
 			}
@@ -908,7 +908,7 @@ func countUnits(s wtf8.String) int {
 	// Each byte is one code unit, except that a continuation byte is none and the first byte
 	// of a four-byte sequence is two.
 	n := len(s)
-	//ekuma:bounded-loop only called from countUnitsPolled on slices of length <= scanChunk
+	//ekuma:bounded-chunk only called from countUnitsPolled on slices of length <= scanChunk
 	for len(s) >= 8 {
 		x := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 			uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
@@ -919,7 +919,7 @@ func countUnits(s wtf8.String) int {
 		n -= bits.OnesCount64(x & ^(x << 1) & high)
 		n += bits.OnesCount64(x & (x << 1) & (x << 2) & (x << 3) & high)
 	}
-	//ekuma:bounded-loop only called from countUnitsPolled on slices of length <= scanChunk
+	//ekuma:bounded-chunk only called from countUnitsPolled on slices of length <= scanChunk
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case c&0xC0 == 0x80:
@@ -1621,7 +1621,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 		case classNegAll:
 			return limit
 		case 1:
-			//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+			//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 			if idx := strings.IndexByte(string(s[pos:limit]), cls.neg0); idx >= 0 {
 				return pos + idx
 			}
@@ -1630,7 +1630,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 			b0, b1 := cls.neg0, cls.neg1
 			m0 := uint64(b0) * 0x0101010101010101
 			m1 := uint64(b1) * 0x0101010101010101
-			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 			for pos+8 <= limit {
 				sub := s[pos : pos+8]
 				w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
@@ -1644,7 +1644,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 				}
 				pos += 8
 			}
-			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 			for pos < limit && s[pos] != b0 && s[pos] != b1 {
 				pos++
 			}
@@ -1657,7 +1657,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 			)
 			addLo := uint64(128-lo) * ones
 			addHi := uint64(127-hi) * ones
-			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 			for pos+8 <= limit {
 				sub := s[pos : pos+8]
 				w := uint64(sub[0]) | uint64(sub[1])<<8 | uint64(sub[2])<<16 | uint64(sub[3])<<24 |
@@ -1667,7 +1667,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 				}
 				pos += 8
 			}
-			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 			for pos < limit {
 				b := s[pos]
 				if b < lo || b > hi {
@@ -1678,7 +1678,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 			return pos
 		default:
 			a0, a1 := cls.ascii[0], cls.ascii[1]
-			//ekuma:bounded-loop only called when limit-pos <= scanChunk
+			//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 			for pos < limit {
 				b := s[pos]
 				var w uint64
@@ -1699,7 +1699,7 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 		return pos
 	}
 	ch := byte(in.n)
-	//ekuma:bounded-loop only called when limit-pos <= scanChunk
+	//ekuma:bounded-chunk only called when limit-pos <= scanChunk
 	for pos < limit && s[pos] == ch {
 		pos++
 	}
@@ -2041,7 +2041,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					if minPos == searchEnd-1 {
 						goto fail
 					}
-					//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+					//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 					idx := strings.LastIndexByte(string(s[minPos:searchEnd-1]), target)
 					if idx < 0 {
 						goto fail
@@ -2128,7 +2128,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 						if scanned > quickScan {
 							steps -= scanned
 						}
-						//ekuma:bounded-stdlib scans chunks bounded by pollChunk inside polled matcher loop
+						//ekuma:bounded-chunk scans chunks bounded by pollChunk inside polled matcher loop
 						if j := strings.LastIndexByte(string(s[lo:hi]), target); j >= 0 {
 							idx = (lo - f.n) + j
 							break
@@ -2373,7 +2373,7 @@ func (m *Matcher) oneChar(in *inst, pos int, uni bool) (int, bool) {
 // must start in.
 func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int, bool) {
 	minCount, maxCount := int(in.x), int(in.y)
-	//ekuma:bounded-loop only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
+	//ekuma:bounded-chunk only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
 	for range minCount {
 		p, ok := m.oneChar(in, pos, uni)
 		if !ok {
@@ -2406,7 +2406,7 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 		// lo and hi bound the range of the set that held the last character. Consecutive
 		// characters are usually in the same range.
 		lo, hi := rune(1), rune(0)
-		//ekuma:bounded-loop only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
+		//ekuma:bounded-chunk only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
 		for pos < len(s) && (maxCount == unbounded || n < maxCount) {
 			b := s[pos]
 			if b < 0x80 {
@@ -2440,7 +2440,7 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 			n++
 		}
 	} else {
-		//ekuma:bounded-loop only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
+		//ekuma:bounded-chunk only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk
 		for pos < len(s) && (maxCount == unbounded || n < maxCount) {
 			p, ok := m.oneChar(in, pos, uni)
 			if !ok {

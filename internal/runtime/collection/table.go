@@ -772,7 +772,7 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 				mask = uint32(len(t.slots) - 1)
 			}
 			s := h & mask
-			//ekuma:bounded-loop inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
+			//ekuma:bounded-chunk inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
 			for t.slots[s].index != 0 {
 				s = (s + 1) & mask
 			}
@@ -805,7 +805,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 			continue
 		}
 		s := sl.hash & mask
-		//ekuma:bounded-loop inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
+		//ekuma:bounded-chunk inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval
 		for slots[s].index != 0 {
 			s = (s + 1) & mask
 		}

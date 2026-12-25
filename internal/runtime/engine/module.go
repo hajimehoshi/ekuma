@@ -57,7 +57,7 @@ func requestKey(p poll.Poller, r ModuleRequest) string {
 		b.WriteByte(':')
 		for start, end := range poll.Ranges(p, len(s), poll.Interval) {
 			pacer.Steps(p, end-start)
-			//ekuma:bounded-stdlib chunks WriteString via poll.Ranges (<= poll.Interval) with pacer polling
+			//ekuma:bounded-chunk chunks WriteString via poll.Ranges (<= poll.Interval) with pacer polling
 			b.WriteString(string(s[start:end]))
 		}
 	}

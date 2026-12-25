@@ -802,7 +802,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 			cx.ThrowRangeError("exponent must be non-negative")
 		}
 		if a.CmpAbs(big.NewInt(1)) <= 0 {
-			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+			//ekuma:bounded-stdlib Exp limited to unit/zero bases
 			r.Exp(a, b, nil)
 			break
 		}
@@ -816,7 +816,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		if size > bigExpStepBits {
 			numconv.ExpBigInt(cx, r, a, n)
 		} else {
-			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+			//ekuma:bounded-stdlib Exp limited to size <= bigExpStepBits
 			r.Exp(a, b, nil)
 		}
 		cx.CheckBigIntBits(wordBitLen(r.Bits()))
@@ -830,13 +830,13 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		}
 		switch op {
 		case bytecode.OpBitOr:
-			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+			//ekuma:bounded-chunk And/Or/Xor inputs <= poll.Interval words
 			r.Or(a, b)
 		case bytecode.OpBitAnd:
-			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+			//ekuma:bounded-chunk And/Or/Xor inputs <= poll.Interval words
 			r.And(a, b)
 		case bytecode.OpBitXor:
-			//ekuma:bounded-stdlib And/Or/Xor inputs <= poll.Interval words, Exp limited to unit/zero bases or size <= bigExpStepBits
+			//ekuma:bounded-chunk And/Or/Xor inputs <= poll.Interval words
 			r.Xor(a, b)
 		}
 		cx.CheckBigIntBits(wordBitLen(r.Bits()))

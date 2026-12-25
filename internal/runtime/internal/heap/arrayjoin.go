@@ -213,7 +213,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	poll.BeforeAllocBytes(r, sepBytes)
 	est := int64(n)*4 + sepBytes
 	//ekuma:bounded-narrow checked est against MaxStringLength and poll.Interval
-	//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
+	//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
 	b.Grow(int(min(est, poll.Interval)))
 	var pace poll.Pacer
 	var buf [32]byte
@@ -224,7 +224,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 					return Value{}, FastOverflow
 				}
-				//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
+				//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
 				b.WriteString(string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
@@ -242,7 +242,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
 				return Value{}, FastOverflow
 			}
-			//ekuma:bounded-stdlib Grow capped to poll.Interval (64 KiB)
+			//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
 			b.WriteString(string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
@@ -343,7 +343,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 				if w.k > 0 {
 					w.flush()
 				}
-				//ekuma:bounded-stdlib caller RealmJoinStrings guards len(sep) <= poll.Interval
+				//ekuma:bounded-chunk caller RealmJoinStrings guards len(sep) <= poll.Interval
 				w.sb.WriteString(string(sep))
 			}
 		}
@@ -368,7 +368,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 func growJoin(r *RealmPart, b *strings.Builder, n int64) {
 	poll.BeforeAllocBytes(r, n)
 	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
-	//ekuma:bounded-stdlib exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
+	//ekuma:bounded-chunk exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
 	b.Grow(int(n))
 }
 

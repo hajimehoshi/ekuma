@@ -344,7 +344,7 @@ func appendQuote(dst []byte, s wtf8.String) []byte {
 // without the quotes.
 func appendEscaped(dst []byte, s wtf8.String) []byte {
 	run := 0
-	//ekuma:bounded-loop only called on chunks of length <= quoteChunk (value.PollChunk/8)
+	//ekuma:bounded-chunk only called on chunks of length <= quoteChunk (value.PollChunk/8)
 	for i := 0; i < len(s); {
 		if plain[s[i]] {
 			i++

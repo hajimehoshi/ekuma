@@ -140,7 +140,7 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 		buf := poll.MakeSlice[byte](poller, len(s))
 		//ekuma:bounded-bulk guarded by len(s) <= pollStep || poller == nil
 		copy(buf[:firstUpper], s[:firstUpper])
-		//ekuma:bounded-loop unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
+		//ekuma:bounded-chunk unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
 		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
 			if 'A' <= c && c <= 'Z' {
@@ -162,7 +162,7 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
 		end := i + min(pollStep, len(s)-i)
-		//ekuma:bounded-loop unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
+		//ekuma:bounded-chunk unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll
 		for pos := i; pos < end; {
 			n := min(len(tmp), end-pos)
 			for j := range n {

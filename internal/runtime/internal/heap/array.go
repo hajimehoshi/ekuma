@@ -300,7 +300,7 @@ func containsHole(elems []Value) bool {
 	if ValidateExec && len(elems) > poll.Interval {
 		panic("storage: containsHole on oversized slice")
 	}
-	//ekuma:bounded-loop helper always called on slices bounded by poll.Interval or MaxInlineObjectValues
+	//ekuma:bounded-chunk helper always called on slices bounded by poll.Interval or MaxInlineObjectValues
 	for i := range elems {
 		if elems[i].IsHole() {
 			return true

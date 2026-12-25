@@ -740,7 +740,7 @@ func growValues(p *Poller, s []Value, n int) []Value {
 	if need <= poll.Interval && int64(need) <= maxDenseValueSliceLen.Load()/4 {
 		p.ChargeAlloc(need * int(unsafe.Sizeof(Value{})))
 		// The growth of append stays well below the limit.
-		//ekuma:bounded-stdlib slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
+		//ekuma:bounded-chunk slices.Grow is limited to poll.Interval values and maxDenseValueSliceLen/4
 		return slices.Grow(s, n)
 	}
 	grown := poll.MakeSliceCap[Value](p, len(s), valueRoom(need, cap(s)+cap(s)/4))

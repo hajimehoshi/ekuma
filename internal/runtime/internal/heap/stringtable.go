@@ -58,14 +58,14 @@ type largeStringTable struct {
 
 func hashLargeStringMode[P poll.Mode](p P, s wtf8.String) uint64 {
 	if !poll.Enabled[P]() {
-		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs) or chunks <= poll.Chunk
+		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs)
 		return maphash.String(largeStringSeed, string(s))
 	}
 	if len(s) <= poll.Chunk {
 		if len(s) >= poll.WorkThreshold {
 			poll.Work(p, len(s))
 		}
-		//ekuma:bounded-stdlib unpolled only for poll.Noop (context-free APIs) or chunks <= poll.Chunk
+		//ekuma:bounded-chunk chunks <= poll.Chunk with poll.Work above
 		return maphash.String(largeStringSeed, string(s))
 	}
 	var h maphash.Hash

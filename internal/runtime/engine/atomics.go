@@ -448,7 +448,7 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, 
 		*sequence = lists.Sequence()
 	}
 	ws := lists.RemoveThrough(byteIndex, count, *sequence)
-	//ekuma:bounded-loop bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock
+	//ekuma:bounded-chunk bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock
 	for _, w := range ws {
 		w.Data.claimed.Store(true)
 		if w.Data.done != nil {

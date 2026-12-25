@@ -479,7 +479,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 	}
 	if q.discard {
 		lastStart, next := firstStart, firstEnd
-		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+		//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 		for {
 			gap = literalByteIndex(text[next:], literal, sticky)
 			if gap < 0 {
@@ -509,7 +509,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		out := append(buf[:0], text[:firstStart]...)
 		out = append(out, rep...)
 		var overflow bool
-		//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+		//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 		for {
 			lastStart = next + gap
 			if len(out)+(lastStart-next)+len(rep) > len(buf) {
@@ -540,7 +540,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		b.Grow(max(literalReplaceCapacity(len(text), len(literal), len(rep)), len(out)+len(text)-next))
 		b.Write(out)
 		if overflow {
-			//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+			//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 			for {
 				lastStart = next + gap
 				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
@@ -567,7 +567,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 	b.WriteString(string(text[:firstStart]))
 	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 	b.WriteString(string(rep))
-	//ekuma:bounded-loop bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
+	//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 	for {
 		lastStart = next + gap
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)

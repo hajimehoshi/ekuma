@@ -94,7 +94,7 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 		return ""
 	}
 	if !poll.Enabled[P]() {
-		//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
+		//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 		return S(strings.Clone(string(s)))
 	}
 	if len(s) <= poll.Chunk {
@@ -105,14 +105,14 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 	}
 	p.Poll()
 	var b strings.Builder
-	//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
+	//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 	b.Grow(len(s))
 	for len(s) > poll.Chunk {
 		b.WriteString(string(s[:poll.Chunk]))
 		s = s[poll.Chunk:]
 		p.Poll()
 	}
-	//ekuma:bounded-stdlib strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
+	//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
 	b.WriteString(string(s))
 	return S(b.String())
 }
@@ -443,7 +443,7 @@ func lenChunk(s String) int {
 	// Every byte except a continuation byte starts a code point,
 	// and a four-byte sequence is two code units.
 	n := len(s)
-	//ekuma:bounded-loop measures UTF-16 length of a single chunk (<= pollChunk)
+	//ekuma:bounded-chunk measures UTF-16 length of a single chunk (<= pollChunk)
 	for len(s) >= 8 {
 		w := word(s)
 		s = s[8:]
@@ -456,7 +456,7 @@ func lenChunk(s String) int {
 		leads := w & (w >> 1) & (w >> 2) & (w >> 3) & 0x1010101010101010
 		n += bits.OnesCount64(leads) - bits.OnesCount64(continuations)
 	}
-	//ekuma:bounded-loop measures UTF-16 length of a single chunk (<= pollChunk)
+	//ekuma:bounded-chunk measures UTF-16 length of a single chunk (<= pollChunk)
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if b&0xC0 == 0x80 {
@@ -1500,7 +1500,7 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 	copiesPerChunk := min(rem, max(1, pollChunk/len(s)))
 	chunk := s
 	if copiesPerChunk > 1 {
-		//ekuma:bounded-stdlib builds repeated chunk bounded by pollChunk
+		//ekuma:bounded-chunk builds repeated chunk bounded by pollChunk
 		chunk = String(strings.Repeat(string(s), copiesPerChunk))
 	}
 	for rem >= copiesPerChunk {

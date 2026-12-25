@@ -220,7 +220,7 @@ func (b *stackText) add(poller poll.Poller, s string) {
 		s = s[poll.Interval:]
 		poller.Poll()
 	}
-	//ekuma:bounded-stdlib chunks WriteString to <= poll.Interval with polling and enforces remaining limit
+	//ekuma:bounded-chunk chunks WriteString to <= poll.Interval with polling and enforces remaining limit
 	b.out.WriteString(s)
 }
 

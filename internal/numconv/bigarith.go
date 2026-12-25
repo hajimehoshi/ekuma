@@ -135,7 +135,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 		if bytes := int(total) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
 			poll.Work(poller, bytes)
 		}
-		//ekuma:bounded-stdlib input words plus whole shift words <= poll.Interval, at most one carry word
+		//ekuma:bounded-chunk input words plus whole shift words <= poll.Interval, at most one carry word
 		return z.Lsh(x, n)
 	}
 	if len(words) == 0 {
@@ -166,7 +166,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 		if bytes := len(words) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
 			poll.Work(poller, bytes)
 		}
-		//ekuma:bounded-stdlib input <= poll.Interval words
+		//ekuma:bounded-chunk input <= poll.Interval words
 		return z.Rsh(x, n)
 	}
 	callPoll(poller)

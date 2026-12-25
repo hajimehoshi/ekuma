@@ -531,7 +531,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.shape = s
 		from.copySlotsInto(buf[:ns], ns)
 		o.initSlots(buf[:ns])
-		//ekuma:bounded-stdlib guarded by ne <= poll.Interval
+		//ekuma:bounded-chunk guarded by ne <= poll.Interval
 		o.packNums(slices.Clone(nums))
 		return o, true
 	}
@@ -640,7 +640,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 	}
 	r.Poller.ChargeWork(ne)
 	allNums := true
-	//ekuma:bounded-loop guarded by ne <= poll.Interval
+	//ekuma:bounded-chunk guarded by ne <= poll.Interval
 	for _, v := range fromElems {
 		if v.o != numberObject {
 			if v.o == holeObject {

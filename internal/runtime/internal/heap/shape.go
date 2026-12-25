@@ -847,7 +847,7 @@ func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 		return true
 	}
 	changed := false
-	//ekuma:bounded-loop guarded by s.count <= poll.Interval
+	//ekuma:bounded-chunk guarded by s.count <= poll.Interval
 	for k, p := range s.table {
 		if k.class == ClassPrivateName {
 			continue

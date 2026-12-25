@@ -117,7 +117,7 @@ func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) boo
 		xs, ys = xs[words:], ys[words:]
 	}
 	b.Charge(poller, len(xs)*(bits.UintSize/8))
-	//ekuma:bounded-stdlib compares at most poll.Interval bytes per call to slices.Equal
+	//ekuma:bounded-chunk compares at most poll.Interval bytes per call to slices.Equal
 	return slices.Equal(xs, ys)
 }
 

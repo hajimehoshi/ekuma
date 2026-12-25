@@ -171,7 +171,7 @@ func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V]) {
 	}
 	t.peak = max(t.peak, len(t.entries))
 	var scanned int
-	//ekuma:bounded-loop scans at most sweptTableBoundedSweepMax (poll.Interval) entries per unpolled step
+	//ekuma:bounded-chunk scans at most sweptTableBoundedSweepMax (poll.Interval) entries per unpolled step
 	for k, r := range t.entries {
 		if r.strong != nil {
 			t.entries[k] = sweptRef[V]{weak: weak.Make(r.strong)}

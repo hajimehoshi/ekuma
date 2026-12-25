@@ -586,7 +586,7 @@ func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
 		text = text[poll.Interval:]
 		poller.Poll()
 	}
-	//ekuma:bounded-stdlib chunks WriteString to <= poll.Interval with polling between chunks
+	//ekuma:bounded-chunk chunks WriteString to <= poll.Interval with polling between chunks
 	b.WriteString(text)
 }
 
@@ -1211,7 +1211,7 @@ func appendStringPart(cx *engine.ExecutionContext, parts []value.Value, length i
 // unitStrings sets the elements of out to the strings of the code units of s from the index start
 // on.
 func unitStrings(cx *engine.ExecutionContext, out []value.Value, s value.Value, start int) {
-	//ekuma:bounded-loop caller chunks len(out) <= poll.Interval and calls cx.Poll() between chunks
+	//ekuma:bounded-chunk caller chunks len(out) <= poll.Interval and calls cx.Poll() between chunks
 	for i := range out {
 		out[i] = cx.UnitString(s.UnitAt(cx, start+i))
 	}

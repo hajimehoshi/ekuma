@@ -26,10 +26,10 @@ func (ag *agent) execFast(stop int, fp *heap.FuncProto, pc int, regs []heap.Valu
 	backedgeBudget := 1
 	var backedgeTarget int
 outer:
-	//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+	//ekuma:bounded-loop bytecode dispatch loop polling on backedges
 	for {
 		code := fp.Code()
-		//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+		//ekuma:bounded-loop bytecode dispatch loop polling on backedges
 		for {
 			if validateExec {
 				ag.checkStep(fp, pc, slices.Clip(regs))
@@ -357,7 +357,7 @@ outer:
 								}
 								if count-int(n) < poll.WorkThreshold && heap.ObjectRaw(o).Ext() == nil && !heap.ObjectRaw(o).ElemsShared() &&
 									!heap.ElemsStorageOversized(int(n), room) {
-									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+									//ekuma:bounded-chunk bounded by poll.WorkThreshold; execFast yields on backedge interrupts
 									for j := int(n); j < count; j++ {
 										if e := heap.ObjectRaw(o).Elem(j); !e.IsHole() && !e.IsNumber() && !e.IsUndefined() {
 											heap.ObjectRaw(o).SetElem(j, heap.Value{})
@@ -1489,7 +1489,7 @@ outer:
 												p[7] = byte(data >> 56)
 											} else {
 												p := dst[old : old+n]
-												//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+												//ekuma:bounded-loop bounded by shortstrings.MaxBytes (8)
 												for k := range p {
 													p[k] = byte(data)
 													data >>= 8
@@ -1501,7 +1501,7 @@ outer:
 									} else if heap.ObjectIsKnownASCII(bo) && n <= 16 {
 										ys := heap.ObjectRawString(bo)
 										p := sb.Extend(old + n)[old : old+n]
-										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+										//ekuma:bounded-loop bounded by 16
 										for k := range p {
 											p[k] = ys[k]
 										}
@@ -1549,7 +1549,7 @@ outer:
 										p[6] = byte(data >> 48)
 										p[7] = byte(data >> 56)
 									} else {
-										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+										//ekuma:bounded-loop bounded by shortstrings.MaxBytes (8)
 										for k := range p {
 											p[k] = byte(data)
 											data >>= 8
@@ -1566,7 +1566,7 @@ outer:
 							} else if heap.ObjectIsKnownASCII(bo) && n <= 16 {
 								ys := heap.ObjectRawString(bo)
 								p := d.Buf()[off : off+n]
-								//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+								//ekuma:bounded-loop bounded by 16
 								for k := range p {
 									p[k] = ys[k]
 								}
@@ -2961,7 +2961,7 @@ outer:
 								} else if h = heap.ObjectShape(h).Proto(); h == heap.ValueRawObject(p) {
 									r = true
 								} else if h != nil {
-									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or execFastProtoWalkLimit
+									//ekuma:bounded-loop bounded by execFastProtoWalkLimit
 									for steps := 1; ; steps++ {
 										if steps >= execFastProtoWalkLimit {
 											known = false
@@ -3563,13 +3563,13 @@ outer:
 								}
 								if extraBase >= 0 {
 									argBase := base - argc
-									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+									//ekuma:bounded-loop bounded by compiled function parameter count
 									for j := range c.Nparams() {
 										ag.stack[base+j] = ag.stack[argBase+j]
 									}
 								}
 								if from, to := c.FirstCleared(argc), c.Nclear(); from < to {
-									//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+									//ekuma:bounded-loop bounded by compiled function register count
 									for j := from; j < to; j++ {
 										if !ag.stack[base+j].IsUndefined() {
 											ag.stack[base+j] = heap.Value{}
@@ -4963,7 +4963,7 @@ outer:
 										ag.stack[base] = regs[argReg]
 									}
 									if from, to := c.FirstCleared(1), c.Nclear(); from < to {
-										//ekuma:bounded-loop bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval
+										//ekuma:bounded-loop bounded by compiled function register count
 										for j := from; j < to; j++ {
 											if !ag.stack[base+j].IsUndefined() {
 												ag.stack[base+j] = heap.Value{}

@@ -251,7 +251,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 	if end < i {
 		for i > end && i < int64(len(elems)) {
 			stop := max(end, (i&^(poll.Interval-1))-1)
-			//ekuma:bounded-loop inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+			//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
 			for ; i > stop; i-- {
 				e := elems[i]
 				if e.IsHole() {
@@ -272,7 +272,7 @@ func RealmSearchElements(r *RealmPart, o *Object, i, end int64, target Value, sa
 	}
 	for i < end && i < int64(len(elems)) {
 		stop := min(end, int64(len(elems)), (i|(poll.Interval-1))+1)
-		//ekuma:bounded-loop inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+		//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
 		for ; i < stop; i++ {
 			e := elems[i]
 			if e.IsHole() {
@@ -1113,7 +1113,7 @@ func nextDenseIndex(r *RealmPart, h *Object, i, end int64) int64 {
 		// The caller continues from there.
 		j, n = stop, stop
 	}
-	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
+	//ekuma:bounded-chunk bounded by poll.Interval per call; caller polls between calls
 	for k := i; k < n; k++ {
 		if !elems[k].IsHole() {
 			r.ChargeWork(searchWork(k - i + 1))
@@ -1145,7 +1145,7 @@ func prevDenseIndex(r *RealmPart, h *Object, i, end int64) int64 {
 	}
 	start := k
 	j := max(end, k-poll.Interval, -1)
-	//ekuma:bounded-loop bounded by poll.Interval per call; caller polls between calls
+	//ekuma:bounded-chunk bounded by poll.Interval per call; caller polls between calls
 	for ; k > j; k-- {
 		if !elems[k].IsHole() {
 			r.ChargeWork(searchWork(start - k + 1))

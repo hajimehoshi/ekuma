@@ -331,42 +331,42 @@ func (r *RealmPart) copyTypedArrayRange(dst []Value, t *TypedArray, k, end int) 
 	limit := min(end, avail)
 	switch t.elemType {
 	case element.Uint8, element.Uint8Clamped:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(b[i]))
 		}
 	case element.Int8:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(int8(b[i])))
 		}
 	case element.Uint16:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
 		}
 	case element.Int16:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
 		}
 	case element.Uint32:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
 		}
 	case element.Int32:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
 		}
 	case element.Float64:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
 		}
 	default:
-		//ekuma:bounded-loop chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from CopyTypedArrayTo with runs <= poll.Interval
 		for i := k; i < limit; i++ {
 			dst[i], _ = SpaceElementFromBytes(r.Space, t.elemType, b[i*size:])
 		}
@@ -425,7 +425,7 @@ func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) 
 	elems := src.valueElems()
 	end := min(limit, len(elems))
 	var wrote int
-	//ekuma:bounded-loop chunk helper called only from StoreTypedArrayNumbers with runs <= poll.Interval
+	//ekuma:bounded-chunk chunk helper called only from StoreTypedArrayNumbers with runs <= poll.Interval
 	for k := i; k < end; k++ {
 		e := elems[k]
 		if e.IsHole() || !e.IsNumber() {
@@ -444,13 +444,13 @@ func storeInt32SliceToTypedArray(dst []byte, typ element.Type, vals []int32) {
 	switch typ {
 	case element.Int8, element.Uint8:
 		_ = dst[len(vals)-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			dst[i] = byte(v)
 		}
 	case element.Uint8Clamped:
 		_ = dst[len(vals)-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			if v <= 0 {
 				dst[i] = 0
@@ -462,31 +462,31 @@ func storeInt32SliceToTypedArray(dst []byte, typ element.Type, vals []int32) {
 		}
 	case element.Int16, element.Uint16:
 		_ = dst[len(vals)*2-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			binary.LittleEndian.PutUint16(dst[i*2:], uint16(v))
 		}
 	case element.Int32, element.Uint32:
 		_ = dst[len(vals)*4-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(dst[i*4:], uint32(v))
 		}
 	case element.Float16:
 		_ = dst[len(vals)*2-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			binary.LittleEndian.PutUint16(dst[i*2:], numconv.Float16Bits(float64(v)))
 		}
 	case element.Float32:
 		_ = dst[len(vals)*4-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(float32(v)))
 		}
 	case element.Float64:
 		_ = dst[len(vals)*8-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, v := range vals {
 			binary.LittleEndian.PutUint64(dst[i*8:], math.Float64bits(float64(v)))
 		}
@@ -500,7 +500,7 @@ func storeFloat64SliceToTypedArray(dst []byte, typ element.Type, vals []float64)
 	switch typ {
 	case element.Int8, element.Uint8:
 		_ = dst[len(vals)-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			if f >= -2147483648 && f <= 2147483647 {
 				dst[i] = byte(int32(f))
@@ -510,13 +510,13 @@ func storeFloat64SliceToTypedArray(dst []byte, typ element.Type, vals []float64)
 		}
 	case element.Uint8Clamped:
 		_ = dst[len(vals)-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			dst[i] = numconv.ToUint8Clamp(f)
 		}
 	case element.Int16, element.Uint16:
 		_ = dst[len(vals)*2-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			if f >= -2147483648 && f <= 2147483647 {
 				binary.LittleEndian.PutUint16(dst[i*2:], uint16(int32(f)))
@@ -526,7 +526,7 @@ func storeFloat64SliceToTypedArray(dst []byte, typ element.Type, vals []float64)
 		}
 	case element.Int32, element.Uint32:
 		_ = dst[len(vals)*4-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			if f >= -2147483648 && f <= 2147483647 {
 				binary.LittleEndian.PutUint32(dst[i*4:], uint32(int32(f)))
@@ -536,19 +536,19 @@ func storeFloat64SliceToTypedArray(dst []byte, typ element.Type, vals []float64)
 		}
 	case element.Float16:
 		_ = dst[len(vals)*2-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			binary.LittleEndian.PutUint16(dst[i*2:], numconv.Float16Bits(f))
 		}
 	case element.Float32:
 		_ = dst[len(vals)*4-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(float32(f)))
 		}
 	case element.Float64:
 		_ = dst[len(vals)*8-1]
-		//ekuma:bounded-loop chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
+		//ekuma:bounded-chunk chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval
 		for i, f := range vals {
 			binary.LittleEndian.PutUint64(dst[i*8:], math.Float64bits(f))
 		}

@@ -152,7 +152,7 @@ const pollStep = 1 << 16
 
 func indexDot(poller poll.Poller, s string) int {
 	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
+		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
 		return strings.IndexByte(s, '.')
 	}
 	for i, end := range poll.Ranges(poller, len(s), pollStep) {
@@ -165,7 +165,7 @@ func indexDot(poller poll.Poller, s string) int {
 
 func trimLeftZeros(poller poll.Poller, s string) string {
 	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
+		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
 		return strings.TrimLeft(s, "0")
 	}
 	i := 0
@@ -183,13 +183,13 @@ func trimLeftZeros(poller poll.Poller, s string) string {
 
 func trimRightZeros(poller poll.Poller, s string) string {
 	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-stdlib chunked by pollChunk (64 KiB)
+		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
 		return strings.TrimRight(s, "0")
 	}
 	i := len(s)
 	for {
 		start := max(0, i-pollStep)
-		//ekuma:bounded-loop inner loop scans at most pollStep bytes per poll in outer loop
+		//ekuma:bounded-chunk inner loop scans at most pollStep bytes per poll in outer loop
 		for i > start && s[i-1] == '0' {
 			i--
 		}
