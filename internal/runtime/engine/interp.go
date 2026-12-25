@@ -2498,7 +2498,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 				} else {
 				}
-				if r := info.Realm(); r != nil {
+				if r := info.Realm(); r == ag.active.realmPart {
 					switch f {
 					case heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototypeCall):
 						if callThis.IsCallable() {

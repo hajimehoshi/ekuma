@@ -1144,3 +1144,255 @@ func TestCrossRealmErrorDoesNotRetainDisposableRealm(t *testing.T) {
 		}
 	})
 }
+
+func TestCrossRealmNonTailCallAndApply(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("TypeErrorRealm", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			runInTarget bool
+			src         string
+		}{
+			{
+				name: "ApplyRevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.apply.call(rev.proxy, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "CallRevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.call.call(rev.proxy, null); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "ApplyNonCallableApplyTrap",
+				src: `
+					const p = new Proxy(() => {}, { apply: 42 });
+					let err = null;
+					try { target.Function.prototype.apply.call(p, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "CallNonCallableApplyTrap",
+				src: `
+					const p = new Proxy(() => {}, { apply: 42 });
+					let err = null;
+					try { target.Function.prototype.call.call(p, null, 1); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "ApplyBound0RevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					const b = rev.proxy.bind(null);
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.apply.call(b, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "CallBound0RevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					const b = rev.proxy.bind(null);
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.call.call(b, null); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "ApplyBound1RevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					const b = rev.proxy.bind(null, 1);
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.apply.call(b, null, [2]); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "CallBound1RevokedProxy",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					const b = rev.proxy.bind(null, 1);
+					rev.revoke();
+					let err = null;
+					try { target.Function.prototype.call.call(b, null, 2); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "ApplyBound0NonCallableTrap",
+				src: `
+					const p = new Proxy(() => {}, { apply: 42 });
+					const b = p.bind(null);
+					let err = null;
+					try { target.Function.prototype.apply.call(b, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "CallBound1NonCallableTrap",
+				src: `
+					const p = new Proxy(() => {}, { apply: 42 });
+					const b = p.bind(null, 1);
+					let err = null;
+					try { target.Function.prototype.call.call(b, null, 2); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name: "ChainedCallToCrossRealmApply",
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					rev.revoke();
+					let err = null;
+					try { Function.prototype.call.call(target.Function.prototype.apply, rev.proxy, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+			{
+				name:        "ReverseDirectionApplyRevokedProxy",
+				runInTarget: true,
+				src: `
+					const rev = Proxy.revocable(() => {}, {});
+					rev.revoke();
+					let err = null;
+					try { caller.Function.prototype.apply.call(rev.proxy, null, []); } catch (e) { err = e; }
+					err;
+				`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				r1 := vm.InitialRealm()
+				r2 := vm.NewRealm()
+				if err := r1.Global().Set(ctx, "target", r2.Global()); err != nil {
+					t.Fatal(err)
+				}
+				if err := r2.Global().Set(ctx, "caller", r1.Global()); err != nil {
+					t.Fatal(err)
+				}
+				execRealm, wantRealm := r1, r2
+				if tc.runInTarget {
+					execRealm, wantRealm = r2, r1
+				}
+				v, err := runScriptInRealm(ctx, execRealm, tc.name+".js", tc.src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertErrorRealmAndType(t, ctx, v, wantRealm, "TypeError")
+			})
+		}
+	})
+
+	t.Run("ProxyApplyTrapArgArrayRealm", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "ApplyDirectProxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					target.Function.prototype.apply.call(p, null, [1, 2]);
+					seen;
+				`,
+			},
+			{
+				name: "CallDirectProxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					target.Function.prototype.call.call(p, null, 1, 2);
+					seen;
+				`,
+			},
+			{
+				name: "ApplyBound0Proxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					const b = p.bind(null);
+					target.Function.prototype.apply.call(b, null, [1, 2]);
+					seen;
+				`,
+			},
+			{
+				name: "CallBound0Proxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					const b = p.bind(null);
+					target.Function.prototype.call.call(b, null, 1, 2);
+					seen;
+				`,
+			},
+			{
+				name: "ApplyBound1Proxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					const b = p.bind(null, 0);
+					target.Function.prototype.apply.call(b, null, [1, 2]);
+					seen;
+				`,
+			},
+			{
+				name: "CallBound1Proxy",
+				src: `
+					let seen = null;
+					const p = new Proxy(() => {}, { apply(_t, _this, args) { seen = args; } });
+					const b = p.bind(null, 0);
+					target.Function.prototype.call.call(b, null, 1, 2);
+					seen;
+				`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				r1 := vm.InitialRealm()
+				r2 := vm.NewRealm()
+				if err := r1.Global().Set(ctx, "target", r2.Global()); err != nil {
+					t.Fatal(err)
+				}
+				argArray, err := runScriptInRealm(ctx, r1, tc.name+".js", tc.src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertErrorRealmAndType(t, ctx, argArray, r2, "Array")
+				r1Array, err := r1.Global().Get(ctx, "Array")
+				if err != nil {
+					t.Fatal(err)
+				}
+				inR1, err := argArray.InstanceOf(ctx, r1Array)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if inR1 {
+					t.Error("argArray is unexpectedly an instance of r1.Array")
+				}
+			})
+		}
+	})
+}
