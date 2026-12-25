@@ -1276,6 +1276,7 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 
 		// 1. Poisoning & Discard confinement in package ekuma.
 		discardAllow := map[string]bool{
+			"ekuma.VM.callHost":       true,
 			"ekuma.VM.checkReentry":   true,
 			"ekuma.VM.initIfNeeded":   true,
 			"ekuma.VM.run":            true,

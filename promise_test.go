@@ -1091,3 +1091,160 @@ func TestPromiseCombinatorReleasesContinuationData(t *testing.T) {
 	}
 	runtime.KeepAlive(&vm)
 }
+
+type panicOnError struct {
+	hook func()
+}
+
+func (e panicOnError) Error() string {
+	if e.hook != nil {
+		e.hook()
+	}
+	panic("host Error() panic")
+}
+
+type panicOnAs struct {
+	hook func()
+}
+
+func (panicOnAs) Error() string { return "panicOnAs" }
+
+func (e panicOnAs) As(any) bool {
+	if e.hook != nil {
+		e.hook()
+	}
+	panic("host As() panic")
+}
+
+type panicOnUnwrap struct {
+	hook func()
+}
+
+func (panicOnUnwrap) Error() string { return "panicOnUnwrap" }
+
+func (e panicOnUnwrap) Unwrap() error {
+	if e.hook != nil {
+		e.hook()
+	}
+	panic("host Unwrap() panic")
+}
+
+func TestPromiseResolverRejectHostErrorPanicPoisonsVM(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name      string
+		makeError func(vm *ekuma.VM) error
+		wantPanic string
+	}{
+		{
+			name: "Error",
+			makeError: func(*ekuma.VM) error {
+				return panicOnError{}
+			},
+			wantPanic: "host Error() panic",
+		},
+		{
+			name: "As",
+			makeError: func(*ekuma.VM) error {
+				return panicOnAs{}
+			},
+			wantPanic: "host As() panic",
+		},
+		{
+			name: "Unwrap",
+			makeError: func(*ekuma.VM) error {
+				return panicOnUnwrap{}
+			},
+			wantPanic: "host Unwrap() panic",
+		},
+		{
+			name: "ReentrantMutateThenPanic",
+			makeError: func(vm *ekuma.VM) error {
+				return panicOnUnwrap{
+					hook: func() {
+						if _, err := runScript(ctx, vm, "mutate.js", "globalThis.mutated = true"); err != nil {
+							t.Errorf("reentrant script failed: %v", err)
+						}
+					},
+				}
+			},
+			wantPanic: "host Unwrap() panic",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			_, res := vm.NewPromise()
+
+			var gotPanic any
+			func() {
+				defer func() { gotPanic = recover() }()
+				_ = res.Reject(ctx, tc.makeError(&vm))
+			}()
+			if gotPanic != tc.wantPanic {
+				t.Errorf("Reject panic = %v, want %q", gotPanic, tc.wantPanic)
+			}
+
+			var poisoned any
+			func() {
+				defer func() { poisoned = recover() }()
+				_, _ = runScript(ctx, &vm, "after.js", "1 + 1")
+			}()
+			if poisoned == nil {
+				t.Error("VM remained usable after host error method panicked in PromiseResolver.Reject")
+			}
+		})
+	}
+}
+
+func TestPromiseResolverRejectValidationPanicKeepsVMUsable(t *testing.T) {
+	ctx := t.Context()
+	var vm, other ekuma.VM
+	foreignVal, err := runScript(ctx, &other, "foreign.js", `({ x: 1 })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignSE := &ekuma.ScriptError{
+		Value: foreignVal,
+	}
+
+	cases := []struct {
+		name string
+		arg  any
+	}{
+		{
+			name: "ForeignValue",
+			arg:  foreignVal,
+		},
+		{
+			name: "NestedForeignValue",
+			arg:  []any{foreignVal},
+		},
+		{
+			name: "DirectForeignScriptError",
+			arg:  foreignSE,
+		},
+		{
+			name: "WrappedForeignScriptError",
+			arg:  fmt.Errorf("wrap: %w", foreignSE),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, res := vm.NewPromise()
+			var gotPanic any
+			func() {
+				defer func() { gotPanic = recover() }()
+				_ = res.Reject(ctx, tc.arg)
+			}()
+			if gotPanic == nil {
+				t.Errorf("Reject(%s) did not panic", tc.name)
+			}
+			if got := run(t, &vm, "1 + 1"); got != "2" {
+				t.Errorf("VM after validation panic: 1 + 1 = %q, want %q", got, "2")
+			}
+		})
+	}
+}

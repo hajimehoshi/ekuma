@@ -785,7 +785,14 @@ func (vm *VM) currentCtx() context.Context {
 // callHost invokes a host callback with the active context and enforces post-callback
 // interruption propagation.
 func (vm *VM) callHost(f func(ctx context.Context)) {
+	var returned bool
+	defer func() {
+		if !returned && vm.e != nil && !vm.e.Running() {
+			vm.e.Discard()
+		}
+	}()
 	f(vm.currentCtx())
+	returned = true
 	if vm.e == nil {
 		return
 	}
