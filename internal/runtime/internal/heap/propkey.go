@@ -211,24 +211,30 @@ func IsCanonicalNumericString(key *Object) bool {
 	return numconv.NumberToString(numconv.StringToNumber(poll.Bounded, s)) == s
 }
 
-// AppendIndexRun appends the keys of the indices from i up to j to keys.
-func AppendIndexRun(keys []PropKey, i, j int) []PropKey {
-	//ekuma:bounded-loop chunk helper called only with runs bounded by poll.Interval
-	for ; i < j; i++ {
-		keys = append(keys, IndexKey(uint32(i)))
+// AppendIndexKeys appends the keys of the indices from 0 up to n to keys,
+// polling poller between chunks.
+func AppendIndexKeys(poller poll.Poller, keys []PropKey, n int) []PropKey {
+	for i, end := range poll.Ranges(poller, n, poll.Interval) {
+		for j := i; j < end; j++ {
+			keys = append(keys, IndexKey(uint32(j)))
+		}
 	}
 	return keys
 }
 
-// AppendElemRun appends the keys of the elements of o from start to end to keys.
-func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
+// AppendElemKeys appends the keys of the elements of o to keys,
+// polling poller between chunks.
+func AppendElemKeys(poller poll.Poller, keys []PropKey, o *Object) []PropKey {
+	n := ObjectElemCount(o)
 	if o.isPacked() {
-		return AppendIndexRun(keys, start, end)
+		return AppendIndexKeys(poller, keys, n)
 	}
-	//ekuma:bounded-loop chunk helper called only with runs bounded by poll.Interval
-	for i, e := range o.valueElems()[start:end] {
-		if !e.IsHole() {
-			keys = append(keys, IndexKey(uint32(start+i)))
+	elems := o.valueElems()
+	for start, end := range poll.Ranges(poller, n, poll.Interval) {
+		for i, e := range elems[start:end] {
+			if !e.IsHole() {
+				keys = append(keys, IndexKey(uint32(start+i)))
+			}
 		}
 	}
 	return keys
@@ -237,7 +243,7 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 // appendEnumerableNames appends the enumerable string keys among names, which are keys of the
 // private shape s, to keys.
 func appendEnumerableNames(keys []PropKey, s *Shape, names []*Object) []PropKey {
-	//ekuma:bounded-loop chunk helper called only with slices bounded by poll.Interval
+	//ekuma:bounded-chunk chunk helper called only with slices bounded by poll.Interval
 	for _, k := range names {
 		if k != nil && k.kind == KindString && s.table[k].flags&FlagEnumerable != 0 {
 			keys = append(keys, NamedKey(k))

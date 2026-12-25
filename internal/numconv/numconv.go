@@ -742,16 +742,19 @@ var (
 // ParseSmallBigInt parses a decimal BigInt string of at most 18 digits (with optional ASCII
 // whitespace and sign) directly into an int64 without heap allocation. It reports false for
 // strings that need the general [StringToBigInt] path.
-func ParseSmallBigInt(str wtf8.String) (int64, bool) {
+func ParseSmallBigInt(poller poll.Poller, str wtf8.String) (int64, bool) {
 	if len(str) > poll.Interval {
 		return 0, false
 	}
+	if len(str) >= poll.WorkThreshold {
+		poll.Work(poller, len(str))
+	}
 	i, j := 0, len(str)
-	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
+	//ekuma:bounded-chunk guarded by len(str) <= poll.Interval with poll.Work above
 	for i < j && (str[i] == ' ' || str[i] == '\t' || str[i] == '\n' || str[i] == '\r') {
 		i++
 	}
-	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
+	//ekuma:bounded-chunk guarded by len(str) <= poll.Interval with poll.Work above
 	for j > i && (str[j-1] == ' ' || str[j-1] == '\t' || str[j-1] == '\n' || str[j-1] == '\r') {
 		j--
 	}
@@ -770,7 +773,7 @@ func ParseSmallBigInt(str wtf8.String) (int64, bool) {
 		return 0, false
 	}
 	var u uint64
-	//ekuma:bounded-loop guarded by len(str) <= poll.Interval and digit count <= 18
+	//ekuma:bounded-loop guarded by j-i <= 18
 	for k := i; k < j; k++ {
 		c := str[k]
 		if c < '0' || c > '9' {

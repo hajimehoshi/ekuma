@@ -1427,10 +1427,7 @@ func (cx *ExecutionContext) appendKey(keys []heap.PropKey, k heap.PropKey) []hea
 // appendIndexKeys appends the keys of the indices from 0 up to n to keys, checking for an
 // interruption while it appends many.
 func (cx *ExecutionContext) appendIndexKeys(keys []heap.PropKey, n int) []heap.PropKey {
-	for i, end := range poll.Ranges(cx, n, poll.Interval) {
-		keys = heap.AppendIndexRun(keys, i, end)
-	}
-	return keys
+	return heap.AppendIndexKeys(cx, keys, n)
 }
 
 // appendElemKeys appends the keys of the elements of o to keys, checking for an
@@ -1446,10 +1443,7 @@ func (cx *ExecutionContext) appendElemKeys(keys []heap.PropKey, o *heap.Object) 
 		}
 		return keys
 	}
-	for i, end := range poll.Ranges(cx, heap.ObjectElemCount(o), poll.Interval) {
-		keys = heap.AppendElemRun(keys, o, i, end)
-	}
-	return keys
+	return heap.AppendElemKeys(cx, keys, o)
 }
 
 // EnumerableOwnKeys implements EnumerableOwnProperties with the kind key.

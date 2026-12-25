@@ -275,7 +275,7 @@ func (cx *ExecutionContext) ToBigInt(v heap.Value) heap.Value {
 		return cx.NewBigIntInt64(1)
 	case heap.KindString:
 		s := p.String()
-		if n, ok := numconv.ParseSmallBigInt(s); ok {
+		if n, ok := numconv.ParseSmallBigInt(cx, s); ok {
 			return cx.NewBigIntInt64(n)
 		}
 		i, err := numconv.StringToBigInt(cx, s, cx.bigIntParseLimit())

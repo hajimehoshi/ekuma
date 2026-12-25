@@ -1091,3 +1091,34 @@ func TestPow2OverflowGuards(t *testing.T) {
 		t.Error("Pow2WordCount((1<<29)+1, 4, 32, 1<<28) succeeded, want false")
 	}
 }
+
+type workDebtPoller struct {
+	charged int
+	polls   int
+}
+
+func (p *workDebtPoller) Poll() {
+	p.polls++
+}
+
+func (p *workDebtPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	if p.charged >= poll.Interval {
+		p.charged %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestParseSmallBigIntChargesWork(t *testing.T) {
+	padded := wtf8.String(strings.Repeat(" ", poll.WorkThreshold) + "42")
+	var p workDebtPoller
+	for range poll.Interval/len(padded) + 1 {
+		got, ok := numconv.ParseSmallBigInt(&p, padded)
+		if !ok || got != 42 {
+			t.Fatalf("ParseSmallBigInt = (%d, %v), want (42, true)", got, ok)
+		}
+	}
+	if p.polls == 0 {
+		t.Error("expected repeated ParseSmallBigInt calls on whitespace-padded strings to trigger a poll via cumulative work charging")
+	}
+}
