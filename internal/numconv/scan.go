@@ -26,30 +26,42 @@ func callPoll(poller poll.Poller) {
 // skipRadixDigits returns the end of the run of digits of the radix in s from i, calling poller
 // between the steps of a long run.
 func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
+	start := i
+	var polled bool
 	for {
 		end := i + min(scanStep, len(s)-i)
 		for i < end && DigitValue(s[i]) < radix {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i-start >= poll.WorkThreshold {
+				poll.Work(poller, i-start)
+			}
 			return i
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 
 // skipZeros returns the end of the run of zeros in s from i, calling poller between the steps of a
 // long run.
 func skipZeros(poller poll.Poller, s string, i int) int {
+	start := i
+	var polled bool
 	for {
 		end := i + min(scanStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i-start >= poll.WorkThreshold {
+				poll.Work(poller, i-start)
+			}
 			return i
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 

@@ -621,15 +621,20 @@ func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value
 	var chunk [chunkSize]byte
 	fillASCIIBytes(chunk[:unit], fill)
 	written := 0
+	var polled bool
 	for written+unit <= need {
 		if written > 0 && written&(pollChunk-1) < unit {
 			poller.Poll()
+			polled = true
 		}
 		b.Write(chunk[:unit])
 		written += unit
 	}
 	if rem := need - written; rem > 0 {
 		b.Write(chunk[:rem])
+	}
+	if !polled && need >= poll.WorkThreshold {
+		poll.Work(poller, need)
 	}
 }
 
@@ -1277,12 +1282,18 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
 				if shortstrings.ToUpperASCII(w) != w {
+					if pos == 0 && i >= poll.WorkThreshold {
+						poll.Work(cx, i)
+					}
 					return i
 				}
 			}
 			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; i < end; i++ {
 				if c := src[i]; c >= 'a' && c <= 'z' {
+					if pos == 0 && i >= poll.WorkThreshold {
+						poll.Work(cx, i)
+					}
 					return i
 				}
 			}
@@ -1293,17 +1304,26 @@ func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool)
 				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
 					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
 				if shortstrings.ToLowerASCII(w) != w {
+					if pos == 0 && i >= poll.WorkThreshold {
+						poll.Work(cx, i)
+					}
 					return i
 				}
 			}
 			//ekuma:bounded-loop outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7
 			for ; i < end; i++ {
 				if c := src[i]; c >= 'A' && c <= 'Z' {
+					if pos == 0 && i >= poll.WorkThreshold {
+						poll.Work(cx, i)
+					}
 					return i
 				}
 			}
 		}
 		pos = end
+	}
+	if n <= mapChunk && n >= poll.WorkThreshold {
+		poll.Work(cx, n)
 	}
 	return -1
 }
@@ -1357,8 +1377,12 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 		mapASCIICaseBytes(buf[first:len(str)], str[first:], toUpper)
 		return cx.NewASCIIStringBytes(buf[:len(str)])
 	}
+	growCap := min(len(str), mapChunk)
+	if growCap >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(growCap))
+	}
 	var b strings.Builder
-	b.Grow(min(len(str), mapChunk))
+	b.Grow(growCap)
 	writeStringChunks(cx, &b, str[:first])
 	var chunk [1024]byte
 	var pace poll.Pacer
@@ -1535,6 +1559,9 @@ const repeatChunk = 1 << 20
 func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.String {
 	total := len(s) * count
 	if total <= repeatChunk {
+		if total >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(cx, int64(total))
+		}
 		//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
 		//ekuma:bounded-wtf8 non-pair-joining repetition of canonical WTF-8 string
 		return wtf8.String(strings.Repeat(string(s), count))

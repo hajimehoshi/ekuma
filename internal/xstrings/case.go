@@ -293,10 +293,18 @@ func mapCase(poller poll.Poller, tables *caseVersionTables, s string, start, end
 		copied = i + utf8.RuneLen(r)
 	}
 	if copied == start {
+		if poller != nil && n < pollRunes && end-start >= poll.WorkThreshold {
+			poll.Work(poller, end-start)
+		}
 		return wtf8.OwnedBackedString(s[start:end])
 	}
 	//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
 	b.WriteString(s[copied:end])
+	if poller != nil && n < pollRunes {
+		if work := max(end-start, b.Len()); work >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(poller, int64(work))
+		}
+	}
 	return wtf8.FromBuilder(poller, &b)
 }
 

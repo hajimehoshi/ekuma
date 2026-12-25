@@ -1166,6 +1166,8 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 	n := len(name) + len(msg) + 2
 	if n > poll.Chunk {
 		cx.Poll()
+	} else if n >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(n))
 	}
 	b.Grow(n)
 	b.TryWriteString(cx, name)

@@ -141,16 +141,22 @@ func QuickCheck(poller poll.Poller, ver unicodeversion.Version, form Form, s str
 func quickCheck(poller poll.Poller, t *normTable, form Form, s string) bool {
 	var last uint8
 	var n int
-	for _, r := range s {
+	for i, r := range s {
 		if n++; poller != nil && n%pollRunes == 0 {
 			poller.Poll()
 		}
 		p := t.lookup(r)
 		ccc := uint8(p)
 		if !p.quickYes(form) || ccc != 0 && ccc < last {
+			if poller != nil && n < pollRunes && i >= poll.WorkThreshold {
+				poll.Work(poller, i)
+			}
 			return false
 		}
 		last = ccc
+	}
+	if poller != nil && n < pollRunes && len(s) >= poll.WorkThreshold {
+		poll.Work(poller, len(s))
 	}
 	return true
 }
@@ -167,9 +173,15 @@ func QuickCheckRunes(poller poll.Poller, ver unicodeversion.Version, form Form, 
 		p := t.lookup(r)
 		ccc := uint8(p)
 		if !p.quickYes(form) || ccc != 0 && ccc < last {
+			if poller != nil && i < pollRunes && i >= poll.WorkThreshold {
+				poll.Work(poller, i)
+			}
 			return false
 		}
 		last = ccc
+	}
+	if poller != nil && len(rs) <= pollRunes && len(rs) >= poll.WorkThreshold {
+		poll.Work(poller, len(rs))
 	}
 	return true
 }

@@ -134,7 +134,8 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 	if maxLength == 0 {
 		return r
 	}
-	r.bytes = make([]byte, 0, min(maxLength, len(s)/4*3+3, maxInitialDecodeCap))
+	initCap := min(maxLength, len(s)/4*3+3, maxInitialDecodeCap)
+	r.bytes = poll.MakeSliceCap[byte](cx, 0, initCap)
 	values := &base64Values
 	if url {
 		values = &base64URLValues
@@ -142,13 +143,22 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 	var chunkBuf [4]int
 	chunk := chunkBuf[:0]
 	var i int
+	var polled bool
 	for {
 		var done bool
 		i, chunk, done = fromBase64Run(cx, s, i, i+decodeRun, values, lastChunkHandling, maxLength, &r, chunk)
 		if done {
+			if !polled {
+				if initCap < poll.WorkThreshold && i >= poll.WorkThreshold {
+					poll.Work(cx, i)
+				} else if i-initCap >= poll.WorkThreshold {
+					poll.Work(cx, i-initCap)
+				}
+			}
 			return r
 		}
 		cx.Poll()
+		polled = true
 	}
 }
 
@@ -289,12 +299,18 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 	s := sVal.String()
 	// A character that is not ASCII starts within the first len(s)/2 pairs of bytes, and none
 	// of its bytes is a digit.
-	r.bytes = make([]byte, 0, min(maxLength, len(s)/2, maxInitialDecodeCap))
+	initCap := min(maxLength, len(s)/2, maxInitialDecodeCap)
+	r.bytes = poll.MakeSliceCap[byte](cx, 0, initCap)
+	var polled bool
 	for r.read < len(s) && len(r.bytes) < maxLength && r.err == "" {
 		if r.read > 0 {
 			cx.Poll()
+			polled = true
 		}
 		fromHexRun(s, r.read+decodeRun, maxLength, &r)
+	}
+	if !polled && initCap < poll.WorkThreshold && r.read >= poll.WorkThreshold {
+		poll.Work(cx, r.read)
 	}
 	return r
 }
@@ -529,6 +545,8 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 	}
 	if size > poll.Interval {
 		cx.Poll()
+	} else if size >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(size))
 	}
 	var sb strings.Builder
 	//ekuma:bounded-stdlib Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk

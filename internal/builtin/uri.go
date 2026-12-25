@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -109,6 +110,7 @@ func throwURIError(cx *engine.ExecutionContext, msg string) {
 // uriEncode implements Encode. The ASCII characters in extraUnescaped are not escaped.
 func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]bool) (value.Value, bool) {
 	var i int
+	var polled bool
 	for {
 		end := min(len(s), i+uriRun)
 		i += unescapedLen(s[i:end], extraUnescaped)
@@ -116,12 +118,20 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 			break
 		}
 		cx.Poll()
+		polled = true
 	}
 	if i == len(s) {
+		if !polled && len(s) >= poll.WorkThreshold {
+			poll.Work(cx, len(s))
+		}
 		return value.Undefined, false
 	}
+	growCap := min(len(s), uriRun)
+	if !polled && growCap >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(growCap))
+	}
 	var b strings.Builder
-	b.Grow(min(len(s), uriRun))
+	b.Grow(growCap)
 	writeStringChunks(cx, &b, string(s[:i]))
 	for i < len(s) {
 		n := wtf8.ChunkEnd(s, i+uriRun)
@@ -200,8 +210,12 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return value.Undefined, false
 	}
+	growCap := min(len(s), uriRun)
+	if growCap >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(growCap))
+	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	b.Grow(min(len(s), uriRun))
+	b.Grow(growCap)
 	for i := 0; i < len(s); {
 		i = uriDecodeRun(cx, &b.Builder, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()

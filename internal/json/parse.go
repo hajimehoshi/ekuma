@@ -155,6 +155,9 @@ func releaseScratch[S ~[]E, E any](s S, maxCap int) S {
 
 func (p *Parser) fail() {
 	cx := p.cx
+	if p.pos >= poll.WorkThreshold && p.pos < value.PollChunk {
+		poll.Work(cx, p.pos)
+	}
 	if p.pos >= len(p.src) {
 		cx.ThrowSyntaxError("unexpected end of JSON input")
 	}

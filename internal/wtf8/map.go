@@ -114,6 +114,7 @@ func loneSurrogateIndex(p poll.Poller, s String) int {
 	// A surrogate is ED A0..BF xx, and a well-formed character never starts with ED followed by
 	// A0 or more.
 	var hits int
+	var polled bool
 	for i := 0; i < len(s); {
 		end := i + min(pollChunk, len(s)-i)
 		j := strings.IndexByte(string(s[i:end]), 0xED)
@@ -121,18 +122,26 @@ func loneSurrogateIndex(p poll.Poller, s String) int {
 			i = end
 			if p != nil && i < len(s) {
 				p.Poll()
+				polled = true
 			}
 			continue
 		}
 		i += j
 		if i+2 < len(s) && s[i+1] >= 0xA0 {
+			if !polled && p != nil && i >= poll.WorkThreshold {
+				poll.Work(p, i)
+			}
 			return i
 		}
 		i++
 		hits++
 		if p != nil && hits&(pollHits-1) == 0 {
 			p.Poll()
+			polled = true
 		}
+	}
+	if !polled && p != nil && len(s) >= poll.WorkThreshold {
+		poll.Work(p, len(s))
 	}
 	return len(s)
 }
