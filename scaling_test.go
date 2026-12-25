@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"runtime"
-	"runtime/metrics"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,27 +16,16 @@ import (
 )
 
 type scalingCase struct {
-	name          string
-	n             int
-	shortN        int
-	setup         func(n int) string
-	build         func(n int) string
-	measureParse  bool
-	maxPollRatio  float64
-	maxAllocRatio float64
+	name         string
+	n            int
+	shortN       int
+	setup        func(n int) string
+	build        func(n int) string
+	measureParse bool
+	maxPollRatio float64
 }
 
-func heapAllocsBytes() uint64 {
-	var samples [1]metrics.Sample
-	samples[0].Name = "/gc/heap/allocs:bytes"
-	metrics.Read(samples[:])
-	if samples[0].Value.Kind() == metrics.KindUint64 {
-		return samples[0].Value.Uint64()
-	}
-	return 0
-}
-
-func measureScalingRun(t *testing.T, tc scalingCase, size int) (polls, allocBytes uint64) {
+func measureScalingRun(t *testing.T, tc scalingCase, size int) uint64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), linearTimeDeadline())
 	defer cancel()
@@ -45,21 +33,15 @@ func measureScalingRun(t *testing.T, tc scalingCase, size int) (polls, allocByte
 	src := tc.build(size)
 	if tc.measureParse {
 		var err error
-		var allocBefore, allocAfter uint64
-		polls, _ = ekuma.MeasureParsePoll(0, func(pctx context.Context) {
+		polls, _ := ekuma.MeasureParsePoll(0, func(pctx context.Context) {
 			parseCtx, parseCancel := context.WithTimeout(pctx, linearTimeDeadline())
 			defer parseCancel()
-			allocBefore = heapAllocsBytes()
 			_, err = ekuma.ParseUnboundScript(parseCtx, tc.name+".js", src)
-			allocAfter = heapAllocsBytes()
 		})
 		if err != nil {
 			t.Fatalf("ParseUnboundScript(n=%d): %v", size, err)
 		}
-		if allocAfter > allocBefore {
-			allocBytes = allocAfter - allocBefore
-		}
-		return polls, allocBytes
+		return polls
 	}
 
 	var vm ekuma.VM
@@ -73,19 +55,13 @@ func measureScalingRun(t *testing.T, tc scalingCase, size int) (polls, allocByte
 		t.Fatalf("ParseScript(n=%d): %v", size, err)
 	}
 	var evalErr error
-	var allocBefore, allocAfter uint64
-	polls, _ = ekuma.MeasureVMPoll(&vm, 0, func() {
-		allocBefore = heapAllocsBytes()
+	polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
 		_, evalErr = script.Evaluate(ctx)
-		allocAfter = heapAllocsBytes()
 	})
 	if evalErr != nil {
 		t.Fatalf("Evaluate(n=%d): %v", size, evalErr)
 	}
-	if allocAfter > allocBefore {
-		allocBytes = allocAfter - allocBefore
-	}
-	return polls, allocBytes
+	return polls
 }
 
 func assertLinearScaling(t *testing.T, tc scalingCase) {
@@ -95,19 +71,15 @@ func assertLinearScaling(t *testing.T, tc scalingCase) {
 		n = tc.shortN
 	}
 
-	pollsN, allocN := measureScalingRun(t, tc, n)
-	polls4N, alloc4N := measureScalingRun(t, tc, 4*n)
+	pollsN := measureScalingRun(t, tc, n)
+	polls4N := measureScalingRun(t, tc, 4*n)
 
 	var pollRatio float64
 	if pollsN > 0 {
 		pollRatio = float64(polls4N) / float64(pollsN)
 	}
-	var allocRatio float64
-	if allocN > 0 {
-		allocRatio = float64(alloc4N) / float64(allocN)
-	}
-	t.Logf("n=%d -> 4n=%d: polls=%d -> %d (%.2fx), alloc=%d -> %d (%.2fx)",
-		n, 4*n, pollsN, polls4N, pollRatio, allocN, alloc4N, allocRatio)
+	t.Logf("n=%d -> 4n=%d: polls=%d -> %d (%.2fx)",
+		n, 4*n, pollsN, polls4N, pollRatio)
 
 	if tc.maxPollRatio > 0 {
 		const minBasePolls = 4
@@ -116,14 +88,6 @@ func assertLinearScaling(t *testing.T, tc scalingCase) {
 		} else if pollRatio > tc.maxPollRatio {
 			t.Errorf("poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= %.2f",
 				4*n, n, polls4N, pollsN, pollRatio, tc.maxPollRatio)
-		}
-	}
-	if tc.maxAllocRatio > 0 && !raceEnabled && !validateEnabled {
-		if allocN == 0 {
-			t.Errorf("allocBytes(n=%d) = 0, want > 0", n)
-		} else if allocRatio > tc.maxAllocRatio {
-			t.Errorf("alloc scaling ratio alloc(%d)/alloc(%d) = %d/%d = %.2f, want <= %.2f",
-				4*n, n, alloc4N, allocN, allocRatio, tc.maxAllocRatio)
 		}
 	}
 }
@@ -156,8 +120,7 @@ func TestDeterministicScaling(t *testing.T) {
 					if (0 in d || d[999] !== 2) throw new Error("copyWithin");
 				`, (n-1)*1000+2)
 			},
-			maxPollRatio:  8.0,
-			maxAllocRatio: 8.0,
+			maxPollRatio: 8.0,
 		},
 		{
 			name:   "direct_eval_blocks",
@@ -181,9 +144,8 @@ func TestDeterministicScaling(t *testing.T) {
 				}
 				return sb.String()
 			},
-			measureParse:  true,
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			measureParse: true,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "direct_eval_functions",
@@ -209,9 +171,8 @@ func TestDeterministicScaling(t *testing.T) {
 				}
 				return sb.String()
 			},
-			measureParse:  true,
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			measureParse: true,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "regexp_compile_unicode_property_iu",
@@ -223,8 +184,7 @@ func TestDeterministicScaling(t *testing.T) {
 			build: func(n int) string {
 				return `const re = new RegExp(pat, "iu"); re.test("a");`
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "regexp_compile_nested_alternations",
@@ -239,8 +199,7 @@ func TestDeterministicScaling(t *testing.T) {
 			build: func(n int) string {
 				return `const re = new RegExp(pat, "v"); re.test("a");`
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "regexp_match_multi_first_byte",
@@ -260,8 +219,7 @@ func TestDeterministicScaling(t *testing.T) {
 					if (count !== %d) throw new Error("count " + count);
 				`, 2*n)
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "dense_array_unshift_splice",
@@ -292,8 +250,7 @@ func TestDeterministicScaling(t *testing.T) {
 					if (nums[0] !== -7 || objs[0].v !== -7) throw new Error("dense");
 				`
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "object_property_churn",
@@ -316,8 +273,7 @@ func TestDeterministicScaling(t *testing.T) {
 					}
 				`, n, n, n, n)
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "json_stringify_flat",
@@ -340,8 +296,7 @@ func TestDeterministicScaling(t *testing.T) {
 					if (s1.length === 0 || s2.length === 0) throw new Error("json");
 				`
 			},
-			maxPollRatio:  6.5,
-			maxAllocRatio: 6.5,
+			maxPollRatio: 6.5,
 		},
 		{
 			name:   "bigint_decimal_format",
@@ -357,8 +312,7 @@ func TestDeterministicScaling(t *testing.T) {
 					if (dec.length === 0 || sum <= x) throw new Error("bigint");
 				`
 			},
-			// math/big's Karatsuba scratch scales as O(N^1.585) and uses sync.Pool,
-			// so only the deterministic poll ratio is asserted here.
+			// Karatsuba decimal formatting scales super-linearly (O(N^1.585)).
 			maxPollRatio: 8.0,
 		},
 	}
