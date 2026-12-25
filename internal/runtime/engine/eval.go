@@ -513,7 +513,7 @@ func (cx *ExecutionContext) pushEvalScope() {
 // evalEnv is the state of a ClassEvalEnv object: one lexical scope's captured upvalues,
 // linked to its enclosing scope's evalEnv.
 type evalEnv struct {
-	fp      *heap.FuncProto
+	fp      weak.Pointer[heap.FuncProto]
 	descIdx int
 	parent  *evalEnv
 	//ekuma:retention-policy fixed-size captured lexical upvalue slice sized at direct-eval scope creation
@@ -533,7 +533,7 @@ func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *byteco
 	}
 	if cur := heap.ValueRawObject(regs[i.A]); cur != nil && heap.ObjectClass(cur) == heap.ClassEvalEnv {
 		env := heap.ObjectExtState(cur).(*evalEnv)
-		if env.fp == fp && env.descIdx == descIdx && env.parent == parent &&
+		if env.fp.Value() == fp && env.descIdx == descIdx && env.parent == parent &&
 			(len(desc.Regs) == 0 || env.upvals[0].Ref() == &regs[desc.Regs[0]]) {
 			return
 		}
@@ -545,7 +545,7 @@ func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *byteco
 		upvals[j] = ag.captureRegister(curFr, int(reg))
 	}
 	env := &evalEnv{
-		fp:      fp,
+		fp:      weak.Make(fp),
 		descIdx: descIdx,
 		parent:  parent,
 		upvals:  upvals,

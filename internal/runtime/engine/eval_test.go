@@ -77,6 +77,38 @@ func TestEvalAndShadowRealmDoNotPinGoBackingString(t *testing.T) {
 	})
 }
 
+func TestEvalEnvDoesNotRetainOuterFuncProto(t *testing.T) {
+	cx := newTestContext(t)
+	var wp weak.Pointer[byte]
+	func() {
+		payload := strings.Repeat("a", 1<<20)
+		src := `
+			var kept;
+			(function () {
+				let x = 42;
+				function inner() { return eval("x"); }
+				kept = inner;
+				return "` + payload + `";
+			})();
+		`
+		v := evalHelperTestScript(t, cx, "outer-eval-env.js", src)
+		s := string(v.String())
+		wp = weak.Make(unsafe.StringData(s))
+	}()
+	for range 10 {
+		runtime.GC()
+		if wp.Value() == nil {
+			break
+		}
+	}
+	if wp.Value() != nil {
+		t.Error("evalEnv retained dead outer FuncProto and its large constant string")
+	}
+	if got := cx.ToString(evalHelperTestScript(t, cx, "call-kept.js", "kept()")); string(got) != "42" {
+		t.Errorf("kept() = %q, want %q", got, "42")
+	}
+}
+
 func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 	cx := newTestContext(t)
 	other := cx.CreateRealm(builtin.Install)
