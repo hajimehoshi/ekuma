@@ -57,9 +57,11 @@ the same file, boundary or mechanism, identify the invariant and enforce it acro
 
 ## Regression tests
 
-Put fully JavaScript-observable regressions in [`testdata/scripts/`](testdata/scripts/README.md),
-even for internal package changes. Keep host API, cancellation, GC retention (`weak.Pointer`),
-concurrency and internal unit tests in feature-specific `*_test.go` files. Use
+Prefer a script in [`testdata/scripts/`](testdata/scripts/README.md) to a Go test whenever
+JavaScript can observe what the test checks, including tests of new features, optimizations and
+internal packages. If a test also checks internal state, put the JavaScript results in a script
+and keep only the internal checks in Go. Keep tests of the host API, cancellation, GC retention
+(`weak.Pointer`), concurrency and internal state in feature-specific `*_test.go` files. Use
 `package <pkg>_test` by default. Never create grab-bag files named after an audit or a wave.
 
 Before changing an existing expectation, verify the exact ECMA-262, ECMA-402 or TC39
