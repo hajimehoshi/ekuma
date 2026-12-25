@@ -80,36 +80,35 @@ func (b *StringBuf) MarkShared(n int) {
 	b.markShared(n)
 }
 
-func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint64) {
-	e.setSetter(s, setter, epoch)
+// CorruptPropCacheEntryForTest writes an unvalidated CacheEntry directly into c's first (slot 0),
+// second (slot 1), or overflow[0] (slot 2) slot for testing ekumavalidate checks.
+func CorruptPropCacheEntryForTest(c *PropCache, slot int, kind uint8, shape, next *Shape, holder *Object) {
+	e := CacheEntry{
+		shape:  shape,
+		kind:   kind,
+		holder: holder,
+		next:   next,
+	}
+	switch slot {
+	case 0:
+		c.first = e
+	case 1:
+		c.second = e
+	case 2:
+		if c.reads == nil {
+			c.reads = &namedReads{}
+		}
+		if c.reads.poly == nil {
+			c.reads.poly = new(cacheOverflow)
+		}
+		c.reads.poly.entries[0] = e
+	}
 }
 
-func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint64) {
-	e.setAdd(old, next, epoch)
-}
-
-func (e *CacheEntry) SetInstanceShape(proto *Object, next *Shape) {
-	e.setInstanceShape(proto, next)
-}
-
-func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
-	e.setOwn(s, slot)
-}
-
-func (e *CacheEntry) SetInstanceof(s *Shape, slot int32, ctor *Object, epoch uint64) {
-	e.setInstanceof(s, slot, ctor, epoch)
-}
-
-func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
-	e.setOwnGetter(s, slot)
-}
-
-func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint64) {
-	e.setProto(s, ref, epoch)
-}
-
-func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint64) {
-	e.setGetter(s, getter, epoch)
+// CorruptGlobalCacheForTest writes unvalidated fields directly into c for testing ekumavalidate checks.
+func CorruptGlobalCacheForTest(c *GlobalCache, shape *Shape, holder *Object) {
+	c.shape = shape
+	c.holder = holder
 }
 
 func (o *PropertyObject) Init() *Object {

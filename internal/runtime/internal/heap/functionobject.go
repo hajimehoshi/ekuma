@@ -400,13 +400,13 @@ func RealmOwnFunctionPrototypeSlot(r *RealmPart, ctor *Object, site *PropCache) 
 		return nil
 	}
 	slot := ctor.slotAt(int(p.slot))
-	if site != nil && ctor.flags&objExotic == 0 && slot.IsObject() && r.canCacheShape(ctor.shape) && r.canCacheObject(slot.o) {
+	if site != nil && ctor.flags&objExotic == 0 && slot.IsObject() {
 		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
 		var target *Object
 		if ctor.fn != nil && ctor.fn.bound == nil {
 			target = ctor
 		}
-		site.setInstanceof(ctor.shape, p.slot, target, r.protoEpoch)
+		r.cacheInstanceof(site, ctor.shape, p.slot, target, slot.o)
 	}
 	return slot
 }

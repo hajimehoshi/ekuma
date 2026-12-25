@@ -330,25 +330,22 @@ func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCach
 		// Objects of one shape can hold different own accessors, and replacing an own accessor
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
-			displaced = c.keep(start.shape)
-			c.setOwnGetter(start.shape, p.slot)
+			displaced = r.cacheOwnGetter(c, start.shape, p.slot, cacheWriteKeep)
 		}
 		g := ObjectAccessorAt(holder, p.slot).getter
 		if g == nil {
 			return Undefined, nil, displaced
 		}
 		if c != nil && holder != start {
-			displaced = c.keep(start.shape)
-			c.setGetter(start.shape, g, r.protoEpoch)
+			displaced = r.cacheGetter(c, start.shape, holder, g, cacheWriteKeep)
 		}
 		return Undefined, g, displaced
 	}
 	if c != nil {
-		displaced = c.keep(start.shape)
 		if holder == start {
-			c.setOwn(start.shape, p.slot)
+			displaced = r.cacheOwn(c, start.shape, p.slot, cacheWriteKeep)
 		} else {
-			c.setProto(start.shape, holder.slotAt(int(p.slot)), r.protoEpoch)
+			displaced = r.cacheProto(c, start.shape, holder, holder.slotAt(int(p.slot)), cacheWriteKeep)
 		}
 	}
 	return val, nil, displaced
@@ -374,21 +371,21 @@ func RealmRefillNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCa
 	}
 	if p.flags&FlagAccessor != 0 {
 		if holder == start {
-			c.setOwnGetter(start.shape, p.slot)
+			r.cacheOwnGetter(c, start.shape, p.slot, cacheWriteReplace)
 		}
 		g := ObjectAccessorAt(holder, p.slot).getter
 		if g == nil {
 			return Undefined, nil
 		}
 		if holder != start {
-			c.setGetter(start.shape, g, r.protoEpoch)
+			r.cacheGetter(c, start.shape, holder, g, cacheWriteReplace)
 		}
 		return Undefined, g
 	}
 	if holder == start {
-		c.setOwn(start.shape, p.slot)
+		r.cacheOwn(c, start.shape, p.slot, cacheWriteReplace)
 	} else {
-		c.setProto(start.shape, holder.slotAt(int(p.slot)), r.protoEpoch)
+		r.cacheProto(c, start.shape, holder, holder.slotAt(int(p.slot)), cacheWriteReplace)
 	}
 	return val, nil
 }

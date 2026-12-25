@@ -409,3 +409,48 @@ func (t *sparseIndexTree) checkInvariants() {
 		panic(fmt.Sprintf("storage: sparse index tree length = %d, actual key count = %d", t.length, count))
 	}
 }
+
+// CheckPropCache verifies realm-retention and dependent-entry invariants of c for r.
+func (r *RealmPart) CheckPropCache(c *PropCache) {
+	if c == nil {
+		return
+	}
+	r.checkCacheEntry(c.first)
+	r.checkCacheEntry(c.second)
+	if c.second.kind == CacheSimpleCtor && c.first.kind != CacheOwn {
+		panic(fmt.Sprintf("storage: orphaned CacheSimpleCtor in PropCache.second with first.kind=%d", c.first.kind))
+	}
+	if p := c.Overflow(); p != nil {
+		for i := range p.entries {
+			r.checkCacheEntry(p.entries[i])
+		}
+	}
+}
+
+func (r *RealmPart) checkCacheEntry(e CacheEntry) {
+	if e == (CacheEntry{}) {
+		return
+	}
+	if !r.canCacheShape(e.shape) {
+		panic("storage: inline cache entry retains foreign-realm shape")
+	}
+	if !r.canCacheShape(e.next) {
+		panic("storage: inline cache entry retains foreign-realm next shape")
+	}
+	if !r.canCacheObject(e.holder) {
+		panic("storage: inline cache entry retains foreign-realm holder")
+	}
+}
+
+// CheckGlobalCache verifies realm-retention invariants of c for r.
+func (r *RealmPart) CheckGlobalCache(c *GlobalCache) {
+	if c == nil {
+		return
+	}
+	if !r.canCacheShape(c.shape) {
+		panic("storage: global cache retains foreign-realm shape")
+	}
+	if !r.canCacheObject(c.holder) {
+		panic("storage: global cache retains foreign-realm holder")
+	}
+}
