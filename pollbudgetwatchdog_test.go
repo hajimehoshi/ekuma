@@ -1684,3 +1684,70 @@ func TestRegExpQuietKernelPollAccounting(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratorFrameAllocPollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	nregs := 16000
+	if testing.Short() || limits.SmallAddressSpace {
+		nregs = 8000
+	}
+	var setup strings.Builder
+	setup.WriteString("function* big() {\n")
+	for i := range nregs {
+		fmt.Fprintf(&setup, "let v%d = %d;\n", i, i)
+	}
+	setup.WriteString("yield v0;\n}\n")
+
+	const calls = 64
+	const runSrc = `
+		let n = 0;
+		for (let i = 0; i < 64; i++) {
+			big();
+			n++;
+		}
+		n;
+	`
+
+	t.Run("WatchdogPollsAndGap", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", setup.String()); err != nil {
+			t.Fatalf("setup failed: %v", err)
+		}
+		script, err := vm.ParseScript(ctx, "gen_alloc.js", runSrc)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if polls < calls {
+			t.Errorf("polls = %d, want >= %d", polls, calls)
+		}
+		const maxAllocGapBudget = 12 << 20
+		if !raceEnabled && maxGap > maxAllocGapBudget {
+			t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, maxAllocGapBudget>>20)
+		}
+	})
+
+	t.Run("PollBudgetStop", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", setup.String()); err != nil {
+			t.Fatalf("setup failed: %v", err)
+		}
+		script, err := vm.ParseScript(ctx, "gen_stop.js", runSrc)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		var evalErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, evalErr = script.Evaluate(ctx)
+		})
+		if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+		}
+	})
+}

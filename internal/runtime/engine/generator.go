@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -137,8 +138,7 @@ func newGenerator(cx *ExecutionContext, f *heap.Object, this heap.Value, args []
 		fp:   fp,
 		this: this,
 		argc: len(args),
-		//ekuma:bounded-alloc bounded by bytecode register count (fp.Nregs()+1 <= 65536; enforced by compiler maxRegs = 65535)
-		regs: make([]heap.Value, fp.Nregs()+1),
+		regs: poll.MakeSlice[heap.Value](cx, fp.Nregs()+1),
 	}
 	Copy(cx, g.regs[:fp.Nparams()], args)
 	if validateExec {
