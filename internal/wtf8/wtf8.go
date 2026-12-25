@@ -606,7 +606,7 @@ func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
 
 // Slice returns the code units of s from a up to b, and whether a fresh backing buffer was
 // allocated. a must not be after b.
-func Slice(s String, a, b Pos) (String, bool) {
+func Slice(poller poll.Poller, s String, a, b Pos) (String, bool) {
 	if !a.Low && !b.Low {
 		res := s[a.Byte:b.Byte]
 		checkCanonical(res)
@@ -615,22 +615,66 @@ func Slice(s String, a, b Pos) (String, bool) {
 	if a.Unit >= b.Unit {
 		return "", false
 	}
-	var buf []byte
 	start := a.Byte
+	var outLen int
 	if a.Low {
-		buf = AppendRune(buf, rune(At(s, a)))
+		outLen += 3
 		start += 4
 	}
-	if !b.Low {
-		res := String(append(buf, s[start:b.Byte]...))
+	midLen := max(0, b.Byte-start)
+	outLen += midLen
+	if b.Low {
+		outLen += 3
+	}
+	var sb strings.Builder
+	if outLen <= pollChunk {
+		if outLen >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(poller, int64(outLen))
+		}
+		//ekuma:bounded-chunk outLen <= pollChunk with poll.BeforeAllocBytes above WorkThreshold
+		sb.Grow(outLen)
+		if a.Low {
+			var surr [3]byte
+			sb.Write(AppendRune(surr[:0], rune(At(s, a))))
+		}
+		if midLen > 0 {
+			//ekuma:bounded-chunk midLen <= outLen <= pollChunk
+			sb.WriteString(string(s[start:b.Byte]))
+		}
+		if b.Low {
+			var surr [3]byte
+			sb.Write(AppendRune(surr[:0], rune(At(s, Pos{Byte: b.Byte}))))
+		}
+		res := String(sb.String())
 		checkCanonical(res)
 		return res, true
 	}
-	if start <= b.Byte {
-		buf = append(buf, s[start:b.Byte]...)
+	if poller != nil {
+		poller.Poll()
 	}
-	buf = AppendRune(buf, rune(At(s, Pos{Byte: b.Byte})))
-	res := String(buf)
+	//ekuma:bounded-chunk polled immediately before Grow; middle copy polls every pollChunk bytes
+	sb.Grow(outLen)
+	if a.Low {
+		var surr [3]byte
+		sb.Write(AppendRune(surr[:0], rune(At(s, a))))
+	}
+	if midLen > 0 {
+		mid := s[start:b.Byte]
+		for len(mid) > pollChunk {
+			sb.WriteString(string(mid[:pollChunk]))
+			mid = mid[pollChunk:]
+			if poller != nil {
+				poller.Poll()
+			}
+		}
+		//ekuma:bounded-chunk final chunk <= pollChunk bytes
+		sb.WriteString(string(mid))
+	}
+	if b.Low {
+		var surr [3]byte
+		sb.Write(AppendRune(surr[:0], rune(At(s, Pos{Byte: b.Byte}))))
+	}
+	res := String(sb.String())
 	checkCanonical(res)
 	return res, true
 }

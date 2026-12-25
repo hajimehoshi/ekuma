@@ -76,7 +76,7 @@ func (q Context) LastMatchCapture(s heap.Value, caps []int, i int) heap.Value {
 	if start.Byte == 0 && !start.Low && end.Byte == len(text) && !end.Low {
 		return s
 	}
-	piece, cloned := wtf8.Slice(text, start, end)
+	piece, cloned := wtf8.Slice(q.realm, text, start, end)
 	if cloned {
 		return q.realm.NewOwnedString(piece)
 	}

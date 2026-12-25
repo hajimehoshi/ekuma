@@ -100,6 +100,7 @@ var builderStringReturnAllow = map[string]string{
 	"runtime/engine.requestKey":              "builds internal map key for module request cache",
 	"wtf8.Builder.OwnString":                 "Builder.OwnString method itself",
 	"wtf8.Builder.String":                    "Builder.String method itself",
+	"wtf8.Slice":                             "pre-grows builder to exact output length",
 	"wtf8.replaceSurrogates":                 "builds Go UTF-8 display/cloned string",
 }
 

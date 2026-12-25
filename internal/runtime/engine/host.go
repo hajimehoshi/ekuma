@@ -77,7 +77,7 @@ func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {
 			return wtf8.Clone(cx, raw)
 		}
 		p111 := wtf8.Seek(raw, wtf8.Pos{}, 111)
-		prefix, _ := wtf8.Slice(raw, wtf8.Pos{}, p111)
+		prefix, _ := wtf8.Slice(poll.Bounded, raw, wtf8.Pos{}, p111)
 		r1, s1 := wtf8.DecodeLastRune(raw)
 		var suffix wtf8.String
 		if r1 >= 0x10000 {
@@ -104,7 +104,7 @@ func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {
 		return nativeFuncSourcePrefix + name + nativeFuncSourceSuffix
 	}
 	pPrefix := wtf8.Seek(name, wtf8.Pos{}, 111-len(nativeFuncSourcePrefix))
-	sub, _ := wtf8.Slice(name, wtf8.Pos{}, pPrefix)
+	sub, _ := wtf8.Slice(poll.Bounded, name, wtf8.Pos{}, pPrefix)
 	prefix := nativeFuncSourcePrefix + sub
 	return prefix + "...<omitted>..." + nativeFuncSourceTail
 }
@@ -204,7 +204,7 @@ func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 		name = code.Name()
 	}
 	end := wtf8.Seek(name, wtf8.Pos{}, limit-prefix.Len())
-	sub, _ := wtf8.Slice(name, wtf8.Pos{}, end)
+	sub, _ := wtf8.Slice(poll.Bounded, name, wtf8.Pos{}, end)
 	return prefix.String() + sub
 }
 

@@ -365,7 +365,7 @@ func (o *Object) substring(poller poll.Poller, start, end int) (wtf8.String, boo
 	} else {
 		b = o.seek(poller, end)
 	}
-	return wtf8.Slice(s, a, b)
+	return wtf8.Slice(poller, s, a, b)
 }
 
 // unitIndexOf returns the index in code units of the first occurrence of sub in the string o

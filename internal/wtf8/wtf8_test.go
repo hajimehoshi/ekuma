@@ -97,7 +97,7 @@ func TestSeekAtSlice(t *testing.T) {
 					}
 				}
 				if from <= i {
-					got, _ := wtf8.Slice(s, start, p)
+					got, _ := wtf8.Slice(nil, s, start, p)
 					if want := wtf8.FromUTF16(u[from:i]); got != want {
 						t.Errorf("Slice(%x, %d, %d) = %x, want %x", u, from, i, got, want)
 					}
@@ -1066,5 +1066,63 @@ func TestBackedStringSliceAndAllocs(t *testing.T) {
 		backedSink = wtf8.NewBackedString(nil, parent, len(parent))
 	}); n != 0 {
 		t.Errorf("NewBackedString(full large) allocs = %v, want 0", n)
+	}
+}
+
+type recordingPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *recordingPoller) Poll() {
+	p.polls++
+}
+
+func (p *recordingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+}
+
+func TestSlicePoll(t *testing.T) {
+	// Sub-chunk surrogate-splitting slice charges BeforeAllocBytes when >= WorkThreshold.
+	subStr := wtf8.String("😀" + strings.Repeat("a", 4096) + "😀")
+	a := wtf8.Seek(subStr, wtf8.Pos{}, 1)
+	b := wtf8.Seek(subStr, a, 2+4096+1)
+	var rp recordingPoller
+	got, cloned := wtf8.Slice(&rp, subStr, a, b)
+	if !cloned {
+		t.Error("sub-chunk surrogate-splitting Slice: cloned = false, want true")
+	}
+	if !wtf8.IsCanonical(got) {
+		t.Error("sub-chunk surrogate-splitting Slice: result is not canonical")
+	}
+	wantSub := wtf8.String("\xed\xb8\x80" + strings.Repeat("a", 4096) + "\xed\xa0\xbd")
+	if got != wantSub {
+		t.Errorf("sub-chunk Slice mismatch: len=%d, want len=%d", len(got), len(wantSub))
+	}
+	if rp.polls != 0 || rp.charged != len(wantSub) {
+		t.Errorf("sub-chunk Slice poll/charge = (%d, %d), want (0, %d)", rp.polls, rp.charged, len(wantSub))
+	}
+
+	// Large surrogate-splitting slice polls before allocating and between 64 KiB chunks.
+	const chunk = 1 << 16
+	largeMid := strings.Repeat("b", 2*chunk+17)
+	largeStr := wtf8.String("😀" + largeMid + "😀")
+	la := wtf8.Seek(largeStr, wtf8.Pos{}, 1)
+	lb := wtf8.Seek(largeStr, la, 2+len(largeMid)+1)
+	var lrp recordingPoller
+	lgot, lcloned := wtf8.Slice(&lrp, largeStr, la, lb)
+	if !lcloned {
+		t.Error("large surrogate-splitting Slice: cloned = false, want true")
+	}
+	if !wtf8.IsCanonical(lgot) {
+		t.Error("large surrogate-splitting Slice: result is not canonical")
+	}
+	wantLarge := wtf8.String("\xed\xb8\x80" + largeMid + "\xed\xa0\xbd")
+	if lgot != wantLarge {
+		t.Errorf("large Slice mismatch: len=%d, want len=%d", len(lgot), len(wantLarge))
+	}
+	// 1 poll before Grow + 2 polls between chunks of 2*chunk+17 bytes = 3 polls.
+	if lrp.polls != 3 {
+		t.Errorf("large Slice polls = %d, want 3", lrp.polls)
 	}
 }
