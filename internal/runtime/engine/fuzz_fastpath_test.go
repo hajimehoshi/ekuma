@@ -22,6 +22,7 @@ func FuzzBuiltinFastPathAndLimits(f *testing.F) {
 		{5, 1, 3, 5, 7, 9, 11, 13},
 		{6, 7, 8, 9, 10, 11, 12, 13},
 		{7, 15, 23, 31, 39, 47, 55, 63},
+		{6, 0, 6, 1, 6, 2, 6, 3},
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -78,7 +79,7 @@ func buildFastPathDiffScript(data []byte) string {
 
 	steps := min(len(data), 6)
 	for i := range steps {
-		op := data[i] % 6
+		op := data[i] % 7
 		arg := int(data[(i+1)%len(data)])
 		switch op {
 		case 0:
@@ -200,6 +201,46 @@ func buildFastPathDiffScript(data []byte) string {
 			b.WriteString("    const g = Map.groupBy([1, 2, 3, 4, 5], x => x % 2);\n")
 			b.WriteString("    out.push(Array.from(new Map(m).entries()), Array.from(new Set(s).values()), Array.from(g.entries()));\n")
 			b.WriteString("    out.push('hello-world-test'.split('-').join(':'));\n")
+			b.WriteString("  }\n")
+		case 6:
+			// Post-warmup IC mutations: ctor.prototype reassignment, custom/proxy instanceof,
+			// and compound += across data-to-accessor property transitions.
+			b.WriteString("  {\n")
+			switch arg % 3 {
+			case 0:
+				b.WriteString("    function C(v) { this.v = v; }\n")
+				b.WriteString("    C.prototype.tag = 'old';\n")
+				b.WriteString("    function make(v) { return new C(v); }\n")
+				b.WriteString("    function check(o) { return o instanceof C; }\n")
+				b.WriteString("    const first = make(1);\n")
+				b.WriteString("    for (let k = 0; k < 4; k++) {\n")
+				b.WriteString("      if (k === 2) C.prototype = { tag: 'new' };\n")
+				b.WriteString("      const cur = make(k);\n")
+				b.WriteString("      out.push(cur.v, cur.tag, check(cur), check(first));\n")
+				b.WriteString("    }\n")
+			case 1:
+				b.WriteString("    function Base() {}\n")
+				b.WriteString("    const pProto = new Proxy(Base.prototype, { getPrototypeOf(t) { log.push('gp'); return Reflect.getPrototypeOf(t); } });\n")
+				b.WriteString("    const child = Object.create(pProto);\n")
+				b.WriteString("    const custom = { [Symbol.hasInstance](x) { log.push('hi'); return x != null && x.ok === true; } };\n")
+				b.WriteString("    function inst(x, c) { return x instanceof c; }\n")
+				b.WriteString("    for (let k = 0; k < 4; k++) {\n")
+				b.WriteString("      out.push(inst(child, Base), inst({ ok: k % 2 === 0 }, custom), inst(1, Base));\n")
+				b.WriteString("    }\n")
+			default:
+				b.WriteString("    const o = { x: 1 };\n")
+				b.WriteString("    const a = [10, 20, 30];\n")
+				b.WriteString("    function bump(obj, arr, d) { obj.x += d; arr[1] += d; return [obj.x, arr[1]]; }\n")
+				b.WriteString("    for (let k = 0; k < 4; k++) {\n")
+				b.WriteString("      if (k === 2) {\n")
+				b.WriteString("        let vx = o.x;\n")
+				b.WriteString("        Object.defineProperty(o, 'x', { get() { log.push('gx'); return vx; }, set(v) { log.push('sx'); vx = v + 1; }, configurable: true });\n")
+				b.WriteString("        let va = a[1];\n")
+				b.WriteString("        Object.defineProperty(a, 1, { get() { log.push('g1'); return va; }, set(v) { log.push('s1'); va = v + 2; }, configurable: true });\n")
+				b.WriteString("      }\n")
+				b.WriteString("      out.push(bump(o, a, k + 1));\n")
+				b.WriteString("    }\n")
+			}
 			b.WriteString("  }\n")
 		}
 	}
