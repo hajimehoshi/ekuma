@@ -59,11 +59,17 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 		if s[i] != c0 {
 			o := indexByte(poller, s[i+1:t], c0)
 			if o < 0 {
+				if len(s) >= workChargeThreshold {
+					poll.Work(poller, len(s))
+				}
 				return -1
 			}
 			i += o + 1
 		}
 		if s[i+1] == c1 && equalStrings(poller, s[i:i+n], sub) {
+			if scanned := i + n; scanned >= workChargeThreshold {
+				poll.Work(poller, scanned)
+			}
 			return i
 		}
 		i++
@@ -73,10 +79,19 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 		}
 		if fails > 16+4*(i/n) && i < t {
 			if j := twoWayIndex(poller, s[i:], sub, false); j >= 0 {
+				if scanned := i + j + n; scanned >= workChargeThreshold {
+					poll.Work(poller, scanned)
+				}
 				return i + j
+			}
+			if len(s) >= workChargeThreshold {
+				poll.Work(poller, len(s))
 			}
 			return -1
 		}
+	}
+	if len(s) >= workChargeThreshold {
+		poll.Work(poller, len(s))
 	}
 	return -1
 }
@@ -120,11 +135,17 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 		if s[end-1] != cl {
 			o := lastIndexByte(poller, s[n-1:end-1], cl)
 			if o < 0 {
+				if len(s) >= workChargeThreshold {
+					poll.Work(poller, len(s))
+				}
 				return -1
 			}
 			end = n + o
 		}
 		if s[end-2] == c2 && equalStrings(poller, s[end-n:end], sub) {
+			if scanned := len(s) - (end - n); scanned >= workChargeThreshold {
+				poll.Work(poller, scanned)
+			}
 			return end - n
 		}
 		end--
@@ -135,10 +156,19 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 		if fails > 16+4*((len(s)-end)/n) && end >= n {
 			// The instance at r from the end covers the bytes from end-r-n to end-r.
 			if r := twoWayIndex(poller, s[:end], sub, true); r >= 0 {
+				if scanned := len(s) - (end - r - n); scanned >= workChargeThreshold {
+					poll.Work(poller, scanned)
+				}
 				return end - r - n
+			}
+			if len(s) >= workChargeThreshold {
+				poll.Work(poller, len(s))
 			}
 			return -1
 		}
+	}
+	if len(s) >= workChargeThreshold {
+		poll.Work(poller, len(s))
 	}
 	return -1
 }
