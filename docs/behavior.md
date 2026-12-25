@@ -27,9 +27,12 @@
   Go versions (`go.mod`'s minimum Go version onward), and older Unicode versions may be dropped
   when `go.mod`'s minimum Go version is raised.
 - Built-in IANA time zone and link tables track a pinned tzdata release, while transition rules
-  come from the host OS or Go's `time.LoadLocation` (`zoneinfo`) source. With `GOOS=js`, the host's
-  `Intl.DateTimeFormat` must also recognize the zone, and local `Date` operations use the
-  JavaScript host's `Date` by default, deriving the host offset from its local date-time fields.
+  come from the host OS or Go's `time.LoadLocation` (`zoneinfo`) source. Starting with tzdata
+  `2026d` (Ekuma pins `2026f`), `CST6CDT`, `EST5EDT`, `MST7MDT`, and `PST8PDT` are standalone
+  primary zones rather than links to US city zones, matching IANA and Test262. With `GOOS=js`,
+  the host's `Intl.DateTimeFormat` must also recognize the zone, and local `Date` operations use
+  the JavaScript host's `Date` by default, deriving the host offset from its local date-time
+  fields.
 - Without [Intl](../README.md#intl), `Temporal` supports only the `iso8601` calendar, the `toLocale*String`
   methods of `Date` use a fixed English format and those of numbers ignore the locale,
   `localeCompare` compares normalized code units, and case conversion ignores the locale.
