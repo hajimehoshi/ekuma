@@ -15,7 +15,10 @@ import (
 // closure compiles the function node, emits the creation of its closure into dst, and returns
 // its compiled code. name is the value of the name property.
 func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) *bytecode.Func {
-	p, needScopes := f.c.compileFunction(f, node, name, nil)
+	p, needScopes, needEvalEnv := f.c.compileFunction(f, node, name, nil)
+	if needEvalEnv {
+		f.emitEvalEnvChain()
+	}
 	f.f.Protos = append(f.f.Protos, p)
 	f.emit(bytecode.OpClosure, dst, int32(len(f.f.Protos)-1), 0)
 	if needScopes {
@@ -230,7 +233,7 @@ func isSuperCallee(e ast.Expr) bool {
 	return ok
 }
 
-func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String, sourceNode ast.Node) (*bytecode.Func, bool) {
+func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.String, sourceNode ast.Node) (*bytecode.Func, bool, bool) {
 	if sourceNode == nil {
 		sourceNode = node
 	}
@@ -344,6 +347,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 
 	// argsAlias is the name of the variable that reads of the forwarded arguments can go through.
 	var argsAlias string
+	f.allocEvalEnvReg(f.scope)
 
 	// The values that the engine provides. An arrow function uses those of the enclosing function.
 	if !node.Arrow {
@@ -428,6 +432,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 						firstReg: f.top,
 						withs:    f.scope.withs - 1,
 					}
+					f.allocEvalEnvReg(sc)
 					f.scope.parent = sc
 				}
 				self := c.newBinding()
@@ -448,6 +453,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			firstReg: f.top,
 			withs:    f.withDepth,
 		}
+		f.allocEvalEnvReg(f.varScope)
 		if evalInBody {
 			f.varScope.withs++
 		}
@@ -597,6 +603,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 					firstReg: f.top,
 					withs:    f.scope.withs - 1,
 				}
+				f.allocEvalEnvReg(sc)
 				f.scope.parent = sc
 			}
 			self := c.newBinding()
@@ -665,6 +672,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		}
 	}
 	needScopes := f.outerScopeDepth
+	needEvalEnv := f.needParentEvalEnv
 	out := f.finish()
 	if detached {
 		c.detachFuncStrings(out)
@@ -674,7 +682,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			parent.outerScopeDepth = need
 		}
 	}
-	return out, needScopes > 0
+	return out, needScopes > 0, needEvalEnv
 }
 
 // endsWithFlowEnd reports whether the last emitted instruction has [bytecode.FlowEnd] and the

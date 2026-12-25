@@ -814,6 +814,14 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 	upvals := poll.MakeSlice[*heap.Upvalue](cx, len(m.body.Upvals))
 	for j, d := range m.body.Upvals {
 		cx.PollAt(int64(j))
+		if d.EnvDepth == 1 && d.Index < 0 {
+			env := &evalEnv{
+				descIdx: -1,
+				upvals:  m.env,
+			}
+			upvals[j] = heap.NewClosedUpvalue(heap.RawObjectValue(heap.NewObjectWithState(nil, heap.ClassEvalEnv, env)))
+			continue
+		}
 		upvals[j] = m.env[d.Index]
 	}
 	m.fn = heap.NewScriptFunction(heap.RealmFunctionShape(&modCX.realm.realmPart), m.body, upvals, nil)

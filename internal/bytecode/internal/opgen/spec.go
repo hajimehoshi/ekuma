@@ -2036,4 +2036,10 @@ var Specs = []Spec{
 		Doc:  "the operands of the instruction before it that do not fit in it; it is never executed",
 		Flow: "flowNext",
 	},
+	{
+		Name:     "OpEvalEnv",
+		Doc:      "a = shared captured environment for EvalEnvs[b], with optional parent EvalEnv in register c (-1 for none)",
+		Operands: "operands{\n\tA:\toperandReg,\n\tB:\toperandEvalEnv,\n\tC:\toperandOptReg,\n\tReads:\tregC,\n\tWrites:\tregA,\n}",
+		Flow:     "flowNext",
+	},
 }

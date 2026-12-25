@@ -205,6 +205,13 @@ func (v *validator) funcFields(parent *Func) error {
 	if f.NumGlobalCaches < 0 {
 		return v.errorf(-1, errIndex, "negative global cache count %d", f.NumGlobalCaches)
 	}
+	for i, env := range f.EvalEnvs {
+		for j, reg := range env.Regs {
+			if reg < 0 || int(reg) >= f.NumRegs {
+				return v.errorf(-1, errRegister, "eval environment %d slot %d is register %d of a function with %d registers", i, j, reg, f.NumRegs)
+			}
+		}
+	}
 	if parent == nil {
 		return nil
 	}
@@ -391,6 +398,8 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 		return inRange(len(f.ObjectLits), "object literals")
 	case operandEvalScope:
 		return inRange(len(f.EvalScopes), "eval scopes")
+	case operandEvalEnv:
+		return inRange(len(f.EvalEnvs), "eval environments")
 	case operandThrow:
 		return inEnum(ThrowReferenceError)
 	case operandDecl:

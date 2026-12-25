@@ -170,8 +170,11 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
    dynamic-scope (`with`/direct `eval`), redeclaration, and module-level flags across ECMAScript
    scoping rules. Bytecode emission uses this metadata for upvalue capture, loop upvalue hoisting
    (including module top-level `const` bindings while preserving TDZ checks), exclusive string/BigInt
-   ownership, and targeted constant folding. `remap.go` remaps PCs after instruction insertion
-   or removal and uses union-find to identify the innermost exception handlers covering each PC.
+   ownership, and targeted constant folding. Direct `eval` sites share parent-linked
+   `bytecode.EvalBindings` chains, and nested functions containing direct `eval` capture enclosing
+   lexical scopes through a single shared `ClassEvalEnv` upvalue populated by `OpEvalEnv`.
+   `remap.go` remaps PCs after instruction insertion or removal and uses union-find to identify the
+   innermost exception handlers covering each PC.
 3. Opcode definitions and metadata are generated via `//go:generate` from a single declarative
    source of truth in `internal/bytecode/internal/opgen/{spec.go,gen.go}` into
    `internal/bytecode/opcodesgen.go` (verified by `TestGeneratedOpcodesUpToDate`). All `execFast`

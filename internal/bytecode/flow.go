@@ -456,7 +456,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			poller.Poll()
 		}
 		switch code[pc].Op {
-		case OpEvalScope, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
+		case OpEvalScope, OpEvalEnv, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
 			OpTailCallEval, OpTailCallEvalSpread, OpYield, OpAwait:
 			return nclear
 		}

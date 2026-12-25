@@ -314,14 +314,36 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 	}
 
 	// The eval code is a closure of the calling function, made at the call.
+	es := &fr.fp.EvalScopes[site]
+	var evalEnvHead *evalEnv
+	if es.HasEvalEnv {
+		if eo := heap.ValueRawObject(heap.ObjectFn(fr.cl).Upvals()[es.EvalEnvUpval].Get()); eo != nil && heap.ObjectClass(eo) == heap.ClassEvalEnv {
+			evalEnvHead = heap.ObjectExtState(eo).(*evalEnv)
+		}
+	}
 	var upvals []*heap.Upvalue
 	if n := len(p.Upvals); n > 0 {
 		upvals = poll.MakeSlice[*heap.Upvalue](cx, n)
 		for j, d := range p.Upvals {
 			cx.PollAt(int64(j))
-			if d.Local {
+			switch {
+			case d.EnvDepth == 1 && d.Index < 0:
+				wrapped := cx.buildCallerEvalEnv(fr, es, evalEnvHead)
+				if wrapped != nil {
+					upvals[j] = heap.NewClosedUpvalue(heap.RawObjectValue(heap.NewObjectWithState(nil, heap.ClassEvalEnv, wrapped)))
+				} else {
+					upvals[j] = heap.NewClosedUpvalue(heap.Undefined)
+				}
+			case d.EnvDepth > 0:
+				env := evalEnvHead
+				//ekuma:bounded-loop walks enclosing evalEnv chain bounded by parser maxDepth
+				for step := uint16(1); step < d.EnvDepth; step++ {
+					env = env.parent
+				}
+				upvals[j] = env.upvals[d.Index]
+			case d.Local:
 				upvals[j] = cx.captureRegister(fr, int(d.Index))
-			} else {
+			default:
 				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[d.Index]
 			}
 		}
@@ -340,16 +362,21 @@ func (cx *ExecutionContext) PerformEval(x heap.Value) heap.Value {
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the
 // call site es runs the eval code p, when p refers to the register that waits for it.
 func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScope, p *heap.FuncProto) {
-	i, ok := slices.BinarySearchFunc(es.Vars, "arguments", func(v bytecode.EvalVar, name string) int {
-		return strings.Compare(v.Name, name)
-	})
-	if !ok || !es.Vars[i].Local {
-		return
+	var reg int32
+	if es.Bindings != nil {
+		reg = es.LazyArgsReg
+	} else {
+		i, ok := slices.BinarySearchFunc(es.Vars, "arguments", func(v bytecode.EvalVar, name string) int {
+			return strings.Compare(v.Name, name)
+		})
+		if !ok || !es.Vars[i].Local {
+			return
+		}
+		reg = es.Vars[i].Index
 	}
-	reg := es.Vars[i].Index
 	for i, d := range p.Upvals {
 		cx.PollAt(int64(i))
-		if !d.Local || d.Index != reg {
+		if !(d.EnvDepth == 0 && d.Local && d.Index == reg || d.EnvDepth == 1 && d.Index < 0) {
 			continue
 		}
 		regs := cx.frameRegs(fr)
@@ -435,10 +462,32 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		UnicodeVersion:     cx.unicodeVersion,
 		HasUnicodeVersion:  true,
 	}
-	for i, v := range es.Vars {
-		cx.PollAt(int64(i))
-		if name, ok := strings.CutPrefix(v.Name, "#"); ok {
-			opts.PrivateNames = append(opts.PrivateNames, name)
+	if es.Bindings != nil {
+		var seenPriv map[string]struct{}
+		var steps int64
+		for node := es.Bindings; node != nil; node = node.Parent {
+			cx.PollAt(steps)
+			steps++
+			for _, v := range node.Vars {
+				cx.PollAt(steps)
+				steps++
+				if name, ok := strings.CutPrefix(v.Name, "#"); ok {
+					if seenPriv == nil {
+						seenPriv = map[string]struct{}{}
+					}
+					if _, dup := seenPriv[name]; !dup {
+						seenPriv[name] = struct{}{}
+						opts.PrivateNames = append(opts.PrivateNames, name)
+					}
+				}
+			}
+		}
+	} else {
+		for i, v := range es.Vars {
+			cx.PollAt(int64(i))
+			if name, ok := strings.CutPrefix(v.Name, "#"); ok {
+				opts.PrivateNames = append(opts.PrivateNames, name)
+			}
 		}
 	}
 	prog, err := parser.ParseScript(src, opts)
@@ -459,6 +508,85 @@ func (cx *ExecutionContext) pushEvalScope() {
 	o := heap.NewObjectWithState(heap.RealmShapeFor(cx.realmPart, nil), heap.ClassEvalScope, nil)
 	cur := cx.frames.top()
 	cur.pushScope(o)
+}
+
+// evalEnv is the state of a ClassEvalEnv object: one lexical scope's captured upvalues,
+// linked to its enclosing scope's evalEnv.
+type evalEnv struct {
+	fp      *heap.FuncProto
+	descIdx int
+	parent  *evalEnv
+	upvals  []*heap.Upvalue
+}
+
+// execEvalEnv ensures regs[i.A] holds a shared captured evalEnv for fp.EvalEnvs[i.B]
+// linked to the optional parent evalEnv in regs[i.C].
+func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *bytecode.Instr, regs []heap.Value) {
+	descIdx := int(i.B)
+	desc := &fp.EvalEnvs[descIdx]
+	var parent *evalEnv
+	if i.C >= 0 {
+		if po := heap.ValueRawObject(regs[i.C]); po != nil && heap.ObjectClass(po) == heap.ClassEvalEnv {
+			parent = heap.ObjectExtState(po).(*evalEnv)
+		}
+	}
+	if cur := heap.ValueRawObject(regs[i.A]); cur != nil && heap.ObjectClass(cur) == heap.ClassEvalEnv {
+		env := heap.ObjectExtState(cur).(*evalEnv)
+		if env.fp == fp && env.descIdx == descIdx && env.parent == parent &&
+			(len(desc.Regs) == 0 || env.upvals[0].Ref() == &regs[desc.Regs[0]]) {
+			return
+		}
+	}
+	curFr := ag.frames.top()
+	upvals := poll.MakeSlice[*heap.Upvalue](cx, len(desc.Regs))
+	for j, reg := range desc.Regs {
+		cx.PollAt(int64(j))
+		upvals[j] = ag.captureRegister(curFr, int(reg))
+	}
+	env := &evalEnv{
+		fp:      fp,
+		descIdx: descIdx,
+		parent:  parent,
+		upvals:  upvals,
+	}
+	regs[i.A] = heap.RawObjectValue(heap.NewObjectWithState(nil, heap.ClassEvalEnv, env))
+}
+
+// buildCallerEvalEnv wraps each local (non-EnvLink) EvalBindings node of es.Bindings into an
+// evalEnv chained onto evalEnvHead, for nested direct evals inside eval code.
+func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope, evalEnvHead *evalEnv) *evalEnv {
+	var locals []*bytecode.EvalBindings
+	var steps int64
+	for node := es.Bindings; node != nil && !node.EnvLink; node = node.Parent {
+		cx.PollAt(steps)
+		steps++
+		if len(node.Vars) > 0 {
+			locals = append(locals, node)
+		}
+		if node.CrossFunc {
+			break
+		}
+	}
+	cur := evalEnvHead
+	for _, node := range slices.Backward(locals) {
+		cx.PollAt(steps)
+		steps++
+		upvals := poll.MakeSlice[*heap.Upvalue](cx, len(node.Vars))
+		for j, v := range node.Vars {
+			cx.PollAt(int64(j))
+			if v.Local {
+				upvals[j] = cx.captureRegister(fr, int(v.Index))
+			} else {
+				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[v.Index]
+			}
+		}
+		cur = &evalEnv{
+			descIdx: -1,
+			parent:  cur,
+			upvals:  upvals,
+		}
+	}
+	return cur
 }
 
 // scopeThis returns the this value of a call of a function found in the dynamic scope s.

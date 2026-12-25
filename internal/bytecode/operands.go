@@ -63,6 +63,9 @@ const (
 	// operandEvalScope is an index into [Func.EvalScopes].
 	operandEvalScope
 
+	// operandEvalEnv is an index into [Func.EvalEnvs].
+	operandEvalEnv
+
 	// operandThrow is one of the Throw kinds, such as [ThrowTypeError].
 	operandThrow
 

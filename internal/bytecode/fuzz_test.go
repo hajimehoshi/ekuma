@@ -14,28 +14,28 @@ func FuzzFuncValidateAndTrimClear(f *testing.F) {
 	// Valid minimal function: OpLoadInt r0, 1; OpReturn r0.
 	f.Add([]byte{
 		4, 1, 4, 0, 1, 1, 0,
-		byte(bytecode.OpLoadInt), 0, 0, 1, 0,
-		byte(bytecode.OpReturn), 0, 0, 0, 0,
+		byte(bytecode.OpLoadInt), byte(bytecode.OpLoadInt >> 8), 0, 0, 1, 0,
+		byte(bytecode.OpReturn), byte(bytecode.OpReturn >> 8), 0, 0, 0, 0,
 	})
 	// Valid function with OpBitAndShlAdd + OpExtra + OpReturn.
 	f.Add([]byte{
 		4, 1, 4, 0, 1, 1, 0,
-		byte(bytecode.OpBitAndShlAdd), 0, 2, 0, 7,
-		byte(bytecode.OpExtra), 0, 2, 0, 0,
-		byte(bytecode.OpReturn), 0, 2, 0, 0,
+		byte(bytecode.OpBitAndShlAdd), byte(bytecode.OpBitAndShlAdd >> 8), 0, 2, 0, 7,
+		byte(bytecode.OpExtra & 0xff), byte(bytecode.OpExtra >> 8), 0, 2, 0, 0,
+		byte(bytecode.OpReturn), byte(bytecode.OpReturn >> 8), 0, 2, 0, 0,
 	})
 	// Function with a handler and OpExtra.
 	f.Add([]byte{
 		4, 1, 4, 1, 1, 1, 1,
-		byte(bytecode.OpLoadUndef), 0, 1, 0, 0,
-		byte(bytecode.OpExtra), 0, 0, 0, 0,
-		byte(bytecode.OpReturn), 0, 1, 0, 0,
+		byte(bytecode.OpLoadUndef), byte(bytecode.OpLoadUndef >> 8), 0, 1, 0, 0,
+		byte(bytecode.OpExtra & 0xff), byte(bytecode.OpExtra >> 8), 0, 0, 0, 0,
+		byte(bytecode.OpReturn), byte(bytecode.OpReturn >> 8), 0, 1, 0, 0,
 		0, 2, 2,
 	})
 	// Malformed opcode and negative operands.
 	f.Add([]byte{
 		2, 0, 2, 0, 0, 0, 0,
-		255, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 	})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -59,16 +59,16 @@ func FuzzFuncValidateAndTrimClear(f *testing.F) {
 		codeBytes := rest[:len(rest)-handlerBytes]
 		hData := rest[len(rest)-handlerBytes:]
 
-		nInstr := len(codeBytes) / 5
+		nInstr := len(codeBytes) / 6
 		code := make([]bytecode.Instr, nInstr)
 		for i := range nInstr {
-			off := i * 5
+			off := i * 6
 			code[i] = bytecode.Instr{
-				Op:    bytecode.Opcode(codeBytes[off]),
-				Flags: bytecode.InstrFlags(codeBytes[off+1]),
-				A:     int32(int8(codeBytes[off+2])),
-				B:     int32(int8(codeBytes[off+3])),
-				C:     int32(int8(codeBytes[off+4])),
+				Op:    bytecode.Opcode(codeBytes[off]) | bytecode.Opcode(codeBytes[off+1])<<8,
+				Flags: bytecode.InstrFlags(codeBytes[off+2]),
+				A:     int32(int8(codeBytes[off+3])),
+				B:     int32(int8(codeBytes[off+4])),
+				C:     int32(int8(codeBytes[off+5])),
 			}
 		}
 

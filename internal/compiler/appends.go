@@ -623,7 +623,7 @@ func (f *fn) readsByName() bool {
 		f.c.step()
 		switch in.Op {
 		case bytecode.OpCallEval, bytecode.OpCallEvalSpread, bytecode.OpTailCallEval, bytecode.OpTailCallEvalSpread,
-			bytecode.OpEvalScope, bytecode.OpWith, bytecode.OpResolveName:
+			bytecode.OpEvalScope, bytecode.OpEvalEnv, bytecode.OpWith, bytecode.OpResolveName:
 			return true
 		}
 	}

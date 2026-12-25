@@ -163,6 +163,16 @@ type scope struct {
 	evalSiteBindsLen int
 	evalSiteStrict   bool
 	evalSiteValid    bool
+
+	// evalEnvReg is the register holding this scope's shared runtime evalEnv when hasEvalEnvReg is set.
+	evalEnvReg     int32
+	hasEvalEnvReg  bool
+	evalEnvDescIdx int32
+	hasEvalEnvDesc bool
+
+	// localEvalBindings and envEvalBindings cache this scope's EvalBindings nodes until binds changes.
+	localEvalBindings *bytecode.EvalBindings
+	envEvalBindings   *bytecode.EvalBindings
 }
 
 type refKind uint8
@@ -361,6 +371,19 @@ type fn struct {
 	// function, and is nil otherwise.
 	eval *evalOuter
 
+	// moduleEnv is set on the synthetic module-bindings fn that never executes bytecode.
+	moduleEnv           bool
+	compilingModuleDecl bool
+
+	// outerEvalEnvUpval is the upvalue index holding the enclosing captured evalEnv chain
+	// when hasOuterEvalEnv is set.
+	outerEvalEnvUpval int32
+	hasOuterEvalEnv   bool
+	outerEvalEnvBind  *binding
+	outerEvalBindings *bytecode.EvalBindings
+	outerEvalBuilt    bool
+	needParentEvalEnv bool
+
 	// annexBRegs holds, for every block-level function that the top-level code hoists to a
 	// global variable only when it can be declared, the register that records whether it was.
 	annexBRegs map[string]int32
@@ -403,7 +426,8 @@ type compiler struct {
 	sourceBudget int
 
 	// A binding can appear in many eval scopes across detached functions.
-	detachedEvalNames map[string]string
+	detachedEvalNames    map[string]string
+	detachedEvalBindings map[*bytecode.EvalBindings]struct{}
 
 	// isExpression holds the named function expressions, whose names are bound inside them.
 	isExpression map[*ast.Function]bool
@@ -922,20 +946,36 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 			b.Templates[i].Raw[j] = clone(b.Templates[i].Raw[j])
 		}
 	}
+	detachEvalVar := func(v *bytecode.EvalVar) {
+		name, ok := c.detachedEvalNames[v.Name]
+		if !ok {
+			if c.detachedEvalNames == nil {
+				c.detachedEvalNames = make(map[string]string)
+			}
+			name = wtf8.Clone(c.poll, v.Name)
+			c.detachedEvalNames[name] = name
+		}
+		v.Name = name
+	}
 	for i := range b.EvalScopes {
 		pacer.Step(c.poll)
 		for j := range b.EvalScopes[i].Vars {
 			pacer.Step(c.poll)
-			v := &b.EvalScopes[i].Vars[j]
-			name, ok := c.detachedEvalNames[v.Name]
-			if !ok {
-				if c.detachedEvalNames == nil {
-					c.detachedEvalNames = make(map[string]string)
-				}
-				name = wtf8.Clone(c.poll, v.Name)
-				c.detachedEvalNames[name] = name
+			detachEvalVar(&b.EvalScopes[i].Vars[j])
+		}
+		for node := b.EvalScopes[i].Bindings; node != nil; node = node.Parent {
+			pacer.Step(c.poll)
+			if _, seen := c.detachedEvalBindings[node]; seen {
+				break
 			}
-			v.Name = name
+			if c.detachedEvalBindings == nil {
+				c.detachedEvalBindings = make(map[*bytecode.EvalBindings]struct{})
+			}
+			c.detachedEvalBindings[node] = struct{}{}
+			for j := range node.Vars {
+				pacer.Step(c.poll)
+				detachEvalVar(&node.Vars[j])
+			}
 		}
 	}
 }
@@ -1559,6 +1599,9 @@ func (s *scope) bind(sym *symbol, b *binding) {
 	s.binds = append(s.binds, b)
 	s.sortedBindsCache = nil
 	s.evalSiteValid = false
+	s.localEvalBindings = nil
+	s.envEvalBindings = nil
+	s.hasEvalEnvDesc = false
 }
 
 // unbind removes the binding b from s.
@@ -1572,6 +1615,9 @@ func (s *scope) unbind(b *binding) {
 	s.binds = slices.Delete(s.binds, i, i+1)
 	s.sortedBindsCache = nil
 	s.evalSiteValid = false
+	s.localEvalBindings = nil
+	s.envEvalBindings = nil
+	s.hasEvalEnvDesc = false
 }
 
 // unlink removes the binding b from the bindings of its name.
@@ -1638,6 +1684,13 @@ func (s *scope) sortedBinds() []*binding {
 	return bs
 }
 
+func (f *fn) allocEvalEnvReg(s *scope) {
+	if f.anyMutated && !s.hasEvalEnvReg {
+		s.evalEnvReg = f.newReg()
+		s.hasEvalEnvReg = true
+	}
+}
+
 func (f *fn) pushScope() *scope {
 	s := &scope{
 		fn:       f,
@@ -1645,6 +1698,7 @@ func (f *fn) pushScope() *scope {
 		firstReg: f.top,
 		withs:    f.withDepth,
 	}
+	f.allocEvalEnvReg(s)
 	f.scope = s
 	return s
 }
@@ -2243,6 +2297,7 @@ func (c *compiler) compileScript() *bytecode.Func {
 	f.emit(bytecode.OpLoadThis, this.reg, 0, 0)
 	f.completion = f.newReg()
 	f.emit(bytecode.OpLoadUndef, f.completion, 0, 0)
+	f.allocEvalEnvReg(f.scope)
 
 	// GlobalDeclarationInstantiation: check everything before declaring anything.
 	for _, d := range prog.Scope.Decls {

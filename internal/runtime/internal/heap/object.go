@@ -153,6 +153,9 @@ const (
 	// direct evals declare in a function.
 	ClassEvalScope
 
+	// ClassEvalEnv is a shared captured lexical environment for direct eval in nested functions.
+	ClassEvalEnv
+
 	// classDeferredAccessor marks an internal accessor template.
 	classDeferredAccessor
 )

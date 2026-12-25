@@ -31,6 +31,9 @@ func (f *fn) assertRootTop() {
 		for _, b := range sc.binds {
 			want = max(want, b.reg+1)
 		}
+		if sc.hasEvalEnvReg {
+			want = max(want, sc.evalEnvReg+1)
+		}
 	}
 	if f.completion >= 0 {
 		want = max(want, f.completion+1)

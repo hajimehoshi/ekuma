@@ -175,6 +175,13 @@ func TestDirectEvalScopeSharing(t *testing.T) {
 func TestDeclareAtInvalidatesSortedBindsCache(t *testing.T) {
 	before, after := compiler.DeclareAtEvalScopesForTest()
 	findIndex := func(es bytecode.EvalScope, name string) (int32, bool) {
+		for node := es.Bindings; node != nil; node = node.Parent {
+			for _, v := range node.Vars {
+				if v.Name == name {
+					return v.Index, true
+				}
+			}
+		}
 		for _, v := range es.Vars {
 			if v.Name == name {
 				return v.Index, true

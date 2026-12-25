@@ -2227,7 +2227,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 
 		case bytecode.OpWith, bytecode.OpPopScope, bytecode.OpResolveName, bytecode.OpGetScoped,
 			bytecode.OpSetScoped, bytecode.OpDeleteScoped, bytecode.OpDeleteName,
-			bytecode.OpCaptureScopes, bytecode.OpEvalScope, bytecode.OpScopeThis, bytecode.OpDeclareEvalVar:
+			bytecode.OpCaptureScopes, bytecode.OpEvalScope, bytecode.OpEvalEnv, bytecode.OpScopeThis, bytecode.OpDeclareEvalVar:
 			regs = ag.execDynamicScopeOp(ag.active, fp, i, pc, regs)
 
 		default:

@@ -260,6 +260,7 @@ const (
 	OpDeclareEvalVar                    // declare the variable Keys[a] in the b-th innermost dynamic scope, a scope of [OpEvalScope]; it is a function when c is not -1, and c holds it
 	OpImport                            // a = the promise of a dynamic import of b with the options c in the [Phase] c+1, an integer
 	OpImportMeta                        // a = import.meta
+	OpEvalEnv                           // a = shared captured environment for EvalEnvs[b], with optional parent EvalEnv in register c (-1 for none)
 	OpExtra                             // the operands of the instruction before it that do not fit in it; it is never executed
 )
 
@@ -2260,6 +2261,17 @@ var opcodes = [NumOpcodes]struct {
 		operands: loadOperands,
 		flow:     flowNext,
 		meta:     metaUnconditionalDefA,
+	},
+	OpEvalEnv: {
+		name: "OpEvalEnv",
+		operands: operands{
+			A:      operandReg,
+			B:      operandEvalEnv,
+			C:      operandOptReg,
+			Reads:  regC,
+			Writes: regA,
+		},
+		flow: flowNext,
 	},
 	OpExtra: {
 		name: "OpExtra",

@@ -286,6 +286,8 @@ func (ag *agent) execDynamicScopeOp(cx *ExecutionContext, fp *heap.FuncProto, i 
 		heap.ObjectOwnFunction(heap.ValueRawObject(regs[i.A])).SetScopes(ag.openScopes(ag.frames.top().cl))
 	case bytecode.OpEvalScope:
 		cx.pushEvalScope()
+	case bytecode.OpEvalEnv:
+		ag.execEvalEnv(cx, fp, i, regs)
 	case bytecode.OpScopeThis:
 		regs[i.A] = scopeThis(regs[i.B])
 	case bytecode.OpDeclareEvalVar:

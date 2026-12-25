@@ -221,6 +221,16 @@ type UpvalDesc struct {
 	// final value of the variable whenever the closure is created, so that the closure can keep
 	// a copy instead of sharing the variable. It is only set with [UpvalDesc.Local].
 	ByValue bool
+
+	// EnvDepth is nonzero for eval code upvalues fetched from the caller's captured evalEnv
+	// chain (1 = innermost evalEnv, 2 = its parent, and so on). When EnvDepth is 1 and Index
+	// is -1, the upvalue receives the caller's evalEnv object itself for nested direct eval.
+	EnvDepth uint16
+}
+
+// EvalEnvDesc lists the registers of one lexical scope captured into a shared evalEnv.
+type EvalEnvDesc struct {
+	Regs []int32
 }
 
 // Pos says that the instructions from [Pos.PC] on belong to the source position at the byte offset
@@ -316,6 +326,9 @@ type Func struct {
 	// EvalScopes describe the call sites of direct evals, which [OpCallEval] and its spread and tail-call forms refer to.
 	EvalScopes []EvalScope
 
+	// EvalEnvs describe the lexical scopes captured by [OpEvalEnv] for nested direct evals.
+	EvalEnvs []EvalEnvDesc
+
 	// Positions maps instructions to source positions, ordered by PC.
 	Positions []Pos
 
@@ -371,6 +384,39 @@ func (f *Func) LegacyCallerArguments() bool {
 	return !f.Strict && !f.IsArrow && !f.IsMethod && !f.IsGenerator && !f.IsAsync && !f.IsClassConstructor
 }
 
+// EvalBindings is one lexical scope's bindings in a parent-linked chain for direct eval.
+type EvalBindings struct {
+	// Parent is the enclosing lexical scope's bindings, or nil at the outermost scope.
+	Parent *EvalBindings
+
+	// Vars are the bindings declared in this scope.
+	Vars []EvalVar
+
+	// Withs is the number of dynamic scopes open inside this node's function when this
+	// lexical scope was entered.
+	Withs int32
+
+	// OuterWithDepth is the enclosing function's withDepth at the point this function
+	// was compiled (used when CrossFunc is set).
+	OuterWithDepth int32
+
+	// IsVarEnv reports whether this node is its function's variable environment.
+	IsVarEnv bool
+
+	// IsEvalOuter reports whether this node carries the outer eval scope of an enclosing eval.
+	IsEvalOuter bool
+
+	// CrossFunc reports whether Parent belongs to an enclosing function for dynamic-scope depth.
+	CrossFunc bool
+
+	// OuterFunc reports whether Parent is outside the calling function's variable environment.
+	OuterFunc bool
+
+	// EnvLink reports whether this node corresponds to one runtime evalEnv object in the
+	// captured environment chain.
+	EnvLink bool
+}
+
 // EvalScope is what eval code sees at the call site of a direct eval.
 type EvalScope struct {
 	// Strict says whether the calling code is strict.
@@ -383,7 +429,14 @@ type EvalScope struct {
 	InFieldInit   bool
 
 	// Vars are the variables visible at the call, one for each name, sorted by name.
+	// When Bindings is non-nil, Bindings holds the parent-linked lexical scope chain instead.
 	Vars []EvalVar
+
+	// Bindings is the innermost lexical scope's bindings linked to enclosing scopes.
+	Bindings *EvalBindings
+
+	// WithDepth is the number of dynamic scopes open inside the calling function at the call.
+	WithDepth int32
 
 	// Depth is the number of dynamic scopes open at the call.
 	Depth int32
@@ -392,6 +445,18 @@ type EvalScope struct {
 	// function, holds the TDZ marker until a direct eval that refers to it creates the mapped
 	// arguments object of the calling function.
 	LazyArguments bool
+
+	// LazyArgsReg is the register of the lazy arguments binding when LazyArguments is set.
+	LazyArgsReg int32
+
+	// HasVarEnv reports whether the calling function has a local variable environment scope
+	// for non-strict eval declarations.
+	HasVarEnv bool
+
+	// HasEvalEnv reports whether the calling function holds an upvalue referencing the
+	// enclosing captured evalEnv chain at EvalEnvUpval.
+	HasEvalEnv   bool
+	EvalEnvUpval int32
 
 	// VarDepth says which of the dynamic scopes, counted from the innermost one starting at 1,
 	// is the scope of [OpEvalScope] that the var declarations of non-strict eval code go to.
@@ -447,9 +512,12 @@ type EvalVar struct {
 	// Check says whether a read can find the variable uninitialized.
 	Check bool
 
-	Local    bool
-	VarLocal bool
-	VarCheck bool
+	Local       bool
+	VarLocal    bool
+	VarCheck    bool
+	Catch       bool
+	EnvDepth    uint16
+	VarEnvDepth uint16
 }
 
 // Position returns the 1-based source line and column of the instruction at pc,

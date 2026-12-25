@@ -56,15 +56,17 @@ type scopeDeclKey struct {
 }
 
 type resScope struct {
-	parent  int32
-	fnDepth int32
-	first   int32
-	count   int32
+	parent        int32
+	fnDepth       int32
+	first         int32
+	count         int32
+	markedDynamic bool
 }
 
 type resLink struct {
 	name string
 	prev BindingID
+	id   BindingID
 }
 
 // scopeTable holds pre-codegen lexical and var binding resolution results for one compilation.
@@ -311,8 +313,11 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 	r.t.links = append(r.t.links, resLink{
 		name: name,
 		prev: prev,
+		id:   id,
 	})
-	r.t.scopes[len(r.t.scopes)-1].count++
+	sc := &r.t.scopes[len(r.t.scopes)-1]
+	sc.count++
+	sc.markedDynamic = false
 	if astScope != nil {
 		r.t.decls[key] = id
 	}
@@ -348,11 +353,20 @@ func (r *scopeResolver) declareLexicalScope(sc *ast.Scope) bool {
 }
 
 func (r *scopeResolver) markAllOpenDynamic() {
-	for _, id := range r.t.active {
+	for i := len(r.t.scopes) - 1; i >= 0; i-- {
 		r.c.step()
-		if id != NoBinding {
-			r.t.bindings[id].flags |= bfDynamic | bfAssigned | bfCaptured
+		sc := &r.t.scopes[i]
+		if sc.markedDynamic {
+			break
 		}
+		end := int(sc.first) + int(sc.count)
+		for j := int(sc.first); j < end; j++ {
+			r.c.step()
+			if id := r.t.links[j].id; id != NoBinding {
+				r.t.bindings[id].flags |= bfDynamic | bfAssigned | bfCaptured
+			}
+		}
+		sc.markedDynamic = true
 	}
 }
 

@@ -388,6 +388,11 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 		if !inRange(v, len(f.EvalScopes)) {
 			d.b = append(d.b, '?')
 		}
+	case operandEvalEnv:
+		d.b = fmt.Appendf(d.b, "evalenv %d", v)
+		if !inRange(v, len(f.EvalEnvs)) {
+			d.b = append(d.b, '?')
+		}
 	case operandGlobalCache:
 		d.b = fmt.Appendf(d.b, "globalcache %d", v)
 		if !inRange(v, f.NumGlobalCaches) {

@@ -150,6 +150,7 @@ func TestDisassembleOpcodes(t *testing.T) {
 		ObjectLits: [][]int32{{0}},
 		RegExps:    []bytecode.RegExp{{}},
 		EvalScopes: []bytecode.EvalScope{{}},
+		EvalEnvs:   []bytecode.EvalEnvDesc{{}},
 		NumRegs:    1,
 	}
 	var ops []bytecode.Opcode

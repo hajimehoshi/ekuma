@@ -4,9 +4,7 @@
 package compiler
 
 import (
-	"maps"
 	"slices"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -56,6 +54,11 @@ type evalOuter struct {
 
 	// hoisted holds the names of the block-level functions that are also var-scoped.
 	hoisted map[string]bool
+
+	// callerEnvNode caches the EvalBindings chain representing this eval's call site for
+	// nested direct evals inside this eval code.
+	callerEnvNode  *bytecode.EvalBindings
+	callerEnvBuilt bool
 }
 
 var evalBindKinds = [...]bindKind{
@@ -76,6 +79,168 @@ var evalVarKinds = [...]bytecode.EvalVarKind{
 	bindImport:   bytecode.EvalVarImport,
 	bindFuncName: bytecode.EvalVarFuncName,
 	bindPseudo:   bytecode.EvalVarPseudo,
+}
+
+func isStaticEvalName(name string) bool {
+	return name == "this" || name == "new.target" || len(name) > 0 && (name[0] == '#' || name[0] == '%')
+}
+
+// flattenEvalBindings populates vars by walking the parent-linked EvalBindings chain of es.
+func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars map[string]*bytecode.EvalVar) {
+	var envDepth uint16
+	sameFunc := true
+	inner := true
+	var outerWiths int32
+	curFuncWiths := es.WithDepth
+
+	for node := es.Bindings; node != nil; node = node.Parent {
+		c.step()
+		if node.EnvLink {
+			envDepth++
+		}
+		for i := range node.Vars {
+			c.step()
+			v := &node.Vars[i]
+			var inVarEnv, blocksVar bool
+			var depth int32
+			var local bool
+			var index int32
+			var vEnvDepth uint16
+
+			if node.IsEvalOuter {
+				inVarEnv = sameFunc && !es.Strict && v.InVarEnv
+				blocksVar = sameFunc && !es.Strict && v.BlocksVar
+				if es.Depth > 0 && !isStaticEvalName(v.Name) {
+					depth = outerWiths + curFuncWiths + v.Depth
+				}
+				local = v.Local
+				index = v.Index
+				vEnvDepth = v.EnvDepth
+			} else {
+				inVarEnv = sameFunc && es.HasVarEnv && node.IsVarEnv && v.Kind == bytecode.EvalVarVar
+				blocksVar = sameFunc && !es.Strict && inner && !inVarEnv && !v.Catch && v.Kind != bytecode.EvalVarFuncName
+				if es.Depth > 0 && !isStaticEvalName(v.Name) {
+					depth = outerWiths + (curFuncWiths - node.Withs)
+				}
+				local = v.Local && envDepth == 0
+				index = v.Index
+				vEnvDepth = envDepth
+			}
+
+			if existing, ok := vars[v.Name]; ok {
+				existing.BlocksVar = existing.BlocksVar || blocksVar
+				if inVarEnv {
+					existing.InVarEnv = true
+					if node.IsEvalOuter {
+						existing.VarLocal = v.VarLocal
+						existing.VarIndex = v.VarIndex
+						existing.VarEnvDepth = v.VarEnvDepth
+						existing.VarCheck = v.VarCheck
+					} else {
+						existing.VarLocal = local
+						existing.VarIndex = index
+						existing.VarEnvDepth = vEnvDepth
+						existing.VarCheck = v.Check
+					}
+				}
+				continue
+			}
+
+			evVar := bytecode.EvalVar{
+				Name:      v.Name,
+				Kind:      v.Kind,
+				Index:     index,
+				Depth:     depth,
+				InVarEnv:  inVarEnv,
+				BlocksVar: blocksVar,
+				Check:     v.Check,
+				Local:     local,
+				EnvDepth:  vEnvDepth,
+			}
+			if inVarEnv {
+				if node.IsEvalOuter {
+					evVar.VarLocal = v.VarLocal
+					evVar.VarIndex = v.VarIndex
+					evVar.VarEnvDepth = v.VarEnvDepth
+					evVar.VarCheck = v.VarCheck
+				} else {
+					evVar.VarLocal = local
+					evVar.VarIndex = index
+					evVar.VarEnvDepth = vEnvDepth
+					evVar.VarCheck = v.Check
+				}
+			}
+			vars[v.Name] = &evVar
+		}
+		if sameFunc && es.HasVarEnv && node.IsVarEnv {
+			inner = false
+		}
+		if node.CrossFunc {
+			outerWiths += curFuncWiths
+			curFuncWiths = node.OuterWithDepth
+		}
+		if node.OuterFunc {
+			sameFunc = false
+		}
+	}
+}
+
+// callerEnvBindings returns the EvalBindings chain representing this eval's call site as
+// EnvLink nodes, matching ExecutionContext.buildCallerEvalEnv at runtime.
+func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
+	if e.callerEnvBuilt {
+		return e.callerEnvNode
+	}
+	e.callerEnvBuilt = true
+	if e.scope.Bindings == nil {
+		if len(e.scope.Vars) == 0 {
+			return nil
+		}
+		e.callerEnvNode = &bytecode.EvalBindings{
+			Vars:        e.scope.Vars,
+			IsEvalOuter: true,
+		}
+		return e.callerEnvNode
+	}
+	var locals []*bytecode.EvalBindings
+	var tail *bytecode.EvalBindings
+	for node := e.scope.Bindings; node != nil; node = node.Parent {
+		c.step()
+		if node.EnvLink {
+			tail = node
+			break
+		}
+		if len(node.Vars) > 0 {
+			locals = append(locals, node)
+		}
+		if node.CrossFunc {
+			tail = node.Parent
+			break
+		}
+	}
+	cur := tail
+	for _, node := range slices.Backward(locals) {
+		c.step()
+		vars := poll.MakeSlice[bytecode.EvalVar](c.poll, len(node.Vars))
+		for j, v := range node.Vars {
+			c.step()
+			v.Local = false
+			v.Index = int32(j)
+			vars[j] = v
+		}
+		cur = &bytecode.EvalBindings{
+			Parent:         cur,
+			Vars:           vars,
+			Withs:          node.Withs,
+			OuterWithDepth: node.OuterWithDepth,
+			IsVarEnv:       node.IsVarEnv,
+			CrossFunc:      node.CrossFunc,
+			OuterFunc:      node.OuterFunc,
+			EnvLink:        true,
+		}
+	}
+	e.callerEnvNode = cur
+	return cur
 }
 
 // resolve finds the variable name of the call site for the eval code f, as an upvalue of f.
@@ -104,8 +269,9 @@ func (e *evalOuter) resolve(f *fn, name string) (ref, bool) {
 		kind: refUpval,
 		b:    b,
 		index: f.addUpval(b, bytecode.UpvalDesc{
-			Local: v.Local,
-			Index: v.Index,
+			Local:    v.Local,
+			Index:    v.Index,
+			EnvDepth: v.EnvDepth,
 		}),
 	}, true
 }
@@ -116,7 +282,7 @@ func (e *evalOuter) resolveVarEnv(f *fn, name string) (ref, bool) {
 	if !ok || !v.InVarEnv {
 		return ref{}, false
 	}
-	if v.VarLocal == v.Local && v.VarIndex == v.Index {
+	if v.VarLocal == v.Local && v.VarIndex == v.Index && v.VarEnvDepth == v.EnvDepth {
 		return e.resolve(f, name)
 	}
 	b := e.varBinds[name]
@@ -139,8 +305,9 @@ func (e *evalOuter) resolveVarEnv(f *fn, name string) (ref, bool) {
 		kind: refUpval,
 		b:    b,
 		index: f.addUpval(b, bytecode.UpvalDesc{
-			Local: v.VarLocal,
-			Index: v.VarIndex,
+			Local:    v.VarLocal,
+			Index:    v.VarIndex,
+			EnvDepth: v.VarEnvDepth,
 		}),
 	}, true
 }
@@ -151,6 +318,207 @@ func (f *fn) pushEvalScope() {
 	f.emit(bytecode.OpEvalScope, 0, 0, 0)
 	f.withDepth++
 	f.evalLevel = f.withDepth
+}
+
+func (f *fn) outerWithDepthForCrossFunc() int32 {
+	if f.parent != nil {
+		return int32(f.parent.withDepth)
+	}
+	if f.eval != nil {
+		return f.eval.scope.WithDepth
+	}
+	return 0
+}
+
+// ensureOuterEvalEnv ensures f captures its enclosing function's or eval call site's shared
+// evalEnv as at most one upvalue, and returns that upvalue index and the enclosing EvalBindings.
+func (f *fn) ensureOuterEvalEnv() (upvalIdx int32, hasUpval bool, bindings *bytecode.EvalBindings) {
+	if f.outerEvalBuilt {
+		return f.outerEvalEnvUpval, f.hasOuterEvalEnv, f.outerEvalBindings
+	}
+	f.outerEvalBuilt = true
+
+	if f.eval != nil {
+		callerNode := f.eval.callerEnvBindings(f.c)
+		f.outerEvalBindings = callerNode
+		if callerNode != nil && f.eval.scope.Bindings != nil {
+			b := &binding{
+				name: "%evalEnv",
+				kind: bindPseudo,
+			}
+			f.outerEvalEnvBind = b
+			f.outerEvalEnvUpval = f.addUpval(b, bytecode.UpvalDesc{
+				EnvDepth: 1,
+				Index:    -1,
+			})
+			f.hasOuterEvalEnv = true
+		}
+		return f.outerEvalEnvUpval, f.hasOuterEvalEnv, f.outerEvalBindings
+	}
+
+	if f.parent == nil {
+		return 0, false, nil
+	}
+
+	if f.parent.moduleEnv {
+		s := f.parent.scope
+		if len(s.binds) == 0 {
+			return 0, false, nil
+		}
+		if s.envEvalBindings == nil {
+			bs := s.sortedBinds()
+			vars := poll.MakeSlice[bytecode.EvalVar](f.c.poll, len(bs))
+			for i, b := range bs {
+				f.c.step()
+				vars[i] = bytecode.EvalVar{
+					Name:  b.name,
+					Kind:  evalVarKinds[b.kind],
+					Index: b.reg,
+					Check: b.tdz || b.alwaysCheck || b.kind == bindLet || b.kind == bindConst || b.kind == bindClass,
+					Catch: b.catch,
+				}
+			}
+			s.envEvalBindings = &bytecode.EvalBindings{
+				Vars:    vars,
+				EnvLink: true,
+			}
+		}
+		b := &binding{
+			name: "%evalEnv",
+			kind: bindPseudo,
+		}
+		f.outerEvalEnvBind = b
+		f.outerEvalEnvUpval = f.addUpval(b, bytecode.UpvalDesc{
+			EnvDepth: 1,
+			Index:    -1,
+		})
+		f.hasOuterEvalEnv = true
+		f.outerEvalBindings = s.envEvalBindings
+		return f.outerEvalEnvUpval, true, f.outerEvalBindings
+	}
+
+	innerReg, hasInnerReg, parentOuterUpval, hasParentOuterUpval, parentBindings := f.parent.evalEnvForChild()
+	if hasInnerReg {
+		f.needParentEvalEnv = true
+		b := &binding{
+			name: "%evalEnv",
+			kind: bindPseudo,
+		}
+		f.outerEvalEnvBind = b
+		f.outerEvalEnvUpval = f.addUpval(b, bytecode.UpvalDesc{
+			Local:   true,
+			Index:   innerReg,
+			ByValue: true,
+		})
+		f.hasOuterEvalEnv = true
+	} else if hasParentOuterUpval {
+		b := &binding{
+			name: "%evalEnv",
+			kind: bindPseudo,
+		}
+		f.outerEvalEnvBind = b
+		f.outerEvalEnvUpval = f.addUpval(b, bytecode.UpvalDesc{
+			Local: false,
+			Index: parentOuterUpval,
+		})
+		f.hasOuterEvalEnv = true
+	}
+	f.outerEvalBindings = parentBindings
+	return f.outerEvalEnvUpval, f.hasOuterEvalEnv, f.outerEvalBindings
+}
+
+// openScopesOutermost returns f's currently open scopes ordered from outermost to innermost.
+func (f *fn) openScopesOutermost() []*scope {
+	var scopes []*scope
+	for s := f.scope; s != nil; s = s.parent {
+		f.c.step()
+		scopes = append(scopes, s)
+	}
+	//ekuma:bounded-stdlib open scope stack is bounded by parser maxDepth
+	slices.Reverse(scopes)
+	return scopes
+}
+
+// evalEnvForChild prepares f's open scopes for capture by a nested function containing direct eval.
+func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int32, hasOuterUpval bool, bindings *bytecode.EvalBindings) {
+	outerUpval, hasOuterUpval, curBindings := f.ensureOuterEvalEnv()
+	if f.compilingModuleDecl {
+		return 0, false, outerUpval, hasOuterUpval, curBindings
+	}
+	scopes := f.openScopesOutermost()
+	firstInFn := true
+	for _, s := range scopes {
+		f.c.step()
+		if len(s.binds) == 0 {
+			continue
+		}
+		s.captured = true
+		if !s.hasEvalEnvReg {
+			f.allocEvalEnvReg(s)
+		}
+		if !s.hasEvalEnvDesc {
+			bs := s.sortedBinds()
+			regs := poll.MakeSlice[int32](f.c.poll, len(bs))
+			vars := poll.MakeSlice[bytecode.EvalVar](f.c.poll, len(bs))
+			for i, b := range bs {
+				f.c.step()
+				regs[i] = b.reg
+				vars[i] = bytecode.EvalVar{
+					Name:  b.name,
+					Kind:  evalVarKinds[b.kind],
+					Index: int32(i),
+					Check: b.tdz || b.alwaysCheck || b.kind == bindLet || b.kind == bindConst || b.kind == bindClass,
+					Catch: b.catch,
+				}
+			}
+			f.f.EvalEnvs = append(f.f.EvalEnvs, bytecode.EvalEnvDesc{
+				Regs: regs,
+			})
+			s.evalEnvDescIdx = int32(len(f.f.EvalEnvs) - 1)
+			s.hasEvalEnvDesc = true
+			node := &bytecode.EvalBindings{
+				Parent:   curBindings,
+				Vars:     vars,
+				Withs:    int32(s.withs),
+				IsVarEnv: s == f.varScope,
+				EnvLink:  true,
+			}
+			if firstInFn && curBindings != nil {
+				node.CrossFunc = true
+				node.OuterFunc = f.eval == nil || f.eval.scope.Strict
+				node.OuterWithDepth = f.outerWithDepthForCrossFunc()
+			}
+			s.envEvalBindings = node
+		}
+		curBindings = s.envEvalBindings
+		innerReg = s.evalEnvReg
+		hasInnerReg = true
+		firstInFn = false
+	}
+	return innerReg, hasInnerReg, outerUpval, hasOuterUpval, curBindings
+}
+
+// emitEvalEnvChain emits OpEvalEnv for each open scope of f that has bindings captured by a
+// nested direct eval, from outermost to innermost.
+func (f *fn) emitEvalEnvChain() {
+	parentReg := int32(-1)
+	tempReg := int32(-1)
+	if f.hasOuterEvalEnv {
+		tempReg = f.newReg()
+		f.emit(bytecode.OpGetUpval, tempReg, f.outerEvalEnvUpval, 0)
+		parentReg = tempReg
+	}
+	for _, s := range f.openScopesOutermost() {
+		f.c.step()
+		if len(s.binds) == 0 || !s.hasEvalEnvDesc {
+			continue
+		}
+		f.emit(bytecode.OpEvalEnv, s.evalEnvReg, s.evalEnvDescIdx, parentReg)
+		parentReg = s.evalEnvReg
+	}
+	if tempReg >= 0 {
+		f.free(tempReg)
+	}
 }
 
 // evalSite records what a direct eval at the code being compiled sees, and returns the
@@ -168,6 +536,7 @@ func (f *fn) evalSite() int32 {
 	}
 	es := bytecode.EvalScope{
 		Strict:       f.strict(),
+		WithDepth:    int32(f.withDepth),
 		Depth:        int32(f.withsAround()),
 		HasEvalScope: f.evalScopesAround(),
 	}
@@ -194,8 +563,9 @@ func (f *fn) evalSite() int32 {
 	}
 
 	if f.lazyArgs != nil {
-		if r := f.resolve("arguments"); r.kind == refLocal && r.b == f.lazyArgs {
+		if b, _ := f.lookupLocal("arguments"); b == f.lazyArgs {
 			es.LazyArguments = true
+			es.LazyArgsReg = f.lazyArgs.reg
 		}
 	}
 
@@ -208,6 +578,7 @@ func (f *fn) evalSite() int32 {
 		if f.eval.scope.VarDepth > 0 {
 			es.VarDepth = int32(f.withDepth) + f.eval.scope.VarDepth
 		}
+		es.HasVarEnv = f.eval.scope.HasVarEnv
 	case f.isScript:
 	default:
 		// A non-strict function has the scope of OpEvalScope when it contains a direct eval.
@@ -221,84 +592,62 @@ func (f *fn) evalSite() int32 {
 				varEnv = s
 			}
 		}
+		es.HasVarEnv = varEnv != nil
 	}
 
-	evalVarIndex := map[string]int{}
-	add := func(name string, kind bindKind, inVarEnv, blocksVar bool, varLocal bool, varIndex int32, varCheck bool) {
-		if i, ok := evalVarIndex[name]; ok {
-			// References use the innermost binding, but a hidden lexical binding can still block a declaration,
-			// and a variable-environment binding shadowed by a catch parameter is still updated by var/function declarations.
-			es.Vars[i].BlocksVar = es.Vars[i].BlocksVar || blocksVar
-			if inVarEnv {
-				es.Vars[i].InVarEnv = true
-				es.Vars[i].VarLocal = varLocal
-				es.Vars[i].VarIndex = varIndex
-				es.Vars[i].VarCheck = varCheck
-			}
-			return
-		}
-		evalVarIndex[name] = len(es.Vars)
-		r := f.resolve(name)
-		v := bytecode.EvalVar{
-			Name:      name,
-			Kind:      evalVarKinds[kind],
-			InVarEnv:  inVarEnv,
-			BlocksVar: blocksVar,
-			Check:     r.needsCheck() || kind == bindLet || kind == bindConst || kind == bindClass,
-			Depth:     f.dynDepth(name),
-		}
-		switch r.kind {
-		case refLocal:
-			v.Local = true
-			v.Index = r.b.reg
-		case refUpval:
-			v.Index = r.index
-		}
-		if inVarEnv {
-			v.VarLocal = varLocal
-			v.VarIndex = varIndex
-			v.VarCheck = varCheck
-		}
-		es.Vars = append(es.Vars, v)
-	}
-	inner := true
-	for g := f; g != nil; g = g.parent {
+	outerUpval, hasOuterUpval, outerBindings := f.ensureOuterEvalEnv()
+	curBindings := outerBindings
+	scopes := f.openScopesOutermost()
+	firstInFn := true
+	for _, s := range scopes {
 		f.c.step()
-		for s := g.scope; s != nil; s = s.parent {
-			f.c.step()
-			if g == f {
-				s.captured = true
-			}
-			for _, b := range s.sortedBinds() {
-				f.c.step()
-				inVarEnv := g == f && s == varEnv && b.kind == bindVar
-				blocksVar := g == f && inner && !inVarEnv && !b.catch && b.kind != bindFuncName
-				add(b.name, b.kind, inVarEnv, blocksVar, true, b.reg, b.tdz || b.alwaysCheck)
-			}
-			if s == varEnv {
-				inner = false
-			}
+		s.captured = true
+		if len(s.binds) == 0 && s != varEnv {
+			continue
 		}
-		if g.eval != nil {
-			for _, name := range slices.Sorted(maps.Keys(g.eval.vars)) {
+		if s.localEvalBindings == nil {
+			bs := s.sortedBinds()
+			vars := poll.MakeSlice[bytecode.EvalVar](f.c.poll, len(bs))
+			for i, b := range bs {
 				f.c.step()
-				v := g.eval.vars[name]
-				inVarEnv := !es.Strict && g == f && v.InVarEnv
-				blocksVar := !es.Strict && g == f && v.BlocksVar
-				var varIndex int32
-				var varCheck bool
-				if inVarEnv {
-					vr, _ := g.eval.resolveVarEnv(f, name)
-					varIndex = vr.index
-					varCheck = v.VarCheck
+				vars[i] = bytecode.EvalVar{
+					Name:  b.name,
+					Kind:  evalVarKinds[b.kind],
+					Index: b.reg,
+					Local: true,
+					Check: b.tdz || b.alwaysCheck || b.kind == bindLet || b.kind == bindConst || b.kind == bindClass,
+					Catch: b.catch,
 				}
-				add(name, evalBindKinds[v.Kind], inVarEnv, blocksVar, false, varIndex, varCheck)
 			}
+			node := &bytecode.EvalBindings{
+				Parent:   curBindings,
+				Vars:     vars,
+				Withs:    int32(s.withs),
+				IsVarEnv: s == f.varScope,
+			}
+			if firstInFn && curBindings != nil {
+				node.CrossFunc = true
+				node.OuterFunc = f.eval == nil || es.Strict
+				node.OuterWithDepth = f.outerWithDepthForCrossFunc()
+			}
+			s.localEvalBindings = node
+		}
+		curBindings = s.localEvalBindings
+		firstInFn = false
+	}
+	if firstInFn && curBindings != nil {
+		curBindings = &bytecode.EvalBindings{
+			Parent:         curBindings,
+			CrossFunc:      true,
+			OuterFunc:      f.eval == nil || es.Strict,
+			OuterWithDepth: f.outerWithDepthForCrossFunc(),
 		}
 	}
-	poll.SortFunc(f.c.poll, es.Vars, poll.Interval, func(a, b bytecode.EvalVar) int {
-		return strings.Compare(a.Name, b.Name)
-	})
+
+	es.Bindings = curBindings
+	es.HasEvalEnv = hasOuterUpval
+	es.EvalEnvUpval = outerUpval
+
 	f.f.EvalScopes = append(f.f.EvalScopes, es)
 	idx := int32(len(f.f.EvalScopes) - 1)
 	if s := f.scope; s != nil {
@@ -322,9 +671,13 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		varBinds: map[string]*binding{},
 		hoisted:  map[string]bool{},
 	}
-	for i := range es.Vars {
-		c.step()
-		ev.vars[es.Vars[i].Name] = &es.Vars[i]
+	if es.Bindings != nil {
+		flattenEvalBindings(c, es, ev.vars)
+	} else {
+		for i := range es.Vars {
+			c.step()
+			ev.vars[es.Vars[i].Name] = &es.Vars[i]
+		}
 	}
 	f.eval = ev
 	c.evalCode = true
@@ -341,6 +694,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	}
 	f.completion = f.newReg()
 	f.emit(bytecode.OpLoadUndef, f.completion, 0, 0)
+	f.allocEvalEnvReg(f.scope)
 
 	// EvalDeclarationInstantiation. Strict eval code has a variable environment of its own,
 	// whose variables are registers. The variables of other eval code live in the variable

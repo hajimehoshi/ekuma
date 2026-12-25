@@ -115,6 +115,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	// env holds the bindings of the top level. It emits no code: its registers are the indices
 	// of the bindings, which the module function reaches as upvalues.
 	env := c.takeFn()
+	env.moduleEnv = true
 	env.f = &bytecode.Func{Strict: true}
 	declare := func(name string, kind bindKind, mkind bytecode.ModuleBindingKind) *binding {
 		b := env.declare(name, kind)
@@ -319,15 +320,17 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	f.anyMutated = prog.Scope.ContainsDirectEval
 	this := f.declare("this", bindPseudo)
 	f.emit(bytecode.OpLoadThis, this.reg, 0, 0)
+	f.allocEvalEnvReg(f.scope)
 	f.f.NumClear = int(f.top)
 
+	f.compilingModuleDecl = true
 	for _, d := range funcs {
 		c.step()
 		name := identWTF8(d.Name)
 		if name == defaultBinding {
 			name = "default"
 		}
-		p, _ := c.compileFunction(f, d.Func, name, nil)
+		p, _, _ := c.compileFunction(f, d.Func, name, nil)
 		for _, u := range p.Upvals {
 			c.step()
 			if u.Local {
@@ -341,6 +344,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			Binding: b.reg,
 		})
 	}
+	f.compilingModuleDecl = false
 
 	if using, async := usingKinds(c, prog.Scope); using {
 		f.disposing(async, func() {
