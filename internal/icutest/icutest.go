@@ -49,7 +49,7 @@ func internalUnicodeVersion(t *testing.T, v ekuma.UnicodeVersion) unicodeversion
 	return uv
 }
 
-func runUnicodeTests(t *testing.T, dir string, v ekuma.UnicodeVersion, rbbitstFailures map[int]string) {
+func runUnicodeTests(t *testing.T, dir string, v ekuma.UnicodeVersion, rbbitstExpectations map[int]string) {
 	testdata := filepath.Join(dir, "icu4c", "source", "test", "testdata")
 	unidata := filepath.Join(dir, "icu4c", "source", "data", "unidata")
 	runBreakTests(t, testdata, v)
@@ -65,7 +65,7 @@ func runUnicodeTests(t *testing.T, dir string, v ekuma.UnicodeVersion, rbbitstFa
 		})
 	}
 	t.Run("rbbitst.txt", func(t *testing.T) {
-		runRBBITest(t, filepath.Join(testdata, "rbbitst.txt"), filepath.Join(unidata, "UnicodeData.txt"), v, rbbitstFailures)
+		runRBBITest(t, filepath.Join(testdata, "rbbitst.txt"), filepath.Join(unidata, "UnicodeData.txt"), v, rbbitstExpectations)
 	})
 	t.Run("CaseFolding.txt", func(t *testing.T) {
 		runCaseFoldingTest(t, filepath.Join(unidata, "CaseFolding.txt"), v)
@@ -114,7 +114,7 @@ func Run(t *testing.T) {
 	if dir78 == "" && dir79 == "" {
 		t.Skip("no ICU checkout available")
 	}
-	locales, fixtures := readFailures(t)
+	locales, fixtures := readExpectations(t)
 	if dir78 != "" {
 		t.Run("icu-78", func(t *testing.T) {
 			runUnicodeTests(t, dir78, unicode17, fixtures["icu-78/rbbitst.txt"])
@@ -226,83 +226,11 @@ func Run(t *testing.T) {
 	}
 }
 
-const failuresFile = "internal/icutest/testdata/icu-failures.txt"
-
-func readFailures(t *testing.T) (localeFailures, map[string]map[int]string) {
+func readExpectations(t *testing.T) (localeExpectations, map[string]map[int]string) {
 	t.Helper()
-	data, err := os.ReadFile(failuresFile)
+	locales, fixtures, err := readExpectationsFromFile(expectationsFile)
 	if err != nil {
 		t.Fatal(err)
-	}
-	locales := localeFailures{
-		"maximize":                 {},
-		"minimize":                 {},
-		"Intl.getCanonicalLocales": {},
-	}
-	fixtures := map[string]map[int]string{
-		"localeDisplayName.txt":                 {},
-		"localeMatcherTest.txt":                 {},
-		"icu-78/rbbitst.txt":                    {},
-		"icu-79/rbbitst.txt":                    {},
-		"format.txt":                            {},
-		"numberformattestspecification.txt":     {},
-		"CollationTest_NON_IGNORABLE_SHORT.txt": {},
-		"CollationTest_SHIFTED_SHORT.txt":       {},
-		"collationtest.txt":                     {},
-	}
-	for i, row := range strings.Split(string(data), "\n") {
-		row, _, _ = strings.Cut(row, "#")
-		fields := strings.Fields(row)
-		if len(fields) == 0 {
-			continue
-		}
-		if len(fields) < 3 {
-			t.Fatalf("%s:%d: expected an operation or fixture, a case and a known result, got %q", failuresFile, i+1, row)
-		}
-		name, key := fields[0], fields[1]
-		tail := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(row), name))
-		result := strings.TrimSpace(strings.TrimPrefix(tail, key))
-		if strings.HasPrefix(result, "\"") {
-			var err error
-			result, err = strconv.Unquote(result)
-			if err != nil {
-				t.Fatalf("%s:%d: %v", failuresFile, i+1, err)
-			}
-		} else if len(fields) != 3 {
-			t.Fatalf("%s:%d: expected one result, got %q", failuresFile, i+1, result)
-		}
-		if entries, ok := locales[name]; ok {
-			if _, ok := entries[key]; ok {
-				t.Fatalf("%s:%d: duplicate entry for %s(%q)", failuresFile, i+1, name, key)
-			}
-			entries[key] = result
-			continue
-		}
-		entries, ok := fixtures[name]
-		if fixture, _, hasOp := strings.Cut(name, "/"); hasOp && !ok {
-			switch fixture {
-			case "cmsccoll.c", "cdateintervalformattest.c", "dtifmtts.cpp", "dtptngts.cpp", "udatpg_test.c", "DateTimeGeneratorTest.java",
-				"dtfmttst.cpp", "tztest.cpp", "TimeZoneFormatTest.java",
-				"OrdinalMonthTest.java", "caltest.cpp", "incaltst.cpp", "supplementalData.txt",
-				"NumberRangeFormatterTest.java":
-				entries = map[int]string{}
-				fixtures[name] = entries
-				ok = true
-			}
-		}
-		if !ok {
-			t.Fatalf("%s:%d: unknown operation or fixture %q", failuresFile, i+1, name)
-		}
-		for k := range strings.SplitSeq(key, ",") {
-			line, err := strconv.Atoi(k)
-			if err != nil || line <= 0 {
-				t.Fatalf("%s:%d: invalid line %q for %s", failuresFile, i+1, key, name)
-			}
-			if _, ok := entries[line]; ok {
-				t.Fatalf("%s:%d: duplicate entry for %s:%d", failuresFile, i+1, name, line)
-			}
-			entries[line] = result
-		}
 	}
 	return locales, fixtures
 }

@@ -13,10 +13,10 @@ import (
 	"github.com/hajimehoshi/ekuma"
 )
 
-func runLikelySubtagsTest(t *testing.T, path string, failures localeFailures) {
+func runLikelySubtagsTest(t *testing.T, path string, expectations localeExpectations) {
 	vm := newVM(t, unicode18)
-	maximize := newLocaleOperation(t, vm, path, "maximize", `tag => new Intl.Locale(tag).maximize().toString()`, failures)
-	minimize := newLocaleOperation(t, vm, path, "minimize", `tag => new Intl.Locale(tag).minimize().toString()`, failures)
+	maximize := newLocaleOperation(t, vm, path, "maximize", `tag => new Intl.Locale(tag).maximize().toString()`, expectations)
+	minimize := newLocaleOperation(t, vm, path, "minimize", `tag => new Intl.Locale(tag).minimize().toString()`, expectations)
 	forEachDataRow(t, path, 4, func(line int, fields []string) {
 		source, add, favorScript, favorRegion := fields[0], fields[1], fields[2], fields[3]
 		// ECMA-402 returns the input locale when a likely-subtags operation fails.
@@ -30,9 +30,9 @@ func runLikelySubtagsTest(t *testing.T, path string, failures localeFailures) {
 	})
 }
 
-func runLocaleCanonicalizationTest(t *testing.T, path string, failures localeFailures) {
+func runLocaleCanonicalizationTest(t *testing.T, path string, expectations localeExpectations) {
 	vm := newVM(t, unicode18)
-	canonicalize := newLocaleOperation(t, vm, path, "Intl.getCanonicalLocales", `tag => Intl.getCanonicalLocales(tag).join(",")`, failures)
+	canonicalize := newLocaleOperation(t, vm, path, "Intl.getCanonicalLocales", `tag => Intl.getCanonicalLocales(tag).join(",")`, expectations)
 	forEachDataRow(t, path, 2, func(line int, fields []string) {
 		// The fixture uses the CLDR subtag separator on both sides of the alias.
 		source := strings.ReplaceAll(fields[0], "_", "-")
@@ -40,8 +40,6 @@ func runLocaleCanonicalizationTest(t *testing.T, path string, failures localeFai
 		canonicalize.check(t, line, source, want)
 	})
 }
-
-type localeFailures map[string]map[string]string // operation to input tag to known result
 
 type localeOperation struct {
 	path          string
@@ -51,7 +49,7 @@ type localeOperation struct {
 	knownFailures int
 }
 
-func newLocaleOperation(t *testing.T, vm *ekuma.VM, path, name, source string, failures localeFailures) *localeOperation {
+func newLocaleOperation(t *testing.T, vm *ekuma.VM, path, name, source string, expectations localeExpectations) *localeOperation {
 	t.Helper()
 	script, err := vm.ParseScript(t.Context(), "locale-test.js", source)
 	if err != nil {
@@ -65,11 +63,11 @@ func newLocaleOperation(t *testing.T, vm *ekuma.VM, path, name, source string, f
 		path:      path,
 		name:      name,
 		function:  f,
-		remaining: failures[name],
+		remaining: expectations[name],
 	}
 	t.Cleanup(func() {
 		for input := range op.remaining {
-			t.Errorf("%s: %s entry for %s(%q) matches no case", path, failuresFile, name, input)
+			t.Errorf("%s: %s entry for %s(%q) matches no case", path, expectationsFile, name, input)
 		}
 		t.Logf("%s: %d known failures", name, op.knownFailures)
 	})
@@ -88,7 +86,7 @@ func (op *localeOperation) check(t *testing.T, line int, source, want string) {
 	got := value.String()
 	switch {
 	case listed && got == want:
-		t.Errorf("%s:%d: %s(%q): got expected %q; remove the %s entry", op.path, line, op.name, source, got, failuresFile)
+		t.Errorf("%s:%d: %s(%q): got expected %q; remove the %s entry", op.path, line, op.name, source, got, expectationsFile)
 	case listed && got == known:
 		op.knownFailures++
 	case got != want:

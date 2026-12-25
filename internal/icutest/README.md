@@ -19,7 +19,7 @@ go test -count=1 -v -run '^TestICU$/^TimeZoneAliases\.txt$' .
 Use a fixture or group name after `^TestICU$/` to run one subtest. Verbose output
 reports executed cases, exclusions by reason, and known differences.
 Listed differences still run. A changed result or an unexpected pass fails
-the test. [Known results](testdata/icu-failures.txt)
+the test. [Known results](testdata/icu-expectations.json)
 
 ## Fixture inventory
 
@@ -66,7 +66,7 @@ preference (427), unavailable candidates such as `en-XA` (79), custom thresholds
 (4), and empty candidate sets without a default (4). ECMA-402 leaves best-fit
 matching implementation-defined. Three differences remain: one for `sh`, which
 Intl canonicalizes to `sr-Latn`, and two requests whose script matches no
-candidate, which keep their lookup match. [Known results](testdata/icu-failures.txt)
+candidate, which keep their lookup match. [Known results](testdata/icu-expectations.json)
 
 ## Locale information and supported values
 
@@ -103,7 +103,7 @@ part its type. Interval spans identify the start, end, and shared text.
 Known differences include English spacing, the field type of German
 `Uhr`, and cases where ECMA-402 derives the interval skeleton from the
 resolved single-date pattern rather than ICU's raw input skeleton. ICU4J
-also checks exact French same-month and cross-month ranges. [Known results](testdata/icu-failures.txt)
+also checks exact French same-month and cross-month ranges. [Known results](testdata/icu-expectations.json)
 
 ## Single-number formatting parts
 
@@ -158,7 +158,7 @@ and the identifier returned by Intl.DateTimeFormat and Temporal.ZonedDateTime.
 specific, generic and localized GMT names at fixed instants. The adapter
 checks the formatted text and the `timeZoneName` part, including standard
 and daylight names. ICU 79.1 uses tzdata 2026e and Ekuma's identifier
-tables use 2026f. [Known results](testdata/icu-failures.txt)
+tables use 2026f. [Known results](testdata/icu-expectations.json)
 
 ## Time-zone transitions and Temporal disambiguation
 
@@ -201,7 +201,7 @@ supplies `isWordLike` for matching spans. ICU’s `emoji-test.txt` adds 3,210
 inputs per pin that must each form a single grapheme and word segment, including
 non-fully-qualified emoji. Exclusions cover line and title breaking, sentence
 suppression, and custom rules. One POSIX English row differs on word
-boundaries around punctuation on each pin. [Known results](testdata/icu-failures.txt) · Ekuma dictionary and surrogate regressions (`TestLocaleSensitiveMethods`: `"Thai and Chinese word iteration"` and `"segment of a surrogate pair"` in [`intl/intl_test.go`](../../intl/intl_test.go)) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
+boundaries around punctuation on each pin. [Known results](testdata/icu-expectations.json) · Ekuma dictionary and surrogate regressions (`TestLocaleSensitiveMethods`: `"Thai and Chinese word iteration"` and `"segment of a surrogate pair"` in [`intl/intl_test.go`](../../intl/intl_test.go)) · [Test262 index coercion](https://github.com/tc39/test262/blob/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402/Segmenter/prototype/segment/containing/one-index.js) · [V8 word lookup](https://github.com/v8/v8/blob/31a217159f038ccf8306f6da561bae54c0c0bb86/test/intl/segmenter/word-containing.js)
 
 ## Regular expression captures
 

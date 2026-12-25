@@ -79,15 +79,15 @@ func runEmojiBreakTest(t *testing.T, path string, v ekuma.UnicodeVersion) {
 	t.Logf("%d inputs checked for grapheme and word breaks, %d single-code-unit rows excluded", cases, excluded)
 }
 
-func runRBBITest(t *testing.T, path, unicodeData string, v ekuma.UnicodeVersion, failures map[int]string) {
+func runRBBITest(t *testing.T, path, unicodeData string, v ekuma.UnicodeVersion, expectations map[int]string) {
 	vm := newVM(t, v)
 	newSegmenter := segmenterFactory(t, vm)
 	executed := map[string]int{}
 	var known int
 	forEachBreakCase(t, path, unicodeData, func(c breakCase) {
 		executed[c.mode]++
-		changes, listed := failures[c.line]
-		delete(failures, c.line)
+		changes, listed := expectations[c.line]
+		delete(expectations, c.line)
 		where := fmt.Sprintf("%s:%d: Intl.Segmenter(%q, %s) on %q", path, c.line, c.locale, c.mode, c.input)
 		check, err := newSegmenter.Invoke(t.Context(), c.locale, c.mode)
 		if err != nil {
@@ -102,12 +102,12 @@ func runRBBITest(t *testing.T, path, unicodeData string, v ekuma.UnicodeVersion,
 			return
 		}
 		if err == nil {
-			t.Errorf("%s: matches ICU; remove the %s entry", where, failuresFile)
+			t.Errorf("%s: matches ICU; remove the %s entry", where, expectationsFile)
 			return
 		}
 		recorded, err := applyBreakChanges(c.boundaries, changes)
 		if err != nil {
-			t.Errorf("%s: %s: %v", where, failuresFile, err)
+			t.Errorf("%s: %s: %v", where, expectationsFile, err)
 			return
 		}
 		if err := checkBreakRecords(t, check, c.points, recorded); err != nil {
@@ -116,7 +116,7 @@ func runRBBITest(t *testing.T, path, unicodeData string, v ekuma.UnicodeVersion,
 		}
 		known++
 	})
-	for line := range failures {
+	for line := range expectations {
 		t.Errorf("%s:%d: known failure matches no executed break test", path, line)
 	}
 	for _, mode := range []string{"grapheme", "word", "sentence"} {

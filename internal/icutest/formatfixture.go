@@ -63,7 +63,7 @@ func (f *formatFixture) track(op string, entries map[int]string) {
 	f.failures[op] = entries
 	f.t.Cleanup(func() {
 		for line := range entries {
-			f.t.Errorf("%s:%d: %s entry for %s matches no case", f.path, line, failuresFile, op)
+			f.t.Errorf("%s:%d: %s entry for %s matches no case", f.path, line, expectationsFile, op)
 		}
 	})
 }
@@ -112,7 +112,7 @@ func (f *formatFixture) checkValue(line int, op, actual, want string, args ...an
 	}
 	switch {
 	case listed && actual == want:
-		f.t.Errorf("%s:%d: %s(%v): got expected %q; remove the %s entry", f.path, line, op, args, want, failuresFile)
+		f.t.Errorf("%s:%d: %s(%v): got expected %q; remove the %s entry", f.path, line, op, args, want, expectationsFile)
 	case listed && actual == known:
 		f.known++
 	case actual != want:

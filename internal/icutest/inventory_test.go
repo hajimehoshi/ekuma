@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/icutest"
 )
 
 var adapterSelectorRef = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*) \(([^():]+\.go)\)$`)
@@ -59,28 +61,11 @@ func readTSVRecords(t *testing.T, path string) ([]string, [][]string) {
 	return header, records
 }
 
-func readExpandedFailureCounts(t *testing.T, path string) map[string]int {
+func readExpectationCounts(t *testing.T, path string) map[string]int {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	counts, err := icutest.ReadExpectationCounts(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
-	}
-	counts := map[string]int{}
-	for i, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if len(fields) < 3 {
-			t.Fatalf("%s:%d: unexpected entry %q", path, i+1, line)
-		}
-		fixture, rest, hasSlash := strings.Cut(fields[0], "/")
-		if hasSlash && (fixture == "icu-78" || fixture == "icu-79") {
-			sub, _, _ := strings.Cut(rest, "/")
-			fixture += "/" + sub
-		}
-		counts[fixture] += len(strings.Split(fields[1], ","))
 	}
 	return counts
 }
@@ -95,7 +80,7 @@ func TestUpstreamAdaptersSelectors(t *testing.T) {
 		t.Fatalf("missing expected columns in header %q", header)
 	}
 
-	failureCounts := readExpandedFailureCounts(t, "testdata/icu-failures.txt")
+	expectationCounts := readExpectationCounts(t, "testdata/icu-expectations.json")
 	adapterSubtests := map[string]bool{}
 	parsed := map[string]map[string]bool{}
 	var checked int
@@ -109,8 +94,8 @@ func TestUpstreamAdaptersSelectors(t *testing.T) {
 		gotDiff, err := strconv.Atoi(record[diffCol])
 		if err != nil {
 			t.Errorf("%s: invalid Known differences %q: %v", subtest, record[diffCol], err)
-		} else if wantDiff := failureCounts[subtest]; gotDiff != wantDiff {
-			t.Errorf("%s: Known differences = %d, want %d from testdata/icu-failures.txt", subtest, gotDiff, wantDiff)
+		} else if wantDiff := expectationCounts[subtest]; gotDiff != wantDiff {
+			t.Errorf("%s: Known differences = %d, want %d from testdata/icu-expectations.json", subtest, gotDiff, wantDiff)
 		}
 
 		for entry := range strings.SplitSeq(record[selectorCol], ", ") {
@@ -137,9 +122,9 @@ func TestUpstreamAdaptersSelectors(t *testing.T) {
 	if checked == 0 {
 		t.Error("verified 0 selectors in upstream-adapters.tsv")
 	}
-	for _, fixture := range slices.Sorted(maps.Keys(failureCounts)) {
+	for _, fixture := range slices.Sorted(maps.Keys(expectationCounts)) {
 		if !adapterSubtests[fixture] {
-			t.Errorf("testdata/icu-failures.txt fixture %q has no row in upstream-adapters.tsv", fixture)
+			t.Errorf("testdata/icu-expectations.json fixture %q has no row in upstream-adapters.tsv", fixture)
 		}
 	}
 
