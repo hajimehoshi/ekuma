@@ -35,7 +35,8 @@
   `localeCompare` compares normalized code units, and case conversion ignores the locale.
 - Locale-sensitive case conversion applies the string length limit to the final mapped string.
 - `Intl.Collator` follows CLDR root collation and locale tailorings. In the root, Ekuma sorts
-  Han by code point and ICU sorts by radical and stroke.
+  Han by code point and ICU sorts by radical and stroke. Collation data stays at UCA 17 / CLDR
+  48.2, so letters new in Unicode 18 have no specific weights under Unicode 18.
 - `Intl.Segmenter` uses dictionary word boundaries for Chinese, Japanese, Thai, Khmer and
   Burmese text in every locale. Greek locales also tailor sentence breaks at question marks.
 - `Intl.DisplayNames` uses a regular CLDR variant's canonical subtag when the display

@@ -39,7 +39,7 @@ func (*noCopy) Unlock() {}
 type VMOptions struct {
 	// UnicodeVersion selects the Unicode Standard version used by the VM.
 	// The zero value uses the build toolchain's unicode.Version, clamped to
-	// Ekuma's highest supported unicodeversion.
+	// Ekuma's highest supported version.
 	// Supported Unicode versions track Ekuma's supported Go versions (from
 	// go.mod's minimum Go version onward); older Unicode versions may be
 	// dropped when go.mod's minimum Go version is raised.
