@@ -101,6 +101,30 @@ func TestPollBudgetWatchdog(t *testing.T) {
 				maxGap:   tightMaxGap,
 				wantErr:  true,
 			},
+			{
+				name:     "large_const_array_literal",
+				src:      "let a = [" + strings.Repeat("123456,", pickSize(250000, 60000)) + "0];",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_nonconst_array_literal",
+				src:      "let x = 1; let a = [" + strings.Repeat("x,", pickSize(250000, 60000)) + "x];",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_object_literal",
+				src:      "let o = {" + strings.Repeat("a:0,", pickSize(200000, 50000)) + "a:0};",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_tagged_template",
+				src:      "function f(){} f`" + strings.Repeat("aaaaaaaaaaaaaaaa${0}", pickSize(50000, 15000)) + "`;",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
 		}
 
 		for _, tc := range cases {

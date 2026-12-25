@@ -525,12 +525,12 @@ func (p *parser) parseArguments() []ast.Expr {
 			start := p.t.start
 			p.next()
 			arg := p.parseAssign()
-			p.exprs.push(&ast.SpreadElement{
+			p.exprs.push(p.opts.Poll, &ast.SpreadElement{
 				Span: span(start, p.prevEnd),
 				Arg:  arg,
 			})
 		} else {
-			p.exprs.push(p.parseAssign())
+			p.exprs.push(p.opts.Poll, p.parseAssign())
 		}
 		if p.t.kind != tRParen {
 			p.expect(tComma)
@@ -1193,6 +1193,9 @@ func (p *parser) parseTemplate(tagged bool) *ast.TemplateLit {
 		if !p.t.cooked && !tagged {
 			p.failTok("invalid escape sequence in template literal")
 		}
+		if len(t.Quasis) == cap(t.Quasis) {
+			t.Quasis = growSlice(p.opts.Poll, t.Quasis)
+		}
 		t.Quasis = append(t.Quasis, ast.TemplateElement{
 			Span: span(p.t.start, p.t.end),
 			//ekuma:bounded-wtf8 canonical WTF-8 template cooked/raw text from lexer
@@ -1205,6 +1208,9 @@ func (p *parser) parseTemplate(tagged bool) *ast.TemplateLit {
 		p.next()
 		if tail {
 			break
+		}
+		if len(t.Exprs) == cap(t.Exprs) {
+			t.Exprs = growSlice(p.opts.Poll, t.Exprs)
 		}
 		t.Exprs = append(t.Exprs, p.parseExpressionIn())
 		if p.t.kind != tRBrace {
@@ -1227,7 +1233,7 @@ func (p *parser) parseArray() ast.Expr {
 	for p.t.kind != tRBrack {
 		if p.t.kind == tComma {
 			p.next()
-			p.exprs.push(nil)
+			p.exprs.push(p.opts.Poll, nil)
 			continue
 		}
 		if p.t.kind == tEllipsis {
@@ -1240,7 +1246,7 @@ func (p *parser) parseArray() ast.Expr {
 			if patErr == 0 {
 				patErr = p.patErrOf(arg)
 			}
-			p.exprs.push(&ast.SpreadElement{
+			p.exprs.push(p.opts.Poll, &ast.SpreadElement{
 				Span: span(start, p.prevEnd),
 				Arg:  arg,
 			})
@@ -1255,7 +1261,7 @@ func (p *parser) parseArray() ast.Expr {
 			if patErr == 0 {
 				patErr = p.patErrOf(e)
 			}
-			p.exprs.push(e)
+			p.exprs.push(p.opts.Poll, e)
 		}
 		if p.t.kind != tRBrack {
 			p.expect(tComma)
@@ -1284,7 +1290,7 @@ func (p *parser) parseObject() ast.Expr {
 	for p.t.kind != tRBrace {
 		var prop ast.Property
 		p.parseProperty(&prop, &cover, &patErr, &hasProto)
-		p.props.push(prop)
+		p.props.push(p.opts.Poll, prop)
 		if p.t.kind != tRBrace {
 			if prop.Kind == ast.PropertySpread && p.t.kind == tComma && patErr == 0 {
 				patErr = p.t.start + 1

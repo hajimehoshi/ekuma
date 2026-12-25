@@ -97,18 +97,47 @@ func (s *listStack[T]) mark() int {
 	return len(s.items)
 }
 
-func (s *listStack[T]) push(v T) {
+func (s *listStack[T]) push(poller poll.Poller, v T) {
+	if len(s.items) == cap(s.items) {
+		s.items = growSlice(poller, s.items)
+	}
 	s.items = append(s.items, v)
 	if len(s.items) > s.high {
 		s.high = len(s.items)
 	}
 }
 
+//go:noinline
+func growSlice[T any](poller poll.Poller, s []T) []T {
+	oldCap := cap(s)
+	var newCap int
+	if oldCap < 256 {
+		newCap = max(oldCap*2, 8)
+	} else {
+		newCap = oldCap + oldCap/4
+	}
+	grown := poll.MakeSliceCap[T](poller, len(s), newCap)
+	if poller != nil && newCap > poll.AllocLimit[T]() {
+		poller.Poll()
+	}
+	poll.Copy(poller, grown, s)
+	return grown
+}
+
 // take removes the items from mark on and returns them in a slice with no spare capacity, or
 // nil when there are none.
 func (s *listStack[T]) take(poller poll.Poller, mark int) []T {
 	items := s.items[mark:]
+	if mark == 0 && len(items) > maxListStackChunk && cap(s.items) <= len(items)*2 {
+		list := items[:len(items):len(items)]
+		s.items = nil
+		s.high = 0
+		return list
+	}
 	list := s.alloc(poller, len(items))
+	if poller != nil && len(items) > poll.AllocLimit[T]() {
+		poller.Poll()
+	}
 	poll.Copy(poller, list, items)
 	// The items from mark on stay in the storage, which goes away with the parser.
 	s.items = s.items[:mark]

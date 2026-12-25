@@ -27,13 +27,13 @@ func (p *parser) parseStatementList(body []ast.Stmt, end tokKind) []ast.Stmt {
 	mark := p.stmts.mark()
 	for _, s := range body {
 		p.step()
-		p.stmts.push(s)
+		p.stmts.push(p.opts.Poll, s)
 	}
 	for p.t.kind != end {
 		if p.t.kind == tEOF {
 			p.unexpected()
 		}
-		p.stmts.push(p.parseStatement(ctxList))
+		p.stmts.push(p.opts.Poll, p.parseStatement(ctxList))
 	}
 	return p.stmts.take(p.opts.Poll, mark)
 }

@@ -710,19 +710,44 @@ func takeBuf[T any](bufs *[][]T) []T {
 	return b
 }
 
+//go:noinline
+func growSlice[T any](poller poll.Poller, s []T, add int) []T {
+	oldCap := cap(s)
+	need := len(s) + add
+	var newCap int
+	if oldCap < 256 {
+		newCap = max(oldCap*2, need, 8)
+	} else {
+		newCap = max(oldCap+oldCap/4, need)
+	}
+	grown := poll.MakeSliceCap[T](poller, len(s), newCap)
+	if poller != nil && newCap > poll.AllocLimit[T]() {
+		poller.Poll()
+	}
+	poll.Copy(poller, grown, s)
+	return grown
+}
+
 // releaseBuf returns a copy of work with no spare capacity, or nil when work is empty, and
-// puts work back into bufs for reuse.
+// puts work back into bufs for reuse. Large buffers with bounded slack are handed off directly.
 func releaseBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	if cap(work) == 0 {
 		return nil
 	}
-	var out []T
-	if len(work) > 0 {
-		out = poll.MakeSlice[T](poller, len(work))
-		poll.Copy(poller, out, work)
-		// A free buffer must not keep what its elements point to alive.
-		poll.Clear(poller, work)
+	if len(work) == 0 {
+		*bufs = append(*bufs, work[:0])
+		return nil
 	}
+	if len(work) > poll.AllocLimit[T]() && cap(work) <= len(work)*2 {
+		return work[:len(work):len(work)]
+	}
+	out := poll.MakeSlice[T](poller, len(work))
+	if poller != nil && len(work) > poll.AllocLimit[T]() {
+		poller.Poll()
+	}
+	poll.Copy(poller, out, work)
+	// A free buffer must not keep what its elements point to alive.
+	poll.Clear(poller, work)
 	*bufs = append(*bufs, work[:0])
 	return out
 }
@@ -732,11 +757,18 @@ func releasePlainBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	if cap(work) == 0 {
 		return nil
 	}
-	var out []T
-	if len(work) > 0 {
-		out = poll.MakeSlice[T](poller, len(work))
-		poll.Copy(poller, out, work)
+	if len(work) == 0 {
+		*bufs = append(*bufs, work[:0])
+		return nil
 	}
+	if len(work) > poll.AllocLimit[T]() && cap(work) <= len(work)*2 {
+		return work[:len(work):len(work)]
+	}
+	out := poll.MakeSlice[T](poller, len(work))
+	if poller != nil && len(work) > poll.AllocLimit[T]() {
+		poller.Poll()
+	}
+	poll.Copy(poller, out, work)
 	*bufs = append(*bufs, work[:0])
 	return out
 }
@@ -1048,7 +1080,12 @@ func (f *fn) finish() *bytecode.Func {
 					b.ObjectLits[i][j] += numCaches
 				}
 			}
-			b.Keys = append(b.Keys, f.plainKeys...)
+			if len(b.Keys)+len(f.plainKeys) > cap(b.Keys) {
+				b.Keys = growSlice(f.c.poll, b.Keys, len(f.plainKeys))
+			}
+			n := len(b.Keys)
+			b.Keys = b.Keys[:n+len(f.plainKeys)]
+			poll.Copy(f.c.poll, b.Keys[n:], f.plainKeys)
 			poll.Clear(f.c.poll, f.plainKeys)
 			sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])
 			f.plainKeys = nil
@@ -1200,13 +1237,16 @@ func (f *fn) emit(op bytecode.Opcode, a, b, c int32) int {
 
 //go:noinline
 func (f *fn) emitGrow(op bytecode.Opcode, a, b, c int32) int {
-	f.f.Code = append(f.f.Code, bytecode.Instr{
+	f.f.Code = growSlice(f.c.poll, f.f.Code, 1)
+	n := len(f.f.Code)
+	f.f.Code = f.f.Code[:n+1]
+	f.f.Code[n] = bytecode.Instr{
 		Op: op,
 		A:  a,
 		B:  b,
 		C:  c,
-	})
-	return len(f.f.Code) - 1
+	}
+	return n
 }
 
 // emitGetProp emits OpGetProp dst, obj, site.
@@ -1331,6 +1371,9 @@ func (f *fn) setPos(offset int32) {
 		f.f.Positions[k-1] = pos
 		return
 	}
+	if len(f.f.Positions) == cap(f.f.Positions) {
+		f.f.Positions = growSlice(f.c.poll, f.f.Positions, 1)
+	}
 	f.f.Positions = append(f.f.Positions, pos)
 }
 
@@ -1414,6 +1457,13 @@ func (f *fn) constStr(s wtf8.String) int32 {
 // maps take over.
 const maxScanned = 16
 
+func (f *fn) appendConst(c bytecode.Const) {
+	if len(f.f.Consts) == cap(f.f.Consts) {
+		f.f.Consts = growSlice(f.c.poll, f.f.Consts, 1)
+	}
+	f.f.Consts = append(f.f.Consts, c)
+}
+
 // constant returns the index of a constant with the value of c, which is a number, a string or
 // a BigInt.
 func (f *fn) constant(c bytecode.Const) int32 {
@@ -1425,7 +1475,7 @@ func (f *fn) constant(c bytecode.Const) int32 {
 			}
 		}
 		i := int32(len(f.f.Consts))
-		f.f.Consts = append(f.f.Consts, c)
+		f.appendConst(c)
 		if f.numScannedConsts < maxScanned {
 			f.scannedConsts[f.numScannedConsts] = i
 			f.numScannedConsts++
@@ -1442,7 +1492,7 @@ func (f *fn) constant(c bytecode.Const) int32 {
 		return i
 	}
 	i := int32(len(f.f.Consts))
-	f.f.Consts = append(f.f.Consts, c)
+	f.appendConst(c)
 	f.mapConst(c, i)
 	return i
 }
@@ -1536,6 +1586,9 @@ func (f *fn) key(s wtf8.String) int32 {
 	if i, ok := f.keys[s]; ok {
 		return i
 	}
+	if len(f.plainKeys) == cap(f.plainKeys) {
+		f.plainKeys = growSlice(f.c.poll, f.plainKeys, 1)
+	}
 	i := int32(len(f.plainKeys))
 	f.plainKeys = append(f.plainKeys, s)
 	f.keys[s] = i
@@ -1545,6 +1598,9 @@ func (f *fn) key(s wtf8.String) int32 {
 // site returns a fresh index for the name s. The index also names an inline cache,
 // so every instruction that caches gets a site of its own.
 func (f *fn) site(s wtf8.String) int32 {
+	if len(f.f.Keys) == cap(f.f.Keys) {
+		f.f.Keys = growSlice(f.c.poll, f.f.Keys, 1)
+	}
 	i := int32(len(f.f.Keys))
 	f.f.Keys = append(f.f.Keys, s)
 	f.f.NumCaches = len(f.f.Keys)

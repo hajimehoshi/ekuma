@@ -2424,12 +2424,29 @@ func (f *fn) taggedTemplateStep(n *ast.TaggedTemplate, base, dst int32) {
 }
 
 func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, tailOp bytecode.Opcode) {
-	var site bytecode.Template
-	for _, q := range n.Quasi.Quasis {
+	nQuasis := len(n.Quasi.Quasis)
+	cooked := poll.MakeSlice[wtf8.String](f.c.poll, nQuasis)
+	if f.c.poll != nil && nQuasis > poll.AllocLimit[wtf8.String]() {
+		f.c.poll.Poll()
+	}
+	hasCooked := poll.MakeSlice[bool](f.c.poll, nQuasis)
+	if f.c.poll != nil && nQuasis > poll.AllocLimit[bool]() {
+		f.c.poll.Poll()
+	}
+	raw := poll.MakeSlice[wtf8.String](f.c.poll, nQuasis)
+	if f.c.poll != nil && nQuasis > poll.AllocLimit[wtf8.String]() {
+		f.c.poll.Poll()
+	}
+	for i, q := range n.Quasi.Quasis {
 		f.c.step()
-		site.Cooked = append(site.Cooked, q.Cooked)
-		site.HasCooked = append(site.HasCooked, q.HasCooked)
-		site.Raw = append(site.Raw, q.Raw)
+		cooked[i] = q.Cooked
+		hasCooked[i] = q.HasCooked
+		raw[i] = q.Raw
+	}
+	site := bytecode.Template{
+		Cooked:    cooked,
+		HasCooked: hasCooked,
+		Raw:       raw,
 	}
 	f.f.Templates = append(f.f.Templates, site)
 	f.emit(bytecode.OpTemplate, f.newReg(), int32(len(f.f.Templates)-1), 0)
@@ -2479,11 +2496,15 @@ func (f *fn) arrayLit(n *ast.ArrayLit, dst int32, fresh bool) {
 	f.result(dst, arr)
 }
 
+// maxConstArrayLen caps OpNewArrayK constant-pool expansion so giant array literals fall back
+// to OpNewArray + OpArrayPush with deduplicated constants instead of allocating huge Const tables.
+const maxConstArrayLen = 1 << 16
+
 // constArray builds the array of n in the register dst from a run of constants, and reports
 // whether it did, which it does when there is at least one element and [fn.literalConst] knows
 // the value of each. Otherwise it leaves the constants unchanged.
 func (f *fn) constArray(n *ast.ArrayLit, dst int32) bool {
-	if len(n.Elements) == 0 {
+	if len(n.Elements) == 0 || len(n.Elements) > maxConstArrayLen {
 		return false
 	}
 	start := len(f.f.Consts)
@@ -2495,7 +2516,7 @@ func (f *fn) constArray(n *ast.ArrayLit, dst int32) bool {
 			f.f.Consts = f.f.Consts[:start]
 			return false
 		}
-		f.f.Consts = append(f.f.Consts, c)
+		f.appendConst(c)
 	}
 	f.emit(bytecode.OpNewArrayK, dst, int32(start), int32(len(n.Elements)))
 	return true
