@@ -479,6 +479,7 @@ func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, bac
 		text.base = length - 1
 		pattern.base = m - 1
 	}
+	text.pos = o.seek(poller, text.base)
 	index := xstrings.TwoWayIndex(poller, length, m, text, pattern, func(c *cursor, i int) uint16 {
 		if backward {
 			i = -i
