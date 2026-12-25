@@ -107,7 +107,11 @@ func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal valu
 	p.srcVal = srcVal
 	p.pos = 0
 	defer p.release()
-	return p.parseText(withRecords)
+	v, rec := p.parseText(withRecords)
+	if p.pos >= poll.WorkThreshold && p.pos < value.PollChunk {
+		poll.Work(cx, p.pos)
+	}
+	return v, rec
 }
 
 // release drops the references that the scratch storage holds, and the storage itself when it grew large.

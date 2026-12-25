@@ -227,6 +227,8 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 	}
 	if len(w.buf) >= rtvalue.PollChunk {
 		cx.Poll()
+	} else if len(w.buf) >= poll.WorkThreshold {
+		poll.Work(cx, len(w.buf))
 	}
 	return cx.NewStringBytes(w.buf)
 }
