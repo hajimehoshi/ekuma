@@ -156,6 +156,10 @@ const (
 	// cacheWriteInstanceof overwrites c.first and clears c.second and c.reads, because
 	// OpInstanceof sites only consult c.first.
 	cacheWriteInstanceof
+
+	// cacheWriteNew overwrites c.first and clears c.second and c.reads, because
+	// OpNew sites only consult c.first for the prototype slot and c.second for CacheSimpleCtor.
+	cacheWriteNew
 )
 
 func ownCacheEntry(s *Shape, slot int32) CacheEntry {
@@ -256,6 +260,10 @@ func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) 
 		// OpInstanceof sites only consult c.first; drop unused entries so old constructors are not retained.
 		c.second = CacheEntry{}
 		c.reads = nil
+	case cacheWriteNew:
+		// OpNew sites only consult c.first and CacheSimpleCtor in c.second; drop unused entries.
+		c.second = CacheEntry{}
+		c.reads = nil
 	}
 	if c.second.kind == CacheSimpleCtor {
 		c.second = CacheEntry{}
@@ -290,6 +298,10 @@ func (r *RealmPart) writeInstanceShape(c *PropCache, proto *Object, next *Shape)
 	if c == nil || c.first.kind != CacheOwn {
 		return
 	}
+	// A simple constructor entry holds the final shape for the previous prototype.
+	if c.second.kind == CacheSimpleCtor {
+		c.second = CacheEntry{}
+	}
 	e := CacheEntry{
 		shape:  c.first.shape,
 		kind:   c.first.kind,
@@ -300,16 +312,46 @@ func (r *RealmPart) writeInstanceShape(c *PropCache, proto *Object, next *Shape)
 		ref:    c.first.ref,
 	}
 	if !r.canCacheEntry(e) {
+		c.first = CacheEntry{
+			shape: c.first.shape,
+			kind:  c.first.kind,
+			slot:  c.first.slot,
+			epoch: c.first.epoch,
+			ref:   c.first.ref,
+		}
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	c.first = e
-	// A simple constructor entry holds the final shape for the previous prototype.
-	if c.second.kind == CacheSimpleCtor {
-		c.second = CacheEntry{}
-	}
+	// OpNew sites do not consult c.second (except CacheSimpleCtor) or c.reads.
+	c.second = CacheEntry{}
+	c.reads = nil
 	if ValidateExec {
 		r.CheckPropCache(c)
 	}
+}
+
+// clearSimpleCtor clears a CacheSimpleCtor entry in c.second.
+func (r *RealmPart) clearSimpleCtor(c *PropCache) {
+	if c == nil || c.second.kind != CacheSimpleCtor {
+		return
+	}
+	c.second = CacheEntry{}
+	if ValidateExec {
+		r.CheckPropCache(c)
+	}
+}
+
+// clearPropCache resets all entries and read metadata in c.
+func (r *RealmPart) clearPropCache(c *PropCache) {
+	if c == nil {
+		return
+	}
+	c.first = CacheEntry{}
+	c.second = CacheEntry{}
+	c.reads = nil
 }
 
 // writeGlobal validates global and s against r and stores the global cache entry in g.
@@ -423,6 +465,33 @@ func RealmCacheFieldAdd(r *RealmPart, c *PropCache, old, next *Shape) {
 		kind:  CacheAdd,
 		next:  next,
 	}, cacheWriteReplace)
+}
+
+// RealmCacheNewPrototype records ctor's own prototype data slot for an OpNew site,
+// or clears c when ctor's prototype slot cannot be cached.
+func RealmCacheNewPrototype(r *RealmPart, c *PropCache, ctor *Object) {
+	if c == nil {
+		return
+	}
+	if ctor != nil && ctor.flags&objExotic == 0 && ctor.shape.unpacked == nil {
+		if p, ok := ctor.shape.Lookup(r.Key(KeyPrototype)); ok && p.flags&FlagAccessor == 0 {
+			if !ValueIsPendingGlobal(ctor.readSlot(int(p.slot))) && r.canCacheShape(ctor.shape) {
+				r.writeFirst(c, ownCacheEntry(ctor.shape, p.slot), cacheWriteNew)
+				return
+			}
+		}
+	}
+	r.clearPropCache(c)
+}
+
+// RealmClearSimpleCtor clears any CacheSimpleCtor entry in c.
+func RealmClearSimpleCtor(r *RealmPart, c *PropCache) {
+	r.clearSimpleCtor(c)
+}
+
+// RealmClearPropCache clears all entries in c.
+func RealmClearPropCache(r *RealmPart, c *PropCache) {
+	r.clearPropCache(c)
 }
 
 // RealmCacheInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.

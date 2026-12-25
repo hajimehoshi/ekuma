@@ -417,8 +417,21 @@ func (r *RealmPart) CheckPropCache(c *PropCache) {
 	}
 	r.checkCacheEntry(c.first)
 	r.checkCacheEntry(c.second)
-	if c.second.kind == CacheSimpleCtor && c.first.kind != CacheOwn {
-		panic(fmt.Sprintf("storage: orphaned CacheSimpleCtor in PropCache.second with first.kind=%d", c.first.kind))
+	if c.second.kind == CacheSimpleCtor {
+		if c.first.kind != CacheOwn {
+			panic(fmt.Sprintf("storage: orphaned CacheSimpleCtor in PropCache.second with first.kind=%d", c.first.kind))
+		}
+		if c.reads != nil {
+			panic("storage: PropCache retains reads alongside CacheSimpleCtor")
+		}
+	}
+	if c.first.kind == CacheOwn && (c.first.holder != nil || c.first.next != nil) {
+		if c.reads != nil {
+			panic("storage: PropCache retains reads alongside OpNew/OpInstanceof entry")
+		}
+		if c.second.kind != cacheNone && c.second.kind != CacheSimpleCtor {
+			panic(fmt.Sprintf("storage: PropCache retains unused second entry (kind=%d) alongside OpNew/OpInstanceof entry", c.second.kind))
+		}
 	}
 	if p := c.Overflow(); p != nil {
 		for i := range p.entries {

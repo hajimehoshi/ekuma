@@ -2093,3 +2093,172 @@ func TestInstanceofICDoesNotRetainForeignRealmOrDeadConstructors(t *testing.T) {
 		runtime.KeepAlive(&vm)
 	})
 }
+
+func TestOpNewICDoesNotRetainObsoletePrototypesOrConstructors(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("DistinctShapeConstructorsDoNotRotatePrototypes", func(t *testing.T) {
+		var vm ekuma.VM
+		makeFn, err := runScript(ctx, &vm, "make.js", `function make(C) { return new C(); } make;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var weaks []weak.Pointer[byte]
+		for i := range 6 {
+			func() {
+				buf := make([]byte, 1<<20)
+				weaks = append(weaks, weak.Make(&buf[0]))
+				if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+					t.Fatal(err)
+				}
+				buf = nil
+				src := fmt.Sprintf(`(() => {
+					function C() {}
+					C.k%d = 1;
+					C.prototype.payload = tmpBuf;
+					tmpBuf = null;
+					return C;
+				})()`, i)
+				ctor, err := runScript(ctx, &vm, fmt.Sprintf("ctor%d.js", i), src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := makeFn.Invoke(ctx, ctor); err != nil {
+					t.Fatal(err)
+				}
+			}()
+		}
+		finalCtor, err := runScript(ctx, &vm, "final.js", `(() => { function Final() {} Final.finalProp = 1; return Final; })()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := makeFn.Invoke(ctx, finalCtor); err != nil {
+			t.Fatal(err)
+		}
+		for i, wp := range weaks {
+			waitWeakCollected(t, wp, fmt.Sprintf("obsolete constructor %d prototype retained by OpNew inline cache", i))
+		}
+		runtime.KeepAlive(makeFn)
+		runtime.KeepAlive(finalCtor)
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("SimpleCtorClearedOnSwitch", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			setupShared bool
+			foreign     bool
+			switchSrc   string
+		}{
+			{
+				name:        "same_shape_same_proto_non_simple",
+				setupShared: true,
+				switchSrc: `(() => {
+					function D(x) { this.x = x; if (x < 0) return {}; }
+					D.prototype = sharedProto;
+					D.tag = null;
+					return D;
+				})()`,
+			},
+			{
+				name:    "same_shape_foreign_proto",
+				foreign: true,
+				switchSrc: `(() => {
+					function D(x) { this.x = x; }
+					D.prototype = foreignProto;
+					D.tag = null;
+					return D;
+				})()`,
+			},
+			{
+				name:      "native_Object",
+				switchSrc: `Object`,
+			},
+			{
+				name:      "derived_class",
+				switchSrc: `(() => { class Base {} class Derived extends Base { constructor(x) { super(); this.x = x; } } return Derived; })()`,
+			},
+			{
+				name:      "proxy_ctor",
+				switchSrc: `new Proxy(function(x) { this.x = x; }, {})`,
+			},
+			{
+				name:      "bound_ctor",
+				switchSrc: `(function(x) { this.x = x; }).bind(null)`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				makeFn, err := runScript(ctx, &vm, "make.js", `function make(C, x) { return new C(x); } make;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.setupShared {
+					if _, err := runScript(ctx, &vm, "shared.js", `var sharedProto = {};`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.foreign {
+					r2 := vm.NewRealm()
+					fp, err := runScriptInRealm(ctx, r2, "fp.js", `({})`)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := vm.Global().Set(ctx, "foreignProto", fp); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var wp weak.Pointer[byte]
+				func() {
+					buf := make([]byte, 1<<20)
+					wp = weak.Make(&buf[0])
+					if err := vm.Global().Set(ctx, "tmpBuf", vm.NewArrayBuffer(buf)); err != nil {
+						t.Fatal(err)
+					}
+					buf = nil
+					ctorSrc := `(() => {
+						const b = tmpBuf;
+						tmpBuf = null;
+						function C1(x) { this.x = x; }
+						C1.tag = b;
+						return C1;
+					})()`
+					if tc.setupShared {
+						ctorSrc = `(() => {
+							const b = tmpBuf;
+							tmpBuf = null;
+							function C1(x) { this.x = x; }
+							C1.prototype = sharedProto;
+							C1.tag = b;
+							return C1;
+						})()`
+					}
+					// Warm C1 into CacheSimpleCtor (two calls ensure both prototype and simple ctor caches populate).
+					ctor1, err := runScript(ctx, &vm, "ctor1.js", ctorSrc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := makeFn.Invoke(ctx, ctor1, vm.ValueOf(1)); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := makeFn.Invoke(ctx, ctor1, vm.ValueOf(2)); err != nil {
+						t.Fatal(err)
+					}
+				}()
+				switchCtor, err := runScript(ctx, &vm, "switch.js", tc.switchSrc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := makeFn.Invoke(ctx, switchCtor, vm.ValueOf(3)); err != nil {
+					t.Fatal(err)
+				}
+				waitWeakCollected(t, wp, tc.name+": previous simple constructor retained by OpNew inline cache")
+				runtime.KeepAlive(makeFn)
+				runtime.KeepAlive(switchCtor)
+				runtime.KeepAlive(&vm)
+			})
+		}
+	})
+}

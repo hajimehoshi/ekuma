@@ -1481,8 +1481,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			curFr = ag.frames.top()
 			curFr.pc = pc
 			f, argc, ret = heap.ValueRawObject(regs[b]), int(i.C), i.A
+			c := &fp.Caches()[site]
 			if f != nil {
-				c := &fp.Caches()[site]
 				e := c.First()
 				if e2 := c.Second(); e2.Kind() == heap.CacheSimpleCtor && e2.SimpleConstructor() == f &&
 					heap.ObjectShape(f) == e.Shape() && e2.Epoch() == heap.SpaceProtoEpoch(&ag.space) &&
@@ -1509,10 +1509,12 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					goto afterSimpleNew
 				}
 			}
+			if c.Second().Kind() == heap.CacheSimpleCtor {
+				heap.RealmClearSimpleCtor(fp.Realm(), c)
+			}
 			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && !heap.ObjectFn(f).IsDerived() {
 				// The common case: a plain constructor function, whose prototype property is cached.
 				fnCode := heap.ObjectFn(f).Code()
-				c := &fp.Caches()[site]
 				e := c.First()
 				var proto heap.Value
 				if heap.ObjectShape(f) == e.Shape() && e.Kind() == heap.CacheOwn {
@@ -1521,8 +1523,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					proto = heap.ObjectRaw(f).Slot(int(e.Slot()))
 				} else {
-					proto, _ = ag.active.getNamed(heap.RawObjectValue(f), ag.Key(heap.KeyPrototype), c)
+					proto, _ = ag.active.getNamed(heap.RawObjectValue(f), ag.Key(heap.KeyPrototype), nil)
 					regs = ag.reload(regs, curFr.base, fp)
+					heap.RealmCacheNewPrototype(fp.Realm(), c, f)
 				}
 				if !proto.IsObject() {
 					proto = heap.RawObjectValue(heap.RealmIntrinsic(fnCode.Realm(), heap.IntrinsicObjectPrototype))
@@ -1587,7 +1590,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				argBase = ag.placeCallArgs(b+2, argc, pc)
 				isNew, newTarget = true, f
 				goto call
-			} else if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && heap.ObjectFn(f).IsDerived() {
+			}
+			if c.First().Kind() != 0 || c.Second().Kind() != 0 {
+				heap.RealmClearPropCache(fp.Realm(), c)
+			}
+			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && heap.ObjectFn(f).IsDerived() {
 				fnCode := heap.ObjectFn(f).Code()
 				if fnCode.Caches() == nil {
 					fnCode.Prepare()

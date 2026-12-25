@@ -217,6 +217,8 @@ func TestInlineCacheBoundary(t *testing.T) {
 		"RealmPart.writeFirst":         true,
 		"RealmPart.writeSecond":        true,
 		"RealmPart.writeInstanceShape": true,
+		"RealmPart.clearSimpleCtor":    true,
+		"RealmPart.clearPropCache":     true,
 		"RealmPart.writeGlobal":        true,
 		"RealmPart.rememberRead":       true,
 		"FuncProto.CorruptCaches":      true,

@@ -460,6 +460,18 @@ func TestPropCacheClearsDependentSimpleCtor(t *testing.T) {
 				heap.RealmCacheOwn(r, c, emptyShape, 0)
 			},
 		},
+		{
+			name: "ClearSimpleCtor",
+			mutate: func(c *heap.PropCache) {
+				heap.RealmClearSimpleCtor(r, c)
+			},
+		},
+		{
+			name: "ClearPropCache",
+			mutate: func(c *heap.PropCache) {
+				heap.RealmClearPropCache(r, c)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -472,6 +484,69 @@ func TestPropCacheClearsDependentSimpleCtor(t *testing.T) {
 			r.CheckPropCache(&c)
 		})
 	}
+}
+
+func TestOpNewPropCacheDoesNotRotateOrRetainStaleEntries(t *testing.T) {
+	a, b := heap.NewTestTwoRealms()
+	emptyShapeA := heap.RealmObjectShape(a)
+	emptyShapeB := heap.RealmObjectShape(b)
+	protoKey := a.Key(heap.KeyPrototype)
+
+	makeCtor := func(r *heap.RealmPart, base *heap.Shape, extraName string, proto *heap.Object) *heap.Object {
+		ctor := heap.NewFunctionObject(base, &heap.Function{})
+		heap.ObjectStartMaterialized(ctor, base)
+		if extraName != "" {
+			heap.SpaceAdd(r.Space, ctor, r.Intern(wtf8.String(extraName)), heap.Number(1), heap.FlagsData)
+		}
+		if proto != nil {
+			heap.SpaceAdd(r.Space, ctor, protoKey, heap.ObjectValue(proto), heap.FlagsData)
+		}
+		return ctor
+	}
+
+	var c heap.PropCache
+	var lastCtor *heap.Object
+	var lastProto *heap.Object
+	for i := range 7 {
+		proto := heap.NewObject(emptyShapeA)
+		ctor := makeCtor(a, emptyShapeA, "k"+strconv.Itoa(i), proto)
+		instShape := heap.RealmShapeFor(a, proto)
+		heap.RealmCacheNewPrototype(a, &c, ctor)
+		heap.RealmCacheInstanceShape(a, &c, proto, instShape)
+		heap.RealmCacheSimpleCtor(a, &c, ctor, instShape, heap.SpaceProtoEpoch(a.Space), 0)
+		lastCtor = ctor
+		lastProto = proto
+	}
+
+	if e := c.First(); e.Shape() != heap.ObjectShape(lastCtor) || e.Kind() != heap.CacheOwn || e.InstanceProto() != lastProto {
+		t.Errorf("c.First() = %+v, want lastCtor/lastProto", *e)
+	}
+	if c.Overflow() != nil {
+		t.Errorf("OpNew cache populated overflow: %+v", c.Overflow())
+	}
+	a.CheckPropCache(&c)
+
+	// Foreign prototype update must clear both CacheSimpleCtor and stale InstanceProto/InstanceShape.
+	foreignProto := heap.NewObject(emptyShapeB)
+	foreignInstShape := heap.RealmShapeFor(b, foreignProto)
+	heap.RealmCacheInstanceShape(a, &c, foreignProto, foreignInstShape)
+	if *c.Second() != (heap.CacheEntry{}) {
+		t.Errorf("foreign writeInstanceShape left stale second: %+v", *c.Second())
+	}
+	if e := c.First(); e.InstanceProto() != nil || e.InstanceShape() != nil {
+		t.Errorf("foreign writeInstanceShape left stale instance proto/shape: proto=%p shape=%p", e.InstanceProto(), e.InstanceShape())
+	}
+	a.CheckPropCache(&c)
+
+	// Uncacheable constructor (foreign realm) must clear c completely.
+	heap.RealmCacheInstanceShape(a, &c, lastProto, heap.RealmShapeFor(a, lastProto))
+	heap.RealmCacheSimpleCtor(a, &c, lastCtor, heap.RealmShapeFor(a, lastProto), heap.SpaceProtoEpoch(a.Space), 0)
+	foreignCtor := makeCtor(b, emptyShapeB, "foreign", foreignProto)
+	heap.RealmCacheNewPrototype(a, &c, foreignCtor)
+	if *c.First() != (heap.CacheEntry{}) || *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
+		t.Errorf("foreign RealmCacheNewPrototype did not clear cache: first=%+v second=%+v overflow=%v", *c.First(), *c.Second(), c.Overflow())
+	}
+	a.CheckPropCache(&c)
 }
 
 func TestCheckPropCacheValidate(t *testing.T) {
@@ -521,6 +596,28 @@ func TestCheckPropCacheValidate(t *testing.T) {
 			setup: func(c *heap.PropCache) {
 				heap.CorruptPropCacheEntryForTest(c, 0, heap.CacheProto, ownShape, nil, nil)
 				heap.CorruptPropCacheEntryForTest(c, 1, heap.CacheSimpleCtor, nil, ownShape, ownObj)
+			},
+		},
+		{
+			name: "ReadsAlongsideSimpleCtor",
+			setup: func(c *heap.PropCache) {
+				heap.CorruptPropCacheEntryForTest(c, 0, heap.CacheOwn, ownShape, nil, nil)
+				heap.CorruptPropCacheEntryForTest(c, 1, heap.CacheSimpleCtor, nil, ownShape, ownObj)
+				heap.CorruptPropCacheEntryForTest(c, 2, heap.CacheOwn, ownShape, nil, nil)
+			},
+		},
+		{
+			name: "ReadsAlongsideInstanceShape",
+			setup: func(c *heap.PropCache) {
+				heap.CorruptPropCacheEntryForTest(c, 0, heap.CacheOwn, ownShape, ownShape, ownObj)
+				heap.CorruptPropCacheEntryForTest(c, 2, heap.CacheOwn, ownShape, nil, nil)
+			},
+		},
+		{
+			name: "UnusedSecondAlongsideInstanceShape",
+			setup: func(c *heap.PropCache) {
+				heap.CorruptPropCacheEntryForTest(c, 0, heap.CacheOwn, ownShape, ownShape, ownObj)
+				heap.CorruptPropCacheEntryForTest(c, 1, heap.CacheOwn, ownShape, nil, nil)
 			},
 		},
 	} {
