@@ -1,31 +1,31 @@
-Ekuma: eeba3092318c
+Ekuma: f87ba06c7d81
 OS: macOS 27.3.1, darwin/arm64
 CPU: Apple M3 Pro
 Go: go1.27.4
-Suite: BenchmarkV8, all 10 benchmarks, Ekuma only, benchtime 1s, GOMAXPROCS=2
+Suite: BenchmarkV8, all 10 benchmarks, Ekuma only, benchtime 1s, GOMAXPROCS=4
 Scope: whole test process, separate from comparison measurements
 Build tag: quickjs_jit
 
 File: ekuma-v8-profile.test
 Type: cpu
-Time: 2026-12-24 03:54:54 JST
-Duration: 13.95s, Total samples = 13.90s (99.62%)
-Showing nodes accounting for 10.40s, 74.82% of 13.90s total
-Dropped 271 nodes (cum <= 0.07s)
-Showing top 15 nodes out of 118
+Time: 2026-12-26 06:05:06 JST
+Duration: 14.22s, Total samples = 13760ms (96.74%)
+Showing nodes accounting for 10150ms, 73.76% of 13760ms total
+Dropped 258 nodes (cum <= 68.80ms)
+Showing top 15 nodes out of 142
       flat  flat%   sum%        cum   cum%
-     5.16s 37.12% 37.12%      7.87s 56.62%  github.com/hajimehoshi/ekuma/internal/runtime/engine.(*agent).execFast
-     1.60s 11.51% 48.63%      1.60s 11.51%  runtime.kevent
-        1s  7.19% 55.83%         1s  7.19%  runtime.madvise
-     0.49s  3.53% 59.35%      0.49s  3.53%  runtime.pthread_kill
-     0.32s  2.30% 61.65%      0.32s  2.30%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.Raw.IsPacked (inline)
-     0.28s  2.01% 63.67%      0.30s  2.16%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.SetNumber (inline)
-     0.26s  1.87% 65.54%      0.27s  1.94%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.Value.IsNumber (inline)
-     0.20s  1.44% 66.98%      0.36s  2.59%  runtime.mallocgcSmallScanNoHeaderSC6
-     0.20s  1.44% 68.42%      0.28s  2.01%  runtime.tryDeferToSpanScan
-     0.18s  1.29% 69.71%      0.27s  1.94%  github.com/hajimehoshi/ekuma/internal/regexp.(*Matcher).runASCII
-     0.17s  1.22% 70.94%      0.17s  1.22%  runtime.usleep
-     0.15s  1.08% 72.01%      9.95s 71.58%  github.com/hajimehoshi/ekuma/internal/runtime/engine.(*agent).exec
-     0.14s  1.01% 73.02%      0.14s  1.01%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.ObjectShape (inline)
-     0.14s  1.01% 74.03%      0.14s  1.01%  internal/bytealg.IndexByteString
-     0.11s  0.79% 74.82%      0.11s  0.79%  runtime.asyncPreempt
+    5140ms 37.35% 37.35%     7680ms 55.81%  github.com/hajimehoshi/ekuma/internal/runtime/engine.(*agent).execFast
+    1740ms 12.65% 50.00%     1740ms 12.65%  runtime.madvise
+     490ms  3.56% 53.56%      490ms  3.56%  runtime.kevent
+     420ms  3.05% 56.61%      420ms  3.05%  runtime.pthread_cond_wait
+     400ms  2.91% 59.52%      460ms  3.34%  runtime.tryDeferToSpanScan
+     290ms  2.11% 61.63%      290ms  2.11%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.SetNumber (inline)
+     260ms  1.89% 63.52%      260ms  1.89%  runtime.pthread_cond_signal
+     230ms  1.67% 65.19%      230ms  1.67%  runtime.asyncPreempt
+     200ms  1.45% 66.64%      200ms  1.45%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.(*FuncProto).Caches (inline)
+     190ms  1.38% 68.02%     9800ms 71.22%  github.com/hajimehoshi/ekuma/internal/runtime/engine.(*agent).exec
+     190ms  1.38% 69.40%      190ms  1.38%  runtime.usleep
+     170ms  1.24% 70.64%      170ms  1.24%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.Raw.IsPacked (inline)
+     150ms  1.09% 71.73%      170ms  1.24%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.ObjectFn (inline)
+     140ms  1.02% 72.75%      150ms  1.09%  github.com/hajimehoshi/ekuma/internal/regexp.(*Matcher).runASCII
+     140ms  1.02% 73.76%      140ms  1.02%  github.com/hajimehoshi/ekuma/internal/runtime/internal/heap.(*CacheEntry).Kind (inline)

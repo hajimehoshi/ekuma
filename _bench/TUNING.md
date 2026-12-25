@@ -5,9 +5,9 @@ These notes measure Ekuma alone, to find where it spends its time and to check a
 
 ## CPU profiling
 
-On 2026-12-24, Ekuma's fast interpreter loop (`(*agent).execFast`) accounted for 37.1% of
-CPU samples directly. The interpreter (`(*agent).exec`) accounted for 71.6% including its
-callees. The profile covers all ten V8 benchmarks at `eeba3092318c` on an Apple M3 Pro
+On 2026-12-26, Ekuma's fast interpreter loop (`(*agent).execFast`) accounted for 37.4% of
+CPU samples directly. The interpreter (`(*agent).exec`) accounted for 71.2% including its
+callees. The profile covers all ten V8 benchmarks at `f87ba06c7d81` on an Apple M3 Pro
 running macOS 27.3.1 and go1.27.4. It includes parsing, setup, benchmark calibration, and
 garbage collection. See the
 [profile summary](results/darwin_arm64/ekuma-v8-cpu.txt).
@@ -16,7 +16,7 @@ For setup requirements, see [Running](README.md#running). To capture another pro
 the following commands from `_bench`:
 
 ```sh
-GOMAXPROCS=2 CGO_CXXFLAGS="$(go env CGO_CXXFLAGS) -nostdinc++" go test -run '^$' \
+GOMAXPROCS=4 CGO_CXXFLAGS="$(go env CGO_CXXFLAGS) -nostdinc++" go test -tags quickjs_jit -run '^$' \
   -bench '^BenchmarkV8$/./^ekuma$' -benchtime 1s \
   -cpuprofile /tmp/ekuma-v8-cpu.pprof -o /tmp/ekuma-v8-profile.test
 go tool pprof -top -nodecount=15 /tmp/ekuma-v8-profile.test /tmp/ekuma-v8-cpu.pprof

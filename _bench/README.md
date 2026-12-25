@@ -83,8 +83,9 @@ sums.
   [Missing results](RESULTS.md#missing-results), even when other rounds succeeded.
 - Only time is compared. V8, QuickJS in C, QJS, and go-spidermonkey can allocate memory
   outside the Go heap, so Go allocation counts are not comparable.
-- This measurement used the external `fpcap` watchdog, which checked the process tree's physical
-  memory footprint every 100 ms and killed the benchmark process group above 4 GiB total.
+- The external `fpcap` watchdog sampled each process's resident size and physical footprint
+  every 100 ms. It summed the larger of the two for each process in the benchmark group
+  and killed the group if the total exceeded 4 GiB.
   The watchdog was validated with a bounded allocation before the run.
 - Small timing differences can reflect noise across rounds. The recorded load averages
   are in [Environment](RESULTS.md#environment).
@@ -96,25 +97,27 @@ sums.
 ```
                           V8 benchmark    QuickJS
                           suite v7        microbench      Version
-Ekuma                      1.00            1.00           v0.7.0-alpha.0.20261223181216-eeba3092318c
-goja                       8.56           12.3            v0.0.0-20261220122146-9812e7653544
-Sobek                     10.5            13.0            v0.0.0-20261214135830-32fe722227d3
-moejs                      1.41            2.66           v0.1.1
-Paserati                   6.94           10.5   (72/74)  v0.10.1
-otto                      49.2    (9/10)    n/a           v0.5.1
-go-quickjs (interpreter)   1.01            1.06           v0.48.0
-go-quickjs (JIT)           0.300           0.565          v0.48.0
-modernc.org/quickjs        4.56            6.02           v0.28.0
-modernc.org/jit/js (JIT)   1.68            3.21           v0.8.0
-BeastJS                    1.33            1.64           v0.36.4
-QJS                       10.3    (6/10)  14.3   (69/74)  v0.0.6
-QuickJS (C)                2.38            2.37           v0.0.0-20260604125329-3d5e064e9dd6
-go-spidermonkey            6.11            8.88           v0.5.0
-v8go (interpreter)         1.29            1.59           v0.46.0
-v8go (JIT)                 0.0699          0.306          v0.46.0
+Ekuma                      1.00            1.00           v0.7.0-alpha.0.20261225202046-f87ba06c7d81
+goja                       8.65           12.5            v0.0.0-20261224144934-61795315d335
+Sobek                     10.7            13.0            v0.0.0-20261214135830-32fe722227d3
+moejs                      1.42            2.68           v0.1.1
+Paserati                   7.01           10.5   (72/74)  v0.10.1
+otto                      50.6    (9/10)    n/a           v0.5.1
+goant (interpreter)        7.95           14.7            v0.3.0
+goant (JIT)                2.71            6.58           v0.3.0
+go-quickjs (interpreter)   1.03            1.06           v0.49.3
+go-quickjs (JIT)           0.273           0.514          v0.49.3
+modernc.org/quickjs        4.60            6.08           v0.28.0
+modernc.org/jit/js (JIT)   1.74            3.23           v0.8.0
+BeastJS                    1.34            1.63           v0.36.6
+QJS                        8.77   (6/10)  10.2   (69/74)  v0.0.9
+QuickJS (C)                2.40            2.41           v0.0.0-20260604125329-3d5e064e9dd6
+go-spidermonkey            6.17            8.96           v0.5.0
+v8go (interpreter)         1.30            1.59           v0.46.0
+v8go (JIT)                 0.0704          0.282          v0.46.0
 ```
 
-Measured on 2026-12-24: Apple M3 Pro, macOS 27.3.1, go1.27.4.
+Measured on 2026-12-26: Apple M3 Pro, macOS 27.3.1, go1.27.4.
 
 <!-- END jsbench summary -->
 
@@ -139,8 +142,8 @@ go run ./cmd/jsbench
 It fetches the benchmark programs and builds QuickJS in C into `ekuma/bench` in the user cache
 directory, or into the directory that `EKUMA_BENCH` names. It writes the output of `go test` to
 `results/GOOS_GOARCH`, which [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat) can
-read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 35 minutes
-and the default round counts would take about 44 minutes. Use
+read, and prints the tables. On an Apple M3 Pro, the published benchmark rounds took about 41 minutes
+and the default round counts would take about 51 minutes. Use
 `GOMAXPROCS=4 go run ./cmd/jsbench -rounds 3` to repeat the published run.
 
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
