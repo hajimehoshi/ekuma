@@ -5,6 +5,7 @@
 package list
 
 import (
+	"errors"
 	"math"
 	"strings"
 
@@ -79,6 +80,228 @@ func NewFormatter(ver unicodeversion.Version, l locale.CLDR, typ, style string) 
 
 // listPollInterval is the number of list items between interruption checks.
 const listPollInterval = 1 << 13
+
+var (
+	// ErrTooManyParts is returned when formatting exceeds the part limit.
+	ErrTooManyParts = errors.New("list: too many parts")
+	// ErrOutputTooLong is returned when formatting exceeds the output byte limit.
+	ErrOutputTooLong = errors.New("list: output too long")
+)
+
+// FormatTo writes the formatted list directly into dst without materializing parts,
+// enforcing at most maxParts logical parts and dst.Limit output bytes.
+func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list []wtf8.String, maxParts int) error {
+	if maxParts < 0 {
+		return ErrTooManyParts
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	if maxParts == 0 {
+		return ErrTooManyParts
+	}
+	parts := 0
+	writeLit := func(s string) error {
+		if s == "" {
+			return nil
+		}
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
+		if !dst.TryWriteString(poller, wtf8.String(s)) {
+			return ErrOutputTooLong
+		}
+		return nil
+	}
+	writeElem := func(s wtf8.String) error {
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		if !dst.TryWriteString(poller, s) {
+			return ErrOutputTooLong
+		}
+		return nil
+	}
+	switch len(list) {
+	case 1:
+		return writeElem(list[0])
+	case 2:
+		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
+		if sp.ok {
+			if err := writeLit(sp.pre); err != nil {
+				return err
+			}
+			if err := writeElem(list[0]); err != nil {
+				return err
+			}
+			if err := writeLit(sp.mid); err != nil {
+				return err
+			}
+			if err := writeElem(list[1]); err != nil {
+				return err
+			}
+			return writeLit(sp.post)
+		}
+		deconstructed := deconstruct(p, []part{
+			{
+				Type:  "element",
+				Value: list[0],
+				Index: 0,
+			},
+		}, []part{
+			{
+				Type:  "element",
+				Value: list[1],
+				Index: 1,
+			},
+		})
+		if len(deconstructed) > maxParts {
+			return ErrTooManyParts
+		}
+		//ekuma:bounded-loop deconstructed 2-element CLDR pattern has at most a handful of parts
+		for _, pt := range deconstructed {
+			if !dst.TryWriteString(poller, pt.Value) {
+				return ErrOutputTooLong
+			}
+		}
+		return nil
+	}
+	endPat, endSp := f.contextualSplit(f.end, f.endSplit, list[len(list)-1])
+	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
+		return f.formatNestedTo(poller, dst, list, endPat, maxParts)
+	}
+	if len(list) > maxParts {
+		return ErrTooManyParts
+	}
+	last := len(list) - 1
+	for i := range last {
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		var sp splitPat
+		switch {
+		case i == 0:
+			sp = f.startSplit
+		case i < last-1:
+			sp = f.middleSplit
+		default:
+			sp = endSp
+		}
+		if err := writeLit(sp.pre); err != nil {
+			return err
+		}
+		if err := writeElem(list[i]); err != nil {
+			return err
+		}
+		if err := writeLit(sp.mid); err != nil {
+			return err
+		}
+	}
+	if err := writeElem(list[last]); err != nil {
+		return err
+	}
+	if err := writeLit(endSp.post); err != nil {
+		return err
+	}
+	if f.middleSplit.post != "" {
+		for i := range len(list) - 3 {
+			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poller.Poll()
+			}
+			if err := writeLit(f.middleSplit.post); err != nil {
+				return err
+			}
+		}
+	}
+	return writeLit(f.startSplit.post)
+}
+
+func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list []wtf8.String, endPat string, maxParts int) error {
+	startNP := parseNestedPattern(f.start)
+	middleNP := parseNestedPattern(f.middle)
+	endNP := parseNestedPattern(endPat)
+	if startNP.multiOne || middleNP.multiOne || endNP.multiOne {
+		parts, ok := f.formatNested(poller, list, endPat, maxParts)
+		if !ok {
+			return ErrTooManyParts
+		}
+		for i, pt := range parts {
+			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poller.Poll()
+			}
+			if !dst.TryWriteString(poller, pt.Value) {
+				return ErrOutputTooLong
+			}
+		}
+		return nil
+	}
+	parts := 0
+	writePieces := func(pieces []nestedPiece, elem wtf8.String) error {
+		//ekuma:bounded-loop writes pieces of a fixed CLDR list pattern (<= 3 pieces)
+		for _, pc := range pieces {
+			parts++
+			if parts > maxParts {
+				return ErrTooManyParts
+			}
+			var s wtf8.String
+			if pc.elem {
+				s = elem
+			} else {
+				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
+				s = wtf8.String(pc.lit)
+			}
+			if !dst.TryWriteString(poller, s) {
+				return ErrOutputTooLong
+			}
+		}
+		return nil
+	}
+	last := len(list) - 1
+	patAt := func(i int) nestedPat {
+		switch {
+		case i == 0:
+			return startNP
+		case i < last-1:
+			return middleNP
+		}
+		return endNP
+	}
+	depth := last
+	for i := range last {
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		np := patAt(i)
+		if err := writePieces(np.before, list[i]); err != nil {
+			return err
+		}
+		if !np.hasOne {
+			depth = i
+			break
+		}
+	}
+	if depth == last {
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		if !dst.TryWriteString(poller, list[last]) {
+			return ErrOutputTooLong
+		}
+	}
+	for i := depth - 1; i >= 0; i-- {
+		if poller != nil && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		if err := writePieces(patAt(i).after, list[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func initialPartsCap(n int) int {
 	// Most patterns emit an element and a separator per item.

@@ -4,6 +4,8 @@
 package intl
 
 import (
+	"errors"
+
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -99,6 +101,9 @@ func stringListValuesFromIterable(cx *engine.ExecutionContext, v value.Value, ke
 				vals = cx.AppendListValue(vals, e)
 			})
 		}
+		if len(out) == cap(out) {
+			poll.BeforeAllocFor[wtf8.String](cx, max(1, cap(out)*2))
+		}
 		out = append(out, cx.ToString(e))
 	}
 }
@@ -124,33 +129,12 @@ func initListFormat(cx *engine.ExecutionContext, ns *value.Object) {
 func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "format")
 	_, items := stringListValuesFromIterable(cx, arg(args, 0), false)
-	parts, ok := lf.f.FormatLimited(cx, items, maxListFormatParts)
-	if !ok {
-		cx.ThrowRangeError("too many list elements")
-	}
-	var n int
-	var previous wtf8.String
-	for i, p := range parts {
-		cx.PollAt(int64(i))
-		v := p.Value
-		if v == "" {
-			continue
-		}
-		n += len(v)
-		if wtf8.JoinsPair(previous, v) {
-			// Two three-byte surrogates form a four-byte code point.
-			n -= 2
-		}
-		checkStringLength(cx, n)
-		previous = v
-	}
 	b := wtf8.LimitedBuilder{Limit: maxStringLength}
-	b.Grow(min(n, poll.Interval))
-	for i, p := range parts {
-		cx.PollAt(int64(i))
-		if !b.TryWriteString(cx, p.Value) {
-			cx.ThrowRangeError("invalid string length")
+	if err := lf.f.FormatTo(cx, &b, items, maxListFormatParts); err != nil {
+		if errors.Is(err, list.ErrTooManyParts) {
+			cx.ThrowRangeError("too many list elements")
 		}
+		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewBuilderString(&b.Builder)
 }

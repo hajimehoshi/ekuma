@@ -4,6 +4,7 @@
 package list_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,68 @@ func TestFormatLimited(t *testing.T) {
 		if parts, ok := fm.FormatLimited(nil, listIn, 0); ok || parts != nil {
 			t.Errorf("FormatLimited(len=%d, maxParts=0) = (%d parts, %v), want (nil, false)", len(listIn), len(parts), ok)
 		}
+	}
+}
+
+func TestFormatTo(t *testing.T) {
+	locales := []locale.CLDR{"en-US", "es-ES", "he-IL", "ja-JP", "ar-EG", "ur-PK", "de-DE"}
+	types := []string{"conjunction", "disjunction", "unit"}
+	styles := []string{"long", "short", "narrow"}
+	inputs := [][]wtf8.String{
+		{},
+		{""},
+		{"a"},
+		{"a", "b"},
+		{"a", "i", "hi", "hia", "o", "ho", "8", "11", "שלום", "abc"},
+	}
+
+	for _, l := range locales {
+		for _, typ := range types {
+			for _, style := range styles {
+				fm := list.NewFormatter(unicodeversion.Default(), l, typ, style)
+				for _, in := range inputs {
+					parts := fm.Format(nil, in)
+					var want wtf8.Builder
+					for _, p := range parts {
+						want.WriteString(p.Value)
+					}
+					dst := wtf8.LimitedBuilder{Limit: 1 << 20}
+					if err := fm.FormatTo(nil, &dst, in, 100); err != nil {
+						t.Errorf("%s/%s/%s (%q): FormatTo error = %v", l, typ, style, in, err)
+						continue
+					}
+					if got := dst.String(); got != want.String() {
+						t.Errorf("%s/%s/%s (%q): FormatTo = %q, want %q", l, typ, style, in, got, want.String())
+					}
+				}
+			}
+		}
+	}
+
+	fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")
+	in := []wtf8.String{"a", "b", "c", "d"}
+	// "a, b, c, and d" produces 7 parts and 14 bytes.
+	dst := wtf8.LimitedBuilder{Limit: 14}
+	if err := fm.FormatTo(nil, &dst, in, 7); err != nil {
+		t.Errorf("FormatTo exact limits error = %v", err)
+	}
+	dst = wtf8.LimitedBuilder{Limit: 14}
+	if err := fm.FormatTo(nil, &dst, in, 6); !errors.Is(err, list.ErrTooManyParts) {
+		t.Errorf("FormatTo(maxParts=6) error = %v, want %v", err, list.ErrTooManyParts)
+	}
+	dst = wtf8.LimitedBuilder{Limit: 13}
+	if err := fm.FormatTo(nil, &dst, in, 7); !errors.Is(err, list.ErrOutputTooLong) {
+		t.Errorf("FormatTo(Limit=13) error = %v, want %v", err, list.ErrOutputTooLong)
+	}
+
+	var polled bool
+	large := make([]wtf8.String, 10000)
+	dst = wtf8.LimitedBuilder{Limit: 1 << 20}
+	if err := fm.FormatTo(poll.Func(func() { polled = true }), &dst, large, 1<<20); err != nil {
+		t.Errorf("FormatTo large list error = %v", err)
+	}
+	if !polled {
+		t.Error("FormatTo on 10000 elements did not poll")
 	}
 }
 
