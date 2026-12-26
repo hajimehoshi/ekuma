@@ -1751,10 +1751,13 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 			"Poller.ChargeAlloc",
 			"Poller.ChargeWork",
 			"PollerPollAtIndex",
+			"PollerFinishPollAt",
 			"PollerRaise",
 			"agent.Poll",
 			"agent.ChargeAlloc",
+			"agent.ChargeWork",
 			"agent.PollAt",
+			"agent.FinishPollAt",
 			"agent.PollStep",
 			"agent.Throw",
 			"ExecutionContext.runFrame",
@@ -2019,13 +2022,16 @@ func newChunkAccountingChecker(t *testing.T, prog *program) *chunkAccountingChec
 	for _, name := range []string{
 		"agent.Poll",
 		"agent.PollAt",
+		"agent.FinishPollAt",
 		"agent.PollStep",
 		"agent.ChargeAlloc",
+		"agent.ChargeWork",
 		"agent.pushFrame",
 		"Poller.Poll",
 		"Poller.ChargeAlloc",
 		"Poller.ChargeWork",
 		"PollerPollAtIndex",
+		"PollerFinishPollAt",
 		"PollerChargeAlloc",
 		"ExecutionContext.proxyEnter",
 		"ExecutionContext.pushNative",
@@ -4765,4 +4771,135 @@ func BadLoopLocal(p poll.Poller, n int) {
 			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
 		}
 	}
+}
+
+// unaccountedPollAtAllowlist lists non-test functions that call agent.PollAt or
+// heap.PollerPollAtIndex without a residual accounting call in the same function,
+// each with a documented justification.
+var unaccountedPollAtAllowlist = map[string]string{
+	"builtin.getAt":                          "single-step index accessor; callers pace loops and charge residuals via FinishPollAt",
+	"builtin.hasAt":                          "single-step index accessor; callers pace loops and charge residuals via FinishPollAt",
+	"builtin.getPresentAt":                   "single-step index accessor; callers pace loops and charge residuals via FinishPollAt",
+	"builtin.putAt":                          "single-step index mutator; callers pace loops and charge residuals via FinishPollAt",
+	"builtin.storeAt":                        "single-step TypedArray mutator; callers pace loops and charge residuals via FinishPollAt",
+	"runtime/engine.arrayIteratorStep":       "single-step array iterator advancement; callers poll and flush at loop exit",
+	"runtime/quiet.ArrayIterator.StepPlain":  "single-step plain array/TypedArray iterator advancement; callers poll and flush",
+	"runtime/quiet.ArrayIterator.stepShared": "single-step shared TypedArray iterator advancement; callers poll and flush",
+}
+
+// TestPollAtResidualAccounting checks that every function calling agent.PollAt or
+// heap.PollerPollAtIndex also accounts for residual sub-interval steps via FinishPollAt,
+// PollerFinishPollAt, ChargeWork, or poll.Work, unless explicitly allowlisted.
+func TestPollAtResidualAccounting(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		pollAtFuncs := map[types.Object]bool{}
+		for _, name := range []string{
+			"agent.PollAt",
+			"PollerPollAtIndex",
+		} {
+			for _, obj := range prog.function(t, name) {
+				pollAtFuncs[used(obj)] = true
+			}
+		}
+
+		residualFuncs := map[types.Object]bool{}
+		for _, name := range []string{
+			"agent.FinishPollAt",
+			"agent.ChargeWork",
+			"PollerFinishPollAt",
+			"Poller.ChargeWork",
+			"Context.ChargeWork",
+		} {
+			for _, obj := range prog.function(t, name) {
+				residualFuncs[used(obj)] = true
+			}
+		}
+		for _, p := range prog.pkgs {
+			if p.path == modulePath+"/internal/poll" {
+				if fn, ok := p.pkg.Scope().Lookup("Work").(*types.Func); ok {
+					residualFuncs[used(fn)] = true
+				}
+				break
+			}
+		}
+
+		calleeIdent := func(expr ast.Expr) *ast.Ident {
+			switch fun := ast.Unparen(expr).(type) {
+			case *ast.Ident:
+				return fun
+			case *ast.SelectorExpr:
+				return fun.Sel
+			case *ast.IndexExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					return x
+				case *ast.SelectorExpr:
+					return x.Sel
+				}
+			case *ast.IndexListExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					return x
+				case *ast.SelectorExpr:
+					return x.Sel
+				}
+			}
+			return nil
+		}
+
+		usedAllow := map[string]bool{}
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isLoopPollingTargetPkg(p.path) {
+				continue
+			}
+			for _, file := range p.files {
+				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+					continue
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+						continue
+					}
+					var pollAtPos token.Pos
+					hasResidual := false
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						call, ok := n.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						id := calleeIdent(call.Fun)
+						if id == nil {
+							return true
+						}
+						obj := used(p.info.Uses[id])
+						if pollAtFuncs[obj] && pollAtPos == token.NoPos {
+							pollAtPos = call.Pos()
+						}
+						if residualFuncs[obj] {
+							hasResidual = true
+						}
+						return true
+					})
+					if pollAtPos == token.NoPos || hasResidual {
+						continue
+					}
+					owner := shortOwner(p, fn)
+					if unaccountedPollAtAllowlist[owner] != "" {
+						usedAllow[owner] = true
+						continue
+					}
+					t.Errorf("%v: %s calls PollAt/PollerPollAtIndex without residual accounting", p.fset.Position(pollAtPos), owner)
+				}
+			}
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(unaccountedPollAtAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no unaccountedPollAtAllowlist entry", name)
+			}
+		}
+	})
 }

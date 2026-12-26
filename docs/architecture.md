@@ -279,7 +279,11 @@ collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. 
 for `poll.Mode`-parameterized functions (`TestLocalPacerFlushed`) so repeated sub-interval calls
 still charge cumulative work; in functions that can throw JavaScript exceptions or invoke user
 code, flush explicitly on normal return paths rather than via `defer` so a poll interrupt cannot
-mask an active exception unwind.
+mask an active exception unwind. Loops paced by `agent.PollAt` or `heap.PollerPollAtIndex` follow
+the same residual-accounting rule: charge remaining sub-interval steps on exit via
+`agent.FinishPollAt` or `heap.PollerFinishPollAt` (or `ChargeWork` / `poll.Work`), gating
+microbenchmark-sensitive short prototype-chain walks at `execFastProtoWalkLimit` /
+`fastProtoWalkLimit` (`TestPollAtResidualAccounting`).
 Use `poll.MakeSlice`, `poll.MakeSliceCap`, or `poll.MakeMap` for dynamic allocations. They poll
 before reserving more than `poll.Interval` bytes and charge cumulative allocation debt on
 `heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget

@@ -1663,6 +1663,26 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			`,
 			run: strings.Repeat("'nope' in o;\n", 20),
 		},
+		{
+			name: "SparseArrayShiftSubChunk",
+			setup: `
+				const a = [];
+				for (let i = 0; i < 4096; i++) {
+					a[i * 100000] = i;
+				}
+			`,
+			run: strings.Repeat("a.shift();\n", 20),
+		},
+		{
+			name:  "StringFromCharCodeSubChunk",
+			setup: `const codes = new Array(4096).fill(65);`,
+			run:   strings.Repeat("String.fromCharCode.apply(null, codes);\n", 20),
+		},
+		{
+			name:  "IteratorToArraySubChunk",
+			setup: `const a = new Array(4096).fill(1);`,
+			run:   strings.Repeat("a.values().toArray();\n", 20),
+		},
 	}
 
 	for _, tc := range cases {
