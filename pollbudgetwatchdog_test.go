@@ -1516,6 +1516,53 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 				c;
 			`,
 		},
+		{
+			name: "TypedArrayReverseSubChunk",
+			setup: `
+				const ta = new Float64Array(2046);
+			`,
+			run: `
+				for (let i = 0; i < 128; i++) {
+					ta.reverse();
+				}
+			`,
+		},
+		{
+			name: "BoxIntsSubInterval",
+			setup: `
+				const arrs = [];
+				for (let i = 0; i < 64; i++) {
+					const a = new Array(2048);
+					for (let j = 0; j < 2048; j++) {
+						a[j] = j;
+					}
+					arrs.push(a);
+				}
+			`,
+			run: `
+				for (let i = 0; i < 64; i++) {
+					arrs[i].push("x");
+				}
+			`,
+		},
+		{
+			name: "BoxNumsSubInterval",
+			setup: `
+				const arrs = [];
+				for (let i = 0; i < 64; i++) {
+					const a = new Array(2048);
+					for (let j = 0; j < 2048; j++) {
+						a[j] = j + 0.5;
+					}
+					arrs.push(a);
+				}
+			`,
+			run: `
+				for (let i = 0; i < 64; i++) {
+					arrs[i].push("x");
+				}
+			`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -1903,6 +1950,158 @@ func TestIteratorAndCollectionPollBudget(t *testing.T) {
 			}
 			var evalErr error
 			polls, _ := ekuma.MeasureVMPoll(&ivm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+}
+
+func TestContainerAndListFormatPollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	n := 100000
+	listN := 200000
+	if testing.Short() || limits.SmallAddressSpace {
+		n = 40000
+		listN = 70000
+	}
+	const maxAllocGapBudget = 12 << 20
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name: "PromiseReactionChain",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const p = new Promise(() => {});
+				const f = () => {};
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					p.then(f);
+				}
+			`,
+		},
+		{
+			name: "PromiseUnhandledRejections",
+			setup: fmt.Sprintf(`
+				const N = %d;
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					Promise.reject(i);
+				}
+			`,
+		},
+		{
+			name: "PromiseMicrotaskEnqueue",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const p = Promise.resolve(1);
+				const f = () => {};
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					p.then(f);
+				}
+			`,
+		},
+		{
+			name: "FinalizationRegistryRegister",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const fr = new FinalizationRegistry(() => {});
+				const tgt = {};
+				const tok = {};
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					fr.register(tgt, i, tok);
+				}
+			`,
+		},
+		{
+			name: "WeakMapOverflowRest",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const k = {};
+				const v = {};
+				const wms = new Array(N);
+				for (let i = 0; i < N; i++) {
+					wms[i] = new WeakMap();
+				}
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					wms[i].set(k, v);
+				}
+			`,
+		},
+		{
+			name: "PrivateShapePropertyGrowth",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const keys = new Array(N);
+				for (let i = 0; i < N; i++) {
+					keys[i] = "p" + i;
+				}
+			`, n),
+			code: `
+				const o = {};
+				for (let i = 0; i < N; i++) {
+					o[keys[i]] = i;
+				}
+			`,
+		},
+		{
+			name: "IntlListFormatLargeList",
+			setup: fmt.Sprintf(`
+				const items = new Array(%d).fill("a");
+				const lf = new Intl.ListFormat("en");
+			`, listN),
+			code: `lf.format(items).length`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
 				_, evalErr = script.Evaluate(ctx)
 			})
 			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
