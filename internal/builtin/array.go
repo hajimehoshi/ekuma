@@ -1710,6 +1710,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.V
 		}
 		i++
 	}
+	cx.FinishPollAt(n)
 	sortValues(cx, vals, cmp)
 	// The remaining entries are undefined.
 	if int64(cap(vals)) < n {
@@ -1880,6 +1881,7 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 		for i, v := range vals {
 			cx.PollAt(int64(i))
 			if v.IsObject() || v.IsSymbol() {
+				cx.FinishPollAt(int64(i + 1))
 				// Object conversion can run code and symbol conversion throws.
 				var pacer poll.Pacer
 				mergeSort(cx, vals, func(a, b value.Value) int {
@@ -2115,6 +2117,7 @@ func (l *eachLoop) arrayBuilder() value.ArrayBuilder {
 // the callback, or false when no element is left.
 func (l *eachLoop) next() (v, r value.Value, ok bool) {
 	cx, o := l.cx, l.o
+	prev := l.i
 	for i := l.i + 1; i < l.n; i++ {
 		if l.skipHoles {
 			if v, ok = value.Element(o, i); ok {
@@ -2132,9 +2135,10 @@ func (l *eachLoop) next() (v, r value.Value, ok bool) {
 			v = getAt(cx, o, i)
 		}
 		l.i = i
+		cx.FinishPollAt(i - prev)
 		return v, cx.Call(l.cb, l.thisArg, v, value.Number(float64(i)), value.ObjectValue(o)), true
 	}
 	l.i = l.n
-	cx.FinishPollAt(l.n)
+	cx.FinishPollAt(l.n - prev)
 	return value.Undefined, value.Undefined, false
 }

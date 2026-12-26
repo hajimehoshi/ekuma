@@ -441,12 +441,12 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 		return false
 	}
 	o.reserveElems(unitLen)
-	r.ChargeWork(len(text))
 	if v.IsASCII() {
 		for i := 0; i < len(text); i++ {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			o.pushElem(Character(text[i]))
 		}
+		r.ChargeWork(len(text))
 		o.length = uint32(o.elemsLen)
 		return true
 	}
@@ -461,6 +461,7 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 		o.pushElem(r.NewString(text[pos : pos+size]))
 		pos += size
 	}
+	r.ChargeWork(len(text))
 	o.length = uint32(o.elemsLen)
 	return true
 }

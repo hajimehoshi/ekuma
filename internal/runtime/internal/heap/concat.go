@@ -649,7 +649,6 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 				}
 				if written+m > len(buf) {
 					overflowIdx = i
-					PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 					break
 				}
 				if m == 1 {
@@ -669,16 +668,16 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			}
 			if written+m > len(buf) {
 				overflowIdx = i
-				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 				break
 			}
 			copy(buf[written:], ObjectRawString(o))
 			written += m
 		}
-	}
-	if overflowIdx == -1 {
-		PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
-		return r.NewASCIIStringBytes(buf[:written]), true
+		if overflowIdx == -1 {
+			PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
+			return r.NewASCIIStringBytes(buf[:written]), true
+		}
+		PollerFinishPollAt(&r.Space.Poller, int64(overflowIdx+1))
 	}
 	// Overflowed 256-byte stack buffer: validate remaining parts and build into exact-sized slice.
 	total := int64(written)

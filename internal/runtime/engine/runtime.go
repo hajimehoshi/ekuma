@@ -515,10 +515,14 @@ func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *heap
 //ekuma:bounded-recursion unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing
 func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site *heap.PropCache) bool {
 	ctor := call.receiver
-	for i := int64(0); heap.ObjectFn(ctor) != nil && heap.ObjectFn(ctor).Bound() != nil; i++ {
-		cx.PollAt(i)
+	var hops int64
+	for ; heap.ObjectFn(ctor) != nil && heap.ObjectFn(ctor).Bound() != nil; hops++ {
+		cx.PollAt(hops)
 		target := heap.ObjectFn(ctor).Bound().Target()
 		if heap.PollerInterrupted(&cx.space.Poller) || !heap.RealmInheritsHasInstance(cx.realmPart, target) {
+			if hops >= execFastProtoWalkLimit {
+				cx.FinishPollAt(hops + 1)
+			}
 			// Looking up the target's method can observe the enclosing calls.
 			depth := call.enterThrough(cx, ctor)
 			result := cx.instanceOf(v, heap.RawObjectValue(target), nil)
@@ -526,6 +530,9 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 			return result
 		}
 		ctor, site = target, nil
+	}
+	if hops >= execFastProtoWalkLimit {
+		cx.FinishPollAt(hops)
 	}
 	if heap.ObjectFn(ctor) == nil {
 		return false
@@ -1231,9 +1238,9 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 	var pacer poll.Pacer
 keys:
 	for _, k := range ks {
-		pacer.Steps(cx, 1+len(skip))
-		for i, s := range skip {
-			cx.PollAt(int64(i))
+		pacer.Step(cx)
+		for _, s := range skip {
+			pacer.Step(cx)
 			if s == k {
 				continue keys
 			}
@@ -1517,6 +1524,9 @@ func (cx *ExecutionContext) callBound(f *heap.Object, args []heap.Value) heap.Va
 		}
 		cur = b.Target()
 	}
+	if hops >= execFastProtoWalkLimit {
+		cx.FinishPollAt(hops)
+	}
 	cx.sp = base + total
 	if validateExec {
 		defer cx.releaseArgs(cx.holdArgs(s))
@@ -1572,6 +1582,9 @@ func (cx *ExecutionContext) Construct(f *heap.Object, args []heap.Value, newTarg
 				Copy(cx, combined[pos:], b.Args())
 			}
 			cur = b.Target()
+		}
+		if hops >= execFastProtoWalkLimit {
+			cx.FinishPollAt(hops)
 		}
 		args = combined
 	}

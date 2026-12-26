@@ -146,6 +146,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		heap.PollerPollAtIndex(&q.realm.Space.Poller, int64(i))
 		elems[i] = q.LastMatchCapture(s, caps, i)
 	}
+	heap.PollerFinishPollAt(&q.realm.Space.Poller, int64(n+1))
 	return heap.ObjectValue(a), true
 }
 
@@ -730,6 +731,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 		}
 		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
+			heap.PollerFinishPollAt(&q.realm.Space.Poller, int64(len(out)))
 			if kernel {
 				return heap.Undefined, UnmodifiedDeclined
 			}
@@ -749,6 +751,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 		snapshotRegExpMatch(&lastMatch, groupCount, caps)
 		if !q.discard {
 			if int64(len(out)) >= maxLen {
+				heap.PollerFinishPollAt(&q.realm.Space.Poller, int64(len(out)))
 				if kernel {
 					return heap.Undefined, UnmodifiedDeclined
 				}
@@ -765,6 +768,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 			pos = limits.NarrowInt(AdvanceStringIndex(q.realm, s, int64(pos), unicodeMatching))
 		}
 	}
+	heap.PollerFinishPollAt(&q.realm.Space.Poller, int64(len(out)))
 	q.SetRegExpLastIndex(r, heap.Number(0))
 	if lastMatch.HasMatch() {
 		q.recordRegExpMatchSnapshot(r, s, &lastMatch)

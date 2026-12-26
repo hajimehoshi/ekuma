@@ -567,10 +567,12 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 			i++
 			e, ok := step()
 			if !ok {
+				cx.FinishPollAt(i - 1)
 				return
 			}
 			closeNeeded = true
 			if !f(e) {
+				cx.FinishPollAt(i)
 				return
 			}
 			closeNeeded = false
@@ -582,7 +584,6 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 	if !ok {
 		panic(errThrow)
 	}
-	cx.FinishPollAt(i - 1)
 }
 
 // spreadArgs returns an array of the values that iterating v yields, for a spread call that
@@ -790,7 +791,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 				}
 				return cx.indexString(i), true
 			}
-			cx.PollAt(int64(i))
+			cx.PollAt(steps)
 			steps++
 			k := heap.IndexKey(i)
 			d, ok := cx.GetOwnProperty(it.obj, k)
@@ -804,7 +805,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 			}
 		}
 		// The post statement runs only after a key that does not come up.
-		for ; it.pos < len(it.keys); cx.PollAt(int64(it.pos)) {
+		for ; it.pos < len(it.keys); cx.PollAt(steps) {
 			k := it.keys[it.pos]
 			it.pos++
 			if k.IsSymbol() {

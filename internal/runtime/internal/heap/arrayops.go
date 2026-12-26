@@ -402,11 +402,11 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 	}
 	if o.isPackedInts() {
 		ints := o.int32Elems()
-		r.ChargeWork(len(ints))
 		for i, j := 0, len(ints)-1; i < j; i, j = i+1, j-1 {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			ints[i], ints[j] = ints[j], ints[i]
 		}
+		r.ChargeWork(len(ints))
 		return true
 	}
 	if o.isPackedNums() {
@@ -414,20 +414,20 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 			o.ownNums()
 		}
 		nums := o.float64Elems()
-		r.ChargeWork(len(nums))
 		for i, j := 0, len(nums)-1; i < j; i, j = i+1, j-1 {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			nums[i], nums[j] = nums[j], nums[i]
 		}
+		r.ChargeWork(len(nums))
 		return true
 	}
 	o.ownElems()
 	elems := o.valueElems()
-	r.ChargeWork(len(elems))
 	for i, j := 0, len(elems)-1; i < j; i, j = i+1, j-1 {
 		PollerPollAtIndex(&r.Space.Poller, int64(i))
 		elems[i], elems[j] = elems[j], elems[i]
 	}
+	r.ChargeWork(len(elems))
 	return true
 }
 
@@ -860,7 +860,6 @@ func RealmConcatOverflows(r *RealmPart, dst, o *Object, args []Value) bool {
 		}
 		if total > valueLimit {
 			stop = i
-			PollerFinishPollAt(&r.Poller, int64(i+1))
 			break
 		}
 	}
@@ -868,6 +867,7 @@ func RealmConcatOverflows(r *RealmPart, dst, o *Object, args []Value) bool {
 		PollerFinishPollAt(&r.Poller, int64(len(args)))
 		return false
 	}
+	PollerFinishPollAt(&r.Poller, int64(stop+1))
 	arrayProto := RealmIntrinsic(r, IntrinsicArrayPrototype)
 	if arrayProto == nil || RealmLookup(r, arrayProto, r.WellKnownSymbol(SymbolIsConcatSpreadable)).kind != LookupAbsent {
 		return false

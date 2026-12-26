@@ -509,14 +509,14 @@ func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope
 		steps++
 		upvals := poll.MakeSlice[*heap.Upvalue](cx, len(node.Vars))
 		for j, v := range node.Vars {
-			cx.PollAt(int64(j))
+			cx.PollAt(steps)
+			steps++
 			if v.Local {
 				upvals[j] = cx.captureRegister(fr, int(v.Index))
 			} else {
 				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[v.Index]
 			}
 		}
-		cx.FinishPollAt(int64(len(node.Vars)))
 		cur = &evalEnv{
 			descIdx: -1,
 			parent:  cur,
