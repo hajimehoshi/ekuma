@@ -1992,9 +1992,11 @@ func TestContainerAndListFormatPollBudget(t *testing.T) {
 
 	n := 100000
 	listN := 200000
+	longKeyN := 10000
 	if testing.Short() || limits.SmallAddressSpace {
 		n = 40000
 		listN = 70000
+		longKeyN = 4000
 	}
 	const maxAllocGapBudget = 12 << 20
 
@@ -2085,6 +2087,77 @@ func TestContainerAndListFormatPollBudget(t *testing.T) {
 			code: `
 				for (let i = 0; i < N; i++) {
 					wm.set(keys[i], v);
+				}
+			`,
+		},
+		{
+			name: "WeakSetAddFreshObjects",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const ws = new WeakSet();
+				const keys = new Array(N);
+				for (let i = 0; i < N; i++) {
+					keys[i] = {};
+				}
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					ws.add(keys[i]);
+				}
+			`,
+		},
+		{
+			name: "WeakMapSetPrimitiveFreshObjects",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const wm = new WeakMap();
+				const keys = new Array(N);
+				for (let i = 0; i < N; i++) {
+					keys[i] = {};
+				}
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					wm.set(keys[i], i);
+				}
+			`,
+		},
+		{
+			name: "SharedShapeSymbolFanOut",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const syms = new Array(N);
+				for (let i = 0; i < N; i++) {
+					syms[i] = Symbol();
+				}
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					const o = {};
+					o[syms[i]] = i;
+				}
+			`,
+		},
+		{
+			name: "SharedShapeLongKeyTransitionsAfterGC",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const prefix = "x".repeat(1200);
+				const live = new Array(300);
+				for (let i = 0; i < live.length; i++) {
+					const o = {};
+					o[Symbol("live_" + i)] = i;
+					live[i] = o;
+				}
+				const syms = new Array(N);
+				for (let i = 0; i < N; i++) {
+					syms[i] = Symbol(prefix + i);
+				}
+			`, longKeyN),
+			code: `
+				for (let i = 0; i < N; i++) {
+					const o = {};
+					o[syms[i]] = i;
 				}
 			`,
 		},
