@@ -128,7 +128,10 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		s.order = append(s.order, key)
 		s.count++
 	} else {
-		o.shape = s.With(key, flags)
+		if poll.Enabled[P]() && !sp.builtins.building && ObjectSlotCount(o) == o.slotRoom() {
+			poll.BeforeAllocFor[Value](p, max(1, o.slotRoom()*2))
+		}
+		o.shape = shapeWithMode(s, p, key, flags)
 	}
 	o.appendSlot(val)
 	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {

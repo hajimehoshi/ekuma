@@ -73,21 +73,33 @@ func (t *sweptTable[K, V]) put(p poll.Poller, key K, v *V, minSweep int, storeWe
 func sweptTablePut[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P, key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
 	if len(t.entries) > 0 {
 		if len(t.entries) >= max(t.sweepAt, minSweep) {
-			sweptTableSweep(t, p, keep)
+			if !storeWeak {
+				sweptTableSweep(t, p, keep)
+			} else if _, ok := gcCyclesElapsed(t.epoch); ok {
+				sweptTableSweep(t, p, keep)
+			} else {
+				t.sweepAt = max(minSweep, len(t.entries)+len(t.entries)/2)
+			}
 		} else if len(t.entries) >= minSweep {
 			t.inserts++
 			if t.inserts >= sweptMinInserts {
 				t.inserts = 0
-				if ep := currentGCEpoch(); ep != t.epoch {
+				if _, ok := gcCyclesElapsed(t.epoch); ok {
 					sweptTableSweep(t, p, keep)
 				}
 			}
 		}
 	}
-	t.store(key, v, !storeWeak || (keep != nil && keep(v)))
+	sweptTableStore(t, p, key, v, !storeWeak || (keep != nil && keep(v)))
 }
 
-func (t *sweptTable[K, V]) store(key K, v *V, strong bool) {
+func sweptTableStore[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P, key K, v *V, strong bool) {
+	if poll.Enabled[P]() {
+		poll.BeforeAllocFor[struct {
+			key   K
+			value sweptRef[V]
+		}](p, 1)
+	}
 	if t.entries == nil {
 		// The first sweep establishes the epoch at the table's watermark.
 		t.entries = map[K]sweptRef[V]{}
@@ -147,24 +159,28 @@ func sweptTableSweep[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P,
 // sweptTablePutWeakBounded inserts a weak entry into t with at most [sweptTableBoundedSweepMax]
 // entries scanned inline so unpolled callers stay O(1). Full sweeps and shrinking of larger
 // tables run in [SpaceSweepStale].
-func sweptTablePutWeakBounded[K comparable, V any](t *sweptTable[K, V], key K, v *V, minSweep int) {
+func sweptTablePutWeakBounded[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P, key K, v *V, minSweep int) {
 	if len(t.entries) > 0 {
 		if len(t.entries) >= max(t.sweepAt, minSweep) {
-			sweptTableSweepWeakBounded(t)
+			if ep, ok := gcCyclesElapsed(t.epoch); ok {
+				sweptTableSweepWeakBounded(t, ep)
+			} else {
+				t.sweepAt = max(minSweep, len(t.entries)+len(t.entries)/2)
+			}
 		} else if len(t.entries) >= minSweep {
 			t.inserts++
 			if t.inserts >= sweptMinInserts {
 				t.inserts = 0
-				if ep := currentGCEpoch(); ep != t.epoch {
-					sweptTableSweepWeakBounded(t)
+				if ep, ok := gcCyclesElapsed(t.epoch); ok {
+					sweptTableSweepWeakBounded(t, ep)
 				}
 			}
 		}
 	}
-	t.store(key, v, false)
+	sweptTableStore(t, p, key, v, false)
 }
 
-func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V]) {
+func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V], ep uint32) {
 	if len(t.entries) <= sweptTableBoundedSweepMax {
 		sweptTableSweep(t, poll.Noop{}, nil)
 		return
@@ -188,4 +204,5 @@ func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V]) {
 	}
 	t.sweepAt = len(t.entries) + sweptTableBoundedSweepMax/2
 	t.inserts = 0
+	t.epoch = ep
 }

@@ -178,11 +178,11 @@ func TestStringTableSkipsSameEpochByteSweep(t *testing.T) {
 }
 
 // TestSweptTableEpochPeriodicSweep verifies that a large sweptTable sweeps after 256 inserts
-// once a GC cycle has completed, without sweeping redundantly within the same GC epoch.
+// once two GC cycles have completed, without sweeping redundantly within the same or next GC epoch.
 func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 	const base = 4096
 	var tbl heap.SweptTableForTest
-	vals := make([]int, base+1000)
+	vals := make([]int, base+1280)
 	for i := range base {
 		vals[i] = i
 		tbl.Put(i, &vals[i], 1024, false)
@@ -218,15 +218,25 @@ func TestSweptTableEpochPeriodicSweep(t *testing.T) {
 	if !tbl.IsStrong(probeKey) {
 		t.Error("sweptTable swept redundantly within the same GC epoch")
 	}
-	// After a GC cycle completes, 256 inserts must trigger the epoch sweep regardless of len(entries).
+	// A single completed GC cycle must not trigger the periodic weak sweep.
 	gcAndAdvanceEpoch()
 	for i := 513; i <= 768; i++ {
 		k := base + i
 		vals[k] = k
 		tbl.Put(k, &vals[k], 1024, false)
 	}
+	if !tbl.IsStrong(probeKey) {
+		t.Error("sweptTable swept after only one completed GC cycle")
+	}
+	// After a second GC cycle completes, 256 inserts must trigger the epoch sweep regardless of len(entries).
+	gcAndAdvanceEpoch()
+	for i := 769; i <= 1024; i++ {
+		k := base + i
+		vals[k] = k
+		tbl.Put(k, &vals[k], 1024, false)
+	}
 	if tbl.IsStrong(probeKey) {
-		t.Error("sweptTable did not sweep after 256 inserts in a new GC epoch")
+		t.Error("sweptTable did not sweep after 256 inserts across two GC epochs")
 	}
 	runtime.KeepAlive(vals)
 }

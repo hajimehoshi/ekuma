@@ -256,18 +256,20 @@ func (t *transitionTable) put(parent, s *Shape) {
 			return
 		}
 		t.only = weak.Pointer[Shape]{}
-		sweptTablePutWeakBounded(&t.rest, transitionKey{
+		sweptTablePutWeakBounded(&t.rest, poll.Noop{}, transitionKey{
 			keyID: only.key.propertyKeyID(),
 			flags: only.flags,
 		}, only, transitionsMinSweep)
 		if parent.space != nil {
-			sweptTablePutWeakBounded(&parent.space.transitionShapes, parent.id, parent, transitionShapesMinSweep)
+			sweptTablePutWeakBounded(&parent.space.transitionShapes, poll.Noop{}, parent.id, parent, transitionShapesMinSweep)
 		}
 	}
-	if len(ObjectRawString(s.key)) > largeInternedBytes && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
-		sweptTableSweepWeakBounded(&t.rest)
+	if len(ObjectRawString(s.key)) > largeInternedBytes && len(t.rest.entries) > 0 {
+		if ep, ok := gcCyclesElapsed(t.rest.epoch); ok {
+			sweptTableSweepWeakBounded(&t.rest, ep)
+		}
 	}
-	sweptTablePutWeakBounded(&t.rest, transitionKey{
+	sweptTablePutWeakBounded(&t.rest, poll.Noop{}, transitionKey{
 		keyID: s.key.propertyKeyID(),
 		flags: s.flags,
 	}, s, transitionsMinSweep)
@@ -468,6 +470,10 @@ const transCacheCheckInterval = 4096
 
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
+	return shapeWithMode(s, poll.Noop{}, key, flags)
+}
+
+func shapeWithMode[P poll.Mode](s *Shape, p P, key *Object, flags uint8) *Shape {
 	sp := s.space
 	if sp != nil {
 		if cache := sp.transCache; cache != nil {
@@ -486,6 +492,42 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 			sp.putTransCache(s, key, t, flags)
 		}
 		return t
+	}
+	return shapeWithNewMode(s, p, key, flags)
+}
+
+func shapeWithNewMode[P poll.Mode](s *Shape, p P, key *Object, flags uint8) *Shape {
+	sp := s.space
+	if poll.Enabled[P]() && (sp == nil || !sp.builtins.building) {
+		poll.BeforeAllocFor[Shape](p, 1)
+		nextCount := s.count + 1
+		if nextCount <= smallShapeSize {
+			poll.BeforeAllocFor[shapeEntry](p, int(nextCount))
+		} else if s.flatBased {
+			poll.BeforeAllocFor[struct {
+				key   *Object
+				value Prop
+			}](p, int(nextCount))
+		}
+		if s.transitions.rest.entries == nil {
+			if s.transitions.only != (weak.Pointer[Shape]{}) {
+				poll.BeforeAllocFor[struct {
+					key   transitionKey
+					value sweptRef[Shape]
+				}](p, 2)
+				if sp != nil {
+					poll.BeforeAllocFor[struct {
+						key   uint64
+						value sweptRef[Shape]
+					}](p, 1)
+				}
+			}
+		} else {
+			poll.BeforeAllocFor[struct {
+				key   transitionKey
+				value sweptRef[Shape]
+			}](p, 1)
+		}
 	}
 	var transSlot uint8
 	if sp != nil {

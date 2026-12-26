@@ -329,6 +329,11 @@ func ShapeExtraEpochForTest(s *Shape) uint32 {
 	return s.extraEpoch
 }
 
+// ShapeTransitionEpochForTest returns s.transitions.rest.epoch.
+func ShapeTransitionEpochForTest(s *Shape) uint32 {
+	return s.transitions.rest.epoch
+}
+
 // WeakTablePrimSlotsLenForTest returns len(t.prims.slots) (or 0 if t.prims is nil).
 func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
 	if t.prims == nil {

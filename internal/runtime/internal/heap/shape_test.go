@@ -587,3 +587,86 @@ func TestCheckExtraSlotsNoShadingDeadTransitions(t *testing.T) {
 	runtime.KeepAlive(liveSym)
 	runtime.KeepAlive(liveChild)
 }
+
+func TestLongKeyTransitionsNoShadingDeadSymbols(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	root := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+
+	// Keep > 256 live transitions so root.transitions.rest exceeds sweptTableBoundedSweepMax.
+	const liveCount = 300
+	liveSyms := make([]*heap.Object, liveCount)
+	liveChildren := make([]*heap.Shape, liveCount)
+	for i := range liveCount {
+		liveSyms[i] = r.NewSymbol(wtf8.String(fmt.Sprintf("live_%d", i)), true)
+		liveChildren[i] = root.With(liveSyms[i], heap.FlagsData)
+	}
+
+	// Advance two GC cycles and insert one long-description symbol to trigger a bounded sweep.
+	// The bounded sweep must update root.transitions.rest.epoch so later long-key insertions
+	// do not re-sweep on every insertion.
+	beforeEpoch := heap.ShapeTransitionEpochForTest(root)
+	for range 3 {
+		runtime.GC()
+	}
+	longPrefix := strings.Repeat("L", 1200)
+	probeSym := r.NewSymbol(wtf8.String(longPrefix+"_probe"), true)
+	probeChild := root.With(probeSym, heap.FlagsData)
+	afterEpoch := heap.ShapeTransitionEpochForTest(root)
+	if afterEpoch == beforeEpoch || afterEpoch == 0 {
+		t.Errorf("transition table epoch did not advance after bounded sweep: before=%d after=%d", beforeEpoch, afterEpoch)
+	}
+
+	var deadSymRef weak.Pointer[heap.Object]
+	var deadShapeRef weak.Pointer[heap.Shape]
+	func() {
+		sym := r.NewSymbol(wtf8.String(longPrefix+"_dead"), true)
+		child := root.With(sym, heap.FlagsData)
+		deadSymRef = weak.Make(sym)
+		deadShapeRef = weak.Make(child)
+	}()
+
+	if runtime.GOARCH == "wasm" {
+		for round := range 8 {
+			runtime.GC()
+			for i := range 64 {
+				sym := r.NewSymbol(wtf8.String(fmt.Sprintf("%s_w_%d_%d", longPrefix, round, i)), true)
+				_ = root.With(sym, heap.FlagsData)
+			}
+			if deadSymRef.Value() == nil && deadShapeRef.Value() == nil {
+				break
+			}
+		}
+	} else {
+		var cycles atomic.Int32
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for !stop.Load() {
+				runtime.GC()
+				cycles.Add(1)
+				runtime.Gosched()
+			}
+		})
+
+		for i := 0; cycles.Load() < 6; i++ {
+			sym := r.NewSymbol(wtf8.String(fmt.Sprintf("%s_churn_%d", longPrefix, i)), true)
+			_ = root.With(sym, heap.FlagsData)
+			if i&31 == 0 {
+				runtime.Gosched()
+			}
+		}
+		stop.Store(true)
+		wg.Wait()
+	}
+
+	if deadShapeRef.Value() != nil || deadSymRef.Value() != nil {
+		t.Errorf("dead long-key transition was shaded under concurrent GC (shapeAlive=%v, symAlive=%v)",
+			deadShapeRef.Value() != nil, deadSymRef.Value() != nil)
+	}
+
+	runtime.KeepAlive(root)
+	runtime.KeepAlive(liveSyms)
+	runtime.KeepAlive(liveChildren)
+	runtime.KeepAlive(probeSym)
+	runtime.KeepAlive(probeChild)
+}
