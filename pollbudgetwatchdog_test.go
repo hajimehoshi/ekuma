@@ -1409,6 +1409,32 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			`,
 		},
 		{
+			name: "TypedArrayJoinSubThreshold",
+			setup: `
+				const ta = new Uint8Array(128);
+			`,
+			run: `
+				let s = 0;
+				for (let i = 0; i < 256; i++) {
+					s += ta.join(",").length;
+				}
+				s;
+			`,
+		},
+		{
+			name: "StringPadStartSubThreshold",
+			setup: `
+				const s = "x";
+			`,
+			run: `
+				let n = 0;
+				for (let i = 0; i < 256; i++) {
+					n += s.padStart(512, "ab").length;
+				}
+				n;
+			`,
+		},
+		{
 			name: "StringConcat",
 			setup: `
 				const piece = "a".repeat(32768);

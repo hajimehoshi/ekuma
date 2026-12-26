@@ -1783,8 +1783,10 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		perElem = 3
 	}
 	est := min(sepTotal+min(live, limits.MaxStringLength/perElem)*perElem, limits.MaxStringLength)
+	growCap := min(est, poll.Interval)
+	poll.BeforeAllocBytes(cx, int64(growCap))
 	var sb strings.Builder
-	sb.Grow(min(est, poll.Interval))
+	sb.Grow(growCap)
 	var numBuf [16]byte
 	writeSep := func() {
 		if sb.Len()+len(sep) > limits.MaxStringLength {

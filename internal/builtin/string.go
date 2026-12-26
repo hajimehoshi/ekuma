@@ -650,8 +650,10 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill value.Value, target, ne
 		}
 		return cx.NewASCIIStringBytes(buf[:target])
 	}
+	growCap := min(target, poll.Interval)
+	poll.BeforeAllocBytes(cx, int64(growCap))
 	var b strings.Builder
-	b.Grow(min(target, poll.Interval))
+	b.Grow(growCap)
 	writeASCII := func(v value.Value) {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
