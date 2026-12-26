@@ -183,8 +183,9 @@ func storeConverted(cx *engine.ExecutionContext, t *value.TypedArray, offset int
 
 // reverseFirst reverses the first n elements of t.
 func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
+	half := n / 2
 	size := t.ElementType().Size()
-	lockedRuns(cx, t, 0, n/2, false, func(b []byte, i, j int) bool {
+	lockedRuns(cx, t, 0, half, false, func(b []byte, i, j int) bool {
 		m := min(n, len(b)/size)
 		end := min(j, m/2)
 		if i >= end {
@@ -223,6 +224,15 @@ func reverseFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 		}
 		return true
 	})
+	// lockedRuns iterates over half = n/2 swap pairs, so account for the remaining elements
+	// when n reaches poll.WorkThreshold and lockedRuns did not already poll a full interval.
+	if n >= poll.WorkThreshold && half < poll.Interval {
+		if half < poll.WorkThreshold {
+			poll.Work(cx, n)
+		} else {
+			poll.Work(cx, n-half)
+		}
+	}
 }
 
 // sortFirst sorts the first n elements of t numerically.

@@ -1156,6 +1156,9 @@ func (o *Object) unpackNums(extra int) {
 }
 
 func boxNums(p *Poller, dst []Value, nums []float64) {
+	if len(nums) >= poll.WorkThreshold && len(nums) <= poll.Interval {
+		p.ChargeWork(len(nums))
+	}
 	for i, n := range nums {
 		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
@@ -1165,6 +1168,9 @@ func boxNums(p *Poller, dst []Value, nums []float64) {
 }
 
 func boxInts(p *Poller, dst []Value, ints []int32) {
+	if len(ints) >= poll.WorkThreshold && len(ints) <= poll.Interval {
+		p.ChargeWork(len(ints))
+	}
 	for i, n := range ints {
 		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
