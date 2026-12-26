@@ -16,6 +16,19 @@ func (ag *agent) PollAt(i int64) {
 	}
 }
 
+// ChargeWork adds n units of linear work to the agent's cumulative debt and polls when the budget
+// is reached.
+func (ag *agent) ChargeWork(n int) {
+	ag.ChargeAlloc(n)
+}
+
+// FinishPollAt charges any residual sub-interval steps from a loop paced by [agent.PollAt].
+func (ag *agent) FinishPollAt(steps int64) {
+	if rem := int(steps & (poll.Interval - 1)); rem > 0 {
+		ag.ChargeWork(rem)
+	}
+}
+
 // PollStep calls [agent.Poll] when an interruption may be pending. It is for every step of a loop
 // whose steps can be long, such as looking up a property in a long prototype chain.
 func (ag *agent) PollStep() {
@@ -52,6 +65,7 @@ func tryClearArgs(s []heap.Value) bool {
 // Set backward when dst starts after src in the same slice.
 func CopyWithin[T heap.Value | int32 | float64](cx *ExecutionContext, dst, src []T, backward bool) {
 	if len(src) < poll.Interval {
+		cx.ChargeWork(len(src))
 		copy(dst, src)
 	} else {
 		copyWithinSlow(cx, dst, src, backward)

@@ -411,29 +411,45 @@ func (cx *ExecutionContext) getIndex(v heap.Value, i uint32) (heap.Value, *heap.
 	} else {
 		start = cx.protoStart(v, heap.IndexKey(i))
 	}
-	for step, h := int64(0), start; h != nil; step, h = step+1, heap.ObjectShape(h).Proto() {
+	var step int64
+	for h := start; h != nil; step, h = step+1, heap.ObjectShape(h).Proto() {
 		cx.PollAt(step)
 		if e, ok := heap.ObjectElementAt(h, i); ok {
+			if step >= execFastProtoWalkLimit {
+				cx.FinishPollAt(step)
+			}
 			return e, nil
 		}
 		if heap.ObjectIndicesInElements(h) {
 			continue
 		}
 		if heap.ObjectDelegatesPropertyAccess(h) {
+			if step >= execFastProtoWalkLimit {
+				cx.FinishPollAt(step)
+			}
 			return cx.getProp(h, heap.IndexKey(i), v), nil
 		}
 		if heap.ObjectClass(h) == heap.ClassTypedArray {
 			// An integer-indexed object answers for every index and never defers to its prototype.
+			if step >= execFastProtoWalkLimit {
+				cx.FinishPollAt(step)
+			}
 			return cx.typedArrayGet(h, i), nil
 		}
 		if heap.ObjectClass(h) == heap.ClassString {
 			s := heap.ObjectExtState(h).(*heap.Object)
 			if uint(i) < uint(heap.ObjectStringLength(s)) {
+				if step > 0 {
+					cx.FinishPollAt(step)
+				}
 				return cx.UnitString(heap.ObjectUnitAt(s, cx, int(i))), nil
 			}
 		}
 		if heap.ObjectIsSparse(h) {
 			if p, ok := heap.ObjectShape(h).Lookup(heap.SpaceIndexKey(cx.space, i)); ok {
+				if step > 0 {
+					cx.FinishPollAt(step)
+				}
 				val := heap.ObjectSlotValue(h, p)
 				if p.Flags()&heap.FlagAccessor != 0 {
 					return heap.Undefined, heap.ValueAccessor(val).Getter()
@@ -444,6 +460,9 @@ func (cx *ExecutionContext) getIndex(v heap.Value, i uint32) (heap.Value, *heap.
 				return val, nil
 			}
 		}
+	}
+	if step >= execFastProtoWalkLimit {
+		cx.FinishPollAt(step)
 	}
 	return heap.Undefined, nil
 }
@@ -607,25 +626,41 @@ func (cx *ExecutionContext) HasOwnProperty(o *heap.Object, k heap.PropKey) bool 
 
 // HasProperty implements [[HasProperty]].
 func (cx *ExecutionContext) HasProperty(o *heap.Object, k heap.PropKey) bool {
-	for i, h := int64(0), o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
+	var i int64
+	for h := o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
 		cx.PollAt(i)
 		if heap.ObjectIsExotic(h) {
 			switch heap.ObjectClass(h) {
 			case heap.ClassProxy:
+				if i >= execFastProtoWalkLimit {
+					cx.FinishPollAt(i)
+				}
 				return cx.proxyHas(h, k)
 			case heap.ClassModuleNamespace:
 				if cx.isNamespaceExportKey(h, k) {
+					if i > 0 {
+						cx.FinishPollAt(i)
+					}
 					return cx.namespaceHas(h, k)
 				}
 			case heap.ClassTypedArray:
 				if isNumericKey(k) {
+					if i > 0 {
+						cx.FinishPollAt(i)
+					}
 					return k.Key() == nil && heap.TypedArrayHas(h, k.Idx())
 				}
 			}
 		}
 		if cx.HasOwnProperty(h, k) {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return true
 		}
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	return false
 }
@@ -655,10 +690,14 @@ func (cx *ExecutionContext) ProtoOfStep(o *heap.Object, proxyHops *int) *heap.Ob
 //
 //ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver heap.Value) heap.Value {
-	for i, h := int64(0), o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
+	var i int64
+	for h := o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
 		cx.PollAt(i)
 		if k.Key() != nil && heap.ObjectShape(h).Family() == heap.OrdinaryRoot {
 			if p, ok := heap.ObjectShape(h).Lookup(k.Key()); ok {
+				if i >= execFastProtoWalkLimit {
+					cx.FinishPollAt(i)
+				}
 				v, getter, _ := cx.readNamedSlot(o, h, p, nil)
 				if getter != nil {
 					return cx.Call(getter, receiver)
@@ -670,12 +709,21 @@ func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver hea
 			}
 		}
 		if heap.ObjectClass(h) == heap.ClassProxy {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return cx.proxyGet(h, k, receiver)
 		}
 		if heap.ObjectClass(h) == heap.ClassModuleNamespace && cx.isNamespaceExportKey(h, k) {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return cx.namespaceGet(h, k)
 		}
 		if heap.ObjectClass(h) == heap.ClassTypedArray && isNumericKey(k) {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			if k.Key() != nil {
 				return heap.Undefined
 			}
@@ -685,6 +733,9 @@ func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver hea
 		if !ok {
 			continue
 		}
+		if i >= execFastProtoWalkLimit {
+			cx.FinishPollAt(i)
+		}
 		if d.IsAccessor() {
 			if d.Getter() == nil {
 				return heap.Undefined
@@ -692,6 +743,9 @@ func (cx *ExecutionContext) getProp(o *heap.Object, k heap.PropKey, receiver hea
 			return cx.Call(d.Getter(), receiver)
 		}
 		return d.Value()
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	return heap.Undefined
 }
@@ -723,7 +777,8 @@ func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
 			}
 		} else {
 			// Delete the stored index properties from the end, stopping at one that is not configurable.
-			for i, k := range heap.ObjectShape(o).Keys() {
+			keys := heap.ObjectShape(o).Keys()
+			for i, k := range keys {
 				cx.PollAt(int64(i))
 				if heap.ObjectKind(k) != heap.KindString {
 					continue
@@ -732,6 +787,7 @@ func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
 					idxs = append(idxs, idx)
 				}
 			}
+			cx.FinishPollAt(int64(len(keys)))
 			heap.SortUint32(&cx.Poller, idxs)
 		}
 		var p poll.Pacer
@@ -749,6 +805,7 @@ func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
 			}
 			heap.SpaceRemove(cx.space, o, k)
 		}
+		p.Flush(cx)
 	}
 	heap.PollerTruncateElements(&cx.space.Poller, o, n)
 	return ok
@@ -903,15 +960,25 @@ func (cx *ExecutionContext) setIndex(v heap.Value, i uint32, val heap.Value) boo
 func (cx *ExecutionContext) setProp(o *heap.Object, k heap.PropKey, val heap.Value, receiver heap.Value) bool {
 	var d ownPropertyAttrs
 	found := false
-	for i, h := int64(0), o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
+	var i int64
+	for h := o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
 		cx.PollAt(i)
 		if heap.ObjectClass(h) == heap.ClassProxy {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return cx.proxySet(h, k, val, receiver)
 		}
 		if heap.ObjectClass(h) == heap.ClassModuleNamespace {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return false
 		}
 		if heap.ObjectClass(h) == heap.ClassTypedArray && isNumericKey(k) {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			if heap.TypedArrayImmutable(h) {
 				return false
 			}
@@ -930,6 +997,9 @@ func (cx *ExecutionContext) setProp(o *heap.Object, k heap.PropKey, val heap.Val
 		if d, found = cx.getOwnPropertyAttrs(h, k); found {
 			break
 		}
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	if found && d.accessor {
 		if d.setter == nil {
@@ -1217,6 +1287,7 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 				keys = cx.appendKey(keys, heap.IndexKey(i))
 			}
 		}
+		cx.FinishPollAt(int64(len(names)))
 		if !sorted {
 			cx.sortIndexKeys(keys)
 		}
@@ -1245,12 +1316,14 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 		}
 		keys = cx.appendKey(keys, heap.NamedKey(k))
 	}
+	cx.FinishPollAt(int64(len(names)))
 	for j, k := range names {
 		cx.PollAt(int64(j))
 		if heap.ObjectKind(k) == heap.KindSymbol && heap.ObjectClass(k) != heap.ClassPrivateName {
 			keys = cx.appendKey(keys, heap.NamedKey(k))
 		}
 	}
+	cx.FinishPollAt(int64(len(names)))
 	return keys
 }
 
@@ -1332,7 +1405,8 @@ func (cx *ExecutionContext) SetPrototypeOf(o *heap.Object, proto *heap.Object) b
 	if !heap.ObjectIsExtensible(o) || heap.ObjectShape(o).Proto() == nil && o == heap.RealmIntrinsic(heap.ObjectShape(o).Realm(), heap.IntrinsicObjectPrototype) {
 		return false
 	}
-	for i, p := int64(0), proto; p != nil; i, p = i+1, heap.ObjectShape(p).Proto() {
+	var i int64
+	for p := proto; p != nil; i, p = i+1, heap.ObjectShape(p).Proto() {
 		cx.PollAt(i)
 		if heap.ObjectClass(p) == heap.ClassProxy {
 			st := heap.ObjectExtState(p).(*heap.ProxyState)
@@ -1344,8 +1418,14 @@ func (cx *ExecutionContext) SetPrototypeOf(o *heap.Object, proto *heap.Object) b
 			p = st.Target()
 		}
 		if p == o {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i + 1)
+			}
 			return false
 		}
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	heap.SpaceSetProto(cx.space, o, proto)
 	return true
@@ -1435,12 +1515,14 @@ func (cx *ExecutionContext) appendIndexKeys(keys []heap.PropKey, n int) []heap.P
 func (cx *ExecutionContext) appendElemKeys(keys []heap.PropKey, o *heap.Object) []heap.PropKey {
 	if heap.ObjectElemCount(o) > cap(keys)-len(keys) {
 		// Only the present elements count against the limit.
-		for i := range heap.ObjectElemCount(o) {
+		count := heap.ObjectElemCount(o)
+		for i := range count {
 			cx.PollAt(int64(i))
 			if heap.ObjectHasElementAt(o, uint32(i)) {
 				keys = cx.appendKey(keys, heap.IndexKey(uint32(i)))
 			}
 		}
+		cx.FinishPollAt(int64(count))
 		return keys
 	}
 	return heap.AppendElemKeys(cx, keys, o)
@@ -1476,6 +1558,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *heap.Object, keys []heap.PropKe
 				keys = cx.appendKey(keys, k)
 			}
 		}
+		cx.FinishPollAt(int64(len(own)))
 		if reuse {
 			Clear(cx, own[len(keys):])
 		}
@@ -1486,7 +1569,8 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *heap.Object, keys []heap.PropKe
 	if int(heap.ObjectShape(o).Count()) <= cap(keys)-len(keys) {
 		return heap.ObjectShape(o).AppendEnumerableKeys(keys)
 	}
-	for i, k := range heap.ObjectShape(o).Keys() {
+	shapeKeys := heap.ObjectShape(o).Keys()
+	for i, k := range shapeKeys {
 		cx.PollAt(int64(i))
 		if heap.ObjectKind(k) != heap.KindString {
 			continue
@@ -1496,5 +1580,6 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *heap.Object, keys []heap.PropKe
 			keys = cx.appendKey(keys, key)
 		}
 	}
+	cx.FinishPollAt(int64(len(shapeKeys)))
 	return keys
 }

@@ -128,13 +128,18 @@ func ProxyTargetOf(p heap.Value) (heap.Value, bool) {
 // IsArray implements IsArray.
 func (cx *ExecutionContext) IsArray(v heap.Value) bool {
 	o := heap.ValueRawObject(v)
-	for i := int64(0); o != nil && heap.ObjectClass(o) == heap.ClassProxy; i++ {
+	var i int64
+	for ; o != nil && heap.ObjectClass(o) == heap.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := heap.ObjectExtState(o).(*heap.ProxyState)
 		if st.Handler() == nil {
+			cx.FinishPollAt(i + 1)
 			cx.throwRevoked("IsArray")
 		}
 		o = st.Target()
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	return o != nil && heap.ObjectKind(o) == heap.KindArray
 }
@@ -163,14 +168,26 @@ func (cx *ExecutionContext) functionRealmOrNil(f *heap.Object) *heap.RealmPart {
 		case heap.ObjectClass(f) == heap.ClassProxy:
 			st := heap.ObjectExtState(f).(*heap.ProxyState)
 			if st.Handler() == nil {
+				if i >= execFastProtoWalkLimit {
+					cx.FinishPollAt(i + 1)
+				}
 				return nil
 			}
 			f = st.Target()
 		case heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil:
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return heap.ObjectFn(f).Code().Realm()
 		case heap.ObjectFn(f) != nil && heap.ObjectFn(f).Info() != nil:
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return heap.ObjectFn(f).Info().Realm()
 		default:
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i)
+			}
 			return cx.realmPart
 		}
 	}

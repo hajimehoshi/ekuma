@@ -1459,14 +1459,18 @@ func (cx *ExecutionContext) callBound(f *heap.Object, args []heap.Value) heap.Va
 	head := f
 	var this heap.Value
 	boundTotal := 0
-	for i, b := int64(0), heap.ObjectFn(f).Bound(); b != nil; i, b = i+1, heap.ObjectFn(f).Bound() {
-		cx.PollAt(i)
+	var hops int64
+	for b := heap.ObjectFn(f).Bound(); b != nil; hops, b = hops+1, heap.ObjectFn(f).Bound() {
+		cx.PollAt(hops)
 		if k := len(b.Args()); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
 			boundTotal += k
 		}
 		f, this = b.Target(), b.This()
+	}
+	if hops >= execFastProtoWalkLimit {
+		cx.FinishPollAt(hops)
 	}
 	if boundTotal == 0 {
 		return cx.callSlow(f, this, args, false, nil)
@@ -1518,8 +1522,9 @@ func (cx *ExecutionContext) Construct(f *heap.Object, args []heap.Value, newTarg
 	head := f
 	fn := heap.ObjectFn(f)
 	boundTotal := 0
-	for i, b := int64(0), fn.Bound(); b != nil; i, b = i+1, fn.Bound() {
-		cx.PollAt(i)
+	var hops int64
+	for b := fn.Bound(); b != nil; hops, b = hops+1, fn.Bound() {
+		cx.PollAt(hops)
 		if k := len(b.Args()); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
@@ -1530,6 +1535,9 @@ func (cx *ExecutionContext) Construct(f *heap.Object, args []heap.Value, newTarg
 		}
 		f = b.Target()
 		fn = heap.ObjectFn(f)
+	}
+	if hops >= execFastProtoWalkLimit {
+		cx.FinishPollAt(hops)
 	}
 	if boundTotal > 0 {
 		if len(args) > MaxCallArgs-boundTotal || int64(boundTotal)+int64(len(args)) > heap.MaxValueSliceLen() {

@@ -368,14 +368,17 @@ func (cx *ExecutionContext) iteratorRest(it, next heap.Value) *heap.Object {
 			return a
 		}
 		a := cx.NewArray(nil)
+		var steps int64
 		for j := from; j < heap.ObjectLength(o); j++ {
 			cx.PollAt(int64(j))
+			steps++
 			v, ok := heap.ObjectElementAt(o, j)
 			if !ok {
 				v = cx.plainArrayIteratorIndex(o, j)
 			}
 			cx.arrayAppend(a, v, heap.Undefined)
 		}
+		cx.FinishPollAt(steps)
 		return a
 	}
 
@@ -391,6 +394,7 @@ func (cx *ExecutionContext) iteratorRest(it, next heap.Value) *heap.Object {
 			}
 			cx.arrayAppend(a, v, it)
 		}
+		cx.FinishPollAt(i - 1)
 	}
 	return a
 }
@@ -556,8 +560,8 @@ func (cx *ExecutionContext) IterateRecord(it, next heap.Value, f func(heap.Value
 func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterator func(pending bool), f func(heap.Value) bool) {
 	// Only a callback that stops or throws closes the iterator.
 	var closeNeeded bool
+	var i int64
 	ok := cx.protect(func() {
-		var i int64
 		for {
 			cx.PollAt(i)
 			i++
@@ -578,6 +582,7 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 	if !ok {
 		panic(errThrow)
 	}
+	cx.FinishPollAt(i - 1)
 }
 
 // spreadArgs returns an array of the values that iterating v yields, for a spread call that

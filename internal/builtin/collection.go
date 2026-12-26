@@ -295,6 +295,7 @@ func mapForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 		i++
 		k, v, ok := t.Next(cx, &c)
 		if !ok {
+			cx.FinishPollAt(i - 1)
 			return value.Undefined
 		}
 		argv[0], argv[1], argv[2] = v, k, this
@@ -539,6 +540,7 @@ func setForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 		i++
 		k, _, ok := t.Next(cx, &c)
 		if !ok {
+			cx.FinishPollAt(i - 1)
 			return value.Undefined
 		}
 		argv[0], argv[1], argv[2] = k, k, this
@@ -580,6 +582,8 @@ func setIntersection(cx *engine.ExecutionContext, this value.Value, args []value
 				checkCollectionSize(cx, result.Add(cx, e))
 			}
 		}
+		cx.FinishPollAt(i - 1)
+		r.pace.Flush(cx)
 	} else {
 		r.eachKey(cx, func(e value.Value) bool {
 			if t.Has(cx, e) {
@@ -605,6 +609,8 @@ func setDifference(cx *engine.ExecutionContext, this value.Value, args []value.V
 				checkCollectionSize(cx, result.Append(cx, e, e))
 			}
 		}
+		cx.FinishPollAt(int64(len(keys)))
+		r.pace.Flush(cx)
 	} else {
 		result = t.Clone(cx)
 		r.eachKey(cx, func(e value.Value) bool {
@@ -644,9 +650,13 @@ func setIsSubsetOf(cx *engine.ExecutionContext, this value.Value, args []value.V
 		i++
 		e, _, ok := t.Next(cx, &c)
 		if !ok {
+			cx.FinishPollAt(i - 1)
+			r.pace.Flush(cx)
 			return value.True
 		}
 		if !r.otherHas(cx, e) {
+			cx.FinishPollAt(i)
+			r.pace.Flush(cx)
 			return value.False
 		}
 	}
@@ -677,9 +687,13 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this value.Value, args []val
 			i++
 			e, _, ok := t.Next(cx, &c)
 			if !ok {
+				cx.FinishPollAt(i - 1)
+				r.pace.Flush(cx)
 				return value.True
 			}
 			if r.otherHas(cx, e) {
+				cx.FinishPollAt(i)
+				r.pace.Flush(cx)
 				return value.False
 			}
 		}

@@ -932,9 +932,11 @@ func storePlainArrayElements(cx *engine.ExecutionContext, o *value.Object, t *va
 			rem[j-i] = value.Undefined
 		}
 	}
+	cx.FinishPollAt(int64(n - i))
 	for j, v := range rem {
 		storeAt(cx, o, t, i+j, v)
 	}
+	cx.FinishPollAt(int64(len(rem)))
 }
 
 // builtinNumberTypedArrayType returns the element type of c when c is one of the built-in
@@ -1530,9 +1532,11 @@ func typedArrayFindNative(name string, backward bool, result func(found bool, i 
 			}
 			v := getAt(cx, o, int64(i))
 			if value.ToBoolean(cx.Call(f, thisArg, v, value.Number(float64(i)), value.ObjectValue(o))) {
+				cx.FinishPollAt(int64(j + 1))
 				return result(true, i, v)
 			}
 		}
+		cx.FinishPollAt(int64(n))
 		return result(false, -1, value.Undefined)
 	}
 }
@@ -1557,9 +1561,11 @@ func typedArrayEvery(cx *engine.ExecutionContext, this value.Value, args []value
 	for i := range n {
 		v := getAt(cx, o, int64(i))
 		if !value.ToBoolean(cx.Call(f, thisArg, v, value.Number(float64(i)), value.ObjectValue(o))) {
+			cx.FinishPollAt(int64(i + 1))
 			return value.False
 		}
 	}
+	cx.FinishPollAt(int64(n))
 	return value.True
 }
 
@@ -1570,6 +1576,7 @@ func typedArrayForEach(cx *engine.ExecutionContext, this value.Value, args []val
 	for i := range n {
 		cx.Call(f, thisArg, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 	}
+	cx.FinishPollAt(int64(n))
 	return value.Undefined
 }
 
@@ -1600,10 +1607,12 @@ func typedArrayFilter(cx *engine.ExecutionContext, this value.Value, args []valu
 			kept = cx.AppendListValue(kept, v)
 		}
 	}
+	cx.FinishPollAt(int64(n))
 	a, at := typedArraySpeciesCreate(cx, o, t, []value.Value{value.Number(float64(len(kept)))}, true)
 	for i, v := range kept {
 		storeAt(cx, a, at, i, v)
 	}
+	cx.FinishPollAt(int64(len(kept)))
 	return value.ObjectValue(a)
 }
 
@@ -1710,6 +1719,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.
 			jb.WriteValue(cx, e)
 		}
 	}
+	cx.FinishPollAt(int64(n))
 	return jb.Finish(cx)
 }
 
@@ -1948,6 +1958,7 @@ func typedArrayMap(cx *engine.ExecutionContext, this value.Value, args []value.V
 		v := cx.Call(f, thisArg, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 		storeAt(cx, a, at, i, v)
 	}
+	cx.FinishPollAt(int64(n))
 	return value.ObjectValue(a)
 }
 
@@ -1981,10 +1992,12 @@ func typedArrayReduceNative(name string, backward bool) engine.NativeFunc {
 			acc = getAt(cx, o, int64(index(0)))
 			j = 1
 		}
+		start := j
 		for ; j < n; j++ {
 			i := index(j)
 			acc = cx.Call(f, value.Undefined, acc, getAt(cx, o, int64(i)), value.Number(float64(i)), value.ObjectValue(o))
 		}
+		cx.FinishPollAt(int64(n - start))
 		return acc
 	}
 }
@@ -2033,6 +2046,7 @@ func typedArraySlice(cx *engine.ExecutionContext, this value.Value, args []value
 		for i := range count {
 			storeAt(cx, a, at, i, getAt(cx, o, int64(start+i)))
 		}
+		cx.FinishPollAt(int64(count))
 		return value.ObjectValue(a)
 	}
 	size := typ.Size()

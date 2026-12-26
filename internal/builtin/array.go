@@ -328,6 +328,9 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *value.
 			if len(stack) >= limits.MaxFlatDepth {
 				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
+			if len(stack) == cap(stack) {
+				poll.BeforeAllocFor[level](cx, max(1, cap(stack)*2))
+			}
 			stack = append(stack, level{
 				src:   v.Object(),
 				l:     cx.LengthOfArrayLike(v.Object()),
@@ -337,6 +340,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *value.
 		}
 		c.append(cx, v)
 	}
+	pacer.Flush(cx)
 }
 
 var (
@@ -490,6 +494,7 @@ func arrayOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) 
 			cx.PollAt(int64(i))
 			cx.CreateDataPropertyOrThrow(a, value.IndexKey(uint32(i)), v)
 		}
+		cx.FinishPollAt(int64(len(args)))
 		setLength(cx, a, int64(len(args)))
 		return value.ObjectValue(a)
 	}
@@ -981,17 +986,21 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					from = int64(math.Min(f, float64(n-1)))
 				}
 			}
+			var steps int64
 			for i := from; i >= 0; i-- {
 				f, next := cx.Quiet().SearchElements(o, i, -1, target, false)
 				if f >= 0 {
+					cx.FinishPollAt(steps)
 					return value.Number(float64(f))
 				}
 				if i = next; i < 0 {
 					break
 				}
 				cx.PollAt(i)
+				steps++
 				if e, ok := value.Element(o, i); ok {
 					if eq(cx, e, target) {
+						cx.FinishPollAt(steps)
 						return value.Number(float64(i))
 					}
 					continue
@@ -1000,15 +1009,19 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					break
 				}
 				if hasAt(cx, o, i) && eq(cx, getAt(cx, o, i), target) {
+					cx.FinishPollAt(steps)
 					return value.Number(float64(i))
 				}
 			}
+			cx.FinishPollAt(steps)
 			return value.Number(-1)
 		}
 		from := relIndex(cx.ToIntegerOrInfinity(arg(args, 1)), n)
+		var steps int64
 		for i := from; i < n; i++ {
 			f, next := cx.Quiet().SearchElements(o, i, n, target, same)
 			if f >= 0 {
+				cx.FinishPollAt(steps)
 				if same {
 					return value.True
 				}
@@ -1018,12 +1031,14 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 				break
 			}
 			cx.PollAt(i)
+			steps++
 			if same {
 				e, ok := value.Element(o, i)
 				if !ok {
 					if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 						// The indices from i to j-1 read as undefined.
 						if target.IsUndefined() {
+							cx.FinishPollAt(steps)
 							return value.True
 						}
 						i = j - 1
@@ -1032,12 +1047,14 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 					e = getAt(cx, o, i)
 				}
 				if eq(cx, e, target) {
+					cx.FinishPollAt(steps)
 					return value.True
 				}
 				continue
 			}
 			if e, ok := value.Element(o, i); ok {
 				if eq(cx, e, target) {
+					cx.FinishPollAt(steps)
 					return value.Number(float64(i))
 				}
 				continue
@@ -1046,9 +1063,11 @@ func arraySearchNative(fromEnd, same bool) engine.NativeFunc {
 				break
 			}
 			if hasAt(cx, o, i) && eq(cx, getAt(cx, o, i), target) {
+				cx.FinishPollAt(steps)
 				return value.Number(float64(i))
 			}
 		}
+		cx.FinishPollAt(steps)
 		if same {
 			return value.False
 		}
@@ -1192,6 +1211,7 @@ func arraySome(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			return value.False
 		}
 		if value.ToBoolean(r) {
+			cx.FinishPollAt(l.i + 1)
 			return value.True
 		}
 	}
@@ -1205,6 +1225,7 @@ func arrayEvery(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 			return value.True
 		}
 		if !value.ToBoolean(r) {
+			cx.FinishPollAt(l.i + 1)
 			return value.False
 		}
 	}
@@ -1218,6 +1239,7 @@ func arrayFind(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			return value.Undefined
 		}
 		if value.ToBoolean(r) {
+			cx.FinishPollAt(l.i + 1)
 			return v
 		}
 	}
@@ -1231,6 +1253,7 @@ func arrayFindIndex(cx *engine.ExecutionContext, this value.Value, args []value.
 			return value.Number(-1)
 		}
 		if value.ToBoolean(r) {
+			cx.FinishPollAt(l.i + 1)
 			return value.Number(float64(l.i))
 		}
 	}
@@ -1253,12 +1276,14 @@ func arrayFindLastNative(name string, index bool) engine.NativeFunc {
 		for i := n - 1; i >= 0; i-- {
 			v := getAt(cx, o, i)
 			if value.ToBoolean(cx.Call(cb, arg(args, 1), v, value.Number(float64(i)), value.ObjectValue(o))) {
+				cx.FinishPollAt(n - i)
 				if index {
 					return value.Number(float64(i))
 				}
 				return v
 			}
 		}
+		cx.FinishPollAt(n)
 		if index {
 			return value.Number(-1)
 		}
@@ -1326,6 +1351,7 @@ func arrayReduceNative(name string, right bool) engine.NativeFunc {
 			}
 			acc = cx.Call(cb, value.Undefined, acc, v, value.Number(float64(i)), value.ObjectValue(o))
 		}
+		cx.FinishPollAt(n)
 		return acc
 	}
 }
@@ -1347,6 +1373,9 @@ func arrayFill(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	for i := start; i < end; i++ {
 		putAt(cx, o, i, arg(args, 0))
+	}
+	if end > start {
+		cx.FinishPollAt(end - start)
 	}
 	return value.ObjectValue(o)
 }
@@ -1391,15 +1420,18 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 				w++
 			}
 		}
+		cx.FinishPollAt(int64(len(vals)))
 		undefs = int64(len(vals) - w)
 		engine.Clear(cx, vals[w:])
 		vals = vals[:w]
 	} else {
 		engine.Clear(cx, elems)
+		var steps int64
 		for i := int64(0); i < n; i++ {
 			v, ok := value.Element(o, i)
 			if ok {
 				cx.PollAt(i)
+				steps++
 			} else {
 				if i = cx.Quiet().SkipHoles(o, i, n); i == n {
 					break
@@ -1417,6 +1449,7 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 				cx.ThrowRangeError("invalid array length")
 			}
 		}
+		cx.FinishPollAt(steps)
 	}
 	sortValues(cx, vals, cmp)
 	if int64(len(vals))+undefs == n && cx.Quiet().SetDenseElements(o, vals, undefs) {
@@ -1481,6 +1514,7 @@ func arrayFlatMap(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		}
 		c.append(cx, v)
 	}
+	cx.FinishPollAt(l)
 	return c.result()
 }
 
@@ -1600,6 +1634,7 @@ func arrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value
 			cx.PollAt(int64(i))
 			vals[i], vals[j] = vals[j], vals[i]
 		}
+		cx.FinishPollAt(int64(len(vals) / 2))
 		return cx.NewArrayOf(vals)
 	}
 	n := cx.LengthOfArrayLike(o)
@@ -1647,6 +1682,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.V
 					w++
 				}
 			}
+			cx.FinishPollAt(int64(len(elems)))
 			sortValues(cx, elems[:w], cmp)
 			engine.Clear(cx, elems[w:])
 			return value.ObjectValue(cx.Quiet().NewArrayCopy(elems))
@@ -1769,6 +1805,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		written++
 	}
+	cx.FinishPollAt(written)
 	return value.ObjectValue(b.Array(uint32(newLen)))
 }
 
@@ -1850,6 +1887,7 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 					pacer.Steps(cx, min(len(x), len(y)))
 					return wtf8.Compare(cx, x, y)
 				})
+				pacer.Flush(cx)
 				return
 			}
 			allStrings = allStrings && v.IsString()
@@ -1857,6 +1895,7 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 				lengths |= v.StringByteLength()
 			}
 		}
+		cx.FinishPollAt(int64(len(vals)))
 		if allStrings {
 			cmpStrings := func(a, b value.Value) int {
 				return value.CompareStrings(cx, a, b)
@@ -1888,6 +1927,7 @@ func sortValues(cx *engine.ExecutionContext, vals []value.Value, cmp value.Value
 			cx.PollAt(int64(i))
 			vals[i] = keyed[i].v
 		}
+		cx.FinishPollAt(int64(len(vals)))
 		return
 	}
 	mergeSortValues(cx, vals, func(a, b value.Value) int {
@@ -2024,6 +2064,7 @@ func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []value.Val
 			key: key,
 		}
 	}
+	cx.FinishPollAt(int64(len(vals)))
 	return lengths
 }
 
@@ -2094,5 +2135,6 @@ func (l *eachLoop) next() (v, r value.Value, ok bool) {
 		return v, cx.Call(l.cb, l.thisArg, v, value.Number(float64(i)), value.ObjectValue(o)), true
 	}
 	l.i = l.n
+	cx.FinishPollAt(l.n)
 	return value.Undefined, value.Undefined, false
 }
