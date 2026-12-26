@@ -80,14 +80,6 @@
   },
   {
     "skip": true,
-    "reason": "exceeds the isolated test timeout",
-    "comment": "Exercises V8's atomic-loop drain omission and parked-position search-loop dispatch on 2^20-char runs (e.g. /^y|\\s*$/ and /a+(9)\\1/). Without parked unanchored retry across greedy loops, those cases degrade to O(n^2).",
-    "paths": [
-      "test/mjsunit/regexp/drain.js"
-    ]
-  },
-  {
-    "skip": true,
     "reason": "exceeds the memory budget for parallel tests",
     "paths": [
       "test/mjsunit/regress/regress-1006670.js",

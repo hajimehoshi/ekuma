@@ -39,6 +39,14 @@ const (
 	iAlt      // dispatches by lead byte s[pos] using altTables[n]
 )
 
+type starDrain uint8
+
+const (
+	starDrainFull       starDrain = iota // standard char-by-char backtracking
+	starDrainOmit                        // atomic: no retreat can succeed
+	starDrainRetryEntry                  // word boundary with min 0: retry continuation only at entry
+)
+
 type inst struct {
 	cls        *class
 	n          int32
@@ -46,6 +54,7 @@ type inst struct {
 	y          int32
 	z          int32
 	op         instOp
+	drain      starDrain
 	back       bool
 	neg        bool
 	greedy     bool
@@ -188,6 +197,11 @@ type program struct {
 	// run in (*Matcher).run instead of runASCII.
 	asciiStepCost int
 
+	// parkPC is the instruction index of a top-level unbounded greedy iStar whose greedy
+	// extent can be parked as the next unanchored search start position on match failure,
+	// or -1 when no such instruction exists.
+	parkPC int32
+
 	// whole is set when the pattern is prefix alone, without groups.
 	whole bool
 
@@ -243,6 +257,7 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 			ncaps:   2 * (t.groupCount + 1),
 			ver:     ver,
 			unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
+			parkPC:  -1,
 		},
 		ver:          ver,
 		unicode:      flags&(FlagUnicode|FlagUnicodeSets) != 0,
@@ -261,9 +276,12 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 		c.step(1)
 		in := &c.prog.insts[pc]
 		if in.op == iStar {
-			if b, ok := nextLiteralByte(c.prog, &c.prog.insts[pc+1]); ok {
-				in.hasNextLit = true
-				in.nextLit = b
+			in.drain = c.classifyStarDrain(pc)
+			if in.drain == starDrainFull {
+				if b, ok := nextLiteralByte(c.prog, &c.prog.insts[pc+1]); ok {
+					in.hasNextLit = true
+					in.nextLit = b
+				}
 			}
 		}
 		if pc == 0 {
@@ -302,8 +320,307 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 		return c.prog
 	}
 	c.analyze(t.root)
+	c.prog.parkPC = c.findParkPC()
 	c.prog.byteSize = c.computeByteSize()
 	return c.prog
+}
+
+// ASCII word character bitmasks ([0-9A-Za-z_]) matching class.ascii layout.
+const (
+	asciiWordMask0 = uint64(0x3FF) << 48
+	asciiWordMask1 = uint64(0x07FFFFFE) | (1 << 31) | (uint64(0x07FFFFFE) << 33)
+)
+
+func isASCIIWordStar(in *inst) bool {
+	if in.cls != nil {
+		return !in.cls.nonASCII &&
+			in.cls.ascii[0]&^asciiWordMask0 == 0 &&
+			in.cls.ascii[1]&^asciiWordMask1 == 0
+	}
+	r := rune(in.n)
+	if r < 0 || r >= 0x80 {
+		return false
+	}
+	if r < 64 {
+		return asciiWordMask0&(1<<uint(r)) != 0
+	}
+	return asciiWordMask1&(1<<uint(r-64)) != 0
+}
+
+func starDisjointFromRune(in *inst, r rune) bool {
+	if in.cls != nil {
+		return !in.cls.has(r)
+	}
+	return rune(in.n) != r
+}
+
+func (c *compiler) charSetsDisjoint(a, b charSet) bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		c.step(1)
+		if a[i+1] < b[j] {
+			i += 2
+		} else if b[j+1] < a[i] {
+			j += 2
+		} else {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *compiler) starDisjointFromClass(in *inst, cls *class) bool {
+	if in.cls == nil {
+		return !cls.has(rune(in.n))
+	}
+	if in.cls.ascii[0]&cls.ascii[0] != 0 || in.cls.ascii[1]&cls.ascii[1] != 0 {
+		return false
+	}
+	if !in.cls.nonASCII || !cls.nonASCII {
+		return true
+	}
+	return c.charSetsDisjoint(in.cls.set, cls.set)
+}
+
+func (c *compiler) alwaysMatches(pc, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	insts := c.prog.insts
+	for range 32 {
+		c.step(1)
+		if pc < 0 || pc >= len(insts) {
+			return false
+		}
+		in := &insts[pc]
+		switch in.op {
+		case iMatch:
+			return true
+		case iSave:
+			pc++
+		case iJmp:
+			pc = int(in.x)
+		case iStar:
+			if in.x != 0 {
+				return false
+			}
+			pc++
+		case iSplit:
+			return c.alwaysMatches(int(in.x), depth+1) || c.alwaysMatches(int(in.y), depth+1)
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// classifyStarDrain reports whether a greedy iStar at pc can omit interior backtracking.
+func (c *compiler) classifyStarDrain(pc int) starDrain {
+	insts := c.prog.insts
+	in := &insts[pc]
+	if !in.greedy || (in.y != unbounded && in.y <= in.x) {
+		return starDrainFull
+	}
+	// Follow straight-line saves and jumps to the first meaningful continuation instruction.
+	cur := pc + 1
+	var first *inst
+	for range 32 {
+		c.step(1)
+		if cur < 0 || cur >= len(insts) {
+			return starDrainFull
+		}
+		cand := &insts[cur]
+		switch cand.op {
+		case iSave:
+			cur++
+			continue
+		case iJmp:
+			cur = int(cand.x)
+			continue
+		}
+		first = cand
+		break
+	}
+	if first == nil {
+		return starDrainFull
+	}
+	// Total continuation (always matches at the greedy extent).
+	if c.alwaysMatches(cur, 0) {
+		return starDrainOmit
+	}
+	// Non-multiline end-of-input assertion: never matches at a retreated position.
+	if first.op == iLineEnd && first.n == 0 {
+		return starDrainOmit
+	}
+	// Check whether the first mandatory consumed character (skipping assertions) is disjoint
+	// from the loop body.
+	scan := cur
+	for range 32 {
+		c.step(1)
+		if scan < 0 || scan >= len(insts) {
+			break
+		}
+		next := &insts[scan]
+		switch next.op {
+		case iSave, iWordB, iLineStart, iLineEnd:
+			scan++
+			continue
+		case iJmp:
+			scan = int(next.x)
+			continue
+		case iChar:
+			if !next.back && starDisjointFromRune(in, rune(next.n)) {
+				return starDrainOmit
+			}
+		case iSet:
+			if !next.back && c.starDisjointFromClass(in, next.cls) {
+				return starDrainOmit
+			}
+		case iStr:
+			lit := c.prog.strs[next.n]
+			if len(lit) == 0 {
+				scan++
+				continue
+			}
+			var r rune
+			if lit[0] < 0x80 {
+				r = rune(lit[0])
+			} else {
+				r, _ = wtf8.DecodeRune(lit)
+				if !c.prog.unicode && r >= 0x10000 {
+					r = 0xD800 + ((r - 0x10000) >> 10)
+				}
+			}
+			if starDisjointFromRune(in, r) {
+				return starDrainOmit
+			}
+		case iFoldRun:
+			if next.back {
+				break
+			}
+			run := c.prog.runs[next.n]
+			if len(run) == 0 {
+				scan++
+				continue
+			}
+			disjoint := true
+			//ekuma:bounded-loop Unicode simple case folding has at most 4 equivalents
+			for _, eq := range foldEquivalents(c.prog.ver, run[0], c.prog.unicode) {
+				if !starDisjointFromRune(in, eq) {
+					disjoint = false
+					break
+				}
+			}
+			if disjoint {
+				return starDrainOmit
+			}
+		}
+		break
+	}
+	// Word boundary after an ASCII word-character loop: interior positions sit between two
+	// word characters where \b is always false.
+	if first.op == iWordB && !first.neg && isASCIIWordStar(in) {
+		if in.x >= 1 {
+			return starDrainOmit
+		}
+		return starDrainRetryEntry
+	}
+	return starDrainFull
+}
+
+// isStartAnchoredBranch reports whether every path from pc requires start-of-input (pos == 0).
+func (c *compiler) isStartAnchoredBranch(pc, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	insts := c.prog.insts
+	for range 32 {
+		c.step(1)
+		if pc < 0 || pc >= len(insts) {
+			return false
+		}
+		in := &insts[pc]
+		switch in.op {
+		case iSave, iNoASCII:
+			pc++
+		case iJmp:
+			pc = int(in.x)
+		case iLineStart:
+			return in.n == 0
+		case iSplit:
+			return c.isStartAnchoredBranch(int(in.x), depth+1) && c.isStartAnchoredBranch(int(in.y), depth+1)
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (c *compiler) hasBackrefToAny(caps []int32) bool {
+	for _, groupList := range c.prog.refs {
+		c.step(1)
+		for _, g := range groupList {
+			c.step(1)
+			//ekuma:bounded-stdlib caps holds at most 32 opened groups from findParkPC
+			if slices.Contains(caps, int32(g)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// findParkPC finds a top-level unbounded greedy atomic iStar whose greedy extent can be used
+// to skip failed interior start positions in an unanchored search.
+func (c *compiler) findParkPC() int32 {
+	if c.prog.anchored {
+		return -1
+	}
+	insts := c.prog.insts
+	cur := 1
+	var openedCaps []int32
+	hasLeadingWordB := false
+	for range 32 {
+		c.step(1)
+		if cur < 0 || cur >= len(insts) {
+			return -1
+		}
+		in := &insts[cur]
+		switch in.op {
+		case iSave:
+			if in.n >= 2 && in.n%2 == 0 {
+				openedCaps = append(openedCaps, in.n/2)
+			}
+			cur++
+		case iJmp:
+			cur = int(in.x)
+		case iSplit:
+			if hasLeadingWordB || !c.isStartAnchoredBranch(int(in.x), 0) {
+				return -1
+			}
+			cur = int(in.y)
+		case iWordB:
+			if in.neg || hasLeadingWordB {
+				return -1
+			}
+			hasLeadingWordB = true
+			cur++
+		case iStar:
+			if !in.greedy || in.y != unbounded || in.drain == starDrainFull {
+				return -1
+			}
+			if hasLeadingWordB && (in.x < 1 || !isASCIIWordStar(in)) {
+				return -1
+			}
+			if len(openedCaps) > 0 && c.hasBackrefToAny(openedCaps) {
+				return -1
+			}
+			return int32(cur)
+		default:
+			return -1
+		}
+	}
+	return -1
 }
 
 func (c *compiler) computeByteSize() int {

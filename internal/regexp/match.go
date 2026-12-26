@@ -102,6 +102,10 @@ type Matcher struct {
 	lastLen   int
 	lastFirst byte
 	lastLast  byte
+
+	// parkPos is the greedy extent reached by prog.parkPC during the current run attempt,
+	// or -1 when not reached.
+	parkPos int
 }
 
 const pollInterval = 1 << 14
@@ -357,6 +361,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				return res, nil
 			}
 		}
+		m.parkPos = -1
 		if m.ascii && prog.asciiStepCost <= pollInterval {
 			if m.runASCII(prog, pos) {
 				res := m.results()
@@ -375,6 +380,14 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		if sticky || pos >= maxStart {
 			m.release(false)
 			return nil, nil
+		}
+		if m.parkPos > pos {
+			pos = m.parkPos
+			if pos > maxStart {
+				m.release(false)
+				return nil, nil
+			}
+			continue
 		}
 		if m.ascii {
 			pos++
@@ -1515,6 +1528,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					m.steps -= pos2 - pos
 				}
 			}
+			if int32(pc) == prog.parkPC && pos2 > pos {
+				m.parkPos = pos2
+			}
 			if !ok {
 				goto fail
 			}
@@ -2000,6 +2016,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 						}
 					}
 				}
+				if int32(pc) == prog.parkPC && pos2 > pos {
+					m.parkPos = pos2
+				}
 				if !ok {
 					goto fail
 				}
@@ -2019,12 +2038,35 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					steps = m.steps
 				}
 			}
+			if int32(pc) == prog.parkPC && hi > pos {
+				m.parkPos = hi
+			}
 			if hi-pos < minCount {
 				goto fail
 			}
 			minPos := pos + minCount
 			if maxCount != unbounded && maxCount == minCount {
 				pos = minPos
+				pc++
+				continue
+			}
+			if in.drain == starDrainOmit {
+				pos = hi
+				pc++
+				continue
+			}
+			if in.drain == starDrainRetryEntry {
+				if hi > pos {
+					if !m.push(frame{
+						kind: fChoice,
+						pc:   int32(pc + 1),
+						pos:  pos,
+					}) {
+						m.steps = steps
+						return false
+					}
+				}
+				pos = hi
 				pc++
 				continue
 			}
@@ -2451,8 +2493,19 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 		}
 	}
 	if pos > minPos {
-		if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
-			return pos, false
+		switch in.drain {
+		case starDrainFull:
+			if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
+				return pos, false
+			}
+		case starDrainRetryEntry:
+			if !m.push(frame{
+				kind: fChoice,
+				pc:   int32(pc + 1),
+				pos:  minPos,
+			}) {
+				return pos, false
+			}
 		}
 	}
 	return pos, true
@@ -2471,17 +2524,31 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 		}
 		return pos2, ok
 	}
+	entryPos := pos
 	lastStart := pos
 	stop := pos + min(scanChunk, len(s)-pos)
-	pos, ok := m.star(in, pc, s[:stop], pos, uni)
+	firstIn := *in
+	if firstIn.drain == starDrainRetryEntry {
+		firstIn.drain = starDrainOmit
+	}
+	pos, ok := m.star(&firstIn, pc, s[:stop], pos, uni)
 	// Each part has a frame of its own, which gives back the characters of the part.
-	rest := *in
+	rest := firstIn
 	rest.x = 0
 	for ok && pos >= stop && pos < len(s) {
 		m.poll()
 		lastStart = pos
 		stop = pos + min(scanChunk, len(s)-pos)
 		pos, ok = m.star(&rest, pc, s[:stop], pos, uni)
+	}
+	if ok && in.drain == starDrainRetryEntry && pos > entryPos {
+		if !m.push(frame{
+			kind: fChoice,
+			pc:   int32(pc + 1),
+			pos:  entryPos,
+		}) {
+			return pos, false
+		}
 	}
 	if pos-lastStart > quickScan {
 		m.steps -= pos - lastStart
@@ -2518,8 +2585,19 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 		pos = p
 	}
 	if maxCount != minCount && pos > minPos {
-		if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
-			return pos, false
+		switch in.drain {
+		case starDrainFull:
+			if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
+				return pos, false
+			}
+		case starDrainRetryEntry:
+			if !m.push(frame{
+				kind: fChoice,
+				pc:   int32(pc + 1),
+				pos:  minPos,
+			}) {
+				return pos, false
+			}
 		}
 	}
 	return pos, true
