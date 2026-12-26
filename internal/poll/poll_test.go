@@ -124,6 +124,46 @@ func TestPacerSteps(t *testing.T) {
 	}
 }
 
+func TestPacerFlush(t *testing.T) {
+	t.Parallel()
+	dp := &debtPoller{}
+
+	// Flushing an empty pacer charges nothing.
+	var p poll.Pacer
+	p.Flush(dp)
+	if dp.polls != 0 || dp.debt != 0 {
+		t.Errorf("empty Flush charged work: polls=%d debt=%d, want 0/0", dp.polls, dp.debt)
+	}
+
+	// Repeated sub-interval flushes accumulate until reaching poll.Interval.
+	p.Steps(dp, poll.Interval/2)
+	p.Flush(dp)
+	if dp.polls != 0 || dp.debt != poll.Interval/2 {
+		t.Errorf("after first Flush: polls=%d debt=%d, want 0/%d", dp.polls, dp.debt, poll.Interval/2)
+	}
+
+	// A second Flush without new steps does not double-charge.
+	p.Flush(dp)
+	if dp.polls != 0 || dp.debt != poll.Interval/2 {
+		t.Errorf("after duplicate Flush: polls=%d debt=%d, want 0/%d", dp.polls, dp.debt, poll.Interval/2)
+	}
+
+	// Crossing poll.Interval via Flush triggers a poll.
+	p.Steps(dp, poll.Interval/2)
+	p.Flush(dp)
+	if dp.polls != 1 || dp.debt != 0 {
+		t.Errorf("after second Flush: polls=%d debt=%d, want 1/0", dp.polls, dp.debt)
+	}
+
+	// Flushing with a nil poller resets accumulated steps without charging later.
+	p.Steps(dp, poll.Interval/2)
+	p.Flush(nil)
+	p.Flush(dp)
+	if dp.polls != 1 || dp.debt != 0 {
+		t.Errorf("after nil Flush: polls=%d debt=%d, want 1/0", dp.polls, dp.debt)
+	}
+}
+
 func TestShrinkMap(t *testing.T) {
 	const n = poll.Interval
 	m := make(map[int]int, n)
@@ -285,6 +325,28 @@ func TestSubChunkWorkCharging(t *testing.T) {
 		}
 		if dp.polls != 1 {
 			t.Errorf("polls after two half-interval Ranges calls = %d, want 1", dp.polls)
+		}
+	})
+
+	t.Run("Ranges early exit", func(t *testing.T) {
+		dp := &debtPoller{}
+		for range 2 {
+			for range poll.Ranges(dp, poll.Interval, poll.Interval/2) {
+				break
+			}
+		}
+		if dp.polls != 1 {
+			t.Errorf("polls after two half-interval early-exit Ranges calls = %d, want 1", dp.polls)
+		}
+
+		dpSmall := &debtPoller{}
+		for range 1024 {
+			for range poll.Ranges(dpSmall, poll.Interval, 256) {
+				break
+			}
+		}
+		if dpSmall.polls != 0 || dpSmall.debt != 0 {
+			t.Errorf("sub-threshold early-exit Ranges charged work: polls=%d debt=%d, want 0/0", dpSmall.polls, dpSmall.debt)
 		}
 	})
 

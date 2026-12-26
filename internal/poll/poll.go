@@ -253,6 +253,7 @@ func ShrinkMap[K comparable, V any](p Poller, m map[K]V, peak, minCap int) map[K
 		pacer.Step(p)
 		dst[k] = v
 	}
+	pacer.Flush(p)
 	return dst
 }
 
@@ -340,6 +341,8 @@ func chunkEnd(i, chunk, n int) int {
 
 // Ranges yields [start, end) index ranges covering [0, n) in steps of at most chunk,
 // calling p.Poll() between chunks when p is non-nil.
+// When iteration ends after the first chunk of at least [WorkThreshold] elements,
+// including on early exit, Ranges charges that chunk's work to p.
 func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
 	return func(yield func(int, int) bool) {
 		if chunk <= 0 {
@@ -352,11 +355,12 @@ func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
 			rem := n - start
 			step := min(rem, chunk)
 			end := start + step
-			if !yield(start, end) {
-				return
+			cont := yield(start, end)
+			if start == 0 && (!cont || end == n) && step >= WorkThreshold && p != nil {
+				chargeWork(p, step)
 			}
-			if start == 0 && end == n && n >= WorkThreshold && p != nil {
-				chargeWork(p, n)
+			if !cont {
+				return
 			}
 			start = end
 		}
@@ -451,4 +455,14 @@ func (p *Pacer) Steps(poller Poller, n int) {
 		return
 	}
 	p.steps += n
+}
+
+// Flush charges any steps accumulated since the last poll to poller and resets p.
+// A nil poller resets p without polling.
+func (p *Pacer) Flush(poller Poller) {
+	steps := p.steps
+	p.steps = 0
+	if steps > 0 {
+		Work(poller, steps)
+	}
 }
