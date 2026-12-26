@@ -485,12 +485,18 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 		r.patterns[calEra] = intervalPattern{
 			second: g.bestPattern("GyMd"+time, matchOptions{}),
 		}
-	case hasTime && date != "":
+	case time != "" && date != "":
 		s := skeleton
 		for _, f := range []struct {
 			field  int
 			letter string
 		}{{calDate, "d"}, {calMonth, "M"}, {calYear, "y"}, {calEra, "G"}} {
+			if monthDayOnly && (f.field == calYear || f.field == calEra) {
+				continue
+			}
+			if isFieldIgnored(r.full, f.field) {
+				continue
+			}
 			if !fieldInSkeleton(f.field, date) {
 				s = f.letter + s
 				r.patterns[f.field] = intervalPattern{
@@ -498,13 +504,15 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 				}
 			}
 		}
-		datePattern := g.bestPattern(date, matchOptions{})
-		for _, f := range []int{calAmPm, calHour, calMinute} {
-			ip := r.patterns[f]
-			if len(ip.first) == 0 {
-				continue
+		if hasTime {
+			datePattern := g.bestPattern(date, matchOptions{})
+			for _, f := range []int{calAmPm, calHour, calMinute} {
+				ip := r.patterns[f]
+				if len(ip.first) == 0 {
+					continue
+				}
+				r.patterns[f] = splitInterval(substituteMessage(r.dateTime, appendItems(ip.first.clone(), ip.second), datePattern))
 			}
-			r.patterns[f] = splitInterval(substituteMessage(r.dateTime, appendItems(ip.first.clone(), ip.second), datePattern))
 		}
 	}
 	return r

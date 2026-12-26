@@ -5867,15 +5867,21 @@ func v8CollationOptionDropsTagCompare(locales []string, opts map[string]any) boo
 }
 
 // icuFormatRangeSecondsOmitsDateFields reports whether Node lacks only the date fields that
-// distinguish the endpoints of a range with seconds. CLDR has no interval skeleton with
-// seconds, and without one ICU does not add the differing fields that were not requested.
+// distinguish the endpoints of a range with seconds or a date with a time zone name and no
+// time fields. CLDR has no interval skeleton for those combinations, and without one ICU does
+// not add the differing fields that were not requested.
 func icuFormatRangeSecondsOmitsDateFields(c diffNodeCase, opts map[string]any, ekumaRes, nodeRes diffNodeResult) bool {
+	hasSeconds := false
 	switch opts["timeStyle"] {
 	case "medium", "long", "full":
+		hasSeconds = true
 	default:
-		if opts["second"] == nil {
-			return false
-		}
+		hasSeconds = opts["second"] != nil
+	}
+	zoneWithoutTime := opts["timeZoneName"] != nil &&
+		opts["timeStyle"] == nil && opts["hour"] == nil && opts["minute"] == nil && opts["second"] == nil
+	if !hasSeconds && !zoneWithoutTime {
+		return false
 	}
 	if opts["dateStyle"] == nil && opts["year"] == nil && opts["month"] == nil && opts["day"] == nil && opts["weekday"] == nil {
 		return false
@@ -5887,13 +5893,17 @@ func icuFormatRangeSecondsOmitsDateFields(c diffNodeCase, opts map[string]any, e
 	requested := func(field string) bool {
 		return opts["dateStyle"] != nil || opts[field] != nil
 	}
+	hasDayOrSmaller := !zoneWithoutTime || opts["day"] != nil || opts["weekday"] != nil
+	hasMonthOrSmaller := hasDayOrSmaller || opts["month"] != nil
+	hasYearOrSmaller := hasMonthOrSmaller || opts["year"] != nil
+
 	differs := x.Year() != y.Year()
-	omitted := rangeCrossesEras(c, opts) && opts["era"] == nil ||
-		differs && !requested("year")
+	omitted := hasYearOrSmaller && rangeCrossesEras(c, opts) && opts["era"] == nil ||
+		hasMonthOrSmaller && differs && !requested("year")
 	differs = differs || x.Month() != y.Month()
-	omitted = omitted || differs && !requested("month")
+	omitted = omitted || hasDayOrSmaller && differs && !requested("month")
 	differs = differs || x.Day() != y.Day()
-	omitted = omitted || differs && !requested("day")
+	omitted = omitted || hasDayOrSmaller && differs && !requested("day")
 	if !omitted {
 		return false
 	}

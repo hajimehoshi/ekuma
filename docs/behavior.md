@@ -60,9 +60,9 @@
   single-date pattern (as ECMA-402 requires and browsers do), whereas ICU's `DateIntervalFormat`
   fixtures test raw input skeletons directly. It also preserves `shortOffset`/`longOffset` time
   zone names and distinguishes flexible `dayPeriod` values within the same AM/PM half. In a
-  format with a time, it adds the era, year, month or day that distinguishes the endpoints even
-  with seconds, where ICU leaves them out, and it keeps a requested `2-digit` month or day where
-  ICU uses the locale's width.
+  format with a time or time zone name, it adds the era, year, month or day that distinguishes
+  the endpoints even with seconds or without time fields, where ICU leaves them out, and it keeps
+  a requested `2-digit` month or day where ICU uses the locale's width.
   Across DST fall-back transitions, `formatRangeToParts` keeps distinct time zone names or
   offsets when the formatted local date and time would otherwise collapse to a single
   `"shared"` value.
