@@ -279,6 +279,7 @@ func (t *sparseIndexTree) collect(p *Poller) []uint32 {
 		visit(n.children[n.n])
 	}
 	visit(t.root)
+	pacer.Flush(p)
 	return dst
 }
 
@@ -555,6 +556,7 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 					pacer.Step(&r.Poller)
 					o.pushElem(Hole)
 				}
+				pacer.Flush(&r.Poller)
 				o.pushElem(val)
 				// The elements may have reached the indices in the shape. Checking only when their
 				// number passes a power of two bounds the cost of the checks by that of the growth.
@@ -626,6 +628,7 @@ func RealmSetSparseIndex(r *RealmPart, o *Object, i uint32, val Value) (stored, 
 				pacer.Step(&r.Poller)
 				o.pushElem(Hole)
 			}
+			pacer.Flush(&r.Poller)
 			o.pushElem(val)
 			if bits.Len(uint(n)) != bits.Len(uint(o.elemsLen)) {
 				r.densify(o)
@@ -799,15 +802,18 @@ func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, bas
 			continue
 		}
 		if j < base {
+			poll.Flush(&pacer, p)
 			return false
 		}
 		if prop, _ := s.Lookup(k); prop.flags != FlagsData {
+			poll.Flush(&pacer, p)
 			return false
 		}
 		count++
 		end = max(end, int64(i)+1)
 	}
 	if end > maxDenseValueSliceLen.Load() || (int64(len(oldDenseElems))+count)*denseFactor < end {
+		poll.Flush(&pacer, p)
 		return false
 	}
 	present := count
@@ -818,6 +824,7 @@ func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, bas
 		}
 	}
 	if present*denseFactor < end {
+		poll.Flush(&pacer, p)
 		return false
 	}
 
@@ -874,6 +881,7 @@ func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, bas
 		}
 		spaceAddMode(r.Space, p, &stage, k, oldSlots[prop.slot], prop.flags)
 	}
+	poll.Flush(&pacer, p)
 	// All polled work and allocations have succeeded; commit to o atomically.
 	o.ensureArraySlotMeta()
 	if end > 0 {

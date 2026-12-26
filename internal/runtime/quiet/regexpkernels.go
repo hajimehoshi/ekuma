@@ -360,6 +360,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		var pacer poll.Pacer
 		span := [2]int{start, start + len(literal)}
 		next := substituteDirectMatch(q.realm, &pacer, &b, this, text, true, len(text), rep, nil, span[:], 0)
+		pacer.Flush(q.realm)
 		if next < 0 || !b.TryWriteString(q.realm, text[next:]) {
 			return heap.Undefined, false
 		}
@@ -870,6 +871,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 	}
 	for pos := 0; ; {
 		if err != nil {
+			pacer.Flush(q.realm)
 			if kernel {
 				return heap.Undefined, UnmodifiedDeclined
 			}
@@ -892,6 +894,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		snapshotRegExpMatch(&lastMatch, groupCount, caps)
 		if !global && !hasDollar && !q.discard && templateASCII &&
 			len(text) <= maxRegExpKernelBytes && shortReplacement(len(text), caps[1]-caps[0], len(template), 1) {
+			pacer.Flush(q.realm)
 			q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
 			return replaceOnce(q, text, caps[0], caps[1], template, true), UnmodifiedOK
 		}
@@ -899,6 +902,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 			if discardBounded {
 				discardBytes += maxMatchBytes
 				if discardBytes > int64(limits.MaxStringLength) {
+					pacer.Flush(q.realm)
 					return heap.Undefined, UnmodifiedDeclined
 				}
 			} else {
@@ -910,6 +914,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 						prefix := substrAt(q.realm, s, text, ascii, next, caps[0])
 						if !b.TryWriteString(q.realm, prefix) || !b.TryWriteString(q.realm, template) {
 							if kernel {
+								pacer.Flush(q.realm)
 								return heap.Undefined, UnmodifiedDeclined
 							}
 							next = -1
@@ -922,6 +927,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 					next = substituteDirectMatch(q.realm, &pacer, &b, s, text, ascii, length, template, re, caps, next)
 					if next < 0 {
 						if kernel {
+							pacer.Flush(q.realm)
 							return heap.Undefined, UnmodifiedDeclined
 						}
 						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
@@ -959,6 +965,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		}
 		caps, err = re.Match(q.realm, m, text, pos)
 	}
+	pacer.Flush(q.realm)
 	if !lastMatch.HasMatch() {
 		if global {
 			q.SetRegExpLastIndex(rx, heap.Number(0))
@@ -1176,6 +1183,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			pacer.Step(&qx.realm.Poller)
 			caps, err := qx.findRegExpBeforeEnd(re, s, q)
 			if err != nil {
+				pacer.Flush(&qx.realm.Poller)
 				return heap.Undefined, heap.FastDeclined
 			}
 			if caps == nil || caps[0] >= size {
@@ -1190,10 +1198,12 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 				continue
 			}
 			if int64(count) >= maxLen {
+				pacer.Flush(&qx.realm.Poller)
 				return heap.Undefined, heap.FastOverflow
 			}
 			count++
 			if count == uint64(lim) {
+				pacer.Flush(&qx.realm.Poller)
 				qx.ChargeWork(max(1, end))
 				return heap.Undefined, heap.FastOK
 			}
@@ -1201,16 +1211,19 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 			if ng := uint64(len(caps)/2 - 1); ng > 0 {
 				add := min(ng, uint64(lim)-count)
 				if int64(add) > maxLen-int64(count) {
+					pacer.Flush(&qx.realm.Poller)
 					return heap.Undefined, heap.FastOverflow
 				}
 				count += add
 				if count == uint64(lim) {
+					pacer.Flush(&qx.realm.Poller)
 					qx.ChargeWork(max(1, p))
 					return heap.Undefined, heap.FastOK
 				}
 			}
 			q = p
 		}
+		pacer.Flush(&qx.realm.Poller)
 		qx.ChargeWork(s.StringByteLength())
 		if int64(count) >= maxLen {
 			return heap.Undefined, heap.FastOverflow
@@ -1224,6 +1237,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		pacer.Step(&qx.realm.Poller)
 		caps, err := qx.findRegExpBeforeEnd(re, s, q)
 		if err != nil {
+			pacer.Flush(&qx.realm.Poller)
 			return heap.Undefined, heap.FastDeclined
 		}
 		if caps == nil || caps[0] >= size {
@@ -1239,9 +1253,11 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		}
 		var ok bool
 		if out, ok = heap.AppendValue(&qx.realm.Poller, out, qx.substring(s, p, q)); !ok {
+			pacer.Flush(&qx.realm.Poller)
 			return heap.Undefined, heap.FastOverflow
 		}
 		if uint32(len(out)) == lim {
+			pacer.Flush(&qx.realm.Poller)
 			qx.ChargeWork(max(1, end))
 			return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 		}
@@ -1249,15 +1265,18 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		for i := 1; i < len(caps)/2; i++ {
 			pacer.Step(&qx.realm.Poller)
 			if out, ok = heap.AppendValue(&qx.realm.Poller, out, Capture(qx, s, caps, i)); !ok {
+				pacer.Flush(&qx.realm.Poller)
 				return heap.Undefined, heap.FastOverflow
 			}
 			if uint32(len(out)) == lim {
+				pacer.Flush(&qx.realm.Poller)
 				qx.ChargeWork(max(1, p))
 				return heap.ObjectValue(qx.newArray(out)), heap.FastOK
 			}
 		}
 		q = p
 	}
+	pacer.Flush(&qx.realm.Poller)
 	qx.ChargeWork(s.StringByteLength())
 	var ok bool
 	if out, ok = heap.AppendValue(&qx.realm.Poller, out, qx.substring(s, p, size)); !ok {

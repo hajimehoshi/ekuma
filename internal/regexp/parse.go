@@ -1680,6 +1680,7 @@ func strKey(s []rune, pollFn func()) string {
 		pacer.Step(poller)
 		b = append(b, byte(c>>16), byte(c>>8), byte(c))
 	}
+	pacer.Flush(poller)
 	return string(b)
 }
 

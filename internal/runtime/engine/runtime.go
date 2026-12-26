@@ -1231,6 +1231,7 @@ keys:
 		}
 		cx.CreateDataPropertyOrThrow(dst, k, val)
 	}
+	pacer.Flush(cx)
 	if reserved {
 		heap.ObjectShrinkSlots(dst)
 	}

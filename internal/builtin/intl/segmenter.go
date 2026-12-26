@@ -122,6 +122,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 			n++
 		}
 	}
+	pace.Flush(cx)
 	d := &segmentsData{
 		segmenter: sd,
 		str:       str,
@@ -147,6 +148,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 	}
 	d.units = append(d.units, u)
 	d.bytes = append(d.bytes, off)
+	p.Flush(cx)
 	return d
 }
 
@@ -192,6 +194,7 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 	d.blockBytes = append(d.blockBytes, off)
 	d.blockUnits = append(d.blockUnits, u)
 	d.totalUnits = int(u)
+	p.Flush(cx)
 }
 
 func (d *segmentsData) unitToByte(cx *engine.ExecutionContext, n int) int {
@@ -262,6 +265,7 @@ func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 			p.Step(cx)
 			runes[i] = rune(s[i])
 		}
+		p.Flush(cx)
 		return runes
 	}
 	const chunk = 1 << 14
@@ -310,6 +314,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 	}
 	bytes = append(bytes, off)
 	units = append(units, u)
+	p.Flush(cx)
 	return segmentWindow{
 		startByte: startByte,
 		endByte:   endByte,
@@ -334,11 +339,13 @@ func (d *segmentsData) findSafeWindowEnd(cx *engine.ExecutionContext, fromByte, 
 		p.Step(cx)
 		next, nsize := wtf8.DecodeRune(s[pos:])
 		if pos >= minEndByte && segment.SafeBreak(ver, kind, prev, next) {
+			p.Flush(cx)
 			return pos
 		}
 		prev = next
 		pos += nsize
 	}
+	p.Flush(cx)
 	return len(s)
 }
 
@@ -356,11 +363,13 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 		p.Step(cx)
 		prev, psize := wtf8.DecodeLastRune(s[:pos])
 		if segment.SafeBreak(ver, kind, prev, next) {
+			p.Flush(cx)
 			return pos
 		}
 		next = prev
 		pos -= psize
 	}
+	p.Flush(cx)
 	return 0
 }
 

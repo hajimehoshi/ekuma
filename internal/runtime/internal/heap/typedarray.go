@@ -318,6 +318,7 @@ func RealmCopyTypedArrayTo(r *RealmPart, dst []Value, t *TypedArray) {
 		pace.Step(r)
 		dst[i] = Undefined
 	}
+	pace.Flush(r)
 }
 
 func (r *RealmPart) copyTypedArrayRange(dst []Value, t *TypedArray, k, end int) (int, bool) {

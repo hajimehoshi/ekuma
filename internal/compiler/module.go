@@ -67,9 +67,11 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 		pacer.Step(poller)
 		//ekuma:bounded-stdlib sorts and compares module import attributes per import declaration
 		if q := r.list[i]; slices.Equal(q.Attributes, req.Attributes) && q.Phase == req.Phase {
+			pacer.Flush(poller)
 			return i
 		}
 	}
+	pacer.Flush(poller)
 	i := int32(len(r.list))
 	r.list = append(r.list, req)
 	if r.bySpecifier == nil {
@@ -390,6 +392,7 @@ func (c *compiler) detachModuleStrings(m *bytecode.Module) {
 		m.IndirectExports[i].Name = wtf8.Clone(c.poll, m.IndirectExports[i].Name)
 		m.IndirectExports[i].ImportName = wtf8.Clone(c.poll, m.IndirectExports[i].ImportName)
 	}
+	pacer.Flush(c.poll)
 }
 
 // declaredNames returns the names that the declaration s binds.

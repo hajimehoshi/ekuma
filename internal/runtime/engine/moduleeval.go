@@ -131,6 +131,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) heap.Value {
 			s.hasError = true
 			s.markEvaluated()
 		}
+		pacer.Flush(cx)
 		m.ref.realm.context.RejectCapability(m.topLevelCapability, e)
 	} else if m.async == nil || m.async.order <= 0 {
 		m.resolveEvaluation()
@@ -280,6 +281,7 @@ func (l *asyncParentList) sweep(cx *ExecutionContext) {
 		}
 		n = next
 	}
+	pacer.Flush(cx)
 	// Wait for the number of live retired parents to double.
 	l.sweepAt = max(minWeakParentSweep, l.retiredLen*2)
 }
@@ -426,12 +428,14 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			top.i++
 			e, ok, pushed := enter(dep)
 			if !ok {
+				pacer.Flush(cx)
 				return e, false
 			}
 			if pushed {
 				continue
 			}
 			if e, ok := after(top, dep); !ok {
+				pacer.Flush(cx)
 				return e, false
 			}
 			continue
@@ -447,6 +451,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		} else if e, ok := cx.Completion(func() {
 			cx.Call(m.fn, heap.Undefined)
 		}); !ok {
+			pacer.Flush(cx)
 			return e, false
 		}
 		if m.scc.dfsAncestorIndex == m.scc.dfsIndex {
@@ -479,10 +484,12 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}
 		if n := len(frames); n > 0 {
 			if e, ok := after(&frames[n-1], m); !ok {
+				pacer.Flush(cx)
 				return e, false
 			}
 		}
 	}
+	pacer.Flush(cx)
 	return heap.Undefined, true
 }
 
@@ -533,6 +540,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 			add(dep)
 		}
 	}
+	pacer.Flush(cx)
 	return list
 }
 
@@ -675,6 +683,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 			cache.set(finished.m, finished.res)
 		}
 		if len(frames) == 0 {
+			pacer.Flush(cx)
 			return finished.res
 		}
 		parent := &frames[len(frames)-1]
@@ -683,6 +692,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 		}
 		mergeRes(parent, finished.res)
 	}
+	pacer.Flush(cx)
 	return nil
 }
 
@@ -705,6 +715,7 @@ func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 			continue
 		}
 		if mod.status != moduleLinked || mod.node.Code().HasTLA {
+			pacer.Flush(cx)
 			return false
 		}
 		for i, dep := range mod.node.Requested() {
@@ -715,6 +726,7 @@ func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 			}
 		}
 	}
+	pacer.Flush(cx)
 	return true
 }
 
@@ -874,6 +886,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			retireFailedParents(p, &pParents)
 		}
 	}
+	pacer.Flush(cx)
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
@@ -912,6 +925,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 		}
 		frames = frames[:len(frames)-1]
 	}
+	pacer.Flush(cx)
 }
 
 // evaluateAll evaluates the modules and returns a promise that is fulfilled when all of them

@@ -222,6 +222,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		for i, v := range ints {
 			if i > 0 {
 				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
+					pace.Flush(r)
 					return Value{}, FastOverflow
 				}
 				//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
@@ -229,17 +230,20 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
 			if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
+				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
 			b.Write(s)
 			pace.Steps(r, len(s)+sepLen)
 		}
+		pace.Flush(r)
 		return r.NewASCIIBuilderString(&b), FastOK
 	}
 	nums := o.float64Elems()
 	for i, v := range nums {
 		if i > 0 {
 			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
+				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
 			//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
@@ -247,11 +251,13 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		}
 		s := numconv.AppendNumber(buf[:0], v)
 		if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
+			pace.Flush(r)
 			return Value{}, FastOverflow
 		}
 		b.Write(s)
 		pace.Steps(r, len(s)+sepLen)
 	}
+	pace.Flush(r)
 	return r.NewASCIIBuilderString(&b), FastOK
 }
 

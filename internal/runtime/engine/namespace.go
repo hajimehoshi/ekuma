@@ -87,6 +87,7 @@ func (m *Module) newNamespace(deferred bool) *heap.Object {
 		ns.targets[i] = e.Resolution
 		ns.index[k] = i
 	}
+	pacer.Flush(cx)
 	o := heap.NewNamespaceObject(heap.SpaceRootShape(cx.space, nil, cx.realmPart, heap.DelegatedRoot), ns)
 	tag := wtf8.String("Module")
 	if deferred {

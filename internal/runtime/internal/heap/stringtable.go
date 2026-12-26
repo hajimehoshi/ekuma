@@ -186,9 +186,11 @@ func largeStringStoreHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Ob
 		if r.value() == nil {
 			b.extra[i] = ref
 			t.entries[h] = b
+			poll.Flush(&pacer, p)
 			return
 		}
 	}
+	poll.Flush(&pacer, p)
 	b.extra = append(b.extra, ref)
 	t.entries[h] = b
 	t.count++
@@ -268,6 +270,7 @@ func largeStringSweep[P poll.Mode](t *largeStringTable, p P) {
 		}
 		liveCount += 1 + len(b.extra)
 	}
+	poll.Flush(&pacer, p)
 	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
 		t.entries = poll.ShrinkMapMode(p, t.entries, t.peak, minShrinkSweptTable)
 		t.peak = len(t.entries)

@@ -128,6 +128,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 			shapes[i] = s
 		}
 	}
+	pacer.Flush(poller)
 	if consume {
 		// The runtime form replaces them.
 		f.Consts = nil

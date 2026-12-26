@@ -217,6 +217,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 	var defaultKind [MaxInlineObjectValues]CtorFieldKind
 	var paramDefaults [MaxInlineObjectValues]ConstSpec
 	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	addField := func(cf CtorFieldSpec) bool {
 		keyStr := f.Keys[cf.Key]
 		if isArrayIndexKey(keyStr) {
@@ -656,10 +657,12 @@ func detectLeafThisPropCall(poller poll.Poller, f *Func, thisReg int32) *LeafDes
 	for n < f.NumParams && 3+n < len(code) && code[3+n].Op == OpMove {
 		pacer.Step(poller)
 		if mv := code[3+n]; mv.A != method.A+2+int32(n) || mv.B != int32(n) {
+			pacer.Flush(poller)
 			return nil
 		}
 		n++
 	}
+	pacer.Flush(poller)
 	if 4+n >= len(code) {
 		return nil
 	}
@@ -697,11 +700,13 @@ func detectSimpleNewWrapper(poller poll.Poller, f *Func) *SimpleNewWrapperSpec {
 	for pc+2 < len(code) && code[pc].Op == OpMove {
 		pacer.Step(poller)
 		if len(params) >= MaxInlineObjectValues {
+			pacer.Flush(poller)
 			return nil
 		}
 		mv := code[pc]
 		j := pc - 1
 		if mv.A != base+2+int32(j) || uint(mv.B) >= uint(f.NumParams) {
+			pacer.Flush(poller)
 			return nil
 		}
 		if mv.B != int32(j) {
@@ -710,6 +715,7 @@ func detectSimpleNewWrapper(poller poll.Poller, f *Func) *SimpleNewWrapperSpec {
 		params = append(params, mv.B)
 		pc++
 	}
+	pacer.Flush(poller)
 	if pc+2 >= len(code) {
 		return nil
 	}

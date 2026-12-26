@@ -1013,6 +1013,7 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 			}
 		}
 	}
+	pacer.Flush(c.poll)
 }
 
 func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {

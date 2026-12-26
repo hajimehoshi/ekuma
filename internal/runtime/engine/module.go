@@ -64,6 +64,7 @@ func requestKey(p poll.Poller, r ModuleRequest) string {
 		add(a.Key)
 		add(a.Value)
 	}
+	pacer.Flush(p)
 	return b.String()
 }
 
@@ -281,6 +282,7 @@ func (cx *ExecutionContext) newSourceTextModule(poller poll.Poller, u UnboundMod
 			m.env[i] = newCell(tdz)
 		}
 	}
+	pacer.Flush(poller)
 	return m
 }
 
@@ -626,10 +628,12 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 		top.i++
 		req := moduleRequest(m.node.Code().Requests[i])
 		if !allImportAttributesSupported(req.Attributes) {
+			pacer.Flush(cx)
 			return cx.NewError(ErrorKindSyntax, "unsupported import attribute"), false
 		}
 		dep, e, ok := cx.loadImportedModule(&m.ref, req)
 		if !ok {
+			pacer.Flush(cx)
 			return e, false
 		}
 		m.node.Requested()[i] = &dep.node
@@ -637,6 +641,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 			continue
 		}
 		if !visit(dep) {
+			pacer.Flush(cx)
 			return cx.loadingError(dep), false
 		}
 	}
@@ -647,6 +652,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (heap.Value, bool) {
 			m.setStatus(moduleUnlinked)
 		}
 	}
+	pacer.Flush(cx)
 	return heap.Undefined, true
 }
 
@@ -722,6 +728,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 				s.setStatus(moduleUnlinked)
 				s.scc = nil
 			}
+			pacer.Flush(cx)
 			return e, false
 		}
 		if m.scc.dfsAncestorIndex == m.scc.dfsIndex {
@@ -745,6 +752,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (heap.Value, bool) {
 			}
 		}
 	}
+	pacer.Flush(cx)
 	return heap.Undefined, true
 }
 
@@ -757,6 +765,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		cx.PollStep()
 		pacer.Step(cx)
 		if r := m.node.ResolveExport(cx, e.Name); r.Kind != modulegraph.Found {
+			pacer.Flush(cx)
 			return cx.resolutionError(m, e.Name, r), false
 		}
 	}
@@ -776,6 +785,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		pacer.Step(cx)
 		r := m.node.Requested()[ie.Request].ResolveExport(cx, ie.ImportName)
 		if r.Kind != modulegraph.Found {
+			pacer.Flush(cx)
 			return cx.resolutionError(m, ie.ImportName, r), false
 		}
 		switch r.Binding {
@@ -786,6 +796,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		case modulegraph.BindingSource:
 			v, ok := cx.getModuleSource(r.Module)
 			if !ok {
+				pacer.Flush(cx)
 				return v, false
 			}
 			m.env[ie.Binding] = newCell(v)
@@ -805,6 +816,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		case bytecode.ModuleSource:
 			v, ok := cx.getModuleSource(m.node.Requested()[b.Request].Module())
 			if !ok {
+				pacer.Flush(cx)
 				return v, false
 			}
 			m.env[i] = newCell(v)
@@ -830,6 +842,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		pacer.Step(cx)
 		m.env[f.Binding].Set(heap.RawObjectValue(modCX.newClosure(m.body.Protos()[f.Proto], upvals)))
 	}
+	pacer.Flush(cx)
 	return heap.Undefined, true
 }
 

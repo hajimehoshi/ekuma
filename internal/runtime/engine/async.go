@@ -232,6 +232,7 @@ func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v hea
 			}
 		})
 		if stopped {
+			pacer.Flush(caller)
 			return
 		}
 	}
@@ -272,9 +273,11 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 			}
 		})
 		if stopped {
+			pacer.Flush(stepRealm)
 			return
 		}
 	}
+	pacer.Flush(stepRealm)
 	a.draining = false
 }
 

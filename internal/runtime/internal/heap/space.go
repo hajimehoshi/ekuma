@@ -190,6 +190,7 @@ func (sp *Space) sweepTransitionShapes(p poll.Poller, ep uint32) {
 			delete(t.entries, id)
 		}
 	}
+	poll.Flush(&pacer, mode)
 	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {
 		t.entries = poll.ShrinkMapMode(mode, t.entries, t.peak, minShrinkSweptTable)
 		t.peak = len(t.entries)

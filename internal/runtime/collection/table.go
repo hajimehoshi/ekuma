@@ -1629,6 +1629,7 @@ func (t *Table) advanceHead(poller poll.Poller) {
 		pacer.Step(poller)
 		t.head++
 	}
+	pacer.Flush(poller)
 }
 
 // deleteAt deletes the live entry at the index i, after its index slot or map entry has been
@@ -1682,6 +1683,7 @@ func (t *Table) clearEntries(poller poll.Poller, from, to int) {
 		poll.Clear(poller, t.blocks[b][off:off+end])
 		i += end
 	}
+	pacer.Flush(poller)
 }
 
 // compact removes the deleted entries.
@@ -1710,6 +1712,7 @@ func (t *Table) compact(poller poll.Poller) {
 		}
 		n++
 	}
+	pacer.Flush(poller)
 	t.clearEntries(poller, n, t.n)
 	t.n = n
 	t.head = 0
@@ -1744,12 +1747,14 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 			count++
 		}
 		if count == 0 {
+			pacer.Flush(poller)
 			return
 		}
 		prev.live -= int32(count)
 		if prev.live == 0 {
 			prev.cleared = true
 			prev.removed = nil
+			pacer.Flush(poller)
 			return
 		}
 		merged := poll.MakeSliceCap[int32](poller, 0, len(prev.removed)+count)
@@ -1763,6 +1768,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 			}
 			merged = append(merged, r2+int32(i))
 		}
+		pacer.Flush(poller)
 		poll.Copy(poller, merged[len(merged):cap(merged)], prev.removed[i:])
 		prev.removed = merged[:cap(merged)]
 		return

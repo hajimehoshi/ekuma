@@ -577,6 +577,7 @@ func (c *Collator) compare(poller poll.Poller, a, b wtf8.String, size int) int {
 		}
 	}()
 	if max(len(a), len(b)) > size || c.strength >= StrengthQuaternary {
+		p.Flush(poller)
 		if poller != nil {
 			poller.Poll()
 		}
@@ -584,7 +585,9 @@ func (c *Collator) compare(poller poll.Poller, a, b wtf8.String, size int) int {
 	}
 	ca := c.appendCEs(poller, ba, a, &p)
 	cb := c.appendCEs(poller, bb, b, &p)
-	return c.compareCEs(poller, ca, cb, &p)
+	res := c.compareCEs(poller, ca, cb, &p)
+	p.Flush(poller)
+	return res
 }
 
 // The longest root suffix and tailored prefix each have two runes.
@@ -885,6 +888,7 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 		pace.Step(p)
 		left, right := x.primary(p, &diffs, 1), y.primary(p, &diffs, -1)
 		if left != right {
+			pace.Flush(p)
 			return cmp.Compare(left, right)
 		}
 		if secondary.reverse && (left == mergeSeparatorPrimary || left == 0) && secondary.order == 0 {
@@ -906,6 +910,7 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 			x, y = c.cursor(ba, a, size), c.cursor(bb, b, size)
 			if d.reverse {
 				if order := c.reverseSecondary(p, a, b, &x, &y, size); order != 0 {
+					pace.Flush(p)
 					return order
 				}
 				continue
@@ -914,6 +919,7 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 				pace.Step(p)
 				l, r := x.nextWeight(p, level), y.nextWeight(p, level)
 				if l != r {
+					pace.Flush(p)
 					return cmp.Compare(l, r)
 				}
 				if l == 0 {
@@ -922,12 +928,15 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 			}
 		}
 		if d.order != 0 {
+			pace.Flush(p)
 			return d.order
 		}
 		if d.n != 0 && !d.replay {
+			pace.Flush(p)
 			return d.side
 		}
 	}
+	pace.Flush(p)
 	if c.strength == StrengthIdentical {
 		return identical(p, c.ver, a, b, size)
 	}
@@ -975,6 +984,7 @@ func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCur
 			}
 		}
 		if order != 0 || !more {
+			pace.Flush(p)
 			return order
 		}
 		x.segmentLength(p)
@@ -1003,9 +1013,11 @@ func identical(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String, size
 		pace.Step(p)
 		l, r := next(&x, &left), next(&y, &right)
 		if l != r {
+			pace.Flush(p)
 			return cmp.Compare(l, r)
 		}
 		if l == -2 {
+			pace.Flush(p)
 			return 0
 		}
 	}
@@ -1250,6 +1262,7 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 			weights = append(weights, 0xffffffff)
 		}
 	}
+	poll.Flush(&p, poll.Noop{})
 	return weights
 }
 

@@ -151,6 +151,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 		out[offset+uint(i)] = w<<shift | carry
 		carry = w >> (bits.UintSize - shift)
 	}
+	pacer.Flush(poller)
 	out[len(out)-1] = carry
 	z.SetBits(out)
 	if negative {
@@ -204,6 +205,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 		sum, carry = bits.Add(uint(v), 0, carry)
 		out[i] = big.Word(sum)
 	}
+	pacer.Flush(poller)
 	out[len(words)] = big.Word(carry)
 	z.SetBits(out)
 	if negative {
@@ -248,9 +250,11 @@ func trailingZeroBits(poller poll.Poller, x *big.Int) uint {
 	for i, w := range words {
 		pacer.Step(poller)
 		if w != 0 {
+			pacer.Flush(poller)
 			return uint(i)*bits.UintSize + uint(bits.TrailingZeros(uint(w)))
 		}
 	}
+	pacer.Flush(poller)
 	return 0
 }
 
@@ -273,12 +277,14 @@ func cmpAbs(poller poll.Poller, x, y *big.Int) int {
 	for i, w := range slices.Backward(xw) {
 		pacer.Step(poller)
 		if w != yw[i] {
+			pacer.Flush(poller)
 			if w < yw[i] {
 				return -1
 			}
 			return 1
 		}
 	}
+	pacer.Flush(poller)
 	return 0
 }
 
@@ -341,6 +347,7 @@ func addAbsWords(poller poll.Poller, xw, yw []big.Word) []big.Word {
 		sum, carry = bits.Add(uint(xw[i]), yv, carry)
 		out[i] = big.Word(sum)
 	}
+	pacer.Flush(poller)
 	if carry != 0 {
 		out[len(xw)] = big.Word(carry)
 		return out
@@ -367,6 +374,7 @@ func subAbsWords(poller poll.Poller, xw, yw []big.Word) []big.Word {
 			n = i + 1
 		}
 	}
+	pacer.Flush(poller)
 	return out[:n]
 }
 

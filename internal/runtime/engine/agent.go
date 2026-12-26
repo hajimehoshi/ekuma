@@ -879,6 +879,7 @@ func (ag *agent) newErrorData(e *heap.Object, msg wtf8.String, msgBackingLen int
 		}
 		calls = append(calls, c)
 	}
+	pacer.Flush(poller)
 	d.SetCalls(calls)
 	return d
 }

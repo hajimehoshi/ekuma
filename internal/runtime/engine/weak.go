@@ -311,10 +311,12 @@ func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 		pacer.Step(poller)
 		if len(q.pendingDeadTokens) == 0 {
 			if !q.deadTokens.isPending() {
+				pacer.Flush(poller)
 				return
 			}
 			q.pendingDeadTokens = q.deadTokens.take()
 			if len(q.pendingDeadTokens) == 0 {
+				pacer.Flush(poller)
 				return
 			}
 		}
@@ -374,6 +376,7 @@ func (q *finalizationQueue) nextDeadCell(poller poll.Poller) (*FinalizationRegis
 					continue
 				}
 				id := ids[len(ids)-1]
+				pacer.Flush(poller)
 				return r, id, r.cells.At(id), true
 			}
 			q.activeTarget = weak.Pointer[heap.Object]{}
@@ -381,6 +384,7 @@ func (q *finalizationQueue) nextDeadCell(poller poll.Poller) (*FinalizationRegis
 		}
 		tw, ok := q.pop()
 		if !ok {
+			pacer.Flush(poller)
 			return nil, 0, nil, false
 		}
 		if tw.Value() != nil {
@@ -534,6 +538,7 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token heap.Value) 
 			}
 		}
 	}
+	pacer.Flush(poller)
 	r.queue.shrinkToken(poller, w, r.cleanups)
 	r.cells.ShrinkIfNeeded(poller, minShrinkMapPeak)
 	r.targets.ShrinkIfNeeded(poller, minShrinkMapPeak)
@@ -566,6 +571,7 @@ func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointe
 			r.tokens.Set(w, ids[:i])
 		}
 	}
+	pacer.Flush(poller)
 	r.tokens.ShrinkIfNeeded(poller, minShrinkMapPeak)
 }
 

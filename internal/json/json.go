@@ -213,15 +213,18 @@ escaped:
 			pace.Step(poller)
 		}
 		if i >= len(s) || s[i] < 0x20 {
+			pace.Flush(poller)
 			return "", i, false, false
 		}
 		writePolled(s[run:i])
 		if s[i] == '"' {
+			pace.Flush(poller)
 			return b.String(), i + 1, false, true
 		}
 		escape := i
 		i++
 		if i >= len(s) {
+			pace.Flush(poller)
 			return "", i, false, false
 		}
 		c := s[i]
@@ -243,16 +246,19 @@ escaped:
 			for range 4 {
 				i++
 				if i >= len(s) {
+					pace.Flush(poller)
 					return "", i, false, false
 				}
 				d := numconv.DigitValue(s[i])
 				if d >= 16 {
+					pace.Flush(poller)
 					return "", i, false, false
 				}
 				u = u<<4 | uint16(d)
 			}
 			b.WriteUnit(u)
 		default:
+			pace.Flush(poller)
 			return "", i, false, false
 		}
 		i++
@@ -268,12 +274,15 @@ func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 		start := i
 		switch c := s[i]; {
 		case c == '"':
+			pace.Flush(poller)
 			return i + 1, true
 		case c < 0x20:
+			pace.Flush(poller)
 			return i, false
 		case c == '\\':
 			i++
 			if i >= len(s) {
+				pace.Flush(poller)
 				return i, false
 			}
 			switch s[i] {
@@ -282,16 +291,19 @@ func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 				for range 4 {
 					i++
 					if i >= len(s) || numconv.DigitValue(s[i]) >= 16 {
+						pace.Flush(poller)
 						return i, false
 					}
 				}
 			default:
+				pace.Flush(poller)
 				return i, false
 			}
 		}
 		i++
 		pace.Steps(poller, i-start)
 	}
+	pace.Flush(poller)
 	return i, false
 }
 

@@ -323,6 +323,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 			p.ncopied++
 		}
 	}
+	pacer.Flush(poller)
 	return p
 }
 

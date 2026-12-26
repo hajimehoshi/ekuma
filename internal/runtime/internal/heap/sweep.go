@@ -144,6 +144,7 @@ func sweptTableSweep[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P,
 			delete(t.entries, k)
 		}
 	}
+	poll.Flush(&pacer, p)
 	// A map keeps the memory of its largest size, so a table that dropped well below its
 	// peak is copied to a new map, and an empty table releases its map entirely.
 	if poll.ShouldShrinkMap(len(t.entries), t.peak, minShrinkSweptTable) {

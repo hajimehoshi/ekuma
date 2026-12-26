@@ -105,9 +105,11 @@ func boundary(p poll.Poller, t *normTable, form Form, s wtf8.String) int {
 		r, n := wtf8.DecodeLastRune(s)
 		s = s[:len(s)-n]
 		if t.boundaryBefore(form, r) {
+			pace.Flush(p)
 			return len(s)
 		}
 	}
+	pace.Flush(p)
 	return 0
 }
 

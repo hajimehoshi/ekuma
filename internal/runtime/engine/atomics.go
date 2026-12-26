@@ -506,10 +506,12 @@ func (ag *agent) receiveNotificationsWith(poller poll.Poller) {
 	for {
 		if ag.pendingNotifications == nil {
 			if ag.mailbox.isEmpty() {
+				pacer.Flush(poller)
 				return
 			}
 			ag.pendingNotifications = ag.mailbox.take()
 			if ag.pendingNotifications == nil {
+				pacer.Flush(poller)
 				return
 			}
 		}
@@ -702,6 +704,7 @@ func (cx *ExecutionContext) expireWaiters() {
 		pacer.Step(cx)
 		w, ok := cx.asyncWaiters.popExpired(now)
 		if !ok {
+			pacer.Flush(cx)
 			cx.asyncWaiters.shrinkTimed(cx)
 			return
 		}
@@ -979,6 +982,7 @@ func (s *asyncWaiters) pruneOrphanWaiters(poller poll.Poller) {
 			s.shrinkIndefinite(poller, ws)
 		}
 	}
+	pacer.Flush(poller)
 	s.shrinkIndefiniteBlocks(poller)
 	s.shrinkAll(poller)
 }

@@ -147,7 +147,9 @@ type Resolution[M comparable] struct {
 // ResolveExport implements ResolveExport for the export name of the module of n.
 func (n *Node[M]) ResolveExport(poller poll.Poller, name string) Resolution[M] {
 	var pacer poll.Pacer
-	return n.resolveExport(poller, &pacer, name)
+	res := n.resolveExport(poller, &pacer, name)
+	pacer.Flush(poller)
+	return res
 }
 
 func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name string) Resolution[M] {
@@ -381,6 +383,7 @@ func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
 		//ekuma:bounded-wtf8 module export names from validated UTF-8/WTF-8 AST
 		return wtf8.Compare(poller, wtf8.String(a.Name), wtf8.String(b.Name))
 	})
+	pacer.Flush(poller)
 	return exports
 }
 

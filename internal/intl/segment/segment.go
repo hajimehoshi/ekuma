@@ -310,8 +310,11 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 		}
 	}
 	if g == Word {
-		return appendWordBoundaries(poller, ver, bs, rs, ps, len(rs), dictionaryWords, &dp)
+		bs = appendWordBoundaries(poller, ver, bs, rs, ps, len(rs), dictionaryWords, &dp)
+		dp.Flush(poller)
+		return bs
 	}
+	dp.Flush(poller)
 	return append(bs, boundaryAt(len(rs)))
 }
 

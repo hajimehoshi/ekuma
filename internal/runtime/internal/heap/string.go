@@ -307,6 +307,7 @@ func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 		}
 		pace.Steps(p, i-start)
 	}
+	pace.Flush(p)
 	return cs
 }
 

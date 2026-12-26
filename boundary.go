@@ -377,17 +377,21 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) wtf
 			message = vm.callHostError(err, hostErrorMessageOp).message
 		}
 		if b.Len() == 0 && (len(pending) == 0 || len(message) >= limit) {
+			pacer.Flush(p)
 			return wtf8.NewBackedString(p, clipUTF8(message, limit), len(message))
 		}
 		if len(pending) == 0 {
 			writeClippedErrorMessage(p, &pacer, &b, message, limit)
+			pacer.Flush(p)
 			return wtf8.FromBuilder(p, &b)
 		}
 		if writeClippedErrorMessage(p, &pacer, &b, message, limit) {
+			pacer.Flush(p)
 			return wtf8.FromBuilder(p, &b)
 		}
 		b.WriteByte('\n')
 		if b.Len() >= limit {
+			pacer.Flush(p)
 			return wtf8.FromBuilder(p, &b)
 		}
 		err = pending.next()
@@ -408,6 +412,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 			cur = pending.next()
 		}
 		if match, ok := cur.(*ScriptError); ok && match != nil {
+			pacer.Flush(p)
 			return match, nil, wtf8.BackedString{}
 		}
 		if wantSyntax && sy == nil {
@@ -422,6 +427,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 		if _, ok := cur.(interface{ As(any) bool }); ok {
 			res := vm.callHostError(cur, hostErrorAsScriptOp)
 			if res.matched && res.script != nil {
+				pacer.Flush(p)
 				return res.script, nil, wtf8.BackedString{}
 			}
 			if wantSyntax && sy == nil {
@@ -444,6 +450,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 			cur = nil
 		}
 	}
+	pacer.Flush(p)
 	if wantSyntax && sy != nil {
 		return nil, sy, wtf8.BackedString{}
 	}

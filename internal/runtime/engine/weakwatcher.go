@@ -55,6 +55,7 @@ func (l *weakWatcherList[T]) sweep(p poll.Poller, epoch uint32) {
 			live++
 		}
 	}
+	pacer.Flush(p)
 	poll.Clear(p, l.rest[live:])
 	l.rest = poll.ShrinkSlice(p, l.rest[:live], minWeakWatcherSweep)
 	l.swept = live
@@ -78,4 +79,5 @@ func (l *weakWatcherList[T]) drain(p poll.Poller, visit func(*T)) {
 			visit(v)
 		}
 	}
+	pacer.Flush(p)
 }

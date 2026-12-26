@@ -250,6 +250,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		}
 		calls[i].write(poller, &b)
 	}
+	pacer.Flush(poller)
 	return wtf8.FromBuilder(poller, &b.out)
 }
 

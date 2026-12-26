@@ -716,6 +716,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			copyPart(s)
 		}
 	}
+	pace.Flush(r)
 	return r.newLongASCIIString(wtf8.FromASCII(unsafe.String(&out[0], len(out)))), true
 }
 

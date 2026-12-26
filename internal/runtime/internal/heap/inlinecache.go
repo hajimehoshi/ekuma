@@ -177,18 +177,23 @@ func ownCacheEntry(s *Shape, slot int32) CacheEntry {
 // canCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
 func (r *RealmPart) canCacheShape(s *Shape) bool {
+	if s == nil {
+		return true
+	}
 	var pacer poll.Pacer
 	for cur := s; cur != nil; {
 		if cur.realm != nil && cur.realm != r {
+			pacer.Flush(&r.Poller)
 			return false
 		}
 		p := cur.proto
 		if p == nil {
 			break
 		}
-		pacer.Step(&s.space.Poller)
+		pacer.Step(&r.Poller)
 		cur = p.shape
 	}
+	pacer.Flush(&r.Poller)
 	return true
 }
 

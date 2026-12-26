@@ -1253,6 +1253,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		s.count++
 		slots = append(slots, o.readSlot(int(q.slot)))
 	}
+	pacer.Flush(&sp.Poller)
 	o.replaceSlots(slots)
 	o.shape = s
 	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {

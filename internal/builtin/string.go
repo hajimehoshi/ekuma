@@ -742,6 +742,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 				}
 				i += j + 1
 			}
+			pacer.Flush(cx)
 			if !b.TryWriteString(cx, "\"") {
 				cx.ThrowRangeError("invalid string length")
 			}
@@ -779,6 +780,7 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 		pace.Step(p)
 		if a[i] != b[i] {
 			if (i+1 == len(a) || a[i+1] < utf8.RuneSelf) && (i+1 == len(b) || b[i+1] < utf8.RuneSelf) {
+				pace.Flush(p)
 				return cmp.Compare(a[i], b[i])
 			}
 			break
@@ -799,6 +801,7 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 		y.fill(p)
 		n := min(len(x.text), len(y.text))
 		if n == 0 {
+			pace.Flush(p)
 			return cmp.Compare(len(x.text), len(y.text))
 		}
 		if x.text[:n] != y.text[:n] {
@@ -806,6 +809,7 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 			// of a supplementary character. Include the next unit in the tie.
 			x.extendHigh(p)
 			y.extendHigh(p)
+			pace.Flush(p)
 			return wtf8.Compare(p, x.text, y.text)
 		}
 		x.text = x.text[n:]
@@ -838,6 +842,7 @@ func (x *nfcText) fill(p poll.Poller) {
 			pace.Step(p)
 			b.WriteRune(x.marks.Mark(p))
 		}
+		pace.Flush(p)
 		x.text = b.String()
 	}
 }
@@ -963,6 +968,7 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			pacer.Steps(cx, idx+sepBytes)
 			start += idx + sepBytes
 		}
+		pacer.Flush(cx)
 		return value.ObjectValue(cx.NewArray(out))
 	}
 	var out []value.Value
@@ -985,6 +991,7 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		pacer.Steps(cx, pos+sepLen-start)
 		start = pos + sepLen
 	}
+	pacer.Flush(cx)
 	return value.ObjectValue(cx.NewArray(out))
 }
 
@@ -1108,6 +1115,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			pos = s.UnitIndexOf(cx, search, from)
 		}
+		pacer.Flush(cx)
 		if end < n {
 			writeLimited(cx, &b, s.Substring(cx, end, n))
 		}
@@ -1398,6 +1406,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 		b.Write(chunk[:end-pos])
 		pos = end
 	}
+	pace.Flush(cx)
 	return cx.NewASCIIBuilderString(&b)
 }
 

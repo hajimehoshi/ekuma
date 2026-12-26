@@ -470,6 +470,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 		}
 		if in.Op != bytecode.OpClosure {
 			// A dynamic scope can reach the variables by name.
+			pacer.Flush(poller)
 			return -1
 		}
 		open := false
@@ -522,6 +523,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 			s.sites = append(s.sites, int32(pc))
 		}
 	}
+	pacer.Flush(poller)
 	return len(s.opens)
 }
 
@@ -544,6 +546,7 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		}
 	}
 	if n == 0 {
+		pacer.Flush(poller)
 		return
 	}
 
@@ -655,6 +658,7 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 			wanted[cands[i].reg] = 0
 		}
 	}
+	pacer.Flush(poller)
 }
 
 // targetsOf returns the jump targets of the instruction at pc of code, whose target field

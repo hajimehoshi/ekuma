@@ -100,6 +100,7 @@ func (ag *agent) pruneHotCodeCache(poller poll.Poller) {
 			c.hotBytes -= e.size
 		}
 	}
+	pacer.Flush(poller)
 }
 
 // rotateCodeCache drops the cold generation and makes the hot one cold.
@@ -196,6 +197,7 @@ func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 			work = append(work, p.Protos()...)
 		}
 	}
+	pacer.Flush(poller)
 	ag.rotateCodeCache()
 	c.epoch = epoch
 }

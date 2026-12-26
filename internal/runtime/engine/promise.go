@@ -195,6 +195,7 @@ func (c *PromiseCapability) releaseCombinator(p poll.Poller) {
 		c.pending.detach(p)
 		c.pending = c.pending.next
 	}
+	pacer.Flush(p)
 	if f := c.onSettle; f != nil {
 		c.onSettle = nil
 		f()
@@ -803,6 +804,7 @@ func (h *reactionHandle) detach(p poll.Poller) {
 		d.reactions = d.reactions[:len(d.reactions)-1]
 		d.detached--
 	}
+	pacer.Flush(p)
 	if n := len(d.reactions); n >= 8 && d.detached >= n-d.detached {
 		d.compactReactions(p)
 	}
@@ -824,6 +826,7 @@ func (d *promiseData) compactReactions(p poll.Poller) {
 		d.reactions[live] = *r
 		live++
 	}
+	pacer.Flush(p)
 	poll.Clear(p, d.reactions[live:])
 	d.reactions = d.reactions[:live]
 	d.detached = 0
@@ -1178,6 +1181,7 @@ func (t *rejectionTracker) compact(poller poll.Poller) {
 			compacted = append(compacted, p)
 		}
 	}
+	pacer.Flush(poller)
 	t.promises = compacted
 	t.index = index
 }
@@ -1214,6 +1218,7 @@ func (t *rejectionTracker) endDeferral(poller poll.Poller) *heap.Object {
 			break
 		}
 	}
+	pacer.Flush(poller)
 	t.deferred = false
 	t.reset()
 	return p

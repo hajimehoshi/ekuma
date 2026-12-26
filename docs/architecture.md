@@ -45,7 +45,7 @@ Supporting packages follow the same layering:
   ceilings (`MaxBufferLength`, `SmallAddressSpace`, `ShouldDetach`); `internal/cache` provides
   generic bounded caches (`TwoGen`, `SizedFIFO`);
   `internal/poll` defines cooperative interruption polling (`Poller`, `Mode`, `Noop`, `Active`,
-  `Token`, `Enabled`, `Pacer`, `Step`, `Copy`, `Clear`, `Ranges`, `SortFunc`); `internal/wtf8` implements WTF-8 strings (`Slice`, `Chunks`,
+  `Token`, `Enabled`, `Pacer`, `Step`, `Flush`, `Copy`, `Clear`, `Ranges`, `SortFunc`); `internal/wtf8` implements WTF-8 strings (`Slice`, `Chunks`,
   `LimitedBuilder`); `internal/shortstrings` packs short strings into a 64-bit word;
   `internal/xstrings` holds string casing and search helpers; `internal/xmath` and
   `internal/numconv` implement ECMAScript math and number parsing/formatting; `internal/element`
@@ -274,7 +274,12 @@ guarantee of early collection for those wrappers.
 Long-running operations across parsing, compilation, execution, regular expressions, string and
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
-(`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk.
+(`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk. Every local
+`poll.Pacer` must flush accumulated steps on exit via `pacer.Flush(poller)` or `poll.Flush(&pacer, p)`
+for `poll.Mode`-parameterized functions (`TestLocalPacerFlushed`) so repeated sub-interval calls
+still charge cumulative work; in functions that can throw JavaScript exceptions or invoke user
+code, flush explicitly on normal return paths rather than via `defer` so a poll interrupt cannot
+mask an active exception unwind.
 Use `poll.MakeSlice`, `poll.MakeSliceCap`, or `poll.MakeMap` for dynamic allocations. They poll
 before reserving more than `poll.Interval` bytes and charge cumulative allocation debt on
 `heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget

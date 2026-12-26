@@ -519,6 +519,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *heap.Object) []heap.PropKey {
 		}
 	}
 	if extensible && len(nonconfigurable) == 0 {
+		p.Flush(cx)
 		return keys
 	}
 	for _, k := range nonconfigurable {
@@ -529,6 +530,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *heap.Object) []heap.PropKey {
 		delete(unchecked, k)
 	}
 	if extensible {
+		p.Flush(cx)
 		return keys
 	}
 	for _, k := range configurable {
@@ -538,6 +540,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *heap.Object) []heap.PropKey {
 		}
 		delete(unchecked, k)
 	}
+	p.Flush(cx)
 	if len(unchecked) != 0 {
 		cx.throwTrapError(name, "trap returned extra keys but proxy target is non-extensible")
 	}

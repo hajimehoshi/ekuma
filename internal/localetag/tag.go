@@ -114,7 +114,9 @@ const pollWeight = poll.Interval / pollStep
 // Lower returns s in ASCII lower case.
 func Lower(poller poll.Poller, s string) string {
 	var p poll.Pacer
-	return lower(poller, s, &p)
+	res := lower(poller, s, &p)
+	p.Flush(poller)
+	return res
 }
 
 func lower(poller poll.Poller, s string, p *poll.Pacer) string {
@@ -217,9 +219,11 @@ func IsType(poller poll.Poller, s string) bool {
 		}
 		t := s[start:end]
 		if len(t) < 3 || len(t) > 8 || !isAlphanum(t) {
+			p.Flush(poller)
 			return false
 		}
 		if end == len(s) {
+			p.Flush(poller)
 			return true
 		}
 		start = end + 1
@@ -483,6 +487,7 @@ func (id LanguageID) String(poller poll.Poller) string {
 	}
 	b.Grow(n)
 	id.write(poller, &b, &p)
+	p.Flush(poller)
 	return b.String()
 }
 
@@ -525,7 +530,9 @@ func (id LanguageID) write(poller poll.Poller, b *strings.Builder, p *poll.Pacer
 // StringLen returns the byte length of t.String() without allocating.
 func (t Tag) StringLen(poller poll.Poller) int {
 	var p poll.Pacer
-	return t.stringLen(poller, &p)
+	n := t.stringLen(poller, &p)
+	p.Flush(poller)
+	return n
 }
 
 func (t Tag) stringLen(poller poll.Poller, p *poll.Pacer) int {
@@ -607,6 +614,7 @@ func (t Tag) String(poller poll.Poller) string {
 		b.WriteByte('-')
 		writeExtension(poller, &b, t.PrivateUse)
 	}
+	p.Flush(poller)
 	return b.String()
 }
 

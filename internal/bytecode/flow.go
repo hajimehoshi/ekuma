@@ -196,6 +196,7 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 			f.Code[pc].Flags |= FlagUnrollIncGetIndex
 		}
 	}
+	pacer.Flush(poller)
 }
 
 // canUnrollIncGetIndex reports whether the three instructions of seq form three consecutive
@@ -424,6 +425,7 @@ func ClearFrom(poller poll.Poller, f *Func) int {
 		}
 		break
 	}
+	pacer.Flush(poller)
 	return clearFrom
 }
 
@@ -450,6 +452,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 		}
 	}
+	pacer.Flush(poller)
 	pcs := poll.MakeSliceCap[int](poller, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
 		if poller != nil && len(pcs)&1023 == 1023 {
@@ -579,6 +582,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			break
 		}
 	}
+	pacer.Flush(poller)
 	if !converged {
 		return nclear
 	}

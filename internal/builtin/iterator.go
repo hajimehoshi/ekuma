@@ -1135,6 +1135,7 @@ func iteratorIncludes(cx *engine.ExecutionContext, this value.Value, args []valu
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
+			pace.Flush(cx)
 			return value.False
 		}
 		pace.Step(cx)
@@ -1147,6 +1148,7 @@ func iteratorIncludes(cx *engine.ExecutionContext, this value.Value, args []valu
 			break
 		}
 	}
+	pace.Flush(cx)
 	cx.IteratorClose(r.it)
 	return value.Bool(found)
 }

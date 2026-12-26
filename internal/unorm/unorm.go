@@ -97,6 +97,7 @@ func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, 
 				pacer.Step(poller)
 				wtf8.WriteBackedString(poller, &b, p)
 			}
+			pacer.Flush(poller)
 			return wtf8.FromBuilder(poller, &b), true
 		}
 		if totalLen >= maxBytes {
@@ -375,6 +376,7 @@ func orderCanonically(poller poll.Poller, chars []normChar) {
 			}
 		}
 	}
+	pace.Flush(poller)
 }
 
 func isCanonicallyOrdered(poller poll.Poller, run []normChar) bool {

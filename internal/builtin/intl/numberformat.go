@@ -433,6 +433,7 @@ func partsArray(cx *engine.ExecutionContext, n int, extraName string, part func(
 		}
 		vals[i] = rtvalue.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
 	}
+	p.Flush(cx)
 	return cx.NewArrayOf(vals)
 }
 

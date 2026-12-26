@@ -316,6 +316,7 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 		m.write(cx, replacement)
 		m.start = i + utf8.RuneLen(r)
 	}
+	pace.Flush(cx)
 }
 
 // moreAbove reports whether s starts with combining marks that include one of the combining

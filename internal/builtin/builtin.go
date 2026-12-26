@@ -349,6 +349,7 @@ func setIntegrity(cx *engine.ExecutionContext, o *value.Object, frozen bool) {
 		}
 		cx.DefinePropertyOrThrow(o, k, d)
 	}
+	pacer.Flush(cx)
 }
 
 // testIntegrity implements TestIntegrityLevel.
@@ -364,12 +365,15 @@ func testIntegrity(cx *engine.ExecutionContext, o *value.Object, frozen bool) bo
 			continue
 		}
 		if d.Configurable() {
+			pacer.Flush(cx)
 			return false
 		}
 		if frozen && !d.IsAccessor() && d.Writable() {
+			pacer.Flush(cx)
 			return false
 		}
 	}
+	pacer.Flush(cx)
 	return true
 }
 
@@ -397,6 +401,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *value.Object, entries bool) [
 		}
 		out = cx.AppendListValue(out, v)
 	}
+	pacer.Flush(cx)
 	return poll.ShrinkSlice(cx, out, 64)
 }
 
@@ -737,6 +742,7 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this value.Val
 			cx.CreateDataPropertyOrThrow(out, k, cx.FromPropertyDescriptor(d))
 		}
 	}
+	pacer.Flush(cx)
 	return value.ObjectValue(out)
 }
 
@@ -751,6 +757,7 @@ func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this value.Value, ar
 			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
+	pacer.Flush(cx)
 	out = poll.ShrinkSlice(cx, out, 64)
 	return value.ObjectValue(cx.NewArray(out))
 }
@@ -764,6 +771,7 @@ func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this value.Value, 
 			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
+	pacer.Flush(cx)
 	return value.ObjectValue(cx.NewArray(out))
 }
 
@@ -779,6 +787,7 @@ func keyArray(cx *engine.ExecutionContext, ks []value.PropKey) value.Value {
 		pacer.Step(cx)
 		out[i] = cx.KeyValue(k)
 	}
+	pacer.Flush(cx)
 	return value.ObjectValue(cx.NewArray(out))
 }
 

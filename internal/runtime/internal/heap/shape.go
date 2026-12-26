@@ -346,6 +346,7 @@ func keysMode[P poll.Mode](s *Shape, p P) []*Object {
 					keys = append(keys, k)
 				}
 			}
+			poll.Flush(&pacer, p)
 			return keys
 		}
 		return s.order
@@ -723,6 +724,7 @@ func (s *Shape) refreshExtraSlots() {
 		}
 		break
 	}
+	pacer.Flush(&s.space.Poller)
 	s.extraSlots = n
 }
 

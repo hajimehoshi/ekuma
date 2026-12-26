@@ -545,12 +545,14 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		}
 		keys = append(keys, k)
 	}
+	poll.Flush(&pacer, p)
 	if len(keys) > 1 {
 		if poll.Enabled[P]() {
 			var cmpPacer poll.Pacer
 			poll.SortFunc(p, keys, poll.Interval, func(a, b string) int {
 				return compareStringsMode(p, &cmpPacer, a, b)
 			})
+			poll.Flush(&cmpPacer, p)
 		} else {
 			//ekuma:bounded-stdlib sorts Go map keys bounded by maxValueElements
 			slices.Sort(keys)

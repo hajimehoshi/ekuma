@@ -428,6 +428,7 @@ func countingSort16(cx *engine.ExecutionContext, t *value.TypedArray, n int, typ
 		}
 		return true
 	})
+	pacer.Flush(cx)
 }
 
 func checkSortScratch(cx *engine.ExecutionContext, n, elemSize int) {

@@ -242,9 +242,11 @@ func enumString(cx *engine.ExecutionContext, text value.Value, name string, valu
 	for _, v := range values {
 		pace.Step(cx)
 		if string(raw) == v {
+			pace.Flush(cx)
 			return v
 		}
 	}
+	pace.Flush(cx)
 	cx.ThrowRangeError(cx.DisplayString(text) + " is not a valid value for " + name)
 	return ""
 }

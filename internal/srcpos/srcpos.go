@@ -196,6 +196,7 @@ func (t *Table) SubTable(poller poll.Poller, start, end int32, maxLen int) (sub 
 		pacer.Step(poller)
 		subStarts[k] = t.lineStarts[i+k] - winStart
 	}
+	pacer.Flush(poller)
 	sub = &Table{
 		src:          win,
 		baseOffset:   t.baseOffset + winStart,
@@ -430,11 +431,13 @@ func hasLineSeparator(poller poll.Poller, s wtf8.String) bool {
 			}
 			pos := base + i + j
 			if len(s)-pos > 2 && s[pos+1] == 0x80 && (s[pos+2] == 0xa8 || s[pos+2] == 0xa9) {
+				pacer.Flush(poller)
 				return true
 			}
 			i += j + 1
 		}
 		base = end
 	}
+	pacer.Flush(poller)
 	return false
 }

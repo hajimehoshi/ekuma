@@ -933,6 +933,7 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 			sb.WriteString(span)
 		}
 		if i == len(s) {
+			pace.Flush(poller)
 			return string(sb.String())
 		}
 		sb.WriteRune(replacementChar)
@@ -1051,6 +1052,7 @@ func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 		b.WriteString(s[start:i])
 		pace.Steps(poller, i-chunkStart)
 	}
+	pace.Flush(poller)
 	return FromBuilder(poller, &b), true
 }
 

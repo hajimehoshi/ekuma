@@ -254,6 +254,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 		}
 		defineMode(r, p, o, k.key, v, FlagsData)
 	}
+	poll.Flush(&pacer, p)
 	if o.flags&objSparse != 0 && densifyWithRoot(r, p, o, r.shapes.object, 0) {
 		o.flags &^= objSparse
 	}
