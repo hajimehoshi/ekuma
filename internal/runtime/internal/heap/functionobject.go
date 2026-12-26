@@ -333,13 +333,13 @@ func realmMaterialize[P poll.Mode](r *RealmPart, p P, o *Object) {
 		r.rebuildShape(o, o.shape.proto, OrdinaryRoot)
 	}
 	if c := f.code; c != nil {
-		SpaceAddUnpolled(r.Space, o, r.Key(KeyLength), Number(float64(c.length)), FlagConfigurable)
-		SpaceAddUnpolled(r.Space, o, r.Key(KeyName), nameVal, FlagConfigurable)
+		spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyLength), Number(float64(c.length)), FlagConfigurable)
+		spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyName), nameVal, FlagConfigurable)
 		if c.legacyCallerArguments {
 			// Accessors, as the values change while the properties are neither writable nor
 			// configurable.
-			SpaceAddUnpolled(r.Space, o, r.Key(keyArguments), NewAccessor(c.realm.intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
-			SpaceAddUnpolled(r.Space, o, r.Key(keyCaller), NewAccessor(c.realm.intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
+			spaceAddMode(r.Space, poll.Noop{}, o, r.Key(keyArguments), NewAccessor(c.realm.intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
+			spaceAddMode(r.Space, poll.Noop{}, o, r.Key(keyCaller), NewAccessor(c.realm.intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
 		}
 		switch {
 		case c.isGenerator:
@@ -348,16 +348,16 @@ func realmMaterialize[P poll.Mode](r *RealmPart, p P, o *Object) {
 				proto = c.realm.intrinsics[IntrinsicAsyncGeneratorPrototype]
 			}
 			protoObj := NewObject(SpaceShapeForRealm(r.Space, proto, c.realm))
-			SpaceAddUnpolled(r.Space, o, r.Key(KeyPrototype), Value{o: protoObj}, FlagWritable)
+			spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyPrototype), Value{o: protoObj}, FlagWritable)
 		case f.constructor:
 			proto := c.realm.intrinsics[IntrinsicObjectPrototype]
 			protoObj := NewObject(SpaceShapeForRealm(r.Space, proto, c.realm))
-			SpaceAddUnpolled(r.Space, protoObj, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
+			spaceAddMode(r.Space, poll.Noop{}, protoObj, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
 			flags := FlagWritable
 			if f.classConstructor {
 				flags = 0
 			}
-			SpaceAddUnpolled(r.Space, o, r.Key(KeyPrototype), Value{o: protoObj}, flags)
+			spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyPrototype), Value{o: protoObj}, flags)
 		}
 		return
 	}
@@ -365,8 +365,8 @@ func realmMaterialize[P poll.Mode](r *RealmPart, p P, o *Object) {
 	if f.info != nil {
 		length = f.info.length
 	}
-	SpaceAddUnpolled(r.Space, o, r.Key(KeyLength), Number(float64(length)), FlagConfigurable)
-	SpaceAddUnpolled(r.Space, o, r.Key(KeyName), nameVal, FlagConfigurable)
+	spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyLength), Number(float64(length)), FlagConfigurable)
+	spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyName), nameVal, FlagConfigurable)
 }
 
 // SpaceIsLazyKey reports whether key names a property that [RealmMaterialize] creates.

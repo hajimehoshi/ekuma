@@ -248,7 +248,7 @@ func (q *finalizationQueue) push(w weak.Pointer[heap.Object]) {
 	if q.discarded {
 		return
 	}
-	q.dead.Push(nil, w)
+	q.dead.Push(poll.Bounded, w)
 	q.pending.Store(true)
 	if mb := q.mailbox.Value(); mb != nil {
 		mb.poke()

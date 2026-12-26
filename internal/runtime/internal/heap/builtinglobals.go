@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/bits"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -212,7 +213,7 @@ func RealmMaterializePendingGlobalSlot(r *RealmPart, id uint8, key *Object) (Pro
 	RealmClearPendingGlobal(r, id)
 	spec := builtinGlobalSpecs[id]
 	val := RealmBuiltinGlobalInitialValue(r, id)
-	SpaceAddUnpolled(r.Space, r.global, key, val, spec.Flags)
+	spaceAddMode(r.Space, poll.Noop{}, r.global, key, val, spec.Flags)
 	p, _ := r.global.shape.Lookup(key)
 	return p, val
 }

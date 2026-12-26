@@ -46,7 +46,7 @@ func ValuePendingGlobalFamily(v Value) BuiltinFamily {
 
 // RealmReserveGlobal creates the global property key before its value is available.
 func RealmReserveGlobal(r *RealmPart, key *Object, family BuiltinFamily) {
-	SpaceAddUnpolled(r.Space, r.global, key, pendingGlobal(family), FlagsHidden)
+	spaceAddMode(r.Space, poll.Noop{}, r.global, key, pendingGlobal(family), FlagsHidden)
 }
 
 // RealmFillPendingGlobal supplies the value of the global property key if it is still pending.
@@ -60,7 +60,7 @@ func RealmFillPendingGlobal(r *RealmPart, key *Object, v Value) {
 	}
 	if spec, id, ok := RealmPendingBuiltinGlobal(r, key); ok {
 		RealmClearPendingGlobal(r, id)
-		SpaceAddUnpolled(r.Space, g, key, v, spec.Flags)
+		spaceAddMode(r.Space, poll.Noop{}, g, key, v, spec.Flags)
 	}
 }
 
@@ -149,7 +149,7 @@ func defineMode[P poll.Mode](r *RealmPart, poller P, o *Object, key *Object, val
 		panic("storage: property definition on an uninitialized lazy object")
 	}
 	if o.flags&objExotic != 0 && ObjectFn(o) != nil {
-		RealmMaterializeUnpolled(r, o)
+		realmMaterialize(r, poll.Noop{}, o)
 	}
 	if o.pinned&pinnedGlobalSlots != 0 {
 		if or := ObjectCreationRealm(o); or != nil && o == or.global {

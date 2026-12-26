@@ -3722,9 +3722,9 @@ func TestPollingAPINaming(t *testing.T) {
 // unpolledCallerAllowlist lists non-test functions outside root ekuma and builtin initialization
 // that may call *Unpolled helpers (context-free API paths, fixed-constant keys, or error formatting).
 var unpolledCallerAllowlist = map[string]string{
-	"runtime/internal/heap.RealmPart.Define":               "builtin initialization defines properties on fixed-name builtin functions",
 	"runtime/internal/heap.RealmFlushPendingGlobals":       "materializes fixed built-in global names",
 	"runtime/internal/heap.RealmAppendCanonicalGlobalKeys": "materializes fixed built-in global names",
+	"runtime/engine.ExecutionContext.initRealmGlobals":     "realm initialization defines fixed String.prototype.length property",
 	"runtime/engine.ExecutionContext.FillBuiltinGlobal":    "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.FillBinaryGlobal":     "builtin initialization with fixed name",
 	"runtime/engine.ExecutionContext.NewFunction":          "context-free host API function creation",

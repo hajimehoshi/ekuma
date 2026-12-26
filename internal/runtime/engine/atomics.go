@@ -480,7 +480,7 @@ func (ag *agent) resolveWaiterWith(poller poll.Poller, w *waiter, result wtf8.St
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues. Enqueue without polling so w is removed from
 	// asyncWaiters before any interruption can unwind.
-	ag.jobs.enqueue(nil, job{
+	ag.jobs.enqueue(poll.Bounded, job{
 		kind:     jobResolve,
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
