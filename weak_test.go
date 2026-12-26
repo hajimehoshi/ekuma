@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -1504,4 +1507,74 @@ func TestBranchingTransitionReleasesDeadSymbolKey(t *testing.T) {
 	if !v.Bool() {
 		t.Error("live transitions, property flag distinctions, or deletion failed after dead key collection")
 	}
+}
+
+func TestAtomicsWaitAsyncNoShadingDiscardedVM(t *testing.T) {
+	ctx := t.Context()
+
+	var owner ekuma.VM
+	sabVal, err := runScript(ctx, &owner, "sab.js", `new SharedArrayBuffer(8)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk := sabVal.SharedDataBlock()
+
+	var deadVM weak.Pointer[ekuma.VM]
+	func() {
+		vm1 := new(ekuma.VM)
+		if err := vm1.Global().Set(ctx, "sab", blk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, vm1, "wait1.js", `
+			Atomics.waitAsync(new Int32Array(sab), 0, 0);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		deadVM = weak.Make(vm1)
+	}()
+
+	var vm2 ekuma.VM
+	if err := vm2.Global().Set(ctx, "sab", blk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &vm2, "setup2.js", `
+		const view = new Int32Array(sab);
+		function hammer(n) {
+			for (let i = 0; i < n; i++) {
+				Atomics.waitAsync(view, 1, 0);
+				Atomics.notify(view, 1, 1);
+			}
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	var cycles atomic.Int32
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for !stop.Load() {
+			runtime.GC()
+			cycles.Add(1)
+			runtime.Gosched()
+		}
+	})
+
+	for cycles.Load() < 4 {
+		if _, err := runScript(ctx, &vm2, "hammer.js", `hammer(64)`); err != nil {
+			stop.Store(true)
+			wg.Wait()
+			t.Fatal(err)
+		}
+		runtime.Gosched()
+	}
+	stop.Store(true)
+	wg.Wait()
+
+	if deadVM.Value() != nil {
+		t.Error("discarded VM with indefinite Atomics.waitAsync on index 0 was shaded by waitAsync/notify on index 1")
+	}
+	runtime.KeepAlive(blk)
+	runtime.KeepAlive(&owner)
+	runtime.KeepAlive(&vm2)
 }

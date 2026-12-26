@@ -5,11 +5,50 @@
 package waiterlist
 
 import (
+	"runtime/metrics"
+	"sync"
 	"sync/atomic"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
+
+// metrics.Read makes a local sample escape. Share one sample under the
+// lock so an epoch check does not itself allocate, and fall back to the
+// last cached epoch under contention so concurrent callers do not serialize.
+var (
+	gcSampleMu    sync.Mutex
+	cachedGCEpoch atomic.Uint32
+	gcSample      = [1]metrics.Sample{
+		{
+			Name: "/gc/cycles/total:gc-cycles",
+		},
+	}
+)
+
+// currentGCEpoch returns the number of completed GC cycles plus one.
+func currentGCEpoch() uint32 {
+	if gcSampleMu.TryLock() {
+		defer gcSampleMu.Unlock()
+		metrics.Read(gcSample[:])
+		ep := uint32(gcSample[0].Value.Uint64()) + 1
+		cachedGCEpoch.Store(ep)
+		return ep
+	}
+	if ep := cachedGCEpoch.Load(); ep != 0 {
+		return ep
+	}
+	return currentGCEpochLocked()
+}
+
+func currentGCEpochLocked() uint32 {
+	gcSampleMu.Lock()
+	defer gcSampleMu.Unlock()
+	metrics.Read(gcSample[:])
+	ep := uint32(gcSample[0].Value.Uint64()) + 1
+	cachedGCEpoch.Store(ep)
+	return ep
+}
 
 // Waiter is a waiter with the data of its user, which is in at most one list.
 type Waiter[T any] struct {
@@ -36,6 +75,7 @@ type Lists[T any] struct {
 
 	// lastSweptTotal is the number of live waiters remaining after the last full Sweep.
 	lastSweptTotal int
+	lastSweepEpoch uint32
 	needsSweep     atomic.Bool
 	sequence       uint64
 }
@@ -51,16 +91,26 @@ func (s *Lists[T]) sweepIfNeeded() {
 
 // Add adds w, which must not be in any list, at the end of the list of index.
 func (s *Lists[T]) Add(index int, w *Waiter[T]) {
-	if s.needsSweep.Load() || s.addsSinceSweep >= 2*max(s.lastSweptTotal, minFullSweep) {
+	if s.needsSweep.Load() {
 		s.Sweep()
+	} else if threshold := 2 * max(s.lastSweptTotal, minFullSweep); s.addsSinceSweep >= threshold {
+		if ep := currentGCEpoch(); ep-s.lastSweepEpoch >= 2 {
+			s.sweepAt(ep)
+		} else {
+			s.addsSinceSweep = threshold - minFullSweep
+		}
 	}
 	l := s.lists.At(index)
 	if l == nil {
 		l = &list[T]{}
 		s.lists.Set(index, l)
 	}
-	if len(l.entries) >= 2*max(l.swept, minSweep) {
-		l.sweep()
+	if threshold := 2 * max(l.swept, minSweep); len(l.entries) >= threshold {
+		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+			l.sweep(ep)
+		} else {
+			l.swept = len(l.entries)/2 + minSweep
+		}
 	}
 	s.sequence++
 	w.sequence = s.sequence
@@ -145,11 +195,15 @@ func (s *Lists[T]) compactList(index int, l *list[T]) {
 		return
 	}
 	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && l.listed*4 < backingCap {
-		l.sweep()
-		if l.listed == 0 {
-			s.lists.Delete(index)
-			s.compact()
+		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+			l.sweep(ep)
+			if l.listed == 0 {
+				s.lists.Delete(index)
+				s.compact()
+			}
+			return
 		}
+		l.compactZeroed()
 	}
 }
 
@@ -160,11 +214,15 @@ func (s *Lists[T]) Len() int {
 
 // Sweep removes collected waiters from all lists and reclaims empty lists.
 func (s *Lists[T]) Sweep() {
+	s.sweepAt(currentGCEpoch())
+}
+
+func (s *Lists[T]) sweepAt(epoch uint32) {
 	s.needsSweep.Store(false)
 	total := 0
 	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for index, l := range s.lists.All() {
-		l.sweep()
+		l.sweep(epoch)
 		if l.listed == 0 {
 			s.lists.Delete(index)
 		} else {
@@ -173,6 +231,7 @@ func (s *Lists[T]) Sweep() {
 	}
 	s.lastSweptTotal = total
 	s.addsSinceSweep = 0
+	s.lastSweepEpoch = epoch
 	s.compact()
 }
 
@@ -207,6 +266,9 @@ type list[T any] struct {
 
 	// swept is the length of entries after the last sweep.
 	swept int
+
+	// lastSweepEpoch is the GC epoch of the last sweep of this list.
+	lastSweepEpoch uint32
 }
 
 // remove removes the listed waiter w from l.
@@ -216,8 +278,34 @@ func (l *list[T]) remove(w *Waiter[T]) {
 	l.listed--
 }
 
+// compactZeroed trims leading and trailing empty slots and reallocates the backing
+// array without calling weak.Pointer.Value, so compaction never shades dying waiters
+// before two GC cycles have passed.
+func (l *list[T]) compactZeroed() {
+	lead := 0
+	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
+	for lead < len(l.entries) && l.entries[lead] == (weak.Pointer[Waiter[T]]{}) {
+		lead++
+	}
+	tail := len(l.entries)
+	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
+	for tail > lead && l.entries[tail-1] == (weak.Pointer[Waiter[T]]{}) {
+		tail--
+	}
+	n := tail - lead
+	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && n*4 <= backingCap {
+		//ekuma:bounded-alloc runs under shared data block mutex without a poller
+		compacted := make([]weak.Pointer[Waiter[T]], n)
+		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
+		copy(compacted, l.entries[lead:tail])
+		l.entries = compacted
+		l.base += lead
+		l.head = 0
+	}
+}
+
 // sweep removes the empty entries and those of the collected waiters from l.
-func (l *list[T]) sweep() {
+func (l *list[T]) sweep(epoch uint32) {
 	n := 0
 	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for _, e := range l.entries {
@@ -246,4 +334,5 @@ func (l *list[T]) sweep() {
 		l.entries = l.entries[:n]
 	}
 	l.swept = n
+	l.lastSweepEpoch = epoch
 }

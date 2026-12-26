@@ -7,6 +7,8 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -232,4 +234,66 @@ func TestSingleIndexPartialDrainCompacts(t *testing.T) {
 			t.Error("HasMap after draining last waiter = true, want false")
 		}
 	})
+}
+
+func TestAddNoShadingDeadWaiterDuringConcurrentGC(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		hammerIdx int
+		useRemove bool
+	}{
+		{
+			name:      "OtherIndex",
+			hammerIdx: 1,
+		},
+		{
+			name:      "SameIndex",
+			hammerIdx: 0,
+			useRemove: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lists waiterlist.Lists[int]
+			var deadRef weak.Pointer[waiterlist.Waiter[int]]
+			func() {
+				w := &waiterlist.Waiter[int]{
+					Data: 42,
+				}
+				lists.Add(0, w)
+				deadRef = weak.Make(w)
+			}()
+
+			var cycles atomic.Int32
+			var stop atomic.Bool
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for !stop.Load() {
+					runtime.GC()
+					cycles.Add(1)
+					runtime.Gosched()
+				}
+			})
+
+			for i := 0; cycles.Load() < 4; i++ {
+				w := &waiterlist.Waiter[int]{
+					Data: i,
+				}
+				lists.Add(tc.hammerIdx, w)
+				if tc.useRemove {
+					lists.Remove(w)
+				} else {
+					lists.RemoveFirst(tc.hammerIdx, 1)
+				}
+				if i&63 == 0 {
+					runtime.Gosched()
+				}
+			}
+			stop.Store(true)
+			wg.Wait()
+
+			if deadRef.Value() != nil {
+				t.Errorf("%s: dead waiter on index 0 was shaded by repeated Add", tc.name)
+			}
+		})
+	}
 }
