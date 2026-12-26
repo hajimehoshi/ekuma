@@ -52,6 +52,11 @@ func StackSize(cx *ExecutionContext) int {
 	return len(cx.stack)
 }
 
+// EnsureStackForTest grows the VM value stack of cx to hold at least n slots plus headroom.
+func EnsureStackForTest(cx *ExecutionContext, n int) {
+	cx.ensureStack(n)
+}
+
 // JobStorage returns the number of jobs that the storage of the job queue of cx has room for.
 func JobStorage(cx *ExecutionContext) int {
 	return cx.jobs.jobs.BackingCap()

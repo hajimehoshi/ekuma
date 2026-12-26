@@ -305,6 +305,15 @@ func (cx *ExecutionContext) ensureStackInRealm(n int) {
 	})
 }
 
+// growStackTarget returns the geometric target size when growing a stack of cur slots.
+// Small stacks double; stacks at or above maxIdleStack grow by 1.25x to cap single-shot spikes.
+func growStackTarget(cur int) int {
+	if cur < maxIdleStack {
+		return cur * 2
+	}
+	return cur + cur/4
+}
+
 // growStack replaces the stack with a larger one that has room for n values and the headroom.
 func (ag *agent) growStack(n int) {
 	limit := ag.maxStackSlots
@@ -319,10 +328,8 @@ func (ag *agent) growStack(n int) {
 		s = takeIdleStack()
 	}
 	if s == nil {
-		size := min(max(n+stackHeadroom, len(ag.stack)*2, initialStackSize), limit)
-		if size > poll.Interval/16 {
-			ag.Poll()
-		}
+		size := min(max(n+stackHeadroom, growStackTarget(len(ag.stack)), initialStackSize), limit)
+		poll.BeforeAllocFor[heap.Value](&ag.Poller, size)
 		//ekuma:bounded-alloc VM value stack growth bounded by ag.maxStackSlots (defaultMaxStackSlots = 1<<25 on !wasm, 1<<23 on wasm) and polls before large allocations
 		s = make([]heap.Value, size)
 		heap.Copy(&ag.Poller, s, ag.stack)
@@ -1061,7 +1068,7 @@ func (cx *ExecutionContext) tailArrayLike(r *heap.RealmPart, v heap.Value, dstBa
 	for i := range limit {
 		rcx.PollStep()
 		if i == reserved {
-			reserved = min(reserved*2, limit)
+			reserved = min(growStackTarget(reserved), limit)
 			cx.ensureStack(dstBase + reserved + extra)
 			cx.sp = dstBase + reserved
 		}

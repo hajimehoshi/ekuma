@@ -538,21 +538,15 @@ func (cx *ExecutionContext) TakeValueScratch(minCap int) []heap.Value {
 	if int64(minCap) > heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
-	if minCap >= poll.ChunkFor[heap.Value]() {
-		cx.Poll()
-	}
 	if n := len(cx.valueScratch); n > 0 {
 		buf := cx.valueScratch[n-1]
 		cx.valueScratch[n-1] = nil
 		cx.valueScratch = cx.valueScratch[:n-1]
-		if cap(buf) >= minCap {
-			if cap(buf) > minValueScratchShrink && minCap <= cap(buf)/4 {
-				//ekuma:bounded-alloc scratch pool bounded by caller <= MaxValueSliceLen
-				return make([]heap.Value, 0, minCap)
-			}
+		if cap(buf) >= minCap && (cap(buf) <= minValueScratchShrink || minCap > cap(buf)/4) {
 			return buf[:0]
 		}
 	}
+	poll.BeforeAllocFor[heap.Value](cx, minCap)
 	//ekuma:bounded-alloc scratch pool bounded by caller <= MaxValueSliceLen
 	return make([]heap.Value, 0, minCap)
 }

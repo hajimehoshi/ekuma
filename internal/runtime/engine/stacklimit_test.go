@@ -4,9 +4,11 @@
 package engine_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -425,4 +427,135 @@ func TestStrictTailCallStackOverflowRealm(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLargeStackGrowthUsesQuarterFactor(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	for _, step := range []struct {
+		need int
+		want int
+	}{
+		{
+			need: 1,
+			want: 2048,
+		},
+		{
+			need: 2048,
+			want: 4096,
+		},
+		{
+			need: 4096,
+			want: 8192,
+		},
+		{
+			need: 8192,
+			want: 16384,
+		},
+		{
+			need: 16384,
+			want: 32768,
+		},
+		{
+			need: 32768,
+			want: 65536,
+		},
+		// At or above maxIdleStack (65536), growth uses 1.25x.
+		{
+			need: 65536,
+			want: 81920,
+		},
+		{
+			need: 81920,
+			want: 102400,
+		},
+	} {
+		engine.EnsureStackForTest(cx, step.need)
+		if got := engine.StackSize(cx); got != step.want {
+			t.Errorf("EnsureStackForTest(%d) => stack size %d, want %d", step.need, got, step.want)
+		}
+	}
+
+	// Verify growStack charges allocation debt before allocating.
+	cx, _ = engine.NewExecutionContext(nil)
+	engine.EnsureStackForTest(cx, 1)
+	poller := engine.PollerOf(cx)
+	heap.PollerResetAllocDebt(poller)
+	heap.PollerChargeAlloc(poller, poll.Interval-1)
+	cause := errors.New("stack-growth-interrupt")
+	cx.Interrupt(cause)
+	gotErr := catchInterrupt(func() {
+		engine.EnsureStackForTest(cx, 2048)
+	})
+	if !errors.Is(gotErr, cause) {
+		t.Errorf("growStack interrupt error = %v, want %v", gotErr, cause)
+	}
+}
+
+func TestTakeValueScratchChargesAllocDebt(t *testing.T) {
+	t.Run("PoolMissChargesAlloc", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		poller := engine.PollerOf(cx)
+		heap.PollerResetAllocDebt(poller)
+		heap.PollerChargeAlloc(poller, poll.Interval-1)
+		cause := errors.New("scratch-miss-interrupt")
+		cx.Interrupt(cause)
+		gotErr := catchInterrupt(func() {
+			cx.TakeValueScratch(64)
+		})
+		if !errors.Is(gotErr, cause) {
+			t.Errorf("pool miss interrupt error = %v, want %v", gotErr, cause)
+		}
+	})
+
+	t.Run("PoolHitDoesNotCharge", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		buf := cx.TakeValueScratch(512)
+		cx.PutValueScratch(buf)
+		poller := engine.PollerOf(cx)
+		heap.PollerResetAllocDebt(poller)
+		heap.PollerChargeAlloc(poller, poll.Interval-1)
+		cause := errors.New("scratch-hit-interrupt")
+		cx.Interrupt(cause)
+		var reused []heap.Value
+		gotErr := catchInterrupt(func() {
+			reused = cx.TakeValueScratch(256)
+		})
+		if gotErr != nil {
+			t.Errorf("pool hit unexpectedly polled: %v", gotErr)
+		}
+		if cap(reused) < 512 {
+			t.Errorf("reused cap = %d, want >= 512", cap(reused))
+		}
+	})
+
+	t.Run("ShrinkReallocChargesAlloc", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		buf := cx.TakeValueScratch(1024)
+		cx.PutValueScratch(buf)
+		poller := engine.PollerOf(cx)
+		heap.PollerResetAllocDebt(poller)
+		heap.PollerChargeAlloc(poller, poll.Interval-1)
+		cause := errors.New("scratch-shrink-interrupt")
+		cx.Interrupt(cause)
+		gotErr := catchInterrupt(func() {
+			cx.TakeValueScratch(128)
+		})
+		if !errors.Is(gotErr, cause) {
+			t.Errorf("shrink realloc interrupt error = %v, want %v", gotErr, cause)
+		}
+	})
+}
+
+func catchInterrupt(f func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if sig, ok := r.(*heap.InterruptSignal); ok {
+				err = sig.Cause
+				return
+			}
+			panic(r)
+		}
+	}()
+	f()
+	return nil
 }
