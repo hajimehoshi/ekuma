@@ -662,11 +662,13 @@ func (p *weakPrims) setPrepared(slot int, found bool, ex *weakExtra, v Value) bo
 	return p.usage.inserted()
 }
 
-func (t *WeakTable) preparePrimSet(poller *Poller, ex *weakExtra) (int, bool) {
-	if t.prims == nil {
-		t.prims = &weakPrims{}
+func (t *WeakTable) preparePrimSet(poller *Poller, ex *weakExtra) (*weakPrims, int, bool) {
+	prims := t.prims
+	if prims == nil {
+		prims = &weakPrims{}
 	}
-	return t.prims.prepareSet(poller, ex)
+	slot, found := prims.prepareSet(poller, ex)
+	return prims, slot, found
 }
 
 func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
@@ -779,21 +781,43 @@ func (t *WeakTable) ensureSelf() {
 	}
 }
 
+func chargeEnsureWeak(pp poll.Poller, o *Object) {
+	if pp == nil {
+		return
+	}
+	if o.objectTail == nil {
+		poll.BeforeAllocFor[weakTail](pp, 1)
+		return
+	}
+	switch o.ext.(type) {
+	case nil, *objectMeta:
+		poll.BeforeAllocFor[weakEntries](pp, 1)
+	default:
+		poll.BeforeAllocFor[objectMeta](pp, 1)
+		poll.BeforeAllocFor[weakEntries](pp, 1)
+	}
+}
+
 // Set sets the value of the entry with the key k.
 func (t *WeakTable) Set(k, v Value) {
 	defer runtime.KeepAlive(t)
 	defer runtime.KeepAlive(k.o)
 
 	poller := objectPoller(k.o)
-	w := k.o.ensureWeak()
+	pp := asPoller(poller)
+	w := k.o.weak()
 	primitive := isWeakPrimitive(v)
 
-	if primitive && (w.extra == nil || w.extra.self == (weak.Pointer[weakEntries]{})) {
-		if t.self != (weak.Pointer[WeakTable]{}) && w.firstTable == t.self {
+	if primitive && (w == nil || w.extra == nil || w.extra.self == (weak.Pointer[weakEntries]{})) {
+		if w != nil && t.self != (weak.Pointer[WeakTable]{}) && w.firstTable == t.self {
 			w.first = v
 			return
 		}
-		if w.firstTable == (weak.Pointer[WeakTable]{}) {
+		if w == nil || w.firstTable == (weak.Pointer[WeakTable]{}) {
+			if w == nil {
+				chargeEnsureWeak(pp, k.o)
+				w = k.o.ensureWeak()
+			}
 			t.ensureSelf()
 			var shrinkPrims bool
 			if w.extra != nil && t.prims != nil {
@@ -806,42 +830,92 @@ func (t *WeakTable) Set(k, v Value) {
 			}
 			return
 		}
-		ex := w.ensureExtra()
-		if ex.keyHash == 0 {
+		ex := w.extra
+		if ex == nil {
+			poll.BeforeAllocFor[weakExtra](pp, 1)
+		}
+		if t.prims == nil {
+			poll.BeforeAllocFor[weakPrims](pp, 1)
+		}
+		if ex == nil {
+			ex = &weakExtra{}
+			ex.initKey(k.o)
+		} else if ex.keyHash == 0 {
 			ex.initKey(k.o)
 		}
-		slot, found := t.preparePrimSet(poller, ex)
+		prims, slot, found := t.preparePrimSet(poller, ex)
+		w.extra = ex
+		t.prims = prims
 		t.ensureSelf()
-		if t.prims.setPrepared(slot, found, ex, v) {
-			t.prims.check(poller)
+		if prims.setPrepared(slot, found, ex, v) {
+			prims.check(poller)
 		}
 		return
 	}
 
-	// Prepare secondary primitive storage and charge overflow and key-tracking map inserts before
-	// any state mutation so a poll panic leaves w, t.prims, and t.keys untouched.
+	// Prepare secondary primitive storage and charge all new allocations before any state
+	// mutation so a poll panic leaves k.o, w, t.prims, and t.keys untouched.
+	var primEx *weakExtra
+	var prims *weakPrims
 	var primSlot int
 	var primFound bool
-	needsPrim, alreadyTracked := w.prepareSet(t.self)
+	var needsPrim, alreadyTracked bool
+	if w == nil {
+		chargeEnsureWeak(pp, k.o)
+	} else {
+		needsPrim, alreadyTracked = w.prepareSet(t.self)
+	}
+	needExtra := w == nil || w.extra == nil
+	var chargedExtra bool
 	if needsPrim {
 		if primitive {
-			ex := w.ensureExtra()
-			if ex.keyHash == 0 {
+			if needExtra {
+				poll.BeforeAllocFor[weakExtra](pp, 1)
+				chargedExtra = true
+			}
+			if t.prims == nil {
+				poll.BeforeAllocFor[weakPrims](pp, 1)
+			}
+			ex := w.extra
+			if ex == nil {
+				ex = &weakExtra{}
+				ex.initKey(k.o)
+				primEx = ex
+			} else if ex.keyHash == 0 {
 				ex.initKey(k.o)
 			}
-			primSlot, primFound = t.preparePrimSet(poller, ex)
+			prims, primSlot, primFound = t.preparePrimSet(poller, ex)
 		} else {
+			if needExtra {
+				poll.BeforeAllocFor[weakExtra](pp, 1)
+				chargedExtra = true
+			}
 			poll.BeforeAllocFor[struct {
 				key   weak.Pointer[WeakTable]
 				value Value
-			}](asPoller(poller), 1)
+			}](pp, 1)
 		}
 	}
 	if !primitive && !alreadyTracked {
-		poll.BeforeAllocFor[weak.Pointer[weakEntries]](asPoller(poller), 1)
+		if needExtra && !chargedExtra {
+			poll.BeforeAllocFor[weakExtra](pp, 1)
+		}
+		if t.keys == nil {
+			poll.BeforeAllocFor[weakTableKeys](pp, 1)
+		}
+		poll.BeforeAllocFor[weak.Pointer[weakEntries]](pp, 1)
 	}
 
-	// Commit all logical mutations across w, t.prims, and t.keys without polling.
+	// Commit all logical mutations across k.o, w, t.prims, and t.keys without polling.
+	if w == nil {
+		w = k.o.ensureWeak()
+	}
+	if primEx != nil {
+		w.extra = primEx
+	}
+	if prims != nil {
+		t.prims = prims
+	}
 	t.ensureSelf()
 	wasTracked, shrinkRest, shrinkPrims, checkPrims := w.setEntry(t, v, primitive, primSlot, primFound)
 	var shrinkKeys, needSweep, needCheck bool
