@@ -2110,3 +2110,35 @@ func TestContainerAndListFormatPollBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestMeasurePollIgnoresPreExistingMCacheAllocs(t *testing.T) {
+	dirtyMCache := func() [][]byte {
+		var keep [][]byte
+		for sz := 1024; sz <= 32768; sz += 512 {
+			keep = append(keep, make([]byte, sz))
+		}
+		return keep
+	}
+
+	t.Run("VM", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "warmup.js", "1"); err != nil {
+			t.Fatalf("warmup: %v", err)
+		}
+		keep := dirtyMCache()
+		_, gap := ekuma.MeasureVMPoll(&vm, 0, func() {
+			runtime.GC()
+		})
+		runtime.KeepAlive(keep)
+		checkAllocGap(t, gap, 256<<10)
+	})
+
+	t.Run("Parse", func(t *testing.T) {
+		keep := dirtyMCache()
+		_, gap := ekuma.MeasureParsePoll(0, func(context.Context) {
+			runtime.GC()
+		})
+		runtime.KeepAlive(keep)
+		checkAllocGap(t, gap, 256<<10)
+	})
+}

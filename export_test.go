@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"reflect"
+	"runtime"
 	"runtime/metrics"
 	"time"
 	"unsafe"
@@ -366,10 +367,18 @@ func (metricsAllocCounter) AllocsBytes() uint64 {
 	return 0
 }
 
+// flushAllocStats flushes per-P mcache allocation counts into the global heap stats read by
+// runtime/metrics so pre-measurement small allocations are not attributed to a later GC flush.
+func flushAllocStats() {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+}
+
 // MeasureVMPoll runs fn while recording vm's poll count and maximum between-poll allocation gap.
 // If limit > 0, vm is deterministically interrupted with ErrPollBudgetExceeded on the limit-th poll.
 func MeasureVMPoll(vm *VM, limit uint64, fn func()) (pollCount, maxAllocGap uint64) {
 	vm.initIfNeeded()
+	flushAllocStats()
 	return vm.e.RunWithPollWatchdog(limit, ErrPollBudgetExceeded, metricsAllocCounter{}, fn)
 }
 
@@ -416,6 +425,7 @@ func SetParsePollHook(hook func()) func() {
 func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, maxAllocGap uint64) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
+	flushAllocStats()
 	p := engine.NewWatchdogPoller(limit, metricsAllocCounter{})
 	restore := SetParsePollHook(func() {
 		p.Poll()
