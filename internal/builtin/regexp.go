@@ -111,6 +111,7 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 			}
 			cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), vals(i))
 		}
+		cx.FinishPollAt(int64(re.GroupCount()))
 		return value.ObjectValue(g)
 	}
 	matched := map[wtf8.String]bool{}
@@ -126,6 +127,7 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		}
 		cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), v)
 	}
+	cx.FinishPollAt(int64(re.GroupCount()))
 	return value.ObjectValue(g)
 }
 
@@ -158,6 +160,7 @@ func builtinExec(cx *engine.ExecutionContext, r *value.Object, s value.Value) va
 		cx.PollAt(int64(i))
 		a.SetElement(int64(i), cx.Quiet().LastMatchCapture(s, caps, i))
 	}
+	cx.FinishPollAt(int64(n + 1))
 	var pairs []value.Value
 	if re.Flags()&regexp.FlagHasIndices != 0 {
 		pairs = engine.MakeValues(cx, int64(n+1))
@@ -170,6 +173,7 @@ func builtinExec(cx *engine.ExecutionContext, r *value.Object, s value.Value) va
 				))
 			}
 		}
+		cx.FinishPollAt(int64(len(pairs)))
 	}
 	groups := groupsObject(cx, re, func(i int) value.Value {
 		v, _ := value.Element(a, int64(i))
@@ -1041,6 +1045,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 				cx.PollAt(int64(i))
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
 			}
+			cx.FinishPollAt(int64(len(captures)))
 			named = value.Undefined
 			if len(re.Names()) > 0 && (functional || templateHasNamed) {
 				named = groupsObject(cx, re, func(i int) value.Value { return captures[i-1] })

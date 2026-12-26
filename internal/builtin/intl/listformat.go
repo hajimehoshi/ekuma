@@ -83,6 +83,7 @@ func stringListValuesFromIterable(cx *engine.ExecutionContext, v value.Value, ke
 		cx.PollAt(int64(len(out)))
 		e, ok := cx.IteratorStepValue(it, next)
 		if !ok {
+			cx.FinishPollAt(int64(len(out)))
 			return vals, out
 		}
 		if !e.IsString() {

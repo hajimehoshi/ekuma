@@ -81,9 +81,11 @@ func (cx *ExecutionContext) PushOverflows(o *heap.Object, n int64, vals []heap.V
 	for i, v := range vals {
 		cx.PollAt(int64(i))
 		if !v.IsNumber() {
+			cx.FinishPollAt(int64(i + 1))
 			return true
 		}
 	}
+	cx.FinishPollAt(int64(len(vals)))
 	return false
 }
 

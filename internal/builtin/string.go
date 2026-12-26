@@ -255,17 +255,20 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 				cx.PollAt(int64(j))
 				units = append(units, uint16(ascii[j]))
 			}
+			cx.FinishPollAt(int64(i))
 			units = append(units, u)
 			for j, b := range args[i+1:] {
 				cx.PollAt(int64(j))
 				units = append(units, uint16(cx.ToUint32(b)))
 			}
+			cx.FinishPollAt(int64(len(args)))
 			s := cx.StringFromCodeUnits(units)
 			checkStringLength(cx, s.StringByteLength())
 			return s
 		}
 		ascii = append(ascii, byte(u))
 	}
+	cx.FinishPollAt(int64(len(args)))
 	return cx.NewASCIIStringBytes(ascii)
 }
 
@@ -283,6 +286,7 @@ func stringFromCodePoint(cx *engine.ExecutionContext, this value.Value, args []v
 		}
 		points = append(points, rune(n))
 	}
+	cx.FinishPollAt(int64(len(args)))
 	s := cx.CodePointsToString(points)
 	checkStringLength(cx, s.StringByteLength())
 	return s
@@ -442,6 +446,7 @@ func stringConcat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		cx.PollAt(int64(i))
 		parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(a))
 	}
+	cx.FinishPollAt(int64(len(args)))
 	return cx.ConcatStrings(parts)
 }
 

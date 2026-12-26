@@ -254,6 +254,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 			}
 			cx.defineMethodProperty(home(e), e)
 		}
+		cx.FinishPollAt(int64(len(st.elements)))
 	}
 	for _, static := range [2]bool{true, false} {
 		for i, e := range st.elements {
@@ -266,6 +267,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 				}
 			}
 		}
+		cx.FinishPollAt(int64(len(st.elements)))
 	}
 
 	// The instance elements run in the order of InitializeInstanceElements: the private
@@ -278,12 +280,14 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 			Val:  init,
 		})
 	}
+	cx.FinishPollAt(int64(len(instanceMethodInitializers)))
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if !e.static {
 			fields = e.appendElements(cx, fields)
 		}
 	}
+	cx.FinishPollAt(int64(len(st.elements)))
 	if fields != nil {
 		heap.ObjectOwnFunction(f).SetFields(&fields)
 	}
@@ -297,11 +301,13 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 			staticPrivate = e.appendPrivateElements(cx, staticPrivate)
 		}
 	}
+	cx.FinishPollAt(int64(len(st.elements)))
 	fVal := heap.RawObjectValue(f)
 	for i := range staticPrivate {
 		cx.PollAt(int64(i))
 		cx.defineClassElement(fVal, &staticPrivate[i])
 	}
+	cx.FinishPollAt(int64(len(staticPrivate)))
 
 	newF := cx.applyDecoratorsToClassDefinition(st, fVal)
 	cx.DefinePropertyOrThrow(heap.ValueRawObject(newF), heap.NamedKey(cx.WellKnownSymbol(heap.SymbolMetadata)), heap.DataDesc(heap.RawObjectValue(st.metadata), heap.FlagsHidden))
@@ -492,6 +498,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
 		cx.PollAt(int64(i))
 		cx.Call(init, f)
 	}
+	cx.FinishPollAt(int64(len(st.staticMethodInitializers)))
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if !e.static {
@@ -499,20 +506,24 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
 		}
 		switch e.kind {
 		case bytecode.ElemField, bytecode.ElemAccessor:
-			for j, c := range e.appendElements(cx, nil) {
+			elems := e.appendElements(cx, nil)
+			for j, c := range elems {
 				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {
 					cx.defineClassElement(f, &c)
 				}
 			}
+			cx.FinishPollAt(int64(len(elems)))
 		case bytecode.ElemStaticBlock:
 			cx.Call(e.value, f)
 		}
 	}
+	cx.FinishPollAt(int64(len(st.elements)))
 	for i, init := range st.classInitializers {
 		cx.PollAt(int64(i))
 		cx.Call(init, f)
 	}
+	cx.FinishPollAt(int64(len(st.classInitializers)))
 }
 
 // createDecoratorContextObject implements CreateDecoratorContextObject. kind is a bytecode

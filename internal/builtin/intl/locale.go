@@ -427,6 +427,7 @@ func localeVariants(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		b.WriteString(cx, v)
 	}
+	cx.FinishPollAt(int64(len(vs)))
 	return cx.NewChargedBuilderString(&b, true)
 }
 

@@ -774,9 +774,13 @@ func (cx *ExecutionContext) restArray(fr *frame, start int) *heap.Object {
 // passes its arguments to, following bound functions without bound arguments.
 func (ag *agent) unbindPlain(f *heap.Object) (*heap.Object, heap.Value) {
 	var this heap.Value
-	for i, b := int64(0), heap.ObjectFn(f).Bound(); b != nil && len(b.Args()) == 0; i, b = i+1, heap.ObjectFn(f).Bound() {
+	var i int64
+	for b := heap.ObjectFn(f).Bound(); b != nil && len(b.Args()) == 0; i, b = i+1, heap.ObjectFn(f).Bound() {
 		ag.PollAt(i)
 		f, this = b.Target(), b.This()
+	}
+	if i >= execFastProtoWalkLimit {
+		ag.FinishPollAt(i)
 	}
 	return f, this
 }
@@ -833,7 +837,8 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 				cx.ensureStackInRealm(dst + argc + boundTotal)
 				CopyWithin(cx, cx.stack[dst+boundTotal:dst+boundTotal+argc], cx.stack[argBase:argBase+argc], true)
 				pos := boundTotal
-				for i, cur := int64(0), head; cur != f; i++ {
+				var i int64
+				for cur := head; cur != f; i++ {
 					cx.PollAt(i)
 					cb := heap.ObjectFn(cur).Bound()
 					if k := len(cb.Args()); k > 0 {
@@ -841,6 +846,9 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 						Copy(cx, cx.stack[dst+pos:], cb.Args())
 					}
 					cur = cb.Target()
+				}
+				if i >= execFastProtoWalkLimit {
+					cx.FinishPollAt(i)
 				}
 				argBase = dst
 				argc += boundTotal

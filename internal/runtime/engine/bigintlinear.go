@@ -67,6 +67,7 @@ func (cx *ExecutionContext) linearBigInt(op bytecode.Opcode, x, y []big.Word, xN
 		}
 		z[i] = big.Word(w)
 	}
+	cx.FinishPollAt(int64(len(z)))
 	return cx.fromSignedWords(z)
 }
 
@@ -83,6 +84,7 @@ func (cx *ExecutionContext) fromSignedWords(z []big.Word) heap.Value {
 			n = i + 1
 		}
 	}
+	cx.FinishPollAt(int64(len(z)))
 	z = z[:n]
 	r := new(big.Int).SetBits(z)
 	if words.negative {

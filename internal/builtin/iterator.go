@@ -297,11 +297,13 @@ func (h *concatHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		i++
 		if !h.inner.it.IsUndefined() {
 			if v, ok := h.inner.stepValue(cx); ok {
+				cx.FinishPollAt(i)
 				return v, true
 			}
 			h.inner = iterRecord{}
 		}
 		if len(h.inputs) == 0 {
+			cx.FinishPollAt(i)
 			return value.Undefined, false
 		}
 		last := len(h.inputs) - 1
@@ -405,15 +407,18 @@ func (h *zipHelper) nextRow(cx *engine.ExecutionContext) []value.Value {
 		}
 		switch h.mode {
 		case zipShortest:
+			cx.FinishPollAt(int64(i + 1))
 			return nil
 		case zipStrict:
 			if i == 0 && h.remainingDone(cx) {
+				cx.FinishPollAt(int64(i + 1))
 				return nil
 			}
 			cx.ThrowTypeError("Iterator.zip: an iterator finished before the others in strict mode")
 		}
 		results[i] = h.padding[i]
 	}
+	cx.FinishPollAt(int64(len(h.open)))
 	if !yielded {
 		return nil
 	}
@@ -438,9 +443,11 @@ func (h *zipHelper) remainingDone(cx *engine.ExecutionContext) bool {
 	for i := 1; i < len(h.open); i++ {
 		cx.PollAt(int64(i))
 		if _, ok := h.stepInput(cx, i, false); ok {
+			cx.FinishPollAt(int64(i))
 			return false
 		}
 	}
+	cx.FinishPollAt(int64(max(0, len(h.open)-1)))
 	return true
 }
 
@@ -537,6 +544,7 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			open, next = appendZipIterator(cx, open, next, v)
 		})
 	}
+	cx.FinishPollAt(i - 1)
 	open[0] = value.Undefined
 	h := newZipHelper(cx, open[1:], next, mode)
 	if mode == zipLongest && !pad.IsUndefined() {
@@ -545,8 +553,10 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			padIt, padNext = cx.GetIterator(pad)
 		})
 		using := true
+		var padSteps int64
 		for i := range h.padding {
 			cx.PollAt(int64(i))
+			padSteps++
 			var v value.Value
 			cx.IfAbruptCloseIterators(h.open, func() {
 				v, using = cx.IteratorStepValue(padIt, padNext)
@@ -556,6 +566,7 @@ func iteratorZip(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			}
 			h.padding[i] = v
 		}
+		cx.FinishPollAt(padSteps)
 		if using {
 			cx.IfAbruptCloseIterators(h.open, func() {
 				cx.IteratorClose(padIt)
@@ -699,6 +710,7 @@ func (h *filterHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		i++
 		v, ok := h.src.stepValue(cx)
 		if !ok {
+			cx.FinishPollAt(i)
 			return value.Undefined, false
 		}
 		var selected bool
@@ -707,6 +719,7 @@ func (h *filterHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		})
 		h.counter++
 		if selected {
+			cx.FinishPollAt(i)
 			return v, true
 		}
 	}
@@ -750,9 +763,11 @@ func (h *dropHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 			h.remaining--
 		}
 		if !cx.IteratorStep(h.src.it, h.src.next) {
+			cx.FinishPollAt(i)
 			return value.Undefined, false
 		}
 	}
+	cx.FinishPollAt(i)
 	return h.src.stepValue(cx)
 }
 
@@ -779,12 +794,14 @@ func (h *flatMapHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 				v, ok = h.inner.stepValue(cx)
 			})
 			if ok {
+				cx.FinishPollAt(i)
 				return v, true
 			}
 			h.inner = iterRecord{}
 		}
 		v, ok := h.src.stepValue(cx)
 		if !ok {
+			cx.FinishPollAt(i)
 			return value.Undefined, false
 		}
 		cx.IfAbruptCloseIterator(h.src.it, func() {
@@ -825,6 +842,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 		i++
 		v, ok := h.src.stepValue(cx)
 		if !ok {
+			cx.FinishPollAt(i)
 			h.src = iterRecord{}
 			buf := h.buf
 			h.buf = nil
@@ -844,6 +862,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 				closeAndThrowRangeError(cx, it, "invalid array length")
 			}
 			if uint32(len(h.buf)) == h.size {
+				cx.FinishPollAt(i)
 				buf := h.buf
 				h.buf = nil
 				return cx.NewArrayOf(buf), true
@@ -868,6 +887,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (value.Value, bool) {
 			}
 		}
 		if uint32(len(h.buf)) == h.size {
+			cx.FinishPollAt(i)
 			clone := engine.MakeValues(cx, int64(len(h.buf)))
 			if h.head == 0 {
 				engine.Copy(cx, clone, h.buf)
@@ -1063,6 +1083,7 @@ func iteratorToArray(cx *engine.ExecutionContext, this value.Value, args []value
 		cx.PollAt(count)
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
+			cx.FinishPollAt(count)
 			if a == nil {
 				return value.ObjectValue(b.Array(uint32(count)))
 			}
@@ -1170,6 +1191,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		i++
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
+			cx.FinishPollAt(i - 1)
 			return cx.NewBuilderString(&sb.Builder)
 		}
 		// The value is converted before the result grows, so the string length limit throws only

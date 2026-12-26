@@ -209,12 +209,14 @@ func (cx *ExecutionContext) namespaceOwnKeys(o *heap.Object) []heap.PropKey {
 	}
 	keys := poll.MakeSliceCap[heap.PropKey](cx, len(exports), len(exports)+int(ownCount))
 	Copy(cx, keys, exports)
-	for i, k := range heap.ObjectShape(o).Keys() {
+	shapeKeys := heap.ObjectShape(o).Keys()
+	for i, k := range shapeKeys {
 		cx.PollAt(int64(i))
 		if heap.ObjectKind(k) == heap.KindSymbol && heap.ObjectClass(k) != heap.ClassPrivateName {
 			keys = append(keys, heap.NamedKey(k))
 		}
 	}
+	cx.FinishPollAt(int64(len(shapeKeys)))
 	return keys
 }
 

@@ -608,6 +608,7 @@ func (cx *ExecutionContext) triggerPromiseReactions(reactions []pendingReaction,
 			cx.enqueueReactionJob(&reactions[i], arg, rejected)
 		}
 	}
+	cx.FinishPollAt(int64(len(reactions)))
 }
 
 type combinatorReaction struct {
@@ -857,6 +858,7 @@ func (cx *ExecutionContext) waitForAll(c *PromiseCapability, promises []*heap.Ob
 			d.reactions[index].handle = &w.pending[i]
 		}
 	}
+	cx.FinishPollAt(int64(len(promises)))
 }
 
 func (w *promiseWaiter) settle(cx *ExecutionContext, v heap.Value, rejected bool) {
@@ -1495,8 +1497,10 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	// Promises rejected by the reports are added to a new list, and reported next.
 	gen := t.generation
 	promises := t.takeForReport(cx)
+	var steps int64
 	for i, p := range promises {
 		cx.PollAt(int64(i))
+		steps++
 		// An earlier report can handle p.
 		d := promiseOf(p)
 		if d.isHandled {
@@ -1515,5 +1519,6 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 			cx.Poll()
 		}
 	}
+	cx.FinishPollAt(steps)
 	return len(promises) != 0
 }

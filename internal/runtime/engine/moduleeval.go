@@ -942,6 +942,7 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) heap.Value {
 		cx.PollAt(int64(i))
 		promises[i] = heap.ValueRawObject(cx.evaluateModule(m))
 	}
+	cx.FinishPollAt(int64(len(modules)))
 	cx.waitForAll(c, promises)
 	return heap.RawObjectValue(c.promise)
 }

@@ -67,6 +67,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 			unmapped++
 		}
 	}
+	cx.FinishPollAt(int64(min(n, len(shadowed))))
 	// Avoid allocating dense elems when all arguments are mapped or dense storage would be
 	// mostly holes.
 	const argumentsSparsifyFactor = 16
@@ -92,11 +93,13 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 		m.remaining++
 		heap.RealmAddMappedElement(cx.realmPart, o, uint32(i))
 	}
+	cx.FinishPollAt(int64(n))
 	if sparseAll {
 		for i, v := range extra {
 			cx.PollAt(int64(i))
 			heap.SpaceAdd(cx.space, o, heap.RealmIndexName(cx.realmPart, uint32(n+i)), v, heap.FlagsData)
 		}
+		cx.FinishPollAt(int64(len(extra)))
 	}
 	if m.remaining > 0 {
 		heap.ObjectSetExtState(o, m)
@@ -151,6 +154,7 @@ func (cx *ExecutionContext) unmapArgument(o *heap.Object, m *argumentsMap, i uin
 			cx.PollAt(int64(len(m.params) - n))
 			n--
 		}
+		cx.FinishPollAt(int64(len(m.params) - n))
 		m.params = m.params[:n]
 		m.params = poll.ShrinkSlice(cx, m.params, minShrinkArgumentsParams)
 	}
@@ -173,6 +177,7 @@ func (cx *ExecutionContext) sparsifyArgumentsMap(m *argumentsMap) {
 			sparse.Set(uint32(idx), u)
 		}
 	}
+	cx.FinishPollAt(int64(len(m.params)))
 	m.sparse = sparse
 	m.params = nil
 }

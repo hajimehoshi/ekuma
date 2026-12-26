@@ -57,7 +57,8 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 		value heap.Value
 	}
 	var entries []entry
-	for i, k := range cx.OwnKeys(o) {
+	keys := cx.OwnKeys(o)
+	for i, k := range keys {
 		cx.PollAt(int64(i))
 		if k.IsSymbol() {
 			continue
@@ -71,6 +72,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 			value: cx.Get(o, k),
 		})
 	}
+	cx.FinishPollAt(int64(len(keys)))
 	// All attribute getters run before their values are checked.
 	var attrs []bytecode.ImportAttribute
 	for i, e := range entries {
@@ -83,6 +85,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 			Value: e.value.String(),
 		})
 	}
+	cx.FinishPollAt(int64(len(entries)))
 	if !allImportAttributesSupported(attrs) {
 		cx.ThrowTypeError("unsupported import attribute")
 	}
@@ -174,6 +177,7 @@ func (cx *ExecutionContext) importMeta() heap.Value {
 				}
 				mcx.CreateDataProperty(m.meta, key, values[i])
 			}
+			cx.FinishPollAt(int64(len(keys)))
 		}
 	}
 	return heap.RawObjectValue(m.meta)

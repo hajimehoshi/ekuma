@@ -62,6 +62,7 @@ func (cx *ExecutionContext) callArguments(i int) *heap.Object {
 		cx.PollAt(int64(i))
 		heap.ValueSeal(v)
 	}
+	cx.FinishPollAt(int64(len(params)))
 	cx.Intrinsic(heap.IntrinsicArrayPrototypeValues)
 	extra := cx.extraArgs(fr)
 	o := heap.RealmNewArgumentsObject(cx.realmPart, len(params)+len(extra), params, extra)

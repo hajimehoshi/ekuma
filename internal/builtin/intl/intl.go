@@ -147,6 +147,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []
 			seen = append(seen, c)
 		}
 	}
+	cx.FinishPollAt(n)
 	return seen
 }
 
@@ -217,6 +218,7 @@ func stringArrayBacked(cx *engine.ExecutionContext, ss []string, backingLen int)
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
+	cx.FinishPollAt(int64(len(ss)))
 	return value.ObjectValue(b.Array(uint32(len(ss))))
 }
 

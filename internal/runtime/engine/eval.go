@@ -286,6 +286,7 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[d.Index]
 			}
 		}
+		cx.FinishPollAt(int64(n))
 	}
 	return cx.Call(heap.NewScriptFunction(heap.RealmFunctionShape(&cx.realm.realmPart), p, upvals, cx.openScopes(fr.cl)), heap.Undefined)
 }
@@ -318,12 +319,14 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		if !(d.EnvDepth == 0 && d.Local && d.Index == reg || d.EnvDepth == 1 && d.Index < 0) {
 			continue
 		}
+		cx.FinishPollAt(int64(i + 1))
 		regs := cx.frameRegs(fr)
 		if heap.ValueRawObject(regs[reg]) == tdzObject {
 			regs[reg] = heap.RawObjectValue(cx.newArguments(fr, true))
 		}
 		return
 	}
+	cx.FinishPollAt(int64(len(p.Upvals)))
 }
 
 // indirectEvalScope is what the eval code of an indirect eval sees.
@@ -411,6 +414,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 				}
 			}
 		}
+		cx.FinishPollAt(steps)
 	} else {
 		for i, v := range es.Vars {
 			cx.PollAt(int64(i))
@@ -418,6 +422,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 				opts.PrivateNames = append(opts.PrivateNames, name)
 			}
 		}
+		cx.FinishPollAt(int64(len(es.Vars)))
 	}
 	prog, err := parser.ParseScript(src, opts)
 	if err != nil {
@@ -473,6 +478,7 @@ func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *byteco
 		cx.PollAt(int64(j))
 		upvals[j] = ag.captureRegister(curFr, int(reg))
 	}
+	cx.FinishPollAt(int64(len(desc.Regs)))
 	env := &evalEnv{
 		fp:      weak.Make(fp),
 		descIdx: descIdx,
@@ -510,12 +516,14 @@ func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope
 				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[v.Index]
 			}
 		}
+		cx.FinishPollAt(int64(len(node.Vars)))
 		cur = &evalEnv{
 			descIdx: -1,
 			parent:  cur,
 			upvals:  upvals,
 		}
 	}
+	cx.FinishPollAt(steps)
 	return cur
 }
 
@@ -591,6 +599,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 					cx.ThrowRangeError("invalid string length")
 				}
 			}
+			cx.FinishPollAt(int64(len(args) - 1))
 			params = b.String()
 			body = cx.ToString(args[len(args)-1])
 		}

@@ -167,6 +167,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 			cx.PollAt(int64(k))
 			out[k] = src[k]
 		}
+		cx.FinishPollAt(int64(low))
 		if low == nWords && nWords > 0 {
 			out[nWords-1] &= topMask
 		}
@@ -186,6 +187,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 			out[k] = big.Word(sum)
 			carry = c
 		}
+		cx.FinishPollAt(int64(nWords))
 		if nWords > 0 {
 			out[nWords-1] &= topMask
 		}
@@ -206,6 +208,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 		out[k] = big.Word(sum)
 		carry = c
 	}
+	cx.FinishPollAt(int64(nWords))
 	out[nWords-1] &= topMask
 	r := new(big.Int).SetBits(out)
 	return r.Neg(r)

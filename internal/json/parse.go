@@ -364,6 +364,7 @@ func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 					cx.PollAt(int64(i))
 					index[k] = rawRecs[i]
 				}
+				cx.FinishPollAt(int64(len(keys)))
 				rec.index = index
 			} else {
 				ukeys := poll.MakeSliceCap[value.PropKey](cx, 0, len(keys))

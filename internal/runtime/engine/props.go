@@ -1347,6 +1347,7 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 			cx.PollAt(int64(i))
 			count[k.Idx()>>shift&0xFFFF]++
 		}
+		cx.FinishPollAt(int64(len(src)))
 		sum := 0
 		//ekuma:bounded-loop fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.PollAt
 		for d, c := range count {
@@ -1359,6 +1360,7 @@ func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 			dst[count[d]] = k
 			count[d]++
 		}
+		cx.FinishPollAt(int64(len(src)))
 		src, dst = dst, src
 	}
 }

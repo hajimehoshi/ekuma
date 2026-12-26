@@ -779,14 +779,19 @@ func (cx *ExecutionContext) forInOwnKeys(o *heap.Object) (indices uint32, length
 // forInNext returns the next key of the for-in iterator o.
 func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 	it := heap.ObjectExtState(o).(*forIn)
+	var steps int64
 	for it.obj != nil {
 		for it.index < it.indices {
 			i := it.index
 			it.index++
 			if obj := it.obj; heap.ObjectHasElementAt(obj, i) {
+				if steps > 0 {
+					cx.FinishPollAt(steps)
+				}
 				return cx.indexString(i), true
 			}
 			cx.PollAt(int64(i))
+			steps++
 			k := heap.IndexKey(i)
 			d, ok := cx.GetOwnProperty(it.obj, k)
 			if !ok {
@@ -794,6 +799,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 				continue
 			}
 			if d.Enumerable() {
+				cx.FinishPollAt(steps)
 				return cx.indexString(i), true
 			}
 		}
@@ -802,9 +808,11 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 			k := it.keys[it.pos]
 			it.pos++
 			if k.IsSymbol() {
+				steps++
 				continue
 			}
 			if it.visited != nil && it.hasVisited(k) {
+				steps++
 				continue
 			}
 			// A property that was deleted in the meantime is skipped, and one that is not
@@ -814,17 +822,25 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 				if it.visited == nil {
 					it.missing = cx.appendKey(it.missing, k)
 				}
+				steps++
 				continue
 			}
 			if it.visited != nil {
 				it.visited[k] = struct{}{}
 			}
 			if !d.enumerable {
+				steps++
 				continue
+			}
+			if steps > 0 {
+				cx.FinishPollAt(steps)
 			}
 			return cx.KeyValue(k), true
 		}
 		cx.forInNextObject(it)
+	}
+	if steps > 0 {
+		cx.FinishPollAt(steps)
 	}
 	return heap.Undefined, false
 }
@@ -913,6 +929,7 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 			it.visited[k] = struct{}{}
 		}
 	}
+	ag.FinishPollAt(int64(len(it.keys)))
 	// The missing indices below receiverIndices come first.
 	n, _ := slices.BinarySearchFunc(it.missing, it.receiverIndices, func(k heap.PropKey, end uint32) int {
 		if k.IsIndex() && k.Idx() < end {
@@ -924,6 +941,7 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 		ag.PollAt(int64(i))
 		delete(it.visited, k)
 	}
+	ag.FinishPollAt(int64(len(it.missing) - n))
 	it.missing = slices.Clip(it.missing[:n])
 }
 

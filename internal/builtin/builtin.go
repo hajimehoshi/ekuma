@@ -546,12 +546,15 @@ func objectIsPrototypeOf(cx *engine.ExecutionContext, this value.Value, args []v
 	}
 	o := cx.ToObject(this)
 	var proxyHops int
-	for i, p := int64(0), cx.ProtoOfStep(v.Object(), &proxyHops); p != nil; i, p = i+1, cx.ProtoOfStep(p, &proxyHops) {
+	var i int64
+	for p := cx.ProtoOfStep(v.Object(), &proxyHops); p != nil; i, p = i+1, cx.ProtoOfStep(p, &proxyHops) {
 		cx.PollAt(i)
 		if p == o {
+			cx.FinishPollAt(i + 1)
 			return value.True
 		}
 	}
+	cx.FinishPollAt(i)
 	return value.False
 }
 
@@ -644,12 +647,14 @@ func objectLookupAccessor(cx *engine.ExecutionContext, this value.Value, args []
 	o := cx.ToObject(this)
 	k := cx.ToPropertyKey(arg(args, 0))
 	var proxyHops int
-	for i := int64(0); o != nil; i, o = i+1, cx.ProtoOfStep(o, &proxyHops) {
+	var i int64
+	for ; o != nil; i, o = i+1, cx.ProtoOfStep(o, &proxyHops) {
 		cx.PollAt(i)
 		d, ok := cx.GetOwnProperty(o, k)
 		if !ok {
 			continue
 		}
+		cx.FinishPollAt(i + 1)
 		f := d.Getter()
 		if setter {
 			f = d.Setter()
@@ -659,6 +664,7 @@ func objectLookupAccessor(cx *engine.ExecutionContext, this value.Value, args []
 		}
 		return value.ObjectValue(f)
 	}
+	cx.FinishPollAt(i)
 	return value.Undefined
 }
 
@@ -801,7 +807,8 @@ func objectEntries(cx *engine.ExecutionContext, this value.Value, args []value.V
 
 func objectAssign(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	to := cx.ToObject(arg(args, 0))
-	for i, src := range args[min(1, len(args)):] {
+	sources := args[min(1, len(args)):]
+	for i, src := range sources {
 		cx.PollAt(int64(i))
 		if src.IsNullish() {
 			continue
@@ -821,6 +828,7 @@ func objectAssign(cx *engine.ExecutionContext, this value.Value, args []value.Va
 			cx.Set(to, k, cx.Get(from, k))
 		}
 	}
+	cx.FinishPollAt(int64(len(sources)))
 	return value.ObjectValue(to)
 }
 

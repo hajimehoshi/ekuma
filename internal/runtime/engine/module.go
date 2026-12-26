@@ -836,6 +836,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 		}
 		upvals[j] = m.env[d.Index]
 	}
+	cx.FinishPollAt(int64(len(m.body.Upvals)))
 	m.fn = heap.NewScriptFunction(heap.RealmFunctionShape(&modCX.realm.realmPart), m.body, upvals, nil)
 	for _, f := range code.Funcs {
 		cx.PollStep()
@@ -871,6 +872,7 @@ func (cx *ExecutionContext) newClosure(p *heap.FuncProto, upvals []*heap.Upvalue
 			cx.PollAt(int64(j))
 			fnUpvals[j] = upvals[d.Index]
 		}
+		cx.FinishPollAt(int64(n))
 	}
 	return heap.NewModuleClosure(s, p, fnUpvals)
 }

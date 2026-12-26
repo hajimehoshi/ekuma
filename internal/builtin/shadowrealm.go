@@ -182,6 +182,7 @@ func wrappedFunction(cx *engine.ExecutionContext, this value.Value, args []value
 		cx.PollAt(int64(i))
 		wrappedArgs[i] = getWrappedValue(cx, targetRealm, caller, a)
 	}
+	cx.FinishPollAt(int64(len(args)))
 	wrappedThis := getWrappedValue(cx, targetRealm, caller, this)
 	var result value.Value
 	if _, ok := cx.Completion(func() {

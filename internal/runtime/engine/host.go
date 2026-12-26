@@ -141,20 +141,31 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return heap.Undefined
 	}
 	o := heap.ValueRawObject(v)
-	for i := int64(0); heap.ObjectClass(o) == heap.ClassProxy; i++ {
+	var i int64
+	for ; heap.ObjectClass(o) == heap.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := heap.ObjectExtState(o).(*heap.ProxyState)
 		if st.IsGlobal() {
 			// Shell globals are ordinary receivers for exception reporting.
 			if o == heap.ValueRawObject(v) {
+				if i >= execFastProtoWalkLimit {
+					cx.FinishPollAt(i + 1)
+				}
 				return heap.Undefined
 			}
+			i++
 			break
 		}
 		o = st.Target()
 		if o == nil {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i + 1)
+			}
 			return cx.NewString("null")
 		}
+	}
+	if i >= execFastProtoWalkLimit {
+		cx.FinishPollAt(i)
 	}
 	if o == heap.ValueRawObject(v) && heap.ObjectClass(o) != heap.ClassError {
 		return heap.Undefined

@@ -544,6 +544,7 @@ func mathMax(cx *engine.ExecutionContext, this value.Value, args []value.Value) 
 		}
 		r = max(r, v)
 	}
+	cx.FinishPollAt(int64(len(args)))
 	return value.Number(r)
 }
 
@@ -563,6 +564,7 @@ func mathMin(cx *engine.ExecutionContext, this value.Value, args []value.Value) 
 		}
 		r = min(r, v)
 	}
+	cx.FinishPollAt(int64(len(args)))
 	return value.Number(r)
 }
 
@@ -606,6 +608,7 @@ func mathHypot(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			sum = next
 		}
 	}
+	cx.FinishPollAt(int64(len(args)))
 	if inf {
 		return value.Number(math.Inf(1))
 	}

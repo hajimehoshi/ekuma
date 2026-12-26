@@ -468,14 +468,23 @@ func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bo
 				c = heap.RawObjectValue(b.Target())
 				continue
 			}
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i + 1)
+			}
 			return cx.OrdinaryHasInstance(c, v)
 		}
 		if method == defaultMethod && !heap.PollerInterrupted(&cx.space.Poller) {
+			if i >= execFastProtoWalkLimit {
+				cx.FinishPollAt(i + 1)
+			}
 			call := defaultHasInstanceCall{
 				method:   method,
 				receiver: heap.ValueRawObject(c),
 			}
 			return call.run(cx, v, site)
+		}
+		if i >= execFastProtoWalkLimit {
+			cx.FinishPollAt(i + 1)
 		}
 		return heap.ToBoolean(cx.Call(method, c, v))
 	}
@@ -926,9 +935,11 @@ func (cx *ExecutionContext) appendPrivateAccessor(elems []heap.ClassElement, key
 			if setter != nil {
 				elems[i].Setter = setter
 			}
+			cx.FinishPollAt(int64(i + 1))
 			return elems
 		}
 	}
+	cx.FinishPollAt(int64(len(elems)))
 	return append(elems, heap.ClassElement{
 		Kind:   bytecode.ElemAccessor,
 		Key:    key,
@@ -1003,9 +1014,11 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 				if e.Setter != nil {
 					fields[i].Setter = e.Setter
 				}
+				cx.FinishPollAt(int64(i + 1))
 				return
 			}
 		}
+		cx.FinishPollAt(int64(len(fields)))
 	}
 	heap.ObjectOwnFunction(ctor).AddField(e)
 }
@@ -1020,6 +1033,7 @@ func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 			cx.defineClassElement(this, e)
 		}
 	}
+	cx.FinishPollAt(int64(len(fields)))
 	for i := range fields {
 		cx.PollAt(int64(i))
 		switch e := &fields[i]; e.Kind {
@@ -1029,6 +1043,7 @@ func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 			cx.Call(e.Val, this)
 		}
 	}
+	cx.FinishPollAt(int64(len(fields)))
 }
 
 func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassElement) {
@@ -1197,6 +1212,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 		cx.PollAt(int64(i))
 		skip = append(skip, cx.ToPropertyKey(e))
 	}
+	cx.FinishPollAt(int64(len(excluded)))
 	ks := cx.OwnKeys(from)
 	reserved := false
 	if !heap.ObjectIsExotic(dst) {
@@ -1206,6 +1222,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 			cx.PollAt(int64(elems))
 			elems++
 		}
+		cx.FinishPollAt(int64(elems))
 		if len(ks)-elems > 0 {
 			heap.ObjectReserveSlots(dst, len(ks)-elems)
 			reserved = true
