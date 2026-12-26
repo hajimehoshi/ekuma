@@ -5059,8 +5059,8 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			})));
 			Object.preventExtensions(bytes);
 			assertRangeError("isFrozen", () => Object.isFrozen(bytes));
-			assertRangeError("sort", () => bytes.sort((a, b) => a - b));
-			assertRangeError("toSorted", () => bytes.toSorted((a, b) => a - b));
+			if (bytes.sort((a, b) => a - b).length !== 150) throw new Error("sort length");
+			if (bytes.toSorted((a, b) => a - b).length !== 150) throw new Error("toSorted length");
 			assertRangeError("filter", () => bytes.filter(() => true));
 			if (bytes.filter((_, i) => i < 140).length !== 140) throw new Error("filtered length");
 
