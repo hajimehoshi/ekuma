@@ -478,8 +478,9 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 
 func (ag *agent) resolveWaiterWith(poller poll.Poller, w *waiter, result wtf8.String) {
 	// Settling a waiter is an agent task. Its promise reactions use their own
-	// realms' microtask queues.
-	ag.jobs.enqueue(job{
+	// realms' microtask queues. Enqueue without polling so w is removed from
+	// asyncWaiters before any interruption can unwind.
+	ag.jobs.enqueue(nil, job{
 		kind:     jobResolve,
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
@@ -513,6 +514,7 @@ func (ag *agent) receiveNotificationsWith(poller poll.Poller) {
 			}
 		}
 		pacer.Step(poller)
+		ag.jobs.beforeEnqueue(poller)
 		w := ag.pendingNotifications
 		ag.pendingNotifications = w.Data.mailboxNext
 		w.Data.mailboxNext = nil

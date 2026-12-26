@@ -32,8 +32,11 @@ func (q *ShiftQueue[T]) Front() *T {
 	return &q.buf[q.head]
 }
 
-// Push appends v to the back of q.
-func (q *ShiftQueue[T]) Push(v T) {
+// Push appends v to the back of q, charging p before the backing slice grows.
+func (q *ShiftQueue[T]) Push(p Poller, v T) {
+	if len(q.buf) == cap(q.buf) {
+		BeforeAllocFor[T](p, max(1, cap(q.buf)*2))
+	}
 	q.buf = append(q.buf, v)
 }
 

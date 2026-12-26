@@ -746,6 +746,9 @@ func (cx *ExecutionContext) addReaction(p *heap.Object, r *pendingReaction) int 
 	d := promiseOf(p)
 	switch d.state {
 	case promisePending:
+		if len(d.reactions) == cap(d.reactions) {
+			poll.BeforeAllocFor[pendingReaction](cx, max(1, cap(d.reactions)*2))
+		}
 		if r.handle != nil {
 			r.handle.data = weak.Make(d)
 			r.handle.index = len(d.reactions)
@@ -1026,7 +1029,7 @@ func (cx *ExecutionContext) awaitValue(v heap.Value, action reactionAction) {
 // the unhandled rejections, which notifyRejectedPromises reports.
 func (ag *agent) hostPromiseRejectionTracker(p *heap.Object, handle bool) {
 	if !handle {
-		ag.rejections.add(p)
+		ag.rejections.add(ag, p)
 		return
 	}
 	ag.rejections.remove(ag, p)
@@ -1097,7 +1100,21 @@ func (t *rejectionTracker) setNotify(f unhandledRejectionFunc) {
 	}
 }
 
-func (t *rejectionTracker) add(p *heap.Object) {
+func (t *rejectionTracker) add(poller poll.Poller, p *heap.Object) {
+	if len(t.promises) == cap(t.promises) {
+		poll.BeforeAllocFor[*heap.Object](poller, max(1, cap(t.promises)*2))
+	}
+	if t.index != nil {
+		poll.BeforeAllocFor[struct {
+			key   *heap.Object
+			value int
+		}](poller, 1)
+	} else if len(t.promises) == smallRejections {
+		poll.BeforeAllocFor[struct {
+			key   *heap.Object
+			value int
+		}](poller, smallRejections+1)
+	}
 	idx := len(t.promises)
 	t.promises = append(t.promises, p)
 	t.live++
@@ -1239,8 +1256,14 @@ func (q *jobQueue) isEmpty() bool {
 	return q.jobs.IsEmpty()
 }
 
-func (q *jobQueue) enqueue(j job) {
-	q.jobs.Push(j)
+func (q *jobQueue) beforeEnqueue(poller poll.Poller) {
+	if q.jobs.Len() == q.jobs.BackingCap() {
+		poll.BeforeAllocFor[job](poller, max(1, q.jobs.BackingCap()*2))
+	}
+}
+
+func (q *jobQueue) enqueue(poller poll.Poller, j job) {
+	q.jobs.Push(poller, j)
 }
 
 // dequeue removes and returns the oldest job. The queue must not be empty.
@@ -1264,7 +1287,7 @@ func (ag *agent) enqueuePromiseJob(j job) {
 	if j.env.hasDetachedGlobal() {
 		return
 	}
-	ag.jobs.enqueue(j)
+	ag.jobs.enqueue(ag, j)
 }
 
 // QueueMicrotask queues a call to callback with no arguments and reports an exception
@@ -1277,7 +1300,7 @@ func (cx *ExecutionContext) QueueMicrotask(callback heap.Value) {
 	if cx.hasDetachedGlobal(cx.realm) {
 		return
 	}
-	cx.jobs.enqueue(job{
+	cx.jobs.enqueue(cx, job{
 		kind:     jobCallback,
 		env:      cx.contextJobEnvelope(CreationContext(heap.ValueRawObject(callback))),
 		callback: heap.ValueRawObject(callback),

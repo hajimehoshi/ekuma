@@ -24,7 +24,7 @@ func TestShiftQueueFIFOAndIdleRelease(t *testing.T) {
 
 	// Small queue keeps idle buffer when drained (cap <= maxIdle).
 	for i := range 8 {
-		q.Push(i)
+		q.Push(nil, i)
 	}
 	if got := *q.Front(); got != 0 {
 		t.Errorf("Front = %d, want 0", got)
@@ -44,7 +44,7 @@ func TestShiftQueueFIFOAndIdleRelease(t *testing.T) {
 
 	// Oversized queue releases backing buffer when drained.
 	for i := range 128 {
-		q.Push(i)
+		q.Push(nil, i)
 	}
 	for i := range 128 {
 		v, ok := q.Pop(nil, 16)
@@ -65,7 +65,7 @@ func TestShiftQueueCompactAndShrink(t *testing.T) {
 
 	// Push 256 elements, pop 240 leaving 16 (< cap/4): triggers shrink reallocation.
 	for i := range 256 {
-		q.Push(i)
+		q.Push(nil, i)
 	}
 	for i := range 240 {
 		v, ok := q.Pop(nil, maxIdle)
@@ -94,8 +94,8 @@ func TestShiftQueueZeroesPoppedForGC(t *testing.T) {
 	var q poll.ShiftQueue[*payload]
 	first := &payload{}
 	wp := weak.Make(first)
-	q.Push(first)
-	q.Push(&payload{})
+	q.Push(nil, first)
+	q.Push(nil, &payload{})
 	first = nil
 
 	v, ok := q.Pop(nil, 16)

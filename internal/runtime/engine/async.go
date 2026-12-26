@@ -29,8 +29,8 @@ func (a *asyncState) front() *asyncGeneratorRequest {
 	return a.queue.Front()
 }
 
-func (a *asyncState) enqueue(r asyncGeneratorRequest) {
-	a.queue.Push(r)
+func (a *asyncState) enqueue(cx *ExecutionContext, r asyncGeneratorRequest) {
+	a.queue.Push(cx, r)
 }
 
 func (a *asyncState) dequeue(cx *ExecutionContext) asyncGeneratorRequest {
@@ -330,7 +330,7 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen heap.Value, mode ResumeMode
 	if state == asyncGenSuspendedStart || state == asyncGenSuspendedYield || (state == asyncGenDrainingQueue && mode == ResumeNext) {
 		queuedValue = heap.Undefined
 	}
-	a.enqueue(asyncGeneratorRequest{
+	a.enqueue(cx, asyncGeneratorRequest{
 		mode:       mode,
 		value:      queuedValue,
 		capability: c,
