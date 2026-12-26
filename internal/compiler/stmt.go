@@ -588,7 +588,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 			} else {
 				v = f.immediateOperand(s.Arg)
 			}
-			f.tails = f.tails[:0]
+			f.clearTails()
 			if awaits {
 				f.emit(bytecode.OpAwait, v, v, 0)
 			}
@@ -1419,6 +1419,34 @@ func (f *fn) canTailCall() bool {
 	return true
 }
 
+func (f *fn) addTail(e ast.Expr) {
+	if f.tailSet != nil {
+		f.tailSet[e] = struct{}{}
+		return
+	}
+	f.tails = append(f.tails, e)
+	if len(f.tails) >= 8 {
+		f.tailSet = make(map[ast.Expr]struct{}, 16)
+		//ekuma:bounded-loop linear scan and map promotion only run while tailSet is nil with at most 8 entries
+		for i, t := range f.tails {
+			f.tailSet[t] = struct{}{}
+			f.tails[i] = nil
+		}
+		f.tails = f.tails[:0]
+	}
+}
+
+func (f *fn) clearTails() {
+	f.tailSet = nil
+	if len(f.tails) > 0 {
+		//ekuma:bounded-loop tails holds at most 8 entries before promoting to tailSet
+		for i := range f.tails {
+			f.tails[i] = nil
+		}
+		f.tails = f.tails[:0]
+	}
+}
+
 // markTails records the calls in tail position of e, an expression in tail position.
 func (f *fn) markTails(e ast.Expr) {
 	for {
@@ -1426,11 +1454,11 @@ func (f *fn) markTails(e ast.Expr) {
 		switch n := e.(type) {
 		case *ast.CallExpr:
 			if _, ok := n.Callee.(*ast.SuperExpr); !ok {
-				f.tails = append(f.tails, n)
+				f.addTail(n)
 			}
 			return
 		case *ast.TaggedTemplate:
-			f.tails = append(f.tails, n)
+			f.addTail(n)
 			return
 		case *ast.CondExpr:
 			f.markTails(n.Consequent)
@@ -1441,7 +1469,7 @@ func (f *fn) markTails(e ast.Expr) {
 			e = n.Exprs[len(n.Exprs)-1]
 		case *ast.OptionalChain:
 			if c, ok := n.Expr.(*ast.CallExpr); ok {
-				f.tails = append(f.tails, c)
+				f.addTail(c)
 			}
 			return
 		default:
@@ -1452,6 +1480,10 @@ func (f *fn) markTails(e ast.Expr) {
 
 // isTail reports whether the call e is in tail position.
 func (f *fn) isTail(e ast.Expr) bool {
-	//ekuma:bounded-stdlib checks small tail-position expression list
+	if f.tailSet != nil {
+		_, ok := f.tailSet[e]
+		return ok
+	}
+	//ekuma:bounded-stdlib tails holds at most 8 entries before promoting to tailSet
 	return len(f.tails) > 0 && slices.Contains(f.tails, e)
 }

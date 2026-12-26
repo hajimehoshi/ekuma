@@ -644,7 +644,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				f.markTails(node.ExprBody)
 			}
 			f.expr(node.ExprBody, t)
-			f.tails = f.tails[:0]
+			f.clearTails()
 		}
 		f.emit(bytecode.OpReturn, t, 0, 0)
 		f.free(mark)

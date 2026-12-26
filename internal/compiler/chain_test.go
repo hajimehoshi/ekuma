@@ -7,8 +7,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -253,6 +255,65 @@ func TestWalkBinaryLogicalChainsPoll(t *testing.T) {
 			}()
 			if !cancelled {
 				t.Errorf("compilation of %d %d-link %s chain(s) did not cancel via poll (polls=%d)", chains, links, tc.name, polls)
+			}
+		})
+	}
+}
+
+func TestStrictConditionalTailCallChainPolls(t *testing.T) {
+	links := 50000
+	if limits.SmallAddressSpace {
+		links = 2500
+	}
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		suffix string
+	}{
+		{
+			name:   "ReturnStmt",
+			prefix: `"use strict"; function f(a, g) { return `,
+			suffix: `g(); }`,
+		},
+		{
+			name:   "ArrowExprBody",
+			prefix: `"use strict"; const f = (a, g) => `,
+			suffix: `g();`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString(tc.prefix)
+			for range links {
+				b.WriteString("a?g():")
+			}
+			b.WriteString(tc.suffix)
+
+			prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var polls int
+			var maxGap time.Duration
+			last := time.Now()
+			if _, err := compiler.CompileScript(poll.Func(func() {
+				now := time.Now()
+				if gap := now.Sub(last); gap > maxGap {
+					maxGap = gap
+				}
+				last = now
+				polls++
+			}), prog, "tailchain.js"); err != nil {
+				t.Fatal(err)
+			}
+			if gap := time.Since(last); gap > maxGap {
+				maxGap = gap
+			}
+			if polls == 0 && !limits.SmallAddressSpace {
+				t.Errorf("expected poll callback to be invoked during compilation of %d-branch strict conditional chain", links)
+			}
+			if !limits.SmallAddressSpace && maxGap > 500*time.Millisecond {
+				t.Errorf("unpolled compilation gap = %v, want <= 500ms (polls=%d)", maxGap, polls)
 			}
 		})
 	}

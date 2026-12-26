@@ -393,7 +393,9 @@ type fn struct {
 	catchDepth int
 
 	// tails are the calls in tail position of the expression being compiled.
-	tails []ast.Expr
+	// Once an expression has more than 8 tail calls, tailSet holds them for O(1) lookup.
+	tails   []ast.Expr
+	tailSet map[ast.Expr]struct{}
 
 	// appendRegs holds the registers of the bindings that have appended set, and appendBindings
 	// the bindings.
