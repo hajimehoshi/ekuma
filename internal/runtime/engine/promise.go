@@ -1257,9 +1257,7 @@ func (q *jobQueue) isEmpty() bool {
 }
 
 func (q *jobQueue) beforeEnqueue(poller poll.Poller) {
-	if q.jobs.Len() == q.jobs.BackingCap() {
-		poll.BeforeAllocFor[job](poller, max(1, q.jobs.BackingCap()*2))
-	}
+	q.jobs.BeforePush(poller)
 }
 
 func (q *jobQueue) enqueue(poller poll.Poller, j job) {

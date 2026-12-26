@@ -114,3 +114,79 @@ func TestShiftQueueZeroesPoppedForGC(t *testing.T) {
 		t.Error("popped element was not cleared for GC")
 	}
 }
+
+type recordingPoller struct {
+	polls      int
+	charged    int
+	panicOnUse bool
+}
+
+func (p *recordingPoller) Poll() {
+	p.polls++
+	if p.panicOnUse {
+		panic("interrupted")
+	}
+}
+
+func (p *recordingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	if p.panicOnUse {
+		panic("interrupted")
+	}
+}
+
+func TestShiftQueueBeforePushWithHead(t *testing.T) {
+	t.Parallel()
+
+	var q poll.ShiftQueue[int]
+	// Fill backing slice to capacity (len(buf) == cap(buf) == 8).
+	for i := range 8 {
+		q.Push(nil, i)
+	}
+	if q.Len() != q.BackingCap() {
+		t.Fatalf("setup: Len() = %d, BackingCap() = %d, want equal", q.Len(), q.BackingCap())
+	}
+
+	// Pop one element without compacting so head > 0 while len(buf) == cap(buf).
+	if v, ok := q.Pop(nil, 16); !ok || v != 0 {
+		t.Fatalf("Pop() = (%d, %v), want (0, true)", v, ok)
+	}
+	if q.Len() >= q.BackingCap() {
+		t.Fatalf("setup: Len() = %d, BackingCap() = %d, want Len() < BackingCap()", q.Len(), q.BackingCap())
+	}
+
+	var p recordingPoller
+	q.BeforePush(&p)
+	if p.charged == 0 && p.polls == 0 {
+		t.Errorf("BeforePush did not charge or poll when head > 0 and len(buf) == cap(buf)")
+	}
+
+	// Interrupting during Push must not mutate q.
+	interruptPoller := recordingPoller{
+		panicOnUse: true,
+	}
+	lenBefore := q.Len()
+	var panicked bool
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		q.Push(&interruptPoller, 99)
+	}()
+	if !panicked {
+		t.Error("Push did not panic on interrupting poller")
+	}
+	if q.Len() != lenBefore {
+		t.Errorf("Len() after interrupted Push = %d, want %d", q.Len(), lenBefore)
+	}
+
+	// After growing, len(buf) < cap(buf), so BeforePush does not charge or poll.
+	q.Push(nil, 8)
+	p = recordingPoller{}
+	q.BeforePush(&p)
+	if p.charged != 0 || p.polls != 0 {
+		t.Errorf("BeforePush charged=%d polls=%d when backing slice has spare capacity, want 0", p.charged, p.polls)
+	}
+}
