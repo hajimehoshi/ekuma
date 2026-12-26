@@ -33,6 +33,14 @@ func (m *PeakMap[K, V]) Has(k K) bool {
 	return ok
 }
 
+// BeforeSet charges p for inserting an entry into m.
+func (m *PeakMap[K, V]) BeforeSet(p Poller) {
+	BeforeAllocFor[struct {
+		key   K
+		value V
+	}](p, 1)
+}
+
 // Set associates v with k in m.
 func (m *PeakMap[K, V]) Set(k K, v V) {
 	if m.m == nil {

@@ -434,31 +434,56 @@ func FinalizationRegistryData(v heap.Value) *FinalizationRegistry {
 // CanBeHeldWeakly holds.
 func (r *FinalizationRegistry) Register(poller poll.Poller, target, held, token heap.Value) {
 	r.queue.drainDeadTokens(poller)
-	r.lastID++
-	id := r.lastID
 	targetObj := heap.ValueRawObject(target)
 	tw := weak.Make(targetObj)
+	var tokenObj *heap.Object
+	var w weak.Pointer[heap.Object]
+	var ids []uint64
+	var tokenExists bool
+	if !token.IsUndefined() {
+		tokenObj = heap.ValueRawObject(token)
+		w = weak.Make(tokenObj)
+		ids, tokenExists = r.tokens.Get(w)
+	}
+	tids, targetExists := r.targets.Get(tw)
+
+	// Charge potential allocations before mutating r so an interruption leaves r unchanged.
+	poll.BeforeAllocFor[finalizationCell](poller, 1)
+	if !token.IsUndefined() {
+		if len(ids) == cap(ids) {
+			poll.BeforeAllocFor[uint64](poller, max(1, cap(ids)*2))
+		}
+		if !tokenExists {
+			r.tokens.BeforeSet(poller)
+		}
+	}
+	if len(tids) == cap(tids) {
+		poll.BeforeAllocFor[uint64](poller, max(1, cap(tids)*2))
+	}
+	if !targetExists {
+		r.targets.BeforeSet(poller)
+	}
+	r.cells.BeforeSet(poller)
+
+	r.lastID++
+	id := r.lastID
 	c := &finalizationCell{
 		target: tw,
 		held:   held,
 	}
 	q := r.queue
 	if !token.IsUndefined() {
-		tokenObj := heap.ValueRawObject(token)
-		w := weak.Make(tokenObj)
 		c.token = w
 		c.hasToken = true
-		ids, exists := r.tokens.Get(w)
 		c.tokenIndex = len(ids)
 		r.tokens.Set(w, append(ids, id))
-		if !exists {
+		if !tokenExists {
 			q.addToken(tokenObj, w, r.cleanups)
 		}
 	}
-	tids, exists := r.targets.Get(tw)
 	c.targetIndex = len(tids)
 	r.targets.Set(tw, append(tids, id))
-	if !exists {
+	if !targetExists {
 		q.addTarget(targetObj, tw, r.cleanups)
 	}
 	r.cells.Set(id, c)
