@@ -29,9 +29,10 @@ type WeakTable struct {
 type weakTableKeys struct {
 	mu sync.Mutex
 
-	table   weak.Pointer[WeakTable]
-	entries map[weak.Pointer[weakEntries]]struct{}
-	sweepAt int
+	table      weak.Pointer[WeakTable]
+	entries    map[weak.Pointer[weakEntries]]struct{}
+	sweepAt    int
+	sweepEpoch uint32
 
 	// room is the largest number of entries that a check has seen since entries was made, or the
 	// size that a shrink made entries with if that is larger.
@@ -112,6 +113,13 @@ func currentGCEpochLocked() uint32 {
 	return ep
 }
 
+// gcCyclesElapsed reports whether at least two completed GC cycles have elapsed since lastEpoch,
+// returning the current GC epoch.
+func gcCyclesElapsed(lastEpoch uint32) (uint32, bool) {
+	ep := currentGCEpoch()
+	return ep, ep-lastEpoch >= 2
+}
+
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
 // only room that it has not needed for a whole cycle of garbage collection.
 type weakUsage struct {
@@ -133,8 +141,8 @@ func (u *weakUsage) inserted() bool {
 // committed check, returning the insertions since that check and the current GC epoch without
 // mutating u.
 func (u *weakUsage) peekRecentInserts() (recent int, epoch uint32, ok bool) {
-	epoch = currentGCEpoch()
-	if epoch-u.checked < 2 {
+	epoch, ok = gcCyclesElapsed(u.checked)
+	if !ok {
 		return 0, 0, false
 	}
 	return u.inserts, epoch, true
@@ -155,9 +163,10 @@ func objectPoller(o *Object) *Poller {
 func (t *WeakTable) addKeyEntry(w weak.Pointer[weakEntries]) (needSweep, needCheck bool) {
 	if t.keys == nil {
 		t.keys = &weakTableKeys{
-			table:   t.self,
-			entries: make(map[weak.Pointer[weakEntries]]struct{}),
-			sweepAt: minWeakSweep,
+			table:      t.self,
+			entries:    make(map[weak.Pointer[weakEntries]]struct{}),
+			sweepAt:    minWeakSweep,
+			sweepEpoch: currentGCEpoch(),
 		}
 		runtime.AddCleanup(t, (*weakTableKeys).clear, t.keys)
 	}
@@ -180,7 +189,11 @@ func (keys *weakTableKeys) maintain(p *Poller, needSweep, needCheck bool) {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
 	if needSweep && len(keys.entries) >= keys.sweepAt {
-		keys.sweep(p)
+		if ep, ok := gcCyclesElapsed(keys.sweepEpoch); ok {
+			keys.sweep(p, ep)
+		} else {
+			keys.sweepAt = max(minWeakSweep, 2*len(keys.entries))
+		}
 	}
 	if needCheck {
 		keys.check(p)
@@ -211,7 +224,7 @@ func (keys *weakTableKeys) shrink(p *Poller) {
 }
 
 // sweep drops the stores of collected keys. keys.mu must be held.
-func (keys *weakTableKeys) sweep(p *Poller) {
+func (keys *weakTableKeys) sweep(p *Poller, ep uint32) {
 	var pacer poll.Pacer
 	for key := range keys.entries {
 		if p != nil {
@@ -221,6 +234,7 @@ func (keys *weakTableKeys) sweep(p *Poller) {
 			delete(keys.entries, key)
 		}
 	}
+	keys.sweepEpoch = ep
 	keys.sweepAt = max(minWeakSweep, 2*len(keys.entries))
 }
 
@@ -245,7 +259,9 @@ func (keys *weakTableKeys) check(p *Poller) {
 		keys.room = room
 		return
 	}
-	keys.sweep(p)
+	if epoch-keys.sweepEpoch >= 2 {
+		keys.sweep(p, epoch)
+	}
 	if need := len(keys.entries) + recent; weakMapOversized(need, room) {
 		keys.entries = shrunk(p, keys.entries, need)
 		keys.room = need
@@ -356,11 +372,12 @@ func (w *weakEntries) shrinkRest(p *Poller) {
 type weakPrims struct {
 	// slots holds one-based indices into the entries. A zero slot is empty.
 	// Deleted entries keep their slot until reuse or a rebuild.
-	slots   []int
-	blocks  [][]weakPrimEntry
-	count   int // Includes deleted entries and collected keys until rebuild.
-	deleted int // The deleted entries among count.
-	usage   weakUsage
+	slots      []int
+	blocks     [][]weakPrimEntry
+	count      int // Includes deleted entries and collected keys until rebuild.
+	deleted    int // The deleted entries among count.
+	sweepEpoch uint32
+	usage      weakUsage
 }
 
 // minWeakPrimSlots is the smallest number of slots of a table's primitive entries.
@@ -448,19 +465,23 @@ func (p *weakPrims) probe(key weak.Pointer[Object], hash uint32) (int, bool) {
 	}
 }
 
-// rebuild drops the deleted entries and those of collected keys, and sizes the slots for the
-// entries that remain. When shrink is true, it also gives up the room beyond what the remaining
-// entries and recent insertions need.
-func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool) {
+// compact rewrites p into a fresh block and slot layout, dropping deleted entries and, when
+// sweepWeak is true, entries whose keys were collected.
+func (p *weakPrims) compact(poller *Poller, recent int, shrink, sweepWeak bool, sweepEpoch uint32) {
 	pp := asPoller(poller)
 	var pacer poll.Pacer
 	next := weakPrims{
-		usage: p.usage,
+		sweepEpoch: sweepEpoch,
+		usage:      p.usage,
 	}
 	for index := range p.count {
 		pacer.Step(pp)
 		entry := *p.at(index)
-		if entry.key.Value() == nil {
+		if sweepWeak {
+			if entry.key.Value() == nil {
+				continue
+			}
+		} else if entry.key == (weak.Pointer[Object]{}) {
 			continue
 		}
 		if bits.Len(uint(next.count>>weakPrimBlockShift)) == len(next.blocks) {
@@ -494,6 +515,13 @@ func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool) {
 	*p = next
 }
 
+// rebuild drops the deleted entries and those of collected keys, and sizes the slots for the
+// entries that remain. When shrink is true, it also gives up the room beyond what the remaining
+// entries and recent insertions need.
+func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool, ep uint32) {
+	p.compact(poller, recent, shrink, true, ep)
+}
+
 // sampledLive estimates the number of entries whose keys are alive from a few of them.
 func (p *weakPrims) sampledLive() int {
 	const samples = 8
@@ -523,62 +551,69 @@ func (p *weakPrims) check(poller *Poller) {
 		p.usage.commitRecentInserts(epoch)
 		return
 	}
-	if p.oversized(p.count-p.deleted+recent) || p.oversized(p.sampledLive()+recent) {
-		p.rebuild(poller, recent, true)
+	if epoch-p.sweepEpoch >= 2 {
+		if p.oversized(p.count-p.deleted+recent) || p.oversized(p.sampledLive()+recent) {
+			p.rebuild(poller, recent, true, epoch)
+		}
+	} else if p.oversized(p.count - p.deleted + recent) {
+		p.grow(poller, recent, true)
 	}
 	p.usage.commitRecentInserts(epoch)
 }
 
-// grow rehashes the entries into a larger slot array without sweeping weak keys.
-// Callers use it only for small tables with no deleted entries.
-func (p *weakPrims) grow() {
+// grow rehashes entries into appropriately sized slots without calling weak.Pointer.Value.
+func (p *weakPrims) grow(poller *Poller, recent int, shrink bool) {
+	if p.deleted != 0 || shrink {
+		p.compact(poller, recent, shrink, false, p.sweepEpoch)
+		return
+	}
+	pp := asPoller(poller)
 	size := 2 * len(p.slots)
 	if len(p.slots) <= 256 {
-		size = 4 * len(p.slots)
+		size = max(minWeakPrimSlots, 4*len(p.slots))
 	}
-	//ekuma:bounded-alloc small weak primitive tables below weakPrimPollThreshold
-	p.slots = make([]int, size)
+	slots := poll.MakeSlice[int](pp, size)
 	mask := size - 1
-	//ekuma:bounded-loop only called when len(p.slots) < 2048 and p.deleted == 0
+	var pacer poll.Pacer
 	for index := range p.count {
+		pacer.Step(pp)
 		entry := p.at(index)
 		//ekuma:bounded-narrow masked by uint32(len(slots)-1) where len(slots) is an int
 		slot := int(entry.hash) & mask
-		//ekuma:bounded-loop only called when len(p.slots) < 2048 and p.deleted == 0
-		for p.slots[slot] != 0 {
+		//ekuma:bounded-loop open-addressed hash probe over pointer-hashed weak keys at <= 50% load factor
+		for slots[slot] != 0 {
 			slot = (slot + 1) & mask
 		}
-		p.slots[slot] = index + 1
+		slots[slot] = index + 1
 	}
+	p.slots = slots
 }
 
 // prepareSet ensures p has room to store an entry for ex without mutating any existing entries.
 // It returns the target slot and whether ex is already present.
 func (p *weakPrims) prepareSet(poller *Poller, ex *weakExtra) (int, bool) {
 	if len(p.slots) == 0 {
-		p.rebuild(poller, 0, false)
+		slots := poll.MakeSlice[int](asPoller(poller), minWeakPrimSlots)
+		block := poll.MakeSlice[weakPrimEntry](asPoller(poller), 1<<weakPrimBlockShift)
+		p.slots = slots
+		p.blocks = append(p.blocks[:0], block)
+		p.sweepEpoch = currentGCEpoch()
+		slot, _ := p.probe(ex.key, ex.keyHash)
+		return slot, false
 	}
 	slot, found := p.probe(ex.key, ex.keyHash)
 	var usageEpoch uint32
 	var commitUsage bool
 	if !found && p.slots[slot] == 0 && p.count >= weakPrimRoom(len(p.slots)) {
-		if len(p.slots) < 2048 && p.deleted == 0 {
-			var block []weakPrimEntry
-			if index := p.count; bits.Len(uint(index>>weakPrimBlockShift)) == len(p.blocks) {
-				block = poll.MakeSlice[weakPrimEntry](asPoller(poller), max(1<<weakPrimBlockShift, index))
+		if ep, ok := gcCyclesElapsed(p.sweepEpoch); ok {
+			var recent int
+			if len(p.slots) > minShrinkWeakPrimSlots {
+				recent, usageEpoch, commitUsage = p.usage.peekRecentInserts()
 			}
-			p.grow()
-			if block != nil {
-				p.blocks = append(p.blocks, block)
-			}
-			slot, _ = p.probe(ex.key, ex.keyHash)
-			return slot, false
+			p.rebuild(poller, recent, commitUsage, ep)
+		} else {
+			p.grow(poller, 0, false)
 		}
-		var recent int
-		if len(p.slots) > minShrinkWeakPrimSlots {
-			recent, usageEpoch, commitUsage = p.usage.peekRecentInserts()
-		}
-		p.rebuild(poller, recent, commitUsage)
 		slot, _ = p.probe(ex.key, ex.keyHash)
 	}
 	if !found && p.slots[slot] == 0 {
@@ -652,7 +687,11 @@ func (t *WeakTable) deletePrimEntry(ex *weakExtra) (deleted, shouldShrink bool) 
 
 func (t *WeakTable) shrinkPrims(poller *Poller) {
 	if p := t.prims; p != nil && len(p.slots) > minShrinkWeakPrimSlots && p.oversized(p.count-p.deleted) {
-		p.rebuild(poller, 0, true)
+		if ep, ok := gcCyclesElapsed(p.sweepEpoch); ok {
+			p.rebuild(poller, 0, true, ep)
+		} else {
+			p.grow(poller, 0, true)
+		}
 		if len(p.slots) == 0 {
 			t.prims = nil
 		}
@@ -775,11 +814,12 @@ func (t *WeakTable) Set(k, v Value) {
 		return
 	}
 
-	// Prepare secondary primitive storage and charge overflow map inserts before any state
-	// mutation so a poll panic leaves w, t.prims, and t.keys untouched.
+	// Prepare secondary primitive storage and charge overflow and key-tracking map inserts before
+	// any state mutation so a poll panic leaves w, t.prims, and t.keys untouched.
 	var primSlot int
 	var primFound bool
-	if w.needsPrimSet(t.self) {
+	needsPrim, alreadyTracked := w.prepareSet(t.self)
+	if needsPrim {
 		if primitive {
 			ex := w.ensureExtra()
 			if ex.keyHash == 0 {
@@ -792,6 +832,9 @@ func (t *WeakTable) Set(k, v Value) {
 				value Value
 			}](asPoller(poller), 1)
 		}
+	}
+	if !primitive && !alreadyTracked {
+		poll.BeforeAllocFor[weak.Pointer[weakEntries]](asPoller(poller), 1)
 	}
 
 	// Commit all logical mutations across w, t.prims, and t.keys without polling.
@@ -828,13 +871,25 @@ func (t *WeakTable) Set(k, v Value) {
 	}
 }
 
-func (w *weakEntries) needsPrimSet(table weak.Pointer[WeakTable]) bool {
+func (w *weakEntries) prepareSet(table weak.Pointer[WeakTable]) (needsPrim, wasTracked bool) {
 	ex := w.extra
 	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
 		ex.mu.Lock()
 		defer ex.mu.Unlock()
 	}
-	return w.firstTable != table && w.firstTable != (weak.Pointer[WeakTable]{})
+	if w.firstTable == (weak.Pointer[WeakTable]{}) {
+		if table != (weak.Pointer[WeakTable]{}) && ex != nil && ex.rest != nil {
+			_, wasTracked = ex.rest[table]
+		}
+		return false, wasTracked
+	}
+	if w.firstTable == table {
+		return false, !isWeakPrimitive(w.first)
+	}
+	if table != (weak.Pointer[WeakTable]{}) && ex != nil && ex.rest != nil {
+		_, wasTracked = ex.rest[table]
+	}
+	return true, wasTracked
 }
 
 // setEntry updates w and t.prims without polling, reporting whether the previous value needed

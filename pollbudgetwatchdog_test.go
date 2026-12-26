@@ -2072,6 +2072,23 @@ func TestContainerAndListFormatPollBudget(t *testing.T) {
 			`,
 		},
 		{
+			name: "WeakMapSingleKeysGrowth",
+			setup: fmt.Sprintf(`
+				const N = %d;
+				const wm = new WeakMap();
+				const keys = new Array(N);
+				const v = {};
+				for (let i = 0; i < N; i++) {
+					keys[i] = {};
+				}
+			`, n),
+			code: `
+				for (let i = 0; i < N; i++) {
+					wm.set(keys[i], v);
+				}
+			`,
+		},
+		{
 			name: "PrivateShapePropertyGrowth",
 			setup: fmt.Sprintf(`
 				const N = %d;

@@ -1130,3 +1130,184 @@ func TestWeakTableSetOverflowNilPoller(t *testing.T) {
 	runtime.KeepAlive(t2)
 	runtime.KeepAlive(k)
 }
+
+func TestWeakTableKeysSweepNoShadingDeadValues(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	shape := heap.RealmObjectShape(r)
+	wm := heap.NewWeakTable()
+
+	// Deferring sweeps within the 2-GC-cycle window must raise sweepAt so inserts do not
+	// repeatedly enter the sweep path on every insertion.
+	const initial = 64
+	initialKeys := make([]heap.Value, initial)
+	for i := range initial {
+		k := heap.ObjectValue(heap.NewObject(shape))
+		initialKeys[i] = k
+		wm.Set(k, heap.ObjectValue(heap.NewObject(shape)))
+	}
+	if got := heap.WeakTableKeysSweepAtForTest(wm); got < initial {
+		t.Errorf("weakTableKeys.sweepAt after %d inserts = %d, want >= %d", initial, got, initial)
+	}
+
+	const deadCount = 32
+	deadVals := make([]weak.Pointer[heap.Object], deadCount)
+	func() {
+		for i := range deadCount {
+			k := heap.ObjectValue(heap.NewObject(shape))
+			v := heap.NewObject(shape)
+			wm.Set(k, heap.ObjectValue(v))
+			deadVals[i] = weak.Make(v)
+		}
+	}()
+
+	if runtime.GOARCH == "wasm" {
+		for range 8 {
+			runtime.GC()
+			for range 64 {
+				wm.Set(heap.ObjectValue(heap.NewObject(shape)), heap.ObjectValue(heap.NewObject(shape)))
+			}
+			allDead := true
+			for _, ref := range deadVals {
+				if ref.Value() != nil {
+					allDead = false
+					break
+				}
+			}
+			if allDead {
+				break
+			}
+		}
+	} else {
+		var cycles atomic.Int32
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for !stop.Load() {
+				runtime.GC()
+				cycles.Add(1)
+				runtime.Gosched()
+			}
+		})
+
+		for i := 0; cycles.Load() < 6; i++ {
+			wm.Set(heap.ObjectValue(heap.NewObject(shape)), heap.ObjectValue(heap.NewObject(shape)))
+			if i&63 == 0 {
+				runtime.Gosched()
+			}
+		}
+		stop.Store(true)
+		wg.Wait()
+	}
+
+	var alive int
+	for _, ref := range deadVals {
+		if ref.Value() != nil {
+			alive++
+		}
+	}
+	if alive != 0 {
+		t.Errorf("%d of %d dead WeakMap values were shaded by weakTableKeys.sweep during churn", alive, deadCount)
+	}
+
+	runtime.KeepAlive(wm)
+	runtime.KeepAlive(initialKeys)
+}
+
+func TestWeakPrimsRebuildNoShadingDeadKeys(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	shape := heap.RealmObjectShape(r)
+	first, table := heap.NewWeakTable(), heap.NewWeakTable()
+
+	// Grow table.prims past 2048 slots and create a deleted entry so both previous
+	// grow-bypass conditions (len(slots) >= 2048 and deleted > 0) are active.
+	const liveCount = 1600
+	liveKeys := make([]heap.Value, liveCount)
+	for i := range liveCount {
+		k := heap.ObjectValue(heap.NewObject(shape))
+		liveKeys[i] = k
+		first.Set(k, heap.Number(0))
+		table.Set(k, heap.Number(float64(i)))
+	}
+	delKey := heap.ObjectValue(heap.NewObject(shape))
+	first.Set(delKey, heap.Number(0))
+	table.Set(delKey, heap.Number(-1))
+	table.Delete(delKey)
+	if slots := heap.WeakTablePrimSlotsLenForTest(table); slots < 2048 {
+		t.Fatalf("weakPrims slots = %d, want >= 2048", slots)
+	}
+
+	const deadCount = 32
+	deadKeys := make([]weak.Pointer[heap.Object], deadCount)
+	func() {
+		for i := range deadCount {
+			kObj := heap.NewObject(shape)
+			k := heap.ObjectValue(kObj)
+			first.Set(k, heap.Number(0))
+			table.Set(k, heap.Number(float64(i)))
+			deadKeys[i] = weak.Make(kObj)
+		}
+	}()
+
+	if runtime.GOARCH == "wasm" {
+		for range 8 {
+			runtime.GC()
+			for i := range 64 {
+				k := heap.ObjectValue(heap.NewObject(shape))
+				first.Set(k, heap.Number(0))
+				table.Set(k, heap.Number(float64(i)))
+			}
+			allDead := true
+			for _, ref := range deadKeys {
+				if ref.Value() != nil {
+					allDead = false
+					break
+				}
+			}
+			if allDead {
+				break
+			}
+		}
+	} else {
+		var cycles atomic.Int32
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for !stop.Load() {
+				runtime.GC()
+				cycles.Add(1)
+				runtime.Gosched()
+			}
+		})
+
+		for i := 0; cycles.Load() < 6; i++ {
+			k := heap.ObjectValue(heap.NewObject(shape))
+			first.Set(k, heap.Number(0))
+			table.Set(k, heap.Number(float64(i)))
+			if i&63 == 0 {
+				runtime.Gosched()
+			}
+		}
+		stop.Store(true)
+		wg.Wait()
+	}
+
+	var alive int
+	for _, ref := range deadKeys {
+		if ref.Value() != nil {
+			alive++
+		}
+	}
+	if alive != 0 {
+		t.Errorf("%d of %d dead weakPrims keys were shaded by weakPrims.rebuild during churn", alive, deadCount)
+	}
+	for i, k := range liveKeys {
+		if got, ok := table.Get(k); !ok || got.Number() != float64(i) {
+			t.Errorf("table.Get(liveKeys[%d]) = (%v, %v), want (%v, true)", i, got, ok, float64(i))
+			break
+		}
+	}
+
+	runtime.KeepAlive(first)
+	runtime.KeepAlive(table)
+	runtime.KeepAlive(liveKeys)
+}

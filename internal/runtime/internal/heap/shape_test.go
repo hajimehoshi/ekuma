@@ -519,3 +519,71 @@ func TestRecordSamplePeakNoShadingDeadAncestorSample(t *testing.T) {
 	runtime.KeepAlive(s3)
 	runtime.KeepAlive(live)
 }
+
+func TestCheckExtraSlotsNoShadingDeadTransitions(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	root := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+
+	// Keep one live transition so root.extraSlots remains > 0 across refreshes.
+	liveSym := r.NewSymbol("live_transition", false)
+	liveChild := root.With(liveSym, heap.FlagsData)
+
+	// Ensure at least one completed GC cycle so the initial zero extraEpoch can advance.
+	runtime.GC()
+	for range 256 {
+		_ = heap.NewInstance(root)
+	}
+	if got := heap.ShapeExtraEpochForTest(root); got == 0 {
+		t.Error("root.extraEpoch = 0 after checkExtraSlots with extraSlots > 0, want non-zero")
+	}
+
+	var deadSymRef weak.Pointer[heap.Object]
+	var deadShapeRef weak.Pointer[heap.Shape]
+	func() {
+		sym := r.NewSymbol("dead_transition", false)
+		child := root.With(sym, heap.FlagsData)
+		deadSymRef = weak.Make(sym)
+		deadShapeRef = weak.Make(child)
+	}()
+
+	if runtime.GOARCH == "wasm" {
+		for range 8 {
+			runtime.GC()
+			for range 512 {
+				_ = heap.NewInstance(root)
+			}
+			if deadSymRef.Value() == nil && deadShapeRef.Value() == nil {
+				break
+			}
+		}
+	} else {
+		var cycles atomic.Int32
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for !stop.Load() {
+				runtime.GC()
+				cycles.Add(1)
+				runtime.Gosched()
+			}
+		})
+
+		for i := 0; cycles.Load() < 6; i++ {
+			_ = heap.NewInstance(root)
+			if i&255 == 0 {
+				runtime.Gosched()
+			}
+		}
+		stop.Store(true)
+		wg.Wait()
+	}
+
+	if deadShapeRef.Value() != nil || deadSymRef.Value() != nil {
+		t.Errorf("dead transition was shaded by checkExtraSlots (shapeAlive=%v, symAlive=%v)",
+			deadShapeRef.Value() != nil, deadSymRef.Value() != nil)
+	}
+
+	runtime.KeepAlive(root)
+	runtime.KeepAlive(liveSym)
+	runtime.KeepAlive(liveChild)
+}

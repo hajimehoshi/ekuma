@@ -314,6 +314,21 @@ func WeakTableKeysRoomForTest(t *WeakTable) int {
 	return t.keys.room
 }
 
+// WeakTableKeysSweepAtForTest returns t.keys.sweepAt (or 0 if t.keys is nil).
+func WeakTableKeysSweepAtForTest(t *WeakTable) int {
+	if t.keys == nil {
+		return 0
+	}
+	t.keys.mu.Lock()
+	defer t.keys.mu.Unlock()
+	return t.keys.sweepAt
+}
+
+// ShapeExtraEpochForTest returns s.extraEpoch.
+func ShapeExtraEpochForTest(s *Shape) uint32 {
+	return s.extraEpoch
+}
+
 // WeakTablePrimSlotsLenForTest returns len(t.prims.slots) (or 0 if t.prims is nil).
 func WeakTablePrimSlotsLenForTest(t *WeakTable) int {
 	if t.prims == nil {

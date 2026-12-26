@@ -644,16 +644,13 @@ func (s *Shape) checkExtraSlots() bool {
 		s.extraEpoch = currentGCEpoch()
 		return false
 	}
-	ep := currentGCEpoch()
-	if ep == s.extraEpoch {
+	ep, ok := gcCyclesElapsed(s.extraEpoch)
+	if !ok {
 		return false
 	}
 	s.refreshExtraSlots()
-	if s.extraSlots == 0 {
-		s.extraEpoch = ep
-		return false
-	}
-	return true
+	s.extraEpoch = ep
+	return s.extraSlots > 0
 }
 
 // refreshExtraSlots recomputes extraSlots by walking live transitions from s.
