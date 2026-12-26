@@ -34,7 +34,7 @@
   },
   {
     "outcome": "fail",
-    "reason": "Ekuma follows ECMA-402 ResolvePlural and rounds the full input. V8 rounds the scaled significand and uses the scientific exponent for CLDR's compact exponent operand.",
+    "reason": "Ekuma follows CLDR and sets the compact-exponent operand e only for compact notation. V8 passes scientific and engineering exponents into operand e, causing French and Spanish e != 0..5 rules to return \"many\" for values like 1.5e6 and 1e-1.",
     "paths": [
       "test/intl/plural-rules/select.js"
     ]
@@ -58,7 +58,7 @@
   },
   {
     "outcome": "fail",
-    "reason": "Ekuma follows the Intl Era and MonthCode rule mapping islamic to islamic-tbla. Its epoch is 0622-07-18 (1 Muharram 1 AH), so July 17 is 29 Dhu al-Hijjah 1 BH. V8 expects 30 Dhu al-Hijjah 0 AH. V8 expects both dates for islamic-rgsa too. Ekuma drops that unsupported extension and formats July 17 and 18 in the default Gregorian calendar for ar.",
+    "reason": "Ekuma follows the Intl Era and MonthCode rule mapping islamic to islamic-tbla. Its epoch is 0622-07-18 (1 Muharram 1 AH), so July 17 is 29 Dhu al-Hijjah 1 BH. V8 expects 29 Dhu al-Hijjah 0 AH.",
     "paths": [
       "test/intl/regress-10527.js"
     ]
