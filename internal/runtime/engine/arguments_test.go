@@ -365,6 +365,15 @@ func TestDefineMappedArgumentPollInterrupt(t *testing.T) {
 	`, params, n-1, n))
 	o := heap.ValueRawObject(v)
 
+	defineProp := cx.Get(
+		cx.Get(heap.RealmGlobal(engine.RealmPartOf(cx)), heap.NamedKey(cx.Intern("Object"))).Object(),
+		heap.NamedKey(cx.Intern("defineProperty")),
+	).Object()
+	desc := cx.NewPlainObject()
+	cx.Define(desc.Object(), cx.Intern("value"), heap.Number(99), heap.FlagsData)
+	cx.Define(desc.Object(), cx.Intern("writable"), heap.False, heap.FlagsData)
+	engine.EnsureStackForTest(cx, 1)
+
 	poller := engine.PollerOf(cx)
 	cause := errors.New("test defineMappedArgument poll interrupt")
 	heap.PollerResetAllocDebt(poller)
@@ -383,13 +392,6 @@ func TestDefineMappedArgumentPollInterrupt(t *testing.T) {
 				panic(r)
 			}
 		}()
-		defineProp := cx.Get(
-			cx.Get(heap.RealmGlobal(engine.RealmPartOf(cx)), heap.NamedKey(cx.Intern("Object"))).Object(),
-			heap.NamedKey(cx.Intern("defineProperty")),
-		).Object()
-		desc := cx.NewPlainObject()
-		cx.Define(desc.Object(), cx.Intern("value"), heap.Number(99), heap.FlagsData)
-		cx.Define(desc.Object(), cx.Intern("writable"), heap.False, heap.FlagsData)
 		cx.Call(defineProp, heap.Undefined, v, heap.Number(0), desc)
 	}()
 
