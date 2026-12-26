@@ -61,7 +61,8 @@ func asPoller(p *Poller) poll.Poller {
 
 // shrunk returns a copy of m with room for n entries.
 func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
-	c := M(poll.MakeMap[K, V](asPoller(p), n))
+	pp := asPoller(p)
+	c := M(poll.MakeMap[K, V](pp, n))
 	if len(m) <= poll.Interval || p == nil {
 		p.ChargeWork(len(m))
 		//ekuma:bounded-chunk maps.Copy only for len(m) <= poll.Interval or cleanup without a VM poller
@@ -70,9 +71,10 @@ func shrunk[M ~map[K]V, K comparable, V any](p *Poller, m M, n int) M {
 	}
 	var pacer poll.Pacer
 	for k, v := range m {
-		pacer.Step(p)
+		pacer.Step(pp)
 		c[k] = v
 	}
+	pacer.Flush(pp)
 	return c
 }
 
@@ -225,17 +227,17 @@ func (keys *weakTableKeys) shrink(p *Poller) {
 
 // sweep drops the stores of collected keys. keys.mu must be held.
 func (keys *weakTableKeys) sweep(p *Poller, ep uint32) {
+	pp := asPoller(p)
 	var pacer poll.Pacer
 	for key := range keys.entries {
-		if p != nil {
-			pacer.Step(p)
-		}
+		pacer.Step(pp)
 		if key.Value() == nil {
 			delete(keys.entries, key)
 		}
 	}
 	keys.sweepEpoch = ep
 	keys.sweepAt = max(minWeakSweep, 2*len(keys.entries))
+	pacer.Flush(pp)
 }
 
 // check moves the entries to a smaller map when neither they nor the recent insertions need
@@ -513,6 +515,7 @@ func (p *weakPrims) compact(poller *Poller, recent int, shrink, sweepWeak bool, 
 		next.slots[slot] = index + 1
 	}
 	*p = next
+	pacer.Flush(pp)
 }
 
 // rebuild drops the deleted entries and those of collected keys, and sizes the slots for the
@@ -587,6 +590,7 @@ func (p *weakPrims) grow(poller *Poller, recent int, shrink bool) {
 		slots[slot] = index + 1
 	}
 	p.slots = slots
+	pacer.Flush(pp)
 }
 
 // prepareSet ensures p has room to store an entry for ex without mutating any existing entries.
