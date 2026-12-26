@@ -380,6 +380,48 @@ func ExampleValue_SetHostData() {
 	// Output: 11,12,0,TypeError
 }
 
+func ExampleValue_ProxyTarget() {
+	ctx := context.Background()
+	var vm ekuma.VM
+	s, err := vm.ParseScript(ctx, "proxy.js", `(() => {
+		const target = { name: "Ekuma" };
+		const r = Proxy.revocable(target, {});
+		return { target, proxy: r.proxy, revoke: r.revoke };
+	})()`)
+	if err != nil {
+		panic(err)
+	}
+	v, err := s.Evaluate(ctx)
+	if err != nil {
+		panic(err)
+	}
+	orig, err := v.Get(ctx, "target")
+	if err != nil {
+		panic(err)
+	}
+	proxy, err := v.Get(ctx, "proxy")
+	if err != nil {
+		panic(err)
+	}
+	revoke, err := v.Get(ctx, "revoke")
+	if err != nil {
+		panic(err)
+	}
+
+	target, ok := proxy.ProxyTarget()
+	fmt.Println(proxy.IsProxy(), ok, target.Equal(orig))
+
+	if _, err := revoke.Invoke(ctx); err != nil {
+		panic(err)
+	}
+	target, ok = proxy.ProxyTarget()
+	fmt.Println(proxy.IsProxy(), ok, target.IsUndefined())
+
+	// Output:
+	// true true true
+	// true false true
+}
+
 func ExampleParseUnboundScript() {
 	s, err := ekuma.ParseUnboundScript(context.Background(), "greeting.js", `"Hello, " + name`)
 	if err != nil {

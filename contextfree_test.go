@@ -158,6 +158,14 @@ func TestContextFreeAPIsNoPollUnderPendingInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create Uint8Array: %v", err)
 	}
+	activeProxy, err := runScript(t.Context(), &vm, "proxy.js", `new Proxy({ ok: true }, {})`)
+	if err != nil {
+		t.Fatalf("create active proxy: %v", err)
+	}
+	revokedProxy, err := runScript(t.Context(), &vm, "revoked-proxy.js", `(() => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; })()`)
+	if err != nil {
+		t.Fatalf("create revoked proxy: %v", err)
+	}
 
 	// Capture an unformatted thrown Error so ScriptError.Error exercises lazy stack formatting.
 	_, thrownErr := runScript(t.Context(), &vm, "throw.js", `function boom() { throw new Error("kaboom"); } boom();`)
@@ -187,25 +195,29 @@ func TestContextFreeAPIsNoPollUnderPendingInterrupt(t *testing.T) {
 	}
 
 	var (
-		mapVal       ekuma.Value
-		realmVal     ekuma.Value
-		vmPromise    ekuma.Value
-		realmPromise ekuma.Value
-		vmBuf        ekuma.Value
-		realmBuf     ekuma.Value
-		boundScript  *ekuma.Script
-		boundModule  *ekuma.Module
-		synthMod     *ekuma.Module
-		defaultMod   *ekuma.Module
-		strOut       string
-		equalOut     bool
-		copiedToJS   int
-		copiedToGo   int
-		errText      string
-		promiseState ekuma.PromiseState
-		valType      ekuma.Type
-		setLocaleErr error
-		r            *ekuma.Realm
+		mapVal         ekuma.Value
+		realmVal       ekuma.Value
+		vmPromise      ekuma.Value
+		realmPromise   ekuma.Value
+		vmBuf          ekuma.Value
+		realmBuf       ekuma.Value
+		boundScript    *ekuma.Script
+		boundModule    *ekuma.Module
+		synthMod       *ekuma.Module
+		defaultMod     *ekuma.Module
+		strOut         string
+		equalOut       bool
+		copiedToJS     int
+		copiedToGo     int
+		errText        string
+		promiseState   ekuma.PromiseState
+		valType        ekuma.Type
+		activeIsProxy  bool
+		activeProxyOK  bool
+		revokedIsProxy bool
+		revokedProxyOK bool
+		setLocaleErr   error
+		r              *ekuma.Realm
 	)
 
 	cause := errors.New("pending interrupt")
@@ -240,6 +252,10 @@ func TestContextFreeAPIsNoPollUnderPendingInterrupt(t *testing.T) {
 		valType = mapVal.Type()
 		promiseState, _ = vmPromise.PromiseState()
 		_ = promiseState.String()
+		activeIsProxy = activeProxy.IsProxy()
+		_, activeProxyOK = activeProxy.ProxyTarget()
+		revokedIsProxy = revokedProxy.IsProxy()
+		_, revokedProxyOK = revokedProxy.ProxyTarget()
 		_ = valType.String()
 		_ = realmPromise.Type()
 		_ = realmBuf.Type()
@@ -261,6 +277,12 @@ func TestContextFreeAPIsNoPollUnderPendingInterrupt(t *testing.T) {
 	}
 	if promiseState != ekuma.PromisePending {
 		t.Errorf("PromiseState = %v, want PromisePending", promiseState)
+	}
+	if !activeIsProxy || !activeProxyOK {
+		t.Errorf("activeProxy IsProxy=%v ProxyTarget ok=%v, want true, true", activeIsProxy, activeProxyOK)
+	}
+	if !revokedIsProxy || revokedProxyOK {
+		t.Errorf("revokedProxy IsProxy=%v ProxyTarget ok=%v, want true, false", revokedIsProxy, revokedProxyOK)
 	}
 	if boundScript == nil || boundModule == nil || synthMod == nil || defaultMod == nil {
 		t.Errorf("expected non-nil bound/synthetic script and modules")
@@ -318,6 +340,22 @@ func TestUnusableVMInspection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	activeProxyTarget, err := runScript(ctx, &vm, "proxy-target", "({ ok: true })")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyCtor, err := vm.Global().Get(ctx, "Proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeProxy, err := proxyCtor.New(ctx, activeProxyTarget, vm.ValueOf(map[string]any{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedProxy, err := runScript(ctx, &vm, "revoked-proxy", `(() => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; })()`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cause := errors.New("host failure")
 	f := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		return nil, cause
@@ -357,6 +395,12 @@ func TestUnusableVMInspection(t *testing.T) {
 	}
 	if state, _ := p.PromiseState(); !p.IsPromise() || state != ekuma.PromisePending {
 		t.Errorf("promise state = %v, want pending", state)
+	}
+	if target, ok := activeProxy.ProxyTarget(); !activeProxy.IsProxy() || !ok || !target.Equal(activeProxyTarget) {
+		t.Errorf("active proxy inspection failed: IsProxy=%v ok=%v", activeProxy.IsProxy(), ok)
+	}
+	if target, ok := revokedProxy.ProxyTarget(); !revokedProxy.IsProxy() || ok || !target.IsUndefined() {
+		t.Errorf("revoked proxy inspection failed: IsProxy=%v ok=%v target=%v", revokedProxy.IsProxy(), ok, target)
 	}
 	var dst [1]byte
 	if ekuma.CopyBytesToJS(bytes, []byte{7}) != 1 || ekuma.CopyBytesToGo(dst[:], bytes) != 1 || dst[0] != 7 {

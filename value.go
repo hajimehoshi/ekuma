@@ -577,6 +577,34 @@ func (v Value) PromiseState() (PromiseState, Value) {
 	return PromisePending, Value{}
 }
 
+// IsProxy reports whether v is a Proxy object, including a revoked Proxy.
+// It runs no JavaScript.
+func (v Value) IsProxy() bool {
+	v.owner().checkReentry()
+	return engine.IsProxy(v.value)
+}
+
+// ProxyTarget returns the target of the Proxy v and true, or the zero Value
+// and false if v has been revoked. If the target is itself a Proxy, it is
+// returned as-is without unwrapping further. It runs no JavaScript and panics
+// with a [*ValueError] when v is not a Proxy.
+func (v Value) ProxyTarget() (Value, bool) {
+	v.owner().checkReentry()
+	e := v.value
+	if !engine.IsProxy(e) {
+		panic(&ValueError{
+			Method: "Value.ProxyTarget",
+			Type:   v.Type(),
+		})
+	}
+	t, ok := engine.ProxyTargetOf(e)
+	if !ok {
+		return Value{}, false
+	}
+	cx := engine.CreationContext(e.Object())
+	return v.realm.vm.fromEngine(cx, t), true
+}
+
 // SharedDataBlock is the memory of a SharedArrayBuffer, usable by any VM on any goroutine.
 type SharedDataBlock struct {
 	b *value.SharedDataBlock

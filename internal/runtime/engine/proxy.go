@@ -102,6 +102,29 @@ func RevokeProxy(p *heap.Object) {
 	heap.ObjectExtState(p).(*heap.ProxyState).Revoke()
 }
 
+// IsProxy reports whether v is a JavaScript Proxy object, including a revoked Proxy.
+// Internal global proxies return false.
+func IsProxy(v heap.Value) bool {
+	if !v.IsObject() {
+		return false
+	}
+	o := heap.ValueRawObject(v)
+	if heap.ObjectClass(o) != heap.ClassProxy {
+		return false
+	}
+	return !heap.ObjectExtState(o).(*heap.ProxyState).IsGlobal()
+}
+
+// ProxyTargetOf returns the [[ProxyTarget]] of the proxy p and true, or
+// (heap.Undefined, false) if p has been revoked.
+func ProxyTargetOf(p heap.Value) (heap.Value, bool) {
+	t := heap.ObjectExtState(heap.ValueRawObject(p)).(*heap.ProxyState).Target()
+	if t == nil {
+		return heap.Undefined, false
+	}
+	return heap.RawObjectValue(t), true
+}
+
 // IsArray implements IsArray.
 func (cx *ExecutionContext) IsArray(v heap.Value) bool {
 	o := heap.ValueRawObject(v)
