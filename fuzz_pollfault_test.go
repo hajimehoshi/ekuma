@@ -42,7 +42,7 @@ func FuzzPollFaultInjection(f *testing.F) {
 		ctx := context.Background()
 		src := buildPollFaultScript(data)
 
-		// Baseline run to measure deterministic total poll count N and allocation gap.
+		// Baseline run to measure total poll count N and allocation gap.
 		var baseVM ekuma.VM
 		baseScript, err := baseVM.ParseScript(ctx, "pollfault.js", src)
 		if err != nil {
@@ -90,16 +90,26 @@ func FuzzPollFaultInjection(f *testing.F) {
 				t.Fatalf("ParseScript(k=%d): %v", k, err)
 			}
 			var evalErr error
-			_, gap := ekuma.MeasureVMPoll(&vm, k, func() {
+			polls, gap := ekuma.MeasureVMPoll(&vm, k, func() {
 				_, evalErr = script.Evaluate(ctx)
 			})
-			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
-				t.Errorf("interrupt at k=%d/%d: err = %v, want ErrPollBudgetExceeded (JS try/catch must not swallow interrupts)\nsource:\n%s",
-					k, totalPolls, evalErr, src)
+			// GC timing can vary poll counts across runs (for example, relinking a
+			// collected dynamic code cache entry), so a run near the baseline count
+			// may finish before reaching k.
+			if polls >= k {
+				if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+					t.Errorf("interrupt at k=%d/%d (polls=%d): err = %v, want ErrPollBudgetExceeded (JS try/catch must not swallow interrupts)\nsource:\n%s",
+						k, totalPolls, polls, evalErr, src)
+				}
+				checkUnusable(t, func() {
+					_ = vm.Global()
+				})
+			} else if evalErr != nil {
+				if _, ok := errors.AsType[*ekuma.ScriptError](evalErr); !ok {
+					t.Errorf("k=%d/%d completed before budget (polls=%d): unexpected error %T: %v\nsource:\n%s",
+						k, totalPolls, polls, evalErr, evalErr, src)
+				}
 			}
-			checkUnusable(t, func() {
-				_ = vm.Global()
-			})
 			if !raceEnabled && !validateEnabled && gap > maxAllocGapBudget {
 				t.Errorf("interrupt at k=%d/%d: maxAllocGap = %d MiB (%d), want <= %d MiB",
 					k, totalPolls, gap>>20, gap, maxAllocGapBudget>>20)

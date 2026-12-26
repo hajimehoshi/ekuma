@@ -72,22 +72,31 @@ func runVMPollFaultScenario(t *testing.T, run func(ctx context.Context, vm *ekum
 		t.Fatal("baseline run performed 0 polls")
 	}
 
+	var interrupted int
 	for _, k := range vmPollFaultPoints(totalPolls) {
 		func() {
 			var vm ekuma.VM
 			var evalErr error
-			ekuma.MeasureVMPoll(&vm, k, func() {
+			polls, _ := ekuma.MeasureVMPoll(&vm, k, func() {
 				evalErr = run(ctx, &vm)
 			})
-			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
-				t.Errorf("k=%d/%d: err = %v, want ErrPollBudgetExceeded", k, totalPolls, evalErr)
+			if polls >= k {
+				interrupted++
+				if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+					t.Errorf("k=%d/%d (polls=%d): err = %v, want ErrPollBudgetExceeded", k, totalPolls, polls, evalErr)
+				}
+				checkUnusable(t, func() {
+					_ = vm.Global()
+				})
+			} else if evalErr != nil {
+				t.Errorf("k=%d/%d (polls=%d): unexpected err = %v before poll limit", k, totalPolls, polls, evalErr)
 			}
-			checkUnusable(t, func() {
-				_ = vm.Global()
-			})
 		}()
 		runtime.GC()
 		runtime.GC()
+	}
+	if interrupted == 0 {
+		t.Errorf("no fault point reached its poll limit (baseline totalPolls=%d)", totalPolls)
 	}
 }
 
