@@ -492,11 +492,18 @@ func objectOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, 
 		}
 		pathIdx := enterContainerMode(vm, cx, p, containerID{}, state.overflow)
 		defer vm.leaveContainer(pathIdx)
+		initCap := min(len(x), poll.Interval)
+		if poll.Enabled[P]() {
+			poll.BeforeAllocFor[value.Value](p, initCap)
+		}
 		//ekuma:bounded-alloc bounded by maxValueElements
-		elems := make([]value.Value, 0, min(len(x), poll.Interval))
+		elems := make([]value.Value, 0, initCap)
 		for i := range x {
 			stepValueOf(state, cx, p, 1)
 			vm.setContainerElem(pathIdx, &x[i])
+			if poll.Enabled[P]() && len(elems) == cap(elems) {
+				poll.BeforeAllocFor[value.Value](p, max(1, cap(elems)*2))
+			}
 			elems = append(elems, valueOfRecMode(vm, cx, p, x[i], state))
 		}
 		if poll.Enabled[P]() {
@@ -525,11 +532,17 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		defer vm.leaveContainer(enterContainerMode(vm, cx, p, mapContainerID(x), state.overflow))
 	}
 	initCap := min(len(x), poll.Interval)
+	if poll.Enabled[P]() {
+		poll.BeforeAllocFor[string](p, initCap)
+	}
 	//ekuma:bounded-alloc bounded by maxValueElements
 	keys := make([]string, 0, initCap)
 	var pacer poll.Pacer
 	for k := range x {
 		poll.Step(&pacer, p)
+		if poll.Enabled[P]() && len(keys) == cap(keys) {
+			poll.BeforeAllocFor[string](p, max(1, cap(keys)*2))
+		}
 		keys = append(keys, k)
 	}
 	if len(keys) > 1 {
@@ -543,6 +556,10 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 			slices.Sort(keys)
 		}
 	}
+	if poll.Enabled[P]() {
+		poll.BeforeAllocFor[value.PropKey](p, initCap)
+		poll.BeforeAllocFor[value.Value](p, initCap)
+	}
 	//ekuma:bounded-alloc bounded by maxValueElements
 	propKeys := make([]value.PropKey, 0, initCap)
 	//ekuma:bounded-alloc bounded by maxValueElements
@@ -550,6 +567,12 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 	for _, k := range keys {
 		stepValueOf(state, cx, p, 1)
 		if poll.Enabled[P]() {
+			if len(propKeys) == cap(propKeys) {
+				poll.BeforeAllocFor[value.PropKey](p, max(1, cap(propKeys)*2))
+			}
+			if len(propVals) == cap(propVals) {
+				poll.BeforeAllocFor[value.Value](p, max(1, cap(propVals)*2))
+			}
 			propKeys = append(propKeys, cx.HostPropKey(k, state.overflow))
 		} else {
 			propKeys = append(propKeys, cx.HostPropKeyUnpolled(k))

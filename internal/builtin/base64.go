@@ -103,9 +103,15 @@ func skipASCIIWhitespace(cx *engine.ExecutionContext, s wtf8.String, i int) int 
 	return i
 }
 
+func chargeByteSliceGrowth(poller poll.Poller, b []byte, add int) {
+	if add > cap(b)-len(b) {
+		poll.BeforeAllocBytes(poller, int64(cap(b))+int64(max(cap(b)/4, add)))
+	}
+}
+
 // decodeChunk appends the bytes of the base64 chunk of up to four values to dst. When the chunk is shorter,
 // it appends only the complete bytes and reports false if strict is set and the discarded bits are not zero.
-func decodeChunk(dst []byte, chunk []int, strict bool) ([]byte, bool) {
+func decodeChunk(cx *engine.ExecutionContext, dst []byte, chunk []int, strict bool) ([]byte, bool) {
 	var v uint32
 	for i := range 4 {
 		v <<= 6
@@ -118,6 +124,7 @@ func decodeChunk(dst []byte, chunk []int, strict bool) ([]byte, bool) {
 	if strict && n < 3 && b[n] != 0 {
 		return dst, false
 	}
+	chargeByteSliceGrowth(cx, dst, n)
 	return append(dst, b[:n]...), true
 }
 
@@ -180,6 +187,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 					break
 				}
 				v := uint32(a)<<18 | uint32(b)<<12 | uint32(c)<<6 | uint32(d)
+				chargeByteSliceGrowth(cx, r.bytes, 3)
 				r.bytes = append(r.bytes, byte(v>>16), byte(v>>8), byte(v))
 				i += 4
 				r.read = i
@@ -202,7 +210,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 						r.err = "the base64 string ends with a single character"
 						return i, chunk, true
 					}
-					r.bytes, _ = decodeChunk(r.bytes, chunk, false)
+					r.bytes, _ = decodeChunk(cx, r.bytes, chunk, false)
 				default:
 					r.err = "the base64 string ends with an incomplete chunk"
 					return i, chunk, true
@@ -236,7 +244,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 				return i, chunk, true
 			}
 			var ok bool
-			r.bytes, ok = decodeChunk(r.bytes, chunk, lastChunkHandling == "strict")
+			r.bytes, ok = decodeChunk(cx, r.bytes, chunk, lastChunkHandling == "strict")
 			if !ok {
 				r.err = "the base64 string has nonzero padding bits"
 				return i, chunk, true
@@ -255,7 +263,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 		}
 		chunk = append(chunk, v)
 		if len(chunk) == 4 {
-			r.bytes, _ = decodeChunk(r.bytes, chunk, false)
+			r.bytes, _ = decodeChunk(cx, r.bytes, chunk, false)
 			chunk = chunk[:0]
 			r.read = i
 			if len(r.bytes) == maxLength {
@@ -307,7 +315,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 			cx.Poll()
 			polled = true
 		}
-		fromHexRun(s, r.read+decodeRun, maxLength, &r)
+		fromHexRun(cx, s, r.read+decodeRun, maxLength, &r)
 	}
 	if !polled && initCap < poll.WorkThreshold && r.read >= poll.WorkThreshold {
 		poll.Work(cx, r.read)
@@ -316,7 +324,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 }
 
 // fromHexRun is fromHex from the index r.read up to stop.
-func fromHexRun(s wtf8.String, stop, maxLength int, r *decodeResult) {
+func fromHexRun(cx *engine.ExecutionContext, s wtf8.String, stop, maxLength int, r *decodeResult) {
 	//ekuma:bounded-loop caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks
 	for r.read < len(s) && r.read < stop && len(r.bytes) < maxLength {
 		hi, lo := hexValues[s[r.read]], hexValues[s[r.read+1]]
@@ -325,6 +333,7 @@ func fromHexRun(s wtf8.String, stop, maxLength int, r *decodeResult) {
 			return
 		}
 		r.read += 2
+		chargeByteSliceGrowth(cx, r.bytes, 1)
 		r.bytes = append(r.bytes, byte(hi<<4|lo))
 	}
 }
@@ -559,23 +568,27 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		const n = (outChunk / 4) * 3
 		for len(b) > n {
 			enc.Encode(tmp[:n/3*4], b[:n])
+			chargeBuilderGrowth(cx, &sb, n/3*4)
 			sb.Write(tmp[:n/3*4])
 			b = b[n:]
 			cx.Poll()
 		}
 		k := enc.EncodedLen(len(b))
 		enc.Encode(tmp[:k], b)
+		chargeBuilderGrowth(cx, &sb, k)
 		sb.Write(tmp[:k])
 	} else {
 		const n = outChunk / 2
 		for len(b) > n {
 			hex.Encode(tmp[:2*n], b[:n])
+			chargeBuilderGrowth(cx, &sb, 2*n)
 			sb.Write(tmp[:2*n])
 			b = b[n:]
 			cx.Poll()
 		}
 		k := hex.EncodedLen(len(b))
 		hex.Encode(tmp[:k], b)
+		chargeBuilderGrowth(cx, &sb, k)
 		sb.Write(tmp[:k])
 	}
 	return cx.NewASCIIBuilderString(&sb)

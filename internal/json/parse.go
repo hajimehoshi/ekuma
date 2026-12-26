@@ -359,7 +359,7 @@ func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 		} else {
 			keys := p.keys[f.keyBase:]
 			if len(keys) > 16 {
-				index := make(map[value.PropKey]*record)
+				index := poll.MakeMap[value.PropKey, *record](cx, len(keys))
 				for i, k := range keys {
 					cx.PollAt(int64(i))
 					index[k] = rawRecs[i]
