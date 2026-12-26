@@ -1517,6 +1517,34 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			`,
 		},
 		{
+			name: "StringStartsWithEarlyMismatch",
+			setup: `
+				const s = "a".repeat(30000);
+				const sub = "a".repeat(20000) + "b" + "a".repeat(9999);
+			`,
+			run: `
+				let ok = false;
+				for (let i = 0; i < 16; i++) {
+					ok = ok || s.startsWith(sub);
+				}
+				ok;
+			`,
+		},
+		{
+			name: "TypedArraySortSubInterval",
+			setup: `
+				const ta = new Int32Array(1000);
+				for (let i = 0; i < ta.length; i++) {
+					ta[i] = ta.length - i;
+				}
+			`,
+			run: `
+				for (let i = 0; i < 64; i++) {
+					ta.sort();
+				}
+			`,
+		},
+		{
 			name: "TypedArrayReverseSubChunk",
 			setup: `
 				const ta = new Float64Array(2046);

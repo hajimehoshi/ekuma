@@ -1926,6 +1926,7 @@ func mergeSortLong[E any](cx *engine.ExecutionContext, s []E, length func(e E) i
 		pacer.Steps(cx, min(length(a), length(b)))
 		return compare(a, b)
 	})
+	pacer.Flush(cx)
 }
 
 // insertionSortLength is the length up to which mergeSort sorts by insertion.

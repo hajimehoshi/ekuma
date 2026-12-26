@@ -708,6 +708,7 @@ func polledIntroSort(cx *engine.ExecutionContext, n int, less func(i, j int) boo
 		insertionSort(lo, hi)
 	}
 	introSort(0, n, 2*bits.Len(uint(n)))
+	pacer.Flush(cx)
 }
 
 // loadElements returns the first n elements of t, which has them, decoded by decode.
@@ -1900,6 +1901,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 			pace.Steps(cx, len(sep))
 			writeSep()
 		}
+		pace.Flush(cx)
 	}
 	return cx.NewASCIIBuilderString(&sb)
 }
