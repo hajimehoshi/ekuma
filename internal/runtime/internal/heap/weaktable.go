@@ -775,16 +775,23 @@ func (t *WeakTable) Set(k, v Value) {
 		return
 	}
 
-	// Prepare secondary primitive storage before any state mutation so a poll panic leaves
-	// w, t.prims, and t.keys untouched.
+	// Prepare secondary primitive storage and charge overflow map inserts before any state
+	// mutation so a poll panic leaves w, t.prims, and t.keys untouched.
 	var primSlot int
 	var primFound bool
-	if primitive && w.needsPrimSet(t.self) {
-		ex := w.ensureExtra()
-		if ex.keyHash == 0 {
-			ex.initKey(k.o)
+	if w.needsPrimSet(t.self) {
+		if primitive {
+			ex := w.ensureExtra()
+			if ex.keyHash == 0 {
+				ex.initKey(k.o)
+			}
+			primSlot, primFound = t.preparePrimSet(poller, ex)
+		} else {
+			poll.BeforeAllocFor[struct {
+				key   weak.Pointer[WeakTable]
+				value Value
+			}](poller, 1)
 		}
-		primSlot, primFound = t.preparePrimSet(poller, ex)
 	}
 
 	// Commit all logical mutations across w, t.prims, and t.keys without polling.
