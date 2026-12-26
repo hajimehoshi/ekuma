@@ -1106,3 +1106,27 @@ func TestWeakTableSetNoShadingDeadFirstTable(t *testing.T) {
 		})
 	}
 }
+
+func TestWeakTableSetOverflowNilPoller(t *testing.T) {
+	t.Parallel()
+
+	// A shapeless object has no space poller (objectPoller returns nil).
+	k := heap.ObjectValue(heap.NewObject(nil))
+	v1 := heap.ObjectValue(heap.NewObject(nil))
+	v2 := heap.ObjectValue(heap.NewObject(nil))
+
+	t1, t2 := heap.NewWeakTable(), heap.NewWeakTable()
+	t1.Set(k, v1)
+	// Setting a second table with a heap value overflows into weakExtra.rest.
+	t2.Set(k, v2)
+
+	if got, ok := t1.Get(k); !ok || heap.ValueRawObject(got) != heap.ValueRawObject(v1) {
+		t.Errorf("t1.Get(k) = (%v, %v), want (%v, true)", got, ok, v1)
+	}
+	if got, ok := t2.Get(k); !ok || heap.ValueRawObject(got) != heap.ValueRawObject(v2) {
+		t.Errorf("t2.Get(k) = (%v, %v), want (%v, true)", got, ok, v2)
+	}
+	runtime.KeepAlive(t1)
+	runtime.KeepAlive(t2)
+	runtime.KeepAlive(k)
+}

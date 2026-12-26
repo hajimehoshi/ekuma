@@ -790,7 +790,7 @@ func (t *WeakTable) Set(k, v Value) {
 			poll.BeforeAllocFor[struct {
 				key   weak.Pointer[WeakTable]
 				value Value
-			}](poller, 1)
+			}](asPoller(poller), 1)
 		}
 	}
 
