@@ -100,7 +100,7 @@ func (cx *ExecutionContext) initRealmPrototypes() {
 func (cx *ExecutionContext) initRealmGlobals() {
 	r := cx.realm
 	stringProto := heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicStringPrototype)
-	heap.SpaceAdd(cx.space, stringProto, cx.Key(heap.KeyLength), heap.Number(0), 0)
+	heap.SpaceAddUnpolled(cx.space, stringProto, cx.Key(heap.KeyLength), heap.Number(0), 0)
 	g := heap.NewGlobalObject(heap.RealmShapeFor(cx.realmPart, heap.RealmIntrinsic(&r.realmPart, heap.IntrinsicObjectPrototype)), heap.PrivateShapeThreshold)
 	heap.RealmSetGlobal(&r.realmPart, g)
 	heap.RealmSetGlobalThis(&r.realmPart, g)

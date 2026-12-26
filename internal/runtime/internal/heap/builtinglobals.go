@@ -212,7 +212,7 @@ func RealmMaterializePendingGlobalSlot(r *RealmPart, id uint8, key *Object) (Pro
 	RealmClearPendingGlobal(r, id)
 	spec := builtinGlobalSpecs[id]
 	val := RealmBuiltinGlobalInitialValue(r, id)
-	SpaceAdd(r.Space, r.global, key, val, spec.Flags)
+	SpaceAddUnpolled(r.Space, r.global, key, val, spec.Flags)
 	p, _ := r.global.shape.Lookup(key)
 	return p, val
 }

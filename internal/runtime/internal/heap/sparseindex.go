@@ -872,7 +872,7 @@ func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, bas
 				continue
 			}
 		}
-		SpaceAdd(r.Space, &stage, k, oldSlots[prop.slot], prop.flags)
+		spaceAddMode(r.Space, p, &stage, k, oldSlots[prop.slot], prop.flags)
 	}
 	// All polled work and allocations have succeeded; commit to o atomically.
 	o.ensureArraySlotMeta()

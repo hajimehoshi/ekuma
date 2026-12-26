@@ -46,7 +46,7 @@ func ValuePendingGlobalFamily(v Value) BuiltinFamily {
 
 // RealmReserveGlobal creates the global property key before its value is available.
 func RealmReserveGlobal(r *RealmPart, key *Object, family BuiltinFamily) {
-	SpaceAdd(r.Space, r.global, key, pendingGlobal(family), FlagsHidden)
+	SpaceAddUnpolled(r.Space, r.global, key, pendingGlobal(family), FlagsHidden)
 }
 
 // RealmFillPendingGlobal supplies the value of the global property key if it is still pending.
@@ -60,7 +60,7 @@ func RealmFillPendingGlobal(r *RealmPart, key *Object, v Value) {
 	}
 	if spec, id, ok := RealmPendingBuiltinGlobal(r, key); ok {
 		RealmClearPendingGlobal(r, id)
-		SpaceAdd(r.Space, g, key, v, spec.Flags)
+		SpaceAddUnpolled(r.Space, g, key, v, spec.Flags)
 	}
 }
 
@@ -76,6 +76,15 @@ func (o *Object) getOwn(key *Object) (Prop, bool) {
 
 // SpaceAdd gives o the new own property key. The caller has checked that o has no such property.
 func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
+	spaceAddMode(sp, &sp.Poller, o, key, val, flags)
+}
+
+// SpaceAddUnpolled is [SpaceAdd] without polling for interruptions.
+func SpaceAddUnpolled(sp *Space, o *Object, key *Object, val Value, flags uint8) {
+	spaceAddMode(sp, poll.Noop{}, o, key, val, flags)
+}
+
+func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && ObjectIsLazyPrototype(o) && key.class != ClassPrivateName {
 		panic("storage: property addition on an uninitialized lazy prototype")
 	}
@@ -94,6 +103,18 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 		}
 	}
 	if s.private {
+		if poll.Enabled[P]() && !sp.builtins.building {
+			poll.BeforeAllocFor[struct {
+				key   *Object
+				value Prop
+			}](p, 1)
+			if len(s.order) == cap(s.order) {
+				poll.BeforeAllocFor[*Object](p, max(1, cap(s.order)*2))
+			}
+			if ObjectSlotCount(o) == o.slotRoom() {
+				poll.BeforeAllocFor[Value](p, max(1, o.slotRoom()*2))
+			}
+		}
 		// Growing the slots moves the addresses held by global variable caches, which
 		// rely on the shape.
 		if s.renewOnAdd || ObjectSlotCount(o) == o.slotRoom() {
@@ -120,6 +141,10 @@ func SpaceAdd(sp *Space, o *Object, key *Object, val Value, flags uint8) {
 // without any of the checks of the JavaScript operations. An object of
 // ExecutionContext.NewLazyObject or a lazy prototype must be initialized already.
 func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
+	defineMode(r, poll.Noop{}, o, key, val, flags)
+}
+
+func defineMode[P poll.Mode](r *RealmPart, poller P, o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && (o.class == ClassLazy || ObjectIsLazyPrototype(o)) {
 		panic("storage: property definition on an uninitialized lazy object")
 	}
@@ -135,7 +160,7 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 	}
 	p, ok := o.shape.Lookup(key)
 	if !ok {
-		SpaceAdd(r.Space, o, key, val, flags)
+		spaceAddMode(r.Space, poller, o, key, val, flags)
 		return
 	}
 	if p.flags != flags {

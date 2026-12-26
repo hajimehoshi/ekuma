@@ -236,7 +236,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 				continue
 			}
 			o.flags |= objSparse
-			r.Define(o, RealmIndexName(r, k.idx), v, FlagsData)
+			defineMode(r, p, o, RealmIndexName(r, k.idx), v, FlagsData)
 			if c := int64(o.shape.count); c&(c-1) == 0 && (int64(ObjectElemCount(o))+c)*denseFactor > int64(k.idx) {
 				if densifyWithRoot(r, p, o, r.shapes.object, 0) {
 					o.flags &^= objSparse
@@ -252,7 +252,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 				continue
 			}
 		}
-		r.Define(o, k.key, v, FlagsData)
+		defineMode(r, p, o, k.key, v, FlagsData)
 	}
 	if o.flags&objSparse != 0 && densifyWithRoot(r, p, o, r.shapes.object, 0) {
 		o.flags &^= objSparse
