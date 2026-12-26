@@ -142,31 +142,28 @@ func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []valu
 func listFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
 	elemVals, elemStrs := stringListValuesFromIterable(cx, arg(args, 0), true)
-	parts, ok := lf.f.FormatLimited(cx, elemStrs, maxListFormatParts)
-	if !ok {
-		cx.ThrowRangeError("too many list elements")
-	}
 	keys := [...]value.PropKey{
 		value.NamedKey(cx.Intern("type")),
 		value.NamedKey(cx.Intern("value")),
 	}
 	elemType := cx.SharedString("element")
 	litType := cx.SharedString("literal")
-	vals := engine.MakeValues(cx, int64(len(parts)))
-	var pacer poll.Pacer
-	for i, part := range parts {
-		pacer.Step(cx)
-		typ := litType
-		var val value.Value
-		if part.Type == "element" {
+	var vals []value.Value
+	err := lf.f.FormatPartsTo(cx, elemStrs, maxListFormatParts, func(index int, lit wtf8.String) {
+		var typ, val value.Value
+		if index >= 0 {
 			typ = elemType
-			val = elemVals[part.Index]
+			val = elemVals[index]
 		} else {
-			checkStringLength(cx, len(part.Value))
-			val = cx.NewString(part.Value)
+			typ = litType
+			checkStringLength(cx, len(lit))
+			val = cx.NewString(lit)
 		}
 		props := [2]value.Value{typ, val}
-		vals[i] = value.ObjectValue(cx.NewObjectFromProperties(keys[:], props[:]))
+		vals = cx.AppendListValue(vals, value.ObjectValue(cx.NewObjectFromProperties(keys[:], props[:])))
+	})
+	if err != nil {
+		cx.ThrowRangeError("too many list elements")
 	}
 	return cx.NewArrayOf(vals)
 }

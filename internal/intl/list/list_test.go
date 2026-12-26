@@ -187,6 +187,71 @@ func TestFormatTo(t *testing.T) {
 	}
 }
 
+func TestFormatPartsTo(t *testing.T) {
+	locales := []locale.CLDR{"en-US", "es-ES", "he-IL", "ja-JP", "ar-EG", "ur-PK", "de-DE"}
+	types := []string{"conjunction", "disjunction", "unit"}
+	styles := []string{"long", "short", "narrow"}
+	inputs := [][]wtf8.String{
+		{},
+		{""},
+		{"a"},
+		{"a", "b"},
+		{"a", "i", "hi", "hia", "o", "ho", "8", "11", "שלום", "abc"},
+	}
+
+	for _, l := range locales {
+		for _, typ := range types {
+			for _, style := range styles {
+				fm := list.NewFormatter(unicodeversion.Default(), l, typ, style)
+				for _, in := range inputs {
+					want := fm.Format(nil, in)
+					var got []list.Part
+					err := fm.FormatPartsTo(nil, in, 100, func(index int, lit wtf8.String) {
+						if index >= 0 {
+							got = append(got, list.Part{
+								Type:  "element",
+								Value: in[index],
+								Index: index,
+							})
+						} else {
+							got = append(got, list.Part{
+								Type:  "literal",
+								Value: lit,
+								Index: -1,
+							})
+						}
+					})
+					if err != nil {
+						t.Errorf("%s/%s/%s (%q): FormatPartsTo error = %v", l, typ, style, in, err)
+						continue
+					}
+					if !slices.Equal(got, want) {
+						t.Errorf("%s/%s/%s (%q): FormatPartsTo = %+v, want %+v", l, typ, style, in, got, want)
+					}
+				}
+			}
+		}
+	}
+
+	fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")
+	in := []wtf8.String{"a", "b", "c", "d"}
+	if err := fm.FormatPartsTo(nil, in, 7, func(int, wtf8.String) {}); err != nil {
+		t.Errorf("FormatPartsTo(maxParts=7) error = %v", err)
+	}
+	if err := fm.FormatPartsTo(nil, in, 6, func(int, wtf8.String) {}); !errors.Is(err, list.ErrTooManyParts) {
+		t.Errorf("FormatPartsTo(maxParts=6) error = %v, want %v", err, list.ErrTooManyParts)
+	}
+
+	var polled bool
+	large := make([]wtf8.String, 10000)
+	if err := fm.FormatPartsTo(poll.Func(func() { polled = true }), large, 1<<20, func(int, wtf8.String) {}); err != nil {
+		t.Errorf("FormatPartsTo large list error = %v", err)
+	}
+	if !polled {
+		t.Error("FormatPartsTo on 10000 elements did not poll")
+	}
+}
+
 func BenchmarkListFormat(b *testing.B) {
 	b.Run("English", func(b *testing.B) {
 		fm := list.NewFormatter(unicodeversion.Default(), "en-US", "conjunction", "long")

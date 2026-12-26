@@ -303,6 +303,223 @@ func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder,
 	return nil
 }
 
+// FormatPartsTo streams formatted list parts to emit without materializing a slice,
+// enforcing at most maxParts parts. For element parts, index >= 0 and lit is empty;
+// for literal parts, index < 0 and lit is the literal text.
+func (f *Formatter) FormatPartsTo(poller poll.Poller, list []wtf8.String, maxParts int, emit func(index int, lit wtf8.String)) error {
+	if maxParts < 0 {
+		return ErrTooManyParts
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	if maxParts == 0 {
+		return ErrTooManyParts
+	}
+	parts := 0
+	emitLit := func(s string) error {
+		if s == "" {
+			return nil
+		}
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
+		emit(-1, wtf8.String(s))
+		return nil
+	}
+	emitElem := func(index int) error {
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		emit(index, "")
+		return nil
+	}
+	switch len(list) {
+	case 1:
+		return emitElem(0)
+	case 2:
+		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
+		if sp.ok {
+			if err := emitLit(sp.pre); err != nil {
+				return err
+			}
+			if err := emitElem(0); err != nil {
+				return err
+			}
+			if err := emitLit(sp.mid); err != nil {
+				return err
+			}
+			if err := emitElem(1); err != nil {
+				return err
+			}
+			return emitLit(sp.post)
+		}
+		deconstructed := deconstruct(p, []part{
+			{
+				Type:  "element",
+				Value: list[0],
+				Index: 0,
+			},
+		}, []part{
+			{
+				Type:  "element",
+				Value: list[1],
+				Index: 1,
+			},
+		})
+		if len(deconstructed) > maxParts {
+			return ErrTooManyParts
+		}
+		//ekuma:bounded-loop deconstructed 2-element CLDR pattern has at most a handful of parts
+		for _, pt := range deconstructed {
+			if pt.Type == "element" {
+				emit(pt.Index, "")
+			} else {
+				emit(-1, pt.Value)
+			}
+		}
+		return nil
+	}
+	endPat, endSp := f.contextualSplit(f.end, f.endSplit, list[len(list)-1])
+	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
+		return f.formatNestedPartsTo(poller, list, endPat, maxParts, emit)
+	}
+	if len(list) > maxParts {
+		return ErrTooManyParts
+	}
+	last := len(list) - 1
+	for i := range last {
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		var sp splitPat
+		switch {
+		case i == 0:
+			sp = f.startSplit
+		case i < last-1:
+			sp = f.middleSplit
+		default:
+			sp = endSp
+		}
+		if err := emitLit(sp.pre); err != nil {
+			return err
+		}
+		if err := emitElem(i); err != nil {
+			return err
+		}
+		if err := emitLit(sp.mid); err != nil {
+			return err
+		}
+	}
+	if err := emitElem(last); err != nil {
+		return err
+	}
+	if err := emitLit(endSp.post); err != nil {
+		return err
+	}
+	if f.middleSplit.post != "" {
+		for i := range len(list) - 3 {
+			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poller.Poll()
+			}
+			if err := emitLit(f.middleSplit.post); err != nil {
+				return err
+			}
+		}
+	}
+	return emitLit(f.startSplit.post)
+}
+
+func (f *Formatter) formatNestedPartsTo(poller poll.Poller, list []wtf8.String, endPat string, maxParts int, emit func(index int, lit wtf8.String)) error {
+	startNP := parseNestedPattern(f.start)
+	middleNP := parseNestedPattern(f.middle)
+	endNP := parseNestedPattern(endPat)
+	if startNP.multiOne || middleNP.multiOne || endNP.multiOne {
+		parts, ok := f.formatNested(poller, list, endPat, maxParts)
+		if !ok {
+			return ErrTooManyParts
+		}
+		for i, pt := range parts {
+			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poller.Poll()
+			}
+			if pt.Type == "element" {
+				emit(pt.Index, "")
+			} else {
+				emit(-1, pt.Value)
+			}
+		}
+		return nil
+	}
+	parts := 0
+	emitPieces := func(pieces []nestedPiece, index int) error {
+		//ekuma:bounded-loop emits pieces of a fixed CLDR list pattern (<= 3 pieces)
+		for _, pc := range pieces {
+			parts++
+			if parts > maxParts {
+				return ErrTooManyParts
+			}
+			if pc.elem {
+				emit(index, "")
+			} else {
+				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
+				emit(-1, wtf8.String(pc.lit))
+			}
+		}
+		return nil
+	}
+	last := len(list) - 1
+	patAt := func(i int) nestedPat {
+		switch {
+		case i == 0:
+			return startNP
+		case i < last-1:
+			return middleNP
+		}
+		return endNP
+	}
+	depth := last
+	for i := range last {
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		np := patAt(i)
+		if err := emitPieces(np.before, i); err != nil {
+			return err
+		}
+		if !np.hasOne {
+			depth = i
+			break
+		}
+	}
+	if depth == last {
+		parts++
+		if parts > maxParts {
+			return ErrTooManyParts
+		}
+		emit(last, "")
+	}
+	for i := depth - 1; i >= 0; i-- {
+		if poller != nil && i&(listPollInterval-1) == 0 {
+			poller.Poll()
+		}
+		if err := emitPieces(patAt(i).after, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func appendPart(poller poll.Poller, parts []part, pt part) []part {
+	if len(parts) == cap(parts) {
+		poll.BeforeAllocFor[part](poller, max(1, cap(parts)*2))
+	}
+	return append(parts, pt)
+}
+
 func initialPartsCap(n int) int {
 	// Most patterns emit an element and a separator per item.
 	if n > listPollInterval {
@@ -343,19 +560,19 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 		var parts []part
 		if sp.ok {
 			parts = make([]part, 0, 5)
-			parts = appendLiteral(parts, sp.pre)
+			parts = appendLiteral(poller, parts, sp.pre)
 			parts = append(parts, part{
 				Type:  "element",
 				Value: list[0],
 				Index: 0,
 			})
-			parts = appendLiteral(parts, sp.mid)
+			parts = appendLiteral(poller, parts, sp.mid)
 			parts = append(parts, part{
 				Type:  "element",
 				Value: list[1],
 				Index: 1,
 			})
-			parts = appendLiteral(parts, sp.post)
+			parts = appendLiteral(poller, parts, sp.post)
 		} else {
 			parts = deconstruct(p, []part{
 				{
@@ -402,23 +619,23 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 		default:
 			sp = endSp
 		}
-		parts = appendLiteral(parts, sp.pre)
-		parts = append(parts, part{
+		parts = appendLiteral(poller, parts, sp.pre)
+		parts = appendPart(poller, parts, part{
 			Type:  "element",
 			Value: list[i],
 			Index: i,
 		})
-		parts = appendLiteral(parts, sp.mid)
+		parts = appendLiteral(poller, parts, sp.mid)
 		if len(parts) > maxParts {
 			return nil, false
 		}
 	}
-	parts = append(parts, part{
+	parts = appendPart(poller, parts, part{
 		Type:  "element",
 		Value: list[last],
 		Index: last,
 	})
-	parts = appendLiteral(parts, endSp.post)
+	parts = appendLiteral(poller, parts, endSp.post)
 	if len(parts) > maxParts {
 		return nil, false
 	}
@@ -427,13 +644,13 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
 				poller.Poll()
 			}
-			parts = appendLiteral(parts, f.middleSplit.post)
+			parts = appendLiteral(poller, parts, f.middleSplit.post)
 			if len(parts) > maxParts {
 				return nil, false
 			}
 		}
 	}
-	parts = appendLiteral(parts, f.startSplit.post)
+	parts = appendLiteral(poller, parts, f.startSplit.post)
 	if len(parts) > maxParts {
 		return nil, false
 	}
@@ -509,17 +726,17 @@ func parseNestedPattern(p string) nestedPat {
 	return np
 }
 
-func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String, index int) []part {
+func appendNestedPieces(poller poll.Poller, out []part, pieces []nestedPiece, elem wtf8.String, index int) []part {
 	//ekuma:bounded-loop appends pieces of a fixed CLDR list pattern (<= 3 pieces)
 	for _, pc := range pieces {
 		if pc.elem {
-			out = append(out, part{
+			out = appendPart(poller, out, part{
 				Type:  "element",
 				Value: elem,
 				Index: index,
 			})
 		} else {
-			out = append(out, part{
+			out = appendPart(poller, out, part{
 				Type: "literal",
 				//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 				Value: wtf8.String(pc.lit),
@@ -593,7 +810,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 			poller.Poll()
 		}
 		np := patAt(i)
-		parts = appendNestedPieces(parts, np.before, list[i], i)
+		parts = appendNestedPieces(poller, parts, np.before, list[i], i)
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -603,7 +820,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		}
 	}
 	if depth == last {
-		parts = append(parts, part{
+		parts = appendPart(poller, parts, part{
 			Type:  "element",
 			Value: list[last],
 			Index: last,
@@ -616,7 +833,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		if poller != nil && i&(listPollInterval-1) == 0 {
 			poller.Poll()
 		}
-		parts = appendNestedPieces(parts, patAt(i).after, list[i], i)
+		parts = appendNestedPieces(poller, parts, patAt(i).after, list[i], i)
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -641,11 +858,11 @@ func makeSplitPattern(p string) splitPat {
 }
 
 // appendLiteral appends a literal part of s to parts unless s is empty.
-func appendLiteral(parts []part, s string) []part {
+func appendLiteral(poller poll.Poller, parts []part, s string) []part {
 	if s == "" {
 		return parts
 	}
-	return append(parts, part{
+	return appendPart(poller, parts, part{
 		Type: "literal",
 		//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
 		Value: wtf8.String(s),
