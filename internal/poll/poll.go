@@ -429,6 +429,16 @@ func Steps[P Mode](pacer *Pacer, p P, n int) {
 	pacer.steps += n
 }
 
+// Flush charges any steps accumulated on pacer since the last poll to p and resets pacer.
+func Flush[P Mode](pacer *Pacer, p P) {
+	steps := pacer.steps
+	pacer.steps = 0
+	if !Enabled[P]() || steps <= 0 {
+		return
+	}
+	Work(p, steps)
+}
+
 // Step counts one step and polls poller when a check is due.
 // A nil poller is ignored.
 func (p *Pacer) Step(poller Poller) {

@@ -164,6 +164,40 @@ func TestPacerFlush(t *testing.T) {
 	}
 }
 
+func TestModeFlush(t *testing.T) {
+	t.Parallel()
+	dp := &debtPoller{}
+	active := poll.Active{
+		Poller: dp,
+	}
+
+	var p poll.Pacer
+	poll.Flush(&p, active)
+	if dp.polls != 0 || dp.debt != 0 {
+		t.Errorf("empty Flush[Active] charged work: polls=%d debt=%d, want 0/0", dp.polls, dp.debt)
+	}
+
+	poll.Steps(&p, active, poll.Interval/2)
+	poll.Flush(&p, active)
+	if dp.polls != 0 || dp.debt != poll.Interval/2 {
+		t.Errorf("after first Flush[Active]: polls=%d debt=%d, want 0/%d", dp.polls, dp.debt, poll.Interval/2)
+	}
+
+	poll.Steps(&p, active, poll.Interval/2)
+	poll.Flush(&p, active)
+	if dp.polls != 1 || dp.debt != 0 {
+		t.Errorf("after second Flush[Active]: polls=%d debt=%d, want 1/0", dp.polls, dp.debt)
+	}
+
+	// Flush[Noop] resets accumulated steps without charging or polling.
+	poll.Steps(&p, poll.Noop{}, poll.Interval/2)
+	poll.Flush(&p, poll.Noop{})
+	poll.Flush(&p, active)
+	if dp.polls != 1 || dp.debt != 0 {
+		t.Errorf("after Flush[Noop]: polls=%d debt=%d, want 1/0", dp.polls, dp.debt)
+	}
+}
+
 func TestShrinkMap(t *testing.T) {
 	const n = poll.Interval
 	m := make(map[int]int, n)
