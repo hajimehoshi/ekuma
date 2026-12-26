@@ -1591,6 +1591,78 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 				}
 			`,
 		},
+		{
+			name: "ArrayFlatEmptySubarrays",
+			setup: `
+				const a = new Array(2000);
+				for (let i = 0; i < 2000; i++) {
+					a[i] = [];
+				}
+			`,
+			run: strings.Repeat("a.flat(1);\n", 32),
+		},
+		{
+			name: "TypedArrayForEachSubChunk",
+			setup: `
+				const ta = new Uint8Array(4096);
+				const fn = () => {};
+			`,
+			run: strings.Repeat("ta.forEach(fn);\n", 20),
+		},
+		{
+			name: "SetForEachSubChunk",
+			setup: `
+				const s = new Set();
+				for (let i = 0; i < 4096; i++) {
+					s.add(i);
+				}
+				const fn = () => {};
+			`,
+			run: strings.Repeat("s.forEach(fn);\n", 20),
+		},
+		{
+			name: "MapForEachSubChunk",
+			setup: `
+				const m = new Map();
+				for (let i = 0; i < 4096; i++) {
+					m.set(i, i);
+				}
+				const fn = () => {};
+			`,
+			run: strings.Repeat("m.forEach(fn);\n", 20),
+		},
+		{
+			name: "SetIntersectionSubChunk",
+			setup: `
+				const a = new Set();
+				const b = new Set();
+				for (let i = 0; i < 4096; i++) {
+					a.add(i);
+					b.add(i + 4096);
+				}
+			`,
+			run: strings.Repeat("a.intersection(b);\n", 20),
+		},
+		{
+			name: "ProxyArrayIsArraySubChunk",
+			setup: `
+				let p = [];
+				for (let i = 0; i < 4096; i++) {
+					p = new Proxy(p, {});
+				}
+			`,
+			run: strings.Repeat("Array.isArray(p);\n", 20),
+		},
+		{
+			name: "DeepProtoChainInSubChunk",
+			setup: `
+				let o = {};
+				for (let i = 0; i < 4096; i++) {
+					o = Object.create(o);
+				}
+			`,
+			run: strings.Repeat("'nope' in o;\n", 20),
+		},
 	}
 
 	for _, tc := range cases {
@@ -2348,6 +2420,9 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 	listN := 100000
 	uriN := 2 << 20
 	uriDecodeN := 8 << 20
+	regExpSourceN := 4 << 20
+	regExpEscapeSpaceN := 2 << 20
+	regExpEscapeSurrogateN := 1 << 20
 	binN := 3 << 20
 	jsonN := 40000
 	valN := 120000
@@ -2356,6 +2431,9 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 		listN = 40000
 		uriN = 512 << 10
 		uriDecodeN = 512 << 10
+		regExpSourceN = 512 << 10
+		regExpEscapeSpaceN = 256 << 10
+		regExpEscapeSurrogateN = 128 << 10
 		binN = 512 << 10
 		jsonN = 15000
 		valN = 70000
@@ -2466,6 +2544,31 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 			name:  "Unescape",
 			setup: fmt.Sprintf(`const s = "%%20" + "a".repeat(%d);`, uriDecodeN),
 			code:  `unescape(s).length`,
+		},
+		{
+			name: "ArrayFlatDeepStack",
+			setup: fmt.Sprintf(`
+				let a = [1];
+				for (let i = 0; i < %d; i++) {
+					a = [a];
+				}
+			`, limits.MaxFlatDepth-1),
+			code: strings.Repeat(fmt.Sprintf("a.flat(%d);\n", limits.MaxFlatDepth), 3) + fmt.Sprintf("a.flat(%d).length", limits.MaxFlatDepth),
+		},
+		{
+			name:  "RegExpSourceLarge",
+			setup: fmt.Sprintf(`const re = new RegExp("/".repeat(%d));`, regExpSourceN),
+			code:  `re.source.length`,
+		},
+		{
+			name:  "RegExpEscapeLargeSpace",
+			setup: fmt.Sprintf(`const s = " ".repeat(%d);`, regExpEscapeSpaceN),
+			code:  `RegExp.escape(s).length`,
+		},
+		{
+			name:  "RegExpEscapeLargeSurrogate",
+			setup: fmt.Sprintf(`const s = "\uD800".repeat(%d);`, regExpEscapeSurrogateN),
+			code:  `RegExp.escape(s).length`,
 		},
 		{
 			name:  "Uint8ArrayToBase64",
