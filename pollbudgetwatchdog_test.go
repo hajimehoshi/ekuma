@@ -2222,3 +2222,244 @@ func TestTypedArrayComparatorSortPollBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	collN := 100000
+	listN := 100000
+	uriN := 2 << 20
+	binN := 3 << 20
+	jsonN := 40000
+	valN := 120000
+	if testing.Short() || limits.SmallAddressSpace {
+		collN = 40000
+		listN = 40000
+		uriN = 512 << 10
+		binN = 512 << 10
+		jsonN = 15000
+		valN = 70000
+	}
+	const maxAllocGapBudget = 12 << 20
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name: "MapObjectKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = {};
+			`, collN),
+			code: `
+				const m = new Map();
+				for (let i = 0; i < keys.length; i++) m.set(keys[i], i);
+				m.size;
+			`,
+		},
+		{
+			name: "SetObjectKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = {};
+			`, collN),
+			code: `
+				const s = new Set();
+				for (let i = 0; i < keys.length; i++) s.add(keys[i]);
+				s.size;
+			`,
+		},
+		{
+			name: "MapSymbolKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = Symbol();
+			`, collN),
+			code: `
+				const m = new Map();
+				for (let i = 0; i < keys.length; i++) m.set(keys[i], i);
+				m.size;
+			`,
+		},
+		{
+			name: "SetSymbolKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = Symbol();
+			`, collN),
+			code: `
+				const s = new Set();
+				for (let i = 0; i < keys.length; i++) s.add(keys[i]);
+				s.size;
+			`,
+		},
+		{
+			name: "MapMediumStringKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = "medium_key_prefix_" + String(i).padStart(10, "0");
+			`, collN),
+			code: `
+				const m = new Map();
+				for (let i = 0; i < keys.length; i++) m.set(keys[i], i);
+				m.size;
+			`,
+		},
+		{
+			name: "SetMediumStringKeys",
+			setup: fmt.Sprintf(`
+				const keys = new Array(%d);
+				for (let i = 0; i < keys.length; i++) keys[i] = "medium_key_prefix_" + String(i).padStart(10, "0");
+			`, collN),
+			code: `
+				const s = new Set();
+				for (let i = 0; i < keys.length; i++) s.add(keys[i]);
+				s.size;
+			`,
+		},
+		{
+			name: "IntlListFormatFormatToParts",
+			setup: fmt.Sprintf(`
+				const items = new Array(%d).fill("a");
+				const lf = new Intl.ListFormat("en");
+			`, listN),
+			code: `lf.formatToParts(items).length`,
+		},
+		{
+			name:  "EncodeURI",
+			setup: fmt.Sprintf(`const s = " ".repeat(%d);`, uriN),
+			code:  `encodeURI(s).length`,
+		},
+		{
+			name:  "Escape",
+			setup: fmt.Sprintf(`const s = " ".repeat(%d);`, uriN),
+			code:  `escape(s).length`,
+		},
+		{
+			name:  "Uint8ArrayToBase64",
+			setup: fmt.Sprintf(`const data = new Uint8Array(%d);`, binN),
+			code:  `data.toBase64().length`,
+		},
+		{
+			name:  "Uint8ArrayFromBase64",
+			setup: fmt.Sprintf(`const s = "AAAA".repeat(%d);`, binN/4),
+			code:  `Uint8Array.fromBase64(s).length`,
+		},
+		{
+			name:  "Uint8ArrayToHex",
+			setup: fmt.Sprintf(`const data = new Uint8Array(%d);`, binN),
+			code:  `data.toHex().length`,
+		},
+		{
+			name:  "Uint8ArrayFromHex",
+			setup: fmt.Sprintf(`const s = "00".repeat(%d);`, binN),
+			code:  `Uint8Array.fromHex(s).length`,
+		},
+		{
+			name:  "JSONParseReviverArray",
+			setup: fmt.Sprintf(`const text = "[" + "1,".repeat(%d) + "1]";`, jsonN),
+			code:  `JSON.parse(text, (k, v) => v).length`,
+		},
+		{
+			name: "JSONParseReviverObject",
+			setup: fmt.Sprintf(`
+				const parts = new Array(%d);
+				for (let i = 0; i < parts.length; i++) parts[i] = '"k' + i + '":' + i;
+				const text = "{" + parts.join(",") + "}";
+			`, jsonN),
+			code: `Object.keys(JSON.parse(text, (k, v) => v)).length`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+
+	wideSlice := make([]any, valN)
+	for i := range wideSlice {
+		wideSlice[i] = i
+	}
+	wideMap := make(map[string]any, valN)
+	for i := range valN {
+		wideMap["k"+strconv.Itoa(i)] = i
+	}
+
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{
+			name: "ValueOfSlice",
+			val:  wideSlice,
+		},
+		{
+			name: "ValueOfMap",
+			val:  wideMap,
+		},
+	} {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			var err error
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				err = vm.Global().Set(ctx, "v", tc.val)
+			})
+			if err != nil {
+				t.Errorf("Set: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			var err error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				err = vm.Global().Set(ctx, "v", tc.val)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", err, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+}
