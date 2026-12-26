@@ -322,12 +322,19 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 	if !needsEscape {
 		return wtf8.OwnedBackedString(string(src))
 	}
+	grow := min(len(src), mapChunk)
+	if grow >= poll.WorkThreshold {
+		poll.BeforeAllocBytes(cx, int64(grow))
+	}
 	var b strings.Builder
-	b.Grow(min(len(src), mapChunk))
+	b.Grow(grow)
 	var pacer poll.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
 		pacer.Step(cx)
+		if b.Cap()-b.Len() < 6 {
+			chargeBuilderGrowth(cx, &b, 6)
+		}
 		c := src[i]
 		switch c {
 		case '\\':
@@ -383,6 +390,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 		}
 		b.WriteByte(c)
 	}
+	pacer.Flush(cx)
 	return wtf8.FromBuilder(cx, &b)
 }
 
@@ -1531,11 +1539,15 @@ func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, starte
 	if !*started {
 		*started = true
 		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), limits.MaxStringLength, mapChunk)
+		if grow >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(cx, int64(grow))
+		}
 		b.Grow(grow)
 	}
 	if pos > last {
 		writeStringChunks(cx, b, string(s[last:pos]))
 	}
+	chargeBuilderGrowth(cx, b, escLen)
 }
 
 func writeRegExpHex2(b *strings.Builder, v byte) {

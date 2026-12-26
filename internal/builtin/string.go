@@ -578,14 +578,17 @@ func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
 		if len(text) >= poll.WorkThreshold {
 			poll.Work(poller, len(text))
 		}
+		chargeBuilderGrowth(poller, b, len(text))
 		b.WriteString(text)
 		return
 	}
 	for len(text) > poll.Interval {
+		chargeBuilderGrowth(poller, b, poll.Interval)
 		b.WriteString(text[:poll.Interval])
 		text = text[poll.Interval:]
 		poller.Poll()
 	}
+	chargeBuilderGrowth(poller, b, len(text))
 	//ekuma:bounded-chunk chunks WriteString to <= poll.Interval with polling between chunks
 	b.WriteString(text)
 }
