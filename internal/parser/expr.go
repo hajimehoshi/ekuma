@@ -4,6 +4,8 @@
 package parser
 
 import (
+	"slices"
+
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -74,29 +76,7 @@ func (p *parser) parseAssignCover() (result ast.Expr, cover int32) {
 	} else {
 		p.arrowStart = p.t.start
 		left := p.parseConditional()
-		result = left
-		if isAssignOp(p.t.kind) && !p.isArrowEnd(left) {
-			op := assignOps[p.t.kind-tAssign]
-			var target ast.Pattern
-			if op == ast.OpNone {
-				target = p.toAssignTarget(left)
-				if p.coverNode == left {
-					p.cover = 0
-				}
-			} else if op != ast.OpAnd && op != ast.OpOr && op != ast.OpCoalesce && p.isCallTarget(left) {
-				target = left.(*ast.CallExpr)
-			} else {
-				target = p.toSimpleTarget(left)
-			}
-			p.next()
-			value := p.parseAssign()
-			node := alloc(&p.nodes.assign)
-			node.Span = span(left.Start(), p.prevEnd)
-			node.Op = op
-			node.Target = target
-			node.Value = value
-			result = node
-		}
+		result = p.parseAssignTail(left)
 	}
 
 	cover = p.cover
@@ -106,6 +86,32 @@ func (p *parser) parseAssignCover() (result ast.Expr, cover int32) {
 	p.popCover(savedCover)
 	p.leave()
 	return result, cover
+}
+
+func (p *parser) parseAssignTail(left ast.Expr) ast.Expr {
+	if !isAssignOp(p.t.kind) || p.isArrowEnd(left) {
+		return left
+	}
+	op := assignOps[p.t.kind-tAssign]
+	var target ast.Pattern
+	if op == ast.OpNone {
+		target = p.toAssignTarget(left)
+		if p.coverNode == left {
+			p.cover = 0
+		}
+	} else if op != ast.OpAnd && op != ast.OpOr && op != ast.OpCoalesce && p.isCallTarget(left) {
+		target = left.(*ast.CallExpr)
+	} else {
+		target = p.toSimpleTarget(left)
+	}
+	p.next()
+	value := p.parseAssign()
+	node := alloc(&p.nodes.assign)
+	node.Span = span(left.Start(), p.prevEnd)
+	node.Op = op
+	node.Target = target
+	node.Value = value
+	return node
 }
 
 // isArrowEnd reports whether e is an arrow function whose last token is the previous token.
@@ -145,16 +151,51 @@ func (p *parser) parseConditional() ast.Expr {
 	if p.t.kind != tQuestion || p.isArrowEnd(test) {
 		return test
 	}
-	p.next()
-	cons := p.parseAssignIn()
-	p.expect(tColon)
-	alt := p.parseAssign()
-	return &ast.CondExpr{
-		Span:       span(test.Start(), p.prevEnd),
-		Test:       test,
-		Consequent: cons,
-		Alternate:  alt,
+	var chain []*ast.CondExpr
+	links := p.links
+	var alt ast.Expr
+	for {
+		p.enterLink()
+		p.next()
+		cons := p.parseAssignIn()
+		p.expect(tColon)
+		chain = append(chain, &ast.CondExpr{
+			StartOff:   test.Start(),
+			Test:       test,
+			Consequent: cons,
+		})
+		if p.f.yield && p.isWord("yield") {
+			alt = p.parseYield()
+			break
+		}
+		savedCover := p.pushCover()
+		p.arrowStart = p.t.start
+		nextTest := p.parseBinary(1)
+		if p.t.kind == tQuestion && !p.isArrowEnd(nextTest) {
+			if p.cover != 0 {
+				p.failCover(p.cover)
+			}
+			p.popCover(savedCover)
+			test = nextTest
+			continue
+		}
+		alt = p.parseAssignTail(nextTest)
+		if p.cover != 0 {
+			p.failCover(p.cover)
+		}
+		p.popCover(savedCover)
+		break
 	}
+	p.links = links
+	endOff := p.prevEnd
+	cur := alt
+	for _, c := range slices.Backward(chain) {
+		p.step()
+		c.EndOff = endOff
+		c.Alternate = cur
+		cur = c
+	}
+	return cur
 }
 
 func isLogical(e ast.Expr, coalesce bool) bool {

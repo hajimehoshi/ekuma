@@ -1603,7 +1603,7 @@ func TestDeepNesting(t *testing.T) {
 		strings.Repeat("{", 100000),
 		strings.Repeat("!", 100000) + "a",
 		strings.Repeat("a=", 100000) + "a",
-		strings.Repeat("a?b:", 100000) + "a",
+		strings.Repeat("a?", 100000) + "b" + strings.Repeat(":c", 100000),
 		strings.Repeat("new ", 100000) + "a",
 		strings.Repeat("a=>", 100000) + "a",
 		strings.Repeat("if(a)", 100000) + ";",
@@ -1624,8 +1624,12 @@ func TestDeepNesting(t *testing.T) {
 	if _, err := parse(wtf8.String(strings.Repeat("a+", limits.MaxParserLinks)+"a"), script); err != nil {
 		t.Errorf("parse of a long binary chain failed: %v", err)
 	}
+	if _, err := parse(wtf8.String(strings.Repeat("a?b:", limits.MaxParserLinks)+"a"), script); err != nil {
+		t.Errorf("parse of a long conditional chain failed: %v", err)
+	}
 	for _, src := range []string{
 		strings.Repeat("a+", limits.MaxParserLinks+1) + "a",
+		strings.Repeat("a?b:", limits.MaxParserLinks+1) + "a",
 		"a" + strings.Repeat(".a", limits.MaxParserLinks+1),
 		"new a" + strings.Repeat(".a", limits.MaxParserLinks+1),
 		"a+(a" + strings.Repeat("()", limits.MaxParserLinks) + ")",

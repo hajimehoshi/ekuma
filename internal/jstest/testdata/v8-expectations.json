@@ -360,13 +360,6 @@
   },
   {
     "outcome": "fail",
-    "reason": "The generated expression exceeds Ekuma's parser nesting limit.",
-    "paths": [
-      "test/mjsunit/compiler/conditional-chain.js"
-    ]
-  },
-  {
-    "outcome": "fail",
     "reason": "The test expects d8 to ignore an unrecognized import attribute.",
     "paths": [
       "test/mjsunit/harmony/modules-import-attributes-4.mjs"

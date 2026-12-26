@@ -279,7 +279,21 @@ func (c *compiler) stringValued(e ast.Expr) bool {
 				continue
 			}
 		case *ast.CondExpr:
-			if c.stringValued(x.Consequent) && c.stringValued(x.Alternate) {
+			ok := true
+			for {
+				if !c.stringValued(x.Consequent) {
+					ok = false
+					break
+				}
+				next, isCond := x.Alternate.(*ast.CondExpr)
+				if !isCond {
+					ok = c.stringValued(x.Alternate)
+					break
+				}
+				c.step()
+				x = next
+			}
+			if ok {
 				return true
 			}
 		case *ast.AssignExpr:

@@ -176,6 +176,23 @@ func TestLeftSkewedChainsConstantRegs(t *testing.T) {
 			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
 		}
 	})
+
+	t.Run("ConditionalChain", func(t *testing.T) {
+		condLinks := 50000
+		if runtime.GOARCH == "wasm" {
+			condLinks = 2500
+		}
+		var b strings.Builder
+		b.WriteString("function f(a, b) { return ")
+		for range condLinks {
+			b.WriteString("a?b:")
+		}
+		b.WriteString("b; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
 }
 
 func TestWalkBinaryLogicalChainsPoll(t *testing.T) {

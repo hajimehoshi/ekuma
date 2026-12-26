@@ -138,9 +138,20 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 		w(n.Target)
 		w(n.Value)
 	case *ast.CondExpr:
-		w(n.Test)
-		w(n.Consequent)
-		w(n.Alternate)
+		for {
+			w(n.Test)
+			w(n.Consequent)
+			next, ok := n.Alternate.(*ast.CondExpr)
+			if !ok {
+				w(n.Alternate)
+				return
+			}
+			c.step()
+			if !visit(next) {
+				return
+			}
+			n = next
+		}
 	case *ast.CallExpr:
 		if isWalkPostfix(n.Callee) {
 			c.walkPostfix(n, visit)

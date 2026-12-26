@@ -1421,24 +1421,31 @@ func (f *fn) canTailCall() bool {
 
 // markTails records the calls in tail position of e, an expression in tail position.
 func (f *fn) markTails(e ast.Expr) {
-	f.c.step()
-	switch e := e.(type) {
-	case *ast.CallExpr:
-		if _, ok := e.Callee.(*ast.SuperExpr); !ok {
-			f.tails = append(f.tails, e)
-		}
-	case *ast.TaggedTemplate:
-		f.tails = append(f.tails, e)
-	case *ast.CondExpr:
-		f.markTails(e.Consequent)
-		f.markTails(e.Alternate)
-	case *ast.LogicalExpr:
-		f.markTails(e.Right)
-	case *ast.SequenceExpr:
-		f.markTails(e.Exprs[len(e.Exprs)-1])
-	case *ast.OptionalChain:
-		if c, ok := e.Expr.(*ast.CallExpr); ok {
-			f.tails = append(f.tails, c)
+	for {
+		f.c.step()
+		switch n := e.(type) {
+		case *ast.CallExpr:
+			if _, ok := n.Callee.(*ast.SuperExpr); !ok {
+				f.tails = append(f.tails, n)
+			}
+			return
+		case *ast.TaggedTemplate:
+			f.tails = append(f.tails, n)
+			return
+		case *ast.CondExpr:
+			f.markTails(n.Consequent)
+			e = n.Alternate
+		case *ast.LogicalExpr:
+			e = n.Right
+		case *ast.SequenceExpr:
+			e = n.Exprs[len(n.Exprs)-1]
+		case *ast.OptionalChain:
+			if c, ok := n.Expr.(*ast.CallExpr); ok {
+				f.tails = append(f.tails, c)
+			}
+			return
+		default:
+			return
 		}
 	}
 }

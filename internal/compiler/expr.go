@@ -140,7 +140,17 @@ func (f *fn) singleWrite(e ast.Expr) bool {
 		// The expressions before the last one are evaluated for their effects only.
 		return f.singleWrite(e.Exprs[len(e.Exprs)-1])
 	case *ast.CondExpr:
-		return f.singleWrite(e.Consequent) && f.singleWrite(e.Alternate)
+		for {
+			if !f.singleWrite(e.Consequent) {
+				return false
+			}
+			next, ok := e.Alternate.(*ast.CondExpr)
+			if !ok {
+				return f.singleWrite(e.Alternate)
+			}
+			f.c.step()
+			e = next
+		}
 	case *ast.AssignExpr:
 		switch target := e.Target.(type) {
 		case *ast.MemberExpr:
@@ -267,21 +277,45 @@ func (f *fn) exprNew(e ast.Expr) int32 {
 	return r
 }
 
-// condNew compiles the conditional n into the register dst, which nothing else reads before n is
-// done, when n is x ? x : y for a local variable x, and reports whether it did.
-func (f *fn) condNew(n *ast.CondExpr, dst int32) bool {
-	if t, ok := n.Test.(*ast.Identifier); ok {
-		// Reading a local variable twice is reading it once, so x ? x : y is x || y. y cannot
-		// read dst, which x is written to first.
-		if c, ok := n.Consequent.(*ast.Identifier); ok && c.Name == t.Name && f.localReg(t.Name) >= 0 {
-			f.expr(n.Test, dst)
-			skip := f.emit(bytecode.OpJumpIf, 0, dst, 0)
-			f.expr(n.Alternate, dst)
-			f.patch(skip)
-			return true
+// cond compiles the conditional chain n into dst. With fresh, nothing else reads dst before n
+// is done.
+func (f *fn) cond(n *ast.CondExpr, dst int32, fresh bool) {
+	var ends []int
+	for {
+		if fresh {
+			if t, ok := n.Test.(*ast.Identifier); ok {
+				// Reading a local variable twice is reading it once, so x ? x : y is x || y.
+				// y cannot read dst, which x is written to first.
+				if c, ok := n.Consequent.(*ast.Identifier); ok && c.Name == t.Name && f.localReg(t.Name) >= 0 {
+					f.expr(n.Test, dst)
+					ends = append(ends, f.emit(bytecode.OpJumpIf, 0, dst, 0))
+					next, ok := n.Alternate.(*ast.CondExpr)
+					if !ok {
+						f.expr(n.Alternate, dst)
+						break
+					}
+					f.c.step()
+					n = next
+					continue
+				}
+			}
 		}
+		no := f.jumpIfFalse(n.Test)
+		f.expr(n.Consequent, dst)
+		ends = append(ends, f.jump())
+		f.patchJumps(no)
+		next, ok := n.Alternate.(*ast.CondExpr)
+		if !ok {
+			f.exprInto(n.Alternate, dst, fresh)
+			break
+		}
+		f.c.step()
+		n = next
 	}
-	return false
+	for _, end := range ends {
+		f.c.step()
+		f.patch(end)
+	}
 }
 
 // effect compiles e for its side effects only.
@@ -396,15 +430,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 	case *ast.AssignExpr:
 		f.assign(e, dst)
 	case *ast.CondExpr:
-		if fresh && f.condNew(e, dst) {
-			return
-		}
-		no := f.jumpIfFalse(e.Test)
-		f.expr(e.Consequent, dst)
-		end := f.jump()
-		f.patchJumps(no)
-		f.expr(e.Alternate, dst)
-		f.patch(end)
+		f.cond(e, dst, fresh)
 	case *ast.CallExpr:
 		f.call(e, dst)
 	case *ast.NewExpr:
