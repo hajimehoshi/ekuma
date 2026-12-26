@@ -217,14 +217,21 @@ func (t *Table) updateFastLimit() {
 	t.fastLimit = t.capacity()
 }
 
-func (t *Table) grow(next int) {
+func (t *Table) grow(poller poll.Poller, next int) {
 	if next <= blockSize {
+		poll.BeforeAllocFor[entry](poller, next)
 		t.resizeSmall(next)
 		return
 	}
 	if t.blocks == nil {
+		poll.BeforeAllocFor[[blockSize]entry](poller, 1)
 		t.blocks = append(t.blocks, (*[blockSize]entry)(t.small))
 		t.small = nil
+	} else {
+		if len(t.blocks) == cap(t.blocks) {
+			poll.BeforeAllocFor[*[blockSize]entry](poller, max(1, cap(t.blocks)*2))
+		}
+		poll.BeforeAllocFor[[blockSize]entry](poller, 1)
 	}
 	t.blocks = append(t.blocks, new([blockSize]entry))
 	t.updateFastLimit()
@@ -1312,6 +1319,12 @@ func (t *Table) appendStringEntry(poller poll.Poller, k heap.Value, str wtf8.Str
 		return false
 	}
 	t.makeRoom(poller)
+	if n := len(t.strs); n == 0 || n&(n-1) == 0 {
+		poll.BeforeAllocFor[struct {
+			key   wtf8.String
+			value int32
+		}](poller, max(8, n))
+	}
 	idx := t.n
 	*t.at(idx) = entry{
 		key:   k,
@@ -1331,6 +1344,12 @@ func (t *Table) appendObjEntry(poller poll.Poller, k heap.Value, o *heap.Object,
 		return false
 	}
 	t.makeRoom(poller)
+	if n := len(t.objs); n == 0 || n&(n-1) == 0 {
+		poll.BeforeAllocFor[struct {
+			key   *heap.Object
+			value int32
+		}](poller, max(8, n))
+	}
 	idx := t.n
 	*t.at(idx) = entry{
 		key:   k,
@@ -1400,7 +1419,7 @@ func (t *Table) makeRoom(poller poll.Poller) bool {
 	if rebuilt {
 		t.growSlots(poller, next)
 	}
-	t.grow(next)
+	t.grow(poller, next)
 	return rebuilt
 }
 
