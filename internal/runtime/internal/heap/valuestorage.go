@@ -699,6 +699,7 @@ func (o *Object) widenIntsToNums() {
 		PollerPollAtIndex(&o.shape.space.Poller, int64(i))
 		nums[i] = float64(v)
 	}
+	PollerFinishPollAt(&o.shape.space.Poller, int64(len(ints)))
 	o.clearShiftedElems()
 	o.pinned = o.pinned&^packedInts | packedNums
 	o.setFloat64Elems(nums)
@@ -1303,14 +1304,17 @@ func intsOf(p *Poller, nums []float64, room int) ([]int32, bool) {
 	for i, x := range nums {
 		PollerPollAtIndex(p, int64(i))
 		if _, ok := isInt32Val(x); !ok {
+			PollerFinishPollAt(p, int64(i+1))
 			return nil, false
 		}
 	}
+	PollerFinishPollAt(p, int64(len(nums)))
 	ints := poll.MakeSliceCap[int32](p, len(nums), room)
 	for i, x := range nums {
 		PollerPollAtIndex(p, int64(i))
 		ints[i] = int32(x)
 	}
+	PollerFinishPollAt(p, int64(len(nums)))
 	return ints, true
 }
 

@@ -634,6 +634,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			o := e.o
 			if o == nil || o.kind != KindString {
+				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 				return Value{}, false
 			}
 			m := len(ObjectRawString(o))
@@ -643,10 +644,12 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			if m <= shortstrings.MaxBytes {
 				data := math.Float64bits(e.n)
 				if !shortstrings.IsASCII(data) {
+					PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 					return Value{}, false
 				}
 				if written+m > len(buf) {
 					overflowIdx = i
+					PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 					break
 				}
 				if m == 1 {
@@ -661,10 +664,12 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 				continue
 			}
 			if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
+				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 				return Value{}, false
 			}
 			if written+m > len(buf) {
 				overflowIdx = i
+				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 				break
 			}
 			copy(buf[written:], ObjectRawString(o))
@@ -672,6 +677,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		}
 	}
 	if overflowIdx == -1 {
+		PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
 		return r.NewASCIIStringBytes(buf[:written]), true
 	}
 	// Overflowed 256-byte stack buffer: validate remaining parts and build into exact-sized slice.
@@ -684,13 +690,16 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	for i, e := range elems[startIdx:] {
 		PollerPollAtIndex(&r.Space.Poller, int64(i))
 		if !flatASCIIString(e) {
+			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 			return Value{}, false
 		}
 		total += int64(len(ObjectRawString(e.o)))
 		if total > limits.MaxStringLength {
+			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 			return Value{}, false
 		}
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(elems)-startIdx))
 	out := poll.MakeSlice[byte](r, total)
 	pos := copy(out, buf[:written])
 	var pace poll.Pacer

@@ -69,7 +69,8 @@ func SpaceArrayForInPlain(sp *Space, r *RealmPart) bool {
 	c := &r.arrayIter
 	if c.forInEpoch != sp.protoEpoch || !c.forInChecked {
 		plain := true
-		for i, p := int64(0), r.intrinsics[IntrinsicArrayPrototype]; p != nil; i, p = i+1, p.shape.proto {
+		var i int64
+		for p := r.intrinsics[IntrinsicArrayPrototype]; p != nil; i, p = i+1, p.shape.proto {
 			PollerPollAtIndex(&sp.Poller, i)
 			sp.markPrototype(p)
 			if p.class == ClassProxy || p.class == ClassModuleNamespace ||
@@ -77,8 +78,12 @@ func SpaceArrayForInPlain(sp *Space, r *RealmPart) bool {
 				(p.class == ClassString && ObjectStringLength(ObjectExtState(p).(*Object)) > 0) ||
 				ObjectHasElement(p) || p.shape.HasEnumerableString() {
 				plain = false
+				i++
 				break
 			}
+		}
+		if i >= fastProtoWalkLimit {
+			PollerFinishPollAt(&sp.Poller, i)
 		}
 		c.forInPlain = plain
 		c.forInChecked = true
@@ -143,12 +148,19 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 // property to one advances [SpaceProtoEpoch].
 func SpaceNoArrayIteratorReturn(sp *Space, proto *Object) bool {
 	key := sp.Key(KeyReturn)
-	for i, p := int64(0), proto; p != nil; i, p = i+1, p.shape.proto {
+	var i int64
+	for p := proto; p != nil; i, p = i+1, p.shape.proto {
 		PollerPollAtIndex(&sp.Poller, i)
 		sp.markPrototype(p)
 		if _, ok := p.getOwn(key); ok || p.flags&objExotic != 0 && !ObjectIsLazyPrototype(p) {
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&sp.Poller, i+1)
+			}
 			return false
 		}
+	}
+	if i >= fastProtoWalkLimit {
+		PollerFinishPollAt(&sp.Poller, i)
 	}
 	return true
 }

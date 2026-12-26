@@ -299,6 +299,7 @@ func (r *RealmPart) StringFromCodeUnits(units []uint16) Value {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			b.WriteUnit(u)
 		}
+		PollerFinishPollAt(&r.Space.Poller, int64(len(units)))
 		return RealmNewBufferString(r, &b)
 	}
 	var b shortstrings.Builder
@@ -318,6 +319,7 @@ func (r *RealmPart) CodePointsToString(points []rune) Value {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			b.WriteRune(c)
 		}
+		PollerFinishPollAt(&r.Space.Poller, int64(len(points)))
 		return RealmNewBufferString(r, &b)
 	}
 	var b shortstrings.Builder

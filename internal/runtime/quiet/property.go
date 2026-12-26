@@ -40,11 +40,18 @@ func (q Context) LookupNamed(o, key *heap.Object) heap.NamedLookup {
 // Delegates reports whether looking up a property that is not found on o and its prototype chain
 // can run code.
 func (q Context) Delegates(o *heap.Object) bool {
-	for i, h := int64(0), o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
+	var i int64
+	for h := o; h != nil; i, h = i+1, heap.ObjectShape(h).Proto() {
 		heap.PollerPollAtIndex(&q.realm.Space.Poller, i)
 		if heap.ObjectShape(h).Family() == heap.DelegatedRoot {
+			if i >= 32 {
+				heap.PollerFinishPollAt(&q.realm.Space.Poller, i+1)
+			}
 			return true
 		}
+	}
+	if i >= 32 {
+		heap.PollerFinishPollAt(&q.realm.Space.Poller, i)
 	}
 	return false
 }

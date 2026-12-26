@@ -233,6 +233,7 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 		steps++
 		n--
 	}
+	PollerFinishPollAt(&sp.Poller, steps)
 	s.order = s.order[:n]
 	o.truncateSlots(n)
 	if n-int(s.count) > int(s.count) {
@@ -284,12 +285,16 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 		}
 		o = RealmIntrinsic(r, IntrinsicStringPrototype)
 	}
-	for i, h := int64(0), o; h != nil; i, h = i+1, h.shape.proto {
+	var i int64
+	for h := o; h != nil; i, h = i+1, h.shape.proto {
 		PollerPollAtIndex(&r.Space.Poller, i)
 		switch h.shape.family {
 		case DelegatedRoot:
 			if ObjectIsLazyPrototype(h) && h == h.shape.realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
 				continue
+			}
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Space.Poller, i+1)
 			}
 			return NamedLookup{
 				kind:   LookupDelegate,
@@ -297,6 +302,9 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 			}
 		case ArrayRoot, primitiveStringRoot:
 			if key == r.Key(KeyLength) {
+				if i >= fastProtoWalkLimit {
+					PollerFinishPollAt(&r.Space.Poller, i+1)
+				}
 				return NamedLookup{
 					kind:   LookupLength,
 					holder: h,
@@ -304,6 +312,9 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 			}
 		case typedArrayRoot:
 			if IsCanonicalNumericString(key) {
+				if i >= fastProtoWalkLimit {
+					PollerFinishPollAt(&r.Space.Poller, i+1)
+				}
 				return NamedLookup{
 					kind:   LookupNumericMiss,
 					holder: h,
@@ -312,6 +323,9 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 		case LazyFunctionRoot:
 			if SpaceIsLazyKey(r.Space, key) {
 				if ObjectNeedsFunctionIntrinsics(h) {
+					if i >= fastProtoWalkLimit {
+						PollerFinishPollAt(&r.Space.Poller, i+1)
+					}
 					return NamedLookup{
 						kind:   LookupDelegate,
 						holder: h,
@@ -321,6 +335,9 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 			}
 		}
 		if p, ok := h.shape.Lookup(key); ok {
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Space.Poller, i+1)
+			}
 			return NamedLookup{
 				kind:   LookupSlot,
 				holder: h,
@@ -329,12 +346,18 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 		}
 		if h.pinned&pinnedGlobalSlots != 0 && h == h.shape.realm.global {
 			if _, _, ok := RealmPendingBuiltinGlobal(h.shape.realm, key); ok {
+				if i >= fastProtoWalkLimit {
+					PollerFinishPollAt(&r.Space.Poller, i+1)
+				}
 				return NamedLookup{
 					kind:   LookupDelegate,
 					holder: h,
 				}
 			}
 		}
+	}
+	if i >= fastProtoWalkLimit {
+		PollerFinishPollAt(&r.Space.Poller, i)
 	}
 	return NamedLookup{
 		kind: LookupAbsent,
@@ -928,6 +951,7 @@ func RealmPlainEnumerableOwn(r *RealmPart, o *Object, entries bool) ([]Value, bo
 		idx := int(t.count) - 1
 		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.key), o.readSlot(idx)))
 	}
+	PollerFinishPollAt(&r.Space.Poller, i)
 	return out, true
 }
 
@@ -966,15 +990,25 @@ func RealmInheritsHasInstance(r *RealmPart, c *Object) bool {
 		return false
 	}
 	key := r.WellKnownSymbol(SymbolHasInstance)
-	for i, h := int64(0), c; h != fp; i, h = i+1, h.shape.proto {
+	var i int64
+	for h := c; h != fp; i, h = i+1, h.shape.proto {
 		PollerPollAtIndex(&r.Space.Poller, i)
 		// The properties that an unmaterialized function lacks have string keys.
 		if h == nil || ObjectIsLazyPrototype(h) || h.class != ClassFunction && (h.class != ClassObject || h.flags&objExotic != 0) {
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Space.Poller, i+1)
+			}
 			return false
 		}
 		if _, ok := h.shape.Lookup(key); ok {
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Space.Poller, i+1)
+			}
 			return false
 		}
+	}
+	if i >= fastProtoWalkLimit {
+		PollerFinishPollAt(&r.Space.Poller, i)
 	}
 	return true
 }

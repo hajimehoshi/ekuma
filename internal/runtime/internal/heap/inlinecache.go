@@ -654,6 +654,9 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 		PollerPollAtIndex(&sp.Poller, int64(i))
 		h = h.shape.proto
 	}
+	if e.depth >= fastProtoWalkLimit {
+		PollerFinishPollAt(&sp.Poller, int64(e.depth))
+	}
 	r.hits++
 	rotate = r.hits&63 == 0
 	refill = r.lastID == id || rotate
@@ -731,6 +734,9 @@ func (r *RealmPart) rememberRead(c *PropCache, start, holder *Object, p Prop) {
 	for h := start; h != holder; h = h.shape.proto {
 		PollerPollAtIndex(&sp.Poller, int64(depth))
 		depth++
+	}
+	if depth >= fastProtoWalkLimit {
+		PollerFinishPollAt(&sp.Poller, int64(depth))
 	}
 	reads.shapes[s.readID] = namedRead{
 		depth: depth,

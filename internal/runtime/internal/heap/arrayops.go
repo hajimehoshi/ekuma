@@ -850,18 +850,22 @@ func RealmConcatOverflows(r *RealmPart, dst, o *Object, args []Value) bool {
 		}
 		s := arg.Object()
 		if s.shape != r.shapes.array || !s.elemsComplete() {
+			PollerFinishPollAt(&r.Poller, int64(i+1))
 			return false
 		}
 		total += int64(s.length)
 		if total > numconv.MaxSafeInteger {
+			PollerFinishPollAt(&r.Poller, int64(i+1))
 			return false
 		}
 		if total > valueLimit {
 			stop = i
+			PollerFinishPollAt(&r.Poller, int64(i+1))
 			break
 		}
 	}
 	if stop < 0 {
+		PollerFinishPollAt(&r.Poller, int64(len(args)))
 		return false
 	}
 	arrayProto := RealmIntrinsic(r, IntrinsicArrayPrototype)
@@ -893,9 +897,11 @@ func RealmConcatOverflows(r *RealmPart, dst, o *Object, args []Value) bool {
 			continue
 		}
 		if !checkArray(arg.Object()) {
+			PollerFinishPollAt(&r.Poller, int64(i+1))
 			return false
 		}
 	}
+	PollerFinishPollAt(&r.Poller, int64(stop+1))
 	return total > denseLimit || nonNumeric
 }
 
@@ -1179,13 +1185,18 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if !isPlainIndexObject(o) {
 		return i
 	}
-	for depth, h := int64(0), o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
+	var depth int64
+	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
 		if !isPlainIndexObject(h) {
+			if depth >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Poller, depth+1)
+			}
 			return i
 		}
 		if h.flags&objSparse != 0 {
-			for kIdx, k := range h.shape.Keys() {
+			keys := h.shape.Keys()
+			for kIdx, k := range keys {
 				PollerPollAtIndex(&r.Poller, int64(kIdx))
 				if k.kind != KindString {
 					continue
@@ -1193,19 +1204,30 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) >= i && int64(idx) < end {
 					end = int64(idx)
 					if end == i {
+						PollerFinishPollAt(&r.Poller, int64(kIdx+1))
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
 						return i
 					}
 				}
 			}
+			PollerFinishPollAt(&r.Poller, int64(len(keys)))
 		}
 		if ObjectElemCount(h) != 0 {
 			if next := nextDenseIndex(r, h, i, end); next < end {
 				end = next
 				if end == i {
+					if depth >= fastProtoWalkLimit {
+						PollerFinishPollAt(&r.Poller, depth+1)
+					}
 					return i
 				}
 			}
 		}
+	}
+	if depth >= fastProtoWalkLimit {
+		PollerFinishPollAt(&r.Poller, depth)
 	}
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only up to the next index in the shape, so that a walk over
@@ -1239,13 +1261,18 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	if !isPlainIndexObject(o) {
 		return i
 	}
-	for depth, h := int64(0), o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
+	var depth int64
+	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
 		if !isPlainIndexObject(h) {
+			if depth >= fastProtoWalkLimit {
+				PollerFinishPollAt(&r.Poller, depth+1)
+			}
 			return i
 		}
 		if h.flags&objSparse != 0 {
-			for kIdx, k := range h.shape.Keys() {
+			keys := h.shape.Keys()
+			for kIdx, k := range keys {
 				PollerPollAtIndex(&r.Poller, int64(kIdx))
 				if k.kind != KindString {
 					continue
@@ -1253,19 +1280,30 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) <= i && int64(idx) > end {
 					end = int64(idx)
 					if end == i {
+						PollerFinishPollAt(&r.Poller, int64(kIdx+1))
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
 						return i
 					}
 				}
 			}
+			PollerFinishPollAt(&r.Poller, int64(len(keys)))
 		}
 		if ObjectElemCount(h) != 0 {
 			if prev := prevDenseIndex(r, h, i, end); prev > end {
 				end = prev
 				if end == i {
+					if depth >= fastProtoWalkLimit {
+						PollerFinishPollAt(&r.Poller, depth+1)
+					}
 					return i
 				}
 			}
 		}
+	}
+	if depth >= fastProtoWalkLimit {
+		PollerFinishPollAt(&r.Poller, depth)
 	}
 	if o.flags&objSparse != 0 {
 		// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].

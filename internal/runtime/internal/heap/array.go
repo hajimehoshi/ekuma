@@ -184,6 +184,7 @@ func RealmNewTemplateArray(r *RealmPart, vals []Value) *Object {
 		PollerPollAtIndex(&r.Space.Poller, int64(i))
 		SpaceAdd(r.Space, a, RealmIndexName(r, uint32(i)), v, FlagEnumerable)
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(vals)))
 	a.length = uint32(len(vals))
 	a.flags |= objSparse | objFrozenLength | objNotExtensible
 	return a
@@ -202,12 +203,19 @@ func ObjectFreezeLength(o *Object) {
 // ObjectInheritsNoIndex reports whether no prototype of o has a property with an array index, and
 // looking for one runs no JavaScript. It says nothing about o itself.
 func ObjectInheritsNoIndex(o *Object) bool {
-	for i, h := int64(0), o.shape.proto; h != nil; i, h = i+1, h.shape.proto {
+	var i int64
+	for h := o.shape.proto; h != nil; i, h = i+1, h.shape.proto {
 		PollerPollAtIndex(&o.shape.space.Poller, i)
 		if ObjectElemCount(h) != 0 || h.flags&objSparse != 0 || (h.flags&objExotic != 0 && !ObjectIsLazyPrototype(h)) ||
 			h.class != ClassObject && h.class != ClassArray && h.class != ClassFunction {
+			if i >= fastProtoWalkLimit {
+				PollerFinishPollAt(&o.shape.space.Poller, i+1)
+			}
 			return false
 		}
+	}
+	if i >= fastProtoWalkLimit {
+		PollerFinishPollAt(&o.shape.space.Poller, i)
 	}
 	return true
 }

@@ -385,6 +385,7 @@ func (s *Shape) StringKeys() []PropKey {
 				keys = append(keys, NamedKey(k))
 			}
 		}
+		PollerFinishPollAt(&s.space.Poller, int64(len(s.order)))
 		return keys
 	}
 	keys := poll.MakeSlice[PropKey](&s.space.Poller, int(s.count))
@@ -1139,6 +1140,7 @@ func (o *Object) shrinkPrivate() {
 		n++
 		table[k] = p
 	}
+	PollerFinishPollAt(&s.space.Poller, n)
 	s.table = table
 	if slots := o.slotsSlice(); cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
 		if len(slots) == 0 {

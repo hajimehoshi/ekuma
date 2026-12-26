@@ -309,7 +309,8 @@ func (c *sparseIndexCache) ensure(o *Object) {
 		return
 	}
 	var tree sparseIndexTree
-	for i, k := range s.Keys() {
+	keys := s.Keys()
+	for i, k := range keys {
 		PollerPollAtIndex(&s.space.Poller, int64(i))
 		if k.kind != KindString {
 			continue
@@ -318,6 +319,7 @@ func (c *sparseIndexCache) ensure(o *Object) {
 			tree.insert(idx)
 		}
 	}
+	PollerFinishPollAt(&s.space.Poller, int64(len(keys)))
 	c.shape = weak.Make(s)
 	c.shapeID = s.id
 	c.count = s.count
@@ -358,6 +360,7 @@ func SortUint32(p *Poller, s []uint32) {
 			PollerPollAtIndex(p, int64(i))
 			count[(v>>shift)&0xFFFF]++
 		}
+		PollerFinishPollAt(p, int64(len(src)))
 		sum := 0
 		//ekuma:bounded-loop fixed 65536-entry radix-16 bucket prefix sum; data loops poll
 		for d, c := range count {
@@ -370,6 +373,7 @@ func SortUint32(p *Poller, s []uint32) {
 			dst[count[b]] = v
 			count[b]++
 		}
+		PollerFinishPollAt(p, int64(len(src)))
 		src, dst = dst, src
 	}
 }
@@ -480,10 +484,12 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 		if !e.IsHole() {
 			live++
 			if live > threshold {
+				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 				return false
 			}
 		}
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
 	elems = o.detachElems()
 	if live > 0 {
 		o.flags |= objSparse
@@ -496,6 +502,7 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 				SpaceAdd(r.Space, o, RealmIndexName(r, uint32(idx)), e, FlagsData)
 			}
 		}
+		PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
 	}
 	o.leaveElems(elems)
 	return true
@@ -696,15 +703,19 @@ func RealmShiftSparseElements(r *RealmPart, o *Object) (Value, bool) {
 			continue
 		}
 		if k.kind != KindString {
+			PollerFinishPollAt(&r.Space.Poller, int64(slot+1))
 			return Undefined, false
 		}
 		if _, ok := StringIndex(ObjectRawString(k)); !ok {
+			PollerFinishPollAt(&r.Space.Poller, int64(slot+1))
 			return Undefined, false
 		}
 		if old.table[k].flags != FlagsData {
+			PollerFinishPollAt(&r.Space.Poller, int64(slot+1))
 			return Undefined, false
 		}
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(old.order)))
 	o.ensureArraySlotMeta()
 	s := old.handOver()
 	o.shape = s
@@ -730,11 +741,13 @@ func RealmShiftSparseElements(r *RealmPart, o *Object) (Value, bool) {
 			flags: FlagsData,
 		}
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(s.order)))
 	n := len(s.order)
 	for n > 0 && s.order[n-1] == nil {
 		PollerPollAtIndex(&r.Space.Poller, int64(len(s.order)-n))
 		n--
 	}
+	PollerFinishPollAt(&r.Space.Poller, int64(len(s.order)-n))
 	s.order = s.order[:n]
 	o.truncateSlots(n)
 	if n-int(s.count) > int(s.count) {

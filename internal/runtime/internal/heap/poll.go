@@ -268,6 +268,17 @@ func PollerPollAtIndex(p *Poller, i int64) {
 	}
 }
 
+// fastProtoWalkLimit caps short prototype-chain walks before charging residual work.
+const fastProtoWalkLimit = 32
+
+// PollerFinishPollAt charges any residual sub-interval steps from a loop paced by
+// [PollerPollAtIndex].
+func PollerFinishPollAt(p *Poller, steps int64) {
+	if rem := int(steps & (poll.Interval - 1)); rem > 0 {
+		p.ChargeWork(rem)
+	}
+}
+
 // comparedBytes returns the largest number of bytes that a comparison of v with another value by
 // [IsStrictlyEqual] reads, or 0 when that is a small constant.
 func comparedBytes(v Value) int {
