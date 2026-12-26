@@ -6,6 +6,8 @@ package engine_test
 import (
 	"fmt"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"weak"
 
@@ -35,12 +37,67 @@ func TestReusedResolvingFunctionsReleaseCombinatorStorage(t *testing.T) {
 	free, peak := engine.CombinatorStorage(reject)
 	evalHelperTestScript(t, cx, "drop.js", fmt.Sprintf("watch(%d); handlers.length = 2", free))
 	runtime.GC()
+	runtime.GC()
 	evalHelperTestScript(t, cx, "watch.js", "watch(1)")
 	runtime.GC()
 	if peak.Value() != nil {
 		t.Error("reused resolving pair retained the peak combinator array")
 	}
 	runtime.KeepAlive(reject)
+}
+
+func TestReusedResolvingFunctionsNoShadingDeadFirstCombinator(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "setup.js", `
+		const pair = Promise.withResolvers();
+		function SharedP(executor) {
+			executor(pair.resolve, pair.reject);
+			return pair.promise;
+		}
+		SharedP.resolve = x => x;
+		function makeSentinel() {
+			const sentinel = {};
+			Promise.all.call(SharedP, [
+				{ then(resolve) { resolve(sentinel); } },
+				{ then() {} },
+			]);
+			return sentinel;
+		}
+		const pending = { then() {} };
+		function hammer(n) {
+			for (let i = 0; i < n; i++) {
+				Promise.all.call(SharedP, [pending]);
+			}
+		}
+	`)
+
+	var deadRef weak.Pointer[heap.Object]
+	func() {
+		sentinel := evalHelperTestScript(t, cx, "sentinel.js", "makeSentinel()")
+		deadRef = weak.Make(sentinel.Object())
+	}()
+
+	var cycles atomic.Int32
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for !stop.Load() {
+			runtime.GC()
+			cycles.Add(1)
+			runtime.Gosched()
+		}
+	})
+
+	for cycles.Load() < 4 {
+		evalHelperTestScript(t, cx, "hammer.js", "hammer(64)")
+		runtime.Gosched()
+	}
+	stop.Store(true)
+	wg.Wait()
+
+	if deadRef.Value() != nil {
+		t.Error("dead first combinator sentinel was shaded by repeated Promise.all.call(SharedP, ...)")
+	}
 }
 
 func TestDeferredRejectionsReleaseTailStorage(t *testing.T) {

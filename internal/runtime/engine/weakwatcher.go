@@ -7,6 +7,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
 const minWeakWatcherSweep = 16
@@ -15,23 +16,36 @@ const minWeakWatcherSweep = 16
 // and hysteresis sweeping so dead weak pointers are reclaimed in amortized O(1) time.
 // The zero value is ready to use.
 type weakWatcherList[T any] struct {
-	first weak.Pointer[T]
-	rest  []weak.Pointer[T]
-	swept int
+	first          weak.Pointer[T]
+	rest           []weak.Pointer[T]
+	swept          int
+	lastSweepEpoch uint32
 }
 
 func (l *weakWatcherList[T]) add(p poll.Poller, v *T) {
-	if l.first.Value() == nil {
+	if l.first == (weak.Pointer[T]{}) {
 		l.first = weak.Make(v)
 		return
 	}
-	if len(l.rest) >= 2*max(l.swept, minWeakWatcherSweep) || (len(l.rest) > 0 && len(l.rest) == cap(l.rest)) {
-		l.sweep(p)
+	threshold := 2 * max(l.swept, minWeakWatcherSweep)
+	if len(l.rest) >= threshold || (len(l.rest) > 0 && len(l.rest) == cap(l.rest)) {
+		if ep := heap.CurrentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+			l.sweep(p, ep)
+			if l.first == (weak.Pointer[T]{}) {
+				l.first = weak.Make(v)
+				return
+			}
+		} else if len(l.rest) >= threshold {
+			l.swept = len(l.rest)/2 + minWeakWatcherSweep
+		}
 	}
 	l.rest = append(l.rest, weak.Make(v))
 }
 
-func (l *weakWatcherList[T]) sweep(p poll.Poller) {
+func (l *weakWatcherList[T]) sweep(p poll.Poller, epoch uint32) {
+	if l.first != (weak.Pointer[T]{}) && l.first.Value() == nil {
+		l.first = weak.Pointer[T]{}
+	}
 	var pacer poll.Pacer
 	var live int
 	for _, wp := range l.rest {
@@ -44,6 +58,7 @@ func (l *weakWatcherList[T]) sweep(p poll.Poller) {
 	poll.Clear(p, l.rest[live:])
 	l.rest = poll.ShrinkSlice(p, l.rest[:live], minWeakWatcherSweep)
 	l.swept = live
+	l.lastSweepEpoch = epoch
 }
 
 func (l *weakWatcherList[T]) drain(p poll.Poller, visit func(*T)) {
@@ -52,6 +67,7 @@ func (l *weakWatcherList[T]) drain(p poll.Poller, visit func(*T)) {
 	l.first = weak.Pointer[T]{}
 	l.rest = nil
 	l.swept = 0
+	l.lastSweepEpoch = 0
 	if v := first.Value(); v != nil {
 		visit(v)
 	}
