@@ -612,9 +612,10 @@ func (sp *Space) putTransCache(from *Shape, key *Object, to *Shape, flags uint8)
 // recordSamplePeak records oldCount on an ancestor shape whose sampled instance is o,
 // so deleting a temporary property does not understate the peak slot count reached by o.
 func (s *Shape) recordSamplePeak(o *Object, oldCount int32) {
+	target := weak.Make(o)
 	//ekuma:bounded-loop walks <= maxInstanceSlots ancestor shapes
 	for p := s; p != nil && oldCount-p.count <= maxInstanceSlots; p = p.parent {
-		if p.sample != (weak.Pointer[Object]{}) && p.sample.Value() == o {
+		if p.sample == target {
 			p.samplePeak = max(p.samplePeak, uint8(min(oldCount, maxInstanceSlots)))
 			return
 		}

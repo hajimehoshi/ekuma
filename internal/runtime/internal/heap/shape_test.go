@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"weak"
 
@@ -450,4 +452,70 @@ func TestSpaceSweepStaleSweepsShapeTransitions(t *testing.T) {
 
 	runtime.KeepAlive(parent)
 	runtime.KeepAlive(anchorChild)
+}
+
+func TestRecordSamplePeakNoShadingDeadAncestorSample(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	root := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+	kA := r.Intern("a")
+	kB := r.Intern("b")
+	kC := r.Intern("c")
+
+	s1 := root.With(kA, heap.FlagsData)
+	s2 := s1.With(kB, heap.FlagsData)
+	s3 := s2.With(kC, heap.FlagsData)
+
+	// Make s1 record a sampled instance that immediately becomes unreachable.
+	var deadRef weak.Pointer[heap.Object]
+	func() {
+		var sampled *heap.Object
+		for range 256 {
+			sampled = heap.NewInstance(s1)
+		}
+		deadRef = weak.Make(sampled)
+	}()
+
+	// Make root record a live sampled instance, then advance it past s1 to s2 so
+	// deleting kC walks s2 -> s1 -> root in recordSamplePeak.
+	var live *heap.Object
+	for range 256 {
+		live = heap.NewInstance(root)
+	}
+	heap.SpaceAdd(r.Space, live, kA, heap.Number(1), heap.FlagsData)
+	heap.SpaceAdd(r.Space, live, kB, heap.Number(2), heap.FlagsData)
+
+	var cycles atomic.Int32
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for !stop.Load() {
+			runtime.GC()
+			cycles.Add(1)
+			runtime.Gosched()
+		}
+	})
+
+	for i := 0; cycles.Load() < 4; i++ {
+		heap.SpaceAdd(r.Space, live, kC, heap.Number(float64(i)), heap.FlagsData)
+		if deleted, handled := heap.SpaceDeletePlainNamed(r.Space, live, kC); !deleted || !handled {
+			stop.Store(true)
+			wg.Wait()
+			t.Fatalf("SpaceDeletePlainNamed(kC) = (%v, %v), want (true, true)", deleted, handled)
+		}
+		if i&63 == 0 {
+			runtime.Gosched()
+		}
+	}
+	stop.Store(true)
+	wg.Wait()
+
+	if deadRef.Value() != nil {
+		t.Error("dead ancestor shape sample was shaded by recordSamplePeak")
+	}
+
+	runtime.KeepAlive(root)
+	runtime.KeepAlive(s1)
+	runtime.KeepAlive(s2)
+	runtime.KeepAlive(s3)
+	runtime.KeepAlive(live)
 }
