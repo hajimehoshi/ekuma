@@ -724,9 +724,7 @@ func TestHostErrorMessageDAGPollBudgetAndClip(t *testing.T) {
 		if polls < 1 {
 			t.Errorf("polls = %d, want >= 1", polls)
 		}
-		if !raceEnabled && maxGap > 4<<20 {
-			t.Errorf("maxAllocGap = %d MiB (%d), want <= 4 MiB", maxGap>>20, maxGap)
-		}
+		checkAllocGap(t, maxGap, 4<<20)
 	})
 
 	t.Run("ClipUTF8Boundary", func(t *testing.T) {

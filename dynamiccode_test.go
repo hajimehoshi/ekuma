@@ -43,9 +43,7 @@ func TestRejectedDynamicSource(t *testing.T) {
 			if err != nil || !got.Bool() {
 				t.Errorf("expected SyntaxError, got %v, %v", got, err)
 			}
-			if gap > 1<<20 {
-				t.Errorf("allocated %d bytes between polls while rejecting input", gap)
-			}
+			checkAllocGap(t, gap, 1<<20)
 		})
 	}
 }

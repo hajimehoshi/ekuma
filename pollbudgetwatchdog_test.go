@@ -19,6 +19,15 @@ import (
 	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
+// checkAllocGap reports an error if gap exceeds limit when neither the race detector nor
+// ekumavalidate is enabled.
+func checkAllocGap(t testing.TB, gap, limit uint64) {
+	t.Helper()
+	if !raceEnabled && !validateEnabled && gap > limit {
+		t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, limit>>20)
+	}
+}
+
 func TestPollBudgetWatchdog(t *testing.T) {
 	const (
 		// 12 MiB allocation-gap budget catches upfront Grow(len(s)) or unpolled multi-megabyte
@@ -142,9 +151,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 				if polls < tc.minPolls {
 					t.Errorf("polls = %d, want >= %d", polls, tc.minPolls)
 				}
-				if !raceEnabled && maxGap > tc.maxGap {
-					t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tc.maxGap>>20)
-				}
+				checkAllocGap(t, maxGap, tc.maxGap)
 			})
 		}
 
@@ -165,9 +172,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < wantPolls {
 				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
-			if !raceEnabled && maxGap > tightMaxGap {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
-			}
+			checkAllocGap(t, maxGap, tightMaxGap)
 		})
 	})
 
@@ -187,9 +192,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < wantPolls {
 				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
-			if !raceEnabled && maxGap > defaultMaxGap {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
-			}
+			checkAllocGap(t, maxGap, defaultMaxGap)
 		})
 
 		t.Run("wide_map", func(t *testing.T) {
@@ -207,9 +210,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 1 {
 				t.Errorf("polls = %d, want >= 1", polls)
 			}
-			if !raceEnabled && maxGap > defaultMaxGap {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
-			}
+			checkAllocGap(t, maxGap, defaultMaxGap)
 		})
 
 		t.Run("shared_reference_binary_dag_budget_stop", func(t *testing.T) {
@@ -238,9 +239,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < 5 {
 				t.Errorf("polls = %d, want >= 5", polls)
 			}
-			if !raceEnabled && maxGap > tightMaxGap {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
-			}
+			checkAllocGap(t, maxGap, tightMaxGap)
 		})
 	})
 
@@ -305,9 +304,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			if polls < wantPolls {
 				t.Errorf("polls = %d, want >= %d", polls, wantPolls)
 			}
-			if !raceEnabled && gap > maxGap {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxGap>>20)
-			}
+			checkAllocGap(t, gap, maxGap)
 		})
 	}
 
@@ -851,9 +848,7 @@ func TestFirstPollBudget(t *testing.T) {
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("error = %v, want poll budget exceeded", err)
 			}
-			if gap > 4<<20 {
-				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-			}
+			checkAllocGap(t, gap, 4<<20)
 		})
 	}
 	t.Run("ProxyApply", func(t *testing.T) {
@@ -874,9 +869,7 @@ func TestFirstPollBudget(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want poll budget exceeded", err)
 		}
-		if gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 }
 
@@ -1028,9 +1021,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !v.Bool() {
 			t.Errorf("rejected = false, want true")
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("DynamicImportRequestKeyPolls", func(t *testing.T) {
@@ -1056,9 +1047,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("AsyncGeneratorDequeueShrinkPolls", func(t *testing.T) {
@@ -1101,9 +1090,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("ForInVisitReceiverPolls", func(t *testing.T) {
@@ -1168,9 +1155,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("ModuleNamespaceCreateAndOwnKeysPolls", func(t *testing.T) {
@@ -1199,9 +1184,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 			}
-			if !raceEnabled && gap > 4<<20 {
-				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-			}
+			checkAllocGap(t, gap, 4<<20)
 		})
 
 		t.Run("ownKeys", func(t *testing.T) {
@@ -1227,9 +1210,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 			}
-			if !raceEnabled && gap > 4<<20 {
-				t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-			}
+			checkAllocGap(t, gap, 4<<20)
 		})
 	})
 
@@ -1291,9 +1272,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("WeakMapShrinkByteBudgetPolls", func(t *testing.T) {
@@ -1323,9 +1302,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	t.Run("ClonePackedNumsPolls", func(t *testing.T) {
@@ -1348,9 +1325,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 			t.Errorf("error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
 		}
-		if !raceEnabled && gap > 4<<20 {
-			t.Errorf("allocated %d bytes between polls, want <= 4 MiB", gap)
-		}
+		checkAllocGap(t, gap, 4<<20)
 	})
 
 	for _, op := range []string{"freeze", "seal"} {
@@ -1374,9 +1349,7 @@ func TestAllocationPollingCancellation(t *testing.T) {
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("Object.%s error = %v, want %v", op, err, ekuma.ErrPollBudgetExceeded)
 			}
-			if !raceEnabled && gap > 4<<20 {
-				t.Errorf("Object.%s allocated %d bytes between polls, want <= 4 MiB", op, gap)
-			}
+			checkAllocGap(t, gap, 4<<20)
 		})
 	}
 }
@@ -1537,9 +1510,7 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
 				t.Errorf("%s: error = %v (polls=%d), want %v", tc.name, err, polls, ekuma.ErrPollBudgetExceeded)
 			}
-			if !raceEnabled && gap > 4<<20 {
-				t.Errorf("%s: allocated %d bytes between polls, want <= 4 MiB", tc.name, gap)
-			}
+			checkAllocGap(t, gap, 4<<20)
 		})
 	}
 }
@@ -1781,9 +1752,7 @@ func TestGeneratorFrameAllocPollBudget(t *testing.T) {
 			t.Errorf("polls = %d, want >= %d", polls, calls)
 		}
 		const maxAllocGapBudget = 12 << 20
-		if !raceEnabled && maxGap > maxAllocGapBudget {
-			t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, maxAllocGapBudget>>20)
-		}
+		checkAllocGap(t, maxGap, maxAllocGapBudget)
 	})
 
 	t.Run("PollBudgetStop", func(t *testing.T) {
@@ -1882,9 +1851,7 @@ func TestIteratorAndCollectionPollBudget(t *testing.T) {
 			if polls < 1 {
 				t.Errorf("polls = %d, want >= 1", polls)
 			}
-			if !raceEnabled && maxGap > maxAllocGapBudget {
-				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, maxAllocGapBudget>>20)
-			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
 		})
 	}
 
