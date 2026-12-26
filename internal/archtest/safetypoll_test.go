@@ -4787,119 +4787,852 @@ var unaccountedPollAtAllowlist = map[string]string{
 	"runtime/quiet.ArrayIterator.stepShared": "single-step shared TypedArray iterator advancement; callers poll and flush",
 }
 
+type pollAtViolation struct {
+	owner  string
+	reason string
+	pos    token.Position
+}
+
 // TestPollAtResidualAccounting checks that every function calling agent.PollAt or
-// heap.PollerPollAtIndex also accounts for residual sub-interval steps via FinishPollAt,
-// PollerFinishPollAt, ChargeWork, or poll.Work, unless explicitly allowlisted.
+// heap.PollerPollAtIndex accounts for residual sub-interval steps along every normal
+// control-flow path (including early returns, fallthrough, and between sequential loops)
+// via FinishPollAt, PollerFinishPollAt, ChargeWork, or poll.Work, unless allowlisted.
 func TestPollAtResidualAccounting(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
-		pollAtFuncs := map[types.Object]bool{}
-		for _, name := range []string{
-			"agent.PollAt",
-			"PollerPollAtIndex",
-		} {
-			for _, obj := range prog.function(t, name) {
-				pollAtFuncs[used(obj)] = true
-			}
-		}
-
-		residualFuncs := map[types.Object]bool{}
-		for _, name := range []string{
-			"agent.FinishPollAt",
-			"agent.ChargeWork",
-			"PollerFinishPollAt",
-			"Poller.ChargeWork",
-			"Context.ChargeWork",
-		} {
-			for _, obj := range prog.function(t, name) {
-				residualFuncs[used(obj)] = true
-			}
-		}
-		for _, p := range prog.pkgs {
-			if p.path == modulePath+"/internal/poll" {
-				if fn, ok := p.pkg.Scope().Lookup("Work").(*types.Func); ok {
-					residualFuncs[used(fn)] = true
-				}
-				break
-			}
-		}
-
-		calleeIdent := func(expr ast.Expr) *ast.Ident {
-			switch fun := ast.Unparen(expr).(type) {
-			case *ast.Ident:
-				return fun
-			case *ast.SelectorExpr:
-				return fun.Sel
-			case *ast.IndexExpr:
-				switch x := ast.Unparen(fun.X).(type) {
-				case *ast.Ident:
-					return x
-				case *ast.SelectorExpr:
-					return x.Sel
-				}
-			case *ast.IndexListExpr:
-				switch x := ast.Unparen(fun.X).(type) {
-				case *ast.Ident:
-					return x
-				case *ast.SelectorExpr:
-					return x.Sel
-				}
-			}
-			return nil
-		}
-
+		violations := checkPollAtResidualAccounting(t, prog)
 		usedAllow := map[string]bool{}
-		for i := range prog.pkgs {
-			p := &prog.pkgs[i]
-			if !isLoopPollingTargetPkg(p.path) {
+		for _, v := range violations {
+			if unaccountedPollAtAllowlist[v.owner] != "" {
+				usedAllow[v.owner] = true
 				continue
 			}
-			for _, file := range p.files {
-				if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
-					continue
-				}
-				for _, decl := range file.Decls {
-					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
-						continue
-					}
-					var pollAtPos token.Pos
-					hasResidual := false
-					ast.Inspect(fn.Body, func(n ast.Node) bool {
-						call, ok := n.(*ast.CallExpr)
-						if !ok {
-							return true
-						}
-						id := calleeIdent(call.Fun)
-						if id == nil {
-							return true
-						}
-						obj := used(p.info.Uses[id])
-						if pollAtFuncs[obj] && pollAtPos == token.NoPos {
-							pollAtPos = call.Pos()
-						}
-						if residualFuncs[obj] {
-							hasResidual = true
-						}
-						return true
-					})
-					if pollAtPos == token.NoPos || hasResidual {
-						continue
-					}
-					owner := shortOwner(p, fn)
-					if unaccountedPollAtAllowlist[owner] != "" {
-						usedAllow[owner] = true
-						continue
-					}
-					t.Errorf("%v: %s calls PollAt/PollerPollAtIndex without residual accounting", p.fset.Position(pollAtPos), owner)
-				}
-			}
+			t.Errorf("%v: %s %s", v.pos, v.owner, v.reason)
 		}
-
 		for _, name := range slices.Sorted(maps.Keys(unaccountedPollAtAllowlist)) {
 			if !usedAllow[name] {
 				t.Errorf("%s needs no unaccountedPollAtAllowlist entry", name)
 			}
 		}
 	})
+}
+
+// checkPollAtResidualAccounting runs a forward control-flow analysis over every checked
+// function and nested FuncLit body. Calling agent.PollAt or heap.PollerPollAtIndex marks
+// the state dirty; calling a residual accounting helper clears dirty (or marks deferred
+// when invoked via defer).
+//
+// Intentional hot-path threshold guards of the form
+// `if steps >= K { FinishPollAt(steps) }` (or `>`, `<`, `<=` against a non-negative
+// constant K <= poll.Interval, or `steps != 0`) are treated as clearing dirty on the
+// fall-through path when the if-body flushes, because uncharged steps below K are
+// provably bounded by a small constant.
+func checkPollAtResidualAccounting(t *testing.T, prog *program) []pollAtViolation {
+	t.Helper()
+
+	pollAtFuncs := map[types.Object]bool{}
+	for _, name := range []string{
+		"agent.PollAt",
+		"PollerPollAtIndex",
+	} {
+		for _, obj := range prog.function(t, name) {
+			pollAtFuncs[used(obj)] = true
+		}
+	}
+
+	residualFuncs := map[types.Object]bool{}
+	for _, name := range []string{
+		"agent.FinishPollAt",
+		"agent.ChargeWork",
+		"PollerFinishPollAt",
+		"Poller.ChargeWork",
+		"Context.ChargeWork",
+	} {
+		for _, obj := range prog.function(t, name) {
+			residualFuncs[used(obj)] = true
+		}
+	}
+	for _, p := range prog.pkgs {
+		if p.path == modulePath+"/internal/poll" {
+			if fn, ok := p.pkg.Scope().Lookup("Work").(*types.Func); ok {
+				residualFuncs[used(fn)] = true
+			}
+			break
+		}
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	isTerminatingExprStmt := func(stmt ast.Stmt) bool {
+		es, ok := stmt.(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		call, ok := ast.Unparen(es.X).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			return fun.Name == "panic"
+		case *ast.SelectorExpr:
+			return strings.HasPrefix(fun.Sel.Name, "Throw")
+		}
+		return false
+	}
+
+	// isSmallThresholdGuard reports whether cond compares a step/index expression
+	// against a small non-negative constant (<= poll.Interval) such that the false
+	// branch is provably bounded (e.g. `step >= execFastProtoWalkLimit`, `step > 0`,
+	// `step != 0`).
+	isSmallThresholdGuard := func(p *checkedPackage, cond ast.Expr) bool {
+		bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+		if !ok {
+			return false
+		}
+		constIntInRange := func(expr ast.Expr, maxVal int64) bool {
+			tv, ok := p.info.Types[ast.Unparen(expr)]
+			if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+				return false
+			}
+			n, ok := constant.Int64Val(tv.Value)
+			return ok && n >= 0 && n <= maxVal
+		}
+		switch bin.Op {
+		case token.GTR, token.GEQ:
+			return constIntInRange(bin.Y, poll.Interval)
+		case token.LSS, token.LEQ:
+			return constIntInRange(bin.X, poll.Interval)
+		case token.NEQ:
+			return constIntInRange(bin.X, 0) || constIntInRange(bin.Y, 0)
+		}
+		return false
+	}
+
+	type pollAtState struct {
+		reachable      bool
+		dirty          bool
+		dirtyVar       *types.Var
+		completedDirty bool
+		completedVar   *types.Var
+		deferred       bool
+	}
+	joinState := func(a, b pollAtState) pollAtState {
+		if !a.reachable {
+			return b
+		}
+		if !b.reachable {
+			return a
+		}
+		var dirtyVar *types.Var
+		switch {
+		case a.dirty && b.dirty:
+			if a.dirtyVar == b.dirtyVar {
+				dirtyVar = a.dirtyVar
+			}
+		case a.dirty:
+			dirtyVar = a.dirtyVar
+		case b.dirty:
+			dirtyVar = b.dirtyVar
+		}
+		var completedVar *types.Var
+		switch {
+		case a.completedDirty && b.completedDirty:
+			if a.completedVar == b.completedVar {
+				completedVar = a.completedVar
+			}
+		case a.completedDirty:
+			completedVar = a.completedVar
+		case b.completedDirty:
+			completedVar = b.completedVar
+		}
+		return pollAtState{
+			reachable:      true,
+			dirty:          a.dirty || b.dirty,
+			dirtyVar:       dirtyVar,
+			completedDirty: a.completedDirty || b.completedDirty,
+			completedVar:   completedVar,
+			deferred:       a.deferred && b.deferred,
+		}
+	}
+
+	pollAtArgVar := func(p *checkedPackage, call *ast.CallExpr) *types.Var {
+		if len(call.Args) == 0 {
+			return nil
+		}
+		expr := ast.Unparen(call.Args[len(call.Args)-1])
+		if conv, ok := expr.(*ast.CallExpr); ok && len(conv.Args) == 1 && p.info.Types[conv.Fun].IsType() {
+			expr = ast.Unparen(conv.Args[0])
+		}
+		id, ok := expr.(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		v, _ := p.info.Uses[id].(*types.Var)
+		return v
+	}
+
+	var violations []pollAtViolation
+
+	checkFuncBody := func(p *checkedPackage, owner string, body *ast.BlockStmt) {
+		if body == nil {
+			return
+		}
+		isPollAtCall := func(call *ast.CallExpr) bool {
+			if call == nil {
+				return false
+			}
+			id := calleeIdent(call.Fun)
+			return id != nil && pollAtFuncs[used(p.info.Uses[id])]
+		}
+		isResidualCall := func(call *ast.CallExpr) bool {
+			if call == nil {
+				return false
+			}
+			id := calleeIdent(call.Fun)
+			return id != nil && residualFuncs[used(p.info.Uses[id])]
+		}
+		isDeferResidual := func(d *ast.DeferStmt) bool {
+			if isResidualCall(d.Call) {
+				return true
+			}
+			lit, ok := ast.Unparen(d.Call.Fun).(*ast.FuncLit)
+			if !ok || lit.Body == nil {
+				return false
+			}
+			for _, stmt := range lit.Body.List {
+				if _, isRet := stmt.(*ast.ReturnStmt); isRet {
+					return false
+				}
+				if es, ok := stmt.(*ast.ExprStmt); ok {
+					if call, ok := ast.Unparen(es.X).(*ast.CallExpr); ok && isResidualCall(call) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+
+		var reportedPos token.Pos
+		var reportedReason string
+		reportAt := func(pos token.Pos, reason string) {
+			if reportedPos == token.NoPos {
+				reportedPos = pos
+				reportedReason = reason
+			}
+		}
+
+		var loopCalledPollAtStack []bool
+		evalNode := func(root ast.Node, st pollAtState) pollAtState {
+			if root == nil || !st.reachable {
+				return st
+			}
+			ast.Inspect(root, func(n ast.Node) bool {
+				if _, isLit := n.(*ast.FuncLit); isLit {
+					return false
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if isResidualCall(call) {
+					st.dirty = false
+					st.dirtyVar = nil
+					st.completedDirty = false
+					st.completedVar = nil
+					return true
+				}
+				if isPollAtCall(call) {
+					v := pollAtArgVar(p, call)
+					if st.completedDirty && (v == nil || st.completedVar == nil || v != st.completedVar) {
+						reportAt(call.Pos(), "calls PollAt/PollerPollAtIndex while residual steps from an earlier loop are unaccounted")
+					}
+					if !st.dirty {
+						st.dirty = true
+						st.dirtyVar = v
+					} else if st.dirtyVar != v {
+						st.dirtyVar = nil
+					}
+					for i := range loopCalledPollAtStack {
+						loopCalledPollAtStack[i] = true
+					}
+					return true
+				}
+				return true
+			})
+			return st
+		}
+
+		type breakTarget struct {
+			label   string
+			isLoop  bool
+			breakSt pollAtState
+			contSt  pollAtState
+		}
+
+		var targets []*breakTarget
+		findTarget := func(label string, wantLoop bool) *breakTarget {
+			for _, tgt := range slices.Backward(targets) {
+				if label != "" {
+					if tgt.label == label {
+						return tgt
+					}
+				} else if !wantLoop || tgt.isLoop {
+					return tgt
+				}
+			}
+			return nil
+		}
+
+		var walkStmts func(stmts []ast.Stmt, st pollAtState, pendingLabel string) pollAtState
+		walkStmts = func(stmts []ast.Stmt, st pollAtState, pendingLabel string) pollAtState {
+			for _, stmt := range stmts {
+				if !st.reachable {
+					break
+				}
+				lbl := pendingLabel
+				pendingLabel = ""
+				switch s := stmt.(type) {
+				case *ast.LabeledStmt:
+					st = walkStmts([]ast.Stmt{s.Stmt}, st, s.Label.Name)
+				case *ast.DeferStmt:
+					if isDeferResidual(s) {
+						st.deferred = true
+					} else {
+						st = evalNode(s.Call, st)
+					}
+				case *ast.ReturnStmt:
+					for _, res := range s.Results {
+						st = evalNode(res, st)
+					}
+					if st.dirty && !st.deferred {
+						reportAt(s.Pos(), "returns after PollAt/PollerPollAtIndex without residual accounting")
+					}
+					st.reachable = false
+				case *ast.BranchStmt:
+					switch s.Tok {
+					case token.BREAK:
+						label := ""
+						if s.Label != nil {
+							label = s.Label.Name
+						}
+						if tgt := findTarget(label, false); tgt != nil {
+							tgt.breakSt = joinState(tgt.breakSt, st)
+						} else if st.dirty && !st.deferred {
+							reportAt(s.Pos(), "breaks after PollAt/PollerPollAtIndex without residual accounting")
+						}
+						st.reachable = false
+					case token.CONTINUE:
+						label := ""
+						if s.Label != nil {
+							label = s.Label.Name
+						}
+						if tgt := findTarget(label, true); tgt != nil {
+							tgt.contSt = joinState(tgt.contSt, st)
+						} else if st.dirty && !st.deferred {
+							reportAt(s.Pos(), "continues after PollAt/PollerPollAtIndex without residual accounting")
+						}
+						st.reachable = false
+					case token.GOTO:
+						if st.dirty && !st.deferred {
+							reportAt(s.Pos(), "jumps via goto after PollAt/PollerPollAtIndex without residual accounting")
+						}
+						st.reachable = false
+					case token.FALLTHROUGH:
+						// Handled by SwitchStmt.
+					}
+				case *ast.BlockStmt:
+					st = walkStmts(s.List, st, "")
+				case *ast.IfStmt:
+					st = evalNode(s.Init, st)
+					st = evalNode(s.Cond, st)
+					thenSt := walkStmts(s.Body.List, st, "")
+					var elseSt pollAtState
+					if s.Else != nil {
+						elseSt = walkStmts([]ast.Stmt{s.Else}, st, "")
+					} else {
+						elseSt = st
+						if st.dirty && isSmallThresholdGuard(p, s.Cond) && thenSt.reachable && !thenSt.dirty {
+							elseSt.dirty = false
+							elseSt.dirtyVar = nil
+							elseSt.completedDirty = false
+							elseSt.completedVar = nil
+						}
+					}
+					st = joinState(thenSt, elseSt)
+				case *ast.ForStmt:
+					st = evalNode(s.Init, st)
+					st = evalNode(s.Cond, st)
+					infinite := s.Cond == nil
+					inSt := st
+					var exitSt pollAtState
+					if !infinite {
+						exitSt = st
+					}
+					loopCalledPollAtStack = append(loopCalledPollAtStack, false)
+					for range 3 {
+						tgt := &breakTarget{
+							label:  lbl,
+							isLoop: true,
+						}
+						targets = append(targets, tgt)
+						bodyOut := walkStmts(s.Body.List, inSt, "")
+						targets = targets[:len(targets)-1]
+						contSt := joinState(bodyOut, tgt.contSt)
+						contSt = evalNode(s.Post, contSt)
+						contSt = evalNode(s.Cond, contSt)
+						exitSt = joinState(exitSt, tgt.breakSt)
+						if !infinite {
+							exitSt = joinState(exitSt, contSt)
+						}
+						nextIn := joinState(inSt, contSt)
+						if nextIn == inSt {
+							break
+						}
+						inSt = nextIn
+					}
+					calledInLoop := loopCalledPollAtStack[len(loopCalledPollAtStack)-1]
+					loopCalledPollAtStack = loopCalledPollAtStack[:len(loopCalledPollAtStack)-1]
+					if calledInLoop && exitSt.dirty {
+						exitSt.completedDirty = true
+						if exitSt.dirtyVar != nil && !(exitSt.dirtyVar.Pos() >= s.Pos() && exitSt.dirtyVar.Pos() < s.End()) {
+							exitSt.completedVar = exitSt.dirtyVar
+						} else {
+							exitSt.completedVar = nil
+						}
+					}
+					st = exitSt
+				case *ast.RangeStmt:
+					st = evalNode(s.X, st)
+					inSt := st
+					exitSt := st
+					loopCalledPollAtStack = append(loopCalledPollAtStack, false)
+					for range 3 {
+						tgt := &breakTarget{
+							label:  lbl,
+							isLoop: true,
+						}
+						targets = append(targets, tgt)
+						bodyOut := walkStmts(s.Body.List, inSt, "")
+						targets = targets[:len(targets)-1]
+						contSt := joinState(bodyOut, tgt.contSt)
+						exitSt = joinState(exitSt, tgt.breakSt)
+						exitSt = joinState(exitSt, contSt)
+						nextIn := joinState(inSt, contSt)
+						if nextIn == inSt {
+							break
+						}
+						inSt = nextIn
+					}
+					calledInLoop := loopCalledPollAtStack[len(loopCalledPollAtStack)-1]
+					loopCalledPollAtStack = loopCalledPollAtStack[:len(loopCalledPollAtStack)-1]
+					if calledInLoop && exitSt.dirty {
+						exitSt.completedDirty = true
+						if exitSt.dirtyVar != nil && !(exitSt.dirtyVar.Pos() >= s.Pos() && exitSt.dirtyVar.Pos() < s.End()) {
+							exitSt.completedVar = exitSt.dirtyVar
+						} else {
+							exitSt.completedVar = nil
+						}
+					}
+					st = exitSt
+				case *ast.SwitchStmt:
+					st = evalNode(s.Init, st)
+					st = evalNode(s.Tag, st)
+					tgt := &breakTarget{
+						label:  lbl,
+						isLoop: false,
+					}
+					targets = append(targets, tgt)
+					var exitSt pollAtState
+					hasDefault := false
+					var fallSt pollAtState
+					for _, cc := range s.Body.List {
+						clause, ok := cc.(*ast.CaseClause)
+						if !ok {
+							continue
+						}
+						caseIn := st
+						for _, expr := range clause.List {
+							caseIn = evalNode(expr, caseIn)
+						}
+						if len(clause.List) == 0 {
+							hasDefault = true
+						}
+						caseIn = joinState(caseIn, fallSt)
+						fallSt = pollAtState{}
+						hasFallthrough := len(clause.Body) > 0
+						if hasFallthrough {
+							br, ok := clause.Body[len(clause.Body)-1].(*ast.BranchStmt)
+							hasFallthrough = ok && br.Tok == token.FALLTHROUGH
+						}
+						out := walkStmts(clause.Body, caseIn, "")
+						if hasFallthrough {
+							fallSt = out
+						} else {
+							exitSt = joinState(exitSt, out)
+						}
+					}
+					targets = targets[:len(targets)-1]
+					exitSt = joinState(exitSt, tgt.breakSt)
+					if !hasDefault {
+						exitSt = joinState(exitSt, st)
+					}
+					st = exitSt
+				case *ast.TypeSwitchStmt:
+					st = evalNode(s.Init, st)
+					st = evalNode(s.Assign, st)
+					tgt := &breakTarget{
+						label:  lbl,
+						isLoop: false,
+					}
+					targets = append(targets, tgt)
+					var exitSt pollAtState
+					hasDefault := false
+					for _, cc := range s.Body.List {
+						clause, ok := cc.(*ast.CaseClause)
+						if !ok {
+							continue
+						}
+						if len(clause.List) == 0 {
+							hasDefault = true
+						}
+						out := walkStmts(clause.Body, st, "")
+						exitSt = joinState(exitSt, out)
+					}
+					targets = targets[:len(targets)-1]
+					exitSt = joinState(exitSt, tgt.breakSt)
+					if !hasDefault {
+						exitSt = joinState(exitSt, st)
+					}
+					st = exitSt
+				case *ast.SelectStmt:
+					tgt := &breakTarget{
+						label:  lbl,
+						isLoop: false,
+					}
+					targets = append(targets, tgt)
+					var exitSt pollAtState
+					for _, cc := range s.Body.List {
+						clause, ok := cc.(*ast.CommClause)
+						if !ok {
+							continue
+						}
+						caseIn := evalNode(clause.Comm, st)
+						out := walkStmts(clause.Body, caseIn, "")
+						exitSt = joinState(exitSt, out)
+					}
+					targets = targets[:len(targets)-1]
+					exitSt = joinState(exitSt, tgt.breakSt)
+					st = exitSt
+				default:
+					st = evalNode(s, st)
+					if isTerminatingExprStmt(s) {
+						st.reachable = false
+					}
+				}
+			}
+			return st
+		}
+
+		out := walkStmts(body.List, pollAtState{reachable: true}, "")
+		if out.reachable && out.dirty && !out.deferred {
+			reportAt(body.Rbrace, "exits after PollAt/PollerPollAtIndex without residual accounting")
+		}
+		if reportedPos != token.NoPos {
+			violations = append(violations, pollAtViolation{
+				owner:  owner,
+				reason: reportedReason,
+				pos:    p.fset.Position(reportedPos),
+			})
+		}
+	}
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		onceOnly := collectOnceOnlyFuncs(p)
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				if fn.Name.Name == "init" {
+					continue
+				}
+				fobj, _ := p.info.Defs[fn.Name].(*types.Func)
+				if fobj != nil && onceOnly[fobj] {
+					continue
+				}
+				owner := shortOwner(p, fn)
+				checkFuncBody(p, owner, fn.Body)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok && isSyncOnceCall(p, call) {
+						return false
+					}
+					if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
+						checkFuncBody(p, owner, lit.Body)
+					}
+					return true
+				})
+			}
+		}
+	}
+	return violations
+}
+
+// TestPollAtResidualAccountingUnit verifies checkPollAtResidualAccounting on synthetic
+// functions covering single-loop flushes, sequential loops, hot-path threshold-gated
+// flushes, throwing exits, early returns, and multi-loop gaps.
+func TestPollAtResidualAccountingUnit(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+func Work(Poller, int) {}
+`,
+		},
+		{
+			path: modulePath,
+			src: `package ekuma
+type agent struct{}
+func (*agent) PollAt(int64) {}
+func (*agent) FinishPollAt(int64) {}
+func (*agent) ChargeWork(int) {}
+func (*agent) ThrowTypeError(string) {}
+
+type Poller struct{}
+func (*Poller) ChargeWork(int) {}
+func PollerPollAtIndex(*Poller, int64) {}
+func PollerFinishPollAt(*Poller, int64) {}
+
+type Context struct{}
+func (*Context) ChargeWork(int) {}
+
+const fastLimit = 8
+
+func GoodSingleLoop(ag *agent, n int64) int64 {
+	for i := range n {
+		ag.PollAt(i)
+		if i == 5 {
+			ag.FinishPollAt(i)
+			return i
+		}
+	}
+	ag.FinishPollAt(n)
+	return n
+}
+
+func GoodTwoLoops(ag *agent, n, m int64) {
+	for i := range n {
+		ag.PollAt(i)
+	}
+	ag.FinishPollAt(n)
+	for j := range m {
+		ag.PollAt(j)
+	}
+	ag.FinishPollAt(m)
+}
+
+func GoodThresholdGate(ag *agent, n int64) int64 {
+	var steps int64
+	for steps = range n {
+		ag.PollAt(steps)
+		if steps == 3 {
+			if steps > fastLimit {
+				ag.FinishPollAt(steps)
+			}
+			return steps
+		}
+	}
+	if steps >= fastLimit {
+		ag.FinishPollAt(steps)
+	}
+	return steps
+}
+
+func GoodTwoLoopsSharedCounter(ag *agent, n, m int64) {
+	var steps int64
+	for range n {
+		ag.PollAt(steps)
+		steps++
+	}
+	for range m {
+		ag.PollAt(steps)
+		steps++
+	}
+	ag.FinishPollAt(steps)
+}
+
+func GoodNestedLoops(ag *agent, n, m int64) {
+	for i := range n {
+		ag.PollAt(i)
+		for j := range m {
+			ag.PollAt(j)
+		}
+		ag.FinishPollAt(m)
+	}
+	ag.FinishPollAt(n)
+}
+
+func GoodThrow(ag *agent, n int64) {
+	for i := range n {
+		ag.PollAt(i)
+		if i == 5 {
+			ag.ThrowTypeError("boom")
+		}
+	}
+	ag.FinishPollAt(n)
+}
+
+func BadEarlyReturn(ag *agent, n int64) int64 {
+	for i := range n {
+		ag.PollAt(i)
+		if i == 5 {
+			return i
+		}
+	}
+	ag.FinishPollAt(n)
+	return n
+}
+
+func BadTwoLoopsFirstUnflushed(ag *agent, n, m int64) {
+	for i := range n {
+		ag.PollAt(i)
+	}
+	for j := range m {
+		ag.PollAt(j)
+	}
+	ag.FinishPollAt(m)
+}
+
+func BadTwoLoopsSecondUnflushed(ag *agent, n, m int64) {
+	for i := range n {
+		ag.PollAt(i)
+	}
+	ag.FinishPollAt(n)
+	for j := range m {
+		ag.PollAt(j)
+	}
+}
+
+func BadNestedInnerUnflushed(ag *agent, n, m int64) {
+	for range n {
+		for j := range m {
+			ag.PollAt(j)
+		}
+	}
+	ag.FinishPollAt(n)
+}
+
+func BadFallthrough(ag *agent, n int64) {
+	for i := range n {
+		ag.PollAt(i)
+	}
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	prog := &program{
+		pkgs:   pkgs,
+		engine: pkgs,
+	}
+	prog.indexFuncs()
+	violations := checkPollAtResidualAccounting(t, prog)
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.owner] = true
+	}
+	wantFail := []string{
+		"ekuma.BadEarlyReturn",
+		"ekuma.BadTwoLoopsFirstUnflushed",
+		"ekuma.BadTwoLoopsSecondUnflushed",
+		"ekuma.BadNestedInnerUnflushed",
+		"ekuma.BadFallthrough",
+	}
+	for _, name := range wantFail {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	wantPass := []string{
+		"ekuma.GoodSingleLoop",
+		"ekuma.GoodTwoLoops",
+		"ekuma.GoodTwoLoopsSharedCounter",
+		"ekuma.GoodNestedLoops",
+		"ekuma.GoodThresholdGate",
+		"ekuma.GoodThrow",
+	}
+	for _, name := range wantPass {
+		if got[name] {
+			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
+		}
+	}
 }
