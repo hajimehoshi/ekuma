@@ -454,6 +454,57 @@ func TestSpaceSweepStaleSweepsShapeTransitions(t *testing.T) {
 	runtime.KeepAlive(anchorChild)
 }
 
+func TestSpaceSweepStaleAfterBoundedTransitionSweep(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	parent := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)
+	anchorKey := r.Intern("anchor")
+	anchorChild := parent.With(anchorKey, heap.FlagsData)
+
+	const ephemeralCount = 1000
+	var sampleWeak weak.Pointer[heap.Shape]
+	func() {
+		ephem := make([]*heap.Shape, ephemeralCount)
+		for i := range ephemeralCount {
+			k := r.Intern(wtf8.String(fmt.Sprintf("bounded_ephem_%d", i)))
+			ephem[i] = parent.With(k, heap.FlagsData)
+		}
+		sampleWeak = weak.Make(ephem[ephemeralCount/2])
+		runtime.KeepAlive(ephem)
+	}()
+
+	for range 20 {
+		runtime.GC()
+		if sampleWeak.Value() == nil {
+			break
+		}
+	}
+	if sampleWeak.Value() != nil {
+		t.Fatal("ephemeral child shape was not collected")
+	}
+	// Ensure at least two completed GC cycles have elapsed since the last sweep so a long-key
+	// insertion triggers a bounded partial sweep of parent.transitions.rest.
+	runtime.GC()
+	runtime.GC()
+
+	longKey := r.NewSymbol(wtf8.String(strings.Repeat("L", 1200)+"_trigger"), true)
+	longChild := parent.With(longKey, heap.FlagsData)
+	if got := parent.TransitionCount(); got <= 2 {
+		t.Fatalf("parent.TransitionCount() after bounded sweep = %d, want > 2", got)
+	}
+
+	// SpaceSweepStale in the same GC epoch must still perform a full sweep when the prior
+	// sweep at that epoch was partial.
+	heap.SpaceSweepStale(r.Space, nil)
+	if got := parent.TransitionCount(); got != 2 {
+		t.Errorf("parent.TransitionCount() after SpaceSweepStale = %d, want 2", got)
+	}
+
+	runtime.KeepAlive(parent)
+	runtime.KeepAlive(anchorChild)
+	runtime.KeepAlive(longKey)
+	runtime.KeepAlive(longChild)
+}
+
 func TestRecordSamplePeakNoShadingDeadAncestorSample(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 	root := heap.SpaceNewShape(r.Space, nil, r, heap.OrdinaryRoot)

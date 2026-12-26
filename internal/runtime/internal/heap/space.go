@@ -183,7 +183,7 @@ func (sp *Space) sweepTransitionShapes(p poll.Poller, ep uint32) {
 			delete(t.entries, id)
 			continue
 		}
-		if len(s.transitions.rest.entries) > 0 && ep != s.transitions.rest.epoch {
+		if len(s.transitions.rest.entries) > 0 && (ep != s.transitions.rest.epoch || s.transitions.rest.partial) {
 			sweptTableSweep(&s.transitions.rest, mode, nil)
 		}
 		if len(s.transitions.rest.entries) == 0 {
@@ -198,6 +198,7 @@ func (sp *Space) sweepTransitionShapes(p poll.Poller, ep uint32) {
 	n := len(t.entries)
 	t.sweepAt = n + n/2
 	t.inserts = 0
+	t.partial = false
 	t.epoch = ep
 }
 

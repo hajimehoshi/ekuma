@@ -35,7 +35,10 @@ type sweptTable[K comparable, V any] struct {
 	// inserts counts the insertions into a table of at least that minimum and fewer than sweepAt
 	// entries. Once inserts reaches sweptMinInserts, the table is swept if a GC cycle
 	// ended since epoch, the GC epoch at the last sweep.
-	inserts uint32
+	// partial reports whether the last sweep at epoch was a bounded partial sweep, so
+	// [SpaceSweepStale] still needs to run a full sweep in that epoch.
+	inserts uint16
+	partial bool
 	epoch   uint32
 }
 
@@ -154,6 +157,7 @@ func sweptTableSweep[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P,
 	n := len(t.entries)
 	t.sweepAt = n + n/2
 	t.inserts = 0
+	t.partial = false
 	t.epoch = currentGCEpoch()
 }
 
@@ -205,5 +209,6 @@ func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V], ep uin
 	}
 	t.sweepAt = len(t.entries) + sweptTableBoundedSweepMax/2
 	t.inserts = 0
+	t.partial = len(t.entries) > 0
 	t.epoch = ep
 }
