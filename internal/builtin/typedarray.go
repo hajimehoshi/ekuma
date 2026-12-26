@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -1805,24 +1804,14 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		perElem = 3
 	}
 	est := min(sepTotal+min(live, limits.MaxStringLength/perElem)*perElem, limits.MaxStringLength)
-	growCap := min(est, poll.Interval)
-	poll.BeforeAllocBytes(cx, int64(growCap))
-	var sb strings.Builder
-	sb.Grow(growCap)
+	var sb poll.StringBuilder
+	sb.Grow(cx, min(est, poll.Interval))
 	var numBuf [16]byte
 	writeSep := func() {
 		if sb.Len()+len(sep) > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if len(sep) <= poll.Interval {
-			//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
-			sb.WriteString(sep)
-			return
-		}
-		for off, end := range poll.Ranges(cx, len(sep), poll.Interval) {
-			//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
-			sb.WriteString(sep[off:end])
-		}
+		sb.WriteString(cx, sep)
 	}
 	appendNum := func(k int, num []byte) {
 		if k > 0 {
@@ -1831,7 +1820,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		if sb.Len()+len(num) > limits.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		sb.Write(num)
+		sb.Write(cx, num)
 	}
 	if live > 0 {
 		if len(sep) > poll.Interval {
@@ -1871,7 +1860,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 						//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
 						for k := i; k < end; k++ {
 							if len(buf) > len(chunk)-5 {
-								sb.Write(buf)
+								sb.Write(cx, buf)
 								buf = chunk[:0]
 							}
 							if k > 0 && hasSep {
@@ -1880,15 +1869,15 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 							buf = appendUint8Digits(buf, b[k])
 						}
 						if len(buf) > 0 {
-							sb.Write(buf)
+							sb.Write(cx, buf)
 						}
 					} else {
 						//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt
 						for k := i; k < end; k++ {
 							if k > 0 {
-								sb.WriteString(sep)
+								sb.WriteString(cx, sep)
 							}
-							sb.Write(appendIntElem(numBuf[:0], b, typ, k))
+							sb.Write(cx, appendIntElem(numBuf[:0], b, typ, k))
 						}
 					}
 				} else {
@@ -1897,6 +1886,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 						appendNum(k, appendIntElem(numBuf[:0], b, typ, k))
 					}
 				}
+				//ekuma:bounded-chunk runs inside lockedRunsStep (<= poll.Interval per chunk with polling)
 				for k := max(i, end); k < j; k++ {
 					if k > 0 {
 						writeSep()
@@ -1914,7 +1904,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		}
 		pace.Flush(cx)
 	}
-	return cx.NewASCIIBuilderString(&sb)
+	return cx.NewChargedASCIIBuilderString(&sb)
 }
 
 func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n, live int, sep string, typ element.Type, size int) value.Value {

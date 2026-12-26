@@ -89,10 +89,8 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 		}
 		return wtf8.OwnedBackedString(string(buf)), true
 	}
-	var b strings.Builder
-	for i, end := range poll.Ranges(cx, firstUpper, chunk) {
-		b.WriteString(s[i:end])
-	}
+	var b poll.StringBuilder
+	b.WriteString(cx, s[:firstUpper])
 	if firstUpper > 0 {
 		cx.Poll()
 	}
@@ -109,7 +107,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 				}
 				tmp[j] = c
 			}
-			b.Write(tmp[:n])
+			b.Write(cx, tmp[:n])
 			pos += n
 		}
 		if end < len(s) {
@@ -117,7 +115,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 		}
 		i = end
 	}
-	return wtf8.FromBuilder(cx, &b), true
+	return wtf8.FromStringBuilder(cx, &b), true
 }
 
 // subtagOption returns the option name of options in lower case if it is a subtag that valid
@@ -421,16 +419,15 @@ func localeVariants(cx *engine.ExecutionContext, this value.Value, args []value.
 	if len(vs) == 0 {
 		return value.Undefined
 	}
-	var b strings.Builder
+	var b poll.StringBuilder
 	for i, v := range vs {
 		cx.PollAt(int64(i))
 		if i > 0 {
-			b.WriteByte('-')
+			b.AppendByte(cx, '-')
 		}
-		//ekuma:bounded-stdlib writes validated BCP 47 variant subtags (<= 8 bytes each) with per-variant polling
-		b.WriteString(v)
+		b.WriteString(cx, v)
 	}
-	return cx.NewStdBuilderString(&b, true)
+	return cx.NewChargedBuilderString(&b, true)
 }
 
 var (

@@ -107,22 +107,6 @@ func throwURIError(cx *engine.ExecutionContext, msg string) {
 	cx.Throw(cx.NewError(engine.ErrorKindURI, msg))
 }
 
-// chargeBuilderGrowth accounts for a strings.Builder reallocation when need bytes exceed
-// its remaining capacity.
-func chargeBuilderGrowth(poller poll.Poller, b *strings.Builder, need int) {
-	if need > b.Cap()-b.Len() {
-		poll.BeforeAllocBytes(poller, int64(b.Cap())*2+int64(need))
-	}
-}
-
-// chargeWTF8BuilderGrowth accounts for a wtf8.Builder reallocation when need bytes exceed
-// its remaining capacity.
-func chargeWTF8BuilderGrowth(poller poll.Poller, b *wtf8.Builder, need int) {
-	if need > b.Cap()-b.Len() {
-		poll.BeforeAllocBytes(poller, int64(b.Cap())*2+int64(need))
-	}
-}
-
 // uriEncode implements Encode. The ASCII characters in extraUnescaped are not escaped.
 func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]bool) (value.Value, bool) {
 	var i int
@@ -142,22 +126,9 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 		}
 		return value.Undefined, false
 	}
-	growCap := min(len(s), uriRun)
-	if !polled && growCap >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(growCap))
-	}
-	var b strings.Builder
-	b.Grow(growCap)
-	for off := 0; off < i; {
-		end := min(i, off+uriRun)
-		chunk := string(s[off:end])
-		chargeBuilderGrowth(cx, &b, len(chunk))
-		b.WriteString(chunk)
-		off = end
-		if off < i {
-			cx.Poll()
-		}
-	}
+	var b poll.StringBuilder
+	b.Grow(cx, min(len(s), uriRun))
+	b.WriteString(cx, string(s[:i]))
 	for i < len(s) {
 		n := wtf8.ChunkEnd(s, i+uriRun)
 		uriEncodeRun(cx, &b, s[i:n], extraUnescaped)
@@ -165,7 +136,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 		i = n
 		cx.Poll()
 	}
-	return cx.NewASCIIBuilderString(&b), true
+	return cx.NewChargedASCIIBuilderString(&b), true
 }
 
 // uriRun is the number of bytes of a string that the URI functions convert between two checks
@@ -184,13 +155,12 @@ func unescapedLen(s wtf8.String, extraUnescaped *[256]bool) int {
 }
 
 // uriEncodeRun writes s to b as uriEncode encodes it.
-func uriEncodeRun(cx *engine.ExecutionContext, b *strings.Builder, s wtf8.String, extraUnescaped *[256]bool) {
+func uriEncodeRun(cx *engine.ExecutionContext, b *poll.StringBuilder, s wtf8.String, extraUnescaped *[256]bool) {
 	var buf [utf8.UTFMax]byte
 	//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i := 0; i < len(s); {
 		if c := s[i]; extraUnescaped[c] {
-			chargeBuilderGrowth(cx, b, 1)
-			b.WriteByte(c)
+			b.AppendByte(cx, c)
 			i++
 			continue
 		}
@@ -200,12 +170,11 @@ func uriEncodeRun(cx *engine.ExecutionContext, b *strings.Builder, s wtf8.String
 			throwURIError(cx, "URI malformed")
 		}
 		n := utf8.EncodeRune(buf[:], r)
-		chargeBuilderGrowth(cx, b, 3*n)
 		//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 		for _, o := range buf[:n] {
-			b.WriteByte('%')
-			b.WriteByte(upperHex[o>>4])
-			b.WriteByte(upperHex[o&0xF])
+			b.AppendByte(cx, '%')
+			b.AppendByte(cx, upperHex[o>>4])
+			b.AppendByte(cx, upperHex[o&0xF])
 		}
 	}
 }
@@ -237,15 +206,10 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return value.Undefined, false
 	}
-	growCap := min(len(s), uriRun)
-	if growCap >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(growCap))
-	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	b.Grow(growCap)
+	b.Grow(cx, min(len(s), uriRun))
 	for i := 0; i < len(s); {
-		chargeWTF8BuilderGrowth(cx, &b.Builder, min(len(s)-i, uriRun+2*utf8.UTFMax))
-		i = uriDecodeRun(cx, &b.Builder, s, i, i+uriRun, preserveEscapeSet)
+		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
 	}
 	return cx.NewBuilderString(&b.Builder), true
@@ -253,18 +217,17 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 
 // uriDecodeRun writes s to b from the index i on as uriDecode decodes it, up to about the index
 // stop, and returns the index after the part it decoded.
-func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i, stop int, preserveEscapeSet string) int {
+func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
 	limit := wtf8.ChunkEnd(s, stop)
-	//ekuma:bounded-loop caller uriDecode chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i < limit {
 		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.WriteString(s[i:limit])
+			b.TryWriteString(cx, s[i:limit])
 			return limit
 		}
-		b.WriteString(s[i : i+j])
+		b.TryWriteString(cx, s[i:i+j])
 		i += j
 		o, ok := hexByte(s, i+1)
 		if !ok {
@@ -273,9 +236,9 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i
 		if o < 0x80 {
 			//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 			if strings.IndexByte(preserveEscapeSet, o) >= 0 {
-				b.WriteString(s[i : i+3])
+				b.TryWriteString(cx, s[i:i+3])
 			} else {
-				_ = b.WriteByte(o)
+				b.TryWriteByte(cx, o)
 			}
 			i += 3
 			continue
@@ -309,19 +272,15 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i
 		if r == utf8.RuneError && size <= 1 {
 			throwURIError(cx, "URI malformed")
 		}
-		b.WriteRune(r)
+		b.TryWriteRune(cx, r)
 	}
 	return i
 }
 
 // escape implements the Annex B function escape.
 func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
-	growCap := min(len(s), escapeRun)
-	if growCap >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(growCap))
-	}
-	var b strings.Builder
-	b.Grow(growCap)
+	var b poll.StringBuilder
+	b.Grow(cx, min(len(s), escapeRun))
 	var units []uint16
 	for len(s) > 0 {
 		n := wtf8.ChunkEnd(s, escapeRun)
@@ -331,7 +290,7 @@ func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
 		s = s[n:]
 		cx.Poll()
 	}
-	return cx.NewASCIIBuilderString(&b)
+	return cx.NewChargedASCIIBuilderString(&b)
 }
 
 // escapeRun is the number of bytes of a string that escape converts between two checks for an
@@ -339,25 +298,22 @@ func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
 const escapeRun = 1 << 16
 
 // escapeUnits writes the escapes of the code units us to b.
-func escapeUnits(cx *engine.ExecutionContext, b *strings.Builder, us []uint16) {
+func escapeUnits(cx *engine.ExecutionContext, b *poll.StringBuilder, us []uint16) {
 	//ekuma:bounded-loop caller escape chunks len(us) <= escapeRun and calls cx.Poll() between chunks
 	for _, u := range us {
 		switch {
 		case u < 0x80 && escapeSet[u]:
-			chargeBuilderGrowth(cx, b, 1)
-			b.WriteByte(byte(u))
+			b.AppendByte(cx, byte(u))
 		case u < 0x100:
-			chargeBuilderGrowth(cx, b, 3)
-			b.WriteByte('%')
-			b.WriteByte(upperHex[u>>4])
-			b.WriteByte(upperHex[u&0xF])
+			b.AppendByte(cx, '%')
+			b.AppendByte(cx, upperHex[u>>4])
+			b.AppendByte(cx, upperHex[u&0xF])
 		default:
-			chargeBuilderGrowth(cx, b, 6)
-			b.WriteString("%u")
-			b.WriteByte(upperHex[u>>12])
-			b.WriteByte(upperHex[u>>8&0xF])
-			b.WriteByte(upperHex[u>>4&0xF])
-			b.WriteByte(upperHex[u&0xF])
+			b.WriteString(cx, "%u")
+			b.AppendByte(cx, upperHex[u>>12])
+			b.AppendByte(cx, upperHex[u>>8&0xF])
+			b.AppendByte(cx, upperHex[u>>4&0xF])
+			b.AppendByte(cx, upperHex[u&0xF])
 		}
 	}
 }
@@ -367,15 +323,10 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return value.Undefined, false
 	}
-	growCap := min(len(s), uriRun)
-	if growCap >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(growCap))
-	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-	b.Grow(growCap)
+	b.Grow(cx, min(len(s), uriRun))
 	for i := 0; i < len(s); {
-		chargeWTF8BuilderGrowth(cx, &b.Builder, min(len(s)-i, uriRun+2*utf8.UTFMax))
-		i = unescapeRun(&b.Builder, s, i, i+uriRun)
+		i = unescapeRun(cx, &b, s, i, i+uriRun)
 		cx.Poll()
 	}
 	return cx.NewBuilderString(&b.Builder), true
@@ -383,33 +334,32 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index
 // stop, and returns the index after the part it converted.
-func unescapeRun(b *wtf8.Builder, s wtf8.String, i, stop int) int {
+func unescapeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.String, i, stop int) int {
 	limit := wtf8.ChunkEnd(s, stop)
-	//ekuma:bounded-loop caller unescape chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)
 	for i < limit {
 		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by unescape
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.WriteString(s[i:limit])
+			b.TryWriteString(cx, s[i:limit])
 			return limit
 		}
-		b.WriteString(s[i : i+j])
+		b.TryWriteString(cx, s[i:i+j])
 		i += j
 		if i+1 < len(s) && s[i+1] == 'u' {
 			hi, ok1 := hexByte(s, i+2)
 			lo, ok2 := hexByte(s, i+4)
 			if ok1 && ok2 {
-				b.WriteUnit(uint16(hi)<<8 | uint16(lo))
+				b.TryWriteUnit(cx, uint16(hi)<<8|uint16(lo))
 				i += 6
 				continue
 			}
 		}
 		if o, ok := hexByte(s, i+1); ok {
-			b.WriteUnit(uint16(o))
+			b.TryWriteUnit(cx, uint16(o))
 			i += 3
 			continue
 		}
-		_ = b.WriteByte('%')
+		b.TryWriteByte(cx, '%')
 		i++
 	}
 	return i

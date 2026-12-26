@@ -5,7 +5,6 @@ package intl
 
 import (
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -188,7 +187,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				m.mapLocale(cx, lang)
 			}
 			m.writeDefault(cx, len(s))
-			return wtf8.FromBuilder(cx, &m.out), true
+			return wtf8.FromStringBuilder(cx, &m.out), true
 		})
 		if !ok {
 			cx.ThrowRangeError("invalid string length")
@@ -211,15 +210,14 @@ type caseMapper struct {
 	upper bool
 	limit int
 	start int
-	out   strings.Builder
+	out   poll.StringBuilder
 }
 
 func (m *caseMapper) write(cx *engine.ExecutionContext, s string) {
 	if len(s) > m.limit-m.out.Len() {
 		cx.ThrowRangeError("invalid string length")
 	}
-	//ekuma:bounded-chunk callers pass chunked poll.Interval slices or single-rune replacements bounded by m.limit
-	m.out.WriteString(s)
+	m.out.WriteString(cx, s)
 }
 
 func (m *caseMapper) writeDefault(cx *engine.ExecutionContext, end int) {

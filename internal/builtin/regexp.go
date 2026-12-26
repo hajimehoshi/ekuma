@@ -322,38 +322,31 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 	if !needsEscape {
 		return wtf8.OwnedBackedString(string(src))
 	}
-	grow := min(len(src), mapChunk)
-	if grow >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(grow))
-	}
-	var b strings.Builder
-	b.Grow(grow)
+	var b poll.StringBuilder
+	b.Grow(cx, min(len(src), mapChunk))
 	var pacer poll.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
 		pacer.Step(cx)
-		if b.Cap()-b.Len() < 6 {
-			chargeBuilderGrowth(cx, &b, 6)
-		}
 		c := src[i]
 		switch c {
 		case '\\':
-			b.WriteByte(c)
+			b.AppendByte(cx, c)
 			if i+1 < len(src) {
 				i++
 				switch rest := src[i:]; {
 				case rest[0] == '\n':
-					b.WriteString("n")
+					b.WriteString(cx, "n")
 				case rest[0] == '\r':
-					b.WriteString("r")
+					b.WriteString(cx, "r")
 				case strings.HasPrefix(string(rest), "\u2028"):
-					b.WriteString("u2028")
+					b.WriteString(cx, "u2028")
 					i += 2
 				case strings.HasPrefix(string(rest), "\u2029"):
-					b.WriteString("u2029")
+					b.WriteString(cx, "u2029")
 					i += 2
 				default:
-					b.WriteByte(src[i])
+					b.AppendByte(cx, src[i])
 				}
 			}
 			checkStringLength(cx, b.Len()+len(src)-i-1)
@@ -364,34 +357,34 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 			inClass = false
 		case '/':
 			if !inClass {
-				b.WriteString("\\/")
+				b.WriteString(cx, "\\/")
 				checkStringLength(cx, b.Len()+len(src)-i-1)
 				continue
 			}
 		case '\n':
-			b.WriteString("\\n")
+			b.WriteString(cx, "\\n")
 			checkStringLength(cx, b.Len()+len(src)-i-1)
 			continue
 		case '\r':
-			b.WriteString("\\r")
+			b.WriteString(cx, "\\r")
 			checkStringLength(cx, b.Len()+len(src)-i-1)
 			continue
 		case 0xE2:
 			if i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xA8 || src[i+2] == 0xA9) {
 				if src[i+2] == 0xA8 {
-					b.WriteString("\\u2028")
+					b.WriteString(cx, "\\u2028")
 				} else {
-					b.WriteString("\\u2029")
+					b.WriteString(cx, "\\u2029")
 				}
 				i += 2
 				checkStringLength(cx, b.Len()+len(src)-i-1)
 				continue
 			}
 		}
-		b.WriteByte(c)
+		b.AppendByte(cx, c)
 	}
 	pacer.Flush(cx)
-	return wtf8.FromBuilder(cx, &b)
+	return wtf8.FromStringBuilder(cx, &b)
 }
 
 // flagProps lists the flag accessors of RegExp.prototype in the order of the flags getter.
@@ -625,8 +618,7 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	}
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	n := len(src) + len(fl) + 2
-	poll.BeforeAllocBytes(cx, int64(n))
-	b.Grow(n)
+	b.Grow(cx, n)
 	if n > poll.Interval {
 		cx.Poll()
 	}
@@ -978,7 +970,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			re := rx.RegExpMatcher()
 			if !functional && tail.n == 0 {
 				if b.Len() == 0 {
-					b.Grow(min(s.StringByteLength(), poll.Interval))
+					b.Grow(cx, min(s.StringByteLength(), poll.Interval))
 				}
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
@@ -1534,36 +1526,32 @@ var regExpEscapeASCII = [128]uint8{
 	'~':  regExpEscapeHex,
 }
 
-func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, started *bool, s wtf8.String, last, pos, escLen, nextPos int) {
+func prepareRegExpEscape(cx *engine.ExecutionContext, b *poll.StringBuilder, started *bool, s wtf8.String, last, pos, escLen, nextPos int) {
 	checkStringLength(cx, b.Len()+(pos-last)+escLen+(len(s)-nextPos))
 	if !*started {
 		*started = true
 		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), limits.MaxStringLength, mapChunk)
-		if grow >= poll.WorkThreshold {
-			poll.BeforeAllocBytes(cx, int64(grow))
-		}
-		b.Grow(grow)
+		b.Grow(cx, grow)
 	}
 	if pos > last {
-		writeStringChunks(cx, b, string(s[last:pos]))
+		b.WriteString(cx, string(s[last:pos]))
 	}
-	chargeBuilderGrowth(cx, b, escLen)
 }
 
-func writeRegExpHex2(b *strings.Builder, v byte) {
+func writeRegExpHex2(cx *engine.ExecutionContext, b *poll.StringBuilder, v byte) {
 	buf := [4]byte{'\\', 'x', regExpLowerHex[v>>4], regExpLowerHex[v&0x0f]}
-	b.Write(buf[:])
+	b.Write(cx, buf[:])
 }
 
-func writeRegExpHex4(b *strings.Builder, v uint16) {
+func writeRegExpHex4(cx *engine.ExecutionContext, b *poll.StringBuilder, v uint16) {
 	buf := [6]byte{'\\', 'u', regExpLowerHex[v>>12], regExpLowerHex[(v>>8)&0x0f], regExpLowerHex[(v>>4)&0x0f], regExpLowerHex[v&0x0f]}
-	b.Write(buf[:])
+	b.Write(cx, buf[:])
 }
 
 // regExpEscape implements RegExp.escape, checking for an interruption while it escapes a long
 // string. It returns the escaped string and reports whether any character was escaped.
 // Because every lone surrogate is escaped to ASCII and every unescaped span is already canonical
-// WTF-8 without lone surrogates, writing spans and ASCII escapes into a strings.Builder always
+// WTF-8 without lone surrogates, writing spans and ASCII escapes into a poll.StringBuilder always
 // yields canonical WTF-8.
 func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString, bool) {
 	if len(s) == 0 {
@@ -1573,14 +1561,14 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString
 		poll.Work(cx, len(s))
 	}
 
-	var b strings.Builder
+	var b poll.StringBuilder
 	started := false
 	last := 0
 	i := 0
 
 	if c := s[0]; c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
 		prepareRegExpEscape(cx, &b, &started, s, 0, 0, 4, 1)
-		writeRegExpHex2(&b, c)
+		writeRegExpHex2(cx, &b, c)
 		last = 1
 		i = 1
 	}
@@ -1605,11 +1593,11 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString
 			i++
 			if esc == regExpEscapeHex {
 				prepareRegExpEscape(cx, &b, &started, s, last, pos, 4, i)
-				writeRegExpHex2(&b, c)
+				writeRegExpHex2(cx, &b, c)
 			} else {
 				prepareRegExpEscape(cx, &b, &started, s, last, pos, 2, i)
 				buf := [2]byte{'\\', esc}
-				b.Write(buf[:])
+				b.Write(cx, buf[:])
 			}
 			last = i
 			continue
@@ -1620,10 +1608,10 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString
 			i += size
 			if r <= 0xFF {
 				prepareRegExpEscape(cx, &b, &started, s, last, pos, 4, i)
-				writeRegExpHex2(&b, byte(r))
+				writeRegExpHex2(cx, &b, byte(r))
 			} else {
 				prepareRegExpEscape(cx, &b, &started, s, last, pos, 6, i)
-				writeRegExpHex4(&b, uint16(r))
+				writeRegExpHex4(cx, &b, uint16(r))
 			}
 			last = i
 			continue
@@ -1635,10 +1623,10 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.BackedString
 		return wtf8.BackedString{}, false
 	}
 	if last < len(s) {
-		writeStringChunks(cx, &b, string(s[last:]))
+		b.WriteString(cx, string(s[last:]))
 	}
 	checkStringLength(cx, b.Len())
-	return wtf8.FromBuilder(cx, &b), true
+	return wtf8.FromStringBuilder(cx, &b), true
 }
 
 // legacyStatic is a legacy static property of RegExp. Its accessors share it as their state.

@@ -535,7 +535,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		}
 		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= limits.MaxStringLength {
-			b.Grow(limits.ClampInt(est, 0, poll.Interval))
+			b.Grow(cx, limits.ClampInt(est, 0, poll.Interval))
 		}
 		if !atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
@@ -573,36 +573,13 @@ func fillASCIIBytes(dst []byte, fill value.Value) {
 	}
 }
 
-func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
-	if len(text) <= poll.Interval {
-		if len(text) >= poll.WorkThreshold {
-			poll.Work(poller, len(text))
-		}
-		chargeBuilderGrowth(poller, b, len(text))
-		b.WriteString(text)
-		return
-	}
-	for len(text) > poll.Interval {
-		chargeBuilderGrowth(poller, b, poll.Interval)
-		b.WriteString(text[:poll.Interval])
-		text = text[poll.Interval:]
-		poller.Poll()
-	}
-	chargeBuilderGrowth(poller, b, len(text))
-	//ekuma:bounded-chunk chunks WriteString to <= poll.Interval with polling between chunks
-	b.WriteString(text)
-}
-
-func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value, need int) {
+func writeRepeatedASCII(poller poll.Poller, b *poll.StringBuilder, fill value.Value, need int) {
 	const chunkSize = 4096
 	const pollChunk = 1 << 16
 	if need <= chunkSize {
-		if need >= poll.WorkThreshold {
-			poll.Work(poller, need)
-		}
 		var chunk [chunkSize]byte
 		fillASCIIBytes(chunk[:need], fill)
-		b.Write(chunk[:need])
+		b.Write(poller, chunk[:need])
 		return
 	}
 	fl := fill.StringByteLength()
@@ -614,7 +591,7 @@ func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value
 				poller.Poll()
 			}
 			take := min(fl, need-written)
-			writeStringChunks(poller, b, string(text[:take]))
+			b.WriteString(poller, string(text[:take]))
 			written += take
 		}
 		return
@@ -630,11 +607,11 @@ func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill value.Value
 			poller.Poll()
 			polled = true
 		}
-		b.Write(chunk[:unit])
+		b.Write(poller, chunk[:unit])
 		written += unit
 	}
 	if rem := need - written; rem > 0 {
-		b.Write(chunk[:rem])
+		b.Write(poller, chunk[:rem])
 	}
 	if !polled && need >= poll.WorkThreshold {
 		poll.Work(poller, need)
@@ -653,17 +630,15 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill value.Value, target, ne
 		}
 		return cx.NewASCIIStringBytes(buf[:target])
 	}
-	growCap := min(target, poll.Interval)
-	poll.BeforeAllocBytes(cx, int64(growCap))
-	var b strings.Builder
-	b.Grow(growCap)
+	var b poll.StringBuilder
+	b.Grow(cx, min(target, poll.Interval))
 	writeASCII := func(v value.Value) {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
-			b.Write(buf[:n])
+			b.Write(cx, buf[:n])
 			return
 		}
-		writeStringChunks(cx, &b, string(v.String()))
+		b.WriteString(cx, string(v.String()))
 	}
 	if !atStart {
 		writeASCII(s)
@@ -672,7 +647,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill value.Value, target, ne
 	if atStart {
 		writeASCII(s)
 	}
-	return cx.NewASCIIBuilderString(&b)
+	return cx.NewChargedASCIIBuilderString(&b)
 }
 
 var (
@@ -1062,9 +1037,9 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 			if !all {
-				b.Grow(min(poll.Interval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
+				b.Grow(cx, min(poll.Interval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
 			} else if len(repStr) <= search.StringByteLength() {
-				b.Grow(min(poll.Interval, s.StringByteLength()))
+				b.Grow(cx, min(poll.Interval, s.StringByteLength()))
 			}
 			subst := substitution{
 				str:      s,
@@ -1390,24 +1365,20 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 		mapASCIICaseBytes(buf[first:len(str)], str[first:], toUpper)
 		return cx.NewASCIIStringBytes(buf[:len(str)])
 	}
-	growCap := min(len(str), mapChunk)
-	if growCap >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(growCap))
-	}
-	var b strings.Builder
-	b.Grow(growCap)
-	writeStringChunks(cx, &b, str[:first])
+	var b poll.StringBuilder
+	b.Grow(cx, min(len(str), mapChunk))
+	b.WriteString(cx, str[:first])
 	var chunk [1024]byte
 	var pace poll.Pacer
 	for pos := first; pos < len(str); {
 		end := pos + min(len(chunk), len(str)-pos)
 		pace.Steps(cx, end-pos)
 		mapASCIICaseBytes(chunk[:end-pos], str[pos:end], toUpper)
-		b.Write(chunk[:end-pos])
+		b.Write(cx, chunk[:end-pos])
 		pos = end
 	}
 	pace.Flush(cx)
-	return cx.NewASCIIBuilderString(&b)
+	return cx.NewChargedASCIIBuilderString(&b)
 }
 
 var (
@@ -1550,18 +1521,16 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 	if len(parts) == 1 {
 		return parts[0], true
 	}
-	poll.BeforeAllocBytes(cx, int64(totalLen))
-	var b strings.Builder
-	//ekuma:bounded-chunk exact-size Grow polled before and after; parts written in polled chunks
-	b.Grow(totalLen)
+	var b poll.StringBuilder
+	b.Grow(cx, totalLen)
 	if totalLen > poll.Interval {
 		cx.Poll()
 	}
 	for _, p := range parts {
 		cx.PollStep()
-		wtf8.WriteBackedString(cx, &b, p)
+		wtf8.WriteBacked(cx, &b, p)
 	}
-	return wtf8.FromBuilder(cx, &b), true
+	return wtf8.FromStringBuilder(cx, &b), true
 }
 
 // nextBoundary returns the offset of a boundary in s, which is longer than mapChunk, other than
@@ -1604,9 +1573,8 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 		//ekuma:bounded-wtf8 non-pair-joining repetition of canonical WTF-8 string
 		return wtf8.String(strings.Repeat(string(s), count))
 	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
-	b.Grow(repeatChunk)
+	var b poll.StringBuilder
+	b.Grow(cx, repeatChunk)
 	for b.Len() < total {
 		if b.Len() > 0 {
 			cx.Poll()
@@ -1616,9 +1584,8 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 			// and a maximum-length result fit together in wasm memory.
 			prefix := b.String()
 			b.Reset()
-			//ekuma:bounded-stdlib small fast path (<= repeatChunk) or polled chunk loop
-			b.Grow(min(2*len(prefix), total))
-			writeStringChunks(cx, &b, prefix)
+			b.Grow(cx, min(2*len(prefix), total))
+			b.WriteString(cx, prefix)
 			cx.Poll()
 		}
 
@@ -1630,7 +1597,7 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 		}
 		offset := b.Len() % len(s)
 		n := min(len(src)-offset, total-b.Len(), b.Cap()-b.Len(), poll.Interval)
-		b.WriteString(src[offset : offset+n])
+		b.WriteString(cx, src[offset:offset+n])
 	}
 	//ekuma:bounded-wtf8 non-pair-joining repetition of canonical WTF-8 string
 	return wtf8.String(b.String())

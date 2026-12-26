@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -554,12 +553,9 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 	}
 	if size > poll.Interval {
 		cx.Poll()
-	} else if size >= poll.WorkThreshold {
-		poll.BeforeAllocBytes(cx, int64(size))
 	}
-	var sb strings.Builder
-	//ekuma:bounded-stdlib Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk
-	sb.Grow(min(size, encodeChunk))
+	var sb poll.StringBuilder
+	sb.Grow(cx, min(size, encodeChunk))
 	const outChunk = 64 << 10
 	tmp := make([]byte, min(size, outChunk))
 	if enc != nil {
@@ -568,28 +564,24 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		const n = (outChunk / 4) * 3
 		for len(b) > n {
 			enc.Encode(tmp[:n/3*4], b[:n])
-			chargeBuilderGrowth(cx, &sb, n/3*4)
-			sb.Write(tmp[:n/3*4])
+			sb.Write(cx, tmp[:n/3*4])
 			b = b[n:]
 			cx.Poll()
 		}
 		k := enc.EncodedLen(len(b))
 		enc.Encode(tmp[:k], b)
-		chargeBuilderGrowth(cx, &sb, k)
-		sb.Write(tmp[:k])
+		sb.Write(cx, tmp[:k])
 	} else {
 		const n = outChunk / 2
 		for len(b) > n {
 			hex.Encode(tmp[:2*n], b[:n])
-			chargeBuilderGrowth(cx, &sb, 2*n)
-			sb.Write(tmp[:2*n])
+			sb.Write(cx, tmp[:2*n])
 			b = b[n:]
 			cx.Poll()
 		}
 		k := hex.EncodedLen(len(b))
 		hex.Encode(tmp[:k], b)
-		chargeBuilderGrowth(cx, &sb, k)
-		sb.Write(tmp[:k])
+		sb.Write(cx, tmp[:k])
 	}
-	return cx.NewASCIIBuilderString(&sb)
+	return cx.NewChargedASCIIBuilderString(&sb)
 }

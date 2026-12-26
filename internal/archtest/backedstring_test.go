@@ -73,9 +73,7 @@ var backedStringStrAllow = map[string]string{
 // builderStringCtorAllow lists functions audited to pass strings.Builder.String() or
 // wtf8.Builder.String() directly into a raw string constructor because the builder is tiny and
 // statically bounded.
-var builderStringCtorAllow = map[string]string{
-	"runtime/internal/heap.RealmPart.NewStdBuilderString": "capacity-aware string builder constructor itself",
-}
+var builderStringCtorAllow = map[string]string{}
 
 // builderStringReturnAllow lists functions audited to return strings.Builder.String() or
 // wtf8.Builder.String() directly instead of wtf8.BackedString.
@@ -98,6 +96,7 @@ var builderStringReturnAllow = map[string]string{
 	"localetag.lower":                        "pre-grows builder to exact input length",
 	"parser.parser.normalizeTemplateRaw":     "builds normalized template raw literal during parsing",
 	"parser.parser.stripUnderscores":         "strips numeric separator underscores during parsing",
+	"poll.StringBuilder.String":              "StringBuilder.String method itself",
 	"runtime/engine.requestKey":              "builds internal map key for module request cache",
 	"wtf8.Builder.OwnString":                 "Builder.OwnString method itself",
 	"wtf8.Builder.String":                    "Builder.String method itself",
@@ -136,11 +135,19 @@ func TestBackedStringBoundary(t *testing.T) {
 			wtf8BuilderOwnString types.Object
 			wtf8BuilderString    types.Object
 			stdBuilderString     types.Object
+			pollBuilderString    types.Object
 			bigIntToStringObj    types.Object
 			rawConstructors      = map[types.Object]string{}
 		)
 		for _, p := range prog.pkgs {
 			switch p.path {
+			case modulePath + "/internal/poll":
+				if tn, ok := p.pkg.Scope().Lookup("StringBuilder").(*types.TypeName); ok {
+					ptr := types.NewPointer(tn.Type())
+					if obj, _, _ := types.LookupFieldOrMethod(ptr, true, p.pkg, "String"); obj != nil {
+						pollBuilderString = used(obj)
+					}
+				}
 			case modulePath + "/internal/wtf8":
 				for _, imp := range p.pkg.Imports() {
 					if imp.Path() == "strings" {
@@ -210,9 +217,9 @@ func TestBackedStringBoundary(t *testing.T) {
 		}
 		if backedStringType == nil || backedStrField == nil || wtf8StringObj == nil ||
 			wtf8FromValidUTF8Obj == nil || ownedBackedStringObj == nil || wtf8BuilderOwnString == nil ||
-			wtf8BuilderString == nil || stdBuilderString == nil || bigIntToStringObj == nil {
-			t.Fatalf("missing BackedString/Builder symbols: type=%v str=%v wtf8String=%v fromUTF8=%v owned=%v ownStr=%v bStr=%v stdStr=%v bigInt=%v",
-				backedStringType, backedStrField, wtf8StringObj, wtf8FromValidUTF8Obj, ownedBackedStringObj, wtf8BuilderOwnString, wtf8BuilderString, stdBuilderString, bigIntToStringObj)
+			wtf8BuilderString == nil || stdBuilderString == nil || pollBuilderString == nil || bigIntToStringObj == nil {
+			t.Fatalf("missing BackedString/Builder symbols: type=%v str=%v wtf8String=%v fromUTF8=%v owned=%v ownStr=%v bStr=%v stdStr=%v pollStr=%v bigInt=%v",
+				backedStringType, backedStrField, wtf8StringObj, wtf8FromValidUTF8Obj, ownedBackedStringObj, wtf8BuilderOwnString, wtf8BuilderString, stdBuilderString, pollBuilderString, bigIntToStringObj)
 		}
 
 		callTarget := func(p *checkedPackage, call *ast.CallExpr) types.Object {
@@ -262,7 +269,7 @@ func TestBackedStringBoundary(t *testing.T) {
 				return false
 			}
 			target := callTarget(p, call)
-			return target == stdBuilderString || target == wtf8BuilderString
+			return target == stdBuilderString || target == pollBuilderString || target == wtf8BuilderString
 		}
 
 		usedAllow := map[string]bool{}

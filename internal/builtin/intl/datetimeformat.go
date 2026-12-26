@@ -5,7 +5,6 @@ package intl
 
 import (
 	"math"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
@@ -556,13 +555,12 @@ func (dtf *dateTimeFormatData) partitionDateTimePattern(cx *engine.ExecutionCont
 
 // formatDateTime implements FormatDateTime.
 func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x formattable) value.Value {
-	var b strings.Builder
+	var b poll.StringBuilder
 	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time pattern
 	for _, p := range dtf.partitionDateTimePattern(cx, x) {
-		//ekuma:bounded-stdlib concatenates short CLDR date-time parts for a single date
-		b.WriteString(p.Value)
+		b.WriteString(cx, p.Value)
 	}
-	return cx.NewStdBuilderString(&b, false)
+	return cx.NewChargedBuilderString(&b, false)
 }
 
 // partitionDateTimeRangePattern implements PartitionDateTimeRangePattern.
@@ -687,13 +685,12 @@ func dateTimeFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, 
 func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	dtf := thisDateTimeFormat(cx, this, "formatRange")
 	x, y := rangeArgs(cx, args)
-	var b strings.Builder
+	var b poll.StringBuilder
 	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time range pattern
 	for _, p := range dtf.partitionDateTimeRangePattern(cx, x, y) {
-		//ekuma:bounded-stdlib concatenates short CLDR date-time range parts
-		b.WriteString(p.Value)
+		b.WriteString(cx, p.Value)
 	}
-	return cx.NewStdBuilderString(&b, false)
+	return cx.NewChargedBuilderString(&b, false)
 }
 
 func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

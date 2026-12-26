@@ -73,6 +73,11 @@ func FromBuilder(poller poll.Poller, b *strings.Builder) BackedString {
 	return NewBackedString(poller, b.String(), b.Cap())
 }
 
+// FromStringBuilder returns b's contents as a BackedString, detaching when required by its capacity.
+func FromStringBuilder(poller poll.Poller, b *poll.StringBuilder) BackedString {
+	return NewBackedString(poller, b.String(), b.Cap())
+}
+
 // Slice returns the byte sub-slice b.Str[lo:hi], detaching it when required by its backing size.
 func (b BackedString) Slice(poller poll.Poller, lo, hi int) BackedString {
 	return NewBackedString(poller, b.Str[lo:hi], max(len(b.Str), b.Backing))
@@ -86,6 +91,11 @@ func (b BackedString) Sub(poller poll.Poller, sub string) BackedString {
 // IsDetached reports whether b does not retain a backing buffer larger than its length.
 func (b BackedString) IsDetached() bool {
 	return b.Backing <= len(b.Str)
+}
+
+// WriteBacked appends s to b in polled chunks.
+func WriteBacked(poller poll.Poller, b *poll.StringBuilder, s BackedString) {
+	b.WriteString(poller, s.Str)
 }
 
 // WriteBackedString appends s to b in polled chunks.
@@ -1472,8 +1482,20 @@ type LimitedBuilder struct {
 	unpolled int
 }
 
+func (b *LimitedBuilder) chargeGrowth(poller poll.Poller, need int) {
+	if need <= b.Cap()-b.Len() {
+		return
+	}
+	b.chargeGrowthSlow(poller, need)
+}
+
+//go:noinline
+func (b *LimitedBuilder) chargeGrowthSlow(poller poll.Poller, need int) {
+	poll.BeforeAllocBytes(poller, int64(b.Cap())*2+int64(need))
+}
+
 // Grow reserves room for up to n more bytes, clamped to the remaining space in b.Limit.
-func (b *LimitedBuilder) Grow(n int) {
+func (b *LimitedBuilder) Grow(poller poll.Poller, n int) {
 	if n <= 0 {
 		return
 	}
@@ -1481,6 +1503,7 @@ func (b *LimitedBuilder) Grow(n int) {
 		n = room
 	}
 	if n > 0 {
+		b.chargeGrowth(poller, n)
 		b.Builder.grow(n)
 	}
 }
@@ -1491,6 +1514,7 @@ func (b *LimitedBuilder) TryWriteString(poller poll.Poller, s String) bool {
 		return false
 	}
 	if len(s) < poll.Interval-b.unpolled {
+		b.chargeGrowth(poller, len(s))
 		b.unpolled += len(s)
 		b.WriteString(s)
 		return true
@@ -1513,6 +1537,7 @@ func (b *LimitedBuilder) TryWriteByte(poller poll.Poller, c byte) bool {
 	if b.Len() >= b.Limit {
 		return false
 	}
+	b.chargeGrowth(poller, 1)
 	b.WriteByte(c)
 	b.unpolled++
 	if b.unpolled >= poll.Interval {
@@ -1535,6 +1560,7 @@ func fitsString[S ~string | ~[]byte](b *LimitedBuilder, s S) bool {
 func writeString[S ~string | ~[]byte](poller poll.Poller, b *LimitedBuilder, s S) {
 	for len(s) >= poll.Interval-b.unpolled {
 		end := ChunkEnd(s, poll.Interval-b.unpolled)
+		b.chargeGrowth(poller, end)
 		b.WriteString(String(s[:end]))
 		s = s[end:]
 		b.unpolled = 0
@@ -1542,6 +1568,7 @@ func writeString[S ~string | ~[]byte](poller poll.Poller, b *LimitedBuilder, s S
 			poller.Poll()
 		}
 	}
+	b.chargeGrowth(poller, len(s))
 	b.unpolled += len(s)
 	b.WriteString(String(s))
 }
@@ -1592,9 +1619,9 @@ func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count in
 	return true
 }
 
-// tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
+// TryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
 // exceed b.Limit.
-func (b *LimitedBuilder) tryWriteRune(r rune) bool {
+func (b *LimitedBuilder) TryWriteRune(poller poll.Poller, r rune) bool {
 	add := runeLen(r)
 	if b.hasHigh && IsLowSurrogate(r) {
 		add = 1
@@ -1602,8 +1629,22 @@ func (b *LimitedBuilder) tryWriteRune(r rune) bool {
 	if add > b.Limit-b.Len() {
 		return false
 	}
+	b.chargeGrowth(poller, add)
 	b.writeRune(r)
+	b.unpolled += add
+	if b.unpolled >= poll.Interval {
+		b.unpolled = 0
+		if poller != nil {
+			poller.Poll()
+		}
+	}
 	return true
+}
+
+// TryWriteUnit appends the UTF-16 code unit u to b when the resulting WTF-8 byte length does
+// not exceed b.Limit.
+func (b *LimitedBuilder) TryWriteUnit(poller poll.Poller, u uint16) bool {
+	return b.TryWriteRune(poller, rune(u))
 }
 
 // FromUTF16 returns the string with the code units u.

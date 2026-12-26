@@ -174,6 +174,158 @@ func TestLimitedWTF8Builders(t *testing.T) {
 	})
 }
 
+// rawStringBuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
+// that intentionally instantiate a raw strings.Builder instead of poll.StringBuilder.
+var rawStringBuilderAllowlist = map[string]string{}
+
+func isRawStringBuilderType(t types.Type, rawBld types.Object) bool {
+	if t == nil {
+		return false
+	}
+	for {
+		switch u := types.Unalias(t).(type) {
+		case *types.Array:
+			t = u.Elem()
+		case *types.Slice:
+			t = u.Elem()
+		case *types.Named:
+			return u.Obj() == rawBld
+		default:
+			return false
+		}
+	}
+}
+
+// TestChargedStringBuilders checks that functions and types in internal/builtin/... do not
+// instantiate raw strings.Builder outside an explicit allowlist, ensuring string construction
+// uses poll.StringBuilder so capacity-doubling growth is charged to the active poller.
+func TestChargedStringBuilders(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var rawBld types.Object
+		for _, p := range prog.pkgs {
+			for _, imp := range p.pkg.Imports() {
+				if imp.Path() == "strings" {
+					rawBld = imp.Scope().Lookup("Builder")
+					break
+				}
+			}
+			if rawBld != nil {
+				break
+			}
+		}
+		if rawBld == nil {
+			t.Fatal("strings.Builder not found")
+		}
+
+		usedAllow := map[string]bool{}
+		report := func(p *checkedPackage, pos ast.Node, owner string) {
+			if rawStringBuilderAllowlist[owner] != "" {
+				usedAllow[owner] = true
+				return
+			}
+			t.Errorf("%v: %s instantiates raw strings.Builder; use poll.StringBuilder", p.fset.Position(pos.Pos()), owner)
+		}
+
+		for _, p := range prog.pkgs {
+			pkgRel := strings.TrimPrefix(p.path, modulePath+"/internal/")
+			if pkgRel != "builtin" && !strings.HasPrefix(pkgRel, "builtin/") {
+				continue
+			}
+			for _, file := range p.files {
+				for _, decl := range file.Decls {
+					switch d := decl.(type) {
+					case *ast.GenDecl:
+						for _, spec := range d.Specs {
+							switch s := spec.(type) {
+							case *ast.TypeSpec:
+								if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
+									for _, f := range st.Fields.List {
+										if !isRawStringBuilderType(p.info.TypeOf(f.Type), rawBld) {
+											continue
+										}
+										if len(f.Names) == 0 {
+											owner := pkgRel + "." + s.Name.Name + ".strings.Builder"
+											report(&p, f.Type, owner)
+											continue
+										}
+										for _, name := range f.Names {
+											owner := pkgRel + "." + s.Name.Name + "." + name.Name
+											report(&p, name, owner)
+										}
+									}
+								} else if isRawStringBuilderType(p.info.TypeOf(s.Type), rawBld) {
+									owner := pkgRel + "." + s.Name.Name
+									report(&p, s, owner)
+								}
+							case *ast.ValueSpec:
+								for _, name := range s.Names {
+									if obj := p.info.Defs[name]; obj != nil {
+										if isRawStringBuilderType(obj.Type(), rawBld) {
+											owner := pkgRel + "." + name.Name
+											report(&p, name, owner)
+										}
+									}
+								}
+							}
+						}
+					case *ast.FuncDecl:
+						if d.Body == nil {
+							continue
+						}
+						owner := shortOwner(&p, d)
+						ast.Inspect(d.Body, func(n ast.Node) bool {
+							switch n := n.(type) {
+							case *ast.ValueSpec:
+								for _, name := range n.Names {
+									if obj := p.info.Defs[name]; obj != nil {
+										if isRawStringBuilderType(obj.Type(), rawBld) {
+											report(&p, name, owner)
+										}
+									}
+								}
+							case *ast.CompositeLit:
+								if isRawStringBuilderType(p.info.TypeOf(n), rawBld) {
+									report(&p, n, owner)
+								}
+							case *ast.CallExpr:
+								if len(n.Args) == 0 {
+									return true
+								}
+								id, ok := ast.Unparen(n.Fun).(*ast.Ident)
+								if !ok {
+									return true
+								}
+								bi, ok := p.info.Uses[id].(*types.Builtin)
+								if !ok || (bi.Name() != "new" && bi.Name() != "make") {
+									return true
+								}
+								if isRawStringBuilderType(p.info.TypeOf(n.Args[0]), rawBld) {
+									report(&p, n, owner)
+								}
+							case *ast.StructType:
+								if n.Fields != nil {
+									for _, f := range n.Fields.List {
+										if isRawStringBuilderType(p.info.TypeOf(f.Type), rawBld) {
+											report(&p, f.Type, owner)
+										}
+									}
+								}
+							}
+							return true
+						})
+					}
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(rawStringBuilderAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no rawStringBuilderAllowlist entry", name)
+			}
+		}
+	})
+}
+
 func isBulkStdlibTargetPkg(path string) bool {
 	if path == modulePath || path == modulePath+"/intl" {
 		return true
@@ -1021,9 +1173,7 @@ var ownedStringAllowlist = map[string]string{
 // builderStringToNewStringAllowlist lists non-test functions that intentionally pass a
 // builder's .String() result to NewString / NewASCIIString after enforcing slack
 // shrink-cloning and ownership marking.
-var builderStringToNewStringAllowlist = map[string]string{
-	"runtime/internal/heap.RealmPart.NewStdBuilderString": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
-}
+var builderStringToNewStringAllowlist = map[string]string{}
 
 func unwrapWTF8Conversion(p *checkedPackage, expr ast.Expr, wtf8StringObj types.Object) ast.Expr {
 	for {
@@ -1073,6 +1223,9 @@ func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types
 	typeName := named.Obj().Name()
 	if pkgPath == "strings" && typeName == "Builder" {
 		return "(*strings.Builder).String", true
+	}
+	if pkgPath == modulePath+"/internal/poll" && typeName == "StringBuilder" {
+		return "(*poll.StringBuilder).String", true
 	}
 	if pkgPath == modulePath+"/internal/wtf8" && (typeName == "Builder" || typeName == "LimitedBuilder") {
 		return "(*wtf8." + typeName + ").String", true

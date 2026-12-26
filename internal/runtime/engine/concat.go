@@ -26,11 +26,10 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 		}
 		return prefix + s + suffix
 	}
-	poll.BeforeAllocBytes(cx, int64(n))
 	b := wtf8.LimitedBuilder{
 		Limit: n,
 	}
-	b.Grow(n)
+	b.Grow(cx, n)
 	b.TryWriteString(cx, prefix)
 	b.TryWriteString(cx, s)
 	b.TryWriteString(cx, suffix)

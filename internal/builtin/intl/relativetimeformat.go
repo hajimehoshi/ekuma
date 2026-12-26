@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -157,13 +158,12 @@ func initRelativeTimeFormat(cx *engine.ExecutionContext, ns *rtvalue.Object) {
 
 func relativeTimeFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	rtf := thisRelativeTimeFormat(cx, this, "format")
-	var b strings.Builder
+	var b poll.StringBuilder
 	//ekuma:bounded-loop concatenates parts of a single formatted relative time
 	for _, p := range rtf.partitionArgs(cx, args) {
-		//ekuma:bounded-stdlib concatenates parts of a single formatted relative time
-		b.WriteString(p.value.Str)
+		b.WriteString(cx, p.value.Str)
 	}
-	return newBackedString(cx, wtf8.FromBuilder(cx, &b))
+	return newBackedString(cx, wtf8.FromStringBuilder(cx, &b))
 }
 
 func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {

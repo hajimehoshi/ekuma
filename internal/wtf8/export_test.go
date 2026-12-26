@@ -3,10 +3,6 @@
 
 package wtf8
 
-func (b *LimitedBuilder) TryWriteRune(r rune) bool {
-	return b.tryWriteRune(r)
-}
-
 // Cap returns the capacity of the buffer's underlying byte slice.
 func (b *Buffer) Cap() int {
 	return cap(b.buf)

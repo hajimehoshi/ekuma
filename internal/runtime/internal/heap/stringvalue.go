@@ -181,7 +181,26 @@ func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
 // NewStdBuilderString returns b's canonical WTF-8 text as a string value.
 // When ascii is true, b must contain ASCII bytes only.
 func (r *RealmPart) NewStdBuilderString(b *strings.Builder, ascii bool) Value {
-	raw := b.String()
+	return r.newBuilderString(b.String(), b.Cap(), ascii)
+}
+
+// NewASCIIBuilderString returns b's ASCII text as a string value.
+func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
+	return r.NewStdBuilderString(b, true)
+}
+
+// NewChargedBuilderString returns b's canonical WTF-8 text as a string value.
+// When ascii is true, b must contain ASCII bytes only.
+func (r *RealmPart) NewChargedBuilderString(b *poll.StringBuilder, ascii bool) Value {
+	return r.newBuilderString(b.String(), b.Cap(), ascii)
+}
+
+// NewChargedASCIIBuilderString returns b's ASCII text as a string value.
+func (r *RealmPart) NewChargedASCIIBuilderString(b *poll.StringBuilder) Value {
+	return r.NewChargedBuilderString(b, true)
+}
+
+func (r *RealmPart) newBuilderString(raw string, c int, ascii bool) Value {
 	n := len(raw)
 	if n == 0 {
 		return EmptyString()
@@ -199,7 +218,6 @@ func (r *RealmPart) NewStdBuilderString(b *strings.Builder, ascii bool) Value {
 	}
 	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
 	s := wtf8.String(raw)
-	c := b.Cap()
 	if (c > maxBuilderSlack && n <= c/4) || limits.ShouldDetach(n, c) {
 		if ascii && n <= maxDetachBytes {
 			if ValidateExec && !wtf8.IsASCII(s) {
@@ -236,11 +254,6 @@ func (r *RealmPart) NewStdBuilderString(b *strings.Builder, ascii bool) Value {
 		v.o.flags |= objOwnedText
 	}
 	return v
-}
-
-// NewASCIIBuilderString returns b's ASCII text as a string value.
-func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
-	return r.NewStdBuilderString(b, true)
 }
 
 func realmSharedString[P poll.Mode](r *RealmPart, p P, s wtf8.String) Value {

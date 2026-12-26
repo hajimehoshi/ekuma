@@ -285,9 +285,11 @@ before reserving more than `poll.Interval` bytes and charge cumulative allocatio
 `heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget
 when rebuilding sparse storage and poll during copying.
 Use `poll.BeforeAllocFor` or `poll.BeforeAllocBytes` for other large reservations.
+Use `poll.StringBuilder` in `internal/builtin/...` so initial `Grow` and amortized capacity
+doublings are charged before allocating (`TestChargedStringBuilders`).
 Bound bulk operations in elements with `poll.ChunkFor[T]()` or the smaller `poll.Interval`
 for values and packed numbers. Reserve `poll.Chunk` for bytes.
-`wtf8.LimitedBuilder` counts bytes across successive writes.
+`wtf8.LimitedBuilder` counts bytes across successive writes and charges capacity growth.
 `TestFirstPollBudget` checks that the covered operations allocate at most 4 MiB before their first poll.
 `TestPollingThresholds` rejects manual `nextPoll` counters and narrow additions of polling
 constants. Bound the step by the remaining length before adding it to an index.
@@ -363,7 +365,8 @@ and binary DWARF tests. The 25 Go files in `internal/archtest/` cover the follow
   initialization.
 - `safetyboundary_test.go`, `safetypoll_test.go`, `safetyalloc_test.go`, and `safetyconv_test.go`:
   Enforce zero production goroutines (`TestNoGoroutine`), frame invariants, polling coverage on
-  unbounded loops and bulk operations, recursion depth guards, allocation bounds, numeric conversion
+  unbounded loops and bulk operations, recursion depth guards, allocation bounds (including
+  `TestLimitedWTF8Builders` and `TestChargedStringBuilders`), numeric conversion
   boundaries, string/value ownership, standard-library dependencies (`TestStdlibDepsBoundary`), and
   restrictions on `unsafe` imports and `reflect` (`TestUnsafeBoundary`), using self-ratcheting
   statement-level `//ekuma:bounded-*` directives for audited exceptions.

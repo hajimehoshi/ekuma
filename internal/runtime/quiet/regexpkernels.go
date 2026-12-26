@@ -356,7 +356,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 			return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
 		}
 		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-		b.Grow(len(text))
+		b.Grow(q.realm, len(text))
 		var pacer poll.Pacer
 		span := [2]int{start, start + len(literal)}
 		next := substituteDirectMatch(q.realm, &pacer, &b, this, text, true, len(text), rep, nil, span[:], 0)
@@ -907,7 +907,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 				}
 			} else {
 				if firstMatch {
-					b.Grow(min(len(text), poll.Interval))
+					b.Grow(q.realm, min(len(text), poll.Interval))
 				}
 				if !hasDollar {
 					if caps[0] >= next {

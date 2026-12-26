@@ -298,6 +298,7 @@ func TestLimitedBuilderPollAcrossWrites(t *testing.T) {
 	b := wtf8.LimitedBuilder{
 		Limit: poll.Interval + 4,
 	}
+	b.Grow(nil, poll.Interval+4)
 	prefix := wtf8.String(strings.Repeat("a", poll.Interval-2))
 	if !b.TryWriteString(p, prefix) || !b.TryWriteByte(p, 'b') || !b.TryWriteString(p, "😀c") {
 		t.Fatal("write within byte limit failed")
@@ -307,6 +308,38 @@ func TestLimitedBuilderPollAcrossWrites(t *testing.T) {
 	}
 	if got := b.String()[len(prefix):]; got != "b😀c" {
 		t.Errorf("suffix = %q, want b😀c", got)
+	}
+}
+
+type allocRecordingPoller struct {
+	polls   int
+	charged int64
+}
+
+func (p *allocRecordingPoller) Poll() {
+	p.polls++
+}
+
+func (p *allocRecordingPoller) ChargeAlloc(bytes int) {
+	p.charged += int64(bytes)
+}
+
+func TestLimitedBuilderGrowthCharging(t *testing.T) {
+	var p allocRecordingPoller
+	b := wtf8.LimitedBuilder{
+		Limit: poll.Interval * 4,
+	}
+	b.Grow(&p, poll.WorkThreshold)
+	if p.charged != poll.WorkThreshold {
+		t.Errorf("charged after Grow = %d, want %d", p.charged, poll.WorkThreshold)
+	}
+	for range poll.Interval + 1 {
+		if !b.TryWriteByte(&p, 'a') {
+			t.Fatal("TryWriteByte failed within limit")
+		}
+	}
+	if p.polls == 0 {
+		t.Error("expected doubling growth across poll.Interval to trigger Poll")
 	}
 }
 
@@ -334,7 +367,7 @@ func TestLimitedBuilderTryWriteByte(t *testing.T) {
 	pb := wtf8.LimitedBuilder{
 		Limit: poll.Interval + 1,
 	}
-	pb.Grow(poll.Interval + 1)
+	pb.Grow(nil, poll.Interval+1)
 	for range poll.Interval {
 		if !pb.TryWriteByte(p, 'x') {
 			t.Fatal("TryWriteByte failed within limit")
@@ -349,7 +382,7 @@ func TestLimitedBuilderTryWriteByte(t *testing.T) {
 	ab := wtf8.LimitedBuilder{
 		Limit: runs + 10,
 	}
-	ab.Grow(runs + 10)
+	ab.Grow(nil, runs+10)
 	allocs := testing.AllocsPerRun(runs, func() {
 		if !ab.TryWriteByte(nil, 'a') {
 			t.Error("TryWriteByte failed")
@@ -362,7 +395,7 @@ func TestLimitedBuilderTryWriteByte(t *testing.T) {
 
 func TestLimitedBuilder(t *testing.T) {
 	b := wtf8.LimitedBuilder{Limit: 10}
-	b.Grow(1 << 20) // Must clamp to Limit - Len() without huge allocation.
+	b.Grow(nil, 1<<20) // Must clamp to Limit - Len() without huge allocation.
 	if !b.TryWriteString(nil, "ab") {
 		t.Fatal("TryWriteString failed within limit")
 	}
@@ -414,13 +447,13 @@ func TestLimitedBuilder(t *testing.T) {
 
 	// TryWriteRune with surrogate pair merge (3 -> 4 bytes, net +1).
 	b4 := wtf8.LimitedBuilder{Limit: 4}
-	if !b4.TryWriteRune(0xD83D) {
+	if !b4.TryWriteRune(nil, 0xD83D) {
 		t.Fatal("TryWriteRune high surrogate failed")
 	}
-	if b4.TryWriteRune(0x00E9) {
+	if b4.TryWriteRune(nil, 0x00E9) {
 		t.Fatal("TryWriteRune 2-byte rune past limit succeeded")
 	}
-	if !b4.TryWriteRune(0xDE00) {
+	if !b4.TryWriteRune(nil, 0xDE00) {
 		t.Fatal("TryWriteRune joining low surrogate failed at exact limit")
 	}
 	if got := b4.String(); got != "😀" {

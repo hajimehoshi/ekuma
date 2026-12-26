@@ -5,10 +5,10 @@ package intl
 
 import (
 	"math"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
@@ -200,12 +200,11 @@ func thisDurationFormat(cx *engine.ExecutionContext, this value.Value, name stri
 }
 
 // format returns the formatted duration d.
-func (df *durationFormatData) format(d duration.Duration) string {
-	var b strings.Builder
+func (df *durationFormatData) format(cx *engine.ExecutionContext, d duration.Duration) string {
+	var b poll.StringBuilder
 	//ekuma:bounded-loop concatenates parts of a formatted duration (<= 10 units)
 	for _, p := range df.fmt.Format(&d) {
-		//ekuma:bounded-stdlib concatenates formatted parts of at most 10 duration units
-		b.WriteString(p.Value)
+		b.WriteString(cx, p.Value)
 	}
 	return b.String()
 }
@@ -250,7 +249,7 @@ func durationFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value
 func durationFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	df := thisDurationFormat(cx, this, "format")
 	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted duration
-	return cx.NewString(wtf8.String(df.format(toDurationRecord(cx, arg(args, 0)))))
+	return cx.NewString(wtf8.String(df.format(cx, toDurationRecord(cx, arg(args, 0)))))
 }
 
 func durationFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -270,5 +269,5 @@ func durationToLocaleString(cx *engine.ExecutionContext, this value.Value, args 
 	}
 	df := createDurationFormat(cx, arg(args, 0), arg(args, 1))
 	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted duration
-	return cx.NewString(wtf8.String(df.format(d.Fields())))
+	return cx.NewString(wtf8.String(df.format(cx, d.Fields())))
 }

@@ -553,7 +553,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.RealmNewOrdinaryObjectWithTailRoom":      true,
 			"runtime/internal/heap.RealmPart.newOwnedASCIIString":           true,
 			"runtime/internal/heap.RealmPart.NewOwnedString":                true,
-			"runtime/internal/heap.RealmPart.NewStdBuilderString":           true,
+			"runtime/internal/heap.RealmPart.newBuilderString":              true,
 			"runtime/internal/heap.RealmPart.detachBuilder":                 true,
 			"runtime/internal/heap.RealmNewTemplateArray":                   true,
 			"runtime/internal/heap.RealmReplaceOwn":                         true,
