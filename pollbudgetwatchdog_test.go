@@ -2142,3 +2142,83 @@ func TestMeasurePollIgnoresPreExistingMCacheAllocs(t *testing.T) {
 		checkAllocGap(t, gap, 256<<10)
 	})
 }
+
+func TestTypedArrayComparatorSortPollBudget(t *testing.T) {
+	ctx := t.Context()
+
+	u8N := 2 << 20
+	i32N := 512 << 10
+	if testing.Short() || limits.SmallAddressSpace {
+		u8N = 256 << 10
+		i32N = 128 << 10
+	}
+	const maxAllocGapBudget = 8 << 20
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name:  "Uint8ArraySort",
+			setup: fmt.Sprintf(`const a = new Uint8Array(%d); const cmp = (x, y) => x - y;`, u8N),
+			code:  `a.sort(cmp).length`,
+		},
+		{
+			name:  "Uint8ArrayToSorted",
+			setup: fmt.Sprintf(`const a = new Uint8Array(%d); const cmp = (x, y) => x - y;`, u8N),
+			code:  `a.toSorted(cmp).length`,
+		},
+		{
+			name:  "Int32ArraySort",
+			setup: fmt.Sprintf(`const a = new Int32Array(%d); const cmp = (x, y) => x - y;`, i32N),
+			code:  `a.sort(cmp).length`,
+		},
+		{
+			name:  "Int32ArrayToSorted",
+			setup: fmt.Sprintf(`const a = new Int32Array(%d); const cmp = (x, y) => x - y;`, i32N),
+			code:  `a.toSorted(cmp).length`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+}

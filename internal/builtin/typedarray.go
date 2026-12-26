@@ -2057,16 +2057,110 @@ func typedArraySort(cx *engine.ExecutionContext, this value.Value, args []value.
 		sortFirst(cx, t, n)
 		return value.ObjectValue(o)
 	}
-	vals := cx.TakeValueScratch(n)[:n]
-	defer cx.PutValueScratch(vals)
-	for i := range vals {
-		vals[i] = getAt(cx, o, int64(i))
-	}
-	sortValues(cx, vals, cmp)
-	for i, v := range vals {
-		storeAt(cx, o, t, i, v)
+	if n > 1 {
+		sortTypedArrayWithComparator(cx, t, t, n, cmp.Object())
 	}
 	return value.ObjectValue(o)
+}
+
+// sortTypedArrayWithComparator snapshots the first n elements of src in their native width,
+// stably sorts them with cmp, and writes the sorted elements into dst.
+func sortTypedArrayWithComparator(cx *engine.ExecutionContext, dst, src *value.TypedArray, n int, cmp *value.Object) {
+	switch src.ElementType().Size() {
+	case 1:
+		sortTypedArrayBits[uint8](cx, dst, src, n, cmp,
+			func(out []uint8, b []byte) {
+				//ekuma:bounded-bulk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				copy(out, b)
+			},
+			func(b []byte, in []uint8) {
+				//ekuma:bounded-bulk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				copy(b, in)
+			},
+		)
+	case 2:
+		sortTypedArrayBits[uint16](cx, dst, src, n, cmp,
+			func(out []uint16, b []byte) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k := range out {
+					out[k] = binary.LittleEndian.Uint16(b[k*2:])
+				}
+			},
+			func(b []byte, in []uint16) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k, v := range in {
+					binary.LittleEndian.PutUint16(b[k*2:], v)
+				}
+			},
+		)
+	case 4:
+		sortTypedArrayBits[uint32](cx, dst, src, n, cmp,
+			func(out []uint32, b []byte) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k := range out {
+					out[k] = binary.LittleEndian.Uint32(b[k*4:])
+				}
+			},
+			func(b []byte, in []uint32) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k, v := range in {
+					binary.LittleEndian.PutUint32(b[k*4:], v)
+				}
+			},
+		)
+	default:
+		sortTypedArrayBits[uint64](cx, dst, src, n, cmp,
+			func(out []uint64, b []byte) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k := range out {
+					out[k] = binary.LittleEndian.Uint64(b[k*8:])
+				}
+			},
+			func(b []byte, in []uint64) {
+				//ekuma:bounded-chunk runs inside lockedRuns (<= poll.Interval per chunk with polling)
+				for k, v := range in {
+					binary.LittleEndian.PutUint64(b[k*8:], v)
+				}
+			},
+		)
+	}
+}
+
+func sortTypedArrayBits[E uint8 | uint16 | uint32 | uint64](
+	cx *engine.ExecutionContext,
+	dst, src *value.TypedArray,
+	n int,
+	cmp *value.Object,
+	load func(out []E, b []byte),
+	store func(b []byte, in []E),
+) {
+	typ := src.ElementType()
+	size := typ.Size()
+	vals := poll.MakeSlice[E](cx, n)
+	lockedRuns(cx, src, 0, n, false, func(b []byte, i, j int) bool {
+		end := min(j, len(b)/size)
+		if i >= end {
+			return false
+		}
+		load(vals[i:end], b[i*size:end*size])
+		return true
+	})
+	mergeSortRun(cx, vals, func(a, b E) int {
+		va := cx.ElementValue(typ, uint64(a))
+		vb := cx.ElementValue(typ, uint64(b))
+		if cx.ToNumber(cx.Call(cmp, value.Undefined, va, vb)) < 0 {
+			return -1
+		}
+		return 0
+	})
+	lockedRuns(cx, dst, 0, n, false, func(b []byte, i, j int) bool {
+		end := min(j, len(b)/size)
+		if i >= end {
+			return false
+		}
+		store(b[i*size:end*size], vals[i:end])
+		return true
+	})
 }
 
 func typedArraySubarray(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -2157,22 +2251,18 @@ func typedArrayToSorted(cx *engine.ExecutionContext, this value.Value, args []va
 	if !cmp.IsUndefined() && !cmp.IsCallable() {
 		cx.ThrowTypeError("the comparison function must be either a function or undefined")
 	}
-	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toSorted")
+	_, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toSorted")
 	a, at := typedArrayCreateSameType(cx, t, n)
 	if cmp.IsUndefined() {
 		copyElements(cx, at, 0, t, n)
 		sortFirst(cx, at, n)
 		return value.ObjectValue(a)
 	}
-	vals := cx.TakeValueScratch(n)[:n]
-	defer cx.PutValueScratch(vals)
-	for i := range vals {
-		vals[i] = getAt(cx, o, int64(i))
+	if n <= 1 {
+		copyElements(cx, at, 0, t, n)
+		return value.ObjectValue(a)
 	}
-	sortValues(cx, vals, cmp)
-	for i, v := range vals {
-		storeAt(cx, a, at, i, v)
-	}
+	sortTypedArrayWithComparator(cx, at, t, n, cmp.Object())
 	return value.ObjectValue(a)
 }
 
